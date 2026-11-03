@@ -46,6 +46,15 @@ tests:
     configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4 -DVX_CFG_NUM_LSU_BLOCKS=1"
     shape: {threads: 8}
     args: "-n8 -t cas_ladder -t cas_lmem"
+  # Two LSU packets per warp (8 threads on 4 LSU lanes): an LR/SC reservation
+  # belongs to a warp thread, so the second packet's lanes must not alias the
+  # first packet's.
+  - id: lrsc-packets
+    app: amo
+    drivers: [simx, rtlsim]
+    configs+: "-DVX_CFG_NUM_LSU_LANES=4"
+    shape: {threads: 8}
+    args: "-n8 -t lrsc_counter -t lrsc_counter_aqrl -t lrsc_lmem"
   # Write-back D-cache variants (rtlsim only in the legacy suite).
   - id: wb-dirtybytes0
     app: amo
