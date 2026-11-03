@@ -442,6 +442,9 @@ private:
     std::unique_ptr<vortex::MemoryAllocator> pinned_mem_;
     uint64_t                       pinned_size_ = 0;
     uint64_t                       pinned_base_ = 0;
+    // Ranges the device itself reserves out of global_mem_ (the pinned slab),
+    // handed back in ~Device.
+    std::vector<uint64_t>          mem_reserved_;
     // Live CP-visible host regions, keyed by cp_addr.
     std::map<uint64_t, HostMem>    host_mems_;
 

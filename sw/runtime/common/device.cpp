@@ -140,6 +140,7 @@ Device::Device(std::unique_ptr<Platform> plat)
             pinned_size_ = 0;
             pinned_base_ = 0;
         } else {
+            mem_reserved_.push_back(pinned_base_);
             pinned_mem_.reset(new vortex::MemoryAllocator(
                 pinned_base_, pinned_size_,
                 RAM_PAGE_SIZE, CACHE_BLOCK_SIZE));
@@ -172,6 +173,11 @@ Device::~Device() {
     std::lock_guard<std::mutex> g(mu_);
     queues_.clear();
     buffers_.clear();
+    // Hand back the device's own reservations: the allocator checks on
+    // destruction that every page it holds is empty.
+    for (auto addr : mem_reserved_)
+        global_mem_.release(addr);
+    mem_reserved_.clear();
 }
 
 // ============================================================================
