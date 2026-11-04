@@ -839,7 +839,7 @@ public:
       return;
     }
     // the two walks share the sector cursor
-    __assert(!token_flushing_, "flush walk started during a flush-token walk");
+    VX_ASSERT(!token_flushing_, "flush walk started during a flush-token walk");
     flushing_ = true;
     flush_set_idx_ = 0;
     flush_way_idx_ = 0;
@@ -854,7 +854,7 @@ public:
   // A flush token's walk: one entry per cycle, every set (every way of a
   // write-back cache), writing back dirty data and invalidating the lines.
   void token_flush_begin(bool skip) {
-    __assert(!flushing_, "flush-token walk started during a flush walk");
+    VX_ASSERT(!flushing_, "flush-token walk started during a flush walk");
     token_flushing_ = true;
     token_flush_skip_ = skip;
     token_flush_idx_ = 0;
@@ -2401,7 +2401,7 @@ public:
     , merge_line_(merge_line)
     , skid_(skid)
   {
-    __assert(merge_group_ <= 1 || (merge_group_ <= 64 && ispow2(merge_group_) && (num_inputs % merge_group_) == 0),
+    VX_ASSERT(merge_group_ <= 1 || (merge_group_ <= 64 && ispow2(merge_group_) && (num_inputs % merge_group_) == 0),
              "a read-merge group must be a power of two of at most 64 dividing the ports");
     tree_stage_.reserve(levels_.size());
     for (auto slices : levels_) {
@@ -2727,7 +2727,7 @@ protected:
     auto req = ReqIn.at(i).peek();
     uint64_t mask = (merge_group_ > 1) ? merged.at(i) : 0;
     uint64_t tag = (((uint64_t(req.tag) << this->merge_bits()) | mask) << lg2_inputs_) | i;
-    __assert((tag >> 32) == 0, "cache bank tag overflow");
+    VX_ASSERT((tag >> 32) == 0, "cache bank tag overflow");
     req.tag = uint32_t(tag);
     req.merged_tags = this->merged_tags(i, mask);
     auto& offer = offers_.at(b);
@@ -2749,7 +2749,7 @@ protected:
       offer.held = false;
       return;
     }
-    __assert(offer.valid, "bank took a request the arbiter did not offer");
+    VX_ASSERT(offer.valid, "bank took a request the arbiter did not offer");
     this->release_ports(b);
   }
 
@@ -2826,7 +2826,7 @@ protected:
       }
     }
     uint64_t tag = (((uint64_t(req.tag) << this->merge_bits()) | mask) << lg2_inputs_) | i;
-    __assert((tag >> 32) == 0, "cache bank tag overflow");
+    VX_ASSERT((tag >> 32) == 0, "cache bank tag overflow");
     req.tag = uint32_t(tag);
     this->put(0, k, b, req, delay_);
     ReqIn.at(i).pop();
@@ -3017,8 +3017,8 @@ public:
     , join_rr_(num_outputs, slices_ - 1)
     , tree_stage_(this, (slices_ > 1) ? num_outputs * slices_ : 0, 2)
   {
-    __assert(num_outputs <= 64 && merge_group < 64, "the read-merge response network takes at most 64 ports");
-    __assert(arb_tree_levels(num_banks).size() <= 1, "the read-merge response network takes one tree level");
+    VX_ASSERT(num_outputs <= 64 && merge_group < 64, "the read-merge response network takes at most 64 ports");
+    VX_ASSERT(arb_tree_levels(num_banks).size() <= 1, "the read-merge response network takes one tree level");
     // A bank's response queue and each tree slice are skid buffers: a slot
     // the arbiter frees takes a new response from the next cycle.
     for (auto& in : RspIn) {
@@ -3095,7 +3095,7 @@ protected:
           uint32_t lane_tag = rsp.tag;
           rsp.tag >>= (lg2_outputs_ + merge_group_);
           if (merge_line_ && o != (lane_tag & ((1u << lg2_outputs_) - 1))) {
-            __assert(rsp.merged_tags, "a line-merged response lost its merged tags");
+            VX_ASSERT(rsp.merged_tags, "a line-merged response lost its merged tags");
             rsp.tag = rsp.merged_tags->at(o % merge_group_);
           }
           if (try_put(o, sl, rsp)) {
@@ -3229,14 +3229,14 @@ public:
     uint32_t mem_net_delay = omega_stages(num_banks, config_.mem_ports) - 1;
     uint32_t mem_net_extra = (mem_net_delay > mem_arb_delay) ? (mem_net_delay - mem_arb_delay) : 0;
     uint32_t mem_arb_rsp_delay = (num_banks != config_.mem_ports) ? (mem_arb_delay + mem_net_extra) : 0;
-    __assert(num_banks >= config_.mem_ports, "a cache needs a bank per memory port");
+    VX_ASSERT(num_banks >= config_.mem_ports, "a cache needs a bank per memory port");
 
     // A memory response reaches its bank through the port's response queue,
     // when there is one, and a response network registered at every level.
     // The taps carry what the bank arbiter's response delay does not.
     uint32_t mem_rsp_regs = omega_stages(config_.mem_ports, num_banks) + (config_.mem_rsp_queue ? 1 : 0);
     uint32_t mem_rsp_credit = mem_arb_rsp_delay + (config_.mem_rsp_slice ? 1 : 0);
-    __assert(mem_rsp_regs >= mem_rsp_credit, "memory response path shorter than its arbiter");
+    VX_ASSERT(mem_rsp_regs >= mem_rsp_credit, "memory response path shorter than its arbiter");
     uint32_t tap_delay = mem_rsp_regs - mem_rsp_credit;
 
     // flush-token taps, ticking after the arbiters that feed them and before
@@ -3307,7 +3307,7 @@ public:
     };
     if (port_arb_->merge_bits() != 0) {
       // one buffered arbiter per core port over the bank lanes
-      __assert(config_.core_out_buf, "read merging needs a registered core-response port");
+      VX_ASSERT(config_.core_out_buf, "read merging needs a registered core-response port");
       core_rsp_delay_ = 1;
     } else if (config_.core_out_buf) {
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel, 0, 0);

@@ -326,7 +326,7 @@ void Mmu::on_tick() {
     const TlbRsp& rsp = TlbFillIn.peek();
     int id = (int)rsp.slot;
     // Dropping a fill would leave its parked requests waiting forever.
-    __assert(id >= 0 && id < (int)mshr_.size() && mshr_[id].valid,
+    VX_ASSERT(id >= 0 && id < (int)mshr_.size() && mshr_[id].valid,
              "TLB fill does not match an outstanding miss");
     if (!rsp.fault) {
       tlb_.fill(mshr_[id].vpn, rsp.ppn, rsp.flags, rsp.level);
