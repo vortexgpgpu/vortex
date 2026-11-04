@@ -86,7 +86,8 @@ public:
 
   // ----- CP-visible host memory (command ring + DMA staging) -----
   // Unified memory: a plain process allocation. cp_addr is the pointer
-  // value itself; the CP model's dram hooks route by registered region.
+  // tagged with CP_HOST_ADDR_TAG, which keeps it apart from every device
+  // address; the CP model's dram hooks route by registered region.
   int host_mem_alloc(uint64_t size, void** host_ptr, uint64_t* cp_addr) {
     uint64_t asize = aligned_size(size, CACHE_BLOCK_SIZE);
     void* ptr = aligned_alloc(CACHE_BLOCK_SIZE, asize);
@@ -95,19 +96,19 @@ public:
     std::lock_guard<std::mutex> g(host_mu_);
     host_regions_[reinterpret_cast<uint64_t>(ptr)] = asize;
     *host_ptr = ptr;
-    *cp_addr  = reinterpret_cast<uint64_t>(ptr);
+    *cp_addr  = reinterpret_cast<uint64_t>(ptr) | CP_HOST_ADDR_TAG;
     return 0;
   }
 
   int host_mem_free(uint64_t cp_addr) {
     {
       std::lock_guard<std::mutex> g(host_mu_);
-      auto it = host_regions_.find(cp_addr);
+      auto it = host_regions_.find(cp_addr & ~CP_HOST_ADDR_TAG);
       if (it == host_regions_.end())
         return -1;
       host_regions_.erase(it);
     }
-    free(reinterpret_cast<void*>(cp_addr));
+    free(reinterpret_cast<void*>(cp_addr & ~CP_HOST_ADDR_TAG));
     return 0;
   }
 
@@ -122,9 +123,12 @@ public:
 
 
 private:
-  // If `addr` falls in a registered host region, return it as a host
-  // pointer (cp_addr == the pointer); otherwise nullptr → device memory.
+  // If `addr` is a tagged cp_addr inside a registered host region, return
+  // its host pointer; otherwise nullptr → device memory.
   void* host_region_ptr(uint64_t addr) {
+    if (!(addr & CP_HOST_ADDR_TAG))
+      return nullptr;
+    addr &= ~CP_HOST_ADDR_TAG;
     std::lock_guard<std::mutex> g(host_mu_);
     if (host_regions_.empty())
       return nullptr;

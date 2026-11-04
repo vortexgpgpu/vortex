@@ -70,6 +70,15 @@
 
 namespace vortex {
 
+// The address the CP reaches a CP-visible host region at, on a backend whose
+// CP model shares the host process (simx, rtlsim, foldsim, firesim): the
+// region's pointer with this bit set. The hooks below take device and host
+// addresses alike and tell them apart by the backend's host regions, and a
+// bare pointer can equal a device address -- a non-PIE host's heap sits in
+// the same low range device memory is allocated from -- so a device range
+// would be served from host memory. No device address has bit 63 set.
+inline constexpr uint64_t CP_HOST_ADDR_TAG = uint64_t(1) << 63;
+
 class CommandProcessor {
 public:
     struct Hooks {

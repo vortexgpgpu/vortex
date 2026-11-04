@@ -133,19 +133,19 @@ public:
     std::lock_guard<std::mutex> g(host_mu_);
     host_regions_[reinterpret_cast<uint64_t>(ptr)] = asize;
     *host_ptr = ptr;
-    *cp_addr  = reinterpret_cast<uint64_t>(ptr);
+    *cp_addr  = reinterpret_cast<uint64_t>(ptr) | CP_HOST_ADDR_TAG;
     return 0;
   }
 
   int host_mem_free(uint64_t cp_addr) {
     {
       std::lock_guard<std::mutex> g(host_mu_);
-      auto it = host_regions_.find(cp_addr);
+      auto it = host_regions_.find(cp_addr & ~CP_HOST_ADDR_TAG);
       if (it == host_regions_.end())
         return -1;
       host_regions_.erase(it);
     }
-    free(reinterpret_cast<void*>(cp_addr));
+    free(reinterpret_cast<void*>(cp_addr & ~CP_HOST_ADDR_TAG));
     return 0;
   }
 
@@ -160,9 +160,12 @@ public:
   }
 
 private:
-  // If `addr` falls in a registered host region, return it as a host
-  // pointer (cp_addr == the pointer); otherwise nullptr → device memory.
+  // If `addr` is a tagged cp_addr inside a registered host region, return
+  // its host pointer; otherwise nullptr → device memory.
   void* host_region_ptr(uint64_t addr) {
+    if (!(addr & CP_HOST_ADDR_TAG))
+      return nullptr;
+    addr &= ~CP_HOST_ADDR_TAG;
     std::lock_guard<std::mutex> g(host_mu_);
     if (host_regions_.empty())
       return nullptr;
