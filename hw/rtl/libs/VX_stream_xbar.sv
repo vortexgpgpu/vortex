@@ -49,11 +49,17 @@ module VX_stream_xbar #(
 
             // (#inputs > 1) and (#outputs > 1)
 
+            // Each output's arbiter reads its own slice of these and drives
+            // its own slice back; the only path between slices crosses the
+            // arbiter's output register. Unsplit (-O0), Verilator sees one
+            // signal and reports a loop.
+            `IGNORE_UNOPTFLAT_BEGIN
             wire [NUM_INPUTS-1:0][NUM_OUTPUTS-1:0] per_output_valid_in;
             wire [NUM_OUTPUTS-1:0][NUM_INPUTS-1:0] per_output_valid_in_w;
 
             wire [NUM_OUTPUTS-1:0][NUM_INPUTS-1:0] per_output_ready_in;
             wire [NUM_INPUTS-1:0][NUM_OUTPUTS-1:0] per_output_ready_in_w;
+            `IGNORE_UNOPTFLAT_END
 
             VX_transpose #(
                 .N (NUM_OUTPUTS),
