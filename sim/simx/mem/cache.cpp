@@ -2151,6 +2151,10 @@ private:
      || !mshr_.empty()) {
       return;
     }
+    // The walk writes back and invalidates, as the RTL flush does: a
+    // last-level cache that the command processor writes into is kept across
+    // a launch reset, so a line the walk left valid would outlive the flush
+    // and serve the host's later stores to that memory stale.
     while (flush_set_idx_ < params_.sets_per_bank) {
       auto &set = sets_.at(flush_set_idx_);
       while (flush_way_idx_ < set.lines.size()) {
@@ -2169,12 +2173,11 @@ private:
             this->send_mem_req(mem_req);
             DT(3, this->name() << " flush-wb: " << mem_req);
             ++perf_stats_.evictions;
-            sec.dirty = false;
-            sec.dirty_mask = 0;
           }
           ++flush_sector_idx_;
         }
         flush_sector_idx_ = 0;
+        line.reset();
         ++flush_way_idx_;
       }
       ++flush_set_idx_;
