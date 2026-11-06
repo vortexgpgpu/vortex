@@ -227,6 +227,9 @@ private:
       }
       return std::exchange(launch_unseen_, false);
     };
+    // The future is pending from vortex_start until processor_.run()
+    // returns, which can be before the CP's next tick.
+    h.busy_from_start = true;
     // ProcessorImpl decodes the MMU fault-report DCRs.
     h.mmu_fault_report = true;
     return h;

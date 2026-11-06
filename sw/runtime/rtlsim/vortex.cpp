@@ -221,6 +221,9 @@ private:
       }
       return std::exchange(launch_unseen_, false);
     };
+    // The future is pending from vortex_start until processor_.run()
+    // returns, which can be before the CP's next tick.
+    h.busy_from_start = true;
     h.vortex_drain = [this]() {
       if (future_.valid()) future_.wait();
       processor_.drain();
