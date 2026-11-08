@@ -489,6 +489,13 @@ tests:
   drivers:
   - simx
   app: module_reload
+# A module still loads at its link address after the buffer heap has grown
+# past it (the device keeps the code window out of the heap).
+- id: code_window-1
+  via: blackbox
+  drivers:
+  - simx
+  app: code_window
 # Kernel-boundary flush coherence: back-to-back launches with host rewrites,
 # rotating line ownership across cores and cross-launch read-modify-writes.
 # The shapes cover a write-back L1, a write-back L2 shared by 4 cores, and a

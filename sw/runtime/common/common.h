@@ -29,6 +29,17 @@
 
 #define ALLOC_BASE_ADDR   VX_MEM_USER_BASE_ADDR
 
+// Kernel images link at fixed addresses from STARTUP_ADDR up (tests/regression/
+// common.mk; vortexpipe links its stages 2 MB apart from there) and a module
+// reserves its range only when it is loaded. The window is carved out of the
+// buffer heap, so a buffer never takes the place a module is linked to load at.
+#if (VX_CFG_XLEN == 64)
+#define CODE_BASE_ADDR     0x180000000
+#else
+#define CODE_BASE_ADDR     0x80000000
+#endif
+#define CODE_WINDOW_SIZE   0x1000000    // 16 MB
+
 #if (VX_CFG_XLEN == 64)
 #define GLOBAL_MEM_SIZE    0x200000000  // 8 GB
 #else

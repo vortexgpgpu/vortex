@@ -440,6 +440,9 @@ private:
     // the VX_MEM_PHYS flag.
     vortex::MemoryAllocator        global_mem_;
     std::unique_ptr<vortex::MemoryAllocator> pinned_mem_;
+    // [CODE_BASE_ADDR, CODE_BASE_ADDR + CODE_WINDOW_SIZE): where kernel
+    // images link; module loads reserve here, buffers never land here.
+    std::unique_ptr<vortex::MemoryAllocator> code_mem_;
     uint64_t                       pinned_size_ = 0;
     uint64_t                       pinned_base_ = 0;
     // Ranges the device itself reserves out of global_mem_ (the pinned slab),

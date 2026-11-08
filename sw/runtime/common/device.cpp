@@ -146,6 +146,16 @@ Device::Device(std::unique_ptr<Platform> plat)
                 RAM_PAGE_SIZE, CACHE_BLOCK_SIZE));
         }
     }
+
+    // Code window: kernel images load at their link address, so the heap must
+    // not have handed that range to a buffer by the time a module is loaded
+    // (a scene whose buffers pass 2 GB on rv32 otherwise takes the place of
+    // every module loaded after it).
+    if (global_mem_.reserve(CODE_BASE_ADDR, CODE_WINDOW_SIZE) == 0) {
+        mem_reserved_.push_back(CODE_BASE_ADDR);
+        code_mem_.reset(new vortex::MemoryAllocator(
+            CODE_BASE_ADDR, CODE_WINDOW_SIZE, RAM_PAGE_SIZE, CACHE_BLOCK_SIZE));
+    }
 }
 
 Device::~Device() {
@@ -1194,9 +1204,12 @@ vx_result_t Device::mem_reserve(uint64_t addr, uint64_t size, uint32_t flags) {
     const bool in_pinned = pinned_mem_
         && addr >= pinned_base_
         && addr + asize <= pinned_base_ + pinned_size_;
+    const bool in_code = code_mem_
+        && addr >= CODE_BASE_ADDR
+        && addr + asize <= CODE_BASE_ADDR + CODE_WINDOW_SIZE;
     {
         std::lock_guard<std::mutex> g(mu_);
-        auto& alloc = in_pinned ? *pinned_mem_ : global_mem_;
+        auto& alloc = in_pinned ? *pinned_mem_ : in_code ? *code_mem_ : global_mem_;
         if (alloc.reserve(addr, asize) != 0)
             return VX_ERR_INVALID_VALUE;
     }
@@ -1247,7 +1260,10 @@ vx_result_t Device::mem_free(uint64_t addr) {
     const bool in_pinned = pinned_mem_
         && addr >= pinned_base_
         && addr < pinned_base_ + pinned_size_;
-    auto& alloc = in_pinned ? *pinned_mem_ : global_mem_;
+    const bool in_code = code_mem_
+        && addr >= CODE_BASE_ADDR
+        && addr < CODE_BASE_ADDR + CODE_WINDOW_SIZE;
+    auto& alloc = in_pinned ? *pinned_mem_ : in_code ? *code_mem_ : global_mem_;
     if (alloc.release(addr) != 0) {
         return VX_ERR_INVALID_VALUE;
     }
