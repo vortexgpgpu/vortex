@@ -152,6 +152,41 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     reg [PC_BITS-1:0] pc_r, pc_n;
 
     assign mstatus = mstatus_value(mstatus_mie_r, mstatus_mpie_r, mstatus_fs_r);
+
+    // Every event that can change the warp's state: without one, the next
+    // state is the current one, so on ASIC the registers take no clock edge.
+    wire state_upd = cta_hit
+                  || (dec_hit && dec_unlock)
+                  || (csr_wr.unlock && csr_wr_hit)
+                  || wspawn_apply
+                  || ((wctl.tmc_valid || wctl.split_valid || wctl.wsync_valid) && ctl_hit)
+                  || join_hit
+                  || (bar_unlock_valid && bar_unlock_sel)
+                  || retire_hit
+                  || br_hit
+                  || (sched_fire && sched_sel)
+              `ifdef VX_CFG_EXT_C_ENABLE
+                  || dec_hit
+              `endif
+              `ifdef VX_CFG_EXT_RTU_ENABLE
+                  || rtu_unlock_hit
+              `endif
+                  ;
+
+    // Every write of the warp's trap CSRs.
+    wire csr_upd = (wspawn_apply && wspawn_sel)
+                || cta_hit
+                || (csr_wr_hit && (csr_wr.valid || (| csr_wr.trap_valid)))
+                || (dec_hit && dec_fs_dirty)
+                || (br_hit && (branch.is_trap || branch.is_mret));
+
+`ifdef ASIC
+    wire state_clk, csr_clk;
+    VX_clockgate state_cg (.clk_in (clk), .en (reset || state_upd), .clk_out (state_clk));
+    VX_clockgate csr_cg (.clk_in (clk), .en (reset || csr_upd), .clk_out (csr_clk));
+`else
+    `UNUSED_VAR (csr_upd)
+`endif
     assign mepc    = {mepc_r, MEPC_LSB'(0)};
     assign fs_off  = (mstatus_fs_r == 2'b00);
 
@@ -267,12 +302,25 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     `endif
     end
 
-    always @(posedge clk) begin
+    `RUNTIME_ASSERT (state_upd || ({active_n, stalled_n, tmask_n, pc_n} == {active_r, stalled_r, tmask_r, pc_r}),
+        ("%t: warp %0d state changed without an update event", $time, lid))
+
+    always @(posedge `GATED_CLK(clk, state_clk)) begin
         if (reset) begin
-            active_r       <= 0;
-            stalled_r      <= 0;
-            tmask_r        <= '0;
-            pc_r           <= '0;
+            active_r  <= 0;
+            stalled_r <= 0;
+            tmask_r   <= '0;
+            pc_r      <= '0;
+        end else begin
+            active_r  <= active_n;
+            stalled_r <= stalled_n;
+            tmask_r   <= tmask_n;
+            pc_r      <= pc_n;
+        end
+    end
+
+    always @(posedge `GATED_CLK(clk, csr_clk)) begin
+        if (reset) begin
             mscratch_r     <= '0;
             mstatus_mie_r  <= 1'b0;
             mstatus_mpie_r <= 1'b0;
@@ -280,11 +328,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             mepc_r         <= '0;
             mcause_r       <= '0;
         end else begin
-            active_r  <= active_n;
-            stalled_r <= stalled_n;
-            tmask_r   <= tmask_n;
-            pc_r      <= pc_n;
-
             // spawned warps inherit the spawning warp's mscratch
             if (wspawn_apply && wspawn_sel && !wspawn_src_hit) begin
                 mscratch_r <= wspawn_mscratch;
