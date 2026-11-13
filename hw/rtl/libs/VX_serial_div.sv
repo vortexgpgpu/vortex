@@ -39,7 +39,14 @@ module VX_serial_div #(
     reg [CNTRW-1:0] cntr;
     reg busy_r;
 
-    always @(posedge clk) begin
+`ifdef ASIC
+    // The divider is clocked only while it divides; the counter it would
+    // otherwise run down is read only then and reloads on strobe.
+    wire div_clk;
+    VX_clockgate div_cg (.clk_in (clk), .en (reset || strobe || busy_r), .clk_out (div_clk));
+`endif
+
+    always @(posedge `GATED_CLK(clk, div_clk)) begin
         if (reset) begin
             busy_r <= 0;
         end else begin
@@ -63,7 +70,7 @@ module VX_serial_div #(
             .WIDTHQ (WIDTHQ),
             .WIDTHR (WIDTHR)
         ) div_lane (
-            .clk       (clk),
+            .clk       (`GATED_CLK(clk, div_clk)),
             .strobe    (strobe),
             .busy      (busy_r),
             .is_signed (is_signed),
