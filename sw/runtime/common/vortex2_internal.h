@@ -823,6 +823,10 @@ class Queue : public RefCounted<Queue> {
 public:
     static vx_result_t create(Device* dev, const vx_queue_info_t* info,
                               Queue** out);
+    // A queue the device itself owns and releases in its destructor (the
+    // legacy default queue). It holds no reference on the device: one would
+    // keep the device alive forever, since only the device releases it.
+    static vx_result_t create_device_owned(Device* dev, Queue** out);
 
     Device*  device()                  { return device_; }
     uint32_t flags()              const{ return flags_; }
@@ -919,7 +923,7 @@ public:
 
 private:
     friend class RefCounted<Queue>;
-    Queue(Device* dev, const vx_queue_info_t& info);
+    Queue(Device* dev, const vx_queue_info_t& info, bool holds_device_ref);
     ~Queue();
 
     // ------------------------------------------------------------------
@@ -957,6 +961,7 @@ private:
     Device*                  device_;
     uint32_t                 priority_;
     uint32_t                 flags_;
+    bool                     holds_device_ref_;   // false for a device-owned queue
 
     // Serializes per-command platform calls when multiple queues share
     // one backend (one Platform per device today).

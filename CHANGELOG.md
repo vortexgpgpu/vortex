@@ -420,6 +420,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
+  *Why:* An app that made any `vx_*` legacy call (e.g. `vx_dcr_write` from `dxa.h`) never destroyed its device or SimX model.
 - **A SimX MMU lane's client buffer and input stage are two registered 2-entry stages, as in the RTL.** *Why:* one
   4-entry queue returned a freed slot a cycle early, so lanes reached the D-cache more aligned than in the RTL;
   `sim_tensor:wmma-sparse` SimX-RTL gap -5.73% to -1.91%.
