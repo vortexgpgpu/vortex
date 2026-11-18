@@ -214,7 +214,16 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         end
         assign mtvec_wr[b] = mtvec_wr_valid[b] ? {mtvec_wr_data[b][`VX_CFG_XLEN-1:2], 2'b00} : mtvec[b];
     end
-    always @(posedge clk) begin
+    // It changes only on a CSR write; on ASIC it is clocked only then.
+`ifdef ASIC
+    wire mtvec_clk;
+    VX_clockgate mtvec_cg (
+        .clk_in  (clk),
+        .en      (reset || (| mtvec_wr_valid)),
+        .clk_out (mtvec_clk)
+    );
+`endif
+    always @(posedge `GATED_CLK(clk, mtvec_clk)) begin
         if (reset) begin
             mtvec_r <= '0;
         end else begin
