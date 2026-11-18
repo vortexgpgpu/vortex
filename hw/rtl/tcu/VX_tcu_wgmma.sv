@@ -96,21 +96,29 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign desc_b_b_w[bi]       = exec_if[bi].data.rs2_data[0];
     end
 
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            desc_a_r <= '0;
-            desc_b_r <= '0;
-        end else begin
-            for (int bi = 0; bi < BLOCK_SIZE; ++bi) begin
-                if (exec_fire_b_w[bi]
-                 && (is_setup_uop_b_w[bi]
-                  || (is_first_uop_b_w[bi] && !needs_setup_b_w[bi]))) begin
-                    if (a_from_smem_b_w[bi])
-                        desc_a_r[bi] <= desc_a_b_w[bi];
-                    desc_b_r[bi] <= desc_b_b_w[bi];
-                end
+    // A block's descriptors load on its setup or first micro-op; on ASIC each
+    // block's pair is clocked only then.
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_desc
+        wire desc_load = exec_fire_b_w[bi]
+                      && (is_setup_uop_b_w[bi]
+                       || (is_first_uop_b_w[bi] && !needs_setup_b_w[bi]));
+    `ifdef ASIC
+        wire desc_clk;
+        VX_clockgate desc_cg (.clk_in (clk), .en (reset || desc_load), .clk_out (desc_clk));
+    `endif
+        logic [`VX_CFG_XLEN-1:0] desc_a, desc_b;
+        always_ff @(posedge `GATED_CLK(clk, desc_clk)) begin
+            if (reset) begin
+                desc_a <= '0;
+                desc_b <= '0;
+            end else if (desc_load) begin
+                if (a_from_smem_b_w[bi])
+                    desc_a <= desc_a_b_w[bi];
+                desc_b <= desc_b_b_w[bi];
             end
         end
+        assign desc_a_r[bi] = desc_a;
+        assign desc_b_r[bi] = desc_b;
     end
 
     VX_tcu_lockstep #(
