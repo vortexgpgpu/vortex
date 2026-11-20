@@ -879,6 +879,7 @@ protected:
   void on_reset() {
     // perf_stats_ survives: the MPM counters run from device reset.
     pending_mshr_size_ = 0;
+    pending_replay_size_ = 0;
     mshr_occupancy_ = 0;
     pending_amo_probes_ = 0;
     pipe_core_lines_.clear();
@@ -933,7 +934,7 @@ protected:
 
     // MSHR occupancy is a registered count: slots a forward, replay or
     // release frees this tick admit a new request only from the next one.
-    mshr_occupancy_ = mshr_.size() + pending_mshr_size_;
+    mshr_occupancy_ = mshr_.size() + pending_mshr_size_ + pending_replay_size_;
 
     // Process next request at the head of the pipeline. A head that cannot
     // retire stalls the whole pipeline, its input stage included: a bubble
@@ -1022,6 +1023,10 @@ private:
       bank_req_t bank_req;
       mshr_.dequeue(&bank_req);
       pipe_req_.push(bank_req, config_.latency);
+      // The replay keeps its slot reserved while it rides the pipe: a replay
+      // whose sector vanished re-tracks its miss in a new entry, which must not
+      // take a slot an admitted request has reserved.
+      ++pending_replay_size_;
       DT(3, this->name() << " replay-deq: " << bank_req);
       return;
     }
@@ -1843,6 +1848,7 @@ private:
         // miss time, so a vanished line needs no replay — drop it.
         if (bank_req.write && bank_req.skip_core_rsp) {
           pipe_req_.pop();
+          --pending_replay_size_;
           return;
         }
         // Load / AMO: the sector must be re-fetched before the access can
@@ -1870,6 +1876,7 @@ private:
           ++pending_fill_reqs_;
         }
         pipe_req_.pop();
+        --pending_replay_size_;
         return;
       }
 
@@ -1881,6 +1888,7 @@ private:
         if (config_.repl_policy == Cache::PLRU)
           set.update_lru(hit_id);
         pipe_req_.pop();
+        --pending_replay_size_;
         return;
       }
 #endif
@@ -1924,6 +1932,7 @@ private:
         set.update_lru(hit_id);
 
       pipe_req_.pop();
+      --pending_replay_size_;
     } break;
 
     case bank_req_t::Core: {
@@ -2256,6 +2265,8 @@ private:
   std::vector<set_t> sets_;
   MSHR mshr_;
   uint32_t pending_mshr_size_;
+  // Replays dequeued into the pipe and not yet retired (see the replay issue).
+  uint32_t pending_replay_size_;
   uint32_t mshr_occupancy_;
   uint32_t pending_amo_probes_; // AmoProbe requests in the pipe, each holding a table reservation
   // {set, tag} of Core requests inside the pipe: their MSHR entries exist
