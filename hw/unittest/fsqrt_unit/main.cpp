@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Functional test for VX_fsqrt_unit (F32): drives random + directed vectors through
+// Functional test for VX_fsqrt_unit (F32 ops; F64 ops too when FLEN=64): drives random + directed vectors through
 // the fixed-latency pipeline and checks bit-exact result/fflags against the
 // softfloat (rvfloats) RISC-V golden FSQRT across all rounding modes. Strict
 // check; mismatches bucketed by class for actionability.
@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <random>
 #include <vector>
@@ -135,6 +136,64 @@ int main(int argc, char** argv) {
 
     printf("fsqrt_unit: checked=%zu errors=%zu  [underflow=%zu subnormal-input=%zu special-operand=%zu normal=%zu]\n",
            checked, errors, e_uf, e_subin, e_special, e_normal);
+
+#if (FLEN == 64) && !defined(LEAN)
+    // F64 operands (fmt D) in an F64-wide unit: directed specials, exact squares
+    // (k^2 and k^2/4: an exact root must not raise NX nor round up) and random
+    // patterns, all rounding modes, against the softfloat RISC-V FSQRT.D.
+    size_t checked_d = 0, errors_d = 0;
+    {
+        const uint64_t kSpecialsD[] = {
+            0x0000000000000000ull, 0x8000000000000000ull, 0x3ff0000000000000ull, 0xbff0000000000000ull,
+            0x4000000000000000ull, 0x4010000000000000ull, 0x4059000000000000ull, 0x400921fb54442d18ull,
+            0x7ff0000000000000ull, 0xfff0000000000000ull, 0x7ff8000000000000ull, 0x7ff4000000000000ull,
+            0x0000000000000001ull, 0x000fffffffffffffull, 0x0010000000000000ull, 0x7fefffffffffffffull,
+            0x3fb999999999999aull, 0x3fd0000000000000ull };
+        struct TD { uint64_t a; uint32_t frm; };
+        std::vector<TD> td;
+        for (uint64_t a : kSpecialsD)
+            for (uint32_t f = 0; f < 5; ++f)
+                td.push_back({a, f});
+        for (uint64_t k = 1; k < 4000; ++k) {
+            double d = double(k) * double(k) * ((k & 1) ? 1.0 : 0.25);
+            uint64_t b; std::memcpy(&b, &d, sizeof(b));
+            td.push_back({b, static_cast<uint32_t>(k % 5)});
+        }
+        std::mt19937_64 rng64(0x5EED64ull);
+        for (size_t i = 0; i < num_random / 2; ++i)
+            td.push_back({rng64(), static_cast<uint32_t>(i % 5)});
+        struct GD { uint64_t res; uint32_t ff; uint64_t a; uint32_t frm; };
+        std::deque<GD> fd;
+        const size_t ND = td.size();
+        for (size_t c = 0; c < ND + LATENCY; ++c) {
+            if (c < ND) {
+                sim->dataa = td[c].a; sim->frm = td[c].frm; sim->fmt = 1; sim->mask = 1;  // INST_FMT_D
+                uint32_t ff = 0;
+                uint64_t r = rv_fsqrt_d(td[c].a, td[c].frm, &ff);
+                fd.push_back({r, ff, td[c].a, td[c].frm});
+            } else {
+                sim->mask = 0;
+            }
+            sim->enable = 1;
+            ticks = sim.step(ticks, 2);
+            if (c >= (size_t)(LATENCY - 1) && !fd.empty()) {
+                GD g = fd.front(); fd.pop_front();
+                uint64_t got_r = sim->result;
+                uint32_t got_f = sim->fflags;
+                if (got_r != g.res || got_f != g.ff) {
+                    if (errors_d < 20)
+                        printf("MISMATCH fsqrt.d a=%016llx frm=%u : got res=%016llx ff=%02x  exp res=%016llx ff=%02x\n",
+                               (unsigned long long)g.a, g.frm, (unsigned long long)got_r, got_f,
+                               (unsigned long long)g.res, g.ff);
+                    ++errors_d;
+                }
+                ++checked_d;
+            }
+        }
+    }
+    printf("fsqrt_unit F64: checked=%zu errors=%zu\n", checked_d, errors_d);
+    errors += errors_d;
+#endif
     printf("%s\n", errors ? "FAILED" : "PASSED");
     return errors ? 1 : 0;
 }

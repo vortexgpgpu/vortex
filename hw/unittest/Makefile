@@ -75,6 +75,9 @@ run-fpu:
 	$(MAKE) -C fma_unit run
 	$(MAKE) -C fdiv_unit run
 	$(MAKE) -C fsqrt_unit run
+	$(MAKE) -C fsqrt_unit clean
+	$(MAKE) -C fsqrt_unit run FLEN=64 LATENCY=32
+	$(MAKE) -C fsqrt_unit clean
 	$(MAKE) -C fcvt_unit run
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C fdivsqrt_unit clean
