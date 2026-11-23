@@ -25,7 +25,10 @@ module VX_kmu_top import VX_gpu_pkg::*;
     input  wire [VX_DCR_DATA_WIDTH-1:0]     dcr_req_data,
 
     // Start trigger: pulse high for one cycle to begin CTA dispatch
-    input  wire                             start
+    input  wire                             start,
+
+    // The launch context the KMU stamps on its CTAs
+    output wire [7:0]                       ctx_id
 );
 
     VX_kmu_bus_if kmu_bus_if();
@@ -37,7 +40,10 @@ module VX_kmu_top import VX_gpu_pkg::*;
     `UNUSED_VAR (kmu_bus_if.kind)
     `UNUSED_VAR (kmu_bus_if.eop)
     `UNUSED_VAR (kmu_bus_if.dest)
-    `UNUSED_VAR (kmu_bus_if.data)
+    kmu_req_t kmu_req;
+    assign kmu_req = kmu_req_t'(kmu_bus_if.data[$bits(kmu_req_t)-1:0]);
+    assign ctx_id  = kmu_req.ctx_id;
+    `UNUSED_VAR (kmu_req)
 
     wire kmu_busy;
     `UNUSED_VAR (kmu_busy)

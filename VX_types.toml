@@ -254,6 +254,10 @@ VX_TEX_FORMAT_D32F      = 18   # depth-as-texture, float        -> luminance
 VX_RASTER_DIM_BITS    = 15
 VX_RASTER_STRIDE_BITS = 16
 VX_RASTER_PID_BITS    = 16
+# The launch context of every fragment warp (VX_raster_launch). The KMU numbers
+# compute launches past it, so a slot's startup record never carries over
+# between a fragment program and a compute kernel.
+VX_FRAG_CTX_ID        = 0
 
 [om_const]
 VX_OM_DIM_BITS    = 15

@@ -128,7 +128,7 @@ module VX_raster_launch import VX_gpu_pkg::*, VX_raster_pkg::*; #(
         frag_req.PC                = from_fullPC(startup_pc_r);   // __vx_cta_entry
         frag_req.entry             = from_fullPC(frag_entry_r);   // FS function
         frag_req.param             = `VX_CFG_MEM_ADDR_WIDTH'(frag_param_r);
-        frag_req.ctx_id            = '0;
+        frag_req.ctx_id            = 8'(`VX_FRAG_CTX_ID);
         frag_req.aligned_lmem_size = '0;                          // FS declares no LMEM
         frag_req.lmem_slots        = '1;
         frag_req.args.fragment.stamps = lane_slice;

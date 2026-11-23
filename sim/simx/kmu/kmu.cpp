@@ -12,6 +12,7 @@
 // limitations under the License.
 
 #include "kmu.h"
+#include <VX_types.h>
 #include <cassert>
 
 using namespace vortex;
@@ -95,7 +96,12 @@ void Kmu::start() {
            && (cluster_dim_[0] > 0)
            && (cluster_dim_[1] > 0)
            && (cluster_dim_[2] > 0);
+  // The 8-bit context wraps past VX_FRAG_CTX_ID: a compute launch numbered as
+  // the fragment context would let a fragment warp after it (or it after a
+  // fragment warp) skip the startup of a different program (VX_kmu).
   ctx_id_ += 1;
+  if (ctx_id_ == VX_FRAG_CTX_ID)
+    ctx_id_ += 1;
   cluster_locked_ = false;
   if (running_) {
     cta_id_          = 0;

@@ -496,6 +496,10 @@ void Scheduler::fwd_try_inject() {
     // dispatch window instead of re-entering at the image base, exactly as a
     // compute CTA does. The state is the dispatcher's because a slot is shared
     // between the two launch paths.
+    // The launch is fragment context VX_FRAG_CTX_ID (VX_raster_launch), so the
+    // first fragment warp after a compute launch finds every slot owing the
+    // startup again, as VX_cta_dispatch does on accepting it.
+    cta_dispatcher_->enter_ctx(VX_FRAG_CTX_ID);
     rec.do_init  = cta_dispatcher_->slot_needs_init(uint32_t(wid), wave.tmask);
     rec.PC       = startup_pc;                                         // image base (__vx_cta_entry)
     rec.entry    = fwd_frag_entry_;                                    // FS function entry (CTA_ENTRY)

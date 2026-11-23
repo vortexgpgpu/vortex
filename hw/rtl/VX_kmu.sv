@@ -247,6 +247,9 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     `RUNTIME_ASSERT(~kmu_bus_if_fire || (is_last_r == group_complete),
         ("%t: %s: cluster eop out of step with the grid walk", $time, INSTANCE_ID))
 
+    wire [7:0] ctx_id_inc  = ctx_id_r + 8'(1);
+    wire [7:0] ctx_id_next = (ctx_id_inc == 8'(`VX_FRAG_CTX_ID)) ? (ctx_id_inc + 8'(1)) : ctx_id_inc;
+
     // CTA distribution state machine
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -259,7 +262,11 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             cta_id    <= 0;
             group_origin <= '0;
             intra_offset <= '0;
-            ctx_id_r  <= ctx_id_r + 8'(1);
+            // The context wraps past the fragment launches' own (VX_FRAG_CTX_ID):
+            // VX_cta_dispatch keys a slot's startup record on the context, so a
+            // compute launch numbered as the fragment context would let a fragment
+            // warp after it (or it after one) skip the startup of another program.
+            ctx_id_r  <= ctx_id_next;
             block_idx_r <= '0;        // CTA0 = (0,0,0)
             is_first_r  <= 1'b1;      // first CTA is the first of its cluster
         end else if (kmu_bus_if_fire) begin

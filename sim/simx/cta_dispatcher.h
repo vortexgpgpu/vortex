@@ -67,11 +67,16 @@ public:
 
   // Startup-stub bookkeeping for launches that do not come through step().
   // A fragment warp lands in the same slots as a compute CTA and owes the same
-  // per-lane startup, so it has to read and update this state rather than keep
-  // its own: a slot the compute path has already initialized must not run the
-  // stub again, and vice versa.
+  // per-lane startup, so it reads and updates this state rather than keep its
+  // own. Its launch is a context of its own (enter_ctx(VX_FRAG_CTX_ID)), so a
+  // slot a compute launch initialized runs the stub again for the fragment
+  // program, and the next fragment warp in that slot does not.
   bool slot_needs_init(uint32_t wid, const ThreadMask& tmask) const;
   void mark_slot_inited(uint32_t wid, const ThreadMask& tmask);
+  // A launch of context `ctx_id` is accepted: a context other than the last
+  // one's clears every slot's startup record. A fragment launch is context
+  // VX_FRAG_CTX_ID (0), which the KMU never gives a compute launch.
+  void enter_ctx(uint8_t ctx_id);
 
   // True while a CTA is being dispatched or waits in the launch lane.
   bool running() const {
