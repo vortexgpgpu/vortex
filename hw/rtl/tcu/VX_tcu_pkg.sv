@@ -115,10 +115,22 @@ package VX_tcu_pkg;
     localparam TCU_B_SUB_BLOCKS_SP    = TCU_BLOCK_CAP / TCU_B_BLOCK_SIZE_SP;
     // WGMMA_SP always needs the full candidate lane set, regardless of SYM_SPARSE.
     localparam TCU_WG_B_BLOCK_SIZE_SP = TCU_TC_K * TCU_TC_N * 2;
+    // A tensor op's sparse step (TMEM builds, FEDP2K) fills the doubled-K FEDP
+    // with compressed A, as Blackwell's sparse tcgen05.mma: it needs two half-K
+    // metadata banks per m-step.
+`ifdef TCU_SP_FULLK
+    localparam TCU_WG_SP_FULLK   = (TCU_K_STEPS / 2 >= 2) ? 1 : 0;
+`else
+    localparam TCU_WG_SP_FULLK   = 0;
+`endif
+    localparam TCU_WG_SP_K_WORDS = (TCU_WG_SP_FULLK != 0) ? TCU_WG_FEDP_K : TCU_TC_K;
+    localparam TCU_WG_B_KMAJ_SIZE_SP = TCU_WG_SP_K_WORDS * TCU_TC_N * 2;
     localparam TCU_WG_RS2_WIDTH_DENSE =
         (TCU_WG_B_BLOCK_SIZE > TCU_BLOCK_CAP) ? TCU_WG_B_BLOCK_SIZE : TCU_BLOCK_CAP;
+    localparam TCU_WG_RS2_WIDTH_SP =
+        (TCU_WG_B_KMAJ_SIZE_SP > TCU_WG_B_BLOCK_SIZE_SP) ? TCU_WG_B_KMAJ_SIZE_SP : TCU_WG_B_BLOCK_SIZE_SP;
     localparam TCU_WG_RS2_WIDTH = `VX_CFG_TCU_SPARSE_ENABLED
-        ? ((TCU_WG_B_BLOCK_SIZE_SP > TCU_WG_RS2_WIDTH_DENSE) ? TCU_WG_B_BLOCK_SIZE_SP : TCU_WG_RS2_WIDTH_DENSE)
+        ? ((TCU_WG_RS2_WIDTH_SP > TCU_WG_RS2_WIDTH_DENSE) ? TCU_WG_RS2_WIDTH_SP : TCU_WG_RS2_WIDTH_DENSE)
         : TCU_WG_RS2_WIDTH_DENSE;
 
     localparam TCU_MIN_FMT_WIDTH = 4; //int4
@@ -322,6 +334,15 @@ package VX_tcu_pkg;
         endcase
     endfunction
 
+    // The same block, as a log2 so the scale index is a shift (TMEM builds).
+    function automatic logic [2:0] mx_scale_block_lg2(input logic [TCU_FMT_WIDTH-1:0] fmt);
+        case (fmt)
+            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID: return 3'd5;
+            TCU_NVFP4_ID:                                          return 3'd4;
+            default:                                               return 3'd0;
+        endcase
+    endfunction
+
     function automatic int unsigned mx_scale_blocks_k_words(
         input logic [TCU_FMT_WIDTH-1:0] fmt,
         input int unsigned tile_k_words
@@ -421,6 +442,15 @@ package VX_tcu_pkg;
                 trace_fmt(level, op_args.tcu.fmt_s);
             end
         `endif
+        `ifdef VX_CFG_TCU_TMEM_ENABLE
+            INST_TCU_TMEM_LD: begin `TRACE(level, ("TMEM_LD%s.%0d", op_args.tcu.a_from_smem ? ".R" : "", op_args.tcu.fmt_d)); end
+            INST_TCU_TMEM_ST: begin `TRACE(level, ("TMEM_ST%s.%0d", op_args.tcu.a_from_smem ? ".R" : "", op_args.tcu.fmt_d)); end
+            INST_TCU_TC_CP:   begin `TRACE(level, ("TC_CP")); end
+            INST_TCU_TMEM_ALLOC:   begin `TRACE(level, ("TMEM_ALLOC")); end
+            INST_TCU_TMEM_DEALLOC: begin `TRACE(level, ("TMEM_DEALLOC")); end
+            INST_TCU_TC_MMA:       begin `TRACE(level, ("TC_MMA.%0d", op_args.tcu.fmt_d)); end
+            INST_TCU_TC_COMMIT:    begin `TRACE(level, ("TC_COMMIT")); end
+        `endif
         `ifdef VX_CFG_TCU_SPARSE_ENABLE
             INST_TCU_WMMA_SP: begin
                 `TRACE(level, ("WMMA.SP."));
@@ -447,6 +477,45 @@ package VX_tcu_pkg;
     endtask
 `endif
 
+    // A TCU block's execute payload, as VX_execute_if #(.NUM_LANES(NUM_TCU_LANES))
+    // carries it, for the TMEM engine's job ports.
+    typedef struct packed {
+        logic [UUID_WIDTH-1:0]           uuid;
+        logic [NW_WIDTH-1:0]             wid;
+        logic [NCTA_WIDTH-1:0]           cta_id;
+        logic [`VX_CFG_NUM_TCU_LANES-1:0] tmask;
+        logic [`LOG2UP(`VX_CFG_NUM_THREADS / `VX_CFG_NUM_TCU_LANES)-1:0] pid;
+        logic                            sop;
+        logic                            eop;
+        logic [PC_BITS-1:0]              PC;
+        logic                            wb;
+        logic [NUM_XREGS-1:0]            wr_xregs;
+        logic [NUM_REGS_BITS-1:0]        rd;
+        logic [BYTESEL_BITS-1:0]         bytesel;
+    } tcu_header_t;
+
+    typedef struct packed {
+        tcu_header_t                     header;
+        logic [INST_OP_BITS-1:0]         op_type;
+        op_args_t                        op_args;
+        logic [`VX_CFG_NUM_TCU_LANES-1:0][`VX_CFG_XLEN-1:0] rs1_data;
+        logic [`VX_CFG_NUM_TCU_LANES-1:0][`VX_CFG_XLEN-1:0] rs2_data;
+        logic [`VX_CFG_NUM_TCU_LANES-1:0][`VX_CFG_XLEN-1:0] rs3_data;
+    } tcu_execute_t;
+
+    typedef struct packed {
+        tcu_header_t                     header;
+        logic [`VX_CFG_NUM_TCU_LANES-1:0][`VX_CFG_XLEN-1:0] data;
+    } tcu_result_t;
+
+    // N step width of a tile-buffer request: a tensor op walks up to 128
+    // fragments; a WGMMA at most 16 N steps.
+    localparam TCU_TBUF_N_W = `VX_CFG_TCU_TMEM_ENABLED ? 8 : 4;
+
+    // The MMA micro-ops a tcu_core admits in flight: its FEDP latency plus the
+    // issue stage, rounded up to a power of two.
+    localparam TCU_CORE_ADMIT_DEPTH = 1 << $clog2(`VX_CFG_TCU_LATENCY + 1);
+
     // tcu_tbuf_req_t — per-block uop request packed for VX_tcu_tbuf.
     // `valid` is pre-gated to WGMMA and masked by `cta_conflict`.
     typedef struct packed {
@@ -455,7 +524,7 @@ package VX_tcu_pkg;
         logic [NW_WIDTH-1:0]        wid;
         logic [NCTA_WIDTH-1:0]      cta_id;
         logic [3:0]                 step_m;
-        logic [3:0]                 step_n;
+        logic [TCU_TBUF_N_W-1:0]    step_n;
         logic [3:0]                 step_k;
         logic [1:0]                 cd_nregs;
         logic [`VX_CFG_XLEN-1:0]    desc_a;
