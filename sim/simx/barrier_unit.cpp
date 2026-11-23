@@ -89,7 +89,7 @@ void BarrierUnit::gbar_complete(uint32_t bar_id, uint32_t count, uint32_t lag) {
   barrier.phase ^= 1u;
 }
 
-// The kernel names the phase it arrives in, so a barrier reused before its
+// When specified, the kernel names the phase it arrives in, so a barrier reused before its
 // previous generation completed, or with a lost or extra arrival, is caught here.
 void BarrierUnit::posted_arrive(const BarArrive &req) {
   if (barriers_.at(req.bar_id).arrived) {
@@ -97,7 +97,7 @@ void BarrierUnit::posted_arrive(const BarArrive &req) {
               << core_->id() << ", wid=" << req.wid << ", bar_id=" << req.bar_id << std::endl;
     std::abort();
   }
-  if (this->get_phase(req.bar_id) != req.phase) {
+  if (req.check_phase && this->get_phase(req.bar_id) != req.phase) {
     std::cerr << "*** posted arrival phase mismatch: core=" << core_->id() << ", wid=" << req.wid
               << ", bar_id=" << req.bar_id << ", expected=" << req.phase << std::endl;
     std::abort();

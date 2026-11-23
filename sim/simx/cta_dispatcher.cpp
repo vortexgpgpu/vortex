@@ -11,13 +11,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <VX_types.h>
 #include "cta_dispatcher.h"
-#include <lmem_slot.h>
 #include "core.h"
 #include <VX_config.h>
+#include <VX_types.h>
+#include <algorithm>
 #include <cassert>
 #include <iostream>
+#include <lmem_slot.h>
 
 using namespace vortex;
 
@@ -204,6 +205,9 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     // same way to stay consistent.
     uint32_t stride = lmem_slot_pitch(next.lmem_size);
     uint32_t max_slots = usable_slots(stride);
+    if (next.slot_limit != 0) {
+      max_slots = std::min(max_slots, next.slot_limit);
+    }
 
     uint32_t k = next.cluster_dim[0]
                * next.cluster_dim[1]
@@ -351,7 +355,9 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
   bool cluster_follower = !cta_.is_first_of_cluster
                        && (cta_.cluster_dim[0] * cta_.cluster_dim[1] * cta_.cluster_dim[2]) > 1;
   uint32_t run_slice = (cta_slice_ + rank_) % VX_CFG_ISSUE_WIDTH;
-  if (first_launch && cluster_follower) {
+  if (first_launch && cta_.align_slice_zero) {
+    run_slice = 0;
+  } else if (first_launch && cluster_follower) {
     run_slice = slice_rr_;
   } else if (first_launch) {
     for (uint32_t o = 0; o < VX_CFG_ISSUE_WIDTH; ++o) {

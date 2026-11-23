@@ -630,12 +630,15 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     // packed FP loads
     is_fp = (funct7 == 0x4) && (funct3 == 1 || funct3 == 2);
   #ifdef VX_CFG_EXT_TCU_ENABLE
+#ifdef VX_CFG_TCU_TMEM_ENABLE
+    is_fp |= (funct7 == 0x5) && (funct3 == 0 || funct3 == 1 || funct3 == 4 || funct3 == 5);
+#endif
     // MMA; its metadata load names no FP register
-  #ifdef TCU_META_ENABLE
+#ifdef TCU_META_ENABLE
     is_fp |= (funct7 == 0x2) && (funct3 != 2);
-  #else
+#else
     is_fp |= (funct7 == 0x2);
-  #endif
+#endif
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
     is_fp &= !((funct7 == 0x2) && (funct3 == 3 || funct3 == 4)); // WG_COMMIT, WG_WAIT
 #endif
@@ -1255,6 +1258,10 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
 #endif
   #ifdef VX_CFG_EXT_TCU_ENABLE
     case 2: {
+#ifndef VX_CFG_TCU_WMMA_ENABLE
+      std::cout << "Error: per-warp MMA or TCU_LD without VX_CFG_TCU_WMMA_ENABLE" << std::endl;
+      std::abort();
+#endif
       if (!VX_CFG_TCU_SPARSE_ENABLED && funct3 <= 1 && (rs2 & 1) != 0) { // sparse WMMA/WGMMA
         return this->illegal(uuid, is_rvc);
       }
@@ -1264,27 +1271,33 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         uint32_t fmt_d = rd, fmt_s = rs1;
         bool is_sparse = (rs2 & 1) != 0;
         instr->set_op_type(is_sparse ? TcuType::WMMA_SP : TcuType::WMMA);
-        instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0});
+        instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 0, 0, 0});
         instr->set_fcsr_use(tcu_meta_reads(fmt_s, is_sparse), 0);
         instr->set_macro_op();
       } break;
-    #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
       case 1: { // WGMMA — single macro Instr, sequencer expands to micro-ops
+#ifdef VX_CFG_TCU_TMEM_ENABLE
+        // A tensor-memory build has no warp WGMMA: the TCU's MMAs are tc.mma.
+        std::cout << "Error: WGMMA in a tensor-memory build" << std::endl;
+        std::abort();
+#endif
         uint32_t fmt_d = rd, fmt_s = rs1;
         bool is_sparse = (rs2 & 1) != 0;
         uint32_t cd_nregs = (rs2 >> 1) & 0x3;
         bool is_a_smem = (rs2 >> 3) & 1;
         instr->set_op_type(is_sparse ? TcuType::WGMMA_SP : TcuType::WGMMA);
-        instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0});
+        instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 0, 0, 0});
         instr->set_fcsr_use(tcu_meta_reads(fmt_s, is_sparse), 0);
         instr->set_macro_op();
       } break;
+#ifndef VX_CFG_TCU_TMEM_ENABLE
       case 3: { // WG_COMMIT
         if (rd != 0) {
           return this->illegal(uuid, is_rvc);
         }
         instr->set_op_type(TcuType::WG_COMMIT);
-        instr->set_args(IntrTcuArgs{0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        instr->set_args(IntrTcuArgs{});
         instr->set_src_reg(0, rs1, RegType::Integer);
         instr->set_src_reg(1, rs2, RegType::Integer);
       } break;
@@ -1299,13 +1312,14 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_src_reg(1, rs2, RegType::Integer);
         instr->set_wstall(true);
         break;
+#endif // VX_CFG_TCU_TMEM_ENABLE
 #endif // VX_CFG_TCU_WGMMA_ENABLE
 #ifdef TCU_META_ENABLE
       case 2: { // TCU_LD — rd[4] selects sparse/MX metadata namespace.
         uint32_t fmt_s = rs2;
         uint32_t slot  = rd;
         instr->set_op_type(TcuType::TCU_LD);
-        instr->set_args(IntrTcuArgs{0, 0, fmt_s, slot, 0, 0, 0, 0, 0, 0});
+        instr->set_args(IntrTcuArgs{0, 0, fmt_s, slot, 0, 0, 0, 0, 0, 0, 0, 0, 0});
         // rs1 holds the warp-broadcast base address (real I-reg read).
         instr->set_src_reg(0, rs1, RegType::Integer);
         instr->set_fcsr_use(0, (rd & 0x10) ? Instr::FCSR_FRM : Instr::FCSR_FFLAGS);
@@ -1319,6 +1333,68 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     case 2:
       std::cout << "Error: TCU instruction on a core built without VX_CFG_EXT_TCU_ENABLE" << std::endl;
       std::abort();
+#endif
+#ifdef VX_CFG_TCU_TMEM_ENABLE
+    case 5: {
+      instr->set_fu_type(FUType::TCU);
+      IntrTcuArgs args{};
+      switch (funct3) {
+      case 0: // TMEM_LD fd, (rs1), n: rd = first FP destination, rs2 = n-1
+      case 4: // TMEM_LD.F: fragment shape
+        args.fmt_d = rd;
+        args.tmem_row = (funct3 == 4);
+        args.tmem_n = rs2 + 1;
+        instr->set_op_type(TcuType::TMEM_LD);
+        instr->set_src_reg(0, rs1, RegType::Integer);
+        instr->set_macro_op();
+        break;
+      case 1: // TMEM_ST fs, (rs1), n: rd = first FP source, rs2 = n-1
+      case 5: // TMEM_ST.F: fragment shape
+        args.fmt_s = rd;
+        args.tmem_row = (funct3 == 5);
+        args.tmem_n = rs2 + 1;
+        instr->set_op_type(TcuType::TMEM_ST);
+        instr->set_src_reg(0, rs1, RegType::Integer);
+        instr->set_macro_op();
+        break;
+      case 6: // TMEM_ALLOC rd, rs1: rs1 columns
+        instr->set_op_type(TcuType::TMEM_ALLOC);
+        instr->set_dest_reg(rd, RegType::Integer);
+        instr->set_src_reg(0, rs1, RegType::Integer);
+        break;
+      case 7: // TMEM_DEALLOC rs1, rs2: rs2 columns from column rs1
+        instr->set_op_type(TcuType::TMEM_DEALLOC);
+        instr->set_src_reg(0, rs1, RegType::Integer);
+        instr->set_src_reg(1, rs2, RegType::Integer);
+        break;
+      default:
+        return this->illegal(uuid, is_rvc);
+      }
+      instr->set_args(args);
+    } break;
+    case 6: { // tcgen05-style async tensor ops
+      instr->set_fu_type(FUType::TCU);
+      IntrTcuArgs args{};
+      switch (funct3) {
+      case 1: // TC_COMMIT rs1, rs2: barrier id, arrival count
+        instr->set_op_type(TcuType::TC_COMMIT);
+        instr->set_src_reg(1, rs2, RegType::Integer);
+        break;
+      case 2: // TC_CP rs1, rs2: {columns, taddr}, source
+        instr->set_op_type(TcuType::TC_CP);
+        instr->set_src_reg(1, rs2, RegType::Integer);
+        break;
+      case 4: // TC_MMA rs1, rs2, rs3 (rd field): instruction descriptor, A, B
+        instr->set_op_type(TcuType::TC_MMA);
+        instr->set_src_reg(1, rs2, RegType::Integer);
+        instr->set_src_reg(2, rd, RegType::Integer);
+        break;
+      default:
+        return this->illegal(uuid, is_rvc);
+      }
+      instr->set_src_reg(0, rs1, RegType::Integer);
+      instr->set_args(args);
+    } break;
 #endif
     case 4: { // Load/Store Packing extensions — macro-ops, sequencer expands to N single-elem uops
       instr->set_fu_type(FUType::LSU);
@@ -1618,10 +1694,10 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
   bool fs_dirty = (instr->get_dest_reg().type == RegType::Float)
                || (is_fp && instr->fcsr_writes() != 0);
 #ifdef VX_CFG_EXT_TCU_ENABLE
-  // a tensor MMA writes its result fragment to FP registers
+  // Macro-ops name their FP destinations only after expansion.
   auto op_type = instr->get_op_type();
   if (auto tcu = std::get_if<TcuType>(&op_type)) {
-    fs_dirty |= (*tcu != TcuType::TCU_LD) && (*tcu != TcuType::WG_COMMIT);
+    fs_dirty |= tcu_is_wmma(*tcu) || tcu_is_wgmma(*tcu) || *tcu == TcuType::TMEM_LD;
   }
 #endif
   instr->set_fs_dirty(fs_dirty);

@@ -324,6 +324,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
     // kernel==NULL and args_host==NULL are the analogous PC / ARG hatches.
     const uint32_t ndim      = info->ndim;
     const uint32_t lmem_size = info->lmem_size;
+    const uint32_t tmem_cols = info->tmem_cols;
     std::array<uint32_t, 3> grid_in  = {1, 1, 1};
     std::array<uint32_t, 3> block_in = {1, 1, 1};
     for (uint32_t i = 0; i < ndim; ++i) {
@@ -380,72 +381,77 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
 
     Command cmd;
     cmd.queued_ns = now_ns();
-    cmd.work = [this, kernel, ndim, lmem_size, grid_in, block_in, lg_in,
-                args_blob = std::move(args_blob)](uint64_t* s, uint64_t* e) {
-        // Launch PCs, derived from the retained kernel handle. has_kernel is
-        // false on the legacy escape hatch (caller pre-programmed the DCRs).
-        // kernel_pc  → KERNEL_ENTRY: the selected kernel's function entry,
-        //              read back per-CTA via VX_CSR_CTA_ENTRY.
-        // program_pc → STARTUP_ADDR: the program image base where every warp
-        //              begins executing (__vx_cta_entry is linked there).
-        // Both are XLEN-wide (64-bit on build64) and split across the
-        // paired *_ADDR0/1 / *_ENTRY0/1 DCRs below.
-        const bool     has_kernel = (kernel != nullptr);
-        const uint64_t kernel_pc  = has_kernel ? kernel->pc() : 0;
-        const uint64_t program_pc = has_kernel ? kernel->module()->base_address() : 0;
-        // ---- Compute the full KMU descriptor (block_size, warp_step).
-        uint64_t num_threads = 0, num_warps = 0;
-        if (ndim > 0) {
-            auto r = device_->query_caps(VX_CAPS_NUM_THREADS, &num_threads);
-            if (r != VX_SUCCESS) {
-                if (kernel) kernel->release();
-                *s = *e = now_ns(); return r;
-            }
-            r = device_->query_caps(VX_CAPS_NUM_WARPS, &num_warps);
-            if (r != VX_SUCCESS) {
-                if (kernel) kernel->release();
-                *s = *e = now_ns(); return r;
-            }
+    cmd.work = [this, kernel, ndim, lmem_size, tmem_cols, grid_in, block_in, lg_in,
+                args_blob = std::move(args_blob)](uint64_t *s, uint64_t *e) {
+      // Launch PCs, derived from the retained kernel handle. has_kernel is
+      // false on the legacy escape hatch (caller pre-programmed the DCRs).
+      // kernel_pc  → KERNEL_ENTRY: the selected kernel's function entry,
+      //              read back per-CTA via VX_CSR_CTA_ENTRY.
+      // program_pc → STARTUP_ADDR: the program image base where every warp
+      //              begins executing (__vx_cta_entry is linked there).
+      // Both are XLEN-wide (64-bit on build64) and split across the
+      // paired *_ADDR0/1 / *_ENTRY0/1 DCRs below.
+      const bool has_kernel = (kernel != nullptr);
+      const uint64_t kernel_pc = has_kernel ? kernel->pc() : 0;
+      const uint64_t program_pc = has_kernel ? kernel->module()->base_address() : 0;
+      // ---- Compute the full KMU descriptor (block_size, warp_step).
+      uint64_t num_threads = 0, num_warps = 0;
+      if (ndim > 0) {
+        auto r = device_->query_caps(VX_CAPS_NUM_THREADS, &num_threads);
+        if (r != VX_SUCCESS) {
+          if (kernel)
+            kernel->release();
+          *s = *e = now_ns();
+          return r;
         }
-        uint32_t eff_block[3] = {1, 1, 1};
-        for (uint32_t i = 0; i < ndim; ++i) eff_block[i] = block_in[i];
-        uint32_t block_size = 1;
-        for (uint32_t i = 0; i < ndim; ++i) block_size *= eff_block[i];
-        const uint32_t tpw = (uint32_t)num_threads;
-        const uint32_t ws_x = (ndim >= 1 && eff_block[0]) ?
-                                tpw % eff_block[0] : 0;
-        const uint32_t ws_y = (ndim >= 2 && eff_block[1]) ?
-                                (tpw / eff_block[0]) % eff_block[1] : 0;
-        const uint32_t ws_z = (ndim >= 3 && eff_block[2]) ?
-                                (tpw / (eff_block[0] * eff_block[1]))
-                                  % eff_block[2] : 0;
-
-        // ---- Stage the kernel-args blob into a device scratch slot.
-        // Empty blob → caller pre-programmed the ARG DCRs (legacy path).
-        uint64_t args_addr   = 0;
-        bool     args_pooled = false;
-        bool     args_clean  = false;
-        bool     args_staged = !args_blob.empty();
-        if (args_staged) {
-            auto r = device_->args_slot_acquire(args_blob.size(),
-                                                &args_addr, &args_pooled, &args_clean);
-            if (r != VX_SUCCESS) {
-                if (kernel) kernel->release();
-                *s = *e = now_ns(); return r;
-            }
-            r = device_->dev_write(args_addr, args_blob.data(),
-                                   args_blob.size(), args_clean);
-            if (r != VX_SUCCESS) {
-                device_->args_slot_release(args_addr, args_pooled);
-                if (kernel) kernel->release();
-                *s = *e = now_ns();
-                return r;
-            }
+        r = device_->query_caps(VX_CAPS_NUM_WARPS, &num_warps);
+        if (r != VX_SUCCESS) {
+          if (kernel)
+            kernel->release();
+          *s = *e = now_ns();
+          return r;
         }
+      }
+      uint32_t eff_block[3] = {1, 1, 1};
+      for (uint32_t i = 0; i < ndim; ++i)
+        eff_block[i] = block_in[i];
+      uint32_t block_size = 1;
+      for (uint32_t i = 0; i < ndim; ++i)
+        block_size *= eff_block[i];
+      const uint32_t tpw = (uint32_t)num_threads;
+      const uint32_t ws_x = (ndim >= 1 && eff_block[0]) ? tpw % eff_block[0] : 0;
+      const uint32_t ws_y = (ndim >= 2 && eff_block[1]) ? (tpw / eff_block[0]) % eff_block[1] : 0;
+      const uint32_t ws_z = (ndim >= 3 && eff_block[2]) ? (tpw / (eff_block[0] * eff_block[1])) % eff_block[2] : 0;
 
-        vx_result_t r;
-        {
-            std::lock_guard<std::mutex> g(enqueue_mu_);
+      // ---- Stage the kernel-args blob into a device scratch slot.
+      // Empty blob → caller pre-programmed the ARG DCRs (legacy path).
+      uint64_t args_addr = 0;
+      bool args_pooled = false;
+      bool args_clean = false;
+      bool args_staged = !args_blob.empty();
+      if (args_staged) {
+        auto r = device_->args_slot_acquire(args_blob.size(),
+                                            &args_addr, &args_pooled, &args_clean);
+        if (r != VX_SUCCESS) {
+          if (kernel)
+            kernel->release();
+          *s = *e = now_ns();
+          return r;
+        }
+        r = device_->dev_write(args_addr, args_blob.data(),
+                               args_blob.size(), args_clean);
+        if (r != VX_SUCCESS) {
+          device_->args_slot_release(args_addr, args_pooled);
+          if (kernel)
+            kernel->release();
+          *s = *e = now_ns();
+          return r;
+        }
+      }
+
+      vx_result_t r;
+      {
+        std::lock_guard<std::mutex> g(enqueue_mu_);
 
             // Program the KMU DCRs via CMD_DCR_WRITE descriptors through
             // the CP ring. has_kernel / args_staged false → caller
@@ -460,54 +466,60 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                     return _r;                                                \
                 }                                                             \
             } while (0)
-            if (has_kernel) {
-                WR(VX_DCR_KMU_STARTUP_ADDR0, program_pc & 0xffffffffu);
-                WR(VX_DCR_KMU_STARTUP_ADDR1, program_pc >> 32);
-                WR(VX_DCR_KMU_KERNEL_ENTRY0, kernel_pc & 0xffffffffu);
-                WR(VX_DCR_KMU_KERNEL_ENTRY1, kernel_pc >> 32);
-            }
-            if (args_staged) {
-                WR(VX_DCR_KMU_STARTUP_ARG0, args_addr & 0xffffffffu);
-                WR(VX_DCR_KMU_STARTUP_ARG1, args_addr >> 32);
-            }
-
-            if (ndim > 0) {
-                WR(VX_DCR_KMU_BLOCK_DIM_X, eff_block[0]);
-                WR(VX_DCR_KMU_BLOCK_DIM_Y, eff_block[1]);
-                WR(VX_DCR_KMU_BLOCK_DIM_Z, eff_block[2]);
-                WR(VX_DCR_KMU_GRID_DIM_X,  grid_in[0]);
-                WR(VX_DCR_KMU_GRID_DIM_Y,  ndim >= 2 ? grid_in[1] : 1);
-                WR(VX_DCR_KMU_GRID_DIM_Z,  ndim >= 3 ? grid_in[2] : 1);
-                WR(VX_DCR_KMU_LMEM_SIZE,   lmem_size);
-                WR(VX_DCR_KMU_BLOCK_SIZE,  block_size);
-                WR(VX_DCR_KMU_WARP_STEP_X, ws_x);
-                WR(VX_DCR_KMU_WARP_STEP_Y, ws_y);
-                WR(VX_DCR_KMU_WARP_STEP_Z, ws_z);
-                WR(VX_DCR_KMU_CLUSTER_DIM_X, lg_in[0]);
-                WR(VX_DCR_KMU_CLUSTER_DIM_Y, lg_in[1]);
-                WR(VX_DCR_KMU_CLUSTER_DIM_Z, lg_in[2]);
-            }
-            #undef WR
-
-            *s = now_ns();
-            // cp_submit_launch posts CMD_LAUNCH and polls Q_SEQNUM until
-            // the engine retires (the engine retires only after Vortex
-            // signals done, so Q_SEQNUM advance means the kernel
-            // finished).
-            r = device_->cp_submit_launch();
-            *e = now_ns();
+        if (has_kernel) {
+          WR(VX_DCR_KMU_STARTUP_ADDR0, program_pc & 0xffffffffu);
+          WR(VX_DCR_KMU_STARTUP_ADDR1, program_pc >> 32);
+          WR(VX_DCR_KMU_KERNEL_ENTRY0, kernel_pc & 0xffffffffu);
+          WR(VX_DCR_KMU_KERNEL_ENTRY1, kernel_pc >> 32);
+        }
+        if (args_staged) {
+          WR(VX_DCR_KMU_STARTUP_ARG0, args_addr & 0xffffffffu);
+          WR(VX_DCR_KMU_STARTUP_ARG1, args_addr >> 32);
         }
 
-        // Launch retired — the kernel has consumed its args. Return the
-        // scratch slot to the pool for the next launch.
-        if (args_staged)
-            device_->args_slot_release(args_addr, args_pooled);
-        if (kernel) kernel->release();
-        return r;
+        if (ndim > 0) {
+          WR(VX_DCR_KMU_BLOCK_DIM_X, eff_block[0]);
+          WR(VX_DCR_KMU_BLOCK_DIM_Y, eff_block[1]);
+          WR(VX_DCR_KMU_BLOCK_DIM_Z, eff_block[2]);
+          WR(VX_DCR_KMU_GRID_DIM_X, grid_in[0]);
+          WR(VX_DCR_KMU_GRID_DIM_Y, ndim >= 2 ? grid_in[1] : 1);
+          WR(VX_DCR_KMU_GRID_DIM_Z, ndim >= 3 ? grid_in[2] : 1);
+          WR(VX_DCR_KMU_LMEM_SIZE, lmem_size);
+          WR(VX_DCR_KMU_BLOCK_SIZE, block_size);
+          WR(VX_DCR_KMU_WARP_STEP_X, ws_x);
+          WR(VX_DCR_KMU_WARP_STEP_Y, ws_y);
+          WR(VX_DCR_KMU_WARP_STEP_Z, ws_z);
+          WR(VX_DCR_KMU_CLUSTER_DIM_X, lg_in[0]);
+          WR(VX_DCR_KMU_CLUSTER_DIM_Y, lg_in[1]);
+          WR(VX_DCR_KMU_CLUSTER_DIM_Z, lg_in[2]);
+          if (tmem_cols != 0 || device_->tmem_cols_dcr != 0) {
+            WR(VX_DCR_KMU_TMEM_COLS, tmem_cols);
+            device_->tmem_cols_dcr = tmem_cols;
+          }
+        }
+#undef WR
+
+        *s = now_ns();
+        // cp_submit_launch posts CMD_LAUNCH and polls Q_SEQNUM until
+        // the engine retires (the engine retires only after Vortex
+        // signals done, so Q_SEQNUM advance means the kernel
+        // finished).
+        r = device_->cp_submit_launch();
+        *e = now_ns();
+      }
+
+      // Launch retired — the kernel has consumed its args. Return the
+      // scratch slot to the pool for the next launch.
+      if (args_staged)
+        device_->args_slot_release(args_addr, args_pooled);
+      if (kernel)
+        kernel->release();
+      return r;
     };
-    auto r = this->enqueue(std::move(cmd), nw, w, out);
-    if (r != VX_SUCCESS && kernel) kernel->release();
-    return r;
+  auto r = this->enqueue(std::move(cmd), nw, w, out);
+  if (r != VX_SUCCESS && kernel)
+    kernel->release();
+  return r;
 }
 
 namespace {
@@ -534,6 +546,7 @@ struct CmdRec {
     std::vector<uint8_t>   args;
     uint32_t               ndim      = 0;
     uint32_t               lmem_size = 0;
+    uint32_t tmem_cols = 0;
     std::array<uint32_t,3> grid      = {1, 1, 1};
     std::array<uint32_t,3> block     = {1, 1, 1};
     std::array<uint32_t,3> cluster   = {1, 1, 1};
@@ -707,6 +720,7 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
             }
             r.ndim      = info->ndim;
             r.lmem_size = info->lmem_size;
+            r.tmem_cols = info->tmem_cols;
             uint64_t block_size = 1;
             for (uint32_t d = 0; d < info->ndim; ++d) {
                 r.grid [d] = info->grid_dim [d];
@@ -817,6 +831,10 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
             put(VX_DCR_KMU_CLUSTER_DIM_X, rec.cluster[0]);
             put(VX_DCR_KMU_CLUSTER_DIM_Y, rec.cluster[1]);
             put(VX_DCR_KMU_CLUSTER_DIM_Z, rec.cluster[2]);
+            if (rec.tmem_cols != 0 || device_->tmem_cols_dcr != 0) {
+              put(VX_DCR_KMU_TMEM_COLS, rec.tmem_cols);
+              device_->tmem_cols_dcr = rec.tmem_cols;
+            }
         }
         qmd[0] = uint32_t((qmd.size() - 2) / 2);   // pair count
 

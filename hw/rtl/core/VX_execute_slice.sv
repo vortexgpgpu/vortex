@@ -80,11 +80,16 @@ import VX_tcu_pkg::*;
     input wire              tcu_bbuf_ready,
     input wire              tcu_cta_conflict,
     VX_mem_bus_if.master    tcu_abuf_lmem_if,
+`ifdef TCU_WARP_WGMMA
     VX_txbar_bus_if.master  tcu_txbar_bus_if,
+`endif
 `ifdef PERF_ENABLE
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_stalls,
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads,
 `endif
+`endif
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+    VX_tcu_job_if.block     tcu_job_if,
 `endif
 
     // SFU warp control and CSRs
@@ -394,11 +399,16 @@ import VX_tcu_pkg::*;
         .bbuf_ready       (tcu_bbuf_ready),
         .cta_conflict     (tcu_cta_conflict),
         .abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef TCU_WARP_WGMMA
         .txbar_bus_if     (tcu_txbar_bus_if),
+    `endif
     `ifdef PERF_ENABLE
         .abuf_stalls      (tcu_abuf_stalls),
         .abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
+    `endif
+    `ifdef VX_CFG_TCU_TMEM_ENABLE
+        .job_if           (tcu_job_if),
     `endif
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (lsu_tcu_mem_if),

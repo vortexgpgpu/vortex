@@ -12,6 +12,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Every hardware profile builds in CI (`profiles`).** One SimX case per `profiles/*.json` runs vecadd and sgemm on one SM, when
   a diff touches `profiles/`, `VX_config.toml` or `sim/simx/` (`trigger: profile`); lint requires a case for each profile. See
   [CI design](docs/designs/continuous_integration.md) §3.6.
+- **[Tensor memory](docs/designs/tensor_memory.md) (`VX_CFG_TCU_TMEM_ENABLE`, off).** The `tc.*` engine accumulates in
+  per-core storage so a warp can issue matrix operations without holding the output tile in registers. The default
+  capacity is 128 columns. TMEM builds can omit warp MMAs by disabling `VX_CFG_TCU_WMMA_ENABLE` (on by default).
 - **LMEM bank-sharing counters.** `--perf=16` also prints a `dxa-lmem` line (MPM CSRs 0xB0D-0xB12, RTL and SimX, summed over
   the cores): the bank rows the LSU passes, DXA row writes and TCU row reads got, and the cycles each lost to another. See
   [DXA doc](docs/designs/dxa_async_copy_multicast.md) §2.

@@ -42,6 +42,13 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire [TCU_TC_K-1:0][7:0][5:0] sp_sel,
     input wire [TCU_TC_K-1:0][31:0]     b_col_1,
     input wire [TCU_TC_K-1:0][31:0]     b_col_2,
+`ifdef TCU_SP_FULLK
+    // a full-K sparse step's upper FEDP half: its selects and candidate words
+    input wire                          sp_hi_en,
+    input wire [TCU_TC_K-1:0][7:0][5:0] sp_sel_hi,
+    input wire [TCU_TC_K-1:0][31:0]     b_col_1_hi,
+    input wire [TCU_TC_K-1:0][31:0]     b_col_2_hi,
+`endif
 `endif
     input wire [31:0]                   c_val,
 `ifdef VX_CFG_TCU_MX_ENABLE
@@ -82,9 +89,27 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         if (k_idx < TCU_TC_K) begin : g_lo
             assign b_col[k_idx] = is_sparse ? b_col_sparse[k_idx] : b_col_dense[k_idx];
         end else begin : g_hi
+        `ifdef TCU_SP_FULLK
+            assign b_col[k_idx] = is_sparse ? b_col_sparse_hi[k_idx - TCU_TC_K] : b_col_dense[k_idx];
+        `else
             assign b_col[k_idx] = is_sparse ? 32'b0 : b_col_dense[k_idx];
+        `endif
         end
     end
+
+`ifdef TCU_SP_FULLK
+    `STATIC_ASSERT (FEDP_K == 2 * TCU_TC_K, ("a full-K sparse step requires VX_CFG_TCU_FEDP2K"))
+    wire [TCU_TC_K-1:0][31:0] b_col_sel_hi, b_col_sparse_hi;
+    VX_tcu_sp_mux #(
+        .INSTANCE_ID (INSTANCE_ID)
+    ) tcu_sp_mux_hi (
+        .sel       (sp_sel_hi),
+        .b_col_in1 (b_col_1_hi),
+        .b_col_in2 (b_col_2_hi),
+        .b_col_out (b_col_sel_hi)
+    );
+    assign b_col_sparse_hi = sp_hi_en ? b_col_sel_hi : '0;
+`endif
 
 `ifdef VX_TCU_LD_TRACE
     // GATHER trace: GATHER,wid,step_m,step_n,i,k,bword0,bword1,lo,hi,gathered

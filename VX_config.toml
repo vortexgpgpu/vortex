@@ -150,6 +150,10 @@ error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the
 rule = "expr: $VX_CFG_ICACHE_L0_FETCH_GROUP == 1 or ($VX_CFG_ICACHE_L0_FETCH_GROUP == 2 and $VX_CFG_ICACHE_L0_ENABLE and not $VX_CFG_EXT_C_ENABLE)"
 error = "VX_CFG_ICACHE_L0_FETCH_GROUP is 1 or 2, and 2 requires VX_CFG_ICACHE_L0_ENABLE and no VX_CFG_EXT_C_ENABLE"
 
+[[check]]
+rule = "expr: not ($VX_CFG_TCU_SWIZZLE_ENABLE and $VX_CFG_TCU_TMEM_ENABLE)"
+error = "TCU_SWIZZLE_ENABLE requires warp-issued WGMMA and cannot be combined with TCU_TMEM_ENABLE"
+
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
 VX_CFG_NUM_WARPS = 4
@@ -780,6 +784,14 @@ VX_CFG_TCU_ALIGN_BITS_FP16 = 24
 VX_CFG_TCU_ALIGN_BITS_FP8 = 24
 # Derived: the physical aligned-window width, never below the multipliers' 24.
 VX_CFG_TCU_ALIGN_BITS_MAX = "expr: max(24, max($VX_CFG_TCU_ALIGN_BITS_TF32, max($VX_CFG_TCU_ALIGN_BITS_FP16, $VX_CFG_TCU_ALIGN_BITS_FP8)))"
+# Tensor memory: a per-core accumulator of (TCU blocks x WGMMA M) lanes by
+# TMEM_COLS 32-bit columns, written by the TCU's single-thread MMA engine.
+VX_CFG_TCU_TMEM_ENABLE = false
+VX_CFG_TCU_TMEM_COLS = 128
+# Per-warp MMAs (tcu.wmma, and tcu.ld for their sparse and MX metadata). A
+# tensor-memory build can drop them, as its MMAs are tc.mma: the TCU then keeps
+# no register-operand path, result landing queue or metadata store.
+VX_CFG_TCU_WMMA_ENABLE = true
 
 [dxa]
 # DXA: copy workers in each socket's DXA engine (one engine per socket).

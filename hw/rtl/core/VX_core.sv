@@ -85,10 +85,12 @@ import VX_tcu_pkg::*;
     VX_txbar_bus_if     dxa_txbar_bus_if();
 `endif
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef TCU_WARP_WGMMA
     VX_txbar_bus_if     tcu_block_txbar_bus_if[`VX_CFG_NUM_TCU_BLOCKS]();
+`endif
 
     // The barrier unit's posted updates: with DXA its completions, first, then
-    // the WG_COMMIT arrivals. The DXA completion queue does not wait, so it
+    // the WG_COMMIT or tc.commit arrivals. The DXA completion queue does not wait, so it
     // has fixed priority; a TCU block holds its commits while its arrivals wait.
     localparam TXBAR_TCU_IDX = `VX_CFG_EXT_DXA_ENABLED;
     VX_txbar_bus_if     txbar_bus_in_if[TXBAR_TCU_IDX + 1]();
@@ -390,6 +392,17 @@ import VX_tcu_pkg::*;
 
     cta_bcast_t cta_bcast;
 
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+    VX_tcu_bar_if       tcu_bar_if();
+    assign txbar_bus_in_if[TXBAR_TCU_IDX].valid          = tcu_bar_if.req_valid;
+    assign txbar_bus_in_if[TXBAR_TCU_IDX].data.addr      = tcu_bar_if.req_data.addr;
+    assign txbar_bus_in_if[TXBAR_TCU_IDX].data.size_m1   = tcu_bar_if.req_data.size_m1;
+    assign txbar_bus_in_if[TXBAR_TCU_IDX].data.is_arrive = 1'b1;
+    assign txbar_bus_in_if[TXBAR_TCU_IDX].data.is_done   = 1'b0;
+    assign txbar_bus_in_if[TXBAR_TCU_IDX].data.phase     = 1'b0;
+    assign tcu_bar_if.req_ready = txbar_bus_in_if[TXBAR_TCU_IDX].ready;
+`endif
+
     VX_scheduler #(
         .INSTANCE_ID (`SFORMATF(("%s-scheduler", INSTANCE_ID)))
     ) scheduler (
@@ -557,6 +570,9 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads;
 `endif
 `endif
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+    VX_tcu_job_if       tcu_job_if [`VX_CFG_NUM_TCU_BLOCKS]();
+`endif
 
     VX_sfu_shared #(
         .INSTANCE_ID (`SFORMATF(("%s-sfu-shared", INSTANCE_ID)))
@@ -596,8 +612,15 @@ import VX_tcu_pkg::*;
         .abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
         .tcu_lmem_if      (tcu_lmem_if),
+    `endif
+    `ifdef TCU_WARP_WGMMA
         .block_txbar_bus_if (tcu_block_txbar_bus_if),
         .txbar_bus_if     (txbar_bus_in_if[TXBAR_TCU_IDX]),
+    `endif
+    `ifdef VX_CFG_TCU_TMEM_ENABLE
+        .job_if           (tcu_job_if),
+        .tcu_bar_if       (tcu_bar_if),
+        .cta_bcast        (cta_bcast),
     `endif
         .clk              (clk),
         .reset            (reset)
@@ -709,11 +732,16 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                 .tcu_cta_conflict     (tcu_cta_conflict[i]),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+            `ifdef TCU_WARP_WGMMA
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
+            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
             `endif
+            `endif
+            `ifdef VX_CFG_TCU_TMEM_ENABLE
+                .tcu_job_if           (tcu_job_if[i]),
             `endif
                 .warp_shared_if       (warp_shared_if[i])
             );
@@ -944,11 +972,16 @@ import VX_tcu_pkg::*;
                     .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                     .tcu_cta_conflict     (tcu_cta_conflict[i]),
                     .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+                `ifdef TCU_WARP_WGMMA
                     .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
+                `endif
                 `ifdef PERF_ENABLE
                     .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                     .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
                 `endif
+                `endif
+                `ifdef VX_CFG_TCU_TMEM_ENABLE
+                    .tcu_job_if           (tcu_job_if[i]),
                 `endif
                     .warp_shared_if       (warp_shared_if[i]),
                     .cta_bcast            (cta_bcast)
@@ -1026,11 +1059,16 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready),
                 .tcu_cta_conflict     (tcu_cta_conflict),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
+            `ifdef TCU_WARP_WGMMA
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if),
+            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads),
             `endif
+            `endif
+            `ifdef VX_CFG_TCU_TMEM_ENABLE
+                .tcu_job_if           (tcu_job_if),
             `endif
             `ifdef VX_CFG_EXT_DXA_ENABLE
                 .dxa_req_bus_if       (block_dxa_req_bus_if),

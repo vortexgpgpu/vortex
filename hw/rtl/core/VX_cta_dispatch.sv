@@ -343,6 +343,8 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     reg  [SLICE_WIDTH-1:0] cta_slice_r;  // the slice of this CTA's rank 0
     wire                   launch_en;
 
+    reg rank_aligned_r;
+
     // Rank 0: the ready slice with no ready slice ahead of it in the rotation,
     // or slice_rr_r for a later cluster member.
     wire first_launch = (cta_rank_r == '0) && !fire_any_r;
@@ -354,7 +356,8 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             for (genvar m = 0; m < NUM_SLICES; ++m) begin : g_ahead
                 assign ahead[m] = (SLICE_WIDTH'(m) - slice_rr_r) < (SLICE_WIDTH'(s) - slice_rr_r);
             end
-            assign first_oh[s] = cta_follow_r ? (SLICE_WIDTH'(s) == slice_rr_r)
+            assign first_oh[s] = rank_aligned_r ? (s == 0)
+                               : cta_follow_r ? (SLICE_WIDTH'(s) == slice_rr_r)
                                               : (slice_ready[s] && ((slice_ready & ahead) == '0));
         end
         logic [SLICE_WIDTH-1:0] first_idx;
@@ -370,6 +373,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         assign first_slice = '0;
         `UNUSED_VAR (slice_rr_r)
         `UNUSED_VAR (cta_follow_r)
+        `UNUSED_VAR (rank_aligned_r)
     end
 
     // A later rank: the slice after the ranks already launched.
@@ -627,7 +631,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // reset the valid bit alone, so an idle beat carries arbitrary bits.
     `RUNTIME_ASSERT(~kmu_bus_if.valid || payload_beat || (stride == 0) || (PROD_W'(stride) <= PROD_W'(LMEM_SIZE)),
         ("%t: %s CTA shared-memory footprint %0d exceeds the %0d-byte capacity; the CTA overruns its slot", $time, INSTANCE_ID, stride, LMEM_SIZE))
-    `RUNTIME_ASSERT(~kmu_bus_if.valid || payload_beat || (usable_therm == lmem_slots_fit(stride)),
+    `RUNTIME_ASSERT(~kmu_bus_if.valid || payload_beat || kmu_slots_valid(kmu_req),
         ("%t: %s slot map %b does not match the %0d-byte CTA footprint", $time, INSTANCE_ID, usable_therm, stride))
 
     // A cluster member's slot base is either the round-robin tail or slot 0: the
@@ -782,6 +786,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             nfired_r        <= '0;
             slice_rr_r      <= '0;
             cta_slice_r     <= '0;
+            rank_aligned_r  <= 1'b0;
             init_cnt_r      <= '0;
             shape_step_r    <= '0;
             shape_dim_r     <= '0;
@@ -866,6 +871,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
                         warp_step_r  <= kmu_req.args.warp_step;
                         cluster_size_r <= kmu_cluster_size;
                         cta_rank_r   <= '0;
+                        rank_aligned_r <= kmu_rank_aligned(kmu_req);
                         group_step_r <= (NUM_LANES == 1) ? kmu_req.args.warp_step : group_step_r;
                         // A new block shape rebuilds the window constants before launching.
                         if (shape_new) begin

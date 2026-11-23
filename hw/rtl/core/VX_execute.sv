@@ -77,11 +77,16 @@ import VX_tcu_pkg::*;
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_bbuf_ready,
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_cta_conflict,
     VX_mem_bus_if.master    tcu_abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS],
+`ifdef TCU_WARP_WGMMA
     VX_txbar_bus_if.master  tcu_txbar_bus_if [`VX_CFG_NUM_TCU_BLOCKS],
+`endif
 `ifdef PERF_ENABLE
     output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_stalls,
     output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads,
 `endif
+`endif
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+    VX_tcu_job_if.block     tcu_job_if [`VX_CFG_NUM_TCU_BLOCKS],
 `endif
 
     // scheduler interfaces
@@ -168,11 +173,16 @@ import VX_tcu_pkg::*;
         .bbuf_ready       (tcu_bbuf_ready),
         .cta_conflict     (tcu_cta_conflict),
         .abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef TCU_WARP_WGMMA
         .txbar_bus_if     (tcu_txbar_bus_if),
+    `endif
     `ifdef PERF_ENABLE
         .abuf_stalls      (tcu_abuf_stalls),
         .abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
+    `endif
+    `ifdef VX_CFG_TCU_TMEM_ENABLE
+        .job_if           (tcu_job_if),
     `endif
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (lsu_tcu_mem_if),

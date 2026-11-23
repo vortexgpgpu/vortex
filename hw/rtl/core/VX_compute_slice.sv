@@ -103,11 +103,16 @@ import VX_tcu_pkg::*;
     input wire              tcu_bbuf_ready,
     input wire              tcu_cta_conflict,
     VX_mem_bus_if.master    tcu_abuf_lmem_if,
+`ifdef TCU_WARP_WGMMA
     VX_txbar_bus_if.master  tcu_txbar_bus_if,
+`endif
 `ifdef PERF_ENABLE
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_stalls,
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads,
 `endif
+`endif
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+    VX_tcu_job_if.block     tcu_job_if,
 `endif
 
     // core-wide warp control
@@ -351,11 +356,16 @@ import VX_tcu_pkg::*;
         .tcu_bbuf_ready       (tcu_bbuf_ready),
         .tcu_cta_conflict     (tcu_cta_conflict),
         .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef TCU_WARP_WGMMA
         .tcu_txbar_bus_if     (tcu_txbar_bus_if),
+    `endif
     `ifdef PERF_ENABLE
         .tcu_abuf_stalls      (tcu_abuf_stalls),
         .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
+    `endif
+    `ifdef VX_CFG_TCU_TMEM_ENABLE
+        .tcu_job_if           (tcu_job_if),
     `endif
         .warp_shared_if       (warp_shared_if),
         .cta_bcast            (cta_bcast)

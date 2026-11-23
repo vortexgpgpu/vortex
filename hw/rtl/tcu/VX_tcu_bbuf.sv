@@ -62,7 +62,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input  wire                     req_is_sparse,
     input  wire [3:0]               req_step_m,
     input  wire [3:0]               req_step_k,
-    input  wire [3:0]               req_step_n,
+    input  wire [TCU_TBUF_N_W-1:0]  req_step_n,
     input  wire [1:0]               req_cd_nregs,
     input  wire [NCTA_WIDTH-1:0]    req_cta_id,
     input  wire [`VX_CFG_XLEN-1:0]  req_desc_b,
@@ -88,6 +88,10 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam WORD_SIZE_LOG2     = $clog2(`VX_CFG_XLEN / 8);
     localparam B_BLOCK_WORDS      = TCU_WG_FEDP_K * TCU_TC_N;
     localparam B_BLOCK_WORDS_SP   = TCU_TC_K * TCU_TC_N;
+    // K-major sparse: the two storage slots split at a K-word group boundary,
+    // which a full-K sparse tensor-op step moves to fedpK words (= B_BLOCK_WORDS_SP
+    // otherwise).
+    localparam B_KMAJ_SPLIT_SP    = TCU_WG_SP_K_WORDS * TCU_TC_N;
     localparam B_BUF_WORDS        = TCU_BLOCK_CAP;         // storage per slot (= 1 B row)
     localparam LG_B_SUB_BLOCKS    = $clog2(TCU_WG_B_SUB_BLOCKS);
     localparam XLEN_RATIO         = `VX_CFG_XLEN / 32;
@@ -122,7 +126,10 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam KM_CTR_W           = $clog2(TCU_TC_N + 1);
     // 32-bit-word offset width for K-major address arithmetic.
     //   step_n × TCU_TC_N + j has ≤ 4+4 bits; × ldm_words adds LDM_W.
-    localparam KM_OFF_W           = LDM_W + 4 + 4;
+    localparam KM_OFF_W           = LDM_W + TCU_TBUF_N_W + 4;
+    // Tensor ops (TMEM builds): K-major B only, one K step per request,
+    // rows sharing a bank row merged into one read, row reads pipelined.
+    localparam bit TMEM_EN        = (`VX_CFG_TCU_TMEM_ENABLED != 0);
     // A gather of a swizzled operand takes SWZ_COLS rows: SWZ_ROWS of each
     // block, and every block of the B row when they all fit in it.
     localparam SWZ_COLS           = TCU_SWZ_COLS;
@@ -136,14 +143,24 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // K_STEPS=2 always; N_STEPS=4/8/16 for cd_nregs=0/1/2 (NRC=8/16/32).
     // -----------------------------------------------------------------------
 
-    logic [4:0] block_index;
-    always_comb begin
-        case (req_cd_nregs)
-            2'd0:    block_index = {2'b0, req_step_k[0], req_step_n[1:0]};   // N_STEPS=4
-            2'd1:    block_index = {1'b0, req_step_k[0], req_step_n[2:0]};   // N_STEPS=8
-            default: block_index = {req_step_k[0], req_step_n[3:0]};         // N_STEPS=16
-        endcase
+    // A tensor op is one K step (step_k = 0) over up to 2^N_W N blocks, so
+    // its block index is step_n itself.
+    localparam BI_W = 1 + TCU_TBUF_N_W;
+    logic [BI_W-1:0] block_index;
+    if (TMEM_EN) begin : g_bi_tmem
+        assign block_index = BI_W'(req_step_n);
+        `UNUSED_VAR (req_cd_nregs)
+    end else begin : g_bi
+        always_comb begin
+            case (req_cd_nregs)
+                2'd0:    block_index = {2'b0, req_step_k[0], req_step_n[1:0]};   // N_STEPS=4
+                2'd1:    block_index = {1'b0, req_step_k[0], req_step_n[2:0]};   // N_STEPS=8
+                default: block_index = {req_step_k[0], req_step_n[3:0]};         // N_STEPS=16
+            endcase
+        end
     end
+    `RUNTIME_ASSERT (~(TMEM_EN && req_valid && (req_step_k != 4'd0)),
+        ("%s tensor-op tile-buffer request with step_k %0d", INSTANCE_ID, req_step_k))
     if (4 > 1) begin : g_step_k_upper_unused
         `UNUSED_VAR (req_step_k[3:1])
     end
@@ -156,9 +173,13 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Sparse blocks use the flat producer layout and can span one or two
     // B rows.
     localparam TOTAL_SHIFT = LG_B_SUB_BLOCKS + LG_ROW_RATIO;
-    wire [4:0] dense_offset = (TOTAL_SHIFT == 0)
+    wire [BI_W-1:0] dense_offset = (TOTAL_SHIFT == 0)
                             ? block_index
-                            : 5'(block_index >> TOTAL_SHIFT);
+                            : BI_W'(block_index >> TOTAL_SHIFT);
+    // Tensor ops fetch K-major B only: the block-major offset is unused.
+    if (TMEM_EN) begin : g_dense_offset_unused
+        `UNUSED_VAR (dense_offset)
+    end
 
     // Dense within-physical-bank-row selector (ROW_RATIO > 1 only). Picks
     // which of the ROW_RATIO B rows to copy into slot A.
@@ -166,9 +187,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [SUB_HALF_W-1:0] dense_sub_half =
         (LG_ROW_RATIO == 0)
         ? '0
-        : SUB_HALF_W'(({27'b0, block_index} >> LG_B_SUB_BLOCKS) & ((1 << LG_ROW_RATIO) - 1));
+        : SUB_HALF_W'((32'(block_index) >> LG_B_SUB_BLOCKS) & ((1 << LG_ROW_RATIO) - 1));
 
-    localparam SP_LOGROW_W = 6;
+    localparam SP_LOGROW_W = BI_W + 1;
     wire [SP_LOGROW_W-1:0] sp_logrow_a =
         SP_LOGROW_W'(block_index) * SP_LOGROW_W'(LOGICAL_ROWS_PER_BLK);
     wire [SP_LOGROW_W-1:0] sp_logrow_b = sp_logrow_a + SP_LOGROW_W'(1);
@@ -207,6 +228,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic                       slot_a_valid_r;
     logic [BANK_ADDR_WIDTH-1:0] slot_a_addr_r;
     logic [BANK_ADDR_WIDTH-1:0] slot_desc_b_row_base_r;
+    logic [BANK_ROW_WORDS_LOG2-1:0] slot_inrow_r;
     logic                       slot_fetching_r;
     // Dense within-physical-bank-row half (XLEN>32 only).
     logic [SUB_HALF_W-1:0]      slot_a_sub_half_r;
@@ -220,11 +242,13 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // K-major mode, descriptor and step fields of the block the slot holds,
     // latched when its fetch is allocated.
     logic                       slot_row_major_r;
+    // Tensor ops take K-major B only.
+    wire slot_rm = TMEM_EN || slot_row_major_r;
     logic [LDM_W-1:0]           slot_ldm_words_r;
     // the slot holds a swizzled operand (a constant where nothing is permuted)
     logic                       slot_swizzled;
     logic [3:0]                 slot_step_k_r;
-    logic [3:0]                 slot_step_n_r;
+    logic [TCU_TBUF_N_W-1:0]    slot_step_n_r;
     logic [NCTA_WIDTH-1:0]      slot_cta_id_r;
     // A WGMMA's first uops may use the slot only after a fetch made for one of
     // them: its B tile, in either layout, can be rewritten between WGMMAs and
@@ -260,13 +284,13 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // slot filled block-major: a K-major fill holds extracted rows under the
     // same address key, not the bank row.
     wire bank_row_resident_dense =
-        slot_a_valid_r && !slot_is_sparse_r && !slot_row_major_r
+        slot_a_valid_r && !slot_is_sparse_r && !slot_rm
         && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_a_addr_r == fetch_addr_dense)
         && (slot_a_sub_half_r == dense_sub_half);
 
     wire bank_row_resident_sparse =
-        slot_a_valid_r && slot_is_sparse_r && !slot_row_major_r
+        slot_a_valid_r && slot_is_sparse_r && !slot_rm
         && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_a_addr_r == fetch_addr_a_sparse)
         && (slot_a_sub_half_r == sp_sub_a)
@@ -279,18 +303,22 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // is split across the two dense candidate streams.
     // A swizzled gather holds the rows of SWZ_BLOCKS consecutive blocks.
     wire bank_row_resident_kmajor =
-        slot_a_valid_r && slot_row_major_r && req_desc_match
+        slot_a_valid_r && slot_rm && req_desc_match
         && (slot_is_sparse_r == req_is_sparse)
         && (!slot_is_sparse_r || slot_b_valid_r)
         && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_cta_id_r == req_cta_id)
         && (slot_step_k_r == req_step_k)
         && ((slot_step_n_r == req_step_n)
-         || (slot_swizzled && ((slot_step_n_r >> LG_SWZ_BLOCKS) == (req_step_n >> LG_SWZ_BLOCKS))));
+         || (slot_swizzled && ((slot_step_n_r >> LG_SWZ_BLOCKS) == (req_step_n >> LG_SWZ_BLOCKS))))
+        // A tensor op's slot is reused across descriptors: match it exactly.
+        && (!TMEM_EN || ((slot_desc_b_row_base_r == desc_b_row_base)
+                      && (slot_inrow_r           == desc_b_inrow)
+                      && (slot_ldm_words_r       == desc_b_ldm_words)));
 
     // Block-major residency is the existing dense/sparse branch; K-major
     // overrides it when the request's descriptor selects K-major.
-    wire req_wants_kmajor = (desc_b_ldm_words != '0);
+    wire req_wants_kmajor = TMEM_EN || (desc_b_ldm_words != '0);
 
     wire bank_row_resident = req_wants_kmajor
         ? bank_row_resident_kmajor
@@ -333,7 +361,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [3:0] km_k_words_alloc = req_is_sparse ? 4'(TCU_TC_K) : 4'(TCU_WG_FEDP_K);
 
     // a swizzled fetch starts at the first of the blocks its gather takes
-    wire [3:0] km_step_n_alloc = desc_b_swizzled ? 4'((req_step_n >> LG_SWZ_BLOCKS) << LG_SWZ_BLOCKS)
+    wire [TCU_TBUF_N_W-1:0] km_step_n_alloc = desc_b_swizzled ? TCU_TBUF_N_W'((req_step_n >> LG_SWZ_BLOCKS) << LG_SWZ_BLOCKS)
                                                  : req_step_n;
 
     wire [KM_OFF_W-1:0] km_word_off_init =
@@ -350,12 +378,15 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BANK_ROW_WORDS_LOG2:0] km_lane_rsp = (BANK_ROW_WORDS_LOG2+1)'(
         km_word_off_rsp_r & KM_OFF_W'(BANK_ROW_WORDS - 1));
 
-    // Row merging (dense K-major): a read serves the remaining rows of the
+    // TMEM descriptors keep each row inside a bank row, including sparse
+    // operands, so testing the first word is sufficient.
+    localparam KM_LAST = TMEM_EN ? 0 : (TCU_WG_FEDP_K - 1);
+    // Row merging (K-major): a read serves the remaining rows of the
     // block whose fedpK words lie in its bank row, a run d = 0 .. m-1 from the
     // pointer's row (offsets rise by ldm). Row d > 0 is in the run iff the
-    // pointer's lane is below BANK_ROW_WORDS - (fedpK-1) - d*ldm. These
+    // pointer's lane is below BANK_ROW_WORDS - KM_LAST - d*ldm. These
     // thresholds depend only on ldm's bank-row bits, so they come from a
-    // constant table registered with the alloc (0 for sparse, which reads one
+    // constant table registered with the alloc (0 for sparse WGMMA, which reads one
     // row per request, and for an ldm of a bank row or more). The pointer
     // then moves by m*ldm, a constant multiple of the slot's ldm. A row that
     // would cross the bank row gets its own read.
@@ -365,8 +396,8 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     function automatic logic [TCU_TC_N-1:0][KM_TH_W-1:0] km_thr_of(input int ldm);
         km_thr_of = '0;
         for (int d = 1; d < TCU_TC_N; ++d) begin
-            if (d * ldm + (TCU_WG_FEDP_K - 1) < BANK_ROW_WORDS)
-                km_thr_of[d] = KM_TH_W'(BANK_ROW_WORDS - (TCU_WG_FEDP_K - 1) - d * ldm);
+            if (d * ldm + KM_LAST < BANK_ROW_WORDS)
+                km_thr_of[d] = KM_TH_W'(BANK_ROW_WORDS - KM_LAST - d * ldm);
         end
     endfunction
     wire [TCU_TC_N-1:0][KM_TH_W-1:0] km_thr_tab [BANK_ROW_WORDS];
@@ -384,7 +415,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     endfunction
     wire [TCU_TC_N-1:0][KM_TH_W-1:0] km_thr_alloc =
         desc_b_swizzled ? km_thr_swz()
-      : (req_is_sparse || km_ldm_far) ? '0
+      : ((!TMEM_EN && req_is_sparse) || km_ldm_far) ? '0
       : km_thr_tab[desc_b_ldm_words[BANK_ROW_WORDS_LOG2-1:0]];
     logic [TCU_TC_N-1:0][KM_TH_W-1:0] km_thr_r;
     wire [KM_OFF_W-1:0] km_ldm_mul [TCU_TC_N + 1];
@@ -560,23 +591,23 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Block-major: original single-fire-per-state behavior (km_req_ctr_r is
     // reset on alloc; goes 0 → 1 for one block-major fire).
     wire km_more_to_request =
-        slot_row_major_r ? (km_req_ctr_r < KM_CTR_W'(TCU_TC_N))
-                         : (km_req_ctr_r == '0);
+        slot_rm ? (km_req_ctr_r < KM_CTR_W'(TCU_TC_N))
+                : (km_req_ctr_r == '0);
     // A dense K-major block keeps its row reads in flight together (LMEM
     // responses return in order); other fetches keep one outstanding.
-    wire km_pipelined = slot_row_major_r && !slot_is_sparse_r;
+    wire km_pipelined = slot_rm && !slot_is_sparse_r;
     wire can_issue  = in_fetch && (!req_inflight_r || km_pipelined) && km_more_to_request;
-    wire km_final_rsp = slot_row_major_r
+    wire km_final_rsp = slot_rm
                      && rsp_cur
                      && km_rsp_last;
-    wire bm_final_rsp = !slot_row_major_r && rsp_cur;
+    wire bm_final_rsp = !slot_rm && rsp_cur;
     wire last_rsp  = in_fetch && (km_final_rsp || bm_final_rsp);
 
     // Issue address: K-major path uses km_lmem_addr (re-derived per
     // km_req_ctr_r); block-major path uses the original slot_a/b addr.
     wire [BANK_ADDR_WIDTH-1:0] active_lmem_addr =
-        slot_row_major_r ? km_lmem_addr
-                         : (in_fetch_b ? slot_b_addr_r : slot_a_addr_r);
+        slot_rm ? km_lmem_addr
+                : (in_fetch_b ? slot_b_addr_r : slot_a_addr_r);
 
     assign tcu_lmem_if.req_valid       = can_issue;
     assign tcu_lmem_if.req_data.rw     = 1'b0;
@@ -650,11 +681,11 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
                 // K-major req/rsp counters advance independently of FSM state
                 // (one outstanding via req_inflight_r unless km_pipelined).
-                if (slot_row_major_r && tcu_lmem_if.req_valid && tcu_lmem_if.req_ready) begin
+                if (slot_rm && tcu_lmem_if.req_valid && tcu_lmem_if.req_ready) begin
                     km_req_ctr_r      <= km_req_ctr_next;
                     km_word_off_req_r <= km_word_off_req_next;
                 end
-                if (slot_row_major_r && rsp_cur && !km_final_rsp) begin
+                if (slot_rm && rsp_cur && !km_final_rsp) begin
                     km_rsp_ctr_r      <= km_rsp_ctr_next;
                     km_word_off_rsp_r <= km_word_off_rsp_next;
                 end
@@ -691,7 +722,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                         if (last_rsp) begin
                             slot_a_valid_r <= 1'b1;
                             req_inflight_r <= 1'b0;
-                            if (slot_is_sparse_r && slot_row_major_r) begin
+                            if (slot_is_sparse_r && slot_rm) begin
                                 slot_b_valid_r  <= 1'b1;
                                 fsm_state_r     <= S_IDLE;
                                 slot_fetching_r <= 1'b0;
@@ -724,8 +755,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `STATIC_ASSERT (KM_KEY_OFF_W == 0
                     || KM_KEY_OFF_W == `MIN(TCU_SMEM_DESC_OFF_BITS - 2, BANK_ADDR_WIDTH + BANK_ROW_WORDS_LOG2),
                     ("VX_tcu_bbuf: KM_KEY_OFF_W must be the LMEM word-address width"))
-    if (KM_KEY_OFF_W != 0) begin : g_km_key
-        reg [BANK_ROW_WORDS_LOG2-1:0] slot_inrow_r;
+    if ((KM_KEY_OFF_W != 0) || TMEM_EN) begin : g_km_inrow
         always @(posedge clk) begin
             if (reset) begin
                 slot_inrow_r <= '0;
@@ -733,6 +763,10 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 slot_inrow_r <= desc_b_inrow;
             end
         end
+    end else begin : g_no_km_inrow
+        assign slot_inrow_r = '0;
+    end
+    if (KM_KEY_OFF_W != 0) begin : g_km_key
         assign slot_km_key = {slot_ldm_words_r, KM_KEY_OFF_W'({slot_desc_b_row_base_r, slot_inrow_r})};
     end else begin : g_no_km_key
         assign slot_km_key = '0;
@@ -760,19 +794,21 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [OFF_W-1:0] a_off_words = OFF_W'(slot_a_sub_half_r) * OFF_W'(B_BUF_WORDS);
     wire [OFF_W-1:0] b_off_words = OFF_W'(slot_b_sub_half_r) * OFF_W'(B_BUF_WORDS);
     wire sparse_b_from_a = SPARSE_TWO_SLOT && !SPARSE_TWO_FETCH
-                          && slot_is_sparse_r && !slot_row_major_r;
+                          && slot_is_sparse_r && !slot_rm;
 
-    // K-major dense rows: one shifter per row a response carries,
+    // K-major rows: one shifter per row a response carries,
     // km_rot[jj][k] = response word (row jj's lane) + k.
-    logic [TCU_TC_N-1:0][TCU_WG_FEDP_K-1:0][31:0] km_rot;
-    logic [TCU_TC_N-1:0][TCU_WG_FEDP_K-1:0]       km_rot_ok;
+    localparam KM_ROT_SP = (TMEM_EN && `VX_CFG_TCU_SPARSE_ENABLED) ? (2 * TCU_WG_SP_K_WORDS) : 0;
+    localparam KM_ROT    = (KM_ROT_SP > TCU_WG_FEDP_K) ? KM_ROT_SP : TCU_WG_FEDP_K;
+    logic [TCU_TC_N-1:0][KM_ROT-1:0][31:0] km_rot;
+    logic [TCU_TC_N-1:0][KM_ROT-1:0]       km_rot_ok;
     always_comb begin
         for (int jj = 0; jj < TCU_TC_N; ++jj) begin
-            for (int x = 0; x < TCU_WG_FEDP_K; ++x) begin
+            for (int x = 0; x < KM_ROT; ++x) begin
                 // a merged row lies in the bank row (its threshold); the
                 // pointer's row is checked as a single read is
-                km_rot_ok[jj][x] = (KM_CTR_W'(jj) != km_rsp_ctr_r)
-                                || (int'(km_lane_rsp) + x < BANK_ROW_WORDS);
+                km_rot_ok[jj][x] = (!TMEM_EN && (KM_CTR_W'(jj) != km_rsp_ctr_r))
+                                || ((TMEM_EN ? int'(km_lane[jj]) : int'(km_lane_rsp)) + x < BANK_ROW_WORDS);
                 km_rot[jj][x]    = '0;
                 for (int i = x; i < BANK_ROW_WORDS; ++i) begin
                     if (int'(km_lane[jj]) == i - x)
@@ -788,7 +824,29 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         storage_b_wdata = '0;
         storage_b_wren  = '0;
         if (rsp_cur) begin
-            if (slot_row_major_r && slot_is_sparse_r) begin
+            if (TMEM_EN && slot_is_sparse_r) begin
+                // K-major sparse: row jj's K dimension is z-major with the two
+                // candidates adjacent, word (z*2 + cand) from its lane. Flat
+                // target z*(TC_N*2) + jj*2 + cand splits across slot A || slot B
+                // at B_KMAJ_SPLIT_SP. Each storage word has one (z, jj, cand):
+                // its data is a fixed shifter output, its enable the row's.
+                for (int w = 0; w < 2 * B_BUF_WORDS; ++w) begin
+                    if (w < 2 * int'(B_KMAJ_SPLIT_SP)) begin
+                        automatic int z  = w / (TCU_TC_N * 2);
+                        automatic int jj = (w % (TCU_TC_N * 2)) / 2;
+                        automatic int x  = z * 2 + (w % 2);
+                        automatic bit en = in_fetch_a && km_row_in_rsp[jj] && km_rot_ok[jj][x];
+                        if (w < int'(B_KMAJ_SPLIT_SP)) begin
+                            storage_a_wren[w]             = en;
+                            storage_a_wdata[w * 32 +: 32] = km_rot[jj][x];
+                        end else begin
+                            automatic int wb = w - int'(B_KMAJ_SPLIT_SP);
+                            storage_b_wren[wb]             = en;
+                            storage_b_wdata[wb * 32 +: 32] = km_rot[jj][x];
+                        end
+                    end
+                end
+            end else if (slot_rm && slot_is_sparse_r) begin
                 // K-major sparse: per N-row r (= km_rsp_ctr_r = column j) the
                 // response carries this column's K dimension z-major with the
                 // two sparse candidates adjacent — word (z*2 + cand) holds the
@@ -818,7 +876,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                         end
                     end
                 end
-            end else if (slot_row_major_r) begin
+            end else if (slot_rm) begin
                 // K-major dense: row jj's fedpK words land at
                 // km_b_off + jj*fedpK + k, from the response at the row's lane;
                 // a response writes every row it carries (km_row_in_rsp).
@@ -889,7 +947,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .read  (1'b1),
         .write ((in_fetch_b && rsp_cur)
              || (in_fetch_a && rsp_cur && slot_is_sparse_r
-                 && (slot_row_major_r || sparse_b_from_a))),
+                 && (slot_rm || sparse_b_from_a))),
         .wren  (storage_b_wren),
         .waddr (1'b0),
         .wdata (storage_b_wdata),
@@ -910,12 +968,12 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         rs2_mux = '0;
         for (int lane = 0; lane < TCU_WG_RS2_WIDTH; ++lane) begin
             if (slot_is_sparse_r) begin
-                if (slot_row_major_r) begin
-                    if (lane < int'(B_BLOCK_WORDS_SP)) begin
+                if (slot_rm) begin
+                    if (lane < int'(B_KMAJ_SPLIT_SP)) begin
                         rs2_mux[lane] = `VX_CFG_XLEN'(storage_a_rdata[lane]);
-                    end else if (lane < int'(2 * B_BLOCK_WORDS_SP)) begin
+                    end else if (lane < int'(2 * B_KMAJ_SPLIT_SP)) begin
                         rs2_mux[lane] = `VX_CFG_XLEN'(
-                            storage_b_rdata[lane - int'(B_BLOCK_WORDS_SP)]);
+                            storage_b_rdata[lane - int'(B_KMAJ_SPLIT_SP)]);
                     end
                 end else begin
                     automatic int unsigned k_idx_l = lane / (TCU_TC_N * 2);
@@ -937,6 +995,24 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
     end
     assign bbuf_rs2_data = rs2_mux;
+
+    `STATIC_ASSERT (B_KMAJ_SPLIT_SP <= B_BUF_WORDS,
+                    ("K-major sparse candidate lanes exceed the two B storage slots"))
+`ifndef SYNTHESIS
+    logic km_sp_row_spill;
+    always_comb begin
+        km_sp_row_spill = 1'b0;
+        for (int jj = 0; jj < TCU_TC_N; ++jj) begin
+            if (TMEM_EN && rsp_cur && in_fetch_a && slot_rm && slot_is_sparse_r
+             && km_row_in_rsp[jj]
+             && (int'(km_lane[jj]) + 2 * TCU_WG_SP_K_WORDS
+                 > (NUM_BANKS * XLEN_RATIO)))
+                km_sp_row_spill = 1'b1;
+        end
+    end
+    `RUNTIME_ASSERT (~km_sp_row_spill,
+        ("%s K-major sparse B row straddles an LMEM bank row (misaligned descriptor)", INSTANCE_ID))
+`endif
 
     // -----------------------------------------------------------------------
     // Performance counters

@@ -12,7 +12,7 @@
 # Optional: <dut>_CLOCKS, the DUT's clock ports besides clk as <port>=<MHz>,
 # each constrained asynchronous to clk (project.sdc), as in the Xilinx catalog.
 
-DUTS := cache core cp cp_dma fpu_unit kmu llc lmem tcu gfx gfxvm tex raster om rtu geom dxa tfu vm tensor top vortex display
+DUTS := cache core cp cp_dma fpu_unit kmu llc lmem tcu tcuw gfx gfxvm tex raster om rtu geom dxa tfu vm tensor top vortex display
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -55,6 +55,12 @@ tcu_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TCU_ENABLE
            -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
            -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_TF32_ENABLE \
            -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+
+# The tensor-core unit at full issue width (every TCU block and the shared
+# tensor logic), as the Xilinx catalog's tcuw; gate builds set the shape.
+tcuw_TOP := VX_tcu_wide_top
+tcuw_INC := -I$(UNITTEST_DIR)/tcu_unit
+tcuw_CFG := -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE
 
 gfx_TOP := VX_gfx_top
 gfx_INC := -I$(UNITTEST_DIR)/gfx
