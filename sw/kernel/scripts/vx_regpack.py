@@ -136,8 +136,9 @@ def decode(w):
     if op == OP_EXT3:
         if f7 == 0x00 and f3 == 0:
             return [('rd', F), ('rs1', F)], ()          # MUFU: rs2 field is the function
-        if f7 == 0x01:
-            # vx_rwin: its fields are windows, not registers
+        if f7 in (0x01, 0x02):
+            # vx_rwin, or the vx_rpfx prefix that models a 64-bit encoding: its
+            # fields are windows, not registers
             wins = [(w >> 7) & 7, (w >> 15) & 7, (w >> 20) & 7, (w >> 12) & 7]
             return [], ((WIN_HI, max(wins)),)
         raise DecodeError("unknown EXT3 instruction")
