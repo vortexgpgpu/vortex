@@ -43,6 +43,7 @@ construct the pass does not handle: it reports the RAM and leaves it alone.
 
 import argparse
 import difflib
+import gc
 import os
 import re
 import shlex
@@ -167,12 +168,12 @@ class Edits:
 class Design:
     """An elaborated design and its indices."""
 
-    def __init__(self, args, files):
+    def __init__(self, args, files, analyze=True):
         self.dr = driver.Driver()
         self.dr.addStandardArgs()
         # no error limit: slang stops its driver analysis once the limit is reached
         cmd = ["slang", "--allow-use-before-declare", "--allow-hierarchical-const",
-               "--ignore-unknown-modules", "--disable-instance-caching", "--error-limit=0"] + args + files
+               "--ignore-unknown-modules", "--error-limit=0"] + args + files
         if not self.dr.parseCommandLine(shlex.join(cmd), driver.CommandLineOptions()):
             raise SystemExit("ram_fold: bad slang arguments")
         if not (self.dr.processOptions() and self.dr.parseAllSources()):
@@ -180,8 +181,11 @@ class Design:
         self.comp = self.dr.createCompilation()
         self.root = self.comp.getRoot()
         self.errors = self._errors()
-        self.am = analysis.AnalysisManager()
-        self.am.analyze(self.comp)
+        # the drivers the folds trace; a design only checked for errors needs none
+        self.am = None
+        if analyze:
+            self.am = analysis.AnalysisManager()
+            self.am.analyze(self.comp)
         self.srcs = Sources(self.dr.sourceManager)
         self.parent = {}    # instance path -> parent instance
         self.owner = {}     # value symbol path -> instance
@@ -1042,11 +1046,16 @@ def main():
     diff = []
     if patched and not args.dry_run:
         originals = {p: design.srcs.bytes(p) for p in patched}
+        errors = design.errors
+        # A whole GPU's elaboration and analysis take tens of GB: the check
+        # elaborates the patched sources only once the first design is gone.
+        del design
+        gc.collect()
         for p, b in patched.items():
             with open(p, "wb") as f:
                 f.write(b)
-        new = Design(args.slang, args.files)
-        added = new.errors - design.errors
+        new = Design(args.slang, args.files, analyze=False)
+        added = new.errors - errors
         if added:
             for p, b in originals.items():
                 with open(p, "wb") as f:
