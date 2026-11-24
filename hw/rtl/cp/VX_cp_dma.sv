@@ -10,7 +10,7 @@
 // Command encoding:
 //   arg0 = dst address
 //   arg1 = src address
-//   arg2 = transfer size in bytes (rounded up to a 64-byte multiple)
+//   arg2 = transfer size in bytes (any size, any alignment)
 //
 // Dual port: XRT pins each kernel AXI master to exactly one memory resource
 // (an HBM/DDR bank or HOST[0]), so the CP carries two masters — axi_host for
@@ -26,15 +26,28 @@
 // boundary. A chunk is read fully into chunk_buf, then written out — sequential,
 // not pipelined.
 //
+// Byte granular, as a CUDA/Vulkan copy engine: a chunk is the bytes up to
+// the nearer 4 KB boundary of src and dst. It reads the source lines those
+// bytes touch, each beat funnel-shifted with the previous one by the
+// operands' offset difference into chunk_buf at its destination line, and
+// writes the destination lines they touch, with the first and last beats'
+// strobes limited to the copied bytes. A line-granular copy moved whole lines from the aligned addresses:
+// an unaligned source (a texture row at base + pitch) read the wrong bytes,
+// and the bytes around an unaligned destination were overwritten.
+//
 // FSM:
 //   S_IDLE   : grant -> latch op/dst/src/size                 -> S_XLATE_AR
 //              (no device operand to translate)               -> S_SETUP
 //   S_XLATE_AR/S_XLATE_R : page-table walk of each device operand, one PTE
 //              read per level on the device port; the leaf rewrites the
 //              operand with its physical address              -> S_SETUP
-//   S_SETUP  : size 0 -> S_DONE; else size the chunk          -> S_REQ_AR
+//   S_SETUP  : size 0 -> S_DONE; else size the chunk in bytes -> S_SIZE
+//   S_SIZE   : the chunk's read and write beat counts         -> S_REQ_AR
 //   S_REQ_AR : drive AR on the read port; arready             -> S_READ
-//   S_READ   : capture rdata beats into chunk_buf; last beat  -> S_REQ_AW
+//   S_READ   : capture rdata beats, each realigned into chunk_buf
+//              the next cycle; last beat                      -> S_TAIL
+//   S_TAIL/S_DRAIN : the last beat's line, then the line after
+//              it (its lower bytes from the last beat)        -> S_REQ_AW
 //   S_REQ_AW : drive AW on the write port; awready            -> S_WRITE
 //   S_WRITE  : drive W beats from chunk_buf; last beat        -> S_WAIT_B
 //   S_WAIT_B : bvalid -> host-direction: validate the chunk   -> S_FLUSH_AR
@@ -95,7 +108,7 @@ module VX_cp_dma
   localparam int BCNT_W    = 7;           // chunk length 1..64
 
   typedef enum logic [3:0] {
-    S_IDLE, S_XLATE_AR, S_XLATE_R, S_SETUP, S_REQ_AR, S_READ, S_REQ_AW,
+    S_IDLE, S_XLATE_AR, S_XLATE_R, S_SETUP, S_SIZE, S_REQ_AR, S_READ, S_TAIL, S_DRAIN, S_REQ_AW,
     S_WRITE, S_WAIT_B, S_FLUSH_AR, S_FLUSH_R, S_DONE
   } state_e;
 
@@ -112,36 +125,42 @@ module VX_cp_dma
   state_e               state;
   logic [7:0]           op_r;             // latched opcode (host/dev routing)
   logic [63:0]          dst_r, src_r;
-  logic [63:0]          rem_beats;        // 64 B beats still to move
-  logic [BCNT_W-1:0]    chunk_beats;      // beats in the current chunk
-  logic [BIDX_W-1:0]    beat_idx;
-  logic [CL_BITS-1:0]   buf_rdata;
+  localparam int CLEN_W    = 13;          // chunk length 1..4096 bytes
 
-  // Beats from a 64 B-aligned address to the next 4 KB boundary. `cl_idx`
-  // is the cache-line index inside the 4 KB page (addr[11:6], 0..63).
-  function automatic logic [BCNT_W-1:0] beats_to_4k(input logic [5:0] cl_idx);
-    return BCNT_W'(MAX_BURST) - BCNT_W'({1'b0, cl_idx});
-  endfunction
+  logic [63:0]          rem_bytes;        // bytes still to move
+  logic [CLEN_W-1:0]    chunk_len;        // bytes in the current chunk
+  logic [BCNT_W-1:0]    rd_beats;         // source lines the chunk touches
+  logic [BCNT_W-1:0]    wr_beats;         // destination lines it touches
+  logic [5:0]           shift_r;          // (src - dst) mod 64, in bytes
+  logic [5:0]           wr_first_r;       // first copied byte of the first write beat
+  logic [5:0]           wr_last_r;        // last copied byte of the last write beat
+  logic [BIDX_W-1:0]    beat_idx;         // read beat
+  logic [BIDX_W-1:0]    wbeat_idx;        // write beat: chunk_buf's read address stays off the R channel
+  logic [BCNT_W-1:0]    widx_r;           // destination line the next read beat completes ('1: none)
+  logic [CL_BITS-1:0]   cur_r, prev_r;    // the last two read beats
+  logic                 cur_new;          // cur_r was captured last cycle: realign it
 
-  // Next chunk length = min(rem_beats, src 4K span, dst 4K span).
-  //
-  // The span comparison is done on the cache-line indices rather than on the
-  // spans: since beats_to_4k is (MAX_BURST - cl_idx) and cl_idx is 6 bits so
-  // never underflows, min(MAX_BURST - s, MAX_BURST - d) == MAX_BURST -
-  // max(s, d). That is one 6-bit compare followed by one subtract, instead of
-  // two subtracts followed by a compare, and it shortens the src_r ->
-  // chunk_beats path that limits this design at 300 MHz.
-  logic [BCNT_W-1:0] next_chunk;
+  // Next chunk length = min(rem_bytes, src 4K span, dst 4K span), and
+  // min(4K - s, 4K - d) == 4K - max(s, d): one 12-bit compare and a subtract.
+  logic [CLEN_W-1:0] next_chunk;
   always_comb begin
-    logic [5:0]        cl_max;
-    logic [BCNT_W-1:0] lim;
-    cl_max = (src_r[11:6] > dst_r[11:6]) ? src_r[11:6] : dst_r[11:6];
-    lim    = beats_to_4k(cl_max);
-    if (rem_beats < 64'({1'b0, lim}))
-      next_chunk = BCNT_W'(rem_beats);
+    logic [11:0]       pg_max;
+    logic [CLEN_W-1:0] lim;
+    pg_max = (src_r[11:0] > dst_r[11:0]) ? src_r[11:0] : dst_r[11:0];
+    lim    = CLEN_W'(4096) - CLEN_W'(pg_max);
+    if (rem_bytes < 64'(lim))
+      next_chunk = CLEN_W'(rem_bytes);
     else
       next_chunk = lim;
   end
+
+  // Lines a chunk touches from a byte offset in its first line: at most 64,
+  // since it stays inside one 4 KB page.
+  function automatic logic [BCNT_W-1:0] lines_of(input logic [5:0] off, input logic [CLEN_W-1:0] len);
+    logic [CLEN_W:0] end_b;
+    end_b = (CLEN_W+1)'(off) + (CLEN_W+1)'(len) + (CLEN_W+1)'(63);
+    return BCNT_W'(end_b >> 6);
+  endfunction
 
   // Read-source / write-destination port selection from the latched opcode.
   wire rd_from_host = (cp_opcode_e'(op_r) == CMD_MEM_WRITE);  // upload: read host
@@ -191,8 +210,10 @@ module VX_cp_dma
   end
   `UNUSED_VAR (pte[9:4])
 
-  // Last beat of the current chunk.
-  wire last_beat = (BCNT_W'({1'b0, beat_idx}) == (chunk_beats - BCNT_W'(1)));
+  // Last beat of the current chunk's read and write bursts.
+  wire last_rbeat = (BCNT_W'({1'b0, beat_idx}) == (rd_beats - BCNT_W'(1)));
+  wire last_wbeat = (BCNT_W'({1'b0, wbeat_idx}) == (wr_beats - BCNT_W'(1)));
+
 
   // ---- Logical read channel ----
   wire               rd_arvalid = (state == S_REQ_AR);
@@ -200,23 +221,6 @@ module VX_cp_dma
   wire               rd_arready = rd_from_host ? axi_host.arready : axi_dev.arready;
   wire               rd_rvalid  = rd_from_host ? axi_host.rvalid  : axi_dev.rvalid;
   wire [CL_BITS-1:0] rd_rdata   = rd_from_host ? axi_host.rdata   : axi_dev.rdata;
-
-  // The chunk buffer is read at the write beat, except in S_FLUSH_R, which
-  // compares the read-back against the chunk's last line.
-  VX_dp_ram #(
-    .DATAW (CL_BITS),
-    .SIZE  (MAX_BURST)
-  ) chunk_buf (
-    .clk   (clk),
-    .reset (reset),
-    .read  (1'b1),
-    .write (~reset && rd_rvalid && rd_rready),
-    .wren  (1'b1),
-    .waddr (beat_idx),
-    .wdata (rd_rdata),
-    .raddr ((state == S_FLUSH_R) ? BIDX_W'(chunk_beats - BCNT_W'(1)) : beat_idx),
-    .rdata (buf_rdata)
-  );
 
   // ---- Logical write channel ----
   wire               wr_awvalid = (state == S_REQ_AW);
@@ -226,6 +230,53 @@ module VX_cp_dma
   wire               wr_wready  = wr_to_host ? axi_host.wready  : axi_dev.wready;
   wire               wr_bvalid  = wr_to_host ? axi_host.bvalid  : axi_dev.bvalid;
 
+  // Destination line k holds source bytes [64 k + shift, 64 k + shift + 64)
+  // counted from line -1 when the source offset is below the destination's,
+  // else from line 0: the upper bytes of one read beat and the lower bytes of
+  // the next. Read beat r completes line r - 1, or line r from line -1, the
+  // cycle after it is captured (the realignment stays off the read channel),
+  // and S_TAIL the line after the last beat. Bytes outside the copy come from
+  // beats the chunk did not read, and their strobes are off.
+  wire                 rd_fire = (state == S_READ) && rd_rvalid && rd_rready;
+  wire [2*CL_BITS-1:0] rd_pair = {cur_r, prev_r};
+  wire                 buf_we  = cur_new && (widx_r < wr_beats);
+`ifdef VX_DBG_CP_DMA_LINE
+  // Known-bad control: whole lines from the aligned source, all strobes on.
+  wire [CL_BITS-1:0]   buf_wdata = cur_r;
+  wire [CL_BYTES-1:0]  wr_strb = {CL_BYTES{1'b1}};
+  `UNUSED_VAR ({wr_first_r, wr_last_r, shift_r, rd_pair})
+`else
+  wire [CL_BITS-1:0]   buf_wdata = CL_BITS'(rd_pair >> {shift_r, 3'b000});
+  wire [CL_BYTES-1:0]  wr_strb_lo = (wbeat_idx == '0) ? ({CL_BYTES{1'b1}} << wr_first_r) : {CL_BYTES{1'b1}};
+  wire [CL_BYTES-1:0]  wr_strb_hi = last_wbeat ? ({CL_BYTES{1'b1}} >> (6'd63 - wr_last_r)) : {CL_BYTES{1'b1}};
+  wire [CL_BYTES-1:0]  wr_strb    = wr_strb_lo & wr_strb_hi;
+`endif
+
+  wire [CL_BITS-1:0]   wr_data;
+  // The chunk buffer holds the realigned destination lines; it is read at the
+  // write beat (and, in S_FLUSH_R, at the last one).
+  VX_dp_ram #(
+    .DATAW (CL_BITS),
+    .SIZE  (MAX_BURST)
+  ) chunk_buf (
+    .clk   (clk),
+    .reset (reset),
+    .read  (1'b1),
+    .write (~reset && buf_we),
+    .wren  (1'b1),
+    .waddr (BIDX_W'(widx_r)),
+    .wdata (buf_wdata),
+    .raddr (wbeat_idx),
+    .rdata (wr_data)
+  );
+
+  // The flush read-back against the bytes the chunk's last beat wrote
+  // (wbeat_idx stays on the last beat).
+  wire [CL_BYTES-1:0] flush_diff;
+  for (genvar i = 0; i < CL_BYTES; ++i) begin : g_flush_diff
+    assign flush_diff[i] = wr_strb[i] && (axi_host.rdata[i*8 +: 8] != wr_data[i*8 +: 8]);
+  end
+
   // ---- FSM ----
   always_ff @(posedge clk) begin
     if (reset) begin
@@ -233,9 +284,15 @@ module VX_cp_dma
       op_r        <= '0;
       dst_r       <= '0;
       src_r       <= '0;
-      rem_beats   <= '0;
-      chunk_beats <= '0;
+      rem_bytes   <= '0;
+      chunk_len   <= '0;
+      rd_beats    <= '0;
+      wr_beats    <= '0;
+      shift_r     <= '0;
+      wr_first_r  <= '0;
+      wr_last_r   <= '0;
       beat_idx    <= '0;
+      wbeat_idx   <= '0;
       xl_dst_r    <= 1'b0;
       xl_src_r    <= 1'b0;
       xl_level_r  <= '0;
@@ -247,8 +304,7 @@ module VX_cp_dma
             op_r       <= cmd.hdr.opcode;
             dst_r      <= cmd.arg0;
             src_r      <= cmd.arg1;
-            // Round the byte count up to a whole cache line.
-            rem_beats  <= (cmd.arg2 + 64'd63) >> 6;
+            rem_bytes  <= cmd.arg2;
             xl_dst_r   <= cmd_xl_dst;
             xl_src_r   <= cmd_xl_src;
             xl_level_r <= LVL_W'(PT_LEVELS - 1);
@@ -282,15 +338,23 @@ module VX_cp_dma
           end
         end
         S_SETUP: begin
-          if (rem_beats == 64'd0) begin
+          if (rem_bytes == 64'd0) begin
             // Every host-direction chunk validated inline (S_WAIT_B ->
             // S_FLUSH_*), so nothing is left to prove here.
             state <= S_DONE;
           end else begin
-            chunk_beats <= next_chunk;
-            beat_idx    <= '0;
-            state       <= S_REQ_AR;
+            chunk_len <= next_chunk;
+            state     <= S_SIZE;
           end
+        end
+        S_SIZE: begin
+          rd_beats   <= lines_of(src_r[5:0], chunk_len);
+          wr_beats   <= lines_of(dst_r[5:0], chunk_len);
+          shift_r    <= src_r[5:0] - dst_r[5:0];
+          wr_first_r <= dst_r[5:0];
+          wr_last_r  <= dst_r[5:0] + 6'(chunk_len - CLEN_W'(1));
+          beat_idx   <= '0;
+          state      <= S_REQ_AR;
         end
         S_REQ_AR: begin
           if (rd_arvalid && rd_arready) begin
@@ -300,37 +364,43 @@ module VX_cp_dma
         end
         S_READ: begin
           if (rd_rvalid && rd_rready) begin
-            if (last_beat) begin
+            if (last_rbeat) begin
               beat_idx <= '0;
-              state    <= S_REQ_AW;
+              state    <= S_TAIL;
             end else begin
               beat_idx <= beat_idx + BIDX_W'(1);
             end
           end
         end
+        S_TAIL: begin
+          state <= S_DRAIN;
+        end
+        S_DRAIN: begin
+          state <= S_REQ_AW;
+        end
         S_REQ_AW: begin
           if (wr_awvalid && wr_awready) begin
-            beat_idx <= '0;
-            state    <= S_WRITE;
+            wbeat_idx <= '0;
+            state     <= S_WRITE;
           end
         end
         S_WRITE: begin
           if (wr_wvalid && wr_wready) begin
-            if (last_beat) begin
+            if (last_wbeat) begin
               state <= S_WAIT_B;
             end else begin
-              beat_idx <= beat_idx + BIDX_W'(1);
+              wbeat_idx <= wbeat_idx + BIDX_W'(1);
             end
           end
         end
         S_WAIT_B: begin
           if (wr_bvalid && wr_bready) begin
-            src_r     <= src_r + (64'({1'b0, chunk_beats}) << 6);
-            dst_r     <= dst_r + (64'({1'b0, chunk_beats}) << 6);
-            rem_beats <= rem_beats - 64'({1'b0, chunk_beats});
+            src_r     <= src_r + 64'(chunk_len);
+            dst_r     <= dst_r + 64'(chunk_len);
+            rem_bytes <= rem_bytes - 64'(chunk_len);
             // Host-direction: prove this chunk committed before moving on.
             // (dst_r advances this cycle, so the flush address computed in
-            // S_FLUSH_AR, dst_r - 64, is this chunk's last line.)
+            // S_FLUSH_AR, the line of dst_r - 1, is this chunk's last line.)
             state     <= wr_to_host ? S_FLUSH_AR : S_SETUP;
           end
         end
@@ -341,11 +411,10 @@ module VX_cp_dma
         end
         S_FLUSH_R: begin
           if (axi_host.rvalid && axi_host.rready) begin
-            // Validate: the read-back must equal the line still held in
-            // chunk_buf. Stale data means the write has not reached the memory
+            // Validate: the read-back must equal the bytes the last beat
+            // wrote. Stale data means the write has not reached the memory
             // controller yet -- re-issue the read until it has.
-            state <= (axi_host.rdata == buf_rdata)
-                       ? S_SETUP : S_FLUSH_AR;
+            state <= (flush_diff == '0) ? S_SETUP : S_FLUSH_AR;
           end
         end
         S_DONE: begin
@@ -356,7 +425,38 @@ module VX_cp_dma
     end
   end
 
-  wire [7:0]         burst_len  = 8'({1'b0, chunk_beats - BCNT_W'(1)});
+  // S_TAIL shifts the last beat down as if one more had arrived.
+  always_ff @(posedge clk) begin
+    if (rd_fire) begin
+      cur_r <= rd_rdata;
+    end
+    if (rd_fire || state == S_TAIL) begin
+      prev_r <= cur_r;
+    end
+  end
+
+  always_ff @(posedge clk) begin
+    if (reset) begin
+      cur_new <= 1'b0;
+      widx_r  <= '0;
+    end else begin
+      cur_new <= rd_fire || (state == S_TAIL);
+      if (state == S_SIZE) begin
+`ifdef VX_DBG_CP_DMA_LINE
+        widx_r <= '0;
+`else
+        widx_r <= (src_r[5:0] < dst_r[5:0]) ? '0 : '1;
+`endif
+      end else if (cur_new) begin
+        widx_r <= widx_r + BCNT_W'(1);
+      end
+    end
+  end
+
+  wire [63:0] flush_addr = {(dst_r[63:6] - (dst_r[5:0] == 6'd0 ? 58'd1 : 58'd0)), 6'd0};
+
+  wire [7:0] rd_len = 8'({1'b0, rd_beats - BCNT_W'(1)});
+  wire [7:0] wr_len = 8'({1'b0, wr_beats - BCNT_W'(1)});
 
   // The read-ready decode drives the clock enable of every bit of the stream
   // buffer feeding this engine -- 264 enables that the placer spreads well
@@ -371,44 +471,44 @@ module VX_cp_dma
   always_comb begin
     // ----- axi_host -----
     axi_host.arvalid = (rd_arvalid & rd_from_host) || (state == S_FLUSH_AR);
-    axi_host.araddr  = (state == S_FLUSH_AR) ? (dst_r - 64'd64) : src_r;
+    axi_host.araddr  = (state == S_FLUSH_AR) ? flush_addr : {src_r[63:6], 6'd0};
     axi_host.arid    = TID_PREFIX;
-    axi_host.arlen   = (state == S_FLUSH_AR) ? 8'd0 : burst_len;
+    axi_host.arlen   = (state == S_FLUSH_AR) ? 8'd0 : rd_len;
     axi_host.arsize  = 3'd6;                 // 64 bytes per beat
     axi_host.arburst = 2'b01;                // INCR
     axi_host.rready  = host_rready;
 
     axi_host.awvalid = wr_awvalid &  wr_to_host;
-    axi_host.awaddr  = dst_r;
+    axi_host.awaddr  = {dst_r[63:6], 6'd0};
     axi_host.awid    = TID_PREFIX;
-    axi_host.awlen   = burst_len;
+    axi_host.awlen   = wr_len;
     axi_host.awsize  = 3'd6;
     axi_host.awburst = 2'b01;
     axi_host.wvalid  = wr_wvalid  &  wr_to_host;
-    axi_host.wdata   = buf_rdata;
-    axi_host.wstrb   = '1;
-    axi_host.wlast   = last_beat;
+    axi_host.wdata   = wr_data;
+    axi_host.wstrb   = wr_strb;
+    axi_host.wlast   = last_wbeat;
     axi_host.bready  = wr_bready  &  wr_to_host;
 
     // ----- axi_dev -----
     axi_dev.arvalid  = (rd_arvalid & ~rd_from_host) || (state == S_XLATE_AR);
-    axi_dev.araddr   = (state == S_XLATE_AR) ? {pte_addr[63:6], 6'd0} : src_r;
+    axi_dev.araddr   = (state == S_XLATE_AR) ? {pte_addr[63:6], 6'd0} : {src_r[63:6], 6'd0};
     axi_dev.arid     = TID_PREFIX;
-    axi_dev.arlen    = (state == S_XLATE_AR) ? 8'd0 : burst_len;
+    axi_dev.arlen    = (state == S_XLATE_AR) ? 8'd0 : rd_len;
     axi_dev.arsize   = 3'd6;
     axi_dev.arburst  = 2'b01;
     axi_dev.rready   = dev_rready;
 
     axi_dev.awvalid  = wr_awvalid & ~wr_to_host;
-    axi_dev.awaddr   = dst_r;
+    axi_dev.awaddr   = {dst_r[63:6], 6'd0};
     axi_dev.awid     = TID_PREFIX;
-    axi_dev.awlen    = burst_len;
+    axi_dev.awlen    = wr_len;
     axi_dev.awsize   = 3'd6;
     axi_dev.awburst  = 2'b01;
     axi_dev.wvalid   = wr_wvalid  & ~wr_to_host;
-    axi_dev.wdata    = buf_rdata;
-    axi_dev.wstrb    = '1;
-    axi_dev.wlast    = last_beat;
+    axi_dev.wdata    = wr_data;
+    axi_dev.wstrb    = wr_strb;
+    axi_dev.wlast    = last_wbeat;
     axi_dev.bready   = wr_bready  & ~wr_to_host;
 
     done = (state == S_DONE);

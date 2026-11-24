@@ -386,6 +386,35 @@ module VX_cp_core
     .axi_dev  (dma_dev_axi)
   );
 
+  // The DMA reaches each xbar through a register slice: the xbar's ready is
+  // its arbiter's grant on the engine's own valid, and the engine's next
+  // state, beat indices and buffer read address behind that loop were 34-36
+  // ASAP7 stages.
+  VX_mem_axi_if #(.ADDR_W(ADDR_W), .DATA_W(DATA_W), .ID_W(ID_W)) dma_host_xb ();
+  VX_mem_axi_if #(.ADDR_W(ADDR_W), .DATA_W(DATA_W), .ID_W(ID_W)) dma_dev_xb  ();
+
+  VX_mem_axi_slice #(
+    .ADDR_WIDTH (ADDR_W),
+    .DATA_WIDTH (DATA_W),
+    .ID_WIDTH   (ID_W)
+  ) u_slice_dma_host (
+    .clk   (clk),
+    .reset (reset),
+    .s     (dma_host_axi),
+    .m     (dma_host_xb)
+  );
+
+  VX_mem_axi_slice #(
+    .ADDR_WIDTH (ADDR_W),
+    .DATA_WIDTH (DATA_W),
+    .ID_WIDTH   (ID_W)
+  ) u_slice_dma_dev (
+    .clk   (clk),
+    .reset (reset),
+    .s     (dma_dev_axi),
+    .m     (dma_dev_xb)
+  );
+
   // ----- Event unit (CMD_EVENT_SIGNAL / CMD_EVENT_WAIT) -----
   VX_cp_event_unit u_event (
     .clk   (clk),
@@ -429,7 +458,7 @@ module VX_cp_core
   endgenerate
 
   `CP_AXI_LINK(xbar_host_src[SLOT_CMPL],     cmpl_axi);
-  `CP_AXI_LINK(xbar_host_src[SLOT_DMA_HOST], dma_host_axi);
+  `CP_AXI_LINK(xbar_host_src[SLOT_DMA_HOST], dma_host_xb);
 
   // Register slice that breaks the long, routing-dominated path from the CP
   // masters to the far-side host-memory AXI so the kernel clock can close.
@@ -473,7 +502,7 @@ module VX_cp_core
   VX_mem_axi_if #(.ADDR_W(ADDR_W), .DATA_W(DATA_W), .ID_W(ID_W))
                        xbar_dev_src [N_SRC_DEV] ();
 
-  `CP_AXI_LINK(xbar_dev_src[SLOT_DMA_DEV], dma_dev_axi);
+  `CP_AXI_LINK(xbar_dev_src[SLOT_DMA_DEV], dma_dev_xb);
   `CP_AXI_LINK(xbar_dev_src[SLOT_EVENT],   event_axi);
 
   // Register slice on the path to device memory (memory subsystem).

@@ -10,8 +10,9 @@
 // (h_*) idle.
 //
 // Verifies that the DMA module:
-//   1. Issues an AXI AR at src on axi_dev, captures one cache line of rdata.
-//   2. Issues an AXI AW at dst + W with the captured data, awaits B.
+//   1. Issues AXI AR bursts on axi_dev for the source lines a copy touches.
+//   2. Issues AW bursts for the destination lines, the data realigned to the
+//      destination and the strobes limited to the copied bytes; awaits B.
 //   3. Pulses `done` exactly once.
 //
 // Scenarios:
@@ -24,6 +25,11 @@
 //   4. A superpage leaf takes the low address bits from the VA.
 //   5. F_MEM_PHYSICAL skips the walk.
 //   6. An unmapped VA passes through untranslated, as in the C++ model.
+//   7-13. Byte-granular copies, as the C++ model (cp_mem_copy) makes them:
+//      unaligned source (a texture row at base + pitch), unaligned
+//      destination, both (either offset larger), one byte, and a copy over
+//      several 4 KB chunks; the bytes around the destination stay untouched.
+//      Under -DVX_DBG_CP_DMA_LINE (the line-granular copy) they must fail.
 // ============================================================================
 
 #include "vl_simulator.h"
@@ -92,15 +98,23 @@ struct AxiSlave {
         for (int b = 0; b < bytes; ++b) byte(a + b) = uint8_t(v >> (8 * b));
     }
 
+    // One read burst and one write burst at a time; INCR bursts of 64 B
+    // beats from the line of the burst's address (AXI: an unaligned start
+    // returns the whole aligned first beat).
     bool         r_inflight = false;
     uint64_t     r_addr     = 0;
+    uint32_t     r_len      = 0;
+    uint32_t     r_beat     = 0;
     uint8_t      r_id       = 0;
 
     bool         aw_taken   = false;
     uint64_t     aw_addr    = 0;
+    uint32_t     aw_len     = 0;
+    uint32_t     w_beat     = 0;
     uint8_t      aw_id      = 0;
     bool         b_pending  = false;
     uint8_t      b_id       = 0;
+    bool         wlast_bad  = false;
 
     void mem_write_cl(uint64_t addr, const uint8_t* src) {
         for (int i = 0; i < 64; ++i) byte(addr + i) = src[i];
@@ -124,13 +138,13 @@ struct AxiSlave {
         top->d_arready = !r_inflight;
         top->d_rvalid = r_inflight;
         top->d_rid    = r_id;
-        top->d_rlast  = 1;
+        top->d_rlast  = r_inflight && (r_beat == r_len);
         top->d_rresp  = 0;
         if (r_inflight) {
-            mem_read_cl(r_addr, vortex::VDataCast<uint32_t*, sizeof(top->d_rdata)>::get(top->d_rdata));
+            mem_read_cl(r_addr + 64ull * r_beat, vortex::VDataCast<uint32_t*, sizeof(top->d_rdata)>::get(top->d_rdata));
         }
 
-        top->d_awready = !aw_taken;
+        top->d_awready = !aw_taken && !b_pending;
         top->d_wready  = aw_taken && !b_pending;
         top->d_bvalid  = b_pending;
         top->d_bid     = b_id;
@@ -141,26 +155,41 @@ struct AxiSlave {
     void posedge_update(T* top) {
         if (top->d_arvalid && top->d_arready) {
             r_inflight = true;
-            r_addr     = top->d_araddr;
+            r_addr     = top->d_araddr & ~63ull;
+            r_len      = top->d_arlen;
+            r_beat     = 0;
             r_id       = top->d_arid;
         } else if (r_inflight && top->d_rvalid && top->d_rready) {
-            r_inflight = false;
+            if (r_beat == r_len) r_inflight = false;
+            else ++r_beat;
         }
 
         if (top->d_awvalid && top->d_awready) {
             aw_taken = true;
-            aw_addr  = top->d_awaddr;
+            aw_addr  = top->d_awaddr & ~63ull;
+            aw_len   = top->d_awlen;
+            w_beat   = 0;
             aw_id    = top->d_awid;
         }
         if (aw_taken && top->d_wvalid && top->d_wready) {
-            // Write 64 bytes from wdata[0..15] into memory at aw_addr.
+            // Write the strobed bytes of wdata[0..15] into the beat's line.
+            uint64_t a = aw_addr + 64ull * w_beat;
+            uint64_t strb = top->d_wstrb;
             for (int w = 0; w < 16; ++w) {
                 uint32_t v = top->d_wdata[w];
-                for (int b = 0; b < 4; ++b) byte(aw_addr + w*4 + b) = (uint8_t)(v >> (8 * b));
+                for (int b = 0; b < 4; ++b) {
+                    if ((strb >> (w*4 + b)) & 1) byte(a + w*4 + b) = (uint8_t)(v >> (8 * b));
+                }
             }
-            aw_taken  = false;
-            b_pending = true;
-            b_id      = aw_id;
+            bool last = (w_beat == aw_len);
+            if (bool(top->d_wlast) != last) wlast_bad = true;
+            if (last) {
+                aw_taken  = false;
+                b_pending = true;
+                b_id      = aw_id;
+            } else {
+                ++w_beat;
+            }
         }
         if (b_pending && top->d_bvalid && top->d_bready) b_pending = false;
     }
@@ -223,10 +252,8 @@ struct PageTable {
 };
 
 template <typename T>
-static void run_copy(vl_simulator<T>& sim, AxiSlave& slave, uint64_t& tick,
-                     uint64_t src, uint64_t dst, const uint8_t* pattern,
-                     uint64_t pattern_pa, uint8_t flags = 0) {
-    slave.mem_write_cl(pattern_pa, pattern);
+static void run_cmd(vl_simulator<T>& sim, AxiSlave& slave, uint64_t& tick,
+                    uint64_t src, uint64_t dst, uint64_t size, uint8_t flags = 0) {
 
     // Drain any leftover state (a previous run_copy returns with the FSM
     // in S_DONE; one idle cycle takes it back to S_IDLE before we drive
@@ -236,7 +263,7 @@ static void run_copy(vl_simulator<T>& sim, AxiSlave& slave, uint64_t& tick,
 
     uint32_t c[9];
     pack_cmd(c, /*opcode=*/0x03 /*MEM_COPY*/, flags, /*arg0=dst*/dst,
-             /*arg1=src*/src, /*arg2=size*/64);
+             /*arg1=src*/src, /*arg2=size*/size);
     for (int i = 0; i < 9; ++i) sim->cmd_packed[i] = c[i];
 
     // Hold grant high until the FSM observably leaves IDLE (i.e. the
@@ -253,11 +280,42 @@ static void run_copy(vl_simulator<T>& sim, AxiSlave& slave, uint64_t& tick,
     EXPECT(latched, "DMA never asserted arvalid (grant capture failed)");
 
     bool got_done = false;
-    for (int g = 0; g < 200 && !got_done; ++g) {
+    const uint64_t budget = 200 + 4 * size;
+    for (uint64_t g = 0; g < budget && !got_done; ++g) {
         cycle(sim, slave, tick);
         if (sim->done) got_done = true;
     }
-    EXPECT(got_done, "DMA did not signal done within 200 cycles");
+    EXPECT(got_done, "DMA did not signal done in time");
+    EXPECT(!slave.wlast_bad, "wlast did not mark the burst's last beat");
+}
+
+template <typename T>
+static void run_copy(vl_simulator<T>& sim, AxiSlave& slave, uint64_t& tick,
+                     uint64_t src, uint64_t dst, const uint8_t* pattern,
+                     uint64_t pattern_pa, uint8_t flags = 0) {
+    slave.mem_write_cl(pattern_pa, pattern);
+    run_cmd(sim, slave, tick, src, dst, 64, flags);
+}
+
+// A byte-granular copy of `size` bytes: the destination holds the source's
+// bytes, and the 64 bytes on each side of it keep their guard value.
+template <typename T>
+static int run_bytes(vl_simulator<T>& sim, AxiSlave& slave, uint64_t& tick,
+                     uint64_t src, uint64_t dst, uint64_t size, uint8_t seed) {
+    for (uint64_t i = 0; i < size + 128; ++i) slave.byte(src - 64 + i) = uint8_t(seed + 13 * i + (i >> 8));
+    for (uint64_t i = 0; i < size + 128; ++i) slave.byte(dst - 64 + i) = 0xEE;
+    run_cmd(sim, slave, tick, src, dst, size);
+    int bad = 0;
+    for (uint64_t i = 0; i < size; ++i) {
+        if (slave.peek(dst + i) != slave.peek(src + i)) ++bad;
+    }
+    for (uint64_t i = 0; i < 64; ++i) {
+        if (slave.peek(dst - 64 + i) != 0xEE) ++bad;
+        if (slave.peek(dst + size + i) != 0xEE) ++bad;
+    }
+    if (bad) std::fprintf(stderr, "copy src=0x%llx dst=0x%llx size=%llu: %d bad bytes\n",
+                          (unsigned long long)src, (unsigned long long)dst, (unsigned long long)size, bad);
+    return bad;
 }
 
 int main(int argc, char** argv) {
@@ -290,6 +348,21 @@ int main(int argc, char** argv) {
 
         int diff = slave.mem_cmp_cl(0x1200, 0x1300);
         EXPECT(diff < 0, "T2: second copy mismatch");
+    }
+
+    // ----- Tests 7-13: byte-granular copies (no translation yet) -----
+    {
+        int bad = 0;
+        // A 2x2 RGBA8 texture's second row: 8 bytes from base + pitch.
+        bad += run_bytes(sim, slave, tick, /*src=*/0x35008, /*dst=*/0x36040, 8, 0x11);
+        bad += run_bytes(sim, slave, tick, /*src=*/0x37000, /*dst=*/0x38013, 100, 0x22);
+        bad += run_bytes(sim, slave, tick, /*src=*/0x39031, /*dst=*/0x3A00C, 300, 0x33);
+        bad += run_bytes(sim, slave, tick, /*src=*/0x3B005, /*dst=*/0x3C03E, 300, 0x44);
+        bad += run_bytes(sim, slave, tick, /*src=*/0x3D021, /*dst=*/0x3E021, 1, 0x55);
+        // Over three 4 KB boundaries on each side, at different page offsets.
+        bad += run_bytes(sim, slave, tick, /*src=*/0x40F3A, /*dst=*/0x50AC1, 9000, 0x66);
+        bad += run_bytes(sim, slave, tick, /*src=*/0x60010, /*dst=*/0x70FF0, 4200, 0x77);
+        EXPECT(bad == 0, "T7-13: byte-granular copy mismatch");
     }
 
 #if VX_CFG_VM_ENABLED
@@ -332,9 +405,9 @@ int main(int argc, char** argv) {
         EXPECT(slave.mem_cmp_cl(0x31000, 0x23140) < 0, "T6: unmapped source did not pass through");
     }
 
-    std::printf("PASSED — 6 scenarios\n");
+    std::printf("PASSED — 13 scenarios\n");
 #else
-    std::printf("PASSED — 2 scenarios (VX_CFG_VM_ENABLE off: no page walk)\n");
+    std::printf("PASSED — 9 scenarios (VX_CFG_VM_ENABLE off: no page walk)\n");
 #endif
     return 0;
 }

@@ -59,6 +59,9 @@ run:
 	$(MAKE) -C mm_axi_arb run
 	$(MAKE) -C cp_axi_path run
 	$(MAKE) -C cp_dma run
+	$(MAKE) -C cp_dma clean
+	! $(MAKE) -C cp_dma run CONFIGS=-DVX_DBG_CP_DMA_LINE
+	$(MAKE) -C cp_dma clean
 	$(MAKE) -C cp_llc_port run
 	$(MAKE) -C stream_arb run
 	$(MAKE) -C cp_core run
