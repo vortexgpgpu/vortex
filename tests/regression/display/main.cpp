@@ -218,6 +218,15 @@ static std::vector<uint8_t> frame_pattern(uint32_t frame, uint32_t pitch) {
   return img;
 }
 
+// Report a presented frame's CRC in the form of the checks' lines, so a
+// checker of the video output knows every frame that may appear, in present
+// order.
+static void report_present(const char* name, uint32_t n, uint32_t frame_count,
+                           const std::vector<uint8_t>& image, uint32_t pitch) {
+  printf("%s %u: frame=%u crc=0x%08x\n", name, n, frame_count,
+         vx_display_crc(image.data(), width, height, pitch, VX_DISPLAY_FORMAT_XRGB8888));
+}
+
 struct Chain {
   std::vector<vx_buffer_h> images;
   std::vector<uint64_t>    addrs;
@@ -310,6 +319,7 @@ static int check_fifo(const vx_display_mode_t& mode) {
       ++errors;
     }
     last_count = st.frame_count;
+    report_present("fifo", f, st.frame_count, frames.back(), chain.pitch);
   }
   // Holding every image but the one on screen is fine; the image last
   // presented cannot be acquired, since only a later present takes it off.
@@ -328,6 +338,8 @@ static int check_fifo(const vx_display_mode_t& mode) {
                             frames.back().size(), 0, nullptr, nullptr));
   RT_CHECK(vx_swapchain_present(swapchain, a, 0, nullptr, nullptr));
   RT_CHECK(vx_swapchain_present(swapchain, b, 0, nullptr, nullptr));
+  report_present("fifo", NUM_FRAMES, last_count, frames[NUM_FRAMES], chain.pitch);
+  report_present("fifo", NUM_FRAMES + 1, last_count, frames[NUM_FRAMES + 1], chain.pitch);
 
   vx_display_status_t st = {};
   const uint32_t crc = vx_display_crc(frames.back().data(), width, height, chain.pitch,
@@ -365,6 +377,9 @@ static int check_mailbox(const vx_display_mode_t& mode) {
   RT_CHECK(vx_display_get_status(queue, &after));
   printf("mailbox: %u presents across %u vblanks\n", NUM_IMAGES,
          after.frame_count - before.frame_count);
+  for (uint32_t i = 0; i < NUM_IMAGES; ++i) {
+    report_present("mailbox", i, after.frame_count, frames[i], chain.pitch);
+  }
   if (after.frame_count > before.frame_count + 1) {
     printf("*** error: mailbox presents waited for vblanks\n");
     ++errors;
