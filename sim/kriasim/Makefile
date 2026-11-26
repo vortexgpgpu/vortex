@@ -238,7 +238,10 @@ CXXFLAGS += -DAFU_UNIFIED_MEMORY -DAFU_DISPLAY
 
 PROJECT := libkriasim.so
 
-.PHONY: all force clean
+# Platform tests that drive the model through kria_c.h directly.
+TESTS := display_mmio
+
+.PHONY: all force clean test
 
 all: $(DESTDIR)/$(PROJECT)
 
@@ -264,6 +267,15 @@ $(CONFIG_FILE): force
 	  rm $@.tmp; \
 	fi
 
+$(DESTDIR)/tests/%: $(SRC_DIR)/tests/%.cpp $(SRC_DIR)/kria_c.h $(DESTDIR)/$(PROJECT)
+	@mkdir -p $(@D)
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -O2 -I$(SRC_DIR) -I$(ROOT_DIR)/sw $< \
+	  -L$(DESTDIR) -lkriasim -Wl,-rpath,$(DESTDIR) -o $@
+
+test: $(addprefix $(DESTDIR)/tests/,$(TESTS))
+	@for t in $(TESTS); do echo "== $$t"; $(DESTDIR)/tests/$$t || exit 1; done
+
 clean:
+	rm -rf $(DESTDIR)/tests
 	rm -rf $(DESTDIR)/$(PROJECT).obj_dir
 	rm -f $(DESTDIR)/vortex.json $(DESTDIR)/scope.json $(DESTDIR)/$(PROJECT)

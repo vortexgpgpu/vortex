@@ -151,6 +151,30 @@ int kria_map(kria_device_h hdev, uint64_t dev_addr, uint64_t size) {
   return 0;
 }
 
+int kria_irq_level(kria_device_h hdev, uint32_t line, uint32_t* level) {
+  auto dev = to_dev(hdev);
+  if (dev == nullptr || level == nullptr) {
+    return -1;
+  }
+  return dev->sim.interrupt_level(line, level);
+}
+
+int kria_mem_write(kria_device_h hdev, uint64_t addr, uint64_t size, const void* data) {
+  auto dev = to_dev(hdev);
+  if (dev == nullptr || data == nullptr) {
+    return -1;
+  }
+  return dev->sim.mem_write(0, addr, size, data);
+}
+
+int kria_mem_read(kria_device_h hdev, uint64_t addr, uint64_t size, void* data) {
+  auto dev = to_dev(hdev);
+  if (dev == nullptr || data == nullptr) {
+    return -1;
+  }
+  return dev->sim.mem_read(0, addr, size, data);
+}
+
 int kria_unmap(kria_device_h hdev, uint64_t dev_addr) {
   auto dev = to_dev(hdev);
   if (dev == nullptr) {

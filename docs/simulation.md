@@ -152,6 +152,11 @@ changed.
 VORTEX_DISPLAY_DUMP=$PWD/frames ./ci/blackbox.sh --driver=kria --app=display
 ```
 
+`make -C sim/kriasim test` runs platform tests that drive the model through its
+C surface (`sim/kriasim/kria_c.h`) without the runtime: `display_mmio` drives
+the display through the AFU's MMIO window alone, as the kernel does, and checks
+the readback, the vblank record and the display interrupt line.
+
 ### How to Test (using `blackbox.sh`)
 
 Running tests under specific drivers (rtlsim,simx,fpga) is done using the script named `blackbox.sh` located in the `ci` folder. Running command `./ci/blackbox.sh --help` from the Vortex root directory will display the following command line arguments for `blackbox.sh`:
