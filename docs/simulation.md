@@ -157,6 +157,11 @@ C surface (`sim/kriasim/kria_c.h`) without the runtime: `display_mmio` drives
 the display through the AFU's MMIO window alone, as the kernel does, and checks
 the readback, the vblank record and the display interrupt line.
 
+The display engine also runs on simx, rtlsim and gem5 as a C++ model that
+computes the same frame CRC (build with `-DVX_CFG_DISPLAY_ENABLE`, since those
+targets have no card), so a display program prints the same CRC on all four;
+xrtsim and avedsim have no video output.
+
 ### How to Test (using `blackbox.sh`)
 
 Running tests under specific drivers (rtlsim,simx,fpga) is done using the script named `blackbox.sh` located in the `ci` folder. Running command `./ci/blackbox.sh --help` from the Vortex root directory will display the following command line arguments for `blackbox.sh`:

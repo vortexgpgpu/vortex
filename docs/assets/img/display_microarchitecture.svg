@@ -47,20 +47,20 @@
   <!-- CP / DCR in -->
   <rect x="44" y="124" width="232" height="66" rx="5" class="gpu"/>
   <text x="56" y="146" class="th">Command Processor</text>
-  <text x="56" y="164" class="ts">CMD_DCR_WRITE / CMD_DCR_READ</text>
-  <text x="56" y="180" class="ts">addresses 0x300–0x314</text>
+  <text x="56" y="164" class="ts">CP DCRs 0x300–0x315, or MMIO</text>
+  <text x="56" y="180" class="ts">at AXI-Lite 0x2000 (CP first)</text>
 
   <!-- DCR registers -->
   <rect x="300" y="118" width="250" height="186" rx="5" class="unit"/>
-  <text x="312" y="140" class="th">DCR registers</text>
+  <text x="312" y="140" class="th">Registers</text>
   <text x="312" y="160" class="ts">CTRL: enable, format, sync polarity</text>
   <text x="312" y="176" class="ts">H/VTIMING0/1: display, sync, total</text>
   <text x="312" y="192" class="ts">FB_PITCH, FB_ADDR1 → pending</text>
   <text x="312" y="208" class="ts">FB_ADDR0 → pending + arm the flip</text>
-  <text x="312" y="224" class="ts">VBLANK_ADDR0/1, BORDER</text>
+  <text x="312" y="224" class="ts">VBLANK_ADDR0/1, BORDER, IRQ_MASK</text>
   <text x="312" y="246" class="th">status (read-only)</text>
   <text x="312" y="264" class="ts">FRAME_COUNT, ACTIVE_ADDR0/1,</text>
-  <text x="312" y="280" class="ts">CRC, UNDERFLOW (as of last vblank)</text>
+  <text x="312" y="280" class="ts">CRC, UNDERFLOW; IRQ_STATUS (W1C)</text>
   <text x="312" y="296" class="tt">response one cycle after the request</text>
 
   <path d="M276,150 L298,150" class="wb"/>
@@ -75,7 +75,7 @@
   <text x="612" y="194" class="ts">2  if armed: active ← pending</text>
   <text x="626" y="210" class="ts">(address and pitch), disarm</text>
   <text x="612" y="226" class="ts">3  CRC, UNDERFLOW ← pixel side</text>
-  <text x="612" y="242" class="ts">4  write FRAME_COUNT to VBLANK_ADDR</text>
+  <text x="612" y="242" class="ts">4  set IRQ_STATUS; write the record</text>
   <text x="612" y="258" class="ts">5  restart the fetch at line 0</text>
   <text x="612" y="282" class="tt">enable 0→1 clears FRAME_COUNT and</text>
   <text x="612" y="296" class="tt">the active frame; an armed flip survives</text>
@@ -106,8 +106,8 @@
   <text x="482" y="432" class="ts">drop counter: beats still owed to the frame</text>
   <text x="496" y="448" class="ts">abandoned at a restart are discarded</text>
   <text x="482" y="468" class="ts">first beat kept after a restart: tagged SOF</text>
-  <text x="482" y="492" class="ts">AW/W/B: one beat, 8-byte strobe — the</text>
-  <text x="496" y="508" class="ts">64-bit vblank counter (skipped if the last</text>
+  <text x="482" y="492" class="ts">AW/W/B: one beat, 16-byte strobe — the</text>
+  <text x="496" y="508" class="ts">vblank record {count, base} (skipped if the last</text>
   <text x="496" y="524" class="ts">one has no response yet)</text>
   <text x="482" y="548" class="tt">address = device address + PLATFORM_MEMORY_OFFSET</text>
   <path d="M424,420 L468,420" class="wb"/>
@@ -126,12 +126,12 @@
 
   <!-- push -->
   <path d="M470,540 L450,540 L450,740 L864,740" class="wb"/>
-  <text x="460" y="732" class="lblb">push {SOF, 512-bit word}</text>
+  <text x="460" y="732" class="lblb">push {epoch, SOF, 512-bit word}</text>
 
   <!-- ================= CDC column ================= -->
   <rect x="866" y="690" width="200" height="120" rx="6" class="cdc"/>
   <text x="878" y="712" class="th">VX_async_fifo</text>
-  <text x="878" y="730" class="ts">256 × 513 bits, block RAM</text>
+  <text x="878" y="730" class="ts">256 × 515 bits, block RAM</text>
   <text x="878" y="746" class="ts">(VX_async_ram: wclk, rclk)</text>
   <text x="878" y="762" class="ts">Gray pointers, 2-FF sync</text>
   <text x="878" y="778" class="ts">wr_space → credit</text>

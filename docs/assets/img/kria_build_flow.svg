@@ -52,7 +52,7 @@
   <text x="316" y="202" class="ts">afu_mem_ports.sh: the top's</text>
   <text x="330" y="218" class="ts">memory-port count</text>
   <text x="316" y="238" class="ts">xilinx_ip_gen.tcl: FP IP</text>
-  <text x="330" y="254" class="ts">(FPU, TCU, RTU as configured)</text>
+  <text x="330" y="254" class="ts">(FPU, TCU as configured)</text>
 
   <rect x="594" y="122" width="310" height="200" rx="5" class="unit"/>
   <text x="606" y="144" class="th">Block design (kria_platform.tcl)</text>
@@ -138,7 +138,7 @@
   <text x="1296" y="476" class="ts">LD_LIBRARY_PATH → libvortex.so,</text>
   <text x="1310" y="492" class="ts">libvortex-kria.so (aarch64)</text>
   <text x="1296" y="512" class="ts">./sgemm_tcu-aarch64</text>
-  <text x="1296" y="530" class="ts">./rt_raycast-aarch64 -w W -h H -d</text>
+  <text x="1296" y="530" class="ts">./gfx_draw3d-aarch64 -w W -h H -d</text>
   <text x="1296" y="554" class="tt">kernel.vxbin built with the image's</text>
   <text x="1296" y="570" class="tt">CONFIGS beside each program</text>
 

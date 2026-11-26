@@ -12,10 +12,14 @@ This document covers:
   ([`hw/syn/xilinx/kria/`](../../hw/syn/xilinx/kria/));
 - device memory on an SoC: translation by the PS SMMU, the runtime HAL hook
   and the kernel driver ([`sw/driver/kria/`](../../sw/driver/kria/));
-- the runtime display API and the `kria` backend
+- the runtime display API, swap chains and the `kria` backend
   ([`sw/runtime/kria/`](../../sw/runtime/kria/));
 - `kriasim`, the whole Kria AFU in Verilator
-  ([`sim/kriasim/`](../../sim/kriasim/)).
+  ([`sim/kriasim/`](../../sim/kriasim/)), and the display on every other
+  simulator (simx, rtlsim, gem5).
+
+Demos use the native C++ Vortex API only; Mesa is not part of the port, and
+the RTU is out of its scope (it does not fit the K26, §7.1).
 
 How to build and run it, including the two demos, is in
 [`docs/kria_setup.md`](../kria_setup.md).
@@ -26,7 +30,7 @@ Terminology used throughout this document:
   DisplayPort controller, SMMU) and programmable logic (the FPGA fabric).
 - **Display engine** — `VX_display`, the RTL scanout CRTC.
 - **Display twin** — `vortex::DisplayEngine`, its C++ functional model, which
-  the simx and rtlsim backends tick next to the emulation CP.
+  the simx, rtlsim and gem5 backends tick next to the emulation CP.
 - **Device address** — an address in Vortex's own 32-bit (XLEN 32) memory map.
   On the Kria it is also the IOVA the SMMU translates.
 
@@ -140,7 +144,7 @@ and one IOVA map serves all of them (§4).
 The CP's DCR bus is the display engine's register interface. With
 `VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap` decodes the request address:
 
-- `[VX_DCR_DISP_STATE_BEGIN, VX_DCR_DISP_STATUS_END)` = `0x300–0x314` goes to
+- `[VX_DCR_DISP_STATE_BEGIN, VX_DCR_DISP_STATUS_END)` = `0x300–0x315` goes to
   the display engine, and `dcr_req_valid` to Vortex is held low;
 - every other address goes to Vortex as before;
 - `dcr_rsp_valid` is the OR of both responders, and the data comes from the one
@@ -149,6 +153,22 @@ The CP's DCR bus is the display engine's register interface. With
 The engine runs on the platform reset only: a device soft reset (the AFU
 control block's reset sequence) resets the CP and Vortex but does not blank the
 screen.
+
+### 2.3 The display register window and interrupt
+
+A kernel driver owns a display without going through a command queue, so the
+same registers are also memory-mapped: AXI-Lite `0x2000 + 4·(DCR − 0x300)`
+reaches every display register. `VX_afu_wrap` splits AXI-Lite by bit 13 ahead of
+the existing bit-12 split (AFU control at `0x0000`, CP at `0x1000`), and
+[`VX_display_axil`](../../hw/rtl/display/VX_display_axil.sv) turns one
+transaction at a time into a register access; a write completes once the
+register has taken it. A DCR request from the CP and an MMIO request in the same
+cycle are served in that order — the CP's port cannot stall.
+
+The engine's interrupt is the level `IRQ_STATUS[0] & IRQ_MASK[0]`: a vblank sets
+`IRQ_STATUS`, a write of 1 clears it. The Kria top exports it as
+`disp_interrupt` next to the CP's `interrupt`; the block design wires them to
+`pl_ps_irq0[1:0]` (GIC SPI 90, level, and SPI 89, edge).
 
 ---
 
@@ -176,12 +196,14 @@ Defined in [`VX_types.toml`](../../VX_types.toml) `[dcr_disp]`:
 | `0x305` | `HTIMING1` | `[15:0]` hsync_start, `[31:16]` hsync_end |
 | `0x306` | `VTIMING0` | `[15:0]` vdisplay, `[31:16]` vtotal |
 | `0x307` | `VTIMING1` | `[15:0]` vsync_start, `[31:16]` vsync_end |
-| `0x308`/`0x309` | `VBLANK_ADDR0/1` | device address of a 64-bit counter written with `FRAME_COUNT` at each vblank; 0 = off |
+| `0x308`/`0x309` | `VBLANK_ADDR0/1` | device address (16-byte aligned) of the vblank record, written at each vblank; 0 = off |
 | `0x30A` | `BORDER` | `[23:0]` RGB shown before the first flip and on underflow |
+| `0x30B` | `IRQ_MASK` | `[0]` raise the interrupt on a pending vblank |
 | `0x310` | `FRAME_COUNT` (RO) | vblanks since enable |
 | `0x311`/`0x312` | `ACTIVE_ADDR0/1` (RO) | base of the frame being scanned out (0 before the first flip) |
 | `0x313` | `CRC` (RO) | CRC of the last complete frame |
 | `0x314` | `UNDERFLOW` (RO) | active pixels shown as `BORDER` for lack of data, since enable, as of the last vblank |
+| `0x315` | `IRQ_STATUS` | `[0]` a vblank happened; a write of 1s clears those bits |
 
 The mode fields are those of DRM's `drm_display_mode`. A modeset is: disable,
 program the timing, enable. The timing must not change while the engine is
@@ -206,18 +228,22 @@ each, in order:
    flip disarms — a KMS atomic commit of one plane;
 3. `CRC` and `UNDERFLOW` take the values of the frame that just ended (the event
    at enable keeps the previous `CRC`);
-4. if `VBLANK_ADDR` is not 0, the engine writes `FRAME_COUNT` there as a 64-bit
-   little-endian word;
-5. the line fetch restarts at line 0 of the active frame.
+4. `IRQ_STATUS[0]` is set;
+5. if `VBLANK_ADDR` is not 0, the engine writes the **vblank record** there:
+   `{u64 FRAME_COUNT, u64 active base}` (0 before the first flip), the state
+   right after this event;
+6. the line fetch restarts at line 0 of the active frame.
 
 A flip armed in the middle of a frame therefore never tears: the frame in
 progress finishes from the old buffer. Before the first flip every active pixel
 is `BORDER`, which does not count as an underflow. A mode needs at least one
 blanking line (`vdisplay < vtotal`); the runtime rejects one without.
 
-The vblank counter write lets a queue pace itself on vblank with
-`CMD_EVENT_WAIT` on that address, the way PM4 `WAIT_REG_MEM` or a semaphore
-acquire waits for a flip on other GPUs. The runtime does not use it yet (§9).
+The record lets a queue pace itself on the display with `CMD_EVENT_WAIT`: on
+`+8` with EQ ("this image is on screen") or NE ("this image has left the
+screen"), or on `+0` with GE ("frame n reached") — the way PM4 `WAIT_REG_MEM`
+or a semaphore acquire waits for a flip on other GPUs. Swap chains are built on
+it (§5.2).
 
 ### 3.3 Pixel formats
 
@@ -233,25 +259,28 @@ acquire waits for a flip on other GPUs. The runtime does not use it yet (§9).
 
 **AFU clock domain** ([`VX_display.sv`](../../hw/rtl/display/VX_display.sv)):
 
-- **DCR slave.** Writes update the registers; a read answers one cycle later
-  with a single `dcr_rsp_valid` pulse.
+- **Register port.** DCRs from the CP and requests from the register window
+  (§2.3) share one register file; the CP's request wins a cycle both want.
+  Writes update the registers; a read answers one cycle later with a single
+  `dcr_rsp_valid` (or MMIO response) pulse.
 - **vblank and flip.** The pixel side toggles a bit at each vblank; a
   `VX_cdc_sync` brings it across, and its edge, while enabled, is the vblank
-  event of §3.2. One cycle later the fetch restarts and the counter write is
-  issued; a vblank that finds the previous counter write still waiting for its
-  response skips its own.
+  event of §3.2. One cycle later the fetch restarts and the vblank-record write
+  is issued; a vblank that finds the previous record write still waiting for
+  its response skips its own (the next record carries the current count).
 - **Line fetch.** Its state is the line, the words left in it, the line and
   word addresses. Each burst is planned over two registered cycles: first its
   length, `min(16, words left in the line, words to the 4 KB page edge)`, then
   the addresses after it (`word + 64·len`; `line + pitch`) and whether this is
   the last line. A burst issues when a registered credit check says the line
   buffer has room for every word in flight plus this burst; a burst reserves its
-  words when it issues. Fetch arithmetic is `VX_CFG_MEM_ADDR_WIDTH` bits wide.
+  words when it issues. Fetch arithmetic is 48 bits wide: the engine scans out
+  bus addresses, the device's or a driver's framebuffer mapped above them.
 - **AXI master.** INCR read bursts of 64-byte beats, one ID, so data returns in
   order; `rready` is always high because the credit guarantees space. At a
   restart the beats still owed to the abandoned frame are counted and dropped
   as they return; the first beat kept is tagged as the frame's first word
-  (`SOF`). The vblank counter is one 64-byte write beat with an 8-byte strobe.
+  (`SOF`). The vblank record is one 64-byte write beat with a 16-byte strobe.
   Addresses add `PLATFORM_MEMORY_OFFSET`, as the memory banks do.
 
 **Clock crossing.** Lines cross in a `VX_async_fifo` of 256 entries of
@@ -424,7 +453,39 @@ vx_enqueue_present(q, fb[back], 0, pitch, 1, &render_done, &presented);
 - `VX_CAPS_DISPLAY` reads `CP_DEV_CAPS[29]`; every display call returns
   `VX_ERR_NOT_SUPPORTED` on a device without the bit.
 
-### 5.2 The `kria` backend
+### 5.2 Swap chains
+
+A swap chain is a ring of framebuffers the engine shows in turn, as in a Vulkan
+swapchain ([`swapchain.cpp`](../../sw/runtime/common/swapchain.cpp)):
+
+```c
+vx_display_mode_t mode;
+vx_display_standard_mode(1280, 720, &mode);           // CEA/VESA timing
+vx_swapchain_info_t info = {3, VX_DISPLAY_FORMAT_XRGB8888, VX_PRESENT_MODE_FIFO, &mode};
+vx_swapchain_create(q, &info, &sc);
+vx_swapchain_get_images(sc, &count, images, &pitch);
+for (;;) {
+    uint32_t i;
+    vx_swapchain_acquire(sc, &i, 0, NULL, NULL);       // device-side wait: image i off screen
+    /* render into images[i] */
+    vx_swapchain_present(sc, i, 1, &rendered, NULL);   // FIFO: after the previous image is shown
+}
+vx_swapchain_release(sc);
+```
+
+- **create** allocates the images (pitch rounded to 64 bytes) and a vblank-record
+  buffer, programs `VBLANK_ADDR` and sets the mode.
+- **acquire** returns the next image round robin and enqueues
+  `CMD_EVENT_WAIT(record+8 NE image)`, so work enqueued after it never touches the
+  image on screen. It returns `VX_ERR_TIMEOUT` for an image the caller still holds
+  or presented last, which could never leave the screen.
+- **present**, FIFO: `CMD_EVENT_WAIT(record+8 EQ previous image)`, then the present
+  batch, so every presented image is shown for at least one frame, in order.
+  MAILBOX: no wait — a newer flip replaces one not yet latched.
+- Every wait is on the device: the host never polls, and the waits cannot
+  deadlock the ring because the display always advances.
+
+### 5.3 The `kria` backend
 
 [`sw/runtime/kria/`](../../sw/runtime/kria/) builds `libvortex-kria.so`, a
 transport HAL like the others:
@@ -442,7 +503,7 @@ The two targets differ only below the C surface
 operations, as `xrt_c.h` mirrors XRT's. `TARGET=hw` cross-builds for AArch64
 (`HOST_ARCH=aarch64`) with the Ubuntu 24.04 arm64 sysroot.
 
-### 5.3 DisplayPort mode setting (KMS)
+### 5.4 DisplayPort mode setting and kernel scanout (KMS)
 
 With the live input connected, the Kria kernel's (Xilinx) `zynqmp_dpsub` creates
 no DRM device of its own: it joins a PL display pipeline as its encoder and
@@ -452,9 +513,18 @@ pipeline's CRTC and primary plane (`xlnx_drm_pipeline_init`); its atomic enable
 hands the mode to the DP subsystem's live-video layer (8-bit RGB input, timing,
 enable), which sets the pixel clock — the engine's `vid_clk` — and the DP stream,
 and the encoder trains the link. The application reads that mode with libdrm
-(`drmModeGetCrtc`) and gives it to `vx_display_set_mode`; until it does, the
-monitor stays dark, because the DP output takes its timing from the live input.
-The kernel never programs the engine. The overlay links the AFU node to the DP
+(`drmModeGetCrtc`) and gives it to `vx_display_set_mode` or a swap chain.
+
+The kernel drives the engine through the register window (§2.3) when it owns
+the display: CRTC enable programs the mode, the primary plane maps each kernel
+framebuffer (GEM, contiguous) into the IOMMU domain at an IOVA in
+`[5 GiB, 6 GiB)` and flips to it at vblank, and the display interrupt (SPI 90)
+drives `drm_crtc_handle_vblank` — a commit completes once `ACTIVE_ADDR` shows its
+flip, so a replaced framebuffer is never unmapped while on screen. The console
+therefore runs on the engine. A Vortex application takes the display by becoming
+DRM master and disabling the primary plane, then presents through the CP at the
+CRTC's mode; `IRQ_MASK` stays the kernel's, and applications pace on the vblank
+record. The overlay links the AFU node to the DP
 subsystem with `xlnx,disp-bridge`, and at probe the driver applies the scanout
 port's AFI QoS from the overlay (`vortex,afi-qos`), since `xmutil` does not run
 the XSA's PS initialization.
@@ -467,13 +537,15 @@ the XSA's PS initialization.
 |---|---|---|---|
 | `--driver=simx` | SimX + CP twin + display twin | functional; `VORTEX_DISPLAY_DUMP` writes frames | applications, the display API, perf |
 | `--driver=rtlsim` | `Vortex.sv` in Verilator + both twins | functional | core RTL iteration |
+| gem5 (`ci/gem5_run_app.py`) | the application's host code on a gem5 CPU, the SimX device with both twins | functional | host-side behaviour, CPU-device interaction |
 | `--driver=kria` (kriasim) | the Kria AFU in Verilator | the RTL engine, its CDC, a video sink | integration: the board's host code path |
 | `--driver=kria TARGET=hw` | the KV260 | HDMI / DP | silicon |
 
 ### 6.1 The functional twin
 
 [`vortex::DisplayEngine`](../../sim/common/display_engine.h) keeps the engine's
-counters, events, flip, pitch latch and CRC exactly, and fetches each line whole
+counters, events, flip, pitch latch, vblank record, `IRQ_MASK`/`IRQ_STATUS` and
+CRC exactly, and fetches each line whole
 through the backend's memory hooks at its first active pixel, so it never
 underflows. The simx and rtlsim backends build it with `VX_CFG_DISPLAY_ENABLE`,
 set the emulation CP's `Hooks::display`, route the display DCRs to it and tick it
@@ -538,16 +610,35 @@ clock, 148.5 MHz pixel clock:
 
 | Image | GPU (`CONFIGS` beyond the card's) | LUT | FF | BRAM36 | DSP | WNS kernel / pixel |
 |---|---|---|---|---|---|---|
-| `tcu` | `EXT_TCU_ENABLE NUM_THREADS=8 NUM_FPU_LANES=4 FDIV_PE_RATIO=4 FSQRT_PE_RATIO=4` | 85,716 (73.2 %) | 90,240 | 59.5 | 72 | +0.114 / +1.398 ns |
-| `gfx` | `EXT_RASTER_ENABLE EXT_OM_ENABLE` (TEX in software) | 84,470 (72.1 %) | 114,579 | 85.5 | 64 | +0.009 / +0.880 ns |
+| `tcu` | `EXT_TCU_ENABLE NUM_THREADS=8 NUM_FPU_LANES=4 FDIV_PE_RATIO=4 FSQRT_PE_RATIO=4` | 85,855 (73.3 %) | 90,488 | 59.5 | 72 | +0.117 / +0.978 ns |
+| `gfx` | `EXT_RASTER_ENABLE EXT_OM_ENABLE` (TEX in software) | 84,620 (72.3 %) | 114,826 | 85.5 | 64 | +0.010 / +0.842 ns |
+| `gfxtex` | `EXT_RASTER_ENABLE EXT_OM_ENABLE EXT_TEX_ENABLE NUM_SFU_LANES=1` | 92,176 (78.7 %) | 122,323 | 94.5 | 112 | +0.022 / +1.134 ns |
 
 The `tcu` image shares one FPU lane per four threads (the FP divide and square
 root at a quarter rate): on simx, sgemm_tcu fp16→fp32 at 256³ takes 1.905M cycles,
 2.1× faster than 4 threads and within 0.3 % of 8 threads with a full FPU, for
-about 12K LUTs less. `gfx`'s margin is thin; a later RTL change may need
-`IMPL_STRATEGY` or a lower `KERNEL_FREQ`.
+about 12K LUTs less. The `gfx` and `gfxtex` margins are thin (`gfx` closes
+after post-route physical optimization); a later RTL change may need
+`IMPL_STRATEGY` or a lower `KERNEL_FREQ`. `report_cdc` is the same on all
+three: the 81 "unknown" kernel→pixel endpoints all start at mode registers,
+which change only while the engine is disabled.
 
-**No RTU image fits yet.** Synthesized AFU-only (no platform, no display):
+**Hardware texturing** fits with one SFU lane (`NUM_SFU_LANES=1`): the TEX
+unit then serves one lane per cycle and the texture core shrinks from 17.6K to
+4.7K LUTs (AFU alone after opt: 78.6K without TEX, 99.7K with four lanes,
+86.2K with one), and box at 640×480 runs 1.0 % slower than with four lanes on
+simx. Narrow lanes exposed a TEX defect that no configuration had hit:
+`VX_lane_gather` reassembles an instruction from its per-lane packets in issue
+order, but the texture core completes requests out of order (a hit overtakes a
+miss), so a narrow TEX unit returned some threads' texels to the wrong lanes.
+`VX_tex_unit` now restores issue order with a small reorder buffer when
+`NUM_LANES < SIMD_WIDTH`; with full-width lanes it is unchanged
+(cycle-identical). SimX already modelled in-order delivery, so only the RTL
+changed. `gfx_draw3d` renders box at 128×128 in about 538K cycles per frame with
+hardware TEX against 2.7M with TEX in software.
+
+**The RTU is out of the Kria scope.** Synthesized AFU-only (no platform, no
+display), no configuration fits:
 
 | RTU configuration | LUT | rt_raycast simx cycles |
 |---|---|---|
@@ -558,18 +649,20 @@ about 12K LUTs less. `gfx`'s margin is thin; a later RTL change may need
 The platform and display add about 10K LUTs. The RTU core is 65K LUTs, 49K of
 them in 70 single-precision FMA and 2 divider IP instances: the triangle
 pipeline 37 FMAs (27.5K with its dividers and glue), the box pipeline 15 (14.5K),
-the instance transform 18 (12.7K). Fitting it is RTL work (§9).
+the instance transform 18 (12.7K). Fitting it would take time-multiplexing those
+pipelines over shared FP units — not done for this port.
 
 ## 8. Verification
 
 | Level | What | Where |
 |---|---|---|
-| Unit | `VX_display` alone: border, flip at vblank, CRC/`FRAME_COUNT`/vblank counter, RGB565 with partial words, a modeset with a prefetched frame in the buffer, underflow and recovery | `hw/unittest/display` (`make -C hw/unittest run`) |
+| Unit | `VX_display` alone: border, flip at vblank, CRC/`FRAME_COUNT`/vblank record, a mid-frame flip, RGB565 with partial words, a modeset with a prefetched frame in the buffer, underflow and recovery, the MMIO window, the interrupt and its arbitration with DCRs | `hw/unittest/display` (`make -C hw/unittest run`) |
 | Logic depth | Beacon on the `display` DUT | `hw/syn/{xilinx,yosys}/dut/catalog.mk` |
-| Application | `tests/regression/display`: a kernel-drawn and a host-drawn buffer, both presented, CRCs equal to `vx_display_crc`, the vblank counter, RGB565 | `ci/testcases/graphics.yaml` (simx, rtlsim) |
-| Integration | the same app on kriasim; its video sink checks every frame | `ci/testcases/kria.yaml` |
+| Application | `tests/regression/display`: a kernel-drawn and a host-drawn buffer, both presented, CRCs equal to `vx_display_crc`, the vblank record, RGB565, swap chains in FIFO and MAILBOX; `gfx_draw3d -d`: frames rendered into a swap chain, the engine's CRC of the last one equal to the host's | `ci/testcases/graphics.yaml` (simx, rtlsim, gem5) |
+| Integration | the same apps on kriasim, its video sink checking every frame; `display_mmio`: the kernel driver's path (MMIO only, a framebuffer at 5 GiB, the interrupt line) | `ci/testcases/kria.yaml` |
+| TEX order | `gfx_draw3d` with one TEX lane against the reference image on rtlsim | `ci/testcases/graphics_parity.yaml` |
 | Regression | the XRT AFU with the display off: `demo`, `sgemm` on xrtsim | unchanged results |
-| Images | `tcu`, `gfx` built, routed, timing met, `report_cdc` reviewed | §7.1 |
+| Images | `tcu`, `gfx`, `gfxtex` built, routed, timing met, `report_cdc` reviewed | §7.1 |
 | Drivers | `vortex-kria.ko` (with and without KMS) and `arm_smmu.ko` compiled for 6.8.0-1036-xilinx; AArch64 runtime and demo programs linked against the Ubuntu 24.04 sysroot | not loaded on a board |
 
 ---
@@ -580,19 +673,13 @@ the instance transform 18 (12.7K). Fitting it is RTL work (§9).
    the kernel modules and the AArch64 runtime are built, not executed. The live
    input's component order, the SMMU stream IDs and simultaneous J5/J6 output are
    board checks.
-2. **Scanning out kernel framebuffers.** The KMS CRTC (§5.3) sets the link and
-   the mode but never programs the engine, whose registers only the CP reaches;
-   its primary plane accepts framebuffers without scanning them out. A desktop on
-   the engine needs the kernel to submit flips through the CP (or a second
-   register path to the engine), and Mesa's `kmsro` on top.
-3. **vblank interrupt and pacing.** The engine writes its vblank counter to memory
-   but raises no interrupt, and the runtime does not yet emit `CMD_EVENT_WAIT` on
-   it; a present waits for the next vblank only inside the engine.
-4. **Hardware texturing and the RTU on the K26.** Neither fits beside the rest
-   of the GPU (§7.1). The RTU needs its FMA-heavy pipelines time-multiplexed over
-   fewer FP units, and the instance transform made optional for scenes without
-   instancing; the TEX unit needs similar sharing. Both are RTL changes with
-   matching SimX timing.
-5. **Beacon on dual-clock RAMs** (§3.8) and on RTU configurations (CIRCT cannot
-   elaborate the RTU's `VX_cache` port arrays).
-6. **One plane, two formats.** No overlay planes, scaling or gamma.
+2. **Beacon on dual-clock RAMs** (§3.8): needs the CIRCT read-retiming pass to
+   take each read port's clock from its own address registers (next toolchain
+   release).
+3. **Display hand-over.** The runtime does not take the display from the
+   kernel (as DRM master with the primary plane off, or by a lease); on the
+   board the console is unbound before a demo presents.
+4. **One plane, two formats.** No overlay planes, scaling or gamma.
+
+Out of scope by decision: the RTU on the K26 (§7.1), Mesa (demos use the native
+API), and a CPU-copy present into a KMS dumb buffer (superseded by the engine).

@@ -534,7 +534,7 @@ plain `VX_pipe_register`s on `start` (a pulse), `dcr_rsp` (valid-only), and
 Because that is the whole interface, everything the CP configures — KMU
 launch geometry, TEX/RASTER/OM/RTU state, cache maintenance, the display
 engine — is just DCR traffic. With `VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap`
-routes DCRs `0x300–0x314` to the display engine beside the CP instead of to
+routes DCRs `0x300–0x315` to the display engine beside the CP instead of to
 Vortex, and ORs its read responses into `dcr_rsp`
 ([kria_port.md §2.2](kria_port.md#22-dcr-routing)). The CP knows nothing about what any DCR means; the meanings live
 in `VX_types.toml` and are the GPU's business. A kernel launch is the

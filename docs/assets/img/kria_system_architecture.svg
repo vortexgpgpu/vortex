@@ -52,12 +52,12 @@
 
   <rect x="44" y="122" width="600" height="150" rx="5" class="ps"/>
   <text x="56" y="144" class="th">4× Cortex-A53 — Kria Ubuntu 24.04</text>
-  <text x="56" y="166" class="ts">application → libvortex.so (vortex2.h; display: vx_display_set_mode, vx_enqueue_present)</text>
+  <text x="56" y="166" class="ts">application → libvortex.so (vortex2.h; display: vx_display_set_mode, vx_swapchain_*)</text>
   <text x="56" y="184" class="ts">             → libvortex-kria.so (HAL: CP registers, host memory, dev_mem_map / unmap)</text>
   <text x="56" y="202" class="ts">             → /dev/vortex-kria0 — vortex-kria.ko: IOMMU domain, IOVA = device address</text>
   <text x="56" y="220" class="ts">arm-smmu.ko (built out of tree; the stock kernel has SMMUv3 only)</text>
   <text x="56" y="238" class="ts">xmutil / dfx-mgr load the app: vortex_afu.bit.bin + vortex_afu.dtbo + shell.json</text>
-  <text x="56" y="258" class="tt">Mesa vortexpipe (GL/Vulkan) and zynqmp-dpsub (KMS) run here too</text>
+  <text x="56" y="258" class="tt">KMS: vortex-kria.ko is the CRTC (kernel scanout, vblank IRQ); zynqmp-dpsub the encoder</text>
 
   <rect x="44" y="296" width="290" height="190" rx="5" class="ps"/>
   <text x="56" y="318" class="th">SMMU-500 (TBUs on the PL ports)</text>
@@ -78,7 +78,7 @@
   <text x="366" y="394" class="ts">S_AXI_HP1_FPD ← m_axi_mem_1 (high 2 GiB)</text>
   <text x="366" y="412" class="ts">S_AXI_HP2_FPD ← m_axi_disp (high QoS)</text>
   <text x="366" y="430" class="ts">S_AXI_HPC0_FPD ← m_axi_host (I/O coherent)</text>
-  <text x="366" y="450" class="ts">pl_ps_irq0 ← interrupt</text>
+  <text x="366" y="450" class="ts">pl_ps_irq0[1:0] ← {disp, CP} IRQs</text>
   <text x="366" y="470" class="tt">128-bit ports; SmartConnects convert from 512</text>
 
   <rect x="44" y="510" width="290" height="130" rx="5" class="mem"/>
@@ -126,9 +126,9 @@
   <text x="722" y="144" class="th">vortex_afu (hw/rtl/afu/kria) → VX_afu_wrap (shared with the XRT and AVED tops)</text>
 
   <rect x="730" y="164" width="250" height="150" rx="5" class="unit"/>
-  <text x="742" y="186" class="th">AXI-Lite demux (bit 12)</text>
+  <text x="742" y="186" class="th">AXI-Lite demux (bits 13, 12)</text>
   <text x="742" y="206" class="ts">0x0000: AFU control, SCOPE</text>
-  <text x="742" y="224" class="ts">0x1000: CP regfile</text>
+  <text x="742" y="224" class="ts">0x1000: CP regfile; 0x2000: display</text>
   <text x="742" y="244" class="ts">CP_DEV_CAPS[29] = DISPLAY</text>
   <text x="742" y="266" class="tt">the backend's cp_reg_* add the 0x1000</text>
 
@@ -138,13 +138,13 @@
   <text x="1022" y="224" class="ts">DMA: host ↔ device</text>
   <text x="1022" y="242" class="ts">DCR proxy, KMU launch, cache flush</text>
   <text x="1022" y="260" class="ts">events (CMD_EVENT_SIGNAL / WAIT)</text>
-  <text x="1022" y="282" class="tt">DCRs 0x300–0x314 → display engine</text>
+  <text x="1022" y="282" class="tt">DCRs 0x300–0x315 → display engine</text>
 
   <rect x="1290" y="164" width="246" height="150" rx="5" class="unit"/>
   <text x="1302" y="186" class="th">Vortex GPU</text>
   <text x="1302" y="206" class="ts">1 core, RV32IMF SIMT</text>
   <text x="1302" y="224" class="ts">tcu image: + tensor core</text>
-  <text x="1302" y="242" class="ts">rt image: + RTU</text>
+  <text x="1302" y="242" class="ts">gfxtex image: + RASTER, OM, TEX</text>
   <text x="1302" y="260" class="ts">gfx image: + RASTER, OM</text>
   <text x="1302" y="282" class="tt">200 MHz kernel clock (MMCM)</text>
 
@@ -158,10 +158,10 @@
   <rect x="1290" y="350" width="246" height="300" rx="5" class="new"/>
   <text x="1302" y="372" class="th">VX_display (new)</text>
   <text x="1302" y="392" class="ts">scanout CRTC, one primary plane</text>
-  <text x="1302" y="410" class="ts">DCR-programmed DRM mode</text>
+  <text x="1302" y="410" class="ts">DCR or MMIO-programmed mode</text>
   <text x="1302" y="428" class="ts">XRGB8888 / RGB565</text>
   <text x="1302" y="446" class="ts">flip latched at vblank</text>
-  <text x="1302" y="464" class="ts">vblank counter written to memory</text>
+  <text x="1302" y="464" class="ts">vblank record + interrupt</text>
   <text x="1302" y="482" class="ts">frame CRC, underflow count</text>
   <text x="1302" y="504" class="ts">fetch on clk → async FIFO →</text>
   <text x="1302" y="520" class="ts">timing + unpack on vid_clk</text>

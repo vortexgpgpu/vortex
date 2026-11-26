@@ -4,20 +4,19 @@ This guide builds Vortex for the Kria KV260 Vision AI Starter Kit and runs two
 demos:
 
 1. **sgemm on the tensor core** — a half-precision GEMM on Vortex's TCU.
-2. **Ray-traced graphics on the RTU** — a mesh rendered by the ray-tracing unit,
-   frame after frame, with an orbiting camera, and shown on the monitor by
-   Vortex's own display engine.
+2. **3D graphics on the display** — a scene drawn by the graphics pipeline
+   (rasterizer, output merger and texturing), frame after frame as it rotates,
+   presented through a swap chain and shown on the monitor by Vortex's own
+   display engine.
 
-Each runs in **kriasim** (the whole Kria AFU in Verilator, on your workstation)
-and on the **board**. The design is in
+Both use the native C++ Vortex API (`vortex2.h`) only. Each runs on your
+workstation in simulation — kriasim (the whole Kria AFU in Verilator), simx,
+rtlsim or gem5 — and on the **board**. The design is in
 [designs/kria_port.md](designs/kria_port.md).
 
-> **Status.** Everything below has run in kriasim. On the board, the bitstreams,
-> overlays, kernel modules and AArch64 programs are built but have not run yet:
-> no KV260 was attached when this was written. The RTU does not yet fit the K26
-> next to the rest of the GPU (§6.3), so demo 2 runs on the board only once it
-> does; the board's graphics image runs the display test and the rasterizer
-> pipeline meanwhile.
+> **Status.** Everything below has run in simulation. On the board, the
+> bitstreams, overlays, kernel modules and AArch64 programs are built but have
+> not run yet: no KV260 was attached when this was written.
 
 ---
 
@@ -48,7 +47,19 @@ All commands below run from the build tree unless stated.
 
 ---
 
-## 2. Simulate first: kriasim
+## 2. Simulate first
+
+Four simulators run the display, from the closest to the board to the fastest:
+
+| Simulator | `--driver` | What runs | The display |
+|---|---|---|---|
+| kriasim | `kria` | the whole Kria AFU in Verilator (the board's RTL and host code path) | the RTL engine, its clock crossing, a video sink checking every frame |
+| rtlsim | `rtlsim` | the GPU RTL in Verilator | the C++ display model |
+| simx | `simx` | the C++ cycle model | the C++ display model |
+| gem5 | (`ci/gem5_run_app.py`) | the host program on a gem5 CPU, simx as the device | the C++ display model |
+
+The C++ display model computes the same frame CRC as the RTL engine, so a demo
+must print the same CRC on all four. xrtsim and avedsim have no video output.
 
 kriasim takes its platform settings — two memory banks, 32-bit device addresses,
 the display engine — from the `kv260` card, exactly as the board build does, and
@@ -64,31 +75,46 @@ CONFIGS="-DVX_CFG_EXT_TCU_ENABLE" ./ci/blackbox.sh --driver=kria --app=sgemm_tcu
 The first run builds the Verilator model (a few minutes); it ends with
 `PASSED!` after checking the result against a host reference.
 
-**Demo 2, ray-traced frames on the display:**
+**Demo 2, 3D frames on the display:**
 
 ```bash
-make -C tests/raytracing/rt_raycast clean
+make -C tests/graphics/gfx_draw3d clean
 mkdir -p frames
-VORTEX_DISPLAY_DUMP=$PWD/frames CONFIGS="-DVX_CFG_EXT_RTU_ENABLE" \
-  ./ci/blackbox.sh --driver=kria --app=rt_raycast --args="-w 32 -h 24 -d -n 4"
+VORTEX_DISPLAY_DUMP=$PWD/frames \
+CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_SFU_LANES=1" \
+  ./ci/blackbox.sh --driver=kria --app=gfx_draw3d --args="-w 128 -h 128 -t box.cgltrace -d -n 3"
 ```
 
-`-d` puts the frames on the display engine: the camera orbits the mesh over
-`-n` frames, each rendered into one of two framebuffers and presented at the
-next vblank. The run prints
+`-d` puts the frames on the display engine through a three-image swap chain in
+FIFO mode: each frame acquires an image, renders the scene into it rotated a
+little further, and presents it; the engine shows each presented image for at
+least one frame, in order. All pacing is on the device — the host never waits
+for a vblank. The run prints
 
 ```
-display: 4 frames presented, frame count …, underflow 0, crc 0x… (expected 0x…)
+display: 3 frames, frame count …, underflow 0, crc 0xc403049e (expected 0xc403049e)
 PASSED!
 ```
 
 — the CRC the display engine computed over the last frame it scanned out, and
-the same CRC computed by the host over the framebuffer. `frames/` holds every
+the same CRC computed by the host over that image. `frames/` holds every
 distinct frame the model's video sink saw on the AFU's video pins, as PPM.
 
-kriasim runs about 320K GPU cycles per second; a 32×24 frame of the default
-sphere mesh takes a second or two. The same commands with `--driver=simx` run
-the C++ model (add `CONFIGS="-DVX_CFG_DISPLAY_ENABLE …"`, since simx has no card).
+These `CONFIGS` are the `gfxtex` board image's GPU; for the `gfx` image
+(texturing in software) build with `make -C tests/graphics/gfx_draw3d NO_TEX=1
+CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE"` and run
+`make -C tests/graphics/gfx_draw3d run-kria OPTS="…"`. A 128×128 box frame takes
+about 538K GPU cycles with hardware texturing and 2.7M in software.
+
+The same demo on the other simulators (they have no card, so add the display):
+
+```bash
+CONFIGS="-DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE" \
+  ./ci/blackbox.sh --driver=simx --app=gfx_draw3d --args="-w 128 -h 128 -t box.cgltrace -d -n 3"
+```
+
+`--driver=rtlsim` runs the RTL. For gem5, see the `display` cases in
+[`ci/testcases/graphics.yaml`](../ci/testcases/graphics.yaml).
 
 ---
 
@@ -99,6 +125,8 @@ source /opt/xilinx/2025.2/settings64.sh
 make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=tcu \
   CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_FPU_LANES=4 \
            -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4"
+make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=gfxtex \
+  CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_SFU_LANES=1"
 make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=gfx \
   CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE"
 ```
@@ -118,8 +146,11 @@ The images:
 | Image | GPU | LUTs | Timing | For |
 |---|---|---|---|---|
 | `tcu` | 1 core, 4 warps × 8 threads, tensor core (fp16 → fp32), display | 73 % | met at 200 MHz | demo 1 |
-| `gfx` | 1 core, 4 warps × 4 threads, RASTER + OM (texturing in software), display | 72 % | met at 200 MHz (thin) | the display test, the rasterizer pipeline |
-| `rt` | 1 core + RTU + display | > 100 % | — | demo 2 — does not fit yet (§6.3) |
+| `gfxtex` | 1 core, 4 warps × 4 threads, RASTER + OM + TEX (one SFU lane), display | 79 % | met at 200 MHz (thin) | demo 2 |
+| `gfx` | 1 core, 4 warps × 4 threads, RASTER + OM (texturing in software), display | 72 % | met at 200 MHz (thin) | demo 2 with software texturing |
+
+The ray-tracing unit does not fit the K26 beside the rest of the GPU and is not
+part of the Kria port.
 
 The kernel clock is 200 MHz from a Clocking Wizard; the pixel clock comes from
 the PS. Images that miss timing stop the build; `KERNEL_FREQ=<MHz>` builds at a
@@ -165,8 +196,8 @@ make -C sw/runtime/stub HOST_ARCH=aarch64 CXX="$CXX"
 make -C sw/runtime/kria HOST_ARCH=aarch64 TARGET=hw CXX="$CXX"
 CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE" \
   make -C tests/regression/sgemm_tcu HOST_ARCH=aarch64 CXX="$CXX"
-CONFIGS="-DVX_CFG_EXT_RTU_ENABLE" \
-  make -C tests/raytracing/rt_raycast HOST_ARCH=aarch64 CXX="$CXX"
+CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_SFU_LANES=1" \
+  make -C tests/graphics/gfx_draw3d HOST_ARCH=aarch64 CXX="$CXX"
 ```
 
 Build each program with the `CONFIGS` of the image it runs on: the kernel
@@ -176,7 +207,7 @@ binary (`kernel.vxbin`, RISC-V) is compiled for that configuration. The results:
 |---|---|
 | `libvortex.so`, `libvortex-kria.so` | `sw/runtime/aarch64/` |
 | `sgemm_tcu-aarch64` + `kernel.vxbin` | `tests/regression/sgemm_tcu/` |
-| `rt_raycast-aarch64` + `kernel.vxbin` | `tests/raytracing/rt_raycast/` |
+| `gfx_draw3d-aarch64` + `kernel.vxbin` + `*.cgltrace` | `tests/graphics/gfx_draw3d/` |
 
 Copy the image's `bin/` directory, the two libraries, the modules and each
 program with its `kernel.vxbin` to the board, e.g. under `~/vortex`.
@@ -210,34 +241,41 @@ It uploads the matrices through the command processor's DMA, runs the GEMM on
 the tensor core, reads the result back and checks it against the host
 reference: `PASSED!`. `-n <size>` sets the matrix size.
 
-### 6.3 Demo 2: ray-traced graphics on the RTU
+### 6.3 Demo 2: 3D graphics on the display
 
-The RTU does not fit the K26 next to the core and the display engine yet. Its
-three geometry pipelines hold 70 single-precision FMA and 2 divider instances
-(49K LUTs of its 65K); the smallest configuration the existing knobs reach is
-110K LUTs for the AFU alone, against 117K on the part. Fitting it needs RTL
-work: time-multiplexing the triangle and box pipelines over shared FP units,
-and making the instance transform optional for scenes without instancing. Until
-then, demo 2 runs in kriasim (§2).
-
-Once an `rt` image exists, the board run is:
+Load the `gfxtex` image (§6.1 with `gfxtex_kv260_hw/bin`), then:
 
 ```bash
-LD_LIBRARY_PATH=~/vortex/lib VORTEX_DRIVER=kria ./rt_raycast-aarch64 -w 1280 -h 720 -d -n 120
+cd ~/vortex/gfx_draw3d
+LD_LIBRARY_PATH=~/vortex/lib VORTEX_DRIVER=kria ./gfx_draw3d-aarch64 -t box.cgltrace -w 1280 -h 720 -d -n 600
 ```
 
-At 640×480, 1280×720 and 1920×1080, `rt_raycast` programs the CEA/VESA timing
-of that resolution, which must be the mode the DisplayPort output runs.
-`vortex-kria.ko` is the KMS driver of that output: at boot fbdev brings the link
-up at the monitor's preferred mode, which `modetest` (or `cat
-/sys/class/drm/card*-DP-1/modes`) shows; choose `-w`/`-h` to match, or set the
-mode with the kernel's `video=DP-1:1280x720@60` parameter.
+It renders 600 frames of the rotating scene into the swap chain and checks the
+engine's CRC of the last one. At 640×480, 1280×720 and 1920×1080 the demo
+programs the CEA/VESA timing of that resolution, which must be the mode the
+DisplayPort output runs. `vortex-kria.ko` is the KMS driver of that output and
+lights the link at boot at the monitor's preferred mode, with the console on the
+display engine; `modetest` (or `cat /sys/class/drm/card*-DP-1/modes`) shows it.
+Choose `-w`/`-h` to match, or set the mode with the kernel parameter
+`video=DP-1:1280x720@60`.
 
-### 6.4 The display on the board today
+The kernel scans out its console on the same engine, and the runtime does not
+yet take the display from it, so stop everything in the kernel that flips
+before running a demo on the display — run it over SSH with:
 
-The `gfx` and `tcu` images both carry the display engine. The display test
-shows a gradient drawn by a kernel and a pattern drawn by the host, checks the
-engine's CRC of each against the host's, and checks the vblank counter:
+```bash
+sudo systemctl isolate multi-user.target              # no desktop
+echo 0 | sudo tee /sys/class/vtconsole/vtcon1/bind    # no framebuffer console
+```
+
+`echo 1` into the same file gives the console back.
+
+### 6.4 The display test
+
+Every image carries the display engine. The display test shows a gradient drawn
+by a kernel and a pattern drawn by the host, checks the engine's CRC of each
+against the host's, checks the vblank record, and runs a swap chain in FIFO and
+MAILBOX modes:
 
 ```bash
 CONFIGS="-DVX_CFG_DISPLAY_ENABLE" make -C tests/regression/display HOST_ARCH=aarch64 CXX="$CXX"
