@@ -733,3 +733,20 @@ tests:
   app: display
   configs: -DVX_CFG_DISPLAY_ENABLE
   shape: {l2cache: true}
+# The display demo: gfx_draw3d renders frames into a FIFO swap chain and the
+# engine's CRC of the last one must match the image. Texturing in software
+# with RASTER + OM (the Kria gfx image) on both simulators, and with the
+# hardware TEX unit on simx.
+- id: gfx_draw3d-display-sw_tex
+  via: make-run
+  drivers: [simx, rtlsim]
+  dir: tests/graphics/gfx_draw3d
+  target: "run-{driver}"
+  configs: -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  vars: {NO_TEX: 1, OPTS: "-w 64 -h 64 -t box.cgltrace -d -n 2"}
+- id: gfx_draw3d-display
+  via: blackbox
+  drivers: [simx]
+  app: gfx_draw3d
+  configs: -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -t box.cgltrace -d -n 3
