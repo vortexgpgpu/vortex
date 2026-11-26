@@ -449,14 +449,14 @@ VX_DCR_DISP_HTIMING1        = 0x305
 VX_DCR_DISP_VTIMING0        = 0x306
 # [15:0] vsync_start, [31:16] vsync_end
 VX_DCR_DISP_VTIMING1        = 0x307
-# Device address of a 16-byte record the engine writes at each vblank:
-# {u64 FRAME_COUNT, u64 active base address}; 0 disables the write. 16-byte
-# aligned. A queue paces itself on the display with CMD_EVENT_WAIT on it.
+# Device address of a 16-byte record the engine writes at each vblank with the
+# state right after it: +0 u64 FRAME_COUNT, +8 u64 base of the frame being
+# scanned out (0 before the first flip); 0 disables the write. 16-byte aligned.
 VX_DCR_DISP_VBLANK_ADDR0    = 0x308
 VX_DCR_DISP_VBLANK_ADDR1    = 0x309
 # [23:0] RGB colour shown where the line buffer runs dry
 VX_DCR_DISP_BORDER          = 0x30A
-# [0] raise the display interrupt on a pending vblank
+# [0] raise the interrupt on vblank
 VX_DCR_DISP_IRQ_MASK        = 0x30B
 VX_DCR_DISP_STATE_END       = 0x30C
 # Read-only status, read with CMD_DCR_READ.
@@ -471,7 +471,8 @@ VX_DCR_DISP_ACTIVE_ADDR1    = 0x312
 VX_DCR_DISP_CRC             = 0x313
 # active pixels shown as BORDER because the line buffer was empty
 VX_DCR_DISP_UNDERFLOW       = 0x314
-# [0] a vblank happened; a write of 1s clears those bits
+# [0] vblank pending, set at every vblank; writing 1s clears those bits. The
+# interrupt is the level |(IRQ_STATUS & IRQ_MASK).
 VX_DCR_DISP_IRQ_STATUS      = 0x315
 VX_DCR_DISP_STATUS_END      = 0x316
 

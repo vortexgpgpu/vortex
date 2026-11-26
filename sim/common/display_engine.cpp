@@ -26,6 +26,7 @@ namespace {
 constexpr uint32_t CTRL_ENABLE    = 1u << 0;
 constexpr uint32_t CTRL_FMT_SHIFT = 1;
 constexpr uint32_t CTRL_FMT_MASK  = 0x3;
+constexpr uint32_t IRQ_VBLANK     = 1u << 0;
 
 constexpr uint32_t LINE_WORD_BYTES = 64;
 constexpr uint32_t CRC_INIT        = 0xFFFFFFFFu;
@@ -108,6 +109,12 @@ void DisplayEngine::dcr_write(uint32_t addr, uint32_t value) {
   case VX_DCR_DISP_BORDER:
     border_ = value & 0xFFFFFF;
     break;
+  case VX_DCR_DISP_IRQ_MASK:
+    irq_mask_ = value;
+    break;
+  case VX_DCR_DISP_IRQ_STATUS:
+    irq_status_ &= ~value;
+    break;
   default:
     // Status registers are read-only.
     break;
@@ -127,11 +134,13 @@ uint32_t DisplayEngine::dcr_read(uint32_t addr) const {
   case VX_DCR_DISP_VBLANK_ADDR0: return uint32_t(vblank_addr_);
   case VX_DCR_DISP_VBLANK_ADDR1: return uint32_t(vblank_addr_ >> 32);
   case VX_DCR_DISP_BORDER:       return border_;
+  case VX_DCR_DISP_IRQ_MASK:     return irq_mask_;
   case VX_DCR_DISP_FRAME_COUNT:  return frame_count_;
   case VX_DCR_DISP_ACTIVE_ADDR0: return has_active_ ? uint32_t(active_addr_) : 0;
   case VX_DCR_DISP_ACTIVE_ADDR1: return has_active_ ? uint32_t(active_addr_ >> 32) : 0;
   case VX_DCR_DISP_CRC:          return crc_;
   case VX_DCR_DISP_UNDERFLOW:    return underflow_;
+  case VX_DCR_DISP_IRQ_STATUS:   return irq_status_;
   default:                       return 0;
   }
 }
@@ -180,11 +189,12 @@ void DisplayEngine::vblank_event(bool at_enable) {
     }
   }
   crc_acc_ = CRC_INIT;
+  irq_status_ |= IRQ_VBLANK;
   if (vblank_addr_ != 0) {
-    const uint64_t count = frame_count_;
-    uint8_t bytes[8];
-    for (int i = 0; i < 8; ++i) {
-      bytes[i] = uint8_t(count >> (8 * i));
+    const uint64_t record[2] = {frame_count_, has_active_ ? active_addr_ : 0};
+    uint8_t bytes[16];
+    for (int i = 0; i < 16; ++i) {
+      bytes[i] = uint8_t(record[i / 8] >> (8 * (i % 8)));
     }
     hooks_.dram_write(vblank_addr_, bytes, sizeof(bytes));
   }

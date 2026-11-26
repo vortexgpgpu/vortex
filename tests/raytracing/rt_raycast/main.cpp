@@ -16,11 +16,6 @@
 // renders it on the RTU (kernel.cpp) and validates the image against a CPU
 // reference that traces the same triangles with the same Möller-Trumbore
 // intersector + shading. Writes both as PPM for inspection.
-//
-// With -d the device also shows the scene on its display engine: the camera
-// orbits the mesh for -n frames, each rendered into one of two framebuffers
-// and presented at the next vblank, and the last frame on screen is checked
-// against its CRC.
 
 #include <iostream>
 #include <fstream>
@@ -309,7 +304,6 @@ static vec3 shade(const kernel_arg_t& arg, const std::vector<Tri>& tris,
 // ── globals / cleanup ───────────────────────────────────────────────
 vx_device_h device = nullptr;
 vx_buffer_h scene_buf = nullptr, shade_buf = nullptr, fb_buf = nullptr;
-vx_buffer_h fb2_buf = nullptr;
 vx_queue_h  queue = nullptr;
 vx_module_h module_ = nullptr;
 vx_kernel_h kernel = nullptr;
@@ -318,7 +312,6 @@ void cleanup() {
     if (scene_buf) vx_buffer_release(scene_buf);
     if (shade_buf) vx_buffer_release(shade_buf);
     if (fb_buf)    vx_buffer_release(fb_buf);
-    if (fb2_buf)   vx_buffer_release(fb2_buf);
     if (kernel)    vx_kernel_release(kernel);
     if (module_)   vx_module_release(module_);
     if (queue)     vx_queue_release(queue);
@@ -340,126 +333,16 @@ static void write_ppm(const std::string& path, const std::vector<uint32_t>& img,
   }
 }
 
-// A mode for a W x H frame: the CEA/VESA timing for the monitor resolutions
-// the KV260 shows, else a small mode with short blanking for simulation.
-static vx_display_mode_t display_mode(uint32_t w, uint32_t h) {
-  const uint32_t pos = VX_DISPLAY_FLAG_HSYNC_HIGH | VX_DISPLAY_FLAG_VSYNC_HIGH;
-  if (w == 640 && h == 480) {
-    return {640, 656, 752, 800, 480, 490, 492, 525, 0};
-  }
-  if (w == 1280 && h == 720) {
-    return {1280, 1390, 1430, 1650, 720, 725, 730, 750, pos};
-  }
-  if (w == 1920 && h == 1080) {
-    return {1920, 2008, 2052, 2200, 1080, 1084, 1089, 1125, pos};
-  }
-  return {w, w + 4, w + 8, w + 16, h, h + 1, h + 2, h + 4, pos};
-}
-
-// Orbit the camera by `angle` radians around the mesh center.
-static void orbit_camera(kernel_arg_t& arg, vec3 center, float radius, float angle) {
-  vec3 view_dir = v3norm(v3(0.4f * std::cos(angle) + std::sin(angle), 0.35f,
-                            std::cos(angle) - 0.4f * std::sin(angle)));
-  arg.camera_pos = v3add(center, v3scale(view_dir, 2.6f * radius));
-  arg.camera_forward = v3norm(v3sub(center, arg.camera_pos));
-  vec3 world_up = v3(0.f, 1.f, 0.f);
-  arg.camera_right = v3norm(v3cross(arg.camera_forward, world_up));
-  arg.camera_up = v3cross(arg.camera_right, arg.camera_forward);
-}
-
-// Renders `frames` orbit steps into two framebuffers and presents each; a
-// buffer is drawn again only once the other one is on screen.
-static int display_frames(kernel_arg_t arg, vec3 center, float radius,
-                          uint32_t W, uint32_t H, uint32_t frames,
-                          uint64_t num_threads) {
-  uint64_t has_display = 0;
-  vx_device_query(device, VX_CAPS_DISPLAY, &has_display);
-  if (!has_display) {
-    std::cout << "display: not supported by this device\n";
-    return 1;
-  }
-  if (W % 16 != 0) {
-    std::cout << "display: the width must be a multiple of 16\n";
-    return 1;
-  }
-  const uint32_t pitch = W * 4;
-  const uint32_t fb_bytes = pitch * H;
-  RT_CHECK(vx_buffer_create(device, fb_bytes, VX_MEM_WRITE, &fb2_buf));
-  vx_buffer_h fbs[2] = {fb_buf, fb2_buf};
-  uint64_t fb_addrs[2];
-  RT_CHECK(vx_buffer_address(fbs[0], &fb_addrs[0]));
-  RT_CHECK(vx_buffer_address(fbs[1], &fb_addrs[1]));
-
-  vx_display_mode_t mode = display_mode(W, H);
-  RT_CHECK(vx_display_set_mode(queue, &mode, VX_DISPLAY_FORMAT_XRGB8888, 0, nullptr, nullptr));
-
-  auto wait_on_screen = [&](uint64_t addr, uint32_t settle) {
-    vx_display_status_t st;
-    RT_CHECK(vx_display_get_status(queue, &st));
-    while (st.active_addr != addr) {
-      RT_CHECK(vx_display_get_status(queue, &st));
-    }
-    const uint32_t shown = st.frame_count;
-    while (st.frame_count < shown + settle) {
-      RT_CHECK(vx_display_get_status(queue, &st));
-    }
-    return st;
-  };
-
-  for (uint32_t f = 0; f < frames; ++f) {
-    const uint32_t b = f & 1;
-    if (f >= 2) {
-      wait_on_screen(fb_addrs[b ^ 1], 0);
-    }
-    orbit_camera(arg, center, radius, 6.2831853f * f / frames);
-    arg.dst_addr = fb_addrs[b];
-    vx_launch_info_t li = {};
-    li.struct_size = sizeof(li);
-    li.kernel = kernel; li.args_host = &arg; li.args_size = sizeof(arg);
-    li.ndim = 2;
-    li.grid_dim[0] = (W + num_threads - 1) / num_threads;
-    li.grid_dim[1] = H;
-    li.block_dim[0] = (uint32_t)num_threads;
-    li.block_dim[1] = 1;
-    vx_event_h lev = nullptr;
-    RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &lev));
-    RT_CHECK(vx_enqueue_present(queue, fbs[b], 0, pitch, 1, &lev, nullptr));
-    vx_event_release(lev);
-  }
-
-  // The engine's CRC of a whole frame of the last buffer must match it.
-  const uint32_t last = (frames - 1) & 1;
-  vx_display_status_t st = wait_on_screen(fb_addrs[last], 2);
-  std::vector<uint32_t> img(W * H);
-  vx_event_h rev = nullptr;
-  RT_CHECK(vx_enqueue_read(queue, img.data(), fbs[last], 0, fb_bytes, 0, nullptr, &rev));
-  RT_CHECK(vx_event_wait_value(rev, 1, VX_TIMEOUT_INFINITE));
-  vx_event_release(rev);
-  const uint32_t crc = vx_display_crc(img.data(), W, H, pitch, VX_DISPLAY_FORMAT_XRGB8888);
-  std::cout << "display: " << frames << " frames presented, frame count " << st.frame_count
-            << ", underflow " << st.underflow << ", crc 0x" << std::hex << st.crc
-            << " (expected 0x" << crc << ")" << std::dec << "\n";
-  if (st.crc != crc) {
-    std::cout << "display: CRC mismatch\n";
-    return 1;
-  }
-  return 0;
-}
-
 int main(int argc, char** argv) {
   std::string obj = std::string(ASSETS_PATHS) + "/sphere.obj";
   uint32_t W = 32, H = 24;
   std::string out = "output.ppm";
-  bool display = false;
-  uint32_t frames = 1;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     if (a == "-m" && i+1 < argc) obj = argv[++i];
     else if (a == "-w" && i+1 < argc) W = std::stoi(argv[++i]);
     else if (a == "-h" && i+1 < argc) H = std::stoi(argv[++i]);
     else if (a == "-o" && i+1 < argc) out = argv[++i];
-    else if (a == "-d") display = true;
-    else if (a == "-n" && i+1 < argc) frames = std::max(1, std::stoi(argv[++i]));
   }
 
   std::vector<Tri> tris;
@@ -596,17 +479,7 @@ int main(int argc, char** argv) {
             << "/" << (W*H) << " (" << (frac*100.f) << "%)\n";
   std::cout << "wrote " << out << " and reference.ppm\n";
 
-  int display_rc = 0;
-  if (display) {
-    display_rc = display_frames(arg, center, radius, W, H, frames, num_threads);
-  }
-
   cleanup();
-
-  if (display_rc != 0) {
-    std::cout << "FAILED (display)\n";
-    return 1;
-  }
 
   // Allow a small fraction of edge pixels to differ (float rounding between
   // x86 host and RISC-V softfloat flips a handful of silhouette samples).

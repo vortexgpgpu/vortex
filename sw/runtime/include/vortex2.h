@@ -620,6 +620,66 @@ uint32_t    vx_display_crc        (const void* pixels, uint32_t width,
                                    uint32_t height, uint32_t pitch,
                                    vx_display_format_e format);
 
+// The CEA/VESA 60 Hz timing of a monitor resolution: 640x480, 1280x720 or
+// 1920x1080. VX_ERR_NOT_SUPPORTED for any other size.
+vx_result_t vx_display_standard_mode(uint32_t width, uint32_t height,
+                                     vx_display_mode_t* out);
+
+// ============================================================================
+// Swap chain (VX_CAPS_DISPLAY)
+//
+// A ring of framebuffers the display engine shows in turn, as in a Vulkan
+// swapchain. acquire hands out the next image once it is off screen and
+// present queues it for display; both are queue-ordered and wait on the device
+// (the display engine reports each vblank to memory), never on the host.
+// ============================================================================
+
+typedef struct vx_swapchain* vx_swapchain_h;
+
+typedef enum {
+    // Every presented image is shown for at least one frame, in order.
+    VX_PRESENT_MODE_FIFO    = 0,
+    // A present replaces one not yet shown; the newest image is shown next.
+    VX_PRESENT_MODE_MAILBOX = 1,
+} vx_present_mode_e;
+
+typedef struct {
+    uint32_t                 image_count;    // 2 or more
+    vx_display_format_e      format;
+    vx_present_mode_e        present_mode;
+    const vx_display_mode_t* mode;           // images are hdisplay x vdisplay
+} vx_swapchain_info_t;
+
+// Allocate the images, set the mode and show the border until the first
+// present. The swap chain owns the display engine until it is released.
+vx_result_t vx_swapchain_create    (vx_queue_h q, const vx_swapchain_info_t* info,
+                                    vx_swapchain_h* out);
+
+// Wait for the swap chain's presents, turn the output off, free the images.
+vx_result_t vx_swapchain_release   (vx_swapchain_h sc);
+
+// The images, owned by the swap chain, and their pitch in bytes. With
+// `images` NULL, *count receives the image count; otherwise up to *count
+// images are written and *count receives the number written.
+vx_result_t vx_swapchain_get_images(vx_swapchain_h sc, uint32_t* count,
+                                    vx_buffer_h* images, uint32_t* pitch);
+
+// Take the next image (round robin) into *index. Work enqueued on the queue
+// after this call runs once the image is no longer on screen; out_event
+// signals then. VX_ERR_TIMEOUT if that image is still held by the caller or
+// was the last one presented, since it could then never leave the screen.
+vx_result_t vx_swapchain_acquire   (vx_swapchain_h sc, uint32_t* index,
+                                    uint32_t          n_wait_events,
+                                    const vx_event_h* wait_events,
+                                    vx_event_h*       out_event);
+
+// Queue an acquired image for display after the queue's prior work (see
+// vx_present_mode_e).
+vx_result_t vx_swapchain_present   (vx_swapchain_h sc, uint32_t index,
+                                    uint32_t          n_wait_events,
+                                    const vx_event_h* wait_events,
+                                    vx_event_h*       out_event);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif
