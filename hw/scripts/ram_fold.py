@@ -165,6 +165,40 @@ class Edits:
         return out
 
 
+class _Lazy:
+    """A view of one of the design's indices that indexes the bodies on the
+    way to a key before looking it up."""
+
+    def __init__(self, design, data):
+        self.d = design
+        self.data = data
+
+    def get(self, key, default=None):
+        self.d.reach(key)
+        return self.data.get(key, default)
+
+    def __getitem__(self, key):
+        self.d.reach(key)
+        return self.data[key]
+
+    def __contains__(self, key):
+        self.d.reach(key)
+        return key in self.data
+
+
+class _IfaceUsers:
+    """interface instance path -> [(instance, port)], found on first use."""
+
+    def __init__(self, design):
+        self.d = design
+        self.cache = {}
+
+    def get(self, path, default=None):
+        if path not in self.cache:
+            self.cache[path] = self.d.users(path)
+        return self.cache[path] or default
+
+
 class Design:
     """An elaborated design and its indices."""
 
@@ -187,19 +221,37 @@ class Design:
             self.am = analysis.AnalysisManager()
             self.am.analyze(self.comp)
         self.srcs = Sources(self.dr.sourceManager)
-        self.parent = {}    # instance path -> parent instance
-        self.owner = {}     # value symbol path -> instance
-        self.by_path = {}   # value symbol path -> symbol
-        self.insts = {}     # instance path -> instance
+        # The indices hold what a walk of every instance would find, but are
+        # filled lazily: the walk stops at an instance slang shares a body with
+        # another (canonicalBody), as walking its own body makes slang elaborate
+        # a private copy of the whole subtree -- most of a GPU's instances -- and
+        # a lookup indexes only the bodies along its path.
+        self._parent = {}   # instance path -> parent instance
+        self._owner = {}    # value symbol path -> instance
+        self._by_path = {}  # value symbol path -> symbol
+        self._insts = {}    # instance path -> instance
+        self._arrayed = set()  # instances that are elements of an instance array
+        self._kids = {}     # instance path -> its child instances, in walk order
+        self._unindexed = {}   # instance path -> instance whose body is not indexed yet
+        self.parent = _Lazy(self, self._parent)
+        self.owner = _Lazy(self, self._owner)
+        self.by_path = _Lazy(self, self._by_path)
+        self.insts = _Lazy(self, self._insts)
+        self.arrayed = _Lazy(self, self._arrayed)
+        self.iface_users = _IfaceUsers(self)   # interface instance path -> [(instance, port)]
         self.iface_maps = {}
-        self.iface_users = {}   # interface instance path -> [(instance, port)]
-        self.rams = []
-        self.arrayed = set()   # instances that are elements of an instance array
         for top in self.root.topInstances:
-            self.parent[top.hierarchicalPath] = None
-            self.insts[top.hierarchicalPath] = top
-            self._index(top.body, top)
-
+            self._parent[top.hierarchicalPath] = None
+            self._insts[top.hierarchicalPath] = top
+            self._index(top.body, top, True)
+        self.rams = []
+        self._ram_paths = {}
+        for top in self.root.topInstances:
+            for p in self._rams_under(top):
+                ram = self.insts.get(p)
+                if ram is None:
+                    raise SystemExit("ram_fold: internal error, no instance at %s" % p)
+                self.rams.append(ram)
 
     def _errors(self):
         de = pyslang.DiagnosticEngine(self.dr.sourceManager)
@@ -213,43 +265,107 @@ class Design:
                 errs.add(re.sub(r":\d+:\d+:", ":", cl.getString().split("\n")[0]))
         return errs
 
-    def _index(self, scope, inst):
+    def _index(self, scope, inst, walk):
+        """Index the members of one body; with walk, also the bodies below it
+        that slang elaborated as their own (not a shared one)."""
         for m in scope:
             k = m.kind
             if k == SK.Instance:
-                self.parent[m.hierarchicalPath] = inst
-                self.insts[m.hierarchicalPath] = m
-                self._ifaces(m)
-                if m.definition.name in RAM_MODULES:
-                    self.rams.append(m)
-                self._index(m.body, m)
+                self._add(m, inst, False, walk)
             elif k in (SK.GenerateBlock, SK.GenerateBlockArray):
                 if k == SK.GenerateBlock and m.isUninstantiated:
                     continue
-                self._index(m, inst)
+                self._index(m, inst, walk)
             elif k in (SK.Net, SK.Variable):
-                self.owner[m.hierarchicalPath] = inst
-                self.by_path[m.hierarchicalPath] = m
+                self._owner[m.hierarchicalPath] = inst
+                self._by_path[m.hierarchicalPath] = m
             elif k == SK.InstanceArray:
-                self._index_array(m, inst)
+                self._index_array(m, inst, walk)
 
-    def _ifaces(self, inst):
-        for p in inst.body.portList:
-            if p.kind == SK.InterfacePort:
-                c = inst.getPortConnection(p)
-                if c is not None and c.ifaceConn is not None and c.ifaceConn[0] is not None:
-                    self.iface_users.setdefault(c.ifaceConn[0].hierarchicalPath, []).append((inst, p))
-
-    def _index_array(self, arr, inst):
+    def _index_array(self, arr, inst, walk):
         for e in arr:
             if e.kind == SK.InstanceArray:
-                self._index_array(e, inst)
+                self._index_array(e, inst, walk)
             elif e.kind == SK.Instance:
-                self.parent[e.hierarchicalPath] = inst
-                self.insts[e.hierarchicalPath] = e
-                self.arrayed.add(e.hierarchicalPath)
-                self._ifaces(e)
-                self._index(e.body, e)
+                self._add(e, inst, True, walk)
+
+    def _add(self, m, inst, arrayed, walk):
+        p = m.hierarchicalPath
+        self._parent[p] = inst
+        self._insts[p] = m
+        if arrayed:
+            self._arrayed.add(p)
+        self._kids.setdefault(inst.hierarchicalPath, []).append(m)
+        if walk and m.canonicalBody is None:
+            self._index(m.body, m, True)
+        else:
+            self._unindexed[p] = m
+
+    def _open(self, p):
+        """Index the body of the instance at p (not the bodies below it)."""
+        m = self._unindexed.pop(p)
+        self._index(m.body, m, False)
+
+    def reach(self, path):
+        """Index the bodies on the way to path, outermost first."""
+        while path not in self._insts and path not in self._by_path:
+            for i in range(len(path) - 1, 0, -1):
+                if path[i] in ".[" and path[:i] in self._unindexed:
+                    self._open(path[:i])
+                    break
+            else:
+                return
+
+    def kids(self, inst):
+        p = inst.hierarchicalPath
+        if p in self._unindexed:
+            self._open(p)
+        return self._kids.get(p, [])
+
+    def _rams_under(self, inst):
+        """Paths of the RAM instances below inst, in walk order (preorder). A
+        body slang shares has the RAMs of the body it shares, at its own paths."""
+        p = inst.hierarchicalPath
+        if p in self._ram_paths:
+            return self._ram_paths[p]
+        cb = inst.canonicalBody if p in self._unindexed and not inst.isInterface else None
+        ci = cb.parentInstance if cb is not None else None
+        if ci is not None and ci.hierarchicalPath != p:
+            cp = ci.hierarchicalPath
+            res = [p + q[len(cp):] for q in self._rams_under(ci)]
+        else:
+            res = []
+            for m in self.kids(inst):
+                if m.definition.name in RAM_MODULES:
+                    res.append(m.hierarchicalPath)
+                res += self._rams_under(m)
+        self._ram_paths[p] = res
+        return res
+
+    def users(self, ipath):
+        """[(instance, port)] whose interface port connects the interface
+        instance at ipath, in walk order. Only an instance that connects it can
+        pass it further down, so the walk enters only those."""
+        self.reach(ipath)
+        decl = self._parent.get(ipath)
+        if decl is None:
+            return []
+        found = []
+
+        def walk(inst):
+            for m in self.kids(inst):
+                mine = False
+                for p in m.body.portList:
+                    if p.kind == SK.InterfacePort:
+                        c = m.getPortConnection(p)
+                        if c is not None and c.ifaceConn is not None and c.ifaceConn[0] is not None and \
+                                c.ifaceConn[0].hierarchicalPath == ipath:
+                            found.append((m, p))
+                            mine = True
+                if mine:
+                    walk(m)
+        walk(decl)
+        return found
 
     def param(self, inst, name):
         for p in inst.body.parameters:
