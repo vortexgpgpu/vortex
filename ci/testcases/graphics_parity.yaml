@@ -47,6 +47,19 @@ tests:
     warps: 1
     threads: 4
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
+# A warp issued as several SFU packets (NUM_SFU_LANES below the thread
+# count): the texture unit returns them in issue order whatever order its core
+# finishes them in, as the commit stage's gather expects. This is the K26
+# graphics image's TEX configuration.
+- id: box-1core-tex1lane
+  app: gfx_draw3d
+  drivers: [simx, rtlsim]
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_SFU_LANES=1
+  shape:
+    cores: 1
+    warps: 4
+    threads: 4
+  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
 - id: box-2core
   app: gfx_draw3d
   drivers: [simx, rtlsim]
