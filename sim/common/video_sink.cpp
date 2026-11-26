@@ -53,9 +53,19 @@ VideoSink::VideoSink() {
     dump_dir_ = dir;
     mkdir(dump_dir_.c_str(), 0755);
   }
+  const char* log = std::getenv("VORTEX_DISPLAY_LOG");
+  if (log != nullptr && log[0] != '\0') {
+    log_ = fopen(log, "w");
+    if (log_ == nullptr) {
+      fprintf(stderr, "[VIDEO] Warning: cannot write %s\n", log);
+    }
+  }
 }
 
 VideoSink::~VideoSink() {
+  if (log_ != nullptr) {
+    fclose(log_);
+  }
   if (frames_ != 0) {
     fprintf(stderr, "[VIDEO] %lu frames, last %ux%u crc=0x%08x, %lu timing restarts\n",
             (unsigned long)frames_, prev_.width, prev_.height, last_crc_,
@@ -146,9 +156,10 @@ void VideoSink::sample(bool de, bool hsync, bool vsync, uint32_t rgb) {
         this->fail("line width", line_width_, cur_.width);
       }
     }
-    // A frame ends once a whole line has passed without active pixels.
-    uint64_t line = std::max<uint64_t>(cur_.htotal, 2ull * cur_.width);
-    if (in_frame_ && t_ - last_de_t_ > line) {
+    // A frame ends where the next line would have started its active pixels:
+    // the same pixel clock as the vertical blanking that ends it.
+    uint64_t blank = (cur_.htotal > cur_.width) ? (cur_.htotal - cur_.width) : 2ull * cur_.width;
+    if (in_frame_ && t_ - last_de_t_ > blank) {
       this->end_frame();
     }
   }
@@ -226,6 +237,11 @@ void VideoSink::end_frame() {
     }
   }
   bool changed = (frames_ == 0) || (crc_ != last_crc_);
+  if (log_ != nullptr) {
+    fprintf(log_, "%lu %lu %ux%u 0x%08x\n", (unsigned long)frames_,
+            (unsigned long)restarts_, cur_.width, cur_.height, crc_);
+    fflush(log_);
+  }
   prev_ = cur_;
   have_prev_ = true;
   last_crc_ = crc_;

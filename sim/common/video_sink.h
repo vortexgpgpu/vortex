@@ -14,6 +14,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -26,7 +27,8 @@ namespace vortex {
 // of its active pixels in scan order (CRC-32, polynomial 0x04C11DB7, MSB
 // first, initial value 0xFFFFFFFF, no final XOR). With VORTEX_DISPLAY_DUMP set
 // to a directory, it writes frame_<N>.ppm for every frame whose CRC differs
-// from the frame before it.
+// from the frame before it. With VORTEX_DISPLAY_LOG set to a file, it writes
+// one line per complete frame: "<frame> <restarts so far> <W>x<H> <crc>".
 class VideoSink {
 public:
   VideoSink();
@@ -58,6 +60,7 @@ private:
   [[noreturn]] void fail(const char* what, uint64_t got, uint64_t expected) const;
 
   std::string dump_dir_;
+  FILE*       log_ = nullptr;
 
   uint64_t t_ = 0;
   bool     prev_de_ = false;
