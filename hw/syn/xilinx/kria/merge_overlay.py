@@ -26,6 +26,10 @@ import os
 import re
 import sys
 
+# The AFU's interrupt outputs in the order the driver indexes them, which is
+# the order the fragment lists them in (lopper lists them by pin name).
+AFU_IRQS = ("interrupt", "disp_interrupt")
+
 AFU_NODE = re.compile(r"(?:[\w-]+\s*:\s*)?vortex_afu@[0-9a-fA-F]+\s*\{")
 
 
@@ -86,6 +90,15 @@ def main() -> int:
     pl = re.sub(r'firmware-name\s*=\s*"[^"]*"', f'firmware-name = "{a.firmware}"', pl)
     pl, lop_body = take_afu_node(pl)
     reg, irq = cells("reg", lop_body), cells("interrupts", lop_body)
+    names = re.search(r"interrupt-names\s*=\s*([^;]*);", lop_body)
+    if names and irq is not None:
+        by_name = dict(zip(re.findall(r'"([^"]*)"', names.group(1)),
+                           [irq[i:i + 3] for i in range(0, len(irq), 3)]))
+        if set(by_name) != set(AFU_IRQS):
+            print(f"merge_overlay: the AFU's interrupts are {sorted(by_name)}, expected {list(AFU_IRQS)}",
+                  file=sys.stderr)
+            return 1
+        irq = [c for n in AFU_IRQS for c in by_name[n]]
 
     with open(a.afu_dtsi) as f:
         frag = f.read()
