@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#44525f"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2e5e82"/>
+    </marker>
+    <marker id="arrg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b58900"/>
+    </marker>
+    <marker id="arrp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8e4a7e"/>
+    </marker>
+  </defs>
+  <style>
+    .grp  { fill:#fbfcfd; stroke:#5a7184; stroke-width:1.6; }
+    .vid  { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.4; }
+    .unit { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.4; }
+    .mem  { fill:#fdf6e3; stroke:#b58900; stroke-width:1.4; }
+    .gpu  { fill:#f4faf4; stroke:#3a7d44; stroke-width:1.4; }
+    .cdc  { fill:#fff4e8; stroke:#c0662b; stroke-width:1.4; stroke-dasharray:5 3; }
+    .t    { fill:#1b2733; font-size:19px; font-weight:bold; }
+    .gt   { fill:#33404c; font-size:14px; font-weight:bold; }
+    .th   { fill:#1b2733; font-size:12.5px; font-weight:bold; }
+    .ts   { fill:#44525f; font-size:11px; }
+    .tt   { fill:#5a6772; font-size:10.5px; font-style:italic; }
+    .lbl  { fill:#44525f; font-size:10.5px; }
+    .lblb { fill:#2e5e82; font-size:10.5px; }
+    .lblg { fill:#8a6d00; font-size:10.5px; }
+    .lblp { fill:#8e4a7e; font-size:10.5px; }
+    .w    { stroke:#44525f; stroke-width:1.5; fill:none; marker-end:url(#arr); }
+    .wb   { stroke:#2e5e82; stroke-width:1.6; fill:none; marker-end:url(#arrb); }
+    .wg   { stroke:#b58900; stroke-width:1.6; fill:none; marker-end:url(#arrg); }
+    .wp   { stroke:#8e4a7e; stroke-width:1.6; fill:none; marker-end:url(#arrp); }
+    .num  { fill:#c0662b; font-size:13px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1600" height="900" fill="#ffffff"/>
+  <text x="24" y="34" class="t">Display engine (VX_display) — one primary plane, scanned out on its own pixel clock</text>
+  <text x="24" y="56" class="tt">Left: the AFU clock (clk). Right: the pixel clock (vid_clk). Only a Gray-pointer FIFO, two level synchronisers and a vblank toggle cross between them.</text>
+
+  <!-- ================= clk domain ================= -->
+  <rect x="24" y="80" width="840" height="790" rx="7" class="grp"/>
+  <text x="38" y="104" class="gt" fill="#2e5e82">AFU clock domain (clk) — VX_display.sv</text>
+
+  <!-- CP / DCR in -->
+  <rect x="44" y="124" width="232" height="66" rx="5" class="gpu"/>
+  <text x="56" y="146" class="th">Command Processor</text>
+  <text x="56" y="164" class="ts">CMD_DCR_WRITE / CMD_DCR_READ</text>
+  <text x="56" y="180" class="ts">addresses 0x300–0x314</text>
+
+  <!-- DCR registers -->
+  <rect x="300" y="118" width="250" height="186" rx="5" class="unit"/>
+  <text x="312" y="140" class="th">DCR registers</text>
+  <text x="312" y="160" class="ts">CTRL: enable, format, sync polarity</text>
+  <text x="312" y="176" class="ts">H/VTIMING0/1: display, sync, total</text>
+  <text x="312" y="192" class="ts">FB_PITCH, FB_ADDR1 → pending</text>
+  <text x="312" y="208" class="ts">FB_ADDR0 → pending + arm the flip</text>
+  <text x="312" y="224" class="ts">VBLANK_ADDR0/1, BORDER</text>
+  <text x="312" y="246" class="th">status (read-only)</text>
+  <text x="312" y="264" class="ts">FRAME_COUNT, ACTIVE_ADDR0/1,</text>
+  <text x="312" y="280" class="ts">CRC, UNDERFLOW (as of last vblank)</text>
+  <text x="312" y="296" class="tt">response one cycle after the request</text>
+
+  <path d="M276,150 L298,150" class="wb"/>
+  <path d="M298,276 L260,276 L260,190" class="wb"/>
+  <text x="214" y="270" class="lblb">dcr_rsp</text>
+
+  <!-- flip / vblank -->
+  <rect x="600" y="118" width="244" height="186" rx="5" class="unit"/>
+  <text x="612" y="140" class="th">Flip and vblank</text>
+  <text x="612" y="160" class="ts">on each vblank event:</text>
+  <text x="612" y="178" class="ts">1  FRAME_COUNT += 1</text>
+  <text x="612" y="194" class="ts">2  if armed: active ← pending</text>
+  <text x="626" y="210" class="ts">(address and pitch), disarm</text>
+  <text x="612" y="226" class="ts">3  CRC, UNDERFLOW ← pixel side</text>
+  <text x="612" y="242" class="ts">4  write FRAME_COUNT to VBLANK_ADDR</text>
+  <text x="612" y="258" class="ts">5  restart the fetch at line 0</text>
+  <text x="612" y="282" class="tt">enable 0→1 clears FRAME_COUNT and</text>
+  <text x="612" y="296" class="tt">the active frame; an armed flip survives</text>
+  <path d="M550,210 L598,210" class="wb"/>
+
+  <!-- fetch planner -->
+  <rect x="44" y="348" width="380" height="214" rx="5" class="unit"/>
+  <text x="56" y="370" class="th">Line fetch</text>
+  <text x="56" y="390" class="ts">line, words_left, line_addr, word_addr</text>
+  <text x="56" y="410" class="ts">plan 0: burst = min(16, words left in line,</text>
+  <text x="104" y="426" class="ts">words to the 4 KB page edge)</text>
+  <text x="56" y="446" class="ts">plan 1: next word address, next line address</text>
+  <text x="104" y="462" class="ts">(line_addr + active pitch), last line?</text>
+  <text x="56" y="482" class="ts">issue: when credit_ok (registered):</text>
+  <text x="104" y="498" class="ts">free FIFO words ≥ in flight + burst</text>
+  <text x="56" y="518" class="ts">a burst reserves its words at issue</text>
+  <text x="56" y="538" class="tt">words per line = ⌈hdisplay·bpp / 64⌉; the last word</text>
+  <text x="56" y="552" class="tt">of a line may be partly used</text>
+
+  <path d="M722,304 L722,330 L234,330 L234,346" class="wb"/>
+  <text x="560" y="324" class="lblb">restart (active base, pitch)</text>
+
+  <!-- AXI master -->
+  <rect x="470" y="348" width="374" height="214" rx="5" class="mem"/>
+  <text x="482" y="370" class="th">m_axi_disp (VX_mem_axi_if master)</text>
+  <text x="482" y="392" class="ts">AR: INCR bursts of 64-byte beats, ID 0</text>
+  <text x="482" y="410" class="ts">R: always ready; in order</text>
+  <text x="482" y="432" class="ts">drop counter: beats still owed to the frame</text>
+  <text x="496" y="448" class="ts">abandoned at a restart are discarded</text>
+  <text x="482" y="468" class="ts">first beat kept after a restart: tagged SOF</text>
+  <text x="482" y="492" class="ts">AW/W/B: one beat, 8-byte strobe — the</text>
+  <text x="496" y="508" class="ts">64-bit vblank counter (skipped if the last</text>
+  <text x="496" y="524" class="ts">one has no response yet)</text>
+  <text x="482" y="548" class="tt">address = device address + PLATFORM_MEMORY_OFFSET</text>
+  <path d="M424,420 L468,420" class="wb"/>
+  <text x="426" y="412" class="lblb">AR</text>
+  <path d="M722,304 L722,346" class="wb"/>
+
+  <!-- memory -->
+  <rect x="470" y="608" width="374" height="70" rx="5" class="mem"/>
+  <text x="482" y="632" class="th">Device memory</text>
+  <text x="482" y="652" class="ts">Kria: S_AXI_HP2 → SMMU → DDR4 (high QoS)</text>
+  <text x="482" y="668" class="ts">kriasim: the shared sparse memory model</text>
+  <path d="M620,562 L620,606" class="wg"/>
+  <path d="M700,606 L700,562" class="wg"/>
+  <text x="626" y="590" class="lblg">AR / AW, W</text>
+  <text x="706" y="590" class="lblg">R / B</text>
+
+  <!-- push -->
+  <path d="M470,540 L450,540 L450,740 L864,740" class="wb"/>
+  <text x="460" y="732" class="lblb">push {SOF, 512-bit word}</text>
+
+  <!-- ================= CDC column ================= -->
+  <rect x="866" y="690" width="200" height="120" rx="6" class="cdc"/>
+  <text x="878" y="712" class="th">VX_async_fifo</text>
+  <text x="878" y="730" class="ts">256 × 513 bits, block RAM</text>
+  <text x="878" y="746" class="ts">(VX_async_ram: wclk, rclk)</text>
+  <text x="878" y="762" class="ts">Gray pointers, 2-FF sync</text>
+  <text x="878" y="778" class="ts">wr_space → credit</text>
+  <text x="878" y="796" class="ts">first-word fall-through</text>
+  <path d="M866,795 L300,795 L300,564" class="wb"/>
+  <text x="308" y="788" class="lblb">wr_space → credit_ok</text>
+
+  <rect x="866" y="140" width="200" height="140" rx="6" class="cdc"/>
+  <text x="878" y="162" class="th">VX_cdc_sync</text>
+  <text x="878" y="182" class="ts">enable, has_frame → vid_clk</text>
+  <text x="878" y="200" class="ts">vblank toggle → clk</text>
+  <text x="878" y="222" class="tt">mode registers, format and border</text>
+  <text x="878" y="238" class="tt">are read directly: they are static</text>
+  <text x="878" y="254" class="tt">while enabled (modeset = disable,</text>
+  <text x="878" y="270" class="tt">program, enable)</text>
+  <path d="M844,180 L864,180" class="wb"/>
+  <path d="M1066,180 L1108,180" class="wp"/>
+  <path d="M1108,240 L1066,240" class="wp"/>
+  <path d="M864,240 L846,240" class="wb"/>
+
+  <!-- ================= vid domain ================= -->
+  <rect x="1090" y="80" width="490" height="790" rx="7" class="grp"/>
+  <text x="1104" y="104" class="gt" fill="#8e4a7e">Pixel clock domain (vid_clk) — VX_display_crtc.sv</text>
+
+  <rect x="1110" y="124" width="450" height="130" rx="5" class="vid"/>
+  <text x="1122" y="146" class="th">Stage 0 — beam position</text>
+  <text x="1122" y="166" class="ts">h ∈ [0, htotal), v ∈ [0, vtotal); enable starts at h = 0, v = vdisplay</text>
+  <text x="1122" y="186" class="th">Stage 1 — what the position means (registered)</text>
+  <text x="1122" y="206" class="ts">active, in vertical blanking, vblank edge (h = 0, v = vdisplay),</text>
+  <text x="1122" y="222" class="ts">hsync, vsync, pixel index in word, last pixel of word</text>
+  <text x="1122" y="242" class="tt">limits (htotal−1, hdisplay−1, vtotal−1) re-registered locally</text>
+
+  <rect x="1110" y="288" width="450" height="190" rx="5" class="vid"/>
+  <text x="1122" y="310" class="th">Unpack and pop</text>
+  <text x="1122" y="330" class="ts">active pixel, frame shown, word present → select pixel:</text>
+  <text x="1136" y="346" class="ts">XRGB8888: 16 per word, B in the low byte</text>
+  <text x="1136" y="362" class="ts">RGB565: 32 per word, widened by bit replication</text>
+  <text x="1122" y="382" class="ts">pop at the last pixel of a word or of the line</text>
+  <text x="1122" y="402" class="ts">no frame shown yet → BORDER (not an underflow)</text>
+  <text x="1122" y="418" class="ts">word missing → BORDER and UNDERFLOW += 1</text>
+  <text x="1122" y="438" class="ts">vertical blanking: drop words ahead of the next SOF</text>
+  <text x="1122" y="458" class="tt">→ the stream realigns at every frame</text>
+  <path d="M1066,760 L1090,760 L1090,370 L1108,370" class="wp"/>
+  <text x="1082" y="600" class="lblp" transform="rotate(-90 1082 600)">word, empty / pop</text>
+
+  <rect x="1110" y="512" width="450" height="130" rx="5" class="vid"/>
+  <text x="1122" y="534" class="th">Stage 2 — video registers and CRC</text>
+  <text x="1122" y="554" class="ts">vid_rgb {R,G,B}, vid_de, vid_hsync, vid_vsync (polarity applied)</text>
+  <text x="1122" y="574" class="ts">CRC-32 over R, G, B of every pixel with de, MSB first</text>
+  <text x="1122" y="594" class="ts">at the vblank edge: frame CRC ← CRC including the last pixel,</text>
+  <text x="1136" y="610" class="ts">UNDERFLOW snapshot, vblank toggle flips</text>
+  <text x="1122" y="630" class="tt">the first vblank after enable keeps the previous CRC</text>
+  <path d="M1335,254 L1335,286" class="wp"/>
+  <path d="M1335,478 L1335,510" class="wp"/>
+
+  <rect x="1110" y="690" width="450" height="120" rx="5" class="gpu"/>
+  <text x="1122" y="712" class="th">Video sink</text>
+  <text x="1122" y="732" class="ts">Kria: PS DisplayPort live input, pixel = {R,4'b0,G,4'b0,B,4'b0}</text>
+  <text x="1122" y="752" class="ts">dp_video_ref_clk (PS VPLL) clocks vid_clk and dp_video_in_clk</text>
+  <text x="1122" y="772" class="ts">kriasim: frame capture, CRC check, PPM dump</text>
+  <text x="1122" y="792" class="ts">unit test: video sink with timing checks</text>
+  <path d="M1335,642 L1335,688" class="wp"/>
+</svg>

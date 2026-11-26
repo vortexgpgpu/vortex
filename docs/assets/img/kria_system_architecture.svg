@@ -1,0 +1,218 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 960" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#44525f"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2e5e82"/>
+    </marker>
+    <marker id="arrg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b58900"/>
+    </marker>
+    <marker id="arrp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8e4a7e"/>
+    </marker>
+    <marker id="arrr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/>
+    </marker>
+  </defs>
+  <style>
+    .grp  { fill:#fbfcfd; stroke:#5a7184; stroke-width:1.6; }
+    .ps   { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.4; }
+    .unit { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.4; }
+    .mem  { fill:#fdf6e3; stroke:#b58900; stroke-width:1.4; }
+    .gpu  { fill:#f4faf4; stroke:#3a7d44; stroke-width:1.4; }
+    .new  { fill:#fff4e8; stroke:#c0662b; stroke-width:1.8; }
+    .ext  { fill:#f2f4f6; stroke:#7b8794; stroke-width:1.2; }
+    .t    { fill:#1b2733; font-size:19px; font-weight:bold; }
+    .gt   { fill:#33404c; font-size:14px; font-weight:bold; }
+    .th   { fill:#1b2733; font-size:12.5px; font-weight:bold; }
+    .ts   { fill:#44525f; font-size:11px; }
+    .tt   { fill:#5a6772; font-size:10.5px; font-style:italic; }
+    .lbl  { fill:#44525f; font-size:10.5px; }
+    .lblb { fill:#2e5e82; font-size:10.5px; }
+    .lblg { fill:#8a6d00; font-size:10.5px; }
+    .lblp { fill:#8e4a7e; font-size:10.5px; }
+    .lblr { fill:#c0392b; font-size:10.5px; }
+    .w    { stroke:#44525f; stroke-width:1.5; fill:none; marker-end:url(#arr); }
+    .wb   { stroke:#2e5e82; stroke-width:1.6; fill:none; marker-end:url(#arrb); }
+    .wg   { stroke:#b58900; stroke-width:1.6; fill:none; marker-end:url(#arrg); }
+    .wp   { stroke:#8e4a7e; stroke-width:1.6; fill:none; marker-end:url(#arrp); }
+    .wr   { stroke:#c0392b; stroke-width:2.6; fill:none; marker-end:url(#arrr); }
+    .wc   { stroke:#7b8794; stroke-width:1.3; fill:none; stroke-dasharray:5 4; marker-end:url(#arr); }
+  </style>
+
+  <rect x="0" y="0" width="1600" height="960" fill="#ffffff"/>
+  <text x="24" y="34" class="t">Vortex on the Kria KV260 — the GPU in the PL, its memory and display through the PS</text>
+  <text x="24" y="56" class="tt">Every AFU master is a PS slave port behind the SMMU; the GPU's pixels reach HDMI/DP through the DisplayPort controller's live-video input.</text>
+
+  <!-- ================= PS ================= -->
+  <rect x="24" y="80" width="640" height="860" rx="7" class="grp"/>
+  <text x="38" y="104" class="gt" fill="#8e4a7e">Processing system (Zynq UltraScale+ PS, K26 SOM)</text>
+
+  <rect x="44" y="122" width="600" height="150" rx="5" class="ps"/>
+  <text x="56" y="144" class="th">4× Cortex-A53 — Kria Ubuntu 24.04</text>
+  <text x="56" y="166" class="ts">application → libvortex.so (vortex2.h; display: vx_display_set_mode, vx_enqueue_present)</text>
+  <text x="56" y="184" class="ts">             → libvortex-kria.so (HAL: CP registers, host memory, dev_mem_map / unmap)</text>
+  <text x="56" y="202" class="ts">             → /dev/vortex-kria0 — vortex-kria.ko: IOMMU domain, IOVA = device address</text>
+  <text x="56" y="220" class="ts">arm-smmu.ko (built out of tree; the stock kernel has SMMUv3 only)</text>
+  <text x="56" y="238" class="ts">xmutil / dfx-mgr load the app: vortex_afu.bit.bin + vortex_afu.dtbo + shell.json</text>
+  <text x="56" y="258" class="tt">Mesa vortexpipe (GL/Vulkan) and zynqmp-dpsub (KMS) run here too</text>
+
+  <rect x="44" y="296" width="290" height="190" rx="5" class="ps"/>
+  <text x="56" y="318" class="th">SMMU-500 (TBUs on the PL ports)</text>
+  <text x="56" y="338" class="ts">one context bank per device</text>
+  <text x="56" y="356" class="ts">[0, 4 GiB): device addresses, backed</text>
+  <text x="56" y="372" class="ts">  page by page on vx allocation</text>
+  <text x="56" y="390" class="ts">[4 GiB, 5 GiB): CP-visible host memory</text>
+  <text x="56" y="410" class="ts">stream ID = TBU · master ID · AXI ID</text>
+  <text x="56" y="428" class="ts">  HP0 0x0E80, HP1 0x12C0,</text>
+  <text x="56" y="444" class="ts">  HP2 0x1300, HPC0 0x0200</text>
+  <text x="56" y="468" class="tt">UG1085 TBU table, XAPP1353 master IDs</text>
+
+  <rect x="354" y="296" width="290" height="190" rx="5" class="unit"/>
+  <text x="366" y="318" class="th">PS–PL AXI ports</text>
+  <text x="366" y="340" class="ts">M_AXI_HPM0_FPD → s_axi_ctrl</text>
+  <text x="366" y="356" class="ts">   0xA000_0000, 64 KB (AFU + CP regfile)</text>
+  <text x="366" y="376" class="ts">S_AXI_HP0_FPD ← m_axi_mem_0 (low 2 GiB)</text>
+  <text x="366" y="394" class="ts">S_AXI_HP1_FPD ← m_axi_mem_1 (high 2 GiB)</text>
+  <text x="366" y="412" class="ts">S_AXI_HP2_FPD ← m_axi_disp (high QoS)</text>
+  <text x="366" y="430" class="ts">S_AXI_HPC0_FPD ← m_axi_host (I/O coherent)</text>
+  <text x="366" y="450" class="ts">pl_ps_irq0 ← interrupt</text>
+  <text x="366" y="470" class="tt">128-bit ports; SmartConnects convert from 512</text>
+
+  <rect x="44" y="510" width="290" height="130" rx="5" class="mem"/>
+  <text x="56" y="532" class="th">DDR4 controller</text>
+  <text x="56" y="552" class="ts">4 GB, 64-bit DDR4-2400, 19.2 GB/s</text>
+  <text x="56" y="570" class="ts">shared by the A53s, the GPU and scanout</text>
+  <text x="56" y="590" class="ts">1080p60 XRGB scanout: 0.5 GB/s</text>
+  <text x="56" y="608" class="ts">GPU device memory: driver-allocated</text>
+  <text x="56" y="624" class="ts">pages, mapped into the IOMMU domain</text>
+
+  <rect x="354" y="510" width="290" height="250" rx="5" class="ps"/>
+  <text x="366" y="532" class="th">DisplayPort subsystem</text>
+  <text x="366" y="554" class="ts">live video input (PSU__USE__VIDEO):</text>
+  <text x="380" y="570" class="ts">dp_live_video_in_pixel1[35:0], hsync,</text>
+  <text x="380" y="586" class="ts">vsync, de on dp_video_in_clk</text>
+  <text x="366" y="606" class="ts">VPLL → dp_video_ref_clk (the pixel clock;</text>
+  <text x="380" y="622" class="ts">Linux sets it per mode)</text>
+  <text x="366" y="642" class="ts">DPDMA graphics layer (Linux console)</text>
+  <text x="366" y="660" class="ts">AV buffer: blends the live layer over it</text>
+  <text x="366" y="678" class="ts">DP TX on two PS-GTR lanes</text>
+  <text x="366" y="700" class="tt">zynqmp-dpsub owns the link and the mode;</text>
+  <text x="366" y="716" class="tt">the overlay switches its video input to live</text>
+
+  <rect x="44" y="664" width="290" height="96" rx="5" class="ext"/>
+  <text x="56" y="686" class="th">KV260 carrier</text>
+  <text x="56" y="706" class="ts">J6 DisplayPort 1.2a</text>
+  <text x="56" y="722" class="ts">J5 HDMI 1.4 — from the same DP source</text>
+  <text x="56" y="738" class="ts">through the carrier's DP-to-HDMI splitter</text>
+
+  <rect x="44" y="790" width="290" height="70" rx="5" class="ext"/>
+  <text x="56" y="812" class="th">HDMI / DisplayPort monitor</text>
+  <text x="56" y="832" class="ts">720p60, 1080p60</text>
+
+  <path d="M354,690 L336,690" class="wr"/>
+  <path d="M190,760 L190,788" class="wr"/>
+
+  <path d="M190,486 L190,508" class="wg"/>
+  <path d="M352,400 L336,400" class="wb"/>
+
+  <!-- ================= PL ================= -->
+  <rect x="690" y="80" width="886" height="860" rx="7" class="grp"/>
+  <text x="704" y="104" class="gt" fill="#3a7d44">Programmable logic — the Kria app (hw/syn/xilinx/kria block design)</text>
+
+  <rect x="710" y="122" width="846" height="566" rx="6" class="gpu"/>
+  <text x="722" y="144" class="th">vortex_afu (hw/rtl/afu/kria) → VX_afu_wrap (shared with the XRT and AVED tops)</text>
+
+  <rect x="730" y="164" width="250" height="150" rx="5" class="unit"/>
+  <text x="742" y="186" class="th">AXI-Lite demux (bit 12)</text>
+  <text x="742" y="206" class="ts">0x0000: AFU control, SCOPE</text>
+  <text x="742" y="224" class="ts">0x1000: CP regfile</text>
+  <text x="742" y="244" class="ts">CP_DEV_CAPS[29] = DISPLAY</text>
+  <text x="742" y="266" class="tt">the backend's cp_reg_* add the 0x1000</text>
+
+  <rect x="1010" y="164" width="250" height="150" rx="5" class="unit"/>
+  <text x="1022" y="186" class="th">Command Processor</text>
+  <text x="1022" y="206" class="ts">ring fetch over m_axi_host</text>
+  <text x="1022" y="224" class="ts">DMA: host ↔ device</text>
+  <text x="1022" y="242" class="ts">DCR proxy, KMU launch, cache flush</text>
+  <text x="1022" y="260" class="ts">events (CMD_EVENT_SIGNAL / WAIT)</text>
+  <text x="1022" y="282" class="tt">DCRs 0x300–0x314 → display engine</text>
+
+  <rect x="1290" y="164" width="246" height="150" rx="5" class="unit"/>
+  <text x="1302" y="186" class="th">Vortex GPU</text>
+  <text x="1302" y="206" class="ts">1 core, RV32IMF SIMT</text>
+  <text x="1302" y="224" class="ts">tcu image: + tensor core</text>
+  <text x="1302" y="242" class="ts">rt image: + RTU</text>
+  <text x="1302" y="260" class="ts">gfx image: + RASTER, OM</text>
+  <text x="1302" y="282" class="tt">200 MHz kernel clock (MMCM)</text>
+
+  <rect x="730" y="350" width="530" height="110" rx="5" class="mem"/>
+  <text x="742" y="372" class="th">Memory path</text>
+  <text x="742" y="392" class="ts">two banks, no interleave: m_axi_mem_i carries device addresses of half i unchanged</text>
+  <text x="742" y="410" class="ts">CP device DMA joins upstream of bank selection; PLATFORM_MEMORY_OFFSET = 0</text>
+  <text x="742" y="428" class="ts">the addresses are IOVAs: the SMMU turns them into DDR pages</text>
+  <text x="742" y="446" class="tt">512-bit, 64-byte beats</text>
+
+  <rect x="1290" y="350" width="246" height="300" rx="5" class="new"/>
+  <text x="1302" y="372" class="th">VX_display (new)</text>
+  <text x="1302" y="392" class="ts">scanout CRTC, one primary plane</text>
+  <text x="1302" y="410" class="ts">DCR-programmed DRM mode</text>
+  <text x="1302" y="428" class="ts">XRGB8888 / RGB565</text>
+  <text x="1302" y="446" class="ts">flip latched at vblank</text>
+  <text x="1302" y="464" class="ts">vblank counter written to memory</text>
+  <text x="1302" y="482" class="ts">frame CRC, underflow count</text>
+  <text x="1302" y="504" class="ts">fetch on clk → async FIFO →</text>
+  <text x="1302" y="520" class="ts">timing + unpack on vid_clk</text>
+  <text x="1302" y="542" class="ts">m_axi_disp: bursts ≤ 16 × 64 B</text>
+  <text x="1302" y="566" class="tt">VX_CFG_DISPLAY_ENABLE; the kv260</text>
+  <text x="1302" y="582" class="tt">card turns it on</text>
+  <text x="1302" y="610" class="tt">platform reset only: a device soft</text>
+  <text x="1302" y="626" class="tt">reset does not blank the screen</text>
+
+  <path d="M980,240 L1008,240" class="wb"/>
+  <path d="M1260,240 L1288,240" class="wb"/>
+  <text x="1262" y="232" class="lblb">DCR</text>
+  <path d="M1135,314 L1135,348" class="wg"/>
+  <path d="M1413,314 L1413,330 L1100,330 L1100,348" class="wg"/>
+  <path d="M1200,314 L1200,334 L1413,334 L1413,348" class="wb"/>
+  <text x="1210" y="344" class="lblb">display DCRs</text>
+
+  <!-- PL glue -->
+  <rect x="730" y="490" width="530" height="170" rx="5" class="unit"/>
+  <text x="742" y="512" class="th">Block-design glue</text>
+  <text x="742" y="532" class="ts">Clocking Wizard: pl_clk0 → ap_clk at KERNEL_FREQ (200 MHz)</text>
+  <text x="742" y="550" class="ts">proc_sys_reset per clock: ap_rst_n, vid_rst_n</text>
+  <text x="742" y="568" class="ts">SmartConnect per port: 512 → 128 bits, clock-domain-safe</text>
+  <text x="742" y="586" class="ts">vid_clk = dp_video_ref_clk (148.5 MHz constraint), async to ap_clk</text>
+  <text x="742" y="604" class="ts">vid_pixel = {R,4'b0,G,4'b0,B,4'b0} → dp_live_video_in_pixel1</text>
+  <text x="742" y="626" class="tt">pre-opt hook removes output-less black boxes (an empty</text>
+  <text x="742" y="642" class="tt">VX_sfu_shared in configs without shared SFU units)</text>
+
+  <!-- PL legend -->
+  <rect x="710" y="712" width="846" height="208" rx="6" class="grp"/>
+  <text x="722" y="734" class="th">One AFU, four places to run it</text>
+  <text x="722" y="756" class="ts">simx — the C++ cycle model; the CP and the display engine are functional twins in sim/common, ticked by the backend.</text>
+  <text x="722" y="776" class="ts">rtlsim — Vortex.sv in Verilator with the same two twins.</text>
+  <text x="722" y="796" class="ts">kriasim — this vortex_afu in Verilator: one shared memory for every master, a video sink on vid_clk (CRC, PPM dump).</text>
+  <text x="722" y="816" class="ts">KV260 — the bitstream on the board; libvortex-kria.so is the same code, built for TARGET=hw.</text>
+  <text x="722" y="844" class="lblr">━━ pixel stream (vid_clk)</text>
+  <text x="900" y="844" class="lblb">━━ AXI / DCR (ap_clk)</text>
+  <text x="1070" y="844" class="lblg">━━ memory</text>
+  <rect x="1180" y="834" width="18" height="12" class="new"/><text x="1204" y="844" class="lbl">new RTL block</text>
+
+  <!-- cross wires PS <-> PL -->
+  <path d="M646,330 L712,330 L712,240 L728,240" class="wb"/>
+  <text x="652" y="324" class="lblb">HPM0</text>
+  <path d="M728,420 L646,420" class="wg"/>
+  <text x="668" y="414" class="lblg">HP0/1</text>
+  <path d="M1413,650 L1413,700 L676,700 L676,442 L646,442" class="wg"/>
+  <text x="1080" y="694" class="lblg">m_axi_disp → HP2</text>
+  <path d="M1030,314 L1030,338 L700,338 L700,456 L646,456" class="wb"/>
+  <text x="868" y="333" class="lblb">m_axi_host → HPC0</text>
+  <path d="M1536,520 L1566,520 L1566,950 L672,950 L672,580 L646,580" class="wr"/>
+  <text x="1080" y="934" class="lblr">vid_pixel, hsync, vsync, de → dp_live_video_in</text>
+  <path d="M646,620 L686,620 L686,476 L1276,476 L1276,590 L1288,590" class="wc"/>
+  <text x="1080" y="471" class="lbl">dp_video_ref_clk → vid_clk</text>
+</svg>
