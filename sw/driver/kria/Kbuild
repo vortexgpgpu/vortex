@@ -1,0 +1,3 @@
+obj-m := vortex-kria.o
+vortex-kria-y := vortex_kria.o
+ccflags-y := -I$(src)
