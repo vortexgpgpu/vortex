@@ -38,6 +38,7 @@ endif
 SRCS := \
 	$(SRC_DIR)/vortex.cpp \
 	$(RT_COMMON_DIR)/graphics.cpp \
+	$(RT_COMMON_DIR)/display.cpp \
 	$(RT_COMMON_DIR)/result.cpp \
 	$(RT_COMMON_DIR)/device.cpp \
 	$(RT_COMMON_DIR)/buffer.cpp \

@@ -24,8 +24,8 @@ VX_MEM_STACK_LOG2_SIZE      = 13
 # window then lies on whole groups and the stack interleave is a pure bit
 # permutation. The local memory window starts at the same address and runs to
 # the next such boundary, which bounds its capacity.
-stack_window_top            = "expr: 0x00000001FFFC0000 if ($XLEN == 64) else 0xFFFC0000"
-VX_MEM_STACK_BASE_ADDR      = "expr: $stack_window_top - ($stack_window_top % ($VX_CFG_NUM_THREADS << $VX_MEM_STACK_LOG2_SIZE))"
+VX_MEM_STACK_WINDOW_TOP     = "expr: 0x00000001FFFC0000 if ($XLEN == 64) else 0xFFFC0000"
+VX_MEM_STACK_BASE_ADDR      = "expr: $VX_MEM_STACK_WINDOW_TOP - ($VX_MEM_STACK_WINDOW_TOP % ($VX_CFG_NUM_THREADS << $VX_MEM_STACK_LOG2_SIZE))"
 VX_MEM_LMEM_BASE_ADDR       = "expr: $VX_MEM_STACK_BASE_ADDR"
 VX_MEM_IO_BASE_ADDR         = "expr: 0x0000000000000040 if ($XLEN == 64) else 0x00000040"
 VX_MEM_PAGE_TABLE_BASE_ADDR = "expr: 0x00000000F0000000 if ($XLEN == 64) else 0xF0000000"
@@ -423,6 +423,56 @@ VX_DCR_RTU_CB_ENTRY_HI      = 0x0A4
 VX_DCR_RTU_REFORM_THRESH    = 0x0A5
 VX_DCR_RTU_STATS_RESET      = 0x0A6
 VX_DCR_RTU_STATE_END        = 0x0A7
+
+[dcr_disp]
+# Display engine DCRs (the scanout CRTC beside the CP; present only when
+# VX_CFG_DISPLAY_ENABLE). Mode fields follow DRM's drm_display_mode: a line is
+# htotal pixel clocks, active for [0, hdisplay), hsync for [hsync_start,
+# hsync_end); likewise per frame in lines. A modeset clears CTRL.enable,
+# programs the timing, then sets it.
+VX_DCR_DISP_STATE_BEGIN     = 0x300
+# [0] enable, [2:1] pixel format (VX_DISP_FMT_*), [3] hsync active high,
+# [4] vsync active high
+VX_DCR_DISP_CTRL            = 0x300
+# Pending scanout base; writing the low word arms the flip, which takes effect
+# at the next vblank. Write the high word first.
+VX_DCR_DISP_FB_ADDR0        = 0x301
+VX_DCR_DISP_FB_ADDR1        = 0x302
+# Bytes from one line to the next; a multiple of 64.
+VX_DCR_DISP_FB_PITCH        = 0x303
+# [15:0] hdisplay, [31:16] htotal
+VX_DCR_DISP_HTIMING0        = 0x304
+# [15:0] hsync_start, [31:16] hsync_end
+VX_DCR_DISP_HTIMING1        = 0x305
+# [15:0] vdisplay, [31:16] vtotal
+VX_DCR_DISP_VTIMING0        = 0x306
+# [15:0] vsync_start, [31:16] vsync_end
+VX_DCR_DISP_VTIMING1        = 0x307
+# Device address of a 64-bit counter the engine writes with FRAME_COUNT at each
+# vblank; 0 disables the write. 8-byte aligned.
+VX_DCR_DISP_VBLANK_ADDR0    = 0x308
+VX_DCR_DISP_VBLANK_ADDR1    = 0x309
+# [23:0] RGB colour shown where the line buffer runs dry
+VX_DCR_DISP_BORDER          = 0x30A
+VX_DCR_DISP_STATE_END       = 0x30B
+# Read-only status, read with CMD_DCR_READ.
+VX_DCR_DISP_STATUS_BEGIN    = 0x310
+# vblanks since the engine was enabled
+VX_DCR_DISP_FRAME_COUNT     = 0x310
+# base address of the frame being scanned out
+VX_DCR_DISP_ACTIVE_ADDR0    = 0x311
+VX_DCR_DISP_ACTIVE_ADDR1    = 0x312
+# CRC-32 (poly 0x04C11DB7, MSB first, init 0xFFFFFFFF, no final XOR) of the
+# last complete frame: the R, G, B bytes of every active pixel in scan order.
+VX_DCR_DISP_CRC             = 0x313
+# active pixels shown as BORDER because the line buffer was empty
+VX_DCR_DISP_UNDERFLOW       = 0x314
+VX_DCR_DISP_STATUS_END      = 0x315
+
+[disp_fmt]
+# Scanout pixel formats (DRM fourcc order: XRGB8888 is B in the low byte).
+VX_DISP_FMT_XRGB8888        = 0
+VX_DISP_FMT_RGB565          = 1
 
 [rtu_slots]
 # RTU register file slot IDs — per-(warp,lane) named 32-bit slots in the RTU's hit

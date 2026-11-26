@@ -149,6 +149,9 @@ top_EXT := 1
 top_AFU := 1
 top_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache \
            -I$(RTL_DIR)/cp -I$(AFU_DIR) -I$(AFU_COMMON_DIR) $(FPU_INC)
+# The extension packages extensions.mk appends import VX_gpu_pkg types, so the
+# AFU port probe must read VX_gpu_pkg first.
+top_PKG  = $(RTL_DIR)/VX_gpu_pkg.sv
 
 vm_PRJ := VX_vm_top
 vm_CFG := -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_NUM_CORES=2 \

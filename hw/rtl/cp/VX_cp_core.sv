@@ -83,7 +83,9 @@ module VX_cp_core
   parameter int ID_W       = VX_CP_AXI_TID_WIDTH_C,
   parameter int AXIL_AW    = 16,
   // axi_dev enters the last-level cache's client slot instead of memory.
-  parameter int DMA_LLC_CLIENT = 0
+  parameter int DMA_LLC_CLIENT = 0,
+  // A display engine answers the display DCRs.
+  parameter int DISPLAY        = 0
 )(
   input  wire                       clk,
   input  wire                       reset,
@@ -154,7 +156,8 @@ module VX_cp_core
   VX_cp_axil_regfile #(
     .NUM_QUEUES     (NUM_QUEUES),
     .ADDR_W         (AXIL_AW),
-    .DMA_LLC_CLIENT (DMA_LLC_CLIENT)
+    .DMA_LLC_CLIENT (DMA_LLC_CLIENT),
+    .DISPLAY        (DISPLAY)
   ) u_regfile (
     .clk            (clk),
     .reset          (reset),

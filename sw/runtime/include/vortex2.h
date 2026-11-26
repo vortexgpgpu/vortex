@@ -74,6 +74,7 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_VM_SUPPORT          0xF   // 1 if the device has an MMU (VM), else 0
 #define VX_CAPS_VM_PINNED_SIZE      0x10  // pinned-region total size (bytes); 0 if disabled
 #define VX_CAPS_VM_PINNED_FREE      0x11  // pinned-region free  size (bytes); 0 if disabled
+#define VX_CAPS_DISPLAY             0x12  // 1 if the device has a display engine, else 0
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
@@ -558,6 +559,66 @@ vx_result_t vx_enqueue_wait_value  (vx_queue_h q, vx_event_h ev,
                                     uint32_t n_wait_events,
                                     const vx_event_h* wait_events,
                                     vx_event_h* out_event);
+
+// ============================================================================
+// Display (VX_CAPS_DISPLAY)
+//
+// The display engine scans a framebuffer in device memory out to the video
+// output (a KMS CRTC + primary plane). A mode follows DRM's drm_display_mode;
+// a present is queue-ordered: it takes effect at the first vblank after the
+// queue's prior work, so a frame is never shown before it is rendered.
+// ============================================================================
+
+typedef enum {
+    VX_DISPLAY_FORMAT_XRGB8888 = 0,  // 32 bpp, B in the low byte
+    VX_DISPLAY_FORMAT_RGB565   = 1,  // 16 bpp, B in the low bits
+} vx_display_format_e;
+
+#define VX_DISPLAY_FLAG_HSYNC_HIGH  0x1  // hsync is active high
+#define VX_DISPLAY_FLAG_VSYNC_HIGH  0x2  // vsync is active high
+
+typedef struct {
+    uint32_t hdisplay, hsync_start, hsync_end, htotal;
+    uint32_t vdisplay, vsync_start, vsync_end, vtotal;
+    uint32_t flags;   // VX_DISPLAY_FLAG_*
+} vx_display_mode_t;
+
+typedef struct {
+    uint32_t frame_count;   // vblanks since the mode was set
+    uint64_t active_addr;   // device address of the frame being scanned out
+    uint32_t crc;           // CRC-32 of the last complete frame (see vx_display_crc)
+    uint32_t underflow;     // pixels shown as border for lack of data
+} vx_display_status_t;
+
+// Set the mode and pixel format (mode == NULL turns the output off). The
+// output starts in vblank showing the border colour until the first present.
+vx_result_t vx_display_set_mode   (vx_queue_h q,
+                                   const vx_display_mode_t* mode,
+                                   vx_display_format_e format,
+                                   uint32_t          n_wait_events,
+                                   const vx_event_h* wait_events,
+                                   vx_event_h*       out_event);
+
+// Flip to the framebuffer at `buf` + `offset` (64-byte aligned) with `pitch`
+// bytes per line (a multiple of 64), at the next vblank. Device caches are
+// flushed first, so the engine reads what the queue's prior work wrote.
+vx_result_t vx_enqueue_present    (vx_queue_h q,
+                                   vx_buffer_h buf, uint64_t offset,
+                                   uint32_t    pitch,
+                                   uint32_t          n_wait_events,
+                                   const vx_event_h* wait_events,
+                                   vx_event_h*       out_event);
+
+// Read the engine's status, after the queue's prior work.
+vx_result_t vx_display_get_status (vx_queue_h q, vx_display_status_t* out);
+
+// The CRC the engine reports for a frame of `width` x `height` pixels of
+// `format` at `pixels` with `pitch` bytes per line: CRC-32 (polynomial
+// 0x04C11DB7, MSB first, initial value 0xFFFFFFFF, no final XOR) over the R, G
+// and B bytes of each pixel in scan order, RGB565 widened by bit replication.
+uint32_t    vx_display_crc        (const void* pixels, uint32_t width,
+                                   uint32_t height, uint32_t pitch,
+                                   vx_display_format_e format);
 
 #ifdef __cplusplus
 } // extern "C"

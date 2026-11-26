@@ -344,7 +344,7 @@ vx_result_t Device::cp_init() {
         uint32_t dev_caps = 0;
         if (p->cp_reg_read(CP_DEV_CAPS, &dev_caps) != VX_SUCCESS)
             return VX_ERR_DEVICE_LOST;
-        // An all-ones read is never a valid capability word: bits [31:29] are
+        // An all-ones read is never a valid capability word: bits [31:30] are
         // hardwired zero by VX_cp_axil_regfile, so 0xFFFFFFFF means the read
         // did not reach the register (AXI DECERR / no response substitutes
         // all-ones on the way back). Decoding it would set every capability
@@ -374,6 +374,8 @@ vx_result_t Device::cp_init() {
         // DMA_LLC_CLIENT (bit 28): the CP DMA is a client of the last-level
         // cache, which is then the point of coherence for host transfers.
         cp_dma_llc_client_ = (dev_caps & (1u << 28)) != 0;
+        // DISPLAY (bit 29): a display engine answers the display DCRs.
+        cp_display_ = (dev_caps & (1u << 29)) != 0;
     }
 
     // Resolve the core count now, while nothing holds cp_mu_. Deferring it to
@@ -382,6 +384,24 @@ vx_result_t Device::cp_init() {
     {
         auto rc = this->query_caps(VX_CAPS_NUM_CORES, &cp_num_cores_);
         if (rc != VX_SUCCESS) return rc;
+    }
+
+    // On a platform that backs device addresses on demand, back the two
+    // windows the device uses without allocating them: the IO window (console
+    // rings, exit code) and every thread's stack below the stack window top.
+    if (p->has_dev_mem_map()) {
+        uint64_t warps = 0, threads = 0;
+        auto rc = this->query_caps(VX_CAPS_NUM_WARPS, &warps);
+        if (rc == VX_SUCCESS) rc = this->query_caps(VX_CAPS_NUM_THREADS, &threads);
+        if (rc != VX_SUCCESS) return rc;
+        const uint64_t stack_size  = uint64_t(1) << VX_MEM_STACK_LOG2_SIZE;
+        const uint64_t window_top  = VX_MEM_STACK_WINDOW_TOP;
+        const uint64_t stack_base  = window_top - (window_top % (threads * stack_size));
+        const uint64_t stacks_size = cp_num_cores_ * warps * threads * stack_size;
+        if (p->dev_mem_map(0, VX_MEM_IO_END_ADDR) != VX_SUCCESS
+         || p->dev_mem_map(stack_base - stacks_size, window_top - (stack_base - stacks_size)) != VX_SUCCESS) {
+            return VX_ERR_OUT_OF_DEVICE_MEMORY;
+        }
     }
 
     if (vm_enabled_) {
@@ -841,6 +861,34 @@ vx_result_t Device::cp_submit_dcr_write(uint32_t addr, uint32_t value) {
     return cp_submit_cl_(cl);
 }
 
+vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch) {
+    // The display engine reads device memory beneath every cache, like a
+    // device-memory transfer, so the frame's writes are flushed to memory
+    // first. A CP DMA that is a client of the last-level cache leaves that
+    // cache untracked, so then every present flushes it.
+    if (!cp_display_) {
+        return VX_ERR_NOT_SUPPORTED;
+    }
+    cp_batch_begin();
+    vx_result_t r = VX_SUCCESS;
+    if (l1_dirty_ || llc_dirty_ || cp_dma_llc_client_) {
+        uint8_t flush[CP_CL_BYTES];
+        build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+        r = cp_submit_cl_(flush);
+    }
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FB_PITCH, pitch);
+    }
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FB_ADDR1, uint32_t(addr >> 32));
+    }
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FB_ADDR0, uint32_t(addr & 0xFFFFFFFFu));
+    }
+    auto r2 = cp_batch_end();
+    return (r != VX_SUCCESS) ? r : r2;
+}
+
 vx_result_t Device::ensure_mmu_satp() {
     // Device MMU SATP (shared walker complex) — same value the kernel's
     // own csrw satp derives at CTA entry. It cannot be written at open
@@ -1141,6 +1189,11 @@ vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
         if (alloc.allocate(asize, out_addr) != 0)
             return VX_ERR_OUT_OF_DEVICE_MEMORY;
     }
+    if (platform_->dev_mem_map(*out_addr, asize) != VX_SUCCESS) {
+        std::lock_guard<std::mutex> g(mu_);
+        (from_pinned ? *pinned_mem_ : global_mem_).release(*out_addr);
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
+    }
     // VM: *out_addr is a PA. VX_MEM_PHYS keeps it (identity-mapped so the
     // kernel reaches it at VA==PA); otherwise mint a fresh VA + install
     // PTEs so the kernel's MMU and the CP DMA both translate it. vm_mgr_ is
@@ -1183,6 +1236,11 @@ vx_result_t Device::mem_reserve(uint64_t addr, uint64_t size, uint32_t flags) {
         if (alloc.reserve(addr, asize) != 0)
             return VX_ERR_INVALID_VALUE;
     }
+    if (platform_->dev_mem_map(addr, asize) != VX_SUCCESS) {
+        std::lock_guard<std::mutex> g(mu_);
+        (in_pinned ? *pinned_mem_ : global_mem_).release(addr);
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
+    }
     // VM: a reserved region sits at a caller-chosen PA — identity-map it
     // (VA == PA) so the kernel reaches it at the same address.
     if (vm_mgr_) {
@@ -1209,6 +1267,7 @@ vx_result_t Device::mem_free(uint64_t addr) {
         try { addr = vm_mgr_->page_table_walk(addr); }
         catch (...) { /* already unmapped — fall through to release */ }
     }
+    platform_->dev_mem_unmap(addr);
     // Dispatch by resolved PA to whichever pool owns the range. PHYS
     // buffers are identity-mapped so their PA falls inside the slab;
     // non-PHYS buffers live in global_mem_.
@@ -1257,6 +1316,7 @@ vx_result_t Device::query_caps(uint32_t caps_id, uint64_t* out_value) {
     case VX_CAPS_CLOCK_RATE:      *out_value = VX_CFG_PLATFORM_CLOCK_RATE;   break;
     case VX_CAPS_PEAK_MEM_BW:     *out_value = VX_CFG_PLATFORM_MEMORY_PEAK_BW; break;
     case VX_CAPS_VM_SUPPORT:      *out_value = vm_enabled_ ? 1 : 0;          break;
+    case VX_CAPS_DISPLAY:         *out_value = cp_display_ ? 1 : 0;          break;
     case VX_CAPS_VM_PINNED_SIZE:  *out_value = pinned_size_;                 break;
     case VX_CAPS_VM_PINNED_FREE: {
         std::lock_guard<std::mutex> g(mu_);

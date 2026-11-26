@@ -119,6 +119,9 @@ public:
         // Device-memory accesses go through the last-level cache, so host
         // transfers need no cache flush. Published in DEV_CAPS.
         bool dma_llc_client = false;
+
+        // A display engine answers the display DCRs. Published in DEV_CAPS.
+        bool display = false;
     };
 
     explicit CommandProcessor(const Hooks& hooks);
