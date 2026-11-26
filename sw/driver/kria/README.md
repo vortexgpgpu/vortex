@@ -196,13 +196,33 @@ Sources:
 These tables were read from the documents; they have not been confirmed by
 an SMMU fault log on a board.
 
+### Port QoS
+
+`xmutil loadapp` loads the bitstream and the overlay but does not run the
+design's `psu_init`, so PS port settings exported in the XSA, such as the
+AFI QoS, are never applied. The driver applies them at probe instead, from
+the overlay node's `vortex,afi-qos` property: `<AFIFM base, read QoS, write
+QoS>` triples, 4-bit values. The fragment gives the scanout port
+(S_AXI_HP2_FPD, AFIFM4 at 0xFD3A0000) read QoS 0xF so scanout wins over GPU
+traffic. The registers are RDQoS at offset 0x08 and WRQoS at offset 0x1C
+(UG1087, AFIFM module: RDQoS 0xFD3A0008, WRQoS 0xFD3A001C for AFIFM4). They
+are the port's static QoS, used while the port's FabricQoSEn control is 0,
+so that a port takes no QoS from the PL. The driver accepts only the seven
+AFIFM bases (HPC0, HPC1, HP0 to HP3, LPD), and writes the registers directly
+from Linux.
+
 ### Coherency
 
 Host memory (the command ring, DMA staging) is mapped cacheable through
 HPC0, so it needs no cache maintenance. For that to hold, the block design
 must enable HPC0 coherency. The Kria top drives the CP host master's AxCACHE
 write-back cacheable (0b1111) and the device and display masters normal
-non-cacheable (0b0011), all non-secure data. Device memory goes through the non-coherent HP
+non-cacheable (0b0011), all non-secure data. The port side is not in this
+driver's hands: the design's `PSU__AFI0_COHERENCY` setting emits no register
+write in `psu_init`, so whether the CCI snoops the HPC0 master depends on
+what the boot firmware has set. Check it on the board before trusting the
+host-memory path. A coherency failure looks like a CP that reads stale ring
+entries or writes completions the CPU never sees. Device memory goes through the non-coherent HP
 ports. The CPU never touches it, and the driver cleans it from the CPU
 caches when it is mapped and invalidates it when it is freed.
 
@@ -284,9 +304,13 @@ Nothing here has run on a KV260. In particular:
 - **Probe and the SMMU.** `arm_smmu.ko` binding the ZynqMP SMMU, the
   boot-device-tree changes, the four stream IDs and their masks, and the
   driver's probe, domain attach and map paths.
-- **HPC0 coherency.** Host memory mapped cacheable through HPC0 assumes the
-  block design enables port coherency, beyond the AxCACHE the Kria top
-  drives.
+- **HPC0 coherency.** Host memory mapped cacheable through HPC0 needs the CCI
+  to snoop the HPC0 master. That depends on the boot firmware, since
+  `PSU__AFI0_COHERENCY` writes no register, and it must be checked on the
+  board.
+- **Port QoS.** That the direct writes to the AFIFM4 QoS registers take
+  effect from Linux (no firmware protection on that space), and that
+  FabricQoSEn is 0 on the port.
 - **The interrupt.** Whether the GIC catches the AFU's 32-cycle interrupt
   pulse as a rising edge.
 - **The DisplayPort output:**

@@ -43,6 +43,12 @@
 			 <&smmu 0x12c0 0x3f>,
 			 <&smmu 0x1300 0x3f>;
 
+		// Static QoS of the PS ports, <AFIFM base, read QoS, write QoS>:
+		// scanout (S_AXI_HP2_FPD, AFIFM4) reads at the highest priority so
+		// the display does not underflow behind the GPU's traffic. The boot
+		// firmware's PS configuration does not apply to an overlay's ports.
+		vortex,afi-qos = <0xfd3a0000 0xf 0x0>;
+
 		// The AFU is the CRTC of the DisplayPort output: it drives the
 		// DisplayPort subsystem's live-video layer and links to it in the
 		// graph (the endpoint is in the boot device tree, below).
