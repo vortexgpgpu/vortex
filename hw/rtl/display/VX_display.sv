@@ -22,7 +22,9 @@
 // the fetch restarts at the first line of the active frame. Bursts still in
 // flight for the previous frame are dropped on return, and the pixel side
 // drops words up to the first one of a frame, so the stream realigns at every
-// frame even after an underflow.
+// frame even after an underflow. Words also carry the enable epoch, and
+// those of an earlier enable are dropped, so a modeset never shows a frame
+// the previous mode left in the buffer.
 module VX_display import VX_gpu_pkg::*; #(
     parameter ADDR_W      = 64,
     parameter WORD_W      = 512,
@@ -76,6 +78,10 @@ module VX_display import VX_gpu_pkg::*; #(
     reg [63:0] vblank_addr_r;
     reg [23:0] border_r;
 
+    // Gray count of disables: words in the line buffer carry it, so the
+    // pixel side drops whatever an earlier enable left behind.
+    reg [1:0]  epoch_r;
+
     reg [31:0] frame_count_r;
     reg [63:0] active_addr_r;
     reg [31:0] active_pitch_r;
@@ -93,6 +99,7 @@ module VX_display import VX_gpu_pkg::*; #(
     always @(posedge clk) begin
         if (reset) begin
             enable_r      <= 1'b0;
+            epoch_r       <= '0;
             format_r      <= '0;
             hsync_high_r  <= 1'b0;
             vsync_high_r  <= 1'b0;
@@ -137,6 +144,9 @@ module VX_display import VX_gpu_pkg::*; #(
                     if (dcr_req_data[0] && !enable_r) begin
                         frame_count_r <= '0;
                         has_frame_r   <= 1'b0;
+                    end
+                    if (!dcr_req_data[0] && enable_r) begin
+                        epoch_r <= {epoch_r[0], !epoch_r[1]};
                     end
                 end
                 `VX_DCR_DISP_FB_ADDR0: begin
@@ -226,7 +236,7 @@ module VX_display import VX_gpu_pkg::*; #(
 
     wire [SPACE_W-1:0] fifo_space;
     wire               fifo_push;
-    wire [WORD_W:0]    fifo_wdata;
+    wire [WORD_W+2:0]  fifo_wdata;
 
     reg  [15:0]        words_per_line_r;
     always @(posedge clk) begin
@@ -362,7 +372,7 @@ module VX_display import VX_gpu_pkg::*; #(
     end
 
     assign fifo_push  = r_fire && enable_r && (drop_r == '0) && !(restart_r && !arvalid_r);
-    assign fifo_wdata = {sof_r, axi_m.rdata};
+    assign fifo_wdata = {epoch_r, sof_r, axi_m.rdata};
 
     assign axi_m.arvalid = arvalid_r;
     assign axi_m.araddr  = ADDR_W'(araddr_r) + ADDR_OFFSET;
@@ -430,12 +440,12 @@ module VX_display import VX_gpu_pkg::*; #(
     // Pixel domain
     // ------------------------------------------------------------------------
 
-    wire [WORD_W:0] word_data;
+    wire [WORD_W+2:0] word_data;
     wire            word_empty;
     wire            word_pop;
 
     VX_async_fifo #(
-        .DATAW (WORD_W + 1),
+        .DATAW (WORD_W + 3),
         .DEPTH (FIFO_DEPTH)
     ) line_fifo (
         .wclk     (clk),
@@ -451,8 +461,18 @@ module VX_display import VX_gpu_pkg::*; #(
         .empty    (word_empty)
     );
 
-    wire vid_enable;
-    wire vid_has_frame;
+    wire       vid_enable;
+    wire       vid_has_frame;
+    wire [1:0] vid_epoch;
+
+    VX_cdc_sync #(
+        .DATAW (2)
+    ) epoch_sync (
+        .clk      (vid_clk),
+        .reset    (vid_reset),
+        .data_in  (epoch_r),
+        .data_out (vid_epoch)
+    );
 
     VX_cdc_sync #(
         .DATAW (2)
@@ -470,6 +490,7 @@ module VX_display import VX_gpu_pkg::*; #(
         .reset         (vid_reset),
         .enable        (vid_enable),
         .has_frame     (vid_has_frame),
+        .epoch         (vid_epoch),
         .format        (format_r),
         .hsync_high    (hsync_high_r),
         .vsync_high    (vsync_high_r),
