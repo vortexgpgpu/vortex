@@ -31,10 +31,11 @@
 		// HPM0_FPD window of the AFU register file (AFU control at 0x0000,
 		// CP regfile at 0x1000).
 		reg = <0x0 0xa0000000 0x0 0x10000>;
-		// pl_ps_irq0[0] = GIC SPI 89; the AFU raises a pulse per retired
-		// command (held 32 cycles, nearby ones coalesced): rising edge.
+		// pl_ps_irq0[1:0] = {display, CP}. SPI 89: the CP raises a pulse
+		// per retired command (held 32 cycles, nearby ones coalesced),
+		// rising edge. SPI 90: the display's vblank, a level, high.
 		interrupt-parent = <&gic>;
-		interrupts = <0 89 1>;
+		interrupts = <0 89 1>, <0 90 4>;
 		// No dma-coherent: the device-memory ports (HP0-HP2) do not snoop;
 		// the driver keeps those pages clean and maps host memory, behind
 		// the coherent HPC0, cacheable.

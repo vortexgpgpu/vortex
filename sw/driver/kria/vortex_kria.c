@@ -9,7 +9,9 @@
 // picks device addresses in [0, 4 GiB) and asks the driver to back them
 // (VXK_IOC_MAP); CP-visible host memory (the command ring and DMA staging) is
 // allocated by the driver at IOVAs in [4 GiB, 5 GiB) and mapped into the
-// process. mmap offset 0 is the AFU register window. See vortex_kria_uapi.h.
+// process; kernel framebuffers the display scans out sit in [5 GiB, 6 GiB)
+// (vortex_kria_kms.c). mmap offset 0 is the AFU register window. See
+// vortex_kria_uapi.h.
 
 #include <linux/atomic.h>
 #include <linux/dma-mapping.h>
@@ -66,6 +68,7 @@ struct vxk_dev {
 	int                  id;
 	phys_addr_t          regs_phys;
 	resource_size_t      regs_size;
+	void __iomem        *regs;
 	struct iommu_domain *domain;
 	struct gen_pool     *host_iova;
 	atomic_t             opened;
@@ -617,6 +620,10 @@ static int vxk_probe(struct platform_device *pdev)
 	}
 	vdev->regs_phys = res->start;
 	vdev->regs_size = resource_size(res);
+	vdev->regs = devm_ioremap(dev, res->start, resource_size(res));
+	if (vdev->regs == NULL) {
+		return -ENOMEM;
+	}
 
 	ret = vxk_set_afi_qos(dev);
 	if (ret) {
@@ -658,7 +665,7 @@ static int vxk_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	vdev->host_iova = devm_gen_pool_create(dev, PAGE_SHIFT, NUMA_NO_NODE, NULL);
+	vdev->host_iova = devm_gen_pool_create(dev, PAGE_SHIFT, NUMA_NO_NODE, "vortex-kria-host");
 	if (IS_ERR(vdev->host_iova)) {
 		return PTR_ERR(vdev->host_iova);
 	}
@@ -667,6 +674,8 @@ static int vxk_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	// The first interrupt is the command processor's (the second, the
+	// display's, belongs to the KMS part).
 	irq = platform_get_irq_optional(pdev, 0);
 	if (irq > 0) {
 		ret = devm_request_irq(dev, irq, vxk_irq, 0, VXK_NAME, vdev);
@@ -677,7 +686,7 @@ static int vxk_probe(struct platform_device *pdev)
 		return irq;
 	}
 
-	ret = vxk_kms_probe(pdev, &vdev->kms);
+	ret = vxk_kms_probe(pdev, vdev->regs, vdev->domain, &vdev->kms);
 	if (ret) {
 		return ret;
 	}

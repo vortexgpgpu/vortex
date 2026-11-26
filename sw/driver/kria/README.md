@@ -16,6 +16,10 @@ domain the driver owns, where the IOVA is the device address:
 | `VXK_IOC_HOST_ALLOC` / `FREE` | host memory at IOVAs in [4 GiB, 5 GiB), mapped cacheable for the I/O-coherent HPC0 port, mmap'able at the returned offset (the IOVA) |
 | `VXK_IOC_WAIT_IRQ` | waits until the AFU interrupt count passes `seen` or the timeout ends |
 
+The domain's IOVA map: [0, 4 GiB) device addresses (the runtime's), [4 GiB,
+5 GiB) CP-visible host memory, [5 GiB, 6 GiB) kernel framebuffers the
+display scans out.
+
 One process opens the device at a time. Closing it unmaps every range before
 freeing its pages, so a device still running work of a dead process faults in
 the SMMU instead of writing memory that was handed back.
@@ -101,40 +105,73 @@ tree, not into the PL overlay:
 
 ## DisplayPort output (KMS)
 
-The display engine's registers are DCRs that only the command processor
-reaches, and the command ring belongs to user space, so the kernel never
-programs the engine. The CRTC owns the link:
+The display engine's registers are reachable two ways: as DCRs through the
+command processor, which user space drives, and through the AFU's MMIO
+display window (AXI-Lite `0x2000 + 4·(dcr − 0x300)`), which the kernel uses.
+Both reach one register file. The KMS part of the driver makes the AFU the
+CRTC of the DisplayPort output:
 
 - **Probe.** The AFU node's `xlnx,disp-bridge` names the DisplayPort
   subsystem. The driver takes that subsystem's live-video layer (an
-  `xlnx_bridge`), deferring until the subsystem has probed. It then calls
+  `xlnx_bridge`), deferring until the subsystem has probed. It requests the
+  display interrupt (the node's second, level-high) and calls
   `xlnx_drm_pipeline_init()`, which builds the `xlnx` DRM device from the AFU
   node's graph: the AFU is the CRTC with one primary plane, and the
   DisplayPort subsystem adds the encoder and the DP connector, with the
   connector's EDID modes. A node without `xlnx,disp-bridge` (a compute-only
   image) gets no DRM device.
-- **Enable.** On a modeset the CRTC hands the mode to the live-video layer:
+- **CRTC enable.** It hands the mode to the live-video layer first:
   `xlnx_bridge_set_input(hdisplay, vdisplay, MEDIA_BUS_FMT_RBG888_1X24)`
   (8-bit RGB, the AFU's `{R,4'b0,G,4'b0,B,4'b0}` pins), then
-  `xlnx_bridge_set_timing(mode)`, then `xlnx_bridge_enable()`. Those set the
-  live pixel clock to the mode's clock, which becomes the engine's `vid_clk`,
-  and the DP stream timing. The DisplayPort encoder then trains the link.
-  The subsystem takes its timing from the live input, so the monitor shows
-  nothing until user space enables the engine with the same mode.
+  `xlnx_bridge_set_timing(mode)`, then `xlnx_bridge_enable()`. That sets the
+  live pixel clock, which becomes the engine's `vid_clk`, and the DP stream
+  timing. It then programs the same timing, the sync polarities and the
+  plane's pixel format into the engine over MMIO, with the engine disabled,
+  and enables it. The engine starts in vblank, showing the border. The
+  DisplayPort encoder then trains the link from the live timing.
+- **Primary plane.** It scans out kernel framebuffers (XRGB8888 or RGB565,
+  64-byte aligned base and pitch). The framework's buffers are contiguous
+  DMA memory. `prepare_fb` maps the buffer read-only into the device's IOMMU
+  domain at an IOVA in the kernel scanout window [5 GiB, 6 GiB), above the
+  host-memory window. The plane update writes FB_PITCH, then FB_ADDR1, then
+  FB_ADDR0, which arms the flip; the engine takes it at the next vblank.
+  `cleanup_fb` unmaps the buffer once the commit that replaced it is done,
+  when the engine is already scanning out the new one. A pixel-format change
+  is a modeset. Disabling the plane leaves the last frame up until the CRTC
+  turns off.
+- **Vblank.** `enable_vblank` sets IRQ_ENABLE[0] over MMIO, and
+  `disable_vblank` clears it. The interrupt handler clears IRQ_STATUS[0] by
+  writing 1, calls `drm_crtc_handle_vblank()`, and completes the pending
+  commit event once ACTIVE_ADDR shows the flip that commit made. That is the
+  vblank that latched it, not just the next interrupt. A commit that flips
+  nothing completes at the next vblank.
 - **Modes.** The CRTC rejects interlaced and double-scan modes, sizes above
   4096, totals above 16 bits, and `vdisplay >= vtotal`, which the engine
   cannot scan out.
-- **Primary plane.** It accepts XRGB8888 framebuffers but never scans them
-  out. Accepting them keeps mode setting standard: a legacy modeset with a
-  framebuffer, `modetest -s`, and the framework's fbdev emulation, which
-  lights the link at the monitor's preferred mode at boot. Scanning them out
-  would need the engine, which the kernel does not program. What the screen
-  shows is what user space presents with `vx_enqueue_present()`.
-- **Events.** No vblank interrupt reaches the kernel, so a commit's events
-  complete when the commit is applied, and the CRTC reports no vblank
-  counter.
 
-User space takes the mode from DRM and gives the engine the same timing:
+### Who owns the display
+
+One register file, two writers, so the rule is that one presenter owns the
+engine at a time:
+
+- **The kernel** owns it whenever the DRM device's primary plane has a
+  framebuffer. That means a DRM master (a compositor, `modetest`) or, with no
+  master, fbdev emulation and the console. Its flips go through MMIO.
+- **A Vortex app** takes it by becoming DRM master and committing the CRTC
+  active with the primary plane disabled. The kernel then keeps the link
+  and the engine's mode and stops flipping. The app reads the CRTC's mode
+  and gives the engine the same timing (below), then presents through the
+  command processor (`vx_swapchain_present` / `vx_enqueue_present`). When
+  the app drops DRM master or exits, fbdev restores the console's
+  framebuffer and the kernel flips again.
+- Nothing arbitrates beyond that. An app that presents while the plane has a
+  framebuffer races the kernel's flips. A `vx_display_set_mode` with a
+  timing other than the CRTC's breaks the link, because the DP stream timing
+  was set from the CRTC mode. IRQ_ENABLE belongs to the kernel. IRQ_STATUS is
+  shared: the kernel clears the vblank bit; apps pace on the vblank record,
+  not on IRQ_STATUS.
+
+The app reads the mode the kernel set and passes it on:
 
 ```c
 int fd = open("/dev/dri/card0", O_RDWR);      // the "xlnx" device
@@ -150,24 +187,24 @@ if (crtc->mode_valid) {
         .flags = ((m->flags & DRM_MODE_FLAG_PHSYNC) ? VX_DISPLAY_FLAG_HSYNC_HIGH : 0)
                | ((m->flags & DRM_MODE_FLAG_PVSYNC) ? VX_DISPLAY_FLAG_VSYNC_HIGH : 0),
     };
-    vx_display_set_mode(queue, &mode, VX_DISPLAY_FORMAT_XRGB8888, 0, NULL, NULL);
+    // e.g. a swap chain at this mode: vx_swapchain_info_t info = {..., &mode};
 }
 ```
-
-If no CRTC is active yet (no fbdev, no compositor), a DRM client sets one
-first, through `drmModeSetCrtc` or an atomic commit with a dumb buffer, at a
-connector mode.
-
 
 ## Device-tree overlay fragment
 
 `vortex-kria-overlay.dtsi` is the AFU node the Vivado flow includes in its PL
 overlay: the register window at 0xA000_0000 (64 KiB, HPM0_FPD),
-`pl_ps_irq0[0]` (GIC SPI 89, rising edge), the four SMMU stream IDs, the
-display link (`xlnx,disp-bridge` and the graph port). The AFU holds the
-interrupt for 32 cycles per retired command, so the GIC sees the edge, and
-retirements within that window coalesce. The runtime polls and does not
-depend on the interrupt.
+two interrupts, the four SMMU stream IDs, the scanout port's QoS, and the
+display link (`xlnx,disp-bridge` and the graph port). The block design wires
+`pl_ps_irq0[1:0]` = {display, CP}:
+
+- GIC SPI 89, rising edge: the command processor's line. The AFU holds it
+  for 32 cycles per retired command, so the GIC sees the edge, and
+  retirements within that window coalesce. `VXK_IOC_WAIT_IRQ` counts it; the
+  runtime polls and does not depend on it.
+- GIC SPI 90, level-high: the display, `IRQ_STATUS & IRQ_ENABLE`, used by
+  the KMS part for vblank.
 
 ### SMMU stream IDs
 
@@ -311,8 +348,8 @@ Nothing here has run on a KV260. In particular:
 - **Port QoS.** That the direct writes to the AFIFM4 QoS registers take
   effect from Linux (no firmware protection on that space), and that
   FabricQoSEn is 0 on the port.
-- **The interrupt.** Whether the GIC catches the AFU's 32-cycle interrupt
-  pulse as a rising edge.
+- **The interrupts.** Whether the GIC catches the CP's 32-cycle pulse as a
+  rising edge on SPI 89, and the display's level on SPI 90.
 - **The DisplayPort output:**
   - that the Kria boot device tree's `zynqmp_dpsub` node takes the
     `port@0`/clock change without a `ports` container getting in the way;
@@ -325,4 +362,8 @@ Nothing here has run on a KV260. In particular:
     AFU's pin packing (the format name puts B before G; if colours come out
     swapped, the fix is the packing in the Kria top, or a different live
     format);
-  - fbdev emulation lighting the link at boot.
+  - fbdev emulation lighting the link at boot;
+  - kernel scanout: the IOMMU mapping of the framework's DMA buffers at
+    [5 GiB, 6 GiB), the engine's 48-bit fetch from there, flips latched
+    and completed at real vblanks, and an app taking the display over by
+    disabling the plane.
