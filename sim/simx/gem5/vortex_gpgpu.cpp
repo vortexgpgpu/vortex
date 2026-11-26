@@ -17,6 +17,7 @@
 #include "dev_mem.h"
 #include "processor.h"
 #include <cmd_processor.h>
+#include <display_engine.h>
 #include <mem.h>
 #include <util.h>
 #include <VX_config.h>
@@ -40,15 +41,17 @@ static constexpr uint64_t GEM5_GLOBAL_MEM_SIZE = 0x100000000ull;  // 4 GB
 
 namespace {
 
-// Gem5Device — owns the Vortex Processor + RAM + CommandProcessor.
-// The CP's hooks call back into proc_/dev_mem_, and the SimObject
-// drives cp_tick / vortex_tick on independent gem5 events.
+// Gem5Device — owns the Vortex Processor + RAM + CommandProcessor, and the
+// display engine beside the CP when the device has one. The CP's hooks call
+// back into proc_/dev_mem_, and the SimObject drives cp_tick / vortex_tick on
+// independent gem5 events.
 class Gem5Device {
 public:
     Gem5Device()
         : ram_(0, VX_VM_PAGE_SIZE),
           proc_(std::make_unique<Processor>()),
           dev_mem_(std::make_unique<vortex_gem5::InProcessDevMem>(ram_)),
+          display_(make_display()),
           cp_(make_cp_hooks()) {
         proc_->attach_ram(&ram_);
     }
@@ -132,17 +135,21 @@ public:
     // ---------------- CP tick / introspection ---------------------------
     // Advances the CP one functional cycle; returns true while the CP has work.
     // The SimObject reschedules cpTickEvent_ while true, sleeps otherwise.
+    // The display engine takes one pixel clock per CP cycle, so it advances
+    // only while the CP has work.
     bool cp_tick() {
         cp_.tick();
+        if (display_) {
+            display_->tick();
+        }
         return cp_.busy();
     }
     bool cp_has_work() const { return cp_.enabled() && cp_.busy(); }
 
     // ---------------- Vortex tick / introspection -----------------------
-    // Advances ProcessorImpl::cycle() one step. cycle() does lazy init
-    // (resets SimPlatform + calls kmu_->start()) on first call.
-    // For back-to-back launches, the CP's vortex_start hook calls
-    // start_kmu() explicitly to re-arm the KMU (kmu_->start is idempotent).
+    // Advances ProcessorImpl::cycle() one step. cycle() starts a launch
+    // lazily on its first call (the hostless preload); for CP launches the
+    // vortex_start hook starts each one with start_launch().
     bool vortex_tick() {
         bool still_running = proc_->cycle();
         if (!still_running) {
@@ -161,6 +168,23 @@ public:
     }
 
 private:
+    // Scanout reads and the vblank record reach device memory the way the CP
+    // does.
+    std::unique_ptr<DisplayEngine> make_display() {
+    #if VX_CFG_DISPLAY_ENABLED
+        DisplayEngine::Hooks h;
+        h.dram_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
+            dev_mem_->read(addr, dst, bytes);
+        };
+        h.dram_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
+            dev_mem_->write(addr, src, bytes);
+        };
+        return std::make_unique<DisplayEngine>(h);
+    #else
+        return nullptr;
+    #endif
+    }
+
     vortex::CommandProcessor::Hooks make_cp_hooks() {
         vortex::CommandProcessor::Hooks h;
         h.dram_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
@@ -170,26 +194,35 @@ private:
             dev_mem_->write(addr, src, bytes);
         };
         h.vortex_dcr_write = [this](uint32_t addr, uint32_t value) {
+            if (display_ && DisplayEngine::owns(addr)) {
+                display_->dcr_write(addr, value);
+                return;
+            }
             proc_->dcr_write(addr, value);
         };
         h.vortex_dcr_read = [this](uint32_t addr, uint32_t tag) -> uint32_t {
+            if (display_ && DisplayEngine::owns(addr)) {
+                return display_->dcr_read(addr);
+            }
             uint32_t v = 0;
             proc_->dcr_read(addr, tag, &v);
             return v;
         };
         h.vortex_start = [this]() {
-            // Mark Vortex as in-flight, re-arm the KMU, and notify the SimObject.
+            // Mark Vortex as in-flight, start the launch, and notify the SimObject.
             vortex_running_ = true;
-            proc_->start_kmu();
+            proc_->start_launch();
             if (start_fn_) start_fn_(start_ctx_);
         };
         h.vortex_busy = [this]() -> bool { return vortex_running_; };
+        h.display = (display_ != nullptr);
         return h;
     }
 
     RAM ram_;
     std::unique_ptr<Processor> proc_;
     std::unique_ptr<vortex_gem5::DevMemAccessor> dev_mem_;
+    std::unique_ptr<DisplayEngine> display_;
     vortex::CommandProcessor cp_;
     bool vortex_running_ = false;
     vortex_gem5_start_handler_t start_fn_  = nullptr;
