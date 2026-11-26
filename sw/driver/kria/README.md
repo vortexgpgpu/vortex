@@ -163,10 +163,11 @@ connector mode.
 
 `vortex-kria-overlay.dtsi` is the AFU node the Vivado flow includes in its PL
 overlay: the register window at 0xA000_0000 (64 KiB, HPM0_FPD),
-`pl_ps_irq0[0]` (GIC SPI 89, rising edge), the four SMMU stream IDs, and the
-video endpoint. The AFU pulses the interrupt for one AFU clock per retired
-command. A pulse that short is a board check: stretch it in the block design
-if the GIC misses it. The runtime polls and does not depend on the interrupt.
+`pl_ps_irq0[0]` (GIC SPI 89, rising edge), the four SMMU stream IDs, the
+display link (`xlnx,disp-bridge` and the graph port). The AFU holds the
+interrupt for 32 cycles per retired command, so the GIC sees the edge, and
+retirements within that window coalesce. The runtime polls and does not
+depend on the interrupt.
 
 ### SMMU stream IDs
 
@@ -199,9 +200,9 @@ an SMMU fault log on a board.
 
 Host memory (the command ring, DMA staging) is mapped cacheable through
 HPC0, so it needs no cache maintenance. For that to hold, the block design
-must enable HPC0 coherency, and the CP host master must issue cacheable,
-shareable transactions (AxCACHE 0b1111, AxPROT, AxDOMAIN as UG1085 requires
-for I/O-coherent PL masters). Device memory goes through the non-coherent HP
+must enable HPC0 coherency. The Kria top drives the CP host master's AxCACHE
+write-back cacheable (0b1111) and the device and display masters normal
+non-cacheable (0b0011), all non-secure data. Device memory goes through the non-coherent HP
 ports. The CPU never touches it, and the driver cleans it from the CPU
 caches when it is mapped and invalidates it when it is freed.
 
@@ -284,9 +285,9 @@ Nothing here has run on a KV260. In particular:
   boot-device-tree changes, the four stream IDs and their masks, and the
   driver's probe, domain attach and map paths.
 - **HPC0 coherency.** Host memory mapped cacheable through HPC0 assumes the
-  block design enables port coherency and that the CP host master issues
-  cacheable, shareable transactions.
-- **The interrupt.** Whether the GIC catches the AFU's one-cycle interrupt
+  block design enables port coherency, beyond the AxCACHE the Kria top
+  drives.
+- **The interrupt.** Whether the GIC catches the AFU's 32-cycle interrupt
   pulse as a rising edge.
 - **The DisplayPort output:**
   - that the Kria boot device tree's `zynqmp_dpsub` node takes the

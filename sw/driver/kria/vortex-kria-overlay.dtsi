@@ -31,8 +31,8 @@
 		// HPM0_FPD window of the AFU register file (AFU control at 0x0000,
 		// CP regfile at 0x1000).
 		reg = <0x0 0xa0000000 0x0 0x10000>;
-		// pl_ps_irq0[0] = GIC SPI 89; the AFU pulses it once per retired
-		// command, so it is edge-triggered.
+		// pl_ps_irq0[0] = GIC SPI 89; the AFU raises a pulse per retired
+		// command (held 32 cycles, nearby ones coalesced): rising edge.
 		interrupt-parent = <&gic>;
 		interrupts = <0 89 1>;
 		// No dma-coherent: the device-memory ports (HP0-HP2) do not snoop;
