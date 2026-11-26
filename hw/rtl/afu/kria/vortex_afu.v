@@ -186,19 +186,22 @@ module vortex_afu #(
     // takes PL interrupts as edges sampled on its own clock, so the pulse is
     // held long enough to be seen. Retirements within the window coalesce.
     localparam IRQ_HOLD_CYCLES = 32;
-    reg [`CLOG2(IRQ_HOLD_CYCLES+1)-1:0] irq_hold_r;
+    localparam IRQ_HOLD_W      = `CLOG2(IRQ_HOLD_CYCLES+1);
+    localparam [IRQ_HOLD_W-1:0] IRQ_HOLD_IDLE = 0;
+    localparam [IRQ_HOLD_W-1:0] IRQ_HOLD_FULL = IRQ_HOLD_CYCLES;
+    reg [IRQ_HOLD_W-1:0] irq_hold_r;
 
     always @(posedge ap_clk) begin
         if (reset_r) begin
-            irq_hold_r <= '0;
+            irq_hold_r <= IRQ_HOLD_IDLE;
         end else if (afu_interrupt) begin
-            irq_hold_r <= IRQ_HOLD_CYCLES;
-        end else if (irq_hold_r != '0) begin
+            irq_hold_r <= IRQ_HOLD_FULL;
+        end else if (irq_hold_r != IRQ_HOLD_IDLE) begin
             irq_hold_r <= irq_hold_r - 1'b1;
         end
     end
 
-    assign interrupt = (irq_hold_r != '0);
+    assign interrupt = (irq_hold_r != IRQ_HOLD_IDLE);
 
     assign vid_pixel = {vid_rgb[23:16], 4'b0, vid_rgb[15:8], 4'b0, vid_rgb[7:0], 4'b0};
 
