@@ -41,7 +41,7 @@ public:
     std::function<void(uint64_t addr, void* dst, std::size_t bytes)> dram_read;
 
     // Write `bytes` bytes from `src` to device memory at `addr` (the vblank
-    // counter).
+    // record).
     std::function<void(uint64_t addr, const void* src, std::size_t bytes)> dram_write;
   };
 
@@ -84,6 +84,8 @@ private:
   uint32_t vtiming1_    = 0;
   uint64_t vblank_addr_ = 0;
   uint32_t border_      = 0;
+  uint32_t irq_mask_    = 0;
+  uint32_t irq_status_  = 0;
 
   // A flip armed by an FB_ADDR0 write; the plane's base and pitch change
   // together at the next vblank.
