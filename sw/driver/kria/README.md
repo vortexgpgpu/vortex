@@ -20,9 +20,14 @@ One process opens the device at a time. Closing it unmaps every range before
 freeing its pages, so a device still running work of a dead process faults in
 the SMMU instead of writing memory that was handed back.
 
+When the AFU node links to the DisplayPort subsystem, the same module also
+creates the DRM device of the DisplayPort output, with the AFU as its CRTC
+(`vortex_kria_kms.c`, see "DisplayPort output").
+
 **Status: compile-checked only.** No KV260 was attached when this was written:
-the module and `arm_smmu.ko` build for 6.8.0-1036-xilinx (arm64, vermagic
-matches), but neither has been loaded on a board.
+the module (with and without KMS) and `arm_smmu.ko` build for
+6.8.0-1036-xilinx (arm64, vermagic matches, every imported symbol is exported
+by that kernel), but neither has been loaded on a board.
 
 ## The SMMU driver the Kria kernel lacks
 
@@ -54,16 +59,14 @@ tree, not into the PL overlay:
 	#iommu-cells = <2>;   /* stream ID + stream-match mask */
 };
 
-&zynqmp_dpsub {           /* video from the PL live input */
+&zynqmp_dpsub {           /* video from the PL live input, CRTC in the PL */
 	clocks = <&zynqmp_clk TOPSW_LSBUS>, <&zynqmp_clk DP_AUDIO_REF>,
 		 <&zynqmp_clk DP_VIDEO_REF>;
 	clock-names = "dp_apb_clk", "dp_aud_clk", "dp_live_video_in_clk";
-	ports {
-		port@0 {
-			reg = <0>;
-			dpsub_live_in: endpoint {
-				remote-endpoint = <&vortex_video_out>;
-			};
+	port@0 {
+		reg = <0>;
+		dpsub_live_in: endpoint {
+			remote-endpoint = <&vortex_crtc_out>;
 		};
 	};
 };
@@ -74,6 +77,17 @@ tree, not into the PL overlay:
   MMU-500 has 48). The Xilinx `zynqmp.dtsi` ships the SMMU disabled with one
   cell, and no node uses it (every `iommus` there is commented out), so
   changing the cell count affects nothing else.
+- The DisplayPort node uses the binding of the Kria kernel's own driver,
+  which is Xilinx's (`xlnx,zynqmp-dpsub-1.7` with the Xilinx DRM framework),
+  not mainline's. A child named `port` tells it that the CRTC is external:
+  it then creates no DRM device of its own, and joins the external CRTC's
+  pipeline as encoder and connector. The endpoint is a direct child, and the
+  node must not keep a `ports` container, because the graph code looks only
+  there when one exists. The live video clock is the PS DP video reference
+  clock, routed through the PL to `vid_clk` and `dp_video_in_clk`, so the
+  DisplayPort driver's `clk_set_rate()` sets the engine's pixel clock.
+  Without the KMS part of `vortex-kria.ko` loaded, the DisplayPort output,
+  including the boot console, stays dark.
 - Can a runtime overlay enable the SMMU instead? In principle, yes: the base
   device tree carries `__symbols__` for the PL overlays, and a status change
   to "okay" makes the kernel create the SMMU device, which `arm_smmu.ko` then
@@ -84,20 +98,76 @@ tree, not into the PL overlay:
   `/boot/firmware`. Decompile it with `dtc -I dtb -O dts`, add the two nodes,
   and recompile it with `-@` so the PL overlay can still resolve its labels.
   This has not been tried on a board.
-- With the live input connected and the live clock present, `zynqmp_dpsub`
-  (6.8) does not create its own DRM device. It registers a DRM bridge for a
-  PL display driver to attach to. Something must still attach to that bridge
-  to set the DisplayPort mode. That is not part of this driver; see "Not done
-  yet".
+
+## DisplayPort output (KMS)
+
+The display engine's registers are DCRs that only the command processor
+reaches, and the command ring belongs to user space, so the kernel never
+programs the engine. The CRTC owns the link:
+
+- **Probe.** The AFU node's `xlnx,disp-bridge` names the DisplayPort
+  subsystem. The driver takes that subsystem's live-video layer (an
+  `xlnx_bridge`), deferring until the subsystem has probed. It then calls
+  `xlnx_drm_pipeline_init()`, which builds the `xlnx` DRM device from the AFU
+  node's graph: the AFU is the CRTC with one primary plane, and the
+  DisplayPort subsystem adds the encoder and the DP connector, with the
+  connector's EDID modes. A node without `xlnx,disp-bridge` (a compute-only
+  image) gets no DRM device.
+- **Enable.** On a modeset the CRTC hands the mode to the live-video layer:
+  `xlnx_bridge_set_input(hdisplay, vdisplay, MEDIA_BUS_FMT_RBG888_1X24)`
+  (8-bit RGB, the AFU's `{R,4'b0,G,4'b0,B,4'b0}` pins), then
+  `xlnx_bridge_set_timing(mode)`, then `xlnx_bridge_enable()`. Those set the
+  live pixel clock to the mode's clock, which becomes the engine's `vid_clk`,
+  and the DP stream timing. The DisplayPort encoder then trains the link.
+  The subsystem takes its timing from the live input, so the monitor shows
+  nothing until user space enables the engine with the same mode.
+- **Modes.** The CRTC rejects interlaced and double-scan modes, sizes above
+  4096, totals above 16 bits, and `vdisplay >= vtotal`, which the engine
+  cannot scan out.
+- **Primary plane.** It accepts XRGB8888 framebuffers but never scans them
+  out. Accepting them keeps mode setting standard: a legacy modeset with a
+  framebuffer, `modetest -s`, and the framework's fbdev emulation, which
+  lights the link at the monitor's preferred mode at boot. Scanning them out
+  would need the engine, which the kernel does not program. What the screen
+  shows is what user space presents with `vx_enqueue_present()`.
+- **Events.** No vblank interrupt reaches the kernel, so a commit's events
+  complete when the commit is applied, and the CRTC reports no vblank
+  counter.
+
+User space takes the mode from DRM and gives the engine the same timing:
+
+```c
+int fd = open("/dev/dri/card0", O_RDWR);      // the "xlnx" device
+drmModeRes* res = drmModeGetResources(fd);
+drmModeCrtc* crtc = drmModeGetCrtc(fd, res->crtcs[0]);
+if (crtc->mode_valid) {
+    const drmModeModeInfo* m = &crtc->mode;
+    vx_display_mode_t mode = {
+        .hdisplay = m->hdisplay, .hsync_start = m->hsync_start,
+        .hsync_end = m->hsync_end, .htotal = m->htotal,
+        .vdisplay = m->vdisplay, .vsync_start = m->vsync_start,
+        .vsync_end = m->vsync_end, .vtotal = m->vtotal,
+        .flags = ((m->flags & DRM_MODE_FLAG_PHSYNC) ? VX_DISPLAY_FLAG_HSYNC_HIGH : 0)
+               | ((m->flags & DRM_MODE_FLAG_PVSYNC) ? VX_DISPLAY_FLAG_VSYNC_HIGH : 0),
+    };
+    vx_display_set_mode(queue, &mode, VX_DISPLAY_FORMAT_XRGB8888, 0, NULL, NULL);
+}
+```
+
+If no CRTC is active yet (no fbdev, no compositor), a DRM client sets one
+first, through `drmModeSetCrtc` or an atomic commit with a dumb buffer, at a
+connector mode.
+
 
 ## Device-tree overlay fragment
 
 `vortex-kria-overlay.dtsi` is the AFU node the Vivado flow includes in its PL
 overlay: the register window at 0xA000_0000 (64 KiB, HPM0_FPD),
-`pl_ps_irq0[0]` (GIC SPI 89, rising edge), the four SMMU stream IDs, and the
-video endpoint. The AFU pulses the interrupt for one AFU clock per retired
-command. A pulse that short is a board check: stretch it in the block design
-if the GIC misses it. The runtime polls and does not depend on the interrupt.
+`pl_ps_irq0[0]` (GIC SPI 89, rising edge), the four SMMU stream IDs, the
+display link (`xlnx,disp-bridge` and the graph port). The AFU holds the
+interrupt for 32 cycles per retired command, so the GIC sees the edge, and
+retirements within that window coalesce. The runtime polls and does not
+depend on the interrupt.
 
 ### SMMU stream IDs
 
@@ -126,13 +196,33 @@ Sources:
 These tables were read from the documents; they have not been confirmed by
 an SMMU fault log on a board.
 
+### Port QoS
+
+`xmutil loadapp` loads the bitstream and the overlay but does not run the
+design's `psu_init`, so PS port settings exported in the XSA, such as the
+AFI QoS, are never applied. The driver applies them at probe instead, from
+the overlay node's `vortex,afi-qos` property: `<AFIFM base, read QoS, write
+QoS>` triples, 4-bit values. The fragment gives the scanout port
+(S_AXI_HP2_FPD, AFIFM4 at 0xFD3A0000) read QoS 0xF so scanout wins over GPU
+traffic. The registers are RDQoS at offset 0x08 and WRQoS at offset 0x1C
+(UG1087, AFIFM module: RDQoS 0xFD3A0008, WRQoS 0xFD3A001C for AFIFM4). They
+are the port's static QoS, used while the port's FabricQoSEn control is 0,
+so that a port takes no QoS from the PL. The driver accepts only the seven
+AFIFM bases (HPC0, HPC1, HP0 to HP3, LPD), and writes the registers directly
+from Linux.
+
 ### Coherency
 
 Host memory (the command ring, DMA staging) is mapped cacheable through
 HPC0, so it needs no cache maintenance. For that to hold, the block design
-must enable HPC0 coherency, and the CP host master must issue cacheable,
-shareable transactions (AxCACHE 0b1111, AxPROT, AxDOMAIN as UG1085 requires
-for I/O-coherent PL masters). Device memory goes through the non-coherent HP
+must enable HPC0 coherency. The Kria top drives the CP host master's AxCACHE
+write-back cacheable (0b1111) and the device and display masters normal
+non-cacheable (0b0011), all non-secure data. The port side is not in this
+driver's hands: the design's `PSU__AFI0_COHERENCY` setting emits no register
+write in `psu_init`, so whether the CCI snoops the HPC0 master depends on
+what the boot firmware has set. Check it on the board before trusting the
+host-memory path. A coherency failure looks like a CP that reads stale ring
+entries or writes completions the CPU never sees. Device memory goes through the non-coherent HP
 ports. The CPU never touches it, and the driver cleans it from the CPU
 caches when it is mapped and invalidates it when it is freed.
 
@@ -158,9 +248,17 @@ step.
 On the board, against the installed headers:
 
 ```bash
-make                      # vortex-kria.ko
+./kernel_src.sh ~/kria-src drivers/gpu/drm/xlnx    # headers of the KMS part
+make XLNX_DRM_INC=$HOME/kria-src/linux/drivers/gpu/drm/xlnx   # vortex-kria.ko
 arm-smmu/build.sh ~/arm-smmu-build
 ```
+
+The KMS part needs `xlnx_crtc.h`, `xlnx_drv.h` and `xlnx_bridge.h` from the
+kernel's Xilinx DRM framework. The headers package does not ship them, so
+`kernel_src.sh` extracts that directory from the kernel package's source:
+the orig tarball plus the Ubuntu diff, with pinned SHA-256 sums. Nothing of
+it is kept in this repository. Without `XLNX_DRM_INC` the module builds
+without KMS.
 
 Cross build, with nothing installed as root. These steps were used to
 compile-check both modules:
@@ -186,7 +284,10 @@ KDIR=~/dev/vortex_kria_tools/kria-kernel-headers/usr/src/linux-headers-$V-xilinx
 # 3. Cross-compile. The headers' Makefile names Ubuntu's gcc-13, so CC is
 #    given explicitly; any AArch64 GCC 13 works (here the Vitis one).
 X=/opt/xilinx/2025.2/Vitis/gnu/aarch64/lin/aarch64-linux/bin/aarch64-linux-gnu-
-make KDIR=$KDIR ARCH=arm64 CROSS_COMPILE=$X CC=${X}gcc
+SRC=~/dev/vortex_kria_tools/kria-kernel-src-$V
+./kernel_src.sh $SRC drivers/gpu/drm/xlnx
+make KDIR=$KDIR ARCH=arm64 CROSS_COMPILE=$X CC=${X}gcc \
+  XLNX_DRM_INC=$SRC/linux/drivers/gpu/drm/xlnx
 KDIR=$KDIR arm-smmu/build.sh ~/dev/vortex_kria_tools/arm-smmu-$V \
   ARCH=arm64 CROSS_COMPILE=$X CC=${X}gcc
 ```
@@ -196,11 +297,32 @@ Kbuild warns that the compiler differs from the one that built the kernel
 the flags the kernel config selects. For a deployed module, build on the
 board or with Ubuntu's `gcc-13-aarch64-linux-gnu`.
 
-## Not done yet
+## Unverified on hardware
 
-- The modules have not been loaded on a KV260. Probe, the SMMU attach, the
-  map paths and the stream IDs are unverified on hardware.
-- DisplayPort mode setting: with the live input, something must attach to
-  the `zynqmp_dpsub` bridge and enable the DP output at the mode the display
-  engine scans out. A small KMS driver (or a mode-setting path in this
-  driver) is still needed for HDMI output on the board.
+Nothing here has run on a KV260. In particular:
+
+- **Probe and the SMMU.** `arm_smmu.ko` binding the ZynqMP SMMU, the
+  boot-device-tree changes, the four stream IDs and their masks, and the
+  driver's probe, domain attach and map paths.
+- **HPC0 coherency.** Host memory mapped cacheable through HPC0 needs the CCI
+  to snoop the HPC0 master. That depends on the boot firmware, since
+  `PSU__AFI0_COHERENCY` writes no register, and it must be checked on the
+  board.
+- **Port QoS.** That the direct writes to the AFIFM4 QoS registers take
+  effect from Linux (no firmware protection on that space), and that
+  FabricQoSEn is 0 on the port.
+- **The interrupt.** Whether the GIC catches the AFU's 32-cycle interrupt
+  pulse as a rising edge.
+- **The DisplayPort output:**
+  - that the Kria boot device tree's `zynqmp_dpsub` node takes the
+    `port@0`/clock change without a `ports` container getting in the way;
+  - that `of_xlnx_bridge_get()` hands out the video layer (layer 0, the
+    first one the subsystem registers), not the graphics layer;
+  - that `clk_set_rate()` on `DP_VIDEO_REF` reaches the requested pixel
+    clocks;
+  - that the DP encoder trains the link from the live timing;
+  - the colour component order of `MEDIA_BUS_FMT_RBG888_1X24` against the
+    AFU's pin packing (the format name puts B before G; if colours come out
+    swapped, the fix is the packing in the Kria top, or a different live
+    format);
+  - fbdev emulation lighting the link at boot.

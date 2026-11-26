@@ -18,6 +18,7 @@
 #include <linux/gfp.h>
 #include <linux/idr.h>
 #include <linux/interrupt.h>
+#include <linux/io.h>
 #include <linux/iommu.h>
 #include <linux/list.h>
 #include <linux/miscdevice.h>
@@ -33,6 +34,7 @@
 #include <linux/version.h>
 #include <linux/wait.h>
 
+#include "vortex_kria_kms.h"
 #include "vortex_kria_uapi.h"
 
 #define VXK_NAME          "vortex-kria"
@@ -44,6 +46,16 @@
 #define VXK_CHUNK_ORDER   9
 // Address width of the PS AXI slave ports the AFU masters use.
 #define VXK_DMA_BITS      49
+
+// PS AXI FIFO interface modules (AFIFM) of the ports a PL master can use:
+// FPD S_AXI_HPC0, HPC1, HP0, HP1, HP2, HP3, and LPD S_AXI_LPD. Their static
+// read and write QoS registers apply when the port takes no QoS from the PL.
+static const u32 vxk_afifm_bases[] = {
+	0xFD360000, 0xFD370000, 0xFD380000, 0xFD390000, 0xFD3A0000, 0xFD3B0000, 0xFF9B0000,
+};
+#define VXK_AFIFM_RDQOS   0x08
+#define VXK_AFIFM_WRQOS   0x1C
+#define VXK_AFIFM_QOS_MAX 0xF
 
 static DEFINE_IDA(vxk_ida);
 
@@ -59,6 +71,7 @@ struct vxk_dev {
 	atomic_t             opened;
 	atomic64_t           irq_count;
 	wait_queue_head_t    irq_wait;
+	struct vxk_kms      *kms;
 };
 
 // Physically contiguous pages backing part of a range, split into order-0
@@ -518,6 +531,51 @@ static irqreturn_t vxk_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+// Programs the static QoS of the PS ports listed in "vortex,afi-qos"
+// (<AFIFM base, read QoS, write QoS> triples). The PS configuration of the
+// boot firmware does not cover ports the PL overlay starts using, so the
+// driver applies the overlay's values, e.g. a high read QoS for scanout.
+static int vxk_set_afi_qos(struct device *dev)
+{
+	int n = of_property_count_u32_elems(dev->of_node, "vortex,afi-qos");
+	int i;
+
+	if (n == -EINVAL) {
+		return 0;
+	}
+	if (n <= 0 || (n % 3) != 0) {
+		dev_err(dev, "vortex,afi-qos must hold <base rdqos wrqos> triples\n");
+		return -EINVAL;
+	}
+	for (i = 0; i < n; i += 3) {
+		u32 base, rd, wr;
+		void __iomem *regs;
+		bool known = false;
+		unsigned int k;
+
+		of_property_read_u32_index(dev->of_node, "vortex,afi-qos", i, &base);
+		of_property_read_u32_index(dev->of_node, "vortex,afi-qos", i + 1, &rd);
+		of_property_read_u32_index(dev->of_node, "vortex,afi-qos", i + 2, &wr);
+		for (k = 0; k < ARRAY_SIZE(vxk_afifm_bases); ++k) {
+			known |= (base == vxk_afifm_bases[k]);
+		}
+		if (!known || rd > VXK_AFIFM_QOS_MAX || wr > VXK_AFIFM_QOS_MAX) {
+			dev_err(dev, "vortex,afi-qos: <0x%x %u %u> is not an AFIFM base with "
+				"4-bit QoS values\n", base, rd, wr);
+			return -EINVAL;
+		}
+		regs = ioremap(base, VXK_AFIFM_WRQOS + 4);
+		if (regs == NULL) {
+			return -ENOMEM;
+		}
+		writel(rd, regs + VXK_AFIFM_RDQOS);
+		writel(wr, regs + VXK_AFIFM_WRQOS);
+		iounmap(regs);
+		dev_info(dev, "AFIFM 0x%x: read QoS %u, write QoS %u\n", base, rd, wr);
+	}
+	return 0;
+}
+
 static void vxk_free_domain(void *data)
 {
 	struct vxk_dev *vdev = data;
@@ -544,6 +602,7 @@ static int vxk_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 	vdev->dev = dev;
+	platform_set_drvdata(pdev, vdev);
 	atomic_set(&vdev->opened, 0);
 	atomic64_set(&vdev->irq_count, 0);
 	init_waitqueue_head(&vdev->irq_wait);
@@ -558,6 +617,11 @@ static int vxk_probe(struct platform_device *pdev)
 	}
 	vdev->regs_phys = res->start;
 	vdev->regs_size = resource_size(res);
+
+	ret = vxk_set_afi_qos(dev);
+	if (ret) {
+		return ret;
+	}
 
 	// Only used to clean and invalidate caches over device pages.
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(VXK_DMA_BITS));
@@ -613,8 +677,14 @@ static int vxk_probe(struct platform_device *pdev)
 		return irq;
 	}
 
+	ret = vxk_kms_probe(pdev, &vdev->kms);
+	if (ret) {
+		return ret;
+	}
+
 	vdev->id = ida_alloc(&vxk_ida, GFP_KERNEL);
 	if (vdev->id < 0) {
+		vxk_kms_remove(vdev->kms);
 		return vdev->id;
 	}
 	snprintf(vdev->name, sizeof(vdev->name), VXK_NAME "%d", vdev->id);
@@ -625,9 +695,9 @@ static int vxk_probe(struct platform_device *pdev)
 	ret = misc_register(&vdev->misc);
 	if (ret) {
 		ida_free(&vxk_ida, vdev->id);
+		vxk_kms_remove(vdev->kms);
 		return ret;
 	}
-	platform_set_drvdata(pdev, vdev);
 	dev_info(dev, "/dev/%s: registers %pa+0x%llx, irq %d\n", vdev->name,
 		 &vdev->regs_phys, (unsigned long long)vdev->regs_size, irq);
 	return 0;
@@ -639,6 +709,14 @@ static void vxk_remove(struct platform_device *pdev)
 
 	misc_deregister(&vdev->misc);
 	ida_free(&vxk_ida, vdev->id);
+	vxk_kms_remove(vdev->kms);
+}
+
+struct vxk_kms *vxk_kms_from_dev(struct device *dev)
+{
+	struct vxk_dev *vdev = dev_get_drvdata(dev);
+
+	return vdev ? vdev->kms : NULL;
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0)
