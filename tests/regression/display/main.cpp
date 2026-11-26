@@ -35,6 +35,7 @@ vx_buffer_h fb_c = nullptr;
 vx_buffer_h vblank_buffer = nullptr;
 vx_module_h module_ = nullptr;
 vx_kernel_h kernel = nullptr;
+vx_swapchain_h swapchain = nullptr;
 bool display_on = false;
 
 static void show_usage() {
@@ -68,6 +69,9 @@ static void parse_args(int argc, char **argv) {
 
 void cleanup() {
   if (device) {
+    if (swapchain) {
+      vx_swapchain_release(swapchain);
+    }
     if (display_on) {
       // Stop the scanout and its vblank writes before freeing their buffers.
       vx_display_set_mode(queue, nullptr, VX_DISPLAY_FORMAT_XRGB8888, 0, nullptr, nullptr);
@@ -153,6 +157,223 @@ static int wait_and_check(const char* name, uint64_t addr, uint32_t expected,
   printf("%s: frame=%u crc=0x%08x\n", name, st.frame_count, st.crc);
   *out = st;
   return errors;
+}
+
+static uint32_t read_dcr(uint32_t addr) {
+  uint32_t value = 0;
+  vx_event_h ev = nullptr;
+  RT_CHECK(vx_enqueue_dcr_read(queue, addr, &value, 0, nullptr, &ev));
+  RT_CHECK(vx_event_wait_value(ev, 1, VX_TIMEOUT_INFINITE));
+  vx_event_release(ev);
+  return value;
+}
+
+// IRQ_STATUS[0] is set at every vblank, read back through the DCRs and
+// cleared by writing 1; IRQ_MASK reads back what was written.
+static int check_irq(const vx_display_mode_t& mode) {
+  int errors = 0;
+  if ((read_dcr(VX_DCR_DISP_IRQ_STATUS) & 1) == 0) {
+    printf("*** error: no vblank pending after frames were shown\n");
+    ++errors;
+  }
+  RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_IRQ_MASK, 1, 0, nullptr, nullptr));
+  if (read_dcr(VX_DCR_DISP_IRQ_MASK) != 1) {
+    printf("*** error: IRQ_MASK does not read back\n");
+    ++errors;
+  }
+  // With the output off no vblank can set the bit again behind the clear.
+  RT_CHECK(vx_display_set_mode(queue, nullptr, VX_DISPLAY_FORMAT_XRGB8888, 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_IRQ_STATUS, 0, 0, nullptr, nullptr));
+  if ((read_dcr(VX_DCR_DISP_IRQ_STATUS) & 1) == 0) {
+    printf("*** error: writing 0 cleared IRQ_STATUS\n");
+    ++errors;
+  }
+  RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_IRQ_STATUS, 1, 0, nullptr, nullptr));
+  if ((read_dcr(VX_DCR_DISP_IRQ_STATUS) & 1) != 0) {
+    printf("*** error: writing 1 did not clear IRQ_STATUS\n");
+    ++errors;
+  }
+  // Enabling the output is itself a vblank.
+  RT_CHECK(vx_display_set_mode(queue, &mode, VX_DISPLAY_FORMAT_XRGB8888, 0, nullptr, nullptr));
+  if ((read_dcr(VX_DCR_DISP_IRQ_STATUS) & 1) == 0) {
+    printf("*** error: no vblank pending after the output was enabled\n");
+    ++errors;
+  }
+  RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_IRQ_STATUS, 1, 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_IRQ_MASK, 0, 0, nullptr, nullptr));
+  printf("irq: status set at vblank, cleared by writing 1\n");
+  return errors;
+}
+
+// A frame's pattern, distinct for every frame number.
+static std::vector<uint8_t> frame_pattern(uint32_t frame, uint32_t pitch) {
+  std::vector<uint8_t> img(size_t(pitch) * height, 0);
+  for (uint32_t y = 0; y < height; ++y) {
+    for (uint32_t x = 0; x < width; ++x) {
+      const uint32_t p = ((frame * 53 + 17) << 16) | (((x * 5 + frame * 29) & 0xFF) << 8)
+                       | ((y * 7 + frame * 3) & 0xFF);
+      memcpy(&img[size_t(y) * pitch + 4 * x], &p, 4);
+    }
+  }
+  return img;
+}
+
+struct Chain {
+  std::vector<vx_buffer_h> images;
+  std::vector<uint64_t>    addrs;
+  uint32_t                 pitch = 0;
+};
+
+static Chain create_chain(const vx_display_mode_t& mode, vx_present_mode_e present_mode,
+                          uint32_t image_count) {
+  vx_swapchain_info_t info = {};
+  info.image_count  = image_count;
+  info.format       = VX_DISPLAY_FORMAT_XRGB8888;
+  info.present_mode = present_mode;
+  info.mode         = &mode;
+  RT_CHECK(vx_swapchain_create(queue, &info, &swapchain));
+  Chain chain;
+  uint32_t count = 0;
+  RT_CHECK(vx_swapchain_get_images(swapchain, &count, nullptr, nullptr));
+  chain.images.resize(count);
+  RT_CHECK(vx_swapchain_get_images(swapchain, &count, chain.images.data(), &chain.pitch));
+  for (auto image : chain.images) {
+    uint64_t addr = 0;
+    RT_CHECK(vx_buffer_address(image, &addr));
+    chain.addrs.push_back(addr);
+  }
+  return chain;
+}
+
+// Acquire the next image and check it is not on screen once the acquire
+// event has signalled; it cannot return there before it is presented.
+static int acquire_checked(const Chain& chain, uint32_t* index) {
+  vx_event_h ev = nullptr;
+  RT_CHECK(vx_swapchain_acquire(swapchain, index, 0, nullptr, &ev));
+  RT_CHECK(vx_event_wait_value(ev, 1, VX_TIMEOUT_INFINITE));
+  vx_event_release(ev);
+  vx_display_status_t st = {};
+  RT_CHECK(vx_display_get_status(queue, &st));
+  if (st.active_addr == chain.addrs[*index]) {
+    printf("*** error: acquired image %u is on screen\n", *index);
+    return 1;
+  }
+  return 0;
+}
+
+static int release_chain() {
+  const auto r = vx_swapchain_release(swapchain);
+  swapchain = nullptr;
+  if (r != VX_SUCCESS) {
+    printf("*** error: vx_swapchain_release returned %d\n", int(r));
+    return 1;
+  }
+  return 0;
+}
+
+// FIFO: every presented image is shown, in order. A present waits for the
+// previous image to reach the screen, so the status read right after it
+// shows that image or, if a vblank came between, this one.
+static int check_fifo(const vx_display_mode_t& mode) {
+  const uint32_t NUM_IMAGES = 3;
+  const uint32_t NUM_FRAMES = 7;
+  int errors = 0;
+  Chain chain = create_chain(mode, VX_PRESENT_MODE_FIFO, NUM_IMAGES);
+  if (chain.images.size() != NUM_IMAGES || chain.pitch != round_up(width * 4, 64)) {
+    printf("*** error: swap chain has %zu images of pitch %u\n", chain.images.size(), chain.pitch);
+    return errors + 1 + release_chain();
+  }
+  std::vector<std::vector<uint8_t>> frames;
+  std::vector<uint32_t> shown;
+  uint64_t last_count = 0;
+  for (uint32_t f = 0; f < NUM_FRAMES; ++f) {
+    uint32_t index = 0;
+    errors += acquire_checked(chain, &index);
+    if (index != f % NUM_IMAGES) {
+      printf("*** error: frame %u acquired image %u\n", f, index);
+      ++errors;
+    }
+    frames.push_back(frame_pattern(f, chain.pitch));
+    RT_CHECK(vx_enqueue_write(queue, chain.images[index], 0, frames.back().data(),
+                              frames.back().size(), 0, nullptr, nullptr));
+    RT_CHECK(vx_swapchain_present(swapchain, index, 0, nullptr, nullptr));
+    vx_display_status_t st = {};
+    RT_CHECK(vx_display_get_status(queue, &st));
+    const uint64_t prev = chain.addrs[(f + NUM_IMAGES - 1) % NUM_IMAGES];
+    if (f > 0 && st.active_addr != prev && st.active_addr != chain.addrs[index]) {
+      printf("*** error: frame %u presented while 0x%lx is on screen\n",
+             f, (unsigned long)st.active_addr);
+      ++errors;
+    }
+    if (st.frame_count < last_count) {
+      printf("*** error: frame count went back to %u\n", st.frame_count);
+      ++errors;
+    }
+    last_count = st.frame_count;
+  }
+  // Holding every image but the one on screen is fine; the image last
+  // presented cannot be acquired, since only a later present takes it off.
+  uint32_t a = 0, b = 0, c = 0;
+  errors += acquire_checked(chain, &a);
+  errors += acquire_checked(chain, &b);
+  if (vx_swapchain_acquire(swapchain, &c, 0, nullptr, nullptr) != VX_ERR_TIMEOUT) {
+    printf("*** error: the image last presented was acquired\n");
+    ++errors;
+  }
+  frames.push_back(frame_pattern(NUM_FRAMES, chain.pitch));
+  RT_CHECK(vx_enqueue_write(queue, chain.images[a], 0, frames.back().data(),
+                            frames.back().size(), 0, nullptr, nullptr));
+  frames.push_back(frame_pattern(NUM_FRAMES + 1, chain.pitch));
+  RT_CHECK(vx_enqueue_write(queue, chain.images[b], 0, frames.back().data(),
+                            frames.back().size(), 0, nullptr, nullptr));
+  RT_CHECK(vx_swapchain_present(swapchain, a, 0, nullptr, nullptr));
+  RT_CHECK(vx_swapchain_present(swapchain, b, 0, nullptr, nullptr));
+
+  vx_display_status_t st = {};
+  const uint32_t crc = vx_display_crc(frames.back().data(), width, height, chain.pitch,
+                                      VX_DISPLAY_FORMAT_XRGB8888);
+  errors += wait_and_check("fifo last", chain.addrs[b], crc, &st);
+  return errors + release_chain();
+}
+
+// MAILBOX: a present never waits for a vblank, and a newer present replaces
+// one not yet shown; the newest image ends on screen.
+static int check_mailbox(const vx_display_mode_t& mode) {
+  const uint32_t NUM_IMAGES = 3;
+  int errors = 0;
+  Chain chain = create_chain(mode, VX_PRESENT_MODE_MAILBOX, NUM_IMAGES);
+  std::vector<std::vector<uint8_t>> frames;
+  uint32_t index = 0;
+  for (uint32_t f = 0; f < NUM_IMAGES; ++f) {
+    errors += acquire_checked(chain, &index);
+    frames.push_back(frame_pattern(100 + f, chain.pitch));
+    RT_CHECK(vx_enqueue_write(queue, chain.images[index], 0, frames.back().data(),
+                              frames.back().size(), 0, nullptr, nullptr));
+  }
+  vx_display_status_t before = {};
+  RT_CHECK(vx_display_get_status(queue, &before));
+  vx_event_h ev = nullptr;
+  for (uint32_t i = 0; i < NUM_IMAGES; ++i) {
+    if (ev) {
+      vx_event_release(ev);
+    }
+    RT_CHECK(vx_swapchain_present(swapchain, i, 0, nullptr, &ev));
+  }
+  RT_CHECK(vx_event_wait_value(ev, 1, VX_TIMEOUT_INFINITE));
+  vx_event_release(ev);
+  vx_display_status_t after = {};
+  RT_CHECK(vx_display_get_status(queue, &after));
+  printf("mailbox: %u presents across %u vblanks\n", NUM_IMAGES,
+         after.frame_count - before.frame_count);
+  if (after.frame_count > before.frame_count + 1) {
+    printf("*** error: mailbox presents waited for vblanks\n");
+    ++errors;
+  }
+  const uint32_t crc = vx_display_crc(frames.back().data(), width, height, chain.pitch,
+                                      VX_DISPLAY_FORMAT_XRGB8888);
+  vx_display_status_t st = {};
+  errors += wait_and_check("mailbox last", chain.addrs[NUM_IMAGES - 1], crc, &st);
+  return errors + release_chain();
 }
 
 int main(int argc, char *argv[]) {
@@ -262,15 +483,7 @@ int main(int argc, char *argv[]) {
   // Monitor resolutions use their CEA/VESA timing, which a real display link
   // needs; other sizes a short-blanking mode that keeps simulation quick.
   vx_display_mode_t mode = {};
-  if (width == 640 && height == 480) {
-    mode = {640, 656, 752, 800, 480, 490, 492, 525, 0};
-  } else if (width == 1280 && height == 720) {
-    mode = {1280, 1390, 1430, 1650, 720, 725, 730, 750,
-            VX_DISPLAY_FLAG_HSYNC_HIGH | VX_DISPLAY_FLAG_VSYNC_HIGH};
-  } else if (width == 1920 && height == 1080) {
-    mode = {1920, 2008, 2052, 2200, 1080, 1084, 1089, 1125,
-            VX_DISPLAY_FLAG_HSYNC_HIGH | VX_DISPLAY_FLAG_VSYNC_HIGH};
-  } else {
+  if (vx_display_standard_mode(width, height, &mode) != VX_SUCCESS) {
     mode.hdisplay    = width;
     mode.hsync_start = width + 4;
     mode.hsync_end   = width + 8;
@@ -306,17 +519,23 @@ int main(int argc, char *argv[]) {
   errors += wait_and_check("frame B", addr_b,
                            vx_display_crc(h_b.data(), width, height, pitch32, VX_DISPLAY_FORMAT_XRGB8888), &st);
 
-  // The counter holds the FRAME_COUNT of a vblank that has already happened.
+  // The record holds the state after a vblank that has already happened.
   {
-    uint64_t counter = 0;
-    RT_CHECK(vx_enqueue_read(queue, &counter, vblank_buffer, 0, sizeof(counter), 0, nullptr, nullptr));
+    uint64_t record[2] = {};
+    RT_CHECK(vx_enqueue_read(queue, record, vblank_buffer, 0, sizeof(record), 0, nullptr, nullptr));
     RT_CHECK(vx_queue_finish(queue, VX_TIMEOUT_INFINITE));
     vx_display_status_t now = {};
     RT_CHECK(vx_display_get_status(queue, &now));
-    printf("vblank counter=%lu, frame=%u\n", (unsigned long)counter, now.frame_count);
-    if (counter == 0 || counter < st.frame_count || counter > now.frame_count) {
-      printf("*** error: vblank counter=%lu outside [%u, %u]\n",
-             (unsigned long)counter, st.frame_count, now.frame_count);
+    printf("vblank record: frame=%lu active=0x%lx, status frame=%u\n",
+           (unsigned long)record[0], (unsigned long)record[1], now.frame_count);
+    if (record[0] == 0 || record[0] < st.frame_count || record[0] > now.frame_count) {
+      printf("*** error: vblank record frame=%lu outside [%u, %u]\n",
+             (unsigned long)record[0], st.frame_count, now.frame_count);
+      ++errors;
+    }
+    if (record[1] != addr_b) {
+      printf("*** error: vblank record active=0x%lx, expected=0x%lx\n",
+             (unsigned long)record[1], (unsigned long)addr_b);
       ++errors;
     }
   }
@@ -326,6 +545,17 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_enqueue_present(queue, fb_c, 0, pitch16, 0, nullptr, nullptr));
   errors += wait_and_check("frame C (RGB565)", addr_c,
                            vx_display_crc(h_c.data(), width, height, pitch16, VX_DISPLAY_FORMAT_RGB565), &st);
+
+  errors += check_irq(mode);
+
+  // The swap chains own the engine and its vblank record from here on.
+  RT_CHECK(vx_display_set_mode(queue, nullptr, VX_DISPLAY_FORMAT_XRGB8888, 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_VBLANK_ADDR0, 0, 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_VBLANK_ADDR1, 0, 0, nullptr, nullptr));
+  display_on = false;
+
+  errors += check_fifo(mode);
+  errors += check_mailbox(mode);
 
   std::cout << "cleanup" << std::endl;
   cleanup();
