@@ -49,15 +49,7 @@ tests:
   - kria
   app: flush_coherence
   tier: full
-# The two demo images' workloads: ray-traced frames presented on the display
-# engine (RTU), and a tensor-core GEMM (TCU).
-- id: rt_raycast-display
-  via: blackbox
-  drivers:
-  - kria
-  app: rt_raycast
-  configs: -DVX_CFG_EXT_RTU_ENABLE
-  args: -w 32 -h 24 -d -n 4
+# The tcu demo image's workload: a tensor-core GEMM.
 - id: sgemm_tcu
   via: blackbox
   drivers:
