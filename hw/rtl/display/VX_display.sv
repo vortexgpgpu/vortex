@@ -25,6 +25,10 @@
 // frame even after an underflow. Words also carry the enable epoch, and
 // those of an earlier enable are dropped, so a modeset never shows a frame
 // the previous mode left in the buffer.
+//
+// The registers have two ports: DCRs from the command processor, which a
+// queue orders, and a memory-mapped port for a kernel driver, served when no
+// DCR request is presented.
 module VX_display import VX_gpu_pkg::*; #(
     parameter ADDR_W      = 64,
     parameter WORD_W      = 512,
@@ -42,6 +46,18 @@ module VX_display import VX_gpu_pkg::*; #(
     output wire                         dcr_rsp_valid,
     output wire [VX_DCR_DATA_WIDTH-1:0] dcr_rsp_data,
 
+    // memory-mapped register port, by DCR address; every request is answered
+    input  wire                         mmio_req_valid,
+    output wire                         mmio_req_ready,
+    input  wire                         mmio_req_rw,
+    input  wire [VX_DCR_ADDR_WIDTH-1:0] mmio_req_addr,
+    input  wire [VX_DCR_DATA_WIDTH-1:0] mmio_req_data,
+    output wire                         mmio_rsp_valid,
+    output wire [VX_DCR_DATA_WIDTH-1:0] mmio_rsp_data,
+
+    // a pending vblank the driver enabled; a level
+    output wire                         interrupt,
+
     VX_mem_axi_if.master                axi_m,
 
     input  wire                         vid_clk,
@@ -55,8 +71,9 @@ module VX_display import VX_gpu_pkg::*; #(
     localparam WORD_BITS  = `CLOG2(WORD_BYTES);
     localparam SPACE_W    = `CLOG2(FIFO_DEPTH) + 1;
     localparam LEN_W      = `CLOG2(MAX_BURST) + 1;
-    // Scanout addresses are device addresses.
-    localparam FB_ADDR_W  = `VX_CFG_MEM_ADDR_WIDTH;
+    // Scanout addresses are bus addresses: the device's, or a driver's
+    // framebuffer mapped above them.
+    localparam FB_ADDR_W  = 48;
 
     `STATIC_ASSERT(WORD_W == 512, ("invalid parameter: WORD_W=%0d", WORD_W))
     `STATIC_ASSERT(`IS_POW2(MAX_BURST) && MAX_BURST <= 64 && FIFO_DEPTH >= 2 * MAX_BURST,
@@ -77,6 +94,8 @@ module VX_display import VX_gpu_pkg::*; #(
     reg [15:0] vdisplay_r, vtotal_r, vsync_start_r, vsync_end_r;
     reg [63:0] vblank_addr_r;
     reg [23:0] border_r;
+    reg        irq_mask_r;
+    reg        irq_status_r;
 
     // Gray count of disables: words in the line buffer carry it, so the
     // pixel side drops whatever an earlier enable left behind.
@@ -93,8 +112,15 @@ module VX_display import VX_gpu_pkg::*; #(
     wire [31:0] vid_crc;
     wire [31:0] vid_underflow;
 
-    wire dcr_wr = dcr_req_valid && dcr_req_rw;
-    wire dcr_rd = dcr_req_valid && !dcr_req_rw;
+    // One register access per cycle: the CP's, else the driver's.
+    wire                         acc_mmio = !dcr_req_valid;
+    wire                         acc_valid = dcr_req_valid || mmio_req_valid;
+    wire                         acc_rw    = acc_mmio ? mmio_req_rw   : dcr_req_rw;
+    wire [VX_DCR_ADDR_WIDTH-1:0] acc_addr  = acc_mmio ? mmio_req_addr : dcr_req_addr;
+    wire [VX_DCR_DATA_WIDTH-1:0] acc_data  = acc_mmio ? mmio_req_data : dcr_req_data;
+    wire                         acc_wr    = acc_valid && acc_rw;
+
+    assign mmio_req_ready = acc_mmio;
 
     always @(posedge clk) begin
         if (reset) begin
@@ -116,6 +142,8 @@ module VX_display import VX_gpu_pkg::*; #(
             vsync_end_r   <= '0;
             vblank_addr_r <= '0;
             border_r      <= '0;
+            irq_mask_r  <= 1'b0;
+            irq_status_r  <= 1'b0;
             frame_count_r <= '0;
             active_addr_r <= '0;
             active_pitch_r <= '0;
@@ -123,7 +151,11 @@ module VX_display import VX_gpu_pkg::*; #(
             crc_r         <= '0;
             underflow_r   <= '0;
         end else begin
+            if (acc_wr && acc_addr == VX_DCR_ADDR_WIDTH'(`VX_DCR_DISP_IRQ_STATUS) && acc_data[0]) begin
+                irq_status_r <= 1'b0;
+            end
             if (vblank_ev) begin
+                irq_status_r  <= 1'b1;
                 frame_count_r <= frame_count_r + 32'd1;
                 crc_r         <= vid_crc;
                 underflow_r   <= vid_underflow;
@@ -134,46 +166,49 @@ module VX_display import VX_gpu_pkg::*; #(
                     armed_r       <= 1'b0;
                 end
             end
-            if (dcr_wr) begin
-                case (dcr_req_addr)
+            if (acc_wr) begin
+                case (acc_addr)
                 `VX_DCR_DISP_CTRL: begin
-                    enable_r     <= dcr_req_data[0];
-                    format_r     <= dcr_req_data[2:1];
-                    hsync_high_r <= dcr_req_data[3];
-                    vsync_high_r <= dcr_req_data[4];
-                    if (dcr_req_data[0] && !enable_r) begin
+                    enable_r     <= acc_data[0];
+                    format_r     <= acc_data[2:1];
+                    hsync_high_r <= acc_data[3];
+                    vsync_high_r <= acc_data[4];
+                    if (acc_data[0] && !enable_r) begin
                         frame_count_r <= '0;
                         has_frame_r   <= 1'b0;
                     end
-                    if (!dcr_req_data[0] && enable_r) begin
+                    if (!acc_data[0] && enable_r) begin
                         epoch_r <= {epoch_r[0], !epoch_r[1]};
                     end
                 end
                 `VX_DCR_DISP_FB_ADDR0: begin
-                    fb_pending_r[31:0] <= dcr_req_data;
+                    fb_pending_r[31:0] <= acc_data;
                     armed_r            <= 1'b1;
                 end
-                `VX_DCR_DISP_FB_ADDR1:    fb_pending_r[63:32]  <= dcr_req_data;
-                `VX_DCR_DISP_FB_PITCH:    pitch_r              <= dcr_req_data;
-                `VX_DCR_DISP_HTIMING0:    {htotal_r, hdisplay_r}       <= dcr_req_data;
-                `VX_DCR_DISP_HTIMING1:    {hsync_end_r, hsync_start_r} <= dcr_req_data;
-                `VX_DCR_DISP_VTIMING0:    {vtotal_r, vdisplay_r}       <= dcr_req_data;
-                `VX_DCR_DISP_VTIMING1:    {vsync_end_r, vsync_start_r} <= dcr_req_data;
-                `VX_DCR_DISP_VBLANK_ADDR0: vblank_addr_r[31:0]  <= dcr_req_data;
-                `VX_DCR_DISP_VBLANK_ADDR1: vblank_addr_r[63:32] <= dcr_req_data;
-                `VX_DCR_DISP_BORDER:      border_r             <= dcr_req_data[23:0];
+                `VX_DCR_DISP_FB_ADDR1:    fb_pending_r[63:32]  <= acc_data;
+                `VX_DCR_DISP_FB_PITCH:    pitch_r              <= acc_data;
+                `VX_DCR_DISP_HTIMING0:    {htotal_r, hdisplay_r}       <= acc_data;
+                `VX_DCR_DISP_HTIMING1:    {hsync_end_r, hsync_start_r} <= acc_data;
+                `VX_DCR_DISP_VTIMING0:    {vtotal_r, vdisplay_r}       <= acc_data;
+                `VX_DCR_DISP_VTIMING1:    {vsync_end_r, vsync_start_r} <= acc_data;
+                `VX_DCR_DISP_VBLANK_ADDR0: vblank_addr_r[31:0]  <= acc_data;
+                `VX_DCR_DISP_VBLANK_ADDR1: vblank_addr_r[63:32] <= acc_data;
+                `VX_DCR_DISP_BORDER:      border_r             <= acc_data[23:0];
+                `VX_DCR_DISP_IRQ_MASK:  irq_mask_r         <= acc_data[0];
                 default:;
                 endcase
             end
         end
     end
 
-    reg                         rsp_valid_r;
+    reg                         dcr_rsp_r;
+    reg                         mmio_rsp_r;
     reg [VX_DCR_DATA_WIDTH-1:0] rsp_data_r;
 
     always @(posedge clk) begin
-        rsp_valid_r <= dcr_rd && !reset;
-        case (dcr_req_addr)
+        dcr_rsp_r  <= dcr_req_valid && !dcr_req_rw && !reset;
+        mmio_rsp_r <= acc_mmio && mmio_req_valid && !reset;
+        case (acc_addr)
         `VX_DCR_DISP_CTRL:         rsp_data_r <= {27'b0, vsync_high_r, hsync_high_r, format_r, enable_r};
         `VX_DCR_DISP_FB_ADDR0:     rsp_data_r <= fb_pending_r[31:0];
         `VX_DCR_DISP_FB_ADDR1:     rsp_data_r <= fb_pending_r[63:32];
@@ -190,12 +225,22 @@ module VX_display import VX_gpu_pkg::*; #(
         `VX_DCR_DISP_ACTIVE_ADDR1: rsp_data_r <= has_frame_r ? active_addr_r[63:32] : '0;
         `VX_DCR_DISP_CRC:          rsp_data_r <= crc_r;
         `VX_DCR_DISP_UNDERFLOW:    rsp_data_r <= underflow_r;
+        `VX_DCR_DISP_IRQ_MASK:   rsp_data_r <= {31'b0, irq_mask_r};
+        `VX_DCR_DISP_IRQ_STATUS:   rsp_data_r <= {31'b0, irq_status_r};
         default:                   rsp_data_r <= '0;
         endcase
     end
 
-    assign dcr_rsp_valid = rsp_valid_r;
-    assign dcr_rsp_data  = rsp_data_r;
+    assign dcr_rsp_valid  = dcr_rsp_r;
+    assign dcr_rsp_data   = rsp_data_r;
+    assign mmio_rsp_valid = mmio_rsp_r;
+    assign mmio_rsp_data  = rsp_data_r;
+
+    reg interrupt_r;
+    always @(posedge clk) begin
+        interrupt_r <= irq_status_r && irq_mask_r && !reset;
+    end
+    assign interrupt = interrupt_r;
 
     // ------------------------------------------------------------------------
     // vblank from the pixel domain
@@ -392,15 +437,17 @@ module VX_display import VX_gpu_pkg::*; #(
     reg        wvalid_r;
     reg        bwait_r;
     reg [63:0] vb_addr_r;
-    reg [63:0] vb_value_r;
+    reg [63:0] vb_count_r;
+    reg [63:0] vb_active_r;
 
     always @(posedge clk) begin
         if (reset) begin
             awvalid_r  <= 1'b0;
             wvalid_r   <= 1'b0;
             bwait_r    <= 1'b0;
-            vb_addr_r  <= '0;
-            vb_value_r <= '0;
+            vb_addr_r   <= '0;
+            vb_count_r  <= '0;
+            vb_active_r <= '0;
         end else begin
             if (awvalid_r && axi_m.awready) begin
                 awvalid_r <= 1'b0;
@@ -411,13 +458,15 @@ module VX_display import VX_gpu_pkg::*; #(
             if (axi_m.bvalid) begin
                 bwait_r <= 1'b0;
             end
-            // A vblank that finds the previous write still pending skips its own.
+            // A vblank that finds the previous record write still pending
+            // skips its own.
             if (vblank_d_r && enable_r && vblank_addr_r != '0 && !bwait_r) begin
                 awvalid_r  <= 1'b1;
                 wvalid_r   <= 1'b1;
                 bwait_r    <= 1'b1;
-                vb_addr_r  <= vblank_addr_r;
-                vb_value_r <= 64'(frame_count_r);
+                vb_addr_r   <= vblank_addr_r;
+                vb_count_r  <= 64'(frame_count_r);
+                vb_active_r <= has_frame_r ? active_addr_r : '0;
             end
         end
     end
@@ -429,12 +478,12 @@ module VX_display import VX_gpu_pkg::*; #(
     assign axi_m.awsize  = 3'(WORD_BITS);
     assign axi_m.awburst = 2'b01;
     assign axi_m.wvalid  = wvalid_r;
-    assign axi_m.wdata   = {(WORD_W / 64){vb_value_r}};
-    assign axi_m.wstrb   = (WORD_BYTES)'(8'hFF) << {vb_addr_r[WORD_BITS-1:3], 3'b0};
+    assign axi_m.wdata   = {(WORD_W / 128){vb_active_r, vb_count_r}};
+    assign axi_m.wstrb   = (WORD_BYTES)'(16'hFFFF) << {vb_addr_r[WORD_BITS-1:4], 4'b0};
     assign axi_m.wlast   = 1'b1;
     assign axi_m.bready  = 1'b1;
 
-    `UNUSED_VAR ({axi_m.bid, axi_m.bresp, vb_addr_r[2:0]})
+    `UNUSED_VAR ({axi_m.bid, axi_m.bresp, vb_addr_r[3:0]})
 
     // ------------------------------------------------------------------------
     // Pixel domain

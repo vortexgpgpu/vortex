@@ -21,6 +21,8 @@
 // AXI-Lite address space:
 //   0x0000..0x0FFF — VX_afu_ctrl: a minimal ap_ctrl stub (0x00) plus the
 //                    SCOPE bit-serial register pair (0x28/0x2C).
+//   0x2000..0x2FFF — with VX_CFG_DISPLAY_ENABLE, the display engine's
+//                    registers (VX_display_axil).
 //   0x1000..0x1FFF — Command Processor regfile, mapped to CP's native
 //                    0x000..0xFFF address space (CP sees addr - 0x1000).
 //                    The bit-12 split keeps CP_CTRL at CP-offset 0x000
@@ -115,6 +117,7 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
     output wire                                 vid_de,
     output wire                                 vid_hsync,
     output wire                                 vid_vsync,
+    output wire                                 disp_interrupt,
 `endif
 
     output wire                                 interrupt
@@ -211,18 +214,42 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
     wire [C_S_AXI_CTRL_DATA_WIDTH-1:0]   lg_rdata;
     wire [1:0]                           lg_rresp;
 
-    VX_cp_axil_s_if #(.ADDR_W(16)) cp_axil ();
+    // ---- AXI-Lite: 0x2000.. the display engine's registers (with a display),
+    // the rest split below by bit 12 ----
+    wire                                 ctl_awvalid, ctl_awready;
+    wire [C_S_AXI_CTRL_ADDR_WIDTH-1:0]   ctl_awaddr;
+    wire                                 ctl_wvalid, ctl_wready;
+    wire [C_S_AXI_CTRL_DATA_WIDTH-1:0]   ctl_wdata;
+    wire [C_S_AXI_CTRL_DATA_WIDTH/8-1:0] ctl_wstrb;
+    wire                                 ctl_bvalid, ctl_bready;
+    wire [1:0]                           ctl_bresp;
+    wire                                 ctl_arvalid, ctl_arready;
+    wire [C_S_AXI_CTRL_ADDR_WIDTH-1:0]   ctl_araddr;
+    wire                                 ctl_rvalid, ctl_rready;
+    wire [C_S_AXI_CTRL_DATA_WIDTH-1:0]   ctl_rdata;
+    wire [1:0]                           ctl_rresp;
 
-    wire [C_S_AXI_CTRL_ADDR_WIDTH-1:0] lg_awaddr_w, lg_araddr_w;
+`ifdef VX_CFG_DISPLAY_ENABLE
+    wire                                 disp_awvalid, disp_awready;
+    wire [C_S_AXI_CTRL_ADDR_WIDTH-1:0]   disp_awaddr;
+    wire                                 disp_wvalid, disp_wready;
+    wire [C_S_AXI_CTRL_DATA_WIDTH-1:0]   disp_wdata;
+    wire [C_S_AXI_CTRL_DATA_WIDTH/8-1:0] disp_wstrb;
+    wire                                 disp_bvalid, disp_bready;
+    wire [1:0]                           disp_bresp;
+    wire                                 disp_arvalid, disp_arready;
+    wire [C_S_AXI_CTRL_ADDR_WIDTH-1:0]   disp_araddr;
+    wire                                 disp_rvalid, disp_rready;
+    wire [C_S_AXI_CTRL_DATA_WIDTH-1:0]   disp_rdata;
+    wire [1:0]                           disp_rresp;
 
     VX_afu_axil_demux #(
         .ADDR_WIDTH (C_S_AXI_CTRL_ADDR_WIDTH),
         .DATA_WIDTH (C_S_AXI_CTRL_DATA_WIDTH),
-        .SEL_BIT    (12)
-    ) axil_demux (
+        .SEL_BIT    (13)
+    ) disp_axil_demux (
         .clk        (clk),
         .reset      (reset),
-
         .s_awvalid  (s_axi_ctrl_awvalid),
         .s_awready  (s_axi_ctrl_awready),
         .s_awaddr   (s_axi_ctrl_awaddr),
@@ -240,6 +267,90 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
         .s_rready   (s_axi_ctrl_rready),
         .s_rdata    (s_axi_ctrl_rdata),
         .s_rresp    (s_axi_ctrl_rresp),
+        .m0_awvalid (ctl_awvalid),
+        .m0_awready (ctl_awready),
+        .m0_awaddr  (ctl_awaddr),
+        .m0_wvalid  (ctl_wvalid),
+        .m0_wready  (ctl_wready),
+        .m0_wdata   (ctl_wdata),
+        .m0_wstrb   (ctl_wstrb),
+        .m0_bvalid  (ctl_bvalid),
+        .m0_bready  (ctl_bready),
+        .m0_bresp   (ctl_bresp),
+        .m0_arvalid (ctl_arvalid),
+        .m0_arready (ctl_arready),
+        .m0_araddr  (ctl_araddr),
+        .m0_rvalid  (ctl_rvalid),
+        .m0_rready  (ctl_rready),
+        .m0_rdata   (ctl_rdata),
+        .m0_rresp   (ctl_rresp),
+        .m1_awvalid (disp_awvalid),
+        .m1_awready (disp_awready),
+        .m1_awaddr  (disp_awaddr),
+        .m1_wvalid  (disp_wvalid),
+        .m1_wready  (disp_wready),
+        .m1_wdata   (disp_wdata),
+        .m1_wstrb   (disp_wstrb),
+        .m1_bvalid  (disp_bvalid),
+        .m1_bready  (disp_bready),
+        .m1_bresp   (disp_bresp),
+        .m1_arvalid (disp_arvalid),
+        .m1_arready (disp_arready),
+        .m1_araddr  (disp_araddr),
+        .m1_rvalid  (disp_rvalid),
+        .m1_rready  (disp_rready),
+        .m1_rdata   (disp_rdata),
+        .m1_rresp   (disp_rresp)
+    );
+`else
+    assign ctl_awvalid = s_axi_ctrl_awvalid;
+    assign s_axi_ctrl_awready = ctl_awready;
+    assign ctl_awaddr = s_axi_ctrl_awaddr;
+    assign ctl_wvalid = s_axi_ctrl_wvalid;
+    assign s_axi_ctrl_wready = ctl_wready;
+    assign ctl_wdata = s_axi_ctrl_wdata;
+    assign ctl_wstrb = s_axi_ctrl_wstrb;
+    assign s_axi_ctrl_bvalid = ctl_bvalid;
+    assign ctl_bready = s_axi_ctrl_bready;
+    assign s_axi_ctrl_bresp = ctl_bresp;
+    assign ctl_arvalid = s_axi_ctrl_arvalid;
+    assign s_axi_ctrl_arready = ctl_arready;
+    assign ctl_araddr = s_axi_ctrl_araddr;
+    assign s_axi_ctrl_rvalid = ctl_rvalid;
+    assign ctl_rready = s_axi_ctrl_rready;
+    assign s_axi_ctrl_rdata = ctl_rdata;
+    assign s_axi_ctrl_rresp = ctl_rresp;
+`endif
+
+    VX_cp_axil_s_if #(.ADDR_W(16)) cp_axil ();
+
+    wire [C_S_AXI_CTRL_ADDR_WIDTH-1:0] lg_awaddr_w, lg_araddr_w;
+
+    VX_afu_axil_demux #(
+        .ADDR_WIDTH (C_S_AXI_CTRL_ADDR_WIDTH),
+        .DATA_WIDTH (C_S_AXI_CTRL_DATA_WIDTH),
+        .SEL_BIT    (12)
+    ) axil_demux (
+        .clk        (clk),
+        .reset      (reset),
+
+        .s_awvalid  (ctl_awvalid),
+        .s_awready  (ctl_awready),
+        .s_awaddr   (ctl_awaddr),
+        .s_wvalid   (ctl_wvalid),
+        .s_wready   (ctl_wready),
+        .s_wdata    (ctl_wdata),
+        .s_wstrb    (ctl_wstrb),
+        .s_bvalid   (ctl_bvalid),
+        .s_bready   (ctl_bready),
+        .s_bresp    (ctl_bresp),
+        .s_arvalid  (ctl_arvalid),
+        .s_arready  (ctl_arready),
+        .s_araddr   (ctl_araddr),
+        .s_rvalid   (ctl_rvalid),
+        .s_rready   (ctl_rready),
+        .s_rdata    (ctl_rdata),
+        .s_rresp    (ctl_rresp),
 
         // port 0 — legacy AFU_ctrl (only the low 8 address bits are decoded)
         .m0_awvalid (lg_awvalid),
@@ -506,26 +617,74 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
         .ID_W   (C_M_AXI_MEM_ID_WIDTH)
     ) disp_axi ();
 
+    wire                         disp_mmio_req_valid;
+    wire                         disp_mmio_req_ready;
+    wire                         disp_mmio_req_rw;
+    wire [VX_DCR_ADDR_WIDTH-1:0] disp_mmio_req_addr;
+    wire [VX_DCR_DATA_WIDTH-1:0] disp_mmio_req_data;
+    wire                         disp_mmio_rsp_valid;
+    wire [VX_DCR_DATA_WIDTH-1:0] disp_mmio_rsp_data;
+
+    VX_display_axil #(
+        .ADDR_WIDTH (C_S_AXI_CTRL_ADDR_WIDTH),
+        .DATA_WIDTH (C_S_AXI_CTRL_DATA_WIDTH)
+    ) display_axil (
+        .clk       (clk),
+        .reset     (reset),
+        .s_awvalid (disp_awvalid),
+        .s_awready (disp_awready),
+        .s_awaddr  (disp_awaddr),
+        .s_wvalid  (disp_wvalid),
+        .s_wready  (disp_wready),
+        .s_wdata   (disp_wdata),
+        .s_wstrb   (disp_wstrb),
+        .s_bvalid  (disp_bvalid),
+        .s_bready  (disp_bready),
+        .s_bresp   (disp_bresp),
+        .s_arvalid (disp_arvalid),
+        .s_arready (disp_arready),
+        .s_araddr  (disp_araddr),
+        .s_rvalid  (disp_rvalid),
+        .s_rready  (disp_rready),
+        .s_rdata   (disp_rdata),
+        .s_rresp   (disp_rresp),
+        .req_valid (disp_mmio_req_valid),
+        .req_ready (disp_mmio_req_ready),
+        .req_rw    (disp_mmio_req_rw),
+        .req_addr  (disp_mmio_req_addr),
+        .req_data  (disp_mmio_req_data),
+        .rsp_valid (disp_mmio_rsp_valid),
+        .rsp_data  (disp_mmio_rsp_data)
+    );
+
     VX_display #(
         .ADDR_W      (C_M_AXI_MEM_ADDR_WIDTH),
         .WORD_W      (C_M_AXI_MEM_DATA_WIDTH),
         .ADDR_OFFSET (C_M_AXI_MEM_ADDR_WIDTH'(`PLATFORM_MEMORY_OFFSET))
     ) display (
-        .clk           (clk),
-        .reset         (reset),
-        .dcr_req_valid (cp_gpu_if.dcr_req_valid && dcr_is_disp),
-        .dcr_req_rw    (cp_gpu_if.dcr_req_rw),
-        .dcr_req_addr  (cp_gpu_if.dcr_req_addr),
-        .dcr_req_data  (cp_gpu_if.dcr_req_data),
-        .dcr_rsp_valid (disp_rsp_valid),
-        .dcr_rsp_data  (disp_rsp_data),
-        .axi_m         (disp_axi),
-        .vid_clk       (vid_clk),
-        .vid_reset     (vid_reset),
-        .vid_rgb       (vid_rgb),
-        .vid_de        (vid_de),
-        .vid_hsync     (vid_hsync),
-        .vid_vsync     (vid_vsync)
+        .clk            (clk),
+        .reset          (reset),
+        .dcr_req_valid  (cp_gpu_if.dcr_req_valid && dcr_is_disp),
+        .dcr_req_rw     (cp_gpu_if.dcr_req_rw),
+        .dcr_req_addr   (cp_gpu_if.dcr_req_addr),
+        .dcr_req_data   (cp_gpu_if.dcr_req_data),
+        .dcr_rsp_valid  (disp_rsp_valid),
+        .dcr_rsp_data   (disp_rsp_data),
+        .mmio_req_valid (disp_mmio_req_valid),
+        .mmio_req_ready (disp_mmio_req_ready),
+        .mmio_req_rw    (disp_mmio_req_rw),
+        .mmio_req_addr  (disp_mmio_req_addr),
+        .mmio_req_data  (disp_mmio_req_data),
+        .mmio_rsp_valid (disp_mmio_rsp_valid),
+        .mmio_rsp_data  (disp_mmio_rsp_data),
+        .interrupt      (disp_interrupt),
+        .axi_m          (disp_axi),
+        .vid_clk        (vid_clk),
+        .vid_reset      (vid_reset),
+        .vid_rgb        (vid_rgb),
+        .vid_de         (vid_de),
+        .vid_hsync      (vid_hsync),
+        .vid_vsync      (vid_vsync)
     );
 
     assign m_axi_disp_awvalid = disp_axi.awvalid;

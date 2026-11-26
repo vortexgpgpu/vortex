@@ -25,6 +25,9 @@
 //   4. Read latency longer than the line buffer covers underflows, shows the
 //      border colour and counts it; once the latency recovers, the next frames
 //      are exact again.
+//   5. The memory-mapped port alone programs a mode and a flip; the vblank
+//      interrupt follows IRQ_STATUS & IRQ_MASK; a DCR request takes the
+//      registers ahead of an MMIO one presented in the same cycle.
 
 #include "VVX_display_top.h"
 #include "verilated.h"
@@ -95,6 +98,7 @@ public:
         top_.reset = 1;
         top_.vid_reset = 1;
         top_.dcr_req_valid = 0;
+        top_.mmio_req_valid = 0;
         top_.m_axi_awready = 1;
         top_.m_axi_wready = 1;
         top_.m_axi_arready = 1;
@@ -161,6 +165,70 @@ public:
         return 0;
     }
 
+    // The memory-mapped port: wait for the request to be taken, then for its
+    // response, as the AXI-Lite bridge does.
+    uint32_t mmio_access(bool rw, uint32_t addr, uint32_t value) {
+        top_.mmio_req_valid = 1;
+        top_.mmio_req_rw = rw;
+        top_.mmio_req_addr = addr;
+        top_.mmio_req_data = value;
+        for (int i = 0; !top_.mmio_req_ready; ++i) {
+            EXPECT(i < 16, "MMIO request 0x%x never taken", addr);
+            clk_cycle();
+        }
+        clk_cycle();
+        top_.mmio_req_valid = 0;
+        for (int i = 0; i < 16; ++i) {
+            if (top_.mmio_rsp_valid) {
+                return top_.mmio_rsp_data;
+            }
+            clk_cycle();
+        }
+        EXPECT(false, "no MMIO response for 0x%x", addr);
+        return 0;
+    }
+    void mmio_write(uint32_t addr, uint32_t value) { mmio_access(true, addr, value); }
+    uint32_t mmio_read(uint32_t addr) { return mmio_access(false, addr, 0); }
+    bool irq() const { return top_.disp_irq; }
+
+    // A DCR write and an MMIO read presented in the same cycle: the DCR is
+    // taken first, the MMIO request the cycle after.
+    uint32_t dcr_write_with_mmio_read(uint32_t dcr, uint32_t value, uint32_t mmio_addr) {
+        top_.dcr_req_valid = 1;
+        top_.dcr_req_rw = 1;
+        top_.dcr_req_addr = dcr;
+        top_.dcr_req_data = value;
+        top_.mmio_req_valid = 1;
+        top_.mmio_req_rw = 0;
+        top_.mmio_req_addr = mmio_addr;
+        top_.eval();
+        EXPECT(!top_.mmio_req_ready, "MMIO taken alongside a DCR request");
+        clk_cycle();
+        top_.dcr_req_valid = 0;
+        top_.eval();
+        EXPECT(top_.mmio_req_ready, "MMIO not taken once the DCR port is idle");
+        clk_cycle();
+        top_.mmio_req_valid = 0;
+        for (int i = 0; i < 16; ++i) {
+            if (top_.mmio_rsp_valid) {
+                return top_.mmio_rsp_data;
+            }
+            clk_cycle();
+        }
+        EXPECT(false, "no MMIO response");
+        return 0;
+    }
+
+    // Tell the video sink a new mode starts: frames restart, and the vsync
+    // pulse in progress may be cut short.
+    void expect_mode(const Mode& m) {
+        mode_ = m;
+        frames_.clear();
+        vs_settle_ = true;
+        cur_.rgb.clear();
+        cur_.crc = 0xFFFFFFFFu;
+    }
+
     void set_mode(const Mode& m, uint32_t format, uint32_t border) {
         vs_settle_ = true;
         dcr_write(VX_DCR_DISP_CTRL, 0);
@@ -169,11 +237,7 @@ public:
         dcr_write(VX_DCR_DISP_VTIMING0, m.vdisplay | (m.vtotal << 16));
         dcr_write(VX_DCR_DISP_VTIMING1, m.vsync_start | (m.vsync_end << 16));
         dcr_write(VX_DCR_DISP_BORDER, border);
-        mode_ = m;
-        frames_.clear();
-        vs_settle_ = true;
-        cur_.rgb.clear();
-        cur_.crc = 0xFFFFFFFFu;
+        expect_mode(m);
         // hsync and vsync active high
         dcr_write(VX_DCR_DISP_CTRL, 1 | (format << 1) | (1 << 3) | (1 << 4));
     }
@@ -416,7 +480,7 @@ int main(int argc, char** argv) {
     const Mode m1{64, 68, 72, 80, 8, 9, 10, 12};
     const uint64_t FB_A = 0x10000, FB_B = 0x20000, FB_C = 0x30000;
     const uint32_t PITCH = 512;
-    const uint64_t VBLANK = 0x8008;
+    const uint64_t VBLANK = 0x8010;
     const uint32_t BORDER = 0x123456;
     fill(tb, FB_A, PITCH, m1.vdisplay, 1);
     fill(tb, FB_B, PITCH, m1.vdisplay, 2);
@@ -440,9 +504,11 @@ int main(int argc, char** argv) {
     EXPECT(tb.dcr_read(VX_DCR_DISP_ACTIVE_ADDR0) == FB_A, "ACTIVE_ADDR is not A");
     uint32_t fc = tb.dcr_read(VX_DCR_DISP_FRAME_COUNT);
     EXPECT(fc >= 5, "FRAME_COUNT %u", fc);
-    uint64_t vbc = 0;
+    uint64_t vbc = 0, vba = 0;
     tb.mem_read(VBLANK, &vbc, 8);
+    tb.mem_read(VBLANK + 8, &vba, 8);
     EXPECT(vbc != 0 && vbc <= fc && vbc + 1 >= fc, "vblank counter %lu vs FRAME_COUNT %u", (unsigned long)vbc, fc);
+    EXPECT(vba == FB_A, "vblank record active base 0x%lx", (unsigned long)vba);
     EXPECT(tb.dcr_read(VX_DCR_DISP_UNDERFLOW) == 0, "underflow in normal operation");
     std::printf("PASS: border, flip, CRC 0x%08x, FRAME_COUNT %u, vblank counter %lu\n",
                 crc_of(exp_a), fc, (unsigned long)vbc);
@@ -499,6 +565,40 @@ int main(int argc, char** argv) {
     tb.run_frames(6);
     EXPECT(tb.frames().back().rgb == exp_a, "no recovery after underflow");
     std::printf("PASS: underflow (%u pixels) and recovery\n", ufl);
+
+    // 5. the memory-mapped port alone: modeset, flip, status, interrupt
+    auto reg = [](uint32_t dcr) { return dcr; };
+    tb.expect_mode(m1);
+    tb.mmio_write(reg(VX_DCR_DISP_CTRL), 0);
+    tb.mmio_write(reg(VX_DCR_DISP_HTIMING0), m1.hdisplay | (m1.htotal << 16));
+    tb.mmio_write(reg(VX_DCR_DISP_HTIMING1), m1.hsync_start | (m1.hsync_end << 16));
+    tb.mmio_write(reg(VX_DCR_DISP_VTIMING0), m1.vdisplay | (m1.vtotal << 16));
+    tb.mmio_write(reg(VX_DCR_DISP_VTIMING1), m1.vsync_start | (m1.vsync_end << 16));
+    tb.mmio_write(reg(VX_DCR_DISP_IRQ_STATUS), 1);
+    EXPECT(tb.mmio_read(reg(VX_DCR_DISP_IRQ_STATUS)) == 0, "IRQ_STATUS not cleared");
+    tb.mmio_write(reg(VX_DCR_DISP_IRQ_MASK), 1);
+    tb.mmio_write(reg(VX_DCR_DISP_FB_PITCH), PITCH);
+    tb.mmio_write(reg(VX_DCR_DISP_FB_ADDR1), 0);
+    tb.mmio_write(reg(VX_DCR_DISP_FB_ADDR0), uint32_t(FB_B));
+    EXPECT(!tb.irq(), "interrupt before any vblank");
+    tb.mmio_write(reg(VX_DCR_DISP_CTRL), 1 | (1 << 3) | (1 << 4));
+    tb.run_frames(3);
+    EXPECT(tb.irq(), "no interrupt after vblanks");
+    EXPECT(tb.mmio_read(reg(VX_DCR_DISP_IRQ_STATUS)) == 1, "IRQ_STATUS not set");
+    EXPECT(tb.mmio_read(reg(VX_DCR_DISP_ACTIVE_ADDR0)) == FB_B, "MMIO flip not taken");
+    EXPECT(tb.frames().back().rgb == exp_b, "MMIO-programmed frame differs");
+    tb.run_frames(1);
+    EXPECT(tb.mmio_read(reg(VX_DCR_DISP_CRC)) == crc_of(exp_b), "MMIO CRC");
+    tb.mmio_write(reg(VX_DCR_DISP_IRQ_MASK), 0);
+    tb.run_frames(1);
+    EXPECT(!tb.irq(), "interrupt while disabled");
+    tb.mmio_write(reg(VX_DCR_DISP_IRQ_STATUS), 1);
+    tb.mmio_write(reg(VX_DCR_DISP_IRQ_MASK), 1);
+    EXPECT(!tb.irq(), "interrupt with nothing pending");
+    const uint32_t fc2 = tb.dcr_write_with_mmio_read(VX_DCR_DISP_BORDER, 0x0000FF, reg(VX_DCR_DISP_FRAME_COUNT));
+    EXPECT(fc2 > 0, "arbitrated MMIO read");
+    EXPECT(tb.dcr_read(VX_DCR_DISP_BORDER) == 0x0000FF, "arbitrated DCR write");
+    std::printf("PASS: memory-mapped port, interrupt, arbitration\n");
 
     std::printf("PASSED!\n");
     return 0;

@@ -429,7 +429,8 @@ VX_DCR_RTU_STATE_END        = 0x0A7
 # VX_CFG_DISPLAY_ENABLE). Mode fields follow DRM's drm_display_mode: a line is
 # htotal pixel clocks, active for [0, hdisplay), hsync for [hsync_start,
 # hsync_end); likewise per frame in lines. A modeset clears CTRL.enable,
-# programs the timing, then sets it.
+# programs the timing, then sets it. The same registers are memory-mapped at
+# AFU register offset 0x2000 + 4 * (DCR - 0x300) for a kernel driver.
 VX_DCR_DISP_STATE_BEGIN     = 0x300
 # [0] enable, [2:1] pixel format (VX_DISP_FMT_*), [3] hsync active high,
 # [4] vsync active high
@@ -448,13 +449,16 @@ VX_DCR_DISP_HTIMING1        = 0x305
 VX_DCR_DISP_VTIMING0        = 0x306
 # [15:0] vsync_start, [31:16] vsync_end
 VX_DCR_DISP_VTIMING1        = 0x307
-# Device address of a 64-bit counter the engine writes with FRAME_COUNT at each
-# vblank; 0 disables the write. 8-byte aligned.
+# Device address of a 16-byte record the engine writes at each vblank:
+# {u64 FRAME_COUNT, u64 active base address}; 0 disables the write. 16-byte
+# aligned. A queue paces itself on the display with CMD_EVENT_WAIT on it.
 VX_DCR_DISP_VBLANK_ADDR0    = 0x308
 VX_DCR_DISP_VBLANK_ADDR1    = 0x309
 # [23:0] RGB colour shown where the line buffer runs dry
 VX_DCR_DISP_BORDER          = 0x30A
-VX_DCR_DISP_STATE_END       = 0x30B
+# [0] raise the display interrupt on a pending vblank
+VX_DCR_DISP_IRQ_MASK        = 0x30B
+VX_DCR_DISP_STATE_END       = 0x30C
 # Read-only status, read with CMD_DCR_READ.
 VX_DCR_DISP_STATUS_BEGIN    = 0x310
 # vblanks since the engine was enabled
@@ -467,7 +471,9 @@ VX_DCR_DISP_ACTIVE_ADDR1    = 0x312
 VX_DCR_DISP_CRC             = 0x313
 # active pixels shown as BORDER because the line buffer was empty
 VX_DCR_DISP_UNDERFLOW       = 0x314
-VX_DCR_DISP_STATUS_END      = 0x315
+# [0] a vblank happened; a write of 1s clears those bits
+VX_DCR_DISP_IRQ_STATUS      = 0x315
+VX_DCR_DISP_STATUS_END      = 0x316
 
 [disp_fmt]
 # Scanout pixel formats (DRM fourcc order: XRGB8888 is B in the low byte).
