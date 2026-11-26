@@ -310,9 +310,23 @@ public:
     vx_result_t cp_submit_dcr_read(uint32_t addr, uint32_t tag,
                                    uint32_t* out_value);
 
+    // A CMD_EVENT_WAIT: the ring holds until the 64-bit word at `addr`
+    // compares `op` against `value`. Used only on words the device advances
+    // by itself (the display engine's vblank record), so a wait never needs
+    // a later command of the ring to be satisfied.
+    enum class WaitOp : uint8_t { EQ = 0, GE = 1, GT = 2, NE = 3 };
+    struct CpWait {
+        uint64_t addr;
+        uint64_t value;
+        WaitOp   op;
+    };
+    vx_result_t cp_submit_event_wait(const CpWait& wait);
+
     // Flip the display to the frame at `addr` (see vx_enqueue_present):
-    // flushes the device caches, then writes the scanout DCRs, as one batch.
-    vx_result_t cp_submit_present(uint64_t addr, uint32_t pitch);
+    // after `wait` when given, flushes the device caches, then writes the
+    // scanout DCRs, as one batch.
+    vx_result_t cp_submit_present(uint64_t addr, uint32_t pitch,
+                                  const CpWait* wait);
     bool        display_supported() const { return cp_display_; }
 
     // ----- CP-driven host<->device DMA (CMD_MEM_*) -----
@@ -764,8 +778,12 @@ public:
                                      uint32_t nw, const vx_event_h* w,
                                      vx_event_h* out);
     vx_result_t enqueue_present  (Buffer* buf, uint64_t offset, uint32_t pitch,
+                                  const Device::CpWait* wait,
                                   uint32_t nw, const vx_event_h* w,
                                   vx_event_h* out);
+    vx_result_t enqueue_event_wait(const Device::CpWait& wait,
+                                   uint32_t nw, const vx_event_h* w,
+                                   vx_event_h* out);
 
     // Queue-ordered timeline ops. enqueue_signal advances `ev` to `value`
     // when the queue's prior work completes. enqueue_wait_value blocks the

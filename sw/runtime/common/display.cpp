@@ -92,6 +92,7 @@ vx_result_t Queue::enqueue_display_mode(const vx_display_mode_t* mode,
 }
 
 vx_result_t Queue::enqueue_present(Buffer* buf, uint64_t offset, uint32_t pitch,
+                                   const Device::CpWait* wait,
                                    uint32_t nw, const vx_event_h* w,
                                    vx_event_h* out) {
     if (!device_->display_supported()) {
@@ -102,13 +103,15 @@ vx_result_t Queue::enqueue_present(Buffer* buf, uint64_t offset, uint32_t pitch,
         return VX_ERR_INVALID_VALUE;
     }
     const uint64_t addr = buf->dev_address() + offset;
+    const bool has_wait = (wait != nullptr);
+    const Device::CpWait wait_copy = has_wait ? *wait : Device::CpWait{};
     buf->retain();
     Command cmd;
     cmd.queued_ns = now_ns();
-    cmd.work = [this, buf, addr, pitch](uint64_t* s, uint64_t* e) {
+    cmd.work = [this, buf, addr, pitch, has_wait, wait_copy](uint64_t* s, uint64_t* e) {
         *s = now_ns();
         std::lock_guard<std::mutex> g(enqueue_mu_);
-        auto r = device_->cp_submit_present(addr, pitch);
+        auto r = device_->cp_submit_present(addr, pitch, has_wait ? &wait_copy : nullptr);
         *e = now_ns();
         buf->release();
         return r;
@@ -118,6 +121,21 @@ vx_result_t Queue::enqueue_present(Buffer* buf, uint64_t offset, uint32_t pitch,
         buf->release();
     }
     return rc;
+}
+
+vx_result_t Queue::enqueue_event_wait(const Device::CpWait& wait,
+                                      uint32_t nw, const vx_event_h* w,
+                                      vx_event_h* out) {
+    Command cmd;
+    cmd.queued_ns = now_ns();
+    cmd.work = [this, wait](uint64_t* s, uint64_t* e) {
+        *s = now_ns();
+        std::lock_guard<std::mutex> g(enqueue_mu_);
+        auto r = device_->cp_submit_event_wait(wait);
+        *e = now_ns();
+        return r;
+    };
+    return this->enqueue(std::move(cmd), nw, w, out);
 }
 
 } // namespace vx
@@ -146,7 +164,7 @@ extern "C" vx_result_t vx_enqueue_present(vx_queue_h q,
     if (!q || !buf) {
         return VX_ERR_INVALID_HANDLE;
     }
-    return to_queue(q)->enqueue_present(to_buffer(buf), offset, pitch, nw, w, out);
+    return to_queue(q)->enqueue_present(to_buffer(buf), offset, pitch, nullptr, nw, w, out);
     VX_C_ENTRY_CATCH
 }
 
@@ -227,4 +245,25 @@ extern "C" uint32_t vx_display_crc(const void* pixels, uint32_t width,
         }
     }
     return crc;
+}
+
+extern "C" vx_result_t vx_display_standard_mode(uint32_t width, uint32_t height,
+                                                vx_display_mode_t* out) {
+    if (!out) {
+        return VX_ERR_INVALID_VALUE;
+    }
+    constexpr uint32_t POSITIVE = VX_DISPLAY_FLAG_HSYNC_HIGH | VX_DISPLAY_FLAG_VSYNC_HIGH;
+    static const vx_display_mode_t modes[] = {
+        // VESA DMT 640x480@60 (negative syncs), CEA-861 720p60 and 1080p60.
+        { 640,  656,  752,  800,  480,  490,  492,  525, 0},
+        {1280, 1390, 1430, 1650,  720,  725,  730,  750, POSITIVE},
+        {1920, 2008, 2052, 2200, 1080, 1084, 1089, 1125, POSITIVE},
+    };
+    for (const auto& m : modes) {
+        if (m.hdisplay == width && m.vdisplay == height) {
+            *out = m;
+            return VX_SUCCESS;
+        }
+    }
+    return VX_ERR_NOT_SUPPORTED;
 }

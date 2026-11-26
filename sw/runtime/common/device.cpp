@@ -99,13 +99,6 @@ constexpr uint8_t  CP_OPCODE_LAUNCH_QMD = 0x0B;
 constexpr uint8_t  CP_OPCODE_DRAW       = 0x0C;
 constexpr std::size_t CP_CL_BYTES    = 64;
 
-// CMD_EVENT_WAIT comparison operations (encoded in arg2[1:0]).
-// Mirrors hw/rtl/cp/VX_cp_pkg.sv:wait_op_e.
-constexpr uint8_t  CP_WAIT_OP_EQ = 0;
-constexpr uint8_t  CP_WAIT_OP_GE = 1;
-constexpr uint8_t  CP_WAIT_OP_GT = 2;
-constexpr uint8_t  CP_WAIT_OP_NE = 3;
-
 // The Device on which this thread has an open CP batch, if any.
 //
 // cp_batch_begin holds cp_mu_ for the batch's whole duration, so a submitter
@@ -861,7 +854,20 @@ vx_result_t Device::cp_submit_dcr_write(uint32_t addr, uint32_t value) {
     return cp_submit_cl_(cl);
 }
 
-vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch) {
+vx_result_t Device::cp_submit_event_wait(const CpWait& wait) {
+    // CMD_EVENT_WAIT on-wire layout (cmd_size=28): header { opcode, flags,
+    // reserved }, arg0 the word's address, arg1 the value, arg2[1:0] the op.
+    uint8_t cl[CP_CL_BYTES] = {0};
+    const uint64_t op = uint64_t(wait.op);
+    cl[0] = CP_OPCODE_EVT_WAIT;
+    std::memcpy(cl + 4,  &wait.addr, sizeof(wait.addr));
+    std::memcpy(cl + 12, &wait.value, sizeof(wait.value));
+    std::memcpy(cl + 20, &op, sizeof(op));
+    return cp_submit_cl_(cl);
+}
+
+vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch,
+                                      const CpWait* wait) {
     // The display engine reads device memory beneath every cache, like a
     // device-memory transfer, so the frame's writes are flushed to memory
     // first. A CP DMA that is a client of the last-level cache leaves that
@@ -871,7 +877,10 @@ vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch) {
     }
     cp_batch_begin();
     vx_result_t r = VX_SUCCESS;
-    if (l1_dirty_ || llc_dirty_ || cp_dma_llc_client_) {
+    if (wait != nullptr) {
+        r = cp_submit_event_wait(*wait);
+    }
+    if (r == VX_SUCCESS && (l1_dirty_ || llc_dirty_ || cp_dma_llc_client_)) {
         uint8_t flush[CP_CL_BYTES];
         build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
         r = cp_submit_cl_(flush);
@@ -1040,14 +1049,15 @@ vx_result_t Device::cp_submit_dcr_read(uint32_t addr, uint32_t tag,
     return platform()->cp_reg_read(CP_Q_LAST_DCR_RSP, out_value);
 }
 
-// CMD_EVENT_SIGNAL / CMD_EVENT_WAIT (opcodes 0x08 / 0x09) are implemented by
-// the RTL CP's VX_cp_event_unit but are intentionally not driven by the host
-// runtime: on a single in-order CP ring shared by every queue, a blocking
-// device-side wait at the ring head stalls all commands behind it — including
-// a producer's signal posted from another queue — so cross-queue
+// CMD_EVENT_SIGNAL / CMD_EVENT_WAIT (opcodes 0x08 / 0x09) are not used for
+// timeline events: on a single in-order CP ring shared by every queue, a
+// blocking device-side wait at the ring head stalls all commands behind it —
+// including a producer's signal posted from another queue — so cross-queue
 // wait-before-signal deadlocks. Timeline events are resolved host-side instead
 // (see Event / Queue::enqueue_wait_value). Device-side semaphores can return
-// once the CP exposes independent rings per queue.
+// once the CP exposes independent rings per queue. The one device-side wait is
+// on the display engine's vblank record (cp_submit_event_wait), which the
+// engine advances on its own.
 
 // ============================================================================
 // CP-driven host<->device DMA (CMD_MEM_*)
