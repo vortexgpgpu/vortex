@@ -26,6 +26,13 @@ tests:
   - kria
   app: sgemm
   args: -n16
+# The display driven through the AFU's MMIO window alone, as the kernel does:
+# mode and a flip to a framebuffer above the device address space, FRAME_COUNT,
+# ACTIVE and CRC read back, the 16-byte vblank record, and the display
+# interrupt (status at vblank, line only while unmasked, write-1-to-clear).
+- id: display_mmio
+  via: script
+  run: "make -C sim/kriasim test"
 # Every frame on the video pins must be the border or a presented buffer, in
 # present order within each mode (ci/kria_display_check.py).
 - id: display
@@ -49,15 +56,7 @@ tests:
   - kria
   app: flush_coherence
   tier: full
-# The two demo images' workloads: ray-traced frames presented on the display
-# engine (RTU), and a tensor-core GEMM (TCU).
-- id: rt_raycast-display
-  via: blackbox
-  drivers:
-  - kria
-  app: rt_raycast
-  configs: -DVX_CFG_EXT_RTU_ENABLE
-  args: -w 32 -h 24 -d -n 4
+# The tcu demo image's workload: a tensor-core GEMM.
 - id: sgemm_tcu
   via: blackbox
   drivers:

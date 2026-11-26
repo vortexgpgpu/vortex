@@ -64,9 +64,10 @@ module vortex_afu_shim #(
     output wire                                 s_axi_ctrl_bvalid,
     input  wire                                 s_axi_ctrl_bready,
     output wire [1:0]                           s_axi_ctrl_bresp,
-`IGNORE_WARNINGS_BEGIN
-    output wire                                 interrupt
-`IGNORE_WARNINGS_END
+    // Named apart from the top's `interrupt`, a C++ word the model would see
+    // renamed.
+    output wire                                 cp_interrupt,
+    output wire                                 disp_interrupt
 );
     vortex_afu #(
         .C_S_AXI_CTRL_ADDR_WIDTH (C_S_AXI_CTRL_ADDR_WIDTH),
@@ -114,7 +115,8 @@ module vortex_afu_shim #(
         .s_axi_ctrl_bready  (s_axi_ctrl_bready),
         .s_axi_ctrl_bresp   (s_axi_ctrl_bresp),
 
-        .interrupt (interrupt)
+        .interrupt      (cp_interrupt),
+        .disp_interrupt (disp_interrupt)
     );
 
 endmodule

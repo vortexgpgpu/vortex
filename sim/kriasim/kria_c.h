@@ -47,6 +47,19 @@ int kria_map(kria_device_h hdev, uint64_t dev_addr, uint64_t size);
 
 int kria_unmap(kria_device_h hdev, uint64_t dev_addr);
 
+// Beyond the driver: the model's view of what the CPU and the interrupt
+// controller see, for tests of the platform itself.
+
+// Level of the AFU's interrupt line (0: CP completions, 1: display).
+int kria_irq_level(kria_device_h hdev, uint32_t line, uint32_t* level);
+
+// Reads and writes system memory at a device-visible address, as the CPU
+// reaches a buffer the IOMMU maps there (a kernel framebuffer, a record the
+// device writes).
+int kria_mem_write(kria_device_h hdev, uint64_t addr, uint64_t size, const void* data);
+
+int kria_mem_read(kria_device_h hdev, uint64_t addr, uint64_t size, void* data);
+
 #ifdef __cplusplus
 }
 #endif

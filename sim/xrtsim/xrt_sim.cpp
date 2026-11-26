@@ -99,6 +99,9 @@
 #endif
 
 #define DEVICE_SPACE_SIZE (1ull << VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH)
+// The display scans out 48-bit bus addresses: device memory, and buffers
+// the platform maps above it (kernel framebuffers), all in the shared memory.
+#define DISP_SPACE_SIZE   (1ull << 48)
 
 #if VX_CFG_PLATFORM_MEMORY_DATA_SIZE > 8
   typedef VlWide<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE/4)> Vl_m_data_t;
@@ -487,6 +490,24 @@ public:
     return 0;
   }
 
+  int interrupt_level(uint32_t line, uint32_t* level) {
+    HostLock guard(*this);
+  #ifdef AFU_DISPLAY
+    if (line == 0) {
+      *level = device_->cp_interrupt;
+      return 0;
+    }
+    if (line == 1) {
+      *level = device_->disp_interrupt;
+      return 0;
+    }
+  #else
+    (void)line;
+    (void)level;
+  #endif
+    return -1;
+  }
+
 private:
 
   void reset() {
@@ -624,7 +645,7 @@ private:
   #ifdef AFU_DISPLAY
     if (port == DISP_PORT) {
       lo = 0;
-      hi = DEVICE_SPACE_SIZE;
+      hi = DISP_SPACE_SIZE;
       name = "m_axi_disp";
     }
   #endif
@@ -1245,4 +1266,8 @@ int xrt_sim::register_write(uint32_t offset, uint32_t value) {
 
 int xrt_sim::register_read(uint32_t offset, uint32_t* value) {
   return impl_->register_read(offset, value);
+}
+
+int xrt_sim::interrupt_level(uint32_t line, uint32_t* level) {
+  return impl_->interrupt_level(line, level);
 }
