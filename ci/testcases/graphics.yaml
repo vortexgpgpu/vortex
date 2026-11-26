@@ -715,3 +715,21 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DDBG_FLUSH_STALL
   shape: {cores: 2, l2cache: true, threads: 4}
   tier: full
+# Display engine: border before the first present, queue-ordered flips to a
+# device-rendered and an uploaded frame checked by CRC, the vblank counter
+# writeback, and an RGB565 modeset.
+- id: display-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: display
+  configs: -DVX_CFG_DISPLAY_ENABLE
+- id: display-l2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: display
+  configs: -DVX_CFG_DISPLAY_ENABLE
+  shape: {l2cache: true}
