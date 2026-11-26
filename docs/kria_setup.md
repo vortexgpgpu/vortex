@@ -227,9 +227,11 @@ LD_LIBRARY_PATH=~/vortex/lib VORTEX_DRIVER=kria ./rt_raycast-aarch64 -w 1280 -h 
 ```
 
 At 640×480, 1280×720 and 1920×1080, `rt_raycast` programs the CEA/VESA timing
-of that resolution, which must be the mode the DisplayPort output runs (set it
-with the KMS driver of [sw/driver/kria/README.md](../sw/driver/kria/README.md)
-or the kernel's `video=` parameter).
+of that resolution, which must be the mode the DisplayPort output runs.
+`vortex-kria.ko` is the KMS driver of that output: at boot fbdev brings the link
+up at the monitor's preferred mode, which `modetest` (or `cat
+/sys/class/drm/card*-DP-1/modes`) shows; choose `-w`/`-h` to match, or set the
+mode with the kernel's `video=DP-1:1280x720@60` parameter.
 
 ### 6.4 The display on the board today
 

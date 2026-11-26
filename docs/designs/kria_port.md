@@ -440,6 +440,23 @@ The two targets differ only below the C surface
 operations, as `xrt_c.h` mirrors XRT's. `TARGET=hw` cross-builds for AArch64
 (`HOST_ARCH=aarch64`) with the Ubuntu 24.04 arm64 sysroot.
 
+### 5.3 DisplayPort mode setting (KMS)
+
+With the live input connected, the Kria kernel's (Xilinx) `zynqmp_dpsub` creates
+no DRM device of its own: it joins a PL display pipeline as its encoder and
+connector, the way Xilinx's mixer and PL-display drivers use it.
+[`vortex_kria_kms.c`](../../sw/driver/kria/vortex_kria_kms.c) makes the AFU that
+pipeline's CRTC and primary plane (`xlnx_drm_pipeline_init`); its atomic enable
+hands the mode to the DP subsystem's live-video layer (8-bit RGB input, timing,
+enable), which sets the pixel clock — the engine's `vid_clk` — and the DP stream,
+and the encoder trains the link. The application reads that mode with libdrm
+(`drmModeGetCrtc`) and gives it to `vx_display_set_mode`; until it does, the
+monitor stays dark, because the DP output takes its timing from the live input.
+The kernel never programs the engine. The overlay links the AFU node to the DP
+subsystem with `xlnx,disp-bridge`, and at probe the driver applies the scanout
+port's AFI QoS from the overlay (`vortex,afi-qos`), since `xmutil` does not run
+the XSA's PS initialization.
+
 ---
 
 ## 6. Simulation
@@ -512,10 +529,11 @@ make -C build/hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=rt \
    the kernel modules and the AArch64 runtime are built, not executed. The live
    input's component order, the SMMU stream IDs and simultaneous J5/J6 output are
    board checks.
-2. **KMS integration.** Linux keeps the DisplayPort link and the mode through
-   `zynqmp-dpsub`; the application sets the engine's mode to match it. Exposing the
-   engine as the CRTC and plane of a DRM driver (with `kmsro` in Mesa) is the next
-   step for desktop use.
+2. **Scanning out kernel framebuffers.** The KMS CRTC (§5.3) sets the link and
+   the mode but never programs the engine, whose registers only the CP reaches;
+   its primary plane accepts framebuffers without scanning them out. A desktop on
+   the engine needs the kernel to submit flips through the CP (or a second
+   register path to the engine), and Mesa's `kmsro` on top.
 3. **vblank interrupt and pacing.** The engine writes its vblank counter to memory
    but raises no interrupt, and the runtime does not yet emit `CMD_EVENT_WAIT` on
    it; a present waits for the next vblank only inside the engine.
