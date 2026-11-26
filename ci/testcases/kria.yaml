@@ -1,0 +1,66 @@
+# Kria KV260 platform model (kriasim): the Kria AFU top in Verilator, with
+# every AXI master on one shared memory, the display master and video output,
+# and the kv260 card's platform CONFIGS. The runtime backs device ranges
+# through the IOMMU map/unmap HAL on this platform, so these cases also cover
+# that path. The display case checks the engine's frame CRCs against the host
+# reference, and every frame the model's video sink saw on the pins.
+category: kria
+defaults:
+  xlen:
+  - 32
+  tier: smoke
+tests:
+- id: demo
+  via: blackbox
+  drivers:
+  - kria
+  app: demo
+- id: vecadd
+  via: blackbox
+  drivers:
+  - kria
+  app: vecadd
+- id: sgemm
+  via: blackbox
+  drivers:
+  - kria
+  app: sgemm
+  args: -n16
+# Every frame on the video pins must be the border or a presented buffer, in
+# present order within each mode (ci/kria_display_check.py).
+- id: display
+  via: script
+  run: "python3 ci/kria_display_check.py"
+- id: printf
+  via: blackbox
+  drivers:
+  - kria
+  app: printf
+  tier: full
+- id: dogfood
+  via: blackbox
+  drivers:
+  - kria
+  app: dogfood
+  tier: full
+- id: flush_coherence
+  via: blackbox
+  drivers:
+  - kria
+  app: flush_coherence
+  tier: full
+# The two demo images' workloads: ray-traced frames presented on the display
+# engine (RTU), and a tensor-core GEMM (TCU).
+- id: rt_raycast-display
+  via: blackbox
+  drivers:
+  - kria
+  app: rt_raycast
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+  args: -w 32 -h 24 -d -n 4
+- id: sgemm_tcu
+  via: blackbox
+  drivers:
+  - kria
+  app: sgemm_tcu
+  configs: -DVX_CFG_EXT_TCU_ENABLE

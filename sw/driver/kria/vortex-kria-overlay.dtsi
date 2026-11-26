@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0
+//
+// Device-tree fragment of the Vortex Kria AFU, for the PL overlay the Vivado
+// flow generates (included in its overlay body, beside the fpga region
+// fragment that loads the bitstream). Bound by sw/driver/kria (vortex-kria.ko).
+//
+// Requirements on the boot device tree, which an overlay cannot meet
+// (README.md, "Boot device tree"):
+//   &smmu { status = "okay"; #iommu-cells = <2>; };
+// and, for the HDMI/DP output, the zynqmp_dpsub changes shown at the end.
+//
+// SMMU stream IDs: SID[14:10] = TBU, SID[9:0] = master ID, whose low six
+// bits are the AXI ID of the transaction at the PS port; the second iommus
+// cell is the stream-match mask, 0x3f, so every AXI ID of a port matches.
+//   port             TBU   master ID   SID
+//   S_AXI_HPC0_FPD    0     0x200      0x0200   CP host port (I/O-coherent)
+//   S_AXI_HP0_FPD     3     0x280      0x0e80   m_axi_mem_0
+//   S_AXI_HP1_FPD     4     0x2c0      0x12c0   m_axi_mem_1
+//   S_AXI_HP2_FPD     4     0x300      0x1300   m_axi_disp
+// Sources: UG1085 (Zynq UltraScale+ TRM) ch. 16 "System Memory Management
+// Unit", the "System Masters" table (TBU per PS port) and the "Master IDs
+// List" table; XAPP1353 Appendix A "PS Master IDs" (MID_HPC0_FPD 0x0200,
+// MID_HP0_FPD 0x0280, MID_HP1_FPD 0x02C0, MID_HP2_FPD 0x0300, mask 0x03C0);
+// the Xilinx wiki "Zynq UltraScale+ MPSoC SMMU" (first HPC0 master = 0x200).
+// HP0 = 0xe80 is also the stream ID AMD/Xen users report for a PL master on
+// S_AXI_HP0_FPD.
+
+&amba {
+	vortex_afu: vortex@a0000000 {
+		compatible = "vortex,kria-afu";
+		// HPM0_FPD window of the AFU register file (AFU control at 0x0000,
+		// CP regfile at 0x1000).
+		reg = <0x0 0xa0000000 0x0 0x10000>;
+		// pl_ps_irq0[0] = GIC SPI 89; the AFU pulses it once per retired
+		// command, so it is edge-triggered.
+		interrupt-parent = <&gic>;
+		interrupts = <0 89 1>;
+		// No dma-coherent: the device-memory ports (HP0-HP2) do not snoop;
+		// the driver keeps those pages clean and maps host memory, behind
+		// the coherent HPC0, cacheable.
+		iommus = <&smmu 0x0200 0x3f>,
+			 <&smmu 0x0e80 0x3f>,
+			 <&smmu 0x12c0 0x3f>,
+			 <&smmu 0x1300 0x3f>;
+
+		// Needs the boot device tree's dpsub_live_in endpoint (below).
+		port {
+			vortex_video_out: endpoint {
+				remote-endpoint = <&dpsub_live_in>;
+			};
+		};
+	};
+};
+
+// The DisplayPort subsystem takes its video from the PL live input instead
+// of its own DMA. This is a change of a node the kernel binds at boot, so it
+// belongs in the boot device tree with the SMMU change (README.md); it is
+// kept here so the two halves of the link stay together. The live video
+// clock is the PS DP video reference clock, which the block design routes
+// through the PL to vid_clk and dp_video_in_clk, so the DP driver still sets
+// the pixel rate.
+//
+// &zynqmp_dpsub {
+// 	clocks = <&zynqmp_clk TOPSW_LSBUS>, <&zynqmp_clk DP_AUDIO_REF>,
+// 		 <&zynqmp_clk DP_VIDEO_REF>;
+// 	clock-names = "dp_apb_clk", "dp_aud_clk", "dp_live_video_in_clk";
+// 	ports {
+// 		port@0 {
+// 			reg = <0>;
+// 			dpsub_live_in: endpoint {
+// 				remote-endpoint = <&vortex_video_out>;
+// 			};
+// 		};
+// 	};
+// };
