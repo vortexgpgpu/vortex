@@ -75,13 +75,27 @@ void cleanup() {
       vx_enqueue_dcr_write(queue, VX_DCR_DISP_VBLANK_ADDR1, 0, 0, nullptr, nullptr);
       vx_queue_finish(queue, VX_TIMEOUT_INFINITE);
     }
-    if (fb_a) vx_buffer_release(fb_a);
-    if (fb_b) vx_buffer_release(fb_b);
-    if (fb_c) vx_buffer_release(fb_c);
-    if (vblank_buffer) vx_buffer_release(vblank_buffer);
-    if (kernel)  vx_kernel_release(kernel);
-    if (module_) vx_module_release(module_);
-    if (queue)   vx_queue_release(queue);
+    if (fb_a) {
+      vx_buffer_release(fb_a);
+    }
+    if (fb_b) {
+      vx_buffer_release(fb_b);
+    }
+    if (fb_c) {
+      vx_buffer_release(fb_c);
+    }
+    if (vblank_buffer) {
+      vx_buffer_release(vblank_buffer);
+    }
+    if (kernel) {
+      vx_kernel_release(kernel);
+    }
+    if (module_) {
+      vx_module_release(module_);
+    }
+    if (queue) {
+      vx_queue_release(queue);
+    }
     vx_device_release(device);
   }
 }

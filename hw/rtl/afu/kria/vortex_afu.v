@@ -75,13 +75,20 @@ module vortex_afu #(
 );
     `STATIC_ASSERT(`VX_CFG_DISPLAY_ENABLED != 0, ("the Kria AFU needs VX_CFG_DISPLAY_ENABLE"))
 
-    // Each reset is registered once in its own domain.
-    reg reset_r = 1'b1;
+    // Each reset is registered once in its own domain, asserted from
+    // configuration until the first edge.
+    reg reset_r;
+    reg vid_reset_r;
+
+    initial begin
+        reset_r     = 1'b1;
+        vid_reset_r = 1'b1;
+    end
+
     always @(posedge ap_clk) begin
         reset_r <= ~ap_rst_n;
     end
 
-    reg vid_reset_r = 1'b1;
     always @(posedge vid_clk) begin
         vid_reset_r <= ~vid_rst_n;
     end
