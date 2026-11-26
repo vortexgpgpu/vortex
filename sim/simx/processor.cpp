@@ -434,14 +434,18 @@ bool ProcessorImpl::cycle() {
   // separately. A reset clears is_cycle_initialized_ so a back-to-back
   // kernel launch re-dispatches.
   if (!is_cycle_initialized_) {
-    this->launch_reset();
-    kmu_->start();
-    this->forward_delegated_launch();
-    is_cycle_initialized_ = true;
+    this->start_launch();
   }
   SimPlatform::instance().tick();
   perf_mem_latency_ += perf_mem_pending_reads_;
   return this->any_running();
+}
+
+void ProcessorImpl::start_launch() {
+  this->launch_reset();
+  kmu_->start();
+  this->forward_delegated_launch();
+  is_cycle_initialized_ = true;
 }
 
 int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
@@ -584,6 +588,10 @@ bool Processor::cp_llc_client() const {
 
 uint64_t Processor::cp_llc_size() const {
   return (CP_ON_L3 != 0) ? VX_CFG_L3_SIZE : VX_CFG_L2_SIZE;
+}
+
+void Processor::start_launch() {
+  impl_->start_launch();
 }
 
 void Processor::start_kmu() {
