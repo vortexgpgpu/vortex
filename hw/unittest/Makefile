@@ -23,6 +23,7 @@ all:
 	$(MAKE) -C mm_axi_arb
 	$(MAKE) -C cp_axi_path
 	$(MAKE) -C cp_dma
+	$(MAKE) -C display
 	$(MAKE) -C cp_llc_port
 	$(MAKE) -C stream_arb
 	$(MAKE) -C cp_core
@@ -59,6 +60,7 @@ run:
 	$(MAKE) -C mm_axi_arb run
 	$(MAKE) -C cp_axi_path run
 	$(MAKE) -C cp_dma run
+	$(MAKE) -C display run
 	$(MAKE) -C cp_llc_port run
 	$(MAKE) -C stream_arb run
 	$(MAKE) -C cp_core run
@@ -229,6 +231,7 @@ clean:
 	$(MAKE) -C cp_axil_regfile clean
 	$(MAKE) -C cp_axi_path clean
 	$(MAKE) -C cp_dma clean
+	$(MAKE) -C display clean
 	$(MAKE) -C cp_llc_port clean
 	$(MAKE) -C stream_arb clean
 	$(MAKE) -C mm_axi_arb clean

@@ -9,7 +9,7 @@
 # synthesizes, so both gates measure the same modules and a divergence between
 # them is meaningful rather than an artefact of two DUT lists.
 
-DUTS := cache core lmem tcu gfx gfxvm tex raster om rtu dxa tfu vm tensor top vortex
+DUTS := cache core lmem tcu gfx gfxvm tex raster om rtu dxa tfu vm tensor top vortex display
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -58,6 +58,10 @@ tex_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TEX_ENABLE
 raster_TOP := VX_raster_core_top
 raster_INC := -I$(UNITTEST_DIR)/raster_core
 raster_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_RASTER_ENABLE
+
+display_TOP := VX_display_top
+display_INC := -I$(UNITTEST_DIR)/display -I$(VORTEX_HOME)/hw/rtl/display -I$(VORTEX_HOME)/hw/rtl/mem
+display_CFG := -DVX_CFG_DISPLAY_ENABLE
 
 om_TOP := VX_om_core_top
 om_INC := -I$(UNITTEST_DIR)/om_core

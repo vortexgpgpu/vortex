@@ -29,10 +29,11 @@ constexpr uint32_t DISP_CTRL_HSYNC_HIGH  = 1u << 3;
 constexpr uint32_t DISP_CTRL_VSYNC_HIGH  = 1u << 4;
 
 bool mode_valid(const vx_display_mode_t& m) {
+    // A frame needs at least one blanking line: vblank is its first.
     return m.hdisplay > 0 && m.hdisplay <= m.hsync_start && m.hsync_start <= m.hsync_end
         && m.hsync_end <= m.htotal && m.htotal <= 0xFFFF
         && m.vdisplay > 0 && m.vdisplay <= m.vsync_start && m.vsync_start <= m.vsync_end
-        && m.vsync_end <= m.vtotal && m.vtotal <= 0xFFFF;
+        && m.vsync_end <= m.vtotal && m.vdisplay < m.vtotal && m.vtotal <= 0xFFFF;
 }
 
 uint32_t pack16(uint32_t lo, uint32_t hi) {

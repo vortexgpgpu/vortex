@@ -10,7 +10,7 @@
 # Add a DUT: append its name to DUTS and define the five variables. No new
 # directory, no dispatcher edit.
 
-DUTS := cache core cp dxa fpu gfx gfxvm issue lmem mem_unit tfu om raster rtu \
+DUTS := cache core cp display dxa fpu gfx gfxvm issue lmem mem_unit tfu om raster rtu \
         scope tcu tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
@@ -100,6 +100,10 @@ lmem_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache -I$(
 
 mem_unit_PRJ := VX_mem_unit_top
 mem_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/core -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/mem_unit
+
+display_PRJ := VX_display_top
+display_CFG := -DVX_CFG_DISPLAY_ENABLE
+display_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/display -I$(UNITTEST_DIR)/display
 
 om_PRJ := VX_om_core_top
 om_CFG := -DVX_CFG_EXT_OM_ENABLE

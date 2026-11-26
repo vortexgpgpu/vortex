@@ -32,6 +32,8 @@
 //     port i owns the i-th contiguous 1/N of device memory.
 //   * The CP's device master shares them with Vortex: at the AXI port when
 //     there is one, upstream of bank selection when there are several.
+//   * With VX_CFG_DISPLAY_ENABLE, the display engine's scanout master on its
+//     own port, m_axi_disp; it answers the display DCRs.
 //
 // Launch / DCR: driven solely by the CP through cp_gpu_if (start + DCR).
 // ============================================================================
@@ -103,6 +105,17 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
     output wire                                 s_axi_ctrl_bvalid,
     input  wire                                 s_axi_ctrl_bready,
     output wire [1:0]                           s_axi_ctrl_bresp,
+
+`ifdef VX_CFG_DISPLAY_ENABLE
+    // Display engine: scanout master and the video output on vid_clk
+    `GEN_AXI_DISP,
+    input  wire                                 vid_clk,
+    input  wire                                 vid_reset,
+    output wire [23:0]                          vid_rgb,
+    output wire                                 vid_de,
+    output wire                                 vid_hsync,
+    output wire                                 vid_vsync,
+`endif
 
     output wire                                 interrupt
 );
@@ -388,7 +401,8 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
     localparam CP_DMA_LLC = ((C_M_AXI_MEM_NUM_BANKS > 1) && ((CP_ON_L2 != 0) || (CP_ON_L3 != 0))) ? 1 : 0;
 
     VX_cp_core #(
-        .DMA_LLC_CLIENT (CP_DMA_LLC)
+        .DMA_LLC_CLIENT (CP_DMA_LLC),
+        .DISPLAY        (`VX_CFG_DISPLAY_ENABLED)
     ) cp_core (
         .clk        (clk),
         .reset      (subsys_reset),
@@ -461,14 +475,87 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
     assign interrupt = cp_interrupt;
 
     // ---- gpu_if → Vortex DCR (the CP is the sole DCR source) ----
-    assign dcr_req_valid = cp_gpu_if.dcr_req_valid;
+`ifdef VX_CFG_DISPLAY_ENABLE
+    // The display DCRs go to the display engine and never reach Vortex.
+    wire dcr_is_disp = (cp_gpu_if.dcr_req_addr >= VX_DCR_ADDR_WIDTH'(`VX_DCR_DISP_STATE_BEGIN))
+                    && (cp_gpu_if.dcr_req_addr <  VX_DCR_ADDR_WIDTH'(`VX_DCR_DISP_STATUS_END));
+    wire                         disp_rsp_valid;
+    wire [VX_DCR_DATA_WIDTH-1:0] disp_rsp_data;
+`else
+    wire dcr_is_disp = 1'b0;
+`endif
+    assign dcr_req_valid = cp_gpu_if.dcr_req_valid && !dcr_is_disp;
     assign dcr_req_rw    = cp_gpu_if.dcr_req_rw;
     assign dcr_req_addr  = cp_gpu_if.dcr_req_addr;
     assign dcr_req_data  = cp_gpu_if.dcr_req_data;
 
     assign cp_gpu_if.dcr_req_ready = 1'b1;          // Vortex DCR always accepts
+`ifdef VX_CFG_DISPLAY_ENABLE
+    assign cp_gpu_if.dcr_rsp_valid = dcr_rsp_valid || disp_rsp_valid;
+    assign cp_gpu_if.dcr_rsp_data  = disp_rsp_valid ? disp_rsp_data : dcr_rsp_data;
+`else
     assign cp_gpu_if.dcr_rsp_valid = dcr_rsp_valid;
     assign cp_gpu_if.dcr_rsp_data  = dcr_rsp_data;
+`endif
+`ifdef VX_CFG_DISPLAY_ENABLE
+    // ---- Display engine ----
+    // On the platform reset only: a device soft reset must not blank the screen.
+    VX_mem_axi_if #(
+        .ADDR_W (C_M_AXI_MEM_ADDR_WIDTH),
+        .DATA_W (C_M_AXI_MEM_DATA_WIDTH),
+        .ID_W   (C_M_AXI_MEM_ID_WIDTH)
+    ) disp_axi ();
+
+    VX_display #(
+        .ADDR_W      (C_M_AXI_MEM_ADDR_WIDTH),
+        .WORD_W      (C_M_AXI_MEM_DATA_WIDTH),
+        .ADDR_OFFSET (C_M_AXI_MEM_ADDR_WIDTH'(`PLATFORM_MEMORY_OFFSET))
+    ) display (
+        .clk           (clk),
+        .reset         (reset),
+        .dcr_req_valid (cp_gpu_if.dcr_req_valid && dcr_is_disp),
+        .dcr_req_rw    (cp_gpu_if.dcr_req_rw),
+        .dcr_req_addr  (cp_gpu_if.dcr_req_addr),
+        .dcr_req_data  (cp_gpu_if.dcr_req_data),
+        .dcr_rsp_valid (disp_rsp_valid),
+        .dcr_rsp_data  (disp_rsp_data),
+        .axi_m         (disp_axi),
+        .vid_clk       (vid_clk),
+        .vid_reset     (vid_reset),
+        .vid_rgb       (vid_rgb),
+        .vid_de        (vid_de),
+        .vid_hsync     (vid_hsync),
+        .vid_vsync     (vid_vsync)
+    );
+
+    assign m_axi_disp_awvalid = disp_axi.awvalid;
+    assign disp_axi.awready   = m_axi_disp_awready;
+    assign m_axi_disp_awaddr  = disp_axi.awaddr;
+    assign m_axi_disp_awid    = disp_axi.awid;
+    assign m_axi_disp_awlen   = disp_axi.awlen;
+    assign m_axi_disp_wvalid  = disp_axi.wvalid;
+    assign disp_axi.wready    = m_axi_disp_wready;
+    assign m_axi_disp_wdata   = disp_axi.wdata;
+    assign m_axi_disp_wstrb   = disp_axi.wstrb;
+    assign m_axi_disp_wlast   = disp_axi.wlast;
+    assign disp_axi.bvalid    = m_axi_disp_bvalid;
+    assign m_axi_disp_bready  = disp_axi.bready;
+    assign disp_axi.bid       = m_axi_disp_bid;
+    assign disp_axi.bresp     = m_axi_disp_bresp;
+    assign m_axi_disp_arvalid = disp_axi.arvalid;
+    assign disp_axi.arready   = m_axi_disp_arready;
+    assign m_axi_disp_araddr  = disp_axi.araddr;
+    assign m_axi_disp_arid    = disp_axi.arid;
+    assign m_axi_disp_arlen   = disp_axi.arlen;
+    assign disp_axi.rvalid    = m_axi_disp_rvalid;
+    assign m_axi_disp_rready  = disp_axi.rready;
+    assign disp_axi.rdata     = m_axi_disp_rdata;
+    assign disp_axi.rlast     = m_axi_disp_rlast;
+    assign disp_axi.rid       = m_axi_disp_rid;
+    assign disp_axi.rresp     = m_axi_disp_rresp;
+    `UNUSED_VAR ({disp_axi.awsize, disp_axi.awburst, disp_axi.arsize, disp_axi.arburst})
+`endif
+
     // Declared here, well before this first use (the implicit-net footgun);
     // computed next to the drain instances below.
     reg mem_idle_all;
