@@ -139,7 +139,7 @@ CRTC of the DisplayPort output:
   when the engine is already scanning out the new one. A pixel-format change
   is a modeset. Disabling the plane leaves the last frame up until the CRTC
   turns off.
-- **Vblank.** `enable_vblank` sets IRQ_ENABLE[0] over MMIO, and
+- **Vblank.** `enable_vblank` sets IRQ_MASK[0] over MMIO, and
   `disable_vblank` clears it. The interrupt handler clears IRQ_STATUS[0] by
   writing 1, calls `drm_crtc_handle_vblank()`, and completes the pending
   commit event once ACTIVE_ADDR shows the flip that commit made. That is the
@@ -167,7 +167,7 @@ engine at a time:
 - Nothing arbitrates beyond that. An app that presents while the plane has a
   framebuffer races the kernel's flips. A `vx_display_set_mode` with a
   timing other than the CRTC's breaks the link, because the DP stream timing
-  was set from the CRTC mode. IRQ_ENABLE belongs to the kernel. IRQ_STATUS is
+  was set from the CRTC mode. IRQ_MASK belongs to the kernel. IRQ_STATUS is
   shared: the kernel clears the vblank bit; apps pace on the vblank record,
   not on IRQ_STATUS.
 
@@ -203,7 +203,7 @@ display link (`xlnx,disp-bridge` and the graph port). The block design wires
   for 32 cycles per retired command, so the GIC sees the edge, and
   retirements within that window coalesce. `VXK_IOC_WAIT_IRQ` counts it; the
   runtime polls and does not depend on it.
-- GIC SPI 90, level-high: the display, `IRQ_STATUS & IRQ_ENABLE`, used by
+- GIC SPI 90, level-high: the display, `IRQ_STATUS & IRQ_MASK`, used by
   the KMS part for vblank.
 
 ### SMMU stream IDs

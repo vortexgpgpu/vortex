@@ -66,7 +66,7 @@
 #define DISP_VBLANK_ADDR0    0x308
 #define DISP_VBLANK_ADDR1    0x309
 #define DISP_BORDER          0x30A
-#define DISP_IRQ_ENABLE      0x30B
+#define DISP_IRQ_MASK      0x30B
 #define DISP_FRAME_COUNT     0x310
 #define DISP_ACTIVE_ADDR0    0x311
 #define DISP_ACTIVE_ADDR1    0x312
@@ -465,7 +465,7 @@ static int vxk_kms_enable_vblank(struct drm_crtc *crtc)
 	struct vxk_kms *kms = crtc_to_kms(crtc);
 
 	disp_write(kms, DISP_IRQ_STATUS, DISP_IRQ_VBLANK);
-	disp_write(kms, DISP_IRQ_ENABLE, DISP_IRQ_VBLANK);
+	disp_write(kms, DISP_IRQ_MASK, DISP_IRQ_VBLANK);
 	return 0;
 }
 
@@ -473,7 +473,7 @@ static void vxk_kms_disable_vblank(struct drm_crtc *crtc)
 {
 	struct vxk_kms *kms = crtc_to_kms(crtc);
 
-	disp_write(kms, DISP_IRQ_ENABLE, 0);
+	disp_write(kms, DISP_IRQ_MASK, 0);
 }
 
 static const struct drm_crtc_helper_funcs vxk_kms_crtc_helper_funcs = {
@@ -639,7 +639,7 @@ int vxk_kms_probe(struct platform_device *pdev, void __iomem *regs,
 		return irq;
 	}
 	kms->irq = irq;
-	disp_write(kms, DISP_IRQ_ENABLE, 0);
+	disp_write(kms, DISP_IRQ_MASK, 0);
 	disp_write(kms, DISP_IRQ_STATUS, DISP_IRQ_VBLANK);
 	ret = devm_request_irq(dev, irq, vxk_kms_irq, 0, "vortex-kria-display", kms);
 	if (ret) {
@@ -682,7 +682,7 @@ void vxk_kms_remove(struct vxk_kms *kms)
 	if (kms == NULL) {
 		return;
 	}
-	disp_write(kms, DISP_IRQ_ENABLE, 0);
+	disp_write(kms, DISP_IRQ_MASK, 0);
 	devm_free_irq(kms->dev, kms->irq, kms);
 	xlnx_drm_pipeline_exit(kms->master);
 	component_del(kms->dev, &vxk_kms_component_ops);
