@@ -13,6 +13,15 @@
 
 `include "vortex_afu.vh"
 
+// The top's constant AXI attributes; the bus models do not use them.
+`define KRIASIM_ATTR_UNUSED(p) \
+    `UNUSED_PIN (p``_awcache), \
+    `UNUSED_PIN (p``_arcache), \
+    `UNUSED_PIN (p``_awprot), \
+    `UNUSED_PIN (p``_arprot)
+
+`define KRIASIM_MEM_ATTR_UNUSED(i) `KRIASIM_ATTR_UNUSED(m_axi_mem_``i)
+
 module vortex_afu_shim #(
     parameter C_S_AXI_CTRL_ADDR_WIDTH = 16,
     parameter C_S_AXI_CTRL_DATA_WIDTH = 32,
@@ -75,6 +84,10 @@ module vortex_afu_shim #(
         `AXI_HOST_ARGS,
 
         `AXI_DISP_ARGS,
+
+        `MP_REPEAT (`AFU_MEM_PORTS, KRIASIM_MEM_ATTR_UNUSED, MP_COMMA),
+        `KRIASIM_ATTR_UNUSED(m_axi_host),
+        `KRIASIM_ATTR_UNUSED(m_axi_disp),
 
         .vid_clk   (vid_clk),
         .vid_rst_n (vid_rst_n),

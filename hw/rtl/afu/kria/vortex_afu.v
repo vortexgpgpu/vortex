@@ -13,6 +13,22 @@
 
 `include "vortex_afu.vh"
 
+// AXI memory attributes of a PS slave port, which the AFU's masters hold
+// constant: AxCACHE (Arm memory type) and AxPROT (non-secure data).
+`define KRIA_AXI_ATTR(p) \
+    output wire [3:0] p``_awcache, \
+    output wire [3:0] p``_arcache, \
+    output wire [2:0] p``_awprot, \
+    output wire [2:0] p``_arprot
+
+`define KRIA_AXI_MEM_ATTR(i) `KRIA_AXI_ATTR(m_axi_mem_``i)
+
+`define KRIA_AXI_MEM_ATTR_TIE(i) \
+    assign m_axi_mem_``i``_awcache = AXCACHE_DEVICE; \
+    assign m_axi_mem_``i``_arcache = AXCACHE_DEVICE; \
+    assign m_axi_mem_``i``_awprot  = AXPROT_NONSECURE; \
+    assign m_axi_mem_``i``_arprot  = AXPROT_NONSECURE
+
 // Kria (Zynq UltraScale+ SoC) AFU top. Every master is a PS slave port:
 // m_axi_mem_<i> and m_axi_disp to HP ports, m_axi_host to the coherent HPC
 // port, s_axi_ctrl from HPM0. The video output feeds the PS DisplayPort
@@ -32,12 +48,15 @@ module vortex_afu #(
 
     // AXI4 master interface, one per GPU memory port
     `MP_REPEAT (`AFU_MEM_PORTS, GEN_AXI_MEM, MP_COMMA),
+    `MP_REPEAT (`AFU_MEM_PORTS, KRIA_AXI_MEM_ATTR, MP_COMMA),
 
     // AXI4 host-memory master interface (CP command ring + host side of DMA)
     `GEN_AXI_HOST,
+    `KRIA_AXI_ATTR(m_axi_host),
 
     // Display engine scanout master
     `GEN_AXI_DISP,
+    `KRIA_AXI_ATTR(m_axi_disp),
 
     // AXI4-Lite slave interface
     input  wire                                 s_axi_ctrl_awvalid,
@@ -93,7 +112,27 @@ module vortex_afu #(
         vid_reset_r <= ~vid_rst_n;
     end
 
+    // Device memory and scanout are normal non-cacheable memory, on ports the
+    // CPU caches do not snoop. Host memory (the CP ring, completion and DMA
+    // staging) is write-back cacheable on the I/O-coherent HPC port, so the
+    // CPU's cached view and the CP's agree without cache maintenance.
+    localparam [3:0] AXCACHE_DEVICE   = 4'b0011;
+    localparam [3:0] AXCACHE_COHERENT = 4'b1111;
+    localparam [2:0] AXPROT_NONSECURE = 3'b010;
+
+    `MP_REPEAT (`AFU_MEM_PORTS, KRIA_AXI_MEM_ATTR_TIE, MP_SEMI);
+
+    assign m_axi_host_awcache = AXCACHE_COHERENT;
+    assign m_axi_host_arcache = AXCACHE_COHERENT;
+    assign m_axi_host_awprot  = AXPROT_NONSECURE;
+    assign m_axi_host_arprot  = AXPROT_NONSECURE;
+    assign m_axi_disp_awcache = AXCACHE_DEVICE;
+    assign m_axi_disp_arcache = AXCACHE_DEVICE;
+    assign m_axi_disp_awprot  = AXPROT_NONSECURE;
+    assign m_axi_disp_arprot  = AXPROT_NONSECURE;
+
     wire [23:0] vid_rgb;
+    wire        afu_interrupt;
 
     `AXI_MEM_BUSES (C_M_AXI_MEM_NUM_BANKS)
     `MP_REPEAT (`AFU_MEM_PORTS, AXI_MEM_TO_BUS, MP_SEMI);
@@ -140,8 +179,26 @@ module vortex_afu #(
         .vid_hsync          (vid_hsync),
         .vid_vsync          (vid_vsync),
 
-        .interrupt          (interrupt)
+        .interrupt          (afu_interrupt)
     );
+
+    // The AFU pulses its interrupt for one cycle per retired command; the GIC
+    // takes PL interrupts as edges sampled on its own clock, so the pulse is
+    // held long enough to be seen. Retirements within the window coalesce.
+    localparam IRQ_HOLD_CYCLES = 32;
+    reg [`CLOG2(IRQ_HOLD_CYCLES+1)-1:0] irq_hold_r;
+
+    always @(posedge ap_clk) begin
+        if (reset_r) begin
+            irq_hold_r <= '0;
+        end else if (afu_interrupt) begin
+            irq_hold_r <= IRQ_HOLD_CYCLES;
+        end else if (irq_hold_r != '0) begin
+            irq_hold_r <= irq_hold_r - 1'b1;
+        end
+    end
+
+    assign interrupt = (irq_hold_r != '0);
 
     assign vid_pixel = {vid_rgb[23:16], 4'b0, vid_rgb[15:8], 4'b0, vid_rgb[7:0], 4'b0};
 
