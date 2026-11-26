@@ -1,6 +1,7 @@
 include ../common.mk
 
-# HOST_ARCH selects the cross-compiler for non-native host builds.
+# HOST_ARCH selects the cross-compiler for non-native host builds; a CXX from
+# the environment (a cross toolchain with its sysroot) takes precedence.
 # Cross-arch outputs land in $(DESTDIR)/$(HOST_ARCH)/ alongside the
 # native build in $(DESTDIR)/, so both share the same dlopen target name.
 HOST_ARCH ?= x86_64
@@ -23,10 +24,14 @@ ifeq ($(HOST_ARCH),x86_64)
     CXX := g++
     OUT_DIR := $(DESTDIR)
 else ifeq ($(HOST_ARCH),aarch64)
-    CXX := aarch64-linux-gnu-g++
+    ifeq ($(origin CXX),default)
+        CXX := aarch64-linux-gnu-g++
+    endif
     OUT_DIR := $(DESTDIR)/aarch64
 else ifeq ($(HOST_ARCH),armhf)
-    CXX := arm-linux-gnueabihf-g++
+    ifeq ($(origin CXX),default)
+        CXX := arm-linux-gnueabihf-g++
+    endif
     OUT_DIR := $(DESTDIR)/armhf
 else
     $(error HOST_ARCH must be one of: x86_64, aarch64, armhf (got $(HOST_ARCH)))
