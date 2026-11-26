@@ -137,12 +137,12 @@ else ifeq ($(HOST_ARCH),aarch64)
     CXX := aarch64-linux-gnu-g++
     PROJECT_SUFFIX := -aarch64
     RT_LIB_DIR := $(VORTEX_RT_LIB)/aarch64
-    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat/build/Linux-aarch64-GCC/softfloat.a
+    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat_cross/aarch64/softfloat.a
 else ifeq ($(HOST_ARCH),armhf)
     CXX := arm-linux-gnueabihf-g++
     PROJECT_SUFFIX := -armhf
     RT_LIB_DIR := $(VORTEX_RT_LIB)/armhf
-    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat/build/Linux-armhf-GCC/softfloat.a
+    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat_cross/armhf/softfloat.a
 else
     $(error HOST_ARCH must be one of: x86_64, aarch64, armhf (got $(HOST_ARCH)))
 endif

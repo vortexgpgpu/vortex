@@ -12,14 +12,15 @@ softfloat:
 	SPECIALIZE_TYPE=RISCV SOFTFLOAT_OPTS="$(SOFTFLOAT_OPTS)" $(MAKE) -C $(SOFTFLOAT_DIR)
 	@echo '$(SOFTFLOAT_OPTS)' > softfloat.opts
 
-# softfloat for a cross-compiled host program (softfloat-aarch64 with CC and AR
-# naming the cross tools): the native build's options and specialization, so a
-# test's reference results do not depend on the host it runs on.
+# softfloat for a cross-compiled host program, in softfloat_cross/<arch>
+# (softfloat-aarch64, with CC and AR naming the cross tools): the native
+# build's options and specialization, so a test's reference results do not
+# depend on the host it runs on.
 softfloat-%:
-	mkdir -p softfloat/build/Linux-$*-GCC
-	cp softfloat/build/Linux-x86_64-GCC/platform.h softfloat/build/Linux-$*-GCC/
-	SPECIALIZE_TYPE=RISCV SOFTFLOAT_OPTS="$(SOFTFLOAT_OPTS)" $(MAKE) -C softfloat/build/Linux-$*-GCC \
-	  -f ../Linux-x86_64-GCC/Makefile \
+	mkdir -p softfloat_cross/$*
+	cp $(SOFTFLOAT_DIR)/platform.h softfloat_cross/$*/
+	SPECIALIZE_TYPE=RISCV SOFTFLOAT_OPTS="$(SOFTFLOAT_OPTS)" $(MAKE) -C softfloat_cross/$* \
+	  -f $(CURDIR)/$(SOFTFLOAT_DIR)/Makefile SOURCE_DIR=$(CURDIR)/softfloat/source \
 	  COMPILE_C='$(CC) -c -Werror-implicit-function-declaration -DSOFTFLOAT_FAST_INT64 $$(SOFTFLOAT_OPTS) $$(C_INCLUDES) -O2 -o $$@' \
 	  MAKELIB='$(AR) crs $$@'
 
