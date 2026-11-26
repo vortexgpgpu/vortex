@@ -81,9 +81,10 @@ def main() -> int:
     if os.path.exists(a.afu_dtsi):
         with open(a.afu_dtsi) as f:
             frag = f.read()
-        for prop, want in (("reg", reg), ("interrupts", irq)):
+        # the interrupt's trigger cell is the driver's to choose
+        for prop, want, n in (("reg", reg, None), ("interrupts", irq, 2)):
             got = cells(prop, frag)
-            if got != want:
+            if got is None or got[:n] != want[:n]:
                 print(f"merge_overlay: {a.afu_dtsi}: {prop} = {got}, the block design assigns {want}",
                       file=sys.stderr)
                 return 1

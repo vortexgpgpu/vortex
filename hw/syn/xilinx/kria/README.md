@@ -1,0 +1,64 @@
+# Kria platform flow
+
+Builds the Vortex AFU into a Zynq UltraScale+ block design for a Kria SoM
+(card descriptors with `flow = "kria"` under `../platforms`, today `kv260`) and
+packages it as a Kria app. Usage, outputs and on-board loading are in
+[docs/fpga_setup.md](../../../../docs/fpga_setup.md), "Synthesis for AMD Kria".
+
+| file | |
+|---|---|
+| `Makefile` | the flow: sources, vendor FP cores, block design, bitstream, app |
+| `kria_platform.tcl` | block design, synthesis, implementation, reports, XSA |
+| `kria_platform.xdc` | pixel clock and its asynchrony to the kernel clock |
+| `pre_opt_hook.tcl` | hierarchical utilization; removal of output-less black boxes |
+| `package_app.sh` | `.bit.bin` (bootgen), overlay (sdtgen + lopper + AFU fragment), `shell.json` |
+| `merge_overlay.py` | replaces lopper's AFU node with the driver's fragment, checked against the design |
+
+## What a Kria app does and does not configure
+
+`xmutil loadapp` programs the PL and applies the overlay. It does not rerun
+the PS initialization: the PS keeps the configuration of the board's boot
+firmware. Of the PS settings in this block design only those the overlay
+carries reach the board, namely the PL clocks and the AFI port widths
+(`afi0` node, `config-afi`). Everything `psu_init` would write is lost.
+
+- **Scanout QoS (HP2).** The display master reads through `S_AXI_HP2_FPD`
+  (AFI FM4). Its read and write QoS are the AFI FM registers RDQoS
+  (`0xFD3A0008`, bits [3:0]) and WRQoS (`0xFD3A001C`, bits [3:0]), reset 0.
+  The kernel driver raises them for the display port. The DDR controller's
+  port classes (`DDR_QOS_CTRL` `PORT_TYPE` at `0xFD090000`; HP1 and HP2
+  share DDRC port 4) are boot-firmware settings as well.
+  Measured with Vivado 2025.2: enabling `PSU__DDR_QOS_*` in the PS only
+  changes `psu_init`, so it is not set here.
+- **HPC0 coherency.** The host master (`m_axi_host`, CP ring and DMA) goes to
+  `S_AXI_HPC0_FPD` with AxCACHE `1111` and AxPROT `010`. The block design
+  checks that every AFU master comes out of interface inference with its
+  AxCACHE and AxPROT signals. It also sets `PSU__AFI0_COHERENCY = 1`, which
+  marks HPC0 coherent in the hardware description but generates no register
+  writes in `psu_init`. Snooping also needs the CCI-400 to accept snoops from
+  the HPC slave interface and the transactions to be broadcast as outer
+  shareable (UG1085, "Cache Coherency"). Both are PS-side settings of the boot
+  firmware, so check them on the board before relying on coherent host memory.
+
+## Address map
+
+`s_axi_ctrl` is at `0xA000_0000` (64 KB) from HPM0_FPD. The AFU's masters
+issue device addresses that the PS SMMU translates (IOVA = device address).
+The block design's address editor lists the PS segments those masters can
+reach (DDR low and high, OCM, QSPI), but IOVAs need not fall inside them. A
+1x1 SmartConnect is generated without a decode-error path
+(`C_SUPPORTS_READ_DECERR` and `C_SUPPORTS_WRITE_DECERR` are 0 in its MMU), so
+it forwards every address to the PS port. Confirm on the board that
+transactions outside the listed segments reach the SMMU.
+
+## Clock-domain crossings
+
+The kernel clock (MMCM `clk_out1`) and the pixel clock (`dp_video_clk`) are
+asynchronous clock groups. The routed design's `report_cdc` is
+`bin/cdc_summary.rpt` (`bin/cdc_details.rpt` has the details). It shows:
+
+- the display engine's Gray-pointer and toggle crossings as safe;
+- "1-bit unknown" (CDC-1) and "multi-bit unknown" (CDC-4) endpoints only on
+  the display mode registers (timing, format, polarity, border). These
+  registers are quasi-static: the driver writes them while the engine is
+  disabled.

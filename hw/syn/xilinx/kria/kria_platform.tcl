@@ -107,10 +107,15 @@ if {$mem_ports > 1} {
 }
 set_property -dict $ps_cfg $ps
 
-# Scanout must not starve behind the GPU: the display master's port (HP2)
-# reads and writes at the highest AFI QoS the DDR controller arbitrates on.
-set_property -dict [list CONFIG.PSU__DDR_QOS_ENABLE {1} \
-  CONFIG.PSU__DDR_QOS_HP2_RDQOS {15} CONFIG.PSU__DDR_QOS_HP2_WRQOS {15}] $ps
+# HPC0 is the I/O-coherent port: the host master's transactions are snooped
+# (the AFU marks them AxCACHE 1111, AxPROT 010).
+#
+# A Kria app inherits the PS configuration of the board's boot firmware: of
+# the PS settings here only the AFI port widths reach the board (through the
+# overlay); psu_init register settings such as DDR QoS never do. Scanout
+# priority on HP2 (AFIFM4 RDQoS/WRQoS) is therefore set by the driver, not
+# here.
+set_property CONFIG.PSU__AFI0_COHERENCY {1} $ps
 
 # Kernel clock and its reset.
 set clk_wiz [create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wiz clk_wiz]
@@ -140,6 +145,17 @@ set afu [create_bd_cell -type module -reference vortex_afu afu]
 set busifs {s_axi_ctrl m_axi_host m_axi_disp}
 for {set i 0} {$i < $mem_ports} {incr i} { lappend busifs m_axi_mem_$i }
 set_property CONFIG.ASSOCIATED_BUSIF [join $busifs :] [get_bd_pins afu/ap_clk]
+
+# The PS ports take their memory attributes from the AFU: every master must
+# have come out of interface inference with its AxCACHE and AxPROT.
+foreach bif [lsearch -all -inline $busifs m_axi_*] {
+  set intf [get_bd_intf_pins afu/$bif]
+  foreach attr {HAS_CACHE HAS_PROT} {
+    if {[get_property CONFIG.$attr $intf] != 1} {
+      error "\[KRIA\] afu/$bif has no [string range $attr 4 end] signals; the PS port would see default attributes"
+    }
+  }
+}
 
 connect_bd_net $kclk [get_bd_pins afu/ap_clk]
 connect_bd_net [get_bd_pins rst/peripheral_aresetn] [get_bd_pins afu/ap_rst_n]
