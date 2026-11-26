@@ -1387,6 +1387,32 @@ them themselves. Only the CIRCT models, Beacon and Foldsim, elaborate them
 with CIRCT; `circt_elaborate.sh` writes a `<netlist>.memories.rpt` listing the
 RAMs that still read combinationally.
 
+### VX_async_ram
+
+**File:** `VX_async_ram.sv`  
+**Purpose:** Simple dual-port RAM whose write and read ports run on independent clocks — the storage of a clock-crossing FIFO.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `DATAW` | 1 | Data width in bits |
+| `SIZE` | 1 | Number of entries |
+| `LUTRAM` | 0 | Force distributed RAM |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `wclk` | input | 1 | Write clock |
+| `write` / `waddr` / `wdata` | input | 1 / ADDRW / DATAW | Write port, on `wclk` |
+| `rclk` | input | 1 | Read clock |
+| `read` / `raddr` | input | 1 / ADDRW | Read port, on `rclk` |
+| `rdata` | output | DATAW | `ram[raddr]` as of the last `rclk` edge with `read` high |
+
+**Features:**
+- Registered-data read: block RAM by its size (`FORCE_BRAM`), or distributed RAM with `LUTRAM`
+- No reset and no read-during-write rule: the two ports never share a clock, so a caller must not read an entry it is writing
+- The v3.0.3 CIRCT read-retiming pass used by Beacon expects a memory's reads on its write clock and rejects the block-RAM hint here; Vivado infers a true dual-clock block RAM
+
+---
+
 ### VX_fifo_queue
 
 **File:** `VX_fifo_queue.sv`  
@@ -1420,6 +1446,36 @@ RAMs that still read combinationally.
 - Configurable almost-full and almost-empty thresholds for flow control
 - Backed by `VX_dp_ram` for efficient storage
 - Optional output register for timing
+
+---
+
+### VX_async_fifo
+
+**File:** `VX_async_fifo.sv`  
+**Purpose:** FIFO between two unrelated clock domains.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `DATAW` | 1 | Data width |
+| `DEPTH` | 16 | Entries; a power of two, at least 4 |
+| `STAGES` | 2 | Synchronizer flip-flops per pointer bit |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `wclk`, `wreset` | input | 1 | Write clock and its synchronous reset |
+| `push`, `data_in` | input | 1, DATAW | Enqueue (ignored when full) |
+| `full` | output | 1 | No free entry, as the write side sees it |
+| `wr_space` | output | CLOG2(DEPTH)+1 | Free entries, as the write side sees it |
+| `rclk`, `rreset` | input | 1 | Read clock and its synchronous reset |
+| `pop` | input | 1 | Consume `data_out` |
+| `data_out` | output | DATAW | Head entry, valid while `empty` is low |
+| `empty` | output | 1 | No entry at the head |
+
+**Features:**
+- Gray-coded pointers cross through `VX_cdc_sync`; each side converts the other's pointer back to binary in a register, so `full` and `wr_space` are conservative by a few cycles and a write-side credit counter can trust them
+- First-word fall-through: the read port of `VX_async_ram` is the output register
+- Both resets must be asserted together, as at power-on; there is no flush port, so a client that abandons entries tags them and drops them on the read side (see `VX_display`)
+- Constraint: the two clocks are declared asynchronous; the synchronizer flops carry `ASYNC_REG`
 
 ---
 
@@ -1690,6 +1746,29 @@ Simple combinational modules for bit-level data manipulation.
 ## 12. Synchronization and Timing
 
 Modules for clock management, reset distribution, and edge detection.
+
+### VX_cdc_sync
+
+**File:** `VX_cdc_sync.sv`  
+**Purpose:** Multi-flop synchronizer bringing a signal into `clk`'s domain.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `DATAW` | 1 | Bits, each synchronized independently |
+| `STAGES` | 2 | Flip-flops in the chain (at least 2) |
+| `INIT` | 0 | Value held in reset |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `clk`, `reset` | input | 1 | Destination clock and its reset |
+| `data_in` | input | DATAW | Signal from another clock domain |
+| `data_out` | output | DATAW | Synchronized signal |
+
+**Features:**
+- `ASYNC_REG` on the chain so Vivado places the flops together and reports MTBF
+- Safe for levels, toggles and Gray codes only: a multi-bit value whose bits change together can be captured half-old, half-new
+
+---
 
 ### VX_clockgate
 

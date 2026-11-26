@@ -69,7 +69,25 @@ hatch" lets a caller pre-program the KMU PC/ARG DCRs directly.
 
 ---
 
-## 3. Proposed but not yet implemented
+## 3. Additive surface: display
+
+Added without changing any existing shape (§1), for devices that report
+`VX_CAPS_DISPLAY` (a display engine; see [`kria_port.md`](kria_port.md) §3, §5):
+
+| Entry point | What it does |
+|---|---|
+| `vx_display_set_mode(q, mode, format, …)` | One queue-ordered CP batch: disable, program a DRM-style `vx_display_mode_t`, enable with `VX_DISPLAY_FORMAT_XRGB8888` or `_RGB565`; `mode == NULL` turns the output off |
+| `vx_enqueue_present(q, buf, offset, pitch, …)` | One queue-ordered CP batch: a system-scope cache flush, then the scanout DCRs; the flip takes effect at the next vblank, so a frame is never shown before the queue's prior work has written it |
+| `vx_display_get_status(q, &status)` | Frame count, active address, the CRC of the last frame and the underflow count, read after the queue's prior work |
+| `vx_display_crc(pixels, w, h, pitch, format)` | The CRC the engine reports for those pixels, computed on the host |
+
+The status CRC is the display analogue of a pipe CRC (KMS/IGT): a test renders,
+presents, and compares the engine's CRC with `vx_display_crc` of the same
+buffer, on every target, without capturing video.
+
+---
+
+## 4. Proposed but not yet implemented
 
 The API ships the locked post-removal shape directly (no deprecation-shim
 transition window was used). Deferred, out-of-scope-by-design:
