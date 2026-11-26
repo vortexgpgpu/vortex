@@ -1,0 +1,51 @@
+# Kria KV260 platform model (kriasim): the Kria AFU top in Verilator, with
+# every AXI master on one shared memory, the display master and video output,
+# and the kv260 card's platform CONFIGS. The runtime backs device ranges
+# through the IOMMU map/unmap HAL on this platform, so these cases also cover
+# that path. The display case checks the engine's frame CRCs against the host
+# reference while the model's video sink checks the timing on the pins.
+category: kria
+defaults:
+  xlen:
+  - 32
+  tier: smoke
+tests:
+- id: demo
+  via: blackbox
+  drivers:
+  - kria
+  app: demo
+- id: vecadd
+  via: blackbox
+  drivers:
+  - kria
+  app: vecadd
+- id: sgemm
+  via: blackbox
+  drivers:
+  - kria
+  app: sgemm
+  args: -n16
+- id: display
+  via: blackbox
+  drivers:
+  - kria
+  app: display
+- id: printf
+  via: blackbox
+  drivers:
+  - kria
+  app: printf
+  tier: full
+- id: dogfood
+  via: blackbox
+  drivers:
+  - kria
+  app: dogfood
+  tier: full
+- id: flush_coherence
+  via: blackbox
+  drivers:
+  - kria
+  app: flush_coherence
+  tier: full

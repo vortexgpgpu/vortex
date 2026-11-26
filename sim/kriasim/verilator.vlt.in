@@ -1,0 +1,13 @@
+`verilator_config
+
+lint_off -rule BLKANDNBLK -file "@VORTEX_HOME@/third_party/cvfpu/*"
+lint_off -rule UNOPTFLAT -file "@VORTEX_HOME@/third_party/cvfpu/*"
+lint_off -file "@VORTEX_HOME@/third_party/cvfpu/*"
+
+lint_off -rule BLKANDNBLK -file "@VORTEX_HOME@/third_party/hardfloat/*"
+lint_off -rule UNOPTFLAT -file "@VORTEX_HOME@/third_party/hardfloat/*"
+lint_off -file "@VORTEX_HOME@/third_party/hardfloat/*"
+
+// The platform top registers its incoming resets with a power-on value, which
+// FPGA flops hold from configuration; the waiver is scoped to that file.
+lint_off -rule PROCASSINIT -file "@VORTEX_HOME@/hw/rtl/afu/kria/vortex_afu.v"

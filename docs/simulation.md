@@ -125,6 +125,33 @@ advanced no cycle for that long, or for 60 s when it is unset. At exit the runti
 and how busy each threaded class was. The design is
 [designs/foldsim.md](designs/foldsim.md).
 
+### Kria KV260 (kriasim)
+
+The `kria` driver runs Vortex on the AMD Kria KV260 (Zynq UltraScale+), where
+the GPU shares system memory with the A53 host behind the SMMU. Device
+addresses are IOVAs: the runtime backs every device range through the HAL's
+`dev_mem_map`/`dev_mem_unmap` before the device touches it, and the kernel
+driver (`sw/driver/kria`, `/dev/vortex-kria0`) maps them into its IOMMU domain.
+
+| target | what runs | built by |
+|---|---|---|
+| `kriasim` (default) | the Kria AFU top in Verilator, in-process | the run itself, with the kv260 card's platform `CONFIGS` |
+| `hw` | the image on the board, through the kernel driver | the Kria Vivado flow; the runtime is cross-built with `HOST_ARCH=aarch64` |
+
+kriasim reuses the xrtsim bus models with two platform switches: every AXI
+master (device ports, display, CP host port) reaches one shared memory, and the
+display master and video output are modeled. `vid_clk` runs at the AXI clock
+divided by `KRIASIM_PIXEL_DIV` (default 2). A video sink on the pins checks
+that the timing stays stable while the output runs, computes each frame's CRC
+as the display engine does, and with `VORTEX_DISPLAY_DUMP=<dir>` writes
+`frame_<N>.ppm` (N counts the frames the sink saw) for each frame whose CRC
+changed.
+
+```bash
+./ci/blackbox.sh --driver=kria --app=sgemm --args="-n16"
+VORTEX_DISPLAY_DUMP=$PWD/frames ./ci/blackbox.sh --driver=kria --app=display
+```
+
 ### How to Test (using `blackbox.sh`)
 
 Running tests under specific drivers (rtlsim,simx,fpga) is done using the script named `blackbox.sh` located in the `ci` folder. Running command `./ci/blackbox.sh --help` from the Vortex root directory will display the following command line arguments for `blackbox.sh`:
@@ -135,7 +162,7 @@ Running tests under specific drivers (rtlsim,simx,fpga) is done using the script
 - *Threads* - used to specify the number of threads (smallest unit of computation) within a configuration.
 - *L2cache* - used to enable the shared l2cache among the Vortex cores.
 - *L3cache* - used to enable the shared l3cache among the Vortex clusters.
-- *Driver* - used to specify which driver to run the Vortex simulation (either rtlsim, opae, xrt, simx, firesim, foldsim).
+- *Driver* - used to specify which driver to run the Vortex simulation (either rtlsim, opae, xrt, aved, kria, simx, firesim, foldsim).
 - *Debug* - used to enable debug mode for the Vortex simulation.
 - *Perf* - used to enable the detailed performance counters within the Vortex simulation.
 - *App* - used to specify which test/benchmark to run in the Vortex simulation. The main choices are vecadd, sgemm, basic, demo, and dogfood. Other tests/benchmarks are located in the `/benchmarks/opencl` folder though not all of them work wit the current version of Vortex.
