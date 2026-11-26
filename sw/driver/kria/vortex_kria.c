@@ -33,6 +33,7 @@
 #include <linux/version.h>
 #include <linux/wait.h>
 
+#include "vortex_kria_kms.h"
 #include "vortex_kria_uapi.h"
 
 #define VXK_NAME          "vortex-kria"
@@ -59,6 +60,7 @@ struct vxk_dev {
 	atomic_t             opened;
 	atomic64_t           irq_count;
 	wait_queue_head_t    irq_wait;
+	struct vxk_kms      *kms;
 };
 
 // Physically contiguous pages backing part of a range, split into order-0
@@ -544,6 +546,7 @@ static int vxk_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 	vdev->dev = dev;
+	platform_set_drvdata(pdev, vdev);
 	atomic_set(&vdev->opened, 0);
 	atomic64_set(&vdev->irq_count, 0);
 	init_waitqueue_head(&vdev->irq_wait);
@@ -613,8 +616,14 @@ static int vxk_probe(struct platform_device *pdev)
 		return irq;
 	}
 
+	ret = vxk_kms_probe(pdev, &vdev->kms);
+	if (ret) {
+		return ret;
+	}
+
 	vdev->id = ida_alloc(&vxk_ida, GFP_KERNEL);
 	if (vdev->id < 0) {
+		vxk_kms_remove(vdev->kms);
 		return vdev->id;
 	}
 	snprintf(vdev->name, sizeof(vdev->name), VXK_NAME "%d", vdev->id);
@@ -625,9 +634,9 @@ static int vxk_probe(struct platform_device *pdev)
 	ret = misc_register(&vdev->misc);
 	if (ret) {
 		ida_free(&vxk_ida, vdev->id);
+		vxk_kms_remove(vdev->kms);
 		return ret;
 	}
-	platform_set_drvdata(pdev, vdev);
 	dev_info(dev, "/dev/%s: registers %pa+0x%llx, irq %d\n", vdev->name,
 		 &vdev->regs_phys, (unsigned long long)vdev->regs_size, irq);
 	return 0;
@@ -639,6 +648,14 @@ static void vxk_remove(struct platform_device *pdev)
 
 	misc_deregister(&vdev->misc);
 	ida_free(&vxk_ida, vdev->id);
+	vxk_kms_remove(vdev->kms);
+}
+
+struct vxk_kms *vxk_kms_from_dev(struct device *dev)
+{
+	struct vxk_dev *vdev = dev_get_drvdata(dev);
+
+	return vdev ? vdev->kms : NULL;
 }
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 0)
