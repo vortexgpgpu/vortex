@@ -1,5 +1,9 @@
 # FPGA Startup and Configuration Guide
 
+For the AMD Kria KV260 (a Zynq UltraScale+ SoC with HDMI/DisplayPort output),
+see [kria_setup.md](kria_setup.md): it has its own flow, runtime backend and
+kernel driver.
+
 ## Gaining Access to FPGA's with CRNCH
 If you are associated with Georgia Tech (or related workshops) you can use CRNCH's server to gain remote access to FPGA's. Otherwise, you can skip to the Xilinx or Intel (Altera) synthesis steps below.
 

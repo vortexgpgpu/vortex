@@ -259,16 +259,28 @@ int main(int argc, char *argv[]) {
     }
   }
 
+  // Monitor resolutions use their CEA/VESA timing, which a real display link
+  // needs; other sizes a short-blanking mode that keeps simulation quick.
   vx_display_mode_t mode = {};
-  mode.hdisplay    = width;
-  mode.hsync_start = width + 4;
-  mode.hsync_end   = width + 8;
-  mode.htotal      = width + 16;
-  mode.vdisplay    = height;
-  mode.vsync_start = height + 2;
-  mode.vsync_end   = height + 4;
-  mode.vtotal      = height + 8;
-  mode.flags       = VX_DISPLAY_FLAG_HSYNC_HIGH;
+  if (width == 640 && height == 480) {
+    mode = {640, 656, 752, 800, 480, 490, 492, 525, 0};
+  } else if (width == 1280 && height == 720) {
+    mode = {1280, 1390, 1430, 1650, 720, 725, 730, 750,
+            VX_DISPLAY_FLAG_HSYNC_HIGH | VX_DISPLAY_FLAG_VSYNC_HIGH};
+  } else if (width == 1920 && height == 1080) {
+    mode = {1920, 2008, 2052, 2200, 1080, 1084, 1089, 1125,
+            VX_DISPLAY_FLAG_HSYNC_HIGH | VX_DISPLAY_FLAG_VSYNC_HIGH};
+  } else {
+    mode.hdisplay    = width;
+    mode.hsync_start = width + 4;
+    mode.hsync_end   = width + 8;
+    mode.htotal      = width + 16;
+    mode.vdisplay    = height;
+    mode.vsync_start = height + 2;
+    mode.vsync_end   = height + 4;
+    mode.vtotal      = height + 8;
+    mode.flags       = VX_DISPLAY_FLAG_HSYNC_HIGH;
+  }
 
   RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_BORDER, BORDER_RGB, 0, nullptr, nullptr));
   RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_VBLANK_ADDR1, uint32_t(vblank_addr >> 32), 0, nullptr, nullptr));

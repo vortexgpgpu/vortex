@@ -327,7 +327,9 @@ the deep-dive docs linked in the intro
 side (vortexpipe driver, on-device front end, CP orchestration) in
 [`graphics_software_stack.md`](graphics_software_stack.md),
 [`vortexpipe_architecture.md`](vortexpipe_architecture.md), and
-[`command_processor.md`](command_processor.md).
+[`command_processor.md`](command_processor.md). Scanout of the finished frame to
+a monitor — the display engine beside the CP, its present path and the KV260
+platform that uses it — is in [`kria_port.md`](kria_port.md).
 
 **Superseded / rejected directions** (recorded to avoid revival): the
 `vx_rast` pull + `pos_mask==0` sentinel + per-`(warp,pid,lane)` CSR latch

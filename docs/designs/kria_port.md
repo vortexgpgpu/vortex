@@ -1,0 +1,544 @@
+# Kria KV260 Port and Display Engine — Design
+
+**Scope:** Vortex on the AMD Kria KV260 Vision AI Starter Kit, a Zynq
+UltraScale+ SoC, as a graphics GPU that drives an HDMI or DisplayPort monitor.
+This document covers:
+
+- the display engine, a new generic GPU block
+  ([`hw/rtl/display/`](../../hw/rtl/display/)), and its functional twin
+  ([`sim/common/display_engine.cpp`](../../sim/common/display_engine.cpp));
+- the Kria AFU top ([`hw/rtl/afu/kria/`](../../hw/rtl/afu/kria/)), the KV260
+  card descriptor and the Vivado block-design flow
+  ([`hw/syn/xilinx/kria/`](../../hw/syn/xilinx/kria/));
+- device memory on an SoC: translation by the PS SMMU, the runtime HAL hook
+  and the kernel driver ([`sw/driver/kria/`](../../sw/driver/kria/));
+- the runtime display API and the `kria` backend
+  ([`sw/runtime/kria/`](../../sw/runtime/kria/));
+- `kriasim`, the whole Kria AFU in Verilator
+  ([`sim/kriasim/`](../../sim/kriasim/)).
+
+How to build and run it, including the two demos, is in
+[`docs/kria_setup.md`](../kria_setup.md).
+
+Terminology used throughout this document:
+
+- **PS / PL** — the SoC's processing system (four Cortex-A53, DDR controller,
+  DisplayPort controller, SMMU) and programmable logic (the FPGA fabric).
+- **Display engine** — `VX_display`, the RTL scanout CRTC.
+- **Display twin** — `vortex::DisplayEngine`, its C++ functional model, which
+  the simx and rtlsim backends tick next to the emulation CP.
+- **Device address** — an address in Vortex's own 32-bit (XLEN 32) memory map.
+  On the Kria it is also the IOVA the SMMU translates.
+
+---
+
+## 1. Architecture overview
+
+![Vortex on the Kria KV260](../assets/img/kria_system_architecture.svg)
+
+The GPU is in the PL; its memory and its display are the PS's. Every AFU master
+is a PS slave port: the two memory banks on `S_AXI_HP0/HP1_FPD`, the display
+engine's scanout master on `HP2`, and the CP's host master on the I/O-coherent
+`HPC0`. The A53s reach the AFU's registers through `M_AXI_HPM0_FPD`.
+
+The board fixes two design decisions:
+
+- **HDMI is the PS's.** The KV260 carrier drives both J6 (DisplayPort) and J5
+  (HDMI, through a DP-to-HDMI splitter) from the PS DisplayPort controller. The
+  SOM's PL transceivers are not on these connectors. A PL design reaches the
+  screen through the controller's **live video input**: a pixel bus
+  (`dp_live_video_in_pixel1[35:0]`, `hsync`, `vsync`, `de`) on a pixel clock
+  the PS generates (`dp_video_ref_clk`, from the video PLL). The display engine
+  produces timing and pixels; the PS serializes them, as a display PHY does on
+  any SoC.
+- **Memory is shared and translated.** The 4 GB of DDR4 belong to Linux. Vortex
+  keeps its full 32-bit device address map, and each range it uses is backed with
+  system pages on demand and mapped at IOVA = device address in an IOMMU domain
+  (§4).
+
+### 1.1 Board facts
+
+| Item | Value |
+|---|---|
+| Part | `xck26-sfvc784-2LV-c`: 117,120 LUTs, 234,240 FFs, 144 BRAM36, 64 URAM, 1,248 DSP |
+| CPU | 4× Cortex-A53, Kria Ubuntu 24.04 |
+| DDR | 4 GB, 64-bit DDR4-2400, 19.2 GB/s peak, shared by CPU, GPU and scanout |
+| PL ports | HP0–3 and HPC0/1, 128-bit; HPM0_FPD for control |
+| Kernel clock | 200 MHz from a Clocking Wizard (`pl_clk0` alone gives 187.5 MHz for a 200 MHz request) |
+| Pixel clock | `dp_video_ref_clk`, set by Linux per mode: 74.25 MHz at 720p60, 148.5 MHz at 1080p60 |
+
+### 1.2 Configuration
+
+| Knob | Where | Meaning |
+|---|---|---|
+| `VX_CFG_DISPLAY_ENABLE` | `VX_config.toml` `[platform]`, default off | Instantiate the display engine in `VX_afu_wrap`; the CP reports it in `CP_DEV_CAPS[29]` |
+| `kv260` card | [`hw/syn/xilinx/platforms/kv260.toml`](../../hw/syn/xilinx/platforms/kv260.toml), flow `kria` | Two memory banks, 32-bit device addresses, no interleave, no memory offset, display on, 200 MHz |
+
+`gen_platform.py --flow=kria --card=kv260 --emit=mk` turns the card into the
+CONFIGS both the Vivado flow and kriasim use:
+
+```make
+override CONFIGS += -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_PLATFORM_MEMORY_ADDR_WIDTH=32
+override CONFIGS += -DVX_CFG_PLATFORM_MEMORY_INTERLEAVE=0
+override CONFIGS += -DVX_CFG_DISPLAY_ENABLE
+DEVICE ?= xck26-sfvc784-2LV-c
+KERNEL_FREQ ?= 200
+```
+
+The XRT and AVED tops reject `VX_CFG_DISPLAY_ENABLE` with a static assertion:
+their platforms have no video output.
+
+---
+
+## 2. The Kria AFU
+
+### 2.1 Ports
+
+[`hw/rtl/afu/kria/vortex_afu.v`](../../hw/rtl/afu/kria/vortex_afu.v) is a thin
+top, like the XRT and AVED ones, around the shared
+[`VX_afu_wrap`](../../hw/rtl/afu/common/VX_afu_wrap.sv):
+
+| Port | Width | Connects to |
+|---|---|---|
+| `ap_clk`, `ap_rst_n` | 1 | Clocking Wizard output, its `proc_sys_reset` |
+| `s_axi_ctrl_*` | 16-bit AXI-Lite | `M_AXI_HPM0_FPD` at `0xA000_0000`, 64 KB |
+| `m_axi_mem_0_*`, `m_axi_mem_1_*` | 64-bit address, 512-bit data | `S_AXI_HP0_FPD`, `S_AXI_HP1_FPD` |
+| `m_axi_host_*` | 64-bit address, 512-bit data | `S_AXI_HPC0_FPD` (coherent) |
+| `m_axi_disp_*` | 64-bit address, 512-bit data | `S_AXI_HP2_FPD` |
+| `vid_clk`, `vid_rst_n` | 1 | `dp_video_ref_clk`, its `proc_sys_reset` |
+| `vid_pixel[35:0]`, `vid_hsync`, `vid_vsync`, `vid_de` | 36 + 3 | `dp_live_video_in_*` |
+| `interrupt` | 1 | `pl_ps_irq0` |
+| `m_axi_*_{aw,ar}cache`, `m_axi_*_{aw,ar}prot` | 4, 3 | constants: see below |
+
+SmartConnects convert each 512-bit master to the PS's 128-bit ports. The
+register window keeps the layout of the other AFUs: `0x0000` the AFU control
+block, `0x1000` the CP regfile. Each reset is registered once in its own clock
+domain. The video port packs each 8-bit component into the upper bits of a
+12-bit field, `{R,4'b0,G,4'b0,B,4'b0}`, as the live input takes it.
+
+**AXI attributes.** HPC0 snoops the CPU caches only for cacheable transactions,
+so the CP's host master drives `AxCACHE = 0b1111` (write-back, allocate): the
+ring, the completion slot and DMA staging are coherent with the CPU without cache
+maintenance. The memory banks and scanout drive `0b0011` (normal non-cacheable)
+on the non-snooping HP ports. Every master drives `AxPROT = 0b010` (non-secure
+data), as Linux's own masters do.
+
+**Interrupt.** The CP pulses its interrupt for one cycle per retired command.
+The GIC takes PL interrupts as edges sampled on its own clock, so the top holds
+the pulse for 32 cycles; retirements within the window coalesce into one edge.
+The runtime polls `Q_SEQNUM` and does not depend on the interrupt; the driver
+exposes it as `VXK_IOC_WAIT_IRQ`.
+
+**Addressing.** The card selects two banks without interleaving, so
+`m_axi_mem_i` carries the device addresses of half *i* unchanged (`VX_afu_wrap`
+emits a port's addresses as-is when `PLATFORM_MEMORY_INTERLEAVE` is 0) and
+`PLATFORM_MEMORY_OFFSET` is 0. Every master therefore emits device addresses,
+and one IOVA map serves all of them (§4).
+
+### 2.2 DCR routing
+
+The CP's DCR bus is the display engine's register interface. With
+`VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap` decodes the request address:
+
+- `[VX_DCR_DISP_STATE_BEGIN, VX_DCR_DISP_STATUS_END)` = `0x300–0x314` goes to
+  the display engine, and `dcr_req_valid` to Vortex is held low;
+- every other address goes to Vortex as before;
+- `dcr_rsp_valid` is the OR of both responders, and the data comes from the one
+  that answered (only one is ever addressed).
+
+The engine runs on the platform reset only: a device soft reset (the AFU
+control block's reset sequence) resets the CP and Vortex but does not blank the
+screen.
+
+---
+
+## 3. The display engine (`VX_display`)
+
+Every discrete and SoC GPU has a display controller (AMD DCN, Intel display
+pipes, the display engines of NVIDIA and Mali). `VX_display` is a minimal one:
+one CRTC with one primary plane, programmed through DCRs like the other
+fixed-function units, with a C++ twin, a unit test and a Beacon entry. It is
+generic RTL; the Kria top only wires its video port to the PS.
+
+![Display engine microarchitecture](../assets/img/display_microarchitecture.svg)
+
+### 3.1 Registers
+
+Defined in [`VX_types.toml`](../../VX_types.toml) `[dcr_disp]`:
+
+| DCR | Name | Contents |
+|---|---|---|
+| `0x300` | `CTRL` | `[0]` enable, `[2:1]` format (`VX_DISP_FMT_XRGB8888` = 0, `_RGB565` = 1), `[3]` hsync active high, `[4]` vsync active high |
+| `0x301` | `FB_ADDR0` | pending scanout base, low word; **writing it arms the flip** |
+| `0x302` | `FB_ADDR1` | pending scanout base, high word (write first) |
+| `0x303` | `FB_PITCH` | bytes per line, a multiple of 64; latched with the flip |
+| `0x304` | `HTIMING0` | `[15:0]` hdisplay, `[31:16]` htotal |
+| `0x305` | `HTIMING1` | `[15:0]` hsync_start, `[31:16]` hsync_end |
+| `0x306` | `VTIMING0` | `[15:0]` vdisplay, `[31:16]` vtotal |
+| `0x307` | `VTIMING1` | `[15:0]` vsync_start, `[31:16]` vsync_end |
+| `0x308`/`0x309` | `VBLANK_ADDR0/1` | device address of a 64-bit counter written with `FRAME_COUNT` at each vblank; 0 = off |
+| `0x30A` | `BORDER` | `[23:0]` RGB shown before the first flip and on underflow |
+| `0x310` | `FRAME_COUNT` (RO) | vblanks since enable |
+| `0x311`/`0x312` | `ACTIVE_ADDR0/1` (RO) | base of the frame being scanned out (0 before the first flip) |
+| `0x313` | `CRC` (RO) | CRC of the last complete frame |
+| `0x314` | `UNDERFLOW` (RO) | active pixels shown as `BORDER` for lack of data, since enable, as of the last vblank |
+
+The mode fields are those of DRM's `drm_display_mode`. A modeset is: disable,
+program the timing, enable. The timing must not change while the engine is
+enabled; the pixel side reads it directly across the clock boundary because it
+is static while it matters. A read of a write register returns its value.
+
+### 3.2 Timing and the flip
+
+![Display timing and the flip](../assets/img/display_timing.svg)
+
+The beam walks `h ∈ [0, htotal)`, `v ∈ [0, vtotal)`. A pixel is active when
+`h < hdisplay` and `v < vdisplay`; hsync is asserted for
+`hsync_start ≤ h < hsync_end`, vsync for whole lines `vsync_start ≤ v < vsync_end`,
+each at the polarity `CTRL` selects. Enabling the engine starts the beam at
+`h = 0, v = vdisplay`, the first blanking line.
+
+The **vblank event** is `h = 0, v = vdisplay`, including the one at enable. At
+each, in order:
+
+1. `FRAME_COUNT` += 1 (the event at enable makes it 1);
+2. if a flip is armed, the active base and pitch take the pending ones and the
+   flip disarms — a KMS atomic commit of one plane;
+3. `CRC` and `UNDERFLOW` take the values of the frame that just ended (the event
+   at enable keeps the previous `CRC`);
+4. if `VBLANK_ADDR` is not 0, the engine writes `FRAME_COUNT` there as a 64-bit
+   little-endian word;
+5. the line fetch restarts at line 0 of the active frame.
+
+A flip armed in the middle of a frame therefore never tears: the frame in
+progress finishes from the old buffer. Before the first flip every active pixel
+is `BORDER`, which does not count as an underflow. A mode needs at least one
+blanking line (`vdisplay < vtotal`); the runtime rejects one without.
+
+The vblank counter write lets a queue pace itself on vblank with
+`CMD_EVENT_WAIT` on that address, the way PM4 `WAIT_REG_MEM` or a semaphore
+acquire waits for a flip on other GPUs. The runtime does not use it yet (§9).
+
+### 3.3 Pixel formats
+
+- `XRGB8888`: a little-endian 32-bit word, B in bits `[7:0]`, G `[15:8]`,
+  R `[23:16]` (DRM fourcc order). 16 pixels per 64-byte word.
+- `RGB565`: B `[4:0]`, G `[10:5]`, R `[15:11]`, widened to 8 bits by bit
+  replication (`r8 = r5<<3 | r5>>2`, `g8 = g6<<2 | g6>>4`). 32 pixels per word.
+- Line *y* starts at `active + y·pitch`. A line is fetched as
+  ⌈hdisplay·bpp / 64⌉ whole 64-byte words; pixels past `hdisplay` in the last
+  word are dropped. The base and the pitch must be 64-byte aligned.
+
+### 3.4 Microarchitecture
+
+**AFU clock domain** ([`VX_display.sv`](../../hw/rtl/display/VX_display.sv)):
+
+- **DCR slave.** Writes update the registers; a read answers one cycle later
+  with a single `dcr_rsp_valid` pulse.
+- **vblank and flip.** The pixel side toggles a bit at each vblank; a
+  `VX_cdc_sync` brings it across, and its edge, while enabled, is the vblank
+  event of §3.2. One cycle later the fetch restarts and the counter write is
+  issued; a vblank that finds the previous counter write still waiting for its
+  response skips its own.
+- **Line fetch.** Its state is the line, the words left in it, the line and
+  word addresses. Each burst is planned over two registered cycles: first its
+  length, `min(16, words left in the line, words to the 4 KB page edge)`, then
+  the addresses after it (`word + 64·len`; `line + pitch`) and whether this is
+  the last line. A burst issues when a registered credit check says the line
+  buffer has room for every word in flight plus this burst; a burst reserves its
+  words when it issues. Fetch arithmetic is `VX_CFG_MEM_ADDR_WIDTH` bits wide.
+- **AXI master.** INCR read bursts of 64-byte beats, one ID, so data returns in
+  order; `rready` is always high because the credit guarantees space. At a
+  restart the beats still owed to the abandoned frame are counted and dropped
+  as they return; the first beat kept is tagged as the frame's first word
+  (`SOF`). The vblank counter is one 64-byte write beat with an 8-byte strobe.
+  Addresses add `PLATFORM_MEMORY_OFFSET`, as the memory banks do.
+
+**Clock crossing.** Lines cross in a `VX_async_fifo` of 256 entries of
+`{epoch[1:0], SOF, 512-bit word}`, held in a dual-clock block RAM
+(`VX_async_ram`). `enable`, `has_frame` and the epoch cross through
+`VX_cdc_sync`; the vblank toggle crosses back. `CRC` and `UNDERFLOW` are
+registers of the pixel domain that change only at a vblank and are sampled
+after the toggle has crossed, so they are stable when read.
+
+**Pixel clock domain** ([`VX_display_crtc.sv`](../../hw/rtl/display/VX_display_crtc.sv)):
+
+- *Stage 0* holds the beam position.
+- *Stage 1* registers what the position means: active, vertical blanking, the
+  vblank edge, hsync, vsync, the pixel's index in its word and whether it is
+  the last pixel of the word or of the line. The limits (`htotal−1`,
+  `hdisplay−1`, `vtotal−1`) are re-registered locally.
+- *Unpack.* For an active pixel of a shown frame, the head word supplies the
+  pixel (a 16:1 or 32:1 select), and the word is popped after its last pixel or
+  the line's last. With no word, the pixel is `BORDER` and `UNDERFLOW` counts it.
+- *Stage 2* registers `vid_rgb`, `vid_de`, `vid_hsync`, `vid_vsync` and updates
+  the CRC from them.
+
+### 3.5 Realignment: SOF, drops and epochs
+
+The fetch and the beam are decoupled by the line buffer, so the design makes
+every frame realign by itself:
+
+- the fetch restarts at every vblank and drops what was in flight for the
+  previous frame;
+- in vertical blanking the pixel side drops any word ahead of the next `SOF`
+  word, so after an underflow the stream is back in step at the next frame;
+- every word carries an **epoch**, a 2-bit Gray count of disables. The pixel
+  side drops a word of another epoch whenever it reaches the head, enabled or
+  not, so frames a previous mode left in the buffer are never shown. (Without
+  it, a modeset taken just after a prefetch showed one frame of the old buffer
+  read in the new format.) Aliasing would take three disables before 256 stale
+  words drain, at one word per pixel clock.
+
+### 3.6 CRC and underflow
+
+`CRC` is CRC-32 with polynomial `0x04C11DB7`, MSB first, initial value
+`0xFFFFFFFF` and no final XOR, over the R, G and B bytes of every pixel the
+engine outputs with `de` high, in scan order. It is defined on the output, so
+`BORDER` pixels count; the host computes the same value with `vx_display_crc()`.
+The display test, kriasim and the unit test all check frames this way — the
+Vortex equivalent of the pipe CRCs that IGT uses on KMS drivers.
+
+### 3.7 Library additions
+
+| Module | Purpose |
+|---|---|
+| [`VX_cdc_sync`](../hardware_library.md#vx_cdc_sync) | N-flop synchronizer with `ASYNC_REG`, for levels, toggles and Gray codes |
+| [`VX_async_ram`](../hardware_library.md#vx_async_ram) | Simple dual-port RAM, write and read on independent clocks; block RAM by size |
+| [`VX_async_fifo`](../hardware_library.md#vx_async_fifo) | Gray-pointer FIFO, first-word fall-through, conservative `wr_space` |
+
+### 3.8 Area and depth
+
+| Measure | Value |
+|---|---|
+| Beacon logic depth (display DUT) | 9 levels max; nothing at 12 or more. The deepest are the 32-bit next-address adders of the burst planner |
+| Beacon area | 4.5K LUTs, of which 2.3K is the line buffer placed as distributed RAM; Vivado puts it in block RAM |
+| Unit test | [`hw/unittest/display`](../../hw/unittest/display): two unrelated clocks (periods 10 and 13), an AXI memory model with variable latency, a video sink checking line length and vsync width |
+
+Beacon's v3.0.3 CIRCT read-retiming pass assumes a memory's reads are on its
+write clock and rejects the block-RAM hint of a dual-clock RAM. The screen above
+ran on the DUT flow's preprocessed sources with that hint removed; the repository
+keeps the hint. Teaching the pass to take each read port's clock from its own
+address registers is a CIRCT change for the next toolchain release.
+
+---
+
+## 4. Device memory on an SoC
+
+![Device memory as an IOMMU domain](../assets/img/kria_memory_map.svg)
+
+### 4.1 Why translation
+
+Vortex's device address map spans the whole 32-bit space: the heap from
+`0x0001_0000`, kernels at `0x8000_0000`, the OM aperture at `0xE000_0000`,
+stacks just below `0xFFFC_0000`. The AFUs map device addresses to physical ones
+with a flat `PLATFORM_MEMORY_OFFSET`, which on the KV260 would need all 4 GB of
+DDR to be the GPU's. The GPU's own MMU (`VX_CFG_VM_ENABLE`) costs about 16.6K
+LUTs and does not fit beside graphics on the K26. The PS SMMU costs no logic.
+
+### 4.2 The runtime side
+
+The device address map stays the runtime's: `vx::Device`'s allocator picks every
+address, exactly as on other targets. What changes is that a range must be backed
+before the device touches it. The HAL (`callbacks_t`) has two optional entries:
+
+```c
+int (*dev_mem_map)  (void* dev_ctx, uint64_t addr, uint64_t size);
+int (*dev_mem_unmap)(void* dev_ctx, uint64_t addr);
+```
+
+[`callbacks.inc`](../../sw/runtime/common/callbacks.inc) fills them only when the
+backend's `vx_device` defines `dev_mem_map` / `dev_mem_unmap` (a compile-time
+check), so the other backends are unchanged. `vx::Device` calls them:
+
+- after every `mem_alloc` and `mem_reserve` (kernel images are reservations), and
+  releases the allocation if mapping fails;
+- before every `mem_free`;
+- at open, for the two windows the device uses without allocating them: the IO
+  window `[0, VX_MEM_IO_END_ADDR)` (console rings, exit code) and the stack window
+  `[stack_base − cores·warps·threads·8 KB, VX_MEM_STACK_WINDOW_TOP)`, sized from
+  the device's caps. (`VX_MEM_STACK_WINDOW_TOP` is now emitted by `VX_types.toml`
+  for this.)
+
+### 4.3 The kernel side
+
+[`vortex-kria.ko`](../../sw/driver/kria/) binds the overlay's AFU node
+(`compatible = "vortex,kria-afu"`, its registers, interrupt and `iommus`), owns an
+IOMMU domain attached to the device and implements the UAPI of
+[`vortex_kria_uapi.h`](../../sw/driver/kria/vortex_kria_uapi.h):
+
+| ioctl | Effect |
+|---|---|
+| `VXK_IOC_INFO` | UAPI version, flags (`VXK_INFO_IOMMU`), register window size |
+| `VXK_IOC_MAP {dev_addr, size}` | zeroed pages, mapped at IOVA = `dev_addr`, read/write |
+| `VXK_IOC_UNMAP dev_addr` | unmap and free |
+| `VXK_IOC_HOST_ALLOC {size} → {cp_addr, mmap_offset}` | CP-visible host memory at an IOVA in `[4 GiB, 5 GiB)`, mappable into the process |
+| `VXK_IOC_HOST_FREE cp_addr` | free it |
+| `VXK_IOC_WAIT_IRQ {timeout_ns, seen} → {count}` | sleep until the AFU interrupt has fired more than `seen` times |
+| `mmap` offset 0 | the AFU register window, uncached |
+
+Every range of a file is released when it closes. Host memory sits on `HPC0`,
+which is I/O-coherent through the CCI, so the backend's `host_mem_push/pull` stay
+no-ops as on XRT.
+
+The ZynqMP SMMU is an MMU-500, an SMMUv2. The Kria Ubuntu 24.04 kernel
+(`6.8.0-*-xilinx`) builds only `ARM_SMMU_V3`, and the stock device tree leaves the
+`smmu` node disabled. The port therefore builds `arm-smmu.ko` out of tree from the
+matching linux-xilinx source and enables the node; the driver refuses to probe,
+and says why, when no IOMMU is attached. The stream IDs of the PL ports
+(TBU · master ID · AXI ID; UG1085 and XAPP1353) are `HP0 0x0E80`, `HP1 0x12C0`,
+`HP2 0x1300`, `HPC0 0x0200`. See [`sw/driver/kria/README.md`](../../sw/driver/kria/README.md).
+
+---
+
+## 5. Software
+
+![Software stack](../assets/img/kria_software_stack.svg)
+
+### 5.1 Display API
+
+`vortex2.h` gains an additive display surface (see
+[`vortex_runtime_api.md`](vortex_runtime_api.md) §3), implemented in
+[`sw/runtime/common/display.cpp`](../../sw/runtime/common/display.cpp):
+
+```c
+vx_display_mode_t mode = {1280, 1390, 1430, 1650, 720, 725, 730, 750,
+                          VX_DISPLAY_FLAG_HSYNC_HIGH | VX_DISPLAY_FLAG_VSYNC_HIGH};
+vx_display_set_mode(q, &mode, VX_DISPLAY_FORMAT_XRGB8888, 0, NULL, NULL);
+// render into fb[back] ...
+vx_enqueue_present(q, fb[back], 0, pitch, 1, &render_done, &presented);
+```
+
+- **Modeset** is one CP batch: `CTRL = 0`, the four timing words, `CTRL` with
+  enable, format and polarities.
+- **Present** is one CP batch: a system-scope `CMD_CACHE_FLUSH`, then `FB_PITCH`,
+  `FB_ADDR1`, `FB_ADDR0`. The engine reads device memory beneath every cache, like
+  a device-memory transfer, so the flush is issued whenever anything ran since the
+  last system-scope flush — and always when the CP DMA is a client of the
+  last-level cache, which leaves that cache's state untracked. Queue order then
+  puts the flip after the render and the flush: no frame is shown before it is
+  complete.
+- **Status** is five queue-ordered `CMD_DCR_READ`s.
+- `VX_CAPS_DISPLAY` reads `CP_DEV_CAPS[29]`; every display call returns
+  `VX_ERR_NOT_SUPPORTED` on a device without the bit.
+
+### 5.2 The `kria` backend
+
+[`sw/runtime/kria/`](../../sw/runtime/kria/) builds `libvortex-kria.so`, a
+transport HAL like the others:
+
+| HAL entry | `TARGET=hw` | `TARGET=kriasim` |
+|---|---|---|
+| `init` | open `/dev/vortex-kria0` (`VORTEX_KRIA_DEV` overrides), `VXK_IOC_INFO`, mmap the registers | open the in-process model |
+| `cp_reg_read/write` | register window + `0x1000` | the model's AXI-Lite |
+| `host_mem_alloc/free` | `VXK_IOC_HOST_ALLOC` + mmap | process memory, as xrtsim |
+| `host_mem_push/pull` | no-op (HPC0 is coherent) | no-op |
+| `dev_mem_map/unmap` | `VXK_IOC_MAP/UNMAP` | no-op |
+
+The two targets differ only below the C surface
+[`sim/kriasim/kria_c.h`](../../sim/kriasim/kria_c.h), which mirrors the driver's
+operations, as `xrt_c.h` mirrors XRT's. `TARGET=hw` cross-builds for AArch64
+(`HOST_ARCH=aarch64`) with the Ubuntu 24.04 arm64 sysroot.
+
+### 5.3 DisplayPort mode setting (KMS)
+
+With the live input connected, the Kria kernel's (Xilinx) `zynqmp_dpsub` creates
+no DRM device of its own: it joins a PL display pipeline as its encoder and
+connector, the way Xilinx's mixer and PL-display drivers use it.
+[`vortex_kria_kms.c`](../../sw/driver/kria/vortex_kria_kms.c) makes the AFU that
+pipeline's CRTC and primary plane (`xlnx_drm_pipeline_init`); its atomic enable
+hands the mode to the DP subsystem's live-video layer (8-bit RGB input, timing,
+enable), which sets the pixel clock — the engine's `vid_clk` — and the DP stream,
+and the encoder trains the link. The application reads that mode with libdrm
+(`drmModeGetCrtc`) and gives it to `vx_display_set_mode`; until it does, the
+monitor stays dark, because the DP output takes its timing from the live input.
+The kernel never programs the engine. The overlay links the AFU node to the DP
+subsystem with `xlnx,disp-bridge`, and at probe the driver applies the scanout
+port's AFI QoS from the overlay (`vortex,afi-qos`), since `xmutil` does not run
+the XSA's PS initialization.
+
+---
+
+## 6. Simulation
+
+| Target | What runs | Display | Use |
+|---|---|---|---|
+| `--driver=simx` | SimX + CP twin + display twin | functional; `VORTEX_DISPLAY_DUMP` writes frames | applications, the display API, perf |
+| `--driver=rtlsim` | `Vortex.sv` in Verilator + both twins | functional | core RTL iteration |
+| `--driver=kria` (kriasim) | the Kria AFU in Verilator | the RTL engine, its CDC, a video sink | integration: the board's host code path |
+| `--driver=kria TARGET=hw` | the KV260 | HDMI / DP | silicon |
+
+### 6.1 The functional twin
+
+[`vortex::DisplayEngine`](../../sim/common/display_engine.h) keeps the engine's
+counters, events, flip, pitch latch and CRC exactly, and fetches each line whole
+through the backend's memory hooks at its first active pixel, so it never
+underflows. The simx and rtlsim backends build it with `VX_CFG_DISPLAY_ENABLE`,
+set the emulation CP's `Hooks::display`, route the display DCRs to it and tick it
+once per CP tick. The CP ticks in bursts around host register accesses, so the
+twin's time advances while the host polls (the display test polls
+`vx_display_get_status`). Its memory hooks reach the same memory the CP's do,
+waiting for a running kernel first because the simulated memory is not
+thread-safe. `VORTEX_DISPLAY_DUMP=<dir>` writes each completed frame whose CRC
+differs from the last one written as `frame_<N>.ppm`.
+
+### 6.2 kriasim
+
+`sim/kriasim` builds `libkriasim.so` from the Kria top, reusing xrtsim's AXI
+models (`sim/xrtsim/xrt_sim.cpp`) with two feature switches:
+
+- **one shared memory** for every master — both banks, the display port and the
+  CP's host port — as on the SoC;
+- **the display port and the video sink**: `vid_clk` runs at
+  `ap_clk / KRIASIM_PIXEL_DIV` (default 2); the sink checks the frame geometry,
+  computes each frame's CRC as §3.6 defines it and, with `VORTEX_DISPLAY_DUMP`,
+  writes the frames whose CRC changed.
+
+Its configuration comes from the `kv260` card, as the hardware flow's does.
+
+---
+
+## 7. Build flow
+
+`hw/syn/xilinx/kria` builds a Kria app from the same sources and vocabulary as
+the XRT and AVED flows:
+
+```bash
+make -C build/hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=rt \
+     CONFIGS="-DVX_CFG_EXT_RTU_ENABLE ..."
+# → rt_kv260_hw/bin/{vortex_afu.bit.bin, vortex_afu.dtbo, shell.json, vortex_afu.xsa}
+```
+
+---
+
+## 8. Verification
+
+| Level | What | Where |
+|---|---|---|
+| Unit | `VX_display` alone: border, flip at vblank, CRC/`FRAME_COUNT`/vblank counter, RGB565 with partial words, a modeset with a prefetched frame in the buffer, underflow and recovery | `hw/unittest/display` (`make -C hw/unittest run`) |
+| Logic depth | Beacon on the `display` DUT | `hw/syn/{xilinx,yosys}/dut/catalog.mk` |
+| Application | `tests/regression/display`: a kernel-drawn and a host-drawn buffer, both presented, CRCs equal to `vx_display_crc`, the vblank counter, RGB565 | `ci/testcases/graphics.yaml` (simx, rtlsim) |
+| Integration | the same app on kriasim; its video sink checks every frame | `ci/testcases/kria.yaml` |
+| Regression | the XRT AFU with the display off: `demo`, `sgemm` on xrtsim | unchanged results |
+
+---
+
+## 9. Not implemented
+
+1. **Board runs.** Nothing has run on a KV260 yet: the bitstreams, the overlay,
+   the kernel modules and the AArch64 runtime are built, not executed. The live
+   input's component order, the SMMU stream IDs and simultaneous J5/J6 output are
+   board checks.
+2. **Scanning out kernel framebuffers.** The KMS CRTC (§5.3) sets the link and
+   the mode but never programs the engine, whose registers only the CP reaches;
+   its primary plane accepts framebuffers without scanning them out. A desktop on
+   the engine needs the kernel to submit flips through the CP (or a second
+   register path to the engine), and Mesa's `kmsro` on top.
+3. **vblank interrupt and pacing.** The engine writes its vblank counter to memory
+   but raises no interrupt, and the runtime does not yet emit `CMD_EVENT_WAIT` on
+   it; a present waits for the next vblank only inside the engine.
+4. **Hardware texturing on the K26.** The TEX unit does not fit beside the rest of
+   the graphics pipeline; images use software texturing.
+5. **Beacon on dual-clock RAMs** (§3.8) and on RTU configurations (CIRCT cannot
+   elaborate the RTU's `VX_cache` port arrays).
+6. **One plane, two formats.** No overlay planes, scaling or gamma.

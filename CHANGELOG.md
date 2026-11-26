@@ -9,6 +9,29 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **AMD Kria KV260 platform (`--driver=kria`).** Vortex runs as a graphics GPU on the Zynq UltraScale+ K26 SOM and drives the
+  board's HDMI/DisplayPort output. The Kria AFU top ([hw/rtl/afu/kria/](hw/rtl/afu/kria/)) puts every master on a PS port (two
+  memory banks on HP0/HP1, scanout on HP2, the CP's host master on the coherent HPC0) and feeds the PS DisplayPort controller's
+  live-video input. The `kv260` card descriptor and a `kria` flow in `gen_platform.py` give the Vivado block-design flow
+  ([hw/syn/xilinx/kria/](hw/syn/xilinx/kria/)) and kriasim the same CONFIGS; the flow packages a Kria app
+  (`.bit.bin`, device-tree overlay, `shell.json`) for `xmutil loadapp`. Device addresses are IOVAs translated by the PS SMMU:
+  the runtime HAL gains optional `dev_mem_map`/`dev_mem_unmap` callbacks, called on every allocation, reservation and free and
+  for the IO and stack windows, and the `vortex-kria.ko` driver ([sw/driver/kria/](sw/driver/kria/)) backs them in an IOMMU
+  domain. `libvortex-kria.so` runs the same code in kriasim ([sim/kriasim/](sim/kriasim/): the whole Kria AFU in Verilator,
+  one shared memory, a video sink) and on the board. See [docs/designs/kria_port.md](docs/designs/kria_port.md) and
+  [docs/kria_setup.md](docs/kria_setup.md).
+  *Limits:* not yet run on a board. The stock Kria kernel has no SMMUv2 driver, so `arm-smmu.ko` is built out of tree. Hardware
+  texturing does not fit beside the graphics pipeline on the K26.
+- **Display engine (`VX_CFG_DISPLAY_ENABLE`, default off).** A scanout CRTC with one primary plane beside the CP
+  ([hw/rtl/display/](hw/rtl/display/)), programmed through DCRs `0x300`-`0x314` (`VX_types.toml [dcr_disp]`): DRM-style mode
+  timing, XRGB8888 and RGB565, a flip armed by `FB_ADDR0` and latched with the pitch at vblank, a vblank counter written to
+  memory, and a frame CRC and underflow count for testing. Line fetch runs on the AFU clock, timing and unpack on the pixel clock,
+  across a Gray-pointer FIFO; frames realign by themselves after an underflow or a modeset. The CP reports it in
+  `CP_DEV_CAPS[29]`. The runtime adds `VX_CAPS_DISPLAY`, `vx_display_set_mode`, `vx_enqueue_present` (a system-scope flush and
+  the flip as one CP batch), `vx_display_get_status` and `vx_display_crc`; simx and rtlsim model it with a functional twin
+  ([sim/common/display_engine.cpp](sim/common/display_engine.cpp)). New library modules: `VX_cdc_sync`, `VX_async_ram`,
+  `VX_async_fifo`. Tested by `hw/unittest/display` and `tests/regression/display`. *Why:* every real GPU scans out its own
+  frames; Beacon puts the engine at 4.5K LUTs and 9 logic levels.
 - **Branch naming types.** Branches are named `<type>/<name>` with one of six types (`feature/`, `fix/`, `perf/`, `refactor/`,
   `ci/`, `docs/`), plus the maintainers' `release/` and `archive/`. See [CONTRIBUTING.md](CONTRIBUTING.md#submitting-changes).
 - **Hardware profiles.** `profiles/<name>.json` names a machine (`tinygpu`, `gtx1080`, `v100`, `a100`, `h100`, `rtx5080`) that every flow
@@ -135,6 +158,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **DUT flow: AFU port probe with extension packages.** The `top` DUT's AFU memory-port probe read `VX_tcu_pkg` (and other
+  extension packages) before `VX_gpu_pkg`, whose types they import, so every TCU build of `top` failed before synthesis. The
+  catalog now lists `VX_gpu_pkg` first.
 - **Trap CSR writes before ECALL, EBREAK and MRET.** A `csrw mepc` in a trap handler could still be pending when the following `mret`
   read `mepc`, returning the warp to the trapping instruction. ECALL, EBREAK, an illegal-instruction trap and MRET now wait for pending
   writes to `mstatus`, `mtvec` and `mepc`, in SimX and RTL. New regression test `trap` and parity cases
