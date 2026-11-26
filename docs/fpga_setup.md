@@ -185,7 +185,7 @@ block design:
 | `m_axi_disp` | `S_AXI_HP2_FPD` | display scanout (its AFI QoS is raised by the driver, see `hw/syn/xilinx/kria/README.md`) |
 | `m_axi_host` | `S_AXI_HPC0_FPD` | host memory (CP ring, DMA), I/O-coherent |
 | `vid_*` | `dp_live_video_in_*` | video to the DisplayPort controller's live input |
-| `interrupt` | `pl_ps_irq0` | |
+| `interrupt`, `disp_interrupt` | `pl_ps_irq0[0]`, `pl_ps_irq0[1]` | CP (GIC SPI 89, held pulse), display (SPI 90, level) |
 
 The kernel clock is an MMCM output at `KERNEL_FREQ` (the card's default,
 200 MHz, from `hw/syn/xilinx/platforms/kv260.toml`); the pixel clock is the
@@ -222,7 +222,7 @@ in either clock domain or when the MMCM cannot produce `KERNEL_FREQ`.
 The overlay is the PS part `lopper` derives from the XSA (bitstream loading,
 PL clocks, AFI port widths) plus the AFU node from the driver's fragment,
 `AFU_DTSI` (default `sw/driver/kria/vortex-kria-overlay.dtsi`). The flow
-checks that the fragment's registers and interrupt are the ones the block
+checks that the fragment's registers and interrupt lines are the ones the block
 design assigned.
 
 ### Load on the board
