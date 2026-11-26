@@ -103,6 +103,15 @@
 // the platform maps above it (kernel framebuffers), all in the shared memory.
 #define DISP_SPACE_SIZE   (1ull << 48)
 
+// Address of beat `beat` of an INCR burst starting at `addr`. AXI keeps the
+// data of a narrow or unaligned transfer on its address's byte lanes: every
+// beat carries the whole bus word that holds its address, and the master
+// picks its bytes by lane (writes by strobe).
+static inline uint64_t axi_beat_addr(uint64_t addr, uint32_t beat) {
+  return (addr & ~uint64_t(VX_CFG_PLATFORM_MEMORY_DATA_SIZE - 1))
+       + uint64_t(beat) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+}
+
 #if VX_CFG_PLATFORM_MEMORY_DATA_SIZE > 8
   typedef VlWide<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE/4)> Vl_m_data_t;
 #else
@@ -820,8 +829,7 @@ private:
     }
     // Present the next read beat.
     if (host_rd_active_ && !*m_axi_host_.rvalid) {
-      uint64_t a = host_rd_addr_
-                 + uint64_t(host_rd_beat_) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+      uint64_t a = axi_beat_addr(host_rd_addr_, host_rd_beat_);
       this->host_port_read(a, reinterpret_cast<uint8_t*>(m_axi_host_.rdata->data()));
       *m_axi_host_.rvalid = 1;
       *m_axi_host_.rid    = host_rd_id_;
@@ -850,7 +858,7 @@ private:
       auto aw = host_aw_pending_.front();
       auto& beats = host_w_bursts_.front();
       for (size_t k = 0; k < beats.size(); ++k) {
-        this->host_port_write(aw.addr + k * VX_CFG_PLATFORM_MEMORY_DATA_SIZE, beats[k]);
+        this->host_port_write(axi_beat_addr(aw.addr, uint32_t(k)), beats[k]);
       }
       host_b_pending_.push(aw.tag);
       host_aw_pending_.pop();
@@ -939,7 +947,7 @@ private:
         for (uint32_t beat = 0; beat <= len; ++beat) {
           auto mem_req = new mem_req_t();
           mem_req->tag   = *m_axi_mem_[b].arid;
-          mem_req->addr  = base + uint64_t(beat) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+          mem_req->addr  = axi_beat_addr(base, beat);
           ram_[b]->read(mem_req->data.data(), mem_req->addr, VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
           mem_req->write = false;
           mem_req->ready = false;
@@ -988,7 +996,7 @@ private:
         mem_req->last  = true;
         mem_req->w_beats = std::move(st.w_bursts.front());
         for (size_t i = 0; i < mem_req->w_beats.size(); ++i) {
-          mem_req->w_beats[i].addr = aw.addr + i * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+          mem_req->w_beats[i].addr = axi_beat_addr(aw.addr, uint32_t(i));
         }
         st.aw_pending.pop();
         st.w_bursts.pop();
