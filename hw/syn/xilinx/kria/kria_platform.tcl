@@ -21,7 +21,7 @@
 #   pl_clk0 -> MMCM -> KERNEL_FREQ               (ap_clk, every AXI port)
 #   dp_video_ref_clk -> vid_clk, dp_video_in_clk (pixel clock)
 #   vid_* -> dp_live_video_in_*                  (DisplayPort live input)
-#   interrupt -> pl_ps_irq0
+#   {disp_interrupt, interrupt} -> pl_ps_irq0[1:0] (GIC SPI 90, 89)
 #
 # usage: vivado -mode batch -source kria_platform.tcl -tclargs <validate|impl> <sources.txt> <ip_dir>
 # environment: TOOL_DIR, KRIA_PART, KRIA_BOARD, KRIA_BOARD_CONNECTIONS,
@@ -165,7 +165,13 @@ connect_bd_net [get_bd_pins afu/vid_pixel] [get_bd_pins ps/dp_live_video_in_pixe
 connect_bd_net [get_bd_pins afu/vid_hsync] [get_bd_pins ps/dp_live_video_in_hsync]
 connect_bd_net [get_bd_pins afu/vid_vsync] [get_bd_pins ps/dp_live_video_in_vsync]
 connect_bd_net [get_bd_pins afu/vid_de]    [get_bd_pins ps/dp_live_video_in_de]
-connect_bd_net [get_bd_pins afu/interrupt] [get_bd_pins ps/pl_ps_irq0]
+# Interrupts: the CP's (a held pulse) on pl_ps_irq0[0] = GIC SPI 89, the
+# display's (a level) on pl_ps_irq0[1] = SPI 90.
+set irqs [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconcat irqs]
+set_property CONFIG.NUM_PORTS 2 $irqs
+connect_bd_net [get_bd_pins afu/interrupt]      [get_bd_pins irqs/In0]
+connect_bd_net [get_bd_pins afu/disp_interrupt] [get_bd_pins irqs/In1]
+connect_bd_net [get_bd_pins irqs/dout] [get_bd_pins ps/pl_ps_irq0]
 
 # AXI: one SmartConnect per link. Each converts the AFU's 512-bit masters to
 # the PS ports' 128 bits and compacts their wide AXI IDs (the AFU carries

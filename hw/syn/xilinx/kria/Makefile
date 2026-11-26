@@ -96,7 +96,7 @@ $(XSA): $(BUILD_DIR)/sources.txt $(IP_DIR)/.done
 # The Kria app: the bitstream in the FPGA manager's format, the device-tree
 # overlay that loads it and describes the PL to Linux, and the app descriptor.
 package: $(BIN_DIR)/.packaged
-$(BIN_DIR)/.packaged: $(XSA) $(wildcard $(AFU_DTSI))
+$(BIN_DIR)/.packaged: $(XSA) $(AFU_DTSI)
 	mkdir -p $(BIN_DIR)
 	$(SRC_DIR)/package_app.sh --xsa $(XSA) --app vortex_afu --out $(BIN_DIR) \
 		--afu-dtsi $(AFU_DTSI) --shell-type $(SHELL_TYPE) --work $(BUILD_DIR)/package
