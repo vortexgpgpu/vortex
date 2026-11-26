@@ -89,6 +89,7 @@ class Card:
     interleave: bool = True
     display: bool = False
     board: str = ""
+    board_connections: str = ""
     firesim: dict = field(default_factory=dict)
 
     def specificity(self) -> int:
@@ -139,6 +140,7 @@ def load_card(path: str) -> Card:
         interleave=bool(mem.get("interleave", True)),
         display=bool(t.get("display", {}).get("enable", False)),
         board=card.get("board", ""),
+        board_connections=card.get("board_connections", ""),
         firesim=dict(t.get("firesim", {})),
     )
     if not 0 <= c.base < (1 << OFFSET_BITS):
@@ -225,6 +227,7 @@ def emit_mk(c: Card) -> str:
         lines.append(f"DEVICE ?= {c.part}")
         if c.board:
             lines.append(f"PLATFORM_BOARD := {c.board}")
+        lines.append(f"PLATFORM_BOARD_CONNECTIONS := {c.board_connections}")
     elif c.flow == "xrt":
         if c.host_tag:
             lines.append(f"HOST_TAG = {c.host_tag}")
