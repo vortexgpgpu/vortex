@@ -32,7 +32,6 @@
 #include <util.h>
 #include <cmd_processor.h>
 #include <display_engine.h>
-#include <VX_config.h>
 
 #include <chrono>
 #include <cstdlib>
