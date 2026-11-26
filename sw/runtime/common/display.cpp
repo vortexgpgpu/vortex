@@ -130,7 +130,9 @@ extern "C" vx_result_t vx_display_set_mode(vx_queue_h q,
                                            uint32_t nw, const vx_event_h* w,
                                            vx_event_h* out) {
     VX_C_ENTRY_TRY
-    if (!q) return VX_ERR_INVALID_HANDLE;
+    if (!q) {
+        return VX_ERR_INVALID_HANDLE;
+    }
     return to_queue(q)->enqueue_display_mode(mode, format, nw, w, out);
     VX_C_ENTRY_CATCH
 }
@@ -141,15 +143,21 @@ extern "C" vx_result_t vx_enqueue_present(vx_queue_h q,
                                           uint32_t nw, const vx_event_h* w,
                                           vx_event_h* out) {
     VX_C_ENTRY_TRY
-    if (!q || !buf) return VX_ERR_INVALID_HANDLE;
+    if (!q || !buf) {
+        return VX_ERR_INVALID_HANDLE;
+    }
     return to_queue(q)->enqueue_present(to_buffer(buf), offset, pitch, nw, w, out);
     VX_C_ENTRY_CATCH
 }
 
 extern "C" vx_result_t vx_display_get_status(vx_queue_h q, vx_display_status_t* out) {
     VX_C_ENTRY_TRY
-    if (!q) return VX_ERR_INVALID_HANDLE;
-    if (!out) return VX_ERR_INVALID_VALUE;
+    if (!q) {
+        return VX_ERR_INVALID_HANDLE;
+    }
+    if (!out) {
+        return VX_ERR_INVALID_VALUE;
+    }
     const uint32_t addrs[] = {
         VX_DCR_DISP_FRAME_COUNT, VX_DCR_DISP_ACTIVE_ADDR0, VX_DCR_DISP_ACTIVE_ADDR1,
         VX_DCR_DISP_CRC, VX_DCR_DISP_UNDERFLOW,
@@ -162,15 +170,21 @@ extern "C" vx_result_t vx_display_get_status(vx_queue_h q, vx_display_status_t* 
         vx_event_h ev = nullptr;
         auto r = queue->enqueue_dcr_read(addrs[i], &values[i], 0, nullptr, &ev);
         if (r != VX_SUCCESS) {
-            if (last) vx_event_release(last);
+            if (last) {
+                vx_event_release(last);
+            }
             return r;
         }
-        if (last) vx_event_release(last);
+        if (last) {
+            vx_event_release(last);
+        }
         last = ev;
     }
     auto r = vx_event_wait_value(last, 1, UINT64_MAX);
     vx_event_release(last);
-    if (r != VX_SUCCESS) return r;
+    if (r != VX_SUCCESS) {
+        return r;
+    }
     out->frame_count = values[0];
     out->active_addr = (uint64_t(values[2]) << 32) | values[1];
     out->crc         = values[3];
