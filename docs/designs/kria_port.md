@@ -313,6 +313,8 @@ Vortex equivalent of the pipe CRCs that IGT uses on KMS drivers.
 |---|---|
 | Beacon logic depth (display DUT) | 9 levels max; nothing at 12 or more. The deepest are the 32-bit next-address adders of the burst planner |
 | Beacon area | 4.5K LUTs, of which 2.3K is the line buffer placed as distributed RAM; Vivado puts it in block RAM |
+| Vivado, routed in the KV260 images | about 940 LUTs and 7.5 BRAM36 (the line buffer in block RAM) |
+| `report_cdc` | pixel → AFU clock: 74 endpoints, all Safe; AFU → pixel: 29 Safe and 81 Unknown, every Unknown one a mode register (format, timing, polarity, border), static while the engine runs; the 5 `ASYNC_REG` synchronizers recognized |
 | Unit test | [`hw/unittest/display`](../../hw/unittest/display): two unrelated clocks (periods 10 and 13), an AXI memory model with variable latency, a video sink checking line length and vsync width |
 
 Beacon's v3.0.3 CIRCT read-retiming pass assumes a memory's reads are on its
@@ -500,16 +502,63 @@ Its configuration comes from the `kv260` card, as the hardware flow's does.
 
 ## 7. Build flow
 
-`hw/syn/xilinx/kria` builds a Kria app from the same sources and vocabulary as
-the XRT and AVED flows:
+![Build and deploy](../assets/img/kria_build_flow.svg)
+
+[`hw/syn/xilinx/kria`](../../hw/syn/xilinx/kria/) builds a Kria app from the same
+sources and vocabulary as the XRT and AVED flows (`PLATFORM`, `TARGET`, `PREFIX`,
+`CONFIGS`, `KERNEL_FREQ`, `JOBS`, `PERF`, `DEBUG`, `SCOPE`, `IMPL_STRATEGY`); the
+card adds its CONFIGS through `platform.mk`:
 
 ```bash
-make -C build/hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=rt \
-     CONFIGS="-DVX_CFG_EXT_RTU_ENABLE ..."
-# → rt_kv260_hw/bin/{vortex_afu.bit.bin, vortex_afu.dtbo, shell.json, vortex_afu.xsa}
+cd build/hw/syn/xilinx/kria
+make PLATFORM=kv260 TARGET=hw PREFIX=tcu CONFIGS="-DVX_CFG_EXT_TCU_ENABLE ..."
+# → tcu_kv260_hw/bin/{vortex_afu.bit.bin, vortex_afu.dtbo, shell.json, vortex_afu.xsa, ...}
 ```
 
----
+- **Block design** ([`kria_platform.tcl`](../../hw/syn/xilinx/kria/kria_platform.tcl)):
+  the PS with the KV260 preset and its live video input; the AFU as a module
+  reference, which Vivado reads as Verilog 2001, so the top stays plain Verilog;
+  a Clocking Wizard from `pl_clk0` (100 MHz) to `KERNEL_FREQ` (199.998 MHz for
+  200); a SmartConnect per port. The flow checks that the MMCM reaches
+  `KERNEL_FREQ` and that interface inference kept every master's `AxCACHE`/`AxPROT`.
+- **Implementation:** the pixel clock is constrained at 148.5 MHz (1080p60) and
+  declared asynchronous to the kernel clock; a pre-`opt_design` hook removes
+  output-less black boxes (a `VX_sfu_shared` with no shared units preprocesses to
+  an empty module, which a block design keeps as a cell). Negative slack in any
+  clock domain fails the build.
+- **Packaging** ([`package_app.sh`](../../hw/syn/xilinx/kria/package_app.sh)):
+  `bootgen` for the `.bit.bin`; `sdtgen` + `lopper` for the PL overlay, whose AFU
+  node is replaced by the driver's fragment (`AFU_DTSI`) after checking its
+  register window and interrupt against the design's address map; `shell.json`.
+
+### 7.1 Images
+
+Routed, whole platform (PS, SmartConnects, AFU, display engine), 200 MHz kernel
+clock, 148.5 MHz pixel clock:
+
+| Image | GPU (`CONFIGS` beyond the card's) | LUT | FF | BRAM36 | DSP | WNS kernel / pixel |
+|---|---|---|---|---|---|---|
+| `tcu` | `EXT_TCU_ENABLE NUM_THREADS=8 NUM_FPU_LANES=4 FDIV_PE_RATIO=4 FSQRT_PE_RATIO=4` | 85,716 (73.2 %) | 90,240 | 59.5 | 72 | +0.114 / +1.398 ns |
+| `gfx` | `EXT_RASTER_ENABLE EXT_OM_ENABLE` (TEX in software) | 84,470 (72.1 %) | 114,579 | 85.5 | 64 | +0.009 / +0.880 ns |
+
+The `tcu` image shares one FPU lane per four threads (the FP divide and square
+root at a quarter rate): on simx, sgemm_tcu fp16→fp32 at 256³ takes 1.905M cycles,
+2.1× faster than 4 threads and within 0.3 % of 8 threads with a full FPU, for
+about 12K LUTs less. `gfx`'s margin is thin; a later RTL change may need
+`IMPL_STRATEGY` or a lower `KERNEL_FREQ`.
+
+**No RTU image fits yet.** Synthesized AFU-only (no platform, no display):
+
+| RTU configuration | LUT | rt_raycast simx cycles |
+|---|---|---|
+| defaults | 120,710 (103 %) | 145,216 |
+| + DSP reciprocal seed, FDIV/FSQRT ratio 4, stack depth 8, 1 RTU block, 2-way dcache | 117,374 | 145,877 |
+| + 1 FPU lane, 2 warps, no local memory, 8 KB dcache (smallest that renders) | 110,429 (94 %) | 297,907 |
+
+The platform and display add about 10K LUTs. The RTU core is 65K LUTs, 49K of
+them in 70 single-precision FMA and 2 divider IP instances: the triangle
+pipeline 37 FMAs (27.5K with its dividers and glue), the box pipeline 15 (14.5K),
+the instance transform 18 (12.7K). Fitting it is RTL work (§9).
 
 ## 8. Verification
 
@@ -520,6 +569,8 @@ make -C build/hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=rt \
 | Application | `tests/regression/display`: a kernel-drawn and a host-drawn buffer, both presented, CRCs equal to `vx_display_crc`, the vblank counter, RGB565 | `ci/testcases/graphics.yaml` (simx, rtlsim) |
 | Integration | the same app on kriasim; its video sink checks every frame | `ci/testcases/kria.yaml` |
 | Regression | the XRT AFU with the display off: `demo`, `sgemm` on xrtsim | unchanged results |
+| Images | `tcu`, `gfx` built, routed, timing met, `report_cdc` reviewed | §7.1 |
+| Drivers | `vortex-kria.ko` (with and without KMS) and `arm_smmu.ko` compiled for 6.8.0-1036-xilinx; AArch64 runtime and demo programs linked against the Ubuntu 24.04 sysroot | not loaded on a board |
 
 ---
 
@@ -537,8 +588,11 @@ make -C build/hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=rt \
 3. **vblank interrupt and pacing.** The engine writes its vblank counter to memory
    but raises no interrupt, and the runtime does not yet emit `CMD_EVENT_WAIT` on
    it; a present waits for the next vblank only inside the engine.
-4. **Hardware texturing on the K26.** The TEX unit does not fit beside the rest of
-   the graphics pipeline; images use software texturing.
+4. **Hardware texturing and the RTU on the K26.** Neither fits beside the rest
+   of the GPU (§7.1). The RTU needs its FMA-heavy pipelines time-multiplexed over
+   fewer FP units, and the instance transform made optional for scenes without
+   instancing; the TEX unit needs similar sharing. Both are RTL changes with
+   matching SimX timing.
 5. **Beacon on dual-clock RAMs** (§3.8) and on RTU configurations (CIRCT cannot
    elaborate the RTU's `VX_cache` port arrays).
 6. **One plane, two formats.** No overlay planes, scaling or gamma.

@@ -115,11 +115,11 @@ Each takes about 70 minutes and leaves a Kria app in
 
 The images:
 
-| Image | GPU | For |
-|---|---|---|
-| `tcu` | 1 core, 4 warps × 8 threads, tensor core (fp16 → fp32), display | demo 1 |
-| `gfx` | 1 core, 4 warps × 4 threads, RASTER + OM (texturing in software), display | the display test, the rasterizer pipeline |
-| `rt` | 1 core + RTU + display | demo 2 — does not fit yet (§6.3) |
+| Image | GPU | LUTs | Timing | For |
+|---|---|---|---|---|
+| `tcu` | 1 core, 4 warps × 8 threads, tensor core (fp16 → fp32), display | 73 % | met at 200 MHz | demo 1 |
+| `gfx` | 1 core, 4 warps × 4 threads, RASTER + OM (texturing in software), display | 72 % | met at 200 MHz (thin) | the display test, the rasterizer pipeline |
+| `rt` | 1 core + RTU + display | > 100 % | — | demo 2 — does not fit yet (§6.3) |
 
 The kernel clock is 200 MHz from a Clocking Wizard; the pixel clock comes from
 the PS. Images that miss timing stop the build; `KERNEL_FREQ=<MHz>` builds at a
