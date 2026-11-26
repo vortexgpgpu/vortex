@@ -62,3 +62,14 @@ asynchronous clock groups. The routed design's `report_cdc` is
   the display mode registers (timing, format, polarity, border). These
   registers are quasi-static: the driver writes them while the engine is
   disabled.
+
+## The AFU top is a module reference
+
+The block design instantiates `hw/rtl/afu/kria/vortex_afu.v` as a module
+reference, so that file stays plain Verilog: Vivado parses a reference's top
+file as Verilog-2001 and rejects a SystemVerilog one ("[filemgmt 56-195] ...
+of type SystemVerilog. This type is not allowed as the top file in the
+reference"). A SystemVerilog-only construct in it, such as the `'0` fill
+literal, fails the build at `create_bd_cell` ("[HDL 9-1206] Syntax error",
+"[IP_Flow 19-4668] Failed to infer definition from module 'vortex_afu'").
+The modules below it are SystemVerilog as usual.
