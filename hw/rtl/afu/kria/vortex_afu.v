@@ -90,7 +90,9 @@ module vortex_afu #(
     output wire                                 vid_vsync,
     output wire                                 vid_de,
 
-    output wire                                 interrupt
+    // CP completions (a held pulse) and the display's pending vblank (a level)
+    output wire                                 interrupt,
+    output wire                                 disp_interrupt
 );
     `STATIC_ASSERT(`VX_CFG_DISPLAY_ENABLED != 0, ("the Kria AFU needs VX_CFG_DISPLAY_ENABLE"))
 
@@ -178,6 +180,7 @@ module vortex_afu #(
         .vid_de             (vid_de),
         .vid_hsync          (vid_hsync),
         .vid_vsync          (vid_vsync),
+        .disp_interrupt     (disp_interrupt),
 
         .interrupt          (afu_interrupt)
     );
