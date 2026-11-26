@@ -37,8 +37,11 @@ module VX_display_crtc #(
     input  wire [15:0]       vtotal,
     input  wire [23:0]       border,
 
-    // line words, first-word fall-through; bit WORD_W marks a frame's first word
-    input  wire [WORD_W:0]   word_data,
+    // the epoch words of this enable carry (see VX_display)
+    input  wire [1:0]        epoch,
+
+    // line words, first-word fall-through: {epoch, first word of a frame, word}
+    input  wire [WORD_W+2:0] word_data,
     input  wire              word_empty,
     output wire              word_pop,
 
@@ -135,16 +138,20 @@ module VX_display_crtc #(
     // A frame's words are consumed only while a frame is shown; in vertical
     // blanking any word ahead of the next frame's first one is dropped, which
     // realigns the stream after an underflow.
+    // Words of an earlier enable are dropped whenever they reach the head,
+    // enabled or not, so a frame left in the buffer is never shown later.
     wire head_sof      = word_data[WORD_W];
+    wire head_stale    = !word_empty && (word_data[WORD_W+2:WORD_W+1] != epoch);
+    wire word_none     = word_empty || head_stale;
     wire px_needs_word = s1_active_r && has_frame;
-    wire px_underflow  = px_needs_word && word_empty;
-    wire drop_word     = s1_in_vbl_r && !word_empty && !head_sof;
-    assign word_pop    = (px_needs_word && !word_empty && s1_word_end_r) || drop_word;
+    wire px_underflow  = px_needs_word && word_none;
+    wire drop_word     = s1_in_vbl_r && !word_none && !head_sof;
+    assign word_pop    = head_stale || (px_needs_word && !word_none && s1_word_end_r) || drop_word;
 
     wire [31:0] px32   = word_data[s1_px_idx_r[3:0] * 32 +: 32];
     wire [15:0] px16   = word_data[s1_px_idx_r * 16 +: 16];
     wire [23:0] rgb565 = {px16[15:11], px16[15:13], px16[10:5], px16[10:9], px16[4:0], px16[4:2]};
-    wire [23:0] px_rgb = (!has_frame || word_empty) ? border : (is_565 ? rgb565 : px32[23:0]);
+    wire [23:0] px_rgb = (!has_frame || word_none) ? border : (is_565 ? rgb565 : px32[23:0]);
 
     `UNUSED_VAR (px32[31:24])
     `UNUSED_VAR (s1_valid_r)

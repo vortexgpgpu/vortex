@@ -20,7 +20,8 @@
 //      next frame on; CRC, FRAME_COUNT, ACTIVE_ADDR and the vblank counter
 //      written to memory all agree with the host's view.
 //   2. A flip written mid-frame takes effect only at the next vblank.
-//   3. RGB565 at a width that leaves the last word of each line partial.
+//   3. RGB565 at a width that leaves the last word of each line partial;
+//      frames the previous mode left in the line buffer never show.
 //   4. Read latency longer than the line buffer covers underflows, shows the
 //      border colour and counts it; once the latency recovers, the next frames
 //      are exact again.
@@ -161,6 +162,7 @@ public:
     }
 
     void set_mode(const Mode& m, uint32_t format, uint32_t border) {
+        vs_settle_ = true;
         dcr_write(VX_DCR_DISP_CTRL, 0);
         dcr_write(VX_DCR_DISP_HTIMING0, m.hdisplay | (m.htotal << 16));
         dcr_write(VX_DCR_DISP_HTIMING1, m.hsync_start | (m.hsync_end << 16));
@@ -189,6 +191,12 @@ public:
         while (frames_.size() < target) {
             clk_cycle();
             EXPECT(timestamp < limit, "no frame for too long (%zu of %zu)", frames_.size(), target);
+        }
+    }
+
+    void run_clks(uint64_t n) {
+        for (uint64_t i = 0; i < n; ++i) {
+            clk_cycle();
         }
     }
 
@@ -453,14 +461,23 @@ int main(int argc, char** argv) {
     EXPECT(fr.back().rgb == exp_b, "frame B differs");
     std::printf("PASS: flip takes effect at vblank\n");
 
-    // 3. RGB565, partial last word
+    // 3. RGB565, partial last word. The mode changes in vertical blanking,
+    //    once the next frame of B has been fetched into the line buffer.
     const Mode m3{40, 44, 46, 52, 6, 7, 8, 9};
     fill(tb, FB_C, 128, m3.vdisplay, 3);
+    tb.run_clks(uint64_t(m1.htotal) * 2 * VID_PERIOD / CLK_PERIOD);
     tb.set_mode(m3, VX_DISP_FMT_RGB565, BORDER);
     tb.flip(FB_C, 128);
     tb.run_frames(4);
     auto exp_c = expected(tb, FB_C, 128, m3, VX_DISP_FMT_RGB565);
     EXPECT(tb.frames().back().rgb == exp_c, "RGB565 frame differs");
+    // The line buffer still held frames of B when the mode changed: none of
+    // them may reach the screen.
+    std::vector<uint32_t> border_c(exp_c.size(), BORDER);
+    for (size_t i = 0; i < tb.frames().size(); ++i) {
+        EXPECT(tb.frames()[i].rgb == border_c || tb.frames()[i].rgb == exp_c,
+               "frame %zu after the modeset is neither border nor C", i);
+    }
     tb.run_frames(1);
     EXPECT(tb.dcr_read(VX_DCR_DISP_CRC) == crc_of(exp_c), "RGB565 CRC");
     std::printf("PASS: RGB565, width %u\n", m3.hdisplay);
