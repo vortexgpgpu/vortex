@@ -36,6 +36,9 @@ bool mode_valid(const vx_display_mode_t& m) {
         && m.vsync_end <= m.vtotal && m.vdisplay < m.vtotal && m.vtotal <= 0xFFFF;
 }
 
+// Register reads in one pass of vx_display_get_status.
+constexpr uint32_t STATUS_READS = 10;
+
 uint32_t pack16(uint32_t lo, uint32_t hi) {
     return (lo & 0xFFFF) | (hi << 16);
 }
@@ -92,14 +95,14 @@ vx_result_t Queue::enqueue_display_mode(const vx_display_mode_t* mode,
 }
 
 vx_result_t Queue::enqueue_present(Buffer* buf, uint64_t offset, uint32_t pitch,
-                                   const Device::CpWait* wait,
+                                   uint32_t flags, const Device::CpWait* wait,
                                    uint32_t nw, const vx_event_h* w,
                                    vx_event_h* out) {
     if (!device_->display_supported()) {
         return VX_ERR_NOT_SUPPORTED;
     }
     if (!buf || (offset % 64) != 0 || pitch == 0 || (pitch % 64) != 0
-     || offset >= buf->size()) {
+     || offset >= buf->size() || (flags & ~uint32_t(VX_PRESENT_FLAG_IMMEDIATE)) != 0) {
         return VX_ERR_INVALID_VALUE;
     }
     const uint64_t addr = buf->dev_address() + offset;
@@ -108,10 +111,11 @@ vx_result_t Queue::enqueue_present(Buffer* buf, uint64_t offset, uint32_t pitch,
     buf->retain();
     Command cmd;
     cmd.queued_ns = now_ns();
-    cmd.work = [this, buf, addr, pitch, has_wait, wait_copy](uint64_t* s, uint64_t* e) {
+    cmd.work = [this, buf, addr, pitch, flags, has_wait, wait_copy](uint64_t* s, uint64_t* e) {
         *s = now_ns();
         std::lock_guard<std::mutex> g(enqueue_mu_);
-        auto r = device_->cp_submit_present(addr, pitch, has_wait ? &wait_copy : nullptr);
+        auto r = device_->cp_submit_present(addr, pitch, flags,
+                                            has_wait ? &wait_copy : nullptr);
         *e = now_ns();
         buf->release();
         return r;
@@ -157,16 +161,49 @@ extern "C" vx_result_t vx_display_set_mode(vx_queue_h q,
 
 extern "C" vx_result_t vx_enqueue_present(vx_queue_h q,
                                           vx_buffer_h buf, uint64_t offset,
-                                          uint32_t pitch,
+                                          uint32_t pitch, uint32_t flags,
                                           uint32_t nw, const vx_event_h* w,
                                           vx_event_h* out) {
     VX_C_ENTRY_TRY
     if (!q || !buf) {
         return VX_ERR_INVALID_HANDLE;
     }
-    return to_queue(q)->enqueue_present(to_buffer(buf), offset, pitch, nullptr, nw, w, out);
+    return to_queue(q)->enqueue_present(to_buffer(buf), offset, pitch, flags, nullptr,
+                                       nw, w, out);
     VX_C_ENTRY_CATCH
 }
+
+namespace {
+
+// One pass over the status registers, in queue order. FRAME_COUNT is read
+// first and again last, so the caller can tell a pass that a vblank split.
+vx_result_t read_status_pass(Queue* queue, uint32_t* values) {
+    static const uint32_t addrs[] = {
+        VX_DCR_DISP_FRAME_COUNT, VX_DCR_DISP_ACTIVE_ADDR0, VX_DCR_DISP_ACTIVE_ADDR1,
+        VX_DCR_DISP_CRC, VX_DCR_DISP_UNDERFLOW,
+        VX_DCR_DISP_VBLANK_CYCLE0, VX_DCR_DISP_VBLANK_CYCLE1,
+        VX_DCR_DISP_FLIP_CYCLE0, VX_DCR_DISP_FLIP_CYCLE1,
+        VX_DCR_DISP_FRAME_COUNT,
+    };
+    static_assert(sizeof(addrs) / sizeof(addrs[0]) == STATUS_READS, "status reads");
+    vx_event_h last = nullptr;
+    for (uint32_t i = 0; i < STATUS_READS; ++i) {
+        vx_event_h ev = nullptr;
+        auto r = queue->enqueue_dcr_read(addrs[i], &values[i], 0, nullptr, &ev);
+        if (last) {
+            vx_event_release(last);
+        }
+        if (r != VX_SUCCESS) {
+            return r;
+        }
+        last = ev;
+    }
+    auto r = vx_event_wait_value(last, 1, UINT64_MAX);
+    vx_event_release(last);
+    return r;
+}
+
+} // namespace
 
 extern "C" vx_result_t vx_display_get_status(vx_queue_h q, vx_display_status_t* out) {
     VX_C_ENTRY_TRY
@@ -176,37 +213,27 @@ extern "C" vx_result_t vx_display_get_status(vx_queue_h q, vx_display_status_t* 
     if (!out) {
         return VX_ERR_INVALID_VALUE;
     }
-    const uint32_t addrs[] = {
-        VX_DCR_DISP_FRAME_COUNT, VX_DCR_DISP_ACTIVE_ADDR0, VX_DCR_DISP_ACTIVE_ADDR1,
-        VX_DCR_DISP_CRC, VX_DCR_DISP_UNDERFLOW,
-    };
-    constexpr uint32_t N = sizeof(addrs) / sizeof(addrs[0]);
-    uint32_t values[N] = {};
-    auto queue = to_queue(q);
-    vx_event_h last = nullptr;
-    for (uint32_t i = 0; i < N; ++i) {
-        vx_event_h ev = nullptr;
-        auto r = queue->enqueue_dcr_read(addrs[i], &values[i], 0, nullptr, &ev);
-        if (r != VX_SUCCESS) {
-            if (last) {
-                vx_event_release(last);
-            }
-            return r;
-        }
-        if (last) {
-            vx_event_release(last);
-        }
-        last = ev;
-    }
-    auto r = vx_event_wait_value(last, 1, UINT64_MAX);
-    vx_event_release(last);
+    // The registers are read one at a time, so a vblank can fall between two
+    // reads and pair one frame's count with the next frame's timestamps. A
+    // pass whose two FRAME_COUNT reads differ is read again. A frame lasts
+    // far longer than a pass, so the second one holds; the bound only keeps
+    // a mode with frames shorter than a pass from spinning.
+    constexpr int MAX_PASSES = 8;
+    uint32_t values[STATUS_READS] = {};
+    vx_result_t r = VX_SUCCESS;
+    int pass = 0;
+    do {
+        r = read_status_pass(to_queue(q), values);
+    } while (r == VX_SUCCESS && values[0] != values[STATUS_READS - 1] && ++pass < MAX_PASSES);
     if (r != VX_SUCCESS) {
         return r;
     }
-    out->frame_count = values[0];
-    out->active_addr = (uint64_t(values[2]) << 32) | values[1];
-    out->crc         = values[3];
-    out->underflow   = values[4];
+    out->frame_count  = values[0];
+    out->active_addr  = (uint64_t(values[2]) << 32) | values[1];
+    out->crc          = values[3];
+    out->underflow    = values[4];
+    out->vblank_cycle = (uint64_t(values[6]) << 32) | values[5];
+    out->flip_cycle   = (uint64_t(values[8]) << 32) | values[7];
     return VX_SUCCESS;
     VX_C_ENTRY_CATCH
 }

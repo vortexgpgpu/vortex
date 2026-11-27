@@ -146,6 +146,10 @@ public:
     // entries. Lets the host's wait loop break early when the CP is idle.
     bool busy() const;
 
+    // The free-running cycle counter CP_CYCLE_LO/HI read: one count per
+    // tick(). The display engine timestamps its events with it.
+    uint64_t cycle() const { return cycle_counter_; }
+
 private:
     // Engine FSM states. DrawStep / DrawLaunchWait walk an OP_DRAW bundle.
     enum class EngState { Idle, Decode, Bid, WaitDone, Retire,

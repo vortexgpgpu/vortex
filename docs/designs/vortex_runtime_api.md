@@ -77,14 +77,25 @@ Added without changing any existing shape (§1), for devices that report
 | Entry point | What it does |
 |---|---|
 | `vx_display_set_mode(q, mode, format, …)` | One queue-ordered CP batch: disable, program a DRM-style `vx_display_mode_t`, enable with `VX_DISPLAY_FORMAT_XRGB8888` or `_RGB565`; `mode == NULL` turns the output off |
-| `vx_enqueue_present(q, buf, offset, pitch, …)` | One queue-ordered CP batch: a system-scope cache flush, then the scanout DCRs; the flip takes effect at the next vblank, so a frame is never shown before the queue's prior work has written it |
-| `vx_display_get_status(q, &status)` | Frame count, active address, the CRC of the last frame and the underflow count, read after the queue's prior work |
+| `vx_enqueue_present(q, buf, offset, pitch, flags, …)` | One queue-ordered CP batch: a system-scope cache flush, then `FLIP_CTRL` and the scanout DCRs; the flip takes effect at the next vblank, so a frame is never shown before the queue's prior work has written it. With `VX_PRESENT_FLAG_IMMEDIATE` it takes effect at the next line the engine fetches (a tearing flip, KMS `DRM_MODE_PAGE_FLIP_ASYNC`), keeping the pitch; with no frame being fetched it waits for the vblank |
+| `vx_display_get_status(q, &status)` | Frame count, active address, the CRC of the last frame, the underflow count, and the `vblank_cycle` and `flip_cycle` timestamps, read after the queue's prior work as one snapshot (a pass that a vblank splits is read again) |
 | `vx_display_crc(pixels, w, h, pitch, format)` | The CRC the engine reports for those pixels, computed on the host |
 | `vx_display_standard_mode(w, h, &mode)` | The CEA/VESA 60 Hz timing of 640x480, 1280x720 or 1920x1080 |
 
 The status CRC is the display analogue of a pipe CRC (KMS/IGT): a test renders,
 presents, and compares the engine's CRC with `vx_display_crc` of the same
-buffer, on every target, without capturing video.
+buffer, on every target, without capturing video. After an immediate flip, the
+frame it tore has no host-side CRC; a test checks the first frame scanned whole
+after it (the frame after a vblank with no flip in it).
+
+The timestamps are device cycles: the command processor's free-running
+`CP_CYCLE` counter (`VX_CAPS_CLOCK_RATE` MHz), sampled when the engine sees the
+event. `vblank_cycle` is the last vblank; `flip_cycle` is when the frame at
+`active_addr` took effect, the latching vblank's cycle for a vblank flip or the
+tear line's for an immediate one (0 before the first flip after a mode set).
+Successive vblanks are `htotal × vtotal` pixel clocks apart, i.e. that many
+device cycles times the device-to-pixel clock ratio, as KMS reports vblank
+times for frame pacing and latency measurement.
 
 A **swap chain** (`vx_swapchain_h`, after Vulkan's) owns the engine and a ring
 of framebuffers:
@@ -94,12 +105,15 @@ of framebuffers:
 | `vx_swapchain_create(q, info, &sc)` | Allocates `image_count` (≥ 2) images of the mode's size (pitch rounded to 64 bytes) and a vblank record, points the engine's `VBLANK_ADDR` at the record, sets the mode |
 | `vx_swapchain_get_images(sc, &count, images, &pitch)` | The images, owned by the swap chain |
 | `vx_swapchain_acquire(sc, &index, …)` | The next image, round robin; queues `CMD_EVENT_WAIT(record.active NE image)`, so work enqueued after it never touches the image on screen. Refuses (`VX_ERR_TIMEOUT`) an image still held or presented last, which could never leave the screen |
-| `vx_swapchain_present(sc, index, …)` | `FIFO`: `CMD_EVENT_WAIT(record.active EQ previous image)`, then the present batch, so every image is shown for at least a frame, in order. `MAILBOX`: the present batch alone; a newer flip replaces one not yet shown |
+| `vx_swapchain_present(sc, index, …)` | `FIFO`: `CMD_EVENT_WAIT(record.active EQ previous image)`, then the present batch, so every image is shown for at least a frame, in order. `MAILBOX`: the present batch alone; a newer flip replaces one not yet shown. `IMMEDIATE`: the present batch alone with `VX_PRESENT_FLAG_IMMEDIATE`, so the image appears at once, possibly tearing |
 | `vx_swapchain_release(sc)` | Waits for its presents, turns the output off, clears `VBLANK_ADDR`, frees the images |
 
-The engine writes `{FRAME_COUNT, active base}` to the record at every vblank,
-so the waits run on the device and need no host round trip; they cannot stall
-the ring for good, since the engine advances on its own.
+The engine writes the 32-byte record `{FRAME_COUNT, active base, VBLANK_CYCLE,
+FLIP_CYCLE}` at every vblank, so the waits run on the device and need no host
+round trip; they cannot stall the ring for good, since the engine advances on
+its own. The record is written only at vblank, so with `IMMEDIATE` an image torn
+off the screen stays held by acquire's wait until a vblank shows another image,
+since its upper lines remain visible until then.
 
 ---
 

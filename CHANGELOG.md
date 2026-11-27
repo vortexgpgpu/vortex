@@ -21,7 +21,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   one shared memory, a video sink) and on the board. See [docs/designs/kria_port.md](docs/designs/kria_port.md) and
   [docs/kria_setup.md](docs/kria_setup.md).
   The kernel driver is the KMS CRTC of the board's DisplayPort output: it scans out kernel framebuffers (mapped at IOVAs in
-  [5 GiB, 6 GiB)) through the display register window and takes the vblank interrupt, so the console runs on the engine. Three
+  [5 GiB, 6 GiB)) through the display register window, takes the vblank interrupt and maps DRM async page flips onto
+  immediate flips, so the console runs on the engine. Three
   images close timing at 200 MHz: `tcu` (sgemm on the tensor core), `gfx` (RASTER + OM, texturing in software) and `gfxtex`
   (RASTER + OM + TEX with one SFU lane). The demos use the native C++ API only.
   *Limits:* not yet run on a board. The stock Kria kernel has no SMMUv2 driver, so `arm-smmu.ko` is built out of tree. The RTU
@@ -30,7 +31,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   ([hw/rtl/display/](hw/rtl/display/)), programmed through DCRs `0x300`-`0x315` (`VX_types.toml [dcr_disp]`) or the same
   registers in an AXI-Lite window at `0x2000`: DRM-style mode timing, XRGB8888 and RGB565, 48-bit scanout addresses, a flip
   armed by `FB_ADDR0` and latched with the pitch at vblank, a 16-byte vblank record {frame count, base on screen} written to
-  memory, a vblank interrupt (`IRQ_MASK`/`IRQ_STATUS`), and a frame CRC and underflow count for testing. Line fetch runs on the AFU clock, timing and unpack on the pixel clock,
+  memory, a vblank interrupt (`IRQ_MASK`/`IRQ_STATUS`), and a frame CRC and underflow count for testing. Immediate flips
+  (`FLIP_CTRL`) take effect at the next line fetched and tear at a line boundary, as Intel's async flips do; vblanks and
+  flips are timestamped with the CP's `CP_CYCLE` counter (`VBLANK_CYCLE`, `FLIP_CYCLE`), and the vblank record is 32 bytes
+  {frame count, base on screen, vblank cycle, flip cycle}. Line fetch runs on the AFU clock, timing and unpack on the pixel clock,
   across a Gray-pointer FIFO; frames realign by themselves after an underflow or a modeset. The CP reports it in
   `CP_DEV_CAPS[29]`. The runtime adds `VX_CAPS_DISPLAY`, `vx_display_set_mode`, `vx_enqueue_present` (a system-scope flush and
   the flip as one CP batch), `vx_display_get_status` and `vx_display_crc`; simx, rtlsim and gem5 model it with a functional twin
@@ -38,7 +42,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `VX_async_fifo`. Tested by `hw/unittest/display`, `tests/regression/display` and `gfx_draw3d -d`. *Why:* every real GPU scans out its own
   frames; Beacon puts the engine at 4.5K LUTs and 9 logic levels.
 - **Swap chains.** `vx_swapchain_create`/`_get_images`/`_acquire`/`_present`/`_release` (vortex2.h) give an application a
-  ring of framebuffers the display engine shows in turn, in FIFO or MAILBOX present mode, and `vx_display_standard_mode` the
+  ring of framebuffers the display engine shows in turn, in FIFO, MAILBOX or IMMEDIATE present mode, and `vx_display_standard_mode` the
   CEA/VESA timing of 640x480, 1280x720 and 1920x1080. Pacing is on the device: acquire and present enqueue `CMD_EVENT_WAIT`s on
   the engine's vblank record, so the host never polls. `gfx_draw3d -d -n <frames>` renders a rotating scene into a swap chain.
   See [docs/designs/vortex_runtime_api.md](docs/designs/vortex_runtime_api.md). *Why:* the presentation model of Vulkan and DXGI.

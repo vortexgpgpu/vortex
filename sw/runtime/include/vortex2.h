@@ -566,7 +566,8 @@ vx_result_t vx_enqueue_wait_value  (vx_queue_h q, vx_event_h ev,
 // The display engine scans a framebuffer in device memory out to the video
 // output (a KMS CRTC + primary plane). A mode follows DRM's drm_display_mode;
 // a present is queue-ordered: it takes effect at the first vblank after the
-// queue's prior work, so a frame is never shown before it is rendered.
+// queue's prior work (or, flagged immediate, at the next line the engine
+// fetches), so a frame is never shown before it is rendered.
 // ============================================================================
 
 typedef enum {
@@ -588,6 +589,12 @@ typedef struct {
     uint64_t active_addr;   // device address of the frame being scanned out
     uint32_t crc;           // CRC-32 of the last complete frame (see vx_display_crc)
     uint32_t underflow;     // pixels shown as border for lack of data
+    // Timestamps in device cycles (the command processor's cycle counter,
+    // VX_CAPS_CLOCK_RATE MHz), taken when the engine sees the event.
+    uint64_t vblank_cycle;  // the last vblank
+    uint64_t flip_cycle;    // when the frame at active_addr took effect: its
+                            // vblank, or the tear line of an immediate flip;
+                            // 0 before the first flip since the mode was set
 } vx_display_status_t;
 
 // Set the mode and pixel format (mode == NULL turns the output off). The
@@ -599,12 +606,20 @@ vx_result_t vx_display_set_mode   (vx_queue_h q,
                                    const vx_event_h* wait_events,
                                    vx_event_h*       out_event);
 
+// Flip at once, at the next line the engine fetches: the frame on screen
+// tears at a line boundary. The pitch does not change (it changes only with a
+// vblank flip). With no frame being fetched (none shown yet, or the frame's
+// last line already fetched), the flip waits for the next vblank.
+#define VX_PRESENT_FLAG_IMMEDIATE   0x1
+
 // Flip to the framebuffer at `buf` + `offset` (64-byte aligned) with `pitch`
-// bytes per line (a multiple of 64), at the next vblank. Device caches are
-// flushed first, so the engine reads what the queue's prior work wrote.
+// bytes per line (a multiple of 64), at the next vblank (see the flags
+// VX_PRESENT_FLAG_*). Device caches are flushed first, so the engine reads what
+// the queue's prior work wrote. A later present replaces one not yet taken.
 vx_result_t vx_enqueue_present    (vx_queue_h q,
                                    vx_buffer_h buf, uint64_t offset,
                                    uint32_t    pitch,
+                                   uint32_t    flags,
                                    uint32_t          n_wait_events,
                                    const vx_event_h* wait_events,
                                    vx_event_h*       out_event);
@@ -641,6 +656,11 @@ typedef enum {
     VX_PRESENT_MODE_FIFO    = 0,
     // A present replaces one not yet shown; the newest image is shown next.
     VX_PRESENT_MODE_MAILBOX = 1,
+    // A present flips at once (VX_PRESENT_FLAG_IMMEDIATE), possibly tearing:
+    // the frame on screen shows the previous image above the tear line and
+    // the new one below. An image stays held, off limits to acquire, until a
+    // vblank shows another one in full.
+    VX_PRESENT_MODE_IMMEDIATE = 2,
 } vx_present_mode_e;
 
 typedef struct {

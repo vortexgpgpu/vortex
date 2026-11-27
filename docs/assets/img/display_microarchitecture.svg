@@ -71,14 +71,14 @@
   <rect x="600" y="118" width="244" height="186" rx="5" class="unit"/>
   <text x="612" y="140" class="th">Flip and vblank</text>
   <text x="612" y="160" class="ts">on each vblank event:</text>
-  <text x="612" y="178" class="ts">1  FRAME_COUNT += 1</text>
+  <text x="612" y="178" class="ts">1  FRAME_COUNT += 1; VBLANK_CYCLE</text>
   <text x="612" y="194" class="ts">2  if armed: active ← pending</text>
-  <text x="626" y="210" class="ts">(address and pitch), disarm</text>
+  <text x="626" y="210" class="ts">(address, pitch), FLIP_CYCLE</text>
   <text x="612" y="226" class="ts">3  CRC, UNDERFLOW ← pixel side</text>
   <text x="612" y="242" class="ts">4  set IRQ_STATUS; write the record</text>
   <text x="612" y="258" class="ts">5  restart the fetch at line 0</text>
-  <text x="612" y="282" class="tt">enable 0→1 clears FRAME_COUNT and</text>
-  <text x="612" y="296" class="tt">the active frame; an armed flip survives</text>
+  <text x="612" y="282" class="tt">immediate flip: taken by the fetch at</text>
+  <text x="612" y="296" class="tt">its next line (base only; tears)</text>
   <path d="M550,210 L598,210" class="wb"/>
 
   <!-- fetch planner -->
@@ -106,9 +106,9 @@
   <text x="482" y="432" class="ts">drop counter: beats still owed to the frame</text>
   <text x="496" y="448" class="ts">abandoned at a restart are discarded</text>
   <text x="482" y="468" class="ts">first beat kept after a restart: tagged SOF</text>
-  <text x="482" y="492" class="ts">AW/W/B: one beat, 16-byte strobe — the</text>
-  <text x="496" y="508" class="ts">vblank record {count, base} (skipped if the last</text>
-  <text x="496" y="524" class="ts">one has no response yet)</text>
+  <text x="482" y="492" class="ts">AW/W/B: one beat, 32-byte strobe — the</text>
+  <text x="496" y="508" class="ts">record {count, base, vblank/flip cycle} (skipped</text>
+  <text x="496" y="524" class="ts">if the last one has no response yet)</text>
   <text x="482" y="548" class="tt">address = device address + PLATFORM_MEMORY_OFFSET</text>
   <path d="M424,420 L468,420" class="wb"/>
   <text x="426" y="412" class="lblb">AR</text>

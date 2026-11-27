@@ -27,6 +27,8 @@ constexpr uint32_t CTRL_ENABLE    = 1u << 0;
 constexpr uint32_t CTRL_FMT_SHIFT = 1;
 constexpr uint32_t CTRL_FMT_MASK  = 0x3;
 constexpr uint32_t IRQ_VBLANK     = 1u << 0;
+constexpr uint32_t FLIP_IMMEDIATE = 1u << 0;
+constexpr uint32_t RECORD_BYTES   = 32;
 
 constexpr uint32_t LINE_WORD_BYTES = 64;
 constexpr uint32_t CRC_INIT        = 0xFFFFFFFFu;
@@ -77,10 +79,10 @@ void DisplayEngine::dcr_write(uint32_t addr, uint32_t value) {
     }
   } break;
   case VX_DCR_DISP_FB_ADDR0:
-    fb_addr_     = (fb_addr_ & ~uint64_t(0xFFFFFFFF)) | value;
-    flip_armed_  = true;
-    armed_addr_  = fb_addr_;
-    armed_pitch_ = pitch_;
+    fb_addr_         = (fb_addr_ & ~uint64_t(0xFFFFFFFF)) | value;
+    flip_armed_      = true;
+    armed_immediate_ = (flip_ctrl_ & FLIP_IMMEDIATE) != 0;
+    armed_addr_      = fb_addr_;
     break;
   case VX_DCR_DISP_FB_ADDR1:
     fb_addr_ = (fb_addr_ & 0xFFFFFFFFull) | (uint64_t(value) << 32);
@@ -115,6 +117,9 @@ void DisplayEngine::dcr_write(uint32_t addr, uint32_t value) {
   case VX_DCR_DISP_IRQ_STATUS:
     irq_status_ &= ~value;
     break;
+  case VX_DCR_DISP_FLIP_CTRL:
+    flip_ctrl_ = value & FLIP_IMMEDIATE;
+    break;
   default:
     // Status registers are read-only.
     break;
@@ -135,12 +140,17 @@ uint32_t DisplayEngine::dcr_read(uint32_t addr) const {
   case VX_DCR_DISP_VBLANK_ADDR1: return uint32_t(vblank_addr_ >> 32);
   case VX_DCR_DISP_BORDER:       return border_;
   case VX_DCR_DISP_IRQ_MASK:     return irq_mask_;
+  case VX_DCR_DISP_FLIP_CTRL:    return flip_ctrl_;
   case VX_DCR_DISP_FRAME_COUNT:  return frame_count_;
   case VX_DCR_DISP_ACTIVE_ADDR0: return has_active_ ? uint32_t(active_addr_) : 0;
   case VX_DCR_DISP_ACTIVE_ADDR1: return has_active_ ? uint32_t(active_addr_ >> 32) : 0;
   case VX_DCR_DISP_CRC:          return crc_;
   case VX_DCR_DISP_UNDERFLOW:    return underflow_;
   case VX_DCR_DISP_IRQ_STATUS:   return irq_status_;
+  case VX_DCR_DISP_VBLANK_CYCLE0: return uint32_t(vblank_cycle_);
+  case VX_DCR_DISP_VBLANK_CYCLE1: return uint32_t(vblank_cycle_ >> 32);
+  case VX_DCR_DISP_FLIP_CYCLE0:  return uint32_t(flip_cycle_);
+  case VX_DCR_DISP_FLIP_CYCLE1:  return uint32_t(flip_cycle_ >> 32);
   default:                       return 0;
   }
 }
@@ -158,11 +168,13 @@ void DisplayEngine::enable() {
   if (!enabled_) {
     return;
   }
-  h_           = 0;
-  v_           = timing_.vdisplay;
-  has_active_  = false;
-  frame_count_ = 0;
-  underflow_   = 0;
+  h_            = 0;
+  v_            = timing_.vdisplay;
+  has_active_   = false;
+  frame_count_  = 0;
+  underflow_    = 0;
+  vblank_cycle_ = 0;
+  flip_cycle_   = 0;
   const uint32_t line_bytes = timing_.hdisplay * bytes_per_pixel(timing_.format);
   line_.assign((line_bytes + LINE_WORD_BYTES - 1) / LINE_WORD_BYTES * LINE_WORD_BYTES, 0);
   if (!dump_dir_.empty()) {
@@ -171,13 +183,19 @@ void DisplayEngine::enable() {
   this->vblank_event(true);
 }
 
+uint64_t DisplayEngine::now() const {
+  return hooks_.cp_cycle ? hooks_.cp_cycle() : 0;
+}
+
 void DisplayEngine::vblank_event(bool at_enable) {
   ++frame_count_;
+  vblank_cycle_ = this->now();
   if (flip_armed_) {
     has_active_   = true;
     active_addr_  = armed_addr_;
-    active_pitch_ = armed_pitch_;
+    active_pitch_ = pitch_;
     flip_armed_   = false;
+    flip_cycle_   = vblank_cycle_;
   }
   if (!at_enable) {
     ++frames_scanned_;
@@ -191,9 +209,10 @@ void DisplayEngine::vblank_event(bool at_enable) {
   crc_acc_ = CRC_INIT;
   irq_status_ |= IRQ_VBLANK;
   if (vblank_addr_ != 0) {
-    const uint64_t record[2] = {frame_count_, has_active_ ? active_addr_ : 0};
-    uint8_t bytes[16];
-    for (int i = 0; i < 16; ++i) {
+    const uint64_t record[RECORD_BYTES / 8] = {
+        frame_count_, has_active_ ? active_addr_ : 0, vblank_cycle_, flip_cycle_};
+    uint8_t bytes[RECORD_BYTES];
+    for (uint32_t i = 0; i < RECORD_BYTES; ++i) {
       bytes[i] = uint8_t(record[i / 8] >> (8 * (i % 8)));
     }
     hooks_.dram_write(vblank_addr_, bytes, sizeof(bytes));
@@ -201,6 +220,13 @@ void DisplayEngine::vblank_event(bool at_enable) {
 }
 
 void DisplayEngine::fetch_line() {
+  // An immediate flip is taken as the next line of a frame starts its fetch;
+  // it keeps the active pitch.
+  if (flip_armed_ && armed_immediate_ && has_active_) {
+    active_addr_ = armed_addr_;
+    flip_armed_  = false;
+    flip_cycle_  = this->now();
+  }
   if (has_active_) {
     hooks_.dram_read(active_addr_ + uint64_t(v_) * active_pitch_, line_.data(), line_.size());
   }

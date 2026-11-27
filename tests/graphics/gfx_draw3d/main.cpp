@@ -1,12 +1,13 @@
 // 3D rendering regression test: full TEX + RASTER + OM pipeline
 // against a CGLTrace replay.
 //
-// With -d the frames go to the display engine through a FIFO swap chain: the
-// trace is rendered -n times, rolled about the view axis in clip space, each
-// frame into the next swap chain image. The display scans from the top line,
-// so those frames are rendered y-flipped, as into a window-system
-// framebuffer. The engine's CRC of the last frame must match the host's CRC
-// of that image. The flip moves rasterization ties, so -r does not apply.
+// With -d the frames go to the display engine through a swap chain (FIFO, or
+// the present mode -m names): the trace is rendered -n times, rolled about the
+// view axis in clip space, each frame into the next swap chain image. The
+// display scans from the top line, so those frames are rendered y-flipped,
+// as into a window-system framebuffer. The engine's CRC of the last frame must
+// match the host's CRC of that image. The flip moves rasterization ties, so
+// -r does not apply.
 //
 // Buffers read or written by fixed-function HW:
 //   tile_buffer   → RASTER HW (VX_DCR_RASTER_TBUF_ADDR)
@@ -197,6 +198,7 @@ uint32_t dst_width  = 128;
 uint32_t dst_height = 128;
 
 bool     display_frames = false;
+vx_present_mode_e present_mode = VX_PRESENT_MODE_FIFO;
 uint32_t num_frames     = 3;
 
 uint32_t zbuf_stride;
@@ -232,14 +234,15 @@ uint32_t tileLogSize = VX_CFG_RASTER_BIN_LOG_SIZE;   // host Binning() emits coa
 
 static void show_usage() {
    std::cout << "Vortex 3D Rendering Test." << std::endl;
-   std::cout << "Usage: [-t trace] [-s startdraw] [-e enddraw] [-o output] [-r reference] [-w width] [-h height] [-k tilelogsize] [-d] [-n frames]" << std::endl;
+   std::cout << "Usage: [-t trace] [-s startdraw] [-e enddraw] [-o output] [-r reference] [-w width] [-h height] [-k tilelogsize] [-d] [-n frames] [-m fifo|mailbox|immediate]" << std::endl;
    std::cout << "  -d: show -n frames on the display engine through a swap chain" << std::endl;
+   std::cout << "  -m: the swap chain's present mode (default fifo)" << std::endl;
    std::cout << "  FF/SW routing is a build knob: make NO_TEX=1 / NO_OM=1 / NO_RASTER=1" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "t:s:e:i:o:r:w:h:t:k:dn:?")) != -1) {
+  while ((c = getopt(argc, argv, "t:s:e:i:o:r:w:h:t:k:dn:m:?")) != -1) {
     switch (c) {
     case 't':
       trace_file = optarg;
@@ -270,6 +273,18 @@ static void parse_args(int argc, char **argv) {
       break;
     case 'n':
       num_frames = std::atoi(optarg);
+      break;
+    case 'm':
+      if (strcmp(optarg, "fifo") == 0) {
+        present_mode = VX_PRESENT_MODE_FIFO;
+      } else if (strcmp(optarg, "mailbox") == 0) {
+        present_mode = VX_PRESENT_MODE_MAILBOX;
+      } else if (strcmp(optarg, "immediate") == 0) {
+        present_mode = VX_PRESENT_MODE_IMMEDIATE;
+      } else {
+        show_usage();
+        exit(-1);
+      }
       break;
     case '?': {
       show_usage();
@@ -756,8 +771,9 @@ static vx_display_mode_t display_mode_for(uint32_t w, uint32_t h) {
           VX_DISPLAY_FLAG_HSYNC_HIGH | VX_DISPLAY_FLAG_VSYNC_HIGH};
 }
 
-// Render num_frames frames into a FIFO swap chain and present each; check
-// the engine's CRC of the last one, which stays on screen.
+// Render num_frames frames into the swap chain and present each; check the
+// engine's CRC of the last one, which stays on screen (a whole frame after
+// its flip, so an immediate flip's torn frame is never the one checked).
 static int render_display(const CGLTrace& trace, std::vector<uint8_t>* last_pixels) {
   uint64_t has_display = 0;
   RT_CHECK(vx_device_query(device, VX_CAPS_DISPLAY, &has_display));
@@ -769,7 +785,7 @@ static int render_display(const CGLTrace& trace, std::vector<uint8_t>* last_pixe
   vx_swapchain_info_t info = {};
   info.image_count  = 3;
   info.format       = VX_DISPLAY_FORMAT_XRGB8888;
-  info.present_mode = VX_PRESENT_MODE_FIFO;
+  info.present_mode = present_mode;
   info.mode         = &mode;
   RT_CHECK(vx_swapchain_create(queue, &info, &swapchain));
   uint32_t count = info.image_count;

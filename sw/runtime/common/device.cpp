@@ -866,7 +866,7 @@ vx_result_t Device::cp_submit_event_wait(const CpWait& wait) {
     return cp_submit_cl_(cl);
 }
 
-vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch,
+vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t flags,
                                       const CpWait* wait) {
     // The display engine reads device memory beneath every cache, like a
     // device-memory transfer, so the frame's writes are flushed to memory
@@ -884,6 +884,12 @@ vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch,
         uint8_t flush[CP_CL_BYTES];
         build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
         r = cp_submit_cl_(flush);
+    }
+    // FLIP_CTRL is written on every present: the engine samples it when
+    // FB_ADDR0 arms the flip, so each present states its own kind.
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FLIP_CTRL,
+                                (flags & VX_PRESENT_FLAG_IMMEDIATE) ? 1u : 0u);
     }
     if (r == VX_SUCCESS) {
         r = cp_submit_dcr_write(VX_DCR_DISP_FB_PITCH, pitch);
