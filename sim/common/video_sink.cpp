@@ -73,10 +73,11 @@ VideoSink::~VideoSink() {
   }
 }
 
-// A violation inside a line or frame is judged once it is known whether the
-// output ran on (an error) or stopped right after (an output being turned
-// off mid-frame: its last pixels need not be well formed). The frame it hit
-// is not counted either way.
+// A line or frame of the wrong size is judged once it is known whether the
+// output ran on (an error) or stopped right after (an output turned off
+// mid-frame cuts its last line). The frame it hit is not counted either way.
+// Sync during active video is always an error: the engine holds its mode
+// until the output is off.
 void VideoSink::suspect(const char* what, uint64_t got, uint64_t expected) {
   char msg[256];
   snprintf(msg, sizeof(msg), "%s changed while the output ran: %lu, expected %lu",
@@ -116,9 +117,12 @@ void VideoSink::sample(bool de, bool hsync, bool vsync, uint32_t rgb) {
 
   if (polarity_known_) {
     if (de && (hs || vs)) {
-      this->suspect(std::string("sync asserted during active video"));
+      fprintf(stderr, "[VIDEO] Error: sync asserted during active video "
+                      "(frame %lu, pixel clock %lu)\n",
+              (unsigned long)frames_, (unsigned long)t_);
+      std::abort();
     }
-    if (hs && !prev_hs_ && !de) {
+    if (hs && !prev_hs_) {
       if (hs_valid_) {
         uint64_t period = t_ - last_hs_t_;
         if (hs_period_ == 0) {
