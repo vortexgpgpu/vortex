@@ -232,7 +232,8 @@ bool LsuUnit::busy() const {
 		auto& state = states_.at(b);
 		if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0
 		 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token
-		 || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty()) {
+		 || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty()
+		 || state.agu_stage[0] != nullptr || state.agu_stage[1] != nullptr) {
 			return true;
 		}
 	}
