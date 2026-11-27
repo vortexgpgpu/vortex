@@ -31,13 +31,11 @@ module VX_mem_req_pending #(
     localparam SIZEW = `CLOG2(SIZE+1);
 
     // The handshakes usually end long ready chains, so they are registered
-    // before counting, and over many inputs the count of them is registered
-    // too: the counter then lags two cycles. empty is conservative: it is the
-    // exact empty of the section when no input fired the previous cycle and
-    // false otherwise, so it never reports empty while a request is held and
-    // reports it at most one cycle after the section drained. A cycle in which
-    // an input fires and the section drains the same cycle is the only one it
-    // misses.
+    // before counting. empty is conservative: it is the exact empty of the
+    // section when no input fired the previous cycle and false otherwise, so
+    // it never reports empty while a request is held and reports it at most
+    // one cycle after the section drained. A cycle in which an input fires and
+    // the section drains the same cycle is the only one it misses.
     reg [NUM_INPUTS-1:0]  in_fire_r;
     reg [NUM_OUTPUTS-1:0] out_fire_r;
     always @(posedge clk) begin
@@ -55,39 +53,22 @@ module VX_mem_req_pending #(
     `POP_COUNT(in_cnt_w, in_fire_r);
     `POP_COUNT(out_cnt_w, out_fire_r);
 
-    reg [INCRW-1:0] in_cnt_r;
-    reg [DECRW-1:0] out_cnt_r;
+    // The requests held after the registered handshakes' inputs and before
+    // their outputs: the counter steps by last cycle's registered counts, so
+    // empty compares it with this cycle's output count alone (one compare
+    // after the popcount), not with sums of the lagged counter and the
+    // counts (two adders and a wide compare before empty).
+    reg [SIZEW-1:0] held_r;
     always @(posedge clk) begin
         if (reset) begin
-            in_cnt_r  <= '0;
-            out_cnt_r <= '0;
+            held_r <= '0;
         end else begin
-            in_cnt_r  <= in_cnt_w;
-            out_cnt_r <= out_cnt_w;
+            held_r <= held_r + SIZEW'(in_cnt_w) - SIZEW'(out_cnt_w);
         end
     end
+    `RUNTIME_ASSERT(reset || ((SIZEW+1)'(held_r) + (SIZEW+1)'(in_cnt_w) >= (SIZEW+1)'(out_cnt_w)),
+        ("%t: more requests out than held", $time))
 
-    // requests through the handshakes of two cycles ago
-    wire [SIZEW-1:0] size_lag;
-    VX_pending_size #(
-        .SIZE  (SIZE),
-        .INCRW (INCRW),
-        .DECRW (DECRW)
-    ) pending (
-        .clk       (clk),
-        .reset     (reset),
-        .incr      (in_cnt_r),
-        .decr      (out_cnt_r),
-        `UNUSED_PIN (empty),
-        `UNUSED_PIN (alm_empty),
-        `UNUSED_PIN (full),
-        `UNUSED_PIN (alm_full),
-        .size      (size_lag)
-    );
-
-    // held after last cycle's handshakes, given no input fired last cycle
-    wire [SIZEW:0] held_in  = (SIZEW+1)'(size_lag) + (SIZEW+1)'(in_cnt_r);
-    wire [SIZEW:0] held_out = (SIZEW+1)'(out_cnt_r) + (SIZEW+1)'(out_cnt_w);
-    assign empty = ~(| in_fire_r) && (held_in == held_out);
+    assign empty = ~(| in_fire_r) && (held_r == SIZEW'(out_cnt_w));
 
 endmodule
