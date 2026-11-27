@@ -147,9 +147,9 @@ The images:
 
 | Image | GPU | LUTs | Timing | For |
 |---|---|---|---|---|
-| `tcu` | 1 core, 4 warps × 8 threads, tensor core (fp16 → fp32), display | 74 % | met at 200 MHz (thin) | demo 1 |
+| `tcu` | 1 core, 4 warps × 8 threads, tensor core (fp16 → fp32), display | 73 % | met at 200 MHz (thin) | demo 1 |
 | `gfxtex` | 1 core, 4 warps × 4 threads, RASTER + OM + TEX (one SFU lane), display | 79 % | met at 200 MHz (thin) | demo 2 |
-| `gfx` | 1 core, 4 warps × 4 threads, RASTER + OM (texturing in software), display | 73 % | met at 200 MHz | demo 2 with software texturing |
+| `gfx` | 1 core, 4 warps × 4 threads, RASTER + OM (texturing in software), display | 72 % | met at 200 MHz | demo 2 with software texturing |
 
 The ray-tracing unit does not fit the K26 beside the rest of the GPU and is not
 part of the Kria port.

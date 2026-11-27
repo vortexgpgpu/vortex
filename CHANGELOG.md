@@ -172,6 +172,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Tensor core build after #511/#514.** `VX_tcu_pe` (#514) declared a `tcu_header_t` port, a package type #511 had removed,
+  so no configuration with the TCU compiled (Verilator, Vivado and Beacon alike). The PE now takes the three header fields its
+  debug traces read (`uuid`, `wid`, `cta_id`).
+- **CP DMA chunk buffer timing.** Since the chunk buffer moved into block RAM (#513), the RAM fold registers its read address
+  from the next FSM state, which depended on the 512-bit compare of the RAM's own output during the host-flush check (and on the
+  4 KB chunk sizing): the worst path of every Kria image at 200 MHz. The compare now has its own register and state
+  (`S_FLUSH_CHK`, one cycle per host-direction chunk) and the flushed line's index is captured once per chunk; Beacon on
+  `VX_cp_dma` 24 -> 17 levels.
 - **CP event slots off the bus word's first lane.** `CMD_EVENT_WAIT` compared, and `CMD_EVENT_SIGNAL` wrote, the low 8 bytes of
   the 512-bit bus word whatever the slot's address, but AXI carries a narrow transfer on the byte lanes of its address: a wait on a
   slot at offset 8 of a line compared another word and never matched, and a signal there overwrote the line's first word. The

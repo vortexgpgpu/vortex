@@ -665,16 +665,19 @@ clock, 148.5 MHz pixel clock:
 
 | Image | GPU (`CONFIGS` beyond the card's) | LUT | FF | BRAM36 | DSP | WNS kernel / pixel |
 |---|---|---|---|---|---|---|
-| `tcu` | `EXT_TCU_ENABLE NUM_THREADS=8 NUM_FPU_LANES=4 FDIV_PE_RATIO=4 FSQRT_PE_RATIO=4` | 86,618 (74.0 %) | 91,026 | 59.5 | 72 | +0.021 / +1.131 ns |
-| `gfx` | `EXT_RASTER_ENABLE EXT_OM_ENABLE` (TEX in software) | 85,302 (72.8 %) | 115,267 | 85.5 | 64 | +0.069 / +1.426 ns |
-| `gfxtex` | `EXT_RASTER_ENABLE EXT_OM_ENABLE EXT_TEX_ENABLE NUM_SFU_LANES=1` | 92,782 (79.2 %) | 122,771 | 94.5 | 112 | +0.014 / +0.719 ns |
+| `tcu` | `EXT_TCU_ENABLE NUM_THREADS=8 NUM_FPU_LANES=4 FDIV_PE_RATIO=4 FSQRT_PE_RATIO=4` | 85,906 (73.4 %) | 92,183 | 67 | 72 | +0.043 / +1.221 ns |
+| `gfx` | `EXT_RASTER_ENABLE EXT_OM_ENABLE` (TEX in software) | 84,221 (71.9 %) | 116,411 | 93 | 64 | +0.119 / +1.654 ns |
+| `gfxtex` | `EXT_RASTER_ENABLE EXT_OM_ENABLE EXT_TEX_ENABLE NUM_SFU_LANES=1` | 92,232 (78.8 %) | 123,893 | 102 | 112 | +0.015 / +1.406 ns |
 
 The `tcu` image shares one FPU lane per four threads (the FP divide and square
 root at a quarter rate): on simx, sgemm_tcu fp16→fp32 at 256³ takes 1.905M cycles,
 2.1× faster than 4 threads and within 0.3 % of 8 threads with a full FPU, for
-about 12K LUTs less. All three margins are thin: the critical paths are in the
-core (the data cache's MSHR address match, the instruction cache's tag-to-data
-path), 12 route-dominated levels. `gfx` and `gfxtex` close with
+about 12K LUTs less. All three margins are thin; the critical paths are the
+tensor core's FEDP accumulator (`tcu`), the data-cache flush arbiter (`gfx`) and
+the CP's command fetch into its engine's command register (`gfxtex`). The CP
+DMA's chunk buffer is block RAM (7.5 tiles) since #513; its read address is kept
+off the flush compare and the chunk sizing, without which it was the worst path
+of all three images (to -1.26 ns). `gfx` and `gfxtex` close with
 `IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt` (with the default strategy
 they missed by about 0.1 ns); a later change may need it on `tcu` too, or a
 lower `KERNEL_FREQ`. `report_cdc` is the same on all three (§3.8).
