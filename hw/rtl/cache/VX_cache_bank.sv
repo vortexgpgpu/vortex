@@ -242,6 +242,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // fwd_fire: it completes at the forward-response port; fwd_pending: a
     // forward drain is in progress (blocks the next fill from re-staging).
     wire fwd_head, fwd_fire, fwd_pending;
+    // fwd_head before its ~pipe_stall gate (see STALL_FREE_GRANTS)
+    wire fwd_head_ns;
     wire [`CS_WORD_WIDTH-1:0] fwd_word;
 
     // Fill buffer: the sector staged at fill accept; it feeds the forward-
@@ -374,10 +376,11 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // disjoint words carry no order constraint, so the entry may hide and the
     // prober proceed as a fresh hit — which keeps a streaming drain from being
     // stalled one cycle per incoming same-line beat.
-    wire replay_link_hold = replay_valid && mshr_allocate_st0 && ~pipe_stall
-                         && (st0.req.addr == replay_addr)
-                         && (replay_rw || st0.req.rw)
-                         && (replay_wsel == st0.req.word_idx);
+    wire replay_link_hold_ns = replay_valid && mshr_allocate_st0
+                            && (st0.req.addr == replay_addr)
+                            && (replay_rw || st0.req.rw)
+                            && (replay_wsel == st0.req.word_idx);
+    wire replay_link_hold = replay_link_hold_ns && ~pipe_stall;
 
     // Lazy fetch: a write-miss root's fill loops back (lazyq) as a data-less
     // fill below memory fills. A load/AMO head of a partial chain parks and
@@ -431,10 +434,29 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire amo_wb_path   = amo_wb_pending && ~amo_hit_st1;
     wire creq_enable   = creq_grant && (amo_creq_path || amo_wb_path);
 
-    assign replay_ready   = replay_grant && ~fwd_head && ~replay_link_hold && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
-    assign mem_rsp_ready  = fill_grant && ~fwd_pending && ~replay_link_hold && ~amo_wbq_full && ~refetch_inflight
+    // The grants again with the ~pipe_stall terms of fwd_head and
+    // replay_link_hold left out. Every ready and fire below ANDs ~pipe_stall
+    // itself, and without a stall these grants equal the ones above, so they
+    // are the same signals; pipe_stall, a late commit-stage term, then enters
+    // each ready and fire once, at its last gate, and not again through the
+    // grant chain. The selects above keep the gated grants. Only an LLC with
+    // atomics takes them: there the AMO writeback fire feeds the writeback
+    // queue's count and key matches, while in an L1 bank the split costs depth
+    // on the core-request ready instead.
+    localparam STALL_FREE_GRANTS = (IS_LLC != 0) && (AMO_ENABLE != 0);
+    wire fwd_head_g         = STALL_FREE_GRANTS ? fwd_head_ns : fwd_head;
+    wire replay_link_hold_g = STALL_FREE_GRANTS ? replay_link_hold_ns : replay_link_hold;
+    wire replay_mux_ns   = replay_valid && ~fwd_head_g && ~replay_link_hold_g;
+    wire fill_mux_ns     = (mem_rsp_valid || lazyq_valid) && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full
+                        && ~refetch_inflight && ~replay_block;
+    wire fill_grant_ns   = replay_grant && ~replay_mux_ns;
+    wire flush_grant_ns  = fill_grant_ns && ~fill_mux_ns;
+    wire creq_grant_ns   = flush_grant_ns && ~flush_valid;
+
+    assign replay_ready   = replay_grant && ~fwd_head_g && ~replay_link_hold_g && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
+    assign mem_rsp_ready  = fill_grant_ns && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full && ~refetch_inflight
                          && ~replay_block && ~pipe_stall;
-    assign flush_ready    = flush_grant && ~(WRITEBACK && mreq_resv_alm_full) && ~pipe_stall;
+    assign flush_ready    = flush_grant_ns && ~(WRITEBACK && mreq_resv_alm_full) && ~pipe_stall;
     // a core request may become a write-miss root, which pushes to lazyq.
     wire   creq_alm_full  = mreq_resv_alm_full || lazyq_alm_full || replay_block;
     // A queued AMO result drains through the core-request slot, while a full
@@ -444,21 +466,21 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // slot is room enough.
     wire   lazyq_wb_block = lazyq_alm_full && (pipe_inflight || lazyq_full);
     wire   amo_wb_alm_full = mreq_resv_alm_full || lazyq_wb_block || replay_block;
-    assign core_req_ready = creq_grant && ~creq_alm_full && ~mshr_alm_full && ~pipe_stall
+    assign core_req_ready = creq_grant_ns && ~creq_alm_full && ~mshr_alm_full && ~pipe_stall
                          && ~amo_commit_busy && ~req_input_defer;
 
     wire init_fire    = init_valid;
     wire replay_fire  = replay_valid && replay_ready;
     wire mem_rsp_fire = mem_rsp_valid && mem_rsp_ready;
     wire lazy_fire    = lazy_sel && mem_rsp_ready;
-    wire fill_fire    = mem_rsp_fire || lazy_fire;
+    wire fill_fire    = (mem_rsp_valid || lazyq_valid) && mem_rsp_ready;
     wire park_fire    = replay_fire && park_sel;
     wire flush_fire   = flush_valid && flush_ready;
     // amo_wb_path already excludes the cycle a fresh AMO commits at S1, so the
     // writeback never races the chain update.
-    wire amo_wb_fire   = amo_wb_path && creq_grant && ~amo_wb_alm_full && ~mshr_alm_full && ~pipe_stall;
+    wire amo_wb_fire   = amo_wb_path && creq_grant_ns && ~amo_wb_alm_full && ~mshr_alm_full && ~pipe_stall;
     wire core_req_fire = ((amo_creq_path && ~creq_alm_full) || (amo_wb_path && ~amo_wb_alm_full))
-                       && creq_grant && ~mshr_alm_full && ~pipe_stall;
+                       && creq_grant_ns && ~mshr_alm_full && ~pipe_stall;
 
     wire [MSHR_ADDR_WIDTH-1:0] mem_rsp_id = mem_rsp_tag[MSHR_ADDR_WIDTH-1:0];
     wire [MSHR_ADDR_WIDTH-1:0] fill_id    = lazy_sel ? lazyq_id : mem_rsp_id;
@@ -1358,9 +1380,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // stream must not starve the chain. The ~pipe_stall gate keeps the
     // dequeue aligned with S1 finalize so a stalled late joiner cannot be
     // orphaned mid-link.
-    assign fwd_head    = fwd_active_r && replay_valid
+    assign fwd_head_ns = fwd_active_r && replay_valid
                       && ~replay_rw && ~replay_amo.amo_valid
-                      && ~crsp_queue_valid && ~pipe_stall;
+                      && ~crsp_queue_valid;
+    assign fwd_head    = fwd_head_ns && ~pipe_stall;
     assign fwd_pending = fwd_active_r && replay_valid;
     assign fwd_fire    = fwd_head && crsp_queue_ready;
 

@@ -580,8 +580,10 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
         wire [LANE_WIDTH-1:0] wb_data_w = LANE_WIDTH'(new_word) << cmp_bit_off;
 
         // Compute finished this cycle (result ready to enqueue): the compute
-        // stage is occupied and not being reloaded by a fresh latch.
-        assign wb_push = cmp_valid && ~(do_store_st1 && ~pipe_stall);
+        // stage is occupied, and a fresh latch never reloads an occupied stage
+        // (asserted below), so occupancy alone is the push and the late S1
+        // commit terms stay off the queue's count and key matches.
+        assign wb_push = cmp_valid;
         // A same-WORD result coalesces into that word's existing entry, byte-
         // merging its bytes (see the enqueue) so repeated or adjacent sub-word
         // AMOs to one word collapse to a single writeback. Different words of the
