@@ -222,6 +222,22 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     assign flush_rsp_onehot = rsp_sel_onehot;
     wire flush_rsp_fire = flush_rsp_valid && flush_rsp_ready;
 
+    // The answers end when no token is left after this cycle's: none is
+    // pending, or the one pending is answered now (only the lowest is). At
+    // most one pending is a tree over the inputs, off the priority encoder's
+    // path: (rsp_pending & ~rsp_take) == 0 without the encoder before it.
+    localparam RSP_TREE = 1 << `CLOG2(NUM_REQS);
+    wire [2*RSP_TREE-2:0] rsp_any, rsp_many;
+    for (genvar i = 0; i < RSP_TREE; ++i) begin : g_rsp_leaf
+        assign rsp_any[RSP_TREE-1+i]  = (i < NUM_REQS) ? rsp_pending[i % NUM_REQS] : 1'b0;
+        assign rsp_many[RSP_TREE-1+i] = 1'b0;
+    end
+    for (genvar i = 0; i < RSP_TREE-1; ++i) begin : g_rsp_node
+        assign rsp_any[i]  = rsp_any[2*i+1] | rsp_any[2*i+2];
+        assign rsp_many[i] = rsp_many[2*i+1] | rsp_many[2*i+2] | (rsp_any[2*i+1] & rsp_any[2*i+2]);
+    end
+    wire rsp_last = ~rsp_any[0] || (flush_rsp_fire && ~rsp_many[0]);
+
     VX_onehot_mux #(
         .DATAW (TAG_WIDTH),
         .N     (NUM_REQS)
@@ -376,7 +392,7 @@ module VX_cache_init import VX_gpu_pkg::*; #(
                 end
             end
             STATE_RESPOND: begin
-                if ((rsp_pending & ~rsp_take) == '0) begin
+                if (rsp_last) begin
                     state_n = STATE_IDLE;
                 end
             end
