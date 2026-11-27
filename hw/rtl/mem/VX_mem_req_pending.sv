@@ -53,22 +53,29 @@ module VX_mem_req_pending #(
     `POP_COUNT(in_cnt_w, in_fire_r);
     `POP_COUNT(out_cnt_w, out_fire_r);
 
-    // The requests held after the registered handshakes' inputs and before
-    // their outputs: the counter steps by last cycle's registered counts, so
-    // empty compares it with this cycle's output count alone (one compare
-    // after the popcount), not with sums of the lagged counter and the
-    // counts (two adders and a wide compare before empty).
-    reg [SIZEW-1:0] held_r;
+    // The counts are registered too, so the counter steps by registers alone
+    // (no popcount in its loop) and lags the handshakes by a cycle; its next
+    // value, the requests held after last cycle's handshakes, is computed
+    // from registers alone and compared with this cycle's output count: one
+    // compare after the popcount on the path to empty, no adder.
+    reg [INCRW-1:0] in_cnt_r;
+    reg [DECRW-1:0] out_cnt_r;
+    reg [SIZEW-1:0] lag_r;
+    wire [SIZEW-1:0] held = lag_r + SIZEW'(in_cnt_r) - SIZEW'(out_cnt_r);
     always @(posedge clk) begin
         if (reset) begin
-            held_r <= '0;
+            in_cnt_r  <= '0;
+            out_cnt_r <= '0;
+            lag_r     <= '0;
         end else begin
-            held_r <= held_r + SIZEW'(in_cnt_w) - SIZEW'(out_cnt_w);
+            in_cnt_r  <= in_cnt_w;
+            out_cnt_r <= out_cnt_w;
+            lag_r     <= held;
         end
     end
-    `RUNTIME_ASSERT(reset || ((SIZEW+1)'(held_r) + (SIZEW+1)'(in_cnt_w) >= (SIZEW+1)'(out_cnt_w)),
+    `RUNTIME_ASSERT(reset || ((SIZEW+1)'(lag_r) + (SIZEW+1)'(in_cnt_r) >= (SIZEW+1)'(out_cnt_r)),
         ("%t: more requests out than held", $time))
 
-    assign empty = ~(| in_fire_r) && (held_r == SIZEW'(out_cnt_w));
+    assign empty = ~(| in_fire_r) && (held == SIZEW'(out_cnt_w));
 
 endmodule
