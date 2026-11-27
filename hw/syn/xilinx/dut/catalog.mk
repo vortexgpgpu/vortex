@@ -8,7 +8,9 @@
 # evaluate at use, not at parse.
 #
 # Add a DUT: append its name to DUTS and define the five variables. No new
-# directory, no dispatcher edit.
+# directory, no dispatcher edit. Optional: <dut>_CLOCKS, its clock ports besides
+# clk as <port>=<MHz>, each constrained asynchronous to clk; <dut>_BEACON_MEM,
+# circt_elaborate.sh's -m for Beacon (default off).
 
 DUTS := cache core cp display dxa fpu gfx gfxvm issue lmem mem_unit tfu om raster rtu \
         scope tcu tensor tex top vm vortex
@@ -104,6 +106,15 @@ mem_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/core -
 display_PRJ := VX_display_top
 display_CFG := -DVX_CFG_DISPLAY_ENABLE
 display_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/display -I$(UNITTEST_DIR)/display
+# BASE_INC pulls in hw/rtl/VX_socket.sv, which imports VX_tlb_pkg.
+display_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
+# The pixel clock, at the fastest mode the Kria platform drives (1080p60).
+display_CLOCKS := vid_clk=148.5
+# The line buffer is a dual-clock block RAM, whose read CIRCT's read-retiming
+# pass rejects (it takes a RAM's clock from its write port): Beacon screens the
+# RAMs as written. Beacon's area still places it in block RAM; its read path
+# is counted as a distributed-RAM read.
+display_BEACON_MEM := none
 
 om_PRJ := VX_om_core_top
 om_CFG := -DVX_CFG_EXT_OM_ENABLE

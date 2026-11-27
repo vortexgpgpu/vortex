@@ -95,6 +95,9 @@ power:
 # BEACON_PATH_LEVELS (the summary's watch threshold), op by op, by unit, and
 # beacon_area.txt the area by unit and where each memory goes.
 BEACON_PATH_LEVELS ?= 8
+# Memories without a block-RAM hint: off (left alone), auto; none converts no
+# memory at all (circt_elaborate.sh -m).
+BEACON_MEM_MODE ?= off
 # The Beacon target: the family of the device, as hw/syn/xilinx/platforms names it.
 BEACON_TARGET = $(shell python3 $(SCRIPT_DIR)/gen_platform.py --device=$(DEVICE) --emit=family)
 # Modules whose interfaces must be registered (space separated): their
@@ -111,7 +114,7 @@ BEACON_PORTS  = $(if $(beacon_keep),port-modules=$(beacon_keep))
 beacon:
 	mkdir -p beacon
 	$(SCRIPT_DIR)/gen_sources.sh $(CFLAGS) -T$(TOP_LEVEL_ENTITY) -P -F -Cbeacon/src -Obeacon/sources.f $(RTL_PKGS)
-	$(SCRIPT_DIR)/circt_elaborate.sh -t $(TOP_LEVEL_ENTITY) -l beacon/sources.f \
+	$(SCRIPT_DIR)/circt_elaborate.sh -t $(TOP_LEVEL_ENTITY) -l beacon/sources.f -m $(BEACON_MEM_MODE) \
 		-x $(SCRIPT_DIR)/xilinx_ip_stubs.sv -r beacon/memories.rpt -o beacon/netlist.mlir
 	$(BEACON) run $(BEACON_KEEP) beacon/netlist.mlir beacon top=$(TOP_LEVEL_ENTITY) \
 		target=$(BEACON_TARGET) path-levels=$(BEACON_PATH_LEVELS) $(BEACON_PORTS)

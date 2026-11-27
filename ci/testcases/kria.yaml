@@ -28,8 +28,10 @@ tests:
   args: -n16
 # The display driven through the AFU's MMIO window alone, as the kernel does:
 # mode and a flip to a framebuffer above the device address space, FRAME_COUNT,
-# ACTIVE and CRC read back, the 16-byte vblank record, and the display
-# interrupt (status at vblank, line only while unmasked, write-1-to-clear).
+# ACTIVE and CRC read back, the vblank and flip timestamps, the 32-byte vblank
+# record, an immediate flip that tears a frame at a line boundary, and the
+# display interrupt (status at vblank, line only while unmasked,
+# write-1-to-clear).
 - id: display_mmio
   via: script
   run: "make -C sim/kriasim test"
@@ -67,6 +69,10 @@ tests:
 # the engine's CRC of the last one must match the image (0xc403049e for box
 # at 128x128, as on simx, rtlsim and gem5). RASTER + OM with texturing in
 # software (the gfx image), and RASTER + OM + TEX with one SFU lane (gfxtex).
+# Each frame renders while the engine scans the previous one out, and the app
+# fails on any UNDERFLOW or if FRAME_COUNT stops advancing: the only check of
+# the RTL scanout path's bandwidth under GPU load, since simx and rtlsim host a
+# functional twin that reads memory outside their cycle models.
 - id: gfx_draw3d-display-sw_tex
   via: make-run
   drivers:

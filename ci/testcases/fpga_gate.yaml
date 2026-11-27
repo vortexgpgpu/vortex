@@ -197,6 +197,19 @@ builds:
   lut_budget: 125964
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2
 
+# --- display -----------------------------------------------------------------
+
+# Scanout engine: register window, burst planner and AXI reader on the kernel
+# clock, the CRTC on the pixel clock (the catalog's display_CLOCKS: 148.5 MHz,
+# 1080p60, asynchronous to clk), the line buffer between them. Fmax is the
+# kernel clock's; the pixel clock must meet its fixed period (aux_wns_ns >= 0).
+- id: display
+  group: display
+  dut: display
+  clock_mhz: 300
+  lut_budget: 1596
+  configs: ""
+
 # --- graphics (combined subsystem) -------------------------------------------
 
 # Full graphics subsystem in one wrapper: raster + om + tex + rtu + dxa behind a

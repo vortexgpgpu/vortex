@@ -817,16 +817,28 @@ static int render_display(const CGLTrace& trace, std::vector<uint8_t>* last_pixe
     RT_CHECK(vx_swapchain_present(swapchain, index, 0, nullptr, nullptr));
   }
 
+  // Status polls allowed for the last flip and for two frames after it: a
+  // display that stops flipping or counting frames fails instead of hanging.
+  const int max_polls = 200000;
   uint64_t last_addr = 0;
   RT_CHECK(vx_buffer_address(images[index], &last_addr));
   vx_display_status_t st = {};
+  int polls = 0;
   do {
     RT_CHECK(vx_display_get_status(queue, &st));
-  } while (st.active_addr != last_addr);
+  } while (st.active_addr != last_addr && ++polls < max_polls);
   const uint32_t shown = st.frame_count;
-  do {
-    RT_CHECK(vx_display_get_status(queue, &st));
-  } while (st.frame_count < shown + 2);
+  if (polls < max_polls) {
+    polls = 0;
+    do {
+      RT_CHECK(vx_display_get_status(queue, &st));
+    } while (st.frame_count < shown + 2 && ++polls < max_polls);
+  }
+  if (polls == max_polls) {
+    printf("Error: the display stopped at 0x%lx, frame count %u (last image at 0x%lx)\n",
+           (unsigned long)st.active_addr, st.frame_count, (unsigned long)last_addr);
+    return 1;
+  }
 
   *last_pixels = read_color(images[index]);
   const uint32_t crc = vx_display_crc(last_pixels->data(), dst_width, dst_height, cbuf_pitch,

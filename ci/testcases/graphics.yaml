@@ -717,7 +717,13 @@ tests:
   tier: full
 # Display engine: border before the first present, queue-ordered flips to a
 # device-rendered and an uploaded frame checked by CRC, the vblank counter
-# writeback, and an RGB565 modeset.
+# writeback, and an RGB565 modeset. Present pacing is timed here and nowhere
+# else on these drivers: their engine (a functional twin) advances one pixel
+# per CP cycle, so -c 1 holds every measured frame period to htotal x vtotal
+# cycles, and each FIFO present waits for the previous image to reach the
+# screen. The perf and parity gates cannot see it: a core's cycle counter
+# stops while it waits for a vblank, and the twin's scanout reads memory
+# outside the cycle models.
 - id: display-1
   via: blackbox
   drivers:
@@ -725,6 +731,7 @@ tests:
   - rtlsim
   app: display
   configs: -DVX_CFG_DISPLAY_ENABLE
+  args: -c 1
 - id: display-l2
   via: blackbox
   drivers:
@@ -732,6 +739,7 @@ tests:
   - rtlsim
   app: display
   configs: -DVX_CFG_DISPLAY_ENABLE
+  args: -c 1
   shape: {l2cache: true}
 # The display demo: gfx_draw3d renders frames into a FIFO swap chain and the
 # engine's CRC of the last one must match the image. Texturing in software
