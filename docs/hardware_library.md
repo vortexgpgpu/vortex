@@ -1054,7 +1054,7 @@ Parameterized arithmetic units supporting various area/performance trade-offs.
 
 **Features:**
 - Restoring division algorithm -- minimal area, multi-cycle latency
-- Multi-lane support for throughput
+- Multi-lane support for throughput; each lane is a `VX_serial_div_lane` instance sharing one iteration counter
 - Signed and unsigned modes
 - Suitable for area-constrained designs
 
@@ -1319,7 +1319,7 @@ Parameterized memory primitives with support for FPGA (LUTRAM/BRAM) and ASIC syn
 **Features:**
 - Contents are elaborated as constants, so they survive the ASIC flow, where `VX_sp_ram`'s `INIT_FILE` loading is compiled out
 - Under synthesis, a registered ROM that passes `FORCE_BRAM` is tagged for block ROM (`rom_style`/`romstyle`); otherwise it maps to logic
-- Generated tables (e.g. `hw/rtl/mufu/VX_mufu_rom.sv`) instantiate it directly
+- Generated tables (e.g. `hw/rtl/tfu/VX_tfu_rom.sv`) instantiate it directly
 
 ---
 

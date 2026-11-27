@@ -28,7 +28,7 @@ imports Vortex, Foldsim's passes cut it into models and compose the
 simulator, `firtool` writes it out, and the card's native flow (IP-XACT
 packaging, `slashkit link`) builds the image. (`foldsim-opt` also carries
 Beacon, which counts the logic levels of a Vortex netlist before
-Vivado: [beacon.md](beacon.md).) Foldsim is a project of its own
+Vivado: [beacon.md](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md).) Foldsim is a project of its own
 that builds on CIRCT, as POCL builds on LLVM: the `foldsim` driver and
 `foldsim-opt` come from the toolchain (`$(TOOLDIR)/foldsim`), CIRCT from
 `$(TOOLDIR)/circt`. Nothing else is in the flow: no Yosys, no sv2v.
@@ -226,10 +226,16 @@ chosen per image from a Verilator run.
 
 ## 4. The kernel
 
-The shell's `rtl/foldsim_afu.sv` has the native V80 kernel's ports but for
-the host-memory master: `s_axi_control` and one device-memory master
+The kernel's top, `gen/foldsim_afu.sv`, has the native V80 kernel's ports but
+for the host-memory master: `s_axi_control` and one device-memory master
 `m_axi_mem_<p>` per memory port of the target, each linked to the `MEM` HBM
-aperture (the linker gives each its own way in). The target has as many
+aperture (the linker gives each its own way in). Foldsim's own flow writes it
+and the rest of the kernel (`foldsim_flow.py`, beside the driver): `afu` fills
+the shell's `rtl/foldsim_afu.sv.in` with the control endpoint bound to the
+target's ports, which carry the endpoint's own names (`reset`, `start`,
+`busy`, `dcr_req_*`, `dcr_rsp_*`); `kernel-vh` writes `gen/foldsim_kernel.vh`;
+`kernel-srcs` writes the source list (`kernel_srcs.f`) the image and the
+in-process simulator (`sim/foldsim`) both build from. The target has as many
 memory ports as its configuration has platform memory banks
 (`VX_CFG_PLATFORM_MEMORY_NUM_BANKS`: 1, 2, 4, 8, 16 or 32; `VX_config.toml`'s 2 unless
 `CONFIGS` sets it). A simulator whose memory ports are folded (`foldsim

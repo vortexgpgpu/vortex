@@ -1,6 +1,7 @@
 all:
 	$(MAKE) -C generic_queue
 	$(MAKE) -C mem_scheduler
+	$(MAKE) -C mmu_park
 	$(MAKE) -C cache
 	$(MAKE) -C cache_mem_bp
 	$(MAKE) -C mem_to_axi
@@ -79,13 +80,14 @@ all:
 	$(MAKE) -C fcvt_unit
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
-	$(MAKE) -C mufu_unit
+	$(MAKE) -C tfu_unit
 	$(MAKE) -C serial_muldiv
 	$(MAKE) -C alu_muldiv
 
 run:
 	$(MAKE) -C generic_queue run
 	$(MAKE) -C mem_scheduler run
+	$(MAKE) -C mmu_park run
 	$(MAKE) -C cache run
 	$(MAKE) -C cache_mem_bp run
 	$(MAKE) -C mem_to_axi run
@@ -160,7 +162,7 @@ run:
 	$(MAKE) -C fcvt_unit run
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
-	$(MAKE) -C mufu_unit run
+	$(MAKE) -C tfu_unit run
 	$(MAKE) -C serial_muldiv run
 	$(MAKE) -C alu_muldiv run
 
@@ -175,9 +177,9 @@ run-fpu:
 	$(MAKE) -C fdivsqrt_unit run FLEN=64 LATENCY=32
 	$(MAKE) -C fdivsqrt_unit clean
 
-# MUFU datapath, bit-exact against the sw/common golden model.
-run-mufu:
-	$(MAKE) -C mufu_unit run
+# TFU datapath, bit-exact against the sw/common golden model.
+run-tfu:
+	$(MAKE) -C tfu_unit run
 
 # TCU FEDP datapath — executed per format so a tcu/tfr change is gated by CI.
 # Each format must enable its own RTL datapath (FP16-only is the default). Covers
@@ -203,6 +205,14 @@ define tcu_int_pair
 	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(3)"
 	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(4)"
 endef
+# Native-TFR int8 and int4 on one build with the 2-stage multiply: with USE_DSP
+# each byte's DSP48 serves both formats.
+TCU_INT_ALL := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_LATENCY=5
+define tcu_int_all
+	$(MAKE) -C tcu_fedp clean
+	$(MAKE) -C tcu_fedp USE_DSP=$(USE_DSP) CONFIGS="$(TCU_INT_ALL)"
+	$(foreach f,17 18 19 20,$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_INT_ALL)" OPTS="--fmt=$(f)" &&) true
+endef
 # Native-TFR float + integer formats; USE_DSP comes from the caller.
 # The testbench latency derives from the configured VX_CFG_TCU_LATENCY; the
 # last case pins the 2-stage multiply used for FPGA synthesis
@@ -216,6 +226,16 @@ define tcu_tfr_suite
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=5,--fmt=2 --W=25)
 	$(call tcu_int_pair,TFR,INT8,17,18)
 	$(call tcu_int_pair,TFR,INT4,19,20)
+	$(call tcu_int_all)
+endef
+# HardFloat bf8: two cases whose only inexact step is rounding one pair sum
+# a0*b0 + a1*b1 to fp32, checked bit for bit. Random cases cannot use --ulp=0
+# here, as the reference adds the products in a different order.
+TCU_BHF := $(TCU_BASE) -DVX_CFG_TCU_TYPE_BHF -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_TF32_ENABLE
+define tcu_bhf_bf8
+	$(MAKE) -C tcu_fedp clean
+	$(MAKE) -C tcu_fedp NUM_REGS=2 CONFIGS="$(TCU_BHF)"
+	$(foreach t,94094 95270,$(MAKE) -C tcu_fedp run NUM_REGS=2 CONFIGS="$(TCU_BHF)" OPTS="--fmt=5 --ulp=0 --test=$(t)" &&) true
 endef
 run-tcu:
 	# native TFR — LUT/Wallace multipliers (USE_DSP=0)
@@ -229,6 +249,8 @@ run-tcu:
 	# DPI reference — integer
 	$(call tcu_int_pair,DPI,INT8,17,18)
 	$(call tcu_int_pair,DPI,INT4,19,20)
+	# HardFloat (BHF) — bf8 pair-sum rounding
+	$(call tcu_bhf_bf8)
 
 # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit for bit
 # (--ulp=0) against the reference of each datapath: the native TFR one against
@@ -284,6 +306,7 @@ run-tcu-dsp:
 clean:
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
+	$(MAKE) -C mmu_park clean
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
 	$(MAKE) -C issue clean
@@ -348,6 +371,6 @@ clean:
 	$(MAKE) -C fcvt_unit clean
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C tex_lerp clean
-	$(MAKE) -C mufu_unit clean
+	$(MAKE) -C tfu_unit clean
 	$(MAKE) -C serial_muldiv clean
 	$(MAKE) -C alu_muldiv clean

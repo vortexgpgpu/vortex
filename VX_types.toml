@@ -72,8 +72,8 @@ VX_MEM_OM_END_LIMIT         = "expr: 0x00000000F0000000 if ($XLEN == 64) else 0x
 VX_MEM_OM_BASE_ADDR         = "expr: min($VX_MEM_OM_BASE_LIMIT, $VX_MEM_OM_END_ADDR)"
 VX_MEM_OM_END_ADDR          = "expr: min($VX_MEM_OM_END_LIMIT, $VX_MEM_PAGE_TABLE_BASE_ADDR)"
 
-[mufu]
-VX_MUFU_LATENCY = 9
+[tfu]
+VX_TFU_LATENCY = 9
 
 # VM page-table format — RISC-V architectural constants fixed by the SATP mode
 # (SV32 vs SV39, selected by XLEN). Relocated from VX_config.toml.
@@ -92,10 +92,21 @@ VX_DCR_BASE_CACHE_FLUSH = 0x000
 VX_DCR_BASE_MPM_VALUE   = 0x001
 VX_DCR_BASE_STATE_END   = 0x002
 
-[cache_flush]
-# VX_DCR_BASE_CACHE_FLUSH write value: flush only the levels above the
-# last-level cache, which stays the point of coherence for the next kernel.
-VX_CACHE_FLUSH_L1_ONLY  = 0x10000
+# Fence operation: the cache work a memory fence or a cache flush owes, carried
+# by the CMD_CACHE_FLUSH header, the VX_DCR_BASE_CACHE_FLUSH write value and
+# every flush token. Device scope ends at the shared last-level cache, system
+# scope at memory.
+[fence_op]
+VX_FENCE_ACQ     = 0x1  # acquire: later reads see writes made visible at the scope
+VX_FENCE_REL     = 0x2  # release: earlier writes reach the scope's point of coherence
+VX_FENCE_SYS     = 0x4  # system scope
+VX_FENCE_IO      = 0x8  # also order the non-cacheable (IO) path
+VX_FENCE_OP_BITS = 4
+# CMD_CACHE_FLUSH carries its fence operation in the header flags, above the
+# flags every command shares. A cache flush, as a command and as the
+# VX_DCR_BASE_CACHE_FLUSH write value, is ACQ|REL at device scope or
+# ACQ|REL|SYS at system scope; any other value is illegal.
+VX_CP_FLUSH_OP_SHIFT = 2
 
 [dcr_mmu]
 VX_DCR_MMU_STATE_BEGIN  = 0x004
@@ -537,6 +548,11 @@ VX_CSR_SATP = 0x180
 VX_CSR_PMPCFG0 = 0x3A0
 VX_CSR_PMPADDR0 = 0x3B0
 VX_CSR_MSTATUS = 0x300
+# mstatus field LSBs; MPP and FS are 2 bits wide
+VX_CSR_MSTATUS_MIE = 3
+VX_CSR_MSTATUS_MPIE = 7
+VX_CSR_MSTATUS_MPP = 11
+VX_CSR_MSTATUS_FS = 13
 VX_CSR_MISA = 0x301
 VX_CSR_MEDELEG = 0x302
 VX_CSR_MIDELEG = 0x303

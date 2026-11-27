@@ -13,7 +13,7 @@
 
 `include "VX_fpu_define.vh"
 
-// One FPU block: the FP datapath with its tag store and fflags accumulation.
+// One FPU block: the FP datapath with its tag store and fflags writes.
 //
 // With VX_CFG_NUM_FP64_LANES below NUM_LANES (FLEN 64), the block holds two
 // datapaths, as a GPU SM does: an FP32-only one NUM_LANES wide, and a narrow
@@ -36,8 +36,10 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     VX_result_if.master     result_if,
     VX_fpu_csr_if.master    fpu_csr_if
 );
+
+    typedef result_if.header_t header_t;
+
     `UNUSED_SPARAM (INSTANCE_ID)
-    localparam PID_BITS   = `CLOG2(`VX_CFG_NUM_THREADS / NUM_LANES);
     localparam TAG_WIDTH  = `LOG2UP(`VX_CFG_FPU_QUEUE_SIZE);
 
     localparam FP64_LANES   = `MIN(`VX_CFG_NUM_FP64_LANES, NUM_LANES);
@@ -52,7 +54,7 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     fflags_t fpu_rsp_fflags;
     wire fpu_rsp_has_fflags;
 
-    fpu_header_t fpu_hdr, fpu_hdr_wb, fpu_hdr_store;
+    header_t fpu_hdr, fpu_hdr_wb, fpu_hdr_store;
 
     // Carry the decoded wb through the tag store: FPU compares may target
     // integer x0 (e.g. feq.s x0, ...), which decode does not reserve in the
@@ -66,13 +68,15 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire mdata_full;
     wire tag_acquire, tag_release;
 
-    wire [INST_FMT_BITS-1:0] fpu_fmt = execute_if.data.op_args.fpu.fmt;
-    wire [INST_FRM_BITS-1:0] fpu_frm = execute_if.data.op_args.fpu.frm;
+    wire [INST_FMT_BITS-1:0] fpu_dst_fmt = execute_if.data.op_args.fpu.dst_fmt;
+    wire [INST_FMT_BITS-1:0] fpu_src_fmt = execute_if.data.op_args.fpu.src_fmt;
+    wire                     fpu_op_mod  = execute_if.data.op_args.fpu.op_mod;
+    wire [INST_FRM_BITS-1:0] fpu_frm     = execute_if.data.op_args.fpu.frm;
 
     wire fpu_rsp_fire = fpu_rsp_valid && fpu_rsp_ready;
 
     VX_index_buffer #(
-        .DATAW  ($bits(fpu_header_t)),
+        .DATAW  ($bits(header_t)),
         .SIZE   (`VX_CFG_FPU_QUEUE_SIZE)
     ) tag_store (
         .clk          (clk),
@@ -89,7 +93,7 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     // resolve dynamic FRM from CSR
     wire [INST_FRM_BITS-1:0] fpu_req_frm;
-    `ASSIGN_BLOCKED_WID (fpu_csr_if.read_wid, execute_if.data.header.wid, block_idx, `VX_CFG_NUM_FPU_BLOCKS)
+    assign fpu_csr_if.read_wid = blocked_wid(execute_if.data.header.wid, NW_WIDTH'(block_idx), `VX_CFG_NUM_FPU_BLOCKS);
     if (`VX_CFG_NUM_FPU_BLOCKS == 1) begin : g_block_idx_unused
         `UNUSED_VAR (block_idx)
     end
@@ -102,10 +106,10 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         wire [INST_FPU_BITS-1:0] fpu_op = INST_FPU_BITS'(execute_if.data.op_type);
 
-        // An operation reads or writes an FP64 value when its format is D; a
-        // conversion between floats also when its other end is D (F2F's source
-        // is the other of S/D unless it is H, F2H's is fmt[0]).
-        wire req_is_d = fpu_fmt[0] || ((fpu_op == INST_FPU_F2F) && ~fpu_fmt[1]);
+        // An operation reads or writes an FP64 value when its result or its
+        // operand format is D (the integer side of a conversion is W or L,
+        // never the D code).
+        wire req_is_d = (fpu_dst_fmt == INST_FMT_D) || (fpu_src_fmt == INST_FMT_D);
 
         // FP32-only datapath, full width
 
@@ -132,7 +136,9 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in   (f32_req_valid),
             .mask_in    (execute_if.data.header.tmask),
             .op_type    (fpu_op),
-            .fmt        (fpu_fmt),
+            .dst_fmt    (fpu_dst_fmt),
+            .src_fmt    (fpu_src_fmt),
+            .op_mod     (fpu_op_mod),
             .frm        (fpu_req_frm),
             .dataa      (execute_if.data.rs1_data),
             .datab      (execute_if.data.rs2_data),
@@ -183,13 +189,14 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [FP64_BATCHES-1:0][FP64_LANES-1:0][`VX_CFG_XLEN-1:0] req_rs3_b = execute_if.data.rs3_data;
 
         localparam F64_TAG_WIDTH = TAG_WIDTH + BATCH_W;
-        localparam F64_REQ_DATAW = FP64_LANES + F64_TAG_WIDTH + INST_FPU_BITS + INST_FMT_BITS + INST_FRM_BITS + 3 * FP64_LANES * `VX_CFG_XLEN;
+        localparam F64_REQ_DATAW = FP64_LANES + F64_TAG_WIDTH + INST_FPU_BITS + 2 * INST_FMT_BITS + 1 + INST_FRM_BITS + 3 * FP64_LANES * `VX_CFG_XLEN;
 
         wire f64_dp_valid, f64_dp_ready;
         wire [FP64_LANES-1:0] f64_dp_mask;
         wire [F64_TAG_WIDTH-1:0] f64_dp_tag;
         wire [INST_FPU_BITS-1:0] f64_dp_op;
-        wire [INST_FMT_BITS-1:0] f64_dp_fmt;
+        wire [INST_FMT_BITS-1:0] f64_dp_dst_fmt, f64_dp_src_fmt;
+        wire f64_dp_op_mod;
         wire [INST_FRM_BITS-1:0] f64_dp_frm;
         wire [FP64_LANES-1:0][`VX_CFG_XLEN-1:0] f64_dp_rs1, f64_dp_rs2, f64_dp_rs3;
 
@@ -203,9 +210,9 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .reset     (reset),
             .valid_in  (f64_req_valid),
             .ready_in  (f64_req_ready),
-            .data_in   ({req_mask_b[batch_idx], {batch_tag, batch_idx}, fpu_op, fpu_fmt, batch_frm,
+            .data_in   ({req_mask_b[batch_idx], {batch_tag, batch_idx}, fpu_op, fpu_dst_fmt, fpu_src_fmt, fpu_op_mod, batch_frm,
                          req_rs1_b[batch_idx], req_rs2_b[batch_idx], req_rs3_b[batch_idx]}),
-            .data_out  ({f64_dp_mask, f64_dp_tag, f64_dp_op, f64_dp_fmt, f64_dp_frm,
+            .data_out  ({f64_dp_mask, f64_dp_tag, f64_dp_op, f64_dp_dst_fmt, f64_dp_src_fmt, f64_dp_op_mod, f64_dp_frm,
                          f64_dp_rs1, f64_dp_rs2, f64_dp_rs3}),
             .valid_out (f64_dp_valid),
             .ready_out (f64_dp_ready)
@@ -227,7 +234,9 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in   (f64_dp_valid),
             .mask_in    (f64_dp_mask),
             .op_type    (f64_dp_op),
-            .fmt        (f64_dp_fmt),
+            .dst_fmt    (f64_dp_dst_fmt),
+            .src_fmt    (f64_dp_src_fmt),
+            .op_mod     (f64_dp_op_mod),
             .frm        (f64_dp_frm),
             .dataa      (f64_dp_rs1),
             .datab      (f64_dp_rs2),
@@ -332,7 +341,9 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in   (fpu_req_valid),
             .mask_in    (execute_if.data.header.tmask),
             .op_type    (INST_FPU_BITS'(execute_if.data.op_type)),
-            .fmt        (fpu_fmt),
+            .dst_fmt    (fpu_dst_fmt),
+            .src_fmt    (fpu_src_fmt),
+            .op_mod     (fpu_op_mod),
             .frm        (fpu_req_frm),
             .dataa      (execute_if.data.rs1_data),
             .datab      (execute_if.data.rs2_data),
@@ -357,27 +368,13 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         fpu_hdr_wb = fpu_hdr;
     end
 
-    // handle CSR update
-    fflags_t fpu_rsp_fflags_q;
-
-    if (PID_BITS != 0) begin : g_fflags_pid
-        fflags_t fpu_rsp_fflags_r;
-        always @(posedge clk) begin
-            if (reset) begin
-                fpu_rsp_fflags_r <= '0;
-            end else if (fpu_rsp_fire) begin
-                fpu_rsp_fflags_r <= fpu_hdr_wb.eop ? '0 : (fpu_rsp_fflags_r | fpu_rsp_fflags);
-            end
-        end
-        assign fpu_rsp_fflags_q = fpu_rsp_fflags_r | fpu_rsp_fflags;
-    end else begin : g_fflags_no_pid
-        assign fpu_rsp_fflags_q = fpu_rsp_fflags;
-    end
-
+    // handle CSR update: fflags accrue in the CSR, so each lane packet writes
+    // its own flags as it returns, in whatever order the packets of different
+    // instructions complete.
     VX_fpu_csr_if fpu_csr_tmp_if();
-    assign fpu_csr_tmp_if.write_enable = fpu_rsp_fire && fpu_hdr_wb.eop && fpu_rsp_has_fflags;
-    `ASSIGN_BLOCKED_WID (fpu_csr_tmp_if.write_wid, fpu_hdr.wid, block_idx, `VX_CFG_NUM_FPU_BLOCKS)
-    assign fpu_csr_tmp_if.write_fflags = fpu_rsp_fflags_q;
+    assign fpu_csr_tmp_if.write_enable = fpu_rsp_fire && fpu_rsp_has_fflags;
+    assign fpu_csr_tmp_if.write_wid = blocked_wid(fpu_hdr.wid, NW_WIDTH'(block_idx), `VX_CFG_NUM_FPU_BLOCKS);
+    assign fpu_csr_tmp_if.write_fflags = fpu_rsp_fflags;
 
      VX_pipe_register #(
         .DATAW  (1 + NW_WIDTH + $bits(fflags_t)),
@@ -393,7 +390,7 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // send response
 
     VX_elastic_buffer #(
-        .DATAW ($bits(fpu_header_t) + (NUM_LANES * `VX_CFG_XLEN)),
+        .DATAW ($bits(header_t) + (NUM_LANES * `VX_CFG_XLEN)),
         .SIZE  (0)
     ) rsp_buf (
         .clk       (clk),

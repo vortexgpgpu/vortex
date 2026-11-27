@@ -64,7 +64,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     localparam NPS_BITS = `CLOG2(NPS);
     localparam PSW     = SW / NPS;           // warps per SFU port
     localparam KW      = `LOG2UP(PSW);
-    localparam IBUF_CW = $clog2(`VX_CFG_IBUF_SIZE + 1);
 
     `UNUSED_VAR (schedule_if.ibuf_pop)
 
@@ -134,14 +133,15 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     wire [SW-1:0] active_warps, stalled_warps;
     wire [SW-1:0][`VX_CFG_NUM_THREADS-1:0] thread_masks;
     wire [SW-1:0][PC_BITS-1:0] warp_pcs;
-    wire [SW-1:0] ibuf_full, ibuf_full_n;
+    wire [SW-1:0] ibuf_full;
     wire [SW-1:0] pending_empty;
     wire [SW-1:0] cand_onehot;
     wire          cand_valid;
     wire          sched_fire;
 
-    reg [SW-1:0][`VX_CFG_MEM_ADDR_WIDTH-1:0] mscratch_r;
-    reg [SW-1:0][`VX_CFG_XLEN-1:0] mstatus_r, mtvec_r, mepc_r, mcause_r, mtval_r;
+    wire [SW-1:0][`VX_CFG_MEM_ADDR_WIDTH-1:0] mscratch;
+    wire [SW-1:0][`VX_CFG_XLEN-1:0] mstatus, mepc;
+    wire [SW-1:0][TRAP_CAUSE_BITS-1:0] mcause;
 
     for (genvar l = 0; l < SW; ++l) begin : g_warps
         localparam [LW-1:0] LID = LW'(l);
@@ -149,270 +149,65 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         localparam QS = l % NPS;
         localparam [KW-1:0] K = KW'(l / NPS);
 
-        reg active_r, active_n;
-        reg stalled_r, stalled_n;
-        reg [`VX_CFG_NUM_THREADS-1:0] tmask_r, tmask_n;
-        reg [PC_BITS-1:0] pc_r;
-        wire [PC_BITS-1:0] pc_n;
-
-        wire ctl_hit  = (ctl_lid[QS] == LID);
-        wire br_hit   = branch[QA].valid && (br_lid[QA] == LID);
-        wire join_hit = join_valid[QS] && (join_k[QS] == K);
-
-        // Next PC: every source is formed in parallel and the last writer in
-        // the update order below wins, through a one-hot select, so no source
-        // (the increments in particular) feeds a chain of muxes. The increments
-        // are carry-select: the upper bits' +1/-1 is formed beside the lower add.
-        localparam PC_LO = (PC_BITS > 32) ? 32 : PC_BITS;
-        localparam PC_HI = PC_BITS - PC_LO;
-        wire [PC_BITS-1:0] pc_inc, pc_rewind;
-        // Reusing a warp for the next CTA skips the one-time prologue and rewinds to the
-        // kernel's per-CTA dispatch window: a fixed 20-byte (5-instruction) sequence that
-        // reloads the entry pointer and kargs before re-calling.
-        wire [PC_LO:0] rewind_lo = {1'b0, pc_r[PC_LO-1:0]} - (PC_LO+1)'(from_fullPC(`VX_CFG_XLEN'(20)));
-    `ifdef VX_CFG_EXT_C_ENABLE
-        wire [PC_LO:0] inc_lo = {1'b0, pc_r[PC_LO-1:0]}
-                              + (PC_LO+1)'(from_fullPC(decode_sched_if.is_rvc ? `VX_CFG_XLEN'(2) : `VX_CFG_XLEN'(4)));
-    `else
-        wire [PC_LO:0] inc_lo = {1'b0, pc_r[PC_LO-1:0]} + (PC_LO+1)'(from_fullPC(`VX_CFG_XLEN'(4)));
-    `endif
-        if (PC_HI != 0) begin : g_pc_hi
-            wire [PC_HI-1:0] pc_hi = pc_r[PC_BITS-1:PC_LO];
-            wire [PC_HI-1:0] pc_hi_p1 = pc_hi + PC_HI'(1);
-            wire [PC_HI-1:0] pc_hi_m1 = pc_hi - PC_HI'(1);
-            assign pc_inc    = {(inc_lo[PC_LO] ? pc_hi_p1 : pc_hi), inc_lo[PC_LO-1:0]};
-            assign pc_rewind = {(rewind_lo[PC_LO] ? pc_hi_m1 : pc_hi), rewind_lo[PC_LO-1:0]};
-        end else begin : g_pc_lo
-            `UNUSED_VAR (inc_lo[PC_LO])
-            `UNUSED_VAR (rewind_lo[PC_LO])
-            assign pc_inc    = inc_lo[PC_LO-1:0];
-            assign pc_rewind = rewind_lo[PC_LO-1:0];
-        end
-
-        wire pc_from_cta  = sched_if.cta_fire && (sched_if.cta_lid == LID);
-        wire pc_from_wsp  = sched_if.wspawn_apply && sched_if.wspawn_wmask[l]
-                         && !(sched_if.wspawn_src && (sched_if.wspawn_src_lid == LID));
-        wire pc_from_join = join_hit && join_is_dvg[QS] && join_is_else[QS];
-        wire pc_from_br   = br_hit && (branch[QA].is_trap || branch[QA].is_mret || branch[QA].taken);
-    `ifdef VX_CFG_EXT_C_ENABLE
-        wire pc_from_inc  = decode_sched_if.valid && (dec_lid == LID);
-    `else
-        wire pc_from_inc  = sched_fire && cand_onehot[l];
-    `endif
-        wire [PC_BITS-1:0] br_pc = branch[QA].is_trap ? from_fullPC(mtvec_r[l] & ~`VX_CFG_XLEN'(3))
-                                 : branch[QA].is_mret ? from_fullPC(mepc_r[l])
-                                 : branch[QA].dest;
-        wire [5:0] pc_win;
-        assign pc_win[5] = pc_from_inc;
-        assign pc_win[4] = pc_from_br   && !pc_from_inc;
-        assign pc_win[3] = pc_from_join && !pc_from_br && !pc_from_inc;
-        assign pc_win[2] = pc_from_wsp  && !pc_from_join && !pc_from_br && !pc_from_inc;
-        assign pc_win[1] = pc_from_cta  && !pc_from_wsp && !pc_from_join && !pc_from_br && !pc_from_inc;
-        assign pc_win[0] = !(pc_from_cta || pc_from_wsp || pc_from_join || pc_from_br || pc_from_inc);
-        VX_onehot_mux #(
-            .DATAW (PC_BITS),
-            .N     (6)
-        ) pc_mux (
-            .data_in  ({pc_inc, br_pc, join_pc[QS], sched_if.wspawn_pc,
-                        (sched_if.cta_init ? sched_if.cta_PC : pc_rewind), pc_r}),
-            .sel_in   (pc_win),
-            .data_out (pc_n)
-        );
-
-        always @(*) begin
-            active_n  = active_r;
-            stalled_n = stalled_r;
-            tmask_n   = tmask_r;
-
-            if (sched_if.cta_fire && (sched_if.cta_lid == LID)) begin
-                active_n = 1;
-                tmask_n = sched_if.cta_tmask;
-            end
-
-            if (decode_sched_if.valid && decode_sched_if.unlock && (dec_lid == LID)) begin
-                stalled_n = 0;
-            end
-
-            if (sched_if.wspawn_apply) begin
-                if (sched_if.wspawn_wmask[l]) begin
-                    active_n = 1;
-                    if (!(sched_if.wspawn_src && (sched_if.wspawn_src_lid == LID))) begin
-                        tmask_n[0] = 1;
-                    end
-                end
-                if (sched_if.wspawn_src && (sched_if.wspawn_src_lid == LID)) begin
-                    stalled_n = 0;
-                end
-            end
-
-            if (wctl[QS].tmc_valid && ctl_hit) begin
-                active_n  = (wctl[QS].tmc.tmask != 0);
-                tmask_n   = wctl[QS].tmc.tmask;
-                stalled_n = 0;
-            end
-
-            if (wctl[QS].split_valid && ctl_hit) begin
-                if (wctl[QS].split.is_dvg) begin
-                    tmask_n = wctl[QS].split.then_tmask;
-                end
-                stalled_n = 0;
-            end
-
-            if (join_hit) begin
-                if (join_is_dvg[QS]) begin
-                    tmask_n = join_tmask[QS];
-                end
-                stalled_n = 0;
-            end
-
-            if (sched_if.bar_unlock_valid && sched_if.bar_unlock_mask[l]) begin
-                stalled_n = 0;
-            end
-
-            // an exiting warp is retired as its CTA accounting takes it, before
-            // the slot can be relaunched
-            if (sched_if.retire_valid && (sched_if.retire_lid == LID)) begin
-                active_n  = 0;
-                tmask_n   = '0;
-                stalled_n = 0;
-            end
-
-            // wsync unlock: warp pipeline drained
-            if (wctl[QS].wsync_valid && ctl_hit) begin
-                stalled_n = 0;
-            end
-
-            // A branch redirects to the trap vector (ECALL/EBREAK; mtvec[1:0] is the MODE
-            // field), the saved PC (MRET/SRET/URET) or its taken target: br_pc above.
-            if (br_hit) begin
-                stalled_n = 0;
-            end
-
-            // stall the warp until decode stage (without C, the PC advances here; with C it
-            // advances at decode: every redirect source stalls its warp from schedule until
-            // it resolves, so no redirect writes a warp's PC on the cycle it decode-advances)
-            if (sched_fire && cand_onehot[l]) begin
-                stalled_n = 1;
-            end
-
-        `ifdef VX_CFG_EXT_RTU_ENABLE
-            // A wstall'd TRACE retires: resume the warp so it proceeds to WAIT.
-            if (rtu_unlock_valid[QS] && (rtu_lid[QS] == LID)) begin
-                stalled_n = 1'b0;
-            end
+        VX_warp_sched_ctx #(
+            .INSTANCE_ID (INSTANCE_ID)
+        ) warp_ctx (
+            .clk               (clk),
+            .reset             (reset),
+            .lid               (LID),
+            .slice_id          (slice_id),
+            .cta_hit           (sched_if.cta_fire && (sched_if.cta_lid == LID)),
+            .cta_init          (sched_if.cta_init),
+            .cta_PC            (sched_if.cta_PC),
+            .cta_tmask         (sched_if.cta_tmask),
+            .cta_param         (sched_if.cta_param),
+            .wspawn_apply      (sched_if.wspawn_apply),
+            .wspawn_sel        (sched_if.wspawn_wmask[l]),
+            .wspawn_src_hit    (sched_if.wspawn_src && (sched_if.wspawn_src_lid == LID)),
+            .wspawn_pc         (sched_if.wspawn_pc),
+            .wspawn_mscratch   (sched_if.wspawn_mscratch),
+            .bar_unlock_valid  (sched_if.bar_unlock_valid),
+            .bar_unlock_sel    (sched_if.bar_unlock_mask[l]),
+            .retire_hit        (sched_if.retire_valid && (sched_if.retire_lid == LID)),
+            .mtvec             (sched_if.mtvec),
+            .dec_hit           (decode_sched_if.valid && (dec_lid == LID)),
+            .dec_unlock        (decode_sched_if.unlock),
+            .dec_fs_dirty      (decode_sched_if.fs_dirty),
+        `ifdef VX_CFG_EXT_C_ENABLE
+            .dec_is_rvc        (decode_sched_if.is_rvc),
         `endif
-        end
-
-        always @(posedge clk) begin
-            if (reset) begin
-                active_r      <= 0;
-                stalled_r     <= 0;
-                tmask_r       <= '0;
-                pc_r          <= '0;
-                mscratch_r[l] <= '0;
-                mstatus_r[l]  <= '0;
-                mtvec_r[l]    <= '0;
-                mepc_r[l]     <= '0;
-                mcause_r[l]   <= '0;
-                mtval_r[l]    <= '0;
-            end else begin
-                active_r  <= active_n;
-                stalled_r <= stalled_n;
-                tmask_r   <= tmask_n;
-                pc_r      <= pc_n;
-
-                // spawned warps inherit the spawning warp's mscratch
-                if (sched_if.wspawn_apply && sched_if.wspawn_wmask[l]
-                 && !(sched_if.wspawn_src && (sched_if.wspawn_src_lid == LID))) begin
-                    mscratch_r[l] <= sched_if.wspawn_mscratch;
-                end
-                // CTA dispatch: latch this warp's mscratch (param)
-                if (sched_if.cta_fire && (sched_if.cta_lid == LID)) begin
-                    mscratch_r[l] <= sched_if.cta_param;
-                end
-                if (csr_wr[QS].valid && (csr_wr_lid[QS] == LID)) begin
-                    mscratch_r[l] <= csr_wr[QS].data;
-                end
-
-                if (csr_wr_lid[QS] == LID) begin
-                    if (csr_wr[QS].trap_valid[0]) begin
-                        mstatus_r[l] <= csr_wr[QS].trap_data;
-                    end
-                    if (csr_wr[QS].trap_valid[1]) begin
-                        mtvec_r[l] <= csr_wr[QS].trap_data;
-                    end
-                    if (csr_wr[QS].trap_valid[2]) begin
-                        mepc_r[l] <= csr_wr[QS].trap_data;
-                    end
-                    if (csr_wr[QS].trap_valid[3]) begin
-                        mcause_r[l] <= csr_wr[QS].trap_data;
-                    end
-                    if (csr_wr[QS].trap_valid[4]) begin
-                        mtval_r[l] <= csr_wr[QS].trap_data;
-                    end
-                end
-
-                // Hardware trap entry (ECALL/EBREAK) wins a same-cycle software write.
-                if (br_hit && branch[QA].is_trap) begin
-                    mepc_r[l]   <= to_fullPC(branch[QA].dest);
-                    mcause_r[l] <= `VX_CFG_XLEN'(branch[QA].trap_cause);
-                    mtval_r[l]  <= '0;
-                end
-            end
-        end
-
-        assign active_warps[l]  = active_r;
-        assign stalled_warps[l] = stalled_r;
-        assign thread_masks[l]  = tmask_r;
-        assign warp_pcs[l]      = pc_r;
-
-        // ibuffer occupancy: registered full keeps arbitration off the critical path
-        logic [IBUF_CW-1:0] ibuf_size_r, ibuf_size_n;
-        logic ibuf_full_r;
-        wire ibuf_incr = sched_fire && cand_onehot[l];
-        assign ibuf_size_n = ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop[l]);
-        always @(posedge clk) begin
-            if (reset) begin
-                ibuf_size_r <= '0;
-                ibuf_full_r <= 1'b0;
-            end else begin
-                ibuf_size_r <= ibuf_size_n;
-                ibuf_full_r <= ibuf_full_n[l];
-            end
-        end
-        // The next full is chosen by the late push/pop from compares of the
-        // registered size (equal, one below, one above the capacity), rather
-        // than compared after the size's add and subtract.
-        wire size_eq  = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE));
-        wire size_eqm = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE - 1));
-        wire size_eqp = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE + 1));
-        assign ibuf_full_n[l] = (ibuf_incr == ibuf_pop[l]) ? size_eq : (ibuf_incr ? size_eqm : size_eqp);
-        assign ibuf_full[l]   = ibuf_full_r;
-
-        VX_pending_size #(
-            .SIZE      (256),
-            .ALM_EMPTY (1)
-        ) pending_ctr (
-            .clk       (clk),
-            .reset     (reset),
-            .incr      (issued[l]),
-            .decr      (committed[l]),
-            .empty     (pending_empty[l]),
-            .alm_empty (pending_alm_empty[l]),
-            `UNUSED_PIN (full),
-            `UNUSED_PIN (alm_full),
-            `UNUSED_PIN (size)
+            .branch            (branch[QA]),
+            .br_hit            (branch[QA].valid && (br_lid[QA] == LID)),
+            .wctl              (wctl[QS]),
+            .ctl_hit           (ctl_lid[QS] == LID),
+            .csr_wr            (csr_wr[QS]),
+            .csr_wr_hit        (csr_wr_lid[QS] == LID),
+        `ifdef VX_CFG_EXT_RTU_ENABLE
+            .rtu_unlock_hit    (rtu_unlock_valid[QS] && (rtu_lid[QS] == LID)),
+        `endif
+            .join_hit          (join_valid[QS] && (join_k[QS] == K)),
+            .join_is_dvg       (join_is_dvg[QS]),
+            .join_is_else      (join_is_else[QS]),
+            .join_tmask        (join_tmask[QS]),
+            .join_pc           (join_pc[QS]),
+            .sched_fire        (sched_fire),
+            .sched_sel         (cand_onehot[l]),
+            .ibuf_pop          (ibuf_pop[l]),
+            .issued            (issued[l]),
+            .committed         (committed[l]),
+            .active            (active_warps[l]),
+            .stalled           (stalled_warps[l]),
+            .tmask             (thread_masks[l]),
+            .pc                (warp_pcs[l]),
+            .ibuf_full         (ibuf_full[l]),
+            .pending_empty     (pending_empty[l]),
+            .pending_alm_empty (pending_alm_empty[l]),
+            .mscratch          (mscratch[l]),
+            .mstatus           (mstatus[l]),
+            .mepc              (mepc[l]),
+            .mcause            (mcause[l]),
+            .fs_off            (decode_sched_if.fs_off[l])
         );
-
-    `ifdef DBG_TRACE_PIPELINE
-        always @(posedge clk) begin
-            if (active_n != active_r
-             || (active_r && (stalled_n != stalled_r || tmask_n != tmask_r))) begin
-                `TRACE(1, ("%t: %s warp-state: wid=%0d, active=%b, stalled=%b, tmask=%b\n",
-                    $time, INSTANCE_ID, wfs_to_wid(LID, slice_id), active_n, stalled_n, tmask_n))
-            end
-        end
-    `endif
     end
 
     // the slice's lowest ready warp
@@ -466,14 +261,12 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         );
 
         assign csr_rd[q].thread_mask = thread_masks[csr_rd_lid[q]];
-        assign csr_rd[q].mscratch    = mscratch_r[csr_rd_lid[q]];
-        assign csr_rd[q].mstatus     = mstatus_r[csr_rd_lid[q]];
-        assign csr_rd[q].mtvec       = mtvec_r[csr_rd_lid[q]];
-        assign csr_rd[q].mepc        = mepc_r[csr_rd_lid[q]];
-        assign csr_rd[q].mcause      = mcause_r[csr_rd_lid[q]];
-        assign csr_rd[q].mtval       = mtval_r[csr_rd_lid[q]];
+        assign csr_rd[q].mscratch    = mscratch[csr_rd_lid[q]];
+        assign csr_rd[q].mstatus     = mstatus[csr_rd_lid[q]];
+        assign csr_rd[q].mepc        = mepc[csr_rd_lid[q]];
+        assign csr_rd[q].mcause      = `VX_CFG_XLEN'(mcause[csr_rd_lid[q]]);
 
-        assign dvstack_mscratch[q]   = mscratch_r[wid_to_wfs(dvstack_wid[q])];
+        assign dvstack_mscratch[q]   = mscratch[wid_to_wfs(dvstack_wid[q])];
     end
 
     wire [NCTA_WIDTH-1:0] cand_cta_id = port_cta_id[32'(cand_lid) % NPS];
@@ -497,9 +290,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 `else
     assign sched_uuid = '0;
     `UNUSED_VAR (core_id)
-`ifndef DBG_TRACE_PIPELINE
-    `UNUSED_VAR (slice_id)
-`endif
 `endif
 
     VX_elastic_buffer #(

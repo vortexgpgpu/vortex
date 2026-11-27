@@ -13,8 +13,8 @@
 
 `include "VX_cache_define.vh"
 
-// One input of the cache, up to the bank arbiters: the kind of flush token it
-// shows and whether that token is still to be answered (the flush sequencer,
+// One input of the cache, up to the bank arbiters: the flush token it shows,
+// what that token owes this level, and whether that token is still to be answered (the flush sequencer,
 // VX_cache_init, holds what all inputs share), the input's admission, its bank
 // select (hashed with BANK_HASH), the request packed for the banks, the
 // request stage, and the one-hot request to the banks with its ready.
@@ -32,6 +32,7 @@ module VX_cache_req_port import VX_gpu_pkg::*; #(
     parameter SET_HASH        = 0,  // Hashed set index (cache_set_hash)
     parameter LINE_SEL_BITS   = 0,  // Set select bits of the bank's line address
     parameter SHARED_LLC      = 0,  // The LLC serving every memory client alone (VX_cache_init)
+    parameter WRITEBACK       = 0,  // Write-back cache: a release walks to write its dirty lines back
     parameter SLOTS_WIDTH     = 0,  // Line merging: every group input's {tag, word select} rides the request
     parameter REQ_STAGE       = 0,  // A request stage before the bank arbiters
 
@@ -59,11 +60,9 @@ module VX_cache_req_port import VX_gpu_pkg::*; #(
 
     // the flush sequencer
     output wire                     flush,        // a token is visible here
-    output wire                     flush_full,
-    output wire                     flush_l1,
-    output wire                     flush_io,
-    output wire                     flush_acq,
-    output wire                     flush_rel,
+    output wire                     flush_walk,   // the token owes this level a walk
+    output wire                     flush_work,   // the token owes this level a walk or a drain
+    output fence_op_t               flush_op,     // the token's fence operation
     input wire                      flush_hold,   // every input closed for a token
     input wire                      dbg_stall,
     input wire                      pending_load, // the visible tokens become pending
@@ -85,29 +84,27 @@ module VX_cache_req_port import VX_gpu_pkg::*; #(
     output wire [DATAW-1:0]         bank_data,
     input wire [NUM_BANKS-1:0]      bank_ready
 );
-    // The flush token's kind (VX_cache_init). The L1-only kind splits by what
-    // the fence orders: a release token (noalloc attribute) owes no
-    // invalidation, an acquire token (io attribute with byte enables set) owes
-    // no drain.
-    assign flush      = in_valid && in_attr[MEM_ATTR_FLUSH_OFFS];
-    wire tok_io  = in_attr[MEM_ATTR_IO_OFFS];
-    wire tok_rel = in_attr[MEM_ATTR_NOALLOC_OFFS];
-    wire tok_l1  = (| in_byteen);
-    assign flush_io   = flush &&  tok_io && ~tok_l1;
-    assign flush_acq  = flush &&  tok_io &&  tok_l1;
-    assign flush_rel  = flush && ~tok_io &&  tok_l1 &&  tok_rel;
-    assign flush_l1   = flush && ~tok_io &&  tok_l1 && ~tok_rel;
-    assign flush_full = flush && ~tok_l1 && ~tok_io;
+    // What the flush token owes this level (VX_cache_init): above the point
+    // of coherence (every level but a shared LLC, and every level for a
+    // system-scope token) an acquire walks, and a release walks a write-back
+    // level and only quiesces a write-through one; an IO token drains.
+    mem_bus_attr_t req_attr;
+    assign req_attr = mem_bus_attr_t'(in_attr);
+    assign flush    = in_valid && req_attr.is_flush;
+    assign flush_op = mem_attr_fence_op(req_attr);
+    wire above_poc  = (SHARED_LLC == 0) || flush_op.sys;
+    assign flush_walk = flush && above_poc && (flush_op.acq || ((WRITEBACK != 0) && flush_op.rel));
+    assign flush_work = flush && ((above_poc && (flush_op.acq || flush_op.rel)) || flush_op.io);
+    `RUNTIME_ASSERT (~flush || ~req_attr.amo.amo_valid, ("%t: flush token with an atomic", $time))
 
     // whether the token is still to be answered: a quiesce without a walk
     // serves only the tokens owing none
-    wire owed = flush_io || flush_rel || ((SHARED_LLC != 0) && (flush_l1 || flush_acq));
     reg pending_r;
     always @(posedge clk) begin
         if (reset) begin
             pending_r <= 1'b0;
         end else begin
-            pending_r <= pending_load ? (pending_owed ? owed : flush) : (pending_r && ~rsp_take);
+            pending_r <= pending_load ? (flush && ~(pending_owed && flush_walk)) : (pending_r && ~rsp_take);
         end
     end
     assign pending = pending_r;

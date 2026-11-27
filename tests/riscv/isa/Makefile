@@ -8,27 +8,33 @@ include ../common.mk
 # mtvec) lets the test's own trap_vector run, and the HTIF `tohost`
 # watcher in the simulators harvests pass/fail.
 
-# Skip atomic ISA tests when the build is configured without EXT_A_ENABLE.
-# Without atomics support, AMO instructions trap and the test fails. Resolve
-# the post-preprocessor value of EXT_A_ENABLED rather than grepping (the
-# header always lists both 0 and 1 branches inside an #ifdef block).
-HAS_EXT_A := $(shell echo 'VX_CFG_EXT_A_ENABLED' | gcc -E -P $(CONFIGS) -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -include VX_config.h - 2>/dev/null | tr -d ' \t\n')
-HAS_EXT_C := $(shell echo 'VX_CFG_EXT_C_ENABLED' | gcc -E -P $(CONFIGS) -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -include VX_config.h - 2>/dev/null | tr -d ' \t\n')
+# Skip an extension's ISA tests when the build is configured without it:
+# AMO and double-precision instructions are illegal there. Resolve the
+# post-preprocessor value of EXT_<X>_ENABLED rather than grepping (the header
+# always lists both 0 and 1 branches inside an #ifdef block). The header also
+# defines functions, so the value is the last line of the output, and D
+# defaults on with XLEN, so XLEN is defined too.
+cfg_value = $(shell echo '$(1)' | gcc -E -P -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) $(CONFIGS) -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -include VX_config.h - 2>/dev/null | tail -n 1 | tr -d ' \t\n')
+HAS_EXT_A := $(call cfg_value,VX_CFG_EXT_A_ENABLED)
+HAS_EXT_C := $(call cfg_value,VX_CFG_EXT_C_ENABLED)
+HAS_EXT_D := $(call cfg_value,VX_CFG_EXT_D_ENABLED)
 
-# Test-suite prefixes (extension-gated). A/C are only run when the build
+# Test-suite prefixes (extension-gated). A/C/D are only run when the build
 # was configured with the corresponding extension.
 P_32I := rv32ui-p
 P_32M := rv32um-p
 P_32F := rv32uf-p
-P_32D := rv32ud-p
+P_32D :=
 P_32A :=
 P_32C :=
 P_64I := rv64ui-p
 P_64M := rv64um-p
 P_64F := rv64uf-p
-P_64D := rv64ud-p
+P_64D :=
 P_64A :=
 P_64C :=
+P_32MI := rv32mi-p
+P_64MI := rv64mi-p
 ifneq ($(HAS_EXT_A),0)
 P_32A := rv32ua-p
 P_64A := rv64ua-p
@@ -37,18 +43,37 @@ ifneq ($(HAS_EXT_C),0)
 P_32C := rv32uc-p
 P_64C := rv64uc-p
 endif
+ifneq ($(HAS_EXT_D),0)
+P_32D := rv32ud-p
+P_64D := rv64ud-p
+endif
+
+# Known-unsupported tests, skipped by run_isa: fence_i (no instruction-cache
+# coherence), ma_data (no misaligned-access trap), rv64uc-p-rvc (misaligned
+# C.FLD the upstream test expects to trap on).
+ISA_SKIP := *-fence_i|*-ma_data|rv64uc-p-rvc
+# The machine-mode suites run mcsr, scall, sbreak, illegal, shamt and
+# ma_fetch. The tests that need a trap source or a CSR Vortex does not model
+# are skipped:
+#   csr                  - tests 14-15 need misa.U cleared or an
+#                          unimplemented-CSR trap
+#   ma_addr, *-misaligned - misaligned load/store traps
+#   breakpoint           - Sdtrig trigger CSRs (tselect, tdata1/2, tcontrol)
+#   zicntr               - user counters cycle/instret (Zicntr)
+#   instret_overflow     - writable minstret and mcountinhibit
+#   pmpaddr              - PMP
+ISA_SKIP := $(ISA_SKIP)|rv*mi-p-csr|rv*mi-p-ma_addr|rv*mi-p-*-misaligned
+ISA_SKIP := $(ISA_SKIP)|rv*mi-p-breakpoint|rv*mi-p-zicntr|rv*mi-p-instret_overflow
+ISA_SKIP := $(ISA_SKIP)|rv*mi-p-pmpaddr
 
 # Run one or more test-suite prefixes against a simulator.
 #   $(1) = simulator (simx | rtlsim)
 #   $(2) = space-separated test prefixes (e.g. "rv32ui-p rv32um-p")
-# Known-unsupported tests are skipped: fence_i (no instruction-cache
-# coherence), ma_data (no misaligned-access trap), rv64uc-p-rvc
-# (misaligned C.FLD the upstream test expects to trap on).
 define run_isa
 @set -e; for pfx in $(2); do for t in $(ISA_DIR)/$$pfx-*; do \
   case "$$t" in *.dump) continue;; esac; [ -f "$$t" ] || continue; \
   b=`basename $$t`; \
-  case "$$b" in *-fence_i|*-ma_data|rv64uc-p-rvc) echo "[skip] $$b"; continue;; esac; \
+  case "$$b" in $(ISA_SKIP)) echo "[skip] $$b"; continue;; esac; \
   echo "[run]  $$b"; $(SIM_DIR)/$(1)/$(1) "$$t" || { echo "[FAIL] $$b"; exit 1; }; \
 done; done; echo "[$(1)] passed: $(2)"
 endef
@@ -85,6 +110,9 @@ run-simx-32a: $(RISCV_TESTS_STAMP)
 run-simx-32c: $(RISCV_TESTS_STAMP)
 	$(call run_isa,simx,$(P_32C))
 
+run-simx-32mi: $(RISCV_TESTS_STAMP)
+	$(call run_isa,simx,$(P_32MI))
+
 run-simx-64im: $(RISCV_TESTS_STAMP)
 	$(call run_isa,simx,$(P_64I) $(P_64M))
 
@@ -100,9 +128,12 @@ run-simx-64a: $(RISCV_TESTS_STAMP)
 run-simx-64c: $(RISCV_TESTS_STAMP)
 	$(call run_isa,simx,$(P_64C))
 
-run-simx-32: run-simx-32imafd
+run-simx-64mi: $(RISCV_TESTS_STAMP)
+	$(call run_isa,simx,$(P_64MI))
 
-run-simx-64: run-simx-32imafd run-simx-64imafd
+run-simx-32: run-simx-32imafd run-simx-32mi
+
+run-simx-64: run-simx-32imafd run-simx-64imafd run-simx-64mi
 
 run-simx: run-simx-$(XLEN)
 
@@ -127,6 +158,9 @@ run-rtlsim-32a: $(RISCV_TESTS_STAMP)
 run-rtlsim-32c: $(RISCV_TESTS_STAMP)
 	$(call run_isa,rtlsim,$(P_32C))
 
+run-rtlsim-32mi: $(RISCV_TESTS_STAMP)
+	$(call run_isa,rtlsim,$(P_32MI))
+
 run-rtlsim-64im: $(RISCV_TESTS_STAMP)
 	$(call run_isa,rtlsim,$(P_64I) $(P_64M))
 
@@ -142,9 +176,12 @@ run-rtlsim-64a: $(RISCV_TESTS_STAMP)
 run-rtlsim-64c: $(RISCV_TESTS_STAMP)
 	$(call run_isa,rtlsim,$(P_64C))
 
-run-rtlsim-32: run-rtlsim-32imf
+run-rtlsim-64mi: $(RISCV_TESTS_STAMP)
+	$(call run_isa,rtlsim,$(P_64MI))
 
-run-rtlsim-64: run-rtlsim-32imf run-rtlsim-64imf
+run-rtlsim-32: run-rtlsim-32imf run-rtlsim-32mi
+
+run-rtlsim-64: run-rtlsim-32imf run-rtlsim-64imf run-rtlsim-64mi
 
 run-rtlsim: run-rtlsim-$(XLEN)
 

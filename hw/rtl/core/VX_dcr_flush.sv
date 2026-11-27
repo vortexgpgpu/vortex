@@ -33,7 +33,7 @@ module VX_dcr_flush import VX_gpu_pkg::*; #(
     input wire reset,
 
     VX_dcr_flush_if.slave  dcr_flush_if,
-    input wire             l1_only,       // the last-level cache need not walk
+    input fence_op_t       flush_op,
     VX_mem_bus_if.slave    core_bus_if,   // TAG_WIDTH
     VX_mem_bus_if.master   cache_bus_if   // TAG_WIDTH+1
 );
@@ -73,13 +73,12 @@ module VX_dcr_flush import VX_gpu_pkg::*; #(
         rw:      1'b0,
         addr:    '0,
         data:    '0,
-        byteen:  WORD_SIZE'(l1_only),
-        attr:    MEM_ATTR_WIDTH'(1 << MEM_ATTR_FLUSH_OFFS),
+        byteen:  '0,
+        attr:    MEM_ATTR_WIDTH'(mem_flush_attr(flush_op)),
         tag:     '0
     };
-    // The flush request only consumes MEM_ATTR_FLUSH_OFFS and byteen bit 0
-    // (the L1-only kind) downstream; the remaining req_data fields are tied
-    // off and intentionally unused.
+    // The flush request only consumes its attribute downstream; the remaining
+    // req_data fields are tied off and intentionally unused.
     `UNUSED_VAR (flush_bus_if.req_data.rw)
     `UNUSED_VAR (flush_bus_if.req_data.addr)
     `UNUSED_VAR (flush_bus_if.req_data.data)
@@ -101,8 +100,14 @@ module VX_dcr_flush import VX_gpu_pkg::*; #(
     // `busy` drops to 0, so once the LSU adapter buffers drain, the core
     // input goes idle and the flush wins. STICKY=1 hardens against any
     // 1-cycle gap in core valid during the drain phase.
-    `ASSIGN_VX_MEM_BUS_IF (dcache_arb_in_if[0], core_bus_if);
-    `ASSIGN_VX_MEM_BUS_IF (dcache_arb_in_if[1], flush_bus_if);
+    VX_mem_bus_connect dcache_arb_in_0_connect (
+        .bus_in_if  (core_bus_if),
+        .bus_out_if (dcache_arb_in_if[0])
+    );
+    VX_mem_bus_connect dcache_arb_in_1_connect (
+        .bus_in_if  (flush_bus_if),
+        .bus_out_if (dcache_arb_in_if[1])
+    );
 
     VX_mem_bus_if #(
         .DATA_SIZE (WORD_SIZE),
@@ -126,6 +131,9 @@ module VX_dcr_flush import VX_gpu_pkg::*; #(
         .bus_out_if (dcache_arb_out_if)
     );
 
-    `ASSIGN_VX_MEM_BUS_IF (cache_bus_if, dcache_arb_out_if[0]);
+    VX_mem_bus_connect cache_bus_connect (
+        .bus_in_if  (dcache_arb_out_if[0]),
+        .bus_out_if (cache_bus_if)
+    );
 
 endmodule

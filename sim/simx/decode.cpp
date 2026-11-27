@@ -52,6 +52,24 @@
 
 using namespace vortex;
 
+// FP format codes: 0 = S, 1 = D, 2 = H. Arithmetic and integer conversions
+// take S, or D with FLEN 64; Zfhmin adds H to moves and float conversions.
+static bool fmt_supported(uint32_t fmt) {
+#ifdef VX_CFG_FLEN_64
+  return (fmt == 0) || (fmt == 1);
+#else
+  return (fmt == 0);
+#endif
+}
+
+static bool mv_fmt_supported(uint32_t fmt) {
+#ifdef VX_CFG_EXT_ZFHMIN_ENABLE
+  return fmt_supported(fmt) || (fmt == 2);
+#else
+  return fmt_supported(fmt);
+#endif
+}
+
 #ifdef VX_CFG_EXT_TCU_ENABLE
 // The scoreboard's two FCSR bits double as the TCU metadata slots, as in the
 // RTL: a TCU_LD writes the sparse (fflags) or MX (frm) bit, and an MMA that
@@ -207,6 +225,7 @@ static op_string_t op_string(const Instr &instr) {
         default:
           std::abort();
         }
+      case BrType::ILLEGAL: return {"ILLEGAL", ""};
       default:
         std::abort();
       }
@@ -468,10 +487,10 @@ static op_string_t op_string(const Instr &instr) {
       return TcuUnit::op_string(tcu_type, tpuArgs);
     }
   #endif // VX_CFG_EXT_TCU_ENABLE
-  #ifdef VX_CFG_EXT_MUFU_ENABLE
-    ,[&](MufuType mufu_type)-> op_string_t {
+  #ifdef VX_CFG_EXT_TFU_ENABLE
+    ,[&](TfuType tfu_type)-> op_string_t {
       std::ostringstream os;
-      os << mufu_type;
+      os << tfu_type;
       return {os.str(), ""};
     }
   #endif
@@ -540,13 +559,28 @@ Decoder::Decoder(const SimContext& ctx, const char* name, PoolAllocator<Instr, 6
 
 Decoder::~Decoder() {}
 
-Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
+Instr::Ptr Decoder::illegal(uint64_t uuid, bool is_rvc) {
+  auto instr = std::allocate_shared<Instr>(instr_pool_, uuid, FUType::ALU);
+  instr->set_op_type(BrType::ILLEGAL);
+  instr->set_args(IntrBrArgs{0, is_rvc, 0});
+  instr->set_wstall(true);
+  instr->set_fcsr_use(Instr::TRAP_CSRS, 0);
+  return instr;
+}
+
+Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
   // Detect RVC from the raw bits and expand to a 32-bit instruction.
   const bool is_rvc = (code & 0x3u) != 0x3u;
   if (is_rvc) {
+  #ifdef VX_CFG_EXT_C_ENABLE
     auto r = rvc_decompress(code & 0xFFFFu);
-    assert(!r.illegal && "illegal RVC encoding");
+    if (r.illegal) {
+      return this->illegal(uuid, true);
+    }
     code = r.instr32;
+  #else
+    return this->illegal(uuid, false);
+  #endif
   }
   auto op = Opcode((code >> shift_opcode) & mask_opcode);
   auto funct2 = (code >> shift_funct2) & mask_funct2;
@@ -560,6 +594,72 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
   auto rs1 = (code >> shift_rs1) & mask_reg;
   auto rs2 = (code >> shift_rs2) & mask_reg;
   auto rs3 = (code >> shift_rs3) & mask_reg;
+
+  // The instructions that name an FP register or FP CSR, which mstatus.FS=Off
+  // makes illegal: the F/D instructions, the FP CSR accesses, and the Vortex
+  // extensions on FP registers.
+  bool is_fp = false;
+  switch (op) {
+  case Opcode::FL:
+  case Opcode::FS:
+  case Opcode::FMADD:
+  case Opcode::FMSUB:
+  case Opcode::FNMSUB:
+  case Opcode::FNMADD:
+  case Opcode::FCI:
+  #ifndef VX_CFG_EXT_F_ENABLE
+    return this->illegal(uuid, is_rvc);
+  #endif
+    is_fp = true;
+    break;
+#ifdef VX_CFG_EXT_F_ENABLE
+  case Opcode::SYS: {
+    uint32_t csr = code >> shift_rs2;
+    is_fp = ((funct3 & 0x3) != 0)
+         && (csr == VX_CSR_FFLAGS || csr == VX_CSR_FRM || csr == VX_CSR_FCSR);
+  } break;
+  case Opcode::EXT1:
+    // packed FP loads
+    is_fp = (funct7 == 0x4) && (funct3 == 1 || funct3 == 2);
+  #ifdef VX_CFG_EXT_TCU_ENABLE
+    // MMA; its metadata load names no FP register
+  #ifdef TCU_META_ENABLE
+    is_fp |= (funct7 == 0x2) && (funct3 != 2);
+  #else
+    is_fp |= (funct7 == 0x2);
+  #endif
+  #endif
+    break;
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  case Opcode::EXT2: // GETWF and CB_RET
+    is_fp = (funct3 == 6) && (funct2 == 0 || funct2 == 2);
+    break;
+#endif
+#ifdef VX_CFG_EXT_TFU_ENABLE
+  case Opcode::EXT3:
+    is_fp = true;
+    break;
+#endif
+#if defined(VX_CFG_EXT_LDST_MATRIX_ENABLE) || defined(VX_CFG_EXT_LDST_WIDE_ENABLE)
+  case Opcode::EXT4: // wide and matrix FP loads and stores
+    is_fp = true;
+    break;
+#endif
+#endif
+#ifndef VX_CFG_EXT_A_ENABLE
+  case Opcode::AMO:
+    return this->illegal(uuid, is_rvc);
+#endif
+#if !defined(VX_CFG_EXT_LDST_MATRIX_ENABLE) && !defined(VX_CFG_EXT_LDST_WIDE_ENABLE)
+  case Opcode::EXT4:
+    return this->illegal(uuid, is_rvc);
+#endif
+  default:
+    break;
+  }
+  if (is_fp && fs_off) {
+    return this->illegal(uuid, is_rvc);
+  }
 
   auto instr = std::allocate_shared<Instr>(instr_pool_, uuid, FUType::ALU);
 
@@ -579,6 +679,16 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
   case Opcode::I: {
     bool is_w = (op == Opcode::R_W) || (op == Opcode::I_W);
     bool is_imm = (op == Opcode::I) || (op == Opcode::I_W);
+    // shamt[5] of an immediate shift is reserved on RV32 and for the word shifts
+    if (is_imm && (funct3 & 0x3) == 0x1 && (funct7 & 0x1)) {
+    #ifdef VX_CFG_XLEN_64
+      if (is_w) {
+        return this->illegal(uuid, is_rvc);
+      }
+    #else
+      return this->illegal(uuid, is_rvc);
+    #endif
+    }
     if (op == Opcode::R && funct7 == 0x7) {
       uint32_t imm;
       if (funct3 == 0x5) { // CZERO.EQZ
@@ -649,6 +759,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
     auto bit_12   = funct7 >> 6;
     auto imm12 = (bits_4_1 << 1) | (bit_10_5 << 5) | (bit_11 << 11) | (bit_12 << 12);
     auto addr = sext(imm12, width_i_imm+1);
+    if (funct3 == 2 || funct3 == 3) {
+      return this->illegal(uuid, is_rvc);
+    }
     instr->set_op_type(BrType::BR);
     instr->set_args(IntrBrArgs{funct3, is_rvc, addr});
     instr->set_src_reg(0, rs1, RegType::Integer);
@@ -710,16 +823,18 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
     // device access in its predecessor set, or fence.i, does both.
     uint32_t pred = (code >> 24) & 0xf;
     uint32_t succ = (code >> 20) & 0xf;
-    FenceKind kind;
+    uint8_t fence_op;
     if (funct3 == 0 && (pred & 0x3) == 0 && (succ & 0x3) == 0) {
-      kind = FenceKind::IO;
+      fence_op = VX_FENCE_IO;
     } else {
-      bool full = (funct3 != 0) || (pred & 0xc) != 0;
-      bool aq = full || (succ & 0x2) != 0;
-      bool rl = full || (pred & 0x1) != 0 || (succ & 0x2) == 0;
-      kind = (aq && rl) ? FenceKind::FULL : (aq ? FenceKind::ACQUIRE : FenceKind::RELEASE);
+      bool both = (funct3 != 0) || (pred & 0xc) != 0;
+      bool aq = both || (succ & 0x2) != 0;
+      bool rl = both || (pred & 0x1) != 0 || (succ & 0x2) == 0;
+      fence_op = (aq ? VX_FENCE_ACQ : 0) | (rl ? VX_FENCE_REL : 0);
     }
-    instr->set_args(IntrLsuArgs{static_cast<uint32_t>(kind), 0, 0});
+    IntrLsuArgs args{0, 0, 0};
+    args.fence_op = fence_op;
+    instr->set_args(args);
   } break;
   case Opcode::AMO: {
     instr->set_fu_type(FUType::LSU);
@@ -767,17 +882,26 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
       case 2: case 6: instr->set_op_type(CsrType::CSRRS); break;
       case 3: case 7: instr->set_op_type(CsrType::CSRRC); break;
       default:
-        std::abort();
+        return this->illegal(uuid, is_rvc);
       }
       auto imm12 = code >> shift_rs2;
       {
         bool csr_write = (funct3 == 1) || (funct3 == 5) || (rs1 != 0);
+        // CSR addresses 0xC00-0xFFF are read-only
+        if (csr_write && ((imm12 >> 10) & 0x3) == 0x3) {
+          return this->illegal(uuid, is_rvc);
+        }
+        // mstatus gates the decode of the warp's next instructions
+        instr->set_wstall(imm12 == VX_CSR_MSTATUS);
         uint8_t fcsr_regs = 0;
         if (imm12 == VX_CSR_FFLAGS || imm12 == VX_CSR_FCSR) {
           fcsr_regs |= Instr::FCSR_FFLAGS;
         }
         if (imm12 == VX_CSR_FRM || imm12 == VX_CSR_FCSR) {
           fcsr_regs |= Instr::FCSR_FRM;
+        }
+        if (imm12 == VX_CSR_MSTATUS || imm12 == VX_CSR_MTVEC || imm12 == VX_CSR_MEPC) {
+          fcsr_regs |= Instr::TRAP_CSRS;
         }
         instr->set_fcsr_use(fcsr_regs, csr_write ? fcsr_regs : 0);
       }
@@ -787,11 +911,17 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
       } else { // zimm
         instr->set_args(IntrCsrArgs{1, rs1, imm12});
       }
-    } else { // ECALL/EBREACK/URET/SRET/MRET
+    } else { // ECALL/EBREAK/URET/SRET/MRET/WFI
       auto imm12 = code >> shift_rs2;
+      switch (imm12) {
+      case 0x000: case 0x001: case 0x002: case 0x102: case 0x302: case 0x105: break;
+      default:
+        return this->illegal(uuid, is_rvc);
+      }
       instr->set_op_type(BrType::SYS);
       instr->set_args(IntrBrArgs{0, 0, imm12});
       instr->set_wstall(true);
+      instr->set_fcsr_use(Instr::TRAP_CSRS, 0);
     }
   } break;
   case Opcode::FCI: {
@@ -799,6 +929,15 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
     instr->set_args(IntrFpuArgs{funct3, rs2, (funct7 & 0x1), ((funct7 & 0x3) == 0x2)});
     // Most FP ops raise exception flags; a dynamic rounding mode reads frm.
     uint8_t frm_rd = (funct3 == 0x7) ? Instr::FCSR_FRM : 0;
+    {
+      uint32_t fmt = funct7 & 0x3;
+      uint32_t group = funct7 >> 2;
+      bool is_f2f = (group == 0x08);
+      bool is_mv = (group == 0x1e) || (group == 0x1c && funct3 == 0);
+      if (!is_f2f && !(is_mv ? mv_fmt_supported(fmt) : fmt_supported(fmt))) {
+        return this->illegal(uuid, is_rvc);
+      }
+    }
     switch (funct7) {
     case 0x00: // RV32F: FADD.S
     case 0x01: // RV32D: FADD.D
@@ -853,12 +992,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
       // fmt codes: 0 = S, 1 = D, 2 = H
       uint32_t dst_fmt = funct7 & 0x3;
       uint32_t src_fmt = rs2;
-      bool supported = (src_fmt <= 2) && (src_fmt != dst_fmt);
-#ifndef VX_CFG_EXT_ZFHMIN_ENABLE
-      supported = supported && (dst_fmt != 2) && (src_fmt != 2);
-#endif
+      bool supported = (src_fmt != dst_fmt) && mv_fmt_supported(src_fmt) && mv_fmt_supported(dst_fmt);
       if (!supported) {
-        std::abort();
+        return this->illegal(uuid, is_rvc);
       }
       instr->set_op_type(FpuType::F2F);
       instr->set_dest_reg(rd, RegType::Float);
@@ -868,13 +1004,16 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
 #ifdef VX_CFG_EXT_ZFHMIN_ENABLE
     case 0x72: // FMV.X.H
       if (funct3 != 0) {
-        std::abort();
+        return this->illegal(uuid, is_rvc);
       }
       instr->set_op_type(FpuType::FMVXW);
       instr->set_dest_reg(rd, RegType::Integer);
       instr->set_src_reg(0, rs1, RegType::Float);
       break;
     case 0x7a: // FMV.H.X
+      if (funct3 != 0) {
+        return this->illegal(uuid, is_rvc);
+      }
       instr->set_op_type(FpuType::FMVWX);
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Integer);
@@ -895,8 +1034,13 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
       instr->set_src_reg(1, rs2, RegType::Float);
       instr->set_fcsr_use(0, Instr::FCSR_FFLAGS);
       break;
-    case 0x60: // FCVT.W.D, FCVT.WU.D, FCVT.L.D, FCVT.LU.D
-    case 0x61: // FCVT.W.S, FCVT.WU.S, FCVT.L.S, FCVT.LU.S
+    case 0x60: // FCVT.W.S, FCVT.WU.S, FCVT.L.S, FCVT.LU.S
+    case 0x61: // FCVT.W.D, FCVT.WU.D, FCVT.L.D, FCVT.LU.D
+#ifndef VX_CFG_XLEN_64
+      if (rs2 & 0x2) { // FCVT.L[U] needs RV64
+        return this->illegal(uuid, is_rvc);
+      }
+#endif
       instr->set_op_type(FpuType::F2I);
       instr->set_dest_reg(rd, RegType::Integer);
       instr->set_src_reg(0, rs1, RegType::Float);
@@ -905,6 +1049,11 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
       break;
     case 0x68: // FCVT.S.W, FCVT.S.WU, FCVT.S.L, FCVT.S.LU
     case 0x69: // FCVT.D.W, FCVT.D.WU, FCVT.D.L, FCVT.D.LU
+#ifndef VX_CFG_XLEN_64
+      if (rs2 & 0x2) { // FCVT.*.L[U] needs RV64
+        return this->illegal(uuid, is_rvc);
+      }
+#endif
       instr->set_op_type(FpuType::I2F);
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Integer);
@@ -913,24 +1062,33 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
       break;
     case 0x70: // FCLASS.S, FMV.X.S
     case 0x71: // FCLASS.D, FMV.X.D
+      if (funct3 > 1) { // reserved
+        return this->illegal(uuid, is_rvc);
+      }
       instr->set_op_type((funct3 != 0) ? FpuType::FCLASS : FpuType::FMVXW);
       instr->set_dest_reg(rd, RegType::Integer);
       instr->set_src_reg(0, rs1, RegType::Float);
       break;
     case 0x78: // FMV.S.X
     case 0x79: // FMV.D.X
+      if (funct3 != 0) {
+        return this->illegal(uuid, is_rvc);
+      }
       instr->set_op_type(FpuType::FMVWX);
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Integer);
       break;
     default:
-      std::abort();
+      return this->illegal(uuid, is_rvc);
     }
   } break;
   case Opcode::FMADD:
   case Opcode::FMSUB:
   case Opcode::FNMADD:
   case Opcode::FNMSUB: {
+    if (!fmt_supported(funct2)) {
+      return this->illegal(uuid, is_rvc);
+    }
     instr->set_fu_type(FUType::FPU);
     instr->set_op_type((op == Opcode::FMADD) ? FpuType::FMADD :
                      (op == Opcode::FMSUB) ? FpuType::FMSUB :
@@ -1276,12 +1434,12 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
   } break;
   case Opcode::EXT4: {
     // vx_ldm (funct3 0) and vx_stm (funct3 2): a macro-op of one flw/fsw per
-    // register of a matrix fragment; imm[4:0] is the fragment shape.
+    // register of a matrix fragment; imm[2:0] is the fragment shape.
     if (funct3 == 0 || funct3 == 2) {
     #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
       bool is_load = (funct3 == 0);
       uint32_t imm12 = is_load ? (code >> shift_rs2) : ((funct7 << width_reg) | rd);
-      uint32_t shape = imm12 & 0x1f;
+      uint32_t shape = imm12 & frag::kLdmMask;
       if (!frag::ldm_valid(shape)) {
         std::cout << "Error: " << (is_load ? "vx_ldm" : "vx_stm") << " shape " << shape
                   << " is not supported by this configuration" << std::endl;
@@ -1339,20 +1497,32 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
     std::abort();
   #endif
   } break;
-#ifdef VX_CFG_EXT_MUFU_ENABLE
+#ifdef VX_CFG_EXT_TFU_ENABLE
   case Opcode::EXT3: {
-    if (funct7 != 0 || funct3 != 0 || rs2 > uint32_t(MufuType::TANH)) {
+    if (funct7 != 0 || funct3 != 0 || rs2 > uint32_t(TfuType::TANH)) {
       std::abort();
     }
     instr->set_fu_type(FUType::SFU);
-    instr->set_op_type(MufuType(rs2));
+    instr->set_op_type(TfuType(rs2));
     instr->set_dest_reg(rd, RegType::Float);
     instr->set_src_reg(0, rs1, RegType::Float);
   } break;
 #endif
   default:
-    std::abort();
+    return this->illegal(uuid, is_rvc);
   }
+
+  // Writing an FP register, or FP CSR state, makes mstatus.FS Dirty.
+  bool fs_dirty = (instr->get_dest_reg().type == RegType::Float)
+               || (is_fp && instr->fcsr_writes() != 0);
+#ifdef VX_CFG_EXT_TCU_ENABLE
+  // a tensor MMA writes its result fragment to FP registers
+  auto op_type = instr->get_op_type();
+  if (auto tcu = std::get_if<TcuType>(&op_type)) {
+    fs_dirty |= (*tcu != TcuType::TCU_LD);
+  }
+#endif
+  instr->set_fs_dirty(fs_dirty);
 
   return instr;
 }

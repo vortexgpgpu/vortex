@@ -84,17 +84,24 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     //   cluster_size : K = cluster_dim product, bounded by NUM_WARPS (cluster
     //                  members are co-resident on one core), so NW_WIDTH+1 bits
     //                  suffice; each dim is sliced to that width.
-    //   aligned_lmem_size : per-CTA LMEM footprint rounded up to MEM_BLOCK_SIZE.
-    // Registered so the broadcast path is flop-driven; DCRs are written before
-    // `start`, so both values are settled before the first CTA is dispatched.
+    //   aligned_lmem_size : per-CTA LMEM footprint rounded up to LMEM_SLOT_ALIGN.
+    //   lmem_slots        : the CTA slots that footprint fits (lmem_slots_fit).
+    // Registered so the broadcast path is flop-driven. All three settle one
+    // cycle after their DCR write, and DCRs are written before `start`, so all
+    // are settled before the first CTA is dispatched.
     // The cluster size is maintained as the cluster dimensions are written: a
     // write multiplies the new dimension by the registered product of the
     // other two (each pairwise product kept the same way), so a single
     // multiply separates the write from the registered size, which settles
     // with the dimension itself. Products are taken modulo 2^(NW_WIDTH+1).
+    `STATIC_ASSERT(`IS_POW2(LMEM_SLOT_ALIGN), ("LMEM_SLOT_ALIGN must be a power of two"))
+    wire [`VX_CFG_LMEM_LOG_SIZE:0] aligned_lmem_size_w =
+        ((`VX_CFG_LMEM_LOG_SIZE+1)'(dcr_lmem_size) + (`VX_CFG_LMEM_LOG_SIZE+1)'(LMEM_SLOT_ALIGN - 1))
+        & ~((`VX_CFG_LMEM_LOG_SIZE+1)'(LMEM_SLOT_ALIGN - 1));
     reg [NW_WIDTH:0]                 cluster_size_r;
     reg [NW_WIDTH:0]                 cluster_xy_r, cluster_xz_r, cluster_yz_r;
     reg [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size_r;
+    reg [`VX_CFG_NUM_WARPS-1:0]      lmem_slots_r;
     wire [NW_WIDTH:0] dcr_dim_in = dcr_req_data[NW_WIDTH:0];
     wire dcr_dim_write = dcr_req_valid && dcr_req_rw;
     always_ff @(posedge clk) begin
@@ -127,10 +134,10 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     always_ff @(posedge clk) begin
         if (reset) begin
             aligned_lmem_size_r <= '0;
+            lmem_slots_r        <= '1;
         end else begin
-            aligned_lmem_size_r <=
-                ((`VX_CFG_LMEM_LOG_SIZE+1)'(dcr_lmem_size) + (`VX_CFG_LMEM_LOG_SIZE+1)'(`VX_CFG_MEM_BLOCK_SIZE - 1))
-                & ~((`VX_CFG_LMEM_LOG_SIZE+1)'(`VX_CFG_MEM_BLOCK_SIZE - 1));
+            aligned_lmem_size_r <= aligned_lmem_size_w;
+            lmem_slots_r        <= lmem_slots_fit(aligned_lmem_size_w);
         end
     end
 
@@ -388,6 +395,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     assign kmu_req.param     = `VX_CFG_MEM_ADDR_WIDTH'(dcr_param);
     assign kmu_req.ctx_id    = ctx_id_r;
     assign kmu_req.aligned_lmem_size = aligned_lmem_size_r;
+    assign kmu_req.lmem_slots = lmem_slots_r;
     assign kmu_req.args.compute = kmu_comp;
 
     // A compute message is one CLUSTER and carries no placement hint: the fan-out

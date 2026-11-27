@@ -38,8 +38,8 @@ static constexpr uint32_t kBusMergeDelay = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
 static constexpr bool kWctlBuffered = (VX_CFG_NUM_SFU_BLOCKS > 1);
 
 SfuUnit::SfuUnit(const SimContext& ctx, const char* name, Core* core)
-	: FuncUnit<VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, 6)
-	, warp_ctl_out(this, VX_CFG_NUM_WARPS)
+	: FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
+	, warp_ctl_out(this)
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	, dxa_req_out(this)
 #endif
@@ -496,17 +496,17 @@ void SfuUnit::on_tick() {
 			}
 		}
 
-#ifdef VX_CFG_EXT_MUFU_ENABLE
-		// Each SFU block has its own MUFU serializer, as in the RTL.
-		if (std::get_if<MufuType>(&trace->op_type)) {
+#ifdef VX_CFG_EXT_TFU_ENABLE
+		// Each SFU block has its own TFU serializer, as in the RTL.
+		if (std::get_if<TfuType>(&trace->op_type)) {
 			if (output.full()) {
 				continue;
 			}
-			if (!mufu_units_.at(b).process(trace)) {
+			if (!tfu_units_.at(b).process(trace)) {
 				continue;
 			}
 			trace->resume_warp = trace->fetch_stall;
-			this->send_out(b, trace, this->latency_of(trace) + MufuUnit::kLatency, PE_OTHER);
+			this->send_out(b, trace, this->latency_of(trace) + TfuUnit::kLatency, PE_OTHER);
 			input.pop();
 			continue;
 		}
@@ -548,6 +548,12 @@ void SfuUnit::on_tick() {
 		} else if (is_csr) {
 			csr_unit_->process(trace);
 			csr_read_done_.at(b) = nullptr;
+			// An mstatus access holds its warp from decode; it is released as the
+			// request fires, not when its result retires.
+			if (trace->fetch_stall && trace->eop) {
+				warp_ctl_out.send(WarpCtl{trace->wid, false}, 1);
+				release_warp = false;
+			}
 #ifdef VX_CFG_EXT_DXA_ENABLE
 		} else if (std::get_if<DxaType>(&trace->op_type)) {
 			// process() returns nullptr on backpressure (idempotent retry next
@@ -587,6 +593,12 @@ void SfuUnit::on_tick() {
 			res_rr_[r] = (winner[r] + 1) % VX_CFG_NUM_SFU_BLOCKS;
 		}
 	}
+}
+
+// The fragment distributor pulls raster work on its own, so a raster build
+// runs every cycle.
+bool SfuUnit::busy() const {
+	return VX_CFG_EXT_RASTER_ENABLED != 0;
 }
 
 void SfuUnit::on_reset() {

@@ -41,7 +41,7 @@ module VX_fma_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     input  wire mask,
 
     input  wire [INST_FPU_BITS-1:0] op_type,
-    input  wire [INST_FMT_BITS-1:0] fmt,
+    input  wire                     op_mod,
     input  wire [INST_FRM_BITS-1:0] frm,
 
     input  wire [MAN_BITS+EXP_BITS:0] dataa,
@@ -89,7 +89,7 @@ module VX_fma_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         // The vendor IP rounds round-to-nearest-even only (frm is ignored).
         wire is_madd = op_type[1];
         wire is_neg  = op_type[0];
-        wire is_sub  = fmt[1];
+        wire is_sub  = op_mod;
 
         localparam [W-1:0] ONE      = {2'b00, {(EXP_BITS-1){1'b1}}, {MAN_BITS{1'b0}}};
         localparam [W-1:0] NEG_ZERO = {1'b1, {(W-1){1'b0}}};
@@ -118,7 +118,6 @@ module VX_fma_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         `UNUSED_VAR (mask)
         `UNUSED_VAR (op_type)
-        `UNUSED_VAR (fmt)
         `UNUSED_VAR (frm)
     `ifdef QUARTUS
         acl_fmadd fmadd (
@@ -190,7 +189,7 @@ module VX_fma_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .enable  (enable),
             .mask    (mask),
             .op_type (op_type),
-            .fmt     (fmt),
+            .op_mod  (op_mod),
             .frm     (frm),
             .dataa   (dataa),
             .datab   (datab),

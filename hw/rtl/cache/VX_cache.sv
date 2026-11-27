@@ -55,7 +55,7 @@ module VX_cache import VX_gpu_pkg::*; #(
 
     parameter IS_LLC                = 0,      // last-level cache: banks own AMO commit + RVA reservation tracking
     parameter SHARED_LLC            = 0,      // the LLC serves every memory client alone (point of coherence)
-    parameter ACQ_FORWARD           = 0,      // an acquire flush also invalidates the next level
+    parameter NEXT_IS_POC           = 1,      // the next level is the point of coherence: an acquire alone stops here
 
     parameter FLUSH_FORWARD         = 1,      // a flush also flushes the next level
 
@@ -90,7 +90,7 @@ module VX_cache import VX_gpu_pkg::*; #(
     localparam REQ_SEL_WIDTH   = `UP(`CS_REQ_SEL_BITS);
     localparam WORD_SEL_WIDTH  = `UP(`CS_WORD_SEL_BITS);
     localparam MSHR_ADDR_WIDTH = `LOG2UP(MSHR_SIZE);
-    localparam MEM_TAG_WIDTH   = `CACHE_MEM_TAG_WIDTH(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH);
+    localparam MEM_TAG_WIDTH   = cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH);
     localparam WORDS_PER_LINE  = LINE_SIZE / WORD_SIZE;
     localparam WORD_WIDTH      = WORD_SIZE * 8;
     localparam WORD_SEL_BITS   = `CLOG2(WORDS_PER_LINE);
@@ -161,11 +161,9 @@ module VX_cache import VX_gpu_pkg::*; #(
 `endif
     // the inputs' flush tokens and gating (VX_cache_req_port, VX_cache_init)
     wire [NUM_REQS-1:0]                flush_req_mask;
-    wire [NUM_REQS-1:0]                flush_full_mask;
-    wire [NUM_REQS-1:0]                flush_l1_mask;
-    wire [NUM_REQS-1:0]                flush_io_mask;
-    wire [NUM_REQS-1:0]                flush_acq_mask;
-    wire [NUM_REQS-1:0]                flush_rel_mask;
+    wire [NUM_REQS-1:0]                flush_walk_mask;
+    wire [NUM_REQS-1:0]                flush_work_mask;
+    fence_op_t [NUM_REQS-1:0]          flush_req_op;
     wire [NUM_REQS-1:0][TAG_WIDTH-1:0] flush_req_tag;
     wire [NUM_REQS-1:0]                flush_rsp_pending;
     wire                               flush_hold;
@@ -183,9 +181,7 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [NUM_BANKS-1:0] per_bank_core_req_held;
     wire                     mem_req_empty;
     wire [MEM_PORTS-1:0]     mem_flush_valid;
-    wire                     mem_flush_l1_only;
-    wire                     mem_flush_io;
-    wire                     mem_flush_noalloc;
+    fence_op_t               mem_flush_op;
     wire [MEM_PORTS-1:0]     mem_flush_ready;
     wire                     mem_flush_rsp_phase;
     wire [MEM_PORTS-1:0]     mem_flush_rsp_valid;
@@ -199,8 +195,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         .NUM_BANKS        (NUM_BANKS),
         .MEM_PORTS        (MEM_PORTS),
         .FLUSH_FORWARD    (FLUSH_FORWARD),
-        .SHARED_LLC       (SHARED_LLC),
-        .ACQ_FORWARD      (ACQ_FORWARD),
+        .NEXT_IS_POC      (NEXT_IS_POC),
         .TAG_WIDTH        (TAG_WIDTH),
         .REQ_STAGE        (CORE_REQ_STAGE),
         .XBAR_SIZE        (REQ_XBAR_SIZE),
@@ -209,11 +204,9 @@ module VX_cache import VX_gpu_pkg::*; #(
         .clk                 (clk),
         .reset               (reset),
         .flush_req_mask      (flush_req_mask),
-        .flush_full_mask     (flush_full_mask),
-        .flush_l1_mask       (flush_l1_mask),
-        .flush_io_mask       (flush_io_mask),
-        .flush_acq_mask      (flush_acq_mask),
-        .flush_rel_mask      (flush_rel_mask),
+        .flush_walk_mask     (flush_walk_mask),
+        .flush_work_mask     (flush_work_mask),
+        .flush_req_op        (flush_req_op),
         .req_tag             (flush_req_tag),
         .rsp_pending         (flush_rsp_pending),
         .flush_hold          (flush_hold),
@@ -232,9 +225,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         .mem_req_empty       (mem_req_empty),
         .nc_req_empty        (nc_req_empty),
         .mem_flush_valid     (mem_flush_valid),
-        .mem_flush_l1_only   (mem_flush_l1_only),
-        .mem_flush_io        (mem_flush_io),
-        .mem_flush_noalloc   (mem_flush_noalloc),
+        .mem_flush_op        (mem_flush_op),
         .mem_flush_ready     (mem_flush_ready),
         .mem_flush_rsp_phase (mem_flush_rsp_phase),
         .mem_flush_rsp_valid (mem_flush_rsp_valid),
@@ -402,6 +393,7 @@ module VX_cache import VX_gpu_pkg::*; #(
             .SET_HASH      (SET_HASH),
             .LINE_SEL_BITS (`CS_LINE_SEL_BITS),
             .SHARED_LLC    (SHARED_LLC),
+            .WRITEBACK     (WRITEBACK),
             .SLOTS_WIDTH   (SLOTS_WIDTH),
             .REQ_STAGE     (CORE_REQ_STAGE)
         ) req_port (
@@ -416,11 +408,9 @@ module VX_cache import VX_gpu_pkg::*; #(
             .in_tag         (core_req_tag[i]),
             .in_ready       (core_bus_if[i].req_ready),
             .flush          (flush_req_mask[i]),
-            .flush_full     (flush_full_mask[i]),
-            .flush_l1       (flush_l1_mask[i]),
-            .flush_io       (flush_io_mask[i]),
-            .flush_acq      (flush_acq_mask[i]),
-            .flush_rel      (flush_rel_mask[i]),
+            .flush_walk     (flush_walk_mask[i]),
+            .flush_work     (flush_work_mask[i]),
+            .flush_op       (flush_req_op[i]),
             .flush_hold     (flush_hold),
             .dbg_stall      (flush_dbg_stall[i]),
             .pending_load   (flush_pending_load),
@@ -905,11 +895,10 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [MEM_PORTS-1:0][`UP(`LOG2UP(NUM_BANKS))-1:0] mem_req_tmp_idx;
     wire [MEM_PORTS-1:0]                    mem_req_tmp_ready;
     // The flush token for port i is a read of the port's first line with the
-    // flush attribute; byteen bit 0 carries the L1-only kind and the io
-    // attribute the IO kind. It takes bank
-    // i's lane into the request crossbar (bank i maps to port i), so the
-    // crossbar forms its address and it leaves through the same registered
-    // outputs as the write-backs ahead of it.
+    // flush attribute and the round's fence operation. It takes bank i's lane
+    // into the request crossbar (bank i maps to port i), so the crossbar forms
+    // its address and it leaves through the same registered outputs as the
+    // write-backs ahead of it.
     wire [NUM_BANKS-1:0]                    mem_req_xbar_valid;
     wire [NUM_BANKS-1:0][MEM_REQ_DATAW-1:0] mem_req_xbar_pdata;
     wire [NUM_BANKS-1:0]                    mem_req_xbar_ready;
@@ -944,11 +933,10 @@ module VX_cache import VX_gpu_pkg::*; #(
                 `UP(BANK_SEL_BITS)'(i),
                 `CS_LINE_SECTOR_ADDR_WIDTH'(0),
                 1'b0,
-                SECTOR_SIZE'(mem_flush_l1_only),
+                SECTOR_SIZE'(0),
                 `CS_SECTOR_WIDTH'(0),
                 BANK_MEM_TAG_WIDTH'(0),
-                (`UP(MEM_ATTR_WIDTH)'(1) << MEM_ATTR_FLUSH_OFFS) | (`UP(MEM_ATTR_WIDTH)'(mem_flush_io) << MEM_ATTR_IO_OFFS)
-                | (`UP(MEM_ATTR_WIDTH)'(mem_flush_noalloc) << MEM_ATTR_NOALLOC_OFFS)
+                `UP(MEM_ATTR_WIDTH)'(mem_flush_attr(mem_flush_op))
             };
             assign mem_req_xbar_valid[i] = (per_bank_mem_req_valid[i] && ~dbg_mem_req_hold[i]) || mem_flush_valid[i];
             assign mem_req_xbar_pdata[i] = per_bank_mem_req_valid[i] ? per_bank_mem_req_pdata[i] : mem_flush_pdata;
@@ -1036,9 +1024,17 @@ module VX_cache import VX_gpu_pkg::*; #(
     end
     for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_mem_bus_if
         if (WRITE_ENABLE) begin : g_rw
-            `ASSIGN_VX_MEM_BUS_IF (mem_bus_if[i], mem_bus_tmp_if[i]);
+            VX_mem_bus_connect mem_bus_connect (
+                .bus_in_if  (mem_bus_tmp_if[i]),
+                .bus_out_if (mem_bus_if[i])
+            );
         end else begin : g_ro
-            `ASSIGN_VX_MEM_BUS_RO_IF (mem_bus_if[i], mem_bus_tmp_if[i]);
+            VX_mem_bus_connect #(
+                .READ_ONLY (1)
+            ) mem_bus_connect (
+                .bus_in_if  (mem_bus_tmp_if[i]),
+                .bus_out_if (mem_bus_if[i])
+            );
         end
     end
 `ifdef PERF_ENABLE

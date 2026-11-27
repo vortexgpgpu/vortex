@@ -30,6 +30,70 @@ package VX_gpu_pkg;
     localparam NT_WIDTH = `UP(NT_BITS);
     localparam NB_WIDTH = `UP(NB_BITS);
 
+    // Select bits an arbiter appends to a tag to route a response from one of
+    // num_outputs outputs back to one of num_inputs inputs.
+    function automatic integer arb_sel_bits(input integer num_inputs, input integer num_outputs);
+        return (num_inputs > num_outputs) ? `CLOG2(`CDIV(num_inputs, num_outputs)) : 0;
+    endfunction
+
+    // Warp id of a request in block block_idx of block_size warps: the low bits
+    // that select the block come from block_idx.
+    function automatic logic [NW_WIDTH-1:0] blocked_wid(input logic [NW_WIDTH-1:0] wid,
+                                                        input logic [NW_WIDTH-1:0] block_idx,
+                                                        input integer block_size);
+        logic [NW_WIDTH-1:0] mask;
+        mask = NW_WIDTH'((1 << `CLOG2(block_size)) - 1);
+        return (wid & ~mask) | (block_idx & mask);
+    endfunction
+
+    // Memory-side tag widths of VX_cache, of its bypass path, and of
+    // VX_cache_cluster, which adds the select bits of its core and memory
+    // arbiters.
+    function automatic integer cache_mem_tag_width(input integer mshr_size, input integer num_banks,
+                                                   input integer mem_ports, input integer uuid_width);
+        return uuid_width + `CLOG2(mshr_size) + `CLOG2(`CDIV(num_banks, mem_ports));
+    endfunction
+
+    function automatic integer cache_bypass_tag_width(input integer num_reqs, input integer mem_ports,
+                                                      input integer line_size, input integer word_size,
+                                                      input integer tag_width);
+        return `CLOG2(`CDIV(num_reqs, mem_ports)) + `CLOG2(line_size / word_size) + tag_width;
+    endfunction
+
+    function automatic integer cache_nc_mem_tag_width(input integer mshr_size, input integer num_banks,
+                                                      input integer num_reqs, input integer mem_ports,
+                                                      input integer line_size, input integer word_size,
+                                                      input integer tag_width, input integer uuid_width);
+        return `MAX(cache_mem_tag_width(mshr_size, num_banks, mem_ports, uuid_width),
+                    cache_bypass_tag_width(num_reqs, mem_ports, line_size, word_size, tag_width)) + 1;
+    endfunction
+
+    function automatic integer cache_cluster_mem_tag_width(input integer mshr_size, input integer num_banks,
+                                                           input integer mem_ports, input integer num_caches,
+                                                           input integer uuid_width);
+        return cache_mem_tag_width(mshr_size, num_banks, mem_ports, uuid_width)
+             + arb_sel_bits(`UP(num_caches), 1);
+    endfunction
+
+    function automatic integer cache_cluster_bypass_mem_tag_width(input integer num_reqs, input integer mem_ports,
+                                                                  input integer line_size, input integer word_size,
+                                                                  input integer tag_width, input integer num_inputs,
+                                                                  input integer num_caches);
+        return cache_bypass_tag_width(num_reqs, mem_ports, line_size, word_size,
+                                      tag_width + arb_sel_bits(num_inputs, `UP(num_caches)))
+             + arb_sel_bits(`UP(num_caches), 1);
+    endfunction
+
+    function automatic integer cache_cluster_nc_mem_tag_width(input integer mshr_size, input integer num_banks,
+                                                              input integer num_reqs, input integer mem_ports,
+                                                              input integer line_size, input integer word_size,
+                                                              input integer tag_width, input integer num_inputs,
+                                                              input integer num_caches, input integer uuid_width);
+        return cache_nc_mem_tag_width(mshr_size, num_banks, num_reqs, mem_ports, line_size, word_size,
+                                      tag_width + arb_sel_bits(num_inputs, `UP(num_caches)), uuid_width)
+             + arb_sel_bits(`UP(num_caches), 1);
+    endfunction
+
     // core index across all clusters
     localparam CORE_ID_BITS  = `CLOG2(`VX_CFG_NUM_CLUSTERS * `VX_CFG_NUM_CORES);
     localparam CORE_ID_WIDTH = `UP(CORE_ID_BITS);
@@ -70,7 +134,8 @@ package VX_gpu_pkg;
     // these bits.
     localparam XREG_0      = 0;
     localparam XREG_1      = 1;
-    localparam NUM_XREGS   = 2;
+    localparam XREG_2      = 2;
+    localparam NUM_XREGS   = 3;
 
     localparam DV_STACK_SIZE = `UP(`VX_CFG_NUM_THREADS-1);
     localparam DV_STACK_SIZEW = `LOG2UP(DV_STACK_SIZE);
@@ -236,6 +301,35 @@ package VX_gpu_pkg;
     // wire/reg sizing for any per-cache plumbing.
     localparam MEM_ATTR_WIDTH = $bits(mem_bus_attr_t);
 
+    // Fence operation (VX_FENCE_*): what a fence orders and how far.
+    typedef struct packed {
+        logic io;   // VX_FENCE_IO
+        logic sys;  // VX_FENCE_SYS
+        logic rel;  // VX_FENCE_REL
+        logic acq;  // VX_FENCE_ACQ
+    } fence_op_t;
+    `PACKAGE_ASSERT($bits(fence_op_t) == `VX_FENCE_OP_BITS)
+    `PACKAGE_ASSERT((`VX_FENCE_ACQ == 1) && (`VX_FENCE_REL == 2) && (`VX_FENCE_SYS == 4) && (`VX_FENCE_IO == 8))
+
+    // a flush of every level, down to memory
+    localparam fence_op_t FENCE_OP_FULL = '{io: 1'b0, sys: 1'b1, rel: 1'b1, acq: 1'b1};
+
+    // A flush token never carries an atomic, so its fence operation rides in
+    // the atomic's operation field, with amo_valid clear.
+    `PACKAGE_ASSERT($bits(fence_op_t) == $bits(amo_op_e))
+
+    function automatic mem_bus_attr_t mem_flush_attr(input fence_op_t op);
+        mem_bus_attr_t attr;
+        attr = '0;
+        attr.is_flush   = 1'b1;
+        attr.amo.amo_op = amo_op_e'(op);
+        return attr;
+    endfunction
+
+    function automatic fence_op_t mem_attr_fence_op(input mem_bus_attr_t attr);
+        return fence_op_t'(attr.amo.amo_op);
+    endfunction
+
     // Cache bank-select hash: XORed into the raw bank bits, a function of the
     // line address above them, so XORing it again restores the raw bits. IPOLY
     // for 16 and 32 banks (Rau, ISCA 1991: conflict-free for power-of-two
@@ -299,6 +393,13 @@ package VX_gpu_pkg;
     localparam EX_TCU = (EX_FPU + `VX_CFG_EXT_TCU_ENABLED);
 
     localparam NUM_EX_UNITS = EX_TCU + 1;
+
+    // An ALU or FPU with fewer lanes than SIMD_WIDTH issues an instruction in
+    // lane batches through a registered lane-dispatch buffer; LSU, SFU and TCU
+    // always have one.
+    localparam ALU_PARTIAL_BW = (`VX_CFG_NUM_ALU_LANES != `VX_CFG_SIMD_WIDTH);
+    localparam FPU_PARTIAL_BW = (`VX_CFG_NUM_FPU_LANES != `VX_CFG_SIMD_WIDTH);
+
     localparam EX_BITS = `CLOG2(NUM_EX_UNITS);
     localparam EX_WIDTH = `UP(EX_BITS);
 
@@ -363,6 +464,14 @@ package VX_gpu_pkg;
     localparam INST_OP_BITS =    4;
     localparam INST_FMT_BITS =   2;
 
+    // Float formats (RISC-V fmt encoding).
+    localparam INST_FMT_S =      2'b00;
+    localparam INST_FMT_D =      2'b01;
+    localparam INST_FMT_H =      2'b10;
+    // Integer side of a conversion: RISC-V rs2 width bit; signedness is in the opcode.
+    localparam INST_FMT_W =      2'b00;
+    localparam INST_FMT_L =      2'b10;
+
     ///////////////////////////////////////////////////////////////////////////
 
     localparam INST_ALU_ADD =    4'b0000;
@@ -420,7 +529,7 @@ package VX_gpu_pkg;
     localparam INST_BR_URET =    4'b1100;
     localparam INST_BR_SRET =    4'b1101;
     localparam INST_BR_MRET =    4'b1110;
-    localparam INST_BR_OTHER =   4'b1111;
+    localparam INST_BR_ILLEGAL = 4'b1111;
     localparam INST_BR_BITS =    4;
 
     function automatic logic [1:0] inst_br_class(input logic [INST_BR_BITS-1:0] op);
@@ -512,7 +621,6 @@ package VX_gpu_pkg;
     localparam INST_LSU_SH =     4'b1001;
     localparam INST_LSU_SW =     4'b1010;
     localparam INST_LSU_SD =     4'b1011; // new for RV64I SD
-    localparam INST_LSU_FENCE_IO = 4'b1110; // a fence ordering only device (IO) accesses
     localparam INST_LSU_FENCE =  4'b1111;
     localparam INST_LSU_BITS =   4;
 
@@ -532,26 +640,21 @@ package VX_gpu_pkg;
         return (op[3:1] == 3'b111);
     endfunction
 
-    function automatic logic inst_lsu_is_fence_io(input logic [INST_LSU_BITS-1:0] op);
-        return (op == INST_LSU_FENCE_IO);
-    endfunction
-
     ///////////////////////////////////////////////////////////////////////////
 
-    localparam INST_FPU_ADD =    4'b0000; // SUB=fmt[1]
+    localparam INST_FPU_ADD =    4'b0000; // SUB=op_mod
     localparam INST_FPU_MUL =    4'b0001;
-    localparam INST_FPU_MADD =   4'b0010; // SUB=fmt[1]
-    localparam INST_FPU_NMADD =  4'b0011; // SUB=fmt[1]
+    localparam INST_FPU_MADD =   4'b0010; // MSUB=op_mod
+    localparam INST_FPU_NMADD =  4'b0011; // NMSUB=op_mod
     localparam INST_FPU_DIV =    4'b0100;
     localparam INST_FPU_SQRT =   4'b0101;
-    localparam INST_FPU_F2I =    4'b1000; // fmt[0]: F32=0, F64=1, fmt[1]: I32=0, I64=1
-    localparam INST_FPU_F2U =    4'b1001; // fmt[0]: F32=0, F64=1, fmt[1]: I32=0, I64=1
-    localparam INST_FPU_I2F =    4'b1010; // fmt[0]: F32=0, F64=1, fmt[1]: I32=0, I64=1
-    localparam INST_FPU_U2F =    4'b1011; // fmt[0]: F32=0, F64=1, fmt[1]: I32=0, I64=1
+    localparam INST_FPU_F2I =    4'b1000; // src_fmt: float, dst_fmt: integer
+    localparam INST_FPU_F2U =    4'b1001; // src_fmt: float, dst_fmt: integer
+    localparam INST_FPU_I2F =    4'b1010; // src_fmt: integer, dst_fmt: float
+    localparam INST_FPU_U2F =    4'b1011; // src_fmt: integer, dst_fmt: float
     localparam INST_FPU_CMP =    4'b1100; // frm: LE=0, LT=1, EQ=2
-    localparam INST_FPU_F2F =    4'b1101; // fmt[0]: F32=0, F64=1
+    localparam INST_FPU_F2F =    4'b1101; // src_fmt: float, dst_fmt: float
     localparam INST_FPU_MISC =   4'b1110; // frm: SGNJ=0, SGNJN=1, SGNJX=2, CLASS=3, MVXW=4, MVWX=5, FMIN=6, FMAX=7
-    localparam INST_FPU_F2H =    4'b1111;
     localparam INST_FPU_BITS =   4;
 
     function automatic logic inst_fpu_is_class(input logic [INST_FPU_BITS-1:0] op, input logic [INST_FRM_BITS-1:0] frm);
@@ -589,8 +692,8 @@ package VX_gpu_pkg;
 `ifdef EXT_GFX_ANY_ENABLE
     localparam INST_SFU_RTUW =   4'hE;  // RTU hit window (GETW/GETWF) + trace ops
 `endif
-`ifdef VX_CFG_EXT_MUFU_ENABLE
-    localparam INST_SFU_MUFU =   4'hF;
+`ifdef VX_CFG_EXT_TFU_ENABLE
+    localparam INST_SFU_TFU =    4'hF;
 `endif
     localparam INST_SFU_BITS =   4;
 
@@ -612,15 +715,15 @@ package VX_gpu_pkg;
         return (op >= 6 && op <= 8);
     endfunction
 
-`ifdef VX_CFG_EXT_MUFU_ENABLE
-    localparam INST_MUFU_RCP =   3'h0;
-    localparam INST_MUFU_RSQRT = 3'h1;
-    localparam INST_MUFU_EX2 =   3'h2;
-    localparam INST_MUFU_LG2 =   3'h3;
-    localparam INST_MUFU_SINPI = 3'h4;
-    localparam INST_MUFU_COSPI = 3'h5;
-    localparam INST_MUFU_TANH =  3'h6;
-    localparam INST_MUFU_BITS =  3;
+`ifdef VX_CFG_EXT_TFU_ENABLE
+    localparam INST_TFU_RCP =   3'h0;
+    localparam INST_TFU_RSQRT = 3'h1;
+    localparam INST_TFU_EX2 =   3'h2;
+    localparam INST_TFU_LG2 =   3'h3;
+    localparam INST_TFU_SINPI = 3'h4;
+    localparam INST_TFU_COSPI = 3'h5;
+    localparam INST_TFU_TANH =  3'h6;
+    localparam INST_TFU_BITS =  3;
 `endif
 
     // The value a CSR instruction writes: CSRRW replaces, CSRRS sets and
@@ -646,8 +749,17 @@ package VX_gpu_pkg;
     localparam ISSUE_WIS_BITS = `CLOG2(PER_ISSUE_WARPS);
     localparam ISSUE_WIS_W = `UP(ISSUE_WIS_BITS);
 
-    // Machine-mode trap CSRs stored per warp in the scheduler: mstatus, mtvec, mepc, mcause, mtval.
-    localparam NUM_TRAP_CSRS = 5;
+    // Per-warp machine-mode trap CSRs, held by the warp schedulers: the return
+    // PC, the cause and the mstatus interrupt-enable stack and FS, which
+    // concurrent traps and FP code in different warps need. Every warp runs
+    // the same trap handler, so mtvec is one per core, held by the core
+    // scheduler.
+    localparam NUM_TRAP_CSRS    = 3;
+    localparam TRAP_CSR_MEPC    = 0;
+    localparam TRAP_CSR_MCAUSE  = 1;
+    localparam TRAP_CSR_MSTATUS = 2;
+    // mcause holds only the exception codes the core raises.
+    localparam TRAP_CAUSE_BITS = 4;
 
     localparam DISPATCH_QSIZE = `VX_CFG_DISPATCH_QUEUE_SIZE;
 
@@ -834,25 +946,17 @@ package VX_gpu_pkg;
     localparam MTX_LG_K         = $clog2(MTX_K_STEPS);
     localparam MTX_LG_B_SB      = $clog2(MTX_B_SUB_BLOCKS);
 
-    // Matrix fragment load/store (vx_ldm/vx_stm) shapes: {ctx, role[1:0], trans, sparse}.
-    // Uop e moves fragment register fd + e between it and x[rs1 | grp] +
-    // (imm[11:5] | col): the element the fragment register layout puts there.
-    localparam MTX_LDM_A        = 5'b00000; // A, row-major
-    localparam MTX_LDM_A_SP     = 5'b00001; // sparse A, row-major
-    localparam MTX_LDM_B        = 5'b00110; // B, col-major
-    localparam MTX_LDM_B_SP     = 5'b00111; // symmetric sparse B, col-major
-    localparam MTX_LDM_C        = 5'b01000; // C, row-major
-    localparam MTX_LDM_WG_C     = 5'b11000; // warp-group C, row-major, one 8-register chunk
-
-    // Decode replaces the shape in imm[4:0] with its index, so the per-warp
-    // expander decodes 3 bits instead of 5, and marks an 8-register fragment
-    // in bytesel.
-    localparam MTX_LDM_IDX_A    = 3'd0;
-    localparam MTX_LDM_IDX_A_SP = 3'd1;
-    localparam MTX_LDM_IDX_B    = 3'd2;
-    localparam MTX_LDM_IDX_B_SP = 3'd3;
-    localparam MTX_LDM_IDX_C    = 3'd4;
-    localparam MTX_LDM_IDX_WG_C = 3'd5;
+    // Matrix fragment load/store (vx_ldm/vx_stm) shapes, imm[2:0]; imm[11:3]
+    // is a byte offset, so the K tiles of an unrolled loop, 8 bytes apart at
+    // the narrowest (a sparse A at NT=2 and 4), fold into it.
+    // Uop e moves element e of the fragment, column by column, between
+    // its register and x[rs1 | grp] + (imm[11:3] | col).
+    localparam MTX_LDM_IDX_A    = 3'd0; // A, row-major
+    localparam MTX_LDM_IDX_A_SP = 3'd1; // sparse A, row-major
+    localparam MTX_LDM_IDX_B    = 3'd2; // B, col-major
+    localparam MTX_LDM_IDX_B_SP = 3'd3; // symmetric sparse B, col-major
+    localparam MTX_LDM_IDX_C    = 3'd4; // C, row-major
+    localparam MTX_LDM_IDX_WG_C = 3'd5; // warp-group C, row-major, one 8-register chunk
 
     // Byte strides between the words a lane holds along a fragment row
     localparam MTX_LDM_LG_CS_K  = $clog2(MTX_TC_K * 4);
@@ -860,31 +964,23 @@ package VX_gpu_pkg;
     localparam MTX_LDM_LG_K_SP  = (MTX_LG_K > 0) ? (MTX_LG_K - 1) : 0;
     localparam MTX_LDM_COL_W    = MTX_LDM_LG_CS_K + 4;
 
+    localparam MTX_LDM_LG_B_ROWS = MTX_LG_N - MTX_LG_B_SB;
+
     typedef struct packed {
         logic [1:0]           grp;
         logic [MTX_LDM_COL_W-1:0] col;
+        logic [2:0]           reg_off;
     } mtx_ldm_uop_t;
 
-    function automatic logic mtx_ldm_valid(input logic [4:0] shape);
-        case (shape)
-            MTX_LDM_A,
-            MTX_LDM_A_SP,
-            MTX_LDM_B,
-            MTX_LDM_C,
-            MTX_LDM_WG_C: return 1'b1;
-            MTX_LDM_B_SP: return 1'(MTX_SYM_SPARSE);
-            default:  return 1'b0;
-        endcase
-    endfunction
-
-    function automatic logic [4:0] mtx_ldm_code(input logic [4:0] shape);
-        case (shape)
-            MTX_LDM_A:    return 5'(MTX_LDM_IDX_A);
-            MTX_LDM_A_SP: return 5'(MTX_LDM_IDX_A_SP);
-            MTX_LDM_B:    return 5'(MTX_LDM_IDX_B);
-            MTX_LDM_B_SP: return 5'(MTX_LDM_IDX_B_SP);
-            MTX_LDM_C:    return 5'(MTX_LDM_IDX_C);
-            default:  return 5'(MTX_LDM_IDX_WG_C);
+    function automatic logic mtx_ldm_valid(input logic [2:0] idx);
+        case (idx)
+            MTX_LDM_IDX_A,
+            MTX_LDM_IDX_A_SP,
+            MTX_LDM_IDX_B,
+            MTX_LDM_IDX_C,
+            MTX_LDM_IDX_WG_C: return 1'b1;
+            MTX_LDM_IDX_B_SP: return 1'(MTX_SYM_SPARSE);
+            default:          return 1'b0;
         endcase
     endfunction
 
@@ -897,8 +993,8 @@ package VX_gpu_pkg;
         endcase
     endfunction
 
-    function automatic logic mtx_ldm_is8(input logic [4:0] shape);
-        return (mtx_ldm_count(3'(mtx_ldm_code(shape))) == 8);
+    function automatic logic mtx_ldm_is8(input logic [2:0] idx);
+        return (mtx_ldm_count(idx) == 8);
     endfunction
 
     // Register offsets of the A, B and C fragments' elements at MMA step (m, n, k),
@@ -943,65 +1039,55 @@ package VX_gpu_pkg;
         return 3'({n[`UP(MTX_LG_N)-1], m[0], ~(m[0] ^ n[0])});
     endfunction
 
-    // Uop e moves register fd + e, so the counter feeds the register add
-    // directly; the shape maps e to the row group and column of the element
-    // that register holds, a few inverted and XORed bits of e that invert the
-    // permutations above. mtx_ldm_reg checks the inverse at elaboration.
+    // Uop e moves the element at row group grp and column col of the fragment,
+    // column by column, the order the MMA's K-outer steps read them, so its
+    // first steps find their operands loaded first; its register is the
+    // forward permutation above. mtx_ldm_reg checks the register at elaboration.
     function automatic mtx_ldm_uop_t mtx_ldm_uop(input logic [2:0] idx, input logic [2:0] e);
         mtx_ldm_uop_t u;
         logic [2:0] m, n, k;
         u = '0;
-        m = '0;
-        n = '0;
-        k = '0;
         case (idx)
             MTX_LDM_IDX_A: begin
-                if (MTX_LG_B_SB == 0) begin
-                    m = {1'b0, ~e[1], e[2]};
-                    k = {2'b0, e[0]};
-                end else begin
-                    m = {2'b0, ~e[1]};
-                    k = {1'b0, e[0] ^ ~e[1], e[2]};
-                end
+                m = e & 3'((1 << MTX_LG_M) - 1);
+                k = 3'(e >> MTX_LG_M);
                 u.grp = 2'(m);
                 u.col = MTX_LDM_COL_W'(k) << MTX_LDM_LG_CS_K;
+                u.reg_off = mtx_ra_off(`UP(MTX_LG_M)'(m), `UP(MTX_LG_K)'(k));
             end
             // registers in element order {m, k} over half the K steps
             MTX_LDM_IDX_A_SP: begin
-                u.grp = 2'(e >> MTX_LDM_LG_K_SP);
-                u.col = MTX_LDM_COL_W'(e & 3'((1 << MTX_LDM_LG_K_SP) - 1)) << MTX_LDM_LG_CS_K;
+                m = e & 3'((1 << MTX_LG_M) - 1);
+                k = 3'(e >> MTX_LG_M);
+                u.grp = 2'(m);
+                u.col = MTX_LDM_COL_W'(k) << MTX_LDM_LG_CS_K;
+                u.reg_off = 3'((m << MTX_LDM_LG_K_SP) | k);
             end
             // a col-major B row is one of its columns (a pair with two sub-blocks)
             MTX_LDM_IDX_B: begin
-                if (MTX_LG_B_SB == 0) begin
-                    k = {2'b0, ~e[0]};
-                    n = {2'b0, e[1] ^ ~e[0]};
-                end else begin
-                    n = {2'b0, ~e[0]};
-                    k = {1'b0, e[1] ^ ~e[0], e[2]};
-                end
+                n = e & 3'((1 << MTX_LDM_LG_B_ROWS) - 1);
+                k = 3'(e >> MTX_LDM_LG_B_ROWS);
                 u.grp = 2'(n);
                 u.col = MTX_LDM_COL_W'(k) << MTX_LDM_LG_CS_K;
+                u.reg_off = mtx_rb_off(`UP(MTX_LG_N)'(n << MTX_LG_B_SB), `UP(MTX_LG_K)'(k));
             end
             // symmetric sparse: one row per register
             MTX_LDM_IDX_B_SP: begin
                 u.grp = 2'(e);
+                u.reg_off = e;
             end
             MTX_LDM_IDX_C: begin
-                if (MTX_LG_B_SB == 0) begin
-                    m = {1'b0, ~e[1], e[2]};
-                    n = {2'b0, e[0] ^ e[1]};
-                end else begin
-                    m = {2'b0, ~e[1]};
-                    n = {1'b0, e[0], e[2]};
-                end
+                m = e & 3'((1 << MTX_LG_M) - 1);
+                n = 3'(e >> MTX_LG_M);
                 u.grp = 2'(m);
                 u.col = MTX_LDM_COL_W'(n) << MTX_LDM_LG_CS_N;
+                u.reg_off = mtx_rc_off(`UP(MTX_LG_M)'(m), `UP(MTX_LG_N)'(n));
             end
             // n-major registers {n, m}, two row groups
             default: begin
                 u.grp = 2'(e[0]);
-                u.col = MTX_LDM_COL_W'(e >> 1) << MTX_LDM_LG_CS_N;
+                u.col = MTX_LDM_COL_W'(e[2:1]) << MTX_LDM_LG_CS_N;
+                u.reg_off = e;
             end
         endcase
         return u;
@@ -1242,8 +1328,21 @@ package VX_gpu_pkg;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] param;
         logic [7:0]                        ctx_id;
         logic [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size;
+        logic [`VX_CFG_NUM_WARPS-1:0]      lmem_slots; // see lmem_slots_fit
         kmu_args_t                         args;   // .compute | .fragment
     } kmu_req_t;
+
+    // The CTA slots whose LMEM partition fits, as a thermometer: bit m-1 is set
+    // iff m CTAs of `stride` bytes fit, tested as stride <= floor(LMEM_SIZE/m),
+    // a constant per m. All fit when stride is 0, and slot 0 always does: a CTA
+    // larger than the capacity still makes progress, at the cost of writing
+    // past its slot.
+    function automatic logic [`VX_CFG_NUM_WARPS-1:0] lmem_slots_fit(input logic [`VX_CFG_LMEM_LOG_SIZE:0] stride);
+        for (integer m = 1; m <= `VX_CFG_NUM_WARPS; ++m) begin
+            lmem_slots_fit[m-1] = (m == 1) || (stride == '0)
+                || ((`VX_CFG_LMEM_LOG_SIZE+NW_WIDTH+2)'(stride) <= (`VX_CFG_LMEM_LOG_SIZE+NW_WIDTH+2)'(`VX_CFG_LMEM_SIZE / m));
+        end
+    endfunction
 
     // ── KMU launch messages ──────────────────────────────────────────────
     // Every beat is a self-contained kmu_req_t -- a fragment carries its stamps in
@@ -1361,7 +1460,7 @@ package VX_gpu_pkg;
         logic [PC_BITS-1:0]     dest;
         logic                   is_trap;
         logic                   is_mret;
-        logic [3:0]             trap_cause;
+        logic [TRAP_CAUSE_BITS-1:0] trap_cause;
     } sched_branch_t;
 
     // SFU warp control
@@ -1383,6 +1482,7 @@ package VX_gpu_pkg;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] data;
         logic [NUM_TRAP_CSRS-1:0] trap_valid;
         logic [`VX_CFG_XLEN-1:0] trap_data;
+        logic                   unlock;
     } sched_csr_wr_t;
 
     // SFU CSR reads of per-warp state, selected by the read wid and CTA id
@@ -1390,10 +1490,8 @@ package VX_gpu_pkg;
         logic [`VX_CFG_NUM_THREADS-1:0] thread_mask;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] mscratch;
         logic [`VX_CFG_XLEN-1:0] mstatus;
-        logic [`VX_CFG_XLEN-1:0] mtvec;
         logic [`VX_CFG_XLEN-1:0] mepc;
         logic [`VX_CFG_XLEN-1:0] mcause;
-        logic [`VX_CFG_XLEN-1:0] mtval;
         logic [NW_WIDTH-1:0]    cta_rank;
         cta_lane_t [`VX_CFG_NUM_THREADS-1:0] cta_lane;
     } sched_csr_rd_t;
@@ -1403,8 +1501,6 @@ package VX_gpu_pkg;
     // tcu_args_t at 27 bits = 1+1+1+2+5+5+4+4+4. Sparse variants are distinct opcodes.
     localparam INST_ARGS_BITS = 3 + ALU_TYPE_BITS + 20 + 2;
 
-    // imm_hi: imm20 is bits [31:12] of the immediate (LUI, AUIPC).
-    // imm_x2: imm20 counts halfwords (JAL, conditional branches).
     typedef struct packed {
         logic __padding;
         logic is_sub;       // the ALU adder subtracts (SUB*, SLT*); set by the decoder
@@ -1429,20 +1525,23 @@ package VX_gpu_pkg;
     `PACKAGE_ASSERT($bits(br_args_t) == $bits(alu_args_t))
     `PACKAGE_ASSERT($bits(br_args_t) == INST_ARGS_BITS)
 
+    // src_fmt/dst_fmt: operand and result formats, equal except for a conversion.
+    // op_mod: negates the addend of ADD, MADD and NMADD (SUB, MSUB, NMSUB).
     typedef struct packed {
-        logic [(INST_ARGS_BITS-INST_FRM_BITS-INST_FMT_BITS)-1:0] __padding;
+        logic [(INST_ARGS_BITS-INST_FRM_BITS-2*INST_FMT_BITS-1)-1:0] __padding;
+        logic                     op_mod;
+        logic [INST_FMT_BITS-1:0] src_fmt;
         logic [INST_FRM_BITS-1:0] frm;
-        logic [INST_FMT_BITS-1:0] fmt;
+        logic [INST_FMT_BITS-1:0] dst_fmt;
     } fpu_args_t;
     `PACKAGE_ASSERT($bits(fpu_args_t) == INST_ARGS_BITS)
 
     // lsu_args_t carries AMO sideband when EXT_A_ENABLE.
     // amo_valid / amo_op are inspected only when amo_valid==1; for plain
     // loads/stores they're zero. aq/rl order the AMO with the hart's other
-    // accesses (fence uops around it); on a memory fence they say what it
-    // orders: aq = later reads see others' writes (acquire: invalidate),
-    // rl = earlier writes are visible (release: drain). amo_unsigned
-    // distinguishes the U-variants of MIN/MAX.
+    // accesses (fence uops around it). A fence carries its fence_op_t in
+    // amo_op, with amo_valid clear. amo_unsigned distinguishes the
+    // U-variants of MIN/MAX.
     // export_mask marks a vx_om_export (OM fragment export) and says which
     // words of the aperture record the shader is writing:
     //   bit 0 = colour (record + 0), bit 1 = depth (record + 4)
@@ -1507,12 +1606,12 @@ package VX_gpu_pkg;
     `PACKAGE_ASSERT($bits(tcu_args_t) == INST_ARGS_BITS)
 `endif
 
-`ifdef VX_CFG_EXT_MUFU_ENABLE
+`ifdef VX_CFG_EXT_TFU_ENABLE
     typedef struct packed {
-        logic [INST_ARGS_BITS-INST_MUFU_BITS-1:0] __padding;
-        logic [INST_MUFU_BITS-1:0]                fn;
-    } mufu_args_t;
-    `PACKAGE_ASSERT($bits(mufu_args_t) == INST_ARGS_BITS)
+        logic [INST_ARGS_BITS-INST_TFU_BITS-1:0] __padding;
+        logic [INST_TFU_BITS-1:0]                fn;
+    } tfu_args_t;
+    `PACKAGE_ASSERT($bits(tfu_args_t) == INST_ARGS_BITS)
 `endif
 
 `ifdef VX_CFG_EXT_TEX_ENABLE
@@ -1574,8 +1673,8 @@ package VX_gpu_pkg;
     `ifdef VX_CFG_EXT_TCU_ENABLE
         tcu_args_t  tcu;
     `endif
-    `ifdef VX_CFG_EXT_MUFU_ENABLE
-        mufu_args_t mufu;
+    `ifdef VX_CFG_EXT_TFU_ENABLE
+        tfu_args_t tfu;
     `endif
     `ifdef VX_CFG_EXT_TEX_ENABLE
         tex_args_t  tex;
@@ -1646,7 +1745,7 @@ package VX_gpu_pkg;
         logic [NUM_REGS_BITS-1:0]   rs3;
         logic                       fu_lock;
         logic                       fu_unlock;
-    `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+    `ifdef EXT_LDST_ANY_ENABLE
         // hand the next issue cycle to another ready warp
         logic                       issue_yield;
     `endif
@@ -1754,9 +1853,23 @@ package VX_gpu_pkg;
         logic [PC_BITS-1:0]                 PC;
     } schedule_t;
 
-    `DECL_EXECUTE_T (alu, `VX_CFG_NUM_ALU_LANES);
-    `DECL_EXECUTE_T (lsu, `VX_CFG_NUM_LSU_LANES);
-    `DECL_EXECUTE_T (sfu, `VX_CFG_NUM_SFU_LANES);
+    // Payload widths of VX_execute_if and VX_result_if for a lane count, for
+    // flat ports that cannot name an interface type; each interface checks its
+    // data_t against them.
+    function automatic integer exec_header_bits(input integer lanes);
+        return UUID_WIDTH + NW_WIDTH + NCTA_WIDTH + lanes
+             + `LOG2UP(`VX_CFG_NUM_THREADS / lanes) + 2 + PC_BITS + 1
+             + NUM_XREGS + NUM_REGS_BITS + BYTESEL_BITS;
+    endfunction
+
+    function automatic integer execute_data_bits(input integer lanes);
+        return exec_header_bits(lanes) + INST_OP_BITS + $bits(op_args_t)
+             + 3 * lanes * `VX_CFG_XLEN;
+    endfunction
+
+    function automatic integer result_data_bits(input integer lanes);
+        return exec_header_bits(lanes) + lanes * `VX_CFG_XLEN;
+    endfunction
 
     //////////////////////////// Perf counter types ///////////////////////////
 
@@ -1953,7 +2066,7 @@ package VX_gpu_pkg;
     // Width of the tag carried over VX_lsu_sched_if: lsu_header + op_type
     // + per-lane align + packet allocator addr + fence flag (matches the
     // local TAG_WIDTH built inside VX_lsu_block).
-    localparam LSU_CLIENT_TAG_WIDTH = $bits(lsu_header_t) + INST_LSU_BITS
+    localparam LSU_CLIENT_TAG_WIDTH = exec_header_bits(`VX_CFG_NUM_LSU_LANES) + INST_LSU_BITS
                                     + (`VX_CFG_NUM_LSU_LANES * `CLOG2(LSU_WORD_SIZE))
                                     + `LOG2UP(`VX_CFG_LSU_PENDING_SIZE) + 1;
 
@@ -1981,7 +2094,7 @@ package VX_gpu_pkg;
     localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + 1);
     localparam DXA_LMEM_ENGINE_TAG_W = UUID_WIDTH + 1;
     localparam DXA_LMEM_TAG_W = DXA_LMEM_ENGINE_TAG_W + NC_BITS;
-    localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + `ARB_SEL_BITS(`VX_CFG_NUM_DXA_CORES, 1);
+    localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
 
     // TCU lmem tag and attr widths for DMA arb.
     // Masters into the TCU LMEM port: BLOCK_SIZE abufs + 1 shared bbuf.
@@ -1990,7 +2103,7 @@ package VX_gpu_pkg;
     localparam TCU_LMEM_ATTR_W = 1;
     localparam TCU_LMEM_BLK_TAG_W = UUID_WIDTH + 1;
     localparam TCU_LMEM_NUM_MASTERS = `VX_CFG_NUM_TCU_BLOCKS + 1;
-    localparam TCU_LMEM_TAG_W = TCU_LMEM_BLK_TAG_W + `ARB_SEL_BITS(TCU_LMEM_NUM_MASTERS, 1);
+    localparam TCU_LMEM_TAG_W = TCU_LMEM_BLK_TAG_W + arb_sel_bits(TCU_LMEM_NUM_MASTERS, 1);
 
     // LMEM DMA port parameters. (The raster FWD needs no LMEM DMA agent —
     // the raster stamp rides the launch itself.)
@@ -2002,7 +2115,13 @@ package VX_gpu_pkg;
     localparam LMEM_DMA_TCU_IDX    = LMEM_DMA_DXA_IDX + `VX_CFG_EXT_DXA_ENABLED;
     localparam LMEM_DMA_INPUTS     = `VX_CFG_EXT_DXA_ENABLED + `VX_CFG_TCU_WGMMA_ENABLED;
     localparam LMEM_DMA_IN_TAG_MAX = `MAX(DXA_LMEM_OUT_TAG_W, TCU_LMEM_TAG_W);
-    localparam LMEM_DMA_TAG_WIDTH  = LMEM_DMA_IN_TAG_MAX + `ARB_SEL_BITS(LMEM_DMA_INPUTS, 1);
+    localparam LMEM_DMA_TAG_WIDTH  = LMEM_DMA_IN_TAG_MAX + arb_sel_bits(LMEM_DMA_INPUTS, 1);
+
+    // Alignment of every CTA's LMEM slot, and so of its LMEM base. A DMA agent
+    // moves whole bank rows: a block-major WGMMA operand must start one, and
+    // DXA multicast steps receivers by whole rows.
+    localparam LMEM_SLOT_ALIGN = LMEM_DMA_EN ? `MAX(`VX_CFG_MEM_BLOCK_SIZE, LMEM_DMA_DATA_SIZE)
+                                             : `VX_CFG_MEM_BLOCK_SIZE;
 
     ////////////////////////// Icache Parameters //////////////////////////////
 
@@ -2039,9 +2158,9 @@ package VX_gpu_pkg;
 
     // Memory request tag bits
 `ifdef VX_CFG_ICACHE_ENABLE
-    localparam ICACHE_MEM_TAG_WIDTH = `CACHE_CLUSTER_MEM_TAG_WIDTH(`VX_CFG_ICACHE_MSHR_SIZE, ICACHE_NUM_BANKS, 1, `VX_CFG_NUM_ICACHES, UUID_WIDTH);
+    localparam ICACHE_MEM_TAG_WIDTH = cache_cluster_mem_tag_width(`VX_CFG_ICACHE_MSHR_SIZE, ICACHE_NUM_BANKS, 1, `VX_CFG_NUM_ICACHES, UUID_WIDTH);
 `else
-    localparam ICACHE_MEM_TAG_WIDTH = `CACHE_CLUSTER_BYPASS_MEM_TAG_WIDTH(ICACHE_NUM_REQS, 1, ICACHE_LINE_SIZE, ICACHE_WORD_SIZE, ICACHE_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_ICACHES);
+    localparam ICACHE_MEM_TAG_WIDTH = cache_cluster_bypass_mem_tag_width(ICACHE_NUM_REQS, 1, ICACHE_LINE_SIZE, ICACHE_WORD_SIZE, ICACHE_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_ICACHES);
 `endif
 
     ////////////////////////// Dcache Parameters //////////////////////////////
@@ -2091,9 +2210,9 @@ package VX_gpu_pkg;
     // VX_cache_cluster sees the post-arb tag width). The bypass tag encodes the
     // in-block offset at the mem granule, so it uses the sector, not the line.
 `ifdef VX_CFG_DCACHE_ENABLE
-    localparam DCACHE_MEM_TAG_WIDTH = `CACHE_CLUSTER_NC_MEM_TAG_WIDTH(`VX_CFG_DCACHE_MSHR_SIZE, DCACHE_NUM_BANKS, DCACHE_NUM_REQS, L1_MEM_PORTS, DCACHE_SECTOR_SIZE, DCACHE_WORD_SIZE, DCACHE_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_DCACHES, UUID_WIDTH);
+    localparam DCACHE_MEM_TAG_WIDTH = cache_cluster_nc_mem_tag_width(`VX_CFG_DCACHE_MSHR_SIZE, DCACHE_NUM_BANKS, DCACHE_NUM_REQS, L1_MEM_PORTS, DCACHE_SECTOR_SIZE, DCACHE_WORD_SIZE, DCACHE_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_DCACHES, UUID_WIDTH);
 `else
-    localparam DCACHE_MEM_TAG_WIDTH = `CACHE_CLUSTER_BYPASS_MEM_TAG_WIDTH(DCACHE_NUM_REQS, L1_MEM_PORTS, DCACHE_SECTOR_SIZE, DCACHE_WORD_SIZE, DCACHE_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_DCACHES);
+    localparam DCACHE_MEM_TAG_WIDTH = cache_cluster_bypass_mem_tag_width(DCACHE_NUM_REQS, L1_MEM_PORTS, DCACHE_SECTOR_SIZE, DCACHE_WORD_SIZE, DCACHE_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_DCACHES);
 `endif
 
     // L1 dcache is the LLC iff neither L2 nor L3 is enabled.
@@ -2113,9 +2232,9 @@ package VX_gpu_pkg;
     // tex unit: per-request queue + per-request tag
     localparam TEX_REQ_TAG_WIDTH      = (UUID_WIDTH + `CLOG2(`VX_CFG_TEX_REQ_QUEUE_SIZE));
     // core-level arb: SFU blocks -> the core's texture bus
-    localparam TEX_CORE_TAG_WIDTH     = (TEX_REQ_TAG_WIDTH + `ARB_SEL_BITS(`VX_CFG_NUM_SFU_BLOCKS, 1));
+    localparam TEX_CORE_TAG_WIDTH     = (TEX_REQ_TAG_WIDTH + arb_sel_bits(`VX_CFG_NUM_SFU_BLOCKS, 1));
     // Single socket-level arb: socket cores -> per-socket TEX units
-    localparam TEX_REQ_ARB1_TAG_WIDTH = (TEX_CORE_TAG_WIDTH + `ARB_SEL_BITS(`VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_TEX_CORES));
+    localparam TEX_REQ_ARB1_TAG_WIDTH = (TEX_CORE_TAG_WIDTH + arb_sel_bits(`VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_TEX_CORES));
 
     localparam TCACHE_WORD_SIZE     = 4;
     localparam TCACHE_ADDR_WIDTH    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(TCACHE_WORD_SIZE));
@@ -2129,7 +2248,7 @@ package VX_gpu_pkg;
     // Per-tex-unit memory port count (4 bilinear taps × levels × NUM_SFU_LANES)
     localparam TEX_MEM_REQS         = (4 * TEX_NUM_LEVELS * `VX_CFG_NUM_SFU_LANES);
 
-    localparam TCACHE_BATCH_SEL_BITS = `ARB_SEL_BITS(TEX_MEM_REQS, TCACHE_NUM_REQS);
+    localparam TCACHE_BATCH_SEL_BITS = arb_sel_bits(TEX_MEM_REQS, TCACHE_NUM_REQS);
     localparam TCACHE_TAG_ID_BITS    = (`CLOG2(`VX_CFG_TEX_MEM_QUEUE_SIZE) + TCACHE_BATCH_SEL_BITS);
     // Core-side (tex_core's cache_bus_if) tag width.
     localparam TCACHE_TAG_WIDTH      = (UUID_WIDTH + TCACHE_TAG_ID_BITS);
@@ -2140,7 +2259,7 @@ package VX_gpu_pkg;
     localparam TCACHE_MEM_PORTS      = 1;
     // Cache-enabled (NC_ENABLE=0, PASSTHRU=0) tag width = cache_cluster's
     // CACHE_MEM_TAG_WIDTH + per-cache arb-sel bits.
-    localparam TCACHE_MEM_TAG_WIDTH  = `CACHE_CLUSTER_MEM_TAG_WIDTH(
+    localparam TCACHE_MEM_TAG_WIDTH  = cache_cluster_mem_tag_width(
         `VX_CFG_TCACHE_MSHR_SIZE, `VX_CFG_TCACHE_NUM_BANKS, TCACHE_MEM_PORTS, `VX_CFG_NUM_TCACHES, UUID_WIDTH);
 `endif
 
@@ -2164,22 +2283,22 @@ package VX_gpu_pkg;
     localparam RASTER_MEM_REQS       = 9;
 `endif
 
-    localparam RCACHE_BATCH_SEL_BITS = `ARB_SEL_BITS(RASTER_MEM_REQS, RCACHE_NUM_REQS);
+    localparam RCACHE_BATCH_SEL_BITS = arb_sel_bits(RASTER_MEM_REQS, RCACHE_NUM_REQS);
     localparam RCACHE_TAG_ID_BITS    = (`CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + RCACHE_BATCH_SEL_BITS);
 
     // The primitive/tile fetch unit owns a VX_mem_scheduler whose memory-side tag
     // width is UUID + CLOG2(queue_size) + batch-select bits. The scheduler runs
     // un-coalesced (LINE_SIZE defaults to WORD_SIZE), so each request is its own
-    // batch: mem-tag width = UUID + CLOG2(queue_size) + ARB_SEL_BITS(reqs,
+    // batch: mem-tag width = UUID + CLOG2(queue_size) + arb_sel_bits(reqs,
     // channels). This matches the scheduler's internal MEM_TAG_WIDTH.
-    localparam RCACHE_FETCH_TAG_WIDTH  = (UUID_WIDTH + `CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + `ARB_SEL_BITS(RASTER_MEM_REQS, RCACHE_NUM_REQS));
+    localparam RCACHE_FETCH_TAG_WIDTH  = (UUID_WIDTH + `CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(RASTER_MEM_REQS, RCACHE_NUM_REQS));
     // The rcache carries only the fetch requester (early-Z reads the ocache).
     localparam RCACHE_TAG_WIDTH      = RCACHE_FETCH_TAG_WIDTH;
     // Cache-side bus width (raster_core → flush wrapper → rcache).
     localparam RCACHE_BUS_TAG_WIDTH  = (RCACHE_TAG_WIDTH + 1);
     localparam RCACHE_MEM_DATA_WIDTH = (RCACHE_LINE_SIZE * 8);
     localparam RCACHE_MEM_PORTS      = 1;
-    localparam RCACHE_MEM_TAG_WIDTH  = `CACHE_CLUSTER_MEM_TAG_WIDTH(
+    localparam RCACHE_MEM_TAG_WIDTH  = cache_cluster_mem_tag_width(
         `VX_CFG_RCACHE_MSHR_SIZE, `VX_CFG_RCACHE_NUM_BANKS, RCACHE_MEM_PORTS, `VX_CFG_NUM_RCACHES, UUID_WIDTH);
 `endif
 
@@ -2198,7 +2317,7 @@ package VX_gpu_pkg;
     // Per-OM-unit memory port count (2 ports × OM_CORE_LANES: color + depth)
     localparam OM_MEM_REQS           = (2 * OM_CORE_LANES);
 
-    localparam OCACHE_BATCH_SEL_BITS = `ARB_SEL_BITS(OM_MEM_REQS, OCACHE_NUM_REQS);
+    localparam OCACHE_BATCH_SEL_BITS = arb_sel_bits(OM_MEM_REQS, OCACHE_NUM_REQS);
     localparam OCACHE_TAG_ID_BITS    = (`CLOG2(`VX_CFG_OM_MEM_QUEUE_SIZE) + OCACHE_BATCH_SEL_BITS);
     localparam OCACHE_TAG_WIDTH      = (UUID_WIDTH + OCACHE_TAG_ID_BITS);
 
@@ -2213,7 +2332,7 @@ package VX_gpu_pkg;
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     localparam OCACHE_EARLYZ_REQS      = (4 * `VX_CFG_NUM_THREADS);
     // Per-slice reader scheduler tag (one committed-depth word per covered pixel).
-    localparam OCACHE_EARLYZ_REQ_TAG_WIDTH = (UUID_WIDTH + `CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + `ARB_SEL_BITS(OCACHE_EARLYZ_REQS, OCACHE_NUM_REQS));
+    localparam OCACHE_EARLYZ_REQ_TAG_WIDTH = (UUID_WIDTH + `CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(OCACHE_EARLYZ_REQS, OCACHE_NUM_REQS));
     // A raster engine merges its NUM_SLICES readers onto its single ocache input
     // group; the intra-core arbiter adds slice-select bits above the reader tag.
     localparam OCACHE_EARLYZ_SLICE_SEL = `CLOG2(`VX_CFG_RASTER_NUM_SLICES);
@@ -2229,7 +2348,7 @@ package VX_gpu_pkg;
     localparam OCACHE_BUS_TAG_WIDTH  = (OCACHE_REQ_TAG_WIDTH + 1);
     localparam OCACHE_MEM_DATA_WIDTH = (OCACHE_LINE_SIZE * 8);
     localparam OCACHE_MEM_PORTS      = 1;
-    localparam OCACHE_MEM_TAG_WIDTH  = `CACHE_CLUSTER_MEM_TAG_WIDTH(
+    localparam OCACHE_MEM_TAG_WIDTH  = cache_cluster_mem_tag_width(
         `VX_CFG_OCACHE_MSHR_SIZE, `VX_CFG_OCACHE_NUM_BANKS, OCACHE_MEM_PORTS, `VX_CFG_NUM_OCACHES, UUID_WIDTH);
 `endif
 
@@ -2238,9 +2357,9 @@ package VX_gpu_pkg;
     localparam RTU_REQ_QUEUE_SIZE     = 4;
     localparam RTU_REQ_TAG_WIDTH      = (UUID_WIDTH + `CLOG2(RTU_REQ_QUEUE_SIZE));
     // core-level arb: SFU blocks -> the core's RTU bus
-    localparam RTU_CORE_TAG_WIDTH     = (RTU_REQ_TAG_WIDTH + `ARB_SEL_BITS(`VX_CFG_NUM_SFU_BLOCKS, 1));
+    localparam RTU_CORE_TAG_WIDTH     = (RTU_REQ_TAG_WIDTH + arb_sel_bits(`VX_CFG_NUM_SFU_BLOCKS, 1));
     // Single socket-level arb: socket cores -> per-socket RTU units
-    localparam RTU_REQ_ARB1_TAG_WIDTH = (RTU_CORE_TAG_WIDTH + `ARB_SEL_BITS(`VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_RTU_CORES));
+    localparam RTU_REQ_ARB1_TAG_WIDTH = (RTU_CORE_TAG_WIDTH + arb_sel_bits(`VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_RTU_CORES));
 
     // The RTU fetches a whole CW-BVH node (one 64 B cache line) per request,
     // so its cache is line-granular: word size == line size, one port/core.
@@ -2254,7 +2373,7 @@ package VX_gpu_pkg;
     localparam RTCACHE_BUS_TAG_WIDTH = (RTCACHE_TAG_WIDTH + 1);
     localparam RTCACHE_MEM_DATA_WIDTH= (RTCACHE_LINE_SIZE * 8);
     localparam RTCACHE_MEM_PORTS     = 1;
-    localparam RTCACHE_MEM_TAG_WIDTH = `CACHE_CLUSTER_MEM_TAG_WIDTH(
+    localparam RTCACHE_MEM_TAG_WIDTH = cache_cluster_mem_tag_width(
         `VX_CFG_RTCACHE_MSHR_SIZE, `VX_CFG_RTCACHE_NUM_BANKS, RTCACHE_MEM_PORTS, `VX_CFG_NUM_RTCACHES, UUID_WIDTH);
 `endif
 
@@ -2352,35 +2471,36 @@ package VX_gpu_pkg;
 `else
     localparam SOCKET_NUM_MMUS       = 2;
 `endif
-    localparam TLB_SOCKET_ID_WIDTH   = L1_TLB_ID_WIDTH + `ARB_SEL_BITS(SOCKET_NUM_MMUS, 1);
+    localparam TLB_SOCKET_ID_WIDTH   = L1_TLB_ID_WIDTH + arb_sel_bits(SOCKET_NUM_MMUS, 1);
     // The cluster TLB's clients: every socket, plus the cluster unit MMU.
 `ifdef CLUSTER_UNIT_MMU_ENABLE
     localparam CLUSTER_NUM_TLB_PORTS = NUM_SOCKETS + 1;
 `else
     localparam CLUSTER_NUM_TLB_PORTS = NUM_SOCKETS;
 `endif
-    localparam TLB_CLUSTER_ID_WIDTH  = TLB_SOCKET_ID_WIDTH + `ARB_SEL_BITS(CLUSTER_NUM_TLB_PORTS, 1);
+    localparam TLB_CLUSTER_ID_WIDTH  = TLB_SOCKET_ID_WIDTH + arb_sel_bits(CLUSTER_NUM_TLB_PORTS, 1);
     localparam L2_TLB_SLOT_WIDTH     = `CLOG2(`VX_CFG_L2_TLB_MSHR_SIZE);
     // Device-level walker: cluster L2-TLB miss buses arb into one walker.
-    localparam TLB_DEV_ID_WIDTH      = L2_TLB_SLOT_WIDTH + `ARB_SEL_BITS(`VX_CFG_NUM_CLUSTERS, 1);
+    localparam TLB_DEV_ID_WIDTH      = L2_TLB_SLOT_WIDTH + arb_sel_bits(`VX_CFG_NUM_CLUSTERS, 1);
 
     // Memory request data bits (mem transacts in sectors)
     localparam L2_MEM_DATA_WIDTH	= (L2_SECTOR_SIZE * 8);
 
     // Memory request tag bits
 `ifdef VX_CFG_L2_ENABLE
-    localparam L2_MEM_TAG_WIDTH     = `CACHE_NC_MEM_TAG_WIDTH(`VX_CFG_L2_MSHR_SIZE, L2_NUM_BANKS, L2_CACHE_REQS, L2_MEM_PORTS, L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH, UUID_WIDTH);
+    localparam L2_MEM_TAG_WIDTH     = cache_nc_mem_tag_width(`VX_CFG_L2_MSHR_SIZE, L2_NUM_BANKS, L2_CACHE_REQS, L2_MEM_PORTS, L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH, UUID_WIDTH);
 `else
-    localparam L2_MEM_TAG_WIDTH     = `CACHE_BYPASS_TAG_WIDTH(L2_CACHE_REQS, L2_MEM_PORTS, L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH);
+    localparam L2_MEM_TAG_WIDTH     = cache_bypass_tag_width(L2_CACHE_REQS, L2_MEM_PORTS, L2_SECTOR_SIZE, L2_WORD_SIZE, L2_TAG_WIDTH);
 `endif
 
     // L2 is the LLC iff L2 is enabled and L3 is not.
     localparam L2_IS_LLC            = `VX_CFG_L2_ENABLED && !`VX_CFG_L3_ENABLED;
     // Every memory client of a cluster reaches memory through its L2.
     localparam L2_SHARED_LLC        = L2_IS_LLC && (`VX_CFG_NUM_CLUSTERS == 1);
-    // An acquire must also invalidate the cache below the dcache unless that
-    // one is the point of coherence (an L3 always is; memory always is).
-    localparam DCACHE_ACQ_FORWARD   = `VX_CFG_L2_ENABLED && !L2_SHARED_LLC;
+    // The level below the dcache is the point of coherence unless it is an L2
+    // that is not the shared LLC: replicated, or above an L3 (an L3 always is;
+    // memory always is).
+    localparam DCACHE_NEXT_IS_POC   = !`VX_CFG_L2_ENABLED || L2_SHARED_LLC;
 
     /////////////////////////////// L3 Parameters /////////////////////////////
 
@@ -2410,9 +2530,9 @@ package VX_gpu_pkg;
 
     // Memory request tag bits
 `ifdef VX_CFG_L3_ENABLE
-    localparam L3_MEM_TAG_WIDTH     = `CACHE_NC_MEM_TAG_WIDTH(`VX_CFG_L3_MSHR_SIZE, L3_NUM_BANKS, L3_CACHE_REQS, L3_MEM_PORTS, L3_SECTOR_SIZE, L3_WORD_SIZE, L3_TAG_WIDTH, UUID_WIDTH);
+    localparam L3_MEM_TAG_WIDTH     = cache_nc_mem_tag_width(`VX_CFG_L3_MSHR_SIZE, L3_NUM_BANKS, L3_CACHE_REQS, L3_MEM_PORTS, L3_SECTOR_SIZE, L3_WORD_SIZE, L3_TAG_WIDTH, UUID_WIDTH);
 `else
-    localparam L3_MEM_TAG_WIDTH     = `CACHE_BYPASS_TAG_WIDTH(L3_CACHE_REQS, L3_MEM_PORTS, L3_SECTOR_SIZE, L3_WORD_SIZE, L3_TAG_WIDTH);
+    localparam L3_MEM_TAG_WIDTH     = cache_bypass_tag_width(L3_CACHE_REQS, L3_MEM_PORTS, L3_SECTOR_SIZE, L3_WORD_SIZE, L3_TAG_WIDTH);
 `endif
     // L3 is the LLC whenever it is enabled.
     localparam L3_IS_LLC            = `VX_CFG_L3_ENABLED;

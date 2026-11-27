@@ -1,0 +1,28 @@
+{
+  "tfu": {
+    "clock_mhz": 1000,
+    "config_hash": "922adf0806d7b31e",
+    "configs": "",
+    "dut": "tfu",
+    "result": {
+      "build_time_s": 10,
+      "cells": 15150,
+      "endpoints": 2340,
+      "env": {
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
+        "pdk": "asap7",
+        "xlen": 32
+      },
+      "ff": 1813,
+      "fmax_mhz": 913.2,
+      "macros": 0,
+      "max_stages": 36,
+      "overhead_ps": 231,
+      "period_ps": 1095,
+      "stage_ps": 24,
+      "tied_bits": 0,
+      "tied_ports": []
+    }
+  }
+}

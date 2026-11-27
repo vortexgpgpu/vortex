@@ -22,6 +22,7 @@
 #include "vl_simulator.h"
 #include "rvfloats.h"
 
+#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -162,6 +163,20 @@ uint64_t golden(const Op& op, uint64_t a, uint32_t frm, uint32_t* ff) {
     return 0;
 }
 
+// The unit's format codes: a float side uses the RISC-V fmt encoding, an
+// integer side its width.
+enum { FMT_S = 0, FMT_D = 1, FMT_H = 2, FMT_W = 0, FMT_L = 2 };
+
+uint32_t fmt_code(Fmt f) {
+    switch (f) {
+    case F64: return FMT_D;
+    case F16: return FMT_H;
+    case I64: case U64: return FMT_L;
+    case I32: case U32: return FMT_W;
+    default:  return FMT_S;
+    }
+}
+
 void drive(Device& dut, const Op& op, uint64_t a, uint32_t frm) {
     const bool f2f = !is_int(op.src) && !is_int(op.dst);
     const Fmt  ifmt = is_int(op.src) ? op.src : op.dst;
@@ -170,13 +185,8 @@ void drive(Device& dut, const Op& op, uint64_t a, uint32_t frm) {
     dut.is_ftoi   = is_int(op.dst);
     dut.is_f2f    = f2f;
     dut.is_signed = (ifmt == I32 || ifmt == I64);
-    dut.is_int64  = !f2f && (ifmt == I64 || ifmt == U64);
-    dut.src_fmt   = (op.src == F64) || (is_int(op.src) && op.dst == F64);
-    dut.dst_fmt   = (op.dst == F64) || (is_int(op.dst) && op.src == F64);
-#ifdef HALF
-    dut.src_h     = (op.src == F16);
-    dut.dst_h     = (op.dst == F16);
-#endif
+    dut.src_fmt   = fmt_code(op.src);
+    dut.dst_fmt   = fmt_code(op.dst);
     dut.dataa     = a;
     dut.mask      = 1;
 }
@@ -241,7 +251,7 @@ int main(int argc, char** argv) {
     uint64_t ticks = 0;
     sim->enable = 1; sim->mask = 0;
     sim->frm = 0; sim->is_itof = 0; sim->is_ftoi = 0; sim->is_f2f = 0;
-    sim->is_signed = 0; sim->is_int64 = 0; sim->src_fmt = 0; sim->dst_fmt = 0;
+    sim->is_signed = 0; sim->src_fmt = FMT_S; sim->dst_fmt = FMT_S;
     sim->dataa = 0;
     ticks = sim.reset(ticks);
 
@@ -293,6 +303,42 @@ int main(int argc, char** argv) {
             ++checked;
         }
     }
+
+#if VX_CFG_XLEN == 64
+    const uint64_t f2f_cases[] = {
+        0x47f0000000000000, // 2^128 overflows F32
+        0x47efffffe0000000, // largest finite F32, exactly representable
+        0x7ff0000000000000, // infinity must stay infinity in every mode
+        0x7ff8000000000000, // quiet NaN
+        0x0000000000000000, // zero
+    };
+    size_t f2f_checked = 0, f2f_errors = 0;
+    for (uint64_t magnitude : f2f_cases) {
+        for (uint64_t sign = 0; sign < 2; ++sign) {
+            for (uint32_t frm = 0; frm < 5; ++frm) {
+                uint64_t a = magnitude | (sign << 63);
+                uint32_t ff = 0;
+                uint64_t expected = 0xffffffff00000000ull | rv_dtof(a, frm, &ff);
+#ifdef LEAN
+                ff = 0;
+#endif
+                sim->dataa = a; sim->frm = frm; sim->mask = 1;
+                sim->is_itof = 0; sim->is_ftoi = 0; sim->is_f2f = 1;
+                sim->src_fmt = FMT_D; sim->dst_fmt = FMT_S;
+                ticks = sim.step(ticks, 2 * LATENCY);
+                uint64_t got = sim->result;
+                if (got != expected || sim->fflags != ff) {
+                    printf("MISMATCH f2f a=%016" PRIx64 " frm=%u : got res=%016" PRIx64 " ff=%02x  exp res=%016" PRIx64 " ff=%02x\n",
+                           a, frm, got, unsigned(sim->fflags), expected, ff);
+                    ++f2f_errors;
+                }
+                ++f2f_checked;
+            }
+        }
+    }
+    errors += f2f_errors;
+    printf("fcvt_unit f2f: checked=%zu errors=%zu\n", f2f_checked, f2f_errors);
+#endif
 
     printf("fcvt_unit: checked=%zu errors=%zu  per-op:", checked, errors);
     for (int o = 0; o < NUM_OPS; ++o) {

@@ -47,7 +47,9 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   ([`VX_dxa_pkg.sv:54`](../../hw/rtl/dxa/VX_dxa_pkg.sv#L54)): `base_addr` +
   `meta` + packed tile sizes (`tile01/tile23/tile4`) + `cfill` +
   `size0..4` (OOB bounds) + `stride0..3` (byte row strides) +
-  `smem_stride` (per-CTA LMEM stride for multicast). Programmed by the
+  `smem_stride` (per-CTA LMEM stride for multicast: the host writes the
+  kernel's per-CTA LMEM size, and the setup stage rounds it up to the CTA
+  slot pitch, `LMEM_SLOT_ALIGN`, as the KMU rounds the slots). Programmed by the
   host over a DCR block `[dcr_dxa]` at 0x100, 16 descriptors
   ([`VX_types.toml:87-123`](../../VX_types.toml#L87)).
 - **META subfields** `[dxa_desc_meta]`: `DIM` (3b), `ELEMSZ` (2b),
@@ -136,9 +138,9 @@ slower (1 element/beat) but is amortized over many WGMMA micro-ops.
 
 [`sim/simx/dxa/dxa_unit.{h,cpp}`](../../sim/simx/dxa/dxa_unit.cpp) is a
 plain `DxaUnit` helper owned by `SfuUnit`; it lane-decodes a `DxaType`
-trace into a `DxaReq` channel with no functional read/write.
+trace into `DxaReq`s on its output port with no functional read/write.
 [`dxa_core.{h,cpp}`](../../sim/simx/dxa/dxa_core.cpp) is the `DxaCore`
-SimObject: NoC-only (GMEM via `MemReq`/`MemRsp`, LMEM via real `MemReq`
+unit: NoC-only (GMEM via `MemReq`/`MemRsp`, LMEM via real `MemReq`
 with `mem_block_t` payload and `flags.dxa_notify_done`/`dxa_notify_bar_id`),
 with K-major and serial multicast replay modeled. The SimX worker is a
 **flat two-step** engine over a pre-enumerated `work_list`

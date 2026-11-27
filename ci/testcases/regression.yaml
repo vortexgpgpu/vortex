@@ -307,6 +307,48 @@ tests:
   - xrt
   app: dogfood
   args: -n1 -tbar
+# The FPnew FPU backend. Its div/sqrt latency depends on the operands, so
+# fdiv-special makes the lanes of a warp finish out of step; fflags-lanes checks
+# the warp's flags across lanes, and fp-nanbox the 64-bit NaN-boxing.
+- id: dogfood-fpnew
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -xbar -xgbar
+  configs: -DVX_CFG_FPU_TYPE_FPNEW
+# Fewer FPU lanes than threads: an instruction runs as several lane packets,
+# and packets of different warps' instructions complete interleaved, so each
+# must carry its flags to its own warp.
+- id: dogfood-fflags-pbw-std
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfflags-lanes
+  configs: -DVX_CFG_FPU_TYPE_STD -DVX_CFG_NUM_FPU_LANES=2
+  xlen:
+  - 32
+- id: dogfood-fflags-pbw-fpnew
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfflags-lanes
+  configs: -DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_NUM_FPU_LANES=2
+  xlen:
+  - 32
+# NaN-boxing of single-precision operands on the DSP backend's FMA and
+# div/sqrt inputs, with 64-bit FP registers.
+- id: dogfood-nanbox-dsp
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -tfp-nanbox
+  configs: -DVX_CFG_FPU_TYPE_DSP
+  xlen:
+  - 64
 - id: gbar-phase-1
   via: blackbox
   drivers:
@@ -545,8 +587,9 @@ tests:
     cores: 2
     l2cache: true
 # Kernel to kernel with no host transfer between (one command batch): the
-# launch flushes are L1-only, so the last-level cache alone carries each
-# round's writes to the next round, and the full flush runs before readback.
+# launch flushes are device-scope, so the last-level cache alone carries each
+# round's writes to the next round, and the system-scope flush runs before
+# readback.
 - id: flush_coherence-chain-1
   via: blackbox
   drivers:
@@ -578,7 +621,7 @@ tests:
     l2cache: true
     l3cache: true
 # Replicated last-level caches (per-core dcaches without an L2, per-cluster L2s
-# without an L3) are not a point of coherence, so an L1-only flush must still
+# without an L3) are not a point of coherence, so a device-scope flush must still
 # invalidate them.
 - id: flush_coherence-chain-4
   via: blackbox
@@ -602,7 +645,7 @@ tests:
     l2cache: true
 # Each round loads its input with a DXA tile copy, which reaches memory beside
 # the single dcache, so that dcache is not a point of coherence and must still
-# be written back on an L1-only flush.
+# be written back on a device-scope flush.
 - id: flush_coherence-chain-6
   via: blackbox
   drivers:
@@ -661,7 +704,7 @@ tests:
   app: sgemm
   args: -n32
   configs: -DVX_CFG_DCACHE_NUM_BANKS=16 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=16
-# The shared L2 keeps its lines across the L1-only launch flushes.
+# The shared L2 keeps its lines across the device-scope launch flushes.
 - id: model_parity-flush-chain
   check: model_parity
   via: blackbox
@@ -721,3 +764,37 @@ tests:
   shape:
     cores: 4
     l2cache: true
+# FlashAttention-2 on SIMT cores. rtlsim runs at XLEN=64 only: RV32 emulates
+# the fp conversions, so the same problem retires 4-8x the instructions there.
+- id: flash_attn-1
+  via: blackbox
+  drivers:
+  - simx
+  app: flash_attn
+# seq_len is not a multiple of the KV tile: the last block's extra columns
+# must take no part in the softmax.
+- id: flash_attn-ragged
+  via: blackbox
+  drivers:
+  - simx
+  app: flash_attn
+  args: -N63 -D8
+# 16 KB of LMEM forces small row and column tiles.
+- id: flash_attn-lmem16k
+  via: blackbox
+  drivers:
+  - simx
+  app: flash_attn
+  configs: -DVX_CFG_LMEM_LOG_SIZE=14
+  shape:
+    warps: 4
+    threads: 4
+  args: -N64 -D32
+- id: flash_attn-rtlsim
+  via: blackbox
+  drivers:
+  - rtlsim
+  xlen:
+  - 64
+  app: flash_attn
+  args: -N16 -D8

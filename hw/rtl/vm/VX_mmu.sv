@@ -316,48 +316,9 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [NUM_REQS-1:0] cat_pfault;
     wire [NUM_REQS-1:0] pfault_fire;
 
-    // Park rounds: a lane that parks sits out until every other lane waiting
-    // to park has had its turn, so a lane above a steady stream of lower-lane
-    // misses still parks within NUM_REQS parks (the lowest-lane select alone
-    // starves it). A lane is only made to sit out when another lane is waiting
-    // to park, so a lone requester parks back to back; when the last eligible
-    // waiter parks, the next round opens at once with everyone but that lane.
-    // Eligibility gates the request's valid, off the TLB compare path; both
-    // "another waiter" tests are at-least-two reductions beside the select.
-    reg  [NUM_REQS-1:0] park_elig;
-    wire [NUM_REQS-1:0] park_raw;   // wants to park, eligible or not
-    wire [NUM_REQS-1:0] park_raw_below;
-    wire [NUM_REQS-1:0] park_cat_below;
-
+    wire [NUM_REQS-1:0] park_raw;   // the lane's request misses and parks
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_park_raw
         assign park_raw[l] = req_valid[l] && !req_bypass[l] && (mshr_match[l] || !cam_hit[l]);
-        if (l == 0) begin : g_lo
-            assign park_raw_below[l] = 1'b0;
-            assign park_cat_below[l] = 1'b0;
-        end else begin : g_hi
-            assign park_raw_below[l] = (| park_raw[l-1:0]);
-            assign park_cat_below[l] = (| cat_park[l-1:0]);
-        end
-    end
-    // another eligible lane waits besides the selected one / another lane at all
-    wire park_more_elig = (| (cat_park & park_cat_below));
-    wire park_more_raw  = (| (park_raw & park_raw_below));
-    wire park_fire      = park_valid && park_ready;
-
-    always @(posedge clk) begin
-        if (reset) begin
-            park_elig <= '1;
-        end else if (park_fire) begin
-            if (park_more_elig) begin
-                park_elig <= park_elig & ~park_sel;   // the round goes on
-            end else if (park_more_raw) begin
-                park_elig <= ~park_sel;               // next round, the others first
-            end else begin
-                park_elig <= '1;                      // no one else waits
-            end
-        end else if (!park_valid) begin
-            park_elig <= '1;                          // no eligible waiter: open a round
-        end
     end
 
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_cat
@@ -367,33 +328,52 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         // requests (conservative: behind every lane's).
         wire flush_hold = (EXEC_SIDE == 0) && req_attr[l][MEM_ATTR_FLUSH_OFFS] && ~tlb_empty;
         assign cat_bypass[l] = req_valid[l] && req_bypass[l] && !flush_hold;
-        assign cat_park[l]   = park_raw[l] && park_elig[l];
+        assign cat_park[l]   = park_raw[l];
         assign cat_hit[l]    = req_valid[l] && !req_bypass[l] && !mshr_match[l] && cam_hit[l] && cam_perm[l];
         assign cat_pfault[l] = req_valid[l] && !req_bypass[l] && !mshr_match[l] && cam_hit[l] && !cam_perm[l];
     end
 
-    // Park arbitration: at most one lane parks a miss per cycle (lowest
-    // eligible lane).
+    // Park arbitration: at most one lane parks a miss per cycle, in rotating
+    // priority, so a stream of misses on some lanes cannot starve another.
     // The parked fields are taken with a one-hot select straight off the lane
     // categories; the encoded lane only rides in the payload.
     localparam PARK_W = TLB_VPN_WIDTH + $bits(tlb_access_e) + 1 + FIELDS_W;
 
-    // Lowest parking lane, isolated by an OR over the lanes below it (no
-    // borrow chain across the lanes); the encoded lane is formed beside it.
-    for (genvar l = 0; l < NUM_REQS; ++l) begin : g_park_sel
-        if (l == 0) begin : g_lo
-            assign park_sel[l] = cat_park[l];
-        end else begin : g_hi
-            assign park_sel[l] = cat_park[l] && ~(| cat_park[l-1:0]);
+    wire [NUM_REQS-1:0] park_requests;
+    wire                grant_valid;
+    wire                grant_ready;
+    if (NUM_REQS > 1) begin : g_reserve
+        // The arbiter selects among the preceding cycle's misses, off the
+        // translation lookup; the winner parks once it still misses (a fill
+        // may have turned it into a hit), and holds its reservation across
+        // backpressure.
+        reg [NUM_REQS-1:0] requests_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                requests_r <= '0;
+            end else if (grant_ready) begin
+                requests_r <= cat_park;
+            end
         end
+        assign park_requests = requests_r;
+        assign park_valid  = (| (cat_park & park_sel));
+        assign grant_ready = !park_valid || park_ready;
+        `UNUSED_VAR (grant_valid)
+    end else begin : g_select
+        assign park_requests = cat_park;
+        assign park_valid  = grant_valid;
+        assign grant_ready = park_ready;
     end
-    assign park_valid = (| cat_park);
-    VX_onehot_encoder #(
-        .N (NUM_REQS)
-    ) park_enc (
-        .data_in   (park_sel),
-        .data_out  (park_lane),
-        `UNUSED_PIN (valid_out)
+    VX_rr_arbiter #(
+        .NUM_REQS (NUM_REQS)
+    ) park_arb (
+        .clk          (clk),
+        .reset        (reset),
+        .requests     (park_requests),
+        .grant_onehot (park_sel),
+        .grant_index  (park_lane),
+        .grant_valid  (grant_valid),
+        .grant_ready  (grant_ready)
     );
 
     wire [NUM_REQS-1:0][PARK_W-1:0] park_src;

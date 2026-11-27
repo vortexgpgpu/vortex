@@ -119,18 +119,19 @@ module VX_tlb_cam import VX_tlb_pkg::*; #(
             end
         end
 
-        // Lowest matching index wins. The winner is isolated by an OR over
-        // the entries below each one (no borrow chain across the entries),
-        // and the MRU bump takes the one-hot directly.
+        // Lowest matching index wins. The one-hot is a prefix OR (MODEL 2),
+        // not a carry chain, and the MRU bump takes it directly.
         wire [TLB_SIZE-1:0] hit_onehot;
-        for (genvar i = 0; i < TLB_SIZE; ++i) begin : g_first
-            if (i == 0) begin : g_lo
-                assign hit_onehot[i] = hit_vec[i];
-            end else begin : g_hi
-                assign hit_onehot[i] = hit_vec[i] && ~(| hit_vec[i-1:0]);
-            end
-        end
-        assign lookup_hit[l] = (| hit_vec);
+        VX_priority_encoder #(
+            .N       (TLB_SIZE),
+            .REVERSE (0),
+            .MODEL   (2)
+        ) hit_enc (
+            .data_in    (hit_vec),
+            .onehot_out (hit_onehot),
+            `UNUSED_PIN (index_out),
+            .valid_out  (lookup_hit[l])
+        );
         assign hit_sel[l] = hit_onehot;
 
         // One-hot AND-OR select of the winning entry's fields, off the idx cone.

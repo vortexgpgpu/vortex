@@ -46,6 +46,9 @@ module VX_decode import
     reg [NUM_XREGS-1:0] wr_xregs;
     reg [BYTESEL_BITS-1:0] bytesel;
     reg is_wstall;
+    reg illegal;
+    reg use_rd, fs_write_fcsr;
+    reg trap_uop;
 
     wire [31:0] instr = fetch_if.data.instr;
     wire [6:0] opcode = instr[6:0];
@@ -62,13 +65,53 @@ module VX_decode import
 
     `UNUSED_VAR (funct2)
 
-`ifdef VX_CFG_EXT_ZFHMIN_ENABLE
+`ifdef VX_CFG_EXT_F_ENABLE
+    // FCVT between float formats: rs2[1:0] is the source format, funct2 the destination.
     wire fcvt_fmt_valid = (rs2[4:2] == 3'b000) && (rs2[1:0] != 2'b11) && (funct2 != 2'b11) && (rs2[1:0] != funct2);
 `ifdef VX_CFG_FLEN_64
-    wire fcvt_fmt_supported = fcvt_fmt_valid;
+    wire fcvt_has_d = 1'b1;
 `else
-    wire fcvt_fmt_supported = fcvt_fmt_valid && (rs2[1:0] != 2'b01) && (funct2 != 2'b01);
+    wire fcvt_has_d = (rs2[1:0] != INST_FMT_D) && (funct2 != INST_FMT_D);
 `endif
+`ifdef VX_CFG_EXT_ZFHMIN_ENABLE
+    wire fcvt_has_h = 1'b1;
+`else
+    wire fcvt_has_h = (rs2[1:0] != INST_FMT_H) && (funct2 != INST_FMT_H);
+`endif
+    wire fcvt_fmt_supported = fcvt_fmt_valid && fcvt_has_d && fcvt_has_h;
+    // Arithmetic and integer conversions: funct2 is S, or D with FLEN 64.
+    // Zfhmin gives H only loads, stores, moves and float conversions.
+`ifdef VX_CFG_FLEN_64
+    wire fmt_supported = (funct2 == INST_FMT_S) || (funct2 == INST_FMT_D);
+`else
+    wire fmt_supported = (funct2 == INST_FMT_S);
+`endif
+`ifdef VX_CFG_EXT_ZFHMIN_ENABLE
+    wire mv_fmt_supported = fmt_supported || (funct2 == INST_FMT_H);
+`else
+    wire mv_fmt_supported = fmt_supported;
+`endif
+`ifdef VX_CFG_XLEN_64
+    wire icvt_int_supported = 1'b1;
+`else
+    wire icvt_int_supported = ~rs2[1];
+`endif
+    // FCI: funct3 000 is FMV.X, 001 FCLASS; the other funct3 are reserved.
+    reg fci_legal;
+    always @(*) begin
+        case (funct5)
+            5'b00000, 5'b00001, 5'b00010, 5'b00011,
+            5'b00100, 5'b00101, 5'b01011, 5'b10100:
+                      fci_legal = fmt_supported;
+            5'b01000: fci_legal = fcvt_fmt_supported;
+            5'b11000,
+            5'b11010: fci_legal = fmt_supported && icvt_int_supported;
+            5'b11100: fci_legal = (funct3 == 3'b000) ? mv_fmt_supported : ((funct3 == 3'b001) && fmt_supported);
+            5'b11110: fci_legal = (funct3 == 3'b000) && mv_fmt_supported;
+            default:  fci_legal = 1'b0;
+        endcase
+    end
+    wire fp_legal = (opcode == INST_FCI) ? fci_legal : fmt_supported;
 `endif
 `ifndef VX_CFG_EXT_A_ENABLE
     `UNUSED_VAR (funct5)
@@ -78,6 +121,9 @@ module VX_decode import
     wire is_csr_fflags = (u_12 == `VX_CSR_FFLAGS);
     wire is_csr_frm    = (u_12 == `VX_CSR_FRM);
     wire is_csr_fcsr   = (u_12 == `VX_CSR_FCSR);
+    // Trap CSRs that a trap or MRET reads when it executes in the ALU, while
+    // the CSR unit writes them: XREG_2 orders the two.
+    wire is_csr_trap   = (u_12 == `VX_CSR_MSTATUS) || (u_12 == `VX_CSR_MTVEC) || (u_12 == `VX_CSR_MEPC);
     wire frm_is_dyn    = (funct3 == 3'b111);
     wire is_rd_zero    = (rd == 0);
     `UNUSED_VAR (frm_is_dyn)
@@ -98,6 +144,58 @@ module VX_decode import
             default: csr_write = 1'b0;
         endcase
     end
+
+    // mstatus.FS of the instruction's warp
+    wire fs_off_w;
+    if (FETCH_WFS_BITS != 0) begin : g_fs_off
+        assign fs_off_w = decode_sched_if.fs_off[fetch_if.data.wid[FETCH_WFS_W-1:0]];
+    end else begin : g_fs_off_1
+        assign fs_off_w = decode_sched_if.fs_off[0];
+    end
+`ifdef VX_CFG_EXT_F_ENABLE
+    // The instructions that name an FP register or FP CSR, which FS=Off makes
+    // illegal: the F/D instructions, the FP CSR accesses, and the Vortex
+    // extensions on FP registers.
+    reg is_fp_inst;
+    always @(*) begin
+        case (opcode)
+            INST_FL, INST_FS, INST_FMADD, INST_FMSUB, INST_FNMSUB, INST_FNMADD, INST_FCI:
+                is_fp_inst = 1'b1;
+            INST_SYS:
+                is_fp_inst = (funct3[1:0] != 0) && (is_csr_fflags || is_csr_frm || is_csr_fcsr);
+            INST_EXT1: begin
+                // packed FP loads
+                is_fp_inst = (funct7 == 7'h04) && ((funct3 == 3'h1) || (funct3 == 3'h2));
+            `ifdef VX_CFG_EXT_TCU_ENABLE
+                // MMA; its metadata load names no FP register
+            `ifdef TCU_META_ENABLE
+                is_fp_inst |= (funct7 == 7'h02) && (funct3 != 3'h2);
+            `else
+                is_fp_inst |= (funct7 == 7'h02);
+            `endif
+            `endif
+            end
+        `ifdef VX_CFG_EXT_RTU_ENABLE
+            INST_EXT2:
+                // GETWF and CB_RET
+                is_fp_inst = (funct3 == 3'h6) && ((funct2 == 2'd0) || (funct2 == 2'd2));
+        `endif
+        `ifdef VX_CFG_EXT_TFU_ENABLE
+            INST_EXT3:
+                is_fp_inst = 1'b1;
+        `endif
+        `ifdef EXT_LDST_ANY_ENABLE
+            INST_EXT4: // wide and matrix FP loads and stores
+                is_fp_inst = 1'b1;
+        `endif
+            default:
+                is_fp_inst = 1'b0;
+        endcase
+    end
+`else
+    wire is_fp_inst = 1'b0;
+    `UNUSED_VAR (fs_off_w)
+`endif
 
     wire [19:0] ui_imm  = instr[31:12];
 `ifdef VX_CFG_XLEN_64
@@ -138,14 +236,21 @@ module VX_decode import
     end
 
     reg [INST_BR_BITS-1:0] s_type;
+    reg s_legal;
     always @(*) begin
+        s_legal = 1;
         case (u_12)
             12'h000: s_type = INST_OP_BITS'(INST_BR_ECALL);
             12'h001: s_type = INST_OP_BITS'(INST_BR_EBREAK);
             12'h002: s_type = INST_OP_BITS'(INST_BR_URET);
             12'h102: s_type = INST_OP_BITS'(INST_BR_SRET);
             12'h302: s_type = INST_OP_BITS'(INST_BR_MRET);
-            default: s_type = 'x;
+            // WFI: no interrupt to wait for, so a jump to the next instruction
+            12'h105: s_type = INST_OP_BITS'(INST_BR_JAL);
+            default: begin
+                s_type  = 'x;
+                s_legal = 0;
+            end
         endcase
     end
 
@@ -198,6 +303,8 @@ module VX_decode import
     wire decode_is_rvc = 1'b0;
 `endif
 
+    fence_op_t fence_op;
+
     always @(*) begin
 
         ex_type   = 'x;
@@ -209,6 +316,8 @@ module VX_decode import
         wr_xregs  = '0;
         bytesel   = BYTESEL_DEFAULT;
         is_wstall = 0;
+        fence_op  = 'x;
+        illegal   = 0;
 
     `ifdef VX_CFG_EXT_A_ENABLE
         // Default the LSU amo sideband to "not an AMO" so plain
@@ -234,6 +343,10 @@ module VX_decode import
                 op_args.alu.imm20 = `SEXT(20, i_imm);
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
+            `ifndef VX_CFG_XLEN_64
+                // shamt[5] is reserved on RV32
+                illegal = is_itype_sh && instr[25];
+            `endif
             end
             INST_R: begin
                 ex_type = EX_ALU;
@@ -276,6 +389,8 @@ module VX_decode import
                 op_args.alu.imm20 = `SEXT(20, iw_imm);
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
+                // shamt[5] is reserved for the word shifts
+                illegal = is_itype_sh && instr[25];
             end
             INST_R_W: begin
                 ex_type = EX_ALU;
@@ -347,6 +462,7 @@ module VX_decode import
             INST_B: begin
                 ex_type = EX_ALU;
                 op_type = INST_OP_BITS'(b_type);
+                illegal = (funct3[2:1] == 2'b01);
                 op_args.br.xtype  = ALU_TYPE_BRANCH;
                 op_args.br.use_PC = 1;
                 op_args.br.use_imm= 1;
@@ -358,21 +474,26 @@ module VX_decode import
             end
             INST_FENCE: begin
                 ex_type = EX_LSU;
-                // neither the predecessor nor the successor set holds a memory
-                // read or write (pred = instr[27:24], succ = instr[23:20], IORW)
-                op_type = ((funct3 == 3'b000) && (instr[25:24] == 2'b00) && (instr[21:20] == 2'b00))
-                        ? INST_LSU_FENCE_IO : INST_LSU_FENCE;
+                op_type = INST_LSU_FENCE;
                 op_args.lsu.is_store = 0;
                 op_args.lsu.is_float = 0;
                 op_args.lsu.pack     = 0;
                 op_args.lsu.offset   = 0;
-                // A later read must see other harts' data (acquire) when the
-                // successor set reads; earlier writes must be visible (release)
-                // when the predecessor set writes. A fence with neither
-                // releases; one with a device access in its predecessor set,
-                // or fence.i, does both.
-                op_args.lsu.amo_aq = (funct3 != 3'b000) || (instr[27:26] != 2'b00) || instr[21];
-                op_args.lsu.amo_rl = (funct3 != 3'b000) || (instr[27:26] != 2'b00) || instr[24] || ~instr[21];
+                // A fence whose predecessor and successor sets (pred =
+                // instr[27:24], succ = instr[23:20], IORW) hold no memory read
+                // or write orders only the IO path. Otherwise a later read must
+                // see other harts' data (acquire) when the successor set reads;
+                // earlier writes must be visible (release) when the predecessor
+                // set writes. A fence with neither releases; one with a device
+                // access in its predecessor set, or fence.i, does both.
+                fence_op = '0;
+                if ((funct3 == 3'b000) && (instr[25:24] == 2'b00) && (instr[21:20] == 2'b00)) begin
+                    fence_op.io = 1'b1;
+                end else begin
+                    fence_op.acq = (funct3 != 3'b000) || (instr[27:26] != 2'b00) || instr[21];
+                    fence_op.rel = (funct3 != 3'b000) || (instr[27:26] != 2'b00) || instr[24] || ~instr[21];
+                end
+                op_args.lsu.amo_op = amo_op_e'(fence_op);
             end
         `ifdef VX_CFG_EXT_A_ENABLE
             INST_AMO: begin
@@ -420,18 +541,25 @@ module VX_decode import
                     rd_xregs[XREG_1]    = is_csr_fcsr || is_csr_frm;
                     wr_xregs[XREG_0] = csr_write && (is_csr_fcsr || is_csr_fflags);
                     wr_xregs[XREG_1]    = csr_write && (is_csr_fcsr || is_csr_frm);
+                    rd_xregs[XREG_2] = is_csr_trap;
+                    wr_xregs[XREG_2] = csr_write && is_csr_trap;
+                    // mstatus gates the decode of the warp's next instructions
+                    is_wstall = (u_12 == `VX_CSR_MSTATUS);
+                    // CSR addresses 0xC00-0xFFF are read-only
+                    illegal = csr_write && (u_12[11:10] == 2'b11);
                     `USED_IREG (rd);
                     `USED_REG (REG_TYPE_I, rs1, ~funct3[2]);
                 end else begin
                     ex_type = EX_ALU;
                     op_type = INST_OP_BITS'(s_type);
+                    illegal = funct3[2] || ~s_legal;
                     op_args.br.xtype  = ALU_TYPE_BRANCH;
                     op_args.br.use_imm= 1;
                     op_args.br.use_PC = 1;
                     op_args.br.imm20  = 20'd4;
                     op_args.br.is_rvc = decode_is_rvc;
                     is_wstall = 1;
-                    `USED_IREG (rd);
+                    rd_xregs[XREG_2] = 1'b1;
                 end
             end
         `ifdef VX_CFG_EXT_F_ENABLE
@@ -473,31 +601,30 @@ module VX_decode import
                 case (funct3)
                 `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
                     // vx_ldm/vx_stm: a matrix fragment, expanded into one flw/fsw
-                    // per register. imm[4:0] is the fragment shape, replaced by its
-                    // expander code; a bytesel offset of 2 (4 registers) or 3 (8)
-                    // marks the access as a fragment.
+                    // per register. imm[2:0] is the fragment shape; a bytesel
+                    // offset of 2 (4 registers) or 3 (8) marks the access as a fragment.
                     3'h0: begin
-                        if (mtx_ldm_valid(u_12[4:0])) begin
+                        if (mtx_ldm_valid(u_12[2:0])) begin
                             ex_type = EX_LSU;
                             op_type = INST_OP_BITS'(INST_LSU_LW);
                             op_args.lsu.is_store = 0;
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
-                            op_args.lsu.offset   = {u_12[11:5], mtx_ldm_code(u_12[4:0])};
-                            bytesel = {XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[4:0])})};
+                            op_args.lsu.offset   = u_12;
+                            bytesel = {XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[2:0])})};
                             `USED_IREG (rs1);
                             `USED_FREG (rd);
                         end
                     end
                     3'h2: begin
-                        if (mtx_ldm_valid(rd)) begin
+                        if (mtx_ldm_valid(rd[2:0])) begin
                             ex_type = EX_LSU;
                             op_type = INST_OP_BITS'(INST_LSU_SW);
                             op_args.lsu.is_store = 1;
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
-                            op_args.lsu.offset   = {s_imm[11:5], mtx_ldm_code(rd)};
-                            bytesel = {XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(rd)})};
+                            op_args.lsu.offset   = s_imm;
+                            bytesel = {XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(rd[2:0])})};
                             `USED_IREG (rs1);
                             `USED_FREG (rs2);
                         end
@@ -538,148 +665,125 @@ module VX_decode import
             INST_FMADD,  // 7'b1000011
             INST_FMSUB,  // 7'b1000111
             INST_FNMSUB, // 7'b1001011
-            INST_FNMADD: // 7'b1001111
+            INST_FNMADD, // 7'b1001111
+            INST_FCI:
             begin
                 ex_type = EX_FPU;
-                op_type = INST_OP_BITS'({2'b00, 1'b1, opcode[3]});
-                op_args.fpu.frm = funct3;
-                op_args.fpu.fmt[0] = funct2[0]; // float/double
-                op_args.fpu.fmt[1] = opcode[3] ^ opcode[2]; // SUB
+                op_args.fpu.frm     = funct3;
+                op_args.fpu.dst_fmt = funct2;
+                op_args.fpu.src_fmt = funct2;
+                op_args.fpu.op_mod  = 1'b0;
+                // a reserved encoding traps; the fields below are then unused
+                illegal = ~fp_legal;
+                if (opcode != INST_FCI) begin
+                    op_type = INST_OP_BITS'({2'b00, 1'b1, opcode[3]});
+                    op_args.fpu.op_mod = opcode[3] ^ opcode[2]; // MSUB, NMSUB
 
-                // track FCSR dependencies
-                rd_xregs[XREG_1] = frm_is_dyn;
-                wr_xregs[XREG_0] = 1'b1;
+                    // track FCSR dependencies
+                    rd_xregs[XREG_1] = frm_is_dyn;
+                    wr_xregs[XREG_0] = 1'b1;
 
-                `USED_FREG (rd);
-                `USED_FREG (rs1);
-                `USED_FREG (rs2);
-                `USED_FREG (rs3);
-            end
-            INST_FCI: begin
-                ex_type = EX_FPU;
-                op_args.fpu.frm = funct3;
-                op_args.fpu.fmt[0] = funct2[0]; // float/double
-                op_args.fpu.fmt[1] = rs2[1]; // CVT W/L
-                // Most FP operations may set exception flags
-                wr_xregs[XREG_0] = 1'b1;
-                case (funct5)
-                    5'b00000, // FADD
-                    5'b00001, // FSUB
-                    5'b00010: // FMUL
-                    begin
-                        op_type = INST_OP_BITS'({2'b00, 1'b0, funct5[1]});
-                        op_args.fpu.fmt[1] = funct5[0]; // SUB
-                        rd_xregs[XREG_1] = frm_is_dyn;
-                        `USED_FREG (rd);
-                        `USED_FREG (rs1);
-                        `USED_FREG (rs2);
-                    end
-                    5'b00100: begin
-                        // NCP: FSGNJ=0, FSGNJN=1, FSGNJX=2
-                        op_type = INST_OP_BITS'(INST_FPU_MISC);
-                        op_args.fpu.frm = INST_FRM_BITS'(funct3[1:0]);
-                        wr_xregs[XREG_0] = 1'b0;
-                        `USED_FREG (rd);
-                        `USED_FREG (rs1);
-                        `USED_FREG (rs2);
-                    end
-                    5'b00101: begin
-                        // NCP: FMIN=6, FMAX=7
-                        op_type = INST_OP_BITS'(INST_FPU_MISC);
-                        op_args.fpu.frm = INST_FRM_BITS'(funct3[0] ? 7 : 6);
-                        `USED_FREG (rd);
-                        `USED_FREG (rs1);
-                        `USED_FREG (rs2);
-                    end
-                `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-                    5'b01000: begin
-                        if (fcvt_fmt_supported) begin
-                            if (funct2 == 2'b10) begin
-                                op_type = INST_OP_BITS'(INST_FPU_F2H);
-                                op_args.fpu.fmt[0] = rs2[0];
-                            end else begin
-                                op_type = INST_OP_BITS'(INST_FPU_F2F);
-                            end
+                    `USED_FREG (rd);
+                    `USED_FREG (rs1);
+                    `USED_FREG (rs2);
+                    `USED_FREG (rs3);
+                end else begin
+                    // Most FP operations may set exception flags
+                    wr_xregs[XREG_0] = 1'b1;
+                    case (funct5)
+                        5'b00000, // FADD
+                        5'b00001, // FSUB
+                        5'b00010: // FMUL
+                        begin
+                            op_type = INST_OP_BITS'({2'b00, 1'b0, funct5[1]});
+                            op_args.fpu.op_mod = funct5[0]; // SUB
+                            rd_xregs[XREG_1] = frm_is_dyn;
+                            `USED_FREG (rd);
+                            `USED_FREG (rs1);
+                            `USED_FREG (rs2);
+                        end
+                        5'b00100: begin
+                            // NCP: FSGNJ=0, FSGNJN=1, FSGNJX=2
+                            op_type = INST_OP_BITS'(INST_FPU_MISC);
+                            op_args.fpu.frm = INST_FRM_BITS'(funct3[1:0]);
+                            wr_xregs[XREG_0] = 1'b0;
+                            `USED_FREG (rd);
+                            `USED_FREG (rs1);
+                            `USED_FREG (rs2);
+                        end
+                        5'b00101: begin
+                            // NCP: FMIN=6, FMAX=7
+                            op_type = INST_OP_BITS'(INST_FPU_MISC);
+                            op_args.fpu.frm = INST_FRM_BITS'(funct3[0] ? 7 : 6);
+                            `USED_FREG (rd);
+                            `USED_FREG (rs1);
+                            `USED_FREG (rs2);
+                        end
+                        5'b01000: begin
+                            // FCVT between float formats
+                            op_type = INST_OP_BITS'(INST_FPU_F2F);
+                            op_args.fpu.src_fmt = rs2[1:0];
                             rd_xregs[XREG_1] = frm_is_dyn;
                             `USED_FREG (rd);
                             `USED_FREG (rs1);
                         end
-                    end
-                `elsif VX_CFG_FLEN_64
-                    5'b01000: begin
-                        // FCVT.S.D, FCVT.D.S
-                        op_type = INST_OP_BITS'(INST_FPU_F2F);
-                        rd_xregs[XREG_1] = frm_is_dyn;
-                        `USED_FREG (rd);
-                        `USED_FREG (rs1);
-                    end
-                `endif
-                    5'b00011: begin
-                        // FDIV
-                        op_type = INST_OP_BITS'(INST_FPU_DIV);
-                        rd_xregs[XREG_1] = frm_is_dyn;
-                        `USED_FREG (rd);
-                        `USED_FREG (rs1);
-                        `USED_FREG (rs2);
-                    end
-                    5'b01011: begin
-                        // FSQRT
-                        op_type = INST_OP_BITS'(INST_FPU_SQRT);
-                        rd_xregs[XREG_1] = frm_is_dyn;
-                        `USED_FREG (rd);
-                        `USED_FREG (rs1);
-                    end
-                    5'b10100: begin
-                        // FCMP
-                        op_type = INST_OP_BITS'(INST_FPU_CMP);
-                        `USED_IREG (rd);
-                        `USED_FREG (rs1);
-                        `USED_FREG (rs2);
-                    end
-                    5'b11000: begin
-                        // FCVT.W.X, FCVT.WU.X
-                        op_type = (rs2[0]) ? INST_OP_BITS'(INST_FPU_F2U) : INST_OP_BITS'(INST_FPU_F2I);
-                        rd_xregs[XREG_1] = frm_is_dyn;
-                        `USED_IREG (rd);
-                        `USED_FREG (rs1);
-                    end
-                    5'b11010: begin
-                        // FCVT.X.W, FCVT.X.WU
-                        op_type = (rs2[0]) ? INST_OP_BITS'(INST_FPU_U2F) : INST_OP_BITS'(INST_FPU_I2F);
-                        rd_xregs[XREG_1] = frm_is_dyn;
-                        `USED_FREG (rd);
-                        `USED_IREG (rs1);
-                    end
-                    5'b11100: begin
-                        if (funct3[0]) begin
-                            // NCP: FCLASS=3
-                            op_type = INST_OP_BITS'(INST_FPU_MISC);
-                            op_args.fpu.frm = INST_FRM_BITS'(3);
-                        end else begin
-                            // NCP: FMV.X.W=4
-                            op_type = INST_OP_BITS'(INST_FPU_MISC);
-                            op_args.fpu.frm = INST_FRM_BITS'(4);
-                        `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-                            op_args.fpu.fmt[1] = funct2[1];
-                        `endif
+                        5'b00011: begin
+                            // FDIV
+                            op_type = INST_OP_BITS'(INST_FPU_DIV);
+                            rd_xregs[XREG_1] = frm_is_dyn;
+                            `USED_FREG (rd);
+                            `USED_FREG (rs1);
+                            `USED_FREG (rs2);
                         end
-                        wr_xregs[XREG_0] = 1'b0;
-                        `USED_IREG (rd);
-                        `USED_FREG (rs1);
-                    end
-                    5'b11110: begin
-                        // NCP: FMV.W.X=5
-                        op_type = INST_OP_BITS'(INST_FPU_MISC);
-                        op_args.fpu.frm = INST_FRM_BITS'(5);
-                    `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-                        op_args.fpu.fmt[1] = funct2[1];
-                    `endif
-                        wr_xregs[XREG_0] = 1'b0;
-                        `USED_FREG (rd);
-                        `USED_IREG (rs1);
-                    end
-                default:;
-                endcase
+                        5'b01011: begin
+                            // FSQRT
+                            op_type = INST_OP_BITS'(INST_FPU_SQRT);
+                            rd_xregs[XREG_1] = frm_is_dyn;
+                            `USED_FREG (rd);
+                            `USED_FREG (rs1);
+                        end
+                        5'b10100: begin
+                            // FCMP
+                            op_type = INST_OP_BITS'(INST_FPU_CMP);
+                            `USED_IREG (rd);
+                            `USED_FREG (rs1);
+                            `USED_FREG (rs2);
+                        end
+                        5'b11000: begin
+                            // FCVT.W.X, FCVT.WU.X
+                            op_type = (rs2[0]) ? INST_OP_BITS'(INST_FPU_F2U) : INST_OP_BITS'(INST_FPU_F2I);
+                            op_args.fpu.dst_fmt = rs2[1] ? INST_FMT_L : INST_FMT_W;
+                            rd_xregs[XREG_1] = frm_is_dyn;
+                            `USED_IREG (rd);
+                            `USED_FREG (rs1);
+                        end
+                        5'b11010: begin
+                            // FCVT.X.W, FCVT.X.WU
+                            op_type = (rs2[0]) ? INST_OP_BITS'(INST_FPU_U2F) : INST_OP_BITS'(INST_FPU_I2F);
+                            op_args.fpu.src_fmt = rs2[1] ? INST_FMT_L : INST_FMT_W;
+                            rd_xregs[XREG_1] = frm_is_dyn;
+                            `USED_FREG (rd);
+                            `USED_IREG (rs1);
+                        end
+                        5'b11100: begin
+                            // NCP: FCLASS=3, FMV.X.W=4
+                            op_type = INST_OP_BITS'(INST_FPU_MISC);
+                            op_args.fpu.frm = funct3[0] ? INST_FRM_BITS'(3) : INST_FRM_BITS'(4);
+                            wr_xregs[XREG_0] = 1'b0;
+                            `USED_IREG (rd);
+                            `USED_FREG (rs1);
+                        end
+                        5'b11110: begin
+                            // NCP: FMV.W.X=5
+                            op_type = INST_OP_BITS'(INST_FPU_MISC);
+                            op_args.fpu.frm = INST_FRM_BITS'(5);
+                            wr_xregs[XREG_0] = 1'b0;
+                            `USED_FREG (rd);
+                            `USED_IREG (rs1);
+                        end
+                        default:;
+                    endcase
+                end
             end
         `endif
             INST_EXT1: begin
@@ -988,20 +1092,42 @@ module VX_decode import
                 default:;
                 endcase
             end
-        `ifdef VX_CFG_EXT_MUFU_ENABLE
+        `ifdef VX_CFG_EXT_TFU_ENABLE
             INST_EXT3: begin
-                if (funct7 == 7'h00 && funct3 == 3'h0 && rs2 <= 5'(INST_MUFU_TANH)) begin
+                if (funct7 == 7'h00 && funct3 == 3'h0 && rs2 <= 5'(INST_TFU_TANH)) begin
                     ex_type = EX_SFU;
-                    op_type = INST_OP_BITS'(INST_SFU_MUFU);
-                    op_args.mufu.__padding = '0;
-                    op_args.mufu.fn = INST_MUFU_BITS'(rs2);
+                    op_type = INST_OP_BITS'(INST_SFU_TFU);
+                    op_args.tfu.__padding = '0;
+                    op_args.tfu.fn = INST_TFU_BITS'(rs2);
                     `USED_FREG (rd);
                     `USED_FREG (rs1);
                 end
             end
         `endif
-            default:;
+            default: illegal = 1;
         endcase
+
+        use_rd        = use_regs[RV_RD];
+        fs_write_fcsr = is_fp_inst && (| wr_xregs);
+
+        // An illegal instruction, or an F/D instruction while mstatus.FS is
+        // Off, becomes a trap uop: no operands, no writeback.
+        trap_uop = illegal || (is_fp_inst && fs_off_w);
+        if (trap_uop) begin
+            ex_type = EX_ALU;
+            op_type = INST_OP_BITS'(INST_BR_ILLEGAL);
+            op_args.br.xtype   = ALU_TYPE_BRANCH;
+            op_args.br.use_PC  = 1;
+            op_args.br.use_imm = 1;
+            op_args.br.imm20   = 20'd4;
+            op_args.br.is_rvc  = decode_is_rvc;
+            use_regs  = '0;
+            rd_xregs  = '0;
+            rd_xregs[XREG_2] = 1'b1;
+            wr_xregs  = '0;
+            bytesel   = BYTESEL_DEFAULT;
+            is_wstall = 1;
+        end
 
         // Decoded here so that the ALU's adder operand (rs2 or the immediate,
         // inverted to subtract) is one LUT ahead of its carry chain.
@@ -1024,14 +1150,24 @@ module VX_decode import
         ("%t: %s DXA instruction on a core built without VX_CFG_EXT_DXA_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
             $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
+    // Without either load/store extension the opcode is illegal and traps.
+`ifdef EXT_LDST_ANY_ENABLE
 `ifndef VX_CFG_EXT_LDST_WIDE_ENABLE
     `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT4) && (funct3 >= 3'h3) && (funct3 <= 3'h6)),
         ("%t: %s wide load/store on a core built without VX_CFG_EXT_LDST_WIDE_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
             $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
+`endif
 `ifndef VX_CFG_EXT_LDST_MATRIX_ENABLE
+`ifdef EXT_LDST_ANY_ENABLE
     `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT4) && ((funct3 == 3'h0) || (funct3 == 3'h2))),
         ("%t: %s matrix load/store on a core built without VX_CFG_EXT_LDST_MATRIX_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
+            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+`endif
+`else
+    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT4)
+                      && (((funct3 == 3'h0) && ~mtx_ldm_valid(u_12[2:0])) || ((funct3 == 3'h2) && ~mtx_ldm_valid(rd[2:0])))),
+        ("%t: %s matrix load/store with a reserved fragment shape, wid=%0d, PC=0x%0h (#%0d)",
             $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
 
@@ -1059,6 +1195,12 @@ module VX_decode import
     // Register decode_sched_if to break the long combinational path.
     reg                  decode_sched_valid_r;
     reg                  decode_sched_unlock_r;
+    // Writing an FP register or FP CSR state makes mstatus.FS Dirty, unless
+    // the instruction traps. The terms are registered apart to keep them shallow.
+    reg                  decode_sched_use_rd_r;
+    reg                  decode_sched_rd_freg_r;
+    reg                  decode_sched_fs_write_r;
+    reg                  decode_sched_trap_r;
     reg [NW_WIDTH-1:0]   decode_sched_wid_r;
 `ifdef VX_CFG_EXT_C_ENABLE
     reg                  decode_sched_is_rvc_r;
@@ -1070,6 +1212,10 @@ module VX_decode import
         end else begin
             decode_sched_valid_r  <= fetch_fire;
             decode_sched_unlock_r <= ~is_wstall;
+            decode_sched_use_rd_r   <= use_rd;
+            decode_sched_rd_freg_r  <= (get_reg_type(reg_ids[RV_RD]) == REG_TYPE_F);
+            decode_sched_fs_write_r <= fs_write_fcsr;
+            decode_sched_trap_r     <= trap_uop;
             decode_sched_wid_r    <= fetch_if.data.wid;
         `ifdef VX_CFG_EXT_C_ENABLE
             decode_sched_is_rvc_r <= fetch_if.data.is_rvc;
@@ -1080,6 +1226,8 @@ module VX_decode import
     assign decode_sched_if.valid  = decode_sched_valid_r;
     assign decode_sched_if.wid    = decode_sched_wid_r;
     assign decode_sched_if.unlock = decode_sched_unlock_r;
+    assign decode_sched_if.fs_dirty = ((decode_sched_use_rd_r && decode_sched_rd_freg_r) || decode_sched_fs_write_r)
+                                   && ~decode_sched_trap_r;
 `ifdef VX_CFG_EXT_C_ENABLE
     assign decode_sched_if.is_rvc = decode_sched_is_rvc_r;
 `endif

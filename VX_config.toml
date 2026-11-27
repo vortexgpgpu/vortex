@@ -44,7 +44,7 @@ VX_CFG_EXT_TEX_ENABLE = false
 VX_CFG_EXT_RASTER_ENABLE = false
 VX_CFG_EXT_OM_ENABLE = false
 VX_CFG_EXT_RTU_ENABLE = false
-VX_CFG_EXT_MUFU_ENABLE = false
+VX_CFG_EXT_TFU_ENABLE = false
 # Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words
 # to or from an aligned FP register group, one flw/fsw uop per word. Requires
 # F with FLEN 32 (no D).
@@ -70,7 +70,11 @@ VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
 # default (the largest power of two dividing ISSUE_WIDTH).
 VX_CFG_FETCH_WIDTH = "expr: $VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH"
 VX_CFG_SIMD_WIDTH = "expr: $VX_CFG_NUM_THREADS"
-VX_CFG_NUM_OPCS = "expr: up($VX_CFG_NUM_WARPS / (4 * $VX_CFG_ISSUE_WIDTH))"
+# Operand collectors per issue slice (ISSUE_WIDTH x NUM_OPCS in the core). The
+# scoreboard issues only when the target unit's dispatch queue has room, so a
+# collector never waits on a busy unit; more collectors only hide register bank
+# conflicts.
+VX_CFG_NUM_OPCS = 1
 VX_CFG_NUM_GPR_BANKS = 4
 VX_CFG_NUM_VGPR_BANKS = 2
 
@@ -211,9 +215,9 @@ VX_CFG_FSQRT_PE_RATIO= 1
 VX_CFG_FCVT_PE_RATIO = 1
 VX_CFG_FNCP_PE_RATIO = 1
 
-[mufu]
-# MUFU datapath lanes inside the SFU; the SFU's lanes are serialized onto them.
-VX_CFG_NUM_MUFU_LANES = 1
+[tfu]
+# TFU datapath lanes inside the SFU; the SFU's lanes are serialized onto them.
+VX_CFG_NUM_TFU_LANES = 1
 
 [amo]
 # LR/SC reservation stations per LLC bank; line-indexed in BRAM, eviction yields legal spurious SC failures
@@ -430,12 +434,13 @@ tcu_latency_dsp   = "expr: 1 + 8 + clog2(2 * $tcu_tc_k + 1) * 11"
 tcu_latency_bhf   = "expr: 4 + clog2(2 * $tcu_tc_k + 1) * 3"
 tcu_latency_fpnew = "expr: 14 + clog2(2 * $tcu_tc_k) * 7"
 tcu_latency_dpi   = 4
-# TFR = mul stages + align + accumulate + round: 5 = 2-stage multiply
-# (DSP48 PREG on FPGA), 4 = single-cycle multiply used in simulation. A wide
-# dot product (K >= 4) deepens the max-exponent and reduction trees past a
-# single FPGA cycle per stage, so the accumulate, align and normalize stages
-# each take a second cycle there (8).
-tcu_latency_tfr   = "expr: (5 + 3 * int($tcu_tc_k >= 4)) if ($VIVADO or $QUARTUS) else 4"
+# TFR = mul stages + align + accumulate + round: 5 = 2-stage multiply, the
+# hardware build (DSP48 PREG on FPGA, a product register on ASIC);
+# 4 = single-cycle multiply used in simulation. On FPGA a wide dot product
+# (K >= 4) deepens the max-exponent and reduction trees past a single cycle
+# per stage, so the accumulate, align and normalize stages each take a second
+# cycle there (8).
+tcu_latency_tfr   = "expr: (5 + 3 * int($tcu_tc_k >= 4)) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
 VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_TYPE_DPI else $tcu_latency_tfr)))"
 # Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot
 # products and a micro-op occupies it for `ratio` cycles. A power of two that
@@ -589,7 +594,7 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | ($VX_CFG_EXT_F_ENABLED << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (1 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
 # Custom extensions signature
-VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_MUFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15)"
+VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15)"
 
 [toolchain]
 ASIC = false

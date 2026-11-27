@@ -1,0 +1,27 @@
+{
+  "tfu": {
+    "clock_mhz": 1000,
+    "config_hash": "5e071e2419b516e2",
+    "configs": "",
+    "dut": "tfu",
+    "result": {
+      "build_time_s": 30,
+      "cell_area_um2": 2008.322,
+      "cell_count": 19919,
+      "env": {
+        "corner": "tt",
+        "pdk": "asap7",
+        "sta": "3.1.0",
+        "vt": "rvt",
+        "xlen": 32,
+        "yosys": "Yosys 0.69"
+      },
+      "fmax_mhz": 1031.46,
+      "power_mw": 19.2,
+      "seq_area_um2": 507.384,
+      "sram_area_um2": 0.0,
+      "tns_ns": 0.0,
+      "wns_ns": 0.03
+    }
+  }
+}

@@ -43,6 +43,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_result_if.master result_if
 );
 
+    typedef result_if.header_t header_t;
+
 `ifdef SCOPE
     `SCOPE_IO_SWITCH (1);
     `SCOPE_IO_UNUSED (0)
@@ -85,7 +87,6 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam FEDP_SF = TCU_MX_MAX_SF;
 `else
     localparam FEDP_SF = 1;
-    `UNUSED_PARAM (FEDP_SF)
 `endif
 
     // The FEDP array holds TC_M x TC_N / PE_RATIO dot products, PE_M x PE_N.
@@ -188,7 +189,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Sparse metadata: VX_tcu_sp_meta (for WMMA_SP) + optional tile-buffer mux
     // -----------------------------------------------------------------------
 
-    tcu_header_t mdata_queue_in;
+    header_t mdata_queue_in;
     always_comb begin
         mdata_queue_in = execute_if.data.header;
     end
@@ -231,8 +232,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire result_fire = result_if.valid && result_if.ready;
 
     reg setup_valid_r;
-    tcu_header_t setup_header_r;
-    tcu_header_t mdata_queue_out;
+    header_t setup_header_r;
+    header_t mdata_queue_out;
 
     wire setup_result_fire = setup_valid_r && result_if.ready;
     // A non-setup result retires whenever the consumer takes one, whether it
@@ -295,7 +296,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire mdata_push = fedp_enqueue;
 
     VX_fifo_queue #(
-        .DATAW ($bits(tcu_header_t)),
+        .DATAW ($bits(header_t)),
         .DEPTH (MDATA_QUEUE_DEPTH),
         .OUT_REG (1)
     ) mdata_queue (
@@ -365,27 +366,38 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
 `ifdef VX_CFG_TCU_MX_ENABLE
 
-    localparam MX_MAX_MN = TCU_TILE_M > TCU_TILE_N ? TCU_TILE_M : TCU_TILE_N;
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
+    localparam MX_MAX_MN = `MAX(`MAX(TCU_TILE_M, TCU_TILE_N), `MAX(TCU_WG_TILE_M, TCU_WG_TILE_N));
+`else
+    localparam MX_MAX_MN = `MAX(TCU_TILE_M, TCU_TILE_N);
+`endif
     localparam MX_IDX_W = $clog2(MX_MAX_MN);
     localparam MX_TILE_K_MAX = `MAX(TCU_TILE_K, TCU_WG_K_STEPS * TCU_WG_FEDP_K);
     localparam MX_K_IDX_W = `LOG2UP(MX_TILE_K_MAX * TCU_MAX_ELT_RATIO);
     localparam MX_SCALE_BLOCKS_MAX = mx_scale_blocks_k_words(TCU_NVFP4_ID, MX_TILE_K_MAX);
     localparam MX_SCALE_IDX_W = $clog2(MX_MAX_MN * MX_SCALE_BLOCKS_MAX);
 
+    localparam MX_SCALE_LG2_W = `LOG2UP(MX_SCALE_IDX_W);
+
+    // The per-row block count is a power of two, so the row offset is a shift:
+    // a multiply here maps to a DSP slice per scale lookup.
     function automatic [7:0] mx_scale_at(
         input logic [TCU_BLOCK_CAP-1:0][31:0] meta,
         input logic [4:0] fmt,
-        input logic [MX_SCALE_IDX_W-1:0] scale_blocks_k,
+        input logic [MX_SCALE_LG2_W-1:0] scale_blocks_k_lg2,
+        input logic scale_blocks_k_nz,
         input logic [MX_IDX_W-1:0] mn_idx,
         input logic [MX_K_IDX_W-1:0] k_base_idx
     );
         logic [MX_SCALE_IDX_W-1:0] scale_k;
+        logic [MX_SCALE_IDX_W-1:0] scale_row;
         logic [MX_SCALE_IDX_W-1:0] scale_idx;
         logic [`LOG2UP(TCU_BLOCK_CAP)-1:0] word_idx;
         logic [1:0] byte_idx;
         begin
             scale_k = MX_SCALE_IDX_W'(k_base_idx / mx_scale_block_size(fmt));
-            scale_idx = MX_SCALE_IDX_W'(mn_idx) * scale_blocks_k + scale_k;
+            scale_row = scale_blocks_k_nz ? (MX_SCALE_IDX_W'(mn_idx) << scale_blocks_k_lg2) : '0;
+            scale_idx = scale_row + scale_k;
             word_idx = `LOG2UP(TCU_BLOCK_CAP)'(scale_idx >> 2);
             byte_idx = scale_idx[1:0];
             mx_scale_at = meta[word_idx][byte_idx * 8 +: 8];
@@ -395,13 +407,18 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [TCU_TC_M-1:0][FEDP_SF-1:0][7:0] mx_sf_a;
     wire [TCU_TC_N-1:0][FEDP_SF-1:0][7:0] mx_sf_b;
     wire [3:0] mx_elems_per_word = 4'(32 / tcu_fmt_width(fmt_s));
-    wire [MX_SCALE_IDX_W-1:0] mx_scale_blocks_k_eff =
+    `STATIC_ASSERT ((TCU_TILE_K & (TCU_TILE_K - 1)) == 0, ("the MX scale row shift needs a power-of-two TCU_TILE_K"))
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
+    `STATIC_ASSERT ((TCU_WG_K_STEPS * TCU_WG_FEDP_K & (TCU_WG_K_STEPS * TCU_WG_FEDP_K - 1)) == 0, ("the MX scale row shift needs a power-of-two WGMMA K"))
+`endif
+    wire [MX_SCALE_LG2_W-1:0] mx_blocks_k_lg2 =
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
-        is_wgmma ? MX_SCALE_IDX_W'(mx_scale_blocks_k_words(fmt_s, TCU_WG_K_STEPS * TCU_WG_FEDP_K))
-                 : MX_SCALE_IDX_W'(mx_scale_blocks_k_words(fmt_s, TCU_TILE_K));
+        is_wgmma ? MX_SCALE_LG2_W'(mx_scale_blocks_k_lg2(fmt_s, TCU_WG_K_STEPS * TCU_WG_FEDP_K))
+                 : MX_SCALE_LG2_W'(mx_scale_blocks_k_lg2(fmt_s, TCU_TILE_K));
     `else
-        MX_SCALE_IDX_W'(mx_scale_blocks_k_words(fmt_s, TCU_TILE_K));
+        MX_SCALE_LG2_W'(mx_scale_blocks_k_lg2(fmt_s, TCU_TILE_K));
     `endif
+    wire mx_blocks_k_nz = (tcu_fmt_width(fmt_s) != 0);
     wire [MX_K_IDX_W:0] mx_uop_k_words =
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         is_wgmma ? (MX_K_IDX_W+1)'(TCU_WG_FEDP_K) : (MX_K_IDX_W+1)'(TCU_TC_K);
@@ -420,7 +437,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire [MX_IDX_W-1:0] mx_a_idx = MX_IDX_W'(step_m) * MX_IDX_W'(TCU_TC_M) + MX_IDX_W'(i);
         for (genvar s = 0; s < FEDP_SF; ++s) begin : g_s
             wire [MX_K_IDX_W-1:0] mx_k_idx = mx_k_base_idx + MX_K_IDX_W'((s * mx_fedp_k_elems) / FEDP_SF);
-            assign mx_sf_a[i][s] = mx_scale_at(mx_meta_a, fmt_s, mx_scale_blocks_k_eff, mx_a_idx, mx_k_idx);
+            assign mx_sf_a[i][s] = mx_scale_at(mx_meta_a, fmt_s, mx_blocks_k_lg2, mx_blocks_k_nz, mx_a_idx, mx_k_idx);
         end
     end
 
@@ -428,7 +445,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire [MX_IDX_W-1:0] mx_b_idx = MX_IDX_W'(step_n) * MX_IDX_W'(TCU_TC_N) + MX_IDX_W'(j);
         for (genvar s = 0; s < FEDP_SF; ++s) begin : g_s
             wire [MX_K_IDX_W-1:0] mx_k_idx = mx_k_base_idx + MX_K_IDX_W'((s * mx_fedp_k_elems) / FEDP_SF);
-            assign mx_sf_b[j][s] = mx_scale_at(mx_meta_b, fmt_s, mx_scale_blocks_k_eff, mx_b_idx, mx_k_idx);
+            assign mx_sf_b[j][s] = mx_scale_at(mx_meta_b, fmt_s, mx_blocks_k_lg2, mx_blocks_k_nz, mx_b_idx, mx_k_idx);
         end
     end
 `endif
@@ -441,14 +458,28 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [PE_M-1:0][PE_N-1:0][31:0] d_pe;
 
     for (genvar i = 0; i < PE_M; ++i) begin : g_i
+    `ifdef VX_CFG_TCU_SPARSE_ENABLE
+        // The row's candidate selects, shared by its FEDPs (all columns).
+        wire [TCU_TC_K-1:0][7:0][5:0] sp_sel;
+        VX_tcu_sp_sel #(
+            .ROW_IDX    (i),
+            .ROW_STRIDE (PE_M),
+            .ROW_SELS   (PE_RATIO_M)
+        ) tcu_sp_sel (
+            .row_sel  (slice_m),
+            .fmt_s    (fmt_s),
+            .vld_mask (vld_meta_block),
+            .sel      (sp_sel)
+        );
+    `endif
         for (genvar j = 0; j < PE_N; ++j) begin : g_j
             // the output element (row_i, col_j) this PE computes this cycle
             wire [ROW_W-1:0] row_i = ROW_W'(i) + ROW_W'(PE_M) * ROW_W'(slice_m);
             wire [COL_W-1:0] col_j = COL_W'(j) + COL_W'(PE_N) * COL_W'(slice_n);
             `UNUSED_VAR ({row_i, col_j})
         `ifdef VX_CFG_TCU_SPARSE_ENABLE
-            wire [FEDP_K-1:0][31:0] a_row, b_col, b_col_dense;
-            wire [TCU_TC_K-1:0][31:0] b_col_sparse, b_col_1, b_col_2;
+            wire [FEDP_K-1:0][31:0] a_row, b_col_dense;
+            wire [TCU_TC_K-1:0][31:0] b_col_1, b_col_2;
         `else
             wire [FEDP_K-1:0][31:0] a_row, b_col;
         `endif
@@ -545,208 +576,44 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
             wire [31:0] c_val = 32'(execute_if.data.rs3_data[row_i * TCU_TC_N + col_j]);
 
-        `ifdef VX_CFG_TCU_SPARSE_ENABLE
-            VX_tcu_sp_mux #(
-                .INSTANCE_ID (INSTANCE_ID),
-                .ROW_IDX     (i),
-                .ROW_STRIDE  (PE_M),
-                .ROW_SELS    (PE_RATIO_M)
-            ) tcu_sp_mux (
-                .row_sel   (slice_m),
-                .fmt_s     (fmt_s),
-                .b_col_in1 (b_col_1),
-                .b_col_in2 (b_col_2),
-                .vld_mask  (vld_meta_block),
-                .b_col_out (b_col_sparse)
-            );
-            for (genvar k_idx = 0; k_idx < FEDP_K; ++k_idx) begin : g_sparse_b_select
-                if (k_idx < TCU_TC_K) begin : g_lo
-                    assign b_col[k_idx] = is_sparse ? b_col_sparse[k_idx] : b_col_dense[k_idx];
-                end else begin : g_hi
-                    assign b_col[k_idx] = is_sparse ? 32'b0 : b_col_dense[k_idx];
-                end
-            end
-
-        `ifdef VX_TCU_LD_TRACE
-            // GATHER trace: GATHER,wid,step_m,step_n,i,k,bword0,bword1,lo,hi,gathered
-            // One line per (i, j, k_idx); emitted only for sparse ops.
-            always @(posedge clk) begin
-                if (array_issue && is_sparse) begin
-                    for (int kk = 0; kk < TCU_TC_K; ++kk) begin
-                        $write("GATHER,%0d,%0d,%0d,%0d,%0d,0x%08h,0x%08h,?,?,0x%08h\n",
-                            execute_if.data.header.wid, step_m, step_n,
-                            row_i, int'(col_j)*TCU_TC_K + kk,
-                            b_col_1[kk], b_col_2[kk], b_col_sparse[kk]);
-                    end
-                end
-            end
-        `endif
-        `endif
-
-        // Dual-side sparse lane mask
-        `ifdef VX_CFG_TCU_TYPE_TFR
-            wire [TCU_MAX_INPUTS-1:0] vld_mask_r;
-        `ifdef VX_CFG_TCU_DSM_ENABLE
-            wire [TCU_MAX_INPUTS-1:0] vld_mask;
-            VX_tcu_dsm #(
-                .N (TCU_TC_K)
-            ) dual_sparse_mask (
-                .clk      (clk),
-                .reset    (reset),
-                .enable   (1'b1),
-                .fmt_s    (fmt_s),
-                .a_row    (a_row),
-                .b_col    (b_col),
-                .vld_mask (vld_mask)
-            );
-            VX_pipe_register #(
-                .DATAW (TCU_MAX_INPUTS)
-            ) pipe_vld_mask (
-                .clk      (clk),
-                .reset    (reset),
-                .enable   (1'b1),
-                .data_in  (vld_mask),
-                .data_out (vld_mask_r)
-            );
-        `else
-            assign vld_mask_r = '1;
-        `endif
-        `endif
-
-            wire [4:0] fmt_s_r, fmt_d_r;
-            wire [FEDP_K-1:0][31:0] a_row_r, b_col_r;
-        `ifdef VX_CFG_TCU_MX_ENABLE
-            wire [FEDP_SF-1:0][7:0] sf_a_r, sf_b_r;
-        `endif
-            wire [31:0] c_val_r;
-
-        `ifdef VX_CFG_TCU_MX_ENABLE
-            VX_pipe_register #(
-                .DATAW (32 + 5 + 5 + FEDP_K * 32 + FEDP_K * 32 + 2 * FEDP_SF * 8)
-            ) pipe_fedp (
-                .clk      (clk),
-                .reset    (reset),
-                .enable   (1'b1),
-                .data_in  ({c_val,   sf_b,   sf_a,   fmt_s,   fmt_d,   b_col,   a_row}),
-                .data_out ({c_val_r, sf_b_r, sf_a_r, fmt_s_r, fmt_d_r, b_col_r, a_row_r})
-            );
-        `else
-            VX_pipe_register #(
-                .DATAW (32 + 5 + 5 + FEDP_K * 32 + FEDP_K * 32)
-            ) pipe_fedp (
-                .clk      (clk),
-                .reset    (reset),
-                .enable   (1'b1),
-                .data_in  ({c_val,   fmt_s,   fmt_d,   b_col,   a_row}),
-                .data_out ({c_val_r, fmt_s_r, fmt_d_r, b_col_r, a_row_r})
-            );
-        `endif
-
-        `ifdef VX_CFG_TCU_TYPE_DPI
-            VX_tcu_fedp_dpi #(
-                .INSTANCE_ID (INSTANCE_ID),
-                .LATENCY (FEDP_LATENCY),
-                .N (FEDP_K),
-                .SF (FEDP_SF)
-            ) fedp (
-                .clk   (clk),
-                .reset (reset),
-                .enable(1'b1),
-                .fmt_s (fmt_s_r),
-                .fmt_d (fmt_d_r),
-                .a_row(a_row_r),
-                .b_col(b_col_r),
-            `ifdef VX_CFG_TCU_MX_ENABLE
-                .sf_a  (sf_a_r),
-                .sf_b  (sf_b_r),
+            VX_tcu_pe #(
+                .INSTANCE_ID  (INSTANCE_ID),
+                .FEDP_K       (FEDP_K),
+                .FEDP_LATENCY (FEDP_LATENCY),
+                .FEDP_SF      (FEDP_SF),
+                .ROW_W        (ROW_W),
+                .COL_W        (COL_W)
+            ) pe (
+                .clk         (clk),
+                .reset       (reset),
+                .fmt_s       (fmt_s),
+                .fmt_d       (fmt_d),
+                .a_row       (a_row),
+            `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                .b_col_dense (b_col_dense),
+                .is_sparse   (is_sparse),
+                .sp_sel      (sp_sel),
+                .b_col_1     (b_col_1),
+                .b_col_2     (b_col_2),
+            `else
+                .b_col_dense (b_col),
             `endif
-                .c_val (c_val_r),
-                .d_val (d_pe[i][j])
-            );
-        `elsif VX_CFG_TCU_TYPE_BHF
-            VX_tcu_fedp_bhf #(
-                .INSTANCE_ID (INSTANCE_ID),
-                .LATENCY (FEDP_LATENCY),
-                .N (FEDP_K)
-            ) fedp (
-                .clk   (clk),
-                .reset (reset),
-                .enable(1'b1),
-                .fmt_s (fmt_s_r),
-                .fmt_d (fmt_d_r),
-                .a_row(a_row_r),
-                .b_col(b_col_r),
-                .c_val (c_val_r),
-                .d_val (d_pe[i][j])
-            );
-        `elsif VX_CFG_TCU_TYPE_FPNEW
-            VX_tcu_fedp_fpnew #(
-                .INSTANCE_ID (INSTANCE_ID),
-                .LATENCY (FEDP_LATENCY),
-                .N (FEDP_K)
-            ) fedp (
-                .clk   (clk),
-                .reset (reset),
-                .enable(1'b1),
-                .fmt_s (fmt_s_r),
-                .fmt_d (fmt_d_r),
-                .a_row (a_row_r),
-                .b_col (b_col_r),
-                .c_val (c_val_r),
-                .d_val (d_pe[i][j])
-            );
-        `elsif VX_CFG_TCU_TYPE_TFR
-            VX_tcu_fedp_tfr #(
-                .INSTANCE_ID (INSTANCE_ID),
-                .LATENCY (FEDP_LATENCY),
-                .N (FEDP_K),
-                .SF (FEDP_SF),
-                .USE_DSP (`VX_CFG_TCU_USE_DSP)
-            ) fedp (
-                .clk   (clk),
-                .reset (reset),
-                .enable(1'b1),
-                .vld_mask(vld_mask_r),
-                .fmt_s (fmt_s_r),
-                .fmt_d (fmt_d_r),
-                .a_row (a_row_r),
-                .b_col (b_col_r),
+                .c_val       (c_val),
             `ifdef VX_CFG_TCU_MX_ENABLE
-                .sf_a  (sf_a_r),
-                .sf_b  (sf_b_r),
+                .sf_a        (sf_a),
+                .sf_b        (sf_b),
             `endif
-                .c_val (c_val_r),
-                .d_val (d_pe[i][j])
+                .array_issue (array_issue),
+                .header      (execute_if.data.header),
+                .step_m      (step_m),
+                .step_n      (step_n),
+                .row_i       (row_i),
+                .col_j       (col_j),
+                .d_val       (d_pe[i][j])
             );
-        `elsif VX_CFG_TCU_TYPE_DSP
-            VX_tcu_fedp_dsp #(
-                .INSTANCE_ID (INSTANCE_ID),
-                .LATENCY (FEDP_LATENCY),
-                .N (FEDP_K)
-            ) fedp (
-                .clk   (clk),
-                .reset (reset),
-                .enable(1'b1),
-                .fmt_s (fmt_s_r),
-                .fmt_d (fmt_d_r),
-                .a_row(a_row_r),
-                .b_col(b_col_r),
-                .c_val (c_val_r),
-                .d_val (d_pe[i][j])
-            );
-        `else
-            VX_tcu_fedp_no_implementation_selected fedp ();
-        `endif
 
         `ifdef DBG_TRACE_TCU
             always @(posedge clk) begin
-                if (array_issue) begin
-                    `TRACE(3, ("%t: %s FEDP-enq: wid=%0d, cta_id=%0d, i=%0d, j=%0d, m=%0d, n=%0d, a_row=", $time, INSTANCE_ID, execute_if.data.header.wid, execute_if.data.header.cta_id, row_i, col_j, step_m, step_n))
-                    `TRACE_ARRAY1D(2, "0x%0h", a_row, FEDP_K)
-                    `TRACE(3, (", b_col="));
-                    `TRACE_ARRAY1D(2, "0x%0h", b_col, FEDP_K)
-                    `TRACE(3, (", c_val=0x%0h (#%0d)\n", c_val, execute_if.data.header.uuid));
-                end
                 if (result_if.valid && result_if.ready) begin
                     for (int s = 0; s < PE_RATIO; ++s) begin
                         automatic int ri = i + PE_M * (s / PE_RATIO_N);

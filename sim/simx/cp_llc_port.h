@@ -26,14 +26,14 @@ namespace vortex {
 // The command processor's DMA port into the last-level cache's client slot.
 // Requests in the IO aperture carry the IO attribute and bypass the cache; a
 // write flagged no-allocate writes around it on a miss. A launch that follows
-// DMA writes first sends an L1-only flush token behind them, which the
-// last-level cache answers once its inputs have drained.
+// DMA writes first sends a device-scope acquire-release flush token behind
+// them, which the last-level cache answers once its inputs have drained.
 class CpLlcPort : public SimObject<CpLlcPort> {
 public:
   using Ptr = std::shared_ptr<CpLlcPort>;
 
-  SimChannel<MemReq> MemReqOut;
-  SimChannel<MemRsp> MemRspIn;
+  SimPortOut<MemReq> MemReqOut;
+  SimPortIn<MemRsp> MemRspIn;
 
   // one 4 KB DMA burst of reads in flight
   static constexpr uint32_t kReadSlots = 4096 / CP_MEM_DATA_SIZE;
@@ -86,6 +86,11 @@ public:
   }
 
 protected:
+  // A fence, a queued request, or a read still to return.
+  bool busy() const {
+    return fencing_ || !queue_.empty() || reads_ != 0;
+  }
+
   void on_reset() {
     queue_.clear();
     free_slots_.clear();
@@ -118,7 +123,7 @@ protected:
       if (!fence_sent_) {
         MemReq token;
         token.flags.flush = 1;
-        token.flags.flush_l1 = 1;
+        token.flags.fence_op = VX_FENCE_ACQ | VX_FENCE_REL;
         token.tag = kFenceTag;
         if (MemReqOut.try_send(token, 1)) {
           DT(3, this->name() << " fence: " << token);
@@ -128,9 +133,6 @@ protected:
       return;
     }
     if (queue_.empty()) {
-      if (reads_ == 0 && MemRspIn.empty()) {
-        this->tick_sleep();
-      }
       return;
     }
     auto& entry = queue_.front();

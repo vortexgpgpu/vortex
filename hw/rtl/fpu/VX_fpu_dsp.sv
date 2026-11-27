@@ -37,7 +37,9 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     input wire [TAG_WIDTH-1:0] tag_in,
 
     input wire [INST_FPU_BITS-1:0] op_type,
-    input wire [INST_FMT_BITS-1:0] fmt,
+    input wire [INST_FMT_BITS-1:0] dst_fmt,
+    input wire [INST_FMT_BITS-1:0] src_fmt,
+    input wire                     op_mod,
     input wire [INST_FRM_BITS-1:0] frm,
 
     input wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0]  dataa,
@@ -85,7 +87,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam FPU_SNORM = 1;
 `endif
 
-    localparam REQ_DATAW = NUM_LANES + TAG_WIDTH + INST_FPU_BITS + INST_FMT_BITS + INST_FRM_BITS + 3 * (NUM_LANES * `VX_CFG_XLEN);
+    localparam REQ_DATAW = NUM_LANES + TAG_WIDTH + INST_FPU_BITS + 2 * INST_FMT_BITS + 1 + INST_FRM_BITS + 3 * (NUM_LANES * `VX_CFG_XLEN);
     localparam RSP_DATAW = (NUM_LANES * `VX_CFG_XLEN) + 1 + $bits(fflags_t) + TAG_WIDTH;
 
     wire [NUM_FPCORES-1:0] per_core_valid_in;
@@ -95,7 +97,9 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [NUM_FPCORES-1:0][NUM_LANES-1:0] per_core_mask_in;
     wire [NUM_FPCORES-1:0][TAG_WIDTH-1:0] per_core_tag_in;
     wire [NUM_FPCORES-1:0][INST_FPU_BITS-1:0] per_core_op_type;
-    wire [NUM_FPCORES-1:0][INST_FMT_BITS-1:0] per_core_fmt;
+    wire [NUM_FPCORES-1:0][INST_FMT_BITS-1:0] per_core_dst_fmt;
+    wire [NUM_FPCORES-1:0][INST_FMT_BITS-1:0] per_core_src_fmt;
+    wire [NUM_FPCORES-1:0]                    per_core_op_mod;
     wire [NUM_FPCORES-1:0][INST_FRM_BITS-1:0] per_core_frm;
     wire [NUM_FPCORES-1:0][NUM_LANES-1:0][`VX_CFG_XLEN-1:0] per_core_dataa;
     wire [NUM_FPCORES-1:0][NUM_LANES-1:0][`VX_CFG_XLEN-1:0] per_core_datab;
@@ -109,8 +113,8 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [NUM_FPCORES-1:0] per_core_ready_out;
 
     // Decode fpu core type
-    wire is_fma64 = FMA64_SPLIT && (op_type[3:2] == 2'(FPU_FMA)) && fmt[0];
-    wire [FPCORES_BITS-1:0] core_select = (op_type == INST_FPU_F2F || op_type == INST_FPU_F2H) ? FPCORES_BITS'(FPU_CVT)
+    wire is_fma64 = FMA64_SPLIT && (op_type[3:2] == 2'(FPU_FMA)) && (dst_fmt == INST_FMT_D);
+    wire [FPCORES_BITS-1:0] core_select = (op_type == INST_FPU_F2F) ? FPCORES_BITS'(FPU_CVT)
                                         : (is_fma64 ? FPCORES_BITS'(FPU_FMA64) : FPCORES_BITS'(op_type[3:2]));
 
     VX_stream_switch #(
@@ -123,7 +127,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         .sel_in    (core_select),
         .valid_in  (valid_in),
         .ready_in  (ready_in),
-        .data_in   ({mask_in, tag_in, fmt, frm, dataa, datab, datac, op_type}),
+        .data_in   ({mask_in, tag_in, dst_fmt, src_fmt, op_mod, frm, dataa, datab, datac, op_type}),
         .data_out  (per_core_data_in),
         .valid_out (per_core_valid_in),
         .ready_out (per_core_ready_in)
@@ -133,7 +137,9 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         assign {
             per_core_mask_in[i],
             per_core_tag_in[i],
-            per_core_fmt[i],
+            per_core_dst_fmt[i],
+            per_core_src_fmt[i],
+            per_core_op_mod[i],
             per_core_frm[i],
             per_core_dataa[i],
             per_core_datab[i],
@@ -151,7 +157,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [NUM_PES_FMA-1:0] pe_enable;
         wire [NUM_PES_FMA-1:0] pe_mask_out;
         wire [NUM_PES_FMA-1:0][(3*`VX_CFG_XLEN)-1:0] pe_data_in;
-        wire [INST_FPU_BITS+INST_FMT_BITS+INST_FRM_BITS-1:0] pe_shared;
+        wire [INST_FPU_BITS+1+INST_FMT_BITS+INST_FRM_BITS-1:0] pe_shared;
         wire [NUM_PES_FMA-1:0][(`FP_FLAGS_BITS+`VX_CFG_XLEN)-1:0] pe_data_out;
         wire [NUM_LANES-1:0][(3*`VX_CFG_XLEN)-1:0] lane_data;
 
@@ -165,11 +171,10 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .LATENCY        (FMA_LATENCY),
             .DATA_IN_WIDTH  (3*`VX_CFG_XLEN),
             .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
-            .SHARED_WIDTH   (INST_FPU_BITS+INST_FMT_BITS+INST_FRM_BITS),
+            .SHARED_WIDTH   (INST_FPU_BITS+1+INST_FMT_BITS+INST_FRM_BITS),
             .TAG_WIDTH      (TAG_WIDTH),
             .PE_REG         (0),
-            .OUT_BUF        (0),
-            .OUT_SKID       (1),
+            .OUT_BUF        (`OUT_BUF_BYPASS),
             .PE_ENABLES     (NUM_PES_FMA)
         ) pe_ser (
             .clk           (clk),
@@ -177,7 +182,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in      (per_core_valid_in[FPU_FMA]),
             .mask_in       (per_core_mask_in[FPU_FMA]),
             .data_in       (lane_data),
-            .shared_in     ({per_core_op_type[FPU_FMA], per_core_fmt[FPU_FMA], per_core_frm[FPU_FMA]}),
+            .shared_in     ({per_core_op_type[FPU_FMA], per_core_op_mod[FPU_FMA], per_core_dst_fmt[FPU_FMA], per_core_frm[FPU_FMA]}),
             .tag_in        (per_core_tag_in[FPU_FMA]),
             .ready_in      (per_core_ready_in[FPU_FMA]),
             .pe_enable     (pe_enable),
@@ -207,10 +212,15 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [NUM_PES_FMA-1:0] fma_pe_ce;
         assign fma_pe_ce = pe_enable;
 
+        wire [INST_FRM_BITS-1:0] pe_frm    = pe_shared[0+:INST_FRM_BITS];
+        wire [INST_FMT_BITS-1:0] pe_fmt    = pe_shared[INST_FRM_BITS+:INST_FMT_BITS];
+        wire                     pe_op_mod = pe_shared[INST_FRM_BITS+INST_FMT_BITS];
+        wire [INST_FPU_BITS-1:0] pe_op     = pe_shared[INST_FRM_BITS+INST_FMT_BITS+1+:INST_FPU_BITS];
+
         // Separate F32 / F64 FMA cores (pure-RTL, mantissa multiply mapped to DSP
-        // via USE_DSP). fmt[0] selects the result; pe_shared is input-aligned, so
-        // delay the selector by FMA latency to line it up with the unit output.
-        wire is_d_in = FMA_HAS_F64 & pe_shared[INST_FRM_BITS+0];
+        // via USE_DSP). The format selects the result; pe_shared is input-aligned,
+        // so delay the selector by FMA latency to line it up with the unit output.
+        wire is_d_in = FMA_HAS_F64 && (pe_fmt == INST_FMT_D);
         wire is_d_fma;
         if (FMA_HAS_F64) begin : g_isd_pipe
             VX_shift_register #(
@@ -243,12 +253,12 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .reset   (reset),
                 .enable  (fma_pe_ce[i]),
                 .mask    (pe_mask_out[i]),
-                .op_type (pe_shared[INST_FRM_BITS+INST_FMT_BITS+:INST_FPU_BITS]),
-                .fmt     (pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
-                .frm     (pe_shared[0+:INST_FRM_BITS]),
-                .dataa   (pe_data_in[i][0+:32]),
-                .datab   (pe_data_in[i][`VX_CFG_XLEN+:32]),
-                .datac   (pe_data_in[i][2*`VX_CFG_XLEN+:32]),
+                .op_type (pe_op),
+                .op_mod  (pe_op_mod),
+                .frm     (pe_frm),
+                .dataa   (fp_unbox_s(64'(pe_data_in[i][0+:`VX_CFG_XLEN]))),
+                .datab   (fp_unbox_s(64'(pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_XLEN]))),
+                .datac   (fp_unbox_s(64'(pe_data_in[i][2*`VX_CFG_XLEN+:`VX_CFG_XLEN]))),
                 .result  (res32),
                 .fflags  (ff32)
             );
@@ -266,9 +276,9 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                     .reset   (reset),
                     .enable  (fma_pe_ce[i]),
                     .mask    (pe_mask_out[i]),
-                    .op_type (pe_shared[INST_FRM_BITS+INST_FMT_BITS+:INST_FPU_BITS]),
-                    .fmt     (pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
-                    .frm     (pe_shared[0+:INST_FRM_BITS]),
+                    .op_type (pe_op),
+                    .op_mod  (pe_op_mod),
+                    .frm     (pe_frm),
                     .dataa   (pe_data_in[i][0+:64]),
                     .datab   (pe_data_in[i][`VX_CFG_XLEN+:64]),
                     .datac   (pe_data_in[i][2*`VX_CFG_XLEN+:64]),
@@ -305,7 +315,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [NUM_PES_FMA64-1:0] pe_enable;
         wire [NUM_PES_FMA64-1:0] pe_mask_out;
         wire [NUM_PES_FMA64-1:0][(3*`VX_CFG_XLEN)-1:0] pe_data_in;
-        wire [INST_FPU_BITS+INST_FMT_BITS+INST_FRM_BITS-1:0] pe_shared;
+        wire [INST_FPU_BITS+1+INST_FRM_BITS-1:0] pe_shared;
         wire [NUM_PES_FMA64-1:0][(`FP_FLAGS_BITS+`VX_CFG_XLEN)-1:0] pe_data_out;
         wire [NUM_LANES-1:0][(3*`VX_CFG_XLEN)-1:0] lane_data;
 
@@ -319,11 +329,10 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .LATENCY        (`VX_CFG_FMA_LATENCY),
             .DATA_IN_WIDTH  (3*`VX_CFG_XLEN),
             .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
-            .SHARED_WIDTH   (INST_FPU_BITS+INST_FMT_BITS+INST_FRM_BITS),
+            .SHARED_WIDTH   (INST_FPU_BITS+1+INST_FRM_BITS),
             .TAG_WIDTH      (TAG_WIDTH),
             .PE_REG         (0),
-            .OUT_BUF        (0),
-            .OUT_SKID       (1),
+            .OUT_BUF        (`OUT_BUF_BYPASS),
             .PE_ENABLES     (NUM_PES_FMA64)
         ) pe_ser (
             .clk           (clk),
@@ -331,7 +340,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in      (per_core_valid_in[FPU_FMA64]),
             .mask_in       (per_core_mask_in[FPU_FMA64]),
             .data_in       (lane_data),
-            .shared_in     ({per_core_op_type[FPU_FMA64], per_core_fmt[FPU_FMA64], per_core_frm[FPU_FMA64]}),
+            .shared_in     ({per_core_op_type[FPU_FMA64], per_core_op_mod[FPU_FMA64], per_core_frm[FPU_FMA64]}),
             .tag_in        (per_core_tag_in[FPU_FMA64]),
             .ready_in      (per_core_ready_in[FPU_FMA64]),
             .pe_enable     (pe_enable),
@@ -368,8 +377,8 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .reset   (reset),
                 .enable  (fma_pe_ce[i]),
                 .mask    (pe_mask_out[i]),
-                .op_type (pe_shared[INST_FRM_BITS+INST_FMT_BITS+:INST_FPU_BITS]),
-                .fmt     (pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
+                .op_type (pe_shared[INST_FRM_BITS+1+:INST_FPU_BITS]),
+                .op_mod  (pe_shared[INST_FRM_BITS]),
                 .frm     (pe_shared[0+:INST_FRM_BITS]),
                 .dataa   (pe_data_in[i][0+:64]),
                 .datab   (pe_data_in[i][`VX_CFG_XLEN+:64]),
@@ -421,7 +430,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .sel_in    (is_sqrt),
             .valid_in  (per_core_valid_in[FPU_DIVSQRT]),
             .ready_in  (per_core_ready_in[FPU_DIVSQRT]),
-            .data_in   ({per_core_mask_in[FPU_DIVSQRT], per_core_tag_in[FPU_DIVSQRT], per_core_fmt[FPU_DIVSQRT], per_core_frm[FPU_DIVSQRT], per_core_dataa[FPU_DIVSQRT], per_core_datab[FPU_DIVSQRT]}),
+            .data_in   ({per_core_mask_in[FPU_DIVSQRT], per_core_tag_in[FPU_DIVSQRT], per_core_dst_fmt[FPU_DIVSQRT], per_core_frm[FPU_DIVSQRT], per_core_dataa[FPU_DIVSQRT], per_core_datab[FPU_DIVSQRT]}),
             .data_out  (path_data_in),
             .valid_out (path_valid_in),
             .ready_out (path_ready_in)
@@ -467,8 +476,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .SHARED_WIDTH   (INST_FMT_BITS+INST_FRM_BITS),
             .TAG_WIDTH      (TAG_WIDTH),
             .PE_REG         (0),
-            .OUT_BUF        (0),
-            .OUT_SKID       (1),
+            .OUT_BUF        (`OUT_BUF_BYPASS),
             .PE_ENABLES     (NUM_PES_DIV)
         ) div_pe_ser (
             .clk           (clk),
@@ -507,6 +515,8 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [NUM_PES_DIV-1:0] div_pe_ce;
         assign div_pe_ce = div_pe_enable;
 
+        wire div_pe_is_s = (div_pe_shared[INST_FRM_BITS+:INST_FMT_BITS] == INST_FMT_S);
+
         for (genvar i = 0; i < NUM_PES_DIV; ++i) begin : g_div_units
             if (`VX_CFG_XLEN > FLEN) begin : g_pad
                 // An FP32-only datapath in a FLEN 64 core NaN-boxes its results.
@@ -524,8 +534,8 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .mask    (div_pe_mask_out[i]),
                 .fmt     (div_pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
                 .frm     (div_pe_shared[0+:INST_FRM_BITS]),
-                .dataa   (div_pe_data_in[i][0+:FLEN]),
-                .datab   (div_pe_data_in[i][`VX_CFG_XLEN+:FLEN]),
+                .dataa   (FLEN'(fp_unbox_fmt(div_pe_data_in[i][0+:`VX_CFG_FLEN], div_pe_is_s))),
+                .datab   (FLEN'(fp_unbox_fmt(div_pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN], div_pe_is_s))),
                 .result  (div_pe_data_out[i][0+:FLEN]),
                 .fflags  (div_pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
             );
@@ -557,8 +567,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .SHARED_WIDTH   (INST_FMT_BITS+INST_FRM_BITS),
             .TAG_WIDTH      (TAG_WIDTH),
             .PE_REG         (0),
-            .OUT_BUF        (0),
-            .OUT_SKID       (1),
+            .OUT_BUF        (`OUT_BUF_BYPASS),
             .PE_ENABLES     (NUM_PES_SQRT)
         ) sqrt_pe_ser (
             .clk           (clk),
@@ -597,6 +606,8 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [NUM_PES_SQRT-1:0] sqrt_pe_ce;
         assign sqrt_pe_ce = sqrt_pe_enable;
 
+        wire sqrt_pe_is_s = (sqrt_pe_shared[INST_FRM_BITS+:INST_FMT_BITS] == INST_FMT_S);
+
         for (genvar i = 0; i < NUM_PES_SQRT; ++i) begin : g_sqrt_units
             if (`VX_CFG_XLEN > FLEN) begin : g_pad
                 // An FP32-only datapath in a FLEN 64 core NaN-boxes its results.
@@ -614,7 +625,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .mask    (sqrt_pe_mask_out[i]),
                 .fmt     (sqrt_pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
                 .frm     (sqrt_pe_shared[0+:INST_FRM_BITS]),
-                .dataa   (sqrt_pe_data_in[i][0+:FLEN]),
+                .dataa   (FLEN'(fp_unbox_fmt(sqrt_pe_data_in[i][0+:`VX_CFG_FLEN], sqrt_pe_is_s))),
                 .result  (sqrt_pe_data_out[i][0+:FLEN]),
                 .fflags  (sqrt_pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
             );
@@ -654,7 +665,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [NUM_PES_CVT-1:0] pe_enable;
         wire [NUM_PES_CVT-1:0] pe_mask_out;
         wire [NUM_PES_CVT-1:0][`VX_CFG_XLEN-1:0] pe_data_in;
-        wire [INST_FPU_BITS+INST_FMT_BITS+INST_FRM_BITS-1:0] pe_shared;
+        wire [INST_FPU_BITS+2*INST_FMT_BITS+INST_FRM_BITS-1:0] pe_shared;
         wire [NUM_PES_CVT-1:0][(`FP_FLAGS_BITS+`VX_CFG_XLEN)-1:0] pe_data_out;
 
         `UNUSED_VAR ({per_core_datab[FPU_CVT], per_core_datac[FPU_CVT]})
@@ -665,11 +676,10 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .LATENCY        (CVT_LATENCY),
             .DATA_IN_WIDTH  (`VX_CFG_XLEN),
             .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
-            .SHARED_WIDTH   (INST_FPU_BITS+INST_FMT_BITS+INST_FRM_BITS),
+            .SHARED_WIDTH   (INST_FPU_BITS+2*INST_FMT_BITS+INST_FRM_BITS),
             .TAG_WIDTH      (TAG_WIDTH),
             .PE_REG         (0),
-            .OUT_BUF        (0),
-            .OUT_SKID       (1),
+            .OUT_BUF        (`OUT_BUF_BYPASS),
             .PE_ENABLES     (NUM_PES_CVT)
         ) pe_ser (
             .clk           (clk),
@@ -677,7 +687,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in      (per_core_valid_in[FPU_CVT]),
             .mask_in       (per_core_mask_in[FPU_CVT]),
             .data_in       (per_core_dataa[FPU_CVT]),
-            .shared_in     ({per_core_op_type[FPU_CVT], per_core_fmt[FPU_CVT], per_core_frm[FPU_CVT]}),
+            .shared_in     ({per_core_op_type[FPU_CVT], per_core_dst_fmt[FPU_CVT], per_core_src_fmt[FPU_CVT], per_core_frm[FPU_CVT]}),
             .tag_in        (per_core_tag_in[FPU_CVT]),
             .ready_in      (per_core_ready_in[FPU_CVT]),
             .pe_enable     (pe_enable),
@@ -700,18 +710,15 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         end
 
         for (genvar i = 0; i < NUM_PES_CVT; ++i) begin : g_units
-            wire [INST_FRM_BITS-1:0] pe_frm = pe_shared[0+:INST_FRM_BITS];
-            wire [INST_FMT_BITS-1:0] pe_fmt = pe_shared[INST_FRM_BITS+:INST_FMT_BITS];
-            wire [INST_FPU_BITS-1:0] pe_op  = pe_shared[INST_FRM_BITS+INST_FMT_BITS+:INST_FPU_BITS];
+            wire [INST_FRM_BITS-1:0] pe_frm     = pe_shared[0+:INST_FRM_BITS];
+            wire [INST_FMT_BITS-1:0] pe_src_fmt = pe_shared[INST_FRM_BITS+:INST_FMT_BITS];
+            wire [INST_FMT_BITS-1:0] pe_dst_fmt = pe_shared[INST_FRM_BITS+INST_FMT_BITS+:INST_FMT_BITS];
+            wire [INST_FPU_BITS-1:0] pe_op      = pe_shared[INST_FRM_BITS+2*INST_FMT_BITS+:INST_FPU_BITS];
 
-            wire is_f2h    = (pe_op == INST_FPU_F2H);
-            wire is_f2f    = (pe_op == INST_FPU_F2F) || is_f2h;
+            wire is_f2f    = (pe_op == INST_FPU_F2F);
             wire is_itof   = pe_op[1] & ~is_f2f;
             wire is_ftoi   = ~pe_op[1] & ~is_f2f;
             wire is_signed = ~pe_op[0];
-            wire is_int64  = pe_fmt[1];
-            wire src_fmt   = (is_f2f && !is_f2h) ? ~pe_fmt[0] : pe_fmt[0]; // F2F: src is the other format
-            wire dst_fmt   = pe_fmt[0];
 
             VX_fcvt_unit #(
                 .LATENCY (CVT_LATENCY),
@@ -731,11 +738,8 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .is_ftoi    (is_ftoi),
                 .is_f2f     (is_f2f),
                 .is_signed  (is_signed),
-                .is_int64   (is_int64),
-                .src_fmt    (src_fmt),
-                .dst_fmt    (dst_fmt),
-                .src_h      (is_f2f && !is_f2h && pe_fmt[1]),
-                .dst_h      (is_f2h),
+                .src_fmt    (pe_src_fmt),
+                .dst_fmt    (pe_dst_fmt),
                 .dataa      (pe_data_in[i][0+:`VX_CFG_XLEN]),
                 .result     (pe_data_out[i][0+:`VX_CFG_XLEN]),
                 .fflags     (pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
@@ -777,8 +781,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .SHARED_WIDTH   (INST_FPU_BITS+INST_FMT_BITS+INST_FRM_BITS),
             .TAG_WIDTH      (TAG_WIDTH),
             .PE_REG         (0),
-            .OUT_BUF        (0),
-            .OUT_SKID       (1),
+            .OUT_BUF        (`OUT_BUF_BYPASS),
             .PE_ENABLES     (NUM_PES_NCP)
         ) pe_ser (
             .clk           (clk),
@@ -786,7 +789,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in      (per_core_valid_in[FPU_NCP]),
             .mask_in       (per_core_mask_in[FPU_NCP]),
             .data_in       (lane_data),
-            .shared_in     ({per_core_op_type[FPU_NCP], per_core_fmt[FPU_NCP], per_core_frm[FPU_NCP]}),
+            .shared_in     ({per_core_op_type[FPU_NCP], per_core_dst_fmt[FPU_NCP], per_core_frm[FPU_NCP]}),
             .tag_in        (per_core_tag_in[FPU_NCP]),
             .ready_in      (per_core_ready_in[FPU_NCP]),
             .pe_enable     (pe_enable),

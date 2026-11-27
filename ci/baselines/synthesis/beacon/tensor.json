@@ -1,13 +1,24 @@
 {
   "tcu": {
+    "accepted": {
+      "against": "2221ee286312a48673d11f32257a664fcfb5a34c",
+      "regressions": [
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d"
+        }
+      ]
+    },
     "clock_mhz": 300,
-    "config_hash": "3d4442eee5f4a8cf",
+    "config_hash": "05869d786de11e57",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE",
     "dut": "tcu",
     "result": {
       "bram": 0.0,
-      "build_time_s": 35,
-      "deep_endpoints": 2422,
+      "build_time_s": 50,
+      "deep_endpoints": 2307,
       "deepest_paths": [
         "25  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[6]",
         "25  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[9]",
@@ -20,34 +31,36 @@
         "25  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[16]",
         "25  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[17]"
       ],
-      "dsp": 769,
-      "endpoints": 44118,
+      "dsp": 513,
+      "endpoints": 41865,
       "env": {
-        "circt": "CIRCT 892a65a01",
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
         "device": "xcu55c-fsvh2892-2L-e",
-        "foldsim": "foldsim d8350bc0f",
         "xlen": 32
       },
-      "ff": 47095,
+      "ff": 44482,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 119887,
+      "lut": 117210,
       "lutram": 2083,
       "max_levels": 25,
-      "pred_fmax_mhz": 277.7,
+      "pred_fmax_mhz": 277.6,
       "risk_endpoints": 17,
+      "tied_bits": 0,
+      "tied_ports": [],
       "units": {
         "tcu_shared/wgmma": 10,
-        "tcu_shared/wgmma/tbuf/bbuf": 10,
-        "tcu_shared/wgmma/tbuf/g_abufs_*_abuf": 10,
+        "tcu_shared/wgmma/tbuf/bbuf": 16,
+        "tcu_shared/wgmma/tbuf/g_abufs_*_abuf": 11,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core": 10,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_fedp/pipe_acc": 15,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_fedp/pipe_aln/g_merged_pipe_merged": 9,
-        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_fedp/pipe_mul/g_merged_pipe_merged": 12,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_fedp/pipe_mul/g_merged_pipe_merged": 11,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_fedp/pipe_norm_round": 25,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_fedp/shared_mul/g_mul_f8_sf_*_mul_f8/g_lane_*_pipe_ctrl": 8,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_fedp/shared_mul/pipe_seam": 13,
-        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pipe_fedp": 8,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pipe_fedp": 9,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/landq_credits": 12,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue": 11,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue/g_depth_n_dp_ram": 9,
@@ -55,19 +68,19 @@
         "tcu_unit/lane_dispatch/g_blocks_*_buf_out/g_eb2_stream_buffer": 10
       },
       "uram": 0,
-      "watch_endpoints": 13538,
+      "watch_endpoints": 13718,
       "watch_levels": 8
     }
   },
   "tensor": {
     "clock_mhz": 250,
-    "config_hash": "f4269536f1b2647b",
+    "config_hash": "8879cc0588d4ab38",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "tensor",
     "result": {
       "bram": 114.5,
-      "build_time_s": 86,
-      "deep_endpoints": 4737,
+      "build_time_s": 65,
+      "deep_endpoints": 4761,
       "deepest_paths": [
         "25  g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[14]",
         "25  g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[17]",
@@ -81,21 +94,44 @@
         "25  g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_1.fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_1.fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[18]"
       ],
       "dsp": 267,
-      "endpoints": 170624,
+      "endpoints": 170669,
       "env": {
-        "circt": "CIRCT 892a65a01",
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
         "device": "xcu55c-fsvh2892-2L-e",
-        "foldsim": "foldsim d8350bc0f",
         "xlen": 32
       },
-      "ff": 161523,
+      "ff": 161545,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 260189,
-      "lutram": 12672,
+      "lut": 259890,
+      "lutram": 12675,
       "max_levels": 25,
       "pred_fmax_mhz": 253.4,
       "risk_endpoints": 411,
+      "tied_bits": 4,
+      "tied_ports": [
+        {
+          "bits": 1,
+          "port": "g_cores_0.mem_unit.dcr_flush_if_req",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "g_cores_1.mem_unit.dcr_flush_if_req",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_req_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_rsp_ready",
+          "width": 1
+        }
+      ],
       "units": {
         "dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 9,
         "dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 9,
@@ -162,7 +198,7 @@
         "l2cache/g_cache_cache/g_core_req_skid_*_req_skid": 9
       },
       "uram": 0,
-      "watch_endpoints": 26226,
+      "watch_endpoints": 26352,
       "watch_levels": 8
     }
   }

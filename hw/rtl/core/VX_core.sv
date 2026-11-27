@@ -145,7 +145,7 @@ import VX_tcu_pkg::*;
     VX_dcr_flush_if dcr_flush_if();
     VX_dcr_flush_if dcr_flush_dcache_if();
     VX_dcr_flush_if dcr_flush_icache_if();
-    wire dcr_flush_l1_only;
+    fence_op_t dcr_flush_op;
 
     // the in-core global-store path is empty
     wire mem_unit_empty = (& lsu_store_empty);
@@ -214,7 +214,7 @@ import VX_tcu_pkg::*;
         .dcr_bus_if (dcr_bus_if),
         .dcr_csr_if (dcr_csr_if),
         .dcr_flush_if(dcr_flush_if),
-        .flush_l1_only(dcr_flush_l1_only)
+        .flush_op   (dcr_flush_op)
     );
 
     wire sched_busy;
@@ -269,7 +269,7 @@ import VX_tcu_pkg::*;
         .clk          (clk),
         .reset        (reset),
         .dcr_flush_if (dcr_flush_icache_if),
-        .l1_only      (dcr_flush_l1_only),
+        .flush_op     (dcr_flush_op),
         .core_bus_if  (flush_core_if),
         .cache_bus_if (icache_bus_if[0])
     );
@@ -303,6 +303,9 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][INST_SFU_BITS-1:0] satp_wr_op;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_src;
 `endif
+    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_mtvec;
+    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] mtvec_wr_valid;
+    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec_wr_data;
 
     cta_bcast_t cta_bcast;
 
@@ -333,6 +336,9 @@ import VX_tcu_pkg::*;
         .satp_wr_op     (satp_wr_op),
         .satp_wr_src    (satp_wr_src),
     `endif
+        .mtvec          (sched_mtvec),
+        .mtvec_wr_valid (mtvec_wr_valid),
+        .mtvec_wr_data  (mtvec_wr_data),
         .busy           (sched_busy)
     );
 
@@ -359,8 +365,9 @@ import VX_tcu_pkg::*;
     ) block_rtu_bus_if[`VX_CFG_NUM_SFU_BLOCKS]();
 `endif
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_exec_valid, tcu_exec_ready;
-    tcu_execute_t                     tcu_exec_data [`VX_CFG_NUM_TCU_BLOCKS];
+    VX_execute_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) tcu_exec_if [`VX_CFG_NUM_TCU_BLOCKS] ();
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data;
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data;
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_tbuf_ready;
@@ -394,9 +401,7 @@ import VX_tcu_pkg::*;
         .tcu_perf         (tcu_perf),
     `endif
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
-        .exec_valid       (tcu_exec_valid),
-        .exec_ready       (tcu_exec_ready),
-        .exec_data        (tcu_exec_data),
+        .exec_if          (tcu_exec_if),
         .tbuf_rs1_data    (tcu_tbuf_rs1_data),
         .tbuf_rs2_data    (tcu_tbuf_rs2_data),
         .tbuf_ready_eff   (tcu_tbuf_ready),
@@ -473,6 +478,9 @@ import VX_tcu_pkg::*;
                 .satp_wr_op           (satp_wr_op[i]),
                 .satp_wr_src          (satp_wr_src[i]),
             `endif
+                .mtvec                (sched_mtvec[i]),
+                .mtvec_wr_valid       (mtvec_wr_valid[i]),
+                .mtvec_wr_data        (mtvec_wr_data[i]),
             `ifdef PERF_ENABLE
                 .lsu_perf_rd_req_fire (lsu_perf_rd_req_fire[i]),
                 .lsu_perf_wr_req_fire (lsu_perf_wr_req_fire[i]),
@@ -496,9 +504,7 @@ import VX_tcu_pkg::*;
                 .rtu_bus_if           (block_rtu_bus_if[i]),
             `endif
             `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                .tcu_exec_valid       (tcu_exec_valid[i]),
-                .tcu_exec_ready       (tcu_exec_ready[i]),
-                .tcu_exec_data        (tcu_exec_data[i]),
+                .tcu_exec_if          (tcu_exec_if[i]),
                 .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data[i]),
                 .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data[i]),
                 .tcu_tbuf_ready       (tcu_tbuf_ready[i]),
@@ -570,6 +576,9 @@ import VX_tcu_pkg::*;
             .satp_wr_op           (satp_wr_op),
             .satp_wr_src          (satp_wr_src),
         `endif
+            .mtvec                (sched_mtvec),
+            .mtvec_wr_valid       (mtvec_wr_valid),
+            .mtvec_wr_data        (mtvec_wr_data),
             .fs_branch            (fs_branch),
             .fs_wctl              (fs_wctl),
             .fs_dvstack_wid       (fs_dvstack_wid),
@@ -716,9 +725,7 @@ import VX_tcu_pkg::*;
                     .rtu_bus_if           (block_rtu_bus_if[i]),
                 `endif
                 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                    .tcu_exec_valid       (tcu_exec_valid[i]),
-                    .tcu_exec_ready       (tcu_exec_ready[i]),
-                    .tcu_exec_data        (tcu_exec_data[i]),
+                    .tcu_exec_if          (tcu_exec_if[i]),
                     .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data[i]),
                     .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data[i]),
                     .tcu_tbuf_ready       (tcu_tbuf_ready[i]),
@@ -794,9 +801,7 @@ import VX_tcu_pkg::*;
                 .sched_csr_if         (sched_csr_if),
 
             `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                .tcu_exec_valid       (tcu_exec_valid),
-                .tcu_exec_ready       (tcu_exec_ready),
-                .tcu_exec_data        (tcu_exec_data),
+                .tcu_exec_if          (tcu_exec_if),
                 .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data),
                 .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data),
                 .tcu_tbuf_ready       (tcu_tbuf_ready),
@@ -857,7 +862,7 @@ import VX_tcu_pkg::*;
     `endif
         .lsu_dcache_bus_if (lsu_dcache_bus_if),
         .dcr_flush_if    (dcr_flush_dcache_if),
-        .flush_l1_only   (dcr_flush_l1_only),
+        .flush_op        (dcr_flush_op),
         .dcache_bus_if   (dcache_bus_if),
         .busy            (mem_unit_busy)
     );

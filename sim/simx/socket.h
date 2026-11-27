@@ -59,8 +59,9 @@ public:
 #endif
   };
 
-  std::vector<SimChannel<MemReq>> mem_req_out;
-  std::vector<SimChannel<MemRsp>> mem_rsp_in;
+  // The registered stages of the socket's memory ports.
+  std::vector<SimPortOut<MemReq>*> mem_req_out;
+  std::vector<SimPortIn<MemRsp>*>  mem_rsp_in;
 
   Socket(const SimContext& ctx,
          const char* name,
@@ -92,7 +93,7 @@ public:
   // Forwarded cache flush (write-back eviction walk). The walk is a no-op
   // on write-through caches (`Cache::flush_begin` early-exits); forwarding
   // ensures a future write-back config exercises the same code path.
-  void dcache_flush_begin(bool l1_only);
+  void dcache_flush_begin(uint32_t fence_op);
   bool dcache_flush_done() const;
   void icache_flush_begin();
   bool icache_flush_done() const;
@@ -116,8 +117,8 @@ public:
 #ifdef SIMX_SOCKET_UNIT_MMU
   // Unit MMU: its miss/fill link to the cluster TLB, and the device satp
   // (Cluster::set_mmu_satp), which flushes its TLB on an actual change.
-  SimChannel<TlbReq>& tlb_miss_out();
-  SimChannel<TlbRsp>& tlb_fill_in();
+  SimPortOut<TlbReq>& tlb_miss_out();
+  SimPortIn<TlbRsp>& tlb_fill_in();
   void set_satp(uint64_t satp);
 #endif
 

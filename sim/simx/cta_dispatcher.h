@@ -46,12 +46,13 @@ struct cta_warp_record_t {
 class CtaDispatcher : public SimObject<CtaDispatcher> {
 public:
   // Launch-lane endpoint (capacity 1): the CTA the KMU has committed to this
-  // core. An unadmitted CTA stays here, holding the lane's credit.
-  SimChannel<kmu_req_t> bus_in;
+  // core. An unadmitted CTA stays here, holding the lane's credit; the core
+  // reads it, and admits it from within its own tick.
+  SimPortIn<kmu_req_t> bus_in;
 
   // Credit return to the KMU: one message per admitted CTA, so launch pacing
   // rests on explicit slot accounting rather than transport back-pressure.
-  SimChannel<uint8_t> credit_out;
+  SimPortOut<uint8_t> credit_out;
 
   CtaDispatcher(const SimContext& ctx, const char* name, Core* core);
   ~CtaDispatcher();
@@ -102,18 +103,19 @@ private:
   mutable bool lmem_overrun_reported_;
 
   // Fixed-stride slot allocation. Every resident CTA gets LMEM base
-  // slot × stride, where stride = align(lmem_size, MEM_BLOCK_SIZE) is uniform
+  // slot × stride, where stride = lmem_slot_pitch(lmem_size) is uniform
   // within a kernel. The occupancy bound floor(capacity/stride) (capped at
   // NUM_WARPS) replaces the byte ring's free_size accounting, so no wrap or
-  // padding arithmetic is needed. Slots are allocated round-robin via a tail
-  // pointer and freed when the retirement of a CTA's last warp lands.
+  // padding arithmetic is needed. A CTA alone in its cluster takes the lowest
+  // free slot, a cluster a window from a round-robin tail pointer; a slot frees
+  // when the retirement of its CTA's last warp lands.
   std::vector<uint32_t> slot_rem_warps_;  // remaining active warps; slot free when 0
   // Warp retirements on their way to the slot table: {slot, cycle it lands}.
   std::vector<std::pair<uint32_t, uint64_t>> retiring_;
   // Reverse lookup: wid → slot index
   std::vector<uint32_t> wid_to_slot_;
-  uint32_t  tail_slot_;   // next slot to allocate (round-robin over usable slots)
-  uint32_t  admit_wait_ = 0; // cycles the head has waited (registered admission)
+  uint32_t  tail_slot_;   // next cluster slot (round-robin over usable slots)
+  uint32_t  win_k_;       // size of the last cluster window, 0 if it was clamped
 
   // Currently-in-flight CTA (being dispatched warp-rank by warp-rank)
   bool      has_cta_;

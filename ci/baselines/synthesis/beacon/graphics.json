@@ -1,41 +1,79 @@
 {
   "gfx": {
     "clock_mhz": 250,
-    "config_hash": "d39e5baadbeea03c",
+    "config_hash": "5084f817b43a8bcd",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "gfx",
     "result": {
       "bram": 183.5,
-      "build_time_s": 166,
-      "deep_endpoints": 1824,
+      "build_time_s": 125,
+      "deep_endpoints": 1707,
       "deepest_paths": [
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[0]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[1]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[2]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[3]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[4]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[5]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[6]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[7]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[8]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[9]"
+        "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/g1_idx.d[4]",
+        "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/lvl_q_arr.ra[4]",
+        "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/sp_q_arr.ra[4]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[16]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[24]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[25]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[26]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[27]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[28]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[29]"
       ],
       "dsp": 1140,
-      "endpoints": 314111,
+      "endpoints": 314280,
       "env": {
-        "circt": "CIRCT 892a65a01",
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
         "device": "xcu55c-fsvh2892-2L-e",
-        "foldsim": "foldsim d8350bc0f",
         "xlen": 32
       },
-      "ff": 400294,
+      "ff": 400445,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 319621,
+      "lut": 318978,
       "lutram": 14119,
-      "max_levels": 20,
+      "max_levels": 19,
       "pred_fmax_mhz": 264.7,
       "risk_endpoints": 474,
+      "tied_bits": 1071,
+      "tied_ports": [
+        {
+          "bits": 533,
+          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_req_data",
+          "width": 636
+        },
+        {
+          "bits": 533,
+          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_4_req_data",
+          "width": 636
+        },
+        {
+          "bits": 1,
+          "port": "graphics.cluster_id",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_0_arm_data",
+          "width": 120
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_0_req_data",
+          "width": 550
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_1_arm_data",
+          "width": 120
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_1_req_data",
+          "width": 550
+        }
+      ],
       "units": {
         "g_rtu_core_*_rtu_core": 10,
         "g_rtu_core_*_rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 10,
@@ -44,8 +82,8 @@
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo": 8,
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 9,
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo/pending_size": 9,
-        "g_rtu_core_*_rtu_core/scheduler/ctx_arbiter": 20,
-        "g_rtu_core_*_rtu_core/scheduler/ctx_store": 14,
+        "g_rtu_core_*_rtu_core/scheduler/ctx_arbiter": 18,
+        "g_rtu_core_*_rtu_core/scheduler/ctx_store": 13,
         "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe": 12,
         "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe/sr_corner": 12,
         "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe/sr_tag": 8,
@@ -72,7 +110,7 @@
         "graphics/g_om_steer_*_steer_pending": 9,
         "graphics/g_raster_core_*_raster_core/packer": 8,
         "graphics/g_raster_core_*_raster_core/raster_mem": 14,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz": 16,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz": 14,
         "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/pipe_reg": 9,
         "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/quad_evaluator/pipe_reg": 12,
         "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/tile_evaluator/g_fifo_queue_*_fifo_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 8,
@@ -129,51 +167,99 @@
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 10
       },
       "uram": 0,
-      "watch_endpoints": 17383,
+      "watch_endpoints": 16218,
       "watch_levels": 8
     }
   },
   "gfxvm": {
     "clock_mhz": 250,
-    "config_hash": "dda6e15b71ddde55",
+    "config_hash": "bfe27014952a572d",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "gfxvm",
     "result": {
       "bram": 183.5,
-      "build_time_s": 160,
-      "deep_endpoints": 2841,
+      "build_time_s": 135,
+      "deep_endpoints": 1858,
       "deepest_paths": [
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[0]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[1]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[2]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[3]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[4]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[5]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[6]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[7]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[8]",
-        "20  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[9]"
+        "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/g1_idx.d[4]",
+        "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/lvl_q_arr.ra[4]",
+        "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/sp_q_arr.ra[4]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[16]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[24]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[25]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[26]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[27]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[28]",
+        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[29]"
       ],
       "dsp": 1140,
-      "endpoints": 328768,
+      "endpoints": 328940,
       "env": {
-        "circt": "CIRCT 892a65a01",
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
         "device": "xcu55c-fsvh2892-2L-e",
-        "foldsim": "foldsim d8350bc0f",
         "xlen": 32
       },
-      "ff": 415143,
+      "ff": 415297,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 330969,
+      "lut": 330311,
       "lutram": 14557,
-      "max_levels": 20,
-      "pred_fmax_mhz": 263.0,
-      "risk_endpoints": 480,
+      "max_levels": 19,
+      "pred_fmax_mhz": 255.6,
+      "risk_endpoints": 472,
+      "tied_bits": 1073,
+      "tied_ports": [
+        {
+          "bits": 533,
+          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_req_data",
+          "width": 636
+        },
+        {
+          "bits": 533,
+          "port": "ummu.core_bus_if_2_req_data",
+          "width": 636
+        },
+        {
+          "bits": 1,
+          "port": "graphics.cluster_id",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "l2cache.core_bus_if_3_req_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "l2cache.core_bus_if_3_rsp_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_0_arm_data",
+          "width": 120
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_0_req_data",
+          "width": 550
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_1_arm_data",
+          "width": 120
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_1_req_data",
+          "width": 550
+        }
+      ],
       "units": {
-        "<top>": 11,
-        "cmmu": 11,
-        "cmmu/g_pipe_*_out_pipe/g_eb2_stream_buffer": 16,
+        "<top>": 8,
+        "cmmu": 9,
+        "cmmu/g_pipe_*_out_pipe/g_eb2_stream_buffer": 14,
         "cmmu/tlb/cam": 12,
         "cmmu/tlb/mshr": 12,
         "cmmu/tlb/mshr/reqpool": 10,
@@ -184,8 +270,8 @@
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo": 8,
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 9,
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo/pending_size": 9,
-        "g_rtu_core_*_rtu_core/scheduler/ctx_arbiter": 20,
-        "g_rtu_core_*_rtu_core/scheduler/ctx_store": 14,
+        "g_rtu_core_*_rtu_core/scheduler/ctx_arbiter": 18,
+        "g_rtu_core_*_rtu_core/scheduler/ctx_store": 13,
         "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe": 12,
         "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe/sr_corner": 12,
         "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe/sr_tag": 8,
@@ -212,7 +298,7 @@
         "graphics/g_om_steer_*_steer_pending": 9,
         "graphics/g_raster_core_*_raster_core/packer": 8,
         "graphics/g_raster_core_*_raster_core/raster_mem": 14,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz": 16,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz": 14,
         "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/pipe_reg": 9,
         "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/quad_evaluator/pipe_reg": 12,
         "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/tile_evaluator/g_fifo_queue_*_fifo_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 8,
@@ -227,14 +313,14 @@
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/valid_store": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 10,
-        "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 12,
+        "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 9,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr/mshr_store": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex228": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 10,
-        "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 12,
+        "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
         "l2cache/g_cache_cache/g_banks_*_bank": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
@@ -263,33 +349,33 @@
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex228": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 10,
-        "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 12,
+        "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr/mshr_store": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex228": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 10,
-        "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 12,
-        "ummu": 11,
-        "ummu/g_pipe_*_out_pipe/g_eb2_stream_buffer": 14,
-        "ummu/tlb/cam": 13,
+        "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
+        "ummu": 8,
+        "ummu/g_pipe_*_out_pipe/g_eb2_stream_buffer": 12,
+        "ummu/tlb/cam": 12,
         "ummu/tlb/mshr": 12,
         "ummu/tlb/mshr/reqpool": 10
       },
       "uram": 0,
-      "watch_endpoints": 18775,
+      "watch_endpoints": 17576,
       "watch_levels": 8
     }
   },
   "om": {
     "clock_mhz": 300,
-    "config_hash": "77548cea392ad6f4",
+    "config_hash": "313db8246ed39b0f",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "om",
     "result": {
       "bram": 0.0,
-      "build_time_s": 15,
+      "build_time_s": 10,
       "deep_endpoints": 96,
       "deepest_paths": [
         "13  om_core/om_dcr/rt_dcrs[28] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[6]",
@@ -306,19 +392,32 @@
       "dsp": 10,
       "endpoints": 5135,
       "env": {
-        "circt": "CIRCT 892a65a01",
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
         "device": "xcu55c-fsvh2892-2L-e",
-        "foldsim": "foldsim d8350bc0f",
         "xlen": 32
       },
       "ff": 4456,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 5702,
+      "lut": 4880,
       "lutram": 367,
       "max_levels": 13,
       "pred_fmax_mhz": 364.6,
       "risk_endpoints": 0,
+      "tied_bits": 3,
+      "tied_ports": [
+        {
+          "bits": 2,
+          "port": "om_core.om_bus_if_req_data",
+          "width": 59
+        },
+        {
+          "bits": 1,
+          "port": "om_core.dcr_bus_if_req_data",
+          "width": 45
+        }
+      ],
       "units": {
         "om_core": 8,
         "om_core/mem_req_buf/g_ebN_fifo_queue/pending_size": 8,
@@ -335,12 +434,12 @@
   },
   "raster": {
     "clock_mhz": 300,
-    "config_hash": "d7eb4dbaa81c9162",
+    "config_hash": "22cd275cd57e1338",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "raster",
     "result": {
       "bram": 8.0,
-      "build_time_s": 15,
+      "build_time_s": 10,
       "deep_endpoints": 49,
       "deepest_paths": [
         "14  raster_core/raster_dcr/dcrs[0] -> raster_core/raster_mem/mem_req_addr.d[24]",
@@ -357,9 +456,9 @@
       "dsp": 14,
       "endpoints": 12264,
       "env": {
-        "circt": "CIRCT 892a65a01",
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
         "device": "xcu55c-fsvh2892-2L-e",
-        "foldsim": "foldsim d8350bc0f",
         "xlen": 32
       },
       "ff": 12083,
@@ -370,6 +469,19 @@
       "max_levels": 14,
       "pred_fmax_mhz": 332.9,
       "risk_endpoints": 0,
+      "tied_bits": 2,
+      "tied_ports": [
+        {
+          "bits": 1,
+          "port": "raster_core.dcr_bus_if_req_data",
+          "width": 45
+        },
+        {
+          "bits": 1,
+          "port": "raster_core.instance_idx",
+          "width": 1
+        }
+      ],
       "units": {
         "raster_core/packer": 8,
         "raster_core/raster_mem": 14,
@@ -385,31 +497,31 @@
   },
   "rtu": {
     "clock_mhz": 300,
-    "config_hash": "192a0f6be80d47c0",
+    "config_hash": "a55ab5fc9a763d9c",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "rtu",
     "result": {
       "bram": 16.5,
-      "build_time_s": 45,
-      "deep_endpoints": 861,
+      "build_time_s": 30,
+      "deep_endpoints": 813,
       "deepest_paths": [
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[0]",
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[1]",
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[2]",
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[3]",
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[4]",
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[5]",
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[6]",
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[7]",
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[8]",
-        "15  rtu_core/scheduler/yld_q[0] -> rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[9]"
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[32]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[33]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[34]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[35]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[36]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[37]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[38]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[39]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[40]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[41]"
       ],
       "dsp": 140,
       "endpoints": 77820,
       "env": {
-        "circt": "CIRCT 892a65a01",
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
         "device": "xcu55c-fsvh2892-2L-e",
-        "foldsim": "foldsim d8350bc0f",
         "xlen": 32
       },
       "ff": 170567,
@@ -418,15 +530,17 @@
       "lut": 130242,
       "lutram": 1945,
       "max_levels": 15,
-      "pred_fmax_mhz": 304.5,
+      "pred_fmax_mhz": 312.7,
       "risk_endpoints": 0,
+      "tied_bits": 0,
+      "tied_ports": [],
       "units": {
         "rtu_core": 10,
         "rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 9,
         "rtu_core/scheduler": 14,
         "rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 10,
         "rtu_core/scheduler/commit_fifo/pending_size": 8,
-        "rtu_core/scheduler/ctx_arbiter": 15,
+        "rtu_core/scheduler/ctx_arbiter": 14,
         "rtu_core/scheduler/ctx_store": 13,
         "rtu_core/scheduler/g_box_pe_box_pe": 12,
         "rtu_core/scheduler/g_box_pe_box_pe/sr_corner": 12,
@@ -436,18 +550,18 @@
         "rtu_core/scheduler/window_store": 8
       },
       "uram": 0,
-      "watch_endpoints": 2352,
+      "watch_endpoints": 1559,
       "watch_levels": 8
     }
   },
   "tex": {
     "clock_mhz": 300,
-    "config_hash": "c5618d37aa830fc6",
+    "config_hash": "20f38cf1124cb9a6",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "tex",
     "result": {
       "bram": 0.0,
-      "build_time_s": 60,
+      "build_time_s": 50,
       "deep_endpoints": 0,
       "deepest_paths": [
         "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[831]",
@@ -464,9 +578,9 @@
       "dsp": 896,
       "endpoints": 97089,
       "env": {
-        "circt": "CIRCT 892a65a01",
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT ab733d13d",
         "device": "xcu55c-fsvh2892-2L-e",
-        "foldsim": "foldsim d8350bc0f",
         "xlen": 32
       },
       "ff": 96949,
@@ -477,6 +591,14 @@
       "max_levels": 11,
       "pred_fmax_mhz": 292.6,
       "risk_endpoints": 2,
+      "tied_bits": 1,
+      "tied_ports": [
+        {
+          "bits": 1,
+          "port": "tex_core.dcr_bus_if_req_data",
+          "width": 45
+        }
+      ],
       "units": {
         "tex_core/tex_addr/pipe_reg0": 10,
         "tex_core/tex_addr/pipe_reg1": 11,
