@@ -168,6 +168,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **CP event slots off the bus word's first lane.** `CMD_EVENT_WAIT` compared, and `CMD_EVENT_SIGNAL` wrote, the low 8 bytes of
+  the 512-bit bus word whatever the slot's address, but AXI carries a narrow transfer on the byte lanes of its address: a wait on a
+  slot at offset 8 of a line compared another word and never matched, and a signal there overwrote the line's first word. The
+  runtime's own event slots were line-aligned, so nothing hit it until swap chains waited on the second word of the display's
+  vblank record (FIFO present hung on kriasim). `VX_cp_event_unit` now selects and strobes the slot's lane, with the polled word
+  registered before the compare. The xrtsim/kriasim AXI memory models, which slid such data down to lane 0, keep byte lanes too.
+  Covered by `hw/unittest/cp_event`.
 - **TEX with fewer lanes than threads.** `VX_lane_gather` rebuilds an instruction from its per-lane packets in issue order, but the
   texture core completes requests out of order (a cache hit overtakes a miss), so with `VX_CFG_NUM_SFU_LANES` below the thread count
   some threads received other threads' texels (`gfx_draw3d` rendered black texels on rtlsim). `VX_tex_unit` now restores issue order
