@@ -8,6 +8,9 @@
 # Tops are the same hw/unittest/*/VX_*_top.sv wrappers the Xilinx gate
 # synthesizes, so both gates measure the same modules and a divergence between
 # them is meaningful rather than an artefact of two DUT lists.
+#
+# Optional: <dut>_CLOCKS, the DUT's clock ports besides clk as <port>=<MHz>,
+# each constrained asynchronous to clk (project.sdc), as in the Xilinx catalog.
 
 DUTS := cache core lmem tcu gfx gfxvm tex raster om rtu dxa tfu vm tensor top vortex display
 
@@ -62,6 +65,8 @@ raster_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_RASTER_
 display_TOP := VX_display_top
 display_INC := -I$(UNITTEST_DIR)/display -I$(VORTEX_HOME)/hw/rtl/display -I$(VORTEX_HOME)/hw/rtl/mem
 display_CFG := -DVX_CFG_DISPLAY_ENABLE
+# The pixel clock, at the fastest mode the Kria platform drives (1080p60).
+display_CLOCKS := vid_clk=148.5
 
 om_TOP := VX_om_core_top
 om_INC := -I$(UNITTEST_DIR)/om_core

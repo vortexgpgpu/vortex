@@ -23,7 +23,8 @@ import re
 import sys
 
 COLUMNS = ("top", "clock_mhz", "fmax_mhz", "wns_ns", "tns_ns", "cell_area_um2",
-           "seq_area_um2", "sram_area_um2", "cell_count", "power_mw")
+           "seq_area_um2", "sram_area_um2", "cell_count", "power_mw",
+           "aux_wns_ns")
 
 
 def read(path):
@@ -93,6 +94,9 @@ def main(argv=None):
     if row["wns_ns"] is None:
         row["wns_ns"] = slack(os.path.join(rpt, "wns.rpt"))
     row["tns_ns"] = slack(os.path.join(rpt, "tns.rpt"))
+    # The worst slack of the design's other clocks (EXTRA_CLOCKS), each at a
+    # fixed period; with them, worst_slack.rpt is the target clock's alone.
+    row["aux_wns_ns"] = slack(os.path.join(rpt, "aux_slack.rpt"))
 
     # Achieved frequency from the constrained period and its worst slack. A
     # positive WNS means the design closed with margin, so Fmax is above target;

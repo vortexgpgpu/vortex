@@ -320,9 +320,12 @@ class Xilinx(Tool):
     gate = "fpga_gate"
     flow = "hw/syn/xilinx/dut"
 
+    # aux_wns_ns: the worst slack of the DUT's other clocks (catalog
+    # <dut>_CLOCKS), absent without them.
     metrics = ("fmax_mhz", "wns_ns", "lut", "lutram", "ff", "bram", "uram",
-               "dsp", "build_time_s")
-    # Fmax is held to the build's clock target (gate()'s BELOW TARGET check).
+               "dsp", "aux_wns_ns", "build_time_s")
+    # Fmax is held to the build's clock target (gate()'s BELOW TARGET check),
+    # and the other clocks to their fixed periods (AUX CLOCK).
     gated = ("lut",)
     area = "lut"
     budget_key = "lut_budget"
@@ -438,7 +441,8 @@ class Yosys(Tool):
     top_var = "_TOP"
 
     metrics = ("fmax_mhz", "wns_ns", "tns_ns", "cell_area_um2", "seq_area_um2",
-               "sram_area_um2", "cell_count", "power_mw", "build_time_s")
+               "sram_area_um2", "cell_count", "power_mw", "aux_wns_ns",
+               "build_time_s")
     # Fmax is held to the build's clock target (gate()'s BELOW TARGET check),
     # not to its baseline. ABC maps against that target (-D) and spends any
     # slack beyond it recovering area, so above the target Fmax moves with
@@ -1672,6 +1676,13 @@ def gate(result, env, args, gated, tool):
             reasons.append("fmax_mhz: %.1f MHz vs %g MHz target (%.1f%% below, "
                            "tolerance %.0f%%) -- BELOW TARGET"
                            % (fmax, target, 100 * shortfall, 100 * tol))
+
+    # A DUT's other clocks run at the fixed frequency of the interface they
+    # drive (a pixel clock), not at a target Fmax: any negative slack fails.
+    aux = result["metrics"].get("aux_wns_ns")
+    if aux is not None and aux < 0:
+        reasons.append("aux_wns_ns: %.3f ns -- a clock of the DUT's <dut>_CLOCKS "
+                       "misses its fixed period, AUX CLOCK" % aux)
 
     if not reasons:
         return ("XPASS", ["known issue no longer reproduces -- clear "
