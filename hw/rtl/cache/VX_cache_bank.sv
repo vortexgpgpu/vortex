@@ -106,10 +106,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 );
     localparam PIPELINE_STAGES = LATENCY;
     localparam PIPE_EX = LATENCY - 2;       // extra data-deferral stages (0 = classic 2-stage)
-    // mem-req queue depth (pow2): max of pipeline floor (2*PIPELINE) and writeback reservation (MSHR), plus MREQ_SIZE extra slots.
-    // A writeback cache emits an eviction request alongside the fill on a dirty miss, so up to MSHR_SIZE writebacks can
-    // enqueue at once (one per outstanding miss); reserving MSHR_SIZE slots keeps the queue from stalling the fill drain that frees them.
-    localparam MREQ_QUEUE_SIZE = 1 << `CLOG2(`MAX(2 * PIPELINE_STAGES, WRITEBACK ? MSHR_SIZE : 0) + MREQ_SIZE);
+    // mem-req queue depth (pow2): max of pipeline floor (2*PIPELINE) and, for a writeback cache, room for MSHR_SIZE
+    // misses and for a pipeline of sector writebacks, plus MREQ_SIZE extra slots. A writeback cache reserves each
+    // pending fill's writeback room in this queue (g_mreq_resv), so the fills that free it are never refused.
+    localparam MREQ_QUEUE_SIZE = 1 << `CLOG2(`MAX(2 * PIPELINE_STAGES, WRITEBACK ? `MAX(MSHR_SIZE, (PIPELINE_STAGES + 2) * `CS_SECTORS_PER_LINE) : 0) + MREQ_SIZE);
     // core-rsp queue depth (pow2): registered-skid minimum (2) plus CRSQ_SIZE extra slots
     localparam CRSQ_QUEUE_SIZE = 1 << `CLOG2(2 + CRSQ_SIZE);
     `STATIC_ASSERT(LATENCY >= 2, ("invalid parameter: cache bank LATENCY must be >= 2"))
@@ -193,7 +193,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire mshr_valid_empty;
     wire mshr_probe_pending_ld, mshr_probe_pending_amo;
     wire mshr_any_ld, mshr_any_amo, mshr_persist_ld, mshr_persist_amo;
-    wire mreq_queue_empty, mreq_queue_alm_full;
+    wire mreq_queue_empty, mreq_queue_alm_full, mreq_queue_full;
+    // admission limit for work that queues memory requests (see g_mreq_resv)
+    wire mreq_resv_alm_full;
     wire [`CS_LINE_ADDR_WIDTH-1:0] mem_rsp_addr;
     wire [`UP(`CS_SECTOR_SEL_BITS)-1:0] mem_rsp_sector; // sector this fill installs
     wire [MSHR_ADDR_WIDTH-1:0] mshr_alloc_id, mshr_previd;
@@ -400,10 +402,11 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     `UNUSED_VAR ({lz_st1, lz_stc.is_lazy})
     wire park_sel     = (LAZY_FETCH != 0) && chain_partial && mshr_dequeue_reads;
     wire refetch_hold = st0.req.valid && st0.req.is_fill && refetch_st0;
-    // The chain's head waits out a refetch at S0, and a head that would park
-    // waits for memory-request room; nothing else is selected meanwhile. Built
-    // from registers only and applied at the MSHR output, off the dequeue cone.
-    wire replay_block = refetch_hold || (park_sel && mreq_queue_alm_full);
+    // The chain's head waits out a refetch at S0; nothing else is selected
+    // meanwhile. A head that parks needs no room: its refetch is on its chain's
+    // reservation (g_mreq_resv). Built from registers only and applied at the
+    // MSHR output, off the dequeue cone.
+    wire replay_block = refetch_hold;
 
     // A fill starts a replay chain, and a chain carries at most one AMO (no
     // request enters behind a pending AMO), so a fill waits until the AMO
@@ -430,17 +433,17 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 
     assign replay_ready   = replay_grant && ~fwd_head && ~replay_link_hold && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
     assign mem_rsp_ready  = fill_grant && ~fwd_pending && ~replay_link_hold && ~amo_wbq_full && ~refetch_inflight
-                         && ~replay_block && ~(WRITEBACK && mreq_queue_alm_full) && ~pipe_stall;
-    assign flush_ready    = flush_grant && ~(WRITEBACK && mreq_queue_alm_full) && ~pipe_stall;
+                         && ~replay_block && ~pipe_stall;
+    assign flush_ready    = flush_grant && ~(WRITEBACK && mreq_resv_alm_full) && ~pipe_stall;
     // a core request may become a write-miss root, which pushes to lazyq.
-    wire   creq_alm_full  = mreq_queue_alm_full || lazyq_alm_full || replay_block;
+    wire   creq_alm_full  = mreq_resv_alm_full || lazyq_alm_full || replay_block;
     // A queued AMO result drains through the core-request slot, while a full
     // AMO writeback queue holds off the fills that drain the lazy queue. So
     // the writeback is not held to the lazy queue's pipeline reservation when
     // the pipe is empty: then only the writeback itself can push, and a free
     // slot is room enough.
     wire   lazyq_wb_block = lazyq_alm_full && (pipe_inflight || lazyq_full);
-    wire   amo_wb_alm_full = mreq_queue_alm_full || lazyq_wb_block || replay_block;
+    wire   amo_wb_alm_full = mreq_resv_alm_full || lazyq_wb_block || replay_block;
     assign core_req_ready = creq_grant && ~creq_alm_full && ~mshr_alm_full && ~pipe_stall
                          && ~amo_commit_busy && ~req_input_defer;
 
@@ -1505,7 +1508,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `UNUSED_PIN (onehot_out)
     );
     wire [SEC-1:0] wb_sec_oh = SEC'(1) << wb_sector;
-    wire wb_beat_accept = is_wb_beat && ~mreq_queue_alm_full;
+    // the beat's slot is reserved (g_mreq_resv): it needs only a free one
+    wire wb_beat_accept = is_wb_beat && ~mreq_queue_full;
     wire [SEC-1:0] wb_mask_nxt = wb_beat_accept ? (wb_mask_cur & ~wb_sec_oh) : wb_mask_cur;
     assign wb_hold = (| wb_mask_nxt); // beats remain after this cycle -> hold stC
     always @(posedge clk) begin
@@ -1582,6 +1586,94 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             assign mreq_queue_push   = fill_req_push || wa_req_push || wb_beat_accept;
             assign mreq_queue_addr   = is_wb_beat ? wb_mreq_addr : rd_mreq_addr;
             assign mreq_queue_rw     = is_wb_beat || write_around_stc;
+
+            // A fill must be taken whatever memory does with this queue: memory
+            // may hold back new requests until its responses are taken (a read
+            // waits for a tag, which only a delivered response frees), so a fill
+            // that waited for queue room could wait forever behind requests that
+            // cannot leave. A fill's writeback room (SEC beats) is therefore
+            // reserved when its request is queued or its root enters the lazy
+            // queue, and released when the fill commits; each queued write holds
+            // its own slot until it leaves. The reservation bounds the occupancy,
+            // and the work that queues requests is admitted against it.
+            //
+            // A chain that may park (one a data-less fill or an evicted refetch
+            // starts) keeps the reservation of the fill that started it, and its
+            // parked head's refetch takes it over: the head cannot wait for room,
+            // since it holds off the fills that free room.
+            if (1) begin : g_mreq_resv
+                localparam RESV_W     = `CLOG2(MREQ_QUEUE_SIZE + SEC + 1) + 1;
+                localparam RESV_LIMIT = MREQ_QUEUE_SIZE - (PIPELINE_STAGES + 1) * SEC;
+                `STATIC_ASSERT(RESV_LIMIT >= 0, ("invalid parameter: memory request queue below the writeback reservation"))
+                wire root_push = fill_req_push || ((lazy_alloc_stc || refetch_loop_stc) && ~pipe_stall);
+                reg  held_r, hold_d, rel_d;
+                // a parked head's refetch is on its chain's reservation
+                wire fill_resv = root_push && ~park_stc;
+                wire fill_done = stC.req.valid && stC.req.is_fill && ~stC.req.is_passthru_fill && ~pipe_stall;
+                wire wr_push   = wa_req_push || wb_beat_accept;
+                wire wr_pop    = mreq_queue_pop && mem_req_rw;
+
+                // The chain's hold follows chain_partial (same update), less the
+                // park that takes it when it fires (a fill may start the next
+                // chain before the park reaches stC). Its count changes apply a
+                // cycle later: a hold moves the starting fill's reservation, which
+                // that fill releases at stC no earlier, and a late release only
+                // delays. A park never fires with a fill or a refetch hold.
+                wire part_we  = fill_fire || (refetch_hold && ~pipe_stall);
+                wire part_val = fill_fire ? (lazy_fire && ~mshr_fill_refetch) : fill_evicted_st0;
+                always @(posedge clk) begin
+                    if (reset) begin
+                        held_r <= 1'b0;
+                        hold_d <= 1'b0;
+                        rel_d  <= 1'b0;
+                    end else begin
+                        held_r <= part_we ? part_val : (held_r && ~park_fire);
+                        hold_d <= part_we && part_val && ~held_r;
+                        rel_d  <= part_we && ~part_val && held_r;
+                    end
+                end
+
+                reg [RESV_W-1:0] resv_r;
+                reg resv_alm_full_r;
+                // registered terms first, so the late stC events only select
+                wire [RESV_W-1:0] resv_b = resv_r + (hold_d ? RESV_W'(SEC) : RESV_W'(0))
+                                                  - (rel_d  ? RESV_W'(SEC) : RESV_W'(0));
+                // The next count and flag for each of the cycle's possible
+                // changes, so the late stC events only select.
+                wire [3:0]  resv_ev = {fill_resv, wr_push, fill_done, wr_pop};
+                wire [15:0][RESV_W-1:0] resv_by_ev;
+                wire [15:0] resv_af_by_ev;
+                for (genvar e = 0; e < 16; ++e) begin : g_resv_ev
+                    localparam integer DELTA = (((e & 8) != 0) ? SEC : 0) + (((e & 4) != 0) ? 1 : 0)
+                                             - (((e & 2) != 0) ? SEC : 0) - (((e & 1) != 0) ? 1 : 0);
+                    localparam integer TH = RESV_LIMIT - DELTA;
+                    assign resv_by_ev[e] = resv_b + RESV_W'(DELTA);
+                    if (TH < 0) begin : g_always
+                        assign resv_af_by_ev[e] = 1'b1;
+                    end else begin : g_cmp
+                        assign resv_af_by_ev[e] = (resv_b > RESV_W'(TH));
+                    end
+                end
+                wire [RESV_W-1:0] resv_n = resv_by_ev[resv_ev];
+                always @(posedge clk) begin
+                    if (reset) begin
+                        resv_r          <= '0;
+                        resv_alm_full_r <= 1'b0;
+                    end else begin
+                        resv_r          <= resv_n;
+                        resv_alm_full_r <= resv_af_by_ev[resv_ev];
+                    end
+                end
+                assign mreq_resv_alm_full = resv_alm_full_r;
+                // a hold is counted before the fill it moves releases, so the
+                // count may lead the reservations by one chain's SEC
+                `RUNTIME_ASSERT (resv_r <= RESV_W'(MREQ_QUEUE_SIZE + SEC), ("%t: %s memory request reservation out of range: %0d", $time, INSTANCE_ID, resv_r))
+                `RUNTIME_ASSERT (~(mreq_queue_push && mreq_queue_full), ("%t: %s memory request queue overflow", $time, INSTANCE_ID))
+                `RUNTIME_ASSERT (~(park_fire && ~held_r), ("%t: %s parked head without its chain's reservation", $time, INSTANCE_ID))
+                `RUNTIME_ASSERT (~(park_fire && part_we), ("%t: %s park with a fill or a refetch hold", $time, INSTANCE_ID))
+                `UNUSED_VAR (mreq_queue_alm_full)
+            end
+
             if (WRITE_AROUND != 0) begin : g_wa_data
                 wire [LINE_SIZE-1:0] full_byteen;
                 VX_demux #(
@@ -1622,10 +1714,13 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             assign mreq_queue_rw = stC.req.rw;
             assign mreq_queue_data = {`CS_WORDS_PER_SECTOR{word_stc}};
             assign mreq_queue_byteen = (stC.req.rw || is_amo_fwd_st1) ? sec_byteen : {SECTOR_SIZE{1'b1}};
+            // no fill writes back: the occupancy alone bounds the queue
+            assign mreq_resv_alm_full = mreq_queue_alm_full;
             `UNUSED_VAR ({is_wb_beat, wb_beat_accept, wb_mreq_addr, wb_data_sec, wb_byteen_sec, wb_sector, evict_addr_stc, stC.lk.evict_tag, stC.lk.is_dirty, stC.lk.evict_dirty_mask, write_around_stc})
         end
     end else begin : g_mreq_queue_ro
         assign mreq_queue_push = (do_read_stc && ~stC.lk.is_hit && ~stC.lk.mshr_pending) && ~pipe_stall;
+        assign mreq_resv_alm_full = mreq_queue_alm_full;
         assign mreq_queue_addr = rd_mreq_addr;
         assign mreq_queue_rw = 0;
         assign mreq_queue_data = '0;
@@ -1655,7 +1750,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .data_out ({mem_req_rw, mem_req_addr, mem_req_byteen, mem_req_data, mem_req_tag, mem_req_attr}),
         .empty    (mreq_queue_empty),
         .alm_full (mreq_queue_alm_full),
-        `UNUSED_PIN (full),
+        .full     (mreq_queue_full),
         `UNUSED_PIN (alm_empty),
         `UNUSED_PIN (size)
     );

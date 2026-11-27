@@ -16,7 +16,7 @@ TESTS := \
     dxa_copy dxa_copy_mcast dxa_kmajor_check dxa_lane                 \
     async_barrier async_gbarrier gbar_phase bar_slot_phase packld wgather wsync quad_lod \
     occupancy multikernel reopen module_reload code_window single_cta \
-    flush_coherence lazy_fetch sector_merge raw_order cache_ways chase \
+    flush_coherence lazy_fetch sector_merge raw_order cache_ways chase wb_drain \
     vm_test vm_fault vm_stress trap_illegal
 
 # --- common exclude list ---------------------------------------------
