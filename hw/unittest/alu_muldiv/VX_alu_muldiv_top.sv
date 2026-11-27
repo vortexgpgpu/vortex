@@ -35,10 +35,15 @@ module VX_alu_muldiv_top import VX_gpu_pkg::*; #(
     output wire [31:0]                           out_tag,
     output wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] out_data
 );
-    VX_execute_if #(.data_t (alu_execute_t)) execute_if();
-    VX_result_if  #(.data_t (alu_result_t))  result_if();
+    VX_execute_if #(
+        .NUM_LANES (NUM_LANES)
+    ) execute_if();
+    VX_result_if #(
+        .NUM_LANES (NUM_LANES)
+    ) result_if();
 
-    alu_execute_t exe;
+    typedef execute_if.data_t exec_data_t;
+    exec_data_t exe;
     always @(*) begin
         exe = '0;
         exe.header.PC   = PC_BITS'(in_tag);

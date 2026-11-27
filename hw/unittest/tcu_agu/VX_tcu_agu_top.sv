@@ -55,16 +55,26 @@ module VX_tcu_agu_top import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 );
     VX_lsu_sched_if client_if();
 
-    tcu_execute_t ld_data;
+    VX_execute_if #(
+        .NUM_LANES (NUM_LANES)
+    ) ld_if();
+    VX_result_if #(
+        .NUM_LANES (NUM_LANES)
+    ) result_if();
+
+    typedef ld_if.data_t ld_data_t;
+    ld_data_t ld_data;
     always_comb begin
         ld_data = '0;
         ld_data.header.wid = ld_wid;
         ld_data.op_args.tcu.fmt_d = ld_slot;
         ld_data.rs1_data[0] = ld_addr;
     end
+    assign ld_if.valid = ld_valid;
+    assign ld_if.data  = ld_data;
+    assign ld_ready    = ld_if.ready;
 
     wire [TCU_BLOCK_CAP-1:0][31:0] meta_wr_data_w;
-    tcu_result_t result_data;
 
     VX_tcu_agu #(
         .INSTANCE_ID ("agu"),
@@ -72,23 +82,21 @@ module VX_tcu_agu_top import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     ) agu (
         .clk          (clk),
         .reset        (reset),
-        .ld_valid     (ld_valid),
-        .ld_data      (ld_data),
-        .ld_ready     (ld_ready),
+        .ld_if        (ld_if),
         .client_if    (client_if),
         .meta_wr_en   (meta_wr_en),
         .meta_wr_wid  (meta_wr_wid),
         .meta_wr_idx  (meta_wr_idx),
         .meta_wr_mask (meta_wr_mask),
         .meta_wr_data (meta_wr_data_w),
-        .result_valid (result_valid),
-        .result_data  (result_data),
-        .result_ready (result_ready)
+        .result_if    (result_if)
     );
 
     assign meta_wr_data = meta_wr_data_w;
-    assign result_wid   = result_data.header.wid;
-    `UNUSED_VAR (result_data)
+    assign result_valid    = result_if.valid;
+    assign result_wid      = result_if.data.header.wid;
+    assign result_if.ready = result_ready;
+    `UNUSED_VAR (result_if.data)
 
     assign req_valid = client_if.req_valid;
     assign req_rw    = client_if.req_data.rw;
