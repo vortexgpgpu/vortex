@@ -505,6 +505,7 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
         cp_axi_host ();
 
     wire cp_interrupt;
+    wire [63:0] cp_cycle;   // CP_CYCLE, the display engine's timestamps
 
     // With several memory ports the CP's device master enters the
     // last-level cache's client slot when the configuration has one; with a
@@ -524,7 +525,8 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
                              dbg_host_aw_count}),
         .dbg_host_r_counts ({12'b0, dbg_host_r_count, dbg_host_ar_count}),
         .gpu_if     (cp_gpu_if),
-        .irq        (cp_interrupt)
+        .irq        (cp_interrupt),
+        .cycle      (cp_cycle)
     );
 
     // ---- CP host-memory master → m_axi_host AFU port ----
@@ -594,6 +596,7 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
     wire [VX_DCR_DATA_WIDTH-1:0] disp_rsp_data;
 `else
     wire dcr_is_disp = 1'b0;
+    `UNUSED_VAR (cp_cycle)
 `endif
     assign dcr_req_valid = cp_gpu_if.dcr_req_valid && !dcr_is_disp;
     assign dcr_req_rw    = cp_gpu_if.dcr_req_rw;
@@ -678,6 +681,7 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
         .mmio_rsp_valid (disp_mmio_rsp_valid),
         .mmio_rsp_data  (disp_mmio_rsp_data),
         .interrupt      (disp_interrupt),
+        .timestamp      (cp_cycle),
         .axi_m          (disp_axi),
         .vid_clk        (vid_clk),
         .vid_reset      (vid_reset),

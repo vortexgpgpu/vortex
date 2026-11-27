@@ -104,6 +104,8 @@ module VX_cp_axil_regfile_top
   endgenerate
 
   wire q_clear_ack_arr [NUM_QUEUES];
+  wire [63:0] cycle;
+  `UNUSED_VAR (cycle)
 
   VX_cp_axil_regfile #(.NUM_QUEUES(NUM_QUEUES), .ADDR_W(ADDR_W)) u_dut (
     .clk            (clk),
@@ -117,6 +119,7 @@ module VX_cp_axil_regfile_top
     .last_dcr_rsp   (32'd0),
     .q_state        (q_state_arr),
     .satp           (satp),
+    .cycle          (cycle),
     .q_reset_pulse  (q_reset_arr),
     .dbg_host_w_counts (32'd0),
     .dbg_host_r_counts (32'd0),

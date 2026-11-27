@@ -38,6 +38,8 @@ module VX_display_top import VX_gpu_pkg::*; #(
     output wire                         mmio_rsp_valid,
     output wire [VX_DCR_DATA_WIDTH-1:0] mmio_rsp_data,
     output wire                         disp_irq,
+    // the timebase the engine stamps (a free-running clk counter, as CP_CYCLE)
+    output wire [63:0]                  cycle,
 
     output wire                         m_axi_awvalid,
     input  wire                         m_axi_awready,
@@ -78,6 +80,16 @@ module VX_display_top import VX_gpu_pkg::*; #(
         .ID_W   (ID_W)
     ) axi ();
 
+    reg [63:0] cycle_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            cycle_r <= '0;
+        end else begin
+            cycle_r <= cycle_r + 64'd1;
+        end
+    end
+    assign cycle = cycle_r;
+
     VX_display #(
         .ADDR_W     (ADDR_W),
         .WORD_W     (DATA_W),
@@ -99,6 +111,7 @@ module VX_display_top import VX_gpu_pkg::*; #(
         .mmio_rsp_valid (mmio_rsp_valid),
         .mmio_rsp_data  (mmio_rsp_data),
         .interrupt      (disp_irq),
+        .timestamp      (cycle_r),
         .axi_m          (axi),
         .vid_clk        (vid_clk),
         .vid_reset      (vid_reset),
