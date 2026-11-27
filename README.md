@@ -53,6 +53,7 @@ Vortex news can be found on its [website](https://vortexgpgpu.github.io/index.ht
     - Xilinx Alveo U50, U55C, U250, U280
     - Xilinx Alveo V80 (Versal, via the SLASH platform — see [setup guide](docs/xilinx_slash_setup.md))
     - Xilinx Versal VCK5000
+    - AMD Kria KV260 (Zynq UltraScale+, with HDMI/DisplayPort output — see [setup guide](docs/kria_setup.md))
 
 ## Directory structure
 
