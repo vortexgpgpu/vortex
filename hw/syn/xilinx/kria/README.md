@@ -61,7 +61,9 @@ asynchronous clock groups. The routed design's `report_cdc` is
 - "1-bit unknown" (CDC-1) and "multi-bit unknown" (CDC-4) endpoints only on
   the display mode registers (timing, format, polarity, border). These
   registers are quasi-static: the driver writes them while the engine is
-  disabled.
+  disabled, and the pixel side captures them only while it is disabled
+  (enable-qualified, so Vivado reports most of those endpoints as safe: 177
+  of 203 safe, 26 unknown, none unsafe).
 
 ## The AFU top is a module reference
 

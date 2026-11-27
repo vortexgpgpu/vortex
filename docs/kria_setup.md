@@ -126,12 +126,14 @@ make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=tcu \
   CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_NUM_FPU_LANES=4 \
            -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4"
 make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=gfxtex \
+  IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt \
   CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_SFU_LANES=1"
 make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=gfx \
+  IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt \
   CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE"
 ```
 
-Each takes about 70 minutes and leaves a Kria app in
+Each takes 30 to 70 minutes and leaves a Kria app in
 `<PREFIX>_kv260_hw/bin/`:
 
 | File | What |
@@ -145,9 +147,9 @@ The images:
 
 | Image | GPU | LUTs | Timing | For |
 |---|---|---|---|---|
-| `tcu` | 1 core, 4 warps × 8 threads, tensor core (fp16 → fp32), display | 73 % | met at 200 MHz | demo 1 |
+| `tcu` | 1 core, 4 warps × 8 threads, tensor core (fp16 → fp32), display | 74 % | met at 200 MHz (thin) | demo 1 |
 | `gfxtex` | 1 core, 4 warps × 4 threads, RASTER + OM + TEX (one SFU lane), display | 79 % | met at 200 MHz (thin) | demo 2 |
-| `gfx` | 1 core, 4 warps × 4 threads, RASTER + OM (texturing in software), display | 72 % | met at 200 MHz (thin) | demo 2 with software texturing |
+| `gfx` | 1 core, 4 warps × 4 threads, RASTER + OM (texturing in software), display | 73 % | met at 200 MHz | demo 2 with software texturing |
 
 The ray-tracing unit does not fit the K26 beside the rest of the GPU and is not
 part of the Kria port.

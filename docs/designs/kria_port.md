@@ -374,10 +374,10 @@ Vortex equivalent of the pipe CRCs that IGT uses on KMS drivers.
 
 | Measure | Value |
 |---|---|
-| Beacon logic depth (display DUT) | 9 levels max; nothing at 12 or more. The deepest are the 32-bit next-address adders of the burst planner |
-| Beacon area | 4.5K LUTs, of which 2.3K is the line buffer placed as distributed RAM; Vivado puts it in block RAM |
-| Vivado, routed in the KV260 images | about 940 LUTs and 7.5 BRAM36 (the line buffer in block RAM) |
-| `report_cdc` | pixel → AFU clock: 74 endpoints, all Safe; AFU → pixel: 29 Safe and 81 Unknown, every Unknown one a mode register (format, timing, polarity, border), captured by the pixel side only while the engine is disabled; the 5 `ASYNC_REG` synchronizers recognized |
+| Beacon logic depth (display DUT) | 9 levels max; nothing at 12 or more. The deepest are the burst planner's length and next-address logic |
+| Beacon area | 4.9K LUTs, of which 2.3K is the line buffer placed as distributed RAM; Vivado puts it in block RAM |
+| Vivado, routed in the KV260 images | about 1.3K LUTs and 7.5 BRAM36 (the line buffer in block RAM) |
+| `report_cdc` | pixel → AFU clock: 74 endpoints, all Safe; AFU → pixel: 203 endpoints, 177 Safe (the enable-qualified mode capture among them), 26 Unknown, 0 Unsafe, every Unknown one a mode register the pixel side captures only while the engine is disabled; the 5 `ASYNC_REG` synchronizers recognized |
 | Unit test | [`hw/unittest/display`](../../hw/unittest/display): two unrelated clocks (periods 10 and 13), an AXI memory model with variable latency, a video sink checking line length and vsync width |
 
 Beacon's v3.0.3 CIRCT read-retiming pass assumes a memory's reads are on its
@@ -654,18 +654,19 @@ clock, 148.5 MHz pixel clock:
 
 | Image | GPU (`CONFIGS` beyond the card's) | LUT | FF | BRAM36 | DSP | WNS kernel / pixel |
 |---|---|---|---|---|---|---|
-| `tcu` | `EXT_TCU_ENABLE NUM_THREADS=8 NUM_FPU_LANES=4 FDIV_PE_RATIO=4 FSQRT_PE_RATIO=4` | 85,855 (73.3 %) | 90,488 | 59.5 | 72 | +0.117 / +0.978 ns |
-| `gfx` | `EXT_RASTER_ENABLE EXT_OM_ENABLE` (TEX in software) | 84,620 (72.3 %) | 114,826 | 85.5 | 64 | +0.010 / +0.842 ns |
-| `gfxtex` | `EXT_RASTER_ENABLE EXT_OM_ENABLE EXT_TEX_ENABLE NUM_SFU_LANES=1` | 92,176 (78.7 %) | 122,323 | 94.5 | 112 | +0.022 / +1.134 ns |
+| `tcu` | `EXT_TCU_ENABLE NUM_THREADS=8 NUM_FPU_LANES=4 FDIV_PE_RATIO=4 FSQRT_PE_RATIO=4` | 86,618 (74.0 %) | 91,026 | 59.5 | 72 | +0.021 / +1.131 ns |
+| `gfx` | `EXT_RASTER_ENABLE EXT_OM_ENABLE` (TEX in software) | 85,302 (72.8 %) | 115,267 | 85.5 | 64 | +0.069 / +1.426 ns |
+| `gfxtex` | `EXT_RASTER_ENABLE EXT_OM_ENABLE EXT_TEX_ENABLE NUM_SFU_LANES=1` | 92,782 (79.2 %) | 122,771 | 94.5 | 112 | +0.014 / +0.719 ns |
 
 The `tcu` image shares one FPU lane per four threads (the FP divide and square
 root at a quarter rate): on simx, sgemm_tcu fp16→fp32 at 256³ takes 1.905M cycles,
 2.1× faster than 4 threads and within 0.3 % of 8 threads with a full FPU, for
-about 12K LUTs less. The `gfx` and `gfxtex` margins are thin (`gfx` closes
-after post-route physical optimization); a later RTL change may need
-`IMPL_STRATEGY` or a lower `KERNEL_FREQ`. `report_cdc` is the same on all
-three: the 81 "unknown" kernel→pixel endpoints all start at mode registers,
-which the pixel side captures only while the engine is disabled.
+about 12K LUTs less. All three margins are thin: the critical paths are in the
+core (the data cache's MSHR address match, the instruction cache's tag-to-data
+path), 12 route-dominated levels. `gfx` and `gfxtex` close with
+`IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt` (with the default strategy
+they missed by about 0.1 ns); a later change may need it on `tcu` too, or a
+lower `KERNEL_FREQ`. `report_cdc` is the same on all three (§3.8).
 
 **Hardware texturing** fits with one SFU lane (`NUM_SFU_LANES=1`): the TEX
 unit then serves one lane per cycle and the texture core shrinks from 17.6K to
