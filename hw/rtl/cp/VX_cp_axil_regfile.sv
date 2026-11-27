@@ -83,6 +83,8 @@ module VX_cp_axil_regfile
 
   // CP_SATP: page-table root of the DMA's device operands.
   output wire [63:0]                satp,
+  // The free-running CP_CYCLE counter, the device's timebase.
+  output wire [63:0]                cycle,
 
   // One-cycle reset pulse per queue when the host writes Q_CONTROL.reset.
   output logic                      q_reset_pulse [NUM_QUEUES],
@@ -126,6 +128,7 @@ module VX_cp_axil_regfile
   logic [63:0] r_satp;
   assign satp = r_satp;
   logic [63:0] r_cycle_count;
+  assign cycle = r_cycle_count;
 
   always_ff @(posedge clk) begin
     if (reset) r_cycle_count <= '0;

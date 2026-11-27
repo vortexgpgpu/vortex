@@ -111,7 +111,10 @@ module VX_cp_core
   // One-cycle pulse after any queue retires a command (drives the
   // platform irq pin). Named `irq` rather than `interrupt` because the
   // latter is a SystemVerilog reserved keyword (Verilator SYMRSVDWORD).
-  output wire                       irq
+  output wire                       irq,
+
+  // CP_CYCLE, the device's timebase (the display engine's timestamps).
+  output wire [63:0]                cycle
 );
 
   // Host xbar sources: fetch[NUM_QUEUES] + completion + DMA(host side).
@@ -170,6 +173,7 @@ module VX_cp_core
     .last_dcr_rsp   (dcr_last_rsp_data),
     .q_state        (q_state),
     .satp           (cp_satp),
+    .cycle          (cycle),
     .q_reset_pulse  (q_reset_pulse),
     .q_clear_ack    (q_clear),
     .dbg_host_w_counts (dbg_host_w_counts),

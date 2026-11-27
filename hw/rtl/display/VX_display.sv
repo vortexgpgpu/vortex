@@ -19,7 +19,12 @@
 //
 // A flip armed by a write of FB_ADDR0 takes effect, with the pitch written
 // before it, at the next vblank, where
-// the fetch restarts at the first line of the active frame. Bursts still in
+// the fetch restarts at the first line of the active frame. With
+// FLIP_CTRL.immediate set when it is armed, it takes effect instead at the next
+// line the fetch starts: that line and the rest of the frame come from the new
+// base at the same line offset and pitch, so the frame tears at a line
+// boundary. The vblank record and the FLIP_CYCLE / VBLANK_CYCLE registers time
+// both kinds of flip with `timestamp` (the CP's CP_CYCLE counter). Bursts still in
 // flight for the previous frame are dropped on return, and the pixel side
 // drops words up to the first one of a frame, so the stream realigns at every
 // frame even after an underflow. Words also carry the enable epoch, and
@@ -58,6 +63,9 @@ module VX_display import VX_gpu_pkg::*; #(
     // a pending vblank the driver enabled; a level
     output wire                         interrupt,
 
+    // the device timebase (CP_CYCLE), on clk
+    input  wire [63:0]                  timestamp,
+
     VX_mem_axi_if.master                axi_m,
 
     input  wire                         vid_clk,
@@ -89,6 +97,8 @@ module VX_display import VX_gpu_pkg::*; #(
     reg        vsync_high_r;
     reg [63:0] fb_pending_r;
     reg        armed_r;
+    reg        armed_imm_r;     // the armed flip is immediate
+    reg        flip_imm_r;      // FLIP_CTRL[0]
     reg [31:0] pitch_r;
     reg [15:0] hdisplay_r, htotal_r, hsync_start_r, hsync_end_r;
     reg [15:0] vdisplay_r, vtotal_r, vsync_start_r, vsync_end_r;
@@ -107,8 +117,11 @@ module VX_display import VX_gpu_pkg::*; #(
     reg        has_frame_r;
     reg [31:0] crc_r;
     reg [31:0] underflow_r;
+    reg [63:0] vblank_cycle_r;
+    reg [63:0] flip_cycle_r;
 
     wire        vblank_ev;
+    wire        imm_take;       // the fetch takes the armed immediate flip
     wire [31:0] vid_crc;
     wire [31:0] vid_underflow;
 
@@ -131,6 +144,8 @@ module VX_display import VX_gpu_pkg::*; #(
             vsync_high_r  <= 1'b0;
             fb_pending_r  <= '0;
             armed_r       <= 1'b0;
+            armed_imm_r   <= 1'b0;
+            flip_imm_r    <= 1'b0;
             pitch_r       <= '0;
             hdisplay_r    <= '0;
             htotal_r      <= '0;
@@ -150,6 +165,8 @@ module VX_display import VX_gpu_pkg::*; #(
             has_frame_r   <= 1'b0;
             crc_r         <= '0;
             underflow_r   <= '0;
+            vblank_cycle_r <= '0;
+            flip_cycle_r  <= '0;
         end else begin
             if (acc_wr && acc_addr == VX_DCR_ADDR_WIDTH'(`VX_DCR_DISP_IRQ_STATUS) && acc_data[0]) begin
                 irq_status_r <= 1'b0;
@@ -159,12 +176,22 @@ module VX_display import VX_gpu_pkg::*; #(
                 frame_count_r <= frame_count_r + 32'd1;
                 crc_r         <= vid_crc;
                 underflow_r   <= vid_underflow;
+                vblank_cycle_r <= timestamp;
                 if (armed_r) begin
                     active_addr_r  <= fb_pending_r;
                     active_pitch_r <= pitch_r;
                     has_frame_r   <= 1'b1;
                     armed_r       <= 1'b0;
+                    armed_imm_r   <= 1'b0;
+                    flip_cycle_r  <= timestamp;
                 end
+            end else if (imm_take) begin
+                // The pitch stays: it is latched only at vblank.
+                active_addr_r <= fb_pending_r;
+                has_frame_r   <= 1'b1;
+                armed_r       <= 1'b0;
+                armed_imm_r   <= 1'b0;
+                flip_cycle_r  <= timestamp;
             end
             if (acc_wr) begin
                 case (acc_addr)
@@ -174,8 +201,10 @@ module VX_display import VX_gpu_pkg::*; #(
                     hsync_high_r <= acc_data[3];
                     vsync_high_r <= acc_data[4];
                     if (acc_data[0] && !enable_r) begin
-                        frame_count_r <= '0;
-                        has_frame_r   <= 1'b0;
+                        frame_count_r  <= '0;
+                        has_frame_r    <= 1'b0;
+                        vblank_cycle_r <= '0;
+                        flip_cycle_r   <= '0;
                     end
                     if (!acc_data[0] && enable_r) begin
                         epoch_r <= {epoch_r[0], !epoch_r[1]};
@@ -184,6 +213,7 @@ module VX_display import VX_gpu_pkg::*; #(
                 `VX_DCR_DISP_FB_ADDR0: begin
                     fb_pending_r[31:0] <= acc_data;
                     armed_r            <= 1'b1;
+                    armed_imm_r        <= flip_imm_r;
                 end
                 `VX_DCR_DISP_FB_ADDR1:    fb_pending_r[63:32]  <= acc_data;
                 `VX_DCR_DISP_FB_PITCH:    pitch_r              <= acc_data;
@@ -195,6 +225,7 @@ module VX_display import VX_gpu_pkg::*; #(
                 `VX_DCR_DISP_VBLANK_ADDR1: vblank_addr_r[63:32] <= acc_data;
                 `VX_DCR_DISP_BORDER:      border_r             <= acc_data[23:0];
                 `VX_DCR_DISP_IRQ_MASK:  irq_mask_r         <= acc_data[0];
+                `VX_DCR_DISP_FLIP_CTRL:   flip_imm_r           <= acc_data[0];
                 default:;
                 endcase
             end
@@ -227,6 +258,11 @@ module VX_display import VX_gpu_pkg::*; #(
         `VX_DCR_DISP_UNDERFLOW:    rsp_data_r <= underflow_r;
         `VX_DCR_DISP_IRQ_MASK:   rsp_data_r <= {31'b0, irq_mask_r};
         `VX_DCR_DISP_IRQ_STATUS:   rsp_data_r <= {31'b0, irq_status_r};
+        `VX_DCR_DISP_FLIP_CTRL:    rsp_data_r <= {31'b0, flip_imm_r};
+        `VX_DCR_DISP_VBLANK_CYCLE0: rsp_data_r <= vblank_cycle_r[31:0];
+        `VX_DCR_DISP_VBLANK_CYCLE1: rsp_data_r <= vblank_cycle_r[63:32];
+        `VX_DCR_DISP_FLIP_CYCLE0:  rsp_data_r <= flip_cycle_r[31:0];
+        `VX_DCR_DISP_FLIP_CYCLE1:  rsp_data_r <= flip_cycle_r[63:32];
         default:                   rsp_data_r <= '0;
         endcase
     end
@@ -312,6 +348,16 @@ module VX_display import VX_gpu_pkg::*; #(
     reg                last_line_r;
     reg  [FB_ADDR_W-1:0] next_word_addr_r;
     reg  [FB_ADDR_W-1:0] next_line_addr_r;
+    // An immediate flip at a line boundary (plan state 3, issue held), one
+    // step a cycle: the next line's offset in the current frame; that offset
+    // from the new base; the line address. A flip re-armed while the new base
+    // is being added (`reb_dirty_r`) is not taken here: it stays armed for the
+    // next line.
+    reg  [1:0]         reb_step_r;
+    reg                reb_dirty_r;
+    reg  [FB_ADDR_W-1:0] reb_off_r;
+    wire               fb_arm_wr = acc_wr && (acc_addr == VX_DCR_ADDR_WIDTH'(`VX_DCR_DISP_FB_ADDR0));
+    wire               reb_take  = armed_imm_r && !reb_dirty_r;
 
     wire [6:0]  to_page  = 7'd64 - {1'b0, word_addr_r[11:6]};
     wire [15:0] len_line = (words_left_r < 16'(MAX_BURST)) ? words_left_r : 16'(MAX_BURST);
@@ -346,6 +392,9 @@ module VX_display import VX_gpu_pkg::*; #(
             last_line_r      <= 1'b0;
             next_word_addr_r <= '0;
             next_line_addr_r <= '0;
+            reb_step_r       <= '0;
+            reb_dirty_r      <= 1'b0;
+            reb_off_r        <= '0;
         end else begin
             if (vblank_d_r) begin
                 restart_r <= 1'b1;
@@ -365,6 +414,28 @@ module VX_display import VX_gpu_pkg::*; #(
                 last_line_r      <= (line_r + 16'd1) == vdisplay_r;
                 plan_r           <= 2'd2;
             end
+            2'd3: begin
+                case (reb_step_r)
+                2'd0: begin
+                    reb_off_r   <= next_line_addr_r - FB_ADDR_W'(active_addr_r);
+                    reb_step_r  <= 2'd1;
+                end
+                2'd1: begin
+                    reb_off_r   <= reb_off_r + FB_ADDR_W'(fb_pending_r);
+                    reb_dirty_r <= fb_arm_wr;
+                    reb_step_r  <= 2'd2;
+                end
+                default: begin
+                    // Not taken (re-armed meanwhile, or as a vblank flip):
+                    // the frame goes on.
+                    line_addr_r <= reb_take ? reb_off_r : next_line_addr_r;
+                    word_addr_r <= reb_take ? reb_off_r : next_line_addr_r;
+                    reb_step_r  <= 2'd0;
+                    reb_dirty_r <= 1'b0;
+                    plan_r      <= 2'd0;
+                end
+                endcase
+            end
             default:;
             endcase
             if (restart_r && !arvalid_r) begin
@@ -378,6 +449,8 @@ module VX_display import VX_gpu_pkg::*; #(
                 word_addr_r  <= FB_ADDR_W'(active_addr_r);
                 sof_r        <= 1'b1;
                 plan_r       <= 2'd0;
+                reb_step_r   <= 2'd0;
+                reb_dirty_r  <= 1'b0;
             end else if (issue) begin
                 arvalid_r <= 1'b1;
                 araddr_r  <= word_addr_r;
@@ -386,9 +459,13 @@ module VX_display import VX_gpu_pkg::*; #(
                 if (burst_eol_r) begin
                     line_r       <= line_r + 16'd1;
                     words_left_r <= words_per_line_r;
-                    line_addr_r  <= next_line_addr_r;
-                    word_addr_r  <= next_line_addr_r;
                     fetching_r   <= !last_line_r;
+                    if (armed_imm_r && !last_line_r) begin
+                        plan_r <= 2'd3;     // the next line comes from the new base
+                    end else begin
+                        line_addr_r <= next_line_addr_r;
+                        word_addr_r <= next_line_addr_r;
+                    end
                 end else begin
                     words_left_r <= words_left_r - 16'(burst_len_r);
                     word_addr_r  <= next_word_addr_r;
@@ -429,8 +506,11 @@ module VX_display import VX_gpu_pkg::*; #(
 
     `UNUSED_VAR ({axi_m.rid, axi_m.rlast, axi_m.rresp})
 
+    assign imm_take = (plan_r == 2'd3) && (reb_step_r == 2'd2) && reb_take
+                   && !(restart_r && !arvalid_r) && enable_r;
+
     // ------------------------------------------------------------------------
-    // vblank counter write
+    // vblank record write
     // ------------------------------------------------------------------------
 
     reg        awvalid_r;
@@ -439,6 +519,8 @@ module VX_display import VX_gpu_pkg::*; #(
     reg [63:0] vb_addr_r;
     reg [63:0] vb_count_r;
     reg [63:0] vb_active_r;
+    reg [63:0] vb_vblank_r;
+    reg [63:0] vb_flip_r;
 
     always @(posedge clk) begin
         if (reset) begin
@@ -448,6 +530,8 @@ module VX_display import VX_gpu_pkg::*; #(
             vb_addr_r   <= '0;
             vb_count_r  <= '0;
             vb_active_r <= '0;
+            vb_vblank_r <= '0;
+            vb_flip_r   <= '0;
         end else begin
             if (awvalid_r && axi_m.awready) begin
                 awvalid_r <= 1'b0;
@@ -467,6 +551,8 @@ module VX_display import VX_gpu_pkg::*; #(
                 vb_addr_r   <= vblank_addr_r;
                 vb_count_r  <= 64'(frame_count_r);
                 vb_active_r <= has_frame_r ? active_addr_r : '0;
+                vb_vblank_r <= vblank_cycle_r;
+                vb_flip_r   <= flip_cycle_r;
             end
         end
     end
@@ -478,12 +564,12 @@ module VX_display import VX_gpu_pkg::*; #(
     assign axi_m.awsize  = 3'(WORD_BITS);
     assign axi_m.awburst = 2'b01;
     assign axi_m.wvalid  = wvalid_r;
-    assign axi_m.wdata   = {(WORD_W / 128){vb_active_r, vb_count_r}};
-    assign axi_m.wstrb   = (WORD_BYTES)'(16'hFFFF) << {vb_addr_r[WORD_BITS-1:4], 4'b0};
+    assign axi_m.wdata   = {(WORD_W / 256){vb_flip_r, vb_vblank_r, vb_active_r, vb_count_r}};
+    assign axi_m.wstrb   = (WORD_BYTES)'(32'hFFFFFFFF) << {vb_addr_r[WORD_BITS-1:5], 5'b0};
     assign axi_m.wlast   = 1'b1;
     assign axi_m.bready  = 1'b1;
 
-    `UNUSED_VAR ({axi_m.bid, axi_m.bresp, vb_addr_r[3:0]})
+    `UNUSED_VAR ({axi_m.bid, axi_m.bresp, vb_addr_r[4:0]})
 
     // ------------------------------------------------------------------------
     // Pixel domain

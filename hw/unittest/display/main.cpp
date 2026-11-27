@@ -31,12 +31,19 @@
 //   6. A disable mid-line whose CTRL write also flips the sync polarities:
 //      the line being cut keeps the old mode, so no sync is active during
 //      active video. The sink checks that on every pixel.
+//   7. Timestamps and an immediate flip, in a frame taller than the line
+//      buffer: successive VBLANK_CYCLEs are one frame period apart, a vblank
+//      flip's FLIP_CYCLE is its vblank's, the registers equal the 32-byte
+//      record; an immediate flip armed near the top of a frame tears it at a
+//      line boundary (old lines above, new below), the next frame is wholly
+//      new, and its FLIP_CYCLE falls inside the torn frame.
 
 #include "VVX_display_top.h"
 #include "verilated.h"
 #include <VX_config.h>
 #include <VX_types.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -193,6 +200,8 @@ public:
     void mmio_write(uint32_t addr, uint32_t value) { mmio_access(true, addr, value); }
     uint32_t mmio_read(uint32_t addr) { return mmio_access(false, addr, 0); }
     bool irq() const { return top_.disp_irq; }
+    uint64_t dcr_read64(uint32_t lo) { return dcr_read(lo) | (uint64_t(dcr_read(lo + 1)) << 32); }
+    size_t cur_lines() const { return mode_.hdisplay ? cur_.rgb.size() / mode_.hdisplay : 0; }
 
     // A DCR write and an MMIO read presented in the same cycle: the DCR is
     // taken first, the MMIO request the cycle after.
@@ -262,6 +271,7 @@ public:
     }
 
     bool de() const { return top_.vid_de; }
+    uint64_t cycle() const { return top_.cycle; }
     void allow_cut() { cut_ok_ = true; }
 
     void run_clks(uint64_t n) {
@@ -493,7 +503,7 @@ int main(int argc, char** argv) {
     const Mode m1{64, 68, 72, 80, 8, 9, 10, 12};
     const uint64_t FB_A = 0x10000, FB_B = 0x20000, FB_C = 0x30000;
     const uint32_t PITCH = 512;
-    const uint64_t VBLANK = 0x8010;
+    const uint64_t VBLANK = 0x8020;     // 32-byte aligned, off the line's first lane
     const uint32_t BORDER = 0x123456;
     fill(tb, FB_A, PITCH, m1.vdisplay, 1);
     fill(tb, FB_B, PITCH, m1.vdisplay, 2);
@@ -624,6 +634,89 @@ int main(int argc, char** argv) {
     tb.dcr_write(VX_DCR_DISP_CTRL, 0);
     tb.run_clks(200);
     std::printf("PASS: disable with a mode change mid-line\n");
+
+    // 7. timestamps and an immediate flip
+    {
+        const Mode m2{64, 68, 72, 80, 128, 129, 130, 132};
+        const uint32_t P2 = 256;
+        const uint64_t FB_D = 0x40000, FB_E = 0x50000;
+        // One frame in clk cycles (the timebase counts clk).
+        const uint64_t P = uint64_t(m2.htotal) * m2.vtotal * VID_PERIOD / CLK_PERIOD;
+        fill(tb, FB_D, P2, m2.vdisplay, 4);
+        fill(tb, FB_E, P2, m2.vdisplay, 5);
+        auto exp_d = expected(tb, FB_D, P2, m2, VX_DISP_FMT_XRGB8888);
+        auto exp_e = expected(tb, FB_E, P2, m2, VX_DISP_FMT_XRGB8888);
+        struct Rec { uint64_t count, base, vblank, flip; };
+        auto rec = [&]() { Rec r; tb.mem_read(VBLANK, &r, sizeof(r)); return r; };
+        auto near = [&](uint64_t d, uint64_t frames) {
+            uint64_t want = frames * P;
+            return (d + 2 * frames >= want) && (d <= want + 2 * frames);
+        };
+
+        tb.set_mode(m2, VX_DISP_FMT_XRGB8888, BORDER);
+        EXPECT(tb.dcr_read64(VX_DCR_DISP_FLIP_CYCLE0) == 0, "FLIP_CYCLE before any flip");
+        tb.flip(FB_D, P2);
+        tb.run_frames(3);
+        EXPECT(tb.frames().back().rgb == exp_d, "frame D differs");
+        Rec r1 = rec();
+        tb.run_frames(1);
+        Rec r2 = rec();
+        EXPECT(r2.count == r1.count + 1, "record count %lu after %lu", (unsigned long)r2.count, (unsigned long)r1.count);
+        EXPECT(near(r2.vblank - r1.vblank, 1), "vblanks %lu cycles apart, frame period %lu",
+               (unsigned long)(r2.vblank - r1.vblank), (unsigned long)P);
+        EXPECT(r2.base == FB_D, "record base 0x%lx", (unsigned long)r2.base);
+        EXPECT(r2.flip != 0 && r2.flip < r2.vblank
+               && near(r2.vblank - r2.flip, (r2.vblank - r2.flip + P / 2) / P),
+               "vblank flip at %lu, not at a vblank (last %lu)", (unsigned long)r2.flip, (unsigned long)r2.vblank);
+        for (;;) {
+            uint32_t fc0 = tb.dcr_read(VX_DCR_DISP_FRAME_COUNT);
+            uint64_t vb = tb.dcr_read64(VX_DCR_DISP_VBLANK_CYCLE0);
+            uint64_t fl = tb.dcr_read64(VX_DCR_DISP_FLIP_CYCLE0);
+            if (tb.dcr_read(VX_DCR_DISP_FRAME_COUNT) != fc0) {
+                continue;
+            }
+            Rec r = rec();
+            EXPECT(r.count == fc0 && r.vblank == vb && r.flip == fl, "registers differ from the vblank record");
+            EXPECT(vb <= tb.cycle(), "VBLANK_CYCLE %lu ahead of the timebase", (unsigned long)vb);
+            break;
+        }
+
+        tb.dcr_write(VX_DCR_DISP_FLIP_CTRL, 1);
+        EXPECT(tb.dcr_read(VX_DCR_DISP_FLIP_CTRL) == 1, "FLIP_CTRL readback");
+        size_t n0 = tb.frames().size();
+        while (tb.frames().size() == n0) {
+            tb.run_clks(1);
+        }
+        while (tb.cur_lines() < 2) {
+            tb.run_clks(1);
+        }
+        Rec before = rec();
+        tb.flip(FB_E, P2);
+        tb.run_frames(1);
+        const auto torn = tb.frames().back().rgb;
+        const size_t W = m2.hdisplay;
+        auto line_is = [&](const std::vector<uint32_t>& f, const std::vector<uint32_t>& ref, size_t y) {
+            return std::equal(f.begin() + y * W, f.begin() + (y + 1) * W, ref.begin() + y * W);
+        };
+        size_t k = 0;
+        while (k < m2.vdisplay && line_is(torn, exp_d, k)) {
+            ++k;
+        }
+        EXPECT(k > 2 && k < m2.vdisplay, "immediate flip did not tear the frame (first new line %zu)", k);
+        for (size_t y = k; y < m2.vdisplay; ++y) {
+            EXPECT(line_is(torn, exp_e, y), "torn frame line %zu is neither wholly new below the tear", y);
+        }
+        tb.run_frames(1);
+        EXPECT(tb.frames().back().rgb == exp_e, "the frame after the tear is not wholly new");
+        Rec after = rec();
+        EXPECT(after.count == before.count + 1 && after.base == FB_E, "record after the tear");
+        EXPECT(after.flip > before.vblank && after.flip < after.vblank,
+               "immediate FLIP_CYCLE %lu outside its frame (%lu, %lu)", (unsigned long)after.flip,
+               (unsigned long)before.vblank, (unsigned long)after.vblank);
+        tb.dcr_write(VX_DCR_DISP_FLIP_CTRL, 0);
+        std::printf("PASS: timestamps (frame %lu cycles), immediate flip torn at line %zu of %u\n",
+                    (unsigned long)(r2.vblank - r1.vblank), k, m2.vdisplay);
+    }
 
     std::printf("PASSED!\n");
     return 0;
