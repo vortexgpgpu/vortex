@@ -836,10 +836,10 @@ package VX_gpu_pkg;
 
     // A unit with B blocks serves, in block b, exactly the warps with wid mod B == b
     // (lane dispatch maps issue slot {batch, block} and isw = wid mod ISSUE_WIDTH),
-    // so a block's warp state is indexed by the remaining high wid bits.
+    // so a block's warp state is indexed by the remaining high wid bits (rounded up).
     localparam SFU_BLOCK_BITS  = `CLOG2(`VX_CFG_NUM_SFU_BLOCKS);
     localparam SFU_BLOCK_W     = `UP(SFU_BLOCK_BITS);
-    localparam SFU_BLOCK_WARPS = `VX_CFG_NUM_WARPS / `VX_CFG_NUM_SFU_BLOCKS;
+    localparam SFU_BLOCK_WARPS = `CDIV(`VX_CFG_NUM_WARPS, `VX_CFG_NUM_SFU_BLOCKS);
     localparam SFU_BLOCK_NW_BITS = `CLOG2(SFU_BLOCK_WARPS);
     localparam SFU_BLOCK_NW_W  = `UP(SFU_BLOCK_NW_BITS);
 

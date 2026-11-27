@@ -78,7 +78,7 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
     localparam NPS = FETCH_SFU_PORTS;
 
     `STATIC_ASSERT (`IS_POW2(IW), ("ISSUE_WIDTH must be a power of two: wid_to_isw takes the slice from the low bits of the warp id"))
-    `STATIC_ASSERT (`IS_POW2(FW) && (FW <= IW) && ((IW % FW) == 0), ("invalid parameter"))
+    `STATIC_ASSERT (`IS_POW2(FW) && (FW <= IW) && ((IW % FW) == 0) && ((NW % IW) == 0), ("invalid parameter: FETCH_WIDTH must divide ISSUE_WIDTH, and ISSUE_WIDTH NUM_WARPS (PER_ISSUE_WARPS)"))
 
     // instruction path
 
@@ -199,7 +199,7 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
         end
 
         for (genvar k = 0; k < SFU_BLOCK_WARPS; ++k) begin : g_pending
-            assign warp_ctl_if[b].warp_pending_alm_empty[k] = pending_alm_empty[k * BS + b];
+            assign warp_ctl_if[b].warp_pending_alm_empty[k] = (k * BS + b < NW) ? pending_alm_empty[`MIN(k * BS + b, NW - 1)] : 1'b1;
         end
         assign warp_ctl_if[b].lsu_sched_empty = lsu_sched_empty;
         assign warp_ctl_if[b].mmu_empty       = mmu_empty;
