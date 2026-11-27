@@ -30,14 +30,16 @@ namespace {
 
 constexpr uint32_t DISP_WINDOW = 0x2000;
 
-constexpr uint32_t HDISPLAY = 64, HSYNC_START = 66, HSYNC_END = 70, HTOTAL = 80;
-constexpr uint32_t VDISPLAY = 32, VSYNC_START = 33, VSYNC_END = 34, VTOTAL = 36;
-constexpr uint32_t PITCH  = 256;
+// Lines of 16 bus words and more lines than the engine's line buffer holds,
+// so the engine is still fetching the frame a third of the way into it.
+constexpr uint32_t HDISPLAY = 256, HSYNC_START = 260, HSYNC_END = 268, HTOTAL = 280;
+constexpr uint32_t VDISPLAY = 64, VSYNC_START = 66, VSYNC_END = 68, VTOTAL = 72;
+constexpr uint32_t PITCH  = 1024;
 constexpr uint32_t BORDER = 0x203040;
 
 // Kernel framebuffers' IOVAs, above the device and host-memory windows.
 constexpr uint64_t FB_ADDR     = 0x140000000ull;
-constexpr uint64_t FB2_ADDR    = 0x140010000ull;
+constexpr uint64_t FB2_ADDR    = 0x140020000ull;
 // The vblank record (32 bytes, 32-byte aligned), in device memory.
 constexpr uint64_t RECORD_ADDR = 0x10000000ull;
 
@@ -139,11 +141,11 @@ uint32_t crc_rgb(uint32_t crc, uint32_t rgb) {
 }
 
 uint32_t pattern(uint32_t x, uint32_t y) {
-  return ((x * 4) << 16) | ((y * 8) << 8) | ((x + y) & 0xff);
+  return (((x * 4) & 0xff) << 16) | (((y * 8) & 0xff) << 8) | ((x + y) & 0xff);
 }
 
 uint32_t pattern2(uint32_t x, uint32_t y) {
-  return ((255 - x * 3) << 16) | ((y * 5 + 40) << 8) | ((x * y) & 0xff);
+  return (((255 - x * 3) & 0xff) << 16) | (((y * 5 + 40) & 0xff) << 8) | ((x * y) & 0xff);
 }
 
 // CRC of a frame whose first `split` lines come from `top` and the rest
