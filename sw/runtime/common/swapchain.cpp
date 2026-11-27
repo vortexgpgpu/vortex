@@ -12,9 +12,10 @@
 // limitations under the License.
 
 // Swap chain: a ring of framebuffers handed out and shown in turn. The
-// display engine writes {FRAME_COUNT, active base} to a record in device
-// memory at every vblank; acquire and FIFO present hold the CP ring on that
-// record (CMD_EVENT_WAIT), so frame pacing never involves the host.
+// display engine writes {FRAME_COUNT, active base, VBLANK_CYCLE, FLIP_CYCLE}
+// to a record in device memory at every vblank; acquire and FIFO present hold
+// the CP ring on that record (CMD_EVENT_WAIT), so frame pacing never involves
+// the host.
 
 #include "vortex2_internal.h"
 #include <VX_types.h>
@@ -26,7 +27,8 @@ namespace vx {
 
 namespace {
 
-// Offset of the active base in the vblank record.
+// Offset of the active base in the vblank record (32 bytes, see
+// VX_DCR_DISP_VBLANK_ADDR0), and the record buffer's size.
 constexpr uint64_t RECORD_ACTIVE = 8;
 constexpr uint64_t RECORD_BYTES  = 64;
 
@@ -99,7 +101,8 @@ vx_result_t Swapchain::create(Queue* queue, const vx_swapchain_info_t& info,
   }
   if (info.image_count < 2 || info.mode == nullptr
    || (info.format != VX_DISPLAY_FORMAT_XRGB8888 && info.format != VX_DISPLAY_FORMAT_RGB565)
-   || (info.present_mode != VX_PRESENT_MODE_FIFO && info.present_mode != VX_PRESENT_MODE_MAILBOX)
+   || (info.present_mode != VX_PRESENT_MODE_FIFO && info.present_mode != VX_PRESENT_MODE_MAILBOX
+    && info.present_mode != VX_PRESENT_MODE_IMMEDIATE)
    || info.mode->hdisplay == 0 || info.mode->vdisplay == 0) {
     return VX_ERR_INVALID_VALUE;
   }
@@ -227,14 +230,19 @@ vx_result_t Swapchain::present(uint32_t index, uint32_t nw, const vx_event_h* w,
     return VX_ERR_INVALID_VALUE;
   }
   // FIFO arms a flip only once the previous image is on screen: at most one
-  // flip is pending and none replaces an image before it was shown.
+  // flip is pending and none replaces an image before it was shown. MAILBOX
+  // and IMMEDIATE never wait; IMMEDIATE flips at the next line fetched. An
+  // image torn off the screen stays partly visible until the next vblank,
+  // which acquire's wait on the record already covers.
   const bool wait = (present_mode_ == VX_PRESENT_MODE_FIFO && last_presented_ >= 0);
+  const uint32_t flags = (present_mode_ == VX_PRESENT_MODE_IMMEDIATE)
+                       ? VX_PRESENT_FLAG_IMMEDIATE : 0;
   const Device::CpWait shown = {record_->dev_address() + RECORD_ACTIVE,
                                 wait ? images_[last_presented_]->dev_address() : 0,
                                 Device::WaitOp::EQ};
   vx_event_h ev = nullptr;
-  auto r = queue_->enqueue_present(images_[index], 0, pitch_, wait ? &shown : nullptr,
-                                   nw, w, &ev);
+  auto r = queue_->enqueue_present(images_[index], 0, pitch_, flags,
+                                   wait ? &shown : nullptr, nw, w, &ev);
   if (r != VX_SUCCESS) {
     return r;
   }

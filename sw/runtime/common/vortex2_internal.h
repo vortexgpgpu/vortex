@@ -324,8 +324,9 @@ public:
 
     // Flip the display to the frame at `addr` (see vx_enqueue_present):
     // after `wait` when given, flushes the device caches, then writes the
-    // scanout DCRs, as one batch.
-    vx_result_t cp_submit_present(uint64_t addr, uint32_t pitch,
+    // scanout DCRs (FLIP_CTRL from `flags`, then the pitch and base), as one
+    // batch.
+    vx_result_t cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t flags,
                                   const CpWait* wait);
     bool        display_supported() const { return cp_display_; }
 
@@ -778,7 +779,7 @@ public:
                                      uint32_t nw, const vx_event_h* w,
                                      vx_event_h* out);
     vx_result_t enqueue_present  (Buffer* buf, uint64_t offset, uint32_t pitch,
-                                  const Device::CpWait* wait,
+                                  uint32_t flags, const Device::CpWait* wait,
                                   uint32_t nw, const vx_event_h* w,
                                   vx_event_h* out);
     vx_result_t enqueue_event_wait(const Device::CpWait& wait,
