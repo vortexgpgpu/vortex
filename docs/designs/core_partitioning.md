@@ -42,8 +42,10 @@ slice. Each structure names its warps locally — a frontend slice's warp
 `wfs` is core warp `wfs·FW + slice_id` — and instructions leave a slice
 carrying the core-wide `wid`.
 
-Defaults: IW is `up(NUM_WARPS / 16)`, so a core of up to 16 warps has one
-issue slice; FW follows IW; the ALU, FPU, LSU and TCU have one block per
+Defaults: IW is one slice per 16 warps rounded up to a power of two, capped at
+the largest power of two dividing NUM_WARPS (every per-slice warp table holds
+NUM_WARPS / IW, and `VX_frontend_xbar` asserts IW divides NUM_WARPS for an
+explicit override), so a core of up to 16 warps has one issue slice; FW follows IW; the ALU, FPU, LSU and TCU have one block per
 issue slice (B = IW); the SFU has one block (`VX_CFG_NUM_SFU_BLOCKS = 1`).
 
 ## 2. Three structures
