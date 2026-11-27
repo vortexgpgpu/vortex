@@ -1,0 +1,180 @@
+{
+  "display": {
+    "clock_mhz": 300,
+    "config_hash": "7cabf650e6477926",
+    "configs": "",
+    "dut": "display",
+    "result": {
+      "aux_wns_ns": 3.283,
+      "bram": 7,
+      "build_time_s": 305,
+      "critical_paths": [
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_5/WEBWE[6]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.807,
+          "route_pct": 83.461,
+          "slack_ns": 0.75,
+          "startpoint": "display/restart_r_reg/C"
+        },
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_5/WEBWE[7]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.801,
+          "route_pct": 83.415,
+          "slack_ns": 0.756,
+          "startpoint": "display/restart_r_reg/C"
+        },
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_5/WEBWE[1]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.797,
+          "route_pct": 83.385,
+          "slack_ns": 0.76,
+          "startpoint": "display/restart_r_reg/C"
+        },
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_5/WEBWE[0]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.79,
+          "route_pct": 83.334,
+          "slack_ns": 0.767,
+          "startpoint": "display/restart_r_reg/C"
+        },
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_5/WEBWE[2]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.788,
+          "route_pct": 83.315,
+          "slack_ns": 0.769,
+          "startpoint": "display/restart_r_reg/C"
+        },
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_2/WEBWE[6]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.768,
+          "route_pct": 83.164,
+          "slack_ns": 0.788,
+          "startpoint": "display/restart_r_reg/C"
+        },
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_5/WEBWE[5]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.762,
+          "route_pct": 83.114,
+          "slack_ns": 0.795,
+          "startpoint": "display/restart_r_reg/C"
+        },
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_6/WEBWE[5]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.759,
+          "route_pct": 83.088,
+          "slack_ns": 0.798,
+          "startpoint": "display/restart_r_reg/C"
+        },
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_2/WEBWE[5]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.757,
+          "route_pct": 83.074,
+          "slack_ns": 0.8,
+          "startpoint": "display/restart_r_reg/C"
+        },
+        {
+          "endpoint": "display/line_fifo/async_ram/g_bram.ram_reg_5/WEBWE[4]",
+          "group": "core_clock",
+          "levels": 3,
+          "logic_ns": 0.358,
+          "route_ns": 1.756,
+          "route_pct": 83.066,
+          "slack_ns": 0.801,
+          "startpoint": "display/restart_r_reg/C"
+        }
+      ],
+      "dsp": 0,
+      "env": {
+        "device": "xcu55c-fsvh2892-2L-e",
+        "opt_level": 3,
+        "vivado": "Vivado",
+        "xlen": 32
+      },
+      "ff": 1908,
+      "fmax_mhz": 387.1,
+      "high_fanout_nets": [
+        {
+          "driver": "PORT",
+          "fanout": 993,
+          "net": "reset"
+        },
+        {
+          "driver": "LUT2",
+          "fanout": 376,
+          "net": "display/fetching_r0"
+        },
+        {
+          "driver": "LUT4",
+          "fanout": 283,
+          "net": "display/awvalid_r016_out"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 224,
+          "net": "display/crtc/Q[0]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 224,
+          "net": "display/crtc/Q[1]"
+        },
+        {
+          "driver": "LUT5",
+          "fanout": 165,
+          "net": "display/epoch_r[1]_i_2_n_0"
+        },
+        {
+          "driver": "LUT1",
+          "fanout": 148,
+          "net": "display/ctrl_sync/sync_r_reg[1][0]_1[0]"
+        },
+        {
+          "driver": "PORT",
+          "fanout": 127,
+          "net": "vid_reset"
+        },
+        {
+          "driver": "LUT6",
+          "fanout": 123,
+          "net": "display/araddr_r"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 115,
+          "net": "display/p_13_in[0]"
+        }
+      ],
+      "lut": 1596,
+      "lutram": 0,
+      "uram": 0,
+      "wns_ns": 0.75
+    }
+  }
+}

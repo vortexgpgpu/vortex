@@ -219,6 +219,19 @@ builds:
   clock_mhz: 250
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2
 
+# --- display -----------------------------------------------------------------
+
+# Scanout engine: burst planner and AXI reader on clk, the CRTC on the pixel
+# clock, the dual-clock line buffer between them. Its RAMs are screened as
+# written (the catalog's display_BEACON_MEM): CIRCT's read retiming rejects a
+# dual-clock RAM, so the line buffer's read counts as a distributed-RAM read
+# though Beacon's area, like Vivado, places it in block RAM.
+- id: display
+  group: display
+  dut: display
+  clock_mhz: 300
+  configs: ""
+
 # --- graphics (combined subsystem) -------------------------------------------
 
 # Full graphics subsystem in one wrapper: raster + om + tex + rtu + dxa behind a
