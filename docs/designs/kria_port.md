@@ -144,7 +144,7 @@ and one IOVA map serves all of them (§4).
 The CP's DCR bus is the display engine's register interface. With
 `VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap` decodes the request address:
 
-- `[VX_DCR_DISP_STATE_BEGIN, VX_DCR_DISP_STATUS_END)` = `0x300–0x315` goes to
+- `[VX_DCR_DISP_STATE_BEGIN, VX_DCR_DISP_STATUS_END)` = `0x300–0x319` goes to
   the display engine, and `dcr_req_valid` to Vortex is held low;
 - every other address goes to Vortex as before;
 - `dcr_rsp_valid` is the OR of both responders, and the data comes from the one
@@ -196,14 +196,17 @@ Defined in [`VX_types.toml`](../../VX_types.toml) `[dcr_disp]`:
 | `0x305` | `HTIMING1` | `[15:0]` hsync_start, `[31:16]` hsync_end |
 | `0x306` | `VTIMING0` | `[15:0]` vdisplay, `[31:16]` vtotal |
 | `0x307` | `VTIMING1` | `[15:0]` vsync_start, `[31:16]` vsync_end |
-| `0x308`/`0x309` | `VBLANK_ADDR0/1` | device address (16-byte aligned) of the vblank record, written at each vblank; 0 = off |
+| `0x308`/`0x309` | `VBLANK_ADDR0/1` | device address (32-byte aligned) of the vblank record, written at each vblank; 0 = off |
 | `0x30A` | `BORDER` | `[23:0]` RGB shown before the first flip and on underflow |
 | `0x30B` | `IRQ_MASK` | `[0]` raise the interrupt on a pending vblank |
+| `0x30C` | `FLIP_CTRL` | `[0]` immediate: a flip armed while set takes effect at the next line the engine fetches (§3.2) |
 | `0x310` | `FRAME_COUNT` (RO) | vblanks since enable |
 | `0x311`/`0x312` | `ACTIVE_ADDR0/1` (RO) | base of the frame being scanned out (0 before the first flip) |
 | `0x313` | `CRC` (RO) | CRC of the last complete frame |
 | `0x314` | `UNDERFLOW` (RO) | active pixels shown as `BORDER` for lack of data, since enable, as of the last vblank |
 | `0x315` | `IRQ_STATUS` | `[0]` a vblank happened; a write of 1s clears those bits |
+| `0x316`/`0x317` | `VBLANK_CYCLE0/1` (RO) | `CP_CYCLE` at the last vblank |
+| `0x318`/`0x319` | `FLIP_CYCLE0/1` (RO) | `CP_CYCLE` when the frame on screen took effect: its vblank, or the line boundary of an immediate flip; 0 before any flip |
 
 The mode fields are those of DRM's `drm_display_mode`. A modeset is: disable,
 program the timing, enable. The pixel side captures the mode (format, sync
@@ -226,19 +229,39 @@ each at the polarity `CTRL` selects. Enabling the engine starts the beam at
 The **vblank event** is `h = 0, v = vdisplay`, including the one at enable. At
 each, in order:
 
-1. `FRAME_COUNT` += 1 (the event at enable makes it 1);
-2. if a flip is armed, the active base and pitch take the pending ones and the
-   flip disarms — a KMS atomic commit of one plane;
+1. `FRAME_COUNT` += 1 (the event at enable makes it 1), and `VBLANK_CYCLE`
+   takes `CP_CYCLE`;
+2. if a flip is armed, the active base and pitch take the pending ones, the
+   flip disarms and `FLIP_CYCLE` takes `CP_CYCLE` — a KMS atomic commit of one
+   plane;
 3. `CRC` and `UNDERFLOW` take the values of the frame that just ended (the event
    at enable keeps the previous `CRC`);
 4. `IRQ_STATUS[0]` is set;
 5. if `VBLANK_ADDR` is not 0, the engine writes the **vblank record** there:
-   `{u64 FRAME_COUNT, u64 active base}` (0 before the first flip), the state
-   right after this event;
+   `{u64 FRAME_COUNT, u64 active base, u64 VBLANK_CYCLE, u64 FLIP_CYCLE}`
+   (base and `FLIP_CYCLE` 0 before the first flip), the state right after this
+   event;
 6. the line fetch restarts at line 0 of the active frame.
 
 A flip armed in the middle of a frame therefore never tears: the frame in
-progress finishes from the old buffer. Before the first flip every active pixel
+progress finishes from the old buffer.
+
+An **immediate flip** — one armed while `FLIP_CTRL[0]` is set — takes effect
+instead at the next line the fetch starts, as Intel's async flips and AMD's
+flip-on-hsync do: that line and the rest of the frame come from the new base at
+the same line offset, so the frame tears at a line boundary. The fetch runs
+ahead of the beam by what the line buffer holds, so the tear shows that many
+lines below the beam (line 67 of 128 for a flip at line 2 in the unit test).
+`ACTIVE_ADDR` and `FLIP_CYCLE` change when it is taken; the pitch does not
+(it is latched only at vblank, so an immediate flip must keep it). With no line
+being fetched — no frame yet, or the fetch past the frame's last line — it
+waits for the vblank like any flip.
+
+**Timestamps** are `CP_CYCLE` values: the CP's free-running counter on the
+kernel clock, which the host reads at AXI-Lite `0x1010`, so the host can relate
+them to its own clock. `VBLANK_CYCLE` is sampled when the vblank reaches the
+kernel-clock domain, a few cycles after the pixel-clock event; successive ones
+are one frame period apart. Before the first flip every active pixel
 is `BORDER`, which does not count as an underflow. A mode needs at least one
 blanking line (`vdisplay < vtotal`); the runtime rejects one without.
 
@@ -283,7 +306,12 @@ it (§5.2).
   order; `rready` is always high because the credit guarantees space. At a
   restart the beats still owed to the abandoned frame are counted and dropped
   as they return; the first beat kept is tagged as the frame's first word
-  (`SOF`). The vblank record is one 64-byte write beat with a 16-byte strobe.
+  (`SOF`). The vblank record is one 64-byte write beat with a 32-byte strobe.
+- **Immediate flip.** At the end-of-line issue with an immediate flip armed, the
+  planner holds issue for three cycles: the next line's offset in the current
+  frame (`next line − active base`), that offset plus the new base, then the line
+  address. A flip re-armed while the base is being added is not taken at that
+  line; it stays armed for the next.
   Addresses add `PLATFORM_MEMORY_OFFSET`, as the memory banks do.
 
 **Clock crossing.** Lines cross in a `VX_async_fifo` of 256 entries of
@@ -487,7 +515,13 @@ vx_swapchain_release(sc);
   or presented last, which could never leave the screen.
 - **present**, FIFO: `CMD_EVENT_WAIT(record+8 EQ previous image)`, then the present
   batch, so every presented image is shown for at least one frame, in order.
-  MAILBOX: no wait — a newer flip replaces one not yet latched.
+  MAILBOX: no wait — a newer flip replaces one not yet latched. IMMEDIATE: no
+  wait, and the flip is immediate (`FLIP_CTRL`), so it may tear; acquire still
+  holds the replaced image until a vblank shows another one, since a torn image
+  stays partly on screen until then.
+- **Timing**: `vx_display_get_status` returns `vblank_cycle` and `flip_cycle`
+  (`CP_CYCLE` units; `VX_CAPS_CLOCK_RATE` MHz), the presentation time of the
+  frame on screen, as `VK_GOOGLE_display_timing`'s actual present time.
 - Every wait is on the device: the host never polls, and the waits cannot
   deadlock the ring because the display always advances.
 
@@ -526,7 +560,10 @@ the display: CRTC enable programs the mode, the primary plane maps each kernel
 framebuffer (GEM, contiguous) into the IOMMU domain at an IOVA in
 `[5 GiB, 6 GiB)` and flips to it at vblank, and the display interrupt (SPI 90)
 drives `drm_crtc_handle_vblank` — a commit completes once `ACTIVE_ADDR` shows its
-flip, so a replaced framebuffer is never unmapped while on screen. The console
+flip, so a replaced framebuffer is never unmapped while on screen. DRM async
+page flips (`DRM_MODE_PAGE_FLIP_ASYNC`) are immediate flips; one that changes
+the pitch or format is rejected, and its event completes at the next vblank, as
+the replaced framebuffer stays partly on screen until then. The console
 therefore runs on the engine. A Vortex application takes the display by becoming
 DRM master and disabling the primary plane, then presents through the CP at the
 CRTC's mode; `IRQ_MASK` stays the kernel's, and applications pace on the vblank
@@ -550,7 +587,8 @@ the XSA's PS initialization.
 ### 6.1 The functional twin
 
 [`vortex::DisplayEngine`](../../sim/common/display_engine.h) keeps the engine's
-counters, events, flip, pitch latch, vblank record, `IRQ_MASK`/`IRQ_STATUS` and
+counters, events, flip (vblank and immediate), pitch latch, vblank record and its
+timestamps, `IRQ_MASK`/`IRQ_STATUS` and
 CRC exactly, and fetches each line whole
 through the backend's memory hooks at its first active pixel, so it never
 underflows. The simx and rtlsim backends build it with `VX_CFG_DISPLAY_ENABLE`,
@@ -662,10 +700,10 @@ pipelines over shared FP units — not done for this port.
 
 | Level | What | Where |
 |---|---|---|
-| Unit | `VX_display` alone: border, flip at vblank, CRC/`FRAME_COUNT`/vblank record, a mid-frame flip, RGB565 with partial words, a modeset with a prefetched frame in the buffer, underflow and recovery, the MMIO window, the interrupt and its arbitration with DCRs, a disable mid-line that also flips the sync polarities; no sync during active video on any pixel | `hw/unittest/display` (`make -C hw/unittest run`) |
+| Unit | `VX_display` alone: border, flip at vblank, CRC/`FRAME_COUNT`/vblank record, a mid-frame flip, RGB565 with partial words, a modeset with a prefetched frame in the buffer, underflow and recovery, the MMIO window, the interrupt and its arbitration with DCRs, a disable mid-line that also flips the sync polarities; no sync during active video on any pixel; timestamps one frame apart and equal to the record; an immediate flip tearing a frame at a line boundary | `hw/unittest/display` (`make -C hw/unittest run`) |
 | Logic depth | Beacon on the `display` DUT | `hw/syn/{xilinx,yosys}/dut/catalog.mk` |
-| Application | `tests/regression/display`: a kernel-drawn and a host-drawn buffer, both presented, CRCs equal to `vx_display_crc`, the vblank record, RGB565, swap chains in FIFO and MAILBOX; `gfx_draw3d -d`: frames rendered into a swap chain, the engine's CRC of the last one equal to the host's | `ci/testcases/graphics.yaml` (simx, rtlsim, gem5) |
-| Integration | the same apps on kriasim, its video sink checking every frame; `display_mmio`: the kernel driver's path (MMIO only, a framebuffer at 5 GiB, the interrupt line) | `ci/testcases/kria.yaml` |
+| Application | `tests/regression/display`: a kernel-drawn and a host-drawn buffer, both presented, CRCs equal to `vx_display_crc`, the vblank record, RGB565, swap chains in FIFO, MAILBOX and IMMEDIATE, timestamps; `gfx_draw3d -d`: frames rendered into a swap chain, the engine's CRC of the last one equal to the host's | `ci/testcases/graphics.yaml` (simx, rtlsim, gem5) |
+| Integration | the same apps on kriasim, its video sink checking every frame; `display_mmio`: the kernel driver's path (MMIO only, a framebuffer at 5 GiB, the interrupt line, the timestamps, an immediate flip) | `ci/testcases/kria.yaml` |
 | TEX order | `gfx_draw3d` with one TEX lane against the reference image on rtlsim | `ci/testcases/graphics_parity.yaml` |
 | Regression | the XRT AFU with the display off: `demo`, `sgemm` on xrtsim | unchanged results |
 | Images | `tcu`, `gfx`, `gfxtex` built, routed, timing met, `report_cdc` reviewed | §7.1 |
@@ -685,7 +723,9 @@ pipelines over shared FP units — not done for this port.
 3. **Display hand-over.** The runtime does not take the display from the
    kernel (as DRM master with the primary plane off, or by a lease); on the
    board the console is unbound before a demo presents.
-4. **One plane, two formats.** No overlay planes, scaling or gamma.
+4. **One plane, two formats, one pending flip.** No overlay planes, scaling,
+   gamma or variable refresh rate; FIFO pacing deeper than one flip is done by
+   the CP's waits, not a hardware flip queue.
 
 Out of scope by decision: the RTU on the K26 (§7.1), Mesa (demos use the native
 API), and a CPU-copy present into a KMS dumb buffer (superseded by the engine).
