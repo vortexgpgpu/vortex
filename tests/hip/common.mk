@@ -93,8 +93,9 @@ HIPCC_FLAGS += --offload-pointer-width=$(XLEN)
 # Stock clang on Ubuntu 22.04 auto-selects the highest-numbered gcc
 # (currently 12), but the default Ubuntu package set only ships the
 # libstdc++ headers (cstddef, etc.) under gcc-11. Force the gcc-11 dir
-# when its headers are present.
-ifneq (,$(wildcard /usr/include/c++/11/cstddef))
+# when its headers are present and the dir is Ubuntu's: on other hosts
+# (EL9 keeps gcc-11 under x86_64-redhat-linux) clang finds it itself.
+ifneq (,$(and $(wildcard /usr/include/c++/11/cstddef),$(wildcard /usr/lib/gcc/x86_64-linux-gnu/11)))
 HIPCC_FLAGS += --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/11
 endif
 
