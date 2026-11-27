@@ -1262,6 +1262,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             .core_req_is_amo        (core_req_amo.amo_valid),
             .core_req_rw            (core_req_rw),
             .core_req_fire          (core_req_fire),
+            .core_req_idx           (core_req_idx),
+            .core_req_addr          (core_req_addr),
             .rw_st0                 (st0.req.rw),
             .mshr_probe_pending_ld  (mshr_probe_pending_ld),
             .mshr_probe_pending_amo (mshr_probe_pending_amo),
