@@ -374,17 +374,28 @@ Vortex equivalent of the pipe CRCs that IGT uses on KMS drivers.
 
 | Measure | Value |
 |---|---|
-| Beacon logic depth (display DUT) | 9 levels max; nothing at 12 or more. The deepest are the burst planner's length and next-address logic |
-| Beacon area | 4.9K LUTs, of which 2.3K is the line buffer placed as distributed RAM; Vivado puts it in block RAM |
+| Beacon logic depth (display DUT) | 9 levels max in the engine (10 in the test wrapper's 64-bit cycle counter); nothing at 12 or more. The deepest are the burst planner's length and next-address logic |
+| Beacon area | 2.0K LUTs, 2.4K FFs, 7.5 block RAMs (the line buffer) |
+| Vivado, DUT out of context (U55C, `fpga_gate`) | 1,596 LUTs, 1,908 FFs, 7.5 BRAM36; kernel clock 387 MHz (WNS +0.750 ns at 300 MHz), pixel clock WNS +3.283 ns at 148.5 MHz |
 | Vivado, routed in the KV260 images | about 1.3K LUTs and 7.5 BRAM36 (the line buffer in block RAM) |
+| Yosys, ASAP7 (`asic_gate`) | 77.6K µm², 1,636 MHz (1 GHz target), pixel clock WNS +6.03 ns: the line buffer is 132K flip-flops, as `VX_async_ram` has no SRAM macro form |
 | `report_cdc` | pixel → AFU clock: 74 endpoints, all Safe; AFU → pixel: 203 endpoints, 177 Safe (the enable-qualified mode capture among them), 26 Unknown, 0 Unsafe, every Unknown one a mode register the pixel side captures only while the engine is disabled; the 5 `ASYNC_REG` synchronizers recognized |
 | Unit test | [`hw/unittest/display`](../../hw/unittest/display): two unrelated clocks (periods 10 and 13), an AXI memory model with variable latency, a video sink checking line length and vsync width |
 
 Beacon's v3.0.3 CIRCT read-retiming pass assumes a memory's reads are on its
-write clock and rejects the block-RAM hint of a dual-clock RAM. The screen above
-ran on the DUT flow's preprocessed sources with that hint removed; the repository
-keeps the hint. Teaching the pass to take each read port's clock from its own
-address registers is a CIRCT change for the next toolchain release.
+write clock and rejects the block-RAM hint of a dual-clock RAM. The DUT catalog
+therefore screens the display's RAMs as written (`display_BEACON_MEM := none`,
+`circt_elaborate.sh -m none`): Beacon's area still places the line buffer in
+block RAM, but counts its read as a distributed-RAM read (7 levels where a block
+RAM has none). Teaching the pass to take each read port's clock from its own
+address registers is a CIRCT change for the next toolchain release; the setting
+goes with it.
+
+The synthesis and logic gates carry the DUT as group `display`. Its pixel clock
+is the catalog's `display_CLOCKS := vid_clk=148.5` (1080p60, the platform's
+fastest mode), constrained asynchronous to the kernel clock as on the platform;
+`fmax_mhz` is the kernel clock's and `aux_wns_ns`, the pixel clock's slack, fails
+below 0.
 
 ---
 
@@ -701,10 +712,10 @@ pipelines over shared FP units — not done for this port.
 
 | Level | What | Where |
 |---|---|---|
-| Unit | `VX_display` alone: border, flip at vblank, CRC/`FRAME_COUNT`/vblank record, a mid-frame flip, RGB565 with partial words, a modeset with a prefetched frame in the buffer, underflow and recovery, the MMIO window, the interrupt and its arbitration with DCRs, a disable mid-line that also flips the sync polarities; no sync during active video on any pixel; timestamps one frame apart and equal to the record; an immediate flip tearing a frame at a line boundary | `hw/unittest/display` (`make -C hw/unittest run`) |
-| Logic depth | Beacon on the `display` DUT | `hw/syn/{xilinx,yosys}/dut/catalog.mk` |
-| Application | `tests/regression/display`: a kernel-drawn and a host-drawn buffer, both presented, CRCs equal to `vx_display_crc`, the vblank record, RGB565, swap chains in FIFO, MAILBOX and IMMEDIATE, timestamps; `gfx_draw3d -d`: frames rendered into a swap chain, the engine's CRC of the last one equal to the host's | `ci/testcases/graphics.yaml` (simx, rtlsim, gem5) |
-| Integration | the same apps on kriasim, its video sink checking every frame; `display_mmio`: the kernel driver's path (MMIO only, a framebuffer at 5 GiB, the interrupt line, the timestamps, an immediate flip) | `ci/testcases/kria.yaml` |
+| Unit | `VX_display` alone: border, flip at vblank, CRC/`FRAME_COUNT`/vblank record, a mid-frame flip, RGB565 with partial words, a modeset with a prefetched frame in the buffer, underflow and recovery, the MMIO window, the interrupt and its arbitration with DCRs, a disable mid-line that also flips the sync polarities; no sync during active video on any pixel; timestamps one frame apart and equal to the record; an immediate flip tearing a frame at a line boundary | `hw/unittest/display` (CI lane `hw-display`, `ci/testcases/unittest.yaml`) |
+| Logic depth, Fmax, area | Beacon, Vivado and Yosys on the `display` DUT, both clocks constrained | `ci/testcases/{logic,fpga,asic}_gate.yaml`, group `display` |
+| Application | `tests/regression/display`: a kernel-drawn and a host-drawn buffer, both presented, CRCs equal to `vx_display_crc`, the vblank record, RGB565, swap chains in FIFO, MAILBOX and IMMEDIATE, timestamps, the frame period (`-c 1`: one pixel per CP cycle in the twin); `gfx_draw3d -d`: frames rendered into a swap chain, the engine's CRC of the last one equal to the host's | `ci/testcases/graphics.yaml` (simx, rtlsim); gem5 through `ci/regression.sh --run gem5` (`ci/testcases/integration/gem5.yaml`) |
+| Integration | the same apps on kriasim, its video sink checking every frame; `gfx_draw3d -d` failing on any `UNDERFLOW` or a stalled `FRAME_COUNT` while the GPU renders the next frame, the only check of the RTL scanout's bandwidth (simx and rtlsim read the frame outside their cycle models); `display_mmio`: the kernel driver's path (MMIO only, a framebuffer at 5 GiB, the interrupt line, the timestamps, an immediate flip) | `ci/testcases/kria.yaml` |
 | TEX order | `gfx_draw3d` with one TEX lane against the reference image on rtlsim | `ci/testcases/graphics_parity.yaml` |
 | Regression | the XRT AFU with the display off: `demo`, `sgemm` on xrtsim | unchanged results |
 | Images | `tcu`, `gfx`, `gfxtex` built, routed, timing met, `report_cdc` reviewed | §7.1 |
@@ -720,7 +731,7 @@ pipelines over shared FP units — not done for this port.
    board checks.
 2. **Beacon on dual-clock RAMs** (§3.8): needs the CIRCT read-retiming pass to
    take each read port's clock from its own address registers (next toolchain
-   release).
+   release); until then the display DUT is screened with its RAMs as written.
 3. **Display hand-over.** The runtime does not take the display from the
    kernel (as DRM master with the primary plane off, or by a lease); on the
    board the console is unbound before a demo presents.
