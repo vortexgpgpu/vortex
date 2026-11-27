@@ -13,9 +13,10 @@
 
 // The Kria display through its MMIO register window alone, as the kernel
 // drives it: a mode and a flip to a framebuffer above the device address
-// space, FRAME_COUNT/ACTIVE/CRC read back, the vblank record, and the
-// display interrupt (status at vblank, the line only while unmasked,
-// write-1-to-clear). No command processor is involved.
+// space, FRAME_COUNT/ACTIVE/CRC read back, the vblank and flip timestamps,
+// the 32-byte vblank record, an immediate flip that tears a frame at a line
+// boundary, and the display interrupt (status at vblank, the line only while
+// unmasked, write-1-to-clear). No command is submitted to the CP.
 
 #include <kria_c.h>
 #include <VX_types.h>
@@ -34,12 +35,17 @@ constexpr uint32_t VDISPLAY = 32, VSYNC_START = 33, VSYNC_END = 34, VTOTAL = 36;
 constexpr uint32_t PITCH  = 256;
 constexpr uint32_t BORDER = 0x203040;
 
-// A kernel framebuffer's IOVA, above the device and host-memory windows.
+// Kernel framebuffers' IOVAs, above the device and host-memory windows.
 constexpr uint64_t FB_ADDR     = 0x140000000ull;
-// The vblank record, in device memory.
+constexpr uint64_t FB2_ADDR    = 0x140010000ull;
+// The vblank record (32 bytes, 32-byte aligned), in device memory.
 constexpr uint64_t RECORD_ADDR = 0x10000000ull;
 
 constexpr int MAX_POLLS = 200000;
+
+// The CP's free-running cycle counter, the display's timebase.
+constexpr uint32_t CP_CYCLE_LO = 0x1010;
+constexpr uint32_t CP_CYCLE_HI = 0x1014;
 
 kria_device_h dev = nullptr;
 int errors = 0;
@@ -81,6 +87,27 @@ uint64_t active_addr() {
   return (uint64_t(hi) << 32) | lo;
 }
 
+uint64_t disp_read64(uint32_t dcr_lo) {
+  uint32_t hi0 = disp_read(dcr_lo + 1);
+  uint32_t lo  = disp_read(dcr_lo);
+  uint32_t hi  = disp_read(dcr_lo + 1);
+  if (hi != hi0) {
+    lo = disp_read(dcr_lo);
+  }
+  return (uint64_t(hi) << 32) | lo;
+}
+
+uint64_t cp_cycle() {
+  uint32_t lo = 0, hi = 0, hi0 = 0;
+  kria_reg_read(dev, CP_CYCLE_HI, &hi0);
+  kria_reg_read(dev, CP_CYCLE_LO, &lo);
+  kria_reg_read(dev, CP_CYCLE_HI, &hi);
+  if (hi != hi0) {
+    kria_reg_read(dev, CP_CYCLE_LO, &lo);
+  }
+  return (uint64_t(hi) << 32) | lo;
+}
+
 uint32_t irq_line() {
   uint32_t level = 0;
   if (kria_irq_level(dev, 1, &level) != 0) {
@@ -115,6 +142,23 @@ uint32_t pattern(uint32_t x, uint32_t y) {
   return ((x * 4) << 16) | ((y * 8) << 8) | ((x + y) & 0xff);
 }
 
+uint32_t pattern2(uint32_t x, uint32_t y) {
+  return ((255 - x * 3) << 16) | ((y * 5 + 40) << 8) | ((x * y) & 0xff);
+}
+
+// CRC of a frame whose first `split` lines come from `top` and the rest
+// from `bottom`.
+template <typename Top, typename Bottom>
+uint32_t torn_crc(uint32_t split, Top top, Bottom bottom) {
+  uint32_t crc = 0xFFFFFFFF;
+  for (uint32_t y = 0; y < VDISPLAY; ++y) {
+    for (uint32_t x = 0; x < HDISPLAY; ++x) {
+      crc = crc_rgb(crc, (y < split) ? top(x, y) : bottom(x, y));
+    }
+  }
+  return crc;
+}
+
 }
 
 int main() {
@@ -136,10 +180,21 @@ int main() {
     }
   }
   kria_mem_write(dev, FB_ADDR, fb.size() * 4, fb.data());
+  std::vector<uint32_t> fb2(PITCH / 4 * VDISPLAY, 0xEEEEEEEE);
+  for (uint32_t y = 0; y < VDISPLAY; ++y) {
+    for (uint32_t x = 0; x < HDISPLAY; ++x) {
+      fb2[y * PITCH / 4 + x] = pattern2(x, y);
+    }
+  }
+  kria_mem_write(dev, FB2_ADDR, fb2.size() * 4, fb2.data());
+  const char* div_s = getenv("KRIASIM_PIXEL_DIV");
+  const uint64_t pixel_div = (div_s != nullptr && atoi(div_s) > 0) ? atoi(div_s) : 2;
+  const uint64_t frame_cycles = uint64_t(HTOTAL) * VTOTAL * pixel_div;
   kria_map(dev, RECORD_ADDR, 4096);
 
   printf("mode %ux%u over MMIO\n", HDISPLAY, VDISPLAY);
   disp_write(VX_DCR_DISP_IRQ_MASK, 0);
+  disp_write(VX_DCR_DISP_FLIP_CTRL, 0);
   disp_write(VX_DCR_DISP_CTRL, 0);
   disp_write(VX_DCR_DISP_HTIMING0, HTOTAL << 16 | HDISPLAY);
   disp_write(VX_DCR_DISP_HTIMING1, HSYNC_END << 16 | HSYNC_START);
@@ -158,6 +213,25 @@ int main() {
     printf("border: frame=%u crc=0x%08x (expected 0x%08x)\n",
            disp_read(VX_DCR_DISP_FRAME_COUNT), crc, border_crc);
     check(crc == border_crc, "border CRC");
+    check(disp_read64(VX_DCR_DISP_FLIP_CYCLE0) == 0, "FLIP_CYCLE is set before the first flip");
+  }
+
+  // VBLANK_CYCLE: CP cycles of the last vblank, one frame period apart.
+  if (wait_frames(1)) {
+    uint32_t f0 = disp_read(VX_DCR_DISP_FRAME_COUNT);
+    uint64_t v0 = disp_read64(VX_DCR_DISP_VBLANK_CYCLE0);
+    wait_frames(1);
+    uint32_t f1 = disp_read(VX_DCR_DISP_FRAME_COUNT);
+    uint64_t v1 = disp_read64(VX_DCR_DISP_VBLANK_CYCLE0);
+    uint64_t now = cp_cycle();
+    printf("vblank cycles: %lu -> %lu over %u frame(s), now %lu (frame %lu cycles)\n",
+           (unsigned long)v0, (unsigned long)v1, f1 - f0, (unsigned long)now,
+           (unsigned long)frame_cycles);
+    check(v1 <= now, "VBLANK_CYCLE is ahead of CP_CYCLE");
+    if (f1 - f0 == 1) {
+      int64_t delta = int64_t(v1 - v0) - int64_t(frame_cycles);
+      check(delta >= -8 && delta <= 8, "VBLANK_CYCLE delta is not one frame period");
+    }
   }
 
   // Flip to the framebuffer above the device address space.
@@ -177,16 +251,83 @@ int main() {
     check(disp_read(VX_DCR_DISP_UNDERFLOW) == 0, "underflow");
   }
 
-  // The vblank record: {frame count, active base} as of the last vblank.
+  // A vblank flip took effect at its latching vblank, a frame or two ago.
   {
-    uint64_t record[2] = {0, 0};
-    uint32_t before = disp_read(VX_DCR_DISP_FRAME_COUNT);
-    kria_mem_read(dev, RECORD_ADDR, sizeof(record), record);
-    uint32_t after = disp_read(VX_DCR_DISP_FRAME_COUNT);
-    printf("vblank record: count=%lu active=0x%lx (FRAME_COUNT %u..%u)\n",
-           (unsigned long)record[0], (unsigned long)record[1], before, after);
-    check(record[0] + 1 >= before && record[0] <= after, "record frame count");
+    uint64_t flip = disp_read64(VX_DCR_DISP_FLIP_CYCLE0);
+    uint64_t vbl  = disp_read64(VX_DCR_DISP_VBLANK_CYCLE0);
+    printf("vblank flip: flip cycle %lu, last vblank %lu\n", (unsigned long)flip, (unsigned long)vbl);
+    uint64_t phase = (flip <= vbl) ? (vbl - flip) % frame_cycles : frame_cycles;
+    check(flip != 0 && flip <= vbl && (phase <= 8 || frame_cycles - phase <= 8),
+          "FLIP_CYCLE is not a vblank's cycle");
+  }
+
+  // The vblank record: the status registers as of the last vblank.
+  {
+    uint64_t record[4] = {0, 0, 0, 0};
+    uint32_t before = 0, after = 1;
+    uint64_t vbl = 0, flip = 0;
+    // The record is written a few cycles after its vblank: read it well
+    // inside a frame.
+    wait_frames(1);
+    uint64_t settle = disp_read64(VX_DCR_DISP_VBLANK_CYCLE0) + frame_cycles / 4;
+    while (cp_cycle() < settle) {
+    }
+    for (int i = 0; i < 8 && before != after; ++i) {
+      before = disp_read(VX_DCR_DISP_FRAME_COUNT);
+      vbl  = disp_read64(VX_DCR_DISP_VBLANK_CYCLE0);
+      flip = disp_read64(VX_DCR_DISP_FLIP_CYCLE0);
+      kria_mem_read(dev, RECORD_ADDR, sizeof(record), record);
+      after = disp_read(VX_DCR_DISP_FRAME_COUNT);
+    }
+    printf("vblank record: count=%lu active=0x%lx vblank=%lu flip=%lu (FRAME_COUNT %u)\n",
+           (unsigned long)record[0], (unsigned long)record[1], (unsigned long)record[2],
+           (unsigned long)record[3], after);
+    check(before == after, "no quiet window to read the record");
+    check(record[0] == after, "record frame count");
     check(record[1] == FB_ADDR, "record active address");
+    check(record[2] == vbl, "record vblank cycle");
+    check(record[3] == flip, "record flip cycle");
+  }
+
+  // Immediate flip: armed mid-frame, it is taken at the next line the engine
+  // fetches, before the next vblank; the frame tears at a line boundary, old
+  // above new, and the next frame is wholly new.
+  {
+    disp_write(VX_DCR_DISP_FLIP_CTRL, 1);
+    check(disp_read(VX_DCR_DISP_FLIP_CTRL) == 1, "FLIP_CTRL does not read back");
+    wait_frames(1);
+    uint32_t frame = disp_read(VX_DCR_DISP_FRAME_COUNT);
+    uint64_t vbl0 = disp_read64(VX_DCR_DISP_VBLANK_CYCLE0);
+    // Into the active area: past the blanking lines and a third of the frame.
+    uint64_t mid = vbl0 + uint64_t(VTOTAL - VDISPLAY + VDISPLAY / 3) * HTOTAL * pixel_div;
+    while (cp_cycle() < mid) {
+    }
+    disp_write(VX_DCR_DISP_FB_ADDR1, uint32_t(FB2_ADDR >> 32));
+    disp_write(VX_DCR_DISP_FB_ADDR0, uint32_t(FB2_ADDR));
+    int polls = 0;
+    while (active_addr() != FB2_ADDR && ++polls < MAX_POLLS) {
+    }
+    uint32_t taken_frame = disp_read(VX_DCR_DISP_FRAME_COUNT);
+    uint64_t flip = disp_read64(VX_DCR_DISP_FLIP_CYCLE0);
+    check(polls < MAX_POLLS, "the immediate flip is never taken");
+    check(taken_frame == frame, "the immediate flip waited for a vblank");
+    wait_frames(1);
+    uint64_t vbl1 = disp_read64(VX_DCR_DISP_VBLANK_CYCLE0);
+    uint32_t crc = disp_read(VX_DCR_DISP_CRC);
+    uint32_t split = VDISPLAY + 1;
+    for (uint32_t k = 1; k < VDISPLAY; ++k) {
+      if (crc == torn_crc(k, pattern, pattern2)) {
+        split = k;
+      }
+    }
+    printf("immediate flip: vblank %lu < flip %lu < vblank %lu, torn frame crc=0x%08x split at line %u\n",
+           (unsigned long)vbl0, (unsigned long)flip, (unsigned long)vbl1, crc, split);
+    check(vbl0 < flip && flip < vbl1, "FLIP_CYCLE is not between the two vblanks");
+    check(split <= VDISPLAY, "the torn frame is not old lines above new ones");
+    wait_frames(1);
+    uint32_t next = disp_read(VX_DCR_DISP_CRC);
+    check(next == torn_crc(0, pattern, pattern2), "the frame after the tear is not wholly new");
+    disp_write(VX_DCR_DISP_FLIP_CTRL, 0);
   }
 
   // Interrupt: the status sets at every vblank; the line follows it only
