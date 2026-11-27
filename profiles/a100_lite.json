@@ -1,7 +1,7 @@
 {
   "name": "a100_lite",
   "extends": "a100",
-  "description": "A stripped NVIDIA A100-class SM (GA100, Ampere, sm_80), one SM with its 1/108 share of the chip's L2 and HBM bandwidth: 64-bit integer and addresses, FP32 at 16 lanes and FP64 at 8 lanes per partition (RV64IMAFD), VM, atomics with CAS, L2, an Ampere tensor core (FP16/BF16, TF32, INT8, INT4, 2:4 sparse), MUFU; no FP64 tensor-core path (DMMA), no graphics, no DXA/DMA, no WGMMA. One Vortex core per SM, four compute slices per core (one per SM partition). The a100_lite_m<n> profiles are the same SM at n SMs with the memory system scaled to n.",
+  "description": "A stripped NVIDIA A100-class SM (GA100, Ampere, sm_80), one SM with its 1/108 share of the chip's L2 and HBM bandwidth: 64-bit integer and addresses, FP32 at 16 lanes and FP64 at 8 lanes per partition (RV64IMAFD), VM, atomics with CAS, L2, an Ampere tensor core (FP16/BF16, TF32, INT8, INT4, 2:4 sparse), TFU; no FP64 tensor-core path (DMMA), no graphics, no DXA/DMA, no WGMMA. One Vortex core per SM, four compute slices per core (one per SM partition). The a100_lite_m<n> profiles are the same SM at n SMs with the memory system scaled to n.",
   "core": {
     "VX_CFG_NUM_WARPS": 64,
     "VX_CFG_NUM_THREADS": 32,
@@ -76,7 +76,7 @@
     "NUM_LSU_LANES 8": "8 LD/ST units per SM partition (A100 whitepaper, Fig. 7): a 32-thread warp issues its loads over 4 passes, and TCU_LD (sparse metadata) goes in 4 batches of 8 lanes (VX_tcu_agu)",
     "LMEM_NUM_BANKS 16": "shared memory at 128 B/clk/SM (A100 whitepaper: 32 banks x 4 B): 16 banks x 8 B words (XLEN 64) carry the same bytes per clock",
     "TCU lanes 32 (default = NUM_THREADS)": "VX_tcu_block runs a full warp; one tensor core per partition as on GA100",
-    "MUFU 4 lanes": "4 SFUs per SM partition (16 per SM), A100 whitepaper Fig. 7",
+    "NUM_TFU_LANES": "4 SFUs per SM partition (16 per SM), A100 whitepaper Fig. 7",
     "NUM_BARRIERS 16": "16 named barriers per CTA (PTX bar.sync 0..15)",
     "TCU formats": "3rd-gen tensor cores: FP16 and BF16 (Vortex's FP16 path carries both), TF32, INT8, INT4, 2:4 structured sparsity; no FP8/FP4/MX/NVFP4 (Hopper/Blackwell), no WGMMA (Hopper)",
     "DXA, DMA off": "Ampere has no TMA; the cp.async LDGSTS path has no Vortex equivalent beyond plain loads",
