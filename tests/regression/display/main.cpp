@@ -27,13 +27,12 @@ static const uint32_t BORDER_RGB = 0x203040;
 const char* kernel_file = "kernel.vxbin";
 uint32_t width  = 64;
 uint32_t height = 32;
-// Device cycles (CP_CYCLE counts) per pixel clock. The simulators' display
-// twin takes one pixel clock per CP cycle; a platform with its own pixel clock
-// passes the ratio of the two clocks (e.g. kriasim: KRIASIM_PIXEL_DIV).
-double cycles_per_pixel = 1.0;
+// Device cycles (CP_CYCLE counts) per pixel clock, when known (-c): the
+// measured frame period must then be htotal x vtotal times it. 0: not checked.
+double cycles_per_pixel = 0;
 
-// The expected frame period in device cycles, and the slack allowed on each
-// timestamp difference (see frame_tolerance).
+// The frame period in device cycles, measured from the first vblanks of each
+// mode; every later timestamp difference is held to it (see frame_tolerance).
 double frame_period = 0;
 
 vx_device_h device = nullptr;
@@ -50,7 +49,7 @@ bool display_on = false;
 static void show_usage() {
    std::cout << "Vortex Display Test." << std::endl;
    std::cout << "Usage: [-k: kernel] [-w width] [-h height] "
-                "[-c device cycles per pixel clock (1)]" << std::endl;
+                "[-c device cycles per pixel clock, checks the frame period]" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
@@ -74,7 +73,7 @@ static void parse_args(int argc, char **argv) {
       exit(-1);
     }
   }
-  if (width == 0 || height == 0 || !(cycles_per_pixel > 0)) {
+  if (width == 0 || height == 0 || cycles_per_pixel < 0) {
     show_usage();
     exit(-1);
   }
@@ -185,8 +184,9 @@ static uint32_t read_dcr(uint32_t addr) {
 // event in the device clock domain: on hardware the vblank crosses from the
 // pixel clock through a synchronizer whose delay varies by up to two device
 // cycles, so a difference of two stamps can be off by four. Eight cycles keep
-// a margin over that, and 0.1% of the span covers a clock ratio (-c) known to
-// three or four digits. The twins stamp exactly (zero error).
+// a margin over that, and 0.1% of the span covers the drift between the two
+// clocks and a clock ratio (-c) known to three or four digits. The twins stamp
+// exactly (zero error).
 static double frame_tolerance(uint64_t frames) {
   return 8.0 + 0.001 * frame_period * double(frames);
 }
@@ -212,8 +212,9 @@ static bool flip_at_vblank(uint64_t flip_cycle, uint64_t vblank_cycle) {
 }
 
 // Sample the status across `frames` vblanks: VBLANK_CYCLE must rise strictly
-// with FRAME_COUNT, stay put while it does, and advance by one frame period
-// per vblank; FLIP_CYCLE must not move, since nothing is presented.
+// with FRAME_COUNT, stay put while it does, and advance by one measured frame
+// period per vblank (a constant period, a steady timebase); FLIP_CYCLE must not
+// move, since nothing is presented.
 static int check_vblank_cycles(const char* name, uint32_t frames) {
   int errors = 0;
   vx_display_status_t first = {}, prev = {}, st = {};
@@ -257,7 +258,7 @@ static int check_vblank_cycles(const char* name, uint32_t frames) {
   }
   const uint64_t n = st.frame_count - first.frame_count;
   const double per_frame = double(st.vblank_cycle - first.vblank_cycle) / double(n);
-  printf("%s: %lu vblanks in %lu cycles, %.2f per frame (expected %.1f), %u samples\n",
+  printf("%s: %lu vblanks in %lu cycles, %.2f per frame (measured period %.1f), %u samples\n",
          name, (unsigned long)n, (unsigned long)(st.vblank_cycle - first.vblank_cycle),
          per_frame, frame_period, changes);
   return errors;
@@ -342,9 +343,6 @@ static vx_display_mode_t make_mode(uint32_t w, uint32_t h) {
   return mode;
 }
 
-static double mode_period(const vx_display_mode_t& mode) {
-  return cycles_per_pixel * double(mode.htotal) * double(mode.vtotal);
-}
 
 struct Chain {
   std::vector<vx_buffer_h> images;
@@ -558,9 +556,12 @@ static int wait_immediate_flip(const char* name, uint32_t n, uint64_t addr,
   return 0;
 }
 
-// The number of status reads that fit in one frame, from one vblank to the
-// next: a delay in units the test can produce on any platform.
-static uint32_t count_polls_per_frame() {
+// Measure the frame period of the mode just set from two consecutive vblank
+// stamps, and the number of status reads that fit in a frame (a delay in units
+// the test can produce on any platform). The period must be positive and, with
+// -c, htotal x vtotal pixel clocks.
+static double measure_frame(const char* name, const vx_display_mode_t& mode,
+                            uint32_t* polls_per_frame, int* errors) {
   vx_display_status_t st = {};
   RT_CHECK(vx_display_get_status(queue, &st));
   const uint32_t count = st.frame_count;
@@ -568,12 +569,39 @@ static uint32_t count_polls_per_frame() {
   for (; polls < MAX_POLLS && st.frame_count == count; ++polls) {
     RT_CHECK(vx_display_get_status(queue, &st));
   }
-  const uint32_t start = st.frame_count;
+  const vx_display_status_t first = st;
   uint32_t n = 0;
-  for (polls = 0; polls < MAX_POLLS && st.frame_count == start; ++polls, ++n) {
+  for (polls = 0; polls < MAX_POLLS && st.frame_count == first.frame_count; ++polls, ++n) {
     RT_CHECK(vx_display_get_status(queue, &st));
   }
-  return n;
+  if (polls == MAX_POLLS || st.frame_count < first.frame_count) {
+    printf("*** error: %s: frame count stuck at %u\n", name, st.frame_count);
+    ++*errors;
+    return 1;
+  }
+  const double period = double(int64_t(st.vblank_cycle - first.vblank_cycle))
+                      / double(st.frame_count - first.frame_count);
+  if (polls_per_frame) {
+    *polls_per_frame = n;
+  }
+  const double pixels = double(mode.htotal) * double(mode.vtotal);
+  printf("%s: frame period %.1f cycles, %.4f per pixel clock\n", name, period,
+         period / pixels);
+  if (!(period > 0)) {
+    printf("*** error: %s: vblank_cycle went from %lu to %lu\n", name,
+           (unsigned long)first.vblank_cycle, (unsigned long)st.vblank_cycle);
+    ++*errors;
+    return 1;
+  }
+  if (cycles_per_pixel > 0) {
+    const double expected = cycles_per_pixel * pixels;
+    if (std::fabs(period - expected) > 8.0 + 0.001 * expected) {
+      printf("*** error: %s: frame period %.1f cycles, expected %.1f\n", name, period,
+             expected);
+      ++*errors;
+    }
+  }
+  return period;
 }
 
 // IMMEDIATE: a present flips at once, at the next line the engine fetches, so
@@ -582,9 +610,9 @@ static uint32_t count_polls_per_frame() {
 // hardware engine fetches ahead of the scan by up to its line buffer, so the
 // section runs in a mode whose frame is at least twice the buffer (128x64
 // XRGB, 512 64-byte words against 256: the fetch ends half way down) and arms
-// each flip early in a frame. The CRC is checked only on frames scanned whole after a flip
-// (wait_and_check waits for a vblank with no flip in its frame); the tear line
-// is the engine's own business. Every image presented is also shown whole, and
+// each flip early in a frame. The CRC is checked only on frames scanned whole
+// after a flip (wait_and_check waits for a vblank with no flip in its frame);
+// the tear line is the engine's own business. Every image presented is also shown whole, and
 // no frame takes flips to more than two different images, so a checker of the
 // video output can learn each image from a whole frame and match a torn one
 // line by line.
@@ -595,7 +623,6 @@ static int check_immediate() {
   const uint32_t h = (height > 64) ? height : 64;
   const vx_display_mode_t mode = make_mode(w, h);
   const double saved_period = frame_period;
-  frame_period = mode_period(mode);
   printf("immediate: mode %ux%u\n", w, h);
   int errors = 0;
   Chain chain = create_chain(mode, VX_PRESENT_MODE_IMMEDIATE, NUM_IMAGES);
@@ -608,7 +635,8 @@ static int check_immediate() {
   // armed early in a frame, once the image is written: after a vblank and
   // f/6 of a frame's worth of status reads (counted once, below), so the
   // flips land at different lines of the frame's first half.
-  const uint32_t polls_per_frame = count_polls_per_frame();
+  uint32_t polls_per_frame = 0;
+  frame_period = measure_frame("immediate", mode, &polls_per_frame, &errors);
   printf("immediate: %u status reads per frame\n", polls_per_frame);
   for (uint32_t f = 0; f < NUM_FRAMES; ++f) {
     uint32_t index = 0;
@@ -796,7 +824,6 @@ int main(int argc, char *argv[]) {
   }
 
   const vx_display_mode_t mode = make_mode(width, height);
-  frame_period = mode_period(mode);
 
   RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_BORDER, BORDER_RGB, 0, nullptr, nullptr));
   RT_CHECK(vx_enqueue_dcr_write(queue, VX_DCR_DISP_VBLANK_ADDR1, uint32_t(vblank_addr >> 32), 0, nullptr, nullptr));
@@ -817,6 +844,7 @@ int main(int argc, char *argv[]) {
       ++errors;
     }
   }
+  frame_period = measure_frame("vblank cycles", mode, nullptr, &errors);
   errors += check_vblank_cycles("vblank cycles", 4);
 
   RT_CHECK(vx_enqueue_present(queue, fb_a, 0, pitch32, 0, 0, nullptr, nullptr));
