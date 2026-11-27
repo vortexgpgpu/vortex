@@ -89,7 +89,7 @@ module VX_cache_init_eq_top import VX_gpu_pkg::*; #(
         assign o = {flush_hold, dbg_stall, rsp_take, flush_rsp_onehot, flush_begin, flush_skip, flush_uuid,
                              mem_flush_valid, {MEM_PORTS{1'b0}}, {MEM_PORTS{1'b0}}, pending_load, pending_owed,
                              mem_flush_op, mem_flush_rsp_phase, flush_rsp_valid ? flush_rsp_idx : REQ_SEL_WIDTH'(0),
-                             flush_rsp_valid ? flush_rsp_tag : TAG_WIDTH'(0)};
+                             flush_rsp_tag};
         if (m == 0) begin : g_o0
             assign out = o;
         end else begin : g_o1

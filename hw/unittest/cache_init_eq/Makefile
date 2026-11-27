@@ -22,9 +22,15 @@ RTL_INCLUDE += -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/mem -I$(RTL_DIR)/cache -I$(S
 # MUTANT=1: a mutated VX_cache_init (the answers end with one token left
 # whether or not it is answered now), found first on the include path; the
 # test must FAIL.
-ifdef MUTANT
+# MUTANT=2: the answered tag the highest pending input's, not the lowest's.
+ifeq ($(MUTANT),1)
 MUT_DIR := $(CURDIR)/mutant
 $(shell mkdir -p $(MUT_DIR) && sed 's/(flush_rsp_fire \&\& ~rsp_many\[0\])/(~rsp_many[0])/' $(RTL_DIR)/cache/VX_cache_init.sv > $(MUT_DIR)/VX_cache_init.sv)
+RTL_INCLUDE := -I$(MUT_DIR) $(RTL_INCLUDE)
+endif
+ifeq ($(MUTANT),2)
+MUT_DIR := $(CURDIR)/mutant
+$(shell mkdir -p $(MUT_DIR) && sed 's/            \.DATAW (TAG_WIDTH)$$/            .DATAW (TAG_WIDTH), .REVERSE (1)/' $(RTL_DIR)/cache/VX_cache_init.sv > $(MUT_DIR)/VX_cache_init.sv)
 RTL_INCLUDE := -I$(MUT_DIR) $(RTL_INCLUDE)
 endif
 

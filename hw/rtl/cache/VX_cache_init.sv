@@ -238,14 +238,25 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     end
     wire rsp_last = ~rsp_any[0] || (flush_rsp_fire && ~rsp_many[0]);
 
-    VX_onehot_mux #(
-        .DATAW (TAG_WIDTH),
-        .N     (NUM_REQS)
-    ) rsp_tag_mux (
-        .data_in  (req_tag),
-        .sel_in   (rsp_sel_onehot),
-        .data_out (flush_rsp_tag)
-    );
+    // The lowest pending input's tag by a tree of selects over the pending
+    // bits, not a one-hot mux behind the encoder's carry chain; none pending,
+    // zero, as the one-hot mux gives (one input: its tag, as it passes it).
+    if (NUM_REQS > 1) begin : g_rsp_tag_sel
+        wire [TAG_WIDTH-1:0] rsp_tag_first;
+        wire                 rsp_tag_valid;
+        VX_find_first #(
+            .N     (NUM_REQS),
+            .DATAW (TAG_WIDTH)
+        ) rsp_tag_sel (
+            .data_in   (req_tag),
+            .valid_in  (rsp_pending),
+            .data_out  (rsp_tag_first),
+            .valid_out (rsp_tag_valid)
+        );
+        assign flush_rsp_tag = rsp_tag_valid ? rsp_tag_first : '0;
+    end else begin : g_rsp_tag_one
+        assign flush_rsp_tag = req_tag[0];
+    end
 
 `ifdef DBG_FLUSH_STALL
     // Random input backpressure, a new mask every 128 cycles (each input
