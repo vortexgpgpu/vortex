@@ -224,11 +224,13 @@ public:
       } while (h != h2);
       return (uint64_t(h) << 32) | l;
     };
-    // The driver lets the wizard settle before it returns; give it longer.
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    // An MMCM relocks within about 100 us of a reconfiguration; 5 ms is past
+    // it. 50 ms of counting is 2.5 M cycles at 50 MHz: the register reads
+    // around it (microseconds) move the rate far less than the 2 % band.
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const auto t0 = std::chrono::steady_clock::now();
     const uint64_t c0 = host();
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
     const uint64_t c1 = host();
     const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     const double hz = double(c1 - c0) / dt;
