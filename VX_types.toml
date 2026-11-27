@@ -436,7 +436,8 @@ VX_DCR_DISP_STATE_BEGIN     = 0x300
 # [4] vsync active high
 VX_DCR_DISP_CTRL            = 0x300
 # Pending scanout base; writing the low word arms the flip, which takes effect
-# at the next vblank. Write the high word first.
+# at the next vblank (or, with FLIP_CTRL.immediate, at the next line fetched).
+# Write the high word first.
 VX_DCR_DISP_FB_ADDR0        = 0x301
 VX_DCR_DISP_FB_ADDR1        = 0x302
 # Bytes from one line to the next; a multiple of 64.
@@ -449,21 +450,28 @@ VX_DCR_DISP_HTIMING1        = 0x305
 VX_DCR_DISP_VTIMING0        = 0x306
 # [15:0] vsync_start, [31:16] vsync_end
 VX_DCR_DISP_VTIMING1        = 0x307
-# Device address of a 16-byte record the engine writes at each vblank with the
+# Device address of a 32-byte record the engine writes at each vblank with the
 # state right after it: +0 u64 FRAME_COUNT, +8 u64 base of the frame being
-# scanned out (0 before the first flip); 0 disables the write. 16-byte aligned.
+# scanned out (0 before the first flip), +16 u64 VBLANK_CYCLE, +24 u64
+# FLIP_CYCLE; 0 disables the write. 32-byte aligned.
 VX_DCR_DISP_VBLANK_ADDR0    = 0x308
 VX_DCR_DISP_VBLANK_ADDR1    = 0x309
 # [23:0] RGB colour shown where the line buffer runs dry
 VX_DCR_DISP_BORDER          = 0x30A
 # [0] raise the interrupt on vblank
 VX_DCR_DISP_IRQ_MASK        = 0x30B
-VX_DCR_DISP_STATE_END       = 0x30C
+# [0] immediate: a flip armed while set takes effect at the next line the
+# engine fetches instead of at vblank, so the frame tears at a line boundary;
+# with no line being fetched it waits for the vblank. The pitch is still
+# latched only at vblank.
+VX_DCR_DISP_FLIP_CTRL       = 0x30C
+VX_DCR_DISP_STATE_END       = 0x30D
 # Read-only status, read with CMD_DCR_READ.
 VX_DCR_DISP_STATUS_BEGIN    = 0x310
 # vblanks since the engine was enabled
 VX_DCR_DISP_FRAME_COUNT     = 0x310
-# base address of the frame being scanned out
+# base address of the frame being scanned out (changes at a flip: a vblank, or
+# the line boundary of an immediate flip)
 VX_DCR_DISP_ACTIVE_ADDR0    = 0x311
 VX_DCR_DISP_ACTIVE_ADDR1    = 0x312
 # CRC-32 (poly 0x04C11DB7, MSB first, init 0xFFFFFFFF, no final XOR) of the
@@ -474,7 +482,14 @@ VX_DCR_DISP_UNDERFLOW       = 0x314
 # [0] vblank pending, set at every vblank; writing 1s clears those bits. The
 # interrupt is the level |(IRQ_STATUS & IRQ_MASK).
 VX_DCR_DISP_IRQ_STATUS      = 0x315
-VX_DCR_DISP_STATUS_END      = 0x316
+# CP_CYCLE (the CP's free-running counter) at the last vblank
+VX_DCR_DISP_VBLANK_CYCLE0   = 0x316
+VX_DCR_DISP_VBLANK_CYCLE1   = 0x317
+# CP_CYCLE when the frame being scanned out took effect: its vblank for a
+# vblank flip, its line boundary for an immediate one; 0 before any flip
+VX_DCR_DISP_FLIP_CYCLE0     = 0x318
+VX_DCR_DISP_FLIP_CYCLE1     = 0x319
+VX_DCR_DISP_STATUS_END      = 0x31A
 
 [disp_fmt]
 # Scanout pixel formats (DRM fourcc order: XRGB8888 is B in the low byte).

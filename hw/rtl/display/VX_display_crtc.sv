@@ -15,7 +15,8 @@
 
 // Pixel-clock half of the display engine: the timing generator, the line
 // word unpacker and the frame CRC. Mode registers come from the other clock
-// domain and are static while the engine is enabled.
+// domain; they are captured here while the engine is disabled and held while
+// it runs.
 module VX_display_crtc #(
     parameter WORD_W = 512
 ) (
@@ -67,15 +68,41 @@ module VX_display_crtc #(
         return c;
     endfunction
 
-    // Mode limits, re-registered here: static while enabled.
+    // The mode, captured while the engine is disabled and held while it runs.
+    // `enable` crosses to this clock through a synchronizer and the mode
+    // registers do not, so a CTRL write that disables the output and changes
+    // its format or sync polarity, or a modeset's timing writes right after
+    // it, arrive while the line being cut still runs: it keeps the old mode.
+    // The mode is stable for the synchronizer's latency before `enable`
+    // rises, so the last capture is clean.
+    reg [1:0]  format_r;
+    reg        hsync_high_r;
+    reg        vsync_high_r;
+    reg [15:0] hdisplay_r;
+    reg [15:0] hsync_start_r;
+    reg [15:0] hsync_end_r;
+    reg [15:0] vdisplay_r;
+    reg [15:0] vsync_start_r;
+    reg [15:0] vsync_end_r;
     reg [15:0] hdisp_m1_r;
     reg [15:0] htotal_m1_r;
     reg [15:0] vtotal_m1_r;
 
     always @(posedge clk) begin
-        hdisp_m1_r  <= hdisplay - 16'd1;
-        htotal_m1_r <= htotal - 16'd1;
-        vtotal_m1_r <= vtotal - 16'd1;
+        if (!enable) begin
+            format_r      <= format;
+            hsync_high_r  <= hsync_high;
+            vsync_high_r  <= vsync_high;
+            hdisplay_r    <= hdisplay;
+            hsync_start_r <= hsync_start;
+            hsync_end_r   <= hsync_end;
+            vdisplay_r    <= vdisplay;
+            vsync_start_r <= vsync_start;
+            vsync_end_r   <= vsync_end;
+            hdisp_m1_r    <= hdisplay - 16'd1;
+            htotal_m1_r   <= htotal - 16'd1;
+            vtotal_m1_r   <= vtotal - 16'd1;
+        end
     end
 
     // Stage 0: the beam position.
@@ -85,7 +112,7 @@ module VX_display_crtc #(
 
     wire h_last = (h_r == htotal_m1_r);
     wire v_last = (v_r == vtotal_m1_r);
-    wire is_565 = (format == 2'(`VX_DISP_FMT_RGB565));
+    wire is_565 = (format_r == 2'(`VX_DISP_FMT_RGB565));
 
     always @(posedge clk) begin
         if (reset || !enable) begin
@@ -125,11 +152,11 @@ module VX_display_crtc #(
             s1_px_idx_r   <= '0;
         end else begin
             s1_valid_r    <= running_r;
-            s1_active_r   <= running_r && (h_r < hdisplay) && (v_r < vdisplay);
-            s1_in_vbl_r   <= running_r && (v_r >= vdisplay);
-            s1_vbl_edge_r <= running_r && (h_r == 16'd0) && (v_r == vdisplay);
-            s1_hs_r       <= running_r && (h_r >= hsync_start) && (h_r < hsync_end);
-            s1_vs_r       <= running_r && (v_r >= vsync_start) && (v_r < vsync_end);
+            s1_active_r   <= running_r && (h_r < hdisplay_r) && (v_r < vdisplay_r);
+            s1_in_vbl_r   <= running_r && (v_r >= vdisplay_r);
+            s1_vbl_edge_r <= running_r && (h_r == 16'd0) && (v_r == vdisplay_r);
+            s1_hs_r       <= running_r && (h_r >= hsync_start_r) && (h_r < hsync_end_r);
+            s1_vs_r       <= running_r && (v_r >= vsync_start_r) && (v_r < vsync_end_r);
             s1_word_end_r <= (is_565 ? (h_r[4:0] == 5'd31) : (h_r[3:0] == 4'd15)) || (h_r == hdisp_m1_r);
             s1_px_idx_r   <= is_565 ? h_r[4:0] : {1'b0, h_r[3:0]};
         end
@@ -179,8 +206,8 @@ module VX_display_crtc #(
         end else begin
             rgb_r <= s1_active_r ? px_rgb : 24'h0;
             de_r  <= s1_active_r;
-            hs_r  <= s1_hs_r ? hsync_high : !hsync_high;
-            vs_r  <= s1_vs_r ? vsync_high : !vsync_high;
+            hs_r  <= s1_hs_r ? hsync_high_r : !hsync_high_r;
+            vs_r  <= s1_vs_r ? vsync_high_r : !vsync_high_r;
             if (px_underflow) begin
                 ufl_cnt_r <= ufl_cnt_r + 32'd1;
             end

@@ -206,9 +206,12 @@ Defined in [`VX_types.toml`](../../VX_types.toml) `[dcr_disp]`:
 | `0x315` | `IRQ_STATUS` | `[0]` a vblank happened; a write of 1s clears those bits |
 
 The mode fields are those of DRM's `drm_display_mode`. A modeset is: disable,
-program the timing, enable. The timing must not change while the engine is
-enabled; the pixel side reads it directly across the clock boundary because it
-is static while it matters. A read of a write register returns its value.
+program the timing, enable. The pixel side captures the mode (format, sync
+polarities, timing) while the engine is disabled and holds it while it runs, so
+a write that disables the output and changes the mode at once, or the timing
+writes of a modeset that follow it, never reach the line being cut: `enable`
+crosses through a synchronizer and arrives a few pixel clocks after them. A
+read of a write register returns its value.
 
 ### 3.2 Timing and the flip
 
@@ -292,6 +295,9 @@ after the toggle has crossed, so they are stable when read.
 
 **Pixel clock domain** ([`VX_display_crtc.sv`](../../hw/rtl/display/VX_display_crtc.sv)):
 
+- *Mode.* Format, sync polarities and timing are captured from the AFU
+  domain's registers while `enable` (synchronized) is low and held while it is
+  high (§3.1).
 - *Stage 0* holds the beam position.
 - *Stage 1* registers what the position means: active, vertical blanking, the
   vblank edge, hsync, vsync, the pixel's index in its word and whether it is
@@ -343,7 +349,7 @@ Vortex equivalent of the pipe CRCs that IGT uses on KMS drivers.
 | Beacon logic depth (display DUT) | 9 levels max; nothing at 12 or more. The deepest are the 32-bit next-address adders of the burst planner |
 | Beacon area | 4.5K LUTs, of which 2.3K is the line buffer placed as distributed RAM; Vivado puts it in block RAM |
 | Vivado, routed in the KV260 images | about 940 LUTs and 7.5 BRAM36 (the line buffer in block RAM) |
-| `report_cdc` | pixel → AFU clock: 74 endpoints, all Safe; AFU → pixel: 29 Safe and 81 Unknown, every Unknown one a mode register (format, timing, polarity, border), static while the engine runs; the 5 `ASYNC_REG` synchronizers recognized |
+| `report_cdc` | pixel → AFU clock: 74 endpoints, all Safe; AFU → pixel: 29 Safe and 81 Unknown, every Unknown one a mode register (format, timing, polarity, border), captured by the pixel side only while the engine is disabled; the 5 `ASYNC_REG` synchronizers recognized |
 | Unit test | [`hw/unittest/display`](../../hw/unittest/display): two unrelated clocks (periods 10 and 13), an AXI memory model with variable latency, a video sink checking line length and vsync width |
 
 Beacon's v3.0.3 CIRCT read-retiming pass assumes a memory's reads are on its
@@ -621,7 +627,7 @@ about 12K LUTs less. The `gfx` and `gfxtex` margins are thin (`gfx` closes
 after post-route physical optimization); a later RTL change may need
 `IMPL_STRATEGY` or a lower `KERNEL_FREQ`. `report_cdc` is the same on all
 three: the 81 "unknown" kernel→pixel endpoints all start at mode registers,
-which change only while the engine is disabled.
+which the pixel side captures only while the engine is disabled.
 
 **Hardware texturing** fits with one SFU lane (`NUM_SFU_LANES=1`): the TEX
 unit then serves one lane per cycle and the texture core shrinks from 17.6K to
@@ -656,7 +662,7 @@ pipelines over shared FP units — not done for this port.
 
 | Level | What | Where |
 |---|---|---|
-| Unit | `VX_display` alone: border, flip at vblank, CRC/`FRAME_COUNT`/vblank record, a mid-frame flip, RGB565 with partial words, a modeset with a prefetched frame in the buffer, underflow and recovery, the MMIO window, the interrupt and its arbitration with DCRs | `hw/unittest/display` (`make -C hw/unittest run`) |
+| Unit | `VX_display` alone: border, flip at vblank, CRC/`FRAME_COUNT`/vblank record, a mid-frame flip, RGB565 with partial words, a modeset with a prefetched frame in the buffer, underflow and recovery, the MMIO window, the interrupt and its arbitration with DCRs, a disable mid-line that also flips the sync polarities; no sync during active video on any pixel | `hw/unittest/display` (`make -C hw/unittest run`) |
 | Logic depth | Beacon on the `display` DUT | `hw/syn/{xilinx,yosys}/dut/catalog.mk` |
 | Application | `tests/regression/display`: a kernel-drawn and a host-drawn buffer, both presented, CRCs equal to `vx_display_crc`, the vblank record, RGB565, swap chains in FIFO and MAILBOX; `gfx_draw3d -d`: frames rendered into a swap chain, the engine's CRC of the last one equal to the host's | `ci/testcases/graphics.yaml` (simx, rtlsim, gem5) |
 | Integration | the same apps on kriasim, its video sink checking every frame; `display_mmio`: the kernel driver's path (MMIO only, a framebuffer at 5 GiB, the interrupt line) | `ci/testcases/kria.yaml` |

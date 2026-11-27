@@ -17,7 +17,7 @@
 // model with configurable read latency serves its fetches; a video sink on
 // vid_clk captures every frame and checks its timing. Scenarios:
 //   1. Border before the first flip; a flip shows the framebuffer from the
-//      next frame on; CRC, FRAME_COUNT, ACTIVE_ADDR and the vblank counter
+//      next frame on; CRC, FRAME_COUNT, ACTIVE_ADDR and the vblank record
 //      written to memory all agree with the host's view.
 //   2. A flip written mid-frame takes effect only at the next vblank.
 //   3. RGB565 at a width that leaves the last word of each line partial;
@@ -28,6 +28,9 @@
 //   5. The memory-mapped port alone programs a mode and a flip; the vblank
 //      interrupt follows IRQ_STATUS & IRQ_MASK; a DCR request takes the
 //      registers ahead of an MMIO one presented in the same cycle.
+//   6. A disable mid-line whose CTRL write also flips the sync polarities:
+//      the line being cut keeps the old mode, so no sync is active during
+//      active video. The sink checks that on every pixel.
 
 #include "VVX_display_top.h"
 #include "verilated.h"
@@ -258,6 +261,9 @@ public:
         }
     }
 
+    bool de() const { return top_.vid_de; }
+    void allow_cut() { cut_ok_ = true; }
+
     void run_clks(uint64_t n) {
         for (uint64_t i = 0; i < n; ++i) {
             clk_cycle();
@@ -385,14 +391,20 @@ private:
     // lines; a frame completes after vdisplay active lines.
     void sample_video() {
         bool de = top_.vid_de;
+        bool hs = top_.vid_hsync;
         bool vs = top_.vid_vsync;
         uint32_t rgb = top_.vid_rgb;
+        // Every mode here has active-high syncs; neither is ever active
+        // during active video.
+        EXPECT(!(de && (hs || vs)), "sync active during active video");
         if (de) {
             cur_.rgb.push_back(rgb);
             cur_.crc = crc_rgb(cur_.crc, rgb);
             ++line_px_;
         } else if (line_px_ != 0) {
-            EXPECT(line_px_ == mode_.hdisplay, "line of %u pixels, expected %u", line_px_, mode_.hdisplay);
+            // A disable may cut the line it lands in, once.
+            EXPECT(line_px_ == mode_.hdisplay || cut_ok_, "line of %u pixels, expected %u", line_px_, mode_.hdisplay);
+            cut_ok_ = false;
             line_px_ = 0;
             if (cur_.rgb.size() == size_t(mode_.hdisplay) * mode_.vdisplay) {
                 frames_.push_back(cur_);
@@ -431,6 +443,7 @@ private:
     uint32_t line_px_ = 0;
     uint32_t vs_clks_ = 0;
     bool vs_settle_ = true;
+    bool cut_ok_ = false;
 };
 
 // Expected {R,G,B} of a framebuffer as the engine shows it.
@@ -599,6 +612,18 @@ int main(int argc, char** argv) {
     EXPECT(fc2 > 0, "arbitrated MMIO read");
     EXPECT(tb.dcr_read(VX_DCR_DISP_BORDER) == 0x0000FF, "arbitrated DCR write");
     std::printf("PASS: memory-mapped port, interrupt, arbitration\n");
+
+    // 6. a disable mid-line that also changes the sync polarities in the same
+    // CTRL write: enable crosses to the pixel clock through a synchronizer,
+    // the mode does not, so the line being cut must keep the old mode.
+    while (!tb.de()) {
+        tb.run_clks(1);
+    }
+    tb.run_clks(4);
+    tb.allow_cut();
+    tb.dcr_write(VX_DCR_DISP_CTRL, 0);
+    tb.run_clks(200);
+    std::printf("PASS: disable with a mode change mid-line\n");
 
     std::printf("PASSED!\n");
     return 0;

@@ -74,7 +74,7 @@
   <text x="946" y="238" class="ts">fails on any negative slack</text>
   <text x="946" y="258" class="ts">reports: utilization, timing, CDC,</text>
   <text x="960" y="274" class="ts">clocks, address map</text>
-  <text x="946" y="298" class="tt">≈70 min per image on orcas2</text>
+  <text x="946" y="298" class="tt">≈70 min per image on a 24-core workstation</text>
 
   <rect x="1254" y="122" width="302" height="200" rx="5" class="out"/>
   <text x="1266" y="144" class="th">Package (package_app.sh)</text>
