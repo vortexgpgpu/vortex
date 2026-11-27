@@ -94,7 +94,7 @@
   <text x="502" y="554" class="ts">VXK_IOC_UNMAP      unmap and free</text>
   <text x="502" y="572" class="ts">VXK_IOC_HOST_ALLOC coherent memory at an IOVA in</text>
   <text x="516" y="588" class="ts">[4 GiB, 5 GiB) + an mmap offset</text>
-  <text x="502" y="606" class="ts">VXK_IOC_WAIT_IRQ   sleep on the AFU interrupt</text>
+  <text x="502" y="606" class="ts">VXK_IOC_WAIT_IRQ   sleep on the CP interrupt</text>
   <text x="502" y="624" class="ts">mmap offset 0      AFU registers, uncached</text>
   <text x="502" y="648" class="ts">every range is unmapped when the file closes</text>
   <text x="502" y="672" class="tt">binds the overlay's "vortex,kria-afu" node and its</text>
@@ -112,7 +112,7 @@
   <text x="928" y="168" class="ts">m_axi_mem_0 → HP0: [0, 2 GiB)</text>
   <text x="928" y="186" class="ts">m_axi_mem_1 → HP1: [2 GiB, 4 GiB)</text>
   <text x="928" y="204" class="ts">m_axi_disp → HP2: framebuffers,</text>
-  <text x="942" y="220" class="ts">vblank counter</text>
+  <text x="942" y="220" class="ts">vblank record; kernel FBs [5, 6 GiB)</text>
   <text x="928" y="238" class="ts">m_axi_host → HPC0: [4 GiB, 5 GiB)</text>
   <text x="942" y="254" class="ts">(ring, completion, staging; coherent)</text>
   <text x="928" y="280" class="tt">two banks, no interleave: a port's</text>

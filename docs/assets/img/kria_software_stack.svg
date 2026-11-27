@@ -35,14 +35,14 @@
   <text x="56" y="140" class="th">compute: sgemm_tcu, demo, vecadd</text>
   <text x="56" y="160" class="ts">vx_enqueue_write / launch / read</text>
   <rect x="424" y="118" width="360" height="66" rx="5" class="app"/>
-  <text x="436" y="140" class="th">graphics: rt_raycast, gfx_draw3d</text>
-  <text x="436" y="160" class="ts">render into a device buffer, then present it</text>
+  <text x="436" y="140" class="th">graphics: gfx_draw3d -d, display</text>
+  <text x="436" y="160" class="ts">acquire a swap-chain image, render, present</text>
   <rect x="804" y="118" width="360" height="66" rx="5" class="new"/>
-  <text x="816" y="140" class="th">display: vx_display_set_mode,</text>
-  <text x="816" y="160" class="ts">vx_enqueue_present, vx_display_get_status, vx_display_crc</text>
+  <text x="816" y="140" class="th">display: vx_swapchain_* (FIFO / MAILBOX),</text>
+  <text x="816" y="160" class="ts">vx_display_set_mode, vx_enqueue_present, _get_status, _crc</text>
   <rect x="1184" y="118" width="372" height="66" rx="5" class="app"/>
-  <text x="1196" y="140" class="th">Mesa vortexpipe, POCL</text>
-  <text x="1196" y="160" class="ts">sit on the same vortex2.h API</text>
+  <text x="1196" y="140" class="th">native C++ API only</text>
+  <text x="1196" y="160" class="ts">vortex2.h; no Mesa on the Kria port</text>
 
   <!-- libvortex -->
   <rect x="24" y="220" width="1552" height="150" rx="7" class="grp"/>
@@ -56,7 +56,7 @@
   <text x="556" y="280" class="th">display.cpp</text>
   <text x="556" y="300" class="ts">modeset: one CP batch — CTRL = 0, timing, CTRL = enable</text>
   <text x="556" y="318" class="ts">present: one CP batch — system flush, FB_PITCH, FB_ADDR1, FB_ADDR0</text>
-  <text x="556" y="336" class="ts">status: queue-ordered CMD_DCR_READs of 0x310–0x314</text>
+  <text x="556" y="336" class="ts">swapchain.cpp: CMD_EVENT_WAIT on the vblank record</text>
   <rect x="1044" y="258" width="512" height="96" rx="5" class="new"/>
   <text x="1056" y="280" class="th">device-address backing</text>
   <text x="1056" y="300" class="ts">every alloc / reserve → platform dev_mem_map</text>
@@ -90,7 +90,7 @@
   <text x="436" y="454" class="th">libvortex-rtlsim.so (--driver=rtlsim)</text>
   <text x="436" y="474" class="ts">the same two twins</text>
   <text x="436" y="492" class="ts">Vortex.sv in Verilator under them</text>
-  <text x="436" y="526" class="tt">core RTL iteration</text>
+  <text x="436" y="526" class="tt">core RTL iteration; gem5 runs simx the same way</text>
   <rect x="424" y="560" width="360" height="110" rx="5" class="sim"/>
   <text x="436" y="582" class="th">rtlsim</text>
   <text x="436" y="602" class="ts">Vortex.sv — no AFU, no display RTL</text>
@@ -121,12 +121,12 @@
   <rect x="1184" y="560" width="372" height="110" rx="5" class="hw"/>
   <text x="1196" y="582" class="th">vortex-kria.ko → SMMU → the bitstream</text>
   <text x="1196" y="602" class="ts">IOMMU domain, MAP / UNMAP / HOST_ALLOC</text>
-  <text x="1196" y="618" class="ts">AFU interrupt → WAIT_IRQ</text>
+  <text x="1196" y="618" class="ts">CP IRQ → WAIT_IRQ; display IRQ → KMS vblank</text>
   <text x="1196" y="634" class="ts">video to the DP live input → HDMI / DP</text>
   <path d="M1370,542 L1370,558" class="wb"/>
 
   <text x="44" y="700" class="th">What each target proves</text>
-  <text x="44" y="722" class="ts">simx / rtlsim: applications and the display API without the AFU — frames are functional (twin), cycles are SimX's or the core RTL's.</text>
+  <text x="44" y="722" class="ts">simx / rtlsim / gem5: applications and the display API without the AFU — frames are functional (twin), cycles are SimX's or the core RTL's.</text>
   <text x="44" y="742" class="ts">kriasim: the whole Kria AFU — CP, DMA, display engine, clock crossing — against the same host code that runs on the board; CRCs equal the twin's.</text>
   <text x="44" y="762" class="ts">KV260: silicon timing, the PS ports, the SMMU and the DisplayPort live path.</text>
   <text x="44" y="782" class="tt">The CRC the engine reports is defined on the pixels it outputs, so every target is checked against the same host value, vx_display_crc().</text>

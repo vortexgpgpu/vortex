@@ -390,7 +390,9 @@ module VX_cp_core
   );
 
   // ----- Event unit (CMD_EVENT_SIGNAL / CMD_EVENT_WAIT) -----
-  VX_cp_event_unit u_event (
+  VX_cp_event_unit #(
+    .DATA_W (DATA_W)
+  ) u_event (
     .clk   (clk),
     .reset (reset),
     .grant (any_event_grant),
