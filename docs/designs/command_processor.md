@@ -534,7 +534,7 @@ plain `VX_pipe_register`s on `start` (a pulse), `dcr_rsp` (valid-only), and
 Because that is the whole interface, everything the CP configures — KMU
 launch geometry, TEX/RASTER/OM/RTU state, cache maintenance, the display
 engine — is just DCR traffic. With `VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap`
-routes DCRs `0x300–0x315` to the display engine beside the CP instead of to
+routes DCRs `0x300–0x319` to the display engine beside the CP instead of to
 Vortex, and ORs its read responses into `dcr_rsp`
 ([kria_port.md §2.2](kria_port.md#22-dcr-routing)). The CP knows nothing about what any DCR means; the meanings live
 in `VX_types.toml` and are the GPU's business. A kernel launch is the
@@ -560,6 +560,8 @@ The display engine has the same kind of twin,
 with `VX_CFG_DISPLAY_ENABLE`, the simx and rtlsim backends route the display
 DCRs to it, set `Hooks::display` (so `CP_DEV_CAPS[29]` reads 1) and tick it
 once per CP tick ([kria_port.md §6.1](kria_port.md#61-the-functional-twin)).
+Its `Hooks::cp_cycle` reads the CP twin's `cycle()` (what `CP_CYCLE` reads), the
+timebase of the engine's `VBLANK_CYCLE` and `FLIP_CYCLE` stamps.
 
 The CP twin reaches the rest of the simulator through six hooks
 ([`cmd_processor.h:74-100`](../../sim/common/cmd_processor.h#L74)):

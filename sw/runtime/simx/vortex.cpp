@@ -207,6 +207,7 @@ private:
       }
       this->dram_write(addr, src, bytes);
     };
+    h.cp_cycle = [this]() { return cp_.cycle(); };
     return std::make_unique<DisplayEngine>(h);
   #else
     return nullptr;

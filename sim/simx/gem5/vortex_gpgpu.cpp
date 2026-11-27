@@ -179,6 +179,7 @@ private:
         h.dram_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
             dev_mem_->write(addr, src, bytes);
         };
+        h.cp_cycle = [this]() { return cp_.cycle(); };
         return std::make_unique<DisplayEngine>(h);
     #else
         return nullptr;
