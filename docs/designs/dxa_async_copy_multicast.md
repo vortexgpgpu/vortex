@@ -42,7 +42,10 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   RISC-V `custom0` / `funct7=0x3`, decoded at
   [`VX_decode.sv:694-698`](../../hw/rtl/core/VX_decode.sv#L694). The issue
   intrinsic packs 4 lanes via `vx_wgather` (lane0 = smem addr, lane1 =
-  `meta = (bar<<4)|desc_slot`, coords, lane3 = `cta_mask`).
+  `meta = (bar<<4)|desc_slot`, coords, lane3 = `cta_mask`). Lane 0 is the
+  gather's source lane, which keeps its own value, so `vx_dxa.h` first writes
+  it with a gather sourced from lane 1: any one lane may issue, lane 0 masked
+  or not (`tests/regression/dxa_lane`).
 - **Multicast group limit.** `cta_mask` is the low 32 bits of rs2 lane 3 at
   every XLEN, as `meta` and the coordinates are 32-bit fields: bit `r` names
   the CTA `r` slots above the issuer, so a group spans at most
