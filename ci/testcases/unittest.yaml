@@ -80,3 +80,19 @@ tests:
     via: script
     run: "make -C hw/unittest/tfu_unit run"
     touches: [hw/rtl/tfu, hw/unittest/tfu_unit, sw/common/tfu.cpp, sw/common/tfu_tables.h]
+  # The scanout engine (VX_display) across its two unrelated clocks: border,
+  # flips at vblank, CRC/FRAME_COUNT/vblank record, RGB565, modeset, underflow
+  # and recovery, the register window and interrupt, immediate flips. simx and
+  # rtlsim host a C++ twin instead, so only kriasim and this test run the RTL.
+  - id: hw-display
+    via: script
+    run: "make -C hw/unittest/display run"
+    touches: [hw/rtl/display, hw/rtl/libs/VX_async_fifo.sv, hw/rtl/libs/VX_async_ram.sv,
+              hw/rtl/libs/VX_cdc_sync.sv, hw/unittest/display, VX_types.toml]
+  # CMD_EVENT_WAIT/SIGNAL (VX_cp_event_unit) on a word anywhere in a 64-byte
+  # line: the waits present pacing spins on (the vblank record) and the
+  # signals that end them.
+  - id: hw-cp-event
+    via: script
+    run: "make -C hw/unittest/cp_event run"
+    touches: [hw/rtl/cp/VX_cp_event_unit.sv, hw/rtl/cp/VX_cp_pkg.sv, hw/unittest/cp_event]
