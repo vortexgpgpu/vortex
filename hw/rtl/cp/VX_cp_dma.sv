@@ -41,7 +41,9 @@
 //              device-direction: advance chunk                -> S_SETUP
 //   S_FLUSH_AR/S_FLUSH_R : host-direction only -- read back the last line of
 //              the chunk just written and COMPARE it against the copy still
-//              held in chunk_buf; mismatch re-issues the read -> S_SETUP
+//              held in chunk_buf                              -> S_FLUSH_CHK
+//   S_FLUSH_CHK: the registered compare: match                -> S_SETUP;
+//              mismatch re-issues the read                    -> S_FLUSH_AR
 //   S_DONE   : pulse `done` for one cycle                     -> S_IDLE
 //
 // WHY THE VALIDATING FLUSH EXISTS. On the V80's HBM host path, a write's
@@ -96,7 +98,7 @@ module VX_cp_dma
 
   typedef enum logic [3:0] {
     S_IDLE, S_XLATE_AR, S_XLATE_R, S_SETUP, S_REQ_AR, S_READ, S_REQ_AW,
-    S_WRITE, S_WAIT_B, S_FLUSH_AR, S_FLUSH_R, S_DONE
+    S_WRITE, S_WAIT_B, S_FLUSH_AR, S_FLUSH_R, S_FLUSH_CHK, S_DONE
   } state_e;
 
   // Page-table geometry: Sv32 at XLEN=32, Sv39 at XLEN=64.
@@ -116,6 +118,13 @@ module VX_cp_dma
   logic [BCNT_W-1:0]    chunk_beats;      // beats in the current chunk
   logic [BIDX_W-1:0]    beat_idx;
   logic [CL_BITS-1:0]   buf_rdata;
+  // The chunk's last line, the one S_FLUSH_R compares, and that compare.
+  // chunk_buf's read address is registered inside the block RAM (the RAM fold
+  // computes it from these registers' next values), so neither may come from
+  // deep logic: the index is taken from chunk_beats once the chunk is sized,
+  // and the 512-bit compare of the RAM's own output gets a cycle of its own.
+  logic [BIDX_W-1:0]    flush_idx_r;
+  logic                 flush_match_r;
 
   // Beats from a 64 B-aligned address to the next 4 KB boundary. `cl_idx`
   // is the cache-line index inside the 4 KB page (addr[11:6], 0..63).
@@ -202,7 +211,7 @@ module VX_cp_dma
   wire [CL_BITS-1:0] rd_rdata   = rd_from_host ? axi_host.rdata   : axi_dev.rdata;
 
   // The chunk buffer is read at the write beat, except in S_FLUSH_R, which
-  // compares the read-back against the chunk's last line.
+  // compares the read-back against the chunk's last line (flush_idx_r).
   VX_dp_ram #(
     .DATAW (CL_BITS),
     .SIZE  (MAX_BURST)
@@ -214,7 +223,7 @@ module VX_cp_dma
     .wren  (1'b1),
     .waddr (beat_idx),
     .wdata (rd_rdata),
-    .raddr ((state == S_FLUSH_R) ? BIDX_W'(chunk_beats - BCNT_W'(1)) : beat_idx),
+    .raddr ((state == S_FLUSH_R) ? flush_idx_r : beat_idx),
     .rdata (buf_rdata)
   );
 
@@ -236,6 +245,8 @@ module VX_cp_dma
       rem_beats   <= '0;
       chunk_beats <= '0;
       beat_idx    <= '0;
+      flush_idx_r <= '0;
+      flush_match_r <= 1'b0;
       xl_dst_r    <= 1'b0;
       xl_src_r    <= 1'b0;
       xl_level_r  <= '0;
@@ -294,8 +305,9 @@ module VX_cp_dma
         end
         S_REQ_AR: begin
           if (rd_arvalid && rd_arready) begin
-            beat_idx <= '0;
-            state    <= S_READ;
+            beat_idx    <= '0;
+            flush_idx_r <= BIDX_W'(chunk_beats - BCNT_W'(1));
+            state       <= S_READ;
           end
         end
         S_READ: begin
@@ -344,9 +356,12 @@ module VX_cp_dma
             // Validate: the read-back must equal the line still held in
             // chunk_buf. Stale data means the write has not reached the memory
             // controller yet -- re-issue the read until it has.
-            state <= (axi_host.rdata == buf_rdata)
-                       ? S_SETUP : S_FLUSH_AR;
+            flush_match_r <= (axi_host.rdata == buf_rdata);
+            state         <= S_FLUSH_CHK;
           end
+        end
+        S_FLUSH_CHK: begin
+          state <= flush_match_r ? S_SETUP : S_FLUSH_AR;
         end
         S_DONE: begin
           state <= S_IDLE;
