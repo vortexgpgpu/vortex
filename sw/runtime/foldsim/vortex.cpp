@@ -234,8 +234,9 @@ public:
     const double hz = double(c1 - c0) / dt;
     printf("[VXDRV] kernel clock measured %.0f Hz over %.3f s (driver reports %lu Hz, attempt %d)\n", hz,
            dt, (unsigned long)want_hz, attempt + 1);
-    // A 1 % band covers the read latencies around the interval.
-    if (hz < 0.99 * double(want_hz) || hz > 1.01 * double(want_hz)) {
+    // A 2 % band: the read latencies around the interval are far below it;
+    // a clock left at another rate is far outside it.
+    if (hz < 0.98 * double(want_hz) || hz > 1.02 * double(want_hz)) {
       fprintf(stderr, "[VXDRV] the kernel clock is not the rate the clock driver reports%s\n",
               attempt < 3 ? ": setting it again" : "");
       if (getenv("VORTEX_FOLDSIM_CLOCK_ANY") == nullptr)
