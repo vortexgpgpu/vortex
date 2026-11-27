@@ -18,10 +18,10 @@
 The app checks the CRC the display engine reports a few frames after each
 flip; this checks the frames in between, as kriasim's video sink saw them
 (VORTEX_DISPLAY_LOG). Each frame must be one the app reported (the border or a
-presented buffer), every mode must start on the border, and within a mode the
+presented buffer), every mode must start on the border (in any mode's size), and within a mode the
 output may only move forward through the presents, never back to the border
 or to an earlier buffer. In a mode that shows immediate presents (reports
-named "immediate ..."), a frame may also be torn: whole lines of one presented
+named "immediate <n>"), a frame may also be torn: whole lines of one presented
 image above whole lines of the next one, at any line boundary.
 
 Usage, from a build directory:  ci/kria_display_check.py [blackbox args...]
@@ -77,7 +77,7 @@ def check(app_output, log):
         if len(frame) > 4 and int(frame[3], 16) in order:
             lines_of.setdefault(int(frame[3], 16), frame[4].split(","))
     # Modes that show immediate presents may tear between consecutive ones.
-    immediate = [crc for name, crc in reported if name.split()[0] == "immediate"]
+    immediate = [crc for name, crc in reported if re.fullmatch(r"immediate \d+", name)]
     tearing_modes = {frame[1] for frame in frames if int(frame[3], 16) in set(immediate)}
 
     def torn(frame):
@@ -94,6 +94,14 @@ def check(app_output, log):
                     return old, new
         return None
 
+    # The border is one colour; its CRC depends on the mode's size, and the
+    # app reports it for one mode only.
+    border_colors = {frame[5] for frame in frames
+                     if len(frame) > 5 and int(frame[3], 16) == border[0] and frame[5] != "-"}
+
+    def is_border(frame, crc):
+        return crc == border[0] or (len(frame) > 5 and frame[5] in border_colors)
+
     errors = 0
     tears = 0
     mode = None
@@ -101,6 +109,8 @@ def check(app_output, log):
     for frame in frames:
         index, restarts, size, crc = frame[:4]
         crc = int(crc, 16)
+        if is_border(frame, crc):
+            crc = border[0]
         shown = crc
         if crc not in order:
             pair = torn(frame)

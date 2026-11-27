@@ -29,7 +29,8 @@ namespace vortex {
 // to a directory, it writes frame_<N>.ppm for every frame whose CRC differs
 // from the frame before it. With VORTEX_DISPLAY_LOG set to a file, it writes
 // one line per complete frame: "<frame> <restarts so far> <W>x<H> <crc>
-// <line crcs>", the last field the CRC of each line, comma-separated.
+// <line crcs> <colour>": the CRC of each line, comma-separated, then the
+// frame's RGB colour if all its pixels have one, else "-".
 class VideoSink {
 public:
   VideoSink();
@@ -104,6 +105,9 @@ private:
   // CRC of each line of the frame, from the same initial value as a frame's.
   uint32_t   line_crc_ = 0;
   std::vector<uint32_t> line_crcs_;
+  // Whether every pixel of the frame so far has one colour, and which.
+  bool       uniform_ = true;
+  uint32_t   uniform_rgb_ = 0;
 
   bool       have_prev_ = false;
   geometry_t prev_ = {};

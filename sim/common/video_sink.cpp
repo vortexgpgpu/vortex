@@ -178,6 +178,11 @@ void VideoSink::sample(bool de, bool hsync, bool vsync, uint32_t rgb) {
     uint8_t b = rgb & 0xff;
     crc_ = crc_byte(crc_byte(crc_byte(crc_, r), g), b);
     line_crc_ = crc_byte(crc_byte(crc_byte(line_crc_, r), g), b);
+    if (cur_.height == 1 && line_width_ == 0) {
+      uniform_rgb_ = rgb & 0xffffff;
+    } else if ((rgb & 0xffffff) != uniform_rgb_) {
+      uniform_ = false;
+    }
     if (!dump_dir_.empty()) {
       pixels_.push_back(r);
       pixels_.push_back(g);
@@ -256,6 +261,7 @@ void VideoSink::start_frame() {
   crc_ = CRC_INIT;
   pixels_.clear();
   line_crcs_.clear();
+  uniform_ = true;
 }
 
 void VideoSink::end_frame() {
@@ -286,6 +292,11 @@ void VideoSink::end_frame() {
             (unsigned long)restarts_, cur_.width, cur_.height, crc_);
     for (size_t i = 0; i < line_crcs_.size(); ++i) {
       fprintf(log_, i ? ",%08x" : "%08x", line_crcs_[i]);
+    }
+    if (uniform_) {
+      fprintf(log_, " %06x", uniform_rgb_);
+    } else {
+      fprintf(log_, " -");
     }
     fprintf(log_, "\n");
     fflush(log_);
