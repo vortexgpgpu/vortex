@@ -172,6 +172,10 @@ Device::~Device() {
     std::lock_guard<std::mutex> g(mu_);
     queues_.clear();
     buffers_.clear();
+    if (stack_resv_ != 0) {
+        global_mem_.release(stack_resv_);
+        stack_resv_ = 0;
+    }
 }
 
 // ============================================================================
@@ -437,6 +441,7 @@ vx_result_t Device::cp_init() {
         std::lock_guard<std::mutex> g(mu_);
         if (global_mem_.reserve(sys.stack_lo, sys.stack_hi - sys.stack_lo) != 0)
             return VX_ERR_DEVICE_LOST;
+        stack_resv_ = sys.stack_lo;
     }
 
     // Zero the COUT stream-ring metadata (wr[]/rd[]/lost[]) so the first

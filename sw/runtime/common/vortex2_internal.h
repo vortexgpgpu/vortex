@@ -439,6 +439,9 @@ private:
     std::unique_ptr<vortex::MemoryAllocator> pinned_mem_;
     uint64_t                       pinned_size_ = 0;
     uint64_t                       pinned_base_ = 0;
+    // The per-thread stacks' reservation in global_mem_ (0: none), released
+    // at teardown like any allocation.
+    uint64_t                       stack_resv_ = 0;
     // Live CP-visible host regions, keyed by cp_addr.
     std::map<uint64_t, HostMem>    host_mems_;
 
