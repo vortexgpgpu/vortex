@@ -57,6 +57,8 @@ private:
   void start_frame();
   void end_frame();
   void write_frame() const;
+  void suspect(const char* what, uint64_t got, uint64_t expected);
+  void suspect(const std::string& what);
   [[noreturn]] void fail(const char* what, uint64_t got, uint64_t expected) const;
 
   std::string dump_dir_;
@@ -80,6 +82,13 @@ private:
   uint64_t hs_period_ = 0;
   bool     stopped_ = true;
   uint64_t restarts_ = 0;
+
+  // The first violation inside a line or frame, pending until the output
+  // either runs on (an error) or stops.
+  bool        suspect_ = false;
+  std::string suspect_msg_;
+  // Last pixel clock with any output asserted (data enable or a sync).
+  uint64_t    last_busy_t_ = 0;
 
   bool       in_frame_ = false;
   bool       partial_ = false;

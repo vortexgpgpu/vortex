@@ -63,3 +63,22 @@ tests:
   - kria
   app: sgemm_tcu
   configs: -DVX_CFG_EXT_TCU_ENABLE
+# The gfx demo images: gfx_draw3d renders frames into a FIFO swap chain and
+# the engine's CRC of the last one must match the image (0xc403049e for box
+# at 128x128, as on simx, rtlsim and gem5). RASTER + OM with texturing in
+# software (the gfx image), and RASTER + OM + TEX with one SFU lane (gfxtex).
+- id: gfx_draw3d-display-sw_tex
+  via: make-run
+  drivers:
+  - kria
+  dir: tests/graphics/gfx_draw3d
+  target: run-kria
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  vars: {NO_TEX: 1, OPTS: "-w 128 -h 128 -t box.cgltrace -d -n 3"}
+- id: gfx_draw3d-display-tex
+  via: blackbox
+  drivers:
+  - kria
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_SFU_LANES=1
+  args: -w 128 -h 128 -t box.cgltrace -d -n 3

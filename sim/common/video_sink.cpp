@@ -73,6 +73,28 @@ VideoSink::~VideoSink() {
   }
 }
 
+// A violation inside a line or frame is judged once it is known whether the
+// output ran on (an error) or stopped right after (an output being turned
+// off mid-frame: its last pixels need not be well formed). The frame it hit
+// is not counted either way.
+void VideoSink::suspect(const char* what, uint64_t got, uint64_t expected) {
+  char msg[256];
+  snprintf(msg, sizeof(msg), "%s changed while the output ran: %lu, expected %lu",
+           what, (unsigned long)got, (unsigned long)expected);
+  this->suspect(msg);
+}
+
+void VideoSink::suspect(const std::string& what) {
+  if (!suspect_) {
+    suspect_ = true;
+    suspect_msg_ = what + " (frame " + std::to_string(frames_)
+                 + ", pixel clock " + std::to_string(t_) + ")";
+  }
+  if (in_frame_) {
+    partial_ = true;
+  }
+}
+
 void VideoSink::fail(const char* what, uint64_t got, uint64_t expected) const {
   fprintf(stderr, "[VIDEO] Error: %s changed while the output ran: %lu, expected %lu "
                   "(frame %lu, pixel clock %lu)\n",
@@ -94,18 +116,24 @@ void VideoSink::sample(bool de, bool hsync, bool vsync, uint32_t rgb) {
 
   if (polarity_known_) {
     if (de && (hs || vs)) {
-      fprintf(stderr, "[VIDEO] Error: sync asserted during active video "
-                      "(frame %lu, pixel clock %lu)\n",
-              (unsigned long)frames_, (unsigned long)t_);
-      std::abort();
+      this->suspect(std::string("sync asserted during active video"));
     }
-    if (hs && !prev_hs_) {
+    if (hs && !prev_hs_ && !de) {
       if (hs_valid_) {
         uint64_t period = t_ - last_hs_t_;
         if (hs_period_ == 0) {
           hs_period_ = period;
         } else if (period != hs_period_) {
+          // New timing after a pause of the outputs is a modeset; a line that
+          // just ran long or short is not.
+          if (suspect_ && t_ - last_busy_t_ < hs_period_) {
+            fprintf(stderr, "[VIDEO] Error: %s\n", suspect_msg_.c_str());
+            std::abort();
+          }
           this->restart();
+        } else if (suspect_) {
+          fprintf(stderr, "[VIDEO] Error: %s\n", suspect_msg_.c_str());
+          std::abort();
         }
       }
       hs_valid_ = true;
@@ -119,6 +147,9 @@ void VideoSink::sample(bool de, bool hsync, bool vsync, uint32_t rgb) {
       this->restart();
     }
   }
+  if (de || hs || vs) {
+    last_busy_t_ = t_;
+  }
 
   if (de) {
     if (!in_frame_) {
@@ -130,7 +161,7 @@ void VideoSink::sample(bool de, bool hsync, bool vsync, uint32_t rgb) {
         if (cur_.htotal == 0) {
           cur_.htotal = h;
         } else if (h != cur_.htotal) {
-          this->fail("line period", h, cur_.htotal);
+          this->suspect("line period", h, cur_.htotal);
         }
       }
       line_start_t_ = t_;
@@ -153,7 +184,7 @@ void VideoSink::sample(bool de, bool hsync, bool vsync, uint32_t rgb) {
       if (cur_.width == 0) {
         cur_.width = line_width_;
       } else if (line_width_ != cur_.width) {
-        this->fail("line width", line_width_, cur_.width);
+        this->suspect("line width", line_width_, cur_.width);
       }
     }
     // A frame ends where the next line would have started its active pixels:
@@ -178,6 +209,7 @@ void VideoSink::restart() {
     ++restarts_;
   }
   stopped_   = true;
+  suspect_   = false;
   hs_valid_  = false;
   hs_period_ = 0;
   if (in_frame_) {
@@ -221,20 +253,24 @@ void VideoSink::start_frame() {
 void VideoSink::end_frame() {
   in_frame_ = false;
   if (partial_) {
-    // The output stopped inside this frame; it has no complete content.
+    // The output stopped, or broke, inside this frame: no complete content.
     have_prev_ = false;
     return;
   }
   if (have_prev_) {
     if (cur_.width != prev_.width) {
-      this->fail("frame width", cur_.width, prev_.width);
+      this->suspect("frame width", cur_.width, prev_.width);
     }
     if (cur_.height != prev_.height) {
-      this->fail("frame height", cur_.height, prev_.height);
+      this->suspect("frame height", cur_.height, prev_.height);
     }
     if (cur_.height > 1 && prev_.height > 1 && cur_.htotal != prev_.htotal) {
-      this->fail("line period", cur_.htotal, prev_.htotal);
+      this->suspect("line period", cur_.htotal, prev_.htotal);
     }
+  }
+  if (suspect_) {
+    have_prev_ = false;
+    return;
   }
   bool changed = (frames_ == 0) || (crc_ != last_crc_);
   if (log_ != nullptr) {
