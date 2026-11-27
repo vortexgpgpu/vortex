@@ -46,6 +46,9 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   gather's source lane, which keeps its own value, so `vx_dxa.h` first writes
   it with a gather sourced from lane 1: any one lane may issue, lane 0 masked
   or not (`tests/regression/dxa_lane`).
+- **Full-warp issue.** The DXA unit sends one request per execute beat, so it
+  requires `NUM_SFU_LANES == NUM_THREADS` (hence `SIMD_WIDTH == NUM_THREADS`), as
+  the RTU does: a narrower SFU or SIMD slice would issue one copy per packet.
 - **Multicast group limit.** `cta_mask` is the low 32 bits of rs2 lane 3 at
   every XLEN, as `meta` and the coordinates are 32-bit fields: bit `r` names
   the CTA `r` slots above the issuer, so a group spans at most

@@ -22,6 +22,9 @@ using namespace vortex;
 static_assert(VX_CFG_NUM_ALU_LANES >= 4,
               "the DXA descriptor is packed by WGATHER, which gathers within groups of 4 lanes, "
               "so the ALU must hold a whole group in one packet");
+static_assert(VX_CFG_NUM_SFU_LANES == VX_CFG_NUM_THREADS,
+              "the DXA issues a whole warp's copy per instruction, so it requires "
+              "VX_CFG_NUM_SFU_LANES == VX_CFG_NUM_THREADS");
 
 instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
   if (req_out_.full()) {
