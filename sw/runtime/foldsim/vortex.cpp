@@ -167,6 +167,21 @@ public:
       }
       printf("[VXDRV] foldsim kernel clock %lu Hz\n", (unsigned long)clk_hz);
       kernel_ = std::make_unique<vrt::Kernel>(*device_, KERNEL_NAME);
+      // The clock the kernel really runs at: its host-cycle counter, which
+      // counts every kernel clock cycle, over a wall-clock interval. The
+      // clock driver's read-back only echoes the dividers it wrote.
+      // vrtd's lock check reads a divider register, not the wizard's lock
+      // status, so a reconfiguration that did not take reads back as done:
+      // set the rate again until the kernel runs at it.
+      int tries = 0;
+      while (measure_clock(clk_hz, tries) != 0) {
+        if (++tries == 4) {
+          park_clock();
+          return -1;
+        }
+        device_->setFrequency(want_hz);
+        clk_hz = device_->getFrequency();
+      }
       // A QDMA queue for device memory: the buffer's own memory is the
       // smallest allocation, outside the target's 4 GB, and only its queue is
       // used, at the target's addresses.
@@ -196,6 +211,36 @@ public:
       return -1;
     }
     staging_ = static_cast<uint8_t*>(p);
+    return 0;
+  }
+
+  int measure_clock(uint64_t want_hz, int attempt) {
+    auto host = [&]() {
+      uint32_t l = 0, h = 0, h2 = 0;
+      do {
+        h = kernel_->read(FOLDSIM_REG_HCYCLES_HI);
+        l = kernel_->read(FOLDSIM_REG_HCYCLES_LO);
+        h2 = kernel_->read(FOLDSIM_REG_HCYCLES_HI);
+      } while (h != h2);
+      return (uint64_t(h) << 32) | l;
+    };
+    // The driver lets the wizard settle before it returns; give it longer.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto t0 = std::chrono::steady_clock::now();
+    const uint64_t c0 = host();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const uint64_t c1 = host();
+    const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const double hz = double(c1 - c0) / dt;
+    printf("[VXDRV] kernel clock measured %.0f Hz over %.3f s (driver reports %lu Hz, attempt %d)\n", hz,
+           dt, (unsigned long)want_hz, attempt + 1);
+    // A 1 % band covers the read latencies around the interval.
+    if (hz < 0.99 * double(want_hz) || hz > 1.01 * double(want_hz)) {
+      fprintf(stderr, "[VXDRV] the kernel clock is not the rate the clock driver reports%s\n",
+              attempt < 3 ? ": setting it again" : "");
+      if (getenv("VORTEX_FOLDSIM_CLOCK_ANY") == nullptr)
+        return -1;
+    }
     return 0;
   }
 
