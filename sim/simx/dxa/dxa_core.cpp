@@ -373,7 +373,7 @@ private:
     w.is_multicast = (__builtin_popcount(req.cta_mask) > 1);
     w.cta_indices.clear();
     if (w.is_multicast) {
-      for (uint32_t i = 0; i < 32; ++i) {
+      for (uint32_t i = 0; i < VX_DXA_MCAST_MAX_CTAS; ++i) {
         if (req.cta_mask & (1u << i)) w.cta_indices.push_back(i);
       }
     }

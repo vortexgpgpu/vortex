@@ -1,8 +1,9 @@
 // Host driver for dxa_copy_mcast — intra-core multicast.
 //
-// num_recv = VX_CFG_NUM_WARPS single-warp CTAs co-resident on one core, each
-// receiving the same tile via DXA multicast.
+// num_recv = min(VX_CFG_NUM_WARPS, VX_DXA_MCAST_MAX_CTAS) single-warp CTAs
+// co-resident on one core, each receiving the same tile via DXA multicast.
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <unistd.h>
@@ -87,7 +88,8 @@ int main(int argc, char* argv[]) {
   }
 
   // Single-warp CTAs: block = (tile_cols, 1) so each CTA uses exactly one
-  // warp. num_recv = VX_CFG_NUM_WARPS so all receivers fit co-resident on one core.
+  // warp. num_recv = NUM_WARPS, capped at one multicast group, so all receivers
+  // fit co-resident on one core.
   uint64_t num_warps = 0, num_threads = 0;
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_WARPS, &num_warps));
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &num_threads));
@@ -100,7 +102,7 @@ int main(int argc, char* argv[]) {
     return -1;
   }
 
-  const uint32_t num_recv   = (uint32_t)num_warps;
+  const uint32_t num_recv   = std::min<uint32_t>((uint32_t)num_warps, VX_DXA_MCAST_MAX_CTAS);
   const uint32_t tile_elems = tile_rows * tile_cols;
   const uint32_t local_mem  = tile_elems * sizeof(TYPE);
   const uint32_t src_elems  = src_rows * src_cols;

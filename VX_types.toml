@@ -179,6 +179,12 @@ VX_DCR_DXA_DESC_SMEM_STRIDE_OFF = 21
 VX_DCR_DXA_DESC_COUNT = 16
 VX_DCR_DXA_STATE_END = 0x280
 
+# A DXA multicast names its receivers in the low 32 bits of rs2 lane 3 at every
+# XLEN, as the issue ABI's meta and coordinates are 32 bits, so a group spans at
+# most 32 co-resident CTAs (bit r = the issuer's CTA + r) whatever NUM_WARPS is.
+[dxa]
+VX_DXA_MCAST_MAX_CTAS = 32
+
 # Texture unit DCR (32-entry block: 6 base + up to VX_TEX_LOD_MAX mip offsets)
 [dcr_tex]
 VX_DCR_TEX_STATE_BEGIN = 0x040

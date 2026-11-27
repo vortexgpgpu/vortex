@@ -79,7 +79,8 @@ static void show_usage() {
     std::cout << "Usage: [-k kernel] [-g num_clusters] [-l K,G,L]... [-q skip_verify] [-h]\n"
               << "  -l K,G,L  one launch of G clusters of K CTAs with L bytes of shared\n"
               << "            memory each; repeat for back-to-back launches. Default: one\n"
-              << "            launch with K = warps per core and L = one memory block.\n";
+              << "            launch with K = warps per core (at most VX_DXA_MCAST_MAX_CTAS)\n"
+              << "            and L = one memory block.\n";
 }
 
 static launch_spec_t parse_launch_spec(const char* s) {
@@ -245,7 +246,7 @@ int main(int argc, char* argv[]) {
     // multicast descriptor's smem_stride, up to the same slot alignment, so a
     // stride of the per-CTA LMEM size lands peer CTAs at their slot offsets.
     if (launch_specs.empty()) {
-        const uint32_t K = (uint32_t)num_warps;
+        const uint32_t K = std::min<uint32_t>((uint32_t)num_warps, VX_DXA_MCAST_MAX_CTAS);
         launch_specs.push_back({K, num_clusters, VX_CFG_MEM_BLOCK_SIZE});
         std::cout << "cta_cluster — broadcast SAXPY: out[i] = scale[i/K] * x[i] + y[i]\n"
                   << "  scale stream bandwidth:\n"
@@ -259,6 +260,12 @@ int main(int argc, char* argv[]) {
         if (sp.K > num_warps) {
             std::cerr << "Error: cluster size " << sp.K << " exceeds the "
                       << num_warps << " warps of a core\n";
+            cleanup();
+            return -1;
+        }
+        if (sp.K > VX_DXA_MCAST_MAX_CTAS) {
+            std::cerr << "Error: cluster size " << sp.K << " exceeds a DXA multicast group ("
+                      << VX_DXA_MCAST_MAX_CTAS << " CTAs)\n";
             cleanup();
             return -1;
         }

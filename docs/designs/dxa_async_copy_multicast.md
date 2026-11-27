@@ -43,6 +43,13 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   [`VX_decode.sv:694-698`](../../hw/rtl/core/VX_decode.sv#L694). The issue
   intrinsic packs 4 lanes via `vx_wgather` (lane0 = smem addr, lane1 =
   `meta = (bar<<4)|desc_slot`, coords, lane3 = `cta_mask`).
+- **Multicast group limit.** `cta_mask` is the low 32 bits of rs2 lane 3 at
+  every XLEN, as `meta` and the coordinates are 32-bit fields: bit `r` names
+  the CTA `r` slots above the issuer, so a group spans at most
+  `VX_DXA_MCAST_MAX_CTAS` = 32 co-resident CTAs (CUDA's cluster limit is 16).
+  The RTL reads `min(NUM_WARPS, 32)` bits and zero-extends them to its
+  `NUM_WARPS`-wide receiver vector, so DXA builds and runs at any warp count,
+  including `NUM_WARPS > XLEN`; SimX and `vx_dxa_group_mask()` read the same bits.
 - **Descriptor** `dxa_desc_t`
   ([`VX_dxa_pkg.sv:54`](../../hw/rtl/dxa/VX_dxa_pkg.sv#L54)): `base_addr` +
   `meta` + packed tile sizes (`tile01/tile23/tile4`) + `cfill` +

@@ -15,6 +15,7 @@
 #include "core.h"
 #include "constants.h"
 #include "debug.h"
+#include <algorithm>
 
 using namespace vortex;
 
@@ -31,7 +32,7 @@ instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
   //   Lane 0: rs1=smem_addr, rs2=coord2
   //   Lane 1: rs1=meta,      rs2=coord3
   //   Lane 2: rs1=coord0,    rs2=coord4
-  //   Lane 3: rs1=coord1,    rs2=cta_mask
+  //   Lane 3: rs1=coord1,    rs2=cta_mask (its low min(NUM_WARPS, VX_DXA_MCAST_MAX_CTAS) bits)
   auto& rs1 = trace->src_data[0];
   auto& rs2 = trace->src_data[1];
 
@@ -44,7 +45,10 @@ instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
     static_cast<uint32_t>(rs2.at(1).u),
     static_cast<uint32_t>(rs2.at(2).u),
   };
-  uint32_t cta_mask  = rs2.at(3).u;
+  static_assert(VX_DXA_MCAST_MAX_CTAS <= 32, "cta_mask is a 32-bit field");
+  constexpr uint32_t kMaskBits = std::min<uint32_t>(VX_CFG_NUM_WARPS, VX_DXA_MCAST_MAX_CTAS);
+  uint32_t cta_mask  = static_cast<uint32_t>(rs2.at(3).u)
+                     & static_cast<uint32_t>((uint64_t(1) << kMaskBits) - 1);
   uint32_t desc_slot = meta & 0x0fu;
   uint32_t raw_bar   = (meta >> 4) & 0x07ffffffu;
 
