@@ -38,6 +38,9 @@ public:
 	// the unit accepts the op, from the unit itself.
 	void set_release_on_accept() { release_on_accept_ = true; }
 
+	// The ALU's: a WGATHER does not skip all-masked packets (VX_lane_dispatch).
+	void set_wgather_fill() { wgather_fill_ = true; }
+
 protected:
 	void on_reset();
 	void on_tick();
@@ -60,6 +63,7 @@ private:
 	// into packets through a registered iterator.
 	bool iter_out_reg_;
 	bool release_on_accept_ = false;
+	bool wgather_fill_ = false;
 
 	friend class SimObject<Dispatcher>;
 };

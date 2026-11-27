@@ -376,6 +376,14 @@ tests:
   app: mixfu
   args: -n40 -i64
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_SIMD_WIDTH=8 -DVX_CFG_NUM_ALU_LANES=4 -DVX_CFG_NUM_FPU_LANES=4 -DVX_CFG_NUM_LSU_LANES=4
+# WGATHER on a 16-lane ALU at 32 threads: the masked-lane gathers run with the
+# warp's first packet all masked, which the ALU still sends (gathering from the
+# last active packet), so every lane of the result is written and checked.
+- id: parity-wgather-alu16
+  check: model_parity
+  via: blackbox
+  app: wgather
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
 # FPU lane serialization: each FMA, conversion and minimum holds the FPU
 # block's input for 2, 4 and 8 cycles, and blocks the classes queued behind it.
 - id: parity-mixfu-pe-ratio

@@ -119,6 +119,7 @@ result. `vx_wgather_from` names a source lane other than 0.
 | capacity | `SIMD_WIDTH` scalars per register |
 | requirement | the scalars must be warp-uniform — the lane dimension now means argument index |
 | requirement | they must be valid in the source lane whatever the active mask, so compute them **before** any divergence |
+| masked lanes | written too (all but the source lane of each group), so the accelerator reads fixed lanes under any mask; an ALU narrower than the warp spends one cycle on each all-masked packet of a WGATHER; a SIMD slice (`SIMD_WIDTH` < `NUM_THREADS`) with no active lane is neither read nor written |
 
 A value that genuinely differs per thread belongs in §2.3 or §2.4.
 
