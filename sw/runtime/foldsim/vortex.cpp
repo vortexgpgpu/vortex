@@ -187,7 +187,7 @@ public:
       // used, at the target's addresses.
       session_ = std::make_unique<vrtd::Session>();
       auto vdev = session_->getDeviceByBdf(bdf);
-      dma_ = std::make_unique<vrtd::Buffer>(vdev.openHbmBuffer(/*region=*/8, kDmaChunk));
+      dma_ = std::make_unique<vrtd::Buffer>(vdev.openHbmBuffer(kDmaRegion, kDmaChunk));
       fd_ = dma_->getFd();
       bdf_ = bdf;
     } catch (const std::exception& e) {
@@ -289,14 +289,36 @@ public:
     return dev_write(kMemBase + addr, src, n);
   }
 
-  // Device memory past the target's, for the simulator's own use: an HBM
-  // allocation beside the transfers' own, outside the target's 4 GB.
+  // Device memory past the target's, for the simulator's own use, outside the
+  // target's 4 GB (HBM regions 0-7), as one vrtd buffer: one contiguous device
+  // address range, within one 512 MiB region up to a region's size, across
+  // consecutive regions above it. What fits beside the transfers' buffer
+  // takes its region (kDmaRegion), as it always has; anything larger starts
+  // at the next region's base and runs through the regions after it.
   int dev_alloc(uint64_t n, uint64_t* dev_addr) {
-    VRT_TRY()
+    const uint32_t region = (n <= kRegionBytes - kDmaChunk) ? kDmaRegion : kDmaRegion + 1;
+    try {
       auto vdev = session_->getDeviceByBdf(bdf_);
-      own_.push_back(std::make_unique<vrtd::Buffer>(vdev.openHbmBuffer(/*region=*/8, n)));
-      *dev_addr = own_.back()->getPhysAddr();
-    VRT_CATCH(-1)
+      own_.push_back(std::make_unique<vrtd::Buffer>(vdev.openHbmBuffer(region, n)));
+    } catch (const std::exception& e) {
+      fprintf(stderr, "[VXDRV] vrtd refused %lu bytes of HBM from region %u: %s%s\n",
+              (unsigned long)n, region, e.what(),
+              n > kRegionBytes ? " (a buffer over one 512 MiB region needs vrtd's multi-region "
+                                 "allocation, SLASH vrtd-multi-region)" : "");
+      return -1;
+    }
+    const uint64_t addr = own_.back()->getPhysAddr();
+    if (own_.back()->getSize() < n) {
+      fprintf(stderr, "[VXDRV] vrtd returned %lu bytes at 0x%lx for a request of %lu\n",
+              (unsigned long)own_.back()->getSize(), (unsigned long)addr, (unsigned long)n);
+      own_.pop_back();
+      return -1;
+    }
+    if (n > kRegionBytes)
+      printf("[VXDRV] %lu bytes of device memory at 0x%lx (HBM regions %lu-%lu, one buffer)\n",
+             (unsigned long)n, (unsigned long)addr, (unsigned long)((addr - kMemBase) / kRegionBytes),
+             (unsigned long)((addr + n - 1 - kMemBase) / kRegionBytes));
+    *dev_addr = addr;
     return 0;
   }
 
@@ -333,6 +355,10 @@ public:
 private:
   static constexpr uint64_t kDmaChunk = 64ull << 20;
   static constexpr uint64_t kStaging = kDmaChunk;
+  // vrtd's HBM regions (allocator.h REGION_SIZE): the target's 4 GB are
+  // regions 0-7; the transfers' buffer is in kDmaRegion.
+  static constexpr uint64_t kRegionBytes = 512ull << 20;
+  static constexpr uint32_t kDmaRegion = 8;
 
   // `len` bytes at device address `dev_addr`, from or to `host` in the
   // staging buffer, page aligned.
@@ -742,10 +768,13 @@ private:
   // write its rows back to its own region, which may be this one, so the
   // clear waits for that (STATUS VMEM_MOVE; a kernel without moves never sets it).
   int setup_vmem() {
-    uint32_t bytes = 0;
-    if (transport_.reg_read(FOLDSIM_REG_VMEM_BYTES, &bytes) != 0)
+    // The space's size is 64-bit: VMEM_BYTES_HI is its high word for a space
+    // of 4 GiB or more, and reads 0 in kernels without the register.
+    uint32_t bytes = 0, bytes_hi = 0;
+    if (transport_.reg_read(FOLDSIM_REG_VMEM_BYTES, &bytes) != 0 ||
+        transport_.reg_read(FOLDSIM_REG_VMEM_BYTES_HI, &bytes_hi) != 0)
       return -1;
-    vmem_bytes_ = bytes;
+    vmem_bytes_ = (uint64_t(bytes_hi) << 32) | bytes;
     if (vmem_bytes_ == 0)
       return 0;
     if (transport_.dev_alloc(vmem_bytes_, &vmem_base_) != 0) {
