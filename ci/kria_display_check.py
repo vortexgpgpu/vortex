@@ -20,7 +20,9 @@ flip; this checks the frames in between, as kriasim's video sink saw them
 (VORTEX_DISPLAY_LOG). Each frame must be one the app reported (the border or a
 presented buffer), every mode must start on the border, and within a mode the
 output may only move forward through the presents, never back to the border
-or to an earlier buffer.
+or to an earlier buffer. In a mode that shows immediate presents (reports
+named "immediate ..."), a frame may also be torn: whole lines of one presented
+image above whole lines of the next one, at any line boundary.
 
 Usage, from a build directory:  ci/kria_display_check.py [blackbox args...]
 """
@@ -45,9 +47,13 @@ def main():
     if proc.returncode != 0:
         print("kria display check: the app failed ({})".format(proc.returncode))
         return 1
+    return check(proc.stdout, log)
 
+
+def check(app_output, log):
+    """Check the frames in the sink's log against the app's reports."""
     reported = []
-    for line in proc.stdout.splitlines():
+    for line in app_output.splitlines():
         m = REPORT.match(line.strip())
         if m:
             reported.append((m.group("name"), int(m.group("crc"), 16)))
@@ -65,16 +71,52 @@ def main():
         print("kria display check: the video sink saw no frame")
         return 1
 
+    # Each image's lines, from a frame on the pins that shows it whole.
+    lines_of = {}
+    for frame in frames:
+        if len(frame) > 4 and int(frame[3], 16) in order:
+            lines_of.setdefault(int(frame[3], 16), frame[4].split(","))
+    # Modes that show immediate presents may tear between consecutive ones.
+    immediate = [crc for name, crc in reported if name.split()[0] == "immediate"]
+    tearing_modes = {frame[1] for frame in frames if int(frame[3], 16) in set(immediate)}
+
+    def torn(frame):
+        """The (old, new) images a torn frame is made of, or None."""
+        if frame[1] not in tearing_modes or len(frame) < 5:
+            return None
+        lines = frame[4].split(",")
+        for old, new in zip(immediate, immediate[1:]):
+            top, bottom = lines_of.get(old), lines_of.get(new)
+            if top is None or bottom is None or len(top) != len(lines) or len(bottom) != len(lines):
+                continue
+            for split in range(1, len(lines)):
+                if lines[:split] == top[:split] and lines[split:] == bottom[split:]:
+                    return old, new
+        return None
+
     errors = 0
+    tears = 0
     mode = None
     last = None
-    for index, restarts, size, crc in frames:
+    for frame in frames:
+        index, restarts, size, crc = frame[:4]
         crc = int(crc, 16)
+        shown = crc
         if crc not in order:
-            print("kria display check: frame {} ({}, crc 0x{:08x}) is neither the border "
-                  "nor a presented buffer".format(index, size, crc))
-            errors += 1
-            continue
+            pair = torn(frame)
+            if pair is None:
+                print("kria display check: frame {} ({}, crc 0x{:08x}) is neither the border "
+                      "nor a presented buffer{}".format(
+                          index, size, crc,
+                          ", nor a tear between two consecutive immediate presents"
+                          if restarts in tearing_modes else ""))
+                errors += 1
+                continue
+            tears += 1
+            if last is not None and order[pair[0]] < order[last]:
+                print("kria display check: torn frame {} goes back to an earlier buffer".format(index))
+                errors += 1
+            shown = pair[1]
         if restarts != mode:
             mode = restarts
             last = None
@@ -82,17 +124,18 @@ def main():
                 print("kria display check: frame {} starts a mode on crc 0x{:08x}, not the "
                       "border".format(index, crc))
                 errors += 1
-        if last is not None and crc == border[0]:
+        if last is not None and shown == border[0]:
             print("kria display check: frame {} falls back to the border".format(index))
             errors += 1
-        if last is not None and crc != border[0] and order[crc] < order[last]:
+        if last is not None and shown != border[0] and order[shown] < order[last]:
             print("kria display check: frame {} goes back to an earlier buffer "
                   "(crc 0x{:08x})".format(index, crc))
             errors += 1
-        if crc != border[0]:
-            last = crc
+        if shown != border[0]:
+            last = shown
 
-    print("kria display check: {} frames on the pins, {} errors".format(len(frames), errors))
+    print("kria display check: {} frames on the pins ({} torn), {} errors".format(
+        len(frames), tears, errors))
     return 1 if errors else 0
 
 

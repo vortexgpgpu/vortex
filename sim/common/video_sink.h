@@ -28,7 +28,8 @@ namespace vortex {
 // first, initial value 0xFFFFFFFF, no final XOR). With VORTEX_DISPLAY_DUMP set
 // to a directory, it writes frame_<N>.ppm for every frame whose CRC differs
 // from the frame before it. With VORTEX_DISPLAY_LOG set to a file, it writes
-// one line per complete frame: "<frame> <restarts so far> <W>x<H> <crc>".
+// one line per complete frame: "<frame> <restarts so far> <W>x<H> <crc>
+// <line crcs>", the last field the CRC of each line, comma-separated.
 class VideoSink {
 public:
   VideoSink();
@@ -100,6 +101,9 @@ private:
   uint64_t   vsyncs_ = 0;
   uint32_t   crc_ = 0;
   std::vector<uint8_t> pixels_;
+  // CRC of each line of the frame, from the same initial value as a frame's.
+  uint32_t   line_crc_ = 0;
+  std::vector<uint32_t> line_crcs_;
 
   bool       have_prev_ = false;
   geometry_t prev_ = {};

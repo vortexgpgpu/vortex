@@ -170,12 +170,14 @@ void VideoSink::sample(bool de, bool hsync, bool vsync, uint32_t rgb) {
       }
       line_start_t_ = t_;
       line_width_ = 0;
+      line_crc_ = CRC_INIT;
       ++cur_.height;
     }
     uint8_t r = (rgb >> 16) & 0xff;
     uint8_t g = (rgb >> 8) & 0xff;
     uint8_t b = rgb & 0xff;
     crc_ = crc_byte(crc_byte(crc_byte(crc_, r), g), b);
+    line_crc_ = crc_byte(crc_byte(crc_byte(line_crc_, r), g), b);
     if (!dump_dir_.empty()) {
       pixels_.push_back(r);
       pixels_.push_back(g);
@@ -185,6 +187,7 @@ void VideoSink::sample(bool de, bool hsync, bool vsync, uint32_t rgb) {
     last_de_t_ = t_;
   } else {
     if (prev_de_) {
+      line_crcs_.push_back(line_crc_);
       if (cur_.width == 0) {
         cur_.width = line_width_;
       } else if (line_width_ != cur_.width) {
@@ -252,6 +255,7 @@ void VideoSink::start_frame() {
   cur_ = {};
   crc_ = CRC_INIT;
   pixels_.clear();
+  line_crcs_.clear();
 }
 
 void VideoSink::end_frame() {
@@ -278,8 +282,12 @@ void VideoSink::end_frame() {
   }
   bool changed = (frames_ == 0) || (crc_ != last_crc_);
   if (log_ != nullptr) {
-    fprintf(log_, "%lu %lu %ux%u 0x%08x\n", (unsigned long)frames_,
+    fprintf(log_, "%lu %lu %ux%u 0x%08x ", (unsigned long)frames_,
             (unsigned long)restarts_, cur_.width, cur_.height, crc_);
+    for (size_t i = 0; i < line_crcs_.size(); ++i) {
+      fprintf(log_, i ? ",%08x" : "%08x", line_crcs_[i]);
+    }
+    fprintf(log_, "\n");
     fflush(log_);
   }
   prev_ = cur_;
