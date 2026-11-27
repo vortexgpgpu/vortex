@@ -139,6 +139,14 @@ CRTC of the DisplayPort output:
   when the engine is already scanning out the new one. A pixel-format change
   is a modeset. Disabling the plane leaves the last frame up until the CRTC
   turns off.
+- **Async page flips.** The device advertises `async_page_flip`. A flip
+  with `DRM_MODE_PAGE_FLIP_ASYNC` writes FLIP_CTRL[0] (IMMEDIATE) before the
+  address, so the engine takes it at the next line it fetches and the frame
+  tears at a line boundary; every other flip writes FLIP_CTRL 0. An
+  immediate flip keeps the active pitch and format until vblank, so an async
+  flip that changes either is rejected. Its event completes at the next
+  vblank, once ACTIVE_ADDR shows it, which is also when the buffer it
+  replaced is unmapped.
 - **Vblank.** `enable_vblank` sets IRQ_MASK[0] over MMIO, and
   `disable_vblank` clears it. The interrupt handler clears IRQ_STATUS[0] by
   writing 1, calls `drm_crtc_handle_vblank()`, and completes the pending
@@ -363,6 +371,7 @@ Nothing here has run on a KV260. In particular:
     swapped, the fix is the packing in the Kria top, or a different live
     format);
   - fbdev emulation lighting the link at boot;
+  - async page flips tearing at a line boundary;
   - kernel scanout: the IOMMU mapping of the framework's DMA buffers at
     [5 GiB, 6 GiB), the engine's 48-bit fetch from there, flips latched
     and completed at real vblanks, and an app taking the display over by

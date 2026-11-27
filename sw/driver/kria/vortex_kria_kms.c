@@ -66,7 +66,8 @@
 #define DISP_VBLANK_ADDR0    0x308
 #define DISP_VBLANK_ADDR1    0x309
 #define DISP_BORDER          0x30A
-#define DISP_IRQ_MASK      0x30B
+#define DISP_IRQ_MASK        0x30B
+#define DISP_FLIP_CTRL       0x30C
 #define DISP_FRAME_COUNT     0x310
 #define DISP_ACTIVE_ADDR0    0x311
 #define DISP_ACTIVE_ADDR1    0x312
@@ -79,6 +80,7 @@
 #define DISP_CTRL_HSYNC_HIGH (1u << 3)
 #define DISP_CTRL_VSYNC_HIGH (1u << 4)
 #define DISP_IRQ_VBLANK      (1u << 0)
+#define DISP_FLIP_IMMEDIATE  (1u << 0)
 
 // IOMMU window of kernel framebuffers, above the host-memory window.
 #define VXK_KMS_IOVA_BASE    0x140000000ull
@@ -207,6 +209,12 @@ static int vxk_plane_atomic_check(struct drm_plane *plane, struct drm_atomic_sta
 	if (old->fb != NULL && old->fb->format->format != ps->fb->format->format) {
 		cs->mode_changed = true;
 	}
+	// An immediate flip takes the new address mid-frame but keeps the pitch
+	// and format until the next vblank, so an async flip may change neither.
+	if (cs->async_flip && (old->fb == NULL || cs->mode_changed
+			       || old->fb->pitches[0] != ps->fb->pitches[0])) {
+		return -EINVAL;
+	}
 	ret = drm_atomic_helper_check_plane_state(ps, cs, DRM_PLANE_NO_SCALING,
 						  DRM_PLANE_NO_SCALING, false, true);
 	if (ret) {
@@ -287,13 +295,17 @@ static void vxk_plane_atomic_update(struct drm_plane *plane, struct drm_atomic_s
 	struct vxk_kms *kms = plane_to_kms(plane);
 	struct drm_plane_state *ps = drm_atomic_get_new_plane_state(state, plane);
 	struct vxk_plane_state *s = to_vxk_state(ps);
+	struct drm_crtc_state *cs;
 	u64 addr;
 
 	if (ps->fb == NULL || s->iova_size == 0) {
 		return;
 	}
 	addr = s->iova + vxk_fb_offset(ps);
-	// The pitch takes effect with the flip; writing FB_ADDR0 arms it.
+	cs = drm_atomic_get_new_crtc_state(state, ps->crtc);
+	// An async flip is taken at the next line the engine fetches; any other
+	// at vblank, with the pitch. Writing FB_ADDR0 arms it.
+	disp_write(kms, DISP_FLIP_CTRL, (cs != NULL && cs->async_flip) ? DISP_FLIP_IMMEDIATE : 0);
 	disp_write(kms, DISP_FB_PITCH, ps->fb->pitches[0]);
 	disp_write(kms, DISP_FB_ADDR1, upper_32_bits(addr));
 	disp_write(kms, DISP_FB_ADDR0, lower_32_bits(addr));
@@ -391,6 +403,7 @@ static void vxk_kms_crtc_atomic_enable(struct drm_crtc *crtc, struct drm_atomic_
 	disp_write(kms, DISP_VBLANK_ADDR0, 0);
 	disp_write(kms, DISP_VBLANK_ADDR1, 0);
 	disp_write(kms, DISP_BORDER, 0);
+	disp_write(kms, DISP_FLIP_CTRL, 0);
 	ctrl = DISP_CTRL_ENABLE | vxk_ctrl_format(crtc) << DISP_CTRL_FMT_SHIFT;
 	if (mode->flags & DRM_MODE_FLAG_PHSYNC) {
 		ctrl |= DISP_CTRL_HSYNC_HIGH;
@@ -567,6 +580,8 @@ static int vxk_kms_bind(struct device *dev, struct device *master, void *data)
 		return ret;
 	}
 	drm_crtc_helper_add(&kms->xcrtc.crtc, &vxk_kms_crtc_helper_funcs);
+	// Async page flips map onto the engine's immediate flips.
+	drm->mode_config.async_page_flip = true;
 
 	// The DisplayPort encoder finds its CRTC through this port of the graph;
 	// the reference is dropped at unbind.
