@@ -68,6 +68,7 @@ void Mmu::on_reset() {
   }
   stage_.reset();
   next_park_port_ = 0;
+  rr_miss_ = 0;
   reserved_port_ = num_ports_;
   reports_ = {};
   // Physical pages move under a virtual address between launches, so
@@ -358,8 +359,11 @@ void Mmu::on_tick() {
     retire((int)i, e.r_ppn, e.r_flags, e.r_level);
   }
 
-  // 3) Issue pending miss requests (one per tick over the shared link).
-  for (size_t i = 0; i < mshr_.size(); ++i) {
+  // 3) Issue pending miss requests (one per tick over the shared link),
+  // round-robin from the entry after the last issued one as VX_tlb_mshr does,
+  // so a pending entry cannot be passed over while lower entries refill.
+  for (size_t n = 0; n < mshr_.size(); ++n) {
+    size_t i = (rr_miss_ + n) % mshr_.size();
     auto& e = mshr_[i];
     if (!e.valid || e.issued) {
       continue;
@@ -377,6 +381,7 @@ void Mmu::on_tick() {
     TlbMissOut.send(miss, 1 + INPUT_STAGE_LATENCY);
     DT(4, this->name() << " tlb-miss: " << miss);
     e.issued = true;
+    rr_miss_ = uint32_t((i + 1) % mshr_.size());
     break;
   }
 

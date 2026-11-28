@@ -138,6 +138,7 @@ private:
   Tlb                      tlb_;
 
   std::vector<MshrEntry>          mshr_;
+  uint32_t                        rr_miss_ = 0; // first MSHR entry the next miss issue tries
   std::vector<std::queue<MemReq>> replay_;   // per-port, drains before new input
   std::vector<std::queue<MemRsp>> fault_rsp_;// per-port, kills faulted accesses
   // Per-port single slot answering a permission fault on a hit; a lane whose
