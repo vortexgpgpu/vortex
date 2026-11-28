@@ -51,6 +51,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     input wire [PER_FETCH_WARPS-1:0] committed,
     input wire [PER_FETCH_WARPS-1:0] ibuf_pop,
     output wire [PER_FETCH_WARPS-1:0] pending_alm_empty,
+    // per warp: the ibuffer has at most one free slot (registered)
+    output wire [PER_FETCH_WARPS-1:0] ibuf_alm_full,
 
     // fetch request
     VX_schedule_if.master   schedule_if
@@ -64,7 +66,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     localparam NPS_BITS = `CLOG2(NPS);
     localparam PSW     = SW / NPS;           // warps per SFU port
     localparam KW      = `LOG2UP(PSW);
-    localparam IBUF_CW = $clog2(`VX_CFG_IBUF_SIZE + 1);
+    // an L0 burst can hold one entry past a full ibuffer's count
+    localparam IBUF_CW = $clog2(`VX_CFG_IBUF_SIZE + 2);
 
     `UNUSED_VAR (schedule_if.ibuf_pop)
 
@@ -252,10 +255,18 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             end
 
         `ifndef VX_CFG_EXT_C_ENABLE
+        `ifdef VX_CFG_EXT_RWIN_ENABLE
+            // A fused vx_rwin pair is 8 bytes and schedule advanced the PC by 4;
+            // an instruction continuing an L0 burst was never scheduled.
+            if (decode_sched_if.valid && (dec_lid == LID) && (decode_sched_if.fused || decode_sched_if.cont)) begin
+                pc_n = pc_r + from_fullPC(`VX_CFG_XLEN'((decode_sched_if.fused && decode_sched_if.cont) ? 8 : 4));
+            end
+        `else
             // a fused vx_rwin pair is 8 bytes; schedule advanced the PC by 4
             if (decode_sched_if.valid && decode_sched_if.fused && (dec_lid == LID)) begin
                 pc_n = pc_r + from_fullPC(`VX_CFG_XLEN'(4));
             end
+        `endif
         `endif
 
         `ifdef VX_CFG_EXT_C_ENABLE
@@ -339,22 +350,34 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 
         // ibuffer occupancy: registered full keeps arbitration off the critical path
         logic [IBUF_CW-1:0] ibuf_size_r, ibuf_size_n;
-        logic ibuf_full_r;
+        logic ibuf_full_r, ibuf_alm_full_r;
+    `ifdef VX_CFG_EXT_C_ENABLE
+        `UNUSED_VAR (decode_sched_if.fused)
+    `endif
+    `ifdef VX_CFG_EXT_RWIN_ENABLE
+        // an instruction continuing an L0 burst takes its slot when decoded
+        wire ibuf_incr = (sched_fire && cand_onehot[l])
+                      || (decode_sched_if.valid && decode_sched_if.cont && (dec_lid == LID));
+    `else
         wire ibuf_incr = sched_fire && cand_onehot[l];
+    `endif
         // decode consumed this warp's instruction (vx_rwin): its slot is free
         wire ibuf_drop = decode_sched_if.valid && decode_sched_if.drop && (dec_lid == LID);
         assign ibuf_size_n = ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop[l]) - IBUF_CW'(ibuf_drop);
         always @(posedge clk) begin
             if (reset) begin
-                ibuf_size_r <= '0;
-                ibuf_full_r <= 1'b0;
+                ibuf_size_r     <= '0;
+                ibuf_full_r     <= 1'b0;
+                ibuf_alm_full_r <= 1'b0;
             end else begin
-                ibuf_size_r <= ibuf_size_n;
-                ibuf_full_r <= ibuf_full_n[l];
+                ibuf_size_r     <= ibuf_size_n;
+                ibuf_full_r     <= ibuf_full_n[l];
+                ibuf_alm_full_r <= (ibuf_size_n >= IBUF_CW'(`VX_CFG_IBUF_SIZE - 1));
             end
         end
-        assign ibuf_full_n[l] = (ibuf_size_n == IBUF_CW'(`VX_CFG_IBUF_SIZE));
+        assign ibuf_full_n[l] = (ibuf_size_n >= IBUF_CW'(`VX_CFG_IBUF_SIZE));
         assign ibuf_full[l]   = ibuf_full_r;
+        assign ibuf_alm_full[l] = ibuf_alm_full_r;
 
         VX_pending_size #(
             .SIZE      (256),

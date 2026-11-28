@@ -1620,6 +1620,8 @@ package VX_gpu_pkg;
         logic                   is_rvc;
     `elsif VX_CFG_EXT_RWIN_ENABLE
         logic [31:0]            instr2; // the next word when it shares the fetch word (else 0)
+        logic                   burst_more; // the L0 delivers the next instruction of the line behind it
+        logic                   burst_cont; // this instruction continues an L0 burst
     `endif
     } fetch_t;
 
@@ -2036,22 +2038,31 @@ package VX_gpu_pkg;
     localparam ICACHE_WORD_SIZE	    = (ICACHE_L0_LINES != 0) ? ICACHE_LINE_SIZE : (RWIN_FUSED_FETCH ? 8 : 4);
     localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
-    // Request ports per core: one per frontend slice, each fetching its own warps
-    localparam ICACHE_NUM_REQS  = `VX_CFG_FETCH_WIDTH;
+    // Request ports per core: one per frontend slice, each fetching its own warps;
+    // with the L0, one the slices share for its fills
+    localparam ICACHE_NUM_REQS  = (ICACHE_L0_LINES != 0) ? 1 : `VX_CFG_FETCH_WIDTH;
     localparam ICACHE_NUM_BANKS = `VX_CFG_ICACHE_NUM_BANKS;
 
     // Core request tag Id bits: the warp id local to the requesting frontend slice
     localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
 
-    // Core request tag bits as VX_fetch writes them (UUID + warp id).
-    localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_TAG_ID_BITS);
+    // An L0 prefetch is marked in its request tag.
+    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? 1 : 0;
+
+    // Core request tag bits as VX_fetch writes them (UUID + [L0 prefetch] + warp id).
+    localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_FETCH_PF_BITS + ICACHE_TAG_ID_BITS);
+
+    // A slice's request tag adds the core's flush select bit (the LSB); the
+    // arbiter that shares the icache port among the slices adds their index above it.
+    localparam ICACHE_SLICE_TAG_WIDTH = (ICACHE_FETCH_TAG_WIDTH + 1);
+    localparam ICACHE_ARB_SEL_BITS    = (ICACHE_NUM_REQS < `VX_CFG_FETCH_WIDTH) ? `CLOG2(`VX_CFG_FETCH_WIDTH) : 0;
 
     // Core request tag bits on mmu_icache_if (post-flush, pre-MMU). When
     // VM_ENABLE is on, the iMMU widens this by ICACHE_TLB_SOURCE_BITS for
     // its internal bypass/TLB/PTW arbiter; the externally-visible
     // icache_bus_if (ICACHE_TAG_WIDTH below) carries that wider tag.
     // The +1 is the VX_dcr_flush arb-sel bit injected on the icache side.
-    localparam ICACHE_TAG_WIDTH_BASE = (ICACHE_FETCH_TAG_WIDTH + 1);
+    localparam ICACHE_TAG_WIDTH_BASE = (ICACHE_SLICE_TAG_WIDTH + ICACHE_ARB_SEL_BITS);
     // The iMMU forwards the translated tag unchanged: ITLB misses are walked
     // by the shared per-core walker, whose PTE fetches ride the dcache port,
     // so the icache stream carries no extra MMU arbitration bit.

@@ -73,6 +73,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     VX_fetch_if         fetch_if();
     VX_decode_if        fe_decode_if();
     VX_decode_sched_if  decode_sched_if();
+    wire                burst_kill;
+    wire [SW-1:0]       ibuf_alm_full;
 
     // A response with the select bit set answers the core's cache flush on this
     // port, and the core takes it: it is dropped here, on the cache's registered
@@ -93,7 +95,7 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
 
     assign fetch_bus_if.rsp_valid        = icache_bus_if.rsp_valid && ~icache_bus_if.rsp_data.tag[0];
     assign fetch_bus_if.rsp_data.data    = icache_bus_if.rsp_data.data;
-    assign fetch_bus_if.rsp_data.tag     = icache_bus_if.rsp_data.tag[ICACHE_TAG_WIDTH-1:1];
+    assign fetch_bus_if.rsp_data.tag     = icache_bus_if.rsp_data.tag[ICACHE_SLICE_TAG_WIDTH-1:1];
     assign icache_bus_if.rsp_ready       = fetch_bus_if.rsp_ready;
 
     VX_warp_sched #(
@@ -121,6 +123,7 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .committed        (committed),
         .ibuf_pop         (decode_if.ibuf_pop[SW-1:0]),
         .pending_alm_empty(pending_alm_empty),
+        .ibuf_alm_full    (ibuf_alm_full),
         .schedule_if      (schedule_if)
     );
 
@@ -136,6 +139,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     `endif
         .icache_bus_if  (fetch_bus_if),
         .icache_flush   (icache_flush),
+        .burst_kill     (burst_kill),
+        .ibuf_alm_full  (ibuf_alm_full),
         .schedule_if    (schedule_if),
         .fetch_if       (fetch_if)
     );
@@ -147,7 +152,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .reset          (reset),
         .fetch_if       (fetch_if),
         .decode_if      (fe_decode_if),
-        .decode_sched_if(decode_sched_if)
+        .decode_sched_if(decode_sched_if),
+        .burst_kill     (burst_kill)
     );
 
     // decoded instructions take their core-wide wid

@@ -32,6 +32,11 @@ module VX_fetch import VX_gpu_pkg::*; #(
     VX_mem_bus_if.master    icache_bus_if,
     // the icache is being invalidated: so is the L0
     input wire              icache_flush,
+    // decode found a stalling instruction that an L0 burst ran past
+    input wire              burst_kill,
+    // per warp: its ibuffer has at most one free slot (registered); a burst
+    // stops there, with a margin for the burst instruction not yet counted
+    input wire [NUM_WARPS-1:0] ibuf_alm_full,
 
     // inputs
     VX_schedule_if.slave    schedule_if,
@@ -59,6 +64,8 @@ module VX_fetch import VX_gpu_pkg::*; #(
     wire [ICACHE_FETCH_TAG_WIDTH-1:0] icache_req_tag;
     wire [WID_W-1:0]             icache_req_wid;
     wire [UUID_WIDTH-1:0]        icache_req_uuid;
+    // an L0 prefetch: no warp waits for it
+    wire                         icache_req_pf;
 
     wire [UUID_WIDTH-1:0]   rsp_uuid;
     wire [PC_BITS-1:0]      rsp_PC;
@@ -71,7 +78,13 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
     assign req_tag = sched_wid;
 
-    assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
+    wire rsp_pf;
+    if (ICACHE_FETCH_PF_BITS != 0) begin : g_rsp_pf
+        assign {rsp_uuid, rsp_pf, rsp_tag} = icache_bus_if.rsp_data.tag;
+    end else begin : g_rsp_no_pf
+        assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
+        assign rsp_pf = 1'b0;
+    end
 
     VX_dp_ram #(
         .DATAW (PC_BITS + `VX_CFG_NUM_THREADS + NCTA_WIDTH),
@@ -82,7 +95,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         .clk   (clk),
         .reset (reset),
         .read  (1'b1),
-        .write (icache_req_fire),
+        .write (icache_req_fire && ~icache_req_pf),
         .wren  (1'b1),
         .waddr (req_tag),
         .wdata ({schedule_if.data.PC, schedule_if.data.tmask, schedule_if.data.cta_id}),
@@ -95,6 +108,10 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
 `ifdef VX_CFG_EXT_C_ENABLE
     `UNUSED_VAR (icache_flush)
+    `UNUSED_VAR (burst_kill)
+    `UNUSED_VAR (ibuf_alm_full)
+    `UNUSED_VAR (rsp_pf)
+    assign icache_req_pf = 1'b0;
     // ------------------------------------------------------------------------
     // RVC path: VX_decompressor + follow-up request mux
     // ------------------------------------------------------------------------
@@ -208,10 +225,9 @@ module VX_fetch import VX_gpu_pkg::*; #(
     localparam FW_WORDS  = ICACHE_WORD_SIZE / 4;
     localparam FW_WORDSW = `CLOG2(FW_WORDS);
 
-    assign icache_req_addr  = schedule_if.data.PC[`CLOG2(ICACHE_WORD_SIZE)-PC_LSB +: ICACHE_ADDR_WIDTH];
+    wire [ICACHE_ADDR_WIDTH-1:0] sched_line = schedule_if.data.PC[`CLOG2(ICACHE_WORD_SIZE)-PC_LSB +: ICACHE_ADDR_WIDTH];
     assign icache_req_wid   = sched_wid;
     assign icache_req_uuid  = schedule_if.data.uuid;
-    assign icache_req_tag   = {icache_req_uuid, icache_req_wid};
     assign schedule_if.ibuf_pop = fetch_if.ibuf_pop;
 
     // The instruction at a PC in a fetch word, and the word after it when PC is
@@ -228,108 +244,232 @@ module VX_fetch import VX_gpu_pkg::*; #(
     end
 
     if (ICACHE_L0_LINES != 0) begin : g_l0
-        // L0: whole icache lines (the fetch word is a line), fully associative,
-        // round-robin replacement. A hit skips the icache and reaches decode the
-        // next cycle, ahead of icache responses; a miss installs the line its
-        // response brings.
-        localparam N  = ICACHE_L0_LINES;
-        localparam NW = `LOG2UP(N);
-        localparam LW = ICACHE_WORD_SIZE * 8;
+        // L0: whole icache lines, fully associative, replaced round-robin.
+        // Decode reads only a two-entry output buffer, and every handshake into
+        // it is registered: a hit enters when the buffer holds at most one entry,
+        // no fetch response waits and the front is not bursting; a response
+        // enters while the buffer is not full. Once delivered, the front entry
+        // becomes the next instruction of its line (a burst) up to BURST of
+        // them, its warp kept locked; decode drops the one behind a stalling
+        // instruction. One prefetch of the next line is in flight at a time,
+        // sent in a cycle no fetch misses.
+        localparam N     = ICACHE_L0_LINES;
+        localparam NWW   = `LOG2UP(N);
+        localparam BURST = 4;
+        localparam BW    = `CLOG2(BURST);
+        localparam AW    = ICACHE_ADDR_WIDTH;
         `STATIC_ASSERT (ICACHE_WORD_SIZE == ICACHE_LINE_SIZE, ("the L0 fetches whole lines"))
 
-        reg [N-1:0]                         l0_valid;
-        reg [N-1:0][ICACHE_ADDR_WIDTH-1:0]  l0_tag;
-        reg [N-1:0][LW-1:0]                 l0_data;
-        reg [NW-1:0]                        l0_victim;
+        typedef struct packed {
+            logic [31:0]                   instr;
+            logic [31:0]                   instr2;
+            logic [PC_BITS-1:0]            PC;
+            logic [`VX_CFG_NUM_THREADS-1:0] tmask;
+            logic [NCTA_WIDTH-1:0]         cta_id;
+            logic [WID_W-1:0]              wid;
+            logic [UUID_WIDTH-1:0]         uuid;
+            logic [NWW-1:0]                way;
+            logic [BW-1:0]                 burst;
+            logic                          cont;
+        } l0_entry_t;
 
-        wire [N-1:0] sched_match, rsp_match;
-        wire [ICACHE_ADDR_WIDTH-1:0] rsp_line = rsp_PC[`CLOG2(ICACHE_WORD_SIZE)-PC_LSB +: ICACHE_ADDR_WIDTH];
+        reg [N-1:0]                         l0_valid;
+        reg [N-1:0][AW-1:0]                 l0_tag;
+        reg [NWW-1:0]                       l0_victim;
+
+        reg [1:0]                           ob_valid_r;
+        l0_entry_t [1:0]                    ob_r;
+
+        reg                                 pf_want_r, pf_inflight_r;
+        reg [AW-1:0]                        pf_want_line_r, pf_line_r;
+        // a scheduled fetch hit but could not enter the buffer last cycle: a
+        // burst yields to it
+        reg                                 hit_waited_r;
+
+        // the front entry: its line, its next instruction, and whether it bursts
+        wire [AW-1:0]        front_line = ob_r[0].PC[`CLOG2(ICACHE_WORD_SIZE)-PC_LSB +: AW];
+        wire [FW_WORDSW-1:0] front_idx  = ob_r[0].PC[2-PC_LSB +: FW_WORDSW];
+        wire front_fused = (ob_r[0].instr[6:0] == INST_EXT3)
+                        && ((ob_r[0].instr[31:25] == 7'h01) || (ob_r[0].instr[31:25] == 7'h02))
+                        && (ob_r[0].instr2 != 32'd0)
+                        && ~((ob_r[0].instr2[6:0] == INST_EXT3)
+                          && ((ob_r[0].instr2[31:25] == 7'h01) || (ob_r[0].instr2[31:25] == 7'h02)));
+        wire [FW_WORDSW:0] front_next = {1'b0, front_idx} + (front_fused ? (FW_WORDSW+1)'(2) : (FW_WORDSW+1)'(1));
+        wire front_way_ok = l0_valid[ob_r[0].way] && (l0_tag[ob_r[0].way] == front_line);
+        wire front_burst  = ob_valid_r[0] && front_way_ok && ~front_next[FW_WORDSW]
+                         && (ob_r[0].burst != BW'(BURST-1)) && ~ibuf_alm_full[ob_r[0].wid]
+                         && ~hit_waited_r;
+        wire front_drop   = ob_valid_r[0] && ob_r[0].cont && burst_kill;
+
+        wire fetch_fire    = fetch_if.valid && fetch_if.ready;
+        wire front_rewrite = fetch_fire && front_burst;
+        wire front_pop     = front_drop || (fetch_fire && ~front_burst);
+
+        // lookups of the scheduled fetch and of the returned line
+        wire [N-1:0] sched_match, rsp_match, next_match, want_match;
+        wire [AW-1:0] sched_next_line = sched_line + AW'(1);
+        wire [AW-1:0] rsp_line = rsp_pf ? pf_line_r : rsp_PC[`CLOG2(ICACHE_WORD_SIZE)-PC_LSB +: AW];
         for (genvar i = 0; i < N; ++i) begin : g_match
-            assign sched_match[i] = l0_valid[i] && (l0_tag[i] == icache_req_addr);
+            assign sched_match[i] = l0_valid[i] && (l0_tag[i] == sched_line);
             assign rsp_match[i]   = l0_valid[i] && (l0_tag[i] == rsp_line);
+            assign next_match[i]  = l0_valid[i] && (l0_tag[i] == sched_next_line);
+            assign want_match[i]  = l0_valid[i] && (l0_tag[i] == pf_want_line_r);
         end
         wire sched_hit = (| sched_match);
+        wire [NWW-1:0] hit_way, rsp_hit_way;
+        VX_onehot_encoder #(.N (N)) hit_enc (.data_in (sched_match), .data_out (hit_way), `UNUSED_PIN (valid_out));
+        VX_onehot_encoder #(.N (N)) rsp_enc (.data_in (rsp_match), .data_out (rsp_hit_way), `UNUSED_PIN (valid_out));
 
-        reg [LW-1:0] hit_line;
-        always @(*) begin
-            hit_line = '0;
-            for (integer i = 0; i < N; ++i) begin
-                if (sched_match[i]) hit_line |= l0_data[i];
-            end
+        // one L0 read: the front's next instruction while it bursts, else the hit
+        wire [NWW-1:0]       rd_way  = front_burst ? ob_r[0].way : hit_way;
+        wire [FW_WORDSW-1:0] rd_idx  = front_burst ? front_next[FW_WORDSW-1:0] : schedule_if.data.PC[2-PC_LSB +: FW_WORDSW];
+        wire [FW_WORDSW-1:0] rd_idx2 = rd_idx | FW_WORDSW'(1);
+        // the data as one small RAM per word of the line, indexed by the way:
+        // an install writes them all, a read takes one way from all of them
+        wire [FW_WORDS-1:0][31:0] rd_words;
+        for (genvar b = 0; b < FW_WORDS; ++b) begin : g_l0_banks
+            VX_dp_ram #(
+                .DATAW    (32),
+                .SIZE     (N),
+                .RDW_MODE ("R"),
+                .LUTRAM   (1)
+            ) l0_bank (
+                .clk   (clk),
+                .reset (reset),
+                .read  (1'b1),
+                .write (install),
+                .wren  (1'b1),
+                .waddr (l0_victim),
+                .wdata (icache_bus_if.rsp_data.data[b * 32 +: 32]),
+                .raddr (rd_way),
+                .rdata (rd_words[b])
+            );
         end
-        wire [FW_WORDSW-1:0] hit_idx  = schedule_if.data.PC[2-PC_LSB +: FW_WORDSW];
-        wire [FW_WORDSW-1:0] hit_idx2 = hit_idx | FW_WORDSW'(1);
-        wire [31:0] hit_instr  = hit_line[hit_idx * 32 +: 32];
-        wire [31:0] hit_instr2 = hit_idx[0] ? 32'd0 : hit_line[hit_idx2 * 32 +: 32];
+        wire [31:0] rd_instr  = rd_words[rd_idx];
+        wire [31:0] rd_instr2 = rd_idx[0] ? 32'd0 : rd_words[rd_idx2];
 
-        // one hit on its way to decode
-        reg                            hit_valid_r;
-        reg [31:0]                     hit_instr_r, hit_instr2_r;
-        reg [PC_BITS-1:0]              hit_PC_r;
-        reg [`VX_CFG_NUM_THREADS-1:0]  hit_tmask_r;
-        reg [NCTA_WIDTH-1:0]           hit_cta_id_r;
-        reg [WID_W-1:0]                hit_wid_r;
-        reg [UUID_WIDTH-1:0]           hit_uuid_r;
+        wire [1:0] ob_count = 2'(ob_valid_r[0]) + 2'(ob_valid_r[1]);
+        wire rsp_demand = icache_bus_if.rsp_valid && ~rsp_pf;
+        wire hit_take   = schedule_if.valid && sched_hit && (ob_count <= 2'd1) && ~rsp_demand && ~front_burst;
+        wire rsp_take   = rsp_demand && (ob_count != 2'd2);
+        assign icache_bus_if.rsp_ready = rsp_pf || (ob_count != 2'd2);
+        wire rsp_fire   = icache_bus_if.rsp_valid && icache_bus_if.rsp_ready;
+        wire install    = rsp_fire && ~(| rsp_match);
+        wire [NWW-1:0] rsp_way = (| rsp_match) ? rsp_hit_way : l0_victim;
 
-        wire hit_fire = hit_valid_r && fetch_if.ready;
-        wire hit_room = ~hit_valid_r || hit_fire;
-        wire hit_take = schedule_if.valid && sched_hit && hit_room;
+        // a fetch miss asks the icache; else a prefetch of the line it wants next
+        wire demand_req = schedule_if.valid && ~sched_hit;
+        wire pf_req     = pf_want_r && ~pf_inflight_r && ~(| want_match) && ~demand_req;
+        assign icache_req_valid  = demand_req || pf_req;
+        assign icache_req_pf     = ~demand_req;
+        assign icache_req_addr   = demand_req ? sched_line : pf_want_line_r;
+        assign icache_req_tag    = {icache_req_uuid, icache_req_pf, icache_req_wid};
+        assign schedule_if.ready = sched_hit ? hit_take : icache_req_ready;
+        wire pf_fire = icache_req_fire && icache_req_pf;
 
-        assign icache_req_valid  = schedule_if.valid && ~sched_hit;
-        assign schedule_if.ready = sched_hit ? hit_room : icache_req_ready;
+        l0_entry_t enq;
+        always @(*) begin
+            enq.instr  = rsp_take ? rsp_instr : rd_instr;
+            enq.instr2 = rsp_take ? rsp_instr2 : rd_instr2;
+            enq.PC     = rsp_take ? rsp_PC : schedule_if.data.PC;
+            enq.tmask  = rsp_take ? rsp_tmask : schedule_if.data.tmask;
+            enq.cta_id = rsp_take ? rsp_cta_id : schedule_if.data.cta_id;
+            enq.wid    = rsp_take ? rsp_tag : sched_wid;
+            enq.uuid   = rsp_take ? rsp_uuid : schedule_if.data.uuid;
+            enq.way    = rsp_take ? rsp_way : hit_way;
+            enq.burst  = '0;
+            enq.cont   = 1'b0;
+        end
+        wire enq_valid = rsp_take || hit_take;
 
-        wire rsp_fire = icache_bus_if.rsp_valid && icache_bus_if.rsp_ready;
-        wire rsp_install = rsp_fire && ~(| rsp_match);
-
-        always @(posedge clk) begin
-            if (reset || icache_flush) begin
-                l0_valid  <= '0;
-                l0_victim <= '0;
-            end else if (rsp_install) begin
-                l0_valid[l0_victim] <= 1'b1;
-                l0_victim <= (l0_victim == NW'(N-1)) ? '0 : (l0_victim + NW'(1));
+        reg [1:0] ob_valid_n;
+        l0_entry_t [1:0] ob_n;
+        always @(*) begin
+            ob_valid_n = ob_valid_r;
+            ob_n       = ob_r;
+            if (front_rewrite) begin
+                ob_n[0].instr  = rd_instr;
+                ob_n[0].instr2 = rd_instr2;
+                ob_n[0].PC     = ob_r[0].PC + PC_BITS'((front_fused ? 8 : 4) >> PC_LSB);
+                ob_n[0].uuid   = ob_r[0].uuid + UUID_WIDTH'(1);
+                ob_n[0].burst  = ob_r[0].burst + BW'(1);
+                ob_n[0].cont   = 1'b1;
+            end else if (front_pop) begin
+                ob_valid_n = {1'b0, ob_valid_r[1]};
+                ob_n[0]    = ob_r[1];
             end
-            if (rsp_install) begin
-                l0_tag[l0_victim]  <= rsp_line;
-                l0_data[l0_victim] <= icache_bus_if.rsp_data.data;
+            if (enq_valid) begin
+                if (~ob_valid_n[0]) begin
+                    ob_valid_n[0] = 1'b1;
+                    ob_n[0]       = enq;
+                end else begin
+                    ob_valid_n[1] = 1'b1;
+                    ob_n[1]       = enq;
+                end
             end
         end
 
         always @(posedge clk) begin
             if (reset) begin
-                hit_valid_r <= 1'b0;
-            end else if (hit_take) begin
-                hit_valid_r <= 1'b1;
-            end else if (hit_fire) begin
-                hit_valid_r <= 1'b0;
+                ob_valid_r    <= '0;
+                pf_want_r     <= 1'b0;
+                pf_inflight_r <= 1'b0;
+                hit_waited_r  <= 1'b0;
+            end else begin
+                ob_valid_r   <= ob_valid_n;
+                hit_waited_r <= schedule_if.valid && sched_hit && ~hit_take;
+                if (schedule_if.valid && ~(| next_match) && ~(pf_inflight_r && (pf_line_r == sched_next_line))) begin
+                    pf_want_r <= 1'b1;
+                end else if (pf_fire || (| want_match) || icache_flush) begin
+                    pf_want_r <= 1'b0;
+                end
+                if (pf_fire) begin
+                    pf_inflight_r <= 1'b1;
+                end else if (rsp_fire && rsp_pf) begin
+                    pf_inflight_r <= 1'b0;
+                end
             end
-            if (hit_take) begin
-                hit_instr_r  <= hit_instr;
-                hit_instr2_r <= hit_instr2;
-                hit_PC_r     <= schedule_if.data.PC;
-                hit_tmask_r  <= schedule_if.data.tmask;
-                hit_cta_id_r <= schedule_if.data.cta_id;
-                hit_wid_r    <= sched_wid;
-                hit_uuid_r   <= schedule_if.data.uuid;
+            ob_r <= ob_n;
+            if (schedule_if.valid && ~(| next_match) && ~(pf_inflight_r && (pf_line_r == sched_next_line))) begin
+                pf_want_line_r <= sched_next_line;
+            end
+            if (pf_fire) begin
+                pf_line_r <= pf_want_line_r;
             end
         end
 
-        assign fetch_if.valid       = hit_valid_r || icache_bus_if.rsp_valid;
-        assign fetch_if.data.tmask  = hit_valid_r ? hit_tmask_r : rsp_tmask;
-        assign fetch_if.data.wid    = NW_WIDTH'(hit_valid_r ? hit_wid_r : rsp_tag);
-        assign fetch_if.data.cta_id = hit_valid_r ? hit_cta_id_r : rsp_cta_id;
-        assign fetch_if.data.PC     = hit_valid_r ? hit_PC_r : rsp_PC;
-        assign fetch_if.data.instr  = hit_valid_r ? hit_instr_r : rsp_instr;
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
-        assign fetch_if.data.instr2 = hit_valid_r ? hit_instr2_r : rsp_instr2;
-    `else
-        `UNUSED_VAR ({hit_instr2_r, rsp_instr2})
-    `endif
-        assign fetch_if.data.uuid   = hit_valid_r ? hit_uuid_r : rsp_uuid;
-        assign icache_bus_if.rsp_ready = fetch_if.ready && ~hit_valid_r;
+        always @(posedge clk) begin
+            if (reset || icache_flush) begin
+                l0_valid  <= '0;
+                l0_victim <= '0;
+            end else if (install) begin
+                l0_valid[l0_victim] <= 1'b1;
+                l0_victim <= (l0_victim == NWW'(N-1)) ? '0 : (l0_victim + NWW'(1));
+            end
+            if (install) begin
+                l0_tag[l0_victim] <= rsp_line;
+            end
+        end
+
+        assign fetch_if.valid           = ob_valid_r[0] && ~front_drop;
+        assign fetch_if.data.instr      = ob_r[0].instr;
+        assign fetch_if.data.instr2     = ob_r[0].instr2;
+        assign fetch_if.data.PC         = ob_r[0].PC;
+        assign fetch_if.data.tmask      = ob_r[0].tmask;
+        assign fetch_if.data.cta_id     = ob_r[0].cta_id;
+        assign fetch_if.data.wid        = NW_WIDTH'(ob_r[0].wid);
+        assign fetch_if.data.uuid       = ob_r[0].uuid;
+        assign fetch_if.data.burst_more = front_burst;
+        assign fetch_if.data.burst_cont = ob_r[0].cont;
     end else begin : g_no_l0
         `UNUSED_VAR (icache_flush)
+        `UNUSED_VAR (burst_kill)
+        `UNUSED_VAR (ibuf_alm_full)
+        `UNUSED_VAR (rsp_pf)
+        assign icache_req_pf     = 1'b0;
         assign icache_req_valid  = schedule_if.valid;
+        assign icache_req_addr   = sched_line;
+        assign icache_req_tag    = {icache_req_uuid, icache_req_wid};
         assign schedule_if.ready = icache_req_ready;
 
         assign fetch_if.valid       = icache_bus_if.rsp_valid;
@@ -339,7 +479,9 @@ module VX_fetch import VX_gpu_pkg::*; #(
         assign fetch_if.data.PC     = rsp_PC;
         assign fetch_if.data.instr  = rsp_instr;
     `ifdef VX_CFG_EXT_RWIN_ENABLE
-        assign fetch_if.data.instr2 = rsp_instr2;
+        assign fetch_if.data.instr2     = rsp_instr2;
+        assign fetch_if.data.burst_more = 1'b0;
+        assign fetch_if.data.burst_cont = 1'b0;
     `else
         `UNUSED_VAR (rsp_instr2)
     `endif

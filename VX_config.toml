@@ -270,8 +270,9 @@ VX_CFG_ICACHE_MRSQ_SIZE = 0
 VX_CFG_ICACHE_MREQ_SIZE = 0
 VX_CFG_ICACHE_CRSQ_SIZE = 0
 VX_CFG_ICACHE_MEM_PORTS = 1
-# banks behind the fetch-slice request ports
-VX_CFG_ICACHE_NUM_BANKS = "expr: pow(2, clog2($VX_CFG_FETCH_WIDTH))"
+# banks behind the fetch-slice request ports; with the fetch L0 the slices share
+# one port, which a bank serves
+VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_LINES else pow(2, clog2($VX_CFG_FETCH_WIDTH))"
 # Merge same-line fetches from the core's slices in the same cycle into one
 # bank access; the response goes to every merged slice, each with its word.
 VX_CFG_ICACHE_READ_MERGE = 1

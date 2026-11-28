@@ -81,31 +81,51 @@ A warp fetches again only after decode has seen its instruction, so each warp
 gets one instruction per round trip: about 9 cycles, 6 of them in the icache
 path. A slice with fewer than about 8 ready warps cannot fill its issue slot,
 and that is where windows put a register-heavy kernel. Each fetch slice
-therefore has an L0 (`VX_CFG_ICACHE_L0_LINES`, 4 with windows): whole icache
-lines, fully associative, replaced round-robin. A fetch that hits reaches
-decode the next cycle without an icache request; a miss requests the whole line
-(the icache word is the line) and installs it. The DCR flush that invalidates
-the icache clears it. One fetch per warp stays in flight, so nothing changes
-behind fetch. Cost per slice: 4 x (512 data + line tag) bits and a 4-way tag
-compare.
+therefore has an L0 (`VX_CFG_ICACHE_L0_LINES`, 4 with windows; off without
+them, so other configurations do not change):
 
-SimX, Zfinx, one issue slot, against the same configuration without the L0:
+- **Lines.** 4 whole icache lines, fully associative, replaced round-robin; the
+  data sits in one LUTRAM per instruction word, indexed by way, so a read is a
+  RAM read rather than a line-wide multiplexer. The DCR flush that invalidates
+  the icache clears it.
+- **Hits.** A fetch that hits goes into a 2-entry registered output buffer and
+  reaches decode the next cycle, with no icache request.
+- **Multi-delivery.** While the instruction at the front of the buffer is
+  delivered, the front is rewritten in place with the next instruction of the
+  same line, up to 4 per fetch, so a warp gets a short run of straight-line code
+  per round trip. A run stops at the end of the line, when the warp's
+  instruction buffer is almost full, or when another warp's fetch hit and waited
+  the cycle before (so at high occupancy the L0 serves plain hits). Decode drops
+  the one run instruction behind an instruction that stalls the warp (branch,
+  barrier, divergence); the warp then fetches the right PC as before. The PC
+  advances at decode for run instructions, and each counts against the
+  instruction-buffer credit when decode sees it.
+- **Prefetch.** One line ahead: when a fetch hits and its next line is neither
+  present nor in flight, the slice asks for it once it has no fetch miss
+  waiting.
+- **Icache port.** With the L0 the icache word is the line, and the slices share
+  one icache port (round-robin, the slice index in the tag) and one bank, so a
+  core keeps a single 512-bit response path however many slices it has.
 
-| Warps per slice | Cycles |
-|---|---|
-| 2 | -43% to -51% |
-| 4 | -1% to -42% (most -15% to -36%) |
-| 8, 16, 32 | within 0.5% |
+SimX, Zfinx, against the same configuration without the L0 (cycles):
 
-At 4 warps this is the gain of a Muon-style fetch-ahead front end (fetch while
-the instruction buffer has room, discard after a control instruction), within
-2%; at 2 warps fetch-ahead gains a further 5 to 13 points. Two lines come within
-2% of four; one line loses 13% to 26%. With the L0, 4 warps x 256 registers beats
-32 warps x 32 at equal register-file bytes on all four new kernels (-12% to
--23%), and `vx_rwin` costs at most 1.6% against ideal 64-bit fetch at 4 warps,
-except where a kernel switches windows on almost every instruction (64-key
-bitonic sort at 128 registers, +24%; with prefixes, +0.9%). RTL parity: exact
-instruction counts, cycles within 1.7%.
+| Issue slots | Warps per slice | Cycles |
+|---|---|---|
+| 1 | 2 | -57% to -67% |
+| 1 | 4 | -15% to -54% |
+| 1 | 8, 16 | within 0.4%, except 64-key sort at 8 (-7%) |
+| 4 | 4 | -29% to -54% |
+| 4 | 16 | +0.9% to +1.2%, except 64-key sort (-22%) |
+
+Against the L0 without multi-delivery or prefetch, 2 warps per slice gain a
+further 12% to 42%; at 8 or more warps the two are within 0.3%. With the L0,
+`vx_rwin` costs at most 0.9% against ideal 64-bit fetch, except `rp_bigmul` at
+2 warps x 256 registers (+8.6%), where two warps cannot hide its window
+switches; at 4 warps it costs 0.4%. RTL parity: exact instruction counts,
+cycles within 1%, except the 64-key sort at 4 slices x 64 warps, whose code
+overflows the L0: the RTL is 3.2% faster there (1.6% slower without the L0). FPGA logic depth (Beacon)
+stays at 14 levels on a 1-slice core and falls from 17 to 14 on a 4-slice core;
+area +5.5% LUTs and +3.8% flip-flops on 1 slice, +4.6% and +1.9% on 4.
 
 Per-warp state grows by 4 x (log2(R) - 5) bits, 12 at 256 registers. Register numbers widen from 6 to 8 bits through
 the pipeline; a tag-based scoreboard keeps its cost independent of the register
