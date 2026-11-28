@@ -19,6 +19,13 @@
 // or bypassed unchanged, or (a faulting access) torn down with a zeroed
 // response for a load / atomic and silently for a store. Requests of one lane
 // to one page leave in order.
+//
+// --hot: every lane presents a read to one page every cycle, with no
+// back-pressure. Once the page's walk has landed and the requests parked on
+// it have drained, every request must leave as a TLB hit within HOT_WAIT
+// cycles of its accept. The page's miss-station entry stays live while it
+// drains, and a lane with nothing parked that still joined it would funnel
+// every lane through its one-per-cycle drain, keeping it live for good.
 
 #include "vl_simulator.h"
 #include "VVX_mmu_top.h"
@@ -132,6 +139,7 @@ static uint64_t translate(const Pte& p, uint64_t vpn) {
 
 struct Req {
   int lane; bool rw, amo, io; uint64_t addr; int gen_in; int seq; int t0;
+  int t_acc = -1;
   bool done = false;
 };
 
@@ -148,9 +156,14 @@ int main(int argc, char **argv) {
   // FAIR_WAIT cycles to be accepted is starved by the others' misses.
   bool fair = false;
   constexpr int FAIR_WAIT = 1000;
+  bool hot = false;
+  constexpr int HOT_WAIT = 4;     // input stage, lookup, output stage, slack
+  constexpr int HOT_SETTLE = 32;  // the parked requests' drain after the fill
+  constexpr uint64_t HOT_VPN = 0x4000;
   for (int i = 1; i < argc; ++i) {
     std::string a(argv[i]);
     if (a == "--fair") fair = true;
+    if (a == "--hot") hot = true;
     if (a.rfind("--seed=", 0) == 0) seed = std::stoul(a.substr(7));
     if (a.rfind("--reqs=", 0) == 0) num_reqs = std::stoi(a.substr(7));
   }
@@ -178,6 +191,8 @@ int main(int argc, char **argv) {
   struct Walk { int id; uint64_t vpn; int due; };
   std::deque<Walk> walks;
   int gen = 0, flushes = 0, issued = 0, outs = 0, kills = 0, faults = 0, walks_n = 0;
+  int hot_fill = -1;      // cycle the hot page's walk landed
+  int hot_late = 0;       // hot-page hits that waited behind the drain
   bool flush_hold = false;
   std::vector<int> seq_ctr(NL, 0);
   uint64_t fair_vpn = 0x10000;
@@ -194,13 +209,14 @@ int main(int argc, char **argv) {
   for (cycle = 0; cycle < 4000000; ++cycle) {
     // drive the inputs
     for (int l = 0; l < NL; ++l) {
-      if (pending[l] < 0 && issued < num_reqs && !flush_hold && (fair || rng() % 3 != 0)) {
+      if (pending[l] < 0 && issued < num_reqs && !flush_hold && (fair || hot || rng() % 3 != 0)) {
         Req r;
         r.lane = l;
-        uint64_t vpn = fair ? next_fair_vpn() : pages[rng() % pages.size()];
-        r.io  = !fair && (rng() % 10 == 0);
-        r.rw  = !fair && (rng() % 3 == 0);
-        r.amo = !fair && !r.rw && (rng() % 12 == 0);
+        bool plain = fair || hot;
+        uint64_t vpn = hot ? HOT_VPN : fair ? next_fair_vpn() : pages[rng() % pages.size()];
+        r.io  = !plain && (rng() % 10 == 0);
+        r.rw  = !plain && (rng() % 3 == 0);
+        r.amo = !plain && !r.rw && (rng() % 12 == 0);
         r.t0  = cycle;
         r.addr = (vpn << OFF_W) | (rng() % (1u << OFF_W));
         r.seq = seq_ctr[l]++;
@@ -220,10 +236,11 @@ int main(int argc, char **argv) {
         set_bits(sim->in_tag, l * TAG_W, TAG_W, uint64_t(id));
       }
     }
-    sim->out_ready  = fair ? ((1u << NL) - 1) : rng() % 16;
-    sim->crsp_ready = fair ? ((1u << NL) - 1) : rng() % 16;
-    sim->walk_ready = fair || (rng() % 4 != 0);
-    if (!fair && !flush_hold && issued > 100 && issued < num_reqs && rng() % 300 == 0) flush_hold = true;
+    bool steady = fair || hot;
+    sim->out_ready  = steady ? ((1u << NL) - 1) : rng() % 16;
+    sim->crsp_ready = steady ? ((1u << NL) - 1) : rng() % 16;
+    sim->walk_ready = steady || (rng() % 4 != 0);
+    if (!steady && !flush_hold && issued > 100 && issued < num_reqs && rng() % 300 == 0) flush_hold = true;
     if (fair) {
       bool starved = false;
       for (int l = 0; l < NL; ++l) {
@@ -281,6 +298,12 @@ int main(int argc, char **argv) {
           CHECK(it == last_seq.end() || it->second < r.seq, "lane " << l << " page order");
           last_seq[key] = r.seq;
         }
+        if (hot && hot_fill >= 0 && r.t_acc > hot_fill + HOT_SETTLE && cycle - r.t_acc > HOT_WAIT) {
+          if (++hot_late <= 10) {
+            std::cout << "cycle " << cycle << ": lane " << l << " hit " << tag << " accepted at "
+                      << r.t_acc << " left " << (cycle - r.t_acc) << " cycles later" << std::endl;
+          }
+        }
         r.done = true;
         ++outs;
       }
@@ -301,8 +324,9 @@ int main(int argc, char **argv) {
     }
     bool walk_fire = sim->walk_valid && sim->walk_ready;
     Walk nw{0, 0, 0};
-    if (walk_fire) { nw.id = sim->walk_id; nw.vpn = sim->walk_vpn; nw.due = cycle + (fair ? 8 : 2 + int(rng() % 30)); }
+    if (walk_fire) { nw.id = sim->walk_id; nw.vpn = sim->walk_vpn; nw.due = cycle + (steady ? 8 : 2 + int(rng() % 30)); }
     bool fill_fire = sim->fill_valid && sim->fill_ready;
+    if (hot && fill_fire && hot_fill < 0) hot_fill = cycle;
     bool fdone = sim->flush_req && sim->flush_done;
     faults += sim->fault_valid;
 
@@ -310,7 +334,9 @@ int main(int argc, char **argv) {
     ++timestamp;
 
     for (int l : acc) {
-      reqs[pending[l]].gen_in = gen;
+      Req& r = reqs[pending[l]];
+      r.gen_in = gen;
+      r.t_acc = cycle;
       pending[l] = -1;
     }
     if (walk_fire) { walks.push_back(nw); ++walks_n; }
@@ -338,6 +364,7 @@ int main(int argc, char **argv) {
     if (++lost <= 10) std::cout << "request " << i << " never left (lane " << r.lane << ", vpn " << std::hex << (r.addr >> OFF_W) << std::dec << ", rw " << r.rw << ", amo " << r.amo << ", io " << r.io << ", gen " << r.gen_in << ")" << std::endl;
   }
   CHECK(lost == 0, lost << " requests lost");
+  CHECK(hot_late == 0, hot_late << " hot-page hits waited behind the miss-station drain");
   CHECK(issued == num_reqs, "only " << issued << " requests issued");
 
   std::cout << "seed " << seed << ": " << issued << " requests, " << outs << " out, " << kills << " torn down, "

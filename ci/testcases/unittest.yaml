@@ -73,6 +73,17 @@ tests:
     via: script
     run: "make -C hw/unittest/tlb_l2 run OPTS=--fair"
     touches: [hw/rtl/vm, hw/unittest/tlb_l2]
+  # The dMMU under one hot page: once the page's walk lands and the requests
+  # parked on it drain, every lane's access must take the hit path. A hit that
+  # joined the page's live miss-station entry whether or not its lane had
+  # requests parked funnelled every lane through the one-per-cycle drain and
+  # kept the entry live for good; --hot fails on that. The bench's page table
+  # is Sv39's.
+  - id: hw-mmu-hot
+    via: script
+    run: "make -C hw/unittest/mmu run OPTS=--hot"
+    xlen: [64]
+    touches: [hw/rtl/vm, hw/unittest/mmu]
   # The command processor's DMA port into the last-level cache: a launch behind
   # DMA writes must wait for them to reach the cache. No runtime path launches
   # right behind a DMA write, so no system test observes this ordering.

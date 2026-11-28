@@ -235,8 +235,8 @@ instruction-side
 lane never joins, since a warp has one fetch in flight. Any other lane takes a
 hit as soon as the fill lands: joining would funnel every access to a hot page
 through the one-token-per-cycle drain, lowest lane first, and starve the
-others. `ummu` and `cmmu` register their park (§3.8, §3.9), so their probe is
-a cycle stale and they always join. Bypass and hit
+others. `ummu` and `cmmu` (`PARK_REG`) keep strict same-page order: their
+requests always join. Bypass and hit
 requests enter a per-lane `VX_elastic_buffer` (`SIZE=2, OUT_REG=1`) that
 registers the outgoing request and presents a registered `pipe_ready`
 back, so the accept cone stays shallow; a replay landing on the lane takes

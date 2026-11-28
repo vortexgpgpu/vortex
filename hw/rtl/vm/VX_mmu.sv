@@ -36,11 +36,13 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // Response stage per lane toward the client (TO_OUT_BUF encoding). Keeps
     // the injected-response select off the client's response cone.
     parameter RSP_OUT_BUF  = 0,
-    // A registered park (the lane arbitration off the miss station's update
-    // cone) and a request skid register: the input stage below already takes
-    // every request into a register with a registered ready and parks from
-    // it, so both are subsumed.
+    // Strict same-page order (the unit MMUs): a request to a page with a live
+    // miss-station entry always joins it, rather than only while its lane has
+    // requests parked. It needs no park register of its own: the input stage
+    // below already parks from a register.
     parameter PARK_REG     = 0,
+    // A request skid register: the input stage below already takes every
+    // request into a register with a registered ready, so it is subsumed.
     parameter REQ_SKID     = 0,
     parameter DATA_SIZE    = DCACHE_WORD_SIZE,
     parameter TAG_WIDTH    = DCACHE_TAG_WIDTH_BASE,
@@ -69,8 +71,6 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     output wire            empty
 );
     `UNUSED_PARAM (INSTANCE_ID)
-    `UNUSED_PARAM (WRITE_ENABLE)
-    `UNUSED_PARAM (PARK_REG)
     `UNUSED_PARAM (REQ_SKID)
 
     localparam DATA_WIDTH    = DATA_SIZE * 8;
@@ -136,7 +136,8 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [NUM_REQS-1:0][$bits(tlb_access_e)-1:0] cam_acc;
     wire [NUM_REQS-1:0]                      cam_perm;
     wire [NUM_REQS-1:0]                      cam_access_hit;
-    wire [NUM_REQS-1:0]                      mshr_match;
+    wire [NUM_REQS-1:0]                      mshr_order;
+    wire [NUM_REQS-1:0]                      mshr_join;
 
     // ---------------------------------------------------------------------
     // Input stage: each lane's requests enter a 2-entry queue. Its ready is a
@@ -283,7 +284,8 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .lookup_amo    (req_amo),
         .lookup_perm   (cam_perm),
         .access_hit    (cam_access_hit),
-        .mshr_match    (mshr_match),
+        .mshr_order    (mshr_order),
+        .mshr_join     (mshr_join),
         .park_valid    (park_valid),
         .park_vpn      (park_vpn),
         .park_access   (park_access),
@@ -315,22 +317,23 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [NUM_REQS-1:0] cat_hit;
     wire [NUM_REQS-1:0] cat_pfault;
     wire [NUM_REQS-1:0] pfault_fire;
-
-    wire [NUM_REQS-1:0] park_raw;   // the lane's request misses and parks
-    for (genvar l = 0; l < NUM_REQS; ++l) begin : g_park_raw
-        assign park_raw[l] = req_valid[l] && !req_bypass[l] && (mshr_match[l] || !cam_hit[l]);
-    end
+    wire [NUM_REQS-1:0] lane_parked;   // the lane has requests in the miss station
 
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_cat
+        wire xlat = req_valid[l] && !req_bypass[l];
+        // A hit joins its page's live entry only to stay behind the lane's own
+        // parked requests (per-lane program order). Joining otherwise would
+        // funnel every access to a hot page through the one-per-cycle miss
+        // station drain, and a page whose entry is joined every cycle would
+        // never free. A fetch needs no order (one request in flight per warp).
+        assign mshr_order[l] = (EXEC_SIDE == 0) && ((PARK_REG != 0) || lane_parked[l]);
         assign cam_acc[l]    = req_acc[l];
-        // A data-side flush token holds while the miss station holds any
-        // parked request, so it reaches the cache behind its lane's earlier
-        // requests (conservative: behind every lane's).
-        wire flush_hold = (EXEC_SIDE == 0) && req_attr[l][MEM_ATTR_FLUSH_OFFS] && ~tlb_empty;
+        // A flush token holds behind its lane's parked requests (see g_parked).
+        wire flush_hold = req_attr[l][MEM_ATTR_FLUSH_OFFS] && lane_parked[l];
         assign cat_bypass[l] = req_valid[l] && req_bypass[l] && !flush_hold;
-        assign cat_park[l]   = park_raw[l];
-        assign cat_hit[l]    = req_valid[l] && !req_bypass[l] && !mshr_match[l] && cam_hit[l] && cam_perm[l];
-        assign cat_pfault[l] = req_valid[l] && !req_bypass[l] && !mshr_match[l] && cam_hit[l] && !cam_perm[l];
+        assign cat_park[l]   = xlat && (mshr_join[l] || !cam_hit[l]);
+        assign cat_hit[l]    = xlat && !mshr_join[l] && cam_hit[l] && cam_perm[l];
+        assign cat_pfault[l] = xlat && !mshr_join[l] && cam_hit[l] && !cam_perm[l];
     end
 
     // Park arbitration: at most one lane parks a miss per cycle, in rotating
@@ -518,6 +521,53 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     end
 
     assign replay_ready = replay_valid && (replay_perm ? pipe_ready[replay_lane] : kill_ready);
+
+    // ---------------------------------------------------------------------
+    // Per-lane parked count, up on a park, down on the replay or kill that
+    // drains it. It orders the lane's same-page hits behind its parked
+    // requests (mshr_order), and a flush token, which bypasses translation,
+    // behind all of them: the token reaches the cache behind every earlier
+    // request of its lane, which a FLUSH_FORWARD cache relies on to forward it
+    // behind that port's writes. Only a data-side MMU with writing clients
+    // counts: a read or fetch overtaken by a hit or a token is still answered
+    // correctly.
+    // ---------------------------------------------------------------------
+    localparam PCNT_W = `CLOG2(MSHR_SIZE * REPLAY_DEPTH + 2);
+    wire park_take  = park_valid && park_ready;
+    wire drain_take = replay_ready || (kill_valid && kill_ready);
+
+    if ((WRITE_ENABLE != 0) && (EXEC_SIDE == 0)) begin : g_lane_order
+        for (genvar l = 0; l < NUM_REQS; ++l) begin : g_parked
+            // The park and drain events are registered and folded into the
+            // count a cycle later, keeping the count's adder off their cones
+            // (a kill's drain waits on the core's response ready). The lane
+            // is parked while the count with the pending events applied is
+            // non-zero: a token cannot drain in the cycle it parks, so with a
+            // pending park it is.
+            reg [PCNT_W-1:0] parked_cnt_r;
+            reg              inc_r, dec_r;
+            wire inc = park_take && (park_lane == LANE_W'(l));
+            wire dec = drain_take && (replay_lane == LANE_W'(l));
+            always @(posedge clk) begin
+                if (reset) begin
+                    parked_cnt_r <= '0;
+                    inc_r <= 1'b0;
+                    dec_r <= 1'b0;
+                end else begin
+                    parked_cnt_r <= parked_cnt_r + PCNT_W'(inc_r) - PCNT_W'(dec_r);
+                    inc_r <= inc;
+                    dec_r <= dec;
+                end
+            end
+            assign lane_parked[l] = inc_r || (parked_cnt_r != PCNT_W'(dec_r));
+            `RUNTIME_ASSERT (reset || ~dec || lane_parked[l],
+                             ("%t: *** %s lane %0d drained more than it parked", $time, INSTANCE_ID, l))
+        end
+    end else begin : g_no_lane_order
+        assign lane_parked = '0;
+        `UNUSED_VAR (park_take)
+        `UNUSED_VAR (drain_take)
+    end
 
     // ---------------------------------------------------------------------
     // Fault sideband to the fault-latch surface. Structural faults come from
