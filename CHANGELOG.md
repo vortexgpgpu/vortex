@@ -172,9 +172,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **Tensor core build after #511/#514.** `VX_tcu_pe` (#514) declared a `tcu_header_t` port, a package type #511 had removed,
-  so no configuration with the TCU compiled (Verilator, Vivado and Beacon alike). The PE now takes the three header fields its
-  debug traces read (`uuid`, `wid`, `cta_id`).
 - **CP DMA chunk buffer timing.** Since the chunk buffer moved into block RAM (#513), the RAM fold registers its read address
   from the next FSM state, which depended on the 512-bit compare of the RAM's own output during the host-flush check (and on the
   4 KB chunk sizing): the worst path of every Kria image at 200 MHz. The compare now has its own register and state
