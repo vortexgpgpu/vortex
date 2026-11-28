@@ -148,6 +148,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Vivado SAIF power annotates the whole netlist.** `read_saif` matches by net name, and an RTL SAIF from `rtlsim` matches only the
+  nets that keep their RTL names through synthesis (about 1% on a TFR FEDP), so `power_saif.rpt` was mostly a vectorless estimate.
+  The Xilinx DUT flow's new `netlist-power` (`make <dut>-netlist-power NETLIST_TB=... NETLIST_TB_TOP=...`) exports the post-route
+  funcsim netlist, simulates it with Verilator and a user testbench, rewrites Verilator's SAIF for Vivado
+  (`hw/scripts/saif_netlist.py`) and annotates it: 100% of design nets match. `hw/scripts/verilator_unisims` adds Verilator models
+  of the UNISIM primitives, checked against Vivado's in xsim. A 20,000-cycle FEDP run takes about 15 s, against about 6 min in xsim.
+  See [docs/synthesis_analysis.md](docs/synthesis_analysis.md#netlist-level-saif).
 - **Trap CSR writes before ECALL, EBREAK and MRET.** A `csrw mepc` in a trap handler could still be pending when the following `mret`
   read `mepc`, returning the warp to the trapping instruction. ECALL, EBREAK, an illegal-instruction trap and MRET now wait for pending
   writes to `mstatus`, `mtvec` and `mepc`, in SimX and RTL. New regression test `trap` and parity cases

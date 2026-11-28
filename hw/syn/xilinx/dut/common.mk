@@ -83,6 +83,50 @@ power:
 	TOOL_DIR=$(SCRIPT_DIR) SAIF_FILE=$(SAIF_FILE) SAIF_INST=$(SAIF_INST) \
 	  $(VIVADO) -mode batch -source $(SCRIPT_DIR)/xilinx_power_analysis.tcl
 
+# Netlist-level SAIF power (docs/synthesis_analysis.md#netlist-level-saif).
+# An RTL SAIF only matches the few nets that keep their RTL names through
+# synthesis; read_saif leaves the rest at vectorless activity. These targets
+# simulate the post-route funcsim netlist under Verilator with a testbench,
+# so the SAIF carries the implemented design's own net names.
+# NETLIST_TB         : testbench source file(s). It instantiates
+#                      $(TOP_LEVEL_ENTITY) by the netlist's port names and
+#                      ends the run with $finish.
+# NETLIST_TB_TOP     : testbench top module
+# NETLIST_DUT        : DUT instance path inside the testbench (e.g. dut)
+# NETLIST_SAIF_START : time in ns at which activity capture starts (default 0)
+# NETLIST_SIM_ARGS   : runtime arguments (e.g. plusargs) for the testbench
+NETLIST_TB ?=
+NETLIST_TB_TOP ?=
+NETLIST_DUT ?= dut
+NETLIST_SAIF_START ?= 0
+NETLIST_SIM_ARGS ?=
+NETLIST_DIR := netlist_sim
+NETLIST_SCOPE = vx_saif_top/tb/$(subst .,/,$(NETLIST_DUT))
+
+netlist_funcsim.v: post_impl.dcp
+	$(VIVADO) -mode batch -source $(SCRIPT_DIR)/xilinx_funcsim.tcl
+
+netlist-saif: netlist_funcsim.v
+	@if [ -z "$(NETLIST_TB)" ] || [ -z "$(NETLIST_TB_TOP)" ]; then \
+	  echo "ERROR: set NETLIST_TB=<testbench.sv> and NETLIST_TB_TOP=<module>."; exit 1; \
+	fi
+	mkdir -p $(NETLIST_DIR)
+	python3 $(SCRIPT_DIR)/saif_netlist.py shorten netlist_funcsim.v $(TOP_LEVEL_ENTITY) \
+	  $(NETLIST_DIR)/netlist.v $(NETLIST_DIR)/idmap.json
+	$(VERILATOR_PATH)/bin/verilator --binary --timing --trace-saif -O2 -j $(JOBS) \
+	  -Wno-fatal -Wno-lint -Wno-style -Wno-SPECIFYIGN \
+	  -y $(SCRIPT_DIR)/verilator_unisims +libext+.v \
+	  -DVX_SAIF_TB=$(NETLIST_TB_TOP) -DVX_SAIF_DUT=$(NETLIST_DUT) -DVX_SAIF_START=$(NETLIST_SAIF_START) \
+	  $(NETLIST_DIR)/netlist.v $(abspath $(NETLIST_TB)) $(SCRIPT_DIR)/saif_netlist_top.sv \
+	  --top-module vx_saif_top -Mdir $(NETLIST_DIR)/obj -o sim > $(NETLIST_DIR)/build.log 2>&1 \
+	  || { tail -n 20 $(NETLIST_DIR)/build.log; exit 1; }
+	cd $(NETLIST_DIR) && ./obj/sim +SAIF=netlist_raw.saif $(NETLIST_SIM_ARGS)
+	python3 $(SCRIPT_DIR)/saif_netlist.py fix netlist_funcsim.v $(TOP_LEVEL_ENTITY) $(NETLIST_SCOPE) \
+	  $(NETLIST_DIR)/netlist_raw.saif netlist.saif --idmap $(NETLIST_DIR)/idmap.json
+
+netlist-power: netlist-saif
+	$(MAKE) power SAIF_FILE=$(CURDIR)/netlist.saif SAIF_INST=$(NETLIST_SCOPE)
+
 # Beacon (orcaslab/beacon, $(BEACON)): the logic levels of every
 # register-to-register path of the design, counted as Vivado counts them on
 # DEVICE's family (hw/syn/xilinx/platforms), by RTL unit, and its LUTs,
@@ -119,7 +163,7 @@ beacon:
 
 clean:
 ifndef RESUME
-	rm -rf project_1 beacon beacon_summary.csv beacon_units.json beacon_paths.txt beacon_area.txt
+	rm -rf project_1 netlist_sim netlist_funcsim.v netlist.saif beacon beacon_summary.csv beacon_units.json beacon_paths.txt beacon_area.txt
 	rm -rf .Xil
 	rm -f *.rpt
 	rm -f *.log
@@ -129,4 +173,4 @@ else
 	@echo "RESUME is defined, skipping clean."
 endif
 
-.PHONY: all gen-sources build beacon clean power
+.PHONY: all gen-sources build beacon clean power netlist-saif netlist-power

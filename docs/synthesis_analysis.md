@@ -276,6 +276,55 @@ make power SAIF_FILE=/path/to/trace.saif SAIF_INST=TOP.vortex_afu_shim.vortex_af
 
 The script (`hw/scripts/xilinx_power_analysis.tcl`) resolves the post-implementation checkpoint from `BUILD_DIR` automatically.
 
+#### Netlist-Level SAIF
+
+`read_saif` matches activity to the implemented design by net name. An RTL SAIF from `rtlsim` only
+matches the nets that keep their RTL names through synthesis (ports and some registers), often a
+few percent of the design; `report_power` uses vectorless activity for every other net, so the
+"SAIF-annotated" number is mostly a vectorless estimate. Check `Design Nets Matched` near the top
+of `power_saif.rpt`.
+
+For a DUT build, `netlist-power` gets activity for the implemented netlist itself: it exports the
+post-route design as a funcsim netlist (`hw/scripts/xilinx_funcsim.tcl`), simulates it with
+Verilator and a testbench you provide, rewrites the SAIF for Vivado (`hw/scripts/saif_netlist.py`)
+and runs `make power` on it. Net names then match the checkpoint one to one.
+
+```bash
+cd hw/syn/xilinx/dut
+make tcu                                     # build once
+make tcu-netlist-power NETLIST_TB=$PWD/tb_tcu.sv NETLIST_TB_TOP=tb_tcu \
+  NETLIST_DUT=dut NETLIST_SAIF_START=100 NETLIST_SIM_ARGS="+CYCLES=20000"
+```
+
+| Variable | Description |
+|----------|-------------|
+| `NETLIST_TB` | Testbench source file(s) (SystemVerilog, built with `verilator --timing`) |
+| `NETLIST_TB_TOP` | Testbench top module |
+| `NETLIST_DUT` | DUT instance path inside the testbench (default `dut`) |
+| `NETLIST_SAIF_START` | Time in ns at which capture starts, to skip reset and warm-up (default 0) |
+| `NETLIST_SIM_ARGS` | Runtime arguments for the testbench, e.g. plusargs |
+
+The testbench:
+
+- instantiates the netlist top (the DUT's `TOP_LEVEL_ENTITY`) by the **netlist's** port names. The
+  funcsim netlist splits packed-array ports into one escaped port per element, e.g.
+  `.\a_row[0] (a_row[31:0])`; check the `module` header in `netlist_funcsim.v`;
+- generates its own clock and ends the run with `$finish`;
+- should produce the same stimulus in any simulator, if results are compared against xsim:
+  `$urandom` streams differ between simulators, and SystemVerilog leaves the evaluation order of
+  several calls inside one expression undefined. Use your own generator, one draw per statement.
+
+Notes:
+
+- The primitive models are in [`hw/scripts/verilator_unisims`](../hw/scripts/verilator_unisims/README.md).
+  A netlist with a primitive not modeled there (block RAM, cascaded or pipelined DSPs, ...) fails to
+  build; add a model for it.
+- The simulation is zero-delay: the SAIF holds settled per-cycle activity, with no glitches. A
+  zero-delay xsim run of the same netlist reports higher toggle counts on combinational nets,
+  because xsim counts delta-cycle transitions; those depend on its event order, not on the design.
+- On a single TFR FEDP (`N=4`, U55C), a 20,000-cycle run simulates in about 15 s, against about
+  6 min for the same netlist in xsim, and `read_saif` matches every design net.
+
 #### Where to Find Reports
 
 **XRT flow** (under `<BUILD_DIR>/`):
