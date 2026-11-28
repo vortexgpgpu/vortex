@@ -33,6 +33,7 @@ all:
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
 	$(MAKE) -C tfu_unit
+	$(MAKE) -C mem_req_pending
 
 run:
 	$(MAKE) -C generic_queue run
@@ -69,6 +70,7 @@ run:
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
 	$(MAKE) -C tfu_unit run
+	$(MAKE) -C mem_req_pending run
 
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
@@ -84,6 +86,15 @@ run-fpu:
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:
 	$(MAKE) -C tfu_unit run
+
+# VX_mem_req_pending against its definition, over input/output counts (NI:NO)
+# from one input to the widest arbiters, both of its forms (up to five inputs
+# and more).
+MEM_REQ_PENDING_SHAPES := 1:1 1:2 4:2 5:1 6:1 9:1 2:8 16:16 33:3 64:1
+run-mem-req-pending:
+	$(foreach s,$(MEM_REQ_PENDING_SHAPES),$(MAKE) -C mem_req_pending clean && \
+	  $(MAKE) -C mem_req_pending run NI=$(word 1,$(subst :, ,$(s))) NO=$(word 2,$(subst :, ,$(s))) &&) true
+	$(MAKE) -C mem_req_pending clean
 
 # TCU FEDP datapath — executed per format so a tcu/tfr change is gated by CI.
 # Each format must enable its own RTL datapath (FP16-only is the default). Covers
@@ -240,3 +251,4 @@ clean:
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C tex_lerp clean
 	$(MAKE) -C tfu_unit clean
+	$(MAKE) -C mem_req_pending clean
