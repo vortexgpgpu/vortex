@@ -162,6 +162,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [3:0]                    bbuf_req_step_m;
     wire [3:0]                    bbuf_req_step_k;
     wire [TCU_TBUF_N_W-1:0]       bbuf_req_step_n;
+    wire [TCU_TBUF_N_W-1:0]       bbuf_req_step_n_last;
     wire [1:0]                    bbuf_req_cd_nregs;
     wire [NCTA_WIDTH-1:0]         bbuf_req_cta_id;
     wire [`VX_CFG_XLEN-1:0]       bbuf_req_desc_b;
@@ -180,6 +181,11 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign bbuf_req_step_m       = req[0].step_m;
         assign bbuf_req_step_k       = req[0].step_k;
         assign bbuf_req_step_n       = req[0].step_n;
+    `ifdef VX_CFG_TCU_TMEM_ENABLE
+        assign bbuf_req_step_n_last  = req[0].step_n_last;
+    `else
+        assign bbuf_req_step_n_last  = '0;
+    `endif
         assign bbuf_req_cd_nregs     = req[0].cd_nregs;
         assign bbuf_req_cta_id       = req[0].cta_id;
         assign bbuf_req_desc_b       = req[0].desc_b;
@@ -209,6 +215,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         logic [3:0]        sel_step_m;
         logic [3:0]        sel_step_k;
         logic [TCU_TBUF_N_W-1:0] sel_step_n;
+        logic [TCU_TBUF_N_W-1:0] sel_step_n_last;
         logic [1:0]        sel_cd_nregs;
         logic [NCTA_WIDTH-1:0] sel_cta_id;
         logic [`VX_CFG_XLEN-1:0]  sel_desc_b;
@@ -219,6 +226,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             sel_step_m       = '0;
             sel_step_k       = '0;
             sel_step_n       = '0;
+            sel_step_n_last  = '0;
             sel_cd_nregs     = '0;
             sel_cta_id       = '0;
             sel_desc_b       = '0;
@@ -232,6 +240,9 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     sel_step_m   = req[b].step_m;
                     sel_step_k   = req[b].step_k;
                     sel_step_n   = req[b].step_n;
+                `ifdef VX_CFG_TCU_TMEM_ENABLE
+                    sel_step_n_last = req[b].step_n_last;
+                `endif
                     sel_cd_nregs = req[b].cd_nregs;
                     sel_cta_id   = req[b].cta_id;
                     sel_desc_b   = req[b].desc_b;
@@ -248,6 +259,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign bbuf_req_step_m       = sel_step_m;
         assign bbuf_req_step_k       = sel_step_k;
         assign bbuf_req_step_n       = sel_step_n;
+        assign bbuf_req_step_n_last  = sel_step_n_last;
         assign bbuf_req_cd_nregs     = sel_cd_nregs;
         assign bbuf_req_cta_id       = sel_cta_id;
         assign bbuf_req_desc_b       = sel_desc_b;
@@ -272,6 +284,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .req_step_m       (bbuf_req_step_m),
         .req_step_k       (bbuf_req_step_k),
         .req_step_n       (bbuf_req_step_n),
+        .req_step_n_last  (bbuf_req_step_n_last),
         .req_cd_nregs     (bbuf_req_cd_nregs),
         .req_cta_id       (bbuf_req_cta_id),
         .req_desc_b       (bbuf_req_desc_b),

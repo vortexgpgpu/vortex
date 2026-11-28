@@ -502,6 +502,10 @@ package VX_tcu_pkg;
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
         logic                       is_sparse;
 `endif
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+        // A tensor op's last N block (n_frag - 1), the B stream's bound.
+        logic [TCU_TBUF_N_W-1:0]    step_n_last;
+`endif
     } tcu_tbuf_req_t;
 
 endpackage

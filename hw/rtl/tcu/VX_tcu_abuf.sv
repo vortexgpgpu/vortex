@@ -255,11 +255,29 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         : (slot_is_sparse_r ? FETCH_CTR_W'(A_STRIPE_LMEM_ROWS_SP)
                             : FETCH_CTR_W'(A_STRIPE_LMEM_ROWS));
 
+    // Tensor ops (TMEM): one read serves AM_M packed rows (ldm = fedpK) that
+    // start a bank row at a row index aligned to AM_M; row i of the group is
+    // response words [i*fedpK, (i+1)*fedpK), so the data is fixed wiring.
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+    localparam AM_M = ((BANK_ROW_WORDS / TCU_WG_FEDP_K) >= 2
+                    && (A_TOTAL_ROWS % (BANK_ROW_WORDS / TCU_WG_FEDP_K)) == 0)
+                    ? (BANK_ROW_WORDS / TCU_WG_FEDP_K) : 1;
+`else
+    localparam AM_M = 1;
+`endif
+    localparam LG_AM_M = $clog2(AM_M);
+    wire am_packed = (AM_M > 1) && slot_rm && !slot_is_sparse_r
+                  && (slot_ldm_words_r == LDM_W'(TCU_WG_FEDP_K));
+    wire merge_req;
+    wire merge_rsp;
+    wire [FETCH_CTR_W-1:0] req_step;
+    wire [FETCH_CTR_W-1:0] rsp_step;
+
     wire all_requested = (req_ctr_r >= target_fetches);
     wire can_issue     = in_fetch && !all_requested
                       && (!req_inflight_r || tcu_lmem_if.rsp_valid);
     wire last_rsp      = in_fetch && tcu_lmem_if.rsp_valid
-                      && (rsp_ctr_r == target_fetches - FETCH_CTR_W'(1));
+                      && ((rsp_ctr_r + rsp_step) == target_fetches);
 
     // Per-row 32-bit-word offset (relative to fetch_base_r * BANK_ROW_WORDS).
     // Width = LDM (row stride) + counter + a bit for step_k*TC_K headroom.
@@ -279,6 +297,21 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     wire [BANK_ADDR_WIDTH-1:0] row_lmem_addr =
         fetch_base_r + BANK_ADDR_WIDTH'(row_word_off_req_r >> BANK_ROW_WORDS_LOG2);
+
+    if (AM_M > 1) begin : g_am
+        assign merge_req = am_packed
+            && ((row_word_off_req_r & ROW_OFF_W'(BANK_ROW_WORDS - 1)) == '0)
+            && (req_ctr_r[LG_AM_M-1:0] == '0);
+        assign merge_rsp = am_packed
+            && ((row_word_off_rsp_r & ROW_OFF_W'(BANK_ROW_WORDS - 1)) == '0)
+            && (rsp_ctr_r[LG_AM_M-1:0] == '0);
+    end else begin : g_no_am
+        assign merge_req = 1'b0;
+        assign merge_rsp = 1'b0;
+        `UNUSED_VAR (am_packed)
+    end
+    assign req_step = merge_req ? FETCH_CTR_W'(AM_M) : FETCH_CTR_W'(1);
+    assign rsp_step = merge_rsp ? FETCH_CTR_W'(AM_M) : FETCH_CTR_W'(1);
 
     // LMEM master driver
     assign tcu_lmem_if.req_valid       = can_issue;
@@ -365,8 +398,9 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     end
                     S_FETCH: begin
                         if (tcu_lmem_if.req_valid && tcu_lmem_if.req_ready) begin
-                            req_ctr_r <= req_ctr_r + FETCH_CTR_W'(1);
-                            row_word_off_req_r <= row_word_off_req_r + ROW_OFF_W'(slot_ldm_words_r);
+                            req_ctr_r <= req_ctr_r + req_step;
+                            row_word_off_req_r <= row_word_off_req_r
+                                + (merge_req ? ROW_OFF_W'(AM_M * TCU_WG_FEDP_K) : ROW_OFF_W'(slot_ldm_words_r));
                         end
                         if (last_rsp) begin
                             fsm_state_r     <= S_IDLE;
@@ -374,8 +408,9 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             slot_valid_r    <= 1'b1;
                             req_inflight_r  <= 1'b0;
                         end else if (tcu_lmem_if.rsp_valid) begin
-                            rsp_ctr_r <= rsp_ctr_r + FETCH_CTR_W'(1);
-                            row_word_off_rsp_r <= row_word_off_rsp_r + ROW_OFF_W'(slot_ldm_words_r);
+                            rsp_ctr_r <= rsp_ctr_r + rsp_step;
+                            row_word_off_rsp_r <= row_word_off_rsp_r
+                                + (merge_rsp ? ROW_OFF_W'(AM_M * TCU_WG_FEDP_K) : ROW_OFF_W'(slot_ldm_words_r));
                         end
                     end
                     default: fsm_state_r <= S_IDLE;
@@ -421,15 +456,26 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         localparam BM_ROW = w / BANK_ROW_WORDS;
         localparam BM_B   = w % BANK_ROW_WORDS;
 
-        wire dn_wren = (int'(rsp_ctr_r) == DN_ROW) && (int'(row_lane_rsp) + DN_K < BANK_ROW_WORDS);
+        localparam AM_I   = DN_ROW % AM_M;
+        wire dn_grp  = merge_rsp && ((int'(rsp_ctr_r) >> LG_AM_M) == (DN_ROW >> LG_AM_M));
+        wire dn_wren = ((int'(rsp_ctr_r) == DN_ROW) && (int'(row_lane_rsp) + DN_K < BANK_ROW_WORDS))
+                    || dn_grp;
         wire sp_wren = (int'(rsp_ctr_r) == SP_ROW) && (int'(row_lane_rsp) + SP_K < BANK_ROW_WORDS);
         wire bm_wren = (int'(rsp_ctr_r) == BM_ROW);
 
         wire fetch_wren = storage_write
                        && (slot_rm ? (slot_is_sparse_r ? sp_wren : dn_wren)
                                             : bm_wren);
+        // A group's first row starts the bank row (lane 0), where the row
+        // shifter already reads words [0, fedpK); later rows read fixed words.
+        wire [31:0] dn_wdata;
+        if (AM_I != 0) begin : g_am_row
+            assign dn_wdata = merge_rsp ? rsp_words[AM_I * TCU_WG_FEDP_K + DN_K] : row_src_words[DN_K];
+        end else begin : g_row
+            assign dn_wdata = row_src_words[DN_K];
+        end
         wire [31:0] fetch_wdata = slot_rm
-            ? (slot_is_sparse_r ? row_src_words[SP_K] : row_src_words[DN_K])
+            ? (slot_is_sparse_r ? row_src_words[SP_K] : dn_wdata)
             : rsp_words[BM_B];
     `ifdef VX_CFG_TCU_TMEM_ENABLE
         // A from TMEM: word (row, k) comes from read k / TC_N, word k % TC_N

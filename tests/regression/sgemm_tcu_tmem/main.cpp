@@ -514,7 +514,7 @@ int main(int argc, char *argv[]) {
   }
   uint32_t cta_M = (warps - 1) * cfg::xtileM;
 #else
-  uint32_t cta_M = warps * cfg::xtileM;
+  uint32_t cta_M = warps * cfg::xtileM * TMEM_MBANDS;
 #endif
 
   if ((M % cta_M) != 0) {
@@ -568,7 +568,7 @@ int main(int argc, char *argv[]) {
   // then the metadata, each rounded to whole tmem::store fragments.
   auto round_store = [](uint32_t cols) { return (cols + kStoreCols - 1) / kStoreCols * kStoreCols; };
   const uint32_t k_steps_total = (K / kTileK) * (kSparse ? 1 : cfg::k_steps);
-  uint32_t tmem_cols = tile_n + (kATmem ? round_store(k_steps_total * cfg::fedpK) : 0)
+  uint32_t tmem_cols = tile_n * TMEM_MBANDS + (kATmem ? round_store(k_steps_total * cfg::fedpK) : 0)
                      + (kSparse ? round_store(meta_words) : 0);
   {
     uint32_t n = 32;
@@ -578,7 +578,7 @@ int main(int argc, char *argv[]) {
 
   std::cout << "input type: " << vt::ITYPE::name << ", output type: " << vt::OTYPE::name << std::endl;
   std::cout << "warp tile: M=" << cfg::xtileM << ", N=" << tile_n << ", K=" << cfg::tileK << std::endl;
-  std::cout << "CTA tile: M=" << cta_M << " (warps=" << warps << ")" << std::endl;
+  std::cout << "CTA tile: M=" << cta_M << " (warps=" << warps << ", bands=" << TMEM_MBANDS << ")" << std::endl;
   std::cout << "grid: " << grid_dim[0] << "x" << grid_dim[1] << std::endl;
   std::cout << "block: " << block_dim[0] << "x" << block_dim[1] << std::endl;
   std::cout << "matrix A: " << M << "x" << K << std::endl;

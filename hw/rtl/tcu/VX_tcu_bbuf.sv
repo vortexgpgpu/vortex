@@ -59,6 +59,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input  wire [3:0]               req_step_m,
     input  wire [3:0]               req_step_k,
     input  wire [TCU_TBUF_N_W-1:0]  req_step_n,
+    input  wire [TCU_TBUF_N_W-1:0]  req_step_n_last,
     input  wire [1:0]               req_cd_nregs,
     input  wire [NCTA_WIDTH-1:0]    req_cta_id,
     input  wire [`VX_CFG_XLEN-1:0]  req_desc_b,
@@ -282,11 +283,186 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // selects K-major.
     wire req_wants_kmajor = TMEM_EN || (desc_b_ldm_words != '0);
 
-    wire bank_row_resident = req_wants_kmajor
+    // -----------------------------------------------------------------------
+    // Dense tensor-op B stream (TMEM)
+    //   A tc.mma's dense K-major B is fetched block by block in N order, up to
+    //   BS_LA blocks ahead of the step's block, into a ring of BS_LA + 1
+    //   storage rows. Reads of consecutive blocks stay in flight together
+    //   (LMEM responses return in order); a block is ready the cycle after its
+    //   last response. The fetch FSM keeps sparse B.
+    // -----------------------------------------------------------------------
+    // A block feeds the two M steps and its bank-row read returns in about
+    // four cycles, so two blocks ahead keep the steps going (Little's law).
+    localparam BS_LA  = TMEM_EN ? 2 : 0;
+    localparam bit BS_EN = (BS_LA > 0);
+    localparam BS_R    = BS_LA + 1;
+    localparam BS_RW   = `LOG2UP(BS_R);
+    localparam BS_OUTW = $clog2(BS_R * TCU_TC_N + 1);
+    localparam NW      = TCU_TBUF_N_W;
+
+    wire bs_dense_req = BS_EN && !req_is_sparse;
+    wire bs_ready;
+    wire bs_issue;
+    wire bs_rsp;
+    wire [BANK_ADDR_WIDTH-1:0]    bs_addr;
+    wire [BS_RW-1:0]              bs_ridx;
+    wire [BS_RW-1:0]              bs_wslot;
+    wire [TCU_TC_N-1:0]           bs_rs_rows;
+    wire [TCU_TBUF_N_W-1:0]       bs_rs_n;
+    wire [KM_OFF_W-1:0]           bs_rs_off [TCU_TC_N];
+
+    if (BS_EN) begin : g_bstream
+        logic                     armed_r;
+        logic [NW-1:0]            last_r, cur_r;
+        logic [NW:0]              rq_n_r, rs_n_r;
+        logic [KM_CTR_W-1:0]      rq_ctr_r, rs_ctr_r;
+        logic [KM_OFF_W-1:0]      rq_row0_r, rs_row0_r;
+        logic [BANK_ADDR_WIDTH-1:0] base_r;
+        logic [LDM_W-1:0]         ldm_r;
+        logic [BS_OUTW-1:0]       out_r;
+        logic [BS_RW-1:0]         wslot_r;
+        logic [BS_R-1:0]          ent_valid_r;
+        logic [BS_R-1:0][NW-1:0]  ent_n_r;
+
+        // A tensor op's first step (re)starts the stream; it stays armed
+        // while that step waits, so the restart happens once.
+        wire start = bs_dense_req && req_valid && req_is_first_uop && !armed_r;
+        wire [NW-1:0] cur_n = req_valid ? req_step_n : cur_r;
+
+        // A block's row counter stays below TC_N between blocks.
+        localparam ROW_IW = `LOG2UP(TCU_TC_N);
+        wire [ROW_IW-1:0] rq_row = ROW_IW'(rq_ctr_r);
+        wire [ROW_IW-1:0] rs_row = ROW_IW'(rs_ctr_r);
+        wire [KM_OFF_W-1:0] rq_off [TCU_TC_N];
+        for (genvar jj = 0; jj < TCU_TC_N; ++jj) begin : g_off
+            assign rq_off[jj]    = rq_row0_r + KM_OFF_W'(jj) * KM_OFF_W'(ldm_r);
+            assign bs_rs_off[jj] = rs_row0_r + KM_OFF_W'(jj) * KM_OFF_W'(ldm_r);
+        end
+        // One read serves every remaining row of the block in its bank row.
+        logic [TCU_TC_N-1:0] rq_rows, rs_rows;
+        logic [KM_CTR_W-1:0] rq_ctr_next, rs_ctr_next;
+        always_comb begin
+            rq_ctr_next = rq_ctr_r;
+            rs_ctr_next = rs_ctr_r;
+            for (int jj = 0; jj < TCU_TC_N; ++jj) begin
+                rq_rows[jj] = (KM_CTR_W'(jj) >= rq_ctr_r)
+                           && ((rq_off[jj] >> BANK_ROW_WORDS_LOG2) == (rq_off[rq_row] >> BANK_ROW_WORDS_LOG2));
+                rs_rows[jj] = (KM_CTR_W'(jj) >= rs_ctr_r)
+                           && ((bs_rs_off[jj] >> BANK_ROW_WORDS_LOG2) == (bs_rs_off[rs_row] >> BANK_ROW_WORDS_LOG2));
+                if (rq_rows[jj]) rq_ctr_next = rq_ctr_next + KM_CTR_W'(1);
+                if (rs_rows[jj]) rs_ctr_next = rs_ctr_next + KM_CTR_W'(1);
+            end
+        end
+        assign bs_rs_rows = rs_rows;
+        assign bs_rs_n    = NW'(rs_n_r);
+
+        assign bs_issue = !start
+                       && (rq_n_r <= {1'b0, last_r})
+                       && (rq_n_r <= ({1'b0, cur_n} + (NW+1)'(BS_LA)))
+                       && (out_r < BS_OUTW'(BS_R * TCU_TC_N));
+        assign bs_addr  = base_r + BANK_ADDR_WIDTH'(rq_off[rq_row] >> BANK_ROW_WORDS_LOG2);
+        wire   rq_fire  = bs_issue && tcu_lmem_if.req_ready;
+        assign bs_rsp   = tcu_lmem_if.rsp_valid && (out_r != '0);
+        wire   rs_done  = bs_rsp && (rs_ctr_next == KM_CTR_W'(TCU_TC_N));
+        wire [KM_OFF_W-1:0] blk_stride = KM_OFF_W'(ldm_r) * KM_OFF_W'(TCU_TC_N);
+
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                armed_r     <= 1'b0;
+                cur_r       <= '0;
+                last_r      <= '0;
+                rq_n_r      <= (NW+1)'(1);
+                rs_n_r      <= '0;
+                out_r       <= '0;
+                ent_valid_r <= '0;
+            end else begin
+                if (start) begin
+                    armed_r <= 1'b1;
+                end else if (req_valid && !req_is_first_uop) begin
+                    armed_r <= 1'b0;
+                end
+                if (req_valid) begin
+                    cur_r <= req_step_n;
+                end
+                out_r <= out_r + BS_OUTW'(rq_fire) - BS_OUTW'(bs_rsp);
+                if (start) begin
+                    base_r      <= desc_b_row_base;
+                    ldm_r       <= desc_b_ldm_words;
+                    last_r      <= req_step_n_last;
+                    rq_n_r      <= '0;
+                    rq_ctr_r    <= '0;
+                    rq_row0_r   <= KM_OFF_W'(desc_b_inrow);
+                    rs_n_r      <= '0;
+                    rs_ctr_r    <= '0;
+                    rs_row0_r   <= KM_OFF_W'(desc_b_inrow);
+                    wslot_r     <= '0;
+                    ent_valid_r <= '0;
+                end else begin
+                    if (rq_fire) begin
+                        if (rq_ctr_next == KM_CTR_W'(TCU_TC_N)) begin
+                            rq_n_r    <= rq_n_r + (NW+1)'(1);
+                            rq_ctr_r  <= '0;
+                            rq_row0_r <= rq_row0_r + blk_stride;
+                        end else begin
+                            rq_ctr_r  <= rq_ctr_next;
+                        end
+                    end
+                    if (bs_rsp) begin
+                        if (rs_ctr_r == '0) begin
+                            ent_valid_r[wslot_r] <= 1'b0;
+                        end
+                        if (rs_done) begin
+                            ent_valid_r[wslot_r] <= 1'b1;
+                            ent_n_r[wslot_r]     <= NW'(rs_n_r);
+                            wslot_r   <= (wslot_r == BS_RW'(BS_R - 1)) ? '0 : (wslot_r + BS_RW'(1));
+                            rs_n_r    <= rs_n_r + (NW+1)'(1);
+                            rs_ctr_r  <= '0;
+                            rs_row0_r <= rs_row0_r + blk_stride;
+                        end else begin
+                            rs_ctr_r  <= rs_ctr_next;
+                        end
+                    end
+                end
+            end
+        end
+
+        logic [BS_R-1:0] hit;
+        for (genvar i = 0; i < BS_R; ++i) begin : g_hit
+            assign hit[i] = ent_valid_r[i] && (ent_n_r[i] == req_step_n);
+        end
+        assign bs_ready = (|hit) && !start;
+        VX_onehot_encoder #(
+            .N (BS_R)
+        ) ridx_enc (
+            .data_in  (hit),
+            .data_out (bs_ridx),
+            `UNUSED_PIN (valid_out)
+        );
+        assign bs_wslot = wslot_r;
+
+        `RUNTIME_ASSERT (~(start && (out_r != '0)),
+            ("%t: *** %s B stream restarted with reads in flight", $time, INSTANCE_ID))
+    end else begin : g_no_bstream
+        assign bs_ready   = 1'b0;
+        assign bs_issue   = 1'b0;
+        assign bs_rsp     = 1'b0;
+        assign bs_addr    = '0;
+        assign bs_ridx    = '0;
+        assign bs_wslot   = '0;
+        assign bs_rs_rows = '0;
+        assign bs_rs_n    = '0;
+        for (genvar jj = 0; jj < TCU_TC_N; ++jj) begin : g_off
+            assign bs_rs_off[jj] = '0;
+        end
+        `UNUSED_VAR (req_step_n_last)
+    end
+
+    wire bank_row_resident = bs_dense_req ? bs_ready
+        : req_wants_kmajor
         ? bank_row_resident_kmajor
         : (req_is_sparse ? bank_row_resident_sparse : bank_row_resident_dense);
     wire need_fetch        = req_valid && !bank_row_resident;
-    wire alloc_en          = need_fetch && !slot_fetching_r;
+    wire alloc_en          = need_fetch && !slot_fetching_r && !bs_dense_req;
 
     assign bbuf_ready = !req_valid || bank_row_resident;
     wire fire = req_valid && bbuf_ready;
@@ -440,9 +616,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         slot_rm ? km_lmem_addr
                          : (in_fetch_b ? slot_b_addr_r : slot_a_addr_r);
 
-    assign tcu_lmem_if.req_valid       = can_issue;
+    assign tcu_lmem_if.req_valid       = can_issue || bs_issue;
     assign tcu_lmem_if.req_data.rw     = 1'b0;
-    assign tcu_lmem_if.req_data.addr   = active_lmem_addr;
+    assign tcu_lmem_if.req_data.addr   = bs_issue ? bs_addr : active_lmem_addr;
     assign tcu_lmem_if.req_data.data   = '0;
     assign tcu_lmem_if.req_data.byteen = '0;
     assign tcu_lmem_if.req_data.attr   = '0;
@@ -485,9 +661,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 km_rsp_ctr_r    <= '0;
                 refetched_for_first_uop_r <= 1'b0;
             end else begin
-                if (tcu_lmem_if.rsp_valid)
+                if (tcu_lmem_if.rsp_valid && !bs_rsp)
                     req_inflight_r <= 1'b0;
-                if (tcu_lmem_if.req_valid && tcu_lmem_if.req_ready)
+                if (can_issue && tcu_lmem_if.req_ready)
                     req_inflight_r <= 1'b1;
 
                 if (last_rsp && req_is_first_uop)
@@ -497,11 +673,11 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
                 // K-major req/rsp counters advance independently of FSM state
                 // (one outstanding via req_inflight_r unless km_pipelined).
-                if (slot_rm && tcu_lmem_if.req_valid && tcu_lmem_if.req_ready) begin
+                if (slot_rm && can_issue && tcu_lmem_if.req_ready) begin
                     km_req_ctr_r      <= km_req_ctr_next;
                     km_word_off_req_r <= km_word_off_req_next;
                 end
-                if (slot_rm && tcu_lmem_if.rsp_valid && !km_final_rsp) begin
+                if (slot_rm && in_fetch && tcu_lmem_if.rsp_valid && !bs_rsp && !km_final_rsp) begin
                     km_rsp_ctr_r      <= km_rsp_ctr_next;
                     km_word_off_rsp_r <= km_word_off_rsp_next;
                 end
@@ -609,7 +785,8 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [KM_NROT-1:0][KM_ROT-1:0]       km_rot_ok;
     wire [KM_NROT-1:0][BANK_ROW_WORDS_LOG2:0] km_lane;
     for (genvar jj = 0; jj < KM_NROT; ++jj) begin : g_km_lane
-        assign km_lane[jj] = (BANK_ROW_WORDS_LOG2+1)'(km_row_off[jj] & KM_OFF_W'(BANK_ROW_WORDS - 1));
+        wire [KM_OFF_W-1:0] rot_off = bs_rsp ? bs_rs_off[jj] : km_row_off[jj];
+        assign km_lane[jj] = (BANK_ROW_WORDS_LOG2+1)'(rot_off & KM_OFF_W'(BANK_ROW_WORDS - 1));
     end
     always_comb begin
         for (int jj = 0; jj < KM_NROT; ++jj) begin
@@ -629,7 +806,18 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         storage_a_wren  = '0;
         storage_b_wdata = '0;
         storage_b_wren  = '0;
-        if (tcu_lmem_if.rsp_valid) begin
+        if (bs_rsp) begin
+            // B stream: row jj's fedpK words land at jj*fedpK + k of the block's
+            // sub-block of its ring row, where the core's b_off reads them.
+            for (int w = 0; w < B_BUF_WORDS; ++w) begin
+                automatic int sb = w / B_BLOCK_WORDS;
+                automatic int jj = (w % B_BLOCK_WORDS) / TCU_WG_FEDP_K;
+                automatic int k  = w % TCU_WG_FEDP_K;
+                storage_a_wren[w] = bs_rs_rows[jj] && km_rot_ok[jj % KM_NROT][k]
+                                 && (int'(32'(bs_rs_n) % TCU_WG_B_SUB_BLOCKS) == sb);
+                storage_a_wdata[w * 32 +: 32] = km_rot[jj % KM_NROT][k];
+            end
+        end else if (tcu_lmem_if.rsp_valid) begin
             if (slot_rm && slot_is_sparse_r) begin
                 // K-major sparse: row jj's K dimension is z-major with the two
                 // candidates adjacent, word (z*2 + cand) from its lane. Flat
@@ -686,9 +874,10 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
     end
 
+    // Slot A, and with the B stream its ring: row 0 is the FSM's slot.
     VX_dp_ram #(
         .DATAW   (B_BUF_WORDS * 32),
-        .SIZE    (1),
+        .SIZE    (BS_R),
         .WRENW   (B_BUF_WORDS),
         .LUTRAM  (1),
         .OUT_REG (0),
@@ -697,11 +886,11 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .clk   (clk),
         .reset (reset),
         .read  (1'b1),
-        .write (in_fetch_a && tcu_lmem_if.rsp_valid),
+        .write ((in_fetch_a && tcu_lmem_if.rsp_valid && !bs_rsp) || bs_rsp),
         .wren  (storage_a_wren),
-        .waddr (1'b0),
+        .waddr (bs_rsp ? bs_wslot : BS_RW'(0)),
         .wdata (storage_a_wdata),
-        .raddr (1'b0),
+        .raddr (bs_dense_req ? bs_ridx : BS_RW'(0)),
         .rdata (storage_a_rdata)
     );
 
@@ -738,7 +927,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     always_comb begin
         rs2_mux = '0;
         for (int lane = 0; lane < TCU_WG_RS2_WIDTH; ++lane) begin
-            if (slot_is_sparse_r) begin
+            if (slot_is_sparse_r && !bs_dense_req) begin
                 if (slot_rm) begin
                     if (lane < int'(B_KMAJ_SPLIT_SP)) begin
                         rs2_mux[lane] = `VX_CFG_XLEN'(storage_a_rdata[lane]);

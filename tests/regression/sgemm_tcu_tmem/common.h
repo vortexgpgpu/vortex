@@ -28,6 +28,14 @@
   #define TMEM_NCHUNK 1
 #endif
 
+// M bands per CTA tile. TMEM has NUM_TCU_BLOCKS * xtileM lanes, which caps one
+// tc.mma at that many rows; a CTA of TMEM_MBANDS bands issues one tc.mma per
+// band and K step, each with its own A rows into its own TMEM columns, all
+// sharing the stage's B. Dense, A in shared memory only.
+#ifndef TMEM_MBANDS
+  #define TMEM_MBANDS 1
+#endif
+
 // K-tiles per DEEP_BUF pipeline stage (kernel.cpp: KB). 1 = one K-tile per
 // stage (original behavior).
 #ifndef KB

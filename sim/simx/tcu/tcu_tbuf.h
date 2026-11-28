@@ -58,6 +58,10 @@ public:
   // max_inflight: reads the B buffer keeps outstanding (a tensor op's dense
   // K-major block issues its row reads back to back).
   void fill_b(std::vector<LmemRead> reads, uint32_t max_inflight = 1);
+  // Queue more B reads behind those in flight, keeping what has landed.
+  void append_b(std::vector<LmemRead> reads, uint32_t max_inflight);
+  // B lines landed since the last fill.
+  uint64_t b_lines_done() const;
 
   bool filling_a(uint32_t b) const;
   bool filling_b() const;

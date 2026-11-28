@@ -1,7 +1,7 @@
 {
   "tensor_wg:perf_gate-tmem:rtlsim": {
     "32": {
-      "cycles": 38228,
+      "cycles": 37772,
       "instrs": 7660
     },
     "app": "sgemm_tcu_tmem",

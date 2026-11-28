@@ -46,6 +46,9 @@ static inline __attribute__((always_inline)) uint32_t b_coord1(uint32_t k, uint3
 static_assert(sizeof(ctx::output_t) == sizeof(float), "the TMEM epilogue stores fp32 lanes");
 
 constexpr uint32_t kPipeN = PIPE_N;
+constexpr uint32_t kMBands = TMEM_MBANDS;
+static_assert(kMBands >= 1 && (kMBands == 1 || (!kSparse && !kATmem)),
+              "M bands are for dense GEMMs with A in shared memory");
 constexpr uint32_t kTileN = ctx::xtileN * TMEM_NCHUNK;  // CTA tile N
 constexpr uint32_t kBK    = KB * kTileK;  // K per pipeline stage
 // tc.mma K-tiles (one FEDP width of A each) per kTileK: a dense tile spans
@@ -114,8 +117,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint32_t warp_rank = tid / VX_CFG_NUM_THREADS;
   uint32_t num_warps = num_threads / VX_CFG_NUM_THREADS;
 
-  // One warp per TCU block: block b computes rows [b*xtileM, (b+1)*xtileM).
-  uint32_t cta_M = num_warps * ctx::xtileM;
+  // One warp per TCU block: block b computes rows [b*xtileM, (b+1)*xtileM)
+  // of every band.
+  uint32_t band_M = num_warps * ctx::xtileM;
+  uint32_t cta_M = band_M * kMBands;
   uint32_t tile_row = blockIdx.y * cta_M;
   uint32_t tile_col = blockIdx.x * kTileN;
 
@@ -140,7 +145,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto round_store = [](uint32_t cols) { return ((cols + kStoreCols - 1) / kStoreCols) * kStoreCols; };
   const uint32_t a_cols     = k_tiles * kKtPerTile * wg_cfg::fedpK;
   const uint32_t meta_words = k_tiles * kFragCols;
-  const uint32_t tmem_cols  = tm::alloc_cols(kTileN + (kATmem ? round_store(a_cols) : 0)
+  const uint32_t tmem_cols  = tm::alloc_cols(kTileN * kMBands + (kATmem ? round_store(a_cols) : 0)
                                                     + (kSparse ? round_store(meta_words) : 0));
   if (warp_rank == 0) {
     uint32_t col = tm::alloc(tmem_cols);
@@ -150,7 +155,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
   vx_barrier(load_bar, num_warps);
   const uint32_t taddr    = *tmem_slot;
-  const uint32_t a_col    = taddr + kTileN;
+  const uint32_t a_col    = taddr + kTileN * kMBands;
   const uint32_t meta_col = a_col + (kATmem ? round_store(a_cols) : 0);
   const uint32_t lane0   = tm::warp_lane();
   const uint32_t row0    = tile_row + lane0;
@@ -229,13 +234,15 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       const uint32_t b_off = tm::smem_offset(stage_B(s));
       for (uint32_t kt = 0; kt < kSteps; ++kt) {
         const uint32_t gk = i * kSteps + kt;
-        const auto idesc = tm::make_idesc<vt::ITYPE>(kTileN / ctx::tcN, taddr, gk == 0,
-                                                     kSparse, kSparse ? (meta_col + gk * kFragCols) : 0);
         const auto b = tm::smem_desc(b_off + kt * kBStepBytes, kBLdmBytes);
-        if constexpr (kATmem) {
-          tm::mma(idesc, tm::tmem_col{a_col + gk * wg_cfg::fedpK}, b);
-        } else {
-          tm::mma(idesc, tm::smem_desc(a_off + kt * kKtBytes, kALd), b);
+        for (uint32_t band = 0; band < kMBands; ++band) {
+          const auto idesc = tm::make_idesc<vt::ITYPE>(kTileN / ctx::tcN, taddr + band * kTileN, gk == 0,
+                                                       kSparse, kSparse ? (meta_col + gk * kFragCols) : 0);
+          if constexpr (kATmem) {
+            tm::mma(idesc, tm::tmem_col{a_col + gk * wg_cfg::fedpK}, b);
+          } else {
+            tm::mma(idesc, tm::smem_desc(a_off + band * band_M * kALd + kt * kKtBytes, kALd), b);
+          }
         }
       }
       tm::commit(empty_bar(s), 2);
@@ -248,10 +255,12 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   vx_barrier(done_bar, num_warps + 1);
 
   const uint32_t lane = tm::warp_lane();
-  for (uint32_t c = 0; c < TMEM_NCHUNK; ++c) {
+  for (uint32_t bc = 0; bc < kMBands * TMEM_NCHUNK; ++bc) {
+    const uint32_t band = bc / TMEM_NCHUNK;
+    const uint32_t c = bc % TMEM_NCHUNK;
     ctx::fragment_acc fragC;
-    uint32_t col = taddr + c * ctx::xtileN;
-    auto pChunkC = pC + (tile_row + lane) * N + tile_col + c * ctx::xtileN;
+    uint32_t col = taddr + band * kTileN + c * ctx::xtileN;
+    auto pChunkC = pC + (tile_row + band * band_M + lane) * N + tile_col + c * ctx::xtileN;
   #ifdef TMEM_LANE_PER_THREAD
     // Thread t holds one M row; a store writes NT rows.
     constexpr uint32_t kThreadsPerLane = VX_CFG_NUM_THREADS / ctx::xtileM;

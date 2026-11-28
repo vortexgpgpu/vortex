@@ -655,6 +655,7 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic             e_valid_r;
     logic             e_m_r;
     logic [7:0]       e_sn_r;
+    logic [7:0]       e_nl_r;
     logic             e_first_r;
     logic             e_zero_r;
     logic [GW-1:0]    e_g_r;
@@ -957,6 +958,7 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             tr.is_sparse    = e_sparse_r;
         `endif
             tr.is_first_uop = e_first_r;
+            tr.step_n_last  = TCU_TBUF_N_W'(e_nl_r);
         end
         assign job_data[b] = jd;
         assign tbuf_req[b] = tr;
@@ -1203,6 +1205,7 @@ module VX_tcu_tmem import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 e_valid_r      <= 1'b1;
                 e_m_r          <= run_m_r;
                 e_sn_r         <= run_n_r;
+                e_nl_r         <= r_n_last;
                 e_g_r          <= load_g;
                 e_uuid_r       <= rj.uuid;
                 e_wid_r        <= rj.wid;

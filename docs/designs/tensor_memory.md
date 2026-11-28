@@ -123,6 +123,18 @@ The engine runs the queue head:
 - **`tc.cp`:** waits for the steps in flight to be written back, then reads
   one bank row at a time through the tile buffers' LMEM port.
 
+**Operand fetch.** A dense `tc.mma`'s B is a stream: the B buffer requests the
+op's N blocks in order, up to two ahead of the step's block, into a ring of
+three bank rows, with the reads
+of consecutive blocks in flight together (LMEM returns them in order). A block
+feeds two steps (the M steps) and a bank-row read returns in about four
+cycles, so two ahead keep the steps going; with none, every block's fetch
+stalls the walk. Sparse B keeps the one-block fetch. A row-major A read serves
+every packed row (row stride = `fedpK` words) of an aligned group that starts
+a bank row, as the B fetch already merges N-rows. In the §8 configuration the
+stream costs 211 LUT and 122 FF and the A merge 774 LUT (Beacon, `tcuw`), with
+the logic depth unchanged.
+
 An op leaving the engine posts its commits with the count of steps issued
 so far; a commit arrives on its barrier once that many steps have been
 written back, one arrival per cycle through `VX_tcu_bar_if`.

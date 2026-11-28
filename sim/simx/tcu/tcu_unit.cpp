@@ -1369,6 +1369,28 @@ public:
 
     uint32_t num_reads = (sd_a.ldm != 0) ? (wg_cfg::m_steps * cfg::tcM)
                        : sparse_a ? kAStripeReadsSp : kAStripeReads;
+#ifdef VX_CFG_TCU_TMEM_ENABLE
+    if (sd_a.ldm != 0 && !sparse_a) {
+      // A tensor op's row-major A (VX_tcu_abuf): one read serves kAmM packed
+      // rows that start a bank row at a row index aligned to kAmM.
+      constexpr uint32_t kRowWords = kLmemBanks * (VX_CFG_XLEN / 32);
+      constexpr uint32_t kAmM = (kRowWords / kFedpWords >= 2
+                              && (wg_cfg::m_steps * cfg::tcM) % (kRowWords / kFedpWords) == 0)
+                              ? (kRowWords / kFedpWords) : 1;
+      uint32_t k_elem = req.step_k * k_words * ratio;
+      auto row_word = [&](uint32_t row) {
+        uint64_t off = elem_offset(sd_a, row, k_elem, e_bits, xtile_n, false, false, sparse_a);
+        return (sd_a.base + off * e_bits / 8) / 4;
+      };
+      bool packed = (kAmM > 1) && (row_word(1) - row_word(0) == kFedpWords);
+      num_reads = 0;
+      for (uint32_t row = 0; row < wg_cfg::m_steps * cfg::tcM; ) {
+        bool merge = packed && (row % kAmM == 0) && (row_word(row) % kRowWords == 0);
+        ++num_reads;
+        row += merge ? kAmM : 1;
+      }
+    }
+#endif
     return split_reads(std::move(lines), num_reads);
   }
 
@@ -1496,6 +1518,11 @@ public:
     bool       b_valid = false;
     bool       b_fetching = false;
     uint32_t   b_n = 0;
+    // B lookahead: blocks [0, b_req) requested in order, block i's lines
+    // ending at b_ends[i] in the fill's landed-line count.
+    uint32_t   b_req = 0;
+    uint64_t   b_done_prev = 0;
+    std::vector<uint64_t> b_ends;
     bool       copying = false;
   };
 
@@ -1709,6 +1736,15 @@ public:
   }
 
   // A dense K-major block's row reads stay in flight together.
+  // Dense K-major B blocks the engine requests ahead of the step's block
+  // (VX_tcu_bbuf's B stream): a block feeds the two M steps and its read
+  // returns in about four cycles, so two ahead keep the steps going.
+#ifdef VX_CFG_TCU_TMEM_ENABLE
+  static constexpr uint32_t kBLookahead = 2;
+#else
+  static constexpr uint32_t kBLookahead = 0;
+#endif
+
   static uint32_t job_b_inflight(const tj_t& job) {
     return (!job.sparse && job.ldb != 0) ? cfg::tcN : 1;
   }
@@ -1940,6 +1976,54 @@ public:
     run_valid_ = false;
   }
 
+  // B of the step's N block, refetched when the step moves to the next one.
+  bool job_b_block(tj_t& job, bool& landed) {
+    auto& tbuf = simobject_->tbuf();
+    if (job.b_fetching) {
+      if (!tbuf->filling_b()) {
+        job.b_fetching = false;
+        job.b_valid = true;
+        landed = (job.b_n == job.n);
+      }
+    } else if (!job.b_valid || job.b_n != job.n) {
+      tbuf->fill_b(this->b_refill(this->job_req(job, 0, job.n)), this->job_b_inflight(job));
+      job.b_fetching = true;
+      job.b_valid = false;
+      job.b_n = job.n;
+    }
+    return job.b_valid && job.b_n == job.n;
+  }
+
+  // Dense K-major B as a stream (VX_tcu_bbuf's B stream): the op's blocks are
+  // requested in N order, one per cycle, up to kBLookahead ahead of the
+  // step's block, their reads in flight together; a block is ready once its
+  // lines have all landed.
+  bool job_b_stream(tj_t& job, bool& landed) {
+    auto& tbuf = simobject_->tbuf();
+    if (job.b_req < job.n_frag && job.b_req <= job.n + kBLookahead) {
+      auto reads = this->b_refill(this->job_req(job, 0, job.b_req));
+      uint64_t lines = 0;
+      for (auto& r : reads) {
+        lines += r.size();
+      }
+      uint64_t prev = job.b_ends.empty() ? 0 : job.b_ends.back();
+      uint32_t inflight = (kBLookahead + 1) * this->job_b_inflight(job);
+      if (job.b_req == 0) {
+        tbuf->fill_b(std::move(reads), inflight);
+      } else {
+        tbuf->append_b(std::move(reads), inflight);
+      }
+      job.b_ends.push_back(prev + lines);
+      ++job.b_req;
+    }
+    uint64_t done = tbuf->b_lines_done();
+    uint64_t end  = (job.n < job.b_ends.size()) ? job.b_ends.at(job.n) : ~uint64_t(0);
+    bool ready = (done >= end);
+    landed |= ready && (job.b_done_prev < end);
+    job.b_done_prev = done;
+    return ready;
+  }
+
   // One MMA step per cycle on all blocks. A step's A stripes (first step) and
   // B block are fetched when it is presented.
   void job_run(tj_t& job, bool rd_taken) {
@@ -1985,20 +2069,9 @@ public:
       }
     }
 
-    // B: the step's N block, refetched when the step moves to the next one.
-    if (job.b_fetching) {
-      if (!tbuf->filling_b()) {
-        job.b_fetching = false;
-        job.b_valid = true;
-        landed = (job.b_n == job.n);
-      }
-    } else if (!job.b_valid || job.b_n != job.n) {
-      tbuf->fill_b(this->b_refill(this->job_req(job, 0, job.n)), this->job_b_inflight(job));
-      job.b_fetching = true;
-      job.b_valid = false;
-      job.b_n = job.n;
-    }
-    bool b_ready = job.b_valid && job.b_n == job.n;
+    bool b_ready = (kBLookahead > 0 && !job.sparse && job.ldb != 0)
+                 ? this->job_b_stream(job, landed)
+                 : this->job_b_block(job, landed);
 
     // A step presents the cycle after its operands land.
     if (!job.a_valid || !b_ready || landed) {

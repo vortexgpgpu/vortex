@@ -45,6 +45,7 @@ struct Buffer {
   uint32_t next_tag_ = 0;
   uint64_t reads_ = 0;
   uint32_t max_inflight_ = 1;
+  uint64_t lines_done_ = 0;     // responses since the last fill
 
   bool filling() const {
     return !pending_.empty() || !inflight_.empty();
@@ -52,6 +53,10 @@ struct Buffer {
 
   void fill(std::vector<TcuTbuf::LmemRead>&& reads) {
     this->invalidate();
+    this->append(std::move(reads));
+  }
+
+  void append(std::vector<TcuTbuf::LmemRead>&& reads) {
     for (auto& r : reads) {
       pending_.push_back(std::move(r));
     }
@@ -70,6 +75,7 @@ struct Buffer {
     pending_.clear();
     inflight_.clear();
     lines_.clear();
+    lines_done_ = 0;
   }
 
   void reset() {
@@ -139,6 +145,7 @@ public:
           }
           b.inflight_.erase(it);
           b.rsp_seen_ = true;
+          ++b.lines_done_;
           if (!b.filling()) {
             DT(3, simobject_->name() << " " << this->buf_name(source) << ": READY");
           }
@@ -236,6 +243,13 @@ void TcuTbuf::fill_b(std::vector<LmemRead> reads, uint32_t max_inflight) {
   b.fill(std::move(reads));
   b.max_inflight_ = max_inflight;
 }
+
+void TcuTbuf::append_b(std::vector<LmemRead> reads, uint32_t max_inflight) {
+  auto& b = impl_->buf(kBOffset);
+  b.append(std::move(reads));
+  b.max_inflight_ = max_inflight;
+}
+uint64_t TcuTbuf::b_lines_done() const { return impl_->buf(kBOffset).lines_done_; }
 
 bool TcuTbuf::filling_a(uint32_t b) const { return impl_->buf(kAOffset + b).filling(); }
 bool TcuTbuf::filling_b() const           { return impl_->buf(kBOffset).filling(); }
