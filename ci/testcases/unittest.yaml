@@ -21,6 +21,12 @@ tests:
     via: script
     run: "make -C hw/unittest run-mem-req-pending"
     touches: [hw/rtl/mem/VX_mem_req_pending.sv, hw/rtl/libs/VX_popcount.sv, hw/rtl/libs/VX_pending_size.sv, hw/unittest/mem_req_pending]
+  # The flush sequencer against its reference (the answers' end and tag
+  # behind the priority encoder), every output every cycle, up to 54 inputs.
+  - id: hw-cache-init
+    via: script
+    run: "make -C hw/unittest run-cache-init"
+    touches: [hw/rtl/cache/VX_cache_init.sv, hw/rtl/libs/VX_find_first.sv, hw/rtl/libs/VX_priority_encoder.sv, hw/unittest/cache_init_eq]
   # FPU arithmetic units (VX_fma/fdiv/fsqrt/fcvt/fdivsqrt): the `hw` lane above only
   # builds the unit tests; this lane executes them so a softfloat-divergent
   # regression actually fails CI (each driver checks bit-exact result+fflags over

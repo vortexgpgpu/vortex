@@ -195,6 +195,26 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     assign flush_rsp_idx   = rsp_sel_idx;
     wire flush_rsp_fire = flush_rsp_valid && flush_rsp_ready;
 
+    // The answers end when no token is left after this cycle's: none is
+    // pending, or the one pending is answered now (only the lowest is). At
+    // most one pending comes from a tree of (any, several) over the inputs,
+    // off the priority encoder's carry chain.
+    localparam RSP_TREE = 1 << `CLOG2(NUM_REQS);
+    wire [2*RSP_TREE-2:0] rsp_any, rsp_many;
+    for (genvar i = 0; i < RSP_TREE; ++i) begin : g_rsp_leaf
+        if (i < NUM_REQS) begin : g_req
+            assign rsp_any[RSP_TREE-1+i] = rsp_pending[i];
+        end else begin : g_pad
+            assign rsp_any[RSP_TREE-1+i] = 1'b0;
+        end
+        assign rsp_many[RSP_TREE-1+i] = 1'b0;
+    end
+    for (genvar i = 0; i < RSP_TREE-1; ++i) begin : g_rsp_node
+        assign rsp_any[i]  = rsp_any[2*i+1] | rsp_any[2*i+2];
+        assign rsp_many[i] = rsp_many[2*i+1] | rsp_many[2*i+2] | (rsp_any[2*i+1] & rsp_any[2*i+2]);
+    end
+    wire rsp_last = ~rsp_any[0] || (flush_rsp_fire && ~rsp_many[0]);
+
     wire [NUM_REQS-1:0][TAG_WIDTH-1:0] core_bus_in_tag;
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_in_tag
         assign core_bus_in_tag[i] = core_bus_in_if[i].req_data.tag;
@@ -364,7 +384,7 @@ module VX_cache_init import VX_gpu_pkg::*; #(
                 end
             end
             STATE_RESPOND: begin
-                if (rsp_pending_n == '0) begin
+                if (rsp_last) begin
                     state_n = STATE_IDLE;
                 end
             end
