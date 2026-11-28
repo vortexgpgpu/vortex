@@ -20,7 +20,7 @@ module VX_tlb_l2_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter NS   = 4,
     parameter IDW  = TLB_SOCKET_ID_WIDTH,
     parameter DS   = `VX_CFG_L1_LINE_SIZE,
-    parameter MTW  = DCACHE_TAG_WIDTH_BASE + `ARB_SEL_BITS(`VX_CFG_PTW_NUM_WALKERS, 1),
+    parameter MTW  = DCACHE_TAG_WIDTH_BASE + arb_sel_bits(`VX_CFG_PTW_NUM_WALKERS, 1),
     parameter MAW  = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DS)
 ) (
     input  wire clk,
@@ -63,7 +63,7 @@ module VX_tlb_l2_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     assign id_width = 8'(IDW);
 
     VX_tlb_bus_if #(.ID_WIDTH (TLB_SOCKET_ID_WIDTH))   socket_if [NS] ();
-    VX_tlb_bus_if #(.ID_WIDTH (TLB_SOCKET_ID_WIDTH + `ARB_SEL_BITS(NS, 1))) l2_client_if ();
+    VX_tlb_bus_if #(.ID_WIDTH (TLB_SOCKET_ID_WIDTH + arb_sel_bits(NS, 1))) l2_client_if ();
     VX_tlb_bus_if #(.ID_WIDTH (L2_TLB_SLOT_WIDTH))     l2_ptw_if ();
 
     for (genvar i = 0; i < NS; ++i) begin : g_sockets
@@ -102,7 +102,7 @@ module VX_tlb_l2_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire l2_empty, ptw_empty;
 
     VX_tlb_l2 #(
-        .ID_WIDTH (TLB_SOCKET_ID_WIDTH + `ARB_SEL_BITS(NS, 1))
+        .ID_WIDTH (TLB_SOCKET_ID_WIDTH + arb_sel_bits(NS, 1))
     ) l2tlb (
         .clk       (clk),
         .reset     (reset),
