@@ -36,6 +36,14 @@ tests:
     via: script
     run: "make -C hw/unittest run-cache-init"
     touches: [hw/rtl/cache/VX_cache_init.sv, hw/rtl/libs/VX_find_first.sv, hw/rtl/libs/VX_priority_encoder.sv, hw/unittest/cache_init_eq]
+  # synth_gate --against-rev builds its reference from REV's design generators
+  # (configure, gen_config.py, profiles) under this checkout's flow scripts. The
+  # self-test runs from the source tree this build was configured from.
+  - id: ci-synth-gate-ref
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_synth_gate_ref.py"
+    touches: [ci/synth_gate.py, ci/test_synth_gate_ref.py]
   # SimX's two TLB miss stations (core L1 TLB -> shared TLB, shared TLB ->
   # walker) issue round-robin, as the RTL's do. Each allocates its lowest free
   # entry, so with its output backed up a freed low entry refills before the
