@@ -123,6 +123,12 @@ result. `vx_wgather_from` names a source lane other than 0.
 
 A value that genuinely differs per thread belongs in §2.3 or §2.4.
 
+An accelerator that reads WGATHER'd lanes (the DXA, the RTU) takes a whole warp
+in one SFU beat, `NUM_SFU_LANES == NUM_THREADS` (so `SIMD_WIDTH == NUM_THREADS`),
+which both units assert: under narrower SIMD slices a WGATHER neither reads nor
+writes a slice with no active lane, and each active slice would issue a request
+of its own.
+
 ### 2.3 Register window — per-thread operands
 
 The per-thread work item already lives in the register file as a contiguous
