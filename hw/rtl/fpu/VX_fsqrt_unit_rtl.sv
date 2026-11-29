@@ -73,11 +73,13 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam CONV_LATENCY = 1;
     localparam NRM_LATENCY  = 1;
 
-    localparam SCALE_W    = 5;                             // carry-save working-width scale
+    // carry-save working-width scale: the partial remainder spans SQRT_LEAD + 3
+    // bits (sign + 2 S), so one more than the root's scale (F32 5, F64 6).
     localparam SCALE_SQRT = (SUPER_SIG % 2 == 1) ? 5 : 4; // even SIG->4 (F32), odd->5 (F64)
+    localparam SCALE_W    = SCALE_SQRT + 1;
 
-    localparam W_BITS   = SUPER_SIG + SCALE_W + 1;        // 30 / 59
-    localparam CS_BITS  = W_BITS + 1;                     // 31 / 60: carry-save component width
+    localparam W_BITS   = SUPER_SIG + SCALE_W + 1;        // 30 / 60
+    localparam CS_BITS  = W_BITS + 1;                     // 31 / 61: carry-save component width
     localparam NR_BITS  = (SUPER_SIG + 2) + ((SUPER_SIG + 2) % 2); // even: 26 / 56
     localparam NR_STAGES = NR_BITS / 2;                  // 13 / 28
     localparam EXP_W    = HAS_D ? 14 : 10;               // signed exponent working width
