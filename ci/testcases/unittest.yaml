@@ -40,6 +40,13 @@ tests:
     via: script
     run: "make -C hw/unittest run-tcu"
     touches: [hw/rtl/tcu, hw/unittest/tcu_fedp, sw/common/fedp.h]
+  # hw/syn/yosys/run_synth.sh keeps each SRAM black-box instance's own port
+  # widths (Yosys with the slang frontend, from the toolchain).
+  - id: ci-yosys-blackbox
+    via: script
+    xlen: [32]
+    run: TOOLDIR="$(sed -n 's/^TOOLDIR ?= //p' config.mk)" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_blackbox.py"
+    touches: [hw/syn/yosys, ci/test_yosys_blackbox.py]
   # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
   # against each datapath's reference: native TFR against the TfrFedp reference
   # model, DPI against its discrete mul/add. Then the native FEDP's
