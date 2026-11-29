@@ -49,7 +49,9 @@ public:
   // the target until the target asserts it or the bounded wait expires.
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value);
 
-  // Raises `start` for one target cycle. The kernel runs until `busy` drops.
+  // Raises `start` for one target cycle. `busy` is high from then until the
+  // kernel is done, with no rise left for a poll to see: a kernel shorter than
+  // a poll's step is already done at the first.
   int start();
 
   // Advances the target and reports whether it is still executing. The target
@@ -77,7 +79,8 @@ private:
   Impl* impl_;
 
   // Target cycles the next is_busy() poll advances. Small while idle so a
-  // launch cannot be missed, growing once the target is known to be running.
+  // short kernel's end is seen promptly, growing once the target is known to
+  // be running.
   uint32_t step_batch_;
 
   // Target cycles spent continuously busy, and whether this stall has already
@@ -85,16 +88,10 @@ private:
   uint64_t busy_cycles_;
   bool stall_reported_;
 
-  // A launch waits for `busy` to rise and then to fall, and nothing bounds
-  // either wait. These track the launch in flight so a target that never
-  // starts is reported instead of polled forever in silence.
-  bool awaiting_busy_;
-  uint64_t idle_cycles_;
-
   // Set when the launch watchdog (VORTEX_FIRESIM_TIMEOUT_S) or a stop signal
-  // gives up on a launch. The launch is then completed -- busy once, then idle
-  // -- so the application finishes through its own teardown rather than being
-  // killed mid-run.
+  // gives up on a launch. The launch is then completed -- busy at most once,
+  // then idle -- so the application finishes through its own teardown rather
+  // than being killed mid-run.
   int abort_phase_;
   double launch_started_s_;
 
