@@ -11,6 +11,15 @@ tests:
   - id: hw
     via: script
     run: "make -C hw/unittest"
+  # hw/scripts/ram_fold.py on a design that crosses every construct the pass
+  # handles, simulated in lockstep against the unfolded design (Verilator and
+  # circt-verilog from the toolchain, pyslang).
+  - id: ci-ram-fold
+    via: script
+    xlen: [32]
+    needs: [beacon]
+    run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ram_fold.py"
+    touches: [hw/scripts/ram_fold.py, ci/test_ram_fold.py]
   - id: hw-mmu-park
     via: script
     run: "make -C hw/unittest/mmu_park run"
