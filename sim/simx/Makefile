@@ -158,8 +158,10 @@ RVC_TEST_OBJ      := $(OBJ_DIR)/tests/rvc_decompress_test.o
 RVC_TEST          := $(DESTDIR)/rvc_decompress_test
 TLB_ORDER_TEST_OBJ := $(OBJ_DIR)/tests/tlb_issue_order_test.o
 TLB_ORDER_TEST     := $(DESTDIR)/tlb_issue_order_test
+CACHE_FLUSH_TEST_OBJ := $(OBJ_DIR)/tests/cache_flush_test.o
+CACHE_FLUSH_TEST     := $(DESTDIR)/cache_flush_test
 
-DEPS := $(OBJS:.o=.d) $(MAIN_OBJ:.o=.d) $(DXA_OOO_TEST_OBJ:.o=.d) $(RVC_TEST_OBJ:.o=.d) $(TLB_ORDER_TEST_OBJ:.o=.d)
+DEPS := $(OBJS:.o=.d) $(MAIN_OBJ:.o=.d) $(DXA_OOO_TEST_OBJ:.o=.d) $(RVC_TEST_OBJ:.o=.d) $(TLB_ORDER_TEST_OBJ:.o=.d) $(CACHE_FLUSH_TEST_OBJ:.o=.d)
 
 # generate .d files alongside .o files
 CXXFLAGS += -MMD -MP -MF $(@:.o=.d)
@@ -182,7 +184,7 @@ PROJECT := simx
 VORTEX_LIB := libvortex.so
 VORTEX_GEM5_LIB := libvortex-gem5.so
 
-.PHONY: all force test-dxa-ooo test-rvc-decompress test-tlb-issue-order clean clean-lib clean-exe clean-obj libvortex clean-libvortex libvortex-gem5 clean-libvortex-gem5
+.PHONY: all force test-dxa-ooo test-rvc-decompress test-tlb-issue-order test-cache-flush clean clean-lib clean-exe clean-obj libvortex clean-libvortex libvortex-gem5 clean-libvortex-gem5
 
 ifeq ($(USE_SST), 1)
 all: $(DESTDIR)/$(PROJECT) $(DESTDIR)/$(VORTEX_LIB)
@@ -229,6 +231,10 @@ $(TLB_ORDER_TEST_OBJ): $(VORTEX_HOME)/tests/unittest/tlb_issue_order/main.cpp $(
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(CACHE_FLUSH_TEST_OBJ): $(VORTEX_HOME)/tests/unittest/cache_flush/main.cpp $(CONFIG_FILE)
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 # Main executable
 $(DESTDIR)/$(PROJECT): $(OBJS) $(MAIN_OBJ)
 	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
@@ -249,6 +255,12 @@ test-tlb-issue-order: $(TLB_ORDER_TEST)
 	$(TLB_ORDER_TEST)
 
 $(TLB_ORDER_TEST): $(OBJS) $(TLB_ORDER_TEST_OBJ)
+	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
+
+test-cache-flush: $(CACHE_FLUSH_TEST)
+	$(CACHE_FLUSH_TEST)
+
+$(CACHE_FLUSH_TEST): $(OBJS) $(CACHE_FLUSH_TEST_OBJ)
 	$(CXX) $(CXXFLAGS) $^ $(LDFLAGS) -o $@
 
 # Shared library
@@ -295,7 +307,7 @@ clean-libvortex-gem5:
 	rm -f $(DESTDIR)/$(VORTEX_GEM5_LIB)
 
 clean-exe:
-	rm -f $(DESTDIR)/$(PROJECT) $(DXA_OOO_TEST) $(TLB_ORDER_TEST)
+	rm -f $(DESTDIR)/$(PROJECT) $(DXA_OOO_TEST) $(TLB_ORDER_TEST) $(CACHE_FLUSH_TEST)
 
 clean-obj:
 	rm -rf $(OBJ_DIR)
