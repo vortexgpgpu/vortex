@@ -746,7 +746,7 @@ public:
     // the RTL (RWIN_NO_FUSE: never). RWIN_PREFIX64_STUDY fuses every vx_rpfx,
     // to model 64-bit instructions.
     trace->code2 = 0;
-    auto rw = Decoder::decode_rwin(trace->code);
+    [[maybe_unused]] auto rw = Decoder::decode_rwin(trace->code);
   #if defined(RWIN_PREFIX64_STUDY)
     bool fuse = rw.prefix;
   #else
