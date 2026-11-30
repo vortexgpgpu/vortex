@@ -42,7 +42,13 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   RISC-V `custom0` / `funct7=0x3`, decoded at
   [`VX_decode.sv:694-698`](../../hw/rtl/core/VX_decode.sv#L694). The issue
   intrinsic packs 4 lanes via `vx_wgather` (lane0 = smem addr, lane1 =
-  `meta = (bar<<4)|desc_slot`, coords, lane3 = `cta_mask`).
+  `meta = (bar<<4)|desc_slot`, coords, lane3 = `cta_mask`). Lane 0 is the
+  gather's source lane, which keeps its own value, so `vx_dxa.h` first writes
+  it with a gather sourced from lane 1: any one lane may issue, lane 0 masked
+  or not (`tests/regression/dxa_lane`).
+- **Full-warp issue.** The DXA unit sends one request per execute beat, so it
+  requires `NUM_SFU_LANES == NUM_THREADS` (hence `SIMD_WIDTH == NUM_THREADS`), as
+  the RTU does: a narrower SFU or SIMD slice would issue one copy per packet.
 - **Descriptor** `dxa_desc_t`
   ([`VX_dxa_pkg.sv:54`](../../hw/rtl/dxa/VX_dxa_pkg.sv#L54)): `base_addr` +
   `meta` + packed tile sizes (`tile01/tile23/tile4`) + `cfill` +
