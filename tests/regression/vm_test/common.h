@@ -8,6 +8,7 @@
 #define VM_MODE_AMO        3  // atomics contended on cold pages
 #define VM_MODE_SUPERPAGE  4  // repeated reads through a superpage-mapped region
 #define VM_MODE_SP_ORDER   5  // cold-page store, delayed readback, per superpage
+#define VM_MODE_REUSE      6  // freed pages reused by a larger buffer, then a new one
 
 typedef struct {
   uint32_t mode;
