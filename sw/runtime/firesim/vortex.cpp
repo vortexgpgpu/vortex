@@ -208,6 +208,11 @@ private:
         return false;
       return busy;
     };
+    // The target moves only while it is stepped: start() pulses `start` and
+    // returns with Vortex's busy registered high until the kernel is done, and
+    // a poll steps a batch before it samples, so a kernel shorter than that is
+    // done by the first poll.
+    h.busy_from_start = true;
     h.vortex_drain = [this]() {
       bool busy = true;
       while (busy && sim_.is_busy(&busy) == 0) {}
