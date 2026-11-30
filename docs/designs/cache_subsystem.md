@@ -450,13 +450,15 @@ minimum of 2 plus the configured extra slots.
 The memory request queue depth is:
 
 ```
-MREQ_QUEUE_SIZE = pow2(max(2 * PIPELINE_STAGES, WRITEBACK ? MSHR_SIZE : 0) + MREQ_SIZE)
+MREQ_QUEUE_SIZE = pow2(max(2 * PIPELINE_STAGES,
+                           WRITEBACK ? max(MSHR_SIZE, (PIPELINE_STAGES + 2) * SECTORS) : 0)
+                       + MREQ_SIZE)
 ```
 
-The `MSHR_SIZE` term is the interesting one. A write-back bank emits an eviction
-**alongside** the fill on a dirty miss, so up to `MSHR_SIZE` writebacks can
-enqueue at once — one per outstanding miss. Reserving that many slots keeps the
-queue from stalling the very fill drain that would free them.
+The `WRITEBACK` term is the interesting one. A write-back bank emits an eviction
+when a fill displaces a dirty line, so the queue must have room for it whenever a
+fill arrives. A write-back bank therefore reserves that room in the queue
+(`g_mreq_resv`, section 4.8) rather than counting on free slots.
 
 A dirty eviction writes back each dirty sector as its own sector-sized beat: the
 sequencer drains one per cycle, lowest first, holding stC via `wb_hold` until the
@@ -474,14 +476,28 @@ Two deadlocks are structurally excluded rather than detected:
 1. **MSHR full with a request already in the pipeline.** `core_req_ready` gates on
    `mshr_alm_full`, so a request never enters the pipeline unless its entry is
    already guaranteed.
-2. **Memory request queue full when a fill arrives.** The queue floor reserves a
-   slot for every outstanding miss, so fills always have somewhere to drain.
+2. **Memory request queue full when a fill arrives (write-back).** Memory may
+   hold back new requests until its responses are taken: `VX_mem_to_axi` takes a
+   read only with a free tag, and a tag is freed only when its response is
+   delivered. A fill that waited for queue room could then wait forever behind
+   requests that cannot leave, while memory waits for the fill to be taken. So a
+   write-back bank never refuses a fill for queue room. Each pending fill holds a
+   reservation of its writeback room (one beat per sector), taken when its
+   request is queued or its root enters the lazy queue and released when the fill
+   commits, and each queued write holds its own slot until it leaves. The
+   reservation bounds the occupancy; core requests, flushes and AMO writebacks
+   are admitted against it (`mreq_resv_alm_full`, with room for the pipeline
+   behind them). A chain that may park (one a data-less fill or an evicted
+   refetch starts) keeps the reservation of the fill that started it, and the
+   parked head's refetch takes it over, so a parked head never waits for room
+   either: it would hold off the fills that free room. `ci/testcases/cache.yaml`
+   `wb_drain-1` (xrt, 32x32) deadlocked without this.
 
-Note that flush and fill gate on `mreq_queue_alm_full` only when `WRITEBACK` — a
-write-through bank emits no writebacks, so there is nothing to reserve for.
-Replay is the mirror image: it gates only when **not** `WRITEBACK` and the
-replayed request is a write (`replay_rw`), because a write-through bank forwards
-every write downstream and so does need a slot for it.
+A write-through bank emits no writebacks, so its fills never wait and admission
+uses the queue occupancy (`mreq_queue_alm_full`). Replay gates only when **not**
+`WRITEBACK` and the replayed request is a write (`replay_rw`), because a
+write-through bank forwards every write downstream and so does need a slot for
+it.
 
 ### 4.9 Requests in flight and device `busy`
 
@@ -803,9 +819,9 @@ since `do_flush = flush && (!WRITEBACK || way_en)` drops the way gate. Write-bac
 walks each `(way, line)` separately because each dirty line emits its own memory
 request.
 
-`flush_ready = flush_grant && ~(WRITEBACK && mreq_queue_alm_full) && ~pipe_stall`
-gates the counter, so under write-back with a near-full egress queue the walk
-pauses until it drains.
+`flush_ready = flush_grant && ~(WRITEBACK && mreq_resv_alm_full) && ~pipe_stall`
+gates the counter, so under write-back with the egress queue's room reserved the
+walk pauses until fills and writes release it.
 
 ### 6.6 What flush does to the arrays
 

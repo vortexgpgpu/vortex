@@ -372,6 +372,20 @@ tests:
   - rtlsim
   app: lazy_fetch
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_DCACHE_LAZY_FETCH=1 -DVX_CFG_DCACHE_LATENCY=3
+# A write-back cache takes every fill while memory holds back its requests:
+# the xrt memory takes a read only with a free tag, which a delivered response
+# frees. Every thread of a 32x32 core streams a read miss and a dirty store per
+# round, so the bank queues fill with reads and writebacks while the responses
+# wait; a bank that refused its fills until its queue had room deadlocked.
+- id: wb_drain-1
+  via: blackbox
+  drivers:
+  - xrt
+  app: wb_drain
+  args: -n16
+  shape:
+    warps: 32
+    threads: 32
 # Both sectors of one sectored L2 line miss together from different warps and
 # cores: each must get its own fill, never chain behind the other sector's.
 - id: sector_merge-1
