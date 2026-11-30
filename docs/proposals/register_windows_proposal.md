@@ -127,29 +127,35 @@ them, so other configurations do not change):
   one icache port (round-robin, the slice index in the tag) and one bank, so a
   core keeps a single 512-bit response path however many slices it has.
 
-SimX, Zfinx, against the same configuration without the L0 (cycles):
+SimX, Zfinx, against the same configuration without the L0 (cycles). Each
+configuration holds 512 register rows per slice, as an NVIDIA SM partition does
+(16K registers over 32 lanes):
 
-| Issue slots | Warps per slice | Cycles |
+| Issue slots | Warps x registers per slice | Cycles |
 |---|---|---|
-| 1 | 2 | -58% to -69% |
-| 1 | 4 | -17% to -41% |
-| 1 | 8, 16 | within 1% |
-| 4 | 4 | -29% to -42% |
-| 4 | 16 | within 1% |
+| 1 | 2 x 256 | -58% to -69% |
+| 1 | 4 x 128 | -20% to -41% |
+| 4 | 4 x 128 | -29% to -42% |
 
-From 8 warps per slice the dispatch credits, not fetch, bound these kernels
-(see Dispatch credits; with 8 credits the L0 also saves 11% to 48% there). With
-the L0, windows run within 0.9% of ideal 64-bit fetch (a prefix fused with
-every instruction that needs one, at any alignment) on all four kernels at 2, 4
-and 16 warps. RTL parity: exact
-instruction counts, cycles within 0.9% from 2 to 64 warps and 1 to 4 slices.
+With the L0, windows run within 0.9% of ideal 64-bit fetch (a prefix fused with
+every instruction that needs one, at any alignment) on all four kernels at
+2 x 256 and 4 x 128. RTL parity: exact instruction counts; cycles within 0.8%
+at 2 x 256 and 4 x 128 on 1 slice, and within 0.4% at 4 x 128 and 8 x 64 per
+slice on 4 slices.
 FPGA logic depth (Beacon) stays at 14 levels on a 1-slice core and falls from
 17 to 14 on a 4-slice core; area +5.4% LUTs and +3.8% flip-flops on 1 slice,
 +4.5% and +1.9% on 4.
 
 Per-warp state grows by 4 x (log2(R) - 5) bits, 12 at 256 registers. Register numbers widen from 6 to 8 bits through
-the pipeline; a tag-based scoreboard keeps its cost independent of the register
-count.
+the pipeline. The scoreboard keeps a busy bit per register row, so it grows with
+the rows: against the same Zfinx core at 32 registers and the same warps,
+without the L0, 128 registers cost +5.7% LUTs and +1.9% flip-flops on 1 slice
+(4 warps) and +6.0% and +2.2% on 4 slices (16 warps), with the same block RAM.
+About 82% of those LUTs are the scoreboard (828 to 2,230 per slice); decode,
+fetch and the instruction buffer take about 300. Without the L0 the path from
+the icache response through decode to the instruction buffer sets a 4-slice
+core's depth at 17 levels (14 at 32 registers); the L0's registered output
+buffer cuts it.
 
 ## Compiler (LLVM)
 
@@ -194,7 +200,8 @@ count.
 
 SimX, one core, 4 threads per warp, issue width 1, 16 KB I-cache, measured
 before the fetch L0 and line fusion (their sections give the current
-numbers). Equal register-file bytes: F (32 x + 32 f) and 64 registers run 16 warps, 128
+numbers). Equal register-file bytes at 1,024 rows, twice the 512 per slice the
+fetch L0 section uses: F (32 x + 32 f) and 64 registers run 16 warps, 128
 registers 8 warps, 256 registers 4 warps. Each kernel exposes the tile it holds
 in registers (`rp_softmax` CHUNK, `rp_epilogue` CHUNK, `rp_fft` RADIX); every
 model is reported at its best tile.

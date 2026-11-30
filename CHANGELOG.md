@@ -67,8 +67,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `-riscv-vortex-rwin-reorder` (off by default), which groups instructions by window, saves little once switches fuse and lengthens
   dependency chains.
   See [docs/proposals/register_windows_proposal.md](docs/proposals/register_windows_proposal.md).
-  *Why:* windows match 64-bit encodings within 1% on softmax, epilogue and FFT at 64 and 128 registers, with 5% to 74% less code and
-  no deeper logic path.
+  *Why:* windows match 64-bit encodings within 1% on softmax, epilogue and FFT at 64 and 128 registers, with 5% to 74% less code.
+  *Cost:* 128 registers against 32 at the same warps, without the fetch L0: +5.7% LUTs and +1.9% flip-flops on a 4-warp core, +6.0%
+  and +2.2% on 16 warps over 4 slices, same block RAM; most of it is the scoreboard's busy bit per register row. Logic depth is
+  unchanged with the L0; without it a 4-slice core goes from 14 to 17 levels.
   *Limits:* the compiler is the LLVM fork's `feature/register-windows`; CI's prebuilt LLVM cannot build window kernels yet, so the
   `isa` window cases are marked known issues.
 - **Fetch L0 (`VX_CFG_ICACHE_L0_LINES`, 4 with register windows).** Each fetch slice keeps 4 whole icache lines in a small fully
@@ -76,9 +78,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   of its line, each taking a free slot of the warp's instruction buffer as it is delivered, and prefetches the next line. A
   `vx_rwin` or `vx_rpfx` fuses with the next word of the line. The slices share one icache port and bank. A warp fetches again only
   after decode has seen its instruction, so with few warps per slice the icache latency bounded issue.
-  *Why:* with windows, SimX on compute-bound kernels: -58% to -69% cycles at 2 warps per slice, -17% to -42% at 4, unchanged at 8
-  or more (the dispatch credits bound them there); windows then run within 0.9% of ideal 64-bit fetch. *Cost:* +5.4% LUTs and
-  +3.8% flip-flops on a 1-slice core, no added logic depth. Off without windows, so other configurations do not change.
+  *Why:* with windows and 512 register rows per slice, SimX on compute-bound kernels: -58% to -69% cycles at 2 warps x 256
+  registers, -20% to -41% at 4 x 128 (-29% to -42% with 4 slices); windows then run within 0.9% of ideal 64-bit fetch.
+  *Cost:* +5.4% LUTs and +3.8% flip-flops on a 1-slice core, no added logic depth. Off without windows, so other configurations do
+  not change.
 - **Zfinx (`VX_CFG_EXT_ZFINX_ENABLE`).** FP operands live in the x registers: no f registers and no FP loads, stores or moves, with
   Zhinxmin conversions. Combined with windows, integer and FP values share up to 256 registers. *Limits:* the TCU and
   `ldst_matrix` are not supported under Zfinx.
