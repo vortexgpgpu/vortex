@@ -89,7 +89,10 @@ __vx_cta_entry:
 #endif
 #ifdef NEED_GP
   # set global pointer register
+  .option push
+  .option norelax
   la    gp, __global_pointer
+  .option pop
 #endif
   # set stack pointer register
   LOAD_IMMEDIATE64(sp, VX_MEM_STACK_BASE_ADDR)

@@ -192,6 +192,22 @@ tests:
   target: run-{driver}
   env:
     VORTEX_VM_MEGAPAGE_HEAP: 1
+# A relocatable image placed away from its link address under VM: at a minted
+# VA once buffer VAs take the link range, and in the superpage-mapped heap.
+- id: module-reloc
+  via: make-run
+  drivers:
+  - simx
+  dir: tests/regression/module_reloc
+  target: run-{driver}
+- id: module-reloc-megapage
+  via: make-run
+  drivers:
+  - simx
+  dir: tests/regression/module_reloc
+  target: run-{driver}
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1
 - id: tlb-concurrent
   via: make-run
   drivers:
