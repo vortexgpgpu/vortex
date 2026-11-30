@@ -488,9 +488,6 @@ public:
     std::fill(burst_kill_.begin(), burst_kill_.end(), false);
   #endif
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
-  #if VX_CFG_ICACHE_L0_LINES != 0
-    std::fill(ibuf_alm_full_r_.begin(), ibuf_alm_full_r_.end(), false);
-  #endif
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
     std::fill(ibuf_queue_full_r_.begin(), ibuf_queue_full_r_.end(), false);
 
@@ -555,8 +552,10 @@ public:
     // Each frontend slice picks among its own warps whose ibuffer is not full; a
     // buffer is full at exactly IBUF_SIZE entries, a flag registered at the end
     // of the previous cycle. With an L1, once every warp's buffer is full any
-    // ready warp may fetch, its instruction waiting at decode.
-    bool all_full = (VX_CFG_ICACHE_ENABLED || VX_CFG_DCACHE_ENABLED);
+    // ready warp may fetch, its instruction waiting at decode; not with the L0,
+    // whose output buffer it would hold, and with it every slice's icache
+    // responses.
+    bool all_full = (VX_CFG_ICACHE_ENABLED || VX_CFG_DCACHE_ENABLED) && (VX_CFG_ICACHE_L0_LINES == 0);
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS && all_full; ++w) {
       all_full = ibuf_full_r_.at(w);
     }
@@ -594,9 +593,6 @@ public:
     }
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
       ibuf_full_r_.at(w) = (ibuf_inflight_.at(w) >= VX_CFG_IBUF_SIZE);
-    #if VX_CFG_ICACHE_L0_LINES != 0
-      ibuf_alm_full_r_.at(w) = (ibuf_inflight_.at(w) + 1 >= VX_CFG_IBUF_SIZE);
-    #endif
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
     }
 
@@ -745,10 +741,10 @@ public:
     uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
     std::memcpy(&trace->code, line + offset, sizeof(uint32_t));
   #ifdef VX_CFG_EXT_RWIN_ENABLE
-    // A vx_rwin or vx_rpfx fuses with the next word of its 8-byte fetch
-    // word, as in the RTL (RWIN_FUSE_STUDY: anywhere in the line;
-    // RWIN_NO_FUSE: never). RWIN_PREFIX64_STUDY fuses every vx_rpfx, to
-    // model 64-bit instructions.
+    // A vx_rwin or vx_rpfx fuses with the next word of its line when the L0
+    // holds the line, else with the next word of its 8-byte fetch word, as in
+    // the RTL (RWIN_NO_FUSE: never). RWIN_PREFIX64_STUDY fuses every vx_rpfx,
+    // to model 64-bit instructions.
     trace->code2 = 0;
     auto rw = Decoder::decode_rwin(trace->code);
   #if defined(RWIN_PREFIX64_STUDY)
@@ -756,10 +752,12 @@ public:
   #else
     bool fuse = false;
   #endif
-  #if defined(RWIN_FUSE_STUDY)
+  #if !defined(RWIN_NO_FUSE)
+  #if VX_CFG_ICACHE_L0_LINES != 0
     fuse |= rw.valid;
-  #elif !defined(RWIN_NO_FUSE)
+  #else
     fuse |= rw.valid && (offset & 4) == 0;
+  #endif
   #endif
     if (fuse && offset + 2 * sizeof(uint32_t) <= VX_CFG_MEM_BLOCK_SIZE) {
       std::memcpy(&trace->code2, line + offset + 4, sizeof(uint32_t));
@@ -823,10 +821,10 @@ public:
   bool l0_burstable(uint32_t f, const L0Entry& e) const {
     if (e.burst + 1 >= L0_BURST)
       return false;
-    // the warp's ibuffer has room past the next one (registered, so a margin
-    // for the burst instruction not yet counted): a burst never holds the
-    // output buffer for the other warps
-    if (ibuf_alm_full_r_.at(e.trace->wid))
+    // the warp's ibuffer has a free slot (registered); the burst takes it as
+    // it is made, so its instruction never waits at decode holding the output
+    // buffer, and with it every slice's icache responses
+    if (ibuf_full_r_.at(e.trace->wid))
       return false;
     auto& l = l0_.at(f).lines.at(e.way);
     Word line = e.trace->PC / VX_CFG_MEM_BLOCK_SIZE;
@@ -881,6 +879,8 @@ public:
       if (e.cont && burst_kill_.at(wid)) {
         // the instruction ahead of it holds the warp until it resolves
         burst_kill_.at(wid) = false;
+        assert(ibuf_inflight_.at(wid) > 0);
+        --ibuf_inflight_.at(wid);
         DT(3, simobject_->name() << " l0-burst-drop: addr=0x" << std::hex << trace->PC << std::dec << ", " << *trace);
         this->pending_remove(wid);
         trace->~instr_trace_t();
@@ -902,10 +902,10 @@ public:
         nt->cta_id     = trace->cta_id;
         nt->tmask      = trace->tmask;
         nt->PC         = trace->PC + (trace->code2 ? 8 : 4);
-        nt->burst_cont = true;
         this->fill_code(nt, l0.lines.at(e.way).data.data());
         trace->burst_more = true;
         this->pending_add(wid);
+        ++ibuf_inflight_.at(wid);
         e = {nt, e.way, e.burst + 1, now + 1, true};
       } else {
         l0.out.pop_front();
@@ -1047,13 +1047,6 @@ public:
     }
 
     auto trace = decode_latch.peek();
-
-  #if VX_CFG_ICACHE_L0_LINES != 0
-    // a burst instruction takes its ibuffer credit as decode takes it
-    if (trace->burst_cont) {
-      ++ibuf_inflight_.at(trace->wid);
-    }
-  #endif
 
     // the icache response took the buffer slot this instruction lands in
     auto& ibuffer = ibuffers_.at(trace->wid);
@@ -1890,8 +1883,6 @@ private:
   };
   std::vector<L0> l0_ = std::vector<L0>(VX_CFG_FETCH_WIDTH);
   uint32_t l0_rr_ = 0;
-  // per warp: at most one ibuffer slot free (registered)
-  std::vector<bool> ibuf_alm_full_r_ = std::vector<bool>(VX_CFG_NUM_WARPS, false);
   // per warp: decode found a stalling instruction that a burst ran past
   std::vector<bool> burst_kill_ = std::vector<bool>(VX_CFG_NUM_WARPS, false);
 #endif

@@ -51,8 +51,12 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     input wire [PER_FETCH_WARPS-1:0] committed,
     input wire [PER_FETCH_WARPS-1:0] ibuf_pop,
     output wire [PER_FETCH_WARPS-1:0] pending_alm_empty,
-    // per warp: the ibuffer has at most one free slot (registered)
-    output wire [PER_FETCH_WARPS-1:0] ibuf_alm_full,
+    // per warp: an L0 burst took an ibuffer slot, or gave it back when decode
+    // dropped its instruction
+    input wire [PER_FETCH_WARPS-1:0] burst_take,
+    input wire [PER_FETCH_WARPS-1:0] burst_refund,
+    // per warp: the ibuffer has a free slot (registered)
+    output wire [PER_FETCH_WARPS-1:0] ibuf_free,
 
     // fetch request
     VX_schedule_if.master   schedule_if
@@ -66,8 +70,7 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     localparam NPS_BITS = `CLOG2(NPS);
     localparam PSW     = SW / NPS;           // warps per SFU port
     localparam KW      = `LOG2UP(PSW);
-    // an L0 burst can hold one entry past a full ibuffer's count
-    localparam IBUF_CW = $clog2(`VX_CFG_IBUF_SIZE + 2);
+    localparam IBUF_CW = $clog2(`VX_CFG_IBUF_SIZE + 1);
 
     `UNUSED_VAR (schedule_if.ibuf_pop)
 
@@ -350,34 +353,32 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 
         // ibuffer occupancy: registered full keeps arbitration off the critical path
         logic [IBUF_CW-1:0] ibuf_size_r, ibuf_size_n;
-        logic ibuf_full_r, ibuf_alm_full_r;
+        logic ibuf_full_r;
     `ifdef VX_CFG_EXT_C_ENABLE
         `UNUSED_VAR (decode_sched_if.fused)
-    `endif
     `ifdef VX_CFG_EXT_RWIN_ENABLE
-        // an instruction continuing an L0 burst takes its slot when decoded
-        wire ibuf_incr = (sched_fire && cand_onehot[l])
-                      || (decode_sched_if.valid && decode_sched_if.cont && (dec_lid == LID));
-    `else
-        wire ibuf_incr = sched_fire && cand_onehot[l];
+        `UNUSED_VAR (decode_sched_if.cont)
     `endif
+    `endif
+        // a scheduled fetch or an L0 burst takes its slot as it is made, so the
+        // instruction never waits at decode for one
+        wire ibuf_incr = (sched_fire && cand_onehot[l]) || burst_take[l];
         // decode consumed this warp's instruction (vx_rwin): its slot is free
         wire ibuf_drop = decode_sched_if.valid && decode_sched_if.drop && (dec_lid == LID);
-        assign ibuf_size_n = ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop[l]) - IBUF_CW'(ibuf_drop);
+        assign ibuf_size_n = ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop[l])
+                           - IBUF_CW'(ibuf_drop) - IBUF_CW'(burst_refund[l]);
         always @(posedge clk) begin
             if (reset) begin
-                ibuf_size_r     <= '0;
-                ibuf_full_r     <= 1'b0;
-                ibuf_alm_full_r <= 1'b0;
+                ibuf_size_r <= '0;
+                ibuf_full_r <= 1'b0;
             end else begin
-                ibuf_size_r     <= ibuf_size_n;
-                ibuf_full_r     <= ibuf_full_n[l];
-                ibuf_alm_full_r <= (ibuf_size_n >= IBUF_CW'(`VX_CFG_IBUF_SIZE - 1));
+                ibuf_size_r <= ibuf_size_n;
+                ibuf_full_r <= ibuf_full_n[l];
             end
         end
-        assign ibuf_full_n[l] = (ibuf_size_n >= IBUF_CW'(`VX_CFG_IBUF_SIZE));
+        assign ibuf_full_n[l] = (ibuf_size_n == IBUF_CW'(`VX_CFG_IBUF_SIZE));
         assign ibuf_full[l]   = ibuf_full_r;
-        assign ibuf_alm_full[l] = ibuf_alm_full_r;
+        assign ibuf_free[l]   = ~ibuf_full_r;
 
         VX_pending_size #(
             .SIZE      (256),
@@ -414,9 +415,11 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     wire [SW-1:0] schedule_warps = preferred_warps;
     `UNUSED_VAR (sched_if.slice_ibuf_full)
 `else
-    // once every ibuffer of the core is full, any ready warp may fetch
+    // once every ibuffer of the core is full, any ready warp may fetch, its
+    // instruction waiting at decode; not with the L0, whose output buffer it
+    // would hold, and with it the icache responses of every slice
     wire [SW-1:0] full_warps     = ready_warps;
-    wire [SW-1:0] schedule_warps = (& sched_if.slice_ibuf_full) ? full_warps : preferred_warps;
+    wire [SW-1:0] schedule_warps = ((& sched_if.slice_ibuf_full) && (ICACHE_L0_LINES == 0)) ? full_warps : preferred_warps;
 `endif
 
     wire [`UP(FETCH_WFS_BITS)-1:0] cand_index;

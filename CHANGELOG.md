@@ -60,10 +60,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   window for each register field (rd, rs1, rs2, rs3); a field value `f` under window `w` names `x(32w + f)`, so x0 is zero only in
   window 0 and x32, x64, ... are ordinary registers. `vx_rwin` (custom-2, funct7 1) sets the warp's windows; `vx_rpfx` (funct7 2)
   gives windows to the next instruction only. Decode consumes both, without an issue slot, and fuses them with the next instruction
-  in an 8-byte fetch word. `VX_CFG_NUM_RV_REGS` (64, 128 or 256; 256 by default with windows) sizes the register file and the
+  of the fetched line (with the fetch L0; in an 8-byte fetch word without it). `VX_CFG_NUM_RV_REGS` (64, 128 or 256; 256 by default with windows) sizes the register file and the
   per-warp window state: log2(R) - 5 bits per field. Windows are zero at function entry, calls, returns and trapping instructions,
   and equal at `vx_split` and `vx_join`. The compiler allocates up to `-riscv-vortex-max-regs` and places the windows; window code is
-  built without linker relaxation, and `-riscv-vortex-rwin-prefix` (off by default) uses `vx_rpfx` where it is cheaper than a switch.
+  built without linker relaxation. `-riscv-vortex-rwin-prefix` (on by default) uses `vx_rpfx` where it is cheaper than a switch;
+  `-riscv-vortex-rwin-reorder` (off by default), which groups instructions by window, saves little once switches fuse and lengthens
+  dependency chains.
   See [docs/proposals/register_windows_proposal.md](docs/proposals/register_windows_proposal.md).
   *Why:* windows match 64-bit encodings within 1% on softmax, epilogue and FFT at 64 and 128 registers, with 5% to 74% less code and
   no deeper logic path.
@@ -71,11 +73,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `isa` window cases are marked known issues.
 - **Fetch L0 (`VX_CFG_ICACHE_L0_LINES`, 4 with register windows).** Each fetch slice keeps 4 whole icache lines in a small fully
   associative buffer; a fetch that hits reaches decode the next cycle instead of after the icache's ~6, delivers up to 4 instructions
-  of its line while the warp's instruction buffer has room, and prefetches the next line. The slices share one icache port and bank.
-  A warp fetches again only after decode has seen its instruction, so with few warps per slice the icache latency bounded issue.
-  *Why:* with windows, SimX on compute-bound kernels: -57% to -67% cycles at 2 warps per slice, -15% to -54% at 4, within 1.2% at 8
-  or more; `vx_rwin` then costs under 1% against ideal 64-bit fetch on all but one configuration. *Cost:* +5.5% LUTs and +3.8%
-  flip-flops on a 1-slice core, no added logic depth. Off without windows, so other configurations do not change.
+  of its line, each taking a free slot of the warp's instruction buffer as it is delivered, and prefetches the next line. A
+  `vx_rwin` or `vx_rpfx` fuses with the next word of the line. The slices share one icache port and bank. A warp fetches again only
+  after decode has seen its instruction, so with few warps per slice the icache latency bounded issue.
+  *Why:* with windows, SimX on compute-bound kernels: -58% to -69% cycles at 2 warps per slice, -17% to -42% at 4, unchanged at 8
+  or more (the dispatch credits bound them there); windows then run within 0.9% of ideal 64-bit fetch. *Cost:* +5.4% LUTs and
+  +3.8% flip-flops on a 1-slice core, no added logic depth. Off without windows, so other configurations do not change.
 - **Zfinx (`VX_CFG_EXT_ZFINX_ENABLE`).** FP operands live in the x registers: no f registers and no FP loads, stores or moves, with
   Zhinxmin conversions. Combined with windows, integer and FP values share up to 256 registers. *Limits:* the TCU and
   `ldst_matrix` are not supported under Zfinx.

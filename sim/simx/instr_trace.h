@@ -38,8 +38,6 @@ public:
 #if VX_CFG_ICACHE_L0_LINES != 0
   // fetch delivers the next instruction of this one's L0 line behind it
   bool        burst_more = false;
-  // this instruction continues an L0 burst: the schedule never counted it
-  bool        burst_cont = false;
 #endif
   bool        wb;
 
@@ -127,7 +125,6 @@ public:
     , code2(rhs.code2)
 #if VX_CFG_ICACHE_L0_LINES != 0
     , burst_more(rhs.burst_more)
-    , burst_cont(rhs.burst_cont)
 #endif
     , wb(rhs.wb)
     , dst_reg(rhs.dst_reg)

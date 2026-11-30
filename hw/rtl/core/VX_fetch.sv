@@ -34,9 +34,11 @@ module VX_fetch import VX_gpu_pkg::*; #(
     input wire              icache_flush,
     // decode found a stalling instruction that an L0 burst ran past
     input wire              burst_kill,
-    // per warp: its ibuffer has at most one free slot (registered); a burst
-    // stops there, with a margin for the burst instruction not yet counted
-    input wire [NUM_WARPS-1:0] ibuf_alm_full,
+    // per warp: its ibuffer has a free slot (registered); a burst takes one
+    // as it is made, or gives it back when decode drops its instruction
+    input wire [NUM_WARPS-1:0] ibuf_free,
+    output wire [NUM_WARPS-1:0] burst_take,
+    output wire [NUM_WARPS-1:0] burst_refund,
 
     // inputs
     VX_schedule_if.slave    schedule_if,
@@ -109,7 +111,9 @@ module VX_fetch import VX_gpu_pkg::*; #(
 `ifdef VX_CFG_EXT_C_ENABLE
     `UNUSED_VAR (icache_flush)
     `UNUSED_VAR (burst_kill)
-    `UNUSED_VAR (ibuf_alm_full)
+    `UNUSED_VAR (ibuf_free)
+    assign burst_take   = '0;
+    assign burst_refund = '0;
     `UNUSED_VAR (rsp_pf)
     assign icache_req_pf = 1'b0;
     // ------------------------------------------------------------------------
@@ -230,17 +234,12 @@ module VX_fetch import VX_gpu_pkg::*; #(
     assign icache_req_uuid  = schedule_if.data.uuid;
     assign schedule_if.ibuf_pop = fetch_if.ibuf_pop;
 
-    // The instruction at a PC in a fetch word, and the word after it when PC is
-    // the first of an aligned pair (a vx_rwin fuses with it).
-    wire [31:0] rsp_instr, rsp_instr2;
+    // the instruction at a PC in a fetch word
+    wire [31:0] rsp_instr;
     if (FW_WORDS > 1) begin : g_rsp_words
-        wire [FW_WORDSW-1:0] rsp_idx  = rsp_PC[2-PC_LSB +: FW_WORDSW];
-        wire [FW_WORDSW-1:0] rsp_idx2 = rsp_idx | FW_WORDSW'(1);
-        assign rsp_instr  = icache_bus_if.rsp_data.data[rsp_idx * 32 +: 32];
-        assign rsp_instr2 = rsp_idx[0] ? 32'd0 : icache_bus_if.rsp_data.data[rsp_idx2 * 32 +: 32];
+        assign rsp_instr = icache_bus_if.rsp_data.data[rsp_PC[2-PC_LSB +: FW_WORDSW] * 32 +: 32];
     end else begin : g_rsp_word
-        assign rsp_instr  = icache_bus_if.rsp_data.data[0 +: 32];
-        assign rsp_instr2 = 32'd0;
+        assign rsp_instr = icache_bus_if.rsp_data.data[0 +: 32];
     end
 
     if (ICACHE_L0_LINES != 0) begin : g_l0
@@ -252,7 +251,8 @@ module VX_fetch import VX_gpu_pkg::*; #(
         // becomes the next instruction of its line (a burst) up to BURST of
         // them, its warp kept locked; decode drops the one behind a stalling
         // instruction. One prefetch of the next line is in flight at a time,
-        // sent in a cycle no fetch misses.
+        // sent in a cycle no fetch misses. A vx_rwin or vx_rpfx fuses with the
+        // next word of its line, whatever its alignment.
         localparam N     = ICACHE_L0_LINES;
         localparam NWW   = `LOG2UP(N);
         localparam BURST = 4;
@@ -297,7 +297,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         wire [FW_WORDSW:0] front_next = {1'b0, front_idx} + (front_fused ? (FW_WORDSW+1)'(2) : (FW_WORDSW+1)'(1));
         wire front_way_ok = l0_valid[ob_r[0].way] && (l0_tag[ob_r[0].way] == front_line);
         wire front_burst  = ob_valid_r[0] && front_way_ok && ~front_next[FW_WORDSW]
-                         && (ob_r[0].burst != BW'(BURST-1)) && ~ibuf_alm_full[ob_r[0].wid]
+                         && (ob_r[0].burst != BW'(BURST-1)) && ibuf_free[ob_r[0].wid]
                          && ~hit_waited_r;
         wire front_drop   = ob_valid_r[0] && ob_r[0].cont && burst_kill;
 
@@ -323,7 +323,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
         // one L0 read: the front's next instruction while it bursts, else the hit
         wire [NWW-1:0]       rd_way  = front_burst ? ob_r[0].way : hit_way;
         wire [FW_WORDSW-1:0] rd_idx  = front_burst ? front_next[FW_WORDSW-1:0] : schedule_if.data.PC[2-PC_LSB +: FW_WORDSW];
-        wire [FW_WORDSW-1:0] rd_idx2 = rd_idx | FW_WORDSW'(1);
         // the data as one small RAM per word of the line, indexed by the way:
         // an install writes them all, a read takes one way from all of them
         wire [FW_WORDS-1:0][31:0] rd_words;
@@ -345,8 +344,21 @@ module VX_fetch import VX_gpu_pkg::*; #(
                 .rdata (rd_words[b])
             );
         end
-        wire [31:0] rd_instr  = rd_words[rd_idx];
-        wire [31:0] rd_instr2 = rd_idx[0] ? 32'd0 : rd_words[rd_idx2];
+        // each word paired with the one after it, so the second select needs no
+        // adder; the last word of a line has none
+        wire [FW_WORDS-1:0][31:0] rd_words_nx, rsp_words_nx;
+        for (genvar b = 0; b < FW_WORDS; ++b) begin : g_words_nx
+            if (b == FW_WORDS-1) begin : g_last
+                assign rd_words_nx[b]  = 32'd0;
+                assign rsp_words_nx[b] = 32'd0;
+            end else begin : g_next
+                assign rd_words_nx[b]  = rd_words[b+1];
+                assign rsp_words_nx[b] = icache_bus_if.rsp_data.data[(b+1) * 32 +: 32];
+            end
+        end
+        wire [31:0] rd_instr      = rd_words[rd_idx];
+        wire [31:0] rd_instr2     = rd_words_nx[rd_idx];
+        wire [31:0] rsp_instr2 = rsp_words_nx[rsp_PC[2-PC_LSB +: FW_WORDSW]];
 
         wire [1:0] ob_count = 2'(ob_valid_r[0]) + 2'(ob_valid_r[1]);
         wire rsp_demand = icache_bus_if.rsp_valid && ~rsp_pf;
@@ -451,6 +463,9 @@ module VX_fetch import VX_gpu_pkg::*; #(
             end
         end
 
+        assign burst_take   = NUM_WARPS'(front_rewrite) << ob_r[0].wid;
+        assign burst_refund = NUM_WARPS'(front_drop) << ob_r[0].wid;
+
         assign fetch_if.valid           = ob_valid_r[0] && ~front_drop;
         assign fetch_if.data.instr      = ob_r[0].instr;
         assign fetch_if.data.instr2     = ob_r[0].instr2;
@@ -462,9 +477,21 @@ module VX_fetch import VX_gpu_pkg::*; #(
         assign fetch_if.data.burst_more = front_burst;
         assign fetch_if.data.burst_cont = ob_r[0].cont;
     end else begin : g_no_l0
+        // the word after the instruction when it is the first of an aligned
+        // pair: a vx_rwin there fuses with it
+        wire [31:0] rsp_instr2;
+        if (FW_WORDS > 1) begin : g_rsp_instr2
+            wire [FW_WORDSW-1:0] rsp_idx  = rsp_PC[2-PC_LSB +: FW_WORDSW];
+            wire [FW_WORDSW-1:0] rsp_idx2 = rsp_idx | FW_WORDSW'(1);
+            assign rsp_instr2 = rsp_idx[0] ? 32'd0 : icache_bus_if.rsp_data.data[rsp_idx2 * 32 +: 32];
+        end else begin : g_rsp_instr2_none
+            assign rsp_instr2 = 32'd0;
+        end
         `UNUSED_VAR (icache_flush)
         `UNUSED_VAR (burst_kill)
-        `UNUSED_VAR (ibuf_alm_full)
+        `UNUSED_VAR (ibuf_free)
+        assign burst_take   = '0;
+        assign burst_refund = '0;
         `UNUSED_VAR (rsp_pf)
         assign icache_req_pf     = 1'b0;
         assign icache_req_valid  = schedule_if.valid;
