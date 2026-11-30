@@ -12,6 +12,7 @@
 // limitations under the License.
 
 #include <common.h>
+#include "vortex2_internal.h"
 #include <lmem_slot.h>
 
 #include <iostream>
@@ -24,50 +25,28 @@
 #include <assert.h>
 
 extern int vx_upload_kernel_bytes(vx_device_h hdevice, const void* content, uint64_t size, vx_buffer_h* hbuffer) {
-  if (nullptr == hdevice || nullptr == content || size <= 8 || nullptr == hbuffer)
+  if (nullptr == hdevice || nullptr == content || nullptr == hbuffer) {
     return -1;
-
-  auto bytes = reinterpret_cast<const uint64_t*>(content);
-
-  auto min_vma = *bytes++;
-  auto max_vma = *bytes++;
-  auto bin_size = size - 2 * 8;
-  auto runtime_size = (max_vma - min_vma);
-
-  vx_buffer_h _hbuffer;
-  CHECK_ERR(vx_mem_reserve(hdevice, min_vma, runtime_size, 0, &_hbuffer), {
-    return err;
-  });
-
-  // mask binary region as read-only
-  CHECK_ERR(vx_mem_access(_hbuffer, 0, bin_size, VX_MEM_READ), {
-    vx_mem_free(_hbuffer);
-    return err;
-  });
-
-  // mark global variables region as read-write
-  CHECK_ERR(vx_mem_access(_hbuffer, bin_size, runtime_size - bin_size, VX_MEM_READ_WRITE), {
-    vx_mem_free(_hbuffer);
-    return err;
-  });
-
-  // Upload the kernel binary payload to device memory.
-  CHECK_ERR(vx_copy_to_dev(_hbuffer, bytes, 0, bin_size), {
-    vx_mem_free(_hbuffer);
-    return err;
-  });
-
-  // Zero-initialize the BSS region of the kernel image in device memory.
-  auto bss_size = runtime_size - bin_size;
-  if (bss_size > 0) {
-    std::vector<uint8_t> zeros(bss_size, 0);
-    CHECK_ERR(vx_copy_to_dev(_hbuffer, zeros.data(), bin_size, bss_size), {
-      vx_mem_free(_hbuffer);
-      return err;
-    });
   }
 
-  *hbuffer = _hbuffer;
+  vortex::VxImage img;
+  if (!vortex::parse_vx_image(static_cast<const uint8_t*>(content), size, &img)) {
+    return -1;
+  }
+
+  vx::Buffer* image = nullptr;
+  uint64_t base = 0;
+  CHECK_ERR(vx::Module::place_image(vx::to_device(hdevice), img, &image, &base), {
+    return err;
+  });
+
+  // The legacy launch starts at the buffer's address.
+  if (base != image->dev_address()) {
+    image->release();
+    return -1;
+  }
+
+  *hbuffer = vx::to_handle(image);
 
   return 0;
 }
