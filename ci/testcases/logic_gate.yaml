@@ -208,6 +208,22 @@ builds:
   clock_mhz: 300
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
+# --- cp: the command processor ----------------------------------------------
+
+# The DMA engine (CMD_MEM_WRITE/READ/COPY): chunk sizing, the realigner into the
+# chunk buffer, both AXI masters; with VM, the page walk of its operands.
+- id: cp_dma
+  group: cp
+  dut: cp_dma
+  clock_mhz: 300
+  configs: ""
+
+- id: cp_dma_vm
+  group: cp
+  dut: cp_dma
+  clock_mhz: 300
+  configs: -DVX_CFG_VM_ENABLE
+
 # --- vm ----------------------------------------------------------------------
 
 # Standalone MMU network: dTLB + iTLB, pooled L1 TLB MSHR, L2 TLB, PTW walker

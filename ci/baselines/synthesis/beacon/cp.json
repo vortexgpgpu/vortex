@@ -1,0 +1,134 @@
+{
+  "cp_dma": {
+    "accepted": {
+      "against": "3c6f0a590348f1bf4ccfe67f34b524a76e6bb310",
+      "regressions": [
+        {
+          "after": 2929.0,
+          "before": 1261.0,
+          "kind": "area",
+          "name": "lut"
+        },
+        {
+          "after": 1594.0,
+          "before": 248.0,
+          "kind": "area",
+          "name": "ff"
+        }
+      ]
+    },
+    "clock_mhz": 300,
+    "config_hash": "1d3454ebad96b893",
+    "configs": "",
+    "dut": "cp_dma",
+    "result": {
+      "bram": 7.5,
+      "build_time_s": 10,
+      "deep_endpoints": 61,
+      "deepest_paths": [
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[0]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[1]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[2]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[3]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[4]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[5]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[6]",
+        "13  u_dut/dst_r[0] -> u_dut/dst_r.d[56]",
+        "13  u_dut/dst_r[0] -> u_dut/dst_r.d[57]",
+        "13  u_dut/dst_r[0] -> u_dut/dst_r.d[58]"
+      ],
+      "dsp": 0,
+      "endpoints": 3540,
+      "env": {
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT 90c5fd313",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 32
+      },
+      "ff": 1594,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 2929,
+      "lutram": 0,
+      "max_levels": 17,
+      "pred_fmax_mhz": 343.2,
+      "risk_endpoints": 0,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "<top>": 10,
+        "u_dut": 17,
+        "u_dut/chunk_buf": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 250,
+      "watch_levels": 8
+    }
+  },
+  "cp_dma_vm": {
+    "accepted": {
+      "against": "3c6f0a590348f1bf4ccfe67f34b524a76e6bb310",
+      "regressions": [
+        {
+          "after": 2933.0,
+          "before": 1265.0,
+          "kind": "area",
+          "name": "lut"
+        },
+        {
+          "after": 1594.0,
+          "before": 248.0,
+          "kind": "area",
+          "name": "ff"
+        }
+      ]
+    },
+    "clock_mhz": 300,
+    "config_hash": "41fc152aa3f4a3be",
+    "configs": "-DVX_CFG_VM_ENABLE",
+    "dut": "cp_dma",
+    "result": {
+      "bram": 7.5,
+      "build_time_s": 10,
+      "deep_endpoints": 61,
+      "deepest_paths": [
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[0]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[1]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[2]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[3]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[4]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[5]",
+        "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[6]",
+        "13  u_dut/dst_r[0] -> u_dut/dst_r.d[56]",
+        "13  u_dut/dst_r[0] -> u_dut/dst_r.d[57]",
+        "13  u_dut/dst_r[0] -> u_dut/dst_r.d[58]"
+      ],
+      "dsp": 0,
+      "endpoints": 3540,
+      "env": {
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT 90c5fd313",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 32
+      },
+      "ff": 1594,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 2933,
+      "lutram": 0,
+      "max_levels": 17,
+      "pred_fmax_mhz": 343.2,
+      "risk_endpoints": 0,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "<top>": 10,
+        "u_dut": 17,
+        "u_dut/chunk_buf": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 250,
+      "watch_levels": 8
+    }
+  }
+}

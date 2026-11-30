@@ -10,7 +10,7 @@
 # Add a DUT: append its name to DUTS and define the five variables. No new
 # directory, no dispatcher edit.
 
-DUTS := cache core cp dxa fpu gfx gfxvm issue lmem mem_unit tfu om raster rtu \
+DUTS := cache core cp cp_dma dxa fpu gfx gfxvm issue lmem mem_unit tfu om raster rtu \
         scope tcu tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
@@ -51,6 +51,11 @@ core_INC   = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(
 
 cp_PRJ := VX_cp_core_top
 cp_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache -I$(RTL_DIR)/fpu -I$(RTL_DIR)/cp -I$(UNITTEST_DIR)/cp_core
+
+# The command processor's DMA engine alone: CIRCT does not import the whole
+# command processor (VX_cp_core's AXI-Lite response ports).
+cp_dma_PRJ := VX_cp_dma_top
+cp_dma_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cp -I$(UNITTEST_DIR)/cp_dma
 
 dxa_PRJ := VX_dxa_core_top
 dxa_CFG := -DVX_CFG_EXT_DXA_ENABLE
