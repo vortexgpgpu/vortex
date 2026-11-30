@@ -24,6 +24,18 @@ tests:
     via: script
     run: "make -C hw/unittest/mmu_park run"
     touches: [hw/rtl/vm, hw/rtl/libs/VX_rr_arbiter.sv, hw/unittest/mmu_park]
+  # The request-pending counter against its definition (empty exactly when no
+  # request is held), over the input/output counts the system builds and wider.
+  - id: hw-mem-req-pending
+    via: script
+    run: "make -C hw/unittest run-mem-req-pending"
+    touches: [hw/rtl/mem/VX_mem_req_pending.sv, hw/rtl/libs/VX_popcount.sv, hw/rtl/libs/VX_pending_size.sv, hw/unittest/mem_req_pending]
+  # The flush sequencer against its reference (the answers' end and tag
+  # behind the priority encoder), every output every cycle, up to 54 inputs.
+  - id: hw-cache-init
+    via: script
+    run: "make -C hw/unittest run-cache-init"
+    touches: [hw/rtl/cache/VX_cache_init.sv, hw/rtl/libs/VX_find_first.sv, hw/rtl/libs/VX_priority_encoder.sv, hw/unittest/cache_init_eq]
   # SimX's two TLB miss stations (core L1 TLB -> shared TLB, shared TLB ->
   # walker) issue round-robin, as the RTL's do. Each allocates its lowest free
   # entry, so with its output backed up a freed low entry refills before the
@@ -49,6 +61,13 @@ tests:
     via: script
     run: "make -C hw/unittest run-tcu"
     touches: [hw/rtl/tcu, hw/unittest/tcu_fedp, sw/common/fedp.h]
+  # hw/syn/yosys/run_synth.sh keeps each SRAM black-box instance's own port
+  # widths (Yosys with the slang frontend, from the toolchain).
+  - id: ci-yosys-blackbox
+    via: script
+    xlen: [32]
+    run: TOOLDIR="$(sed -n 's/^TOOLDIR ?= //p' config.mk)" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_blackbox.py"
+    touches: [hw/syn/yosys, ci/test_yosys_blackbox.py]
   # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
   # against each datapath's reference: native TFR against the TfrFedp reference
   # model, DPI against its discrete mul/add. Then the native FEDP's
