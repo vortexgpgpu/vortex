@@ -16,12 +16,9 @@ SECTIONS
     *(.eh_frame .eh_frame.*)
     *(.eh_frame_hdr .eh_frame_entry .eh_frame_entry.*)
     *(.interp)
-    *(.dynsym)
-    *(.dynstr)
     *(.gnu.version)
     *(.gnu.version_d)
     *(.gnu.version_r)
-    *(.rela.dyn)
     *(.rela.init)
     *(.rela.text .rela.text.* .rela.gnu.linkonce.t.*)
     *(.rela.fini)
@@ -40,17 +37,8 @@ SECTIONS
     *(.rela.bss .rela.bss.* .rela.gnu.linkonce.b.*)
     *(.rela.iplt)
     *(.rela.plt)
-    *(.dynamic)
   }
-  .interp         : { *(.interp) }
   .note.gnu.build-id  : { *(.note.gnu.build-id) }
-  .hash           : { *(.hash) }
-  .gnu.hash       : { *(.gnu.hash) }
-  .dynsym         : { *(.dynsym) }
-  .dynstr         : { *(.dynstr) }
-  .gnu.version    : { *(.gnu.version) }
-  .gnu.version_d  : { *(.gnu.version_d) }
-  .gnu.version_r  : { *(.gnu.version_r) }
   .init           :
   {
     KEEP (*(SORT_NONE(.init)))
@@ -108,7 +96,7 @@ SECTIONS
      PROVIDE_HIDDEN (__tdata_end = .);
    }
    PROVIDE (__tdata_size = SIZEOF (.tdata));
-  .tbss	ALIGN(4) :
+  .tbss : ALIGN(4)
   {
     PROVIDE_HIDDEN (__tbss_start = .);
     PROVIDE_HIDDEN (__tbss_offset = ABSOLUTE (__tbss_start - __tdata_start));
@@ -175,7 +163,6 @@ SECTIONS
   }
   .jcr            : { KEEP (*(.jcr)) }
   .data.rel.ro : { *(.data.rel.ro.local* .gnu.linkonce.d.rel.ro.local.*) *(.data.rel.ro .data.rel.ro.* .gnu.linkonce.d.rel.ro.*) }
-  .dynamic        : { *(.dynamic) }
   . = DATA_SEGMENT_RELRO_END (0, .);
   .data           :
   {
@@ -223,10 +210,22 @@ SECTIONS
   . = SEGMENT_START("ldata-segment", .);
   . = ALIGN(32 / 8);
   __BSS_END__ = .;
-    __global_pointer = MIN(__SDATA_BEGIN__ + 0x800,
-		            MAX(__DATA_BEGIN__ + 0x800, __BSS_END__ - 0x800));
+  /* MIN(__SDATA_BEGIN__ + 0x800, MAX(__DATA_BEGIN__ + 0x800, __BSS_END__ - 0x800)),
+     spelled with ?: so the symbol stays relative to its section: lld makes the
+     result of MIN/MAX absolute, which a relocatable image cannot rebase. */
+  __gp_data = (__DATA_BEGIN__ + 0x800 > __BSS_END__ - 0x800) ? __DATA_BEGIN__ + 0x800 : __BSS_END__ - 0x800;
+  __global_pointer = (__SDATA_BEGIN__ + 0x800 < __gp_data) ? __SDATA_BEGIN__ + 0x800 : __gp_data;
   _end = .; PROVIDE (end = .);
   . = DATA_SEGMENT_END (.);
+  /* A position-independent image's dynamic relocations and the tables the
+     linker emits with them. They follow _end, outside the loaded image:
+     vxbin.py turns .rela.dyn into the image's relocation list. */
+  .rela.dyn       : { *(.rela.dyn) }
+  .dynamic        : { *(.dynamic) }
+  .dynsym         : { *(.dynsym) }
+  .dynstr         : { *(.dynstr) }
+  .hash           : { *(.hash) }
+  .gnu.hash       : { *(.gnu.hash) }
   /* Stabs debugging sections.  */
   .stab          0 : { *(.stab) }
   .stabstr       0 : { *(.stabstr) }

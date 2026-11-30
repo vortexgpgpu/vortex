@@ -49,6 +49,20 @@ vx_result_t Buffer::reserve(Device* dev, uint64_t address, uint64_t size,
     return VX_SUCCESS;
 }
 
+vx_result_t Buffer::place(Device* dev, uint64_t hint, uint64_t size,
+                          uint32_t flags, Buffer** out) {
+    if (!dev || !out || size == 0) {
+        return VX_ERR_INVALID_VALUE;
+    }
+    uint64_t dev_addr = 0;
+    auto r = dev->mem_place(hint, size, flags, &dev_addr);
+    if (r != VX_SUCCESS) {
+        return r;
+    }
+    *out = new Buffer(dev, dev_addr, size, flags);
+    return VX_SUCCESS;
+}
+
 vx_result_t Buffer::access(uint64_t off, uint64_t size, uint32_t /*flags*/) {
     if (off + size > size_) return VX_ERR_INVALID_VALUE;
     // Access permissions are not tracked by the transport HAL — the CP is

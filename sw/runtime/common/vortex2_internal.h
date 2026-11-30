@@ -21,6 +21,7 @@
 #include <VX_types.h>   // VX_MEM_IO_COUT_* (console stream-ring layout)
 #include <mem_alloc.h>  // MemoryAllocator — device-memory allocator (common core)
 #include <vm.h>         // VMManager — virtual memory (empty when VM disabled)
+#include <vxbin.h>      // VxImage — parsed .vxbin device image
 
 #include <atomic>
 #include <chrono>
@@ -348,6 +349,10 @@ public:
     // address bookkeeping in a MemoryAllocator the Device owns.
     vx_result_t mem_alloc  (uint64_t size, uint32_t flags, uint64_t* out_addr);
     vx_result_t mem_reserve(uint64_t addr, uint64_t size, uint32_t flags);
+    // Allocates at `hint` when that range is free (reserved as mem_reserve
+    // does), else anywhere mem_alloc would.
+    vx_result_t mem_place  (uint64_t hint, uint64_t size, uint32_t flags,
+                            uint64_t* out_addr);
     vx_result_t mem_free   (uint64_t addr);
     vx_result_t memory_info(uint64_t* out_free, uint64_t* out_used);
 
@@ -550,6 +555,9 @@ public:
                                Buffer** out);
     static vx_result_t reserve(Device* dev, uint64_t address, uint64_t size,
                                uint32_t flags, Buffer** out);
+    // At `hint` when that range is free, else anywhere (Device::mem_place).
+    static vx_result_t place  (Device* dev, uint64_t hint, uint64_t size,
+                               uint32_t flags, Buffer** out);
 
     Device*  device()      { return device_; }
     uint64_t dev_address() const { return dev_addr_; }
@@ -609,6 +617,11 @@ public:
     static vx_result_t load_file (Device* dev, const char* path, Module** out);
     static vx_result_t load_bytes(Device* dev, const void* bytes, size_t size,
                                   Module** out);
+
+    // Allocate, rebase and upload a parsed image (with its harts' TLS blocks)
+    // into a new buffer; *out_base is the address the image runs at.
+    static vx_result_t place_image(Device* dev, const vortex::VxImage& img,
+                                   Buffer** out_image, uint64_t* out_base);
 
     Device*  device()      { return device_; }
     Buffer*  image()       { return image_; }
