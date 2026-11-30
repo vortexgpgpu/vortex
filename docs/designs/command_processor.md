@@ -544,13 +544,19 @@ one `tick()` per cycle, modelling a single queue (`q0_`). It is embedded
 and ticked by the **simx, rtlsim, and gem5** backends inside their
 `cp_reg_*` MMIO handlers (e.g.
 [`sw/runtime/rtlsim/vortex.cpp:49,75-82`](../../sw/runtime/rtlsim/vortex.cpp#L49));
-`host_mem_alloc` returns a `malloc` buffer whose pointer doubles as the
-device-visible address.
+`host_mem_alloc` returns a process allocation whose pointer doubles as the
+CP-visible host address.
 
-It reaches the rest of the simulator through six hooks
-([`cmd_processor.h:74-100`](../../sim/common/cmd_processor.h#L74)):
-`dram_read`, `dram_write`, `vortex_dcr_write`, `vortex_dcr_read`,
-`vortex_start`, `vortex_busy`. Its engine FSM mirrors the RTL's
+It reaches the rest of the simulator through hooks
+([`cmd_processor.h`](../../sim/common/cmd_processor.h)):
+`host_read`/`host_write` for host memory (the ring, the completion line, a
+`CMD_MEM_WRITE`'s source and a `CMD_MEM_READ`'s destination),
+`dram_read`/`dram_write`/`dma_write` for device memory (everything else),
+and `vortex_dcr_write`, `vortex_dcr_read`, `vortex_start`, `vortex_busy`.
+The command picks the memory, as the RTL's two AXI masters do, so a host
+address equal to a device address is never confused with it. A backend whose
+CP-visible host memory is device memory (gem5) leaves the host hooks unset,
+and they fall back to the device ones. Its engine FSM mirrors the RTL's
 (`Idle/Decode/Bid/WaitDone/Retire`) plus two states for the draw walk, and
 its `LaunchState` mirrors `VX_cp_launch` exactly. Having no arbiters is not
 a divergence — with one queue the RTL's arbiters are degenerate too.
