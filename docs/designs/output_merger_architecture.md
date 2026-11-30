@@ -217,10 +217,12 @@ Reconstructs `{pos_x, pos_y, colour, depth, face}` from the write:
   word.
 - **Pairing (two-word mode).** A colour word *allocates* an entry in a hold
   table; its depth word *completes* it and fires one fragment. The table is
-  sized `MAX_OPEN = SOCKET_SIZE × NUM_THREADS` — one open record per lane
-  that can reach this trunk — because `fu_lock` guarantees a core has at
-  most one export burst in flight and per-lane program order closes each
-  record before the next opens. An allocating beat can therefore **never be
+  sized `MAX_OPEN = SOCKET_SIZE × ISSUE_WIDTH × NUM_THREADS` — one open
+  record per lane per issue slice that can reach this trunk — because
+  `fu_lock` (held in each slice's scoreboard) guarantees an issue slice has
+  at most one export burst in flight and per-lane program order closes each
+  record before that slice's next one opens; a core's `ISSUE_WIDTH` slices
+  issue their bursts independently. An allocating beat can therefore **never be
   refused**, which is what makes the pairing deadlock-free (a completing
   beat can never be stuck behind one). Both invariants are runtime-asserted.
 - **Output**: one fragment per request (mask one-hot on lane 0) onto the

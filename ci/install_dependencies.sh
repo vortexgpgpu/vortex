@@ -136,6 +136,9 @@ fi
 if [ "$enable_vulkan" -eq 1 ]; then
     echo "Installing Vulkan dependencies..."
     apt-get install -y libvulkan-dev
+    # The prebuilt mesa-vortex (lavapipe/vortexpipe ICD) links libunwind.so.8;
+    # without it the loader skips the ICD and vkCreateInstance finds no driver.
+    apt-get install -y libunwind8
     # glslc (shaderc) lives only in LunarG's repo. Best-effort so a LunarG
     # outage / signature change can't abort the whole dependency install (set -e).
     if wget -qO- https://packages.lunarg.com/lunarg-signing-key-pub.asc | tee /etc/apt/trusted.gpg.d/lunarg.asc > /dev/null \
