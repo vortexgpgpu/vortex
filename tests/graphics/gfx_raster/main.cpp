@@ -122,6 +122,9 @@ vx_buffer_h frag_arg_buffer = nullptr;   // FS args (RASTER frag-dispatch descri
 uint64_t    frag_arg_addr = 0;
 
 bool use_sw = false;
+uint32_t num_draws = 1;   // -n: launches per draw call
+uint32_t draw_seq  = 0;   // draws launched so far
+uint32_t stale_pixels = 0;
 uint64_t num_threads = 0;  // populated in main, read by render()
 uint64_t num_warps   = 0;  // populated in main, read by render()
 uint64_t num_cores   = 0;  // populated in main, read by render()
@@ -137,12 +140,12 @@ uint32_t tileLogSize = VX_CFG_RASTER_BIN_LOG_SIZE;
 
 static void show_usage() {
    std::cout << "Vortex rasterizer Test." << std::endl;
-   std::cout << "Usage: [-t trace] [-o output] [-r reference] [-w width] [-h height] [-z no_hw] [-k tilelogsize]" << std::endl;
+   std::cout << "Usage: [-t trace] [-o output] [-r reference] [-w width] [-h height] [-z no_hw] [-k tilelogsize] [-n draws]" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "t:i:o:r:w:h:t:k:z?")) != -1) {
+  while ((c = getopt(argc, argv, "t:i:o:r:w:h:t:k:n:z?")) != -1) {
     switch (c) {
     case 't':
       trace_file = optarg;
@@ -164,6 +167,9 @@ static void parse_args(int argc, char **argv) {
       break;
     case 'z':
       use_sw = true;
+      break;
+    case 'n':
+      num_draws = std::atoi(optarg);
       break;
     case '?': {
       show_usage();
@@ -229,92 +235,97 @@ int render(const CGLTrace& trace) {
     std::cout << "upload primitive buffer" << std::endl;
     RT_CHECK(vx_enqueue_write(queue, prim_buffer, 0, primbuf.data(), primbuf.size(), 0, nullptr, nullptr));
 
-    // prepare kernel argument
-    std::cout << "prepare kernel argument" << std::endl;
-    {
-      kernel_arg.prim_addr   = primbuf_addr;
-      kernel_arg.dst_width   = dst_width;
-      kernel_arg.dst_height  = dst_height;
-      kernel_arg.cbuf_addr   = cbuf_addr;
-      kernel_arg.cbuf_stride = cbuf_stride;
-      kernel_arg.cbuf_pitch  = cbuf_pitch;
-      // SW raster routing: dense visible-prim count + the walk tile size.
-      kernel_arg.sw_path      = use_sw ? 1u : 0u;
-      kernel_arg.num_prims    = (uint32_t)(primbuf.size() / sizeof(graphics::rast_prim_t));
-      kernel_arg.tile_logsize = tileLogSize;
-    }
-    if (use_sw)
-      std::cout << "[gfx_raster] software fine-rasterizer path "
-                << "(gfx_rast::rast_walk_primitive, " << kernel_arg.num_prims
-                << " prims)" << std::endl;
-
-    uint32_t primbuf_stride = sizeof(graphics::rast_prim_t);
-
-    // configure raster units
-    vx_enqueue_dcr_write(queue, VX_DCR_RASTER_TBUF_ADDR, tilebuf_addr / 64, 0, nullptr, nullptr);  // block address
-    vx_enqueue_dcr_write(queue, VX_DCR_RASTER_TILE_COUNT, num_tiles, 0, nullptr, nullptr);
-    vx_enqueue_dcr_write(queue, VX_DCR_RASTER_PBUF_ADDR, primbuf_addr / 64, 0, nullptr, nullptr);  // block address
-    vx_enqueue_dcr_write(queue, VX_DCR_RASTER_PBUF_STRIDE, primbuf_stride, 0, nullptr, nullptr);
-    vx_enqueue_dcr_write(queue, VX_DCR_RASTER_SCISSOR_X, (dst_width << 16) | 0, 0, nullptr, nullptr);
-    vx_enqueue_dcr_write(queue, VX_DCR_RASTER_SCISSOR_Y, (dst_height << 16) | 0, 0, nullptr, nullptr);
-
-    // RASTER dispatch v2 (push, HW path only): stage the FS args and program the
-    // fragment-dispatch descriptor (FS entry PC + args pointer). The work
-    // distributor launches one fragment warp per covered-quad wave on-device.
-    if (!use_sw) {
-      if (frag_arg_buffer == nullptr) {
-        RT_CHECK(vx_buffer_create(device, sizeof(kernel_arg), VX_MEM_READ, &frag_arg_buffer));
-        RT_CHECK(vx_buffer_address(frag_arg_buffer, &frag_arg_addr));
+    // -n: the draw call runs several times back to back, with only memory and
+    // DCR writes between the launches; each is a draw of its own.
+    for (uint32_t rep = 0; rep < num_draws; ++rep) {
+      // prepare kernel argument
+      std::cout << "prepare kernel argument" << std::endl;
+      {
+        kernel_arg.prim_addr   = primbuf_addr;
+        kernel_arg.dst_width   = dst_width;
+        kernel_arg.dst_height  = dst_height;
+        kernel_arg.cbuf_addr   = cbuf_addr;
+        kernel_arg.cbuf_stride = cbuf_stride;
+        kernel_arg.cbuf_pitch  = cbuf_pitch;
+        // SW raster routing: dense visible-prim count + the walk tile size.
+        kernel_arg.sw_path      = use_sw ? 1u : 0u;
+        kernel_arg.num_prims    = (uint32_t)(primbuf.size() / sizeof(graphics::rast_prim_t));
+        kernel_arg.tile_logsize = tileLogSize;
+        kernel_arg.draw_id      = ++draw_seq;
       }
-      RT_CHECK(vx_enqueue_write(queue, frag_arg_buffer, 0, &kernel_arg, sizeof(kernel_arg), 0, nullptr, nullptr));
-      uint64_t frag_entry = 0;
-      RT_CHECK(vx_kernel_address(kernel, &frag_entry));
-      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_FRAG_ENTRY_LO, (uint32_t)(frag_entry & 0xffffffff), 0, nullptr, nullptr);
-      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_FRAG_ENTRY_HI, (uint32_t)(frag_entry >> 32), 0, nullptr, nullptr);
-      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_FRAG_PARAM_LO, (uint32_t)(frag_arg_addr & 0xffffffff), 0, nullptr, nullptr);
-      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_FRAG_PARAM_HI, (uint32_t)(frag_arg_addr >> 32), 0, nullptr, nullptr);
-    }
+      if (use_sw)
+        std::cout << "[gfx_raster] software fine-rasterizer path "
+                  << "(gfx_rast::rast_walk_primitive, " << kernel_arg.num_prims
+                  << " prims)" << std::endl;
 
-    auto time_start = std::chrono::high_resolution_clock::now();
+      uint32_t primbuf_stride = sizeof(graphics::rast_prim_t);
 
-    // HW path: grid-less kick (grid_dim=0 → no host warps; the armed raster work
-    // distributor injects the fragment warps and sustains the run). SW path: one
-    // lane is one pixel, so a quad needs four adjacent lanes — give each primitive
-    // a group of VX_FRAG_QUAD_LANES threads and launch enough CTAs to cover them.
-    vx_event_h launch_ev = nullptr;
-    {
-      uint32_t block_sz = (uint32_t)(num_threads * num_warps);
-      uint32_t grid0;
-      if (use_sw) {
-        uint32_t sw_threads = kernel_arg.num_prims * VX_FRAG_QUAD_LANES;
-        grid0 = (sw_threads + block_sz - 1) / block_sz;
-        if (grid0 == 0) grid0 = 1;
-      } else {
-        grid0 = 0;   // grid-less kick (push dispatch)
+      // configure raster units
+      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_TBUF_ADDR, tilebuf_addr / 64, 0, nullptr, nullptr);  // block address
+      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_TILE_COUNT, num_tiles, 0, nullptr, nullptr);
+      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_PBUF_ADDR, primbuf_addr / 64, 0, nullptr, nullptr);  // block address
+      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_PBUF_STRIDE, primbuf_stride, 0, nullptr, nullptr);
+      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_SCISSOR_X, (dst_width << 16) | 0, 0, nullptr, nullptr);
+      vx_enqueue_dcr_write(queue, VX_DCR_RASTER_SCISSOR_Y, (dst_height << 16) | 0, 0, nullptr, nullptr);
+
+      // RASTER dispatch v2 (push, HW path only): stage the FS args and program the
+      // fragment-dispatch descriptor (FS entry PC + args pointer). The work
+      // distributor launches one fragment warp per covered-quad wave on-device.
+      if (!use_sw) {
+        if (frag_arg_buffer == nullptr) {
+          RT_CHECK(vx_buffer_create(device, sizeof(kernel_arg), VX_MEM_READ, &frag_arg_buffer));
+          RT_CHECK(vx_buffer_address(frag_arg_buffer, &frag_arg_addr));
+        }
+        RT_CHECK(vx_enqueue_write(queue, frag_arg_buffer, 0, &kernel_arg, sizeof(kernel_arg), 0, nullptr, nullptr));
+        uint64_t frag_entry = 0;
+        RT_CHECK(vx_kernel_address(kernel, &frag_entry));
+        vx_enqueue_dcr_write(queue, VX_DCR_RASTER_FRAG_ENTRY_LO, (uint32_t)(frag_entry & 0xffffffff), 0, nullptr, nullptr);
+        vx_enqueue_dcr_write(queue, VX_DCR_RASTER_FRAG_ENTRY_HI, (uint32_t)(frag_entry >> 32), 0, nullptr, nullptr);
+        vx_enqueue_dcr_write(queue, VX_DCR_RASTER_FRAG_PARAM_LO, (uint32_t)(frag_arg_addr & 0xffffffff), 0, nullptr, nullptr);
+        vx_enqueue_dcr_write(queue, VX_DCR_RASTER_FRAG_PARAM_HI, (uint32_t)(frag_arg_addr >> 32), 0, nullptr, nullptr);
       }
-      uint32_t grid[1]  = { grid0 };
-      uint32_t block[1] = { block_sz };
-      std::cout << "start device (grid=" << grid[0]
-                << ", block=" << block[0] << ")" << std::endl;
-      vx_launch_info_t li = {};
-      li.struct_size  = sizeof(li);
-      li.kernel       = kernel;
-      li.args_host    = &kernel_arg;
-      li.args_size    = sizeof(kernel_arg);
-      li.ndim         = 1;
-      li.grid_dim[0]  = grid[0];
-      li.block_dim[0] = block[0];
-      RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &launch_ev));
+
+      auto time_start = std::chrono::high_resolution_clock::now();
+
+      // HW path: grid-less kick (grid_dim=0 → no host warps; the armed raster work
+      // distributor injects the fragment warps and sustains the run). SW path: one
+      // lane is one pixel, so a quad needs four adjacent lanes — give each primitive
+      // a group of VX_FRAG_QUAD_LANES threads and launch enough CTAs to cover them.
+      vx_event_h launch_ev = nullptr;
+      {
+        uint32_t block_sz = (uint32_t)(num_threads * num_warps);
+        uint32_t grid0;
+        if (use_sw) {
+          uint32_t sw_threads = kernel_arg.num_prims * VX_FRAG_QUAD_LANES;
+          grid0 = (sw_threads + block_sz - 1) / block_sz;
+          if (grid0 == 0) grid0 = 1;
+        } else {
+          grid0 = 0;   // grid-less kick (push dispatch)
+        }
+        uint32_t grid[1]  = { grid0 };
+        uint32_t block[1] = { block_sz };
+        std::cout << "start device (grid=" << grid[0]
+                  << ", block=" << block[0] << ")" << std::endl;
+        vx_launch_info_t li = {};
+        li.struct_size  = sizeof(li);
+        li.kernel       = kernel;
+        li.args_host    = &kernel_arg;
+        li.args_size    = sizeof(kernel_arg);
+        li.ndim         = 1;
+        li.grid_dim[0]  = grid[0];
+        li.block_dim[0] = block[0];
+        RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &launch_ev));
+      }
+
+      // wait for completion
+      std::cout << "wait for completion" << std::endl;
+      RT_CHECK(vx_event_wait_value(launch_ev, 1, VX_TIMEOUT_INFINITE));
+      vx_event_release(launch_ev);
+
+      auto time_end = std::chrono::high_resolution_clock::now();
+      double elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(time_end - time_start).count();
+      printf("Elapsed time: %lg ms\n", elapsed);
     }
-
-    // wait for completion
-    std::cout << "wait for completion" << std::endl;
-    RT_CHECK(vx_event_wait_value(launch_ev, 1, VX_TIMEOUT_INFINITE));
-    vx_event_release(launch_ev);
-
-    auto time_end = std::chrono::high_resolution_clock::now();
-    double elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(time_end - time_start).count();
-    printf("Elapsed time: %lg ms\n", elapsed);
 
   }
 
@@ -327,6 +338,9 @@ int render(const CGLTrace& trace) {
       RT_CHECK(vx_enqueue_read(queue, dst_pixels.data(), color_buffer, 0, cbuf_size, 0, nullptr, &read_ev));
       RT_CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
       vx_event_release(read_ev);
+    }
+    for (uint32_t i = 0; i < cbuf_size / 4; ++i) {
+      stale_pixels += (reinterpret_cast<const uint32_t*>(dst_pixels.data())[i] == STALE_COLOR);
     }
     auto bits = dst_pixels.data() + (dst_height-1) * cbuf_pitch;
     RT_CHECK(SaveImage(output_file, FORMAT_A8R8G8B8, bits, dst_width, dst_height, -cbuf_pitch));
@@ -368,7 +382,17 @@ int main(int argc, char *argv[]) {
   // load kernel module
   std::cout << "load kernel module" << std::endl;
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
-  RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
+  // Back-to-back draws run the shader that checks each draw ran its startup,
+  // which the kernel holds only when built with GFX_RASTER_REDRAW.
+  if (num_draws > 1) {
+    if (vx_module_get_kernel(module_, "redraw_main", &kernel) != 0) {
+      std::cout << "Error: -n needs the kernel built with -DGFX_RASTER_REDRAW" << std::endl;
+      cleanup();
+      return -1;
+    }
+  } else {
+    RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
+  }
 
   cbuf_stride = 4;
   cbuf_pitch  = dst_width * cbuf_stride;
@@ -407,6 +431,11 @@ int main(int argc, char *argv[]) {
   // cleanup
   std::cout << "cleanup" << std::endl;
   cleanup();
+
+  if (stale_pixels != 0) {
+    std::cout << "FAILED! " << stale_pixels << " pixels shaded by a lane that skipped its draw's startup." << std::endl;
+    return 1;
+  }
 
   if (strcmp (output_file, "") != 0 && reference_file) {
     auto reference_file_s = resolve_path(reference_file, ASSETS_PATHS);

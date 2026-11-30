@@ -168,7 +168,7 @@ public:
     frag_param_ = frag_param;
   }
 
-  void frame_kick() {
+  void frame_kick(uint8_t ctx_id) {
     // Delegated draw launch from the device KMU: the launch follows the draw's
     // whole DCR sequence, so the producer config and FS descriptor are
     // complete. Prime the one-shot arm request; tick() arms the owned
@@ -176,6 +176,7 @@ public:
     // from the draw's own grid-less launch, so a stale request can never
     // re-arm a later draw's compute front end.
     arm_pending_ = true;
+    kick_ctx_id_ = ctx_id;
   }
 
   void on_fwd_done(const FwdDone& msg) {
@@ -231,7 +232,7 @@ public:
         frag_armed_ = true;
         fwd_live_ = cores_per_cluster_;
         for (uint32_t c = 0; c < cores_per_cluster_; ++c) {
-          simobject_->fwd_arm_out.at(c).send({Word(frag_entry_), Word(frag_param_)});
+          simobject_->fwd_arm_out.at(c).send({Word(frag_entry_), Word(frag_param_), kick_ctx_id_});
         }
       }
     }
@@ -1019,6 +1020,9 @@ private:
   // because those launches carry non-empty grids and produce no kick.
   bool                       arm_pending_ = false;
   bool                       frag_armed_  = false;
+  // The draw's launch context, from its kick; every fragment launch of the
+  // draw belongs to it.
+  uint8_t                    kick_ctx_id_ = 0;
   // Distributors still armed this draw (counted down by done-link reports).
   uint32_t                   fwd_live_    = 0;
 
@@ -1077,9 +1081,11 @@ RasterCore::RasterCore(const SimContext& ctx, const char* name, Cluster* cluster
   , rcache_rsp_in(this, kRcacheNumReqs, 2)
   , fwd_arm_out(NUM_SOCKETS * VX_CFG_SOCKET_SIZE, this)
   , fwd_done_in(this)
+  , kick_in(this)
 {
   impl_ = new Impl(this, cluster);
   fwd_done_in.bind(this, &RasterCore::on_fwd_done);
+  kick_in.bind(this, &RasterCore::on_frame_kick);
 }
 
 RasterCore::~RasterCore() {
@@ -1089,6 +1095,7 @@ RasterCore::~RasterCore() {
 void RasterCore::on_reset() { impl_->reset(); }
 void RasterCore::on_tick()  { impl_->tick(); }
 void RasterCore::on_fwd_done(const FwdDone& msg) { impl_->on_fwd_done(msg); }
+void RasterCore::on_frame_kick(const FrameKick& msg) { impl_->frame_kick(msg.ctx_id); }
 
 int RasterCore::dcr_write(uint32_t addr, uint32_t value) {
   return impl_->dcr_write(addr, value);
@@ -1100,10 +1107,6 @@ void RasterCore::om_dcr_snoop(uint32_t addr, uint32_t value) {
 
 void RasterCore::set_frag_descriptor(uint64_t frag_entry, uint64_t frag_param) {
   impl_->set_frag_descriptor(frag_entry, frag_param);
-}
-
-void RasterCore::frame_kick() {
-  impl_->frame_kick();
 }
 
 const RasterCore::PerfStats& RasterCore::perf_stats() const {

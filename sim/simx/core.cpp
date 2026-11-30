@@ -1628,7 +1628,7 @@ void Core::on_gbar_resume(const GbarResume& msg) {
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
 void Core::on_fwd_arm(const FwdArm& msg) {
-  impl_->scheduler()->fwd_arm(msg.frag_entry, msg.frag_param);
+  impl_->scheduler()->fwd_arm(msg.frag_entry, msg.frag_param, msg.ctx_id);
 }
 #endif
 

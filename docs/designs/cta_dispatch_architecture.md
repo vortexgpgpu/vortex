@@ -183,7 +183,7 @@ envelope plus a `kind`-discriminated union:
 | `kind` | the `args` discriminant |
 | `PC`, `entry` | program image PC and kernel entry PC |
 | `param` | kargs pointer |
-| `ctx_id` | 8-bit launch identity, bumped every `start` |
+| `ctx_id` | 8-bit launch identity, bumped every `start`, compute or draw; a draw's fragment launches carry their draw's |
 | `aligned_lmem_size` | per-CTA LMEM footprint, rounded to `LMEM_SLOT_ALIGN` |
 
 `args.compute` ([`:735-744`](../../hw/rtl/VX_gpu_pkg.sv#L735)) carries
@@ -301,6 +301,10 @@ CTAs and forwards the frame kick to the raster engines over
 until every engine acknowledges, so the launch fence always observes the
 frame; with no raster engines it self-completes. Hence
 `busy = running | raster_start_r` ([`VX_kmu.sv:371`](../../hw/rtl/VX_kmu.sv#L371)).
+A draw is a launch like any other: its `start` takes the next `ctx_id`, and
+the kick carries it to every engine, whose fragment launches stamp it into
+their envelopes (`VX_raster_launch`). Two draws of the same fragment shader
+are therefore two contexts at the dispatcher (§5.6).
 
 ---
 
@@ -625,7 +629,10 @@ is tracked per **lane**, not per warp (`warp_init_lanes_r`), and
 per slot — off the `warp_id_n` path, so the encoder still feeds only a 1-bit
 mux. A new `ctx_id` clears the whole record, which is why the identity is
 keyed on the **launch id and not the PC**: relaunching the same kernel is
-still a distinct context.
+still a distinct context. The same holds for draws: each draw's fragment
+launches carry that draw's `ctx_id` (§3.2), so a lane that ran the previous
+draw's fragments reruns the stub and starts the next draw with fresh
+thread-local state.
 
 The scheduler consumes it as:
 

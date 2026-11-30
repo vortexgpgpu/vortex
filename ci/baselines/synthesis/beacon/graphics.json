@@ -6,7 +6,7 @@
     "dut": "gfx",
     "result": {
       "bram": 183.5,
-      "build_time_s": 120,
+      "build_time_s": 125,
       "deep_endpoints": 1697,
       "deepest_paths": [
         "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/g1_idx.d[4]",
@@ -21,17 +21,17 @@
         "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[31]"
       ],
       "dsp": 1140,
-      "endpoints": 279953,
+      "endpoints": 279961,
       "env": {
         "beacon": "beacon 4060e3af4",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 355333,
+      "ff": 355341,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 304849,
+      "lut": 304879,
       "lutram": 18012,
       "max_levels": 19,
       "pred_fmax_mhz": 264.7,
@@ -180,7 +180,7 @@
     "dut": "gfxvm",
     "result": {
       "bram": 183.5,
-      "build_time_s": 120,
+      "build_time_s": 130,
       "deep_endpoints": 1848,
       "deepest_paths": [
         "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/g1_idx.d[4]",
@@ -195,17 +195,17 @@
         "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[31]"
       ],
       "dsp": 1140,
-      "endpoints": 294617,
+      "endpoints": 294625,
       "env": {
         "beacon": "beacon 4060e3af4",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 370189,
+      "ff": 370197,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 316194,
+      "lut": 316213,
       "lutram": 18450,
       "max_levels": 19,
       "pred_fmax_mhz": 255.6,
@@ -443,7 +443,7 @@
     "dut": "raster",
     "result": {
       "bram": 8.0,
-      "build_time_s": 15,
+      "build_time_s": 10,
       "deep_endpoints": 49,
       "deepest_paths": [
         "14  raster_core/raster_dcr/dcrs[0] -> raster_core/raster_mem/mem_req_addr.d[24]",
@@ -465,10 +465,10 @@
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 10895,
+      "ff": 10903,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 8168,
+      "lut": 8170,
       "lutram": 666,
       "max_levels": 14,
       "pred_fmax_mhz": 332.9,

@@ -57,7 +57,13 @@ public:
   // core that frees a slot sooner.
   static constexpr uint32_t LAUNCH_CREDITS = 2;
 
-  Kmu(const SimContext& ctx, const char* name, uint32_t num_cores);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // Per-cluster draw kicks: a grid-less start sends its context to every
+  // raster engine.
+  std::vector<SimEventLink<FrameKick>> kick_out;
+#endif
+
+  Kmu(const SimContext& ctx, const char* name, uint32_t num_cores, uint32_t num_clusters);
 
   void dcr_write(uint32_t addr, uint32_t value);
 
@@ -69,7 +75,7 @@ public:
   bool running() const { return running_; }
 
   // A grid-less launch is a delegated draw launch: the KMU walks no CTAs and
-  // the processor forwards the frame kick to the raster engines.
+  // kicks the raster engines instead.
   bool launch_delegated() const {
     return !(grid_dim_[0] && grid_dim_[1] && grid_dim_[2]);
   }
