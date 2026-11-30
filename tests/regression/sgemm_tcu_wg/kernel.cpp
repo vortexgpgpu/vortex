@@ -38,6 +38,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto smem   = reinterpret_cast<ctx::input_t *>(__local_mem());
   auto A_smem = smem;
   auto B_smem = smem + cta_M * lda;
+#if B_RELAUNCH
+  B_smem += arg->b_shift;
+#endif
 
   ctx::fragment_acc fragC;
   ctx::fill_fragment(fragC, 0);

@@ -146,6 +146,34 @@ tests:
   args: -m 128 -n 128 -k 32
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DSMEM_PAD_BYTES=64 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# Two launches of one CTA in one device session, the second with its B tile one
+# B row short of a B tile further on: its first B row is the one the first
+# launch's last B fetch was keyed on. XLEN 32 only: the test needs a B row that
+# is one LMEM bank row (at XLEN 64 a bank row holds two).
+- id: sgemm_tcu_wg-b-relaunch
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  xlen:
+  - 32
+  app: sgemm_tcu_wg
+  args: -m 32 -n 8 -k 64
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_SS -DB_RELAUNCH=1 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# The same with A from registers: the warps of a WGMMA reach the B buffer at
+# different steps.
+- id: sgemm_tcu_wg-b-relaunch-rs
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  xlen:
+  - 32
+  app: sgemm_tcu_wg
+  args: -m 32 -n 8 -k 64
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_RS -DB_RELAUNCH=1 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 
 - id: sgemm_tcu_wg_sp-1
   via: blackbox
