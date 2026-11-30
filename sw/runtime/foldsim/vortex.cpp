@@ -760,8 +760,8 @@ private:
       if (!failed_ && command(FOLDSIM_CMD_START, 0, 0) == 0)
         launch_start_ = std::chrono::steady_clock::now();
     };
-    // A failed device reads idle, so the launch ends; the access after it
-    // reports the failure.
+    // A failed device reads idle, so the launch ends (busy_from_start below);
+    // the access after it reports the failure.
     h.vortex_busy = [this]() -> bool {
       uint32_t s = 0;
       if (failed_ || status(&s) != 0 || mem_error(s))
@@ -777,6 +777,13 @@ private:
       poll_backoff(busy);
       return busy;
     };
+    // The shell's busy covers a queued start the target has not yet answered
+    // with busy, so it holds from the command until the kernel is done. The
+    // target runs between two status reads -- on the card while the host is
+    // off the CPU or across a PCIe round trip, in-process for the kernel cycles
+    // each register access costs -- and a short kernel can be done by the
+    // first.
+    h.busy_from_start = true;
 #ifdef VX_CFG_VM_ENABLE
     h.mmu_fault_report = true;
 #endif

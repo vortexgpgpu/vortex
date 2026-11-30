@@ -99,6 +99,16 @@ public:
         // before retiring the CMD_LAUNCH.
         std::function<bool()> vortex_busy;
 
+        // vortex_busy() is true from the return of vortex_start() until the
+        // kernel is done, so the launch FSM waits only for it to fall. A
+        // backend whose kernel can start and end between two busy polls sets
+        // it, and a rise it never sees would otherwise hold the launch -- and
+        // the ring -- forever: SimX's and rtlsim's async processor_.run(),
+        // done while the thread ticking the CP was off the CPU; FireSim's
+        // target, stepped a batch before each sample; foldsim's, running
+        // between two status reads; gem5's Vortex tick, ahead of the CP's.
+        bool busy_from_start = false;
+
         // Block until memory has acknowledged every write Vortex issued. A
         // full CMD_CACHE_FLUSH retires only then. Unset for a model whose
         // writes land as they are issued.

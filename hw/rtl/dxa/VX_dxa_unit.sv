@@ -32,6 +32,9 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     `UNUSED_VAR (execute_if.data.rs3_data)
 
     `STATIC_ASSERT((`VX_CFG_NUM_ALU_LANES >= 4), ("invalid parameter: NUM_ALU_LANES=%0d: the DXA descriptor is packed by WGATHER, which gathers within groups of 4 lanes, so the ALU must hold a whole group in one packet", `VX_CFG_NUM_ALU_LANES))
+    // One request per execute beat: a warp split into SFU packets or SIMD
+    // slices would issue one copy per beat.
+    `STATIC_ASSERT((`VX_CFG_NUM_SFU_LANES == `VX_CFG_NUM_THREADS), ("invalid parameter: the DXA issues a whole warp's copy per instruction, so it requires VX_CFG_NUM_SFU_LANES == VX_CFG_NUM_THREADS"))
 
     // Wgather-based layout (lane index = thread_id & 3):
     //   Lane 0: rs1=smem_addr, rs2=coord2
