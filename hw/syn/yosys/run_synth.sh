@@ -238,6 +238,22 @@ log "Writing $YS"
   fi
   for s in "${SRC_FILES[@]}"; do printf " %q" "$s"; done
   echo
+  # read_slang gives every instance of a black box the ports of the first one
+  # it meets, and hierarchy then resizes the others' connections to those
+  # widths, cutting a 512-bit read to 41 bits and the logic it feeds. Declaring
+  # the black box from its parameterized stub keeps each instance's own widths;
+  # the stub's localparams, which read_slang passes as parameters, are dropped.
+  if [[ -n "$BB_MODULES" ]]; then
+    for m in "${bbmods[@]}"; do
+      for s in "${SRC_FILES[@]}"; do
+        [[ "$(basename "$s")" == "$m.v" || "$(basename "$s")" == "$m.sv" ]] || continue
+        for lp in $(sed -n -E 's/^[[:space:]]*localparam[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\1/p' "$s"); do
+          printf "setparam -unset %q t:%q\n" "$lp" "$m"
+        done
+        printf "read_verilog -sv -lib %q\n" "$s"
+      done
+    done
+  fi
 
   printf "hierarchy -check -top %q\n" "$TOP"
   if [[ "$RUN_SYNTH" == "1" ]]; then

@@ -33,6 +33,8 @@ all:
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
 	$(MAKE) -C tfu_unit
+	$(MAKE) -C mem_req_pending
+	$(MAKE) -C cache_init_eq
 
 run:
 	$(MAKE) -C generic_queue run
@@ -69,12 +71,17 @@ run:
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
 	$(MAKE) -C tfu_unit run
+	$(MAKE) -C mem_req_pending run
+	$(MAKE) -C cache_init_eq run
 
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
 	$(MAKE) -C fma_unit run
 	$(MAKE) -C fdiv_unit run
 	$(MAKE) -C fsqrt_unit run
+	$(MAKE) -C fsqrt_unit clean
+	$(MAKE) -C fsqrt_unit run FLEN=64 LATENCY=32
+	$(MAKE) -C fsqrt_unit clean
 	$(MAKE) -C fcvt_unit run
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C fdivsqrt_unit clean
@@ -84,6 +91,24 @@ run-fpu:
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:
 	$(MAKE) -C tfu_unit run
+
+# VX_mem_req_pending against its definition, over input/output counts (NI:NO)
+# from one input to the widest arbiters, both of its forms (up to five inputs
+# and more).
+MEM_REQ_PENDING_SHAPES := 1:1 1:2 4:2 5:1 6:1 9:1 2:8 16:16 33:3 64:1
+run-mem-req-pending:
+	$(foreach s,$(MEM_REQ_PENDING_SHAPES),$(MAKE) -C mem_req_pending clean && \
+	  $(MAKE) -C mem_req_pending run NI=$(word 1,$(subst :, ,$(s))) NO=$(word 2,$(subst :, ,$(s))) &&) true
+	$(MAKE) -C mem_req_pending clean
+
+# VX_cache_init against its reference over input counts, with and without a
+# request crossbar, and as a write-back shared LLC.
+CACHE_INIT_CASES := NR=1 NR=3 NR=4 NR=16 NR=54 \
+                    NR=4+XBAR_SIZE=4 NR=54+XBAR_SIZE=4 NR=16+WRITEBACK=1+SHARED_LLC=1
+run-cache-init:
+	$(foreach c,$(CACHE_INIT_CASES),$(MAKE) -C cache_init_eq clean && \
+	  $(MAKE) -C cache_init_eq run $(subst +, ,$(c)) &&) true
+	$(MAKE) -C cache_init_eq clean
 
 # TCU FEDP datapath — executed per format so a tcu/tfr change is gated by CI.
 # Each format must enable its own RTL datapath (FP16-only is the default). Covers
@@ -240,3 +265,5 @@ clean:
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C tex_lerp clean
 	$(MAKE) -C tfu_unit clean
+	$(MAKE) -C mem_req_pending clean
+	$(MAKE) -C cache_init_eq clean
