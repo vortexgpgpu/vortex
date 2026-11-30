@@ -22,10 +22,9 @@ CONFIGS := $(if $(findstring -DWGMMA_RS,$(CONFIGS))$(findstring -DWGMMA_SS,$(CON
 endif
 
 # config.mk folded the profile in before this app appended its own flags; fold
-# again so an app flag replaces the profile's setting of the same knob.
-ifneq ($(strip $(PROFILE)),)
+# again so an app flag replaces the profile's or the caller's setting of the
+# same knob (an app's TLAS_DISABLE over a caller's TLAS_ENABLE).
 CONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --profile=$(PROFILE) --xlen=$(XLEN) --merge-configs --cflags='$(CONFIGS)')
-endif
 
 XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
 
