@@ -410,7 +410,9 @@ void CommandProcessor::tick_launch() {
         case LaunchState::Idle:        return;
         case LaunchState::PulseStart:
             if (hooks_.vortex_start) hooks_.vortex_start();
-            launch_state_ = LaunchState::WaitBusy;
+            // A backend busy from its start may be done by the next tick.
+            launch_state_ = hooks_.busy_from_start ? LaunchState::WaitDrain
+                                                   : LaunchState::WaitBusy;
             return;
         case LaunchState::WaitBusy:
             // Wait for Vortex to actually start.
