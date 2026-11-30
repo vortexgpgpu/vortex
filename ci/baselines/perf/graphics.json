@@ -1,8 +1,8 @@
 {
   "graphics:perf_gate-draw3d-mc:rtlsim": {
     "32": {
-      "cycles": 517338,
-      "instrs": 200238
+      "cycles": 517374,
+      "instrs": 200254
     },
     "app": "gfx_draw3d",
     "args": "-w 128 -h 128 -t box.cgltrace -r box_ref_128.png",
@@ -12,8 +12,8 @@
   },
   "graphics:perf_gate-draw3d-nt16:rtlsim": {
     "32": {
-      "cycles": 139072,
-      "instrs": 50917
+      "cycles": 139182,
+      "instrs": 50941
     },
     "app": "gfx_draw3d",
     "args": "-w 128 -h 128 -t box.cgltrace -r box_ref_128.png",
@@ -23,8 +23,8 @@
   },
   "graphics:perf_gate-draw3d-nt4:rtlsim": {
     "32": {
-      "cycles": 520421,
-      "instrs": 200238
+      "cycles": 520456,
+      "instrs": 200254
     },
     "app": "gfx_draw3d",
     "args": "-w 128 -h 128 -t box.cgltrace -r box_ref_128.png",

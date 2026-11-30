@@ -116,7 +116,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
 
     // Per-lane startup record: the stub derives each lane's stack from its hart id,
     // so a slot relaunched with lanes it has not run before must run it again.
-    reg [7:0]           cur_ctx_id_r;
+    reg [KMU_CTX_ID_BITS-1:0] cur_ctx_id_r;
     reg [`VX_CFG_NUM_WARPS-1:0][`VX_CFG_NUM_THREADS-1:0] warp_init_lanes_r;
 
     // -------------------------------------------------------------------------

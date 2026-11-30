@@ -1253,8 +1253,15 @@ struct WarpCtl {
 // Fragment-work-distributor control messages, carried on raster-core <-> core
 // event links.
 struct FwdArm {
-  Word frag_entry;
-  Word frag_param;
+  Word    frag_entry;
+  Word    frag_param;
+  uint8_t ctx_id;     // the draw's launch context
+};
+
+// The draw kick from the KMU to a cluster's raster engine: a grid-less launch
+// is a draw, and its fragment launches belong to the draw's context.
+struct FrameKick {
+  uint8_t ctx_id;
 };
 
 struct FwdDone {

@@ -64,6 +64,11 @@ public:
   std::vector<SimEventLink<FwdArm>>   fwd_arm_out;
   SimEventLink<FwdDone>               fwd_done_in;
 
+  // The KMU's draw kick (a grid-less launch), carrying the draw's launch
+  // context. It arrives after the draw's DCR sequence and after the per-launch
+  // reset, and arms the owned cores' fragment work distributors.
+  SimEventLink<FrameKick>             kick_in;
+
   RasterCore(const SimContext& ctx, const char* name, Cluster* cluster);
   virtual ~RasterCore();
 
@@ -82,11 +87,6 @@ public:
   // KMU descriptor); consumed when the delegated launch arms the frame.
   void set_frag_descriptor(uint64_t frag_entry, uint64_t frag_param);
 
-  // Frame kick — the KMU's delegated draw launch (grid-less kernel launch).
-  // Arrives after the draw's DCR sequence and after the per-launch reset;
-  // arms the owned cores' fragment work distributors on the next tick.
-  void frame_kick();
-
   const PerfStats& perf_stats() const;
 
 protected:
@@ -95,6 +95,7 @@ protected:
 
 private:
   void on_fwd_done(const FwdDone& msg);
+  void on_frame_kick(const FrameKick& msg);
 
   class Impl;
   Impl* impl_;

@@ -140,6 +140,7 @@ module VX_gfx_top import VX_gpu_pkg::*
     // Raster: draw kick in, merged fragment-launch stream out
     // -----------------------------------------------------------------------
     input  wire                     raster_launch_valid,
+    input  wire [KMU_CTX_ID_BITS-1:0] raster_launch_ctx_id,
     output wire                     raster_launch_ready,
 
     output wire                     kmu_valid,
@@ -827,7 +828,8 @@ module VX_gfx_top import VX_gpu_pkg::*
     assign raster_kmu_bus_if[0].ready = kmu_ready;
 
     VX_raster_launch_if raster_launch_if[1]();
-    assign raster_launch_if[0].valid = raster_launch_valid;
+    assign raster_launch_if[0].valid  = raster_launch_valid;
+    assign raster_launch_if[0].ctx_id = raster_launch_ctx_id;
     assign raster_launch_ready = raster_launch_if[0].ready;
 
     VX_mem_bus_if #(

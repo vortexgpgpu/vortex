@@ -136,3 +136,10 @@ tests:
     via: script
     run: "make -C hw/unittest/tfu_unit run"
     touches: [hw/rtl/tfu, hw/unittest/tfu_unit, sw/common/tfu.cpp, sw/common/tfu_tables.h]
+  # Consecutive launches, compute or draw, take consecutive 8-bit contexts
+  # through the wrap, and a draw's kick carries its launch's context even while
+  # an engine holds it off: no system test starts the 256 launches of a wrap.
+  - id: hw-kmu
+    via: script
+    run: "make -C hw/unittest/kmu run"
+    touches: [hw/rtl/VX_kmu.sv, hw/rtl/raster/VX_raster_launch_if.sv, hw/unittest/kmu]

@@ -207,12 +207,7 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     // A new launch is a new context: every slot owes the startup again. Keyed on
     // the launch id, not the PC, so relaunching the same kernel still re-inits.
     cur_kernel_pc_ = next.PC;
-    if (next.ctx_id != cur_ctx_id_) {
-      cur_ctx_id_ = next.ctx_id;
-      for (uint32_t i = 0; i < num_warps_; ++i) {
-        warp_init_lanes_[i].reset();
-      }
-    }
+    enter_ctx(next.ctx_id);
 
     // Accept the CTA into its slot; the pop returns the lane's credit and
     // the admission is reported back to the KMU's launch accounting.
@@ -310,6 +305,17 @@ void CtaDispatcher::warp_done(uint32_t wid) {
   // When the last warp of a CTA exits, its slot (and the LMEM region at
   // slot × stride) frees for reuse as the retirement lands — no in-order reclaim.
   retiring_.emplace_back(slot, SimPlatform::instance().cycles() + 3);
+}
+
+void CtaDispatcher::enter_ctx(uint8_t ctx_id) {
+  // Each accepted launch's context is compared with the last one; a change
+  // clears every slot's startup record.
+  if (ctx_id != cur_ctx_id_) {
+    cur_ctx_id_ = ctx_id;
+    for (uint32_t i = 0; i < num_warps_; ++i) {
+      warp_init_lanes_[i].reset();
+    }
+  }
 }
 
 bool CtaDispatcher::slot_needs_init(uint32_t wid, const ThreadMask& tmask) const {

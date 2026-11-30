@@ -25,7 +25,18 @@ module VX_kmu_top import VX_gpu_pkg::*;
     input  wire [VX_DCR_DATA_WIDTH-1:0]     dcr_req_data,
 
     // Start trigger: pulse high for one cycle to begin CTA dispatch
-    input  wire                             start
+    input  wire                             start,
+
+    // The launch context the KMU stamps on its CTAs
+    output wire [KMU_CTX_ID_BITS-1:0]       ctx_id,
+
+    // The draw kick (grid-less start), the context it carries, and the raster
+    // engines' ready, which the test holds off
+    output wire                             kick_valid,
+    output wire [KMU_CTX_ID_BITS-1:0]       kick_ctx_id,
+    input  wire                             kick_ready,
+
+    output wire                             busy
 );
 
     VX_kmu_bus_if kmu_bus_if();
@@ -37,10 +48,16 @@ module VX_kmu_top import VX_gpu_pkg::*;
     `UNUSED_VAR (kmu_bus_if.kind)
     `UNUSED_VAR (kmu_bus_if.eop)
     `UNUSED_VAR (kmu_bus_if.dest)
-    `UNUSED_VAR (kmu_bus_if.data)
+    kmu_req_t kmu_req;
+    assign kmu_req = kmu_req_t'(kmu_bus_if.data[$bits(kmu_req_t)-1:0]);
+    assign ctx_id  = kmu_req.ctx_id;
+    `UNUSED_VAR (kmu_req)
 
-    wire kmu_busy;
-    `UNUSED_VAR (kmu_busy)
+
+    VX_raster_launch_if raster_launch_if();
+    assign raster_launch_if.ready = kick_ready;
+    assign kick_valid  = raster_launch_if.valid;
+    assign kick_ctx_id = raster_launch_if.ctx_id;
 
     VX_kmu kmu (
         .clk           (clk),
@@ -50,7 +67,8 @@ module VX_kmu_top import VX_gpu_pkg::*;
         .dcr_req_addr  (dcr_req_addr),
         .dcr_req_data  (dcr_req_data),
         .start         (start),
-        .busy          (kmu_busy),
+        .busy          (busy),
+        .raster_launch_if (raster_launch_if),
         .kmu_bus_if    (kmu_bus_if)
     );
 

@@ -67,11 +67,15 @@ public:
 
   // Startup-stub bookkeeping for launches that do not come through step().
   // A fragment warp lands in the same slots as a compute CTA and owes the same
-  // per-lane startup, so it has to read and update this state rather than keep
-  // its own: a slot the compute path has already initialized must not run the
-  // stub again, and vice versa.
+  // per-lane startup, so it reads and updates this state rather than keep its
+  // own. Its draw is a launch of its own (enter_ctx with the draw's context),
+  // so a slot an earlier launch initialized runs the stub again, and the next
+  // fragment warp of the same draw in that slot does not.
   bool slot_needs_init(uint32_t wid, const ThreadMask& tmask) const;
   void mark_slot_inited(uint32_t wid, const ThreadMask& tmask);
+  // A launch of context `ctx_id` is accepted: a context other than the last
+  // one's clears every slot's startup record.
+  void enter_ctx(uint8_t ctx_id);
 
   // True while a CTA is being dispatched or waits in the launch lane.
   bool running() const {
