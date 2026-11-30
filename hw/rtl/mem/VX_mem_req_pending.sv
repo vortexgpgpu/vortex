@@ -26,13 +26,8 @@ module VX_mem_req_pending #(
     input wire [NUM_OUTPUTS-1:0] out_fire,
     output wire                  empty
 );
-    localparam INCRW = `CLOG2(NUM_INPUTS+1);
-    localparam DECRW = `CLOG2(NUM_OUTPUTS+1);
-    localparam SIZEW = `CLOG2(SIZE+1);
-
     // The handshakes usually end long ready chains, so they are registered
-    // before counting; the count then lags a cycle and empty adds back the
-    // registered handshakes, the same value on every cycle.
+    // before counting.
     reg [NUM_INPUTS-1:0]  in_fire_r;
     reg [NUM_OUTPUTS-1:0] out_fire_r;
     always @(posedge clk) begin
@@ -45,28 +40,73 @@ module VX_mem_req_pending #(
         end
     end
 
-    wire [INCRW-1:0] in_cnt;
-    wire [DECRW-1:0] out_cnt;
-    `POP_COUNT(in_cnt, in_fire_r);
-    `POP_COUNT(out_cnt, out_fire_r);
+    // Over a few inputs their count is one LUT and the sum after it is
+    // shallow. Over more, the count is a tree, and empty is kept to one
+    // compare after it.
+    if (NUM_INPUTS <= 5) begin : g_narrow
 
-    wire [SIZEW-1:0] size_lag;
-    VX_pending_size #(
-        .SIZE  (SIZE),
-        .INCRW (INCRW),
-        .DECRW (DECRW)
-    ) pending (
-        .clk       (clk),
-        .reset     (reset),
-        .incr      (in_cnt),
-        .decr      (out_cnt),
-        `UNUSED_PIN (empty),
-        `UNUSED_PIN (alm_empty),
-        `UNUSED_PIN (full),
-        `UNUSED_PIN (alm_full),
-        .size      (size_lag)
-    );
+        localparam INCRW = `CLOG2(NUM_INPUTS+1);
+        localparam DECRW = `CLOG2(NUM_OUTPUTS+1);
+        localparam SIZEW = `CLOG2(SIZE+1);
 
-    assign empty = ((SIZEW+1)'(size_lag) + (SIZEW+1)'(in_cnt)) == (SIZEW+1)'(out_cnt);
+        // the count lags a cycle and empty adds back the registered
+        // handshakes, the same value on every cycle
+        wire [INCRW-1:0] in_cnt;
+        wire [DECRW-1:0] out_cnt;
+        `POP_COUNT(in_cnt, in_fire_r);
+        `POP_COUNT(out_cnt, out_fire_r);
+
+        wire [SIZEW-1:0] size_lag;
+        VX_pending_size #(
+            .SIZE  (SIZE),
+            .INCRW (INCRW),
+            .DECRW (DECRW)
+        ) pending (
+            .clk       (clk),
+            .reset     (reset),
+            .incr      (in_cnt),
+            .decr      (out_cnt),
+            `UNUSED_PIN (empty),
+            `UNUSED_PIN (alm_empty),
+            `UNUSED_PIN (full),
+            `UNUSED_PIN (alm_full),
+            .size      (size_lag)
+        );
+
+        assign empty = ((SIZEW+1)'(size_lag) + (SIZEW+1)'(in_cnt)) == (SIZEW+1)'(out_cnt);
+
+    end else begin : g_wide
+
+        localparam FIREW = `CLOG2(NUM_INPUTS+NUM_OUTPUTS+1);
+        localparam HELDW = `CLOG2(SIZE+NUM_INPUTS+1);
+
+        `STATIC_ASSERT(NUM_OUTPUTS <= SIZE, ("invalid parameter: NUM_OUTPUTS=%0d > SIZE=%0d", NUM_OUTPUTS, SIZE))
+
+        // One count of the output fires and the inputs that did not fire:
+        // out - in + NUM_INPUTS, never negative, so no subtraction follows it.
+        wire [FIREW-1:0] fire_cnt;
+        `POP_COUNT(fire_cnt, {out_fire_r, ~in_fire_r});
+
+        // The count is registered as well, so the counter steps by registers
+        // alone; held, its next value, is the requests held before the
+        // registered handshakes plus NUM_INPUTS, from registers only.
+        reg [FIREW-1:0] fire_cnt_r;
+        reg [HELDW-1:0] held_r;
+        wire [HELDW-1:0] held = held_r + HELDW'(NUM_INPUTS) - HELDW'(fire_cnt_r);
+        always @(posedge clk) begin
+            if (reset) begin
+                fire_cnt_r <= FIREW'(NUM_INPUTS);
+                held_r     <= HELDW'(NUM_INPUTS);
+            end else begin
+                fire_cnt_r <= fire_cnt;
+                held_r     <= held;
+            end
+        end
+        `RUNTIME_ASSERT(held >= HELDW'(NUM_INPUTS), ("%t: more requests out than in", $time))
+
+        // held + in - out == 0 is held == fire_cnt: one compare after the count.
+        assign empty = (held == HELDW'(fire_cnt));
+
+    end
 
 endmodule
