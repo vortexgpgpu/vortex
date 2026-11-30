@@ -2494,7 +2494,10 @@ protected:
     for (auto &rr : rr_) {
       std::fill(rr.begin(), rr.end(), 0);
     }
-    collisions_ = 0;
+    // the MPM counters run from device reset: a launch keeps the count
+    if (!SimPlatform::instance().launch_resetting()) {
+      collisions_ = 0;
+    }
     for (auto& offer : offers_) {
       offer.valid = false;
       offer.withdrawing = false;
@@ -2651,7 +2654,7 @@ protected:
       if (this->offers_enabled() && offers_.at(b).held) {
         continue;
       }
-      bool granted = false;
+      uint64_t granted = 0;
       for (uint32_t sl = 0; sl < slices; ++sl) {
         uint32_t slice_want = want.at(b * slices + sl);
         if (slice_want == 0 || !this->can_put(0, b * slices + sl, b)) {
@@ -2669,15 +2672,38 @@ protected:
         }
         this->grant(b * slices + sl, b, sl * slice_ports + j, merged);
         rr = (j + 1) % size;
-        granted = true;
+        granted |= 1ull << (sl * slice_ports + j);
       }
-      if (granted) {
-        collisions_ += wants.at(b) - 1;
+      if (granted != 0) {
+        collisions_ += this->count_collisions(b, slices, slice_ports, granted);
       }
     }
     if (this->any_token()) {
       token_waiter_->tick_wake();
     }
+  }
+
+  // The RTL crossbar's count: a requesting port is a collision when a higher
+  // port wants the same bank and one of the two is granted this cycle.
+  uint32_t count_collisions(uint32_t b, uint32_t slices, uint32_t slice_ports, uint64_t granted) const {
+    uint32_t count = 0;
+    bool higher = false;
+    bool higher_granted = false;
+    for (uint32_t sl = slices; sl-- > 0;) {
+      uint32_t slice_want = want_.at(b * slices + sl);
+      for (uint32_t k = slice_ports; k-- > 0;) {
+        if (!(slice_want & (1u << k))) {
+          continue;
+        }
+        bool is_granted = (granted >> (sl * slice_ports + k)) & 1;
+        if (higher_granted || (higher && is_granted)) {
+          ++count;
+        }
+        higher = true;
+        higher_granted |= is_granted;
+      }
+    }
+    return count;
   }
 
   // Offer port i's request, with the ports merged into it, to bank b; the

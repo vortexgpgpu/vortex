@@ -165,6 +165,19 @@ tests:
   via: blackbox
   app: sgemm
   args: -n64
+# D-cache bank stalls on a 32-lane warp: SimX counts them as the RTL crossbar
+# does (a request is a collision when a higher port wants its bank and one of
+# the two is granted), from device reset.
+- id: parity-sgemm-bank-stalls
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32
+  flags: --perf=4
+  parity_counters:
+    prefix: "core0: dcache"
+    tolerance: [bank_st]
 # Softmax: elementwise exp + reduction (FPU + reduction traffic).
 - id: parity-softmax
   check: model_parity
