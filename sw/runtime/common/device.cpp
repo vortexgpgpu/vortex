@@ -1102,34 +1102,20 @@ vx_result_t Device::host_alloc(uint64_t size, HostMem* out) {
     uint64_t ca = 0;
     auto r = platform_->host_mem_alloc(size, &hp, &ca);
     if (r != VX_SUCCESS) return r;
-    HostMem hm{hp, ca, size};
-    {
-        std::lock_guard<std::mutex> g(mu_);
-        host_mems_[ca] = hm;
-    }
-    *out = hm;
+    *out = HostMem{hp, ca, size};
     return VX_SUCCESS;
 }
 
 void Device::host_free(uint64_t cp_addr) {
-    {
-        std::lock_guard<std::mutex> g(mu_);
-        host_mems_.erase(cp_addr);
-    }
     platform_->host_mem_free(cp_addr);
 }
 
 vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
                               uint64_t* out_addr) {
     if (!out_addr || size == 0) return VX_ERR_INVALID_VALUE;
-    if (flags & VX_MEM_HOST) {
-        // CP-visible host memory — the cp_addr doubles as the handle.
-        HostMem hm;
-        auto r = host_alloc(size, &hm);
-        if (r != VX_SUCCESS) return r;
-        *out_addr = hm.cp_addr;
-        return VX_SUCCESS;
-    }
+    // Neither the cores nor the CP's device-side DMA reach host memory, so a
+    // host-memory buffer could serve no kernel or copy.
+    if (flags & VX_MEM_HOST) return VX_ERR_INVALID_VALUE;
     // Under VM the page table is the protection structure, so a page must
     // belong to one buffer: two sub-page allocations sharing a page can
     // only carry one set of PTE permissions, and the second buffer would
@@ -1154,13 +1140,22 @@ vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
     // PTEs so the kernel's MMU and the CP DMA both translate it. vm_mgr_ is
     // non-null iff the device reported an MMU at vx_device_open.
     if (vm_mgr_) {
-        std::lock_guard<std::mutex> g(vm_mu_);
-        int rc = (flags & VX_MEM_PHYS)
+        const uint64_t pa = *out_addr;
+        int rc;
+        {
+            std::lock_guard<std::mutex> g(vm_mu_);
+            bool mapped = false;
+            rc = (flags & VX_MEM_PHYS)
                    ? vm_mgr_->install_identity_map(*out_addr, asize)
-                   : vm_mgr_->phy_to_virt_map(asize, out_addr, flags);
-        if (rc != 0) return VX_ERR_INVALID_VALUE;
-        if (!(flags & VX_MEM_PHYS)) {
-            vm_maps_[*out_addr] = asize;
+                   : vm_mgr_->phy_to_virt_map(asize, out_addr, flags, &mapped);
+            if (rc == 0 && mapped) {
+                vm_maps_[*out_addr] = asize;
+            }
+        }
+        if (rc != 0) {
+            std::lock_guard<std::mutex> g(mu_);
+            (from_pinned ? *pinned_mem_ : global_mem_).release(pa);
+            return VX_ERR_INVALID_VALUE;
         }
     }
     return VX_SUCCESS;
@@ -1197,23 +1192,49 @@ vx_result_t Device::mem_reserve(uint64_t addr, uint64_t size, uint32_t flags) {
     // VM: a reserved region sits at a caller-chosen PA — identity-map it
     // (VA == PA) so the kernel reaches it at the same address.
     if (vm_mgr_) {
-        std::lock_guard<std::mutex> g(vm_mu_);
-        if (vm_mgr_->install_identity_map(addr, asize) != 0)
+        int rc;
+        {
+            std::lock_guard<std::mutex> g(vm_mu_);
+            rc = vm_mgr_->install_identity_map(addr, asize);
+        }
+        if (rc != 0) {
+            std::lock_guard<std::mutex> g(mu_);
+            (in_pinned ? *pinned_mem_ : global_mem_).release(addr);
             return VX_ERR_INVALID_VALUE;
+        }
     }
     return VX_SUCCESS;
 }
 
-vx_result_t Device::mem_free(uint64_t addr) {
-    bool is_host;
-    {
-        std::lock_guard<std::mutex> g(mu_);
-        is_host = host_mems_.count(addr) != 0;
+vx_result_t Device::mem_place(uint64_t hint, uint64_t size, uint32_t flags,
+                              uint64_t* out_addr) {
+    if (!out_addr || size == 0) {
+        return VX_ERR_INVALID_VALUE;
     }
-    if (is_host) {
-        host_free(addr);
+    const uint64_t gran = vm_mgr_ ? uint64_t(VX_VM_PAGE_SIZE)
+                                  : uint64_t(CACHE_BLOCK_SIZE);
+    bool hint_free = (hint & (gran - 1)) == 0;
+    if (hint_free) {
+        const uint64_t asize = (size + gran - 1) & ~(gran - 1);
+        {
+            std::lock_guard<std::mutex> g(mu_);
+            hint_free = global_mem_.available(hint, asize);
+        }
+        if (hint_free && vm_mgr_) {
+            std::lock_guard<std::mutex> g(vm_mu_);
+            hint_free = vm_mgr_->identity_map_available(hint, asize);
+        }
+    }
+    // A concurrent allocation can still take the hint after the check; the
+    // reservation then fails and the range comes from the heap like a miss.
+    if (hint_free && this->mem_reserve(hint, size, flags) == VX_SUCCESS) {
+        *out_addr = hint;
         return VX_SUCCESS;
     }
+    return this->mem_alloc(size, flags, out_addr);
+}
+
+vx_result_t Device::mem_free(uint64_t addr) {
     // VM: `addr` is a VA — resolve to the PA the allocator handed out.
     vx_result_t committed = VX_SUCCESS;
     if (vm_mgr_) {

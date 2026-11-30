@@ -77,7 +77,10 @@ public:
   ~VMManager();
 
   int init();
-  int phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flags);
+  // *mapped tells whether the call installed a mapping the caller must undo
+  // with unmap(): false when the PA is reached untranslated or through the
+  // identity-mapped heap.
+  int phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flags, bool* mapped);
   bool need_trans(uint64_t dev_pAddr);
   uint64_t page_table_walk(uint64_t vAddr_bits);
   uint64_t map_p2v(uint64_t ppn, uint32_t flags);
@@ -86,6 +89,10 @@ public:
   // Install an identity (VA == PA) mapping covering [addr, addr + size).
   // Uses megapage PTEs where alignment + size permit, leaf PTEs otherwise.
   int install_identity_map(uint64_t addr, uint64_t size);
+
+  // Whether install_identity_map(addr, size) can take those VAs: they are
+  // unallocated, or inside a range already identity-mapped.
+  bool identity_map_available(uint64_t addr, uint64_t size);
 
   // Undo phy_to_virt_map for a freed buffer: clear its PTEs, forget its pages'
   // VAs and return the VA range, so neither outlives the physical pages.
@@ -103,7 +110,10 @@ public:
 
 private:
   uint8_t alloc_page_table(uint64_t* pt_addr);
-  int16_t update_page_table(uint64_t ppn, uint64_t vpn, uint32_t flag, uint8_t leaf_level = 0);
+  // *written_pte, when given, receives the address of a leaf PTE this call
+  // wrote (left untouched when an existing leaf already held the mapping).
+  int16_t update_page_table(uint64_t ppn, uint64_t vpn, uint32_t flag, uint8_t leaf_level = 0,
+                            uint64_t* written_pte = nullptr);
   // The PA of the base-page PTE that maps `va`, whose interior tables exist;
   // 0 when the walk does not reach a base-page entry.
   uint64_t leaf_pte_addr(uint64_t va);

@@ -49,6 +49,13 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
 - **Full-warp issue.** The DXA unit sends one request per execute beat, so it
   requires `NUM_SFU_LANES == NUM_THREADS` (hence `SIMD_WIDTH == NUM_THREADS`), as
   the RTU does: a narrower SFU or SIMD slice would issue one copy per packet.
+- **Multicast group limit.** `cta_mask` is the low 32 bits of rs2 lane 3 at
+  every XLEN, as `meta` and the coordinates are 32-bit fields: bit `r` names
+  the CTA `r` slots above the issuer, so a group spans at most
+  32 co-resident CTAs (`VX_DXA_MCAST_MAX_CTAS` in `vx_dxa.h`; CUDA's cluster limit is 16).
+  The RTL reads `min(NUM_WARPS, 32)` bits and zero-extends them to its
+  `NUM_WARPS`-wide receiver vector, so DXA builds and runs at any warp count,
+  including `NUM_WARPS > XLEN`; SimX and `vx_dxa_group_mask()` read the same bits.
 - **Descriptor** `dxa_desc_t`
   ([`VX_dxa_pkg.sv:54`](../../hw/rtl/dxa/VX_dxa_pkg.sv#L54)): `base_addr` +
   `meta` + packed tile sizes (`tile01/tile23/tile4`) + `cfill` +

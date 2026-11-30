@@ -303,14 +303,23 @@ inline void vx_dxa_issue_5d_multicast_wg(uint32_t desc_slot,
 namespace vortex {
 
 // num_members (= K, the cluster size / multicast group size) must be
-// supplied explicitly by the caller.
+// supplied explicitly by the caller, 1..VX_DXA_MCAST_MAX_CTAS.
+
+// A multicast names its receivers in the low 32 bits of rs2 lane 3 at every
+// XLEN (bit r = the issuer's CTA + r), so a group spans at most 32 CTAs.
+#define VX_DXA_MCAST_MAX_CTAS 32
+
+// The receiver mask of a K-member group; (1u << 32) is undefined in C++.
+inline uint32_t vx_dxa_group_mask(uint32_t num_members) {
+  return (num_members >= 32) ? ~0u : ((1u << num_members) - 1u);
+}
 
 class dxa_multicast_1d {
 public:
   dxa_multicast_1d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }
@@ -336,7 +345,7 @@ public:
   dxa_multicast_2d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }
@@ -363,7 +372,7 @@ public:
   dxa_multicast_3d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }
@@ -391,7 +400,7 @@ public:
   dxa_multicast_4d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }
@@ -420,7 +429,7 @@ public:
   dxa_multicast_5d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }

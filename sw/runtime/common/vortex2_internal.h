@@ -21,6 +21,7 @@
 #include <VX_types.h>   // VX_MEM_IO_COUT_* (console stream-ring layout)
 #include <mem_alloc.h>  // MemoryAllocator — device-memory allocator (common core)
 #include <vm.h>         // VMManager — virtual memory (empty when VM disabled)
+#include <vxbin.h>      // VxImage — parsed .vxbin device image
 
 #include <atomic>
 #include <chrono>
@@ -299,9 +300,9 @@ public:
     // The CP's VX_cp_dma engine performs the transfer; the host only
     // appends the descriptor to the ring. cp_submit_mem_copy moves
     // device->device directly. cp_submit_mem_write stages `host_src`
-    // into a VX_MEM_HOST buffer and posts CMD_MEM_WRITE (host->device);
-    // cp_submit_mem_read posts CMD_MEM_READ (device->host) into a
-    // VX_MEM_HOST buffer and copies it back to `host_dst`. Synchronous.
+    // into CP-visible host memory and posts CMD_MEM_WRITE (host->device);
+    // cp_submit_mem_read posts CMD_MEM_READ (device->host) into CP-visible
+    // host memory and copies it back to `host_dst`. Synchronous.
     vx_result_t cp_submit_mem_copy (uint64_t dst, uint64_t src, uint64_t size);
     // `llc_clean`: the last-level cache holds no line of the destination, so
     // the write needs no cache flush ahead of it.
@@ -345,10 +346,13 @@ public:
 
     // ----- Device-memory allocation (common-core allocator) -----
     // The CP is the sole DMA engine, so a device buffer is pure host-side
-    // address bookkeeping in a MemoryAllocator the Device owns. The
-    // VX_MEM_HOST flag routes to platform host memory instead.
+    // address bookkeeping in a MemoryAllocator the Device owns.
     vx_result_t mem_alloc  (uint64_t size, uint32_t flags, uint64_t* out_addr);
     vx_result_t mem_reserve(uint64_t addr, uint64_t size, uint32_t flags);
+    // Allocates at `hint` when that range is free (reserved as mem_reserve
+    // does), else anywhere mem_alloc would.
+    vx_result_t mem_place  (uint64_t hint, uint64_t size, uint32_t flags,
+                            uint64_t* out_addr);
     vx_result_t mem_free   (uint64_t addr);
     vx_result_t memory_info(uint64_t* out_free, uint64_t* out_used);
 
@@ -410,11 +414,10 @@ private:
                                bool llc_clean = false);
 
     // ----- CP-visible host memory (command ring + DMA staging) -----
-    // host_alloc wraps platform()->host_mem_alloc and records the region
-    // so cp_addr -> host_ptr lookups and host_free work.
+    // host_alloc wraps platform()->host_mem_alloc.
     struct HostMem {
         void*    host_ptr = nullptr;   // CPU pointer (runtime memcpy's here)
-        uint64_t cp_addr  = 0;         // device-side address the CP DMAs
+        uint64_t cp_addr  = 0;         // address the CP's host port reaches
         uint64_t size     = 0;
     };
     vx_result_t host_alloc(uint64_t size, HostMem* out);
@@ -442,8 +445,6 @@ private:
     std::unique_ptr<vortex::MemoryAllocator> pinned_mem_;
     uint64_t                       pinned_size_ = 0;
     uint64_t                       pinned_base_ = 0;
-    // Live CP-visible host regions, keyed by cp_addr.
-    std::map<uint64_t, HostMem>    host_mems_;
 
     // Lazily-loaded device/ISA caps words (read once from the CP regfile).
     uint64_t                       dev_caps_     = 0;
@@ -554,6 +555,9 @@ public:
                                Buffer** out);
     static vx_result_t reserve(Device* dev, uint64_t address, uint64_t size,
                                uint32_t flags, Buffer** out);
+    // At `hint` when that range is free, else anywhere (Device::mem_place).
+    static vx_result_t place  (Device* dev, uint64_t hint, uint64_t size,
+                               uint32_t flags, Buffer** out);
 
     Device*  device()      { return device_; }
     uint64_t dev_address() const { return dev_addr_; }
@@ -613,6 +617,11 @@ public:
     static vx_result_t load_file (Device* dev, const char* path, Module** out);
     static vx_result_t load_bytes(Device* dev, const void* bytes, size_t size,
                                   Module** out);
+
+    // Allocate, rebase and upload a parsed image (with its harts' TLS blocks)
+    // into a new buffer; *out_base is the address the image runs at.
+    static vx_result_t place_image(Device* dev, const vortex::VxImage& img,
+                                   Buffer** out_image, uint64_t* out_base);
 
     Device*  device()      { return device_; }
     Buffer*  image()       { return image_; }
