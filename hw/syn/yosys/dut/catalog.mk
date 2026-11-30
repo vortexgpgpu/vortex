@@ -9,7 +9,7 @@
 # synthesizes, so both gates measure the same modules and a divergence between
 # them is meaningful rather than an artefact of two DUT lists.
 
-DUTS := cache core lmem tcu gfx gfxvm tex raster om rtu dxa tfu vm tensor top vortex
+DUTS := cache core cp_dma lmem tcu gfx gfxvm tex raster om rtu dxa tfu vm tensor top vortex
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -21,6 +21,10 @@ cache_CFG := -DVX_CFG_EXT_A_ENABLE
 core_TOP := VX_core_top
 core_INC := -I$(UNITTEST_DIR)/core
 core_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
+
+cp_dma_TOP := VX_cp_dma_top
+cp_dma_INC := -I$(VORTEX_HOME)/hw/rtl/cp -I$(UNITTEST_DIR)/cp_dma
+cp_dma_CFG :=
 
 # Warp-wide local memory at the configured core shape; its gate builds set the
 # shape, as the Xilinx lmem DUT's do.

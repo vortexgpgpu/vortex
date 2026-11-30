@@ -44,6 +44,18 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_synth_gate_ref.py"
     touches: [ci/synth_gate.py, ci/test_synth_gate_ref.py]
+  # The command processor's DMA engine: byte-granular copies at every source
+  # and destination alignment, across 4 KB chunks, under stalls, late host
+  # visibility and a one-request port, without and with VM translation; and
+  # its cycles, row by row, equal to the C++ engine model's and, on aligned
+  # rows, not above the line-granular engine model's. Only the xrt path runs
+  # this RTL in a system test.
+  - id: hw-cp-dma
+    via: script
+    run: >-
+      make -C hw/unittest/cp_dma clean && make -C hw/unittest/cp_dma run-ci &&
+      make -C hw/unittest/cp_dma clean && make -C hw/unittest/cp_dma run-ci CONFIGS=-DVX_CFG_VM_ENABLE
+    touches: [hw/rtl/cp/VX_cp_dma.sv, hw/rtl/cp/VX_cp_pkg.sv, hw/unittest/cp_dma]
   # SimX's two TLB miss stations (core L1 TLB -> shared TLB, shared TLB ->
   # walker) issue round-robin, as the RTL's do. Each allocates its lowest free
   # entry, so with its output backed up a freed low entry refills before the
