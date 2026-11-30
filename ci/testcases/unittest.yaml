@@ -64,6 +64,15 @@ tests:
     via: script
     run: "make -C tests/unittest/cache_flush run"
     touches: [sim/simx/mem, tests/unittest/cache_flush]
+  # A lazy-fetch refetch that lands behind an older fill evicting its line
+  # must see the eviction and retry as a plain fill: its chain may not replay
+  # into the absent sector, and no request may take an MSHR slot an admitted
+  # request reserved. Needs a refetch right behind a victimizing fill, which
+  # no system test produces on demand.
+  - id: simx-cache-replay-evict
+    via: script
+    run: "make -C tests/unittest/cache_replay_evict run"
+    touches: [sim/simx/mem, tests/unittest/cache_replay_evict]
   # FPU arithmetic units (VX_fma/fdiv/fsqrt/fcvt/fdivsqrt): the `hw` lane above only
   # builds the unit tests; this lane executes them so a softfloat-divergent
   # regression actually fails CI (each driver checks bit-exact result+fflags over
