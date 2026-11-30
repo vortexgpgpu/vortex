@@ -1102,34 +1102,20 @@ vx_result_t Device::host_alloc(uint64_t size, HostMem* out) {
     uint64_t ca = 0;
     auto r = platform_->host_mem_alloc(size, &hp, &ca);
     if (r != VX_SUCCESS) return r;
-    HostMem hm{hp, ca, size};
-    {
-        std::lock_guard<std::mutex> g(mu_);
-        host_mems_[ca] = hm;
-    }
-    *out = hm;
+    *out = HostMem{hp, ca, size};
     return VX_SUCCESS;
 }
 
 void Device::host_free(uint64_t cp_addr) {
-    {
-        std::lock_guard<std::mutex> g(mu_);
-        host_mems_.erase(cp_addr);
-    }
     platform_->host_mem_free(cp_addr);
 }
 
 vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
                               uint64_t* out_addr) {
     if (!out_addr || size == 0) return VX_ERR_INVALID_VALUE;
-    if (flags & VX_MEM_HOST) {
-        // CP-visible host memory — the cp_addr doubles as the handle.
-        HostMem hm;
-        auto r = host_alloc(size, &hm);
-        if (r != VX_SUCCESS) return r;
-        *out_addr = hm.cp_addr;
-        return VX_SUCCESS;
-    }
+    // Neither the cores nor the CP's device-side DMA reach host memory, so a
+    // host-memory buffer could serve no kernel or copy.
+    if (flags & VX_MEM_HOST) return VX_ERR_INVALID_VALUE;
     // Under VM the page table is the protection structure, so a page must
     // belong to one buffer: two sub-page allocations sharing a page can
     // only carry one set of PTE permissions, and the second buffer would
@@ -1205,15 +1191,6 @@ vx_result_t Device::mem_reserve(uint64_t addr, uint64_t size, uint32_t flags) {
 }
 
 vx_result_t Device::mem_free(uint64_t addr) {
-    bool is_host;
-    {
-        std::lock_guard<std::mutex> g(mu_);
-        is_host = host_mems_.count(addr) != 0;
-    }
-    if (is_host) {
-        host_free(addr);
-        return VX_SUCCESS;
-    }
     // VM: `addr` is a VA — resolve to the PA the allocator handed out.
     vx_result_t committed = VX_SUCCESS;
     if (vm_mgr_) {

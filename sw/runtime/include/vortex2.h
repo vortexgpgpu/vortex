@@ -124,11 +124,9 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_MEM_PIN_MEMORY           0x4
 // Allocation returns a PHYSICAL device address (no VA translation).
 #define VX_MEM_PHYS                 0x8
-// Allocate the buffer in host memory (the platform slave-bridge / Host
-// Memory Access aperture) so the Command Processor's host-memory master
-// (m_axi_host) can reach it — used for the CP command ring and for
-// host<->device DMA staging. Backends without a real host/device memory
-// split (simx, rtlsim, gem5) ignore this flag.
+// Reserved: host memory reachable only by the Command Processor's host port,
+// which the runtime allocates itself for the command ring and DMA staging.
+// Neither kernels nor device copies reach it, so buffer creation rejects it.
 #define VX_MEM_HOST                 0x10
 
 // ============================================================================

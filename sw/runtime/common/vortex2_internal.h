@@ -299,9 +299,9 @@ public:
     // The CP's VX_cp_dma engine performs the transfer; the host only
     // appends the descriptor to the ring. cp_submit_mem_copy moves
     // device->device directly. cp_submit_mem_write stages `host_src`
-    // into a VX_MEM_HOST buffer and posts CMD_MEM_WRITE (host->device);
-    // cp_submit_mem_read posts CMD_MEM_READ (device->host) into a
-    // VX_MEM_HOST buffer and copies it back to `host_dst`. Synchronous.
+    // into CP-visible host memory and posts CMD_MEM_WRITE (host->device);
+    // cp_submit_mem_read posts CMD_MEM_READ (device->host) into CP-visible
+    // host memory and copies it back to `host_dst`. Synchronous.
     vx_result_t cp_submit_mem_copy (uint64_t dst, uint64_t src, uint64_t size);
     // `llc_clean`: the last-level cache holds no line of the destination, so
     // the write needs no cache flush ahead of it.
@@ -345,8 +345,7 @@ public:
 
     // ----- Device-memory allocation (common-core allocator) -----
     // The CP is the sole DMA engine, so a device buffer is pure host-side
-    // address bookkeeping in a MemoryAllocator the Device owns. The
-    // VX_MEM_HOST flag routes to platform host memory instead.
+    // address bookkeeping in a MemoryAllocator the Device owns.
     vx_result_t mem_alloc  (uint64_t size, uint32_t flags, uint64_t* out_addr);
     vx_result_t mem_reserve(uint64_t addr, uint64_t size, uint32_t flags);
     vx_result_t mem_free   (uint64_t addr);
@@ -410,11 +409,10 @@ private:
                                bool llc_clean = false);
 
     // ----- CP-visible host memory (command ring + DMA staging) -----
-    // host_alloc wraps platform()->host_mem_alloc and records the region
-    // so cp_addr -> host_ptr lookups and host_free work.
+    // host_alloc wraps platform()->host_mem_alloc.
     struct HostMem {
         void*    host_ptr = nullptr;   // CPU pointer (runtime memcpy's here)
-        uint64_t cp_addr  = 0;         // device-side address the CP DMAs
+        uint64_t cp_addr  = 0;         // address the CP's host port reaches
         uint64_t size     = 0;
     };
     vx_result_t host_alloc(uint64_t size, HostMem* out);
@@ -442,8 +440,6 @@ private:
     std::unique_ptr<vortex::MemoryAllocator> pinned_mem_;
     uint64_t                       pinned_size_ = 0;
     uint64_t                       pinned_base_ = 0;
-    // Live CP-visible host regions, keyed by cp_addr.
-    std::map<uint64_t, HostMem>    host_mems_;
 
     // Lazily-loaded device/ISA caps words (read once from the CP regfile).
     uint64_t                       dev_caps_     = 0;

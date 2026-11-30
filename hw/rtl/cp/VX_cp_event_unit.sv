@@ -9,7 +9,7 @@
 // Owned by the EVENT resource arbiter. One instance per CP_core.
 //
 // Command encoding (cmd_t fields):
-//   arg0 = 64-bit byte address of the event counter slot in host memory
+//   arg0 = 64-bit byte address of the event counter slot in device memory
 //   arg1 = 64-bit value (for SIGNAL: write this; for WAIT: target value)
 //   arg2 = bits [1:0] = wait_op_e  (WAIT_OP_EQ / GE / GT / NE)
 //          remaining bits reserved
