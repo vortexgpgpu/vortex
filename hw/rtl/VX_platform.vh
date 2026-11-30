@@ -63,7 +63,7 @@
 
 `define IGNORE_UNOPTFLAT_BEGIN /* verilator lint_off UNOPTFLAT */
 
-`define IGNORE_UNOPTFLAT_END  /* verilator lint_off UNOPTFLAT */
+`define IGNORE_UNOPTFLAT_END  /* verilator lint_on UNOPTFLAT */
 
 `define IGNORE_UNUSED_BEGIN   /* verilator lint_off UNUSED */
 

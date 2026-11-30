@@ -11,6 +11,11 @@ SECTIONS
 {
   . = STARTUP_ADDR;
   /DISCARD/ : {
+    /* No unwinding on device. A function over 64 KB gets a CFA advance_loc4
+     * whose R_RISCV_SET32 holds the absolute label address, which overflows
+     * (signed 32-bit) once the image links at >= 0x80000000 -- on RV64 too. */
+    *(.eh_frame .eh_frame.*)
+    *(.eh_frame_hdr .eh_frame_entry .eh_frame_entry.*)
     *(.interp)
     *(.dynsym)
     *(.dynstr)
