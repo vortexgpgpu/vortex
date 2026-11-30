@@ -541,6 +541,25 @@ tests:
   - rtlsim
   app: dxa_kmajor_check
   configs: -DVX_CFG_EXT_DXA_ENABLE
+# One lane issues the copy, so the descriptor's lane 0 (the WGATHER source lane:
+# LMEM address, coordinate 2) is masked; at 8 threads the first group's lanes
+# are all masked and the gathers fall back to the issuing lane.
+- id: dxa_lane-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_lane
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  args: -l1
+- id: dxa_lane-2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_lane
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=8
+  args: -l5
 
 # SimX<->rtlsim cycle parity on the DXA engine: same config on both drivers,
 # cycles must agree within tolerance (see core.yaml).
