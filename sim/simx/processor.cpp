@@ -406,7 +406,7 @@ void ProcessorImpl::cp_mem_read(uint64_t addr, void* dst, uint64_t size) {
 }
 
 void ProcessorImpl::cp_mem_transfer(uint64_t addr, const uint8_t* src, uint8_t* dst, uint64_t size, bool noalloc) {
-  __assert(cp_llc_port_, "no CP port on the last-level cache");
+  VX_ASSERT(cp_llc_port_, "no CP port on the last-level cache");
   if (!platform_reset_) {
     this->reset();
   }
