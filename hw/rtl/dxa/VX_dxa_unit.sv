@@ -40,7 +40,7 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     //   Lane 0: rs1=smem_addr, rs2=coord2
     //   Lane 1: rs1=meta,      rs2=coord3
     //   Lane 2: rs1=coord0,    rs2=coord4
-    //   Lane 3: rs1=coord1,    rs2=cta_mask (multicast)
+    //   Lane 3: rs1=coord1,    rs2=cta_mask (multicast, its low 32 bits)
     wire [`VX_CFG_XLEN-1:0] lane0_rs1 = execute_if.data.rs1_data[0];
     wire [`VX_CFG_XLEN-1:0] lane1_rs1 = execute_if.data.rs1_data[1];
     wire [`VX_CFG_XLEN-1:0] lane2_rs1 = execute_if.data.rs1_data[2];
@@ -78,7 +78,7 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_req_data_in.coords[2] = lane0_rs2[31:0];
     assign dxa_req_data_in.coords[3] = lane1_rs2[31:0];
     assign dxa_req_data_in.coords[4] = lane2_rs2[31:0];
-    assign dxa_req_data_in.cta_mask  = lane3_rs2[`VX_CFG_NUM_WARPS-1:0];
+    assign dxa_req_data_in.cta_mask  = `VX_CFG_NUM_WARPS'(lane3_rs2[`MIN(`VX_CFG_NUM_WARPS, 32)-1:0]);
     // smem_addr (LMEM byte width) and meta/coords (32-bit ABI) take low bits;
     // high bits unused when XLEN exceeds the field width
     `UNUSED_VAR (lmem_rel_byte_addr)

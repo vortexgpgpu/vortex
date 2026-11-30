@@ -489,6 +489,14 @@ tests:
   drivers:
   - simx
   app: module_reload
+# Device memory at the address of the command processor's host memory (the
+# ring) is still device memory: a position-dependent host's heap shares the
+# low addresses device buffers are allocated from.
+- id: cp_host_alias-1
+  via: blackbox
+  drivers:
+  - simx
+  app: cp_host_alias
 # Kernel-boundary flush coherence: back-to-back launches with host rewrites,
 # rotating line ownership across cores and cross-launch read-modify-writes.
 # The shapes cover a write-back L1, a write-back L2 shared by 4 cores, and a
