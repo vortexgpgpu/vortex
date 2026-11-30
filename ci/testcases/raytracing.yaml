@@ -68,6 +68,16 @@ tests:
   target: run-{driver}
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
 
+# The reciprocal's BRAM-seed + DSP Newton-Raphson backend, which the rtu and gfx
+# synthesis DUTs build: its rtlsim build lints clean under -Wall, and rays trace.
+# The reciprocal serves the CW-BVH walker (a flat-scene test does not build it).
+- id: rt_smoke_bvh_basic-recip-dsp
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: rt_smoke_bvh_basic
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_RECIP_DSP_SEED=1
+
 # Multi-core RTU coverage: same canary kernel (rt_smoke) under two 4-core
 # topologies so a topology-only break is a single failure. -n64 = full device
 # capacity (cores x warps x threads); 64 rays in flight through the cluster's

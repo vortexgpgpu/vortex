@@ -67,6 +67,7 @@ module VX_rtu_recip import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     if (DSP_SEED != 0) begin : g_dsp_seed
         `UNUSED_VAR (mask)
+        `UNUSED_VAR (reset)
 
         // S0: unpack the operand
         wire        s0_sign = x[31];
@@ -147,9 +148,13 @@ module VX_rtu_recip import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         // Normalize + pack:  1/a in (0.5,1] -> significand 2/a in (1,2], exp-1.
         wire [32:0] s5_2y  = {s5_y2, 1'b0};              // 2y, value = s5_2y/2^31
-        wire [31:0] s5_d   = s5_2y - 33'h8000_0000;      // (2y - 1)
+        wire [32:0] s5_dw  = s5_2y - 33'h8000_0000;      // (2y - 1)
+        wire [31:0] s5_d   = s5_dw[31:0];
+        `UNUSED_VAR (s5_dw[32])
+        `UNUSED_VAR (s5_d[6:0])
         wire [23:0] s5_fr  = s5_d[31:8] + {23'b0, s5_d[7]};  // round to 23 frac bits
         wire [8:0]  s5_exf = 9'd253 - {1'b0, s5_exp};
+        `UNUSED_VAR (s5_exf[8])
         wire        s5_ovf = s5_fr[23];                  // 2y rounded up to 2.0
         wire [7:0]  s5_expf = s5_ovf ? (s5_exf[7:0] + 8'd1) : s5_exf[7:0];
         wire [22:0] s5_frac = s5_ovf ? 23'd0 : s5_fr[22:0];
