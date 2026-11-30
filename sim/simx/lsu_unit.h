@@ -150,6 +150,8 @@ private:
 	// Per-block LSU state. Each member is a named hardware sub-block.
 	struct lsu_state_t {
 		RingQueue<instr_trace_t*> req_queue{VX_CFG_LSU_QUEUE_IN_SIZE};
+		// the cycle each req_queue entry entered it (where the load latency counts from)
+		RingQueue<uint64_t>       req_cycle{VX_CFG_LSU_QUEUE_IN_SIZE};
 		// In-flight LSU requests, keyed by the tag the LSU allocates on
 		// issue. Stores the originating trace + per-lane (tid, addr, size)
 		// info needed to write the response back to the right registers.
@@ -180,8 +182,19 @@ private:
 		std::vector<mem_addr_size_t> addr_list;
 		uint32_t                  remain_addrs = 0;
 
+		void push_req(instr_trace_t* trace) {
+			this->req_queue.push(trace);
+			this->req_cycle.push(SimPlatform::instance().cycles());
+		}
+
+		void pop_req() {
+			this->req_queue.pop();
+			this->req_cycle.pop();
+		}
+
 		void reset() {
 			this->req_queue.clear();
+			this->req_cycle.clear();
 			this->pending_reqs.clear();
 			this->staged_reads = 0;
 			this->meta_reqs.clear();

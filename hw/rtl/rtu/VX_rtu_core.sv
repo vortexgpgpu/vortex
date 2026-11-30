@@ -131,13 +131,13 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         ("VX_CFG_RTU_MERGE_DEPTH > 0 is not implemented: this core does not merge node fetches"))
 
     // A trace's warp-uniform config (scene, payload, flags|cull) arrives in
-    // lanes 1-3 of a WGATHER'd register, which must be written even when the
-    // warp's low lanes are masked. The ALU guarantees that only when it runs
-    // the whole warp in one packet: a narrower ALU skips all-masked packets and
-    // resolves its fallback source lane per packet, so the RTU would read a
-    // stale config. Fail the build instead of tracing the wrong scene.
-    `STATIC_ASSERT((`VX_CFG_NUM_ALU_LANES == `VX_CFG_NUM_THREADS),
-        ("the RTU needs a full-warp ALU (VX_CFG_NUM_ALU_LANES == VX_CFG_NUM_THREADS) for its WGATHER'd config"))
+    // lanes 1-3 of a WGATHER'd register. WGATHER writes them under any active
+    // mask, but it gathers within groups of 4 lanes, so an ALU narrower than the
+    // warp must hold a whole group in each packet.
+    `STATIC_ASSERT(((`VX_CFG_NUM_ALU_LANES == `VX_CFG_NUM_THREADS) || ((`VX_CFG_NUM_ALU_LANES % 4) == 0)),
+        ("the RTU's config is packed by WGATHER, which gathers within groups of 4 lanes: VX_CFG_NUM_ALU_LANES must be a multiple of 4"))
+    `STATIC_ASSERT(((`VX_CFG_NUM_THREADS % `VX_CFG_NUM_ALU_LANES) == 0),
+        ("the RTU's config is packed by WGATHER, which gathers within groups of 4 lanes: VX_CFG_NUM_ALU_LANES must divide VX_CFG_NUM_THREADS"))
 
     // ── ray staging: one entry per {src, wid} ─────────────────────────
     localparam NUM_STG   = NUM_SRCS * NUM_WARPS;
