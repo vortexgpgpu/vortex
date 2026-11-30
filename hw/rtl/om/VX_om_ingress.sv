@@ -77,12 +77,12 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // dcache port. (An earlier attempt sized this by dcache ports and the overflow
     // assert below caught it immediately.)
     //
-    // Per lane the open count is exactly one: fu_lock means a core has at most one
-    // export burst in flight, and per-lane program order closes each record before
-    // the next one opens. So the bound is every lane of every core that can reach
-    // this trunk -- taken conservatively, without assuming lanes spread evenly
-    // across the L1 mem ports.
-    localparam MAX_OPEN  = `VX_CFG_SOCKET_SIZE * `VX_CFG_NUM_THREADS;
+    // Per lane the open count is one per issue slice: fu_lock lives in each slice's
+    // scoreboard, so a slice has one export burst in flight and per-lane order closes
+    // each record before its next one opens; the ISSUE_WIDTH slices issue bursts
+    // independently. So the bound is every lane of every slice of every core on this
+    // trunk -- taken conservatively, not assuming lanes spread across L1 mem ports.
+    localparam MAX_OPEN  = `VX_CFG_SOCKET_SIZE * `VX_CFG_ISSUE_WIDTH * `VX_CFG_NUM_THREADS;
     localparam OPEN_IDXW = `UP(`CLOG2(MAX_OPEN));
 
     // ── beat decode ────────────────────────────────────────────────────────
