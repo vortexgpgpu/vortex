@@ -523,6 +523,33 @@ void kernel_cas_counter_lmem(kernel_arg_t* __UNIFORM__ arg) {
 #endif
 
 
+// Scattered atomics: each hart adds into a line of a region larger than the
+// dcache, most of them missing.
+void kernel_amoadd_scatter(kernel_arg_t* __UNIFORM__ arg) {
+  auto lines = (uint32_t*)(arg->shared_addr + (uint64_t)arg->num_harts * 64);
+  const uint32_t hid = hart_id();
+  for (uint32_t i = 0; i < arg->iters; ++i) {
+    __atomic_fetch_add(&lines[amo_scatter_line(hid, i, arg->num_harts) * 16], 1u,
+                       __ATOMIC_RELAXED);
+  }
+}
+
+// Atomics bursting into cold lines: each group of AMO_BURST_HARTS harts adds
+// into one line per iteration, each hart its own word. The atomics that miss
+// wait in the line's MSHR entry and replay back to back on its fill, each a
+// store-bearing atomic to a distinct word, while other groups' fills arrive
+// between them: a stream into the LLC's writeback queue that its drain has to
+// keep up with.
+void kernel_amo_line_burst(kernel_arg_t* __UNIFORM__ arg) {
+  auto lines = (uint32_t*)(arg->shared_addr + (uint64_t)arg->num_harts * 64);
+  const uint32_t hid = hart_id();
+  for (uint32_t i = 0; i < arg->iters; ++i) {
+    __atomic_fetch_add(&lines[amo_burst_line(i, hid / AMO_BURST_HARTS) * 16 + (hid % AMO_BURST_HARTS)],
+                       1u, __ATOMIC_RELAXED);
+  }
+}
+
+
 static const PFN_Kernel sc_tests[] = {
   kernel_amoadd,             // 0
   kernel_amoor,              // 1
@@ -546,6 +573,8 @@ static const PFN_Kernel sc_tests[] = {
   kernel_cas_counter,        // 18  compare-and-swap increment, nonzero comparands
   kernel_cas_counter_lmem,   // 19  the same on local memory (LMEM banks)
 #endif
+  kernel_amoadd_scatter,     // atomics spread over more lines than the dcache holds
+  kernel_amo_line_burst,     // atomics to distinct words of cold lines, in bursts
 };
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {

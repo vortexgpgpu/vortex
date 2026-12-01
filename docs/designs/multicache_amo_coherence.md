@@ -316,6 +316,7 @@ At `PIPE_EX = 0` every one of these collapses to the two-stage bank.
 |---|---|---|
 | passthrough | MSHR entry + latched result word | a dedicated `AmoProbe` request type and an 8-entry passthrough table |
 | response routing | MSHR replay | the memory tag space is partitioned: passthrough ids sit above the MSHR ids |
+| response timing | the response takes the fill slot and crosses the pipe installing nothing; the entry replays the next cycle and responds at the commit stage | the same: an `AmoFill` pass through the bank pipe, then an `AmoRsp` replay that responds at the pipe head; the table entry stays held until then |
 | self-invalidate | tag-store `invalidate` | the probe invalidates the addressed sector on a hit |
 | a dirty copy at the probe | cannot occur — levels above the LLC are write-through | the probe writes it back first |
 | age ordering | registered MSHR probes | the probe is deferred in `processInputs` while the line has a pending fill |

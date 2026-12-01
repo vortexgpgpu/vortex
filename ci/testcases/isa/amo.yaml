@@ -35,6 +35,33 @@ tests:
     configs+: "-DVX_CFG_NUM_LSU_LANES=4"
     shape: {threads: 8}
     args: "-n8 -t lrsc_counter -t lrsc_counter_aqrl -t lrsc_lmem"
+  # Every lane of every warp hammering one word: the LLC bank admits no core
+  # request from an atomic's admission until its writeback re-enters the bank
+  # (the commit occupancy), which paces contended atomics at one per five cycles.
+  - id: parity-amo-contended
+    check: model_parity
+    via: blackbox
+    app: amo
+    xlen: [32]
+    args: "-n32 -t amoadd -t amoswap"
+  # The same at a shared L2 (the LLC, LATENCY 4: two commit-bubble stages more),
+  # the dcaches passing the atomics through.
+  - id: parity-amo-contended-l2
+    check: model_parity
+    via: blackbox
+    app: amo
+    xlen: [32]
+    shape: {cores: 4, l2cache: true}
+    args: "-n32 -t amoadd -t amoswap"
+    tier: full
+  # Atomics spread over more lines than the dcache holds: most miss, hold no
+  # admission at their S0, and commit as replays, which do.
+  - id: parity-amo-scatter
+    check: model_parity
+    via: blackbox
+    app: amo
+    xlen: [32]
+    args: "-n32 -t amoadd_scatter"
   # Four operand collectors and two SIMD packets per warp (32 warps x 8 threads,
   # SIMD 4): a three-operand compare-and-swap stalls between its packets on
   # bank conflicts, and the operand arbiter must keep an instruction's packets

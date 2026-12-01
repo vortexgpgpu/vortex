@@ -558,6 +558,59 @@ public:
 };
 
 
+class Test_AMOADD_SCATTER : public ITestCase {
+public:
+  Test_AMOADD_SCATTER(TestSuite* s) : ITestCase(s, "amoadd_scatter") {}
+  void setup(uint32_t n, uint32_t* shared, uint32_t*) override {
+    for (uint32_t l = 0; l < AMO_SCATTER_LINES; ++l) {
+      shared[n * 16 + l * 16] = 0;
+    }
+  }
+  int verify(uint32_t n, uint32_t iters, const uint32_t* shared, const uint32_t*) override {
+    std::vector<uint32_t> want(AMO_SCATTER_LINES, 0);
+    for (uint32_t h = 0; h < n; ++h) {
+      for (uint32_t i = 0; i < iters; ++i) {
+        ++want[amo_scatter_line(h, i, n)];
+      }
+    }
+    int errors = 0;
+    for (uint32_t l = 0; l < AMO_SCATTER_LINES; ++l) {
+      if (shared[n * 16 + l * 16] != want[l] && errors++ < 4) {
+        std::cout << "  line " << l << "=" << shared[n * 16 + l * 16]
+                  << " expected=" << want[l] << std::endl;
+      }
+    }
+    return errors;
+  }
+};
+
+// Each word of the burst lines counts the atomics its harts made.
+class Test_AMO_LINE_BURST : public ITestCase {
+public:
+  Test_AMO_LINE_BURST(TestSuite* s) : ITestCase(s, "amo_line_burst") {}
+  void setup(uint32_t n, uint32_t* shared, uint32_t*) override {
+    for (uint32_t w = 0; w < AMO_SCATTER_LINES * 16; ++w) {
+      shared[n * 16 + w] = 0;
+    }
+  }
+  int verify(uint32_t n, uint32_t iters, const uint32_t* shared, const uint32_t*) override {
+    std::vector<uint32_t> want(AMO_SCATTER_LINES * 16, 0);
+    for (uint32_t i = 0; i < iters; ++i) {
+      for (uint32_t h = 0; h < n; ++h) {
+        ++want[amo_burst_line(i, h / AMO_BURST_HARTS) * 16 + (h % AMO_BURST_HARTS)];
+      }
+    }
+    int errors = 0;
+    for (uint32_t w = 0; w < AMO_SCATTER_LINES * 16; ++w) {
+      if (shared[n * 16 + w] != want[w] && errors++ < 4) {
+        std::cout << "  line " << (w / 16) << " word " << (w % 16) << "=" << shared[n * 16 + w]
+                  << " expected=" << want[w] << std::endl;
+      }
+    }
+    return errors;
+  }
+};
+
 inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   // Test_ATOMIC_CRITICAL needs to know VX_CFG_NUM_THREADS to compute the
   // expected count; query it from the device caps.
@@ -589,6 +642,8 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   add_test(new Test_CAS_COUNTER(this));
   add_test(new Test_CAS_COUNTER_LMEM(this));
 #endif
+  add_test(new Test_AMOADD_SCATTER(this));
+  add_test(new Test_AMO_LINE_BURST(this));
 }
 
 inline TestSuite::~TestSuite() {

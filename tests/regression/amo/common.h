@@ -17,6 +17,20 @@
 // swap uses is ever zero.
 #define CAS_COUNTER_BASE    0x5a000000u
 
+// amoadd_scatter: AMO_SCATTER_LINES lines past the per-hart region, more than
+// a dcache holds, so most atomics miss.
+#define AMO_SCATTER_LINES 1024u
+static inline uint32_t amo_scatter_line(uint32_t h, uint32_t i, uint32_t n) {
+  return (i * n + h * 7u) % AMO_SCATTER_LINES;
+}
+
+// amo_line_burst: in the same region, each group of AMO_BURST_HARTS harts
+// adds into one line per iteration, each hart its own word.
+#define AMO_BURST_HARTS 16u
+static inline uint32_t amo_burst_line(uint32_t i, uint32_t g) {
+  return (i * 37u + g * 101u + 11u) % AMO_SCATTER_LINES;
+}
+
 // Initial word of the local-memory swap chain in the AMO op sweep.
 #define AMO_OPS_SWAP_INIT 0x5EED5EEDu
 
