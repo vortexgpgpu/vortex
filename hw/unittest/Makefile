@@ -38,12 +38,12 @@ all:
 	$(MAKE) -C foldsim_vmem_dw32
 	$(MAKE) -C foldsim_vmem_dw1024
 	$(MAKE) -C foldsim_vmem_dw128m1
-	$(MAKE) -C foldsim_vmem_q8
+	$(MAKE) -C foldsim_vmem_q10
 	$(MAKE) -C foldsim_vmem_dw4096
 	$(MAKE) -C foldsim_vmem_c64
 	$(MAKE) -C foldsim_vmem_c1024m1
 	$(MAKE) -C foldsim_vmem_c256dw1024
-	$(MAKE) -C foldsim_vmem_c16q8
+	$(MAKE) -C foldsim_vmem_c16q10
 	$(MAKE) -C foldsim_vmem_c8dw4096
 	$(MAKE) -C foldsim_vmem_i1
 	$(MAKE) -C foldsim_vmem_eng_f1
@@ -127,12 +127,12 @@ run:
 	$(MAKE) -C foldsim_vmem_dw32 run
 	$(MAKE) -C foldsim_vmem_dw1024 run
 	$(MAKE) -C foldsim_vmem_dw128m1 run
-	$(MAKE) -C foldsim_vmem_q8 run
+	$(MAKE) -C foldsim_vmem_q10 run
 	$(MAKE) -C foldsim_vmem_dw4096 run
 	$(MAKE) -C foldsim_vmem_c64 run
 	$(MAKE) -C foldsim_vmem_c1024m1 run
 	$(MAKE) -C foldsim_vmem_c256dw1024 run
-	$(MAKE) -C foldsim_vmem_c16q8 run
+	$(MAKE) -C foldsim_vmem_c16q10 run
 	$(MAKE) -C foldsim_vmem_c8dw4096 run
 	$(MAKE) -C foldsim_vmem_i1 run
 	$(MAKE) -C foldsim_vmem_eng_f1 run
@@ -370,12 +370,12 @@ clean:
 	$(MAKE) -C foldsim_vmem_dw32 clean
 	$(MAKE) -C foldsim_vmem_dw1024 clean
 	$(MAKE) -C foldsim_vmem_dw128m1 clean
-	$(MAKE) -C foldsim_vmem_q8 clean
+	$(MAKE) -C foldsim_vmem_q10 clean
 	$(MAKE) -C foldsim_vmem_dw4096 clean
 	$(MAKE) -C foldsim_vmem_c64 clean
 	$(MAKE) -C foldsim_vmem_c1024m1 clean
 	$(MAKE) -C foldsim_vmem_c256dw1024 clean
-	$(MAKE) -C foldsim_vmem_c16q8 clean
+	$(MAKE) -C foldsim_vmem_c16q10 clean
 	$(MAKE) -C foldsim_vmem_c8dw4096 clean
 	$(MAKE) -C foldsim_vmem_i1 clean
 	$(MAKE) -C foldsim_vmem_i1c256 clean
