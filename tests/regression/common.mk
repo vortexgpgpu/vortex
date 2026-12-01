@@ -73,7 +73,7 @@ endif
 
 # Register windows: the compiler allocates up to VX_CFG_NUM_RV_REGS registers per
 # thread, as many as keep a kernel's __launch_bounds__ blocks resident, or else
-# half of each partition's warps; REG_BUDGET (a multiple of 8) replaces the latter.
+# half of each partition's warps; REG_BUDGET (a multiple of 4) replaces the latter.
 cfg_val = $(patsubst -DVX_CFG_$(1)=%,%,$(filter -DVX_CFG_$(1)=%, $(XCONFIGS)))
 ifneq (,$(filter -DVX_CFG_EXT_RWIN_ENABLE, $(XCONFIGS)))
 	RWIN_REGS := $(call cfg_val,NUM_RV_REGS)

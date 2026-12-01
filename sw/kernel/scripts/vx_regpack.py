@@ -21,7 +21,7 @@
 import struct
 import sys
 
-REG_GRANULE = 8   # x and f registers are counted in multiples of 8
+REG_GRANULE = 4   # x and f registers in multiples of 4, the register-file banks: slot bases stay bank-aligned
 UREG_GRANULE = 4  # uniform registers in multiples of 4
 
 OP_L, OP_FL, OP_EXT1, OP_FENCE, OP_I, OP_AUIPC, OP_I_W = 0x03, 0x07, 0x0B, 0x0F, 0x13, 0x17, 0x1B
