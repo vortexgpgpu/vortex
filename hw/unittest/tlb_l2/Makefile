@@ -23,4 +23,14 @@ RTL_INCLUDE += -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm
 
 TOP := VX_tlb_l2_top
 
+# The bench's page table and its reference walk are Sv39's, so it runs where
+# the walker is Sv39: at XLEN 64.
+ifeq ($(XLEN),64)
 include ../common.mk
+else
+all run:
+	@echo "$(PROJECT): Sv39 bench, built at XLEN 64 only (XLEN=$(XLEN))"
+
+clean:
+	rm -rf obj_dir $(PROJECT)
+endif
