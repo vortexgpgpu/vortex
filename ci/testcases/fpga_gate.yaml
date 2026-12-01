@@ -120,6 +120,7 @@ builds:
   group: core
   dut: cp
   clock_mhz: 300
+  lut_budget: 12766
   configs: ""
 
 # --- dxa ---------------------------------------------------------------------

@@ -75,7 +75,7 @@ tests:
   stream: true
   run: ci/logic_gate.py -j 2 --report logic_gate.json
 
-# asic_gate.yaml's 17 builds (14 of them took 7 minutes at -j 2, 5.4 GB peak per
+# asic_gate.yaml's 16 builds (14 of them took 7 minutes at -j 2, 5.4 GB peak per
 # build). Their predicted Fmax is held to their clock_mhz with a wide band, as a
 # backstop; flip-flops and cells to the baseline.
 - id: gate_asic
