@@ -622,7 +622,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .EXEC_SIDE    (0),
         .WRITE_ENABLE (0),
         .RSP_OUT_BUF  (2),
-        .PARK_REG     (1),
+        .ALWAYS_JOIN  (1),
         .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH    (SOCKET_MEM_TAG_WIDTH)
     ) ummu (
@@ -959,7 +959,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .EXEC_SIDE    (0),
         .WRITE_ENABLE (`VX_CFG_EXT_OM_ENABLED),
         .RSP_OUT_BUF  (2),
-        .PARK_REG     (1),
+        .ALWAYS_JOIN  (1),
         .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH    (L2_TAG_WIDTH)
     ) cmmu (

@@ -280,10 +280,10 @@ Controlled by `VX_CFG_{DCACHE,L2,L3}_LAZY_FETCH`. It is on in whichever cache is
 **Problem.** An L2 bank decides whether to accept a request in the same cycle as its tag lookup, and an MMU lane in the same cycle as its TLB lookup. That ready signal feeds back into the sender's output register, across a module boundary and over a wide data path: lookup → pipeline stall → ready → the sender's register enable. The two loops were the slowest paths of the tensor build (the L2 input, 240.6 MHz) and the full-GPU build (the socket MMU lanes, 243.0 MHz).
 
 **How it works.**
-- A zero-latency skid register (`VX_bypass_buffer`) sits at each L2 bank's core-request input, behind an unbuffered request crossbar (`VX_cache` `CORE_REQ_SKID`), and at each request lane of the socket's dMMU and iMMU (`VX_mmu` `REQ_SKID`).
+- A zero-latency skid register (`VX_bypass_buffer`) sits at each L2 bank's core-request input, behind an unbuffered request crossbar (`VX_cache` `CORE_REQ_SKID`). Each `VX_mmu` lane takes its requests into an input stage with a registered ready instead (the TLB tag compare runs on the way in, at one cycle of latency).
 - The sender sees a registered ready: the skid accepts whenever it is empty. An empty skid passes the request straight through, so a request the bank accepts at once loses no cycle. A refused request waits in the skid, and the skid refuses the next one until it drains.
 - A request held in a skid has left the cache's input but not reached the bank, so a flush (`VX_cache_init`) waits until every skid is empty; a write held there cannot land after the walk that should cover it. The MMU's drain status counts its skids too.
-- SimX models both: the cache's port arbiter catches a refused offer in the bank's skid and offers that bank nothing while it holds a request, and the flush drains a held request first. The MMU input takes the skid as one more registered-ready slot.
+- SimX models both: the cache's port arbiter catches a refused offer in the bank's skid and offers that bank nothing while it holds a request, and the flush drains a held request first. The MMU input takes its input stage as one more registered-ready slot.
 
 There is no knob; a crossbar with an output buffer already registers the ready, and gets no skid.
 

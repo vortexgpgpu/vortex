@@ -205,11 +205,11 @@ storage be reused by the cluster TLB's megapage side array.
 
 ### 3.3 The hit path
 
-With `REQ_SKID` (the socket's dMMU and iMMU), each lane takes its requests
-through a zero-latency skid register (`VX_bypass_buffer`): the lane's accept
-follows the lookup of the offered request, and the skid keeps that cone out of
-the client's output register by presenting a registered ready. An empty skid
-passes the request straight to the lookup.
+Each lane takes its requests into a two-entry input stage whose ready is a
+register, so the client's accept never waits on the lookup. The CAM tag
+compare runs on the way in, and the lookup a cycle later starts from the held
+match vector; an install or flush that lands while a request waits is applied
+to its vector. Every request through the MMU pays that one cycle.
 
 Each lane packs its request once (`req_fields = {rw, addr, data, byteen,
 attr, tag}`), extracts `vpn`, `access` (`EX` on the instruction side, else
@@ -238,7 +238,7 @@ instruction-side
 lane never joins, since a warp has one fetch in flight. Any other lane takes a
 hit as soon as the fill lands: joining would funnel every access to a hot page
 through the one-token-per-cycle drain, lowest lane first, and starve the
-others. `ummu` and `cmmu` (`PARK_REG`) keep strict same-page order: their
+others. `ummu` and `cmmu` (`ALWAYS_JOIN`) keep strict same-page order: their
 requests always join. Bypass and hit
 requests enter a per-lane `VX_elastic_buffer` (`SIZE=2, OUT_REG=1`) that
 registers the outgoing request and presents a registered `pipe_ready`
@@ -323,10 +323,10 @@ the token's own trip through the MMU makes a lane busy again.
 
 `flush_clear = flush_if.req ∧ tlb_empty`: the CAM and the miss station clear
 together, only once no walk is outstanding, and `flush_if.done` reports the
-same condition. `empty` — no request in the incoming stage, the request skid
-or the output stage, and the miss station idle — feeds `socket_mmu_drained = dmmu.empty ∧ immu.empty`,
-which every core's busy logic waits on. Omitting the incoming stage would let
-`empty` assert a cycle early while a request is still in flight.
+same condition. `empty` — no request in the input stage or the output stage,
+no fault response owed, and the miss station idle — feeds `socket_mmu_drained = dmmu.empty ∧ immu.empty`,
+which every core's busy logic waits on. A request still offered to the input
+stage belongs to its client, which covers it.
 
 ### 3.7 The instruction side
 
@@ -363,17 +363,9 @@ differences:
   lookup therefore starts at a client flop and its accept ends at the
   client's registered ready, never deeper inside the unit. A unit access pays
   the reply stage plus the MMU's own output stage, under VM only.
-- **A registered park** (`PARK_REG = 1`). The lane that wins the park
-  arbitration is first registered in a one-entry stage and allocates in the
-  miss station the next cycle, deduplicating against the staged VPN itself
-  (`ALLOC_PROBE`) since the lane's probe is a cycle old by then. This keeps
-  the lane arbitration off the miss station's update cone. A later request
-  on the staged page holds until the stage drains, so it cannot overtake the
-  staged one. The stage takes a park only while empty, so the lanes park at
-  most every other cycle, and a park (new or joining) pays one more cycle. An
-  entry that filled and freed while the park was staged still matches: it is
-  re-armed as filled and replays from its kept translation (`retired_r`),
-  so the staged park neither walks the page again nor installs it twice.
+- **Strict same-page order** (`ALWAYS_JOIN = 1`). A request to a page with a
+  live miss-station entry always joins it (§3.3), so a unit's same-page
+  requests leave in arrival order.
 - **`WRITE_ENABLE = 0`.** Its clients only read, so a request is held (in
   the input stage and the miss station) as `{rw, addr, attr, tag}` and leaves
   with zero data and all byte enables; what the MMU stores per request is a
@@ -408,13 +400,13 @@ through the rcache and the ocache, past every socket. Under VM a fourth
 `VX_mmu`, `cmmu` ([`VX_cluster.sv`](../../hw/rtl/VX_cluster.sv)), sits between
 those caches' memory ports and their L2 client slots (`L2_GFX_RASTER_IDX`,
 `L2_GFX_OM_IDX`), one lane each (`CMMU_RCACHE_IDX`, `CMMU_OCACHE_IDX`), with
-the same registered reply (`RSP_OUT_BUF = 2`) and registered park
-(`PARK_REG = 1`) as the socket unit MMU; the rcache and ocache register their
+the same registered reply (`RSP_OUT_BUF = 2`) and strict same-page order
+(`ALWAYS_JOIN = 1`) as the socket unit MMU; the rcache and ocache register their
 memory requests (`MEM_OUT_BUF`). Its TLB is
 `VX_CFG_CTLB_SIZE` (8) entries, and its misses enter the cluster TLB arbiter
 as one more client after the sockets (`CLUSTER_NUM_TLB_PORTS`), its slot id
 zero-extended to the socket buses' width. `WRITE_ENABLE` follows OM, since the
-ocache writes (write-through) through it, so its park stage holds a full
+ocache writes (write-through) through it, so its parked requests keep a full
 line. `vm_active` comes from the device's
 `satp` mode, fanned to the clusters from [`Vortex.sv`](../../hw/rtl/Vortex.sv).
 

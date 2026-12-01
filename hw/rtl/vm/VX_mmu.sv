@@ -38,12 +38,8 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter RSP_OUT_BUF  = 0,
     // Strict same-page order (the unit MMUs): a request to a page with a live
     // miss-station entry always joins it, rather than only while its lane has
-    // requests parked. It needs no park register of its own: the input stage
-    // below already parks from a register.
-    parameter PARK_REG     = 0,
-    // A request skid register: the input stage below already takes every
-    // request into a register with a registered ready, so it is subsumed.
-    parameter REQ_SKID     = 0,
+    // requests parked.
+    parameter ALWAYS_JOIN  = 0,
     parameter DATA_SIZE    = DCACHE_WORD_SIZE,
     parameter TAG_WIDTH    = DCACHE_TAG_WIDTH_BASE,
     parameter ADDR_WIDTH   = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DATA_SIZE),
@@ -71,7 +67,6 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     output wire            empty
 );
     `UNUSED_PARAM (INSTANCE_ID)
-    `UNUSED_PARAM (REQ_SKID)
 
     localparam DATA_WIDTH    = DATA_SIZE * 8;
 
@@ -356,7 +351,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         // funnel every access to a hot page through the one-per-cycle miss
         // station drain, and a page whose entry is joined every cycle would
         // never free. A fetch needs no order (one request in flight per warp).
-        assign mshr_order[l] = (EXEC_SIDE == 0) && ((PARK_REG != 0) || lane_parked[l]);
+        assign mshr_order[l] = (EXEC_SIDE == 0) && ((ALWAYS_JOIN != 0) || lane_parked[l]);
         assign cam_acc[l]    = req_acc[l];
         // A flush token holds behind its lane's parked requests (see g_parked).
         wire flush_hold = req_attr[l][MEM_ATTR_FLUSH_OFFS] && lane_parked[l];
