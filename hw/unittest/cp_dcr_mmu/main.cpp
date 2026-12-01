@@ -203,7 +203,8 @@ int main(int argc, char** argv) {
     EXPECT(v == FAULT_WORD, "second FAULT_INFO read 0x%x, expected 0x%x", v, FAULT_WORD);
     size_t before = b.cores.answered.size();
     uint64_t done_at = 0;
-    b.run(OP_CACHE_FLUSH, NCORES, 0, 0, &done_at);
+    // a cache flush writes back and invalidates, as the runtime encodes it
+    b.run(OP_CACHE_FLUSH, NCORES, 0, (VX_FENCE_ACQ | VX_FENCE_REL) << VX_CP_FLUSH_OP_SHIFT, &done_at);
     uint64_t last_done = b.cores.flush_done(NCORES - 1);
     EXPECT(done_at > last_done, "flush retired at cycle %llu, before the last core finished at %llu",
            (unsigned long long)done_at, (unsigned long long)last_done);
