@@ -1424,6 +1424,12 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     } break;
 #endif
     default:
+      // A unit this build leaves out (TEX funct3 1/5, RASTER 4, OM 3, RTU 6/7;
+      // misa ext bits 6, 7, 8, 11) decodes nothing: software that emits its
+      // instruction ignored VX_CAPS_ISA_FLAGS.
+      std::cerr << "error: custom-1 instruction 0x" << std::hex << code << std::dec
+                << " (funct3=" << funct3 << ") is not decoded: its unit is not in this build"
+                << std::endl;
       std::abort();
     }
     // FF<->SIMT interface-law structural assertion: every FF

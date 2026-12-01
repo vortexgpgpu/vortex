@@ -13,6 +13,7 @@
 
 #include "processor.h"
 #include "processor_impl.h"
+#include "pc_prof.h"
 #include "core.h"
 #include "scheduler.h"
 #ifdef VX_CFG_EXT_RASTER_ENABLE
@@ -340,6 +341,7 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
 int ProcessorImpl::run() {
   this->launch_reset();
   kmu_->start();
+  const uint64_t prof_c0 = SimPlatform::instance().cycles();
 
   int exitcode = 0;
   // Evaluated after every cycle (see SimPlatform::run_until). busy: a core
@@ -392,6 +394,16 @@ int ProcessorImpl::run() {
     SimPlatform::instance().run_until(stop, cores, [](Core* core) { return core->running(); });
   } else {
     SimPlatform::instance().run_until([&]() { return stop(false); });
+  }
+
+  if (PcProf::enabled()) {
+    std::vector<PcProfTable*> prof_tables;
+    for (auto& cluster : clusters_) {
+      for (uint32_t c = 0; c < NUM_SOCKETS * VX_CFG_SOCKET_SIZE; ++c) {
+        prof_tables.push_back(cluster->get_core(c)->pc_prof());
+      }
+    }
+    PcProf::dump(prof_tables, SimPlatform::instance().cycles() - prof_c0);
   }
 
   return exitcode;

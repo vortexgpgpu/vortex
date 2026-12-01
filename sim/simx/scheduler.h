@@ -195,6 +195,16 @@ public:
   const auto& active_warps() const { return active_warps_; }
   const auto& stalled_warps() const { return stalled_warps_; }
 
+  // No warp, CTA, fragment wave or spawn to start and no stall change left to
+  // clock in: schedule_begin()/schedule_end() would leave the state as it is
+  // (see Core's idle tick).
+  bool settled() const {
+    return active_warps_.none() && cta_fire_cnt_ == 0 && !wspawn_.valid
+        && !wspawn_next_.valid && !single_warp_r_
+        && stalled_warps_ == stalled_warps_next_ && cta_active_view_ == active_warps_
+        && cta_dispatcher_->settled();
+  }
+
 protected:
   void on_reset();
 
