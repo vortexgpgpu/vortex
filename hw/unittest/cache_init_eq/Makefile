@@ -12,7 +12,7 @@ NR        ?= 4
 XBAR_SIZE ?= 0
 REQ_STAGE ?= 0
 
-CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR) -DNR=$(NR) -DXBAR_SIZE=$(XBAR_SIZE)
+CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR) -DNR=$(NR)
 
 SRCS += $(SRC_DIR)/main.cpp
 

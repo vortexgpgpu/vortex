@@ -30,22 +30,6 @@
 #define NR 4
 #endif
 
-#ifndef XBAR_SIZE
-#define XBAR_SIZE 0
-#endif
-
-// keep at most `limit` set bits of w, lowest first; returns how many remain
-static int cap_bits(std::vector<uint32_t>& w, int n, int limit) {
-    int kept = 0;
-    for (int i = 0; i < n; ++i) {
-        uint32_t m = 1u << (i % 32);
-        if (w[i / 32] & m) {
-            if (kept < limit) { ++kept; } else { w[i / 32] &= ~m; }
-        }
-    }
-    return kept;
-}
-
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     size_t cycles = 1000000;
@@ -61,7 +45,8 @@ int main(int argc, char** argv) {
             if (int(rng() % 100) < pct) w[i / 32] |= 1u << (i % 32);
         return w;
     };
-    auto put = [&](auto& port, const std::vector<uint32_t>& w) {
+    auto set = [&](auto& port, int n, int pct) {
+        auto w = bits(n, pct);
         if constexpr (sizeof(port) <= 8) {
             uint64_t v = 0;
             for (size_t i = 0; i < w.size() && i < 2; ++i) v |= uint64_t(w[i]) << (32 * i);
@@ -70,10 +55,6 @@ int main(int argc, char** argv) {
             for (size_t i = 0; i < sizeof(port) / 4; ++i) port[i] = i < w.size() ? w[i] : 0;
         }
     };
-    auto set = [&](auto& port, int n, int pct) { put(port, bits(n, pct)); };
-    // requests held in the bank arbiters: they take at most XBAR_SIZE, and a
-    // bank takes only one they hold
-    int xbar_held = 0;
     sim->flush_req_mask = 0;
     uint64_t ticks = sim.reset(0);
     size_t differ = 0, respond = 0, last1 = 0, several = 0, states[8] = {0};
@@ -85,18 +66,8 @@ int main(int argc, char** argv) {
         set(sim->flush_req_op, 4 * NR, 50);
         set(sim->req_tag, NR, 50);   // (the tags only pass through: a bit each)
         sim->req_stage_empty = rng() % 2;
-        if (XBAR_SIZE != 0) {
-            auto bf = bits(2, 30);
-            const int out = cap_bits(bf, 2, xbar_held);
-            auto xf = bits(NR, 30);
-            const int in = cap_bits(xf, NR, XBAR_SIZE - (xbar_held - out));
-            xbar_held += in - out;
-            put(sim->xbar_req_fire, xf);
-            put(sim->bank_req_fire, bf);
-        } else {
-            set(sim->xbar_req_fire, NR, 30);
-            set(sim->bank_req_fire, 2, 30);
-        }
+        set(sim->xbar_req_fire, NR, 30);
+        set(sim->bank_req_fire, 2, 30);
         set(sim->bank_req_held, 2, 10);
         set(sim->flush_end, 2, 50);
         sim->mem_req_empty = rng() % 4 != 0;
