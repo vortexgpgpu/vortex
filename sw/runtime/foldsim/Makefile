@@ -44,9 +44,17 @@ endif
 
 PROJECT := libvortex-foldsim.so
 
-.PHONY: all force driver clean-driver clean-runtime clean
+.PHONY: all afu-ctl force driver clean-driver clean-runtime clean
 
 all: $(DESTDIR)/$(PROJECT)
+
+# TARGET=hw: foldsim_afu_ctl, the kernel on the card through its registers alone (no vrt::Device: no clock change, so
+# no shell reset of the kernel), for register dumps and the drain-then-reset.
+afu-ctl: $(DESTDIR)/foldsim_afu_ctl
+
+$(DESTDIR)/foldsim_afu_ctl: $(SRC_DIR)/foldsim_afu_ctl.cpp
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -O2 -I$(FOLDSIM_SHELL)/include $(if $(VRT_HOME),-I$(VRT_HOME)/include) $< \
+		$(if $(VRT_HOME),-L$(VRT_HOME)/lib) -lvrtdpp -lvrtd -o $@
 
 driver: $(EMUL)
 

@@ -455,6 +455,11 @@ public:
   ~vx_device() {
     if (open_)
       report();
+    // The kernel left reset and quiet (its virtual memories' `zero` low): the
+    // shell resets it again when vrtd parks the clock on our exit, and the next
+    // process loads its design over it.
+    if (rst_present_)
+      drain_reset("close");
     for (auto& kv : host_regions_)
       free(reinterpret_cast<void*>(kv.first));
     host_regions_.clear();
@@ -462,6 +467,19 @@ public:
 
   int init() {
     if (transport_.init() != 0)
+      return -1;
+    // The kernel's drain-then-reset (foldsim_afu_reset), before anything else
+    // drives the kernel: on images that have it, a sequence must end DONE (its
+    // masters drained, the kernel reset, the masters back on the
+    // interconnect), or the device is not used. Images from before it read
+    // FOLDSIM_ID there.
+    uint32_t rst_id = 0;
+    if (transport_.reg_read(FOLDSIM_REG_RST_ID, &rst_id) != 0)
+      return -1;
+    rst_present_ = (rst_id == FOLDSIM_RST_ID);
+    if (!rst_present_)
+      printf("[VXDRV] DRAIN-RESET open: none in this image (0x%08x at 0x%x)\n", rst_id, FOLDSIM_REG_RST_ID);
+    else if (drain_reset("open") != 0)
       return -1;
     uint32_t id = 0, version = 0;
     if (transport_.reg_read(FOLDSIM_REG_ID, &id) != 0 || id != FOLDSIM_ID) {
@@ -608,7 +626,7 @@ public:
         last = now;
         last_progress = std::chrono::steady_clock::now();
       } else if (elapsed_s(last_progress) > control_timeout_s_) {
-        return fail("the target stopped advancing while it settled after its reset");
+        return fail("the target stopped advancing while it settled after its reset", true);
       }
       poll_backoff(true);
     }
@@ -898,13 +916,65 @@ private:
             (unsigned long)st.dma_bytes, st.dma_s);
   }
 
-  // Latches a device error: reported once, and every later access fails.
-  int fail(const char* what) {
+  // Latches a device error: reported once, and every later access fails. A
+  // timeout (the target or a launch stopped) also drains and resets the
+  // kernel, so it holds no transaction in flight when the next design loads.
+  int fail(const char* what, bool timed_out = false) {
     if (!failed_) {
       fprintf(stderr, "[VXDRV] %s\n", what);
       failed_ = true;
+      if (timed_out && rst_present_)
+        drain_reset("timeout");
     }
     return -1;
+  }
+
+  // One drain-then-reset sequence: started, then its outcome once its count
+  // moved (FOLDSIM_REG_RST_STATUS). A line for the card's runner:
+  // "[VXDRV] DRAIN-RESET <why>: DONE|REFUSED|UNSETTLED|FAILED ...". 0 on DONE.
+  // The wait is bounded: VORTEX_FOLDSIM_DRAIN_WAIT_S seconds on the card
+  // (default 2; a sequence takes milliseconds), a million register reads in
+  // the emulator (which advances only as it is accessed).
+  int drain_reset(const char* why) {
+    uint32_t s0 = 0, s = 0;
+    if (transport_.reg_read(FOLDSIM_REG_RST_STATUS, &s0) != 0 ||
+        transport_.reg_write(FOLDSIM_REG_RST_CTRL, FOLDSIM_RST_GO) != 0) {
+      printf("[VXDRV] DRAIN-RESET %s: FAILED (the reset block does not answer)\n", why);
+      return -1;
+    }
+    const char* w = getenv("VORTEX_FOLDSIM_DRAIN_WAIT_S");
+    const double wait_s = (w != nullptr && w[0] != '\0') ? atof(w) : 2.0;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (uint64_t n = 0;; ++n) {
+      if (transport_.reg_read(FOLDSIM_REG_RST_STATUS, &s) != 0) {
+        printf("[VXDRV] DRAIN-RESET %s: FAILED (its status does not answer)\n", why);
+        return -1;
+      }
+      if (FOLDSIM_RST_STATUS_COUNT(s) != FOLDSIM_RST_STATUS_COUNT(s0) && !(s & FOLDSIM_RST_STATUS_BUSY))
+        break;
+      if (transport_t::kRunsOnItsOwn ? (elapsed_s(t0) > wait_s) : (n > 1000000)) {
+        printf("[VXDRV] DRAIN-RESET %s: FAILED (no outcome; status 0x%08x)\n", why, s);
+        return -1;
+      }
+      if (transport_t::kRunsOnItsOwn)
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+    uint32_t busy = 0, refused = 0, cycles = 0;
+    transport_.reg_read(FOLDSIM_REG_RST_BUSY, &busy);
+    transport_.reg_read(FOLDSIM_REG_RST_REFUSED, &refused);
+    transport_.reg_read(FOLDSIM_REG_RST_CYCLES, &cycles);
+    const bool done = (s & FOLDSIM_RST_STATUS_DONE) != 0;
+    const char* verdict = done ? "DONE"
+                        : (s & FOLDSIM_RST_STATUS_REFUSED) ? "REFUSED"
+                        : (s & FOLDSIM_RST_STATUS_UNSETTLED) ? "UNSETTLED" : "FAILED";
+    char not_drained[48] = "";
+    if (s & FOLDSIM_RST_STATUS_REFUSED)
+      snprintf(not_drained, sizeof(not_drained), ", not drained 0x%x", refused);
+    printf("[VXDRV] DRAIN-RESET %s: %s (status 0x%08x, %u host cycles; masters busy 0x%x%s%s%s)\n", why, verdict, s,
+           cycles, busy, not_drained, (s & FOLDSIM_RST_STATUS_ACTIVE) ? "; the kernel ran on after its reset" : "",
+           (s & FOLDSIM_RST_STATUS_DIRTY) ? "; answers dropped or beats filled: load the image again before a run" : "");
+    fflush(stdout);
+    return done ? 0 : -1;
   }
 
   int status(uint32_t* value) {
@@ -943,7 +1013,7 @@ private:
           char msg[192];
           snprintf(msg, sizeof(msg), "the target has not %s, and has not advanced a cycle in "
                    "%.0f s (status 0x%x); the simulation is stopped", what, control_timeout_s_, s);
-          return fail(msg);
+          return fail(msg, true);
         }
       }
     }
@@ -1061,7 +1131,7 @@ private:
         char msg[128];
         snprintf(msg, sizeof(msg), "launch exceeded VORTEX_FOLDSIM_TIMEOUT_S=%.0f s; "
                  "the simulation is stopped", launch_timeout_s_);
-        fail(msg);
+        fail(msg, true);
         return false;
       }
       if (busy && progress_s_ > 0 && elapsed_s(last_progress_print_) >= progress_s_) {
@@ -1175,6 +1245,7 @@ private:
   bool progress_config_printed_ = false;
   bool failed_ = false;
   bool open_ = false;
+  bool rst_present_ = false;
   uint32_t refresh_ = 0;
   uint32_t mem_ports_ = 1;
   uint64_t vmem_bytes_ = 0, vmem_base_ = 0;
