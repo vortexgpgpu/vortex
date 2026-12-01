@@ -384,6 +384,30 @@ vx_result_t Device::cp_init() {
         if (rc != VX_SUCCESS) return rc;
     }
 
+    // The per-thread stacks fill the space below VX_MEM_STACK_BASE_ADDR, with
+    // the local-memory window above it, and on RV64 the heap reaches past them:
+    // carve the window out before any mem_alloc is reachable.
+    uint64_t stack_low = 0;
+    {
+        uint64_t num_warps = 0, num_threads = 0;
+        auto rc = this->query_caps(VX_CAPS_NUM_WARPS, &num_warps);
+        if (rc != VX_SUCCESS) {
+            return rc;
+        }
+        rc = this->query_caps(VX_CAPS_NUM_THREADS, &num_threads);
+        if (rc != VX_SUCCESS) {
+            return rc;
+        }
+        const uint64_t harts = cp_num_cores_ * num_warps * num_threads;
+        stack_low = VX_MEM_STACK_BASE_ADDR - (harts << VX_MEM_STACK_LOG2_SIZE);
+        std::lock_guard<std::mutex> g(mu_);
+        static_assert(VX_MEM_STACK_BASE_ADDR < STACK_WINDOW_END,
+                      "the stack and local-memory window must end at STACK_WINDOW_END");
+        if (global_mem_.reserve(stack_low, STACK_WINDOW_END - stack_low) != 0) {
+            return VX_ERR_DEVICE_LOST;
+        }
+    }
+
     if (vm_enabled_) {
         // Virtual memory: build the page tables and program the CP DMA's MMU
         // with the page-table root. After this, mem_alloc mints VAs and the
