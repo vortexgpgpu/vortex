@@ -354,6 +354,10 @@ public:
     vx_result_t mem_place  (uint64_t hint, uint64_t size, uint32_t flags,
                             uint64_t* out_addr);
     vx_result_t mem_free   (uint64_t addr);
+    // Point the pages of a VX_MEM_SPARSE range at the pages behind mem_addr,
+    // or back to unbound.
+    vx_result_t mem_bind   (uint64_t addr, bool bound, uint64_t mem_addr,
+                            uint64_t size);
     vx_result_t memory_info(uint64_t* out_free, uint64_t* out_used);
 
     // Decode a VX_CAPS_* id: the CP caps window (read via cp_reg_read +
@@ -445,6 +449,9 @@ private:
     std::unique_ptr<vortex::MemoryAllocator> pinned_mem_;
     uint64_t                       pinned_size_ = 0;
     uint64_t                       pinned_base_ = 0;
+    // Sparse reservations (VX_MEM_SPARSE), keyed by device address: their
+    // page-rounded size.
+    std::map<uint64_t, uint64_t> sparse_;
 
     // Lazily-loaded device/ISA caps words (read once from the CP regfile).
     uint64_t                       dev_caps_     = 0;
@@ -555,6 +562,7 @@ public:
                                Buffer** out);
     static vx_result_t reserve(Device* dev, uint64_t address, uint64_t size,
                                uint32_t flags, Buffer** out);
+    vx_result_t bind(uint64_t off, Buffer* mem, uint64_t mem_off, uint64_t size);
     // At `hint` when that range is free, else anywhere (Device::mem_place).
     static vx_result_t place  (Device* dev, uint64_t hint, uint64_t size,
                                uint32_t flags, Buffer** out);

@@ -331,7 +331,7 @@ int main(int argc, char* argv[]) {
 
   if (errors != 0) {
     std::cout << "FAILED! - " << errors << " errors" << std::endl;
-    return errors != 0;
+    return 1;
   }
   std::cout << "PASSED!" << std::endl;
   return 0;
