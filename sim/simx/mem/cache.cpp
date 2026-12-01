@@ -487,11 +487,11 @@ struct bank_req_t {
   // coalesced at admission).
   uint64_t adm_seq;
 
-  // A store-bearing LLC atomic holding core admission from its S0 (the RTL's
-  // commit_busy): a core request whose sector is resident, or a replay.
+  // A store-bearing LLC atomic holding core admission from its S0: a core
+  // request whose sector is resident, or a replay.
   bool amo_held;
   // An LLC atomic between its S0 and the compute stage, counted against the
-  // writeback queue's room (the RTL's amo_pipe_cnt).
+  // writeback queue's room.
   bool amo_inpipe;
 
   // AMO state. memop_is_atomic(op) classifies the request; the LSU
@@ -1033,7 +1033,7 @@ private:
   // At most one input fires per tick. All inputs flow through pipe_req_.
   void processInputs(bool fwd_consumed) {
 #if VX_CFG_EXT_A_ENABLED
-    // The input head's first cycle there (the RTL's fresh_r).
+    // The input head's first cycle there.
     core_fresh_ = !this->core_req_in.empty() && core_probe_seen_ != core_admits_;
     if (!this->core_req_in.empty()) {
       core_probe_seen_ = core_admits_;
@@ -2314,7 +2314,7 @@ private:
   void processTokenFlush() {
     // after its last line the bank waits for the line to leave its pipeline,
     // then for the write-backs to leave the bank, then signals the end, a
-    // cycle each (the RTL flush sequencer's WAIT2 and DONE)
+    // cycle each
     if (token_flush_settle_ != 0) {
       if (--token_flush_settle_ == 0) {
         token_flushing_ = false;
@@ -2476,9 +2476,9 @@ private:
   bool     refetch_hold_retry_;
   uint32_t amo_held_;       // store-bearing LLC atomics holding core requests off
   uint32_t amo_inpipe_;     // LLC atomics between S0 and the compute stage
-  // The writeback queue (VX_cache_amo's WBQ): results still to be written
+  // The atomic writeback queue: results still to be written
   // back, each draining through the core-request slot from `ready` on.
-  static constexpr uint32_t AMO_WBQ_SIZE = 4;  // the RTL's cap for an LLC line
+  static constexpr uint32_t AMO_WBQ_SIZE = 4;  // the hardware's cap for an LLC line
   struct amo_wb_entry_t {
     uint64_t word;   // the 8-byte word
     uint64_t ready;  // first cycle its drain may take a slot
@@ -2487,7 +2487,7 @@ private:
   // Passthrough-table entries whose response has crossed the pipe as a fill
   // and now waits for its replay, oldest first (at most AMO_PASSTHRU_CAP).
   std::deque<uint32_t> amo_rsp_q_;
-  // The RTL's same-line ordering guard (req_input_defer) reads a registered
+  // The same-line ordering guard reads a registered
   // MSHR probe: in its first cycle at the input a request waits on any atomic
   // the MSHR holds, and every request waits while an atomic that misses
   // allocates its entry (its S0 and S1 cycles, and the one after, before the
@@ -2499,7 +2499,7 @@ private:
   uint64_t amo_alloc_cycle_;  // admission cycle of the last atomic that misses
 
 #if VX_CFG_EXT_A_ENABLED
-  // The RTL's commit_busy holds core admission from the S0 of a store-bearing
+  // Core admission is held from the S0 of a store-bearing
   // atomic that hits -- a core request whose sector is resident at its lookup,
   // or a replay -- until its writeback has re-entered the bank. An atomic that
   // misses holds nothing until its replay. Replays themselves are never held.
@@ -2549,12 +2549,12 @@ private:
     }
     const uint64_t now = SimPlatform::instance().cycles();
     // S0, S1, and the cycle after S1, whose registered MSHR probe cannot
-    // yet show the entry S1 finalized (the RTL's persist_amo_r)
+    // yet show the entry S1 finalized
     if (now >= amo_alloc_cycle_ + 1 && now <= amo_alloc_cycle_ + 3) {
       return true;
     }
-    // a head still waiting: an atomic pending on its line (the RTL's
-    // registered probe); a fresh head: an atomic pending anywhere
+    // a head still waiting: an atomic pending on its line (the registered
+    // probe); a fresh head: an atomic pending anywhere
     if (core_fresh_) {
       return mshr_.has_amo();
     }
@@ -2563,7 +2563,7 @@ private:
 
   // A fill starts a replay chain that may carry an atomic, so it waits until
   // the writeback queue has room for every atomic already in the pipe and one
-  // more (the RTL's wbq_full); the queue drains meanwhile.
+  // more; the queue drains meanwhile.
   bool amo_wbq_full() const {
     return config_.is_llc && (amo_wbq_.size() + amo_inpipe_ + 1) >= AMO_WBQ_SIZE;
   }

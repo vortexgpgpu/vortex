@@ -511,9 +511,9 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 	if (input.empty())
 		return;
 	// While a fence is out, nothing else of the block enters the request
-	// queue: the RTL's fence lock holds the block's input from the fence's
-	// request until its response, so a later store does not commit, and its
-	// warp does not move on, before the fence is answered.
+	// queue: the block's input is held from the fence's request until its
+	// response, so a later store does not commit, and its warp does not move
+	// on, before the fence is answered.
 	if (state.fence.locked())
 		return;
 	auto trace = input.peek();

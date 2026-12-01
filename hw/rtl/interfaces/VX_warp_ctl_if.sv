@@ -38,8 +38,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
 
     // Every LSU block's store path has handed its requests to the L1 and local
     // memory, past the last point where two blocks' requests can reorder. BAR
-    // and FRAG_RELEASE also wait for it, so a peer warp past the barrier, or
-    // the next fragment's merge, sees this warp's stores.
+    // waits for it, so a peer warp past the barrier sees this warp's stores.
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty;
 
     // IPDOM stack address and mscratch of the warp at dvstack_wid
