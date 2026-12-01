@@ -304,7 +304,7 @@ int main(int argc, char** argv) {
         }
     }
 
-#if VX_CFG_XLEN == 64
+#if FLEN == 64
     const uint64_t f2f_cases[] = {
         0x47f0000000000000, // 2^128 overflows F32
         0x47efffffe0000000, // largest finite F32, exactly representable

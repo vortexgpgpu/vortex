@@ -15,7 +15,8 @@ CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR)
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/softfloat/source/include
 CXXFLAGS += -DLATENCY=$(LATENCY)
 
-FLEN ?= 32
+# FLEN follows XLEN, as VX_CFG_FLEN does by default (D at XLEN 64).
+FLEN ?= $(XLEN)
 
 CXXFLAGS += -DFLEN=$(FLEN)
 
