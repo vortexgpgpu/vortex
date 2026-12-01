@@ -29,7 +29,8 @@
     "VX_CFG_FSQRT_PE_RATIO": 4,
     "VX_CFG_FCVT_PE_RATIO": 4,
     "VX_CFG_FMA64_PE_RATIO": 2,
-    "VX_CFG_L1_LINK_LATENCY": 4
+    "VX_CFG_L1_LINK_LATENCY": 4,
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -71,6 +72,7 @@
     "VM_ENABLE, EXT_A_ENABLE, EXT_ZACAS_ENABLE, EXT_ZFHMIN_ENABLE, EXT_TFU_ENABLE, NUM_BARRIERS, EXT_TEX_ENABLE, EXT_RASTER_ENABLE, EXT_OM_ENABLE": "Kepler has a unified virtual address space behind an MMU, global and shared-memory atomics with atomicCAS, FP16 conversion, special-function units, 16 named barriers (bar.sync 0-15) and the graphics pipeline of a GeForce part",
     "CP_LLC_CLIENT": "Host copies reach device memory through the L2 like every other client, so uploaded data is L2-resident at launch",
     "xlen": "64-bit machine: 64-bit pointers and FP64",
+    "EXT_LDST_WIDE_ENABLE": "128-bit vector loads and stores: SASS LDS.128, LDG.128 and STS.128, present since Fermi; PTX ld/st with a .v4 vector of .f32/.b32 elements, up to 128 bits per access (PTX ISA, ld and st instructions; CUDA C++ Programming Guide, device memory accesses: a naturally aligned 16-byte float4 load or store compiles to one 128-bit instruction). vx_flw.q and vx_fsw.q move four FP32 words per lane; on the 64-bit core a wide load is one 16-byte access per lane and, as LDS.128, needs 16-byte alignment",
     "reference": "dram_bandwidth_gbs is the vendor peak. Checked by ci/profile_check.py. Latencies: L1 hit 35 cycles on the K80's GK210 (Jia et al., Dissecting the NVIDIA Turing T4 GPU via Microbenchmarking (arXiv 1903.07486), Table 3.1), L2 hit 198 and global memory 339 cycles on the GTX 780, a GK110 like this card (Mei and Chu, Dissecting GPU Memory Hierarchy through Microbenchmarking (IEEE TPDS 2017, arXiv 1509.02308), Figure 14). Accel-Sim correlates this card: GPGPU-Sim tested-cfg SM3_KEPLER_TITAN and posted hardware runs (kepler-titan)",
     "L1_LINK_LATENCY": "4 core cycles each way between a core and its dcache, the L1/texture load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 35-cycle L1 hit latency in 'reference'",
     "L2_LINK_LATENCY": "66 core cycles each way between an SM and the L2, the SM-to-L2 network: calibrated with ci/profile_check.py (after the L1 link) so the SimX pointer chase gives the 198-cycle L2 hit latency in 'reference'",
