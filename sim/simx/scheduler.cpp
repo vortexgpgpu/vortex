@@ -430,11 +430,12 @@ void Scheduler::trigger_misaligned_fetch(uint32_t wid, Word trap_pc, uint32_t co
 static constexpr uint32_t kFwdPayloadStride =
   VX_CFG_NUM_THREADS * uint32_t(sizeof(graphics::frag_payload_t));
 
-void Scheduler::fwd_arm(Word frag_entry, Word frag_param) {
+void Scheduler::fwd_arm(Word frag_entry, Word frag_param, uint8_t ctx_id) {
   fwd_armed_      = true;
   fwd_drained_    = false;
   fwd_frag_entry_ = frag_entry;
   fwd_frag_param_ = frag_param;
+  fwd_ctx_id_     = ctx_id;
   fwd_launched_   = 0;
   fwd_retired_    = 0;
   fwd_reqs_outstanding_ = 0;
@@ -496,6 +497,9 @@ void Scheduler::fwd_try_inject() {
     // dispatch window instead of re-entering at the image base, exactly as a
     // compute CTA does. The state is the dispatcher's because a slot is shared
     // between the two launch paths.
+    // The warp belongs to the draw's launch, so the first fragment warp of a
+    // draw finds every slot owing the startup again.
+    cta_dispatcher_->enter_ctx(fwd_ctx_id_);
     rec.do_init  = cta_dispatcher_->slot_needs_init(uint32_t(wid), wave.tmask);
     rec.PC       = startup_pc;                                         // image base (__vx_cta_entry)
     rec.entry    = fwd_frag_entry_;                                    // FS function entry (CTA_ENTRY)

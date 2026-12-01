@@ -273,6 +273,8 @@ BASE_TREE = {
     "hw/rtl/VX_gpu_pkg.sv": PKG,
     "hw/rtl/core/VX_unit.sv": UNIT,
     "sim/simx/unit.cpp": SIMX,
+    "hw/rtl/core/VX_warp_sched.sv": UNIT.replace("VX_unit", "VX_warp_sched"),
+    "sim/simx/scheduler.cpp": SIMX,
     "sw/runtime/include/vortex.h": HEADER,
     "sw/common/vx_gfx_abi.h": ABI,
     "sw/common/util.h": ABI.replace("rast_prim_t", "pair_t"),
@@ -457,6 +459,64 @@ def test_trace_only_rtl_change_does_not_warn(scratch):
                           "            `TRACE(2, (\"%t: count=%0d (x)\\n\", $time, count_r))")
     r = run(scratch, {"hw/rtl/core/VX_unit.sv": traced})
     assert "simx-rtl-lockstep" not in checks(r)
+
+
+# --------------------------------------------------------------------------- #
+# Pipeline isolation
+# --------------------------------------------------------------------------- #
+
+STAGE = UNIT.replace("VX_unit", "VX_warp_sched")
+
+
+def test_shared_stage_logic_change_is_r3(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_warp_sched.sv": STAGE.replace("count_r + 1", "count_r + 2")})
+    assert r["class"] == "R3"
+    assert "pipeline-stage" in detectors(r)
+    assert "shared pipeline stage logic changed" in contract(r, "pipeline-stage")
+
+
+def test_shared_stage_comment_only_is_not_r3(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_warp_sched.sv": "// why this stage arbitrates by age\n" + STAGE})
+    assert "pipeline-stage" not in detectors(r)
+
+
+def test_shared_stage_trace_only_is_not_r3(scratch):
+    traced = STAGE.replace("            count_r <= count_r + 1;",
+                           "            count_r <= count_r + 1;\n"
+                           "            `TRACE(2, (\"%t: count=%0d (x)\\n\", $time, count_r))")
+    r = run(scratch, {"hw/rtl/core/VX_warp_sched.sv": traced})
+    assert "pipeline-stage" not in detectors(r)
+
+
+def test_simx_stage_model_change_is_r3(scratch):
+    r = run(scratch, {"sim/simx/scheduler.cpp": SIMX.replace("delay_ = 2", "delay_ = 3")})
+    assert r["class"] == "R3"
+    assert "pipeline-stage" in detectors(r)
+
+
+def test_new_shared_stage_file_is_r3(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_ibuffer.sv": UNIT.replace("VX_unit", "VX_ibuffer")})
+    assert "shared pipeline stage added" in contract(r, "pipeline-stage")
+
+
+def test_shared_stage_declaration_reorder_is_not_r3(scratch):
+    repo, _ = scratch
+    two = STAGE.replace("    reg [3:0] count_r;\n", "    reg [3:0] count_r;\n    wire       idle_w;\n")
+    swapped = STAGE.replace("    reg [3:0] count_r;\n", "    wire       idle_w;\n    reg [3:0] count_r;\n")
+    base = repo.commit({"hw/rtl/core/VX_warp_sched.sv": two}, "two declarations")
+    head = repo.commit({"hw/rtl/core/VX_warp_sched.sv": swapped}, "declare before use")
+    r = ci.Repo(repo.path)
+    try:
+        result = ci.classify(r, POLICY, base, head, "pull_request")
+    finally:
+        r.close()
+    assert "pipeline-stage" not in detectors(result)
+
+
+def test_execution_unit_change_is_not_a_stage_change(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_unit.sv": UNIT.replace("count_r + 1", "count_r + 2")})
+    assert "pipeline-stage" not in detectors(r)
+    assert r["class"] == "R2"
 
 
 # --------------------------------------------------------------------------- #

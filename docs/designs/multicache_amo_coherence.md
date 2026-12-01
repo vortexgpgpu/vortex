@@ -177,9 +177,13 @@ The MSHR exposes the two conditions as probes of the waiting request's
 address. They are consumed **registered**, which keeps the MSHR's address
 compare off the request-ready path; two extra terms close the windows a
 registered result cannot see — an allocation in the lookup stage this cycle,
-and an entry that became persistent last cycle. The defer is therefore a
-superset of the exact condition: it can hold a request one cycle longer than
-necessary, and never shorter.
+and an entry that became persistent last cycle. A registered result describes
+the offered request only while the same requester is still offered: with
+two request ports and no buffer in front of a bank, the request crossbar
+re-arbitrates while the bank holds its offer back, so a new requester is
+treated like a new request and waits on any pending entry of the class for
+one cycle. The defer is therefore a superset of the exact condition: it can
+hold a request one cycle longer than necessary, and never shorter.
 
 ### 5.4 `LR`/`SC` forward progress
 

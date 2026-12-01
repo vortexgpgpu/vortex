@@ -1788,13 +1788,22 @@ def report(results, env, args, gated, tool, mode="gate"):
 # reference runs (--against, --against-rev)
 # ---------------------------------------------------------------------------
 
+# The design's generators: configure, which runs them with the options the
+# design point records, ci/gen_config.py, which folds the TOMLs and a build's
+# hardware profile into the headers, the profiles, and the generators of the
+# RTL configure writes into the build tree. Their output is design, so with
+# this checkout's copies a generator-only change would be measured on both
+# sides and never show in the diff.
+DESIGN_GEN = ("configure", "ci/gen_config.py", "profiles",
+              "hw/scripts/geom_setup_gen.py", "hw/scripts/geom_prep_prog.py",
+              "hw/scripts/geom_setup_vectors.py")
 # Where --against-rev's reference takes REV's files: the RTL, the harnesses,
-# the RTL the flows add (DPI headers, the ASIC RAM stubs) and the
-# configuration; submodules are taken at the commit REV pins. Every other
-# file is this checkout's, so both sides are measured by the same flow and
-# the same tools.
+# the RTL the flows add (DPI headers, the ASIC RAM stubs), the configuration
+# and DESIGN_GEN; submodules are taken at the commit REV pins. Every other
+# file is this checkout's (hw/scripts' flow scripts among them), so both
+# sides are measured by the same flow and the same tools.
 REF_PATHS = ("hw/rtl", "hw/unittest", "hw/dpi", "hw/syn/libs/no_mem",
-             "VX_config.toml", "VX_types.toml")
+             "VX_config.toml", "VX_types.toml") + DESIGN_GEN
 # Tracked paths no Beacon run reads: the reference stays valid across them.
 FLOW_EXCLUDE = ("docs", "sim", "tests", "**/*.md")
 # The default of --against-rev: how CI passes a pull request's merge base.

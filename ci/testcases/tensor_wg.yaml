@@ -39,6 +39,19 @@ tests:
   app: sgemm_tcu_wg
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
     -DVX_CFG_TCU_TF32_ENABLE -DITYPE=tf32 -DOTYPE=fp32 -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# An LMEM bank-row whose width (NUM_BANKS x XLEN) differs from the warp: 4
+# banks x 64 bits under 8 threads, the h100 profile's ratio (16 x 64 / 32). A B
+# row is one tcu block (NUM_THREADS words), not NUM_BANKS words.
+- id: sgemm_tcu_wg-lmem-narrow
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8
 - id: sgemm_tcu_wg-5
   via: blackbox
   drivers:

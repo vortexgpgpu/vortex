@@ -86,7 +86,10 @@ int main(int argc, char** argv) {
         ticks = sim.step(ticks, 2);
     }
     for (int i = 0; i < 8; ++i) if (states[i]) printf("state %d: %zu\n", i, states[i]);
-    const bool bad = differ;
-    printf("cache_init_eq NR=%d: cycles=%zu responding=%zu (one left unanswered %zu, several %zu) differ=%zu\n%s\n", NR, cycles, respond, last1, several, differ, bad ? "FAILED" : "PASSED");
+    // a run that never reaches the end of the answers must not pass silently
+    const bool covered = respond && last1 && (NR == 1 || several);
+    const bool bad = differ || !covered;
+    printf("cache_init_eq NR=%d: cycles=%zu responding=%zu (one left unanswered %zu, several %zu) differ=%zu%s\n%s\n",
+           NR, cycles, respond, last1, several, differ, covered ? "" : " NOT COVERED", bad ? "FAILED" : "PASSED");
     return bad ? 1 : 0;
 }

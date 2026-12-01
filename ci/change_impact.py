@@ -1617,6 +1617,43 @@ def _substantive(diff, change, lang, macros):
     return form(old) != form(new)
 
 
+def _reordered_only(diff, change, lang, macros):
+    """True when the file keeps the same statements and only their order moved
+    (declarations hoisted before first use, ports regrouped)."""
+    old, new = diff.old(change), diff.new(change)
+    if old is None or new is None:
+        return False
+
+    def statements(text):
+        body = drop_calls(strip_comments(text, lang), macros, lang == "sv")
+        return sorted(" ".join(_WORDS.findall(s)) for s in body.split(";"))
+    return statements(old) == statements(new)
+
+
+@detector("pipeline_stage")
+def detect_pipeline_stage(diff, rule):
+    """A logic change to a shared pipeline stage: comments, whitespace and the
+    trace, assertion and unused-signal macros do not count."""
+    found = []
+    for c in diff.matching(rule["paths"], rule.get("exclude", ())):
+        lang = language(c.path)
+        if lang not in ("sv", "c") or diff.cosmetic(c):
+            continue
+        macros = rule.get("sv_ignore_macros" if lang == "sv" else "c_ignore_macros", [])
+        if not _substantive(diff, c, lang, macros) or _reordered_only(diff, c, lang, macros):
+            continue
+        if diff.old(c) is None:
+            what, path = "shared pipeline stage added", c.path
+        elif diff.new(c) is None:
+            what, path = "shared pipeline stage removed", c.old_path
+        else:
+            what, path = "shared pipeline stage logic changed", c.path
+        found.append({"path": path,
+                      "detail": what + ": needs the pipeline-isolation justification "
+                                "(coding_guidelines_verilog.md 13.4) or a fix of the stage's own bug"})
+    return found
+
+
 @evidence_check("lockstep")
 def check_lockstep(diff, rule):
     rtl = [c.path for c in diff.matching(rule["rtl"], rule.get("rtl_exclude", ()))

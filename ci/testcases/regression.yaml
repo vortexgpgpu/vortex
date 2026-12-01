@@ -489,6 +489,60 @@ tests:
   drivers:
   - simx
   app: module_reload
+# Device memory at the address of the command processor's host memory (the
+# ring) is still device memory: a position-dependent host's heap shares the
+# low addresses device buffers are allocated from.
+- id: cp_host_alias-1
+  via: blackbox
+  drivers:
+  - simx
+  app: cp_host_alias
+# A relocatable image placed away from its link address: a second copy while
+# the first is resident, and a load after buffers took the link range.
+- id: module_reloc-1
+  via: blackbox
+  drivers:
+  - simx
+  app: module_reloc
+# Every image placed away from its link address and rebased: function-pointer
+# tables (dogfood), AMO kernels, multi-entry images with TLS (multikernel), libc
+# (printf) and the legacy upload path (sgemm_v1).
+- id: module-force-reloc-dogfood
+  via: blackbox
+  drivers:
+  - simx
+  app: dogfood
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
+- id: module-force-reloc-amo
+  via: blackbox
+  drivers:
+  - simx
+  app: amo
+  configs: -DVX_CFG_EXT_A_ENABLE
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
+- id: module-force-reloc-multikernel
+  via: blackbox
+  drivers:
+  - simx
+  app: multikernel
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
+- id: module-force-reloc-printf
+  via: blackbox
+  drivers:
+  - simx
+  app: printf
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
+- id: module-force-reloc-sgemm_v1
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_v1
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
 # Kernel-boundary flush coherence: back-to-back launches with host rewrites,
 # rotating line ownership across cores and cross-launch read-modify-writes.
 # The shapes cover a write-back L1, a write-back L2 shared by 4 cores, and a

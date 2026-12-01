@@ -433,6 +433,7 @@ public:
         dispatch->set_release_on_accept();
         std::static_pointer_cast<FpuUnit>(func_units_.at((int)FUType::FPU))->ReleaseOut.bind(release_ports_.at((int)FUType::FPU).get());
       }
+      dispatchers_.at((int)FUType::ALU)->set_wgather_fill();
       std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU))->branch_ctl_out.bind(&simobject_->branch_ctl_in);
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
         auto& dispatch = dispatchers_.at(fu);
@@ -1630,7 +1631,7 @@ void Core::on_gbar_resume(const GbarResume& msg) {
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
 void Core::on_fwd_arm(const FwdArm& msg) {
-  impl_->scheduler()->fwd_arm(msg.frag_entry, msg.frag_param);
+  impl_->scheduler()->fwd_arm(msg.frag_entry, msg.frag_param, msg.ctx_id);
 }
 #endif
 

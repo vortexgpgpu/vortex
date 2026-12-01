@@ -29,6 +29,10 @@ the diff content:
   `VX_define.vh`;
 - an instruction the decoder starts or stops accepting (`VX_decode.sv`,
   `sim/simx/decode.cpp`);
+- a logic change to a shared pipeline stage (`hw/rtl/core/` scheduler, CTA
+  dispatch, fetch, ibuffer, issue, scoreboard, operand collection, dispatch,
+  commit and slice wiring, and their SimX models; the list is
+  [coding_guidelines_verilog.md §13.1](../coding_guidelines_verilog.md#131-the-shared-pipeline));
 - a `VX_types.toml` value (CSR, DCR, opcode, memory map);
 - a `VX_CFG_*` knob added, removed or renamed, or its default or derivation
   moved (`VX_config.toml`, `configure`, `ci/gen_config.py`);
@@ -66,6 +70,29 @@ type**: `static-proof` (the code shows it), `reasoned-risk` (a failure path
 argued from the code), or `missing-test` (nothing exercises it). A finding
 without a concrete failure scenario is not a finding.
 
+**A review proposes; it does not only criticise.** For each finding the reviewer
+investigates a better alternative, starting from what the code already has: an
+existing mechanism, an extension point (coding_guidelines_verilog.md §13.2), or
+a smaller form at the right layer. The reviewer states it concretely (where the
+logic lives, what it reuses, what it costs) and says why it is better: logic
+cost, cycles, depth, isolation or risk. "Fix this" is not an alternative.
+
+**Recommendation rating (1-5)** says what to do about a finding. It sits beside
+F, which says what is wrong, and does not replace it: F still decides the
+class obligations and the waivers.
+
+| rating | meaning | default for |
+|---|---|---|
+| 5 | must fix before merge | F3; a correctness bug or a hard rule (code-review skill §4) whose correct form is clear |
+| 4 | should fix before merge: a clearly better alternative exists | F2 with a better alternative |
+| 3 | recommended | F2 without a clearly better alternative |
+| 2 | optional, or a follow-up | F1 |
+| 1 | a nit | F0 |
+
+A concern for which the reviewer finds no better alternative is rated at most
+2, and the review says that no alternative was found. Correctness bugs and hard
+rules are exempt from that cap: their alternative is the correct form.
+
 ## 2. What each class requires
 
 Vortex has one maintainer. No rule below asks for a second human.
@@ -96,6 +123,7 @@ or `failed`, and `not run` never counts toward an obligation.
 | `workflow-trust` | the exposure is intended and stated; no self-hosted runner is reachable from a fork |
 | `test-coverage` | each changed or removed case states why, with the measurement behind it; a coverage cut or a silenced failure carries the root-cause plan of [bug_fixes.md](../bug_fixes.md) §3 |
 | `golden-values` | the update command that regenerated it, run by a human; the per-entry delta, with every value that moved toward a looser bar (more cycles, lower Fmax, more area) attributed to a commit and fixed or justified |
+| `pipeline-stage` | the §13.4 justification of [coding_guidelines_verilog.md](../coding_guidelines_verilog.md#134-the-exception-bar) in the PR: the goal and why no extension point reaches it; the isolated alternative built and measured; the gain over it; Beacon depth and area of every touched stage, default and knob on; knob-off identity (Beacon and `perf_gate` equal to the base); the maintainer's approval. A fix of the stage's own bug needs only the bug-fix obligations |
 | `gate-thresholds` | the measured reason the bound must move; a widened bound is never the fix for a red gate |
 
 ## 4. Evidence checks
@@ -155,3 +183,19 @@ Bump `policy_version` in `change-impact.yaml` on any rule change, run
 `change_impact.py replay --range origin/master --max-count 300` in the commit
 message. Test selection stays in `ci/testcases/*.yaml`; this policy never maps
 paths to tests.
+
+A new rule also gets a retro audit of the history since the last release, so
+that the code already on master meets it too:
+
+1. Pre-filter: `git log <release>..origin/master -- <the rule's paths>` lists the
+   only commits that can violate it (a path-scoped detector's `paths`).
+2. Run the detector on each of those commits alone.
+3. Find what survives on master: `git blame <release>..origin/master` and
+   `git grep` on the rule's paths, each hit followed to the commit that
+   introduced it (`git log -S` across renames and moves). A violation removed
+   later is listed as remediated.
+4. Judge each surviving violation, and rate it 1-5 as a finding: 5 when the
+   design decision has no justification or a weak one and breaks another rule
+   too, down to 1 when it is already remediated.
+
+The audit's table goes to the maintainer. Each fix lands as its own change.

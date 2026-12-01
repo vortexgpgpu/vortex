@@ -86,7 +86,6 @@ private:
 
   // A grid-less launch is a delegated draw launch: the KMU walks no CTAs and
   // the frame kick is forwarded to every cluster's raster engine instead.
-  void forward_delegated_launch();
 
   // Queue a transfer on the CP port and tick until it has entered, or for a
   // read returned; the last-level cache keeps what it took into the next launch.

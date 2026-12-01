@@ -597,12 +597,12 @@ def _canonical_define(tok: str, enums: Dict[str, EnumSpec]) -> Optional[str]:
   return d.name
 
 
-def merge_configs(prof: Profile, cflags: str, enums: Dict[str, EnumSpec]) -> str:
+def merge_configs(prof: Optional[Profile], cflags: str, enums: Dict[str, EnumSpec]) -> str:
   explicit = shlex.split(cflags) if cflags else []
   knobs = [_canonical_define(t, enums) for t in explicit]
   given = set(knobs)
   given.discard(None)
-  merged = [t for t in profile_defines(prof) if _canonical_define(t, enums) not in given]
+  merged = [t for t in profile_defines(prof) if _canonical_define(t, enums) not in given] if prof else []
   # A later flag for a knob replaces an earlier one, as on a compiler command
   # line: a Makefile appends its own flags after an already merged profile.
   last = {k: i for i, k in enumerate(knobs) if k is not None}
@@ -1744,7 +1744,7 @@ def main(argv: List[str]) -> int:
                      f"use a build{prof.xlen} tree (configure --xlen={prof.xlen})")
 
   if args.merge_configs:
-    out = merge_configs(prof, args.cflags, enums) if prof else args.cflags
+    out = merge_configs(prof, args.cflags, enums)
     sys.stdout.write(out.strip() + "\n")
     return 0
 

@@ -178,9 +178,9 @@ public:
   };
   // Arm from the RASTER fragment-dispatch descriptor (RASTER_FRAG_* DCRs):
   // remember the FS entry PC and arg pointer the distributor launches each
-  // fragment warp with. There is no driver warp in the push model — the raster
-  // engine launches fragment warps directly.
-  void fwd_arm(Word frag_entry, Word frag_param);
+  // fragment warp with, and the draw's launch context. There is no driver warp
+  // in the push model — the raster engine launches fragment warps directly.
+  void fwd_arm(Word frag_entry, Word frag_param, uint8_t ctx_id);
   bool fwd_armed() const { return fwd_armed_; }
   // Ready-wave queue admission (bounded so SfuUnit paces RasterReqs).
   bool fwd_wave_queue_full() const;
@@ -282,6 +282,7 @@ private:
   bool                fwd_drained_          = false;
   Word                fwd_frag_entry_       = 0;
   Word                fwd_frag_param_       = 0;
+  uint8_t             fwd_ctx_id_           = 0;
   uint64_t            fwd_launched_         = 0;
   uint64_t            fwd_retired_          = 0;
   uint32_t            fwd_reqs_outstanding_ = 0;

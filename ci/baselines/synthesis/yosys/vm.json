@@ -5,9 +5,9 @@
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "vm",
     "result": {
-      "build_time_s": 733,
-      "cell_area_um2": 135877.056,
-      "cell_count": 1212964,
+      "build_time_s": 1150,
+      "cell_area_um2": 154415.162,
+      "cell_count": 1388104,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -16,12 +16,12 @@
         "xlen": 32,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1213.445,
-      "power_mw": 437.0,
-      "seq_area_um2": 64770.484,
-      "sram_area_um2": 103470.4,
+      "fmax_mhz": 1261.193,
+      "power_mw": 487.0,
+      "seq_area_um2": 73601.298,
+      "sram_area_um2": 299464.0,
       "tns_ns": 0.0,
-      "wns_ns": 0.176
+      "wns_ns": 0.207
     }
   }
 }

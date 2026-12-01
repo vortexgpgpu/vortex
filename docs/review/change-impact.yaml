@@ -16,13 +16,13 @@
 # drift apart.
 
 schema: 1
-policy_version: 3
+policy_version: 5
 
 classes:
   R0: "No effect on what is built, run or enforced: prose, comments, whitespace."
   R1: "Local effect that the change's own tests cover: tests, design docs, local tooling, harnesses."
   R2: "Shared hardware, the SimX timing model, the host and device software stack, the build, toolchain pins, CI enforcement and golden data. Needs a deep review and named evidence."
-  R3: "A detected externally visible change, whether an addition, a change or a removal: an RTL interface, a packet struct, an ISA encoding or decoder, a CSR, DCR or memory-map value, a VX_CFG_* knob, an installed or ABI header, an install rule, toolchain path or ABI flag, a toolchain pin, or a workflow trust boundary. Also a change to what CI enforces: an existing test case or its defaults changed or removed, golden data changed or removed, or a gate threshold moved. Needs an independent review agent, deterministic evidence and maintainer approval."
+  R3: "A detected externally visible change, whether an addition, a change or a removal: an RTL interface, a packet struct, an ISA encoding or decoder, a CSR, DCR or memory-map value, a VX_CFG_* knob, an installed or ABI header, an install rule, toolchain path or ABI flag, a toolchain pin, a workflow trust boundary, or a logic change to a shared pipeline stage. Also a change to what CI enforces: an existing test case or its defaults changed or removed, golden data changed or removed, or a gate threshold moved. Needs an independent review agent, deterministic evidence and maintainer approval."
 
 # Unmatched paths, and a file whose diff only touches comments or whitespace.
 default_class: R1
@@ -171,6 +171,14 @@ detectors:
     class: R3
     paths: ["ci/perf_baseline.py", "ci/*_gate.py", "ci/synth_*.py", "ci/testcase.py", "ci/conftest.py", "ci/test_runner.py"]
     why: "A gate's tolerance, threshold or margin decides how far a measurement may move before CI fails; widening one hides every regression under the new bound."
+
+  - id: pipeline-stage
+    kind: pipeline_stage
+    class: R3
+    paths: ["hw/rtl/core/VX_scheduler.sv", "hw/rtl/core/VX_warp_sched.sv", "hw/rtl/core/VX_warp_sched_ctx.sv", "hw/rtl/core/VX_split_join.sv", "hw/rtl/core/VX_ipdom_stack.sv", "hw/rtl/core/VX_cta_dispatch.sv", "hw/rtl/core/VX_fetch.sv", "hw/rtl/core/VX_decompressor.sv", "hw/rtl/core/VX_ibuffer.sv", "hw/rtl/core/VX_issue.sv", "hw/rtl/core/VX_issue_slice.sv", "hw/rtl/core/VX_scoreboard.sv", "hw/rtl/core/VX_scoreboard_table.sv", "hw/rtl/core/VX_operands.sv", "hw/rtl/core/VX_opc_unit.sv", "hw/rtl/core/VX_opc_gpr_bank.sv", "hw/rtl/core/VX_dispatcher.sv", "hw/rtl/core/VX_lane_dispatch.sv", "hw/rtl/core/VX_lane_gather.sv", "hw/rtl/core/VX_commit.sv", "hw/rtl/core/VX_commit_slice.sv", "hw/rtl/core/VX_frontend_slice.sv", "hw/rtl/core/VX_frontend_xbar.sv", "hw/rtl/core/VX_compute_slice.sv", "hw/rtl/core/VX_backend_slice.sv", "sim/simx/scheduler.*", "sim/simx/cta_dispatcher.*", "sim/simx/decompressor.*", "sim/simx/scoreboard.*", "sim/simx/operands.*", "sim/simx/opc_unit.*", "sim/simx/dispatcher.*", "sim/simx/core.*"]
+    sv_ignore_macros: ["TRACE", "RUNTIME_ASSERT", "STATIC_ASSERT", "ASSERT", "UNUSED_VAR", "UNUSED_PARAM", "UNUSED_SPARAM", "UNUSED_PIN", "TRACE_ARRAY1D", "TRACE_ARRAY2D"]
+    c_ignore_macros: ["DT", "DTN", "DTH", "DP", "DPN", "DPH", "assert", "__unused"]
+    why: "Every configuration builds the shared pipeline stages (coding_guidelines_verilog.md section 13), so a logic change there is paid by all of them in depth, area and verification. It lands only with the section 13.4 justification and the maintainer's approval; a fix of the stage's own bug is the usual exception."
 
 # Evidence checks. They never raise above R2.
 evidence:

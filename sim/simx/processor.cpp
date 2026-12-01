@@ -57,7 +57,7 @@ ProcessorImpl::ProcessorImpl()
 
   // create kernel management unit (SimObject)
   constexpr uint32_t total_cores = VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
-  kmu_ = Kmu::Create("kmu", total_cores);
+  kmu_ = Kmu::Create("kmu", total_cores, VX_CFG_NUM_CLUSTERS);
 
   // create memory simulator; with the CP writing into the last-level cache,
   // the memory side carries a transfer's fills across the launch reset
@@ -75,6 +75,13 @@ ProcessorImpl::ProcessorImpl()
     snprintf(sname, 100, "cluster%d", i);
     clusters_.at(i) = Cluster::Create(sname, i, this);
   }
+
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // Draw kicks: a grid-less start reaches every cluster's raster engine.
+  for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
+    kmu_->kick_out.at(i).bind(&clusters_.at(i)->raster_core()->kick_in);
+  }
+#endif
 
   if constexpr (VX_CFG_NUM_CLUSTERS > 1) {
     gbar_unit_ = GbarUnit::Create("gbar", VX_CFG_NUM_CLUSTERS);
@@ -300,7 +307,6 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
 int ProcessorImpl::run() {
   this->launch_reset();
   kmu_->start();
-  this->forward_delegated_launch();
 
   int exitcode = 0;
   // Evaluated after every cycle (see SimPlatform::run_until). busy: a core
@@ -415,16 +421,6 @@ bool ProcessorImpl::mmu_fault_pending() const {
 #endif
 }
 
-void ProcessorImpl::forward_delegated_launch() {
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  if (kmu_->launch_delegated()) {
-    for (auto& cluster : clusters_) {
-      cluster->raster_core()->frame_kick();
-    }
-  }
-#endif
-}
-
 void ProcessorImpl::reset() {
   SimPlatform::instance().reset();
   platform_reset_ = true;
@@ -439,7 +435,6 @@ bool ProcessorImpl::cycle() {
   if (!is_cycle_initialized_) {
     this->launch_reset();
     kmu_->start();
-    this->forward_delegated_launch();
     is_cycle_initialized_ = true;
   }
   SimPlatform::instance().tick();

@@ -372,12 +372,11 @@ static uint32_t step_batch_ceiling() {
   return value;
 }
 
-// Smallest, used while the target is idle. `busy` is a level the caller watches
-// for a rising edge, and a poll only observes its value at the end of the step:
-// step far enough and a kernel can start and finish inside one batch, so the
-// edge is never seen and the caller waits for a launch that already happened.
-// Sampling finely while idle makes that impossible for any kernel longer than
-// this, which is every real one.
+// Smallest, used while the target is idle. A poll only observes `busy` at the
+// end of its step, so a short kernel can start and finish inside one batch;
+// start() samples busy on the pulse itself, so no launch depends on a poll
+// seeing it rise, and stepping finely while idle only bounds how many cycles
+// past a short kernel's end its completion is reported.
 static constexpr uint32_t kStepBatchFloor = 16;
 
 class firesim_sim::Impl {
@@ -478,8 +477,8 @@ private:
 
 firesim_sim::firesim_sim()
     : impl_(new Impl()), step_batch_(kStepBatchFloor), busy_cycles_(0),
-      stall_reported_(false), awaiting_busy_(false), idle_cycles_(0),
-      abort_phase_(0), launch_started_s_(0), stopped_(false), reporting_(false) {
+      stall_reported_(false), abort_phase_(0), launch_started_s_(0),
+      stopped_(false), reporting_(false) {
   install_stop_handlers();
 }
 
@@ -819,23 +818,45 @@ int firesim_sim::start() {
   launch_hcycles_ = 0;
   launch_tcycles_ = 0;
   launch_steps_ = 0;
-  awaiting_busy_ = true;
-  idle_cycles_ = 0;
   abort_phase_ = 0;
+  busy_cycles_ = 0;
+  stall_reported_ = false;
   launch_started_s_ = wall_now_s();
-  return impl_->submit("start", [] {
+  // Vortex registers `busy` on the edge that takes `start` (the KMU's grid
+  // walk, a delegated draw's kick) and holds it until the launch is done, so
+  // it is high here for any launch still running. A poll steps a batch before
+  // it samples, and a kernel shorter than that is never seen busy by one: the
+  // command processor, told busy holds from the start, waits only for the
+  // fall, and this side samples the start here rather than wait for a rise.
+  uint32_t sampled = 0;
+  int ret = impl_->submit("start", [&sampled] {
     auto &pp = g_sim->peek_poke;
     pp.poke("ctrl_start", 1, true);
     g_sim->step(1);
     pp.poke("ctrl_start", 0, true);
     g_sim->step(1);
+    sampled = g_sim->peek("ctrl_busy");
   });
+  if (ret != 0) {
+    return ret;
+  }
+  if (sampled == 0) {
+    // Over within the pulse: a launch with nothing to run (an empty grid).
+    // Also what a start that never reaches the core looks like, so say it once.
+    static bool noted = false;
+    if (!noted) {
+      noted = true;
+      fprintf(stderr, "[firesim] target not busy right after start: the launch "
+                      "had nothing to run, or start did not reach the core\n");
+    }
+    launch_started_s_ = 0;
+  }
+  return 0;
 }
 
 int firesim_sim::is_busy(bool *busy) {
   // After the watchdog has given up the target is no longer advanced at all:
-  // report busy once, which is what a launch still waiting for its rising edge
-  // needs, then idle, so every launch state reaches its end.
+  // report busy at most once, then idle, so the launch reaches its end.
   if (abort_phase_ != 0) {
     *busy = (abort_phase_ == 1);
     abort_phase_ = 2;
@@ -847,18 +868,16 @@ int firesim_sim::is_busy(bool *busy) {
     if (timed_out) {
       fprintf(stderr,
               "[firesim] launch exceeded VORTEX_FIRESIM_TIMEOUT_S=%.0f s "
-              "(busy %s); giving up on it\n",
-              launch_timeout_s(), awaiting_busy_ ? "never rose" : "never fell");
+              "(busy never fell); giving up on it\n",
+              launch_timeout_s());
     }
     report_progress(timed_out ? "launch watchdog" : "stopped");
     stopped_ = true;
     int expected = 0;
     g_stop_status.compare_exchange_strong(expected, timed_out ? 124 : 128 + SIGINT);
     launch_started_s_ = 0;
-    abort_phase_ = awaiting_busy_ ? 1 : 2;
-    awaiting_busy_ = false;
-    *busy = (abort_phase_ == 1);
     abort_phase_ = 2;
+    *busy = false;
     return 0;
   }
 
@@ -885,10 +904,6 @@ int firesim_sim::is_busy(bool *busy) {
   // grow towards the ceiling and give a long kernel the throughput it needs.
   // Going idle drops back to the floor, ready for the next launch.
   if (*busy) {
-    if (awaiting_busy_) {
-      awaiting_busy_ = false;
-      stall_reported_ = false;
-    }
     const uint32_t ceiling = step_batch_ceiling();
     step_batch_ = (batch >= ceiling / 4) ? ceiling : batch * 4;
     busy_cycles_ += batch;
@@ -900,15 +915,6 @@ int firesim_sim::is_busy(bool *busy) {
     if (!stall_reported_ && busy_cycles_ >= stall_report_cycles()) {
       stall_reported_ = true;
       report_progress("target still busy");
-    }
-  } else if (awaiting_busy_) {
-    // Still waiting for the launch to take. A kernel is busy from its first
-    // fetch, so a start that has not raised busy within the stall budget never
-    // reached the core; say so once, with the counters, rather than poll on.
-    idle_cycles_ += batch;
-    if (!stall_reported_ && idle_cycles_ >= stall_report_cycles()) {
-      stall_reported_ = true;
-      report_progress("target never went busy after start");
     }
   } else {
     // Report on a healthy completion too, not only on a stall. Without this the

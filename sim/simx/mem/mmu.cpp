@@ -360,8 +360,9 @@ void Mmu::on_tick() {
   }
 
   // 3) Issue pending miss requests (one per tick over the shared link),
-  // round-robin from the entry after the last issued one as VX_tlb_mshr does,
-  // so a pending entry cannot be passed over while lower entries refill.
+  // round-robin from the entry after the last issued one: while the link
+  // backs up, a fixed lowest-first order would keep issuing refilled low
+  // entries ahead of a pending high one.
   for (size_t n = 0; n < mshr_.size(); ++n) {
     size_t i = (rr_miss_ + n) % mshr_.size();
     auto& e = mshr_[i];

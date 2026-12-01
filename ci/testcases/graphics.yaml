@@ -306,6 +306,24 @@ tests:
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_TILE_LOG_SIZE=6
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
+# Back-to-back draws with no compute launch between them: every draw is a
+# launch of its own, so each reruns the per-lane startup (TLS) on its slots.
+# Four draws, so some warp lands where an earlier draw's ran. GFX_RASTER_REDRAW
+# builds the shader that checks it (kept out of the raster perf build).
+- id: gfx_raster-redraw-1
+  via: blackbox
+  drivers:
+  - simx
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DGFX_RASTER_REDRAW
+  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png -n 4
+- id: gfx_raster-redraw-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DGFX_RASTER_REDRAW
+  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png -n 4
 - id: gfx_draw3d-1
   via: blackbox
   drivers:
@@ -616,6 +634,20 @@ tests:
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -r whitebox_128.png -S
+# Stencil test and ops against every depth/stencil word, on the fixed-function
+# and the software merger: a stencil failure must leave depth untouched.
+- id: gfx_om-stencil
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: gfx_om
+  configs: -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -s
+- id: gfx_om-stencil-sw
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: gfx_om
+  configs: -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -s -S
 - id: gfx_raster-sw
   via: blackbox
   drivers: [simx]

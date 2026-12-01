@@ -47,14 +47,21 @@ def _run_one(case, xlen, driver):
 
 
 def parse_counters(out, prefix):
-    """The raw `name=value` counters of an MPM class's device-total line
+    """The raw `name=value` counters of an MPM class's device-total lines
     (`PERF: <prefix>: ...`; per-unit lines carry a `coreN:` prefix and do not
-    match). Derived metrics in parentheses are dropped."""
+    match). Derived metrics in parentheses are dropped. Several lines share a
+    prefix (the pipeline's and the off-chip `memory:` lines), so all of them
+    are read, a later value of a name replacing an earlier one. A value with a
+    fraction (an average such as load_lat) is a float."""
     lines = re.findall(r"^PERF: {}: (.*)$".format(re.escape(prefix)), out, re.M)
     if not lines:
         return None
-    raw = re.sub(r"\([^)]*\)", "", lines[-1].split(";")[0])
-    return {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", raw)}
+    counters = {}
+    for line in lines:
+        raw = re.sub(r"\([^)]*\)", "", line.split(";")[0])
+        for k, v in re.findall(r"(\w+)=(\d+(?:\.\d+)?)\b", raw):
+            counters[k] = float(v) if "." in v else int(v)
+    return counters
 
 
 def rtu_invariants(c, cycles):

@@ -249,16 +249,14 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         // operand slot for it; every other atomic leaves the slot unread.
         assign lane_amo.amo_cmp      = execute_if.data.rs3_data[i];
     `endif
-        // make_hart_id(cid, wid, tid) — packed concatenation, low bits = tid.
-        // A warp wider than the LSU issues over several packets, so the
-        // lane's thread is pid * NUM_LANES + i: the reservation is per hart.
-        wire [HART_ID_WIDTH-1:0] lane_tid = (PID_BITS != 0)
-            ? HART_ID_WIDTH'(execute_if.data.header.pid * NUM_LANES + i)
-            : HART_ID_WIDTH'(i);
+        // make_hart_id(cid, wid, tid) — packed concatenation, low bits = tid,
+        // the warp thread: the packet's first thread plus the lane. LR/SC
+        // reservations are keyed by it, so two packets of one warp must not
+        // share an id.
         assign lane_amo.hart_id      = HART_ID_WIDTH'(
             (HART_ID_WIDTH'(core_id) << (NW_BITS + NT_BITS))
           | (HART_ID_WIDTH'(execute_if.data.header.wid) << NT_BITS)
-          |  lane_tid
+          | (HART_ID_WIDTH'(execute_if.data.header.pid) * HART_ID_WIDTH'(NUM_LANES) + HART_ID_WIDTH'(i))
         );
         assign mem_req_attr_struct[i].amo = lane_amo;
     `else

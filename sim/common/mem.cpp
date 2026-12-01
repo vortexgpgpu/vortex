@@ -16,8 +16,10 @@
 #include <vector>
 #include <iostream>
 #include <fstream>
+#include <iterator>
 #include <assert.h>
 #include "util.h"
+#include <vxbin.h>
 #include <VX_config.h>
 #include <bitset>
 
@@ -573,33 +575,28 @@ void RAM::loadBinImage(const char* filename, uint64_t destination) {
 }
 
 void RAM::loadVxImage(const char* filename) {
-  std::ifstream ifs(filename);
+  std::ifstream ifs(filename, std::ios::binary);
   if (!ifs) {
     std::cerr << "Error: " << filename << " not found" << std::endl;
     std::abort();
   }
+  std::vector<uint8_t> content((std::istreambuf_iterator<char>(ifs)),
+                               std::istreambuf_iterator<char>());
+  VxImage img;
+  if (!parse_vx_image(content.data(), content.size(), &img)) {
+    std::cerr << "Error: " << filename << " is not a valid .vxbin image" << std::endl;
+    std::abort();
+  }
 
-  uint64_t header[2];
-  ifs.read((char*)header, sizeof(header));
-  uint64_t min_vma = header[0];
-  uint64_t max_vma = header[1];
-
-  ifs.seekg(0, ifs.end);
-  size_t total_size = ifs.tellg();
-  size_t bin_size = total_size - sizeof(header);
-  uint64_t runtime_size = max_vma - min_vma;
-
-  std::vector<uint8_t> content(bin_size);
-  ifs.seekg(sizeof(header), ifs.beg);
-  ifs.read((char*)content.data(), bin_size);
-
+  // A bare simulator runs the image at its link address, where a
+  // relocatable image needs no rebasing either.
   this->clear();
-  this->write(content.data(), min_vma, bin_size);
+  this->write(img.bin, img.link_base, img.bin_size);
 
   // zero BSS region (host-side equivalent of what the runtime stub does)
-  if (runtime_size > bin_size) {
-    std::vector<uint8_t> zeros(runtime_size - bin_size, 0);
-    this->write(zeros.data(), min_vma + bin_size, runtime_size - bin_size);
+  if (img.mem_size > img.bin_size) {
+    std::vector<uint8_t> zeros(img.mem_size - img.bin_size, 0);
+    this->write(zeros.data(), img.link_base + img.bin_size, zeros.size());
   }
 }
 

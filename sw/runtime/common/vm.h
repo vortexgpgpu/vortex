@@ -105,7 +105,10 @@ public:
   void set_pt_pool_size(uint64_t size) { pt_pool_size_ = size; }
 
   int init();
-  int phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flags);
+  // *mapped tells whether the call installed a mapping the caller must undo
+  // with unmap(): false when the PA is reached untranslated or through the
+  // identity-mapped heap.
+  int phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flags, bool* mapped);
   bool need_trans(uint64_t dev_pAddr);
   uint64_t page_table_walk(uint64_t vAddr_bits);
   uint64_t map_p2v(uint64_t ppn, uint32_t flags);
@@ -120,6 +123,14 @@ public:
   // with a heap VA. Installs no PTEs.
   int reserve_identity_window(uint64_t addr, uint64_t size);
 
+  // Whether install_identity_map(addr, size) can take those VAs: they are
+  // already identity-mapped, inside a reserved window, or unallocated.
+  bool identity_map_available(uint64_t addr, uint64_t size);
+
+  // Undo phy_to_virt_map for a freed buffer: clear its PTEs, forget its pages'
+  // VAs and return the VA range, so neither outlives the physical pages.
+  int unmap(uint64_t va, uint64_t size);
+
   // Push every dirty shadow PT page to device memory (one device write
   // per dirty page). Implicitly invoked at the end of init() /
   // phy_to_virt_map() / install_identity_map() / map_p2v() so callers
@@ -132,7 +143,15 @@ public:
 
 private:
   uint8_t alloc_page_table(uint64_t* pt_addr);
-  int16_t update_page_table(uint64_t ppn, uint64_t vpn, uint32_t flag, uint8_t leaf_level = 0);
+  // *written_pte, when given, receives the address of a leaf PTE this call
+  // wrote (left untouched when an existing leaf already held the mapping).
+  int16_t update_page_table(uint64_t ppn, uint64_t vpn, uint32_t flag, uint8_t leaf_level = 0,
+                            uint64_t* written_pte = nullptr);
+  // The PA of the base-page PTE that maps `va`, whose interior tables exist;
+  // 0 when the walk does not reach a base-page entry.
+  uint64_t leaf_pte_addr(uint64_t va);
+  // The parts of [addr, end) no identity range covers yet, in address order.
+  std::vector<std::pair<uint64_t, uint64_t>> identity_gaps(uint64_t addr, uint64_t end) const;
 
   uint64_t read_pte(uint64_t addr);
   void write_pte(uint64_t addr, uint64_t value = 0xbaadf00d);

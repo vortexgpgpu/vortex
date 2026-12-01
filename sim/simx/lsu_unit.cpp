@@ -511,7 +511,7 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
 	if (meta_req && (state.agu_stage[1].empty() || !state.meta_last)) {
 		state.meta_reqs.push_back(TcuReqIn.at(b).peek());
 		TcuReqIn.at(b).pop();
-		state.req_queue.push(nullptr);
+		state.push_req(nullptr);
 		++state.staged_reads;
 		state.meta_last = true;
 		return;
@@ -544,7 +544,7 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
 		no_rsp_bufs_.at(b).push(trace, 1);
 		trace = copy;
 	}
-	state.req_queue.push(trace);
+	state.push_req(trace);
 	state.agu_stage[1].pop();
 #ifdef TCU_META_ENABLE
 	state.meta_last = false;
@@ -652,7 +652,7 @@ void LsuUnit::process_request_step(uint32_t b) {
 			mem_req_out[b].send(lsu_req, 0);
 			DT(3, this->name() << " tcu-meta-req: " << lsu_req);
 			state.meta_reqs.pop_front();
-			state.req_queue.pop();
+			state.pop_req();
 			--state.staged_reads;
 		}
 		return; // one request per cycle into the switch
@@ -693,7 +693,7 @@ void LsuUnit::process_request_step(uint32_t b) {
 		state.fence.engage(trace);
 		state.fence_token = true;
 		DT(3, this->name() << " fence-lock: " << *trace);
-		state.req_queue.pop();
+		state.pop_req();
 		return;
 	}
 
@@ -859,6 +859,12 @@ void LsuUnit::process_request_step(uint32_t b) {
 		} else {
 			core_->perf_stats().loads += count;
 			pending_loads_ += count;
+			// VX_CSR_MPM_LOAD_LT counts a read lane from the cycle after it
+			// entered the scheduler's request queue (its registered request);
+			// pending_loads_ covers it from issue on.
+			uint64_t entered = state.req_cycle.front();
+			assert(SimPlatform::instance().cycles() > entered);
+			core_->perf_stats().load_latency += uint64_t(count) * (SimPlatform::instance().cycles() - entered - 1);
 		}
 	}
 
@@ -871,7 +877,7 @@ void LsuUnit::process_request_step(uint32_t b) {
 			--state.staged_reads;
 			state.head_staged = false;
 		}
-		state.req_queue.pop();
+		state.pop_req();
 		if (is_write) {
 			trace->~instr_trace_t();
 			core_->trace_pool().deallocate(trace, 1);

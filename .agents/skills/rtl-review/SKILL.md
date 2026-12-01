@@ -23,6 +23,31 @@ failure the project has had; cite the rule in the finding.
 - **`VX_CFG_*`** come from `VX_config.toml` only; no `ifndef/define` fallback in
   RTL.
 
+## Pipeline isolation
+
+Rules: `docs/coding_guidelines_verilog.md` §13. The classifier flags a logic
+change to a shared stage as `pipeline-stage` (R3).
+
+- Find every hunk in a shared stage (§13.1: scheduler, CTA dispatch, fetch,
+  ibuffer, issue, scoreboard, operand collection, dispatch, commit, slice
+  wiring) and every hunk in a shared unit made for an extension. For each,
+  decide: a fix of that stage's own bug, or a feature/foreign fix?
+- A feature or foreign fix there needs the §13.4 justification in the PR. Check
+  each item exists and holds: the isolated alternative was built and measured
+  (not argued), the gain is numeric for both designs, Beacon depth and area are
+  given for the default configuration and with the knob on, knob-off identity
+  is shown, and the maintainer approved. A missing item is F2; F3 if the
+  default configuration moved.
+- Look for the disguised forms: a new port or side channel into the scheduler
+  or scoreboard, an extra register or stall condition in issue or dispatch, a
+  widened `*_args_t`/dispatch/commit packet in the default configuration, a new
+  module between two stages, an override of the PC or of a stage's handshake.
+- Prefer the extension points (§13.2): a unit behind dispatch, decode, the uop
+  sequencer, the existing scheduler hooks (`sched_wctl_t`, `is_trap`,
+  `VX_sched_unlock_if`). If one of them could carry the change, say which.
+- A signal from an extension into a stage is registered at the extension's
+  output and adds no logic level to the stage (Beacon on `core` unchanged).
+
 ## Handshakes and ownership
 
 - valid/ready: `valid` must not depend combinationally on `ready` of the same

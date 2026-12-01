@@ -43,6 +43,9 @@ module VX_raster_launch import VX_gpu_pkg::*, VX_raster_pkg::*; #(
     input wire [VX_DCR_ADDR_WIDTH-1:0]  dcr_write_addr,
     input wire [VX_DCR_DATA_WIDTH-1:0]  dcr_write_data,
 
+    // the draw's launch context (from its kick)
+    input wire [KMU_CTX_ID_BITS-1:0]    ctx_id,
+
     // packed covered-quad waves in (from VX_raster_packer)
     VX_raster_bus_if.slave  raster_bus_if,
     input wire [RASTER_DEST_W-1:0] raster_owner_in,
@@ -128,7 +131,7 @@ module VX_raster_launch import VX_gpu_pkg::*, VX_raster_pkg::*; #(
         frag_req.PC                = from_fullPC(startup_pc_r);   // __vx_cta_entry
         frag_req.entry             = from_fullPC(frag_entry_r);   // FS function
         frag_req.param             = `VX_CFG_MEM_ADDR_WIDTH'(frag_param_r);
-        frag_req.ctx_id            = '0;
+        frag_req.ctx_id            = ctx_id;
         frag_req.aligned_lmem_size = '0;                          // FS declares no LMEM
         frag_req.lmem_slots        = '1;
         frag_req.args.fragment.stamps = lane_slice;

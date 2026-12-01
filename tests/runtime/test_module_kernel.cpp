@@ -27,6 +27,7 @@
 // ============================================================================
 
 #include <vortex2.h>
+#include <vxbin.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -158,14 +159,15 @@ int test_multi_symbol_footer(vx_device_h dev, const std::string& vxbin) {
     std::vector<uint8_t> buf(sz);
     ifs.read(reinterpret_cast<char*>(buf.data()), sz);
 
-    const uint64_t min_vma =
-        *reinterpret_cast<const uint64_t*>(buf.data() + 0);
+    vortex::VxImage img;
+    EXPECT(vortex::parse_vx_image(buf.data(), buf.size(), &img), "basic .vxbin parses");
+    const uint64_t min_vma = img.link_base;
 
     // Append a synthetic VXSYMTAB footer with two entries:
     //   "alpha" -> min_vma     (same PC as default main, will produce same launch)
     //   "beta"  -> min_vma     (also same PC)
     //
-    // The loader's footer_total accounting computes the strings-blob length
+    // The parser (sw/common/vxbin.h) computes the strings-blob length
     // as max(name_off + name_len) across all entries — names need NOT be
     // NUL-terminated since each entry carries an explicit length. Use
     // "alphabeta" (9 bytes) with name_off=0/len=5 for alpha and

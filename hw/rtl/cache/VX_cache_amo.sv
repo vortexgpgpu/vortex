@@ -90,6 +90,8 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
     input  wire                          core_req_is_amo,
     input  wire                          core_req_rw,
     input  wire                          core_req_fire,
+    input  wire [REQ_SEL_WIDTH-1:0]      core_req_idx,   // requester the bank is offered
+    input  wire [LINE_ADDR_BITS-1:0]     core_req_addr,  // the probed line (checked in simulation)
     input  wire                          rw_st0,
     input  wire                          mshr_probe_pending_ld,
     input  wire                          mshr_probe_pending_amo,
@@ -126,16 +128,20 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
     output wire [WORD_WIDTH-1:0]         amo_ptw_word_st1,
     output wire                          req_input_defer
 );
-    // Registered same-line probe: the MSHR CAM evaluates the held input
-    // payload (stable while the request waits) into flops, so the live defer
-    // equations consume only registered state and req_input_defer stays off
-    // the payload->CAM->ready cone. fresh_r marks a request the registered
-    // result does not yet describe; the persist pulses bridge the one
-    // transition a result captured last cycle cannot have seen. The defers
-    // are a per-cycle superset of the combinational originals -- deferral
-    // only ever gets stronger, by at most one cycle, and only while the
-    // hazard class has a pending entry.
+    // Registered same-line probe: the MSHR CAM evaluates the waiting input
+    // payload into flops, so the live defer equations consume only registered
+    // state and req_input_defer stays off the payload->CAM->ready cone. The
+    // result describes the offered request only while that request kept
+    // waiting (fresh_r clear) and the same requester is still offered: an
+    // unbuffered request crossbar re-arbitrates while the bank holds its offer
+    // back, so a waiting request is held by its requester, not at the bank
+    // port. Otherwise the any-entry superset stands in for one cycle. The
+    // persist pulses bridge the one transition a result captured last cycle
+    // cannot have seen. The defers are a per-cycle superset of the
+    // combinational originals -- deferral only ever gets stronger, by at most
+    // one cycle, and only while the hazard class has a pending entry.
     reg fresh_r, probe_ld_hit_r, probe_amo_hit_r, persist_ld_r, persist_amo_r;
+    reg [REQ_SEL_WIDTH-1:0] probe_idx_r;
     always @(posedge clk) begin
         if (reset) begin
             fresh_r         <= 1'b1;
@@ -150,7 +156,19 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
             persist_ld_r    <= mshr_persist_ld;
             persist_amo_r   <= mshr_persist_amo;
         end
+        probe_idx_r <= core_req_idx;
     end
+    wire probe_cur = ~fresh_r && (core_req_idx == probe_idx_r);
+`ifdef SIMULATION
+    reg [LINE_ADDR_BITS-1:0] probe_addr_r;
+    always @(posedge clk) begin
+        probe_addr_r <= core_req_addr;
+    end
+    `RUNTIME_ASSERT (~(core_req_valid && probe_cur && (core_req_addr != probe_addr_r)),
+        ("%t: registered same-line probe applied to another line: probed=0x%0h, offered=0x%0h", $time, probe_addr_r, core_req_addr))
+`else
+    `UNUSED_VAR (core_req_addr)
+`endif
     wire st0_ld_alloc_any  = mshr_allocate_st0 && ~pipe_stall && ~amo_st0.amo_valid && ~rw_st0;
     wire st0_amo_alloc_any = mshr_allocate_st0 && ~pipe_stall &&  amo_st0.amo_valid;
     // The allocation one stage on: at S1 it finalizes, and the MSHR probe
@@ -596,8 +614,10 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
         end
 
         // Compute finished this cycle (result ready to enqueue): the compute
-        // stage is occupied and not being reloaded by a fresh latch.
-        assign wb_push = cmp_valid && ~(do_store_st1 && ~pipe_stall);
+        // stage is occupied, and a fresh latch never reloads an occupied stage
+        // (asserted below), so occupancy alone is the push and the late S1
+        // commit terms stay off the queue's count and key matches.
+        assign wb_push = cmp_valid;
         // A same-WORD result coalesces into that word's existing entry, byte-
         // merging its bytes (see the enqueue) so repeated or adjacent sub-word
         // AMOs to one word collapse to a single writeback. Different words of the
@@ -948,7 +968,7 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
         // the header block) so the CAM stays out of core_req_ready.
         assign req_input_defer = core_req_valid
                               && (st0_amo_alloc_any || st1_amo_alloc_r || persist_amo_r
-                               || (fresh_r ? mshr_any_amo : probe_amo_hit_r));
+                               || (probe_cur ? probe_amo_hit_r : mshr_any_amo));
         `UNUSED_VAR (st1_ld_alloc_r)
 
         `UNUSED_VAR (amo_st0) // only amo_valid/amo_op are consumed at S0
@@ -1017,10 +1037,10 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
         // alloc terms catch the window between admit and the probe.
         wire amo_input_defer  = core_req_valid && core_req_is_amo
                              && (st0_ld_alloc_any || st1_ld_alloc_r || persist_ld_r
-                              || (fresh_r ? mshr_any_ld : probe_ld_hit_r));
+                              || (probe_cur ? probe_ld_hit_r : mshr_any_ld));
         wire load_input_defer = core_req_valid && ~core_req_is_amo && ~core_req_rw
                              && (st0_amo_alloc_any || st1_amo_alloc_r || persist_amo_r
-                              || (fresh_r ? mshr_any_amo : probe_amo_hit_r));
+                              || (probe_cur ? probe_amo_hit_r : mshr_any_amo));
         assign req_input_defer = amo_input_defer || load_input_defer;
 
         // commit outputs unused in this role

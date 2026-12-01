@@ -32,6 +32,15 @@ Load `docs/coding_guidelines_cpp.md`, `docs/simobject.md`,
 - Configuration comes from the generated `VX_config.h`; never inject
   `-DVX_CFG_*` in a Makefile to work around a stale header (AGENTS.md §2).
 
+## Pipeline isolation
+
+- The pipeline models (`scheduler.*`, `cta_dispatcher.*`, `decompressor.*`,
+  `scoreboard.*`, `operands.*`, `opc_unit.*`, `dispatcher.*`, and the fetch,
+  ibuffer and commit paths in `core.*`) follow `docs/coding_guidelines_verilog.md`
+  §13 (`docs/coding_guidelines_cpp.md` §11). An extension's timing lives in its
+  own unit behind the dispatcher; a feature or foreign fix inside a pipeline
+  model needs the §13.4 justification and the matching RTL change.
+
 ## Correctness
 
 - Queues: a bounded queue models the RTL depth and applies backpressure; an

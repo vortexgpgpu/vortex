@@ -890,6 +890,7 @@ protected:
     mshr_occupancy_ = 0;
     pending_amo_probes_ = 0;
     pipe_core_lines_.clear();
+    pipe_fill_sets_.clear();
     pending_read_reqs_ = 0;
     pending_write_reqs_ = 0;
     pending_fill_reqs_ = 0;
@@ -995,7 +996,12 @@ private:
     // A refetch fill learns whether its sector is still resident at its tag
     // lookup, the tick after it enters: nothing enters behind it meanwhile,
     // and its chain then replays, or parks again if the sector was evicted.
+    // That lookup sees the victims of every older fill, which this model
+    // installs only at pipe exit: it waits until those to its set have left.
     if (refetch_hold_) {
+      if (!refetch_hold_retry_ && this->pipeFillBusy(chain_set_)) {
+        return;
+      }
       refetch_hold_ = false;
       bool evicted = false;
       if (!refetch_hold_retry_) {
@@ -1091,6 +1097,7 @@ private:
         bank_req.refetch = root_peek.refetch;
         bank_req.refetch_retry = root_peek.refetch_retry;
         pipe_req_.push(bank_req, config_.latency);
+        this->pipeFillPush(bank_req, set_id);
         // The chain wakes at accept: its replays enter the pipe behind the fill,
         // so they reach the array after the install. The forward window answers
         // the chain's leading reads from the staged sector meanwhile; a refetch
@@ -1137,6 +1144,7 @@ private:
         bank_req.refetch = root_peek.refetch;
         bank_req.refetch_retry = root_peek.refetch_retry;
         pipe_req_.push(bank_req, config_.latency);
+        this->pipeFillPush(bank_req, set_id);
         mshr_.replay(mshr_id);
         // A looped-back refetch completes a fully written sector: like a
         // memory refetch, its chain waits for it to install.
@@ -1795,6 +1803,7 @@ private:
       if (!this->processFill(bank_req)) {
         return; // stall
       }
+      this->pipeFillPop(bank_req);
       pipe_req_.pop();
     } break;
 
@@ -2292,6 +2301,34 @@ private:
     assert(false && "in-pipe line mirror underflow");
   }
 
+  // Sets of the fills inside the pipe that may take a victim: every fill but
+  // the first refetch of a resident sector.
+  std::vector<uint32_t> pipe_fill_sets_;
+
+  static bool takesVictim(const bank_req_t &fill) {
+    return !(fill.refetch && !fill.refetch_retry);
+  }
+
+  void pipeFillPush(const bank_req_t &fill, uint32_t set_id) {
+    if (takesVictim(fill)) {
+      pipe_fill_sets_.push_back(set_id);
+    }
+  }
+
+  void pipeFillPop(const bank_req_t &fill) {
+    if (!takesVictim(fill)) {
+      return;
+    }
+    uint32_t set_id = params_.addr_set_id(fill.addr);
+    auto it = std::find(pipe_fill_sets_.begin(), pipe_fill_sets_.end(), set_id);
+    __assert(it != pipe_fill_sets_.end(), "in-pipe fill mirror underflow");
+    pipe_fill_sets_.erase(it);
+  }
+
+  bool pipeFillBusy(uint32_t set_id) const {
+    return std::find(pipe_fill_sets_.begin(), pipe_fill_sets_.end(), set_id) != pipe_fill_sets_.end();
+  }
+
   SimPortIn<bank_req_t> pipe_req_;
   SimPortIn<uint32_t>   lazy_q_;   // roots awaiting a data-less fill: write misses and written refetches
 
@@ -2514,7 +2551,10 @@ protected:
     for (auto &rr : rr_) {
       std::fill(rr.begin(), rr.end(), 0);
     }
-    collisions_ = 0;
+    // the MPM counters run from device reset: a launch keeps the count
+    if (!SimPlatform::instance().launch_resetting()) {
+      collisions_ = 0;
+    }
     for (auto& offer : offers_) {
       offer.valid = false;
       offer.withdrawing = false;
@@ -2686,7 +2726,7 @@ protected:
       if (this->offers_enabled() && offers_.at(b).held) {
         continue;
       }
-      bool granted = false;
+      uint64_t granted = 0;
       for (uint32_t sl = 0; sl < slices; ++sl) {
         uint32_t slice_want = want.at(b * slices + sl);
         if (slice_want == 0 || !this->can_put(0, b * slices + sl, b)) {
@@ -2704,15 +2744,38 @@ protected:
         }
         this->grant(b * slices + sl, b, sl * slice_ports + j, merged);
         rr = (j + 1) % size;
-        granted = true;
+        granted |= 1ull << (sl * slice_ports + j);
       }
-      if (granted) {
-        collisions_ += wants.at(b) - 1;
+      if (granted != 0) {
+        collisions_ += this->count_collisions(b, slices, slice_ports, granted);
       }
     }
     if (this->any_token()) {
       token_waiter_->tick_wake();
     }
+  }
+
+  // The RTL crossbar's count: a requesting port is a collision when a higher
+  // port wants the same bank and one of the two is granted this cycle.
+  uint32_t count_collisions(uint32_t b, uint32_t slices, uint32_t slice_ports, uint64_t granted) const {
+    uint32_t count = 0;
+    bool higher = false;
+    bool higher_granted = false;
+    for (uint32_t sl = slices; sl-- > 0;) {
+      uint32_t slice_want = want_.at(b * slices + sl);
+      for (uint32_t k = slice_ports; k-- > 0;) {
+        if (!(slice_want & (1u << k))) {
+          continue;
+        }
+        bool is_granted = (granted >> (sl * slice_ports + k)) & 1;
+        if (higher_granted || (higher && is_granted)) {
+          ++count;
+        }
+        higher = true;
+        higher_granted |= is_granted;
+      }
+    }
+    return count;
   }
 
   // Offer port i's request, with the ports merged into it, to bank b; the

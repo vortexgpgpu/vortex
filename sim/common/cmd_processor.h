@@ -73,13 +73,26 @@ namespace vortex {
 class CommandProcessor {
 public:
     struct Hooks {
-        // Read `bytes` bytes from device DRAM at `addr` into `dst`.
-        // Used for ring-buffer fetches (one cache line at a time).
+        // The CP reaches two memories, and the command says which: host
+        // memory (the command ring, the completion line, a CMD_MEM_WRITE's
+        // source and a CMD_MEM_READ's destination) and device memory
+        // (everything else). A host address and a device address may be
+        // equal, so neither side is told from the other by its value.
+
+        // Read `bytes` bytes from device memory at `addr` into `dst`:
+        // page-table entries, launch and draw descriptors, event slots, and
+        // the device side of a CMD_MEM_* transfer.
         std::function<void(uint64_t addr, void* dst, std::size_t bytes)> dram_read;
 
-        // Write `bytes` bytes from `src` into device DRAM at `addr`.
-        // Used for completion-slot writebacks (8 B seqnum).
+        // Write `bytes` bytes from `src` into device memory at `addr`.
         std::function<void(uint64_t addr, const void* src, std::size_t bytes)> dram_write;
+
+        // Read and write CP-visible host memory at `addr`, an address the
+        // backend's host_mem_alloc handed out (cp_addr). Unset: the backend's
+        // host memory is its device memory, reached through dram_read and
+        // dram_write.
+        std::function<void(uint64_t addr, void* dst, std::size_t bytes)> host_read;
+        std::function<void(uint64_t addr, const void* src, std::size_t bytes)> host_write;
 
         // Issue a single DCR write to Vortex (for CMD_DCR_WRITE).
         std::function<void(uint32_t addr, uint32_t value)> vortex_dcr_write;
@@ -99,6 +112,16 @@ public:
         // before retiring the CMD_LAUNCH.
         std::function<bool()> vortex_busy;
 
+        // vortex_busy() is true from the return of vortex_start() until the
+        // kernel is done, so the launch FSM waits only for it to fall. A
+        // backend whose kernel can start and end between two busy polls sets
+        // it, and a rise it never sees would otherwise hold the launch -- and
+        // the ring -- forever: SimX's and rtlsim's async processor_.run(),
+        // done while the thread ticking the CP was off the CPU; FireSim's
+        // target, stepped a batch before each sample; foldsim's, running
+        // between two status reads; gem5's Vortex tick, ahead of the CP's.
+        bool busy_from_start = false;
+
         // Block until memory has acknowledged every write Vortex issued. A
         // full CMD_CACHE_FLUSH retires only then. Unset for a model whose
         // writes land as they are issued.
@@ -109,10 +132,10 @@ public:
         // the DCR bus waiting for a response.
         bool mmu_fault_report = false;
 
-        // Write `bytes` bytes from `src` to `addr` for a CMD_MEM_* transfer.
-        // `no_alloc` marks a transfer of at least dma_no_alloc_min bytes,
-        // whose writes should not allocate in the device caches. Unset:
-        // dram_write.
+        // Write `bytes` bytes from `src` to device memory at `addr` for a
+        // CMD_MEM_WRITE or CMD_MEM_COPY. `no_alloc` marks a transfer of at
+        // least dma_no_alloc_min bytes, whose writes should not allocate in
+        // the device caches. Unset: dram_write.
         std::function<void(uint64_t addr, const void* src, std::size_t bytes, bool no_alloc)> dma_write;
         uint64_t dma_no_alloc_min = 0;
 
@@ -268,6 +291,10 @@ private:
     void tick_engine();
     // Fetch one CL from ring into cl_buf_ if needed.
     void fetch_if_needed();
+    // CP-visible host memory, through the host hooks or, when the backend
+    // leaves them unset, the device-memory hooks.
+    void host_read_(uint64_t addr, void* dst, std::size_t bytes);
+    void host_write_(uint64_t addr, const void* src, std::size_t bytes);
     // VM: translate a device virtual address to physical via a page-table
     // walk. A no-op when VM is disabled, SATP is unset/BARE, or physical.
     uint64_t cp_translate(uint64_t vaddr, bool physical) const;

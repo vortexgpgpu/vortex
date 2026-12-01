@@ -1322,12 +1322,16 @@ package VX_gpu_pkg;
     `endif
     } kmu_args_t;
 
+    // Launch context: the KMU numbers every launch, compute or draw, and a core's
+    // CTA dispatcher reruns the startup stub on a lane when the number changes.
+    localparam KMU_CTX_ID_BITS = 8;
+
     typedef struct packed {
         logic                              kind;   // KMU_KIND_* -- the args discriminant
         logic [PC_BITS-1:0]                PC;
         logic [PC_BITS-1:0]                entry;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] param;
-        logic [7:0]                        ctx_id;
+        logic [KMU_CTX_ID_BITS-1:0]        ctx_id;
         logic [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size;
         logic [`VX_CFG_NUM_WARPS-1:0]      lmem_slots; // see lmem_slots_fit
         kmu_args_t                         args;   // .compute | .fragment

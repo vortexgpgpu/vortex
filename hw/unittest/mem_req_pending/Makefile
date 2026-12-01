@@ -10,26 +10,34 @@ SRC_DIR := $(VORTEX_HOME)/hw/unittest/$(PROJECT)
 NI ?= 9
 NO ?= 1
 
-CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR) -DNI=$(NI) -DNO=$(NO)
+CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -DNI=$(NI) -DNO=$(NO)
 
-SRCS += $(SRC_DIR)/main.cpp
+SRCS := $(SRC_DIR)/main.cpp
 
 RTL_PKGS :=
 
-RTL_INCLUDE := -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/mem -I$(SRC_DIR)
+RTL_INCLUDE := -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/mem
 
-# MUTANT=1: a mutated VX_mem_req_pending (empty compares the counter with the
-# output count plus one), found first on the include path; the test must FAIL.
-ifdef MUTANT
+# MUTANT=1: empty against the count plus one; MUTANT=2: the counter never
+# steps. Both mutate the form for more than five inputs (NI > 5) and must FAIL.
+ifneq ($(MUTANT),)
 MUT_DIR := $(CURDIR)/mutant
-$(shell mkdir -p $(MUT_DIR) && sed 's/(held == SIZEW.(out_cnt_w))/(held == SIZEW\x27(out_cnt_w) + SIZEW\x27(1))/' $(RTL_DIR)/mem/VX_mem_req_pending.sv > $(MUT_DIR)/VX_mem_req_pending.sv)
+MUT_SED_1 := s/(held == HELDW'(fire_cnt))/(held == HELDW'(fire_cnt) + HELDW'(1))/
+MUT_SED_2 := s/fire_cnt_r <= fire_cnt;/fire_cnt_r <= FIREW'(NUM_INPUTS);/
+$(shell mkdir -p $(MUT_DIR) && sed "$(MUT_SED_$(MUTANT))" $(RTL_DIR)/mem/VX_mem_req_pending.sv > $(MUT_DIR)/VX_mem_req_pending.sv)
+ifeq ($(shell cmp -s $(RTL_DIR)/mem/VX_mem_req_pending.sv $(MUT_DIR)/VX_mem_req_pending.sv && echo same),same)
+$(error MUTANT=$(MUTANT) did not change VX_mem_req_pending.sv)
+endif
 RTL_INCLUDE := -I$(MUT_DIR) $(RTL_INCLUDE)
 endif
 
-TOP := VX_mem_req_pending_eq_top
+TOP := VX_mem_req_pending
 
 PARAMS := -GNUM_INPUTS=$(NI) -GNUM_OUTPUTS=$(NO)
 
-CONFIGS += -DSIMULATION
-
 include ../common.mk
+
+# A build is one (NI, NO, MUTANT) choice: clean before changing them.
+clean: clean-mutant
+clean-mutant:
+	rm -rf mutant

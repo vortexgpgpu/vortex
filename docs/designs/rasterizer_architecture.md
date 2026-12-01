@@ -220,6 +220,10 @@ draw.
 Inside the engine ([`VX_raster_core.sv`](../../hw/rtl/raster/VX_raster_core.sv)):
 
 - The kick sets `armed`, pulses the fetch FSM's `start`, and raises `busy`.
+- The kick carries the draw's launch context (`ctx_id`, the KMU's 8-bit
+  launch identity). The engine latches it, and every fragment launch of the
+  draw carries it, so the CTA dispatcher reruns the startup stub on lanes
+  that ran an earlier draw.
 - `busy` stays high until the engine is **fully drained**: fetch FSM idle,
   nothing in the edge/slice pipelines (tracked by a `VX_pending_size`
   in-flight counter), no buffered quads on the output bus, packer and launch

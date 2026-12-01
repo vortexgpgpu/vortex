@@ -17,6 +17,7 @@
 #include "VX_config.h"
 #include "VX_types.h"
 #include <cassert>
+#include <cstdio>
 
 #ifndef TRACE_START_TIME
 #define TRACE_START_TIME 0ull
@@ -87,6 +88,8 @@ int main(int argc, char **argv) {
   tick = write_dcr(sim, VX_DCR_KMU_BLOCK_SIZE,     dummy_block[0] * dummy_block[1] * dummy_block[2], tick);
   tick = write_dcr(sim, VX_DCR_KMU_WARP_STEP_X,   VX_CFG_NUM_THREADS, tick);
 
+  sim->kick_ready = 1;
+
   // Pulse start for one cycle to arm KMU dispatch
   sim->start = 1;
   tick = sim.step(tick, 2);
@@ -94,6 +97,60 @@ int main(int argc, char **argv) {
 
   // Run enough cycles to observe full CTA dispatch
   tick = sim.step(tick, 200);
+  if (sim->busy) {
+    std::printf("FAILED: the first launch did not drain\n");
+    return 1;
+  }
 
+  // Every launch, compute or draw, takes the next 8-bit context: VX_cta_dispatch
+  // keys a slot's startup record on it, so no two consecutive launches may share
+  // one, through the wrap. A draw (grid-less start) hands its context to the
+  // raster engines with its kick; their fragment launches belong to that draw.
+  // As the host does, each launch starts once the previous one has drained; a
+  // compute launch is one CTA, and every other draw's kick is held off a while.
+  tick = write_dcr(sim, VX_DCR_KMU_GRID_DIM_Y, 1, tick);
+  tick = write_dcr(sim, VX_DCR_KMU_GRID_DIM_Z, 1, tick);
+  int prev = sim->ctx_id;
+  int draws = 0;
+  for (int i = 0; i < 600; ++i) {
+    const bool draw = (i % 3) == 1;
+    const bool stall = draw && (i % 2) == 0;
+    tick = write_dcr(sim, VX_DCR_KMU_GRID_DIM_X, draw ? 0 : 1, tick);
+    sim->kick_ready = stall ? 0 : 1;
+    sim->start = 1;
+    tick = sim.step(tick, 2);
+    sim->start = 0;
+    const int ctx = sim->ctx_id;
+    if (ctx != ((prev + 1) & 0xff)) {
+      std::printf("FAILED: launch %d: context %d after %d\n", i, ctx, prev);
+      return 1;
+    }
+    if (draw) {
+      ++draws;
+      for (int c = 0; c < (stall ? 6 : 1); ++c) {
+        if (!sim->kick_valid || sim->kick_ctx_id != ctx) {
+          std::printf("FAILED: launch %d: draw kick valid=%d context %d, launch context %d\n",
+                      i, sim->kick_valid, sim->kick_ctx_id, ctx);
+          return 1;
+        }
+        if (stall) {
+          tick = sim.step(tick, 2);
+        }
+      }
+      sim->kick_ready = 1;
+    } else if (sim->kick_valid) {
+      std::printf("FAILED: launch %d: compute launch raised a draw kick\n", i);
+      return 1;
+    }
+    for (int c = 0; sim->busy; ++c) {
+      if (c == 100) {
+        std::printf("FAILED: launch %d (%s) did not drain\n", i, draw ? "draw" : "compute");
+        return 1;
+      }
+      tick = sim.step(tick, 2);
+    }
+    prev = ctx;
+  }
+  std::printf("PASSED: 600 launches (%d draws, half held off), each in the next context\n", draws);
   return 0;
 }

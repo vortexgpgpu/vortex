@@ -70,7 +70,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     // keeps the nested wrap chain narrow instead of a full 32-bit counter.
     reg [2:0][NW_WIDTH:0] intra_offset;
     reg running;
-    reg [7:0] ctx_id_r;
+    reg [KMU_CTX_ID_BITS-1:0] ctx_id_r;
 
     // block_idx and is_first_of_cluster are registered walk variables, updated
     // in lockstep with the grid walk, so the broadcast output is flop-driven:
@@ -237,7 +237,9 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     end
 
 `ifdef VX_CFG_EXT_RASTER_ENABLE
-    assign raster_launch_if.valid = raster_start_r;
+    assign raster_launch_if.valid  = raster_start_r;
+    // Set by the same start as raster_start_r, so it holds for the whole kick.
+    assign raster_launch_if.ctx_id = ctx_id_r;
     `RUNTIME_ASSERT(~(start && raster_start_r),
         ("%t: %s: overlapping delegated draw launches", $time, INSTANCE_ID))
 `endif
@@ -291,7 +293,9 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             cta_id    <= 0;
             group_origin <= '0;
             intra_offset <= '0;
-            ctx_id_r  <= ctx_id_r + 8'(1);
+            // Every launch, compute or draw, takes the next context: VX_cta_dispatch
+            // keys a slot's startup record on it.
+            ctx_id_r  <= ctx_id_r + KMU_CTX_ID_BITS'(1);
             block_idx_r <= '0;        // CTA0 = (0,0,0)
             is_first_r  <= 1'b1;      // first CTA is the first of its cluster
         end else if (kmu_bus_if_fire) begin

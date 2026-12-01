@@ -32,12 +32,15 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     `UNUSED_VAR (execute_if.data.rs3_data)
 
     `STATIC_ASSERT((`VX_CFG_NUM_ALU_LANES >= 4), ("invalid parameter: NUM_ALU_LANES=%0d: the DXA descriptor is packed by WGATHER, which gathers within groups of 4 lanes, so the ALU must hold a whole group in one packet", `VX_CFG_NUM_ALU_LANES))
+    // One request per execute beat: a warp split into SFU packets or SIMD
+    // slices would issue one copy per beat.
+    `STATIC_ASSERT((`VX_CFG_NUM_SFU_LANES == `VX_CFG_NUM_THREADS), ("invalid parameter: the DXA issues a whole warp's copy per instruction, so it requires VX_CFG_NUM_SFU_LANES == VX_CFG_NUM_THREADS"))
 
     // Wgather-based layout (lane index = thread_id & 3):
     //   Lane 0: rs1=smem_addr, rs2=coord2
     //   Lane 1: rs1=meta,      rs2=coord3
     //   Lane 2: rs1=coord0,    rs2=coord4
-    //   Lane 3: rs1=coord1,    rs2=cta_mask (multicast)
+    //   Lane 3: rs1=coord1,    rs2=cta_mask (multicast, its low 32 bits)
     wire [`VX_CFG_XLEN-1:0] lane0_rs1 = execute_if.data.rs1_data[0];
     wire [`VX_CFG_XLEN-1:0] lane1_rs1 = execute_if.data.rs1_data[1];
     wire [`VX_CFG_XLEN-1:0] lane2_rs1 = execute_if.data.rs1_data[2];
@@ -75,7 +78,7 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_req_data_in.coords[2] = lane0_rs2[31:0];
     assign dxa_req_data_in.coords[3] = lane1_rs2[31:0];
     assign dxa_req_data_in.coords[4] = lane2_rs2[31:0];
-    assign dxa_req_data_in.cta_mask  = lane3_rs2[`VX_CFG_NUM_WARPS-1:0];
+    assign dxa_req_data_in.cta_mask  = `VX_CFG_NUM_WARPS'(lane3_rs2[`MIN(`VX_CFG_NUM_WARPS, 32)-1:0]);
     // smem_addr (LMEM byte width) and meta/coords (32-bit ABI) take low bits;
     // high bits unused when XLEN exceeds the field width
     `UNUSED_VAR (lmem_rel_byte_addr)

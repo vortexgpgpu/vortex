@@ -226,11 +226,27 @@ void CommandProcessor::fetch_if_needed() {
     if (q0_.head >= q0_.tail) return;
     const uint64_t mask = (uint64_t(1) << q0_.ring_log2) - 1;
     const uint64_t off  = q0_.head & mask;
-    if (!hooks_.dram_read) return;
-    hooks_.dram_read(q0_.ring_base + off, cl_buf_.data(), CL_BYTES);
+    if (!hooks_.host_read && !hooks_.dram_read) return;
+    this->host_read_(q0_.ring_base + off, cl_buf_.data(), CL_BYTES);
     cl_loaded_   = true;
     cl_cmd_slot_ = 0;
     unpack_cl();
+}
+
+void CommandProcessor::host_read_(uint64_t addr, void* dst, std::size_t bytes) {
+    if (hooks_.host_read) {
+        hooks_.host_read(addr, dst, bytes);
+    } else {
+        hooks_.dram_read(addr, dst, bytes);
+    }
+}
+
+void CommandProcessor::host_write_(uint64_t addr, const void* src, std::size_t bytes) {
+    if (hooks_.host_write) {
+        hooks_.host_write(addr, src, bytes);
+    } else {
+        hooks_.dram_write(addr, src, bytes);
+    }
 }
 
 int CommandProcessor::decode_cmd(int off, Cmd& out) {
@@ -296,9 +312,9 @@ void CommandProcessor::unpack_cl() {
 // ============================================================================
 
 void CommandProcessor::publish_completion() {
-    if (!hooks_.dram_write || q0_.cmpl_addr == 0) return;
+    if ((!hooks_.host_write && !hooks_.dram_write) || q0_.cmpl_addr == 0) return;
     uint64_t seq = q0_.seqnum;
-    hooks_.dram_write(q0_.cmpl_addr, &seq, sizeof(seq));
+    this->host_write_(q0_.cmpl_addr, &seq, sizeof(seq));
 }
 
 // wait_op_e encoded in arg2[1:0].
@@ -410,7 +426,9 @@ void CommandProcessor::tick_launch() {
         case LaunchState::Idle:        return;
         case LaunchState::PulseStart:
             if (hooks_.vortex_start) hooks_.vortex_start();
-            launch_state_ = LaunchState::WaitBusy;
+            // A backend busy from its start may be done by the next tick.
+            launch_state_ = hooks_.busy_from_start ? LaunchState::WaitDrain
+                                                   : LaunchState::WaitBusy;
             return;
         case LaunchState::WaitBusy:
             // Wait for Vortex to actually start.
@@ -538,13 +556,14 @@ void CommandProcessor::tick_engine() {
                        cur_cmd_.opcode == OP_MEM_READ  ||
                        cur_cmd_.opcode == OP_MEM_COPY) {
                 // CMD_MEM_*: copy arg2 bytes from src (arg1) to dst (arg0).
-                // The CP DMA is an MMU-aware copy engine: the device-side
-                // operand is a virtual address, translated here by a
-                // page-table walk. MEM_WRITE -> arg0 is the device dst;
-                // MEM_READ -> arg1 is the device src; MEM_COPY -> both.
-                // Host-side operands and physical-flagged commands pass
-                // through untranslated. A buffer is one contiguous PA
-                // allocation, so translating the base covers the transfer.
+                // The opcode names each operand's memory: MEM_WRITE reads
+                // host memory and writes device memory, MEM_READ the
+                // reverse, MEM_COPY is device to device. The CP DMA is an
+                // MMU-aware copy engine: a device-side operand is a virtual
+                // address, translated here by a page-table walk; host-side
+                // operands and physical-flagged commands pass through
+                // untranslated. A buffer is one contiguous PA allocation, so
+                // translating the base covers the transfer.
                 if (hooks_.dram_read && hooks_.dram_write
                  && cur_cmd_.arg2 != 0) {
                     const bool physical =
@@ -559,6 +578,8 @@ void CommandProcessor::tick_engine() {
                         dst = cp_translate(dst, physical);
                         src = cp_translate(src, physical);
                     }
+                    const bool src_host = (cur_cmd_.opcode == OP_MEM_WRITE);
+                    const bool dst_host = (cur_cmd_.opcode == OP_MEM_READ);
                     const uint64_t total = cur_cmd_.arg2;
                     const bool no_alloc = hooks_.dma_no_alloc_min != 0
                                        && total >= hooks_.dma_no_alloc_min;
@@ -568,8 +589,14 @@ void CommandProcessor::tick_engine() {
                     for (uint64_t done = 0; done < total; ) {
                         uint64_t n = total - done;
                         if (n > CHUNK) n = CHUNK;
-                        hooks_.dram_read (src + done, buf.data(), n);
-                        if (hooks_.dma_write) {
+                        if (src_host) {
+                            this->host_read_(src + done, buf.data(), n);
+                        } else {
+                            hooks_.dram_read(src + done, buf.data(), n);
+                        }
+                        if (dst_host) {
+                            this->host_write_(dst + done, buf.data(), n);
+                        } else if (hooks_.dma_write) {
                             hooks_.dma_write(dst + done, buf.data(), n, no_alloc);
                         } else {
                             hooks_.dram_write(dst + done, buf.data(), n);

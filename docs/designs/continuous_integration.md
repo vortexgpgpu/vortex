@@ -441,7 +441,9 @@ On a pull request, `ci.yml` computes `git merge-base HEAD origin/<target>`
 into) and passes it as `BEACON_AGAINST_REV`, the default of
 `ci/logic_gate.py --against-rev`. The gate then stages the merge base's
 design (`hw/rtl`, `hw/unittest`, `hw/dpi`, `hw/syn/libs/no_mem`, the
-configuration TOMLs, the submodules it pins) under the pull request's own
+configuration TOMLs, the submodules it pins, and the generators of the RTL
+and headers `configure` writes: `configure` itself, `ci/gen_config.py`,
+`profiles/` and the `hw/scripts` generators it runs) under the pull request's own
 flow, measures the same builds there, and compares each build register by
 register (`beacon_diff.txt`). A DUT the merge base does not have, neither
 in its catalog nor as a top module, reads `NO-REFERENCE` and is judged

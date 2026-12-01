@@ -17,6 +17,9 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
     parameter BLOCK_SIZE = 1,
     parameter NUM_LANES  = 1,
     parameter OUT_BUF    = 0,
+    // set by an ALU narrower than its SIMD slice: a WGATHER does not skip
+    // all-masked packets (see below)
+    parameter WGATHER_FILL = 0,
     parameter MAX_FANOUT = `MAX_FANOUT,
     // dispatch ports served, starting at issue slice port_base
     parameter NUM_PORTS  = `VX_CFG_ISSUE_WIDTH
@@ -81,6 +84,33 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
 
     wire batch_done = (& block_done);
 
+    // An instruction reaches a block as one dispatch per SIMD slice (sop..eop),
+    // and they must arrive back to back: the LSU tracks one open instruction
+    // per block. The batch may move to another issue slot only once none of
+    // its blocks is inside an instruction.
+    wire [BLOCK_SIZE-1:0] block_fire_last;
+    wire [BLOCK_SIZE-1:0] block_dispatch_eop;
+    wire batch_open;
+    if ((BATCH_COUNT != 1) && (SIMD_COUNT != 1)) begin : g_batch_lock
+        reg [BLOCK_SIZE-1:0] open_r;
+        wire [BLOCK_SIZE-1:0] open_n;
+        for (genvar i = 0; i < BLOCK_SIZE; ++i) begin : g_open_n
+            assign open_n[i] = block_fire_last[i] ? ~block_dispatch_eop[i] : open_r[i];
+        end
+        always @(posedge clk) begin
+            if (reset) begin
+                open_r <= '0;
+            end else begin
+                open_r <= open_n;
+            end
+        end
+        assign batch_open = (| open_n);
+    end else begin : g_no_batch_lock
+        assign batch_open = 1'b0;
+        `UNUSED_VAR ({block_fire_last, block_dispatch_eop})
+    end
+    wire batch_switch = batch_done && ~batch_open;
+
     // batch select logic
 
     logic [BATCH_COUNT_W-1:0] batch_idx;
@@ -106,20 +136,20 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
             .grant_index  (batch_idx_n),
             `UNUSED_PIN (grant_onehot),
             .grant_valid  (batch_valid_n),
-            .grant_ready  (batch_done)
+            .grant_ready  (batch_switch)
         );
 
         // the arbiter's state: the last granted batch
         always @(posedge clk) begin
             if (reset) begin
                 batch_idx <= BATCH_COUNT_W'(BATCH_COUNT-1);
-            end else if (batch_done && batch_valid_n) begin
+            end else if (batch_switch && batch_valid_n) begin
                 batch_idx <= batch_idx_n;
             end
         end
     end else begin : g_batch_idx_0
         assign batch_idx = 0;
-        `UNUSED_VAR (batch_done)
+        `UNUSED_VAR (batch_switch)
     end
 
     if (BATCH_COUNT != 1) begin : g_no_port_base
@@ -139,6 +169,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
         wire [SIMD_IDX_W-1:0]  dispatch_sid    = dispatch_data[issue_idx][DATA_IN_TMASK_OFF + `VX_CFG_SIMD_WIDTH +: SIMD_IDX_W];
         wire dispatch_sop = dispatch_data[issue_idx][1];
         wire dispatch_eop = dispatch_data[issue_idx][0];
+        assign block_dispatch_eop[block_idx] = dispatch_eop;
 
         wire [`VX_CFG_SIMD_WIDTH-1:0] dispatch_tmask;
         wire [2:0][`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] dispatch_rsdata;
@@ -164,6 +195,40 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 end
             end
 
+            // WGATHER writes masked lanes too, so a reader of fixed lanes gets
+            // the gathered values: an all-masked packet is sent with the
+            // operands and mask of the slice's last active packet to gather from.
+            packet_t [NUM_PACKETS-1:0] iter_packets;
+
+            if (WGATHER_FILL != 0) begin : g_wgather_fill
+                dispatch_t dispatch_in;
+                assign dispatch_in = dispatch_t'(dispatch_data[issue_idx]);
+                wire is_wgather = (dispatch_in.op_args.alu.xtype == ALU_TYPE_OTHER) && dispatch_in.op_type[3];
+                `UNUSED_VAR (dispatch_in)
+
+                wire [NUM_PACKETS-1:0] packet_live;
+                for (genvar i = 0; i < NUM_PACKETS; ++i) begin : g_packet_live
+                    assign packet_live[i] = (| packets[i].tmask);
+                end
+
+                wire [LPID_WIDTH-1:0] last_live;
+                VX_priority_encoder #(
+                    .N       (NUM_PACKETS),
+                    .REVERSE (1)
+                ) last_live_sel (
+                    .data_in   (packet_live),
+                    .index_out (last_live),
+                    `UNUSED_PIN (onehot_out),
+                    `UNUSED_PIN (valid_out)
+                );
+
+                for (genvar i = 0; i < NUM_PACKETS; ++i) begin : g_iter_packets
+                    assign iter_packets[i] = (is_wgather && ~packet_live[i]) ? packets[last_live] : packets[i];
+                end
+            end else begin : g_no_wgather_fill
+                assign iter_packets = packets;
+            end
+
             wire [LPID_WIDTH-1:0] start_p;
             wire is_first_p, is_last_p;
             packet_t block_packet;
@@ -179,7 +244,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 .clk     (clk),
                 .reset   (reset),
                 .valid_in(dispatch_valid[issue_idx]),
-                .data_in (packets),
+                .data_in (iter_packets),
                 .next    (fire_p),
                 .valid_out(valid_p),
                 .data_out(block_packet),
@@ -196,6 +261,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
             assign block_valid[block_idx] = valid_p;
             assign block_ready[block_idx] = ready_p;
             assign block_done[block_idx]  = (fire_p && is_last_p) || ~dispatch_valid[issue_idx];
+            assign block_fire_last[block_idx] = fire_p && is_last_p;
         end else begin : g_full_simd
             assign valid_p = dispatch_valid[issue_idx];
             assign block_tmask[block_idx] = dispatch_tmask;
@@ -206,6 +272,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
             assign block_valid[block_idx] = valid_p;
             assign block_ready[block_idx] = ready_p;
             assign block_done[block_idx]  = ready_p || ~valid_p;
+            assign block_fire_last[block_idx] = valid_p && ready_p;
         end
 
         wire [ISSUE_ISW_W-1:0] isw;

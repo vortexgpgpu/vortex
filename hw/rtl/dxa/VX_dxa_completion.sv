@@ -55,9 +55,9 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // DEPTH must be a power of 2 and >= 2 (the queue's ALM_FULL defaults to
     // DEPTH-1, which fails its `ALM_FULL > 0` static assert at DEPTH=1).
-    // Bump to 2 when NUM_WARPS=1 — the depth doesn't affect correctness, just
-    // backpressure granularity.
-    localparam FIFO_DEPTH = (`VX_CFG_NUM_WARPS < 2) ? 2 : `VX_CFG_NUM_WARPS;
+    // Bump to 2 when NUM_WARPS=1 and round a non-power-of-two NUM_WARPS up; the
+    // depth doesn't affect correctness, just backpressure granularity.
+    localparam FIFO_DEPTH = (`VX_CFG_NUM_WARPS < 2) ? 2 : (1 << `CLOG2(`VX_CFG_NUM_WARPS));
     VX_fifo_queue #(
         .DATAW  (BAR_ADDR_W),
         .DEPTH  (FIFO_DEPTH),

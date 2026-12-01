@@ -15,12 +15,16 @@
 #include "core.h"
 #include "constants.h"
 #include "debug.h"
+#include <algorithm>
 
 using namespace vortex;
 
 static_assert(VX_CFG_NUM_ALU_LANES >= 4,
               "the DXA descriptor is packed by WGATHER, which gathers within groups of 4 lanes, "
               "so the ALU must hold a whole group in one packet");
+static_assert(VX_CFG_NUM_SFU_LANES == VX_CFG_NUM_THREADS,
+              "the DXA issues a whole warp's copy per instruction, so it requires "
+              "VX_CFG_NUM_SFU_LANES == VX_CFG_NUM_THREADS");
 
 instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
   if (req_out_.full()) {
@@ -31,7 +35,7 @@ instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
   //   Lane 0: rs1=smem_addr, rs2=coord2
   //   Lane 1: rs1=meta,      rs2=coord3
   //   Lane 2: rs1=coord0,    rs2=coord4
-  //   Lane 3: rs1=coord1,    rs2=cta_mask
+  //   Lane 3: rs1=coord1,    rs2=cta_mask (its low min(NUM_WARPS, 32) bits)
   auto& rs1 = trace->src_data[0];
   auto& rs2 = trace->src_data[1];
 
@@ -44,7 +48,10 @@ instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
     static_cast<uint32_t>(rs2.at(1).u),
     static_cast<uint32_t>(rs2.at(2).u),
   };
-  uint32_t cta_mask  = rs2.at(3).u;
+  // The multicast mask is a 32-bit field of the issue ABI, as meta and the coordinates are.
+  constexpr uint32_t kMaskBits = std::min<uint32_t>(VX_CFG_NUM_WARPS, 32);
+  uint32_t cta_mask  = static_cast<uint32_t>(rs2.at(3).u)
+                     & static_cast<uint32_t>((uint64_t(1) << kMaskBits) - 1);
   uint32_t desc_slot = meta & 0x0fu;
   uint32_t raw_bar   = (meta >> 4) & 0x07ffffffu;
 
