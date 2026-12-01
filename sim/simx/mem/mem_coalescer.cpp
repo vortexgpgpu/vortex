@@ -46,8 +46,46 @@ MemCoalescer::MemCoalescer(
   }
 }
 
+#ifdef LSU_WIDE_ENABLE
+bool MemCoalescer::is_wide(const LsuReq& req) const {
+  if (req.is_write() || req.is_amo()) {
+    return false;
+  }
+  for (uint32_t i = 0; i < input_size_; ++i) {
+    if (req.mask.test(i) && __builtin_popcountll(req.byteen.at(i)) > int(XLENB)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void MemCoalescer::build_wide_view(const LsuReq& req, uint32_t pass) {
+  wide_view_ = LsuReq(input_size_);
+  wide_view_.op    = req.op;
+  wide_view_.flags = req.flags;
+  wide_view_.tag   = req.tag;
+  wide_view_.cid   = req.cid;
+  wide_view_.wid   = req.wid;
+  wide_view_.uuid  = req.uuid;
+  for (uint32_t o = 0; o < input_size_; ++o) {
+    uint32_t src = pass * (input_size_ / 2) + o / 2;
+    if (!req.mask.test(src)) {
+      continue;
+    }
+    wide_view_.mask.set(o);
+    wide_view_.addrs.at(o) = req.addrs.at(src) + (o % 2) * XLENB;
+    wide_view_.tids.at(o)  = req.tids.at(src);
+  }
+  wide_pass_ = pass;
+}
+#endif
+
 void MemCoalescer::on_reset() {
   sent_mask_.reset();
+#ifdef LSU_WIDE_ENABLE
+  wide_active_ = false;
+  wide_pass_ = 0;
+#endif
   out_round_.valid = false;
   out_round_.lanes.reset();
   out_round_.reqs.clear();
@@ -101,6 +139,18 @@ void MemCoalescer::on_tick() {
     // coalesced input lanes (shared_ptr aliasing, no copy)
     LsuRsp out_rsp(input_size_);
     out_rsp.mask = rsp_mask;
+  #ifdef LSU_WIDE_ENABLE
+    // a wide pass's lanes 2j and 2j+1 answer its lane j, which the input
+    // numbers pass * N / 2 + j; they share their D-cache word
+    if (entry.wide) {
+      out_rsp.mask.reset();
+      for (uint32_t i = 0; i < input_size_; ++i) {
+        if (rsp_mask.test(i)) {
+          out_rsp.mask.set(entry.pass * (input_size_ / 2) + i / 2);
+        }
+      }
+    }
+  #endif
     out_rsp.tag = entry.tag;
     out_rsp.cid = rsp0.hart_id;
     out_rsp.uuid = rsp0.uuid;
@@ -111,6 +161,12 @@ void MemCoalescer::on_tick() {
       for (uint32_t r = 0; r < output_ratio_; ++r) {
         uint32_t i = j * output_ratio_ + r;
         if (entry.mask.test(i)) {
+        #ifdef LSU_WIDE_ENABLE
+          if (entry.wide) {
+            out_rsp.data.at(entry.pass * (input_size_ / 2) + i / 2) = lane_data.at(j);
+            continue;
+          }
+        #endif
           out_rsp.data.at(i) = lane_data.at(j);
         }
       }
@@ -146,7 +202,21 @@ void MemCoalescer::on_tick() {
     return;
   }
 
+#ifdef LSU_WIDE_ENABLE
+  if (!wide_active_ && this->is_wide(ReqIn.peek())) {
+    // the first pass is the lower half's, unless it has no active lane
+    const auto& head = ReqIn.peek();
+    bool lo_any = false;
+    for (uint32_t i = 0; i < input_size_ / 2; ++i) {
+      lo_any |= head.mask.test(i);
+    }
+    wide_active_ = true;
+    this->build_wide_view(head, lo_any ? 0 : 1);
+  }
+  auto& in_req = wide_active_ ? wide_view_ : ReqIn.peek();
+#else
   auto& in_req = ReqIn.peek();
+#endif
   assert(in_req.mask.size() == input_size_);
   assert(!in_req.mask.none());
 
@@ -247,7 +317,14 @@ void MemCoalescer::on_tick() {
     // Allocate a response tag for read requests and AMOs (which always
     // return rd). Without the AMO branch the response would route through
     // the write path and the LSU MSHR replay would never fire.
+  #ifdef LSU_WIDE_ENABLE
+    pending_req_t pr{in_req.tag, cur_mask};
+    pr.wide = wide_active_;
+    pr.pass = wide_pass_;
+    tag = pending_rd_reqs_.allocate(std::move(pr));
+  #else
     tag = pending_rd_reqs_.allocate(pending_req_t{in_req.tag, cur_mask});
+  #endif
   }
 
   // build per-channel memory requests
@@ -285,8 +362,23 @@ void MemCoalescer::on_tick() {
   // of on_tick when out_round_ is valid. The input is released as its last
   // batch is built, without waiting for that batch to be accepted.
   if (sent_mask_ == in_req.mask) {
-    ReqIn.pop();
     sent_mask_.reset();
+  #ifdef LSU_WIDE_ENABLE
+    if (wide_active_) {
+      // the upper half's pass follows, unless it has no active lane
+      const auto& head = ReqIn.peek();
+      bool hi_any = false;
+      for (uint32_t i = input_size_ / 2; i < input_size_; ++i) {
+        hi_any |= head.mask.test(i);
+      }
+      if (wide_pass_ == 0 && hi_any) {
+        this->build_wide_view(head, 1);
+        return;
+      }
+      wide_active_ = false;
+    }
+  #endif
+    ReqIn.pop();
   }
 }
 

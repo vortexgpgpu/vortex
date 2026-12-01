@@ -190,6 +190,10 @@ public:
 
     // create the memory coalescer, or the lane adapter that replaces it.
     const bool dcache_coalescing = (VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE);
+  #ifdef LSU_WIDE_ENABLE
+    static_assert((VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE) && ((VX_CFG_NUM_LSU_LANES % 2) == 0),
+                  "wide loads need the D-cache coalescer and an even LSU lane count");
+  #endif
     std::vector<LsuMemAdapter::Ptr> lsu_dcache_adapter(VX_CFG_NUM_LSU_BLOCKS);
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       snprintf(sname, 100, "%s-coalescer%d", name.c_str(), b);
@@ -768,6 +772,11 @@ public:
     trace->op_type     = instr->get_op_type();
     trace->dst_reg     = instr->get_dest_reg();
     trace->dst_bytesel = instr->get_dst_bytesel();
+  #ifdef LSU_WIDE_ENABLE
+    if (auto la = std::get_if<IntrLsuArgs>(&instr->get_args()); la && la->wide) {
+      trace->dst_cnt = la->wide;
+    }
+  #endif
     for (uint32_t i = 0; i < NUM_SRC_REGS; ++i) {
       trace->src_regs[i] = instr->get_src_reg(i);
     }
