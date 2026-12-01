@@ -110,13 +110,16 @@ class Spec:
         # driver (it elaborates the RTL, so build/matrix placement is right) and
         # the runner drives simx as the second leg itself.
         self.check = entry.get("check", "")
-        # model_parity / perf_gate are 32-bit-only gates: the SimX timing model
-        # and the perf baselines are validated against RV32 rtlsim; RV64 is not
-        # gated. Pin the check gates to xlen 32 regardless of the category file's
-        # default (which still governs that file's functional cases), so 64-bit
-        # coverage can't creep back in per-file.
-        if self.check in ("model_parity", "perf_gate"):
+        # model_parity / perf_gate are 32-bit gates: the SimX timing model and
+        # the perf baselines are validated against RV32 rtlsim. Pin the check
+        # gates to xlen 32 regardless of the category file's default (which
+        # still governs that file's functional cases), so 64-bit coverage can't
+        # creep back in per-file. A parity case may name its own xlen, for
+        # hardware only a 64-bit core builds; perf_gate never does.
+        if self.check == "perf_gate":
             self.xlens = [32]
+        elif self.check == "model_parity":
+            self.xlens = [int(x) for x in entry.get("xlen", [32])]
         # release_parity: a debug run (its flags carry --debug) must report
         # exactly the cycles of the same run built release. A debug build widens
         # the RTL UUID to 44 bits and enables assertions and traces; none of that
