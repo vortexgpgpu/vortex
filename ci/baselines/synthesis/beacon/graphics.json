@@ -6,7 +6,7 @@
     "dut": "gfx",
     "result": {
       "bram": 183.5,
-      "build_time_s": 125,
+      "build_time_s": 362,
       "deep_endpoints": 1697,
       "deepest_paths": [
         "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/g1_idx.d[4]",
@@ -21,21 +21,21 @@
         "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[31]"
       ],
       "dsp": 1140,
-      "endpoints": 279961,
+      "endpoints": 280017,
       "env": {
         "beacon": "beacon 4060e3af4",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 355341,
+      "ff": 355381,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 304879,
+      "lut": 305111,
       "lutram": 18012,
       "max_levels": 19,
-      "pred_fmax_mhz": 264.7,
-      "risk_endpoints": 345,
+      "pred_fmax_mhz": 271.1,
+      "risk_endpoints": 308,
       "tied_bits": 1071,
       "tied_ports": [
         {
@@ -137,7 +137,7 @@
         "l2cache/g_cache_cache/g_banks_*_bank": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr/mshr_store": 9,
+        "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr/mshr_store": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_repl/g_enable_g_fifo_fifo_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_dirty_store_dirty_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_partial_store_partial_store": 9,
@@ -149,7 +149,8 @@
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/tag_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/valid_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/g_lazy_pipe_reg_lz_s0": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue/pending_size": 8,
+        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue": 8,
+        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue/pending_size": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
@@ -169,7 +170,7 @@
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 10
       },
       "uram": 0,
-      "watch_endpoints": 16208,
+      "watch_endpoints": 16318,
       "watch_levels": 8
     }
   },
@@ -180,7 +181,7 @@
     "dut": "gfxvm",
     "result": {
       "bram": 183.5,
-      "build_time_s": 130,
+      "build_time_s": 337,
       "deep_endpoints": 1848,
       "deepest_paths": [
         "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/g1_idx.d[4]",
@@ -195,21 +196,21 @@
         "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[31]"
       ],
       "dsp": 1140,
-      "endpoints": 294625,
+      "endpoints": 294681,
       "env": {
         "beacon": "beacon 4060e3af4",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 370197,
+      "ff": 370237,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 316213,
+      "lut": 316445,
       "lutram": 18450,
       "max_levels": 19,
       "pred_fmax_mhz": 255.6,
-      "risk_endpoints": 343,
+      "risk_endpoints": 306,
       "tied_bits": 1073,
       "tied_ports": [
         {
@@ -325,10 +326,10 @@
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 10,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank": 8,
+        "l2cache/g_cache_cache/g_banks_*_bank": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr/mshr_store": 9,
+        "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr/mshr_store": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_repl/g_enable_g_fifo_fifo_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_dirty_store_dirty_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_partial_store_partial_store": 9,
@@ -340,7 +341,8 @@
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/tag_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/valid_store": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/g_lazy_pipe_reg_lz_s0": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue/pending_size": 8,
+        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue": 8,
+        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue/pending_size": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/g_depth_n_dp_ram": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 10,
@@ -368,7 +370,7 @@
         "ummu/tlb/mshr/reqpool": 10
       },
       "uram": 0,
-      "watch_endpoints": 17566,
+      "watch_endpoints": 17682,
       "watch_levels": 8
     }
   },
