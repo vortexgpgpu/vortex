@@ -375,6 +375,14 @@ tests:
   via: blackbox
   app: ldst_wide
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
+# On a 64-bit core a wide load is one LSU request with 16-byte lanes: its
+# two D-cache passes, the local-memory word pairs and the 4-register writeback.
+- id: parity-ldst-wide-x64
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: ldst_wide
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
 - id: parity-ldst-wide-lanes
   check: model_parity
   via: blackbox
