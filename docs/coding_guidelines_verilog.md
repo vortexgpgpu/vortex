@@ -313,3 +313,59 @@ entries are added or renamed.
   // BANNED — packed params on the declaration line
   VX_axi_if #(.ADDR_W(ADDR_W), .DATA_W(DATA_W)) axi_bus ();
   ```
+
+## 13. Pipeline Isolation
+
+Every configuration builds the same core pipeline, so any change to it is paid by every configuration: in logic depth on the paths that set Fmax, in area, in verification, and in the cost of every later change. Hardware extensions and fixes therefore attach at the pipeline's extension points and leave the shared stages untouched. Editing a shared stage is not forbidden, but it needs a measured gain that no isolated design can reach (§13.4).
+
+### 13.1 The shared pipeline
+
+| stage | RTL (`hw/rtl/core/`) | SimX (`sim/simx/`) |
+|---|---|---|
+| warp scheduling | `VX_scheduler`, `VX_warp_sched`, `VX_warp_sched_ctx`, `VX_split_join`, `VX_ipdom_stack` | `scheduler.*` |
+| CTA dispatch | `VX_cta_dispatch` | `cta_dispatcher.*` |
+| fetch | `VX_fetch`, `VX_decompressor` | `decompressor.*`, the fetch path in `core.*` |
+| instruction buffer | `VX_ibuffer` | the ibuffer in `core.*` |
+| issue | `VX_issue`, `VX_issue_slice`, `VX_scoreboard`, `VX_scoreboard_table` | `scoreboard.*` |
+| operand collection | `VX_operands`, `VX_opc_unit`, `VX_opc_gpr_bank` | `operands.*`, `opc_unit.*` |
+| dispatch | `VX_dispatcher`, `VX_lane_dispatch`, `VX_lane_gather` | `dispatcher.*` |
+| commit | `VX_commit`, `VX_commit_slice` | the commit path in `core.*` |
+| slice wiring | `VX_frontend_slice`, `VX_frontend_xbar`, `VX_compute_slice`, `VX_backend_slice` | `core.*` |
+
+The interfaces between these stages (`VX_schedule_if`, `VX_dispatch_if`, `VX_commit_if`, the `*_sched_if` family) and the packets they carry in `VX_gpu_pkg` are part of the shared pipeline.
+
+The units every configuration shares behind dispatch (ALU, FPU, LSU, SFU, CSR, warp control, the caches and the memory interconnect) are **shared units**. An extension uses their existing ports. A change to a shared unit made for an extension follows the same rules as a change to a shared stage.
+
+### 13.2 Extension points
+
+Attach new hardware here, in this order of preference:
+
+1. **An execution unit behind dispatch.** The unit lives in its own directory, is instantiated in `VX_execute_slice`, takes `VX_dispatch_if` and returns its results through commit.
+2. **Decode.** `VX_decode` recognises the instruction and selects the execution unit and its `op_args`.
+3. **The uop sequencer.** `VX_uop_sequencer` and its generators (`VX_uop_*`) expand one instruction into several uops.
+4. **The existing scheduler hooks.** Warp control through the SFU path (`sched_wctl_t`), traps through the branch port (`is_trap`), and warp release through `VX_sched_unlock_if`. Reuse these; do not add another port beside them.
+5. **Memory.** Through the LSU, or through the unit's own port on the existing arbiters and crossbars.
+
+SimX follows the same structure: the extension models its timing in its own unit, behind the dispatcher, and reaches the scheduler only through the matching existing links.
+
+### 13.3 Rules
+
+1. **No new stage.** Do not insert a module between two shared stages, and do not add a pipeline register to a shared stage's path.
+2. **No feature or foreign fix inside a shared stage.** A feature, or a fix for a bug that lives in another unit, is implemented at an extension point. Fixing a shared stage's own bug is an ordinary bug fix ([bug_fixes.md](bug_fixes.md)).
+3. **Additive and gated.** Any hook that §13.4 admits is additive and sits behind the extension's `VX_CFG_*` knob, or a parameter that defaults off. With the knob off, the stage is the same hardware: the same Beacon logic depth, LUTs and flip-flops for every gate entry that builds it, and the same instructions and cycles in `perf_gate` and `model_parity`.
+4. **No combinational path into a stage.** A signal from an extension into a shared stage is registered at the extension's output (§4, interface ownership). It must not add logic levels to the stage's existing paths.
+5. **Shared packets stay the same width.** An extension does not widen the default configuration's dispatch, commit or `*_args_t` packets for its own fields. It encodes them in its own `op_args` space, or widens the packets only under its knob.
+6. **SimX in lockstep.** The same rules apply to the SimX pipeline models in §13.1. A shared-stage change on one side lands with the other (AGENTS.md §4).
+
+### 13.4 The exception bar
+
+A change to a shared stage or a shared unit that is not a fix of its own bug lands only with this justification in the pull request description:
+
+1. **Goal.** What the change must achieve, and why no extension point in §13.2 can achieve it.
+2. **The isolated alternative.** The best design that respects §13.2, built and measured, not argued: cycles on the relevant `perf_gate` and `model_parity` cases, and Beacon logic depth and area.
+3. **The gain.** What the shared-stage design achieves that the isolated alternative cannot: cycles, Fmax, area, or a correctness property. Give the numbers for both designs.
+4. **The cost to every configuration.** Beacon logic depth and area of each touched stage, for the default configuration and with the knob on. Name every logic path that got deeper.
+5. **Knob-off identity.** The evidence for rule 3: Beacon metrics and `perf_gate` instructions and cycles with the knob off, equal to the base.
+6. **Approval.** The maintainer's approval, recorded in the pull request.
+
+A change that misses any item does not land. The change-impact classifier raises every logic change to a shared stage to R3 (`pipeline-stage`), so it always gets an independent review and the maintainer's decision ([code-review-policy.md](review/code-review-policy.md)).

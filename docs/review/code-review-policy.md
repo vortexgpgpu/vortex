@@ -29,6 +29,10 @@ the diff content:
   `VX_define.vh`;
 - an instruction the decoder starts or stops accepting (`VX_decode.sv`,
   `sim/simx/decode.cpp`);
+- a logic change to a shared pipeline stage (`hw/rtl/core/` scheduler, CTA
+  dispatch, fetch, ibuffer, issue, scoreboard, operand collection, dispatch,
+  commit and slice wiring, and their SimX models; the list is
+  [coding_guidelines_verilog.md §13.1](../coding_guidelines_verilog.md#131-the-shared-pipeline));
 - a `VX_types.toml` value (CSR, DCR, opcode, memory map);
 - a `VX_CFG_*` knob added, removed or renamed, or its default or derivation
   moved (`VX_config.toml`, `configure`, `ci/gen_config.py`);
@@ -96,6 +100,7 @@ or `failed`, and `not run` never counts toward an obligation.
 | `workflow-trust` | the exposure is intended and stated; no self-hosted runner is reachable from a fork |
 | `test-coverage` | each changed or removed case states why, with the measurement behind it; a coverage cut or a silenced failure carries the root-cause plan of [bug_fixes.md](../bug_fixes.md) §3 |
 | `golden-values` | the update command that regenerated it, run by a human; the per-entry delta, with every value that moved toward a looser bar (more cycles, lower Fmax, more area) attributed to a commit and fixed or justified |
+| `pipeline-stage` | the §13.4 justification of [coding_guidelines_verilog.md](../coding_guidelines_verilog.md#134-the-exception-bar) in the PR: the goal and why no extension point reaches it; the isolated alternative built and measured; the gain over it; Beacon depth and area of every touched stage, default and knob on; knob-off identity (Beacon and `perf_gate` equal to the base); the maintainer's approval. A fix of the stage's own bug needs only the bug-fix obligations |
 | `gate-thresholds` | the measured reason the bound must move; a widened bound is never the fix for a red gate |
 
 ## 4. Evidence checks
