@@ -108,7 +108,11 @@ RUN_ENV := VK_ICD_FILENAMES=$(VK_ICD) \
            VORTEX_HOME=$(VORTEX_HOME) \
            VORTEX_TOOLDIR=$(TOOLDIR) \
            VORTEX_BUILD=$(ROOT_DIR)
-RUN_LD_PATH := $(MESA_PATH)/lib:$(LLVM_PATH)/lib:$(ZSTD_PATH)/lib:$(VORTEX_RT_LIB)
+RUN_LD_PATH := $(VULKAN_LOADER_PATH)/lib:$(MESA_PATH)/lib:$(LLVM_PATH)/lib:$(ZSTD_PATH)/lib:$(VORTEX_RT_LIB)
+
+# Before each run: name the loader the test will load, and stop on a loader
+# that would crash the ICD (ci/vk_loader_check.sh).
+VK_LOADER_CHECK := LD_LIBRARY_PATH=$(RUN_LD_PATH) VK_ICD_FILENAMES=$(VK_ICD) bash $(VORTEX_HOME)/ci/vk_loader_check.sh
 
 RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE))
 
