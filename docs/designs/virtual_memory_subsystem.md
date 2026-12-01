@@ -153,9 +153,12 @@ programmed), cache-flush injections, and the IO / OM apertures, which carry
 device registers or encoded coordinates rather than virtual addresses. There
 is **no address-range bypass**. Instead the runtime identity-maps at open
 every PA-addressed region the kernel touches — `[0, VX_MEM_USER_BASE_ADDR)`
-(IO) and `[VX_MEM_PAGE_TABLE_BASE_ADDR, end)` (page tables and the per-warp
-stacks), using superpages where alignment permits — and identity-maps the
-kernel image once the loader knows its extents. Buffers allocated with
+(IO), `[VX_MEM_PAGE_TABLE_BASE_ADDR, end)` (page tables) and the stack window
+with the local-memory window above it (sized from the device's cores, warps and
+threads; above 4 GB at XLEN 64, directly below the OM aperture at XLEN 32),
+using superpages where alignment permits — and identity-maps the kernel image
+once the loader knows its extents. A configuration whose stack window would
+reach the OM aperture or the page tables is refused at open. Buffers allocated with
 `VX_MEM_PHYS` come from a pinned, identity-mapped slab
 (`VX_CFG_VM_PINNED_REGION_SIZE`), so a kernel can hold PA-stable pointers
 while paged and identity translations contend in the same TLBs.

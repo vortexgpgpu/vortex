@@ -16,6 +16,7 @@
 #include <util.h>
 #include <algorithm>
 #include <cassert>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -54,9 +55,16 @@ bool range_within(const std::map<uint64_t, uint64_t>& ranges, uint64_t lo, uint6
   auto it = ranges.upper_bound(lo);
   return it != ranges.begin() && std::prev(it)->second >= hi;
 }
+
+std::string hex_str(uint64_t v) {
+  char buf[24];
+  std::snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)v);
+  return buf;
+}
 } // namespace
 
-int vortex::plan_sys_layout(uint64_t num_stacks, bool vm, SysLayout* out, std::string* why) {
+int vortex::plan_sys_layout(uint64_t num_stacks, uint64_t lmem_size, bool vm, SysLayout* out,
+                            std::string* why) {
   auto fail = [&](const std::string& m) { if (why) *why = m; return -1; };
   const uint64_t page  = RAM_PAGE_SIZE;
   const uint64_t top   = uint64_t(VX_MEM_STACK_BASE_ADDR);
@@ -66,28 +74,25 @@ int vortex::plan_sys_layout(uint64_t num_stacks, bool vm, SysLayout* out, std::s
   if (num_stacks > (top - ALLOC_BASE_ADDR) / ssize)
     return fail("stack span " + std::to_string(num_stacks) + " x " + std::to_string(ssize) +
                 " B exceeds the space below VX_MEM_STACK_BASE_ADDR");
-  const uint64_t span = num_stacks * ssize;
   SysLayout l;
   l.stack_hi = top;
-  l.stack_lo = (top - span) & ~(page - 1);
-  if (vm) {
-    const uint64_t pt = uint64_t(VX_MEM_PAGE_TABLE_BASE_ADDR);
-    l.pt_base = pt;
-    l.pt_size = VX_VM_PT_SIZE_LIMIT;
-    if (l.stack_lo < pt + VX_VM_PT_SIZE && l.stack_hi > pt)
-      return fail("stack span " + std::to_string(span) + " B reaches the page-table root at VX_MEM_PAGE_TABLE_BASE_ADDR (the stacks fit "
-                  + std::to_string((top - pt - VX_VM_PT_SIZE) / ssize) + " hardware threads at "
-                  + std::to_string(ssize) + " B; lower VX_MEM_STACK_LOG2_SIZE or move the memory map)");
-    if (l.stack_lo < pt + l.pt_size && l.stack_lo > pt) {
-      // The pool ends where the stacks begin; it must still hold the tables
-      // of an identity map of the whole address space (root + one table per
-      // top-level entry).
-      const uint64_t need = VX_VM_PT_SIZE * (1 + (VX_VM_PT_SIZE / VX_VM_PTE_SIZE));
-      l.pt_size = (l.stack_lo - pt) & ~(page - 1);
-      if (l.pt_size < need)
-        return fail("the stacks leave the page tables " + std::to_string(l.pt_size) + " B (need " + std::to_string(need) + ")");
-    }
-  }
+  l.stack_lo = (top - num_stacks * ssize) & ~(page - 1);
+  l.lmem_hi  = (uint64_t(VX_MEM_LMEM_BASE_ADDR) + lmem_size + page - 1) & ~(page - 1);
+  // The apertures are fixed; a machine whose stacks or local-memory window
+  // would reach one does not fit this memory map.
+  auto reaches = [&](uint64_t lo, uint64_t hi, const char* name) {
+    if (!(l.stack_lo < hi && lo < l.lmem_hi))
+      return 0;
+    const uint64_t fit = (hi <= top) ? (top - hi) / ssize : 0;
+    return fail("stack window [" + hex_str(l.stack_lo) + ", " + hex_str(l.lmem_hi) + ") reaches " + name
+                + " (the stacks fit " + std::to_string(fit) + " hardware threads at " + std::to_string(ssize)
+                + " B; lower VX_MEM_STACK_LOG2_SIZE)");
+  };
+  if (reaches(VX_MEM_OM_BASE_ADDR, VX_MEM_OM_END_ADDR, "the OM aperture at VX_MEM_OM_BASE_ADDR") != 0)
+    return -1;
+  if (vm && reaches(VX_MEM_PAGE_TABLE_BASE_ADDR, uint64_t(VX_MEM_PAGE_TABLE_BASE_ADDR) + VX_VM_PT_SIZE_LIMIT,
+                    "the page tables at VX_MEM_PAGE_TABLE_BASE_ADDR") != 0)
+    return -1;
   *out = l;
   return 0;
 }
@@ -96,8 +101,7 @@ VMManager::VMManager(DeviceMemIO* dev_io)
     : dev_io_(dev_io),
       satp_(nullptr),
       page_table_mem_(nullptr),
-      virtual_mem_(nullptr),
-      pt_pool_size_(VX_VM_PT_SIZE_LIMIT) {
+      virtual_mem_(nullptr) {
   const char* randomize_env = std::getenv("VORTEX_RANDOMIZE_VA");
   randomize_va_ = (randomize_env != nullptr && std::atoi(randomize_env) != 0);
 
@@ -138,7 +142,7 @@ int VMManager::virtual_mem_reserve(uint64_t dev_addr, uint64_t size, int /*flags
 int VMManager::init() {
   uint64_t pt_addr = 0;
   std::cout << "VMManager Initialization..." << std::endl;
-  page_table_mem_ = new MemoryAllocator(VX_MEM_PAGE_TABLE_BASE_ADDR, pt_pool_size_, VX_VM_PAGE_SIZE, CACHE_BLOCK_SIZE);
+  page_table_mem_ = new MemoryAllocator(VX_MEM_PAGE_TABLE_BASE_ADDR, VX_VM_PT_SIZE_LIMIT, VX_VM_PAGE_SIZE, CACHE_BLOCK_SIZE);
   if (page_table_mem_ == nullptr)
     return 1;
 
@@ -174,9 +178,9 @@ int VMManager::init() {
 
   if (VX_VM_ADDR_MODE != BARE) {
     // Identity-map system regions that are PA-addressed by the kernel
-    // and runtime: IO MMIO range and the high region containing the
-    // page table + per-warp stacks. The kernel image is mapped later
-    // via mem_reserve() once the loader knows its extents.
+    // and runtime: IO MMIO range and the high region from the page table
+    // up. The device maps the stack window (plan_sys_layout) and the
+    // loader the kernel image, once their extents are known.
     CHECK_ERR(install_identity_map(0, VX_MEM_USER_BASE_ADDR), { return err; });
     CHECK_ERR(install_identity_map(VX_MEM_PAGE_TABLE_BASE_ADDR,
                                    GLOBAL_MEM_SIZE - VX_MEM_PAGE_TABLE_BASE_ADDR), {

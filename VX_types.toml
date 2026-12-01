@@ -24,17 +24,16 @@ VX_MEM_STACK_LOG2_SIZE      = 13
 # window then lies on whole groups and the stack interleave is a pure bit
 # permutation. The local memory window starts at the same address and runs to
 # the next such boundary, which bounds its capacity.
-stack_window_top            = "expr: 0x00000001FFFC0000 if ($XLEN == 64) else 0xFFFC0000"
+# The stacks grow down, one per hardware thread, so their window's size follows
+# the machine while the apertures above it stay fixed: at XLEN 64 the window
+# sits above 4 GB, clear of the OM aperture and the page tables; at XLEN 32 it
+# sits directly below the OM aperture, its local memory window ending at the
+# aperture's base, so it grows into the user range and never into an aperture.
+stack_window_top            = "expr: 0x00000001FFFC0000 if ($XLEN == 64) else 0xDFFC0000"
 VX_MEM_STACK_BASE_ADDR      = "expr: $stack_window_top - ($stack_window_top % ($VX_CFG_NUM_THREADS << $VX_MEM_STACK_LOG2_SIZE))"
 VX_MEM_LMEM_BASE_ADDR       = "expr: $VX_MEM_STACK_BASE_ADDR"
 VX_MEM_IO_BASE_ADDR         = "expr: 0x0000000000000040 if ($XLEN == 64) else 0x00000040"
-# Page tables: directly below the stacks, which are one 1 << VX_MEM_STACK_LOG2_SIZE block per hardware thread
-# (clusters x cores x warps x threads, the RTL / SimX stack window) under VX_MEM_STACK_BASE_ADDR, minus the
-# page-table pool, aligned down to the pool size. The stack count comes from the build's configuration, so this
-# key (and the OM aperture's ends below it) stays an expression of the VX_CFG_* macros ([[extern]] at the end):
-# the memory map follows the machine, as a GPU sizes its local memory from the launch. Computed in stack units
-# ((top >> log2) - stacks) << log2 so the C evaluation never overflows an int.
-VX_MEM_PAGE_TABLE_BASE_ADDR = "expr: (((($VX_MEM_STACK_BASE_ADDR >> $VX_MEM_STACK_LOG2_SIZE) - $VX_CFG_NUM_CLUSTERS * $VX_CFG_NUM_CORES * $VX_CFG_NUM_WARPS * $VX_CFG_NUM_THREADS) << $VX_MEM_STACK_LOG2_SIZE) - $VX_VM_PT_SIZE_LIMIT) / $VX_VM_PT_SIZE_LIMIT * $VX_VM_PT_SIZE_LIMIT"
+VX_MEM_PAGE_TABLE_BASE_ADDR = "expr: 0x00000000F0000000 if ($XLEN == 64) else 0xF0000000"
 VX_MEM_IO_COUT_ADDR         = "expr: $VX_MEM_IO_BASE_ADDR"
 # Console buffer — lossy per-hart stream rings.
 # Layout: wr[SLOTS] u32, rd[SLOTS] u32, data[SLOTS][RING], lost[SLOTS] u32.
@@ -65,12 +64,8 @@ VX_MEM_IO_END_ADDR          = "expr: $VX_MEM_USER_BASE_ADDR"
 # granularity, and the coalescer merges lanes at a finer granularity than that,
 # so a merged request's attr is only coherent if the aperture edge falls on a
 # block boundary (cf. the VX_MEM_IO_BASE_ADDR assert in VX_cache_bypass).
-# Its ends: at most [0xE0000000, 0xF0000000) as before; it ends at the page tables when they come lower (large
-# stack windows), and is empty when they come below its base. It never grows past the old 256 MB.
-VX_MEM_OM_BASE_LIMIT        = "expr: 0x00000000E0000000 if ($XLEN == 64) else 0xE0000000"
-VX_MEM_OM_END_LIMIT         = "expr: 0x00000000F0000000 if ($XLEN == 64) else 0xF0000000"
-VX_MEM_OM_BASE_ADDR         = "expr: min($VX_MEM_OM_BASE_LIMIT, $VX_MEM_OM_END_ADDR)"
-VX_MEM_OM_END_ADDR          = "expr: min($VX_MEM_OM_END_LIMIT, $VX_MEM_PAGE_TABLE_BASE_ADDR)"
+VX_MEM_OM_BASE_ADDR         = "expr: 0x00000000E0000000 if ($XLEN == 64) else 0xE0000000"
+VX_MEM_OM_END_ADDR          = "expr: $VX_MEM_PAGE_TABLE_BASE_ADDR"
 
 [tfu]
 VX_TFU_LATENCY = 9
@@ -914,14 +909,11 @@ VX_CSR_MPM_RTCACHE_MISS_R_H = 0xB8A
 [[builtin]]
 XLEN = "int"
 
+# Build-configuration knobs a contract value depends on. The consumer defines
+# them (VX_config's header or the build's -D flags), so a key that references
+# one is emitted as an expression over its macro instead of a constant.
+[[extern]]
+VX_CFG_NUM_THREADS = "int"
+
 [[enum]]
 VX_VM_ADDR_MODE = ["BARE", "SV32", "SV39", "SV48", "SV57"]
-
-# Build-configuration knobs a contract value depends on (the stack window, the page tables, the OM aperture). The
-# consumer defines them (VX_config's header or the build's -D flags), so a key that references one is emitted as an
-# expression over its macro instead of a constant, also in resolved headers.
-[[extern]]
-VX_CFG_NUM_CLUSTERS = "int"
-VX_CFG_NUM_CORES    = "int"
-VX_CFG_NUM_WARPS    = "int"
-VX_CFG_NUM_THREADS  = "int"

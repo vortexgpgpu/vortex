@@ -388,19 +388,19 @@ vx_result_t Device::cp_init() {
         if (rc != VX_SUCCESS) return rc;
     }
 
-    // The system regions, sized from the configuration the device reports:
-    // one stack per hardware thread below VX_MEM_STACK_BASE_ADDR and, under
-    // VM, the page tables (vortex::plan_sys_layout). A configuration whose
-    // stacks do not fit is refused here with the limit it hit, instead of
-    // faulting or sharing pages with the page tables at run time.
+    // The stack and local-memory windows, sized from the configuration the
+    // device reports (vortex::plan_sys_layout). A configuration whose stacks
+    // reach a fixed aperture is refused here with the limit it hit, instead
+    // of faulting or corrupting the aperture at run time.
     vortex::SysLayout sys;
     {
-        uint64_t nw = 0, nt = 0;
+        uint64_t nw = 0, nt = 0, lmem = 0;
         auto rc = this->query_caps(VX_CAPS_NUM_WARPS, &nw);
         if (rc == VX_SUCCESS) rc = this->query_caps(VX_CAPS_NUM_THREADS, &nt);
+        if (rc == VX_SUCCESS) rc = this->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem);
         if (rc != VX_SUCCESS) return rc;
         std::string why;
-        if (vortex::plan_sys_layout(cp_num_cores_ * nw * nt, vm_enabled_, &sys, &why) != 0) {
+        if (vortex::plan_sys_layout(cp_num_cores_ * nw * nt, lmem, vm_enabled_, &sys, &why) != 0) {
             fprintf(stderr, "[VXDRV] Error: %llu cores x %llu warps x %llu threads: %s\n",
                     (unsigned long long)cp_num_cores_, (unsigned long long)nw,
                     (unsigned long long)nt, why.c_str());
@@ -418,14 +418,16 @@ vx_result_t Device::cp_init() {
         // tables. Done before any mem_alloc is reachable (still in open()).
         {
             std::lock_guard<std::mutex> g(mu_);
-            if (global_mem_.reserve(sys.pt_base, sys.pt_size) != 0)
+            if (global_mem_.reserve(VX_MEM_PAGE_TABLE_BASE_ADDR,
+                                    VX_VM_PT_SIZE_LIMIT) != 0)
                 return VX_ERR_DEVICE_LOST;
         }
         vm_io_  = std::unique_ptr<CpMemIO>(new CpMemIO(this));
         vm_mgr_ = std::unique_ptr<vortex::VMManager>(
                       new vortex::VMManager(vm_io_.get()));
-        vm_mgr_->set_pt_pool_size(sys.pt_size);
         if (vm_mgr_->init() != 0)
+            return VX_ERR_DEVICE_LOST;
+        if (vm_mgr_->install_identity_map(sys.stack_lo, sys.lmem_hi - sys.stack_lo) != 0)
             return VX_ERR_DEVICE_LOST;
         if (pinned_size_ > 0
             && vm_mgr_->reserve_identity_window(pinned_base_, pinned_size_) != 0)
@@ -436,10 +438,11 @@ vx_result_t Device::cp_init() {
     }
     #undef CP_WR
 
-    // The stacks are device memory too: keep every buffer out of them.
+    // The stacks and the local-memory window are device memory too: keep
+    // every buffer out of them.
     {
         std::lock_guard<std::mutex> g(mu_);
-        if (global_mem_.reserve(sys.stack_lo, sys.stack_hi - sys.stack_lo) != 0)
+        if (global_mem_.reserve(sys.stack_lo, sys.lmem_hi - sys.stack_lo) != 0)
             return VX_ERR_DEVICE_LOST;
         stack_resv_ = sys.stack_lo;
     }
