@@ -18,6 +18,17 @@ tests:
   - rtlsim
   dir: tests/regression
   target: run-{driver}
+- id: trap-simd
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_order
+  xlen:
+  - 32
+  configs: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
+  shape:
+    threads: 8
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own
