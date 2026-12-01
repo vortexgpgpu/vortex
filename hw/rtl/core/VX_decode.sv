@@ -636,7 +636,7 @@ module VX_decode import
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
                             op_args.lsu.offset   = u_12;
-                            bytesel = {XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[2:0])})};
+                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[2:0])})});
                             `USED_IREG (rs1);
                             `USED_FREG (rd);
                         end
@@ -649,7 +649,7 @@ module VX_decode import
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
                             op_args.lsu.offset   = s_imm;
-                            bytesel = {XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(rd[2:0])})};
+                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(rd[2:0])})});
                             `USED_IREG (rs1);
                             `USED_FREG (rs2);
                         end
@@ -664,9 +664,17 @@ module VX_decode import
                         op_type = INST_OP_BITS'(INST_LSU_LW);
                         op_args.lsu.is_store = 0;
                         op_args.lsu.is_float = 1;
-                        op_args.lsu.pack     = 2'b11;
                         op_args.lsu.offset   = u_12;
-                        bytesel = {XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])};
+                    `ifdef LSU_WIDE_ENABLE
+                        // with 64-bit FP registers a wide load is one LSU
+                        // instruction: the bytesel group field carries its log2
+                        // register count, and the LSU reads its 8 or 16 bytes at once
+                        op_args.lsu.pack     = 2'b00;
+                        bytesel = {WB_GRP_BITS'(funct3[2] ? 2 : 1), XLENB_W'(XLENB-1), XLENB_W'(0)};
+                    `else
+                        op_args.lsu.pack     = 2'b11;
+                        bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])});
+                    `endif
                         `USED_IREG (rs1);
                         `USED_FREG (rd);
                     end
@@ -677,7 +685,7 @@ module VX_decode import
                         op_args.lsu.is_float = 1;
                         op_args.lsu.pack     = 2'b11;
                         op_args.lsu.offset   = s_imm;
-                        bytesel = {XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])};
+                        bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])});
                         `USED_IREG (rs1);
                         `USED_FREG (rs2);
                     end
@@ -973,7 +981,7 @@ module VX_decode import
                                 op_args.lsu.offset   = '0;
                                 // the bytesel offset of a pack/wide/fragment access
                                 // carries its uop count: 0 → 2, 1 or 2 → 4, 3 → 8
-                                bytesel = {XLENB_W'(XLENB-1), XLENB_W'(1)};
+                                bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(1)});
                                 `USED_FREG (rd);
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);

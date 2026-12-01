@@ -36,8 +36,8 @@
 #include "fragment_layout.h"
 #endif
 
-#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && (!defined(VX_CFG_EXT_F_ENABLE) || defined(VX_CFG_FLEN_64))
-#error "VX_CFG_EXT_LDST_WIDE_ENABLE requires VX_CFG_EXT_F_ENABLE with FLEN 32"
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && !defined(VX_CFG_EXT_F_ENABLE)
+#error "VX_CFG_EXT_LDST_WIDE_ENABLE requires VX_CFG_EXT_F_ENABLE"
 #endif
 #if defined(VX_CFG_EXT_LDST_MATRIX_ENABLE) && !defined(VX_CFG_EXT_F_ENABLE)
 #error "VX_CFG_EXT_LDST_MATRIX_ENABLE requires VX_CFG_EXT_F_ENABLE"
@@ -329,6 +329,11 @@ static op_string_t op_string(const Instr &instr) {
         if (lsuArgs.matrix) {
           return {"VX_LDM", to_hex_str(lsuArgs.offset)};
         }
+      #ifdef LSU_WIDE_ENABLE
+        if (lsuArgs.wide) {
+          return {(lsuArgs.wide == 4) ? "VX_FLW.Q" : "VX_FLW.D", to_hex_str(lsuArgs.offset)};
+        }
+      #endif
         if (instr.is_macro_op() && dst_float && lsuArgs.width == 0) {
           return {"PACKLB.F", ""};
         }
@@ -1495,6 +1500,16 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     } else {
       instr->set_src_reg(1, rs2, RegType::Float);
     }
+  #ifdef LSU_WIDE_ENABLE
+    if (is_load) {
+      // with 64-bit FP registers: one LSU instruction, one access of
+      // 4 * words bytes per lane, one writeback of its registers
+      IntrLsuArgs la{/*LW*/ 2, /*stride*/ 0, offset};
+      la.wide = uint8_t(words);
+      instr->set_args(la);
+      break;
+    }
+  #endif
     instr->set_args(IntrLsuArgs{width, /*stride*/ 0, offset});
     instr->set_macro_op();
   #else

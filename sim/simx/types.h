@@ -402,12 +402,22 @@ enum class LsuType {
   FENCE
 };
 
+// With 64-bit FP registers a wide FP load (vx_flw.d/.q) is one LSU
+// instruction: its lane reads its 8 or 16 bytes in one access, and one
+// writeback writes its 2 or 4 registers, one per GPR bank.
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && defined(VX_CFG_FLEN_64)
+#define LSU_WIDE_ENABLE
+#endif
+
 struct IntrLsuArgs {
   uint32_t width : 3;
   uint32_t stride : 4;  // per-uop multiplier: 0 = regular LD/ST; 0..N-1 = packLD uop_idx
   int32_t  offset;      // immediate addr offset (signed); 0 for packLD uops
   bool     matrix = false; // vx_ldm/vx_stm: offset[2:0] is the fragment shape
   uint8_t  fence_op = 0;   // a fence's operation (VX_FENCE_*)
+#ifdef LSU_WIDE_ENABLE
+  uint8_t  wide = 0;       // a wide load's words per lane (2, 4); width is LW
+#endif
 };
 
 inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {

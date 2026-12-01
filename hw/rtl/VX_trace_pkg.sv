@@ -194,6 +194,10 @@ package VX_trace_pkg;
                         end
                     end
                 endcase
+        `ifdef LSU_WIDE_ENABLE
+            end else if (bytesel_grp(bytesel) != 0) begin
+                `TRACE(level, ((bytesel_grp(bytesel) == 2) ? "VX_FLW.Q" : "VX_FLW.D"))
+        `endif
             end else if (op_args.lsu.is_float) begin
                 case (INST_LSU_BITS'(op_type))
                     INST_LSU_LW: `TRACE(level, ("FLW"))

@@ -17,6 +17,7 @@
 #include <iostream>
 #include <iomanip>
 #include "types.h"
+#include <nan_box.h>
 
 using namespace vortex;
 
@@ -149,6 +150,22 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
       }
     }
     DPN(2, "} (#" << std::dec << trace->uuid << ")" << std::endl);
+  #ifdef LSU_WIDE_ENABLE
+    if (trace->dst_cnt > 1) {
+      // A wide load writes its registers in the same writeback, one per GPR
+      // bank: word k of a lane, NaN-boxed, to register rd + k.
+      for (uint32_t k = 0; k < trace->dst_cnt; ++k) {
+        auto& wbank = regs_.at(warp_slot).freg_file.at(rdest.idx + k);
+        for (uint32_t t = 0; t < num_threads; ++t) {
+          if (!trace->tmask.test(t)) {
+            continue;
+          }
+          uint64_t pair = (k < 2) ? trace->dst_data[t].u64 : trace->dst_data_hi.at(t);
+          wbank.at(t) = nanbox::box(uint32_t(pair >> (32 * (k % 2))), 32);
+        }
+      }
+    }
+  #endif
   } break;
   default:
     std::cout << "Unrecognized register write back type: " << rdest.type << std::endl;

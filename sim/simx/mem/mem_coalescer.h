@@ -67,6 +67,11 @@ private:
   struct pending_req_t {
     uint32_t tag;
     BitVector<> mask;
+  #ifdef LSU_WIDE_ENABLE
+    // a wide load's pass: its mask is over the pass's lanes
+    bool     wide = false;
+    uint32_t pass = 0;
+  #endif
   };
 
   // One coalesced round awaiting per-channel issue (handles per-lane
@@ -84,6 +89,16 @@ private:
   HashTable<pending_req_t> pending_rd_reqs_;
   BitVector<> sent_mask_;
   out_round_t out_round_;
+#ifdef LSU_WIDE_ENABLE
+  // A wide load at the input head goes out in two passes of half its lanes,
+  // lane j of the pass on lanes 2j and 2j+1, one word each, as the RTL's
+  // D-cache narrowing sends it; wide_view_ is the current pass.
+  bool     wide_active_ = false;
+  uint32_t wide_pass_ = 0;
+  LsuReq   wide_view_{0};
+  bool is_wide(const LsuReq& req) const;
+  void build_wide_view(const LsuReq& req, uint32_t pass);
+#endif
   uint32_t line_size_;
   uint32_t delay_;
   PerfStats perf_stats_;
