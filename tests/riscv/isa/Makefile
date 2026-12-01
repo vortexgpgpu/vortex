@@ -70,12 +70,12 @@ ISA_SKIP := $(ISA_SKIP)|rv*mi-p-pmpaddr
 #   $(1) = simulator (simx | rtlsim)
 #   $(2) = space-separated test prefixes (e.g. "rv32ui-p rv32um-p")
 define run_isa
-@set -e; for pfx in $(2); do for t in $(ISA_DIR)/$$pfx-*; do \
+@fail=; for pfx in $(2); do for t in $(ISA_DIR)/$$pfx-*; do \
   case "$$t" in *.dump) continue;; esac; [ -f "$$t" ] || continue; \
   b=`basename $$t`; \
   case "$$b" in $(ISA_SKIP)) echo "[skip] $$b"; continue;; esac; \
-  echo "[run]  $$b"; $(SIM_DIR)/$(1)/$(1) "$$t" || { echo "[FAIL] $$b"; exit 1; }; \
-done; done; echo "[$(1)] passed: $(2)"
+  echo "[run]  $$b"; $(SIM_DIR)/$(1)/$(1) "$$t" || { echo "[FAIL] $$b"; fail="$$fail $$b"; }; \
+done; done; [ -z "$$fail" ] || { echo "[$(1)] FAILED:$$fail"; exit 1; }; echo "[$(1)] passed: $(2)"
 endef
 
 all:
@@ -178,6 +178,9 @@ run-rtlsim-64c: $(RISCV_TESTS_STAMP)
 
 run-rtlsim-64mi: $(RISCV_TESTS_STAMP)
 	$(call run_isa,rtlsim,$(P_64MI))
+
+run-rtlsim-64d: $(RISCV_TESTS_STAMP)
+	$(call run_isa,rtlsim,$(P_64D))
 
 run-rtlsim-32: run-rtlsim-32imf run-rtlsim-32mi
 
