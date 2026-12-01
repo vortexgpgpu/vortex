@@ -44,7 +44,10 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     parameter SUBNORM_ENABLE = 1,
     // 1: detect NaN/inf + produce IEEE special results + fflags. 0: assume finite
     //    operands; drop the exception cone and tie fflags to 0 (area).
-    parameter EXCEPT_ENABLE = 1
+    parameter EXCEPT_ENABLE = 1,
+    // 1: one NR step per pipeline stage, and the rounding in a stage of its own
+    //    (Fmax: LATENCY + NR_STAGES + 1); the same results. 0: two NR steps per stage.
+    parameter SPLIT = 0
 ) (
     input  wire clk,
     input  wire reset,
@@ -72,6 +75,7 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam INI_LATENCY  = 1;
     localparam CONV_LATENCY = 1;
     localparam NRM_LATENCY  = 1;
+    localparam RND_LATENCY  = (SPLIT != 0) ? 1 : 0;
 
     // carry-save working-width scale: the partial remainder spans SQRT_LEAD + 3
     // bits (sign + 2 S), so one more than the root's scale (F32 5, F64 6).
@@ -81,13 +85,14 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam W_BITS   = SUPER_SIG + SCALE_W + 1;        // 30 / 60
     localparam CS_BITS  = W_BITS + 1;                     // 31 / 61: carry-save component width
     localparam NR_BITS  = (SUPER_SIG + 2) + ((SUPER_SIG + 2) % 2); // even: 26 / 56
-    localparam NR_STAGES = NR_BITS / 2;                  // 13 / 28
+    localparam NR_STAGES = NR_BITS / 2;
+    localparam NSRT     = (SPLIT != 0) ? NR_BITS : NR_STAGES;  // SRT pipeline stages                  // 13 / 28
     localparam EXP_W    = HAS_D ? 14 : 10;               // signed exponent working width
 
     // SQRT scaled-S leading-bit position: S in [2^SQRT_LEAD, 2^(SQRT_LEAD+1))
     localparam SQRT_LEAD = SUPER_SIG + SCALE_SQRT - 1;   // 27 / 57
 
-    `STATIC_ASSERT(LATENCY == (PRE_LATENCY + INI_LATENCY + NR_STAGES + CONV_LATENCY + NRM_LATENCY), ("VX_fsqrt_unit: LATENCY must be %0d, got %0d", PRE_LATENCY+INI_LATENCY+NR_STAGES+CONV_LATENCY+NRM_LATENCY, LATENCY))
+    `STATIC_ASSERT(LATENCY == (PRE_LATENCY + INI_LATENCY + NSRT + CONV_LATENCY + RND_LATENCY + NRM_LATENCY), ("VX_fsqrt_unit: LATENCY must be %0d, got %0d", PRE_LATENCY+INI_LATENCY+NSRT+CONV_LATENCY+RND_LATENCY+NRM_LATENCY, LATENCY))
 
     reg [LATENCY-1:0] mask_pipe;
     always @(posedge clk) begin
@@ -98,8 +103,9 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         end
     end
     wire valid_ini  = mask_pipe[PRE_LATENCY-1];
-    wire valid_conv = mask_pipe[PRE_LATENCY+INI_LATENCY+NR_STAGES-1];
-    wire valid_nrm  = mask_pipe[PRE_LATENCY+INI_LATENCY+NR_STAGES+CONV_LATENCY-1];
+    wire valid_conv = mask_pipe[PRE_LATENCY+INI_LATENCY+NSRT-1];
+    wire valid_rnd  = mask_pipe[PRE_LATENCY+INI_LATENCY+NSRT+CONV_LATENCY-1];
+    wire valid_nrm  = mask_pipe[PRE_LATENCY+INI_LATENCY+NSRT+CONV_LATENCY+RND_LATENCY-1];
 
     // ---- SRT state vector layout ----
     localparam EXC_LO  = 0;
@@ -260,7 +266,7 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [INST_FRM_BITS-1:0] i_frm     = ini_out[INI_FRM_LO   +: INST_FRM_BITS];
     wire                     i_isd     = ini_out[INI_ISD_LO];
 
-    wire [STAGE_W-1:0] srt_stage [0:NR_STAGES];
+    wire [STAGE_W-1:0] srt_stage [0:NSRT];
     wire [STAGE_W-1:0] pre_in;
 
     assign pre_in[W_LO  +: CS_BITS]        = {1'b0, i_W0_sq};
@@ -281,11 +287,14 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // =========================================================================
     // SRT stages 1..NR_STAGES (two NR steps each, carry-save W). Format-independent.
     // =========================================================================
-    for (genvar k = 0; k < NR_STAGES; k++) begin : g_srt
-        localparam [W_BITS-1:0] ULP_A_NRO0 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 2 - 2*k);
-        localparam [W_BITS-1:0] ULP_B_NRO0 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 3 - 2*k);
-        localparam [W_BITS-1:0] ULP_A_NRO1 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 3 - 2*k);
-        localparam [W_BITS-1:0] ULP_B_NRO1 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 4 - 2*k);
+    for (genvar k = 0; k < NSRT; k++) begin : g_srt
+        // NR step j of the stage's first (A) and second (B) step: 2k and 2k + 1, or k alone with SPLIT
+        localparam JA = (SPLIT != 0) ? k : 2*k;
+        localparam JB = (SPLIT != 0) ? 0 : 2*k + 1;
+        localparam [W_BITS-1:0] ULP_A_NRO0 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 2 - JA);
+        localparam [W_BITS-1:0] ULP_B_NRO0 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 2 - JB);
+        localparam [W_BITS-1:0] ULP_A_NRO1 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 3 - JA);
+        localparam [W_BITS-1:0] ULP_B_NRO1 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 3 - JB);
 
         wire [CS_BITS-1:0]       Ws_in  = srt_stage[k][W_LO  +: CS_BITS];
         wire [CS_BITS-1:0]       Wc_in  = srt_stage[k][WC_LO +: CS_BITS];
@@ -341,9 +350,9 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [W_BITS-1:0] DS_b = q_b ? DS_b_plus : DS_b_minus;
 
         wire [STAGE_W-1:0] s_out;
-        assign s_out[W_LO  +: CS_BITS]        = Ws_b;
-        assign s_out[WC_LO +: CS_BITS]        = Wc_b;
-        assign s_out[DS_LO +: W_BITS]         = DS_b;
+        assign s_out[W_LO  +: CS_BITS]        = (SPLIT != 0) ? Ws_a : Ws_b;
+        assign s_out[WC_LO +: CS_BITS]        = (SPLIT != 0) ? Wc_a : Wc_b;
+        assign s_out[DS_LO +: W_BITS]         = (SPLIT != 0) ? DS_a : DS_b;
         assign s_out[EXP_LO +: EXP_W]         = exp_in;
         assign s_out[SGN_LO]                  = sgn_in;
         assign s_out[FRM_LO +: INST_FRM_BITS] = frm_in;
@@ -359,17 +368,17 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     end
 
     // =========================================================================
-    // CONV (combinational after srt_stage[NR_STAGES])
+    // CONV (combinational after srt_stage[NSRT])
     // =========================================================================
-    wire [CS_BITS-1:0]       Ws_cv  = srt_stage[NR_STAGES][W_LO  +: CS_BITS];
-    wire [CS_BITS-1:0]       Wc_cv  = srt_stage[NR_STAGES][WC_LO +: CS_BITS];
-    wire [W_BITS-1:0]        DS_cv  = srt_stage[NR_STAGES][DS_LO +: W_BITS];
-    wire [EXP_W-1:0]         exp_cv = srt_stage[NR_STAGES][EXP_LO +: EXP_W];
-    wire                     sgn_cv = srt_stage[NR_STAGES][SGN_LO];
-    wire [INST_FRM_BITS-1:0] frm_cv = srt_stage[NR_STAGES][FRM_LO +: INST_FRM_BITS];
-    wire [4:0]               exc_cv = srt_stage[NR_STAGES][EXC_LO +: 5];
-    wire                     nro_cv = srt_stage[NR_STAGES][NRO_LO];
-    wire                     isd_cv = srt_stage[NR_STAGES][ISD_LO];
+    wire [CS_BITS-1:0]       Ws_cv  = srt_stage[NSRT][W_LO  +: CS_BITS];
+    wire [CS_BITS-1:0]       Wc_cv  = srt_stage[NSRT][WC_LO +: CS_BITS];
+    wire [W_BITS-1:0]        DS_cv  = srt_stage[NSRT][DS_LO +: W_BITS];
+    wire [EXP_W-1:0]         exp_cv = srt_stage[NSRT][EXP_LO +: EXP_W];
+    wire                     sgn_cv = srt_stage[NSRT][SGN_LO];
+    wire [INST_FRM_BITS-1:0] frm_cv = srt_stage[NSRT][FRM_LO +: INST_FRM_BITS];
+    wire [4:0]               exc_cv = srt_stage[NSRT][EXC_LO +: 5];
+    wire                     nro_cv = srt_stage[NSRT][NRO_LO];
+    wire                     isd_cv = srt_stage[NSRT][ISD_LO];
 
     wire signed [CS_BITS:0] W_cv_sum = $signed(Ws_cv) + $signed(Wc_cv);
     wire [W_BITS-1:0] W_cv = W_cv_sum[W_BITS-1:0];
@@ -412,10 +421,23 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // =========================================================================
     // CONV pipeline register
     // =========================================================================
-    localparam CONV_W = SUPER_SIG + 1 + 1 + 1 + EXP_W + 1 + INST_FRM_BITS + 5 + 1;
+    // The subnormal shift comes from the exponent and the special cases alone,
+    // so it is made here and registered with the significand (between CONV
+    // and the rounding it was the unit's deepest cone: the 1 - exp subtract,
+    // the range compare, then the shift and the sticky OR; ASAP7 46 levels).
+    localparam SH_W = `CLOG2(SUPER_SIG + 2) + 1;
+    wire c_special  = exc_cv[4] | exc_cv[3] | exc_cv[2];   // NaN, Inf, zero
+    wire c_result_sub = ($signed(exp_res) <= 0) & ~c_special;
+    wire c_is_sub   = (SUBNORM_ENABLE != 0) & c_result_sub;
+    wire signed [EXP_W-1:0] c_damt = c_is_sub ? (EXP_W'(1) - exp_res) : '0;
+    wire c_huge     = c_is_sub & ($signed(c_damt) >= $signed(EXP_W'(SUPER_SIG + 1)));
+    wire [SH_W-1:0] c_dsh = c_huge ? SH_W'(SUPER_SIG) : SH_W'(c_damt);
+
+    localparam CONV_W = SUPER_SIG + 1 + 1 + 1 + EXP_W + 1 + INST_FRM_BITS + 5 + 1 + 3 + SH_W;
 
     wire [CONV_W-1:0] conv_in = {man_cv_out, guard_cv_out, round_cv_out, sticky_cv_out,
-                                  exp_res, sgn_cv, frm_cv, exc_cv, isd_cv};
+                                  exp_res, sgn_cv, frm_cv, exc_cv, isd_cv,
+                                  c_result_sub, c_is_sub, c_huge, c_dsh};
     wire [CONV_W-1:0] conv_out;
     VX_pipe_register #(.DATAW (CONV_W), .DEPTH (1)) conv_reg (
         .clk (clk), .reset (reset), .enable (enable && valid_conv),
@@ -433,7 +455,10 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [4:0]               s_exc;
     wire                     s_isd;
 
-    assign {s_man, s_guard, s_round, s_sticky, s_exp_bits, s_sign, s_frm, s_exc, s_isd} = conv_out;
+    wire                     result_sub, is_sub_res, huge_denorm;
+    wire [SH_W-1:0]          dsh;
+    assign {s_man, s_guard, s_round, s_sticky, s_exp_bits, s_sign, s_frm, s_exc, s_isd,
+            result_sub, is_sub_res, huge_denorm, dsh} = conv_out;
     wire signed [EXP_W-1:0] s_exp = $signed(s_exp_bits);
 
     wire act_d = HAS_D ? s_isd : 1'b0;   // double result
@@ -446,61 +471,97 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     // Subnormal handling (see VX_fdiv_unit): denormalize-then-round-once when
     // SUBNORM_ENABLE; flush-to-zero otherwise.
-    localparam SH_W = `CLOG2(SUPER_SIG + 2) + 1;
-    wire result_sub = ($signed(s_exp) <= 0) & ~is_nan & ~is_inf & ~is_zero;
-    wire is_sub_res = (SUBNORM_ENABLE != 0) & result_sub;
-    wire signed [EXP_W-1:0] denorm_amt = is_sub_res ? (EXP_W'(1) - s_exp) : '0;
-    wire huge_denorm = is_sub_res & ($signed(denorm_amt) >= $signed(EXP_W'(SUPER_SIG + 1)));
-    wire [SH_W-1:0] dsh = huge_denorm ? SH_W'(SUPER_SIG) : SH_W'(denorm_amt);
+    // (result_sub, is_sub_res, huge_denorm and dsh: made ahead of the CONV register)
 
-    wire [SUPER_SIG-1:0] below_gmsk = (dsh <= 1) ? '0 : ((SUPER_SIG'(1) << (dsh - 1)) - SUPER_SIG'(1));
+    // the bits below the new guard: [dsh-2:0] (none for dsh <= 1), as a thermometer
+    wire [SUPER_SIG-1:0] below_gmsk;
+    for (genvar i = 0; i < SUPER_SIG; ++i) begin : g_gmsk
+        assign below_gmsk[i] = (SH_W'(i + 1) < dsh);
+    end
     wire [SUPER_SIG-1:0] sub_man = s_man >> dsh;
-    wire sub_guard  = (dsh == 0)  ? s_guard
-                    : huge_denorm ? 1'b0
-                                  : s_man[dsh - 1];
+    // the new guard: s_guard at dsh 0, else s_man[dsh-1] (none when huge)
+    wire [SUPER_SIG:0] man_g = {s_man, s_guard};
+    wire sub_guard  = ~huge_denorm & man_g[`CLOG2(SUPER_SIG + 1)'(dsh)];   // dsh <= SUPER_SIG
     wire sub_sticky = (dsh == 0) ? (s_round | s_sticky)
                     : ((huge_denorm ? (|s_man) : (|(s_man & below_gmsk))) | s_guard | s_round | s_sticky);
 
+    // With SPLIT the rounding starts a pipeline stage of its own.
+    localparam RB_W = SUPER_SIG + 2 + 1 + INST_FRM_BITS + EXP_W + 8;
+    wire [RB_W-1:0] rb_in = {sub_man, sub_guard, sub_sticky, s_sign, s_frm, s_exp, is_nan, is_inf, is_zero,
+                             dz_flag, nv_flag, act_d, is_sub_res, result_sub};
+    wire [RB_W-1:0] rb_out;
+    if (SPLIT != 0) begin : g_rnd_reg
+        VX_pipe_register #(
+            .DATAW (RB_W),
+            .DEPTH (1)
+        ) rnd_reg (
+            .clk      (clk),
+            .reset    (reset),
+            .enable   (enable && valid_rnd),
+            .data_in  (rb_in),
+            .data_out (rb_out)
+        );
+    end else begin : g_rnd_comb
+        assign rb_out = rb_in;
+        `UNUSED_VAR (valid_rnd)
+    end
+    wire [SUPER_SIG-1:0] r_sub_man;
+    wire r_sub_guard, r_sub_sticky, r_s_sign;
+    wire [INST_FRM_BITS-1:0] r_s_frm;
+    wire signed [EXP_W-1:0] r_s_exp;
+    wire r_is_nan, r_is_inf, r_is_zero, r_dz_flag, r_nv_flag, r_act_d, r_is_sub_res, r_result_sub;
+    assign {r_sub_man, r_sub_guard, r_sub_sticky, r_s_sign, r_s_frm, r_s_exp, r_is_nan, r_is_inf, r_is_zero,
+            r_dz_flag, r_nv_flag, r_act_d, r_is_sub_res, r_result_sub} = rb_out;
+
     // Round at the (possibly denormalized) active mantissa width.
     wire [SUPER_SIG-1:0] abs_rounded;
-    wire        round_sign, exact_zero;
+    wire        round_sign, exact_zero, round_up;
     VX_fp_rounding #(.DAT_WIDTH(SUPER_SIG)) u_rnd (
-        .abs_value_i            (sub_man),
-        .sign_i                 (s_sign),
-        .round_sticky_bits_i    ({sub_guard, sub_sticky}),
-        .rnd_mode_i             (s_frm),
+        .abs_value_i            (r_sub_man),
+        .sign_i                 (r_s_sign),
+        .round_sticky_bits_i    ({r_sub_guard, r_sub_sticky}),
+        .rnd_mode_i             (r_s_frm),
         .effective_subtraction_i(1'b0),
         .abs_rounded_o          (abs_rounded),
         .sign_o                 (round_sign),
-        .exact_zero_o           (exact_zero)
+        .exact_zero_o           (exact_zero),
+        .round_up_o             (round_up)
     );
 
-    wire sub_carry = abs_rounded[SUPER_MAN];
+    // The increment's carries are round_up AND an all-ones run of r_sub_man, so the
+    // exponent, the overflow test and the pack select do not wait for its carry chain.
+    wire sub_carry = r_sub_man[SUPER_MAN] ^ (round_up & (&r_sub_man[SUPER_MAN-1:0]));
     wire norm_carry;
     if (HAS_D) begin : g_rcarry_d
-        wire rc_d = (abs_rounded == '0) & (sub_man != '0); // 53-bit wrap (F64)
-        wire rc_s = abs_rounded[24];                       // carry out of 24-bit man (F32)
-        assign norm_carry = act_d ? rc_d : rc_s;
+        wire rc_d = round_up & (&r_sub_man);                 // 53-bit wrap (F64)
+        wire rc_s = r_sub_man[24] ^ (round_up & (&r_sub_man[23:0])); // carry out of 24-bit man (F32)
+        assign norm_carry = r_act_d ? rc_d : rc_s;
     end else begin : g_rcarry_s
-        assign norm_carry = (abs_rounded == '0) & (sub_man != '0); // 24-bit wrap
+        assign norm_carry = round_up & (&r_sub_man);         // 24-bit wrap
     end
 
-    wire signed [EXP_W-1:0] fin_exp = is_sub_res ? (sub_carry ? EXP_W'(1) : '0)
-                                                 : (s_exp + (norm_carry ? EXP_W'(1) : '0));
+    wire signed [EXP_W-1:0] r_s_exp_p1 = r_s_exp + EXP_W'(1);
+    wire signed [EXP_W-1:0] fin_exp = r_is_sub_res ? (sub_carry ? EXP_W'(1) : '0)
+                                                 : (norm_carry ? r_s_exp_p1 : r_s_exp);
+    `UNUSED_VAR (fin_exp[EXP_W-1:8])
+    `UNUSED_VAR (abs_rounded[SUPER_MAN])
 
     wire [SUPER_MAN-1:0] fin_man_d = abs_rounded[SUPER_MAN-1:0];
     wire [22:0]          fin_man_s = abs_rounded[22:0];
 
-    wire [EXP_W-1:0] act_allones = act_d ? EXP_W'(2047) : EXP_W'(255);
-    wire of_flag = ($signed(fin_exp) >= $signed(act_allones)) & ~is_nan & ~is_inf;
-    wire nx_flag = (sub_guard | sub_sticky) & ~is_nan & ~is_inf & ~is_zero;
-    wire uf_flag = result_sub & nx_flag;
-    wire ftz_flush = result_sub & (SUBNORM_ENABLE == 0);
+    // a subnormal's exponent (0 or 1) never overflows
+    wire [EXP_W-1:0] act_allones = r_act_d ? EXP_W'(2047) : EXP_W'(255);
+    wire of_exp0 = ($signed(r_s_exp)    >= $signed(act_allones));
+    wire of_exp1 = ($signed(r_s_exp_p1) >= $signed(act_allones));
+    wire of_flag = ~r_is_sub_res & (norm_carry ? of_exp1 : of_exp0) & ~r_is_nan & ~r_is_inf;
+    wire nx_flag = (r_sub_guard | r_sub_sticky) & ~r_is_nan & ~r_is_inf & ~r_is_zero;
+    wire uf_flag = r_result_sub & nx_flag;
+    wire ftz_flush = r_result_sub & (SUBNORM_ENABLE == 0);
 
     // Overflow result is max-normal vs infinity per rounding mode/sign (IEEE).
-    wire ovf_to_max = (s_frm == INST_FRM_RTZ)
-                    | (s_frm == INST_FRM_RDN & ~round_sign)
-                    | (s_frm == INST_FRM_RUP &  round_sign);
+    wire ovf_to_max = (r_s_frm == INST_FRM_RTZ)
+                    | (r_s_frm == INST_FRM_RDN & ~round_sign)
+                    | (r_s_frm == INST_FRM_RUP &  round_sign);
 
     // F32 pack (always present)
     wire [31:0] nan_s     = 32'h7FC00000;
@@ -511,10 +572,10 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     reg [31:0] res_s;
     always @(*) begin
-        if (is_nan)                              res_s = nan_s;
-        else if (is_inf)                         res_s = inf_s;
+        if (r_is_nan)                              res_s = nan_s;
+        else if (r_is_inf)                         res_s = inf_s;
         else if (of_flag)                        res_s = ovf_to_max ? maxnorm_s : inf_s;
-        else if (is_zero | exact_zero | ftz_flush) res_s = zero_s;
+        else if (r_is_zero | exact_zero | ftz_flush) res_s = zero_s;
         else                                     res_s = norm_s;
     end
 
@@ -528,21 +589,21 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [63:0] norm_d    = {round_sign, fin_exp[10:0], fin_man_d};
         reg [63:0] res_d;
         always @(*) begin
-            if (is_nan)                              res_d = nan_d;
-            else if (is_inf)                         res_d = inf_d;
+            if (r_is_nan)                              res_d = nan_d;
+            else if (r_is_inf)                         res_d = inf_d;
             else if (of_flag)                        res_d = ovf_to_max ? maxnorm_d : inf_d;
-            else if (is_zero | exact_zero | ftz_flush) res_d = zero_d;
+            else if (r_is_zero | exact_zero | ftz_flush) res_d = zero_d;
             else                                     res_d = norm_d;
         end
-        assign nrm_result = act_d ? FLEN'(res_d) : {{(FLEN-32){1'b1}}, res_s};
+        assign nrm_result = r_act_d ? FLEN'(res_d) : {{(FLEN-32){1'b1}}, res_s};
     end else begin : g_pack_s
         assign nrm_result = FLEN'(res_s);
         `UNUSED_VAR (fin_man_d)
     end
 
     fflags_t nrm_fflags;
-    assign nrm_fflags.NV = EXCEPT_ENABLE & nv_flag;
-    assign nrm_fflags.DZ = EXCEPT_ENABLE & dz_flag;
+    assign nrm_fflags.NV = EXCEPT_ENABLE & r_nv_flag;
+    assign nrm_fflags.DZ = EXCEPT_ENABLE & r_dz_flag;
     assign nrm_fflags.OF = EXCEPT_ENABLE & of_flag;
     assign nrm_fflags.UF = EXCEPT_ENABLE & uf_flag;
     assign nrm_fflags.NX = EXCEPT_ENABLE & (nx_flag | of_flag | uf_flag);
