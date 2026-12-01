@@ -34,10 +34,26 @@ struct TexReq {
   std::array<int32_t,  VX_CFG_NUM_THREADS>       u          = {};    // s32 fixed-point coord (TEX_FXD_FRAC bits)
   std::array<int32_t,  VX_CFG_NUM_THREADS>       v          = {};
   std::array<uint32_t, VX_CFG_NUM_THREADS>       lod        = {};
+  // vx_tex_cmp: the f32 reference each lane compares its taps against.
+  bool cmp = false;
+  std::array<uint32_t, VX_CFG_NUM_THREADS> ref = {};
+  // TEX format extension: VX_TEX_ARG_PAIR set (the B,A halves of a wide format).
+  bool pair = false;
 
   // SimX-only: routing back to the per-core SfuUnit writeback.
   instr_trace_t* trace    = nullptr;
   uint32_t       block_id = 0;
+  uint32_t wid = 0; // issuing warp (the timing model's pair buffer)
+  // Descriptor-mode TEX: the texture is the descriptor at `handle` (the warp's
+  // VX_CSR_TEX_DESC); the TEX core resolves it to a descriptor slot (`stage`).
+  bool desc = false;
+  uint64_t handle = 0;
+#ifdef VX_DBG_TEX_DESC_LATE_LATCH
+  // known-bad control: the TEX core reads the warp's VX_CSR_TEX_DESC at the
+  // head's compare instead of taking the value latched at issue (the RTL's
+  // VX_DBG_TEX_DESC_LATE_LATCH); a control only, it reads across the channel
+  const Word *late_handle = nullptr;
+#endif
 
   TexReq() = default;
 
@@ -93,7 +109,15 @@ public:
   // rd. Returns the trace if accepted, or nullptr on full output channel.
   instr_trace_t* process(instr_trace_t* trace, uint32_t block_id);
 
+#ifdef VX_SIMX_TEX_DESC
+  // The warps' VX_CSR_TEX_DESC words, owned by the SFU that owns this unit.
+  void set_tex_desc(const std::array<Word, VX_CFG_NUM_WARPS> *tex_desc) { tex_desc_ = tex_desc; }
+#endif
+
 private:
+#ifdef VX_SIMX_TEX_DESC
+  const std::array<Word, VX_CFG_NUM_WARPS> *tex_desc_ = nullptr;
+#endif
   Core*               core_;
   SimPortOut<TexReq>& req_out_;
   uint32_t            bus_delay_;

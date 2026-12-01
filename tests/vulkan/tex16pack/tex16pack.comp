@@ -1,0 +1,26 @@
+#version 450
+/*
+ * Copyright © 2026  Vortex GPGPU
+ * SPDX-License-Identifier: MIT
+ *
+ * Texel fetches of an RGBA16F image whose results feed only packHalf2x16, so
+ * lavapipe's nir_opt_16bit_tex_image narrows each fetch to a 16-bit destination:
+ * texelFetch (txf) and textureLod through a nearest sampler at texel centres
+ * (txl). Every packed word must carry the texel's own half bits.
+ */
+
+layout(local_size_x = 4, local_size_y = 4) in;
+
+layout(binding = 0) uniform sampler2D tex;
+layout(std430, binding = 1) writeonly buffer O { uvec4 o[]; };
+
+const ivec2 SIZE = ivec2(64, 16);
+
+void main()
+{
+   ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+   vec4 f = texelFetch(tex, p, 0);
+   vec4 l = textureLod(tex, (vec2(p) + 0.5) / vec2(SIZE), 0.0);
+   o[p.y * SIZE.x + p.x] = uvec4(packHalf2x16(f.xy), packHalf2x16(f.zw),
+                                 packHalf2x16(l.xy), packHalf2x16(l.zw));
+}

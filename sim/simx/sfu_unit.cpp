@@ -88,6 +88,9 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
 #endif
 #ifdef VX_SIMX_TEX_DESC
   csr_unit_->set_tex_desc(&tex_desc_);
+#ifdef VX_CFG_EXT_TEX_ENABLE
+  tex_unit_->set_tex_desc(&tex_desc_);
+#endif
 #endif
 }
 
