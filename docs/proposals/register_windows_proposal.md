@@ -67,17 +67,97 @@ nothing is read from a register, so decode applies `vx_rwin` without a hazard.
 ### Pipeline: fused fetch
 
 Decode applies the windows, so everything after decode sees 8-bit register
-numbers. `vx_rwin` takes no issue slot. Fetch reads 8-byte words: when a
-`vx_rwin` is the first word, decode applies it and decodes the second word in
+numbers. `vx_rwin` and `vx_rpfx` take no issue slot, and decode fuses each with
+the instruction after it: it applies the windows and decodes that instruction in
 the same step, so the pair costs one fetch, like one 64-bit instruction, while
-the code keeps 32-bit density. A `vx_rwin` in the second word costs its warp a
-fetch round trip, which fewer warps (larger register budgets) hide less well.
-Decode applies each field's window as it extracts the field, beside the opcode
-decode, so the windows add no logic depth after it.
+the code keeps 32-bit density. With the L0 (below) the pair may sit anywhere in
+the fetched line; one in the last word of a line goes through alone and costs
+its warp a fetch slot. Without the L0 (RVC builds) fetch reads 8-byte words and
+only a pair in one word fuses. Decode applies each field's window as it extracts
+the field, beside the opcode decode, so the windows add no logic depth after it.
+
+### Dispatch credits
+
+Each execution unit gives its issue slice `VX_CFG_DISPATCH_QUEUE_SIZE` credits,
+one held by each op from issue until the unit takes it from its dispatch queue
+(about 6 cycles, through operand collection), so that an issued op never waits
+in the shared collector. At 4 the slice could use 3, which capped any one unit
+at about 0.5 ops a cycle whatever the warp count, and register-rich kernels run
+almost everything on the ALU. An 8-entry queue lifts the cap: in RTL
+simulation keccak, the 32-key sort and `rp_bigmul` at 4 warps x 128 registers
+run 38%, 37% and 27% faster, and on FPGA the queues are LUTRAM, so it costs 0.1%
+of the core's LUTs at the same logic depth. It is not the default yet: at 8,
+SimX and RTL disagree by 6% to 11% on WGMMA with DXA multicast (4 slices, one
+TCU block), where the deeper TCU queue interleaves more warps' uops and SimX's
+tile buffer then refills a third more often than RTL's. The TCU model has to
+track that first.
+
+### Fetch L0
+
+A warp fetches again only after decode has seen its instruction, so each warp
+gets one instruction per round trip: about 9 cycles, 6 of them in the icache
+path. A slice whose ready warps cannot cover that leaves its issue slot idle,
+and that is where windows put a register-heavy kernel. Each fetch slice
+therefore has an L0 (`VX_CFG_ICACHE_L0_LINES`, 4 with windows; off without
+them, so other configurations do not change):
+
+- **Lines.** 4 whole icache lines, fully associative, replaced round-robin; the
+  data sits in one LUTRAM per instruction word, indexed by way, so a read is a
+  RAM read rather than a line-wide multiplexer, and the word after it (for
+  fusion) is a read of the next RAM. The DCR flush that invalidates the icache
+  clears it.
+- **Hits.** A fetch that hits goes into a 2-entry registered output buffer and
+  reaches decode the next cycle, with no icache request.
+- **Multi-delivery.** While the instruction at the front of the buffer is
+  delivered, the front is rewritten in place with the next instruction of the
+  same line, up to 4 per fetch, so a warp gets a short run of straight-line code
+  per round trip. A run continues only while the warp's instruction buffer has a
+  free slot, and takes it as the run is made, as a scheduled fetch does, so a run
+  instruction never waits at decode: there it would hold the output buffer, the
+  icache responses of every slice behind it, and through the stalled icache the
+  memory responses a stalled warp waits for. A run also stops at the end of the
+  line, and when another warp's fetch hit and waited the cycle before (so at
+  high occupancy the L0 serves plain hits). Decode drops the one run instruction
+  behind an instruction that stalls the warp (branch, barrier, divergence),
+  which gives its slot back; the warp then fetches the right PC as before.
+- **Prefetch.** One line ahead: when a fetch hits and its next line is neither
+  present nor in flight, the slice asks for it once it has no fetch miss
+  waiting.
+- **Icache port.** With the L0 the icache word is the line, and the slices share
+  one icache port (round-robin, the slice index in the tag) and one bank, so a
+  core keeps a single 512-bit response path however many slices it has.
+
+Measured on `feature/register-windows`, before the port to this branch's
+front end (SimX and RTL agree within 0.5% on the window cases after it).
+SimX, Zfinx, against the same configuration without the L0 (cycles). Each
+configuration holds 512 register rows per slice, as an NVIDIA SM partition does
+(16K registers over 32 lanes):
+
+| Issue slots | Warps x registers per slice | Cycles |
+|---|---|---|
+| 1 | 2 x 256 | -58% to -69% |
+| 1 | 4 x 128 | -20% to -41% |
+| 4 | 4 x 128 | -29% to -42% |
+
+With the L0, windows run within 0.9% of ideal 64-bit fetch (a prefix fused with
+every instruction that needs one, at any alignment) on all four kernels at
+2 x 256 and 4 x 128. RTL parity: exact instruction counts; cycles within 0.8%
+at 2 x 256 and 4 x 128 on 1 slice, and within 0.4% at 4 x 128 and 8 x 64 per
+slice on 4 slices.
+FPGA logic depth (Beacon) stays at 14 levels on a 1-slice core and falls from
+17 to 14 on a 4-slice core; area +5.4% LUTs and +3.8% flip-flops on 1 slice,
++4.5% and +1.9% on 4.
 
 Per-warp state grows by 4 x (log2(R) - 5) bits, 12 at 256 registers. Register numbers widen from 6 to 8 bits through
-the pipeline; a tag-based scoreboard keeps its cost independent of the register
-count.
+the pipeline. The scoreboard keeps a busy bit per register row, so it grows with
+the rows: against the same Zfinx core at 32 registers and the same warps,
+without the L0, 128 registers cost +5.7% LUTs and +1.9% flip-flops on 1 slice
+(4 warps) and +6.0% and +2.2% on 4 slices (16 warps), with the same block RAM.
+About 82% of those LUTs are the scoreboard (828 to 2,230 per slice); decode,
+fetch and the instruction buffer take about 300. Without the L0 the path from
+the icache response through decode to the instruction buffer sets a 4-slice
+core's depth at 17 levels (14 at 32 registers); the L0's registered output
+buffer cuts it.
 
 ## Compiler (LLVM)
 
@@ -104,11 +184,20 @@ count.
   fixes entry states, and a block with one successor prefers to end in the state
   its successor wants, which moves loop-entry switches into the preheader. A
   final check replays every block.
-- **Reordering** (post-RA, in the same pass). Within a region between calls,
-  divergence instructions and other zero-window points, a list scheduler takes
-  the earliest ready instruction the current windows already satisfy. A phase
-  whose operands span several blocks then switches once per block, not once per
-  element.
+- **One-shot prefixes** (on by default, `-riscv-vortex-rwin-prefix`). Where a
+  `vx_rpfx` on one instruction is cheaper than switching the warp's windows and
+  back, the pass uses it. Both fuse, so the choice only saves code bytes.
+- **Reordering** (post-RA, in the same pass; off by default,
+  `-riscv-vortex-rwin-reorder`). Within a region between calls, divergence
+  instructions and other zero-window points, a list scheduler takes the earliest
+  ready instruction the current windows already satisfy, so a phase whose
+  operands span several blocks switches once per block, not once per element.
+  With fused switches that saves little, and it pulls apart the independent
+  instructions that hide a dependency chain's latency: with 8 dispatch credits,
+  on `rp_bigmul` at 2 warps x 256 registers it cost 18% against ideal 64-bit
+  fetch, and with prefixes and no reordering windows ran 2.7% faster than ideal
+  64-bit fetch on geometric mean over the four kernels (within 0.9% on each at
+  the default 4).
 - **Level-order scheduling** (pre-RA). Unrolled code holds many independent
   copies of one computation; scheduling one step of every copy before the next
   keeps each field in one block across a phase. It yields when the register file
@@ -121,8 +210,10 @@ count.
 
 ## Evaluation
 
-SimX, one core, 4 threads per warp, issue width 1, 16 KB I-cache. Equal
-register-file bytes: F (32 x + 32 f) and 64 registers run 16 warps, 128
+SimX, one core, 4 threads per warp, issue width 1, 16 KB I-cache, measured
+before the fetch L0 and line fusion (their sections give the current
+numbers). Equal register-file bytes at 1,024 rows, twice the 512 per slice the
+fetch L0 section uses: F (32 x + 32 f) and 64 registers run 16 warps, 128
 registers 8 warps, 256 registers 4 warps. Each kernel exposes the tile it holds
 in registers (`rp_softmax` CHUNK, `rp_epilogue` CHUNK, `rp_fft` RADIX); every
 model is reported at its best tile.
@@ -200,7 +291,7 @@ than either cache holds and FFT fits in both, so neither changes.
 Implemented in `hw/rtl` (decode, fetch, warp scheduler): Zfinx as one register
 type, windows applied as each field is extracted (in parallel with opcode
 decode), `vx_rwin` consumed in decode with its instruction-buffer slot
-released, and the 8-byte fetch word with fusion. The scoreboard, register file
+released, and fusion with the next word of the line in the fetch L0. The scoreboard, register file
 and operand collector take the wider register numbers unchanged; the register
 file grows with the register count (dynamic warp allocation is not merged here).
 
@@ -250,5 +341,4 @@ file grows with the register count (dynamic warp allocation is not merged here).
    warps; a tag-based scoreboard for 256 registers.
 2. TMEM intrinsics with register-group operands, then the TMEM FlashAttention
    kernel.
-3. A `model_parity` case for windows and fused fetch.
-4. Write-up.
+3. Write-up.
