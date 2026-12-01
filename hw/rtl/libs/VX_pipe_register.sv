@@ -59,6 +59,7 @@ module VX_pipe_register #(
             if (RESETW * DEPTH >= 4) begin : g_cg
                 VX_clockgate cg (.clk_in (clk), .en (rst_en), .clk_out (rst_clk));
             end else begin : g_clk
+                `UNUSED_VAR (rst_en)
                 assign rst_clk = clk;
             end
             reg [DEPTH-1:0][RESETW-1:0] pipe_rst;
@@ -88,6 +89,10 @@ module VX_pipe_register #(
                 VX_clockgate cg (.clk_in (clk), .en (enable), .clk_out (shared_clk));
             end else begin : g_shared_clk
                 assign shared_clk = clk;
+            end
+            if (DATA_GATE != 0 && FREEW >= 4) begin : g_shared_unused
+                // every stage has its own gate
+                `UNUSED_VAR (shared_clk)
             end
             for (genvar i = 0; i < DEPTH; ++i) begin : g_stages
                 wire stage_en = enable && ((DATA_GATE == 0) || stage_in[i][DATAW-1]);
