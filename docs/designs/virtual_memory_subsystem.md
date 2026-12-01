@@ -374,9 +374,10 @@ differences:
   entry that filled and freed while the park was staged still matches: it is
   re-armed as filled and replays from its kept translation (`retired_r`),
   so the staged park neither walks the page again nor installs it twice.
-- **`WRITE_ENABLE = 0`.** Its clients only read, so a parked request keeps
-  `{rw, addr, attr, tag}` and the replay restores zero data and all byte
-  enables; the miss-station payload is a line's address, not a line.
+- **`WRITE_ENABLE = 0`.** Its clients only read, so a request is held (in
+  the input stage and the miss station) as `{rw, addr, attr, tag}` and leaves
+  with zero data and all byte enables; what the MMU stores per request is a
+  line's address, not a line.
 - **The unit caches are virtually indexed and tagged**, since translation
   happens after them. They are invalidated whenever translation changes: the
   socket snoop's `SATP_HI` flush (§8.2) also flushes the unit MMU's TLB and,

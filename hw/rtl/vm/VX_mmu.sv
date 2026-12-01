@@ -110,8 +110,21 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     localparam F_ADDR_LO   = F_DATA_LO + DATA_WIDTH;
     localparam F_RW_LO     = F_ADDR_LO + ADDR_WIDTH;
     localparam FIELDS_W    = F_RW_LO + 1;
-    localparam PAYLOAD_W   = LANE_W + FIELDS_W;
+    // Held fields (input stage, miss station): a read-only client's drop
+    // {data, byteen}, which are don't-care on a read below the L1; such a
+    // request leaves as a full-line read.
+    localparam PFIELDS_W   = (WRITE_ENABLE != 0) ? FIELDS_W : (FIELDS_W - DATA_WIDTH - DATA_SIZE);
+    localparam P_ADDR_LO   = (WRITE_ENABLE != 0) ? F_ADDR_LO : F_BYTEEN_LO;
+    localparam PAYLOAD_W   = LANE_W + PFIELDS_W;
 
+    function automatic logic [FIELDS_W-1:0] full_fields (input logic [PFIELDS_W-1:0] p);
+        if (WRITE_ENABLE != 0) begin
+            full_fields = FIELDS_W'(p);
+        end else begin
+            full_fields = FIELDS_W'({p[PFIELDS_W-1:F_BYTEEN_LO], DATA_WIDTH'(0), {DATA_SIZE{1'b1}},
+                                     p[F_BYTEEN_LO-1:0]});
+        end
+    endfunction
 
     function automatic tlb_access_e access_of (input logic rw);
         access_of = (EXEC_SIDE != 0) ? TLB_ACC_EX : (rw ? TLB_ACC_WR : TLB_ACC_RD);
@@ -120,6 +133,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // ---------------------------------------------------------------------
     // Per-lane request decode
     // ---------------------------------------------------------------------
+    wire [NUM_REQS-1:0][PFIELDS_W-1:0]     req_pfields;
     wire [NUM_REQS-1:0][FIELDS_W-1:0]      req_fields;
     wire [NUM_REQS-1:0][ADDR_WIDTH-1:0]    req_addr;
     wire [NUM_REQS-1:0][ATTR_WIDTH-1:0]    req_attr;
@@ -162,18 +176,32 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     `UNUSED_VAR ({install_data.ppn, install_data.flags})
 
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_in
-        wire [FIELDS_W-1:0] fields_in = {
-            req_if[l].req_data.rw,
-            req_if[l].req_data.addr,
-            req_if[l].req_data.data,
-            req_if[l].req_data.byteen,
-            req_if[l].req_data.attr[ATTR_WIDTH-1:0],
-            req_if[l].req_data.tag[TAG_WIDTH-1:0]
-        };
+        wire [PFIELDS_W-1:0] fields_in;
+        if (WRITE_ENABLE != 0) begin : g_wr
+            assign fields_in = {
+                req_if[l].req_data.rw,
+                req_if[l].req_data.addr,
+                req_if[l].req_data.data,
+                req_if[l].req_data.byteen,
+                req_if[l].req_data.attr[ATTR_WIDTH-1:0],
+                req_if[l].req_data.tag[TAG_WIDTH-1:0]
+            };
+        end else begin : g_ro
+            assign fields_in = {
+                req_if[l].req_data.rw,
+                req_if[l].req_data.addr,
+                req_if[l].req_data.attr[ATTR_WIDTH-1:0],
+                req_if[l].req_data.tag[TAG_WIDTH-1:0]
+            };
+            `UNUSED_VAR ({req_if[l].req_data.data, req_if[l].req_data.byteen})
+            `RUNTIME_ASSERT (reset || ~req_if[l].req_valid || ~req_if[l].req_data.rw,
+                             ("%t: *** %s read-only MMU got a write, lane=%0d addr=0x%0h", $time, INSTANCE_ID,
+                              l, req_if[l].req_data.addr))
+        end
         assign probe_vpn[l] = req_if[l].req_data.addr[PAGE_OFFSET_W +: TLB_VPN_WIDTH];
 
         reg [1:0]                v_r;
-        reg [1:0][FIELDS_W-1:0]  d_r;
+        reg [1:0][PFIELDS_W-1:0] d_r;
         reg [1:0][TLB_SIZE-1:0]  m_r;
         reg                      rd_r, wr_r;
 
@@ -185,7 +213,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             for (integer e = 0; e < 2; ++e) begin
                 if (install_fire) begin
                     m_r[e][install_victim] <= tlb_vpn_match(install_data.vpn, install_data.level,
-                                                            d_r[e][F_ADDR_LO + PAGE_OFFSET_W +: TLB_VPN_WIDTH]);
+                                                            d_r[e][P_ADDR_LO + PAGE_OFFSET_W +: TLB_VPN_WIDTH]);
                 end
                 if (flush_clear) begin
                     m_r[e] <= '0;
@@ -212,7 +240,8 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         end
 
         assign req_valid[l]  = v_r[rd_r];
-        assign req_fields[l] = d_r[rd_r];
+        assign req_pfields[l] = d_r[rd_r];
+        assign req_fields[l]  = full_fields(d_r[rd_r]);
         assign s1_match[l]   = m_r[rd_r];
         assign s1_busy[l]    = (| v_r);
     end
@@ -341,7 +370,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // priority, so a stream of misses on some lanes cannot starve another.
     // The parked fields are taken with a one-hot select straight off the lane
     // categories; the encoded lane only rides in the payload.
-    localparam PARK_W = TLB_VPN_WIDTH + $bits(tlb_access_e) + 1 + FIELDS_W;
+    localparam PARK_W = TLB_VPN_WIDTH + $bits(tlb_access_e) + 1 + PFIELDS_W;
 
     wire [NUM_REQS-1:0] park_requests;
     wire                grant_valid;
@@ -382,7 +411,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
 
     wire [NUM_REQS-1:0][PARK_W-1:0] park_src;
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_park_src
-        assign park_src[l] = {req_vpn[l], req_acc[l], req_amo[l], req_fields[l]};
+        assign park_src[l] = {req_vpn[l], req_acc[l], req_amo[l], req_pfields[l]};
     end
     wire [PARK_W-1:0] park_out;
     VX_onehot_mux #(
@@ -394,15 +423,15 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .data_out (park_out)
     );
     assign park_vpn     = park_out[PARK_W-1 -: TLB_VPN_WIDTH];
-    assign park_access  = tlb_access_e'(park_out[FIELDS_W+1 +: $bits(tlb_access_e)]);
-    assign park_amo     = park_out[FIELDS_W];
-    assign park_payload = {park_lane, park_out[FIELDS_W-1:0]};
+    assign park_access  = tlb_access_e'(park_out[PFIELDS_W+1 +: $bits(tlb_access_e)]);
+    assign park_amo     = park_out[PFIELDS_W];
+    assign park_payload = {park_lane, park_out[PFIELDS_W-1:0]};
 
     // ---------------------------------------------------------------------
     // Replay decode + translation splice
     // ---------------------------------------------------------------------
-    wire [LANE_W-1:0]      replay_lane   = replay_payload[FIELDS_W +: LANE_W];
-    wire [FIELDS_W-1:0]    replay_fields = replay_payload[FIELDS_W-1:0];
+    wire [LANE_W-1:0]      replay_lane   = replay_payload[PFIELDS_W +: LANE_W];
+    wire [FIELDS_W-1:0]    replay_fields = full_fields(replay_payload[PFIELDS_W-1:0]);
     wire                   replay_rw     = replay_fields[F_RW_LO];
     wire [ADDR_WIDTH-1:0]  replay_raddr  = replay_fields[F_ADDR_LO +: ADDR_WIDTH];
     wire [ATTR_WIDTH-1:0]  replay_rattr  = replay_fields[F_ATTR_LO +: ATTR_WIDTH];
