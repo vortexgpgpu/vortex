@@ -87,6 +87,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   29eb84fb), built on Ubuntu 22.04 with GCC 11.4. The Beacon baselines are re-recorded with them: no build got deeper (top
   and vm 23 to 21 levels), area moved by a few percent (CIRCT 892a65a01 to ab733d13d), and core's watch list (>= 8 levels)
   grew 6% with its >= 12-level end points unchanged.
+- **Dcache read-merge pairs realign.** A pair of same-word merge ports whose parts a bank served a cycle apart waits for its partner,
+  so the pair's later uniform reads merge again; a pair that waited on each other is released. Groups of 4 ports do not realign.
+  *Why:* the drift was lost on every following uniform load: vecadd on 4 LSU blocks -11.3% in rtlsim, and its SimX/RTL gap over 7
+  sizes falls from 3.9% (-0.9% to 7.2%) to 1.8%.
 - **Small CI suites share a cell.** A test category can be a directory of files, each with its own defaults, that runs as one
   cell per driver and XLEN: `isa` (tfu, zfhmin, rvc, riscv, amo), `sw` (opencl, hip, kernel, runtime), `integration` (gem5, sst,
   dtm, cupbop, mpi) and `tensor_sp` (sparse, and sparse with MX). Every case keeps its command, configs, drivers and tier; each file

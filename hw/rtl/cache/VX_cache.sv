@@ -367,6 +367,10 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [NUM_REQS-1:0][`UP(MEM_ATTR_WIDTH)-1:0] core_req_attr;
     wire [NUM_REQS-1:0]                      core_req_stage_ready;
     wire [NUM_REQS-1:0]                      core_req_follower;
+    wire [NUM_REQS-1:0]                      core_req_realign;
+    // out of the bank arbiters this cycle: merged into a lower input's access,
+    // or waiting for its pair partner
+    wire [NUM_REQS-1:0]                      core_req_held = core_req_follower | core_req_realign;
     wire [NUM_REQS-1:0]                      core_req_merge_ready;
     wire [NUM_REQS-1:0][`UP(MERGE_GROUP > 1 ? MERGE_GROUP : 0)-1:0] core_req_merge_mask;
     wire [NUM_REQS-1:0][`UP(SLOTS_WIDTH)-1:0] core_req_merge_slots;
@@ -419,7 +423,7 @@ module VX_cache import VX_gpu_pkg::*; #(
             .pending        (flush_rsp_pending[i]),
             .req_valid      (core_req_valid[i]),
             .req_ready      (core_req_stage_ready[i]),
-            .merge_follower (core_req_follower[i]),
+            .merge_follower (core_req_held[i]),
             .merge_ready    (core_req_merge_ready[i]),
             .merge_mask     (core_req_merge_mask[i]),
             .merge_slots    (core_req_merge_slots[i]),
@@ -441,9 +445,77 @@ module VX_cache import VX_gpu_pkg::*; #(
                                                                                 | (1 << MEM_ATTR_LOCAL_OFFS)
                                                                                 | (1 << MEM_ATTR_OM_OFFS)
                                                                                 | (1 << MEM_ATTR_AMO_OFFS));
+        wire [NUM_REQS-1:0] core_req_live = core_req_valid & ~core_req_realign;
         wire [NUM_REQS-1:0] plain_read;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_plain_read
-            assign plain_read[i] = core_req_valid[i] && ~core_req_rw[i] && ((core_req_attr[i] & SPECIAL_ATTRS) == '0);
+            assign plain_read[i] = core_req_live[i] && ~core_req_rw[i] && ((core_req_attr[i] & SPECIAL_ATTRS) == '0);
+        end
+        // Pair realignment. A same-word pair of inputs carries the two parts of
+        // one LSU request in order, and a bank serves two parts of one request
+        // in one line a cycle apart. An input that moved past such a part its
+        // partner still holds waits for the partner, so the pair's next
+        // same-word reads reach the merge in the same cycle. The wait is decided
+        // from registered copies of the heads, off the arbiters' grant path.
+        // Stores can share a tag, so the line tells a part from a later store,
+        // and a pair that waited on each other is released. A line-merge
+        // group's inputs are independent clients. A wider group waits on more
+        // parts, and the wait costs the overlap of the next request's parts on
+        // other banks more than the merges it restores.
+        if (!MERGE_LINE && (MERGE_GROUP == 2)) begin : g_realign
+            // the word address above the word select: the line and its bank
+            localparam LB_WIDTH = `CS_WORD_ADDR_WIDTH - WORD_SEL_BITS;
+            wire [NUM_REQS-1:0] regular_req;
+            wire [NUM_REQS-1:0] waits;
+            wire [NUM_REQS-1:0][LB_WIDTH-1:0] req_lb;
+            for (genvar i = 0; i < NUM_REQS; ++i) begin : g_regular
+                assign regular_req[i] = core_req_valid[i] && ((core_req_attr[i] & SPECIAL_ATTRS) == '0);
+                assign req_lb[i] = core_req_addr[i][`CS_WORD_ADDR_WIDTH-1:WORD_SEL_BITS];
+            end
+            for (genvar i = 0; i < NUM_REQS; ++i) begin : g_port
+                localparam PARTNER = i ^ 1;
+                reg                 head_valid_r;
+                reg [TAG_WIDTH-1:0] head_tag_r;
+                reg [LB_WIDTH-1:0]  head_lb_r;
+                reg                 shared_r;
+                reg                 ahead_r;
+                reg [TAG_WIDTH-1:0] ahead_tag_r;
+                reg [LB_WIDTH-1:0]  ahead_lb_r;
+                reg                 mutual_r;
+                // the input moved past its last cycle's head, whose line the
+                // partner's part of the same request shared
+                wire start = shared_r && head_valid_r && ~(core_req_valid[i] && (core_req_tag[i] == head_tag_r)
+                                                            && (req_lb[i] == head_lb_r));
+                wire owes_head  = regular_req[PARTNER] && (core_req_tag[PARTNER] == head_tag_r)
+                               && (req_lb[PARTNER] == head_lb_r);
+                wire owes_ahead = regular_req[PARTNER] && (core_req_tag[PARTNER] == ahead_tag_r)
+                               && (req_lb[PARTNER] == ahead_lb_r);
+                assign waits[i] = (start && owes_head) || (ahead_r && owes_ahead);
+                assign core_req_realign[i] = waits[i] && ~mutual_r;
+                always @(posedge clk) begin
+                    if (reset) begin
+                        head_valid_r <= 1'b0;
+                        ahead_r      <= 1'b0;
+                        mutual_r     <= 1'b0;
+                    end else begin
+                        head_valid_r <= core_req_valid[i];
+                        ahead_r      <= waits[i];
+                        mutual_r     <= waits[i] && waits[PARTNER];
+                    end
+                end
+                always @(posedge clk) begin
+                    head_tag_r <= core_req_tag[i];
+                    head_lb_r  <= req_lb[i];
+                    shared_r   <= regular_req[i] && regular_req[PARTNER]
+                               && (core_req_tag[PARTNER] == core_req_tag[i])
+                               && (req_lb[PARTNER] == req_lb[i]);
+                    if (start && owes_head) begin
+                        ahead_tag_r <= head_tag_r;
+                        ahead_lb_r  <= head_lb_r;
+                    end
+                end
+            end
+        end else begin : g_no_realign
+            assign core_req_realign = '0;
         end
         // same_word[i][k]: port i reads what a lower port k of its group (port
         // GROUP_BASE + k) reads; the ports of other groups never merge, so
@@ -470,7 +542,7 @@ module VX_cache import VX_gpu_pkg::*; #(
             end
         end
         // a port's own access is accepted when its request stage takes it
-        wire [NUM_REQS-1:0] leader_ready = ~core_req_follower & core_req_stage_ready;
+        wire [NUM_REQS-1:0] leader_ready = ~core_req_held & core_req_stage_ready;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_merge
             localparam GROUP_BASE = (i / MERGE_GROUP) * MERGE_GROUP;
             wire [MERGE_GROUP-1:0] merged_mask;
@@ -504,6 +576,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         `UNUSED_VAR (core_req_rw)
         `UNUSED_VAR (core_req_stage_ready)
         assign core_req_follower    = '0;
+        assign core_req_realign     = '0;
         assign core_req_merge_ready = '0;
         assign core_req_merge_mask  = '0;
         assign core_req_merge_slots = '0;
@@ -1043,8 +1116,8 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [NUM_REQS-1:0]  perf_crsp_stall_per_req;
     wire [MEM_PORTS-1:0] perf_mem_stall_per_port;
     // an admitted request is accepted with its stage's or its leader's access
-    wire [NUM_REQS-1:0]  core_req_ready = (core_req_follower & core_req_merge_ready)
-                                        | (~core_req_follower & core_req_stage_ready);
+    wire [NUM_REQS-1:0]  core_req_ready = (core_req_held & core_req_merge_ready)
+                                        | (~core_req_held & core_req_stage_ready);
     // a merged read counts once, as the bank access that serves it
     `BUFFER(perf_core_reads_per_req, core_req_valid & core_req_ready & ~core_req_rw & ~core_req_follower);
     `BUFFER(perf_core_writes_per_req, core_req_valid & core_req_ready & core_req_rw);

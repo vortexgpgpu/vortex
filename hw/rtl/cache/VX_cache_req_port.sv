@@ -73,7 +73,7 @@ module VX_cache_req_port import VX_gpu_pkg::*; #(
     // the admitted request and its stage's ready, for read merging and the counters
     output wire                     req_valid,
     output wire                     req_ready,    // the request stage takes a request now
-    input wire                      merge_follower, // served by a lower input's access
+    input wire                      merge_follower, // held out of the bank arbiters: served by a lower input's access, or waiting for it
     input wire                      merge_ready,    // that access is accepted now
     input wire [`UP(MERGE_WIDTH)-1:0] merge_mask,   // the inputs this one's access serves
     input wire [`UP(SLOTS_WIDTH)-1:0] merge_slots,  // line merging: the group inputs' {tag, word select}
