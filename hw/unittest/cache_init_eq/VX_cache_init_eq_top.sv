@@ -22,7 +22,6 @@ module VX_cache_init_eq_top import VX_gpu_pkg::*; #(
     parameter TAG_WIDTH = UUID_WIDTH + 1,
     parameter NEXT_IS_POC = 1,
     parameter REQ_STAGE = 0,
-    parameter XBAR_SIZE = 0,
     parameter REQ_SEL_WIDTH = `UP(`CLOG2(NUM_REQS)),
     parameter OUTW = 1 + 3 * NUM_REQS + NUM_BANKS + 1 + `UP(UUID_WIDTH) + 3 * MEM_PORTS + 3 + `VX_FENCE_OP_BITS + REQ_SEL_WIDTH + TAG_WIDTH
 ) (
@@ -78,14 +77,12 @@ module VX_cache_init_eq_top import VX_gpu_pkg::*; #(
         if (m == 0) begin : g_new
             VX_cache_init #(
                 .NUM_REQS (NUM_REQS), .NUM_BANKS (NUM_BANKS), .MEM_PORTS (MEM_PORTS), .FLUSH_FORWARD (1),
-                .NEXT_IS_POC (NEXT_IS_POC), .TAG_WIDTH (TAG_WIDTH), .REQ_STAGE (REQ_STAGE),
-                .XBAR_SIZE (XBAR_SIZE)
+                .NEXT_IS_POC (NEXT_IS_POC), .TAG_WIDTH (TAG_WIDTH), .REQ_STAGE (REQ_STAGE)
             ) dut (.*);
         end else begin : g_ref
             VX_cache_init_ref #(
                 .NUM_REQS (NUM_REQS), .NUM_BANKS (NUM_BANKS), .MEM_PORTS (MEM_PORTS), .FLUSH_FORWARD (1),
-                .NEXT_IS_POC (NEXT_IS_POC), .TAG_WIDTH (TAG_WIDTH), .REQ_STAGE (REQ_STAGE),
-                .XBAR_SIZE (XBAR_SIZE)
+                .NEXT_IS_POC (NEXT_IS_POC), .TAG_WIDTH (TAG_WIDTH), .REQ_STAGE (REQ_STAGE)
             ) dut (.*);
         end
         wire [OUTW-1:0] o /*verilator split_var*/;

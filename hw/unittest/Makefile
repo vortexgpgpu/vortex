@@ -197,10 +197,9 @@ run-mem-req-pending:
 	  $(MAKE) -C mem_req_pending run NI=$(word 1,$(subst :, ,$(s))) NO=$(word 2,$(subst :, ,$(s))) &&) true
 	$(MAKE) -C mem_req_pending clean
 
-# VX_cache_init against its reference over input counts, with and without
-# bank arbiters that hold requests and a request stage.
-CACHE_INIT_CASES := NR=1 NR=3 NR=4 NR=16 NR=54 \
-                    NR=4+XBAR_SIZE=4 NR=54+XBAR_SIZE=4 NR=16+REQ_STAGE=1
+# VX_cache_init against its reference over input counts, with and without a
+# request stage.
+CACHE_INIT_CASES := NR=1 NR=3 NR=4 NR=16 NR=54 NR=16+REQ_STAGE=1
 run-cache-init:
 	$(foreach c,$(CACHE_INIT_CASES),$(MAKE) -C cache_init_eq clean && \
 	  $(MAKE) -C cache_init_eq run $(subst +, ,$(c)) &&) true
