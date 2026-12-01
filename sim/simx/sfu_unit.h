@@ -148,6 +148,7 @@ private:
   // A WAIT that returns its status releases its warp through sched_unlock_out,
   // not at commit.
   void release_wait(instr_trace_t *trace);
+  bool mem_drained(uint32_t wid) const;
   // An op that streams its registers to the RTU, one per beat, holds its block
   // until the last beat: true while it still has an earlier beat to send.
   bool rtu_beats_pending(uint32_t b, const instr_trace_t *trace, uint32_t beats);
