@@ -20,6 +20,10 @@
 
 namespace vortex {
 
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+class FragOrder;
+#endif
+
 class Core;
 class Scheduler;
 
@@ -63,6 +67,15 @@ public:
   // execution domains; a kernel read of these CSRs returns zero.
   Word mpm_read(uint32_t addr, uint32_t perf_class) const;
 
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // The SFU's primitive-order merge, whose counters the host reads.
+  void set_frag_order(const FragOrder *frag_order) { frag_order_ = frag_order; }
+#endif
+#ifdef VX_SIMX_TEX_DESC
+  // The SFU's per-warp VX_CSR_TEX_DESC.
+  void set_tex_desc(std::array<Word, VX_CFG_NUM_WARPS> *tex_desc) { tex_desc_ = tex_desc; }
+#endif
+
 private:
   // The core's id and the host's MPM reads; reads of the warp state go
   // through sched_, a kernel's mcycle/minstret reads through core_perf_, and
@@ -76,6 +89,12 @@ private:
   std::array<Word, VX_CFG_NUM_WARPS> sop_src_{};
   std::array<Word, VX_CFG_NUM_WARPS> sop_rdata_{};
   Word mtvec_ = 0;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  const FragOrder *frag_order_ = nullptr;
+#endif
+#ifdef VX_SIMX_TEX_DESC
+  std::array<Word, VX_CFG_NUM_WARPS> *tex_desc_ = nullptr;
+#endif
 #ifdef VX_CFG_VM_ENABLE
   // Readback mirror of the kernel-visible SATP CSR. Not a translation source:
   // the MMUs take their root from the device DCR (see Cluster::set_mmu_satp).

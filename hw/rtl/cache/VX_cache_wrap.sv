@@ -69,7 +69,11 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     parameter READ_MERGE            = 0,      // Merge same-word reads within groups of this many adjacent ports (0: off).
     parameter READ_MERGE_LINE       = 0,      // Merge any reads of the same line instead, each port keeping its own tag and word.
 
-    parameter AMO_ENABLE            = 0       // Enable atomic operations in cache banks.
+    parameter AMO_ENABLE            = 0,      // Enable atomic operations in cache banks.
+
+    // Core ports whose writes may ask for a response (mem_bus_attr_t::is_wrsp, the
+    // geometry front end's record writes); the bit is cleared on every other port.
+    parameter [NUM_REQS-1:0] WRSP_PORTS = '0
  ) (
 
     input wire clk,
@@ -90,6 +94,29 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     localparam NC_TAG_WIDTH = `MAX(CACHE_MEM_TAG_WIDTH, BYPASS_TAG_WIDTH) + 1;
     localparam MEM_TAG_WIDTH = PASSTHRU ? BYPASS_TAG_WIDTH : (NC_ENABLE ? NC_TAG_WIDTH : CACHE_MEM_TAG_WIDTH);
     localparam BYPASS_ENABLE = (NC_ENABLE || PASSTHRU);
+
+    // the core requests, is_wrsp kept only on the WRSP_PORTS
+    VX_mem_bus_if #(
+        .DATA_SIZE (WORD_SIZE),
+        .TAG_WIDTH (TAG_WIDTH)
+    ) core_bus_in_if[NUM_REQS]();
+    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_in
+        assign core_bus_in_if[i].req_valid = core_bus_if[i].req_valid;
+    `ifdef VX_CFG_EXT_GEOM_ENABLE
+        always_comb begin
+            core_bus_in_if[i].req_data = core_bus_if[i].req_data;
+            core_bus_in_if[i].req_data.attr[MEM_ATTR_WRSP_OFFS] = core_bus_if[i].req_data.attr[MEM_ATTR_WRSP_OFFS] && WRSP_PORTS[i];
+        end
+    `else
+        `UNUSED_PARAM (WRSP_PORTS)
+        assign core_bus_in_if[i].req_data = core_bus_if[i].req_data;
+    `endif
+        assign core_bus_if[i].req_ready = core_bus_in_if[i].req_ready;
+        assign core_bus_if[i].rsp_valid = core_bus_in_if[i].rsp_valid;
+        assign core_bus_if[i].rsp_data  = core_bus_in_if[i].rsp_data;
+        assign core_bus_in_if[i].rsp_ready = core_bus_if[i].rsp_ready;
+    end
+
     VX_mem_bus_if #(
         .DATA_SIZE (WORD_SIZE),
         .TAG_WIDTH (TAG_WIDTH)
@@ -119,7 +146,7 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
         ) cache_bypass (
             .clk            (clk),
             .reset          (reset),
-            .core_bus_in_if (core_bus_if),
+            .core_bus_in_if (core_bus_in_if),
             .core_bus_out_if(core_bus_cache_if),
             .mem_bus_in_if  (mem_bus_cache_if),
             .mem_bus_out_if (mem_bus_tmp_if),
@@ -129,7 +156,7 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
         assign req_empty = 1'b1;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_cache_if
             VX_mem_bus_connect core_bus_cache_connect (
-                .bus_in_if  (core_bus_if[i]),
+                .bus_in_if  (core_bus_in_if[i]),
                 .bus_out_if (core_bus_cache_if[i])
             );
         end
@@ -229,7 +256,8 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
             .SET_HASH     (SET_HASH),
             .READ_MERGE   (READ_MERGE),
             .READ_MERGE_LINE (READ_MERGE_LINE),
-            .AMO_ENABLE   (AMO_ENABLE)
+            .AMO_ENABLE   (AMO_ENABLE),
+            .WRSP_ENABLE  (WRSP_PORTS != '0)
         ) cache (
             .clk            (`GATED_CLK(clk, cache_clk)),
             .reset          (reset),
@@ -260,9 +288,9 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
         wire [NUM_REQS-1:0]  perf_crsp_stall_per_req;
         wire [MEM_PORTS-1:0] perf_mem_stall_per_port;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_perf_crsp_stall_per_req
-            assign perf_core_reads_per_req[i] = core_bus_if[i].req_valid && core_bus_if[i].req_ready && ~core_bus_if[i].req_data.rw;
-            assign perf_core_writes_per_req[i] = core_bus_if[i].req_valid && core_bus_if[i].req_ready && core_bus_if[i].req_data.rw;
-            assign perf_crsp_stall_per_req[i] = core_bus_if[i].rsp_valid && ~core_bus_if[i].rsp_ready;
+            assign perf_core_reads_per_req[i] = core_bus_in_if[i].req_valid && core_bus_in_if[i].req_ready && ~core_bus_in_if[i].req_data.rw;
+            assign perf_core_writes_per_req[i] = core_bus_in_if[i].req_valid && core_bus_in_if[i].req_ready && core_bus_in_if[i].req_data.rw;
+            assign perf_crsp_stall_per_req[i] = core_bus_in_if[i].rsp_valid && ~core_bus_in_if[i].rsp_ready;
         end
         for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_perf_mem_stall_per_port
             assign perf_mem_stall_per_port[i] = mem_bus_if[i].req_valid && ~mem_bus_if[i].req_ready;
@@ -306,15 +334,15 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
 `ifdef DBG_TRACE_CACHE
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_trace_core
         always @(posedge clk) begin
-            if (core_bus_if[i].req_valid && core_bus_if[i].req_ready) begin
-                if (core_bus_if[i].req_data.rw) begin
-                    `TRACE(2, ("%t: %s core-wr-req[%0d]: addr=0x%0h, tag=0x%0h, byteen=0x%h, data=0x%h (#%0d)\n", $time, INSTANCE_ID, i, `TO_FULL_ADDR(core_bus_if[i].req_data.addr), core_bus_if[i].req_data.tag.value, core_bus_if[i].req_data.byteen, core_bus_if[i].req_data.data, core_bus_if[i].req_data.tag.uuid))
+            if (core_bus_in_if[i].req_valid && core_bus_in_if[i].req_ready) begin
+                if (core_bus_in_if[i].req_data.rw) begin
+                    `TRACE(2, ("%t: %s core-wr-req[%0d]: addr=0x%0h, tag=0x%0h, byteen=0x%h, data=0x%h (#%0d)\n", $time, INSTANCE_ID, i, `TO_FULL_ADDR(core_bus_in_if[i].req_data.addr), core_bus_in_if[i].req_data.tag.value, core_bus_in_if[i].req_data.byteen, core_bus_in_if[i].req_data.data, core_bus_in_if[i].req_data.tag.uuid))
                 end else begin
-                    `TRACE(2, ("%t: %s core-rd-req[%0d]: addr=0x%0h, tag=0x%0h (#%0d)\n", $time, INSTANCE_ID, i, `TO_FULL_ADDR(core_bus_if[i].req_data.addr), core_bus_if[i].req_data.tag.value, core_bus_if[i].req_data.tag.uuid))
+                    `TRACE(2, ("%t: %s core-rd-req[%0d]: addr=0x%0h, tag=0x%0h (#%0d)\n", $time, INSTANCE_ID, i, `TO_FULL_ADDR(core_bus_in_if[i].req_data.addr), core_bus_in_if[i].req_data.tag.value, core_bus_in_if[i].req_data.tag.uuid))
                 end
             end
-            if (core_bus_if[i].rsp_valid && core_bus_if[i].rsp_ready) begin
-                `TRACE(2, ("%t: %s core-rd-rsp[%0d]: tag=0x%0h, data=0x%h (#%0d)\n", $time, INSTANCE_ID, i, core_bus_if[i].rsp_data.tag.value, core_bus_if[i].rsp_data.data, core_bus_if[i].rsp_data.tag.uuid))
+            if (core_bus_in_if[i].rsp_valid && core_bus_in_if[i].rsp_ready) begin
+                `TRACE(2, ("%t: %s core-rd-rsp[%0d]: tag=0x%0h, data=0x%h (#%0d)\n", $time, INSTANCE_ID, i, core_bus_in_if[i].rsp_data.tag.value, core_bus_in_if[i].rsp_data.data, core_bus_in_if[i].rsp_data.tag.uuid))
             end
         end
     end

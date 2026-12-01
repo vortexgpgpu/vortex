@@ -14,8 +14,8 @@
 
 using namespace vortex;
 
-Mmu::Mmu(const SimContext& ctx,
-         const char* name,
+Mmu::Mmu(const SimContext &ctx,
+         const char *name,
          uint32_t num_ports,
          uint32_t tlb_size,
          uint32_t client_id,
@@ -23,27 +23,28 @@ Mmu::Mmu(const SimContext& ctx,
          bool rsp_reg,
          bool write_enable,
          bool park_reg,
-         bool req_skid)
-  : SimObject(ctx, name)
-  , ReqIn(this, num_ports, REQ_IN_SIZE + (req_skid ? 1 : 0))
-  , RspOut(this, num_ports)
-  , ReqOut(this, num_ports)
-  , RspIn(this, num_ports, 2)
-  , TlbMissOut(this)
-  , TlbFillIn(this)
-  , num_ports_(num_ports)
-  , client_id_(client_id)
-  , exec_side_(exec_side)
-  , rsp_reg_(rsp_reg)
-  , write_enable_(write_enable)
-  , park_reg_(park_reg)
-  , reserved_port_(num_ports)
-  , tlb_(tlb_size)
-  , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
-  , replay_(num_ports)
-  , fault_rsp_(num_ports)
-  , pf_slot_(num_ports)
-{
+         bool req_skid,
+         bool flush_order)
+    : SimObject(ctx, name)
+    , ReqIn(this, num_ports, REQ_IN_SIZE + (req_skid ? 1 : 0))
+    , RspOut(this, num_ports)
+    , ReqOut(this, num_ports)
+    , RspIn(this, num_ports, 2)
+    , TlbMissOut(this)
+    , TlbFillIn(this)
+    , num_ports_(num_ports)
+    , client_id_(client_id)
+    , exec_side_(exec_side)
+    , rsp_reg_(rsp_reg)
+    , write_enable_(write_enable)
+    , flush_order_(write_enable && flush_order)
+    , park_reg_(park_reg)
+    , reserved_port_(num_ports)
+    , tlb_(tlb_size)
+    , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
+    , replay_(num_ports)
+    , fault_rsp_(num_ports)
+    , pf_slot_(num_ports) {
   if (req_skid) {
     for (auto& in : ReqIn) {
       in.set_registered_ready(true);
@@ -430,8 +431,9 @@ void Mmu::on_tick() {
 
     if (!needs_translation(req)) {
       // A flush token reaches the cache behind its port's parked requests
-      // (writing data-side clients only: an overtaken read is still correct).
-      if (req.flags.flush && write_enable_ && !exec_side_ && port_parked(p)) {
+      // (data-side clients that write and forward flush tokens only: an
+      // overtaken read is still correct).
+      if (req.flags.flush && flush_order_ && !exec_side_ && port_parked(p)) {
         continue;
       }
       if (!replaying && ReqOut.at(p).try_send(req)) {
@@ -450,7 +452,7 @@ void Mmu::on_tick() {
     // so it cannot overtake an older same-page request: a superpage fill for
     // another page can make the entry's page hit before its own fill lands.
     // A registered park joins always, its stage being a cycle stale.
-    bool ordered = !exec_side_ && (park_reg_ || (write_enable_ && port_parked(p)));
+    bool ordered = !exec_side_ && (park_reg_ || (flush_order_ && port_parked(p)));
     if (res.hit && !(ordered && mshr_find(vpn) >= 0)) {
       // A cached translation still has to satisfy the access: the entry
       // was installed for whichever intent first missed on this page.
@@ -508,6 +510,9 @@ void Mmu::on_tick() {
       }
       mshr_[id].parked.emplace_back(port, req);
     }
+    // The RTL's read-only MMU parks no write data.
+    VX_ASSERT(write_enable_ || !req.is_write(),
+              this->name() << " read-only MMU parked a write, addr=0x" << std::hex << req.addr << std::dec);
     ReqIn.at(port).pop();
   }
   if (selected != num_ports_) {

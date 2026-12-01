@@ -190,7 +190,8 @@ VX_DCR_DXA_STATE_END = 0x280
 VX_DCR_TEX_STATE_BEGIN = 0x040
 VX_DCR_TEX_STAGE       = 0x040
 VX_DCR_TEX_ADDR        = 0x041
-VX_DCR_TEX_LOGDIM      = 0x042
+# Mip-0 dimensions in texels, width | height << 16; any size, not only a power of two.
+VX_DCR_TEX_DIM         = 0x042
 VX_DCR_TEX_FORMAT      = 0x043
 VX_DCR_TEX_FILTER      = 0x044
 VX_DCR_TEX_WRAP        = 0x045
@@ -200,7 +201,20 @@ VX_DCR_TEX_WRAP        = 0x045
 # reachable request and needs an entry like every other level.
 VX_DCR_TEX_MIPOFF_BASE = 0x046
 # Colour a CLAMP_TO_BORDER tap returns, ARGB8888. Above the mip-offset table.
+# A vx_tex_cmp of a depth format compares a border tap's depth instead, which the
+# register holds as an f32.
 VX_DCR_TEX_BORDER      = 0x056
+# Bytes between the array layers (or cube faces) of the bound texture: a lane's
+# layer reads its mip chain at base + layer * stride.
+VX_DCR_TEX_LAYER_STRIDE = 0x057
+# Canonical layout (VX_CFG_EXT_TEX_FMT_ENABLE): how each level's row pitch and
+# layer size follow from its dimensions, so the unit addresses a texture where
+# it lives (llvmpipe's level-major layout) with no packed copy. 0 keeps the
+# packed chain: rows of w_l texels, layers LAYER_STRIDE apart. Otherwise
+# ROW_ALIGN (log2 bytes, 0..15) pads each row, ALIGN_X/ALIGN_Y round a level's
+# texel width/height up to 4 first (a block format counts 4x4 blocks instead),
+# and layer L of level l starts L * rows_l * pitch_l bytes into the level.
+VX_DCR_TEX_LAYOUT      = 0x058
 VX_DCR_TEX_STATE_END   = 0x060
 
 [tex_const]
@@ -221,6 +235,65 @@ VX_TEX_FILTER_BILINEAR = 1
 VX_TEX_FILTER_MIP_NONE   = 0
 VX_TEX_FILTER_MIP_LINEAR = 2
 VX_TEX_LOD_FRAC_BITS     = 8
+# Reduction, FILTER[9:8]: the sample is the weighted average of its texels, or
+# the per-channel minimum or maximum of those whose weight is not zero.
+VX_TEX_FILTER_REDUCTION_SHIFT = 8
+VX_TEX_REDUCTION_AVG = 0
+VX_TEX_REDUCTION_MIN = 1
+VX_TEX_REDUCTION_MAX = 2
+# Shadow compare, FILTER[12:10]: the VX_OM_DEPTH_FUNC_* a vx_tex_cmp tests its
+# reference against each tap with (ref <func> texel).
+VX_TEX_FILTER_COMPARE_SHIFT = 10
+VX_TEX_FILTER_COMPARE_BITS  = 3
+
+# Fields of the vx_tex lod operand above the level: LANE_FILTER makes the
+# lane's BILINEAR and MIP_LINEAR bits replace the stage's FILTER (the shader
+# picks min or mag per fragment, and whether to blend levels), and the array
+# layer (a cube face is 6 * cube + face) selects the slice.
+VX_TEX_ARG_LANE_FILTER = 16
+VX_TEX_ARG_BILINEAR    = 17
+VX_TEX_ARG_MIP_LINEAR  = 18
+# TEX format extension: a half-float (wide) format returns two channels per
+# vx_tex as two IEEE halves, R in [15:0] and G in [31:16]; PAIR selects B in
+# [15:0] and A in [31:16] instead, so a four-channel wide format takes two ops.
+# (rs3 bit 15 stays reserved; custom-1 funct3 = 2 stays free.)
+VX_TEX_ARG_PAIR        = 19
+VX_TEX_ARG_LAYER_SHIFT = 20
+VX_TEX_ARG_LAYER_BITS  = 12
+# vx_tex_cmp (depth compare): rs3 is the f32 reference, so the sample's other
+# inputs ride above the coordinates. A folded coordinate is S.23 in [-4, 4) and
+# fits bits [25:0]; the unit sign-extends it from bit 25. u[31:26] is the array
+# layer (a cube face is 6 * cube + face); v[29:26] the integer level, v[30]
+# BILINEAR and v[31] LANE_FILTER, as in the vx_tex lod operand. The result is
+# the compare's PCF value as an f32.
+VX_TEX_CMP_COORD_BITS      = 26
+VX_TEX_CMP_U_LAYER_SHIFT   = 26
+VX_TEX_CMP_LAYER_BITS      = 6
+VX_TEX_CMP_V_LEVEL_SHIFT   = 26
+VX_TEX_CMP_V_BILINEAR      = 30
+VX_TEX_CMP_V_LANE_FILTER   = 31
+# textureGather: GATHER returns channel GATHER_COMP (0..3 = R,G,B,A, 2 bits) of
+# the bilinear footprint's four taps at the integer level, 8 bits each in GL
+# gather order, in place of a filtered texel.
+VX_TEX_ARG_GATHER_COMP = 12
+VX_TEX_ARG_GATHER      = 14
+
+# Descriptor-mode TEX (VX_CFG_EXT_TEX_DESC_ENABLE): a vx_tex with funct2 bit
+# TEX_FUNCT2_DESC set samples the texture whose descriptor -- the resident
+# texture state gfx_sw_texstate_t, read as sw/common/gfx_tex_desc.h says -- sits
+# at the warp's VX_CSR_TEX_DESC address, instead of DCR stage funct2[0]. The
+# unit caches DESC_SLOTS descriptors, each loaded into a stage of its own
+# (VX_TEX_STAGE_COUNT and up) with the values a DCR write stores. Only a reset
+# and the tcache flush empty the slots (the command processor flushes between
+# launches). The rs1/rs2/rs3 operands are those of vx_tex.
+VX_TEX_FUNCT2_DESC = 2
+VX_TEX_DESC_SLOTS  = 8
+
+# VX_DCR_TEX_LAYOUT fields.
+VX_TEX_LAYOUT_ROW_ALIGN_BITS = 4
+VX_TEX_LAYOUT_ALIGN_X   = 16
+VX_TEX_LAYOUT_ALIGN_Y   = 32
+VX_TEX_LAYOUT_CANONICAL = 256
 
 VX_TEX_WRAP_CLAMP  = 0
 VX_TEX_WRAP_REPEAT = 1
@@ -229,6 +302,9 @@ VX_TEX_WRAP_MIRROR = 2
 # VX_DCR_TEX_BORDER instead of a texel. The address still clamps: the tap is
 # fetched and then discarded, so it only has to be one the texture owns.
 VX_TEX_WRAP_BORDER = 3
+# Mirror once about 0, then clamp to the edge: texel -1-i below 0, the last
+# texel past it.
+VX_TEX_WRAP_MIRROR_CLAMP = 4
 
 VX_TEX_FORMAT_A8R8G8B8 = 0
 VX_TEX_FORMAT_R5G6B5   = 1
@@ -239,9 +315,9 @@ VX_TEX_FORMAT_L8       = 5
 VX_TEX_FORMAT_A8       = 6
 # W5 extended sampled formats — SOFTWARE sampler only. FF vx_tex4 handles only
 # formats 0..VX_TEX_FORMAT_FF_MAX; anything above routes to gfx_tex_sample_sw
-# (routing law). sRGB is linearised on sample and depth reads as luminance, both
-# into the sampler's 8-bit ARGB working colour; the float formats hold values
-# outside [0,1] and are decoded and filtered in float instead.
+# (routing law). Depth reads as luminance into the sampler's 8-bit ARGB working
+# colour. The float formats hold values outside [0,1] and sRGB must reach linear
+# before filtering at more than 8 bits, so both are decoded and filtered in float.
 VX_TEX_FORMAT_FF_MAX   = 6
 VX_TEX_FORMAT_SRGB8     = 7    # R8G8B8(X8) sRGB, alpha forced 1.0
 VX_TEX_FORMAT_SRGB8A8   = 8    # R8G8B8A8 sRGB (RGB gamma-decoded, alpha linear)
@@ -253,8 +329,102 @@ VX_TEX_FORMAT_RGBA16F   = 13   # 4x half float
 VX_TEX_FORMAT_R32F      = 14   # float           -> (r,0,0,1)
 VX_TEX_FORMAT_RG32F     = 15   # 2x float        -> (r,g,0,1)
 VX_TEX_FORMAT_RGBA32F   = 16   # 4x float
-VX_TEX_FORMAT_D16       = 17   # depth-as-texture, 16-bit unorm -> luminance
-VX_TEX_FORMAT_D32F      = 18   # depth-as-texture, float        -> luminance
+VX_TEX_FORMAT_D16       = 17   # depth-as-texture, 16-bit unorm -> (d,0,0,1), in float
+VX_TEX_FORMAT_D32F      = 18   # depth-as-texture, float        -> (d,0,0,1), in float
+VX_TEX_FORMAT_R11G11B10F = 19  # packed unsigned float R11 G11 B10 -> (r,g,b,1)
+VX_TEX_FORMAT_RGB9E5    = 20   # shared-exponent unsigned float    -> (r,g,b,1)
+# Formats decoded field by field by the software sampler (TexFieldGeom):
+# integers keep their value, normalized formats reach float before filtering.
+VX_TEX_FORMAT_R8UI       = 21
+VX_TEX_FORMAT_R8I        = 22
+VX_TEX_FORMAT_RG8UI      = 23
+VX_TEX_FORMAT_RG8I       = 24
+VX_TEX_FORMAT_RGBA8UI    = 25
+VX_TEX_FORMAT_RGBA8I     = 26
+VX_TEX_FORMAT_R16UI      = 27
+VX_TEX_FORMAT_R16I       = 28
+VX_TEX_FORMAT_RG16UI     = 29
+VX_TEX_FORMAT_RG16I      = 30
+VX_TEX_FORMAT_RGBA16UI   = 31
+VX_TEX_FORMAT_RGBA16I    = 32
+VX_TEX_FORMAT_R32UI      = 33
+VX_TEX_FORMAT_R32I       = 34
+VX_TEX_FORMAT_RG32UI     = 35
+VX_TEX_FORMAT_RG32I      = 36
+VX_TEX_FORMAT_RGBA32UI   = 37
+VX_TEX_FORMAT_RGBA32I    = 38
+VX_TEX_FORMAT_RGB10A2UI  = 39
+VX_TEX_FORMAT_R8SN       = 40
+VX_TEX_FORMAT_RG8SN      = 41
+VX_TEX_FORMAT_RGBA8SN    = 42
+VX_TEX_FORMAT_RGB10A2    = 43
+VX_TEX_FORMAT_R16        = 44
+VX_TEX_FORMAT_RG16       = 45
+VX_TEX_FORMAT_RGBA16     = 46
+VX_TEX_FORMAT_R16SN      = 47
+VX_TEX_FORMAT_RG16SN     = 48
+VX_TEX_FORMAT_RGBA16SN   = 49
+# Native colour/depth layouts an image or input-attachment descriptor points at
+# (stored verbatim, unlike the sampled path, which converts on upload).
+VX_TEX_FORMAT_R8         = 50
+VX_TEX_FORMAT_RG8        = 51
+VX_TEX_FORMAT_RGBA8      = 52
+VX_TEX_FORMAT_BGRA8      = 53
+VX_TEX_FORMAT_SRGBA8     = 54
+VX_TEX_FORMAT_SBGRA8     = 55
+VX_TEX_FORMAT_D24        = 56
+VX_TEX_FORMAT_X24S8      = 57
+VX_TEX_FORMAT_S8X24      = 58
+VX_TEX_FORMAT_D32S8      = 59
+VX_TEX_FORMAT_X32S8      = 60
+# Block-compressed: 4x4 texels per 8- or 16-byte block, stored compressed and
+# decoded texel by texel by the software sampler, in float.
+VX_TEX_FORMAT_BC1        = 61   # RGB, opaque
+VX_TEX_FORMAT_BC1A       = 62   # RGB with one-bit alpha
+VX_TEX_FORMAT_BC2        = 63
+VX_TEX_FORMAT_BC3        = 64
+VX_TEX_FORMAT_BC4        = 65   # unorm -> (r,0,0,1)
+VX_TEX_FORMAT_BC4SN      = 66
+VX_TEX_FORMAT_BC5        = 67   # unorm -> (r,g,0,1)
+VX_TEX_FORMAT_BC5SN      = 68
+VX_TEX_FORMAT_BC6UF      = 69   # unsigned half float -> (r,g,b,1)
+VX_TEX_FORMAT_BC6SF      = 70
+VX_TEX_FORMAT_BC7        = 71
+VX_TEX_FORMAT_BC1_SRGB   = 72
+VX_TEX_FORMAT_BC1A_SRGB  = 73
+VX_TEX_FORMAT_BC2_SRGB   = 74
+VX_TEX_FORMAT_BC3_SRGB   = 75
+VX_TEX_FORMAT_BC7_SRGB   = 76
+# More field formats, named as Vulkan names them (most significant field
+# first for the packed ones).
+VX_TEX_FORMAT_B5G6R5_PACK16   = 77
+VX_TEX_FORMAT_R5G5B5A1_PACK16 = 78
+VX_TEX_FORMAT_B5G5R5A1_PACK16 = 79
+VX_TEX_FORMAT_A1B5G5R5_PACK16 = 80
+VX_TEX_FORMAT_A4R4G4B4_PACK16 = 81
+VX_TEX_FORMAT_A4B4G4R4_PACK16 = 82
+VX_TEX_FORMAT_A8_UNORM        = 83   # -> (0,0,0,a)
+VX_TEX_FORMAT_BGRA8UI         = 84
+VX_TEX_FORMAT_BGRA8I          = 85
+VX_TEX_FORMAT_BGRA8SN         = 86
+VX_TEX_FORMAT_A2R10G10B10     = 87
+VX_TEX_FORMAT_A2R10G10B10SN   = 88
+VX_TEX_FORMAT_A2R10G10B10UI   = 89
+VX_TEX_FORMAT_A2B10G10R10SN   = 90
+VX_TEX_FORMAT_RGB32UI         = 91   # 12-byte texels -> (r,g,b,1)
+VX_TEX_FORMAT_RGB32I          = 92
+VX_TEX_FORMAT_RGB32F          = 93
+VX_TEX_FORMAT_R5G6B5_PACK16   = 94   # as an attachment stores it (input attachments)
+VX_TEX_FORMAT_A1R5G5B5_PACK16 = 95
+VX_TEX_FORMAT_B4G4R4A4_PACK16 = 96
+# 8-bit colour with an unused fourth byte -> (r,g,b,1)
+VX_TEX_FORMAT_RGBX8           = 97
+VX_TEX_FORMAT_BGRX8           = 98
+VX_TEX_FORMAT_SRGBX8          = 99
+VX_TEX_FORMAT_SBGRX8          = 100
+# 4:2:2 packed: two texels share one 32-bit word and its chroma -> (r,g,b,1)
+VX_TEX_FORMAT_G8B8G8R8_422    = 101  # bytes G0 B G1 R
+VX_TEX_FORMAT_B8G8R8G8_422    = 102  # bytes B G0 R G1
 
 [raster_const]
 VX_RASTER_DIM_BITS    = 15
@@ -263,11 +433,27 @@ VX_RASTER_PID_BITS    = 16
 
 [om_const]
 VX_OM_DIM_BITS    = 15
+# Width of a row pitch in bytes (VX_DCR_OM_CBUF_PITCH, VX_DCR_OM_ZBUF_PITCH): a
+# row of 2^VX_OM_DIM_BITS columns of up to 8-byte texels, less one byte.
+VX_OM_PITCH_BITS  = 18
 VX_OM_DEPTH_BITS  = 24
 VX_OM_STENCIL_BITS = 8
+# Width of a fragment's depth through the merger: the whole word of a float
+# depth target (VX_DCR_OM_DEPTH_FORMAT), or VX_OM_DEPTH_BITS zero-extended.
+VX_OM_DEPTH_BUS_BITS = 32
 # Colour attachments the merger keeps state for. Vulkan requires
 # maxColorAttachments >= 4. The depth/stencil attachment is shared, not counted.
-VX_OM_MAX_RT      = 4
+VX_OM_MAX_RT      = 8
+# Depth word of a colour+depth export pair: depth in the low VX_OM_DEPTH_BITS,
+# then the attachment index and the face. The export address names the pixel
+# only, so the window holds the full render-target size. A float depth target
+# fills the word, and its pair carries the face and attachment in the address.
+VX_OM_DEPTH_WORD_RT_SHIFT   = 24
+VX_OM_DEPTH_WORD_FACE_SHIFT = 27
+# The sample a 4x export merges (VX_DCR_OM_SAMPLES), two bits. A record whose
+# face rides its address carries the sample there too, directly above y and
+# below the face.
+VX_OM_DEPTH_WORD_SAMPLE_SHIFT = 28
 
 VX_OM_DEPTH_FUNC_ALWAYS   = 0
 VX_OM_DEPTH_FUNC_NEVER    = 1
@@ -294,10 +480,83 @@ VX_OM_COLOR_FORMAT_A8R8G8B8 = 0    # packed ARGB8888 (FF default)
 VX_OM_COLOR_FORMAT_SRGB8A8  = 1    # linear->sRGB encode on write
 VX_OM_COLOR_FORMAT_R8       = 2    # red channel only
 VX_OM_COLOR_FORMAT_RG8      = 3    # red+green only
+# Wide attachments, merged through gfx_om_fragment_wide_sw / _mrt_wide_sw from
+# the shader's raw output lanes (RGBA order). Float and unorm formats blend in
+# float; integer formats never blend.
+VX_OM_COLOR_FORMAT_R16F      = 4
+VX_OM_COLOR_FORMAT_RG16F     = 5
+VX_OM_COLOR_FORMAT_RGBA16F   = 6
+VX_OM_COLOR_FORMAT_R32F      = 7
+VX_OM_COLOR_FORMAT_RG32F     = 8
+VX_OM_COLOR_FORMAT_RGBA32F   = 9
+VX_OM_COLOR_FORMAT_R11G11B10F = 10 # R bits 0-10, G 11-21, B 22-31
+VX_OM_COLOR_FORMAT_RGB10A2   = 11  # unorm; R bits 0-9 .. A bits 30-31
+VX_OM_COLOR_FORMAT_R5G6B5    = 12  # unorm; B bits 0-4, G 5-10, R 11-15
+VX_OM_COLOR_FORMAT_A1R5G5B5  = 13  # unorm; B bits 0-4, G 5-9, R 10-14, A 15
+VX_OM_COLOR_FORMAT_R8UI      = 14
+VX_OM_COLOR_FORMAT_R8I       = 15
+VX_OM_COLOR_FORMAT_RG8UI     = 16
+VX_OM_COLOR_FORMAT_RG8I      = 17
+VX_OM_COLOR_FORMAT_RGBA8UI   = 18
+VX_OM_COLOR_FORMAT_RGBA8I    = 19
+VX_OM_COLOR_FORMAT_R16UI     = 20
+VX_OM_COLOR_FORMAT_R16I      = 21
+VX_OM_COLOR_FORMAT_RG16UI    = 22
+VX_OM_COLOR_FORMAT_RG16I     = 23
+VX_OM_COLOR_FORMAT_RGBA16UI  = 24
+VX_OM_COLOR_FORMAT_RGBA16I   = 25
+VX_OM_COLOR_FORMAT_R32UI     = 26
+VX_OM_COLOR_FORMAT_R32I      = 27
+VX_OM_COLOR_FORMAT_RG32UI    = 28
+VX_OM_COLOR_FORMAT_RG32I     = 29
+VX_OM_COLOR_FORMAT_RGBA32UI  = 30
+VX_OM_COLOR_FORMAT_RGBA32I   = 31
+VX_OM_COLOR_FORMAT_RGB10A2UI = 32  # R bits 0-9 .. A bits 30-31
+# Further software-merged attachments, named as Vulkan names them (most
+# significant field first for the packed ones).
+VX_OM_COLOR_FORMAT_R8SN        = 33
+VX_OM_COLOR_FORMAT_RG8SN       = 34
+VX_OM_COLOR_FORMAT_RGBA8SN     = 35
+VX_OM_COLOR_FORMAT_BGRA8SN     = 36
+VX_OM_COLOR_FORMAT_BGRA8UI     = 37
+VX_OM_COLOR_FORMAT_BGRA8I      = 38
+VX_OM_COLOR_FORMAT_A2R10G10B10   = 39
+VX_OM_COLOR_FORMAT_A2R10G10B10SN = 40
+VX_OM_COLOR_FORMAT_A2R10G10B10UI = 41
+VX_OM_COLOR_FORMAT_A2B10G10R10SN = 42
+VX_OM_COLOR_FORMAT_R16         = 43
+VX_OM_COLOR_FORMAT_R16SN       = 44
+VX_OM_COLOR_FORMAT_RG16        = 45
+VX_OM_COLOR_FORMAT_RG16SN      = 46
+VX_OM_COLOR_FORMAT_RGBA16      = 47
+VX_OM_COLOR_FORMAT_RGBA16SN    = 48
+VX_OM_COLOR_FORMAT_RGB32F      = 49
+VX_OM_COLOR_FORMAT_RGB32UI     = 50
+VX_OM_COLOR_FORMAT_RGB32I      = 51
+VX_OM_COLOR_FORMAT_B4G4R4A4_PACK16 = 52
+VX_OM_COLOR_FORMAT_B5G6R5_PACK16   = 53
+VX_OM_COLOR_FORMAT_R5G5B5A1_PACK16 = 54
+VX_OM_COLOR_FORMAT_B5G5R5A1_PACK16 = 55
+VX_OM_COLOR_FORMAT_A4R4G4B4_PACK16 = 56
+VX_OM_COLOR_FORMAT_A4B4G4R4_PACK16 = 57
+VX_OM_COLOR_FORMAT_A1B5G5R5_PACK16 = 58
+VX_OM_COLOR_FORMAT_A8          = 59
+VX_OM_COLOR_FORMAT_R10X6       = 60  # 10 bits in the top of 16
+VX_OM_COLOR_FORMAT_R10X6G10X6  = 61
+VX_OM_COLOR_FORMAT_R12X4       = 62
+VX_OM_COLOR_FORMAT_R12X4G12X4  = 63
+# An sRGB attachment that blends, merged in software at float precision: the
+# destination decoded with the exact EOTF, blended in float, the result encoded
+# correctly rounded (Vulkan blends no less precisely than the attachment holds,
+# which 8-bit linear does not near black). RGBA and BGRA byte order. Never
+# programmed into the fixed-function merger.
+VX_OM_COLOR_FORMAT_SRGB8A8F   = 64
+VX_OM_COLOR_FORMAT_SBGR8A8F   = 65
 VX_OM_DEPTH_FORMAT_D24S8 = 0       # packed 24-bit depth + 8-bit stencil (FF default)
 VX_OM_DEPTH_FORMAT_D16   = 1       # 16-bit unorm depth, no stencil
 VX_OM_DEPTH_FORMAT_D32F  = 2       # 32-bit float depth, no stencil
-VX_OM_DEPTH_FORMAT_S8    = 3       # 8-bit stencil only, no depth
+VX_OM_DEPTH_FORMAT_S8    = 3       # 8-bit stencil only, no depth; rows start on a 4-byte boundary
+VX_OM_DEPTH_FORMAT_D32FS8 = 4      # 8-byte texel: the D32F float, then the stencil in the next word
 
 VX_OM_BLEND_MODE_ADD     = 0
 VX_OM_BLEND_MODE_SUB     = 1
@@ -321,6 +580,12 @@ VX_OM_BLEND_FUNC_ONE_MINUS_CONST_RGB = 11
 VX_OM_BLEND_FUNC_CONST_A             = 12
 VX_OM_BLEND_FUNC_ONE_MINUS_CONST_A   = 13
 VX_OM_BLEND_FUNC_ALPHA_SAT           = 14
+# Second-source factors (dual-source blending): software merger only, past the
+# fixed-function factor range.
+VX_OM_BLEND_FUNC_SRC1_RGB            = 15
+VX_OM_BLEND_FUNC_ONE_MINUS_SRC1_RGB  = 16
+VX_OM_BLEND_FUNC_SRC1_A              = 17
+VX_OM_BLEND_FUNC_ONE_MINUS_SRC1_A    = 18
 
 VX_OM_LOGIC_OP_CLEAR        = 0
 VX_OM_LOGIC_OP_AND          = 1
@@ -359,7 +624,23 @@ VX_DCR_RASTER_FRAG_ENTRY_LO = 0x066
 VX_DCR_RASTER_FRAG_ENTRY_HI = 0x067
 VX_DCR_RASTER_FRAG_PARAM_LO = 0x068
 VX_DCR_RASTER_FRAG_PARAM_HI = 0x069
-VX_DCR_RASTER_STATE_END     = 0x06A
+# Samples per pixel: 1, or 4 at the standard positions (GFX_MSAA4_SAMPLE_DX16/DY16).
+# At 4 the unit tests every sample and each pixel of a quad record carries its
+# 4-bit sample mask (VX_CSR_FRAG_MASK); a quad is emitted when any sample is
+# covered. Other values are reserved.
+VX_DCR_RASTER_SAMPLES       = 0x06A
+VX_DCR_RASTER_STATE_END     = 0x06B
+
+[dcr_geom]
+# Geometry front end (VX_CFG_EXT_GEOM_ENABLE): the device address of the draw
+# pass's pipe_arg_t (sw/common/gfx_frontend_abi.h). Non-zero arms the RASTER
+# engines to take the pass's primitives from their geometry front end at the
+# next frame kick, in place of TBUF/PBUF; HI is written last. 0 = off. Sticky,
+# so every draw on a device with the unit writes it.
+VX_DCR_GEOM_STATE_BEGIN     = 0x0B0
+VX_DCR_GEOM_ARG_LO          = 0x0B0
+VX_DCR_GEOM_ARG_HI          = 0x0B1
+VX_DCR_GEOM_STATE_END       = 0x0B2
 
 [dcr_om]
 VX_DCR_OM_STATE_BEGIN       = 0x080
@@ -392,18 +673,29 @@ VX_DCR_OM_EARLYZ_SAFE       = 0x092
 # offset back.
 #
 # The encoding is SHIFT-ONLY:
-#     offset = ((((rt << 1) | face) << YBITS | y) << XBITS | x) << RECORD_SHIFT
+#     one-word record:   offset = ((face << YBITS | y) << XBITS | x) << RECORD_SHIFT
+#     colour+depth pair: offset = (y << XBITS | x) << RECORD_SHIFT
 # The framebuffer pitch is padded to a power of two (XBITS = ceil(log2(width)),
 # YBITS = ceil(log2(height))) so the ingress decodes by bit-slicing. A packed
 # y*width + x would force a DIVIDER into the ingress. The aperture is virtual --
 # nothing is stored there -- so the address space the padding wastes is free.
-# The attachment index sits above face, so a single-attachment export is the
-# same address it was before there were several.
+# A pair carries the attachment index and the face in its depth word
+# (VX_OM_DEPTH_WORD_*), so the address spends no bits on them; a one-word record
+# targets attachment zero. On a float depth target the depth fills the pair's
+# word, so the pair takes the face and attachment in the address instead:
+#     float pair:        offset = ((rt << 1 | face) << YBITS | y) << XBITS | x) << RECORD_SHIFT
+# Under 4x multisampling (VX_DCR_OM_SAMPLES) a record names one sample k. A
+# colour+depth pair carries it in its depth word; the other records carry it
+# directly above y, below the face, so their meta fields move up two bits:
+#     one-word record:   offset = (((face << 2 | k) << YBITS | y) << XBITS | x) << RECORD_SHIFT
+#     float pair:        offset = ((((rt << 1 | face) << 2 | k) << YBITS | y) << XBITS | x) << RECORD_SHIFT
 #
 # The window is bounded by VX_MEM_OM_END_ADDR and cannot grow -- the page table
 # starts immediately above it -- so the encoding must satisfy
-#     XBITS + YBITS + 1 + CLOG2(VX_OM_MAX_RT) + RECORD_SHIFT <= log2(window)
-# The runtime checks this when it programs the aperture.
+#     XBITS + YBITS + (pair ? 0 : 1) + RECORD_SHIFT <= log2(window)
+# which a pair meets up to 8192x4096 (a float pair adds the face and, with more
+# than one attachment, the attachment bits). The runtime and the driver check it
+# when they program the aperture.
 VX_DCR_OM_APERTURE_XBITS    = 0x093
 VX_DCR_OM_APERTURE_YBITS    = 0x094
 # Record shape. A shader emits colour only (2 -- early-Z owns the depth test AND
@@ -411,12 +703,48 @@ VX_DCR_OM_APERTURE_YBITS    = 0x094
 # both (3 -- gl_FragDepth). DEPTH_ONLY disambiguates the two one-word modes.
 VX_DCR_OM_APERTURE_RECORD_SHIFT = 0x095
 VX_DCR_OM_APERTURE_DEPTH_ONLY   = 0x096
-# Colour attachment the CBUF_*, BLEND_* and LOGIC_OP registers above apply to.
+# Colour attachment the per-attachment registers apply to: CBUF_* (CBUF_FORMAT
+# included), BLEND_* and LOGIC_OP.
 # Everything else in this block -- depth, stencil, the z-buffer and the aperture
 # geometry -- is shared by every attachment, so a pass programs it once. Resets
 # to 0, so a single-attachment driver never has to write it.
 VX_DCR_OM_RT_SELECT         = 0x097
-VX_DCR_OM_STATE_END         = 0x098
+# Depth attachment storage: VX_OM_DEPTH_FORMAT_D24S8 (depth in bits 23:0,
+# stencil in 31:24), VX_OM_DEPTH_FORMAT_D16 (a 2-byte texel holding the top 16
+# bits of the 24-bit key; rows start on a 4-byte boundary), VX_OM_DEPTH_FORMAT_S8
+# (stencil only, one byte a pixel; rows start on a 4-byte boundary),
+# VX_OM_DEPTH_FORMAT_D32F (the word is the float, compared as its ordered key with
+# -0 folded into +0; no stencil) or VX_OM_DEPTH_FORMAT_D32FS8 (an 8-byte texel:
+# the D32F float, then the stencil in the low byte of the next word; the z-buffer
+# pitch covers 8 bytes a pixel). Raster early-Z tests the 24-bit plane, so it
+# applies to D24S8 only. Resets to D24S8.
+VX_DCR_OM_DEPTH_FORMAT      = 0x098
+# Colour attachment texel layout, per attachment (RT_SELECT): A8R8G8B8 (4 bytes),
+# R8 and RG8 (the working colour's R, then G, in 1 or 2 bytes), R5G6B5 and
+# A1R5G5B5 (2 bytes, rounded from the 8-bit channels). The merger blends in
+# ARGB8888 between the unpack of the read and the pack of the write, and writes
+# a packed 16-bit texel whole, so a writemask opening only some of its channels
+# is unsupported. Resets to A8R8G8B8.
+VX_DCR_OM_CBUF_FORMAT       = 0x099
+# Occlusion counting. While OCC_CTRL bit 0 is set every OM core adds the fragments
+# that pass the depth/stencil test (all of them when the test is off) to a
+# free-running 32-bit counter, once per fragment however many colour attachments
+# it exports to. OCC_COUNT is read-only: a read tagged with a cluster index
+# returns the sum of that cluster's counters. The counters clear only on reset,
+# so a query is the difference of two reads modulo 2^32.
+VX_DCR_OM_OCC_CTRL          = 0x09A
+VX_DCR_OM_OCC_COUNT         = 0x09B
+# Samples per pixel of every attachment, colour and depth/stencil: 1, or 4. A 4x
+# attachment holds an image per sample: sample k's image starts k sample strides
+# past sample 0's, which CBUF_ADDR/ZBUF_ADDR name, and keeps their pitch. A
+# fragment export names one sample (VX_OM_DEPTH_WORD_SAMPLE_SHIFT, or the
+# address bits above y) and merges that sample alone. Resets to 1.
+VX_DCR_OM_SAMPLES           = 0x09C
+# Bytes between the sample images of the depth/stencil attachment, and of the
+# colour attachment RT_SELECT names; multiples of 4. Read under 4x only.
+VX_DCR_OM_ZBUF_SAMPLE_STRIDE = 0x09D
+VX_DCR_OM_CBUF_SAMPLE_STRIDE = 0x09E
+VX_DCR_OM_STATE_END         = 0x09F
 
 [dcr_rtu]
 # Ray-Tracing Unit DCRs.
@@ -428,7 +756,11 @@ VX_DCR_RTU_CB_ENTRY_LO      = 0x0A3
 VX_DCR_RTU_CB_ENTRY_HI      = 0x0A4
 VX_DCR_RTU_REFORM_THRESH    = 0x0A5
 VX_DCR_RTU_STATS_RESET      = 0x0A6
-VX_DCR_RTU_STATE_END        = 0x0A7
+# Device address of the region a trace evicted while it waits on its warp is
+# spilled to (one record per {core, warp, handle}; see VX_RT_SPILL_ROWS).
+VX_DCR_RTU_SPILL_BASE_LO    = 0x0A7
+VX_DCR_RTU_SPILL_BASE_HI    = 0x0A8
+VX_DCR_RTU_STATE_END        = 0x0A9
 
 [rtu_slots]
 # RTU register file slot IDs — per-(warp,lane) named 32-bit slots in the RTU's hit
@@ -478,20 +810,20 @@ VX_RT_PAYLOAD_PTR_LO        = 27      # the tracing shader's payload; the callba
 VX_RT_HIT_ATTR_0            = 29      # user hitAttributeEXT (an IS shader returns it)
 
 VX_RT_SLOT_COUNT            = 32
+# A trace's spill record: rows of NUM_THREADS 32-bit words, its result rows and
+# a row of its lanes' walk flags.
+VX_RT_SPILL_ROWS            = 24
 
 [rtu_status]
 # Per-lane vx_rt_wait / vx_rt_continue return status. Terminal codes 0..1 end
-# the lane's traversal loop; codes 2..4 keep it proceeding (rayQueryProceedEXT
-# semantics). YIELD_* means this lane has a candidate to service; PENDING means
-# it is still traversing and has nothing to service this iteration (its action
-# is ignored) — a candidate batch that covers only some lanes (e.g. divergent-SBT
-# reformation) leaves the rest PENDING so they neither exit the loop early nor
-# act on stale candidate data. Error codes >=128.
+# the lane's traversal loop; codes 2..3 keep it proceeding (rayQueryProceedEXT
+# semantics): the lane has a candidate to service. A candidate record reports a
+# lane whose walk has ended with nothing left to decide as terminal, with its
+# hit, so it leaves the loop at once. Error codes >=128.
 VX_RT_STS_DONE_HIT          = 0
 VX_RT_STS_DONE_MISS         = 1
 VX_RT_STS_YIELD_ANYHIT      = 2
 VX_RT_STS_YIELD_PROC        = 3
-VX_RT_STS_PENDING           = 4
 VX_RT_STS_ERROR             = 128
 
 [rtu_flags]
@@ -514,15 +846,35 @@ VX_RT_FLAG_ENABLE_MISS             = 0x800
 # Vulkan BVH layout keeps flags above them, which the RTU drops), and
 # BACK_FACING set when a triangle hit lies on its back face after the instance's
 # FLIP_FACING, i.e. gl_HitKindEXT is BACK_FACING.
+# The three bits between them say where a record came from:
+#   OPAQUE          (candidate) the candidate is opaque after the instance and
+#                   ray overrides -- a procedural box, since a triangle comes
+#                   back only when it is not.
+#   COMMITTED_PROC  (terminal) the committed hit is a procedural primitive, at
+#                   the distance its shader reported.
+#   COMMITTED_CB    (terminal) the committed hit was accepted by a shader
+#                   verdict, not committed by the RTU as an opaque triangle.
 VX_RT_HIT_GEOMETRY_MASK            = 0x0fffffff
+VX_RT_HIT_OPAQUE                   = 0x10000000
+VX_RT_HIT_COMMITTED_PROC           = 0x20000000
+VX_RT_HIT_COMMITTED_CB             = 0x40000000
 VX_RT_HIT_BACK_FACING              = 0x80000000
 
 [rtu_cb_actions]
-# vx_rt_cb_ret action codes
+# vx_rt_cb_ret action codes. TERMINATE accepts the candidate and ends the ray.
+# DONE ends the ray without committing anything more: a closest-hit or miss
+# yield has finished shading, and an any-hit or intersection candidate is
+# dropped with traversal stopped (rayQueryTerminateEXT) -- ABORT names that use.
 VX_RT_CB_ACCEPT             = 1
 VX_RT_CB_IGNORE             = 0
 VX_RT_CB_TERMINATE          = 2
 VX_RT_CB_DONE               = 3
+VX_RT_CB_ABORT              = 3
+# A CONTINUE names the trace it answers: rs1 carries the handle the TRACE
+# returned in these bits, above the action. A warp may hold several open
+# traces, so the action alone cannot say which candidate it decides.
+VX_RT_CB_HANDLE_SHIFT       = 8
+VX_RT_CB_HANDLE_BITS        = 8
 
 [rtu_cb_types]
 VX_RT_CB_TYPE_ANYHIT        = 1
@@ -610,6 +962,15 @@ VX_CSR_CTA_ENTRY = 0xCE1  # kernel entry PC, supplied per-CTA by the KMU
 # before the warp is activated). The fragment shader reads its own pixel here.
 VX_CSR_FRAG_POS     = 0xCE2  # {covered[31], y[30:16], x[15:0]} of this lane's pixel
 VX_CSR_FRAG_PID     = 0xCE3  # primitive index of this lane's quad
+VX_CSR_FRAG_MASK    = 0xCE4  # this lane's sample coverage: bit k = sample k (bit 0 alone at one sample)
+
+# Descriptor-mode TEX: the warp's texture descriptor address (warp-uniform: a
+# write takes its first active lane's value), read by every vx_tex of the warp
+# with funct2 bit VX_TEX_FUNCT2_DESC. A custom read/write CSR (0x800-0x8FF:
+# bits [11:10] = 10, user level): the 0xCxx block above is read-only, so a write
+# there would trap. 32 bits wide: descriptor mode exists only at XLEN=32, where
+# every device address fits (VX_CFG_EXT_TEX_DESC_ENABLE).
+VX_CSR_TEX_DESC     = 0x800
 
 [dcr_mpm_class]
 VX_DCR_MPM_CLASS_BASE    = 0
@@ -690,11 +1051,14 @@ VX_CSR_MPM_INSTR_SFU_H = 0xB96
 VX_CSR_MPM_INSTR_TCU = 0xB17  # total TCU instructions
 VX_CSR_MPM_INSTR_TCU_H = 0xB97
 
+# PERF: primitive-order merge (the old MEM_READS/WRITES slots; the host MPM
+# read path addresses 0xB00-0xB1F only)
+VX_CSR_MPM_FRAG_WAITS   = 0xB18 # fragment warps' FRAG_WAITs
+VX_CSR_MPM_FRAG_WAITS_H = 0xB98
+VX_CSR_MPM_FRAG_SKIPS   = 0xB19 # FRAG_WAITs granted while an older ticket was held
+VX_CSR_MPM_FRAG_SKIPS_H = 0xB99
+
 # PERF: memory
-# reserved: VX_CSR_MPM_MEM_READS = 0xB18  # total reads
-# reserved: VX_CSR_MPM_MEM_READS_H = 0xB98
-# reserved: VX_CSR_MPM_MEM_WRITES = 0xB19  # total writes
-# reserved: VX_CSR_MPM_MEM_WRITES_H = 0xB99
 VX_CSR_MPM_IFETCHES     = 0xB1A # total instruction fetch requests
 VX_CSR_MPM_IFETCHES_H   = 0xB9A
 VX_CSR_MPM_IFETCH_LT    = 0xB1B # total instruction fetch latency
@@ -901,6 +1265,15 @@ VX_CSR_MPM_RTCACHE_READS    = 0xB09  # total reads
 VX_CSR_MPM_RTCACHE_READS_H  = 0xB89
 VX_CSR_MPM_RTCACHE_MISS_R   = 0xB0A  # read misses
 VX_CSR_MPM_RTCACHE_MISS_R_H = 0xB8A
+# PERF: RTU lazy eviction and multi-trace
+VX_CSR_MPM_RTU_EVICTS       = 0xB0B  # parked traces spilled to make room
+VX_CSR_MPM_RTU_EVICTS_H     = 0xB8B
+VX_CSR_MPM_RTU_RESTORES     = 0xB0C  # spilled traces brought back
+VX_CSR_MPM_RTU_RESTORES_H   = 0xB8C
+VX_CSR_MPM_RTU_REFETCHES    = 0xB0D  # records written again for a later WAIT
+VX_CSR_MPM_RTU_REFETCHES_H  = 0xB8D
+VX_CSR_MPM_RTU_LEAKS        = 0xB0E  # open traces flushed when their warp started over
+VX_CSR_MPM_RTU_LEAKS_H      = 0xB8E
 
 # XLEN is an environment-supplied build axis (configure exports it); the
 # [memmap]/[vm] exprs above reference it. Declared as a [[builtin]] so the

@@ -54,6 +54,9 @@ uint32_t LsuUopGen::uop_count(const Instr& instr) {
   // macro-ops)
   // VX_LDM/VX_STM: one word per register of the fragment shape
   auto args = std::get<IntrLsuArgs>(instr.get_args());
+  if (args.export_mask) {
+    return (args.export_mask & 1) + ((args.export_mask >> 1) & 1);
+  }
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
   if (args.matrix) {
     return frag::ldm_count(args.offset & frag::kLdmMask);
@@ -169,6 +172,21 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   }
 
   auto args = std::get<IntrLsuArgs>(macro_instr.get_args());
+  if (args.export_mask) {
+    // vx_om_export: a one-word record's word at +0, a colour+depth pair's depth
+    // at +4; the pair holds the issue lock so no warp splits the record
+    bool has_colour = (args.export_mask & 1);
+    bool is_depth = !has_colour || (uop_index == 1);
+    auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::LSU);
+    uop_instr->set_parent_uuid(parent_uuid);
+    uop_instr->set_op_type(LsuType::STORE);
+    uop_instr->set_src_reg(0, macro_instr.get_src_reg(0).idx, RegType::Integer);
+    uop_instr->set_src_reg(1, macro_instr.get_src_reg(is_depth ? 2 : 1).idx, RegType::Integer);
+    uop_instr->set_args(IntrLsuArgs{/*SW*/ 2, 0, (is_depth && has_colour) ? 4 : 0});
+    uop_instr->set_fu_lock(uop_index == 0);
+    uop_instr->set_fu_unlock(uop_index + 1 == uop_count(macro_instr));
+    return uop_instr;
+  }
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
   if (args.matrix) {
     // a fragment uop reads its base from rs1 | grp, ORs its column into the

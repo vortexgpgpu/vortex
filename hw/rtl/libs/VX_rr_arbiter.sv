@@ -21,7 +21,10 @@ module VX_rr_arbiter #(
     parameter STICKY   = 0, // hold the grant until its request is deasserted
     // Widths 2..8 use a casez round-robin (g_lutN), grant-identical to g_model1
     // given the NUM_REQS-1 reset seed. Off for STICKY / MODEL != 1.
-    parameter LUT_OPT  = (MODEL == 1 && STICKY == 0)
+    parameter LUT_OPT  = (MODEL == 1 && STICKY == 0),
+    // Model 1 only: build the priority masks as OR trees (log depth) instead of
+    // two carry chains. Same grants; shallower for wide NUM_REQS.
+    parameter OR_TREE  = 0
 ) (
     input  wire                     clk,
     input  wire                     reset,
@@ -437,10 +440,24 @@ module VX_rr_arbiter #(
 
         wire [NUM_REQS-1:0] masked_reqs = requests & reqs_mask;
 
-        wire [NUM_REQS-1:0] masked_lsb   = masked_reqs & (~masked_reqs + NUM_REQS'(1));
-        wire [NUM_REQS-1:0] unmasked_lsb = requests    & (~requests    + NUM_REQS'(1));
-        assign masked_pri_reqs   = ~(masked_lsb   | (masked_lsb   - NUM_REQS'(1)));
-        assign unmasked_pri_reqs = ~(unmasked_lsb | (unmasked_lsb - NUM_REQS'(1)));
+        // pri_reqs: the bits above the lowest request, i.e. those with a
+        // request below them (zero when there is none).
+        if (OR_TREE != 0) begin : g_or_tree
+            for (genvar i = 0; i < NUM_REQS; ++i) begin : g_pri
+                if (i == 0) begin : g_lsb
+                    assign masked_pri_reqs[i]   = 1'b0;
+                    assign unmasked_pri_reqs[i] = 1'b0;
+                end else begin : g_upper
+                    assign masked_pri_reqs[i]   = | masked_reqs[i-1:0];
+                    assign unmasked_pri_reqs[i] = | requests[i-1:0];
+                end
+            end
+        end else begin : g_carry
+            wire [NUM_REQS-1:0] masked_lsb   = masked_reqs & (~masked_reqs + NUM_REQS'(1));
+            wire [NUM_REQS-1:0] unmasked_lsb = requests    & (~requests    + NUM_REQS'(1));
+            assign masked_pri_reqs   = ~(masked_lsb   | (masked_lsb   - NUM_REQS'(1)));
+            assign unmasked_pri_reqs = ~(unmasked_lsb | (unmasked_lsb - NUM_REQS'(1)));
+        end
 
         wire [NUM_REQS-1:0] grant_masked = masked_reqs & ~masked_pri_reqs;
         wire [NUM_REQS-1:0] grant_unmasked = requests & ~unmasked_pri_reqs;

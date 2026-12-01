@@ -106,6 +106,17 @@ tests:
     configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_AMO64_ENABLE"
     args: "-n32 -t amo64_misaligned"
     tier: full
+  # 32 warps of two 4-wide SIMD slices: 256 harts of one core contend one
+  # local-memory word, so a reservation holder's SC must land before the
+  # bank's refusal budget (two per hart of the core) runs out, and the second
+  # slice's threads must keep reservations of their own.
+  - id: lrsc-simd32
+    app: amo
+    drivers: [simx, rtlsim]
+    xlen: [32]
+    configs+: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
+    shape: {threads: 8}
+    args: "-n8 -t lrsc_counter -t lrsc_counter_aqrl -t lrsc_lmem -t amoadd_lmem -t amo_ops_lmem"
   # Every lane of every warp hammering one word: the LLC bank admits no core
   # request from an atomic's admission until its writeback re-enters the bank
   # (the commit occupancy), which paces contended atomics at one per five cycles.

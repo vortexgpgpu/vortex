@@ -25,6 +25,7 @@
 #include "rtu_raylog.h"
 #endif
 
+#include <cstdio>
 #include <cstdlib>
 #include <execinfo.h>
 
@@ -339,11 +340,55 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
   tick_until([&]() { return l3cache_->flush_done() && SimPlatform::instance().idle(); });
 }
 
+// VX_SIMX_LAUNCH_LOG=1 prints one line per launch to stderr: the kernel entry,
+// the grid, whether it is a delegated (raster) launch, the device cycles it
+// took from its start pulse to its drain, the instructions it retired and the
+// raster engines' busy cycles. Instrumentation only; it changes no behaviour.
+static bool simx_launch_log() {
+  static const bool on = [] {
+    const char *v = std::getenv("VX_SIMX_LAUNCH_LOG");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
+  return on;
+}
+
+uint64_t ProcessorImpl::retired_instrs() const {
+  uint64_t n = 0;
+  for (auto &cluster : clusters_) {
+    for (uint32_t c = 0; c < NUM_SOCKETS * VX_CFG_SOCKET_SIZE; ++c) {
+      n += cluster->get_core(c)->perf_stats().instrs;
+    }
+  }
+  return n;
+}
+
 int ProcessorImpl::run() {
   this->launch_reset();
   kmu_->start();
   this->pc_prof_begin();
 
+  const bool log = simx_launch_log();
+  const uint64_t cycles0 = SimPlatform::instance().cycles();
+  uint64_t instrs0 = 0, raster0 = 0;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+  uint64_t geom_busy0 = 0, geom_recs0 = 0, geom_culled0 = 0, geom_prims0 = 0, geom_jobs0 = 0;
+#endif
+  if (log) {
+    instrs0 = this->retired_instrs();
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    for (auto &cluster : clusters_) {
+      raster0 += cluster->raster_core()->perf_stats().raster_cycles;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+      const auto &g = cluster->raster_core()->geom_perf_stats();
+      geom_busy0 += g.busy_cycles;
+      geom_recs0 += g.records;
+      geom_culled0 += g.small_culled;
+      geom_prims0 += g.prims;
+      geom_jobs0 += g.jobs;
+#endif
+    }
+#endif
+  }
   int exitcode = 0;
   // Evaluated after every cycle (see SimPlatform::run_until). busy: a core
   // still runs, so the launch cannot end.
@@ -398,6 +443,39 @@ int ProcessorImpl::run() {
   }
 
   this->pc_prof_end();
+
+  if (log) {
+    uint64_t raster1 = 0;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    for (auto &cluster : clusters_) {
+      raster1 += cluster->raster_core()->perf_stats().raster_cycles;
+    }
+#endif
+    std::fprintf(stderr, "[VXLAUNCH] entry=0x%llx grid=%u,%u,%u block=%u delegated=%d ticks=%llu instrs=%llu raster_busy=%llu",
+                 (unsigned long long)kmu_->entry(), kmu_->grid_dim(0), kmu_->grid_dim(1),
+                 kmu_->grid_dim(2), kmu_->block_dim(0), kmu_->launch_delegated() ? 1 : 0,
+                 (unsigned long long)(SimPlatform::instance().cycles() - cycles0), (unsigned long long)(this->retired_instrs() - instrs0),
+                 (unsigned long long)(raster1 - raster0));
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    uint64_t geom_busy1 = 0, geom_recs1 = 0, geom_culled1 = 0, geom_prims1 = 0, geom_jobs1 = 0;
+    for (auto &cluster : clusters_) {
+      const auto &g = cluster->raster_core()->geom_perf_stats();
+      geom_busy1 += g.busy_cycles;
+      geom_recs1 += g.records;
+      geom_culled1 += g.small_culled;
+      geom_prims1 += g.prims;
+      geom_jobs1 += g.jobs;
+    }
+    std::fprintf(stderr, " geom_busy=%llu geom_records=%llu geom_small_culled=%llu",
+                 (unsigned long long)(geom_busy1 - geom_busy0),
+                 (unsigned long long)(geom_recs1 - geom_recs0),
+                 (unsigned long long)(geom_culled1 - geom_culled0));
+    std::fprintf(stderr, " geom_prims=%llu geom_jobs=%llu",
+                 (unsigned long long)(geom_prims1 - geom_prims0),
+                 (unsigned long long)(geom_jobs1 - geom_jobs0));
+#endif
+    std::fprintf(stderr, "\n");
+  }
 
   return exitcode;
 }

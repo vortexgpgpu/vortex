@@ -370,6 +370,9 @@ public:
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->bar_req_out.bind(&scheduler_->barrier_unit().req_in);
     simobject_->pending_alm_empty_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->pending_alm_empty_in);
+#ifdef WARP_START_ENABLE
+    scheduler_->warp_start_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_start_in);
+#endif
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_csr_wr_out.bind(&simobject_->sched_csr_wr_in);

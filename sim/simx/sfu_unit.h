@@ -27,8 +27,8 @@
 #ifdef VX_CFG_EXT_TEX_ENABLE
 #include "tex/tex_unit.h"
 #endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-#include "om/om_unit.h"
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+#include "raster/frag_order.h"
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 #include "rtu/rtu_unit.h"
@@ -78,6 +78,10 @@ public:
 
   CsrUnit &csr_unit() { return *csr_unit_; }
   const WctlUnit &wctl_unit() const { return *wctl_unit_; }
+#ifdef WARP_START_ENABLE
+  // Warps the scheduler starts on a program, a cycle after it starts them.
+  SimEventLink<WarpStart> warp_start_in;
+#endif
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	// Outbound DXA request channel — bound by Cluster to
@@ -91,13 +95,6 @@ public:
 	// these to the cluster-level TexBus arbiter (which fans into TexCore).
 	SimPortOut<TexReq> tex_req_out;
 	SimPortIn<TexRsp> tex_rsp_in;
-#endif
-
-#ifdef VX_CFG_EXT_OM_ENABLE
-	// Outbound OM request channel. Cluster binds to OmCore::om_req_in[cid].
-	// vx_om has no return value — there is no rsp channel; OmCore drives
-	// the R-M-W asynchronously through the ocache.
-	SimPortOut<OmReq> om_req_out;
 #endif
 
 #ifdef VX_CFG_EXT_RTU_ENABLE
@@ -146,6 +143,23 @@ private:
 	void send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass pe);
 	// A barrier's memory drain: see SfuUnit::mem_drained in sfu_unit.cpp.
 	bool mem_drained(uint32_t wid) const;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  std::unique_ptr<FragOrder> frag_order_;
+  // The fragment warps started since the last tick, in launch order.
+  std::vector<WarpStart> frag_starts_;
+#endif
+#ifdef VX_SIMX_TEX_DESC
+  // VX_CSR_TEX_DESC, the warp's texture descriptor address, undefined until
+  // written: no reset clears it.
+  std::array<Word, VX_CFG_NUM_WARPS> tex_desc_{};
+#endif
+#ifdef WARP_START_ENABLE
+  void on_warp_start(const WarpStart &msg);
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  // The warps started since the last tick.
+  WarpMask starts_;
+#endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
   // A WAIT that returns its status releases its warp through sched_unlock_out,
   // not at commit.
@@ -189,9 +203,6 @@ private:
 #endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
 	std::unique_ptr<TexUnit>  tex_unit_;
-#endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-	std::unique_ptr<OmUnit>   om_unit_;
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 	std::unique_ptr<RtuUnit>    rtu_unit_;

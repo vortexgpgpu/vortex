@@ -293,6 +293,10 @@ import VX_tcu_pkg::*;
     localparam FW = `VX_CFG_FETCH_WIDTH;
 
     VX_slice_sched_if   slice_sched_if[FW]();
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    // the scheduler's side; the primitive-order merge joins its barrier unlock
+    VX_slice_sched_if   sched_slice_if[FW]();
+`endif
 
     wire [`VX_CFG_NUM_WARPS-1:0] committed_warps;
     wire [`VX_CFG_NUM_WARPS-1:0] sched_active_warps;
@@ -316,7 +320,11 @@ import VX_tcu_pkg::*;
     `ifdef PERF_ENABLE
         .sched_perf     (pipeline_perf.sched),
     `endif
+    `ifdef VX_CFG_EXT_RASTER_ENABLE
+        .slice_if       (sched_slice_if),
+    `else
         .slice_if       (slice_sched_if),
+    `endif
         .warp_shared_if (warp_shared_if),
     `ifdef VX_CFG_EXT_DXA_ENABLE
         .txbar_bus_if   (dxa_txbar_bus_if),
@@ -338,6 +346,89 @@ import VX_tcu_pkg::*;
         .mtvec_wr_data  (mtvec_wr_data),
         .busy           (sched_busy)
     );
+
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    // primitive-order merge: it watches the scheduler's launch, CTA-id and
+    // warp-control ports, and admits warps through the barrier unlock
+    wire [FW-1:0] forder_id_write;
+    wire [FW-1:0][FETCH_WFS_W-1:0] forder_id_waddr;
+    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] forder_wsh_fire;
+    warp_shared_req_t [`VX_CFG_NUM_SFU_BLOCKS-1:0] forder_wsh_req;
+    for (genvar b = 0; b < `VX_CFG_NUM_SFU_BLOCKS; ++b) begin : g_forder_wsh
+        assign forder_wsh_fire[b] = warp_shared_if[b].req_valid && warp_shared_if[b].req_ready;
+        assign forder_wsh_req[b]  = warp_shared_if[b].req_data;
+    end
+    wire forder_unlock_valid;
+    wire [`VX_CFG_NUM_WARPS-1:0] forder_unlock_mask;
+
+    VX_frag_order_unit #(
+        .INSTANCE_ID (`SFORMATF(("%s-frag-order", INSTANCE_ID)))
+    ) frag_order_unit (
+        .clk          (clk),
+        .reset        (reset),
+        .kmu_fire     (kmu_bus_if.valid && kmu_bus_if.ready),
+        .kmu_data     (kmu_bus_if.data),
+        .id_write     (forder_id_write),
+        .id_waddr     (forder_id_waddr),
+        .wsh_fire     (forder_wsh_fire),
+        .wsh_req      (forder_wsh_req),
+    `ifdef PERF_ENABLE
+        .perf         (pipeline_perf.frag),
+    `endif
+        .unlock_valid (forder_unlock_valid),
+        .unlock_mask  (forder_unlock_mask)
+    );
+
+    for (genvar p = 0; p < FW; ++p) begin : g_forder_join
+        assign forder_id_write[p] = sched_slice_if[p].id_write;
+        assign forder_id_waddr[p] = sched_slice_if[p].id_waddr;
+
+        assign slice_sched_if[p].cta_fire         = sched_slice_if[p].cta_fire;
+        assign slice_sched_if[p].cta_lid          = sched_slice_if[p].cta_lid;
+        assign slice_sched_if[p].cta_PC           = sched_slice_if[p].cta_PC;
+        assign slice_sched_if[p].cta_tmask        = sched_slice_if[p].cta_tmask;
+        assign slice_sched_if[p].cta_param        = sched_slice_if[p].cta_param;
+        assign slice_sched_if[p].cta_init         = sched_slice_if[p].cta_init;
+        assign slice_sched_if[p].warp_write       = sched_slice_if[p].warp_write;
+        assign slice_sched_if[p].warp_waddr       = sched_slice_if[p].warp_waddr;
+        assign slice_sched_if[p].warp_wdata       = sched_slice_if[p].warp_wdata;
+        assign slice_sched_if[p].id_write         = sched_slice_if[p].id_write;
+        assign slice_sched_if[p].id_waddr         = sched_slice_if[p].id_waddr;
+        assign slice_sched_if[p].id_wdata         = sched_slice_if[p].id_wdata;
+        assign slice_sched_if[p].wspawn_apply     = sched_slice_if[p].wspawn_apply;
+        assign slice_sched_if[p].wspawn_wmask     = sched_slice_if[p].wspawn_wmask;
+        assign slice_sched_if[p].wspawn_pc        = sched_slice_if[p].wspawn_pc;
+        assign slice_sched_if[p].wspawn_src       = sched_slice_if[p].wspawn_src;
+        assign slice_sched_if[p].wspawn_src_lid   = sched_slice_if[p].wspawn_src_lid;
+        assign slice_sched_if[p].wspawn_mscratch  = sched_slice_if[p].wspawn_mscratch;
+        assign slice_sched_if[p].retire_valid     = sched_slice_if[p].retire_valid;
+        assign slice_sched_if[p].retire_lid       = sched_slice_if[p].retire_lid;
+        assign slice_sched_if[p].slice_ibuf_full  = sched_slice_if[p].slice_ibuf_full;
+        assign slice_sched_if[p].mtvec            = sched_slice_if[p].mtvec;
+    `ifdef EXT_SCHED_TIMEOUT_DUMP
+        assign slice_sched_if[p].timeout_dump     = sched_slice_if[p].timeout_dump;
+    `endif
+        // a merge grant releases its warps the way a barrier release does
+        wire [PER_FETCH_WARPS-1:0] forder_slice_mask;
+        for (genvar l = 0; l < PER_FETCH_WARPS; ++l) begin : g_lw
+            assign forder_slice_mask[l] = forder_unlock_mask[l * FW + p];
+        end
+        assign slice_sched_if[p].bar_unlock_valid = sched_slice_if[p].bar_unlock_valid || forder_unlock_valid;
+        assign slice_sched_if[p].bar_unlock_mask  = (sched_slice_if[p].bar_unlock_valid ? sched_slice_if[p].bar_unlock_mask : '0)
+                                                  | (forder_unlock_valid ? forder_slice_mask : '0);
+
+        assign sched_slice_if[p].active           = slice_sched_if[p].active;
+        assign sched_slice_if[p].stalled          = slice_sched_if[p].stalled;
+        assign sched_slice_if[p].ibuf_full        = slice_sched_if[p].ibuf_full;
+        assign sched_slice_if[p].pending_empty    = slice_sched_if[p].pending_empty;
+        assign sched_slice_if[p].branch_valid     = slice_sched_if[p].branch_valid;
+        assign sched_slice_if[p].divergence       = slice_sched_if[p].divergence;
+        assign sched_slice_if[p].sched_valid_room = slice_sched_if[p].sched_valid_room;
+        assign sched_slice_if[p].sched_valid_full = slice_sched_if[p].sched_valid_full;
+        assign sched_slice_if[p].sched_fire       = slice_sched_if[p].sched_fire;
+        assign sched_slice_if[p].sched_tmask      = slice_sched_if[p].sched_tmask;
+    end
+`endif
 
 `ifdef PERF_ENABLE
     fetch_perf_t per_slice_fetch_perf [FW];

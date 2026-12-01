@@ -40,6 +40,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter MEM_OUT_BUF       = 0,
     parameter IS_LLC            = 0,        // last-level cache: AMOs commit locally here
     parameter AMO_ENABLE        = 0,        // synthesize atomic-op logic
+    parameter WRSP_ENABLE       = 0,        // some port's writes may ask for a response (mem_bus_attr_t::is_wrsp)
     parameter LATENCY           = 2,        // pipeline depth; >2 defers the data array to break the tag->data path
     // Words per core response. Above 1, response word k is the line's word
     // whose select rides in the request tag at RSP_WSEL_OFFS + k * RSP_WSEL_STRIDE.
@@ -1373,7 +1374,33 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // not respond locally (its result returns via the passthru replay). Suppress
     // while a same-line AMO is chain-stalled so a held read enqueues once.
     // ========================================================================
-    wire crsp_queue_valid = do_read_stc && eff_hit_stc && ~is_amo_fwd_st1 && ~amo_chain_stall;
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    // A write that asks for a response (mem_bus_attr_t::is_wrsp: the geometry front
+    // end's record writes) gets one as it commits its first pass: from then on every
+    // access to its line at this bank is ordered after it (a hit has written the
+    // line; a miss holds its place in the line's MSHR chain and its memory write is
+    // queued ahead of any later fill). The response carries no data.
+    // Only a cache with a response-asking port builds it: elsewhere the bit is
+    // tied off at the wrapper, and a tie that crosses the pipeline registers
+    // would leave the logic in.
+    wire wrsp_req_stc = (WRSP_ENABLE != 0) && do_write_stc && ~stC.req.is_replay
+                     && stC.req.attr[MEM_ATTR_WRSP_OFFS];
+`else
+    `UNUSED_PARAM (WRSP_ENABLE)
+    wire wrsp_req_stc = 1'b0;
+`endif
+    wire rd_rsp_stc   = do_read_stc && eff_hit_stc && ~is_amo_fwd_st1;
+    // the request stC answers, before the stalls that hold it
+    wire crsp_req_stc;
+    wire crsp_queue_valid;
+    if (WRSP_ENABLE != 0) begin : g_wrsp
+        assign crsp_req_stc     = rd_rsp_stc || wrsp_req_stc;
+        assign crsp_queue_valid = (rd_rsp_stc || (wrsp_req_stc && ~wb_hold)) && ~amo_chain_stall;
+    end else begin : g_no_wrsp
+        `UNUSED_VAR (wrsp_req_stc)
+        assign crsp_queue_valid = rd_rsp_stc && ~amo_chain_stall;
+        assign crsp_req_stc     = crsp_queue_valid;
+    end
     wire crsp_queue_ready;
     // Plain-read responses byte-merge the AMO engine's in-flight writeback
     // bytes over the array word (stale until the writeback lands).
@@ -1420,7 +1447,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // orphaned mid-link.
     assign fwd_head_ns = fwd_active_r && replay_valid
                       && ~replay_rw && ~replay_amo.amo_valid
-                      && ~crsp_queue_valid;
+                      && ~crsp_req_stc;
     assign fwd_head    = fwd_head_ns && ~pipe_stall;
     assign fwd_pending = fwd_active_r && replay_valid;
     assign fwd_fire    = fwd_head && crsp_queue_ready;
@@ -1476,8 +1503,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // The ports a response goes to, decoded as it enters the queue so that
     // the response arbiters start from registers: its own port and, under
     // read merging, the merged ports of its group the tag's low bits mark.
-    wire [TAG_WIDTH-1:0]     crsp_in_tag = crsp_queue_valid ? stC.req.tag : replay_tag;
-    wire [REQ_SEL_WIDTH-1:0] crsp_in_idx = crsp_queue_valid ? stC.req.req_idx : replay_idx;
+    // The selects take the request before its stalls: a stall also stalls the
+    // pipe, which holds fwd_head, so the queue then takes nothing.
+    wire [TAG_WIDTH-1:0]     crsp_in_tag = crsp_req_stc ? stC.req.tag : replay_tag;
+    wire [REQ_SEL_WIDTH-1:0] crsp_in_idx = crsp_req_stc ? stC.req.req_idx : replay_idx;
     wire [NUM_REQS-1:0]      crsp_in_targets;
     if (MERGE_GROUP > 1) begin : g_merge_targets
         localparam GROUP_BITS = `CLOG2(MERGE_GROUP);
@@ -1497,12 +1526,14 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .reset     (reset),
         .valid_in  (crsp_queue_valid || fwd_head),
         .ready_in  (crsp_queue_ready),
-        .data_in   ({crsp_in_targets, crsp_in_tag, (crsp_queue_valid ? crsp_words : fwd_words), crsp_in_idx}),
+        .data_in   ({crsp_in_targets, crsp_in_tag, (crsp_req_stc ? crsp_words : fwd_words), crsp_in_idx}),
         .data_out  ({core_rsp_targets, core_rsp_tag, core_rsp_data, core_rsp_idx}),
         .valid_out (core_rsp_valid),
         .ready_out (core_rsp_ready)
     );
-    assign crsp_queue_stall = crsp_queue_valid && ~crsp_queue_ready;
+    // amo_chain_stall and wb_hold stall the pipe themselves (pipe_stall), so the
+    // response stall leaves them out.
+    assign crsp_queue_stall = crsp_req_stc && ~crsp_queue_ready;
 
     // ========================================================================
     // Memory request (stC) — sector-granular
@@ -1522,6 +1553,17 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire mreq_queue_rw;
 
     wire is_fill_or_flush_stc = stC.req.is_fill || (stC.req.is_flush && WRITEBACK);
+    // a write this bank acknowledged goes on without asking again
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    logic [`UP(MEM_ATTR_WIDTH)-1:0] mreq_queue_attr;
+    always_comb begin
+        mreq_queue_attr = stC.req.attr;
+        mreq_queue_attr[MEM_ATTR_WRSP_OFFS] = 1'b0;
+    end
+`else
+    wire [`UP(MEM_ATTR_WIDTH)-1:0] mreq_queue_attr;
+    assign mreq_queue_attr = stC.req.attr;
+`endif
     // a no-allocate write miss with no fill pending on its line is sent to
     // memory as is: nothing is allocated or fetched.
     wire write_around_stc = (WRITE_AROUND != 0) && do_write_stc && stC.req.attr[MEM_ATTR_NOALLOC_OFFS]
@@ -1971,7 +2013,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .reset    (reset),
         .push     (mreq_queue_push),
         .pop      (mreq_queue_pop),
-        .data_in  ({mreq_queue_rw, mreq_queue_addr, mreq_queue_byteen, mreq_queue_data, mreq_queue_tag, stC.req.attr}),
+        .data_in  ({mreq_queue_rw, mreq_queue_addr, mreq_queue_byteen, mreq_queue_data, mreq_queue_tag, mreq_queue_attr}),
         .data_out ({mem_req_rw, mem_req_addr, mem_req_byteen, mem_req_data, mem_req_tag, mem_req_attr}),
         .empty    (mreq_queue_empty),
         .alm_full (mreq_queue_alm_full),

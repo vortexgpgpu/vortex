@@ -21,8 +21,9 @@
 # backend to the warp scheduler, the lane payload enters at the CTA dispatcher
 # and the issue yield at the scoreboard; a wide FP load reserves its register
 # group at the scoreboard and writes it at the operand collector, from the
-# group field the commit slice passes on. There they are reported; anywhere else
-# they fail like any other knob.
+# group field the commit slice passes on; SimX's scheduler sends warp starts on
+# an event link (the RTL taps them outside the scheduler). There they are
+# reported; anywhere else they fail like any other knob.
 #
 # A file without a knob must stay without one: a hit there fails the check. The
 # files in PENDING still name knobs; their hits are reported, not failed, and a
@@ -69,6 +70,8 @@ HOOKS=(
     "LSU_WIDE_ENABLE hw/rtl/core/VX_commit_slice.sv"
     "LSU_WIDE_ENABLE sim/simx/scoreboard.cpp"
     "LSU_WIDE_ENABLE sim/simx/opc_unit.cpp"
+    "WARP_START_ENABLE sim/simx/scheduler.h"
+    "WARP_START_ENABLE sim/simx/scheduler.cpp"
 )
 
 is_pending() {

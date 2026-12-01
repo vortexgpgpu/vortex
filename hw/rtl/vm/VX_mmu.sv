@@ -31,6 +31,9 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // 0: the clients only read, so a parked request keeps no write data or
     // byte enables (don't-care on a read).
     parameter WRITE_ENABLE = 1,
+    // 1: a flush token holds behind its lane's parked requests (g_flush_order).
+    // 0: no client forwards a flush token, so none can overtake a parked write.
+    parameter FLUSH_ORDER  = WRITE_ENABLE,
     // Response stage per lane toward the client (TO_OUT_BUF encoding). Keeps
     // the injected-response select off the client's response cone.
     parameter RSP_OUT_BUF  = 0,
@@ -280,9 +283,9 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [NUM_REQS-1:0] pf_rsp_busy;   // a fault response is owed on the lane
     wire [NUM_REQS-1:0] lane_parked;   // the lane has requests in the miss station
 
-    // The join below reads the per-lane parked count, kept only for writing clients.
-    `STATIC_ASSERT ((EXEC_SIDE != 0) || (PARK_REG != 0) || (WRITE_ENABLE != 0),
-                    ("invalid parameter: a data-side MMU without a registered park must be WRITE_ENABLE"))
+    // The join below reads the per-lane parked count, kept only under FLUSH_ORDER.
+    `STATIC_ASSERT ((EXEC_SIDE != 0) || (PARK_REG != 0) || (FLUSH_ORDER != 0),
+                    ("invalid parameter: a data-side MMU without a registered park must be FLUSH_ORDER"))
 
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_cat
         // A flush token holds behind its lane's parked requests (see g_parked).
@@ -589,8 +592,9 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // overtake its lane's parked requests; it holds until they have left the
     // miss station instead, reaching the cache behind them as a lane's
     // requests always do (a FLUSH_FORWARD cache forwards it behind that
-    // port's writes). Only a data-side MMU with writing clients needs it: a
-    // read overtaken by a flush token is still answered correctly.
+    // port's writes). Only a data-side MMU whose writing clients forward flush
+    // tokens needs it: a read overtaken by a flush token is still answered
+    // correctly.
     // ---------------------------------------------------------------------
     localparam PCNT_W = `CLOG2(MSHR_SIZE * REPLAY_DEPTH + 2);
     // A park leaves its lane when the stage (or the miss station) takes it.
@@ -598,7 +602,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [LANE_W-1:0] park_take_lane = sel_lane;
     wire              drain_take     = replay_ready || (kill_valid && kill_ready);
 
-    if ((WRITE_ENABLE != 0) && (EXEC_SIDE == 0)) begin : g_flush_order
+    if ((FLUSH_ORDER != 0) && (EXEC_SIDE == 0)) begin : g_flush_order
         for (genvar l = 0; l < NUM_REQS; ++l) begin : g_parked
             reg [PCNT_W-1:0] parked_cnt_r;
             wire inc = park_take && (park_take_lane == LANE_W'(l));

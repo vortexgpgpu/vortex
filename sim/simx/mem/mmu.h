@@ -50,8 +50,8 @@ public:
   SimPortOut<TlbReq> TlbMissOut;
   SimPortIn<TlbRsp> TlbFillIn;
 
-  Mmu(const SimContext& ctx,
-      const char* name,
+  Mmu(const SimContext &ctx,
+      const char *name,
       uint32_t num_ports,
       uint32_t tlb_size,
       uint32_t client_id,
@@ -59,7 +59,8 @@ public:
       bool rsp_reg = false,
       bool write_enable = true,
       bool park_reg = false,
-      bool req_skid = false);
+      bool req_skid = false,
+      bool flush_order = true);
 
   ~Mmu();
 
@@ -103,6 +104,7 @@ private:
   bool port_parked(uint32_t port) const;
   bool needs_kill_rsp(const MemReq& req) const;
   int  mshr_find(uint64_t vpn) const;
+  // No miss is parked and no translated request waits to replay.
   int  mshr_alloc(uint64_t vpn);
   int  retired_find(uint64_t vpn) const;
   void replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
@@ -118,8 +120,10 @@ private:
   bool                     exec_side_;
   // Each response leaves a cycle late through its own stage.
   bool                     rsp_reg_;
-  // Clients may write: a flush token is ordered behind the port's parks.
+  // Clients may write: a parked request keeps its data.
   bool                     write_enable_;
+  // Writing clients forward flush tokens: one is ordered behind the port's parks.
+  bool flush_order_;
   // A registered park: a lane's miss (new or joining) is first held in a
   // one-entry stage and reaches the miss station the next cycle at the
   // earliest; the stage takes a request only while empty, and a lane whose

@@ -55,6 +55,19 @@
     `define VX_DCR_TEX_MIPOFF(lod) (`VX_DCR_TEX_MIPOFF_BASE + (lod))
 `endif
 
+// Descriptor-mode TEX: the config bit with what it requires -- TEX, the format
+// extension (its FORMAT/LAYOUT encodings) and 32-bit device addresses (misa
+// bit 32+22's condition in VX_config.toml).
+`ifdef VX_CFG_EXT_TEX_DESC_ENABLE
+`ifdef VX_CFG_EXT_TEX_ENABLE
+`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
+`ifndef VX_CFG_XLEN_64
+    `define EXT_TEX_DESC_ENABLE
+`endif
+`endif
+`endif
+`endif
+
 // Convenience flag: any graphics extension is enabled. Gates the shared
 // per-core RTU unit (VX_rtu_unit: hit-window slot RF + GETW/GETWF), used by
 // TEX/OM and consumed by the RTU traversal engine.
@@ -128,6 +141,14 @@
     `endif
 `endif
 
+// The geometry front end lives inside the rasterizer: a build with GEOM and no
+// RASTER is an error (not cleared silently).
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    `ifndef VX_CFG_EXT_RASTER_ENABLE
+        `error "VX_CFG_EXT_GEOM_ENABLE requires VX_CFG_EXT_RASTER_ENABLE"
+    `endif
+`endif
+
 `ifdef VX_CFG_EXT_TFU_ENABLE
     `ifndef VX_CFG_EXT_F_ENABLE
         `error "VX_CFG_EXT_TFU_ENABLE requires VX_CFG_EXT_F_ENABLE"
@@ -194,7 +215,15 @@
 // macros.
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     `define KMU_LANE_PAYLOAD_ENABLE
-    `define KMU_LANE_PAYLOAD_BITS ((2 * (`VX_RASTER_DIM_BITS - 1) + 4 + `VX_RASTER_PID_BITS) / 4)
+    `define KMU_LANE_PAYLOAD_BITS ((2 * (`VX_RASTER_DIM_BITS - 1) + 4 * 4 + `VX_RASTER_PID_BITS) / 4)
+`endif
+
+// The RTU and the primitive-order merge observe warp starts: a CTA fire or a
+// wspawn raising a warp's active bit. Internal derived macro.
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    `define WARP_START_ENABLE
+`elsif VX_CFG_EXT_RTU_ENABLE
+    `define WARP_START_ENABLE
 `endif
 
 // Convenience flag: a wide FP load (vx_flw.d/.q) is one LSU instruction, not a

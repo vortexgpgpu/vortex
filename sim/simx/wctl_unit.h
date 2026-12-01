@@ -18,6 +18,9 @@
 namespace vortex {
 
 class Scheduler;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+class FragOrder;
+#endif
 
 // Warp-control sub-unit of the SFU. Handles WctlType ops (TMC, WSPAWN,
 // SPLIT, JOIN, BAR, PRED, WSYNC). Plain (non-SimObject) class owned by
@@ -43,6 +46,11 @@ public:
   // Divergent splits, for the core's perf counters; kept across resets.
   uint64_t divergence() const { return divergence_; }
 
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // The SFU's primitive-order merge, which FRAG_WAIT and FRAG_RELEASE enter.
+  void set_frag_order(FragOrder *frag_order) { frag_order_ = frag_order; }
+#endif
+
 private:
   // Thread mask a TMC or PRED installs.
   ThreadMask next_tmask(const instr_trace_t* trace) const;
@@ -50,6 +58,9 @@ private:
   const Scheduler &sched_;
   // The SFU's port to the barrier unit.
   SimPortOut<BarReq> &bar_req_out_;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  FragOrder *frag_order_ = nullptr;
+#endif
   uint64_t divergence_ = 0;
 };
 

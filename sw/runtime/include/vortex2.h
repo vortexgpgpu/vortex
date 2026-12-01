@@ -75,6 +75,7 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_VM_PINNED_SIZE      0x10  // pinned-region total size (bytes); 0 if disabled
 #define VX_CAPS_VM_PINNED_FREE      0x11  // pinned-region free  size (bytes); 0 if disabled
 #define VX_CAPS_CP_INDIRECT         0x12  // 1 if launches accept vx_launch_indirect_t, else 0
+#define VX_CAPS_RTU_TRACE_DEPTH 0x13      // ray traces a warp may hold open at once; 0 without an RTU
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
@@ -114,8 +115,30 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_ISA_EXT_ZFHMIN           (1ull << (32 + 13))
 #define VX_ISA_EXT_LDST_WIDE        (1ull << (32 + 14))
 #define VX_ISA_EXT_LDST_MATRIX      (1ull << (32 + 15))
+#define VX_ISA_EXT_ZACAS (1ull << (32 + 16))
 // 64-bit atomics on a 32-bit hart (register pairs, VX_CFG_EXT_AMO64_ENABLE).
 #define VX_ISA_EXT_AMO64            (1ull << (32 + 17))
+// The OM blends an SRGB8A8 attachment in linear space (decode, blend, encode),
+// at 8 bits of linear: below the blend precision Vulkan requires of an sRGB8
+// destination, so vortexpipe merges blended sRGB attachments in software.
+#define VX_ISA_EXT_OM_SRGB (1ull << (32 + 18))
+// The TEX unit decodes the extended formats (block-compressed, half and packed
+// float, sRGB, snorm, packed 16-bit) and addresses the canonical texture layout
+// (VX_DCR_TEX_LAYOUT); a half-float result returns as two channels per vx_tex.
+#define VX_ISA_EXT_TEX_FMT (1ull << (32 + 19))
+// With VX_ISA_EXT_TEX_FMT: the unit decodes BC6H and BC7 too
+// (VX_CFG_TEX_FMT_BPTC_ENABLE); without it those formats sample in software.
+#define VX_ISA_EXT_TEX_BPTC (1ull << (32 + 20))
+// Fixed-function geometry front end in RASTER (VX_DCR_GEOM_ARG; 32+19/20 are
+// reserved for the TEX formats, 32+22 for the descriptor unit): primitive
+// assembly, clip, cull and setup in hardware, primitives walked in API order.
+#define VX_ISA_EXT_GEOM (1ull << (32 + 21))
+// Descriptor-mode TEX (requires VX_ISA_EXT_TEX_FMT; 32-bit devices only): a
+// vx_tex with funct2 bit VX_TEX_FUNCT2_DESC samples the texture whose resident
+// descriptor -- the software sampler's gfx_sw_texstate_t, read as
+// sw/common/gfx_tex_desc.h says -- sits at the warp's VX_CSR_TEX_DESC address,
+// instead of a DCR stage, from any shader stage.
+#define VX_ISA_EXT_TEX_DESC (1ull << (32 + 22))
 
 // ============================================================================
 // Device memory access flags  (vx_buffer_create / vx_buffer_access)
@@ -131,6 +154,12 @@ typedef struct vx_kernel* vx_kernel_h;
 // which the runtime allocates itself for the command ring and DMA staging.
 // Neither kernels nor device copies reach it, so buffer creation rejects it.
 #define VX_MEM_HOST                 0x10
+// Use caller-owned host memory as the buffer's storage instead of allocating
+// device memory, so the device reads and writes those bytes in place. On entry
+// *out holds the host address, aligned to a 4 KiB page; size is rounded up to
+// whole pages, which must stay mapped until the buffer is released. Backends
+// whose device cannot reach host memory return VX_ERR_NOT_SUPPORTED.
+#define VX_MEM_IMPORT_HOST 0x20
 // A sparse reservation: device virtual addresses with no memory behind them.
 // Every page reads 0 and discards writes until vx_buffer_bind maps memory
 // there. Needs a device with virtual memory; others return

@@ -94,8 +94,7 @@ static uint8_t tcu_meta_reads(uint32_t fmt_s, bool is_sparse) {
 static op_string_t op_string(const Instr &instr) {
   auto op_type = instr.get_op_type();
   auto instrArgs = instr.get_args();
-  return visit_var(op_type,
-    [&](AluType alu_type)-> op_string_t {
+  return visit_var(op_type, [&](AluType alu_type) -> op_string_t {
       auto aluArgs = std::get<IntrAluArgs>(instrArgs);
       switch (alu_type) {
       case AluType::LUI:   return {"LUI", to_hex_str(aluArgs.imm)};
@@ -173,9 +172,7 @@ static op_string_t op_string(const Instr &instr) {
       case AluType::CZERO: return {aluArgs.imm ? "CZERO.NEZ":"CZERO.EQZ", ""};
       default:
         std::abort();
-      }
-    },
-    [&](VoteType vote_type)-> op_string_t {
+      } }, [&](VoteType vote_type) -> op_string_t {
       switch (vote_type) {
       case VoteType::ALL: return {"VOTE.ALL", ""};
       case VoteType::ANY: return {"VOTE.ANY", ""};
@@ -183,9 +180,7 @@ static op_string_t op_string(const Instr &instr) {
       case VoteType::BAL: return {"VOTE.BAL", ""};
       default:
         std::abort();
-      }
-    },
-    [&](ShflType shfl_type)-> op_string_t {
+      } }, [&](ShflType shfl_type) -> op_string_t {
       switch (shfl_type) {
       case ShflType::UP:   return {"SHFL.UP", ""};
       case ShflType::DOWN: return {"SHFL.DOWN", ""};
@@ -193,12 +188,7 @@ static op_string_t op_string(const Instr &instr) {
       case ShflType::IDX:  return {"SHFL.IDX", ""};
       default:
         std::abort();
-      }
-    },
-    [&](WgatherType)-> op_string_t {
-      return {"WGATHER", ""};
-    },
-    [&](BrType br_type)-> op_string_t {
+      } }, [&](WgatherType) -> op_string_t { return {"WGATHER", ""}; }, [&](BrType br_type) -> op_string_t {
       auto brArgs = std::get<IntrBrArgs>(instrArgs);
       switch (br_type) {
       case BrType::BR: {
@@ -230,9 +220,7 @@ static op_string_t op_string(const Instr &instr) {
       case BrType::AMOCHK: return {brArgs.cmp ? "LRCHK" : "AMOCHK", ""};
       default:
         std::abort();
-      }
-    },
-    [&](MdvType mdv_type)-> op_string_t {
+      } }, [&](MdvType mdv_type) -> op_string_t {
       auto mdvArgs = std::get<IntrMdvArgs>(instrArgs);
       switch (mdv_type) {
       case MdvType::MUL:    return {mdvArgs.is_w ? "MULW":"MUL", ""};
@@ -245,9 +233,7 @@ static op_string_t op_string(const Instr &instr) {
       case MdvType::REMU:   return {mdvArgs.is_w ? "REMUW":"REMU", ""};
       default:
         std::abort();
-      }
-    },
-    [&](FpuType fpu_type)-> op_string_t {
+      } }, [&](FpuType fpu_type) -> op_string_t {
       auto fpuArgs = std::get<IntrFpuArgs>(instrArgs);
       switch (fpu_type) {
       case FpuType::FADD:   return {fpuArgs.is_f64 ? "FADD.D":"FADD.S", ""};
@@ -319,9 +305,7 @@ static op_string_t op_string(const Instr &instr) {
       }
       default:
         std::abort();
-      }
-    },
-    [&](LsuType lsu_type)-> op_string_t {
+      } }, [&](LsuType lsu_type) -> op_string_t {
       switch (lsu_type) {
       case LsuType::LOAD: {
         auto lsuArgs = std::get<IntrLsuArgs>(instrArgs);
@@ -399,9 +383,7 @@ static op_string_t op_string(const Instr &instr) {
       case LsuType::AMO_HI: return {"AMO_HI.D", ""};
       default:
         std::abort();
-      }
-    },
-    [&](AmoType amo_type)-> op_string_t {
+      } }, [&](AmoType amo_type) -> op_string_t {
       auto amoArgs = std::get<IntrAmoArgs>(instrArgs);
       switch (amoArgs.width) {
       case 2: {
@@ -442,9 +424,7 @@ static op_string_t op_string(const Instr &instr) {
       }
       default:
         std::abort();
-      }
-    },
-    [&](CsrType csr_type)-> op_string_t {
+      } }, [&](CsrType csr_type) -> op_string_t {
       auto csrArgs = std::get<IntrCsrArgs>(instrArgs);
       if (csrArgs.is_imm) {
         switch (csr_type) {
@@ -462,9 +442,7 @@ static op_string_t op_string(const Instr &instr) {
         default:
           std::abort();
         }
-      }
-    },
-    [&](WctlType wctl_type)-> op_string_t {
+      } }, [&](WctlType wctl_type) -> op_string_t {
       auto wctlArgs = std::get<IntrWctlArgs>(instrArgs);
       switch (wctl_type) {
       case WctlType::TMC:    return {"TMC", ""};
@@ -481,40 +459,37 @@ static op_string_t op_string(const Instr &instr) {
       }
       case WctlType::PRED:   return {wctlArgs.is_cond_neg ? "PRED.N":"PRED", ""};
       case WctlType::WSYNC:  return {"WSYNC", ""};
+      case WctlType::FRAG_WAIT:
+        return {"FRAG.WAIT", ""};
+      case WctlType::FRAG_RELEASE:
+        return {"FRAG.RELEASE", ""};
       default:
         std::abort();
-      }
-    }
+      } }
 #ifdef VX_CFG_EXT_DXA_ENABLE
-    ,[&](DxaType /*dxa_type*/)-> op_string_t {
-      return {"DXA.ISSUE", ""};
-    }
+                   ,
+                   [&](DxaType /*dxa_type*/) -> op_string_t { return {"DXA.ISSUE", ""}; }
 #endif
   #ifdef VX_CFG_EXT_TCU_ENABLE
-    ,[&](TcuType tcu_type)-> op_string_t {
+                   ,
+                   [&](TcuType tcu_type) -> op_string_t {
       auto tpuArgs = std::get<IntrTcuArgs>(instrArgs);
-      return TcuUnit::op_string(tcu_type, tpuArgs);
-    }
-  #endif // VX_CFG_EXT_TCU_ENABLE
-  #ifdef VX_CFG_EXT_TFU_ENABLE
-    ,[&](TfuType tfu_type)-> op_string_t {
+      return TcuUnit::op_string(tcu_type, tpuArgs); }
+#endif // VX_CFG_EXT_TCU_ENABLE
+#ifdef VX_CFG_EXT_TFU_ENABLE
+                   ,
+                   [&](TfuType tfu_type) -> op_string_t {
       std::ostringstream os;
       os << tfu_type;
-      return {os.str(), ""};
-    }
-  #endif
-  #ifdef VX_CFG_EXT_TEX_ENABLE
-    ,[&](TexType /*tex_type*/)-> op_string_t {
-      return {"TEX", ""};
-    }
-  #endif
-  #ifdef VX_CFG_EXT_OM_ENABLE
-    ,[&](OmType /*om_type*/)-> op_string_t {
-      return {"OM", ""};
-    }
-  #endif
-  #ifdef VX_CFG_EXT_RTU_ENABLE
-    ,[&](GfxwType rtu_type)-> op_string_t {
+      return {os.str(), ""}; }
+#endif
+#ifdef VX_CFG_EXT_TEX_ENABLE
+                   ,
+                   [&](TexType tex_type) -> op_string_t { return {tex_type == TexType::SAMPLE_CMP ? "TEX_CMP" : "TEX", ""}; }
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+                   ,
+                   [&](GfxwType rtu_type) -> op_string_t {
       switch (rtu_type) {
       case GfxwType::CB_RET: return {"GFXW.CB_RET", ""};
       case GfxwType::TRACE: return {"GFXW.TRACE", ""};
@@ -522,11 +497,10 @@ static op_string_t op_string(const Instr &instr) {
       case GfxwType::GETWF:  return {"GFXW.GETWF",  ""};
       case GfxwType::GETW:   return {"GFXW.GETW",   ""};
       }
-      return {"GFXW.?", ""};
-    }
-  #endif
- );
- return {"", ""};
+      return {"GFXW.?", ""}; }
+#endif
+  );
+  return {"", ""};
 }
 
 namespace vortex {
@@ -1330,42 +1304,59 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_args(wgArgs);
     } break;
 #ifdef VX_CFG_EXT_TEX_ENABLE
+    case 1:   // vx_tex_cmp: R4-type. rs1=u, rs2=v (fields above the coordinates),
+              // rs3=f32 reference, rd=f32 compare result, funct2=stage.
     case 5: { // vx_tex: R4-type. rs1=u, rs2=v, rs3=lod, rd=texel, funct2=stage.
       instr->set_fu_type(FUType::SFU);
-      instr->set_op_type(TexType::SAMPLE);
+      instr->set_op_type(funct3 == 1 ? TexType::SAMPLE_CMP : TexType::SAMPLE);
       instr->set_dest_reg(rd, RegType::Integer);    // texel
       instr->set_src_reg(0, rs1, RegType::Integer); // u
       instr->set_src_reg(1, rs2, RegType::Integer); // v
       instr->set_src_reg(2, rs3, RegType::Integer); // lod
       IntrTexArgs texArgs{};
       texArgs.stage = funct2 & 0x1;
+#ifdef VX_SIMX_TEX_DESC
+      // Descriptor-mode TEX: funct2 bit 1 names the warp's VX_CSR_TEX_DESC
+      // descriptor instead of DCR stage funct2[0]; vx_tex only, a depth
+      // compare always samples its stage.
+      texArgs.desc = (funct3 == 5 && (funct2 & VX_TEX_FUNCT2_DESC)) ? 1 : 0;
+#endif
       instr->set_args(texArgs);
+    } break;
+#endif
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    case 4: { // vx_frag_order_{wait,release}: R4-type, no operands; funct2 selects.
+              // Brackets a fragment warp's merge so overlapping fragments merge
+              // in the order the rasterizer launched them.
+      instr->set_fu_type(FUType::SFU);
+      switch (funct2) {
+      case 0:
+        instr->set_op_type(WctlType::FRAG_WAIT);
+        break;
+      case 1:
+        instr->set_op_type(WctlType::FRAG_RELEASE);
+        break;
+      default:
+        std::abort();
+      }
+      instr->set_args(IntrWctlArgs{});
+      instr->set_wstall(true);
     } break;
 #endif
 #ifdef VX_CFG_EXT_OM_ENABLE
     case 3: { // vx_om_export: R4-type, rd=x0. rs1=aperture address, rs2=colour,
-              // rs3=depth; funct7[1:0] = {has_depth, has_colour}.
-              //
-              // In hardware this expands into one or two ordinary stores that the
-              // cluster's OM steer peels off the L1->L2 trunk. SimX is
-              // transaction-level and does not model memory beats, so it submits
-              // the fragment directly -- functionally identical, and it keeps the
-              // model from carrying a beat protocol that exists only to fit a
-              // 4-byte bus.
-      instr->set_fu_type(FUType::SFU);
-      instr->set_op_type(OmType::EXPORT);
-      instr->set_src_reg(0, rs1, RegType::Integer);  // aperture address
-      instr->set_src_reg(1, rs2, RegType::Integer);  // colour
-      instr->set_src_reg(2, rs3, RegType::Integer);  // depth
-      IntrOmArgs omArgs{};
-      omArgs.export_mask = funct7 & 0x3;
-      instr->set_args(omArgs);
-      // A colour+depth record needs two 4-byte beats, and hardware retires one
-      // store uop per beat. Expand so the retired count tracks it; the OM still
-      // sees a single fragment, submitted on the last beat.
-      if ((omArgs.export_mask & 0x3) == 0x3) {
-        instr->set_macro_op();
-      }
+              // rs3=depth; funct7[1:0] = {has_depth, has_colour}. One ordinary
+              // store per word of the aperture record; the
+              // cluster's OM steer peels them off the L1->L2 trunk.
+      instr->set_fu_type(FUType::LSU);
+      instr->set_op_type(LsuType::STORE);
+      instr->set_src_reg(0, rs1, RegType::Integer);
+      instr->set_src_reg(1, rs2, RegType::Integer);
+      instr->set_src_reg(2, rs3, RegType::Integer);
+      IntrLsuArgs lsuArgs{2, 0, 0};
+      lsuArgs.export_mask = funct7 & 0x3;
+      instr->set_args(lsuArgs);
+      instr->set_macro_op();
     } break;
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
@@ -1432,19 +1423,28 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
               // expands them into the micro-ops that stream the f0..f7 ray
               // window into the pool slot (TRACE) or retire the hit window
               // (WAIT). funct2 selects:
-              //   sub_op=0  TRACE  rd=handle, rs1=lane-packed config
-              //   sub_op=1  WAIT   rd=status, rs1=handle
+              //   sub_op=0  TRACE     rd=handle, rs1=lane-packed config
+              //   sub_op=1  WAIT      rd=status, rs1=handle
+              //   sub_op=2  TRACE.PL  as TRACE, rs2=per-lane flags|cull,
+              //                       rs3=per-lane scene
               // The f0..f7 ray window / f0..f2 + t3..t5 hit window are read
               // and written by HW convention (see RtuUopGen), so the
               // architectural encoding names only rd/rs1.
       instr->set_fu_type(FUType::SFU);
       uint32_t sub_op = funct2;
       switch (sub_op) {
-      case 0: { // TRACE — warp-uniform scene (lane-packed config in rs1)
+      case 0:   // TRACE — warp-uniform scene (lane-packed config in rs1)
+      case 2: { // TRACE.PL — per-lane scene/flags/cull in rs3/rs2
         instr->set_op_type(GfxwType::TRACE);
         instr->set_dest_reg(rd, RegType::Integer);   // handle
         instr->set_src_reg(0, rs1, RegType::Integer); // lane-packed config
-        instr->set_args(IntrGfxwArgs{});
+        IntrGfxwArgs args{};
+        if (sub_op == 2) {
+          args.pl = 1;
+          instr->set_src_reg(1, rs2, RegType::Integer); // per-lane flags|cull
+          instr->set_src_reg(2, rs3, RegType::Integer); // per-lane scene
+        }
+        instr->set_args(args);
         instr->set_macro_op();
         instr->set_wstall(true);
       } break;

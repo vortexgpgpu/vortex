@@ -41,6 +41,12 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     // Memory interface (primitive/tile fetch through the rcache)
     VX_mem_bus_if.master    cache_bus_if [RCACHE_NUM_REQS],
 
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    // Geometry front end: its own L1-line-wide port to the L2 (vertex/descriptor
+    // loads, and record writes the L2 acknowledges once performed).
+    VX_mem_bus_if.master    geom_bus_if,
+`endif
+
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     // Early-Z committed-depth read port (through the cluster ocache, coherent
     // with the OM's write-through depth stores).
@@ -65,12 +71,12 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     localparam EDGE_FUNC_LATENCY = `LATENCY_IMUL;
     localparam SLICES_BITS = `CLOG2(NUM_SLICES+1);
 
-    // A primitive data contains (xloc, yloc, pid, edges, [zplane,] extents). The
-    // depth plane (3 words) is threaded only with early-Z.
+    // A primitive data contains (xloc, yloc, pid, scissor, edges, [zplane,]
+    // extents). The depth plane (3 words) is threaded only with early-Z.
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
-    localparam PRIM_DATA_WIDTH = 2 * `VX_RASTER_DIM_BITS + `VX_RASTER_PID_BITS + 9 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS;
+    localparam PRIM_DATA_WIDTH = 2 * `VX_RASTER_DIM_BITS + `VX_RASTER_PID_BITS + RASTER_RECT_BITS + 9 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS;
 `else
-    localparam PRIM_DATA_WIDTH = 2 * `VX_RASTER_DIM_BITS + `VX_RASTER_PID_BITS + 9 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS;
+    localparam PRIM_DATA_WIDTH = 2 * `VX_RASTER_DIM_BITS + `VX_RASTER_PID_BITS + RASTER_RECT_BITS + 9 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS;
 `endif
 
     `STATIC_ASSERT(TILE_LOGSIZE > BLOCK_LOGSIZE, ("invalid parameter"))
@@ -94,6 +100,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     wire [`VX_RASTER_DIM_BITS-1:0] mem_xloc;
     wire [`VX_RASTER_DIM_BITS-1:0] mem_yloc;
     wire [2:0][2:0][`RASTER_DATA_BITS-1:0] mem_edges;
+    raster_rect_t mem_scissor;
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     wire [2:0][`RASTER_DATA_BITS-1:0] mem_zplane;
 `endif
@@ -103,6 +110,27 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     wire mem_unit_busy;
     wire mem_unit_valid;
     wire mem_unit_ready;
+
+    // The bin-list fetch's own outputs (the walk's source unless the geometry
+    // front end feeds it)
+    wire rm_valid, rm_ready, rm_busy;
+    wire [`VX_RASTER_DIM_BITS-1:0] rm_xloc, rm_yloc;
+    wire [2:0][2:0][`RASTER_DATA_BITS-1:0] rm_edges;
+    raster_rect_t rm_scissor;
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    wire [2:0][`RASTER_DATA_BITS-1:0] rm_zplane;
+`endif
+    wire [`VX_RASTER_PID_BITS-1:0] rm_pid;
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    logic [63:0] geom_arg;      // VX_DCR_GEOM_ARG
+    logic        geom_mode;     // this frame's records come from the geometry front end
+    wire         geom_req_wrsp;
+    wire         geom_req_rw;
+    wire [`VX_CFG_MEM_ADDR_WIDTH-`CLOG2(`VX_CFG_L1_LINE_SIZE)-1:0] geom_req_addr;
+    wire [`VX_CFG_L1_LINE_SIZE*8-1:0] geom_req_data;
+    wire [`VX_CFG_L1_LINE_SIZE-1:0] geom_req_byteen;
+    wire [7:0]   geom_req_tag;
+`endif
 
     // Frame kick — the KMU's delegated draw launch (true push). The launch
     // arrives after every config DCR of the draw by command ordering; on the
@@ -154,23 +182,177 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         .reset        (reset),
         .instance_idx (instance_idx),
 
+    `ifdef VX_CFG_EXT_GEOM_ENABLE
+        .start        (mem_unit_start && ~geom_mode),
+    `else
         .start        (mem_unit_start),
-        .busy         (mem_unit_busy),
+    `endif
+        .busy         (rm_busy),
 
         .dcrs         (raster_dcrs),
 
         .cache_bus_if (mem_cache_bus_if),
 
-        .valid_out    (mem_unit_valid),
-        .xloc_out     (mem_xloc),
-        .yloc_out     (mem_yloc),
-        .edges_out    (mem_edges),
+        .valid_out    (rm_valid),
+        .xloc_out     (rm_xloc),
+        .yloc_out     (rm_yloc),
+        .edges_out    (rm_edges),
+        .scissor_out  (rm_scissor),
     `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
-        .zplane_out   (mem_zplane),
+        .zplane_out   (rm_zplane),
     `endif
-        .pid_out      (mem_pid),
-        .ready_out    (mem_unit_ready)
+        .pid_out      (rm_pid),
+        .ready_out    (rm_ready)
     );
+
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    // ── geometry front end ─────────────────────────────────────────────
+    // VX_DCR_GEOM_ARG (lo/hi): when non-zero at the kick, the frame's records come
+    // from the front end (its pipe_arg_t at that address) instead of the bin lists.
+    always @(posedge clk) begin
+        if (reset) begin
+            geom_arg  <= '0;
+            geom_mode <= 1'b0;
+        end else begin
+            if (dcr_bus_if.req_valid && dcr_bus_if.req_data.rw) begin
+                if (dcr_bus_if.req_data.addr == `VX_DCR_GEOM_ARG_LO) begin
+                    geom_arg[31:0]  <= dcr_bus_if.req_data.data;
+                end
+                if (dcr_bus_if.req_data.addr == `VX_DCR_GEOM_ARG_HI) begin
+                    geom_arg[63:32] <= dcr_bus_if.req_data.data;
+                end
+            end
+            if (frame_kick) begin
+                geom_mode <= (geom_arg != '0);
+            end
+        end
+    end
+
+    wire g_valid, g_ready, g_busy, gb_busy;
+    wire [`VX_RASTER_PID_BITS-1:0] g_pid;
+    wire [13:0][31:0] g_head;
+    wire [3:0][15:0]  g_bbox;
+    wire [15:0]       g_bin_cols;
+    wire g_perf_record, g_perf_culled;
+    localparam GEOM_LINE = `VX_CFG_L1_LINE_SIZE;
+
+    VX_raster_geom #(
+        .LINE_SIZE   (GEOM_LINE),
+        .ADDR_WIDTH  (`VX_CFG_MEM_ADDR_WIDTH),
+        .TAG_WIDTH   (8),
+        .OUT_FIFO    (`VX_CFG_GEOM_OUT_FIFO),
+        .STORE_QUEUE (`VX_CFG_GEOM_STORE_QUEUE),
+        .LINE_BUF    (`VX_CFG_GEOM_LINE_BUF)
+    ) geom (
+        .clk   (clk),
+        .reset (reset),
+        .start    (mem_unit_start && geom_mode),
+        .arg_addr (`VX_CFG_MEM_ADDR_WIDTH'(geom_arg)),
+        .msaa        (raster_dcrs.msaa),
+        .small_cull  (`VX_CFG_GEOM_SMALL_CULL != 0),
+        .full_record (`VX_CFG_GEOM_FULL_RECORD != 0),
+        .sc_left  (16'(raster_dcrs.dst_xmin)),
+        .sc_right (16'(raster_dcrs.dst_xmax)),
+        .sc_top    (16'(raster_dcrs.dst_ymin)),
+        .sc_bottom (16'(raster_dcrs.dst_ymax)),
+        .busy     (g_busy),
+        .bin_cols (g_bin_cols),
+        .mem_req_valid (geom_bus_if.req_valid),
+        .mem_req_rw    (geom_req_rw),
+        .mem_req_addr (geom_req_addr),
+        .mem_req_data (geom_req_data),
+        .mem_req_byteen (geom_req_byteen),
+        .mem_req_wrsp   (geom_req_wrsp),
+        .mem_req_tag   (geom_req_tag),
+        .mem_req_ready (geom_bus_if.req_ready),
+        .mem_rsp_valid (geom_bus_if.rsp_valid),
+        .mem_rsp_data  (geom_bus_if.rsp_data.data),
+        .mem_rsp_tag   (geom_bus_if.rsp_data.tag.value),
+        .mem_rsp_ready (geom_bus_if.rsp_ready),
+        .out_valid (g_valid),
+        .out_pid   (g_pid),
+        .out_head  (g_head),
+        .out_bbox  (g_bbox),
+        .out_ready (g_ready),
+        .perf_record (g_perf_record),
+        .perf_culled (g_perf_culled)
+    );
+    // a write asks the L2 for its acknowledgement (mem_bus_attr_t::is_wrsp)
+    // one process writes the whole request: CIRCT keeps a struct driven field by field from several as an LLHD signal
+    always_comb begin
+        geom_bus_if.req_data = '0;
+        geom_bus_if.req_data.rw        = geom_req_rw;
+        geom_bus_if.req_data.addr      = geom_req_addr;
+        geom_bus_if.req_data.data      = geom_req_data;
+        geom_bus_if.req_data.byteen    = geom_req_byteen;
+        geom_bus_if.req_data.attr[MEM_ATTR_WRSP_OFFS] = geom_req_wrsp;
+        geom_bus_if.req_data.tag.value = geom_req_tag;
+    end
+    `UNUSED_VAR ({geom_bus_if.rsp_data.tag.uuid, g_perf_record, g_perf_culled})
+
+    wire gb_valid, gb_ready;
+    wire [`VX_RASTER_DIM_BITS-1:0] gb_xloc, gb_yloc;
+    wire [2:0][2:0][`RASTER_DATA_BITS-1:0] gb_edges;
+    raster_rect_t gb_scissor;
+    wire [2:0][`RASTER_DATA_BITS-1:0] gb_zplane;
+    wire [`VX_RASTER_PID_BITS-1:0] gb_pid;
+    raster_rect_t dst_rect;
+    assign dst_rect.xmin = raster_dcrs.dst_xmin; assign dst_rect.xmax = raster_dcrs.dst_xmax;
+    assign dst_rect.ymin = raster_dcrs.dst_ymin; assign dst_rect.ymax = raster_dcrs.dst_ymax;
+
+    VX_raster_geom_bins #(
+        .NUM_INSTANCES (NUM_INSTANCES),
+        .TILE_LOGSIZE  (TILE_LOGSIZE)
+    ) geom_bins (
+        .clk   (clk),
+        .reset (reset),
+        .instance_idx (instance_idx),
+        .bin_cols     (g_bin_cols),
+        .dst          (dst_rect),
+        .in_valid (g_valid),
+        .in_ready (g_ready),
+        .in_pid   (g_pid),
+        .in_head  (g_head),
+        .in_bbox  (g_bbox),
+        .valid_out (gb_valid),
+        .xloc_out  (gb_xloc),
+        .yloc_out  (gb_yloc),
+        .edges_out (gb_edges),
+        .scissor_out (gb_scissor),
+        .zplane_out  (gb_zplane),
+        .pid_out     (gb_pid),
+        .ready_out   (gb_ready),
+        .busy (gb_busy)
+    );
+
+    // the walk takes the front end's records or the bin lists'
+    assign mem_unit_valid = geom_mode ? gb_valid : rm_valid;
+    assign mem_xloc       = geom_mode ? gb_xloc  : rm_xloc;
+    assign mem_yloc       = geom_mode ? gb_yloc  : rm_yloc;
+    assign mem_edges      = geom_mode ? gb_edges : rm_edges;
+    assign mem_scissor    = geom_mode ? gb_scissor : rm_scissor;
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    assign mem_zplane     = geom_mode ? gb_zplane : rm_zplane;
+`else
+    `UNUSED_VAR (gb_zplane)
+`endif
+    assign mem_pid        = geom_mode ? gb_pid : rm_pid;
+    assign rm_ready       = ~geom_mode && mem_unit_ready;
+    assign gb_ready       = geom_mode && mem_unit_ready;
+    assign mem_unit_busy  = rm_busy || g_busy || gb_busy;
+`else
+    assign mem_unit_valid = rm_valid;
+    assign mem_xloc       = rm_xloc;
+    assign mem_yloc       = rm_yloc;
+    assign mem_edges      = rm_edges;
+    assign mem_scissor    = rm_scissor;
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    assign mem_zplane     = rm_zplane;
+`endif
+    assign mem_pid        = rm_pid;
+    assign rm_ready       = mem_unit_ready;
+    assign mem_unit_busy  = rm_busy;
+`endif
 
     // Edge function and extents calculation
 
@@ -202,6 +384,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     wire [`VX_RASTER_DIM_BITS-1:0]  slice_arb_yloc;
     wire [`VX_RASTER_PID_BITS-1:0]  slice_arb_pid;
     wire [2:0][2:0][`RASTER_DATA_BITS-1:0] slice_arb_edges, slice_arb_edges_e;
+    raster_rect_t                   slice_arb_scissor;
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     wire [2:0][`RASTER_DATA_BITS-1:0] slice_arb_zplane;
 `endif
@@ -210,27 +393,27 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     VX_shift_register #(
-        .DATAW  (1 + 2 * `VX_RASTER_DIM_BITS + `VX_RASTER_PID_BITS + 9 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS),
+        .DATAW  (1 + 2 * `VX_RASTER_DIM_BITS + `VX_RASTER_PID_BITS + RASTER_RECT_BITS + 9 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS),
         .DEPTH  (EDGE_FUNC_LATENCY),
         .RESETW (1)
     ) edge_func_shift_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (~edge_func_stall),
-        .data_in  ({mem_unit_valid, mem_xloc, mem_yloc, mem_pid, mem_edges, mem_zplane, mem_extents}),
-        .data_out ({slice_arb_valid_in, slice_arb_xloc, slice_arb_yloc, slice_arb_pid, slice_arb_edges, slice_arb_zplane, slice_arb_extents})
+        .data_in  ({mem_unit_valid, mem_xloc, mem_yloc, mem_pid, mem_scissor, mem_edges, mem_zplane, mem_extents}),
+        .data_out ({slice_arb_valid_in, slice_arb_xloc, slice_arb_yloc, slice_arb_pid, slice_arb_scissor, slice_arb_edges, slice_arb_zplane, slice_arb_extents})
     );
 `else
     VX_shift_register #(
-        .DATAW  (1 + 2 * `VX_RASTER_DIM_BITS + `VX_RASTER_PID_BITS + 9 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS),
+        .DATAW  (1 + 2 * `VX_RASTER_DIM_BITS + `VX_RASTER_PID_BITS + RASTER_RECT_BITS + 9 * `RASTER_DATA_BITS + 3 * `RASTER_DATA_BITS),
         .DEPTH  (EDGE_FUNC_LATENCY),
         .RESETW (1)
     ) edge_func_shift_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (~edge_func_stall),
-        .data_in  ({mem_unit_valid, mem_xloc, mem_yloc, mem_pid, mem_edges, mem_extents}),
-        .data_out ({slice_arb_valid_in, slice_arb_xloc, slice_arb_yloc, slice_arb_pid, slice_arb_edges, slice_arb_extents})
+        .data_in  ({mem_unit_valid, mem_xloc, mem_yloc, mem_pid, mem_scissor, mem_edges, mem_extents}),
+        .data_out ({slice_arb_valid_in, slice_arb_xloc, slice_arb_yloc, slice_arb_pid, slice_arb_scissor, slice_arb_edges, slice_arb_extents})
     );
 `endif
 
@@ -244,25 +427,32 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     wire [NUM_SLICES-1:0][PRIM_DATA_WIDTH-1:0] slice_arb_data_out;
     wire [NUM_SLICES-1:0] slice_arb_ready_out;
 
-    VX_stream_arb #(
+    // Every primitive of a tile goes to the same slice, so a pixel's fragments
+    // leave the rasterizer in primitive order whatever the slice count; the
+    // slices share the screen tile by tile instead of primitive by primitive.
+    localparam SLICE_SEL_W = `UP(`CLOG2(NUM_SLICES));
+    wire [`VX_RASTER_DIM_BITS-1:0] slice_tile_sum = (slice_arb_xloc >> TILE_LOGSIZE)
+                                                  + (slice_arb_yloc >> TILE_LOGSIZE);
+    wire [SLICE_SEL_W-1:0] slice_sel = SLICE_SEL_W'(slice_tile_sum % NUM_SLICES);
+
+    VX_stream_switch #(
         .NUM_OUTPUTS (NUM_SLICES),
         .DATAW       (PRIM_DATA_WIDTH),
-        .ARBITER     ("R"),
         .OUT_BUF     (2)
     ) slice_req_arb (
         .clk        (clk),
         .reset      (reset),
+        .sel_in     (slice_sel),
         .valid_in   (slice_arb_valid_in),
         .ready_in   (slice_arb_ready_in),
     `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
-        .data_in    ({slice_arb_xloc, slice_arb_yloc, slice_arb_pid, slice_arb_edges_e, slice_arb_zplane, slice_arb_extents}),
+        .data_in    ({slice_arb_xloc, slice_arb_yloc, slice_arb_pid, slice_arb_scissor, slice_arb_edges_e, slice_arb_zplane, slice_arb_extents}),
     `else
-        .data_in    ({slice_arb_xloc, slice_arb_yloc, slice_arb_pid, slice_arb_edges_e, slice_arb_extents}),
+        .data_in    ({slice_arb_xloc, slice_arb_yloc, slice_arb_pid, slice_arb_scissor, slice_arb_edges_e, slice_arb_extents}),
     `endif
         .data_out   (slice_arb_data_out),
         .valid_out  (slice_arb_valid_out),
-        .ready_out  (slice_arb_ready_out),
-        `UNUSED_PIN (sel_out)
+        .ready_out  (slice_arb_ready_out)
     );
 
     // Track in-flight tile data to detect rasterization completion.
@@ -321,6 +511,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         wire [`VX_RASTER_DIM_BITS-1:0] slice_xloc_in;
         wire [`VX_RASTER_DIM_BITS-1:0] slice_yloc_in;
         wire [`VX_RASTER_PID_BITS-1:0] slice_pid_in;
+        raster_rect_t                  slice_scissor_in;
         wire [2:0][2:0][`RASTER_DATA_BITS-1:0] slice_edges_in;
         wire [2:0][`RASTER_DATA_BITS-1:0] slice_extents_in;
         wire slice_ready_in;
@@ -335,9 +526,9 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
         wire [2:0][`RASTER_DATA_BITS-1:0] slice_zplane_in;
         wire [2:0][`RASTER_DATA_BITS-1:0] slice_out_zplane;
-        assign {slice_xloc_in, slice_yloc_in, slice_pid_in, slice_edges_in, slice_zplane_in, slice_extents_in} = slice_arb_data_out[slice_id];
+        assign {slice_xloc_in, slice_yloc_in, slice_pid_in, slice_scissor_in, slice_edges_in, slice_zplane_in, slice_extents_in} = slice_arb_data_out[slice_id];
     `else
-        assign {slice_xloc_in, slice_yloc_in, slice_pid_in, slice_edges_in, slice_extents_in} = slice_arb_data_out[slice_id];
+        assign {slice_xloc_in, slice_yloc_in, slice_pid_in, slice_scissor_in, slice_edges_in, slice_extents_in} = slice_arb_data_out[slice_id];
     `endif
 
         VX_raster_slice #(
@@ -355,10 +546,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
             .valid_in   (slice_valid_in[slice_id]),
             .xloc_in    (slice_xloc_in),
             .yloc_in    (slice_yloc_in),
-            .xmin_in    (raster_dcrs.dst_xmin),
-            .xmax_in    (raster_dcrs.dst_xmax),
-            .ymin_in    (raster_dcrs.dst_ymin),
-            .ymax_in    (raster_dcrs.dst_ymax),
+            .scissor_in (slice_scissor_in),
             .edges_in   (slice_edges_in),
         `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
             .zplane_in  (slice_zplane_in),
@@ -551,7 +739,11 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     localparam LOG2_NUM_INSTANCES = `CLOG2(NUM_INSTANCES);
     wire [`RASTER_TILE_BITS-1:0] my_tile_count =
         (raster_dcrs.tile_count + (`RASTER_TILE_BITS'(NUM_INSTANCES - 1) - `RASTER_TILE_BITS'(instance_idx))) >> LOG2_NUM_INSTANCES;
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    wire has_no_tiles = (my_tile_count == '0) && ~geom_mode;
+`else
     wire has_no_tiles = (my_tile_count == '0);
+`endif
 
     always @(posedge clk) begin
         if (reset) begin
@@ -702,7 +894,7 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     always @(posedge clk) begin
         if (raster_bus_tmp_if[0].req_valid && raster_bus_tmp_if[0].req_ready) begin
             for (integer i = 0; i < OUTPUT_QUADS; ++i) begin
-                `TRACE(1, ("%d: %s-out[%0d]: armed=%b, x=%0d, y=%0d, mask=%0d, pid=%0d\n",
+                `TRACE(1, ("%d: %s-out[%0d]: armed=%b, x=%0d, y=%0d, mask=0x%0h, pid=%0d\n",
                     $time, INSTANCE_ID, i, armed_r,
                     raster_bus_tmp_if[0].req_data.stamps[i].pos_x, raster_bus_tmp_if[0].req_data.stamps[i].pos_y, raster_bus_tmp_if[0].req_data.stamps[i].mask, raster_bus_tmp_if[0].req_data.stamps[i].pid))
             end

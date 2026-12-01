@@ -18,6 +18,8 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
     wire tmc_valid;
     wire split_valid;
     wire sjoin_valid;
+    // The warp may resume: a WSYNC, a barrier arrival or a FRAG_RELEASE has
+    // drained what it waits for.
     wire wsync_valid;
     wire [NW_WIDTH-1:0] wid;
     tmc_t     tmc;

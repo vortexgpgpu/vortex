@@ -18,9 +18,6 @@
 #include "scheduler.h"
 #include "mem/local_mem.h"
 #include "debug.h"
-#ifdef VX_CFG_EXT_OM_ENABLE
-#include "om/om_core.h"
-#endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 #include <VX_types.h>
 #endif
@@ -49,6 +46,9 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , sched_unlock_out(this)
     , sched_csr_wr_out(this)
     , lsu_drained_in(this, 2)
+#ifdef WARP_START_ENABLE
+    , warp_start_in(this)
+#endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
     , dxa_req_out(this)
 #endif
@@ -56,23 +56,20 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , tex_req_out(this)
     , tex_rsp_in(this)
 #endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-    , om_req_out(this)
-#endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
     , rtu_req_out(this)
     , rtu_rsp_in(this)
 #endif
     , wctl_unit_(new WctlUnit(sched, bar_req_out))
     , csr_unit_(new CsrUnit(core, sched, core_perf, sched_csr_wr_out))
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    , frag_order_(new FragOrder())
+#endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
     , dxa_unit_(new DxaUnit(core, dxa_req_out, kBusMergeDelay))
 #endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
     , tex_unit_(new TexUnit(core, tex_req_out, kBusMergeDelay))
-#endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-    , om_unit_(new OmUnit(core, om_req_out))
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
     , rtu_unit_(new RtuUnit(core, rtu_req_out, rtu_window_, kBusMergeDelay))
@@ -82,6 +79,16 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
 	for (auto& input : Inputs) {
 		input.set_registered_ready(true);
 	}
+#ifdef WARP_START_ENABLE
+  warp_start_in.bind(this, &SfuUnit::on_warp_start);
+#endif
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  wctl_unit_->set_frag_order(frag_order_.get());
+  csr_unit_->set_frag_order(frag_order_.get());
+#endif
+#ifdef VX_SIMX_TEX_DESC
+  csr_unit_->set_tex_desc(&tex_desc_);
+#endif
 }
 
 // Cycles from processing to the output: the result buffer and the PE
@@ -168,6 +175,13 @@ void SfuUnit::on_tick() {
     csr_unit_->write_fflags(wr.wid, wr.fflags);
     fflags_in.pop();
   }
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // A primitive-order grant resumes its warp through a register.
+  for (uint32_t wid : frag_order_->tick(frag_starts_)) {
+    warp_ctl_out.send(WarpCtl(wid, WarpCtl::RELEASE), 1);
+  }
+  frag_starts_.clear();
+#endif
 
 #ifdef VX_CFG_EXT_RTU_ENABLE
   // Drain RTU rsps. Two flavors, both completing the warp's parked WAIT
@@ -272,35 +286,6 @@ void SfuUnit::on_tick() {
 			// stage and nothing to sequence -- one request, one response.
 			if (!tex_unit_->process(trace, b))
 				continue; // backpressure — leave trace in input, retry next cycle
-			input.pop();
-			continue;
-		}
-#endif
-
-#ifdef VX_CFG_EXT_OM_ENABLE
-		// vx_om_export: one packet for the whole warp. Each lane holds its aperture
-		// address, colour and depth in registers -- no window read, no sub-pixel
-		// loop. The address stays UNDECODED: recovering (x, y, face) needs the
-		// aperture DCRs, which are cluster state, so OmCore does it (the SimX
-		// counterpart of VX_om_ingress).
-		if (std::get_if<OmType>(&trace->op_type)) {
-			// Every stall check must come BEFORE the export: process_export SENDS the
-			// fragment, and a uop that cannot retire stays at the head of the input
-			// queue and is re-run next cycle. Testing `output` afterwards exported the
-			// same fragment twice — invisible for a plain colour or depth write, which
-			// is idempotent, but a blend reads the destination first, so the second
-			// fragment blended the pixel against itself.
-			if (output.full())
-				continue;
-			auto omArgs = std::get<IntrOmArgs>(trace->instr_ptr->get_args());
-			// A multi-beat record retires one uop per beat but completes once: the
-			// staging beat carries no mask and only occupies the issue slot.
-			if (omArgs.export_mask != 0) {
-				if (!om_unit_->process_export(trace, omArgs.export_mask)) {
-					continue;   // OM back-pressure — nothing was sent; retry
-				}
-			}
-			this->send_out(b, trace, 1, PE_OTHER);
 			input.pop();
 			continue;
 		}
@@ -463,7 +448,7 @@ void SfuUnit::on_tick() {
 				if (*wctl_p == WctlType::WSYNC) {
 					if (!pending_alm_empty_.at(trace->wid))
 						continue; // wait for the warp's prior instrs to retire
-				} else if (*wctl_p == WctlType::BAR && !bar_arrive) {
+				} else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
 					if (!this->mem_drained(trace->wid))
 						continue;
 				}
@@ -478,6 +463,12 @@ void SfuUnit::on_tick() {
       bar_arrive_.at(b).trace = nullptr;
     } else if (std::get_if<WctlType>(&trace->op_type)) {
       release_warp = wctl_unit_->process(trace, &ctl);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+      // an exiting warp releases the primitive-order ticket it still holds
+      if (ctl.op == WarpCtl::EXIT) {
+        frag_order_->exit(trace->wid);
+      }
+#endif
     } else if (is_csr) {
       csr_unit_->process(trace);
       csr_read_done_.at(b) = nullptr;
@@ -528,8 +519,9 @@ void SfuUnit::on_tick() {
 	}
 }
 
+// The primitive-order merge and the RTU's warp-start watch step every cycle.
 bool SfuUnit::busy() const {
-  return false;
+  return VX_CFG_EXT_RASTER_ENABLED != 0 || VX_CFG_EXT_RTU_ENABLED != 0;
 }
 
 void SfuUnit::on_reset() {
@@ -542,10 +534,32 @@ void SfuUnit::on_reset() {
   bar_arrive_.fill(BarArrive{});
   lsu_drained_ = true;
   pending_alm_empty_.fill(true);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  frag_order_->reset();
+  frag_starts_.clear();
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  starts_.reset();
+#endif
   for (auto &q : out_pe_) {
     q.clear();
   }
 }
+
+#ifdef WARP_START_ENABLE
+void SfuUnit::on_warp_start(const WarpStart &msg) {
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  starts_.set(msg.wid);
+#endif
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  if (msg.frag) {
+    frag_starts_.push_back(msg);
+  }
+#else
+  __unused(msg.frag);
+#endif
+}
+#endif
 
 SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 	auto& input = Inputs.at(block);
@@ -584,7 +598,7 @@ SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 		if (!bar_arrive && Outputs.at(block).full()) {
 			return RES_NONE;
 		}
-    if (*wctl_p == WctlType::BAR && trace->eop && !lsu_drained_) {
+    if ((*wctl_p == WctlType::BAR || *wctl_p == WctlType::FRAG_RELEASE) && trace->eop && !lsu_drained_) {
       return RES_NONE;
     }
     if (wctl_unit_->is_shared(trace)) {

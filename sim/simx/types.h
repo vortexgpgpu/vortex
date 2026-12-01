@@ -425,6 +425,7 @@ struct IntrLsuArgs {
 #ifdef LSU_WIDE_ENABLE
   uint8_t wide = 0; // a wide load's words per thread (2, 4); width is the slot's (LW, LD)
 #endif
+  uint8_t export_mask = 0; // vx_om_export: bit 0 = colour (rs2), bit 1 = depth (rs3)
 };
 
 inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {
@@ -676,7 +677,9 @@ enum class WctlType {
   JOIN,
   BAR,
   PRED,
-  WSYNC
+  WSYNC,
+  FRAG_WAIT,
+  FRAG_RELEASE
 };
 
 struct IntrWctlArgs {
@@ -694,6 +697,12 @@ inline std::ostream &operator<<(std::ostream &os, const WctlType& type) {
   case WctlType::BAR:    os << "BAR"; break;
   case WctlType::PRED:   os << "PRED"; break;
   case WctlType::WSYNC:  os << "WSYNC"; break;
+  case WctlType::FRAG_WAIT:
+    os << "FRAG_WAIT";
+    break;
+  case WctlType::FRAG_RELEASE:
+    os << "FRAG_RELEASE";
+    break;
   default:
     assert(false);
   }
@@ -724,42 +733,28 @@ inline std::ostream &operator<<(std::ostream &os, const DxaType& type) {
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
 
-enum class TexType { SAMPLE };
+enum class TexType { SAMPLE,
+                     SAMPLE_CMP };
 
 struct IntrTexArgs {
   uint32_t stage : 2;     // texture stage (funct2)
+  uint32_t desc : 1;      // descriptor-mode TEX: the texture at VX_CSR_TEX_DESC (funct2 bit 1)
 };
 
 inline std::ostream &operator<<(std::ostream &os, const TexType& type) {
   switch (type) {
-  case TexType::SAMPLE: os << "TEX"; break;
+  case TexType::SAMPLE:
+    os << "TEX";
+    break;
+  case TexType::SAMPLE_CMP:
+    os << "TEX_CMP";
+    break;
   default: os << "?"; break;
   }
   return os;
 }
 
 #endif
-
-#ifdef VX_CFG_EXT_OM_ENABLE
-
-enum class OmType { EXPORT };
-
-struct IntrOmArgs {
-  // vx_om_export only: bit 0 = colour, bit 1 = depth. A shader emits colour only
-  // (early-Z owns depth), depth only (z-prepass), or both (gl_FragDepth).
-  uint32_t export_mask = 0;
-};
-
-inline std::ostream &operator<<(std::ostream &os, const OmType& type) {
-  switch (type) {
-  case OmType::EXPORT: os << "OM_EXPORT"; break;
-  default: os << "?"; break;
-  }
-  return os;
-}
-
-#endif
-
 
 #ifdef VX_CFG_EXT_RTU_ENABLE
 
@@ -786,6 +781,7 @@ struct IntrGfxwArgs {
   uint32_t slot  : 6;  // hit-window slot ID; GETWF: window start slot
   uint32_t uop   : 4;  // macro-op micro-op index (TRACE/WAIT/GETWF)
   uint32_t count : 4;  // GETWF: number of contiguous slots in the window (1..8)
+  uint32_t pl : 1;     // TRACE: per-lane scene/flags/cull (TRACE.PL)
 };
 
 inline std::ostream &operator<<(std::ostream &os, const GfxwType& type) {
@@ -904,9 +900,6 @@ using OpType = std::variant<
 #ifdef VX_CFG_EXT_TEX_ENABLE
 , TexType
 #endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-, OmType
-#endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 , GfxwType
 #endif
@@ -931,9 +924,6 @@ using IntrArgs = std::variant<
 #ifdef VX_CFG_EXT_TEX_ENABLE
 , IntrTexArgs
 #endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-, IntrOmArgs
-#endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 , IntrGfxwArgs
 #endif
@@ -951,6 +941,12 @@ inline AddrType get_addr_type(uint64_t addr) {
   if (addr >= VX_MEM_IO_BASE_ADDR && addr < VX_MEM_IO_END_ADDR) {
      return AddrType::IO;
   }
+#ifdef VX_CFG_EXT_OM_ENABLE
+  // An OM export is an uncached, posted IO store; the cluster's OM steer peels it.
+  if (addr >= VX_MEM_OM_BASE_ADDR && addr < VX_MEM_OM_END_ADDR) {
+    return AddrType::IO;
+  }
+#endif
   if (VX_CFG_LMEM_ENABLED) {
     if (addr >= VX_MEM_LMEM_BASE_ADDR && (addr-VX_MEM_LMEM_BASE_ADDR) < uint64_t(VX_CFG_LMEM_SIZE)) {
         return AddrType::Shared;
@@ -1162,6 +1158,9 @@ struct MemRsp {
   uint64_t uuid;
   std::shared_ptr<mem_block_t> data;
   std::shared_ptr<const std::vector<uint32_t>> merged_tags; // see MemReq
+  // A store response the device answers itself as memory takes the write
+  // with no cache level: it never crosses the memory port, so the port counters skip it.
+  bool write_ack = false;
 
   MemRsp(uint64_t _tag = 0,
          uint32_t _hart_id = 0,
@@ -1363,6 +1362,21 @@ struct WarpCtl {
 struct FrameKick {
   uint8_t ctx_id;
   uint64_t startup_pc;
+};
+
+// The RTU and the primitive-order merge observe warp starts.
+#if defined(VX_CFG_EXT_RASTER_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE)
+#define WARP_START_ENABLE
+#endif
+
+// A warp the scheduler starts on a program (its active bit rises): from the
+// CTA dispatcher or a wspawn; `frag` when its launch supplied the lanes' words
+// (a fragment wave), which it then carries with its active-lane count.
+struct WarpStart {
+  uint32_t wid;
+  bool frag;
+  uint32_t lanes;
+  std::array<uint32_t, VX_CFG_NUM_THREADS> lane_words;
 };
 
 ///////////////////////////////////////////////////////////////////////////////

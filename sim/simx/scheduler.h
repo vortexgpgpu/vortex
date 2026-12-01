@@ -163,6 +163,13 @@ public:
 
   CtaDispatcher* cta_dispatcher() const { return cta_dispatcher_.get(); }
 
+#ifdef WARP_START_ENABLE
+  // Warp starts (a CTA fire or a wspawn activates the warp), to the SFU for
+  // the RTU and the primitive-order merge; sent where schedule_begin()
+  // activates the warp and delivered a cycle later, through a register.
+  SimEventLink<WarpStart> warp_start_out{this};
+#endif
+
   // ----- Barriers -----
   // Barrier handling lives on BarrierUnit (a child SimObject of Scheduler).
   BarrierUnit& barrier_unit() { return *barrier_unit_; }

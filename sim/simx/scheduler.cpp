@@ -157,6 +157,16 @@ void Scheduler::schedule_begin() {
   for (uint32_t i = 0; i < cta_fire_cnt_; ++i) {
     activate_warp(cta_fire_wids_[i], cta_fire_recs_[i]);
     stalled_warps_.set(cta_fire_wids_[i]);
+#ifdef WARP_START_ENABLE
+    // a launch with a lane payload is a fragment wave
+    const auto &rec = cta_fire_recs_[i];
+    WarpStart start;
+    start.wid = cta_fire_wids_[i];
+    start.frag = rec.has_lane_payload;
+    start.lanes = rec.has_lane_payload ? rec.block_dim[0] : 0;
+    start.lane_words = rec.lane_launch;
+    warp_start_out.send(start);
+#endif
   }
   cta_fire_cnt_ = cta_dispatcher_->step(cta_active_view_, cta_fire_wids_.data(), cta_fire_recs_.data());
 
@@ -170,6 +180,16 @@ void Scheduler::schedule_begin() {
       if (i == wspawn_.wid) {
         continue;
       }
+#ifdef WARP_START_ENABLE
+      if (!active_warps_.test(i)) {
+        WarpStart start;
+        start.wid = i;
+        start.frag = false;
+        start.lanes = 0;
+        start.lane_words = {};
+        warp_start_out.send(start);
+      }
+#endif
       auto& warp = warps_.at(i);
       warp.PC = wspawn_.nextPC;
       warp.tmask.set(0);

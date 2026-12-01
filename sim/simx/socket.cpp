@@ -215,10 +215,13 @@ public:
     // Translates the unit caches' and DXA's memory ports between them and the
     // socket memory arbiter, so those caches are virtually tagged. Each
     // response leaves through a registered stage, and a new miss is held a
-    // cycle in a park stage before it allocates; its clients only read.
+    // cycle in a park stage before it allocates. The rtcache writes a trace's
+    // spill record, so with the RTU a parked request keeps its data; no
+    // client forwards a flush token, so none is ordered behind the parks.
     snprintf(sname, 100, "%s-unit_mmu", name.c_str());
     unit_mmu_ = Mmu::Create(sname, UMMU_NUM_REQS, VX_CFG_UTLB_SIZE,
-                            simobject_->unit_tlb_client(), false, true, false, true);
+                            simobject_->unit_tlb_client(), false, true,
+                            VX_CFG_EXT_RTU_ENABLED != 0, true, false, false);
 #endif
 
     // find overlap
@@ -466,6 +469,11 @@ public:
       return tex_core_->dcr_write(addr, value);
     }
 #endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    if (addr >= VX_DCR_RTU_STATE_BEGIN && addr < VX_DCR_RTU_STATE_END) {
+      return rtu_core_->dcr_write(addr, value);
+    }
+#endif
     for (auto& core : cores_) {
       int ret = core->dcr_write(addr, value);
       if (ret != 0)
@@ -496,7 +504,11 @@ public:
   void icache_flush_begin() { icaches_->flush_begin(); }
   bool icache_flush_done() const { return icaches_->flush_done(); }
 #ifdef VX_CFG_EXT_TEX_ENABLE
-  void tcache_flush_begin() { tcache_->flush_begin(); }
+  void tcache_flush_begin() {
+    tcache_->flush_begin();
+    // the descriptor cache holds tcache-read state too
+    tex_core_->desc_flush();
+  }
   bool tcache_flush_done() const { return tcache_->flush_done(); }
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
@@ -521,10 +533,12 @@ public:
     unit_mmu_->set_satp(satp);
   #ifdef VX_CFG_EXT_TEX_ENABLE
     tcache_->invalidate();
-  #endif
-  #ifdef VX_CFG_EXT_RTU_ENABLE
+    // a satp commit flushes the tcache, which empties the descriptor slots too
+    tex_core_->desc_flush();
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
     rtcache_->invalidate();
-  #endif
+#endif
   }
 #endif
 
