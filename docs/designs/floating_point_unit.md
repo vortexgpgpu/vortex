@@ -600,11 +600,14 @@ for `R` cycles, taking its tag on the first, and its result leaves with its
 last batch: `R - 1` cycles after the first, plus the shared latency and the
 one-cycle batch select. Every other operation takes the `_F32` latencies.
 
-The commit arbiter's fixed priority puts the FPU first, then the ALU, LSU,
-SFU and TCU. A result that waited behind ALU or LSU results would hold its tag
-for the whole wait, and with two tags the FPU's issue stalls behind the most
-plentiful results in the core. Ranking the FPU first costs the other units
-little: the tags bound the FPU's results to two per round trip.
+The commit arbiter puts the FPU first and grants the ALU, LSU, SFU and TCU
+round-robin behind it. A result that waited behind ALU or LSU results would
+hold its tag for the whole wait, and with two tags the FPU's issue stalls
+behind the most plentiful results in the core. Ranking the FPU first costs the
+other units little: the tags bound the FPU's results to two per round trip.
+The other units have no such bound, so they take turns: under a fixed order a
+slice whose ALU and LSU results fill every beat starves its SFU and TCU, and
+their results back up into the lane gathers they share with the other slices.
 
 ---
 

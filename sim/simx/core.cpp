@@ -54,6 +54,16 @@
 
 using namespace vortex;
 
+// The commit arbiter's inputs: the FPU, then the units it grants round-robin
+// (VX_commit_slice).
+static constexpr FUType kCommitInputs[] = {
+  FUType::FPU, FUType::ALU, FUType::LSU, FUType::SFU,
+#ifdef VX_CFG_EXT_TCU_ENABLE
+  FUType::TCU,
+#endif
+};
+static constexpr uint32_t kNumCommitInputs = sizeof(kCommitInputs) / sizeof(kCommitInputs[0]);
+
 // Units whose output channel already holds every register ahead of the commit
 // arbiter except the lane gather's.
 static bool commit_single_hop(uint32_t fu) {
@@ -502,6 +512,7 @@ public:
     for (auto& holds : gather_holds_) {
       std::fill(holds.begin(), holds.end(), GatherHold());
     }
+    commit_rr_.assign(VX_CFG_ISSUE_WIDTH, kNumCommitInputs - 2);
 
     std::fill(ibuf_inflight_.begin(), ibuf_inflight_.end(), 0);
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
@@ -1120,27 +1131,25 @@ public:
     }
 
     // process completed instructions: one beat per issue slice per cycle,
-    // granted fixed-priority: the FPU first, then ALU, LSU, SFU and TCU.
-    // Without a lane gather an FPU result keeps its tag until granted, and the
-    // FPU has few, so waiting behind ALU or LSU results would stall its issue.
-    // The same tags bound the beats the FPU can take.
+    // granted to the FPU first, then round-robin over the ALU, LSU, SFU and
+    // TCU. Without a lane gather an FPU result keeps its tag until granted,
+    // and the FPU has few, so waiting behind ALU or LSU results would stall
+    // its issue; the same tags bound the beats the FPU can take. The other
+    // units have no such bound, and a fixed order among them lets a saturated
+    // slice starve its lowest units for thousands of cycles.
     //
     // A narrow unit's lane gather holds the passes of one SIMD slice of an
     // instruction and commits them in the beat of the pass that completes the
     // slice. Taking a pass into the hold costs no beat; a hold that the next
     // result does not continue leaves in a beat of its own, ahead of that
     // result.
-    static constexpr FUType kCommitPrio[] = {
-      FUType::FPU, FUType::ALU, FUType::LSU, FUType::SFU,
-    #ifdef VX_CFG_EXT_TCU_ENABLE
-      FUType::TCU,
-    #endif
-    };
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       auto& holds = gather_holds_.at(iw);
       SimPortIn<instr_trace_t*>* granted = nullptr;
       FUType granted_fu = FUType::ALU;
-      for (auto fu : kCommitPrio) {
+      SimPortIn<instr_trace_t*>* cands[kNumCommitInputs] = {};
+      for (uint32_t k = 0; k < kNumCommitInputs; ++k) {
+        auto fu = kCommitInputs[k];
         // Without a lane-gather stage the FPU response port, one block per
         // issue slot, feeds the arbiter: a result holds its FPU tag until
         // granted.
@@ -1163,9 +1172,21 @@ public:
             continue;
           }
         }
-        if (!granted) {
-          granted = &queue;
-          granted_fu = fu;
+        cands[k] = &queue;
+      }
+      if (cands[0]) {
+        granted = cands[0];
+        granted_fu = kCommitInputs[0];
+      } else {
+        constexpr uint32_t n = kNumCommitInputs - 1;
+        for (uint32_t d = 1; d <= n; ++d) {
+          uint32_t j = (commit_rr_.at(iw) + d) % n;
+          if (cands[1 + j]) {
+            granted = cands[1 + j];
+            granted_fu = kCommitInputs[1 + j];
+            commit_rr_.at(iw) = j;
+            break;
+          }
         }
       }
       if (!granted)
@@ -1512,6 +1533,7 @@ private:
     }
   };
   std::vector<std::vector<GatherHold>> gather_holds_; // [iw][fu]
+  std::vector<uint32_t> commit_rr_; // [iw] last granted of the round-robin units
 
   std::vector<Arbiter> ibuffer_arbs_;
 

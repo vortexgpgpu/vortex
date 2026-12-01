@@ -38,10 +38,13 @@ module VX_commit_slice import VX_gpu_pkg::*; #(
     wire [NUM_EX_UNITS-1:0][PER_ISSUE_WARPS+OUT_DATAW-1:0] data_in;
     wire [NUM_EX_UNITS-1:0]            ready_in;
 
-    // Fixed priority: the FPU first, then the other units in EX order (ALU,
-    // LSU, SFU, TCU). Without a lane gather an FPU result keeps its tag until
-    // granted, and the FPU has few, so a wait behind ALU or LSU results would
-    // stall its issue. The same tags bound the beats the FPU can take.
+    // The FPU first, then the other units (ALU, LSU, SFU, TCU) round-robin.
+    // Without a lane gather an FPU result keeps its tag until granted, and the
+    // FPU has few, so a wait behind ALU or LSU results would stall its issue;
+    // the same tags bound the beats the FPU can take. The other units have no
+    // such bound: under a fixed order a slice saturated by its higher units
+    // starves its lower ones, whose results then back up into the lane gathers
+    // they share with the other slices and stall those slices' results too.
     //
     // Decoded ahead of the output register so each warp's release reads
     // its own flop.
@@ -56,22 +59,63 @@ module VX_commit_slice import VX_gpu_pkg::*; #(
         assign commit_if[j].ready = ready_in[ARB_IDX];
     end
 
-    VX_stream_arb #(
-        .NUM_INPUTS (NUM_EX_UNITS),
-        .DATAW      (PER_ISSUE_WARPS + OUT_DATAW),
-        .ARBITER    ("P"),
-        .OUT_BUF    (1)
-    ) commit_arb (
-        .clk        (clk),
-        .reset      (reset),
-        .valid_in   (valid_in),
-        .ready_in   (ready_in),
-        .data_in    (data_in),
-        .data_out   ({commit_eop_wis, commit_arb_if.data}),
-        .valid_out  (commit_arb_if.valid),
-        .ready_out  (commit_arb_if.ready),
-        `UNUSED_PIN (sel_out)
-    );
+    localparam ARB_DATAW = PER_ISSUE_WARPS + OUT_DATAW;
+
+    if (`VX_CFG_EXT_F_ENABLED != 0) begin : g_fpu_first
+        wire                 rest_valid, rest_ready;
+        wire [ARB_DATAW-1:0] rest_data;
+
+        VX_stream_arb #(
+            .NUM_INPUTS (NUM_EX_UNITS - 1),
+            .DATAW      (ARB_DATAW),
+            .ARBITER    ("R"),
+            .OUT_BUF    (0)
+        ) rest_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .valid_in   (valid_in[NUM_EX_UNITS-1:1]),
+            .ready_in   (ready_in[NUM_EX_UNITS-1:1]),
+            .data_in    (data_in[NUM_EX_UNITS-1:1]),
+            .data_out   (rest_data),
+            .valid_out  (rest_valid),
+            .ready_out  (rest_ready),
+            `UNUSED_PIN (sel_out)
+        );
+
+        VX_stream_arb #(
+            .NUM_INPUTS (2),
+            .DATAW      (ARB_DATAW),
+            .ARBITER    ("P"),
+            .OUT_BUF    (1)
+        ) commit_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .valid_in   ({rest_valid, valid_in[0]}),
+            .ready_in   ({rest_ready, ready_in[0]}),
+            .data_in    ({rest_data,  data_in[0]}),
+            .data_out   ({commit_eop_wis, commit_arb_if.data}),
+            .valid_out  (commit_arb_if.valid),
+            .ready_out  (commit_arb_if.ready),
+            `UNUSED_PIN (sel_out)
+        );
+    end else begin : g_no_fpu
+        VX_stream_arb #(
+            .NUM_INPUTS (NUM_EX_UNITS),
+            .DATAW      (ARB_DATAW),
+            .ARBITER    ("R"),
+            .OUT_BUF    (1)
+        ) commit_arb (
+            .clk        (clk),
+            .reset      (reset),
+            .valid_in   (valid_in),
+            .ready_in   (ready_in),
+            .data_in    (data_in),
+            .data_out   ({commit_eop_wis, commit_arb_if.data}),
+            .valid_out  (commit_arb_if.valid),
+            .ready_out  (commit_arb_if.ready),
+            `UNUSED_PIN (sel_out)
+        );
+    end
 
     // notify scheduler
     wire [PER_ISSUE_WARPS-1:0] committed_wis_n = commit_arb_if.valid ? commit_eop_wis : '0;
