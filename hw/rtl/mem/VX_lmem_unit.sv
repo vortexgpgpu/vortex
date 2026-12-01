@@ -707,12 +707,17 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         reg [NUM_BANKS-1:0][WORD_WIDTH-1:0] dma_rsp_hold_data_r;
         reg                                 dma_rsp_hold_valid_r;
         wire dma_rsp_consumed = dma_rd_if.rsp_valid && dma_rd_if.rsp_ready;
-        always @(posedge clk) begin
+        wire dma_rsp_hold_set = dma_rd_if.rsp_valid && ~dma_rsp_hold_valid_r;
+    `ifdef ASIC
+        wire dma_hold_clk;
+        VX_clockgate dma_hold_cg (.clk_in (clk), .en (reset || dma_rsp_consumed || dma_rsp_hold_set), .clk_out (dma_hold_clk));
+    `endif
+        always @(posedge `GATED_CLK(clk, dma_hold_clk)) begin
             if (reset) begin
                 dma_rsp_hold_valid_r <= 1'b0;
             end else if (dma_rsp_consumed) begin
                 dma_rsp_hold_valid_r <= 1'b0;
-            end else if (dma_rd_if.rsp_valid && ~dma_rsp_hold_valid_r) begin
+            end else if (dma_rsp_hold_set) begin
                 dma_rsp_hold_data_r  <= per_bank_rdata_dma;
                 dma_rsp_hold_valid_r <= 1'b1;
             end

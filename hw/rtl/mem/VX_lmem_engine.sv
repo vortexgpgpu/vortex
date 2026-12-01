@@ -284,7 +284,18 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     assign s1_free  = ~s1_valid || s1_release;
     wire   s1_load  = s0_valid && s1_free;
 
-    always @(posedge clk) begin
+    // S1 control changes on a load, a pass, a release and the cycle after a
+    // pass; S1's request fields load only with the request.
+    wire s1_ctl_upd = s1_load || pass_fire || s1_release || ~s1_ready;
+`ifdef ASIC
+    wire s1_ctl_clk, s1_data_clk;
+    VX_clockgate s1_ctl_cg (.clk_in (clk), .en (reset || s1_ctl_upd), .clk_out (s1_ctl_clk));
+    VX_clockgate s1_data_cg (.clk_in (clk), .en (s1_load), .clk_out (s1_data_clk));
+`else
+    `UNUSED_VAR (s1_ctl_upd)
+`endif
+
+    always @(posedge `GATED_CLK(clk, s1_ctl_clk)) begin
         if (reset) begin
             s1_valid <= 1'b0;
         end else if (s1_load) begin
@@ -297,6 +308,18 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             s1_last      <= s0_one_pass;
             s1_winners   <= s0_first;
             s1_pending   <= s0_mask;
+        end else if (pass_fire) begin
+            s1_ready     <= 1'b0;
+            s1_pending   <= s1_pending & ~served;
+        end else if (~s1_ready) begin
+            s1_ready     <= 1'b1;
+            s1_last      <= last_n;
+            s1_winners   <= winners_n;
+        end
+    end
+
+    always @(posedge `GATED_CLK(clk, s1_data_clk)) begin
+        if (s1_load) begin
             s1_block     <= s0_block;
             s1_rw        <= s0_rw;
             s1_read      <= s0_read;
@@ -307,13 +330,6 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             s1_tag       <= s0_tag;
             s1_same_bank <= s0_same_bank;
             s1_same_word <= s0_same_word;
-        end else if (pass_fire) begin
-            s1_ready     <= 1'b0;
-            s1_pending   <= s1_pending & ~served;
-        end else if (~s1_ready) begin
-            s1_ready     <= 1'b1;
-            s1_last      <= last_n;
-            s1_winners   <= winners_n;
         end
     end
 
