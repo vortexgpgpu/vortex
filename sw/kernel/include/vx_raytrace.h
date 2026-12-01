@@ -18,9 +18,9 @@
 // — an intersection shader's hit distance and hitAttribute — rides the operands
 // of the instruction that hands it back.
 //
-// The callback-side helpers ride funct3 = 6 (funct2: 0 = cb_ret / continue,
-// 2 = GETWF FP read, 3 = GETW GP read); the per-trace path (vx_rt_wtrace /
-// vx_rt_wait, further down) rides funct3 = 7.
+// The callback-side helpers ride funct3 = 6 (funct2: 0 = continue, 2 = GETWF FP
+// read, 3 = GETW GP read); the per-trace path (vx_rt_wtrace / vx_rt_wait, further
+// down) rides funct3 = 7.
 
 #pragma once
 
@@ -61,20 +61,6 @@ uintptr_t vx_rt_get_payload(uint32_t tok) {
   return ptr;
 }
 
-// vx_rt_cb_ret — release the lane's parked context in the RTU with one of
-// VX_RT_CB_{ACCEPT,IGNORE,TERMINATE}, handing back the intersection shader's
-// computed hit distance and attribute in the same instruction. The callback
-// dispatcher (mtvec-registered) calls this once it has decided the candidate
-// hit's fate, then exits via `mret` to resume the post-vx_rt_wait PC. The
-// dispatcher's tmask was narrowed at trap entry to only-yielded-lanes and is
-// restored by `mret` from the saved tmask CSR.
-//
-// CUSTOM1 / funct3=6 / sub-op=0 / R4-type. rs1 = action, rs2 = t (FP),
-// rs3 = hit attribute (GP); no rd. An IGNORE ignores t/attr.
-#define vx_rt_cb_ret(action, t, attr) \
-  __asm__ volatile (".insn r4 %0, 6, 0, x0, %1, %2, %3" \
-      :: "i"(RISCV_CUSTOM1), "r"(action), "f"(t), "r"(attr) : "memory")
-
 // Mark a function as the RTU callback dispatcher. The compiler should emit it
 // as a normal extern-"C" function; the dispatcher is responsible for exiting
 // via `mret` (e.g. by tail-calling a small `mret` stub or finishing with
@@ -91,10 +77,13 @@ uintptr_t vx_rt_get_payload(uint32_t tok) {
 // Warp-scoped single-issue trace: the per-slot marshalling collapses to one
 // trace + one wait. Encoding lives at CUSTOM1 / funct3 = 7:
 //
-//   funct2 = 0  vx_rt_wtrace      R-type macro-op; rd = handle, rs1 = lane-packed
+//   funct2 = 0  vx_rt_wtrace     R-type macro-op; rd = handle, rs1 = lane-packed
 //                                config, ray window = f0..f7
 //   funct2 = 1  vx_rt_wait       R-type macro-op; rd = status, rs1 = handle;
 //                                HW writes t/u/v -> f0..f2, IDs -> t3..t5
+//   funct2 = 2  vx_rt_wtrace_pl  R4-type macro-op; as vx_rt_wtrace, with each
+//                                lane's flags|cull in rs2 and scene in rs3
+//                                (XLEN wide)
 // ===========================================================================
 
 // Per-thread ray geometry — the divergent operand that rides the f0..f7
@@ -153,11 +142,17 @@ _Static_assert(offsetof(vx_hit_t, instance_custom) == 6 * sizeof(float), "vx_hit
 // across the warp's lanes, and the f0..f7 ray window is per-lane.
 //   scene_ptr / payload_ptr / ray_flags / cull_mask : per-trace warp-uniform
 //     config, lane-packed into one register via an IMPLICIT vx_wgather
-//     (lane1=scene, lane2=payload, lane3=flags|cull) — pure register
-//     domain, no memory traffic; hoists out of a bounce loop when invariant.
+//     (lane1=scene, lane2=payload, lane3=flags|cull) — pure register domain,
+//     no memory traffic; hoists out of a bounce loop when invariant.
 //   ray : the per-thread geometry, pinned into the f0..f7 caller-saved window.
 // Returns the async ray handle in rd. Non-blocking: the RTU traverses
-// while the kernel runs independent work; vx_rt_wait is the sync point.
+// while the kernel runs independent work; vx_rt_wait is the sync point. A warp
+// may hold up to VX_CFG_RTU_TRACE_DEPTH open traces; a trace beyond that waits
+// at issue until one of the warp's own traces has been consumed.
+// Contract: every lane that traces reads its terminal status (vx_rt_wait until
+// a DONE_* status). A trace consumed by none of its lanes stays open, holding
+// one of its warp's entries, until the warp starts its next program; the RTU
+// then flushes it (and counts it in VX_CSR_MPM_RTU_LEAKS).
 static inline __attribute__((always_inline))
 uint32_t vx_rt_wtrace(uintptr_t scene_ptr, uintptr_t payload_ptr,
                      uint32_t ray_flags, uint32_t cull_mask,
@@ -190,6 +185,37 @@ uint32_t vx_rt_wtrace(uintptr_t scene_ptr, uintptr_t payload_ptr,
     : [op]"i"(RISCV_CUSTOM1), [cfg]"r"(cfg_reg),
       "f"(r0), "f"(r1), "f"(r2), "f"(r3),
       "f"(r4), "f"(r5), "f"(r6), "f"(r7));
+  return handle;
+}
+
+// vx_rt_wtrace_pl — vx_rt_wtrace whose scene, flags and cull mask may differ per
+// lane. They ride rs2 (flags|cull) and rs3 (scene) of the same instruction, at
+// the cost of more bus beats (flags|cull plus the scene's XLEN/32 words); only
+// the payload pointer stays warp-uniform. The scene is XLEN wide, as in the
+// warp-uniform form.
+static inline __attribute__((always_inline))
+uint32_t
+vx_rt_wtrace_pl(uintptr_t scene_ptr, uintptr_t payload_ptr,
+                uint32_t ray_flags, uint32_t cull_mask,
+                const vx_ray_t *ray) {
+  uint32_t flags_cull = (ray_flags & 0xffffu) | (cull_mask << 16);
+  size_t cfg = vx_wgather(0u, 0u, payload_ptr, 0u);
+  register float r0 __asm__("f0") = ray->origin[0];
+  register float r1 __asm__("f1") = ray->origin[1];
+  register float r2 __asm__("f2") = ray->origin[2];
+  register float r3 __asm__("f3") = ray->dir[0];
+  register float r4 __asm__("f4") = ray->dir[1];
+  register float r5 __asm__("f5") = ray->dir[2];
+  register float r6 __asm__("f6") = ray->tmin;
+  register float r7 __asm__("f7") = ray->tmax;
+  uint32_t handle;
+  register size_t cfg_reg __asm__("x31") = cfg;
+  __asm__ volatile(".insn r4 %[op], 7, 2, %[hnd], %[cfg], %[fc], %[sc]"
+                   : [hnd] "=r"(handle)
+                   : [op] "i"(RISCV_CUSTOM1), [cfg] "r"(cfg_reg),
+                     [fc] "r"(flags_cull), [sc] "r"(scene_ptr),
+                     "f"(r0), "f"(r1), "f"(r2), "f"(r3),
+                     "f"(r4), "f"(r5), "f"(r6), "f"(r7));
   return handle;
 }
 
@@ -244,21 +270,11 @@ uint32_t vx_rt_wait(uint32_t handle, vx_hit_t* hit) {
 }
 
 // Loop condition of the candidate-return traversal: true while this lane must
-// keep proceeding (rayQueryProceedEXT semantics), false once it reaches a
-// terminal (DONE_HIT / DONE_MISS).
-//
-// It covers two cases. YIELD_ANYHIT / YIELD_PROC — the lane has a candidate to
-// service, so the loop body reads it and decides an action. PENDING — the lane
-// is still traversing and has NO candidate this iteration: the hardware yielded
-// a batch that covers only some lanes (e.g. divergent-SBT reformation groups
-// candidates by shader). A PENDING lane stays in the loop (it must not exit on
-// stale data) and whatever action it computes is ignored by the RTU, which only
-// applies actions to lanes with a pending candidate. Use vx_rt_sts_has_candidate
-// when the loop body must distinguish the two.
+// keep proceeding (rayQueryProceedEXT semantics) -- it has a candidate to
+// service (YIELD_ANYHIT / YIELD_PROC) -- false once it reaches a terminal
+// (DONE_HIT / DONE_MISS).
 static inline int vx_rt_sts_is_yield(uint32_t status) {
-  return (status == VX_RT_STS_YIELD_ANYHIT)
-      || (status == VX_RT_STS_YIELD_PROC)
-      || (status == VX_RT_STS_PENDING);
+  return (status == VX_RT_STS_YIELD_ANYHIT) || (status == VX_RT_STS_YIELD_PROC);
 }
 
 // True only when this lane actually has a candidate to shade this iteration.
@@ -266,8 +282,8 @@ static inline int vx_rt_sts_has_candidate(uint32_t status) {
   return (status == VX_RT_STS_YIELD_ANYHIT) || (status == VX_RT_STS_YIELD_PROC);
 }
 
-// vx_rt_continue — resume traversal for a returned candidate. Hands back the
-// per-lane action (VX_RT_CB_{ACCEPT,IGNORE,TERMINATE}) together with the hit
+// vx_rt_continue — resume traversal for the candidate trace `handle` returned.
+// Hands back the per-lane action (VX_RT_CB_{ACCEPT,IGNORE,TERMINATE}) with the hit
 // distance and attribute an intersection shader computed for it, then blocks on
 // the next response and returns its status + hit window, exactly like
 // vx_rt_wait. `t`/`attr` ride the CONTINUE operands, so the candidate's verdict
@@ -287,9 +303,10 @@ static inline __attribute__((always_inline))
 uint32_t vx_rt_continue(uint32_t handle, uint32_t action, float t, uint32_t attr,
                         vx_hit_t* hit) {
   // CONTINUE: CUSTOM1 / funct3=6 / sub-op=0 / R4-type.
-  // rs1 = action, rs2 = t (FP), rs3 = attr (GP); no rd.
-  __asm__ volatile (".insn r4 %0, 6, 0, x0, %1, %2, %3"
-      :: "i"(RISCV_CUSTOM1), "r"(action), "f"(t), "r"(attr) : "memory");
+  // rs1 = action | handle << VX_RT_CB_HANDLE_SHIFT, rs2 = t (FP), rs3 = attr
+  // (GP); no rd.
+  uint32_t verdict = action | (handle << VX_RT_CB_HANDLE_SHIFT);
+  __asm__ volatile(".insn r4 %0, 6, 0, x0, %1, %2, %3" ::"i"(RISCV_CUSTOM1), "r"(verdict), "f"(t), "r"(attr) : "memory");
   return vx_rt_wait(handle, hit);
 }
 

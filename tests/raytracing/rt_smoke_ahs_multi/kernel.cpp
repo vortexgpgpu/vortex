@@ -14,7 +14,7 @@
 // RTU multi-candidate any-hit smoke kernel: every lane of the warp traces the
 // same ray and ACCEPTs only its target primitive, IGNOREing every other
 // candidate, so the lanes' walks diverge -- some end early, others keep being
-// offered candidates (and read PENDING while they wait on the others).
+// offered candidates.
 
 #include <vx_spawn2.h>
 #include <vx_raytrace.h>

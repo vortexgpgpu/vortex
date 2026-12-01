@@ -355,50 +355,63 @@ inline void world_to_object(const float otw[12], float wto[12]) {
 // bytes the device walker consumes, so the host builder
 // and the device share one format. A single triangle yields a one-leaf scene
 // (root IS the leaf); two or more triangles build a real binned-SAH internal-
-// node hierarchy with quantized child AABBs (detail::BvhBuilder). Returns false
-// for empty input or a scene that exceeds the walker's pre-fetch budget.
+// node hierarchy with quantized child AABBs (detail::BvhBuilder). The root sits
+// at RTU_BVH_BLAS_ROOT_OFF, so the scene can also serve as a BLAS an instance
+// names by address. Returns false for empty input or a scene that exceeds the
+// walker's pre-fetch budget.
+namespace detail {
+
 template <uint32_t W>
-inline bool build_bvh_scene(const host_bvh_t& src,
-                            std::vector<uint8_t>& out_scene,
-                            uint64_t& out_root_offset) {
+inline bool build_blas_image(const host_bvh_t &src, std::vector<uint8_t> &out) {
   static_assert(W == 4 || W == 6, "CW-BVH width must be 4 or 6");
   if (src.tri_count == 0 || src.tris == nullptr)
     return false;
-
   const uint32_t scene_kind = (W == 6) ? RTU_SCENE_KIND_BVH6 : RTU_SCENE_KIND_BVH4;
+  const uint32_t root_slot = (W == 6) ? RTU_BVH_NODE6_BYTES : RTU_BVH_NODE4_BYTES;
 
-  // Reserve the 16 B scene header; nodes/leaves are appended after it in
-  // post-order (children before parents), so the root is the last node and
-  // all child_offsets are absolute from the scene base.
-  out_scene.assign(RTU_BVH_SCENE_HDR_BYTES, 0);
-
-  detail::BvhBuilder builder(src.tris, src.geometry_index, W, out_scene);
-  uint32_t root_off = builder.build(src.tri_count);
-  if (root_off == UINT32_MAX) {       // exceeded RTU_BVH_MAX_SCENE_BYTES
-    out_scene.clear();
+  // Header, then the root's slot; the rest is appended in post-order (children
+  // before parents), so the root is built last and moved into its slot. Nothing
+  // but the header refers to the root.
+  out.assign(RTU_BVH_BLAS_ROOT_OFF + root_slot, 0);
+  BvhBuilder builder(src.tris, src.geometry_index, W, out);
+  uint32_t built = builder.build(src.tri_count);
+  if (built == UINT32_MAX) { // exceeded RTU_BVH_MAX_SCENE_BYTES
+    out.clear();
     return false;
   }
+  std::memmove(out.data() + RTU_BVH_BLAS_ROOT_OFF, out.data() + built, out.size() - built);
+  out.resize(built);
 
-  // Scene header: root offset, scene_kind, scene_bytes
-  // (total serialized size — sizes the RTU pre-fetch),
-  // leaf_count (diagnostic = tri_count, since leaves are single-triangle).
-  uint32_t hdr[4] = { root_off, scene_kind,
-                      (uint32_t)out_scene.size(), src.tri_count };
-  std::memcpy(out_scene.data(), hdr, sizeof(hdr));
+  uint32_t hdr[4] = {RTU_BVH_BLAS_ROOT_OFF, scene_kind,
+                     (uint32_t)out.size(), src.tri_count};
+  std::memcpy(out.data(), hdr, sizeof(hdr));
+  return true;
+}
 
-  out_root_offset = root_off;
+} // namespace detail
+
+template <uint32_t W>
+inline bool build_bvh_scene(const host_bvh_t &src,
+                            std::vector<uint8_t> &out_scene,
+                            uint64_t &out_root_offset) {
+  if (!detail::build_blas_image<W>(src, out_scene)) {
+    return false;
+  }
+  out_root_offset = RTU_BVH_BLAS_ROOT_OFF;
   return true;
 }
 
 // ── Host TLAS (two-level) builder ───────────────────────────────────────
 //
 // Transcode a two-level acceleration structure into the CW-BVH<W> byte layout:
-// a root LEAF_INST leaf holding one instance record per instance, each pointing
-// (blas_root_byte_offset) at a per-geometry BLAS sub-tree built by
-// detail::BvhBuilder. The walker descends the LEAF_INST leaf, applies each
-// instance's inverse transform, and traverses the referenced BLAS in object
-// space. Distinct BLAS geometries are emitted once and may be shared
-// by several instances. Returns false on empty input or pre-fetch-budget
+// a root LEAF_INST leaf holding one instance record per instance, each naming
+// a per-geometry BLAS built by detail::build_blas_image. The walker descends
+// the LEAF_INST leaf, applies each instance's inverse transform, and traverses
+// the named BLAS in object space. Distinct BLAS geometries are emitted once,
+// RTU_BVH_BLAS_ALIGN aligned after the TLAS, and may be shared by several
+// instances. A record names its BLAS by device address, which is not known
+// until the image has a buffer: until relocate_tlas_scene() it holds the BLAS's
+// offset in the image. Returns false on empty input or pre-fetch-budget
 // overflow.
 template <uint32_t W>
 inline bool build_tlas_scene(const host_tlas_t& src,
@@ -412,36 +425,34 @@ inline bool build_tlas_scene(const host_tlas_t& src,
   const uint32_t scene_kind = (W == 6) ? RTU_SCENE_KIND_BVH6 : RTU_SCENE_KIND_BVH4;
 
   // Layout: [16 B scene header][LEAF_INST leaf: 16 B header + N*64 B instances]
-  //         [BLAS sub-trees...]. The instance leaf is the root (offset 16); its
-  // records' blas_root fields are patched once each BLAS root offset is known.
-  const uint32_t root_off   = RTU_BVH_SCENE_HDR_BYTES;
-  const uint32_t insts_off  = root_off + RTU_BVH_LEAF_HDR_BYTES;
-  const uint32_t blas_start = insts_off + src.instance_count * RTU_BVH_INSTANCE_STRIDE;
+  //         [BLAS images...]. The instance leaf is the root (offset 16).
+  const uint32_t root_off = RTU_BVH_SCENE_HDR_BYTES;
+  const uint32_t insts_off = root_off + RTU_BVH_LEAF_HDR_BYTES;
+  const uint32_t tlas_end = insts_off + src.instance_count * RTU_BVH_INSTANCE_STRIDE;
 
-  out_scene.assign(blas_start, 0);
+  out_scene.assign(tlas_end, 0);
 
-  // Scene header (patched with final size below).
   uint32_t hdr0[4] = { root_off, scene_kind, 0, src.instance_count };
   std::memcpy(out_scene.data(), hdr0, sizeof(hdr0));
 
-  // Root LEAF_INST leaf header.
   uint32_t kind = RTU_BVH_KIND_LEAF_INST
                 | (src.instance_count << RTU_BVH_COUNT_SHIFT);
   std::memcpy(out_scene.data() + root_off, &kind, 4);
-  // geometry_index / flags / prim_base left zero.
 
-  // Build each distinct BLAS once; record its absolute root offset.
-  std::vector<uint32_t> blas_root(src.blas_count, UINT32_MAX);
+  // Each distinct BLAS once, at its own aligned offset.
+  std::vector<uint32_t> blas_off(src.blas_count, UINT32_MAX);
   for (uint32_t b = 0; b < src.blas_count; ++b) {
-    const host_bvh_t& bl = src.blases[b];
-    if (bl.tri_count == 0 || bl.tris == nullptr) { out_scene.clear(); return false; }
-    detail::BvhBuilder builder(bl.tris, bl.geometry_index, W, out_scene);
-    uint32_t off = builder.build(bl.tri_count);
-    if (off == UINT32_MAX) { out_scene.clear(); return false; }  // overflow
-    blas_root[b] = off;
+    std::vector<uint8_t> img;
+    if (!detail::build_blas_image<W>(src.blases[b], img)) {
+      out_scene.clear();
+      return false;
+    }
+    const uint32_t off = (uint32_t)((out_scene.size() + RTU_BVH_BLAS_ALIGN - 1) & ~(size_t)(RTU_BVH_BLAS_ALIGN - 1));
+    out_scene.resize(off, 0);
+    out_scene.insert(out_scene.end(), img.begin(), img.end());
+    blas_off[b] = off;
   }
 
-  // Fill the instance records now that BLAS roots are known.
   for (uint32_t i = 0; i < src.instance_count; ++i) {
     const host_instance_t& in = src.instances[i];
     if (in.blas_index >= src.blas_count) { out_scene.clear(); return false; }
@@ -449,25 +460,50 @@ inline bool build_tlas_scene(const host_tlas_t& src,
     float wto[12];
     detail::world_to_object(in.xform, wto);
     std::memcpy(rec, wto, sizeof(wto));
-    uint32_t broot = blas_root[in.blas_index];
+    uint32_t boff = blas_off[in.blas_index];
     uint32_t cid   = in.custom_id;
     uint32_t iid   = in.instance_id;
     // cull_mask low byte + instance flags in bits 15..8.
     uint32_t cull  = uint32_t(in.cull_mask)
                    | (uint32_t(in.flags) << RTU_INST_FLAGS_SHIFT);
-    std::memcpy(rec + RTU_BVH_INSTANCE_BLAS_OFF,   &broot, 4);
-    std::memcpy(rec + RTU_BVH_INSTANCE_CUSTOM_OFF, &cid,   4);
-    std::memcpy(rec + RTU_BVH_INSTANCE_ID_OFF,     &iid,   4);
-    std::memcpy(rec + RTU_BVH_INSTANCE_CULL_OFF,   &cull,  4);
+    std::memcpy(rec + RTU_BVH_INSTANCE_BLAS_OFF, &boff, 4);
+    std::memcpy(rec + RTU_BVH_INSTANCE_CUSTOM_OFF, &cid, 4);
+    std::memcpy(rec + RTU_BVH_INSTANCE_ID_OFF, &iid, 4);
+    std::memcpy(rec + RTU_BVH_INSTANCE_CULL_OFF, &cull, 4);
   }
 
-  // Patch scene_bytes (total size — sizes the RTU pre-fetch).
-  uint32_t total = (uint32_t)out_scene.size();
-  std::memcpy(out_scene.data() + 8, &total, 4);
-  if (total > RTU_BVH_MAX_SCENE_BYTES) { out_scene.clear(); return false; }
+  // scene_bytes covers the TLAS; each BLAS carries its own.
+  std::memcpy(out_scene.data() + 8, &tlas_end, 4);
+  if (out_scene.size() > RTU_BVH_MAX_SCENE_BYTES) {
+    out_scene.clear();
+    return false;
+  }
 
   out_root_offset = root_off;
   return true;
+}
+
+// Set an instance record's BLAS address.
+inline void set_instance_blas(uint8_t *rec, uint64_t addr) {
+  uint32_t lo = (uint32_t)addr, cull = 0;
+  std::memcpy(&cull, rec + RTU_BVH_INSTANCE_CULL_OFF, 4);
+  cull = (cull & ((1u << RTU_INST_BLAS_HI_SHIFT) - 1u)) | ((uint32_t)(addr >> 32) << RTU_INST_BLAS_HI_SHIFT);
+  std::memcpy(rec + RTU_BVH_INSTANCE_BLAS_OFF, &lo, 4);
+  std::memcpy(rec + RTU_BVH_INSTANCE_CULL_OFF, &cull, 4);
+}
+
+// Bind a build_tlas_scene() image to the device address `base` it is uploaded
+// to: every record's BLAS offset becomes the BLAS's address.
+inline void relocate_tlas_scene(std::vector<uint8_t> &scene, uint64_t base) {
+  uint32_t count = 0;
+  std::memcpy(&count, scene.data() + 12, 4);
+  uint8_t *recs = scene.data() + RTU_BVH_SCENE_HDR_BYTES + RTU_BVH_LEAF_HDR_BYTES;
+  for (uint32_t i = 0; i < count; ++i) {
+    uint8_t *rec = recs + i * RTU_BVH_INSTANCE_STRIDE;
+    uint32_t off = 0;
+    std::memcpy(&off, rec + RTU_BVH_INSTANCE_BLAS_OFF, 4);
+    set_instance_blas(rec, base + off);
+  }
 }
 
 // ── Per-dispatch configuration (programs VX_DCR_RTU_* once per launch) ──

@@ -66,19 +66,49 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
 `endif
 
     // ── slot launch (from the core's fill engine) ─────────────────────
-    // slot_start arms the slot (mask + warp-uniform ray scalars) before any of
-    // its rays land; each lane's ray then arrives on ray_wr, which is also that
-    // context's launch: it starts traversing while later lanes still stream in.
+    // slot_start arms the slot (its lane mask) before any of its rays land; each
+    // lane's ray and config then arrive on ray_wr, which is also that context's
+    // launch: it starts traversing while later lanes still stream in.
     input  wire                              slot_start_valid,
     input  wire [`LOG2UP(NUM_SLOTS)-1:0]     slot_start_slot,
     input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    slot_start_mask,
-    input  wire [15:0]                       slot_start_flags,
-    input  wire [15:0]                       slot_start_cull,
-    input  wire [`VX_CFG_MEM_ADDR_WIDTH-1:0] slot_start_scene,
 
     input  wire                              ray_wr_valid,
     input  wire [CTX_TAG_W-1:0]              ray_wr_ctx,
     input  wire [RTU_RAY_BEATS*32-1:0]       ray_wr_data,
+    input  wire [15:0]                       ray_wr_flags,
+    input  wire [7:0]                        ray_wr_cull,
+    input  wire [`VX_CFG_MEM_ADDR_WIDTH-1:0] ray_wr_scene,
+    // a trace brought back from its spill record: its rays land without
+    // starting a walk
+    input  wire                              ray_wr_restore,
+
+    // ── a trace leaving its slot for its spill record, and coming back ──
+    input  wire                              slot_clear_valid,
+    input  wire [`LOG2UP(NUM_SLOTS)-1:0]     slot_clear_slot,
+    input  wire                              slot_load_valid,
+    input  wire [`LOG2UP(NUM_SLOTS)-1:0]     slot_load_slot,
+    input  wire                              slot_load_running,   // parked on a candidate
+    input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    slot_load_mask,
+    input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    slot_load_hit,
+    input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    slot_load_attr,
+    input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    slot_load_yld,
+    input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    slot_load_objv,
+    input  wire [(NUM_CTX/NUM_SLOTS)-1:0][RTU_CB_TYPE_BITS-1:0] slot_load_cbtype,
+    // a restored slot's committed t, one row of its lanes: it seeds their
+    // re-walks
+    input  wire                              seed_load_valid,
+    input  wire [`LOG2UP(NUM_SLOTS)-1:0]     seed_load_slot,
+    input  wire [(NUM_CTX/NUM_SLOTS)*32-1:0] seed_load_data,
+    input  wire [(NUM_CTX/NUM_SLOTS)-1:0]    seed_load_mask,
+    // a restored context's walk state: what a re-walk above its candidate
+    // reads (candidate t and key)
+    input  wire                              ctx_load_valid,
+    input  wire [CTX_TAG_W-1:0]              ctx_load_ctx,
+    input  wire [31:0]                       ctx_load_yld_t,
+    input  wire [31:0]                       ctx_load_yld_ki,
+    input  wire [31:0]                       ctx_load_yld_ko,
+    output wire                              ctx_load_ready,
 
     // ── traversal status ──────────────────────────────────────────────
     output wire [NUM_SLOTS-1:0]              busy,
@@ -92,9 +122,11 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     output wire [NUM_CTX-1:0]                       obj_vld,   // candidate staged an object ray
     output wire [NUM_CTX-1:0]                       attr_vld,
 
-    // callback resume: the warp's per-lane actions, held stable by the core
+    // callback resume: the warp's per-lane actions and the lanes that answered,
+    // held stable by the core
     input  wire [NUM_SLOTS-1:0]                       resume,
     input  wire [NUM_CTX-1:0][RTU_CB_ACTION_BITS-1:0] action,
+    input  wire [NUM_CTX-1:0]                         answered,
 
     // ── window store access (core side; always accepted) ──────────────
     input  wire                                           win_wr_valid,
@@ -120,15 +152,23 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     localparam FLAT      = (RTU_BVH_WIDTH == 0);
     localparam NUM_LANES = NUM_CTX / NUM_SLOTS;
     localparam SLOT_W    = `LOG2UP(NUM_SLOTS);
+    localparam LANE_IDX_W = `LOG2UP(NUM_LANES);
+    localparam CFGW      = 16 + 8 + `VX_CFG_MEM_ADDR_WIDTH;
     localparam LINES     = FLAT ? RTU_FLAT_LINES : RTU_NODE_LINES;
     localparam LB        = `CLOG2(LINES + 1);
     localparam BUF_BITS  = LINES * LINE_BITS;
     localparam NODE_W    = `UP(RTU_BVH_WIDTH);
     localparam IDXW      = `LOG2UP(NODE_W);
     localparam ADDRW     = `VX_CFG_MEM_ADDR_WIDTH;
+    // The per-context RAMs are NUM_CTX words deep: below block-RAM depth,
+    // distributed RAM holds them at their width's cost, where a block RAM
+    // would leave most of its words unused.
+    localparam CTX_LUTRAM = (NUM_CTX < 64);
 
     `STATIC_ASSERT(((NUM_LANES * NUM_SLOTS) == NUM_CTX),
         ("RTU_NUM_CTX must be a whole multiple of RTU_NUM_SLOTS"))
+    `STATIC_ASSERT(((1 << LANE_IDX_W) == NUM_LANES),
+        ("a context index is {slot, lane}: the lane count must be a power of two"))
 
 `ifdef VX_CFG_RTU_TLAS_ENABLE
     localparam FLAT_TLAS = FLAT ? 1 : 0;
@@ -136,7 +176,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     localparam FLAT_TLAS = 0;
 `endif
 
-    localparam RECIP_LAT = (`VX_CFG_RTU_RECIP_DSP_SEED != 0) ? 5 : RTU_FDIV_LAT;
+    // the DSP-seed reciprocal: 7 stages (seed ROM, two NR steps of product | 2 - p | y * t, pack)
+    localparam RECIP_LAT = (`VX_CFG_RTU_RECIP_DSP_SEED != 0) ? 9 : RTU_FDIV_LAT;
 
     localparam STK_IDXW        = `CLOG2(RTU_STACK_DEPTH);
 
@@ -202,6 +243,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         logic [2:0][31:0]           inv_d;
         logic [31:0]                best_t;
         logic [31:0]                yld_t;       // staged candidate's t (compare copy)
+        // the current node's box-test rounding scale (see prune_bound)
+        logic [8:0]                 box_s;
         logic [31:0]                yld_ki;      // staged candidate's key: instance id
         logic [31:0]                yld_ko;      // ... and record offset
         // resume floor: a re-walk offers only candidates above the last
@@ -225,7 +268,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         logic [31:0]                inst_idx;    // TLAS instance loop
         logic [31:0]                inst_cnt;
         logic [31:0]                inst_base;
-        logic [31:0]                blas_root;
+        logic [ADDRW-1:0]           blas_base;   // flat: BLAS offset; BVH: BLAS address
         logic [31:0]                inst_id;
         logic [31:0]                inst_cust;
         logic [7:0]                 inst_flags;
@@ -264,6 +307,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_CTX-1:0]                       fresh_set; // first pass runs the launch init
     reg [NUM_CTX-1:0]                       rewalk_set;// first pass runs the re-walk init
     reg [NUM_CTX-1:0]                       live_q;    // lane walks in the current round
+    reg [NUM_CTX-1:0]                       restored_q; // ray reloaded, word not: no reciprocals, no committed t
     reg [NUM_CTX-1:0]                       seed_v_q;  // a resume committed seed_t_q
     reg [NUM_CTX-1:0][31:0]                 seed_t_q;
     reg [NUM_CTX-1:0]                       done_q;
@@ -280,35 +324,92 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     wire [LVLW-1:0]                         lvl_wdata;
     reg [NUM_CTX-1:0][LB-1:0]               f_slot_q;
     reg [NUM_CTX-1:0][RTU_CB_ACTION_BITS-1:0] act_q;
+    reg [NUM_CTX-1:0]                       ans_q;     // the lane answered the last CONTINUE
+    // the lane's record flags, beside its config in the context config RAM: the
+    // finalise and resume walks need every lane of a slot at once
+    reg [NUM_CTX-1:0]                       chs_en_q;   // ENABLE_CHS && !SKIP_CLOSEST_HIT
+    reg [NUM_CTX-1:0]                       miss_en_q;  // ENABLE_MISS
+    reg [NUM_CTX-1:0]                       tfirst_q;   // TERMINATE_ON_FIRST_HIT
 
     // ── per-slot state ────────────────────────────────────────────────
     reg [NUM_SLOTS-1:0]            running;
     reg [NUM_SLOTS-1:0]            finalised;
     reg [NUM_SLOTS-1:0]            done_r;
     reg [NUM_SLOTS-1:0]            pend_resume;
-    reg [NUM_SLOTS-1:0][15:0]      slot_flags;
-    reg [NUM_SLOTS-1:0][15:0]      slot_cull;
-    reg [NUM_SLOTS-1:0][ADDRW-1:0] slot_scene;
 
     // ═══════════════════════ SELECT ═══════════════════════════════════
     // One-cycle-ahead selection: the arbiter runs on the next-cycle wake
     // vector and its grant is registered. rdy_next is exactly the vector
     // rdy_set holds one cycle later, so round-robin order and pipeline
     // latency are preserved with the BRAM address pins driven off registers.
+    //
+    // Selection is slot-major: a registered slot pick, made the cycle before
+    // round-robin among the slots that will still have a ready context once
+    // that cycle's grant is taken, chooses which slot's NUM_LANES contexts the
+    // arbiter sees. Its select is a register, so the arbiter is as deep as one
+    // slot's and its input mux folds into the wake decode. A context woken in
+    // a slot not picked is seen one cycle later; with a single busy slot the
+    // pick never moves.
     wire [CTX_TAG_W-1:0] grant_n_idx;
     wire [NUM_CTX-1:0]   grant_n_onehot;
     wire                 grant_n_valid;
+    reg  [SLOT_W-1:0]    sel_slot;
+    wire [NUM_LANES-1:0] rdy_next_sel;
+    wire [NUM_SLOTS-1:0] slot_has_rdy;
+    // The grant this cycle takes one ready context of the picked slot, so that
+    // slot still has one next cycle only if it has two now.
+    for (genvar s = 0; s < NUM_SLOTS; ++s) begin : g_slot_has_rdy
+        wire [NUM_LANES-1:0] r = rdy_next[s * NUM_LANES +: NUM_LANES];
+        wire two = | (r & (r - NUM_LANES'(1)));
+        assign slot_has_rdy[s] = (sel_slot == SLOT_W'(s)) ? two : (| r);
+    end
+
+    wire [LANE_IDX_W-1:0] grant_n_lane;
+    wire [NUM_LANES-1:0]  grant_n_lane_1h;
     VX_rr_arbiter #(
-        .NUM_REQS (NUM_CTX)
+        .NUM_REQS (NUM_LANES),
+        .OR_TREE  (1)
     ) ctx_arbiter (
         .clk          (clk),
         .reset        (reset),
-        .requests     (rdy_next),
-        .grant_index  (grant_n_idx),
-        .grant_onehot (grant_n_onehot),
+        .requests     (rdy_next_sel),
+        .grant_index  (grant_n_lane),
+        .grant_onehot (grant_n_lane_1h),
         .grant_valid  (grant_n_valid),
         .grant_ready  (1'b1)
     );
+    assign grant_n_idx = CTX_TAG_W'({sel_slot, grant_n_lane});
+    for (genvar s = 0; s < NUM_SLOTS; ++s) begin : g_grant_n_onehot
+        assign grant_n_onehot[s * NUM_LANES +: NUM_LANES] = (sel_slot == SLOT_W'(s)) ? grant_n_lane_1h : '0;
+    end
+
+    if (NUM_SLOTS > 1) begin : g_slot_pick
+        wire [SLOT_W-1:0] slot_pick;
+        wire              slot_pick_valid;
+        VX_rr_arbiter #(
+            .NUM_REQS (NUM_SLOTS)
+        ) slot_arbiter (
+            .clk          (clk),
+            .reset        (reset),
+            .requests     (slot_has_rdy),
+            .grant_index  (slot_pick),
+            `UNUSED_PIN   (grant_onehot),
+            .grant_valid  (slot_pick_valid),
+            .grant_ready  (1'b1)
+        );
+        always @(posedge clk) begin
+            if (reset) begin
+                sel_slot <= '0;
+            end else if (slot_pick_valid) begin
+                sel_slot <= slot_pick;
+            end
+        end
+    end else begin : g_one_slot
+        always @(posedge clk) begin
+            sel_slot <= '0;
+        end
+        `UNUSED_VAR (slot_has_rdy)
+    end
 
     reg                 g1_valid;
     reg [CTX_TAG_W-1:0] g1_idx;
@@ -318,7 +419,6 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [CTX_TAG_W-1:0] s1_sel;
     reg                 s1_fresh;
     reg                 s1_rewalk;
-    wire [SLOT_W-1:0]   s1_slot = SLOT_W'(32'(s1_sel) / NUM_LANES);
 
     // ═══════════════════════ ALIGN snapshot ═══════════════════════════
     reg                      x_valid;
@@ -329,13 +429,22 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     // captured from. Only states a fresh or re-walk pass never enters read
     // them, so word_x is word_q there. *_before_q leaves out yld_q, which
     // EXEC reads live.
-    reg                      t0_lt_best_q;   // procedural t below the committed hit
+    reg                      t0_le_best_q;   // procedural t not past the committed hit
     reg                      t0_above_q;     // ... above the resume floor
     reg                      t0_before_q;    // ... ahead of the staged candidate
     reg                      tri_above_q;
     reg                      tri_before_q;
     reg                      tri_occl_q;     // a hit at trit occludes the staged candidate
     reg                      tri_more_q;     // a further triangle in the loop
+    // word_x's 32-bit sums that EXEC's state mux selects, registered at s1
+    reg [31:0]               tri_i_inc_q;    // tri_i + 1
+    reg [31:0]               tri_off_inc_q;  // cur_off + RTU_TRI_STRIDE
+    reg [31:0]               leaf_off_q;     // cur_off + RTU_LEAF_HDR_BYTES
+    reg [31:0]               inst_off_q;     // leaf_off_q + inst_start * RTU_INST_STRIDE
+    reg [31:0]               scene_off_q;    // cur_off + RTU_SCENE_HDR_BYTES
+    reg [31:0]               inst_idx_inc_q; // inst_idx + 1
+    reg                      at_trl_q;       // lvl + 1 == trl_lvl
+    reg [RTU_CHILD_BITS-1:0] follow_rank_q;  // see follow_rank
     reg                      inst_last_q;    // the last instance of the leaf
     reg [31:0]               inst_next_off_q; // the next instance's record offset
     ctx_state_t              word_q;
@@ -346,11 +455,29 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [ADDRW-1:0]          structaddr_q;
     reg [RTU_STACK_BITS-1:0] sp_q;
     reg [15:0]               flags_q;
-    reg [15:0]               cull_q;
+    reg [7:0]                cull_q;
     reg                      trihit_q, triback_q;
     reg [31:0]               trit_q, triu_q, triv_q;
     reg [2:0][31:0]          xfo_q, xfd_q;
     reg [2:0][31:0]          recip_q;
+    // the far end of the box interval: the committed hit, or for a node's
+    // children the held candidate's t plus its slack, if nearer (prune_bound)
+    // the box test's t_max: prune_bound in two halves (pb_a at SELECT, off the
+    // context store's read register; pb_b from those registers into the box
+    // PE's t_max delay line) -- ASAP7 48 Beacon levels in one cycle before
+    wire [31:0]              box_tmax_q;
+    typedef struct packed {
+        logic        raw;       // t_max is best_t as stored (not CS_FEED, or a debug no-prune)
+        logic        keep;      // y negative or not finite: best_t
+        logic        best_nan;
+        logic        lo;        // y's exponent below e: yb = (e + 1) << 23
+        logic [4:0]  sh;        // else yb = y + 2^sh
+        logic [10:0] e1;        // e + 1
+        logic [31:0] y;
+        logic [31:0] best;
+    } pb_a_t;
+    pb_a_t                   pb_a_q;
+    assign box_tmax_q = prune_b(pb_a_q);
     // collector head sampled at ALIGN: EXEC reads these registers instead of
     // re-muxing the 16-entry collector file through word_q.coll_id (the 300 MHz
     // critical path). The entry is frozen before its context is woken, so the
@@ -365,10 +492,12 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     // the pipeline), so read-during-write data is never consumed.
     wire            cs_wr;
     ctx_state_t     cs_wdata;
+    wire [CTX_TAG_W-1:0] cs_waddr;
     wire [CTXW-1:0] cs_rdata;
     VX_dp_ram #(
         .DATAW    (CTXW),
         .SIZE     (NUM_CTX),
+        .LUTRAM   (CTX_LUTRAM),
         .OUT_REG  (1),
         .RDW_MODE ("W")
     ) ctx_store (
@@ -377,7 +506,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         .read  (g1_valid),
         .write (cs_wr),
         .wren  (1'b1),
-        .waddr (sel_q),
+        .waddr (cs_waddr),
         .wdata (CTXW'(cs_wdata)),
         .raddr (g1_idx),
         .rdata (cs_rdata)
@@ -390,6 +519,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     VX_dp_ram #(
         .DATAW    (RTU_RAY_BEATS * 32),
         .SIZE     (NUM_CTX),
+        .LUTRAM   (CTX_LUTRAM),
         .OUT_REG  (1),
         .RDW_MODE ("W")
     ) ray_store (
@@ -404,6 +534,95 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         .rdata (ray_rdata)
     );
 
+    // ── the context config RAM: each lane's flags, cull mask and scene ──
+    // Written with its ray at launch, read at SELECT beside the ray store.
+    wire [CFGW-1:0] cfg_rdata;
+    VX_dp_ram #(
+        .DATAW    (CFGW),
+        .SIZE     (NUM_CTX),
+        .LUTRAM   (1),
+        .OUT_REG  (1),
+        .RDW_MODE ("W")
+    ) ctx_cfg (
+        .clk   (clk),
+        .reset (reset),
+        .read  (g1_valid),
+        .write (ray_wr_valid),
+        .wren  (1'b1),
+        .waddr (ray_wr_ctx),
+        .wdata ({ray_wr_flags, ray_wr_cull, ray_wr_scene}),
+        .raddr (g1_idx),
+        .rdata (cfg_rdata)
+    );
+    wire [15:0]      cfg_flags;
+    wire [7:0]       cfg_cull;
+    wire [ADDRW-1:0] cfg_scene;
+    assign {cfg_flags, cfg_cull, cfg_scene} = cfg_rdata;
+
+    // ── the line offset's addends, copied beside the two stores above ──
+    // Read combinationally at SELECT, so the structure's byte offset in its
+    // line is a register at ALIGN and the fetched-line shift does not wait on
+    // the context store's block-RAM output. The stores' writes never name the
+    // context at SELECT (see the context store), so the copies read what the
+    // stores' registered-address reads return one cycle later. The context
+    // store's copy takes its write a cycle late, off EXEC's word mux, and
+    // SELECT forwards the write still in flight.
+    localparam OFFCW = 1 + 2 * RTU_LINE_SEL_BITS;
+    reg                  offc_wr_q;
+    reg [CTX_TAG_W-1:0]  offc_waddr_q;
+    reg [OFFCW-1:0]      offc_wdata_q;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            offc_wr_q <= 1'b0;
+        end else begin
+            offc_wr_q <= cs_wr;
+        end
+        offc_waddr_q <= cs_waddr;
+        offc_wdata_q <= {cs_wdata.in_blas,
+                         cs_wdata.blas_base[RTU_LINE_SEL_BITS-1:0],
+                         cs_wdata.cur_off[RTU_LINE_SEL_BITS-1:0]};
+    end
+    wire [OFFCW-1:0] offc_rdata;
+    VX_dp_ram #(
+        .DATAW    (OFFCW),
+        .SIZE     (NUM_CTX),
+        .LUTRAM   (1)
+    ) ctx_off_copy (
+        .clk   (clk),
+        .reset (reset),
+        .read  (1'b1),
+        .write (offc_wr_q),
+        .wren  (1'b1),
+        .waddr (offc_waddr_q),
+        .wdata (offc_wdata_q),
+        .raddr (g1_idx),
+        .rdata (offc_rdata)
+    );
+    wire                         offc_in_blas;
+    wire [RTU_LINE_SEL_BITS-1:0] offc_blas_lo, offc_cur_lo, offc_scene_lo;
+    assign {offc_in_blas, offc_blas_lo, offc_cur_lo} =
+        (offc_wr_q && (offc_waddr_q == g1_idx)) ? offc_wdata_q : offc_rdata;
+    VX_dp_ram #(
+        .DATAW    (RTU_LINE_SEL_BITS),
+        .SIZE     (NUM_CTX),
+        .LUTRAM   (1)
+    ) ctx_scene_copy (
+        .clk   (clk),
+        .reset (reset),
+        .read  (1'b1),
+        .write (ray_wr_valid),
+        .wren  (1'b1),
+        .waddr (ray_wr_ctx),
+        .wdata (ray_wr_scene[RTU_LINE_SEL_BITS-1:0]),
+        .raddr (g1_idx),
+        .rdata (offc_scene_lo)
+    );
+    wire g1_init = fresh_set[g1_idx] || rewalk_set[g1_idx];
+    wire [RTU_LINE_SEL_BITS-1:0] g1_f_off =
+          ((!FLAT && !g1_init && offc_in_blas) ? offc_blas_lo : offc_scene_lo)
+        + (g1_init ? RTU_LINE_SEL_BITS'(0) : offc_cur_lo);
+    reg [RTU_LINE_SEL_BITS-1:0] s1_f_off;
+
     // ── the fetched-line buffer: LINES line-RAMs per context ──────────
     wire [BUF_BITS-1:0] fbuf;
     for (genvar s = 0; s < LINES; ++s) begin : g_fbuf_ram
@@ -411,6 +630,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         VX_dp_ram #(
             .DATAW    (LINE_BITS),
             .SIZE     (NUM_CTX),
+            .LUTRAM   (CTX_LUTRAM),
             .OUT_REG  (1),
             .RDW_MODE ("W")
         ) fbuf_ram (
@@ -436,6 +656,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     VX_dp_ram #(
         .DATAW    (98),
         .SIZE     (NUM_CTX),
+        .LUTRAM   (CTX_LUTRAM),
         .OUT_REG  (1),
         .RDW_MODE ("W")
     ) trires_ram (
@@ -457,6 +678,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     VX_dp_ram #(
         .DATAW    (192),
         .SIZE     (NUM_CTX),
+        .LUTRAM   (CTX_LUTRAM),
         .OUT_REG  (1),
         .RDW_MODE ("W")
     ) xfres_ram (
@@ -586,10 +808,77 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         before_yld_al = (t < cs_word.yld_t)
                      || ((t == cs_word.yld_t) && key_lt_yld_al);
     endfunction
+
+    // A walk offers the first candidate above its floor in (t, key) order, so
+    // a child box entered past the held candidate holds nothing that comes
+    // first -- unless rounding put its computed entry there; a nearer candidate
+    // pruned that way would fall below the floor once the held one is decided.
+    // The bound is the candidate's t raised by a slack S, the larger of 2^-12 of
+    // it and 16x the box test's absolute rounding, 2^(box_s - 271), formed on
+    // the bit pattern: exact, a normal number, and >= yld_t + S. An unheld or
+    // stale yld_t is never nearer than best_t, so the bound is best_t then.
+
+    // The prune bound in two cycles: prune_a the exponent arithmetic (the
+    // slack's position), prune_b the slack add, the compare and the select.
+    // prune_b(prune_a(raw, y, best, s)) is the former one-cycle
+    // prune_bound(y, best, s), or best when raw (checked equal by a Verilator
+    // harness: every y/best exponent pair x every box_s, random
+    // signs/mantissas, 33.5M cases, 0 mismatches)
+    function automatic pb_a_t prune_a(input logic        raw,
+                                      input logic [31:0] y,
+                                      input logic [31:0] best,
+                                      input logic [8:0]  s);
+        logic [7:0]         ey;
+        logic signed [10:0] e_rel, e_abs, e;
+        pb_a_t o = '0;      // initialised: CIRCT keeps an unset struct local as a signal
+        ey       = y[30:23];
+        e_rel    = 11'(ey) - 11'sd12;
+        e_abs    = 11'(s) - 11'sd144;
+        e        = (e_rel > e_abs) ? e_rel : e_abs;
+        if (e < 11'sd1) begin
+            e = 11'sd1;
+        end
+        o.raw      = raw;
+        o.keep     = y[31] || (ey == 8'hff);
+        o.best_nan = (best[30:23] == 8'hff) && (best[22:0] != 23'd0);
+        o.lo       = ($signed(11'(ey)) < e);
+        o.sh       = 5'd23 - 5'(11'(ey) - e);
+        o.e1       = e + 11'sd1;
+        o.y        = y;
+        o.best     = best;
+        return o;
+    endfunction
+
+    function automatic logic [31:0] prune_b(input pb_a_t i);
+        logic        take;
+        logic [32:0] yb;
+        if (i.lo) begin
+            yb = 33'($unsigned(i.e1)) << 23;
+        end else begin
+            yb = {1'b0, i.y} + (33'd1 << i.sh);
+        end
+        take = i.best_nan || (!i.best[31] && (yb[31:0] < i.best));
+        if (i.raw || i.keep || (yb >= 33'h07f800000) || !take) begin
+            prune_b = i.best;
+        end else begin
+            prune_b = yb[31:0];
+        end
+    endfunction
+    // the walk's base: the context's scene, or inside a BVH BLAS (a scene of its
+    // own) the BLAS address; a fresh context or a re-walk starts at the scene
+    wire [ADDRW-1:0] s1_scene = (!FLAT && !(s1_fresh || s1_rewalk) && cs_word.in_blas)
+                              ? cs_word.blas_base : cfg_scene;
     // the structure's byte offset in its line: the low bits of structaddr_q,
     // which only the low bits of its two addends reach
-    wire [RTU_LINE_SEL_BITS-1:0] f_off_al = slot_scene[s1_slot][RTU_LINE_SEL_BITS-1:0]
+    wire [RTU_LINE_SEL_BITS-1:0] f_off_al = s1_scene[RTU_LINE_SEL_BITS-1:0]
         + ((s1_fresh || s1_rewalk) ? RTU_LINE_SEL_BITS'(0) : cs_word.cur_off[RTU_LINE_SEL_BITS-1:0]);
+    `RUNTIME_ASSERT(~s1_valid || (s1_f_off == f_off_al),
+        ("%t: rtu line offset copy out of step with the context store", $time))
+
+    wire [31:0] s1_off    = (s1_fresh || s1_rewalk) ? 32'd0 : cs_word.cur_off;
+    wire        s1_follow = ~(s1_fresh || s1_rewalk) && cs_word.follow;
+    wire        s1_at_trl = (s1_fresh || s1_rewalk) ? 1'b0   // lvl = trl_lvl = 0
+                          : ((cs_word.lvl + LVLW'(1)) == cs_word.trl_lvl);
 
     // ═══════════════════════ stage advance ════════════════════════════
     always_ff @(posedge clk) begin
@@ -599,11 +888,14 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             s1_valid  <= 1'b0;
             x_valid   <= 1'b0;
         end else begin
-            g1_valid  <= grant_n_valid;
+            // a restored context's word waits for a pipeline the select
+            // stops feeding
+            g1_valid  <= grant_n_valid && ~ctx_load_valid;
             g1_idx    <= grant_n_idx;
-            g1_onehot <= grant_n_valid ? grant_n_onehot : '0;
+            g1_onehot <= (grant_n_valid && ~ctx_load_valid) ? grant_n_onehot : '0;
             s1_valid  <= g1_valid;
             s1_sel    <= g1_idx;
+            s1_f_off  <= g1_f_off;
             s1_fresh  <= g1_valid && fresh_set[g1_idx];
             s1_rewalk <= g1_valid && rewalk_set[g1_idx];
             x_valid   <= s1_valid;
@@ -611,31 +903,52 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 sel_q        <= s1_sel;
                 fresh_q      <= s1_fresh;
                 rewalk_q     <= s1_rewalk;
-                t0_lt_best_q <= (coll_t0_al < cs_word.best_t);
+                t0_le_best_q <= (coll_t0_al <= cs_word.best_t);
                 t0_above_q   <= above_floor_al(coll_t0_al);
                 t0_before_q  <= before_yld_al(coll_t0_al);
                 tri_above_q  <= above_floor_al(trit_al);
                 tri_before_q <= before_yld_al(trit_al);
                 tri_occl_q   <= (cs_word.yld_t >= trit_al);
                 tri_more_q   <= ((cs_word.tri_i + 32'd1) < cs_word.tri_n);
+                // the sums ahead of EXEC's state mux; a fresh or re-walk word
+                // starts with these fields at 0 (see word_x)
+                tri_i_inc_q    <= ((s1_fresh || s1_rewalk) ? 32'd0 : cs_word.tri_i) + 32'd1;
+                tri_off_inc_q  <= s1_off + 32'(RTU_TRI_STRIDE);
+                leaf_off_q     <= s1_off + 32'(RTU_LEAF_HDR_BYTES);
+                inst_off_q     <= s1_off + 32'(RTU_LEAF_HDR_BYTES)
+                                + ((s1_follow ? 32'(path_rdata) : 32'd0) * 32'(RTU_INST_STRIDE));
+                scene_off_q    <= s1_off + 32'(RTU_SCENE_HDR_BYTES);
+                inst_idx_inc_q <= ((s1_fresh || s1_rewalk) ? 32'd0 : cs_word.inst_idx) + 32'd1;
+                at_trl_q       <= s1_at_trl;
+                follow_rank_q  <= s1_at_trl ? ((s1_fresh || s1_rewalk) ? RTU_CHILD_BITS'(0) : cs_word.trl_rank)
+                                            : RTU_CHILD_BITS'(path_rdata);
                 inst_last_q  <= (inst_next_al == cs_word.inst_cnt);
                 inst_next_off_q <= cs_word.inst_base + (inst_next_al * 32'(RTU_INST_STRIDE));
                 word_q       <= cs_word;
                 ray_q        <= lane_ray_t'(ray_rdata);
-                f_aligned_q  <= fbuf >> {f_off_al, 3'b000};
+                f_aligned_q  <= fbuf >> {s1_f_off, 3'b000};
                 stacktop_q   <= stk_rdata;
                 pathv_q      <= path_rdata;
                 // a fresh context's store row is stale and a re-walk restarts:
                 // either walk starts at the scene base (the template's cur_off is 0)
-                structaddr_q <= slot_scene[s1_slot]
+                structaddr_q <= s1_scene
                               + ((s1_fresh || s1_rewalk) ? ADDRW'(0) : ADDRW'(cs_word.cur_off));
                 sp_q         <= sp_s1_rdata;
-                flags_q      <= slot_flags[s1_slot];
-                cull_q       <= slot_cull[s1_slot];
+                flags_q      <= cfg_flags;
+                cull_q       <= cfg_cull;
                 {trihit_q, triback_q, trit_q, triu_q, triv_q} <= trires_rdata;
                 {xfo_q, xfd_q} <= xfres_rdata;
                 recip_q      <= recip_rdata;
                 coll_hit_q   <= coll_prochit[cs_word.coll_id];
+                // only CS_FEED feeds a node's children; a procedural AABB
+                // (CS_DISPATCH) past the candidate is not staged anyway
+            `ifdef VX_DBG_RTU_NO_PRUNE
+                pb_a_q       <= prune_a(1'b1, cs_word.yld_t, cs_word.best_t, cs_word.box_s);
+            `elsif VX_DBG_RTU_NO_PRUNE_RTL
+                pb_a_q       <= prune_a(1'b1, cs_word.yld_t, cs_word.best_t, cs_word.box_s);
+            `else
+                pb_a_q       <= prune_a(cs_word.cstate != CS_FEED, cs_word.yld_t, cs_word.best_t, cs_word.box_s);
+            `endif
                 coll_t0_q    <= coll_ordt   [cs_word.coll_id][0];
                 coll_cnt_q   <= coll_ordcnt [cs_word.coll_id];
             end
@@ -696,16 +1009,26 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
 
     // instance record (the BVH and flat TLAS variants differ in two fields)
     wire [31:0] inst_blas   = f_aligned[RTU_INST_OFF_BLAS*8   +: 32];
+    wire [ADDRW-1:0] inst_blas_base;
     wire [31:0] inst_custom = f_aligned[RTU_INST_OFF_CUSTOM*8 +: 32];
     wire [31:0] inst_cull_w = FLAT ? f_aligned[RTU_INST_OFF_CULL_FLAT*8 +: 32]
                                    : f_aligned[RTU_INST_OFF_CULL_BVH*8  +: 32];
     wire [31:0] inst_id_w   = f_aligned[RTU_INST_OFF_ID_BVH*8 +: 32];
     wire [7:0]  inst_fl_w   = inst_cull_w[RTU_INST_FLAGS_SHIFT +: 8];
+    if (FLAT) begin : g_blas_off
+        assign inst_blas_base = ADDRW'(inst_blas);
+    end else begin : g_blas_addr
+        wire [47:0] blas_addr = {inst_cull_w[RTU_INST_BLAS_HI_SHIFT +: 16], inst_blas};
+        assign inst_blas_base = ADDRW'(blas_addr);
+        if (ADDRW < 48) begin : g_blas_hi
+            `UNUSED_VAR (blas_addr[47:ADDRW])
+        end
+    end
     wire [11:0][31:0] inst_xform_w;
     for (genvar xk = 0; xk < 12; ++xk) begin : g_inst_xform
         assign inst_xform_w[xk] = f_aligned[(RTU_INST_OFF_XFORM + 4*xk)*8 +: 32];
     end
-    wire inst_culled = ((inst_cull_w & 32'(cull_q) & 32'hff) == 32'd0);
+    wire inst_culled = ((inst_cull_w & 32'(cull_q)) == 32'd0);
 
     // ── triangle classification (opacity / face culling / SBT) ────────
     wire [31:0] rflags = 32'(flags_q);
@@ -747,10 +1070,106 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     wire [31:0] tri_geom = (word_q.geom_r & `VX_RT_HIT_GEOMETRY_MASK)
                          | (eff_back ? `VX_RT_HIT_BACK_FACING : 32'd0);
 
+    // A procedural leaf resolves its opacity the way a triangle does, from the
+    // leaf's flag word. Its box still comes back as an intersection candidate
+    // (the shader decides the hit), carrying the opacity that decides whether
+    // any-hit runs; SKIP_AABBS and the opacity culls drop the whole leaf.
+    wire skip_aabbs  = (rflags & 32'(`VX_RT_FLAG_SKIP_AABBS)) != 0;
+    wire proc_opaque = ray_opaque   ? 1'b1
+                     : ray_noopaque ? 1'b0
+                     : inst_fopq    ? 1'b1
+                     : inst_fnopq   ? 1'b0
+                     : ((leaf_flags & RTU_TRI_FLAG_OPAQUE) != 0);
+    wire proc_cull   = skip_aabbs
+                    || (proc_opaque && cull_opaque) || (!proc_opaque && cull_noopq);
+
     // BLAS traversal runs the object-space ray
     wire [2:0][31:0] walk_ro    = word_q.in_blas ? word_q.obj_o     : ray_q.origin;
     wire [2:0][31:0] walk_rd    = word_q.in_blas ? word_q.obj_d     : ray_q.dir;
     wire [2:0][31:0] walk_inv_d = word_q.in_blas ? word_q.obj_inv_d : word_q.inv_d;
+
+    // A node's box-test rounding scale (prune_bound): over the axes with a real
+    // reciprocal (not the zero-direction FLT_MAX), the largest
+    // max(E(origin), E(ro)) + E(inv), E the biased exponent. Its children are
+    // quantized against this origin, and origin - ro rounds by under
+    // 2^(box_s - 275) of t once scaled by inv.
+    wire [8:0] node_box_s;
+    if (!FLAT) begin : g_node_box_s
+        // max(E(origin), E(ro)) + E(inv) = max(E(origin) + E(inv), E(ro) + E(inv)),
+        // so the ray side's three sums are taken at s1 from the word and ray
+        // rows (walk_* of the next EXEC), and EXEC only adds the node's origin
+        // exponents and takes the largest of six in one compare level.
+        lane_ray_t       s1_ray;
+        assign s1_ray = lane_ray_t'(ray_rdata);
+        `UNUSED_VAR (s1_ray)   // only its origin is read here
+        wire [2:0][31:0] s1_ro    = cs_word.in_blas ? cs_word.obj_o     : s1_ray.origin;
+        wire [2:0][31:0] s1_inv_d = cs_word.in_blas ? cs_word.obj_inv_d : cs_word.inv_d;
+        wire [2:0]       s1_real;
+        wire [2:0][8:0]  s1_sr;
+        for (genvar a = 0; a < 3; ++a) begin : g_s1_ax
+            // over the axes with a real reciprocal (not the zero-direction FLT_MAX)
+            assign s1_real[a] = (s1_inv_d[a][30:0] != 31'h7f7fffff);
+            assign s1_sr[a]   = s1_real[a] ? (9'(s1_ro[a][30:23]) + 9'(s1_inv_d[a][30:23])) : 9'd0;
+        end
+        reg  [2:0][8:0] sr_q;
+        reg  [2:0]      real_q;
+        reg  [2:0][7:0] einv_q;
+        always_ff @(posedge clk) begin
+            if (s1_valid) begin
+                sr_q     <= s1_sr;
+                real_q   <= s1_real;
+                for (int a = 0; a < 3; ++a) begin
+                    einv_q[a] <= s1_inv_d[a][30:23];
+                end
+            end
+        end
+        // the largest of six: v[k] is picked when it is above every earlier one
+        // and at least every later one (exactly one pick)
+        wire [5:0][8:0] v;
+        for (genvar a = 0; a < 3; ++a) begin : g_ax
+            assign v[a]   = sr_q[a];
+            assign v[a+3] = real_q[a] ? (9'(node.origin[a][30:23]) + 9'(einv_q[a])) : 9'd0;
+        end
+        wire [5:0] pick;
+        for (genvar k = 0; k < 6; ++k) begin : g_pick
+            wire [5:0] wins;
+            for (genvar j = 0; j < 6; ++j) begin : g_cmp
+                if (j < k) begin : g_lt
+                    assign wins[j] = (v[k] > v[j]);
+                end else if (j > k) begin : g_gt
+                    assign wins[j] = (v[k] >= v[j]);
+                end else begin : g_eq
+                    assign wins[j] = 1'b1;
+                end
+            end
+            assign pick[k] = & wins;
+        end
+        reg [8:0] box_s_mx;
+        always @(*) begin
+            box_s_mx = '0;
+            for (int k = 0; k < 6; ++k) begin
+                box_s_mx = box_s_mx | ({9{pick[k]}} & v[k]);
+            end
+        end
+        assign node_box_s = box_s_mx;
+    `ifdef SIMULATION
+        // the direct form, on EXEC's walk_*
+        wire [2:0][8:0] ref_s;
+        for (genvar a = 0; a < 3; ++a) begin : g_ref
+            wire [7:0] eo = node.origin[a][30:23];
+            wire [7:0] er = walk_ro[a][30:23];
+            wire [8:0] so = 9'(eo) + 9'(walk_inv_d[a][30:23]);
+            wire [8:0] sr = 9'(er) + 9'(walk_inv_d[a][30:23]);
+            assign ref_s[a] = (walk_inv_d[a][30:0] != 31'h7f7fffff) ? ((eo > er) ? so : sr) : 9'd0;
+        end
+        wire [8:0] ref01 = (ref_s[0] > ref_s[1]) ? ref_s[0] : ref_s[1];
+        wire [8:0] ref_box_s = (ref01 > ref_s[2]) ? ref01 : ref_s[2];
+        `RUNTIME_ASSERT(~x_valid || (node_box_s == ref_box_s),
+            ("%t: rtu node_box_s %0d != %0d", $time, node_box_s, ref_box_s))
+    `endif
+    end else begin : g_no_node_box_s
+        assign node_box_s = '0;
+    end
 
     // ═══════════════════════ box collector ════════════════════════════
     // The one read-modify-write an async producer performs: box results stream
@@ -799,7 +1218,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             .ro        (walk_ro),
             .inv_d     (walk_inv_d),
             .t_min     (ray_q.t_min),
-            .t_max     (word_q.best_t),
+            .t_max     (box_tmax_q),
             .valid_out (box_valid_out),
             .tag_out   (box_tag_out),
             .tag_out_pre (box_tag_pre),
@@ -814,14 +1233,13 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         assign box_t_near_pre = '0;
         assign box_tag_out   = '0;
         assign box_tag_pre   = '0;
-        `UNUSED_VAR ({box_feed, box_feed_raw, feed_ci, walk_inv_d})
+        `UNUSED_VAR ({box_feed, box_feed_raw, feed_ci, walk_inv_d, box_tmax_q})
         `UNUSED_VAR ({leaf_v0, leaf_v1, leaf_geom, leaf_prim, leaf_flags, leaf_count})
         `UNUSED_VAR ({node, node_kind, node_lines, leaf_lines, stacktop_q, pathv_q})
     end
 
     // Row decode for the collector write, registered off the early tag.
     wire [COLL_IDW-1:0] box_coll_pre = box_tag_pre[COLL_IDW+32-1 : 32];
-    `UNUSED_VAR (box_tag_pre[31:0])
     reg [COLL_SIZE-1:0] box_coll_hot;
     always @(posedge clk) begin
         if (reset) begin
@@ -831,7 +1249,14 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         end
     end
 
-    wire coll_pushable = box_hit && (box_childoff != 32'd0);
+    // The child offset's zero test is taken a cycle ahead off the early tag
+    // (box_tag_out is box_tag_pre one stage later), so the result's hit alone
+    // gates the collector write enables.
+    reg box_off_nz;
+    always @(posedge clk) begin
+        box_off_nz <= (box_tag_pre[31:0] != 32'd0);
+    end
+    wire coll_pushable = box_hit && box_off_nz;
 
     // Insertion t-compares, taken a cycle ahead off the PE's early row and
     // t_near: each entry of that row, and the result landing now, against the
@@ -964,6 +1389,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             .DATAW    (96),
             .SIZE     (NUM_CTX),
             .WRENW    (3),
+            .LUTRAM   (CTX_LUTRAM),
             .OUT_REG  (1),
             .RDW_MODE ("W")
         ) recipres_ram (
@@ -999,6 +1425,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         logic [31:0]                t, u, v, prim, inst, geom, cust;
         logic                       objv;   // candidate inside a BLAS: stage obj
         logic [5:0][31:0]           obj;    // its object ray: o.xyz, d.xyz
+        logic [31:0]                ko;     // candidate key: its record offset
     } commit_t;
 
     wire     cf_push, cf_pop, cf_empty, cf_full;
@@ -1087,12 +1514,16 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             4'd7: begin
                 ce_word = RTU_WS_WORD_BITS'(RTU_WS_YLD_SBT);
                 ce_data = 32'(cf_dout.sbt);
+            end
+            4'd8: begin
+                ce_word = RTU_WS_WORD_BITS'(RTU_WS_YLD_KO);
+                ce_data = cf_dout.ko;
                 ce_last = ~cf_dout.objv;
             end
-            default: begin // 8..13: object ray
-                ce_word = RTU_WS_WORD_BITS'(RTU_WS_YLD_OBJ) + RTU_WS_WORD_BITS'(32'(ce_step) - 8);
-                ce_data = cf_dout.obj[3'(32'(ce_step) - 8)];
-                ce_last = (ce_step == 4'd13);
+            default: begin // 9..14: object ray
+                ce_word = RTU_WS_WORD_BITS'(RTU_WS_YLD_OBJ) + RTU_WS_WORD_BITS'(32'(ce_step) - 9);
+                ce_data = cf_dout.obj[3'(32'(ce_step) - 9)];
+                ce_last = (ce_step == 4'd14);
             end
         endcase
     end
@@ -1104,7 +1535,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     //         re-walk every lane whose verdict did not end its ray
     localparam [3:0] BW_IDLE  = 4'd0,
                      BW_RD3   = 4'd10, // RES: request the committed-t row
-                     BW_CAP3  = 4'd11, // ... and drop out-of-range IS accepts
+                     BW_CAP3  = 4'd11, // ... compare it with the CONT t
+                     BW_KEEP  = 4'd12, // ... and drop out-of-range IS accepts
                      BW_RD    = 4'd1,  // request the source row
                      BW_CAP   = 4'd2,  // capture it
                      BW_RD2   = 4'd3,  // request the CONT-t row (RES field 0)
@@ -1125,6 +1557,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_LANES-1:0] bw_miss_mask;
     reg [ROW_BITS-1:0]  bw_data;
     reg [ROW_BITS-1:0]  bw_data2;
+    reg [NUM_LANES-1:0] bw_farther;     // the CONT t lies beyond the committed hit
 
     wire bw_idle = (bw_state == BW_IDLE);
     wire ce_idle = cf_empty;
@@ -1153,21 +1586,17 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             end
         end
     end
-    wire [31:0] fin_flags = 32'(slot_flags[fin_slot]);
-    wire fin_chs_en  = ((fin_flags & 32'(`VX_RT_FLAG_ENABLE_CHS)) != 0)
-                    && ((fin_flags & 32'(`VX_RT_FLAG_SKIP_CLOSEST_HIT)) == 0);
-    wire fin_miss_en = ((fin_flags & 32'(`VX_RT_FLAG_ENABLE_MISS)) != 0);
     reg [NUM_LANES-1:0] fin_chs_mask, fin_miss_mask;
     always @(*) begin
         for (integer j = 0; j < NUM_LANES; j = j + 1) begin
-            fin_chs_mask[j]  = fin_req && fin_chs_en
-                            && live_q[32'(fin_slot)*NUM_LANES + j]
-                            && !yld_q[32'(fin_slot)*NUM_LANES + j]
-                            && hit_q[32'(fin_slot)*NUM_LANES + j];
-            fin_miss_mask[j] = fin_req && fin_miss_en
-                            && live_q[32'(fin_slot)*NUM_LANES + j]
-                            && !yld_q[32'(fin_slot)*NUM_LANES + j]
-                            && !hit_q[32'(fin_slot)*NUM_LANES + j];
+            fin_chs_mask[j]  = fin_req && chs_en_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
+                            && live_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
+                            && !yld_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
+                            && hit_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})];
+            fin_miss_mask[j] = fin_req && miss_en_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
+                            && live_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
+                            && !yld_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})]
+                            && !hit_q[CTX_TAG_W'({fin_slot, LANE_IDX_W'(j)})];
         end
     end
     wire fin_trivial = fin_req && (fin_chs_mask == '0) && (fin_miss_mask == '0);
@@ -1188,32 +1617,40 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_LANES-1:0] res_acc_mask;
     always @(*) begin
         for (integer j = 0; j < NUM_LANES; j = j + 1) begin
-            res_acc_mask[j] = yld_q[32'(res_slot_enc)*NUM_LANES + j]
-                && ((act_q[32'(res_slot_enc)*NUM_LANES + j] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ACCEPT))
-                 || (act_q[32'(res_slot_enc)*NUM_LANES + j] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE)));
+            res_acc_mask[j] = yld_q[CTX_TAG_W'({res_slot_enc, LANE_IDX_W'(j)})]
+                && ans_q[CTX_TAG_W'({res_slot_enc, LANE_IDX_W'(j)})]
+                && ((act_q[CTX_TAG_W'({res_slot_enc, LANE_IDX_W'(j)})] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ACCEPT))
+                 || (act_q[CTX_TAG_W'({res_slot_enc, LANE_IDX_W'(j)})] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE)));
         end
     end
 
-    // An intersection shader reports its own t: it commits only if nearer than
-    // the committed hit (the captured row at BW_CAP3). The shader already
-    // checked it against the ray interval it knows of, which cannot include
+    // An intersection shader reports its own t: it commits only if no farther
+    // than the committed hit (the row read at BW_CAP3, compared there and
+    // decided at BW_KEEP). The shader already held it to the ray interval it
+    // knows of (closed, as reportIntersectionEXT's is), which cannot include
     // the opaque hits the walk committed on its own.
     reg [NUM_LANES-1:0] bw_keep_mask;
+    reg [NUM_LANES-1:0] bw_farther_n;
     // the lanes whose verdict did not end the ray: they re-walk above it
     reg [NUM_LANES-1:0] res_rewalk;
-    wire bw_term_first = ((32'(slot_flags[bw_slot]) & 32'(`VX_RT_FLAG_TERMINATE_ON_FIRST_HIT)) != 0);
+    // Hit distances are non-negative floats, ordered as unsigned words once
+    // -0.0 is taken as the +0.0 it equals.
+    function automatic logic [31:0] t_order(input logic [31:0] t);
+        t_order = (t == 32'h80000000) ? 32'd0 : t;
+    endfunction
     always @(*) begin
         for (integer j = 0; j < NUM_LANES; j = j + 1) begin
             logic [CTX_TAG_W-1:0] c;
             logic is_proc, decides, ends;
-            c = CTX_TAG_W'(32'(bw_slot) * NUM_LANES + j);
+            c = CTX_TAG_W'({bw_slot, LANE_IDX_W'(j)});
             is_proc = (cbtype_q[c] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC));
             decides = is_proc || (cbtype_q[c] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT));
-            bw_keep_mask[j] = bw_copy_mask[j]
-                && !(is_proc && hit_q[c] && !(bw_data2[j*32 +: 32] < ws_rdata[j*32 +: 32]));
+            bw_farther_n[j] = (t_order(bw_data2[j*32 +: 32]) > t_order(ws_rdata[j*32 +: 32]));
+            bw_keep_mask[j] = bw_copy_mask[j] && !(is_proc && hit_q[c] && bw_farther[j]);
             ends = (act_q[c] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE))
-                || (bw_copy_mask[j] && bw_term_first);
-            res_rewalk[j] = bw_is_res && yld_q[c] && decides && !ends;
+                || (decides && (act_q[c] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ABORT)))
+                || (bw_copy_mask[j] && tfirst_q[c]);
+            res_rewalk[j] = bw_is_res && yld_q[c] && ans_q[c] && decides && !ends;
         end
     end
 
@@ -1227,6 +1664,26 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         ? RTU_WS_WORD_BITS'(RTU_WS_YLD_BASE) : RTU_WS_WORD_BITS'(RTU_WS_HIT_BASE);
     wire [RTU_WS_WORD_BITS-1:0] bw_dst_base = bw_is_res
         ? RTU_WS_WORD_BITS'(RTU_WS_HIT_BASE) : RTU_WS_WORD_BITS'(RTU_WS_YLD_BASE);
+
+    // The walked slot's lanes' callback kinds, registered: BW_WR comes two cycles
+    // or more after the walk takes its slot, and a walked slot's lanes neither
+    // traverse nor load until the walk ends, so the row data's slot mux stays
+    // off the window store's write port.
+    wire [NUM_LANES-1:0] bw_res_proc, bw_res_decides;
+    for (genvar j = 0; j < NUM_LANES; ++j) begin : g_bw_res
+        wire [RTU_CB_TYPE_BITS-1:0] cbt = cbtype_q[CTX_TAG_W'({bw_slot, LANE_IDX_W'(j)})];
+        wire proc_n    = (cbt == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC));
+        wire decides_n = proc_n || (cbt == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT));
+        reg  proc_q, decides_q;
+        always_ff @(posedge clk) begin
+            proc_q    <= proc_n;
+            decides_q <= decides_n;
+        end
+        assign bw_res_proc[j]    = proc_q;
+        assign bw_res_decides[j] = decides_q;
+        `RUNTIME_ASSERT((bw_state != BW_WR) || ({proc_q, decides_q} == {proc_n, decides_n}),
+            ("%t: *** %s: slot %0d lane %0d's callback kind changed under its walk", $time, INSTANCE_ID, bw_slot, j))
+    end
 
     always @(*) begin
         bw_rd_req  = 1'b0;
@@ -1253,10 +1710,15 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             bw_wr_addr = {bw_slot, bw_dst_base + RTU_WS_WORD_BITS'(32'(bw_field))};
             bw_wr_mask = bw_copy_mask;
             for (integer j = 0; j < NUM_LANES; j = j + 1) begin
-                // a PROC accept commits the intersection shader's own t
-                if (bw_is_res && (bw_field == 3'd0)
-                 && (cbtype_q[32'(bw_slot)*NUM_LANES + j] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC))) begin
+                if (bw_is_res && (bw_field == 3'd0) && bw_res_proc[j]) begin
+                    // a PROC accept commits the intersection shader's own t
                     bw_wr_data[j*32 +: 32] = bw_data2[j*32 +: 32];
+                end else if (bw_is_res && (bw_field == 3'(RTU_WS_F_GEOM))) begin
+                    // the committed record names an any-hit or intersection
+                    // verdict as its source
+                    bw_wr_data[j*32 +: 32] = (bw_data[j*32 +: 32] & ~32'(`VX_RT_HIT_OPAQUE))
+                                           | (bw_res_decides[j] ? 32'(`VX_RT_HIT_COMMITTED_CB) : 32'd0)
+                                           | (bw_res_proc[j] ? 32'(`VX_RT_HIT_COMMITTED_PROC) : 32'd0);
                 end else begin
                     bw_wr_data[j*32 +: 32] = bw_data[j*32 +: 32];
                 end
@@ -1331,10 +1793,17 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             word_x.yld_t      = ray_q.t_max;
         end else if (rewalk_q) begin
             word_x            = '0;
-            word_x.cstate     = CS_HDR_REQ;
+            // a reloaded word has no reciprocals: set them up again; with no
+            // committed hit its t is the ray's own
+            word_x.cstate     = (restored_q[sel_q] && !FLAT) ? CS_SETUP : CS_HDR_REQ;
             word_x.inv_d      = word_q.inv_d;
-            word_x.best_t     = seed_v_q[sel_q] ? seed_t_q[sel_q] : word_q.best_t;
+            word_x.best_t     = seed_v_q[sel_q] ? seed_t_q[sel_q]
+                              : (restored_q[sel_q] ? ray_q.t_max : word_q.best_t);
+        `ifdef VX_DBG_RTU_NAIVE_PRUNE
+            word_x.yld_t      = word_q.yld_t;   // the known-bad control: see prune_bound
+        `else
             word_x.yld_t      = ray_q.t_max;
+        `endif
             word_x.has_floor  = 1'b1;
             word_x.floor_t    = word_q.yld_t;
             word_x.floor_ki   = word_q.yld_ki;
@@ -1383,9 +1852,12 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     // overflow restart: the rank a restarted walk takes at the level below
     // the current node (the dropped child's own at its level), the instance a
     // TLAS leaf resumes at, and the popped stack entry's level and rank
-    wire [RTU_CHILD_BITS-1:0] follow_rank =
+    wire [RTU_CHILD_BITS-1:0] follow_rank = follow_rank_q;
+`ifdef SIMULATION
+    wire [RTU_CHILD_BITS-1:0] follow_rank_x =
         ((word_x.lvl + LVLW'(1)) == word_x.trl_lvl) ? word_x.trl_rank
                                                     : RTU_CHILD_BITS'(pathv_q);
+`endif
     wire [31:0] inst_start = word_x.follow ? 32'(pathv_q) : 32'd0;
     wire [LVLW-1:0]           stk_top_lvl  = stacktop_q[STK_ENTW-1 -: LVLW];
     wire [RTU_CHILD_BITS-1:0] stk_top_rank = stacktop_q[32 +: RTU_CHILD_BITS];
@@ -1536,6 +2008,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         end
         CS_DISPATCH: begin
             if (node_kind == RTU_KIND_INTERNAL && node.n_children != '0) begin
+                word_n.box_s = node_box_s;
                 if (coll_alloc_ok) begin
                     coll_alloc_r    = 1'b1;
                     word_n.coll_id  = coll_alloc_idx;
@@ -1551,17 +2024,21 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 if (leaf_count == 8'd0) begin
                     word_n.cstate = CS_POP;
                 end else begin
-                    word_n.cur_off = word_x.cur_off + 32'(RTU_LEAF_HDR_BYTES);
+                    word_n.cur_off = leaf_off_q;
                     word_n.cstate  = CS_LTRI_REQ0;
                 end
                 wake_self = 1'b1;
+            end else if (node_kind == RTU_KIND_LEAF_PROC && proc_cull) begin
+                word_n.cstate = CS_POP;
+                wake_self     = 1'b1;
             end else if (node_kind == RTU_KIND_LEAF_PROC) begin
                 if (coll_alloc_ok) begin
                     coll_alloc_r     = 1'b1;
                     box_raw_r        = 1'b1;   // the raw AABB is fed this pass
                     word_n.coll_id   = coll_alloc_idx;
                     word_n.prim_base = leaf_prim;
-                    word_n.geom_r    = leaf_geom;
+                    word_n.geom_r    = (leaf_geom & `VX_RT_HIT_GEOMETRY_MASK)
+                                     | (proc_opaque ? `VX_RT_HIT_OPAQUE : 32'd0);
                     word_n.proc_sbt  = RTU_CB_SBT_BITS'((leaf_flags >> RTU_TRI_SBT_IDX_SHIFT)
                                                         & RTU_TRI_SBT_IDX_MASK);
                     word_n.cstate    = CS_PROC_WAIT;
@@ -1572,11 +2049,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 // a restart following its path resumes at the recorded instance
                 word_n.inst_cnt   = {24'd0, leaf_count};
                 word_n.inst_idx   = inst_start;
-                word_n.inst_base  = word_x.cur_off + 32'(RTU_LEAF_HDR_BYTES);
+                word_n.inst_base  = leaf_off_q;
                 word_n.blas_floor = sp_q;
                 word_n.ilvl       = word_x.lvl + LVLW'(1);
-                word_n.cur_off    = word_x.cur_off + 32'(RTU_LEAF_HDR_BYTES)
-                                  + (inst_start * 32'(RTU_INST_STRIDE));
+                word_n.cur_off    = inst_off_q;
                 word_n.cstate     = CS_INST_REQ;
                 wake_self         = 1'b1;
             end else begin
@@ -1635,7 +2111,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 path_wr_r      = 1'b1;
                 path_wlvl_r    = word_x.lvl + LVLW'(1);
                 path_wdata_r   = PATHW'(word_x.dsc);
-                if (word_x.follow && ((word_x.lvl + LVLW'(1)) == word_x.trl_lvl)) begin
+                if (word_x.follow && at_trl_q) begin
                     word_n.follow = 1'b0;   // at the dropped child: walk on normally
                 end
                 coll_free_r    = 1'b1;
@@ -1649,8 +2125,12 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         end
         CS_PROC_WAIT: begin
             // woken by the collector: the raw AABB result landed
+            // a box entered at the committed distance (or a zero-length
+            // interval inside it) is still a candidate: its shader may report
+            // a hit there. A parked context is never fresh or re-walking, so
+            // its committed t is the stored one, as the PEs see it.
             if (coll_hit_q
-             && t0_lt_best_q
+             && t0_le_best_q
              && t0_above_q
              && (!yld_sel || t0_before_q)) begin
                 cf_din_r.kind = CK_YLDP;
@@ -1658,10 +2138,11 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 cf_din_r.prim = word_x.prim_base;
                 cf_din_r.inst = word_x.in_blas ? word_x.inst_id   : 32'd0;
                 cf_din_r.cust = word_x.in_blas ? word_x.inst_cust : 32'd0;
-                cf_din_r.geom = word_x.geom_r & `VX_RT_HIT_GEOMETRY_MASK;
+                cf_din_r.geom = word_x.geom_r;
                 cf_din_r.sbt  = word_x.proc_sbt;
                 cf_din_r.objv = word_x.in_blas;
                 cf_din_r.obj  = {word_x.obj_d, word_x.obj_o};
+                cf_din_r.ko   = word_x.cur_off;
                 if (!cf_full) begin
                     cf_push_r     = 1'b1;
                     exec_yld_set  = 1'b1;
@@ -1746,8 +2227,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                         word_n.cstate = CS_DONE;
                         exec_done     = 1'b1;
                     end else if (tri_more_q) begin
-                        word_n.tri_i   = word_x.tri_i + 32'd1;
-                        word_n.cur_off = word_x.cur_off + 32'(RTU_TRI_STRIDE);
+                        word_n.tri_i   = tri_i_inc_q;
+                        word_n.cur_off = tri_off_inc_q;
                         word_n.cstate  = CS_LTRI_REQ0;
                         wake_self      = 1'b1;
                     end else begin
@@ -1769,6 +2250,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 cf_din_r.sbt  = cls_sbt;
                 cf_din_r.objv = word_x.in_blas;
                 cf_din_r.obj  = {word_x.obj_d, word_x.obj_o};
+                cf_din_r.ko   = word_x.cur_off;
                 if (cf_full) begin
                     wake_self = 1'b1;
                 end else begin
@@ -1780,8 +2262,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     word_n.yld_ki = cand_ki;
                     word_n.yld_ko = word_x.cur_off;
                     if (tri_more_q) begin
-                        word_n.tri_i   = word_x.tri_i + 32'd1;
-                        word_n.cur_off = word_x.cur_off + 32'(RTU_TRI_STRIDE);
+                        word_n.tri_i   = tri_i_inc_q;
+                        word_n.cur_off = tri_off_inc_q;
                         word_n.cstate  = CS_LTRI_REQ0;
                     end else begin
                         word_n.cstate = CS_POP;
@@ -1790,8 +2272,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 end
             end else begin
                 if (tri_more_q) begin
-                    word_n.tri_i   = word_x.tri_i + 32'd1;
-                    word_n.cur_off = word_x.cur_off + 32'(RTU_TRI_STRIDE);
+                    word_n.tri_i   = tri_i_inc_q;
+                    word_n.cur_off = tri_off_inc_q;
                     word_n.cstate  = CS_LTRI_REQ0;
                 end else begin
                     word_n.cstate = CS_POP;
@@ -1878,7 +2360,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 wake_self     = 1'b1;
             end else begin
                 xform_feed_r      = 1'b1;   // record fields fed straight off the image
-                word_n.blas_root  = inst_blas;
+                word_n.blas_base  = inst_blas_base;
                 word_n.inst_id    = FLAT ? word_x.inst_idx : inst_id_w;
                 word_n.inst_cust  = inst_custom;
                 word_n.inst_flags = inst_fl_w;
@@ -1892,7 +2374,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             if (FLAT) begin
                 // the flat scan runs no box tests: no object reciprocal
                 word_n.in_blas = 1'b1;
-                word_n.cur_off = word_x.blas_root;
+                word_n.cur_off = 32'(word_x.blas_base);
                 word_n.cstate  = CS_BHDR_REQ;
             end else begin
                 word_n.setup_axis = 2'd0;
@@ -1913,7 +2395,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         CS_OBJ_SETUP_WT: begin
             word_n.obj_inv_d = recip_q;
             word_n.in_blas   = 1'b1;
-            word_n.cur_off   = word_x.blas_root;
+            word_n.cur_off   = 32'(RTU_BLAS_ROOT_OFF);
             // the BLAS root sits at the instance level, ranked by its index
             word_n.lvl       = word_x.ilvl;
             path_wr_r        = 1'b1;
@@ -1937,7 +2419,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     wake_self     = 1'b1;
                 end
             end else begin
-                word_n.inst_idx = word_x.inst_idx + 32'd1;
+                word_n.inst_idx = inst_idx_inc_q;
                 word_n.cur_off  = inst_next_off_q;
                 word_n.cstate   = CS_INST_REQ;
                 wake_self       = 1'b1;
@@ -1960,7 +2442,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 word_n.tri_i     = '0;
                 word_n.prim_base = '0;
                 word_n.geom_r    = '0;
-                word_n.cur_off   = word_x.cur_off + 32'(RTU_SCENE_HDR_BYTES);
+                word_n.cur_off   = scene_off_q;
                 word_n.cstate    = CS_LTRI_REQ0;
             end
             wake_self = 1'b1;
@@ -1968,6 +2450,16 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         default:;   // CS_DONE
         endcase
     end
+    `RUNTIME_ASSERT(~x_valid || ((tri_i_inc_q    == word_x.tri_i + 32'd1)
+                              && (tri_off_inc_q  == word_x.cur_off + 32'(RTU_TRI_STRIDE))
+                              && (leaf_off_q     == word_x.cur_off + 32'(RTU_LEAF_HDR_BYTES))
+                              && (inst_off_q     == word_x.cur_off + 32'(RTU_LEAF_HDR_BYTES)
+                                                    + (inst_start * 32'(RTU_INST_STRIDE)))
+                              && (scene_off_q    == word_x.cur_off + 32'(RTU_SCENE_HDR_BYTES))
+                              && (inst_idx_inc_q == word_x.inst_idx + 32'd1)
+                              && (at_trl_q       == ((word_x.lvl + LVLW'(1)) == word_x.trl_lvl))
+                              && (follow_rank    == follow_rank_x)),
+        ("%t: rtu s1 sums out of step with the word", $time))
 
     // EXEC-driven strobes (qualified by stage validity)
     assign box_feed      = x_valid && box_feed_r;
@@ -1979,13 +2471,28 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     assign recip_axis    = word_x.setup_axis;
     assign cf_push       = x_valid && cf_push_r;
     assign cf_din        = cf_din_r;
-    assign cs_wr         = x_valid;
-    assign cs_wdata      = word_n;
+    // EXEC writes its context's word; a restored context's word goes in when
+    // EXEC has nothing to write
+    assign ctx_load_ready = ~x_valid;
+    ctx_state_t ctx_load_word;
+    always @(*) begin
+        ctx_load_word        = '0;
+        ctx_load_word.yld_t  = ctx_load_yld_t;
+        ctx_load_word.yld_ki = ctx_load_yld_ki;
+        ctx_load_word.yld_ko = ctx_load_yld_ko;
+    end
+    assign cs_wr         = x_valid || ctx_load_valid;
+    assign cs_wdata      = x_valid ? word_n : ctx_load_word;
+    assign cs_waddr      = x_valid ? sel_q : ctx_load_ctx;
     assign stk_wr        = x_valid && stk_wr_r;
     assign stk_wdata     = stk_wdata_r;
     assign path_wr       = x_valid && path_wr_r;
     `RUNTIME_ASSERT(~(x_valid && path_wr_r && (path_wlvl_r == '0) && (word_x.cstate == CS_PUSH)),
         ("%t: rtu walk deeper than %0d levels", $time, (1 << LVLW) - 1))
+    // box_tmax_q is sampled off the stored word, which a fresh or re-walk pass
+    // replaces with its template
+    `RUNTIME_ASSERT(~(x_valid && (box_feed_r || box_raw_r) && (fresh_q || rewalk_q)),
+        ("%t: rtu box fed on a walk's first pass", $time))
     assign path_wlvl     = path_wlvl_r;
     assign path_wdata    = path_wdata_r;
 
@@ -1994,7 +2501,16 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     assign perf_events.tri_test = tri_feed;
 `endif
     assign mem_req_valid = x_valid && mem_issue;
-    assign mem_req_addr  = structaddr_q + (ADDRW'(mem_fslot) << RTU_LINE_SEL_BITS);
+    // structaddr_q + (mem_fslot << RTU_LINE_SEL_BITS), with the slot (decided
+    // late by the state) added into its own few bits only; the bits above take
+    // that carry by a select of themselves or their increment, both ready early.
+    localparam FS_LO = RTU_LINE_SEL_BITS + LB;
+    wire [LB:0]          fs_sum = {1'b0, structaddr_q[RTU_LINE_SEL_BITS +: LB]} + (LB+1)'(mem_fslot);
+    wire [ADDRW-FS_LO-1:0] fs_hi  = structaddr_q[ADDRW-1:FS_LO];
+    wire [ADDRW-FS_LO-1:0] fs_hi1 = fs_hi + (ADDRW-FS_LO)'(1);
+    assign mem_req_addr  = {(fs_sum[LB] ? fs_hi1 : fs_hi), fs_sum[LB-1:0], structaddr_q[RTU_LINE_SEL_BITS-1:0]};
+    `RUNTIME_ASSERT(mem_req_addr == (structaddr_q + (ADDRW'(mem_fslot) << RTU_LINE_SEL_BITS)),
+        ("%t: *** %s: split request address disagrees with the sum", $time, INSTANCE_ID))
     assign mem_req_tag   = sel_q;
 
     // ═══════════════════════ hot-state update ═════════════════════════
@@ -2024,7 +2540,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         ? (NUM_CTX'(res_rewalk) << (32'(bw_slot) * NUM_LANES)) : NUM_CTX'(0);
 
     wire [NUM_CTX-1:0] rdy_wake_mask =
-        (ray_wr_valid                       ? NUM_CTX'(1) << ray_wr_ctx     : NUM_CTX'(0))
+        ((ray_wr_valid && ~ray_wr_restore)  ? NUM_CTX'(1) << ray_wr_ctx     : NUM_CTX'(0))
       | (mem_rsp_valid                      ? NUM_CTX'(1) << mem_rsp_tag    : NUM_CTX'(0))
       | (tri_valid_out                      ? NUM_CTX'(1) << tri_tag_out    : NUM_CTX'(0))
       | (xform_valid_out                    ? NUM_CTX'(1) << xform_tag_out  : NUM_CTX'(0))
@@ -2058,7 +2574,22 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         .rdata (sp_s1_rdata)
     );
 
-    integer k;
+    // The picked slot's lanes of rdy_next, decoded against the registered pick
+    // directly so the slot select adds no level ahead of the arbiter.
+    for (genvar l = 0; l < NUM_LANES; ++l) begin : g_rdy_next_sel
+        wire [CTX_TAG_W-1:0] me = CTX_TAG_W'({sel_slot, LANE_IDX_W'(l)});
+        assign rdy_next_sel[l] = (rdy_set[me] && ~g1_onehot[me])
+            || (ray_wr_valid && ~ray_wr_restore && (ray_wr_ctx == me))
+            || (mem_rsp_valid && (mem_rsp_tag == me))
+            || (tri_valid_out && (tri_tag_out == me))
+            || (xform_valid_out && (xform_tag_out == me))
+            || (recip_valid_out && recip_last_out && (recip_tag_out == me))
+            || (box_wake_r && (box_wake_ctx_r == me))
+            || (wake_self_r && (wake_self_ctx_r == me))
+            || rewalk_wake[me];
+    end
+
+    integer k, ss, cc;
     always_ff @(posedge clk) begin
         if (reset) begin
             rdy_set     <= '0;
@@ -2066,6 +2597,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             rewalk_set  <= '0;
             live_q      <= '0;
             seed_v_q    <= '0;
+            restored_q  <= '0;
             done_q      <= '0;
             mask_q      <= '0;
             hit_q       <= '0;
@@ -2080,40 +2612,86 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             // SELECT's clear and the event wakes are folded into rdy_next
             rdy_set <= rdy_next;
 
-            // slot launch: arm the slot before its rays land
-            if (slot_start_valid) begin
-                running[slot_start_slot]    <= 1'b1;
-                finalised[slot_start_slot]  <= 1'b0;
-                slot_flags[slot_start_slot] <= slot_start_flags;
-                slot_cull[slot_start_slot]  <= slot_start_cull;
-                slot_scene[slot_start_slot] <= slot_start_scene;
-                for (k = 0; k < NUM_LANES; k = k + 1) begin
-                    mask_q[32'(slot_start_slot)*NUM_LANES + k] <= slot_start_mask[k];
-                    done_q[32'(slot_start_slot)*NUM_LANES + k] <= ~slot_start_mask[k];
-                    hit_q[32'(slot_start_slot)*NUM_LANES + k]  <= 1'b0;
-                    attr_q[32'(slot_start_slot)*NUM_LANES + k] <= 1'b0;
-                    live_q[32'(slot_start_slot)*NUM_LANES + k] <= slot_start_mask[k];
-                    seed_v_q[32'(slot_start_slot)*NUM_LANES + k] <= 1'b0;
+            // a parked trace leaves its slot for its spill record
+            // (Each slot-indexed write below is a static index under a decoded
+            // compare, not a dynamic index: the same last-write-wins order, but
+            // synthesis builds one priority mux per bit, with the late slot
+            // clear (the core's eviction commit) next to the register, instead
+            // of five chained whole-vector demuxes -- ASAP7 55 Beacon levels to
+            // live_q before.)
+            for (ss = 0; ss < NUM_SLOTS; ss = ss + 1) begin
+                if (slot_clear_valid && (slot_clear_slot == SLOT_W'(ss))) begin
+                    running[ss]     <= 1'b0;
+                    finalised[ss]   <= 1'b0;
+                    pend_resume[ss] <= 1'b0;
+                    for (k = 0; k < NUM_LANES; k = k + 1) begin
+                        mask_q[ss*NUM_LANES + k] <= 1'b0;
+                        done_q[ss*NUM_LANES + k] <= 1'b1;
+                        live_q[ss*NUM_LANES + k] <= 1'b0;
+                    end
+                end
+            end
+            // ... and comes back: every lane's walk is over, as it was
+            for (ss = 0; ss < NUM_SLOTS; ss = ss + 1) begin
+                if (slot_load_valid && (slot_load_slot == SLOT_W'(ss))) begin
+                    running[ss]     <= slot_load_running;
+                    finalised[ss]   <= 1'b1;
+                    pend_resume[ss] <= 1'b0;
+                    for (k = 0; k < NUM_LANES; k = k + 1) begin
+                        mask_q[ss*NUM_LANES + k]   <= slot_load_mask[k];
+                        done_q[ss*NUM_LANES + k]   <= 1'b1;
+                        live_q[ss*NUM_LANES + k]   <= 1'b0;
+                        hit_q[ss*NUM_LANES + k]    <= slot_load_hit[k];
+                        attr_q[ss*NUM_LANES + k]   <= slot_load_attr[k];
+                        seed_v_q[ss*NUM_LANES + k] <= slot_load_hit[k];
+                    end
                 end
             end
 
-            // a lane's ray landed: that context launches fresh
+            // slot launch: arm the slot before its rays land
+            for (ss = 0; ss < NUM_SLOTS; ss = ss + 1) begin
+                if (slot_start_valid && (slot_start_slot == SLOT_W'(ss))) begin
+                    running[ss]    <= 1'b1;
+                    finalised[ss]  <= 1'b0;
+                    for (k = 0; k < NUM_LANES; k = k + 1) begin
+                        mask_q[ss*NUM_LANES + k]   <= slot_start_mask[k];
+                        done_q[ss*NUM_LANES + k]   <= ~slot_start_mask[k];
+                        hit_q[ss*NUM_LANES + k]    <= 1'b0;
+                        attr_q[ss*NUM_LANES + k]   <= 1'b0;
+                        live_q[ss*NUM_LANES + k]   <= slot_start_mask[k];
+                        seed_v_q[ss*NUM_LANES + k] <= 1'b0;
+                    end
+                end
+            end
+
+            // a lane's ray landed: that context launches fresh -- unless it
+            // is a restored trace's, which waits for its CONTINUE
             if (ray_wr_valid) begin
-                fresh_set[ray_wr_ctx] <= 1'b1;
+                fresh_set[ray_wr_ctx]  <= ~ray_wr_restore;
+                restored_q[ray_wr_ctx] <= ray_wr_restore;
+                chs_en_q[ray_wr_ctx]  <= ((ray_wr_flags & 16'(`VX_RT_FLAG_ENABLE_CHS)) != 0)
+                                      && ((ray_wr_flags & 16'(`VX_RT_FLAG_SKIP_CLOSEST_HIT)) == 0);
+                miss_en_q[ray_wr_ctx] <= ((ray_wr_flags & 16'(`VX_RT_FLAG_ENABLE_MISS)) != 0);
+                tfirst_q[ray_wr_ctx]  <= ((ray_wr_flags & 16'(`VX_RT_FLAG_TERMINATE_ON_FIRST_HIT)) != 0);
             end
 
             // EXEC outcomes
             if (x_valid) begin
                 fresh_set[sel_q]  <= 1'b0;
                 rewalk_set[sel_q] <= 1'b0;
-                if (rewalk_q) begin
-                    seed_v_q[sel_q] <= 1'b0;
-                end
-                if (exec_done) begin
-                    done_q[sel_q] <= 1'b1;
-                end
-                if (exec_hit_set) begin
-                    hit_q[sel_q] <= 1'b1;
+                for (cc = 0; cc < NUM_CTX; cc = cc + 1) begin
+                    if (sel_q == CTX_TAG_W'(cc)) begin
+                        if (rewalk_q) begin
+                            seed_v_q[cc]   <= 1'b0;
+                            restored_q[cc] <= 1'b0;
+                        end
+                        if (exec_done) begin
+                            done_q[cc] <= 1'b1;
+                        end
+                        if (exec_hit_set) begin
+                            hit_q[cc] <= 1'b1;
+                        end
+                    end
                 end
                 if (mem_fire) begin
                     f_slot_q[sel_q] <= mem_fslot;
@@ -2136,26 +2714,33 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             end
 
             // barrier-walker completion commits the whole job's flag updates
-            if (bw_job_done) begin
-                if (bw_is_res) begin
-                    for (k = 0; k < NUM_LANES; k = k + 1) begin
-                        if (bw_copy_mask[k]) begin
-                            hit_q[32'(bw_slot)*NUM_LANES + k]    <= 1'b1;
-                            attr_q[32'(bw_slot)*NUM_LANES + k]   <= 1'b1;
-                            seed_v_q[32'(bw_slot)*NUM_LANES + k] <= 1'b1;
+            for (ss = 0; ss < NUM_SLOTS; ss = ss + 1) begin
+                if (bw_job_done && (bw_slot == SLOT_W'(ss))) begin
+                    if (bw_is_res) begin
+                        for (k = 0; k < NUM_LANES; k = k + 1) begin
+                            if (bw_copy_mask[k]) begin
+                                hit_q[ss*NUM_LANES + k]    <= 1'b1;
+                                attr_q[ss*NUM_LANES + k]   <= 1'b1;
+                                seed_v_q[ss*NUM_LANES + k] <= 1'b1;
+                            end
+                            // a candidate the CONTINUE did not answer for stays, and
+                            // comes back with the next record (its yield flag: g_yld_upd)
+                            if (ans_q[ss*NUM_LANES + k]
+                             || !yld_q[ss*NUM_LANES + k]) begin
+                                live_q[ss*NUM_LANES + k] <= res_rewalk[k];
+                            end
+                            if (res_rewalk[k]) begin
+                                done_q[ss*NUM_LANES + k]     <= 1'b0;
+                                rewalk_set[ss*NUM_LANES + k] <= 1'b1;
+                            end
                         end
-                        live_q[32'(bw_slot)*NUM_LANES + k] <= res_rewalk[k];
-                        if (res_rewalk[k]) begin
-                            done_q[32'(bw_slot)*NUM_LANES + k]     <= 1'b0;
-                            rewalk_set[32'(bw_slot)*NUM_LANES + k] <= 1'b1;
+                        // another round: its lanes finalise again when they finish
+                        if (res_rewalk != '0) begin
+                            finalised[ss] <= 1'b0;
                         end
+                    end else begin
+                        finalised[ss] <= 1'b1;
                     end
-                    // another round: its lanes finalise again when they finish
-                    if (res_rewalk != '0) begin
-                        finalised[bw_slot] <= 1'b0;
-                    end
-                end else begin
-                    finalised[bw_slot] <= 1'b1;
                 end
             end
 
@@ -2171,10 +2756,14 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     end
 
     // Yield flags, per context: the barrier walker's per-lane writes decode to
-    // each context instead of chaining behind the EXEC write.
+    // each context instead of chaining behind the EXEC write. A resume leaves a
+    // candidate its CONTINUE did not answer for; an evicted slot's flags clear
+    // and a restored slot's come back from its spill record.
     for (genvar i = 0; i < NUM_CTX; ++i) begin : g_yld_upd
         localparam SLOT = i / NUM_LANES;
         localparam LANE = i % NUM_LANES;
+        wire clear_i = slot_clear_valid && (slot_clear_slot == SLOT_W'(SLOT));
+        wire load_i  = slot_load_valid && (slot_load_slot == SLOT_W'(SLOT));
         wire start_i = slot_start_valid && (slot_start_slot == SLOT_W'(SLOT));
         wire exec_i  = x_valid && (sel_q == CTX_TAG_W'(i));
         wire bw_i    = bw_job_done && (bw_slot == SLOT_W'(SLOT));
@@ -2186,7 +2775,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 yld_q[i]  <= 1'b0;
                 objv_q[i] <= 1'b0;
             end else begin
-                if (res_i) begin
+                if (res_i && (ans_q[i] || !yld_q[i])) begin
                     yld_q[i] <= 1'b0;
                 end else if (chs_i || miss_i) begin
                     yld_q[i] <= 1'b1;
@@ -2196,6 +2785,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     yld_q[i] <= 1'b1;
                 end else if (start_i) begin
                     yld_q[i] <= 1'b0;
+                end else if (load_i) begin
+                    yld_q[i] <= slot_load_yld[LANE];
+                end else if (clear_i) begin
+                    yld_q[i] <= 1'b0;
                 end
                 if (miss_i) begin
                     cbtype_q[i] <= RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_MISS);
@@ -2203,11 +2796,15 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     cbtype_q[i] <= RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_CHS);
                 end else if (exec_i && exec_yld_set) begin
                     cbtype_q[i] <= exec_cbtype;
+                end else if (load_i) begin
+                    cbtype_q[i] <= slot_load_cbtype[LANE];
                 end
                 if (chs_i || miss_i) begin
                     objv_q[i] <= 1'b0;
                 end else if (exec_i && exec_yld_set) begin
                     objv_q[i] <= exec_objv;
+                end else if (load_i) begin
+                    objv_q[i] <= slot_load_objv[LANE];
                 end
             end
         end
@@ -2215,10 +2812,17 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
 
     // a resume's committed t seeds the lane's re-walk
     always_ff @(posedge clk) begin
+        if (seed_load_valid) begin
+            for (integer j = 0; j < NUM_LANES; j = j + 1) begin
+                if (seed_load_mask[j]) begin
+                    seed_t_q[32'(seed_load_slot)*NUM_LANES + j] <= seed_load_data[j*32 +: 32];
+                end
+            end
+        end
         if (bw_wr_gnt && (bw_state == BW_WR) && bw_is_res && (bw_field == 3'd0)) begin
             for (integer j = 0; j < NUM_LANES; j = j + 1) begin
                 if (bw_copy_mask[j]) begin
-                    seed_t_q[32'(bw_slot)*NUM_LANES + j] <= bw_wr_data[j*32 +: 32];
+                    seed_t_q[CTX_TAG_W'({bw_slot, LANE_IDX_W'(j)})] <= bw_wr_data[j*32 +: 32];
                 end
             end
         end
@@ -2230,6 +2834,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             if (resume[s2]) begin
                 for (integer j = 0; j < NUM_LANES; j = j + 1) begin
                     act_q[s2*NUM_LANES + j] <= action[s2*NUM_LANES + j];
+                    ans_q[s2*NUM_LANES + j] <= answered[s2*NUM_LANES + j];
                 end
             end
         end
@@ -2323,6 +2928,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 end
             end
             BW_CAP3: begin
+                bw_farther <= bw_farther_n;
+                bw_state   <= BW_KEEP;
+            end
+            BW_KEEP: begin
                 bw_copy_mask <= bw_keep_mask;
                 if (bw_keep_mask == '0) begin
                     bw_job_done <= 1'b1;   // every accept was out of range
@@ -2403,6 +3012,16 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         if (x_valid && (word_x.cstate == CS_DISPATCH)) begin
             `TRACE(2, ("%t: %s rtu-node: ctx=%0d, addr=0x%0h, kind=%0d\n",
                 $time, INSTANCE_ID, sel_q, structaddr_q, node_kind))
+        end
+        if (mem_fire) begin
+            `TRACE(2, ("%t: %s rtu-mem req: ctx=%0d, addr=0x%0h\n",
+                $time, INSTANCE_ID, mem_req_tag, mem_req_addr))
+        end
+        if (mem_rsp_valid) begin
+            `TRACE(2, ("%t: %s rtu-mem rsp: ctx=%0d\n", $time, INSTANCE_ID, mem_rsp_tag))
+        end
+        if (xform_valid_out) begin
+            `TRACE(2, ("%t: %s rtu-xform: ctx=%0d\n", $time, INSTANCE_ID, xform_tag_out))
         end
         if (tri_valid_out) begin
             `TRACE(2, ("%t: %s rtu-tri: ctx=%0d, hit=%0d, t=0x%0h\n",

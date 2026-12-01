@@ -9,6 +9,8 @@ CONFIGS += -DVX_CFG_RTU_BVH_WIDTH=0 -DVX_CFG_RTU_TLAS_DISABLE
 # so several warps have to be tracing AT THE SAME TIME. One slot per core would
 # serialise them and the test would pass without ever exercising what it is for.
 CONFIGS += -DVX_CFG_RTU_NUM_SLOTS=4
+# One open trace per warp: no slot is kept back for a nested trace.
+CONFIGS += -DVX_CFG_RTU_TRACE_DEPTH=1
 
 PROJECT := rt_smoke_reform_mw
 

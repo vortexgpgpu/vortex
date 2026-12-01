@@ -27,6 +27,7 @@
 #include "rtu_isect.h"       // ray_triangle, ray_box,
                              // world_to_object_ray
 #include "rtu_classifier.h"  // classify_tri_hit, finalise_lane
+#include "rtu_raylog.h"
 
 namespace vortex { namespace rtu {
 
@@ -62,6 +63,47 @@ void read_scene_bytes(SceneView& sv, uint32_t off, uint32_t len, uint8_t* out) {
     pos  += n;
   }
 }
+
+// Fetch the record at scene offset [off, off + len): every line it spans is one
+// request of the record's own, completed or not. Returns false (and raises the
+// miss) at the first line the walk has not fetched for this record. The RTU
+// holds only the record it is on, so a record visited again -- a BLAS walked
+// for a second instance, or a node a short-stack restart descends through
+// again -- is fetched again: `visit` tells the visits apart.
+bool fetch_record(SceneView &sv, uint32_t off, uint32_t len, uint32_t visit = 0) {
+  if (!sv.records) {
+    return true;
+  }
+  const uint64_t rec = sv.base_line + sv.byte_off + off;
+  const uint64_t first = rec & kRtuLineMask;
+  const uint64_t last = (rec + len - 1) & kRtuLineMask;
+  // A record's lines are keyed by its byte address and their index within it
+  // (a device address fits in 48 bits and a record spans far fewer than 2^16
+  // lines), mixed with the visit.
+  for (uint64_t line = first, k = 0; line <= last; line += VX_CFG_MEM_BLOCK_SIZE, ++k) {
+    const uint64_t key = ((rec << 16) | k) ^ (uint64_t(visit) * 0x9e3779b97f4a7c15ull);
+    if (sv.records->count(key)) {
+      continue;
+    }
+    if (!sv.miss) {
+      sv.miss = true;
+      sv.miss_line = line;
+      sv.miss_record = true;
+      sv.miss_key = key;
+    }
+    return false;
+  }
+  return true;
+}
+
+// What the walker decodes of a node it visits: an internal node through its
+// last quantized corner, a leaf through its header and first triangle record.
+#if VX_CFG_RTU_BVH_WIDTH == 6
+constexpr uint32_t kNodeDecodeBytes = offsetof(VxBvh6InternalNode, qaabb_max) + 3 * kVxBvh6Width;
+#else
+constexpr uint32_t kNodeDecodeBytes = offsetof(VxBvhInternalNode, qaabb_max) + 3 * kVxBvh4Width;
+#endif
+constexpr uint32_t kLeafDecodeBytes = kVxBvhLeafHeaderBytes + kVxBvhTriStride;
 
 // Copy a 3-vector (object-space ray capture helper).
 inline void vcopy3(float dst[3], const float src[3]) {
@@ -107,10 +149,90 @@ inline uint64_t cand_key(uint32_t instance_id, uint32_t record_off) {
   return (uint64_t(instance_id) << 32) | record_off;
 }
 
+inline uint32_t f32_bits(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, sizeof(u));
+  return u;
+}
+
+inline float f32_from_bits(uint32_t u) {
+  float f;
+  std::memcpy(&f, &u, sizeof(f));
+  return f;
+}
+
+inline uint32_t f32_exp(float f) {
+  return (f32_bits(f) >> 23) & 0xffu;
+}
+
+// The rounding scale of a node's child box tests: the largest, over the axes
+// with a real reciprocal (not the zero-direction FLT_MAX), of
+// max(E(origin), E(ro)) + E(inv), E the biased exponent. `origin - ro` rounds
+// by under 2^(s - 275) of t once scaled by inv; the child boxes are quantized
+// against this origin. The hardware computes the same sum when it dispatches
+// the node.
+inline uint32_t node_slack_s(const float origin[3], const float ro[3],
+                             const float inv[3]) {
+  uint32_t s = 0;
+  for (int a = 0; a < 3; ++a) {
+    if ((f32_bits(inv[a]) & 0x7fffffffu) == 0x7f7fffffu) {
+      continue;
+    }
+    s = std::max(s, std::max(f32_exp(origin[a]), f32_exp(ro[a])) + f32_exp(inv[a]));
+  }
+  return s;
+}
+
+// The far end of the interval a child box is tested against. The walk reports
+// the first candidate above its floor in (t, key) order, so a box entered past
+// the held candidate holds nothing that comes first -- unless rounding put its
+// computed entry there: a nearer candidate pruned that way would fall below the
+// floor once the held one is decided and never be offered. So the bound is the
+// candidate's t raised by a slack S, the larger of 2^-12 of it and 16x the
+// absolute rounding of the box test (2^(s - 271)), formed on the bit pattern so
+// it is exact, a normal number, and >= yield_t + S. Nothing is lost if the
+// shader then turns the candidate down: every resume walks again from the root
+// with no held candidate. yield_t is the ray's tmax while nothing is held, never
+// nearer than best_t, so the bound is best_t then, bit for bit as
+// the device's.
+//
+// Known-bad controls: VX_DBG_RTU_NO_PRUNE bounds by best_t alone (a walk visits
+// every box up to tmax before its first offer); VX_DBG_RTU_NAIVE_PRUNE (init_ctx) keeps a decided
+// candidate as a resumed walk's bound.
+inline float box_cull_t(const WalkCtx &ctx, uint32_t s) {
+#ifdef VX_DBG_RTU_NO_PRUNE
+  (void)s;
+  return ctx.best_t;
+#else
+  const uint32_t y = f32_bits(ctx.yield_t);
+  const int ey = int((y >> 23) & 0xffu);
+  if ((y >> 31) || ey == 0xff) {
+    return ctx.best_t;
+  }
+  const int e = std::max(std::max(ey - 12, int(s) - 144), 1);
+  uint32_t yb;
+  if (ey >= e) {
+    yb = y + (1u << (23 - (ey - e)));
+  } else {
+    yb = uint32_t(e + 1) << 23;
+  }
+  if (yb >= 0x7f800000u) {
+    return ctx.best_t;
+  }
+  const float yf = f32_from_bits(yb);
+  return (std::isnan(ctx.best_t) || yf < ctx.best_t) ? yf : ctx.best_t;
+#endif
+}
+
 // Whether a candidate at (t, key) replaces the pending one: nearer than the
-// committed hit, above the resume floor, and first in (t, key) order.
-inline bool cand_takes(const WalkCtx& ctx, float t, uint64_t key) {
-  if (!(t < ctx.best_t)) return false;
+// committed hit, above the resume floor, and first in (t, key) order. A box's t
+// is where the ray enters it, so a box entered at the committed distance (or a
+// zero-length interval it contains) is still a candidate: its shader may report
+// a hit there.
+inline bool cand_takes(const WalkCtx &ctx, float t, uint64_t key, bool box = false) {
+  if (box ? !(t <= ctx.best_t) : !(t < ctx.best_t)) {
+    return false;
+  }
   if (ctx.has_floor
    && (t < ctx.floor_t || (t == ctx.floor_t && key <= ctx.floor_key)))
     return false;
@@ -186,9 +308,13 @@ void walk_bvh4_subtree(SceneView& sv,
     uint32_t leaf_geom = hdr->geometry_index;
     uint32_t leaf_prim_base = hdr->prim_base;  // Vulkan gl_PrimitiveID base
     uint32_t tris_off = leaf_off + kVxBvhLeafHeaderBytes;
+    const uint32_t visit = uint32_t(ss.visits); // the leaf's
     for (uint32_t i = 0; i < count; ++i) {
       if (ctx.terminated) return;
       uint8_t tri_buf[kVxBvhTriStride];
+      if (!fetch_record(sv, tris_off + i * kVxBvhTriStride, kVxBvhTriStride, visit)) {
+        return;
+      }
       read_scene_bytes(sv, tris_off + i * kVxBvhTriStride,
                        kVxBvhTriStride, tri_buf);
       if (sv.miss) return;
@@ -262,6 +388,10 @@ void walk_bvh4_subtree(SceneView& sv,
         reinterpret_cast<const VxBvhLeafHeader*>(hdr_buf);
     uint32_t leaf_sbt =
         (hdr->flags >> kVxBvhLeafSbtIdxShift) & kVxBvhLeafSbtIdxMask;
+    const ProcClassify cls = classify_proc_hit(ctx.ray_flags, hdr->flags, inst_flags);
+    if (!cls.yield) {
+      return;
+    }
     uint32_t aabbs_off = leaf_off + kVxBvhLeafHeaderBytes;
     for (uint32_t i = 0; i < count; ++i) {
       if (ctx.terminated) return;
@@ -278,18 +408,18 @@ void walk_bvh4_subtree(SceneView& sv,
       if (!ray_box(rel_mn, rel_mx, inv, ctx.tmin, ctx.best_t, t_near)) {
         continue;
       }
-      // Procedural primitives are inherently non-opaque (the IS decides the
-      // hit), so always stage an IS yield for the closest candidate.
+      // A box is always an intersection-shader candidate: the shader decides
+      // the hit. Its opacity rides along and decides whether any-hit runs.
       uint64_t key = cand_key(instance_id,
                               aabbs_off + i * uint32_t(sizeof(VxBvhProcAabb)));
-      if (cand_takes(ctx, t_near, key)) {
+      if (cand_takes(ctx, t_near, key, true)) {
         ctx.yield_pending = true;
         ctx.yield_key = key;
         ctx.yield_t = t_near; ctx.yield_u = 0.f; ctx.yield_v = 0.f;
         ctx.yield_prim = hdr->prim_base + i;   // gl_PrimitiveID, as for LEAF_TRI
         ctx.yield_instance = instance_id;
         ctx.yield_custom = custom_id;
-        ctx.yield_geom = hdr->geometry_index & VX_RT_HIT_GEOMETRY_MASK;
+        ctx.yield_geom = (hdr->geometry_index & VX_RT_HIT_GEOMETRY_MASK) | (cls.opaque ? VX_RT_HIT_OPAQUE : 0u);
         ctx.yield_sbt = leaf_sbt;
         ctx.yield_cb_type = VX_RT_CB_TYPE_PROC;
         vcopy3(ctx.yield_obj_o, ro);
@@ -303,10 +433,16 @@ void walk_bvh4_subtree(SceneView& sv,
     read_scene_bytes(sv, leaf_off, sizeof(hdr_buf), hdr_buf);
     if (sv.miss) return;
     uint32_t insts_off = leaf_off + kVxBvhLeafHeaderBytes;
+    // the leaf's visit: the BLAS walks below advance ss.visits
+    const uint32_t leaf_visit = uint32_t(ss.visits);
     // A restart following its path resumes at the instance it recorded.
     const uint32_t first = ss.follow ? ss.get_path(lvl + 1) : 0;
     for (uint32_t i = first; i < count; ++i) {
       uint8_t inst_buf[kVxBvhInstanceStride];
+      if (!fetch_record(sv, insts_off + i * kVxBvhInstanceStride, kVxBvhInstanceStride,
+                        leaf_visit)) {
+        return;
+      }
       read_scene_bytes(sv, insts_off + i * kVxBvhInstanceStride,
                        kVxBvhInstanceStride, inst_buf);
       if (sv.miss) return;
@@ -325,14 +461,30 @@ void walk_bvh4_subtree(SceneView& sv,
       float obj_ro[3], obj_rd[3];
       world_to_object_ray(inst->xform, ro, rd, obj_ro, obj_rd);
       ++perf.bvh_instance_descents;
-      // The BLAS root sits at the instance level, ranked by its index.
+      // The BLAS is a scene of its own: its offsets are taken from its address.
+      // Its root sits at the instance level, ranked by the instance's index.
+      const uint64_t blas = blas_address(*inst);
+      SceneView bsv = sv;
+      bsv.base_line = blas & kRtuLineMask;
+      bsv.byte_off = uint32_t(blas - bsv.base_line);
+      if (raylog::enabled()) {
+        raylog::on_blas(blas);
+      }
       ss.set_path(lvl + 1, i);
-      walk_bvh4_subtree(sv, obj_ro, obj_rd,
-                        inst->blas_root_byte_offset, lvl + 1,
+      walk_bvh4_subtree(bsv, obj_ro, obj_rd, RTU_BVH_BLAS_ROOT_OFF, lvl + 1,
                         inst->instance_id,
                         inst->custom_id, inst_flags2,
                         ctx, ss, perf);
-      if (sv.miss || ss.restart || ctx.terminated) return;
+      if (bsv.miss) {
+        sv.miss = true;
+        sv.miss_line = bsv.miss_line;
+        sv.miss_record = bsv.miss_record;
+        sv.miss_key = bsv.miss_key;
+        return;
+      }
+      if (ss.restart || ctx.terminated) {
+        return;
+      }
       ss.follow = false;
     }
   };
@@ -350,13 +502,26 @@ void walk_bvh4_subtree(SceneView& sv,
 
   while (!ctx.terminated) {
     if (++ss.visits > kMaxNodeVisits) return;
+    // Every visit fetches the node: its first line, then the rest of what the
+    // decode reads -- the whole internal node, or a leaf's header and first
+    // record. That holds for a node visited again too: a short-stack restart
+    // re-descends from the root and fetches every node on its rank path anew
+    // (the scheduler's CS_POP -> CS_REQ0), so each visit is a fetch of its own.
+    const uint32_t visit = uint32_t(ss.visits);
     uint8_t kind_buf[4];
+    if (!fetch_record(sv, current, sizeof(kind_buf), visit)) {
+      return;
+    }
     read_scene_bytes(sv, current, sizeof(kind_buf), kind_buf);
     if (sv.miss) return;
     uint32_t kind_word = 0;
     std::memcpy(&kind_word, kind_buf, sizeof(uint32_t));
     uint32_t kind  = kind_word & kVxBvhKindMask;
     uint32_t count = (kind_word >> kVxBvhCountShift) & kVxBvhCountMask;
+    if (!fetch_record(sv, current, kind == kVxBvhKindInternal ? kNodeDecodeBytes : kLeafDecodeBytes,
+                      visit)) {
+      return;
+    }
 
     if (kind == kVxBvhKindLeafTri) {
       ++perf.bvh_leaves_fetched;
@@ -399,6 +564,7 @@ void walk_bvh4_subtree(SceneView& sv,
       struct ChildHit { uint32_t offset; float t_near; };
       ChildHit hits[kVxBvhMaxWidth];
       uint32_t hit_count = 0;
+      const float cull_t = box_cull_t(ctx, node_slack_s(nv.origin, ro, inv));
       for (uint32_t i = 0; i < nv.n_children; ++i) {
         uint32_t off_word  = nv.child_offsets[i];
         uint32_t child_off = off_word & kVxBvhChildOffsetMask;
@@ -411,7 +577,7 @@ void walk_bvh4_subtree(SceneView& sv,
         box_rel(nv.origin, mn, mx, ro, rel_mn, rel_mx);
         float t_near = 0.f;
         ++perf.bvh_box_tests;
-        if (!ray_box(rel_mn, rel_mx, inv, ctx.tmin, ctx.best_t, t_near)) {
+        if (!ray_box(rel_mn, rel_mx, inv, ctx.tmin, cull_t, t_near)) {
           continue;
         }
         hits[hit_count++] = { child_off, t_near };
@@ -572,6 +738,11 @@ WalkCtx init_ctx(const RtuReq& req, uint32_t t,
   ctx.has_floor = l.has_floor;
   ctx.floor_t   = l.floor_t;
   ctx.floor_key = l.floor_key;
+#ifdef VX_DBG_RTU_NAIVE_PRUNE
+  if (l.has_floor) {
+    ctx.yield_t = l.floor_t; // the known-bad control: see box_cull_t
+  }
+#endif
   if (l.has_floor && l.hit) {
     ctx.any_hit = true;
     ctx.best_t = l.hit_t; ctx.best_u = l.hit_u; ctx.best_v = l.hit_v;
@@ -646,6 +817,9 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       uint32_t inst_off = kRtuSceneHeaderBytes
                         + inst_idx * kRtuInstanceStride;
       uint8_t inst_buf[kRtuInstanceStride];
+      if (!fetch_record(sv, inst_off, sizeof(inst_buf))) {
+        return {true, false};
+      }
       read_scene_bytes(sv, inst_off, sizeof(inst_buf), inst_buf);
       if (sv.miss) return {true, false};
       // Vulkan instanceCullMask gate — skip the entire instance (transform +
@@ -672,6 +846,9 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       world_to_object_ray(xform, ro, rd, ray_o, ray_d);
       ++perf.bvh_instance_descents;
       uint8_t blas_hdr[4];
+      if (!fetch_record(sv, blas_byte_off, sizeof(blas_hdr), inst_idx + 1)) {
+        return {true, false};
+      }
       read_scene_bytes(sv, blas_byte_off, sizeof(blas_hdr), blas_hdr);
       if (sv.miss) return {true, false};
       uint32_t bcount = 0;
@@ -692,6 +869,9 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
 
     for (uint32_t i = 0; i < blas_tri_count; ++i) {
       uint32_t tri_off = blas_tri_off + i * kPhase2TriStride;
+      if (!fetch_record(sv, tri_off, kPhase2TriStride, inst_idx + 1)) {
+        return {true, false};
+      }
       read_scene_bytes(sv, tri_off, kPhase2TriStride, tri_buf);
       if (sv.miss) return {true, false};
       const float* tri = reinterpret_cast<const float*>(tri_buf);
@@ -764,6 +944,9 @@ WalkResult Bvh4Walker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
   // VxBvhSceneHeader: word0 = root node byte offset. Reading it is the ray's
   // first scene access, and therefore its first fetch.
   uint8_t hdr[kRtuSceneHeaderBytes];
+  if (!fetch_record(sv, 0, sizeof(hdr))) {
+    return {true, false};
+  }
   read_scene_bytes(sv, 0, sizeof(hdr), hdr);
   if (sv.miss) return {true, false};
   uint32_t root_off = 0;

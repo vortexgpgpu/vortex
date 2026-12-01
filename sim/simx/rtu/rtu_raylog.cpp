@@ -79,7 +79,9 @@ public:
   void accept(const void* owner, uint32_t slot, const RtuReq& req) {
     cb_[{owner, slot}].fill(0);
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-      if (req.tmask_bits & (uint64_t(1) << t)) snapshot_scene(req.scene_root[t]);
+      if (req.tmask_bits & (uint64_t(1) << t)) {
+        snapshot_scene(req.scene_root[t], kInstTableSpan);
+      }
     }
   }
 
@@ -158,12 +160,16 @@ private:
   static constexpr uint64_t kInstTableSpan = 64 * 1024;
   static constexpr uint64_t kMaxSceneBytes = 1ull << 30;
 
-  void snapshot_scene(uint64_t root) {
+public:
+  // A scene's image: `below` bytes under its root (a TLAS's instance table),
+  // then its header's scene_bytes. A BLAS an instance names is a scene of its
+  // own, snapshotted the first time a walk descends into it.
+  void snapshot_scene(uint64_t root, uint64_t below) {
     if (ram_ == nullptr || full() || !snapped_.insert(root).second) return;
     const RAM& ram = *ram_;
     uint32_t scene_bytes = 0;
     for (int i = 0; i < 4; ++i) scene_bytes |= uint32_t(ram[root + 8 + i]) << (8 * i);
-    const uint64_t lo = (root > kInstTableSpan ? root - kInstTableSpan : 0) & kRtuLineMask;
+    const uint64_t lo = (root > below ? root - below : 0) & kRtuLineMask;
     const uint64_t hi = root + std::min<uint64_t>(scene_bytes, kMaxSceneBytes);
     uint64_t added = 0;
     for (uint64_t a = lo; a < hi; a += VX_CFG_MEM_BLOCK_SIZE) {
@@ -188,6 +194,7 @@ private:
                  (unsigned long long)root, scene_bytes, (unsigned long long)added);
   }
 
+private:
   const RAM* ram_ = nullptr;
   std::unordered_set<uint64_t> snapped_;
   FILE*      fp_ = nullptr;
@@ -223,6 +230,10 @@ void on_accept(const void* owner, uint32_t slot, const RtuReq& req) {
 
 void on_callback(const void* owner, uint32_t slot, uint32_t lane, uint32_t cb_type) {
   logger().callback(owner, slot, lane, cb_type);
+}
+
+void on_blas(uint64_t addr) {
+  logger().snapshot_scene(addr, 0);
 }
 
 void on_walk_done(const std::unordered_map<uint64_t, LineBuf>& lines) {

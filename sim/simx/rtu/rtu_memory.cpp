@@ -16,7 +16,8 @@
 #include <cassert>
 #include <cstring>
 
-#include "rtu_types.h"   // Context, CtxState, PerfStats
+#include "debug.h"
+#include "rtu_types.h" // Context, CtxState, PerfStats
 
 namespace vortex { namespace rtu {
 
@@ -30,6 +31,9 @@ constexpr uint32_t kMshrEntries = VX_CFG_RTU_NUM_CTX;
 void MemoryEngine::reset() {
   mshr_.assign(kMshrEntries, Mshr{});
   pending_.clear();
+  spill_q_.clear();
+  spill_tags_.clear();
+  spill_left_.clear();
   next_tag_ = 0;
   rr_ctx_   = 0;
 }
@@ -41,6 +45,30 @@ void MemoryEngine::issue_memory() {
 
   for (auto& port : dcache_req_) {
     if (port.full()) continue;
+
+    if (!spill_q_.empty()) {
+      const SpillOp op = spill_q_.front();
+      spill_q_.erase(spill_q_.begin());
+      MemReq m;
+      m.addr = op.addr;
+      m.hart_id = 0;
+      m.uuid = 0;
+      m.tag = next_tag_++;
+      if (op.write) {
+        m.op = MemOp::ST;
+        m.data = std::make_shared<mem_block_t>();
+        m.data->fill(0);
+        uint32_t off = uint32_t(op.addr % VX_CFG_MEM_BLOCK_SIZE);
+        m.byteen = ((op.bytes >= 64) ? ~0ull : ((1ull << op.bytes) - 1)) << off;
+        --spill_left_[op.owner];
+      } else {
+        m.op = MemOp::LD;
+        spill_tags_[m.tag] = op.owner;
+      }
+      port.send(m);
+      issued_this_tick = true;
+      continue;
+    }
 
     // SELECT — round-robin so a context that keeps losing eventually wins.
     uint32_t leader = nctx;
@@ -88,6 +116,7 @@ void MemoryEngine::issue_memory() {
 
     for (uint32_t c : group) contexts_[c].state = CtxState::WAIT;
     ++perf_.mem_reads;
+    DT(3, "rtu-mem req: ctx=" << leader << ", addr=0x" << std::hex << addr << std::dec);
     issued_this_tick = true;
   }
 
@@ -100,6 +129,13 @@ void MemoryEngine::drain_mem_rsp() {
   for (auto& ch : dcache_rsp_) {
     if (ch.empty()) continue;
     auto& rsp = ch.peek();
+    auto st = spill_tags_.find(uint32_t(rsp.tag));
+    if (st != spill_tags_.end()) {
+      --spill_left_[st->second];
+      spill_tags_.erase(st);
+      ch.pop();
+      continue;
+    }
     auto it = pending_.find(uint32_t(rsp.tag));
     if (it == pending_.end()) {
       ch.pop();
@@ -119,7 +155,12 @@ void MemoryEngine::drain_mem_rsp() {
         std::memcpy(cx.lines[e.addr].data(), rsp.data->data(),
                     VX_CFG_MEM_BLOCK_SIZE);
       }
+      if (cx.req_record) {
+        cx.records.insert(cx.req_key);
+        cx.req_record = false;
+      }
       cx.state = CtxState::PROBE;
+      DT(3, "rtu-mem rsp: ctx=" << c);
     }
     e.valid = false;
     e.waiters.clear();
@@ -127,4 +168,13 @@ void MemoryEngine::drain_mem_rsp() {
   }
 }
 
+void MemoryEngine::queue_spill(uint64_t addr, uint32_t bytes, bool write, uint32_t owner) {
+  spill_q_.push_back({addr, bytes, write, owner});
+  ++spill_left_[owner];
+}
+
+uint32_t MemoryEngine::spill_pending(uint32_t owner) const {
+  auto it = spill_left_.find(owner);
+  return (it == spill_left_.end()) ? 0 : it->second;
+}
 }}  // namespace vortex::rtu

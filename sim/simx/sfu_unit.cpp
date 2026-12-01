@@ -101,9 +101,9 @@ uint32_t SfuUnit::latency_of(const instr_trace_t* /*trace*/) const {
 }
 
 #ifdef VX_CFG_EXT_RTU_ENABLE
-void SfuUnit::release_wait(instr_trace_t *trace) {
+void SfuUnit::release_wait(instr_trace_t *trace, uint32_t delay) {
   trace->resume_warp = false;
-  sched_unlock_out.send(trace->wid, kSchedUnlockDelay);
+  sched_unlock_out.send(trace->wid, delay);
 }
 
 bool SfuUnit::rtu_beats_pending(uint32_t b, const instr_trace_t *trace, uint32_t beats) {
@@ -187,37 +187,24 @@ void SfuUnit::on_tick() {
 #endif
 
 #ifdef VX_CFG_EXT_RTU_ENABLE
-  // Drain RTU rsps. Two flavors, both completing the warp's parked WAIT
-  // through the same writeback path (candidate-return, no async trap):
-  //   TERMINAL — the ray finished; apply hit attrs into the RTU regfile,
-  //              write the terminal status into trace->dst_data, forward
-  //              the parked WAIT trace to writeback.
-  //   CB_YIELD — a non-opaque candidate (AHS / procedural) is returned to
-  //              the issuing warp; stage candidate attrs into the yielded
-  //              lanes' RTU regs and complete the parked WAIT with a YIELD
-  //              status. The warp reads the candidate, decides, and issues
-  //              vx_rt_continue (CB_ACTION) to resume the traversal.
+  rtu_unit_->tick(starts_);
+  starts_.reset();
+  // Drain RTU records. Each lands in the hit window as it arrives: a TERMINAL
+  // with the trace's final hits, a CB_YIELD with a candidate the warp decides
+  // and answers with vx_rt_continue. A parked WAIT that names the record's
+  // trace completes with its status word. Pre-check output.full() before the
+  // destructive on_record().
   while (!rtu_rsp_in.empty()) {
     auto &rsp = rtu_rsp_in.peek();
-    const bool is_candidate = (rsp.kind == RtuRspKind::CB_YIELD);
-    // Both paths complete the parked WAIT: pre-check output.full() before
-    // the destructive on_*_rsp() (which erases the parked entry). If no
-    // WAIT is parked yet, the rsp is latched and picked up when WAIT
-    // issues.
     uint32_t bid = 0;
-    if (rtu_unit_->rsp_would_writeback(rsp, &bid) && Outputs.at(bid).full()) {
+    if (rtu_unit_->record_would_writeback(rsp, &bid) && Outputs.at(bid).full()) {
       break; // backpressure: retry next tick
     }
-    auto wb = is_candidate ? rtu_unit_->on_candidate_rsp(rsp)
-                           : rtu_unit_->on_terminal_rsp(rsp);
+    auto wb = rtu_unit_->on_record(rsp);
     if (wb.trace) {
-      this->release_wait(wb.trace);
+      this->release_wait(wb.trace, kSchedUnlockDelay);
       this->send_out(wb.block_id, wb.trace, this->latency_of(wb.trace), PE_OTHER);
-      DT(3, "rtu-rsp deliver: core=" << core_->id()
-                                     << ", wid=" << wb.trace->wid << ", cand=" << is_candidate);
-    } else {
-      DT(3, "rtu-rsp latch: core=" << core_->id()
-                                   << ", wid=" << rsp.warp_id << ", cand=" << is_candidate);
+      DT(3, "rtu-record deliver: core=" << core_->id() << ", wid=" << wb.trace->wid);
     }
     rtu_rsp_in.pop();
   }
@@ -333,8 +320,9 @@ void SfuUnit::on_tick() {
 			// micro-ops; args.uop is the micro-op index.
 			if (*rtu_p == GfxwType::TRACE) {
         // All 4 uops complete synchronously (the async traversal kicks
-        // off when uop 3 arms the trace). Backpressure: bus full at
-        // uop 3 — retry the same uop next cycle.
+        // off when uop 3 arms the trace). Backpressure: no free staging
+        // entry of the warp at uop 0, bus full at uop 3 — retry the same
+        // uop next cycle.
         auto args = std::get<IntrGfxwArgs>(trace->instr_ptr->get_args());
         if (output.full())
           continue;
@@ -353,17 +341,20 @@ void SfuUnit::on_tick() {
         continue;
       }
 			if (*rtu_p == GfxwType::WAIT) {
-				// single-op block. Identical park / short-circuit to v1
-				// WAIT, so it survives an async callback trap (parked traces are
-				// revived by on_terminal_rsp; a macro-op could not be). The hit
-				// window is delivered by the separate WAIT_WB that follows.
-        if (rtu_unit_->wait_would_short_circuit(trace->wid) && output.full()) {
+        // Single-op block: it names its trace to the RTU and parks, or
+        // completes now when the window already holds the record. A WAIT on
+        // a record already in the window still wakes through the unit's
+        // result stage, a cycle later.
+        if (rtu_unit_->wait_would_complete(trace) && output.full()) {
           continue;
         }
-        instr_trace_t *wb = rtu_unit_->process_wait(trace, b);
+        instr_trace_t *wb = nullptr;
+        if (!rtu_unit_->process_wait(trace, b, &wb)) {
+          continue; // bus backpressure — nothing was sent
+        }
         if (wb) {
-          this->release_wait(wb);
-          this->send_out(b, wb, this->latency_of(wb), PE_OTHER);
+          this->release_wait(wb, kSchedUnlockDelay + 1);
+          this->send_out(b, wb, this->latency_of(wb) + 1, PE_OTHER);
         }
         input.pop();
         continue;

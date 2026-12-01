@@ -27,15 +27,29 @@
 #ifndef _VX_RTU_TYPES_H_
 #define _VX_RTU_TYPES_H_
 
+#include "constants.h"
+#include "instr_trace.h"
+#include "rtu_bvh.h" // VxBvhInstance — bound to the flat offsets below
+#include "types.h"
 #include <array>
-#include <cstddef>   // offsetof (flat<->BVH layout cross-check)
+#include <cstddef> // offsetof (flat<->BVH layout cross-check)
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <ostream>
 #include <unordered_map>
-#include "instr_trace.h"
-#include "constants.h"
-#include "types.h"
-#include "rtu_bvh.h"  // VxBvhInstance — bound to the flat offsets below
+#include <unordered_set>
+
+// RTU protocol checks. Unlike assert() they stay on in NDEBUG builds (the
+// SimX that CI runs), so a violation the RTL catches with a RUNTIME_ASSERT
+// fails the SimX leg of the same case too instead of running on silently.
+#define RTU_CHECK(cond)                                                                      \
+  do {                                                                                       \
+    if (!(cond)) {                                                                           \
+      std::fprintf(stderr, "*** RTU check failed: %s (%s:%d)\n", #cond, __FILE__, __LINE__); \
+      std::abort();                                                                          \
+    }                                                                                        \
+  } while (0)
 
 namespace vortex { namespace rtu {
 
@@ -43,14 +57,35 @@ namespace vortex { namespace rtu {
 // 1. Bus packet types (Req / Rsp)
 // ════════════════════════════════════════════════════════════════════
 //
-// Two request kinds share the RtuReq channel:
-//   TRACE_NEW — vx_rt_trace fires a fresh ray.
-//   CB_ACTION — vx_rt_cb_ret releases a parked context with per-lane
+// Four request kinds share the RtuReq channel:
+//   TRACE_NEW — vx_rt_wtrace fires a fresh ray.
+//   CB_ACTION — vx_rt_continue answers a returned candidate with per-lane
 //               action codes (ACCEPT/IGNORE/TERMINATE/DONE).
+//   WAIT      — a WAIT names the trace it blocks on (see RtuWaitKind).
+//   RESTORE   — acknowledges a SPILLED notice, or asks for a spilled trace
+//               back for the CONTINUE the unit holds.
 
 enum class RtuReqKind : uint8_t {
   TRACE_NEW = 0,
   CB_ACTION = 1,
+  WAIT = 2,
+  RESTORE = 3,
+};
+
+// What a WAIT tells the RTU about the record it wants. The hit window holds
+// one record per warp, so a record whose warp holds a single open trace is
+// written as soon as it is ready, and any other is held until a WAIT asks:
+//   FETCH   — the record has not reached the window; write it when ready
+//   REFETCH — it reached the window and a later record overwrote it; write
+//             it again
+//   CONSUME — it is in the window and this WAIT takes it
+//   FLUSH   — not a WAIT: the handle's warp started over with its trace still
+//             open, so the trace is let go as soon as nothing of it is in flight
+enum class RtuWaitKind : uint8_t {
+  FETCH = 0,
+  REFETCH = 1,
+  CONSUME = 2,
+  FLUSH = 3,
 };
 
 // Per-warp request packet. Carries either the per-lane ray descriptor
@@ -61,6 +96,22 @@ struct RtuReq {
   uint64_t uuid = 0;
   uint32_t tag  = 0;
   uint64_t tmask_bits = 0;
+
+  // The trace handle: the core-local staging entry the unit allocated at
+  // issue. Every request names it, and so does every record.
+  uint32_t slot_idx = 0;
+  // Trace generation of that entry, so a request that crosses the entry's
+  // reuse is recognised as stale.
+  uint32_t gen = 0;
+  RtuWaitKind wait_kind = RtuWaitKind::FETCH; // WAIT only
+  // WAIT only: its lanes are the last of the trace still to read their
+  // terminal status, so a terminal record it reads is the trace's last.
+  bool last = true;
+  // RESTORE only: the unit has seen the SPILLED notice, so no CONTINUE for the
+  // trace is still on its way to the RTU.
+  bool ack = false;
+  uint64_t payload = 0;  // TRACE_NEW: payload pointer (XLEN)
+  bool per_lane = false; // TRACE_NEW: a TRACE.PL
 
   // Per-lane ray descriptor snapshot (TRACE_NEW only).
   std::array<uint64_t, VX_CFG_NUM_THREADS> scene_root = {};
@@ -95,7 +146,9 @@ struct RtuReq {
   RtuReq() = default;
 
   friend std::ostream& operator<<(std::ostream& os, const RtuReq& req) {
-    os << (req.kind == RtuReqKind::TRACE_NEW ? "TRACE" : "CB_RET")
+    os << (req.kind == RtuReqKind::TRACE_NEW   ? "TRACE"
+           : req.kind == RtuReqKind::CB_ACTION ? "CB_RET"
+                                               : "WAIT")
        << " tag=0x" << std::hex << req.tag << std::dec
        << ", tmask=0x" << std::hex << req.tmask_bits << std::dec
        << " (#" << req.uuid << ")";
@@ -103,7 +156,7 @@ struct RtuReq {
   }
 };
 
-// Two response kinds share the RtuRsp channel:
+// Two record kinds share the RtuRsp channel with the RTU's notices:
 //   TERMINAL — slot finished (HIT or MISS). Per-lane status + hit attrs.
 //   CB_YIELD — slot yielded mid-walk (AHS / IS / CHS / MISS). cb_active_mask
 //              marks which lanes need a callback; cb_type / candidate-hit
@@ -111,6 +164,9 @@ struct RtuReq {
 enum class RtuRspKind : uint8_t {
   TERMINAL = 0,
   CB_YIELD = 1,
+  SPILLED = 2,  // a notice, not a record: the trace was evicted
+  RESTORED = 3, // ... and brought back
+  FLUSHED = 4,  // a notice: a flushed trace is let go
 };
 
 struct RtuRsp {
@@ -141,12 +197,23 @@ struct RtuRsp {
 
   // CB_YIELD only — yielding-lane mask + per-lane callback metadata.
   uint64_t cb_active_mask = 0;
+  // CB_YIELD only — lanes of the trace whose walk has ended with no candidate
+  // left. Their status and hit fields carry their terminal record, so they
+  // leave the warp's proceed loop now instead of riding along until the last
+  // candidate is decided.
+  uint64_t done_mask = 0;
+  // The lanes of the trace the record belongs to: the window words a record
+  // writes (its status among them) are written for these lanes only.
+  uint64_t lane_mask = 0;
   std::array<uint32_t, VX_CFG_NUM_THREADS> cb_type = {};
   std::array<uint32_t, VX_CFG_NUM_THREADS> cb_sbt_idx = {};
 
   instr_trace_t* trace    = nullptr;
   uint32_t       block_id = 0;
   uint32_t warp_id = 0;
+  // The trace handle the record belongs to: a warp may hold several.
+  uint32_t slot_idx = 0;
+  uint64_t payload = 0;
 
   RtuRsp() = default;
   // A lane without a hit reads back its own ray: t = t_max (the committed t a
@@ -164,7 +231,11 @@ struct RtuRsp {
       , obj_d_z(req.dir_z)
       , trace(req.trace)
       , block_id(req.block_id)
-      , warp_id(req.warp_id) {}
+      , warp_id(req.warp_id)
+      , slot_idx(req.slot_idx)
+      , payload(req.payload) {
+    lane_mask = req.tmask_bits;
+  }
 
   friend std::ostream& operator<<(std::ostream& os, const RtuRsp& rsp) {
     os << (rsp.kind == RtuRspKind::TERMINAL ? "DONE" : "CB_YIELD")
@@ -231,9 +302,9 @@ constexpr uint32_t kRtuSceneKindBvh6    = 3;
 
     // The context array: concurrent ray traversals. One context is one ray's live
     // BVH walk — its stack, its fetch buffer, its hit record. A slot owns one
-    // context per lane, as in the RTL.
+    // context per thread, so the array is NUM_SLOTS ranges of NUM_THREADS.
     static_assert(VX_CFG_RTU_NUM_CTX == VX_CFG_RTU_NUM_SLOTS * VX_CFG_NUM_THREADS,
-                  "RTU_NUM_CTX must equal RTU_NUM_SLOTS * NUM_THREADS: a slot owns its contexts");
+                  "a slot owns one context per thread of the warp it traces");
 
     // The MSHR file that would merge duplicate in-flight node fetches onto one
     // entry. It is not implemented: a fetch is one request per context, with
@@ -242,45 +313,48 @@ constexpr uint32_t kRtuSceneKindBvh6    = 3;
     static_assert(VX_CFG_RTU_MERGE_DEPTH == 0,
                   "node-fetch merging is not implemented");
 
-    static_assert(!VX_CFG_EXT_RTU_ENABLED || (VX_CFG_SOCKET_SIZE % VX_CFG_NUM_RTU_CORES == 0),
+    // Cores served by one RTU, and the open traces a warp may hold (D). Each warp
+    // has D staging entries of its own; a trace handle is the core-local entry
+    // index j * NUM_WARPS + wid, j < D.
+    constexpr uint32_t kRtuCoresPerRtu = VX_CFG_SOCKET_SIZE / VX_CFG_NUM_RTU_CORES;
+    static_assert(!VX_CFG_EXT_RTU_ENABLED || (kRtuCoresPerRtu * VX_CFG_NUM_RTU_CORES == VX_CFG_SOCKET_SIZE),
                   "SOCKET_SIZE must be a multiple of NUM_RTU_CORES");
+    // The socket builds one RtuCore behind one RtuBus arbiter (socket.cpp); the
+    // device builds NUM_RTU_CORES of them. Until this model does too, a
+    // socket of more than four cores would alias core c and c + 4 in one staging
+    // array and one spill record, so refuse it rather than model another machine.
+    static_assert(!VX_CFG_EXT_RTU_ENABLED || VX_CFG_NUM_RTU_CORES == 1,
+                  "SimX models one RTU core per socket (SOCKET_SIZE <= 4)");
+    constexpr uint32_t kRtuTraceDepth = VX_CFG_RTU_TRACE_DEPTH;
+    constexpr uint32_t kRtuHandles = VX_CFG_NUM_WARPS * kRtuTraceDepth;
+    static_assert(kRtuTraceDepth >= 1, "a warp must be able to hold a trace");
+    // Slots per core served, and how many of them one warp's traces can claim: a
+    // warp may hold more open traces than its core has slots, its nested trace
+    // then having a parked one evicted.
+    constexpr uint32_t kRtuSlotsPerCore = VX_CFG_RTU_NUM_SLOTS / kRtuCoresPerRtu;
+    constexpr uint32_t kRtuSlotKeep = (kRtuTraceDepth < kRtuSlotsPerCore) ? kRtuTraceDepth
+                                                                          : kRtuSlotsPerCore;
+    static_assert(kRtuSlotsPerCore >= 1 && kRtuSlotsPerCore * kRtuCoresPerRtu == VX_CFG_RTU_NUM_SLOTS,
+                  "RTU slots must be a whole number per core served");
+    static_assert(kRtuHandles <= (1u << VX_RT_CB_HANDLE_BITS),
+                  "a trace handle must fit the CONTINUE's handle field");
 
-    // Staging: one entry per {src, wid}, src being the core's input on the RTU bus.
-    // The bus arbiter appends src to a request's tag (its low kRtuSrcBits bits).
-    constexpr uint32_t kRtuSrcBits = log2ceil(VX_CFG_SOCKET_SIZE);
-    constexpr uint32_t kRtuNumStg = VX_CFG_SOCKET_SIZE * VX_CFG_NUM_WARPS;
-
-    inline uint32_t rtu_stg_index(uint32_t tag, uint32_t wid) {
-      return (tag & ((1u << kRtuSrcBits) - 1)) * VX_CFG_NUM_WARPS + wid;
-    }
-
-    // The fill engine's cost per lane: an active lane reads its kRtuRayBeats ray
-    // words and launches on the cycle after the last read; a masked lane is skipped
-    // in one cycle.
-    constexpr uint32_t kRtuRayBeats = 8;
-    constexpr uint32_t kRtuFillActiveLane = kRtuRayBeats + 1;
-    constexpr uint32_t kRtuFillMaskedLane = 1;
-
-    // The record write-back walk, one window word per step, STATUS last. A step
-    // reads the word's rows and sends it: a hit-attribute word takes 3 cycles (5 in
-    // a candidate record, which reads its yield row and its hit row), an object-ray,
-    // sbt_idx or hitAttribute word 3, a payload, cb_type, cb_handle or STATUS word 2.
-    // The channel grant adds a cycle.
-    constexpr uint32_t kRtuPayloadWords = VX_CFG_XLEN / 32;
-    constexpr uint32_t kRtuWbTerminalCycles = 1 + 7 * 3 + 2 * kRtuPayloadWords + 3 + 2;
-    constexpr uint32_t kRtuWbCandidateCycles = 1 + 7 * 5 + 6 * 3 + 2 + 3 + 2 + 2 * kRtuPayloadWords + 3 + 2;
-
-    // The traversal front end is one shared machine — select a runnable context,
-    // then execute one step of it — serving the WHOLE context array, so the RTU
-    // advances one context by one FSM state at a time however many contexts it
-    // holds. That serialisation, not the PE arrays, is what a traversal step costs,
-    // and it is the ceiling every other knob is measured against.
-    //
-    // A step costs two cycles, except a step that reads the fetched node image: that
-    // one pays a third to stage the image out of the node RAM before it can be
-    // decoded. So a step's cost is kRtuPhasesPerStep, plus one if it reads the image.
-    constexpr uint32_t kRtuPhasesPerStep = 2;
-    constexpr uint32_t kRtuPhasesImageAdd = 1;
+    // The traversal front end is one machine shared by the WHOLE context array: a
+    // three-stage pipeline over the context store (SELECT a ready context, ALIGN its
+    // RAM reads, EXEC one FSM state), as the device's. The stages overlap across
+    // different contexts, so the front end takes one context per cycle. One context
+    // is never in two stages at once, and the self-wake its EXEC raises for its next
+    // state is registered before it joins the select arbiter, whose grant is a
+    // register too: a context advances one state every kRtuStateTurnCycles cycles
+    // (SELECT, ALIGN, EXEC, the registered wake). A lone context walks at that pace;
+    // four or more interleave and the front end retires a state every cycle.
+    constexpr uint32_t kRtuStateTurnCycles = 4;
+    // One context goes through the select-align-execute pipeline one state at a
+    // time: a fetched line that unlocks no work still costs its context the wake,
+    // the state that takes the response and the one that requests the next line
+    // before that request goes out.
+    constexpr uint32_t kRtuCtxTurnCycles = 3;
+    constexpr uint32_t kRtuFetchTurnCycles = 1 + 2 * kRtuCtxTurnCycles;
 
     // FSM states one traversal step costs, counted off the scheduler's own state
     // list. An internal node runs REQ / RSP / DISPATCH / WAIT / PUSH / POP plus one
@@ -293,28 +367,86 @@ constexpr uint32_t kRtuSceneKindBvh6    = 3;
     constexpr uint32_t kRtuStatesPerTri = 2; // CS_TRI_FEED + CS_TRI_WAIT
     constexpr uint32_t kRtuStatesPerInst = 6;
     constexpr uint32_t kRtuStatesPerRay = 3; // CS_SETUP, CS_HDR_REQ, CS_HDR_WAIT
-
-    // Of those, the ones that decode the fetched image: the node/leaf response and
-    // its dispatch, the instance record, and the scene header. The box feed, the
-    // stack push/pop, the request states and the PE waits all run from state the
-    // select already latched, so they never pay the staging cycle.
-    constexpr uint32_t kRtuImageStatesPerNode = 2; // RSP + DISPATCH
-    constexpr uint32_t kRtuImageStatesPerBox = 0;
-    constexpr uint32_t kRtuImageStatesPerLeaf = 2; // RSP + DISPATCH
-    constexpr uint32_t kRtuImageStatesPerTri = 0;
-    constexpr uint32_t kRtuImageStatesPerInst = 1; // instance record
-    constexpr uint32_t kRtuImageStatesPerRay = 1;  // scene header
+    // A re-walk after a CONTINUE keeps its reciprocals and opens on the header
+    // fetch, unless its context was reloaded from a spill record (CW-BVH only).
+    constexpr uint32_t kRtuStatesPerRewalk = 2; // CS_HDR_REQ, CS_HDR_WAIT
 
     // Per-ray setup span waited before traversal: the reciprocal (1/dir) pipeline
     // depth. Charged once per ray so the per-ray setup latency is accounted for
     // alongside the box/tri PE cycles.
-    constexpr uint32_t kRtuSetupLatency = 17; // reciprocal pipe depth
-    constexpr uint32_t kRtuFdivLat = 17;      // reciprocal pipe depth
-    constexpr uint32_t kRtuLatencyFma = 9;    // FMA pipe depth
-    // Per-instance transform latency = 3 * FMA pipe depth = 27: three dependent
-    // FMAs (VX_rtu_xform). Charged per TLAS instance descent in the SimX cost
-    // model.
-    constexpr uint32_t kRtuXformLatency = 27; // 3 * FMA pipe depth
+    //
+    // The PE pipes are sized from the same config knobs as the RTL's
+    // (the device's FMA and divide latencies): the FMA depth follows the ISA
+    // FPU's VX_CFG_FMA_LATENCY, which is deeper with the D extension (12 on RV64
+    // against 8 on RV32), so the box, tri and transform pipes all deepen with it.
+    // SimX charges each FMA stage one cycle over the knob: the calibration that
+    // matched RV32 rtlsim (it covers the stage hand-offs the cost model does not
+    // charge on their own).
+    constexpr uint32_t kRtuFdivLat = VX_CFG_RTU_FDIV_LATENCY; // reciprocal pipe depth
+    // the per-ray reciprocal (VX_rtu_scheduler RECIP_LAT): the DSP seed's 9
+    // cycles or the divider's
+    constexpr uint32_t kRtuSetupLatency = (VX_CFG_RTU_RECIP_DSP_SEED != 0) ? 9u : kRtuFdivLat;
+    constexpr uint32_t kRtuLatencyFma = VX_CFG_FMA_LATENCY + 1; // FMA stage, as charged
+    // Per-instance transform latency: three dependent FMAs.
+    // Charged per TLAS instance descent in the SimX cost model.
+    constexpr uint32_t kRtuXformLatency = 3 * kRtuLatencyFma;
+
+    // The fill engine launches a trace's lanes one at a time: an
+    // active lane reads its ray beats out of staging one per cycle and lands a
+    // cycle after the last, a masked lane costs one cycle. A TRACE.PL lane reads its
+    // config beats as well: flags|cull and the scene's XLEN/32 words (RTL
+    // RTU_PL_CFG_BEATS). One trace fills at a time.
+    constexpr uint32_t kRtuFillRayBeats = 8;
+    constexpr uint32_t kRtuPlCfgBeats = 1 + VX_CFG_XLEN / 32;
+    constexpr uint32_t kRtuFillLaneCycles = kRtuFillRayBeats + 1;
+    constexpr uint32_t kRtuFillPlLaneCycles = kRtuFillRayBeats + kRtuPlCfgBeats + 1;
+    constexpr uint32_t kRtuFillSkipCycles = 1;
+
+    // The record write-back walk: the RTU owns one write port into the
+    // hit windows and walks a record through it one word at a time. A word costs a
+    // read-issue cycle, a capture cycle per row it reads (a candidate's hit word
+    // reads the candidate row and the committed-hit row), and a send; the walk takes
+    // one cycle to claim the port.
+    //   terminal:  7 hit words (read, capture, send), the payload (issue, send;
+    //              XLEN/32 words), the hitAttribute (read, capture, send), the
+    //              status (issue, send)
+    //   candidate: 7 hit words (two reads), 6 object-ray words (one read), the
+    //              callback type, SBT index and handle, then payload, attribute and
+    //              status as above
+    constexpr uint32_t kRtuWbClaim = 1;
+    constexpr uint32_t kRtuWbPayloadCycles = 2 * (VX_CFG_XLEN / 32);
+    constexpr uint32_t kRtuWbTerminalCycles = kRtuWbClaim + 7 * 3 + kRtuWbPayloadCycles + 3 + 2;
+    constexpr uint32_t kRtuWbCandidateCycles = kRtuWbClaim + 7 * 5 + 6 * 3 + 2 + 3 + 2 + kRtuWbPayloadCycles + 3 + 2;
+    // The walk reads t_max back from the staging RAM, and a candidate's six
+    // object-ray words too; each read takes the staging read port from the fill.
+    constexpr uint32_t kRtuWbTerminalStgReads = 1;
+    constexpr uint32_t kRtuWbCandidateStgReads = 1 + 6;
+    // A spill record: VX_RT_SPILL_ROWS rows of one word per lane. A row wider
+    // than a line goes to memory as line-sized parts, a lane group each. The
+    // eviction holds the record port while it claims it and then reads and
+    // captures each row in turn and sends its parts; the SPILLED notice goes
+    // ahead of the rows.
+    constexpr uint32_t kRtuSpillRowBytes = VX_CFG_NUM_THREADS * 4;
+    constexpr uint32_t kRtuSpillParts = (kRtuSpillRowBytes > VX_CFG_MEM_BLOCK_SIZE)
+                                            ? kRtuSpillRowBytes / VX_CFG_MEM_BLOCK_SIZE
+                                            : 1;
+    constexpr uint32_t kRtuSpillPartBytes = kRtuSpillRowBytes / kRtuSpillParts;
+    static_assert((kRtuSpillRowBytes <= VX_CFG_MEM_BLOCK_SIZE && VX_CFG_MEM_BLOCK_SIZE % kRtuSpillRowBytes == 0) || kRtuSpillRowBytes % VX_CFG_MEM_BLOCK_SIZE == 0,
+                  "a spill row must divide a line, or be a whole number of lines");
+    static_assert((kRtuSpillParts & (kRtuSpillParts - 1)) == 0,
+                  "a spill row must split into a power-of-two number of parts");
+    constexpr uint32_t kRtuSpillWalkCycles = 1 + (2 + kRtuSpillParts) * VX_RT_SPILL_ROWS;
+    // A freed slot is seen by the launch rule through a register, and the launch
+    // it admits is taken the cycle after.
+    constexpr uint32_t kRtuSlotReuseCycles = 2;
+    // A CONTINUE's two beats, then the resume walk: a cycle to start it, every
+    // accepted candidate copied into its lane's committed hit field by field (read,
+    // capture, write; the distance first also reads the shader's t and the committed
+    // t, and compares them a cycle before deciding), then its hitAttribute (read,
+    // capture, merge). With nothing accepted the walk only clears the batch.
+    constexpr uint32_t kRtuContinueBeats = 2;
+    constexpr uint32_t kRtuResumeAcceptCycles = kRtuContinueBeats + 1 + 7 * 3 + 5 + 3;
+    constexpr uint32_t kRtuResumeIgnoreCycles = kRtuContinueBeats + 1;
 
     // TLAS instance record (64 B). Lives inline after the scene header for
     // "TLAS + inline BLAS" layout.
@@ -386,21 +518,25 @@ inline float dot(const Vec3& a, const Vec3& b) {
 }
 
 // ════════════════════════════════════════════════════════════════════
-// 4. Slot pool state (consumed by RtuCore::Impl, walkers, MemoryEngine)
+// 4. Trace and context state (consumed by RtuCore::Impl, walkers, MemoryEngine)
 // ════════════════════════════════════════════════════════════════════
 
-enum class SlotState : uint8_t {
-  FILL,     // claimed by the fill engine; its lanes are launching
-  READY,    // rays complete; waiting for contexts
-  WALKING,  // contexts bound; the rays are traversing
-  IN_QUEUE, // yielded lanes queued for a callback; the slot stays here
-            // until CB_ACTION drains every cb_pending lane
-  RESP      // terminal record to write; the slot frees with its STATUS
+// The life of a staged trace, from the arm that fills its staging entry to the
+// consumption of its terminal record. The hit window holds one record per warp,
+// which fixes when a record may be written to it: at once when its warp holds a
+// single open trace, otherwise only once a WAIT names it.
+enum class TraceState : uint8_t {
+  READY,     // rays complete; waiting for a slot (or, mid-trace, to re-walk)
+  WALKING,   // contexts bound; the rays are traversing
+  HELD,      // record ready, not yet asked for
+  WRITING,   // the record is being written to the window
+  CBWAIT,    // a candidate record is in the window; awaits the CONTINUE
+  DELIVERED, // the terminal record is in the window; awaits its WAIT
 };
 
-// One traversal context: the live BVH walk of a single ray. The scheduler binds
-// contexts to a slot's active lanes at promote and releases them when the walk
-// ends, so a 4-ray trace costs four contexts, not a warp's worth.
+// One traversal context: the live BVH walk of a single ray. Context
+// slot * NUM_THREADS + lane belongs to that lane of the trace the slot walks;
+// it is bound when the lane's ray launches and released when its walk ends.
 enum class CtxState : uint8_t {
   IDLE,             // unbound
   PROBE,            // has every byte it needs; step the walk
@@ -426,10 +562,8 @@ struct LaneState {
   uint32_t cand_geometry = 0;
   uint32_t cand_instance = 0;
   uint32_t cand_custom   = 0;
-  // Candidate hit + yield state. When a non-opaque
-  // triangle intersects, we stash its attrs here; the lane's
-  // QueueEntry holds an index back into the slot so the CB_ACTION
-  // drain can route commit/discard to (slot, lane).
+  // Candidate hit + yield state. When a non-opaque triangle intersects, its
+  // attrs are stashed here until the lane's batch is returned and decided.
   bool   cb_pending      = false;
   uint32_t cb_type       = 0;
   uint32_t sbt_idx       = 0;
@@ -458,34 +592,74 @@ struct LaneState {
   bool     walk_needed = false;
 };
 
-struct Slot {
+struct TraceEntry {
   bool      in_use = false;
-  SlotState state = SlotState::FILL;
+  TraceState state = TraceState::READY;
   RtuReq    req;
   std::array<LaneState, VX_CFG_NUM_THREADS> lanes = {};
-  // The staging entry the slot launched from: its {src, wid}.
-  uint32_t stg = 0;
-  // Promote order. The scheduler runs the oldest READY slot first and lets no
-  // younger slot bypass it, or a wide trace would starve behind narrow ones.
-  uint64_t  age = 0;
-  // Rays of this slot still walking. The slot writes its record when the count
+  uint32_t src = 0;   // the core of the RTU's group that armed it
+  uint32_t gen = 0;   // the unit's generation of this handle
+  int32_t tslot = -1; // traversal slot it holds, from launch to release
+  // A WAIT asked for the record before it was ready; write it when it is.
+  bool waited = false;
+  bool wait_last = false; // ... and its lanes were the last to read it
+  // The record being written was asked for: a terminal is consumed on landing
+  // when the WAIT that asked was the trace's last.
+  bool wb_waited = false;
+  bool wb_last = false;
+  uint64_t write_done_at = 0;
+  RtuRsp record; // the record last written, for a REFETCH
+  // Rays of this trace still walking. The record is ready when the count
   // reaches zero, and each context releases itself the moment its own ray
   // retires rather than waiting for the slowest sibling.
   uint32_t  ctx_pending = 0;
   // Coherency gather: 3-bit octant signature.
   uint8_t   coh_signature = 0;
+  // The RTU tick at which the trace's resume walk has finished; until then a
+  // decided batch neither re-walks nor writes its record.
+  uint64_t ready_at = 0;
+  // A verdict of the batch being answered committed a candidate.
+  bool batch_accepted = false;
+  // When it last parked on its warp (record held, candidate awaiting its
+  // CONTINUE, terminal delivered): an eviction started then is called off if
+  // it has moved on since.
+  uint64_t parked_at = 0;
+  // Evicted to its spill record: its slot went to another trace.
+  bool spilled = false;
+  // Waiting to be brought back (for a WAIT kept in `restore_wait`, or for a
+  // CONTINUE the unit holds), then its rows reloading.
+  bool restoring = false;
+  bool restore_has_wait = false;
+  RtuReq restore_wait;
+  uint64_t restore_fill_done = 0;
+  // Brought back and not yet served: not evictable until it is.
+  bool pinned = false;
+  // Its contexts were reloaded from the spill record without their
+  // reciprocals: a re-walk sets them up again.
+  bool reloaded = false;
+  // Its warp started over: let go once parked, with no record written.
+  bool orphan = false;
 };
 
 // The functional scene image a context walks through: the lines it has already
 // pulled, keyed by address. A read of a line it does not hold is a miss — the
 // walker reports it and stops, and the context fetches it. That is the whole
 // demand-fetch model: the walk itself discovers the fetch stream.
+//
+// A triangle or instance record is read by its own fetch, whether or not its
+// lines arrived with the leaf: the walker's fetch buffer holds one image, so
+// the hardware requests each record of a leaf in turn. `records` holds the
+// (record, line) fetches the walk has completed; a record line missing from it
+// is a miss on that line even when the line itself is held.
 struct SceneView {
   const std::unordered_map<uint64_t, LineBuf>* lines = nullptr;
+  const std::unordered_set<uint64_t> *records = nullptr;
   uint64_t base_line = 0;   // line holding the scene's first byte
   uint32_t byte_off  = 0;   // scene base within that line
   bool     miss      = false;
   uint64_t miss_line = 0;
+  bool miss_record = false; // the miss is a record fetch
+  uint64_t miss_key = 0;    // its (record, line) key
 };
 
 struct Context {
@@ -494,52 +668,31 @@ struct Context {
   // Where the context goes once its PE work has drained: back to fetch the node
   // the walk stopped on, or out, its ray retired.
   CtxState next_state = CtxState::PROBE;
-  uint32_t slot  = 0;
+  uint32_t trace = 0; // the trace entry whose lane it walks
   uint32_t lane  = 0;
   // Lines this context has pulled. The hardware keeps one fetch buffer and re-reads
   // a node it revisits; the model keeps the bytes so the walk can be replayed
   // deterministically, and charges a fetch for every line the walk first
   // touches.
   std::unordered_map<uint64_t, LineBuf> lines;
+  std::unordered_set<uint64_t> records; // record fetches completed
   uint64_t base_line = 0;
   uint32_t byte_off  = 0;
   uint64_t req_addr  = 0;    // the line it wants (REQ / WAIT)
+  bool req_record = false;   // the request fetches a record (req_key)
+  uint64_t req_key = 0;
   // FSM states this step still owes the shared front end, then the PE pipeline
-  // drain behind the last test it fed. img_states is the subset that decodes the
-  // fetched image and so pays the extra staging cycle; it is retired first, which
-  // does not change the total (the front end is serial and each state's cost is
-  // independent of the order).
+  // drain behind the last test it fed. fe_ready_at is the first tick the front
+  // end can select the context again: its previous state is still in the
+  // pipeline until then.
+  uint64_t start_at = 0; // the tick its ray lands (the fill engine's pace)
+  uint64_t fe_ready_at = 0;
   uint32_t fsm_states = 0;
-  uint32_t img_states = 0;
-  uint32_t pe_lat     = 0;
+  uint32_t pe_lat = 0;
   // Cumulative test counts already charged. A probe re-runs the walk from the
   // root, so the work of the newest step is the difference against these.
   uint64_t chg_box = 0, chg_tri = 0, chg_inst = 0, chg_restart = 0;
   uint64_t chg_nodes = 0, chg_leaves = 0;
-};
-
-// Shader queue entry. One per yielded (slot, lane). The reformation pass
-// returns a slot's entries as one CB_YIELD, each lane with its own sbt_idx.
-struct QueueEntry {
-  uint32_t slot_idx;
-  uint32_t warp_id;
-  uint32_t tag; // the trace's bus tag: routes the candidate to its core
-  uint8_t  lane;
-  uint32_t sbt_idx;
-  uint32_t cb_type;
-  float    cand_t, cand_u, cand_v;
-  uint32_t cand_prim;
-  uint32_t cand_geometry;   // gl_GeometryIndexEXT of the candidate leaf
-  uint32_t cand_instance;   // gl_InstanceID of the candidate
-  uint32_t cand_custom;     // gl_InstanceCustomIndexEXT of the candidate
-  // The hitAttribute already committed on this lane. An AHS/IS candidate has
-  // none yet (its shader produces one), but a CHS fires on a committed hit and
-  // must read the attribute the accepting shader wrote.
-  uint32_t hit_attr;
-  // Candidate object-space ray carried to the CB_YIELD so the AHS/IS
-  // dispatcher can read VX_RT_OBJECT_RAY_*.
-  float    cand_obj_o[3];
-  float    cand_obj_d[3];
 };
 
 // ════════════════════════════════════════════════════════════════════
@@ -558,10 +711,12 @@ struct PerfStats {
   uint64_t bvh_instance_descents = 0;
   uint64_t bvh_box_tests         = 0;
   uint64_t bvh_tri_tests         = 0;
-  // Trail restarts of the VX_CFG_RTU_STACK_DEPTH short stack. The node, box and
-  // descent counts above include the restarted walks' re-descents.
+  // Short-stack overflow events: pushes past the VX_CFG_RTU_STACK_DEPTH HW
+  // stack. SimX keeps an unbounded stack (never misses a hit); each overflow
+  // entry is one the HW must re-descend for via trail-based restart, charged
+  // in the cost model.
   uint64_t bvh_stack_restarts    = 0;
-  // Callback-pipeline counters: candidate lanes returned to the warp, by type.
+  // Callback-pipeline counters.
   uint64_t ahs_callbacks       = 0;
   uint64_t chs_callbacks       = 0;
   uint64_t miss_callbacks      = 0;
@@ -584,13 +739,20 @@ struct PerfStats {
   // out, so merged / (merged + mem_reads) is the duplicate rate.
   uint64_t fetches_merged      = 0;
   uint64_t mshr_full_stalls    = 0;
+  // Parked traces spilled to make room, spilled traces brought back, records
+  // written again for a later WAIT, and traces flushed because their warp
+  // started over with them open.
+  uint64_t evictions = 0;
+  uint64_t restores = 0;
+  uint64_t refetches = 0;
+  uint64_t leaks = 0;
   // Context occupancy, summed per tick: bound counts contexts allocated to a
   // slot, active counts those still walking. bound - active is the tail — the
   // contexts sitting finished while their slot waits for its slowest ray.
   uint64_t ctx_bound_ticks     = 0;
   uint64_t ctx_active_ticks    = 0;
   uint64_t slot_busy_ticks     = 0;
-  uint64_t rtu_busy_ticks      = 0;   // ticks with any slot holding a trace
+  uint64_t rtu_busy_ticks = 0; // ticks with any slot in use
   // SIMD-PE cycle accounting: pipeline cycles charged across every context's
   // traversal, and ticks where at least one context was draining them.
   uint64_t walker_cycles_total = 0;
@@ -619,6 +781,10 @@ struct PerfStats {
     mem_issue_ticks        += rhs.mem_issue_ticks;
     fetches_merged         += rhs.fetches_merged;
     mshr_full_stalls       += rhs.mshr_full_stalls;
+    evictions += rhs.evictions;
+    restores += rhs.restores;
+    refetches += rhs.refetches;
+    leaks += rhs.leaks;
     ctx_bound_ticks        += rhs.ctx_bound_ticks;
     ctx_active_ticks       += rhs.ctx_active_ticks;
     slot_busy_ticks        += rhs.slot_busy_ticks;

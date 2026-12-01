@@ -38,6 +38,7 @@
 
 const char* kernel_file = "kernel.vxbin";
 uint32_t num_lanes = 1;
+bool     per_lane  = false;
 
 vx_device_h device       = nullptr;
 vx_buffer_h scene_bufs[RTU_ASYNC_NUM_BATCH] = {nullptr};
@@ -49,14 +50,16 @@ kernel_arg_t kernel_arg  = {};
 
 static void show_usage() {
   std::cout << "PRISM RTU async batch smoke test." << std::endl;
-  std::cout << "Usage: [-k kernel] [-n lanes] [-h]" << std::endl;
+  std::cout << "Usage: [-k kernel] [-n lanes] [-p] [-h]" << std::endl;
+  std::cout << "  -p    trace in the per-lane form (TRACE.PL)" << std::endl;
 }
 
 static void parse_args(int argc, char** argv) {
   int c;
-  while ((c = getopt(argc, argv, "n:k:h")) != -1) {
+  while ((c = getopt(argc, argv, "n:k:ph")) != -1) {
     switch (c) {
     case 'n': num_lanes = atoi(optarg); break;
+    case 'p': per_lane = true; break;
     case 'k': kernel_file = optarg; break;
     case 'h': show_usage(); exit(0);
     default:  show_usage(); exit(-1);
@@ -114,6 +117,7 @@ int main(int argc, char* argv[]) {
   RT_CHECK(vx_buffer_address(res_buffer, &kernel_arg.results_addr));
 
   kernel_arg.num_lanes        = num_lanes;
+  kernel_arg.per_lane         = per_lane;
   kernel_arg.ray_origin[0]    = 0.25f;
   kernel_arg.ray_origin[1]    = 0.25f;
   kernel_arg.ray_origin[2]    = 0.0f;
@@ -170,6 +174,8 @@ int main(int argc, char* argv[]) {
     }
   }
 
+  // model_parity compares this summary across simx and rtlsim
+  vx_device_dump_perf(device, stdout);
   cleanup();
 
   if (errors != 0) {

@@ -18,31 +18,19 @@ TESTS := \
     rt_smoke_proc rt_smoke_bvh6 rt_bvh_multinode rt_smoke_numctx   \
     rt_smoke_inst_flags rt_smoke_tlas_builder rt_smoke_deep_stack       \
     rt_smoke_ahs_custom rt_smoke_fat_leaf rt_smoke_ahs_geom             \
-    rt_smoke_host_cfg rt_smoke_deep_tlas rt_raycast
+    rt_smoke_host_cfg rt_smoke_deep_tlas rt_raycast                    \
+    rt_smoke_proc_flags rt_smoke_abort rt_smoke_leave                \
+    rt_smoke_proc_inst_flags rt_perlane rt_nested rt_smoke_leak rt_evict \
+    rt_smoke_blas_addr rt_evict_race rt_prune
 
 # --- common exclude list ---------------------------------------------
-# Deferred on every backend: both tests need multi-trace-per-warp staging, which
-# the RTL does not build. Staging holds one trace per {core, warp}, and SimX
-# models that staging, so a second trace from a warp before its WAIT is an error
-# in both models.
-#   - rt_smoke_async_batch: issues 4 vx_rt_wtrace back to back before any wait.
-#   - rt_smoke_recursive  : starts a nested trace inside a callback; it also
-#                           needs a per-warp context stack.
-# Plan: an RTL multi-trace feature (several staging entries per warp, plus the
-# context stack for recursion) brings both back, together with its SimX model.
-# Both still build with `all`, so they keep compiling until then.
-DEFERRED := \
-    rt_smoke_recursive rt_smoke_async_batch
 EXCLUDE :=
 
 # --- per-backend exclude lists ---------------------------------------
-# The RTL RTU runs the opaque trace path (flat WIDTH=0 + CW-BVH WIDTH=4/6),
-# TLAS/instancing (flat-TLAS, CW-BVH LEAF_INST via the XformUnit), and the
-# candidate-return shader path (AHS/IS/CHS/MISS/SBT/proc — a returned candidate
-# is serviced inline by the warp's CONTINUE loop) plus reformation
-# (rt_smoke_reform / rt_smoke_reform_sbt / rt_smoke_reform_mw) — all green on
-# rtlsim. rt_raycast and rt_bvh_multinode issue one trace per thread and wait on
-# it before the next, so they run on rtlsim too (full framebuffer, 36-node BVH).
+# The RTL RTU runs every test here: the opaque trace path (flat WIDTH=0 +
+# CW-BVH WIDTH=4/6), TLAS/instancing, the candidate-return shader path
+# (AHS/IS/CHS/MISS/SBT/proc), reformation, per-lane ray configuration and
+# several traces per warp.
 EXCLUDE_simx   :=
 EXCLUDE_rtlsim :=
 EXCLUDE_opae   := $(TESTS)
@@ -53,8 +41,38 @@ BACKENDS := simx rtlsim opae xrt
 # --- aggregate targets ------------------------------------------------
 .PHONY: all clean $(addprefix run-,$(BACKENDS))
 
+# rt_suite runs on rtlsim as one case per SHARD_<k> list below (the whole suite
+# took ~10,300 s at x32, past the 7,200 s case timeout). SHARD=<k> runs the
+# backend's tests listed in SHARD_<k>; SHARD=rest runs those no list names, so a
+# test added to TESTS still runs (in the rest case) until it is sized into a
+# list. The lists are contiguous runs of TESTS, sized from measured rtlsim walls
+# (each test's run plus the rtlsim rebuild its CONFIGS change costs).
+SHARD_IDS := 1 2 3 4 5
+SHARD_1 := rt_smoke rt_smoke_ahs rt_smoke_reform rt_smoke_reform_mw rt_smoke_reform_sbt rt_smoke_multitri rt_smoke_chs rt_smoke_miss rt_smoke_is rt_smoke_sbt rt_smoke_tlas rt_smoke_ahs_mixed rt_smoke_recursive rt_smoke_bvh_basic rt_smoke_bvh_multilevel rt_smoke_bvh_instanced rt_smoke_ahs_bvh rt_smoke_ahs_multi rt_smoke_partial_mask rt_smoke_proc_inst rt_smoke_shadow rt_smoke_cull_back rt_smoke_cull_mask
+SHARD_2 := rt_smoke_proc rt_smoke_bvh6 rt_bvh_multinode rt_smoke_numctx
+SHARD_3 := rt_smoke_inst_flags rt_smoke_tlas_builder rt_smoke_ahs_custom
+SHARD_4 := rt_smoke_fat_leaf rt_smoke_ahs_geom rt_smoke_host_cfg
+SHARD_5 := rt_smoke_leak rt_smoke_blas_addr rt_evict_race rt_prune
+# The sharded rtlsim sweep (rt_suite-s<k>, rt_suite-rest) leaves out the apps
+# whose model_parity case (ci/testcases/raytracing.yaml) runs the same app with
+# the same CONFIGS and no args on rtlsim, at XLEN 32 and 64, and asserts its
+# clean exit; rt_suite-x64 and the simx suite still run them.
+PARITY_RUN := rt_raycast rt_smoke_abort rt_smoke_proc_flags rt_smoke_leave rt_smoke_proc_inst_flags rt_perlane rt_nested rt_smoke_async_batch rt_smoke_deep_stack rt_smoke_deep_tlas rt_evict
+# SHARD=flat (rt_suite-tlas): the apps on the flat walker (RTU_BVH_WIDTH=0),
+# the only ones RTU_TLAS changes; it is inert on the CW-BVH walker.
+FLAT := rt_smoke rt_smoke_ahs rt_smoke_reform rt_smoke_reform_mw rt_smoke_reform_sbt rt_smoke_multitri rt_smoke_chs rt_smoke_miss rt_smoke_is rt_smoke_sbt rt_smoke_tlas rt_smoke_ahs_mixed rt_smoke_recursive rt_smoke_shadow rt_smoke_cull_back rt_smoke_async_batch rt_smoke_cull_mask rt_smoke_numctx rt_smoke_inst_flags rt_perlane rt_nested rt_smoke_leak rt_evict rt_evict_race
+SHARDED = $(foreach k,$(SHARD_IDS),$(SHARD_$(k))) $(PARITY_RUN)
+ifneq ($(words $(SHARDED)),$(words $(sort $(SHARDED))))
+$(error a test is in two SHARD_<k> lists)
+endif
+ifneq ($(filter-out $(TESTS),$(SHARDED) $(FLAT)),)
+$(error SHARD_<k>, PARITY_RUN or FLAT name tests not in TESTS: $(filter-out $(TESTS),$(SHARDED) $(FLAT)))
+endif
+SHARD ?=
+shard = $(if $(SHARD),$(if $(filter rest,$(SHARD)),$(filter-out $(SHARDED),$(1)),$(if $(filter flat,$(SHARD)),$(filter $(FLAT),$(1)),$(if $(filter $(SHARD),$(SHARD_IDS)),$(filter $(SHARD_$(SHARD)),$(1)),$(error SHARD=$(SHARD) is neither rest, flat nor one of $(SHARD_IDS))))),$(1))
+
 ACTIVE_TESTS = $(filter-out $(EXCLUDE),$(TESTS))
-backend_tests = $(filter-out $(EXCLUDE) $(DEFERRED) $(EXCLUDE_$(1)),$(TESTS))
+backend_tests = $(call shard,$(filter-out $(EXCLUDE) $(EXCLUDE_$(1)),$(TESTS)))
 
 all:   $(addprefix build-,$(ACTIVE_TESTS))
 clean: $(addprefix clean-,$(TESTS))

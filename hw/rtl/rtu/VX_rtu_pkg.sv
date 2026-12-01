@@ -39,17 +39,54 @@ package VX_rtu_pkg;
 
     // Macro-op uop roles (op_args.rtuw.uop), assigned by VX_gfx_uops. These are the
     // TRACE roles; for GETWF/GETW the uop field carries the window element index.
-    // The four are one ATOMIC issue burst (fu_lock): they hand the RTU a ray, and
-    // the RTU has room for exactly one.
+    // The four are one issue burst (fu_lock), so one warp's beats stay together.
     localparam RTUW_UOP_CFG    = 3'd0;  // uop0: unpack rs1 config, arm; rd<-handle
     localparam RTUW_UOP_ORIGIN = 3'd1;  // uop1: f0..f2 -> ray beats 0..2
     localparam RTUW_UOP_DIR    = 3'd2;  // uop2: f3..f5 -> ray beats 3..5
     localparam RTUW_UOP_ARM    = 3'd3;  // uop3: f6,f7  -> ray beats 6..7
 
     // Kind tag on the window->RTU `req` channel (see VX_rtu_bus_if): a ray word
-    // on its way into the traversal datapath, or the warp's CONTINUE.
-    localparam RTU_REQ_CONT = 1'b0;
-    localparam RTU_REQ_RAY  = 1'b1;
+    // on its way into the traversal datapath, the warp's CONTINUE, a WAIT
+    // naming the trace it blocks on, or a RESTORE: the acknowledgement of a
+    // SPILLED notice (aux[0]), or a request to bring a spilled trace back for
+    // the CONTINUE the unit holds.
+    localparam RTU_REQ_KIND_BITS = 2;
+    localparam RTU_REQ_CONT    = 2'd0;
+    localparam RTU_REQ_RAY     = 2'd1;
+    localparam RTU_REQ_WAIT    = 2'd2;
+    localparam RTU_REQ_RESTORE = 2'd3;
+
+    // What a WAIT tells the RTU about the record it wants. The hit window holds
+    // one record per warp: a record whose warp holds a single open trace is
+    // written as soon as it is ready, any other is held until a WAIT asks.
+    //   FETCH   — the record has not reached the window; write it when ready
+    //   REFETCH — it reached the window and a later record overwrote it
+    //   CONSUME — it is in the window and this WAIT takes it
+    //   FLUSH   — not a WAIT: the handle's warp started over with its trace
+    //             open; the RTU lets the trace go once nothing of it is in
+    //             flight, and says so (RTU_WIN_FLUSHED)
+    localparam RTU_WAIT_FETCH   = 2'd0;
+    localparam RTU_WAIT_REFETCH = 2'd1;
+    localparam RTU_WAIT_CONSUME = 2'd2;
+    localparam RTU_WAIT_FLUSH   = 2'd3;
+
+    // Per-beat side field of a req: a RAY beat's index; a WAIT's {kind, gen,
+    // last}; a RESTORE's {gen, ack}.
+    localparam RTU_REQ_AUX_BITS = 4;
+
+    // A window-channel beat that is not a window write: a notice that a trace
+    // left its slot for its spill record, came back to a slot, or was flushed.
+    localparam RTU_WIN_NOTICE_BITS = 2;
+    localparam RTU_WIN_WRITE       = 2'd0;
+    localparam RTU_WIN_SPILLED     = 2'd1;
+    localparam RTU_WIN_RESTORED    = 2'd2;
+    localparam RTU_WIN_FLUSHED     = 2'd3;
+
+    // Trace handles. Each warp has TRACE_DEPTH staging entries of its own:
+    // handle = j * NUM_WARPS + wid.
+    localparam RTU_TRACE_DEPTH   = `VX_CFG_RTU_TRACE_DEPTH;
+    localparam RTU_HANDLES       = `VX_CFG_NUM_WARPS * RTU_TRACE_DEPTH;
+    localparam RTU_HND_BITS      = `LOG2UP(RTU_HANDLES);
 
     // Window addressing carried on every RTU bus beat. A beat names {wid, slot}:
     // the RTU traces a whole warp, so there is no simd group to address.
@@ -191,11 +228,17 @@ package VX_rtu_pkg;
     // world ray into object space. The two TLAS variants share xform/blas/custom but differ in
     // where instance_id and cull_mask sit:
     //   flat TLAS : blas_off@48, custom_id@52, cull_mask@56; instance_id = loop idx
-    //   BVH inst  : blas_root@48, custom_id@52, instance_id@56, cull_mask@60
+    //   BVH inst  : blas_addr@48, custom_id@52, instance_id@56, cull_mask@60
+    // A BVH instance names its BLAS by address (bits 31..0 @48, bits 47..32 in
+    // cull_mask[31:16]): a scene of its own, root at RTU_BLAS_ROOT_OFF, every
+    // child offset in it taken from that address. A flat-TLAS BLAS offset is
+    // from the TLAS base.
     // ─────────────────────────────────────────────────────────────────
     localparam RTU_INST_STRIDE       = 64;
     localparam RTU_INST_OFF_XFORM    = 0;    // 12 fp32 (3x4 row-major)
-    localparam RTU_INST_OFF_BLAS     = 48;   // blas byte offset (flat & BVH)
+    localparam RTU_INST_OFF_BLAS     = 48;   // flat: blas offset; BVH: blas address
+    localparam RTU_INST_BLAS_HI_SHIFT= 16;   // BVH: blas address bits 47..32 in cull_mask
+    localparam RTU_BLAS_ROOT_OFF     = 64;   // BVH: root node offset in a BLAS
     localparam RTU_INST_OFF_CUSTOM   = 52;   // custom_id (VK_INSTANCE_CUSTOM_INDEX)
     localparam RTU_INST_OFF_CULL_FLAT= 56;   // flat-TLAS cull_mask
     localparam RTU_INST_OFF_ID_BVH   = 56;   // BVH instance_id (HW-assigned)
@@ -253,10 +296,14 @@ package VX_rtu_pkg;
     //   0..2  origin.{x,y,z}    (uop ORIGIN: f0..f2)
     //   3..5  direction.{x,y,z} (uop DIR:    f3..f5)
     //   6..7  t_min, t_max      (uop ARM:    f6,f7)
+    //   8..9  flags|cull, scene[31:0] (uop CFG of a TRACE.PL only)
+    //   10    scene[63:32]       (uop CFG of a TRACE.PL, RV64 only)
     //
-    // The rest of the ray — scene_base, flags, cull_mask, payload_ptr — is
-    // warp-uniform, so it rides the arm doorbell as a sideband instead of costing
-    // a per-lane beat each.
+    // The rest of a uniform trace's ray — scene_base, flags, cull_mask — and
+    // every trace's payload_ptr ride the arm doorbell as a sideband instead of
+    // costing a per-lane beat each. Each beat carries its index, so the staging
+    // entry needs no beat counter and a TRACE.PL's config beats, which arrive
+    // first, still land in their own rows.
     //
     // What the RTU WRITES back is a window slot, and those spans are contiguous
     // (see VX_types.toml [rtu_slots]) so a write adds an index to a base:
@@ -270,15 +317,23 @@ package VX_rtu_pkg;
     // Status is last by design: writing it is what completes the warp's parked
     // WAIT, so every slot the warp may then read must already be in place.
     // ─────────────────────────────────────────────────────────────────
-    localparam RTU_RAY_BEATS     = 8;   // origin[3], dir[3], t_min, t_max
-    localparam RTU_RES_BASE      = `VX_RT_HIT_T;
-    localparam RTU_RES_HIT       = 7;   // hit_t, hit_u, hit_v, prim, instance, geometry, custom
-    localparam RTU_RES_CAND      = 16;  // + object ray (6), cb_type, cb_sbt_idx, cb_handle
-    localparam RTU_STATUS_SLOT   = `VX_RT_STATUS;
-    localparam RTU_PAYLOAD_SLOT  = `VX_RT_PAYLOAD_PTR_LO;
+    localparam RTU_RAY_BEATS    = 8;   // origin[3], dir[3], t_min, t_max
+    localparam RTU_BEAT_PL_CFG  = RTU_RAY_BEATS;       // TRACE.PL: flags|cull, then scene
+    localparam RTU_BEAT_PL_SCN  = RTU_RAY_BEATS + 1;   // the scene's low word
+    localparam RTU_BEAT_PL_SCH  = RTU_RAY_BEATS + 2;   // RV64: the scene's high word
+    // TRACE.PL config beats per lane: flags|cull plus the scene, XLEN/32 words
+    localparam RTU_PL_CFG_BEATS = 1 + `VX_CFG_XLEN / 32;
+    localparam RTU_BEAT_PL_LAST = RTU_BEAT_PL_CFG + RTU_PL_CFG_BEATS - 1;
+    localparam RTU_STG_ROWS     = 16;  // staging rows per entry (power of two)
+    localparam RTU_BEAT_BITS    = `CLOG2(RTU_STG_ROWS);
+    localparam RTU_RES_BASE     = `VX_RT_HIT_T;
+    localparam RTU_RES_HIT      = 7;   // hit_t, hit_u, hit_v, prim, instance, geometry, custom
+    localparam RTU_RES_CAND     = 16;  // + object ray (6), cb_type, cb_sbt_idx, cb_handle
+    localparam RTU_STATUS_SLOT  = `VX_RT_STATUS;
+    localparam RTU_PAYLOAD_SLOT = `VX_RT_PAYLOAD_PTR_LO;
     localparam RTU_PAYLOAD_WORDS = `VX_CFG_XLEN / 32;
-    localparam RTU_ATTR_SLOT     = `VX_RT_HIT_ATTR_0;
-    localparam RTU_IDX_BITS      = `CLOG2(RTU_RES_CAND + 1);
+    localparam RTU_ATTR_SLOT    = `VX_RT_HIT_ATTR_0;
+    localparam RTU_IDX_BITS     = `CLOG2(RTU_RES_CAND + 1);
 
     // ─────────────────────────────────────────────────────────────────
     // Window store — the per-slot result record, one NUM_LANES*32 row per word,
@@ -300,6 +355,7 @@ package VX_rtu_pkg;
     localparam RTU_WS_CONT_ATTR = 17;  // CONTINUE beat 1: the shader's hitAttribute
     localparam RTU_WS_RES_ATTR  = 18;  // accepted candidate's bound hitAttribute
     localparam RTU_WS_YLD_OBJ   = 19;  // instanced candidate's object ray: o.xyz, d.xyz (19..24)
+    localparam RTU_WS_YLD_KO    = 25;  // candidate key: its record offset
     localparam RTU_WS_WORDS     = 32;  // rows per slot (power of two for addressing)
     localparam RTU_WS_WORD_BITS = `CLOG2(RTU_WS_WORDS);
 

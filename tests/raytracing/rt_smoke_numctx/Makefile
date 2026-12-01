@@ -12,6 +12,8 @@ CONFIGS += -DVX_CFG_RTU_BVH_WIDTH=0 -DVX_CFG_RTU_TLAS_DISABLE
 # NUM_CTX is not settable on its own; it derives from NUM_SLOTS, since a slot owns
 # one context per thread of the warp it traces.
 CONFIGS += -DVX_CFG_RTU_NUM_SLOTS=2
+# One open trace per warp: no slot is kept back for a nested trace.
+CONFIGS += -DVX_CFG_RTU_TRACE_DEPTH=1
 
 PROJECT := rt_smoke_numctx
 

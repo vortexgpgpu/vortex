@@ -57,6 +57,14 @@ public:
   // Drain one response per port; fan the line out to every waiting context.
   void drain_mem_rsp();
 
+  // Spill traffic of trace entry `owner`: one row written to, or read back
+  // from, its spill record. Spill traffic leaves ahead of walk fetches.
+  void queue_spill(uint64_t addr, uint32_t bytes, bool write, uint32_t owner);
+  // Spill rows of `owner` still queued or awaiting their read data.
+  uint32_t spill_pending(uint32_t owner) const;
+  // No spill row is waiting to leave (walk fetches come only from contexts).
+  bool spill_queue_empty() const { return spill_q_.empty(); }
+
 private:
   // One in-flight line fetch and the contexts riding on it — without
   // coalescing, always the single context that requested it.
@@ -76,6 +84,15 @@ private:
   // disabled each fetch still gets an entry, it just never gains a second
   // waiter, so one code path serves both.
   std::unordered_map<uint32_t, uint32_t> pending_;
+  struct SpillOp {
+    uint64_t addr;
+    uint32_t bytes;
+    bool write;
+    uint32_t owner;
+  };
+  std::vector<SpillOp> spill_q_;
+  std::unordered_map<uint32_t, uint32_t> spill_tags_; // read tag -> owner
+  std::unordered_map<uint32_t, uint32_t> spill_left_; // owner -> rows outstanding
   uint32_t next_tag_ = 0;
   uint32_t rr_ctx_   = 0;   // SELECT rotation
 };

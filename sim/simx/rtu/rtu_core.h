@@ -22,10 +22,9 @@
 
 #pragma once
 
-#include <memory>
+#include "rtu_types.h" // vortex::rtu::PerfStats
 #include "types.h"
-#include "rtu_types.h"  // vortex::rtu::PerfStats
-#include "rtu_unit.h"
+#include <memory>
 
 namespace vortex {
 
@@ -51,6 +50,8 @@ public:
   virtual ~RtuCore();
 
   const PerfStats& perf_stats() const;
+
+  int dcr_write(uint32_t addr, uint32_t value);
 
 protected:
   void on_reset();
