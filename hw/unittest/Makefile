@@ -1,7 +1,11 @@
+ROOT_DIR := $(realpath ../..)
+include $(ROOT_DIR)/config.mk
+
 all:
 	$(MAKE) -C generic_queue
 	$(MAKE) -C mem_scheduler
 	$(MAKE) -C mmu_park
+	$(MAKE) -C mem_wrsp
 	$(MAKE) -C cache
 	$(MAKE) -C core
 	$(MAKE) -C issue
@@ -32,7 +36,23 @@ all:
 	$(MAKE) -C fcvt_unit
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
+	$(MAKE) -C tex_bc15
+# Descriptor-mode TEX exists at XLEN=32 only (VX_define.vh's EXT_TEX_DESC_ENABLE
+# guard, misa bit 32+22's XLEN term in VX_config.toml): a 64-bit tree has no
+# VX_tex_desc to build.
+ifeq ($(XLEN),32)
+	$(MAKE) -C tex_desc
+endif
+	$(MAKE) -C tex_decode
+	$(MAKE) -C tex_wide
+	$(MAKE) -C tex_bptc
 	$(MAKE) -C tfu_unit
+	$(MAKE) -C raster_geom_setup
+	$(MAKE) -C raster_geom_fetch
+	$(MAKE) -C raster_geom_core
+	$(MAKE) -C raster_geom_cull
+	$(MAKE) -C raster_geom_writer
+	$(MAKE) -C raster_geom
 	$(MAKE) -C mem_req_pending
 	$(MAKE) -C cache_init_eq
 	$(MAKE) -C ipdom_stack
@@ -42,6 +62,7 @@ run:
 	$(MAKE) -C generic_queue run
 	$(MAKE) -C mem_scheduler run
 	$(MAKE) -C mmu_park run
+	$(MAKE) -C mem_wrsp run
 	$(MAKE) -C cache run
 	$(MAKE) -C core run
 	$(MAKE) -C issue run
@@ -72,7 +93,20 @@ run:
 	$(MAKE) -C fcvt_unit run
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
+	$(MAKE) -C tex_bc15 run
+ifeq ($(XLEN),32)
+	$(MAKE) -C tex_desc run
+endif
+	$(MAKE) -C tex_decode run
+	$(MAKE) -C tex_wide run
+	$(MAKE) -C tex_bptc run
 	$(MAKE) -C tfu_unit run
+	$(MAKE) -C raster_geom_setup run
+	$(MAKE) -C raster_geom_fetch run
+	$(MAKE) -C raster_geom_core run
+	$(MAKE) -C raster_geom_cull run
+	$(MAKE) -C raster_geom_writer run
+	$(MAKE) -C raster_geom run
 	$(MAKE) -C mem_req_pending run
 	$(MAKE) -C cache_init_eq run
 	$(MAKE) -C ipdom_stack run
@@ -121,6 +155,32 @@ run-cta-dispatcher:
 	$(MAKE) -C cta_dispatcher clean
 	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
 	$(MAKE) -C cta_dispatcher clean
+
+# Geometry front end: setup engine and primitive datapath against the setup
+# source; small-primitive cull against the SimX model (and its 1x control);
+# the fetch against its primitive model, and its stale-hit control (a step to
+# another line that keeps the registered hit);
+# record writer: the release rule's coherence check passes, and fails on its
+# known-bad controls (a memory acknowledging before performing; a release
+# window shorter than a line's span).
+# (raster_geom_setup's watchdog allows -c cycles per vector: the a64s engine's
+# initiation interval is 64, the default, so it gets twice that)
+run-geom:
+	$(MAKE) -C raster_geom_setup run OPTS="-c 128"
+	$(MAKE) -C raster_geom_fetch run
+	$(MAKE) -C raster_geom_fetch clean
+	! $(MAKE) -C raster_geom_fetch run CONFIGS=-DVX_DBG_GEOM_FETCH_STALE_HIT
+	$(MAKE) -C raster_geom_fetch clean
+	$(MAKE) -C raster_geom_core run
+	$(MAKE) -C raster_geom_cull run
+	! $(MAKE) -C raster_geom_cull run OPTS=-c
+	$(MAKE) -C raster_geom_writer run
+	! $(MAKE) -C raster_geom_writer run OPTS=-e
+	$(MAKE) -C raster_geom_writer clean
+	! $(MAKE) -C raster_geom_writer run CONTROL=1
+	$(MAKE) -C raster_geom_writer clean
+	$(MAKE) -C raster_geom run
+	! $(MAKE) -C raster_geom run OPTS=-e
 
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:
@@ -266,6 +326,35 @@ endef
 # Same native-TFR formats as run-tcu, but with the multipliers mapped onto DSP48
 # (USE_DSP=1). USE_DSP is bit-identical to the LUT path by contract, so the same
 # references apply — a mismatch here is a DSP-packing bug.
+# Descriptor-mode TEX's descriptor cache (VX_tex_desc) against SimX's model:
+# the FPGA and ASIC forms, 1 and 16 slots, then the known-bad controls each
+# must fail (BAD 1 4-bit tag, 2 no invalidation, 3 stale resolve, 4 the aligner
+# ignores handle[3], in both forms).
+run-tex-desc:
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run SLOTS=1
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run SLOTS=16
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run ASIC=1
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run ASIC=1 SLOTS=1
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run BAD=1
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run BAD=2
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run BAD=3
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run BAD=4
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run ASIC=1 BAD=1
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run ASIC=1 BAD=4
+	$(MAKE) -C tex_desc clean
+
 run-tcu-dsp: USE_DSP := 1
 run-tcu-dsp:
 	$(call tcu_tfr_suite)
@@ -274,6 +363,7 @@ clean:
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
 	$(MAKE) -C mmu_park clean
+	$(MAKE) -C mem_wrsp clean
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
 	$(MAKE) -C issue clean
@@ -302,7 +392,18 @@ clean:
 	$(MAKE) -C fcvt_unit clean
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C tex_lerp clean
+	$(MAKE) -C tex_bc15 clean
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_decode clean
+	$(MAKE) -C tex_wide clean
+	$(MAKE) -C tex_bptc clean
 	$(MAKE) -C tfu_unit clean
+	$(MAKE) -C raster_geom_setup clean
+	$(MAKE) -C raster_geom_fetch clean
+	$(MAKE) -C raster_geom_core clean
+	$(MAKE) -C raster_geom_cull clean
+	$(MAKE) -C raster_geom_writer clean
+	$(MAKE) -C raster_geom clean
 	$(MAKE) -C mem_req_pending clean
 	$(MAKE) -C cache_init_eq clean
 	$(MAKE) -C ipdom_stack clean

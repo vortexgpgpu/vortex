@@ -44,25 +44,25 @@
   <rect x="222" y="92" width="166" height="130" rx="6" class="mem"/>
   <text x="234" y="112" class="t">primbuf (pbuf)</text>
   <line x1="222" y1="122" x2="388" y2="122" stroke="#b58900"/>
-  <text x="234" y="139" class="ts">rast_prim_t × P, 212 B</text>
-  <text x="234" y="154" class="ts">w0–8  edges (Q15.16)</text>
-  <text x="234" y="169" class="ts">w9–11 z-plane (Q7.24)</text>
-  <text x="234" y="184" class="ts">w12–50 attribs (FS only)</text>
-  <text x="234" y="199" class="ts">w51–52 facing, rhw_scale</text>
-  <text x="234" y="216" class="tt">HW reads w0–8 [+9–11]</text>
+  <text x="234" y="139" class="ts">rast_prim_t × P, 220 B</text>
+  <text x="234" y="154" class="ts">w0–1 rect · w2–10 edges</text>
+  <text x="234" y="169" class="ts">w11–13 z-plane (Q7.24)</text>
+  <text x="234" y="184" class="ts">w14–52 attribs (FS only)</text>
+  <text x="234" y="199" class="ts">w53–54 facing, rhw_scale</text>
+  <text x="234" y="216" class="tt">HW reads w0–10 [+11–13]</text>
 
   <rect x="40" y="236" width="348" height="58" rx="6" class="sw"/>
   <text x="52" y="256" class="t">on-device front end (SIMT compute)</text>
-  <text x="52" y="274" class="ts">expand_k → setup_k → binning_k (count/scan/emit/hist/base/scatter)</text>
+  <text x="52" y="274" class="ts">setup_k (setup/scan/emit) → binning_k (count/scan/emit/hist/base/scatter)</text>
   <line x1="214" y1="236" x2="214" y2="222" class="flow" transform="translate(0,0)"/>
 
   <!-- ══════════ DCR + kick (top right) ══════════ -->
   <rect x="444" y="56" width="404" height="112" rx="6" class="box"/>
   <text x="456" y="78" class="tb">DCRs (broadcast)</text>
   <text x="456" y="98" class="ts">0x060 TBUF_ADDR · 0x061 TILE_COUNT · 0x062 PBUF_ADDR</text>
-  <text x="456" y="114" class="ts">0x063 PBUF_STRIDE · 0x064/65 SCISSOR_X/Y</text>
-  <text x="456" y="130" class="ts">0x066–69 FRAG_ENTRY/PARAM</text>
-  <text x="456" y="146" class="ts">snooped: KMU_STARTUP_ADDR · OM zbuf/func/earlyz_safe</text>
+  <text x="456" y="114" class="ts">0x063 PBUF_STRIDE · 0x064/65 SCISSOR_X/Y · 0x06A SAMPLES</text>
+  <text x="456" y="130" class="ts">0x066–69 FRAG_ENTRY/PARAM · 0x0B0/B1 GEOM_ARG</text>
+  <text x="456" y="146" class="ts">snooped: KMU_STARTUP_ADDR · OM depth state + EARLYZ_SAFE</text>
 
   <rect x="888" y="56" width="448" height="96" rx="6" class="core"/>
   <text x="900" y="78" class="tb">KMU — delegated draw launch</text>
@@ -83,9 +83,9 @@
   <text x="52" y="430" class="ts">① header fetch (3 w, stripe i, i+N, …)</text>
   <text x="52" y="446" class="ts">    pids_count==0 ⇒ skip bin</text>
   <text x="52" y="464" class="ts">② pid stream (1 w, pipelined,</text>
-  <text x="52" y="480" class="ts">    credit-bounded)</text>
-  <text x="52" y="498" class="ts">③ pid × stride → prim fetch 9/12 w</text>
-  <text x="52" y="522" class="tt">VX_mem_scheduler → rcache</text>
+  <text x="52" y="480" class="ts">    credit-bounded, seq-numbered)</text>
+  <text x="52" y="498" class="ts">③ pid × stride → prim fetch 11/14 w</text>
+  <text x="52" y="522" class="tt">mem_scheduler → rcache · reorder buf</text>
   <text x="52" y="544" class="tt">out: {xloc, yloc, pid, edges[, zpl]}</text>
 
   <path d="M 165 308 L 165 372" class="flow"/>
@@ -101,7 +101,7 @@
   <text x="330" y="466" class="ts">C ← eval (bin-local coords)</text>
   <text x="330" y="486" class="ts">VX_raster_extents:</text>
   <text x="330" y="502" class="ts">max edge swing / square</text>
-  <text x="330" y="526" class="tt">+ stream_arb → slices (RR)</text>
+  <text x="330" y="526" class="tt">+ switch → slice by bin</text>
   <path d="M 290 466 L 318 466" class="flow"/>
 
   <!-- slice -->
@@ -117,14 +117,14 @@
 
   <rect x="538" y="526" width="278" height="88" rx="6" class="box"/>
   <text x="550" y="546" class="t">BE + QE — block→quads (2×2)</text>
-  <text x="550" y="564" class="ts">3-edge test / pixel + scissor</text>
+  <text x="550" y="564" class="ts">3 edges + rect / pixel (4 samples: MSAA)</text>
   <text x="550" y="580" class="ts">top-left fill rule on E==0</text>
-  <text x="550" y="596" class="ts">→ raster_stamp_t {qx, qy, mask, pid}</text>
+  <text x="550" y="596" class="ts">→ raster_stamp_t {qx, qy, mask[4][4], pid}</text>
 
   <rect x="538" y="628" width="278" height="60" rx="6" class="box"/>
   <text x="550" y="648" class="t">early-Z (optional)</text>
   <text x="550" y="666" class="ts">plane depth vs committed z (ocache);</text>
-  <text x="550" y="681" class="ts">clears strictly-behind mask bits</text>
+  <text x="550" y="681" class="ts">culls strictly-behind pixels, per sample</text>
 
   <path d="M 494 466 L 522 466" class="flow"/>
   <path d="M 677 512 L 677 526" class="flow"/>
@@ -148,6 +148,15 @@
   <text x="440" y="840" class="tt">routed core-in-socket → socket → cluster</text>
 
   <path d="M 677 702 L 677 714 L 218 714 L 218 726" class="flow"/>
+  <!-- geometry front end: alternative record source -->
+  <rect x="40" y="574" width="456" height="118" rx="6" class="sw"/>
+  <text x="52" y="594" class="tb">VX_raster_geom — GEOM front end (misa 21)</text>
+  <text x="52" y="612" class="ts">GEOM_ARG ≠ 0 at the kick: records come from here, not tbuf/pbuf</text>
+  <text x="52" y="628" class="ts">fetch → prep (II 64) → setup (II 64) → cull → writer</text>
+  <text x="52" y="644" class="ts">records in primitive order; geom_bins keeps this engine's bins</text>
+  <text x="52" y="662" class="tt">own L2 line port: pass loads + acknowledged record writes</text>
+  <text x="52" y="680" class="tt">see geometry_pipeline_architecture.md</text>
+  <path d="M 406 574 L 406 540" class="flow"/>
   <text x="330" y="710" class="lbl">stamp waves (VX_raster_bus_arb, slice merge)</text>
   <path d="M 396 792 L 428 792" class="flow"/>
 
@@ -167,15 +176,15 @@
   <rect x="904" y="546" width="416" height="160" rx="6" class="core"/>
   <text x="916" y="568" class="tb">Fragment shader (SIMT warp)</text>
   <text x="916" y="588" class="ts">vx_frag_load: CSR FRAG_POS (0xCE2) +</text>
-  <text x="916" y="604" class="ts">FRAG_PID (0xCE3) — {x, y, covered}, pid</text>
+  <text x="916" y="604" class="ts">FRAG_PID (0xCE3) · FRAG_MASK (0xCE4) samples</text>
   <text x="916" y="622" class="ts">1 lane = 1 pixel · quad = 4 lanes</text>
   <text x="916" y="638" class="ts">helper lanes run, never export (covered gates)</text>
   <text x="916" y="660" class="ts">reloads edges/attribs by pid from primbuf,</text>
-  <text x="916" y="676" class="ts">persp-correct interp → vx_tex4 / vx_om4</text>
+  <text x="916" y="676" class="ts">persp-correct interp → vx_tex → wait/release → export</text>
 
   <rect x="904" y="730" width="416" height="76" rx="6" class="core"/>
-  <text x="916" y="752" class="tb">TEX / OM (SFU PEs)</text>
-  <text x="916" y="772" class="ts">OM same-pixel RMW interlock + packer flush rule</text>
+  <text x="916" y="752" class="tb">VX_frag_order · TEX · OM export</text>
+  <text x="916" y="772" class="ts">primitive-order merge (footprint tickets) + OM interlock</text>
   <text x="916" y="788" class="ts">⇒ blend order = submission order, per pixel</text>
 
   <path d="M 832 792 L 862 792 L 862 447 L 904 447" class="flow"/>

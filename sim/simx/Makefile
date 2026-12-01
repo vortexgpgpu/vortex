@@ -90,13 +90,21 @@ endif
 # Add OM extension sources
 ifneq ($(filter -DVX_CFG_EXT_OM_ENABLE, $(XCONFIGS)),)
 	SRCS += $(SRC_DIR)/om/om_core.cpp
-	SRCS += $(SRC_DIR)/om/om_unit.cpp
+	SRCS += $(SRC_DIR)/om/om_steer.cpp
 endif
 
 # Add RASTER extension sources
 ifneq ($(filter -DVX_CFG_EXT_RASTER_ENABLE, $(XCONFIGS)),)
 	SRCS += $(SRC_DIR)/raster/raster_core.cpp
+	SRCS += $(SRC_DIR)/raster/frag_order.cpp
 endif
+
+# Add the geometry front end (in the RASTER engine). Its setup math must round
+# as the device's does: IEEE binary32, no contraction.
+ifneq ($(filter -DVX_CFG_EXT_GEOM_ENABLE, $(XCONFIGS)),)
+	SRCS += $(SRC_DIR)/raster/raster_geom.cpp
+endif
+$(OBJ_DIR)/raster/raster_geom.o: CXXFLAGS += -ffp-contract=off
 
 # Add RTU extension sources
 ifneq ($(filter -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS)),)

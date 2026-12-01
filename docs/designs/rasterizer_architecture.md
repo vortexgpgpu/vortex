@@ -12,8 +12,11 @@ producers ([`sw/gfx/gfx_frontend_k.h`](../../sw/gfx/gfx_frontend_k.h),
 The wider graphics stack — TEX, OM, the interface law, early-Z correctness, and
 the software/driver side — is documented in
 [`graphics_hardware_stack.md`](graphics_hardware_stack.md) and
-[`graphics_software_stack.md`](graphics_software_stack.md). This document is
-the rasterizer deep-dive.
+[`graphics_software_stack.md`](graphics_software_stack.md). The optional
+fixed-function geometry front end that can replace the SIMT setup and binning
+kernels (`VX_raster_geom`, misa bit 21) has its own deep-dive,
+[`geometry_pipeline_architecture.md`](geometry_pipeline_architecture.md). This
+document is the rasterizer deep-dive.
 
 ![Rasterizer microarchitecture](../assets/img/raster_microarchitecture.svg)
 
@@ -24,19 +27,24 @@ the rasterizer deep-dive.
 The rasterizer is a **cluster-shared fixed-function engine** operating in a
 sort-middle (binned) pipeline:
 
-1. The **on-device front end** (SIMT compute kernels: `expand_k` → `setup_k` →
-   `binning_k`) transforms the draw's vertices, performs per-triangle setup,
-   and bin-sorts the visible primitives into two flat device-memory buffers:
-   the **primitive buffer** and the **tile buffer**.
-2. The host/CP programs the RASTER DCRs with the two buffer addresses and
-   issues the draw as a **delegated draw launch** (a grid-less KMU launch).
+1. The **on-device front end** (SIMT compute kernels: `setup_k` — clip and
+   triangle setup — then `binning_k`) sets up the draw's primitives and
+   bin-sorts the visible ones into two flat device-memory buffers: the
+   **primitive buffer** and the **tile buffer**. With the geometry front end
+   (`VX_CFG_EXT_GEOM_ENABLE`) the raster engine does this itself and the walk
+   takes its records directly ([geometry doc](geometry_pipeline_architecture.md)).
+2. The host/CP programs the RASTER DCRs with the two buffer addresses (or the
+   `GEOM_ARG` descriptor) and issues the draw as a **delegated draw launch** (a
+   grid-less KMU launch).
 3. Each raster engine fetches its stripe of bins, walks
    **bin → block → quad** coverage with fixed-point edge functions, optionally
    culls occluded quads against committed depth (early-Z), compacts covered
    quads into dense fragment waves, and **launches** each wave as a bare
    1-warp fragment CTA onto its owner core.
 4. The fragment shader reads its pixel from the warp's launch registers
-   (`FRAG_*` CSRs) and runs to completion, invoking TEX/OM as SFU ops.
+   (`FRAG_*` CSRs) and runs to completion, sampling through TEX, ordering its
+   output merge with `vx_frag_order_{wait,release}` (§9.5) and exporting to the
+   OM with aperture stores.
 
 There is no shader-issued raster instruction and no polling: RASTER is a pure
 **push** producer.
@@ -93,19 +101,25 @@ Load-bearing properties:
 ### 2.3 Primitive buffer (`pbuf`)
 
 A flat array of `rast_prim_t` records, indexed by `pid`, with byte stride
-`pbuf_stride` (= `sizeof(rast_prim_t)` = 212 B; any 4-byte-multiple stride is
+`pbuf_stride` (= `sizeof(rast_prim_t)` = 220 B; any 4-byte-multiple stride is
 legal — the hardware computes `pid × pbuf_stride`):
 
 | words | bytes | field | format | read by |
 |---|---|---|---|---|
-| 0–8 | 0–35 | `edges[3]` — three `{A, B, C}` edge equations | Q15.16 | RASTER |
-| 9–11 | 36–47 | `attribs.z` — screen-space depth plane `{A′, B′, C′}` | Q7.24 | RASTER (early-Z only) + FS |
-| 12–50 | 48–203 | `attribs.{r,g,b,a,u,v,rhw,w0–w5}` — barycentric-delta planes | Q7.24 | FS only |
-| 51 | 204–207 | `facing` — source winding | u32 | FS only |
-| 52 | 208–211 | `rhw_scale` — `rhw` premultiply factor | f32 | FS only |
+| 0–1 | 0–7 | `scissor_x`, `scissor_y` — the primitive's pixel rectangle, `{max[31:16], min[15:0]}` per axis (max exclusive) | u16×2 | RASTER |
+| 2–10 | 8–43 | `edges[3]` — three `{A, B, C}` edge equations | Q15.16 | RASTER |
+| 11–13 | 44–55 | `attribs.z` — screen-space depth plane `{A′, B′, C′}` | Q7.24 | RASTER (early-Z only) + FS |
+| 14–52 | 56–211 | `attribs.{r,g,b,a,u,v,rhw,w0–w5}` — barycentric-delta planes | Q7.24 | FS only |
+| 53 | 212–215 | `facing` — source winding | u32 | FS only |
+| 54 | 216–219 | `rhw_scale` — `rhw` premultiply factor | f32 | FS only |
 
-The depth plane sits **contiguously after the edges** so the entire
-hardware-visible slice is one 9-word (12-word with early-Z) burst. Everything
+The scissor rectangle, the edges and the depth plane sit **contiguously at
+the head of the record** so the entire hardware-visible slice is one 11-word
+(14-word with early-Z) burst. The rectangle is the primitive's own: setup
+writes its viewport slot's `viewport ∩ scissor` rectangle there (the render
+target when unscissored), and RASTER tests every pixel against its
+intersection with the `RASTER_SCISSOR_X/Y` DCR rectangle, which is how a
+viewport array selects its scissor per primitive with no register table. Everything
 after it is never touched by the rasterizer; the fragment shader reads it by
 `pid`. The twelve generic varying planes (`r,g,b,a,u,v,w0–w5` — enough for
 three vec4 varyings, packed in declaration order by the front end) are
@@ -130,8 +144,8 @@ The rasterizer's output unit is the **quad stamp**
 | field | width | meaning |
 |---|---|---|
 | `pos_x`, `pos_y` | `VX_RASTER_DIM_BITS−1` each | quad position (pixel / 2) |
-| `mask` | 4 | 2×2 coverage mask |
-| `pid` | `VX_RASTER_PID_BITS` | primitive index |
+| `mask` | 4 × `RASTER_SAMPLES` (4) | each pixel's sample coverage — all four samples under `RASTER_SAMPLES` = 4 (§7.4), bit 0 alone at one sample; a pixel is covered when any of its samples is |
+| `pid` | `VX_RASTER_PID_BITS` (16) | primitive index |
 
 No per-corner edge values (bcoords) are carried — the FS recomputes them from
 the primitive's edges and its own pixel. The shader-visible per-lane view is
@@ -181,8 +195,9 @@ raster core scales `bin_x`/`bin_y` by exactly that size.
 Defined in [`VX_types.toml`](../../VX_types.toml), latched by
 [`VX_raster_dcr.sv`](../../hw/rtl/raster/VX_raster_dcr.sv). The DCR bus is
 **broadcast** to every raster engine; each engine self-selects its work stripe
-by `INSTANCE_IDX` (§6.2). DCRs are not reset — a draw must program every
-register it depends on; values persist across draws.
+by `INSTANCE_IDX` (§6.2). The buffer and scissor DCRs are not reset — a draw
+must program every register it depends on; values persist across draws.
+`SAMPLES` and the early-Z gate reset to single-sample / off.
 
 | addr | name | encoding / semantics |
 |---|---|---|
@@ -194,6 +209,8 @@ register it depends on; values persist across draws.
 | 0x065 | `RASTER_SCISSOR_Y` | `{ymax[31:16], ymin[15:0]}` destination window |
 | 0x066/67 | `RASTER_FRAG_ENTRY_LO/HI` | fragment-shader function address (the launch's `entry`) |
 | 0x068/69 | `RASTER_FRAG_PARAM_LO/HI` | fragment-shader kernel argument pointer (the launch's `param`) |
+| 0x06A | `RASTER_SAMPLES` | samples per pixel: 1, or 4 at the standard positions (§7.4); other values reserved |
+| 0x0B0/B1 | `GEOM_ARG_LO/HI` | `VX_CFG_EXT_GEOM_ENABLE`: device address of the pass's `pipe_arg_t`; non-zero at the frame kick takes the pass's records from the geometry front end instead of TBUF/PBUF ([geometry doc](geometry_pipeline_architecture.md)) |
 
 [`VX_raster_launch`](../../hw/rtl/raster/VX_raster_launch.sv) additionally
 snoops `VX_DCR_KMU_STARTUP_ADDR0/1` (the shared `__vx_cta_entry` startup PC),
@@ -201,7 +218,8 @@ so an injected fragment warp starts exactly where a KMU-launched CTA does.
 
 With `VX_CFG_RASTER_EARLYZ_ENABLE`, [`VX_raster_dcr`](../../hw/rtl/raster/VX_raster_dcr.sv)
 also snoops the **OM depth DCRs** off the same broadcast bus (no extra
-routing): `OM_ZBUF_ADDR`, `OM_ZBUF_PITCH`, `OM_DEPTH_FUNC`, and
+routing): `OM_ZBUF_ADDR`, `OM_ZBUF_PITCH`, `OM_ZBUF_SAMPLE_STRIDE`,
+`OM_DEPTH_FUNC`, `OM_DEPTH_FORMAT` (early-Z tests only a D24S8 plane) and
 `OM_EARLYZ_SAFE` (the per-draw gate that arms early-Z).
 
 ---
@@ -231,7 +249,8 @@ Inside the engine ([`VX_raster_core.sv`](../../hw/rtl/raster/VX_raster_core.sv))
 - An engine whose stripe is empty this frame (`my_tile_count == 0` — possible
   with uneven striping) drains immediately; otherwise the drain test is gated
   on the fetch unit having actually started, so `busy` cannot glitch low in
-  the kick→fetch gap.
+  the kick→fetch gap. In geometry mode the record source is the front end
+  instead, and the engine never takes the empty-stripe shortcut.
 - Engine `busy` aggregates into the cluster's `gfx_busy` and the device busy
   tree, so the host's launch-drain fence observes the entire in-flight frame
   (raster → shader → OM).
@@ -249,7 +268,8 @@ per (bin, primitive) reference.
 ### 6.1 Fetch FSM
 
 Three states (`IDLE`/`TILE`/`PRIM`), issuing word-granularity reads through a
-`VX_mem_scheduler`; a 2-bit tag distinguishes the three fetch kinds:
+`VX_mem_scheduler`; the tag carries a 2-bit fetch kind, the pid and a sequence
+number:
 
 - **`TILE`** — a 3-word masked request for one bin header. On response:
   latch the bin's pixel origin (`bin_x << TILE_LOGSIZE`); if
@@ -257,18 +277,26 @@ Three states (`IDLE`/`TILE`/`PRIM`), issuing word-granularity reads through a
   otherwise compute `pids_addr` and enter `PRIM`.
 - **`PID`** — stream the bin's pid list one word at a time. Pid requests are
   pipelined: the FSM does not wait for a pid's primitive data before
-  requesting the next pid. A `VX_pending_size` **credit counter** caps
-  in-flight pids at the output-queue depth so responses can always drain
-  (memory-deadlock avoidance).
+  requesting the next pid. Each pid takes a **sequence number**, and a
+  `VX_pending_size` **credit counter** caps in-flight pids at
+  `QUEUE_SIZE − 1` (`QUEUE_SIZE = VX_CFG_RASTER_MEM_FIFO_DEPTH`) so a
+  returning record always finds its slot (memory-deadlock avoidance).
 - **`PDATA`** — each returned pid enters a pipelined multiplier
   (`pid × pbuf_stride`, `LATENCY_IMUL`); the product addresses one full-mask
-  9-word (12 with early-Z) request for the record's hardware-visible slice.
+  11-word (14 with early-Z) request for the record's hardware-visible slice.
   The pid rides in the request tag's upper bits, so the response is
-  self-identifying. Each response pushes
-  `{xloc, yloc, edges[, zplane], pid}` into the output elastic buffer; when
-  the bin's last response lands, the FSM returns to `TILE` (or `IDLE`).
+  self-identifying. Each response writes
+  `{xloc, yloc, scissor, edges[, zplane], pid}` into slot `seq` of a
+  `QUEUE_SIZE`-entry **reorder buffer**, the record's rectangle already
+  intersected with the DCR one; the output reads the head slot, which advances
+  only when that record is present. The output is a register: each cycle it
+  loads the slot the head will point at next (taking a record written there on
+  the same edge), so the slot multiplexer ends at a flop rather than feeding
+  the edge multipliers. An rcache hit can return before an earlier
+  miss, so this is what keeps the output in the bin's pid (API) order. When the
+  bin's last response lands, the FSM returns to `TILE` (or `IDLE`).
 
-The scheduler (`CORE_REQS` = 9/12 words, `MEM_CHANNELS = RCACHE_NUM_REQS`,
+The scheduler (`CORE_REQS` = 11/14 words, `MEM_CHANNELS = RCACHE_NUM_REQS`,
 `RSP_PARTIAL = 0`) gathers each multi-word request into a single response and
 feeds the **rcache** through a `VX_lsu_adapter`. Raster reads have no
 instruction UUID; the tag is zero-padded to the scheduler's UUID field.
@@ -307,8 +335,11 @@ Before slice distribution ([`VX_raster_core.sv`](../../hw/rtl/raster/VX_raster_c
   This turns square-vs-half-plane overlap into one corner evaluation plus a
   precomputed extent.
 
-A round-robin `VX_stream_arb` then distributes records across the
-`NUM_SLICES` walker slices.
+A `VX_stream_switch` then distributes records across the `NUM_SLICES` walker
+slices **by bin**: slice `((xloc ≫ TILE_LOGSIZE) + (yloc ≫ TILE_LOGSIZE)) mod
+NUM_SLICES`. Every primitive of a bin goes to the same slice, so a pixel's
+fragments leave the rasterizer in primitive order whatever the slice count;
+the slices share the screen bin by bin, not primitive by primitive.
 
 ### 7.2 Slice structure
 
@@ -340,8 +371,17 @@ subdivision from bin size down to block size:
 into its 2×2-pixel quads
 (`(2^(BLOCK_LOGSIZE−1))²` per block) and drives
 [`VX_raster_qe.sv`](../../hw/rtl/raster/VX_raster_qe.sv), which evaluates
-each pixel of each quad against all three edges and the destination window
-(scissor DCRs), producing per-quad 4-bit coverage masks.
+each pixel of each quad against all three edges and the primitive's
+rectangle (its record's, intersected with the scissor DCRs; carried with the
+primitive through the tile evaluator and the block buffer), producing per-quad
+4-bit coverage masks.
+
+Under `RASTER_SAMPLES = 4` (`VX_DCR_RASTER_SAMPLES` = 4) QE tests every
+sample at the standard 4× positions — offsets `(−2,−6), (6,−2), (−6,2), (2,6)`
+in 1/16 px from the pixel centre (`raster_sample_offset`, folded with the
+origin term into one compressor and one add, `raster_sample_corg`) — and each
+pixel carries its 4-bit sample mask; a quad is emitted when any sample is
+covered. At one sample only bit 0 is used.
 
 QE applies the **Vulkan top-left fill rule**: a sample exactly on an edge
 (`E == 0`) is covered only if that edge is top-left (`A > 0`, or
@@ -360,7 +400,14 @@ Per slice, [`VX_raster_earlyz`](../../hw/rtl/raster/VX_raster_earlyz.sv)
 evaluates each covered pixel's plane depth (bit-identical to the FS late-Z
 math), reads committed depth through the coherent ocache (per-slice buses
 merged onto the engine's single ocache port), and clears coverage bits that
-are **strictly behind**. Pass-through when `earlyz_safe` is clear. Semantics
+are **strictly behind**. Under 4× MSAA every covered sample is tested against
+its own depth image (`ZBUF_SAMPLE_STRIDE` apart, the four reads issued back to
+back); a pixel is culled only when every sample it covers is strictly behind,
+and a pixel that keeps any sample keeps its whole mask. Each pixel's plane
+value without a sample offset (the quad's base plus the pixel's
+`zc + i0·za + i1·zb`) is summed before the depth reads (state `EVAL1B`), so a
+sample's candidate only adds its sample offset once the read returns. Pass-through when
+`earlyz_safe` is clear. Semantics
 and the strict-behind correctness argument are in
 [`graphics_hardware_stack.md` §5](graphics_hardware_stack.md).
 
@@ -420,9 +467,10 @@ consumes its slice of the index, core-in-socket first):
   the snooped KMU startup PC (`__vx_cta_entry`), `entry` = `FRAG_ENTRY`,
   `param` = `FRAG_PARAM`, no LMEM, grid `(1,1,1)`, block index 0,
   `block_dim = (4 × quads, 1, 1)`, cluster size 1, and `has_lane_payload`.
-- **Payload beat** (`eop`): the lanes' launch words. A quad's 48-bit stamp is
-  **striped across its four lanes** (lane `l` carries slice `l & 3` of quad
-  `l >> 2`'s stamp), 12 bits per lane.
+- **Payload beat** (`eop`): the lanes' launch words. A quad's 60-bit stamp
+  (`FRAG_STAMP_BITS`: two 14-bit positions, the 16-bit per-pixel sample masks,
+  the 16-bit pid) is **striped across its four lanes** (lane `l` carries slice
+  `l & 3` of quad `l >> 2`'s stamp), 15 bits per lane.
 
 `valid` is held from the header through the payload beat, so the arbiters'
 message lock keeps the two together. The builder takes the next packed wave
@@ -454,6 +502,33 @@ This is the mainstream shape: the rasterizer pushes pixel waves with their
 payload attached; the pixel shader has `gl_FragCoord` and no `threadIdx`; the
 shader never fetches its own stamp.
 
+### 9.5 Primitive-order merge — `VX_frag_order`
+
+Fragment warps of one core may run their shaders out of order; their **output
+merge** must not, where they share a pixel. Each fragment warp takes a
+**ticket** at launch in [`VX_frag_order`](../../hw/rtl/core/VX_frag_order.sv),
+held by [`VX_frag_order_unit`](../../hw/rtl/core/VX_frag_order_unit.sv) (per
+core, beside the warp scheduler, which it only watches: the KMU launch beat
+gives the footprint, the dispatcher's next warp fire takes the ticket, the
+warp-control requests carry the wait, release and exit, and a registered grant
+joins the barrier-unlock mask; SimX `FragOrder` in the SFU). The shader brackets its export with
+`vx_frag_order_wait()` / `vx_frag_order_release()` (`custom1` funct3 = 4,
+funct2 0 / 1, warp-stalling SFU ops): the wait is granted once every warp
+launched before it on the core that **may cover one of its pixels** has
+released. "May cover" is a footprint overlap — the warp's quad bounding box and
+an `S × S`-quad periodic occupancy signature, `S = 2^VX_CFG_FRAG_ORDER_SIG_LOG`
+— captured at launch against the tickets then held; a release clears its column
+from every waiting warp's row. Vulkan orders fragment operations per sample
+location only, and a pixel always shades on one core in launch (primitive)
+order, so this orders every pair of overlapping merges while disjoint warps skip
+the wait. `FRAG_RELEASE` also waits for the warp's export stores to drain; a
+warp that never waits releases at exit.
+
+`VX_CFG_FRAG_ORDER_MODE`: 1 (default) the footprint skip; 0 strict launch order
+(every older ticket); 2 no ordering, a known-bad control for the ordering tests
+only. MPM core counters `FRAG_WAITS` (0xB18) and `FRAG_SKIPS` (0xB19) count the
+waits and the waits granted while an older ticket was held.
+
 ---
 
 ## 10. Parallelism model
@@ -463,13 +538,14 @@ Four independent axes, all order-safe by construction:
 | axis | mechanism | ordering guarantee |
 |---|---|---|
 | raster engines (`NUM_CLUSTERS × NUM_RASTER_CORES`) | static bin striping of the header grid (§6.2) | a bin is walked by exactly one engine |
-| slices per engine (`RASTER_NUM_SLICES`) | round-robin (bin, prim) distribution | per-primitive walk stays on one slice; cross-slice merge is per-wave |
-| fetch pipelining | pid stream ∥ prim-data fetches, credit-bounded | responses tag-matched; output order = pid-list order |
+| slices per engine (`RASTER_NUM_SLICES`) | bin → slice map (§7.1) | every primitive of a bin walks on one slice, in pid order |
+| fetch pipelining | pid stream ∥ prim-data fetches, credit-bounded | sequence-numbered reorder buffer; output order = pid-list order |
 | fragment cores | `raster_owner` bin→core map (§9.1) | a pixel only ever lands on one core, in submission order |
 
-The end-to-end ordering chain — sorted per-bin pid lists → in-order fetch →
-in-order walk → packer collision/owner flushes → dest-routed in-order launch
-→ OM same-pixel interlock — is what replaces a global reorder buffer.
+The end-to-end ordering chain — sorted per-bin pid lists → in-order fetch
+(reorder buffer) → per-bin slice → packer collision/owner flushes →
+dest-routed in-order launch → per-core primitive-order merge (§9.5) → OM
+same-pixel interlock — is what replaces a global reorder buffer.
 
 ---
 
@@ -484,7 +560,8 @@ payload macros in [`sw/common/vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h).
 - `vx_frag_load(p)` fills `frag_payload_t {pos, pid}` from two CSR reads:
   `VX_CSR_FRAG_POS` (0xCE2, `{covered[31], y[30:16], x[15:0]}`) and
   `VX_CSR_FRAG_PID` (0xCE3). The CSR read gathers the quad's four launch-
-  register slices back into the lane's view.
+  register slices back into the lane's view. `VX_CSR_FRAG_MASK` (0xCE4) is the
+  lane's sample coverage (bit k = sample k; bit 0 alone at one sample).
 - **Helper lanes**: a lane whose pixel the primitive misses still runs the
   shader (its quad neighbours need it for `vx_quad_ddx/ddy` derivatives and
   texture LOD) but must not export; `covered` — never the thread mask — gates
@@ -506,10 +583,13 @@ payload macros in [`sw/common/vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h).
 | `VX_CFG_RASTER_NUM_SLICES` | 1 | walker slices per engine |
 | `VX_CFG_RASTER_BIN_LOG_SIZE` | 7 (128 px) | bin size; **is** the engine's `TILE_LOGSIZE` (the front end bins at this granularity and the TE descends from it) |
 | `VX_CFG_RASTER_BLOCK_LOG_SIZE` | 2 (4 px) | TE recursion floor / BE block size |
-| `VX_CFG_RASTER_MEM_FIFO_DEPTH` | 8 | fetch output queue (also the pid credit bound) |
+| `VX_CFG_RASTER_MEM_FIFO_DEPTH` | 8 | fetch reorder buffer entries (pid credit bound = depth − 1) |
 | `VX_CFG_RASTER_QUAD_FIFO_DEPTH` | 32 | BE covered-quad buffering |
 | `VX_CFG_RASTER_MEM_QUEUE_SIZE` | 4 | mem-scheduler core queue |
-| `VX_CFG_RASTER_EARLYZ_ENABLE` | false | early-Z occlusion cull |
+| `VX_CFG_RASTER_EARLYZ_ENABLE` | `EXT_RASTER and EXT_OM` | early-Z occlusion cull, on wherever legal (it reads depth through the OM's ocache) |
+| `VX_CFG_FRAG_ORDER_MODE` | 1 | primitive-order merge: 1 footprint skip, 0 strict, 2 none (control) |
+| `VX_CFG_FRAG_ORDER_SIG_LOG` | 3 | footprint signature `S = 2^SIG_LOG` quads (`S·S ≤ 64`) |
+| `VX_CFG_EXT_GEOM_ENABLE` | false | fixed-function geometry front end (misa 21; requires RASTER) — knobs in the [geometry doc](geometry_pipeline_architecture.md) |
 
 Sizing note: the TE quadrant FIFOs scale as `4^(BIN−BLOCK)` (§7.3) — raising
 `BIN_LOG_SIZE` buys fewer, larger bins (smaller tile buffer, less prim-fetch
@@ -518,9 +598,9 @@ duplication) at exponential TE buffering cost.
 `OUTPUT_QUADS` is fixed to `VX_CFG_NUM_THREADS`, and raster requires
 `NUM_THREADS` to be a multiple of 4 (a quad is four lanes — statically
 asserted in the packer and launch builder). The launch bus is as wide as the
-wider of its two beats, `KMU_DATAW = MAX($bits(kmu_req_t), NT × 12)`: the
-header dominates up to NT = 16, and the payload beat's per-lane stamp slices
-from NT = 32.
+wider of its two beats, `KMU_DATAW = MAX($bits(kmu_req_t), NT × 15)`: the
+header dominates at the small thread counts, and the payload beat's per-lane
+stamp slices at NT = 32.
 
 ## 13. SimX model and performance counters
 
@@ -528,8 +608,9 @@ from NT = 32.
 mirrors the RTL 1:1 for trace-diffable parity: the same header → pid-list →
 prim-record fetch phases (modeled as cache-line fetches against the rcache),
 the same static bin striping, the same TE/BE walk, early-Z, packer, and
-fragment-launch shape. The `graphics_parity` CI matrix holds the two in
-lockstep.
+fragment-launch shape; [`raster_geom.cpp`](../../sim/simx/raster/raster_geom.cpp)
+models the geometry front end. The `graphics_parity` and `model_parity` CI
+cases hold the two in lockstep.
 
 Perf: MPM class `RASTER` (12) — `RASTER_READS` (0xB03), `RASTER_LAT` (0xB04),
 `RASTER_ST` (0xB05): fetch requests, accumulated outstanding-read latency,

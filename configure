@@ -271,3 +271,25 @@ for toml in "$SOURCE_DIR"/*.toml; do
     gen_header "$toml" "$CURRENT_DIR/hw/$name.vh" verilog "$extra"
     gen_header "$toml" "$CURRENT_DIR/sw/$name.h"  cpp     "$extra"
 done
+
+# generated RTL: <build>/hw/raster (every flow that reads hw/rtl/raster also
+# reads this directory). The geometry front end's prep engine (~0.5 MB) is
+# generated here rather than kept in git, with the design point's recorded
+# options; it is regenerated when its generator changes.
+GEOM_GEN_DIR="$CURRENT_DIR/hw/raster"
+GEOM_PREP_SV="$GEOM_GEN_DIR/VX_raster_geom_prep.sv"
+mkdir -p "$GEOM_GEN_DIR"
+geom_gen_stale=0
+[ -f "$GEOM_PREP_SV" ] || geom_gen_stale=1
+for dep in hw/scripts/geom_setup_gen.py hw/scripts/geom_prep_prog.py hw/scripts/geom_setup_vectors.py configure; do
+    [ "$SOURCE_DIR/$dep" -nt "$GEOM_PREP_SV" ] && geom_gen_stale=1
+done
+if [ $geom_gen_stale -eq 1 ]; then
+    if ! python3 "$SOURCE_DIR/hw/scripts/geom_setup_gen.py" --kernel prep --ii 64 --share --fast-int --oreg --fp-split \
+            --emit "$GEOM_PREP_SV.tmp.$$" > "$GEOM_GEN_DIR/geom_prep_gen.log" 2>&1; then
+        rm -f "$GEOM_PREP_SV.tmp.$$"
+        echo "error: hw/scripts/geom_setup_gen.py failed (see $GEOM_GEN_DIR/geom_prep_gen.log)" >&2
+        exit 1
+    fi
+    mv -f "$GEOM_PREP_SV.tmp.$$" "$GEOM_PREP_SV"
+fi
