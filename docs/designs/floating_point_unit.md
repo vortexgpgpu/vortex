@@ -223,6 +223,15 @@ last batch completes the result. The block thus still returns one result per
 request, and a two-input arbiter merges the two datapaths' results ahead of
 its output buffer.
 
+Each datapath serializes its own lanes (§5.1): the class ratios apply to the
+FP32 datapath's `NUM_FPU_LANES` and, separately, to the FP64 datapath's
+`NUM_FP64_LANES`, with `VX_CFG_FMA64_PE_RATIO` for its FMAs. A batch therefore
+takes `B64 = NUM_FP64_LANES / max(1, NUM_FP64_LANES / ratio)` cycles on the
+FP64 datapath, and an FP64 operation `R × B64` cycles in all. The registered
+batch select is a two-entry buffer: while the datapath serves one batch it
+takes the next, so the request leaves the block's input once its last batch
+is buffered, and the FP64 operations behind it wait for buffer space.
+
 ### 5.1 Timing
 
 With `B = NUM_LANES / NUM_PES` batches, the serializer feeds one batch per
@@ -595,10 +604,13 @@ flight, and a result waiting on the commit arbiter keeps its tag:
 - At partial bandwidth the lane-gather stage takes the result off the port and
   frees the tag.
 
-With FP64 lanes split off (§5.1), an FP64 operation holds the block's input
-for `R` cycles, taking its tag on the first, and its result leaves with its
-last batch: `R - 1` cycles after the first, plus the shared latency and the
-one-cycle batch select. Every other operation takes the `_F32` latencies.
+With FP64 lanes split off (§5.0), an FP64 operation issues its `R` batches
+into the FP64 datapath's two-entry input buffer, one per cycle while the
+buffer has room, taking its tag with the first and leaving the block's input
+with the last. The datapath serves the buffer's head batch for the `B64`
+cycles of its class over the FP64 lanes, and the operation's result leaves
+with its last batch: the shared latency after it enters the pipeline, plus
+one cycle. Every other operation takes the `_F32` latencies.
 
 The commit arbiter puts the FPU first and grants the ALU, LSU, SFU and TCU
 round-robin behind it. A result that waited behind ALU or LSU results would

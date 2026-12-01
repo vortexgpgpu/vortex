@@ -114,8 +114,9 @@ class Spec:
         # and the perf baselines are validated against RV32 rtlsim; RV64 is not
         # gated. Pin the check gates to xlen 32 regardless of the category file's
         # default (which still governs that file's functional cases), so 64-bit
-        # coverage can't creep back in per-file.
-        if self.check in ("model_parity", "perf_gate"):
+        # coverage can't creep back in per-file. A parity case of a feature that
+        # exists only at XLEN 64 (FLEN 64) names its own xlen on the entry.
+        if self.check == "perf_gate" or (self.check == "model_parity" and "xlen" not in entry):
             self.xlens = [32]
         # release_parity: a debug run (its flags carry --debug) must report
         # exactly the cycles of the same run built release. A debug build widens
