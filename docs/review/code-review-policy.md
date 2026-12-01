@@ -70,6 +70,29 @@ type**: `static-proof` (the code shows it), `reasoned-risk` (a failure path
 argued from the code), or `missing-test` (nothing exercises it). A finding
 without a concrete failure scenario is not a finding.
 
+**A review proposes; it does not only criticise.** For each finding the reviewer
+investigates a better alternative, starting from what the code already has: an
+existing mechanism, an extension point (coding_guidelines_verilog.md §13.2), or
+a smaller form at the right layer. The reviewer states it concretely (where the
+logic lives, what it reuses, what it costs) and says why it is better: logic
+cost, cycles, depth, isolation or risk. "Fix this" is not an alternative.
+
+**Recommendation rating (1-5)** says what to do about a finding. It sits beside
+F, which says what is wrong, and does not replace it: F still decides the
+class obligations and the waivers.
+
+| rating | meaning | default for |
+|---|---|---|
+| 5 | must fix before merge | F3; a correctness bug or a hard rule (code-review skill §4) whose correct form is clear |
+| 4 | should fix before merge: a clearly better alternative exists | F2 with a better alternative |
+| 3 | recommended | F2 without a clearly better alternative |
+| 2 | optional, or a follow-up | F1 |
+| 1 | a nit | F0 |
+
+A concern for which the reviewer finds no better alternative is rated at most
+2, and the review says that no alternative was found. Correctness bugs and hard
+rules are exempt from that cap: their alternative is the correct form.
+
 ## 2. What each class requires
 
 Vortex has one maintainer. No rule below asks for a second human.
@@ -160,3 +183,19 @@ Bump `policy_version` in `change-impact.yaml` on any rule change, run
 `change_impact.py replay --range origin/master --max-count 300` in the commit
 message. Test selection stays in `ci/testcases/*.yaml`; this policy never maps
 paths to tests.
+
+A new rule also gets a retro audit of the history since the last release, so
+that the code already on master meets it too:
+
+1. Pre-filter: `git log <release>..origin/master -- <the rule's paths>` lists the
+   only commits that can violate it (a path-scoped detector's `paths`).
+2. Run the detector on each of those commits alone.
+3. Find what survives on master: `git blame <release>..origin/master` and
+   `git grep` on the rule's paths, each hit followed to the commit that
+   introduced it (`git log -S` across renames and moves). A violation removed
+   later is listed as remediated.
+4. Judge each surviving violation, and rate it 1-5 as a finding: 5 when the
+   design decision has no justification or a weak one and breaks another rule
+   too, down to 1 when it is already remediated.
+
+The audit's table goes to the maintainer. Each fix lands as its own change.

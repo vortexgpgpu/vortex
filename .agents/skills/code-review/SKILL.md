@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: Review a Vortex diff (a commit, a branch range or a pull request) against the repository's own rules, classify its change impact (R0-R3) and report findings by severity (F0-F3). Use before landing any change, when asked to review a PR or a commit range, and as the independent reviewer an R3 change requires. Static review; it never edits, commits or pushes.
+description: Review a Vortex diff (a commit, a branch range or a pull request) against the repository's own rules, classify its change impact (R0-R3) and report findings with a 1-5 recommendation rating and a severity (F0-F3), each with an investigated alternative. Use before landing any change, when asked to review a PR or a commit range, and as the independent reviewer an R3 change requires. Static review; it never edits, commits or pushes.
 ---
 
 # Reviewing a Vortex change
@@ -49,6 +49,14 @@ the diff makes it wrong. For each hunk ask:
 For a range or a branch, also review the final state of every file that
 several commits touched: the end state matters more than each step.
 
+For each finding, investigate the better alternative before writing it down
+(policy §1). Look first for what the code already has: a mechanism that does
+the job, an extension point (`coding_guidelines_verilog.md` §13.2), or the same
+fix at the layer that owns the bug. Size the alternative: what it reuses, what
+it costs in logic, cycles and depth, and what risk it removes. If no better
+alternative exists, say so and rate the finding at most 2, unless it is a
+correctness bug or a hard rule (§4).
+
 A large or cross-subsystem diff goes to a fresh reviewer that did not write
 it, with the diff and the rule documents; an R3 change always does.
 
@@ -78,14 +86,19 @@ require.
 One entry per finding:
 
 ```
-F2 high static-proof  <sha> path/to/file.sv:123
+[4] F2 high static-proof  <sha> path/to/file.sv:123
 What: <the defect, one sentence>
 Scenario: <the configuration and input that make it fail, and what is observed>
-Fix: <the smallest correct change>
+Alternative: <the better design, concretely: where the logic lives, what it reuses>
+Why better: <logic cost, cycles, depth, isolation or risk, against the change>
 ```
 
-- Severity F0-F3 and confidence as defined in the policy. Evidence type is
-  `static-proof`, `reasoned-risk` or `missing-test`.
+- The rating 1-5 (5 = must fix) leads, as defined in the policy (§1),
+  followed by severity F0-F3 and confidence. Evidence type is
+  `static-proof`, `reasoned-risk` or `missing-test`. Order the findings by
+  rating, highest first.
+- "No better alternative found" is a valid `Alternative:` line, and it caps
+  the rating at 2 (correctness bugs and hard rules excepted).
 - Verify every finding against the code at the head of the range before
   reporting it. If it no longer holds there, drop it or say it was fixed later.
 - State what you did not review and what evidence you could not see. A test you
