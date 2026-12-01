@@ -73,7 +73,8 @@ static constexpr int TAG_W    = 44 + 16;  // UUID_WIDTH + 16
 static constexpr int TAG_W    = 1 + 16;
 #endif
 static constexpr int OFF_W    = VX_VM_PAGE_LOG2_SIZE - 3;
-static constexpr int LVL_BITS = 9;
+// VPN bits per page-table level: a page of PTEs (10 for Sv32, 9 for Sv39)
+static constexpr int LVL_BITS = VX_VM_PAGE_LOG2_SIZE - ((VX_VM_PTE_SIZE == 8) ? 3 : 2);
 static constexpr int PPN_W    = VX_CFG_MEM_ADDR_WIDTH - VX_VM_PAGE_LOG2_SIZE;
 
 // bit field of a Verilator signal, scalar or wide
@@ -109,7 +110,7 @@ static void clear_all(T& v) { v = 0; }
 template <std::size_t N>
 static void clear_all(VlWide<N>& v) { for (std::size_t i = 0; i < N; ++i) v[i] = 0; }
 
-// The page table: a pool of base pages and one 2 MB superpage region.
+// The page table: a pool of base pages and one level-1 superpage region.
 struct Pte { bool fault; int level; uint64_t ppn; uint32_t flags; };
 static constexpr uint32_t F_V = 1, F_R = 2, F_W = 4, F_X = 8, F_U = 16, F_A = 64, F_D = 128;
 static constexpr uint64_t SP_VPN = 0x3a5ull << LVL_BITS;   // superpage base VPN (level 1)
