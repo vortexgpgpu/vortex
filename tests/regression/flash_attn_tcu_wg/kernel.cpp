@@ -18,12 +18,15 @@ using flash_attn::warp_reduce_max;
 using flash_attn::warp_reduce_sum;
 using flash_attn::expf_fast;
 
-// Lanes per softmax row, when a warp's xtileM rows spread evenly over its
-// lanes in power-of-two groups; 0 falls back to one row at a time.
-constexpr uint32_t kSmLanesPerRowRaw =
-    (VX_CFG_NUM_THREADS % ctx::xtileM == 0) ? (VX_CFG_NUM_THREADS / ctx::xtileM) : 0;
-constexpr uint32_t kSmLanesPerRow =
-    (kSmLanesPerRowRaw != 0 && (kSmLanesPerRowRaw & (kSmLanesPerRowRaw - 1)) == 0) ? kSmLanesPerRowRaw : 0;
+// Lanes per softmax row: a warp's xtileM rows spread evenly over its lanes.
+// NUM_THREADS is a power of two and xtileM = 2 * 2^ceil(log2(NT)/2), so this
+// holds for every NUM_THREADS >= 4, and kSmLanesPerRow divides xtileN, so it
+// divides block_size_c, which the host requires to be a multiple of xtileN.
+static_assert(VX_CFG_NUM_THREADS % ctx::xtileM == 0,
+              "flash_attn_tcu_wg softmax needs NUM_THREADS to be a multiple of xtileM (NUM_THREADS >= 4)");
+constexpr uint32_t kSmLanesPerRow = VX_CFG_NUM_THREADS / ctx::xtileM;
+static_assert((kSmLanesPerRow & (kSmLanesPerRow - 1)) == 0, "lanes per row must be a power of two");
+static_assert(ctx::xtileN % kSmLanesPerRow == 0, "lanes per row must divide xtileN");
 // 4-byte copies for staging 16-bit operands.
 inline uint32_t ld32(const void* p) {
   uint32_t v;
@@ -232,7 +235,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     }
 
     // softmax, S -> P
-    if (kSmLanesPerRow != 0 && Bc % (kSmLanesPerRow ? kSmLanesPerRow : 1u) == 0) {
+    {
       // Each row of this warp's slice belongs to kSmLanesPerRow neighbouring
       // lanes, which split its columns. All of the warp's rows run at once, and
       // a row's max and sum take log2(kSmLanesPerRow) shuffles instead of
@@ -267,38 +270,6 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       local_m[r] = new_m;
       local_l[r] = w_old * local_l[r] + rowsum;
       local_w[r] = w_old;
-    } else {
-    for (uint32_t rr = 0; rr < ctx::xtileM; ++rr) {
-      const auto r = warp_row + rr;
-      const output_t* S_row = local_S + r * Bc;
-      // P in same layout as Q: [kt][Br][tileK].
-      input_t* P_base = local_P + r * ctx::tileK;
-
-      output_t lmax = -INFINITY;
-      for (uint32_t c = lane; c < Bc; c += nt_lanes) {
-        output_t v = S_row[c];
-        lmax = __builtin_fmaxf(lmax, v);
-      }
-      const output_t rowmax = warp_reduce_max(lmax, nt_lanes);
-
-      const output_t m_old = local_m[r];
-      const output_t new_m = __builtin_fmaxf(m_old, rowmax);
-      const output_t w_old = expf_fast(m_old - new_m);
-
-      output_t p_sum = output_t(0);
-      for (uint32_t c = lane; c < Bc; c += nt_lanes) {
-        output_t p = expf_fast(S_row[c] - new_m);
-        p_sum += p;
-        P_base[(c / ctx::tileK) * (Br * ctx::tileK) + (c % ctx::tileK)] = pack_p(p);
-      }
-      const output_t rowsum = warp_reduce_sum(p_sum, nt_lanes);
-
-      // After butterfly reduces, rowmax/rowsum are warp-uniform, so every
-      // lane computes and stores same value
-      local_m[r] = new_m;
-      local_l[r] = w_old * local_l[r] + rowsum;
-      local_w[r] = w_old;
-    }
     }
     __syncthreads();
 

@@ -64,7 +64,9 @@ inline float expf_fast(float x) {
 #ifdef VX_CFG_EXT_TFU_ENABLE
   return vx_expf_fast(x);
 #else
-  const uint32_t keep = (x >= -87.0f);
+  // !(x < -87) rather than (x >= -87), so that a NaN is kept, not flushed.
+  const uint32_t keep = !(x < -87.0f);
+  const float x_in = x;
   x = __builtin_fminf(__builtin_fmaxf(x, -87.0f), 88.0f);
   // k = round(x * log2(e)), by the 1.5 * 2^23 rounding trick.
   const float shifter = 12582912.0f;
@@ -93,7 +95,9 @@ inline float expf_fast(float x) {
   rb &= 0u - keep;
   float out;
   __builtin_memcpy(&out, &rb, 4);
-  return out;
+  // fmin/fmax drop a NaN, so return it as expf would: a NaN score in S
+  // must still fail the check, not become a zero weight.
+  return (x_in != x_in) ? x_in : out;
 #endif
 }
 
