@@ -198,22 +198,26 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     // The answers end when no token is left after this cycle's: none is
     // pending, or the one pending is answered now (only the lowest is). At
     // most one pending comes from a tree of (any, several) over the inputs,
-    // off the priority encoder's carry chain.
+    // off the priority encoder's carry chain. Node k reduces children 2k+1
+    // and 2k+2; the tree is local to one block so no node feeds itself, which
+    // the -O0 builds, splitting no vector, would otherwise read as a loop.
     localparam RSP_TREE = 1 << `CLOG2(NUM_REQS);
-    wire [2*RSP_TREE-2:0] rsp_any, rsp_many;
-    for (genvar i = 0; i < RSP_TREE; ++i) begin : g_rsp_leaf
-        if (i < NUM_REQS) begin : g_req
-            assign rsp_any[RSP_TREE-1+i] = rsp_pending[i];
-        end else begin : g_pad
-            assign rsp_any[RSP_TREE-1+i] = 1'b0;
+    reg rsp_any, rsp_many;
+    always @(*) begin : g_rsp_tree
+        reg [2*RSP_TREE-2:0] any_n, many_n;
+        any_n  = '0;
+        many_n = '0;
+        for (integer i = 0; i < NUM_REQS; ++i) begin
+            any_n[RSP_TREE-1+i] = rsp_pending[i];
         end
-        assign rsp_many[RSP_TREE-1+i] = 1'b0;
+        for (integer k = RSP_TREE-2; k >= 0; --k) begin
+            any_n[k]  = any_n[2*k+1] | any_n[2*k+2];
+            many_n[k] = many_n[2*k+1] | many_n[2*k+2] | (any_n[2*k+1] & any_n[2*k+2]);
+        end
+        rsp_any  = any_n[0];
+        rsp_many = many_n[0];
     end
-    for (genvar i = 0; i < RSP_TREE-1; ++i) begin : g_rsp_node
-        assign rsp_any[i]  = rsp_any[2*i+1] | rsp_any[2*i+2];
-        assign rsp_many[i] = rsp_many[2*i+1] | rsp_many[2*i+2] | (rsp_any[2*i+1] & rsp_any[2*i+2]);
-    end
-    wire rsp_last = ~rsp_any[0] || (flush_rsp_fire && ~rsp_many[0]);
+    wire rsp_last = ~rsp_any || (flush_rsp_fire && ~rsp_many);
 
     // The lowest pending input's tag by a tree of selects over the pending
     // bits rather than a one-hot mux behind the encoder's carry chain; zero
