@@ -833,7 +833,27 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // -------------------------------------------------------------------------
     // Sequential
     // -------------------------------------------------------------------------
-    always_ff @(posedge clk) begin
+    // Outside DISPATCH the sequential state changes only on a KMU accept, a
+    // slot set or clear, and the warp-retirement chain (warp_done, its two
+    // delayed copies and the two rem_warps write stages).
+    wire fsm_upd = (state != IDLE) || kmu_bus_if_fire
+                || warp_done || warp_done_r || warp_done_r_dly
+                || rem_warps_write_r || rem_warps_write_rr
+                || (| slot_set) || (| slot_clear);
+    // cur_lmem_base_r follows cur_slot_r and cur_stride_r a cycle later.
+    reg fsm_upd_r;
+    always @(posedge clk) begin
+        fsm_upd_r <= reset || fsm_upd;
+    end
+`ifdef ASIC
+    wire fsm_clk, lmem_base_clk;
+    VX_clockgate fsm_cg (.clk_in (clk), .en (reset || fsm_upd), .clk_out (fsm_clk));
+    VX_clockgate lmem_base_cg (.clk_in (clk), .en (reset || fsm_upd_r), .clk_out (lmem_base_clk));
+`else
+    `UNUSED_VAR (fsm_upd_r)
+`endif
+
+    always_ff @(posedge `GATED_CLK(clk, fsm_clk)) begin
         if (reset) begin
             state           <= IDLE;
             warp_fire_r     <= '0;
@@ -984,7 +1004,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         end
     end
 
-    always_ff @(posedge clk) begin
+    always_ff @(posedge `GATED_CLK(clk, lmem_base_clk)) begin
         if (reset) begin
             cur_lmem_base_r <= '0;
         end else begin
@@ -1117,6 +1137,14 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
                 end else begin
                     v_r <= tidp_valid[s-1];
                 end
+            end
+            // The stage's payload is read only with its valid, so on ASIC it
+            // loads only with a valid input.
+        `ifdef ASIC
+            wire tid_clk;
+            VX_clockgate tid_cg (.clk_in (clk), .en (tidp_valid[s-1]), .clk_out (tid_clk));
+        `endif
+            always @(posedge `GATED_CLK(clk, tid_clk)) begin
                 tid_r  <= nxt;
                 wid_r  <= tidp_wid[s-1];
                 rank_r <= tidp_rank[s-1];
