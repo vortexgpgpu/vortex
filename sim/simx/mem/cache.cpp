@@ -857,9 +857,9 @@ public:
     VX_ASSERT(!flushing_, "flush-token walk started during a flush walk");
     token_flushing_ = true;
     token_flush_skip_ = skip;
+    token_flush_quiesced_ = false;
     token_flush_idx_ = 0;
     token_flush_settle_ = 0;
-    token_flush_walking_ = false;
     flush_sector_idx_ = 0;
     this->tick_wake();
   }
@@ -917,8 +917,9 @@ protected:
     flush_way_idx_ = 0;
     flush_sector_idx_ = 0;
     token_flushing_ = false;
+    token_flush_quiesced_ = false;
+    token_flush_settle_ = 0;
     token_flush_idx_ = 0;
-    token_flush_walking_ = false;
 #if VX_CFG_EXT_A_ENABLED
     amo_unit_.reset();
     for (auto &e : amo_passthru_) {
@@ -2195,7 +2196,9 @@ private:
   }
 
   void processTokenFlush() {
-    // the bank leaves its write-backs, then signals the end, a cycle each
+    // after its last line the bank waits for the line to leave its pipeline,
+    // then for the write-backs to leave the bank, then signals the end, a
+    // cycle each (the RTL flush sequencer's WAIT2 and DONE)
     if (token_flush_settle_ != 0) {
       if (--token_flush_settle_ == 0) {
         token_flushing_ = false;
@@ -2213,9 +2216,10 @@ private:
       token_flush_settle_ = TOKEN_FLUSH_SETTLE;
       return;
     }
-    // the walk starts the cycle after the bank is seen quiet
-    if (!token_flush_walking_) {
-      token_flush_walking_ = true;
+    // the cycle the bank finds itself quiescent (WAIT1) comes before its
+    // first line
+    if (!token_flush_quiesced_) {
+      token_flush_quiesced_ = true;
       return;
     }
     uint32_t ways = config_.write_back ? params_.lines_per_set : 1;
@@ -2362,9 +2366,9 @@ private:
   uint32_t flush_sector_idx_;
   bool     token_flushing_;
   bool     token_flush_skip_ = false;
+  bool     token_flush_quiesced_ = false;
   static constexpr uint32_t TOKEN_FLUSH_SETTLE = 2;
   uint32_t token_flush_settle_ = 0;
-  bool     token_flush_walking_ = false;
   uint32_t token_flush_idx_;
 
 #if VX_CFG_EXT_A_ENABLED

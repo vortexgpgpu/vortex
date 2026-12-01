@@ -66,8 +66,10 @@ public:
   bool try_release(SimPortIn<instr_trace_t*>& out, bool pending_empty) {
     if (!locked_) return false;
     if (!pending_empty) return false;
+    // the token's answer retires as a load's response does: the response
+    // buffer, then the result arbiter's register
     if (out.full()) return false;
-    out.push(trace_, 1);
+    out.push(trace_, 2);
     locked_ = false;
     trace_ = nullptr;
     return true;
