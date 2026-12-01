@@ -427,8 +427,9 @@ is the LLC.
 | 12 | `self_consistency` | a hart reads back its own atomic through a plain load |
 | 13, 14 | `amoadd_lmem`, `lrsc_lmem` | cases 0 and 7 on local memory |
 | 15, 16 | `cas_ladder`, `cas_lmem` | every hart races compare-and-swap for each slot; compiled only with Zacas |
+| 17, 18 | `cas_counter`, `cas_counter_lmem` | compare-and-swap increment from a nonzero base |
 
-The `amo` category in [`ci/testcases/amo.yaml`](../../ci/testcases/amo.yaml)
+The `amo` suite in [`ci/testcases/isa/amo.yaml`](../../ci/testcases/isa/amo.yaml)
 runs them on both simulators at both `XLEN`s, with and without Zacas, on a
 write-back LLC, at 8 threads, and across the 4-core L2 and L2+L3 hierarchies,
 alongside the `rv32ua` / `rv64ua` ISA conformance tests.

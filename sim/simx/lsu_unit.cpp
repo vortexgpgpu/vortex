@@ -569,10 +569,6 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
     if (!req.mask.test(i)) {
       continue;
     }
-    // An AMO whose address is Shared is executed by the LMEM bank. The RTL
-    // has no such path -- its local-memory switch drops the AMO and asserts --
-    // so the two models diverge on this op until the hardware path lands,
-    // and a Shared AMO cannot be run on FPGA.
     auto &part = (get_addr_type(req.addrs.at(i)) == AddrType::Shared) ? lmem_req : dc_req;
     part.mask.set(i);
     part.addrs.at(i) = req.addrs.at(i);
