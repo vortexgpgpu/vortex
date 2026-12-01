@@ -142,6 +142,11 @@ public:
     // Make one region's host writes visible to the CP (see callbacks.h).
     // Called after filling a staging buffer, before submitting its command.
     virtual vx_result_t host_mem_push (uint64_t cp_addr) = 0;
+
+    // ----- Imported host memory (see callbacks.h) -----
+    virtual vx_result_t mem_import(uint64_t dev_addr, void *host_ptr,
+                                   uint64_t size) = 0;
+    virtual vx_result_t mem_unimport(uint64_t dev_addr, uint64_t size) = 0;
 };
 
 // ============================================================================
@@ -190,6 +195,20 @@ public:
     vx_result_t host_mem_push(uint64_t cp_addr) override {
         if (!cb_.host_mem_push) return VX_SUCCESS;  // older backend: coherent
         return r(cb_.host_mem_push(dev_ctx_, cp_addr));
+    }
+    vx_result_t mem_import(uint64_t dev_addr, void *host_ptr,
+                           uint64_t size) override {
+      if (!cb_.mem_import) {
+        return VX_ERR_NOT_SUPPORTED;
+      }
+      const int rc = cb_.mem_import(dev_ctx_, dev_addr, host_ptr, size);
+      return (rc == VX_ERR_NOT_SUPPORTED) ? VX_ERR_NOT_SUPPORTED : r(rc);
+    }
+    vx_result_t mem_unimport(uint64_t dev_addr, uint64_t size) override {
+      if (!cb_.mem_unimport) {
+        return VX_ERR_NOT_SUPPORTED;
+      }
+      return r(cb_.mem_unimport(dev_ctx_, dev_addr, size));
     }
 
 private:
@@ -332,6 +351,20 @@ public:
     vx_result_t dev_read (void* dst, uint64_t dev_addr, uint64_t size);
     vx_result_t dev_copy (uint64_t dst, uint64_t src, uint64_t size);
 
+    // The rows of a rect transfer as one ring batch: one doorbell, one
+    // completion poll, and -- where the transfers land in imported memory the
+    // host reads in place -- one release flush after the last row instead of
+    // one after each. A row of dev_write_rows takes `size` bytes at `src`
+    // (an offset into `host_src`) to device address `dst`; one of
+    // dev_copy_rows copies device address `src` to `dst`.
+    struct DevRow {
+      uint64_t dst;
+      uint64_t src;
+      uint64_t size;
+    };
+    vx_result_t dev_write_rows(const DevRow *rows, size_t n, const void *host_src);
+    vx_result_t dev_copy_rows(const DevRow *rows, size_t n);
+
     // Drain COUT stream rings: copy out each hart's [rd,wr) bytes, print
     // "#slot: <line>", advance rd[]. Called every CP launch-wait poll
     // iteration — concurrent with the producing kernel, so back-pressure
@@ -356,6 +389,10 @@ public:
     // The CP is the sole DMA engine, so a device buffer is pure host-side
     // address bookkeeping in a MemoryAllocator the Device owns.
     vx_result_t mem_alloc  (uint64_t size, uint32_t flags, uint64_t* out_addr);
+    // Map the host pages at host_ptr into the device address space in place
+    // (VX_MEM_IMPORT_HOST). mem_free undoes it.
+    vx_result_t mem_import(void *host_ptr, uint64_t size, uint32_t flags,
+                           uint64_t *out_addr);
     vx_result_t mem_reserve(uint64_t addr, uint64_t size, uint32_t flags);
     // Allocates at `hint` when that range is free (reserved as mem_reserve
     // does), else anywhere mem_alloc would.
@@ -380,6 +417,7 @@ private:
     // Allocate ring/head/cmpl buffers and program the CP regfile.
     // Called from Device::open() after the platform is ready.
     vx_result_t cp_init();
+    vx_result_t rtu_spill_init();
 
     // Clear Q_CONTROL.enable + CP_CTRL.enable and wait out the drain, so no
     // master is left running against memory the caller is about to release.
@@ -417,6 +455,10 @@ private:
     // either flag is set -- system-scope while llc_dirty_.
     vx_result_t cp_ring_append_(const void* cl, bool llc_clean = false);
     vx_result_t cp_ring_write_(const void* cl);
+    // Write back and drop every last-level cache line, and wait for it, unless
+    // no command since the last full flush can have left one (llc_lines_).
+    // Run before device pages change backing (mem_import).
+    vx_result_t cp_llc_drop_();
 
     // Build + submit a CMD_MEM_* descriptor (opcode, dst, src, size).
     // `physical` sets the CMD_MEM header flag so the CP DMA skips VM
@@ -457,6 +499,11 @@ private:
     std::unique_ptr<vortex::MemoryAllocator> pinned_mem_;
     uint64_t                       pinned_size_ = 0;
     uint64_t                       pinned_base_ = 0;
+    // Imported host ranges, keyed by device address: their physical base and
+    // page-rounded size.
+    std::map<uint64_t, std::pair<uint64_t, uint64_t>> imports_;
+    // Size of imports_, read under cp_mu_ without taking mu_.
+    std::atomic<uint32_t> num_imports_{0};
     // Sparse reservations (VX_MEM_SPARSE), keyed by device address: their
     // page-rounded size.
     std::map<uint64_t, uint64_t> sparse_;
@@ -491,6 +538,11 @@ private:
     // may hold lines the CP DMA (when it reaches device memory beneath it)
     // would miss or later overwrite. Both flags are guarded by cp_mu_.
     bool                           llc_dirty_          = false;
+    // The last-level cache may hold a line, clean or dirty: a launch ran, or a
+    // CP transfer went through that cache, since the last full flush (which
+    // writes back and invalidates every line). Set at open, for whatever an
+    // earlier user of the device left there. Guarded by cp_mu_.
+    bool llc_lines_ = true;
     // Full cache flushes appended to the ring so far.
     std::atomic<uint64_t>          llc_epoch_{0};
     std::mutex                     cp_mu_;             // serialize ring writes
@@ -500,6 +552,15 @@ private:
     // open is per-thread state in device.cpp, not a member: a shared flag
     // would tell a non-owning submitter to append with no lock held.
     uint64_t                       cp_batch_target_    = 0;
+    // Inside dev_*_rows' batch: a transfer into imported memory leaves its
+    // release flush pending (cp_release_pending_) for the batch to append once
+    // after its last row. Touched only under cp_mu_.
+    bool cp_defer_release_ = false;
+    bool cp_release_pending_ = false;
+    vx_result_t dev_rows_(uint8_t opcode, const DevRow *rows, size_t n, uint64_t src_base);
+    // Whether a CMD_MEM_WRITE/COPY destination overlaps imported host memory.
+    // Takes mu_, which is never held while cp_mu_ is taken.
+    bool dma_writes_import_(const uint8_t *cl);
 
     // Bound on the teardown drain poll (cp_quiesce_). Generous, because the
     // in-flight command it waits out may be a whole kernel launch, and cheap,
@@ -560,6 +621,10 @@ private:
     };
     std::mutex                     args_pool_mu_;
     std::vector<ArgsSlot>          args_pool_free_;
+
+    // Device memory a ray-tracing unit spills a trace it evicts to (0 without
+    // an RTU). Freed in ~Device.
+    uint64_t rtu_spill_addr_ = 0;
 };
 
 // ============================================================================
@@ -570,6 +635,9 @@ class Buffer : public RefCounted<Buffer> {
 public:
     static vx_result_t create (Device* dev, uint64_t size, uint32_t flags,
                                Buffer** out);
+    // VX_MEM_IMPORT_HOST: the buffer is the host range at host_ptr.
+    static vx_result_t create(Device *dev, uint64_t size, uint32_t flags,
+                              void *host_ptr, Buffer **out);
     static vx_result_t reserve(Device* dev, uint64_t address, uint64_t size,
                                uint32_t flags, Buffer** out);
     vx_result_t bind(uint64_t off, Buffer* mem, uint64_t mem_off, uint64_t size);
