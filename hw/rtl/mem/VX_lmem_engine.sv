@@ -350,8 +350,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     reg                                      bank_rw_r;
     reg                                      bank_amo_r;
     reg [ATTR_WIDTH-1:0]                     bank_attr_r;
-    reg [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] bank_addr_r;
-    reg [NUM_BANKS-1:0][PAYLOAD_WIDTH-1:0]   bank_payload_r;
+    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] bank_addr_r;
+    wire [NUM_BANKS-1:0][PAYLOAD_WIDTH-1:0]   bank_payload_r;
 
     for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_banks
         wire [NUM_LANES-1:0] sel;
@@ -390,22 +390,26 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         // The bank's address and payload are read only with its valid, so on
         // ASIC they load only when the bank is used.
         wire bank_load = pass_fire && (| sel);
+        reg [BANK_ADDR_WIDTH-1:0] addr_r;
+        reg [PAYLOAD_WIDTH-1:0]   payload_r;
     `ifdef ASIC
         wire bank_clk;
         VX_clockgate bank_cg (.clk_in (clk), .en (bank_load), .clk_out (bank_clk));
         always @(posedge bank_clk) begin
             if (bank_load) begin
-                bank_addr_r[b]    <= sel_addr;
-                bank_payload_r[b] <= sel_payload;
+                addr_r    <= sel_addr;
+                payload_r <= sel_payload;
             end
         end
     `else
         `UNUSED_VAR (bank_load)
         always @(posedge clk) begin
-            bank_addr_r[b]    <= sel_addr;
-            bank_payload_r[b] <= sel_payload;
+            addr_r    <= sel_addr;
+            payload_r <= sel_payload;
         end
     `endif
+        assign bank_addr_r[b]    = addr_r;
+        assign bank_payload_r[b] = payload_r;
     end
 
 `ifdef ASIC
