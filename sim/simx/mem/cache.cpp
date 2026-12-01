@@ -2923,7 +2923,7 @@ protected:
       if (wants.at(b) == 0) {
         continue;
       }
-      bool granted = false;
+      uint64_t granted = 0;
       for (uint32_t sl = 0; sl < slices; ++sl) {
         uint32_t slice_want = want.at(b * slices + sl);
         if (slice_want == 0 || !this->can_put(0, b * slices + sl, b)) {
@@ -2938,10 +2938,10 @@ protected:
         uint32_t port = sl * slice_ports + j;
         this->put(0, b * slices + sl, b, stage_.at(port).pop(), delay_);
         rr = (j + 1) % size;
-        granted = true;
+        granted |= 1ull << port;
       }
-      if (granted) {
-        collisions_ += wants.at(b) - 1;
+      if (granted != 0) {
+        collisions_ += this->count_collisions(b, slices, slice_ports, granted);
       }
     }
   }
