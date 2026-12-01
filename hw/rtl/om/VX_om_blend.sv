@@ -55,10 +55,21 @@ module VX_om_blend import VX_om_pkg::*; #(
 
     wire [OM_RT_IDX_BITS-1:0] rt_s1, rt_s2;
 
+    // VX_DBG_OM_BLEND_FAULT: known-bad control for CI negative cases (never
+    // synthesized). Every blend equation, logic op included, computes ADD, so
+    // only a test of the other equations can tell it from a working merger.
+    function automatic om_rt_dcrs_t blend_dcrs(input om_rt_dcrs_t d);
+        blend_dcrs = d;
+    `ifdef VX_DBG_OM_BLEND_FAULT
+        blend_dcrs.blend_mode_rgb = OM_BLEND_MODE_BITS'(`VX_OM_BLEND_MODE_ADD);
+        blend_dcrs.blend_mode_a   = OM_BLEND_MODE_BITS'(`VX_OM_BLEND_MODE_ADD);
+    `endif
+    endfunction
+
     om_rt_dcrs_t dcrs_in, dcrs_s1, dcrs_s2;
     assign dcrs_in = rt_dcrs[rt_in];
-    assign dcrs_s1 = rt_dcrs[rt_s1];
-    assign dcrs_s2 = rt_dcrs[rt_s2];
+    assign dcrs_s1 = blend_dcrs(rt_dcrs[rt_s1]);
+    assign dcrs_s2 = blend_dcrs(rt_dcrs[rt_s2]);
     `UNUSED_VAR ({dcrs_in, dcrs_s1, dcrs_s2})
 
     om_color_t [NUM_LANES-1:0]  src_factor;

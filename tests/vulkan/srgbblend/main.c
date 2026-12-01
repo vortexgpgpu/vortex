@@ -13,8 +13,8 @@
  * Each phase draws twice into one sRGB attachment:
  *
  *   draw 1  blending off, establishing the destination. Its stored bytes are
- *           the merger's own encode, so the linear value behind them is known
- *           exactly -- the test never has to trust how the clear was encoded.
+ *           the device's own encode, so the linear value behind them is known
+ *           -- the test never has to trust how the clear was encoded.
  *   draw 2  blending on, with the phase's factors.
  *
  *   preserve  src ZERO, dst ONE. The destination must come back unchanged.
@@ -27,8 +27,15 @@
  *             is concave -- the same defect, now visible as a wrong colour
  *             rather than a wrong no-op.
  *
- * Every expected value below is at least 45 away from what the same phase
- * produces without the decode, on every channel.
+ *   masked    src ONE, dst ONE over a destination with dark red and blue, red
+ *             and blue closed by the write mask. A closed channel keeps its
+ *             stored byte exactly: a merger that merged it through the
+ *             decoded colour re-encodes a dark byte one linear count up.
+ *
+ * Every expected value of the preserve and additive phases is at least 44
+ * away from what the same phase produces without the decode, on every channel
+ * it writes. The masked phase's defect is 5-6 counts on the closed channels,
+ * which are checked exactly (no tolerance).
  *
  * Run against lavapipe with GALLIUM_DRIVER=vortexpipe.
  */
@@ -50,35 +57,44 @@ struct phase {
    uint8_t         expect[3];   /* stored bytes, low byte first */
    uint8_t         wrong[3];    /* what a merger that skipped the decode stores */
    const char     *wrong_why;
+   bool            dark;        /* the destination from the dark base shader */
+   VkColorComponentFlags mask;  /* the blend's colour write mask */
 };
 
-/* The base shader writes (0.125, 0.1875, 0.25). The device quantises each
- * channel to UNORM8 by truncation -- 31, 47, 63 -- and the merger encodes them
- * to 98, 119, 136. Those three bytes decode back to exactly 31, 47, 63, so the
- * destination's linear value is known without any round-trip slack.
+/* The base shader writes (0.125, 0.1875, 0.25), which encodes to 99, 120, 137.
+ * Those bytes decode to 0.1248, 0.1878, 0.2502 -- within a third of a count of
+ * the values written, so the destination's linear value is known.
  *
- * The source shader writes (0.125, 0.25, 0.1875) -- 31, 63, 47 linear.
+ * The source shader writes (0.125, 0.25, 0.1875).
  *
- *   preserve  keeps 31, 47, 63          -> stored 98, 119, 136
- *   additive  gives 62, 110, 110        -> stored 135, 175, 175
+ *   preserve  keeps the destination     -> stored 99, 120, 137
+ *   additive  gives 0.2498, 0.4378, 0.4377 -> stored 137, 177, 177
  *
- * Skipping the decode blends 98, 119, 136 as if they were already linear, which
- * stores 167, 182, 193 and 189, 220, 220 instead. */
+ * Skipping the decode blends 99, 120, 137 as if they were already linear, which
+ * stores 167, 182, 194 and 190, 221, 221 instead. */
 static const struct phase PHASES[] = {
    { "preserve", VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE,
-     {  98, 119, 136 }, { 167, 182, 193 },
+     {  99, 120, 137 }, { 167, 182, 194 },
      "the destination was brightened by a blend that should not have changed "
-     "it, so its stored bytes were treated as linear" },
+     "it, so its stored bytes were treated as linear", false, 0xf },
    { "additive", VK_BLEND_FACTOR_ONE,  VK_BLEND_FACTOR_ONE,
-     { 135, 175, 175 }, { 189, 220, 220 },
+     { 137, 177, 177 }, { 190, 221, 221 },
      "the sum is too bright, so it was taken over the encoded bytes rather "
-     "than in linear space" },
+     "than in linear space", false, 0xf },
+   /* The dark shader writes (0.002, 0.1875, 0.0025), stored 7, 120, 8; green
+    * blends as in `additive`. Red and blue decode to linear 1, which encodes
+    * back to 13. */
+   { "masked", VK_BLEND_FACTOR_ONE,  VK_BLEND_FACTOR_ONE,
+     { 7, 177, 8 }, { 13, 177, 13 },
+     "a channel the write mask closes changed, so the merger merged it through "
+     "the decoded colour", true, VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_A_BIT },
 };
 #define NUM_PHASES (sizeof(PHASES) / sizeof(PHASES[0]))
 
-/* The device decodes and blends in 8-bit linear where llvmpipe works in float,
- * which is worth a count or two. Every defect signature above is at least 45
- * away, so this cannot absorb one. */
+/* The device and llvmpipe both blend in float but round the decode, the blend
+ * and the encode differently, which is worth a count or two. The preserve and
+ * additive defect signatures are at least 44 away, so this cannot absorb one;
+ * closed channels take no tolerance. */
 #define TOL 5
 
 #define CHECK(x) do {                                              \
@@ -144,7 +160,7 @@ static VkResult
 make_pipeline(VkDevice dev, VkRenderPass rp, VkPipelineLayout pl,
               VkShaderModule vs, VkShaderModule fs, bool blend,
               VkBlendFactor src_factor, VkBlendFactor dst_factor,
-              VkPipeline *out)
+              VkColorComponentFlags mask, VkPipeline *out)
 {
    VkPipelineShaderStageCreateInfo stages[2] = {
       { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -187,8 +203,7 @@ make_pipeline(VkDevice dev, VkRenderPass rp, VkPipelineLayout pl,
       .srcAlphaBlendFactor = src_factor,
       .dstAlphaBlendFactor = dst_factor,
       .alphaBlendOp = VK_BLEND_OP_ADD,
-      .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT,
+      .colorWriteMask = mask,
    };
    VkPipelineColorBlendStateCreateInfo cb = {
       .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
@@ -287,9 +302,9 @@ render(VkDevice dev, VkQueue queue, uint32_t qf,
 
    VkPipeline pipe_base, pipe_blend;
    CHECK(make_pipeline(dev, rp, pl, vs, fs_base, false,
-                       VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, &pipe_base));
+                       VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, 0xf, &pipe_base));
    CHECK(make_pipeline(dev, rp, pl, vs, fs_src, true,
-                       ph->src_factor, ph->dst_factor, &pipe_blend));
+                       ph->src_factor, ph->dst_factor, ph->mask, &pipe_blend));
 
    const VkDeviceSize bytes = (VkDeviceSize)WIDTH * HEIGHT * 4;
    VkBufferCreateInfo bci = {
@@ -405,10 +420,15 @@ check_phase(const struct phase *ph, const uint8_t centre[3], long covered)
    const long EXPECT_PX = 1659;
    const bool area_ok = covered >= EXPECT_PX - 200 && covered <= EXPECT_PX + 200;
    bool color_ok = true, is_wrong = true;
+   static const VkColorComponentFlags chan[3] = {
+      VK_COLOR_COMPONENT_R_BIT, VK_COLOR_COMPONENT_G_BIT, VK_COLOR_COMPONENT_B_BIT,
+   };
    for (unsigned i = 0; i < 3; i++) {
       const int d = (int)centre[i] - (int)ph->expect[i];
       const int w = (int)centre[i] - (int)ph->wrong[i];
-      if (d < -TOL || d > TOL) {
+      /* a closed channel is the stored byte, untouched */
+      const int tol = (ph->mask & chan[i]) ? TOL : 0;
+      if (d < -tol || d > tol) {
          color_ok = false;
       }
       if (w < -TOL || w > TOL) {
@@ -436,6 +456,7 @@ main(int argc, char **argv)
    const char *vs_path   = (argc > 1) ? argv[1] : "srgbblend.vert.spv";
    const char *base_path = (argc > 2) ? argv[2] : "srgbblend_base.frag.spv";
    const char *src_path  = (argc > 3) ? argv[3] : "srgbblend_src.frag.spv";
+   const char *dark_path = (argc > 4) ? argv[4] : "srgbblend_dark.frag.spv";
 
    VkApplicationInfo app = {
       .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -507,7 +528,8 @@ main(int argc, char **argv)
    VkShaderModule vs      = load_module(dev, vs_path);
    VkShaderModule fs_base = load_module(dev, base_path);
    VkShaderModule fs_src  = load_module(dev, src_path);
-   if (!vs || !fs_base || !fs_src) {
+   VkShaderModule fs_dark = load_module(dev, dark_path);
+   if (!vs || !fs_base || !fs_src || !fs_dark) {
       return 1;
    }
 
@@ -515,8 +537,8 @@ main(int argc, char **argv)
    for (unsigned i = 0; i < NUM_PHASES; i++) {
       uint8_t centre[3] = { 0, 0, 0 };
       long covered = 0;
-      if (render(dev, queue, qf, &mp, vs, fs_base, fs_src, &PHASES[i],
-                 centre, &covered) < 0) {
+      if (render(dev, queue, qf, &mp, vs, PHASES[i].dark ? fs_dark : fs_base, fs_src,
+                 &PHASES[i], centre, &covered) < 0) {
          return 1;
       }
       if (!check_phase(&PHASES[i], centre, covered)) {
@@ -524,6 +546,7 @@ main(int argc, char **argv)
       }
    }
 
+   vkDestroyShaderModule(dev, fs_dark, NULL);
    vkDestroyShaderModule(dev, fs_src, NULL);
    vkDestroyShaderModule(dev, fs_base, NULL);
    vkDestroyShaderModule(dev, vs, NULL);
