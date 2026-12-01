@@ -317,6 +317,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [NUM_REQS-1:0] cat_hit;
     wire [NUM_REQS-1:0] cat_pfault;
     wire [NUM_REQS-1:0] pfault_fire;
+    wire [NUM_REQS-1:0] pf_busy;       // a hit fault's response is owed on the lane
     wire [NUM_REQS-1:0] lane_parked;   // the lane has requests in the miss station
 
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_cat
@@ -496,28 +497,64 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
 
         // A permission fault caught on a hit is torn down like one caught on
         // a replay: a load or atomic still owes the pipeline its (zeroed)
-        // response, which it takes when no replay teardown holds the lane.
-        wire pf_needs_rsp = (EXEC_SIDE == 0) && (!req_rw[l] || req_amo[l]);
-        wire pf_rsp = cat_pfault[l] && pf_needs_rsp && !kill_to_lane[l];
+        // response. The request leaves into a per-lane slot that answers from
+        // the next cycle, when no replay teardown holds the lane: the hit and
+        // permission decode stays off the client's response cone, which loops
+        // back through the client's response ready into the drain pop.
+        wire                 pf_accept;
+        wire                 pf_rsp_valid;
+        wire [TAG_WIDTH-1:0] pf_rsp_tag;
+        if (EXEC_SIDE == 0) begin : g_pf_rsp
+            wire pf_needs_rsp = !req_rw[l] || req_amo[l];
+            reg                 pf_rsp_valid_r;
+            reg [TAG_WIDTH-1:0] pf_rsp_tag_r;
+            wire pf_rsp_fire = pf_rsp_valid_r && !kill_to_lane[l] && core_rsp_ready[l];
+            always @(posedge clk) begin
+                if (reset) begin
+                    pf_rsp_valid_r <= 1'b0;
+                end else if (pf_rsp_valid_r) begin
+                    pf_rsp_valid_r <= ~pf_rsp_fire;
+                end else begin
+                    pf_rsp_valid_r <= cat_pfault[l] && pf_needs_rsp;
+                end
+            end
+            // An empty slot loads unconditionally so the tag's enable stays
+            // off the lookup cone; only the valid bit depends on the fault.
+            always @(posedge clk) begin
+                if (~pf_rsp_valid_r) begin
+                    pf_rsp_tag_r <= req_fields[l][F_TAG_LO +: TAG_WIDTH];
+                end
+            end
+            assign pf_accept    = !(pf_needs_rsp && pf_rsp_valid_r);
+            assign pf_rsp_valid = pf_rsp_valid_r;
+            assign pf_rsp_tag   = pf_rsp_tag_r;
+        end else begin : g_pf_no_rsp
+            // A fetch is answered by the fault report alone.
+            assign pf_accept    = 1'b1;
+            assign pf_rsp_valid = 1'b0;
+            assign pf_rsp_tag   = '0;
+        end
+        assign pf_busy[l] = pf_rsp_valid;
 
         // The input stage's head leaves.
         assign s1_deq[l] =
               cat_bypass[l] ? (!replay_to_lane[l] && pipe_ready[l])
             : cat_hit[l]    ? (!replay_to_lane[l] && pipe_ready[l])
             : cat_park[l]   ? (park_sel[l] && park_ready)
-            : cat_pfault[l] ? (!pf_needs_rsp || (pf_rsp && core_rsp_ready[l]))
+            : cat_pfault[l] ? pf_accept
             : 1'b0;
         assign pfault_fire[l] = cat_pfault[l] && s1_deq[l];
 
         // Response path wires straight back, except a teardown injects a
-        // zeroed response ahead of the cache reply for its lane.
+        // zeroed response ahead of the cache reply for its lane. The injected
+        // tag is chosen ahead of the one select on the reply.
+        wire                 inj_rsp = kill_to_lane[l] || pf_rsp_valid;
+        wire [TAG_WIDTH-1:0] inj_tag = kill_to_lane[l] ? kill_tag : pf_rsp_tag;
         assign core_rsp_ready[l] = req_if[l].rsp_ready;
-        assign req_if[l].rsp_valid     = kill_to_lane[l] || pf_rsp || mem_bus_if[l].rsp_valid;
-        assign req_if[l].rsp_data.data = (kill_to_lane[l] || pf_rsp) ? '0 : mem_bus_if[l].rsp_data.data;
-        assign req_if[l].rsp_data.tag  = kill_to_lane[l] ? kill_tag
-                                            : pf_rsp ? req_fields[l][F_TAG_LO +: TAG_WIDTH]
-                                            : mem_bus_if[l].rsp_data.tag;
-        assign mem_bus_if[l].rsp_ready      = req_if[l].rsp_ready && ~kill_to_lane[l] && ~pf_rsp;
+        assign req_if[l].rsp_valid     = inj_rsp || mem_bus_if[l].rsp_valid;
+        assign req_if[l].rsp_data.data = inj_rsp ? '0 : mem_bus_if[l].rsp_data.data;
+        assign req_if[l].rsp_data.tag  = inj_rsp ? inj_tag : mem_bus_if[l].rsp_data.tag;
+        assign mem_bus_if[l].rsp_ready = req_if[l].rsp_ready && ~inj_rsp;
     end
 
     assign replay_ready = replay_valid && (replay_perm ? pipe_ready[replay_lane] : kill_ready);
@@ -614,7 +651,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // on another's).
     wire [NUM_REQS-1:0] pipe_busy;
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_busy
-        assign pipe_busy[l] = s1_busy[l] || mem_bus_if[l].req_valid;
+        assign pipe_busy[l] = s1_busy[l] || mem_bus_if[l].req_valid || pf_busy[l];
     end
     assign empty = ~(| pipe_busy) && tlb_empty;
     assign lane_idle = ~pipe_busy & {NUM_REQS{tlb_empty}};

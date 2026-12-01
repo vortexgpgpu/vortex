@@ -386,14 +386,18 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     // registered read streams one token per cycle. The count==1 pop+push case
     // reads the slot written this cycle; the write-first read covers it.
     // ---------------------------------------------------------------------
-    // Pointers selected one-hot; each entry's post-pop head is formed in
-    // parallel ahead of the select.
-    wire [MSHR_SIZE-1:0][PW-1:0] tail_vec, head_next;
+    // Pointers selected one-hot. Each entry's head is formed both as is and
+    // past a pop of the registered drain entry, from registers only, and the
+    // two are selected in parallel: the pop, late behind the client's
+    // response ready, picks between them after the select.
+    wire [MSHR_SIZE-1:0][PW-1:0]   tail_vec;
+    wire [MSHR_SIZE-1:0][2*PW-1:0] head_vec;
     for (genvar e = 0; e < MSHR_SIZE; ++e) begin : g_ptrs
-        assign tail_vec[e]  = tail_r[e];
-        assign head_next[e] = head_r[e] + (q_pop[e] ? PW'(1) : PW'(0));
+        assign tail_vec[e] = tail_r[e];
+        assign head_vec[e] = {head_r[e] + (drain_oh_r[e] ? PW'(1) : PW'(0)), head_r[e]};
     end
-    wire [PW-1:0] pool_wptr, pool_rptr_n;
+    wire [PW-1:0]   pool_wptr, pool_rptr_n;
+    wire [2*PW-1:0] head_sel_n;
     VX_onehot_mux #(
         .DATAW (PW),
         .N     (MSHR_SIZE)
@@ -403,13 +407,14 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
         .data_out (pool_wptr)
     );
     VX_onehot_mux #(
-        .DATAW (PW),
+        .DATAW (2*PW),
         .N     (MSHR_SIZE)
     ) rptr_mux (
-        .data_in  (head_next),
+        .data_in  (head_vec),
         .sel_in   (drain_oh_n),
-        .data_out (pool_rptr_n)
+        .data_out (head_sel_n)
     );
+    assign pool_rptr_n = drain_pop ? head_sel_n[2*PW-1:PW] : head_sel_n[PW-1:0];
     wire [POOL_AW-1:0] pool_waddr = {alloc_target, pool_wptr};
     wire [POOL_AW-1:0] pool_raddr = {drain_sel_n, pool_rptr_n};
     wire [QDATA_W-1:0] pool_rdata;
