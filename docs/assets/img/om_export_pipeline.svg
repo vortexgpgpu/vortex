@@ -40,7 +40,7 @@
 
   <rect x="608" y="60" width="180" height="76" rx="6" class="unit"/>
   <text x="620" y="84" class="t">VX_om_ingress</text>
-  <text x="620" y="104" class="ts">addr → {rt, x, y, face};</text>
+  <text x="620" y="104" class="ts" style="font-size:11px">addr → {rt, x, y, face, k};</text>
   <text x="620" y="120" class="ts">pair colour + depth</text>
 
   <rect x="824" y="60" width="140" height="76" rx="6" class="unit"/>

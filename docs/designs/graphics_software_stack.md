@@ -107,7 +107,9 @@ result reduces exactly to plain affine interpolation. The **Vulkan top-left fill
 rule** (see the hardware doc) is applied identically in the SW-raster fallback
 ([`gfx_frag_rast.h`](../../sw/common/gfx_frag_rast.h)) and the SimX model.
 
-The emitted `rast_prim_t` record is **212 bytes**: the three edge equations,
+The emitted `rast_prim_t` record is **220 bytes**: the primitive's scissor
+rectangle (its viewport slot's, selected per primitive by `gl_ViewportIndex`),
+the three edge equations,
 the 14 attribute planes, and two trailing scalars only the FS reads —
 `facing` (the source triangle's winding, `gl_FrontFacing`) and `rhw_scale`
 (the folded `rhw` premultiply factor, which cancels in the varying divide and
@@ -122,8 +124,8 @@ back without arithmetic.
 
 | Dir | Contains |
 |-----|----------|
-| [`sim/simx/raster/`](../../sim/simx/raster/) | `raster_core.*` (RasterCore: tile/prim walk, TE/BE descent → covered quads, warp packing and fragment launch, `early_z_cull`) + `raster_unit.h` (the stamp encoding a fragment launch carries) |
-| [`sim/simx/om/`](../../sim/simx/om/) | `om_core.*` + `om_unit.*` — depth / stencil / blend / ROP with the same-pixel R-M-W interlock |
+| [`sim/simx/raster/`](../../sim/simx/raster/) | `raster_core.*` (RasterCore: tile/prim walk, TE/BE descent → covered quads, early-Z, warp packing and fragment launch) + `raster_geom.*` (geometry front end) + `raster_unit.h` (the stamp encoding a fragment launch carries) + `frag_order.*` (primitive-order merge) |
+| [`sim/simx/om/`](../../sim/simx/om/) | `om_core.*` + `om_steer.*` — aperture ingress, depth / stencil / blend / ROP with the same-pixel R-M-W interlock |
 | [`sim/simx/tex/`](../../sim/simx/tex/) | `tex_core.*` + `tex_unit.*` — sampler: address / filter / format-decode (incl. the two-level mip blend + border substitution) |
 | [`sim/simx/rtu/`](../../sim/simx/rtu/) | `rtu_unit.*` + `rtu_core.*` + walker/isect/classifier — the ray-tracing traversal model (the fuller oracle; see [`ray_tracing_architecture.md`](ray_tracing_architecture.md) §8) |
 

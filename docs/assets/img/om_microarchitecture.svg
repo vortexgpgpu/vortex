@@ -37,9 +37,9 @@
 
   <rect x="40" y="96" width="298" height="102" rx="6" class="core"/>
   <text x="52" y="118" class="t">vx_om_export (custom1 f3=3, posted)</text>
-  <text x="52" y="138" class="ts">rs1 = aperture record addr (shift-only:</text>
-  <text x="52" y="154" class="ts">base + ((((rt≪1)|face)≪yb|y)≪xb|x)≪rec)</text>
-  <text x="52" y="170" class="ts">rs2 = colour → rec+0 · rs3 = depth → rec+4</text>
+  <text x="52" y="138" class="ts">rs1 = aperture record addr (shift-only):</text>
+  <text x="52" y="154" class="ts">1-word {face, y, x} · pair {y, x}, ≪ rec</text>
+  <text x="52" y="170" class="ts">rs2 = colour → rec+0 · rs3 = {k,face,rt,z} → rec+4</text>
   <text x="52" y="188" class="ts">funct7[1:0] = {has_depth, has_colour}</text>
 
   <rect x="40" y="214" width="298" height="88" rx="6" class="core"/>
@@ -66,16 +66,16 @@
   <text x="52" y="504" class="t">VX_om_steer — trunk peel</text>
   <text x="52" y="524" class="ts">demux on is_addr_om, at the socket→L2</text>
   <text x="52" y="540" class="ts">join (holds no L2 resource ⇒ no cycle)</text>
-  <text x="52" y="558" class="ts">L2 leg combinational · OM leg registered</text>
+  <text x="52" y="558" class="ts">both legs registered (OUT_BUF)</text>
 
   <rect x="40" y="594" width="298" height="150" rx="6" class="unit"/>
   <text x="52" y="616" class="t">VX_om_ingress — store → fragment</text>
-  <text x="52" y="636" class="ts">bit-slice addr → {rt, x, y, face}</text>
+  <text x="52" y="636" class="ts">bit-slice addr + depth word → {rt, x, y, face, k}</text>
   <text x="52" y="652" class="ts">drain multi-word beats low→high</text>
   <text x="52" y="668" class="ts">pair colour+depth via hold table</text>
   <text x="52" y="684" class="ts">(MAX_OPEN = SOCKET_SIZE × NT,</text>
   <text x="52" y="700" class="ts"> alloc never refused ⇒ deadlock-free)</text>
-  <text x="52" y="722" class="tt">out: 1 fragment {pos, colour, depth, face, rt}</text>
+  <text x="52" y="722" class="tt">out: 1 fragment; 4× MSAA column = x·4 + k</text>
 
   <rect x="40" y="760" width="298" height="100" rx="6" class="unit"/>
   <text x="52" y="782" class="t">VX_om_bus_arb (RR, static map)</text>
@@ -92,7 +92,7 @@
 
   <!-- ══════════ OM core ══════════ -->
   <rect x="440" y="56" width="560" height="820" rx="6" class="grp"/>
-  <text x="452" y="80" class="tb">VX_om_core ×NUM_OM_CORES (NUM_SFU_LANES wide)</text>
+  <text x="452" y="80" class="tb">VX_om_core ×NUM_OM_CORES (one fragment wide)</text>
 
   <rect x="456" y="96" width="528" height="90" rx="6" class="box"/>
   <text x="468" y="118" class="t">draw-mode decode (DCRs, per attachment)</text>
@@ -115,8 +115,8 @@
   <text x="738" y="330" class="ts">drain (no circular wait)</text>
 
   <rect x="456" y="376" width="250" height="180" rx="6" class="unit"/>
-  <text x="468" y="398" class="t">VX_om_ds (~4 stages)</text>
-  <text x="468" y="418" class="ts">depth cmp (8 funcs, D24)</text>
+  <text x="468" y="398" class="t">VX_om_ds (3 cycles)</text>
+  <text x="468" y="418" class="ts">depth cmp (8 funcs, 32-bit bus)</text>
   <text x="468" y="434" class="ts">stencil cmp + op (8 ops, S8,</text>
   <text x="468" y="450" class="ts">two-sided by face)</text>
   <text x="468" y="470" class="ts">new z = pass ? frag : stored</text>
@@ -125,14 +125,14 @@
   <text x="468" y="526" class="tt">gates the colour write</text>
 
   <rect x="726" y="376" width="258" height="180" rx="6" class="unit"/>
-  <text x="738" y="398" class="t">VX_om_blend (select + 3 cyc)</text>
-  <text x="738" y="418" class="ts">15 factors (src/dst/const/α-sat)</text>
+  <text x="738" y="398" class="t">VX_om_blend (6 cycles)</text>
+  <text x="738" y="418" class="ts">15 factors; 1−x as ~x</text>
   <text x="738" y="434" class="ts">modes: ADD SUB REV_SUB</text>
   <text x="738" y="450" class="ts">MIN MAX LOGICOP (16 ops)</text>
   <text x="738" y="466" class="ts">separate RGB / alpha selects</text>
   <text x="738" y="482" class="ts">state per attachment — rt rides</text>
   <text x="738" y="498" class="ts">the pipe, reselecting each stage</text>
-  <text x="738" y="514" class="ts">A8R8G8B8 fixed-point only</text>
+  <text x="738" y="514" class="ts">ARGB8888 fixed point; sRGB (misa 18)</text>
   <text x="738" y="534" class="tt">parallel to DS off the same read</text>
 
   <rect x="456" y="582" width="528" height="88" rx="6" class="box"/>
@@ -142,11 +142,11 @@
 
   <rect x="456" y="696" width="528" height="150" rx="6" class="unit"/>
   <text x="468" y="718" class="t">VX_om_mem — framebuffer access</text>
-  <text x="468" y="738" class="ts">2 × NUM_SFU_LANES word accesses / request (z word + colour word per lane)</text>
-  <text x="468" y="754" class="ts">per-lane y×pitch multipliers (IMUL pipe) + base+x</text>
+  <text x="468" y="738" class="ts">≤ 3 word accesses / request: depth/stencil, colour, D32FS8 stencil word</text>
+  <text x="468" y="754" class="ts">y×pitch multipliers (IMUL pipe) + base, column, sample image; landing queue</text>
   <text x="468" y="770" class="ts">VX_mem_scheduler (queue 4, full gather) → VX_lsu_adapter → ocache banks</text>
   <text x="468" y="790" class="ts">writes: rt's cbuf_writemask / depth writemask / face stencil writemask (byteen)</text>
-  <text x="468" y="812" class="tt">cbuf word = A8R8G8B8 · zbuf word = {stencil[31:24], depth[23:0]} (D24S8)</text>
+  <text x="468" y="812" class="tt">colour 8888/sRGB/R8/RG8/565/1555 · depth D24S8/D16/S8/D32F/D32FS8</text>
 
   <path d="M 720 186 L 720 210 L 581 210 L 581 240" class="flow"/>
   <path d="M 720 210 L 855 210 L 855 240" class="flow" marker-start="none"/>
@@ -161,12 +161,12 @@
   <text x="1028" y="80" class="tb">Memory side</text>
 
   <rect x="1032" y="96" width="288" height="130" rx="6" class="box"/>
-  <text x="1044" y="118" class="t">DCRs 0x080–0x097 (broadcast)</text>
+  <text x="1044" y="118" class="t">DCRs 0x080–0x09E (broadcast)</text>
   <text x="1044" y="138" class="ts">per attachment (×MAX_RT, RT_SELECT):</text>
-  <text x="1044" y="154" class="ts">cbuf addr/pitch/writemask · blend · logic op</text>
-  <text x="1044" y="170" class="ts">shared: zbuf · depth func · stencil ×2 faces</text>
-  <text x="1044" y="186" class="ts">EARLYZ_SAFE · aperture xbits/ybits/</text>
-  <text x="1044" y="202" class="ts">record_shift/depth_only</text>
+  <text x="1044" y="154" class="ts">cbuf addr/pitch/mask/format · blend · logic op</text>
+  <text x="1044" y="170" class="ts">shared: zbuf · depth func/format · stencil ×2</text>
+  <text x="1044" y="186" class="ts">EARLYZ_SAFE · aperture · OCC_CTRL/COUNT</text>
+  <text x="1044" y="202" class="ts">SAMPLES · z/c sample strides</text>
 
   <rect x="1032" y="256" width="288" height="170" rx="6" class="mem"/>
   <text x="1044" y="278" class="t">ocache (per cluster)</text>
@@ -174,7 +174,7 @@
   <text x="1044" y="314" class="ts">own L2 input port (disjoint from</text>
   <text x="1044" y="330" class="ts">socket trunks ⇒ steer can't deadlock)</text>
   <text x="1044" y="352" class="ts">banks = the fill-rate lever</text>
-  <text x="1044" y="368" class="ts">(~0.5 frag/cyc per OM core @ 1 bank)</text>
+  <text x="1044" y="368" class="ts">(the ocache drains at bank rate)</text>
   <text x="1044" y="392" class="tt">NUM_OCACHES = ⌈NUM_OM_CORES/4⌉</text>
 
   <rect x="1032" y="452" width="288" height="96" rx="6" class="mem"/>
@@ -183,19 +183,21 @@
   <text x="1044" y="510" class="ts">through the SAME ocache ⇒ coherent</text>
   <text x="1044" y="526" class="ts">with late-Z by construction</text>
 
-  <rect x="1032" y="576" width="288" height="120" rx="6" class="box"/>
+  <rect x="1032" y="576" width="288" height="134" rx="6" class="box"/>
   <text x="1044" y="598" class="t">ordering chain (no ROB)</text>
   <text x="1044" y="618" class="ts">bin→core affinity (RASTER)</text>
   <text x="1044" y="634" class="ts">→ packer same-pixel flush</text>
-  <text x="1044" y="650" class="ts">→ in-order trunk stores</text>
-  <text x="1044" y="666" class="ts">→ static ingress→OM-core map</text>
-  <text x="1044" y="682" class="ts">→ same-pixel RMW interlock</text>
+  <text x="1044" y="650" class="ts">→ core primitive-order merge</text>
+  <text x="1044" y="666" class="ts">→ in-order trunk stores</text>
+  <text x="1044" y="682" class="ts">→ static ingress→OM-core map</text>
+  <text x="1044" y="698" class="ts">→ same-pixel RMW interlock</text>
 
-  <rect x="1032" y="724" width="288" height="88" rx="6" class="box"/>
+  <rect x="1032" y="724" width="288" height="104" rx="6" class="box"/>
   <text x="1044" y="746" class="t">busy / drain</text>
   <text x="1044" y="766" class="ts">export is fire-and-forget; OM busy +</text>
   <text x="1044" y="782" class="ts">ingress busy → gfx_busy → device busy</text>
   <text x="1044" y="798" class="ts">(host fence sees the in-flight frame)</text>
+  <text x="1044" y="816" class="tt">occlusion counter per OM core (OCC)</text>
 
   <path d="M 984 770 L 1016 770 L 1016 770" class="flow" marker-end="none"/>
   <path d="M 984 760 L 1032 500 " class="flow" marker-end="none" stroke-opacity="0"/>

@@ -1,63 +1,94 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 320" font-family="Helvetica, Arial, sans-serif">
-  <defs>
-    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
-    </marker>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 520" font-family="Helvetica, Arial, sans-serif">
   <style>
     .f1   { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
     .f2   { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
     .f3   { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
     .f4   { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .f5   { fill:#f4f4f4; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:4 3; }
     .word { fill:#ffffff; stroke:#5a7184; stroke-width:1.2; }
     .t    { fill:#1b2733; font-size:15px; font-weight:bold; }
     .ts   { fill:#44525f; font-size:12.5px; }
     .tt   { fill:#5a6772; font-size:12px; font-style:italic; }
     .mono { font-family:'SF Mono',Consolas,monospace; font-size:13px; fill:#1b2733; }
     .monoB{ font-family:'SF Mono',Consolas,monospace; font-size:13px; fill:#1b2733; font-weight:bold; }
-    .flow { stroke:#444; stroke-width:1.5; fill:none; marker-end:url(#arr); }
   </style>
 
-  <rect x="0" y="0" width="980" height="320" fill="#ffffff"/>
+  <rect x="0" y="0" width="980" height="520" fill="#ffffff"/>
   <text x="20" y="30" class="t" font-size="17">Aperture address encoding — shift-only bit fields</text>
+  <text x="20" y="56" class="mono">addr = VX_MEM_OM_BASE_ADDR + offset</text>
+  <text x="430" y="56" class="tt">dashed fields: under 4× MSAA only (VX_DCR_OM_SAMPLES = 4)</text>
 
-  <text x="20" y="80" class="mono">addr = VX_MEM_OM_BASE_ADDR +</text>
+  <!-- one-word record -->
+  <text x="20" y="96" class="ts">one-word record</text>
+  <text x="20" y="112" class="tt">(attachment 0)</text>
+  <rect x="190" y="82" width="70" height="36" class="f4"/>
+  <text x="203" y="105" class="monoB">face</text>
+  <rect x="260" y="82" width="50" height="36" class="f5"/>
+  <text x="280" y="105" class="monoB">k</text>
+  <rect x="310" y="82" width="200" height="36" class="f2"/>
+  <text x="404" y="105" class="monoB">y</text>
+  <rect x="510" y="82" width="200" height="36" class="f1"/>
+  <text x="604" y="105" class="monoB">x</text>
+  <rect x="710" y="82" width="120" height="36" class="f3"/>
+  <text x="722" y="105" class="monoB">00 (shift 2)</text>
 
-  <!-- bit field diagram -->
-  <rect x="120" y="100" width="70" height="44" class="f4"/>
-  <text x="140" y="127" class="monoB">rt</text>
-  <rect x="190" y="100" width="80" height="44" class="f4"/>
-  <text x="205" y="127" class="monoB">face</text>
-  <rect x="270" y="100" width="200" height="44" class="f2"/>
-  <text x="355" y="127" class="monoB">y</text>
-  <rect x="470" y="100" width="200" height="44" class="f1"/>
-  <text x="560" y="127" class="monoB">x</text>
-  <rect x="670" y="100" width="150" height="44" class="f3"/>
-  <text x="690" y="127" class="monoB">0…0 (rec)</text>
+  <!-- pair -->
+  <text x="20" y="160" class="ts">colour + depth pair</text>
+  <text x="20" y="176" class="tt">(rt, face, k in the depth word)</text>
+  <rect x="310" y="146" width="200" height="36" class="f2"/>
+  <text x="404" y="169" class="monoB">y</text>
+  <rect x="510" y="146" width="200" height="36" class="f1"/>
+  <text x="604" y="169" class="monoB">x</text>
+  <rect x="710" y="146" width="120" height="36" class="f3"/>
+  <text x="716" y="169" class="monoB">000 (shift 3)</text>
 
-  <text x="120" y="94" class="ts">log2(MAX_RT)</text>
-  <text x="190" y="94" class="ts">1 bit</text>
-  <text x="270" y="94" class="ts">YBITS = ceil(log2(height))</text>
-  <text x="470" y="94" class="ts">XBITS = ceil(log2(width))</text>
-  <text x="670" y="94" class="ts">RECORD_SHIFT (2 or 3)</text>
+  <!-- float pair -->
+  <text x="20" y="224" class="ts">pair, float depth</text>
+  <text x="20" y="240" class="tt">(D32F, D32FS8)</text>
+  <rect x="130" y="210" width="60" height="36" class="f4"/>
+  <text x="152" y="233" class="monoB">rt</text>
+  <rect x="190" y="210" width="70" height="36" class="f4"/>
+  <text x="203" y="233" class="monoB">face</text>
+  <rect x="260" y="210" width="50" height="36" class="f5"/>
+  <text x="280" y="233" class="monoB">k</text>
+  <rect x="310" y="210" width="200" height="36" class="f2"/>
+  <text x="404" y="233" class="monoB">y</text>
+  <rect x="510" y="210" width="200" height="36" class="f1"/>
+  <text x="604" y="233" class="monoB">x</text>
+  <rect x="710" y="210" width="120" height="36" class="f3"/>
+  <text x="716" y="233" class="monoB">000 (shift 3)</text>
 
-  <text x="120" y="162" class="tt">colour attachment · two-sided stencil face</text>
-  <text x="470" y="162" class="tt">pitch padded to a power of two ⇒ the ingress decodes by bit-slicing (no divider)</text>
+  <text x="310" y="266" class="ts">YBITS = ceil(log2(height))</text>
+  <text x="510" y="266" class="ts">XBITS = ceil(log2(width))</text>
+  <text x="130" y="266" class="ts">log2(MAX_RT) · 1 · 2</text>
+  <text x="20" y="290" class="tt">pitch padded to a power of two ⇒ the ingress decodes by bit-slicing (no divider); XBITS + YBITS + (pair ? 0 : 1) + RECORD_SHIFT ≤ 28</text>
+
+  <!-- depth word of a pair -->
+  <text x="20" y="330" class="ts">depth word of a pair (rs3)</text>
+  <rect x="190" y="316" width="70" height="36" class="f5"/>
+  <text x="200" y="339" class="monoB">k 29:28</text>
+  <rect x="260" y="316" width="70" height="36" class="f4"/>
+  <text x="266" y="339" class="monoB">face 27</text>
+  <rect x="330" y="316" width="90" height="36" class="f4"/>
+  <text x="340" y="339" class="monoB">rt 26:24</text>
+  <rect x="420" y="316" width="290" height="36" class="f2"/>
+  <text x="470" y="339" class="monoB">depth 23:0 (D24 key)</text>
+  <text x="720" y="339" class="tt">float target: the whole word is the f32</text>
 
   <!-- record shapes -->
-  <text x="20" y="210" class="t">Record shapes (per draw, from the APERTURE_* DCRs)</text>
+  <text x="20" y="392" class="t">Record shapes (per draw, from the APERTURE_* DCRs)</text>
 
-  <rect x="20" y="226" width="130" height="26" class="word"/>
-  <text x="28" y="244" class="mono">rec+0: colour</text>
-  <text x="160" y="244" class="ts">RECORD_SHIFT=2 — colour only (early-Z owns depth; the common case)</text>
+  <rect x="20" y="408" width="130" height="26" class="word"/>
+  <text x="28" y="426" class="mono">rec+0: colour</text>
+  <text x="160" y="426" class="ts">RECORD_SHIFT=2 — colour only (early-Z owns depth; the common case)</text>
 
-  <rect x="20" y="258" width="130" height="26" class="word"/>
-  <text x="28" y="276" class="mono">rec+0: depth</text>
-  <text x="160" y="276" class="ts">RECORD_SHIFT=2, DEPTH_ONLY=1 — z-prepass / shadow map</text>
+  <rect x="20" y="440" width="130" height="26" class="word"/>
+  <text x="28" y="458" class="mono">rec+0: depth</text>
+  <text x="160" y="458" class="ts">RECORD_SHIFT=2, DEPTH_ONLY=1 — z-prepass / shadow map</text>
 
-  <rect x="20" y="290" width="130" height="26" class="word"/>
-  <text x="28" y="308" class="mono">rec+0: colour</text>
-  <rect x="152" y="290" width="130" height="26" class="word"/>
-  <text x="160" y="308" class="mono">rec+4: depth</text>
-  <text x="292" y="308" class="ts">RECORD_SHIFT=3 — colour + depth pair (gl_FragDepth)</text>
+  <rect x="20" y="472" width="130" height="26" class="word"/>
+  <text x="28" y="490" class="mono">rec+0: colour</text>
+  <rect x="152" y="472" width="130" height="26" class="word"/>
+  <text x="160" y="490" class="mono">rec+4: depth</text>
+  <text x="292" y="490" class="ts">RECORD_SHIFT=3 — colour + depth pair (gl_FragDepth)</text>
 </svg>

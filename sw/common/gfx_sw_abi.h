@@ -15,7 +15,8 @@
 // The vortexpipe FS (NIR→LLVM, C) emits calls to these entry points when a unit
 // is routed to software; the host builds the POD descriptors from the bound
 // pipeline state and passes their resident device pointers via the kernel arg.
-// The implementations (gfx_sw_abi.cpp) are thin wrappers over the C++ single-
+// The implementations (gfx_sw_abi.cpp; gfx_image_abi.cpp for the typeless image
+// access, which the driver inlines) are thin wrappers over the C++ single-
 // source-of-truth headers (gfx_frag_tex.h / gfx_sw.h / gfx_frag_rast.h), so the SW path
 // the driver runs is bit-identical to the FF model and the unit tests.
 //
@@ -25,12 +26,20 @@
 
 #pragma once
 
-#include <stdint.h>
+#include "gfx_sparse.h" // gfx_sparse_t
 #include <VX_types.h>   // VX_TEX_LOD_MAX
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+// The standard 4x sample positions (Vulkan's standardSampleLocations), as offsets
+// from the pixel centre in 1/16 px: sample k sits at (8 + DX16[k], 8 + DY16[k])/16
+// from the pixel's top-left corner -- (0.375, 0.125), (0.875, 0.375),
+// (0.125, 0.625), (0.625, 0.875).
+#define GFX_MSAA4_SAMPLE_DX16 {-2, 6, -6, 2}
+#define GFX_MSAA4_SAMPLE_DY16 {-6, -2, 2, 6}
 
 // texstate.filter bit above the mip sub-field: the bound sampler has a mip
 // chain. When clear, a fragment shader forces LOD 0 — a non-mipmapped
@@ -40,23 +49,58 @@ extern "C" {
 
 // texstate.filter bit 3: the min (minification) tap filter, 0=point 1=bilinear.
 // bit 0 is the mag (magnification) tap; a fragment shader picks between them by the
-// sign of its computed LOD (minified -> min, magnified -> mag). The HW TEX unit has
-// one per-draw filter DCR, so a mipmapped sampler routes to the SW sampler, which
-// takes the shader-resolved filter explicitly.
+// sign of its computed LOD (minified -> min, magnified -> mag), and hands the
+// resolved tap to the TEX unit in its operand or to the SW sampler explicitly.
 #define GFX_SW_TEX_FILTER_MIN_BILINEAR (1u << 3)
 
-// texstate.filter bit 4: the bound texture has non-power-of-two dimensions. The FF
-// vx_tex4 unit is POT-only, so a HW-TEX fragment shader routes an NPOT texture to
-// the SW sampler (which addresses it by width/height), the same runtime branch a
-// mipmapped sampler takes. Set per draw from the bound texture's mip-0 dims.
-#define GFX_SW_TEX_FILTER_NPOT (1u << 4)
+// texstate.filter bit 4: the sampler takes unnormalized (texel) coordinates; the
+// shader divides them by the level-0 dims before sampling.
+#define GFX_SW_TEX_FILTER_UNNORM (1u << 4)
+
+// texstate.filter bit 7: cube filtering is seamless -- a bilinear tap past a face
+// edge reads the adjacent face (Vulkan's default; VK_EXT_non_seamless_cube_map
+// clears it).
+#define GFX_SW_TEX_FILTER_SEAMLESS (1u << 7)
 
 // texstate.filter bit 5: the bound texture's format is above the FF set
 // (VX_TEX_FORMAT_FF_MAX). The FF vx_tex4 unit decodes only the FF formats and its
 // stride table covers only 1/2/4-byte texels, so an extended-format texture must
-// sample in software — the same runtime branch a mipmapped or NPOT texture takes.
+// sample in software.
 // Set per draw from the bound texture's resolved VX format.
 #define GFX_SW_TEX_FILTER_EXT_FORMAT (1u << 5)
+
+// textureOffset's texel offset, carried in the caller-resolved filter word as
+// three signed 4-bit fields (x, y, z) from this bit; the sampler applies it in
+// texels of each level it reads.
+#define GFX_SW_TEX_FILTER_OFFSET_SHIFT 16
+
+// texstate.filter bit 10: the texture is a sparse image stored in 64 KiB tiles,
+// which only the software sampler addresses (texstate.sparse).
+#define GFX_SW_TEX_FILTER_TILED (1u << 10)
+
+// texstate.filter bit 11: `depth` counts a 3D view's base-level slices, which
+// minify with the level, rather than the layers of an array view.
+#define GFX_SW_TEX_FILTER_3D (1u << 11)
+
+// TEX format extension (VX_ISA_EXT_TEX_FMT): the TEX unit samples this
+// descriptor's extended format itself (the extended-format bit is then clear).
+// HW_WIDE: the format is wide -- each vx_tex returns two IEEE halves, R/G, or
+// B/A with VX_TEX_ARG_PAIR; HW_WIDE4: it has a B or A worth the second op.
+// Routing only: the software sampler ignores both.
+#define GFX_SW_TEX_FILTER_HW_WIDE (1u << 12)
+#define GFX_SW_TEX_FILTER_HW_WIDE4 (1u << 13)
+// Descriptor-mode TEX (VX_ISA_EXT_TEX_DESC): the TEX unit may read this
+// descriptor (sw/common/gfx_tex_desc.h), so a shader of any stage samples the
+// texture on the unit by naming its address; HW_WIDE/HW_WIDE4 give its result
+// class. Routing only: the software sampler ignores it.
+#define GFX_SW_TEX_FILTER_HW_DESC (1u << 14)
+// Descriptor-mode TEX, with HW_DESC: the VX_DCR_TEX_LAYOUT the unit addresses
+// the texture with, as an index into gfx_tex_desc.h's layout table (1-3, the
+// canonical layouts the format extension's LAYOUT rule derives every level's
+// pitches from); 0 names none, which the unit cannot address (the driver sets
+// HW_DESC only with an index). Routing only: the software sampler ignores it.
+#define GFX_SW_TEX_FILTER_HW_LAYOUT_SHIFT 28
+#define GFX_SW_TEX_FILTER_HW_LAYOUT_MASK (3u << GFX_SW_TEX_FILTER_HW_LAYOUT_SHIFT)
 
 // Either axis wraps with CLAMP_TO_BORDER, which the FF unit decodes as REPEAT.
 // Routing only: the software sampler keys off the wrap value itself.
@@ -68,19 +112,26 @@ typedef struct {
   uint32_t mip_off[VX_TEX_LOD_MAX + 1];   // per-LOD byte offset from base
   uint32_t logdim;                        // {log_h << 16 | log_w} of mip 0
   uint32_t format;                        // VX_TEX_FORMAT_*
-  uint32_t filter;                        // mag tap (bit0) | mip-linear (bit1) | mip-enable (bit2) | min tap (bit3) | NPOT (bit4) | ext format (bit5) | border (bit6)
+  uint32_t filter;                        // mag tap (bit0) | mip-linear (bit1) | mip-enable (bit2) | min tap (bit3) | unnormalized (bit4) | ext format (bit5) | border (bit6) | seamless (bit7) | reduction (bits 9:8) | offset (bits 16+)
   uint32_t wrap;                          // {wrap_v << 16 | wrap_u}
   uint32_t width;                         // mip-0 integer width  (0 => POT via logdim)
   uint32_t height;                        // mip-0 integer height (0 => POT via logdim)
   uint32_t border;                        // ARGB8888 border colour (WRAP_BORDER)
-  uint32_t layer_stride;                  // bytes per array layer / cube face (0 => single 2D)
+  uint32_t row_pitch[VX_TEX_LOD_MAX + 1]; // per-LOD bytes between rows (of 4x4 blocks if compressed)
+  uint32_t slice_pitch[VX_TEX_LOD_MAX + 1]; // per-LOD bytes between array layers / cube faces / 3D slices
   uint32_t compare_func;                  // shadow compare op (VX_OM_DEPTH_FUNC_*); 0 => none
   uint32_t swizzle;                       // view component map: r|g<<3|b<<6|a<<9 (0..3=RGBA, 4=0, 5=1)
   uint32_t min_lod;                       // sampler LOD clamp lower bound, Q(VX_TEX_LOD_FRAC_BITS)
   uint32_t max_lod;                       // sampler LOD clamp upper bound, Q(VX_TEX_LOD_FRAC_BITS)
   int32_t  lod_bias;                      // sampler LOD bias, signed Q(VX_TEX_LOD_FRAC_BITS)
-  uint32_t depth;                         // sampler3D: mip-0 depth-slice count; samplerCubeArray: cube count; 0 otherwise
+  uint32_t depth;                         // sampler3D: mip-0 depth-slice count; 1D/2D array: layer count; samplerCubeArray: cube count; 0 otherwise
   uint32_t wrap_w;                        // VX_TEX_WRAP_* for the 3D depth (r) axis
+  uint32_t levels;                        // mip levels the view exposes
+  gfx_sparse_t sparse;                    // a sparse texture's tiles and residency; bitmap 0 => not sparse
+  uint32_t border_t[4];                   // border colour R,G,B,A as the format's channel type: float bits, or integers
+  uint32_t aniso;                         // sampler's max anisotropy; 0 or 1 => isotropic
+  uint32_t samples;                       // samples per texel of a multisample image; 0 or 1 otherwise
+  uint32_t sample_stride;                 // bytes between a multisample image's sample planes
 } gfx_sw_texstate_t;
 
 // Resident output-merger descriptor (mirror of gfx_sw::om_state_t).
@@ -104,6 +155,12 @@ typedef struct {
   // format's value range (inclusive), so the device compares integers.
   uint32_t depth_bounds_enable;
   uint32_t depth_bounds_min, depth_bounds_max;
+  uint32_t stencil_ref_export;
+  uint32_t blend_constf[4];                        // float bits, RGBA
+  uint32_t zbuf_sample_stride, cbuf_sample_stride; // bytes between sample planes
+  uint32_t zbuf_layer_stride, cbuf_layer_stride;   // bytes between layers
+  uint32_t zbuf_tiles, cbuf_tiles;                 // tiled sparse attachments' shapes
+  uint32_t zbuf_tiles_w, cbuf_tiles_w;             // ... and widths in blocks
 } gfx_sw_omstate_t;
 
 // Per-attachment colour descriptor for MRT (mirror of gfx_sw::om_color_t). The
@@ -120,6 +177,10 @@ typedef struct {
   uint32_t blend_enabled;
   uint32_t cbuf_writemask;
   uint32_t color_read, color_write;
+  uint32_t blend_constf[4];          // float bits, RGBA
+  uint32_t cbuf_sample_stride;       // bytes between sample planes
+  uint32_t cbuf_layer_stride;        // bytes between layers
+  uint32_t cbuf_tiles, cbuf_tiles_w; // a tiled sparse attachment's shape and width in blocks
 } gfx_sw_omcolor_t;
 
 // Sample the resident texture (software fallback for vx_tex4). `lod` is integer
@@ -138,23 +199,30 @@ uint32_t gfx_tex_sample_sw(const gfx_sw_texstate_t* st,
 void gfx_tex_sample_f32(const gfx_sw_texstate_t* st,
                         int32_t u, int32_t v, uint32_t lod, uint32_t filter,
                         float* out);
+// An anisotropic sample: `n` probes of slice `layer` at level `lod`, spread evenly
+// along (du, dv) -- the footprint's major axis, S.23 -- around (u, v), averaged.
+// The caller picks n and the level from the footprint.
+void gfx_tex_sample_aniso_f32(const gfx_sw_texstate_t *st, int32_t u, int32_t v,
+                              int32_t du, int32_t dv, uint32_t n, uint32_t layer,
+                              uint32_t lod, uint32_t filter, float *out);
 
 // 2D-array sample as four float channels: gfx_tex_sample_array_sw's float twin,
 // for a float-format texture (see gfx_tex_sample_f32).
-void gfx_tex_sample_array_f32(const gfx_sw_texstate_t* st,
+void gfx_tex_sample_array_f32(const gfx_sw_texstate_t *st,
                               int32_t u, int32_t v, uint32_t layer, uint32_t lod,
-                              float* out);
+                              uint32_t filter, float *out);
 
 // Cube sample as four float channels: gfx_tex_sample_cube_sw's float twin, for a
 // float-format texture (see gfx_tex_sample_f32).
-void gfx_tex_sample_cube_f32(const gfx_sw_texstate_t* st,
-                             float sc, float tc, float rc, uint32_t lod, float* out);
+void gfx_tex_sample_cube_f32(const gfx_sw_texstate_t *st,
+                             float sc, float tc, float rc, uint32_t lod, uint32_t filter,
+                             float *out);
 
 // Cube-array sample as four float channels: gfx_tex_sample_cube_array_sw's float
 // twin, for a float-format texture (see gfx_tex_sample_f32).
-void gfx_tex_sample_cube_array_f32(const gfx_sw_texstate_t* st,
+void gfx_tex_sample_cube_array_f32(const gfx_sw_texstate_t *st,
                                    float sc, float tc, float rc, uint32_t array_index,
-                                   uint32_t lod, float* out);
+                                   uint32_t lod, uint32_t filter, float *out);
 
 // 3D sample as four float channels: gfx_tex_sample_3d_sw's float twin, for a
 // float-format texture (see gfx_tex_sample_f32).
@@ -165,16 +233,56 @@ void gfx_tex_sample_3d_f32(const gfx_sw_texstate_t* st,
 // texelFetch: the four channels of the exact texel at integer (x,y) of integer
 // `lod`, as floats in RGBA order -- no wrap/filter/mip. Floats because a
 // float-format texture's values lie outside [0,1]; a non-float format yields the
-// same [0,1] channels the shader unpack would.
+// same [0,1] channels the shader unpack would. A texel outside the view -- past
+// its extent, array layers or 3D slices, levels or samples -- reads as a texel
+// of zeros, for this and every texelFetch below.
 void gfx_tex_fetch_f32(const gfx_sw_texstate_t* st,
                        int32_t x, int32_t y, uint32_t lod, float* out);
 
+// The fast path of gfx_tex_sample_array_f32 (and of gfx_tex_sample_f32, at
+// layer 0) and of gfx_tex_fetch_array_f32 / gfx_tex_fetch_f32 / gfx_tex_fetch_i32
+// (at layer 0 where the general entry has none): for a texture of a 32-bit float
+// or integer format of one, two or four channels, not sparse, sampled with a point
+// tap at one level, or fetched, they write `out` as the general entry would and
+// return 0, making no call and with a frame of a few saved registers. Anything
+// else returns 1 and writes nothing; the caller then makes the general call.
+uint32_t gfx_tex_sample_words_f32(const gfx_sw_texstate_t *st, int32_t u, int32_t v,
+                                  uint32_t layer, uint32_t lod, uint32_t filter, float *out);
+uint32_t gfx_tex_fetch_words(const gfx_sw_texstate_t *st, int32_t x, int32_t y,
+                             uint32_t layer, uint32_t lod, void *out);
+// The same for gfx_tex_sample_3d_f32: a point sample at one level of a 3D view.
+uint32_t gfx_tex_sample_3d_words_f32(const gfx_sw_texstate_t *st, int32_t u, int32_t v,
+                                     int32_t w, uint32_t lod, uint32_t filter, float *out);
+
 // texelFetch for an integer sampler: the four channels of the texel at (x,y) of
-// `layer` and `lod` as raw 0..255 values, unscaled. The shader knows the sampler's
-// signedness statically and sign- or zero-extends.
+// `layer` and `lod` as the stored integers, sign-extended for a signed format.
 void gfx_tex_fetch_i32(const gfx_sw_texstate_t* st,
                        int32_t x, int32_t y, uint32_t lod, uint32_t layer,
                        int32_t* out);
+
+// Typeless image read (an input attachment, or a storage image read without a
+// format): the texel at `base + layer*img_stride + y*row_stride + x*texel size`,
+// sized and decoded by `format` (VX_TEX_FORMAT_*, taken from the image's
+// descriptor), as four lanes in RGBA order -- floats for a normalized or float
+// format, the stored integers for an integer one.
+void gfx_image_load_sw(const void *base, uint32_t row_stride, uint32_t img_stride,
+                       int32_t x, int32_t y, uint32_t layer, uint32_t format,
+                       uint32_t *out);
+
+// Typeless image write (a storage image written without a format): the four
+// lanes encoded by `format` into the texel gfx_image_load_sw would read. Only
+// the format's own channels are written.
+void gfx_image_store_sw(void *base, uint32_t row_stride, uint32_t img_stride,
+                        int32_t x, int32_t y, uint32_t layer, uint32_t format,
+                        const uint32_t *lanes);
+
+// texelFetch of a multisample image (texelFetch with a sample index): the texel
+// at (x,y) of `layer` in sample plane `sample`, as floats or as the stored
+// integers. Sample k's plane starts sample_stride bytes after sample k-1's.
+void gfx_tex_fetch_ms_f32(const gfx_sw_texstate_t *st, int32_t x, int32_t y,
+                          uint32_t layer, uint32_t sample, float *out);
+void gfx_tex_fetch_ms_i32(const gfx_sw_texstate_t *st, int32_t x, int32_t y,
+                          uint32_t layer, uint32_t sample, int32_t *out);
 
 // texelFetch on a 2D array: the texel at (x,y) of integer `layer` and `lod`
 // (see gfx_tex_fetch_f32).
@@ -186,6 +294,34 @@ void gfx_tex_fetch_array_f32(const gfx_sw_texstate_t* st,
 // in GL gather order as bytes x | y<<8 | z<<16 | w<<24.
 uint32_t gfx_tex_gather_sw(const gfx_sw_texstate_t* st,
                            int32_t x, int32_t y, uint32_t comp);
+
+// Sparse residency code of a sample (nonzero = resident) at the coordinates and
+// level a sample of the same op takes: S.23 (u,v[,w]) and resolved lod/filter, or
+// texel coordinates and an integer lod when GFX_SW_TEX_RES_FETCH is set; `z` is
+// the array layer of a layered view.
+#define GFX_SW_TEX_RES_3D (1u << 0)
+#define GFX_SW_TEX_RES_FETCH (1u << 1)
+// (u, v, w) are a cube direction's float bits and `z` the cube index.
+#define GFX_SW_TEX_RES_CUBE (1u << 2)
+uint32_t gfx_tex_residency_sw(const gfx_sw_texstate_t *st, int32_t u, int32_t v, int32_t w,
+                              uint32_t z, uint32_t lod, uint32_t filter, uint32_t flags);
+
+// textureGather at full precision: the four taps of channel `comp` at (x,y) of
+// `layer`, in GL gather order, as float bits (float and normalized formats) or the
+// stored integers (integer formats). A constant swizzle gives 0 or `one_bits`.
+void gfx_tex_gather_f32(const gfx_sw_texstate_t *st, int32_t x, int32_t y, uint32_t comp,
+                        uint32_t layer, uint32_t one_bits, uint32_t *out);
+
+// Cube (or cube-array) textureGather: the face the (sc,tc,rc) direction selects,
+// in cube `array_index`, as gfx_tex_gather_f32.
+void gfx_tex_gather_cube_f32(const gfx_sw_texstate_t *st, float sc, float tc, float rc,
+                             uint32_t array_index, uint32_t comp, uint32_t one_bits,
+                             uint32_t *out);
+
+// Cube (or cube-array) textureGatherCmp, as gfx_tex_gather_cmp_sw on the face the
+// direction selects in cube `array_index`.
+uint32_t gfx_tex_gather_cmp_cube_sw(const gfx_sw_texstate_t *st, float sc, float tc,
+                                    float rc, uint32_t array_index, uint32_t ref_bits);
 
 // sampler2DArray textureGather on the `layer` slice.
 uint32_t gfx_tex_gather_array_sw(const gfx_sw_texstate_t* st,
@@ -212,7 +348,7 @@ uint32_t gfx_tex_shadow_sw(const gfx_sw_texstate_t* st,
                            uint32_t lod);
 
 // sampler2DArrayShadow: like gfx_tex_shadow_sw, but the integer `layer` selects
-// the array slice (base + layer*layer_stride) before the depth compare.
+// the array slice (layer * slice_pitch past its level) before the depth compare.
 uint32_t gfx_tex_shadow_array_sw(const gfx_sw_texstate_t* st,
                                  int32_t x, int32_t y, uint32_t layer,
                                  uint32_t ref_bits, uint32_t filter, uint32_t lod);
@@ -223,20 +359,22 @@ uint32_t gfx_tex_shadow_cube_sw(const gfx_sw_texstate_t* st,
                                 float sc, float tc, float rc,
                                 uint32_t ref_bits, uint32_t filter, uint32_t lod);
 
-// 2D-array view: sample integer `layer` of the bound array texture.
-uint32_t gfx_tex_sample_array_sw(const gfx_sw_texstate_t* st,
-                                 int32_t u, int32_t v, uint32_t layer, uint32_t lod);
+// 2D-array view: sample integer `layer` of the bound array texture. `filter` is
+// the tap and mip mode the shader resolved, as for gfx_tex_sample_sw.
+uint32_t gfx_tex_sample_array_sw(const gfx_sw_texstate_t *st,
+                                 int32_t u, int32_t v, uint32_t layer, uint32_t lod,
+                                 uint32_t filter);
 
 // Cube view: sample the face selected by the major axis of the (sc,tc,rc)
 // direction vector supplied by the FS.
-uint32_t gfx_tex_sample_cube_sw(const gfx_sw_texstate_t* st,
-                                float sc, float tc, float rc, uint32_t lod);
+uint32_t gfx_tex_sample_cube_sw(const gfx_sw_texstate_t *st,
+                                float sc, float tc, float rc, uint32_t lod, uint32_t filter);
 
 // Cube-array view: array_index selects the cube, (sc,tc,rc) the face; the slice is
 // array_index*6 + face.
-uint32_t gfx_tex_sample_cube_array_sw(const gfx_sw_texstate_t* st,
+uint32_t gfx_tex_sample_cube_array_sw(const gfx_sw_texstate_t *st,
                                       float sc, float tc, float rc,
-                                      uint32_t array_index, uint32_t lod);
+                                      uint32_t array_index, uint32_t lod, uint32_t filter);
 
 // samplerCubeArrayShadow: like gfx_tex_sample_cube_array_sw, but compare against
 // ref_bits at slice array_index*6 + face.
@@ -257,31 +395,66 @@ uint32_t gfx_tex_sample_3d_sw(const gfx_sw_texstate_t* st,
 // `covered` is the sub-pixel's coverage bit; uncovered fragments are dropped
 // here so the SIMT caller stays straight-line (the divergent branch lives in
 // this compilation unit, under the device toolchain's divergence lowering).
-void gfx_om_fragment_sw(const gfx_sw_omstate_t* st, uint32_t covered,
-                        uint32_t x, uint32_t y, uint32_t face,
-                        uint32_t color, uint32_t depth);
+// `sref` is the fragment's exported stencil reference, read only when the
+// state's stencil_ref_export is set; every merge entry point takes it, and
+// returns how many of the fragment's samples passed its depth/stencil test --
+// all it covers when that test is off -- which is what an occlusion query
+// counts.
+uint32_t gfx_om_fragment_sw(const gfx_sw_omstate_t *st, uint32_t covered,
+                            uint32_t x, uint32_t y, uint32_t face,
+                            uint32_t color, uint32_t depth, uint32_t sref);
 
-// Multisample merge: run the merge at each covered sample of pixel (x, y). Bit k
-// of `sample_mask` is sample k's coverage, as rast_sample_mask computes it, and
-// an all-zero mask drops the fragment here so the SIMT caller stays
-// straight-line. The caller must fold the shader's discard into the mask -- the
-// single-sample entry point takes coverage and discard already combined, and
-// this one cannot, because discard is per-fragment and coverage is per-sample.
+// Multisample merge of pixel (x, y) into every attachment. Bit k of
+// `sample_mask` is sample k's final coverage -- raster coverage with the
+// shader's discard, the sample masks and alpha-to-coverage already folded in --
+// and an all-zero mask drops the fragment here so the SIMT caller stays
+// straight-line. Each covered sample tests and writes its own depth/stencil slot
+// at depth[k], then merges `lanes` (the lane layout of gfx_om_fragment_mrt_wide_sw,
+// four per attachment) into its own slot of each of the `num_color` attachments
+// `rt` describes, or of `st`'s own attachment when `rt` is null. With `dual` the
+// single attachment's second source is lanes 4-7.
 //
-// `st`'s cbuf_pitch/zbuf_pitch must already be the multisample row stride
-// (W*samples*4), which is what msaa_color_addr/msaa_depth_addr index against.
-void gfx_om_fragment_msaa_sw(const gfx_sw_omstate_t* st, uint32_t samples,
-                             uint32_t sample_mask, uint32_t x, uint32_t y,
-                             uint32_t face, uint32_t color, uint32_t depth);
+// Each attachment keeps one image per sample, its sample stride apart.
+uint32_t gfx_om_fragment_ms_sw(const gfx_sw_omstate_t *st, const gfx_sw_omcolor_t *rt,
+                               uint32_t num_color, uint32_t samples, uint32_t sample_mask,
+                               uint32_t x, uint32_t y, uint32_t face, const uint32_t *lanes,
+                               const uint32_t *depth, uint32_t sref, uint32_t dual);
+
+// Early fragment tests: the depth/stencil test and write against `st` of the
+// samples in `sample_mask` of pixel (x, y), each at its own depth[k], ahead of
+// the fragment shader (bit 0 alone at one sample). Returns the samples that
+// passed; the shader runs for those and the merge after it has its depth/stencil
+// stage off.
+uint32_t gfx_ds_early_sw(const gfx_sw_omstate_t *st, uint32_t samples, uint32_t sample_mask,
+                         uint32_t x, uint32_t y, uint32_t face, const uint32_t *depth);
 
 // MRT software fallback: one shared depth/stencil op against `st`, then a
 // per-attachment blend + colour write of colors[k] for each of the `num_color`
 // attachments described by `rt`. `covered` drops uncovered fragments here so the
 // SIMT caller stays straight-line.
-void gfx_om_fragment_mrt_sw(const gfx_sw_omstate_t* st, const gfx_sw_omcolor_t* rt,
-                            uint32_t num_color, uint32_t covered,
-                            uint32_t x, uint32_t y, uint32_t face,
-                            const uint32_t* colors, uint32_t depth);
+uint32_t gfx_om_fragment_mrt_sw(const gfx_sw_omstate_t *st, const gfx_sw_omcolor_t *rt,
+                                uint32_t num_color, uint32_t covered,
+                                uint32_t x, uint32_t y, uint32_t face,
+                                const uint32_t *colors, uint32_t depth, uint32_t sref);
+
+// Merge for a pass with a wide colour attachment (VX_OM_COLOR_FORMAT_R16F and
+// above). `lanes` holds four 32-bit lanes per attachment: a wide attachment takes
+// them as its RGBA channels (float bits, or integers for an integer format); any
+// other attachment takes lane 0 as the packed ARGB8 word gfx_om_fragment_mrt_sw
+// would receive. The single-attachment form merges with `st`'s own colour state.
+uint32_t gfx_om_fragment_wide_sw(const gfx_sw_omstate_t *st, uint32_t covered,
+                                 uint32_t x, uint32_t y, uint32_t face,
+                                 const uint32_t *lanes, uint32_t depth, uint32_t sref);
+uint32_t gfx_om_fragment_mrt_wide_sw(const gfx_sw_omstate_t *st, const gfx_sw_omcolor_t *rt,
+                                     uint32_t num_color, uint32_t covered,
+                                     uint32_t x, uint32_t y, uint32_t face,
+                                     const uint32_t *lanes, uint32_t depth, uint32_t sref);
+
+// Dual-source merge into `st`'s single attachment, in the lane layout above:
+// lanes 0-3 are the first source and lanes 4-7 the second.
+uint32_t gfx_om_fragment_dual_sw(const gfx_sw_omstate_t *st, uint32_t covered,
+                                 uint32_t x, uint32_t y, uint32_t face,
+                                 const uint32_t *lanes, uint32_t depth, uint32_t sref);
 
 // One covered 2x2 quad produced by the SW fine-rasterizer (fallback for the FF
 // RASTER producer). Layout matches the FF frag payload the FS wrapper reads:

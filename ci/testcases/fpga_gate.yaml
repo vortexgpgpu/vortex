@@ -169,7 +169,7 @@ builds:
   group: graphics
   dut: rtu
   clock_mhz: 300
-  lut_budget: 67881
+  lut_budget: 79272
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # Rasterizer: bin/block/quad walker, edge evaluators, rcache port.
@@ -177,7 +177,7 @@ builds:
   group: graphics
   dut: raster
   clock_mhz: 300
-  lut_budget: 8346
+  lut_budget: 16234
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # Output merger: depth/stencil test, blend, ocache port.
@@ -185,7 +185,7 @@ builds:
   group: graphics
   dut: om
   clock_mhz: 300
-  lut_budget: 2618
+  lut_budget: 4102
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # Texture unit: address generation, LOD, bilinear filter, tcache port.
@@ -194,7 +194,18 @@ builds:
   dut: tex
   clock_mhz: 300
   lut_budget: 78155
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+
+# Geometry front end: vertex fetch, transform engines, cull, primitive writer
+# (VX_raster_geom), the RASTER front end GEOM adds.
+- id: geom
+  group: graphics
+  dut: geom
+  clock_mhz: 300
+  # measured 115,956 LUT; 300 MHz is met under the default strategy
+  # (300.9 MHz on the U55C)
+  lut_budget: 116000
+  configs: ""
 
 # --- vm ----------------------------------------------------------------------
 
@@ -212,14 +223,28 @@ builds:
 
 # Full graphics subsystem in one wrapper: raster + om + tex + rtu + dxa behind a
 # shared L2, 2 cores / socket. Closes the graphics cross-unit boundaries that the
-# per-unit DUTs above do not. Subsystem enables come from
-# hw/syn/xilinx/dut/gfx/Makefile.
+# per-unit DUTs above do not. Subsystem enables come from gfx_CFG in
+# hw/syn/xilinx/dut/catalog.mk (every graphics feature); the TEX stage counts
+# are the tex entry's U55C ones, and the FPGA registers (TEX_XCUTS, the RTU's DSP
+# reciprocal seed) come from the toml on this Vivado flow, so the slice is the
+# units the U55C build ships.
 - id: gfx
   group: graphics
   dut: gfx
   clock_mhz: 250
-  lut_budget: 229638
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  lut_budget: 357693
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+
+# The same slice under VM: the unit MMUs in front of the graphics caches and the
+# DXA, which neither gfx (VM off) nor vm (no units) builds.
+- id: gfxvm
+  group: graphics
+  dut: gfxvm
+  clock_mhz: 250
+  # measured: gfx plus the unit MMUs (TLBs, the page-table walker, an MMU on
+  # every unit port), about +50K LUT over gfx
+  lut_budget: 408068
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- tensor (combined subsystem) ---------------------------------------------
 

@@ -20,6 +20,8 @@
 //   - Queue create/release works (vortex2.h only).
 //   - Event create/release/signal works (vortex2.h only).
 //   - vx_device_query and vx_dev_caps return identical values.
+//   - The fragment-export aperture and the stack region cannot be allocated.
+//   - On RV64, buffers past 8 GB can be allocated and reach memory.
 //
 // Expected output: "PASSED" on success, "FAILED at <step>" on any failure.
 // Exit code: 0 on PASS, 1 on FAIL.
@@ -27,6 +29,7 @@
 
 #include <vortex.h>
 #include <vortex2.h>
+#include <VX_types.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -126,6 +129,60 @@ int main() {
         return 1;
     }
     CHECK_VX(vx_buffer_release(refcount_buf));  // refs = 0 (freed)
+
+    // A buffer inside the OM's fragment-export aperture would have its stores
+    // taken as fragments, and one in the stack region would be overwritten by
+    // the kernels' stacks, so neither window may be handed out.
+    const uint64_t windows[] = { VX_MEM_OM_BASE_ADDR,
+                                 VX_MEM_STACK_BASE_ADDR - 4096 };
+    for (uint64_t addr : windows) {
+        vx_buffer_h held = nullptr;
+        if (vx_buffer_reserve(dev, addr, 4096, VX_MEM_READ_WRITE, &held) == VX_SUCCESS) {
+            fprintf(stderr, "FAILED: reserved device window at 0x%llx was allocatable\n",
+                    (unsigned long long)addr);
+            vx_buffer_release(held);
+            return 1;
+        }
+    }
+
+#if (VX_CFG_XLEN == 64)
+    // RV64 buffers reach past the 8 GB stack window: three 3 GB buffers fit,
+    // and the bytes at the end of the highest one go and come back.
+    {
+        const uint64_t big = 3ull << 30;
+        vx_buffer_h bufs[3] = {};
+        uint64_t top = 0;
+        vx_buffer_h top_buf = nullptr;
+        for (auto& b : bufs) {
+            CHECK_VX(vx_buffer_create(dev, big, VX_MEM_READ_WRITE, &b));
+            uint64_t a = 0;
+            CHECK_VX(vx_buffer_address(b, &a));
+            if (a > top) { top = a; top_buf = b; }
+        }
+        if (top + big <= 0x200000000ull) {
+            fprintf(stderr, "FAILED: 9 GB of buffers all below 8 GB (top 0x%llx)\n",
+                    (unsigned long long)top);
+            return 1;
+        }
+        vx_queue_h bq = nullptr;
+        vx_queue_info_t bqi = {};
+        bqi.struct_size = sizeof(bqi);
+        bqi.priority    = VX_QUEUE_PRIORITY_NORMAL;
+        CHECK_VX(vx_queue_create(dev, &bqi, &bq));
+        uint32_t out[1024], back[1024] = {};
+        for (uint32_t i = 0; i < 1024; ++i) out[i] = 0x9e3779b9u * (i + 1);
+        CHECK_VX(vx_enqueue_write(bq, top_buf, big - sizeof(out), out, sizeof(out), 0, nullptr, nullptr));
+        CHECK_VX(vx_enqueue_read(bq, back, top_buf, big - sizeof(back), sizeof(back), 0, nullptr, nullptr));
+        CHECK_VX(vx_queue_finish(bq, VX_TIMEOUT_INFINITE));
+        if (memcmp(out, back, sizeof(out)) != 0) {
+            fprintf(stderr, "FAILED: bytes at 0x%llx did not come back\n",
+                    (unsigned long long)(top + big - sizeof(out)));
+            return 1;
+        }
+        CHECK_VX(vx_queue_release(bq));
+        for (auto& b : bufs) CHECK_VX(vx_buffer_release(b));
+    }
+#endif
 
     // Close device.
     CHECK(vx_dev_close(dev));

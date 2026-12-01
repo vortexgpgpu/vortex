@@ -27,7 +27,7 @@ LDLIBS  += $(THIRD_PARTY)/cocogfx/libcocogfx.a -lpng -lz -lboost_serialization
 
 DRAW3D_ASSETS := $(VORTEX_HOME)/tests/graphics/gfx_draw3d
 OPTS ?= -t $(DRAW3D_ASSETS)/triangle.cgltrace \
-        -r $(DRAW3D_ASSETS)/triangle_ref_128.png -w 128 -h 128
+        -r $(SRC_DIR)/triangle_ref_128.png -w 128 -h 128
 
 NO_OM := 1
 

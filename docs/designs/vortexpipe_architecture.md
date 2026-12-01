@@ -89,23 +89,11 @@ Lives for the screen's lifetime. The three important groups:
   fixed-function units. `has_rtu` also drives lavapipe's
   `driver_ray_queries` cap.
 - **The resource-residency table.** `struct vp_resident` entries
-  (`{host_base, size, buf, dev_addr, dirty}`), guarded by
-  `resident_lock`. A device buffer allocated for a host resource
-  outlives the dispatch that first needed it, so an unchanged vertex
-  buffer is uploaded once, not per frame, and a resource's device
-  address stays stable across dispatches. `vp_screen_resident_addr`
-  resolves any host pointer *inside* a recorded range to its entry (+
-  offset); `vp_screen_resident_dirty` marks overlapping ranges on
-  every host write path (`texture_subdata`, `transfer_unmap`, buffer
-  writes), and `vp_screen_resident_dirty_all` distrusts everything
-  after work runs on llvmpipe (which writes host memory without
-  saying which). Entries are removed in `resource_destroy` — a freed
-  host allocation can be handed back at the same address, and a table
-  keyed on a raw pointer without eviction would serve a stale device
-  buffer for a different resource. The `dirty` flag starts true and
-  is cleared only by a completed upload, so every path that has not
-  been taught to invalidate errs towards re-uploading, never towards
-  serving stale data.
+  (`{host_base, size, buf, dev_addr, alias, dirty}`), guarded by
+  `resident_lock`: how the device reaches each host allocation it has
+  used, either the allocation itself imported into the device address
+  space (`alias`) or a device copy of it. §1.6 describes both modes and
+  the texture-copy table (`tex_mirror`) kept beside it.
 
 The screen ctor also **clamps llvmpipe's advertised compute caps** to
 the Vortex device's `hw_max_block_size` so well-behaved Vulkan apps
@@ -151,10 +139,10 @@ time:
   op; the sampler capture carries filters, three wrap modes, the
   packed border colour, mip enable/linear, shadow-compare state, and
   the LOD min/max/bias in fixed point.
-- The render-pass-resident framebuffer (`rcb` / `rzb` / `rcb_extra[]`
-  / `rcb_resolved`): the device colour + depth/stencil planes a pass
-  renders into, allocated and seeded once per pass (§3.2) and reused
-  across its draws.
+- The render-pass-resident framebuffer (`rcb` / `rzb` / `rcb_extra[]`):
+  in mirror mode only (§1.6), the device colour + depth/stencil planes a
+  pass renders into, holding every layer it reaches, allocated and
+  seeded once per pass (§3.2) and reused across its draws.
 - The texture-handle side table (`txh_*[VP_MAX_TEX_HANDLES]`) that
   maps a descriptor's `lp_jit_texture.base` back to the bound
   resource per draw (§3.6).
@@ -192,6 +180,20 @@ statistics query, or under a query-based render condition, stands
 aside so llvmpipe both renders and counts — the counters live
 entirely in llvmpipe and a device draw would silently return zero.
 
+What llvmpipe runs must be a shader llvmpipe can execute. Where vortexpipe
+lowers an operation to device intrinsics itself -- ray queries and the
+ray-tracing pipeline, in the stages of `pipe_caps::driver_ray_query_stages` --
+lavapipe hands it a second form of the shader with that operation lowered in
+software (`fallback_nir` in `pipe_shader_state` / `pipe_compute_state`: its BVH
+walk of the ray queries, its software ray-tracing pipeline), and vortexpipe
+gives llvmpipe that form, finalized for llvmpipe, while the device kernel is
+built from the first. A compute shader that requires a subgroup size llvmpipe
+does not run (lavapipe's acceleration-structure builds, specialized for the
+warp) has no fallback at all: such a dispatch is dropped with an error rather
+than executed at the wrong width. `$VORTEXPIPE_FORCE_LLVMPIPE` (`launch`,
+`draw`, `all`) hands work llvmpipe can run to it on purpose, reported as
+`forced`, so the fallback path is tested directly.
+
 #### 1.5.1 Gated fallback vs. silent collapse
 
 Not every "unsupported" feature is a gated fallback. Two kinds of
@@ -219,6 +221,198 @@ Vulkan conformance:
 Silent collapse is a **known conformance hole** — a Vulkan-CTS run
 will produce wrong pixels (not refused draws) for those inputs. See
 §3.6–§3.8 for the per-unit catalogs.
+
+### 1.6 Resource residency
+
+lavapipe exposes one memory type, the one a UMA or ReBAR GPU exposes:
+device-local, host-visible, coherent and cached, mapped once at
+allocation. vortexpipe makes that literally true. Each mapped
+allocation is reached by the device in one of two modes, decided per
+allocation on its first device use (`vp_screen_resident_addr`):
+
+- **Import (alias).** The allocation itself is entered into the device
+  address space: `vx_buffer_create` with `VX_MEM_IMPORT_HOST` and the
+  page-aligned host address in `*out` (llvmpipe maps every allocation as
+  whole pages of a memfd). simx and rtlsim alias the device pages onto
+  the host pages (`RAM::alias`), so there is one copy and nothing moves.
+  Backends that cannot import return `VX_ERR_NOT_SUPPORTED`; the screen
+  then mirrors every allocation. `VORTEXPIPE_NO_IMPORT` forces mirror
+  mode, which is how the test suites keep it covered.
+- **Mirror.** A device copy of the allocation with one dirty bit per
+  4 KiB page: host writes gallium reports mark pages
+  (`vp_screen_resident_dirty`), every submission marks every mapped
+  allocation (the application may write mapped memory without a call),
+  and a llvmpipe fallback marks everything. A device read uploads the
+  dirty pages first; a device write is read back at the end of its
+  operation.
+
+Imports are lazy and evicted when their memory is freed or unmapped,
+so a recycled host address never reaches a stale device page.
+Resources created without memory (lavapipe's internal surfaces,
+`util_blitter` temporaries) are given an allocation of their own by the
+`resource_create` wrapper, so they import like any other.
+
+**Coherence.** Every device operation completes, including its
+batch-end cache flush, before the gallium call returns; host writes are
+visible to the next device operation because the device holds no cache
+line across batches. llvmpipe runs asynchronously, so every hook that
+hands it work sets `lp_pending`, and the next device operation waits
+for it (`vp_cpu_sync`). What can go stale is *derived* device data: the
+TEX unit's texture packs below. They are keyed by resource, format and
+source format, and marked stale by every host write gallium reports
+and by every device write to their bytes — attachments a draw renders,
+writable descriptors of a dispatch or draw, address-table ranges a
+shader may store to, and transfer destinations
+(`vp_screen_tex_mirror_stale`, `vp_dirty_resource`).
+
+**Render targets in place.** An attachment in an imported allocation
+is its own plane: base `dev + mip_offsets[l] + layer * img_stride[l]`,
+pitch `row_stride[l]`, sample planes `sample_stride` apart. The
+merger's D32F, D32F_S8 and S8 modes store those formats as the API
+does (no conversion pass). In mirror mode the pass renders into
+device planes loaded from the attachments once per pass and written
+back at its end (`vp_fb_ensure`, `vp_fb_sync_out`); a plane holds every
+layer the pass reaches.
+
+**Transfers in place.** Copies, clears, blits, resolves and buffer ↔
+image transfers take `struct vp_span` operands: the device address of
+the range when it lies in an imported allocation, else a staged copy of
+the host bytes. A transfer between imported resources is one device
+command with nothing staged.
+
+**Textures.** The software sampler reads a texture where it lives:
+`gfx_sw_texstate_t` carries per-level `row_pitch[]` and `slice_pitch[]`
+beside `mip_off[]`, so it addresses llvmpipe's level-major layout and
+row padding directly, and the texel format is the stored one
+(`vp_vx_image_format`: Z24 and D32F_S8 depth read in place, RGBA8 and
+BGRA8 colour decoded field by field). The TEX unit addresses a packed
+chain only (pitch `width << lgstride`, a constant layer stride), so a
+draw that may sample on the unit gets a device-built pack instead
+(`tex_pack_k`): A8R8G8B8 for colour, D16 or D32F for its compare stage.
+A sparse texture never takes the unit or a pack (see Sparse resources).
+
+**Layered rendering in one pass.** A vertex shader writing `gl_Layer`
+draws every framebuffer layer in one pass. The front end clamps each
+primitive's layer to the last and records it in the primitive's
+`rast_vary_t::vp_layer`, read by the fragment wrapper of a variant
+built with `VP_FS_LAYERED`. The software merger takes the layer above
+the row (`om_row_offset`) and steps each attachment by its own layer
+stride. The fixed-function merger sees the layers stacked as one tall
+target, row `y + L * rows` (`GFX_FS_ARG_LAYER_ROWS`), which requires
+every attachment to step a layer by the same whole number of rows and
+the stack to fit the merger's 15-bit row range; otherwise the draw
+merges in software. Early-Z is off for a layered draw, since RASTER
+tests the layer's own row. A multiview pass draws once per view with
+each attachment's base moved to the view's layer.
+
+**Sparse resources.** llvmpipe reserves a sparse resource's whole
+virtual range as an anonymous mapping and implements every bind as a
+`MAP_FIXED` remap of the bound memory's pages over the tile. The screen
+records each sparse resource at creation (`vp_resource_create_unbacked`)
+and treats its reservation like an allocation: it is imported in place,
+so the device's pages are the host's and follow every remap with no
+device work; a texture also gets a page-aligned residency bitmap in
+llvmpipe's format, one bit per 64 KiB of the resource, imported the
+same way. Every bind passes through `vp_resource_bind_backing`, which
+calls llvmpipe, sets or clears the bits of every tile the bind covers,
+and marks what the remap made stale: a mirrored reservation's pages,
+the bitmap's own device copy, texture packs. In mirror mode the
+reservation and the bitmap are mirrored like any range. The screen
+reports `device_sparse_binding` only when the device can import host
+memory (probed once); without it lavapipe withholds sparse binding and
+residency: every operation would move a copy of the whole virtual range,
+and resources aliased on one memory would be separate copies.
+`VORTEXPIPE_NO_IMPORT` keeps sparse offered on a device that imports, so
+mirror mode stays covered.
+
+A sparse texture stores each level as 64 KiB tiles of the standard
+block shape. `sw/common/gfx_sparse.h` holds the one address rule every
+device path uses: `gfx_sparse_off` (tile `x >> lw + (y >> lh + (z >>
+ld) * TY) * TX`, then the texel's place in it, x then y then z), with
+array layers at the level's layer stride, a whole number of tiles, and
+`gfx_sparse_resident` (bit `offset >> 16` of the bitmap, `offset` from
+the resource's start).
+
+- *Storage images.* The launch completes each relocated image
+  descriptor with a `gfx_sparse_t` in llvmpipe's residency slot
+  (`vp_screen_image_sparse`): the bitmap's device address (0 for any
+  other image), the view's origin in the resource and the tile shape.
+  The translator branches on the bitmap, uniformly per descriptor:
+  stores, loads, atomics (float ones included) and format-less accesses
+  take the tiled offset, and a sparse load's residency code is the
+  texel's bit, its value read from a zeroed texel when it is not
+  resident. A descriptor reached through a run-time index is not
+  relocated and holds no such fields, so a launch whose indexed
+  descriptor blobs hold a sparse storage view is refused
+  (`VP_CPU_SPARSE`). A sliced view of a 3D level
+  (`VK_EXT_image_sliced_view_of_3d`) may start at a slice inside a
+  tile's depth; the shape's `Z0` field carries that depth, read from
+  the view origin's offset inside its tile, and slice `z` of the view is
+  addressed as tile slice `z + Z0`. A 2D-array view of several slices of
+  a 3D image, which Vulkan does not allow on a sparse image, is refused.
+- *Sampling.* A sparse texture is sampled in place by the software
+  sampler: `gfx_sw_texstate_t::sparse` carries the bitmap, the base's
+  offset in the resource and the tile shape, every tap goes through
+  `TexTexelOffset(..., tiles)`, a 3D level's slices through
+  `tex_level_base` (from `Z0` slices into the first tile when a 2D view
+  starts inside a tile's depth), and a residency code ANDs the bits of every texel
+  the sample's footprint reads. `GFX_SW_TEX_FILTER_TILED` routes the
+  sample to software whatever unit the shader was built for; a pack of
+  a virtual texture would cover its whole extent and be rebuilt at
+  every bind.
+- *Transfers.* A level of a sparse texture that linear addressing does
+  not follow (`vp_sparse_level_linear`: wider than a tile, or several
+  tile rows of a 3D level) is copied, cleared and blitted into by the
+  kernels, each side addressed through a `gfx_sparse_box_t`; a level
+  that it does follow keeps the DMA rect. The copy and clear kernels
+  take a run of texels along a row per thread (`TEXEL_COPY_RUN`,
+  `CLEAR_RUN`), split at every tile edge either side crosses, so the
+  tiled offset is computed once a segment and the addresses only step
+  inside it.
+  Resolves into a tiled level are left to llvmpipe.
+- *Render targets.* An attachment one tile wide is its own plane on
+  the fixed-function merger, as any imported attachment; a wider one
+  routes the draw to the software merger, which addresses it through
+  its tiles (`om_pixel_offset`), with early-Z off when it is the depth
+  attachment. llvmpipe's own rasterizer writes such an attachment
+  linearly, rows running across the tiles: lavapipe is no reference for
+  a sparse attachment wider than a tile, and the tests check those against the tile layout, never
+  against llvmpipe's output.
+- *Buffers.* A sparse buffer is linear: its reservation is imported,
+  and it joins the device-address table, since lavapipe hands the
+  reservation out as the buffer's device address.
+
+Unbound tiles read whatever the anonymous pages hold, as on llvmpipe;
+`residencyNonResidentStrict` is not advertised. Importing the
+reservation relies on the host remapping pages under the device, which
+only the simulators follow.
+
+On a device with an MMU (`vx_buffer_create(VX_MEM_SPARSE)` succeeds,
+probed once) with allocations imported, the screen takes the hardware
+form instead (`sparse_vm`): each sparse resource gets the device's own
+reservation, every page a null translation, and the bind hook maps the
+bound pages onto the imported allocation behind them with
+`vx_buffer_bind`; unbinding makes them null again. The device then
+never sees llvmpipe's reservation: unbound tiles read 0 and drop writes
+in hardware, and two resources on one memory reach the same pages
+through their own reservations. The residency bitmap is kept as before,
+by the same hook. No fixed-function unit is handed a
+reservation's address, since they issue physical addresses: a sparse
+attachment always takes the software merger there, one tile wide or not;
+sparse textures are never the TEX unit's either way; an acceleration
+structure in a sparse buffer reaches the RTU as the copy or transcode made
+from the host's view of it, which follows the binds; and indirect
+arguments and predicates in a sparse buffer are read by the command
+processor through the page table, an unbound page reading 0. Tiled address
+modes in the TEX unit and the output merger, with translation there,
+would take sparse textures and attachments back to the fixed-function
+units.
+
+**Counters.** `VORTEXPIPE_ATTRIB=1` prints, per process, the bytes
+uploaded and read back, the bytes converted on the host, the
+synchronous queue finishes and the attachment plane syncs
+(`up= down= conv= finish= planes=`), so a test can show what a change
+moved without asserting on it.
 
 ---
 
@@ -396,9 +590,7 @@ lacks. A unit that is absent or unfit routes **that unit** to software,
 caps, the variant key (§2.3.1) forces routing per draw:
 
 - an FS using a texture op the FF sampler has no form of (shadow /
-  array / cube / 3D / `tg4` / `txf`) is compiled `sw_tex`, which also
-  keeps NPOT-textured draws on the device (the SW sampler addresses
-  NPOT natively);
+  3D / cube `tg4` / `txf`) is compiled `sw_tex`;
 - a colour attachment the FF merger cannot encode (anything but
   `A8R8G8B8`) forces `sw_om`, as does a multi-attachment draw that
   writes depth or stencil (each export would re-run the depth/stencil
@@ -512,7 +704,7 @@ The vertex stage overlays its own meanings on the compute slots:
 |------|----------------------------------------------------|---------------------------------------------|
 | 0    | push constants                                     | output vertex-record buffer                 |
 | 1    | set-0 descriptor blob                              | vertex attribute table                      |
-| 2    | dispatch base `base_group_x \| base_group_y << 32` | index buffer base (0 = non-indexed)         |
+| 2    | dispatch base `base_group_x \| base_group_y << 32` | input assembly `gfx_ia_t` (0 = unindexed list) |
 | 3    | dispatch base `base_group_z`                       | verts-per-instance (0 = plain draw)         |
 | 4-7  | raw shader-buffer slots (`VP_ARG_SSBO_BASE`, e.g. the RT trace-ray command buffer) | 4 = base instance, 5 = base vertex, 6 = real vertex count (`VP_ARG_VS_COUNT` — launches are warp-padded, a thread past the end has no vertex) |
 | 8    | —                                                  | VS constant-buffer table (`VP_ARG_VS_DESC`, `i64[GFX_FS_DESC_SLOTS]` of per-set blob bases) |
@@ -552,6 +744,40 @@ relocates blob by blob:
   transcodes the Vulkan AS to the RTU scene format (or copies the BVH
   when the device has no RTU), recursively bringing each instance's
   BLAS across and rewriting the absolute links to device addresses.
+
+**Ray tracing on the RTU.** A ray query lowers in `vp_finalize_nir`
+(`vp_nir_lower_ray_tracing_to_rtu`): every `rayQueryEXT` (or array element)
+gets its own state -- the staged ray, the trace handle and status, the verdict,
+and a committed record filled from the shader's confirm / generate and from the
+RTU's terminal record (whose `COMMITTED_PROC` bit names a generated hit) -- and a
+trace still open when its query is re-initialized or the shader ends is closed
+with `ABORT`. A ray-tracing pipeline is one compute launch built by lavapipe
+(`lvp_compile_ray_tracing_pipeline_rtu`): raygen, closest-hit, miss and callable
+stages are split at their shader calls (`nir_lower_shader_calls`) into functions
+of a dispatch loop that pushes and pops resume ids on a per-invocation stack,
+with one traversal site where any-hit and intersection shaders run inline in the
+candidate loop and lanes with different ray flags, cull masks or scenes trace one
+configuration at a time. That launch -- recognized by its trace-rays command
+buffer -- keeps its scratch in device memory: the command carries the bytes each
+invocation needs (the entry shader's variables plus the pipeline stack size, from
+`vkGetRayTracingShaderGroupStackSizeKHR` or
+`vkCmdSetRayTracingPipelineStackSizeKHR`), `vp_launch` allocates one slice per
+hardware thread and passes it in `VP_ARG_SCRATCH` / `VP_ARG_SCRATCH_STRIDE`, and
+the translator addresses a thread's slice from its core, warp and lane.
+The RTU stages one returned candidate per warp, and `CONTINUE` resumes the trace
+that yielded it. A ray query opened inside the launch's candidate loop (in an
+any-hit or intersection stage) would need a second candidate in flight, so
+`vp_finalize_nir` marks such a shader (`vp_nir_ray_query_in_candidate_loop`), as
+it does one that proceeds a query inside another query's proceed loop or walks a
+query array across a loop's iterations (`vp_nir_ray_queries_interleave`); its
+work runs on llvmpipe or, under STRICT, is refused as `nested-trace`. Otherwise
+a query traced while another of the invocation is still open closes the other
+first (ABORT), and `rayQueryTerminateEXT` closes its own at once, so at most one
+trace per invocation is ever open; a drain reads the lane's live status from
+the hit window, since a lane that left its loop holding a candidate had it
+ABORTed by the CONTINUE of the lanes that stayed. A ray-tracing launch is named
+by lavapipe (`pipe_compute_state::ray_tracing_launch`) rather than recognized,
+and one that arrives without a scratch size is refused.
 
 Only descriptors the shader **writes** (`writable`: `store_ssbo`, an
 SSBO atomic, an image store/atomic) are read back into the host
@@ -598,14 +824,40 @@ bool simple =
 
 Much of what this once excluded now runs on the device:
 
-- **Indexed draws**: the index buffer is uploaded widened to u32 and
-  the VS resolves `index_buf[i]` on device.
-- **Strips and fans** are translated on the host into a triangle-LIST
-  index array (`vp_gather_topology_u32`) and run through the
-  list-native front end. **Primitive restart** is resolved in that
-  same translation — the cut lands in the index list, so the device
-  never sees a restart index. (A restart on a list topology has no
-  strip to cut and stays with llvmpipe; so do lines and points.)
+- **Input assembly runs on the device.** The draw's `gfx_ia_t`
+  (`sw/common/gfx_frontend_abi.h`) describes it: the application's
+  index buffer, read where it lives (u8/u16/u32, first index, vertex
+  offset, an index past the buffer reading 0), the topology, the
+  provoking-vertex mode and the restart index. The VS thread for
+  corner k of primitive p places itself at the position the topology
+  gives that corner — strips alternate their winding, fans keep their
+  run's hub — and reads the index there with one aligned word load
+  (`emit_vs_ia_vertex`). The topology, index size, restart and
+  provoking mode are part of the VS variant key (`vp_vs_fetch_key`), so
+  each draw runs code for its own assembly and a list draw without an
+  index buffer runs none; setup likewise has `setup_ia_k` beside
+  `setup_k`. The front end stays list-native over the VS records.
+  Without restart every count is the topology's closed form.
+  A **restart index** makes the primitive count device-known: `ia_k`
+  (`sw/gfx/gfx_ia_k.h`), launched ahead of the VS in the draw's CP
+  batch, scans the positions (COUNT over the grid, SCAN on one CTA,
+  EMIT over the grid; one launch of one CTA, `IA_STAGE_ALL`, for a draw
+  of at most `VP_IA_ONE_CTA` positions per thread) and writes each primitive's (last position, run)
+  to a map plus the count to `gfx_ia_t::prims`. The VS, setup (through
+  `pipe_arg_t::ia_addr`), the stipple heads and the transform-feedback
+  commit read that count; the host's closed form only sizes the
+  launches. A command-processor predicate on that count
+  (`CMD_LAUNCH_INDIRECT`, predicate only) skips the rest of the draw's
+  batch when the restarts leave no primitive: from the map's emission
+  on, or after a VS that captures transform feedback. A draw whose
+  geometry stage captures runs whole, as does every draw on a command
+  processor without indirect launch. The statistics of those
+  primitives are counted on the device into the query block; a draw
+  that rasterizes nothing and has no side effects runs only what counts
+  them (`vp_raster_ia_count`): COUNT and SCAN, or the one `IA_STAGE_ALL`
+  launch, which also emits the map, for a draw short enough for one
+  CTA. The record in device memory is where a device-written draw
+  (indirect) would put its parameters.
 - **Instancing**: a multi-instance draw runs as one device draw over
   `instance_count × verts-per-instance` vertices; the VS resolves
   `gl_InstanceIndex`, and instance-rate attributes ride the divisor
@@ -615,9 +867,10 @@ Much of what this once excluded now runs on the device:
   draw (the `!indirect` term is only reachable for
   `indirect_draw_count` / `count_from_stream_output`, which still
   fall back).
-- **Multiview**: the draw is replayed once per set bit of the view
-  mask, each view into its own layer (refused only combined with
-  MRT).
+- **Multiview**: the draw runs once per set bit of the view mask, each
+  view with its attachments' bases moved to its own layer (§1.6).
+- **Layered draws** (`gl_Layer` written by the vertex shader) run as
+  one draw over every layer (§1.6).
 - A **memory-predicate render condition** is re-tested on the host;
   only a *query*-based predicate refuses (llvmpipe owns the query).
 
@@ -659,7 +912,7 @@ DCR writes, drained in order by the CP's launch-barrier:
    (`SETUP_CULL_*`, computed from the bound rasterizer state *after*
    the viewport's y-flip so the cull sign matches the app's
    framebuffer winding) + fixed-point plane-equation setup →
-   `rast_prim_t` (212 B: `edges[3]`, the 14 attribute planes
+   `rast_prim_t` (220 B: the scissor rectangle, `edges[3]`, the 14 attribute planes
    `{z,r,g,b,a,u,v,rhw,w0..w5}` carrying perspective-premultiplied
    varyings plus the normalized `1/w` plane, and the trailing
    `facing` / `rhw_scale` scalars) + the per-primitive flat-varying
@@ -670,15 +923,203 @@ DCR writes, drained in order by the CP's launch-barrier:
    offset/count fields) + sorted PID array. The RASTER unit then
    descends bin → block → quad.
 
-Colour/depth/texture are **render-pass-resident (pinned-PA)** and reached
-by the FF units through their DCRs. The colour and depth/stencil planes
-are allocated and *seeded* once per render pass (`vp_fb_ensure`): colour
-from the attachment's current contents (the pass's `loadOp=CLEAR`
-already landed there), depth/stencil read back from the attachment so
-the pass's clear values reach the device — or filled with the far value
-when no attachment is bound. Draw-consumed resources (vertex/index
-buffers, descriptors, textures) resolve through the screen residency
-table (§1.3), so an unchanged buffer is uploaded once, not per draw.
+#### 3.2.1 The geometry stage
+
+A bound geometry shader runs as a SIMT kernel stage between the VS and
+setup, in the same batch. It is translated (`vp_nir_to_llvm_gs`) after
+`nir_lower_gs_intrinsics`, which counts each stream's vertices, the
+vertices of the current strip and its decomposed primitives, and loaded at
+its own fixed address (`VP_STARTUP_GS`).
+
+- **Threads.** Thread `g` runs invocation `g % Invocations` of input
+  primitive `g / Invocations`, so thread order is the order the
+  specification gives the output (input primitive by input primitive, then
+  invocation). The device input assembly makes the VS shade every input
+  primitive's vertices in order, so input primitive `p` reads vertex
+  records `p * per_in .. p * per_in + per_in - 1`; a triangle strip with
+  adjacency keeps one order for the GS whatever the provoking vertex
+  (`vp_vs_fetch_key::ia_gs_input`). Under a restart index only the device
+  knows how many input primitives there are (`VP_GS_ARG_IA`): the kernel
+  then always finds its counts on the device, a shader with static counts
+  translated once more that way, threads past the count make none, and
+  `ia_k` counts the invocations. `gl_PointSize` and the clip/cull distances
+  come from the bound VS's record offsets (`VP_GS_ARG_INPUTS`).
+- **Output.** `EmitStreamVertex` stores the vertex to the stream's next
+  record of the thread's own region, in the VS record layout, so setup and
+  the fragment stage read GS records as they read VS ones. A vertex that
+  completes a primitive on stream 0 appends a `pipe_list_entry_t`
+  `(r0, r1, r2, aux)`: strips become lists at emit time, odd triangles wound
+  back with the provoking vertex where flat inputs read it; `aux` holds the
+  primitive's `gl_PrimitiveID` and, for a line, the strip-head mark.
+- **Order.** With static counts (`nir_gs_count_vertices_and_primitives`)
+  thread `g`'s `k`-th primitive is entry `g * S + k` of the list setup reads,
+  closed form, no further launch. Otherwise each thread stages its entries
+  and counts; a three-launch device-wide scan (`scan_k`, UP/TOP/DOWN on the
+  front-end module) orders the counts, and `gs_post` copies every thread's
+  entries to the dense list at its offset. Setup reads the list through
+  `pipe_arg_t::prim_index_addr`, its length from `num_tris_addr`.
+- **Passes and batches.** A front-end pass holds at most
+  `PIPE_PASS_MAX_PRIMS` primitives (the RASTER primitive id is
+  `VX_RASTER_PID_BITS` wide); longer draws run several passes in order, a
+  run-time count that may exceed one pass being read back after the scan.
+  Input primitives are batched so a batch's records and lists stay within
+  `VP_GS_BATCH_BYTES`.
+- **Capture and queries.** Transform feedback is written by the GS as each
+  primitive completes (static counts) or by `gs_post` at the scanned
+  offsets, per stream, a primitive written only where every buffer of its
+  stream has room; thread 0 or the scan's TOP launch commits the filled
+  sizes and the stream counters (`gfx_xfb_desc_t`). GS invocations count
+  every instanced invocation; emitted, generated and clipper counts are
+  host-known with static counts and added by the scan otherwise. Without a
+  GS, the VS captures an adjacency topology's primitives from its expanded
+  groups of 4 or 6 records (`gfx_xfb_desc_t::group`), only each primitive's
+  own vertices.
+
+Colour and depth/stencil are reached by the FF units through their
+DCRs: the attachments themselves when their allocations are imported,
+otherwise device planes allocated and *seeded* once per render pass
+(`vp_fb_ensure`) from the attachments' current contents, so the pass's
+`loadOp` results reach the device (§1.6). Draw-consumed resources
+(vertex/index buffers, descriptors, textures) resolve through the
+screen residency table (§1.3). The primitive record `rast_prim_t` is
+220 bytes (`VP_RAST_PRIM_STRIDE`), and the per-primitive
+`rast_vary_t` at the same index carries the varying planes' record
+indices and the primitive's `gl_ViewportIndex` and `gl_Layer`.
+
+#### 3.2.2 The tessellation stages
+
+A patch draw runs the control (TCS) and evaluation (TES) shaders as SIMT
+kernels between the VS and the geometry stage or setup, in the same batch,
+with the tessellator itself as SIMT code: `sw/common/gfx_tess.h`, the D3D11
+reference tessellator llvmpipe runs on the CPU, kept in its 16.16 fixed point
+so every domain point and primitive is bit-identical to llvmpipe's
+(`tests/regression/gfx_tess_kernel` checks it against the reference). There is
+no fixed-function tessellator. Each stage has its own module at a fixed
+address (`VP_STARTUP_TCS`, `VP_STARTUP_TES`), linked with the tessellator's C
+ABI (`sw/gfx/gfx_tess_abi.cpp`); the stitch kernel is on the front-end module.
+
+- **Patches.** A patch list is a list topology of `patchControlPoints`
+  vertices (dynamic state, `set_patch_vertices`), trimmed to whole patches,
+  which the vertex stage assembles like any list (`gfx_ia_t`). Patch `q`
+  reads VS records `q * N .. q * N + N - 1`. Under a restart index only the
+  device knows how many patches the runs hold: the control stage takes their
+  count from the draw's `gfx_ia_t` (`VP_TCS_ARG_IA`), a patch past it makes
+  nothing, and `ia_k` counts them as the control stage's patches.
+- **Control stage.** Thread `g` is output control point `g % M` of patch
+  `g / M`. A CTA is one warp of whole patches (`max(1, warp width / M)` of
+  them), so `barrier()` is one warp's barrier and the CTAs spread over the
+  cores; with a barrier in control flow a CTA is one patch. Per-vertex
+  outputs go to control-point records in the VS record layout, per-patch
+  outputs to a patch record: the levels at fixed offsets, then the patch
+  varyings by location. Its epilogue, after a barrier, has invocation 0 set
+  every level no store writes to 0 and process the patch's levels
+  (`gfx_tess_patch_setup`) into a `gfx_tess_patch_t` and the patch's point,
+  primitive and stitch-unit counts.
+- **Static levels.** When every level the evaluation domain reads is stored
+  as one constant and the host knows the patches, the host processes the
+  levels once: no epilogue, no scan, every base `p * count`.
+- **Ordering.** Otherwise the device-wide scan (`scan_k`, 3 lanes) gives each
+  patch its first point, primitive and stitch unit. When a full batch with
+  every level 64 fits `VP_TS_BATCH_BYTES` and one front-end pass, the stages
+  after the scan run over the totals it leaves on the device: the command
+  processor sizes the evaluation and stitch grids from them
+  (`vx_launch_indirect_t`), the kernels bound their threads by them
+  (`VP_TES_ARG_COUNT_ADDR`, `gfx_tess_draw_t::units_addr`), and the pass reads
+  the counted primitives. Otherwise, and for a capture or a geometry stage,
+  whose memory the host sizes from the counts, the batch is cut there for a
+  12-byte read-back of the totals.
+- **Evaluation stage.** The kernel strides over the batch's domain points;
+  for point `g` it finds the patch (bisection over the scan), places
+  `gl_TessCoord` (`gfx_tess_eval_point`, the reference's per-point closed
+  form, in the reference's point order), runs the TES and writes record `g`
+  in the VS record layout; in point mode it also writes list entry `g`.
+- **Stitching.** `tess_stitch_k`, one thread per (patch, ring, edge) unit, a
+  quad's centre strip or a triangle's centre: the unit writes its triangles,
+  or an isoline's segments, into the list at the patch's first primitive
+  plus the unit's offset, so the list is in patch order and, within a patch,
+  in the reference's order. Every entry's `aux` holds the patch's
+  `gl_PrimitiveID`.
+- **Handoff.** Setup reads the evaluation records through the list
+  (`prim_index_addr`), as after a geometry shader. A geometry shader after
+  tessellation runs a variant that reads its input primitives from the list
+  (`vp_gs_info::list_input`), taking `gl_PrimitiveIDIn` from the entry.
+- **Capture and queries.** Transform feedback from the TES runs in its
+  module's `tes_xfb` entry, one thread per list entry, in primitive order;
+  thread 0 commits the filled sizes. TCS patches are host-counted; TES
+  invocations and the clipper's primitives are host-known with static levels
+  and added by the scan otherwise (`GFX_QC_TCS_PATCHES`,
+  `GFX_QC_TES_INVOCATIONS`).
+- **Batches.** Patches are batched so the control side stays within
+  `VP_TS_BATCH_BYTES`. A batch whose totals make more evaluation records and
+  list than that runs in ranges of its patches, cut at the scan's per-patch
+  offsets (one more read-back), with no control stage run again: a range's
+  `gfx_tess_draw_t` starts its scan and descriptors at its first patch, and
+  `first_point` / `first_prim` / `first_unit` renumber its points and
+  primitives from zero. Batches and ranges drain through the front end in
+  order, each sized by its own counts.
+
+#### 3.2.2 The task and mesh stages
+
+A mesh draw (`draw_mesh_tasks`) takes the vertex stage's place in the same
+batch: everything from setup on is the vertex draw's. A task or mesh shader is
+translated (`vp_nir_to_llvm_mesh`) into an ordinary function, `vp_task_main` or
+`vp_mesh_main`, linked beside a persistent stage kernel from the Vortex tree
+(`task_k`, `mesh_k`: `sw/gfx/gfx_mesh_k.h`) that calls it once per workgroup
+with the workgroup's `gfx_mesh_wg_t` (`sw/common/gfx_mesh_abi.h`). The mesh
+kernel loads at the vertex kernel's address and the task kernel at the
+geometry kernel's, which a mesh pipeline does not use.
+
+- **Persistent grids.** A stage kernel is a fixed grid of CTAs filling the
+  device, each walking workgroups `cta, cta + G, ...` up to a count in device
+  memory (`gfx_mesh_meta_t`). The count is the same for every thread of a CTA,
+  so the barriers of the shader stay matched; a workgroup starts with its
+  workgroup memory undefined, and the kernel's barrier between iterations
+  keeps a later one from overwriting it early. No grid is ever computed on the
+  device, so a zero-size grid never reaches the KMU.
+- **Tasks.** A task workgroup writes its payload to device memory (the mesh
+  workgroups it launches run on other cores) and, at `EmitMeshTasksEXT`, its
+  mesh grid and their count. A device-wide scan of the counts gives each task
+  its first mesh workgroup, and a mesh workgroup finds its task by binary
+  search -- or, when every task launches the same constant grid, in closed
+  form with no scan. `mesh_launch_k` turns the scan's total into each mesh
+  window's grid on the device, and an empty window skips the rest of its
+  chunk; the host reads the total back only when the windows a chunk may need
+  exceed `VP_MESH_DEV_WINDOWS`.
+  Task workgroups run in chunks whose payloads fit `VP_TASK_CHUNK_BYTES`.
+- **Mesh output.** Mesh workgroups run in windows that fit
+  `VP_MESH_WINDOW_BYTES`. Workgroup `w` of a window owns fixed slots:
+  `max_vertices` vertex records (the VS record layout, so setup and the
+  fragment stage read them unchanged), `max_primitives` primitive records and
+  list entries. Per-primitive outputs go to the primitive record: words 0-2 of
+  its first slot hold `gl_PrimitiveID`, `gl_Layer` and `gl_ViewportIndex`, a
+  generic output its location's slot. With a static primitive count and no
+  culling, the vertex indices are written straight into the dense list setup
+  reads, entry `w * S + k`; the kernel first points every entry at the
+  workgroup's vertex 0, so a primitive whose indices the shader leaves
+  unwritten is degenerate rather than a read of another workgroup's records. Otherwise they are staged with the cull flag; after
+  the body the kernel compacts the workgroup's live primitives (not culled,
+  indices below the vertex count) in index order with a CTA scan, a
+  device-wide scan of the workgroups' counts places each workgroup, and
+  `mesh_post_k` copies them into the dense list. Order is task, mesh
+  workgroup, primitive index throughout.
+- **Per-primitive data.** List entries name their primitive record in `aux`
+  (`PIPE_LIST_AUX_PRIMREC`): setup reads `gl_Layer` and `gl_ViewportIndex`
+  from it, `rast_vary_t::prim_id` carries its index, and the fragment wrapper
+  reads per-primitive inputs and `gl_PrimitiveID` flat from it
+  (`GFX_FS_ARG_PRIMREC` and `GFX_FS_ARG_PRIMSTRIDE`, `sw/common/gfx_fs_desc_abi.h`;
+  the setup side is `pipe_arg_t::view_rec_addr` with `view_by_id`, in
+  `sw/common/gfx_frontend_abi.h`).
+- **Queries.** `task_k` adds the task invocations; mesh invocations and, with
+  a static count, the primitives generated and the clipper's invocations and
+  primitives are added by the first window's kernel; with run-time counts the
+  window's scan adds the live primitives to the generated and clipper
+  counters.
+- **Indirect.** A mesh-only indirect or indirect-count dispatch is read on
+  the device: `mesh_launch_k` takes each command's grid (and the draw count)
+  from its record, and a grid larger than the windows hold is drawn by a
+  continuation from its first undrawn workgroup. With a task shader the grids
+  are read on the host, each becoming the direct draw it describes with its
+  own `gl_DrawID`.
 
 ### 3.3 FF configuration + RASTER launch
 
@@ -686,11 +1127,14 @@ table (§1.3), so an unchanged buffer is uploaded once, not per draw.
 lets the RASTER engine launch the fragment shader itself:
 
 1. **Program RASTER DCRs**: tile/prim buffer block-addresses,
-   `PBUF_STRIDE` = the whole 212-byte `rast_prim_t` record (RASTER
-   itself fetches only words 0..11 — the edges and depth plane — but
+   `PBUF_STRIDE` = the whole 220-byte `rast_prim_t` record (RASTER
+   itself fetches only words 0..13 — the scissor rectangle, the edges and
+   the depth plane — but
    the stride must cover the trailing fields or every later
-   primitive's edges alias the previous record's tail), the scissor
-   rect, and the **fragment-shader launch descriptor**
+   primitive's edges alias the previous record's tail), the
+   render-target rectangle as the draw-wide scissor (each record carries
+   its viewport slot's `viewport ∩ scissor` rectangle, which RASTER
+   intersects with it), and the **fragment-shader launch descriptor**
    (`VX_DCR_RASTER_FRAG_ENTRY_LO/HI`, `FRAG_PARAM_LO/HI`) — so the
    raster engine self-launches the FS with no host KMU grid.
 2. **Program OM DCRs**: per attachment, latched under
@@ -706,11 +1150,11 @@ lets the RASTER engine launch the fragment shader itself:
    (`APERTURE_{XBITS, YBITS, RECORD_SHIFT, DEPTH_ONLY}`) that must
    decode the same shift-only address the FS builds from
    `GFX_FS_ARG_APERTURE`.
-3. **Program TEX DCRs** (if a sampler is bound): the resident texture's
-   `VX_DCR_TEX_{ADDR, LOGDIM, FORMAT, FILTER, WRAP, BORDER,
-   MIPOFF_BASE+j}` for the stage — the border colour is a DCR, so a
-   `CLAMP_TO_BORDER` wrap samples on the unit, and the mip-offset
-   table gives the unit the resident mip chain.
+3. **Program TEX DCRs** (if a sampler is bound): the texture pack's
+   `VX_DCR_TEX_{ADDR, DIM, FORMAT, FILTER, WRAP, BORDER, LAYER_STRIDE,
+   MIPOFF_BASE+j}` for each stage the FS samples (§1.6) — the border
+   colour is a DCR, so a `CLAMP_TO_BORDER` wrap samples on the unit, and
+   the mip-offset table gives the unit the packed mip chain.
 4. **RASTER runs** the fixed-function walker → early-Z → packer →
    **dispatch**, which *launches* a bare 1-warp fragment CTA per
    covered-quad wave on the core-local KMU (pure-DCR — there is **no host
@@ -725,7 +1169,7 @@ runs once per launched wave:
 
 ```
 pos = csr(FRAG_POS); pid = csr(FRAG_PID)              // launch-register reads
-prim         = arg[0] + pid * 212                     // VP_RAST_PRIM_STRIDE
+prim         = arg[0] + pid * 220                     // VP_RAST_PRIM_STRIDE
 flat         = arg[FLAT] + pid * 12*4                 // provoking vertex's words
 (X,Y,cov)    = decode(pos)                            // this lane's pixel
 (f0,f1,f2)   = recompute edges  e·[X,Y,1]  from prim.edge_planes
@@ -779,29 +1223,34 @@ A `samples > 1` pass renders and resolves **on the device**, on the
 software raster/merge path (the variant key forces `sw_raster` +
 `sw_om`):
 
-- The resident colour and depth planes are allocated **sample-major
-  within a pixel** — texel `(y*w + x)*S + k` — and seeded by
-  replicating the attachment's single-sample contents across samples.
-- Coverage comes from the fixed 4x rotated-grid sample table in
-  `sw/common/gfx_frag_rast.h` (positions `(6,2) (14,6) (2,10) (10,14)`
-  in 1/16 px). The tile walk (`gfx_rast_walk_tile_msaa_sw`) produces
-  per-sample masks; the wrapper shades the pixel once and merges each
-  covered sample (`gfx_om_fragment_msaa_sw` — full depth/stencil/
-  blend per sample). Only 1 and 4 samples are accepted: the coverage
-  mask is always a 4-sample mask against that fixed table, and a 2x
-  draw would silently take samples 0 and 1 of the 4x pattern, so
-  every other count goes to llvmpipe *before* a variant compiles.
-- The pass-end resolve is a device kernel (`msaa_resolve_k`, embedded
-  in the front-end module): a box filter that decodes, averages and
-  re-encodes each pixel's samples into a dense single-sample plane —
-  so R8/RG8/sRGB attachments resolve correctly — writing a separate
-  destination (an in-place compaction would race its own readers).
-  lavapipe's pass-end resolve blit is intercepted
-  (`vp_blit_is_resident_resolve`) and served from that plane. A pass
-  that ends without a resolve syncs the samples back into llvmpipe's
-  own per-sample storage instead.
-- MSAA composes with the rest of the surface except MRT: a
-  multisample multi-attachment draw is refused at translation.
+- The resident colour and depth planes of every attachment, at any texel
+  width, are allocated **sample-major within a pixel** -- texel
+  `(y*w + x)*S + k` -- and seeded from the attachment's sample planes
+  (`vp_color_rw`; llvmpipe keeps one whole image per sample). A pass
+  writes every sample back the same way.
+- Coverage comes from the standard 4x sample table
+  (`GFX_MSAA4_SAMPLE_DX16/DY16` in `sw/common/gfx_sw_abi.h`, positions
+  `(6,2) (14,6) (2,10) (10,14)` in 1/16 px). The tile walk
+  (`gfx_rast_walk_tile_msaa_sw`) produces per-sample masks. The wrapper
+  evaluates depth at each sample and folds the pipeline sample mask,
+  `gl_SampleMask`, alpha-to-coverage and depth clipping into the mask.
+  It shades the pixel once, or once per sample under sample shading
+  (`VP_FS_MS_SAMPLE_RATE`, the quad running at each sample in turn).
+  Then it merges each covered sample into every attachment
+  (`gfx_om_fragment_ms_sw`: depth/stencil, blend and the lane ABI of
+  wide and integer formats, per sample). Inputs are interpolated at
+  the pixel centre, the centroid or the sample, and `interpolateAt*`
+  re-evaluates them from the edge planes the wrapper leaves in the
+  input record. Only 1 and 4 samples are offered.
+- Resolves run on the device. A colour resolve of any box and layer
+  uses `msaa_resolve_k`, which decodes and averages packed formats,
+  averages wide float/unorm formats channel by channel, and takes
+  sample 0 of integer formats. It reads the resident plane when the
+  pass renders the source, and otherwise uploads the source's sample
+  planes. A depth/stencil resolve is a masked `texel_copy_k` from
+  sample plane 0, or with the depth field averaged over every plane.
+  `txf_ms` reads a multisample texture's mirrored sample planes,
+  `sample_stride` apart.
 
 ### 3.5 Fallback paths (also valid in the same code)
 
@@ -826,7 +1275,8 @@ The Vortex TEX block is a fixed-function 2D sampler: per-stage
 resident mip chain addressed through the `MIPOFF` DCR table (the mip
 *level* is computed in-shader — there is no hardware-LOD form), four
 wrap modes (CLAMP / REPEAT / MIRROR / BORDER, with the border colour
-a DCR), power-of-two dimensions only. Everything Vulkan's sampling
+a DCR), any dimensions, array layers, textureGather and two stages
+per draw. Everything Vulkan's sampling
 surface needs beyond that runs on the **co-compiled SW sampler**
 (`gfx_tex_*_sw` over the resident `gfx_sw_texstate_t` descriptor) —
 still on the device, never a host round-trip. The per-draw texture is
@@ -841,12 +1291,13 @@ shader with several bound textures samples the right one.
 | `CLAMP_TO_BORDER`                            | FF `vx_tex`          | `VX_TEX_WRAP_BORDER` + the `VX_DCR_TEX_BORDER` colour                        | **Yes**                  |
 | Mirror-clamp wraps (`MIRROR_CLAMP*`)         | —                    | `vp_vx_wrap` `default:` → CLAMP                                              | **No** — silent collapse |
 | Anisotropic filtering                        | —                    | `max_anisotropy` never read; the min/mag tap is used                         | **No** — silent collapse |
-| NPOT dimensions                              | SW sampler           | `GFX_SW_TEX_FILTER_NPOT` routes the sample to SW, draw stays on device       | **Yes** — routed         |
-| 3D / cube / cube-array / 2D-array            | SW sampler           | `emit_tex_3d` / `_cube` / `_cube_array` / `_array`                           | **Yes** — routed         |
+| NPOT dimensions                              | FF `vx_tex`          | `VX_DCR_TEX_DIM`; the unit addresses in texel space                          | **Yes**                  |
+| 1D / 2D array, cube                          | FF `vx_tex` or SW    | the layer (cube: face) rides the operand; the descriptor picks the arm       | **Yes**                  |
+| 3D / cube-array                              | SW sampler           | `emit_tex_3d` / `_cube_array`                                                | **Yes** — routed         |
 | Shadow (compare) samplers, incl. array/cube  | SW sampler           | `emit_tex_shadow*` with the captured compare func                            | **Yes** — routed         |
 | `texelFetch` (`txf`), int and float dests    | SW sampler           | `gfx_tex_fetch_{i32,f32,array_f32}`                                          | **Yes** — routed         |
 | `textureSize` (`txs`)                        | descriptor read      | `emit_tex_size` (3rd component = layers / cube count / slices)               | **Yes**                  |
-| `textureGather` (`tg4`, + offset/compare)    | SW sampler           | `gfx_tex_gather*_sw`; refused on a cube sampler                              | **Yes** — routed (cube gated) |
+| `textureGather` (`tg4`, + offset/compare)    | FF `vx_tex` or SW    | the unit's gather for 2D/array colour; cube and compare gathers in software | **Yes**                  |
 | Integer textures (int8 RGBA)                 | SW fetch             | stored and fetched as integers, no unorm normalisation                       | **Yes**                  |
 | Float formats (R16F/RG16F/RGBA16F/R32F/RG32F/RGBA32F) | SW sample   | uploaded verbatim, sampled as floats through the f32 scratch slot            | **Yes**                  |
 | Depth formats (D32F/D16, packed Z24S8)       | SW sample            | depth aspect extracted/converted to f32 on upload                            | **Yes**                  |
@@ -955,7 +1406,7 @@ The on-device setup/binning front end
 | Off-screen after viewport clamp                  | n/a                     | empty bbox → primitive skipped                                                                                       | **Yes** — gated          |
 | Near-plane intersection (w → 0)                  | device clip             | `clip_near` in `setup_k` before any divide by w                                                                      | **Yes**                  |
 | Vulkan y-flip viewport / depth range / clip-Z    | device setup            | the app's viewport transform, `minz/maxz`, and the `[0,w]` `halfz` convention ride `pipe_arg_t`; the face-cull sign follows the flipped winding | **Yes**  |
-| Triangle strips / fans, primitive restart        | host index translation  | rebuilt as a triangle list before the draw (§3.1)                                                                    | **Yes**                  |
+| Triangle strips / fans, primitive restart        | device input assembly   | the VS assembles from the index buffer in place; `ia_k` finds restart runs (§3.1)                                    | **Yes**                  |
 | Lines / points                                   | not wired               | eligibility gate → llvmpipe                                                                                          | **Yes** — gated          |
 | Framebuffer width/height > 65535                 | scissor packs 16 bits   | not checked — DCR wraps silently                                                                                     | **No** — silent overflow |
 | Per-draw primitives > 2^20 (post-clip)           | 20-bit sort key         | not checked — key wraps silently                                                                                     | **No** — silent overflow |

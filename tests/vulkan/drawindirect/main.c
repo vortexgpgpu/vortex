@@ -18,10 +18,30 @@
  *
  * Both are compared against a direct draw that is itself checked for having
  * drawn something. Two paths that agree on an empty image would otherwise pass.
+ *
+ * vkCmdDrawIndirectCount reads the draw count from a second buffer, capped by
+ * maxDrawCount. The buffer holds three commands, the third a triangle between
+ * the other two. A count of 1 must draw the left triangle alone, a count of 5
+ * under a maximum of 2 the left and right ones and not the third, and the same
+ * count under a maximum of 3 all three -- which shows the third is visible, so
+ * the second draw really tested the cap.
+ *
+ * vkCmdDrawIndirectByteCountEXT takes its vertex count from a transform
+ * feedback counter: (counter - counterOffset) / vertexStride. Six vertices are
+ * captured under rasterizer discard, 16 bytes each, and End saves the 96-byte
+ * counter at offset 4 of a counter buffer. A byte-count draw with counterOffset
+ * 41 and vertexStride 15 then draws (96 - 41) / 15 = 3 vertices -- the left
+ * triangle alone, while ignoring counterOffset would draw both. The capture
+ * itself and the counter are checked too. A second byte-count draw over the
+ * same counter, counterOffset 0 and vertexStride 16, draws all 6 vertices: both
+ * triangles. With BYTECOUNT_BOUND=3 the driver sizes its device draw for 3
+ * vertices, so the device draws the left triangle and the host the right one
+ * from the counter.
  */
 
 #include <vulkan/vulkan.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,13 +117,14 @@ int
 main(int argc, char **argv)
 {
    const char *vs_path = (argc > 1) ? argv[1] : "drawindirect.vert.spv";
-   const char *fs_path = (argc > 2) ? argv[2] : "drawindirect.frag.spv";
+   const char *xvs_path = (argc > 2) ? argv[2] : "drawindirect_xfb.vert.spv";
+   const char *fs_path = (argc > 3) ? argv[3] : "drawindirect.frag.spv";
 
    /* --- instance / device / queue --------------------------------- */
    VkApplicationInfo app = {
       .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
       .pApplicationName = "vortexpipe-drawindirect",
-      .apiVersion = VK_API_VERSION_1_1,
+      .apiVersion = VK_API_VERSION_1_2,
    };
    VkInstanceCreateInfo ici = {
       .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -131,14 +152,50 @@ main(int argc, char **argv)
    free(qfp);
    if (qf == UINT32_MAX) { fprintf(stderr, "FAILED: no graphics queue\n"); return 1; }
 
+   VkPhysicalDeviceTransformFeedbackFeaturesEXT fxfb = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT,
+   };
+   VkPhysicalDeviceVulkan12Features f12 = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &fxfb,
+   };
+   VkPhysicalDeviceFeatures2 f2 = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12,
+   };
+   vkGetPhysicalDeviceFeatures2(pd, &f2);
+   if (!f12.drawIndirectCount) {
+      fprintf(stderr, "FAILED: drawIndirectCount not advertised\n");
+      return 1;
+   }
+   VkPhysicalDeviceTransformFeedbackPropertiesEXT pxfb = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT,
+   };
+   VkPhysicalDeviceProperties2 p2 = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pxfb,
+   };
+   vkGetPhysicalDeviceProperties2(pd, &p2);
+   if (!fxfb.transformFeedback || !pxfb.transformFeedbackDraw) {
+      fprintf(stderr, "FAILED: transformFeedback / transformFeedbackDraw not advertised\n");
+      return 1;
+   }
+   VkPhysicalDeviceTransformFeedbackFeaturesEXT wantxfb = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT,
+      .transformFeedback = VK_TRUE,
+   };
+   VkPhysicalDeviceVulkan12Features want12 = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &wantxfb,
+      .drawIndirectCount = VK_TRUE,
+   };
+   const char *dev_ext = VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME;
+
    float prio = 1.0f;
    VkDeviceQueueCreateInfo qci = {
       .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
       .queueFamilyIndex = qf, .queueCount = 1, .pQueuePriorities = &prio,
    };
    VkDeviceCreateInfo dci = {
-      .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+      .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &want12,
       .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci,
+      .enabledExtensionCount = 1, .ppEnabledExtensionNames = &dev_ext,
    };
    VkDevice dev;
    CHECK(vkCreateDevice(pd, &dci, NULL, &dev));
@@ -238,9 +295,18 @@ main(int argc, char **argv)
    /* --- the indirect command buffer -------------------------------- */
    /* Two commands, so the offset argument is exercised as well as the
     * contents: a driver that always reads offset zero fails the second. */
-   VkDrawIndirectCommand icmds[2] = {
-      { .vertexCount = 3, .instanceCount = 1, .firstVertex = 0, .firstInstance = 0 },
-      { .vertexCount = 3, .instanceCount = 1, .firstVertex = 3, .firstInstance = 0 },
+   /* The draw counts follow the two commands: 1, then 5 (more than the
+    * buffer holds, which maxDrawCount has to cap). */
+   struct icmd_buf {
+      VkDrawIndirectCommand cmd[3];
+      uint32_t count[2];
+   } icmds = {
+      .cmd = {
+         { .vertexCount = 3, .instanceCount = 1, .firstVertex = 0, .firstInstance = 0 },
+         { .vertexCount = 3, .instanceCount = 1, .firstVertex = 3, .firstInstance = 0 },
+         { .vertexCount = 3, .instanceCount = 1, .firstVertex = 6, .firstInstance = 0 },
+      },
+      .count = { 1, 5 },
    };
    VkBufferCreateInfo ibci = {
       .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -263,14 +329,62 @@ main(int argc, char **argv)
    CHECK(vkBindBufferMemory(dev, ibuf, imem2, 0));
    void *ip;
    CHECK(vkMapMemory(dev, imem2, 0, sizeof(icmds), 0, &ip));
-   memcpy(ip, icmds, sizeof(icmds));
+   memcpy(ip, &icmds, sizeof(icmds));
    vkUnmapMemory(dev, imem2);
+
+   /* --- capture + counter buffers ------------------------------------ */
+   const VkDeviceSize xfb_bytes = 256, ctr_bytes = 16;
+   VkBuffer xbuf, cbuf;
+   VkDeviceMemory xmem, cmem;
+   uint8_t *xmap, *cmap;
+   {
+      const VkBufferUsageFlags use[2] = {
+         VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT,
+         VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT |
+            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+      };
+      const VkDeviceSize size[2] = { xfb_bytes, ctr_bytes };
+      VkBuffer *b[2] = { &xbuf, &cbuf };
+      VkDeviceMemory *m[2] = { &xmem, &cmem };
+      uint8_t **map[2] = { &xmap, &cmap };
+      for (unsigned k = 0; k < 2; k++) {
+         VkBufferCreateInfo xbci = {
+            .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size[k], .usage = use[k],
+         };
+         CHECK(vkCreateBuffer(dev, &xbci, NULL, b[k]));
+         VkMemoryRequirements xmr;
+         vkGetBufferMemoryRequirements(dev, *b[k], &xmr);
+         VkMemoryAllocateInfo xmai = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = xmr.size,
+            .memoryTypeIndex = find_mem(&mp, xmr.memoryTypeBits,
+               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT),
+         };
+         CHECK(vkAllocateMemory(dev, &xmai, NULL, m[k]));
+         CHECK(vkBindBufferMemory(dev, *b[k], *m[k], 0));
+         CHECK(vkMapMemory(dev, *m[k], 0, size[k], 0, (void **)map[k]));
+         memset(*map[k], 0, size[k]);
+      }
+   }
+   PFN_vkCmdBindTransformFeedbackBuffersEXT bind_xfb = (PFN_vkCmdBindTransformFeedbackBuffersEXT)
+      vkGetDeviceProcAddr(dev, "vkCmdBindTransformFeedbackBuffersEXT");
+   PFN_vkCmdBeginTransformFeedbackEXT begin_xfb = (PFN_vkCmdBeginTransformFeedbackEXT)
+      vkGetDeviceProcAddr(dev, "vkCmdBeginTransformFeedbackEXT");
+   PFN_vkCmdEndTransformFeedbackEXT end_xfb = (PFN_vkCmdEndTransformFeedbackEXT)
+      vkGetDeviceProcAddr(dev, "vkCmdEndTransformFeedbackEXT");
+   PFN_vkCmdDrawIndirectByteCountEXT draw_byte_count = (PFN_vkCmdDrawIndirectByteCountEXT)
+      vkGetDeviceProcAddr(dev, "vkCmdDrawIndirectByteCountEXT");
+   if (!bind_xfb || !begin_xfb || !end_xfb || !draw_byte_count) {
+      fprintf(stderr, "FAILED: transform-feedback entry points missing\n");
+      return 1;
+   }
 
    /* --- pipeline --------------------------------------------------- */
    VkShaderModule vs = load_module(dev, vs_path);
    if (!vs) return 1;
    VkShaderModule fs = load_module(dev, fs_path);
    if (!fs) return 1;
+   VkShaderModule xvs = load_module(dev, xvs_path);
+   if (!xvs) return 1;
 
    VkPipelineLayoutCreateInfo plci = {
       .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
@@ -326,6 +440,12 @@ main(int argc, char **argv)
    };
    VkPipeline pipe;
    CHECK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpci, NULL, &pipe));
+   /* The capture: the same draw state, its vertex stage capturing, nothing
+    * rasterized. */
+   stages[0].module = xvs;
+   rs.rasterizerDiscardEnable = VK_TRUE;
+   VkPipeline xpipe;
+   CHECK(vkCreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &gpci, NULL, &xpipe));
 
    VkCommandPoolCreateInfo cmpci = {
       .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -364,22 +484,53 @@ main(int argc, char **argv)
    };
 
    /* Four passes: direct and indirect for each of the two triangles. `which`
-    * selects the triangle, `indirect` the path that asks for it. */
-   static uint8_t shot[4][WIDTH * HEIGHT * 4];
-   for (uint32_t pass = 0; pass < 4; pass++) {
-      const uint32_t which = pass / 2;
+    * selects the triangle, `indirect` the path that asks for it. Passes 4-6
+    * are the indirect-count draws: count 1 and count 5 under a maximum of 2,
+    * then count 5 under a maximum of 3. Pass 7 captures, then draws by byte
+    * count; pass 8 draws by byte count again, every captured vertex. */
+   static uint8_t shot[9][WIDTH * HEIGHT * 4];
+   for (uint32_t pass = 0; pass < 9; pass++) {
+      const uint32_t which = (pass / 2) & 1u;
       const bool indirect = (pass % 2) != 0;
 
       CHECK(vkBeginCommandBuffer(cmd, &cbbi));
+      if (pass == 7) {
+         /* Capture vertices 0-5 and save the counter at offset 4, then make
+          * it visible to the byte-count draw's indirect read. */
+         const VkDeviceSize xoff = 0, xsize = xfb_bytes, coff = 4;
+         vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
+         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, xpipe);
+         bind_xfb(cmd, 0, 1, &xbuf, &xoff, &xsize);
+         begin_xfb(cmd, 0, 0, NULL, NULL);
+         vkCmdDraw(cmd, 6, 1, 0, 0);
+         end_xfb(cmd, 0, 1, &cbuf, &coff);
+         vkCmdEndRenderPass(cmd);
+         VkMemoryBarrier mb = {
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT,
+            .dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT,
+         };
+         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT,
+                              VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+      }
       vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
       vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-      if (indirect) {
+      if (pass == 7) {
+         draw_byte_count(cmd, 1, 0, cbuf, 4, 41, 15);
+      } else if (pass == 8) {
+         draw_byte_count(cmd, 1, 0, cbuf, 4, 0, 16);
+      } else if (pass >= 4) {
+         vkCmdDrawIndirectCount(cmd, ibuf, 0, ibuf,
+                                offsetof(struct icmd_buf, count) +
+                                   (pass == 4 ? 0 : 1) * sizeof(uint32_t),
+                                pass == 6 ? 3 : 2, sizeof(VkDrawIndirectCommand));
+      } else if (indirect) {
          vkCmdDrawIndirect(cmd, ibuf,
                            (VkDeviceSize)which * sizeof(VkDrawIndirectCommand),
                            1, sizeof(VkDrawIndirectCommand));
       } else {
-         vkCmdDraw(cmd, icmds[which].vertexCount, icmds[which].instanceCount,
-                   icmds[which].firstVertex, icmds[which].firstInstance);
+         vkCmdDraw(cmd, icmds.cmd[which].vertexCount, icmds.cmd[which].instanceCount,
+                   icmds.cmd[which].firstVertex, icmds.cmd[which].firstInstance);
       }
       vkCmdEndRenderPass(cmd);
       vkCmdCopyImageToBuffer(cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -404,13 +555,13 @@ main(int argc, char **argv)
        * two paths agreeing on an empty image is not agreement. */
       if (cov == 0) {
          printf("firstVertex=%u: FAIL  the direct draw covered no pixels\n",
-                icmds[which].firstVertex);
+                icmds.cmd[which].firstVertex);
          failed++;
          continue;
       }
       bool same = memcmp(direct, ind, (size_t)WIDTH * HEIGHT * 4) == 0;
       printf("firstVertex=%u: %s  direct covered %u px, indirect %u px\n",
-             icmds[which].firstVertex, same ? "pass" : "FAIL",
+             icmds.cmd[which].firstVertex, same ? "pass" : "FAIL",
              cov, count_covered(ind));
       if (!same) failed++;
    }
@@ -424,9 +575,57 @@ main(int argc, char **argv)
       failed++;
    }
 
+   /* Count 1 draws the left triangle alone; count 5 under a maximum of 2
+    * draws both, which do not overlap, so their union is the channel max. */
+   static uint8_t both[WIDTH * HEIGHT * 4];
+   for (size_t i = 0; i < sizeof(both); i++)
+      both[i] = shot[0][i] > shot[2][i] ? shot[0][i] : shot[2][i];
+   const bool count1 = memcmp(shot[4], shot[0], sizeof(both)) == 0;
+   const bool count5 = memcmp(shot[5], both, sizeof(both)) == 0;
+   const bool third  = count_covered(shot[6]) > count_covered(both);
+   printf("indirect count 1 of max 2: %s  covered %u px (left triangle %u px)\n",
+          count1 ? "pass" : "FAIL", count_covered(shot[4]), count_covered(shot[0]));
+   printf("indirect count 5 of max 2: %s  covered %u px (both triangles %u px)\n",
+          count5 ? "pass" : "FAIL", count_covered(shot[5]), count_covered(both));
+   printf("indirect count 5 of max 3: %s  covered %u px (more than %u)\n",
+          third ? "pass" : "FAIL", count_covered(shot[6]), count_covered(both));
+   failed += !count1 + !count5 + !third;
+
+   /* The capture holds vertices 0-5 as the shader positioned them, the
+    * counter their 96 bytes, and the byte-count draw the left triangle. */
+   static const float pos[6][2] = {
+      { -0.9f, -0.9f }, { -0.1f, -0.9f }, { -0.5f, 0.9f },
+      {  0.1f, -0.9f }, {  0.9f, -0.9f }, {  0.5f, 0.9f },
+   };
+   bool cap_ok = true;
+   for (unsigned v = 0; v < 6; v++) {
+      const float want[4] = { pos[v][0], pos[v][1], 0.0f, 1.0f };
+      cap_ok &= memcmp(xmap + v * 16u, want, sizeof want) == 0;
+   }
+   for (unsigned b = 96; b < xfb_bytes; b++) {
+      cap_ok &= xmap[b] == 0;
+   }
+   uint32_t ctr = 0;
+   memcpy(&ctr, cmap + 4, 4);
+   const bool byte_count = memcmp(shot[7], shot[0], sizeof(both)) == 0;
+   printf("captured 6 vertices: %s  counter %u (want 96)\n",
+          cap_ok && ctr == 96u ? "pass" : "FAIL", ctr);
+   printf("byte count (96 - 41) / 15 = 3 vertices: %s  covered %u px (left triangle %u px)\n",
+          byte_count ? "pass" : "FAIL", count_covered(shot[7]), count_covered(shot[0]));
+   const bool byte_count_all = memcmp(shot[8], both, sizeof(both)) == 0;
+   printf("byte count 96 / 16 = 6 vertices: %s  covered %u px (both triangles %u px)\n",
+          byte_count_all ? "pass" : "FAIL", count_covered(shot[8]), count_covered(both));
+   failed += !(cap_ok && ctr == 96u) + !byte_count + !byte_count_all;
+
    /* cleanup (best-effort; a smoke test exits anyway) */
    vkDestroyCommandPool(dev, cp, NULL);
    vkDestroyPipeline(dev, pipe, NULL);
+   vkDestroyPipeline(dev, xpipe, NULL);
+   vkDestroyShaderModule(dev, xvs, NULL);
+   vkFreeMemory(dev, xmem, NULL);
+   vkDestroyBuffer(dev, xbuf, NULL);
+   vkFreeMemory(dev, cmem, NULL);
+   vkDestroyBuffer(dev, cbuf, NULL);
    vkDestroyPipelineLayout(dev, pl, NULL);
    vkDestroyShaderModule(dev, fs, NULL);
    vkDestroyShaderModule(dev, vs, NULL);
@@ -446,6 +645,8 @@ main(int argc, char **argv)
       printf("FAILED (%u check(s))\n", failed);
       return 1;
    }
-   printf("PASSED (indirect draws match their direct twins, both triangles)\n");
+   printf("PASSED (indirect draws match their direct twins, both triangles; "
+          "indirect-count draws respect the count and maxDrawCount; the byte-count "
+          "draw honours counterOffset)\n");
    return 0;
 }

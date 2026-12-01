@@ -1,9 +1,10 @@
-# Graphics Hardware Stack (RASTER / TEX / OM) — Design
+# Graphics Hardware Stack (RASTER / GEOM / TEX / OM) — Design
 
 **Scope:** the Vortex graphics fixed-function (FF) hardware — the
-rasterizer (RASTER), the texture sampler (TEX), and the output-merger /
-ROP (OM) — plus the SIMT-side plumbing that binds them (the fragment
-dispatch path and the shared graphics register window). Covers the RTL
+rasterizer (RASTER) and its optional geometry front end (GEOM), the texture
+sampler (TEX), and the output-merger / ROP (OM) — plus the SIMT-side plumbing
+that binds them (the fragment dispatch path and the shared graphics register
+window). Covers the RTL
 ([`hw/rtl/raster/`](../../hw/rtl/raster/), [`hw/rtl/tex/`](../../hw/rtl/tex/),
 [`hw/rtl/om/`](../../hw/rtl/om/), [`hw/rtl/VX_graphics.sv`](../../hw/rtl/VX_graphics.sv)),
 the SimX models ([`sim/simx/raster/`](../../sim/simx/raster/),
@@ -18,7 +19,9 @@ lowering, `vkCmdDraw` flow) is documented in
 [`vortexpipe_architecture.md`](vortexpipe_architecture.md). The rasterizer
 deep-dive — buffer ABI and memory layout, binning, DCR reference, fetch
 engine, walker stages, parallelism, and the CTA-dispatch hook — is
-[`rasterizer_architecture.md`](rasterizer_architecture.md); the output-merger
+[`rasterizer_architecture.md`](rasterizer_architecture.md); the geometry front
+end that can replace the SIMT setup and binning kernels is
+[`geometry_pipeline_architecture.md`](geometry_pipeline_architecture.md); the output-merger
 deep-dive — export ISA/aperture ABI, steer/ingress transport, ROP pipeline,
 ocache interface, and ordering — is
 [`output_merger_architecture.md`](output_merger_architecture.md); the
@@ -29,9 +32,26 @@ ray-tracing deep-dive — `vx_rt_*` ISA/hit-window ABI, the async traversal
 microarchitecture, the candidate-return proceed loop, CW-BVH format, and
 scaling — is [`ray_tracing_architecture.md`](ray_tracing_architecture.md).
 
-The three units are RISC-V ISA extensions under `custom1` (`INST_EXT2 =
-0x2B`), advertised via `MISA` bits TEX=6, RASTER=7, OM=8, each gated by
-`VX_CFG_EXT_{TEX,RASTER,OM}_ENABLE`.
+The units are RISC-V ISA extensions under `custom1` (`INST_EXT2 = 0x2B`),
+each advertised by a misa extension bit (`VX_CAPS_ISA_FLAGS` bit 32 + n,
+`VX_ISA_EXT_*` in [`vortex2.h`](../../sw/runtime/include/vortex2.h)) and gated
+by its build knob. Each of GEOM, RASTER, TEX and OM can be built without the
+others, except that GEOM requires RASTER (and early-Z needs RASTER and OM);
+the driver reads the bits and takes the software path for a missing feature.
+
+| bit | feature | knob |
+|---|---|---|
+| 6 | TEX | `VX_CFG_EXT_TEX_ENABLE` |
+| 7 | RASTER | `VX_CFG_EXT_RASTER_ENABLE` |
+| 8 | OM | `VX_CFG_EXT_OM_ENABLE` |
+| 11 | RTU ([ray tracing](ray_tracing_architecture.md)) | `VX_CFG_EXT_RTU_ENABLE` |
+| 18 | OM_SRGB — the merger's sRGB conversion | `VX_CFG_EXT_OM_SRGB_ENABLE` (on with OM) |
+| 19 | TEX_FMT — the texture format extension | `VX_CFG_EXT_TEX_FMT_ENABLE` (with TEX) |
+| 20 | TEX_BPTC — BC6H/BC7 decoders | `VX_CFG_TEX_FMT_BPTC_ENABLE` (with TEX_FMT) |
+| 21 | GEOM — the geometry front end | `VX_CFG_EXT_GEOM_ENABLE` (requires RASTER) |
+| 22 | TEX_DESC — descriptor-mode TEX | `VX_CFG_EXT_TEX_DESC_ENABLE` (with TEX_FMT; XLEN 32 only) |
+
+Bits 23 and above are not assigned by this RTL.
 
 ---
 
@@ -52,11 +72,14 @@ arbiters, cores, caches, and DCR fan-out.
 
 ![Graphics fixed-function pipeline](../assets/img/gfx_hw_pipeline.svg)
 
-The on-device front end bin-sorts primitives and programs the RASTER DCRs;
-the covered-quad stamp rides the launch into the FS; the texel returns in a
-scoreboarded register; the OM export is a posted aperture store; and early-Z
-reads committed depth back through the coherent ocache. Per-unit deep dives:
+The on-device front end (or, with GEOM, the raster engine itself) sets up
+and bin-sorts primitives and programs the RASTER DCRs; the covered-quad stamp
+rides the launch into the FS; the texel returns in a scoreboarded register; the
+FS brackets its export with the per-core primitive-order merge; the OM export
+is a posted aperture store; and early-Z reads committed depth back through the
+coherent ocache. Per-unit deep dives:
 [`rasterizer_architecture.md`](rasterizer_architecture.md),
+[`geometry_pipeline_architecture.md`](geometry_pipeline_architecture.md),
 [`texture_sampler_architecture.md`](texture_sampler_architecture.md),
 [`output_merger_architecture.md`](output_merger_architecture.md).
 
@@ -70,38 +93,51 @@ been **retired** in favor of this push/launch path (§4).
 
 - **Opcodes** (all under `custom1 = 0x2B`), decoded by funct3 in
   [`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv):
+  - `vx_tex_cmp` — funct3=1, R4-type: depth-compare sample; u/v (with the
+    layer and level above the coordinates) and the f32 reference in
+    registers, the PCF result in rd.
   - `vx_om_export` — funct3=3, R4-type: fragment export to the OM aperture.
+  - `vx_frag_order_wait` / `vx_frag_order_release` — funct3=4, funct2 0 / 1:
+    the per-core primitive-order merge (RASTER builds;
+    [rasterizer §9.5](rasterizer_architecture.md#95-primitive-order-merge--vx_frag_order)).
   - `vx_tex` — funct3=5, R4-type: texture sample; u/v/lod in registers, texel in rd.
   - funct3=6 and funct3=7 belong to the **RTU** (the hit-window reads
     `CB_RET`/`GETWF`/`GETW`, and `vx_rt_wtrace`/`vx_rt_wait`) — the graphics
     `SETW`/`GETW` window ops are retired; see
     [`ray_tracing_architecture.md`](ray_tracing_architecture.md).
-  - RASTER has **no kernel op** in v2 — the raster engine launches the
-    fragment shader (push); there is no shader-issued raster instruction.
+  - RASTER has **no fetch op** — the raster engine launches the fragment
+    shader (push); the shader's only raster-side ops are the merge's wait and
+    release.
 - **Kernel intrinsics**
   ([`sw/kernel/include/vx_graphics.h`](../../sw/kernel/include/vx_graphics.h)):
-  `vx_om_export(...)`, `vx_tex(...)`, and the fragment-stamp readers
-  `vx_frag_load` / `vx_frag_pos` / `vx_frag_pid` — the FS reads its stamp
-  straight out of the warp's launch registers via the `FRAG_POS`/`FRAG_PID`
-  CSRs; no window op and no memory traffic.
+  `vx_om_export(...)`, `vx_tex(...)`, `vx_tex_cmp(...)`,
+  `vx_frag_order_wait/release()`, and the fragment-stamp readers
+  `vx_frag_load` / `vx_frag_pos` / `vx_frag_pid` / `vx_frag_mask` — the FS
+  reads its stamp straight out of the warp's launch registers via the
+  `FRAG_POS`/`FRAG_PID`/`FRAG_MASK` CSRs; no window op and no memory traffic.
 - **DCR state** ([`VX_types.toml`](../../VX_types.toml)):
-  - **TEX** `0x040–0x056`: per-stage addr / logdim / format / filter / wrap,
-    the per-level `MIPOFF` byte-offset table, and the `BORDER` colour a
-    `CLAMP_TO_BORDER` tap returns.
-  - **RASTER** `0x060–0x069`: tbuf/pbuf addrs+stride, tile_count, scissor,
-    and the fragment-shader launch descriptor `FRAG_ENTRY_LO/HI`
+  - **TEX** `0x040–0x058`: per-stage addr / dim / format / filter (with the
+    reduction and compare fields) / wrap, the per-level `MIPOFF` byte-offset
+    table, the `BORDER` colour a `CLAMP_TO_BORDER` tap returns, the array
+    `LAYER_STRIDE` and (TEX_FMT) the canonical `LAYOUT`.
+  - **RASTER** `0x060–0x06A`: tbuf/pbuf addrs+stride, tile_count, scissor,
+    the fragment-shader launch descriptor `FRAG_ENTRY_LO/HI`
     (0x066/0x067), `FRAG_PARAM_LO/HI` (0x068/0x069) — the CP/runtime writes
-    these so the raster engine can launch the FS with no host round-trip
-    (full register reference in
+    these so the raster engine can launch the FS with no host round-trip —
+    and `SAMPLES` (0x06A) for 4× MSAA (full register reference in
     [`rasterizer_architecture.md`](rasterizer_architecture.md) §4).
-  - **OM** `0x080–0x097`: color/depth buffer addrs + pitches, depth
+  - **GEOM** `0x0B0–0x0B1`: `GEOM_ARG_LO/HI`, the pass descriptor's address;
+    non-zero at the frame kick selects the geometry front end.
+  - **OM** `0x080–0x09E`: color/depth buffer addrs + pitches, depth
     func/writemask, full stencil state, blend mode/func/const, logic-op,
     `EARLYZ_SAFE` (0x092) — the per-draw gate that arms early-Z — the
     aperture geometry (`APERTURE_{XBITS, YBITS, RECORD_SHIFT, DEPTH_ONLY}`),
-    and `RT_SELECT` (0x097), which names the colour attachment the
-    per-attachment registers program (`VX_OM_MAX_RT` banks — MRT). The OM
-    carries **no CSRs**: per-export state (the attachment index, the face)
-    rides the aperture address.
+    `RT_SELECT` (0x097), which names the colour attachment the
+    per-attachment registers program (`VX_OM_MAX_RT` = 8 banks — MRT), the
+    depth and colour formats, occlusion counting (`OCC_CTRL`/`OCC_COUNT`),
+    and `SAMPLES` with the per-attachment sample strides. The OM carries
+    **no CSRs**: per-export state (the attachment index, the face, the
+    sample) rides the aperture address or the pair's depth word.
   DCRs are broadcast to all cluster instances; each raster instance
   self-selects its tile stripe by `INSTANCE_IDX`.
 - **Perf** MPM classes RASTER=12, TEX=13, OM=14, RTU=15 (ray tracing, see
@@ -137,26 +173,44 @@ The math path fetches its bin stripe (`VX_raster_mem` via rcache, striped by
 triangle (no cracks, no double-cover). The dispatch path then runs optional
 early-Z (`VX_raster_earlyz`, §5), compacts sparse quads into dense fragment
 waves (`VX_raster_packer`), and launches each wave as one 1-warp fragment
-CTA (`VX_raster_launch`, §4). The old per-core pull consumer
-(`VX_raster_unit`) and window dispatcher (`VX_raster_dispatch`) are
-**removed**. Full fetch/walk/launch microarchitecture, the fill-rule
+CTA (`VX_raster_launch`, §4). Under 4× MSAA (`RASTER_SAMPLES`) the walk
+tests every sample and each pixel carries its sample mask. The old per-core
+pull consumer (`VX_raster_unit`) and window dispatcher (`VX_raster_dispatch`)
+are **removed**. Full fetch/walk/launch microarchitecture, the fill-rule
 derivation, and the parallelism model are in
 [`rasterizer_architecture.md`](rasterizer_architecture.md).
+
+**GEOM** (`VX_raster_geom`, inside each raster engine): with
+`VX_CFG_EXT_GEOM_ENABLE` and a non-zero `GEOM_ARG` at the frame kick, the engine
+fetches the pass's vertex records itself, clips and sets up each primitive
+(modulo-scheduled IEEE binary32 pipelines, bit-exact with the SIMT setup),
+writes the records the fragment shader reads, and hands each record to the walk
+in primitive order — in place of the `setup_k` / `binning_k` launches and the
+tile buffer. Its loads and acknowledged record writes use an L2 port of their
+own. See [`geometry_pipeline_architecture.md`](geometry_pipeline_architecture.md).
 
 ### 3.2 TEX ([`hw/rtl/tex/`](../../hw/rtl/tex/))
 
 **Socket-resident**: a per-core SFU PE (`VX_tex_unit`, outstanding-op tag
 store) fans into the socket sampler (`VX_tex_core`) over `VX_tex_bus_arb`,
 backed by a socket-private read-only tcache. The core pipeline is
-address-gen → texel fetch → pixel-format decode (7 fixed formats) →
-bilinear filter, with CLAMP/REPEAT/MIRROR/BORDER wrap — a `BORDER` tap
-returns the `TEX_BORDER` DCR colour instead of a texel. A mip-linear sample
-carries **both bracketing levels in one request** (one tap set per level)
-and lerps them by the weight in the lod operand's fraction bits — real
-trilinear in a single op. `vx_tex` otherwise takes an integer mip level; a
-lane derives it from its 2×2 quad neighbours via
-`vx_tex_auto_lod()` (helper lanes keep the derivative shuffle fed). Full
-ISA/ABI/pipeline/tcache spec in
+address-gen → texel fetch → format decode → filter, with
+CLAMP/REPEAT/MIRROR/BORDER/MIRROR_CLAMP wrap — a `BORDER` tap returns the
+`TEX_BORDER` DCR colour instead of a texel. The base unit reads 7 fixed
+formats (plus the depth formats `vx_tex_cmp` compares); the format extension
+(TEX_FMT, misa 19/20) adds a decoder at the tcache response (narrow 8/16-bit
+colour formats, BC1–BC7, half and packed float, sRGB, snorm) and a shared
+half-float wide filter. A mip-linear sample runs as **two passes** of the one
+single-level datapath, the second blending with the first's held result by the
+weight in the lod operand's fraction bits — real trilinear in a single op.
+Gather, min/max reduction, depth compare and array layers ride the same path.
+Descriptor mode (TEX_DESC, misa 22) lets a `vx_tex` name its texture by the
+warp's `VX_CSR_TEX_DESC` address instead of a DCR stage, through an 8-slot
+descriptor cache at the sampler's input, so compute and ray-tracing shaders
+reach the unit.
+`vx_tex` otherwise takes an integer mip level; a lane derives it from its 2×2
+quad neighbours via `vx_tex_auto_lod()` (helper lanes keep the derivative
+shuffle fed). Full ISA/ABI/pipeline/tcache spec in
 [`texture_sampler_architecture.md`](texture_sampler_architecture.md).
 
 ### 3.3 OM ([`hw/rtl/om/`](../../hw/rtl/om/))
@@ -165,12 +219,15 @@ The fragment export is a **posted store to a virtual aperture**
 (`vx_om_export` → 1–2 ordinary word stores tagged `is_addr_om`/`is_addr_io`
 by the LSU). The transport peels the write off the socket→L2 trunk
 (`VX_om_steer`), reconstructs `{rt, x, y, face}` and pairs colour+depth
-(`VX_om_ingress`), and arbitrates into `VX_om_core`, which runs
-depth/stencil (`VX_om_ds`) then blend (`VX_om_blend`) or logic-op
+(`VX_om_ingress`), and arbitrates into `VX_om_core` (one fragment wide),
+which runs depth/stencil (`VX_om_ds`) then blend (`VX_om_blend`) or logic-op
 (`VX_om_logic_op`) and read-modify-writes color+depth through the ocache
 (`VX_om_mem`). Colour state is **per attachment** (`VX_OM_MAX_RT` banks
 latched under `RT_SELECT`); a fragment exports once per attachment, the
-`rt` field of its aperture address selecting the bank. A **same-pixel
+attachment index riding its export. The merger handles the A8R8G8B8, sRGB
+(OM_SRGB, misa 18), R8, RG8, R5G6B5 and A1R5G5B5 colour formats and the
+D24S8, D16, S8, D32F and D32FS8 depth formats, merges one sample per export
+under 4× MSAA, and counts passing fragments for occlusion queries. A **same-pixel
 R-M-W interlock** stalls a later same-address
 fragment's read until the earlier write leaves; the OM is the
 **authoritative late-Z** even when early-Z is active. Full
@@ -184,7 +241,8 @@ export/transport/pipeline/ordering spec in
 arbiters and cores, the rcache/ocache as `VX_cache_cluster` instances
 (TEX and its tcache live in [`VX_socket.sv`](../../hw/rtl/VX_socket.sv)),
 sets each raster core's `INSTANCE_IDX`, exposes the ocache read port early-Z
-uses, and fans DCRs out per unit.
+uses, merges the geometry front ends' line ports onto their L2 port, and fans
+DCRs out per unit.
 [`VX_cluster.sv`](../../hw/rtl/VX_cluster.sv) carries the per-socket bus
 arrays, the `gfx_busy` aggregation (so the device stays busy while raster
 dispatch / packer / early-Z have work in flight), and perf aggregation.
@@ -232,8 +290,10 @@ is a **read-only** occlusion stage upstream of the shader: it evaluates each
 covered pixel's screen-space depth plane (bit-identical to the FS/OM late-Z
 math), reads committed depth through the coherent ocache, and narrows the
 coverage mask; the ROP remains the authoritative late-Z. Gated by
-`VX_CFG_RASTER_EARLYZ` (compile) + `VX_DCR_OM_EARLYZ_SAFE` (per-draw; armed
-only for monotone `LESS`/`LEQUAL` with no stencil). The stage mechanics are
+`VX_CFG_RASTER_EARLYZ_ENABLE` (compile; on wherever RASTER and OM are) +
+`VX_DCR_OM_EARLYZ_SAFE` (per-draw; armed only for monotone `LESS`/`LEQUAL`
+with no FS depth export) on a D24S8 depth attachment, per sample under 4×
+MSAA. The stage mechanics are
 in [`rasterizer_architecture.md`](rasterizer_architecture.md) §7.5; the
 **correctness argument that makes early-Z image-identical** — canonical here,
 since that doc refers back to it — follows.
@@ -266,49 +326,56 @@ primitives (`Rasterizer`, `DepthTencil`, `Blender`, `TextureSampler` from
 [`sw/common/gfx_ff_model.h`](../../sw/common/gfx_ff_model.h)). `raster_core.cpp`
 holds the producer FSM + TE/BE walker, the early-Z stage (which reads committed
 depth through the ocache it shares with the OM, behind a per-port arbiter), the
-warp packer and the fragment launch builder; `raster_unit.h` holds the stamp
-encoding a fragment launch carries and the FRAG_* CSRs decode. SimX is the **SimX-first** development + evaluation engine
+warp packer and the fragment launch builder; `raster_geom.cpp` the geometry
+front end (the SIMT setup's own source, in binary32); `raster_unit.h` holds the
+stamp encoding a fragment launch carries and the FRAG_* CSRs decode. SimX is the **SimX-first** development + evaluation engine
 and the correctness oracle; the RTL FF datapaths are built out (§7), and the
 features SimX was once alone in modelling are now built on both sides.
 
 ---
 
-## 7. State of the hardware datapaths
+## 7. Hardware datapaths and the arithmetic invariant
 
-- **RASTER** — coverage math, early-Z, packer, and fragment dispatch are in
-  RTL and exercised on rtlsim; the old pull consumer is deleted.
-- **OM / TEX** — the **fixed-point datapaths are built out in RTL** and run on
-  rtlsim (`VX_om_core`: mem-RMW → depth/stencil → blend + folded logic-op;
-  `VX_tex_core`: addr → mem → format-decode (7 formats) → bilinear; mip LOD
-  supplied per lane via `vx_tex_auto_lod`). They are **not stubs**. The features
-  that were once RTL deficits are built **and driven**: **TEX trilinear** (both
-  bracketing levels in one request), **TEX clamp-to-border** (the `BORDER` DCR
-  colour), and **OM MRT** (`VX_OM_MAX_RT` colour attachments over one shared
-  depth attachment, banked under `RT_SELECT`). The vortexpipe driver programs
-  all three — the `MIPOFF` table, the border colour, the per-attachment banks —
-  so mipmapped, bordered and multi-attachment draws run on the FF units.
-- **Conformance** — no Vulkan CTS harness on hardware yet.
+- **RASTER** — coverage math (with 4× MSAA), early-Z, packer, fragment
+  dispatch and the per-core primitive-order merge are in RTL; the old pull
+  consumer is deleted. **GEOM** replaces the SIMT setup and binning launches
+  when built and armed.
+- **TEX** — `VX_tex_core`: addr → mem (→ TEX_FMT decoder) → 8-bit filter or
+  half-float wide filter, one pass per mip level; trilinear (two passes, the
+  hold RAM), clamp-to-border (the `BORDER` DCR colour), gather, min/max
+  reduction, depth compare and array layers; mip LOD supplied per lane via
+  `vx_tex_auto_lod`.
+- **OM** — `VX_om_core`: mem-RMW → depth/stencil → blend + folded logic-op;
+  MRT (`VX_OM_MAX_RT` colour attachments over one shared depth attachment,
+  banked under `RT_SELECT`), the colour and depth formats of §3.3, sRGB,
+  per-sample merge, occlusion counting.
 
-So the critical path to FF acceleration on the U55C is now **timing
-sign-off at 300 MHz**, not building or reaching the datapaths.
+The vortexpipe driver programs all of them — the `MIPOFF` table, the border
+colour, the per-attachment banks, the formats — so mipmapped, bordered,
+multi-attachment and multisampled draws run on the FF units. The FPGA register
+cuts (`VX_CFG_TEX_XCUTS`, the RTU's `VX_CFG_RTU_RECIP_DSP_SEED`) follow the
+target: every Vivado build has them, every ASIC flow builds without them.
 
-The FF invariant holds: **no floating-point datapath inside any FF unit**
-(fixed-point, mobile-class). Anything the FF units cannot represent (exotic
-attachment formats, unrepresentable blend factors, per-sample MSAA coverage
-and its resolve) is served by the on-device SIMT software fallback
-(`sw/gfx/libgfx_sw.mk`, `gfx_sw_abi.cpp`, the `msaa_resolve_k` device
-kernel), never by the host.
+The per-fragment units are **fixed-point** (mobile-class): no floating-point
+unit inside RASTER's walk, TEX (its wide filter is integer arithmetic on
+half-float fields) or OM. The exceptions are deliberate: **GEOM** is IEEE
+binary32 because it must be bit-identical to the SIMT setup it replaces, and
+the **RTU** traverses in FP32. Anything the FF units cannot represent (exotic
+attachment formats, unrepresentable blend factors, the MSAA resolve) is served
+by the on-device SIMT software fallback (`sw/gfx/libgfx_sw.mk`,
+`gfx_sw_abi.cpp`, the `msaa_resolve_k` device kernel), never by the host.
 
 ---
 
 ## 8. Virtual memory
 
 Under `VX_CFG_VM_ENABLE` every graphics master translates: TEX through the
-socket unit MMU, RASTER and OM through the cluster unit MMU in front of the
-rcache and ocache (see
+socket unit MMU, RASTER, GEOM and OM through the cluster unit MMU in front of
+the rcache, the geometry L2 port and the ocache (see
 [`virtual_memory_subsystem.md`](virtual_memory_subsystem.md) §3.8-3.9), so the
 addresses in the TEX/RASTER/OM DCRs are ordinary device virtual addresses and
-a texture, tile, primitive, color or depth buffer needs no `VX_MEM_PHYS`. The
+a texture, tile, primitive, pass descriptor, color or depth buffer needs no
+`VX_MEM_PHYS`. The
 VM/MMU subsystem is documented in
 [`virtual_memory_subsystem.md`](virtual_memory_subsystem.md).
 
@@ -322,6 +389,7 @@ argument, the dual-path principle (FF fast path + mandatory on-device SIMT
 software fallback), and the VM tie-in. Per-unit microarchitecture lives in
 the deep-dive docs linked in the intro
 ([`rasterizer_architecture.md`](rasterizer_architecture.md),
+[`geometry_pipeline_architecture.md`](geometry_pipeline_architecture.md),
 [`texture_sampler_architecture.md`](texture_sampler_architecture.md),
 [`output_merger_architecture.md`](output_merger_architecture.md),
 [`ray_tracing_architecture.md`](ray_tracing_architecture.md)); the software

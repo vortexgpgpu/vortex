@@ -2,26 +2,16 @@
 
 // gfx_v2 fused setup -> binning front end — device kernel stages.
 //
-// Defines the two kernel entries that produce RASTER's gfx-v1 buffers: setup_k
-// (clip + triangle setup -> dense primbuf + bbox + P) and binning_k (bin-sort
-// over the dense tile grid -> tilebuf). Include from a test's kernel.cpp; the
+// Defines the kernel entries that produce RASTER's gfx-v1 buffers: setup_k
+// (clip + triangle setup -> dense primbuf + bbox + P; setup_ia_k for a draw
+// with an input assembly) and binning_k (bin-sort over the dense tile grid ->
+// tilebuf). Include from a test's kernel.cpp; the
 // test adds its own fragment/consumer kernel. Device-only (pulls vx_spawn2.h).
 
+#include <gfx_frontend_abi.h> // pipe_arg_t, PIPE_STAGE_*, PIPE_PRIM_*, setup types
+#include <gfx_prim_setup.h>   // gfx_pipe per-primitive setup (shared with the SimX model)
+#include <gfx_setup.h>        // gfx_setup::{clip_near, setup_triangle}
 #include <vx_spawn2.h>
-#include <gfx_frontend_abi.h>   // pipe_arg_t, PIPE_STAGE_*, PIPE_PRIM_*, setup types
-#include <gfx_fs_desc_abi.h>   // GFX_FS_FLAT_WORDS
-#include <gfx_setup.h>          // gfx_setup::{clip_near, setup_triangle}
-
-// The flat-varying copy in setup_k reads setup_vertex_t as words at fixed
-// indices. Pin the layout it assumes: a reordered field would otherwise carry
-// the wrong varying silently, which is the exact failure class flat varyings
-// were losing to before they were carried at all.
-static_assert(offsetof(setup_vertex_t, color)    ==  4 * sizeof(uint32_t),
-              "flat copy assumes color at word 4");
-static_assert(offsetof(setup_vertex_t, texcoord) ==  8 * sizeof(uint32_t),
-              "flat copy assumes texcoord at word 8");
-static_assert(offsetof(setup_vertex_t, varying2) == 10 * sizeof(uint32_t),
-              "flat copy assumes varying2 at word 10");
 
 // Coarse bin granularity the front end bins at (= VX_CFG_RASTER_BIN_LOG_SIZE,
 // supplied as a -D in the kernel build; fallback for standalone include).
@@ -31,102 +21,123 @@ static_assert(offsetof(setup_vertex_t, varying2) == 10 * sizeof(uint32_t),
 #ifndef PIPE_BIN_LOG
 #define PIPE_BIN_LOG   VX_CFG_RASTER_BIN_LOG_SIZE
 #endif
+// setup_triangle bounds its edges over the bins this binning emits.
+static_assert(PIPE_BIN_LOG == SETUP_RASTER_BIN_LOG, "setup edge bound and binning disagree on the bin size");
 
 namespace gfx_pipe {
-
-using gfx_setup::rast_prim_t;
-using gfx_setup::setup_triangle;
-using gfx_setup::clip_near;
-using vortex::graphics::rast_bin_header_t;
-
-static inline uint32_t pipe_umin(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
 static inline void pipe_bin_range(const setup_bbox_t& p, int& bL, int& bR, int& bT, int& bB) {
   bL = p.bbL >> PIPE_BIN_LOG; bR = (p.bbR - 1) >> PIPE_BIN_LOG;
   bT = p.bbT >> PIPE_BIN_LOG; bB = (p.bbB - 1) >> PIPE_BIN_LOG;
 }
 
-// Clip + setup for one triangle, kept out-of-line so the FP math does not bloat
-// the entry (the merged 9-stage function otherwise overruns the uniform pass).
-static uint32_t __attribute__((noinline))
-pipe_clip_and_setup(const setup_vertex_t* v, int W, int H, uint32_t cull_mode,
-                    const setup_viewport_t* vp,
-                    rast_prim_t* prim_out, setup_bbox_t* bbox_out) {
-  clip_tri_t sub[SETUP_MAX_SUB];
-  // The near plane the clip uses and the depth range setup maps onto have to
-  // come from the same convention, so both read it off the bound viewport.
-  int ns = clip_near(v[0], v[1], v[2], sub, vp && vp->halfz);
+// The per-primitive fetch helpers (gfx_prim_setup.h, shared with the SimX model
+// of the fixed-function front end) read device memory through plain pointers.
+struct pipe_dev_mem {
+  template <typename T>
+  using ptr = const T *;
+  template <typename T>
+  static inline __attribute__((always_inline)) const T *cast(uint64_t a) {
+    return reinterpret_cast<const T *>(a);
+  }
+  template <typename T, typename U>
+  static inline __attribute__((always_inline)) const T *recast(const U *p) {
+    return reinterpret_cast<const T *>(p);
+  }
+  template <typename T>
+  static inline __attribute__((always_inline)) const T *null() {
+    return nullptr;
+  }
+  template <typename T>
+  static inline __attribute__((always_inline)) bool nonnull(const T *p) {
+    return p != nullptr;
+  }
+  template <typename T>
+  static inline __attribute__((always_inline)) const T *at(const T *p, size_t i) {
+    return p + i;
+  }
+  static inline __attribute__((always_inline)) uint32_t count(uint64_t a) {
+    return *reinterpret_cast<const volatile uint32_t *>(a);
+  }
+  static inline __attribute__((always_inline)) const setup_vp_slot_t *vp_slot(const pipe_arg_t *arg,
+                                                                              uint32_t i) {
+    return reinterpret_cast<const setup_vp_slot_t *>(arg->vp_table_addr) + i;
+  }
+};
+typedef pipe_draw_counts_t<pipe_dev_mem> pipe_draw_counts;
+
+static inline pipe_draw_counts pipe_arg_counts(const pipe_arg_t *arg) {
+  return pipe_arg_counts(pipe_dev_mem(), arg);
+}
+static inline pipe_draw_counts pipe_counts(const pipe_arg_t *arg) {
+  return pipe_counts(pipe_dev_mem(), arg);
+}
+static inline pipe_prim_ref pipe_prim_records(const pipe_arg_t *arg, const pipe_draw_counts &c,
+                                              uint32_t t) {
+  return pipe_prim_records(pipe_dev_mem(), arg, c, t);
+}
+static inline uint32_t pipe_prim_count(const pipe_arg_t *arg) {
+  return pipe_prim_count(pipe_dev_mem(), arg);
+}
+#define PIPE_SCAN_HEAD 0x80000000u
+static inline bool pipe_strip_head(const pipe_arg_t *arg, const pipe_draw_counts &c, uint32_t i) {
+  return pipe_strip_head(pipe_dev_mem(), arg, c, i);
+}
+static inline float pipe_load_prim(const pipe_arg_t *arg, uint32_t t, const pipe_prim_ref &ref,
+                                   setup_vertex_t v[3]) {
+  return pipe_load_prim(pipe_dev_mem(), arg, t, ref, v);
+}
+static inline bool pipe_cull_distance(const pipe_arg_t *arg, const pipe_prim_ref &ref) {
+  return pipe_cull_distance(pipe_dev_mem(), arg, ref);
+}
+static inline pipe_prim_view pipe_prim_viewport(const pipe_arg_t *arg, const pipe_prim_ref &ref,
+                                                const setup_viewport_t *vp) {
+  return pipe_prim_viewport(pipe_dev_mem(), arg, ref, vp);
+}
+
+// ---- setup front end: clip + setup -> dense primbuf + bbox + P (meta[0]) ----
+
+// Clip + setup of pass primitive t into the records EMIT scatters: pr/bb and,
+// with vr, its varying source. Returns how many records it made.
+static inline __attribute__((always_inline)) uint32_t
+pipe_emit_prim(const pipe_arg_t *arg, const pipe_draw_counts &counts, uint32_t t, float start,
+               int W, int H, const setup_viewport_t *vpp, bool coverage_only,
+               rast_prim_t *pr, setup_bbox_t *bb, rast_vary_t *vr) {
+  setup_vertex_t v[3];
+  const pipe_prim_ref ref = pipe_prim_records(arg, counts, arg->prim_base + t);
+  const float psize = pipe_load_prim(arg, arg->prim_base + t, ref, v);
+  const pipe_prim_view view = pipe_prim_viewport(arg, ref, vpp);
   uint32_t kept = 0;
-  for (int s = 0; s < ns; ++s) {
-    rast_prim_t prim{};
-    setup_bbox_t bb{};
-    if (setup_triangle(sub[s].v[0], sub[s].v[1], sub[s].v[2], W, H,
-                       SETUP_NEAR, SETUP_FAR, prim, bb, cull_mode, vp)) {
-      prim_out[kept] = prim;
-      bbox_out[kept] = bb;
-      ++kept;
+  if (!pipe_cull_distance(arg, ref)) {
+    kept = pipe_prim_setup(v, ref, psize, start, W, H, arg, view.vp, coverage_only, pr, bb, vr);
+    kept = pipe_prim_scissor(pr, bb, kept, view);
+    if (vr) {
+      vr->vp_layer = RAST_VARY_VP_LAYER(view.index, view.layer);
+      vr->prim_id = ref.id;
     }
   }
   return kept;
 }
 
-} // namespace gfx_pipe
-
-// ---- vertex assembly: resident VS records -> setup_vertex_t[] (no readback) --
-// Routes each VS-output record into the front end's vertex form: slot 0 is the
-// clip-space position, slots 1.. are generic varyings (16 bytes each), mapped
-// by component count (2 -> texcoord, 3/4 -> colour) the gfx-v1 way. One
-// thread/vertex; grid-strided so any launch geometry covers num_verts.
-__kernel void expand_k(expand_arg_t* __UNIFORM__ arg) {
-  auto recs = reinterpret_cast<const uint8_t*>(arg->vsrec_addr);
-  auto out  = reinterpret_cast<setup_vertex_t*>(arg->verts_addr);
-  const uint32_t n      = arg->num_verts;
-  const uint32_t stride = arg->vstride;
-  const uint32_t nv     = arg->num_varyings;
-  uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
-  uint32_t gstride = gridDim.x * blockDim.x;
-  for (size_t i = gid; i < n; i += gstride) {
-    const uint8_t* rec = recs + i * stride;
-    const float*   pos = reinterpret_cast<const float*>(rec);
-    setup_vertex_t v;
-    v.pos[0] = pos[0]; v.pos[1] = pos[1]; v.pos[2] = pos[2]; v.pos[3] = pos[3];
-    // Pack varyings into the 12 scalar interpolation planes [u,v,r,g,b,a,w0..w5]
-    // in declaration order: each varying claims the next nc lanes. The FS varying
-    // fill (emit_fs_fill_varyings) reads the same lanes in the same order, so a
-    // draw may carry any mix of varyings (e.g. texcoord + a scalar lod, or a
-    // samplerCube textureGrad's coord + dPdx + dPdy = 9 scalars) without them
-    // colliding. Unwritten lanes keep the gfx-v1 defaults: texcoord/varying2 0,
-    // colour 1 (an FS with no colour varying still interpolates white).
-    float lane[12] = { 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f,
-                       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
-    uint32_t li = 0;
-    for (uint32_t vi = 0; vi < nv; ++vi) {
-      const float* a = reinterpret_cast<const float*>(rec + 16u * (1u + vi));
-      uint32_t nc = arg->varying_comps[vi];
-      for (uint32_t c = 0; c < nc && li < 12u; ++c)
-        lane[li++] = a[c];
-    }
-    v.texcoord[0] = lane[0]; v.texcoord[1] = lane[1];
-    v.color[0] = lane[2]; v.color[1] = lane[3];
-    v.color[2] = lane[4]; v.color[3] = lane[5];
-    for (int c = 0; c < 6; ++c) v.varying2[c] = lane[6 + c];
-    out[i] = v;
-  }
-}
-
-// ---- setup front end: clip + setup -> dense primbuf + bbox + P (meta[0]) ----
-__kernel void setup_k(pipe_arg_t* __UNIFORM__ arg) {
-  using namespace gfx_pipe;
-  auto verts     = reinterpret_cast<setup_vertex_t*>(arg->verts_addr);
+// The setup stages, for a draw with an input assembly or without one: without,
+// the arguments' counts are exact and nothing reads the record.
+template <bool kIa>
+static inline __attribute__((always_inline)) void pipe_setup_stages(pipe_arg_t *__UNIFORM__ arg,
+                                                                    uint32_t stage) {
   auto keep      = reinterpret_cast<uint32_t*>(arg->keep_addr);
   auto offset    = reinterpret_cast<uint32_t*>(arg->offset_addr);
   auto tsum      = reinterpret_cast<uint32_t*>(arg->tsum_addr);
+  auto stipple = reinterpret_cast<uint32_t *>(arg->stipple_addr);
   auto prim      = reinterpret_cast<rast_prim_t*>(arg->prim_addr);
   auto bbox      = reinterpret_cast<setup_bbox_t*>(arg->bbox_addr);
   auto meta      = reinterpret_cast<uint32_t*>(arg->meta_addr);
-  auto flat      = reinterpret_cast<uint32_t*>(arg->flat_addr);
+  auto vary = reinterpret_cast<rast_vary_t *>(arg->vary_addr);
+  // A draw fed from VS records takes its barycentrics from rast_vary_t, so its
+  // primitive record carries coverage edges and depth only.
+  const bool coverage_only = (arg->vsrec_addr != 0);
 
-  const uint32_t ntri = arg->num_tris;
+  const uint32_t ntri = pipe_prim_count(arg);
+  const pipe_draw_counts counts = kIa ? pipe_counts(arg) : pipe_arg_counts(arg);
   const int      W = (int)arg->width;
   const int      H = (int)arg->height;
   const uint32_t tid = threadIdx.x;
@@ -145,7 +156,7 @@ __kernel void setup_k(pipe_arg_t* __UNIFORM__ arg) {
   vp.halfz = arg->vp_halfz;
   const setup_viewport_t* vpp = have_vp ? &vp : nullptr;
 
-  switch (arg->stage) {
+  switch (stage) {
 
   case PIPE_STAGE_SETUP: {
     // Count survivors only. The dense scatter (EMIT) recomputes clip+setup and
@@ -157,9 +168,29 @@ __kernel void setup_k(pipe_arg_t* __UNIFORM__ arg) {
     uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
     uint32_t gstride = gridDim.x * blockDim.x;
     for (size_t t = gid; t < ntri; t += gstride) {
+      if (kIa && arg->prim_base + t >= counts.prims) {
+        keep[t] = 0;
+        if (arg->stipple_strip) {
+          stipple[t] = 0;
+        }
+        continue;
+      }
+      setup_vertex_t v[3];
       rast_prim_t pr[SETUP_MAX_SUB];
       setup_bbox_t bb[SETUP_MAX_SUB];
-      keep[t] = pipe_clip_and_setup(&verts[3 * t], W, H, arg->cull_mode, vpp, pr, bb);
+      const pipe_prim_ref ref = pipe_prim_records(arg, counts, arg->prim_base + t);
+      const float psize = pipe_load_prim(arg, arg->prim_base + t, ref, v);
+      const pipe_prim_view view = pipe_prim_viewport(arg, ref, vpp);
+      uint32_t kept = 0;
+      if (!pipe_cull_distance(arg, ref)) {
+        kept = pipe_prim_setup(v, ref, psize, 0.0f, W, H, arg, view.vp, coverage_only, pr, bb,
+                               nullptr);
+        kept = pipe_prim_scissor(pr, bb, kept, view);
+      }
+      keep[t] = kept;
+      if (arg->stipple_strip) {
+        stipple[t] = pipe_stipple_steps(v[0], v[1], W, H, arg, view.vp);
+      }
     }
   } break;
 
@@ -175,6 +206,47 @@ __kernel void setup_k(pipe_arg_t* __UNIFORM__ arg) {
     }
     __syncthreads();
     { uint32_t acc = tsum[tid]; for (uint32_t i = lo; i < hi; ++i) { offset[i] = acc; acc += keep[i]; } }
+    if (arg->stipple_strip) {
+      // Each segment's steps become the counter it starts at, in place: a scan
+      // segmented at the strip's run heads. A chunk's partial carries in bit 31
+      // whether it holds a head, which stops the carry from earlier chunks. A
+      // pass after the draw's first starts from the counter the previous pass
+      // left in meta[3], and leaves its own there for the next.
+      __syncthreads();
+      {
+        uint32_t s = 0, h = 0;
+        for (uint32_t i = lo; i < hi; ++i) {
+          if (pipe_strip_head(arg, counts, arg->prim_base + i)) {
+            s = 0;
+            h = PIPE_SCAN_HEAD;
+          }
+          s += stipple[i];
+        }
+        tsum[tid] = s | h;
+      }
+      __syncthreads();
+      if (tid == 0) {
+        uint32_t acc = arg->prim_base ? meta[3] : 0;
+        for (uint32_t t = 0; t < T; ++t) {
+          const uint32_t v = tsum[t];
+          tsum[t] = acc;
+          acc = (v & PIPE_SCAN_HEAD) ? (v & ~PIPE_SCAN_HEAD) : acc + v;
+        }
+        meta[3] = acc;
+      }
+      __syncthreads();
+      {
+        uint32_t acc = tsum[tid];
+        for (uint32_t i = lo; i < hi; ++i) {
+          if (pipe_strip_head(arg, counts, arg->prim_base + i)) {
+            acc = 0;
+          }
+          const uint32_t v = stipple[i];
+          stipple[i] = acc;
+          acc += v;
+        }
+      }
+    }
   } break;
 
   case PIPE_STAGE_EMIT: {
@@ -184,51 +256,32 @@ __kernel void setup_k(pipe_arg_t* __UNIFORM__ arg) {
     uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
     uint32_t gstride = gridDim.x * blockDim.x;
     for (size_t t = gid; t < ntri; t += gstride) {
+      if (kIa && arg->prim_base + t >= counts.prims) {
+        continue;
+      }
       rast_prim_t pr[SETUP_MAX_SUB];
       setup_bbox_t bb[SETUP_MAX_SUB];
-      uint32_t kept = pipe_clip_and_setup(&verts[3 * t], W, H, arg->cull_mode, vpp, pr, bb);
-      // The provoking vertex is the source triangle's first, sampled HERE rather
-      // than inside setup: clipping reorders and synthesises vertices, so after
-      // it the original first vertex is no longer identifiable. Same reason
-      // `facing` is recorded before the edges are flipped.
-      //
-      // Every subtriangle of a clipped triangle takes the same words. That is
-      // exact, not an approximation -- a flat attribute is constant over the
-      // primitive by definition, so there is no interpolation for clipping to
-      // invalidate.
-      uint32_t fw[GFX_FS_FLAT_WORDS];
-      if (flat) {
-        // Read the vertex as words, not as floats. The whole point of a flat
-        // varying is that its bit pattern need not be a number, so it must never
-        // be loaded into a float register on the way past.
-        //
-        // setup_vertex_t is pos[4], color[4], texcoord[2], varying2[6]; the
-        // interpolation planes are ordered [u,v,r,g,b,a,w0..w5], so a varying's
-        // flat word sits at the index it would have interpolated at.
-        const uint32_t* pv = reinterpret_cast<const uint32_t*>(&verts[3 * t]);
-        fw[0] = pv[8]; fw[1] = pv[9];
-        for (uint32_t c = 0; c < 4; ++c) { fw[2 + c] = pv[4 + c]; }
-        for (uint32_t c = 0; c < 6; ++c) { fw[6 + c] = pv[10 + c]; }
-      }
+      rast_vary_t vr;
+      const float start = arg->stipple_strip ? (float)stipple[t] : 0.0f;
+      const uint32_t kept = pipe_emit_prim(arg, counts, (uint32_t)t, start, W, H, vpp,
+                                           coverage_only, pr, bb, vary ? &vr : nullptr);
       size_t w = offset[t];
       for (uint32_t s = 0; s < kept; ++s) {
-        prim[w] = pr[s];
-        bbox[w] = bb[s];
-        if (flat) {
-          uint32_t* dst = flat + w * GFX_FS_FLAT_WORDS;
-          for (uint32_t c = 0; c < GFX_FS_FLAT_WORDS; ++c) { dst[c] = fw[c]; }
+        pipe_copy(prim[w], pr[s]);
+        pipe_copy(bbox[w], bb[s]);
+        if (vary) {
+          pipe_copy(vary[w], vr);
         }
         ++w;
       }
     }
   } break;
-
   }
 }
 
 // ---- binning back end: bin-sort dense bbox[] (P=meta[0]) -> dense tilebuf ----
-__kernel void binning_k(pipe_arg_t* __UNIFORM__ arg) {
-  using namespace gfx_pipe;
+static inline __attribute__((always_inline)) void pipe_binning_stages(pipe_arg_t *__UNIFORM__ arg,
+                                                                      uint32_t stage) {
   auto bbox      = reinterpret_cast<setup_bbox_t*>(arg->bbox_addr);
   auto bcount    = reinterpret_cast<uint32_t*>(arg->bcount_addr);
   auto boffset   = reinterpret_cast<uint32_t*>(arg->boffset_addr);
@@ -244,7 +297,7 @@ __kernel void binning_k(pipe_arg_t* __UNIFORM__ arg) {
   const uint32_t T   = blockDim.x;
   const uint32_t B   = arg->num_bins;     // dense tile grid sized to the render target
 
-  switch (arg->stage) {
+  switch (stage) {
 
   case PIPE_STAGE_BCOUNT: {
     uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -348,6 +401,172 @@ __kernel void binning_k(pipe_arg_t* __UNIFORM__ arg) {
       if (b >= lo && b < hi) pids[thist[(size_t)tid * B + b]++] = key & PIPE_PRIM_MASK;
     }
   } break;
-
   }
+}
+
+// A pass whose primitives fit one CTA, with no stipple counter threaded
+// between them, sets each primitive up once: a thread keeps the records it
+// made over the survivor scan and scatters them to the offset the scan gave,
+// where SETUP + EMIT would run clip + setup twice to keep them out of memory.
+// The records, the scan and the scatter are the stages', so the buffers it
+// leaves are theirs.
+template <bool kIa>
+static inline __attribute__((always_inline)) void pipe_setup_once(pipe_arg_t *__UNIFORM__ arg) {
+  auto keep = reinterpret_cast<uint32_t *>(arg->keep_addr);
+  auto offset = reinterpret_cast<uint32_t *>(arg->offset_addr);
+  auto prim = reinterpret_cast<rast_prim_t *>(arg->prim_addr);
+  auto bbox = reinterpret_cast<setup_bbox_t *>(arg->bbox_addr);
+  auto vary = reinterpret_cast<rast_vary_t *>(arg->vary_addr);
+  const bool coverage_only = (arg->vsrec_addr != 0);
+  const uint32_t ntri = pipe_prim_count(arg);
+  const pipe_draw_counts counts = kIa ? pipe_counts(arg) : pipe_arg_counts(arg);
+  const int W = (int)arg->width;
+  const int H = (int)arg->height;
+  const uint32_t t = threadIdx.x;
+
+  setup_viewport_t vp;
+  const bool have_vp = (arg->vp_sx != 0.0f) || (arg->vp_tx != 0.0f) || (arg->vp_sy != 0.0f) || (arg->vp_ty != 0.0f) || (arg->vp_halfz != 0u);
+  vp.sx = arg->vp_sx;
+  vp.tx = arg->vp_tx;
+  vp.sy = arg->vp_sy;
+  vp.ty = arg->vp_ty;
+  vp.minz = arg->vp_minz;
+  vp.maxz = arg->vp_maxz;
+  vp.halfz = arg->vp_halfz;
+  const setup_viewport_t *vpp = have_vp ? &vp : nullptr;
+
+  // Storage the setup fills: a record is built whole in its slot before it
+  // counts, so the slots need no construction of their own.
+  alignas(rast_prim_t) uint8_t pr_bytes[SETUP_MAX_SUB * sizeof(rast_prim_t)];
+  rast_prim_t *pr = reinterpret_cast<rast_prim_t *>(pr_bytes);
+  setup_bbox_t bb[SETUP_MAX_SUB];
+  rast_vary_t vr;
+  uint32_t kept = 0;
+  if (t < ntri) {
+    if (!(kIa && arg->prim_base + t >= counts.prims)) {
+      kept = pipe_emit_prim(arg, counts, t, 0.0f, W, H, vpp, coverage_only, pr, bb,
+                            vary ? &vr : nullptr);
+    }
+    keep[t] = kept;
+  }
+  __syncthreads();
+  pipe_setup_stages<kIa>(arg, PIPE_STAGE_SCAN);
+  __syncthreads();
+  if (t < ntri) {
+    size_t w = offset[t];
+    for (uint32_t s = 0; s < kept; ++s) {
+      pipe_copy(prim[w], pr[s]);
+      pipe_copy(bbox[w], bb[s]);
+      if (vary) {
+        pipe_copy(vary[w], vr);
+      }
+      ++w;
+    }
+  }
+}
+
+// Binning onto a grid of one bin, after the setup stages: when every kept
+// primitive's bin range is that bin, the bin-sort leaves one header listing
+// the primitives in order, its key count P and one non-empty bin, which this
+// writes directly in place of stages 3-8. Otherwise it returns false, having
+// written nothing the stages read, and they run. A thread of the CTA flags a
+// primitive outside the bin in meta[1] (cleared before setup, and the stages'
+// key count once they run), so every thread takes the same branch.
+static inline __attribute__((always_inline)) bool pipe_bin_single(pipe_arg_t *__UNIFORM__ arg) {
+  if (arg->num_bins != 1u) {
+    return false;
+  }
+  auto bbox = reinterpret_cast<const setup_bbox_t *>(arg->bbox_addr);
+  auto meta = reinterpret_cast<uint32_t *>(arg->meta_addr);
+  const uint32_t tid = threadIdx.x;
+  const uint32_t T = blockDim.x;
+  const uint32_t P = meta[0];
+  for (uint32_t i = tid; i < P; i += T) {
+    int bL, bR, bT, bB;
+    pipe_bin_range(bbox[i], bL, bR, bT, bB);
+    if ((bL | bR | bT | bB) != 0) {
+      meta[1] = 1u;
+    }
+  }
+  __syncthreads();
+  if (meta[1] != 0u) {
+    return false;
+  }
+  auto tilebuf = reinterpret_cast<uint8_t *>(arg->tilebuf_addr);
+  auto pids = reinterpret_cast<uint32_t *>(tilebuf + sizeof(rast_bin_header_t));
+  for (uint32_t i = tid; i < P; i += T) {
+    pids[i] = i & PIPE_PRIM_MASK;
+  }
+  // The key count takes the flag's word once every thread has read it.
+  __syncthreads();
+  if (tid == 0) {
+    auto hdr = reinterpret_cast<rast_bin_header_t *>(tilebuf);
+    hdr[0].bin_x = 0;
+    hdr[0].bin_y = 0;
+    hdr[0].pids_offset = 0;
+    hdr[0].pids_count = P;
+    meta[1] = P;
+    meta[2] = P ? 1u : 0u;
+  }
+  return true;
+}
+
+// The whole front end of one pass -- stages 0-8 -- in one CTA, a barrier
+// where the per-stage launches drain. Launched as a grid of one (so
+// pipe_arg_t::bin_stripe must be num_bins); the stages are the per-stage
+// kernels' own, so it leaves what their nine launches would.
+template <bool kIa>
+static inline __attribute__((always_inline)) void pipe_frontend_fused(pipe_arg_t *__UNIFORM__ arg) {
+  if (arg->num_bins == 1u && threadIdx.x == 0) {
+    reinterpret_cast<uint32_t *>(arg->meta_addr)[1] = 0u; // pipe_bin_single's flag
+  }
+  if (pipe_prim_count(arg) <= blockDim.x && !arg->stipple_strip) {
+    pipe_setup_once<kIa>(arg);
+  } else {
+    pipe_setup_stages<kIa>(arg, PIPE_STAGE_SETUP);
+    __syncthreads();
+    pipe_setup_stages<kIa>(arg, PIPE_STAGE_SCAN);
+    __syncthreads();
+    pipe_setup_stages<kIa>(arg, PIPE_STAGE_EMIT);
+  }
+  __syncthreads();
+  if (pipe_bin_single(arg)) {
+    return;
+  }
+  pipe_binning_stages(arg, PIPE_STAGE_BCOUNT);
+  __syncthreads();
+  pipe_binning_stages(arg, PIPE_STAGE_BSCAN);
+  __syncthreads();
+  pipe_binning_stages(arg, PIPE_STAGE_BEMIT);
+  __syncthreads();
+  pipe_binning_stages(arg, PIPE_STAGE_BHIST);
+  __syncthreads();
+  pipe_binning_stages(arg, PIPE_STAGE_BBASE);
+  __syncthreads();
+  pipe_binning_stages(arg, PIPE_STAGE_BSCATTER);
+}
+
+} // namespace gfx_pipe
+
+__kernel void setup_k(pipe_arg_t *__UNIFORM__ arg) {
+  gfx_pipe::pipe_setup_stages<false>(arg, arg->stage);
+}
+
+// setup_k for a draw with an input assembly (pipe_arg_t::ia_addr).
+__kernel void setup_ia_k(pipe_arg_t *__UNIFORM__ arg) {
+  gfx_pipe::pipe_setup_stages<true>(arg, arg->stage);
+}
+
+__kernel void binning_k(pipe_arg_t *__UNIFORM__ arg) {
+  gfx_pipe::pipe_binning_stages(arg, arg->stage);
+}
+
+// setup_k + binning_k fused: one launch for a pass's nine stages.
+__kernel void frontend_k(pipe_arg_t *__UNIFORM__ arg) {
+  gfx_pipe::pipe_frontend_fused<false>(arg);
+}
+
+// frontend_k for a draw with an input assembly.
+__kernel void frontend_ia_k(pipe_arg_t *__UNIFORM__ arg) {
+  gfx_pipe::pipe_frontend_fused<true>(arg);
 }

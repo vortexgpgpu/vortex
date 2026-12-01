@@ -6,53 +6,956 @@ defaults:
   - 64
   tier: smoke
 tests:
-- id: isa-1
-  via: make-run
-  drivers:
-  - simx
-  dir: tests/vulkan
-  target: run-{driver}
-- id: isa-4
-  via: make-run
-  drivers:
-  - xrt
-  dir: tests/vulkan
-  target: run-{driver}
+# isa-1 is the only simx run of the suite's single-test scenarios (the
+# commented ids below), so -k keeps it going past a failing test: every
+# test still runs, and the case still fails.
+- {id: isa-1-s1, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 1}, env: {MAKEFLAGS: -k}, est_s: {32: 420, 64: 368}}
+- {id: isa-1-s2, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 2}, env: {MAKEFLAGS: -k}, est_s: {32: 271, 64: 247}}
+- {id: isa-1-s3, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 3}, env: {MAKEFLAGS: -k}, est_s: {32: 418, 64: 343}}
+- {id: isa-1-s4, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 4}, env: {MAKEFLAGS: -k}, est_s: {32: 271, 64: 235}}
+- {id: isa-1-s5, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 5}, env: {MAKEFLAGS: -k}, est_s: {32: 456, 64: 402}}
+- {id: isa-1-s6, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 6}, env: {MAKEFLAGS: -k}, est_s: {32: 251, 64: 235}}
+- {id: isa-1-s7, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 7}, env: {MAKEFLAGS: -k}, est_s: {32: 766, 64: 672}}
+- {id: isa-1-s8, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 8}, env: {MAKEFLAGS: -k}, est_s: {32: 454, 64: 386}}
+- {id: isa-1-s9, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 9}, env: {MAKEFLAGS: -k}, est_s: {32: 706, 64: 531}}
+- {id: isa-1-s10, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 10}, env: {MAKEFLAGS: -k}, est_s: {32: 695, 64: 542}}
+- {id: isa-1-s11, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 11}, env: {MAKEFLAGS: -k}, est_s: {32: 602, 64: 516}}
+- {id: isa-1-s12, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 12}, env: {MAKEFLAGS: -k}, est_s: {32: 470, 64: 378}}
+- {id: isa-1-s13, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 13}, env: {MAKEFLAGS: -k}, est_s: {32: 397, 64: 333}}
+- {id: isa-1-s14, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 14}, env: {MAKEFLAGS: -k}, est_s: {32: 547, 64: 427}}
+- {id: isa-1-s15, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 15}, env: {MAKEFLAGS: -k}, est_s: {32: 490, 64: 439}}
+- {id: isa-1-s16, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 16}, env: {MAKEFLAGS: -k}, est_s: {32: 344, 64: 292}}
+- {id: isa-1-s17, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 17}, env: {MAKEFLAGS: -k}, est_s: {32: 291, 64: 261}}
+- {id: isa-1-s19, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 19}, env: {MAKEFLAGS: -k}, est_s: {32: 276, 64: 250}}
+- {id: isa-1-s21, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 21}, env: {MAKEFLAGS: -k}, est_s: {32: 273, 64: 249}}
+- {id: isa-1-s22, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 22}, env: {MAKEFLAGS: -k}, est_s: {32: 281, 64: 253}}
+- {id: isa-1-s23, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 23}, env: {MAKEFLAGS: -k}, est_s: {32: 269, 64: 244}}
+- {id: isa-1-s26, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 26}, env: {MAKEFLAGS: -k}, est_s: {32: 268, 64: 242}}
+- {id: isa-1-s28, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 28}, env: {MAKEFLAGS: -k}, est_s: {32: 272, 64: 241}}
+- {id: isa-1-s29, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 29}, env: {MAKEFLAGS: -k}, est_s: {32: 270, 64: 239}}
+- {id: isa-1-s31, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 31}, env: {MAKEFLAGS: -k}, est_s: {32: 274, 64: 239}}
+- {id: isa-1-s32, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 32}, env: {MAKEFLAGS: -k}, est_s: {32: 273, 64: 235}}
+- {id: isa-1-s34, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 34}, env: {MAKEFLAGS: -k}, xlen: [32], est_s: 2114}
+- {id: isa-1-s35, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 35}, env: {MAKEFLAGS: -k}, xlen: [32], est_s: 1917}
+- {id: isa-1-rest, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: rest}, env: {MAKEFLAGS: -k}, est_s: {32: 475, 64: 495}}
+# The suite on xrtsim per pull request and push is its integration set
+# (SHARD=integ, the INTEG list of tests/vulkan/Makefile): the tests that
+# drive the command processor and the AFU, which only xrtsim elaborates; the
+# unit RTL runs on rtlsim and the suite's breadth on simx (isa-1). -k as isa-1.
+- {id: isa-4-integ, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, est_s: {32: 4100, 64: 4300}}
+# The whole suite on xrtsim, weekly (tier long, .github/workflows/long_tier.yml),
+# one case per SHARD_<k> list plus the rest (tests no list names): it took
+# 58,454 s at x32, and the integration set reaches every CP/AFU line it does.
+- {id: isa-4-s1, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 1}, env: {MAKEFLAGS: -k}, est_s: {32: 879, 64: 879}}
+- {id: isa-4-s2, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 2}, env: {MAKEFLAGS: -k}, est_s: {32: 4971, 64: 4971}}
+- {id: isa-4-s3, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 3}, env: {MAKEFLAGS: -k}, est_s: {32: 1192, 64: 1192}}
+- {id: isa-4-s4, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 4}, env: {MAKEFLAGS: -k}, est_s: {32: 187, 64: 187}}
+- {id: isa-4-s5, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 5}, env: {MAKEFLAGS: -k}, est_s: {32: 1660, 64: 852}}
+- {id: isa-4-s6, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 6}, env: {MAKEFLAGS: -k}, est_s: {32: 142, 64: 175}}
+- {id: isa-4-s7, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 7}, env: {MAKEFLAGS: -k}, est_s: {32: 6993, 64: 6993}}
+- {id: isa-4-s8, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 8}, env: {MAKEFLAGS: -k}, est_s: {32: 7208, 64: 7208}}
+- {id: isa-4-s9, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 9}, env: {MAKEFLAGS: -k}, est_s: {32: 3584, 64: 3584}}
+- {id: isa-4-s10, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 10}, env: {MAKEFLAGS: -k}, est_s: {32: 3025, 64: 3025}}
+- {id: isa-4-s11, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 11}, env: {MAKEFLAGS: -k}, est_s: {32: 1960, 64: 1960}}
+- {id: isa-4-s12, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 12}, env: {MAKEFLAGS: -k}, est_s: {32: 2170, 64: 2502}}
+- {id: isa-4-s13, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 13}, env: {MAKEFLAGS: -k}, est_s: {32: 1201, 64: 1116}}
+- {id: isa-4-s14, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 14}, env: {MAKEFLAGS: -k}, est_s: {32: 2661, 64: 3600}}
+- {id: isa-4-s15, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 15}, env: {MAKEFLAGS: -k}, est_s: {32: 6089, 64: 2948}}
+- {id: isa-4-s16, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 16}, env: {MAKEFLAGS: -k}, est_s: {32: 832, 64: 1207}}
+- {id: isa-4-s17, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 17}, env: {MAKEFLAGS: -k}, est_s: {32: 1260, 64: 1077}}
+- {id: isa-4-s18, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 18}, env: {MAKEFLAGS: -k}, est_s: {32: 3741, 64: 6079}}
+- {id: isa-4-s19, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 19}, env: {MAKEFLAGS: -k}, est_s: {32: 5259, 64: 2629}}
+- {id: isa-4-s20, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 20}, env: {MAKEFLAGS: -k}, est_s: {32: 3651, 64: 5495}}
+- {id: isa-4-s21, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 21}, env: {MAKEFLAGS: -k}, est_s: {32: 5022, 64: 5022}}
+- {id: isa-4-s22, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 22}, env: {MAKEFLAGS: -k}, est_s: {32: 5511, 64: 5511}}
+- {id: isa-4-s23, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 23}, env: {MAKEFLAGS: -k}, est_s: {32: 5033, 64: 5033}}
+- {id: isa-4-s26, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 26}, env: {MAKEFLAGS: -k}, est_s: {32: 5201, 64: 1632}}
+- {id: isa-4-s28, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 28}, env: {MAKEFLAGS: -k}, est_s: {32: 5575, 64: 1988}}
+- {id: isa-4-s29, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 29}, env: {MAKEFLAGS: -k}, est_s: {32: 5792, 64: 2309}}
+- {id: isa-4-s31, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 31}, env: {MAKEFLAGS: -k}, est_s: {32: 5887, 64: 5887}}
+- {id: isa-4-s32, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 32}, env: {MAKEFLAGS: -k}, est_s: {32: 5856, 64: 2502}}
+- {id: isa-4-rest, via: make-run, drivers: [xrt], tier: long, dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: rest}, env: {MAKEFLAGS: -k}, est_s: {32: 152, 64: 45}}
 
 # ── Explicit scenario coverage ───────────────────────────────────────────────
-# isa-* above run the whole tests/vulkan suite per driver; the cases below track
-# specific scenarios individually and add FF/SW-mix combos the suite does not
-# build. vortexpipe routes any disabled fixed-function unit (NO_TEX / NO_RASTER /
+# A case whose feature is software on the SIMT cores (vortexpipe, the sw/gfx
+# kernels, the compiler, a disabled unit's software route, a deliberate llvmpipe
+# fallback) runs on simx at XLEN 32 only, like the suite's SWONLY tests
+# (tests/vulkan/Makefile): no RTL unit is specific to it.
+# isa-* above run the whole tests/vulkan suite per driver (isa-4 in shards,
+# weekly; its integration set per push);
+# the cases below track specific scenarios individually and add FF/SW-mix
+# combos the suite does not build. vortexpipe routes any disabled fixed-function unit (NO_TEX / NO_RASTER /
 # NO_OM) to SIMT software via the gfx_*_sw ABI, so any FF/SW mix runs against the
 # same golden as the all-hardware path.
 
 # Ray-tracing benchmark — VK_KHR_ray_query shaded render on the PRISM RTU.
-- {id: rt-raytrace, via: make-run, drivers: [simx, rtlsim], dir: tests/vulkan/raytrace, target: "run-{driver}",
-   touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/raytrace]}
-- {id: rt-rtquery, via: make-run, drivers: [simx], dir: tests/vulkan/rtquery, target: "run-{driver}",
-   touches: [hw/rtl/rtu/, sim/simx/rtu/]}
+# rt-raytrace: on simx in isa-1 (tests/vulkan/raytrace run-simx, the same command)
+- {id: rt-raytrace-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/raytrace,
+   target: "run-{driver}", vars: {WIDE: 0, STRICT: 0},
+   touches: [hw/rtl/rtu/, tests/vulkan/raytrace]}
+# rt-rtquery: on simx in isa-1 (tests/vulkan/rtquery run-simx, the same command)
+# The same query on a 32x32 core, where the acceleration structure is built by
+# lavapipe's compute kernels on the device rather than on llvmpipe.
+- {id: rt-rtquery-wide, via: make-run, drivers: [simx], dir: tests/vulkan/rtquery, target: "run-{driver}",
+   vars: {WIDE: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/]}
+# The render and a shared-memory reduction on four cores, so workgroups in the
+# same local-memory slot of different cores run at once: each CTA's shared
+# memory must be its own core's (on rv64 the local-memory window is above
+# 4 GiB). The render's acceleration-structure build sorts with one prefix
+# workgroup per pass, one per core here.
+- {id: rt-raytrace-4c, via: make-run, drivers: [simx], dir: tests/vulkan/raytrace, target: "run-{driver}",
+   configs: "-DVX_CFG_NUM_CORES=4", touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/raytrace]}
+- {id: gfx-shmem-4c, via: make-run, drivers: [simx], dir: tests/vulkan/shmem, target: "run-{driver}",
+   configs: "-DVX_CFG_NUM_CORES=4"}
 
+# Every ray-query value against the host's own traversal: committed and
+# candidate records, confirm / ignore / terminate, generated procedural hits,
+# ray flags and cull masks, a query array, a query abandoned and re-traced, and
+# a null acceleration structure. 32x32 so the acceleration-structure builds run
+# on the device too.
+# rt-rtquery-full: on simx in isa-1 (tests/vulkan/rtquery_full run-simx, the same command)
+# Acceleration structures built, rebuilt, compacted, serialized and
+# deserialized on the device, each traced with the triangle positions fetched
+# from the BLAS.
+- {id: rt-asbuild, via: make-run, drivers: [simx], dir: tests/vulkan/asbuild, target: "run-{driver}",
+   touches: [hw/rtl/rtu/, sim/simx/rtu/, sw/gfx/gfx_as_k.h, tests/vulkan/asbuild]}
+# vkCmdTraceRaysKHR with every shader stage: any-hit, intersection, both miss
+# shaders, callables, a closest-hit that traces again, and SBT record offsets
+# and data, each launch cell checked against the host's traversal.
+# rt-rtpipe: on simx in isa-1 (tests/vulkan/rtpipe run-simx, the same command)
+# Both again on the RTL RTU: an 8-warp core runs the query dispatch and the
+# trace-rays launches on the device (EXPECT_ATTRIB pins them: the query's one,
+# rtpipe's direct, indirect and indirect2 ones), while the acceleration-structure
+# builds -- 1024-wide workgroups -- fall back to llvmpipe. Every case traces one
+# ray per invocation at a time.
+- {id: rt-rtquery-full-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rtquery_full,
+   target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8",
+   vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/30_draws=0/0},
+   touches: [hw/rtl/rtu/, tests/vulkan/rtquery_full]}
+- {id: rt-rtpipe-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rtpipe,
+   target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8",
+   vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=4/32_draws=0/0},
+   touches: [hw/rtl/rtu/, tests/vulkan/rtpipe]}
+# Two ray queries in flight in one invocation, and a non-opaque query whose
+# candidates the shader confirms (alpha test) with a nested shadow query, on the
+# RTL RTU at the same 8-warp shape (the AS builds fall back to llvmpipe,
+# EXPECT_ATTRIB pins the query dispatch on the device). The ctl- twin swaps the
+# triangle PE's barycentrics (VX_DBG_RTU_PE_FAULT, simulation only) and must
+# fail; rtquery_anyhit fails under it too (256 of 4092 pixels).
+- {id: rt-rqmulti-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rqmulti,
+   target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8", xlen: [32],
+   vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/19_draws=0/0},
+   touches: [hw/rtl/rtu/, tests/vulkan/rqmulti]}
+- {id: rt-rtquery-anyhit-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rtquery_anyhit,
+   target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8", xlen: [32],
+   vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/37_draws=0/0},
+   touches: [hw/rtl/rtu/, tests/vulkan/rtquery_anyhit]}
+- {id: ctl-rt-rqmulti-rtl-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rqmulti,
+   target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8 -DVX_DBG_RTU_PE_FAULT", xlen: [32],
+   vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/19_draws=0/0}, expect_fail: true,
+   touches: [hw/rtl/rtu/, tests/vulkan/rqmulti]}
+# Two queries proceeded in turn, and a query held open across a workgroup
+# barrier of two warps, on the device (STRICT) with exact results.
+# rt-rtqinterleave: on simx in isa-1 (tests/vulkan/rtqinterleave run-simx, the same command)
+# rt-rtqbarrier: on simx in isa-1 (tests/vulkan/rtqbarrier run-simx, the same command)
+# The query, the ray-tracing pipeline and a fragment-stage query handed to
+# llvmpipe on purpose: the software forms lavapipe supplies must give the
+# device's results.
+# rt-rtquery-full-cpu: on simx in isa-1 (tests/vulkan/rtquery_full_cpu run-simx, the same command)
+# rt-rtpipe-cpu: on simx in isa-1 (tests/vulkan/rtpipe_cpu run-simx, the same command)
+# rt-rtqdraw-cpu: on simx in isa-1 (tests/vulkan/rtqdraw_cpu run-simx, the same command)
+
+# A closest-hit shader with ray queries beyond the RTU's depth: the pipeline
+# falls back to software traversal on llvmpipe, which the attribution pins.
+- {id: rt-rtpipe-rqfall, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rtpipe, target: "run-{driver}",
+   vars: {RQFALL: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rtpipe]}
+# A non-opaque query whose candidate decision opens a shadow query (the shape of
+# a ray query inside an any-hit shader), so the warp holds two traces at once.
+# 32x32 so every launch runs on the device under STRICT.
+- {id: rt-rtquery-anyhit-wide, via: make-run, drivers: [simx], dir: tests/vulkan/rtquery_anyhit, target: "run-{driver}",
+   vars: {WIDE: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rtquery_anyhit]}
+# Two ray queries open at once and proceeded in turn, each query's records
+# passing through the hit window between the other's.
+# rt-rqmulti: on simx in isa-1 (tests/vulkan/rqmulti run-simx, the same command)
+# A warp that may hold more queries than the RTU gives it (staggered, or a
+# query array initialized in a run-time loop): the dispatch must fall back to
+# llvmpipe, which the attribution pins.
+- {id: rt-rqmulti-staggered, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
+   vars: {STAGGERED: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+- {id: rt-rqmulti-array, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
+   vars: {ARRAY: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+# A lazy trace the lanes going round a divergent loop carry into a round that
+# traces four more: five at once, so the dispatch must fall back as well.
+- {id: rt-rqmulti-lazyloop, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
+   vars: {LAZYLOOP: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+# The same with the four traces stopped on their candidates at once: counted
+# from the loop entry alone, the dispatch would run on the device and its warps
+# would wait for a fifth handle.
+- {id: rt-rqmulti-lazyback, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
+   vars: {LAZYBACK: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+# Queries open across a workgroup barrier: the RTU must evict parked traces to
+# device memory to let the other warps reach it (the run checks evictions > 0).
+- {id: rt-rqmulti-barrier1, via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
+   vars: {BARRIER: 1}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+- {id: rt-rqmulti-barrier2, via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
+   vars: {BARRIER: 2}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+- {id: rt-rqmulti-barrier3, via: make-run, drivers: [simx], dir: tests/vulkan/rqmulti, target: "run-{driver}",
+   vars: {BARRIER: 3}, touches: [hw/rtl/rtu/, sim/simx/rtu/, tests/vulkan/rqmulti]}
+
+# Vulkan memory-model message passing on the CTS runtime shape (four 32x32
+# cores, L2): device-scope release/acquire through a storage image and a
+# buffer, whose partners sit on other cores, and subgroup-scope passing
+# through shared memory with a subgroup that returns before the barrier.
+# mm-msgpass: on simx in isa-1 (tests/vulkan/msgpass run-simx, the same command)
+# Uniform buffers smaller than a dword (2- and 3-byte blocks of 8-bit members),
+# read exactly on the device; the BITE control expects every value negated.
+# cmp-ubo8: on simx in isa-1 (tests/vulkan/ubo8 run-simx, the same command)
+- {id: ctl-cmp-ubo8-bite, via: make-run, drivers: [simx], dir: tests/vulkan/ubo8, target: "run-{driver}",
+   xlen: [32], expect_fail: true, env: {UBO8_BITE: 1}, touches: [tests/vulkan/ubo8]}
+# 64-bit members of an inline uniform block placed after a 12-byte one: lavapipe
+# must start each block 16-byte aligned, or RV64 faults on the 8-byte load.
+# cmp-iub64: on simx in isa-1 (tests/vulkan/iub64 run-simx, the same command)
+- {id: ctl-cmp-iub64-bite, via: make-run, drivers: [simx], dir: tests/vulkan/iub64, target: "run-{driver}",
+   xlen: [64], expect_fail: true, env: {IUB64_BITE: 1}, touches: [tests/vulkan/iub64]}
+# Two VkInstances in one process, each with a device on the Vortex device; the
+# first runs again after the second's teardown, and a third after the last went.
+# cmp-twoinst: on simx in isa-1 (tests/vulkan/twoinst run-simx, the same command)
+- {id: ctl-cmp-twoinst-bite, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/twoinst, target: "run-{driver}",
+   expect_fail: true, env: {TWOINST_BITE: 1}, touches: [tests/vulkan/twoinst]}
+
+# vkCmdDrawIndirect, -IndirectCount and -IndirectByteCountEXT against direct
+# draws. The byte-count draws read their transform-feedback counter on the
+# device (no host read); with the device draw sized for 3 vertices, the device
+# draws the first triangle of the 6-vertex one and the host the rest.
+# gfx-drawindirect: on simx in isa-1 (tests/vulkan/drawindirect run-simx, the same command)
+- {id: gfx-drawindirect-split, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/drawindirect,
+   target: "run-{driver}",
+   vars: {BYTECOUNT_BOUND: 3, EXPECT_LINES: "vortexpipe-hostread:_dispatch=0_cond=0_mesh=0_bytecount=1"},
+   touches: [tests/vulkan/drawindirect, sw/gfx/gfx_ia_k.h]}
 # Rasterized 3D with multiple draw calls into one attachment.
-- {id: gfx-multidraw, via: make-run, drivers: [simx, rtlsim], dir: tests/vulkan/multidraw, target: "run-{driver}",
+# gfx-multidraw on simx: in isa-1 (tests/vulkan/multidraw run-simx, the same command)
+- {id: gfx-multidraw, via: make-run, drivers: [rtlsim], dir: tests/vulkan/multidraw, target: "run-{driver}",
    touches: [hw/rtl/raster/, hw/rtl/om/, sim/simx/raster/, sim/simx/om/]}
+# Blending into an sRGB attachment: the decode of the stored texel, the blend
+# in linear space, the encode, and a write mask that keeps a closed channel's
+# stored byte. vortexpipe merges a blended sRGB attachment in software at float
+# precision (the fixed-function merger blends sRGB in 8-bit linear, below what
+# Vulkan requires; gfx_om -F 1 covers that path).
+- {id: gfx-srgbblend, via: make-run, drivers: [rtlsim], dir: tests/vulkan/srgbblend, target: "run-{driver}",
+   touches: [hw/rtl/om/, sim/simx/om/, sw/common/gfx_sw.h, tests/vulkan/srgbblend]}
+# Identity blends of all 256 codes into R8G8B8A8_SRGB and B8G8R8A8_SRGB keep
+# every code: fails on a merger that blends sRGB in 8-bit linear.
+- {id: gfx-srgbblend-exact, via: make-run, drivers: [rtlsim], dir: tests/vulkan/srgbblend_exact, target: "run-{driver}",
+   touches: [hw/rtl/om/, sim/simx/om/, sw/common/gfx_sw.h, tests/vulkan/srgbblend_exact]}
+
+# Draws over the RASTER pass limit (GFX_RASTER_MAX_PRIMS): the driver splits
+# them into passes. An instanced triangle draw whose every pixel names the
+# triangle that covered it, and stippled line strips whose counter carries
+# across, and restarts at, the pass boundary. Full tier, 32-bit only, outside
+# the suite list: the front end sets up ~100k primitives, ~18 min on a loaded
+# SimX host.
+- {id: gfx-manyprims, via: make-run, drivers: [simx], dir: tests/vulkan/manyprims, target: "run-{driver}", tier: full, xlen: [32],
+   touches: [sw/common/vx_gfx_abi.h, sw/common/gfx_frontend_abi.h, sw/gfx/, hw/rtl/raster/, sim/simx/raster/, tests/vulkan/manyprims]}
 
 # Hybrid gfx + RT — a rasterized fragment shader issuing inline ray queries
 # (RASTER/OM raster pipeline + RTU traversal in the same frame).
-- {id: gfx-rt-rtquery-id, via: make-run, drivers: [simx], dir: tests/vulkan/rtquery_id, target: "run-{driver}",
-   touches: [hw/rtl/rtu/, hw/rtl/raster/, hw/rtl/om/]}
+# gfx-rt-rtquery-id: on simx in isa-1 (tests/vulkan/rtquery_id run-simx, the same command)
+
+# 4x multisample, read back per sample through a sampler2DMS: coverage controls
+# (alpha-to-coverage, sample masks, alpha-to-one), shading rate (sample id and
+# position, minSampleShading, centroid), per-sample depth across two colour
+# attachments, colour resolves (render pass and vkCmdResolveImage), depth/stencil
+# resolves, and interpolateAt* with the sample mask in.
+# gfx-msaa-cov: on simx in isa-1 (tests/vulkan/msaa_cov run-simx, the same command)
+# gfx-msaa-rate: on simx in isa-1 (tests/vulkan/msaa_rate run-simx, the same command)
+# gfx-msaa-mrt: on simx in isa-1 (tests/vulkan/msaa_mrt run-simx, the same command)
+# gfx-msaa-resolve: on simx in isa-1 (tests/vulkan/msaa_resolve run-simx, the same command)
+# gfx-msaa-dsresolve: on simx in isa-1 (tests/vulkan/msaa_dsresolve run-simx, the same command)
+# gfx-msaa-interp: on simx in isa-1 (tests/vulkan/msaa_interp run-simx, the same command)
+
+# Device-counted queries over draws that stay on the device: pipeline statistics
+# (input assembly, vertex, clipping, fragment, compute), VK_EXT_primitives_generated_query,
+# occlusion on the fixed-function OM counter and on the software merger, and
+# conditional rendering on a predicate copied from an occlusion query.
+# gfx-query-stats: on simx in isa-1 (tests/vulkan/gfxstats run-simx, the same command)
+# gfx-query-primgen: on simx in isa-1 (tests/vulkan/primgen run-simx, the same command)
+# gfx-query-occlusion: on simx in isa-1 (tests/vulkan/occlusion run-simx, the same command)
+# gfx-query-condrender: on simx in isa-1 (tests/vulkan/condrender run-simx, the same command)
+
+# Indirect dispatch with shader-written workgroup counts (zero counts, an offset
+# record, a large grid) and dispatches under conditional rendering: the command
+# processor reads the counts and the predicate, so simx runs its C++ model and
+# xrt the RTL command processor.
+- {id: cp-dispatchindirect, via: make-run, drivers: [xrt], dir: tests/vulkan/dispatchindirect, target: "run-{driver}",
+   touches: [sim/common/cmd_processor, hw/rtl/cp/, sw/runtime/, sw/common/cp_launch_abi.h, tests/vulkan/dispatchindirect]}
+
+# Input assembly on the device: index buffers of every width read in place,
+# strips, fans and lists cut by primitive restart (ia_k), instancing, both
+# provoking-vertex modes, each image-exact against the same primitives drawn as
+# a plain list; and the statistics a restart draw counts on the device.
+# Short and narrow colour attachments (128x16, 256x1, 16x256, 288x40): setup bounds
+# its fixed-point edges over the 128 px bins the RASTER unit walks, not the target,
+# so a bin's overlap test cannot wrap and drop the whole draw.
+# gfx-short-rt: on simx in isa-1 (tests/vulkan/short_rt run-simx, the same command)
+# A 4x resolve of an sRGB attachment averages in float linear space: all 256
+# codes with identical samples must come back exactly (RGBA, BGRA, UNORM control).
+# gfx-msaa-srgb-resolve: on simx in isa-1 (tests/vulkan/msaa_srgb_resolve run-simx, the same command)
+# The same two through the software merger (NO_OM): every sRGB attachment it
+# takes merges at float precision, blended or not.
+- {id: gfx-srgbblend-exact-swom, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/srgbblend_exact, target: "run-{driver}",
+   vars: {NO_OM: 1}, touches: [sw/common/gfx_sw.h, tests/vulkan/srgbblend_exact]}
+- {id: gfx-msaa-srgb-resolve-swom, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/msaa_srgb_resolve, target: "run-{driver}",
+   vars: {NO_OM: 1}, touches: [sw/common/gfx_sw.h, sw/gfx/gfx_resolve_k.h, tests/vulkan/msaa_srgb_resolve]}
+# Input assembly. Overlapping primitives of one bin must reach the raster stage
+# in API order: the record fetch completes out of order (a hit overtakes a
+# miss), and the RASTER unit puts records back in pid order with a reorder
+# buffer (SimX raster_core InOrderBuffer, RTL VX_raster_mem buf_out), so the
+# test runs on both models. Its last check, "record order", is a directed draw
+# over eight bins in which a later primitive's records hit while an earlier
+# one's miss (gfx-rastorder's draw, as an indexed restart strip).
+- {id: gfx-iaasm, via: make-run, drivers: [rtlsim], dir: tests/vulkan/iaasm, target: "run-{driver}",
+   touches: [sw/common/gfx_frontend_abi.h, sw/gfx/, sim/simx/raster/, hw/rtl/raster/, tests/vulkan/iaasm]}
+# Negative control: with records delivered in arrival order (VX_DBG_RASTER_OOO)
+# iaasm fails on SimX in "record order": 1364 of 16384 px (bins 0-2: 576, 480,
+# 308), first (108,2). Its one-bin cases complete no record out of order on
+# either model. SimX only: gfx-rastorder below is
+# the RTL's guard of the same buffer.
+- {id: ctl-gfx-iaasm-ooo, via: make-run, drivers: [simx], dir: tests/vulkan/iaasm, target: "run-{driver}",
+   configs: "-DVX_DBG_RASTER_OOO", expect_fail: true, xlen: [32],
+   touches: [sim/simx/raster/, tests/vulkan/iaasm]}
+# Directed raster record order: in each bin after the first, a later primitive's
+# records hit in the rcache while an earlier one's miss. Passes in order on both
+# models; under VX_DBG_RASTER_OOO both fail with the same 788 px (bins 1 and 2).
+- {id: gfx-rastorder, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rastorder, target: "run-{driver}",
+   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/rastorder]}
+- {id: ctl-gfx-rastorder-ooo, via: make-run, drivers: [simx, rtlsim], dir: tests/vulkan/rastorder, target: "run-{driver}",
+   configs: "-DVX_DBG_RASTER_OOO", expect_fail: true, xlen: [32],
+   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/rastorder]}
+# Quad derivatives take the near/far lane of a quad pair
+# from the SIMD lane: a fragment warp the RASTER unit pushes is not a CTA, and on
+# the RTL its CTA thread index reads fragment-stamp bits (SimX hides that), so
+# both derivative tests run on rtlsim too.
+- {id: gfx-quadderiv, via: make-run, drivers: [rtlsim], dir: tests/vulkan/quadderiv, target: "run-{driver}",
+   touches: [sim/simx/csr_unit.cpp, hw/rtl/core/VX_csr_unit.sv, tests/vulkan/quadderiv]}
+- {id: gfx-deriv, via: make-run, drivers: [rtlsim], dir: tests/vulkan/deriv, target: "run-{driver}",
+   touches: [sim/simx/csr_unit.cpp, hw/rtl/core/VX_csr_unit.sv, tests/vulkan/deriv]}
+# Colour outputs with no attachment are discarded; the draw stays on the output
+# merger (a depth-writing draw too).
+- {id: gfx-fsout-unbound, via: make-run, drivers: [rtlsim], dir: tests/vulkan/fsout_unbound, target: "run-{driver}",
+   touches: [sim/simx/om/, hw/rtl/om/, tests/vulkan/fsout_unbound]}
+# A device without the RISC-V A extension is refused at open; one with A and no
+# VM is offered.
+# dev-caps: on simx in isa-1 (tests/vulkan/devcaps run-simx, the same command)
+- {id: dev-caps-noa, via: make-run, drivers: [simx], dir: tests/vulkan/devcaps, target: "run-{driver}",
+   vars: {NO_A: 1}, touches: [tests/vulkan/devcaps, tests/vulkan/common.mk]}
+# Cull mode x front face x viewport sign against the Vulkan area rule.
+# gfx-cullmatrix: on simx in isa-1 (tests/vulkan/cullmatrix run-simx, the same command)
+# Perspective-correct varyings and texture coordinates under a large w spread:
+# guards the 2DH barycentric planes (setup_vary_planes).
+# gfx-perspinterp: on simx in isa-1 (tests/vulkan/perspinterp run-simx, the same command)
+# UNORM8 colour stores round to nearest on the output-merger path.
+# gfx-unorm-round: on simx in isa-1 (tests/vulkan/unorm_round run-simx, the same command)
+# Draws whose restarts leave no primitive: the command processor skips each one
+# past its restart scan, bounded by the run's retired instructions.
+# gfx-iacut: on simx in isa-1 (tests/vulkan/iacut run-simx, the same command)
+
+# Transform feedback from the vertex stage: byte-exact capture over every
+# topology and provoking-vertex mode, overflow, pause/resume through counter
+# buffers, capture under rasterizer discard, and the stream query.
+# gfx-xfb: on simx in isa-1 (tests/vulkan/xfb run-simx, the same command)
+# Mirror mode (NO_IMPORT=1): simx and rtlsim import every allocation, so only
+# these runs reach the driver's resident planes and mirrored ranges -- per-view
+# plane bases of a multiview pass, a capture brought home after its draw, and
+# depth/stencil formats loaded into and stored back from planes.
+- {id: gfx-multiview-mirror, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/multiview, target: "run-{driver}",
+   vars: {NO_IMPORT: 1}, touches: [tests/vulkan/multiview]}
+- {id: gfx-xfb-mirror, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/xfb, target: "run-{driver}",
+   vars: {NO_IMPORT: 1}, touches: [sw/common/gfx_fs_desc_abi.h, sw/gfx/, tests/vulkan/xfb]}
+- {id: gfx-rtinplace-mirror, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rtinplace, target: "run-{driver}",
+   vars: {NO_IMPORT: 1}, touches: [hw/rtl/om/, sim/simx/om/, sw/common/gfx_setup.h, tests/vulkan/rtinplace]}
+# The same in import mode: a D32F target stores the front end's float depth
+# plane unrounded, so a constant-depth draw must come out at exactly its depth.
+# gfx-rtinplace: on simx in isa-1 (tests/vulkan/rtinplace run-simx, the same command)
+# gfx-varypack: on simx in isa-1 (tests/vulkan/varypack run-simx, the same command)
+
+# Geometry shaders on the device: pass-through, strips split with their odd
+# triangles wound back, expansion, point size, polygon mode, counts known only
+# at run time ordered by the device-wide scan (from a vertex, a push constant
+# and a texture, side effects counted exactly), GS instancing, adjacency in
+# every topology with and without a geometry shader, and gl_PrimitiveID.
+# gfx-geometry: on simx in isa-1 (tests/vulkan/geometry run-simx, the same command)
+# Tessellation: control and evaluation shaders around the SIMT tessellator,
+# every domain, spacing and winding, point mode, levels known on the host or
+# only on the device (ordered by the device-wide scan), discarded patches, the
+# control stage's barrier, primitive order under blending and gl_PrimitiveID,
+# indexed patch lists and ones cut by a restart index, each compared pixel for
+# pixel with the host's tessellation drawn as a list.
+# gfx-tess: on simx in isa-1 at XLEN 32 (tests/vulkan/tess run-simx, the same command)
+# 956 patches at level 64 through the widest evaluation records: more than a
+# 32-bit device allocates at once, so batches run in ranges of their patches.
+# Full tier, 32-bit only: 4M evaluation threads on four functional cores.
+- {id: gfx-tess-max, via: make-run, drivers: [simx], dir: tests/vulkan/tess, target: "run-{driver}",
+   tier: full, xlen: [32], vars: {OPTS: "-c levels_max", EXPECT_LINES: ""},
+   touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp,
+             tests/vulkan/tess]}
+# A capture across tessellated draws on the device, on llvmpipe and on the
+# device again, as one stream.
+- {id: gfx-tess-handoff, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tess, target: "run-{driver}",
+   vars: {STRICT: 0, OPTS: "-c handoff", EXPECT_CPU: "transform-feedback=1", EXPECT_LINES: ""},
+   touches: [sw/gfx/, tests/vulkan/tess]}
+# Transform feedback, vertex streams and queries from a geometry shader.
+# gfx-gsxfb: on simx in isa-1 (tests/vulkan/gsxfb run-simx, the same command)
+# Task and mesh shaders: static and run-time counts, culling, workgroup
+# memory, task payloads, per-primitive outputs, indirect draws and queries.
+# Outside the suite list: the stages need a 32x32 core (the test builds WIDE),
+# which the suite's 4x4 configuration does not advertise them on. 32-bit only
+# until the stages are validated on an rv64 device.
+- {id: gfx-mesh, via: make-run, drivers: [simx], dir: tests/vulkan/mesh, target: "run-{driver}", xlen: [32],
+   touches: [sw/common/gfx_frontend_abi.h, sw/common/gfx_fs_desc_abi.h, sw/common/gfx_mesh_abi.h,
+             sw/gfx/, tests/vulkan/mesh]}
+# Tasks whose mesh workgroups only the device counts, over several windows,
+# and indirect mesh draws whose grids and count only the device reads: the
+# windows launch from words the device writes, with nothing read back.
+- {id: gfx-mesh-devwin, via: make-run, drivers: [simx], dir: tests/vulkan/mesh, target: "run-{driver}",
+   xlen: [32], env: {MESH_CASE: "taskwin,indirect,indcount,indwin"}, vars: {EXPECT_NO_HOSTREAD: 1},
+   touches: [sw/common/gfx_mesh_abi.h, sw/gfx/gfx_mesh_k.h, sw/gfx/gfx_mesh_post_k.h,
+             tests/vulkan/mesh]}
+# The same stages over more primitives than a front-end pass holds, with a
+# static and with a run-time count. Full tier: ~310M SimX cycles.
+- {id: gfx-mesh-big, via: make-run, drivers: [simx], dir: tests/vulkan/mesh, target: "run-{driver}",
+   tier: full, xlen: [32], env: {MESH_BIG: 1},
+   touches: [sw/common/gfx_frontend_abi.h, sw/common/gfx_mesh_abi.h, sw/gfx/, tests/vulkan/mesh]}
+# Draws past one rasterizer pass's primitives (GFX_RASTER_MAX_PRIMS) from a
+# geometry stage, with static and with dynamic counts, split into front-end
+# passes. Full tier, 32-bit only, outside the suite list: the stages run
+# ~210,000 vertices.
+- {id: gfx-bigdraw, via: make-run, drivers: [simx], dir: tests/vulkan/bigdraw, target: "run-{driver}", tier: full, xlen: [32],
+   touches: [sw/common/gfx_frontend_abi.h, sw/gfx/, hw/rtl/raster/, sim/simx/raster/, tests/vulkan/bigdraw]}
+
+# Viewport arrays: per-primitive viewport and scissor selection through
+# gl_ViewportIndex on the fixed-function and the software rasterizer (4x),
+# gl_Layer into a layered target, and both read back in the fragment shader.
+- {id: gfx-multiviewport, via: make-run, drivers: [rtlsim], dir: tests/vulkan/multiviewport, target: "run-{driver}",
+   touches: [sw/common/gfx_setup.h, sw/common/gfx_frag_rast.h, sw/gfx/, hw/rtl/raster/, sim/simx/raster/, tests/vulkan/multiviewport]}
+
+# fp64 (the toolchain's soft-float library on rv32, D on rv64) in compute and in
+# the vertex and fragment stages joined by flat double varyings, and float
+# atomics built from integer AMOs and amocas. On a device without Zacas the
+# float add and min/max are not offered and atomic_float reports NotSupported.
+# shader-fp64: on simx in isa-1 (tests/vulkan/fp64 run-simx, the same command)
+# shader-atomic-float: on simx in isa-1 (tests/vulkan/atomic_float run-simx, the same command)
+
+# sparseImageLoadARB on ordinary storage images (2D, 2D array, cube, 3D, a packed
+# RGBA8 view and a format-less read): the seeded texel and a resident code; and
+# load/store through a layer view of a sparse array the device addresses.
+# shader-imgsparse: on simx in isa-1 (tests/vulkan/imgsparse run-simx, the same command)
+# A sparse image two tiles wide: a dispatch and a rasterizer-discard draw that
+# store into it both run on the device, addressing it through its tiles. simx
+# imports host memory, so it must offer sparse resources (ALLOW_UNSUPPORTED: 0).
+- {id: shader-sparsefb, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/sparsefb, target: "run-{driver}",
+   vars: {ALLOW_UNSUPPORTED: 0}, touches: [tests/vulkan/sparsefb, tests/vulkan/common.mk]}
+# Partially resident sparse images and buffers, several 64 KiB tiles wide, in
+# their own tiles: storage access and sparse loads (sparse_image), transfers
+# (sparse_xfer), sampling with residency codes (sparse_tex), render targets on
+# both mergers (sparse_rt), buffers (sparse_buffer) and float atomics
+# (sparse_atomic), with rebinds the next operation must see; views of slices of a
+# 3D image starting inside its tiles (sparse_layers3d).
+# shader-sparse-image: on simx in isa-1 (tests/vulkan/sparse_image run-simx, the same command)
+# shader-sparse-xfer: on simx in isa-1 (tests/vulkan/sparse_xfer run-simx, the same command)
+# shader-sparse-tex: on simx in isa-1 (tests/vulkan/sparse_tex run-simx, the same command)
+# shader-sparse-rt: on simx in isa-1 (tests/vulkan/sparse_rt run-simx, the same command)
+# shader-sparse-buffer: on simx in isa-1 (tests/vulkan/sparse_buffer run-simx, the same command)
+# shader-sparse-atomic: on simx in isa-1 (tests/vulkan/sparse_atomic run-simx, the same command)
+- {id: shader-sparse-layers3d, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/sparse_layers3d, target: "run-{driver}",
+   vars: {ALLOW_UNSUPPORTED: 0}, touches: [tests/vulkan/sparse_layers3d]}
+# The same storage, transfer, buffer and atomic sparse tests on a device with an
+# MMU: each sparse resource is the device's own reservation (VX_MEM_SPARSE),
+# its bound tiles mapped onto the allocations behind them, so unbound tiles
+# read 0 and drop writes in hardware.
+- {id: shader-sparse-vm-image, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_image, target: "run-{driver}",
+   configs+: "-DVX_CFG_VM_ENABLE", touches: [hw/rtl/vm, sim/simx/mem, sw/runtime/common/vm.cpp, tests/vulkan/sparse_image]}
+- {id: shader-sparse-vm-xfer, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_xfer, target: "run-{driver}",
+   configs+: "-DVX_CFG_VM_ENABLE", touches: [hw/rtl/vm, sim/simx/mem, sim/common/cmd_processor.cpp, tests/vulkan/sparse_xfer]}
+- {id: shader-sparse-vm-buffer, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_buffer, target: "run-{driver}",
+   configs+: "-DVX_CFG_VM_ENABLE", touches: [hw/rtl/vm, sim/simx/mem, tests/vulkan/sparse_buffer]}
+- {id: shader-sparse-vm-atomic, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_atomic, target: "run-{driver}",
+   configs+: "-DVX_CFG_VM_ENABLE", touches: [hw/rtl/vm, sim/simx/mem, tests/vulkan/sparse_atomic]}
+- {id: shader-sparse-vm-layers3d, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_layers3d, target: "run-{driver}",
+   configs+: "-DVX_CFG_VM_ENABLE", vars: {ALLOW_UNSUPPORTED: 0}, touches: [hw/rtl/vm, sim/simx/mem, tests/vulkan/sparse_layers3d]}
+# 4:2:2 packed textures through a sampler Y'CbCr conversion: each texel its own
+# luma, both the pair's chroma.
+# tex-422: on simx in isa-1 (tests/vulkan/tex_422 run-simx, the same command)
+# Descriptor robustness: texel buffer stores under robustBufferAccess alone
+# stay inside their buffer; a storage image slot rewritten to null.
+# robust-desc: on simx in isa-1 (tests/vulkan/robust_desc run-simx, the same command)
+# Robust texelFetch: inside and outside a 2D array, a 3D image, a 1D array, a
+# multisample image, a BC1 RGBA image and a texel buffer; null texel buffers and
+# images; more than 16 (texture, sampler) pairs.
+# tex-robust: on simx in isa-1 (tests/vulkan/tex_robust run-simx, the same command)
+# Anisotropic filtering composed from vx_tex probes (VORTEXPIPE_TEX_ANISO=a_lazy),
+# byte for byte against the software route, over probe counts, filters, wraps,
+# POT/NPOT RGBA8 and R5G6B5, bias and LOD clamps, plus absolute answers for the
+# footprint both routes share. SimX runs every case at 64x64, functionally on a
+# 32x32 core (the Makefile's default; timed cycles come from tex_aniso_perf);
+# rtlsim runs the 9-case 32x32 subset (-q) on the default core: the composed
+# probes on the TEX RTL, probes outside [0, 2), partial warps, the edge-on plane.
+# tex-aniso-ff: on simx in isa-1 (tests/vulkan/tex_aniso_ff run-simx, the same command)
+- {id: tex-aniso-ff-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", vars: {OPTS: "-q"}, touches: [hw/rtl/tex/, tests/vulkan/tex_aniso_ff]}
+# Negative controls, on the same full SimX run: each bug VORTEXPIPE_TEX_ANISO_FAULT
+# plants must fail it. The
+# composition faults leave the software route right, so the byte comparison
+# fails; the footprint faults move both routes, so the absolute answers fail.
+- {id: ctl-tex-aniso-ff-offset, via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", env: {VORTEXPIPE_TEX_ANISO_FAULT: offset}, expect_fail: true}
+- {id: ctl-tex-aniso-ff-isolod, via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", env: {VORTEXPIPE_TEX_ANISO_FAULT: isolod}, expect_fail: true}
+- {id: ctl-tex-aniso-ff-droplast, via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", env: {VORTEXPIPE_TEX_ANISO_FAULT: droplast}, expect_fail: true}
+- {id: ctl-tex-aniso-ff-noscale, via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", env: {VORTEXPIPE_TEX_ANISO_FAULT: noscale}, expect_fail: true}
+- {id: ctl-tex-aniso-ff-n-minus, via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", env: {VORTEXPIPE_TEX_ANISO_FAULT: n_minus}, expect_fail: true}
+- {id: ctl-tex-aniso-ff-n-plus, via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", env: {VORTEXPIPE_TEX_ANISO_FAULT: n_plus}, expect_fail: true}
+- {id: ctl-tex-aniso-ff-axis, via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", env: {VORTEXPIPE_TEX_ANISO_FAULT: axis}, expect_fail: true}
+- {id: ctl-tex-aniso-ff-lod-plus, via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", env: {VORTEXPIPE_TEX_ANISO_FAULT: lod_plus}, expect_fail: true}
+- {id: ctl-tex-aniso-ff-lod-minus, via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", env: {VORTEXPIPE_TEX_ANISO_FAULT: lod_minus}, expect_fail: true}
+# A device without TEX (NO_TEX=1): the anisotropic footprint is walked in
+# software (sw_tex), against the software route and the absolute answers; a
+# footprint fault must fail it there too.
+- {id: tex-aniso-ff-no_tex, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff, target: "run-{driver}",
+   vars: {NO_TEX: 1}, touches: [sw/common/gfx_sw.h, tests/vulkan/tex_aniso_ff]}
+- {id: ctl-tex-aniso-ff-no_tex-lod-plus, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso_ff,
+   target: "run-{driver}", vars: {NO_TEX: 1}, env: {VORTEXPIPE_TEX_ANISO_FAULT: lod_plus}, expect_fail: true}
+# Storage-image stores outside two 80x60 images (typed and without a format)
+# with no robustness asked for are discarded, not written over the images packed
+# after them (Quake II RTX's bloom blur, mesa q2rtx).
+# img-oob-store: on simx in isa-1 (tests/vulkan/imgoob run-simx, the same command)
+# 32-bit exp2/log2/pow within Vulkan's precision, evaluated inline rather than
+# through libm's soft-double powf/exp2f/log2f (instruction bound).
+# shader-transc: on simx in isa-1 (tests/vulkan/transc run-simx, the same command)
+# 32-bit sin/cos/tan within Vulkan's precision, evaluated inline rather than
+# through libm's soft-double sinf/cosf (instruction bound).
+# shader-trig: on simx in isa-1 (tests/vulkan/trig run-simx, the same command)
+# Storage-image stores through a format qualifier other than the view's (r32f
+# over R16_SFLOAT, rgba16f over RGBA8_UNORM) encode the view's format and stay
+# inside the image (Quake II RTX's view depth, mesa q2rtx-m4).
+# img-view-format: on simx in isa-1 (tests/vulkan/imgviewfmt run-simx, the same command)
+# Texel fetches whose results feed only packHalf2x16 (narrowed to 16-bit
+# destinations by nir_opt_16bit_tex_image) return the texels' half values
+# (Quake II RTX's TAA motion preload, mesa q2rtx-tex16).
+# tex16-pack-fetch: on simx in isa-1 (tests/vulkan/tex16pack run-simx, the same command)
+
+# ── The Vulkan scenarios on the RTL ──────────────────────────────────────────
+# isa-1 runs these on SimX only. On rtlsim they reach, through the Vulkan driver,
+# what no blackbox app programs -- blend equations other than ADD with constant
+# factors, logic ops, depth compares other than LESS and stencil REPLACE (the
+# output merger), cube faces as texture layers (the sampler) -- plus shader
+# atomics as vortexpipe compiles them (the AMO ALU of the caches and of local
+# memory); record-sized indirect draws and device-evaluated render conditions
+# run the command-processor model under the RTL. Each ctl- twin is the same run
+# with one debug fault planted in that path (VX_DBG_*, simulation only, never
+# synthesized) and must fail. The geometry stage is SIMT code with no unit of
+# its own, so it runs on SimX alone; its control builds its expectations wrong
+# (GEOM_BITE) and must fail there.
+- {id: gfx-blend, via: make-run, drivers: [rtlsim], dir: tests/vulkan/blend, target: "run-{driver}", xlen: [32],
+   touches: [hw/rtl/om/, tests/vulkan/blend]}
+- {id: gfx-logicop, via: make-run, drivers: [rtlsim], dir: tests/vulkan/logicop, target: "run-{driver}", xlen: [32],
+   touches: [hw/rtl/om/, tests/vulkan/logicop]}
+- {id: ctl-gfx-blend-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/blend, target: "run-{driver}",
+   configs: "-DVX_DBG_OM_BLEND_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/om/, tests/vulkan/blend]}
+- {id: gfx-depth, via: make-run, drivers: [rtlsim], dir: tests/vulkan/depth, target: "run-{driver}", xlen: [32],
+   touches: [hw/rtl/om/, tests/vulkan/depth]}
+- {id: gfx-stencil, via: make-run, drivers: [rtlsim], dir: tests/vulkan/stencil, target: "run-{driver}", xlen: [32],
+   touches: [hw/rtl/om/, tests/vulkan/stencil]}
+- {id: ctl-gfx-depth-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/depth, target: "run-{driver}",
+   configs: "-DVX_DBG_OM_DS_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/om/, tests/vulkan/depth]}
+- {id: tex-cube, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_cube, target: "run-{driver}", xlen: [32],
+   touches: [hw/rtl/tex/, tests/vulkan/tex_cube]}
+- {id: ctl-tex-cube-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_cube, target: "run-{driver}",
+   configs: "-DVX_DBG_TEX_LAYER_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/tex/, tests/vulkan/tex_cube]}
+- {id: gfx-drawindirect, via: make-run, drivers: [rtlsim], dir: tests/vulkan/drawindirect, target: "run-{driver}", xlen: [32],
+   touches: [sim/common/cmd_processor.cpp, hw/rtl/raster/, tests/vulkan/drawindirect]}
+- {id: gfx-condrender, via: make-run, drivers: [rtlsim], dir: tests/vulkan/condrender, target: "run-{driver}", xlen: [32],
+   touches: [sim/common/cmd_processor.cpp, tests/vulkan/condrender]}
+- {id: ctl-gfx-drawindirect-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/drawindirect, target: "run-{driver}",
+   configs: "-DVX_DBG_CP_ILD_FAULT", expect_fail: true, xlen: [32],
+   touches: [sim/common/cmd_processor.cpp, tests/vulkan/drawindirect]}
+- {id: shader-atomic, via: make-run, drivers: [rtlsim], dir: tests/vulkan/atomic, target: "run-{driver}", xlen: [32],
+   touches: [hw/rtl/cache/VX_amo_alu.sv, hw/rtl/mem/VX_lmem_unit.sv, tests/vulkan/atomic]}
+- {id: shader-atomic-shared, via: make-run, drivers: [rtlsim], dir: tests/vulkan/atomic_shared, target: "run-{driver}", xlen: [32],
+   touches: [hw/rtl/cache/VX_amo_alu.sv, hw/rtl/mem/VX_lmem_unit.sv, tests/vulkan/atomic_shared]}
+- {id: shader-atomic-float-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/atomic_float, target: "run-{driver}", xlen: [32],
+   touches: [hw/rtl/cache/VX_amo_alu.sv, hw/rtl/mem/VX_lmem_unit.sv, tests/vulkan/atomic_float]}
+- {id: ctl-shader-atomic-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/atomic, target: "run-{driver}",
+   configs: "-DVX_DBG_AMO_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/cache/VX_amo_alu.sv, tests/vulkan/atomic]}
+# gfx-geometry: on simx in isa-1 only (x32): geometry shaders run as SIMT code
+# (vortexpipe's GS front end), with no RTL unit of their own.
+- {id: ctl-gfx-geometry-bite, via: make-run, drivers: [simx], dir: tests/vulkan/geometry, target: "run-{driver}",
+   env: {GEOM_BITE: 1}, expect_fail: true, xlen: [32], touches: [tests/vulkan/geometry]}
+
+# TEX format extension (VX_CFG_EXT_TEX_FMT_ENABLE): tests/vulkan/tex_fmt split
+# into its nine class groups, together all 41 formats with every pass (each
+# group within vkgate's 1800 s); TEX_FMT=1 also checks the nearest passes bit for
+# bit against the unit's golden decode. The full run is OPTS=all (Makefile).
+- {id: tex_fmt-narrow8, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: narrow8}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-pack565, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: pack565}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-pack4444, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: pack4444}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-bc123, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: bc123}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-bc123s, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: bc123s}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-bc45, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: bc45}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-half, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: half}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-srgbsn, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: srgbsn}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-bptc, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: bptc}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt]}
+# -i: the same bounds through 2D implicit-LOD samples -- the route vortexpipe
+# composes anisotropic filtering on (VORTEXPIPE_TEX_ANISO, default a_lazy): its
+# isotropic arm and 4 anisotropic probes. The wide classes (half and packed
+# float; sRGB and snorm, rounded to halves) must read the unit's halves there;
+# narrow8 keeps the A8R8G8B8 class. Known-bad controls: the reference one texel
+# off (below), and in the gate the mesa before the ff_tex x ff_aniso integration
+# (wide formats composed through the A8R8G8B8 expansion) must fail imp-half.
+- {id: tex_fmt-imp-half, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: "half -i"}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-imp-srgbsn, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: "srgbsn -i"}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, tests/vulkan/tex_fmt]}
+- {id: tex_fmt-imp-narrow8, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: "narrow8 -i"}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, tests/vulkan/tex_fmt]}
+- {id: ctl_tex_fmt_imp_ref_shift, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: "-k -i half"}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, tests/vulkan/tex_fmt], expect_fail: true}
+# Known-bad control: a reference one texel off must fail every format checked.
+# The capability gates (misa): vortexpipe samples a format in place only when
+# the unit says it decodes it -- VX_ISA_EXT_TEX_FMT (32+19) for the extension,
+# VX_ISA_EXT_TEX_BPTC (32+20) for BC6H/BC7 -- and otherwise repacks or decodes
+# in software; with no TEX unit at all (NO_TEX) every sample is software. Each
+# bit-clear run passes; its control makes vortexpipe ignore the clear bit
+# (VORTEXPIPE_IGNORE_TEX_FMT / _TEX_BPTC) and must fail.
+- {id: tex_fmt-smoke-fmt_off, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {OPTS: smoke}, timeout: 5400, touches: [sim/simx/tex/, tests/vulkan/tex_fmt]}
+- {id: ctl_tex_fmt_smoke_fmt_off_ignored, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {OPTS: smoke}, env: {VORTEXPIPE_IGNORE_TEX_FMT: 1}, timeout: 5400, touches: [sim/simx/tex/, tests/vulkan/tex_fmt], expect_fail: true}
+- {id: tex_fmt-bptc-bptc_off, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, TEX_FMT_BPTC: 0, OPTS: bptc}, timeout: 5400, touches: [sim/simx/tex/, tests/vulkan/tex_fmt]}
+- {id: ctl_tex_fmt_bptc_off_ignored, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, TEX_FMT_BPTC: 0, OPTS: bptc}, env: {VORTEXPIPE_IGNORE_TEX_BPTC: 1}, timeout: 5400, touches: [sim/simx/tex/, tests/vulkan/tex_fmt], expect_fail: true}
+- {id: tex_fmt-smoke-no_tex, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {NO_TEX: 1, OPTS: smoke}, timeout: 5400, touches: [tests/vulkan/tex_fmt]}
+- {id: ctl_tex_fmt_ref_shift, via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, OPTS: "-k smoke"}, touches: [sim/simx/tex/, sw/common/gfx_frag_tex.h, sw/common/gfx_tex_bc.h, tests/vulkan/tex_fmt], expect_fail: true}
+# The format extension's in-place sampling in whole renders (TEX_FMT=1): a
+# rendered RGBA8 target sampled in place in the canonical layout (tex_rtt), and
+# 2D-array and cube views (tex_array, tex_cube: a layer's offset from the
+# level's own rows). Each with a known-bad control that must fail: a narrow
+# texel's red and blue swapped (VX_DBG_TEX_FMT_BAD=7). (ALIGN_Y ignored, =5,
+# moves nothing in tex_array: its layers' rows are already aligned; the
+# gfx_tex layout cases carry that control.)
+- {id: tex_rtt-texfmt, via: make-run, drivers: [simx], dir: tests/vulkan/tex_rtt, target: "run-{driver}",
+   vars: {TEX_FMT: 1}, touches: [sim/simx/tex/, hw/rtl/tex/, sw/common/gfx_frag_tex.h, tests/vulkan/tex_rtt]}
+- {id: ctl_tex_rtt_texfmt_rb_swap, via: make-run, drivers: [simx], dir: tests/vulkan/tex_rtt, target: "run-{driver}",
+   vars: {TEX_FMT: 1, TEX_FMT_BAD: 7}, touches: [sim/simx/tex/, tests/vulkan/tex_rtt], expect_fail: true}
+- {id: tex_array-texfmt, via: make-run, drivers: [simx], dir: tests/vulkan/tex_array, target: "run-{driver}",
+   vars: {TEX_FMT: 1}, touches: [sim/simx/tex/, hw/rtl/tex/, sw/common/gfx_frag_tex.h, tests/vulkan/tex_array]}
+- {id: ctl_tex_array_texfmt_rb_swap, via: make-run, drivers: [simx], dir: tests/vulkan/tex_array, target: "run-{driver}",
+   vars: {TEX_FMT: 1, TEX_FMT_BAD: 7}, touches: [sim/simx/tex/, tests/vulkan/tex_array], expect_fail: true}
+- {id: tex_cube-texfmt, via: make-run, drivers: [simx], dir: tests/vulkan/tex_cube, target: "run-{driver}",
+   vars: {TEX_FMT: 1}, touches: [sim/simx/tex/, hw/rtl/tex/, sw/common/gfx_frag_tex.h, tests/vulkan/tex_cube]}
+- {id: ctl_tex_cube_texfmt_rb_swap, via: make-run, drivers: [simx], dir: tests/vulkan/tex_cube, target: "run-{driver}",
+   vars: {TEX_FMT: 1, TEX_FMT_BAD: 7}, touches: [sim/simx/tex/, tests/vulkan/tex_cube], expect_fail: true}
+# The cube_lod_seam check itself: its expectation shifted by one level
+# (TEX_CUBE_BITE=1) must fail on a correct driver.
+- {id: ctl-tex-cube-lod-bite, via: make-run, drivers: [simx], dir: tests/vulkan/tex_cube, target: "run-{driver}",
+   xlen: [32], expect_fail: true, env: {TEX_CUBE_BITE: 1}, touches: [tests/vulkan/tex_cube]}
+# Descriptor-mode TEX (VX_CFG_EXT_TEX_DESC_ENABLE): tests/vulkan/tex_desc's
+# bindless compute samples on the unit -- 1/2/4 handles per warp on the suite
+# device, 32 on the wide device, a 1-slot cache (every handle change refills
+# it), descriptors rewritten between submissions -- each run must also report
+# descriptor lookups. Known-bad controls that must fail: the reference reads
+# the next texture (-k); a 4-bit tag (TEX_DESC_BAD=1); slots kept across
+# launches and flushes (=2; on rewrite4, whose 4 handles stay resident --
+# rewrite's 32 thrash the slots, so an LRU cache evicts every stale slot
+# before reusing one); a stale resolve, the next descriptor-mode request
+# sampling the slot of the one before without a compare (=3); the warp's
+# VX_CSR_TEX_DESC written once instead of per trip (TEX_DESC_BAD_CSRW).
+- {id: tex_desc, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1}, touches: [sim/simx/tex/, sw/common/gfx_tex_desc.h, tests/vulkan/tex_desc]}
+- {id: tex_desc-wide, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, WIDE: 1}, touches: [sim/simx/tex/, sw/common/gfx_tex_desc.h, tests/vulkan/tex_desc]}
+- {id: tex_desc-slots1, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_SLOTS: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
+- {id: tex_desc-wide-slots1, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_SLOTS: 1, WIDE: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
+- {id: ctl_tex_desc_ref_shift, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: "-k"}, touches: [tests/vulkan/tex_desc], expect_fail: true}
+- {id: ctl_tex_desc_tag4, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
+- {id: ctl_tex_desc_no_inval, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 2, OPTS: rewrite4}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
+- {id: ctl_tex_desc_stale_resolve, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 3}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
+- {id: ctl_tex_desc_csrw_once, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD_CSRW: 1}, touches: [tests/vulkan/tex_desc], expect_fail: true}
+- {id: ctl_tex_desc_tag4_alias, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 1, OPTS: alias}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
+- {id: ctl_tex_desc_ref_shift_lvl, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: "lvl -k"}, touches: [tests/vulkan/tex_desc], expect_fail: true}
+- {id: tex_desc-w48, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1, TEX_DESC: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
+# The same on the RTL (only SimX prints the descriptor counters, so there the
+# RTL controls show the unit took the samples): every case; the FPGA cut form
+# (TEX_XCUTS=43) on lvl, whose descriptor bases sit 16/32/48 bytes past a line
+# (the sub-line base rides the layer product); the pair buffer keyed by slot;
+# 48 warps; and the descriptor cache's controls, each on the case built for it.
+- {id: tex_desc-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   tier: full, vars: {TEX_FMT: 1, TEX_DESC: 1}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
+- {id: tex_desc-x43-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   configs: "-DVX_CFG_TEX_XCUTS=43", vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: lvl}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc]}
+- {id: tex_desc-pairbuf-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   tier: full, configs: "-DVX_CFG_TEX_PAIR_BUF=1", vars: {TEX_FMT: 1, TEX_DESC: 1}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc]}
+- {id: tex_desc-w48-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: h4}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
+- {id: ctl_tex_desc_tag4_alias-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 1, OPTS: alias}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
+- {id: ctl_tex_desc_no_inval-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 2, OPTS: rewrite4}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
+- {id: ctl_tex_desc_stale_resolve-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 3, OPTS: h32}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
+# Model parity of descriptor-mode TEX (the D stage, the fill, the slot select):
+# SimX and rtlsim retire the same instructions and agree on cycles. h4 and
+# rewrite4 on the suite device, and h32 on a 1-slot cache, where every handle
+# change refills it. The timing control charges each fill word 32 port
+# cycles in SimX only (VX_DBG_TEX_DESC_FILL_REPEAT=32; the RTL ignores it), on
+# the miss-heavy case, so its cycles must disagree.
+- {id: model_parity-tex-desc-h4, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: h4},
+   touches: [sim/simx/tex/, hw/rtl/tex/, tests/vulkan/tex_desc]}
+- {id: model_parity-tex-desc-rewrite4, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: rewrite4},
+   touches: [sim/simx/tex/, hw/rtl/tex/, tests/vulkan/tex_desc]}
+- {id: model_parity-tex-desc-h32s1, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_SLOTS: 1, OPTS: h32},
+   touches: [sim/simx/tex/, hw/rtl/tex/, tests/vulkan/tex_desc]}
+- {id: ctl_model_parity-tex-desc-fill-repeat, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   check: model_parity, needs: [vulkan], expect_fail: true, configs: "-DVX_DBG_TEX_DESC_FILL_REPEAT=32",
+   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_SLOTS: 1, OPTS: h32}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
 
 # FF/SW-mix matrix — the full 3D pipeline (draw3d) with fixed-function units
 # selectively dropped to SIMT software. Combos that need SW-TEX or SW-RASTER
 # routing depend on vortexpipe wiring those stages (the gfx_*_sw ABI already
 # exists). Kept on simx to bound the mesa build cost.
-- {id: ff-raster-tex-om, via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}"}
-- {id: ff-raster-tex, via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_OM: 1}}
-- {id: ff-raster-om, via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1}}
-- {id: ff-tex-om, via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_RASTER: 1}}
-- {id: ff-tex-only, via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_RASTER: 1, NO_OM: 1}}
-- {id: ff-raster-only, via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_OM: 1}}
-- {id: ff-om-only, via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_RASTER: 1}}
+# ff-raster-tex-om: on simx in isa-1 (tests/vulkan/draw3d run-simx, the same command)
+- {id: ff-raster-tex, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_OM: 1}}
+- {id: ff-raster-om, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1}}
+- {id: ff-tex-om, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_RASTER: 1}}
+- {id: ff-tex-only, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_RASTER: 1, NO_OM: 1}}
+- {id: ff-raster-only, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_OM: 1}}
+- {id: ff-om-only, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_RASTER: 1}}
 
 # All fixed-function disabled — the whole 3D pipeline emulated in SIMT software.
-- {id: ff-all-sw, via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1},
+- {id: ff-all-sw, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1},
    tier: full}
+
+# Stage capabilities: TEX, RASTER and OM (with the RTU and the merger's sRGB
+# conversion) are build options, each with a misa ext bit (6, 7, 8, 11, 18).
+# vortexpipe reads VX_CAPS_ISA_FLAGS and runs an absent unit's work in SIMT
+# software, so a reduced build renders the all-on golden. Each ctl- case is its
+# known-bad control: VORTEXPIPE_CAPS_FORCE claims the missing unit, vortexpipe
+# then emits that unit's instructions and registers on a build without it, and
+# the run must fail. (A merger without sRGB conversion has no control here:
+# vortexpipe never hands the merger an sRGB encode -- a blended sRGB attachment
+# merges in software at float precision -- so its control is graphics.yaml's
+# ctl-gfx_om-srgb-nosrgb, which drives the merger directly.)
+- {id: stage-notex, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/textured, target: "run-{driver}", vars: {NO_TEX: 1},
+   touches: [tests/vulkan/common.mk, tests/vulkan/textured]}
+- {id: ctl-stage-notex, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/textured, target: "run-{driver}", vars: {NO_TEX: 1},
+   env: {VORTEXPIPE_CAPS_FORCE: tex}, expect_fail: true}
+- {id: stage-noraster, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/quadderiv, target: "run-{driver}", vars: {NO_RASTER: 1},
+   touches: [tests/vulkan/common.mk, tests/vulkan/quadderiv]}
+- {id: ctl-stage-noraster, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/quadderiv, target: "run-{driver}", vars: {NO_RASTER: 1},
+   env: {VORTEXPIPE_CAPS_FORCE: raster}, expect_fail: true}
+- {id: stage-noom, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/fsout_unbound, target: "run-{driver}", vars: {NO_OM: 1},
+   touches: [tests/vulkan/common.mk, tests/vulkan/fsout_unbound]}
+- {id: ctl-stage-noom, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/fsout_unbound, target: "run-{driver}", vars: {NO_OM: 1},
+   env: {VORTEXPIPE_CAPS_FORCE: om}, expect_fail: true}
+- {id: stage-nortu, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rtquery_full, target: "run-{driver}", vars: {NO_RTU: 1},
+   touches: [tests/vulkan/common.mk, tests/vulkan/rtquery_full]}
+- {id: ctl-stage-nortu, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rtquery_full, target: "run-{driver}", vars: {NO_RTU: 1},
+   env: {VORTEXPIPE_CAPS_FORCE: rtu}, expect_fail: true}
+# Without the RTU a ray-tracing pipeline has no device route (lavapipe's own is a
+# recursive call graph), so VK_KHR_ray_tracing_pipeline and
+# VK_EXT_pipeline_library_group_handles are not offered; ray queries stay. The
+# control offers them anyway (VORTEXPIPE_DBG_IGNORE_RTU_CAP) and must fail.
+- {id: stage-nortu-rtpipe, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rtpipe, target: "run-{driver}", vars: {NO_RTU: 1},
+   touches: [tests/vulkan/common.mk, tests/vulkan/rtpipe]}
+- {id: ctl-stage-nortu-rtpipe, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rtpipe, target: "run-{driver}", vars: {NO_RTU: 1},
+   env: {VORTEXPIPE_DBG_IGNORE_RTU_CAP: 1}, expect_fail: true}
+- {id: stage-noff, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/textured, target: "run-{driver}",
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1}, touches: [tests/vulkan/common.mk, tests/vulkan/textured]}
+- {id: ctl-stage-noff, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/textured, target: "run-{driver}",
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1}, env: {VORTEXPIPE_CAPS_FORCE: "tex,raster,om"}, expect_fail: true}
+- {id: stage-nosrgb, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/srgbblend_exact, target: "run-{driver}", vars: {NO_OM_SRGB: 1},
+   touches: [tests/vulkan/common.mk, tests/vulkan/srgbblend_exact, sim/simx/om/, hw/rtl/om/]}
+# Anisotropic filtering without the TEX unit: the shader's sampler loop walks
+# the footprint (tex_aniso's grey/red oracle). Mesh draws without RASTER: the
+# software rasterizer walks the mesh front end's primitives, with a host-known
+# count (static) and a device-counted one (indcount); it walks every primitive
+# over each 8x8 tile, so static alone is ~26M SimX cycles (timeout 5400). Each
+# with its ignore-the-bit control.
+- {id: stage-notex-aniso, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso, target: "run-{driver}", vars: {NO_TEX: 1},
+   touches: [tests/vulkan/common.mk, tests/vulkan/tex_aniso]}
+- {id: ctl-stage-notex-aniso, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_aniso, target: "run-{driver}", vars: {NO_TEX: 1},
+   env: {VORTEXPIPE_CAPS_FORCE: tex}, expect_fail: true}
+- {id: stage-noraster-mesh, via: make-run, drivers: [simx], dir: tests/vulkan/mesh, target: "run-{driver}", xlen: [32],
+   vars: {NO_RASTER: 1}, env: {MESH_CASE: "static,indcount"}, timeout: 5400,
+   touches: [tests/vulkan/common.mk, sw/gfx/, tests/vulkan/mesh]}
+- {id: ctl-stage-noraster-mesh, via: make-run, drivers: [simx], dir: tests/vulkan/mesh, target: "run-{driver}", xlen: [32],
+   vars: {NO_RASTER: 1}, env: {MESH_CASE: "static", VORTEXPIPE_CAPS_FORCE: raster}, timeout: 5400, expect_fail: true}
+# ── Fixed-function geometry front end (GEOM := 1, VX_CFG_EXT_GEOM_ENABLE) ────
+# The rasterizer sets each draw up itself and walks its records in API order.
+# tests/vulkan/geomff: the small-primitive cull under 4x MSAA (and the run must
+# show it dropping records), the primitive order of neighbouring records, the
+# record-coherence rule for the fragment stage, and the guard-band fallback to
+# float edges. Each has a known-bad control below that must fail it.
+- {id: gfx-geom-smallcull, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c smallcull"}, touches: [sim/simx/raster/, sw/common/gfx_prim_setup.h, tests/vulkan/geomff]}
+- {id: gfx-geomorder, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomorder"}, touches: [sim/simx/raster/, tests/vulkan/geomff]}
+- {id: gfx-geomcoherent, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sim/simx/mem/, tests/vulkan/geomff]}
+# The coherence rule on a device with an L2: the record writes are acknowledged
+# by the L2.
+- {id: gfx-geomcoherent-l2, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2", vars: {GEOM: 1, OPTS: "-c geomcoherent"},
+   touches: [sim/simx/raster/, sim/simx/mem/, tests/vulkan/geomff]}
+- {id: gfx-geom-guardband, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c guardband"}, touches: [sw/common/gfx_setup.h, sim/simx/raster/, tests/vulkan/geomff]}
+# The same cases through the SIMT front end (the guard-band fallback is shared code).
+- {id: gfx-geomff-simt, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], vars: {OPTS: "-c guardband"}, touches: [sw/common/gfx_setup.h, sw/gfx/, tests/vulkan/geomff]}
+# Existing order and assembly tests with the unit: gfx-iaasm passes only in API order.
+- {id: gfx-iaasm-geom, via: make-run, drivers: [simx], dir: tests/vulkan/iaasm, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1}, touches: [sim/simx/raster/, sw/common/gfx_prim_setup.h, tests/vulkan/iaasm]}
+- {id: gfx-blendorder-geom, via: make-run, drivers: [simx], dir: tests/vulkan/blendorder, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1}, touches: [sim/simx/raster/, tests/vulkan/blendorder]}
+# GEOM is a build option independent of RASTER being on (it requires RASTER: a
+# build with GEOM and no RASTER is an error). vortexpipe picks the front end from
+# the caps -- the unit only when the device reports RASTER and VX_ISA_EXT_GEOM --
+# and logs the path it took; each case pins that line.
+- {id: gfx-cullmatrix-geom, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
+   touches: [sim/simx/raster/, sw/common/gfx_prim_setup.h, tests/vulkan/cullmatrix]}
+# RASTER without GEOM: the SIMT setup and binning launches, same golden.
+- {id: gfx-cullmatrix-nogeom, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
+   xlen: [32], vars: {EXPECT_MATCH: "front end: SIMT setup \\(raster=1 geom_bit=0\\)"},
+   touches: [sim/simx/raster/, sw/gfx/, tests/vulkan/cullmatrix]}
+- {id: gfx-primitives-nogeom, via: make-run, drivers: [simx], dir: tests/vulkan/primitives, target: "run-{driver}",
+   xlen: [32], vars: {EXPECT_MATCH: "front end: SIMT setup \\(raster=1 geom_bit=0\\)"},
+   touches: [sim/simx/raster/, sw/gfx/, tests/vulkan/primitives]}
+# A GEOM device whose driver is told to use the SIMT front end (VORTEXPIPE_NO_GEOM).
+- {id: gfx-cullmatrix-geom-nogeom, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1, EXPECT_MATCH: "front end: SIMT setup \\(raster=1 geom_bit=1 VORTEXPIPE_NO_GEOM\\)"},
+   env: {VORTEXPIPE_NO_GEOM: 1}, touches: [sim/simx/raster/, tests/vulkan/cullmatrix]}
+# Known-bad controls for the caps: a driver that takes the unit from RASTER alone
+# (VORTEXPIPE_DBG_IGNORE_GEOM_CAP) on a build without it, and a GEOM build without
+# RASTER (the build error), must each fail.
+- {id: ctl-cullmatrix-ignore-geom-cap, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
+   xlen: [32], expect_fail: true, timeout: 1800, env: {VORTEXPIPE_DBG_IGNORE_GEOM_CAP: 1},
+   touches: [sim/simx/raster/, tests/vulkan/cullmatrix]}
+- {id: ctl-geom-without-raster, via: make-run, drivers: [simx], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
+   xlen: [32], expect_fail: true, fail_match: "VX_CFG_EXT_GEOM_ENABLE requires VX_CFG_EXT_RASTER_ENABLE",
+   vars: {GEOM: 1, NO_RASTER: 1}, touches: [sim/simx/constants.h, hw/rtl/VX_define.vh]}
+# 65,536-record passes on the unit itself: without the small-primitive cull every
+# record of manyprims reaches the pass split.
+- {id: gfx-manyprims-geom-nocull, via: make-run, drivers: [simx], dir: tests/vulkan/manyprims, target: "run-{driver}",
+   tier: full, xlen: [32], configs: "-DVX_CFG_GEOM_SMALL_CULL=0", vars: {GEOM: 1},
+   touches: [sim/simx/raster/, tests/vulkan/manyprims]}
+# Known-bad controls: each must fail its case.
+- {id: ctl-geom-smallcull-1x, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SMALL_CULL_1X", vars: {GEOM: 1, OPTS: "-c smallcull"},
+   touches: [sim/simx/raster/, tests/vulkan/geomff]}
+- {id: ctl-geomorder-swap-pairs, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SWAP_PAIRS", vars: {GEOM: 1, OPTS: "-c geomorder"},
+   touches: [sim/simx/raster/, tests/vulkan/geomff]}
+# The release window: a record released on its own writes alone (the next records
+# of its line not yet written) lets a fragment cache their stale bytes.
+- {id: ctl-geomcoherent-release-ahead0, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], expect_fail: true, configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_DBG_GEOM_RELEASE_AHEAD=0",
+   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [sim/simx/raster/, sim/simx/mem/, tests/vulkan/geomff]}
+- {id: ctl-geom-guardband-nofallback, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_NO_EDGE_FALLBACK", vars: {GEOM: 1, OPTS: "-c guardband"},
+   touches: [sw/common/gfx_setup.h, sim/simx/raster/, tests/vulkan/geomff]}
+# The unit in RTL (rtlsim): its record writes acknowledged by the L2 (VX_cache's
+# is_wrsp response) or, on a device with no cache level, at the memory port
+# (VX_mem_wrsp). Each case has an RTL known-bad control below that must fail it.
+- {id: gfx-geom-smallcull-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c smallcull"}, touches: [hw/rtl/raster/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff]}
+- {id: gfx-geomorder-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], vars: {GEOM: 1, OPTS: "-c geomorder"}, touches: [hw/rtl/raster/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff]}
+- {id: gfx-geomcoherent-l2-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2", vars: {GEOM: 1, OPTS: "-c geomcoherent"},
+   touches: [hw/rtl/raster/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff]}
+# RASTER without GEOM in RTL: the SIMT setup path on the same rasterizer.
+- {id: gfx-cullmatrix-nogeom-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
+   xlen: [32], vars: {EXPECT_MATCH: "front end: SIMT setup \\(raster=1 geom_bit=0\\)"},
+   touches: [hw/rtl/raster/, hw/rtl/VX_define.vh, tests/vulkan/cullmatrix]}
+- {id: ctl-geom-smallcull-1x-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SMALL_CULL_1X", vars: {GEOM: 1, OPTS: "-c smallcull"},
+   touches: [hw/rtl/raster/, tests/vulkan/geomff]}
+- {id: ctl-geomorder-swap-pairs-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SWAP_PAIRS", vars: {GEOM: 1, OPTS: "-c geomorder"},
+   touches: [hw/rtl/raster/, tests/vulkan/geomff]}
+- {id: ctl-geomcoherent-release-ahead0-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
+   xlen: [32], expect_fail: true, configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_DBG_GEOM_RELEASE_AHEAD=0",
+   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [hw/rtl/raster/, hw/rtl/cache/, tests/vulkan/geomff]}
+# Model parity of the unit: SimX's GEOM timing (VX_CFG_GEOM_* in VX_config.toml)
+# models the RTL as written, so each run must retire the same instructions on
+# SimX and rtlsim and agree on cycles within the parity tolerance. The unit runs
+# while the cores wait for its records, which their cycle counters do not
+# charge, so parity_geom also compares its passes: records and small culls
+# exactly, busy cycles within the tolerance. Each case pins
+# the front-end line, so a run that fell back to the SIMT setup cannot pass, and
+# each also runs as <id>-allfeat (every graphics feature, XLEN 32 and 64).
+- {id: model_parity-geom-cullmatrix, via: make-run, dir: tests/vulkan/cullmatrix, target: "run-{driver}",
+   check: model_parity, parity_geom: true, allfeat: true, needs: [vulkan],
+   vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
+   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/cullmatrix]}
+- {id: model_parity-geom-primitives, via: make-run, dir: tests/vulkan/primitives, target: "run-{driver}",
+   check: model_parity, parity_geom: true, allfeat: true, needs: [vulkan],
+   vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
+   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/primitives]}
+# Tessellated patches blended in order over two instances: the unit's records
+# in API order.
+- {id: model_parity-geom-tess, via: make-run, dir: tests/vulkan/tess, target: "run-{driver}",
+   check: model_parity, parity_geom: true, allfeat: true, needs: [vulkan],
+   vars: {GEOM: 1, OPTS: "-c order", EXPECT_LINES: "", EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
+   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/tess]}
+# Known-bad control: the fragment export as a divergent `if (covered)`
+# (VORTEXPIPE_DBG_DIVERGENT_EXPORT). A warp that mixes covered and helper lanes
+# then retires the split's branch and join twice, and which warps mix is the
+# rasterizer's packing, which the RTL and SimX time differently: the retired
+# instructions must differ.
+- {id: ctl_model_parity-geom-tess-divergent-export, via: make-run, dir: tests/vulkan/tess, target: "run-{driver}",
+   check: model_parity, parity_geom: true, needs: [vulkan], expect_fail: true, xlen: [32],
+   env: {VORTEXPIPE_DBG_DIVERGENT_EXPORT: 1},
+   vars: {GEOM: 1, OPTS: "-c order", EXPECT_LINES: "", EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
+   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/tess]}
+# Known-bad control: a SimX whose setup and prep take a primitive every 256
+# cycles, not the RTL's 64 (VX_DBG_GEOM_SIMX_II, read by SimX alone), must fail
+# parity against the unchanged RTL. It moves the unit's busy cycles (+27% on
+# cullmatrix), not the cores' (their counters do not charge the wait for records).
+- {id: ctl_model_parity-geom-cullmatrix_simx_ii256, via: make-run, dir: tests/vulkan/cullmatrix, target: "run-{driver}",
+   check: model_parity, parity_geom: true, allfeat: true, needs: [vulkan], expect_fail: true,
+   configs: "-DVX_DBG_GEOM_SIMX_II=256",
+   vars: {GEOM: 1, EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
+   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/cullmatrix]}
