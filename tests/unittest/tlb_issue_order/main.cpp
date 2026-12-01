@@ -31,7 +31,6 @@
 #include <string>
 #include <vector>
 
-#include <VX_config.h>
 #include <VX_types.h>
 #include <vm_types.h>
 #include "mem/mmu.h"

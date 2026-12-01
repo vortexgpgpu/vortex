@@ -29,7 +29,6 @@
 #include <memory>
 #include <string>
 
-#include <VX_config.h>
 #include <VX_types.h>
 #include "mem/cache.h"
 #include "simobject.h"
