@@ -31,7 +31,7 @@
 
   <!-- mesa_vortex -->
   <rect x="60" y="122" width="960" height="180" rx="6" class="grp"/>
-  <text x="76" y="145" class="t" fill="#8e4a7e">mesa_vortex (branch vortex_3.x) — the Vulkan / Gallium driver</text>
+  <text x="76" y="145" class="t" fill="#8e4a7e">mesa_vortex (branch vortex_3.1) — the Vulkan / Gallium driver</text>
 
   <rect x="76" y="156" width="270" height="128" rx="6" class="mesa"/>
   <text x="88" y="178" class="th">lavapipe</text>
