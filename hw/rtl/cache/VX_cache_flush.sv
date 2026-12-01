@@ -31,7 +31,8 @@ module VX_cache_flush import VX_gpu_pkg::*; #(
     output wire [`CS_WAY_SEL_WIDTH-1:0] flush_way,
     input  wire flush_ready,
     input  wire mshr_empty,
-    input  wire bank_empty
+    input  wire bank_empty,
+    output wire busy         // the walk or its wait states are in progress
 );
     // way iteration is only needed when eviction is enabled; the way sits
     // above the line, so the walk ends at the last way's last line
@@ -122,6 +123,7 @@ module VX_cache_flush import VX_gpu_pkg::*; #(
         end
     end
 
+    assign busy        = (state != STATE_IDLE);
     assign flush_end   = (state == STATE_DONE);
     assign flush_init  = (state == STATE_INIT);
     assign flush_valid = (state == STATE_FLUSH);
