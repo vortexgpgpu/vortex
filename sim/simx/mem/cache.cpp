@@ -3695,7 +3695,9 @@ public:
       uint32_t i = std::distance(rsp_pending_.begin(), next);
       auto &token = port_arb_->ReqIn.at(i).peek();
       MemRsp rsp{token.tag, token.hart_id, token.uuid};
-      if (simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_)) {
+      // the answer reaches the response path through a registered buffer
+      // (VX_cache's flush_rsp_buf), a cycle after the token is taken
+      if (simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_ + 1)) {
         DT(3, simobject_->name() << " flush-rsp: " << rsp);
         if (std::find(next + 1, rsp_pending_.end(), true) == rsp_pending_.end()) {
           flush_state_ = FlushState::Idle;
