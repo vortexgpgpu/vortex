@@ -321,6 +321,21 @@ tests:
   configs+: -DVX_CFG_EXT_RTU_ENABLE
   env:
     VORTEX_RANDOMIZE_VA: 1
+# Lazy eviction under VM: a parked trace's spill rows leave the RTCache as
+# writes through the socket unit MMU, and the first row always misses its TLB
+# (nothing touches the spill region before it is written), so it parks and
+# must replay with its data and byte enables for the restore to walk on.
+- id: vm-rt_evict
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_evict
+  args: -m1 -c
+  flags: --perf=1
+  configs+: -DVX_CFG_EXT_RTU_ENABLE
+  env:
+    VORTEX_RANDOMIZE_VA: 1
 - id: vm-dxa
   via: blackbox
   drivers:

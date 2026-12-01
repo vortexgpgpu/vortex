@@ -976,3 +976,39 @@ tests:
   - 64
   app: flash_attn
   args: -N16 -D8
+# Descriptor-mode TEX's latch contract: every trip's csrw VX_CSR_TEX_DESC and
+# vx_tex back to back, the TEX input back-pressured, the handles a function of
+# the warp; each trip must sample its own descriptor. 4 warps, then 48 warps on
+# 4 SFU blocks (a non-power-of-two count per block). Known-bad controls: the
+# per-warp CSR index one bit short (RTL only, must fail at 48 x 4), and the
+# handle read when the request reaches the TEX core instead of at issue.
+- id: tex_desc_csr
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_EXT_TEX_DESC_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1"
+  touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, hw/rtl/core/VX_csr_unit.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
+- id: tex_desc_csr-w48b4
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_EXT_TEX_DESC_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
+- id: ctl_tex_desc_csr-badwidx
+  via: blackbox
+  drivers: [rtlsim]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_EXT_TEX_DESC_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_DBG_TEX_DESC_BAD_WIDX"
+  touches: [hw/rtl/core/VX_sfu_block.sv, tests/regression/tex_desc_csr]
+  expect_fail: true
+- id: ctl_tex_desc_csr-late-latch
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_EXT_TEX_DESC_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_DBG_TEX_DESC_LATE_LATCH"
+  touches: [hw/rtl/tex/VX_tex_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
+  expect_fail: true

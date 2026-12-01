@@ -195,7 +195,7 @@ builds:
   group: graphics
   dut: raster
   clock_mhz: 1000
-  area_budget_um2: 10527
+  area_budget_um2: 19052
   configs: ""
 
 # Output merger: depth/stencil test, blend, ocache port.
@@ -203,7 +203,7 @@ builds:
   group: graphics
   dut: om
   clock_mhz: 1000
-  area_budget_um2: 5926
+  area_budget_um2: 6893
   configs: ""
 
 # Texture unit: address generation, LOD, bilinear filter, tcache port.
@@ -214,6 +214,16 @@ builds:
   clock_mhz: 1000
   area_budget_um2: 61159
   configs: "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8"
+
+# Geometry front end: vertex fetch, transform engines, cull, primitive writer
+# (VX_raster_geom), the RASTER front end GEOM adds.
+- id: geom
+  group: graphics
+  dut: geom
+  clock_mhz: 1000
+  # measured 71,540 um2 at 981.1 MHz
+  area_budget_um2: 71600
+  configs: ""
 
 # Ray-tracing unit: CW-BVH4 walker, box/triangle PEs, short stack.
 - id: rtu
@@ -231,6 +241,17 @@ builds:
   clock_mhz: 1000
   area_budget_um2: 242203
   # 14.6 GB Yosys peak at NT=NW=4 (8/8: 19.5 GB).
+  configs: "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4"
+
+# The same slice under VM: the unit MMUs in front of the graphics caches and the
+# DXA, which neither gfx (VM off) nor vm (no units) builds.
+- id: gfxvm
+  group: graphics
+  dut: gfxvm
+  clock_mhz: 1000
+  # measured: gfx plus the unit MMUs (TLBs, the page-table walker, an MMU on
+  # every unit port)
+  area_budget_um2: 425693
   configs: "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4"
 
 # --- vm ----------------------------------------------------------------------

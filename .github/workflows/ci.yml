@@ -376,10 +376,11 @@ jobs:
       # A check's cell gathers cases from every category, so per-case tools are
       # keyed on the cell's needs, not its name.
       - name: Per-case deps
-        if: contains(matrix.needs, 'mpi') || contains(matrix.needs, 'gem5')
+        if: contains(matrix.needs, 'mpi') || contains(matrix.needs, 'gem5') || (contains(matrix.needs, 'vulkan') && matrix.category != 'vulkan')
         run: |
           ${{ contains(matrix.needs, 'mpi') && 'sudo bash ./ci/install_dependencies.sh --mpi' || 'true' }}
           ${{ contains(matrix.needs, 'gem5') && 'sudo bash ./ci/install_dependencies.sh --gem5' || 'true' }}
+          ${{ (contains(matrix.needs, 'vulkan') && matrix.category != 'vulkan') && 'sudo bash ./ci/install_dependencies.sh --vulkan' || 'true' }}
       # ASAP7's downloads are content-addressed by its manifest, so the
       # manifest's hash is the cache key. A hit skips the fetch from GitHub,
       # which can fail a whole cell on a transient 5xx.

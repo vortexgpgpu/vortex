@@ -75,9 +75,9 @@ tests:
   stream: true
   run: ci/logic_gate.py -j 2 --report logic_gate.json
 
-# asic_gate.yaml's 14 builds: 7 minutes at -j 2, 5.4 GB peak per build. Its
-# predicted Fmax is held to their clock_mhz with a wide band, as a backstop;
-# flip-flops and cells to the baseline.
+# asic_gate.yaml's 17 builds (14 of them took 7 minutes at -j 2, 5.4 GB peak per
+# build). Their predicted Fmax is held to their clock_mhz with a wide band, as a
+# backstop; flip-flops and cells to the baseline.
 - id: gate_asic
   tier: smoke
   driver: rtlsim
@@ -217,7 +217,15 @@ builds:
   group: graphics
   dut: tex
   clock_mhz: 300
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+
+# Geometry front end: vertex fetch, transform engines, cull, primitive writer
+# (VX_raster_geom), the RASTER front end GEOM adds.
+- id: geom
+  group: graphics
+  dut: geom
+  clock_mhz: 300
+  configs: ""
 
 # --- cp: the command processor ----------------------------------------------
 
@@ -250,13 +258,13 @@ builds:
 
 # Full graphics subsystem in one wrapper: raster + om + tex + rtu + dxa behind a
 # shared L2, 2 cores / socket. Closes the graphics cross-unit boundaries that the
-# per-unit DUTs above do not. Subsystem enables come from
-# hw/syn/xilinx/dut/gfx/Makefile.
+# per-unit DUTs above do not. Subsystem enables come from gfx_CFG in
+# hw/syn/xilinx/dut/catalog.mk (every graphics feature).
 - id: gfx
   group: graphics
   dut: gfx
   clock_mhz: 250
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # The same slice under VM: the unit MMUs in front of the graphics caches and the
 # DXA, which neither gfx (VM off) nor vm (no units) builds.
@@ -264,7 +272,7 @@ builds:
   group: graphics
   dut: gfxvm
   clock_mhz: 250
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- tensor (combined subsystem) ---------------------------------------------
 
@@ -285,6 +293,11 @@ builds:
 # 84-132: core count widens only the arbiters and crossbars -- the deepest path
 # was the same 43 levels at 1, 2, 4 and 8 cores -- while memory grows with it
 # (~95 GB at 4, 121 GB at 8). Run with `ci/logic_gate.py -b gpu -j 1`.
+# The TEX decoder and wide-filter stages are the tex entry's U55C ones, as on
+# gfx and gfxvm, and the FPGA registers (TEX_XCUTS, the RTU's DSP reciprocal
+# seed) come from the toml on this Xilinx flow: Beacon counts U55C levels, so
+# these builds are the U55C TEX and RTU (ci/testcase.py lint holds the TEX
+# entries equal).
 
 # Everything the 32-bit machine has: every extension and tensor format, VM,
 # DXA and DMA, the graphics pipeline, ray tracing with TLAS, a 4-wide
@@ -307,8 +320,11 @@ builds:
     -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
     -DVX_CFG_TCU_DSM_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DMA_ENABLE
     -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
-    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
+    -DVX_CFG_TEX_PAIR_BUF=0 -DVX_CFG_EXT_TEX_DESC_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
+    -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
     -DVX_CFG_L2_ENABLE
+    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # RTX 5080's SM: 48 warps x 32 threads, the graphics pipeline, ray tracing,
 # MX/FP4 tensor formats, a 32-bank L2 -- at XLEN 64 with D.
@@ -320,9 +336,18 @@ builds:
   interfaces: VX_core VX_socket VX_cluster
   xlen: 64
   profile: rtx5080
-  configs: -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
+  configs: >-
+    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
+    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
+    -DVX_CFG_TEX_PAIR_BUF=0 -DVX_CFG_EXT_TEX_DESC_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
+    -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
+    -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
+    -DVX_CFG_EXT_DXA_ENABLE
 
 # H100's SM: 64 warps and WGMMA, which the RTX 5080 profile does not have.
+# Both profiles build every graphics feature of the S2 set on top (ci/testcase.py
+# ALLFEAT_CONFIGS), so the whole-GPU gate measures the graphics units as shipped.
 - id: gpu_h100
   group: gpu
   opt_in: true
@@ -331,4 +356,11 @@ builds:
   interfaces: VX_core VX_socket VX_cluster
   xlen: 64
   profile: h100
-  configs: -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
+  configs: >-
+    -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1
+    -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+    -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
+    -DVX_CFG_TEX_PAIR_BUF=0 -DVX_CFG_EXT_TEX_DESC_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
+    -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
+    -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
+    -DVX_CFG_EXT_DXA_ENABLE

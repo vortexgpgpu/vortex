@@ -81,7 +81,7 @@ lets any one become a filter or a matrix dimension.
 | `xlen` | 32, 64 | which build tree |
 | `configs` | `-DVX_CFG_…` | what must be rebuilt |
 | `shape` | cores, warps, threads, L2, L3; `args` | the hardware shape and the workload |
-| `tier` | `smoke`, `full`, `nightly`; `fpga`, `asic` | when it runs |
+| `tier` | `smoke`, `full`, `nightly`; opt-in `fpga`, `asic`, `timing_gpu`, `apps`, `long` | when it runs |
 | `needs` | `mpi`, `sst`, `gem5`, … | what the environment must provide |
 | `touches` | source paths | which changes it covers |
 
@@ -350,6 +350,18 @@ config). The cell installs foldsim and pyslang (`needs: foldsim`). Only its
 `gpu` case stays opt-in, in tier `timing_gpu`. Both cases set `stream`, so
 their output, the verdict table among it, is in the job log rather than in
 pytest's capture, which shows a passing case's output nowhere.
+
+The opt-in tier `long` holds pytest cases that no hosted job can hold: each
+outlives the tests job's 180 minutes, and most outlive a hosted runner's 6 h.
+They are the Vulkan scenarios on a device without the fixed-function units
+(`ci/testcases/vulkan_long.yaml`: tess and mesh on NO_RASTER and on
+NO_TEX/RASTER/OM, 2.6-10.2 h each on SimX), where the software rasterizer walks
+every primitive over each tile. They form their own category, so the `vulkan`
+cell's `-m vulkan` never collects them, and `.github/workflows/long_tier.yml`
+runs them one job per case on the self-hosted runner, bounded by each case's
+`timeout:` (1.5x its measured wall). Its weekly schedule runs only once the
+repository variable `LONG_TIER_RUNNER` is `true`, i.e. once a runner with the
+FPGA gate's labels is registered; a dispatch always runs.
 
 #### One implementation, two adapters
 

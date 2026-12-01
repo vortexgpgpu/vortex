@@ -29,8 +29,11 @@ import glob
 import json
 import math
 import os
+import re
+import signal
 import subprocess
 import sys
+import threading
 
 import yaml
 
@@ -51,9 +54,13 @@ VALID_CHECK = {"model_parity", "perf_gate"}
 # cannot be. `fpga` needs a licensed Vivado and hours of a whole machine;
 # `asic` needs 1-2 hours PER DUT, which is a fan-out of standalone jobs, not one
 # cell; `timing_gpu` (Beacon on the whole GPU) needs ~95 GB per build. Each has
-# its own workflow (.github/workflows/{fpga,asic,logic}_gate.yml). Opting in is
+# its own workflow (.github/workflows/{fpga,asic,logic}_gate.yml). `apps` runs
+# third-party application binaries (the PowerVR SDK examples) that a hosted
+# runner does not have. `long` holds cases that each outlive a hosted runner's
+# 6 h job limit (the Vulkan scenarios on software raster, 3-10 h each); they run
+# on the self-hosted runner (.github/workflows/long_tier.yml). Opting in is
 # explicit, never implied.
-OPT_IN_TIERS = {"fpga", "asic", "timing_gpu"}
+OPT_IN_TIERS = {"fpga", "asic", "timing_gpu", "apps", "long"}
 
 # simx<->rtlsim cycle-parity default: both timing models must agree within 5%.
 DEFAULT_PARITY_TOLERANCE = 0.05
@@ -61,6 +68,27 @@ DEFAULT_PARITY_LEGS = ["simx", "rtlsim"]
 # A parity leg runs through blackbox. foldsim is a leg but not a cell driver: it
 # generates and builds its simulator inside the run, so there is no sim build.
 PARITY_DRIVERS = VALID_DRIVERS | {"foldsim"}
+
+# All-features model parity: a model_parity case in a file (or entry) that sets
+# `allfeat: true` also runs as `<id>-allfeat`, with every graphics feature of the
+# gfx synthesis DUT built in, at XLEN 32 and 64. The set is gfx_CFG's feature
+# flags in hw/syn/{yosys,xilinx}/dut/catalog.mk; lint holds the two equal, so a
+# feature added to the DUT cannot be missing from the parity gate.
+ALLFEAT_CONFIGS = ("-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE "
+                   "-DVX_CFG_TEX_FMT_BPTC_ENABLE -DVX_CFG_TEX_PAIR_BUF=0 "
+                   "-DVX_CFG_EXT_TEX_DESC_ENABLE "
+                   "-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE "
+                   "-DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE "
+                   "-DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_RTU_ENABLE "
+                   "-DVX_CFG_RTU_TLAS_ENABLE -DVX_CFG_EXT_DXA_ENABLE")
+# gfx_CFG flags that set the DUT's shape and memory system, not a feature.
+_DUT_SHAPE_FLAGS = ("VX_CFG_NUM_THREADS", "VX_CFG_NUM_WARPS", "VX_CFG_NUM_CORES",
+                    "VX_CFG_SOCKET_SIZE", "VX_CFG_PLATFORM_MEMORY_NUM_BANKS",
+                    "VX_CFG_L2_ENABLE", "VX_CFG_L2_SIZE")
+# make-run variables that switch a feature of the set off.
+_ALLFEAT_OFF_VARS = {"NO_TEX": "1", "NO_RASTER": "1", "NO_OM": "1",
+                     "TEX_FMT_BPTC": "0"}
+_ALLFEAT_TIER = "full"
 
 # Per-case wall times (seconds, per xlen) measured by a CI run, recorded by
 # ci/record_runtimes.py from the run's junit reports. A cell whose recorded total
@@ -110,6 +138,25 @@ class Spec:
         # driver (it elaborates the RTL, so build/matrix placement is right) and
         # the runner drives simx as the second leg itself.
         self.check = entry.get("check", "")
+        # expect_fail: a negative control. The case passes only if its run
+        # fails, or outlives `timeout` seconds (the control for a hang), so a
+        # check that stops catching what it guards turns CI red.
+        self.expect_fail = bool(entry.get("expect_fail", False))
+        # fail_match: a regex the failing run's output must contain, for a
+        # control whose expected failure is a build error (which otherwise
+        # counts as a run that never reached the check).
+        self.fail_match = entry.get("fail_match", "")
+        # A case without its own `timeout` takes VX_CI_CASE_TIMEOUT (seconds) when
+        # set, so one hang cannot hold a whole run (a gate's per-case cap).
+        self.timeout = int(entry.get("timeout", 0)) or int(os.environ.get("VX_CI_CASE_TIMEOUT", "0") or 0)
+        # est_s: the wall time (seconds; one figure or {xlen: seconds}) the planner
+        # weighs the case with until ci/runtimes.json records it from a CI run, so
+        # a long case added under a new id still gets a cell of its own.
+        est = entry.get("est_s", 0)
+        if isinstance(est, dict):
+            self.est_s = {int(k): int(v) for k, v in est.items()}
+        else:
+            self.est_s = {x: int(est) for x in self.xlens} if est else {}
         # model_parity / perf_gate are 32-bit gates: the SimX timing model and
         # the perf baselines are validated against RV32 rtlsim. Pin the check
         # gates to xlen 32 regardless of the category file's default (which
@@ -133,6 +180,13 @@ class Spec:
         # must pass the class with --perf=N): `exact` counters must match, and
         # `tolerance` counters must agree within the case tolerance.
         self.parity_counters = dict(entry.get("parity_counters", {}))
+        # model_parity of the geometry front end: its passes' records and
+        # small-primitive culls must match and its busy cycles agree within the
+        # case tolerance (SimX's [VXLAUNCH] launch log, VX_SIMX_LAUNCH_LOG=1,
+        # against the RTL's [VXGEOM] pass lines). The unit works while the cores
+        # wait for its records, which the cores' cycle counters do not charge, so
+        # the PERF summary alone cannot see its timing.
+        self.parity_geom = bool(entry.get("parity_geom", defaults.get("parity_geom", False)))
         # The two drivers a model_parity case runs: the model, then the RTL it
         # is checked against.
         self.legs = list(entry.get("legs", defaults.get("legs", DEFAULT_PARITY_LEGS)))
@@ -140,6 +194,9 @@ class Spec:
         # against SimX too. A measured, triaged parity failure is named here:
         # the parity checks still run and are reported, but do not fail CI.
         self.parity_known_issue = entry.get("parity_known_issue", "")
+        # an `-allfeat` variant: what it changed in the authored case (printed by
+        # the runner, so a run shows which of the case's flags it overrode)
+        self.allfeat_note = entry.get("_allfeat_note", "")
         self.authored_drivers = ("driver" in entry) or ("drivers" in entry)
         # make-run / script fields
         self.dir = entry.get("dir", "")
@@ -226,7 +283,7 @@ class Spec:
                 argv += self.flags.split()
             return argv, env
         if self.via == "make-run":
-            target = self.target.format(driver=self.driver, xlen=xlen)
+            target = self.target.format(driver=driver or self.driver, xlen=xlen)
             argv = ["make", "-C", self.dir, target]
             argv += ["{}={}".format(k, v) for k, v in self.vars.items()]
             return argv, env
@@ -283,6 +340,202 @@ def _expand_threads(entry):
     return expanded
 
 
+def _macro(tok):
+    """The macro a -D flag defines (-DVX_CFG_X=1 -> VX_CFG_X), else None."""
+    return tok[2:].split("=", 1)[0] if tok.startswith("-D") else None
+
+
+def _app_make_flags(entry):
+    """-D flags a blackbox app's own Makefile adds to CONFIGS (tests/*/<app>)."""
+    app = entry.get("app")
+    if entry.get("via") != "blackbox" or not app:
+        return []
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    flags = []
+    for mk in glob.glob(os.path.join(root, "tests", "*", app, "Makefile")):
+        with open(mk) as fh:
+            for line in fh:
+                m = re.match(r"\s*CONFIGS\s*\+=(.*)", line)
+                if m:
+                    flags += [t for t in m.group(1).split() if t.startswith("-D")]
+    return flags
+
+
+def allfeat_configs(configs, app_flags=()):
+    """(configs, note) of a case's all-features variant.
+
+    Every flag of ALLFEAT_CONFIGS is set, in its order, so every variant of the
+    same shape shares one sim build. A value the case gives a flag of the set
+    itself (-DVX_CFG_TEX_PAIR_BUF=1: the subject of that case) is kept. A
+    `<X>_DISABLE` that switches a feature of the set off is dropped. The case's
+    other flags (its debug controls, slot counts) follow unchanged.
+
+    RTU_TLAS is the exception: it selects the scene format of a flat-walker
+    RTU (RTU_BVH_WIDTH=0: instances over triangle lists instead of one list)
+    and is inert on the BVH walker gfx_CFG builds (VX_rtu_scheduler FLAT_TLAS,
+    rtu_types.h kRtuConfiguredKind). A flat-walker case (its configs or its
+    app's Makefile set RTU_BVH_WIDTH=0) builds its scene for the format it
+    names, so there RTU_TLAS follows the case.
+    """
+    feats = ALLFEAT_CONFIGS.split()
+    flat = "-DVX_CFG_RTU_BVH_WIDTH=0" in configs.split() + list(app_flags)
+    flat_note = []
+    if flat:
+        feats = [t for t in feats if _macro(t) != "VX_CFG_RTU_TLAS_ENABLE"]
+        flat_note = ["flat walker (RTU_BVH_WIDTH=0): RTU_TLAS follows the case"]
+    names = {_macro(t) for t in feats}
+    own = {_macro(t): t for t in configs.split() if _macro(t)}
+    out, kept, dropped = [], [], []
+    for f in feats:
+        t = own.get(_macro(f), f)
+        if t != f:
+            kept.append(t)
+        out.append(t)
+    for t in configs.split():
+        m = _macro(t)
+        if m in names:
+            continue
+        if m and m.endswith("_DISABLE") and m[:-len("_DISABLE")] + "_ENABLE" in names:
+            dropped.append(t)
+            continue
+        out.append(t)
+    note = flat_note
+    if kept:
+        note.append("case value kept: " + " ".join(kept))
+    if dropped:
+        note.append("dropped: " + " ".join(dropped))
+    return " ".join(out), "; ".join(note)
+
+
+def _allfeat_variant(entry, defaults):
+    """The `<id>-allfeat` entry of a model_parity entry (see ALLFEAT_CONFIGS)."""
+    v = copy.deepcopy(entry)
+    v.pop("allfeat_only", None)
+    configs, note = allfeat_configs(_merge_configs(defaults.get("configs", ""), entry),
+                                    _app_make_flags(entry))
+    v.pop("configs+", None)
+    v["configs"] = configs
+    vars_ = dict(v.get("vars", {}))
+    off = sorted(k for k, val in vars_.items()
+                 if k in _ALLFEAT_OFF_VARS and _ALLFEAT_OFF_VARS[k] == str(val))
+    for k in off:
+        del vars_[k]
+        note = "; ".join(filter(None, [note, "dropped var " + k]))
+    if "vars" in v:
+        v["vars"] = vars_
+    v["id"] = entry["id"] + "-allfeat"
+    # Both widths unless the case is pinned to one (64 threads need RV64's
+    # 64-bit thread masks).
+    v["xlen"] = list(entry.get("xlen", [32, 64]))
+    v["tier"] = _ALLFEAT_TIER
+    v["known_issue"] = ""
+    v["_allfeat_note"] = note
+    return v
+
+
+def gfx_cfg_features(catalog):
+    """The feature flags of gfx_CFG in a DUT catalog.mk (shape flags dropped)."""
+    with open(catalog) as fh:
+        text = fh.read().replace("\\\n", " ")
+    m = re.search(r"^gfx_CFG\s*:=(.*)$", text, re.M)
+    if not m:
+        return None
+    return {t for t in m.group(1).split() if _macro(t) not in _DUT_SHAPE_FLAGS}
+
+
+# Each synthesis gate and the catalog its builds are made from.
+_GATE_FLOWS = (("fpga_gate", "xilinx"), ("logic_gate", "xilinx"), ("asic_gate", "yosys"))
+# The TEX build knobs every TEX entry of one flow sets alike: on the Xilinx flow
+# explicitly (the U55C TEX), on the ASIC flow at the toml defaults.
+_TEX_KNOBS = ("VX_CFG_TEX_DEC_STAGES", "VX_CFG_TEX_WIDE_STAGES")
+# Knobs the toml derives from the flow's target ($VIVADO), as it does the FPU
+# latencies: a gate entry or catalog that set one would build another target's
+# unit than the flow ships.
+_TARGET_KNOBS = ("VX_CFG_TEX_XCUTS", "VX_CFG_RTU_RECIP_DSP_SEED")
+
+
+def catalog_cfgs(catalog):
+    """Every <dut>_CFG of a DUT catalog.mk as its -D flags, $(x_CFG) expanded."""
+    with open(catalog) as fh:
+        text = fh.read().replace("\\\n", " ")
+    raw = {m.group(1): m.group(2) for m in
+           re.finditer(r"^(\w+)_CFG\s*:?=(.*)$", text, re.M)}
+
+    def expand(s, depth=0):
+        if depth > 8:
+            return s
+        return re.sub(r"\$\((\w+)_CFG\)",
+                      lambda m: expand(raw.get(m.group(1), ""), depth + 1), s)
+    return {k: expand(v).split() for k, v in raw.items()}
+
+
+def _defines(flags):
+    """-D flags as {macro: value}, the last definition winning."""
+    d = {}
+    for t in flags:
+        if t.startswith("-D"):
+            k, _, val = t[2:].partition("=")
+            d[k] = val if val else "1"
+    return d
+
+
+def _profile_defines(root, name):
+    """The VX_CFG_* settings of profiles/<name>.json, which a build's configs override."""
+    d = {}
+    if not name:
+        return d
+    with open(os.path.join(root, "profiles", name + ".json")) as fh:
+        prof = json.load(fh)
+    for sect in prof.values():
+        if isinstance(sect, dict):
+            for k, v in sect.items():
+                if k.startswith("VX_CFG_"):
+                    d[k] = str(int(v)) if isinstance(v, bool) else str(v)
+    return d
+
+
+def lint_gate_tex(root):
+    """TEX gate entries against ALLFEAT_CONFIGS and against each other; no gate
+    entry sets a knob the toml derives from the target."""
+    errors = []
+    want = _defines(t for t in ALLFEAT_CONFIGS.split() if "_TEX_" in t)
+    for gate, flow in _GATE_FLOWS:
+        spec = os.path.join(root, "ci", "testcases", gate + ".yaml")
+        cat = os.path.join(root, "hw", "syn", flow, "dut", "catalog.mk")
+        if not (os.path.exists(spec) and os.path.exists(cat)):
+            continue
+        cfgs = catalog_cfgs(cat)
+        with open(spec) as fh:
+            builds = yaml.safe_load(fh).get("builds") or []
+        knobs = {}
+        for b in builds:
+            d = _profile_defines(root, b.get("profile"))
+            d.update(_defines(cfgs.get(b["dut"], []) + (b.get("configs") or "").split()))
+            where = "{}:{}".format(gate, b["id"])
+            for k in _TARGET_KNOBS:
+                if k in d:
+                    errors.append("{}: sets {}, which the toml derives from the target".format(
+                        where, k))
+            if d.get("VX_CFG_EXT_TEX_ENABLE", "0") == "0":
+                continue
+            for k, v in want.items():
+                if d.get(k) != v:
+                    errors.append("{}: TEX entry builds {}={}, ALLFEAT_CONFIGS has {}".format(
+                        where, k, d.get(k, "(unset)"), v))
+            knobs[b["id"]] = tuple(d.get(k) for k in _TEX_KNOBS)
+            if flow == "xilinx":
+                unset = [k for k in _TEX_KNOBS if k not in d]
+                if unset:
+                    errors.append("{}: U55C TEX entry leaves {} to the toml".format(
+                        where, " ".join(unset)))
+        ref = knobs.get("tex")
+        for bid, kv in knobs.items():
+            if ref is not None and kv != ref:
+                errors.append("{}:{}: TEX knobs {} differ from the tex entry's {}".format(
+                    gate, bid, dict(zip(_TEX_KNOBS, kv)), dict(zip(_TEX_KNOBS, ref))))
+    return errors
+
+
 def load_category(path):
     """Expand one testcases YAML file into concrete cases."""
     with open(path) as fh:
@@ -291,7 +544,20 @@ def load_category(path):
     defaults = doc.get("defaults", {})
     suite = os.path.basename(path)[:-len(".yaml")]
     cases = []
+    raws = []
     for raw in doc.get("tests", []):
+        # `allfeat_only: true`: the authored run is a perf_gate case's run,
+        # whose parity check already covers it, so only its -allfeat variant runs.
+        if not raw.get("allfeat_only"):
+            raws.append(raw)
+        elif raw.get("check") != "model_parity" or \
+                not raw.get("allfeat", defaults.get("allfeat", False)):
+            raise ValueError("{}: {}: allfeat_only needs a model_parity case with "
+                             "allfeat on".format(path, raw.get("id")))
+        if raw.get("check") == "model_parity" and \
+                raw.get("allfeat", defaults.get("allfeat", False)):
+            raws.append(_allfeat_variant(raw, defaults))
+    for raw in raws:
         for entry in _expand_threads(raw):
             # via:script cases may be driverless (host/synthesis); everything else
             # has a driver or a drivers list. A check: case is never driver-expanded
@@ -345,28 +611,57 @@ def load_all(testcases_dir=TESTCASES_DIR):
     return cases
 
 
-def execute(argv, env_extra=None, cwd=None):
-    """Run argv with CONFIGS et al. merged into the environment; return exit code."""
+def execute(argv, env_extra=None, cwd=None, timeout=None):
+    """Run argv with CONFIGS et al. merged into the environment; return exit code
+    (None if it outlived `timeout` seconds and was killed)."""
     env = dict(os.environ)
     if env_extra:
         env.update(env_extra)
-    return subprocess.run(argv, env=env, cwd=cwd).returncode
+    # The case runs in its own session so a timeout takes down everything it
+    # started (blackbox.sh -> make -> the simulator), not only the shell.
+    proc = subprocess.Popen(argv, env=env, cwd=cwd, start_new_session=True)
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        return None
 
 
-def execute_capture(argv, env_extra=None, cwd=None):
+def execute_capture(argv, env_extra=None, cwd=None, timeout=None):
     """Like execute(), but also return the combined stdout/stderr text. Output
-    is still echoed line-by-line so CI logs keep the full run."""
+    is still echoed line-by-line so CI logs keep the full run. With `timeout`,
+    the run gets its own session as in execute(), and the exit code is None if
+    it outlived `timeout` seconds and was killed."""
     env = dict(os.environ)
     if env_extra:
         env.update(env_extra)
     proc = subprocess.Popen(argv, env=env, cwd=cwd, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, errors="replace")
+                            stderr=subprocess.STDOUT, text=True, errors="replace",
+                            start_new_session=bool(timeout))
+    expired = []
+    timer = None
+    if timeout:
+        def kill():
+            expired.append(True)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        timer = threading.Timer(timeout, kill)
+        timer.start()
     lines = []
     for line in proc.stdout:
         sys.stdout.write(line)
         lines.append(line)
     proc.stdout.close()
-    return proc.wait(), "".join(lines)
+    rc = proc.wait()
+    if timer is not None:
+        timer.cancel()
+    return (None if expired else rc), "".join(lines)
 
 
 # --------------------------------------------------------------------------- #
@@ -454,6 +749,17 @@ def load_runtimes(xlen):
         return {}
 
 
+_ESTIMATES = {}
+
+
+def case_estimates(xlen):
+    """{case id: est_s} of the catalog's cases that set est_s for `xlen`."""
+    x = int(xlen)
+    if x not in _ESTIMATES:
+        _ESTIMATES[x] = {c.id: c.est_s[x] for c in load_all() if x in c.est_s}
+    return _ESTIMATES[x]
+
+
 def cell_name(case):
     """The matrix cell a case runs in: its check's cell for a check case (see
     cmd_matrix), its category's otherwise."""
@@ -461,7 +767,8 @@ def cell_name(case):
 
 
 def shard_plan(case_ids, xlen, shards=None, budget=SHARD_BUDGET_S):
-    """Split a cell's cases into shards balanced on their recorded runtimes.
+    """Split a cell's cases into shards balanced on their recorded runtimes
+    (a case's est_s until one is recorded).
 
     Longest case first onto the least-loaded shard, with ties broken on case id
     and shard index, so the planner and every shard derive the same split from
@@ -470,7 +777,8 @@ def shard_plan(case_ids, xlen, shards=None, budget=SHARD_BUDGET_S):
     Returns (shards, {case id: 0-based shard}).
     """
     runtimes = load_runtimes(xlen)
-    weight = {i: runtimes.get(i, DEFAULT_CASE_S) for i in case_ids}
+    est = case_estimates(xlen)
+    weight = {i: runtimes.get(i, est.get(i, DEFAULT_CASE_S)) for i in case_ids}
     if shards is None:
         shards = max(1, math.ceil(sum(weight.values()) / budget))
     load = [0.0] * shards
@@ -680,8 +988,11 @@ def cmd_lint(args):
         if c.check:
             if c.check not in VALID_CHECK:
                 errors.append("{}: invalid check {!r}".format(c.id, c.check))
-            if c.via != "blackbox":
-                errors.append("{}: check cases must be via blackbox".format(c.id))
+            # a make-run check names its leg in the target (run-{driver}): the
+            # runner formats it once per leg
+            if c.via != "blackbox" and not (c.via == "make-run" and "{driver}" in c.target):
+                errors.append("{}: check cases must be via blackbox, or make-run "
+                              "with a run-{{driver}} target".format(c.id))
             if c.authored_drivers:
                 errors.append("{}: check cases must not set driver/drivers "
                               "(the runner drives the legs itself)".format(c.id))
@@ -702,6 +1013,8 @@ def cmd_lint(args):
                                      or not isinstance(c.parity_known_issue, str)):
             errors.append("{}: parity_known_issue is a reason string, on a "
                           "perf_gate or model_parity case".format(c.id))
+        if c.parity_geom and c.check != "model_parity":
+            errors.append("{}: parity_geom needs check: model_parity".format(c.id))
         if c.parity_counters:
             pc = c.parity_counters
             if not c.check:
@@ -715,6 +1028,20 @@ def cmd_lint(args):
                 errors.append("{}: parity_counters compares nothing".format(c.id))
             if "--perf=" not in c.flags:
                 errors.append("{}: parity_counters needs --perf=<class> in flags".format(c.id))
+    # The all-features parity set is the gfx DUT's feature set, in both catalogs.
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    want = set(ALLFEAT_CONFIGS.split())
+    for flow in ("yosys", "xilinx"):
+        cat = os.path.join(root, "hw", "syn", flow, "dut", "catalog.mk")
+        if not os.path.exists(cat):
+            continue
+        have = gfx_cfg_features(cat)
+        if have is None:
+            errors.append("{}: no gfx_CFG".format(os.path.relpath(cat, root)))
+        elif have != want:
+            errors.append("ALLFEAT_CONFIGS differs from gfx_CFG in {}: missing {} extra {}".format(
+                os.path.relpath(cat, root), sorted(have - want), sorted(want - have)))
+    errors.extend(lint_gate_tex(root))
     if errors:
         for e in errors:
             sys.stderr.write("LINT ERROR: " + e + "\n")

@@ -24,6 +24,13 @@ tests:
     via: script
     run: "make -C hw/unittest/mmu_park run"
     touches: [hw/rtl/vm, hw/rtl/libs/VX_rr_arbiter.sv, hw/unittest/mmu_park]
+  # The write acknowledgement at the memory port (no L2, no L3) under random
+  # traffic and response stalls: one response per read and acknowledged write,
+  # and a stalled response holds while a read response waits behind it.
+  - id: hw-mem-wrsp
+    via: script
+    run: "make -C hw/unittest/mem_wrsp run"
+    touches: [hw/rtl/mem/VX_mem_wrsp.sv, hw/unittest/mem_wrsp]
   # The request-pending counter against its definition (empty exactly when no
   # request is held), over the input/output counts the system builds and wider.
   - id: hw-mem-req-pending
@@ -107,6 +114,13 @@ tests:
   - id: hw-fpu
     via: script
     run: "make -C hw/unittest run-fpu"
+  # Geometry front end (VX_raster_geom: setup, fetch, core, cull, writer, the
+  # whole unit) against its models, with the known-bad controls each must fail
+  # (hw/unittest/Makefile run-geom).
+  - id: hw-raster-geom
+    via: script
+    run: "make -C hw/unittest run-geom"
+    touches: [hw/rtl/raster, hw/rtl/fpu, hw/scripts/geom_setup_gen.py, hw/unittest/raster_]
   # Command processor (fetch/unpack/engine/arbiters/DMA/DCR proxy/launch
   # sequencer/full core): the `hw` lane only builds these; this lane executes
   # them so a CP RTL change is gated against its cycle-level unit models.
@@ -183,6 +197,47 @@ tests:
     via: script
     run: "make -C hw/unittest/tex_lerp run"
     touches: [hw/rtl/tex, hw/unittest/tex_lerp, sw/common/vx_gfx_abi.h, sw/common/gfx_frag_tex.h]
+  # BC1-BC5 texel decoder (VX_tex_bc15_dec, TEX format extension) against the
+  # golden decode bit for bit: random blocks of every BC1-5 format, every texel,
+  # every BC4 endpoint pair at each ramp index, the BC1 colour-mode boundary.
+  - id: hw-tex-bc15
+    via: script
+    run: "make -C hw/unittest/tex_bc15 run"
+    touches: [hw/rtl/tex, hw/unittest/tex_bc15, sw/common/gfx_tex_bc.h, sw/common/gfx_frag_tex.h]
+  # The decoder at the tcache response (VX_tex_decode, TEX format extension)
+  # against the golden decode bit for bit: every FF, depth, narrow and wide
+  # format, both channel pairs, every texel offset, block texel and half, every
+  # byte value and the half/packed-float specials, one-pair and pair-buffer forms.
+  - id: hw-tex-decode
+    via: script
+    run: "make -C hw/unittest/tex_decode run"
+    touches: [hw/rtl/tex, hw/unittest/tex_decode, sw/common/gfx_tex_bc.h, sw/common/gfx_frag_tex.h]
+  # The wide filter (VX_tex_wide, TEX format extension) against the golden
+  # model's tex_wide_apply bit for bit: one and two levels, point and bilinear,
+  # zero U/V weights, subnormals, both zeros, infinities and NaNs (on zero-weight
+  # taps too), mixed signs; two- and four-channel (pair buffer) forms.
+  - id: hw-tex-wide
+    via: script
+    run: "make -C hw/unittest/tex_wide run"
+    touches: [hw/rtl/tex, hw/unittest/tex_wide, sw/common/gfx_frag_tex.h]
+  # The BPTC decoders (VX_tex_bc7_dec, VX_tex_bc6_dec) against the golden model
+  # bit for bit: every BC7 mode and the reserved one, every BC6H mode and the
+  # reserved codes, signed and unsigned, every texel; combinational and fully
+  # pipelined.
+  - id: hw-tex-bptc
+    via: script
+    run: "make -C hw/unittest/tex_bptc run"
+    touches: [hw/rtl/tex, hw/unittest/tex_bptc, sw/common/gfx_tex_bc.h]
+  # Descriptor-mode TEX's descriptor cache (VX_tex_desc) against SimX's
+  # TexDescCache and the shared decode, with out-of-order random-latency fill
+  # responses: slots, victims, the base and level-offset sums, the miss timeline,
+  # flush; FPGA and ASIC forms, 1/8/16 slots, and the RTL known-bad controls,
+  # each of which must fail (hw/unittest/Makefile run-tex-desc).
+  - id: hw-tex-desc
+    via: script
+    run: "make -C hw/unittest run-tex-desc"
+    xlen: [32]
+    touches: [hw/rtl/tex, hw/unittest/tex_desc, sim/simx/tex/tex_desc.h, sw/common/gfx_tex_desc.h]
   # TFU datapath (VX_tfu_pe) against the golden model SimX and the tests share
   # (sw/common/tfu.cpp): specials, a strided sweep of all FP32 inputs, random.
   - id: hw-tfu
@@ -204,3 +259,29 @@ tests:
     via: script
     run: "make -C hw/unittest run-cta-dispatcher"
     touches: [hw/rtl/core/VX_cta_dispatch.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_define.vh, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/unittest/cta_dispatcher]
+  # RTU datapaths against the SimX model they mirror (sim/simx/rtu/rtu_isect.cpp),
+  # bit for bit over random and directed operands: the triangle PE (hit, t, u, v,
+  # back-facing), the box PE (hit, t_near, child order) and the instance
+  # transform (object-space origin and direction). The system tests only see
+  # the hits a scene happens to produce.
+  - id: hw-rtu-tri-pe
+    via: script
+    run: "make -C hw/unittest/rtu_tri_pe run"
+    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/unittest/rtu_tri_pe, sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h]
+  - id: hw-rtu-box-pe
+    via: script
+    run: "make -C hw/unittest/rtu_box_pe run"
+    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/unittest/rtu_box_pe, sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h]
+  - id: hw-rtu-xform
+    via: script
+    run: "make -C hw/unittest/rtu_xform run"
+    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/unittest/rtu_xform, sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h]
+  # Negative control for the three: VX_DBG_RTU_PE_FAULT (RTL only) swaps a hit's
+  # barycentrics, and puts t_near and the object-space origin one ulp off, so
+  # each comparison must fail. Built in its own tree state: cleaned before and
+  # after, so neither the faulty nor the clean model is reused by the other.
+  - id: ctl-hw-rtu-pe-fault
+    via: script
+    run: "rc=0; for t in rtu_tri_pe rtu_box_pe rtu_xform; do make -C hw/unittest/$t clean; if CONFIGS=-DVX_DBG_RTU_PE_FAULT make -C hw/unittest/$t run; then echo \"CONTROL: $t passed with the fault\"; rc=1; fi; make -C hw/unittest/$t clean; done; [ $rc -eq 0 ] && exit 1 || exit 0"
+    expect_fail: true
+    touches: [hw/rtl/rtu, hw/unittest/rtu_tri_pe, hw/unittest/rtu_box_pe, hw/unittest/rtu_xform]

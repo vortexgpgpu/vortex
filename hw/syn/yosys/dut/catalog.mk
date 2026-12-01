@@ -9,7 +9,7 @@
 # synthesizes, so both gates measure the same modules and a divergence between
 # them is meaningful rather than an artefact of two DUT lists.
 
-DUTS := cache core cp_dma lmem tcu gfx gfxvm tex raster om rtu dxa tfu vm tensor top vortex
+DUTS := cache core cp_dma lmem tcu gfx gfxvm tex raster om rtu geom dxa tfu vm tensor top vortex
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -44,8 +44,13 @@ tcu_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TCU_ENABLE
 
 gfx_TOP := VX_gfx_top
 gfx_INC := -I$(UNITTEST_DIR)/gfx
+# Every graphics feature: TEX with the format extension (BC6H/BC7 decoders, pair
+# buffer off), RTU with the TLAS level, RASTER with early-Z and the geometry
+# front end, OM with sRGB, DXA.
 gfx_CFG := -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_RASTER_ENABLE \
            -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE \
+           -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE -DVX_CFG_TEX_PAIR_BUF=0 -DVX_CFG_EXT_TEX_DESC_ENABLE \
+           -DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_RTU_TLAS_ENABLE \
            -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2 \
            -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 \
            -DVX_CFG_L2_ENABLE -DVX_CFG_L2_SIZE=262144
@@ -57,19 +62,26 @@ gfxvm_CFG := $(gfx_CFG) -DVX_CFG_VM_ENABLE
 
 tex_TOP := VX_tex_core_top
 tex_INC := -I$(UNITTEST_DIR)/tex_core
-tex_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TEX_ENABLE
+tex_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE -DVX_CFG_TEX_PAIR_BUF=0 -DVX_CFG_EXT_TEX_DESC_ENABLE
 
 raster_TOP := VX_raster_core_top
 raster_INC := -I$(UNITTEST_DIR)/raster_core
-raster_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_RASTER_ENABLE
+raster_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE \
+              -DVX_CFG_RASTER_EARLYZ_ENABLE
 
 om_TOP := VX_om_core_top
 om_INC := -I$(UNITTEST_DIR)/om_core
-om_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_OM_ENABLE
+om_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
+
+# The geometry front end (VX_raster_geom, the a64s point) alone; RASTER's
+# package and defines, the unit needs no GEOM define of its own.
+geom_TOP := VX_raster_geom
+geom_INC :=
+geom_CFG := -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_EXT_RASTER_ENABLE
 
 rtu_TOP := VX_rtu_core_top
 rtu_INC := -I$(UNITTEST_DIR)/rtu_core
-rtu_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_RTU_ENABLE
+rtu_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
 
 dxa_TOP := VX_dxa_core_top
 dxa_INC := -I$(UNITTEST_DIR)/dxa_core

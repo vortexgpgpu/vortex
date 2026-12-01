@@ -10,7 +10,7 @@
 # Add a DUT: append its name to DUTS and define the five variables. No new
 # directory, no dispatcher edit.
 
-DUTS := cache core cp cp_dma dxa fpu gfx gfxvm issue lmem mem_unit tfu om raster rtu \
+DUTS := cache core cp cp_dma dxa fpu geom gfx gfxvm issue lmem mem_unit tfu om om_unit raster raster_ez raster_geom rtu \
         scope tcu tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
@@ -18,6 +18,12 @@ DUTS := cache core cp cp_dma dxa fpu gfx gfxvm issue lmem mem_unit tfu om raster
 # ---------------------------------------------------------------------------
 
 BASE_INC = -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/interfaces
+
+# The RTL configure generates into the build tree (the geometry front end's
+# prep engine). A build configured by a tree without that generator, such as an
+# --against-rev reference that predates it, has no such directory, and
+# circt-verilog fails on a missing include directory.
+GEN_RASTER_INC = $(addprefix -I,$(wildcard $(ROOT_DIR)/hw/raster))
 
 # cvfpu's headers are -J (library) paths, added only for the FPNEW backend.
 FPU_INC = -I$(RTL_DIR)/fpu $(if $(filter -DVX_CFG_FPU_TYPE_FPNEW,$(XCONFIGS)),\
@@ -76,13 +82,18 @@ tfu_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
 
 gfx_PRJ := VX_gfx_top
 gfx_IP  := 1
+# Every graphics feature: TEX with the format extension (BC6H/BC7 decoders, pair
+# buffer off), RTU with the TLAS level, RASTER with early-Z and the geometry
+# front end, OM with sRGB, DXA.
 gfx_CFG := -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_RASTER_ENABLE \
            -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE \
+           -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE -DVX_CFG_TEX_PAIR_BUF=0 -DVX_CFG_EXT_TEX_DESC_ENABLE \
+           -DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_RTU_TLAS_ENABLE \
            -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2 \
            -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 \
            -DVX_CFG_L2_ENABLE -DVX_CFG_L2_SIZE=262144
 gfx_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/cache -I$(RTL_DIR)/vm -I$(RTL_DIR)/fpu \
-           -I$(RTL_DIR)/tex -I$(RTL_DIR)/rtu -I$(RTL_DIR)/raster -I$(RTL_DIR)/om -I$(RTL_DIR)/dxa \
+           -I$(RTL_DIR)/tex -I$(RTL_DIR)/rtu -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/dxa \
            -I$(UNITTEST_DIR)/gfx
 gfx_PKG  = $(RTL_DIR)/fpu/VX_fpu_pkg.sv $(RTL_DIR)/dxa/VX_dxa_pkg.sv $(RTL_DIR)/tex/VX_tex_pkg.sv \
            $(RTL_DIR)/rtu/VX_rtu_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/om/VX_om_pkg.sv
@@ -107,18 +118,42 @@ mem_unit_PRJ := VX_mem_unit_top
 mem_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/core -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/mem_unit
 
 om_PRJ := VX_om_core_top
-om_CFG := -DVX_CFG_EXT_OM_ENABLE
+om_CFG := -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
 om_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/om -I$(UNITTEST_DIR)/om_core
 om_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv
 
+# The OM with its export-aperture ingress in front, as a cluster attaches it.
+om_unit_PRJ := VX_om_unit_top
+om_unit_CFG := -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
+om_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/om -I$(UNITTEST_DIR)/om_core
+om_unit_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv
+
 raster_PRJ := VX_raster_core_top
-raster_CFG := -DVX_CFG_EXT_RASTER_ENABLE
-raster_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster -I$(UNITTEST_DIR)/raster_core
-raster_PKG  = $(RTL_DIR)/raster/VX_raster_pkg.sv
+raster_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
+raster_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
+raster_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+
+# The geometry front end alone (VX_raster_geom: fetch, engines, cull, writer).
+geom_PRJ := VX_raster_geom
+geom_CFG := -DVX_CFG_EXT_RASTER_ENABLE
+geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/fpu
+geom_PKG  = $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+
+# The raster engine with its geometry front end (VX_CFG_EXT_GEOM_ENABLE).
+raster_geom_PRJ := VX_raster_core_top
+raster_geom_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_GEOM_ENABLE
+raster_geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
+raster_geom_PKG  = $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+
+# The raster engine with OM present, so its early-Z stage is built.
+raster_ez_PRJ := VX_raster_core_top
+raster_ez_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
+raster_ez_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
+raster_ez_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 
 rtu_PRJ := VX_rtu_core_top
 rtu_IP  := 1
-rtu_CFG := -DVX_CFG_EXT_RTU_ENABLE
+rtu_CFG := -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
 rtu_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/fpu -I$(RTL_DIR)/rtu -I$(UNITTEST_DIR)/rtu_core
 rtu_PKG  = $(RTL_DIR)/fpu/VX_fpu_pkg.sv $(RTL_DIR)/rtu/VX_rtu_pkg.sv
 
@@ -144,7 +179,7 @@ tensor_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/cache 
 tensor_PKG  = $(TCU_PKG) $(RTL_DIR)/tcu/VX_tcu_pkg.sv $(RTL_DIR)/dxa/VX_dxa_pkg.sv
 
 tex_PRJ := VX_tex_core_top
-tex_CFG := -DVX_CFG_EXT_TEX_ENABLE
+tex_CFG := -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE -DVX_CFG_TEX_PAIR_BUF=0 -DVX_CFG_EXT_TEX_DESC_ENABLE
 tex_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/tex -I$(UNITTEST_DIR)/tex_core
 tex_PKG  = $(RTL_DIR)/tex/VX_tex_pkg.sv
 

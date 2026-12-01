@@ -2075,9 +2075,38 @@ tests:
   tier: full
   touches: [hw/rtl/raster/, sw/common/gfx_setup.h]
 
-# SimX<->rtlsim cycle parity on the FF units' features (the base run of each
-# unit is its perf_gate case, which checks parity too): same config on both
-# drivers, cycles must agree within tolerance (see core.yaml).
+# SimX<->rtlsim cycle parity on the FF units' features: same config on both
+# drivers, cycles must agree within tolerance (see core.yaml). The base run of
+# each unit is its perf_gate case, which checks parity too; allfeat_only keeps
+# that run's all-features variant here.
+- id: model_parity-tex
+  check: model_parity
+  allfeat_only: true
+  via: blackbox
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE
+  args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
+- id: model_parity-raster
+  check: model_parity
+  allfeat_only: true
+  via: blackbox
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE
+  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
+- id: model_parity-om
+  check: model_parity
+  allfeat_only: true
+  via: blackbox
+  app: gfx_om
+  configs: -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -r whitebox_128.png
+- id: model_parity-draw3d
+  check: model_parity
+  allfeat_only: true
+  via: blackbox
+  app: gfx_draw3d
+  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
 - id: model_parity-tex-lanes
   check: model_parity
   via: blackbox
