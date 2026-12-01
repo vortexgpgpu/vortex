@@ -36,13 +36,14 @@ public:
 #endif
 
   // VX_serial_div, one operation at a time per block, as VX_alu_muldiv
-  // instantiates it with WIDTHN = XLEN: a step that takes the operands'
-  // magnitudes, WIDTHN division steps, and a step that applies the result
-  // signs. The unit is busy for its steps; its result is ready the cycle
-  // after the last one, and it takes the next operation the cycle after it
-  // hands the result on (unless the DPI model is opted in).
+  // instantiates it with WIDTHN = XLEN: WIDTHN division steps, and past 32
+  // bits a step before them that takes the operands' magnitudes and one after
+  // them that applies the result signs. The unit is busy for its steps; its
+  // result is ready the cycle after the last one, and it takes the next
+  // operation the cycle after it hands the result on (unless the DPI model is
+  // opted in).
   static constexpr bool kSerialDiv = !VX_CFG_IDIV_DPI_ENABLED;
-  static constexpr uint32_t kSerialDivSteps = 1 + VX_CFG_XLEN + 1;  // magnitudes, WIDTHN, signs
+  static constexpr uint32_t kSerialDivSteps = (VX_CFG_XLEN > 32) ? (1 + VX_CFG_XLEN + 1) : VX_CFG_XLEN;
   static constexpr uint32_t kSerialDivLatency = kSerialDivSteps + 1;
   static constexpr uint32_t kMulLatency = kMulDivLatency + (kMultiPassMul ? 1 : 0);
 
