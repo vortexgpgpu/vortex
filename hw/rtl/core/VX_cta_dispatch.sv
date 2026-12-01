@@ -276,9 +276,12 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     localparam GPR_NC   = `VX_CFG_ISSUE_WIDTH * `VX_CFG_NUM_OPCS;
     localparam GPR_ROWS = `VX_CFG_GPR_ROWS;
     `STATIC_ASSERT ((GPR_ROWS >= GPR_SET_REGS) && ((GPR_ROWS % 4) == 0), ("invalid VX_CFG_GPR_ROWS"))
+    // wide enough for a full set: with windows and F, 256 x and 256 f registers
+    localparam KREQ_W = `CLOG2(GPR_SET_REGS + 1);
     wire       kreq_all_regs = (kmu_req.num_regs == '0);
-    wire [8:0] kreq_rx = kreq_all_regs ? 9'(RV_REGS) : 9'(kmu_req.num_regs[7:0]);
-    wire [8:0] kreq_r  = kreq_all_regs ? 9'(GPR_SET_REGS) : (9'(kmu_req.num_regs[7:0]) + 9'(kmu_req.num_regs[15:8]));
+    wire [KREQ_W-1:0] kreq_rx = kreq_all_regs ? KREQ_W'(RV_REGS) : KREQ_W'(kmu_req.num_regs[7:0]);
+    wire [KREQ_W-1:0] kreq_r  = kreq_all_regs ? KREQ_W'(GPR_SET_REGS)
+                                              : (KREQ_W'(kmu_req.num_regs[7:0]) + KREQ_W'(kmu_req.num_regs[15:8]));
 `ifdef VX_CFG_EXT_U_ENABLE
     // Its uniform registers fit iff (w / GPR_NC + 1) * Ru <= UREG_ROWS.
     localparam UREG_ROWS = `VX_CFG_UREG_ROWS;
