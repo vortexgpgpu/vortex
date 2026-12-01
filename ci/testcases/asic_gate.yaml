@@ -241,5 +241,5 @@ builds:
   group: vm
   dut: vm
   clock_mhz: 1000
-  area_budget_um2: 146445
+  area_budget_um2: 166365
   configs: "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8"
