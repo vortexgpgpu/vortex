@@ -681,6 +681,7 @@ package VX_gpu_pkg;
     localparam TRAP_CAUSE_BITS = 4;
 
     localparam DISPATCH_QSIZE = `VX_CFG_DISPATCH_QUEUE_SIZE;
+    localparam DISPATCH_CREDITS = `VX_CFG_DISPATCH_CREDITS;
 
     localparam PER_OPC_WARPS = `CDIV(PER_ISSUE_WARPS, `VX_CFG_NUM_OPCS);
     localparam PER_OPC_NW_BITS = `CLOG2(PER_OPC_WARPS);
