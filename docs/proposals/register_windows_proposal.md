@@ -109,20 +109,38 @@ them, so other configurations do not change):
 - **Hits.** A fetch that hits goes into a 2-entry registered output buffer and
   reaches decode the next cycle, with no icache request.
 - **Multi-delivery.** While the instruction at the front of the buffer is
-  delivered, the front is rewritten in place with the next instruction of the
-  same line, up to 4 per fetch, so a warp gets a short run of straight-line code
-  per round trip. A run continues only while the warp's instruction buffer has a
+  delivered, the front is rewritten in place with the next instruction, up to
+  16 per fetch, so a warp gets a run of straight-line code per round trip. A
+  run continues into the next line when the L0 holds it, and asks for the line
+  after it as a fetch would. Whether the next line is held, and in which way, is
+  looked up when an entry enters the output buffer and kept with it (cleared
+  when that way is replaced), so the run decision has no tag compare; an entry
+  from an icache response does not look ahead, keeping the response tag off
+  that path. A run continues only while the warp's instruction buffer has a
   free slot, and takes it as the run is made, as a scheduled fetch does, so a run
   instruction never waits at decode: there it would hold the output buffer, the
   icache responses of every slice behind it, and through the stalled icache the
-  memory responses a stalled warp waits for. A run also stops at the end of the
-  line, and when another warp's fetch hit and waited the cycle before (so at
-  high occupancy the L0 serves plain hits). Decode drops the one run instruction
+  memory responses a stalled warp waits for. A run also stops at the end of a
+  line the L0 does not hold, and when another warp's fetch hit and waited the
+  cycle before (so at high occupancy the L0 serves plain hits). Decode drops the one run instruction
   behind an instruction that stalls the warp (branch, barrier, divergence),
   which gives its slot back; the warp then fetches the right PC as before.
 - **Prefetch.** One line ahead: when a fetch hits and its next line is neither
   present nor in flight, the slice asks for it once it has no fetch miss
   waiting.
+- **Icache prefetch.** Straight-line code larger than the icache (a 64-key
+  sorting network is 35 KB against 16 KB) misses there on every pass, and one
+  line of lookahead cannot hide a memory round trip. A slice therefore also asks
+  the icache for the line 4 past the one a fetch or run enters, at the lowest
+  priority, and drops the response. It does so only while its prefetches come
+  back late (two or more 16-cycle ticks, from a 4-bit tick in the tag): one late
+  response turns it on for the next three, so code that fits in the icache
+  sends none, and the icache port stays free for the L0 at 8 warps. The last two
+  lines sent are not asked for again.
+- **Cost of the runs and the icache prefetch** (Beacon, 4 warps x 128
+  registers): the fetch unit grows from 1,260 to 1,484 LUTs and from 445 to 556
+  flip-flops per slice, +0.7% of the core's LUTs; the deepest path stays at 14
+  levels on 1 and 4 slices.
 - **Icache port.** With the L0 the icache word is the line, and the slices share
   one icache port (round-robin, the slice index in the tag) and one bank, so a
   core keeps a single 512-bit response path however many slices it has.
