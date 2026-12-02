@@ -286,7 +286,7 @@ module tb;
   foldsim_mem_fold #(.PORTS(PORTS), .ID_W(ID_W), .DATA_W(DATA_W), .SPEC(SPEC)) fold (
     .clk, .reset, `CFG, .stats(f_stats), .idle(f_idle), .error(f_error), .stall(f_stall),
     .req_valid(f_req_valid), .req_ready(f_req_ready), .req_chan(f_req_chan), .req_treset(f_req_treset),
-    .req_bits(f_req_bits), .rsp_valid(f_rsp_valid), .rsp_ready(f_rsp_ready), .rsp_chan(f_rsp_chan),
+    .req_bits(f_req_bits), .rsp_valid(f_rsp_valid), .rsp_chan(f_rsp_chan),
     .rsp_bits(f_rsp_bits),
     .m_awvalid(fm_awvalid), .m_awready(fm_awready), .m_awaddr(fm_awaddr), .m_awlen(fm_awlen),
     .m_wvalid(fm_wvalid), .m_wready(fm_wready), .m_wdata(fm_wdata), .m_wstrb(fm_wstrb), .m_wlast(fm_wlast),

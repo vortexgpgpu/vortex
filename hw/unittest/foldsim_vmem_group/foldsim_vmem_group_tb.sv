@@ -103,6 +103,10 @@ module foldsim_vmem_group_tb #(
     // The controller's telemetry (tested by foldsim_vmem's test).
     wire [7*48-1:0] tel;
     `UNUSED_VAR (tel)
+    // No hard reset in this bench (shells with the drain-then-reset have the
+    // input; older shells do not, and connect nothing to it).
+    wire hard = 1'b0;
+    `UNUSED_VAR (hard)
     foldsim_vmem_group #(
         .N              (N),
         .IW             (IW),

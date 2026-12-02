@@ -148,6 +148,7 @@ module foldsim_vmem_group_top #(
     ) group (
         .clk       (clk),
         .reset     (reset_r),
+        .hard      (1'b0),
         .rd_valid  (rd_valid_r),
         .rd_inst   (rd_inst_r),
         .rd_row    (rd_row_r),
