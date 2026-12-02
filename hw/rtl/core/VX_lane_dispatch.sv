@@ -17,9 +17,6 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
     parameter BLOCK_SIZE = 1,
     parameter NUM_LANES  = 1,
     parameter OUT_BUF    = 0,
-    // set by an ALU narrower than its SIMD slice: a WGATHER does not skip
-    // all-masked packets (see below)
-    parameter WGATHER_FILL = 0,
     parameter MAX_FANOUT = `MAX_FANOUT,
     // dispatch ports served, starting at issue slice port_base
     parameter NUM_PORTS  = `VX_CFG_ISSUE_WIDTH
@@ -195,40 +192,6 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 end
             end
 
-            // WGATHER writes masked lanes too, so a reader of fixed lanes gets
-            // the gathered values: an all-masked packet is sent with the
-            // operands and mask of the slice's last active packet to gather from.
-            packet_t [NUM_PACKETS-1:0] iter_packets;
-
-            if (WGATHER_FILL != 0) begin : g_wgather_fill
-                dispatch_t dispatch_in;
-                assign dispatch_in = dispatch_t'(dispatch_data[issue_idx]);
-                wire is_wgather = (dispatch_in.op_args.alu.xtype == ALU_TYPE_OTHER) && dispatch_in.op_type[3];
-                `UNUSED_VAR (dispatch_in)
-
-                wire [NUM_PACKETS-1:0] packet_live;
-                for (genvar i = 0; i < NUM_PACKETS; ++i) begin : g_packet_live
-                    assign packet_live[i] = (| packets[i].tmask);
-                end
-
-                wire [LPID_WIDTH-1:0] last_live;
-                VX_priority_encoder #(
-                    .N       (NUM_PACKETS),
-                    .REVERSE (1)
-                ) last_live_sel (
-                    .data_in   (packet_live),
-                    .index_out (last_live),
-                    `UNUSED_PIN (onehot_out),
-                    `UNUSED_PIN (valid_out)
-                );
-
-                for (genvar i = 0; i < NUM_PACKETS; ++i) begin : g_iter_packets
-                    assign iter_packets[i] = (is_wgather && ~packet_live[i]) ? packets[last_live] : packets[i];
-                end
-            end else begin : g_no_wgather_fill
-                assign iter_packets = packets;
-            end
-
             wire [LPID_WIDTH-1:0] start_p;
             wire is_first_p, is_last_p;
             packet_t block_packet;
@@ -244,7 +207,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 .clk     (clk),
                 .reset   (reset),
                 .valid_in(dispatch_valid[issue_idx]),
-                .data_in (iter_packets),
+                .data_in (packets),
                 .next    (fire_p),
                 .valid_out(valid_p),
                 .data_out(block_packet),

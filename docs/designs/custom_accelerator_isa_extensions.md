@@ -119,15 +119,17 @@ result. `vx_wgather_from` names a source lane other than 0.
 | capacity | `SIMD_WIDTH` scalars per register |
 | requirement | the scalars must be warp-uniform — the lane dimension now means argument index |
 | requirement | they must be valid in the source lane whatever the active mask, so compute them **before** any divergence |
-| masked lanes | written too (all but the source lane of each group), so the accelerator reads fixed lanes under any mask; an ALU narrower than the warp spends one cycle on each all-masked packet of a WGATHER; a SIMD slice (`SIMD_WIDTH` < `NUM_THREADS`) with no active lane is neither read nor written |
+| masked lanes | written too (all but the source lane of each group) in every ALU packet that holds an active lane; the lanes of an all-masked packet are unspecified, so a consumer reads its arguments from the first ALU packet with an active lane |
 
 A value that genuinely differs per thread belongs in §2.3 or §2.4.
 
 An accelerator that reads WGATHER'd lanes (the DXA, the RTU) takes a whole warp
 in one SFU beat, `NUM_SFU_LANES == NUM_THREADS` (so `SIMD_WIDTH == NUM_THREADS`),
-which both units assert: under narrower SIMD slices a WGATHER neither reads nor
-writes a slice with no active lane, and each active slice would issue a request
-of its own.
+which both units assert: each SIMD slice would otherwise issue a request of its
+own. It reads its argument lanes from the first ALU packet with an active lane
+(lanes `p * NUM_ALU_LANES + {0..3}`), a select it builds only when
+`NUM_ALU_LANES < NUM_THREADS`; with a full-width ALU it reads lanes 0..3. This is
+the CUDA rule that an inactive lane's value is undefined, applied per packet.
 
 ### 2.3 Register window — per-thread operands
 

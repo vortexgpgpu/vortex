@@ -339,40 +339,37 @@ void AluUnit::execute(instr_trace_t* trace) {
 			rd_data[t].i = tmask.test(src) ? rs1_data[src].i : rs1_data[t].i;
 		}
 	} else if (std::get_if<WgatherType>(&trace->op_type)) {
-		// Each group of 4 lanes operates independently; the nominal source lane
-		// (group_base + src_offset) is suppressed by clearing its tmask bit so
-		// the standard writeback path skips it (regfile keeps its prior value).
-		// When that nominal lane is masked (partial warp), the read falls back
-		// to the last active lane of the ALU packet.
-		// WGATHER writes every non-source lane of its packet regardless of the
-		// active mask, so a consumer reading fixed lanes (the RTU's config in
-		// lanes 1-3, the DXA descriptor) sees the gathered values. The
-		// dispatcher sends an all-masked packet too, with the mask of its
-		// slice's last active packet, from whose lanes it gathers.
-		auto wgArgs = std::get<IntrWgatherArgs>(instrArgs);
-		uint32_t src_offset = wgArgs.src_lane;
-		const uint32_t L = (trace->pid < 0) ? num_threads : VX_CFG_NUM_ALU_LANES;
-		const uint32_t dst_base = (trace->pid < 0) ? 0 : uint32_t(trace->pid) * L;
-		// the packet whose lanes are gathered from: this one, or a borrowed one
-		const uint32_t src_base = (thread_start < num_threads) ? (thread_start / L) * L : dst_base;
-		// Snapshot the issue-time active mask: the loop below mutates trace->tmask
-		// (which `tmask` aliases) to suppress source lanes, so source-lane liveness
-		// must be judged against the pre-suppression mask, not the live one.
-		auto active = tmask;
-		uint32_t last_tid = (thread_last >= 0) ? uint32_t(thread_last) : 0;
-		trace->tmask.reset();
+    // Each group of 4 lanes operates independently; the nominal source lane
+    // (group_base + src_offset) is suppressed by clearing its tmask bit so
+    // the standard writeback path skips it (regfile keeps its prior value).
+    // When that nominal lane is masked (partial warp), the read falls back
+    // to the last active lane of the ALU packet.
+    // WGATHER writes every non-source lane of its packet regardless of the
+    // active mask; an all-masked packet is not executed, so its lanes keep
+    // their prior values.
+    auto wgArgs = std::get<IntrWgatherArgs>(instrArgs);
+    uint32_t src_offset = wgArgs.src_lane;
+    const uint32_t L = (trace->pid < 0) ? num_threads : VX_CFG_NUM_ALU_LANES;
+    const uint32_t dst_base = (trace->pid < 0) ? 0 : uint32_t(trace->pid) * L;
+    // Snapshot the issue-time active mask: the loop below mutates trace->tmask
+    // (which `tmask` aliases) to suppress source lanes, so source-lane liveness
+    // must be judged against the pre-suppression mask, not the live one.
+    auto active = tmask;
+    uint32_t last_tid = (thread_last >= 0) ? uint32_t(thread_last) : 0;
+    trace->tmask.reset();
 		for (uint32_t t = dst_base; t < dst_base + L; ++t) {
 			if ((t & 0x3u) == src_offset) {
 				continue;              // source lane: writeback suppressed
 			}
 			trace->tmask.set(t);       // force-write non-source lane
 			// a group wider than the packet (NUM_ALU_LANES < 4) has no nominal lane in it
-			int64_t nominal  = int64_t((t & ~0x3u) + src_offset) - dst_base + src_base;
-			bool in_packet   = (nominal >= int64_t(src_base)) && (nominal < int64_t(src_base + L));
-			uint32_t sl      = (in_packet && active.test(uint32_t(nominal))) ? uint32_t(nominal) : last_tid;
-			uint32_t offset  = (t - src_offset) & 0x3u;
-			if      (offset == 1) rd_data[t].i = rs1_data[sl].i;
-			else if (offset == 2) rd_data[t].i = rs2_data[sl].i;
+      int64_t nominal = int64_t((t & ~0x3u) + src_offset);
+      bool in_packet = (nominal >= int64_t(dst_base)) && (nominal < int64_t(dst_base + L));
+      uint32_t sl = (in_packet && active.test(uint32_t(nominal))) ? uint32_t(nominal) : last_tid;
+      uint32_t offset = (t - src_offset) & 0x3u;
+      if (offset == 1)
+        rd_data[t].i = rs1_data[sl].i;
+      else if (offset == 2) rd_data[t].i = rs2_data[sl].i;
 			else if (offset == 3) rd_data[t].i = rs3_data[sl].i;
 		}
 	} else if (std::get_if<BrType>(&trace->op_type)) {
