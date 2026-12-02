@@ -25,10 +25,8 @@
 namespace vortex {
 
 class Socket;
-class ProcessorImpl;
 class Scheduler;
 class Scoreboard;
-class CsrUnit;
 class TcuUnit;
 class SfuUnit;
 class LocalMem;
@@ -150,11 +148,8 @@ public:
   // Device-idle TLB invalidation (host-driven flush broadcast).
 #endif
 
-  ProcessorImpl* processor() const;
-
   Scheduler&  scheduler();
-  Scoreboard& scoreboard();
-  CsrUnit &csr_unit();
+  Scoreboard &scoreboard();
 
   // DTM debug-only accessors (sim/simx/dtm/debug_module.cpp).
   Word dtm_get_pc(uint32_t wid) const;

@@ -20,6 +20,7 @@
 namespace vortex {
 
 class Core;
+class Scheduler;
 
 // CSR sub-unit of the SFU. Owns CSR semantics (get/set CSR, FPU rounding
 // mode lookup, fflags update). Plain (non-SimObject) class owned by
@@ -27,7 +28,9 @@ class Core;
 // mscratch and the per-warp trap CSRs live on the Scheduler.
 class CsrUnit {
 public:
-  explicit CsrUnit(Core* core) : core_(core) {}
+  CsrUnit(Core *core, const Scheduler &sched)
+      : core_(core)
+      , sched_(sched) {}
 
   // Execute the CsrType side effects for `trace` (CSRRW / CSRRS / CSRRC).
   // Caller (SfuUnit) is responsible for the input/output channel push and
@@ -57,7 +60,10 @@ public:
   Word mpm_read(uint32_t addr, uint32_t perf_class) const;
 
 private:
+  // Writes of the scheduler-held CSRs, and the host's MPM reads; reads of
+  // the warp state go through sched_.
   Core* core_;
+  const Scheduler &sched_;
   std::array<Byte, VX_CFG_NUM_WARPS> fcsr_{};
   Word mtvec_ = 0;
 #ifdef VX_CFG_VM_ENABLE

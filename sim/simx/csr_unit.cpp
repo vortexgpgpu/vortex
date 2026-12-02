@@ -49,8 +49,7 @@ static bool is_mpm_csr(uint32_t addr) {
 #endif
 
 Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
-  auto& sched     = core_->scheduler();
-  auto &warp = sched.warp(wid);
+  auto &warp = sched_.warp(wid);
   switch (addr) {
   case VX_CSR_MVENDORID: return VX_ISA_VENDOR_ID;
   case VX_CSR_MARCHID:   return VX_ISA_ARCH_ID;
@@ -95,7 +94,8 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   case VX_CSR_WARP_ID:    return wid;
   case VX_CSR_CORE_ID:    return core_->id();
   case VX_CSR_ACTIVE_THREADS:return warp.tmask.to_ulong();
-  case VX_CSR_ACTIVE_WARPS:return sched.active_warps().to_ulong();
+  case VX_CSR_ACTIVE_WARPS:
+    return sched_.active_warps().to_ulong();
   case VX_CSR_NUM_THREADS:return VX_CFG_NUM_THREADS;
   case VX_CSR_NUM_WARPS:  return VX_CFG_NUM_WARPS;
   case VX_CSR_NUM_CORES:  return uint32_t(VX_CFG_NUM_CORES) * VX_CFG_NUM_CLUSTERS;

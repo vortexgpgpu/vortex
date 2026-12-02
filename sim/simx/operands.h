@@ -18,7 +18,7 @@
 
 namespace vortex {
 
-class Core;
+class Scheduler;
 
 // Operand collection stage. One instance per issue lane.
 class Operands : public SimObject<Operands> {
@@ -26,7 +26,7 @@ public:
   SimPortIn<instr_trace_t*> Input;
   SimPortOut<instr_trace_t*> Output;
 
-  Operands(const SimContext &ctx, const char* name, Core* core);
+  Operands(const SimContext &ctx, const char *name, const Scheduler &sched);
 
   virtual ~Operands();
 
@@ -52,7 +52,8 @@ protected:
   bool busy() const;
 
 private:
-  Core* core_;
+  // Read for the issuing warp's thread mask.
+  const Scheduler &sched_;
   std::vector<std::unique_ptr<OpcUnit>> opc_units_;
   // With several collectors, their outputs ahead of the round-robin merge,
   // which registers its output.

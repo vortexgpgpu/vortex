@@ -113,9 +113,18 @@ public:
 	void on_tick();
 	bool busy() const;
 
-private:
+  // The core's load and store perf counters; kept across resets.
+  struct PerfStats {
+    uint64_t loads = 0;
+    uint64_t stores = 0;
+    uint64_t load_latency = 0;
+  };
+  const PerfStats &perf_stats() const { return perf_; }
 
-	void compute_addrs(uint32_t b, instr_trace_t* trace);
+private:
+  PerfStats perf_;
+
+  void compute_addrs(uint32_t b, instr_trace_t* trace);
 
 	// Per-cycle handlers.
 	void process_response_step(uint32_t b);

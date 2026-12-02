@@ -39,7 +39,7 @@ static constexpr bool kWctlBuffered = (VX_CFG_NUM_SFU_BLOCKS > 1);
 static constexpr uint32_t kSchedUnlockDelay = 1;
 #endif
 
-SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core)
+SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched)
     : FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
     , warp_ctl_out(this)
     , fflags_in(this, 2 * VX_CFG_NUM_FPU_BLOCKS)
@@ -59,8 +59,8 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core)
     , rtu_req_out(this)
     , rtu_rsp_in(this)
 #endif
-    , wctl_unit_(new WctlUnit(core))
-    , csr_unit_(new CsrUnit(core))
+    , wctl_unit_(new WctlUnit(core, sched))
+    , csr_unit_(new CsrUnit(core, sched))
 #ifdef VX_CFG_EXT_DXA_ENABLE
     , dxa_unit_(new DxaUnit(core, dxa_req_out, kBusMergeDelay))
 #endif

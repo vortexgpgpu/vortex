@@ -37,6 +37,9 @@ public:
   void on_reset();
   bool issue(uint32_t b, instr_trace_t*& trace);
 
+  // Branches resolved, for the core's perf counters; kept across resets.
+  uint64_t branches() const { return branches_; }
+
 private:
   // Per-unit functional execution. Called only from this unit's tick().
   // Reads operands from trace->src_data, populates trace->dst_data, and
@@ -45,6 +48,7 @@ private:
 
   // The outcome of the branch execute() last resolved.
   BranchCtl branch_ctl_;
+  uint64_t branches_ = 0;
 
   uint32_t latency_of(const instr_trace_t* trace) const;
 

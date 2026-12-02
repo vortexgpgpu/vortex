@@ -343,16 +343,16 @@ public:
     bool col_major = false;
   };
 
-  Impl(TcuUnit* simobject, Core* core)
-    : simobject_(simobject)
-    , core_(core)
-    , sparse_meta_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(kMetaBanks * kMaxMetaCols, 0))
-  #ifdef VX_CFG_TCU_MX_ENABLE
-    , mx_meta_a_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
-    , mx_meta_b_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
+  Impl(TcuUnit *simobject, Core *core, const Scheduler &sched)
+      : simobject_(simobject)
+      , core_(core)
+      , sched_(sched)
+      , sparse_meta_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(kMetaBanks * kMaxMetaCols, 0))
+#ifdef VX_CFG_TCU_MX_ENABLE
+      , mx_meta_a_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
+      , mx_meta_b_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
   #endif
-    , perf_stats_()
-  {
+      , perf_stats_() {
     exec_done_.fill(false);
     slices_.fill(0);
     in_wgmma_.fill(false);
@@ -670,7 +670,7 @@ public:
           uint32_t a_desc = rs1_data.empty() ? 0 : rs1_data.at(0).u32;
           uint32_t b_desc = rs2_data.empty() ? 0 : rs2_data.at(0).u32;
           cur_block_ = b;
-          int32_t this_cta = (int32_t)core_->scheduler().warp(wid).cta_csrs.cta_id;
+          int32_t this_cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
           // CTA lockstep invariant: no block may execute a WGMMA uop for a
           // different cta_id while another block is mid-WGMMA.
           if (!tpuArgs.is_setup_uop) {
@@ -878,7 +878,7 @@ public:
         continue;
       }
       uint32_t wid = trace->wid;
-      int32_t cta = (int32_t)core_->scheduler().warp(wid).cta_csrs.cta_id;
+      int32_t cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
       // CTA lockstep: wait while another block is mid-WGMMA for another CTA.
       bool cta_conflict = false;
       for (uint32_t k = 0; k < VX_CFG_NUM_TCU_BLOCKS; ++k) {
@@ -1652,6 +1652,8 @@ private:
 
   TcuUnit*   simobject_;
   Core*         core_;
+  // Read for a warp's CTA id.
+  const Scheduler &sched_;
   std::vector<std::vector<uint32_t>> sparse_meta_;
 #ifdef VX_CFG_TCU_MX_ENABLE
   std::vector<std::vector<uint32_t>> mx_meta_a_;
@@ -1899,15 +1901,15 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-TcuUnit::TcuUnit(const SimContext &ctx, const char* name, Core* core)
-	: FuncUnit(ctx, name, core, core, 2, 1u << log2ceil(VX_CFG_TCU_LATENCY + 1)) // landing-queue depth bounds results awaiting the consumer
+TcuUnit::TcuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched)
+    : FuncUnit(ctx, name, core, core, 2, 1u << log2ceil(VX_CFG_TCU_LATENCY + 1)) // landing-queue depth bounds results awaiting the consumer
 #ifdef TCU_META_ENABLE
-	, agu_req_out(this, TCU_AGU_PORTS)
-	, agu_rsp_in(this, TCU_AGU_PORTS, 2)
+    , agu_req_out(this, TCU_AGU_PORTS)
+    , agu_rsp_in(this, TCU_AGU_PORTS, 2)
 #endif
-	, result_stall_in(this, VX_CFG_NUM_TCU_BLOCKS, 2)
-	, impl_(new Impl(this, core))
-{}
+    , result_stall_in(this, VX_CFG_NUM_TCU_BLOCKS, 2)
+    , impl_(new Impl(this, core, sched)) {
+}
 
 TcuUnit::~TcuUnit() {
   delete impl_;

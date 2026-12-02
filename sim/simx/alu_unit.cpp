@@ -410,8 +410,8 @@ void AluUnit::execute(instr_trace_t *trace) {
           branch_ctl_.op = misaligned(target) ? BranchCtl::MISALIGNED : BranchCtl::JUMP;
           branch_ctl_.target = target;
         }
-				core_->perf_stats().branches += 1;
-			}
+        ++branches_;
+      }
 		} break;
 		case BrType::JAL:
 		case BrType::JALR: {
@@ -431,8 +431,8 @@ void AluUnit::execute(instr_trace_t *trace) {
 			if (trace->eop) {
         branch_ctl_.op = misaligned(target) ? BranchCtl::MISALIGNED : BranchCtl::JUMP;
         branch_ctl_.target = target;
-        core_->perf_stats().branches += 1;
-			}
+        ++branches_;
+      }
 		} break;
 		case BrType::SYS:
 			if (trace->eop) {
@@ -454,14 +454,14 @@ void AluUnit::execute(instr_trace_t *trace) {
 				case 0x105: break;
 				default: std::abort();
 				}
-				core_->perf_stats().branches += 1;
-			}
+        ++branches_;
+      }
 			break;
 		case BrType::ILLEGAL:
 			if (trace->eop) {
         branch_ctl_.op = BranchCtl::ILLEGAL;
-        core_->perf_stats().branches += 1;
-			}
+        ++branches_;
+      }
 			break;
 		default:
 			std::abort();

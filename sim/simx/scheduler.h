@@ -163,8 +163,8 @@ public:
 
   // ----- Barriers -----
   // Barrier handling lives on BarrierUnit (a child SimObject of Scheduler).
-  // Callers should reach it via `core_->scheduler().barrier_unit().X()`.
   BarrierUnit& barrier_unit() { return *barrier_unit_; }
+  const BarrierUnit &barrier_unit() const { return *barrier_unit_; }
 
   // The CSR unit, which holds mtvec, read at trap entry. Set at elaboration.
   void set_csr_unit(const CsrUnit *csr_unit) { csr_unit_ = csr_unit; }
@@ -188,6 +188,7 @@ public:
 
   // ----- Accessors -----
   warp_t& warp(uint32_t wid) { return warps_.at(wid); }
+  const warp_t &warp(uint32_t wid) const { return warps_.at(wid); }
   uint32_t ipdom_size() const { return ipdom_size_; }
   const auto& active_warps() const { return active_warps_; }
   const auto& stalled_warps() const { return stalled_warps_; }

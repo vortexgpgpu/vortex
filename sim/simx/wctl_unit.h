@@ -18,6 +18,7 @@
 namespace vortex {
 
 class Core;
+class Scheduler;
 
 // Warp-control sub-unit of the SFU. Handles WctlType ops (TMC, WSPAWN,
 // SPLIT, JOIN, BAR, PRED, WSYNC). Plain (non-SimObject) class owned by
@@ -25,7 +26,9 @@ class Core;
 // channels.
 class WctlUnit {
 public:
-  explicit WctlUnit(Core* core) : core_(core) {}
+  WctlUnit(Core *core, const Scheduler &sched)
+      : core_(core)
+      , sched_(sched) {}
 
   // Execute `trace` and fill `ctl` with the warp-state update the scheduler
   // applies. Returns whether a plain release (RELEASE) is due after the eop
@@ -38,11 +41,17 @@ public:
   // SFU blocks. No side effects.
   bool is_shared(const instr_trace_t* trace) const;
 
+  // Divergent splits, for the core's perf counters; kept across resets.
+  uint64_t divergence() const { return divergence_; }
+
 private:
   // Thread mask a TMC or PRED installs.
   ThreadMask next_tmask(const instr_trace_t* trace) const;
 
+  // The barrier calls; the warp state is read through sched_.
   Core* core_;
+  const Scheduler &sched_;
+  uint64_t divergence_ = 0;
 };
 
 } // namespace vortex

@@ -888,17 +888,17 @@ void LsuUnit::process_request_step(uint32_t b) {
 
 		// update stats
 		if (is_write) {
-			core_->perf_stats().stores += count;
-		} else {
-			core_->perf_stats().loads += count;
-			pending_loads_ += count;
+      perf_.stores += count;
+    } else {
+      perf_.loads += count;
+      pending_loads_ += count;
 			// VX_CSR_MPM_LOAD_LT counts a read lane from the cycle after it
 			// entered the scheduler's request queue (its registered request);
 			// pending_loads_ covers it from issue on.
 			uint64_t entered = state.req_cycle.front();
 			assert(SimPlatform::instance().cycles() > entered);
-			core_->perf_stats().load_latency += uint64_t(count) * (SimPlatform::instance().cycles() - entered - 1);
-		}
+      perf_.load_latency += uint64_t(count) * (SimPlatform::instance().cycles() - entered - 1);
+    }
 	}
 
 	if (state.remain_addrs == 0) {
@@ -919,9 +919,9 @@ void LsuUnit::process_request_step(uint32_t b) {
 }
 
 void LsuUnit::on_tick() {
-	core_->perf_stats().load_latency += pending_loads_;
+  perf_.load_latency += pending_loads_;
 
-	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
 		// Drain-before-fill ordering: consume responses, dispatch from req_queue
 		// as it stood at the start of this cycle, THEN ingest one new trace for
 		// next cycle. Dispatching before ingest makes req_queue a 1-cycle stage

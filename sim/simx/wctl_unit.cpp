@@ -24,7 +24,7 @@ static_assert(VX_CFG_NUM_THREADS <= 8 * sizeof(Word), "a thread mask must fit a 
 
 ThreadMask WctlUnit::next_tmask(const instr_trace_t* trace) const {
   auto wctl_type = std::get<WctlType>(trace->op_type);
-  auto& warp = core_->scheduler().warp(trace->wid);
+  auto &warp = sched_.warp(trace->wid);
   uint32_t num_threads = VX_CFG_NUM_THREADS;
   int32_t thread_last = num_threads - 1;
   for (; thread_last >= 0; --thread_last) {
@@ -67,8 +67,7 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
   bool release_warp = trace->fetch_stall;
   *ctl = WarpCtl(trace->wid, WarpCtl::RELEASE);
   auto wctl_type    = std::get<WctlType>(trace->op_type);
-  auto& sched       = core_->scheduler();
-  auto& warp        = sched.warp(trace->wid);
+  auto &warp = sched_.warp(trace->wid);
   auto instrArgs    = trace->instr_ptr->get_args();
   auto wctlArgs     = std::get<IntrWctlArgs>(instrArgs);
   uint32_t num_threads = VX_CFG_NUM_THREADS;
@@ -127,7 +126,7 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
         ctl->divergent = true;
         ctl->tmask = (then_tmask.count() <= else_tmask.count()) ? then_tmask : else_tmask;
         ctl->pc = trace->PC + 4;
-        core_->perf_stats().divergence += 1;
+        ++divergence_;
       }
       release_warp = false;
     }
@@ -149,7 +148,7 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
     bool is_tx_expect = wctlArgs.is_bar_arrive && ((arg2 >> 31) & 0x1);
     if (wctlArgs.is_bar_arrive) {
       // BAR.ARRIVE writes back the current barrier phase (sampled before this op modifies it).
-      uint32_t phase = core_->scheduler().barrier_unit().get_phase(bar_id) & 0x1u;
+      uint32_t phase = sched_.barrier_unit().get_phase(bar_id) & 0x1u;
       for (uint32_t t = thread_start; t < num_threads; ++t) {
         if (!warp.tmask.test(t)) continue;
         trace->dst_data[t].i = phase;

@@ -54,9 +54,9 @@ class RasterCore;
 // at which point on_tick() forwards it to the original writeback lane.
 class SfuUnit : public FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS> {
 public:
-	SfuUnit(const SimContext& ctx, const char* name, Core*);
+  SfuUnit(const SimContext &ctx, const char *name, Core *, const Scheduler &sched);
 
-	// Resolved warp-control op of a stalled warp, registered toward the
+  // Resolved warp-control op of a stalled warp, registered toward the
 	// scheduler.
 	SimPortOut<WarpCtl> warp_ctl_out;
   // The exception flags of FP results, into the warps' fflags.
@@ -70,6 +70,7 @@ public:
   SimPortIn<bool> lsu_drained_in;
 
   CsrUnit &csr_unit() { return *csr_unit_; }
+  const WctlUnit &wctl_unit() const { return *wctl_unit_; }
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	// Outbound DXA request channel — bound by Cluster to

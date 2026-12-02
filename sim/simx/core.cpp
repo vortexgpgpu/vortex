@@ -163,7 +163,7 @@ public:
     // create operands
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       snprintf(sname, 100, "%s-operand%d", name.c_str(), iw);
-      operands_.at(iw) = Operands::Create(sname, simobject_);
+      operands_.at(iw) = Operands::Create(sname, *scheduler_);
       operand_ports_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
       operands_.at(iw)->Output.bind(operand_ports_.back().get());
       operand_out_.emplace_back(std::make_unique<SimPortOut<instr_trace_t*>>(simobject_));
@@ -364,7 +364,7 @@ public:
       create_fpu();
     }
     snprintf(sname, 100, "%s-sfu", name.c_str());
-    func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_);
+    func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_, *scheduler_);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
@@ -373,7 +373,7 @@ public:
     lsu->drained_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->lsu_drained_in, 0);
 #ifdef VX_CFG_EXT_TCU_ENABLE
     snprintf(sname, 100, "%s-tcu", name.c_str());
-    tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_);
+    tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_, *scheduler_);
     func_units_.at((int)FUType::TCU) = tcu_unit_;
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
     // Created after the TCU so it ticks after it: a fill the TCU starts sends
@@ -1330,6 +1330,15 @@ public:
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       perf_stats_.opds_stalls += operands_.at(iw)->total_stalls();
     }
+    // the counters the units keep
+    auto alu = std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU));
+    auto lsu = std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU));
+    auto sfu = std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU));
+    perf_stats_.branches = alu->branches();
+    perf_stats_.loads = lsu->perf_stats().loads;
+    perf_stats_.stores = lsu->perf_stats().stores;
+    perf_stats_.load_latency = lsu->perf_stats().load_latency;
+    perf_stats_.divergence = sfu->wctl_unit().divergence();
     return perf_stats_;
   }
 
@@ -1554,10 +1563,6 @@ void Core::on_tick() {
   impl_->tick();
 }
 
-ProcessorImpl* Core::processor() const {
-  return socket_->cluster()->processor();
-}
-
 bool Core::running() const {
   return impl_->running();
 }
@@ -1625,8 +1630,7 @@ int Core::get_exitcode() const {
 }
 
 Scheduler& Core::scheduler() { return *impl_->scheduler(); }
-Scoreboard& Core::scoreboard() { return *impl_->scoreboard(); }
-CsrUnit &Core::csr_unit() { return impl_->csr_unit(); }
+Scoreboard &Core::scoreboard() { return *impl_->scoreboard(); }
 
 Word Core::dtm_get_pc(uint32_t wid) const         { return impl_->dtm_get_pc(wid); }
 void Core::dtm_set_pc(uint32_t wid, Word pc)      { impl_->dtm_set_pc(wid, pc); }
