@@ -1117,8 +1117,8 @@ meaningful where `WRITEBACK=1` (static assert).
 **`*_LATENCY`** — **an RTL parameter, not just a simulator knob.**
 
 ```
-ICACHE_LATENCY = 2 + max(0, clog2(ICACHE_SIZE) - clog2(16384))
-DCACHE_LATENCY = 2 + max(0, clog2(DCACHE_SIZE) - clog2(16384))
+ICACHE_LATENCY = 2 + (ICACHE_NUM_BANKS > 8) + max(0, clog2(ICACHE_SIZE) - clog2(16384))
+DCACHE_LATENCY = 2 + (DCACHE_NUM_BANKS > 8) + max(0, clog2(DCACHE_SIZE) - clog2(16384))
 L2_LATENCY     = 4 + max(0, clog2(L2_SIZE)     - clog2(1048576))
 L3_LATENCY     = 4 + max(0, clog2(L3_SIZE)     - clog2(2097152))
 ```

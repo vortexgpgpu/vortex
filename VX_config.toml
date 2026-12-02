@@ -298,10 +298,10 @@ VX_CFG_ICACHE_NUM_BANKS = "expr: pow(2, clog2($VX_CFG_FETCH_WIDTH))"
 # Merge same-line fetches from the core's slices in the same cycle into one
 # bank access; the response goes to every merged slice, each with its word.
 VX_CFG_ICACHE_READ_MERGE = 1
-# bank pipeline depth: with more banks the data array's enables and address
-# spread too far to follow the tag compare in one cycle, so a third stage
-# defers the array
-VX_CFG_ICACHE_LATENCY = "expr: 2 + int($VX_CFG_ICACHE_NUM_BANKS > 2) + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
+# bank pipeline depth: with more than eight banks the data array's enables and
+# address spread too far to follow the tag compare in one cycle, so a third
+# stage defers the array (as the D-cache's)
+VX_CFG_ICACHE_LATENCY = "expr: 2 + int($VX_CFG_ICACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
 
 VX_CFG_DCACHE_SIZE = 16384
 VX_CFG_DCACHE_NUM_WAYS = 4
