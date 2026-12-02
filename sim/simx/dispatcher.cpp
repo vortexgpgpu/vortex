@@ -161,11 +161,12 @@ void Dispatcher::on_tick() {
         block_pids_.at(b) = start + 1;
       } else {
         block_pids_.at(b) = -1; // mark block as processed
-        if (iter_out_reg_) {
+        if (iter_out_reg_ && !VX_CFG_DISPATCH_NO_BUBBLE) {
           // The iterator's output register holds the last packet a cycle
           // more: the op leaves its slot queue then, and the register is
           // cleared as it does, so the next op's first packet comes a cycle
-          // after that.
+          // after that. With DISPATCH_NO_BUBBLE the register holds the op's
+          // header too: the op leaves as its last packet enters it.
           block_free_.at(b) = now + 2;
           held_input_.at(b) = i;
         } else {

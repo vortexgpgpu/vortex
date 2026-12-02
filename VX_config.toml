@@ -69,6 +69,12 @@ VX_CFG_IBUF_SIZE = 4
 # icache word widens to 4 * FETCH_BLOCK bytes. Requires the C extension off.
 VX_CFG_FETCH_BLOCK = 1
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
+# 1: a unit narrower than its SIMD slice (SIMD_WIDTH > 12) takes the packets of
+# consecutive instructions back to back: the dispatch iterator's output register
+# also holds the instruction's header, so the instruction leaves its dispatch
+# queue as its last packet enters the register. 0: the last packet holds the
+# queue a cycle more (3 cycles per 2-packet instruction).
+VX_CFG_DISPATCH_NO_BUBBLE = 0
 # A power of two: a warp's issue slice is the low bits of its id.
 VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
 # Fetch slices, each scheduling and fetching its own warps on its own icache

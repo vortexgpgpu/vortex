@@ -57,6 +57,8 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
 
     localparam DATA_IN_TMASK_OFF = IN_DATAW - (UUID_WIDTH + ISSUE_WIS_W + NCTA_WIDTH + SIMD_IDX_W + `VX_CFG_SIMD_WIDTH);
     localparam DATA_IN_OPDS_OFF = 1 + 1;
+    // the instruction's fields between its thread mask and its operands
+    localparam OPS_W = DATA_IN_TMASK_OFF - (DATA_IN_OPDS_OFF + NUM_SRC_OPDS * `VX_CFG_SIMD_WIDTH * `VX_CFG_XLEN);
 
     typedef struct packed {
         logic [2:0][NUM_LANES-1:0][`VX_CFG_XLEN-1:0] rsdata;
@@ -73,14 +75,14 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
         assign dispatch_if[i].ready = dispatch_ready[i];
     end
 
-    wire [BLOCK_SIZE-1:0] block_valid;
-    wire [BLOCK_SIZE-1:0] block_ready;
     wire [BLOCK_SIZE-1:0][NUM_LANES-1:0] block_tmask;
     wire [BLOCK_SIZE-1:0][2:0][NUM_LANES-1:0][`VX_CFG_XLEN-1:0] block_rsdata;
     wire [BLOCK_SIZE-1:0][LPID_WIDTH-1:0] block_pid;
     wire [BLOCK_SIZE-1:0] block_sop;
     wire [BLOCK_SIZE-1:0] block_eop;
     wire [BLOCK_SIZE-1:0] block_done;
+    // the block's instruction leaves its dispatch queue
+    wire [BLOCK_SIZE-1:0] block_release;
 
     wire batch_done = (& block_done);
 
@@ -179,6 +181,29 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
         assign dispatch_rsdata[1] = dispatch_data[issue_idx][DATA_IN_OPDS_OFF + 1 * `VX_CFG_SIMD_WIDTH * `VX_CFG_XLEN +: `VX_CFG_SIMD_WIDTH * `VX_CFG_XLEN];
         assign dispatch_rsdata[2] = dispatch_data[issue_idx][DATA_IN_OPDS_OFF + 0 * `VX_CFG_SIMD_WIDTH * `VX_CFG_XLEN +: `VX_CFG_SIMD_WIDTH * `VX_CFG_XLEN];
 
+        wire [ISSUE_ISW_W-1:0] isw;
+        if (BATCH_COUNT != 1) begin : g_isw_batch
+            if (BLOCK_SIZE != 1) begin : g_block
+                assign isw = {batch_idx, BLOCK_SIZE_W'(block_idx)};
+            end else begin : g_no_block
+                assign isw = batch_idx;
+            end
+        end else begin : g_isw
+            assign isw = port_base + ISSUE_ISW_W'(block_idx);
+        end
+
+        wire [NW_WIDTH-1:0] dispatch_wid = wis_to_wid(dispatch_wis, isw);
+        wire [OPS_W-1:0]    dispatch_ops = dispatch_data[issue_idx][DATA_IN_TMASK_OFF-1 : (DATA_IN_OPDS_OFF + NUM_SRC_OPDS * `VX_CFG_SIMD_WIDTH * `VX_CFG_XLEN)];
+
+        // the header the block's output carries: the dispatch input's, or the
+        // copy registered with the packet
+        wire [UUID_WIDTH-1:0] hdr_uuid;
+        wire [NW_WIDTH-1:0]   hdr_wid;
+        wire [NCTA_WIDTH-1:0] hdr_cta_id;
+        wire [SIMD_IDX_W-1:0] hdr_sid;
+        wire                  hdr_sop, hdr_eop;
+        wire [OPS_W-1:0]      hdr_ops;
+
         wire valid_p, ready_p;
 
         if (`VX_CFG_SIMD_WIDTH != NUM_LANES) begin : g_partial_simd
@@ -235,33 +260,85 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
 
             wire fire_p = valid_p && ready_p;
 
+            // With DISPATCH_NO_BUBBLE the output register follows the iterator
+            // and holds the packet with its instruction's header, so the
+            // instruction leaves the dispatch queue as its last packet enters
+            // the register and the next instruction's first packet follows it
+            // without a gap.
+            localparam NO_BUBBLE_REG = (DISPATCH_NO_BUBBLE != 0) && FANOUT_ENABLE;
+
+            wire iter_valid, iter_next;
+            wire [LPID_WIDTH-1:0] iter_pid;
+            wire iter_first, iter_last;
+            packet_t iter_packet;
+
             VX_nz_iterator #(
                 .DATAW   ($bits(packet_t)),
                 .KEYW    (NUM_LANES),
                 .N       (NUM_PACKETS),
-                .OUT_REG (FANOUT_ENABLE)
+                .OUT_REG (NO_BUBBLE_REG ? 0 : FANOUT_ENABLE)
             ) packet_iter (
                 .clk     (clk),
                 .reset   (reset),
                 .valid_in(dispatch_valid[issue_idx]),
                 .data_in (iter_packets),
-                .next    (fire_p),
-                .valid_out(valid_p),
-                .data_out(block_packet),
-                .pid     (start_p),
-                .sop     (is_first_p),
-                .eop     (is_last_p)
+                .next    (iter_next),
+                .valid_out(iter_valid),
+                .data_out(iter_packet),
+                .pid     (iter_pid),
+                .sop     (iter_first),
+                .eop     (iter_last)
             );
+
+            if (NO_BUBBLE_REG) begin : g_no_bubble
+                wire out_enable = ~valid_p || ready_p;
+                wire take_p = dispatch_valid[issue_idx] && out_enable;
+
+                VX_pipe_register #(
+                    .DATAW  (1 + $bits(packet_t) + LPID_WIDTH + 1 + 1 + UUID_WIDTH + NW_WIDTH + NCTA_WIDTH + SIMD_IDX_W + 1 + 1 + OPS_W),
+                    .RESETW (1),
+                    .DEPTH  (1)
+                ) out_reg (
+                    .clk      (clk),
+                    .reset    (reset),
+                    .enable   (out_enable),
+                    .data_in  ({dispatch_valid[issue_idx], iter_packet, iter_pid, iter_first, iter_last,
+                                dispatch_data[issue_idx][IN_DATAW-1 -: UUID_WIDTH], dispatch_wid, dispatch_cta_id, dispatch_sid, dispatch_sop, dispatch_eop, dispatch_ops}),
+                    .data_out ({valid_p, block_packet, start_p, is_first_p, is_last_p,
+                                hdr_uuid, hdr_wid, hdr_cta_id, hdr_sid, hdr_sop, hdr_eop, hdr_ops})
+                );
+
+                assign iter_next = take_p;
+                assign block_release[block_idx]   = take_p && iter_last;
+                assign block_done[block_idx]      = (take_p && iter_last) || ~dispatch_valid[issue_idx];
+                assign block_fire_last[block_idx] = take_p && iter_last;
+                `UNUSED_VAR ({iter_valid, fire_p})
+            end else begin : g_out
+                assign iter_next    = fire_p;
+                assign valid_p      = iter_valid;
+                assign block_packet = iter_packet;
+                assign start_p      = iter_pid;
+                assign is_first_p   = iter_first;
+                assign is_last_p    = iter_last;
+
+                assign hdr_uuid   = dispatch_data[issue_idx][IN_DATAW-1 -: UUID_WIDTH];
+                assign hdr_wid    = dispatch_wid;
+                assign hdr_cta_id = dispatch_cta_id;
+                assign hdr_sid    = dispatch_sid;
+                assign hdr_sop    = dispatch_sop;
+                assign hdr_eop    = dispatch_eop;
+                assign hdr_ops    = dispatch_ops;
+
+                assign block_release[block_idx]   = valid_p && ready_p && is_last_p;
+                assign block_done[block_idx]      = (fire_p && is_last_p) || ~dispatch_valid[issue_idx];
+                assign block_fire_last[block_idx] = fire_p && is_last_p;
+            end
 
             assign block_tmask[block_idx] = block_packet.tmask;
             assign block_rsdata[block_idx] = block_packet.rsdata;
             assign block_pid[block_idx]   = start_p;
             assign block_sop[block_idx]   = is_first_p;
             assign block_eop[block_idx]   = is_last_p;
-            assign block_valid[block_idx] = valid_p;
-            assign block_ready[block_idx] = ready_p;
-            assign block_done[block_idx]  = (fire_p && is_last_p) || ~dispatch_valid[issue_idx];
-            assign block_fire_last[block_idx] = fire_p && is_last_p;
         end else begin : g_full_simd
             assign valid_p = dispatch_valid[issue_idx];
             assign block_tmask[block_idx] = dispatch_tmask;
@@ -269,28 +346,23 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
             assign block_pid[block_idx]   = 0;
             assign block_sop[block_idx]   = 1;
             assign block_eop[block_idx]   = 1;
-            assign block_valid[block_idx] = valid_p;
-            assign block_ready[block_idx] = ready_p;
             assign block_done[block_idx]  = ready_p || ~valid_p;
             assign block_fire_last[block_idx] = valid_p && ready_p;
+
+            assign hdr_uuid   = dispatch_data[issue_idx][IN_DATAW-1 -: UUID_WIDTH];
+            assign hdr_wid    = dispatch_wid;
+            assign hdr_cta_id = dispatch_cta_id;
+            assign hdr_sid    = dispatch_sid;
+            assign hdr_sop    = dispatch_sop;
+            assign hdr_eop    = dispatch_eop;
+            assign hdr_ops    = dispatch_ops;
+            assign block_release[block_idx] = valid_p && ready_p;
         end
 
-        wire [ISSUE_ISW_W-1:0] isw;
-        if (BATCH_COUNT != 1) begin : g_isw_batch
-            if (BLOCK_SIZE != 1) begin : g_block
-                assign isw = {batch_idx, BLOCK_SIZE_W'(block_idx)};
-            end else begin : g_no_block
-                assign isw = batch_idx;
-            end
-        end else begin : g_isw
-            assign isw = port_base + ISSUE_ISW_W'(block_idx);
-        end
+        wire [GPID_WIDTH-1:0] warp_pid = GPID_WIDTH'(block_pid[block_idx]) + GPID_WIDTH'(hdr_sid * NUM_PACKETS);
 
-        wire [NW_WIDTH-1:0] block_wid = wis_to_wid(dispatch_wis, isw);
-        wire [GPID_WIDTH-1:0] warp_pid = GPID_WIDTH'(block_pid[block_idx]) + GPID_WIDTH'(dispatch_sid * NUM_PACKETS);
-
-        wire warp_sop = block_sop[block_idx] && dispatch_sop;
-        wire warp_eop = block_eop[block_idx] && dispatch_eop;
+        wire warp_sop = block_sop[block_idx] && hdr_sop;
+        wire warp_eop = block_eop[block_idx] && hdr_eop;
 
         VX_elastic_buffer #(
             .DATAW   (OUT_DATAW),
@@ -302,14 +374,14 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
             .valid_in  (valid_p),
             .ready_in  (ready_p),
             .data_in   ({
-                dispatch_data[issue_idx][IN_DATAW-1 -: UUID_WIDTH],
-                block_wid,
-                dispatch_cta_id,
+                hdr_uuid,
+                hdr_wid,
+                hdr_cta_id,
                 block_tmask[block_idx],
                 warp_pid,
                 warp_sop,
                 warp_eop,
-                dispatch_data[issue_idx][DATA_IN_TMASK_OFF-1 : (DATA_IN_OPDS_OFF + NUM_SRC_OPDS * `VX_CFG_SIMD_WIDTH * `VX_CFG_XLEN)],
+                hdr_ops,
                 block_rsdata[block_idx][0],
                 block_rsdata[block_idx][1],
                 block_rsdata[block_idx][2]
@@ -325,7 +397,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
     always @(*) begin
         ready_in = 0;
         for (integer block_idx = 0; block_idx < BLOCK_SIZE; ++block_idx) begin
-            ready_in[issue_indices[block_idx]] = block_valid[block_idx] && block_ready[block_idx] && block_eop[block_idx];
+            ready_in[issue_indices[block_idx]] = block_release[block_idx];
         end
     end
     assign dispatch_ready = ready_in;
