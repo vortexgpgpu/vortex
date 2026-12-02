@@ -127,10 +127,9 @@ module VX_mmu_dcr import VX_gpu_pkg::*; #(
     wire is_mmu_rd = is_fault_info_rd || is_fault_va_rd || is_fault_vahi_rd;
 
     // A DCR read is answered by a one-cycle response pulse, the cycle after
-    // the read, as VX_dcr_data answers the core reads. Every requester (the
-    // CP's DCR proxy, the rtlsim, FireSim and Foldsim hosts) waits for the
-    // first response valid after its read, so a response held past its pulse
-    // would answer the requester's next read in its place.
+    // the read, as VX_dcr_data answers the core reads. Every requester waits
+    // for the first response valid after its read, so a response held past
+    // its pulse would answer the requester's next read in its place.
     reg       mmu_rsp_valid_r;
     reg [31:0] mmu_rsp_data_r;
     always @(posedge clk) begin

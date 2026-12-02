@@ -34,8 +34,7 @@ namespace {
 constexpr uint32_t kMaxFanout = 8;
 
 // The cache's port and response arbiters slice by four over more than 12
-// requesters (VX_cache's core_req_xbar and core_rsp_arb), keeping the tree's
-// depth with shallower slices.
+// requesters, keeping the tree's depth with shallower slices.
 uint32_t arb_fanout(uint32_t requesters) {
   return (requesters > 12) ? 4 : kMaxFanout;
 }
@@ -3696,8 +3695,8 @@ public:
       uint32_t i = std::distance(rsp_pending_.begin(), next);
       auto &token = port_arb_->ReqIn.at(i).peek();
       MemRsp rsp{token.tag, token.hart_id, token.uuid};
-      // the answer reaches the response path through a registered buffer
-      // (VX_cache's flush_rsp_buf), a cycle after the token is taken
+      // the answer reaches the response path through a registered buffer, a
+      // cycle after the token is taken
       if (simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_ + 1)) {
         DT(3, simobject_->name() << " flush-rsp: " << rsp);
         if (std::find(next + 1, rsp_pending_.end(), true) == rsp_pending_.end()) {

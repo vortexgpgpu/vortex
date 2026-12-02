@@ -21,11 +21,11 @@ namespace vortex {
 class AluUnit : public FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS> {
 public:
   // Cycles the multiply/divide pipeline adds over the integer result stage:
-  // the 32-bit multiplier (VX_multiplier) or, opted in, the DPI models
+  // the 32-bit multiplier or, opted in, the DPI models
   // (VX_CFG_IMUL_DPI_ENABLE / VX_CFG_IDIV_DPI_ENABLE).
   static constexpr uint32_t kMulDivLatency = 3;
 
-  // XLEN 64 multiplies run on VX_mul_multipass: 1 (MULW), 3 (MUL) or 4
+  // XLEN 64 multiplies take 1 (MULW), 3 (MUL) or 4
   // (MULH*) passes through the 32-bit multiplier, one a cycle while the
   // operation holds the block's input, then the multiplier and one
   // accumulate stage after the last pass.
@@ -35,8 +35,8 @@ public:
   static constexpr bool kMultiPassMul = false;
 #endif
 
-  // VX_serial_div, one operation at a time per block, as VX_alu_muldiv
-  // instantiates it with WIDTHN = XLEN: WIDTHN division steps, and past 32
+  // The iterative divider, one operation at a time per block, over XLEN-bit
+  // operands: XLEN division steps, and past 32
   // bits a step before them that takes the operands' magnitudes and one after
   // them that applies the result signs. The unit is busy for its steps; its
   // result is ready the cycle after the last one, and it takes the next

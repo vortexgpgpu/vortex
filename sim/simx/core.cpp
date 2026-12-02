@@ -54,8 +54,7 @@
 
 using namespace vortex;
 
-// The commit arbiter's inputs: the FPU, then the units it grants round-robin
-// (VX_commit_slice).
+// The commit arbiter's inputs: the FPU, then the units it grants round-robin.
 static constexpr FUType kCommitInputs[] = {
   FUType::FPU, FUType::ALU, FUType::LSU, FUType::SFU,
 #ifdef VX_CFG_EXT_TCU_ENABLE

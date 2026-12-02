@@ -12,8 +12,7 @@
 // The kernel's BAR is opened through vrtd alone. vrt::Device is not used: its
 // constructor programs the user clock to the image's rate even without
 // programming the design, and a clock change makes the shell reset the kernel
-// (ap_rst_n) -- what a read-only look must never do (the 11-29 regdump reset
-// three of the four virtual-memory controllers of the stuck kernel it read).
+// (ap_rst_n) -- what a read-only look must never do.
 // `dump` writes nothing; --tel selects each virtual-memory controller's
 // telemetry (FOLDSIM_REG_VMEM_TEL_SEL, a selection register: no state of the
 // kernel changes) and reads its counters.

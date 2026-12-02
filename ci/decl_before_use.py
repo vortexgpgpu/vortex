@@ -7,9 +7,9 @@ connection becomes a new implicit net in the scope that uses it (Synth
 8-11241 "undeclared symbol", then 8-3848 "does not have driver" on the real
 one), and a variable read before its declaration is Synth 8-6901. Verilator,
 Yosys, sv2v and slang all bind such a name to the later declaration, so every
-simulation and lint passes while the synthesized net is a constant: the V80
-froze on exactly this (foldsim_mem's rr_peek_valid, assigned in generate
-blocks 60 lines before its module-level wire; fixed in d6fbbfd55).
+simulation and lint passes while the synthesized net is a constant (a valid
+assigned in generate blocks before its module-level wire is an undriven net
+in the FPGA image).
 
 The check is syntactic, so no elaboration choice hides a block: every
 generate branch is scanned. Each .sv file is preprocessed (pyslang) under a
@@ -159,10 +159,10 @@ def scan_tree(tree):
 
 # The checker's own cases: (source, names it must report).
 SELFTEST = [
-    # d6fbbfd55: an assignment in a generate block ahead of the module's wire
+    # an assignment in a generate block ahead of the module's wire
     ("module m #(parameter P = 1); if (P) begin : g assign v = 1'b1; end else begin : h assign v = 1'b0; end\n"
      "wire v; wire y = v; endmodule", ["v", "v"]),
-    # efa613ecc: a register read before its declaration
+    # a register read before its declaration
     ("module m(input clk); wire d = c; reg c; always @(posedge clk) c <= ~c; endmodule", ["c"]),
     # a port sized by a body localparam
     ("module m(input wire [W-1:0] a); localparam W = 4; endmodule", ["W"]),

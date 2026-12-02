@@ -170,8 +170,8 @@ private:
 		bool                      head_staged = false;
 		// The address stages between the issue port and req_queue: the AGU's
 		// sum, then its stack interleave, are each registered with the
-		// request in a two-entry skid buffer whose ready is a register
-		// (VX_lsu_block agu_buf, swz_buf). [0] is the younger.
+		// request in a two-entry skid buffer whose ready is a register.
+		// [0] is the younger.
 		RingQueue<instr_trace_t*> agu_stage[2]{RingQueue<instr_trace_t*>(2), RingQueue<instr_trace_t*>(2)};
 		// A load or AMO's requests still awaiting their last response, and
 		// whether its final request has issued, in a slot the instruction

@@ -474,7 +474,7 @@ void LsuUnit::process_response_step(uint32_t b) {
 // cycle, then advance the stages and refill them from Inputs[b]. At most one
 // transaction/cycle: the trace is not dispatchable until the next cycle, so
 // req_queue adds a real cycle of latency, and the two address stages two more
-// (VX_lsu_block registers the AGU's sum, then its stack interleave, with the
+// (the address sum, then its stack interleave, each registered with the
 // request). Each stage is a two-entry skid buffer: it passes one request per
 // cycle and, while the next stage refuses, holds a second, so a stalled LSU
 // keeps four requests in the stages, not two. A while-loop here would

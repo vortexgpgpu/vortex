@@ -145,8 +145,8 @@ tests:
   # TLB miss stations under a saturated walker: the L2 TLB's (and the dMMU's)
   # VX_tlb_mshr must issue every pending miss within a bounded number of walks.
   # A lowest-entry-first issue let the low entries recycle ahead of a waiting
-  # high entry forever (4-SM A100-class demo hang); --fair fails on that. The
-  # bench's page table is Sv39's.
+  # high entry forever; --fair fails on that. The bench's page table is
+  # Sv39's.
   - id: hw-tlb-l2-fair
     via: script
     run: "make -C hw/unittest/tlb_l2 run OPTS=--fair"
