@@ -159,13 +159,14 @@ tests:
   shape:
     cores: 4
     l2cache: true
-# Dispatch credits beyond the queue depth: 16 warps of memory stress fill the
-# LSU's dispatch queue, so ops wait at the operand collector's output and hold
-# up other units' ops behind them.
-- id: parity-dispatch-credits-lsu
+# Dispatch credits beyond the queue depth: at 16 warps sgemmx fills the FPU's
+# dispatch queue, so ops wait at the operand collector's output and hold up
+# other units' ops behind them.
+- id: parity-dispatch-credits-fpu
   check: model_parity
   via: blackbox
-  app: mstress
+  app: sgemmx
+  args: -n64
   configs: -DVX_CFG_NUM_WARPS=16
   shape: {warps: 16}
 # One credit per queue entry, the scheme before VX_CFG_DISPATCH_CREDITS: no op

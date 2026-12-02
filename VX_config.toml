@@ -72,8 +72,9 @@ VX_CFG_DISPATCH_QUEUE_SIZE = 4
 # Dispatch credits per execution unit and issue slice: ops in flight from issue
 # until the unit takes them. They cover the operand read as well as the queue,
 # so more credits than queue entries keep a unit fed through that latency; an op
-# that finds its queue full waits at the operand collector's output. The TCU
-# keeps one credit per queue entry.
+# that finds its queue full waits at the operand collector's output. The LSU and
+# TCU keep one credit per queue entry: their queues really fill, and an op
+# waiting at the shared output would hold up the other units.
 VX_CFG_DISPATCH_CREDITS = "expr: 2 * $VX_CFG_DISPATCH_QUEUE_SIZE"
 # A power of two: a warp's issue slice is the low bits of its id.
 VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
