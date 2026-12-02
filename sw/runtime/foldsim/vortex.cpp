@@ -172,9 +172,10 @@ public:
       // The clock the kernel really runs at: its host-cycle counter, which
       // counts every kernel clock cycle, over a wall-clock interval. The
       // clock driver's read-back only echoes the dividers it wrote.
-      // vrtd's lock check reads a divider register, not the wizard's lock
-      // status, so a reconfiguration that did not take reads back as done:
-      // set the rate again until the kernel runs at it.
+      // WORKAROUND: vrtd's lock check reads a divider register, not the clock
+      // wizard's lock status, so a reconfiguration that did not take reads
+      // back as done: set the rate again until the kernel runs at it.
+      // Proper fix: vrtd waits on the wizard's lock status.
       int tries = 0;
       while (measure_clock(clk_hz, tries) != 0) {
         if (++tries == 4) {
@@ -243,8 +244,7 @@ public:
     if (hz < 0.98 * double(want_hz) || hz > 1.02 * double(want_hz)) {
       fprintf(stderr, "[VXDRV] the kernel clock is not the rate the clock driver reports%s\n",
               attempt < 3 ? ": setting it again" : "");
-      if (getenv("VORTEX_FOLDSIM_CLOCK_ANY") == nullptr)
-        return -1;
+      return -1;
     }
     return 0;
   }
