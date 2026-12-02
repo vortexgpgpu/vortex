@@ -169,10 +169,13 @@ private:
 		bool                      meta_last = false;
 		bool                      head_staged = false;
 		// The address stages between the issue port and req_queue: the AGU's
-		// sum, then its stack interleave, are each registered with the
-		// request in a two-entry skid buffer whose ready is a register.
+		// sum, and past 32 bits its stack interleave, are each registered with
+		// the request in a two-entry skid buffer whose ready is a register.
 		// [0] is the younger.
+		static constexpr uint32_t kAguStages = (VX_CFG_XLEN > 32) ? 2 : 1;
 		RingQueue<instr_trace_t*> agu_stage[2]{RingQueue<instr_trace_t*>(2), RingQueue<instr_trace_t*>(2)};
+		// the stage requests leave from: the interleave's past 32 bits, else the sum's
+		RingQueue<instr_trace_t*>& agu_out() { return agu_stage[kAguStages - 1]; }
 		// A load or AMO's requests still awaiting their last response, and
 		// whether its final request has issued, in a slot the instruction
 		// takes with its first request and keeps until its last.

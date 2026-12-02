@@ -473,9 +473,9 @@ void LsuUnit::process_response_step(uint32_t b) {
 // Move ONE trace from the address stages into the dispatch-side req_queue per
 // cycle, then advance the stages and refill them from Inputs[b]. At most one
 // transaction/cycle: the trace is not dispatchable until the next cycle, so
-// req_queue adds a real cycle of latency, and the two address stages two more
-// (the address sum, then its stack interleave, each registered with the
-// request). Each stage is a two-entry skid buffer: it passes one request per
+// req_queue adds a real cycle of latency, and the address stages one more each
+// (the address sum, and past 32 bits its stack interleave, each registered
+// with the request). Each stage is a two-entry skid buffer: it passes one request per
 // cycle and, while the next stage refuses, holds a second, so a stalled LSU
 // keeps four requests in the stages, not two. A while-loop here would
 // fabricate write bandwidth and collapse that latency to zero.
@@ -488,7 +488,7 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 	bool stage0_ready = (stage0.size() < 2);
 	bool stage1_ready = (stage1.size() < 2);
 	this->ingest_staged(b, queue_room, reads_held);
-	if (stage1_ready && !stage0.empty()) {
+	if (state.kAguStages > 1 && stage1_ready && !stage0.empty()) {
 		stage1.push(stage0.front());
 		stage0.pop();
 	}
@@ -508,7 +508,7 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
 	bool meta_req = (b < TCU_AGU_PORTS)
 	             && !TcuReqIn.at(b).empty()
 	             && (reads_held < VX_CFG_LSU_PENDING_SIZE);
-	if (meta_req && (state.agu_stage[1].empty() || !state.meta_last)) {
+	if (meta_req && (state.agu_out().empty() || !state.meta_last)) {
 		state.meta_reqs.push_back(TcuReqIn.at(b).peek());
 		TcuReqIn.at(b).pop();
 		state.push_req(nullptr);
@@ -517,9 +517,9 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
 		return;
 	}
 #endif
-	if (state.agu_stage[1].empty())
+	if (state.agu_out().empty())
 		return;
-	auto trace = state.agu_stage[1].front();
+	auto trace = state.agu_out().front();
 	// Hold a fence at the input head until req_queue is empty so the
 	// fence becomes the next dispatched item — preserves total
 	// barrier semantics on a per-block basis.
@@ -545,7 +545,7 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
 		trace = copy;
 	}
 	state.push_req(trace);
-	state.agu_stage[1].pop();
+	state.agu_out().pop();
 #ifdef TCU_META_ENABLE
 	state.meta_last = false;
 #endif

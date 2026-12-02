@@ -96,10 +96,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 `endif
 
     // full address calculation — per-lane AGU (all address forms live in
-    // VX_lsu_agu; this slice contains no address arithmetic). The AGU takes two
+    // VX_lsu_agu; this slice contains no address arithmetic). The AGU takes
     // registered stages ahead of the request's classification and the memory
-    // scheduler's queue: the adder (agu_buf), then the stack-window test and
-    // interleave of the registered address (VX_lsu_agu_swz, swz_buf).
+    // scheduler's queue: the adder (agu_buf), then, past 32 bits, the
+    // stack-window test and interleave of the registered address
+    // (VX_lsu_agu_swz, swz_buf).
     wire req_is_fence, rsp_is_fence;
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] lin_addr_in, lin_addr_agu, lin_addr;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lin_addr
@@ -143,9 +144,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         );
     end
 
+    // Past 32 bits the window compare and the interleave take their own stage;
+    // up to 32 bits they fit behind the registered sum.
     VX_elastic_buffer #(
         .DATAW (2 * NUM_LANES * `VX_CFG_XLEN + $bits(exec_data_t)),
-        .SIZE  (2)
+        .SIZE  ((`VX_CFG_XLEN > 32) ? 2 : 0)
     ) swz_buf (
         .clk       (clk),
         .reset     (reset),

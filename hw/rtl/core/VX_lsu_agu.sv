@@ -23,9 +23,9 @@
 // and a single carry-propagate adder serves both. Addresses in the per-thread
 // stack window are then interleaved by word across threads.
 //
-// The two halves take a cycle each: VX_lsu_agu adds ahead of the LSU block's
-// address register (agu_buf), VX_lsu_agu_swz then tests the stack window and
-// maps the registered address into the interleaved stack ahead of the next
+// VX_lsu_agu adds ahead of the LSU block's address register (agu_buf);
+// VX_lsu_agu_swz then tests the stack window and maps the registered address
+// into the interleaved stack, past 32 bits ahead of a register of its own
 // (swz_buf). The interleave is a bit permutation, so no arithmetic follows the
 // adder but the window compare.
 
