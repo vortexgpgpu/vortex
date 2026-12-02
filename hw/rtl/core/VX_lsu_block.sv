@@ -145,10 +145,16 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end
 
     // Past 32 bits the window compare and the interleave take their own stage;
-    // up to 32 bits they fit behind the registered sum.
+    // up to 32 bits they fit behind the registered sum, and without the
+    // interleave there is nothing to stage.
+`ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
+    localparam SWZ_STAGE = (`VX_CFG_XLEN > 32);
+`else
+    localparam SWZ_STAGE = 0;
+`endif
     VX_elastic_buffer #(
         .DATAW (2 * NUM_LANES * `VX_CFG_XLEN + $bits(exec_data_t)),
-        .SIZE  ((`VX_CFG_XLEN > 32) ? 2 : 0)
+        .SIZE  (SWZ_STAGE ? 2 : 0)
     ) swz_buf (
         .clk       (clk),
         .reset     (reset),

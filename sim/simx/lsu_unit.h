@@ -172,9 +172,10 @@ private:
 		// sum, and past 32 bits its stack interleave, are each registered with
 		// the request in a two-entry skid buffer whose ready is a register.
 		// [0] is the younger.
-		static constexpr uint32_t kAguStages = (VX_CFG_XLEN > 32) ? 2 : 1;
+		static constexpr uint32_t kAguStages = (VX_CFG_XLEN > 32 && VX_CFG_LSU_STACK_INTERLEAVE_ENABLED) ? 2 : 1;
 		RingQueue<instr_trace_t*> agu_stage[2]{RingQueue<instr_trace_t*>(2), RingQueue<instr_trace_t*>(2)};
-		// the stage requests leave from: the interleave's past 32 bits, else the sum's
+		// the stage requests leave from: past 32 bits with the stack interleave
+		// the interleave's, else the sum's
 		RingQueue<instr_trace_t*>& agu_out() { return agu_stage[kAguStages - 1]; }
 		// A load or AMO's requests still awaiting their last response, and
 		// whether its final request has issued, in a slot the instruction
