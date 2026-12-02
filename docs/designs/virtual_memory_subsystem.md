@@ -326,7 +326,8 @@ the token's own trip through the MMU makes a lane busy again.
 together, only once no walk is outstanding, and `flush_if.done` reports the
 same condition. `empty` — no request in the input stage or the output stage,
 no fault response owed, and the miss station idle — feeds `socket_mmu_drained = dmmu.empty ∧ immu.empty`,
-which every core's busy logic waits on. A request still offered to the input
+which the socket's busy waits on; a core's barrier and dcache flush wait on
+its own lanes' `lane_idle`. A request still offered to the input
 stage belongs to its client, which covers it.
 
 ### 3.7 The instruction side

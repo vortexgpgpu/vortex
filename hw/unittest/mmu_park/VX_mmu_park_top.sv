@@ -4,6 +4,8 @@ module VX_mmu_park_top import VX_gpu_pkg::*, VX_tlb_pkg::*; (
     input wire clk,
     input wire reset,
     input wire walk_enable,
+    input wire [3:0] port_enable,
+    output wire [3:0] lane_idle,
     output reg [7:0] accepted [4]
 );
     localparam NUM_PORTS = 4;
@@ -17,7 +19,7 @@ module VX_mmu_park_top import VX_gpu_pkg::*, VX_tlb_pkg::*; (
     // Disjoint streams of cold pages keep every port requesting a walk.
     for (genvar p = 0; p < NUM_PORTS; ++p) begin : g_port
         wire [ADDR_WIDTH-1:0] vpn = ADDR_WIDTH'(accepted[p]) * NUM_PORTS + ADDR_WIDTH'(p+1);
-        assign core_bus[p].req_valid = !reset;
+        assign core_bus[p].req_valid = !reset && port_enable[p];
         assign core_bus[p].req_data = '{addr: vpn << (`VX_VM_PAGE_LOG2_SIZE - 2), default: '0};
         assign core_bus[p].rsp_ready = 1'b1;
         assign mem_bus[p].req_ready = 1'b1;
@@ -74,7 +76,7 @@ module VX_mmu_park_top import VX_gpu_pkg::*, VX_tlb_pkg::*; (
         .tlb_bus_if  (walk),
         .flush_if    (flush),
         .fault_if    (fault),
-        `UNUSED_PIN (lane_idle),
+        .lane_idle   (lane_idle),
         `UNUSED_PIN (empty)
     );
 endmodule

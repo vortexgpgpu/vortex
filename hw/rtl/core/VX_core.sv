@@ -152,8 +152,9 @@ import VX_tcu_pkg::*;
     // link. Fetches order no data and other cores' requests belong to their own
     // barriers. Release: the path drains; the dMMU and the link drain without
     // this core, and the barrier's warp issues nothing while it waits; a lane
-    // counts only its own requests in the shared miss station. Only other
-    // warps of this core can delay it.
+    // counts only its own requests in the shared miss station. Other warps of
+    // this core, and other cores' walks through the shared walker and miss
+    // station, can delay the release but never hold it.
     // Stress: vm:* with 2 cores per socket (barrier kernels beside traffic).
     // The path status is registered, set only for a cycle in which the path
     // was idle and accepted none of this core's requests, so it never reports

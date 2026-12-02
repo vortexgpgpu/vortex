@@ -61,8 +61,8 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     VX_tlb_flush_if.slave  flush_if,
 
     VX_mmu_fault_if.master fault_if,
-    // Per lane: nothing of the lane's is in the MMU's stages, and the miss
-    // station is idle (conservative: any parked request holds every lane).
+    // Per lane: nothing of the lane's is in the MMU's stages or parked in the
+    // miss station (without lane order, any parked request holds every lane).
     output wire [NUM_REQS-1:0] lane_idle,
     output wire            empty
 );
