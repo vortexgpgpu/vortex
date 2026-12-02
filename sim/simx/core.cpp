@@ -1060,7 +1060,7 @@ public:
     // the change the cycle after that.
     auto& branch_ctl = simobject_->branch_ctl_in;
     while (!branch_ctl.empty()) {
-      scheduler_->resume(branch_ctl.peek());
+      scheduler_->branch_ctl(branch_ctl.peek());
       branch_ctl.pop();
     }
     auto& warp_ctl = simobject_->warp_ctl_in;

@@ -1239,6 +1239,26 @@ struct GbarArrive {
   uint32_t core_id;
 };
 
+// A resolved branch, from the ALU to the scheduler, which applies its PC
+// redirect or trap and releases the warp.
+struct BranchCtl {
+  enum Op : uint8_t { RELEASE,
+                      JUMP,
+                      MISALIGNED,
+                      ECALL,
+                      EBREAK,
+                      MRET,
+                      ILLEGAL };
+  uint32_t wid = 0;
+  Op op = RELEASE;
+  // JUMP and MISALIGNED: the target.
+  Word target = 0;
+  // The traps: the PC of the branch.
+  Word trap_pc = 0;
+  // MISALIGNED and ILLEGAL: the instruction.
+  uint32_t code = 0;
+};
+
 struct GbarResume {
   uint32_t bar_id;
 };

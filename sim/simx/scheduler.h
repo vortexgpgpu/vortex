@@ -154,6 +154,8 @@ public:
   // depending on is_rvc; mirrors the hardware warp-PC update at decode).
   void advance_pc(const instr_trace_t* trace, uint32_t inc);
   bool running() const;
+  // Apply a resolved branch to its warp and release it (see BranchCtl).
+  void branch_ctl(const BranchCtl &ctl);
   // Apply a resolved warp-control op to its warp (see WarpCtl).
   void warp_ctl(const WarpCtl &ctl);
 

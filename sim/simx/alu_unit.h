@@ -29,7 +29,7 @@ public:
   AluUnit(const SimContext& ctx, const char* name, Core*);
 
   // Resolved branch of a stalled warp, registered toward the scheduler.
-  SimPortOut<uint32_t> branch_ctl_out;
+  SimPortOut<BranchCtl> branch_ctl_out;
   // Full bandwidth: the dispatch queue feeds the unit directly, so an op
   // returns its issue credit as the unit accepts it.
   SimPortOut<instr_trace_t*> ReleaseOut;
@@ -39,9 +39,12 @@ public:
 
 private:
   // Per-unit functional execution. Called only from this unit's tick().
-  // Reads operands from trace->src_data, populates trace->dst_data,
-  // mutates warp.PC for branches.
+  // Reads operands from trace->src_data, populates trace->dst_data, and
+  // for a branch, fills branch_ctl_ with its outcome.
   void execute(instr_trace_t* trace);
+
+  // The outcome of the branch execute() last resolved.
+  BranchCtl branch_ctl_;
 
   uint32_t latency_of(const instr_trace_t* trace) const;
 

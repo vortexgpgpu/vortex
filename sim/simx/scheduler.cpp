@@ -319,6 +319,32 @@ void Scheduler::set_tmask(uint32_t wid, const ThreadMask &tmask) {
   warp.tmask = tmask;
 }
 
+void Scheduler::branch_ctl(const BranchCtl &ctl) {
+  switch (ctl.op) {
+  case BranchCtl::RELEASE:
+    break;
+  case BranchCtl::JUMP:
+    warps_.at(ctl.wid).PC = ctl.target;
+    break;
+  case BranchCtl::MISALIGNED:
+    this->trigger_misaligned_fetch(ctl.wid, ctl.trap_pc, ctl.code, ctl.target);
+    break;
+  case BranchCtl::ECALL:
+    this->trigger_ecall(ctl.wid, ctl.trap_pc);
+    break;
+  case BranchCtl::EBREAK:
+    this->trigger_ebreak(ctl.wid, ctl.trap_pc);
+    break;
+  case BranchCtl::MRET:
+    this->mret(ctl.wid);
+    break;
+  case BranchCtl::ILLEGAL:
+    this->trigger_illegal(ctl.wid, ctl.trap_pc, ctl.code);
+    break;
+  }
+  this->resume(ctl.wid);
+}
+
 void Scheduler::warp_ctl(const WarpCtl &ctl) {
   auto &warp = warps_.at(ctl.wid);
   switch (ctl.op) {

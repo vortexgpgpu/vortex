@@ -100,15 +100,13 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 	std::abort();
 }
 
-void AluUnit::execute(instr_trace_t* trace) {
-	auto& sched = core_->scheduler();
-	auto& warp = sched.warp(trace->wid);
-	// Use trace->tmask captured at issue for per-thread active checks.
-	// `warp.tmask` is the live warp state and may change due to divergent
-	// control flow before this trace executes; the rest of the pipeline
-	// (commit, writeback) keys off trace->tmask, so a mismatch leaves lanes
-	// with stale dst_data. See LsuUnit::execute for the same pattern.
-	auto& tmask = trace->tmask;
+void AluUnit::execute(instr_trace_t *trace) {
+  // Use trace->tmask captured at issue for per-thread active checks.
+  // The warp's live thread mask may change due to divergent
+  // control flow before this trace executes; the rest of the pipeline
+  // (commit, writeback) keys off trace->tmask, so a mismatch leaves lanes
+  // with stale dst_data. See LsuUnit::execute for the same pattern.
+  auto& tmask = trace->tmask;
 	auto& instr = *trace->instr_ptr;
 	auto instrArgs = instr.get_args();
 	uint32_t num_threads = VX_CFG_NUM_THREADS;
@@ -376,7 +374,11 @@ void AluUnit::execute(instr_trace_t* trace) {
 		auto br_type = std::get<BrType>(trace->op_type);
 		auto brArgs = std::get<IntrBrArgs>(instrArgs);
 		Word offset = sext<Word>(brArgs.offset, 32);
-		// Without C, a target with bit 1 set is misaligned: the jump or taken
+    branch_ctl_ = BranchCtl();
+    branch_ctl_.wid = trace->wid;
+    branch_ctl_.trap_pc = trace->PC;
+    branch_ctl_.code = trace->code;
+    // Without C, a target with bit 1 set is misaligned: the jump or taken
 		// branch traps instead, and writes no lane.
 		auto misaligned = [](Word target) {
 		#ifdef VX_CFG_EXT_C_ENABLE
@@ -405,12 +407,9 @@ void AluUnit::execute(instr_trace_t* trace) {
 			if (trace->eop) {
 				if (curr_taken) {
 					Word target = trace->PC + offset;
-					if (misaligned(target)) {
-						sched.trigger_misaligned_fetch(trace->wid, trace->PC, trace->code, target);
-					} else {
-						warp.PC = target;
-					}
-				}
+          branch_ctl_.op = misaligned(target) ? BranchCtl::MISALIGNED : BranchCtl::JUMP;
+          branch_ctl_.target = target;
+        }
 				core_->perf_stats().branches += 1;
 			}
 		} break;
@@ -430,23 +429,28 @@ void AluUnit::execute(instr_trace_t* trace) {
 				}
 			}
 			if (trace->eop) {
-				if (misaligned(target)) {
-					sched.trigger_misaligned_fetch(trace->wid, trace->PC, trace->code, target);
-				} else {
-					warp.PC = target;
-				}
-				core_->perf_stats().branches += 1;
+        branch_ctl_.op = misaligned(target) ? BranchCtl::MISALIGNED : BranchCtl::JUMP;
+        branch_ctl_.target = target;
+        core_->perf_stats().branches += 1;
 			}
 		} break;
 		case BrType::SYS:
 			if (trace->eop) {
 				switch (brArgs.offset) {
 				// ECALL / EBREAK: synchronous trap — redirect warp PC to mtvec.
-				case 0x000: sched.trigger_ecall(trace->wid, trace->PC);  break;
-				case 0x001: sched.trigger_ebreak(trace->wid, trace->PC); break;
-				// URET / SRET / MRET: trap return — restore warp PC from mepc.
-				case 0x002: case 0x102: case 0x302: sched.mret(trace->wid); break;
-				// WFI: no interrupt to wait for, so it falls through.
+        case 0x000:
+          branch_ctl_.op = BranchCtl::ECALL;
+          break;
+        case 0x001:
+          branch_ctl_.op = BranchCtl::EBREAK;
+          break;
+        // URET / SRET / MRET: trap return — restore warp PC from mepc.
+        case 0x002:
+        case 0x102:
+        case 0x302:
+          branch_ctl_.op = BranchCtl::MRET;
+          break;
+        // WFI: no interrupt to wait for, so it falls through.
 				case 0x105: break;
 				default: std::abort();
 				}
@@ -455,8 +459,8 @@ void AluUnit::execute(instr_trace_t* trace) {
 			break;
 		case BrType::ILLEGAL:
 			if (trace->eop) {
-				sched.trigger_illegal(trace->wid, trace->PC, trace->code);
-				core_->perf_stats().branches += 1;
+        branch_ctl_.op = BranchCtl::ILLEGAL;
+        core_->perf_stats().branches += 1;
 			}
 			break;
 		default:
@@ -644,8 +648,11 @@ bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
   // retires: the result register, then the branch register. It resolves
   // as its result leaves the integer unit, behind a multiply or divide
   // result that the unit's result switch takes first.
-  if (std::get_if<BrType>(&trace->op_type) && trace->eop && trace->resume_warp) {
-    branch_ctl_out.send(trace->wid, 2 + wait);
+  // The scheduler applies the branch's redirect or trap as it releases the
+  // warp, which stays stalled until then.
+  if (std::get_if<BrType>(&trace->op_type) && trace->eop) {
+    assert(trace->resume_warp);
+    branch_ctl_out.send(branch_ctl_, 2 + wait);
     trace->resume_warp = false;
   }
   output.send(trace, latency);

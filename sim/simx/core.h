@@ -80,7 +80,7 @@ public:
 
   // Warp releases from resolved branches (ALU) and warp-control ops (SFU).
   // A warp has at most one release in flight, so NUM_WARPS bounds each.
-  SimPortIn<uint32_t> branch_ctl_in;
+  SimPortIn<BranchCtl> branch_ctl_in;
   SimPortIn<WarpCtl>  warp_ctl_in;
   SimPortIn<uint32_t> bar_unlock_in;
   // Warps an SFU unit releases from a decode stall when the stalling op retires.
