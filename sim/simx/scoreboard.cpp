@@ -19,7 +19,8 @@ using namespace vortex;
 Scoreboard::Scoreboard(const SimContext& ctx, const char* name)
   : SimObject<Scoreboard>(ctx, name)
   , in_use_regs_(VX_CFG_NUM_WARPS)
-  , in_use_fcsr_(VX_CFG_NUM_WARPS, 0) {
+  , in_use_fcsr_(VX_CFG_NUM_WARPS, 0)
+  , accruals_(VX_CFG_NUM_WARPS, 0) {
   for (auto& in_use_reg : in_use_regs_) {
     in_use_reg.resize((int)RegType::Count);
   }
@@ -36,6 +37,7 @@ void Scoreboard::on_reset() {
     }
   }
   std::fill(in_use_fcsr_.begin(), in_use_fcsr_.end(), 0);
+  std::fill(accruals_.begin(), accruals_.end(), 0);
   owners_.clear();
   commit_counts_.clear();
   pending_releases_.clear();
@@ -45,7 +47,10 @@ void Scoreboard::on_tick() {
   uint64_t now = SimPlatform::instance().cycles();
   while (!pending_releases_.empty() && pending_releases_.front().due <= now) {
     auto& r = pending_releases_.front();
-    if (r.fcsr != 0) {
+    if (r.accrual) {
+      assert(accruals_.at(r.wid) != 0);
+      --accruals_.at(r.wid);
+    } else if (r.fcsr != 0) {
       in_use_fcsr_.at(r.wid) &= ~r.fcsr;
     } else {
       owners_.erase(get_reg_id(r.reg, r.wid));
@@ -59,6 +64,19 @@ bool Scoreboard::in_use(instr_trace_t* trace) const {
   auto& instr = *trace->instr_ptr;
   if (in_use_fcsr_.at(trace->wid) & (instr.fcsr_reads() | instr.fcsr_writes())) {
     return true;
+  }
+  if (VX_CFG_FFLAGS_ACCRUE != 0) {
+    // an accrual waits for room in the count, any other access to FFLAGS for
+    // the accruals in flight
+    uint32_t accruals = accruals_.at(trace->wid);
+    if (is_accrual(trace)) {
+      if (accruals >= kAccrualMax - 1) {
+        return true;
+      }
+    } else if (accruals != 0
+            && ((instr.fcsr_reads() | instr.fcsr_writes()) & Instr::FCSR_FFLAGS)) {
+      return true;
+    }
   }
   if (trace->wb) {
     assert(trace->dst_reg.type != RegType::None);
@@ -117,7 +135,16 @@ void Scoreboard::release(instr_trace_t* trace) {
   this->tick_wake();
 }
 
+bool Scoreboard::is_accrual(const instr_trace_t* trace) {
+  return (VX_CFG_FFLAGS_ACCRUE != 0) && trace->fu_type == FUType::FPU
+      && (trace->instr_ptr->fcsr_writes() & Instr::FCSR_FFLAGS);
+}
+
 void Scoreboard::reserve_fcsr(instr_trace_t* trace) {
+  if (is_accrual(trace)) {
+    ++accruals_.at(trace->wid);
+    return;
+  }
   uint8_t fields = trace->instr_ptr->fcsr_writes();
   assert((in_use_fcsr_.at(trace->wid) & fields) == 0);
   in_use_fcsr_.at(trace->wid) |= fields;
@@ -125,9 +152,10 @@ void Scoreboard::reserve_fcsr(instr_trace_t* trace) {
 
 void Scoreboard::release_fcsr(instr_trace_t* trace) {
   uint8_t fields = trace->instr_ptr->fcsr_writes();
-  assert((in_use_fcsr_.at(trace->wid) & fields) == fields);
+  bool accrual = is_accrual(trace);
+  assert(accrual || (in_use_fcsr_.at(trace->wid) & fields) == fields);
   pending_releases_.push_back({trace->wid, {RegType::None, 0}, fields,
-                               SimPlatform::instance().cycles() + kReleaseDelay});
+                               SimPlatform::instance().cycles() + kReleaseDelay, accrual});
   this->tick_wake();
 }
 
