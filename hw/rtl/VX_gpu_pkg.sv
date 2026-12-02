@@ -2150,10 +2150,11 @@ package VX_gpu_pkg;
     // Core request tag Id bits: the warp id local to the requesting frontend slice
     localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
 
-    // An L0 prefetch is marked in its request tag.
-    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? 1 : 0;
+    // An L0 prefetch is marked in its request tag, with whether it is an icache
+    // prefetch and the 4-bit tick it left on.
+    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? 6 : 0;
 
-    // Core request tag bits as VX_fetch writes them (UUID + [L0 prefetch] + warp id).
+    // Core request tag bits as VX_fetch writes them (UUID + [L0 prefetch field] + warp id).
     localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_FETCH_PF_BITS + ICACHE_TAG_ID_BITS);
 
     // A slice's request tag adds the core's flush select bit (the LSB); the

@@ -75,12 +75,17 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Limits:* the compiler is the LLVM fork's `feature/uniform-register-windows`; CI's prebuilt LLVM cannot build window kernels yet, so the
   `isa` window cases are marked known issues.
 - **Fetch L0 (`VX_CFG_ICACHE_L0_LINES`, 4 with register windows).** Each fetch slice keeps 4 whole icache lines in a small fully
-  associative buffer; a fetch that hits reaches decode the next cycle instead of after the icache's ~6, delivers up to 4 instructions
-  of its line, each taking a free slot of the warp's instruction buffer as it is delivered, and prefetches the next line. A
+  associative buffer; a fetch that hits reaches decode the next cycle instead of after the icache's ~6, delivers up to 16 instructions,
+  into the next line too when the L0 holds it, each taking a free slot of the warp's instruction buffer as it is delivered, and
+  prefetches the next line. While its prefetches miss the icache, it also prefetches 4 lines ahead into the icache, so straight-line
+  code larger than the icache streams in. A
   `vx_rwin` or `vx_rpfx` fuses with the next word of the line. The slices share one icache port and bank. A warp fetches again only
   after decode has seen its instruction, so with few warps per slice the icache latency bounded issue.
   *Why:* with windows and 512 register rows per slice, SimX on compute-bound kernels: -58% to -69% cycles at 2 warps x 256
-  registers, -20% to -41% at 4 x 128 (-29% to -42% with 4 slices); windows then run within 0.9% of ideal 64-bit fetch.
+  registers, -20% to -41% at 4 x 128 (-29% to -42% with 4 slices); windows then run within 0.9% of ideal 64-bit fetch. The longer
+  runs and the icache prefetch then take a further 10.8% (geomean) off at 2 x 256 and 0.8-0.9% at 4 x 128 and 8 x 64, at 8 dispatch
+  credits; the 64-key sort at 2 x 256 runs 26.7% faster, and the worst point, bigmul at 2 x 256, is +0.9% (warp phase). They cost 224 LUTs and 111 flip-flops per fetch slice (+0.7% of the core)
+  and leave the deepest path at 14 levels.
   *Cost:* +5.4% LUTs and +3.8% flip-flops on a 1-slice core, no added logic depth. Off without windows, so other configurations do
   not change.
 - **Zfinx is the only FP model.** FP operands live in the x registers: there are no f registers and no FP loads, stores or

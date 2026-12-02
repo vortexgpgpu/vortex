@@ -51,3 +51,14 @@ tests:
   args: -n64 -p1
   configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4
   shape: {warps: 16}
+# Two warps run a 64-key sorting network whose code (about 35 KB) is larger
+# than the icache: late L0 prefetches turn the icache prefetch on, and bursts
+# continue into lines the L0 already holds.
+- id: parity-rwin-icache-stream
+  check: model_parity
+  via: blackbox
+  app: rp_sortnet
+  args: -n256
+  configs: -DVX_CFG_EXT_RWIN_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=2
+  env: {KEYS: 64}
+  shape: {warps: 2}
