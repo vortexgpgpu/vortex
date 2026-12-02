@@ -12,9 +12,10 @@
 // limitations under the License.
 
 // Functional test for VX_allocator: random acquires and releases (together
-// in the same cycle too) against a model that hands out the lowest free slot
-// after the cycle's release and acquire; checks acquire_addr, empty and full
-// every cycle (acquire_addr only while not full: it is don't-care when full).
+// in the same cycle too) against a model that hands out the lowest slot free
+// before the cycle's release, other than the one acquired, and the released
+// slot only when no other is free; checks acquire_addr, empty and full every
+// cycle (acquire_addr only while not full: it is don't-care when full).
 
 #include "VVX_allocator.h"
 #include "vl_simulator.h"
@@ -79,7 +80,18 @@ int main(int argc, char **argv) {
     sim->release_addr = raddr;
     ticks = sim.step(ticks, 2);
 
-    // model: release, then acquire the current head, then pick the next head
+    // model: the next head is the lowest slot free before this cycle's
+    // release, other than the one acquired; else the released slot
+    int cand = -1;
+    for (int i = 0; i < SIZE; ++i) {
+      if (free_slots[i] && !(acq && i == next)) {
+        cand = i;
+        break;
+      }
+    }
+    if (cand < 0 && rel) {
+      cand = raddr;
+    }
     if (rel) {
       free_slots[raddr] = true;
       ++releases;
@@ -90,11 +102,8 @@ int main(int argc, char **argv) {
       ++acquires;
     }
     both += (acq && rel);
-    if (acq || (rel && full)) {
-      const int l = lowest();
-      if (l >= 0) {
-        next = l;
-      }
+    if ((acq || (rel && full)) && cand >= 0) {
+      next = cand;
     }
     empty = true;
     for (bool f : free_slots) {

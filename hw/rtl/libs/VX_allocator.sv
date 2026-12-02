@@ -36,12 +36,11 @@ module VX_allocator #(
     wire [ADDRW-1:0] free_index;
     wire free_valid;
 
-    // The next slot is the lowest free one after this cycle's release and
-    // acquire. Both candidates without the release (with and without this
-    // cycle's acquire) are encoded from the registered state alone, and the
-    // release is compared with each; the acquire then selects, so the late
-    // enables reach the next slot through a select, not through the priority
-    // encoder or a compare.
+    // The next slot is the lowest registered free one, other than this
+    // cycle's acquire; this cycle's release is taken only when no other slot
+    // is free. Both candidates (with and without the acquire) are encoded
+    // from the registered state alone, so the late enables reach the next
+    // slot through one select, not through the priority encoder.
     wire [SIZE-1:0] acquire_mask = SIZE'(1) << acquire_addr_r;
     wire [SIZE-1:0] free_hold    = free_slots;
     wire [SIZE-1:0] free_acq     = free_slots & ~acquire_mask;
@@ -67,12 +66,8 @@ module VX_allocator #(
         `UNUSED_PIN (onehot_out)
     );
 
-    // whether the released slot is the lowest, against either candidate
-    wire take_rel_acq  = release_en && (~acq_valid  || (release_addr < acq_index));
-    wire take_rel_hold = release_en && (~hold_valid || (release_addr < hold_index));
-
-    assign free_index = acquire_en ? (take_rel_acq  ? release_addr : acq_index)
-                                   : (take_rel_hold ? release_addr : hold_index);
+    assign free_index = acquire_en ? (acq_valid  ? acq_index  : release_addr)
+                                   : (hold_valid ? hold_index : release_addr);
     assign free_valid = (acquire_en ? acq_valid : hold_valid) || release_en;
 
     // An acquire takes a free slot, so the set is then never all free.
