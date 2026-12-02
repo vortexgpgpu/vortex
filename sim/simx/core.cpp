@@ -910,7 +910,7 @@ public:
             continue;
           }
           ready_set.set(w); // mark instruction as ready
-          if (uop_trace->instr_ptr->get_issue_yield()) {
+          if (uop_trace->instr_ptr->uop_hint_continue()) {
             yield_set.set(w);
           }
         }
@@ -957,15 +957,18 @@ public:
           {
             bool fl = uop_trace->instr_ptr->get_fu_lock();
             bool ful = uop_trace->instr_ptr->get_fu_unlock();
+            __assert(fl || ful || issue_lock_owner_.at(iw) == kLockOpen || issue_lock_owner_.at(iw) == w,
+                     "continuing uop of a warp that does not hold the issue lock: " << *uop_trace);
             if (fl && !ful) {
               issue_lock_owner_.at(iw) = w;
             } else if (ful) {
               issue_lock_owner_.at(iw) = kLockOpen;
             }
           }
-          // A yielding uop issued while another warp also requested with one
-          // masks its own warp for the next cycle, so the greedy grant moves on.
-          if (uop_trace->instr_ptr->get_issue_yield() && (ready_set & yield_set).count() >= 2) {
+          // An unlocked continuing uop issued while another warp also requested
+          // with one masks its own warp for the next cycle, so the greedy grant
+          // moves on. Under the issue lock only its holder requests.
+          if (uop_trace->instr_ptr->uop_hint_continue() && (ready_set & yield_set).count() >= 2) {
             issue_yield_.at(iw) = w;
           }
           // Advance sequencer; pop ibuffer only when all micro-ops issued

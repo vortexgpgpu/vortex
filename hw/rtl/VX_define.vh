@@ -178,6 +178,12 @@
     `define EXT_LDST_ANY_ENABLE
 `endif
 
+// A uop generator emits unlocked continuing uops (see uop_hint_continue), so
+// the issue arbiter interleaves them with other warps'. Internal derived macro.
+`ifdef EXT_LDST_ANY_ENABLE
+    `define UOP_ISSUE_YIELD_ENABLE
+`endif
+
 // Convenience flag: the TCU metadata SRAM is present when any metadata-consuming
 // mode (MX or sparse) is enabled. Internal derived macro — not a VX_CFG_* knob.
 `ifdef VX_CFG_TCU_MX_ENABLE

@@ -1733,11 +1733,16 @@ package VX_gpu_pkg;
         logic [NUM_REGS_BITS-1:0]   rs3;
         logic                       fu_lock;
         logic                       fu_unlock;
-    `ifdef EXT_LDST_ANY_ENABLE
-        // hand the next issue cycle to another ready warp
-        logic                       issue_yield;
-    `endif
     } ibuffer_t;
+
+    // The uop sequencer's issue hint: fu_lock on a sequence's first uop,
+    // fu_unlock on its last, both on a lone instruction. A uop with neither
+    // continues a sequence: while its warp holds the issue lock it keeps it,
+    // and while the lock is open it hands the next issue cycle to another warp
+    // that also continues one (UOP_ISSUE_YIELD_ENABLE).
+    function automatic logic uop_hint_continue(input logic fu_lock, input logic fu_unlock);
+        return ~fu_lock && ~fu_unlock;
+    endfunction
 
     typedef struct packed {
         logic [UUID_WIDTH-1:0]      uuid;

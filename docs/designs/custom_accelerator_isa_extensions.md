@@ -279,7 +279,8 @@ fragment register: uop *e* moves fragment element *e* to or from the word at
 the uops walk the fragment column by column, the order the MMA's K-outer steps
 read it), π the fragment's bank-conflict-free register order (the one the
 WMMA/WGMMA expansion reads), and CS the byte stride between a lane's words in a
-row. Every uop but the last may yield the next issue cycle to another warp
+row. Every uop but the last continues the sequence unlocked (neither
+`fu_lock` nor `fu_unlock`), so it yields the next issue cycle to another warp
 holding one, as a wide access's do. So neither the LSU
 nor the address path does anything new: the
 row step and the lane's own offset live in the base group, computed by

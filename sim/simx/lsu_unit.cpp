@@ -101,9 +101,11 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       uop_instr->set_src_reg(1, (macro_instr.get_src_reg(1).idx + u.reg_off) & 0x1f, RegType::Float);
     }
     uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, int32_t((args.offset & ~int32_t(frag::kLdmMask)) | u.col)});
-    // every uop but the last may hand the next issue cycle to another warp,
-    // so several warps' fragment accesses interleave as their scalar loads would
-    uop_instr->set_issue_yield(uop_index + 1 != uop_count(macro_instr));
+    // every uop but the last continues the sequence unlocked, so several
+    // warps' fragment accesses interleave at issue as their scalar loads would
+    bool last = (uop_index + 1 == uop_count(macro_instr));
+    uop_instr->set_fu_lock(last);
+    uop_instr->set_fu_unlock(last);
     return uop_instr;
   }
 #endif
@@ -121,9 +123,11 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       uop_instr->set_src_reg(1, macro_instr.get_src_reg(1).idx + uop_index, RegType::Float);
     }
     uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, args.offset + int32_t(4 * uop_index)});
-    // every uop but the last may hand the next issue cycle to another warp,
-    // so several warps' wide accesses interleave as their scalar loads would
-    uop_instr->set_issue_yield(uop_index + 1 != uop_count(macro_instr));
+    // every uop but the last continues the sequence unlocked, so several
+    // warps' wide accesses interleave at issue as their scalar loads would
+    bool last = (uop_index + 1 == uop_count(macro_instr));
+    uop_instr->set_fu_lock(last);
+    uop_instr->set_fu_unlock(last);
     return uop_instr;
   }
 #endif

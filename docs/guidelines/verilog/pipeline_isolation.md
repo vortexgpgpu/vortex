@@ -34,7 +34,7 @@ Attach new hardware here, in this order of preference:
 
 1. **An execution unit behind dispatch.** The unit lives in its own directory, is instantiated in `VX_execute_slice`, takes `VX_dispatch_if` and returns its results through commit.
 2. **Decode.** `VX_decode` recognises the instruction and selects the execution unit and its `op_args`.
-3. **The uop sequencer.** `VX_uop_sequencer` and its generators (`VX_uop_*`) expand one instruction into several uops.
+3. **The uop sequencer.** `VX_uop_sequencer` and its generators (`VX_uop_*`) expand one instruction into several uops. A generator talks to issue only through each uop's `fu_lock`/`fu_unlock` hint (`uop_hint_continue` in `VX_gpu_pkg`): `10` acquires the FU lock, `01` releases it, `11` is a lone uop, and `00` continues a sequence, holding the lock while its warp owns it and otherwise yielding the next issue cycle to another continuing warp. Reuse it rather than add a field to the issue packet.
 4. **The existing scheduler hooks.** Warp control through the SFU path (`sched_wctl_t`), traps through the branch port (`is_trap`), and warp release through `VX_sched_unlock_if`. Reuse these; do not add another port beside them.
 5. **Memory.** Through the LSU, or through the unit's own port on the existing arbiters and crossbars.
 
