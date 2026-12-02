@@ -174,7 +174,7 @@ jobs:
         run: bash ci/check_sw_sim_boundary.sh
       - name: SimX model code carries no threading
         run: bash ci/check_simx_mt_boundary.sh
-      - name: Shared pipeline stages name no extension knob (report only)
+      - name: Shared pipeline stages name no extension knob
         run: bash ci/check_pipeline_isolation.sh
 
   # ---------------------------------------------------------------------------
