@@ -1403,8 +1403,11 @@ public:
       fu_full_seen_.at(iw) = fu_full_.at(iw);
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
         // more credits than queue entries cover the operand read, as in RTL;
-        // the TCU keeps one per entry
+        // the LSU and TCU keep one per entry
         uint32_t credits = VX_CFG_DISPATCH_CREDITS;
+        if (fu == (uint32_t)FUType::LSU) {
+          credits = VX_CFG_DISPATCH_QUEUE_SIZE;
+        }
       #ifdef VX_CFG_EXT_TCU_ENABLE
         if (fu == (uint32_t)FUType::TCU) {
           credits = VX_CFG_DISPATCH_QUEUE_SIZE;

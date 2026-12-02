@@ -73,10 +73,11 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
 
     // going-full (not full): a 1-slot guard band covers the registered suppress
     // lag. More credits than queue entries cover the operand read; an op that
-    // finds its queue full waits at the collector output. The TCU keeps one
-    // credit per entry, so its macro-op uops never wait there.
+    // finds its queue full waits at the collector output. The LSU and TCU keep
+    // one credit per entry: their queues really fill (memory, macro-op uops),
+    // and an op waiting at the shared output would hold up the other units.
     for (genvar e = 0; e < NUM_EX_UNITS; ++e) begin : g_fu_goingfull
-        localparam FU_CREDITS = (`VX_CFG_EXT_TCU_ENABLED && (e == EX_TCU)) ? DISPATCH_QSIZE : DISPATCH_CREDITS;
+        localparam FU_CREDITS = ((e == EX_LSU) || (`VX_CFG_EXT_TCU_ENABLED && (e == EX_TCU))) ? DISPATCH_QSIZE : DISPATCH_CREDITS;
         VX_pending_size #(
             .SIZE (FU_CREDITS)
         ) fu_pending (
