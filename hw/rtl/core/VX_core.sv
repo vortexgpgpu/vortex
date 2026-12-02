@@ -42,11 +42,6 @@ import VX_tcu_pkg::*;
 
     VX_mem_bus_if.master    icache_bus_if [ICACHE_NUM_REQS],
 
-`ifdef VX_CFG_VM_ENABLE
-    // Translation happens at the socket (one MMU per L1 cache): the core emits
-    // virtual addresses, and busy/barrier logic waits on the socket MMU draining.
-    input wire              mmu_drained,
-`endif
     // None of this core's requests is held on its way to the dcache, in its
     // dMMU lanes or on the link.
     input wire              dcache_path_drained,
@@ -152,19 +147,32 @@ import VX_tcu_pkg::*;
     wire mem_unit_busy;
 
 `ifdef VX_CFG_VM_ENABLE
-    // Translation drains at the socket MMU. The socket's status covers the
-    // requests the MMUs hold; this core adds its own requests still waiting at
-    // their inputs, so a barrier drains this core's traffic, not another core's.
-    // The two status bits go to the slices uncombined, as the LSU blocks' do.
+    // A barrier fences this core's data requests on their way to the dcache:
+    // none waits at the dMMU input, none is in this core's dMMU lanes or on the
+    // link. Fetches order no data and other cores' requests belong to their own
+    // barriers. Release: the path drains; the dMMU and the link drain without
+    // this core, and the barrier's warp issues nothing while it waits. Other
+    // warps of this core and the shared miss station's walks can delay it.
+    // Stress: vm:* with 2 cores per socket (barrier kernels beside traffic).
+    // The path status is registered, set only for a cycle in which the path
+    // was idle and accepted none of this core's requests, so it never reports
+    // a request-holding path as drained. The two bits go to the slices
+    // uncombined, as the LSU blocks' do.
     wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
-    wire [ICACHE_NUM_REQS-1:0] icache_req_waiting;
+    wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
     for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting
         assign dcache_req_waiting[i] = dcache_bus_if[i].req_valid;
+        assign dcache_req_fire[i]    = dcache_bus_if[i].req_valid && dcache_bus_if[i].req_ready;
     end
-    for (genvar i = 0; i < ICACHE_NUM_REQS; ++i) begin : g_icache_req_waiting
-        assign icache_req_waiting[i] = icache_bus_if[i].req_valid;
+    reg dcache_path_fenced;
+    always @(posedge clk) begin
+        if (reset) begin
+            dcache_path_fenced <= 1'b1;
+        end else begin
+            dcache_path_fenced <= dcache_path_drained && ~(| dcache_req_fire);
+        end
     end
-    wire [MMU_EMPTY_W-1:0] mmu_empty = {~(| dcache_req_waiting) && ~(| icache_req_waiting), mmu_drained};
+    wire [MMU_EMPTY_W-1:0] mmu_empty = {~(| dcache_req_waiting), dcache_path_fenced};
 `else
     wire [MMU_EMPTY_W-1:0] mmu_empty = '1;
 `endif

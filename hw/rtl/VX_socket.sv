@@ -411,16 +411,13 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     `UNUSED_VAR (immu_fault_if.access)
     `UNUSED_VAR (immu_fault_if.amo)
 
-    // Socket MMU drain status, broadcast to every core: no request is held in
-    // either MMU (output stages and miss stations, shared and conservative). It
-    // has no path from the cores' requests: a core adds its own requests still
-    // waiting at the MMU inputs, so one core's barrier never waits on another
-    // core's not-yet-accepted request.
+    // Socket MMU drain status, for the socket's busy: no request is held in
+    // either MMU (output stages and miss stations). A core's barrier fences
+    // only its own data path (dcache_path_idle), never this status.
     //
     // The status is registered: it is set only when both MMUs held nothing and
     // accepted nothing in the cycle before, so it never reports an MMU empty
-    // that holds a request; it can report a drain one cycle late, which only
-    // makes a waiter wait one cycle longer.
+    // that holds a request; it can report a drain one cycle late.
     reg socket_mmu_drained;
 
     // Requests still waiting at the MMU inputs, for the socket's own busy.
@@ -1221,9 +1218,6 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             .rtu_bus_if     (per_core_rtu_bus_if[core_id]),
         `endif
 
-        `ifdef VX_CFG_VM_ENABLE
-            .mmu_drained    (socket_mmu_drained),
-        `endif
             .dcache_path_drained (& dcache_path_idle[core_id * DCACHE_NUM_REQS +: DCACHE_NUM_REQS]),
 
         `ifdef EXT_GFX_ANY_ENABLE

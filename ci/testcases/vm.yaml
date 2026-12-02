@@ -234,6 +234,16 @@ tests:
     OPTS: -t0 -n32 -p8
   env:
     VORTEX_RANDOMIZE_VA: 1
+# A barrier fences its own core's data path only: block 0's barrier on one core
+# completes while the socket's other core spins on a flag block 0 raises after it.
+- id: bar-fence-scope
+  via: make-run
+  drivers:
+  - simx
+  - rtlsim
+  dir: tests/regression/bar_fence_scope
+  target: run-{driver}
+  configs+: -DVX_CFG_NUM_CORES=2 -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_L2_ENABLE -DVX_CFG_EXT_A_ENABLE
 # Atomics under translation across a shared L2 (4x L1 -> 1x L2). AMO resolves at
 # the LLC while the walker fills the TLBs through the same hierarchy.
 - id: mc-l2-amo

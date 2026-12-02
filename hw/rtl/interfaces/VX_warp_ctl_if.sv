@@ -28,8 +28,9 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
     wire [SFU_BLOCK_WARPS-1:0] warp_pending_alm_empty;
 
     // Every LSU block's memory scheduler is empty, and the translation path
-    // drained (MMU_EMPTY_W status bits: the socket MMUs hold no request, and
-    // none of this core's requests waits at their inputs). VX_wctl_unit ANDs
+    // drained (MMU_EMPTY_W status bits: none of this core's data requests is in
+    // its dMMU lanes or on the link to the dcache, and none waits at the dMMU
+    // input). VX_wctl_unit ANDs
     // them to gate BAR (both vx_barrier and
     // vx_barrier_arrive) so the barrier acts as a SMEM/GMEM fence — pending
     // LSU memory ops finish before the warp suspends or the barrier arrival is
