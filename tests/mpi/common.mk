@@ -29,10 +29,10 @@ else
 endif
 
 ifeq ($(XLEN),64)
-	VX_CFLAGS += -march=rv64imafd$(C_EXT) -mabi=lp64d
+	VX_CFLAGS += -march=rv64ima_zdinx$(C_EXT) -mabi=lp64
 	STARTUP_ADDR ?= 0x180000000
 else
-	VX_CFLAGS += -march=rv32imaf$(C_EXT) -mabi=ilp32f
+	VX_CFLAGS += -march=rv32ima_zfinx$(C_EXT) -mabi=ilp32
 	STARTUP_ADDR ?= 0x80000000
 endif
 

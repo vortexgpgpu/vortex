@@ -13,9 +13,9 @@ static void apply(const float* src, float* dst, uint32_t n, uint32_t repeat, F f
   // Extra rounds recompute f(x) to lengthen the run; the empty asm statements
   // hide x and keep each result live so the rounds cannot be folded.
   for (uint32_t r = 1; r < repeat; ++r) {
-    __asm__ volatile ("" : "+f"(x));
+    __asm__ volatile ("" : "+r"(x));
     y = f(x);
-    __asm__ volatile ("" :: "f"(y));
+    __asm__ volatile ("" :: "r"(y));
   }
   dst[i] = y;
 }

@@ -16,7 +16,7 @@ typedef struct {
 inline float mixfu_fma(float a, float b, float c) {
 #ifdef __riscv
   float r;
-  __asm__("fmadd.s %0, %1, %2, %3" : "=f"(r) : "f"(a), "f"(b), "f"(c));
+  __asm__("fmadd.s %0, %1, %2, %3" : "=r"(r) : "r"(a), "r"(b), "r"(c));
   return r;
 #else
   return __builtin_fmaf(a, b, c);

@@ -13,15 +13,15 @@
 # limitations under the License.
 
 # Register packing for dynamic warp allocation: renames the registers of a
-# statically linked kernel image so the ones in use are x1..x(Rx-1),
-# f0..f(Rf-1) and u1..u(Ru), and reports the image's register counts. A consistent renaming
+# statically linked kernel image so the ones in use are x1..x(Rx-1) and
+# u1..u(Ru), and reports the image's register counts. A consistent renaming
 # of a closed image keeps its meaning, calling convention included. The field
 # rules follow hw/rtl/core/VX_decode.sv.
 
 import struct
 import sys
 
-REG_GRANULE = 4   # x and f registers in multiples of 4, the register-file banks: slot bases stay bank-aligned
+REG_GRANULE = 4   # x registers in multiples of 4, the register-file banks: slot bases stay bank-aligned
 UREG_GRANULE = 4  # uniform registers in multiples of 4
 
 OP_L, OP_FL, OP_EXT1, OP_FENCE, OP_I, OP_AUIPC, OP_I_W = 0x03, 0x07, 0x0B, 0x0F, 0x13, 0x17, 0x1B
@@ -213,30 +213,10 @@ def code_ranges(data):
     return ranges
 
 
-def is_zfinx(data):
-    """Whether the image's RISC-V arch attribute names Zfinx: FP operands are x registers."""
-    is64 = data[4] == 2
-    if is64:
-        e_shoff, = struct.unpack_from('<Q', data, 0x28)
-        e_shentsize, e_shnum = struct.unpack_from('<HH', data, 0x3A)
-    else:
-        e_shoff, = struct.unpack_from('<I', data, 0x20)
-        e_shentsize, e_shnum = struct.unpack_from('<HH', data, 0x2E)
-    SHT_RISCV_ATTRIBUTES = 0x70000003
-    for i in range(e_shnum):
-        sh = e_shoff + i * e_shentsize
-        if is64:
-            sh_type, _, _, sh_offset, sh_size = struct.unpack_from('<IQQQQ', data, sh + 4)
-        else:
-            sh_type, _, _, sh_offset, sh_size = struct.unpack_from('<IIIII', data, sh + 4)
-        if sh_type == SHT_RISCV_ATTRIBUTES and b'_zfinx' in data[sh_offset:sh_offset + sh_size]:
-            return True
-    return False
-
-
 def zfinx_view(fields, props):
     """Under Zfinx an FP field names an x register; FP registers named implicitly
-    (fragments, register runs) sit at x positions this script does not model."""
+    (fragments, register runs) sit at x positions this script does not model.
+    Vortex FP is Zfinx, so every instruction is seen this way."""
     fields = [(name, 'x' if k == 'f' else k) for name, k in fields]
     props = tuple(UNPACKED if (p in (FP_FIXED, FP_KEPT) or (isinstance(p, tuple) and p[0] == FP_HI))
                   else p for p in props)
@@ -246,7 +226,6 @@ def zfinx_view(fields, props):
 def scan(data):
     """Decoded instructions as [(file offset, word, fields)], and the image properties."""
     insts, props = [], set()
-    zfinx = is_zfinx(data)
     for off, size, addr in code_ranges(data):
         for i in range(0, size - size % 4, 4):
             w, = struct.unpack_from('<I', data, off + i)
@@ -256,8 +235,7 @@ def scan(data):
                 fields, p = decode(w)
             except DecodeError as e:
                 raise DecodeError("0x{:x}: {:08x}: {}".format(addr + i, w, e))
-            if zfinx:
-                fields, p = zfinx_view(fields, p)
+            fields, p = zfinx_view(fields, p)
             insts.append((off + i, w, fields))
             props.update(p)
     return insts, props
@@ -277,19 +255,14 @@ def round_up(n, granule=REG_GRANULE):
 
 
 def counts_of(insts, props, reports=()):
-    """(Rx, Rf, Ru) of these instructions, or None when they must run with every
+    """(Rx, Ru) of these instructions, or None when they must run with every
     register. Ru counts u1 up: u0 reads zero and takes no row. `reports` are the
-    (Rx, Rf) the compiler recorded for functions whose fields alone do not tell."""
+    Rx the compiler recorded for functions whose fields alone do not tell."""
     if UNPACKED in props:
         return None
     xs = regs_used(insts, 'x') | {0}
-    fs = regs_used(insts, 'f') | {p[1] for p in props if isinstance(p, tuple) and p[0] == FP_HI}
     us = regs_used(insts, 'u') | {0}
-    rx = round_up(max([max(xs) + 1] + [r[0] for r in reports]))
-    rf = 32 if FP_FIXED in props else (round_up(max(fs) + 1) if fs else 0)
-    rf_rep = max([r[1] for r in reports], default=0)
-    if rf_rep:
-        rf = max(rf, round_up(rf_rep))
+    rx = round_up(max([max(xs) + 1] + list(reports)))
     ru = round_up(max(us), UREG_GRANULE)
     # A field in window w can name any register up to w * 32 + 31; the windows
     # each instruction runs under are not tracked, so count whole windows.
@@ -297,12 +270,11 @@ def counts_of(insts, props, reports=()):
     if wins:
         reach = (max(wins) + 1) * REG_WINDOW
         rx = max(rx, reach)
-        rf = max(rf, reach) if rf else 0
-    return rx, rf, ru
+    return rx, ru
 
 
 def counts(data):
-    """(Rx, Rf, Ru) of an image, or None when it must run with every register."""
+    """(Rx, Ru) of an image, or None when it must run with every register."""
     return counts_of(*scan(data))
 
 
@@ -334,15 +306,16 @@ def section_bytes(data, name):
 
 
 def reg_reports(data):
-    """{function address: (Rx, Rf)} from .vortex.regs: the compiler's count for
-    each function it built with register windows."""
+    """{function address: Rx} from .vortex.regs: the compiler's count for each
+    function it built with register windows. Its records carry an FP count too,
+    which is zero under Zfinx."""
     sec = section_bytes(data, '.vortex.regs')
     if not sec:
         return {}
     is64 = data[4] == 2
     fmt, size = ('<QHH', 12) if is64 else ('<IHH', 8)
-    return {a: (rx, rf) for a, rx, rf in (struct.unpack_from(fmt, sec, i)
-                                         for i in range(0, len(sec) - size + 1, size))}
+    return {a: rx for a, rx, _ in (struct.unpack_from(fmt, sec, i)
+                                   for i in range(0, len(sec) - size + 1, size))}
 
 
 def elf_header(data):
@@ -392,13 +365,12 @@ def sext(v, bits):
 
 
 def kernel_counts(data, pcs):
-    """(Rx, Rf, Ru) of each kernel entry in `pcs`: the registers of the code a warp
+    """(Rx, Ru) of each kernel entry in `pcs`: the registers of the code a warp
     can run for that kernel, i.e. the startup code and what the kernel reaches by
     direct calls and jumps. A kernel that makes any other indirect call or jump
     gets the whole image's counts."""
     insts, _ = scan(data)
     reports = reg_reports(data)
-    zfinx = is_zfinx(data)
     by_addr = {}
     regions = []
     for off, size, addr in code_ranges(data):
@@ -424,9 +396,7 @@ def kernel_counts(data, pcs):
         reported, not by the windows its vx_rwin instructions name."""
         props = set()
         for off, w, fields in code:
-            p = decode(w)[1]
-            if zfinx:
-                p = zfinx_view(fields, p)[1]
+            p = zfinx_view(fields, decode(w)[1])[1]
             if func_of.get(off) in reports:
                 p = tuple(q for q in p if not (isinstance(q, tuple) and q[0] == WIN_HI))
             props.update(p)
@@ -492,8 +462,6 @@ def pack(data):
         return data
     maps = {
         'x': {r: i for i, r in enumerate(sorted(regs_used(insts, 'x') | {0}))},
-        'f': {} if FP_FIXED in props or FP_KEPT in props
-             else {r: i for i, r in enumerate(sorted(regs_used(insts, 'f')))},
         'u': {r: i for i, r in enumerate(sorted(regs_used(insts, 'u') | {0}))},
     }
     out = bytearray(data)
@@ -524,7 +492,7 @@ def main(argv):
     if packed != data:
         with open(argv[1], 'wb') as f:
             f.write(packed)
-    print("vx_regpack: {}: {}".format(argv[1], "unpacked" if r is None else "Rx={} Rf={} Ru={}".format(*r)))
+    print("vx_regpack: {}: {}".format(argv[1], "unpacked" if r is None else "Rx={} Ru={}".format(*r)))
     return 0
 
 

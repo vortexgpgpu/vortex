@@ -359,8 +359,8 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             ibuf_r.op_args.tcu.step_n = is_wg_setup_uop ? 4'd0 : 4'(wg_n_index);
             ibuf_r.op_args.tcu.step_k = is_wg_setup_uop ? 4'd0 : 4'(wg_k_index);
             ibuf_r.wb  = !is_wg_setup_uop;
-            ibuf_r.rd  = make_reg_num(REG_TYPE_F, TCU_WG_RC + wg_rs3_off);
-            ibuf_r.rs3 = make_reg_num(REG_TYPE_F, TCU_WG_RC + wg_rs3_off);
+            ibuf_r.rd  = make_reg_num(REG_TYPE_I, TCU_WG_RC + wg_rs3_off);
+            ibuf_r.rs3 = make_reg_num(REG_TYPE_I, TCU_WG_RC + wg_rs3_off);
             ibuf_r.used_rs[2] = !is_wg_setup_uop;
             if (is_wg_setup_uop) begin
                 ibuf_r.used_rs[0] = 1'b0;
@@ -371,7 +371,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
                 ibuf_r.rs1 = make_reg_num(REG_TYPE_I, 5'd10);
                 ibuf_r.used_rs[0] = 1'b0;
             end else begin
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_F, wg_ra_base + 5'(wg_rs1_reg_off));
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, wg_ra_base + 5'(wg_rs1_reg_off));
                 ibuf_r.used_rs[0] = 1'b1;
             end
             // FEDP2K RS (dense, or sparse FULLK) reserves rs2 for upper A and
@@ -381,7 +381,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             if (is_wg_setup_uop || (!wg_needs_setup && is_wg_first_compute_uop)) begin
                 ibuf_r.used_rs[1] = 1'b1;
             end else if (wg_needs_setup) begin
-                ibuf_r.rs2 = make_reg_num(REG_TYPE_F, wg_ra_base + 5'(wg_rs1_reg_off) + 5'd1);
+                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, wg_ra_base + 5'(wg_rs1_reg_off) + 5'd1);
                 ibuf_r.used_rs[1] = 1'b1;
             end else begin
                 ibuf_r.used_rs[1] = 1'b0;
@@ -402,10 +402,10 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         ibuf_r.op_args.tcu.step_n = SYM_SPARSE && is_sparse ? 4'(n_sp_s >> LG_K) : 4'(n_index);
         ibuf_r.op_args.tcu.step_k = SYM_SPARSE && is_sparse ? 4'(0)      : 4'(k_index);
         ibuf_r.wb = 1'b1;
-        ibuf_r.rd = make_reg_num(REG_TYPE_F, rs3);
-        ibuf_r.rs1 = make_reg_num(REG_TYPE_F, rs1);
-        ibuf_r.rs2 = make_reg_num(REG_TYPE_F, rs2);
-        ibuf_r.rs3 = make_reg_num(REG_TYPE_F, rs3);
+        ibuf_r.rd = make_reg_num(REG_TYPE_I, rs3);
+        ibuf_r.rs1 = make_reg_num(REG_TYPE_I, rs1);
+        ibuf_r.rs2 = make_reg_num(REG_TYPE_I, rs2);
+        ibuf_r.rs3 = make_reg_num(REG_TYPE_I, rs3);
         ibuf_r.used_rs[0] = 1'b1;
         ibuf_r.used_rs[1] = 1'b1;
         ibuf_r.used_rs[2] = 1'b1;
@@ -414,10 +414,10 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         ibuf_r.op_args.tcu.step_n = 4'(n_index);
         ibuf_r.op_args.tcu.step_k = 4'(k_index);
         ibuf_r.wb  = 1'b1;
-        ibuf_r.rd  = make_reg_num(REG_TYPE_F, rs3);
-        ibuf_r.rs1 = make_reg_num(REG_TYPE_F, rs1);
-        ibuf_r.rs2 = make_reg_num(REG_TYPE_F, rs2);
-        ibuf_r.rs3 = make_reg_num(REG_TYPE_F, rs3);
+        ibuf_r.rd  = make_reg_num(REG_TYPE_I, rs3);
+        ibuf_r.rs1 = make_reg_num(REG_TYPE_I, rs1);
+        ibuf_r.rs2 = make_reg_num(REG_TYPE_I, rs2);
+        ibuf_r.rs3 = make_reg_num(REG_TYPE_I, rs3);
         ibuf_r.used_rs[0] = 1'b1;
         ibuf_r.used_rs[1] = 1'b1;
         ibuf_r.used_rs[2] = 1'b1;

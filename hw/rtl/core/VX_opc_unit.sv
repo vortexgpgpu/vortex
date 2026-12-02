@@ -47,9 +47,8 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     localparam BANK_DATA_WIDTH  = `VX_CFG_XLEN * `VX_CFG_SIMD_WIDTH;
     localparam BANK_DATA_SIZE   = BANK_DATA_WIDTH / 8;
 
-    // A warp slot's register set starts at slot * R rows, its FP registers Rx
-    // rows further (gpr_layout). R and Rx are multiples of 4, so a register's
-    // bank is still its number's low bits.
+    // A warp slot's register set starts at slot * R rows (gpr_layout). R is a
+    // multiple of 4, so a register's bank is still its number's low bits.
     localparam GPR_W            = `CLOG2(`VX_CFG_GPR_ROWS);
     localparam BANK_ROWS        = `VX_CFG_GPR_ROWS / NUM_BANKS;
     localparam ROW_W            = `CLOG2(BANK_ROWS);
@@ -380,27 +379,23 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     `UNUSED_VAR (ureg_rd_data_st2)
 `endif
 
-    // register-set bases per warp slot, in registers: integer and FP
-    reg [PER_OPC_WARPS-1:0][GPR_W-1:0] slot_xbase_r, slot_fbase_r;
+    // register-set base per warp slot, in registers
+    reg [PER_OPC_WARPS-1:0][GPR_W-1:0] slot_base_r;
     always_ff @(posedge `GATED_CLK(clk, slot_base_clk)) begin
         for (integer i = 0; i < PER_OPC_WARPS; ++i) begin
-            slot_xbase_r[i] <= GPR_W'(i * gpr_layout.size4 * 4);
-            slot_fbase_r[i] <= GPR_W'(i * gpr_layout.size4 * 4 + gpr_layout.fp_off4 * 4);
+            slot_base_r[i] <= GPR_W'(i * gpr_layout.size4 * 4);
         end
     end
 
-    // bank row of register {type, num} in a slot: the bank holds every
-    // NUM_BANKS-th register, so the row is the set base over NUM_BANKS plus the
-    // number's upper bits.
+    // bank row of x register num in a slot: the bank holds every NUM_BANKS-th
+    // register, so the row is the set base over NUM_BANKS plus the number's
+    // upper bits. The type bit above them (U) is not part of the row.
+    `IGNORE_UNUSED_BEGIN
     function automatic logic [ROW_W-1:0] gpr_row(input logic [PER_OPC_NW_W-1:0] slot,
                                                  input logic [REG_REM_BITS-1:0] reg_rem);
-        logic is_fp;
-        logic [GPR_W-1:0] base;
-        is_fp = (GPR_TYPES > 1)
-             && ((reg_rem >> (RV_REGS_BITS - BANK_SEL_BITS)) == REG_REM_BITS'(REG_TYPE_F));
-        base  = is_fp ? slot_fbase_r[slot] : slot_xbase_r[slot];
-        return ROW_W'(base >> BANK_SEL_BITS) + ROW_W'(reg_rem[RV_REGS_BITS-BANK_SEL_BITS-1:0]);
+        return ROW_W'(slot_base_r[slot] >> BANK_SEL_BITS) + ROW_W'(reg_rem[RV_REGS_BITS-BANK_SEL_BITS-1:0]);
     endfunction
+    `IGNORE_UNUSED_END
 
     wire [ROW_W-1:0] gpr_wr_row = gpr_row(wr_slot, writeback_if.data.rd[NUM_REGS_BITS-1 -: REG_REM_BITS]);
     wire [BANK_ADDR_WIDTH-1:0] gpr_wr_addr;

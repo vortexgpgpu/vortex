@@ -107,12 +107,11 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
 
     // A warp's registers sit at its set's base in its collector's file, as the
     // operand collectors lay them out: warps dealt round-robin to collectors.
-    reg [PER_ISSUE_WARPS-1:0][GROW_W-1:0] xbase_r, fbase_r;
+    reg [PER_ISSUE_WARPS-1:0][GROW_W-1:0] base_r;
     reg [PER_ISSUE_WARPS-1:0][UROW_W-1:0] ubase_r;
     always @(posedge clk) begin
         for (integer w = 0; w < PER_ISSUE_WARPS; ++w) begin
-            xbase_r[w] <= GROW_W'((w % NOPC) * `VX_CFG_GPR_ROWS + (w / NOPC) * gpr_layout.size4 * 4);
-            fbase_r[w] <= GROW_W'((w % NOPC) * `VX_CFG_GPR_ROWS + (w / NOPC) * gpr_layout.size4 * 4 + gpr_layout.fp_off4 * 4);
+            base_r[w] <= GROW_W'((w % NOPC) * `VX_CFG_GPR_ROWS + (w / NOPC) * gpr_layout.size4 * 4);
         `ifdef VX_CFG_EXT_U_ENABLE
             // u1 takes the set's first row; u0 reads zero and takes none
             ubase_r[w] <= UROW_W'((w % NOPC) * `VX_CFG_UREG_ROWS + (w / NOPC) * gpr_layout.usize4 * 4);
@@ -128,14 +127,12 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
 
     // x0 and u0 are never written, so they are never busy
     function automatic logic is_zero(input logic [NUM_REGS_BITS-1:0] r);
-        return (get_reg_type(r) != REG_TYPE_F || GPR_TYPES == 1) && (get_reg_idx(r) == '0);
+        return (get_reg_idx(r) == '0);
     endfunction
 
     function automatic logic [GROW_W-1:0] grow_of(input logic [ISSUE_WIS_W-1:0] wis,
                                                   input logic [NUM_REGS_BITS-1:0] r);
-        logic is_f;
-        is_f = (GPR_TYPES > 1) && (get_reg_type(r) == REG_TYPE_F);
-        return (is_f ? fbase_r[wis] : xbase_r[wis]) + GROW_W'(get_reg_idx(r));
+        return base_r[wis] + GROW_W'(get_reg_idx(r));
     endfunction
 
     function automatic logic [UROW_W-1:0] urow_of(input logic [ISSUE_WIS_W-1:0] wis,

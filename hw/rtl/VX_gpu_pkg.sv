@@ -56,20 +56,15 @@ package VX_gpu_pkg;
     localparam RV_RS3 = 3;
 
     // Zfinx: FP operands are x registers, so there is one register type.
-    localparam FP_REGFILE = `VX_CFG_EXT_F_ENABLED && !`VX_CFG_EXT_ZFINX_ENABLED;
-
     localparam REG_TYPE_I = 0;
-    localparam REG_TYPE_F = FP_REGFILE ? 1 : 0;
 
-    // The register files a warp's set holds in the GPR banks: x, and f with F
-    // (not under Zfinx, where FP operands are x registers).
-    localparam GPR_TYPES = 1 + FP_REGFILE;
-    localparam GPR_SET_REGS = (GPR_TYPES * RV_REGS);
+    // A warp's set in the GPR banks holds its x registers.
+    localparam GPR_SET_REGS = RV_REGS;
 
-    // Register ids: the GPR files, and the uniform registers with U, which live
-    // in the operand collectors outside the GPR banks.
-    localparam REG_TYPE_U = GPR_TYPES;
-    localparam REG_TYPES = GPR_TYPES + `VX_CFG_EXT_U_ENABLED;
+    // Register ids: the x registers, and the uniform registers with U, which
+    // live in the operand collectors outside the GPR banks.
+    localparam REG_TYPE_U = 1;
+    localparam REG_TYPES = 1 + `VX_CFG_EXT_U_ENABLED;
 
     localparam NUM_REGS = (REG_TYPES * RV_REGS);
 
@@ -78,15 +73,13 @@ package VX_gpu_pkg;
     localparam NUM_REGS_BITS = `CLOG2(NUM_REGS);
 
     // Register-file layout of the running kernel: a warp's set is size4 * 4
-    // rows, integer registers first, FP registers fp_off4 * 4 rows in, and
-    // usize4 * 4 uniform registers (VX_DCR_KMU_NUM_REGS).
+    // rows of x registers, and usize4 * 4 uniform registers (VX_DCR_KMU_NUM_REGS).
     localparam GPR_SET_W = `CLOG2(GPR_SET_REGS / 4 + 1);
     // u registers are never windowed: 32 whatever the per-thread count
     localparam UREG_REGS = 32;
     localparam UREG_SET_W = `CLOG2(UREG_REGS / 4 + 1);
     typedef struct packed {
         logic [GPR_SET_W-1:0] size4;
-        logic [GPR_SET_W-1:0] fp_off4;
     `ifdef VX_CFG_EXT_U_ENABLE
         logic [UREG_SET_W-1:0] usize4;
     `endif
@@ -1296,7 +1289,7 @@ package VX_gpu_pkg;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] param;
         logic [7:0]                        ctx_id;
         logic [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size;
-        logic [23:0]                       num_regs;  // VX_DCR_KMU_NUM_REGS: {Ru, Rf, Rx}, 0 = every register
+        logic [15:0]                       num_regs;  // VX_DCR_KMU_NUM_REGS: {Ru, Rx}, 0 = every register
         logic [`VX_CFG_NUM_WARPS-1:0]      lmem_slots; // see lmem_slots_fit
         kmu_args_t                         args;   // .compute | .fragment
     } kmu_req_t;

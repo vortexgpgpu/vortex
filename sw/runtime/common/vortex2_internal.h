@@ -648,7 +648,7 @@ public:
 
     Module*  module()      { return module_; }
     uint64_t pc()    const { return pc_; }
-    // {Ru, Rf, Rx} (VX_DCR_KMU_NUM_REGS); 0 = every register.
+    // {Ru, Rx} (VX_DCR_KMU_NUM_REGS); 0 = every register.
     uint32_t num_regs() const { return num_regs_; }
 
     // Warps of this kernel that fit in a core's register file at once.

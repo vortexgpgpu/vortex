@@ -125,10 +125,8 @@
         `error "VX_CFG_EXT_ZFHMIN_ENABLE requires VX_CFG_EXT_F_ENABLE"
     `endif
     // FPnew NaN-boxes half results; Zhinxmin needs them sign-extended.
-    `ifdef VX_CFG_EXT_ZFINX_ENABLE
-        `ifdef VX_CFG_FPU_TYPE_FPNEW
-            `error "Zfhmin under Zfinx (Zhinxmin) is not supported with the FPnew FPU"
-        `endif
+    `ifdef VX_CFG_FPU_TYPE_FPNEW
+        `error "Zfhmin (Zhinxmin under Zfinx) is not supported with the FPnew FPU"
     `endif
 `endif
 
@@ -235,9 +233,6 @@
 
 `define USED_IREG(x) \
     `USED_REG(REG_TYPE_I, ``x, 1'b1)
-
-`define USED_FREG(x) \
-    `USED_REG(REG_TYPE_F, ``x, 1'b1)
 
 ///////////////////////////////////////////////////////////////////////////////
 

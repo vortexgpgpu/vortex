@@ -83,9 +83,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   registers, -20% to -41% at 4 x 128 (-29% to -42% with 4 slices); windows then run within 0.9% of ideal 64-bit fetch.
   *Cost:* +5.4% LUTs and +3.8% flip-flops on a 1-slice core, no added logic depth. Off without windows, so other configurations do
   not change.
-- **Zfinx (`VX_CFG_EXT_ZFINX_ENABLE`).** FP operands live in the x registers: no f registers and no FP loads, stores or moves, with
-  Zhinxmin conversions. Combined with windows, integer and FP values share up to 256 registers. *Limits:* the TCU and
-  `ldst_matrix` are not supported under Zfinx.
+- **Zfinx is the only FP model.** FP operands live in the x registers: there are no f registers and no FP loads, stores or
+  moves, and Zfhmin is Zhinxmin (conversions only). There is no F-register option. Combined with windows, integer and FP
+  values share up to 256 registers. Kernels build with `-march=rv32ima_zfinx -mabi=ilp32`, so they need ilp32 C and
+  compiler-rt libraries. The device reports the FPU as `VX_ISA_EXT_ZFINX`; `misa.F` is clear. *Limits:* the TCU,
+  `ldst_matrix` and the RTU intrinsics still name f registers and do not build; the upstream F/D ISA suites do not apply.
+  Per-kernel register counts are `{Ru, Rx}` (`VX_DCR_KMU_NUM_REGS` and the image footer); a warp's register set is its x
+  registers only.
 
 ### Changed
 

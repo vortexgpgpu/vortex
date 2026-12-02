@@ -17,7 +17,6 @@
 #include <string.h>
 #include <assert.h>
 #include <util.h>
-#include <nan_box.h>
 #include "debug.h"
 #include "core.h"
 #include "local_mem_switch.h"
@@ -137,12 +136,10 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   uint32_t elem_bytes = 1u << args.width;
   uint32_t uop_width  = args.width + 4;          // LBU=4, LHU=5
   uint32_t byte_off   = uop_index * elem_bytes;  // byte offset in dst register
-  // Bytesel: data bytes for this uop's elem + NaN-box bytes (4..7) for Float
-  // dest. The LSU is generic — it reads bytesel and shifts the loaded data
-  // into place; OpcUnit::writeback OR-merges by mask.
-  uint8_t  data_mask  = uint8_t(((1u << elem_bytes) - 1u) << byte_off);
-  bool     dst_float  = (macro_instr.get_dest_reg().type == RegType::Float);
-  uint8_t  bytesel    = data_mask | (dst_float ? 0xF0 : 0);
+  // Bytesel: data bytes for this uop's elem. The LSU is generic — it reads
+  // bytesel and shifts the loaded data into place; OpcUnit::writeback
+  // OR-merges by mask.
+  uint8_t  bytesel    = uint8_t(((1u << elem_bytes) - 1u) << byte_off);
 
   auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::LSU);
   uop_instr->set_parent_uuid(parent_uuid);
@@ -367,14 +364,11 @@ void LsuUnit::process_response_step(uint32_t b) {
 	assert(entry.count != 0);
 
 	if (entry.is_load) {
-		bool dst_float = (trace->dst_reg.type == RegType::Float);
 		uint32_t data_bytes = 1u << (entry.lsu_args.width & 0x3);
 		uint32_t data_width = 8 * data_bytes;
 		uint8_t  data_bs    = trace->dst_bytesel & 0x0F;
 		uint32_t byte_off   = (data_bs == 0 || data_bs == 0x0F) ? 0
 		                    : (uint32_t)__builtin_ctz(data_bs);
-		bool nan_box = dst_float && (data_bytes < 8);
-		bool half_float = VX_CFG_EXT_ZFHMIN_ENABLED && dst_float && (entry.lsu_args.width == 1);
 
 		for (uint32_t lane = 0; lane < lsu_rsp.mask.size(); ++lane) {
 			if (!lsu_rsp.mask.test(lane))
@@ -390,13 +384,9 @@ void LsuUnit::process_response_step(uint32_t b) {
 			case 0: // LB
 				formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
 				break;
-			case 1: // LH (raw bits for a Zfhmin Float dest, NaN-boxed below)
-				formatted = half_float ? read_data
-				                       : (uint64_t)(int64_t)sext((Word)read_data, data_width);
-				break;
-			case 2: // LW (sign-ext for Integer dest; raw bits for Float dest, NaN-boxed below)
-				formatted = dst_float ? read_data
-				                       : (uint64_t)(int64_t)sext((Word)read_data, data_width);
+			case 1: // LH
+			case 2: // LW
+				formatted = (uint64_t)(int64_t)sext((Word)read_data, data_width);
 				break;
 			case 3: // LD
 			case 4: // LBU
@@ -407,11 +397,9 @@ void LsuUnit::process_response_step(uint32_t b) {
 			default:
 				std::abort();
 			}
-			// Place at bytesel-specified position; OR-in NaN-box for Float dest.
+			// Place at the bytesel-specified position.
 			auto& dst = entry.trace->dst_data.at(lane_info.tid);
-			uint32_t box_bits = half_float ? 16 : 32;
-			dst.u64 = (formatted << (8 * byte_off))
-			        | (nan_box ? nanbox::box(0, box_bits) : 0);
+			dst.u64 = formatted << (8 * byte_off);
 		}
 	}
 	entry.count -= lsu_rsp.mask.count(); // track remaining

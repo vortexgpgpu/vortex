@@ -31,9 +31,7 @@ enum class Opcode : uint8_t {
   SYS       = 0b1110011,
   FENCE     = 0b0001111,
   AMO       = 0b0101111,
-  // F Extension
-  FL        = 0b0000111,
-  FS        = 0b0100111,
+  // F Extension (Zfinx: no FP loads or stores)
   FCI       = 0b1010011,
   FMADD     = 0b1000011,
   FMSUB     = 0b1000111,

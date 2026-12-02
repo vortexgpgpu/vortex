@@ -4,7 +4,6 @@
 // FR(n) names the test's register n. Under Zfinx the groups live in x
 // registers, so each aligned group of four maps onto one the kernel may
 // clobber (never x0-x4); a test block never uses two groups that collide.
-#ifdef VX_CFG_EXT_ZFINX_ENABLE
 #define FR(n) FR_##n
 #define FR_0  "x20"
 #define FR_1  "x21"
@@ -40,11 +39,6 @@
 #define FR_31 "x31"
 #define MV_X_F "mv"
 #define MV_F_X "mv"
-#else
-#define FR(n) "f" #n
-#define MV_X_F "fmv.x.w"
-#define MV_F_X "fmv.w.x"
-#endif
 
 // vx_flw.d/.q (custom-3 funct3 3/4, I-type like fld/flq) and vx_fsw.d/.q
 // (funct3 5/6, S-type like fsd/fsq), written as .insn so the encodings are

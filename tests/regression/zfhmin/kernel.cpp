@@ -2,15 +2,8 @@
 #include <vx_intrinsics.h>
 #include "common.h"
 
-#if __riscv_xlen == 64
-typedef uint64_t raw_t;
-#define FMV_X_RAW "fmv.x.d"
-#else
 typedef uint32_t raw_t;
-#define FMV_X_RAW "fmv.x.w"
-#endif
 
-#ifdef VX_CFG_EXT_ZFINX_ENABLE
 // Zhinxmin: FP values are raw x-register contents, halves sign-extended. There
 // are no FP loads, stores or moves, so integer ones stand in for them.
 typedef uint32_t freg_t;
@@ -31,50 +24,6 @@ static inline __attribute__((always_inline)) freg_t mv_h_x(long x) { return (fre
 static inline __attribute__((always_inline)) freg_t mv_w_x(long x) { return (freg_t)x; }
 static inline __attribute__((always_inline)) raw_t mv_x_raw(freg_t f) { return f; }
 static inline __attribute__((always_inline)) uint32_t mv_x_w(freg_t f) { return f; }
-#else
-typedef float freg_t;
-#define FC "f"
-
-static inline __attribute__((always_inline)) void store_h(uint16_t* p, freg_t h) {
-  __asm__ volatile("fsh %0, 0(%1)" :: "f"(h), "r"(p) : "memory");
-}
-
-static inline __attribute__((always_inline)) freg_t load_h(const uint16_t* p) {
-  freg_t h;
-  __asm__ volatile("flh %0, 0(%1)" : "=f"(h) : "r"(p) : "memory");
-  return h;
-}
-
-static inline __attribute__((always_inline)) long mv_x_h(freg_t h) {
-  long r;
-  __asm__ volatile("fmv.x.h %0, %1" : "=r"(r) : "f"(h));
-  return r;
-}
-
-static inline __attribute__((always_inline)) freg_t mv_h_x(long x) {
-  freg_t h;
-  __asm__ volatile("fmv.h.x %0, %1" : "=f"(h) : "r"(x));
-  return h;
-}
-
-static inline __attribute__((always_inline)) freg_t mv_w_x(long x) {
-  freg_t f;
-  __asm__ volatile("fmv.w.x %0, %1" : "=f"(f) : "r"(x));
-  return f;
-}
-
-static inline __attribute__((always_inline)) raw_t mv_x_raw(freg_t f) {
-  raw_t r;
-  __asm__ volatile(FMV_X_RAW " %0, %1" : "=r"(r) : "f"(f));
-  return r;
-}
-
-static inline __attribute__((always_inline)) uint32_t mv_x_w(freg_t f) {
-  long r;
-  __asm__ volatile("fmv.x.w %0, %1" : "=r"(r) : "f"(f));
-  return (uint32_t)r;
-}
-#endif
 
 #define CVT(insn, out, in, rm) __asm__ volatile(insn " %0, %1, " rm : "=" FC(out) : FC(in))
 

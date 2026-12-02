@@ -38,27 +38,22 @@ file of 8; the benefit at realistic DRAM latency is measured in phase 0.
 
 ### Register count
 
-The kernel's register count is `R = Rx + Rf`: `Rx` integer registers
-(x0..x(Rx-1)) and `Rf` FP registers (f0..f(Rf-1)), each rounded up to a
-multiple of 4, the default `VX_CFG_NUM_GPR_BANKS`, so the bank select stays a
-bit slice of the physical index (a configuration with more banks rounds to the
-bank count). A kernel without a count runs with `R = 64`, which is today's
-layout.
+The kernel's register count is `R = Rx` integer registers (x0..x(Rx-1)),
+rounded up to a multiple of 4, the default `VX_CFG_NUM_GPR_BANKS`, so the bank
+select stays a bit slice of the physical index (a configuration with more banks
+rounds to the bank count). FP is Zfinx: FP operands are x registers, so there is
+no separate FP count. A kernel without a count runs with every register.
 
 ### Register packing
 
 A post-link pass renames registers consistently across the whole statically
-linked kernel image so the integer registers in use are x1..x(Rx-1) and the FP
-registers in use are f0..f(Rf-1). A consistent renaming of a closed binary
-preserves its meaning, including the calling convention, so no ABI change or
-library rebuild is needed.
+linked kernel image so the registers in use are x1..x(Rx-1). A consistent
+renaming of a closed binary preserves its meaning, including the calling
+convention, so no ABI change or library rebuild is needed.
 
-FP registers are packed only in images with no tensor instructions. An image
-containing WMMA, WGMMA or TMEM_LD/TMEM_ST keeps its FP numbering. WMMA and
-WGMMA name FP registers implicitly (WMMA's `TCU_RC`, `TCU_RA`, `TCU_RB` in
-`VX_tcu_pkg.sv`; WGMMA's accumulators and register-sourced A), so such an image
-takes `Rf = 32`. TMEM_LD/TMEM_ST name a run of `n` registers from an encoded
-first register, so `Rf` counts up to the end of the longest run.
+An image containing WMMA, WGMMA or TMEM_LD/TMEM_ST is not packed and runs with
+every register: those instructions name FP operands implicitly or as runs, at x
+positions the pass does not model.
 
 Integer registers are always packed; only `x0` stays fixed. TMEM tensor-job
 instructions encode their integer operands, and registers pinned only to pick
@@ -85,13 +80,10 @@ numbers it names.
 
 ### Physical register file
 
-Integer and FP registers share one register file, as they do today: each
-operand collector has one set of banked RAMs, and a warp's region holds x0-x31
-then f0-f31, the register id's type bit being an address bit
-(`VX_opc_unit.sv`). With dynamic allocation a warp's region is `Rx` integer rows
-followed by `Rf` FP rows, so a kernel without FP (`Rf = 0`) turns the FP space
-into more warps. SimX keeps its separate integer and FP arrays as storage; only
-the row arithmetic and the capacity are modeled.
+Each operand collector has one set of banked RAMs, and a warp's region holds
+its `Rx` x registers (`VX_opc_unit.sv`), so a kernel that uses few registers
+turns the rest into more warps. Only the row arithmetic and the capacity are
+modeled in SimX.
 
 `VX_CFG_GPR_ROWS` sets the physical rows per operand collector (default
 `NUM_REGS * PER_OPC_WARPS`, today's size, so existing configurations are
@@ -139,9 +131,9 @@ fixed-stride allocator):
 
 ### Launch interface
 
-- `VX_DCR_KMU_NUM_REGS`: `{Ru, Rf, Rx}`, a byte each, set by the runtime with
-  the other KMU DCRs; reset value gives `R = 64` (and 32 uniform registers).
-  The image's footer holds the three counts in units of 4.
+- `VX_DCR_KMU_NUM_REGS`: `{Ru, Rx}`, a byte each, set by the runtime with
+  the other KMU DCRs; 0 gives every register (and 32 uniform registers).
+  The image's footer holds the two counts in units of 4.
 - `kmu_req_t` carries the counts to the dispatcher with `aligned_lmem_size`.
 - Runtime: reads each kernel's counts from the image footer.
 - `GPU_RF_CAPS` (command processor, `0x038`): rows and collectors of the

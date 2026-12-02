@@ -74,7 +74,7 @@ struct cta_csrs_t {
 };
 
 struct warp_t {
-  // Register files (ireg_file/freg_file) live in OpcUnit —
+  // The register file (ireg_file) lives in OpcUnit —
   // see operands.h / opc_unit.h for routing.
   std::stack<ipdom_entry_t>         ipdom_stack;
   ThreadMask                        tmask;

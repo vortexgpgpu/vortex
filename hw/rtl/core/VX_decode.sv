@@ -112,22 +112,12 @@ module VX_decode import
 `else
     wire fmt_supported = (funct2 == INST_FMT_S);
 `endif
-`ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-`ifdef VX_CFG_EXT_ZFINX_ENABLE
-    // Zhinxmin: H moves need f registers, so only the conversions remain.
-    wire mv_fmt_supported = fmt_supported;
-`else
-    wire mv_fmt_supported = fmt_supported || (funct2 == INST_FMT_H);
-`endif
-`else
-    wire mv_fmt_supported = fmt_supported;
-`endif
 `ifdef VX_CFG_XLEN_64
     wire icvt_int_supported = 1'b1;
 `else
     wire icvt_int_supported = ~rs2[1];
 `endif
-    // FCI: funct3 000 is FMV.X, 001 FCLASS; the other funct3 are reserved.
+    // FCI 11100: funct3 001 is FCLASS; FMV.X.W (000) and FMV.W.X (11110) do not exist under Zfinx.
     reg fci_legal;
     always @(*) begin
         case (funct5)
@@ -137,8 +127,7 @@ module VX_decode import
             5'b01000: fci_legal = fcvt_fmt_supported;
             5'b11000,
             5'b11010: fci_legal = fmt_supported && icvt_int_supported;
-            5'b11100: fci_legal = (funct3 == 3'b000) ? mv_fmt_supported : ((funct3 == 3'b001) && fmt_supported);
-            5'b11110: fci_legal = (funct3 == 3'b000) && mv_fmt_supported;
+            5'b11100: fci_legal = (funct3 == 3'b001) && fmt_supported;
             default:  fci_legal = 1'b0;
         endcase
     end
@@ -584,39 +573,25 @@ module VX_decode import
                     `USED_IREG (rd);
                 end
             end
-        `ifdef VX_CFG_EXT_F_ENABLE
-            INST_FL,
-        `endif
             INST_L: begin
                 ex_type = EX_LSU;
                 op_type = INST_OP_BITS'({1'b0, funct3});
                 op_args.lsu.is_store = 0;
-                op_args.lsu.is_float = opcode[2];
+                op_args.lsu.is_float = 0;
                 op_args.lsu.pack     = 0;
                 op_args.lsu.offset   = u_12;
                 `USED_IREG (rs1);
-            `ifdef VX_CFG_EXT_F_ENABLE
-                `USED_REG (opcode[2], rd, 1'b1);
-            `else
                 `USED_IREG (rd);
-            `endif
             end
-        `ifdef VX_CFG_EXT_F_ENABLE
-            INST_FS,
-        `endif
             INST_S: begin
                 ex_type = EX_LSU;
                 op_type = INST_OP_BITS'({1'b1, funct3});
                 op_args.lsu.is_store = 1;
-                op_args.lsu.is_float = opcode[2];
+                op_args.lsu.is_float = 0;
                 op_args.lsu.pack    = 0;
                 op_args.lsu.offset   = s_imm;
                 `USED_IREG (rs1);
-            `ifdef VX_CFG_EXT_F_ENABLE
-                `USED_REG (opcode[2], rs2, 1'b1);
-            `else
                 `USED_IREG (rs2);
-            `endif
             end
         `ifdef EXT_LDST_ANY_ENABLE
             INST_EXT4: begin
@@ -636,7 +611,7 @@ module VX_decode import
                             op_args.lsu.offset   = {u_12[11:5], mtx_ldm_code(u_12[4:0])};
                             bytesel = {XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[4:0])})};
                             `USED_IREG (rs1);
-                            `USED_FREG (rd);
+                            `USED_IREG (rd);
                         end
                     end
                     3'h2: begin
@@ -649,7 +624,7 @@ module VX_decode import
                             op_args.lsu.offset   = {s_imm[11:5], mtx_ldm_code(rd)};
                             bytesel = {XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(rd)})};
                             `USED_IREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rs2);
                         end
                     end
                 `endif
@@ -666,7 +641,7 @@ module VX_decode import
                         op_args.lsu.offset   = u_12;
                         bytesel = {XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])};
                         `USED_IREG (rs1);
-                        `USED_FREG (rd);
+                        `USED_IREG (rd);
                     end
                     3'h5, 3'h6: begin
                         ex_type = EX_LSU;
@@ -677,7 +652,7 @@ module VX_decode import
                         op_args.lsu.offset   = s_imm;
                         bytesel = {XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])};
                         `USED_IREG (rs1);
-                        `USED_FREG (rs2);
+                        `USED_IREG (rs2);
                     end
                 `endif
                     default:;
@@ -710,10 +685,10 @@ module VX_decode import
                     rd_xregs[XREG_1] = frm_is_dyn;
                     wr_xregs[XREG_0] = 1'b1;
 
-                    `USED_FREG (rd);
-                    `USED_FREG (rs1);
-                    `USED_FREG (rs2);
-                    `USED_FREG (rs3);
+                    `USED_IREG (rd);
+                    `USED_IREG (rs1);
+                    `USED_IREG (rs2);
+                    `USED_IREG (rs3);
                 end else begin
                     // Most FP operations may set exception flags
                     wr_xregs[XREG_0] = 1'b1;
@@ -725,56 +700,56 @@ module VX_decode import
                             op_type = INST_OP_BITS'({2'b00, 1'b0, funct5[1]});
                             op_args.fpu.op_mod = funct5[0]; // SUB
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b00100: begin
                             // NCP: FSGNJ=0, FSGNJN=1, FSGNJX=2
                             op_type = INST_OP_BITS'(INST_FPU_MISC);
                             op_args.fpu.frm = INST_FRM_BITS'(funct3[1:0]);
                             wr_xregs[XREG_0] = 1'b0;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b00101: begin
                             // NCP: FMIN=6, FMAX=7
                             op_type = INST_OP_BITS'(INST_FPU_MISC);
                             op_args.fpu.frm = INST_FRM_BITS'(funct3[0] ? 7 : 6);
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b01000: begin
                             // FCVT between float formats
                             op_type = INST_OP_BITS'(INST_FPU_F2F);
                             op_args.fpu.src_fmt = rs2[1:0];
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
                         end
                         5'b00011: begin
                             // FDIV
                             op_type = INST_OP_BITS'(INST_FPU_DIV);
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b01011: begin
                             // FSQRT
                             op_type = INST_OP_BITS'(INST_FPU_SQRT);
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
                         end
                         5'b10100: begin
                             // FCMP
                             op_type = INST_OP_BITS'(INST_FPU_CMP);
                             `USED_IREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b11000: begin
                             // FCVT.W.X, FCVT.WU.X
@@ -782,30 +757,22 @@ module VX_decode import
                             op_args.fpu.dst_fmt = rs2[1] ? INST_FMT_L : INST_FMT_W;
                             rd_xregs[XREG_1] = frm_is_dyn;
                             `USED_IREG (rd);
-                            `USED_FREG (rs1);
+                            `USED_IREG (rs1);
                         end
                         5'b11010: begin
                             // FCVT.X.W, FCVT.X.WU
                             op_type = (rs2[0]) ? INST_OP_BITS'(INST_FPU_U2F) : INST_OP_BITS'(INST_FPU_I2F);
                             op_args.fpu.src_fmt = rs2[1] ? INST_FMT_L : INST_FMT_W;
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
+                            `USED_IREG (rd);
                             `USED_IREG (rs1);
                         end
                         5'b11100: begin
-                            // NCP: FCLASS=3, FMV.X.W=4
+                            // NCP: FCLASS=3
                             op_type = INST_OP_BITS'(INST_FPU_MISC);
-                            op_args.fpu.frm = funct3[0] ? INST_FRM_BITS'(3) : INST_FRM_BITS'(4);
+                            op_args.fpu.frm = INST_FRM_BITS'(3);
                             wr_xregs[XREG_0] = 1'b0;
                             `USED_IREG (rd);
-                            `USED_FREG (rs1);
-                        end
-                        5'b11110: begin
-                            // NCP: FMV.W.X=5
-                            op_type = INST_OP_BITS'(INST_FPU_MISC);
-                            op_args.fpu.frm = INST_FRM_BITS'(5);
-                            wr_xregs[XREG_0] = 1'b0;
-                            `USED_FREG (rd);
                             `USED_IREG (rs1);
                         end
                         default:;
@@ -948,10 +915,10 @@ module VX_decode import
                                 rd_xregs[XREG_1] = 1'b1;
                             end
                         `endif
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
-                            `USED_FREG (rs3);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
+                            `USED_IREG (rs3);
                         end
                     end
                 `endif
@@ -964,7 +931,7 @@ module VX_decode import
                                 op_type = INST_OP_BITS'(INST_TCU_TMEM_LD);
                                 op_args.tcu.fmt_s       = rs2;
                                 op_args.tcu.a_from_smem = funct3[2];
-                                `USED_FREG (rd);
+                                `USED_IREG (rd);
                                 `USED_IREG (rs1);
                             end
                             3'h1, 3'h5: begin // TMEM_ST fs, (rs1), n: rd field = first source
@@ -972,7 +939,7 @@ module VX_decode import
                                 op_args.tcu.fmt_s       = rs2;
                                 op_args.tcu.a_from_smem = funct3[2];
                                 `USED_IREG (rs1);
-                                reg_ids[RV_RS2]  = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(rd));
+                                reg_ids[RV_RS2]  = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rd));
                                 use_regs[RV_RS2] = 1'b1;
                             end
                             3'h6: begin // TMEM_ALLOC rd, rs1: rs1 columns
@@ -1044,7 +1011,7 @@ module VX_decode import
                                 // the bytesel offset of a pack/wide/fragment access
                                 // carries its uop count: 0 → 2, 1 or 2 → 4, 3 → 8
                                 bytesel = {XLENB_W'(XLENB-1), XLENB_W'(1)};
-                                `USED_FREG (rd);
+                                `USED_IREG (rd);
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);
                             end
@@ -1055,7 +1022,7 @@ module VX_decode import
                                 op_args.lsu.is_float = 1;
                                 op_args.lsu.pack     = 2'b10;
                                 op_args.lsu.offset   = '0;
-                                `USED_FREG (rd);
+                                `USED_IREG (rd);
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);
                             end
@@ -1127,7 +1094,7 @@ module VX_decode import
                         // count rides the rs2 instruction field (e.g. x3 -> 3).
                         if (funct2 == 2'd2) begin
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_GETWF);
-                            `USED_FREG (rd);   // FP window base register
+                            `USED_IREG (rd);   // FP window base register
                         end else begin
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_GETW);
                             `USED_IREG (rd);   // GP window base register
@@ -1142,7 +1109,7 @@ module VX_decode import
                         // union: leave no field of a variant holding a stray value.
                         op_args.rtuw.count = '0;
                         `USED_IREG (rs1);  // action (ACCEPT/IGNORE/TERMINATE)
-                        `USED_FREG (rs2);  // hit distance t
+                        `USED_IREG (rs2);  // hit distance t
                         `USED_IREG (rs3);  // hit attribute
                     end
                 end
@@ -1193,8 +1160,8 @@ module VX_decode import
                     op_type = INST_OP_BITS'(INST_SFU_TFU);
                     op_args.tfu.__padding = '0;
                     op_args.tfu.fn = INST_TFU_BITS'(rs2);
-                    `USED_FREG (rd);
-                    `USED_FREG (rs1);
+                    `USED_IREG (rd);
+                    `USED_IREG (rs1);
                 end
             end
         `endif
@@ -1232,7 +1199,7 @@ module VX_decode import
         end else if (umode == 2'b01) begin
             // the uniform operand: the second source, or the only one of an
             // immediate form or a load
-            if (opcode == INST_I || opcode == INST_I_W || opcode == INST_L || opcode == INST_FL) begin
+            if (opcode == INST_I || opcode == INST_I_W || opcode == INST_L) begin
                 reg_ids[RV_RS1] = make_reg_num(REG_TYPE_U, RV_REGS_BITS'(rs1));
             end else begin
                 reg_ids[RV_RS2] = make_reg_num(REG_TYPE_U, RV_REGS_BITS'(rs2));

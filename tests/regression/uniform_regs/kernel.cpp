@@ -52,8 +52,6 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
   size_t xn = vx_xu_load(VX_U_W, 1, ARG_N);
   vx_ux_store(VX_U_W, xn, 12, RES_XLOAD * 4);
-  float fs = vx_xu_flw(1, ARG_SCALE);
-  vx_ux_fsw(fs, 12, RES_FLOAD * 4);
   vx_ux_store(VX_U_W, vx_ux_op(VX_U_SUB, 2, size_t(1)), 12, RES_SUBF * 4);
   vx_ux_store(VX_U_W, vx_ux_op(VX_U_SLTU, 5, xn), 12, RES_SLTF * 4);
 
