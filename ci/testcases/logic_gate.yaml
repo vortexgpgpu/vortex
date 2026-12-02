@@ -178,6 +178,17 @@ builds:
     -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_TF32_ENABLE
     -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
 
+# Tensor memory: the TCU at full issue width (VX_tcu_unit + VX_tcu_shared)
+# with TMEM, the TFR FEDP and FP16, 4 blocks of 8 threads.
+- id: tcuw_tmem
+  group: tensor
+  dut: tcuw
+  clock_mhz: 300
+  configs: >-
+    -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4
+    -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TMEM_ENABLE -DVX_CFG_TCU_TMEM_COLS=512
+
 # --- graphics ----------------------------------------------------------------
 
 # Ray-tracing unit: CW-BVH4 walker, box/triangle PEs, short stack.

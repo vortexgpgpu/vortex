@@ -61,6 +61,71 @@
       "watch_levels": 8
     }
   },
+  "tcuw_tmem": {
+    "clock_mhz": 300,
+    "config_hash": "20548225e1dab068",
+    "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TMEM_ENABLE -DVX_CFG_TCU_TMEM_COLS=512",
+    "dut": "tcuw",
+    "result": {
+      "bram": 32.0,
+      "build_time_s": 15,
+      "deep_endpoints": 6913,
+      "deepest_paths": [
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[0]",
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[1]",
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[2]",
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[3]",
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[4]",
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[5]",
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[6]",
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[7]",
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[8]",
+        "24  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[9]"
+      ],
+      "dsp": 257,
+      "endpoints": 65070,
+      "env": {
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT 90c5fd313",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 32
+      },
+      "ff": 63265,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 121492,
+      "lutram": 3411,
+      "max_levels": 24,
+      "pred_fmax_mhz": 267.2,
+      "risk_endpoints": 132,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "<top>": 8,
+        "tcu_shared/tmem": 18,
+        "tcu_shared/tmem/g_bank_*_g_m_*_mem": 15,
+        "tcu_shared/tmem/opq_pay": 15,
+        "tcu_shared/tmem/opq_pay/g_depth_n_dp_ram": 11,
+        "tcu_shared/wgmma/tbuf/bbuf": 17,
+        "tcu_shared/wgmma/tbuf/g_abufs_*_abuf": 9,
+        "tcu_unit/g_blocks_*_tcu_block/order_q": 11,
+        "tcu_unit/g_blocks_*_tcu_block/order_q/g_depth_n_dp_ram": 9,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core": 9,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 15,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_aln/g_merged_pipe_merged": 9,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_norm_round": 24,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/shared_mul/pipe_seam": 10,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/landq_credits": 11,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue": 11,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue/g_depth_n_dp_ram": 9,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue/pending_size": 11,
+        "tcu_unit/lane_dispatch/g_blocks_*_buf_out/g_eb2_stream_buffer": 16
+      },
+      "uram": 0,
+      "watch_endpoints": 16985,
+      "watch_levels": 8
+    }
+  },
   "tensor": {
     "clock_mhz": 250,
     "config_hash": "63a1e63bc4311d40",
