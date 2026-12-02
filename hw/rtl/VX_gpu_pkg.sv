@@ -2068,7 +2068,7 @@ package VX_gpu_pkg;
 `else
     localparam LSU_WORD_SIZE        = LSU_MEM_WORD_SIZE;
 `endif
-    localparam LSU_ADDR_WIDTH	    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(LSU_MEM_WORD_SIZE));
+    localparam LSU_ADDR_WIDTH       = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(LSU_MEM_WORD_SIZE));
     localparam LSU_MEM_BATCHES      = 1;
     localparam LSU_TAG_ID_BITS      = (`CLOG2(`VX_CFG_LSU_PENDING_SIZE) + `CLOG2(LSU_MEM_BATCHES));
     localparam LSU_TAG_WIDTH        = (UUID_WIDTH + LSU_TAG_ID_BITS);
@@ -2201,7 +2201,7 @@ package VX_gpu_pkg;
     localparam DCACHE_SECTOR_SIZE   = `VX_CFG_DCACHE_SECTOR_SIZE;
 
     // Input request size (using coalesced memory blocks)
-    localparam DCACHE_CHANNELS	    = `UP((`VX_CFG_NUM_LSU_LANES * LSU_MEM_WORD_SIZE) / DCACHE_WORD_SIZE);
+    localparam DCACHE_CHANNELS      = `UP((`VX_CFG_NUM_LSU_LANES * LSU_MEM_WORD_SIZE) / DCACHE_WORD_SIZE);
     localparam DCACHE_NUM_REQS	    = `VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS;
     localparam DCACHE_NUM_BANKS     = `VX_CFG_DCACHE_NUM_BANKS;
     localparam L1_MEM_PORTS         = `VX_CFG_L1_MEM_PORTS;
