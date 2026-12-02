@@ -127,6 +127,12 @@ public:
     const std::string& name = simobject_->name();
     char sname[100];
 
+    static_assert(VX_CFG_FETCH_BLOCK >= 1 && (VX_CFG_FETCH_BLOCK & (VX_CFG_FETCH_BLOCK - 1)) == 0
+               && 4 * VX_CFG_FETCH_BLOCK <= VX_CFG_L1_LINE_SIZE, "invalid FETCH_BLOCK");
+  #ifdef VX_CFG_EXT_C_ENABLE
+    static_assert(VX_CFG_FETCH_BLOCK == 1, "FETCH_BLOCK > 1 requires the C extension off");
+  #endif
+
     // per frontend slice: scheduler-to-fetch and fetch-to-decode latches, and the
     // icache tags of the slice's in-flight fetches
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
@@ -503,6 +509,8 @@ public:
       std::fill(holds.begin(), holds.end(), GatherHold());
     }
 
+    std::fill(fetch_blocks_.begin(), fetch_blocks_.end(), FetchBlock());
+
     std::fill(ibuf_inflight_.begin(), ibuf_inflight_.end(), 0);
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
@@ -659,6 +667,10 @@ public:
       if (ibuf_room && try_stage(decode_latch, trace, 1)) {
         uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
         std::memcpy(&trace->code, mem_rsp.data->data() + offset, sizeof(uint32_t));
+        if (VX_CFG_FETCH_BLOCK > 1) {
+          uint32_t group = offset & ~uint32_t(4 * VX_CFG_FETCH_BLOCK - 1);
+          std::memcpy(fetch_groups_.at(trace->wid).data(), mem_rsp.data->data() + group, 4 * VX_CFG_FETCH_BLOCK);
+        }
         progressed = true;
       }
     #endif
@@ -738,18 +750,59 @@ public:
 
   void decode() {
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
-      this->decode_slice(*decode_latch_.at(f));
+      if (VX_CFG_FETCH_BLOCK > 1 && fetch_blocks_.at(f).valid) {
+        this->decode_block_next(f);
+        continue;
+      }
+      this->decode_slice(f, *decode_latch_.at(f));
     }
   }
 
+  // The slice's decoder takes the next word of its fetch block's group. A full
+  // ibuffer ends the block instead of holding the slice's decode: the warp is
+  // released at the instruction it did not take, which its next fetch returns.
+  void decode_block_next(uint32_t f) {
+    auto& blk = fetch_blocks_.at(f);
+    blk.valid = false;
+    uint32_t wid = blk.wid;
+    if (ibuf_queue_full_r_.at(wid)) {
+      DT(3, simobject_->name() << " fetch-block-end: wid=" << wid << ", ibuffer full");
+      scheduler_->resume(wid);
+      return;
+    }
+    auto& warp = scheduler_->warp(wid);
+    uint64_t uuid = 0;
+  #ifndef NDEBUG
+    uuid = (uint64_t(simobject_->id() * VX_CFG_NUM_WARPS + wid) << 32) | warp.uuid++;
+  #endif
+    auto trace = trace_pool_.allocate(1);
+    new (trace) instr_trace_t(uuid);
+    trace->cid    = simobject_->id();
+    trace->wid    = wid;
+    trace->cta_id = warp.cta_csrs.cta_id;
+    trace->PC     = warp.PC;
+    trace->tmask  = warp.tmask;
+    trace->code   = fetch_groups_.at(wid).at((warp.PC / 4) % VX_CFG_FETCH_BLOCK);
+    this->pending_add(wid);
+    ++ibuf_inflight_.at(wid);
+    ++ibuf_queued_.at(wid);
+    perf_stats_.issued_warps += 1;
+    perf_stats_.issued_threads += trace->tmask.count();
+    this->decode_trace(f, trace);
+  }
+
   // One frontend slice's decoder: it feeds the issue slice of each decoded warp.
-  void decode_slice(SimPortIn<instr_trace_t*>& decode_latch) {
+  void decode_slice(uint32_t f, SimPortIn<instr_trace_t*>& decode_latch) {
     if (decode_latch.empty()) {
       return;
     }
-
     auto trace = decode_latch.peek();
+    this->decode_trace(f, trace);
+    decode_latch.pop();
+  }
 
+  void decode_trace(uint32_t f, instr_trace_t* trace) {
+    __unused (f);
     // the icache response took the buffer slot this instruction lands in
     auto& ibuffer = ibuffers_.at(trace->wid);
     assert(!ibuffer->full());
@@ -794,7 +847,16 @@ public:
     // Resume warp for non-stalling instructions (ALU, FPU);
     // stalling instructions (LSU, SFU, TCU, branches) stay suspended until commit
     if (!trace->fetch_stall) {
-      scheduler_->resume(trace->wid);
+      // a fetch block goes on with the group's next word, the warp suspended
+      bool more = (VX_CFG_FETCH_BLOCK > 1)
+               && ((trace->PC / 4) % VX_CFG_FETCH_BLOCK) != (VX_CFG_FETCH_BLOCK - 1);
+      if (more) {
+        auto& blk = fetch_blocks_.at(f);
+        blk.valid = true;
+        blk.wid   = trace->wid;
+      } else {
+        scheduler_->resume(trace->wid);
+      }
     }
 
     DT(3, simobject_->name() << "-pipeline decode: " << *trace);
@@ -802,8 +864,6 @@ public:
     // insert to ibuffer
     trace->ibuf_time = SimPlatform::instance().cycles();
     ibuffer->push(trace, 1);
-
-    decode_latch.pop();
   }
 
   void issue() {
@@ -1519,6 +1579,17 @@ private:
   std::vector<std::vector<uint32_t>> fu_credits_; // [iw][fu] in-flight dispatch credits
   std::vector<BitVector<>> fu_full_;      // [iw] credits at or past the near-full mark
   std::vector<BitVector<>> fu_full_seen_; // [iw] that flag one cycle later, as issue sees it
+
+  // A fetch block: the next instruction of the group of words a slice's last
+  // fetch returned, which decode takes while the block's warp stays suspended.
+  struct FetchBlock {
+    bool     valid = false;
+    uint32_t wid   = 0;
+  };
+  std::vector<FetchBlock> fetch_blocks_ = std::vector<FetchBlock>(VX_CFG_FETCH_WIDTH);
+  // [wid] the group of words the warp's last fetch returned (one fetch in flight per warp)
+  std::vector<std::array<uint32_t, VX_CFG_FETCH_BLOCK>> fetch_groups_ =
+    std::vector<std::array<uint32_t, VX_CFG_FETCH_BLOCK>>(VX_CFG_NUM_WARPS);
 
   std::vector<uint32_t> ibuf_inflight_;
   std::vector<bool> ibuf_full_r_;

@@ -62,6 +62,12 @@ VX_CFG_NUM_BARRIERS = 8
 VX_CFG_MAX_BAR_EVENTS = 32
 
 VX_CFG_IBUF_SIZE = 4
+# Instructions one icache fetch returns (1, 2, 4, 8 or 16, at most a line): the
+# aligned group of FETCH_BLOCK words holding the PC. Decode takes them one per
+# cycle while the warp stays suspended, and releases the warp after the last
+# one, at a stalling instruction, or when the warp's ibuffer is full. Above 1 the
+# icache word widens to 4 * FETCH_BLOCK bytes. Requires the C extension off.
+VX_CFG_FETCH_BLOCK = 1
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
 # A power of two: a warp's issue slice is the low bits of its id.
 VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"

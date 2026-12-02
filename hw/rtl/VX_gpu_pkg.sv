@@ -795,6 +795,10 @@ package VX_gpu_pkg;
     localparam FETCH_WFS_BITS  = `CLOG2(PER_FETCH_WARPS);
     localparam FETCH_WFS_W     = `UP(FETCH_WFS_BITS);
 
+    // Instructions one fetch returns: an aligned group of FETCH_BLOCK words.
+    localparam FETCH_BLOCK      = `VX_CFG_FETCH_BLOCK;
+    localparam FETCH_BLOCK_BITS = `CLOG2(FETCH_BLOCK);
+
     function automatic logic [NW_WIDTH-1:0] wfs_to_wid(
         input logic [FETCH_WFS_W-1:0] wfs,
         input logic [FETCH_FSW_W-1:0] fsw
@@ -1687,7 +1691,7 @@ package VX_gpu_pkg;
         logic [NCTA_WIDTH-1:0]  cta_id;
         logic [`VX_CFG_NUM_THREADS-1:0] tmask;
         logic [PC_BITS-1:0]     PC;
-        logic [31:0]            instr;
+        logic [FETCH_BLOCK-1:0][31:0] instr;
     `ifdef VX_CFG_EXT_C_ENABLE
         logic                   is_rvc;
     `endif
@@ -2114,7 +2118,7 @@ package VX_gpu_pkg;
     ////////////////////////// Icache Parameters //////////////////////////////
 
     // Word size in bytes
-    localparam ICACHE_WORD_SIZE	    = 4;
+    localparam ICACHE_WORD_SIZE	    = 4 * FETCH_BLOCK;
     localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
     // Block size in bytes

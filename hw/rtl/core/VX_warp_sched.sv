@@ -173,6 +173,7 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .dec_hit           (decode_sched_if.valid && (dec_lid == LID)),
             .dec_unlock        (decode_sched_if.unlock),
             .dec_fs_dirty      (decode_sched_if.fs_dirty),
+            .dec_extra         (decode_sched_if.extra),
         `ifdef VX_CFG_EXT_C_ENABLE
             .dec_is_rvc        (decode_sched_if.is_rvc),
         `endif
