@@ -77,14 +77,22 @@ int vortex::plan_sys_layout(uint64_t num_stacks, uint64_t lmem_size, bool vm, Sy
   SysLayout l;
   l.stack_hi = top;
   l.stack_lo = (top - num_stacks * ssize) & ~(page - 1);
-  l.lmem_hi  = (uint64_t(VX_MEM_LMEM_BASE_ADDR) + lmem_size + page - 1) & ~(page - 1);
+  // the LSU decodes the local-memory window by its prefix: the capacity
+  // rounded up to a power of two
+  uint64_t lmem_window = 1;
+  while (lmem_window < lmem_size)
+    lmem_window <<= 1;
+  l.lmem_hi  = (uint64_t(VX_MEM_LMEM_BASE_ADDR) + lmem_window + page - 1) & ~(page - 1);
   // The apertures are fixed; a machine whose stacks or local-memory window
   // would reach one does not fit this memory map.
   auto reaches = [&](uint64_t lo, uint64_t hi, const char* name) {
     if (!(l.stack_lo < hi && lo < l.lmem_hi))
       return 0;
+    if (l.stack_hi <= lo)
+      return fail("local-memory window [" + hex_str(l.stack_hi) + ", " + hex_str(l.lmem_hi) + ") reaches " + name
+                  + " (it fits " + std::to_string(lo - l.stack_hi) + " B)");
     const uint64_t fit = (hi <= top) ? (top - hi) / ssize : 0;
-    return fail("stack window [" + hex_str(l.stack_lo) + ", " + hex_str(l.lmem_hi) + ") reaches " + name
+    return fail("stack window [" + hex_str(l.stack_lo) + ", " + hex_str(l.stack_hi) + ") reaches " + name
                 + " (the stacks fit " + std::to_string(fit) + " hardware threads at " + std::to_string(ssize)
                 + " B; lower VX_MEM_STACK_LOG2_SIZE)");
   };
