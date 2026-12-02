@@ -22,7 +22,7 @@ Hardware extensions and fixes therefore attach at the pipeline's extension point
 | commit | `VX_commit`, `VX_commit_slice` | the commit path in `core.*` |
 | slice wiring | `VX_frontend_slice`, `VX_frontend_xbar`, `VX_compute_slice`, `VX_backend_slice` | `core.*` |
 
-The interfaces between these stages (`VX_schedule_if`, `VX_dispatch_if`, `VX_commit_if`, the `*_sched_if` family) and the packets they carry in `VX_gpu_pkg` are part of the shared pipeline.
+The interfaces between these stages (`VX_schedule_if`, `VX_dispatch_if`, `VX_commit_if`, the `*_sched_if` family) and the packets they carry in `VX_gpu_pkg` are part of the shared pipeline, including the packet-contiguity contract: an execution unit's dispatch port receives an instruction's packets back to back ([microarchitecture.md](../../designs/microarchitecture.md#vortex-pipelinedatapath)).
 
 The units every configuration shares behind dispatch (ALU, FPU, LSU, SFU, CSR, warp control, the caches and the memory interconnect) are **shared units**. An extension uses their existing ports. A change to a shared unit made for an extension follows the same rules as a change to a shared stage.
 

@@ -293,4 +293,31 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
     end
     assign dispatch_ready = ready_in;
 
+`ifdef SIMULATION
+    // The packet-contiguity contract: a block emits an instruction's packets,
+    // sop through eop, back to back.
+    for (genvar block_idx = 0; block_idx < BLOCK_SIZE; ++block_idx) begin : g_contiguity_check
+        wire out_fire = execute_if[block_idx].valid && execute_if[block_idx].ready;
+        wire [UUID_WIDTH-1:0] out_uuid = execute_if[block_idx].data.header.uuid;
+        wire [NW_WIDTH-1:0] out_wid = execute_if[block_idx].data.header.wid;
+        wire out_sop = execute_if[block_idx].data.header.sop;
+        wire out_eop = execute_if[block_idx].data.header.eop;
+        reg open_r;
+        reg [UUID_WIDTH-1:0] uuid_r;
+        reg [NW_WIDTH-1:0] wid_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                open_r <= 1'b0;
+            end else if (out_fire) begin
+                open_r <= ~out_eop;
+                uuid_r <= out_uuid;
+                wid_r  <= out_wid;
+            end
+        end
+        `RUNTIME_ASSERT(~out_fire || (out_sop ? ~open_r : (open_r && (out_uuid == uuid_r) && (out_wid == wid_r))),
+            ("broken packet contiguity: sop=%b, wid=%0d, open=%b, open_wid=%0d (#%0d, open #%0d)",
+                out_sop, out_wid, open_r, wid_r, out_uuid, uuid_r))
+    end
+`endif
+
 endmodule
