@@ -96,10 +96,12 @@ public:
 	SimPortOutArray<LsuRsp> TcuRspOut;
 #endif
 
-	// Per block: requests toward its lmem switch, and the switch's one-entry
-	// response buffer.
-	SimPortOutArray<LsuReq> mem_req_out;
-	SimPortInArray<LsuRsp> mem_rsp_in;
+  // Per block: the lanes of a request toward the data cache and toward
+  // local memory, each into its own lmem switch output buffer, and the
+  // switch's one-entry response buffer.
+  SimPortOutArray<LsuReq> dc_req_out;
+  SimPortOutArray<LsuReq> lmem_req_out;
+  SimPortInArray<LsuRsp> mem_rsp_in;
 
   // The drained level, sent whenever it changes.
   SimPortOut<bool> drained_out;
@@ -120,7 +122,12 @@ private:
 	void process_request_step(uint32_t b);
 	void send_fence_token(uint32_t b);
 
-	// Drain Inputs[b] into req_queue.
+  // Whether the switch output buffers the lanes of a request address can
+  // take it this cycle, and the request's split into them.
+  bool req_ready(uint32_t b, bool to_dc, bool to_lmem);
+  void send_req(uint32_t b, const LsuReq &req);
+
+  // Drain Inputs[b] into req_queue.
 	void ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held);
 
   struct mem_addr_size_t {

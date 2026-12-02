@@ -164,7 +164,8 @@ LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
     , TcuReqIn(this, TCU_AGU_PORTS, 2)
     , TcuRspOut(this, TCU_AGU_PORTS)
 #endif
-    , mem_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
+    , dc_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
+    , lmem_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
     , mem_rsp_in(this, VX_CFG_NUM_LSU_BLOCKS, 1)
     , drained_out(this)
     , rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
@@ -541,6 +542,48 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 #endif
 }
 
+bool LsuUnit::req_ready(uint32_t b, bool to_dc, bool to_lmem) {
+  return !(to_dc && dc_req_out[b].full()) && !(to_lmem && lmem_req_out[b].full());
+}
+
+void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
+  uint32_t num_lanes = req.mask.size();
+  LsuReq dc_req(num_lanes);
+  LsuReq lmem_req(num_lanes);
+  for (auto *part : {&dc_req, &lmem_req}) {
+    part->op = req.op;
+    part->flags = req.flags;
+    part->tids = req.tids;
+    part->tag = req.tag;
+    part->cid = req.cid;
+    part->wid = req.wid;
+    part->uuid = req.uuid;
+  }
+  for (uint32_t i = 0; i < num_lanes; ++i) {
+    if (!req.mask.test(i)) {
+      continue;
+    }
+    // An AMO whose address is Shared is executed by the LMEM bank. The RTL
+    // has no such path -- its local-memory switch drops the AMO and asserts --
+    // so the two models diverge on this op until the hardware path lands,
+    // and a Shared AMO cannot be run on FPGA.
+    auto &part = (get_addr_type(req.addrs.at(i)) == AddrType::Shared) ? lmem_req : dc_req;
+    part.mask.set(i);
+    part.addrs.at(i) = req.addrs.at(i);
+    part.data.at(i) = req.data.at(i);
+    part.byteen.at(i) = req.byteen.at(i);
+    part.amo_cmp.at(i) = req.amo_cmp.at(i);
+  }
+  if (dc_req.mask.any()) {
+    dc_req_out[b].send(dc_req);
+    DT(4, this->name() << " dc-req: " << dc_req);
+  }
+  if (lmem_req.mask.any()) {
+    lmem_req_out[b].send(lmem_req);
+    DT(4, this->name() << " lmem-req: " << lmem_req);
+  }
+}
+
 // The fence travels to the data cache as a flush token on the lanes of its
 // last packet, behind every request the block issued before it. The cache
 // answers once it has drained, flushed and invalidated, so the fence holds
@@ -548,10 +591,10 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 void LsuUnit::send_fence_token(uint32_t b) {
 	auto& state = states_.at(b);
 	// the token's lanes carry no address: it goes to the data cache
-	if (state.pending_reqs.full() || !core_->lmem_switch(b)->req_ready(true, false)) {
-		return;
-	}
-	auto trace = state.fence.trace();
+  if (state.pending_reqs.full() || !this->req_ready(b, true, false)) {
+    return;
+  }
+  auto trace = state.fence.trace();
 	uint32_t base = ((VX_CFG_NUM_THREADS - 1) / VX_CFG_NUM_LSU_LANES) * VX_CFG_NUM_LSU_LANES;
 	LsuReq lsu_req(VX_CFG_NUM_LSU_LANES);
 	lsu_req.op = MemOp::LD;
@@ -575,8 +618,8 @@ void LsuUnit::send_fence_token(uint32_t b) {
 	lsu_req.cid  = trace->cid;
 	lsu_req.wid  = trace->wid;
 	lsu_req.uuid = trace->uuid;
-	mem_req_out[b].send(lsu_req, 0);
-	DT(3, this->name() << " fence-token: " << lsu_req);
+  this->send_req(b, lsu_req);
+  DT(3, this->name() << " fence-token: " << lsu_req);
 	state.fence_token = false;
 }
 
@@ -616,8 +659,8 @@ void LsuUnit::process_request_step(uint32_t b) {
 				to_dc   |= !local;
 			}
 		}
-		if (!state.pending_reqs.full() && core_->lmem_switch(b)->req_ready(to_dc, to_lmem)) {
-			LsuReq lsu_req = meta_req;
+    if (!state.pending_reqs.full() && this->req_ready(b, to_dc, to_lmem)) {
+      LsuReq lsu_req = meta_req;
 			uint32_t count = lsu_req.mask.count();
 			std::vector<mem_addr_size_t> lane_entries(VX_CFG_NUM_LSU_LANES);
 			for (uint32_t i = 0; i < VX_CFG_NUM_LSU_LANES; ++i) {
@@ -639,13 +682,13 @@ void LsuUnit::process_request_step(uint32_t b) {
 			entry.client_tag = lsu_req.tag;
 			uint32_t tag = state.pending_reqs.allocate(std::move(entry));
 			lsu_req.tag = tag;
-			mem_req_out[b].send(lsu_req, 0);
-			DT(3, this->name() << " tcu-meta-req: " << lsu_req);
+      this->send_req(b, lsu_req);
+      DT(3, this->name() << " tcu-meta-req: " << lsu_req);
 			state.meta_reqs.pop_front();
 			state.pop_req();
 			--state.staged_reads;
-		}
-		return; // one request per cycle into the switch
+    }
+    return; // one request per cycle into the switch
 	}
 #endif
 
@@ -751,8 +794,8 @@ void LsuUnit::process_request_step(uint32_t b) {
 			to_lmem |= local;
 			to_dc   |= !local;
 		}
-		if (!core_->lmem_switch(b)->req_ready(to_dc, to_lmem))
-			return; // stall
+    if (!this->req_ready(b, to_dc, to_lmem))
+      return; // stall
 
 		// setup memory request
 		LsuReq lsu_req(VX_CFG_NUM_LSU_LANES);
@@ -840,8 +883,8 @@ void LsuUnit::process_request_step(uint32_t b) {
 		lsu_req.uuid = trace->uuid;
 
 		// send memory request
-		mem_req_out[b].send(lsu_req, 0);
-		DT(3, this->name() << " mem-req: " << lsu_req);
+    this->send_req(b, lsu_req);
+    DT(3, this->name() << " mem-req: " << lsu_req);
 
 		// update stats
 		if (is_write) {

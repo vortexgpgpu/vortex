@@ -180,11 +180,9 @@ public:
     }
 
     // The LSU ticks ahead of the coalescer, the lane adapters and the lmem
-    // switch. The switch routes a request into its output buffers in the cycle
-    // the LSU hands it over, as the RTL's combinational split does. The
-    // switch's one-entry response buffer is drained by the LSU before the
-    // coalescer or an adapter refills it, its ready being combinational in the
-    // RTL.
+    // switch. The switch's one-entry response buffer is drained by the LSU
+    // before the coalescer or an adapter refills it, its ready being
+    // combinational in the RTL.
     snprintf(sname, 100, "%s-lsu", name.c_str());
     func_units_.at((int)FUType::LSU) = SimPlatform::instance().create_object<LsuUnit>(sname, simobject_);
 
@@ -229,8 +227,12 @@ public:
     auto lsu = std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU));
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       snprintf(sname, 100, "%s-lmem_switch%d", name.c_str(), b);
-      lmem_switch_.at(b) = LocalMemSwitch::Create(sname, 1);
-      lsu->mem_req_out.at(b).bind(&lmem_switch_.at(b)->ReqIn);
+      lmem_switch_.at(b) = LocalMemSwitch::Create(sname);
+      // The LSU splits a request by address, combinationally as in the RTL,
+      // into the switch's output buffers, which a request enters in the cycle
+      // the LSU sends it and leaves the next.
+      lsu->dc_req_out.at(b).bind(&lmem_switch_.at(b)->ReqInDC, 1);
+      lsu->lmem_req_out.at(b).bind(&lmem_switch_.at(b)->ReqInLmem, 1);
       lmem_switch_.at(b)->RspOut.bind(&lsu->mem_rsp_in.at(b));
     }
 
@@ -1367,8 +1369,7 @@ public:
   }
 
   const std::shared_ptr<LocalMem>& local_mem() const { return local_mem_; }
-  const std::shared_ptr<MemCoalescer>& mem_coalescer(uint32_t idx) const { return mem_coalescers_.at(idx); }
-  const std::shared_ptr<LocalMemSwitch>& lmem_switch(uint32_t idx) const { return lmem_switch_.at(idx); }
+  const std::shared_ptr<MemCoalescer> &mem_coalescer(uint32_t idx) const { return mem_coalescers_.at(idx); }
 
 #ifdef VX_CFG_VM_ENABLE
   // Device satp (from the DCR, via Cluster::set_mmu_satp) fans out to both
@@ -1662,10 +1663,6 @@ const std::shared_ptr<LocalMem>& Core::local_mem() const {
 
 const std::shared_ptr<MemCoalescer>& Core::mem_coalescer(uint32_t idx) const {
   return impl_->mem_coalescer(idx);
-}
-
-const std::shared_ptr<LocalMemSwitch>& Core::lmem_switch(uint32_t idx) const {
-  return impl_->lmem_switch(idx);
 }
 
 #ifdef VX_CFG_VM_ENABLE

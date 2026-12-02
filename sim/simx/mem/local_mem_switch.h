@@ -21,7 +21,11 @@ class LocalMemSwitch : public SimObject<LocalMemSwitch> {
 public:
   using Ptr = std::shared_ptr<LocalMemSwitch>;
 
-  SimPortIn<LsuReq> ReqIn;
+  // The LSU's request lanes toward each output buffer: wires to ReqOutDC and
+  // ReqOutLmem. The LSU splits the request by address and checks each
+  // buffer's room on its own outputs, which is the switch's ready.
+  SimPortIn<LsuReq> ReqInDC;
+  SimPortIn<LsuReq> ReqInLmem;
   SimPortOut<LsuRsp> RspOut;
 
   SimPortOut<LsuReq> ReqOutLmem;
@@ -30,27 +34,13 @@ public:
   SimPortOut<LsuReq> ReqOutDC;
   SimPortIn<LsuRsp> RspInDC;
 
-  LocalMemSwitch(
-    const SimContext& ctx,
-    const char* name,
-    uint32_t delay
-  );
-
-  // The output buffers a request addresses can take it this cycle: to the data
-  // cache, to local memory, or both.
-  bool req_ready(bool to_dc, bool to_lmem) {
-    return ReqIn.size() == 0
-        && !(to_dc && ReqOutDC.full())
-        && !(to_lmem && ReqOutLmem.full());
-  }
+  LocalMemSwitch(const SimContext &ctx, const char *name);
 
 protected:
   void on_tick();
   bool busy() const { return false; }  // no work beyond its inputs
 
 private:
-  uint32_t delay_;
-
   friend class SimObject<LocalMemSwitch>;
 };
 

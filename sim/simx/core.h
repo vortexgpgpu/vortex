@@ -32,7 +32,6 @@ class CsrUnit;
 class TcuUnit;
 class SfuUnit;
 class LocalMem;
-class LocalMemSwitch;
 class MemCoalescer;
 
 class Core : public SimObject<Core> {
@@ -154,9 +153,6 @@ public:
 
   // Device-idle TLB invalidation (host-driven flush broadcast).
 #endif
-
-  // Used by LsuUnit to drive the per-block load/store switch.
-  const std::shared_ptr<LocalMemSwitch>& lmem_switch(uint32_t idx) const;
 
   ProcessorImpl* processor() const;
 
