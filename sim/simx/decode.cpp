@@ -1318,7 +1318,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       // sees a single fragment, submitted on the last beat.
       if ((omArgs.export_mask & 0x3) == 0x3) {
         instr->set_macro_op();
-        instr->set_wstall(true);
       }
     } break;
 #endif
@@ -1361,7 +1360,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_args(args);
         if (args.count > 1) {                      // windowed (RTU) -> macro-op
           instr->set_macro_op();
-          instr->set_wstall(true);
         }
       } break;
       case 3: { // GETW — GP twin of GETWF: read `count` contiguous integer slots.
@@ -1374,7 +1372,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_args(args);
         if (args.count > 1) {                      // windowed (RTU) -> macro-op
           instr->set_macro_op();
-          instr->set_wstall(true);
         }
       } break;
       default:
