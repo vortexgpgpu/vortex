@@ -277,6 +277,11 @@ VX_CFG_ICACHE_NUM_BANKS = "expr: pow(2, clog2($VX_CFG_FETCH_WIDTH))"
 # Merge same-line fetches from the core's slices in the same cycle into one
 # bank access; the response goes to every merged slice, each with its word.
 VX_CFG_ICACHE_READ_MERGE = 1
+# Next-line instruction prefetch: each fetch slice keeps the PF_LINES lines
+# after its last demand fetch requested, within the fetch's 4 KB page, on its
+# own icache port in cycles without a demand fetch. 0 = off. Requires the C
+# extension off.
+VX_CFG_ICACHE_PF_LINES = 0
 VX_CFG_ICACHE_LATENCY = "expr: 2 + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
 
 VX_CFG_DCACHE_SIZE = 16384

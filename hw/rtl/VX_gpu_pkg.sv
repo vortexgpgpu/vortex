@@ -2131,8 +2131,14 @@ package VX_gpu_pkg;
     // Core request tag Id bits: the warp id local to the requesting frontend slice
     localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
 
-    // Core request tag bits as VX_fetch writes them (UUID + warp id).
-    localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_TAG_ID_BITS);
+    // Lines each fetch slice prefetches past its last demand fetch.
+    localparam ICACHE_PF_LINES = `VX_CFG_ICACHE_PF_LINES;
+    // A prefetch's tag carries a bit of its own, which marks its response.
+    localparam ICACHE_PF_BITS  = (ICACHE_PF_LINES != 0) ? 1 : 0;
+
+    // Core request tag bits as VX_fetch writes them (UUID + warp id, and the
+    // prefetch bit with prefetch on).
+    localparam ICACHE_FETCH_TAG_WIDTH = (ICACHE_PF_BITS + UUID_WIDTH + ICACHE_TAG_ID_BITS);
 
     // Core request tag bits on mmu_icache_if (post-flush, pre-MMU). When
     // VM_ENABLE is on, the iMMU widens this by ICACHE_TLB_SOURCE_BITS for
