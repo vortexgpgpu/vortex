@@ -134,9 +134,6 @@ class Spec:
         # must pass the class with --perf=N): `exact` counters must match, and
         # `tolerance` counters must agree within the case tolerance.
         self.parity_counters = dict(entry.get("parity_counters", {}))
-        # The two drivers a model_parity case runs: the model, then the RTL it
-        # is checked against.
-        self.legs = list(entry.get("legs", defaults.get("legs", DEFAULT_PARITY_LEGS)))
         self.authored_drivers = ("driver" in entry) or ("drivers" in entry)
         # make-run / script fields
         self.dir = entry.get("dir", "")

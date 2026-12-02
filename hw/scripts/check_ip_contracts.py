@@ -51,6 +51,10 @@ CONFIG_LATENCIES = {
     'VX_CFG_FMA_LATENCY': ('VX_CFG_FPU_TYPE_DSP', ['xil_fma'], ['xil_fma64']),
     'VX_CFG_FDIV_LATENCY': ('VX_CFG_FPU_TYPE_DSP', ['xil_fdiv'], ['xil_fdiv64']),
     'VX_CFG_FSQRT_LATENCY': ('VX_CFG_FPU_TYPE_DSP', ['xil_fsqrt'], ['xil_fsqrt64']),
+    # an F32-only pool runs at its own core's latency at every FLEN
+    'VX_CFG_FMA_F32_LATENCY': ('VX_CFG_FPU_TYPE_DSP', ['xil_fma'], []),
+    'VX_CFG_FDIV_F32_LATENCY': ('VX_CFG_FPU_TYPE_DSP', ['xil_fdiv'], []),
+    'VX_CFG_FSQRT_F32_LATENCY': ('VX_CFG_FPU_TYPE_DSP', ['xil_fsqrt'], []),
     # The RTU's divider is F32 only.
     'VX_CFG_RTU_FDIV_LATENCY': (None, ['xil_fdiv'], []),
 }

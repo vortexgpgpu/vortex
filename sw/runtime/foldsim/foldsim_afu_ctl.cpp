@@ -64,7 +64,9 @@ public:
 private:
   size_t at(uint32_t off) const {
     const uint64_t len = bar_->getLen();
-    return size_t((base_ + off) % len);
+    if (base_ + off + 4 > len)
+      throw std::out_of_range("register offset past the BAR");
+    return size_t(base_ + off);
   }
   uint64_t base_;
   std::unique_ptr<vrtd::Session> session_;
