@@ -13,9 +13,10 @@
 // HW-private VX_config.h dependency: VM config comes from VX_types.h.
 #include <VX_types.h>
 
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
 #include <map>
+#include <mem_alloc.h>
 #include <memory>
 #include <random>
 #include <string>
@@ -23,7 +24,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <mem_alloc.h>
 #include <vm_types.h>
 
 namespace vortex {
@@ -85,7 +85,7 @@ public:
 struct SysLayout {
   uint64_t stack_lo = 0, stack_hi = 0, lmem_hi = 0;
 };
-int plan_sys_layout(uint64_t num_stacks, uint64_t lmem_size, bool vm, SysLayout* out, std::string* why);
+int plan_sys_layout(uint64_t num_stacks, uint64_t lmem_size, bool vm, SysLayout *out, std::string *why);
 
 class VMManager {
 public:
@@ -174,7 +174,7 @@ private:
 
   // Heap mapped once with superpages (VORTEX_VM_MEGAPAGE_HEAP).
   bool megapage_heap_;
-  bool trace_;   // VORTEX_VM_TRACE: print SATP and every PA->VA mapping
+  bool trace_; // VORTEX_VM_TRACE: print SATP and every PA->VA mapping
 };
 
 } // namespace vortex

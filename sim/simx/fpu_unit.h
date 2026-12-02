@@ -13,9 +13,9 @@
 
 #pragma once
 
+#include "func_unit.h"
 #include <deque>
 #include <optional>
-#include "func_unit.h"
 
 namespace vortex {
 
@@ -34,7 +34,8 @@ public:
   // The narrow datapath serves each batch at its class's PE ratio over its own
   // kFp64Lanes lanes.
   static constexpr uint32_t kFp64Lanes = (VX_CFG_NUM_FP64_LANES < VX_CFG_NUM_FPU_LANES)
-                                       ? VX_CFG_NUM_FP64_LANES : VX_CFG_NUM_FPU_LANES;
+                                             ? VX_CFG_NUM_FP64_LANES
+                                             : VX_CFG_NUM_FPU_LANES;
   static constexpr bool kFp64Split = (VX_CFG_FLEN >= 64) && (kFp64Lanes < VX_CFG_NUM_FPU_LANES);
   static constexpr uint32_t kFp64Batches = VX_CFG_NUM_FPU_LANES / kFp64Lanes;
   static_assert(VX_CFG_NUM_FPU_LANES % kFp64Lanes == 0, "FP64 lanes must divide the FPU lanes");
@@ -54,7 +55,7 @@ private:
   uint32_t latency_of(const instr_trace_t* trace) const;
 
   // The operation reads or writes an FP64 value.
-  static bool is_fp64(const instr_trace_t* trace);
+  static bool is_fp64(const instr_trace_t *trace);
 
   // Per block: batches of the FP64 operation at the input head still to issue.
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> fp64_batches_{};
@@ -63,13 +64,13 @@ private:
   // register the datapath reads and a skid slot that fills while the head
   // batch is being served, and the cycles the head batch has been served.
   struct Fp64Batch {
-    instr_trace_t* trace;
-    bool           last;
+    instr_trace_t *trace;
+    bool last;
   };
   struct Fp64Input {
     std::optional<Fp64Batch> head;
     std::optional<Fp64Batch> skid;
-    uint32_t                 served = 0;
+    uint32_t served = 0;
   };
   std::array<Fp64Input, VX_CFG_NUM_FPU_BLOCKS> fp64_in_{};
 
@@ -79,7 +80,7 @@ private:
 
   // Cycles an operation holds a datapath of `lanes` lanes: its class serves
   // them on fewer processing elements, one batch of lanes per cycle.
-  uint32_t batches_of(const instr_trace_t* trace, uint32_t lanes) const;
+  uint32_t batches_of(const instr_trace_t *trace, uint32_t lanes) const;
 
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> batch_idx_{};
 

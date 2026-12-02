@@ -67,7 +67,9 @@
 namespace {
 
 // The setups of foldsim_vmem_group_tb.sv (VG_CFG_<n>).
-struct Member { int aw, dw, mw, row0; };
+struct Member {
+  int aw, dw, mw, row0;
+};
 // The controller's AXI id bits, reads in flight, row bytes in memory (0: its
 // default) and known-zero block (log2 rows) close each setup.
 struct Cfg {
@@ -76,20 +78,20 @@ struct Cfg {
   int axi_id_w = 4, outstanding = 16, row_bytes = 0, kz_shift = 0;
 };
 const Cfg kCfgs[] = {
-  {3, 8, 7, 512, 64, 1, 0, {{6, 512, 64, 0}, {5, 64, 8, 64}, {4, 26, 1, 96}}},
-  {3, 8, 7, 512, 64, 0, 64, {{6, 512, 64, 0}, {5, 64, 8, 64}, {4, 26, 1, 96}}},
-  {2, 3, 6, 128, 16, 1, 32, {{5, 128, 16, 0}, {4, 40, 5, 32}}},
-  {4, 16, 6, 64, 1, 0, 16, {{4, 64, 1, 0}, {4, 64, 1, 16}, {3, 16, 1, 32}, {3, 8, 1, 40}}},
-  {1, 1, 8, 512, 64, 1, 64, {{6, 512, 64, 0}, {6, 512, 64, 64}, {6, 512, 64, 128}, {6, 512, 64, 192}}},
-  // FireSim's tile, packed: 16-byte rows (four to a line), a 96-bit member, a
-  // 64-line cache, known-zero blocks of 4 rows, 32 reads on 2 ids.
-  {4, 16, 7, 128, 16, 0, 64, {{6, 128, 16, 0}, {5, 96, 12, 64}, {5, 128, 16, 96}}, 1, 32, 16, 2},
-  // FireSim's DRAM banks, packed: 8-byte rows (eight to a line) of 64-bit
-  // words with byte enables, no cache, known-zero blocks of 16 rows, 64 reads
-  // on 2 ids.
-  {3, 8, 8, 64, 8, 1, 0, {{7, 64, 8, 0}, {6, 64, 8, 128}, {6, 64, 8, 192}}, 1, 64, 8, 4},
+    {3, 8, 7, 512, 64, 1, 0, {{6, 512, 64, 0}, {5, 64, 8, 64}, {4, 26, 1, 96}}},
+    {3, 8, 7, 512, 64, 0, 64, {{6, 512, 64, 0}, {5, 64, 8, 64}, {4, 26, 1, 96}}},
+    {2, 3, 6, 128, 16, 1, 32, {{5, 128, 16, 0}, {4, 40, 5, 32}}},
+    {4, 16, 6, 64, 1, 0, 16, {{4, 64, 1, 0}, {4, 64, 1, 16}, {3, 16, 1, 32}, {3, 8, 1, 40}}},
+    {1, 1, 8, 512, 64, 1, 64, {{6, 512, 64, 0}, {6, 512, 64, 64}, {6, 512, 64, 128}, {6, 512, 64, 192}}},
+    // FireSim's tile, packed: 16-byte rows (four to a line), a 96-bit member, a
+    // 64-line cache, known-zero blocks of 4 rows, 32 reads on 2 ids.
+    {4, 16, 7, 128, 16, 0, 64, {{6, 128, 16, 0}, {5, 96, 12, 64}, {5, 128, 16, 96}}, 1, 32, 16, 2},
+    // FireSim's DRAM banks, packed: 8-byte rows (eight to a line) of 64-bit
+    // words with byte enables, no cache, known-zero blocks of 16 rows, 64 reads
+    // on 2 ids.
+    {3, 8, 8, 64, 8, 1, 0, {{7, 64, 8, 0}, {6, 64, 8, 128}, {6, 64, 8, 192}}, 1, 64, 8, 4},
 };
-const Cfg& C = kCfgs[VG_CFG];
+const Cfg &C = kCfgs[VG_CFG];
 const int N = int(C.m.size());
 
 const int kAxiIdW = C.axi_id_w, kOutstanding = C.outstanding;
@@ -99,7 +101,9 @@ const int kBytes = C.dw / 8;
 const int kBeats = (C.dw + 511) / 512;
 const int kRowLog2 = [] {
   int l = C.row_bytes ? 0 : 6;
-  while ((1 << l) < (C.row_bytes ? C.row_bytes : kBytes)) ++l;
+  while ((1 << l) < (C.row_bytes ? C.row_bytes : kBytes)) {
+    ++l;
+  }
   return l;
 }();
 // Rows below 64 bytes share lines (as foldsim_vmem's test).
@@ -115,18 +119,18 @@ using Row = std::vector<uint8_t>;
 using Line = std::array<uint8_t, 64>;
 
 int failures = 0;
-const char* setup_name = "";
+const char *setup_name = "";
 uint64_t now = 0;
 
-#define CHECK(cond, ...)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      if (failures++ < 20) {                                                   \
-        printf("FAIL %s cycle %lu: ", setup_name, (unsigned long)now);         \
-        printf(__VA_ARGS__);                                                   \
-        printf("\n");                                                          \
-      }                                                                        \
-    }                                                                          \
+#define CHECK(cond, ...)                                               \
+  do {                                                                 \
+    if (!(cond)) {                                                     \
+      if (failures++ < 20) {                                           \
+        printf("FAIL %s cycle %lu: ", setup_name, (unsigned long)now); \
+        printf(__VA_ARGS__);                                           \
+        printf("\n");                                                  \
+      }                                                                \
+    }                                                                  \
   } while (0)
 
 std::mt19937_64 rng(1);
@@ -136,17 +140,21 @@ uint64_t rand_in(uint64_t lo, uint64_t hi) {
 }
 
 template <typename T>
-void put_bytes(T& port, const uint8_t* b, int n) {
+void put_bytes(T &port, const uint8_t *b, int n) {
   if constexpr (std::is_integral_v<T>) {
     uint64_t v = 0;
-    for (int i = 0; i < n && i < 8; ++i) v |= uint64_t(b[i]) << (8 * i);
+    for (int i = 0; i < n && i < 8; ++i) {
+      v |= uint64_t(b[i]) << (8 * i);
+    }
     port = T(v);
   } else {
     for (size_t w = 0; w < port.size(); ++w) {
       uint32_t v = 0;
       for (int k = 0; k < 4; ++k) {
         const size_t i = w * 4 + k;
-        if (int(i) < n) v |= uint32_t(b[i]) << (8 * k);
+        if (int(i) < n) {
+          v |= uint32_t(b[i]) << (8 * k);
+        }
       }
       port[w] = v;
     }
@@ -154,10 +162,12 @@ void put_bytes(T& port, const uint8_t* b, int n) {
 }
 
 template <typename T>
-void get_bytes(const T& port, uint8_t* b, int n) {
+void get_bytes(const T &port, uint8_t *b, int n) {
   if constexpr (std::is_integral_v<T>) {
     const uint64_t v = uint64_t(port);
-    for (int i = 0; i < n; ++i) b[i] = i < 8 ? uint8_t(v >> (8 * i)) : 0;
+    for (int i = 0; i < n; ++i) {
+      b[i] = i < 8 ? uint8_t(v >> (8 * i)) : 0;
+    }
   } else {
     for (int i = 0; i < n; ++i) {
       const size_t w = size_t(i) / 4;
@@ -168,10 +178,13 @@ void get_bytes(const T& port, uint8_t* b, int n) {
 
 // Port bits as bytes, at any width.
 template <typename T>
-void put_bits(T& port, const std::vector<bool>& bits) {
+void put_bits(T &port, const std::vector<bool> &bits) {
   std::vector<uint8_t> b((bits.size() + 7) / 8, 0);
-  for (size_t i = 0; i < bits.size(); ++i)
-    if (bits[i]) b[i / 8] |= uint8_t(1u << (i % 8));
+  for (size_t i = 0; i < bits.size(); ++i) {
+    if (bits[i]) {
+      b[i / 8] |= uint8_t(1u << (i % 8));
+    }
+  }
   put_bytes(port, b.data(), int(b.size()));
 }
 
@@ -180,7 +193,9 @@ std::set<uint64_t> g_zeroed;
 
 bool zero_at(uint64_t a) {
   auto it = g_zeroed.upper_bound(a);
-  if (it == g_zeroed.begin()) return false;
+  if (it == g_zeroed.begin()) {
+    return false;
+  }
   --it;
   return a < *it + kImageBytes;
 }
@@ -211,12 +226,21 @@ struct Hbm {
     std::vector<Line> data;
     int beat = 0;
   };
-  std::map<int, std::deque<Read>> reads;  // by id, in AR order
+  std::map<int, std::deque<Read>> reads; // by id, in AR order
   size_t n_reads = 0;
   std::deque<uint64_t> aw;
-  struct Beat { std::array<uint8_t, 64> data; uint64_t strb; bool last; };
+  struct Beat {
+    std::array<uint8_t, 64> data;
+    uint64_t strb;
+    bool last;
+  };
   std::deque<Beat> w;
-  struct Write { uint64_t addr; std::vector<Beat> beats; uint64_t apply_at, b_at; bool applied = false; };
+  struct Write {
+    uint64_t addr;
+    std::vector<Beat> beats;
+    uint64_t apply_at, b_at;
+    bool applied = false;
+  };
   std::deque<Write> writes;
   uint64_t last_apply = 0, last_b = 0;
   bool arready = false, awready = false, wready = false;
@@ -230,33 +254,42 @@ struct Hbm {
   bool w_last = false;
   uint64_t n_ar = 0, n_aw = 0;
 
-  Line& line(uint64_t a) {
+  Line &line(uint64_t a) {
     CHECK((a & 63) == 0, "line address 0x%lx", (unsigned long)a);
     auto it = mem.find(a);
     if (it == mem.end()) {
       Line l;
-      for (int i = 0; i < 64; ++i) l[i] = zero_at(a) ? 0 : init_byte(a + i);
+      for (int i = 0; i < 64; ++i) {
+        l[i] = zero_at(a) ? 0 : init_byte(a + i);
+      }
       it = mem.emplace(a, l).first;
     }
     return it->second;
   }
-  uint8_t& byte(uint64_t a) { return line(a & ~63ull)[a & 63]; }
+  uint8_t &byte(uint64_t a) { return line(a & ~63ull)[a & 63]; }
   size_t outstanding() const { return n_reads + aw.size() + w.size() + writes.size(); }
   bool busy_ahead() const {
-    for (auto& kv : reads)
-      for (auto& r : kv.second)
-        if (r.ready_at > now + 2) return true;
-    for (auto& wr : writes)
-      if (wr.b_at > now + 2) return true;
+    for (auto &kv : reads) {
+      for (auto &r : kv.second) {
+        if (r.ready_at > now + 2) {
+          return true;
+        }
+      }
+    }
+    for (auto &wr : writes) {
+      if (wr.b_at > now + 2) {
+        return true;
+      }
+    }
     return false;
   }
-  void check_addr(uint64_t a, const char* ch) {
+  void check_addr(uint64_t a, const char *ch) {
     CHECK((a & ((1ull << kAddrAlign) - 1)) == 0, "%s address 0x%lx not row aligned", ch, (unsigned long)a);
     CHECK(a >= (g_base & ~63ull) && a < g_base + kImageBytes, "%s address 0x%lx out of the image at 0x%lx", ch,
           (unsigned long)a, (unsigned long)g_base);
   }
   template <typename D>
-  void drive(D* dut) {
+  void drive(D *dut) {
     arready = chance(ready_p);
     awready = chance(ready_p);
     wready = chance(ready_p);
@@ -265,21 +298,24 @@ struct Hbm {
     dut->m_wready = wready;
     if (r_id < 0 && chance(rvalid_p)) {
       std::vector<int> ok, started;
-      for (auto& kv : reads) {
-        const Read& r = kv.second.front();
+      for (auto &kv : reads) {
+        const Read &r = kv.second.front();
         if (r.sampled && r.ready_at <= now) {
           ok.push_back(kv.first);
-          if (r.beat > 0) started.push_back(kv.first);
+          if (r.beat > 0) {
+            started.push_back(kv.first);
+          }
         }
       }
-      if (!started.empty() && !chance(interleave_p))
+      if (!started.empty() && !chance(interleave_p)) {
         r_id = started[rand_in(0, started.size() - 1)];
-      else if (!ok.empty())
+      } else if (!ok.empty()) {
         r_id = ok[rand_in(0, ok.size() - 1)];
+      }
     }
     dut->m_rvalid = r_id >= 0;
     if (r_id >= 0) {
-      const Read& r = reads.at(r_id).front();
+      const Read &r = reads.at(r_id).front();
       put_bytes(dut->m_rdata, r.data[r.beat].data(), 64);
       dut->m_rid = r_id;
       dut->m_rlast = r.beat == kBeats - 1;
@@ -292,19 +328,28 @@ struct Hbm {
     dut->m_bid = 0;
   }
   template <typename D>
-  void sample(D* dut) {
+  void sample(D *dut) {
     const bool arv = dut->m_arvalid, awv = dut->m_awvalid, wv = dut->m_wvalid;
     std::array<uint8_t, 64> wd;
     get_bytes(dut->m_wdata, wd.data(), 64);
-    if (ar_held) CHECK(arv && dut->m_araddr == ar_addr && int(dut->m_arid) == ar_id, "AR withdrawn or changed");
-    if (aw_held) CHECK(awv && dut->m_awaddr == aw_addr, "AW withdrawn or changed");
-    if (w_held)
+    if (ar_held) {
+      CHECK(arv && dut->m_araddr == ar_addr && int(dut->m_arid) == ar_id, "AR withdrawn or changed");
+    }
+    if (aw_held) {
+      CHECK(awv && dut->m_awaddr == aw_addr, "AW withdrawn or changed");
+    }
+    if (w_held) {
       CHECK(wv && wd == w_data && uint64_t(dut->m_wstrb) == w_strb && bool(dut->m_wlast) == w_last,
             "W withdrawn or changed");
+    }
     CHECK(dut->m_bready, "B not ready");
-    if (arv) CHECK(dut->m_arlen == kBeats - 1, "AR length %d", int(dut->m_arlen));
-    if (awv) CHECK(dut->m_awlen == kBeats - 1 && dut->m_awid == 0, "AW length %d id %d", int(dut->m_awlen),
-                   int(dut->m_awid));
+    if (arv) {
+      CHECK(dut->m_arlen == kBeats - 1, "AR length %d", int(dut->m_arlen));
+    }
+    if (awv) {
+      CHECK(dut->m_awlen == kBeats - 1 && dut->m_awid == 0, "AW length %d id %d", int(dut->m_awlen),
+            int(dut->m_awid));
+    }
     const bool ar_hs = arv && arready, aw_hs = awv && awready, w_hs = wv && wready;
     ar_held = arv && !arready;
     aw_held = awv && !awready;
@@ -316,15 +361,19 @@ struct Hbm {
     w_strb = dut->m_wstrb;
     w_last = dut->m_wlast;
     if (r_id >= 0 && dut->m_rready) {
-      auto& q = reads.at(r_id);
+      auto &q = reads.at(r_id);
       if (++q.front().beat == kBeats) {
         q.pop_front();
         --n_reads;
-        if (q.empty()) reads.erase(r_id);
+        if (q.empty()) {
+          reads.erase(r_id);
+        }
       }
       r_id = -1;
     }
-    if (bvalid) writes.pop_front();
+    if (bvalid) {
+      writes.pop_front();
+    }
     if (ar_hs) {
       ++n_ar;
       const int id = dut->m_arid;
@@ -342,20 +391,26 @@ struct Hbm {
       check_addr(dut->m_awaddr, "AW");
       aw.push_back(dut->m_awaddr);
     }
-    if (w_hs) w.push_back({wd, uint64_t(dut->m_wstrb), bool(dut->m_wlast)});
+    if (w_hs) {
+      w.push_back({wd, uint64_t(dut->m_wstrb), bool(dut->m_wlast)});
+    }
     while (!aw.empty() && int(w.size()) >= kBeats) {
       Write wr;
       wr.addr = aw.front();
       for (int k = 0; k < kBeats; ++k) {
-        const Beat& b = w.front();
+        const Beat &b = w.front();
         CHECK(b.last == (k == kBeats - 1), "WLAST %d on beat %d of %d", int(b.last), k, kBeats);
         int place = -1;
         for (int i = 0; i < 64; ++i) {
           const bool on = (b.strb >> i) & 1;
           if (kSub) {
             // A row of a shared line: strobes in one row's place, its bytes.
-            if (!on) continue;
-            if (place < 0) place = i >> kRowLog2;
+            if (!on) {
+              continue;
+            }
+            if (place < 0) {
+              place = i >> kRowLog2;
+            }
             CHECK(place == (i >> kRowLog2) && (i & ((1 << kRowLog2) - 1)) < kBytes, "strobe %d out of its row", i);
           } else if (k * 64 + i >= kBytes) {
             CHECK(!on, "strobe on padding byte %d", k * 64 + i);
@@ -373,22 +428,34 @@ struct Hbm {
     }
   }
   void advance() {
-    for (auto& wr : writes) {
-      if (wr.applied) continue;
-      if (wr.apply_at > now) break;
+    for (auto &wr : writes) {
+      if (wr.applied) {
+        continue;
+      }
+      if (wr.apply_at > now) {
+        break;
+      }
       for (int k = 0; k < kBeats; ++k) {
-        Line& l = line(wr.addr + 64 * k);
-        for (int i = 0; i < 64; ++i)
-          if ((wr.beats[k].strb >> i) & 1) l[i] = wr.beats[k].data[i];
+        Line &l = line(wr.addr + 64 * k);
+        for (int i = 0; i < 64; ++i) {
+          if ((wr.beats[k].strb >> i) & 1) {
+            l[i] = wr.beats[k].data[i];
+          }
+        }
       }
       wr.applied = true;
     }
-    for (auto& kv : reads)
-      for (Read& r : kv.second) {
-        if (r.sampled || r.sample_at > now) continue;
-        for (int k = 0; k < kBeats; ++k) r.data.push_back(line(r.addr + 64 * k));
+    for (auto &kv : reads) {
+      for (Read &r : kv.second) {
+        if (r.sampled || r.sample_at > now) {
+          continue;
+        }
+        for (int k = 0; k < kBeats; ++k) {
+          r.data.push_back(line(r.addr + 64 * k));
+        }
         r.sampled = true;
       }
+    }
   }
 };
 
@@ -397,28 +464,33 @@ struct Ref {
   std::map<uint64_t, Row> rows;
   Row get(uint64_t a) {
     auto it = rows.find(a);
-    if (it != rows.end()) return it->second;
+    if (it != rows.end()) {
+      return it->second;
+    }
     Row r(kBytes);
-    for (int i = 0; i < kBytes; ++i) r[i] = zero_at(a) ? 0 : init_byte(a + i);
+    for (int i = 0; i < kBytes; ++i) {
+      r[i] = zero_at(a) ? 0 : init_byte(a + i);
+    }
     return r;
   }
   // A member's write: its bytes as its mask says, its last byte's bits above
   // its width and the padding past its bytes zero (enabled).
-  void write(int m, uint64_t a, const Row& d, const std::vector<bool>& mask) {
+  void write(int m, uint64_t a, const Row &d, const std::vector<bool> &mask) {
     Row r = get(a);
     const int nb = mbytes(m), group = C.m[m].mw > 1 ? nb / C.m[m].mw : nb;
     for (int i = 0; i < kBytes; ++i) {
-      if (i >= nb)
+      if (i >= nb) {
         r[i] = 0;
-      else if (mask[i / group])
+      } else if (mask[i / group]) {
         r[i] = i == nb - 1 ? uint8_t(d[i] & last_mask(m)) : d[i];
+      }
     }
     rows[a] = r;
   }
 };
 
 struct Setup {
-  const char* name;
+  const char *name;
   uint64_t cycles;
   double p_issue, p_member, p_read, p_write, p_both, p_same, p_full;
   uint32_t hot_rows;
@@ -430,30 +502,30 @@ struct Setup {
 };
 
 const Setup kSetups[] = {
-  // name     cycles  issue member read write both same full  hot p_hot lead lat       ready rst z mv
-  {"hot",     200000, 0.9,  0.7,   0.6, 0.6,  0.4, 0.5, 0.5,  4,  0.8,  3,   20,  600, 0.7,  3, 0, 0},
-  {"wide",    200000, 0.9,  0.5,   0.7, 0.5,  0.3, 0.3, 0.5,  0,  0.0,  3,   20,  200, 0.8,  3, 0, 0},
-  {"full",    200000, 1.0,  1.0,   0.7, 0.7,  0.5, 0.5, 0.5,  8,  0.5,  0,   300, 600, 0.3,  3, 0, 0},
-  {"pairs",   200000, 0.9,  0.8,   0.2, 0.2,  0.9, 0.8, 0.4,  2,  0.9,  3,   20,  600, 0.6,  3, 0, 0},
-  {"fastmem", 200000, 1.0,  0.9,   0.6, 0.6,  0.4, 0.4, 0.5,  4,  0.7,  0,   1,   20,  1.0,  3, 0, 0},
-  {"sparse",  200000, 0.1,  0.5,   0.6, 0.6,  0.4, 0.6, 0.5,  2,  0.9,  3,   20,  600, 0.5,  3, 0, 0},
-  // Write bursts into a slow memory: every member, nearly only writes, a host cycle each, while the
-  // controller is out of room for long: the FIFOs fill to the room the simulator's lead needs.
-  {"wburst",  200000, 1.0,  1.0,   0.03, 1.0, 0.0, 0.0, 0.9,  0,  0.0,  3,   300, 600, 0.15, 3, 0, 0},
-  {"zhot",    200000, 0.9,  0.7,   0.6, 0.6,  0.4, 0.5, 0.5,  4,  0.8,  3,   20,  600, 0.7,  3, 1, 0},
-  {"zfast",   200000, 1.0,  0.9,   0.6, 0.6,  0.4, 0.4, 0.5,  4,  0.7,  0,   1,   20,  1.0,  3, 1, 0},
-  {"mhot",    200000, 0.9,  0.7,   0.6, 0.6,  0.4, 0.5, 0.5,  4,  0.8,  3,   20,  600, 0.7,  1, 0, 5},
-  {"mfull",   200000, 1.0,  1.0,   0.7, 0.7,  0.5, 0.5, 0.5,  8,  0.5,  0,   300, 600, 0.3,  1, 0, 5},
-  {"mzfast",  200000, 1.0,  0.9,   0.6, 0.6,  0.4, 0.4, 0.5,  4,  0.7,  0,   1,   20,  1.0,  1, 1, 5},
+    // name     cycles  issue member read write both same full  hot p_hot lead lat       ready rst z mv
+    {"hot", 200000, 0.9, 0.7, 0.6, 0.6, 0.4, 0.5, 0.5, 4, 0.8, 3, 20, 600, 0.7, 3, 0, 0},
+    {"wide", 200000, 0.9, 0.5, 0.7, 0.5, 0.3, 0.3, 0.5, 0, 0.0, 3, 20, 200, 0.8, 3, 0, 0},
+    {"full", 200000, 1.0, 1.0, 0.7, 0.7, 0.5, 0.5, 0.5, 8, 0.5, 0, 300, 600, 0.3, 3, 0, 0},
+    {"pairs", 200000, 0.9, 0.8, 0.2, 0.2, 0.9, 0.8, 0.4, 2, 0.9, 3, 20, 600, 0.6, 3, 0, 0},
+    {"fastmem", 200000, 1.0, 0.9, 0.6, 0.6, 0.4, 0.4, 0.5, 4, 0.7, 0, 1, 20, 1.0, 3, 0, 0},
+    {"sparse", 200000, 0.1, 0.5, 0.6, 0.6, 0.4, 0.6, 0.5, 2, 0.9, 3, 20, 600, 0.5, 3, 0, 0},
+    // Write bursts into a slow memory: every member, nearly only writes, a host cycle each, while the
+    // controller is out of room for long: the FIFOs fill to the room the simulator's lead needs.
+    {"wburst", 200000, 1.0, 1.0, 0.03, 1.0, 0.0, 0.0, 0.9, 0, 0.0, 3, 300, 600, 0.15, 3, 0, 0},
+    {"zhot", 200000, 0.9, 0.7, 0.6, 0.6, 0.4, 0.5, 0.5, 4, 0.8, 3, 20, 600, 0.7, 3, 1, 0},
+    {"zfast", 200000, 1.0, 0.9, 0.6, 0.6, 0.4, 0.4, 0.5, 4, 0.7, 0, 1, 20, 1.0, 3, 1, 0},
+    {"mhot", 200000, 0.9, 0.7, 0.6, 0.6, 0.4, 0.5, 0.5, 4, 0.8, 3, 20, 600, 0.7, 1, 0, 5},
+    {"mfull", 200000, 1.0, 1.0, 0.7, 0.7, 0.5, 0.5, 0.5, 8, 0.5, 0, 300, 600, 0.3, 1, 0, 5},
+    {"mzfast", 200000, 1.0, 0.9, 0.6, 0.6, 0.4, 0.4, 0.5, 4, 0.7, 0, 1, 20, 1.0, 1, 1, 5},
 };
 
 struct Tb {
-  Vfoldsim_vmem_group_tb* dut = nullptr;
+  Vfoldsim_vmem_group_tb *dut = nullptr;
   Hbm hbm;
   Ref ref;
-  const Setup* s = nullptr;
-  std::vector<std::vector<bool>> pending;   // [member][inst]
-  std::vector<std::vector<Row>> expect;     // [member][inst]
+  const Setup *s = nullptr;
+  std::vector<std::vector<bool>> pending; // [member][inst]
+  std::vector<std::vector<Row>> expect;   // [member][inst]
   std::vector<std::deque<uint32_t>> free_hist;
   std::vector<uint32_t> last_free;
   std::vector<int> last_taken;
@@ -472,21 +544,32 @@ struct Tb {
   }
 
   bool any_pending(uint32_t i) const {
-    for (int m = 0; m < N; ++m)
-      if (pending[m][i]) return true;
+    for (int m = 0; m < N; ++m) {
+      if (pending[m][i]) {
+        return true;
+      }
+    }
     return false;
   }
 
   bool lead_ok(int m, int n) const {
-    if (draining) return false;
-    if (s->lead == 0) return on && int(last_free[m]) >= 2 * n;
-    if (free_hist[m].size() < size_t(kLead) + 1) return false;
+    if (draining) {
+      return false;
+    }
+    if (s->lead == 0) {
+      return on && int(last_free[m]) >= 2 * n;
+    }
+    if (free_hist[m].size() < size_t(kLead) + 1) {
+      return false;
+    }
     return free_hist[m].front() >= 8u;
   }
 
   uint32_t pick_row(int m) {
     const uint32_t rows = 1u << C.m[m].aw;
-    if (s->hot_rows && chance(s->p_hot)) return uint32_t(rand_in(0, std::min(s->hot_rows, rows) - 1));
+    if (s->hot_rows && chance(s->p_hot)) {
+      return uint32_t(rand_in(0, std::min(s->hot_rows, rows) - 1));
+    }
     return uint32_t(rand_in(0, rows - 1));
   }
 
@@ -511,28 +594,42 @@ struct Tb {
     int members = 0;
     for (int m = 0; m < N; ++m) {
       wdata[m].assign(kBytes, 0);
-      for (auto& b : wdata[m]) b = uint8_t(rand_in(0, 255));  // noise above the member's bytes too
+      for (auto &b : wdata[m]) {
+        b = uint8_t(rand_in(0, 255)); // noise above the member's bytes too
+      }
       mask[m].assign(C.mw, false);
-      for (size_t k = 0; k < mask[m].size(); ++k) mask[m][k] = chance(0.5);
-      if (!go || (force < 0 && !chance(s->p_member))) continue;
+      for (size_t k = 0; k < mask[m].size(); ++k) {
+        mask[m][k] = chance(0.5);
+      }
+      if (!go || (force < 0 && !chance(s->p_member))) {
+        continue;
+      }
       if (force >= 0 || chance(s->p_both)) {
         rd[m] = wr[m] = true;
       } else {
         rd[m] = chance(s->p_read);
         wr[m] = !rd[m] && chance(s->p_write);
       }
-      if (!lead_ok(m, int(rd[m]) + int(wr[m]))) rd[m] = wr[m] = false;
-      if (rd[m]) rrow[m] = pick_row(m);
+      if (!lead_ok(m, int(rd[m]) + int(wr[m]))) {
+        rd[m] = wr[m] = false;
+      }
+      if (rd[m]) {
+        rrow[m] = pick_row(m);
+      }
       if (wr[m]) {
         wrow[m] = (rd[m] && chance(s->p_same)) ? rrow[m] : pick_row(m);
         // A whole-row enable is always on (the simulator drives it so).
         const int mw = C.m[m].mw;
         const bool full = chance(s->p_full);
-        for (int k = 0; k < mw; ++k) mask[m][k] = mw == 1 || full || chance(0.5);
+        for (int k = 0; k < mw; ++k) {
+          mask[m][k] = mw == 1 || full || chance(0.5);
+        }
       }
       members += rd[m] || wr[m];
     }
-    if (members > 1) ++n_multi;
+    if (members > 1) {
+      ++n_multi;
+    }
 
     if (toggles && zeroed && !rst && !draining && !moving_tb && chance(2e-4)) {
       zero = !zero;
@@ -571,11 +668,14 @@ struct Tb {
       const uint32_t fr = dut->free[m];
       if (!rst && !draining) {
         CHECK(fr <= kFull, "member %d: free %u above 2 (FIFO - 1)", m, fr);
-        if (!moving_tb)
+        if (!moving_tb) {
           CHECK(fr + 2 * uint32_t(last_taken[m]) >= last_free[m], "member %d: free dropped from %u to %u", m,
                 last_free[m], fr);
+        }
       }
-      if (!dut->rsp_valid[m]) continue;
+      if (!dut->rsp_valid[m]) {
+        continue;
+      }
       ++answers;
       const uint32_t ri = dut->rsp_inst;
       Row got(kBytes);
@@ -599,18 +699,30 @@ struct Tb {
 
     // The reference, in request order within a member (members are apart).
     for (int m = 0; m < N; ++m) {
-      if (!rd[m] && !wr[m]) continue;
+      if (!rd[m] && !wr[m]) {
+        continue;
+      }
       const uint64_t ra = row_addr(m, inst, rrow[m]), wa = row_addr(m, inst, wrow[m]);
       const bool rf = C.rdwf != 0;
-      if (rd[m] && (rf || !wr[m])) expect[m][inst] = ref.get(ra);
-      if (wr[m]) ref.write(m, wa, wdata[m], mask[m]);
-      if (rd[m] && !rf && wr[m]) expect[m][inst] = ref.get(ra);
-      if (moving_tb) ++lead_taken;
+      if (rd[m] && (rf || !wr[m])) {
+        expect[m][inst] = ref.get(ra);
+      }
+      if (wr[m]) {
+        ref.write(m, wa, wdata[m], mask[m]);
+      }
+      if (rd[m] && !rf && wr[m]) {
+        expect[m][inst] = ref.get(ra);
+      }
+      if (moving_tb) {
+        ++lead_taken;
+      }
       if (rd[m]) {
         ++n_reads;
         pending[m][inst] = true;
       }
-      if (wr[m]) ++n_writes;
+      if (wr[m]) {
+        ++n_writes;
+      }
     }
 
     hbm.sample(dut);
@@ -626,13 +738,17 @@ struct Tb {
     if (rst) {
       if (!draining) {
         ++n_resets;
-        if (hbm.outstanding() != 0) ++n_resets_busy;
-        for (int m = 0; m < N; ++m)
-          for (uint32_t i = 0; i < kInstances; ++i)
+        if (hbm.outstanding() != 0) {
+          ++n_resets_busy;
+        }
+        for (int m = 0; m < N; ++m) {
+          for (uint32_t i = 0; i < kInstances; ++i) {
             if (pending[m][i]) {
               pending[m][i] = false;
               ++dropped;
             }
+          }
+        }
       }
       draining = true;
     } else if (draining && all_zero) {
@@ -661,8 +777,12 @@ struct Tb {
       last_taken[m] = int(rd[m]) + int(wr[m]) > 0 ? 1 : 0;
       last_free[m] = dut->free[m];
       free_hist[m].push_back(rst || draining || !on ? 0 : last_free[m]);
-      if (free_hist[m].size() > size_t(kLead) + 1) free_hist[m].pop_front();
-      if (!draining && !rst) max_queue = std::max<uint64_t>(max_queue, uint64_t(kFull - last_free[m]) / 2);
+      if (free_hist[m].size() > size_t(kLead) + 1) {
+        free_hist[m].pop_front();
+      }
+      if (!draining && !rst) {
+        max_queue = std::max<uint64_t>(max_queue, uint64_t(kFull - last_free[m]) / 2);
+      }
     }
     ++now;
   }
@@ -671,8 +791,9 @@ struct Tb {
     moving_tb = false;
     for (int m = 0; m < N; ++m) {
       CHECK(dut->free[m] == kFull, "member %d: free %u as the move ended", m, uint32_t(dut->free[m]));
-      for (uint32_t i = 0; i < kInstances; ++i)
+      for (uint32_t i = 0; i < kInstances; ++i) {
         CHECK(!pending[m][i], "the move ended with member %d instance %u's read unanswered", m, i);
+      }
     }
     CHECK(hbm.outstanding() == 0 && hbm.r_id < 0, "the move ended with %zu transactions in HBM",
           hbm.outstanding());
@@ -681,21 +802,31 @@ struct Tb {
   }
 
   bool queued() const {
-    for (int m = 0; m < N; ++m)
-      if (last_free[m] < kFull) return true;
+    for (int m = 0; m < N; ++m) {
+      if (last_free[m] < kFull) {
+        return true;
+      }
+    }
     return false;
   }
 
   int free_instance() const {
-    for (uint32_t i = 0; i < kInstances; ++i)
-      if (!any_pending(i)) return int(i);
+    for (uint32_t i = 0; i < kInstances; ++i) {
+      if (!any_pending(i)) {
+        return int(i);
+      }
+    }
     return -1;
   }
 
   void begin_move(uint64_t to) {
     ++n_moves;
-    if (hbm.outstanding() != 0) ++n_moves_busy;
-    if (queued()) ++n_moves_queued;
+    if (hbm.outstanding() != 0) {
+      ++n_moves_busy;
+    }
+    if (queued()) {
+      ++n_moves_queued;
+    }
     move_to = to;
     moving_tb = true;
     move_pulse = true;
@@ -705,36 +836,55 @@ struct Tb {
   }
 
   void finish_move(bool clear, bool raise) {
-    for (uint64_t c = 0; moving_tb && c < 400000; ++c) cycle(false, true);
+    for (uint64_t c = 0; moving_tb && c < 400000; ++c) {
+      cycle(false, true);
+    }
     CHECK(!moving_tb, "the move never ends");
-    if (clear) host_zero(raise);
+    if (clear) {
+      host_zero(raise);
+    }
     on = true;
   }
 
   void reset_dut(int n) {
-    if (queued()) ++n_resets_queued;
+    if (queued()) {
+      ++n_resets_queued;
+    }
     zero = zeroed = false;
-    for (int i = 0; i < n; ++i) cycle(true);
+    for (int i = 0; i < n; ++i) {
+      cycle(true);
+    }
   }
 
   void quiesce() {
     for (int i = 0; i < 200000; ++i) {
       bool any = false;
-      for (uint32_t k = 0; k < kInstances; ++k) any |= any_pending(k);
+      for (uint32_t k = 0; k < kInstances; ++k) {
+        any |= any_pending(k);
+      }
       bool full = true;
-      for (int m = 0; m < N; ++m) full &= dut->free[m] == kFull;
-      if (!any && hbm.outstanding() == 0 && full && !draining && !moving_tb) break;
+      for (int m = 0; m < N; ++m) {
+        full &= dut->free[m] == kFull;
+      }
+      if (!any && hbm.outstanding() == 0 && full && !draining && !moving_tb) {
+        break;
+      }
       cycle(false, false);
     }
-    for (int i = 0; i < 8; ++i) cycle(false, false);
-    for (uint32_t k = 0; k < kInstances; ++k) CHECK(!any_pending(k), "reads never answered");
+    for (int i = 0; i < 8; ++i) {
+      cycle(false, false);
+    }
+    for (uint32_t k = 0; k < kInstances; ++k) {
+      CHECK(!any_pending(k), "reads never answered");
+    }
   }
 
   void check_image() {
-    for (auto& kv : ref.rows) {
+    for (auto &kv : ref.rows) {
       for (int j = 0; j < kRowSpan; ++j) {
         const uint8_t got = hbm.byte(kv.first + j);
-        const uint8_t want = j < kBytes ? kv.second[j] : zero_at(kv.first) ? 0 : init_byte(kv.first + j);
+        const uint8_t want = j < kBytes ? kv.second[j] : zero_at(kv.first) ? 0
+                                                                           : init_byte(kv.first + j);
         if (got != want) {
           CHECK(false, "HBM row 0x%lx byte %d: 0x%02x, want 0x%02x", (unsigned long)kv.first, j, got, want);
           return;
@@ -745,16 +895,18 @@ struct Tb {
 
   void host_zero(bool raise = true) {
     CHECK(hbm.outstanding() == 0 && !draining && !moving_tb, "the host clears the image with HBM busy");
-    for (auto it = hbm.mem.lower_bound(g_base); it != hbm.mem.end() && it->first < g_base + kImageBytes;)
+    for (auto it = hbm.mem.lower_bound(g_base); it != hbm.mem.end() && it->first < g_base + kImageBytes;) {
       it = hbm.mem.erase(it);
-    for (auto it = ref.rows.lower_bound(g_base); it != ref.rows.end() && it->first < g_base + kImageBytes;)
+    }
+    for (auto it = ref.rows.lower_bound(g_base); it != ref.rows.end() && it->first < g_base + kImageBytes;) {
       it = ref.rows.erase(it);
+    }
     g_zeroed.insert(g_base);
     zeroed = true;
     zero = raise;
   }
 
-  void start(const Setup& setup, uint64_t seed) {
+  void start(const Setup &setup, uint64_t seed) {
     s = &setup;
     setup_name = setup.name;
     rng.seed(seed);
@@ -782,30 +934,48 @@ struct Tb {
     dut->clk = 0;
     dut->eval();
     reset_dut(4);
-    while (draining) cycle(false, false);
-    if (setup.zero) host_zero();
+    while (draining) {
+      cycle(false, false);
+    }
+    if (setup.zero) {
+      host_zero();
+    }
   }
 
-  int run(const Setup& setup, uint64_t seed) {
+  int run(const Setup &setup, uint64_t seed) {
     const int before = failures;
     start(setup, seed);
     toggles = setup.zero != 0;
     std::vector<bool> events;
-    for (int k = 0; k < setup.moves / 2; ++k) events.push_back(true);
-    for (int k = 0; k < setup.resets; ++k) events.push_back(false);
-    for (int k = setup.moves / 2; k < setup.moves; ++k) events.push_back(true);
+    for (int k = 0; k < setup.moves / 2; ++k) {
+      events.push_back(true);
+    }
+    for (int k = 0; k < setup.resets; ++k) {
+      events.push_back(false);
+    }
+    for (int k = setup.moves / 2; k < setup.moves; ++k) {
+      events.push_back(true);
+    }
     std::vector<uint64_t> regions = {kBase};
     const uint64_t slice = setup.cycles / uint64_t(events.size() + 1);
     for (size_t k = 0; k <= events.size(); ++k) {
-      for (uint64_t c = 0; c < slice; ++c) cycle();
-      if (k == events.size()) break;
+      for (uint64_t c = 0; c < slice; ++c) {
+        cycle();
+      }
+      if (k == events.size()) {
+        break;
+      }
       const auto lo = hbm.lat_lo, hi = hbm.lat_hi;
       const double rp = hbm.ready_p;
       hbm.lat_lo = 200;
       hbm.lat_hi = 600;
       hbm.ready_p = 0.3;
-      for (int c = 0; c < 300; ++c) cycle();
-      for (int c = 0; c < 200000 && !hbm.busy_ahead(); ++c) cycle();
+      for (int c = 0; c < 300; ++c) {
+        cycle();
+      }
+      for (int c = 0; c < 200000 && !hbm.busy_ahead(); ++c) {
+        cycle();
+      }
       if (events[k]) {
         const uint64_t pick = rand_in(0, 2);
         uint64_t to = g_base;
@@ -823,7 +993,9 @@ struct Tb {
           cycle(false, false);
           i = free_instance();
         }
-        if (i >= 0) cycle(false, true, i);
+        if (i >= 0) {
+          cycle(false, true, i);
+        }
         begin_move(to);
         cycle(false, true, free_instance());
         finish_move(chance(setup.zero ? 0.75 : 0.4), setup.zero != 0);
@@ -835,12 +1007,18 @@ struct Tb {
           cycle(false, false);
           i = free_instance();
         }
-        if (i >= 0) cycle(false, true, i);
+        if (i >= 0) {
+          cycle(false, true, i);
+        }
         reset_dut(int(rand_in(1, 5)));
         uint64_t drain = 0;
-        while (draining && drain++ < 400000) cycle(false, false);
+        while (draining && drain++ < 400000) {
+          cycle(false, false);
+        }
         CHECK(!draining, "the drain never ends");
-        if (setup.zero && chance(0.75)) host_zero();
+        if (setup.zero && chance(0.75)) {
+          host_zero();
+        }
       }
       hbm.lat_lo = lo;
       hbm.lat_hi = hi;
@@ -848,7 +1026,9 @@ struct Tb {
     }
     quiesce();
     reset_dut(2);
-    while (draining) cycle(false, false);
+    while (draining) {
+      cycle(false, false);
+    }
     check_image();
     printf("%-8s %lu cycles: %lu reads checked of %lu, %lu writes, %lu host cycles with several members; "
            "HBM %lu AR %lu AW; a member's FIFO up to %lu; %lu resets (%lu with HBM busy, %lu with requests "
@@ -873,21 +1053,26 @@ struct Tb {
   }
 };
 
-}  // namespace
+} // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
-  const char* only = nullptr;
-  for (int i = 1; i < argc; ++i)
-    if (argv[i][0] != '+') only = argv[i];
+  const char *only = nullptr;
+  for (int i = 1; i < argc; ++i) {
+    if (argv[i][0] != '+') {
+      only = argv[i];
+    }
+  }
   printf("foldsim_vmem_group: setup %d, %d members, IW %d INSTANCES %u AW %d DW %d MW %d RDW_READ_FIRST %d "
          "CACHE_ROWS %d FIFO %d\n",
          VG_CFG, N, C.iw, kInstances, C.aw, C.dw, C.mw, C.rdwf, C.cache, kFifo);
   Tb tb;
   uint64_t seed = 1;
-  for (const auto& s : kSetups) {
+  for (const auto &s : kSetups) {
     ++seed;
-    if (only && std::strcmp(only, s.name)) continue;
+    if (only && std::strcmp(only, s.name)) {
+      continue;
+    }
     tb.run(s, seed);
   }
   if (failures != 0) {

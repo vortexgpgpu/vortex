@@ -226,7 +226,7 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
         }
       #ifdef VX_CFG_VM_ENABLE
         auto mmu_perf = core_->socket()->perf_stats().mmu;
-      #endif
+#endif
         switch (addr) {
         CSR_READ_64(VX_CSR_MPM_MEM_READS, proc_perf.mem_reads);
         CSR_READ_64(VX_CSR_MPM_MEM_WRITES, proc_perf.mem_writes);

@@ -57,8 +57,11 @@ static uint64_t init_value(uint32_t addr) {
 
 static uint64_t merge(uint64_t old, uint64_t data, uint32_t byteen) {
   uint64_t m = 0;
-  for (int i = 0; i < 8; ++i)
-    if ((byteen >> i) & 1) m |= 0xffull << (8 * i);
+  for (int i = 0; i < 8; ++i) {
+    if ((byteen >> i) & 1) {
+      m |= 0xffull << (8 * i);
+    }
+  }
   return (old & ~m) | (data & m);
 }
 
@@ -68,53 +71,89 @@ struct Requester {
   uint32_t addr = 0, byteen = 0, tag = 0;
   uint64_t data = 0;
   std::deque<uint32_t> free_tags;
-  std::map<uint32_t, uint64_t> expect;  // outstanding read tag -> data
-  std::map<uint32_t, uint64_t> view;    // this port's lines as it last wrote them
+  std::map<uint32_t, uint64_t> expect; // outstanding read tag -> data
+  std::map<uint32_t, uint64_t> view;   // this port's lines as it last wrote them
 };
 
 struct Slave {
-  struct Rd { uint32_t id; uint64_t data; uint64_t ready; };
-  struct Aw { uint32_t id; uint32_t addr; };
-  struct Wd { uint64_t data; uint32_t strb; };
-  struct Wr { uint32_t id; uint32_t addr; uint64_t data; uint32_t strb; uint64_t ready; };
+  struct Rd {
+    uint32_t id;
+    uint64_t data;
+    uint64_t ready;
+  };
+  struct Aw {
+    uint32_t id;
+    uint32_t addr;
+  };
+  struct Wd {
+    uint64_t data;
+    uint32_t strb;
+  };
+  struct Wr {
+    uint32_t id;
+    uint32_t addr;
+    uint64_t data;
+    uint32_t strb;
+    uint64_t ready;
+  };
   std::vector<Rd> reads;
   std::deque<Aw> aws;
   std::deque<Wd> ws;
   std::deque<Wr> writes;
-  bool r_valid = false; Rd r_cur{};
-  bool b_valid = false; Wr b_cur{};
+  bool r_valid = false;
+  Rd r_cur{};
+  bool b_valid = false;
+  Wr b_cur{};
 };
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   uint64_t cycles = 300000;
   uint32_t seed = 1;
-  if (argc > 1) { long v = std::strtol(argv[1], nullptr, 10); if (v > 0) cycles = v; }
-  if (argc > 2) seed = std::strtoul(argv[2], nullptr, 10);
+  if (argc > 1) {
+    long v = std::strtol(argv[1], nullptr, 10);
+    if (v > 0) {
+      cycles = v;
+    }
+  }
+  if (argc > 2) {
+    seed = std::strtoul(argv[2], nullptr, 10);
+  }
   std::mt19937 rng(seed);
   auto pct = [&](int p) { return int(rng() % 100) < p; };
 
   vl_simulator<VVX_mem_to_axi> sim;
-  std::map<uint32_t, uint64_t> mem;  // committed slave memory, by input address
+  std::map<uint32_t, uint64_t> mem; // committed slave memory, by input address
   auto mem_get = [&](uint32_t a) { auto it = mem.find(a); return it == mem.end() ? init_value(a) : it->second; };
 
   Requester req[NI];
   Slave slv[NB];
-  for (int p = 0; p < NI; ++p)
-    for (uint32_t t = 0; t < NUM_TAGS; ++t) req[p].free_tags.push_back(t);
+  for (int p = 0; p < NI; ++p) {
+    for (uint32_t t = 0; t < NUM_TAGS; ++t) {
+      req[p].free_tags.push_back(t);
+    }
+  }
 
-  for (int p = 0; p < NI; ++p) { sim->mem_req_valid[p] = 0; sim->mem_rsp_ready[p] = 0; }
+  for (int p = 0; p < NI; ++p) {
+    sim->mem_req_valid[p] = 0;
+    sim->mem_rsp_ready[p] = 0;
+  }
   for (int b = 0; b < NB; ++b) {
-    sim->m_axi_arready[b] = 0; sim->m_axi_awready[b] = 0; sim->m_axi_wready[b] = 0;
-    sim->m_axi_rvalid[b] = 0; sim->m_axi_bvalid[b] = 0;
+    sim->m_axi_arready[b] = 0;
+    sim->m_axi_awready[b] = 0;
+    sim->m_axi_wready[b] = 0;
+    sim->m_axi_rvalid[b] = 0;
+    sim->m_axi_bvalid[b] = 0;
   }
   uint64_t ticks = sim.reset(0);
 
   uint64_t n_rd = 0, n_wr = 0, n_rsp = 0, errors = 0, last_progress = 0;
   bool p_ar[NB] = {}, p_aw[NB] = {}, p_w[NB] = {};
   uint64_t p_ar_v[NB] = {}, p_aw_v[NB] = {}, p_w_v[NB] = {};
-  auto fail = [&](uint64_t c, const char* what, int i) {
-    if (errors < 16) printf("ERROR cycle %lu: %s (%d)\n", (unsigned long)c, what, i);
+  auto fail = [&](uint64_t c, const char *what, int i) {
+    if (errors < 16) {
+      printf("ERROR cycle %lu: %s (%d)\n", (unsigned long)c, what, i);
+    }
     ++errors;
   };
 
@@ -122,15 +161,15 @@ int main(int argc, char** argv) {
   uint64_t c = 0;
   for (; c < total && errors == 0; ++c) {
     const bool issue = c < cycles;
-    const int phase = (c / 3000) % 4;  // write-heavy, mixed, read-heavy, stalled responses
+    const int phase = (c / 3000) % 4; // write-heavy, mixed, read-heavy, stalled responses
     const int p_req = issue ? (phase == 2 ? 70 : 50) : 0;
-    const int p_wr  = phase == 0 ? 70 : (phase == 1 ? 35 : 10);
+    const int p_wr = phase == 0 ? 70 : (phase == 1 ? 35 : 10);
     const int p_rsp = phase == 3 ? 5 : 80;
     const int p_rdy = phase == 3 ? 90 : 60;
 
     // requesters
     for (int p = 0; p < NI; ++p) {
-      auto& r = req[p];
+      auto &r = req[p];
       if (!r.valid && pct(p_req) && !r.free_tags.empty() && r.expect.size() < MAX_OUTSTANDING) {
         uint32_t line = rng() % LINES_PER_PORT;
         uint32_t bank = rng() % NB;
@@ -152,14 +191,18 @@ int main(int argc, char** argv) {
 
     // slaves
     for (int b = 0; b < NB; ++b) {
-      auto& s = slv[b];
+      auto &s = slv[b];
       if (!s.r_valid && !s.reads.empty() && pct(phase == 3 ? 20 : 70)) {
         // the oldest read of each id is eligible; take one at random
         std::vector<size_t> cand;
         for (size_t i = 0; i < s.reads.size(); ++i) {
           bool first = true;
-          for (size_t j = 0; j < i; ++j) first &= (s.reads[j].id != s.reads[i].id);
-          if (first && s.reads[i].ready <= c) cand.push_back(i);
+          for (size_t j = 0; j < i; ++j) {
+            first &= (s.reads[j].id != s.reads[i].id);
+          }
+          if (first && s.reads[i].ready <= c) {
+            cand.push_back(i);
+          }
         }
         if (!cand.empty()) {
           size_t k = cand[rng() % cand.size()];
@@ -194,18 +237,29 @@ int main(int argc, char** argv) {
       uint64_t ar = (uint64_t(sim->m_axi_araddr[b]) << 32) | uint64_t(sim->m_axi_arid[b]);
       uint64_t aw = (uint64_t(sim->m_axi_awaddr[b]) << 32) | uint64_t(sim->m_axi_awid[b]);
       uint64_t w = sim->m_axi_wdata[b] ^ (uint64_t(sim->m_axi_wstrb[b]) << 56);
-      if (p_ar[b] && !(sim->m_axi_arvalid[b] && ar == p_ar_v[b])) fail(c, "AR dropped or changed before arready", b);
-      if (p_aw[b] && !(sim->m_axi_awvalid[b] && aw == p_aw_v[b])) fail(c, "AW dropped or changed before awready", b);
-      if (p_w[b] && !(sim->m_axi_wvalid[b] && w == p_w_v[b])) fail(c, "W dropped or changed before wready", b);
-      p_ar[b] = sim->m_axi_arvalid[b] && !sim->m_axi_arready[b]; p_ar_v[b] = ar;
-      p_aw[b] = sim->m_axi_awvalid[b] && !sim->m_axi_awready[b]; p_aw_v[b] = aw;
-      p_w[b]  = sim->m_axi_wvalid[b] && !sim->m_axi_wready[b];   p_w_v[b] = w;
-      if (sim->m_axi_arvalid[b] && sim->m_axi_arlen[b] != 0) fail(c, "burst read", b);
+      if (p_ar[b] && !(sim->m_axi_arvalid[b] && ar == p_ar_v[b])) {
+        fail(c, "AR dropped or changed before arready", b);
+      }
+      if (p_aw[b] && !(sim->m_axi_awvalid[b] && aw == p_aw_v[b])) {
+        fail(c, "AW dropped or changed before awready", b);
+      }
+      if (p_w[b] && !(sim->m_axi_wvalid[b] && w == p_w_v[b])) {
+        fail(c, "W dropped or changed before wready", b);
+      }
+      p_ar[b] = sim->m_axi_arvalid[b] && !sim->m_axi_arready[b];
+      p_ar_v[b] = ar;
+      p_aw[b] = sim->m_axi_awvalid[b] && !sim->m_axi_awready[b];
+      p_aw_v[b] = aw;
+      p_w[b] = sim->m_axi_wvalid[b] && !sim->m_axi_wready[b];
+      p_w_v[b] = w;
+      if (sim->m_axi_arvalid[b] && sim->m_axi_arlen[b] != 0) {
+        fail(c, "burst read", b);
+      }
     }
 
     // requester handshakes
     for (int p = 0; p < NI; ++p) {
-      auto& r = req[p];
+      auto &r = req[p];
       if (r.valid && sim->mem_req_ready[p]) {
         progress = true;
         if (r.rw) {
@@ -228,7 +282,9 @@ int main(int argc, char** argv) {
         if (it == r.expect.end()) {
           fail(c, "response with a tag not outstanding on port", p);
         } else {
-          if (it->second != uint64_t(sim->mem_rsp_data[p])) fail(c, "stale or wrong read data on port", p);
+          if (it->second != uint64_t(sim->mem_rsp_data[p])) {
+            fail(c, "stale or wrong read data on port", p);
+          }
           r.expect.erase(it);
           r.free_tags.push_back(tag);
           ++n_rsp;
@@ -238,7 +294,7 @@ int main(int argc, char** argv) {
 
     // slave handshakes: writes first become visible when their B is sent
     for (int b = 0; b < NB; ++b) {
-      auto& s = slv[b];
+      auto &s = slv[b];
       if (s.b_valid && sim->m_axi_bready[b]) {
         progress = true;
         mem[s.b_cur.addr] = merge(mem_get(s.b_cur.addr), s.b_cur.data, s.b_cur.strb);
@@ -252,15 +308,25 @@ int main(int argc, char** argv) {
         progress = true;
         uint32_t a = uint32_t(sim->m_axi_araddr[b]) >> 3;
         bool raw = false;
-        for (auto& w : s.writes) raw |= (w.addr == a);
-        for (auto& w : s.aws) raw |= (w.addr == a);
-        if (s.b_valid && s.b_cur.addr == a) raw = true;
-        if (raw) fail(c, "read issued while a write to its line is unacknowledged, bank", b);
+        for (auto &w : s.writes) {
+          raw |= (w.addr == a);
+        }
+        for (auto &w : s.aws) {
+          raw |= (w.addr == a);
+        }
+        if (s.b_valid && s.b_cur.addr == a) {
+          raw = true;
+        }
+        if (raw) {
+          fail(c, "read issued while a write to its line is unacknowledged, bank", b);
+        }
         s.reads.push_back({uint32_t(sim->m_axi_arid[b]), mem_get(a), c + 1 + rng() % 64});
       }
       if (sim->m_axi_awvalid[b] && sim->m_axi_awready[b]) {
         progress = true;
-        if (sim->m_axi_awlen[b] != 0) fail(c, "burst write", b);
+        if (sim->m_axi_awlen[b] != 0) {
+          fail(c, "burst write", b);
+        }
         s.aws.push_back({uint32_t(sim->m_axi_awid[b]), uint32_t(sim->m_axi_awaddr[b]) >> 3});
       }
       if (sim->m_axi_wvalid[b] && sim->m_axi_wready[b]) {
@@ -275,28 +341,41 @@ int main(int argc, char** argv) {
     }
 
     bool pending = false;
-    for (int p = 0; p < NI; ++p) pending |= req[p].valid || !req[p].expect.empty();
-    for (int b = 0; b < NB; ++b)
+    for (int p = 0; p < NI; ++p) {
+      pending |= req[p].valid || !req[p].expect.empty();
+    }
+    for (int b = 0; b < NB; ++b) {
       pending |= slv[b].r_valid || slv[b].b_valid || !slv[b].reads.empty() || !slv[b].writes.empty() || !slv[b].aws.empty() || !slv[b].ws.empty();
-    if (progress) last_progress = c;
+    }
+    if (progress) {
+      last_progress = c;
+    }
     if (pending && c - last_progress > WATCHDOG) {
       fail(c, "no progress: deadlock", 0);
-      for (int p = 0; p < NI; ++p)
+      for (int p = 0; p < NI; ++p) {
         printf("  port %d: req valid=%d rw=%d addr=%x ready=%d outstanding=%zu\n", p, req[p].valid, req[p].rw, req[p].addr,
                sim->mem_req_ready[p], req[p].expect.size());
-      for (int b = 0; b < NB; ++b)
+      }
+      for (int b = 0; b < NB; ++b) {
         printf("  bank %d: arvalid=%d awvalid=%d wvalid=%d reads=%zu writes=%zu aw=%zu w=%zu rvalid=%d bvalid=%d\n", b,
                sim->m_axi_arvalid[b], sim->m_axi_awvalid[b], sim->m_axi_wvalid[b], slv[b].reads.size(), slv[b].writes.size(),
                slv[b].aws.size(), slv[b].ws.size(), slv[b].r_valid, slv[b].b_valid);
+      }
     }
-    if (!issue && !pending) break;
+    if (!issue && !pending) {
+      break;
+    }
 
     ticks = sim.step(ticks, 2);
   }
 
   bool drained = true;
-  for (int p = 0; p < NI; ++p) drained &= !req[p].valid && req[p].expect.empty();
-  if (errors == 0 && !drained) fail(c, "not drained at the end", 0);
+  for (int p = 0; p < NI; ++p) {
+    drained &= !req[p].valid && req[p].expect.empty();
+  }
+  if (errors == 0 && !drained) {
+    fail(c, "not drained at the end", 0);
+  }
   printf("mem_to_axi NI=%d NB=%d TIDW=%d seed=%u: cycles=%lu reads=%lu writes=%lu responses=%lu errors=%lu\n%s\n",
          NI, NB, TIDW, seed, (unsigned long)c, (unsigned long)n_rd, (unsigned long)n_wr, (unsigned long)n_rsp,
          (unsigned long)errors, errors ? "FAILED" : "PASSED");

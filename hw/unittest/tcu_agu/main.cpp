@@ -19,9 +19,9 @@
 
 #include "VVX_tcu_agu_top.h"
 #include "verilated.h"
-#include <cstdio>
-#include <cstdint>
 #include <algorithm>
+#include <cstdint>
+#include <cstdio>
 #include <deque>
 #include <memory>
 #include <vector>
@@ -33,37 +33,47 @@
 #error "LSU_LANES"
 #endif
 #define BATCHES (TCU_LANES / LSU_LANES)
-#define WORD_BITS 64            // LSU word (XLEN 64)
-#define ADDR_BITS 45            // LSU word address: 48-bit memory, 8-byte words
+#define WORD_BITS 64 // LSU word (XLEN 64)
+#define ADDR_BITS 45 // LSU word address: 48-bit memory, 8-byte words
 #define RATIO (WORD_BITS / 32)
 
 double sc_time_stamp() { return 0; }
 
 static int failures = 0;
-#define CHECK(x, ...)                                                      \
-  do {                                                                     \
-    if (!(x)) {                                                            \
-      if (failures < 20) { printf("FAILED: %s: ", #x); printf(__VA_ARGS__); printf("\n"); } \
-      ++failures;                                                          \
-    }                                                                      \
+#define CHECK(x, ...)               \
+  do {                              \
+    if (!(x)) {                     \
+      if (failures < 20) {          \
+        printf("FAILED: %s: ", #x); \
+        printf(__VA_ARGS__);        \
+        printf("\n");               \
+      }                             \
+      ++failures;                   \
+    }                               \
   } while (false)
 
 // bit access to Verilator's integral and wide signals
-template <typename T> static uint64_t getb(const T& v, int lsb, int w) {
+template <typename T>
+static uint64_t getb(const T &v, int lsb, int w) {
   return (uint64_t(v) >> lsb) & ((w == 64) ? ~0ull : ((1ull << w) - 1));
 }
-template <std::size_t N> static uint64_t getb(const VlWide<N>& v, int lsb, int w) {
+template <std::size_t N>
+static uint64_t getb(const VlWide<N> &v, int lsb, int w) {
   uint64_t r = 0;
-  for (int i = 0; i < w; ++i) r |= uint64_t((v[(lsb + i) / 32] >> ((lsb + i) % 32)) & 1) << i;
+  for (int i = 0; i < w; ++i) {
+    r |= uint64_t((v[(lsb + i) / 32] >> ((lsb + i) % 32)) & 1) << i;
+  }
   return r;
 }
-template <typename T> static void setb(T& v, int lsb, int w, uint64_t x) {
+template <typename T>
+static void setb(T &v, int lsb, int w, uint64_t x) {
   T m = T(((w == 64) ? ~0ull : ((1ull << w) - 1))) << lsb;
   v = (v & ~m) | ((T(x) << lsb) & m);
 }
-template <std::size_t N> static void setb(VlWide<N>& v, int lsb, int w, uint64_t x) {
+template <std::size_t N>
+static void setb(VlWide<N> &v, int lsb, int w, uint64_t x) {
   for (int i = 0; i < w; ++i) {
-    uint32_t& word = v[(lsb + i) / 32];
+    uint32_t &word = v[(lsb + i) / 32];
     uint32_t bit = 1u << ((lsb + i) % 32);
     word = ((x >> i) & 1) ? (word | bit) : (word & ~bit);
   }
@@ -73,10 +83,21 @@ static uint32_t mem_word(uint64_t byte_addr) {
   return uint32_t(byte_addr * 2654435761u) ^ 0x5a5a0000u ^ uint32_t(byte_addr >> 7);
 }
 
-struct Req { uint64_t tag; std::vector<uint64_t> addr; uint32_t mask; };
-struct Frag { uint64_t tag; uint32_t mask; bool sop, eop; std::vector<uint64_t> data; };
+struct Req {
+  uint64_t tag;
+  std::vector<uint64_t> addr;
+  uint32_t mask;
+};
+struct Frag {
+  uint64_t tag;
+  uint32_t mask;
+  bool sop, eop;
+  std::vector<uint64_t> data;
+};
 
-enum Mode { IN_ORDER = 0, SPLIT = 1, REVERSED = 2 };
+enum Mode { IN_ORDER = 0,
+            SPLIT = 1,
+            REVERSED = 2 };
 
 static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
   auto ctx = std::make_unique<VerilatedContext>();
@@ -86,13 +107,21 @@ static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
   auto m = std::make_unique<VVX_tcu_agu_top>(ctx.get());
   auto cycle = [&]() { m->clk = 0; m->eval(); ctx->timeInc(1); m->clk = 1; m->eval(); ctx->timeInc(1); };
 
-  m->ld_valid = 0; m->req_ready = 0; m->rsp_valid = 0; m->result_ready = 0;
+  m->ld_valid = 0;
+  m->req_ready = 0;
+  m->rsp_valid = 0;
+  m->result_ready = 0;
   m->reset = 1;
-  for (int i = 0; i < 4; ++i) cycle();
+  for (int i = 0; i < 4; ++i) {
+    cycle();
+  }
   m->reset = 0;
   cycle();
 
-  m->ld_valid = 1; m->ld_wid = wid; m->ld_slot = slot; m->ld_addr = base;
+  m->ld_valid = 1;
+  m->ld_wid = wid;
+  m->ld_slot = slot;
+  m->ld_addr = base;
   m->eval();
   CHECK(m->ld_ready, "mode %d: AGU not ready", mode);
   cycle();
@@ -107,10 +136,15 @@ static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
     // response side: fragments queued in earlier cycles
     m->rsp_valid = 0;
     if (!frags.empty()) {
-      auto& f = frags.front();
-      m->rsp_valid = 1; m->rsp_mask = f.mask; m->rsp_sop = f.sop; m->rsp_eop = f.eop;
+      auto &f = frags.front();
+      m->rsp_valid = 1;
+      m->rsp_mask = f.mask;
+      m->rsp_sop = f.sop;
+      m->rsp_eop = f.eop;
       setb(m->rsp_tag, 0, 16, f.tag);
-      for (int i = 0; i < LSU_LANES; ++i) setb(m->rsp_data, i * WORD_BITS, WORD_BITS, f.data[i]);
+      for (int i = 0; i < LSU_LANES; ++i) {
+        setb(m->rsp_data, i * WORD_BITS, WORD_BITS, f.data[i]);
+      }
     }
     // request side: accept every other cycle
     m->req_ready = (t & 1);
@@ -120,14 +154,23 @@ static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
       r.tag = getb(m->req_tag, 0, 16);
       r.mask = uint32_t(getb(m->req_mask, 0, LSU_LANES));
       CHECK(!m->req_rw, "mode %d: TCU_LD request is a store", mode);
-      for (int i = 0; i < LSU_LANES; ++i) r.addr.push_back(getb(m->req_addr, i * ADDR_BITS, ADDR_BITS));
+      for (int i = 0; i < LSU_LANES; ++i) {
+        r.addr.push_back(getb(m->req_addr, i * ADDR_BITS, ADDR_BITS));
+      }
       reqs.push_back(r);
-      if (reqs.size() == BATCHES) {  // all batches out: answer them
+      if (reqs.size() == BATCHES) { // all batches out: answer them
         std::vector<Req> order = reqs;
-        if (mode == REVERSED) std::reverse(order.begin(), order.end());
-        for (auto& q : order) {
-          Frag f; f.tag = q.tag; f.sop = true; f.eop = true;
-          for (int i = 0; i < LSU_LANES; ++i) f.data.push_back(0);
+        if (mode == REVERSED) {
+          std::reverse(order.begin(), order.end());
+        }
+        for (auto &q : order) {
+          Frag f;
+          f.tag = q.tag;
+          f.sop = true;
+          f.eop = true;
+          for (int i = 0; i < LSU_LANES; ++i) {
+            f.data.push_back(0);
+          }
           for (int i = 0; i < LSU_LANES; ++i) {
             uint64_t a = q.addr[i] * 8;
             f.data[i] = uint64_t(mem_word(a)) | (uint64_t(mem_word(a + 4)) << 32);
@@ -135,9 +178,12 @@ static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
           if (mode == SPLIT) {
             uint32_t lo = (1u << (LSU_LANES / 2)) - 1;
             Frag a = f, b = f;
-            a.mask = q.mask & lo; a.eop = false;
-            b.mask = q.mask & ~lo; b.sop = false;
-            frags.push_back(a); frags.push_back(b);
+            a.mask = q.mask & lo;
+            a.eop = false;
+            b.mask = q.mask & ~lo;
+            b.sop = false;
+            frags.push_back(a);
+            frags.push_back(b);
           } else {
             f.mask = q.mask;
             frags.push_back(f);
@@ -151,7 +197,9 @@ static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
       CHECK(m->meta_wr_wid == wid && m->meta_wr_idx == slot, "mode %d: write to wid %u slot %u", mode,
             (unsigned)m->meta_wr_wid, (unsigned)m->meta_wr_idx);
       for (int l = 0; l < TCU_LANES; ++l) {
-        if (!getb(m->meta_wr_mask, l, 1)) continue;
+        if (!getb(m->meta_wr_mask, l, 1)) {
+          continue;
+        }
         ++written[l];
         uint32_t got = uint32_t(getb(m->meta_wr_data, l * 32, 32));
         CHECK(got == mem_word(base + 4ull * l), "mode %d: lane %d got 0x%08x, expected 0x%08x", mode, l, got,
@@ -161,13 +209,18 @@ static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
     if (m->result_valid) {
       result = true;
       CHECK(m->result_wid == wid, "mode %d: result wid %u", mode, (unsigned)m->result_wid);
-      for (int l = 0; l < TCU_LANES; ++l)
+      for (int l = 0; l < TCU_LANES; ++l) {
         CHECK(written[l] == 1, "mode %d: result released with lane %d written %d times", mode, l, written[l]);
+      }
     }
     bool rsp_fire = m->rsp_valid && m->rsp_ready;
     cycle();
-    if (rsp_fire) frags.pop_front();
-    if (m->rsp_valid && !m->rsp_ready) ++stall;
+    if (rsp_fire) {
+      frags.pop_front();
+    }
+    if (m->rsp_valid && !m->rsp_ready) {
+      ++stall;
+    }
   }
   CHECK(result, "mode %d: no result", mode);
   CHECK(reqs.size() == BATCHES, "mode %d: %zu requests, expected %d", mode, reqs.size(), BATCHES);
@@ -189,7 +242,7 @@ static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
   m->final();
 }
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   for (int mode = 0; mode < 3; ++mode) {
     run(mode, 3, 7, 0x80001000ull);

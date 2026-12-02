@@ -14,8 +14,8 @@
 
 using namespace vortex;
 
-Mmu::Mmu(const SimContext& ctx,
-         const char* name,
+Mmu::Mmu(const SimContext &ctx,
+         const char *name,
          uint32_t num_ports,
          uint32_t tlb_size,
          uint32_t client_id,
@@ -23,27 +23,26 @@ Mmu::Mmu(const SimContext& ctx,
          bool rsp_reg,
          bool write_enable,
          bool always_join)
-  : SimObject(ctx, name)
-  , ReqIn(this, num_ports, REQ_IN_SIZE)
-  , RspOut(this, num_ports)
-  , ReqOut(this, num_ports)
-  , RspIn(this, num_ports, 2)
-  , TlbMissOut(this)
-  , TlbFillIn(this)
-  , num_ports_(num_ports)
-  , client_id_(client_id)
-  , exec_side_(exec_side)
-  , rsp_reg_(rsp_reg)
-  , write_enable_(write_enable)
-  , always_join_(always_join)
-  , reserved_port_(num_ports)
-  , tlb_(tlb_size)
-  , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
-  , replay_(num_ports)
-  , fault_rsp_(num_ports)
-  , pf_slot_(num_ports)
-{
-  for (auto& in : ReqIn) {
+    : SimObject(ctx, name)
+    , ReqIn(this, num_ports, REQ_IN_SIZE)
+    , RspOut(this, num_ports)
+    , ReqOut(this, num_ports)
+    , RspIn(this, num_ports, 2)
+    , TlbMissOut(this)
+    , TlbFillIn(this)
+    , num_ports_(num_ports)
+    , client_id_(client_id)
+    , exec_side_(exec_side)
+    , rsp_reg_(rsp_reg)
+    , write_enable_(write_enable)
+    , always_join_(always_join)
+    , reserved_port_(num_ports)
+    , tlb_(tlb_size)
+    , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
+    , replay_(num_ports)
+    , fault_rsp_(num_ports)
+    , pf_slot_(num_ports) {
+  for (auto &in : ReqIn) {
     in.set_registered_ready(true);
   }
 }
@@ -80,7 +79,7 @@ void Mmu::set_satp(uint64_t satp) {
     return;
   }
   satp_ = std::make_unique<SATP_t>(satp);
-  tlb_.flush();  // sfence.vma
+  tlb_.flush(); // sfence.vma
 }
 
 bool Mmu::empty() const {

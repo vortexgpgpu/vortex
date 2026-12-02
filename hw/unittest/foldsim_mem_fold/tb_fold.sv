@@ -33,16 +33,24 @@ module axi_mem #(parameter DATA_W = 512) (
       end
       if (awvalid && wvalid) begin
         bit [DATA_W-1:0] old = mem.exists(awaddr >> 6) ? mem[awaddr >> 6] : '0;
-        for (int b = 0; b < DATA_W / 8; b++) if (wstrb[b]) old[b*8 +: 8] = wdata[b*8 +: 8];
+        for (int b = 0; b < DATA_W / 8; b++) begin
+          if (wstrb[b]) begin
+            old[b*8 +: 8] = wdata[b*8 +: 8];
+          end
+        end
         mem[awaddr >> 6] = old;
         bd.push_back(int'(cyc) + 1 + ($urandom % lat));
       end
-      if (rvalid && rready) rvalid <= 0;
+      if (rvalid && rready) begin
+        rvalid <= 0;
+      end
       if ((!rvalid || rready) && aq.size() != 0 && ad[0] <= int'(cyc)) begin
         rvalid <= 1; rdata <= at_ar ? dq[0] : mem.exists(aq[0]) ? mem[aq[0]] : '0;
         void'(aq.pop_front()); void'(ad.pop_front()); void'(dq.pop_front());
       end
-      if (bvalid && bready) bvalid <= 0;
+      if (bvalid && bready) begin
+        bvalid <= 0;
+      end
       if ((!bvalid || bready) && bd.size() != 0 && bd[0] <= int'(cyc)) begin bvalid <= 1; void'(bd.pop_front()); end
     end
   end
@@ -78,9 +86,15 @@ module tb;
     end
   end
   initial begin
-    if (!$value$plusargs("n=%d", n)) n = 200;
-    if (!$value$plusargs("lat=%d", lat)) lat = 20;
-    if ($value$plusargs("mode=%s", ms)) mode = (ms == "one") ? 1 : (ms == "all") ? 2 : (ms == "rows") ? 3 : 0;
+    if (!$value$plusargs("n=%d", n)) begin
+      n = 200;
+    end
+    if (!$value$plusargs("lat=%d", lat)) begin
+      lat = 20;
+    end
+    if ($value$plusargs("mode=%s", ms)) begin
+      mode = (ms == "one") ? 1 : (ms == "all") ? 2 : (ms == "rows") ? 3 : 0;
+    end
   end
 
   // Port p's record k, the same for both.
@@ -97,13 +111,17 @@ module tb;
     bit wr = act && (mode == 2 ? 1'b1 : (h(p, k, 2) % 100 < 30));
     logic [63:0] blk = (mode == 3) ? 64'(h(p, k, 3) % 8) : 64'(h(p, k, 3) % 4096);
     logic [63:0] ra = (((blk << CW) | 64'(p)) << 6), wa = ((((64'(h(p, k, 4) % 4096)) << CW) | 64'(p)) << 6);
-    if (mode == 3) wa = (((64'(h(p, k, 4) % 8) << CW) | 64'(p)) << 6);
+    if (mode == 3) begin
+      wa = (((64'(h(p, k, 4) % 8) << CW) | 64'(p)) << 6);
+    end
     r[o +: 1] = wr; o += 1;                          // awvalid
     r[o +: ADDR_W] = wa; o += ADDR_W;                // awaddr
     r[o +: ID_W] = ID_W'(h(p, k, 5) % 4); o += ID_W; // awid
     o += 8;                                          // awlen 0
     r[o +: 1] = wr; o += 1;                          // wvalid
-    for (int w = 0; w < DATA_W / 32; w++) r[o + w * 32 +: 32] = h(p, k, 100 + w);
+    for (int w = 0; w < DATA_W / 32; w++) begin
+      r[o + w * 32 +: 32] = h(p, k, 100 + w);
+    end
     o += DATA_W;                                     // wdata
     r[o +: DATA_W / 8] = {(DATA_W / 8){1'b1}}; o += DATA_W / 8;  // wstrb
     r[o +: 1] = 1'b1; o += 1;                        // wlast
@@ -148,48 +166,81 @@ module tb;
   int kq [PORTS][QF]; int ks [PORTS][SF];
   bit [QF-1:0] gq [PORTS]; bit [SF-1:0] gs [PORTS];
   logic [RSP_W-1:0] asm_ [PORTS][int]; int asm_n [PORTS][int];
-  function automatic int qlo(input int f); int o = 0; for (int j = 0; j < f; j++) o += `FMR_REQ_W(j); return o; endfunction
-  function automatic int slo(input int f); int o = 0; for (int j = 0; j < f; j++) o += `FMR_RSP_W(j); return o; endfunction
-  always_comb
+  function automatic int qlo(input int f);
+    int o = 0;
+    for (int j = 0; j < f; j++) begin
+      o += `FMR_REQ_W(j);
+    end
+    return o;
+  endfunction
+  function automatic int slo(input int f);
+    int o = 0;
+    for (int j = 0; j < f; j++) begin
+      o += `FMR_RSP_W(j);
+    end
+    return o;
+  endfunction
+  always_comb begin
     for (int p = 0; p < PORTS; p++) begin
       for (int f = 0; f < QF; f++) begin
         sq_valid[p * QF + f] = gq[p][f] && kq[p][f] < n;
         if (f < QF - 1) begin
           automatic logic [REQ_W-1:0] r = rec(p, kq[p][f]);
-          for (int b = qlo(f); b < qlo(f + 1); b++) sq_bits[p * REQ_W + b] = r[b];
+          for (int b = qlo(f); b < qlo(f + 1); b++) begin
+            sq_bits[p * REQ_W + b] = r[b];
+          end
         end
       end
       sq_treset[p] = kq[p][QF - 1] < 2;
-      for (int f = 0; f < SF; f++) ss_ready[p * SF + f] = gs[p][f];
+      for (int f = 0; f < SF; f++) begin
+        ss_ready[p * SF + f] = gs[p][f];
+      end
     end
+  end
   always @(posedge clk) begin
     for (int p = 0; p < PORTS; p++) begin
-      for (int f = 0; f < QF; f++) gq[p][f] <= ($urandom % 4) != 0;
-      for (int f = 0; f < SF; f++) gs[p][f] <= ($urandom % 4) != 0;
+      for (int f = 0; f < QF; f++) begin
+        gq[p][f] <= ($urandom % 4) != 0;
+      end
+      for (int f = 0; f < SF; f++) begin
+        gs[p][f] <= ($urandom % 4) != 0;
+      end
     end
     if (reset) begin
       for (int p = 0; p < PORTS; p++) begin
-        f_k[p] <= 0; for (int f = 0; f < QF; f++) kq[p][f] <= 0; for (int f = 0; f < SF; f++) ks[p][f] <= 0;
+        f_k[p] <= 0;
+        for (int f = 0; f < QF; f++) begin
+          kq[p][f] <= 0;
+        end
+        for (int f = 0; f < SF; f++) begin
+          ks[p][f] <= 0;
+        end
       end
-    end else
+    end else begin
       for (int p = 0; p < PORTS; p++) begin
         automatic int m = n;
         for (int f = 0; f < QF; f++) begin
-          if (sq_valid[p * QF + f] && sq_ready[p * QF + f]) kq[p][f] <= kq[p][f] + 1;
+          if (sq_valid[p * QF + f] && sq_ready[p * QF + f]) begin
+            kq[p][f] <= kq[p][f] + 1;
+          end
           m = (kq[p][f] + int'(sq_valid[p * QF + f] && sq_ready[p * QF + f]) < m) ? kq[p][f] + int'(sq_valid[p * QF + f] && sq_ready[p * QF + f]) : m;
         end
         f_k[p] <= m;
-        for (int f = 0; f < SF; f++)
+        for (int f = 0; f < SF; f++) begin
           if (ss_valid[p * SF + f] && ss_ready[p * SF + f]) begin
             automatic int j = ks[p][f];
             automatic logic [RSP_W-1:0] r = asm_[p].exists(j) ? asm_[p][j] : '0;
-            for (int b = slo(f); b < slo(f + 1); b++) r[b] = ss_bits[p * RSP_W + b];
+            for (int b = slo(f); b < slo(f + 1); b++) begin
+              r[b] = ss_bits[p * RSP_W + b];
+            end
             asm_[p][j] = r;
             asm_n[p][j] = (asm_n[p].exists(j) ? asm_n[p][j] : 0) + 1;
             ks[p][f] <= j + 1;
             if (asm_n[p][j] == SF) begin fq[p].push_back(r); asm_[p].delete(j); asm_n[p].delete(j); end
           end
+        end
       end
+    end
   end
   foldsim_mem_ser #(.PORTS(PORTS), .ID_W(ID_W), .DATA_W(DATA_W), .SPEC(SPEC)) ser (
     .clk, .reset, .q_valid(sq_valid), .q_ready(sq_ready), .q_bits(sq_bits), .q_treset(sq_treset),
@@ -246,20 +297,26 @@ module tb;
     .wdata(fm_wdata), .wstrb(fm_wstrb), .bvalid(fm_bvalid), .bready(fm_bready), .arvalid(fm_arvalid),
     .arready(fm_arready), .araddr(fm_araddr), .rvalid(fm_rvalid), .rready(fm_rready), .rdata(fm_rdata));
 
-  always @(posedge clk) if ($test$plusargs("dbg") && cyc > 4 && cyc < 140)
-    $display("%0d t %0d fin %0b qv %b qr %b sv %b sr %b", cyc, fold.t, fold.fin, fold.q_valid, fold.q_ready, fold.s_valid, fold.s_ready);
+  always @(posedge clk) begin
+    if ($test$plusargs("dbg") && cyc > 4 && cyc < 140) begin
+      $display("%0d t %0d fin %0b qv %b qr %b sv %b sr %b", cyc, fold.t, fold.fin, fold.q_valid, fold.q_ready, fold.s_valid, fold.s_ready);
+    end
+  end
   // A record as the target sees it (AXI): R's data and id of copy x only with its rvalid, B's id only with bvalid.
   // The rest comes from the bank model's slot data and id registers, never reset (random here, per endpoint).
   // RSP field offsets (PORTFOLD_IFACE.md 1a): rvalid, rdata, rid, bvalid, bid.
   localparam RV_LO = 3 * NW, RD_LO = RV_LO + NC, RI_LO = RD_LO + NC * DATA_W + NC, BV_LO = RI_LO + NC * ID_W + NC * 2,
              BI_LO = BV_LO + 3;
   function automatic logic [RSP_W-1:0] seen(input logic [RSP_W-1:0] r);
-    for (int x = 0; x < NC; x++)
+    for (int x = 0; x < NC; x++) begin
       if (!r[RV_LO + x]) begin
         r[RD_LO + x * DATA_W +: DATA_W] = '0;
         r[RI_LO + x * ID_W +: ID_W] = '0;
       end
-    if (!r[BV_LO]) r[BI_LO +: ID_W] = '0;
+    end
+    if (!r[BV_LO]) begin
+      r[BI_LO +: ID_W] = '0;
+    end
     return r;
   endfunction
   // Compare each port's RSP records in order.
@@ -268,40 +325,56 @@ module tb;
   always @(posedge clk) begin
     cyc <= cyc + 1;
     if (!reset) begin
-      if (p_rsp_valid) pq[p_rsp_chan].push_back(p_rsp_bits);
+      if (p_rsp_valid) begin
+        pq[p_rsp_chan].push_back(p_rsp_bits);
+      end
 `ifndef SER
-      if (f_rsp_valid) fq[f_rsp_chan].push_back(f_rsp_bits);
+      if (f_rsp_valid) begin
+        fq[f_rsp_chan].push_back(f_rsp_bits);
+      end
 `endif
-      for (int p = 0; p < PORTS; p++)
+      for (int p = 0; p < PORTS; p++) begin
         while (pq[p].size() != 0 && fq[p].size() != 0) begin
           if (!bad && seen(pq[p][0]) !== seen(fq[p][0])) begin
             automatic logic [RSP_W-1:0] d = seen(pq[p][0]) ^ seen(fq[p][0]);
             automatic int lo = 0;
             for (int f = 0; f < `FMR_RSP_FIELDS; f++) begin
               automatic bit df = 0;
-              for (int i = lo; i < lo + `FMR_RSP_W(f); i++) df |= d[i];
-              if (df) $display("  field %0d (bit %0d) differs", f, lo);
+              for (int i = lo; i < lo + `FMR_RSP_W(f); i++) begin
+                df |= d[i];
+              end
+              if (df) begin
+                $display("  field %0d (bit %0d) differs", f, lo);
+              end
               lo += `FMR_RSP_W(f);
             end
-            for (int x = 0; x < NC; x++)
+            for (int x = 0; x < NC; x++) begin
               $display("  R copy %0d: rvalid f %b p %b rid f %h p %h data f %h.. p %h..", x, fq[p][0][RV_LO + x],
                        pq[p][0][RV_LO + x], fq[p][0][RI_LO + x * ID_W +: ID_W], pq[p][0][RI_LO + x * ID_W +: ID_W],
                        fq[p][0][RD_LO + x * DATA_W +: 64], pq[p][0][RD_LO + x * DATA_W +: 64]);
+            end
             $display("MISMATCH port %0d record %0d (host cycle %0d): folded %h.. reference %h..", p, got[p], cyc,
                      fq[p][0][63:0], pq[p][0][63:0]);
             bad = 1;
           end
           void'(pq[p].pop_front()); void'(fq[p].pop_front()); got[p]++;
         end
+      end
     end
   end
   initial begin
-    for (int p = 0; p < PORTS; p++) got[p] = 0;
+    for (int p = 0; p < PORTS; p++) begin
+      got[p] = 0;
+    end
     repeat (4) @(posedge clk); reset = 0;
     forever begin
       @(posedge clk);
       done_p = 0;
-      for (int p = 0; p < PORTS; p++) if (got[p] >= n - 2) done_p++;
+      for (int p = 0; p < PORTS; p++) begin
+        if (got[p] >= n - 2) begin
+          done_p++;
+        end
+      end
       if (bad) begin $display("FAIL"); $finish; end
       if (done_p == PORTS) begin
         // Both sides have taken every record and wait for the next: the same target cycle per port, so the same
@@ -309,9 +382,15 @@ module tb;
         // The engines may still run the waiting cycle's DRAM clocks (a fold's port one host cycle a turn): up to
         // 1,000 turns for the counters to agree.
         longint st [8];
-        for (int w = 0; w < 1000 && p_stats !== f_stats; w++) repeat (PORTS) @(posedge clk);
-        for (int i = 0; i < 8; i++) st[i] = 0;
-        for (int p = 0; p < PORTS; p++)
+        for (int w = 0; w < 1000 && p_stats !== f_stats; w++) begin
+          repeat (PORTS) begin
+            @(posedge clk);
+          end
+        end
+        for (int i = 0; i < 8; i++) begin
+          st[i] = 0;
+        end
+        for (int p = 0; p < PORTS; p++) begin
           for (int i = 0; i < 8; i++) begin
             if (p_stats[(p * 8 + i) * 64 +: 64] !== f_stats[(p * 8 + i) * 64 +: 64]) begin
               $display("MISMATCH stats port %0d counter %0d: folded %0d reference %0d (records compared %0d, queued f %0d p %0d)",
@@ -321,6 +400,7 @@ module tb;
             end
             st[i] += p_stats[(p * 8 + i) * 64 +: 64];
           end
+        end
         if (bad) begin $display("FAIL"); $finish; end
         $display("PASS %0d records x %0d ports in %0d host cycles (errors: reference %0d, folded %0d); reads %0d writes %0d hits %0d misses %0d conflicts %0d refreshes %0d",
                  n - 2, PORTS, cyc, p_error, f_error, st[0], st[1], st[2], st[3], st[4], st[6]);
@@ -330,9 +410,10 @@ module tb;
         $display("TIMEOUT at host cycle %0d (n %0d): records compared per port min %0d; REQ taken p %0d f %0d; RSP queued p %0d f %0d",
                  cyc, n, got.min()[0], p_k.sum(), f_k.sum(), pq[0].size(), fq[0].size());
         $display("  folded: ar %0d aw %0d w %0d rtags %0d btags %0d", fold.ar_n, fold.aw_n, fold.w_n, fold.rt_n, fold.bt_n);
-        for (int p = 0; p < PORTS; p++)
+        for (int p = 0; p < PORTS; p++) begin
           $display("  port %0d: k %0d got %0d q_full %b q_taken %b s_got %b r_full %b b_cnt %0d", p, f_k[p], got[p],
                    fold.q_full[p], fold.q_taken[p], fold.s_got[p], fold.r_full[p], fold.b_cnt[p]);
+        end
         $finish;
       end
     end

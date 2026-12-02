@@ -856,7 +856,7 @@ private:
   } cp_req_t;
 
   typedef struct {
-    uint8_t* dst;
+    uint8_t *dst;
     uint32_t offset;
     uint32_t size;
   } cp_rd_t;

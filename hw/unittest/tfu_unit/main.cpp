@@ -21,8 +21,8 @@
 #include "vl_simulator.h"
 #include "tfu.h"
 
-#include <cstdint>
 #include <VX_types.h>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>

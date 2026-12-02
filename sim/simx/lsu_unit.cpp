@@ -208,7 +208,9 @@ bool LsuUnit::drained() const {
 #endif
 	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
 		if (!states_.at(b).req_queue.empty()) return false;
-		if (!states_.at(b).agu_stage[0].empty() || !states_.at(b).agu_stage[1].empty()) return false;
+		if (!states_.at(b).agu_stage[0].empty() || !states_.at(b).agu_stage[1].empty()) {
+			return false;
+		}
 		if (!states_.at(b).pending_reqs.empty()) return false;
 	}
 	return true;
@@ -517,8 +519,9 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
 		return;
 	}
 #endif
-	if (state.agu_out().empty())
+	if (state.agu_out().empty()) {
 		return;
+	}
 	auto trace = state.agu_out().front();
 	// Hold a fence at the input head until req_queue is empty so the
 	// fence becomes the next dispatched item — preserves total

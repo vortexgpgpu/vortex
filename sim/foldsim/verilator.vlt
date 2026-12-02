@@ -1,7 +1,0 @@
-`verilator_config
-// The Xilinx floating-point cores' simulation models: each core's ports are
-// the vendor's (it reads only bit 0 of the 8-bit operation), and each DPI call
-// returns a 64-bit result and every flag, of which a core uses its own part.
-lint_off -rule UNUSEDSIGNAL -file "*xilinx_fp_models.sv" -match "*Bits of signal are not used: 'r'*"
-lint_off -rule UNUSEDSIGNAL -file "*xilinx_fp_models.sv" -match "*: 'f'*"
-lint_off -rule UNUSEDSIGNAL -file "*xilinx_fp_models.sv" -match "*'s_axis_operation_tdata'*"

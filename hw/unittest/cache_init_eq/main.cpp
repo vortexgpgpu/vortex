@@ -35,15 +35,19 @@
 #endif
 
 // keep at most `limit` set bits of w, lowest first; returns how many remain
-static int cap_bits(std::vector<uint32_t>& w, int n, int limit) {
-    int kept = 0;
-    for (int i = 0; i < n; ++i) {
-        uint32_t m = 1u << (i % 32);
-        if (w[i / 32] & m) {
-            if (kept < limit) { ++kept; } else { w[i / 32] &= ~m; }
-        }
+static int cap_bits(std::vector<uint32_t> &w, int n, int limit) {
+  int kept = 0;
+  for (int i = 0; i < n; ++i) {
+    uint32_t m = 1u << (i % 32);
+    if (w[i / 32] & m) {
+      if (kept < limit) {
+        ++kept;
+      } else {
+        w[i / 32] &= ~m;
+      }
     }
-    return kept;
+  }
+  return kept;
 }
 
 int main(int argc, char** argv) {
@@ -56,21 +60,28 @@ int main(int argc, char** argv) {
     vl_simulator<VVX_cache_init_eq_top> sim;
     std::mt19937_64 rng(0xC1u);
     auto bits = [&](int n, int pct) {
-        std::vector<uint32_t> w((n + 31) / 32, 0);
-        for (int i = 0; i < n; ++i)
-            if (int(rng() % 100) < pct) w[i / 32] |= 1u << (i % 32);
-        return w;
-    };
-    auto put = [&](auto& port, const std::vector<uint32_t>& w) {
-        if constexpr (sizeof(port) <= 8) {
-            uint64_t v = 0;
-            for (size_t i = 0; i < w.size() && i < 2; ++i) v |= uint64_t(w[i]) << (32 * i);
-            port = v;
-        } else {
-            for (size_t i = 0; i < sizeof(port) / 4; ++i) port[i] = i < w.size() ? w[i] : 0;
+      std::vector<uint32_t> w((n + 31) / 32, 0);
+      for (int i = 0; i < n; ++i) {
+        if (int(rng() % 100) < pct) {
+          w[i / 32] |= 1u << (i % 32);
         }
+      }
+      return w;
     };
-    auto set = [&](auto& port, int n, int pct) { put(port, bits(n, pct)); };
+    auto put = [&](auto &port, const std::vector<uint32_t> &w) {
+      if constexpr (sizeof(port) <= 8) {
+        uint64_t v = 0;
+        for (size_t i = 0; i < w.size() && i < 2; ++i) {
+          v |= uint64_t(w[i]) << (32 * i);
+        }
+        port = v;
+      } else {
+        for (size_t i = 0; i < sizeof(port) / 4; ++i) {
+          port[i] = i < w.size() ? w[i] : 0;
+        }
+      }
+    };
+    auto set = [&](auto &port, int n, int pct) { put(port, bits(n, pct)); };
     // requests held in the bank arbiters: they take at most XBAR_SIZE, and a
     // bank takes only one they hold
     int xbar_held = 0;
@@ -78,45 +89,57 @@ int main(int argc, char** argv) {
     uint64_t ticks = sim.reset(0);
     size_t differ = 0, respond = 0, last1 = 0, several = 0, states[8] = {0};
     for (size_t c = 0; c < cycles; ++c) {
-        const int phase = (c / 512) % 3;
-        set(sim->flush_req_mask, NR, phase == 0 ? 30 : 3);
-        set(sim->flush_walk_mask, NR, phase == 1 ? 1 : 40);
-        set(sim->flush_work_mask, NR, phase == 1 ? 5 : 60);
-        set(sim->flush_req_op, 4 * NR, 50);
-        set(sim->req_tag, NR, 50);   // (the tags only pass through: a bit each)
-        sim->req_stage_empty = rng() % 2;
-        if (XBAR_SIZE != 0) {
-            auto bf = bits(2, 30);
-            const int out = cap_bits(bf, 2, xbar_held);
-            // while tokens are frequent the inputs are held and the arbiters
-            // drain, as a token holds every input in the cache
-            auto xf = bits(NR, phase == 0 ? 0 : 30);
-            const int in = cap_bits(xf, NR, XBAR_SIZE - (xbar_held - out));
-            xbar_held += in - out;
-            put(sim->xbar_req_fire, xf);
-            put(sim->bank_req_fire, bf);
-        } else {
-            set(sim->xbar_req_fire, NR, 30);
-            set(sim->bank_req_fire, 2, 30);
+      const int phase = (c / 512) % 3;
+      set(sim->flush_req_mask, NR, phase == 0 ? 30 : 3);
+      set(sim->flush_walk_mask, NR, phase == 1 ? 1 : 40);
+      set(sim->flush_work_mask, NR, phase == 1 ? 5 : 60);
+      set(sim->flush_req_op, 4 * NR, 50);
+      set(sim->req_tag, NR, 50); // (the tags only pass through: a bit each)
+      sim->req_stage_empty = rng() % 2;
+      if (XBAR_SIZE != 0) {
+        auto bf = bits(2, 30);
+        const int out = cap_bits(bf, 2, xbar_held);
+        // while tokens are frequent the inputs are held and the arbiters
+        // drain, as a token holds every input in the cache
+        auto xf = bits(NR, phase == 0 ? 0 : 30);
+        const int in = cap_bits(xf, NR, XBAR_SIZE - (xbar_held - out));
+        xbar_held += in - out;
+        put(sim->xbar_req_fire, xf);
+        put(sim->bank_req_fire, bf);
+      } else {
+        set(sim->xbar_req_fire, NR, 30);
+        set(sim->bank_req_fire, 2, 30);
+      }
+      set(sim->bank_req_held, 2, 10);
+      set(sim->flush_end, 2, 50);
+      sim->mem_req_empty = rng() % 4 != 0;
+      sim->nc_req_empty = rng() % 4 != 0;
+      set(sim->mem_flush_ready, 2, 60);
+      set(sim->mem_flush_rsp_valid, 2, 40);
+      sim->flush_rsp_ready = rng() % 3 != 0;
+      // few tokens, many, or one: the answers end with one or several left
+      const int k = int(rng() % 3);
+      set(sim->tokens, NR, k == 0 ? 0 : (k == 1 ? 50 : 100 / NR + 1));
+      sim->clk = 0;
+      sim->eval();
+      const bool same = std::memcmp(&sim->out, &sim->out_ref, sizeof(sim->out)) == 0;
+      if (!same) {
+        if (differ < 16) {
+          printf("DIFFERS cycle %zu\n", c);
         }
-        set(sim->bank_req_held, 2, 10);
-        set(sim->flush_end, 2, 50);
-        sim->mem_req_empty = rng() % 4 != 0;
-        sim->nc_req_empty = rng() % 4 != 0;
-        set(sim->mem_flush_ready, 2, 60);
-        set(sim->mem_flush_rsp_valid, 2, 40);
-        sim->flush_rsp_ready = rng() % 3 != 0;
-        // few tokens, many, or one: the answers end with one or several left
-        const int k = int(rng() % 3);
-        set(sim->tokens, NR, k == 0 ? 0 : (k == 1 ? 50 : 100 / NR + 1));
-        sim->clk = 0; sim->eval();
-        const bool same = std::memcmp(&sim->out, &sim->out_ref, sizeof(sim->out)) == 0;
-        if (!same) { if (differ < 16) printf("DIFFERS cycle %zu\n", c); ++differ; }
-        respond += sim->responding; last1 += sim->responding && sim->npending == 1 && !sim->flush_rsp_ready;
-        several += sim->responding && sim->npending > 1; ++states[sim->state_ref & 7];
-        ticks = sim.step(ticks, 2);
+        ++differ;
+      }
+      respond += sim->responding;
+      last1 += sim->responding && sim->npending == 1 && !sim->flush_rsp_ready;
+      several += sim->responding && sim->npending > 1;
+      ++states[sim->state_ref & 7];
+      ticks = sim.step(ticks, 2);
     }
-    for (int i = 0; i < 8; ++i) if (states[i]) printf("state %d: %zu\n", i, states[i]);
+    for (int i = 0; i < 8; ++i) {
+      if (states[i]) {
+        printf("state %d: %zu\n", i, states[i]);
+      }
+    }
     // a run that never reaches the end of the answers must not pass silently
     const bool covered = respond && last1 && (NR == 1 || several);
     const bool bad = differ || !covered;

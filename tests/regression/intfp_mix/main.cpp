@@ -23,9 +23,9 @@ uint32_t size = 32;
 vx_device_h device = nullptr;
 vx_buffer_h dst_f_buffer = nullptr;
 vx_buffer_h dst_i_buffer = nullptr;
-vx_queue_h  queue   = nullptr;
+vx_queue_h queue = nullptr;
 vx_module_h module_ = nullptr;
-vx_kernel_h kernel  = nullptr;
+vx_kernel_h kernel = nullptr;
 kernel_arg_t kernel_arg = {};
 
 // The kernel's computation on the host, for verification
@@ -64,11 +64,21 @@ static void parse_args(int argc, char **argv) {
 
 void cleanup() {
   if (device) {
-    if (dst_f_buffer) vx_buffer_release(dst_f_buffer);
-    if (dst_i_buffer) vx_buffer_release(dst_i_buffer);
-    if (kernel)  vx_kernel_release(kernel);
-    if (module_) vx_module_release(module_);
-    if (queue)   vx_queue_release(queue);
+    if (dst_f_buffer) {
+      vx_buffer_release(dst_f_buffer);
+    }
+    if (dst_i_buffer) {
+      vx_buffer_release(dst_i_buffer);
+    }
+    if (kernel) {
+      vx_kernel_release(kernel);
+    }
+    if (module_) {
+      vx_module_release(module_);
+    }
+    if (queue) {
+      vx_queue_release(queue);
+    }
     vx_device_dump_perf(device, stdout);
     vx_device_release(device);
   }
@@ -82,7 +92,7 @@ int main(int argc, char *argv[]) {
   std::cout << "open device connection" << std::endl;
   RT_CHECK(vx_device_open(0, &device));
 
-  vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 };
+  vx_queue_info_t qi = {sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0};
   RT_CHECK(vx_queue_create(device, &qi, &queue));
 
   uint32_t buf_size = size * size * sizeof(float); // = sizeof(uint32_t)
@@ -113,16 +123,16 @@ int main(int argc, char *argv[]) {
     uint64_t num_threads;
     RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &num_threads));
     uint32_t NT = (uint32_t)num_threads;
-    uint32_t grid_dim[2]  = {(size + NT - 1) / NT, size};
+    uint32_t grid_dim[2] = {(size + NT - 1) / NT, size};
     uint32_t block_dim[2] = {NT, 1};
     vx_launch_info_t li = {};
-    li.struct_size  = sizeof(li);
-    li.kernel       = kernel;
-    li.args_host    = &kernel_arg;
-    li.args_size    = sizeof(kernel_arg);
-    li.ndim         = 2;
-    li.grid_dim[0]  = grid_dim[0];
-    li.grid_dim[1]  = grid_dim[1];
+    li.struct_size = sizeof(li);
+    li.kernel = kernel;
+    li.args_host = &kernel_arg;
+    li.args_size = sizeof(kernel_arg);
+    li.ndim = 2;
+    li.grid_dim[0] = grid_dim[0];
+    li.grid_dim[1] = grid_dim[1];
     li.block_dim[0] = block_dim[0];
     li.block_dim[1] = block_dim[1];
     RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &launch_ev));

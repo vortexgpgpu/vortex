@@ -61,10 +61,11 @@ void tick() {
     const uint64_t v = tel_idx < tel_n ? tel_val(tel_idx, c) : 0;
     for (int b = 0; b < 48; ++b) {
       const int bit = 48 * c + b;
-      if ((v >> b) & 1)
+      if ((v >> b) & 1) {
         dut->vmem_tel[bit / 32] |= 1u << (bit % 32);
-      else
+      } else {
         dut->vmem_tel[bit / 32] &= ~(1u << (bit % 32));
+      }
     }
   }
   tel_idx = sel;
@@ -72,7 +73,7 @@ void tick() {
   dut->eval();
 }
 
-void check(bool ok, const char* what, uint32_t addr, uint32_t got, uint32_t want) {
+void check(bool ok, const char *what, uint32_t addr, uint32_t got, uint32_t want) {
   if (!ok) {
     printf("  %s at 0x%03x: 0x%08x, want 0x%08x\n", what, addr, got, want);
     ++failures;
@@ -89,11 +90,16 @@ void reg_write(uint32_t addr, uint32_t data) {
     dut->eval();
     const bool aw = dut->s_awready, w = dut->s_wready;
     tick();
-    if (aw) dut->s_awvalid = 0;
-    if (w) dut->s_wvalid = 0;
+    if (aw) {
+      dut->s_awvalid = 0;
+    }
+    if (w) {
+      dut->s_wvalid = 0;
+    }
   }
-  for (int i = 0; i < 16 && !dut->s_bvalid; ++i)
+  for (int i = 0; i < 16 && !dut->s_bvalid; ++i) {
     tick();
+  }
   tick();
   dut->s_bready = 0;
 }
@@ -105,10 +111,13 @@ uint32_t reg_read(uint32_t addr) {
     dut->eval();
     const bool ar = dut->s_arready;
     tick();
-    if (ar) dut->s_arvalid = 0;
+    if (ar) {
+      dut->s_arvalid = 0;
+    }
   }
-  for (int i = 0; i < 16 && !dut->s_rvalid; ++i)
+  for (int i = 0; i < 16 && !dut->s_rvalid; ++i) {
     tick();
+  }
   const uint32_t data = dut->s_rdata;
   dut->s_rready = 1;
   tick();
@@ -119,18 +128,21 @@ uint32_t reg_read(uint32_t addr) {
 // Port p's 32-bit word k of its 512 counter bits.
 uint32_t stat_word(int p, int k) { return 0xA0000000u | (uint32_t(p) << 16) | uint32_t(k); }
 
-}  // namespace
+} // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   dut = std::make_unique<Vfoldsim_ctrl>();
 
-  for (int p = 0; p < MEM_PORTS; ++p)
-    for (int k = 0; k < 16; ++k)
+  for (int p = 0; p < MEM_PORTS; ++p) {
+    for (int k = 0; k < 16; ++k) {
       dut->mem_stats[p * 16 + k] = stat_word(p, k);
+    }
+  }
   dut->reset = 1;
-  for (int i = 0; i < 8; ++i)
+  for (int i = 0; i < 8; ++i) {
     tick();
+  }
   dut->reset = 0;
   // Every class finishes on c + 1 host cycles, the last for longest.
   for (int i = 0; i < NUM_CLASSES; ++i) {
@@ -146,8 +158,9 @@ int main(int argc, char** argv) {
     tick();
   }
 #if NUM_CLASSES > 64
-  for (int w = 0; w < (NUM_CLASSES + 31) / 32; ++w)
+  for (int w = 0; w < (NUM_CLASSES + 31) / 32; ++w) {
     dut->profile_finish[w] = 0;
+  }
 #else
   dut->profile_finish = 0;
 #endif
@@ -161,8 +174,9 @@ int main(int argc, char** argv) {
   got = reg_read(FOLDSIM_REG_NUM_CLASSES);
   check(got == NUM_CLASSES, "classes", FOLDSIM_REG_NUM_CLASSES, got, NUM_CLASSES);
 
-  for (uint32_t i = 0; i < FOLDSIM_MEM_NUM_TIMINGS; ++i)
+  for (uint32_t i = 0; i < FOLDSIM_MEM_NUM_TIMINGS; ++i) {
     reg_write(FOLDSIM_REG_MEM_TIMING(i), 0x100u + i);
+  }
   for (uint32_t i = 0; i < FOLDSIM_MEM_NUM_TIMINGS; ++i) {
     got = reg_read(FOLDSIM_REG_MEM_TIMING(i));
     check(got == 0x100u + i, "timing", FOLDSIM_REG_MEM_TIMING(i), got, 0x100u + i);

@@ -11,15 +11,15 @@
 #include <VX_types.h>
 #include "vm.h"
 
-#include <vortex.h>
-#include <common.h>
-#include <util.h>
 #include <algorithm>
 #include <cassert>
+#include <common.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <util.h>
+#include <vortex.h>
 
 using namespace vortex;
 
@@ -51,7 +51,7 @@ constexpr unsigned vm_clog2(uint64_t n) {
 constexpr unsigned VM_VPN_BITS = vm_clog2(VX_VM_PT_SIZE / VX_VM_PTE_SIZE);
 
 // Whether [lo, hi) lies inside one range of a disjoint, merged start -> end map.
-bool range_within(const std::map<uint64_t, uint64_t>& ranges, uint64_t lo, uint64_t hi) {
+bool range_within(const std::map<uint64_t, uint64_t> &ranges, uint64_t lo, uint64_t hi) {
   auto it = ranges.upper_bound(lo);
   return it != ranges.begin() && std::prev(it)->second >= hi;
 }
@@ -63,44 +63,49 @@ std::string hex_str(uint64_t v) {
 }
 } // namespace
 
-int vortex::plan_sys_layout(uint64_t num_stacks, uint64_t lmem_size, bool vm, SysLayout* out,
-                            std::string* why) {
-  auto fail = [&](const std::string& m) { if (why) *why = m; return -1; };
-  const uint64_t page  = RAM_PAGE_SIZE;
-  const uint64_t top   = uint64_t(VX_MEM_STACK_BASE_ADDR);
+int vortex::plan_sys_layout(uint64_t num_stacks, uint64_t lmem_size, bool vm, SysLayout *out,
+                            std::string *why) {
+  auto fail = [&](const std::string &m) { if (why){ *why = m;
+} return -1; };
+  const uint64_t page = RAM_PAGE_SIZE;
+  const uint64_t top = uint64_t(VX_MEM_STACK_BASE_ADDR);
   const uint64_t ssize = uint64_t(1) << VX_MEM_STACK_LOG2_SIZE;
-  if (num_stacks == 0)
+  if (num_stacks == 0) {
     return fail("no hardware threads reported");
-  if (num_stacks > (top - ALLOC_BASE_ADDR) / ssize)
+  }
+  if (num_stacks > (top - ALLOC_BASE_ADDR) / ssize) {
     return fail("stack span " + std::to_string(num_stacks) + " x " + std::to_string(ssize) +
                 " B exceeds the space below VX_MEM_STACK_BASE_ADDR");
+  }
   SysLayout l;
   l.stack_hi = top;
   l.stack_lo = (top - num_stacks * ssize) & ~(page - 1);
   // the LSU decodes the local-memory window by its prefix: the capacity
   // rounded up to a power of two
   uint64_t lmem_window = (lmem_size != 0) ? 1 : 0;
-  while (lmem_window < lmem_size)
+  while (lmem_window < lmem_size) {
     lmem_window <<= 1;
-  l.lmem_hi  = (uint64_t(VX_MEM_LMEM_BASE_ADDR) + lmem_window + page - 1) & ~(page - 1);
+  }
+  l.lmem_hi = (uint64_t(VX_MEM_LMEM_BASE_ADDR) + lmem_window + page - 1) & ~(page - 1);
   // The apertures are fixed; a machine whose stacks or local-memory window
   // would reach one does not fit this memory map.
-  auto reaches = [&](uint64_t lo, uint64_t hi, const char* name) {
-    if (!(l.stack_lo < hi && lo < l.lmem_hi))
+  auto reaches = [&](uint64_t lo, uint64_t hi, const char *name) {
+    if (!(l.stack_lo < hi && lo < l.lmem_hi)) {
       return 0;
-    if (l.stack_hi <= lo)
-      return fail("local-memory window [" + hex_str(l.stack_hi) + ", " + hex_str(l.lmem_hi) + ") reaches " + name
-                  + " (it fits " + std::to_string(lo - l.stack_hi) + " B)");
+    }
+    if (l.stack_hi <= lo) {
+      return fail("local-memory window [" + hex_str(l.stack_hi) + ", " + hex_str(l.lmem_hi) + ") reaches " + name + " (it fits " + std::to_string(lo - l.stack_hi) + " B)");
+    }
     const uint64_t fit = (hi <= top) ? (top - hi) / ssize : 0;
-    return fail("stack window [" + hex_str(l.stack_lo) + ", " + hex_str(l.stack_hi) + ") reaches " + name
-                + " (the stacks fit " + std::to_string(fit) + " hardware threads at " + std::to_string(ssize)
-                + " B; lower VX_MEM_STACK_LOG2_SIZE)");
+    return fail("stack window [" + hex_str(l.stack_lo) + ", " + hex_str(l.stack_hi) + ") reaches " + name + " (the stacks fit " + std::to_string(fit) + " hardware threads at " + std::to_string(ssize) + " B; lower VX_MEM_STACK_LOG2_SIZE)");
   };
-  if (reaches(VX_MEM_OM_BASE_ADDR, VX_MEM_OM_END_ADDR, "the OM aperture at VX_MEM_OM_BASE_ADDR") != 0)
+  if (reaches(VX_MEM_OM_BASE_ADDR, VX_MEM_OM_END_ADDR, "the OM aperture at VX_MEM_OM_BASE_ADDR") != 0) {
     return -1;
+  }
   if (vm && reaches(VX_MEM_PAGE_TABLE_BASE_ADDR, uint64_t(VX_MEM_PAGE_TABLE_BASE_ADDR) + VX_VM_PT_SIZE_LIMIT,
-                    "the page tables at VX_MEM_PAGE_TABLE_BASE_ADDR") != 0)
+                    "the page tables at VX_MEM_PAGE_TABLE_BASE_ADDR") != 0) {
     return -1;
+  }
   *out = l;
   return 0;
 }
@@ -130,7 +135,7 @@ VMManager::VMManager(DeviceMemIO* dev_io)
 
   // VORTEX_VM_TRACE=1: print the SATP the device is given and every buffer's PA->VA mapping, so a run's log
   // shows which addresses the MMU translates (DBGPRINT needs a debug build).
-  const char* trace_env = std::getenv("VORTEX_VM_TRACE");
+  const char *trace_env = std::getenv("VORTEX_VM_TRACE");
   trace_ = (trace_env != nullptr && std::atoi(trace_env) != 0);
 }
 
@@ -446,8 +451,9 @@ int16_t VMManager::update_page_table(uint64_t ppn, uint64_t vpn, uint32_t pte_fl
 }
 
 int VMManager::reserve_identity_window(uint64_t addr, uint64_t size) {
-  if (range_within(identity_ranges_, addr, addr + size))
+  if (range_within(identity_ranges_, addr, addr + size)) {
     return 0;
+  }
   CHECK_ERR(virtual_mem_->reserve(addr, size), { return err; });
   identity_windows_[addr] = addr + size;
   return 0;
@@ -457,17 +463,21 @@ std::vector<std::pair<uint64_t, uint64_t>> VMManager::identity_gaps(uint64_t add
   std::vector<std::pair<uint64_t, uint64_t>> gaps;
   uint64_t cur = addr;
   auto it = identity_ranges_.upper_bound(addr);
-  if (it != identity_ranges_.begin())
+  if (it != identity_ranges_.begin()) {
     --it;
+  }
   for (; cur < end && it != identity_ranges_.end() && it->first < end; ++it) {
-    if (it->second <= cur)
+    if (it->second <= cur) {
       continue;
-    if (it->first > cur)
+    }
+    if (it->first > cur) {
       gaps.emplace_back(cur, it->first);
+    }
     cur = it->second;
   }
-  if (cur < end)
+  if (cur < end) {
     gaps.emplace_back(cur, end);
+  }
   return gaps;
 }
 
@@ -503,10 +513,10 @@ int VMManager::unmap(uint64_t va, uint64_t size) {
 }
 
 bool VMManager::identity_map_available(uint64_t addr, uint64_t size) {
-  for (auto& gap : identity_gaps(addr, addr + size)) {
-    if (!range_within(identity_windows_, gap.first, gap.second)
-     && !virtual_mem_->available(gap.first, gap.second - gap.first))
+  for (auto &gap : identity_gaps(addr, addr + size)) {
+    if (!range_within(identity_windows_, gap.first, gap.second) && !virtual_mem_->available(gap.first, gap.second - gap.first)) {
       return false;
+    }
   }
   return true;
 }
@@ -531,8 +541,9 @@ int VMManager::install_identity_map(uint64_t addr, uint64_t size) {
   // image at STARTUP_ADDR lies in the high system region mapped by init()).
   const uint64_t end = addr + size;
   const auto gaps = identity_gaps(addr, end);
-  if (gaps.empty())
+  if (gaps.empty()) {
     return 0;
+  }
 
   // A conflict partway leaves no trace: the leaves written so far and the VA
   // reservations made here are undone, so the caller can map the range
@@ -549,7 +560,7 @@ int VMManager::install_identity_map(uint64_t addr, uint64_t size) {
     flush();
   };
 
-  for (auto& gap : gaps) {
+  for (auto &gap : gaps) {
     if (!range_within(identity_windows_, gap.first, gap.second)) {
       CHECK_ERR(virtual_mem_->reserve(gap.first, gap.second - gap.first), {
         undo();
@@ -582,8 +593,9 @@ int VMManager::install_identity_map(uint64_t addr, uint64_t size) {
 
   uint64_t lo = addr, hi = end;
   auto it = identity_ranges_.upper_bound(addr);
-  if (it != identity_ranges_.begin() && std::prev(it)->second >= addr)
+  if (it != identity_ranges_.begin() && std::prev(it)->second >= addr) {
     --it;
+  }
   while (it != identity_ranges_.end() && it->first <= end) {
     lo = std::min(lo, it->first);
     hi = std::max(hi, it->second);

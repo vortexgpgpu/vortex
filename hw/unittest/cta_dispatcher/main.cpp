@@ -24,15 +24,15 @@
 //    slot has not run in this context;
 //  - every CTA completes.
 
-#include "vl_simulator.h"
 #include "VVX_cta_dispatch_top.h"
-#include <iostream>
+#include "VX_config.h"
+#include "VX_types.h"
+#include "vl_simulator.h"
 #include <deque>
+#include <iostream>
 #include <map>
 #include <random>
 #include <vector>
-#include "VX_config.h"
-#include "VX_types.h"
 
 #ifndef TRACE_START_TIME
 #define TRACE_START_TIME 0ull
@@ -62,7 +62,13 @@ void sim_trace_enable(bool enable) {
   trace_enabled = enable;
 }
 
-static constexpr int clog2(int n) { int r = 0; while ((1 << r) < n) ++r; return r; }
+static constexpr int clog2(int n) {
+  int r = 0;
+  while ((1 << r) < n) {
+    ++r;
+  }
+  return r;
+}
 
 static constexpr int NW = VX_CFG_NUM_WARPS;
 static constexpr int NT = VX_CFG_NUM_THREADS;
@@ -72,11 +78,11 @@ static constexpr int TID_W = (clog2(NW) + clog2(NT)) > 0 ? (clog2(NW) + clog2(NT
 
 // bit field of a Verilator signal, scalar or wide
 template <typename T>
-static uint64_t bits(const T& v, int lo, int w) {
+static uint64_t bits(const T &v, int lo, int w) {
   return (uint64_t(v) >> lo) & ((w >= 64) ? ~0ull : ((1ull << w) - 1));
 }
 template <std::size_t N>
-static uint64_t bits(const VlWide<N>& v, int lo, int w) {
+static uint64_t bits(const VlWide<N> &v, int lo, int w) {
   uint64_t r = 0;
   for (int i = 0; i < w; ++i) {
     int b = lo + i;
@@ -85,10 +91,14 @@ static uint64_t bits(const VlWide<N>& v, int lo, int w) {
   return r;
 }
 template <typename T>
-static void set_bits(T& v, int lo, int w, uint64_t x) {
+static void set_bits(T &v, int lo, int w, uint64_t x) {
   for (int i = 0; i < w; ++i) {
     int b = lo + i;
-    if ((x >> i) & 1) v |= T(1) << b; else v &= ~(T(1) << b);
+    if ((x >> i) & 1) {
+      v |= T(1) << b;
+    } else {
+      v &= ~(T(1) << b);
+    }
   }
 }
 
@@ -98,7 +108,14 @@ struct Cta {
 };
 
 static int errors = 0;
-#define CHECK(cond, msg) do { if (!(cond)) { if (errors < 20) std::cout << "cycle " << cycle << ": " << msg << std::endl; ++errors; } } while (0)
+#define CHECK(cond, msg)                                            \
+  do {                                                              \
+    if (!(cond)) {                                                  \
+      if (errors < 20)                                              \
+        std::cout << "cycle " << cycle << ": " << msg << std::endl; \
+      ++errors;                                                     \
+    }                                                               \
+  } while (0)
 
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
@@ -106,27 +123,31 @@ int main(int argc, char **argv) {
   int num_ctas = 2000;
   for (int i = 1; i < argc; ++i) {
     std::string a(argv[i]);
-    if (a.rfind("--seed=", 0) == 0) seed = std::stoul(a.substr(7));
-    if (a.rfind("--ctas=", 0) == 0) num_ctas = std::stoi(a.substr(7));
+    if (a.rfind("--seed=", 0) == 0) {
+      seed = std::stoul(a.substr(7));
+    }
+    if (a.rfind("--ctas=", 0) == 0) {
+      num_ctas = std::stoi(a.substr(7));
+    }
   }
   std::mt19937 rng(seed);
 
   vl_simulator<VVX_cta_dispatch_top> sim;
   uint64_t tick = 0;
 
-  sim->task_in_valid  = 0;
+  sim->task_in_valid = 0;
   sim->in_PC          = 0x12345678;
   sim->in_cta_id      = 0;
   sim->in_block_idx_x = 0;
   sim->in_block_idx_y = 0;
   sim->in_block_idx_z = 0;
   sim->in_block_dim_z = 1;
-  sim->in_grid_dim_x  = 1;
-  sim->in_grid_dim_y  = 1;
+  sim->in_grid_dim_x = 1;
+  sim->in_grid_dim_y = 1;
   sim->in_grid_dim_z  = 1;
-  sim->in_param       = 0x87654321;
+  sim->in_param = 0x87654321;
   sim->in_warp_step_z = 0;
-  sim->in_ctx_id      = 0;
+  sim->in_ctx_id = 0;
   sim->active_warps   = 0;
   sim->warp_done      = 0;
   sim->warp_done_wid  = 0;
@@ -155,29 +176,49 @@ int main(int argc, char **argv) {
     if (!pending && accepted < num_ctas && (rng() % 3 == 0)) {
       int bs;
       switch (rng() % 4) {
-      case 0:  bs = 1 + rng() % NT; break;
-      case 1:  bs = 1 + rng() % (NL * NT * 2); break;
-      case 2:  bs = 1 + rng() % (NW * NT); break;
-      default: bs = NT * (1 + rng() % NW); break;
+      case 0:
+        bs = 1 + rng() % NT;
+        break;
+      case 1:
+        bs = 1 + rng() % (NL * NT * 2);
+        break;
+      case 2:
+        bs = 1 + rng() % (NW * NT);
+        break;
+      default:
+        bs = NT * (1 + rng() % NW);
+        break;
       }
-      if (bs > NW * NT) bs = NW * NT;
+      if (bs > NW * NT) {
+        bs = NW * NT;
+      }
       int bdx = bs, bdy = 1;
       if (rng() % 3 == 0) {
         for (int d = 2; d <= 16; ++d) {
-          if (bs % d == 0 && (rng() % 2)) { bdx = bs / d; bdy = d; break; }
+          if (bs % d == 0 && (rng() % 2)) {
+            bdx = bs / d;
+            bdy = d;
+            break;
+          }
         }
       }
       sim->in_block_dim_x = bdx;
       sim->in_block_dim_y = bdy;
-      sim->in_block_size  = bs;
+      sim->in_block_size = bs;
       sim->in_warp_step_x = NT % bdx;
       sim->in_warp_step_y = (NT / bdx) % bdy;
-      sim->in_lmem_size   = (rng() % 3 == 0) ? (rng() % (1 << VX_CFG_LMEM_LOG_SIZE)) : 0;
-      if (rng() % 40 == 0) req_ctx = (req_ctx + 1) & 0xff;
-      sim->in_ctx_id      = req_ctx;
-      sim->task_in_valid  = 1;
+      sim->in_lmem_size = (rng() % 3 == 0) ? (rng() % (1 << VX_CFG_LMEM_LOG_SIZE)) : 0;
+      if (rng() % 40 == 0) {
+        req_ctx = (req_ctx + 1) & 0xff;
+      }
+      sim->in_ctx_id = req_ctx;
+      sim->task_in_valid = 1;
       pending = true;
-      Cta c; c.bs = bs; c.bdx = bdx; c.bdy = bdy; c.nwarps = (bs + NT - 1) / NT;
+      Cta c;
+      c.bs = bs;
+      c.bdx = bdx;
+      c.bdy = bdy;
+      c.nwarps = (bs + NT - 1) / NT;
       c.rank_seen.assign(c.nwarps, -1);
       ctas.push_back(c);
     }
@@ -185,13 +226,16 @@ int main(int argc, char **argv) {
     // one retirement per cycle; a warp stays active until it is reported
     sim->warp_done = 0;
     if (!done_q.empty() && (rng() % 4 != 0)) {
-      int w = done_q.front(); done_q.pop_front();
+      int w = done_q.front();
+      done_q.pop_front();
       sim->warp_done = 1;
       sim->warp_done_wid = w;
       life[w] = 0;
       ++completed_warps;
     }
-    for (int w = 0; w < NW; ++w) set_bits(sim->active_warps, w, 1, life[w] != 0);
+    for (int w = 0; w < NW; ++w) {
+      set_bits(sim->active_warps, w, 1, life[w] != 0);
+    }
 
     sim->eval();
     bool accept = sim->task_in_valid && sim->task_in_ready;
@@ -208,14 +252,19 @@ int main(int argc, char **argv) {
     }
 
     for (int w = 0; w < NW; ++w) {
-      if (life[w] > 0 && --life[w] == 0) { life[w] = -1; done_q.push_back(w); }
+      if (life[w] > 0 && --life[w] == 0) {
+        life[w] = -1;
+        done_q.push_back(w);
+      }
     }
 
     // launches (registered outputs, visible after the edge)
     std::vector<int> fired;
     for (int o = 0; o < NL; ++o) {
       int l = (rr + o) % NL;
-      if (!bits(sim->cta_fire, l, 1)) continue;
+      if (!bits(sim->cta_fire, l, 1)) {
+        continue;
+      }
       int w = int(bits(sim->cta_wid, l * NW_WIDTH, NW_WIDTH));
       uint64_t tm = bits(sim->cta_tmask, l * NT, NT);
       int c = accepted - 1;
@@ -232,7 +281,9 @@ int main(int argc, char **argv) {
       warp_tmask[w] = tm;
       fire_group[w] = next_group;
       fired.push_back(w);
-      if (c >= 0) ++ctas[c].launched;
+      if (c >= 0) {
+        ++ctas[c].launched;
+      }
       ++total_warps;
     }
     if (!fired.empty()) {
@@ -244,13 +295,17 @@ int main(int argc, char **argv) {
 
     // warp records
     for (int l = 0; l < NL; ++l) {
-      if (!bits(sim->rec_write, l, 1)) continue;
+      if (!bits(sim->rec_write, l, 1)) {
+        continue;
+      }
       int w = int(bits(sim->rec_wid, l * NW_WIDTH, NW_WIDTH));
       int r = int(bits(sim->rec_rank, l * NW_WIDTH, NW_WIDTH));
       int c = warp_cta[w];
       CHECK(c >= 0 && fire_group[w] >= 0, "record of warp " << w << " never launched");
-      if (c < 0 || fire_group[w] < 0) continue;
-      Cta& cta = ctas[c];
+      if (c < 0 || fire_group[w] < 0) {
+        continue;
+      }
+      Cta &cta = ctas[c];
       CHECK(r < cta.nwarps, "rank " << r << " of " << cta.nwarps);
       if (r < cta.nwarps) {
         CHECK(cta.rank_seen[r] < 0, "rank " << r << " launched twice");
@@ -260,7 +315,9 @@ int main(int argc, char **argv) {
       uint64_t exp_tm = full ? all_t : ((1ull << (cta.bs % NT)) - 1);
       CHECK(warp_tmask[w] == exp_tm, "rank " << r << " tmask " << std::hex << warp_tmask[w] << " expected " << exp_tm << std::dec);
       for (int i = 0; i < NT; ++i) {
-        if (!((exp_tm >> i) & 1)) continue;
+        if (!((exp_tm >> i) & 1)) {
+          continue;
+        }
         int lin = r * NT + i;
         int x = lin % cta.bdx, y = (lin / cta.bdx) % cta.bdy, z = lin / (cta.bdx * cta.bdy);
         uint64_t tid = bits(sim->rec_tid, (l * NT + i) * 3 * TID_W, 3 * TID_W);
@@ -275,21 +332,30 @@ int main(int argc, char **argv) {
         std::vector<int> rk;
         for (int gw : groups[g]) {
           int rw = -1;
-          for (int k = 0; k < cta.nwarps; ++k) if (cta.rank_seen[k] == gw) rw = k;
+          for (int k = 0; k < cta.nwarps; ++k) {
+            if (cta.rank_seen[k] == gw) {
+              rw = k;
+            }
+          }
           rk.push_back(rw);
         }
         for (size_t k = 1; k < rk.size(); ++k) {
           CHECK(rk[k] == rk[k - 1] + 1, "launch group out of round-robin order");
         }
-        groups.erase(g); group_left.erase(g);
+        groups.erase(g);
+        group_left.erase(g);
       }
       fire_group[w] = -1;
     }
 
     if (accepted == num_ctas && !pending && !sim->busy && done_q.empty()) {
       bool idle = true;
-      for (int w = 0; w < NW; ++w) idle &= (life[w] == 0);
-      if (idle && groups.empty()) break;
+      for (int w = 0; w < NW; ++w) {
+        idle &= (life[w] == 0);
+      }
+      if (idle && groups.empty()) {
+        break;
+      }
     }
   }
 

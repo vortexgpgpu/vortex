@@ -157,8 +157,8 @@ public:
     }
   }
 
-  template <typename Bits, typename = decltype(std::declval<const Bits&>().test(0))>
-  void observe(const Bits& requests) {
+  template <typename Bits, typename = decltype(std::declval<const Bits &>().test(0))>
+  void observe(const Bits &requests) {
     assert(requests.size() == size_);
     if (held_ && !requests.test(last_)) {
       held_ = false;

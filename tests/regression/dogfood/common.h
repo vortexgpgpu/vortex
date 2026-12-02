@@ -35,8 +35,12 @@ static inline uint64_t imul64_mulh(uint64_t a, uint64_t b) {
   return (uint64_t)(((imul64_s128)(int64_t)a * (imul64_s128)(int64_t)b) >> 64);
 #else
   uint64_t h = imul64_mulhu(a, b);
-  if ((int64_t)a < 0) h -= b;
-  if ((int64_t)b < 0) h -= a;
+  if ((int64_t)a < 0) {
+    h -= b;
+  }
+  if ((int64_t)b < 0) {
+    h -= a;
+  }
   return h;
 #endif
 }
@@ -46,7 +50,9 @@ static inline uint64_t imul64_mulhsu(uint64_t a, uint64_t b) {
   return (uint64_t)(((imul64_s128)(int64_t)a * (imul64_s128)b) >> 64);
 #else
   uint64_t h = imul64_mulhu(a, b);
-  if ((int64_t)a < 0) h -= b;
+  if ((int64_t)a < 0) {
+    h -= b;
+  }
   return h;
 #endif
 }
@@ -56,11 +62,11 @@ static inline uint32_t imul64_mix(uint32_t s0, uint32_t s1) {
   uint64_t y = ((uint64_t)s1 << 32) | (uint32_t)~s0;
   uint64_t h = 0;
   for (int r = 0; r < IMUL64_ROUNDS; ++r) {
-    uint64_t lo  = x * y;
-    uint64_t hs  = imul64_mulh(x, y);
-    uint64_t hu  = imul64_mulhu(x, y);
+    uint64_t lo = x * y;
+    uint64_t hs = imul64_mulh(x, y);
+    uint64_t hu = imul64_mulhu(x, y);
     uint64_t hsu = imul64_mulhsu(x, y);
-    int64_t  w   = (int32_t)((uint32_t)x * (uint32_t)y);
+    int64_t w = (int32_t)((uint32_t)x * (uint32_t)y);
     h ^= lo ^ (hs << 1) ^ (hu << 2) ^ (hsu << 3) ^ (uint64_t)w;
     x = lo ^ hsu ^ (uint64_t)r;
     y = hs + hu + (uint64_t)w;

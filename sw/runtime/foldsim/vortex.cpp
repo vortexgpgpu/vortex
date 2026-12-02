@@ -32,16 +32,16 @@
 #include <foldsim_regs.h>
 #include <util.h>
 
-#include <stdint.h>
-#include <stdlib.h>
 #include <algorithm>
 #include <chrono>
-#include <cstring>
-#include <cstdlib>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string>
 #include <thread>
 #include <vector>
@@ -89,12 +89,12 @@ public:
   }
   // Device memory past the target's, for the simulator's own use: here
   // nothing else is there.
-  int dev_alloc(uint64_t n, uint64_t* dev_addr) {
+  int dev_alloc(uint64_t n, uint64_t *dev_addr) {
     (void)n;
     *dev_addr = kMemBase + kTargetBytes;
     return 0;
   }
-  int dev_write(uint64_t dev_addr, const void* src, uint64_t n) {
+  int dev_write(uint64_t dev_addr, const void *src, uint64_t n) {
     return sim_.mem_write(dev_addr, src, n);
   }
 
@@ -215,39 +215,40 @@ public:
     }
     staging_ = static_cast<uint8_t*>(p);
     return 0;
-  }
+}
 
-  int measure_clock(uint64_t want_hz, int attempt) {
-    auto host = [&]() {
-      uint32_t l = 0, h = 0, h2 = 0;
-      do {
-        h = kernel_->read(FOLDSIM_REG_HCYCLES_HI);
-        l = kernel_->read(FOLDSIM_REG_HCYCLES_LO);
-        h2 = kernel_->read(FOLDSIM_REG_HCYCLES_HI);
-      } while (h != h2);
-      return (uint64_t(h) << 32) | l;
-    };
-    // An MMCM relocks within about 100 us of a reconfiguration; 5 ms is past
-    // it. 50 ms of counting is 2.5 M cycles at 50 MHz: the register reads
-    // around it (microseconds) move the rate far less than the 2 % band.
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    const auto t0 = std::chrono::steady_clock::now();
-    const uint64_t c0 = host();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    const uint64_t c1 = host();
-    const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    const double hz = double(c1 - c0) / dt;
-    printf("[VXDRV] kernel clock measured %.0f Hz over %.3f s (driver reports %lu Hz, attempt %d)\n", hz,
-           dt, (unsigned long)want_hz, attempt + 1);
-    // A 2 % band: the read latencies around the interval are far below it;
-    // a clock left at another rate is far outside it.
-    if (hz < 0.98 * double(want_hz) || hz > 1.02 * double(want_hz)) {
-      fprintf(stderr, "[VXDRV] the kernel clock is not the rate the clock driver reports%s\n",
-              attempt < 3 ? ": setting it again" : "");
-      return -1;
-    }
-    return 0;
+int
+measure_clock(uint64_t want_hz, int attempt) {
+  auto host = [&]() {
+    uint32_t l = 0, h = 0, h2 = 0;
+    do {
+      h = kernel_->read(FOLDSIM_REG_HCYCLES_HI);
+      l = kernel_->read(FOLDSIM_REG_HCYCLES_LO);
+      h2 = kernel_->read(FOLDSIM_REG_HCYCLES_HI);
+    } while (h != h2);
+    return (uint64_t(h) << 32) | l;
+  };
+  // An MMCM relocks within about 100 us of a reconfiguration; 5 ms is past
+  // it. 50 ms of counting is 2.5 M cycles at 50 MHz: the register reads
+  // around it (microseconds) move the rate far less than the 2 % band.
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  const auto t0 = std::chrono::steady_clock::now();
+  const uint64_t c0 = host();
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const uint64_t c1 = host();
+  const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  const double hz = double(c1 - c0) / dt;
+  printf("[VXDRV] kernel clock measured %.0f Hz over %.3f s (driver reports %lu Hz, attempt %d)\n", hz,
+         dt, (unsigned long)want_hz, attempt + 1);
+  // A 2 % band: the read latencies around the interval are far below it;
+  // a clock left at another rate is far outside it.
+  if (hz < 0.98 * double(want_hz) || hz > 1.02 * double(want_hz)) {
+    fprintf(stderr, "[VXDRV] the kernel clock is not the rate the clock driver reports%s\n",
+            attempt < 3 ? ": setting it again" : "");
+    return -1;
   }
+  return 0;
+}
 
   // A design that fails to come up stays loaded: leave it clocked below any
   // image's timing so it cannot disturb the shell before the next load.
@@ -297,16 +298,17 @@ public:
   // consecutive regions above it. What fits beside the transfers' buffer
   // takes its region (kDmaRegion), as it always has; anything larger starts
   // at the next region's base and runs through the regions after it.
-  int dev_alloc(uint64_t n, uint64_t* dev_addr) {
+  int dev_alloc(uint64_t n, uint64_t *dev_addr) {
     const uint32_t region = (n <= kRegionBytes - kDmaChunk) ? kDmaRegion : kDmaRegion + 1;
     try {
       auto vdev = session_->getDeviceByBdf(bdf_);
       own_.push_back(std::make_unique<vrtd::Buffer>(vdev.openHbmBuffer(region, n)));
-    } catch (const std::exception& e) {
+    } catch (const std::exception &e) {
       fprintf(stderr, "[VXDRV] vrtd refused %lu bytes of HBM from region %u: %s%s\n",
               (unsigned long)n, region, e.what(),
               n > kRegionBytes ? " (a buffer over one 512 MiB region needs vrtd's multi-region "
-                                 "allocation, SLASH vrtd-multi-region)" : "");
+                                 "allocation, SLASH vrtd-multi-region)"
+                               : "");
       return -1;
     }
     const uint64_t addr = own_.back()->getPhysAddr();
@@ -316,22 +318,24 @@ public:
       own_.pop_back();
       return -1;
     }
-    if (n > kRegionBytes)
+    if (n > kRegionBytes) {
       printf("[VXDRV] %lu bytes of device memory at 0x%lx (HBM regions %lu-%lu, one buffer)\n",
              (unsigned long)n, (unsigned long)addr, (unsigned long)((addr - kMemBase) / kRegionBytes),
              (unsigned long)((addr + n - 1 - kMemBase) / kRegionBytes));
+    }
     *dev_addr = addr;
     return 0;
   }
 
-  int dev_write(uint64_t dev_addr, const void* src, uint64_t n) {
+  int dev_write(uint64_t dev_addr, const void *src, uint64_t n) {
     std::lock_guard<std::mutex> lock(mutex_);
     auto* bytes = static_cast<const uint8_t*>(src);
     while (n != 0) {
       const uint64_t span = std::min<uint64_t>(kDmaChunk, n);
       std::memcpy(staging_, bytes, span);
-      if (dma(dev_addr, staging_, span, true) != 0)
+      if (dma(dev_addr, staging_, span, true) != 0) {
         return -1;
+      }
       dev_addr += span;
       bytes += span;
       n -= span;
@@ -344,8 +348,9 @@ public:
     auto* bytes = static_cast<uint8_t*>(dst);
     while (n != 0) {
       const uint64_t span = std::min<uint64_t>(kDmaChunk, n);
-      if (dma(kMemBase + addr, staging_, span, false) != 0)
+      if (dma(kMemBase + addr, staging_, span, false) != 0) {
         return -1;
+      }
       std::memcpy(bytes, staging_, span);
       addr += span;
       bytes += span;
@@ -364,7 +369,7 @@ private:
 
   // `len` bytes at device address `dev_addr`, from or to `host` in the
   // staging buffer, page aligned.
-  int dma(uint64_t dev_addr, uint8_t* host, uint64_t len, bool to_device) {
+  int dma(uint64_t dev_addr, uint8_t *host, uint64_t len, bool to_device) {
     struct slash_qdma_transfer xfer = {};
     xfer.size = sizeof(xfer);
     xfer.count = 1;
@@ -440,7 +445,7 @@ public:
     stats.dma_bytes += n;
     return transport_t::mem_read(addr, dst, n);
   }
-  int dev_write(uint64_t dev_addr, const void* src, uint64_t n) {
+  int dev_write(uint64_t dev_addr, const void *src, uint64_t n) {
     timer_t t(stats.dma_s);
     stats.dma_bytes += n;
     return transport_t::dev_write(dev_addr, src, n);
@@ -460,8 +465,9 @@ public:
     // The kernel left reset and quiet (its virtual memories' `zero` low): the
     // shell resets it again when vrtd parks the clock on our exit, and the next
     // process loads its design over it.
-    if (rst_present_)
+    if (rst_present_) {
       drain_reset("close");
+    }
     for (auto& kv : host_regions_)
       free(reinterpret_cast<void*>(kv.first));
     host_regions_.clear();
@@ -476,13 +482,15 @@ public:
     // interconnect), or the device is not used. Images from before it read
     // FOLDSIM_ID there.
     uint32_t rst_id = 0;
-    if (transport_.reg_read(FOLDSIM_REG_RST_ID, &rst_id) != 0)
+    if (transport_.reg_read(FOLDSIM_REG_RST_ID, &rst_id) != 0) {
       return -1;
+    }
     rst_present_ = (rst_id == FOLDSIM_RST_ID);
-    if (!rst_present_)
+    if (!rst_present_) {
       printf("[VXDRV] DRAIN-RESET open: none in this image (0x%08x at 0x%x)\n", rst_id, FOLDSIM_REG_RST_ID);
-    else if (drain_reset("open") != 0)
+    } else if (drain_reset("open") != 0) {
       return -1;
+    }
     uint32_t id = 0, version = 0;
     if (transport_.reg_read(FOLDSIM_REG_ID, &id) != 0 || id != FOLDSIM_ID) {
       fprintf(stderr, "[VXDRV] the kernel is not a foldsim simulator (id 0x%08x)\n", id);
@@ -510,7 +518,7 @@ public:
       return -1;
     // VORTEX_FOLDSIM_BUBBLE=<percent>: idle slots in the simulator's frames, which
     // must not change what the target does, only the host cycles it takes.
-    const char* bubble = getenv("VORTEX_FOLDSIM_BUBBLE");
+    const char *bubble = getenv("VORTEX_FOLDSIM_BUBBLE");
     if (bubble != nullptr) {
       const int percent = atoi(bubble);
       const uint32_t rate = uint32_t(percent) * 256u / 100u;
@@ -519,8 +527,9 @@ public:
         fprintf(stderr, "[VXDRV] VORTEX_FOLDSIM_BUBBLE must be 0 to 99 (got '%s')\n", bubble);
         return -1;
       }
-      if (reg_write(FOLDSIM_REG_BUBBLE, rate) != 0 || transport_.reg_read(FOLDSIM_REG_BUBBLE, &got) != 0)
+      if (reg_write(FOLDSIM_REG_BUBBLE, rate) != 0 || transport_.reg_read(FOLDSIM_REG_BUBBLE, &got) != 0) {
         return -1;
+      }
       if (got != rate) {
         fprintf(stderr, "[VXDRV] VORTEX_FOLDSIM_BUBBLE: this simulator takes no idle slots (built without --bubbles)\n");
         return -1;
@@ -530,8 +539,9 @@ public:
         reg_write(FOLDSIM_REG_MEM_BASE_HI, uint32_t(kMemBase >> 32)) != 0 ||
         reg_write(FOLDSIM_REG_CTRL, 1) != 0)
       return -1;
-    if (this->setup_vmem() != 0)
+    if (this->setup_vmem() != 0) {
       return -1;
+    }
     // A target left running by an earlier process is reset, as a card's
     // native driver resets its device on open: Vortex counts VX_CFG_RESET_DELAY
     // cycles of reset before it takes a request. The reset also clears a
@@ -542,8 +552,9 @@ public:
       return -1;
     if (mem_error(s))
       return -1;
-    if (this->settle() != 0)
+    if (this->settle() != 0) {
       return -1;
+    }
     // The virtual memories' telemetry counts from the kernel's reset: this process's share is from here.
     vmem_tel_base_ = vmem_tel();
     open_ = true;
@@ -556,16 +567,18 @@ public:
   std::vector<std::vector<uint64_t>> vmem_tel() {
     std::vector<std::vector<uint64_t>> t;
     uint32_t caps = 0;
-    if (transport_.reg_read(FOLDSIM_REG_VMEM_TEL_SEL, &caps) != 0 || caps == 0)
+    if (transport_.reg_read(FOLDSIM_REG_VMEM_TEL_SEL, &caps) != 0 || caps == 0) {
       return t;
+    }
     const uint32_t n = caps & 0xffff, counters = std::min<uint32_t>((caps >> 16) & 0xff, FOLDSIM_VMEM_NUM_TEL);
     for (uint32_t k = 0; k < n; ++k) {
       transport_.reg_write(FOLDSIM_REG_VMEM_TEL_SEL, k);
       // The kernel registers the pick twice before the counters: a read of the count first.
       transport_.reg_read(FOLDSIM_REG_VMEM_TEL_SEL, &caps);
       std::vector<uint64_t> c(FOLDSIM_VMEM_NUM_TEL, 0);
-      for (uint32_t i = 0; i < counters; ++i)
+      for (uint32_t i = 0; i < counters; ++i) {
         c[i] = read64(FOLDSIM_REG_VMEM_TEL(i));
+      }
       t.push_back(c);
     }
     return t;
@@ -605,8 +618,8 @@ public:
   }
   int settle() {
     uint64_t cycles = settle_default();
-    if (const char* e = getenv("VORTEX_FOLDSIM_SETTLE")) {
-      char* end = nullptr;
+    if (const char *e = getenv("VORTEX_FOLDSIM_SETTLE")) {
+      char *end = nullptr;
       cycles = strtoull(e, &end, 0);
       if (e[0] == '\0' || *end != '\0') {
         fprintf(stderr, "[VXDRV] VORTEX_FOLDSIM_SETTLE must be a count of target cycles (got '%s')\n", e);
@@ -617,8 +630,9 @@ public:
     uint64_t last = from;
     auto last_progress = std::chrono::steady_clock::now();
     for (;;) {
-      if (failed_)
+      if (failed_) {
         return -1;
+      }
       const uint64_t now = read64(FOLDSIM_REG_TCYCLES_LO);
       if (now - from >= cycles) {
         poll_backoff(false);
@@ -792,11 +806,13 @@ private:
     // of 4 GiB or more, and reads 0 in kernels without the register.
     uint32_t bytes = 0, bytes_hi = 0;
     if (transport_.reg_read(FOLDSIM_REG_VMEM_BYTES, &bytes) != 0 ||
-        transport_.reg_read(FOLDSIM_REG_VMEM_BYTES_HI, &bytes_hi) != 0)
+        transport_.reg_read(FOLDSIM_REG_VMEM_BYTES_HI, &bytes_hi) != 0) {
       return -1;
+    }
     vmem_bytes_ = (uint64_t(bytes_hi) << 32) | bytes;
-    if (vmem_bytes_ == 0)
+    if (vmem_bytes_ == 0) {
       return 0;
+    }
     if (transport_.dev_alloc(vmem_bytes_, &vmem_base_) != 0) {
       fprintf(stderr, "[VXDRV] cannot allocate %lu bytes of device memory for the virtual memories\n",
               (unsigned long)vmem_bytes_);
@@ -811,17 +827,20 @@ private:
     }
     if (reg_write(FOLDSIM_REG_VMEM_BASE_LO, uint32_t(vmem_base_)) != 0 ||
         poll([](uint32_t s) { return !(s & FOLDSIM_STATUS_VMEM_MOVE); }, false,
-             "moved its virtual memories") != 0)
+             "moved its virtual memories") != 0) {
       return -1;
+    }
     const std::vector<uint8_t> zeros(std::min<uint64_t>(vmem_bytes_, 1ull << 20), 0);
     for (uint64_t off = 0; off < vmem_bytes_; off += zeros.size()) {
       if (transport_.dev_write(vmem_base_ + off, zeros.data(),
-                               std::min<uint64_t>(zeros.size(), vmem_bytes_ - off)) != 0)
+                               std::min<uint64_t>(zeros.size(), vmem_bytes_ - off)) != 0) {
         return -1;
+      }
     }
     if (reg_write(FOLDSIM_REG_VMEM_ZERO, 1) != 0 ||
-        reg_write(FOLDSIM_REG_VMEM_BASE_HI, uint32_t(vmem_base_ >> 32)) != 0)
+        reg_write(FOLDSIM_REG_VMEM_BASE_HI, uint32_t(vmem_base_ >> 32)) != 0) {
       return -1;
+    }
     return 0;
   }
 
@@ -845,9 +864,10 @@ private:
             "[foldsim] target cycles=%lu host cycles=%lu host/target=%.2f memory waits=%lu\n",
             (unsigned long)target, (unsigned long)host,
             target ? double(host) / double(target) : 0.0, (unsigned long)stall);
-    if (vmem_bytes_ != 0)
+    if (vmem_bytes_ != 0) {
       fprintf(stderr, "[foldsim] virtual memories: %lu bytes of device memory at 0x%lx\n",
               (unsigned long)vmem_bytes_, (unsigned long)vmem_base_);
+    }
     // Each controller's telemetry, this process's share.
     {
       const auto now = vmem_tel();
@@ -866,11 +886,12 @@ private:
                 (unsigned long)d[FOLDSIM_VMEM_TEL_WB], (unsigned long)d[FOLDSIM_VMEM_TEL_STALL],
                 (unsigned long)d[FOLDSIM_VMEM_TEL_BUSY]);
       }
-      if (!now.empty())
+      if (!now.empty()) {
         fprintf(stderr, "[foldsim] vmem all %zu: %lu reads (%lu on chip, %lu row fetches), %lu writes, %lu write-backs\n",
                 now.size(), (unsigned long)sum[FOLDSIM_VMEM_TEL_RD], (unsigned long)sum[FOLDSIM_VMEM_TEL_LOCAL],
                 (unsigned long)sum[FOLDSIM_VMEM_TEL_FETCH], (unsigned long)sum[FOLDSIM_VMEM_TEL_WR],
                 (unsigned long)sum[FOLDSIM_VMEM_TEL_WB]);
+      }
     }
     // Each class finishes each of its threads once a target cycle, so its
     // finishes per host cycle is how busy its one physical copy is.
@@ -907,7 +928,7 @@ private:
                 who, (unsigned long)reads, (unsigned long)st[FOLDSIM_MEM_STAT_WRITES],
                 (unsigned long)st[FOLDSIM_MEM_STAT_HITS], (unsigned long)st[FOLDSIM_MEM_STAT_MISSES],
                 (unsigned long)st[FOLDSIM_MEM_STAT_CONFLICTS],
-                reads ? double(int64_t(st[FOLDSIM_MEM_STAT_LATENCY])) / double(reads) : 0.0,  // signed: see the progress print
+                reads ? double(int64_t(st[FOLDSIM_MEM_STAT_LATENCY])) / double(reads) : 0.0, // signed: see the progress print
                 (unsigned long)st[FOLDSIM_MEM_STAT_REFRESHES], (unsigned long)st[FOLDSIM_MEM_STAT_FULL]);
       }
     }
@@ -921,12 +942,13 @@ private:
   // Latches a device error: reported once, and every later access fails. A
   // timeout (the target or a launch stopped) also drains and resets the
   // kernel, so it holds no transaction in flight when the next design loads.
-  int fail(const char* what, bool timed_out = false) {
+  int fail(const char *what, bool timed_out = false) {
     if (!failed_) {
       fprintf(stderr, "[VXDRV] %s\n", what);
       failed_ = true;
-      if (timed_out && rst_present_)
+      if (timed_out && rst_present_) {
         drain_reset("timeout");
+      }
     }
     return -1;
   }
@@ -937,14 +959,14 @@ private:
   // The wait is bounded: VORTEX_FOLDSIM_DRAIN_WAIT_S seconds on the card
   // (default 2; a sequence takes milliseconds), a million register reads in
   // the emulator (which advances only as it is accessed).
-  int drain_reset(const char* why) {
+  int drain_reset(const char *why) {
     uint32_t s0 = 0, s = 0;
     if (transport_.reg_read(FOLDSIM_REG_RST_STATUS, &s0) != 0 ||
         transport_.reg_write(FOLDSIM_REG_RST_CTRL, FOLDSIM_RST_GO) != 0) {
       printf("[VXDRV] DRAIN-RESET %s: FAILED (the reset block does not answer)\n", why);
       return -1;
     }
-    const char* w = getenv("VORTEX_FOLDSIM_DRAIN_WAIT_S");
+    const char *w = getenv("VORTEX_FOLDSIM_DRAIN_WAIT_S");
     const double wait_s = (w != nullptr && w[0] != '\0') ? atof(w) : 2.0;
     const auto t0 = std::chrono::steady_clock::now();
     for (uint64_t n = 0;; ++n) {
@@ -952,26 +974,30 @@ private:
         printf("[VXDRV] DRAIN-RESET %s: FAILED (its status does not answer)\n", why);
         return -1;
       }
-      if (FOLDSIM_RST_STATUS_COUNT(s) != FOLDSIM_RST_STATUS_COUNT(s0) && !(s & FOLDSIM_RST_STATUS_BUSY))
+      if (FOLDSIM_RST_STATUS_COUNT(s) != FOLDSIM_RST_STATUS_COUNT(s0) && !(s & FOLDSIM_RST_STATUS_BUSY)) {
         break;
+      }
       if (transport_t::kRunsOnItsOwn ? (elapsed_s(t0) > wait_s) : (n > 1000000)) {
         printf("[VXDRV] DRAIN-RESET %s: FAILED (no outcome; status 0x%08x)\n", why, s);
         return -1;
       }
-      if (transport_t::kRunsOnItsOwn)
+      if (transport_t::kRunsOnItsOwn) {
         std::this_thread::sleep_for(std::chrono::microseconds(100));
+      }
     }
     uint32_t busy = 0, refused = 0, cycles = 0;
     transport_.reg_read(FOLDSIM_REG_RST_BUSY, &busy);
     transport_.reg_read(FOLDSIM_REG_RST_REFUSED, &refused);
     transport_.reg_read(FOLDSIM_REG_RST_CYCLES, &cycles);
     const bool done = (s & FOLDSIM_RST_STATUS_DONE) != 0;
-    const char* verdict = done ? "DONE"
-                        : (s & FOLDSIM_RST_STATUS_REFUSED) ? "REFUSED"
-                        : (s & FOLDSIM_RST_STATUS_UNSETTLED) ? "UNSETTLED" : "FAILED";
+    const char *verdict = done                                 ? "DONE"
+                          : (s & FOLDSIM_RST_STATUS_REFUSED)   ? "REFUSED"
+                          : (s & FOLDSIM_RST_STATUS_UNSETTLED) ? "UNSETTLED"
+                                                               : "FAILED";
     char not_drained[48] = "";
-    if (s & FOLDSIM_RST_STATUS_REFUSED)
+    if (s & FOLDSIM_RST_STATUS_REFUSED) {
       snprintf(not_drained, sizeof(not_drained), ", not drained 0x%x", refused);
+    }
     printf("[VXDRV] DRAIN-RESET %s: %s (status 0x%08x, %u host cycles; masters busy 0x%x%s%s%s)\n", why, verdict, s,
            cycles, busy, not_drained, (s & FOLDSIM_RST_STATUS_ACTIVE) ? "; the kernel ran on after its reset" : "",
            (s & FOLDSIM_RST_STATUS_DIRTY) ? "; answers dropped or beats filled: load the image again before a run" : "");
@@ -1146,8 +1172,9 @@ private:
           const uint32_t regs[7] = {FOLDSIM_REG_MEM_CLOCK, FOLDSIM_REG_MEM_LATENCY, FOLDSIM_REG_MEM_QUEUE,
                                     FOLDSIM_REG_MEM_GEOM, FOLDSIM_REG_MEM_WMARK, FOLDSIM_REG_MEM_REFI,
                                     FOLDSIM_REG_MEM_RFC};
-          for (int i = 0; i < 7; ++i)
+          for (int i = 0; i < 7; ++i) {
             transport_.reg_read(regs[i], &v[i]);
+          }
           std::string t;
           for (uint32_t i = 0; i < FOLDSIM_MEM_NUM_TIMINGS; ++i) {
             uint32_t x = 0;
@@ -1155,7 +1182,8 @@ private:
             t += " " + std::to_string(x);
           }
           printf("[VXDRV] memory model as held: clock 0x%x latency %u queue 0x%x geom 0x%x wmark 0x%x refi %u rfc %u "
-                 "refresh %u; timings%s\n", v[0], v[1], v[2], v[3], v[4], v[5], v[6], refresh_, t.c_str());
+                 "refresh %u; timings%s\n",
+                 v[0], v[1], v[2], v[3], v[4], v[5], v[6], refresh_, t.c_str());
         }
         const uint64_t t = read64(FOLDSIM_REG_TCYCLES_LO), hc = read64(FOLDSIM_REG_HCYCLES_LO);
         std::string ports;
@@ -1176,11 +1204,13 @@ private:
         const bool axi_stats = getenv("VORTEX_FOLDSIM_AXI_STATS") != nullptr;
         for (uint32_t p = 0; axi_stats && p < mem_ports_ && p < 24; ++p) {
           uint32_t v[FOLDSIM_MEM_NUM_AXI] = {};
-          for (uint32_t i = 0; i < FOLDSIM_MEM_NUM_AXI; ++i)
+          for (uint32_t i = 0; i < FOLDSIM_MEM_NUM_AXI; ++i) {
             transport_.reg_read(FOLDSIM_REG_MEM_AXI(p, i), &v[i]);
+          }
           char b[400];
           snprintf(b, sizeof(b), "\n[VXDRV]   p%u AR %u R %u AW %u W %u B %u | no-R-while-reading %u, R-not-taken %u | "
-                   "queued %u, reads in memory %u, writes in memory %u, write data %u", p,
+                                 "queued %u, reads in memory %u, writes in memory %u, write data %u",
+                   p,
                    v[FOLDSIM_MEM_AXI_AR], v[FOLDSIM_MEM_AXI_R], v[FOLDSIM_MEM_AXI_AW], v[FOLDSIM_MEM_AXI_W],
                    v[FOLDSIM_MEM_AXI_B], v[FOLDSIM_MEM_AXI_R_STARVE], v[FOLDSIM_MEM_AXI_R_WAIT],
                    v[FOLDSIM_MEM_AXI_OCC] & 0xff, (v[FOLDSIM_MEM_AXI_OCC] >> 8) & 0xff,
@@ -1190,8 +1220,9 @@ private:
           uint32_t w = 0;
           transport_.reg_read(FOLDSIM_REG_MEM_DBG(p), &w);
           snprintf(b, sizeof(b), "\n[VXDRV]   p%u stall-reason 0x%08x: r_ok %u bank_done %u have_all %u done_all %u "
-                   "rready_in %u stall %u | candidates 0x%x arrived 0x%x | clock engine %u, reservations %u, wait lag %u "
-                   "wait room %u caught %u ingress %u head room %u no credit %u", p, w,
+                                 "rready_in %u stall %u | candidates 0x%x arrived 0x%x | clock engine %u, reservations %u, wait lag %u "
+                                 "wait room %u caught %u ingress %u head room %u no credit %u",
+                   p, w,
                    !!(w & FOLDSIM_MEM_DBG_R_OK), !!(w & FOLDSIM_MEM_DBG_BANK_DONE), !!(w & FOLDSIM_MEM_DBG_HAVE_ALL),
                    !!(w & FOLDSIM_MEM_DBG_DONE_ALL), !!(w & FOLDSIM_MEM_DBG_RREADY_IN), !!(w & FOLDSIM_MEM_DBG_STALL),
                    FOLDSIM_MEM_DBG_C_VALID(w), FOLDSIM_MEM_DBG_C_ARR(w), FOLDSIM_MEM_DBG_A_STATE(w),
@@ -1205,8 +1236,9 @@ private:
                elapsed_s(launch_start_), (unsigned long long)t, (unsigned long long)hc,
                (unsigned long long)read64(FOLDSIM_REG_MSTALL_LO), s, ports.c_str(),
                (unsigned long long)read64(FOLDSIM_REG_MEM_BASE_LO));
-        if (axi_stats)
+        if (axi_stats) {
           printf("%s\n", axi.c_str() + 1);
+        }
         fflush(stdout);
       }
       poll_backoff(busy);
@@ -1237,7 +1269,7 @@ private:
   // VORTEX_FOLDSIM_PROGRESS_S=<s>: while a launch runs, print the simulator's target and host cycles every <s>
   // seconds (registers the runtime reads anyway), so a slow run can be told from a stopped one.
   static double progress_env() {
-    const char* s = getenv("VORTEX_FOLDSIM_PROGRESS_S");
+    const char *s = getenv("VORTEX_FOLDSIM_PROGRESS_S");
     return (s != nullptr && s[0] != '\0') ? atof(s) : 0.0;
   }
   static double timeout_env() {

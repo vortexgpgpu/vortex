@@ -20,15 +20,15 @@
 // exactly once with the translation (or fault) of a mapping valid between its
 // accept and its answer.
 
-#include "vl_simulator.h"
 #include "VVX_tlb_l2_top.h"
-#include <iostream>
+#include "VX_config.h"
+#include "VX_types.h"
+#include "vl_simulator.h"
 #include <deque>
+#include <iostream>
 #include <map>
 #include <random>
 #include <vector>
-#include "VX_config.h"
-#include "VX_types.h"
 
 #ifndef TRACE_START_TIME
 #define TRACE_START_TIME 0ull
@@ -41,16 +41,16 @@
 static uint64_t timestamp = 0;
 static bool trace_enabled = false;
 static uint64_t trace_start_time = TRACE_START_TIME;
-static uint64_t trace_stop_time  = TRACE_STOP_TIME;
+static uint64_t trace_stop_time = TRACE_STOP_TIME;
 
 double sc_time_stamp() {
   return timestamp;
 }
 
 bool sim_trace_enabled() {
-  if (timestamp >= trace_start_time
-   && timestamp < trace_stop_time)
+  if (timestamp >= trace_start_time && timestamp < trace_stop_time) {
     return true;
+  }
   return trace_enabled;
 }
 
@@ -58,21 +58,21 @@ void sim_trace_enable(bool enable) {
   trace_enabled = enable;
 }
 
-static constexpr int NS       = 4;    // VX_tlb_l2_top default
+static constexpr int NS = 4; // VX_tlb_l2_top default
 static constexpr int LVL_BITS = 9;
-static constexpr int VPN_W    = 3 * LVL_BITS;
-static constexpr int PPN_W    = VX_CFG_MEM_ADDR_WIDTH - 12;
-static constexpr int LEVEL_W  = 2;
-static constexpr int FLAGS_W  = 8;
-static constexpr int DS       = VX_CFG_L1_LINE_SIZE;
-static constexpr int NPTE     = DS / 8;
+static constexpr int VPN_W = 3 * LVL_BITS;
+static constexpr int PPN_W = VX_CFG_MEM_ADDR_WIDTH - 12;
+static constexpr int LEVEL_W = 2;
+static constexpr int FLAGS_W = 8;
+static constexpr int DS = VX_CFG_L1_LINE_SIZE;
+static constexpr int NPTE = DS / 8;
 
 template <typename T>
-static uint64_t bits(const T& v, int lo, int w) {
+static uint64_t bits(const T &v, int lo, int w) {
   return (uint64_t(v) >> lo) & ((w >= 64) ? ~0ull : ((1ull << w) - 1));
 }
 template <std::size_t N>
-static uint64_t bits(const VlWide<N>& v, int lo, int w) {
+static uint64_t bits(const VlWide<N> &v, int lo, int w) {
   uint64_t r = 0;
   for (int i = 0; i < w; ++i) {
     int b = lo + i;
@@ -81,17 +81,25 @@ static uint64_t bits(const VlWide<N>& v, int lo, int w) {
   return r;
 }
 template <typename T>
-static void set_bits(T& v, int lo, int w, uint64_t x) {
+static void set_bits(T &v, int lo, int w, uint64_t x) {
   for (int i = 0; i < w; ++i) {
     int b = lo + i;
-    if ((x >> i) & 1) v |= T(1) << b; else v &= ~(T(1) << b);
+    if ((x >> i) & 1) {
+      v |= T(1) << b;
+    } else {
+      v &= ~(T(1) << b);
+    }
   }
 }
 template <std::size_t N>
-static void set_bits(VlWide<N>& v, int lo, int w, uint64_t x) {
+static void set_bits(VlWide<N> &v, int lo, int w, uint64_t x) {
   for (int i = 0; i < w; ++i) {
     int b = lo + i;
-    if ((x >> i) & 1) v[b / 32] |= (1u << (b % 32)); else v[b / 32] &= ~(1u << (b % 32));
+    if ((x >> i) & 1) {
+      v[b / 32] |= (1u << (b % 32));
+    } else {
+      v[b / 32] &= ~(1u << (b % 32));
+    }
   }
 }
 
@@ -104,7 +112,7 @@ static void set_bits(VlWide<N>& v, int lo, int w, uint64_t x) {
 // k % 4 == 1 moves on every flush.
 // ---------------------------------------------------------------------------
 static constexpr uint32_t F_V = 1, F_R = 2, F_W = 4, F_X = 8, F_U = 16, F_A = 64, F_D = 128;
-static constexpr uint64_t ROOT   = 0x100;
+static constexpr uint64_t ROOT = 0x100;
 static constexpr uint64_t L1BASE = 0x1000;
 static constexpr uint64_t L0BASE = 0x10000;
 
@@ -115,9 +123,15 @@ static uint64_t make_pte(uint64_t ppn, uint32_t flags) {
 static uint64_t pte_at(uint64_t table, uint64_t idx, int gen) {
   const uint32_t leaf = F_V | F_R | F_W | F_X | F_U | F_A | F_D;
   if (table == ROOT) {
-    if (idx == 1) return make_pte(0x40000ull, leaf);
-    if (idx == 2) return make_pte(0x40000ull | 0x200, leaf);
-    if (idx == 3) return 0;
+    if (idx == 1) {
+      return make_pte(0x40000ull, leaf);
+    }
+    if (idx == 2) {
+      return make_pte(0x40000ull | 0x200, leaf);
+    }
+    if (idx == 3) {
+      return 0;
+    }
     return make_pte(L1BASE + idx, F_V);
   }
   if (table >= L1BASE && table < L1BASE + 512) {
@@ -126,15 +140,25 @@ static uint64_t pte_at(uint64_t table, uint64_t idx, int gen) {
       uint64_t g = (idx % 32 == 5) ? uint64_t(gen & 3) : 0;
       return make_pte((0x300ull + ((i * 512 + idx) * 4 + g)) << LVL_BITS, leaf & ~((idx % 3 == 0) ? F_X : 0));
     }
-    if (idx % 16 == 13) return make_pte((0x300ull << LVL_BITS) | 0x5, leaf);
-    if (idx % 16 == 9) return 0;
+    if (idx % 16 == 13) {
+      return make_pte((0x300ull << LVL_BITS) | 0x5, leaf);
+    }
+    if (idx % 16 == 9) {
+      return 0;
+    }
     return make_pte(L0BASE + i * 512 + idx, F_V);
   }
   if (table >= L0BASE && table < L0BASE + 512 * 512) {
     uint64_t t = table - L0BASE;
-    if (idx % 11 == 5) return 0;
-    if (idx % 13 == 7) return make_pte(0x1234, F_V | F_W | F_U);
-    if (idx % 17 == 3) return make_pte(L0BASE, F_V);
+    if (idx % 11 == 5) {
+      return 0;
+    }
+    if (idx % 13 == 7) {
+      return make_pte(0x1234, F_V | F_W | F_U);
+    }
+    if (idx % 17 == 3) {
+      return make_pte(L0BASE, F_V);
+    }
     uint64_t g = (idx % 4 == 1) ? uint64_t(gen) : 0;
     uint64_t ppn = (((t << LVL_BITS) | idx) * 0x9e37ull ^ (g << 20) ^ 0x5a5a5ull) & ((1ull << PPN_W) - 1);
     return make_pte(ppn, leaf & ~((idx % 7 == 2) ? F_W : 0));
@@ -142,7 +166,12 @@ static uint64_t pte_at(uint64_t table, uint64_t idx, int gen) {
   return 0;
 }
 
-struct Walk { bool fault; int level; uint64_t ppn; uint32_t flags; };
+struct Walk {
+  bool fault;
+  int level;
+  uint64_t ppn;
+  uint32_t flags;
+};
 
 // Sv39 walk of the table above, with the walker's structural faults.
 static Walk walk(uint64_t vpn, int gen) {
@@ -154,13 +183,19 @@ static Walk walk(uint64_t vpn, int gen) {
     uint64_t ppn = (pte >> 10) & ((1ull << PPN_W) - 1);
     bool v = flags & F_V, r = flags & F_R, w = flags & F_W, x = flags & F_X;
     bool leaf = r || w || x;
-    if (!v || (!r && w)) return {true, 0, 0, 0};
+    if (!v || (!r && w)) {
+      return {true, 0, 0, 0};
+    }
     if (leaf) {
       uint64_t sp_mask = (1ull << (level * LVL_BITS)) - 1;
-      if (ppn & sp_mask) return {true, 0, 0, 0};
+      if (ppn & sp_mask) {
+        return {true, 0, 0, 0};
+      }
       return {false, level, ppn, flags};
     }
-    if (level == 0) return {true, 0, 0, 0};
+    if (level == 0) {
+      return {true, 0, 0, 0};
+    }
     table = ppn;
   }
   return {true, 0, 0, 0};
@@ -171,7 +206,12 @@ static uint64_t vpn_of(uint64_t v2, uint64_t v1, uint64_t v0) {
 }
 
 struct Req {
-  int socket; uint32_t id; uint64_t vpn; int acc; bool amo; int gen_in;
+  int socket;
+  uint32_t id;
+  uint64_t vpn;
+  int acc;
+  bool amo;
+  int gen_in;
   int accept_cycle = -1;
   bool done = false;
 };
@@ -184,7 +224,14 @@ struct MemRsp {
 
 static int errors = 0;
 static int cycle = 0;
-#define CHECK(cond, msg) do { if (!(cond)) { if (errors < 20) std::cout << "cycle " << cycle << ": " << msg << std::endl; ++errors; } } while (0)
+#define CHECK(cond, msg)                                            \
+  do {                                                              \
+    if (!(cond)) {                                                  \
+      if (errors < 20)                                              \
+        std::cout << "cycle " << cycle << ": " << msg << std::endl; \
+      ++errors;                                                     \
+    }                                                               \
+  } while (0)
 
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
@@ -199,9 +246,15 @@ int main(int argc, char **argv) {
   int max_wait = 0;
   for (int i = 1; i < argc; ++i) {
     std::string a(argv[i]);
-    if (a.rfind("--seed=", 0) == 0) seed = std::stoul(a.substr(7));
-    if (a.rfind("--reqs=", 0) == 0) num_reqs = std::stoi(a.substr(7));
-    if (a == "--fair") fair = true;
+    if (a.rfind("--seed=", 0) == 0) {
+      seed = std::stoul(a.substr(7));
+    }
+    if (a.rfind("--reqs=", 0) == 0) {
+      num_reqs = std::stoi(a.substr(7));
+    }
+    if (a == "--fair") {
+      fair = true;
+    }
   }
   std::mt19937 rng(seed);
 
@@ -211,19 +264,21 @@ int main(int argc, char **argv) {
   // request mix below indexes it.
   std::vector<uint64_t> pages;
   for (int i = 0; i < 48; ++i) {
-    uint64_t v0 = uint64_t((i % 4) * 32) | (uint64_t((i / 4) % 4) << 7);   // VPN[6:0] picks the set
+    uint64_t v0 = uint64_t((i % 4) * 32) | (uint64_t((i / 4) % 4) << 7); // VPN[6:0] picks the set
     pages.push_back(vpn_of(4 + i % 3, 2 + (i / 12) * 4, v0));
   }
-  for (int i = 0; i < 24; ++i) pages.push_back(vpn_of(4 + i % 5, 5 + 16 * (i / 5), rng() % 512));
-  pages.push_back(vpn_of(1, rng() % 512, rng() % 512));       // gigapage
+  for (int i = 0; i < 24; ++i) {
+    pages.push_back(vpn_of(4 + i % 5, 5 + 16 * (i / 5), rng() % 512));
+  }
+  pages.push_back(vpn_of(1, rng() % 512, rng() % 512)); // gigapage
   pages.push_back(vpn_of(1, rng() % 512, rng() % 512));
-  pages.push_back(vpn_of(2, 7, 9));                           // misaligned gigapage
-  pages.push_back(vpn_of(3, 7, 9));                           // invalid root slot
-  pages.push_back(vpn_of(4, 13, 9));                          // misaligned megapage
-  pages.push_back(vpn_of(4, 9, 9));                           // invalid level-1 slot
-  pages.push_back(vpn_of(4, 2, 5));                           // invalid leaf
-  pages.push_back(vpn_of(4, 2, 7));                           // W without R
-  pages.push_back(vpn_of(4, 2, 3));                           // pointer at the last level
+  pages.push_back(vpn_of(2, 7, 9));  // misaligned gigapage
+  pages.push_back(vpn_of(3, 7, 9));  // invalid root slot
+  pages.push_back(vpn_of(4, 13, 9)); // misaligned megapage
+  pages.push_back(vpn_of(4, 9, 9));  // invalid level-1 slot
+  pages.push_back(vpn_of(4, 2, 5));  // invalid leaf
+  pages.push_back(vpn_of(4, 2, 7));  // W without R
+  pages.push_back(vpn_of(4, 2, 3));  // pointer at the last level
 
   vl_simulator<VVX_tlb_l2_top> sim;
   uint64_t tick = 0;
@@ -239,7 +294,7 @@ int main(int argc, char **argv) {
   const uint32_t NUM_IDS = 1u << IDW;
   std::vector<Req> reqs;
   std::vector<int> pending(NS, -1);
-  std::vector<std::map<uint32_t, int>> outstanding(NS);   // id -> request
+  std::vector<std::map<uint32_t, int>> outstanding(NS); // id -> request
   std::vector<MemRsp> mem_q;
   int mem_sel = -1;
   int gen = 0, flushes = 0, issued = 0, answered = 0, faults = 0, mem_reads = 0, fault_reports = 0;
@@ -251,10 +306,14 @@ int main(int argc, char **argv) {
     for (;;) {
       if (++fair_v0 == 512) {
         fair_v0 = 0;
-        do { ++fair_v1; } while (fair_v1 % 16 == 5 || fair_v1 % 16 == 13 || fair_v1 % 16 == 9);
+        do {
+          ++fair_v1;
+        } while (fair_v1 % 16 == 5 || fair_v1 % 16 == 13 || fair_v1 % 16 == 9);
       }
       uint64_t k = fair_v0;
-      if (k % 11 == 5 || k % 13 == 7 || k % 17 == 3) continue;
+      if (k % 11 == 5 || k % 13 == 7 || k % 17 == 3) {
+        continue;
+      }
       return vpn_of(4, fair_v1, k);
     }
   };
@@ -267,10 +326,11 @@ int main(int argc, char **argv) {
 
     // requests
     for (int s = 0; s < NS; ++s) {
-      if (pending[s] < 0 && issued < num_reqs && !flush_hold && outstanding[s].size() < NUM_IDS
-       && (fair || rng() % 3 != 0)) {
+      if (pending[s] < 0 && issued < num_reqs && !flush_hold && outstanding[s].size() < NUM_IDS && (fair || rng() % 3 != 0)) {
         uint32_t id = rng() % NUM_IDS;
-        while (outstanding[s].count(id)) id = (id + 1) % NUM_IDS;
+        while (outstanding[s].count(id)) {
+          id = (id + 1) % NUM_IDS;
+        }
         Req r;
         r.socket = s;
         r.id = id;
@@ -299,7 +359,7 @@ int main(int argc, char **argv) {
       int q = pending[s];
       set_bits(sim->req_valid, s, 1, q >= 0);
       if (q >= 0) {
-        const Req& r = reqs[q];
+        const Req &r = reqs[q];
         set_bits(sim->req_id, s * IDW, IDW, r.id);
         set_bits(sim->req_vpn, s * VPN_W, VPN_W, r.vpn);
         set_bits(sim->req_access, s * 2, 2, uint64_t(r.acc));
@@ -307,20 +367,26 @@ int main(int argc, char **argv) {
       }
     }
     sim->rsp_ready = 0;
-    for (int s = 0; s < NS; ++s) set_bits(sim->rsp_ready, s, 1, fair || (rng() % 8) < (storm ? 1u : 4u));
+    for (int s = 0; s < NS; ++s) {
+      set_bits(sim->rsp_ready, s, 1, fair || (rng() % 8) < (storm ? 1u : 4u));
+    }
     sim->mem_req_ready = fair || (rng() % 4 != 0);
-    if (!fair && !flush_hold && issued > 200 && issued < num_reqs && rng() % 4000 == 0) flush_hold = true;
+    if (!fair && !flush_hold && issued > 200 && issued < num_reqs && rng() % 4000 == 0) {
+      flush_hold = true;
+    }
     sim->flush_req = flush_hold;
 
     // memory: one response at a time, any due request, in random order
     if (mem_sel < 0) {
       std::vector<int> due;
       for (int i = 0; i < int(mem_q.size()); ++i) {
-        if (mem_q[i].due <= cycle) due.push_back(i);
+        if (mem_q[i].due <= cycle) {
+          due.push_back(i);
+        }
       }
       if (!due.empty()) {
         mem_sel = due[rng() % due.size()];
-        const MemRsp& m = mem_q[mem_sel];
+        const MemRsp &m = mem_q[mem_sel];
         uint64_t byte = m.addr * DS;
         uint64_t table = byte >> 12;
         uint64_t idx0 = (byte & 0xfff) >> 3;
@@ -336,15 +402,21 @@ int main(int argc, char **argv) {
     // sample this cycle's handshakes
     std::vector<int> acc;
     for (int s = 0; s < NS; ++s) {
-      if (pending[s] >= 0 && bits(sim->req_ready, s, 1)) acc.push_back(s);
+      if (pending[s] >= 0 && bits(sim->req_ready, s, 1)) {
+        acc.push_back(s);
+      }
     }
     for (int s = 0; s < NS; ++s) {
-      if (!(bits(sim->rsp_valid, s, 1) && bits(sim->rsp_ready, s, 1))) continue;
+      if (!(bits(sim->rsp_valid, s, 1) && bits(sim->rsp_ready, s, 1))) {
+        continue;
+      }
       uint32_t id = uint32_t(bits(sim->rsp_id, s * IDW, IDW));
       auto it = outstanding[s].find(id);
       CHECK(it != outstanding[s].end(), "socket " << s << " answer for idle id " << id);
-      if (it == outstanding[s].end()) continue;
-      Req& r = reqs[it->second];
+      if (it == outstanding[s].end()) {
+        continue;
+      }
+      Req &r = reqs[it->second];
       CHECK(r.gen_in >= 0, "request " << it->second << " answered before its accept");
       bool fault = bits(sim->rsp_fault, s, 1);
       int level = int(bits(sim->rsp_level, s * LEVEL_W, LEVEL_W));
@@ -358,15 +430,15 @@ int main(int argc, char **argv) {
       if (!ok) {
         Walk w = walk(r.vpn, gen);
         CHECK(ok, "request " << it->second << " vpn " << std::hex << r.vpn << ": fault " << fault << " level " << level
-              << " ppn " << ppn << " flags " << flags << ", expected fault " << w.fault << " level " << w.level
-              << " ppn " << w.ppn << " flags " << w.flags << std::dec);
+                             << " ppn " << ppn << " flags " << flags << ", expected fault " << w.fault << " level " << w.level
+                             << " ppn " << w.ppn << " flags " << w.flags << std::dec);
       }
       faults += fault;
       if (fair) {
         int wait = cycle - r.accept_cycle;
         max_wait = std::max(max_wait, wait);
         CHECK(wait <= FAIR_BOUND, "request " << it->second << " (socket " << s << ") answered " << wait
-              << " cycles after its accept");
+                                             << " cycles after its accept");
       }
       r.done = true;
       ++answered;
@@ -392,40 +464,62 @@ int main(int argc, char **argv) {
       reqs[pending[s]].accept_cycle = cycle;
       pending[s] = -1;
     }
-    if (mrsp_fire) { mem_q.erase(mem_q.begin() + mem_sel); mem_sel = -1; }
-    if (mreq_fire) { mem_q.push_back(nm); ++mem_reads; }
-    if (fdone) { flush_hold = false; ++gen; ++flushes; }
+    if (mrsp_fire) {
+      mem_q.erase(mem_q.begin() + mem_sel);
+      mem_sel = -1;
+    }
+    if (mreq_fire) {
+      mem_q.push_back(nm);
+      ++mem_reads;
+    }
+    if (fdone) {
+      flush_hold = false;
+      ++gen;
+      ++flushes;
+    }
 
     if (fair && (cycle % 1000) == 0) {
       bool starved = false;
       for (int s = 0; s < NS && !starved; ++s) {
-        for (auto& [id, q] : outstanding[s]) {
-          const Req& r = reqs[q];
+        for (auto &[id, q] : outstanding[s]) {
+          const Req &r = reqs[q];
           if (r.accept_cycle >= 0 && cycle - r.accept_cycle > FAIR_BOUND) {
             CHECK(false, "request " << q << " (socket " << s << ", id " << id << ") waiting "
-                  << (cycle - r.accept_cycle) << " cycles since its accept");
+                                    << (cycle - r.accept_cycle) << " cycles since its accept");
             starved = true;
             break;
           }
         }
       }
-      if (starved) break;
+      if (starved) {
+        break;
+      }
     }
 
     if (issued == num_reqs) {
       bool all = true;
-      for (int s = 0; s < NS; ++s) all &= (pending[s] < 0) && outstanding[s].empty();
-      if (all && sim->empty && mem_q.empty() && !flush_hold) break;
+      for (int s = 0; s < NS; ++s) {
+        all &= (pending[s] < 0) && outstanding[s].empty();
+      }
+      if (all && sim->empty && mem_q.empty() && !flush_hold) {
+        break;
+      }
     }
   }
 
   int lost = 0;
   for (size_t i = 0; i < reqs.size(); ++i) {
-    const Req& r = reqs[i];
-    if (r.done) continue;
-    if (fair && lost < 10 && r.accept_cycle >= 0) std::cout << "  (accepted at cycle " << r.accept_cycle << ")" << std::endl;
-    if (++lost <= 10) std::cout << "request " << i << " never answered (socket " << r.socket << ", id " << r.id
-                                << ", vpn " << std::hex << r.vpn << std::dec << ", gen " << r.gen_in << ")" << std::endl;
+    const Req &r = reqs[i];
+    if (r.done) {
+      continue;
+    }
+    if (fair && lost < 10 && r.accept_cycle >= 0) {
+      std::cout << "  (accepted at cycle " << r.accept_cycle << ")" << std::endl;
+    }
+    if (++lost <= 10) {
+      std::cout << "request " << i << " never answered (socket " << r.socket << ", id " << r.id
+                << ", vpn " << std::hex << r.vpn << std::dec << ", gen " << r.gen_in << ")" << std::endl;
+    }
   }
   CHECK(lost == 0, lost << " requests lost");
   CHECK(issued == num_reqs, "only " << issued << " requests issued");
@@ -433,7 +527,9 @@ int main(int argc, char **argv) {
   std::cout << "seed " << seed << ": " << issued << " requests, " << answered << " answered, " << faults << " faults, "
             << mem_reads << " PTE reads, " << fault_reports << " fault reports, " << flushes << " flushes, "
             << cycle << " cycles, " << errors << " errors";
-  if (fair) std::cout << ", max wait " << max_wait;
+  if (fair) {
+    std::cout << ", max wait " << max_wait;
+  }
   std::cout << std::endl;
   if (errors) {
     std::cout << "FAILED!" << std::endl;

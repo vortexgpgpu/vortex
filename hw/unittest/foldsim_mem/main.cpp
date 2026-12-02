@@ -37,12 +37,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 #include <deque>
 #include <map>
 #include <memory>
 #include <random>
 #include <set>
+#include <string>
 #include <vector>
 
 #include <dram_bank_model.h>
@@ -60,11 +60,11 @@ using namespace vortex;
 
 namespace {
 
-constexpr int kWords = 16;  // DATA_W = 512
+constexpr int kWords = 16; // DATA_W = 512
 #ifndef FOLDSIM_MEM_ID_W
 #define FOLDSIM_MEM_ID_W 4
 #endif
-constexpr int kIdW = FOLDSIM_MEM_ID_W;  // ID_W
+constexpr int kIdW = FOLDSIM_MEM_ID_W; // ID_W
 
 // With SPEC, the endpoint takes R's ready SPEC cycles late and offers R and
 // AR's ready (and with SPEC 2, AW and W's too) as candidates, by R having fired
@@ -79,8 +79,8 @@ constexpr int kIdW = FOLDSIM_MEM_ID_W;  // ID_W
 #define FOLDSIM_MEM_SPEC 0
 #endif
 constexpr uint64_t kBase = 0x10000000ull;
-constexpr uint64_t kMagic = 0x3ff7f000ull;      // offered only in reset cycles
-constexpr uint64_t kBurstAddr = 0x3ff7e000ull;  // offered only as a burst
+constexpr uint64_t kMagic = 0x3ff7f000ull;     // offered only in reset cycles
+constexpr uint64_t kBurstAddr = 0x3ff7e000ull; // offered only as a burst
 
 using Line = std::array<uint32_t, kWords>;
 
@@ -95,15 +95,15 @@ uint64_t channel_addr(uint64_t a) {
 
 // The traffic a setup makes: the addresses its requests take.
 enum class Traffic {
-  Small,     // 64 lines, 4 KB: row hits
-  Random,    // anywhere in 64 MB
-  Rows,      // random rows 32 KB apart: row conflicts
-  Stream,    // sequential, a few streams
-  OneBank,   // random rows of one bank: conflicts back to back, to the horizon
+  Small,   // 64 lines, 4 KB: row hits
+  Random,  // anywhere in 64 MB
+  Rows,    // random rows 32 KB apart: row conflicts
+  Stream,  // sequential, a few streams
+  OneBank, // random rows of one bank: conflicts back to back, to the horizon
 };
 
 struct Setup {
-  const char* name;
+  const char *name;
   dram_timing::Standard type;
   uint32_t core_clock, data_rate, latency, queue;
   uint32_t rq, wq, wr_high, wr_low;
@@ -120,63 +120,63 @@ struct Setup {
 };
 
 const Setup kSetups[] = {
-  {"bank",           dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
-   Traffic::Small, 0.3, 0.25, 1.0, 3000},
-  {"bank_random",    dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
-   Traffic::Random, 0.5, 0.3, 0.8, 4000},
-  {"bank_rows",      dram_timing::Standard::HBM2, 400, 800, 3, 0, 32, 32, 26, 7,
-   Traffic::Rows, 0.6, 0.2, 0.9, 4000},
-  {"bank_stream",    dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
-   Traffic::Stream, 0.7, 0.4, 0.9, 4000},
-  {"bank_a100",      dram_timing::Standard::HBM2, 1410, 3038, 190, 257, 32, 32, 26, 7,
-   Traffic::Random, 0.5, 0.3, 0.8, 4000},
-  {"bank_h100",      dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
-   Traffic::Rows, 0.5, 0.3, 0.8, 4000},
-  {"bank_h100_s",    dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
-   Traffic::Stream, 0.8, 0.5, 0.95, 4000},
-  {"bank_queues",    dram_timing::Standard::HBM2, 700, 3200, 7, 5, 6, 4, 3, 2,
-   Traffic::Random, 0.6, 0.5, 0.7, 4000},
-  {"bank_reads",     dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
-   Traffic::Random, 0.9, 0.05, 0.9, 4000},
-  // R seldom taken: every read slot held, AR's ready turning on R's fires.
-  {"bank_full",      dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
-   Traffic::Random, 0.9, 0.1, 0.15, 4000},
-  {"bank_onebank",   dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
-   Traffic::OneBank, 0.9, 0.1, 0.9, 4000},
-  {"bank_onebank2",  dram_timing::Standard::HBM2, 400, 800, 11, 3, 32, 32, 26, 7,
-   Traffic::OneBank, 0.7, 0.3, 0.8, 4000},
-  {"bank_v100",      dram_timing::Standard::HBM2, 1530, 1752, 0, 0, 32, 32, 26, 7,
-   Traffic::Rows, 0.8, 0.2, 0.9, 4000},
-  {"ref_bank",       dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
-   Traffic::Random, 0.5, 0.3, 0.8, 4000, DramBankModel::Refresh::PerBank},
-  {"ref_bank_s",     dram_timing::Standard::HBM2, 1410, 3038, 190, 257, 32, 32, 26, 7,
-   Traffic::Stream, 0.8, 0.4, 0.9, 4000, DramBankModel::Refresh::PerBank},
-  {"ref_all",        dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
-   Traffic::Rows, 0.5, 0.3, 0.8, 4000, DramBankModel::Refresh::AllBank},
-  {"ref_all_fast",   dram_timing::Standard::HBM2, 400, 800, 3, 0, 32, 32, 26, 7,
-   Traffic::Random, 0.6, 0.3, 0.9, 4000, DramBankModel::Refresh::AllBank, 600, 0},
-  {"ref_bank_fast",  dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
-   Traffic::Rows, 0.8, 0.2, 0.9, 4000, DramBankModel::Refresh::PerBank, 60, 0},
-  // Conflicts back to back between frequent all-bank refreshes: an activate's
-  // search starts from its precharge's clock and the refresh's floor.
-  {"ref_all_onebank", dram_timing::Standard::HBM2, 400, 800, 3, 0, 32, 32, 26, 7,
-   Traffic::OneBank, 0.7, 0.3, 0.9, 4000, DramBankModel::Refresh::AllBank, 600, 0},
-  // Few blocks read and written back to back: reads that meet a write the
-  // model has acknowledged and HBM has not taken yet.
-  {"early_b",        dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
-   Traffic::Small, 0.9, 0.3, 1.0, 4000, DramBankModel::Refresh::Off, 0, 0, 300},
-  // The mini A100-class platform (s4x, B4): HBM2 at 900 MT/s under a 1410 MHz core, 190 cycles' latency, mostly
-  // reads as a matrix load is; HBM as fast as the V80's (9 host cycles) and twice the reads the port has slots for:
-  // the slots stay held, an AR's fire turns on R's fire the cycle before (the bank model's late AR), and the read
-  // buffer fills.
-  {"bank_s4x",       dram_timing::Standard::HBM2, 1410, 900, 190, 257, 32, 32, 26, 7,
-   Traffic::Random, 0.9, 0.05, 0.9, 6000, DramBankModel::Refresh::Off, 0, 0, 9, 64},
-  {"bank_s4x_rd",    dram_timing::Standard::HBM2, 1410, 900, 190, 257, 32, 32, 26, 7,
-   Traffic::Stream, 1.0, 0.0, 1.0, 6000, DramBankModel::Refresh::Off, 0, 0, 9, 64},
-  {"bank_s4x_rows",  dram_timing::Standard::HBM2, 1410, 900, 190, 257, 32, 32, 26, 7,
-   Traffic::Rows, 1.0, 0.0, 1.0, 6000, DramBankModel::Refresh::Off, 0, 0, 9, 64},
-  {"bank_s4x_1b",    dram_timing::Standard::HBM2, 1410, 900, 190, 257, 32, 32, 26, 7,
-   Traffic::OneBank, 1.0, 0.0, 1.0, 6000, DramBankModel::Refresh::Off, 0, 0, 9, 64},
+    {"bank", dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
+     Traffic::Small, 0.3, 0.25, 1.0, 3000},
+    {"bank_random", dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
+     Traffic::Random, 0.5, 0.3, 0.8, 4000},
+    {"bank_rows", dram_timing::Standard::HBM2, 400, 800, 3, 0, 32, 32, 26, 7,
+     Traffic::Rows, 0.6, 0.2, 0.9, 4000},
+    {"bank_stream", dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
+     Traffic::Stream, 0.7, 0.4, 0.9, 4000},
+    {"bank_a100", dram_timing::Standard::HBM2, 1410, 3038, 190, 257, 32, 32, 26, 7,
+     Traffic::Random, 0.5, 0.3, 0.8, 4000},
+    {"bank_h100", dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
+     Traffic::Rows, 0.5, 0.3, 0.8, 4000},
+    {"bank_h100_s", dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
+     Traffic::Stream, 0.8, 0.5, 0.95, 4000},
+    {"bank_queues", dram_timing::Standard::HBM2, 700, 3200, 7, 5, 6, 4, 3, 2,
+     Traffic::Random, 0.6, 0.5, 0.7, 4000},
+    {"bank_reads", dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
+     Traffic::Random, 0.9, 0.05, 0.9, 4000},
+    // R seldom taken: every read slot held, AR's ready turning on R's fires.
+    {"bank_full", dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
+     Traffic::Random, 0.9, 0.1, 0.15, 4000},
+    {"bank_onebank", dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
+     Traffic::OneBank, 0.9, 0.1, 0.9, 4000},
+    {"bank_onebank2", dram_timing::Standard::HBM2, 400, 800, 11, 3, 32, 32, 26, 7,
+     Traffic::OneBank, 0.7, 0.3, 0.8, 4000},
+    {"bank_v100", dram_timing::Standard::HBM2, 1530, 1752, 0, 0, 32, 32, 26, 7,
+     Traffic::Rows, 0.8, 0.2, 0.9, 4000},
+    {"ref_bank", dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
+     Traffic::Random, 0.5, 0.3, 0.8, 4000, DramBankModel::Refresh::PerBank},
+    {"ref_bank_s", dram_timing::Standard::HBM2, 1410, 3038, 190, 257, 32, 32, 26, 7,
+     Traffic::Stream, 0.8, 0.4, 0.9, 4000, DramBankModel::Refresh::PerBank},
+    {"ref_all", dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
+     Traffic::Rows, 0.5, 0.3, 0.8, 4000, DramBankModel::Refresh::AllBank},
+    {"ref_all_fast", dram_timing::Standard::HBM2, 400, 800, 3, 0, 32, 32, 26, 7,
+     Traffic::Random, 0.6, 0.3, 0.9, 4000, DramBankModel::Refresh::AllBank, 600, 0},
+    {"ref_bank_fast", dram_timing::Standard::HBM3, 1980, 6545, 0, 0, 32, 32, 26, 7,
+     Traffic::Rows, 0.8, 0.2, 0.9, 4000, DramBankModel::Refresh::PerBank, 60, 0},
+    // Conflicts back to back between frequent all-bank refreshes: an activate's
+    // search starts from its precharge's clock and the refresh's floor.
+    {"ref_all_onebank", dram_timing::Standard::HBM2, 400, 800, 3, 0, 32, 32, 26, 7,
+     Traffic::OneBank, 0.7, 0.3, 0.9, 4000, DramBankModel::Refresh::AllBank, 600, 0},
+    // Few blocks read and written back to back: reads that meet a write the
+    // model has acknowledged and HBM has not taken yet.
+    {"early_b", dram_timing::Standard::HBM2, 400, 800, 0, 0, 32, 32, 26, 7,
+     Traffic::Small, 0.9, 0.3, 1.0, 4000, DramBankModel::Refresh::Off, 0, 0, 300},
+    // The mini A100-class platform (s4x, B4): HBM2 at 900 MT/s under a 1410 MHz core, 190 cycles' latency, mostly
+    // reads as a matrix load is; HBM as fast as the V80's (9 host cycles) and twice the reads the port has slots for:
+    // the slots stay held, an AR's fire turns on R's fire the cycle before (the bank model's late AR), and the read
+    // buffer fills.
+    {"bank_s4x", dram_timing::Standard::HBM2, 1410, 900, 190, 257, 32, 32, 26, 7,
+     Traffic::Random, 0.9, 0.05, 0.9, 6000, DramBankModel::Refresh::Off, 0, 0, 9, 64},
+    {"bank_s4x_rd", dram_timing::Standard::HBM2, 1410, 900, 190, 257, 32, 32, 26, 7,
+     Traffic::Stream, 1.0, 0.0, 1.0, 6000, DramBankModel::Refresh::Off, 0, 0, 9, 64},
+    {"bank_s4x_rows", dram_timing::Standard::HBM2, 1410, 900, 190, 257, 32, 32, 26, 7,
+     Traffic::Rows, 1.0, 0.0, 1.0, 6000, DramBankModel::Refresh::Off, 0, 0, 9, 64},
+    {"bank_s4x_1b", dram_timing::Standard::HBM2, 1410, 900, 190, 257, 32, 32, 26, 7,
+     Traffic::OneBank, 1.0, 0.0, 1.0, 6000, DramBankModel::Refresh::Off, 0, 0, 9, 64},
 };
 
 // Sweep knobs (plusargs): +seed=<n> the random stream; +tail=<p> the probability an HBM answer (R or B) takes
@@ -205,26 +205,32 @@ bool g_rdepart = false;
 #ifdef FOLDSIM_MEM_WAR
 // The write-after-read test (hw/unittest/foldsim_mem_war): reads and later writes of one block outstanding at
 // once, against an HBM answering at departure with long tails.
-struct WarDefaults { WarDefaults() { g_war = 0.6; g_rdepart = true; g_tail = 0.05; } } war_defaults;
+struct WarDefaults {
+  WarDefaults() {
+    g_war = 0.6;
+    g_rdepart = true;
+    g_tail = 0.05;
+  }
+} war_defaults;
 #endif
 
-const Setup* setup = nullptr;
-Vfoldsim_mem* dut = nullptr;
+const Setup *setup = nullptr;
+Vfoldsim_mem *dut = nullptr;
 std::mt19937 rng(7);
 uint64_t host_cycle = 0;
 uint64_t tcycle = 0;
 int failures = 0;
 
-#define CHECK(cond, ...)                                                       \
-  do {                                                                         \
-    if (!(cond)) {                                                             \
-      if (failures++ < 20) {                                                   \
-        printf("FAIL %s host %lu target %lu: ", setup->name,                   \
-               (unsigned long)host_cycle, (unsigned long)tcycle);              \
-        printf(__VA_ARGS__);                                                   \
-        printf("\n");                                                          \
-      }                                                                        \
-    }                                                                          \
+#define CHECK(cond, ...)                                          \
+  do {                                                            \
+    if (!(cond)) {                                                \
+      if (failures++ < 20) {                                      \
+        printf("FAIL %s host %lu target %lu: ", setup->name,      \
+               (unsigned long)host_cycle, (unsigned long)tcycle); \
+        printf(__VA_ARGS__);                                      \
+        printf("\n");                                             \
+      }                                                           \
+    }                                                             \
   } while (0)
 
 bool chance(double p) { return std::uniform_real_distribution<>(0, 1)(rng) < p; }
@@ -232,19 +238,24 @@ int rand_int(int lo, int hi) { return std::uniform_int_distribution<>(lo, hi)(rn
 
 Line make_line(uint64_t addr, uint32_t version) {
   Line l;
-  for (int i = 0; i < kWords; ++i)
+  for (int i = 0; i < kWords; ++i) {
     l[i] = uint32_t(addr * 2654435761u) ^ (version << 12) ^ (uint32_t(i) * 0x9e3779b9u);
+  }
   return l;
 }
 
 // ---- The C++ models, stepped on what the target offered ----
 std::unique_ptr<DramBankAxi> golden_bank;
 
-DramBankAxi::Config bank_config(const Setup& s) {
+DramBankAxi::Config bank_config(const Setup &s) {
   DramBankAxi::Config c;
   c.model = DramBankModel::Config::make(s.type, s.data_rate, 64, s.refresh);
-  if (s.refi) c.model.refi = s.refi;
-  if (s.rfc) c.model.rfc = s.rfc;
+  if (s.refi) {
+    c.model.refi = s.refi;
+  }
+  if (s.rfc) {
+    c.model.rfc = s.rfc;
+  }
   c.model.read_queue = s.rq;
   c.model.write_queue = s.wq;
   c.model.wr_high = s.wr_high;
@@ -263,7 +274,11 @@ struct Hbm {
   std::map<uint64_t, Line> mem;
   double ready_p = 0.7;
   int lat_lo = 1, lat_hi = 40;
-  struct Pending { uint64_t at; Line data; uint64_t addr; };
+  struct Pending {
+    uint64_t at;
+    Line data;
+    uint64_t addr;
+  };
   std::deque<Pending> r;
   std::deque<uint64_t> b;
   std::deque<uint64_t> aw;
@@ -279,15 +294,17 @@ struct Hbm {
 
   uint64_t when(uint64_t last, int extra = 0) {
     int lat = rand_int(lat_lo, lat_hi) + (extra > 0 ? rand_int(0, extra) : 0);
-    if (g_tail > 0 && chance(g_tail))
+    if (g_tail > 0 && chance(g_tail)) {
       lat = rand_int(100, g_tailmax);
+    }
     return std::max(last, host_cycle + uint64_t(lat));
   }
 
   uint64_t ar_stall_until = 0;
   void drive() {
-    if (g_arstall > 0 && host_cycle >= ar_stall_until && chance(1.0 / 64))
+    if (g_arstall > 0 && host_cycle >= ar_stall_until && chance(1.0 / 64)) {
       ar_stall_until = host_cycle + uint64_t(rand_int(1, g_arstall));
+    }
     arready = host_cycle >= ar_stall_until && chance(ready_p);
     awready = chance(ready_p);
     wready = chance(ready_p);
@@ -301,31 +318,39 @@ struct Hbm {
       const auto it = mem.find(r.front().addr);
       rd = (it != mem.end()) ? it->second : Line{};
     }
-    for (int i = 0; i < kWords; ++i)
+    for (int i = 0; i < kWords; ++i) {
       dut->m_rdata[i] = rd[i];
+    }
     dut->m_bvalid = !b.empty() && b.front() <= host_cycle;
   }
 
   Line wdata() const {
     Line l;
-    for (int i = 0; i < kWords; ++i)
+    for (int i = 0; i < kWords; ++i) {
       l[i] = dut->m_wdata[i];
+    }
     return l;
   }
 
   void sample() {
-    if (ar_held)
+    if (ar_held) {
       CHECK(dut->m_arvalid && dut->m_araddr == ar_a, "HBM: AR withdrawn or changed");
-    if (aw_held)
+    }
+    if (aw_held) {
       CHECK(dut->m_awvalid && dut->m_awaddr == aw_a, "HBM: AW withdrawn or changed");
-    if (w_held)
+    }
+    if (w_held) {
       CHECK(dut->m_wvalid && wdata() == w_d, "HBM: W withdrawn or changed");
-    if (dut->m_arvalid)
+    }
+    if (dut->m_arvalid) {
       CHECK(dut->m_arlen == 0, "HBM: AR burst");
-    if (dut->m_awvalid)
+    }
+    if (dut->m_awvalid) {
       CHECK(dut->m_awlen == 0, "HBM: AW burst");
-    if (dut->m_wvalid)
+    }
+    if (dut->m_wvalid) {
       CHECK(dut->m_wlast, "HBM: W without WLAST");
+    }
     CHECK(dut->m_rready && dut->m_bready, "HBM: R or B not ready");
 
     const bool ar_hs = dut->m_arvalid && arready;
@@ -362,13 +387,16 @@ struct Hbm {
       w.push_back({wdata(), dut->m_wstrb});
     }
     while (!aw.empty() && !w.empty()) {
-      Line& m = mem[aw.front()];
-      const Line& d = w.front().first;
+      Line &m = mem[aw.front()];
+      const Line &d = w.front().first;
       const uint64_t strb = w.front().second;
-      for (int i = 0; i < kWords; ++i)
-        for (int k = 0; k < 4; ++k)
-          if ((strb >> (4 * i + k)) & 1)
+      for (int i = 0; i < kWords; ++i) {
+        for (int k = 0; k < 4; ++k) {
+          if ((strb >> (4 * i + k)) & 1) {
             m[i] = (m[i] & ~(0xffu << (8 * k))) | (d[i] & (0xffu << (8 * k)));
+          }
+        }
+      }
       aw.pop_front();
       w.pop_front();
       b.push_back(when(b.empty() ? 0 : b.back(), g_blat));
@@ -382,13 +410,17 @@ int max_reads_() { return g_reads > 0 ? g_reads : (setup ? setup->reads : 16); }
 
 // ---- The target: an AXI4 master issuing single-beat reads and writes ----
 // Like Vortex's AXI adapter, it has no two reads with one id outstanding.
-struct Op { uint64_t addr; int id; Line data; };
+struct Op {
+  uint64_t addr;
+  int id;
+  Line data;
+};
 
 struct Master {
   bool generate = false;
   bool reset = false;
   bool offer_magic = false;
-  int burst = 0;  // 0 none, 1 AR, 2 AW, 3 a W without WLAST
+  int burst = 0; // 0 none, 1 AR, 2 AW, 3 a W without WLAST
   bool rready = true, bready = true;
 
   bool ar_v = false, aw_v = false, w_v = false;
@@ -397,10 +429,17 @@ struct Master {
   bool w_last = true;
 
   std::deque<Op> ar_q, aw_q, w_q;
-  struct ReadExp { Op op; bool known; uint64_t fired; };
-  std::map<int, ReadExp> reads;    // fired, awaiting R, by id
+  struct ReadExp {
+    Op op;
+    bool known;
+    uint64_t fired;
+  };
+  std::map<int, ReadExp> reads; // fired, awaiting R, by id
   std::deque<Op> aw_only, w_only;
-  struct WriteExp { Op op; uint64_t formed; };
+  struct WriteExp {
+    Op op;
+    uint64_t formed;
+  };
   std::deque<WriteExp> writes;
 
   std::map<uint64_t, Line> known;
@@ -420,20 +459,23 @@ struct Master {
 
   void clear_ids() {
     free_rids.clear();
-    for (int i = 0; i < std::min(max_reads_(), 1 << kIdW); ++i)
+    for (int i = 0; i < std::min(max_reads_(), 1 << kIdW); ++i) {
       free_rids.insert(i);
+    }
   }
 
   bool idle() const {
-    return ar_q.empty() && aw_q.empty() && w_q.empty() && reads.empty() && aw_only.empty()
-        && w_only.empty() && writes.empty() && !ar_v && !aw_v && !w_v;
+    return ar_q.empty() && aw_q.empty() && w_q.empty() && reads.empty() && aw_only.empty() && w_only.empty() && writes.empty() && !ar_v && !aw_v && !w_v;
   }
 
   uint64_t pick_addr() {
     switch (setup->traffic) {
-    case Traffic::Small:  return uint64_t(rand_int(0, 63)) * 64;
-    case Traffic::Random: return uint64_t(rand_int(0, (1 << 20) - 1)) * 64;
-    case Traffic::Rows:   return uint64_t(rand_int(0, 63)) * 32768 + uint64_t(rand_int(0, 3)) * 64;
+    case Traffic::Small:
+      return uint64_t(rand_int(0, 63)) * 64;
+    case Traffic::Random:
+      return uint64_t(rand_int(0, (1 << 20) - 1)) * 64;
+    case Traffic::Rows:
+      return uint64_t(rand_int(0, 63)) * 32768 + uint64_t(rand_int(0, 3)) * 64;
     case Traffic::Stream: {
       uint64_t s = uint64_t(rand_int(0, 3));
       return (s << 22) + ((stream++ & 0xfff) * 64);
@@ -444,8 +486,9 @@ struct Master {
         uint64_t a = uint64_t(rand_int(0, 255)) * 32768 + uint64_t(rand_int(0, 511)) * 64;
         uint32_t bank, row;
         golden_bank->model().decode(a, &bank, &row);
-        if (bank == 5)
+        if (bank == 5) {
           return a;
+        }
       }
     }
     }
@@ -453,8 +496,9 @@ struct Master {
   }
 
   void make_requests() {
-    if (!generate || reset)
+    if (!generate || reset) {
       return;
+    }
     if (ar_q.size() + reads.size() < size_t(max_reads_()) && !free_rids.empty() && chance(setup->p_read)) {
       const uint64_t a = this->pick_addr();
       if (!pending_writes.count(a)) {
@@ -520,29 +564,43 @@ struct Master {
   }
 
   void read_done(uint64_t a) {
-    if (--busy[a] == 0)
+    if (--busy[a] == 0) {
       busy.erase(a);
+    }
   }
 
-  void cycle(bool arready, bool awready, bool wready, bool rvalid, const Line& rdata, int rid,
+  void cycle(bool arready, bool awready, bool wready, bool rvalid, const Line &rdata, int rid,
              bool bvalid, int bid) {
     if (reset) {
-      for (auto& kv : reads)
+      for (auto &kv : reads) {
         read_done(kv.second.op.addr);
-      for (auto* q : {&aw_only, &w_only})
-        for (auto& op : *q)
+      }
+      for (auto *q : {&aw_only, &w_only}) {
+        for (auto &op : *q) {
           unknown.insert(op.addr);
-      for (auto& wr : writes)
+        }
+      }
+      for (auto &wr : writes) {
         unknown.insert(wr.op.addr);
-      for (auto& op : ar_q)
+      }
+      for (auto &op : ar_q) {
         read_done(op.addr);
-      for (auto& op : aw_q)
+      }
+      for (auto &op : aw_q) {
         unknown.insert(op.addr);
-      for (auto& op : w_q)
+      }
+      for (auto &op : w_q) {
         unknown.insert(op.addr);
-      if (aw_v) unknown.insert(aw.addr);
-      if (w_v) unknown.insert(w.addr);
-      if (ar_v && ar.addr != kMagic) read_done(ar.addr);
+      }
+      if (aw_v) {
+        unknown.insert(aw.addr);
+      }
+      if (w_v) {
+        unknown.insert(w.addr);
+      }
+      if (ar_v && ar.addr != kMagic) {
+        read_done(ar.addr);
+      }
       reads.clear();
       aw_only.clear();
       w_only.clear();
@@ -566,8 +624,9 @@ struct Master {
         const ReadExp e = it->second;
         reads.erase(it);
         free_rids.insert(rid);
-        if (e.known)
+        if (e.known) {
           CHECK(rdata == e.op.data, "R data wrong at 0x%lx", (unsigned long)e.op.addr);
+        }
         read_done(e.op.addr);
       }
     }
@@ -588,8 +647,9 @@ struct Master {
     }
     // +war: a read fired from the write's AW on, until its B, may see the write
     // or not (a read and a write of one cycle are not ordered): not checked.
-    if (g_war > 0 && aw_v && awready && aw_len == 0)
+    if (g_war > 0 && aw_v && awready && aw_len == 0) {
       unknown.insert(aw.addr);
+    }
     if (ar_v && arready) {
       ar_v = false;
       if (ar_len == 0) {
@@ -599,8 +659,9 @@ struct Master {
         e.op.data = (it != known.end()) ? it->second : Line{};
         if (k && it != known.end()) {
           const auto m = hbm.mem.find(kBase + ar.addr);
-          if (m == hbm.mem.end() || m->second != it->second)
+          if (m == hbm.mem.end() || m->second != it->second) {
             ++early_reads;
+          }
         }
         reads[ar.id] = e;
         max_reads = std::max(max_reads, reads.size());
@@ -612,17 +673,19 @@ struct Master {
     const bool w_fire = w_v && wready;
     if (aw_fire) {
       aw_v = false;
-      if (aw_len == 0)
+      if (aw_len == 0) {
         aw_only.push_back(aw);
-      else
+      } else {
         burst = 0;
+      }
     }
     if (w_fire) {
       w_v = false;
-      if (w_last)
+      if (w_last) {
         w_only.push_back(w);
-      else
+      } else {
         burst = 0;
+      }
     }
     while (!aw_only.empty() && !w_only.empty()) {
       writes.push_back({aw_only.front(), tcycle});
@@ -635,10 +698,34 @@ struct Master {
 Master master;
 
 // ---- The token channels ----
-enum { I_AWVALID, I_AWADDR, I_AWID, I_AWLEN, I_WVALID, I_WDATA, I_WSTRB, I_WLAST, I_ARVALID,
-       I_ARADDR, I_ARID, I_ARLEN, I_RREADY, I_BREADY, I_TRESET, NUM_IN };
-enum { O_AWREADY, O_WREADY, O_ARREADY, O_RVALID, O_RDATA, O_RLAST, O_RID, O_RRESP, O_BVALID,
-       O_BRESP, O_BID, NUM_OUT };
+enum { I_AWVALID,
+       I_AWADDR,
+       I_AWID,
+       I_AWLEN,
+       I_WVALID,
+       I_WDATA,
+       I_WSTRB,
+       I_WLAST,
+       I_ARVALID,
+       I_ARADDR,
+       I_ARID,
+       I_ARLEN,
+       I_RREADY,
+       I_BREADY,
+       I_TRESET,
+       NUM_IN };
+enum { O_AWREADY,
+       O_WREADY,
+       O_ARREADY,
+       O_RVALID,
+       O_RDATA,
+       O_RLAST,
+       O_RID,
+       O_RRESP,
+       O_BVALID,
+       O_BRESP,
+       O_BID,
+       NUM_OUT };
 
 bool taken[NUM_IN], got[NUM_OUT];
 uint64_t in_at[NUM_IN], out_at[NUM_OUT];
@@ -655,9 +742,9 @@ uint64_t reset_cycles_done = 0, drained_at_reset = 0, compared = 0;
 uint64_t total_early_reads = 0;
 
 void drive_tokens() {
-  const Master& m = master;
-#define IN(ch, name, value)                                                    \
-  dut->name##_valid = !taken[ch] && host_cycle >= in_at[ch];                   \
+  const Master &m = master;
+#define IN(ch, name, value)                                  \
+  dut->name##_valid = !taken[ch] && host_cycle >= in_at[ch]; \
   dut->name##_bits = (value)
   IN(I_AWVALID, awvalid, m.aw_v);
   IN(I_AWADDR, awaddr, m.aw.addr);
@@ -665,8 +752,9 @@ void drive_tokens() {
   IN(I_AWLEN, awlen, m.aw_len);
   IN(I_WVALID, wvalid, m.w_v);
   dut->wdata_valid = !taken[I_WDATA] && host_cycle >= in_at[I_WDATA];
-  for (int i = 0; i < kWords; ++i)
+  for (int i = 0; i < kWords; ++i) {
     dut->wdata_bits[i] = m.w.data[i];
+  }
   IN(I_WSTRB, wstrb, ~0ull);
   IN(I_WLAST, wlast, m.w_last);
   IN(I_ARVALID, arvalid, m.ar_v);
@@ -683,41 +771,90 @@ void drive_tokens() {
   IN(I_TRESET, treset, m.reset);
 #undef IN
 #define OUT(ch, name) dut->name##_ready = !got[ch] && host_cycle >= out_at[ch]
-  OUT(O_AWREADY, awready); OUT(O_WREADY, wready); OUT(O_ARREADY, arready);
-  OUT(O_RVALID, rvalid); OUT(O_RDATA, rdata); OUT(O_RLAST, rlast); OUT(O_RID, rid);
-  OUT(O_RRESP, rresp); OUT(O_BVALID, bvalid); OUT(O_BRESP, bresp); OUT(O_BID, bid);
+  OUT(O_AWREADY, awready);
+  OUT(O_WREADY, wready);
+  OUT(O_ARREADY, arready);
+  OUT(O_RVALID, rvalid);
+  OUT(O_RDATA, rdata);
+  OUT(O_RLAST, rlast);
+  OUT(O_RID, rid);
+  OUT(O_RRESP, rresp);
+  OUT(O_BVALID, bvalid);
+  OUT(O_BRESP, bresp);
+  OUT(O_BID, bid);
 #undef OUT
 }
 
 void sample_tokens(bool in_take[NUM_IN], bool out_take[NUM_OUT]) {
 #define IN(ch, name) in_take[ch] = dut->name##_valid && dut->name##_ready
-  IN(I_AWVALID, awvalid); IN(I_AWADDR, awaddr); IN(I_AWID, awid); IN(I_AWLEN, awlen);
-  IN(I_WVALID, wvalid); IN(I_WDATA, wdata); IN(I_WSTRB, wstrb); IN(I_WLAST, wlast);
-  IN(I_ARVALID, arvalid); IN(I_ARADDR, araddr); IN(I_ARID, arid); IN(I_ARLEN, arlen);
-  IN(I_RREADY, rready); IN(I_BREADY, bready); IN(I_TRESET, treset);
+  IN(I_AWVALID, awvalid);
+  IN(I_AWADDR, awaddr);
+  IN(I_AWID, awid);
+  IN(I_AWLEN, awlen);
+  IN(I_WVALID, wvalid);
+  IN(I_WDATA, wdata);
+  IN(I_WSTRB, wstrb);
+  IN(I_WLAST, wlast);
+  IN(I_ARVALID, arvalid);
+  IN(I_ARADDR, araddr);
+  IN(I_ARID, arid);
+  IN(I_ARLEN, arlen);
+  IN(I_RREADY, rready);
+  IN(I_BREADY, bready);
+  IN(I_TRESET, treset);
 #undef IN
 #define OUT(ch, name) out_take[ch] = dut->name##_valid && dut->name##_ready
-  OUT(O_AWREADY, awready); OUT(O_WREADY, wready); OUT(O_ARREADY, arready);
-  OUT(O_RVALID, rvalid); OUT(O_RDATA, rdata); OUT(O_RLAST, rlast); OUT(O_RID, rid);
-  OUT(O_RRESP, rresp); OUT(O_BVALID, bvalid); OUT(O_BRESP, bresp); OUT(O_BID, bid);
+  OUT(O_AWREADY, awready);
+  OUT(O_WREADY, wready);
+  OUT(O_ARREADY, arready);
+  OUT(O_RVALID, rvalid);
+  OUT(O_RDATA, rdata);
+  OUT(O_RLAST, rlast);
+  OUT(O_RID, rid);
+  OUT(O_RRESP, rresp);
+  OUT(O_BVALID, bvalid);
+  OUT(O_BRESP, bresp);
+  OUT(O_BID, bid);
 #undef OUT
   const int sel = FOLDSIM_MEM_SPEC
                       ? (prev_fire ? 1 : 0) + ((FOLDSIM_MEM_SPEC == 2 && prev_fire2) ? 2 : 0)
                       : 0;
   const int wsel = (FOLDSIM_MEM_SPEC == 2) ? sel : 0;
-  if (out_take[O_AWREADY]) o_awready = (dut->awready_bits >> wsel) & 1;
-  if (out_take[O_WREADY]) o_wready = (dut->wready_bits >> wsel) & 1;
-  if (out_take[O_ARREADY]) o_arready = (dut->arready_bits >> sel) & 1;
-  if (out_take[O_RVALID]) o_rvalid = (dut->rvalid_bits >> sel) & 1;
-  if (out_take[O_RDATA])
-    for (int i = 0; i < kWords; ++i)
+  if (out_take[O_AWREADY]) {
+    o_awready = (dut->awready_bits >> wsel) & 1;
+  }
+  if (out_take[O_WREADY]) {
+    o_wready = (dut->wready_bits >> wsel) & 1;
+  }
+  if (out_take[O_ARREADY]) {
+    o_arready = (dut->arready_bits >> sel) & 1;
+  }
+  if (out_take[O_RVALID]) {
+    o_rvalid = (dut->rvalid_bits >> sel) & 1;
+  }
+  if (out_take[O_RDATA]) {
+    for (int i = 0; i < kWords; ++i) {
       o_rdata[i] = dut->rdata_bits[sel * kWords + i];
-  if (out_take[O_RID]) o_rid = (dut->rid_bits >> (sel * kIdW)) & ((1 << kIdW) - 1);
-  if (out_take[O_BVALID]) o_bvalid = dut->bvalid_bits;
-  if (out_take[O_BID]) o_bid = dut->bid_bits;
-  if (out_take[O_RLAST]) CHECK((dut->rlast_bits >> sel) & 1, "RLAST low");
-  if (out_take[O_RRESP]) CHECK(((dut->rresp_bits >> (2 * sel)) & 3) == 0, "RRESP not OKAY");
-  if (out_take[O_BRESP]) CHECK(dut->bresp_bits == 0, "BRESP not OKAY");
+    }
+  }
+  if (out_take[O_RID]) {
+    o_rid = (dut->rid_bits >> (sel * kIdW)) & ((1 << kIdW) - 1);
+  }
+  if (out_take[O_BVALID]) {
+    o_bvalid = dut->bvalid_bits;
+  }
+  if (out_take[O_BID]) {
+    o_bid = dut->bid_bits;
+  }
+  if (out_take[O_RLAST]) {
+    CHECK((dut->rlast_bits >> sel) & 1, "RLAST low");
+  }
+  if (out_take[O_RRESP]) {
+    CHECK(((dut->rresp_bits >> (2 * sel)) & 3) == 0, "RRESP not OKAY");
+  }
+  if (out_take[O_BRESP]) {
+    CHECK(dut->bresp_bits == 0, "BRESP not OKAY");
+  }
 }
 
 #ifdef FOLDSIM_MEM_COVER
@@ -727,11 +864,12 @@ uint64_t cov_res_take = 0, cov_res_full = 0, cov_stall = 0, cov_take = 0, cov_ar
 
 #if VM_TRACE
 // A --trace build: FOLDSIM_MEM_VCD=<file> dumps the first FOLDSIM_MEM_VCD_CYCLES (20000) host cycles of a setup.
-VerilatedVcdC* vcd = nullptr;
+VerilatedVcdC *vcd = nullptr;
 uint64_t vcd_cycles = 0;
 void vcd_dump(int half) {
-  if (vcd != nullptr && host_cycle < vcd_cycles)
+  if (vcd != nullptr && host_cycle < vcd_cycles) {
     vcd->dump(2 * host_cycle + uint64_t(half));
+  }
 }
 #else
 void vcd_dump(int) {}
@@ -745,11 +883,12 @@ void host_step() {
   vcd_dump(0);
 #ifdef FOLDSIM_MEM_COVER
   {
-    auto* r = dut->rootp;
+    auto *r = dut->rootp;
     if (r->foldsim_mem__DOT__bank_model__DOT__res_take) {
       ++cov_res_take;
-      if (r->foldsim_mem__DOT__bank_model__DOT__slots_used >= FOLDSIM_MEM_READ_SLOTS - 1)
+      if (r->foldsim_mem__DOT__bank_model__DOT__slots_used >= FOLDSIM_MEM_READ_SLOTS - 1) {
         ++cov_res_full;
+      }
     }
     cov_stall += dut->stall;
     cov_take += dut->m_arvalid && dut->m_arready;
@@ -761,8 +900,9 @@ void host_step() {
   bool in_take[NUM_IN], out_take[NUM_OUT];
   sample_tokens(in_take, out_take);
   bool any_out = false;
-  for (int j = 0; j < NUM_OUT; ++j)
+  for (int j = 0; j < NUM_OUT; ++j) {
     any_out |= out_take[j];
+  }
   if (after_reset && any_out) {
     after_reset = false;
     ++reset_cycles_done;
@@ -784,19 +924,22 @@ void host_step() {
   CHECK((dut->dbg >> 31) == error_before, "dbg error bit %u, error was %d", dut->dbg >> 31, error_before);
 #endif
   ++host_cycle;
-  if (rr_lagged() && in_take[I_RREADY])
+  if (rr_lagged() && in_take[I_RREADY]) {
     rr_q.pop_front();
-  for (int i = 0; i < NUM_IN; ++i)
+  }
+  for (int i = 0; i < NUM_IN; ++i) {
     taken[i] |= in_take[i];
-  for (int j = 0; j < NUM_OUT; ++j)
+  }
+  for (int j = 0; j < NUM_OUT; ++j) {
     got[j] |= out_take[j];
+  }
 }
 
 // The cycle's outputs against the C++ model's; then the model takes the
 // cycle's requests.
 void golden_cycle() {
-  const Master& m = master;
-  auto& g = *golden_bank;
+  const Master &m = master;
+  auto &g = *golden_bank;
   if (m.reset) {
     g.reset();
     return;
@@ -806,11 +949,13 @@ void golden_cycle() {
   CHECK(o_awready == g.aw_ready(), "AWREADY %d, model %d", o_awready, g.aw_ready());
   CHECK(o_wready == g.w_ready(), "WREADY %d, model %d", o_wready, g.w_ready());
   CHECK(o_rvalid == g.r_valid(), "RVALID %d, model %d", o_rvalid, g.r_valid());
-  if (o_rvalid && g.r_valid())
+  if (o_rvalid && g.r_valid()) {
     CHECK(uint32_t(o_rid) == g.r_id(), "RID %d, model %u", o_rid, g.r_id());
+  }
   CHECK(o_bvalid == g.b_valid(), "BVALID %d, model %d", o_bvalid, g.b_valid());
-  if (o_bvalid && g.b_valid())
+  if (o_bvalid && g.b_valid()) {
     CHECK(uint32_t(o_bid) == g.b_id(), "BID %d, model %u", o_bid, g.b_id());
+  }
   DramBankAxi::Inputs in;
   in.ar_valid = m.ar_v;
   in.ar_id = m.ar.id;
@@ -835,8 +980,9 @@ void run(uint64_t n) {
       rr_last = std::max(rr_last, host_cycle + uint64_t(g_tokmin + rand_int(0, g_rrlag)));
       rr_q.push_back({master.rready, rr_last});
     }
-    if (master.reset && hbm.outstanding() != 0)
+    if (master.reset && hbm.outstanding() != 0) {
       ++drained_at_reset;
+    }
     for (int i = 0; i < NUM_IN; ++i) {
       taken[i] = false;
       in_at[i] = host_cycle + uint64_t(g_tokmin + (g_tokdelay ? rand_int(0, g_tokdelay) : 0));
@@ -846,29 +992,35 @@ void run(uint64_t n) {
       out_at[j] = host_cycle + uint64_t(g_tokmin + (g_tokdelay ? rand_int(0, g_tokdelay) : 0));
     }
     // A lagged R ready is not this cycle's to give: the endpoint waits for the one it needs.
-    if (rr_lagged())
+    if (rr_lagged()) {
       taken[I_RREADY] = true;
+    }
     uint64_t spins = 0;
     for (;;) {
       bool all = true;
-      for (int i = 0; i < NUM_IN; ++i)
+      for (int i = 0; i < NUM_IN; ++i) {
         all &= taken[i];
-      for (int j = 0; j < NUM_OUT; ++j)
+      }
+      for (int j = 0; j < NUM_OUT; ++j) {
         all &= got[j];
-      if (all)
+      }
+      if (all) {
         break;
+      }
       host_step();
       if (++spins > 200000) {
         printf("FAIL %s: target cycle %lu never completes\n", setup->name, (unsigned long)tcycle);
 #if VM_TRACE
-        if (vcd != nullptr)
+        if (vcd != nullptr) {
           vcd->close();
+        }
 #endif
         exit(1);
       }
     }
-    if (master.reset)
+    if (master.reset) {
       after_reset = true;
+    }
     golden_cycle();
     const bool fire = o_rvalid && master.rready;
     master.cycle(o_arready, o_awready, o_wready, o_rvalid, o_rdata, o_rid, o_bvalid, o_bid);
@@ -888,21 +1040,24 @@ void reset_cycles(int n, bool magic) {
 
 void drain() {
   master.generate = false;
-  for (int i = 0; i < 100000 && !master.idle(); ++i)
+  for (int i = 0; i < 100000 && !master.idle(); ++i) {
     run(1);
+  }
   CHECK(master.idle(), "the target's transactions never complete");
   // A write acknowledged to the target may still be on its way to HBM.
-  for (int i = 0; i < 100000 && !(dut->idle && hbm.outstanding() == 0); ++i)
+  for (int i = 0; i < 100000 && !(dut->idle && hbm.outstanding() == 0); ++i) {
     run(1);
+  }
   run(4);
 }
 
-void burst_case(int kind, const char* what) {
+void burst_case(int kind, const char *what) {
   drain();
   const uint64_t ar = hbm.n_ar, aw = hbm.n_aw, w = hbm.n_w;
   master.burst = kind;
-  for (int i = 0; i < 64 && master.burst != 0; ++i)
+  for (int i = 0; i < 64 && master.burst != 0; ++i) {
     run(1);
+  }
   CHECK(master.burst == 0, "%s: never taken", what);
   run(2);
   CHECK(dut->error, "%s: no error", what);
@@ -919,11 +1074,11 @@ void burst_case(int kind, const char* what) {
 }
 
 void configure() {
-  const Setup& s = *setup;
+  const Setup &s = *setup;
   dut->base = kBase;
   const auto cfg = bank_config(s);
-  const auto& t = cfg.model.t;
-  const auto& g = cfg.model.geom;
+  const auto &t = cfg.model.t;
+  const auto &g = cfg.model.geom;
   dut->cfg_data_rate = s.data_rate;
   dut->cfg_core_clock = s.core_clock;
   dut->cfg_latency = s.latency;
@@ -932,24 +1087,26 @@ void configure() {
   dut->cfg_wq = s.wq;
   dut->cfg_wr_high = s.wr_high;
   dut->cfg_wr_low = s.wr_low;
-  dut->cfg_geom = g.log2_pcs | (g.log2_bgs << 2) | (g.log2_banks << 4) | (g.log2_row_bursts << 6)
-                | (g.log2_visit << 10) | (uint32_t(g.two_clock_act) << 12);
-  dut->cfg_refresh = (cfg.model.refresh != DramBankModel::Refresh::Off)
-                   | (uint32_t(cfg.model.refresh == DramBankModel::Refresh::AllBank) << 1);
+  dut->cfg_geom = g.log2_pcs | (g.log2_bgs << 2) | (g.log2_banks << 4) | (g.log2_row_bursts << 6) | (g.log2_visit << 10) | (uint32_t(g.two_clock_act) << 12);
+  dut->cfg_refresh = (cfg.model.refresh != DramBankModel::Refresh::Off) | (uint32_t(cfg.model.refresh == DramBankModel::Refresh::AllBank) << 1);
   dut->cfg_refi = cfg.model.refi;
   dut->cfg_rfc = cfg.model.rfc;
   const uint32_t v[18] = {t.BL, t.CCDS, t.CCDL, t.CL, t.CWL, t.RCDRD, t.RCDWR, t.RP, t.RAS, t.RC,
                           t.RTP, t.WR, t.RRDS, t.RRDL, t.FAW, t.WTRS, t.WTRL, g.rtw_extra};
-  for (int w = 0; w < 7; ++w)
+  for (int w = 0; w < 7; ++w) {
     dut->cfg_t[w] = 0;
-  for (int i = 0; i < 18; ++i)
-    for (int b = 0; b < 12; ++b)
-      if ((v[i] >> b) & 1)
+  }
+  for (int i = 0; i < 18; ++i) {
+    for (int b = 0; b < 12; ++b) {
+      if ((v[i] >> b) & 1) {
         dut->cfg_t[(i * 12 + b) / 32] |= 1u << ((i * 12 + b) % 32);
+      }
+    }
+  }
   golden_bank = std::make_unique<DramBankAxi>(cfg);
 }
 
-int run_setup(const Setup& s) {
+int run_setup(const Setup &s) {
   setup = &s;
   rng.seed(g_seed);
   host_cycle = tcycle = 0;
@@ -960,8 +1117,14 @@ int run_setup(const Setup& s) {
   hbm.lat_hi = g_hbm_hi ? g_hbm_hi : s.hbm_lat;
   hbm.ready_p = g_ready;
   master = Master();
-  for (int i = 0; i < NUM_IN; ++i) { taken[i] = false; in_at[i] = 0; }
-  for (int j = 0; j < NUM_OUT; ++j) { got[j] = false; out_at[j] = 0; }
+  for (int i = 0; i < NUM_IN; ++i) {
+    taken[i] = false;
+    in_at[i] = 0;
+  }
+  for (int j = 0; j < NUM_OUT; ++j) {
+    got[j] = false;
+    out_at[j] = 0;
+  }
   rr_q.clear();
   rr_last = 0;
   after_reset = false;
@@ -969,12 +1132,12 @@ int run_setup(const Setup& s) {
 
   dut = new Vfoldsim_mem();
 #if VM_TRACE
-  if (const char* path = getenv("FOLDSIM_MEM_VCD")) {
+  if (const char *path = getenv("FOLDSIM_MEM_VCD")) {
     Verilated::traceEverOn(true);
     vcd = new VerilatedVcdC();
     dut->trace(vcd, 99);
     vcd->open(path);
-    const char* n = getenv("FOLDSIM_MEM_VCD_CYCLES");
+    const char *n = getenv("FOLDSIM_MEM_VCD_CYCLES");
     vcd_cycles = n ? std::strtoull(n, nullptr, 0) : 20000;
   }
 #endif
@@ -1001,8 +1164,9 @@ int run_setup(const Setup& s) {
     hbm.ready_p = 0.3;
     run(rand_int(50, 300));
     // Few read slots can leave HBM idle at the random point; reset once it is not.
-    for (int t = 0; t < 2000 && hbm.outstanding() == 0; ++t)
+    for (int t = 0; t < 2000 && hbm.outstanding() == 0; ++t) {
       run(1);
+    }
     hbm.lat_lo = g_hbm_lo;
     hbm.lat_hi = g_hbm_hi ? g_hbm_hi : s.hbm_lat;
     hbm.ready_p = g_ready;
@@ -1031,26 +1195,29 @@ int run_setup(const Setup& s) {
 #endif
   // The device-memory telemetry counts what HBM saw, and reads nothing in flight once idle.
   const uint64_t tel[5] = {hbm.n_ar, hbm.n_r, hbm.n_aw, hbm.n_w, hbm.n_b};
-  const char* tel_name[5] = {"AR", "R", "AW", "W", "B"};
-  for (int i = 0; i < 5; ++i)
+  const char *tel_name[5] = {"AR", "R", "AW", "W", "B"};
+  for (int i = 0; i < 5; ++i) {
     CHECK(dut->axi_stats[i] == uint32_t(tel[i]), "telemetry %s %u, HBM saw %lu", tel_name[i],
           dut->axi_stats[i], (unsigned long)tel[i]);
+  }
   CHECK(dut->axi_stats[6] == 0, "telemetry: R offered and not taken %u times", dut->axi_stats[6]);
   CHECK(dut->axi_stats[7] == 0, "telemetry occupancy 0x%08x at idle", dut->axi_stats[7]);
   CHECK(master.stale == 0, "%lu stale responses", (unsigned long)master.stale);
   // One bank's conflicts leave too little in flight for every reset to meet.
-  if (s.traffic != Traffic::OneBank)
+  if (s.traffic != Traffic::OneBank) {
     CHECK(drained_at_reset >= 4, "only %lu resets found HBM busy", (unsigned long)drained_at_reset);
+  }
 
   total_early_reads += master.early_reads;
 #ifdef FOLDSIM_MEM_COVER
   printf("cover %s: late ARs %lu (%lu with the slots full), stalled host cycles %lu, ARs to HBM %lu; room waits clock %lu "
-         "fast %lu, ingress head without room %lu\n", s.name,
+         "fast %lu, ingress head without room %lu\n",
+         s.name,
          (unsigned long)cov_res_take, (unsigned long)cov_res_full, (unsigned long)cov_stall, (unsigned long)cov_take,
          (unsigned long)cov_aroom, (unsigned long)cov_froom, (unsigned long)cov_noroom);
   cov_res_take = cov_res_full = cov_stall = cov_take = cov_aroom = cov_froom = cov_noroom = 0;
 #endif
-  const auto& st = golden_bank->model().stats();
+  const auto &st = golden_bank->model().stats();
   printf("%-12s target cycles %lu, host cycles %lu, %lu compared; %lu reads (%lu ahead of HBM's "
          "write), %lu writes; "
          "%lu reset cycles, %lu with HBM busy; model since last reset: %lu reads, %lu writes, "
@@ -1076,46 +1243,78 @@ int run_setup(const Setup& s) {
   return failures - failures_before;
 }
 
-}  // namespace
+} // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
-  const char* only = nullptr;
+  const char *only = nullptr;
   for (int i = 1; i < argc; ++i) {
     if (argv[i][0] != '+') {
       only = argv[i];
       continue;
     }
     std::string a = argv[i];
-    auto val = [&](const char* k) -> const char* {
+    auto val = [&](const char *k) -> const char * {
       const size_t n = std::strlen(k);
       return a.compare(0, n, k) == 0 ? a.c_str() + n : nullptr;
     };
-    if (const char* v = val("+seed=")) g_seed = uint32_t(std::strtoul(v, nullptr, 0));
-    if (const char* v = val("+tail=")) g_tail = std::atof(v);
-    if (const char* v = val("+tailmax=")) g_tailmax = std::atoi(v);
-    if (const char* v = val("+blat=")) g_blat = std::atoi(v);
-    if (const char* v = val("+ready=")) g_ready = std::atof(v);
-    if (const char* v = val("+reads=")) g_reads = std::atoi(v);
-    if (const char* v = val("+hbmlo=")) g_hbm_lo = std::atoi(v);
-    if (const char* v = val("+hbmhi=")) g_hbm_hi = std::atoi(v);
-    if (const char* v = val("+rrlag=")) g_rrlag = std::atoi(v);
-    if (const char* v = val("+tokdelay=")) g_tokdelay = std::atoi(v);
-    if (const char* v = val("+idle=")) g_idle = std::atoi(v);
-    if (const char* v = val("+tokmin=")) g_tokmin = std::atoi(v);
-    if (const char* v = val("+arstall=")) g_arstall = std::atoi(v);
-    if (const char* v = val("+war=")) g_war = std::atof(v);
-    if (a == "+rdepart") g_rdepart = true;
+    if (const char *v = val("+seed=")) {
+      g_seed = uint32_t(std::strtoul(v, nullptr, 0));
+    }
+    if (const char *v = val("+tail=")) {
+      g_tail = std::atof(v);
+    }
+    if (const char *v = val("+tailmax=")) {
+      g_tailmax = std::atoi(v);
+    }
+    if (const char *v = val("+blat=")) {
+      g_blat = std::atoi(v);
+    }
+    if (const char *v = val("+ready=")) {
+      g_ready = std::atof(v);
+    }
+    if (const char *v = val("+reads=")) {
+      g_reads = std::atoi(v);
+    }
+    if (const char *v = val("+hbmlo=")) {
+      g_hbm_lo = std::atoi(v);
+    }
+    if (const char *v = val("+hbmhi=")) {
+      g_hbm_hi = std::atoi(v);
+    }
+    if (const char *v = val("+rrlag=")) {
+      g_rrlag = std::atoi(v);
+    }
+    if (const char *v = val("+tokdelay=")) {
+      g_tokdelay = std::atoi(v);
+    }
+    if (const char *v = val("+idle=")) {
+      g_idle = std::atoi(v);
+    }
+    if (const char *v = val("+tokmin=")) {
+      g_tokmin = std::atoi(v);
+    }
+    if (const char *v = val("+arstall=")) {
+      g_arstall = std::atoi(v);
+    }
+    if (const char *v = val("+war=")) {
+      g_war = std::atof(v);
+    }
+    if (a == "+rdepart") {
+      g_rdepart = true;
+    }
   }
-  for (const auto& s : kSetups) {
-    if (only && std::strcmp(only, s.name))
+  for (const auto &s : kSetups) {
+    if (only && std::strcmp(only, s.name)) {
       continue;
+    }
     run_setup(s);
   }
   // Writes are acknowledged by the model, ahead of HBM: some reads must have
   // met a block HBM did not hold yet.
-  if (!only)
+  if (!only) {
     CHECK(total_early_reads != 0, "no read was made ahead of HBM's write");
+  }
   if (failures != 0) {
     printf("FAILED: %d check(s)\n", failures);
     return 1;

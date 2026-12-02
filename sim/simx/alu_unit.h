@@ -13,8 +13,8 @@
 
 #pragma once
 
-#include <array>
 #include "func_unit.h"
+#include <array>
 
 namespace vortex {
 
@@ -57,7 +57,7 @@ public:
   AluUnit(const SimContext& ctx, const char* name, Core*);
 
   // Passes a multiply takes on the multiplier (1 for every other operation).
-  static uint32_t mul_passes(const instr_trace_t* trace);
+  static uint32_t mul_passes(const instr_trace_t *trace);
 
   // Resolved branch of a stalled warp, registered toward the scheduler.
   SimPortOut<uint32_t> branch_ctl_out;

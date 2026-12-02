@@ -487,23 +487,23 @@ void kernel_cas_lmem(kernel_arg_t* __UNIFORM__ arg) {
 //   follows; it may succeed or (spuriously) fail, but its outcome must match
 //   the word. Every thread records its SC result, thread 0 also the word.
 //   Run on global memory (the LLC resolves it) and on local memory.
-static void lrsc_hart_isolation(volatile int32_t* word, uint32_t* out_sc,
-                                uint32_t* out_word) {
+static void lrsc_hart_isolation(volatile int32_t *word, uint32_t *out_sc,
+                                uint32_t *out_word) {
   const uint32_t tid = vx_thread_id();
   const int32_t mark = (int32_t)(LRSC_ISO_MARK + tid);
   if (tid == 0) {
     int32_t old;
-    asm volatile ("lr.w %0, (%1)" : "=r"(old) : "r"(word) : "memory");
+    asm volatile("lr.w %0, (%1)" : "=r"(old) : "r"(word) : "memory");
     (void)old;
   }
-  vx_fence();  // the reservation is in place before any SC issues
+  vx_fence(); // the reservation is in place before any SC issues
   int32_t sc_fail = 0;
   if (tid != 0) {
-    asm volatile ("sc.w %0, %2, (%1)" : "=r"(sc_fail) : "r"(word), "r"(mark) : "memory");
+    asm volatile("sc.w %0, %2, (%1)" : "=r"(sc_fail) : "r"(word), "r"(mark) : "memory");
   }
   vx_fence();
   if (tid == 0) {
-    asm volatile ("sc.w %0, %2, (%1)" : "=r"(sc_fail) : "r"(word), "r"(mark) : "memory");
+    asm volatile("sc.w %0, %2, (%1)" : "=r"(sc_fail) : "r"(word), "r"(mark) : "memory");
   }
   vx_fence();
   *out_sc = (uint32_t)sc_fail;
@@ -512,55 +512,55 @@ static void lrsc_hart_isolation(volatile int32_t* word, uint32_t* out_sc,
   }
 }
 
-void kernel_lrsc_hart_isolation(kernel_arg_t* __UNIFORM__ arg) {
-  const uint32_t hid  = hart_id();
-  const uint32_t warp = hid - vx_thread_id();  // the warp's first hart id
-  auto shared   = (int32_t*)arg->shared_addr;
-  auto per_hart = (uint32_t*)arg->per_hart_addr;
+void kernel_lrsc_hart_isolation(kernel_arg_t *__UNIFORM__ arg) {
+  const uint32_t hid = hart_id();
+  const uint32_t warp = hid - vx_thread_id(); // the warp's first hart id
+  auto shared = (int32_t *)arg->shared_addr;
+  auto per_hart = (uint32_t *)arg->per_hart_addr;
   // One 64-byte line per warp; the result word sits after all of them.
   lrsc_hart_isolation(&shared[warp * 16], &per_hart[hid],
-                      (uint32_t*)&shared[warp * 16 + 1]);
+                      (uint32_t *)&shared[warp * 16 + 1]);
 }
 
-void kernel_lrsc_hart_isolation_lmem(kernel_arg_t* __UNIFORM__ arg) {
-  const uint32_t hid  = hart_id();
-  const uint32_t tid  = vx_thread_id();
-  auto lmem     = (int32_t*)__local_mem();
-  auto shared   = (int32_t*)arg->shared_addr;
-  auto per_hart = (uint32_t*)arg->per_hart_addr;
-  const uint32_t lwarp = threadIdx.x - tid;  // the warp's first thread in its group
+void kernel_lrsc_hart_isolation_lmem(kernel_arg_t *__UNIFORM__ arg) {
+  const uint32_t hid = hart_id();
+  const uint32_t tid = vx_thread_id();
+  auto lmem = (int32_t *)__local_mem();
+  auto shared = (int32_t *)arg->shared_addr;
+  auto per_hart = (uint32_t *)arg->per_hart_addr;
+  const uint32_t lwarp = threadIdx.x - tid; // the warp's first thread in its group
   if (tid == 0) {
     lmem[lwarp] = 0;
   }
   vx_fence();
   const uint32_t warp = hid - tid;
   lrsc_hart_isolation(&lmem[lwarp], &per_hart[hid],
-                      (uint32_t*)&shared[warp * 16 + 1]);
+                      (uint32_t *)&shared[warp * 16 + 1]);
 }
 
 static const PFN_Kernel sc_tests[] = {
-  kernel_amoadd,             // 0
-  kernel_amoor,              // 1
-  kernel_amoand,             // 2
-  kernel_amoxor,             // 3
-  kernel_amomax,             // 4
-  kernel_amominu,            // 5
-  kernel_amoswap,            // 6
-  kernel_lrsc_counter,       // 7
-  kernel_amoadd_aqrl,        // 8
-  kernel_lrsc_counter_aqrl,  // 9
-  kernel_atomic_reduction,   // 10  CUDA-style reduction
-  kernel_atomic_critical,    // 11  CUDA-style critical section
-  kernel_self_consistency,   // 12  issuer self-consistency (load->AMO->load)
-  kernel_amoadd_lmem,        // 13  AMOADD on local memory (LMEM banks)
-  kernel_lrsc_lmem,          // 14  LR/SC on local memory (LMEM banks)
-  kernel_amo_ops_lmem,       // 15  every other AMO op on local memory (LMEM banks)
+    kernel_amoadd,            // 0
+    kernel_amoor,             // 1
+    kernel_amoand,            // 2
+    kernel_amoxor,            // 3
+    kernel_amomax,            // 4
+    kernel_amominu,           // 5
+    kernel_amoswap,           // 6
+    kernel_lrsc_counter,      // 7
+    kernel_amoadd_aqrl,       // 8
+    kernel_lrsc_counter_aqrl, // 9
+    kernel_atomic_reduction,  // 10  CUDA-style reduction
+    kernel_atomic_critical,   // 11  CUDA-style critical section
+    kernel_self_consistency,  // 12  issuer self-consistency (load->AMO->load)
+    kernel_amoadd_lmem,       // 13  AMOADD on local memory (LMEM banks)
+    kernel_lrsc_lmem,         // 14  LR/SC on local memory (LMEM banks)
+    kernel_amo_ops_lmem,      // 15  every other AMO op on local memory (LMEM banks)
 #if VX_CFG_EXT_ZACAS_ENABLED
-  kernel_cas_ladder,         // 16  native compare-and-swap (Zacas amocas)
-  kernel_cas_lmem,           // 17  compare-and-swap on local memory (LMEM banks)
+    kernel_cas_ladder, // 16  native compare-and-swap (Zacas amocas)
+    kernel_cas_lmem,   // 17  compare-and-swap on local memory (LMEM banks)
 #endif
-  kernel_lrsc_hart_isolation,      // 17 (15 without Zacas)  SC without a reservation fails
-  kernel_lrsc_hart_isolation_lmem, // 18 (16 without Zacas)  the same on local memory
+    kernel_lrsc_hart_isolation,      // 17 (15 without Zacas)  SC without a reservation fails
+    kernel_lrsc_hart_isolation_lmem, // 18 (16 without Zacas)  the same on local memory
 };
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {

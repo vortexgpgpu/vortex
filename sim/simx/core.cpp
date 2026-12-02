@@ -56,9 +56,12 @@ using namespace vortex;
 
 // The commit arbiter's inputs: the FPU, then the units it grants round-robin.
 static constexpr FUType kCommitInputs[] = {
-  FUType::FPU, FUType::ALU, FUType::LSU, FUType::SFU,
+    FUType::FPU,
+    FUType::ALU,
+    FUType::LSU,
+    FUType::SFU,
 #ifdef VX_CFG_EXT_TCU_ENABLE
-  FUType::TCU,
+    FUType::TCU,
 #endif
 };
 static constexpr uint32_t kNumCommitInputs = sizeof(kCommitInputs) / sizeof(kCommitInputs[0]);
@@ -1146,7 +1149,7 @@ public:
       auto& holds = gather_holds_.at(iw);
       SimPortIn<instr_trace_t*>* granted = nullptr;
       FUType granted_fu = FUType::ALU;
-      SimPortIn<instr_trace_t*>* cands[kNumCommitInputs] = {};
+      SimPortIn<instr_trace_t *> *cands[kNumCommitInputs] = {};
       for (uint32_t k = 0; k < kNumCommitInputs; ++k) {
         auto fu = kCommitInputs[k];
         // Without a lane-gather stage the FPU response port, one block per
@@ -1532,7 +1535,7 @@ private:
     }
   };
   std::vector<std::vector<GatherHold>> gather_holds_; // [iw][fu]
-  std::vector<uint32_t> commit_rr_; // [iw] last granted of the round-robin units
+  std::vector<uint32_t> commit_rr_;                   // [iw] last granted of the round-robin units
 
   std::vector<Arbiter> ibuffer_arbs_;
 

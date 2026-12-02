@@ -50,8 +50,8 @@ public:
   SimPortOut<TlbReq> TlbMissOut;
   SimPortIn<TlbRsp> TlbFillIn;
 
-  Mmu(const SimContext& ctx,
-      const char* name,
+  Mmu(const SimContext &ctx,
+      const char *name,
       uint32_t num_ports,
       uint32_t tlb_size,
       uint32_t client_id,
@@ -93,8 +93,8 @@ private:
   bool port_parked(uint32_t port) const;
   bool needs_kill_rsp(const MemReq& req) const;
   int  mshr_find(uint64_t vpn) const;
-  int  mshr_alloc(uint64_t vpn);
-  void replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
+  int mshr_alloc(uint64_t vpn);
+  void replay_or_kill(uint32_t port, const MemReq &req, uint64_t ppn,
                       uint32_t flags, uint32_t level);
   TlbAccess access_of(const MemReq& req) const;
   void kill_request(uint32_t port, const MemReq& req);
@@ -109,9 +109,9 @@ private:
   bool                     write_enable_;
   // Strict same-page order: a request to a page with a live miss-station
   // entry always joins it, not only while its port has requests parked.
-  bool                     always_join_;
+  bool always_join_;
   uint32_t                 next_park_port_ = 0;
-  uint32_t                 reserved_port_;
+  uint32_t reserved_port_;
   std::unique_ptr<SATP_t>  satp_;
   Tlb                      tlb_;
 

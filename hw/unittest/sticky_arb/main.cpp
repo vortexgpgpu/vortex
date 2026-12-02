@@ -25,11 +25,11 @@
 // Before the fix, prev_grant survived the idle gap: the last grantee won every
 // window and the other requesters starved.
 
-#include <cstdio>
-#include <cstdint>
-#include <vector>
 #include "VVX_sticky_arb_top.h"
 #include "vl_simulator.h"
+#include <cstdint>
+#include <cstdio>
+#include <vector>
 
 #ifndef TRACE_START_TIME
 #define TRACE_START_TIME 0ull
@@ -39,17 +39,17 @@
 #endif
 
 static uint64_t timestamp = 0;
-static bool     trace_en  = false;
+static bool trace_en = false;
 
 double sc_time_stamp() { return timestamp; }
-bool   sim_trace_enabled() { return trace_en; }
-void   sim_trace_enable(bool e) { trace_en = e; }
+bool sim_trace_enabled() { return trace_en; }
+void sim_trace_enable(bool e) { trace_en = e; }
 
-static constexpr uint32_t kNumReqs  = 16;
-static constexpr uint32_t kNumArbs  = 5;
-static constexpr uint32_t kWindows  = 256;
-static constexpr uint32_t kGap      = 7; // idle cycles between windows
-static const char* kNames[kNumArbs] = {"P", "R", "M", "C", "G"};
+static constexpr uint32_t kNumReqs = 16;
+static constexpr uint32_t kNumArbs = 5;
+static constexpr uint32_t kWindows = 256;
+static constexpr uint32_t kGap = 7; // idle cycles between windows
+static const char *kNames[kNumArbs] = {"P", "R", "M", "C", "G"};
 
 static vl_simulator<VVX_sticky_arb_top> sim;
 static uint64_t tick = 0;
@@ -65,7 +65,7 @@ static void grants(uint32_t out[kNumArbs]) {
 
 // Apply requests, read the grants of this cycle, then clock.
 static void cycle(uint32_t requests, uint32_t out[kNumArbs]) {
-  sim->requests    = requests;
+  sim->requests = requests;
   sim->grant_ready = 1;
   sim->eval();
   grants(out);
@@ -80,7 +80,7 @@ static void cycle(uint32_t requests, uint32_t out[kNumArbs]) {
   tick = sim.step(tick, 2);
 }
 
-static void expect_all(const char* what, const uint32_t got[kNumArbs], uint32_t want) {
+static void expect_all(const char *what, const uint32_t got[kNumArbs], uint32_t want) {
   for (uint32_t a = 0; a < kNumArbs; ++a) {
     if (got[a] != want) {
       std::printf("arbiter %s: %s: granted %u, expected %u\n", kNames[a], what, got[a], want);
@@ -89,7 +89,7 @@ static void expect_all(const char* what, const uint32_t got[kNumArbs], uint32_t 
   }
 }
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   uint32_t g[kNumArbs];
 
@@ -115,7 +115,9 @@ int main(int argc, char** argv) {
 
   // 3. progress: every requester always waits; requests are visible only in a
   //    one-cycle window every kGap+1 cycles.
-  for (uint32_t i = 0; i < kGap; ++i) cycle(0, g);
+  for (uint32_t i = 0; i < kGap; ++i) {
+    cycle(0, g);
+  }
   std::vector<std::vector<uint32_t>> last(kNumArbs, std::vector<uint32_t>(kNumReqs, 0));
   std::vector<uint32_t> max_wait(kNumArbs, 0);
   for (uint32_t w = 1; w <= kWindows; ++w) {
@@ -126,10 +128,14 @@ int main(int argc, char** argv) {
     for (uint32_t a = 1; a < kNumArbs; ++a) {
       for (uint32_t r = 0; r < kNumReqs; ++r) {
         uint32_t wait = w - last[a][r];
-        if (wait > max_wait[a]) max_wait[a] = wait;
+        if (wait > max_wait[a]) {
+          max_wait[a] = wait;
+        }
       }
     }
-    for (uint32_t i = 0; i < kGap; ++i) cycle(0, g);
+    for (uint32_t i = 0; i < kGap; ++i) {
+      cycle(0, g);
+    }
   }
   for (uint32_t a = 1; a < kNumArbs; ++a) {
     std::printf("arbiter %s: max wait %u windows\n", kNames[a], max_wait[a]);

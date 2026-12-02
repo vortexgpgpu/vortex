@@ -22,7 +22,7 @@
 #include <cstdio>
 #include <memory>
 
-#define NUM_SEEDS   32
+#define NUM_SEEDS 32
 #define RESET_DELAY 8
 #define IDLE_CYCLES 1000
 
@@ -32,9 +32,13 @@ bool sim_trace_enabled() {
 
 double sc_time_stamp() { return 0; }
 
-static void cycle(VerilatedContext* ctx, VVX_core_top* m) {
-  m->clk = 0; m->eval(); ctx->timeInc(1);
-  m->clk = 1; m->eval(); ctx->timeInc(1);
+static void cycle(VerilatedContext *ctx, VVX_core_top *m) {
+  m->clk = 0;
+  m->eval();
+  ctx->timeInc(1);
+  m->clk = 1;
+  m->eval();
+  ctx->timeInc(1);
 }
 
 // Returns true when the core stayed idle for this power-on seed.
@@ -50,20 +54,22 @@ static bool run_seed(int seed) {
   m->dcache_rsp_valid = 0;
   m->icache_req_ready = 0;
   m->icache_rsp_valid = 0;
-  m->gbar_req_ready   = 0;
-  m->gbar_rsp_valid   = 0;
-  m->dcr_req_valid    = 0;
-  m->dcr_req_rw       = 0;
-  m->dcr_req_addr     = 0;
-  m->dcr_req_data     = 0;
+  m->gbar_req_ready = 0;
+  m->gbar_rsp_valid = 0;
+  m->dcr_req_valid = 0;
+  m->dcr_req_rw = 0;
+  m->dcr_req_addr = 0;
+  m->dcr_req_data = 0;
   // no kernel launch: the KMU port is idle (VX_core_top drives it from ports)
-  m->kmu_valid        = 0;
-  m->kmu_kind         = 0;
-  m->kmu_eop          = 0;
-  m->kmu_dest         = 0;
+  m->kmu_valid = 0;
+  m->kmu_kind = 0;
+  m->kmu_eop = 0;
+  m->kmu_dest = 0;
 
   m->reset = 1;
-  for (int i = 0; i < RESET_DELAY; ++i) cycle(ctx.get(), m.get());
+  for (int i = 0; i < RESET_DELAY; ++i) {
+    cycle(ctx.get(), m.get());
+  }
   m->reset = 0;
   ctx->assertOn(true);
 
@@ -89,8 +95,9 @@ int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   int failed = 0;
   for (int seed = 1; seed <= NUM_SEEDS; ++seed) {
-    if (!run_seed(seed))
+    if (!run_seed(seed)) {
       ++failed;
+    }
   }
   if (failed) {
     printf("FAILED: %d of %d power-on seeds\n", failed, NUM_SEEDS);

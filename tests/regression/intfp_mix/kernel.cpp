@@ -7,7 +7,8 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   int size = arg->size;
   int col = blockIdx.x * blockDim.x + threadIdx.x;
   int row = blockIdx.y;
-  if (col >= size)
+  if (col >= size) {
     return;
+  }
   intfp_mix_compute(row, col, size, &dst_f[row * size + col], &dst_i[row * size + col]);
 }

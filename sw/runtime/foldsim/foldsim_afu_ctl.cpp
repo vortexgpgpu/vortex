@@ -20,10 +20,10 @@
 // Exit codes: 0 ok (reset: DONE); 2 REFUSED; 3 UNSETTLED; 4 the image has no
 // drain-then-reset; 5 no outcome in time; 1 any other error.
 #include <foldsim_regs.h>
-#include <vrtd/session.hpp>
-#include <vrtd/device.hpp>
 #include <vrtd/bar.hpp>
 #include <vrtd/bar_file.hpp>
+#include <vrtd/device.hpp>
+#include <vrtd/session.hpp>
 
 #include <chrono>
 #include <cstdio>
@@ -38,7 +38,8 @@ namespace {
 
 class afu_t {
 public:
-  afu_t(const std::string& bdf, uint64_t base) : base_(base) {
+  afu_t(const std::string &bdf, uint64_t base)
+      : base_(base) {
     session_ = std::make_unique<vrtd::Session>();
     auto dev = session_->getDeviceByBdf(bdf);
     bar_ = std::make_unique<vrtd::BarFile>(dev.getBar(0).openBarFile());
@@ -64,8 +65,9 @@ public:
 private:
   size_t at(uint32_t off) const {
     const uint64_t len = bar_->getLen();
-    if (base_ + off + 4 > len)
+    if (base_ + off + 4 > len) {
       throw std::out_of_range("register offset past the BAR");
+    }
     return size_t(base_ + off);
   }
   uint64_t base_;
@@ -73,13 +75,14 @@ private:
   std::unique_ptr<vrtd::BarFile> bar_;
 };
 
-const char* verdict(uint32_t s) {
-  return (s & FOLDSIM_RST_STATUS_DONE) ? "DONE"
-       : (s & FOLDSIM_RST_STATUS_REFUSED) ? "REFUSED"
-       : (s & FOLDSIM_RST_STATUS_UNSETTLED) ? "UNSETTLED" : "none";
+const char *verdict(uint32_t s) {
+  return (s & FOLDSIM_RST_STATUS_DONE)        ? "DONE"
+         : (s & FOLDSIM_RST_STATUS_REFUSED)   ? "REFUSED"
+         : (s & FOLDSIM_RST_STATUS_UNSETTLED) ? "UNSETTLED"
+                                              : "none";
 }
 
-void print_rst(afu_t& k) {
+void print_rst(afu_t &k) {
   const uint32_t s = k.rd(FOLDSIM_REG_RST_STATUS);
   printf("RST status 0x%08x: last %s%s%s%s%s%s, step %u, sequences %u\n", s, verdict(s),
          (s & FOLDSIM_RST_STATUS_BUSY) ? ", running" : "", (s & FOLDSIM_RST_STATUS_DIRTY) ? ", dirty" : "",
@@ -92,7 +95,7 @@ void print_rst(afu_t& k) {
          k.rd(FOLDSIM_REG_RST_CYCLES), w & 0xffffu, w >> 16);
 }
 
-int dump(afu_t& k, bool tel) {
+int dump(afu_t &k, bool tel) {
   const uint32_t id = k.rd(FOLDSIM_REG_ID);
   if (id == 0xffffffffu) {
     printf("ID reads all ones: the kernel does not answer\n");
@@ -107,24 +110,26 @@ int dump(afu_t& k, bool tel) {
   const uint32_t info = k.rd(FOLDSIM_REG_VMEM_TEL_SEL);
   printf("VMEM_TEL_SEL info 0x%08x (controllers %u, counters %u, bits %u)\n", info, info & 0xffff,
          (info >> 16) & 0xff, info >> 24);
-  if (k.rd(FOLDSIM_REG_RST_ID) == FOLDSIM_RST_ID)
+  if (k.rd(FOLDSIM_REG_RST_ID) == FOLDSIM_RST_ID) {
     print_rst(k);
-  else
+  } else {
     printf("RST none in this image\n");
+  }
   if (tel) {
     for (uint32_t c = 0; c < (info & 0xffff); ++c) {
       k.wr(FOLDSIM_REG_VMEM_TEL_SEL, c);
-      k.rd(FOLDSIM_REG_VMEM_TEL_SEL);  // (the kernel registers the pick twice)
+      k.rd(FOLDSIM_REG_VMEM_TEL_SEL); // (the kernel registers the pick twice)
       printf("slot %u:", c);
-      for (uint32_t i = 0; i < ((info >> 16) & 0xff); ++i)
+      for (uint32_t i = 0; i < ((info >> 16) & 0xff); ++i) {
         printf(" %lu", (unsigned long)k.rd64(FOLDSIM_REG_VMEM_TEL(i)));
+      }
       printf("\n");
     }
   }
   return 0;
 }
 
-int reset(afu_t& k) {
+int reset(afu_t &k) {
   if (k.rd(FOLDSIM_REG_RST_ID) != FOLDSIM_RST_ID) {
     printf("DRAIN-RESET ctl: none in this image\n");
     return 4;
@@ -135,8 +140,9 @@ int reset(afu_t& k) {
   uint32_t s = s0;
   for (;;) {
     s = k.rd(FOLDSIM_REG_RST_STATUS);
-    if (FOLDSIM_RST_STATUS_COUNT(s) != FOLDSIM_RST_STATUS_COUNT(s0) && !(s & FOLDSIM_RST_STATUS_BUSY))
+    if (FOLDSIM_RST_STATUS_COUNT(s) != FOLDSIM_RST_STATUS_COUNT(s0) && !(s & FOLDSIM_RST_STATUS_BUSY)) {
       break;
+    }
     if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(2)) {
       printf("DRAIN-RESET ctl: FAILED (no outcome; status 0x%08x)\n", s);
       return 5;
@@ -145,24 +151,26 @@ int reset(afu_t& k) {
   }
   printf("DRAIN-RESET ctl: %s (status 0x%08x)\n", verdict(s), s);
   print_rst(k);
-  return (s & FOLDSIM_RST_STATUS_DONE) ? 0 : (s & FOLDSIM_RST_STATUS_REFUSED) ? 2 : 3;
+  return (s & FOLDSIM_RST_STATUS_DONE) ? 0 : (s & FOLDSIM_RST_STATUS_REFUSED) ? 2
+                                                                              : 3;
 }
 
-}  // namespace
+} // namespace
 
-int main(int argc, char** argv) {
-  const char* bdf = getenv("VRT_DEVICE_BDF");
+int main(int argc, char **argv) {
+  const char *bdf = getenv("VRT_DEVICE_BDF");
   if (argc < 2 || bdf == nullptr) {
     fprintf(stderr, "usage: VRT_DEVICE_BDF=<bdf> foldsim_afu_ctl dump [--tel] | status | reset\n");
     return 1;
   }
-  const char* b = getenv("FOLDSIM_AFU_BASE");
+  const char *b = getenv("FOLDSIM_AFU_BASE");
   const uint64_t base = (b != nullptr && b[0] != '\0') ? strtoull(b, nullptr, 0) : 0x20200000000ull;
   const std::string cmd = argv[1];
   try {
     afu_t k(bdf, base);
-    if (cmd == "dump")
+    if (cmd == "dump") {
       return dump(k, argc > 2 && strcmp(argv[2], "--tel") == 0);
+    }
     if (cmd == "status") {
       if (k.rd(FOLDSIM_REG_RST_ID) != FOLDSIM_RST_ID) {
         printf("RST none in this image\n");
@@ -171,10 +179,11 @@ int main(int argc, char** argv) {
       print_rst(k);
       return 0;
     }
-    if (cmd == "reset")
+    if (cmd == "reset") {
       return reset(k);
+    }
     fprintf(stderr, "foldsim_afu_ctl: unknown command '%s'\n", cmd.c_str());
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     fprintf(stderr, "foldsim_afu_ctl: %s\n", e.what());
   }
   return 1;

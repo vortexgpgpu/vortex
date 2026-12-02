@@ -55,10 +55,12 @@ FpuUnit::FpuUnit(const SimContext& ctx, const char* name, Core* core)
 bool FpuUnit::is_fp64(const instr_trace_t* trace) {
 	auto fpuArgs = std::get<IntrFpuArgs>(trace->instr_ptr->get_args());
 	if (std::get<FpuType>(trace->op_type) == FpuType::F2F) {
-		if (fpuArgs.is_f16)
+		if (fpuArgs.is_f16) {
 			return fpuArgs.cvt == 1;  // FCVT.H.D
-		if (fpuArgs.cvt == 2)
+		}
+		if (fpuArgs.cvt == 2) {
 			return fpuArgs.is_f64;    // FCVT.D.H
+		}
 		return true;                // FCVT.D.S, FCVT.S.D
 	}
 	return fpuArgs.is_f64;

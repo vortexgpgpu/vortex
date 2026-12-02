@@ -511,24 +511,31 @@ public:
 //     the word must agree with what it reported.
 class Test_LRSC_HART_ISOLATION : public ITestCase {
 public:
-  Test_LRSC_HART_ISOLATION(TestSuite* s, const char* name, uint32_t num_threads, bool lmem)
-    : ITestCase(s, name), num_threads_(num_threads), lmem_(lmem) {}
-  void setup(uint32_t n, uint32_t* /*shared*/, uint32_t* per_hart) override {
-    for (uint32_t h = 0; h < n; ++h) per_hart[h] = SENTINEL;
+  Test_LRSC_HART_ISOLATION(TestSuite *s, const char *name, uint32_t num_threads, bool lmem)
+      : ITestCase(s, name)
+      , num_threads_(num_threads)
+      , lmem_(lmem) {}
+  void setup(uint32_t n, uint32_t * /*shared*/, uint32_t *per_hart) override {
+    for (uint32_t h = 0; h < n; ++h) {
+      per_hart[h] = SENTINEL;
+    }
   }
   int verify(uint32_t n, uint32_t /*iters*/,
-             const uint32_t* shared, const uint32_t* per_hart) override {
+             const uint32_t *shared, const uint32_t *per_hart) override {
     int errors = 0;
     uint32_t warps = 0;
     for (uint32_t w = 0; w + num_threads_ <= n; w += num_threads_) {
-      if (per_hart[w] == SENTINEL) continue;  // warp not launched
+      if (per_hart[w] == SENTINEL) {
+        continue; // warp not launched
+      }
       ++warps;
-      const uint32_t word = shared[w * 16 + 1];  // as thread 0 read it
+      const uint32_t word = shared[w * 16 + 1]; // as thread 0 read it
       for (uint32_t t = 1; t < num_threads_; ++t) {
         if (per_hart[w + t] == 0) {
-          if (errors < 8)
+          if (errors < 8) {
             std::cout << "  hart " << (w + t) << " (warp hart " << w << ", thread " << t
                       << "): SC without a reservation succeeded" << std::endl;
+          }
           ++errors;
         } else if (per_hart[w + t] == SENTINEL) {
           std::cout << "  hart " << (w + t) << " did not report" << std::endl;
@@ -537,11 +544,12 @@ public:
       }
       const uint32_t expected = (per_hart[w] == 0) ? (LRSC_ISO_MARK + 0) : 0;
       if (word != expected || (!lmem_ && shared[w * 16] != word)) {
-        if (errors < 8)
+        if (errors < 8) {
           std::cout << "  warp hart " << w << ": word=0x" << std::hex << word
                     << " expected=0x" << expected << std::dec
                     << " (thread 0 SC " << (per_hart[w] == 0 ? "succeeded" : "failed") << ")"
                     << std::endl;
+        }
         ++errors;
       }
     }
@@ -551,6 +559,7 @@ public:
     }
     return errors;
   }
+
 private:
   static constexpr uint32_t SENTINEL = 0xdeadbeefu;
   uint32_t num_threads_;

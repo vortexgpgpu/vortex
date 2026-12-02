@@ -607,11 +607,13 @@ void AluUnit::execute(instr_trace_t* trace) {
 }
 
 uint32_t AluUnit::mul_passes(const instr_trace_t* trace) {
-  if (!kMultiPassMul)
+  if (!kMultiPassMul) {
     return 1;
+  }
   auto mdv = std::get_if<MdvType>(&trace->op_type);
-  if (!mdv)
+  if (!mdv) {
     return 1;
+  }
   auto args = trace->instr_ptr->get_args();
   switch (*mdv) {
   case MdvType::MUL:
