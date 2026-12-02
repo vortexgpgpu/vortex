@@ -3,10 +3,10 @@
 Normative. The rules that classify a change live in
 [change-impact.yaml](change-impact.yaml) and are applied by
 [ci/change_impact.py](../../ci/change_impact.py). The coding and process rules
-a review checks against are [AGENTS.md](../../AGENTS.md),
-[coding_guidelines_verilog.md](../coding_guidelines_verilog.md),
-[coding_guidelines_cpp.md](../coding_guidelines_cpp.md) and
-[bug_fixes.md](../bug_fixes.md). This policy adds no coding rules of its own.
+a review checks against are [AGENTS.md](../../AGENTS.md), the rule modules under
+[docs/guidelines/](../guidelines/README.md) and [bug_fixes.md](../bug_fixes.md).
+This policy adds no coding rules of its own, and neither do the review skills:
+every check a skill lists points at a rule ID.
 
 ## 1. Two scales
 
@@ -32,7 +32,7 @@ the diff content:
 - a logic change to a shared pipeline stage (`hw/rtl/core/` scheduler, CTA
   dispatch, fetch, ibuffer, issue, scoreboard, operand collection, dispatch,
   commit and slice wiring, and their SimX models; the list is
-  [coding_guidelines_verilog.md §13.1](../coding_guidelines_verilog.md#131-the-shared-pipeline));
+  [pipeline_isolation.md](../guidelines/verilog/pipeline_isolation.md#the-shared-pipeline));
 - a `VX_types.toml` value (CSR, DCR, opcode, memory map);
 - a `VX_CFG_*` knob added, removed or renamed, or its default or derivation
   moved (`VX_config.toml`, `configure`, `ci/gen_config.py`);
@@ -50,48 +50,67 @@ the diff content:
 - golden data changed or removed: a value in `ci/baselines/`, a reference
   image or the Beacon calibration; new entries are not a finding;
 - a gate tolerance, threshold or margin moved in the gate code
-  (`ci/perf_baseline.py`, `ci/*_gate.py`, `ci/testcase.py`, ...).
+  (`ci/perf_baseline.py`, `ci/*_gate.py`, `ci/testcase.py`, ...);
+- a clocking construct added or removed in `hw/rtl/`: a clock other than
+  `clk`, a negative edge, an asynchronous reset, a latch or a `VX_clockgate`.
 
 A diff that only touches comments or whitespace is never R3.
 `change_impact.py replay` measures the R3 rate; there is no rate target.
 
-**Finding severity (F)** says how bad a review finding is. It is a property of
-the code, not of the process that produced it.
+**Finding rating (1-5)** says how bad a review finding is and what to do about
+it. It is a property of the code, not of the process that produced it. One
+scale serves both: there is no separate severity.
 
-| severity | meaning | before merge |
+| rating | meaning | before merge |
 |---|---|---|
-| F3 | breaks a supported configuration, breaks a contract without the other side, opens a trust boundary, or lets a gate pass a regression | fix |
-| F2 | a rule violation or likely bug with a concrete failure scenario on a reachable configuration, or a missing obligation of the change's class | fix, or a waiver the maintainer grants (§6) |
-| F1 | a latent risk with a narrow trigger, or a document that now disagrees with the code | follow-up |
-| F0 | an observation | none |
+| 5 | must fix: a correctness bug on a supported configuration; a broken contract (one side changed without the other); a MUST rule ([hard_rules.md](../guidelines/hard_rules.md)) broken; a missing obligation of the change's class; an opened trust boundary; a gate that would pass a regression | fix |
+| 4 | should fix: a likely bug with a concrete failure scenario, or a design or SHOULD-rule issue for which a clearly better alternative exists | fix, or a waiver the maintainer grants (§6) |
+| 3 | recommended: a real concern without a clearly better alternative, or a SHOULD rule departed from without a stated reason | the author decides, and says why |
+| 2 | follow-up: a latent risk with a narrow trigger, a document that now disagrees with the code, or a concern for which no better alternative was found | tracked |
+| 1 | a nit | none |
 
-Every finding states its **confidence** (high, medium, low) and its **evidence
-type**: `static-proof` (the code shows it), `reasoned-risk` (a failure path
-argued from the code), or `missing-test` (nothing exercises it). A finding
-without a concrete failure scenario is not a finding.
+Every finding states:
+- its rating;
+- its **confidence** (high, medium, low);
+- its **evidence type**: `static-proof` (the code shows it), `reasoned-risk` (a failure path argued from the code), or `missing-test` (nothing exercises it);
+- the **rule ID** it breaks, or the principle it rests on when no rule covers the case ([docs/guidelines/](../guidelines/README.md)).
+
+A finding without a concrete failure scenario or cost is not a finding.
 
 **A review proposes; it does not only criticise.** For each finding the reviewer
 investigates a better alternative, starting from what the code already has: an
-existing mechanism, an extension point (coding_guidelines_verilog.md §13.2), or
-a smaller form at the right layer. The reviewer states it concretely (where the
-logic lives, what it reuses, what it costs) and says why it is better: logic
+existing mechanism, an extension point
+([pipeline_isolation.md](../guidelines/verilog/pipeline_isolation.md#extension-points)),
+or a smaller form at the right layer. The reviewer states it concretely (where
+the logic lives, what it reuses, what it costs) and says why it is better: logic
 cost, cycles, depth, isolation or risk. "Fix this" is not an alternative.
 
-**Recommendation rating (1-5)** says what to do about a finding. It sits beside
-F, which says what is wrong, and does not replace it: F still decides the
-class obligations and the waivers.
-
-| rating | meaning | default for |
-|---|---|---|
-| 5 | must fix before merge | F3; a correctness bug or a hard rule (code-review skill §4) whose correct form is clear |
-| 4 | should fix before merge: a clearly better alternative exists | F2 with a better alternative |
-| 3 | recommended | F2 without a clearly better alternative |
-| 2 | optional, or a follow-up | F1 |
-| 1 | a nit | F0 |
-
 A concern for which the reviewer finds no better alternative is rated at most
-2, and the review says that no alternative was found. Correctness bugs and hard
-rules are exempt from that cap: their alternative is the correct form.
+2, and the review says that no alternative was found. Correctness bugs, broken
+contracts and MUST rules are exempt from that cap: their alternative is the
+correct form.
+
+A departure from a SHOULD rule that the commit message or the PR explains is
+not a finding. The reviewer may rate it 3 or 4 only when the stated reason does
+not hold, and says why.
+
+**The order of attention.** A review reads the change in five tiers and spends
+its effort in this order:
+1. **Design:** the right unit and extension point; a better alternative; the
+   budget in area, depth and cycles.
+2. **Correctness:** contracts, handshakes, forward progress, edge
+   configurations, XLEN 32 and 64.
+3. **Evidence:** the change's row of the evidence matrix
+   ([evidence.md](../guidelines/shared/evidence.md#what-to-run)) is met, and
+   nothing counted is `not run`.
+4. **Maintainability:** simplicity, naming, self-documenting code, comments.
+5. **Style:** only what no tool checks. The CI `style` job reports the rest.
+
+**A design note before the code.** A new unit, a new hook into a shared stage,
+a change that would need V-ISO-6, a new ISA extension, or a cross-subsystem
+change starts with a one-page note ([design_note_template.md](design_note_template.md)),
+reviewed before the implementation. The PR's V-ISO-6 justification is then that
+note with its numbers measured. Smaller changes may skip it.
 
 ## 2. What each class requires
 
@@ -123,7 +142,8 @@ or `failed`, and `not run` never counts toward an obligation.
 | `workflow-trust` | the exposure is intended and stated; no self-hosted runner is reachable from a fork |
 | `test-coverage` | each changed or removed case states why, with the measurement behind it; a coverage cut or a silenced failure carries the root-cause plan of [bug_fixes.md](../bug_fixes.md) §3 |
 | `golden-values` | the update command that regenerated it, run by a human; the per-entry delta, with every value that moved toward a looser bar (more cycles, lower Fmax, more area) attributed to a commit and fixed or justified |
-| `pipeline-stage` | the §13.4 justification of [coding_guidelines_verilog.md](../coding_guidelines_verilog.md#134-the-exception-bar) in the PR: the goal and why no extension point reaches it; the isolated alternative built and measured; the gain over it; Beacon depth and area of every touched stage, default and knob on; knob-off identity (Beacon and `perf_gate` equal to the base); the maintainer's approval. A fix of the stage's own bug needs only the bug-fix obligations |
+| `pipeline-stage` | the V-ISO-6 justification of [pipeline_isolation.md](../guidelines/verilog/pipeline_isolation.md) in the PR: the goal and why no extension point reaches it; the isolated alternative built and measured; the gain over it; Beacon depth and area of every touched stage, default and knob on; knob-off identity (Beacon and `perf_gate` equal to the base); the maintainer's approval. A fix of the stage's own bug needs only the bug-fix obligations |
+| `clocking` | the rule of [clocks_resets_power.md](../guidelines/verilog/clocks_resets_power.md) it relies on: a platform-boundary clock or reset (V-CRP-1, V-CRP-9), a library CDC primitive (V-CRP-9), or a gated clock that meets V-CRP-7 and V-CRP-8, with the case that gates and wakes the unit under traffic; anything else is reworked |
 | `gate-thresholds` | the measured reason the bound must move; a widened bound is never the fix for a red gate |
 
 ## 4. Evidence checks
@@ -170,8 +190,8 @@ These report; they never raise a change above R2.
 
 ## 6. Waivers
 
-Only the maintainer grants a waiver; neither the author nor an agent can
-record its own. A waiver names the finding, why it is acceptable now, and the
+Only the maintainer grants a waiver, for a rating-4 finding; a rating-5 finding
+is fixed. Neither the author nor an agent can record its own waiver. A waiver names the finding, why it is acceptable now, and the
 follow-up that removes it, in the PR description. A waiver that expires after merge becomes a
 tracked issue the same day; it is not renewed silently.
 
@@ -199,3 +219,20 @@ that the code already on master meets it too:
    too, down to 1 when it is already remediated.
 
 The audit's table goes to the maintainer. Each fix lands as its own change.
+
+## 8. Feedback
+
+The rules are kept honest by the bugs they miss and the findings nobody uses.
+
+- **Escaped bugs.** A bug found after it merged gets one line in
+  [escaped_bugs.md](escaped_bugs.md): the commit that introduced it, how it was
+  found, and the rule ID or check that should have caught it. "None" is a valid
+  answer, and the one that matters most.
+- **Pruning, once per release.** Read the log and the release's review findings.
+  - Add a rule, a detector, an assertion or a test for every escape class that
+    recurs with "none".
+  - Demote or delete a rule that no finding cited and no logged escape needed.
+  - Rewrite a rule whose findings the maintainer kept rejecting.
+- **What is tracked:** findings per rule ID, escaped bugs per rule ID, findings
+  the maintainer rejected, and review rounds per pull request. None of these
+  has a target.

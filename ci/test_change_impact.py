@@ -604,6 +604,29 @@ def test_rtl_decoder_restructure_is_r2(scratch):
     assert r["class"] == "R2"
 
 
+def test_rtl_gated_clock_is_r3(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_gated.sv":
+                      "module VX_gated (input wire clk, input wire en);\n"
+                      "    wire core_clk;\n"
+                      "    VX_clockgate icg (.clk_in (clk), .en (en), .clk_out (core_clk));\n"
+                      "    always @(posedge core_clk) begin\n"
+                      "    end\n"
+                      "endmodule\n"})
+    assert "clocking" in detectors(r)
+    detail = [c for c in r["contracts"] if c["detector"] == "clocking"][0]["detail"]
+    assert "adds: VX_clockgate, posedge core_clk" in detail
+
+
+def test_rtl_clk_only_is_not_clocking(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_plain.sv":
+                      "module VX_plain (input wire clk, input wire reset);\n"
+                      "    // a comment that names negedge and posedge x is ignored\n"
+                      "    always @(posedge clk) begin\n"
+                      "    end\n"
+                      "endmodule\n"})
+    assert "clocking" not in detectors(r)
+
+
 def test_simx_decoder_new_op_is_r3(scratch):
     r = run(scratch, {"sim/simx/decode.cpp": DECODE_CPP.replace(
         "funct3 ? AluType::SUB", "(funct3 == 4) ? AluType::XOR : funct3 ? AluType::SUB")})
