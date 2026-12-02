@@ -814,6 +814,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     reg [BEAT_W-1:0]     fill_beat;
     reg                  fill_cap_vld;
     reg [BEAT_W-1:0]     fill_cap_beat;
+    reg                  fill_cap_last;  // fill_cap_beat is the lane's last beat
     // beats 0 .. RTU_BEAT_PL_LAST-1; the last beat rides the write
     reg [RTU_BEAT_PL_LAST-1:0][31:0] fill_asm;
 
@@ -847,7 +848,10 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire [STG_IDX_W-1:0] wb_stg_idx;
 
     wire [BEAT_W-1:0] fill_last_beat = fill_pl ? BEAT_W'(RTU_BEAT_PL_LAST) : BEAT_W'(RTU_RAY_BEATS - 1);
-    wire fill_lane_done   = fill_cap_vld && (fill_cap_beat == fill_last_beat);
+    // fill_pl holds through a run, so the last-beat compare is taken at issue
+    wire fill_lane_done   = fill_cap_vld && fill_cap_last;
+    `RUNTIME_ASSERT(~fill_cap_vld || (fill_cap_last == (fill_cap_beat == fill_last_beat)),
+        ("%t: *** %s: fill last-beat flag out of step", $time, INSTANCE_ID))
     wire fill_issue = (fstate == F_RUN) && !wb_stg_req && fill_mask[fill_lane] && !fill_lane_done;
 
     assign stg_rd    = wb_stg_req || fill_issue;
@@ -1519,8 +1523,9 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                     fill_beat <= (fill_beat == fill_last_beat) ? fill_beat : (fill_beat + BEAT_W'(1));
                     fill_cap_vld  <= 1'b1;
                     fill_cap_beat <= fill_beat;
+                    fill_cap_last <= (fill_beat == fill_last_beat);
                 end
-                if (fill_cap_vld && (fill_cap_beat != fill_last_beat)) begin
+                if (fill_cap_vld && ~fill_cap_last) begin
                     fill_asm[fill_cap_beat] <= fill_word;
                 end
                 if ((fill_skip && fill_last_lane) || (fill_lane_done && fill_last_lane)) begin
