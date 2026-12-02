@@ -126,9 +126,9 @@ and a warp holds at most one trace (decode marks TRACE/WAIT `is_wstall`, so the
 warp cannot run past its own WAIT), so the staging entry is free by construction.
 `arm_ready` is a hard constant 1; a TRACE burst can therefore never stall inside
 the SFU while holding the issue lock. Both TRACE and WAIT release their warp
-through `sched_unlock_if` — TRACE on the ARM uop's last beat, WAIT when its record
-lands — never on a traversal event, so the unlock can never race the stall it
-clears.
+through `sched_unlock_if`, registered at `VX_rtu_unit`'s output — TRACE on the
+ARM uop's last beat, WAIT when its record lands — never on a traversal event, so
+the unlock can never race the stall it clears.
 
 ### 2.4 The candidate-return (proceed) loop
 

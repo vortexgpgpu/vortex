@@ -333,10 +333,20 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     //           status this returns is the one the warp was waiting for.
     //
     // The two are mutually exclusive: one op is at execute_if at a time, and a
-    // stream op is never a read.
+    // stream op is never a read. The release is registered here, so no path from
+    // the result stage's ready reaches the scheduler's stall state.
     wire trace_burst_end = stream_fire && is_trace && (uop == RTUW_UOP_ARM);
-    assign sched_unlock_if.valid = trace_burst_end || wake_fire;
-    assign sched_unlock_if.wid   = trace_burst_end ? wid : wake_wid;
+
+    VX_pipe_register #(
+        .DATAW  (1 + NW_WIDTH),
+        .RESETW (1)
+    ) unlock_reg (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (1'b1),
+        .data_in  ({(trace_burst_end || wake_fire), (trace_burst_end ? wid : wake_wid)}),
+        .data_out ({sched_unlock_if.valid, sched_unlock_if.wid})
+    );
 
     // The RAM read: a waking WAIT reads its warp's STATUS slot; an execute-stage
     // read reads the slot its op names.

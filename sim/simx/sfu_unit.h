@@ -65,6 +65,10 @@ public:
 	// scheduler.
 	SimPortOut<WarpCtl> warp_ctl_out;
 
+	// A warp a unit stalled at decode, released as the op that stalled it
+	// retires (the warp id), registered at the unit's output.
+	SimPortOut<uint32_t> sched_unlock_out;
+
 	CsrUnit& csr_unit() { return *csr_unit_; }
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
@@ -154,6 +158,11 @@ private:
 	void sync_out(uint32_t b);
 	bool pe_buf_full(uint32_t b, PeClass pe);
 	void send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass pe);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+	// A WAIT that returns its status releases its warp through sched_unlock_out,
+	// not at commit.
+	void release_wait(instr_trace_t* trace);
+#endif
 
 	// Per block, the CSR op that has spent its one-cycle CTA-context read.
 	std::array<const instr_trace_t*, VX_CFG_NUM_SFU_BLOCKS> csr_read_done_{};

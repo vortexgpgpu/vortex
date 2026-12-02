@@ -57,6 +57,9 @@ public:
   //   WAIT  -> 7  (1 GP status + 3 FP hit + 3 GP id)
   static uint32_t uop_count(const Instr& instr);
 
+  // The TRACE uop that streams tmin/tmax and arms the ray: the last one.
+  static constexpr uint32_t kArmUop = 3;
+
   // Generate micro-op Instr at uop_index for the given macro instruction.
   Instr::Ptr get(const Instr& macro_instr, uint32_t uop_index);
 

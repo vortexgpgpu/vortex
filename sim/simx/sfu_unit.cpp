@@ -36,10 +36,16 @@ static constexpr uint32_t kBusMergeDelay = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
 // With several SFU blocks, warp-control requests are registered toward the
 // core-wide warp-control unit; a sole block reaches it directly.
 static constexpr bool kWctlBuffered = (VX_CFG_NUM_SFU_BLOCKS > 1);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+// A decode-stall release is registered at the unit's output, so the scheduler
+// clears the warp's stall one cycle after the op that releases it fires.
+static constexpr uint32_t kSchedUnlockDelay = 1;
+#endif
 
 SfuUnit::SfuUnit(const SimContext& ctx, const char* name, Core* core)
 	: FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
 	, warp_ctl_out(this)
+	, sched_unlock_out(this)
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	, dxa_req_out(this)
 #endif
@@ -95,6 +101,13 @@ bool SfuUnit::rtu_trace2_reserve_slot(uint32_t wid) {
 }
 #endif
 
+
+#ifdef VX_CFG_EXT_RTU_ENABLE
+void SfuUnit::release_wait(instr_trace_t* trace) {
+	trace->resume_warp = false;
+	sched_unlock_out.send(trace->wid, kSchedUnlockDelay);
+}
+#endif
 
 // Results sent toward commit with the unit that produced them, in the order
 // they reach the output channel (arrival cycle, then send order), which is the
@@ -159,6 +172,7 @@ void SfuUnit::on_tick() {
 		auto wb = is_candidate ? rtu_unit_->on_candidate_rsp(rsp)
 		                       : rtu_unit_->on_terminal_rsp(rsp);
 		if (wb.trace) {
+			this->release_wait(wb.trace);
 			this->send_out(wb.block_id, wb.trace, this->latency_of(wb.trace), PE_OTHER);
 			DT(3, "rtu-rsp deliver: core=" << core_->id()
 				 << ", wid=" << wb.trace->wid << ", cand=" << is_candidate);
@@ -418,6 +432,11 @@ void SfuUnit::on_tick() {
 				if (output.full()) continue;
 				if (!rtu_unit_->process_trace_uop(trace, b, args.uop))
 					continue;
+				// The ARM uop hands the RTU the ray: the burst is done, and the
+				// warp runs on to its WAIT.
+				if (args.uop == RtuUopGen::kArmUop) {
+					sched_unlock_out.send(trace->wid, kSchedUnlockDelay);
+				}
 				this->send_out(b, trace, this->latency_of(trace), PE_OTHER);
 				input.pop();
 				continue;
@@ -434,6 +453,7 @@ void SfuUnit::on_tick() {
 				}
 				instr_trace_t* wb = rtu_unit_->process_wait(trace, b);
 				if (wb) {
+					this->release_wait(wb);
 					this->send_out(b, wb, this->latency_of(wb), PE_OTHER);
 				}
 				input.pop();

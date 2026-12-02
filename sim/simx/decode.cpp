@@ -1412,8 +1412,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         // WAIT owns the block: it suspends its warp until a record lands and it
         // retires with the status. That is what keeps the warp from fetching past
         // a WAIT whose response has not arrived, so TRACE does not have to hold
-        // the warp until the traversal answers — it is released at burst end like
-        // any other macro-op.
+        // the warp until the traversal answers — the RTU releases it once the
+        // burst has handed over the ray.
         instr->set_wstall(true);
       } break;
       default:

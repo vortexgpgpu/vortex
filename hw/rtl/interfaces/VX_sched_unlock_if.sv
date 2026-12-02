@@ -20,7 +20,8 @@
 //                the pulse cannot race it.
 //
 // One master per SFU block. A block with several raisers merges them inside the
-// block, behind a register; the warp scheduler sees one port per block.
+// block, behind a register; the warp scheduler sees one port per block. The
+// raiser registers valid/wid at its output.
 
 interface VX_sched_unlock_if import VX_gpu_pkg::*; ();
 

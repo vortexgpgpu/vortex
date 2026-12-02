@@ -84,6 +84,8 @@ public:
   SimPortIn<uint32_t> branch_ctl_in;
   SimPortIn<WarpCtl>  warp_ctl_in;
   SimPortIn<uint32_t> bar_unlock_in;
+  // Warps an SFU unit releases from a decode stall when the stalling op retires.
+  SimPortIn<uint32_t> sched_unlock_in;
 
   // Global-barrier event links, wired core <-> cluster at elaboration.
   SimEventLink<GbarArrive> gbar_arrive_out;

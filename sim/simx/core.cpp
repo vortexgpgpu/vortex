@@ -367,6 +367,7 @@ public:
     func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
+    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
   #ifdef VX_CFG_EXT_TCU_ENABLE
     snprintf(sname, 100, "%s-tcu", name.c_str());
     tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_);
@@ -981,11 +982,6 @@ public:
           // Advance sequencer; pop ibuffer only when all micro-ops issued
           if (seq->advance()) {
             if (trace->instr_ptr->is_macro_op()) {
-              // A macro that stalled fetch at decode releases its warp once
-              // its last micro-op issues.
-              if (trace->instr_ptr->is_wstall()) {
-                scheduler_->resume(trace->wid);
-              }
               // Macro trace never reaches commit (only micro-ops do),
               // so remove it from pending tracking and deallocate here.
               this->pending_remove(trace->wid);
@@ -1079,6 +1075,11 @@ public:
     while (!bar_unlock.empty()) {
       scheduler_->resume(bar_unlock.peek());
       bar_unlock.pop();
+    }
+    auto& sched_unlock = simobject_->sched_unlock_in;
+    while (!sched_unlock.empty()) {
+      scheduler_->resume(sched_unlock.peek());
+      sched_unlock.pop();
     }
 
     // Fan-in: route per-block FU outputs to per-iw commit queues by trace->wid.
@@ -1556,6 +1557,7 @@ Core::Core(const SimContext& ctx,
   , branch_ctl_in(this, VX_CFG_NUM_WARPS)
   , warp_ctl_in(this, VX_CFG_NUM_WARPS)
   , bar_unlock_in(this, VX_CFG_NUM_WARPS)
+  , sched_unlock_in(this, VX_CFG_NUM_WARPS)
   , gbar_arrive_out(this)
   , gbar_resume_in(this)
 #ifdef VX_CFG_EXT_RASTER_ENABLE
