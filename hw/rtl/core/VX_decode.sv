@@ -556,7 +556,8 @@ module VX_decode import
                     op_args.br.xtype  = ALU_TYPE_BRANCH;
                     op_args.br.use_imm= 1;
                     op_args.br.use_PC = 1;
-                    op_args.br.imm20  = 20'd4;
+                    // the ALU scales a branch offset by 2: PC + 4 (WFI falls through)
+                    op_args.br.imm20  = 20'd2;
                     op_args.br.is_rvc = decode_is_rvc;
                     is_wstall = 1;
                     rd_xregs[XREG_2] = 1'b1;
@@ -1119,7 +1120,7 @@ module VX_decode import
             op_args.br.xtype   = ALU_TYPE_BRANCH;
             op_args.br.use_PC  = 1;
             op_args.br.use_imm = 1;
-            op_args.br.imm20   = 20'd4;
+            op_args.br.imm20   = 20'd2; // PC + 4, scaled by 2 like every branch offset
             op_args.br.is_rvc  = decode_is_rvc;
             use_regs  = '0;
             rd_xregs  = '0;
