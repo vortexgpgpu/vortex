@@ -566,8 +566,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     // context at SELECT (see the context store), so the copies read what the
     // stores' registered-address reads return one cycle later. The context
     // store's copy takes its write a cycle late, off EXEC's word mux, and
-    // SELECT forwards the write still in flight.
-    localparam OFFCW = 1 + 2 * RTU_LINE_SEL_BITS;
+    // SELECT forwards the write still in flight. The copy also holds the
+    // context's collector id, so ALIGN's collector-head compares start from a
+    // register (see s1_coll_t0).
+    localparam OFFCW = COLL_IDW + 1 + 2 * RTU_LINE_SEL_BITS;
     reg                  offc_wr_q;
     reg [CTX_TAG_W-1:0]  offc_waddr_q;
     reg [OFFCW-1:0]      offc_wdata_q;
@@ -578,7 +580,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             offc_wr_q <= cs_wr;
         end
         offc_waddr_q <= cs_waddr;
-        offc_wdata_q <= {cs_wdata.in_blas,
+        offc_wdata_q <= {cs_wdata.coll_id,
+                         cs_wdata.in_blas,
                          cs_wdata.blas_base[RTU_LINE_SEL_BITS-1:0],
                          cs_wdata.cur_off[RTU_LINE_SEL_BITS-1:0]};
     end
@@ -598,9 +601,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         .raddr (g1_idx),
         .rdata (offc_rdata)
     );
+    wire [COLL_IDW-1:0]          offc_coll_id;
     wire                         offc_in_blas;
     wire [RTU_LINE_SEL_BITS-1:0] offc_blas_lo, offc_cur_lo, offc_scene_lo;
-    assign {offc_in_blas, offc_blas_lo, offc_cur_lo} =
+    assign {offc_coll_id, offc_in_blas, offc_blas_lo, offc_cur_lo} =
         (offc_wr_q && (offc_waddr_q == g1_idx)) ? offc_wdata_q : offc_rdata;
     VX_dp_ram #(
         .DATAW    (RTU_LINE_SEL_BITS),
@@ -622,6 +626,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
           ((!FLAT && !g1_init && offc_in_blas) ? offc_blas_lo : offc_scene_lo)
         + (g1_init ? RTU_LINE_SEL_BITS'(0) : offc_cur_lo);
     reg [RTU_LINE_SEL_BITS-1:0] s1_f_off;
+    // The context's collector head, sampled at SELECT through the copy's
+    // collector id. A woken context's collector entry is frozen (see
+    // coll_t0_q), so it is the value ALIGN's read through the store gives.
+    reg [31:0]                  s1_coll_t0;
 
     // ── the fetched-line buffer: LINES line-RAMs per context ──────────
     wire [BUF_BITS-1:0] fbuf;
@@ -796,7 +804,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     wire [31:0] cand_ki_al = cs_word.in_blas ? cs_word.inst_id : 32'd0;
     wire        key_gt_floor_al = {cand_ki_al, cs_word.cur_off} > {cs_word.floor_ki, cs_word.floor_ko};
     wire        key_lt_yld_al   = {cand_ki_al, cs_word.cur_off} < {cs_word.yld_ki, cs_word.yld_ko};
-    wire [31:0] coll_t0_al      = coll_ordt[cs_word.coll_id][0];
+    wire [31:0] coll_t0_al      = s1_coll_t0;
+    `RUNTIME_ASSERT(~s1_valid || s1_fresh || s1_rewalk || (cs_word.cstate != CS_PROC_WAIT)
+                 || (s1_coll_t0 == coll_ordt[cs_word.coll_id][0]),
+        ("%t: rtu collector head sampled at select out of step with the context store", $time))
     wire [31:0] trit_al         = trires_rdata[95:64];
     wire [31:0] inst_next_al    = cs_word.inst_idx + 32'd1;
     function automatic logic above_floor_al(input logic [31:0] t);
@@ -896,6 +907,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             s1_valid  <= g1_valid;
             s1_sel    <= g1_idx;
             s1_f_off  <= g1_f_off;
+            s1_coll_t0 <= coll_ordt[offc_coll_id][0];
             s1_fresh  <= g1_valid && fresh_set[g1_idx];
             s1_rewalk <= g1_valid && rewalk_set[g1_idx];
             x_valid   <= s1_valid;
