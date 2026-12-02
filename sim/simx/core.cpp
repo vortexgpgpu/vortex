@@ -1034,7 +1034,15 @@ public:
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       fu_full_seen_.at(iw) = fu_full_.at(iw);
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
-        bool full = (fu_credits_.at(iw).at(fu) >= VX_CFG_DISPATCH_QUEUE_SIZE - 1);
+        // more credits than queue entries cover the operand read, as in RTL;
+        // the TCU keeps one per entry
+        uint32_t credits = VX_CFG_DISPATCH_CREDITS;
+      #ifdef VX_CFG_EXT_TCU_ENABLE
+        if (fu == (uint32_t)FUType::TCU) {
+          credits = VX_CFG_DISPATCH_QUEUE_SIZE;
+        }
+      #endif
+        bool full = (fu_credits_.at(iw).at(fu) >= credits - 1);
         if (full) {
           fu_full_.at(iw).set(fu);
         } else {
