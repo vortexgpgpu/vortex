@@ -48,9 +48,9 @@ VX_CFLAGS  += -Xclang -target-feature -Xclang +zicond
 VX_CFLAGS  += -mllvm -disable-loop-idiom-all
 
 ifeq ($(XLEN),64)
-	VX_CFLAGS += -march=rv64imafd -mabi=lp64d
+	VX_CFLAGS += -march=rv64ima_zdinx -mabi=lp64
 else
-	VX_CFLAGS += -march=rv32imaf -mabi=ilp32f
+	VX_CFLAGS += -march=rv32ima_zfinx -mabi=ilp32
 endif
 
 VX_LDFLAGS += -fuse-ld=lld -Wl,-z,norelro

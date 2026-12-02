@@ -56,12 +56,9 @@ package VX_gpu_pkg;
     localparam RV_RS3 = 3;
 
     // Zfinx: FP operands are x registers, so there is one register type.
-    localparam FP_REGFILE = `VX_CFG_EXT_F_ENABLED && !`VX_CFG_EXT_ZFINX_ENABLED;
-
     localparam REG_TYPE_I = 0;
-    localparam REG_TYPE_F = FP_REGFILE ? 1 : 0;
 
-    localparam REG_TYPES = 1 + FP_REGFILE;
+    localparam REG_TYPES = 1;
 
     localparam NUM_REGS = (REG_TYPES * RV_REGS);
 

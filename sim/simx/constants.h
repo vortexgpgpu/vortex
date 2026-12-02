@@ -77,9 +77,8 @@ static_assert(MAX_NUM_REGS == 32 || VX_CFG_EXT_RWIN_ENABLED,
 inline constexpr uint32_t NUM_SRC_REGS    = 3;
 
 // Register windows: high register bits per encoding field (rd, rs1, rs2, rs3).
-static_assert(!VX_CFG_EXT_ZFINX_ENABLED || VX_CFG_EXT_F_ENABLED, "Zfinx needs the FPU (VX_CFG_EXT_F_ENABLE)");
-static_assert(!VX_CFG_EXT_ZFINX_ENABLED || !(VX_CFG_EXT_TCU_ENABLED || VX_CFG_EXT_RTU_ENABLED) || MAX_NUM_REGS >= 64,
-              "Zfinx with the TCU or RTU needs register windows: their implicit FP operands live at x32 up");
+static_assert(!(VX_CFG_EXT_TCU_ENABLED || VX_CFG_EXT_RTU_ENABLED) || MAX_NUM_REGS >= 64,
+              "the TCU and RTU need register windows: their implicit FP operands live at x32 up");
 inline constexpr uint32_t RWIN_BITS       = LOG_NUM_REGS - 5;
 static_assert(!VX_CFG_EXT_RWIN_ENABLED || MAX_NUM_REGS >= 64, "register windows need 64, 128 or 256 registers");
 inline constexpr uint32_t RWIN_MASK       = (1u << RWIN_BITS) - 1;

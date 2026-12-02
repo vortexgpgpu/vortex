@@ -162,9 +162,9 @@ module VX_gfx_uops import VX_gpu_pkg::*; (
             end
             2'd1: begin // ORIGIN: f0,f1,f2 -> ray beats 0..2
                 ibuf_r.op_args.rtuw.uop  = RTUW_UOP_ORIGIN;
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(0));
-                ibuf_r.rs2 = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(1));
-                ibuf_r.rs3 = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(2));
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(0));
+                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(1));
+                ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(2));
                 ibuf_r.used_rs[0] = 1'b1;
                 ibuf_r.used_rs[1] = 1'b1;
                 ibuf_r.used_rs[2] = 1'b1;
@@ -173,9 +173,9 @@ module VX_gfx_uops import VX_gpu_pkg::*; (
             end
             2'd2: begin // DIR: f3,f4,f5 -> ray beats 3..5
                 ibuf_r.op_args.rtuw.uop  = RTUW_UOP_DIR;
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(3));
-                ibuf_r.rs2 = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(4));
-                ibuf_r.rs3 = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(5));
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(3));
+                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(4));
+                ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(5));
                 ibuf_r.used_rs[0] = 1'b1;
                 ibuf_r.used_rs[1] = 1'b1;
                 ibuf_r.used_rs[2] = 1'b1;
@@ -184,8 +184,8 @@ module VX_gfx_uops import VX_gpu_pkg::*; (
             end
             default: begin // ARM (uop 3): f6,f7 -> ray beats 6..7
                 ibuf_r.op_args.rtuw.uop  = RTUW_UOP_ARM;
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(6));
-                ibuf_r.rs2 = make_reg_num(REG_TYPE_F, RV_REGS_BITS'(7));
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(6));
+                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(7));
                 ibuf_r.used_rs[0] = 1'b1;
                 ibuf_r.used_rs[1] = 1'b1;
                 ibuf_r.used_rs[2] = 1'b0;

@@ -5,7 +5,7 @@
 typedef void (*PFN_Kernel)(kernel_arg_t* __UNIFORM__ arg);
 
 inline float __ieee754_sqrtf (float x) {
-  asm ("fsqrt.s %0, %1" : "=f" (x) : "f" (x));
+  asm ("fsqrt.s %0, %1" : "=r" (x) : "r" (x));
   return x;
 }
 

@@ -113,6 +113,7 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_ISA_EXT_ZFHMIN           (1ull << (32 + 13))
 #define VX_ISA_EXT_LDST_WIDE        (1ull << (32 + 14))
 #define VX_ISA_EXT_LDST_MATRIX      (1ull << (32 + 15))
+#define VX_ISA_EXT_ZFINX            (1ull << (32 + 16))
 
 // ============================================================================
 // Device memory access flags  (vx_buffer_create / vx_buffer_access)

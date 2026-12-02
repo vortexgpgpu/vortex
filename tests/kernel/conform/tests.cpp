@@ -510,12 +510,12 @@ int test_jalr() {
 
 void __attribute__((noinline)) do_feq_x0_scoreboard() {
 	asm volatile(
-		"fsgnj.s f24, f0, f0\n"
-		"fsgnj.s f1, f0, f0\n"
-		"feq.s x0, f24, f1\n"
+		"fsgnj.s t0, zero, zero\n"
+		"fsgnj.s t1, zero, zero\n"
+		"feq.s x0, t0, t1\n"
 		:
 		:
-		: "memory");
+		: "t0", "t1", "memory");
 }
 
 int test_feq_x0_scoreboard() {

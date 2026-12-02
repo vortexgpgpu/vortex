@@ -113,12 +113,6 @@ void OpcUnit::read_src(std::vector<reg_data_t>& out,
       out[t].u = src[t];
     }
   } break;
-  case RegType::Float: {
-    const auto& src = slot.freg_file[reg.idx];
-    for (uint32_t t = 0; t < num_threads_; ++t) {
-      out[t].u64 = src[t];
-    }
-  } break;
   case RegType::None:
     break;
   default:
@@ -161,26 +155,6 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
       Word incoming = trace->dst_data[t].i;
       bank.at(t) = (cur & ~Word(mask)) | (incoming & Word(mask));
       DPN(2, "0x" << std::hex << trace->dst_data[t].u << std::dec);
-    }
-    DPN(2, "} (#" << std::dec << trace->uuid << ")" << std::endl);
-  } break;
-  case RegType::Float: {
-    auto& bank = regs_.at(warp_slot).freg_file.at(rdest.idx);
-    DPH(2, "Dest Reg: " << rdest << "={");
-    for (uint32_t t = 0; t < num_threads; ++t) {
-      if (t) DPN(2, ", ");
-      if (!trace->tmask.test(t)) {
-        DPN(2, "-");
-        continue;
-      }
-      uint64_t cur = bank.at(t);
-      uint64_t incoming = trace->dst_data[t].u64;
-      bank.at(t) = (cur & ~mask) | (incoming & mask);
-      if ((bank.at(t) >> 32) == 0xffffffff) {
-        DPN(2, "0x" << std::hex << uint32_t(bank.at(t)) << std::dec);
-      } else {
-        DPN(2, "0x" << std::hex << bank.at(t) << std::dec);
-      }
     }
     DPN(2, "} (#" << std::dec << trace->uuid << ")" << std::endl);
   } break;

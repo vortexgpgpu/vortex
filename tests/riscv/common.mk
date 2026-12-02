@@ -26,11 +26,11 @@ RISCV_TESTS_STAMP := $(RISCV_TESTS_DIR)/.installed
 # benchmarks must be built for its ABI. Restrict to the scalar suite
 # (the mt-*/pmp/vec-* benchmarks need features Vortex lacks).
 ifeq ($(XLEN),64)
-  BENCH_ABI   ?= lp64d
-  BENCH_MARCH ?= rv64imafd
+  BENCH_ABI   ?= lp64
+  BENCH_MARCH ?= rv64ima_zdinx
 else
-  BENCH_ABI   ?= ilp32f
-  BENCH_MARCH ?= rv32imf_zicsr
+  BENCH_ABI   ?= ilp32
+  BENCH_MARCH ?= rv32im_zfinx_zicsr
 endif
 BENCH_LIST := median qsort rsort towers memcpy multiply dhrystone spmv
 
@@ -57,7 +57,7 @@ $(RISCV_TESTS_STAMP): $(ROOT_DIR)/sw/VX_types.h $(VORTEX_HOME)/miscs/patches/ris
 	       $(RISCV_TESTS_DIR)/env/p/link.ld
 	PATH=$(RISCV_TOOLCHAIN_PATH)/bin:$$PATH $(MAKE) -C $(ISA_DIR) \
 	  XLEN=$(XLEN) RISCV_PREFIX=$(RISCV_PREFIX)- \
-	  rv$(XLEN)ui rv$(XLEN)um rv$(XLEN)uf rv$(XLEN)ud rv$(XLEN)ua rv$(XLEN)uc
+	  rv$(XLEN)ui rv$(XLEN)um rv$(XLEN)ua rv$(XLEN)uc
 ifeq ($(XLEN),64)
 	# Even on XLEN=64, the debug suite's test_csv_trace32 (called
 	# unconditionally) drives the simulators with the rv32* ISA ELFs.
@@ -67,7 +67,7 @@ ifeq ($(XLEN),64)
 	# target name — fails if the toolchain ships single-ABI only.
 	PATH=$(RISCV_TOOLCHAIN_PATH)/bin:$$PATH $(MAKE) -C $(ISA_DIR) \
 	  XLEN=32 RISCV_PREFIX=$(RISCV_PREFIX)- \
-	  rv32ui rv32um rv32uf rv32ud rv32ua rv32uc
+	  rv32ui rv32um rv32ua rv32uc
 endif
 	# The patched crt.S/syscalls.c reference VX_MEM_IO_* symbols from
 	# the generated sw/VX_types.h; inject that include path into the

@@ -61,24 +61,6 @@ inline void log_src_operand(uint32_t src_index,
     }
     DPN(2, "} (#" << std::dec << uuid << ")" << std::endl);
   } break;
-  case RegType::Float: {
-    DPH(2, "Src" << src_index << " Reg: " << reg << "={");
-    for (uint32_t t = 0; t < tmask.size(); ++t) {
-      if (t) DPN(2, ", ");
-      if (!tmask.test(t)) {
-        DPN(2, "-");
-        continue;
-      }
-      // NaN-boxed single-precision value lives in the low 32b; print just
-      // those bits so the trace doesn't show the box pattern as noise.
-      if ((values[t].u64 >> 32) == 0xffffffff) {
-        DPN(2, "0x" << std::hex << values[t].u32 << std::dec);
-      } else {
-        DPN(2, "0x" << std::hex << values[t].u64 << std::dec);
-      }
-    }
-    DPN(2, "} (#" << std::dec << uuid << ")" << std::endl);
-  } break;
   default:
     std::abort();
   }

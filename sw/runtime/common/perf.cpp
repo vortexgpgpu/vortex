@@ -340,7 +340,7 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
   const bool l3_en = (isa_flags & VX_ISA_EXT_L3CACHE) != 0;
   const bool lmem_en = (isa_flags & VX_ISA_EXT_LMEM) != 0;
 
-  const bool fpu_en = (isa_flags & VX_ISA_STD_F) != 0;
+  const bool fpu_en = (isa_flags & VX_ISA_EXT_ZFINX) != 0;
   const bool tcu_en = (isa_flags & VX_ISA_EXT_TCU) != 0;
   const bool tex_en = (isa_flags & VX_ISA_EXT_TEX) != 0;
   const bool raster_en = (isa_flags & VX_ISA_EXT_RASTER) != 0;

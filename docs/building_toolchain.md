@@ -112,7 +112,7 @@ export LIBRARY_PATH=$TOOLDIR/gnu/lib
 ../configure \
     --prefix=$TOOLDIR/riscv32-gnu-toolchain \
     --with-cmodel=medany \
-    --with-arch=rv32imaf --with-abi=ilp32f \
+    --with-arch=rv32ima_zfinx --with-abi=ilp32 \
     --enable-multilib
 make -j$(nproc)
 ```
@@ -261,7 +261,7 @@ cmake -G "Unix Makefiles" \
     -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" \
     -DCMAKE_C_COMPILER_TARGET="riscv32-unknown-elf" \
     -DCMAKE_C_FLAGS="--gcc-toolchain=$RISCV_GCC_TOOLCHAIN \
-        -march=rv32imaf -mabi=ilp32f \
+        -march=rv32ima_zfinx -mabi=ilp32 \
         -Xclang -target-feature -Xclang +xvortex \
         -Xclang -target-feature -Xclang +zicond \
         -mcmodel=medany -fno-rtti -fno-exceptions \
@@ -296,7 +296,7 @@ Identical to the 32-bit build except for the substitutions:
 |---|---|
 | `-DCMAKE_INSTALL_PREFIX=$TOOLDIR/libcrt32` | `$TOOLDIR/libcrt64` |
 | `-DCMAKE_C_COMPILER_TARGET="riscv32-unknown-elf"` | `riscv64-unknown-elf` |
-| `-march=rv32imaf -mabi=ilp32f` | `-march=rv64imafd -mabi=lp64d` |
+| `-march=rv32ima_zfinx -mabi=ilp32` | `-march=rv64ima_zdinx -mabi=lp64` |
 | `link32.ld` | `link64.ld` |
 | `riscv32-gnu-toolchain` (sysroot path) | `riscv64-gnu-toolchain` |
 | `riscv32-unknown-elf` (sysroot subdir, default triple) | `riscv64-unknown-elf` |
@@ -333,7 +333,7 @@ mkdir build && cd build
 CC=$LLVM_PREFIX/bin/clang \
 CFLAGS="--sysroot=$TOOLDIR/riscv32-gnu-toolchain/riscv32-unknown-elf \
         --gcc-toolchain=$TOOLDIR/riscv32-gnu-toolchain \
-        -march=rv32imaf -mabi=ilp32f \
+        -march=rv32ima_zfinx -mabi=ilp32 \
         -Xclang -target-feature -Xclang +xvortex \
         -Xclang -target-feature -Xclang +zicond \
         -mcmodel=medany -fno-rtti -fno-exceptions \

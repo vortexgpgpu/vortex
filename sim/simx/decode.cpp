@@ -53,8 +53,8 @@
 using namespace vortex;
 
 // FP format codes: 0 = S, 1 = D, 2 = H. Arithmetic and integer conversions
-// take S, or D with FLEN 64; Zfhmin adds H to moves and float conversions,
-// Zhinxmin (Zfhmin under Zfinx) to float conversions only.
+// take S, or D with FLEN 64; Zfhmin (Zhinxmin, as FP values are in x
+// registers) adds H to float conversions only.
 static bool fmt_supported(uint32_t fmt) {
 #ifdef VX_CFG_FLEN_64
   return (fmt == 0) || (fmt == 1);
@@ -68,14 +68,6 @@ static bool cvt_fmt_supported(uint32_t fmt) {
   return fmt_supported(fmt) || (fmt == 2);
 #else
   return fmt_supported(fmt);
-#endif
-}
-
-static bool mv_fmt_supported(uint32_t fmt) {
-#ifdef VX_CFG_EXT_ZFINX_ENABLE
-  return fmt_supported(fmt);
-#else
-  return cvt_fmt_supported(fmt);
 #endif
 }
 
@@ -313,8 +305,6 @@ static op_string_t op_string(const Instr &instr) {
         }
       }
       case FpuType::FCLASS: return {fpuArgs.is_f64 ? "FCLASS.D":"FCLASS.S", ""};
-      case FpuType::FMVXW:  return {fpuArgs.is_f16 ? "FMV.X.H" : fpuArgs.is_f64 ? "FMV.X.D":"FMV.X.S", ""};
-      case FpuType::FMVWX:  return {fpuArgs.is_f16 ? "FMV.H.X" : fpuArgs.is_f64 ? "FMV.D.X":"FMV.S.X", ""};
       case FpuType::FMINMAX: {
         switch (fpuArgs.frm) {
         case 0: return {fpuArgs.is_f64 ? "FMIN.D":"FMIN.S", ""};
@@ -331,39 +321,28 @@ static op_string_t op_string(const Instr &instr) {
       switch (lsu_type) {
       case LsuType::LOAD: {
         auto lsuArgs = std::get<IntrLsuArgs>(instrArgs);
-        bool dst_float = (instr.get_dest_reg().type == RegType::Float);
         if (lsuArgs.matrix) {
           return {"VX_LDM", to_hex_str(lsuArgs.offset)};
         }
-        if (instr.is_macro_op() && dst_float && lsuArgs.width == 0) {
+        if (instr.is_macro_op() && lsuArgs.width == 0) {
           return {"PACKLB.F", ""};
         }
-        if (instr.is_macro_op() && dst_float && lsuArgs.width == 1) {
+        if (instr.is_macro_op() && lsuArgs.width == 1) {
           return {"PACKLH.F", ""};
         }
         if (instr.is_macro_op()) {
           return {(lsuArgs.width == 4) ? "VX_FLW.Q" : "VX_FLW.D", to_hex_str(lsuArgs.offset)};
         }
-        if (dst_float) {
-          switch (lsuArgs.width) {
-          case 1: return {"FLH", to_hex_str(lsuArgs.offset)};
-          case 2: return {"FLW", to_hex_str(lsuArgs.offset)};
-          case 3: return {"FLD", to_hex_str(lsuArgs.offset)};
-          default:
-            std::abort();
-          }
-        } else {
-          switch (lsuArgs.width) {
-          case 0: return {"LB",  to_hex_str(lsuArgs.offset)};
-          case 1: return {"LH",  to_hex_str(lsuArgs.offset)};
-          case 2: return {"LW",  to_hex_str(lsuArgs.offset)};
-          case 3: return {"LD",  to_hex_str(lsuArgs.offset)};
-          case 4: return {"LBU", to_hex_str(lsuArgs.offset)};
-          case 5: return {"LHU", to_hex_str(lsuArgs.offset)};
-          case 6: return {"LWU", to_hex_str(lsuArgs.offset)};
-          default:
-            std::abort();
-          }
+        switch (lsuArgs.width) {
+        case 0: return {"LB",  to_hex_str(lsuArgs.offset)};
+        case 1: return {"LH",  to_hex_str(lsuArgs.offset)};
+        case 2: return {"LW",  to_hex_str(lsuArgs.offset)};
+        case 3: return {"LD",  to_hex_str(lsuArgs.offset)};
+        case 4: return {"LBU", to_hex_str(lsuArgs.offset)};
+        case 5: return {"LHU", to_hex_str(lsuArgs.offset)};
+        case 6: return {"LWU", to_hex_str(lsuArgs.offset)};
+        default:
+          std::abort();
         }
       }
       case LsuType::STORE: {
@@ -374,25 +353,13 @@ static op_string_t op_string(const Instr &instr) {
         if (instr.is_macro_op()) {
           return {(lsuArgs.width == 4) ? "VX_FSW.Q" : "VX_FSW.D", to_hex_str(lsuArgs.offset)};
         }
-        // For stores, the data source (rs2) carries the type info.
-        bool src_float = (instr.get_src_reg(1).type == RegType::Float);
-        if (src_float) {
-          switch (lsuArgs.width) {
-          case 1: return {"FSH", to_hex_str(lsuArgs.offset)};
-          case 2: return {"FSW", to_hex_str(lsuArgs.offset)};
-          case 3: return {"FSD", to_hex_str(lsuArgs.offset)};
-          default:
-            std::abort();
-          }
-        } else {
-          switch (lsuArgs.width) {
-          case 0: return {"SB", to_hex_str(lsuArgs.offset)};
-          case 1: return {"SH", to_hex_str(lsuArgs.offset)};
-          case 2: return {"SW", to_hex_str(lsuArgs.offset)};
-          case 3: return {"SD", to_hex_str(lsuArgs.offset)};
-          default:
-            std::abort();
-          }
+        switch (lsuArgs.width) {
+        case 0: return {"SB", to_hex_str(lsuArgs.offset)};
+        case 1: return {"SH", to_hex_str(lsuArgs.offset)};
+        case 2: return {"SW", to_hex_str(lsuArgs.offset)};
+        case 3: return {"SD", to_hex_str(lsuArgs.offset)};
+        default:
+          std::abort();
         }
       }
       case LsuType::FENCE: return {"FENCE", ""};
@@ -734,27 +701,18 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
     instr->set_wstall(true);
   } break;
   case Opcode::L:
-  case Opcode::FL:
-  case Opcode::S:
-  case Opcode::FS: {
+  case Opcode::S: {
     instr->set_fu_type(FUType::LSU);
-    bool is_float = (op == Opcode::FL || op == Opcode::FS);
-    bool is_load = (op == Opcode::L || op == Opcode::FL);
-  #ifdef VX_CFG_EXT_ZFINX_ENABLE
-    if (is_float) {
-      std::cout << "Error: FP load/store under Zfinx" << std::endl;
-      std::abort();
-    }
-  #endif
+    bool is_load = (op == Opcode::L);
     {
       instr->set_src_reg(0, rs1, RegType::Integer);
       uint32_t imm12 = 0;
       if (is_load) {
         imm12 = code >> shift_rs2;
-        instr->set_dest_reg(rd, is_float ? FpRegType : RegType::Integer);
+        instr->set_dest_reg(rd, RegType::Integer);
       } else {
         imm12 = (funct7 << width_reg) | rd;
-        instr->set_src_reg(1, rs2, is_float ? FpRegType : RegType::Integer);
+        instr->set_src_reg(1, rs2, RegType::Integer);
       }
       auto offset = sext(imm12, width_i_imm);
       instr->set_op_type(is_load ? LsuType::LOAD : LsuType::STORE);
@@ -870,8 +828,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       uint32_t fmt = funct7 & 0x3;
       uint32_t group = funct7 >> 2;
       bool is_f2f = (group == 0x08);
-      bool is_mv = (group == 0x1e) || (group == 0x1c && funct3 == 0);
-      if (!is_f2f && !(is_mv ? mv_fmt_supported(fmt) : fmt_supported(fmt))) {
+      if (!is_f2f && !fmt_supported(fmt)) {
         std::abort();
       }
     }
@@ -938,24 +895,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       instr->set_src_reg(0, rs1, FpRegType);
       instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
     } break;
-#if defined(VX_CFG_EXT_ZFHMIN_ENABLE) && !defined(VX_CFG_EXT_ZFINX_ENABLE)
-    case 0x72: // FMV.X.H
-      if (funct3 != 0) {
-        std::abort();
-      }
-      instr->set_op_type(FpuType::FMVXW);
-      instr->set_dest_reg(rd, RegType::Integer);
-      instr->set_src_reg(0, rs1, FpRegType);
-      break;
-    case 0x7a: // FMV.H.X
-      if (funct3 != 0) {
-        std::abort();
-      }
-      instr->set_op_type(FpuType::FMVWX);
-      instr->set_dest_reg(rd, FpRegType);
-      instr->set_src_reg(0, rs1, RegType::Integer);
-      break;
-#endif
     case 0x2c: // FSQRT.S
     case 0x2d: // FSQRT.D
       instr->set_op_type(FpuType::FSQRT);
@@ -997,28 +936,14 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
       instr->set_src_reg(1, rs2, RegType::None);
       instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
       break;
-    case 0x70: // FCLASS.S, FMV.X.S
-    case 0x71: // FCLASS.D, FMV.X.D
-      if (funct3 > 1) { // reserved
+    case 0x70: // FCLASS.S
+    case 0x71: // FCLASS.D
+      if (funct3 != 1) { // FMV.X.W (funct3 0) does not exist under Zfinx
         std::abort();
       }
-    #ifdef VX_CFG_EXT_ZFINX_ENABLE
-      if (funct3 == 0) { // no FMV.X.W under Zfinx
-        std::abort();
-      }
-    #endif
-      instr->set_op_type((funct3 != 0) ? FpuType::FCLASS : FpuType::FMVXW);
+      instr->set_op_type(FpuType::FCLASS);
       instr->set_dest_reg(rd, RegType::Integer);
       instr->set_src_reg(0, rs1, FpRegType);
-      break;
-    case 0x78: // FMV.S.X
-    case 0x79: // FMV.D.X
-      if (funct3 != 0 || VX_CFG_EXT_ZFINX_ENABLED) {
-        std::abort();
-      }
-      instr->set_op_type(FpuType::FMVWX);
-      instr->set_dest_reg(rd, FpRegType);
-      instr->set_src_reg(0, rs1, RegType::Integer);
       break;
     default:
       std::abort();

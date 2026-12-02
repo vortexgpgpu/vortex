@@ -17,7 +17,7 @@ tiles.
 
 FP instructions read and write the x registers (Zfinx; no Zdinx, since RV32
 Vortex has no D). There are no f registers, FP loads and stores, or FP/integer
-moves. `VX_CFG_EXT_ZFINX_ENABLE` selects it; F stays the default. One file means
+moves. It is the only FP model: there is no F-register option. One file means
 one register budget per kernel instead of two padded halves, and one class for
 the compiler. With `VX_CFG_EXT_ZFHMIN_ENABLE`, Zfinx gives Zhinxmin: the fp16
 conversions on x registers, half results sign-extended and the upper input bits

@@ -32,7 +32,7 @@ __attribute__((always_inline))                              \
 inline float name(float x) {                                \
   float r;                                                  \
   __asm__ (".insn r %1, 0, 0, %0, %2, x" #fn                \
-           : "=f"(r) : "i"(RISCV_CUSTOM2), "f"(x));         \
+           : "=r"(r) : "i"(RISCV_CUSTOM2), "r"(x));         \
   return r;                                                 \
 }
 
