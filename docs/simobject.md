@@ -357,16 +357,16 @@ buf->Out.bind(&dcache_req_in);
 
 **Boundary stage.** A `RegSlice` crosses execution domains (§7). It is
 created in the sending domain; its output is the only port the receiving
-domain sees (`cluster.cpp`):
+domain sees (`processor.cpp`):
 
 ```cpp
-RegSlice<RasterReq>::Ptr req_slice;
+RegSlice<uint8_t>::Ptr cslice;
 {
   SimPlatform::DomainScope core_scope(core);           // the sender's domain
-  req_slice = RegSlice<RasterReq>::Create(sname, 1);   // delay >= 1
+  cslice = RegSlice<uint8_t>::Create(sname, 1);        // delay >= 1
 }
-sfu->raster_req_out.bind(&req_slice->In);
-req_slice->Out.bind(&raster_bus->ReqIn[cid]);
+dispatcher->credit_out.bind(&cslice->In);
+cslice->Out.bind(&kmu_->credit_in.at(i));
 ```
 
 **One-way arbiter.** `TxArbiter` and `TxCrossBar` emit `RspType{data, input}`,

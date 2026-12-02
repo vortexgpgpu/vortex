@@ -368,11 +368,11 @@ public:
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
-  #ifdef VX_CFG_EXT_TCU_ENABLE
+#ifdef VX_CFG_EXT_TCU_ENABLE
     snprintf(sname, 100, "%s-tcu", name.c_str());
     tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_);
     func_units_.at((int)FUType::TCU) = tcu_unit_;
-  #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     // Created after the TCU so it ticks after it: a fill the TCU starts sends
     // its first read in the same cycle, seen by the LMEM the next.
     snprintf(sname, 100, "%s-tcu-tbuf", name.c_str());
@@ -387,8 +387,8 @@ public:
         local_mem_->DmaOutputs.at(base + p).bind(&tbuf->lmem_rsp_in.at(p));
       }
     }
-  #endif
-  #ifdef TCU_META_ENABLE
+#endif
+#ifdef TCU_META_ENABLE
     // Bind the TCU metadata AGU ports to the LSU client ports.
     {
       auto lsu = std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU));
@@ -397,8 +397,8 @@ public:
         lsu->TcuRspOut.at(p).bind(&tcu_unit_->agu_rsp_in.at(p));
       }
     }
-  #endif
-  #endif
+#endif
+#endif
 
     // initialize dispatchers after the buffered units they feed, so such a
     // unit takes its input before the dispatcher fills it in the same cycle.
@@ -1068,7 +1068,7 @@ public:
       scheduler_->resume(bar_unlock.peek());
       bar_unlock.pop();
     }
-    auto& sched_unlock = simobject_->sched_unlock_in;
+    auto &sched_unlock = simobject_->sched_unlock_in;
     while (!sched_unlock.empty()) {
       scheduler_->resume(sched_unlock.peek());
       sched_unlock.pop();
@@ -1516,37 +1516,28 @@ private:
 
 ///////////////////////////////////////////////////////////////////////////////
 
-Core::Core(const SimContext& ctx,
-           const char* name,
+Core::Core(const SimContext &ctx,
+           const char *name,
            uint32_t core_id,
-           Socket* socket
-           )
-  : SimObject(ctx, name)
-  , icache_req_out(ICACHE_NUM_REQS)
-  , icache_rsp_in(ICACHE_NUM_REQS)
-  , dcache_req_out(VX_CFG_DCACHE_NUM_REQS)
-  , dcache_rsp_in(VX_CFG_DCACHE_NUM_REQS)
-  , branch_ctl_in(this, VX_CFG_NUM_WARPS)
-  , warp_ctl_in(this, VX_CFG_NUM_WARPS)
-  , bar_unlock_in(this, VX_CFG_NUM_WARPS)
-  , sched_unlock_in(this, VX_CFG_NUM_WARPS)
-  , gbar_arrive_out(this)
-  , gbar_resume_in(this)
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  , fwd_arm_in(this)
-  , fwd_done_out(this)
-#endif
+           Socket *socket)
+    : SimObject(ctx, name)
+    , icache_req_out(ICACHE_NUM_REQS)
+    , icache_rsp_in(ICACHE_NUM_REQS)
+    , dcache_req_out(VX_CFG_DCACHE_NUM_REQS)
+    , dcache_rsp_in(VX_CFG_DCACHE_NUM_REQS)
+    , branch_ctl_in(this, VX_CFG_NUM_WARPS)
+    , warp_ctl_in(this, VX_CFG_NUM_WARPS)
+    , bar_unlock_in(this, VX_CFG_NUM_WARPS)
+    , sched_unlock_in(this, VX_CFG_NUM_WARPS)
+    , gbar_arrive_out(this)
+    , gbar_resume_in(this)
 #ifdef VX_CFG_EXT_DXA_ENABLE
-  , dxa_bar_release_in(this)
+    , dxa_bar_release_in(this)
 #endif
-  , core_id_(core_id)
-  , socket_(socket)
-  , impl_(new Impl(this))
-{
+    , core_id_(core_id)
+    , socket_(socket)
+    , impl_(new Impl(this)) {
   gbar_resume_in.bind(this, &Core::on_gbar_resume);
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  fwd_arm_in.bind(this, &Core::on_fwd_arm);
-#endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
   dxa_bar_release_in.bind(this, &Core::on_dxa_bar_release);
 #endif
@@ -1599,12 +1590,6 @@ void Core::global_barrier_resume(uint32_t bar_id) {
 void Core::on_gbar_resume(const GbarResume& msg) {
   this->global_barrier_resume(msg.bar_id);
 }
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-void Core::on_fwd_arm(const FwdArm& msg) {
-  impl_->scheduler()->fwd_arm(msg.frag_entry, msg.frag_param, msg.ctx_id);
-}
-#endif
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
 // The raw id carries the CTA in its low byte and the barrier above it.

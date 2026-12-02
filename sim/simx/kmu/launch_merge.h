@@ -1,0 +1,79 @@
+// Copyright © 2019-2023
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#pragma once
+
+#include <queue>
+#include "kmu.h"
+
+namespace vortex {
+
+// One core's launch merge: the KMU's credit-paced lane and a second,
+// ready-paced launch master share the core's dispatcher lane, round-robin, one
+// launch per cycle through a registered output. The
+// dispatcher returns one credit per admitted launch, in admission order; the
+// merge passes it on only for the KMU's launches.
+class LaunchMerge : public SimObject<LaunchMerge> {
+public:
+  SimPortIn<kmu_req_t>  kmu_in;
+  SimPortIn<kmu_req_t>  master_in;
+  SimPortOut<kmu_req_t> launch_out;
+  SimPortIn<uint8_t>    credit_in;
+  SimPortOut<uint8_t>   credit_out;
+
+  LaunchMerge(const SimContext& ctx, const char* name)
+    : SimObject<LaunchMerge>(ctx, name)
+    , kmu_in(this, 1)
+    , master_in(this, 1)
+    , launch_out(this)
+    , credit_in(this, 2)
+    , credit_out(this)
+    , arb_(ArbiterType::RoundRobin, 2)
+  {}
+
+protected:
+  void on_reset() {
+    std::queue<bool> empty;
+    std::swap(from_kmu_, empty);
+    arb_.reset();
+  }
+
+  void on_tick() {
+    while (!credit_in.empty()) {
+      credit_in.pop();
+      assert(!from_kmu_.empty());
+      if (from_kmu_.front()) {
+        credit_out.send(1, 0);
+      }
+      from_kmu_.pop();
+    }
+    uint64_t requests = (kmu_in.empty() ? 0 : 1) | (master_in.empty() ? 0 : 2);
+    if (requests != 0 && !launch_out.full()) {
+      uint32_t g = arb_.select(requests);
+      launch_out.send((g == 0) ? kmu_in.pop() : master_in.pop(), 1);
+      arb_.commit(g);
+      from_kmu_.push(g == 0);
+    }
+  }
+
+  bool busy() const { return false; }
+
+private:
+  // The source of each launch sent and not yet admitted, oldest first.
+  std::queue<bool> from_kmu_;
+  Arbiter arb_;
+
+  friend class SimObject<LaunchMerge>;
+};
+
+} // namespace vortex

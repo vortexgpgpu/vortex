@@ -106,7 +106,7 @@ void Kmu::start() {
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   if (this->launch_delegated()) {
     for (auto& kick : kick_out) {
-      kick.send({ctx_id_});
+      kick.send({ctx_id_, PC_});
     }
   }
 #endif

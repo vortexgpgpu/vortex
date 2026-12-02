@@ -264,9 +264,9 @@ SimX ([`sim/simx/{raster,tex,om}/`](../../sim/simx/)) mirrors each unit as a
 traffic against the rcache/tcache/ocache, applying the shared host-reference
 primitives (`Rasterizer`, `DepthTencil`, `Blender`, `TextureSampler` from
 [`sw/common/gfx_ff_model.h`](../../sw/common/gfx_ff_model.h)). `raster_core.cpp`
-holds the producer FSM + TE/BE walker + early-Z (`early_z_cull`); the
-per-core raster consumer is header-only (`raster_unit.h`) since the pull
-consumer retired. SimX is the **SimX-first** development + evaluation engine
+holds the producer FSM + TE/BE walker + early-Z (`early_z_cull`), the warp
+packer and the fragment launch builder; `raster_unit.h` holds the stamp
+encoding a fragment launch carries and the FRAG_* CSRs decode. SimX is the **SimX-first** development + evaluation engine
 and the correctness oracle; the RTL FF datapaths are built out (§7), and the
 features SimX was once alone in modelling are now built on both sides.
 

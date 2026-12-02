@@ -33,12 +33,12 @@
 using namespace vortex;
 
 warp_t::warp_t(uint32_t num_threads)
-  : tmask(num_threads)
-  , PC(0)
-  , uuid(0)
-  , mscratch(0)
-  , cta_csrs()
-{
+    : tmask(num_threads)
+    , PC(0)
+    , uuid(0)
+    , mscratch(0)
+    , cta_csrs()
+    , lane_launch{} {
 }
 
 void warp_t::reset(bool launch) {
@@ -74,10 +74,6 @@ Scheduler::Scheduler(const SimContext& ctx, const char* name, Core* core)
   cta_dispatcher_ = SimPlatform::instance().create_object<CtaDispatcher>(sname, core);
   snprintf(sname, sizeof(sname), "%s-barrier", name);
   barrier_unit_ = SimPlatform::instance().create_object<BarrierUnit>(sname, core, this);
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  fwd_is_fragment_.assign(VX_CFG_NUM_WARPS, false);
-#endif
 }
 
 Scheduler::~Scheduler() {}
@@ -101,17 +97,6 @@ void Scheduler::on_reset() {
   timeout_enable_ = false;
   // Sequencers live on Core now; Core::on_reset() resets them.
   wspawn_.valid = false;
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  fwd_armed_   = false;
-  fwd_drained_ = false;
-  fwd_launched_ = 0;
-  fwd_retired_  = 0;
-  fwd_reqs_outstanding_ = 0;
-  std::queue<FwdWave> empty;
-  std::swap(fwd_waves_, empty);
-  std::fill(fwd_is_fragment_.begin(), fwd_is_fragment_.end(), false);
-#endif
 
   // cta_dispatcher_ and barrier_unit_ are SimObjects — SimPlatform calls
   // their do_reset() directly.
@@ -145,6 +130,9 @@ void Scheduler::activate_warp(uint32_t wid, const cta_warp_record_t& rec) {
   warp.cta_csrs.entry         = rec.entry;
   warp.cta_csrs.lmem_addr     = rec.lmem_addr;
   warp.cta_csrs.cluster_size  = rec.cluster_size;
+  if (rec.has_lane_payload) {
+    warp.lane_launch = rec.lane_launch;
+  }
 
   while (!warp.ipdom_stack.empty()) warp.ipdom_stack.pop();
 
@@ -173,12 +161,6 @@ void Scheduler::schedule_begin() {
     stalled_warps_.set(cta_fire_wids_[i]);
   }
   cta_fire_cnt_ = cta_dispatcher_->step(cta_active_view_, cta_fire_wids_.data(), cta_fire_recs_.data());
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Inject ready fragment waves into free warp slots.
-  if (fwd_armed_)
-    fwd_try_inject();
-#endif
 
   // process pending wspawn when we are down to a single active warp
   if (wspawn_.valid && active_warps_.count() == 1) {
@@ -297,11 +279,7 @@ void Scheduler::check_stall_timeout() {
 }
 
 bool Scheduler::running() const {
-  return active_warps_.any() || (cta_fire_cnt_ != 0) || cta_dispatcher_->running()
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-    || fwd_armed_
-#endif
-    ;
+  return active_warps_.any() || (cta_fire_cnt_ != 0) || cta_dispatcher_->running();
 }
 
 // suspend()/resume() drive the next-state; schedule() clocks it into the
@@ -335,13 +313,6 @@ bool Scheduler::setTmask(uint32_t wid, const ThreadMask& tmask) {
   // deactivate warp if no active threads
   if (!tmask.any()) {
     active_warps_.reset(wid);
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-    // An injected fragment wave retiring closes one FWD epoch slot.
-    if (fwd_is_fragment_[wid]) {
-      fwd_is_fragment_[wid] = false;
-      ++fwd_retired_;
-    }
-#endif
     cta_dispatcher_->warp_done(wid);
     return false;
   }
@@ -418,118 +389,3 @@ void Scheduler::trigger_misaligned_fetch(uint32_t wid, Word trap_pc, uint32_t co
   }
   this->raise_trap(wid, TRAP_CAUSE_MISALIGNED_FETCH, trap_pc);
 }
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-///////////////////////////////////////////////////////////////////////////////
-// Fragment Work Distributor (FWD).
-///////////////////////////////////////////////////////////////////////////////
-
-// Per-warp LMEM band stride. The payload itself is seeded into the register
-// window (FWD-5), so the FS reads no LMEM; this only gives each injected warp a
-// distinct lmem_addr base (the FS declares no LMEM of its own).
-static constexpr uint32_t kFwdPayloadStride =
-  VX_CFG_NUM_THREADS * uint32_t(sizeof(graphics::frag_payload_t));
-
-void Scheduler::fwd_arm(Word frag_entry, Word frag_param, uint8_t ctx_id) {
-  fwd_armed_      = true;
-  fwd_drained_    = false;
-  fwd_frag_entry_ = frag_entry;
-  fwd_frag_param_ = frag_param;
-  fwd_ctx_id_     = ctx_id;
-  fwd_launched_   = 0;
-  fwd_retired_    = 0;
-  fwd_reqs_outstanding_ = 0;
-}
-
-bool Scheduler::fwd_wave_queue_full() const {
-  return fwd_waves_.size() >= VX_CFG_NUM_WARPS;
-}
-
-void Scheduler::fwd_push_wave(const FwdWave& wave) {
-  fwd_waves_.push(wave);
-}
-
-bool Scheduler::fwd_can_request() const {
-  // Bound in-flight work to ~NUM_WARPS waves (queued + outstanding requests).
-  return !fwd_drained_
-      && (fwd_waves_.size() + fwd_reqs_outstanding_) < VX_CFG_NUM_WARPS;
-}
-
-bool Scheduler::fwd_done() const {
-  return fwd_armed_ && fwd_drained_ && fwd_waves_.empty()
-      && (fwd_reqs_outstanding_ == 0)
-      && (fwd_launched_ == fwd_retired_);
-}
-
-void Scheduler::fwd_disarm() {
-  fwd_armed_ = false;
-  core_->fwd_done_out.send({core_->id()});
-}
-
-void Scheduler::fwd_try_inject() {
-  // A fresh warp slot begins at the program image base (where __vx_cta_entry is
-  // linked), exactly as a KMU-launched CTA does; the per-CTA dispatch window
-  // reads VX_CSR_CTA_ENTRY (= rec.entry, the FS function) and VX_CSR_MSCRATCH
-  // (= rec.mscratch, the FS args) and calls into the shader. The image base
-  // is the KMU's startup PC (set by the grid-less draw kick, persists across
-  // SimPlatform reset); the FS entry/arg come from the RASTER_FRAG_* descriptor.
-  // A slot that already ran the startup for these lanes rewinds into the
-  // dispatch window instead -- see activate_warp.
-  const Word startup_pc =
-    Word(core_->socket()->cluster()->processor()->kmu().startup_pc());
-
-  while (!fwd_waves_.empty()) {
-    // Find any free warp slot — there is no driver warp to skip in the push model.
-    int wid = -1;
-    for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
-      bool firing = false;
-      for (uint32_t i = 0; i < cta_fire_cnt_; ++i) {
-        firing = firing || (cta_fire_wids_[i] == w);
-      }
-      if (!active_warps_.test(w) && !firing) { wid = int(w); break; }
-    }
-    if (wid < 0) break;  // no free slot this cycle
-
-    const FwdWave& wave = fwd_waves_.front();
-
-    cta_warp_record_t rec;  // ThreadMask member needs sizing; assigned below
-    // A slot that has already run the startup for these lanes rewinds into the
-    // dispatch window instead of re-entering at the image base, exactly as a
-    // compute CTA does. The state is the dispatcher's because a slot is shared
-    // between the two launch paths.
-    // The warp belongs to the draw's launch, so the first fragment warp of a
-    // draw finds every slot owing the startup again.
-    cta_dispatcher_->enter_ctx(fwd_ctx_id_);
-    rec.do_init  = cta_dispatcher_->slot_needs_init(uint32_t(wid), wave.tmask);
-    rec.PC       = startup_pc;                                         // image base (__vx_cta_entry)
-    rec.entry    = fwd_frag_entry_;                                    // FS function entry (CTA_ENTRY)
-    rec.mscratch = fwd_frag_param_;                                    // FS args pointer
-    rec.param    = fwd_frag_param_;
-    rec.cta_id   = 0;
-    rec.cta_rank = 0;
-    rec.cta_size = 1;
-    rec.thread_idx[0] = rec.thread_idx[1] = rec.thread_idx[2] = 0;
-    // A fragment warp is not a CTA: it has no block index, and its "block" is
-    // exactly the lanes the packer filled — four per packed quad, so an empty quad
-    // slot costs no threads.
-    rec.block_idx[0]  = rec.block_idx[1]  = rec.block_idx[2]  = 0;
-    rec.block_dim[0]  = uint32_t(wave.tmask.count());
-    rec.block_dim[1]  = rec.block_dim[2]  = 1;
-    rec.grid_dim[0]   = rec.grid_dim[1]   = rec.grid_dim[2]   = 1;
-    rec.lmem_addr     = uint64_t(VX_MEM_LMEM_BASE_ADDR) + uint64_t(wid) * kFwdPayloadStride;
-    rec.cluster_size  = 1;
-    rec.tmask         = wave.tmask;
-
-    activate_warp(uint32_t(wid), rec);
-    cta_dispatcher_->mark_slot_inited(uint32_t(wid), wave.tmask);
-
-    // The stamp arrives with the launch: land it in this warp's launch registers
-    // (read back as the FRAG_* CSRs). No window tenancy, no slot, no window op.
-    warps_.at(wid).frag = wave.payload;
-
-    fwd_is_fragment_[wid] = true;
-    ++fwd_launched_;
-    fwd_waves_.pop();
-  }
-}
-#endif // VX_CFG_EXT_RASTER_ENABLE

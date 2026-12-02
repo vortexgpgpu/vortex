@@ -790,13 +790,20 @@ The differences are deliberate, not drift:
 | `cta_id` on the bus | absent | present (model-only, unused as identity) |
 | Stride rounding | in the KMU | in the dispatcher |
 | Launch pacing | elastic-skid back-pressure | explicit credits (`LAUNCH_CREDITS = 2`) |
-| Fragment path | through `kmu_bus_if` → `VX_cta_dispatch` | injected at the scheduler by the FWD |
+| Fragment launch | `kmu_args_t` union tagged by `kind`; the dispatcher supplies the degenerate-CTA constants | the raster engine encodes the degenerate CTA and sets `has_lane_payload`; the lane words ride in `lane_payload` |
 
-The last row is the significant one: in RTL a fragment wave is a launch that
-traverses the same bus and the same dispatcher as a CTA, whereas SimX's
-per-core Fragment Work Distributor injects fragment warps directly at the
-scheduler ([`scheduler.h:135-160`](../../sim/simx/scheduler.h#L135)). The
-`kmu_req_t` union and `lane_launch` overlay exist only on the RTL side.
+A fragment wave is a launch on both sides: the cluster's raster engine packs
+covered quads into warps and sends each to its owner core, where a per-core
+[`LaunchMerge`](../../sim/simx/kmu/launch_merge.h) interleaves it with the
+KMU's CTAs ahead of the dispatcher. The RTL merges the two streams once per
+cluster, ahead of the fan-out to its cores; SimX merges per core because its
+KMU lanes are per core, so the cluster merge's head-of-line blocking between
+cores is not modelled. The
+dispatcher admits it into a CTA slot like any CTA, lands its lane words in
+the warp's `lane_launch` instead of thread indices, and holds the next
+admission while the words are owed to the warp's record, as the RTL's
+`frag_inflight` does. The merge returns the dispatcher's admission credits
+to the KMU only for the KMU's own CTAs.
 
 The `cluster_dim[3]`-vs-`cluster_size` split is a real ABI divergence, though
 a benign one — SimX computes the product where RTL receives it

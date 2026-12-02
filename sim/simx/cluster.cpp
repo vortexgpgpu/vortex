@@ -353,39 +353,6 @@ public:
       bind_gfx_port(kL2Rows * i + kRasterRow, CMMU_RCACHE_IDX, *rcache->mem_req_out.at(i), *rcache->mem_rsp_in.at(i));
     }
 
-    // Cluster-level RasterBus arbiter: NUM_CORES_PER_CLUSTER inputs (one per
-    // SfuUnit) → 1 lane (kNumRasterLanes=1).
-    snprintf(sname, 100, "%s-raster-bus", name.c_str());
-    uint32_t cores_per_cluster_r = sockets_per_cluster * cores_per_socket_;
-    auto raster_bus = RasterBusArbiter::Create(sname, ArbiterType::RoundRobin,
-                                               cores_per_cluster_r, 1);
-    raster_bus_arb_ = raster_bus;
-    // Both bus directions cross the core <-> cluster boundary through
-    // registered stages owned by their sending side: requests core-side,
-    // responses cluster-side.
-    for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
-      for (uint32_t c = 0; c < cores_per_socket_; ++c) {
-        uint32_t cid = s * cores_per_socket_ + c;
-        auto* core = sockets_.at(s)->core(c).get();
-        auto sfu = core->sfu_unit();
-        snprintf(sname, 100, "%s-raster-req-slice%d", name.c_str(), cid);
-        RegSlice<RasterReq>::Ptr req_slice;
-        {
-          SimPlatform::DomainScope core_scope(core);
-          req_slice = RegSlice<RasterReq>::Create(sname, 1);
-        }
-        sfu->raster_req_out.bind(&req_slice->In);
-        req_slice->Out.bind(&raster_bus->ReqIn.at(cid));
-        snprintf(sname, 100, "%s-raster-rsp-slice%d", name.c_str(), cid);
-        auto rsp_slice = RegSlice<RasterRsp>::Create(sname, 1);
-        raster_bus->RspOut.at(cid).bind(&rsp_slice->In);
-        rsp_slice->Out.bind(&sfu->raster_rsp_in);
-        raster_core_->fwd_arm_out.at(cid).bind(&core->fwd_arm_in);
-        core->fwd_done_out.bind(&raster_core_->fwd_done_in);
-      }
-    }
-    raster_bus->ReqOut.at(0).bind(&raster_core_->raster_req_in.at(0));
-    raster_core_->raster_rsp_out.at(0).bind(&raster_bus->RspIn.at(0));
 #endif
 
   }
@@ -409,18 +376,24 @@ public:
       return true;
     }
   #endif
-  #ifdef VX_CFG_VM_ENABLE
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    // A draw's fragment warps not yet launched are no channel packet either.
+    if (raster_core_->running()) {
+      return true;
+    }
+#endif
+#ifdef VX_CFG_VM_ENABLE
     // A parked fill holds no channel packet while it waits, so completion
     // must ask the TLB directly. (The device walker is the processor's.)
     if (l2tlb_->busy()) {
       return true;
     }
-  #endif
-  #ifdef SIMX_CLUSTER_UNIT_MMU
+#endif
+#ifdef SIMX_CLUSTER_UNIT_MMU
     if (!gfx_mmu_->empty()) {
       return true;
     }
-  #endif
+#endif
     return false;
   }
 
@@ -731,8 +704,7 @@ private:
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   RasterCore::Ptr             raster_core_;
-  Cache::Ptr                  rcache_;
-  RasterBusArbiter::Ptr       raster_bus_arb_;
+  Cache::Ptr rcache_;
   // RASTER_FRAG_* descriptor halves, assembled across the 4 DCR writes.
   uint64_t                    frag_entry_ = 0;
   uint64_t                    frag_param_ = 0;

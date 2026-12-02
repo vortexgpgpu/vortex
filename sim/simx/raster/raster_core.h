@@ -13,19 +13,20 @@
 
 #pragma once
 
-#include <memory>
-#include "types.h"
+#include "kmu.h"
 #include "raster_unit.h"
+#include "types.h"
+#include <memory>
 
 namespace vortex {
 
 class Cluster;
 
-// Cluster-shared RASTER engine. On the first wave request, walks the host-built
+// Cluster-shared RASTER engine. On the draw's kick, walks the host-built
 // tile/primitive buffers via the rcache (MemReq/MemRsp), runs
-// graphics::Rasterizer to enumerate every covered quad's pos_mask, then
-// serves per-core pop requests from the internal queue. Returns done=0
-// (encoded as 0) when drained.
+// graphics::Rasterizer to enumerate every covered quad's pos_mask, packs the
+// covered quads into fragment warps, and launches each on its owner core as a
+// CTA whose lanes start with their stamp slices.
 class RasterCore : public SimObject<RasterCore> {
 public:
   using Ptr = std::shared_ptr<RasterCore>;
@@ -49,24 +50,17 @@ public:
     }
   };
 
-  // Cluster-level inbound request / outbound response (one lane per cluster).
-  // RasterBusArbiter fans per-core inputs into this lane and routes
-  // responses back per-core.
-  SimPortInArray<RasterReq>  raster_req_in;
-  SimPortOutArray<RasterRsp>  raster_rsp_out;
+  // Fragment launches, one lane per core of the cluster: a launch goes to the
+  // core that owns its quads' screen bin.
+  SimPortOutArray<kmu_req_t> launch_out;
 
   // Memory ports to the rcache. Size = RCACHE_NUM_REQS.
   SimPortOutArray<MemReq>     rcache_req_out;
   SimPortInArray<MemRsp>     rcache_rsp_in;
 
-  // Fragment-work-distributor control links: one arm strobe per owned core;
-  // every core reports its drain back on the shared done link.
-  std::vector<SimEventLink<FwdArm>>   fwd_arm_out;
-  SimEventLink<FwdDone>               fwd_done_in;
-
   // The KMU's draw kick (a grid-less launch), carrying the draw's launch
   // context. It arrives after the draw's DCR sequence and after the per-launch
-  // reset, and arms the owned cores' fragment work distributors.
+  // reset, and starts the draw.
   SimEventLink<FrameKick>             kick_in;
 
   RasterCore(const SimContext& ctx, const char* name, Cluster* cluster);
@@ -89,12 +83,15 @@ public:
 
   const PerfStats& perf_stats() const;
 
+  // True while the draw's fragment launches are still being produced, packed
+  // or sent: state outside any port that the device's completion must see.
+  bool running() const;
+
 protected:
   void on_reset();
   void on_tick();
 
 private:
-  void on_fwd_done(const FwdDone& msg);
   void on_frame_kick(const FrameKick& msg);
 
   class Impl;

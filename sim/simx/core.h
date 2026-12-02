@@ -91,12 +91,6 @@ public:
   SimEventLink<GbarArrive> gbar_arrive_out;
   SimEventLink<GbarResume> gbar_resume_in;
 
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Fragment-work-distributor event links, wired core <-> raster core.
-  SimEventLink<FwdArm>  fwd_arm_in;
-  SimEventLink<FwdDone> fwd_done_out;
-#endif
-
 #ifdef VX_CFG_EXT_DXA_ENABLE
   // DXA barrier release: the raw id of the barrier a transfer completes.
   SimEventLink<uint32_t> dxa_bar_release_in;
@@ -209,10 +203,7 @@ protected:
   // The pipeline stages poll the units around them: the core runs every cycle.
 
 private:
-  void on_gbar_resume(const GbarResume& msg);
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  void on_fwd_arm(const FwdArm& msg);
-#endif
+  void on_gbar_resume(const GbarResume &msg);
 #ifdef VX_CFG_EXT_DXA_ENABLE
   void on_dxa_bar_release(const uint32_t& raw_bar_id);
 #endif

@@ -30,6 +30,9 @@
 #endif
 #include "constants.h"
 #include "VX_types.h"
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+#include "raster/raster_unit.h"
+#endif
 #ifdef VX_CFG_EXT_TCU_ENABLE
 #include "tcu_unit.h"
 #endif
@@ -114,8 +117,10 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
     return z;
   }
 #ifdef VX_CFG_EXT_RASTER_ENABLE
-  case VX_CSR_FRAG_POS: return warp.frag[tid].pos;
-  case VX_CSR_FRAG_PID: return warp.frag[tid].pid;
+  case VX_CSR_FRAG_POS:
+    return frag_stamp::frag_pos(frag_stamp::gather(warp.lane_launch, tid), tid);
+  case VX_CSR_FRAG_PID:
+    return frag_stamp::frag_pid(frag_stamp::gather(warp.lane_launch, tid));
 #endif
   case VX_CSR_CTA_BLOCK_ID_X:  return warp.cta_csrs.block_idx[0];
   case VX_CSR_CTA_BLOCK_ID_Y:  return warp.cta_csrs.block_idx[1];

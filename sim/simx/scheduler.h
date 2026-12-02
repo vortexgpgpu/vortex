@@ -13,18 +13,15 @@
 
 #pragma once
 
-#include <vector>
-#include <stack>
-#include <queue>
-#include <array>
-#include "types.h"
-#include "instr.h"
-#include "cta_dispatcher.h"
-#include "barrier_unit.h"
 #include "VX_types.h"
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-#include <vx_gfx_abi.h>
-#endif
+#include "barrier_unit.h"
+#include "cta_dispatcher.h"
+#include "instr.h"
+#include "types.h"
+#include <array>
+#include <queue>
+#include <stack>
+#include <vector>
 
 namespace vortex {
 
@@ -121,12 +118,9 @@ struct warp_t {
   // CTA CSR values set at dispatch time
   cta_csrs_t                        cta_csrs;
 
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Per-lane fragment stamp, delivered WITH the launch (the raster engine packs
-  // it into the launch message) and read back as the FRAG_* CSRs. The shader no
-  // longer fetches its own stamp out of a window.
-  std::array<graphics::frag_payload_t, VX_CFG_NUM_THREADS> frag;
-#endif
+  // Per-lane launch words of a launch that supplied them (in place of thread
+  // indices); a unit's CSRs read them back.
+  std::array<uint32_t, VX_CFG_NUM_THREADS> lane_launch;
 
   warp_t(uint32_t num_threads);
 
@@ -164,36 +158,6 @@ public:
   bool setTmask(uint32_t wid, const ThreadMask& tmask);
 
   CtaDispatcher* cta_dispatcher() const { return cta_dispatcher_.get(); }
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // ----- Fragment Work Distributor (FWD) -----
-  // The per-core FWD turns rasterized quad-waves into launched fragment warps.
-  // SfuUnit owns the raster-bus I/O and feeds ready waves here; injection
-  // (activate_warp + LMEM payload seed) and epoch accounting live in the
-  // scheduler because they touch warp lifecycle.
-  struct FwdWave {
-    ThreadMask tmask;
-    std::array<graphics::frag_payload_t, VX_CFG_NUM_THREADS> payload;
-    FwdWave() : tmask(VX_CFG_NUM_THREADS) {}
-  };
-  // Arm from the RASTER fragment-dispatch descriptor (RASTER_FRAG_* DCRs):
-  // remember the FS entry PC and arg pointer the distributor launches each
-  // fragment warp with, and the draw's launch context. There is no driver warp
-  // in the push model — the raster engine launches fragment warps directly.
-  void fwd_arm(Word frag_entry, Word frag_param, uint8_t ctx_id);
-  bool fwd_armed() const { return fwd_armed_; }
-  // Ready-wave queue admission (bounded so SfuUnit paces RasterReqs).
-  bool fwd_wave_queue_full() const;
-  void fwd_push_wave(const FwdWave& wave);
-  void fwd_mark_drained() { fwd_drained_ = true; }
-  // Outstanding-RasterReq budget so SfuUnit doesn't over-request.
-  bool fwd_can_request() const;
-  void fwd_on_request()  { ++fwd_reqs_outstanding_; }
-  void fwd_on_response() { if (fwd_reqs_outstanding_) --fwd_reqs_outstanding_; }
-  // Epoch complete: producer drained AND every launched wave retired.
-  bool fwd_done() const;
-  void fwd_disarm();
-#endif
 
   // ----- Barriers -----
   // Barrier handling lives on BarrierUnit (a child SimObject of Scheduler).
@@ -247,12 +211,6 @@ private:
   void activate_warp(uint32_t wid, const cta_warp_record_t& rec);
   void check_stall_timeout();
 
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Inject as many ready fragment waves as there are free warp slots (called
-  // each cycle from schedule()).
-  void fwd_try_inject();
-#endif
-
   Core* core_;
 
   CtaDispatcher::Ptr cta_dispatcher_;
@@ -275,20 +233,6 @@ private:
   uint32_t ipdom_size_;
   wspawn_t wspawn_;
   uint32_t mpm_class_;
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Fragment Work Distributor state (per core).
-  bool                fwd_armed_            = false;
-  bool                fwd_drained_          = false;
-  Word                fwd_frag_entry_       = 0;
-  Word                fwd_frag_param_       = 0;
-  uint8_t             fwd_ctx_id_           = 0;
-  uint64_t            fwd_launched_         = 0;
-  uint64_t            fwd_retired_          = 0;
-  uint32_t            fwd_reqs_outstanding_ = 0;
-  std::queue<FwdWave> fwd_waves_;
-  std::vector<bool>   fwd_is_fragment_;     // per-wid: this warp is an injected fragment wave
-#endif
 
   friend class SimObject<Scheduler>;
 };
