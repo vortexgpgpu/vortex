@@ -448,6 +448,8 @@ private:
     // The per-thread stacks' reservation in global_mem_ (0: none), released
     // at teardown like any allocation.
     uint64_t                       stack_resv_ = 0;
+    // Whether the OM aperture is reserved in global_mem_.
+    bool                           om_resv_ = false;
 
     // Lazily-loaded device/ISA caps words (read once from the CP regfile).
     uint64_t                       dev_caps_     = 0;

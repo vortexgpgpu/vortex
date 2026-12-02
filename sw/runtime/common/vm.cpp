@@ -79,7 +79,7 @@ int vortex::plan_sys_layout(uint64_t num_stacks, uint64_t lmem_size, bool vm, Sy
   l.stack_lo = (top - num_stacks * ssize) & ~(page - 1);
   // the LSU decodes the local-memory window by its prefix: the capacity
   // rounded up to a power of two
-  uint64_t lmem_window = 1;
+  uint64_t lmem_window = (lmem_size != 0) ? 1 : 0;
   while (lmem_window < lmem_size)
     lmem_window <<= 1;
   l.lmem_hi  = (uint64_t(VX_MEM_LMEM_BASE_ADDR) + lmem_window + page - 1) & ~(page - 1);
