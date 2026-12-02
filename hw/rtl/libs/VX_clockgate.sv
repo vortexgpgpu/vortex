@@ -15,11 +15,11 @@
 
 // VX_clockgate — Inference-based integrated clock gating (ICG)
 //
-// Portable across ASIC and FPGA tool flows:
-//   • Synopsys DC  : infers a library ICG cell (e.g. CKLNQD1)
-//   • Vivado       : pushes enable into downstream flop CE pins
-//   • Quartus      : same CE-push-down optimisation
-//   • Yosys        : keeps behavioural model for simulation
+//   • ASIC flows (Synopsys DC): infer a library ICG cell (e.g. CKLNQD1)
+//   • FPGA flows: the enable reaches the downstream clock-enable pins only
+//     when the flow runs gated-clock conversion; without it, the latch and
+//     AND below build a logic-driven clock
+//   • Yosys: keeps the behavioural model for simulation
 //
 // The latch is transparent while clk_in is low, so en_latched can
 // only transition during the low phase. This guarantees clk_out is
