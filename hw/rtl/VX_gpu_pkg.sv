@@ -518,6 +518,12 @@ package VX_gpu_pkg;
     ///////////////////////////////////////////////////////////////////////////
 
     localparam INST_BR_BEQ =     4'b0000;
+    // An atomic's alignment check (VX_uop_amo): a store/AMO (AMOCHK) or load
+    // (LRCHK) address-misaligned trap when an active lane's rs1 is not aligned
+    // to the access size. It targets PC + 4, and its br_args.is_rvc bit says
+    // the access is 8 bytes (an atomic is never compressed).
+    localparam INST_BR_AMOCHK =  4'b0001;
+    localparam INST_BR_LRCHK =   4'b0011;
     localparam INST_BR_BNE =     4'b0010;
     localparam INST_BR_BLTU =    4'b0100;
     localparam INST_BR_BGEU =    4'b0110;

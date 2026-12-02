@@ -74,6 +74,7 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 		case BrType::JALR:
 		case BrType::SYS:
 		case BrType::ILLEGAL:
+		case BrType::AMOCHK:
 			return 0;
 		default:
 			std::abort();
@@ -100,7 +101,7 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 	std::abort();
 }
 
-void AluUnit::execute(instr_trace_t *trace) {
+void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
   // Use trace->tmask captured at issue for per-thread active checks.
   // The warp's live thread mask may change due to divergent
   // control flow before this trace executes; the rest of the pipeline
@@ -463,6 +464,24 @@ void AluUnit::execute(instr_trace_t *trace) {
         ++branches_;
       }
 			break;
+		case BrType::AMOCHK: {
+			// The atomic traps when an active lane's address is not aligned to
+			// its size; the LSU drops the atomic itself.
+			bool mis = chk_mis_.at(b);
+			for (uint32_t t = thread_start; t < num_threads; ++t) {
+				if (tmask.test(t) && (rs1_data[t].u % brArgs.offset) != 0) {
+					mis = true;
+				}
+			}
+			chk_mis_.at(b) = mis && !trace->eop;
+			if (trace->eop) {
+				if (mis) {
+					// LR traps as a load, every other atomic as a store/AMO.
+					branch_ctl_.op = brArgs.cmp ? BranchCtl::LOAD_MISALIGNED : BranchCtl::AMO_MISALIGNED;
+				}
+				++branches_;
+			}
+		} break;
 		default:
 			std::abort();
 		}
@@ -608,6 +627,7 @@ void AluUnit::on_reset() {
     pending.clear();
   }
   out_free_.fill(0);
+  chk_mis_.fill(false);
 }
 
 uint32_t AluUnit::output_wait(uint32_t b, uint64_t ready) {
@@ -641,7 +661,7 @@ bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
   if (output.full()) {
     return false;
   }
-  this->execute(trace);
+  this->execute(b, trace);
   uint32_t latency = this->latency_of(trace) + (kGather ? 1 : 0);
   uint32_t wait = this->output_wait(b, SimPlatform::instance().cycles() + latency);
   // A branch releases its warp as it resolves, not when its result

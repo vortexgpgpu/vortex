@@ -34,6 +34,16 @@ static inline uint32_t amo_burst_line(uint32_t i, uint32_t g) {
 // Initial word of the local-memory swap chain in the AMO op sweep.
 #define AMO_OPS_SWAP_INIT 0x5EED5EEDu
 
+// amo_misaligned: each hart's words at shared + hid * AMO_MIS_BYTES, the value
+// an atomic that does not perform leaves in rd, and the RISC-V trap causes.
+#define AMO_MIS_BYTES 64
+#define AMO_MIS_RD    0x7777u
+#define AMO_MIS_CAUSE_LOAD 4u   // load address misaligned (LR)
+#define AMO_MIS_CAUSE_AMO  6u   // store/AMO address misaligned
+static inline uint32_t amo_mis_word(uint32_t h, uint32_t k) {
+  return 0xa5000000u | ((h & 0xffffu) << 8) | k;
+}
+
 // Args shared between host (main.cpp) and the GPU kernel (kernel.cpp).
 // Layout matches dogfood's, with `iters` added for the contention loops.
 typedef struct {

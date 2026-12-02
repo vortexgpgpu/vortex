@@ -249,6 +249,37 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire no_rsp_buf_valid, no_rsp_buf_ready;
 
     wire [LSUQ_SIZEW-1:0] pkt_waddr, pkt_raddr;
+    // requests of the packet still being sent (its slot not yet acquired) are
+    // out at memory
+    wire pkt_open;
+
+    // misaligned atomics
+
+    // An atomic with an active lane whose address (rs1) is not aligned to the
+    // access size performs no access: its warp traps through the atomic's
+    // alignment check (VX_uop_amo), and this packet and the instruction's
+    // later ones retire writing nothing. The instruction's earlier packets
+    // have gone to memory.
+    wire req_fault;
+`ifdef VX_CFG_EXT_A_ENABLE
+    wire req_is_d = (inst_lsu_wsize(execute_if.data.op_type) == 2'd3);
+    wire [NUM_LANES-1:0] req_lane_mis;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_req_lane_mis
+        assign req_lane_mis[i] = execute_if.data.header.tmask[i]
+                              && ((execute_if.data.rs1_data[i][1:0] != 2'b00) || (req_is_d && execute_if.data.rs1_data[i][2]));
+    end
+    reg fault_open_r;
+    assign req_fault = execute_if.data.op_args.lsu.amo_valid && (fault_open_r || (| req_lane_mis));
+    always @(posedge clk) begin
+        if (reset) begin
+            fault_open_r <= 1'b0;
+        end else if (execute_if.valid && execute_if.ready) begin
+            fault_open_r <= req_fault && ~execute_if.data.header.eop;
+        end
+    end
+`else
+    assign req_fault = 1'b0;
+`endif
 
     // fence handling
 
@@ -270,20 +301,30 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end
 
     wire req_skip = req_is_fence && ~execute_if.data.header.eop;
-    wire no_rsp_buf_enable = (mem_req_rw && ~execute_if.data.header.wb) || req_skip;
+    // A faulted packet that ends its instruction, while packets before it
+    // have gone to memory, waits for their responses: they opened the packet
+    // slot its end-of-packet request would have acquired, so the next
+    // instruction's packet could otherwise start in a slot still counting
+    // them, and the instruction's end would retire ahead of their data.
+    wire fault_hold = req_fault && execute_if.data.header.eop && pkt_open;
+    // retires through the no-response path without a memory request
+    wire req_bypass = req_skip || req_fault;
+    wire no_rsp_buf_enable = (mem_req_rw && ~execute_if.data.header.wb) || req_bypass;
 
     assign mem_req_valid = execute_if.valid
-                        && ~req_skip
+                        && ~req_bypass
                         && ~(no_rsp_buf_enable && ~no_rsp_buf_ready)
                         && ~fence_lock;
 
     assign no_rsp_buf_valid = execute_if.valid
                            && no_rsp_buf_enable
-                           && (req_skip || mem_req_ready)
+                           && (req_bypass || mem_req_ready)
+                           && ~fault_hold
                            && ~fence_lock;
 
-    assign execute_if.ready = (mem_req_ready || req_skip)
+    assign execute_if.ready = (mem_req_ready || req_bypass)
                            && ~(no_rsp_buf_enable && ~no_rsp_buf_ready)
+                           && ~fault_hold
                            && ~fence_lock;
 
     // A fence is sent on every lane, whatever the thread mask: the block's
@@ -337,10 +378,10 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         assign mem_req_byteen[i] = mem_req_byteen_w;
     end
 
-    // memory misalignment not supported!
+    // memory misalignment not supported! (a misaligned atomic traps instead)
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_missalign
         wire lsu_req_fire = execute_if.valid && execute_if.ready;
-        `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || (full_addr[i] % (1 << inst_lsu_wsize(execute_if.data.op_type))) == 0),
+        `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || req_fault || (full_addr[i] % (1 << inst_lsu_wsize(execute_if.data.op_type))) == 0),
             ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
                 $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), full_addr[i], inst_lsu_wsize(execute_if.data.op_type), execute_if.data.header.uuid))
     end
@@ -423,6 +464,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         end
 
         assign mem_rsp_sop_pkt = pkt_sop[pkt_raddr];
+        assign pkt_open = (pkt_ctr[pkt_waddr] != 0);
         assign mem_rsp_eop_pkt = mem_rsp_eop && pkt_eop[pkt_raddr] && (pkt_ctr[pkt_raddr] == 1);
         `RUNTIME_ASSERT(~(mem_req_rd_fire && full), ("allocator full!"))
         `RUNTIME_ASSERT(~(mem_req_rd_sop_fire && pkt_ctr[pkt_waddr] != 0), ("oops! broken sop request!"))
@@ -434,6 +476,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         `UNUSED_VAR (mem_rsp_sop)
     end else begin : g_no_pid
         assign pkt_waddr = 0;
+        assign pkt_open  = 1'b0;
         assign mem_rsp_sop_pkt = mem_rsp_sop;
         assign mem_rsp_eop_pkt = mem_rsp_eop;
         `UNUSED_VAR (pkt_raddr)
@@ -580,6 +623,15 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .ready_out (result_rsp_if.ready)
     );
 
+    // a faulted atomic retires writing nothing
+    header_t no_rsp_hdr;
+    always @(*) begin
+        no_rsp_hdr = execute_if.data.header;
+        if (req_fault) begin
+            no_rsp_hdr.tmask = '0;
+        end
+    end
+
     VX_elastic_buffer #(
         .DATAW ($bits(header_t)),
         .SIZE  (2)
@@ -588,7 +640,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .reset     (reset),
         .valid_in  (no_rsp_buf_valid),
         .ready_in  (no_rsp_buf_ready),
-        .data_in   (execute_if.data.header),
+        .data_in   (no_rsp_hdr),
         .data_out  (result_no_rsp_if.data.header),
         .valid_out (result_no_rsp_if.valid),
         .ready_out (result_no_rsp_if.ready)

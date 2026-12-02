@@ -44,7 +44,7 @@ private:
   // Per-unit functional execution. Called only from this unit's tick().
   // Reads operands from trace->src_data, populates trace->dst_data, and
   // for a branch, fills branch_ctl_ with its outcome.
-  void execute(instr_trace_t* trace);
+  void execute(uint32_t b, instr_trace_t* trace);
 
   // The outcome of the branch execute() last resolved.
   BranchCtl branch_ctl_;
@@ -62,6 +62,11 @@ private:
   // Per block: the first cycle the output is free after the results already
   // gone from out_ready_.
   std::array<uint64_t, VX_CFG_NUM_ALU_BLOCKS> out_free_{};
+
+  // Per block: an atomic's alignment check found a misaligned lane in an
+  // earlier packet of the instruction; its packets reach the block back to
+  // back, and the last one resolves the check.
+  std::array<bool, VX_CFG_NUM_ALU_BLOCKS> chk_mis_{};
 };
 
 }

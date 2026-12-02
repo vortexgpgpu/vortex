@@ -532,6 +532,9 @@ module VX_decode import
                 op_args.lsu.amo_unsigned = amo_unsigned;
                 op_args.lsu.amo_aq   = instr[26];
                 op_args.lsu.amo_rl   = instr[25];
+                // The warp fetches on once the atomic's alignment check
+                // (VX_uop_amo) resolves through the branch port.
+                is_wstall = 1;
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
                 // LR has rs2=x0; the LSU just sees rs2_data=0 as rhs.

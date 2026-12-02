@@ -227,6 +227,7 @@ static op_string_t op_string(const Instr &instr) {
           std::abort();
         }
       case BrType::ILLEGAL: return {"ILLEGAL", ""};
+      case BrType::AMOCHK: return {brArgs.cmp ? "LRCHK" : "AMOCHK", ""};
       default:
         std::abort();
       }
@@ -858,11 +859,10 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       std::abort();
     }
     instr->set_args(IntrAmoArgs{funct3, aq, rl});
-    // .aq/.rl order the atomic with fences around it (LsuUopGen), unless the
-    // dcache is itself the point of coherence
-    if ((aq || rl) && !DCACHE_SHARED_LLC) {
-      instr->set_macro_op();
-    }
+    // An atomic expands into its alignment check and, with .aq/.rl, the fences
+    // around it (LsuUopGen). The warp fetches on once the check resolves.
+    instr->set_macro_op();
+    instr->set_wstall(true);
     instr->set_dest_reg(rd, RegType::Integer);
     instr->set_src_reg(0, rs1, RegType::Integer);
     instr->set_src_reg(1, rs2, RegType::Integer);

@@ -278,6 +278,10 @@ enum class BrType {
   JALR,
   SYS,
   ILLEGAL,
+  // An atomic's alignment check: traps when an active lane's rs1 is not a
+  // multiple of `offset` (the access size), with the load (cmp = 1, LR) or
+  // the store/AMO address-misaligned cause.
+  AMOCHK,
 };
 
 struct IntrBrArgs {
@@ -293,6 +297,7 @@ inline std::ostream &operator<<(std::ostream &os, const BrType& type) {
   case BrType::JALR: os << "JALR"; break;
   case BrType::SYS:  os << "SYS"; break;
   case BrType::ILLEGAL: os << "ILLEGAL"; break;
+  case BrType::AMOCHK: os << "AMOCHK"; break;
   default:
     assert(false);
   }
@@ -1248,7 +1253,9 @@ struct BranchCtl {
                       ECALL,
                       EBREAK,
                       MRET,
-                      ILLEGAL };
+                      ILLEGAL,
+                      LOAD_MISALIGNED,
+                      AMO_MISALIGNED };
   uint32_t wid = 0;
   Op op = RELEASE;
   // JUMP and MISALIGNED: the target.

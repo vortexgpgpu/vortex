@@ -550,6 +550,140 @@ void kernel_amo_line_burst(kernel_arg_t* __UNIFORM__ arg) {
 }
 
 
+// Misaligned atomics trap precisely: store/AMO address misaligned (6), load
+// address misaligned (4) for LR, mepc the atomic, mtval 0 (read-only zero).
+// No instruction after the atomic runs before the handler: the handler
+// records mcause in t1, mepc ^ mtval in t2 and the count of the instruction
+// following the atomic in t6, and returns to mepc + 4, so that instruction
+// runs exactly once, after it. A misaligned atomic writes no rd, and none of
+// its lanes from the LSU packet holding its first misaligned lane on performs;
+// lanes of earlier packets have gone to memory.
+extern "C" void amo_misaligned_handler();
+asm (".align 4\n"
+     "amo_misaligned_handler:\n"
+     "  csrr t0, mepc\n"
+     "  csrr t2, mtval\n"
+     "  xor  t2, t2, t0\n"
+     "  csrr t1, mcause\n"
+     "  mv   t6, t5\n"
+     "  addi t0, t0, 4\n"
+     "  csrw mepc, t0\n"
+     "  mret\n");
+
+// epc_ok: a trap's mepc is this atomic and its mtval is 0; precise: the
+// instruction after the atomic ran once, and not before the trap
+#define AMO_MIS_TRY(insn, cause, epc_ok, precise, ...)                        \
+  do {                                                                        \
+    register uintptr_t _c asm("t1") = 0;                                      \
+    register uintptr_t _v asm("t2") = 0;                                      \
+    register uintptr_t _p asm("t4") = 0;                                      \
+    register uintptr_t _n asm("t5") = 0;                                      \
+    register uintptr_t _s asm("t6") = 0;                                      \
+    asm volatile ("la t4, 1f\n1: " insn "\n  addi t5, t5, 1\n"                 \
+                  : "+r"(_c), "+r"(_v), "+r"(_p), "+r"(_n), "+r"(_s),          \
+                    ##__VA_ARGS__);                                           \
+    cause   = (uint32_t)_c;                                                   \
+    epc_ok  = (_c == 0) || (_v == _p);                                        \
+    precise = precise && (_n == 1) && (_s == 0);                              \
+  } while (0)
+
+void kernel_amo_misaligned(kernel_arg_t* __UNIFORM__ arg) {
+  auto per_hart = (uint32_t*)arg->per_hart_addr;
+  const uint32_t hid  = hart_id();
+  const uint32_t lane = hid % VX_CFG_NUM_THREADS;
+  const uintptr_t base = (uintptr_t)arg->shared_addr + hid * AMO_MIS_BYTES;
+  uintptr_t saved_mtvec;
+  // mtvec is one per core and a block fills its core: every warp reads the
+  // old value before any installs the handler, and restores it only once all
+  // have trapped.
+  asm volatile ("csrr %0, mtvec" : "=r"(saved_mtvec));
+  __syncthreads();
+  asm volatile ("csrw mtvec, %0" :: "r"(&amo_misaligned_handler));
+
+  uint32_t ca = 0, cb = 0, cc = 0, cd = 0, cf = 0, cg = 0, ch = 0, cj = 0;
+  bool ok = false, precise = true;
+  uint32_t flags = 0;
+  {
+    register uintptr_t a asm("a4") = base + 2;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", ca, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 1u : 0u;
+  }
+  {
+    register uintptr_t a asm("a4") = base + 5;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    AMO_MIS_TRY("lr.w a2, (a4)", cb, ok, precise, "+r"(rd) : "r"(a) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 2u : 0u;
+  }
+  {
+    register uintptr_t a asm("a4") = base + 6;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 9;
+    AMO_MIS_TRY("sc.w a2, a5, (a4)", cc, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 4u : 0u;
+  }
+#if VX_CFG_EXT_ZACAS_ENABLED
+  {
+    register uintptr_t a asm("a4") = base + 10;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 9;
+    AMO_MIS_TRY(".insn r 0x2f, 2, 0x14, a2, a4, a5", cd, ok, precise, "+r"(rd) // amocas.w
+                : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 8u : 0u;
+  }
+#else
+  flags |= 8u;
+#endif
+  {
+    // lane 1 alone misaligned: the whole warp traps, and lane 1's packet and
+    // every later one perform nothing (word 4)
+    register uintptr_t a asm("a4") = base + ((lane == 1) ? 18 : 16);
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", cf, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == AMO_MIS_RD) ? 16u : 0u;
+  }
+  {
+    // aligned: performs (word 3) and does not trap
+    register uintptr_t a asm("a4") = base + 12;
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", cg, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    flags |= (ok && rd == amo_mis_word(hid, 3)) ? 32u : 0u;
+  }
+  {
+    // the misaligned lane opens the warp's second LSU packet: the first
+    // packet's lanes perform (word 5), the rest do not (a warp of one packet
+    // has no misaligned lane here)
+    register uintptr_t a asm("a4") = base + ((lane == VX_CFG_NUM_LSU_LANES) ? 22 : 20);
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", ch, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    const bool done = (lane < VX_CFG_NUM_LSU_LANES);
+    flags |= (ok && rd == (done ? amo_mis_word(hid, 5) : AMO_MIS_RD)) ? 64u : 0u;
+  }
+  {
+    // the misaligned lane opens the warp's second SIMD slice: the first
+    // slice's lanes perform (word 8), the rest do not (a warp of one slice
+    // has no misaligned lane here)
+    register uintptr_t a asm("a4") = base + ((lane == VX_CFG_SIMD_WIDTH) ? 34 : 32);
+    register uint32_t rd asm("a2") = AMO_MIS_RD;
+    register uint32_t rs asm("a5") = 1;
+    AMO_MIS_TRY("amoadd.w a2, a5, (a4)", cj, ok, precise, "+r"(rd) : "r"(a), "r"(rs) : "t0", "memory");
+    const bool done = (lane < VX_CFG_SIMD_WIDTH);
+    flags |= (ok && rd == (done ? amo_mis_word(hid, 8) : AMO_MIS_RD)) ? 128u : 0u;
+  }
+  flags |= precise ? 256u : 0u;
+  __syncthreads();
+  asm volatile ("csrw mtvec, %0" :: "r"(saved_mtvec));
+  // causes in 4-bit fields: amoadd, lr, sc, amocas, lane 1, aligned, packet,
+  // slice; the checks in the hart's last word
+  per_hart[hid] = (ca & 15) | ((cb & 15) << 4) | ((cc & 15) << 8) | ((cd & 15) << 12)
+                | ((cf & 15) << 16) | ((cg & 15) << 20) | ((ch & 15) << 24) | ((cj & 15) << 28);
+  ((volatile uint32_t*)base)[AMO_MIS_BYTES / 4 - 1] = flags;
+}
+
 static const PFN_Kernel sc_tests[] = {
   kernel_amoadd,             // 0
   kernel_amoor,              // 1
@@ -575,6 +709,7 @@ static const PFN_Kernel sc_tests[] = {
 #endif
   kernel_amoadd_scatter,     // atomics spread over more lines than the dcache holds
   kernel_amo_line_burst,     // atomics to distinct words of cold lines, in bursts
+  kernel_amo_misaligned,     // misaligned atomics trap precisely
 };
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
