@@ -1243,11 +1243,34 @@ struct GbarResume {
   uint32_t bar_id;
 };
 
-// A resolved warp-control op, registered from the SFU to the scheduler: the
-// warp is released, or deactivated when it disabled all its threads.
+// A resolved warp-control op, registered from the SFU to the scheduler, which
+// applies it to the warp's state: the warp is released, takes its next thread
+// mask and divergence-stack update, retires when it disabled all its threads,
+// or spawns warps and waits for them to launch.
 struct WarpCtl {
-  uint32_t wid;
-  bool     exit;
+  enum Op : uint8_t { RELEASE,
+                      EXIT,
+                      TMC,
+                      SPLIT,
+                      JOIN,
+                      WSPAWN };
+  uint32_t wid = 0;
+  Op op = RELEASE;
+  // TMC and SPLIT: the warp's next thread mask.
+  ThreadMask tmask;
+  // SPLIT: whether both sides have lanes, pushing the reconvergence entry.
+  bool divergent = false;
+  // SPLIT: the else side's PC; WSPAWN: the spawned warps' PC.
+  Word pc = 0;
+  // JOIN: the stack depth its SPLIT returned.
+  uint32_t stack_ptr = 0;
+  // WSPAWN: the warp count, the spawning warp included.
+  uint32_t num_warps = 0;
+
+  WarpCtl() = default;
+  WarpCtl(uint32_t wid, Op op)
+      : wid(wid)
+      , op(op) {}
 };
 
 // The draw kick from the KMU to a cluster's raster engine: a grid-less launch

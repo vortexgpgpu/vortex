@@ -159,7 +159,7 @@ private:
     const instr_trace_t *trace = nullptr;
     uint64_t sent = 0;
 		bool release_warp = false;
-		bool warp_exit = false;
+    WarpCtl ctl;
   };
   std::array<BarArrive, VX_CFG_NUM_SFU_BLOCKS> bar_arrive_{};
   // The newest level seen on lsu_drained_in.

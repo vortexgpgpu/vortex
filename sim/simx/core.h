@@ -119,10 +119,6 @@ public:
 
   void barrier_event_release(uint32_t bar_id);
 
-  bool wspawn(uint32_t num_warps, Word nextPC);
-
-  bool setTmask(uint32_t wid, const ThreadMask& tmask);
-
   uint32_t id() const {
     return core_id_;
   }

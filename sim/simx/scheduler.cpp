@@ -97,6 +97,8 @@ void Scheduler::on_reset() {
   timeout_enable_ = false;
   // Sequencers live on Core now; Core::on_reset() resets them.
   wspawn_.valid = false;
+  wspawn_next_.valid = false;
+  single_warp_r_ = false;
 
   // cta_dispatcher_ and barrier_unit_ are SimObjects — SimPlatform calls
   // their do_reset() directly.
@@ -162,23 +164,27 @@ void Scheduler::schedule_begin() {
   }
   cta_fire_cnt_ = cta_dispatcher_->step(cta_active_view_, cta_fire_wids_.data(), cta_fire_recs_.data());
 
-  // process pending wspawn when we are down to a single active warp
-  if (wspawn_.valid && active_warps_.count() == 1) {
+  // A wspawn request launches its warps once the spawning warp is the only
+  // active one, as of the cycle before. The spawned warps are schedulable the
+  // cycle after they launch, when the spawning warp is released.
+  if (wspawn_.valid && single_warp_r_) {
     DP(3, "*** Activate " << (wspawn_.num_warps-1) << " warps at PC: " << std::hex << wspawn_.nextPC << std::dec);
-    auto spawning_mscratch = warps_.at(0).mscratch;
-    for (uint32_t i = 1; i < wspawn_.num_warps; ++i) {
+    auto spawning_mscratch = warps_.at(wspawn_.wid).mscratch;
+    for (uint32_t i = 0; i < wspawn_.num_warps; ++i) {
+      if (i == wspawn_.wid) {
+        continue;
+      }
       auto& warp = warps_.at(i);
       warp.PC = wspawn_.nextPC;
       warp.tmask.set(0);
       warp.mscratch = spawning_mscratch;
       active_warps_.set(i);
-      // wspawn activation, like CTA dispatch: immediate (both current + next).
-      stalled_warps_.reset(i);
+      stalled_warps_.set(i);
       stalled_warps_next_.reset(i);
       DT(3, core_->name() << " warp-state: wid=" << i << ", active=true, stalled=false, tmask=" << warp.tmask);
     }
     wspawn_.valid = false;
-    this->resume(0);
+    this->resume(wspawn_.wid);
   }
 }
 
@@ -241,6 +247,11 @@ void Scheduler::schedule_end() {
   // becomes visible to the pick loop next cycle — so a warp released as its
   // instruction resolves is never re-scheduled the same cycle.
   stalled_warps_ = stalled_warps_next_;
+  if (wspawn_next_.valid) {
+    wspawn_ = wspawn_next_;
+    wspawn_next_.valid = false;
+  }
+  single_warp_r_ = (active_warps_.count() == 1);
   cta_active_view_ = active_warps_;
   for (uint32_t i = 0; i < cta_fire_cnt_; ++i) {
     cta_active_view_.set(cta_fire_wids_[i]);
@@ -304,30 +315,62 @@ void Scheduler::advance_pc(const instr_trace_t* trace, uint32_t inc) {
   warps_.at(trace->wid).PC += inc;
 }
 
-bool Scheduler::setTmask(uint32_t wid, const ThreadMask& tmask) {
+void Scheduler::set_tmask(uint32_t wid, const ThreadMask &tmask) {
   auto& warp = warps_.at(wid);
   if (warp.tmask != tmask) {
     DT(3, core_->name() << " warp-state: wid=" << wid << ", tmask=" << tmask);
   }
   warp.tmask = tmask;
-  // deactivate warp if no active threads
-  if (!tmask.any()) {
-    active_warps_.reset(wid);
-    cta_dispatcher_->warp_done(wid);
-    return false;
-  }
-  return true;
 }
 
-bool Scheduler::wspawn(uint32_t num_warps, Word nextPC) {
-  num_warps = std::min<uint32_t>(num_warps, VX_CFG_NUM_WARPS);
-  if (num_warps < 2 && active_warps_.count() == 1)
-    return true; // nothing to do
-  // schedule wspawn
-  wspawn_.valid = true;
-  wspawn_.num_warps = num_warps;
-  wspawn_.nextPC = nextPC;
-  return false;
+void Scheduler::warp_ctl(const WarpCtl &ctl) {
+  auto &warp = warps_.at(ctl.wid);
+  switch (ctl.op) {
+  case WarpCtl::RELEASE:
+    break;
+  case WarpCtl::EXIT:
+    this->set_tmask(ctl.wid, ThreadMask(VX_CFG_NUM_THREADS));
+    active_warps_.reset(ctl.wid);
+    cta_dispatcher_->warp_done(ctl.wid);
+    return;
+  case WarpCtl::TMC:
+    this->set_tmask(ctl.wid, ctl.tmask);
+    break;
+  case WarpCtl::SPLIT:
+    if (ctl.divergent) {
+      if (warp.ipdom_stack.size() == ipdom_size_) {
+        std::cout << "IPDOM stack is full! size=" << warp.ipdom_stack.size() << ", PC=0x" << std::hex << warp.PC << std::dec << std::endl;
+        std::abort();
+      }
+      warp.ipdom_stack.emplace(warp.tmask, ctl.pc);
+    }
+    this->set_tmask(ctl.wid, ctl.tmask);
+    break;
+  case WarpCtl::JOIN: {
+    ThreadMask next_tmask = warp.tmask;
+    if (ctl.stack_ptr != warp.ipdom_stack.size()) {
+      if (warp.ipdom_stack.empty()) {
+        std::cout << "IPDOM stack is empty!" << std::endl;
+        std::abort();
+      }
+      auto &top = warp.ipdom_stack.top();
+      if (top.fallthrough) {
+        next_tmask = top.orig_tmask;
+        warp.ipdom_stack.pop();
+      } else {
+        next_tmask = ~warp.tmask & top.orig_tmask;
+        warp.PC = top.else_PC;
+        top.fallthrough = true;
+      }
+    }
+    this->set_tmask(ctl.wid, next_tmask);
+  } break;
+  case WarpCtl::WSPAWN:
+    // registered: the request takes part in the launch check from next cycle
+    wspawn_next_ = {true, ctl.num_warps, ctl.pc, ctl.wid};
+    return;
+  }
+  this->resume(ctl.wid);
 }
 
 // Barrier handling lives in BarrierUnit. See barrier_unit.{h,cpp}.

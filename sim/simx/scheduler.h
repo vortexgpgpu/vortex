@@ -154,8 +154,8 @@ public:
   // depending on is_rvc; mirrors the hardware warp-PC update at decode).
   void advance_pc(const instr_trace_t* trace, uint32_t inc);
   bool running() const;
-  bool wspawn(uint32_t num_warps, Word nextPC);
-  bool setTmask(uint32_t wid, const ThreadMask& tmask);
+  // Apply a resolved warp-control op to its warp (see WarpCtl).
+  void warp_ctl(const WarpCtl &ctl);
 
   CtaDispatcher* cta_dispatcher() const { return cta_dispatcher_.get(); }
 
@@ -206,7 +206,10 @@ private:
     bool      valid;
     uint32_t  num_warps;
     Word      nextPC;
+    uint32_t wid;
   };
+
+  void set_tmask(uint32_t wid, const ThreadMask &tmask);
 
   void activate_warp(uint32_t wid, const cta_warp_record_t& rec);
   void check_stall_timeout();
@@ -231,7 +234,12 @@ private:
   uint64_t timeout_ctr_ = 0;
   bool     timeout_enable_ = false;
   uint32_t ipdom_size_;
+  // The pending wspawn, and the request applied this cycle, which joins it
+  // next cycle.
   wspawn_t wspawn_;
+  wspawn_t wspawn_next_;
+  // Whether a single warp was active, as of the previous cycle.
+  bool single_warp_r_ = false;
 
   friend class SimObject<Scheduler>;
 };

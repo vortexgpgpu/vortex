@@ -400,14 +400,14 @@ void SfuUnit::on_tick() {
         if (!lsu_drained_) {
           continue; // drain LSU before the barrier
         }
-        ba = BarArrive{trace, now, false, false};
-				ba.release_warp = wctl_unit_->process(trace, &ba.warp_exit);
-				continue;
-			}
-			if (now < ba.sent + 2 || output.full()) {
-				continue;
-			}
-		}
+        ba = BarArrive{trace, now, false, WarpCtl()};
+        ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
+        continue;
+      }
+      if (now < ba.sent + 2 || output.full()) {
+        continue;
+      }
+    }
 #ifdef VX_CFG_EXT_TFU_ENABLE
 		if (std::get_if<TfuType>(&trace->op_type)) {
 			if (output.full()) {
@@ -449,22 +449,22 @@ void SfuUnit::on_tick() {
 		}
 
 		bool release_warp = trace->fetch_stall;
-		bool warp_exit = false;
-		if (bar_arrive) {
-			release_warp = bar_arrive_.at(b).release_warp;
-			warp_exit = bar_arrive_.at(b).warp_exit;
-			bar_arrive_.at(b).trace = nullptr;
-		} else if (std::get_if<WctlType>(&trace->op_type)) {
-			release_warp = wctl_unit_->process(trace, &warp_exit);
-		} else if (is_csr) {
-			csr_unit_->process(trace);
-			csr_read_done_.at(b) = nullptr;
-			// An mstatus access holds its warp from decode; it is released as the
+    WarpCtl ctl(trace->wid, WarpCtl::RELEASE);
+    if (bar_arrive) {
+      release_warp = bar_arrive_.at(b).release_warp;
+      ctl = bar_arrive_.at(b).ctl;
+      bar_arrive_.at(b).trace = nullptr;
+    } else if (std::get_if<WctlType>(&trace->op_type)) {
+      release_warp = wctl_unit_->process(trace, &ctl);
+    } else if (is_csr) {
+      csr_unit_->process(trace);
+      csr_read_done_.at(b) = nullptr;
+      // An mstatus access holds its warp from decode; it is released as the
 			// request fires, not when its result retires.
 			if (trace->fetch_stall && trace->eop) {
-				warp_ctl_out.send(WarpCtl{trace->wid, false}, 1);
-				release_warp = false;
-			}
+        warp_ctl_out.send(WarpCtl(trace->wid, WarpCtl::RELEASE), 1);
+        release_warp = false;
+      }
 #ifdef VX_CFG_EXT_DXA_ENABLE
 		} else if (std::get_if<DxaType>(&trace->op_type)) {
 			// process() returns nullptr on backpressure (idempotent retry next
@@ -477,23 +477,23 @@ void SfuUnit::on_tick() {
 
 		uint32_t delay = this->latency_of(trace);
 		this->send_out(b, trace, delay, pe);
-		// Warp-control refines the default (fetch_stall) release decision: a
-		// sync-barrier, a not-yet-last barrier arrival, a deferred wspawn, or a
-		// warp that disabled itself (tmask=0) keeps the warp parked — it is
-		// released by the barrier/spawn machinery rather than at this commit.
-		// A warp-control op that does release its warp does so as it resolves;
-		// a join first pops the divergence stack, which takes one more cycle.
-		if (auto wctl_p = std::get_if<WctlType>(&trace->op_type); wctl_p && trace->eop
-		 && (release_warp || warp_exit)) {
-			warp_ctl_out.send(WarpCtl{trace->wid, warp_exit}, (*wctl_p == WctlType::JOIN) ? 2 : 1);
-			release_warp = false;
-		}
-		trace->resume_warp = release_warp;
+    // Warp-control refines the default (fetch_stall) release decision: a
+    // sync-barrier or a not-yet-last barrier arrival keeps the warp parked
+    // until the barrier unit releases it. Any other warp-control op sends its
+    // warp-state update to the scheduler as it resolves, which releases the
+    // warp, retires it, or, for a wspawn, releases it once the spawned warps
+    // launch; a join first pops the divergence stack, which takes one more
+    // cycle.
+    if (auto wctl_p = std::get_if<WctlType>(&trace->op_type); wctl_p && trace->eop && (release_warp || ctl.op != WarpCtl::RELEASE)) {
+      warp_ctl_out.send(ctl, (*wctl_p == WctlType::JOIN) ? 2 : 1);
+      release_warp = false;
+    }
+    trace->resume_warp = release_warp;
 
-		input.pop();
-	}
+    input.pop();
+  }
 
-	// A granted request that went through moves its resource's pointer past it.
+  // A granted request that went through moves its resource's pointer past it.
 	for (uint32_t r = RES_WCTL; r < RES_COUNT; ++r) {
 		if (winner[r] < 0) {
 			continue;

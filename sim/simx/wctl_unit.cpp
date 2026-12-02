@@ -63,9 +63,9 @@ bool WctlUnit::is_shared(const instr_trace_t* trace) const {
   return this->next_tmask(trace).none();
 }
 
-bool WctlUnit::process(instr_trace_t* trace, bool* exit) {
+bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
   bool release_warp = trace->fetch_stall;
-  *exit = false;
+  *ctl = WarpCtl(trace->wid, WarpCtl::RELEASE);
   auto wctl_type    = std::get<WctlType>(trace->op_type);
   auto& sched       = core_->scheduler();
   auto& warp        = sched.warp(trace->wid);
@@ -84,25 +84,27 @@ bool WctlUnit::process(instr_trace_t* trace, bool* exit) {
     if (warp.tmask.test(thread_last)) break;
   }
 
+  // The warp's state changes as the scheduler applies `ctl`; a TMC, PRED,
+  // SPLIT or JOIN releases the warp there, an exit retires it.
   switch (wctl_type) {
-  case WctlType::TMC: {
+  case WctlType::TMC:
+  case WctlType::PRED: {
     if (trace->eop) {
-      auto tmask = this->next_tmask(trace);
-      if (tmask.none()) {
-        *exit = true;
-        release_warp = false;
-      } else {
-        release_warp = core_->setTmask(trace->wid, tmask);
-      }
+      ctl->tmask = this->next_tmask(trace);
+      ctl->op = ctl->tmask.none() ? WarpCtl::EXIT : WarpCtl::TMC;
+      release_warp = false;
     }
   } break;
   case WctlType::WSPAWN: {
     if (trace->eop) {
-      release_warp = core_->wspawn(rs1_data.at(thread_last).u, rs2_data.at(thread_last).u);
+      // the scheduler releases the warp once the spawned warps launch
+      ctl->op = WarpCtl::WSPAWN;
+      ctl->num_warps = std::min<uint32_t>(rs1_data.at(thread_last).u, VX_CFG_NUM_WARPS);
+      ctl->pc = rs2_data.at(thread_last).u;
+      release_warp = false;
     }
   } break;
   case WctlType::SPLIT: {
-    Word next_pc = trace->PC + 4;
     ThreadMask then_tmask(num_threads);
     ThreadMask else_tmask(num_threads);
     auto not_pred = wctlArgs.is_cond_neg;
@@ -111,7 +113,6 @@ bool WctlUnit::process(instr_trace_t* trace, bool* exit) {
       then_tmask[t] = warp.tmask.test(t) && cond;
       else_tmask[t] = warp.tmask.test(t) && !cond;
     }
-    ThreadMask next_tmask = warp.tmask;
     bool is_divergent = then_tmask.any() && else_tmask.any();
     auto stack_size = warp.ipdom_stack.size();
     // stack_size captured pre-push is what each pid writes to its
@@ -119,41 +120,23 @@ bool WctlUnit::process(instr_trace_t* trace, bool* exit) {
     for (uint32_t t = thread_start; t < num_threads; ++t) {
       trace->dst_data[t].i = stack_size;
     }
-    // ipdom_stack push + tmask update
     if (trace->eop) {
+      ctl->op = WarpCtl::SPLIT;
+      ctl->tmask = warp.tmask;
       if (is_divergent) {
-        if (stack_size == sched.ipdom_size()) {
-          std::cout << "IPDOM stack is full! size=" << stack_size << ", PC=0x" << std::hex << warp.PC << std::dec << " (#" << trace->uuid << ")\n" << std::flush;
-          std::abort();
-        }
-        next_tmask = (then_tmask.count() <= else_tmask.count()) ? then_tmask : else_tmask;
-        warp.ipdom_stack.emplace(warp.tmask, next_pc);
+        ctl->divergent = true;
+        ctl->tmask = (then_tmask.count() <= else_tmask.count()) ? then_tmask : else_tmask;
+        ctl->pc = trace->PC + 4;
         core_->perf_stats().divergence += 1;
       }
-      release_warp = core_->setTmask(trace->wid, next_tmask);
+      release_warp = false;
     }
   } break;
   case WctlType::JOIN: {
-    auto stack_ptr = rs1_data.at(thread_last).u;
-    auto stack_size = warp.ipdom_stack.size();
-    ThreadMask next_tmask = warp.tmask;
-    // ipdom_stack pop + tmask update
     if (trace->eop) {
-      if (stack_ptr != stack_size) {
-        if (warp.ipdom_stack.empty()) {
-          std::cout << "IPDOM stack is empty!\n" << std::flush;
-          std::abort();
-        }
-        if (warp.ipdom_stack.top().fallthrough) {
-          next_tmask = warp.ipdom_stack.top().orig_tmask;
-          warp.ipdom_stack.pop();
-        } else {
-          next_tmask = ~warp.tmask & warp.ipdom_stack.top().orig_tmask;
-          warp.PC = warp.ipdom_stack.top().else_PC;
-          warp.ipdom_stack.top().fallthrough = true;
-        }
-      }
-      release_warp = core_->setTmask(trace->wid, next_tmask);
+      ctl->op = WarpCtl::JOIN;
+      ctl->stack_ptr = rs1_data.at(thread_last).u;
+      release_warp = false;
     }
   } break;
   case WctlType::BAR: {
@@ -187,11 +170,6 @@ bool WctlUnit::process(instr_trace_t* trace, bool* exit) {
         core_->barrier_wait(bar_id, arg2, trace->wid);
         release_warp = false;
       }
-    }
-  } break;
-  case WctlType::PRED: {
-    if (trace->eop) {
-      release_warp = core_->setTmask(trace->wid, this->next_tmask(trace));
     }
   } break;
   case WctlType::WSYNC:

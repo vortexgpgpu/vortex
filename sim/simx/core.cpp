@@ -1048,9 +1048,9 @@ public:
   }
 
   void commit() {
-    // A resolved branch or warp-control op releases its warp, or retires it
-    // when it disabled all its threads, a cycle after it resolves; the
-    // scheduler observes the change the cycle after that.
+    // A resolved branch or warp-control op releases its warp, or applies its
+    // warp-state update, a cycle after it resolves; the scheduler observes
+    // the change the cycle after that.
     auto& branch_ctl = simobject_->branch_ctl_in;
     while (!branch_ctl.empty()) {
       scheduler_->resume(branch_ctl.peek());
@@ -1058,12 +1058,7 @@ public:
     }
     auto& warp_ctl = simobject_->warp_ctl_in;
     while (!warp_ctl.empty()) {
-      auto& ctl = warp_ctl.peek();
-      if (ctl.exit) {
-        scheduler_->setTmask(ctl.wid, ThreadMask(VX_CFG_NUM_THREADS));
-      } else {
-        scheduler_->resume(ctl.wid);
-      }
+      scheduler_->warp_ctl(warp_ctl.peek());
       warp_ctl.pop();
     }
     auto& bar_unlock = simobject_->bar_unlock_in;
@@ -1597,14 +1592,6 @@ void Core::barrier_event_attach(uint32_t bar_id, uint32_t count) {
 
 void Core::barrier_event_release(uint32_t bar_id) {
   impl_->scheduler()->barrier_unit().event_release(bar_id);
-}
-
-bool Core::wspawn(uint32_t num_warps, Word nextPC) {
-  return impl_->scheduler()->wspawn(num_warps, nextPC);
-}
-
-bool Core::setTmask(uint32_t wid, const ThreadMask& tmask) {
-  return impl_->scheduler()->setTmask(wid, tmask);
 }
 
 int Core::dcr_write(uint32_t addr, uint32_t value) {
