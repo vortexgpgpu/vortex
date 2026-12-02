@@ -232,7 +232,6 @@ private:
   bool     timeout_enable_ = false;
   uint32_t ipdom_size_;
   wspawn_t wspawn_;
-  uint32_t mpm_class_;
 
   friend class SimObject<Scheduler>;
 };

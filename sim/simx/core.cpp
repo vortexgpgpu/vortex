@@ -99,31 +99,29 @@ static uint32_t gather_merge_lanes(uint32_t fu) {
 
 class Core::Impl {
 public:
-  explicit Impl(Core* simobject)
-    : simobject_(simobject)
-    , sequencers_(VX_CFG_NUM_WARPS)
-    , mpm_class_(0)
-    , ibuffers_(VX_CFG_NUM_WARPS)
-    , operands_(VX_CFG_ISSUE_WIDTH)
-    , dispatchers_((uint32_t)FUType::Count)
-    , func_units_((uint32_t)FUType::Count)
-    , lmem_switch_(VX_CFG_NUM_LSU_BLOCKS)
-    , mem_coalescers_(VX_CFG_NUM_LSU_BLOCKS)
-    // As the scoreboard's out_arb: a matrix arbiter past 8 warps per slot.
-    , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
-    , issue_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
-    , issue_yield_(VX_CFG_ISSUE_WIDTH, kNoYield)
-    , fu_credits_(VX_CFG_ISSUE_WIDTH, std::vector<uint32_t>((uint32_t)FUType::Count, 0))
-    , fu_full_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
-    , fu_full_seen_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
-    , ibuf_inflight_(VX_CFG_NUM_WARPS, 0)
-    , ibuf_full_r_(VX_CFG_NUM_WARPS, false)
-    , ibuf_queued_(VX_CFG_NUM_WARPS, 0)
-    , ibuf_queue_full_r_(VX_CFG_NUM_WARPS, false)
-    , last_issue_(VX_CFG_NUM_WARPS, 0)
-    , staged_since_(VX_CFG_NUM_WARPS, 0)
-    , head_staged_(VX_CFG_NUM_WARPS, false)
-  {
+  explicit Impl(Core *simobject)
+      : simobject_(simobject)
+      , sequencers_(VX_CFG_NUM_WARPS)
+      , ibuffers_(VX_CFG_NUM_WARPS)
+      , operands_(VX_CFG_ISSUE_WIDTH)
+      , dispatchers_((uint32_t)FUType::Count)
+      , func_units_((uint32_t)FUType::Count)
+      , lmem_switch_(VX_CFG_NUM_LSU_BLOCKS)
+      , mem_coalescers_(VX_CFG_NUM_LSU_BLOCKS)
+      // As the scoreboard's out_arb: a matrix arbiter past 8 warps per slot.
+      , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
+      , issue_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
+      , issue_yield_(VX_CFG_ISSUE_WIDTH, kNoYield)
+      , fu_credits_(VX_CFG_ISSUE_WIDTH, std::vector<uint32_t>((uint32_t)FUType::Count, 0))
+      , fu_full_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
+      , fu_full_seen_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
+      , ibuf_inflight_(VX_CFG_NUM_WARPS, 0)
+      , ibuf_full_r_(VX_CFG_NUM_WARPS, false)
+      , ibuf_queued_(VX_CFG_NUM_WARPS, 0)
+      , ibuf_queue_full_r_(VX_CFG_NUM_WARPS, false)
+      , last_issue_(VX_CFG_NUM_WARPS, 0)
+      , staged_since_(VX_CFG_NUM_WARPS, 0)
+      , head_staged_(VX_CFG_NUM_WARPS, false) {
     const std::string& name = simobject_->name();
     char sname[100];
 
@@ -1316,10 +1314,7 @@ public:
       bool     is_hi       = (mpm_tag_idx >> 5) & 1;
       uint32_t idx         = mpm_tag_idx & 0x1f;
       uint32_t csr_addr    = is_hi ? (VX_CSR_MPM_BASE_H + idx) : (VX_CSR_MPM_BASE + idx);
-      auto saved_class = mpm_class_;
-      mpm_class_ = mpm_class;
-      *value = static_cast<uint32_t>(this->csr_unit().get_csr(csr_addr, 0, 0));
-      mpm_class_ = saved_class;
+      *value = static_cast<uint32_t>(this->csr_unit().mpm_read(csr_addr, mpm_class));
       break;
     }
     default:
@@ -1359,8 +1354,7 @@ public:
   Scheduler*    scheduler() { return scheduler_.get(); }
   Scoreboard*   scoreboard() { return scoreboard_.get(); }
   // CSR is a sub-unit of SFU; reach it through SfuUnit.
-  CsrUnit&      csr_unit()  { return this->sfu_unit()->csr_unit(); }
-  uint32_t      mpm_class() const { return mpm_class_; }
+  CsrUnit &csr_unit() { return this->sfu_unit()->csr_unit(); }
 #ifdef VX_CFG_EXT_TCU_ENABLE
   std::shared_ptr<TcuUnit>& tcu_unit() { return tcu_unit_; }
 #endif
@@ -1412,7 +1406,6 @@ private:
   PoolAllocator<Instr, 64> instr_pool_;
   Decoder::Ptr decoder_;
   std::vector<Sequencer::Ptr> sequencers_;
-  uint32_t    mpm_class_;
   Scheduler::Ptr scheduler_;
 
   std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> ibuffers_;
@@ -1639,8 +1632,7 @@ int Core::get_exitcode() const {
 
 Scheduler& Core::scheduler() { return *impl_->scheduler(); }
 Scoreboard& Core::scoreboard() { return *impl_->scoreboard(); }
-CsrUnit& Core::csr_unit() { return impl_->csr_unit(); }
-uint32_t Core::mpm_class() const { return impl_->mpm_class(); }
+CsrUnit &Core::csr_unit() { return impl_->csr_unit(); }
 
 Word Core::dtm_get_pc(uint32_t wid) const         { return impl_->dtm_get_pc(wid); }
 void Core::dtm_set_pc(uint32_t wid, Word pc)      { impl_->dtm_set_pc(wid, pc); }

@@ -40,6 +40,11 @@ public:
   uint32_t get_fpu_rm(uint32_t funct3, uint32_t wid, uint32_t tid);
   void update_fcrs(uint32_t fflags, uint32_t wid, uint32_t tid);
 
+  // The value of MPM counter CSR `addr` in class `perf_class`, for the host's
+  // DCR read. Called between cycles only, so it may read units of other
+  // execution domains; a kernel read of these CSRs returns zero.
+  Word mpm_read(uint32_t addr, uint32_t perf_class) const;
+
 private:
   Core* core_;
 #ifdef VX_CFG_VM_ENABLE

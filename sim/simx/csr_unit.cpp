@@ -12,19 +12,18 @@
 // limitations under the License.
 
 #include "csr_unit.h"
-#include <iostream>
-#include <iomanip>
-#include <assert.h>
-#include <util.h>
-#include "debug.h"
-#include "core.h"
-#include "scheduler.h"
-#include "socket.h"
 #include "cluster.h"
-#include "processor_impl.h"
-#include "processor_impl.h"
+#include "core.h"
+#include "debug.h"
 #include "local_mem.h"
 #include "mem_coalescer.h"
+#include "processor_impl.h"
+#include "scheduler.h"
+#include "socket.h"
+#include <assert.h>
+#include <iomanip>
+#include <iostream>
+#include <util.h>
 #ifdef VX_CFG_EXT_TCU_ENABLE
 #include "tcu_unit.h"
 #endif
@@ -33,11 +32,12 @@
 #ifdef VX_CFG_EXT_RASTER_ENABLE
 #include "raster/raster_unit.h"
 #endif
-#ifdef VX_CFG_EXT_TCU_ENABLE
-#include "tcu_unit.h"
-#endif
 
 using namespace vortex;
+
+static bool is_mpm_csr(uint32_t addr) {
+  return (addr >= VX_CSR_MPM_BASE && addr < (VX_CSR_MPM_BASE + 32)) || (addr >= VX_CSR_MPM_BASE_H && addr < (VX_CSR_MPM_BASE_H + 32));
+}
 
 #ifdef VX_CFG_XLEN_64
   #define CSR_READ_64(addr, value) \
@@ -50,8 +50,7 @@ using namespace vortex;
 
 Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   auto& sched     = core_->scheduler();
-  auto& warp      = sched.warp(wid);
-  auto core_perf  = core_->perf_stats();
+  auto &warp = sched.warp(wid);
   switch (addr) {
   case VX_CSR_MVENDORID: return VX_ISA_VENDOR_ID;
   case VX_CSR_MARCHID:   return VX_ISA_ARCH_ID;
@@ -135,214 +134,224 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   case VX_CSR_CTA_LMEM_ADDR:   return warp.cta_csrs.lmem_addr;
   case VX_CSR_CTA_CLUSTER_SIZE: return warp.cta_csrs.cluster_size;
 
-  CSR_READ_64(VX_CSR_MCYCLE, core_perf.cycles);
-  CSR_READ_64(VX_CSR_MINSTRET, core_perf.instrs);
+    CSR_READ_64(VX_CSR_MCYCLE, core_->perf_stats().cycles);
+    CSR_READ_64(VX_CSR_MINSTRET, core_->perf_stats().instrs);
   default:
-    if ((addr >= VX_CSR_MPM_BASE && addr < (VX_CSR_MPM_BASE + 32))
-     || (addr >= VX_CSR_MPM_BASE_H && addr < (VX_CSR_MPM_BASE_H + 32))) {
-      // user-defined MPM CSRs
-      auto proc_perf = core_->socket()->cluster()->processor()->perf_stats();
-      auto perf_class = core_->mpm_class();
-      switch (perf_class) {
-      case VX_DCR_MPM_CLASS_BASE:
-        break;
-      case VX_DCR_MPM_CLASS_CORE: {
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_SCHED_IDLE, core_perf.sched_idle);
-        CSR_READ_64(VX_CSR_MPM_ACTIVE_WARPS, core_perf.active_warps);
-        CSR_READ_64(VX_CSR_MPM_STALLED_WARPS, core_perf.stalled_warps);
-        CSR_READ_64(VX_CSR_MPM_ISSUED_WARPS, core_perf.issued_warps);
-        CSR_READ_64(VX_CSR_MPM_ISSUED_THREADS, core_perf.issued_threads);
-        CSR_READ_64(VX_CSR_MPM_STALL_FETCH, core_perf.fetch_stalls);
-        CSR_READ_64(VX_CSR_MPM_STALL_IBUF, core_perf.ibuf_stalls);
-        CSR_READ_64(VX_CSR_MPM_STALL_SCRB, core_perf.scrb_stalls);
-        CSR_READ_64(VX_CSR_MPM_STALL_OPDS, core_perf.opds_stalls);
-        CSR_READ_64(VX_CSR_MPM_STALL_ALU, core_perf.alu_stalls);
-        CSR_READ_64(VX_CSR_MPM_STALL_FPU, core_perf.fpu_stalls);
-        CSR_READ_64(VX_CSR_MPM_STALL_LSU, core_perf.lsu_stalls);
-        CSR_READ_64(VX_CSR_MPM_STALL_SFU, core_perf.sfu_stalls);
-      #ifdef VX_CFG_EXT_TCU_ENABLE
-        CSR_READ_64(VX_CSR_MPM_STALL_TCU, core_perf.tcu_stalls);
-      #endif
-        CSR_READ_64(VX_CSR_MPM_BRANCHES, core_perf.branches);
-        CSR_READ_64(VX_CSR_MPM_DIVERGENCE, core_perf.divergence);
-        CSR_READ_64(VX_CSR_MPM_INSTR_ALU, core_perf.alu_instrs);
-        CSR_READ_64(VX_CSR_MPM_INSTR_FPU, core_perf.fpu_instrs);
-        CSR_READ_64(VX_CSR_MPM_INSTR_LSU, core_perf.lsu_instrs);
-        CSR_READ_64(VX_CSR_MPM_INSTR_SFU, core_perf.sfu_instrs);
-      #ifdef VX_CFG_EXT_TCU_ENABLE
-        CSR_READ_64(VX_CSR_MPM_INSTR_TCU, core_perf.tcu_instrs);
-      #endif
-        CSR_READ_64(VX_CSR_MPM_IFETCHES, core_perf.ifetches);
-        CSR_READ_64(VX_CSR_MPM_IFETCH_LT, core_perf.ifetch_latency);
-        CSR_READ_64(VX_CSR_MPM_LOADS, core_perf.loads);
-        CSR_READ_64(VX_CSR_MPM_STORES, core_perf.stores);
-        CSR_READ_64(VX_CSR_MPM_LOAD_LT, core_perf.load_latency);
-        }
-      } break;
-      case VX_DCR_MPM_CLASS_ICACHE: {
-        auto socket_perf = core_->socket()->perf_stats();
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_ICACHE_READS, socket_perf.icache.reads);
-        CSR_READ_64(VX_CSR_MPM_ICACHE_MISS_R, socket_perf.icache.read_misses);
-        CSR_READ_64(VX_CSR_MPM_ICACHE_MSHR_ST, socket_perf.icache.mshr_stalls);
-        }
-      } break;
-      case VX_DCR_MPM_CLASS_DCACHE: {
-        auto socket_perf = core_->socket()->perf_stats();
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_DCACHE_READS, socket_perf.dcache.reads);
-        CSR_READ_64(VX_CSR_MPM_DCACHE_WRITES, socket_perf.dcache.writes);
-        CSR_READ_64(VX_CSR_MPM_DCACHE_MISS_R, socket_perf.dcache.read_misses);
-        CSR_READ_64(VX_CSR_MPM_DCACHE_MISS_W, socket_perf.dcache.write_misses);
-        CSR_READ_64(VX_CSR_MPM_DCACHE_EVICTS, socket_perf.dcache.evictions);
-        CSR_READ_64(VX_CSR_MPM_DCACHE_BANK_ST, socket_perf.dcache.bank_stalls);
-        CSR_READ_64(VX_CSR_MPM_DCACHE_MSHR_ST, socket_perf.dcache.mshr_stalls);
-        }
-      } break;
-      case VX_DCR_MPM_CLASS_L2CACHE: {
-        auto cluster_perf = core_->socket()->cluster()->perf_stats();
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_L2CACHE_READS, cluster_perf.l2cache.reads);
-        CSR_READ_64(VX_CSR_MPM_L2CACHE_WRITES, cluster_perf.l2cache.writes);
-        CSR_READ_64(VX_CSR_MPM_L2CACHE_MISS_R, cluster_perf.l2cache.read_misses);
-        CSR_READ_64(VX_CSR_MPM_L2CACHE_MISS_W, cluster_perf.l2cache.write_misses);
-        CSR_READ_64(VX_CSR_MPM_L2CACHE_EVICTS, cluster_perf.l2cache.evictions);
-        CSR_READ_64(VX_CSR_MPM_L2CACHE_BANK_ST, cluster_perf.l2cache.bank_stalls);
-        CSR_READ_64(VX_CSR_MPM_L2CACHE_MSHR_ST, cluster_perf.l2cache.mshr_stalls);
-        }
-      } break;
-      case VX_DCR_MPM_CLASS_L3CACHE: {
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_L3CACHE_READS, proc_perf.l3cache.reads);
-        CSR_READ_64(VX_CSR_MPM_L3CACHE_WRITES, proc_perf.l3cache.writes);
-        CSR_READ_64(VX_CSR_MPM_L3CACHE_MISS_R, proc_perf.l3cache.read_misses);
-        CSR_READ_64(VX_CSR_MPM_L3CACHE_MISS_W, proc_perf.l3cache.write_misses);
-        CSR_READ_64(VX_CSR_MPM_L3CACHE_EVICTS, proc_perf.l3cache.evictions);
-        CSR_READ_64(VX_CSR_MPM_L3CACHE_BANK_ST, proc_perf.l3cache.bank_stalls);
-        CSR_READ_64(VX_CSR_MPM_L3CACHE_MSHR_ST, proc_perf.l3cache.mshr_stalls);
-        }
-      } break;
-      case VX_DCR_MPM_CLASS_MEM: {
-        auto lmem_perf = core_->local_mem()->perf_stats();
-        uint64_t coalescer_misses = 0;
-        for (uint i = 0; i < VX_CFG_NUM_LSU_BLOCKS; ++i) {
-          coalescer_misses += core_->mem_coalescer(i)->perf_stats().misses;
-        }
-      #ifdef VX_CFG_VM_ENABLE
-        auto mmu_perf = core_->mmu_perf_stats();
-      #endif
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_MEM_READS, proc_perf.mem_reads);
-        CSR_READ_64(VX_CSR_MPM_MEM_WRITES, proc_perf.mem_writes);
-        CSR_READ_64(VX_CSR_MPM_MEM_LT, proc_perf.mem_latency);
-        CSR_READ_64(VX_CSR_MPM_MEM_BANK_ST, proc_perf.memsim.bank_stalls);
-        CSR_READ_64(VX_CSR_MPM_LMEM_READS, lmem_perf.reads);
-        CSR_READ_64(VX_CSR_MPM_LMEM_WRITES, lmem_perf.writes);
-        CSR_READ_64(VX_CSR_MPM_LMEM_BANK_ST, lmem_perf.bank_stalls);
-        CSR_READ_64(VX_CSR_MPM_COALESCER_MISS, coalescer_misses);
-      #ifdef VX_CFG_VM_ENABLE
-        CSR_READ_64(VX_CSR_MPM_TLB_READS, mmu_perf.tlb_reads);
-        CSR_READ_64(VX_CSR_MPM_TLB_HITS, mmu_perf.tlb_hits);
-        CSR_READ_64(VX_CSR_MPM_TLB_MISSES, mmu_perf.tlb_misses);
-        CSR_READ_64(VX_CSR_MPM_TLB_EVICTS, mmu_perf.tlb_evictions);
-        CSR_READ_64(VX_CSR_MPM_PTW_WALKS, proc_perf.ptw.walks);
-        CSR_READ_64(VX_CSR_MPM_PTW_LATENCY, proc_perf.ptw.walk_latency);
-      #endif
-        }
-      } break;
-    #ifdef VX_CFG_EXT_TCU_ENABLE
-      case VX_DCR_MPM_CLASS_TCU: {
-        auto tcu_perf = core_->tcu_unit()->perf_stats();
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_TCU_TBUF_STALLS,     tcu_perf.tbuf_stalls);
-        CSR_READ_64(VX_CSR_MPM_TCU_TBUF_CACHE_HITS, tcu_perf.tbuf_cache_hits);
-        CSR_READ_64(VX_CSR_MPM_TCU_LMEM_READS,    tcu_perf.lmem_reads);
-        }
-      } break;
-    #endif
-    #ifdef VX_CFG_EXT_DXA_ENABLE
-      case VX_DCR_MPM_CLASS_DXA: {
-        auto cluster_perf = core_->socket()->cluster()->perf_stats();
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_DXA_TRANSFERS,  cluster_perf.dxa.transfers);
-        CSR_READ_64(VX_CSR_MPM_DXA_GMEM_READS, cluster_perf.dxa.gmem_reads);
-        CSR_READ_64(VX_CSR_MPM_DXA_GMEM_DEDUP, cluster_perf.dxa.gmem_dedup);
-        CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WRITES,cluster_perf.dxa.lmem_writes);
-        CSR_READ_64(VX_CSR_MPM_DXA_GMEM_LT,    cluster_perf.dxa.total_latency);
-        CSR_READ_64(VX_CSR_MPM_DXA_NOSLOT_STALLS, cluster_perf.dxa.noslot_stalls);
-        }
-      } break;
-    #endif
-    #ifdef VX_CFG_EXT_TEX_ENABLE
-      case VX_DCR_MPM_CLASS_TEX: {
-        auto socket_perf = core_->socket()->perf_stats();
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_TEX_READS,     socket_perf.tex.mem_reads);
-        CSR_READ_64(VX_CSR_MPM_TEX_LAT,       socket_perf.tex.mem_latency);
-        CSR_READ_64(VX_CSR_MPM_TEX_ST,        socket_perf.tex.stall_cycles);
-        CSR_READ_64(VX_CSR_MPM_TCACHE_READS,  socket_perf.tcache.reads);
-        CSR_READ_64(VX_CSR_MPM_TCACHE_MISS_R, socket_perf.tcache.read_misses);
-        CSR_READ_64(VX_CSR_MPM_TCACHE_BANK_ST,socket_perf.tcache.bank_stalls);
-        CSR_READ_64(VX_CSR_MPM_TCACHE_MSHR_ST,socket_perf.tcache.mshr_stalls);
-        }
-      } break;
-    #endif
-    #ifdef VX_CFG_EXT_RASTER_ENABLE
-      case VX_DCR_MPM_CLASS_RASTER: {
-        auto cluster_perf = core_->socket()->cluster()->perf_stats();
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_RASTER_READS,  cluster_perf.raster.mem_reads);
-        CSR_READ_64(VX_CSR_MPM_RASTER_LAT,    cluster_perf.raster.mem_latency);
-        CSR_READ_64(VX_CSR_MPM_RASTER_ST,     cluster_perf.raster.stall_cycles);
-        CSR_READ_64(VX_CSR_MPM_RCACHE_READS,  cluster_perf.rcache.reads);
-        CSR_READ_64(VX_CSR_MPM_RCACHE_MISS_R, cluster_perf.rcache.read_misses);
-        CSR_READ_64(VX_CSR_MPM_RCACHE_BANK_ST,cluster_perf.rcache.bank_stalls);
-        CSR_READ_64(VX_CSR_MPM_RCACHE_MSHR_ST,cluster_perf.rcache.mshr_stalls);
-        }
-      } break;
-    #endif
-    #ifdef VX_CFG_EXT_OM_ENABLE
-      case VX_DCR_MPM_CLASS_OM: {
-        auto cluster_perf = core_->socket()->cluster()->perf_stats();
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_OM_READS,      cluster_perf.om.mem_reads);
-        CSR_READ_64(VX_CSR_MPM_OM_WRITES,     cluster_perf.om.mem_writes);
-        CSR_READ_64(VX_CSR_MPM_OM_LAT,        cluster_perf.om.mem_latency);
-        CSR_READ_64(VX_CSR_MPM_OM_ST,         cluster_perf.om.stall_cycles);
-        CSR_READ_64(VX_CSR_MPM_OCACHE_READS,  cluster_perf.ocache.reads);
-        CSR_READ_64(VX_CSR_MPM_OCACHE_WRITES, cluster_perf.ocache.writes);
-        CSR_READ_64(VX_CSR_MPM_OCACHE_MISS_R, cluster_perf.ocache.read_misses);
-        CSR_READ_64(VX_CSR_MPM_OCACHE_MISS_W, cluster_perf.ocache.write_misses);
-        CSR_READ_64(VX_CSR_MPM_OCACHE_BANK_ST,cluster_perf.ocache.bank_stalls);
-        CSR_READ_64(VX_CSR_MPM_OCACHE_MSHR_ST,cluster_perf.ocache.mshr_stalls);
-        }
-      } break;
-    #endif
-    #ifdef VX_CFG_EXT_RTU_ENABLE
-      case VX_DCR_MPM_CLASS_RTU: {
-        auto socket_perf = core_->socket()->perf_stats();
-        switch (addr) {
-        CSR_READ_64(VX_CSR_MPM_RTU_RAYS,       socket_perf.rtu.rays);
-        CSR_READ_64(VX_CSR_MPM_RTU_HITS,       socket_perf.rtu.rays_hit);
-        CSR_READ_64(VX_CSR_MPM_RTU_BOX_TESTS,  socket_perf.rtu.bvh_box_tests);
-        CSR_READ_64(VX_CSR_MPM_RTU_TRI_TESTS,  socket_perf.rtu.bvh_tri_tests);
-        CSR_READ_64(VX_CSR_MPM_RTU_CALLBACKS,  (socket_perf.rtu.ahs_callbacks + socket_perf.rtu.is_callbacks));
-        CSR_READ_64(VX_CSR_MPM_RTU_BUSY,       socket_perf.rtu.rtu_busy_ticks);
-        CSR_READ_64(VX_CSR_MPM_RTCACHE_READS,  socket_perf.rtcache.reads);
-        CSR_READ_64(VX_CSR_MPM_RTCACHE_MISS_R, socket_perf.rtcache.read_misses);
-        }
-      } break;
-    #endif
-      default:
-        std::cerr << "Error: invalid MPM CLASS: value=" << perf_class << std::endl;
-        std::abort();
-        break;
-      }
-    } else {
+    // The MPM counters are reachable only from the host (mpm_read); a
+    // kernel read returns zero, as in the RTL.
+    if (!is_mpm_csr(addr)) {
       std::cerr << "Error: invalid CSR read addr=0x"<< std::hex << addr << std::dec << std::endl;
       std::abort();
     }
+  }
+  return 0;
+}
+
+Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
+  auto core_perf = core_->perf_stats();
+  auto proc_perf = core_->socket()->cluster()->processor()->perf_stats();
+  // mcycle and minstret sit in the MPM range and are read in every class
+  switch (addr) {
+    CSR_READ_64(VX_CSR_MCYCLE, core_perf.cycles);
+    CSR_READ_64(VX_CSR_MINSTRET, core_perf.instrs);
+  default:
+    break;
+  }
+  switch (perf_class) {
+  case VX_DCR_MPM_CLASS_BASE:
+    break;
+  case VX_DCR_MPM_CLASS_CORE: {
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_SCHED_IDLE, core_perf.sched_idle);
+      CSR_READ_64(VX_CSR_MPM_ACTIVE_WARPS, core_perf.active_warps);
+      CSR_READ_64(VX_CSR_MPM_STALLED_WARPS, core_perf.stalled_warps);
+      CSR_READ_64(VX_CSR_MPM_ISSUED_WARPS, core_perf.issued_warps);
+      CSR_READ_64(VX_CSR_MPM_ISSUED_THREADS, core_perf.issued_threads);
+      CSR_READ_64(VX_CSR_MPM_STALL_FETCH, core_perf.fetch_stalls);
+      CSR_READ_64(VX_CSR_MPM_STALL_IBUF, core_perf.ibuf_stalls);
+      CSR_READ_64(VX_CSR_MPM_STALL_SCRB, core_perf.scrb_stalls);
+      CSR_READ_64(VX_CSR_MPM_STALL_OPDS, core_perf.opds_stalls);
+      CSR_READ_64(VX_CSR_MPM_STALL_ALU, core_perf.alu_stalls);
+      CSR_READ_64(VX_CSR_MPM_STALL_FPU, core_perf.fpu_stalls);
+      CSR_READ_64(VX_CSR_MPM_STALL_LSU, core_perf.lsu_stalls);
+      CSR_READ_64(VX_CSR_MPM_STALL_SFU, core_perf.sfu_stalls);
+#ifdef VX_CFG_EXT_TCU_ENABLE
+      CSR_READ_64(VX_CSR_MPM_STALL_TCU, core_perf.tcu_stalls);
+#endif
+      CSR_READ_64(VX_CSR_MPM_BRANCHES, core_perf.branches);
+      CSR_READ_64(VX_CSR_MPM_DIVERGENCE, core_perf.divergence);
+      CSR_READ_64(VX_CSR_MPM_INSTR_ALU, core_perf.alu_instrs);
+      CSR_READ_64(VX_CSR_MPM_INSTR_FPU, core_perf.fpu_instrs);
+      CSR_READ_64(VX_CSR_MPM_INSTR_LSU, core_perf.lsu_instrs);
+      CSR_READ_64(VX_CSR_MPM_INSTR_SFU, core_perf.sfu_instrs);
+#ifdef VX_CFG_EXT_TCU_ENABLE
+      CSR_READ_64(VX_CSR_MPM_INSTR_TCU, core_perf.tcu_instrs);
+#endif
+      CSR_READ_64(VX_CSR_MPM_IFETCHES, core_perf.ifetches);
+      CSR_READ_64(VX_CSR_MPM_IFETCH_LT, core_perf.ifetch_latency);
+      CSR_READ_64(VX_CSR_MPM_LOADS, core_perf.loads);
+      CSR_READ_64(VX_CSR_MPM_STORES, core_perf.stores);
+      CSR_READ_64(VX_CSR_MPM_LOAD_LT, core_perf.load_latency);
+    }
+  } break;
+  case VX_DCR_MPM_CLASS_ICACHE: {
+    auto socket_perf = core_->socket()->perf_stats();
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_ICACHE_READS, socket_perf.icache.reads);
+      CSR_READ_64(VX_CSR_MPM_ICACHE_MISS_R, socket_perf.icache.read_misses);
+      CSR_READ_64(VX_CSR_MPM_ICACHE_MSHR_ST, socket_perf.icache.mshr_stalls);
+    }
+  } break;
+  case VX_DCR_MPM_CLASS_DCACHE: {
+    auto socket_perf = core_->socket()->perf_stats();
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_DCACHE_READS, socket_perf.dcache.reads);
+      CSR_READ_64(VX_CSR_MPM_DCACHE_WRITES, socket_perf.dcache.writes);
+      CSR_READ_64(VX_CSR_MPM_DCACHE_MISS_R, socket_perf.dcache.read_misses);
+      CSR_READ_64(VX_CSR_MPM_DCACHE_MISS_W, socket_perf.dcache.write_misses);
+      CSR_READ_64(VX_CSR_MPM_DCACHE_EVICTS, socket_perf.dcache.evictions);
+      CSR_READ_64(VX_CSR_MPM_DCACHE_BANK_ST, socket_perf.dcache.bank_stalls);
+      CSR_READ_64(VX_CSR_MPM_DCACHE_MSHR_ST, socket_perf.dcache.mshr_stalls);
+    }
+  } break;
+  case VX_DCR_MPM_CLASS_L2CACHE: {
+    auto cluster_perf = core_->socket()->cluster()->perf_stats();
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_L2CACHE_READS, cluster_perf.l2cache.reads);
+      CSR_READ_64(VX_CSR_MPM_L2CACHE_WRITES, cluster_perf.l2cache.writes);
+      CSR_READ_64(VX_CSR_MPM_L2CACHE_MISS_R, cluster_perf.l2cache.read_misses);
+      CSR_READ_64(VX_CSR_MPM_L2CACHE_MISS_W, cluster_perf.l2cache.write_misses);
+      CSR_READ_64(VX_CSR_MPM_L2CACHE_EVICTS, cluster_perf.l2cache.evictions);
+      CSR_READ_64(VX_CSR_MPM_L2CACHE_BANK_ST, cluster_perf.l2cache.bank_stalls);
+      CSR_READ_64(VX_CSR_MPM_L2CACHE_MSHR_ST, cluster_perf.l2cache.mshr_stalls);
+    }
+  } break;
+  case VX_DCR_MPM_CLASS_L3CACHE: {
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_L3CACHE_READS, proc_perf.l3cache.reads);
+      CSR_READ_64(VX_CSR_MPM_L3CACHE_WRITES, proc_perf.l3cache.writes);
+      CSR_READ_64(VX_CSR_MPM_L3CACHE_MISS_R, proc_perf.l3cache.read_misses);
+      CSR_READ_64(VX_CSR_MPM_L3CACHE_MISS_W, proc_perf.l3cache.write_misses);
+      CSR_READ_64(VX_CSR_MPM_L3CACHE_EVICTS, proc_perf.l3cache.evictions);
+      CSR_READ_64(VX_CSR_MPM_L3CACHE_BANK_ST, proc_perf.l3cache.bank_stalls);
+      CSR_READ_64(VX_CSR_MPM_L3CACHE_MSHR_ST, proc_perf.l3cache.mshr_stalls);
+    }
+  } break;
+  case VX_DCR_MPM_CLASS_MEM: {
+    auto lmem_perf = core_->local_mem()->perf_stats();
+    uint64_t coalescer_misses = 0;
+    for (uint i = 0; i < VX_CFG_NUM_LSU_BLOCKS; ++i) {
+      coalescer_misses += core_->mem_coalescer(i)->perf_stats().misses;
+    }
+#ifdef VX_CFG_VM_ENABLE
+    auto mmu_perf = core_->mmu_perf_stats();
+#endif
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_MEM_READS, proc_perf.mem_reads);
+      CSR_READ_64(VX_CSR_MPM_MEM_WRITES, proc_perf.mem_writes);
+      CSR_READ_64(VX_CSR_MPM_MEM_LT, proc_perf.mem_latency);
+      CSR_READ_64(VX_CSR_MPM_MEM_BANK_ST, proc_perf.memsim.bank_stalls);
+      CSR_READ_64(VX_CSR_MPM_LMEM_READS, lmem_perf.reads);
+      CSR_READ_64(VX_CSR_MPM_LMEM_WRITES, lmem_perf.writes);
+      CSR_READ_64(VX_CSR_MPM_LMEM_BANK_ST, lmem_perf.bank_stalls);
+      CSR_READ_64(VX_CSR_MPM_COALESCER_MISS, coalescer_misses);
+#ifdef VX_CFG_VM_ENABLE
+      CSR_READ_64(VX_CSR_MPM_TLB_READS, mmu_perf.tlb_reads);
+      CSR_READ_64(VX_CSR_MPM_TLB_HITS, mmu_perf.tlb_hits);
+      CSR_READ_64(VX_CSR_MPM_TLB_MISSES, mmu_perf.tlb_misses);
+      CSR_READ_64(VX_CSR_MPM_TLB_EVICTS, mmu_perf.tlb_evictions);
+      CSR_READ_64(VX_CSR_MPM_PTW_WALKS, proc_perf.ptw.walks);
+      CSR_READ_64(VX_CSR_MPM_PTW_LATENCY, proc_perf.ptw.walk_latency);
+#endif
+    }
+  } break;
+#ifdef VX_CFG_EXT_TCU_ENABLE
+  case VX_DCR_MPM_CLASS_TCU: {
+    auto tcu_perf = core_->tcu_unit()->perf_stats();
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_TCU_TBUF_STALLS, tcu_perf.tbuf_stalls);
+      CSR_READ_64(VX_CSR_MPM_TCU_TBUF_CACHE_HITS, tcu_perf.tbuf_cache_hits);
+      CSR_READ_64(VX_CSR_MPM_TCU_LMEM_READS, tcu_perf.lmem_reads);
+    }
+  } break;
+#endif
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  case VX_DCR_MPM_CLASS_DXA: {
+    auto cluster_perf = core_->socket()->cluster()->perf_stats();
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_DXA_TRANSFERS, cluster_perf.dxa.transfers);
+      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_READS, cluster_perf.dxa.gmem_reads);
+      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_DEDUP, cluster_perf.dxa.gmem_dedup);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WRITES, cluster_perf.dxa.lmem_writes);
+      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_LT, cluster_perf.dxa.total_latency);
+      CSR_READ_64(VX_CSR_MPM_DXA_NOSLOT_STALLS, cluster_perf.dxa.noslot_stalls);
+    }
+  } break;
+#endif
+#ifdef VX_CFG_EXT_TEX_ENABLE
+  case VX_DCR_MPM_CLASS_TEX: {
+    auto socket_perf = core_->socket()->perf_stats();
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_TEX_READS, socket_perf.tex.mem_reads);
+      CSR_READ_64(VX_CSR_MPM_TEX_LAT, socket_perf.tex.mem_latency);
+      CSR_READ_64(VX_CSR_MPM_TEX_ST, socket_perf.tex.stall_cycles);
+      CSR_READ_64(VX_CSR_MPM_TCACHE_READS, socket_perf.tcache.reads);
+      CSR_READ_64(VX_CSR_MPM_TCACHE_MISS_R, socket_perf.tcache.read_misses);
+      CSR_READ_64(VX_CSR_MPM_TCACHE_BANK_ST, socket_perf.tcache.bank_stalls);
+      CSR_READ_64(VX_CSR_MPM_TCACHE_MSHR_ST, socket_perf.tcache.mshr_stalls);
+    }
+  } break;
+#endif
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  case VX_DCR_MPM_CLASS_RASTER: {
+    auto cluster_perf = core_->socket()->cluster()->perf_stats();
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_RASTER_READS, cluster_perf.raster.mem_reads);
+      CSR_READ_64(VX_CSR_MPM_RASTER_LAT, cluster_perf.raster.mem_latency);
+      CSR_READ_64(VX_CSR_MPM_RASTER_ST, cluster_perf.raster.stall_cycles);
+      CSR_READ_64(VX_CSR_MPM_RCACHE_READS, cluster_perf.rcache.reads);
+      CSR_READ_64(VX_CSR_MPM_RCACHE_MISS_R, cluster_perf.rcache.read_misses);
+      CSR_READ_64(VX_CSR_MPM_RCACHE_BANK_ST, cluster_perf.rcache.bank_stalls);
+      CSR_READ_64(VX_CSR_MPM_RCACHE_MSHR_ST, cluster_perf.rcache.mshr_stalls);
+    }
+  } break;
+#endif
+#ifdef VX_CFG_EXT_OM_ENABLE
+  case VX_DCR_MPM_CLASS_OM: {
+    auto cluster_perf = core_->socket()->cluster()->perf_stats();
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_OM_READS, cluster_perf.om.mem_reads);
+      CSR_READ_64(VX_CSR_MPM_OM_WRITES, cluster_perf.om.mem_writes);
+      CSR_READ_64(VX_CSR_MPM_OM_LAT, cluster_perf.om.mem_latency);
+      CSR_READ_64(VX_CSR_MPM_OM_ST, cluster_perf.om.stall_cycles);
+      CSR_READ_64(VX_CSR_MPM_OCACHE_READS, cluster_perf.ocache.reads);
+      CSR_READ_64(VX_CSR_MPM_OCACHE_WRITES, cluster_perf.ocache.writes);
+      CSR_READ_64(VX_CSR_MPM_OCACHE_MISS_R, cluster_perf.ocache.read_misses);
+      CSR_READ_64(VX_CSR_MPM_OCACHE_MISS_W, cluster_perf.ocache.write_misses);
+      CSR_READ_64(VX_CSR_MPM_OCACHE_BANK_ST, cluster_perf.ocache.bank_stalls);
+      CSR_READ_64(VX_CSR_MPM_OCACHE_MSHR_ST, cluster_perf.ocache.mshr_stalls);
+    }
+  } break;
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  case VX_DCR_MPM_CLASS_RTU: {
+    auto socket_perf = core_->socket()->perf_stats();
+    switch (addr) {
+      CSR_READ_64(VX_CSR_MPM_RTU_RAYS, socket_perf.rtu.rays);
+      CSR_READ_64(VX_CSR_MPM_RTU_HITS, socket_perf.rtu.rays_hit);
+      CSR_READ_64(VX_CSR_MPM_RTU_BOX_TESTS, socket_perf.rtu.bvh_box_tests);
+      CSR_READ_64(VX_CSR_MPM_RTU_TRI_TESTS, socket_perf.rtu.bvh_tri_tests);
+      CSR_READ_64(VX_CSR_MPM_RTU_CALLBACKS, (socket_perf.rtu.ahs_callbacks + socket_perf.rtu.is_callbacks));
+      CSR_READ_64(VX_CSR_MPM_RTU_BUSY, socket_perf.rtu.rtu_busy_ticks);
+      CSR_READ_64(VX_CSR_MPM_RTCACHE_READS, socket_perf.rtcache.reads);
+      CSR_READ_64(VX_CSR_MPM_RTCACHE_MISS_R, socket_perf.rtcache.read_misses);
+    }
+  } break;
+#endif
+  default:
+    std::cerr << "Error: invalid MPM CLASS: value=" << perf_class << std::endl;
+    std::abort();
+    break;
   }
   return 0;
 }

@@ -158,8 +158,7 @@ public:
 
   Scheduler&  scheduler();
   Scoreboard& scoreboard();
-  CsrUnit&    csr_unit();
-  uint32_t    mpm_class() const;
+  CsrUnit &csr_unit();
 
   // DTM debug-only accessors (sim/simx/dtm/debug_module.cpp).
   Word dtm_get_pc(uint32_t wid) const;
