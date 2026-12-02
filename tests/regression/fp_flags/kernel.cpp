@@ -85,6 +85,45 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
   case FF_OP_FEQ:    FCMP("feq.s", cmp, fa, fb);    res = cmp; break;
   case FF_OP_FLT:    FCMP("flt.s", cmp, fa, fb);    res = cmp; break;
   case FF_OP_FLE:    FCMP("fle.s", cmp, fa, fb);    res = cmp; break;
+  case FF_OP_OVERLAP_FMA: {
+    float one = mv_w_x(0x3f800000);   // 1.0f
+    float tiny = mv_w_x(0x2f800000);  // 2^-32 (inexact when added to 1.0)
+    float zero = mv_w_x(0x00000000);  // 0.0f
+    float inf = mv_w_x(0x7f800000);   // +inf
+    float huge = mv_w_x(0x7f7fffff);  // FLT_MAX (overflows when * 2)
+    float two = mv_w_x(0x40000000);   // 2.0f
+    float r0, r1, r2, r3, r4;
+    long f1 = 0, f2 = 0;
+    __asm__ volatile(
+        "fmadd.s %0, %4, %4, %5, rne\n\t"   // NX (0x01)
+        "fmadd.s %1, %6, %7, %4, rne\n\t"   // NV (0x10): 0 * inf + 1
+        "fmadd.s %2, %8, %9, %4, rne\n\t"   // OF|NX (0x05): FLT_MAX * 2 + 1
+        "fmadd.s %3, %4, %9, %9, rne\n\t"   // exact (0x00): 1 * 2 + 2
+        "csrr %10, fflags\n\t"
+        : "=&f"(r0), "=&f"(r1), "=&f"(r2), "=&f"(r3),
+          "+f"(one), "+f"(tiny), "+f"(zero), "+f"(inf), "+f"(huge), "+f"(two),
+          "=r"(f1));
+    __asm__ volatile(
+        "csrw fflags, zero\n\t"
+        "fmadd.s %0, %1, %1, %2, rne\n\t"   // NX (0x01) after clear
+        : "=f"(r4) : "f"(one), "f"(tiny));
+    __asm__ volatile("csrr %0, fflags" : "=r"(f2));
+    // Heterogeneous-latency overlap: long-latency fdiv.s (DZ=0x08) followed by
+    // short-latency fadd.s (NX=0x01) finishing out of order before csrr fflags.
+    float q0, q1;
+    long f3 = 0;
+    __asm__ volatile(
+        "csrw fflags, zero\n\t"
+        "fdiv.s %0, %2, %3\n\t"             // DZ (0x08): 1.0 / 0.0
+        "fadd.s %1, %2, %4, rne\n\t"        // NX (0x01): 1.0 + 2^-32
+        "csrr %5, fflags\n\t"
+        : "=&f"(q0), "=&f"(q1), "+f"(one), "+f"(zero), "+f"(tiny), "=r"(f3));
+    (void)r0; (void)r1; (void)r2; (void)r3; (void)r4; (void)q0; (void)q1;
+    res = ((uint32_t)f1 << 16) | ((uint32_t)f2 << 8) | (uint32_t)f3;
+    dst[i].result = res;
+    dst[i].fflags = (uint32_t)f3;
+    return;
+  }
 #if __riscv_xlen == 64
   default: {
     double da = mv_d_x(src[i].a);

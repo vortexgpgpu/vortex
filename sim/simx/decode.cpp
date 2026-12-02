@@ -932,18 +932,22 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         }
         // mstatus gates the decode of the warp's next instructions
         instr->set_wstall(imm12 == VX_CSR_MSTATUS);
-        uint8_t fcsr_regs = 0;
+        uint8_t fcsr_rd = 0;
+        uint8_t fcsr_wr = 0;
         if (imm12 == VX_CSR_FFLAGS || imm12 == VX_CSR_FCSR) {
-          fcsr_regs |= Instr::FCSR_FFLAGS;
+          fcsr_rd |= Instr::FCSR_FFLAGS | Instr::FCSR_FFLAGS_ACC;
+          fcsr_wr |= Instr::FCSR_FFLAGS;
         }
         if (imm12 == VX_CSR_FRM || imm12 == VX_CSR_FCSR) {
-          fcsr_regs |= Instr::FCSR_FRM;
+          fcsr_rd |= Instr::FCSR_FRM;
+          fcsr_wr |= Instr::FCSR_FRM;
         }
         if (imm12 == VX_CSR_MSTATUS || imm12 == VX_CSR_MTVEC || imm12 == VX_CSR_MEPC
          || imm12 == VX_CSR_MCAUSE) {
-          fcsr_regs |= Instr::TRAP_CSRS;
+          fcsr_rd |= Instr::TRAP_CSRS;
+          fcsr_wr |= Instr::TRAP_CSRS;
         }
-        instr->set_fcsr_use(fcsr_regs, csr_write ? fcsr_regs : 0);
+        instr->set_fcsr_use(fcsr_rd, csr_write ? fcsr_wr : 0);
       }
       if (funct3 < 5) {
         instr->set_src_reg(0, rs1, RegType::Integer);
@@ -967,8 +971,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
   case Opcode::FCI: {
     instr->set_fu_type(FUType::FPU);
     instr->set_args(IntrFpuArgs{funct3, rs2, (funct7 & 0x1), ((funct7 & 0x3) == 0x2)});
-    // Most FP ops raise exception flags; a dynamic rounding mode reads frm.
-    uint8_t frm_rd = (funct3 == 0x7) ? Instr::FCSR_FRM : 0;
+    // Most FP ops accumulate exception flags and wait for an in-flight
+    // fflags CSR write; a dynamic rounding mode also reads frm.
+    uint8_t frm_rd = ((funct3 == 0x7) ? Instr::FCSR_FRM : 0) | Instr::FCSR_FFLAGS;
     {
       uint32_t fmt = funct7 & 0x3;
       uint32_t group = funct7 >> 2;
@@ -985,7 +990,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x04: // RV32F: FSUB.S
     case 0x05: // RV32D: FSUB.D
@@ -993,7 +998,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x08: // RV32F: FMUL.S
     case 0x09: // RV32D: FMUL.D
@@ -1001,7 +1006,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x10: // RV32F: FSGNJ.S, FSGNJN.S, FSGNJX.S
     case 0x11: // RV32D: FSGNJ.D, FSGNJN.D, FSGNJX.D
@@ -1016,7 +1021,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(0, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(Instr::FCSR_FFLAGS, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x0c: // RV32F: FDIV.S
     case 0x0d: // RV32D: FDIV.D
@@ -1024,7 +1029,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x20: // FCVT.S.D, FCVT.S.H
     case 0x21: // FCVT.D.S, FCVT.D.H
@@ -1039,7 +1044,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_op_type(FpuType::F2F);
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
     } break;
 #ifdef VX_CFG_EXT_ZFHMIN_ENABLE
     case 0x72: // FMV.X.H
@@ -1064,7 +1069,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_op_type(FpuType::FSQRT);
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x50: // FLE.S, FLT.S, FEQ.S
     case 0x51: // FLE.D, FLT.D, FEQ.D
@@ -1072,7 +1077,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Integer);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(0, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(Instr::FCSR_FFLAGS, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x60: // FCVT.W.S, FCVT.WU.S, FCVT.L.S, FCVT.LU.S
     case 0x61: // FCVT.W.D, FCVT.WU.D, FCVT.L.D, FCVT.LU.D
@@ -1085,7 +1090,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Integer);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::None);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x68: // FCVT.S.W, FCVT.S.WU, FCVT.S.L, FCVT.S.LU
     case 0x69: // FCVT.D.W, FCVT.D.WU, FCVT.D.L, FCVT.D.LU
@@ -1098,7 +1103,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Integer);
       instr->set_src_reg(1, rs2, RegType::None);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x70: // FCLASS.S, FMV.X.S
     case 0x71: // FCLASS.D, FMV.X.D
@@ -1138,7 +1143,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     instr->set_src_reg(0, rs1, RegType::Float);
     instr->set_src_reg(1, rs2, RegType::Float);
     instr->set_src_reg(2, rs3, RegType::Float);
-    instr->set_fcsr_use((funct3 == 0x7) ? Instr::FCSR_FRM : 0, Instr::FCSR_FFLAGS);
+    instr->set_fcsr_use(((funct3 == 0x7) ? Instr::FCSR_FRM : 0) | Instr::FCSR_FFLAGS, Instr::FCSR_FFLAGS_ACC);
   } break;
   case Opcode::EXT1: {
     switch (funct7) {
