@@ -46,7 +46,7 @@ TOP := foldsim_afu
 # flow generates for the manifest (hw/syn/foldsim's kernel_srcs.f, folded
 # memory ports' threaded endpoint included).
 KERNEL_SRCS := $(WORK_DIR)/kernel_srcs.f
-RTL_SRCS := $(SRC_DIR)/xilinx_fp_models.sv -f $(KERNEL_SRCS)
+RTL_SRCS := $(SRC_DIR)/verilator.vlt $(SRC_DIR)/xilinx_fp_models.sv -f $(KERNEL_SRCS)
 SRCS := $(FOLDSIM_SHELL)/emul/foldsim_emul.cpp $(DPI_DIR)/dpi_float.cpp $(DPI_DIR)/dpi_util.cpp \
         $(SW_COMMON_DIR)/softfloat_ext.cpp $(SW_COMMON_DIR)/rvfloats.cpp
 

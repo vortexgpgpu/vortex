@@ -40,12 +40,10 @@ package xilinx_fp_model_pkg;
   function automatic logic [31:0] ftz_out(input logic [31:0] x);
     return (x[30:23] == 8'h0) ? {x[31], 31'h0} : x;
   endfunction
-  // the sign does not decide a denormal
-  /* verilator lint_off UNUSEDSIGNAL */
-  function automatic logic is_denormal(input logic [31:0] x);
-    return (x[30:23] == 8'h0) && (x[22:0] != 23'h0);
+  // a denormal magnitude: the sign does not decide it
+  function automatic logic is_denormal(input logic [30:0] m);
+    return (m[30:23] == 8'h0) && (m[22:0] != 23'h0);
   endfunction
-  /* verilator lint_on UNUSEDSIGNAL */
   function automatic logic [63:0] box(input logic [31:0] x);
     return {32'hffffffff, x};
   endfunction
@@ -55,12 +53,9 @@ package xilinx_fp_model_pkg;
   function automatic logic [63:0] ftz_out64(input logic [63:0] x);
     return (x[62:52] == 11'h0) ? {x[63], 63'h0} : x;
   endfunction
-  // the sign does not decide a denormal
-  /* verilator lint_off UNUSEDSIGNAL */
-  function automatic logic is_denormal64(input logic [63:0] x);
-    return (x[62:52] == 11'h0) && (x[51:0] != 52'h0);
+  function automatic logic is_denormal64(input logic [62:0] m);
+    return (m[62:52] == 11'h0) && (m[51:0] != 52'h0);
   endfunction
-  /* verilator lint_on UNUSEDSIGNAL */
 endpackage
 
 // The cores' pipeline: `D` bits taken on aclk with aclken high, given LATENCY
@@ -99,16 +94,13 @@ module xil_fma (
   output wire [2:0]  m_axis_result_tuser   // underflow, overflow, invalid
 );
   import xilinx_fp_model_pkg::*;
-  // the DPI call returns a 64-bit result and every flag; a core uses its own part
-  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] r;
   logic [4:0] f;
-  /* verilator lint_on UNUSEDSIGNAL */
   always @(*) begin
     dpi_fmadd(1'b1, 0, box(ftz_in(s_axis_a_tdata)), box(ftz_in(s_axis_b_tdata)),
               box(ftz_in(s_axis_c_tdata)), 3'b000, r, f);
   end
-  wire tiny = is_denormal(r[31:0]);
+  wire tiny = is_denormal(r[30:0]);
   // tuser = {invalid, overflow, underflow}; fflags = {NV, DZ, OF, UF, NX}.
   xilinx_fp_model_pipe #(.LATENCY(16), .D(1 + 32 + 3)) pipe (
     .aclk(aclk), .aclken(aclken),
@@ -128,15 +120,12 @@ module xil_fdiv (
   output wire [3:0]  m_axis_result_tuser   // underflow, overflow, invalid, divide by zero
 );
   import xilinx_fp_model_pkg::*;
-  // the DPI call returns a 64-bit result and every flag; a core uses its own part
-  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] r;
   logic [4:0] f;
-  /* verilator lint_on UNUSEDSIGNAL */
   always @(*) begin
     dpi_fdiv(1'b1, 0, box(ftz_in(s_axis_a_tdata)), box(ftz_in(s_axis_b_tdata)), 3'b000, r, f);
   end
-  wire tiny = is_denormal(r[31:0]);
+  wire tiny = is_denormal(r[30:0]);
   // tuser = {divide by zero, invalid, overflow, underflow}.
   xilinx_fp_model_pipe #(.LATENCY(28), .D(1 + 32 + 4)) pipe (
     .aclk(aclk), .aclken(aclken),
@@ -154,11 +143,8 @@ module xil_fsqrt (
   output wire [0:0]  m_axis_result_tuser   // invalid
 );
   import xilinx_fp_model_pkg::*;
-  // the DPI call returns a 64-bit result and every flag; a core uses its own part
-  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] r;
   logic [4:0] f;
-  /* verilator lint_on UNUSEDSIGNAL */
   always @(*) begin
     dpi_fsqrt(1'b1, 0, box(ftz_in(s_axis_a_tdata)), 3'b000, r, f);
   end
@@ -182,16 +168,13 @@ module xil_fma64 (
   output wire [2:0]  m_axis_result_tuser   // underflow, overflow, invalid
 );
   import xilinx_fp_model_pkg::*;
-  // the DPI call returns a 64-bit result and every flag; a core uses its own part
-  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] r;
   logic [4:0] f;
-  /* verilator lint_on UNUSEDSIGNAL */
   always @(*) begin
     dpi_fmadd(1'b1, 1, ftz_in64(s_axis_a_tdata), ftz_in64(s_axis_b_tdata),
               ftz_in64(s_axis_c_tdata), 3'b000, r, f);
   end
-  wire tiny = is_denormal64(r);
+  wire tiny = is_denormal64(r[62:0]);
   xilinx_fp_model_pipe #(.LATENCY(26), .D(1 + 64 + 3)) pipe (
     .aclk(aclk), .aclken(aclken),
     .d({s_axis_a_tvalid & s_axis_b_tvalid & s_axis_c_tvalid, ftz_out64(r), f[4], f[2], f[1] | tiny}),
@@ -210,15 +193,12 @@ module xil_fdiv64 (
   output wire [3:0]  m_axis_result_tuser   // underflow, overflow, invalid, divide by zero
 );
   import xilinx_fp_model_pkg::*;
-  // the DPI call returns a 64-bit result and every flag; a core uses its own part
-  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] r;
   logic [4:0] f;
-  /* verilator lint_on UNUSEDSIGNAL */
   always @(*) begin
     dpi_fdiv(1'b1, 1, ftz_in64(s_axis_a_tdata), ftz_in64(s_axis_b_tdata), 3'b000, r, f);
   end
-  wire tiny = is_denormal64(r);
+  wire tiny = is_denormal64(r[62:0]);
   xilinx_fp_model_pipe #(.LATENCY(57), .D(1 + 64 + 4)) pipe (
     .aclk(aclk), .aclken(aclken),
     .d({s_axis_a_tvalid & s_axis_b_tvalid, ftz_out64(r), f[3], f[4], f[2], f[1] | tiny}),
@@ -235,11 +215,8 @@ module xil_fsqrt64 (
   output wire [0:0]  m_axis_result_tuser   // invalid
 );
   import xilinx_fp_model_pkg::*;
-  // the DPI call returns a 64-bit result and every flag; a core uses its own part
-  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] r;
   logic [4:0] f;
-  /* verilator lint_on UNUSEDSIGNAL */
   always @(*) begin
     dpi_fsqrt(1'b1, 1, ftz_in64(s_axis_a_tdata), 3'b000, r, f);
   end
@@ -260,11 +237,8 @@ module xil_fmul (
   output wire [31:0] m_axis_result_tdata
 );
   import xilinx_fp_model_pkg::*;
-  // the DPI call returns a 64-bit result and every flag; a core uses its own part
-  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] r;
   logic [4:0] f;
-  /* verilator lint_on UNUSEDSIGNAL */
   always @(*) begin
     dpi_fmul(1'b1, 0, box(ftz_in(s_axis_a_tdata)), box(ftz_in(s_axis_b_tdata)), 3'b000, r, f);
   end
@@ -282,18 +256,13 @@ module xil_fadd (
   input  wire        s_axis_b_tvalid,
   input  wire [31:0] s_axis_b_tdata,
   input  wire        s_axis_operation_tvalid,
-  /* verilator lint_off UNUSEDSIGNAL */ // the core reads bit 0 (add or subtract)
   input  wire [7:0]  s_axis_operation_tdata,
-  /* verilator lint_on UNUSEDSIGNAL */
   output wire        m_axis_result_tvalid,
   output wire [31:0] m_axis_result_tdata
 );
   import xilinx_fp_model_pkg::*;
-  // the DPI call returns a 64-bit result and every flag; a core uses its own part
-  /* verilator lint_off UNUSEDSIGNAL */
   logic [63:0] r;
   logic [4:0] f;
-  /* verilator lint_on UNUSEDSIGNAL */
   // Operation bit 0: subtract.
   always @(*) begin
     if (s_axis_operation_tdata[0])
