@@ -24,6 +24,8 @@ Hardware extensions and fixes therefore attach at the pipeline's extension point
 
 The interfaces between these stages (`VX_schedule_if`, `VX_dispatch_if`, `VX_commit_if`, the `*_sched_if` family) and the packets they carry in `VX_gpu_pkg` are part of the shared pipeline, including the packet-contiguity contract: an execution unit's dispatch port receives an instruction's packets back to back ([microarchitecture.md](../../designs/microarchitecture.md#vortex-pipelinedatapath)).
 
+[`ci/check_pipeline_isolation.sh`](../../../ci/check_pipeline_isolation.sh) lists every extension knob (`VX_CFG_EXT_*_ENABLE` and the flags derived from them) that appears in these RTL files and SimX models.
+
 The units every configuration shares behind dispatch (ALU, FPU, LSU, SFU, CSR, warp control, the caches and the memory interconnect) are **shared units**. An extension uses their existing ports. A change to a shared unit made for an extension follows the same rules as a change to a shared stage.
 
 ## Extension points
