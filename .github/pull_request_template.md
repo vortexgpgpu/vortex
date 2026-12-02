@@ -23,7 +23,13 @@ changed with it -->
 | synthesis (`fpga_gate` / `asic_gate`) | run / not run / n/a | |
 | XLEN 64 build | run / not run | |
 
-A `not run` is not a pass. Say why it was not run.
+A `not run` is not a pass. Say why it was not run. The minimum per kind of change is the evidence matrix in [docs/guidelines/shared/evidence.md](../docs/guidelines/shared/evidence.md#what-to-run).
+
+**Self-check:** `ci/precheck.sh` ran clean: yes / no <!-- layering, style on added lines, change-impact class -->
+
+**Departures from SHOULD rules:** none <!-- rule ID and the one-line reason, e.g. "V-STY-3: generated port list" -->
+
+**Design note:** n/a <!-- link, for a new unit, a shared-stage hook, a V-ISO-6 change, a new ISA extension or a cross-subsystem change -->
 
 - [ ] No test silenced (`known_issue:`, wider tolerance, smaller args, removed case) without a root-cause plan.
 - [ ] Golden data changed only through its update command, named in the commit message.

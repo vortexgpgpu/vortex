@@ -51,7 +51,7 @@ echo "Vortex Regression Test: XLEN=$XLEN"
 "@VORTEX_HOME@/ci/check_config_boundary.sh"
 
 # Enforce the sw/ ↔ sim/+hw/ bidirectional isolation boundary.
-# See AGENTS.md §6 and docs/coding_guidelines_cpp.md §8.
+# See docs/guidelines/shared/layering.md (X-LAY-1, X-LAY-3).
 "@VORTEX_HOME@/ci/check_sw_sim_boundary.sh"
 
 # Enforce the SimX threading boundary: model code carries no threading

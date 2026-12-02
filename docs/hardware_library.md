@@ -1698,15 +1698,15 @@ Modules for clock management, reset distribution, and edge detection.
 
 | Port | Direction | Width | Description |
 |------|-----------|-------|-------------|
-| `clk` | input | 1 | Input clock |
-| `enable` | input | 1 | Gate enable |
+| `clk_in` | input | 1 | Free-running source clock |
+| `en` | input | 1 | Active-high gate enable |
 | `clk_out` | output | 1 | Gated clock |
 
 **Features:**
 - Glitch-free output using a transparent latch
 - Latch is transparent while clock is low, capturing enable
 - Gated clock output is AND of latched enable and input clock
-- Essential for dynamic power reduction in large designs
+- Use only under the clock-gating rules ([clocks_resets_power.md](guidelines/verilog/clocks_resets_power.md), V-CRP-7 and V-CRP-8): on FPGA it needs the flow's gated-clock conversion
 
 ---
 

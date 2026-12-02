@@ -15,7 +15,7 @@
 # sw/common/ is the shared escape hatch — vortex-internal, never
 # installed, accessible from all four layers.
 #
-# See AGENTS.md §6 and docs/coding_guidelines_cpp.md §8.
+# See docs/guidelines/shared/layering.md (X-LAY-1, X-LAY-3).
 
 set -euo pipefail
 
@@ -136,7 +136,7 @@ fi
 
 if [ "$fail" -ne 0 ]; then
     echo "sw/ ↔ sim/+hw/ boundary check FAILED — see violations above." >&2
-    echo "See AGENTS.md §6 and docs/coding_guidelines_cpp.md §8." >&2
+    echo "See docs/guidelines/shared/layering.md (X-LAY-1, X-LAY-3)." >&2
     exit 1
 fi
 

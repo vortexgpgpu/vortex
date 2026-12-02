@@ -19,8 +19,8 @@ This is the canonical entry point for **both human contributors and AI coding ag
 - [docs/hardware_library.md](docs/hardware_library.md) — `hw/rtl/libs/` reference
 
 ### Coding conventions
-- [docs/coding_guidelines_cpp.md](docs/coding_guidelines_cpp.md) — C++ style
-- [docs/coding_guidelines_verilog.md](docs/coding_guidelines_verilog.md) — Verilog/SystemVerilog style
+- [docs/guidelines/](docs/guidelines/README.md) — the rule set: [principles](docs/guidelines/principles.md), [hard rules](docs/guidelines/hard_rules.md) and per-topic modules (shared, Verilog, C++). Rules are cited by ID (`V-IF-2`, `C-SIM-1`, …)
+- [docs/coding_guidelines_cpp.md](docs/coding_guidelines_cpp.md), [docs/coding_guidelines_verilog.md](docs/coding_guidelines_verilog.md) — section indexes into the modules
 
 ### Simulation & test
 - [docs/simobject.md](docs/simobject.md) — SimX framework: units, ports, timing rules, library units
@@ -64,9 +64,9 @@ See [docs/install_vortex.md](docs/install_vortex.md) for the full recipe. The no
 
 See [docs/bug_fixes.md](docs/bug_fixes.md) for the full rationale and examples. The rules:
 
-- **Fix root causes, not symptoms.** Diagnose before patching.
+- **Fix root causes, not symptoms** (B-1). Diagnose before patching.
 - **Don't paper over upstream regressions** or mask bugs with fallback paths and suppressed warnings.
-- **A perf, area or timing regression is fixed in the commit that caused it,** or justified on that commit's terms with proof that the cost is inherent; never by improving another part of the system. Attribute every regressed case to a commit before writing any fix (docs/bug_fixes.md §6).
+- **A perf, area or timing regression is fixed in the commit that caused it** (B-3), or justified on that commit's terms with proof that the cost is inherent; never by improving another part of the system. Attribute every regressed case to a commit before writing any fix (docs/bug_fixes.md §6).
 - **Don't add legacy API compatibility or fallback code** unless it is explicitly required for the change.
 - **If a patch is genuinely unavoidable** (e.g. blocked by an external dep), label it as a patch explicitly *in the commit message* and pair it with a follow-up to do the proper fix.
 
@@ -88,11 +88,9 @@ See [docs/testing.md](docs/testing.md) and [docs/debugging.md](docs/debugging.md
 - **Keep smoke/regression runs lean.** Don't enable debug or perf collection unless the run is explicitly for debug or measurement.
 - **RTL coverage path is `xrt`, not `rtlsim`.** When discussing or planning RTL verification, `xrt` is the canonical path — `rtlsim` bypasses the AFU surface. `rtlsim` remains useful for fast iteration on processor RTL; `xrt` is what proves the full integration.
 - **`ci/regression.sh` is the canonical source of tested configurations.** Use it to discover supported parameter combinations before inventing ad hoc ones.
-- **Perf-regression baselines (`ci/baselines/perf/*.json`) are golden data — never hand-edit them, and never "fix" a red perf gate by bumping the number.** They are regenerated only by `pytest ci -m perf_gate --update-baselines` (a human-run, reviewed step), and CI must never pass that flag. A `perf_gate` failure means real cycles moved: root-cause it, or — if the change is intended — regenerate the baseline so the diff shows the perf delta for review. Same rule as image goldens and `known_issue:`.
-- **Synthesis baselines (`ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/*.json`) are golden data under the same rule** — never hand-edited, regenerated only by a human running `ci/fpga_gate.py --update-baseline` / `ci/asic_gate.py --update-baseline` / `ci/logic_gate.py --update-baseline`, never by CI. A red `fpga_gate`/`asic_gate` means real Fmax or area moved; a red `logic_gate` means a unit got deeper or the design's area grew past 5 %, and its reasons name the unit or the resource (`beacon_area.txt` has the area by unit and each memory's placement). Note the two gates measure the *same* `hw/unittest/*/VX_*_top.sv` wrappers through different flows, so a divergence between them is a finding, not noise — keep `hw/syn/{xilinx,yosys}/dut/catalog.mk` in step when you add or rename a DUT. See [docs/designs/continuous_integration.md §3.5](docs/designs/continuous_integration.md).
-- **Beacon first for any RTL change that can move timing; synthesis only to confirm.** A change to a pipeline, arbiter, queue, interface or datapath can add logic levels that only the nightly `fpga_gate` would find, hours later. Beacon finds them in minutes, so iterate on it, not on Vivado or Yosys: run `ci/logic_gate.py -b <dut> --against-rev HEAD` after each edit (the parent's reference is built once, under `.beacon_ref/`; `--tool beacon_asic` for the ASIC flow, which alone elaborates the STD FPU and the ASIC multiplier), and fix what `<build>/beacon_diff.txt` reports until nothing fails (`beacon paths` shows a deep unit's paths op by op). Run synthesis once per change, on the DUTs whose depth moved, and feed the result back with `beacon validate`. A change to the cluster, socket, L2 or anything only the whole GPU assembles also runs the `gpu` group (`ci/logic_gate.py -b gpu -j 1`, ~30 min and ~95 GB per build). A unit that gets deeper is fixed or, if intended, re-recorded with the reason in the commit message. `beacon_diff.txt` also lists each resource of the design (LUT, FF, distributed and block RAM, DSP) and the units whose area moved, so a memory that leaves block RAM shows in minutes. Beacon does not see wires, placement or congestion; a change that moves those still needs synthesis. See [Beacon's docs/beacon.md §6.3](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md).
-- **`logic_gate` runs with `perf_gate`, and is treated the same way.** CI plans its cell whenever it plans perf_gate's rtlsim cells (every pull request, every push that touches the RTL or the config): perf_gate guards cycles, logic_gate guards logic depth and area. A red logic_gate means a unit got deeper, the design grew, or a harness changed what it ties off; fix it, or re-record with `ci/logic_gate.py --update-baseline` (and `--tool beacon_asic`) on the final tree, with the reason in the commit message. On a pull request the cell also compares every build with the merge base, so a re-record there must run with `--against-rev $(git merge-base HEAD origin/master)`: that writes the accepted regressions into the baseline, and the baseline diff is their review. A change of CIRCT or foldsim reads `STALE` and needs the same re-record.
-- **SimX is the RTL's timing model — keep them in lockstep.** Any change that moves RTL cycles (pipeline structure, arbitration, queue depths, cache/memory behavior) must land together with the matching SimX timing-model update, and vice-versa. The `model_parity` CI gate enforces this: a `check: model_parity` case (`ci/testcases/core.yaml` + per-extension parity categories) runs the same app/args/configs on simx and rtlsim and asserts exact retired-instruction match plus cycle agreement within the case tolerance (default 5%). Never widen a tolerance to absorb a divergence — model the behavior. When adding a hardware feature, add or extend a parity case that exercises it.
+- **Golden data** (perf, synthesis and Beacon baselines, reference images) is regenerated only by its update command, run by a human, never hand-edited (X-EV-1); a red gate means real cycles, Fmax or area moved — root-cause it ([B-3](docs/bug_fixes.md#6-performance-and-area-regressions)). See [shared/evidence.md](docs/guidelines/shared/evidence.md).
+- **Beacon first for RTL that can move timing; synthesis only to confirm** (X-EV-4): `ci/logic_gate.py -b <dut> --against-rev HEAD` after each edit; a red `logic_gate` is a regression: fixed, or proven inherent per B-3 before a human re-records it (X-EV-5). Recipes: [continuous_integration.md §3.5](docs/designs/continuous_integration.md), [Beacon's docs/beacon.md §6.3](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md).
+- **SimX is the RTL's timing model — keep them in lockstep** (X-EV-3, C-SIM-3): a cycle-moving change on either side lands with the other, and a `model_parity` case (`ci/testcases/core.yaml` + per-extension parity categories) shows it. Never widen a parity tolerance to absorb a divergence.
 - **When RTL debugging stalls, switch to the SimX-as-oracle pattern.** For numerical bugs, deep pipeline races, or any failure mode where rtlsim is "close but wrong": (1) build/extend the SimX C++ model so it mirrors the *new* RTL architecture and gets to PASS; (2) add matching trace dumps to both SimX and RTL (cycle, FU events, SRAM addresses+data, hazards) — same CSV format on both sides; (3) diff trace files — the first divergence is the bug. Don't keep guessing from output values; localize via trace diff. See [docs/debugging.md](docs/debugging.md#simx-as-oracle-for-rtl-debug).
 
 ### Smoke tests
@@ -137,7 +135,7 @@ python3 ci/roofline.py --app=sgemm --driver=simx --args="-n128" --flops=4194304 
 
 ## 5. Design & Architecture Rules
 
-- **Align with mainstream CUDA, HIP, OpenCL, and Vulkan API and driver stacks.** For any design question — driver surface, command-processor model, memory model, scheduling — pick the solution those stacks would use. This keeps Vortex's externals familiar to mainstream software and avoids one-off abstractions.
+- **Principles** ([docs/guidelines/principles.md](docs/guidelines/principles.md)): area first, then performance; align with mainstream GPUs (NVIDIA first) and the CUDA, HIP, OpenCL and Vulkan stacks; isolation; SimX and RTL as one design; evidence over argument; root cause; simplicity; correctness in every configuration.
 
 - **Vivado floating-point IP latency is an Fmax knob, and it is already at its maximum.**
   - `hw/scripts/xilinx_ip_gen.tcl` sets each `floating_point` IP's `C_Latency`. More cycles means more internal pipelining, up to a per-operation maximum; Vivado rejects any value above it.
@@ -145,24 +143,20 @@ python3 ci/roofline.py --app=sgemm --driver=simx --args="-n128" --flops=4194304 
   - A change must move together: `C_Latency`, the matching `VX_CFG_*_LATENCY` in `VX_config.toml` (checked by the `STATIC_ASSERT`s in `hw/rtl/fpu/VX_f*_unit.sv`), and the SimX timing that reads it.
   - This applies only to `FPU_TYPE_DSP`. The STD FPU's div/sqrt latency is fixed by its SRT stage count, and only its FMA latency is configurable.
 
-- **Pipeline isolation: extensions attach at the extension points, never inside the shared pipeline.** Every configuration builds the same scheduler, fetch, ibuffer, issue, scoreboard, operand collection, dispatch and commit stages, so a change there is paid by all of them in logic depth, area, verification and the cost of every later change. New hardware attaches as an execution unit behind dispatch, at decode, through the uop sequencer, or through the existing scheduler hooks. A feature, or a fix for another unit's bug, that edits a shared stage or adds a stage needs a measured gain that the best isolated design cannot reach, knob-off identity and the maintainer's approval in the pull request. See [docs/coding_guidelines_verilog.md §13](docs/coding_guidelines_verilog.md#13-pipeline-isolation); the change-impact classifier raises such a change to R3.
+- **Pipeline isolation** ([V-ISO-1…6](docs/guidelines/verilog/pipeline_isolation.md)): extensions attach at the extension points (an execution unit behind dispatch, decode, the uop sequencer, the existing scheduler hooks, memory), never inside the shared pipeline; anything else needs the V-ISO-6 justification and the maintainer's approval. The change-impact classifier raises such a change to R3.
 
-- **SimX Cardinal Rule — units communicate *only* through their ports and event links.** A `SimObject` may observe or mutate another unit's state *only* via its own bound `SimPortIn`/`SimPortOut` ports (`MemReq`/`MemRsp`, results, credits, …) or a `SimEventLink`. **Never reach across the ownership hierarchy** to touch another unit directly (`core_->processor()->memsim()`, `parent()->child()->field`, a leaf unit grabbing the global `Memory`). See [docs/simobject.md](docs/simobject.md#the-cardinal-rule).
+- **SimX Cardinal Rule** ([C-SIM-1](docs/guidelines/cpp/simx_modelling.md)): units communicate only through their ports and event links; never reach across the ownership hierarchy.
 
 ---
 
 ## 6. Coding Conventions
 
-See [docs/coding_guidelines_cpp.md](docs/coding_guidelines_cpp.md) and [docs/coding_guidelines_verilog.md](docs/coding_guidelines_verilog.md) for full style. Cross-cutting comment rules:
+The rules are in [docs/guidelines/](docs/guidelines/README.md); the ones contributors trip over most:
 
-- **`sw/{kernel,runtime}/` and `sim/`/`hw/` are bidirectionally isolated.** Source files under `sw/kernel/` and `sw/runtime/` MUST NOT reference anything in `hw/*` or `sim/*`. Equally, source files under `sim/*` and `hw/*` MUST NOT reference anything in `sw/kernel/` or `sw/runtime/`. If the layers genuinely need to share host-side helper code or an on-wire ABI definition, put it in `sw/common/` — vortex-internal, never installed, accessible from all four layers. Enforced by [ci/check_sw_sim_boundary.sh](ci/check_sw_sim_boundary.sh).
-- **Default to no comment.** Add one only when the *why* is non-obvious — a hidden constraint, a subtle invariant, a workaround for a specific bug, a surprising behavior.
-- **Comments explain *why*, not *what*.** Well-named identifiers carry the *what*.
-- **Never reference the current task, PR, caller, issue number, or fix.** Those belong in the commit message and rot in code. Don't write `// used by foo()`, `// added for the X flow`, `// handles issue #123`.
-- **`RTL_PKGS` is for `VX_*_pkg.sv` only.** Verilog interfaces are illegal there. If an interface isn't being discovered, fix it via include paths or file naming — not by stuffing it into `RTL_PKGS`.
+- **Layering** (X-LAY-1, X-LAY-3): `sw/{kernel,runtime}` and `sim/`, `hw/` never reference each other; shared ABI goes in `sw/common/`. Enforced by [ci/check_sw_sim_boundary.sh](ci/check_sw_sim_boundary.sh).
+- **Comments** ([X-CMT-1, X-CMT-2](docs/guidelines/shared/comments_naming.md)): default to no comment; never name a task, PR, issue, phase or fix, or the other layer's internals; no `// removed code` breadcrumbs.
+- **`RTL_PKGS` is for `VX_*_pkg.sv` only** (X-LAY-4).
 - **Library RTL defaults to `TRACING_OFF`.** Modules under `hw/rtl/libs/` are excluded from VCD by default to keep waveform size manageable. Toggle per-file with `TRACING_ON`/`TRACING_OFF`, or globally with `CONFIGS="-DTRACING_ALL"`.
-- **No multi-paragraph docstrings or multi-line block comments** for trivial code. One short line is the ceiling unless the logic genuinely needs more.
-- **No `// removed code` or stale-rename breadcrumbs.** If something is unused, delete it.
 
 ---
 
@@ -170,7 +164,7 @@ See [docs/coding_guidelines_cpp.md](docs/coding_guidelines_cpp.md) and [docs/cod
 
 This file is versioned alongside the code and evolves with it. Both humans and agents are expected to update it:
 
-- **Add a rule** when you discover a footgun the next contributor will hit. Include the *why*.
+- **Add a rule** when you discover a footgun the next contributor will hit. Include the *why*. Coding rules go in their module under [docs/guidelines/](docs/guidelines/README.md#changing-a-rule), with an ID, a strength, a Why and a Check.
 - **Update or remove a rule** that's gone stale. A stale rule is worse than no rule.
 - **Don't duplicate** content from the topic docs in `docs/`. AGENTS.md links; the topic doc explains.
 - **Branch-specific addenda are forbidden.** No branch-local `AGENTS.md` variants: if a rule is general, promote it here; project-tracking details stay out of the repo docs.
