@@ -111,8 +111,9 @@ static int errors = 0;
 #define CHECK(cond, msg)                                            \
   do {                                                              \
     if (!(cond)) {                                                  \
-      if (errors < 20)                                              \
+      if (errors < 20) {                                            \
         std::cout << "cycle " << cycle << ": " << msg << std::endl; \
+      }                                                             \
       ++errors;                                                     \
     }                                                               \
   } while (0)

@@ -441,10 +441,11 @@ int main(int argc, char** argv) {
             uint32_t got_f = sim->fflags;
             if (got_r != (g.res & g.mask) || got_f != g.fflags) {
               ++per_op[g.op];
-              if (errors < 24)
+              if (errors < 24) {
                 printf("MISMATCH %-6s a=%016llx frm=%u : got res=%016llx ff=%02x  exp res=%016llx ff=%02x\n",
                        kOps[g.op].name, (unsigned long long)g.a, g.frm, (unsigned long long)got_r, got_f,
                        (unsigned long long)(g.res & g.mask), g.fflags);
+              }
               ++errors;
             }
             ++checked;

@@ -10,8 +10,9 @@
 #define RT_CHECK(_expr)                                      \
   do {                                                       \
     int _ret = _expr;                                        \
-    if (0 == _ret)                                           \
+    if (0 == _ret) {                                         \
       break;                                                 \
+    }                                                        \
     printf("Error: '%s' returned %d!\n", #_expr, (int)_ret); \
     cleanup();                                               \
     exit(-1);                                                \
