@@ -16,7 +16,7 @@
 # drift apart.
 
 schema: 1
-policy_version: 5
+policy_version: 6
 
 classes:
   R0: "No effect on what is built, run or enforced: prose, comments, whitespace."
@@ -43,7 +43,7 @@ path_rules:
 
   - id: normative-docs
     class: R1
-    paths: ["docs/designs/**", "AGENTS.md", "CLAUDE.md", ".agents/**", "docs/review/**", "docs/coding_guidelines_*.md", "docs/bug_fixes.md"]
+    paths: ["docs/designs/**", "AGENTS.md", "CLAUDE.md", ".agents/**", "docs/review/**", "docs/guidelines/**", "docs/coding_guidelines_*.md", "docs/bug_fixes.md"]
 
   - id: tests
     class: R1
@@ -178,7 +178,14 @@ detectors:
     paths: ["hw/rtl/core/VX_scheduler.sv", "hw/rtl/core/VX_warp_sched.sv", "hw/rtl/core/VX_warp_sched_ctx.sv", "hw/rtl/core/VX_split_join.sv", "hw/rtl/core/VX_ipdom_stack.sv", "hw/rtl/core/VX_cta_dispatch.sv", "hw/rtl/core/VX_fetch.sv", "hw/rtl/core/VX_decompressor.sv", "hw/rtl/core/VX_ibuffer.sv", "hw/rtl/core/VX_issue.sv", "hw/rtl/core/VX_issue_slice.sv", "hw/rtl/core/VX_scoreboard.sv", "hw/rtl/core/VX_scoreboard_table.sv", "hw/rtl/core/VX_operands.sv", "hw/rtl/core/VX_opc_unit.sv", "hw/rtl/core/VX_opc_gpr_bank.sv", "hw/rtl/core/VX_dispatcher.sv", "hw/rtl/core/VX_lane_dispatch.sv", "hw/rtl/core/VX_lane_gather.sv", "hw/rtl/core/VX_commit.sv", "hw/rtl/core/VX_commit_slice.sv", "hw/rtl/core/VX_frontend_slice.sv", "hw/rtl/core/VX_frontend_xbar.sv", "hw/rtl/core/VX_compute_slice.sv", "hw/rtl/core/VX_backend_slice.sv", "sim/simx/scheduler.*", "sim/simx/cta_dispatcher.*", "sim/simx/decompressor.*", "sim/simx/scoreboard.*", "sim/simx/operands.*", "sim/simx/opc_unit.*", "sim/simx/dispatcher.*", "sim/simx/core.*"]
     sv_ignore_macros: ["TRACE", "RUNTIME_ASSERT", "STATIC_ASSERT", "ASSERT", "UNUSED_VAR", "UNUSED_PARAM", "UNUSED_SPARAM", "UNUSED_PIN", "TRACE_ARRAY1D", "TRACE_ARRAY2D"]
     c_ignore_macros: ["DT", "DTN", "DTH", "DP", "DPN", "DPH", "assert", "__unused"]
-    why: "Every configuration builds the shared pipeline stages (coding_guidelines_verilog.md section 13), so a logic change there is paid by all of them in depth, area and verification. It lands only with the section 13.4 justification and the maintainer's approval; a fix of the stage's own bug is the usual exception."
+    why: "Every configuration builds the shared pipeline stages (docs/guidelines/verilog/pipeline_isolation.md), so a logic change there is paid by all of them in depth, area and verification. It lands only with the V-ISO-6 justification and the maintainer's approval; a fix of the stage's own bug is the usual exception."
+
+  - id: clocking
+    kind: code_tokens
+    class: R3
+    paths: ["hw/rtl/**"]
+    patterns: ['\b(negedge)\b', '\b(posedge\s+(?!(?:clk|ap_clk)\b)[A-Za-z_][\w.]*)', '\b(VX_clockgate)\b', '\b(always_latch)\b']
+    why: "A new clock, a gated clock, a latch, a negative edge or an asynchronous reset changes what every flow must time and verify (docs/guidelines/verilog/clocks_resets_power.md, V-CRP). Each one is rare and needs the clocking obligations (code-review-policy.md section 3)."
 
 # Evidence checks. They never raise above R2.
 evidence:

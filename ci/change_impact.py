@@ -291,7 +291,7 @@ def lint_policy(policy):
         eid = check_entry("detectors", entry, DETECTOR_KINDS)
         if isinstance(entry, dict):
             for key, kind in (("names", "sv_names"), ("patterns", "decoder_ops"),
-                              ("keys", "version_pins")):
+                              ("patterns", "code_tokens"), ("keys", "version_pins")):
                 if entry.get("kind") == kind and not isinstance(entry.get(key), list):
                     errors.append("detectors {}: {} needs a {} list".format(eid, kind, key))
             if entry.get("kind") == "make_surface" and not isinstance(entry.get("groups"), dict):
@@ -938,6 +938,25 @@ def detect_decoder_ops(diff, rule):
             parts.append(_listing("decodes new", new - old))
         if old - new:
             parts.append(_listing("no longer decodes", old - new))
+        if parts:
+            found.append({"path": c.path, "detail": "; ".join(parts)})
+    return found
+
+
+@detector("code_tokens")
+def detect_code_tokens(diff, rule):
+    """A construct (a regex token in the code, not its comments) added or removed."""
+    found = []
+    for c in diff.matching(rule["paths"]):
+        if diff.cosmetic(c):
+            continue
+        old = decoder_tokens(diff.old(c) or "", c.old_path, rule["patterns"])
+        new = decoder_tokens(diff.new(c) or "", c.path, rule["patterns"])
+        parts = []
+        if new - old:
+            parts.append(_listing("adds", new - old))
+        if old - new:
+            parts.append(_listing("removes", old - new))
         if parts:
             found.append({"path": c.path, "detail": "; ".join(parts)})
     return found
@@ -1650,7 +1669,7 @@ def detect_pipeline_stage(diff, rule):
             what, path = "shared pipeline stage logic changed", c.path
         found.append({"path": path,
                       "detail": what + ": needs the pipeline-isolation justification "
-                                "(coding_guidelines_verilog.md 13.4) or a fix of the stage's own bug"})
+                                "(V-ISO-6, docs/guidelines/verilog/pipeline_isolation.md) or a fix of the stage's own bug"})
     return found
 
 

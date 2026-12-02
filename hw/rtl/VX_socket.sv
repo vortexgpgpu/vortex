@@ -1130,18 +1130,6 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
     // Generate all cores
     for (genvar core_id = 0; core_id < `VX_CFG_SOCKET_SIZE; ++core_id) begin : g_cores
-        /*
-        wire core_clk;
-        wire core_clk_en = reset
-                        || per_core_kmu_bus_if[core_id].valid
-                        || per_core_dcr_bus_if[core_id].req_valid
-                        || per_core_busy[core_id];
-        VX_clockgate core_icg (
-            .clk_in (clk),
-            .en     (core_clk_en),
-            .clk_out(core_clk)
-        );*/
-
         VX_core #(
             .INSTANCE_ID (`SFORMATF(("%s-core%0d", INSTANCE_ID, core_id)))
         ) core (

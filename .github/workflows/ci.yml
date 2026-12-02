@@ -176,6 +176,29 @@ jobs:
         run: bash ci/check_simx_mt_boundary.sh
 
   # ---------------------------------------------------------------------------
+  # style — the mechanical style rules (docs/guidelines/verilog/style.md,
+  # cpp/style.md) on the lines a pull request adds. Report-only: it lists the
+  # findings and never fails, so reviews no longer spend rounds on layout.
+  # ---------------------------------------------------------------------------
+  style:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verilog style on added lines
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 ci/check_rtl_style.py --base "origin/$BASE_REF"
+      - name: C++ layout on added lines
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: bash ci/check_cpp_format.sh "origin/$BASE_REF"
+
+  # ---------------------------------------------------------------------------
   # change-impact — advisory R0..R3 class of the diff
   # (docs/review/code-review-policy.md). The classifier and its policy come from
   # the base revision, or from the default branch without a usable base. It
