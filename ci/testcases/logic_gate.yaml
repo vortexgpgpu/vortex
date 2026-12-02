@@ -132,6 +132,17 @@ builds:
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
   interfaces: VX_core
 
+# The same core with wide and matrix loads and stores: the packed-load uop
+# expander and the issue arbiter's hint for its unlocked uop sequences.
+- id: core_ldst
+  group: core
+  dut: core
+  clock_mhz: 300
+  configs: >-
+    -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
+    -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE
+  interfaces: VX_core
+
 # Warp-wide local memory with two LSU blocks: both pass engines, the
 # dual-port banks the read engine reads through, and the atomic logic.
 - id: lmem

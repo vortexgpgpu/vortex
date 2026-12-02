@@ -120,6 +120,17 @@ tests:
   app: raycast
   shape:
     threads: [4, 16]
+# Local-memory SGEMM with wide loads and stores (VX_CFG_EXT_LDST_WIDE_ENABLE):
+# each wide access issues as consecutive uops, which interleave with other
+# warps' at the issue arbiter.
+- id: sgemm2-wide
+  check: perf_gate
+  via: blackbox
+  app: sgemm2
+  args: -n64 -t4
+  configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE
+  shape:
+    threads: 16
 
 # ---------------------------------------------------------------------------
 # check: model_parity — SimX vs rtlsim, same app/args/configs on both drivers
