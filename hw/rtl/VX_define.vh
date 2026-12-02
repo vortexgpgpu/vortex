@@ -75,6 +75,12 @@
     `define EXT_GFX_ANY_ENABLED 0
 `endif
 
+// The warp-release hook (VX_sched_unlock_if) exists when an execution unit that
+// wstalls a warp at decode is built.
+`ifdef VX_CFG_EXT_RTU_ENABLE
+    `define VX_SCHED_UNLOCK_ENABLE
+`endif
+
 // Cluster-resident graphics units: RASTER and OM (and their caches) live at
 // cluster level; TEX, RTU and DXA are socket-resident.
 `ifdef VX_CFG_EXT_RASTER_ENABLE

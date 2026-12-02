@@ -47,6 +47,8 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
 
 `ifdef VX_CFG_EXT_RTU_ENABLE
     VX_rtu_bus_if.master    rtu_bus_if,
+`endif
+`ifdef VX_SCHED_UNLOCK_ENABLE
     VX_sched_unlock_if.master sched_unlock_if,
 `endif
 

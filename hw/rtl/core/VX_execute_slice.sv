@@ -68,6 +68,8 @@ import VX_tcu_pkg::*;
 `endif
 `ifdef VX_CFG_EXT_RTU_ENABLE
     VX_rtu_bus_if.master    rtu_bus_if,
+`endif
+`ifdef VX_SCHED_UNLOCK_ENABLE
     VX_sched_unlock_if.master sched_unlock_if,
 `endif
 
@@ -261,6 +263,8 @@ import VX_tcu_pkg::*;
     `endif
     `ifdef VX_CFG_EXT_RTU_ENABLE
         .rtu_bus_if     (rtu_bus_if),
+    `endif
+    `ifdef VX_SCHED_UNLOCK_ENABLE
         .sched_unlock_if(sched_unlock_if),
     `endif
         .sched_csr_if   (sched_csr_if),

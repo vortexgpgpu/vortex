@@ -40,9 +40,9 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     input wire [FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] csr_rd_wid,
     output wire sched_csr_rd_t [FETCH_SFU_PORTS-1:0] csr_rd,
     input sched_csr_wr_t [FETCH_SFU_PORTS-1:0] csr_wr,
-`ifdef VX_CFG_EXT_RTU_ENABLE
-    input wire [FETCH_SFU_PORTS-1:0] rtu_unlock_valid,
-    input wire [FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] rtu_unlock_wid,
+`ifdef VX_SCHED_UNLOCK_ENABLE
+    input wire [FETCH_SFU_PORTS-1:0] sched_unlock_valid,
+    input wire [FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] sched_unlock_wid,
 `endif
 
     // per-warp pipeline events, indexed by wfs
@@ -84,8 +84,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     end
 
     wire [NPS-1:0][LW-1:0] ctl_lid, csr_rd_lid, csr_wr_lid;
-`ifdef VX_CFG_EXT_RTU_ENABLE
-    wire [NPS-1:0][LW-1:0] rtu_lid;
+`ifdef VX_SCHED_UNLOCK_ENABLE
+    wire [NPS-1:0][LW-1:0] unlock_lid;
 `endif
 
     // split/join, one stack per SFU port over the port's warps
@@ -101,9 +101,9 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         assign csr_rd_lid[q] = wid_to_wfs(csr_rd_wid[q]);
         assign csr_wr_lid[q] = wid_to_wfs(csr_wr[q].wid);
         `UNUSED_VAR ({wid_to_fsw(wctl[q].wid), wid_to_fsw(csr_rd_wid[q]), wid_to_fsw(csr_wr[q].wid), wid_to_fsw(dvstack_wid[q])})
-    `ifdef VX_CFG_EXT_RTU_ENABLE
-        assign rtu_lid[q]    = wid_to_wfs(rtu_unlock_wid[q]);
-        `UNUSED_VAR (wid_to_fsw(rtu_unlock_wid[q]))
+    `ifdef VX_SCHED_UNLOCK_ENABLE
+        assign unlock_lid[q] = wid_to_wfs(sched_unlock_wid[q]);
+        `UNUSED_VAR (wid_to_fsw(sched_unlock_wid[q]))
     `endif
 
         VX_split_join #(
@@ -182,8 +182,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .ctl_hit           (ctl_lid[QS] == LID),
             .csr_wr            (csr_wr[QS]),
             .csr_wr_hit        (csr_wr_lid[QS] == LID),
-        `ifdef VX_CFG_EXT_RTU_ENABLE
-            .rtu_unlock_hit    (rtu_unlock_valid[QS] && (rtu_lid[QS] == LID)),
+        `ifdef VX_SCHED_UNLOCK_ENABLE
+            .unlock_hit        (sched_unlock_valid[QS] && (unlock_lid[QS] == LID)),
         `endif
             .join_hit          (join_valid[QS] && (join_k[QS] == K)),
             .join_is_dvg       (join_is_dvg[QS]),

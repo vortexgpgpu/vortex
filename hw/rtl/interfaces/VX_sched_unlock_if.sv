@@ -13,16 +13,14 @@
 
 `include "VX_define.vh"
 
-// VX_sched_unlock_if — the RTU releases the warps its ops wstall'd at decode.
+// VX_sched_unlock_if — an execution unit releases a warp it wstall'd at decode.
 //
-//   valid/wid  — release the WARP. Both RTU ops that stall a warp are released by
-//                the op itself retiring: a TRACE once its burst has handed the RTU
-//                the ray, a WAIT once a record has landed and it returns the
-//                status. Never by a traversal event, so the pulse cannot race the
-//                stall it clears — decode set that stall strictly earlier.
+//   valid/wid  — release the warp, when the op that stalled it retires, never on
+//                an asynchronous event: decode set the stall strictly earlier, so
+//                the pulse cannot race it.
 //
-// Single raiser (the RTU unit), no trap, no PC redirect — a plain warp unlock, and
-// nothing else. The issue stage knows nothing about the RTU.
+// One master per SFU block. A block with several raisers merges them inside the
+// block, behind a register; the warp scheduler sees one port per block.
 
 interface VX_sched_unlock_if import VX_gpu_pkg::*; ();
 
