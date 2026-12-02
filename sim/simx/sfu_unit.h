@@ -59,6 +59,8 @@ public:
 	// Resolved warp-control op of a stalled warp, registered toward the
 	// scheduler.
 	SimPortOut<WarpCtl> warp_ctl_out;
+  // The exception flags of FP results, into the warps' fflags.
+  SimPortIn<FpuCsrWrite> fflags_in;
 
   // A warp a unit stalled at decode, released as the op that stalled it
   // retires (the warp id), registered at the unit's output.

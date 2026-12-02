@@ -71,7 +71,8 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   case VX_CSR_MSTATUS:
     return warp.mstatus | MSTATUS_MPP_M
          | (((warp.mstatus & MSTATUS_FS) == MSTATUS_FS) ? MSTATUS_SD : 0);
-  case VX_CSR_MTVEC:   return sched.mtvec();
+  case VX_CSR_MTVEC:
+    return mtvec_;
   case VX_CSR_MEPC:    return warp.mepc;
   case VX_CSR_MCAUSE:  return warp.mcause;
   case VX_CSR_MTVAL:   return 0;
@@ -82,9 +83,12 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
     return 0;
 #endif
 
-  case VX_CSR_FFLAGS: return warp.fcsr & 0x1F;
-  case VX_CSR_FRM:    return (warp.fcsr >> 5);
-  case VX_CSR_FCSR:   return warp.fcsr;
+  case VX_CSR_FFLAGS:
+    return fcsr_.at(wid) & 0x1F;
+  case VX_CSR_FRM:
+    return (fcsr_.at(wid) >> 5);
+  case VX_CSR_FCSR:
+    return fcsr_.at(wid);
 
   case VX_CSR_MHARTID:    return (core_->id() * VX_CFG_NUM_WARPS + wid) * VX_CFG_NUM_THREADS + tid;
   case VX_CSR_THREAD_ID:  return tid;
@@ -362,13 +366,13 @@ void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
   auto& warp  = sched.warp(wid);
   switch (addr) {
   case VX_CSR_FFLAGS:
-    warp.fcsr = (warp.fcsr & ~0x1F) | (value & 0x1F);
+    fcsr_.at(wid) = (fcsr_.at(wid) & ~0x1F) | (value & 0x1F);
     break;
   case VX_CSR_FRM:
-    warp.fcsr = (warp.fcsr & ~0xE0) | (value << 5);
+    fcsr_.at(wid) = (fcsr_.at(wid) & ~0xE0) | (value << 5);
     break;
   case VX_CSR_FCSR:
-    warp.fcsr = value & 0xff;
+    fcsr_.at(wid) = value & 0xff;
     break;
   case VX_CSR_MSCRATCH:
     warp.mscratch = value;
@@ -387,7 +391,7 @@ void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
     warp.mstatus = value & MSTATUS_WMASK;
     break;
   case VX_CSR_MTVEC:
-    sched.set_mtvec(value);
+    mtvec_ = value & MTVEC_WMASK;
     break;
   case VX_CSR_MEPC:
     warp.mepc = value & MEPC_WMASK;
@@ -413,14 +417,10 @@ void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
   }
 }
 
-uint32_t CsrUnit::get_fpu_rm(uint32_t funct3, uint32_t wid, uint32_t tid) {
-  return (funct3 == 0x7) ? this->get_csr(VX_CSR_FRM, wid, tid) : funct3;
-}
-
-void CsrUnit::update_fcrs(uint32_t fflags, uint32_t wid, uint32_t tid) {
-  if (fflags) {
-    this->set_csr(VX_CSR_FCSR, this->get_csr(VX_CSR_FCSR, wid, tid) | fflags, wid, tid);
-    this->set_csr(VX_CSR_FFLAGS, this->get_csr(VX_CSR_FFLAGS, wid, tid) | fflags, wid, tid);
+void CsrUnit::reset(bool launch) {
+  fcsr_.fill(0);
+  if (!launch) {
+    mtvec_ = 0;
   }
 }
 

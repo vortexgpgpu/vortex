@@ -18,17 +18,18 @@
 #include <assert.h>
 #include <util.h>
 
-#include "scheduler.h"
-#include "instr_trace.h"
-#include "instr.h"
-#include "core.h"
-#include "scoreboard.h"
-#include "socket.h"
 #include "cluster.h"
-#include "processor_impl.h"
-#include "local_mem.h"
+#include "core.h"
+#include "csr_unit.h"
+#include "instr.h"
+#include "instr_trace.h"
 #include "kmu/kmu.h"
+#include "local_mem.h"
+#include "processor_impl.h"
+#include "scheduler.h"
+#include "scoreboard.h"
 #include "sfu_unit.h"
+#include "socket.h"
 
 using namespace vortex;
 
@@ -48,7 +49,6 @@ void warp_t::reset(bool launch) {
   // register, and a launch is not a device reset. It is zero-initialized at
   // construction, and every activation path assigns the PC before it is read.
   this->uuid = 0;
-  this->fcsr = 0;
   // The trap CSRs are device state, as in the RTL: a device reset clears
   // them and a launch keeps them.
   if (!launch) {
@@ -82,10 +82,6 @@ void Scheduler::on_reset() {
   bool launch = SimPlatform::instance().launch_resetting();
   for (auto& warp : warps_) {
     warp.reset(launch);
-  }
-
-  if (!launch) {
-    mtvec_ = 0;
   }
 
   stalled_warps_.reset();
@@ -390,9 +386,9 @@ void Scheduler::raise_trap(uint32_t wid, Word cause, Word trap_pc) {
                | ((warp.mstatus & MSTATUS_MIE) ? MSTATUS_MPIE : 0);
   warp.mepc   = trap_pc & MEPC_WMASK;
   warp.mcause = cause & TRAP_CAUSE_MASK;
-  warp.PC = mtvec_;
+  warp.PC = csr_unit_->mtvec();
   DT(3, core_->name() << " trap: wid=" << wid << ", cause=" << cause
-     << ", mepc=0x" << std::hex << trap_pc << ", mtvec=0x" << mtvec_ << std::dec);
+                      << ", mepc=0x" << std::hex << trap_pc << ", mtvec=0x" << csr_unit_->mtvec() << std::dec);
 }
 
 void Scheduler::mret(uint32_t wid) {
@@ -413,7 +409,7 @@ void Scheduler::trigger_ebreak(uint32_t wid, Word trap_pc) {
 }
 
 void Scheduler::trigger_illegal(uint32_t wid, Word trap_pc, uint32_t code) {
-  if (mtvec_ == 0) {
+  if (csr_unit_->mtvec() == 0) {
     std::cerr << "Error: illegal instruction (mcause=" << TRAP_CAUSE_ILLEGAL_INSTR
               << ") with no trap handler (mtvec=0): " << core_->name() << ", wid=" << wid
               << ", PC=0x" << std::hex << trap_pc << ", instr=0x" << code << std::dec << std::endl;
@@ -423,7 +419,7 @@ void Scheduler::trigger_illegal(uint32_t wid, Word trap_pc, uint32_t code) {
 }
 
 void Scheduler::trigger_misaligned_fetch(uint32_t wid, Word trap_pc, uint32_t code, Word target) {
-  if (mtvec_ == 0) {
+  if (csr_unit_->mtvec() == 0) {
     std::cerr << "Error: instruction address misaligned (mcause=" << TRAP_CAUSE_MISALIGNED_FETCH
               << ") with no trap handler (mtvec=0): " << core_->name() << ", wid=" << wid
               << ", PC=0x" << std::hex << trap_pc << ", instr=0x" << code

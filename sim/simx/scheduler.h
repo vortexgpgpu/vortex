@@ -26,6 +26,7 @@
 namespace vortex {
 
 class Core;
+class CsrUnit;
 class Instr;
 class instr_trace_t;
 
@@ -100,8 +101,7 @@ struct warp_t {
   // see operands.h / opc_unit.h for routing.
   std::stack<ipdom_entry_t>         ipdom_stack;
   ThreadMask                        tmask;
-  Word                              PC;
-  Byte                              fcsr;
+  Word PC;
   uint32_t                          uuid;
 
   // Per-warp MSCRATCH (holds kernel arg pointer, set at CTA dispatch)
@@ -110,7 +110,7 @@ struct warp_t {
   // Per-warp machine-mode trap CSRs, held masked to their writable bits.
   // Synchronous traps stack mstatus.MIE and snapshot the trapping PC and
   // cause here; MRET restores the PC from mepc. mtvec is core-wide
-  // (Scheduler); see Scheduler::raise_trap.
+  // (CsrUnit); see Scheduler::raise_trap.
   Word                              mstatus = 0;
   Word                              mepc    = 0;
   Word                              mcause  = 0;
@@ -164,8 +164,8 @@ public:
   // Callers should reach it via `core_->scheduler().barrier_unit().X()`.
   BarrierUnit& barrier_unit() { return *barrier_unit_; }
 
-  // CSR access lives on CsrUnit. FpuUnit reaches its fcsr helpers via
-  // core_->csr_unit().
+  // The CSR unit, which holds mtvec, read at trap entry. Set at elaboration.
+  void set_csr_unit(const CsrUnit *csr_unit) { csr_unit_ = csr_unit; }
 
   // ----- Trap helpers -----
   // mcause holds only the exception codes the core raises (TRAP_CAUSE_BITS in RTL).
@@ -184,12 +184,6 @@ public:
   // A taken jump or branch to `target`, which is not instruction-aligned.
   void trigger_misaligned_fetch(uint32_t wid, Word trap_pc, uint32_t code, Word target);
 
-  // ----- Core-wide trap CSRs -----
-  // Every warp runs the same trap handler, so mtvec is one per core: a write
-  // by any warp updates it for all.
-  Word mtvec() const { return mtvec_; }
-  void set_mtvec(Word value) { mtvec_ = value & MTVEC_WMASK; }
-
   // ----- Accessors -----
   warp_t& warp(uint32_t wid) { return warps_.at(wid); }
   uint32_t ipdom_size() const { return ipdom_size_; }
@@ -200,7 +194,7 @@ protected:
   void on_reset();
 
 private:
-  Word mtvec_ = 0;
+  const CsrUnit *csr_unit_ = nullptr;
 
   struct wspawn_t {
     bool      valid;

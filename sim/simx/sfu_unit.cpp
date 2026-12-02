@@ -42,6 +42,7 @@ static constexpr uint32_t kSchedUnlockDelay = 1;
 SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core)
     : FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
     , warp_ctl_out(this)
+    , fflags_in(this, 2 * VX_CFG_NUM_FPU_BLOCKS)
     , sched_unlock_out(this)
     , lsu_drained_in(this, 2)
 #ifdef VX_CFG_EXT_DXA_ENABLE
@@ -143,6 +144,11 @@ void SfuUnit::on_tick() {
   while (!lsu_drained_in.empty()) {
     lsu_drained_ = lsu_drained_in.peek();
     lsu_drained_in.pop();
+  }
+  while (!fflags_in.empty()) {
+    auto &wr = fflags_in.peek();
+    csr_unit_->write_fflags(wr.wid, wr.fflags);
+    fflags_in.pop();
   }
 
 #ifdef VX_CFG_EXT_RTU_ENABLE
@@ -511,7 +517,8 @@ bool SfuUnit::busy() const {
 }
 
 void SfuUnit::on_reset() {
-	std::fill(std::begin(res_rr_), std::end(res_rr_), 0);
+  csr_unit_->reset(SimPlatform::instance().launch_resetting());
+  std::fill(std::begin(res_rr_), std::end(res_rr_), 0);
 	csr_read_done_.fill(nullptr);
 #ifdef VX_CFG_EXT_RTU_ENABLE
   rtu_beats_.fill(RtuBeats{});

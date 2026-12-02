@@ -1243,6 +1243,13 @@ struct GbarResume {
   uint32_t bar_id;
 };
 
+// The exception flags an FP result raised, from the FPU to the warp's fcsr in
+// the CSR unit as the result leaves the unit.
+struct FpuCsrWrite {
+  uint32_t wid;
+  uint32_t fflags;
+};
+
 // A resolved warp-control op, registered from the SFU to the scheduler, which
 // applies it to the warp's state: the warp is released, takes its next thread
 // mask and divergence-stack update, retires when it disabled all its threads,

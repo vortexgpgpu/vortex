@@ -438,6 +438,13 @@ public:
         std::static_pointer_cast<FpuUnit>(func_units_.at((int)FUType::FPU))->ReleaseOut.bind(release_ports_.at((int)FUType::FPU).get());
       }
       std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU))->branch_ctl_out.bind(&simobject_->branch_ctl_in);
+      // The CSR unit holds the FP CSRs and mtvec: the FPU reads frm and sends
+      // its results' exception flags, and the scheduler reads mtvec.
+      auto sfu = std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU));
+      auto fpu = std::static_pointer_cast<FpuUnit>(func_units_.at((int)FUType::FPU));
+      fpu->set_csr_unit(&sfu->csr_unit());
+      fpu->fflags_out.bind(&sfu->fflags_in);
+      scheduler_->set_csr_unit(&sfu->csr_unit());
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
         auto& dispatch = dispatchers_.at(fu);
         auto& func_unit = func_units_.at(fu);
