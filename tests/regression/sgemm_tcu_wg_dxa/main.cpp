@@ -393,7 +393,20 @@ int main(int argc, char *argv[]) {
 
   std::cout << "upload source data" << std::endl;
   RT_CHECK(vx_enqueue_write(queue, A_buffer, 0, h_A.data(), sizeA * sizeof(itype_t), 0, nullptr, nullptr));
-  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, h_B.data(), sizeB * sizeof(itype_t), 0, nullptr, nullptr));
+  // B_KMAJOR: the device holds B^T ([N][K]); h_B stays the [K][N] operand
+  // the reference uses.
+#ifdef B_KMAJOR
+  std::vector<itype_t> h_BT(sizeB);
+  for (uint32_t k = 0; k < K; ++k) {
+    for (uint32_t n = 0; n < N; ++n) {
+      h_BT[(size_t)n * K + k] = h_B[(size_t)k * N + n];
+    }
+  }
+  const itype_t* b_upload = h_BT.data();
+#else
+  const itype_t* b_upload = h_B.data();
+#endif
+  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, b_upload, sizeB * sizeof(itype_t), 0, nullptr, nullptr));
 
   // Program DXA descriptors.
   // Descriptor A: fetches tileK columns x cta_M rows from A[row, k].
@@ -412,6 +425,16 @@ int main(int argc, char *argv[]) {
   //            element to the bbuf-native dense block-major destination
   //            (vx_tensor.h::b_blockmajor_idx); set_tile_geometry conveys tcN
   //            and the dense block K extent.
+#ifdef B_KMAJOR
+  // B^T[N][K]: a plain row-major copy of a [xtileN][tileK] tile.
+  RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
+    /*size0=*/K, /*size1=*/N,
+    /*stride0_bytes=*/K * sizeof(itype_t),
+    /*tile0=*/cfg::tileK, /*tile1=*/cfg::xtileN,
+    /*elem_bytes=*/sizeof(itype_t)));
+  RT_CHECK(vortex::dxa::set_layout(device, kDescB,
+    vortex::dxa::Layout::RowMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t)));
+#else
   RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
     /*size0=*/N, /*size1=*/K,
     /*stride0_bytes=*/N * sizeof(itype_t),
@@ -420,6 +443,7 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vortex::dxa::set_layout(device, kDescB,
     vortex::dxa::Layout::BlockMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t)));
   RT_CHECK(vortex::dxa::set_tile_geometry(device, kDescB, /*tcN=*/cfg::tcN, /*blk_k=*/cfg::b_blk_k));
+#endif
 
   std::cout << "load kernel module" << std::endl;
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));

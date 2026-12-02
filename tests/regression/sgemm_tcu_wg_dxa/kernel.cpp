@@ -12,6 +12,18 @@ using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, W
 [[maybe_unused]] constexpr uint32_t kDescA = 0;
 [[maybe_unused]] constexpr uint32_t kDescB = 1;
 
+// B_KMAJOR: the host stores B^T ([N][K], K contiguous), DXA copies a
+// [xtileN][tileK] tile row-major, and the B descriptor's row stride selects
+// the B buffer's K-major fetch.
+#if defined(B_KMAJOR) && defined(SW_LOAD_B)
+#error "B_KMAJOR stages B by DXA; SW_LOAD_B writes the block-major layout"
+#endif
+#ifdef B_KMAJOR
+constexpr uint32_t kBLdmBytes = ctx::tileK * sizeof(ctx::input_t);
+#else
+constexpr uint32_t kBLdmBytes = 0;
+#endif
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto pC = reinterpret_cast<ctx::output_t *>(arg->C_addr);
 #ifdef SW_LOAD_B
@@ -81,19 +93,22 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // by barrier id `bar`. All state is passed by value in registers.
   // SW_LOAD_B replaces B's DXA with a cooperative SW load (K-major);
   // SW_LOAD_A replaces A's DXA with a cooperative SW load (row-major).
+  // B tile coordinates: (col, k) block-major, (k, col) K-major.
+  [[maybe_unused]] auto b_c0 = [&](uint32_t k) { return kBLdmBytes ? k : tile_col; };
+  [[maybe_unused]] auto b_c1 = [&](uint32_t k) { return kBLdmBytes ? tile_col : k; };
   auto load_tile = [&](ctx::input_t* A_smem, ctx::input_t* B_smem,
                        uint32_t bar, uint32_t k) {
     #if defined(SW_LOAD_A) && defined(SW_LOAD_B)
       // both via SW — no DXA needed
     #elif defined(SW_LOAD_A)
-      if (is_dxa_warp) { vx_barrier_expect_tx(bar, 1); vx_dxa_issue_2d_wg(kDescB, bar, B_smem, tile_col, k); }
+      if (is_dxa_warp) { vx_barrier_expect_tx(bar, 1); vx_dxa_issue_2d_wg(kDescB, bar, B_smem, b_c0(k), b_c1(k)); }
     #elif defined(SW_LOAD_B)
       if (is_dxa_warp) { vx_barrier_expect_tx(bar, 1); vx_dxa_issue_2d_wg(kDescA, bar, A_smem, k, tile_row); }
     #else
       if (is_dxa_warp) {
         vx_barrier_expect_tx(bar, 2);  // Two pending transactions: A + B
         vx_dxa_issue_2d_wg(kDescA, bar, A_smem, k, tile_row);
-        vx_dxa_issue_2d_wg(kDescB, bar, B_smem, tile_col, k);
+        vx_dxa_issue_2d_wg(kDescB, bar, B_smem, b_c0(k), b_c1(k));
       }
     #endif
     #ifdef SW_LOAD_A
@@ -126,8 +141,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // One WGMMA accumulation step out of the given buffer pair.
   auto compute_tile = [&](ctx::input_t* A_smem, ctx::input_t* B_smem) {
     auto A_warp = A_smem + warp_rank * ctx::xtileM * ctx::tileK;
-    // B layout in SMEM: block-major (bbuf-native); stride field unused.
-    auto desc_b = vt::vx_make_smem_desc(B_smem, 0);
+    // B layout in SMEM: block-major (stride 0), or K-major under B_KMAJOR.
+    auto desc_b = vt::vx_make_smem_desc(B_smem, kBLdmBytes);
   #if defined(WGMMA_RS) && (WGMMA_NRC <= 16)
     // RS: A from registers, B from smem (NRC <= 16 only)
     ctx::fragment_a fragA;

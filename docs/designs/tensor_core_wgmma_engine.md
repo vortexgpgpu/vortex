@@ -310,7 +310,7 @@ stride folds into the packing, so building a descriptor costs one OR.
 | layout | slab organization | fetch |
 |---|---|---|
 | block-major (stride 0) | blocks in micro-op order, each contiguous | adjacent bank rows, a whole stripe at once |
-| row-major (stride ≠ 0) | an ordinary matrix, row `r` at `r × stride` | one read per row, extracting the words the step needs |
+| row-major (stride ≠ 0) | an ordinary matrix, row `r` at `r × stride` | one read per row, extracting the words the step needs; dense B reads consecutive rows whose words lie in one bank row at once and keeps its reads in flight together |
 
 Row-major is the layout of a DXA-loaded slab. The buffers' output muxes are
 layout-agnostic; only the fetch differs.
