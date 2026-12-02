@@ -9,9 +9,10 @@ DPI_DIR := $(VORTEX_HOME)/hw/dpi
 SRC_DIR := $(VORTEX_HOME)/hw/unittest/$(PROJECT)
 
 NR        ?= 4
+XBAR_SIZE ?= 0
 REQ_STAGE ?= 0
 
-CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR) -DNR=$(NR)
+CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR) -DNR=$(NR) -DXBAR_SIZE=$(XBAR_SIZE)
 
 SRCS += $(SRC_DIR)/main.cpp
 
@@ -36,7 +37,7 @@ endif
 
 TOP := VX_cache_init_eq_top
 
-PARAMS := -GNUM_REQS=$(NR) -GREQ_STAGE=$(REQ_STAGE)
+PARAMS := -GNUM_REQS=$(NR) -GXBAR_SIZE=$(XBAR_SIZE) -GREQ_STAGE=$(REQ_STAGE)
 
 CONFIGS += -DSIMULATION
 
