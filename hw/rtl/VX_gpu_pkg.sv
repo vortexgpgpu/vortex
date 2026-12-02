@@ -1525,7 +1525,7 @@ package VX_gpu_pkg;
         logic use_imm;
         logic is_rvc;
         logic [ALU_TYPE_BITS-1:0] xtype;
-        logic [19:0] imm20;
+        logic [19:0] imm20;   // with use_PC, in halfwords: the ALU appends a zero bit
     } br_args_t;
     `PACKAGE_ASSERT($bits(br_args_t) == $bits(alu_args_t))
     `PACKAGE_ASSERT($bits(br_args_t) == INST_ARGS_BITS)
