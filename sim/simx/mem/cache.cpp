@@ -2418,7 +2418,7 @@ public:
 
   CachePortArb(const SimContext& ctx, const char* name, const params_t& params,
                uint32_t num_inputs, uint32_t num_banks, uint32_t merge_group,
-               bool merge_line, bool skid)
+               bool merge_line, bool skid, bool port_stages)
     : SimObject<CachePortArb>(ctx, name)
     , ReqIn(this, num_inputs, 2)
     , ReqOut(this, num_banks)
@@ -2434,8 +2434,9 @@ public:
     , skid_(skid)
     // With more than two ports a request stage sits ahead of the bank
     // arbiters: the flush hold, read merging and the non-cacheable split act on
-    // the port heads, the arbiters on the stage.
-    , stage_(this, (num_inputs > 2) ? num_inputs : 0, 2)
+    // the port heads, the arbiters on the stage. A cache without port stages
+    // leaves it out.
+    , stage_(this, (port_stages && num_inputs > 2) ? num_inputs : 0, 2)
   {
     for (auto& stage : stage_) {
       stage.set_registered_ready(true);
@@ -3120,7 +3121,7 @@ public:
 
   CacheRspMcast(const SimContext& ctx, const char* name, uint32_t num_banks,
                 uint32_t num_outputs, uint32_t merge_group, bool merge_line,
-                uint32_t out_delay)
+                uint32_t out_delay, bool port_stages)
     : SimObject<CacheRspMcast>(ctx, name)
     , RspIn(this, num_banks, 2)
     , RspOut(this, num_outputs)
@@ -3136,7 +3137,7 @@ public:
     , tree_stage_(this, (slices_ > 1) ? num_outputs * slices_ : 0, 2)
     // Over more than two ports a response stage with a registered ready sits
     // between each bank and the merged response arbiters.
-    , stage_(this, (num_outputs > 2) ? num_banks : 0, 2)
+    , stage_(this, (port_stages && num_outputs > 2) ? num_banks : 0, 2)
   {
     __assert(num_outputs <= 64 && merge_group < 64, "the read-merge response network takes at most 64 ports");
     __assert(arb_tree_levels(num_banks).size() <= 1, "the read-merge response network takes one tree level");
@@ -3424,7 +3425,7 @@ public:
     uint32_t merge_group = std::min<uint32_t>(config_.read_merge, config_.num_inputs);
     const bool merge_line = config_.merge_line && merge_group > 1;
     port_arb_ = CachePortArb::Create(sname, params_, config_.num_inputs, num_banks, merge_group, merge_line,
-                                     config_.core_req_skid);
+                                     config_.core_req_skid, config_.port_stages);
     port_arb_->set_token_waiter(simobject);
     for (uint32_t i = 0; i < config_.num_inputs; ++i) {
       simobject->core_req_in.at(i) = &port_arb_->ReqIn.at(i);
@@ -3459,7 +3460,7 @@ public:
     }
     if (port_arb_->merge_bits() != 0) {
       rsp_mcast_ = CacheRspMcast::Create(sname, num_banks, config_.num_inputs, port_arb_->merge_bits(), merge_line,
-                                         core_rsp_delay_);
+                                         core_rsp_delay_, config_.port_stages);
       mcast_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 2);
       for (uint32_t i = 0; i < config_.num_inputs; ++i) {
         mcast_rsp_in_.at(i).bypass_to(core_rsp_out_.at(i));

@@ -56,6 +56,7 @@ public:
 		bool    merge_line = false;    // read merging takes any read of the same line, each merged port keeping its own tag and word
 		bool    core_req_skid = false; // banks behind a combinational request crossbar take requests through a skid register
 		bool    set_hash = false;      // hashed set index
+		bool    port_stages = true;    // over more than two ports, a request stage (and, with read merging, a response stage) at the ports
 	};
 
 	struct PerfStats {

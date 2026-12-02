@@ -192,6 +192,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         // a core's fetch slices read different words of the same lines
         .READ_MERGE     (`VX_CFG_ICACHE_READ_MERGE ? ICACHE_NUM_REQS : 0),
         .READ_MERGE_LINE (1),
+        // its port loop is short without the port stages, which would only add a cycle to every fetch
+        .PORT_STAGES    (0),
         .CORE_OUT_BUF   (3),
         .MEM_OUT_BUF    (3)
     ) icache (

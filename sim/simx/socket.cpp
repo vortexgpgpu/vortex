@@ -84,6 +84,9 @@ public:
       true,                   // the socket's registered memory port
       true,                   // next_is_poc
       true,                   // merge_line: slices fetch different words of a line
+      false,                  // core_req_skid
+      false,                  // set_hash
+      false,                  // port_stages: the I-cache's port loop is short without them
     });
 
     snprintf(sname, 100, "%s-dcache", name.c_str());
