@@ -40,11 +40,13 @@ module VX_commit_slice import VX_gpu_pkg::*; #(
 
     // The FPU first, then the other units (ALU, LSU, SFU, TCU) round-robin.
     // Without a lane gather an FPU result keeps its tag until granted, and the
-    // FPU has few, so a wait behind ALU or LSU results would stall its issue;
-    // the same tags bound the beats the FPU can take. The other units have no
-    // such bound: under a fixed order a slice saturated by its higher units
-    // starves its lower ones, whose results then back up into the lane gathers
-    // they share with the other slices and stall those slices' results too.
+    // FPU has few, so a wait behind ALU or LSU results would stall its issue.
+    // The FPU's precedence lasts only while the slice keeps issuing FPU work:
+    // an instruction that reads another unit's result waits for that result's
+    // commit, which ends the run. Among the other units a fixed order would
+    // let a slice saturated by its higher units starve its lower ones, whose
+    // results then back up into the lane gathers they share with the other
+    // slices and stall those slices' results too.
     //
     // Decoded ahead of the output register so each warp's release reads
     // its own flop.

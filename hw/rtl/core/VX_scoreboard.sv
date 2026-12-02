@@ -40,9 +40,11 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire [NUM_EX_UNITS-1:0] fu_issue;
     wire [NUM_EX_UNITS-1:0] fu_goingfull;
 
-    // going-full (not full): a 1-slot guard band keeps outstanding <= queue
-    // depth despite the registered suppress lag, so an issued op never stalls
-    // in the shared operand-collection path and HoL-blocks another FU.
+    // going-full (not full): a 1-slot guard band keeps outstanding instructions
+    // <= queue depth despite the registered suppress lag. A credit is one
+    // instruction; with SIMD_COUNT > 1 its packets can outnumber the queue's
+    // slots, so an issued op may wait in operand collection behind a full
+    // queue. The FU drains its queue without the issue side, so the wait ends.
     for (genvar e = 0; e < NUM_EX_UNITS; ++e) begin : g_fu_goingfull
         VX_pending_size #(
             .SIZE (DISPATCH_QSIZE)
