@@ -540,7 +540,7 @@ cores and is conformant.
 | `VX_CFG_FPU_USE_DSP` | 1 on FPGA synthesis | soft multipliers target DSP blocks |
 | `VX_CFG_NUM_FPU_BLOCKS` | issue width | request paths |
 | `VX_CFG_NUM_FPU_LANES` | SIMD width | lanes per request |
-| `VX_CFG_NUM_FP64_LANES` | `NUM_FPU_LANES` | FP64 lanes per block (§5.1); fewer splits FP64 onto its own narrow datapath |
+| `VX_CFG_NUM_FP64_LANES` | `NUM_FPU_LANES` | FP64 lanes per block (§5.0); fewer splits FP64 onto its own narrow datapath |
 | `VX_CFG_F{MA,DIV,SQRT}_F32_LATENCY` | the F32-build values below | the FP32-only datapath's latencies when split |
 | `VX_CFG_FPU_QUEUE_SIZE` | `2 × SIMD_WIDTH / NUM_FPU_LANES` | tag-store depth |
 | `VX_CFG_F{MA,DIV,SQRT,CVT,NCP}_PE_RATIO` | 1 | lanes per processing element |

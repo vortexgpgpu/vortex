@@ -161,7 +161,11 @@ Each live program's `.vxbin` is linked at a distinct 16MB code base so
 that multiple programs in one context never overlap. The driver hands out
 slots from a fixed pool (`VORTEX_NUM_MODULE_SLOTS`, 112 regions between
 `STARTUP_ADDR` and the reserved `0xF0000000`) and **returns a slot when its
-program is freed**. A long-lived process — a full conformance run building
+program is freed**. The top of that range is not all code space: at XLEN 32
+the stacks and the local-memory window sit just below the OM aperture
+(`VX_MEM_STACK_BASE_ADDR`, growing down with the machine's hardware threads)
+and the OM aperture spans `[0xE0000000, 0xF0000000)`; the runtime reserves
+both, so a slot that reaches either cannot be placed. A long-lived process — a full conformance run building
 thousands of programs — would otherwise exhaust the code address space.
 
 ---
