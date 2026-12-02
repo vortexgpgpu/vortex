@@ -285,7 +285,7 @@ for dep in hw/scripts/geom_setup_gen.py hw/scripts/geom_prep_prog.py hw/scripts/
     [ "$SOURCE_DIR/$dep" -nt "$GEOM_PREP_SV" ] && geom_gen_stale=1
 done
 if [ $geom_gen_stale -eq 1 ]; then
-    if ! python3 "$SOURCE_DIR/hw/scripts/geom_setup_gen.py" --kernel prep --ii 64 --share --fast-int --oreg --fp-split \
+    if ! python3 "$SOURCE_DIR/hw/scripts/geom_setup_gen.py" --kernel prep --ii 64 --share --fast-int --oreg --fp-split --en-regs --ce-split \
             --emit "$GEOM_PREP_SV.tmp.$$" > "$GEOM_GEN_DIR/geom_prep_gen.log" 2>&1; then
         rm -f "$GEOM_PREP_SV.tmp.$$"
         echo "error: hw/scripts/geom_setup_gen.py failed (see $GEOM_GEN_DIR/geom_prep_gen.log)" >&2

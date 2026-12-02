@@ -824,6 +824,9 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
           f'(one chain per value: {s.bits()} bits).')
     if EN_REGS[0]:
         w('// Write enables registered one cycle ahead, operand multiplexers total (--en-regs).')
+    if CE_SPLIT[0] and share is not None:
+        w('// Clock enable in preserved copies, one per unit and per group of value registers, each a LUT')
+        w('// of a flop copy of the output slot (--ce-split).')
     w('')
     w('`include "VX_fpu_define.vh"')
     w('')
@@ -880,6 +883,8 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
         for ln in SV_FAST_INT:
             w(ln)
     w('')
+    nce, ucopy, rcopy = ce_plan(s, share)
+    cen = (lambda i: 'ce') if nce == 1 else (lambda i: f'ce_v[{i}]')
     w(f'    logic [{PB - 1}:0] phase;')
     # round_end is a flop loaded with the decode of the phase that follows, and in_ready reads
     # it alone where the output slot is another phase (ce is 1 at round_end): the upstream
@@ -917,8 +922,36 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
     w('        end')
     w('    end')
     w(f"    wire out_fire_slot = (phase == {PB}'d{s.tout % ii}) && vld_r[{s.stage(s.tout)}];")
-    w('    assign out_valid = out_fire_slot;')
-    w('    assign ce = ~(out_fire_slot && ~out_ready);')
+    if nce == 1:
+        w('    assign out_valid = out_fire_slot;')
+        w('    assign ce = ~(out_fire_slot && ~out_ready);')
+    else:
+        # --ce-split: the output slot is a flop, loaded under ce with the decode of the cycle that
+        # follows (the slot's phase after the phase before it, or after round_end its stage's
+        # valid shifting in), in NCE preserved copies; ce_v[i] = ~(slot_q[i] && ~out_ready) is
+        # one LUT each, and each unit, operand register and value-register group takes its own.
+        # Same cycles: slot_q[i] == out_fire_slot always.
+        po, so = s.tout % ii, s.stage(s.tout)
+        if po > 0:
+            nxt = f"(phase == {PB}'d{po - 1}) && vld_r[{so}]"
+        else:
+            nxt = f"round_end && {'vld_r[%d]' % (so - 1) if so > 0 else 'in_valid'}"
+        w(f'    `PRESERVE_NET logic [{nce - 1}:0] slot_q;')
+        w(f'    wire [{nce - 1}:0] ce_v;')
+        w('    always_ff @(posedge clk) begin')
+        w('        if (reset) begin')
+        w("            slot_q <= '0;")
+        w('        end else if (ce) begin')
+        w(f'            slot_q <= {{{nce}{{{nxt}}}}};')
+        w('        end')
+        w('    end')
+        w(f'    for (genvar i = 0; i < {nce}; ++i) begin : g_ce')
+        w('        assign ce_v[i] = ~(slot_q[i] && ~out_ready);')
+        w('    end')
+        w('    assign out_valid = slot_q[0];')
+        w('    assign ce = ce_v[0];')
+        w(f'    `RUNTIME_ASSERT(slot_q == {{{nce}{{out_fire_slot}}}}, ("geom engine: output slot copy != live decode"))')
+        w('    `UNUSED_VAR (out_fire_slot)')
     w('')
 
     # value registers
@@ -952,6 +985,7 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
         for u in range(s.nunits[c]):
             slots = s.slots[c][u]
             nm = f'{c.lower()}{u}'
+            ue = cen(ucopy.get(nm, 0))
             if c == 'FMA':
                 w(f'    logic [31:0] {nm}_a, {nm}_b, {nm}_r;')
                 w(f'    logic [`FP_FLAGS_BITS-1:0] {nm}_ff;')
@@ -971,11 +1005,11 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
                 emit_arms(w, arms, PB)
                 w('        endcase')
                 w('    end')
-                Q = oreg(w, [(f'{nm}_a', 'logic [31:0]'), (f'{nm}_b', 'logic [31:0]'),
+                Q = oreg(w, ue, [(f'{nm}_a', 'logic [31:0]'), (f'{nm}_b', 'logic [31:0]'),
                              (f'{nm}_op', 'logic [INST_FPU_BITS-1:0]'), (f'{nm}_sub', 'logic')])
                 inst(w, 'VX_fma_unit_rtl',
                      [('LATENCY', ulat("FMA")), ('MAN_BITS', 23), ('EXP_BITS', 8), ('USE_DSP', 'USE_DSP')], nm,
-                     [('clk', 'clk'), ('reset', 'reset'), ('enable', 'ce'), ('mask', "1'b1"), ('op_type', Q(nm + '_op')),
+                     [('clk', 'clk'), ('reset', 'reset'), ('enable', ue), ('mask', "1'b1"), ('op_type', Q(nm + '_op')),
                       ('op_mod', Q(nm + '_sub')), ('frm', 'INST_FRM_RNE'), ('dataa', Q(nm + '_a')), ('datab', Q(nm + '_b')),
                       ('datac', "32'h0"), ('result', f'{nm}_r'), ('fflags', f'{nm}_ff')])
                 w(f'    `UNUSED_VAR ({nm}_ff)')
@@ -997,11 +1031,11 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
                 emit_arms(w, arms, PB)
                 w('        endcase')
                 w('    end')
-                Q = oreg(w, [(f'{nm}_a', 'logic [31:0]')] + ([(f'{nm}_b', 'logic [31:0]')] if c == 'FDIV' else []))
+                Q = oreg(w, ue, [(f'{nm}_a', 'logic [31:0]')] + ([(f'{nm}_b', 'logic [31:0]')] if c == 'FDIV' else []))
                 dport = [('datab', Q(nm + '_b'))] if c == 'FDIV' else []
                 sp = [('SPLIT', 1)] if FP_SPLIT[0] else []
                 inst(w, mod, [('LATENCY', ulat(c)), ('FLEN', 32), ('USE_DSP', 'USE_DSP')] + sp, nm,
-                     [('clk', 'clk'), ('reset', 'reset'), ('enable', 'ce'), ('mask', "1'b1"), ('fmt', 'INST_FMT_S'),
+                     [('clk', 'clk'), ('reset', 'reset'), ('enable', ue), ('mask', "1'b1"), ('fmt', 'INST_FMT_S'),
                       ('frm', 'INST_FRM_RNE'), ('dataa', Q(nm + '_a'))] + dport + [('result', f'{nm}_r'), ('fflags', f'{nm}_ff')])
                 if c == 'FSQRT':
                     w(f'    `UNUSED_VAR ({nm}_b)')
@@ -1030,10 +1064,10 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
                 emit_arms(w, arms, PB)
                 w('        endcase')
                 w('    end')
-                Q = oreg(w, [(f'{nm}_a', 'logic [31:0]'), (f'{nm}_itof', 'logic'), (f'{nm}_sgn', 'logic'),
+                Q = oreg(w, ue, [(f'{nm}_a', 'logic [31:0]'), (f'{nm}_itof', 'logic'), (f'{nm}_sgn', 'logic'),
                              (f'{nm}_frm', 'logic [INST_FRM_BITS-1:0]')])
                 inst(w, 'VX_fcvt_unit', [('LATENCY', ulat("FCVT")), ('FLEN', 32), ('OUT_REG', 1)], nm,
-                     [('clk', 'clk'), ('reset', 'reset'), ('enable', 'ce'), ('mask', "1'b1"), ('frm', Q(nm + '_frm')),
+                     [('clk', 'clk'), ('reset', 'reset'), ('enable', ue), ('mask', "1'b1"), ('frm', Q(nm + '_frm')),
                       ('is_itof', Q(nm + '_itof')), ('is_ftoi', '~' + Q(nm + '_itof')), ('is_f2f', "1'b0"),
                       ('is_signed', Q(nm + '_sgn')), ('src_fmt', 'INST_FMT_S'), ('dst_fmt', 'INST_FMT_S'),
                       ('dataa', f"`VX_CFG_XLEN'(signed'({Q(nm + '_a')}))"), ('result', f'{nm}_rx'), ('fflags', f'{nm}_ff')])
@@ -1059,9 +1093,9 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
                 emit_arms(w, arms, PB)
                 w('        endcase')
                 w('    end')
-                Q = oreg(w, [(f'{nm}_a', f'logic signed [{wa - 1}:0]'), (f'{nm}_b', f'logic signed [{wb - 1}:0]')])
+                Q = oreg(w, ue, [(f'{nm}_a', f'logic signed [{wa - 1}:0]'), (f'{nm}_b', f'logic signed [{wb - 1}:0]')])
                 inst(w, 'VX_raster_geom_imul', [('A_WIDTH', wa), ('B_WIDTH', wb), ('LATENCY', ulat("IMUL")), ('USE_DSP', 'USE_DSP')], nm,
-                     [('clk', 'clk'), ('enable', 'ce'), ('dataa', Q(nm + '_a')), ('datab', Q(nm + '_b')), ('result', f'{nm}_r')])
+                     [('clk', 'clk'), ('enable', ue), ('dataa', Q(nm + '_a')), ('datab', Q(nm + '_b')), ('result', f'{nm}_r')])
             w('')
 
     # captures
@@ -1094,31 +1128,55 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
             def en_mask(q):
                 return sum(1 << j for j in range(nr) if any(p == q for p, _, _ in writes[j]))
             w(f'    logic [{nr - 1}:0] en_rg;')
+            if nce > 1:
+                # the decode in one place, each bit loaded under its value register's ce copy
+                w(f'    logic [{nr - 1}:0] en_nx;')
+                w('    always_comb begin')
+                w('        case (phase)')
+                for q in range(ii):
+                    w(f"        {PB}'d{q}: en_nx = {nr}'h{en_mask((q + 1) % ii):x};")
+                if ii < (1 << PB):
+                    w(f"        default: en_nx = {nr}'h{en_mask(0):x};")
+                w('        endcase')
+                w('    end')
             w('    always_ff @(posedge clk) begin')
             w('        if (reset) begin')
             w(f"            en_rg <= {nr}'h{en_mask(0):x};")
-            w('        end else if (ce) begin')
-            w('            case (phase)')
-            for q in range(ii):
-                w(f"            {PB}'d{q}: en_rg <= {nr}'h{en_mask((q + 1) % ii):x};")
-            if ii < (1 << PB):
-                w(f"            default: en_rg <= {nr}'h{en_mask(0):x};")
-            w('            endcase')
-            w('        end')
-            w('    end')
+            if nce > 1:
+                w('        end else begin')
+                for c in sorted(set(rcopy)):
+                    w(f'            if ({cen(c)}) begin')
+                    for j in range(nr):
+                        if rcopy[j] == c:
+                            w(f'                en_rg[{j}] <= en_nx[{j}];')
+                    w('            end')
+                w('        end')
+                w('    end')
+            else:
+                w('        end else if (ce) begin')
+                w('            case (phase)')
+                for q in range(ii):
+                    w(f"            {PB}'d{q}: en_rg <= {nr}'h{en_mask((q + 1) % ii):x};")
+                if ii < (1 << PB):
+                    w(f"            default: en_rg <= {nr}'h{en_mask(0):x};")
+                w('            endcase')
+                w('        end')
+                w('    end')
         w('    always_ff @(posedge clk) begin')
-        w('        if (ce) begin')
+        # with --ce-split each value register's write is under its own ce copy, not one ce
+        w('        if (ce) begin' if nce == 1 else '        begin')
         for j, (wd, _) in enumerate(share.regs):
             ws = writes[j]
             assert len({p for p, _, _ in ws}) == len(ws), (j, [(p, n) for p, _, n in ws])
+            ge = '' if nce == 1 else f'{cen(rcopy[j])} && '
             if EN_REGS[0]:
                 # a total data multiplexer: the clock enable is ce & en_rg[j], one LUT from a flop
                 if len(ws) == 1:
-                    w(f'            if (en_rg[{j}]) begin')
+                    w(f'            if ({ge}en_rg[{j}]) begin')
                     w(f"                rg{j} <= {wd}'({ws[0][1]});")
                     w('            end')
                 else:
-                    w(f'            if (en_rg[{j}]) begin')
+                    w(f'            if ({ge}en_rg[{j}]) begin')
                     w(f'                case (phase)')
                     sw = sorted(ws, key=lambda x: x[0])
                     for p, e, n in sw[:-1]:
@@ -1130,15 +1188,19 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
             if len(ws) == 1:
                 p, e, n = ws[0]
                 cond = 'round_end' if p == ii - 1 else f"phase == {PB}'d{p}"
-                w(f'            if ({cond}) begin')
+                w(f'            if ({ge}({cond})) begin' if ge else f'            if ({cond}) begin')
                 w(f"                rg{j} <= {wd}'({e});")
                 w('            end')
             else:
+                if ge:
+                    w(f'            if ({cen(rcopy[j])}) begin')
                 w(f'            case (phase)')
                 for p, e, n in sorted(ws, key=lambda x: x[0]):
                     w(f"            {PB}'d{p}: rg{j} <= {wd}'({e});")
                 w('            default:;')
                 w('            endcase')
+                if ge:
+                    w('            end')
         w('        end')
         w('    end')
     w('    always_ff @(posedge clk) begin')
@@ -1207,6 +1269,47 @@ FP_SPLIT = [0]
 EN_REGS = [0]
 
 
+CE_SPLIT = [0]
+CE_GROUP = 32   # value registers per ce copy, at most
+
+
+def ce_plan(s, share):
+    """--ce-split: the ce copies. Copy 0 is the control's; then one per unit (its enable and its
+    operand registers), then the value registers, grouped by the unit whose result is their
+    first write (so a copy's loads sit together), at most CE_GROUP per copy. Returns (copies,
+    {unit name: copy}, [copy of value register j])."""
+    if not CE_SPLIT[0] or share is None:
+        return 1, {}, []
+    units = [f'{c.lower()}{u}' for c in sorted(s.nunits) for u in range(s.nunits[c])]
+    ucopy = {nm: 1 + i for i, nm in enumerate(units)}
+    first = {}   # reg -> (phase, unit name or '')
+    for n in s.live:
+        if n.op == 'const':
+            continue
+        c = SHARED.get(n.op) if n.op != 'in' else None
+        un = ''
+        if c:
+            cl, u = s.unit[n.id]
+            un = f'{cl.lower()}{u}'
+        for k in range(s.depth(n)):
+            j = share.loc[(n.id, k)]
+            key = (s.t[n.id] + k * s.ii, un)
+            if j not in first or key < first[j]:
+                first[j] = key
+    groups = {}
+    for j in range(len(share.regs)):
+        groups.setdefault(first.get(j, (0, ''))[1], []).append(j)
+    rcopy = [0] * len(share.regs)
+    nce = 1 + len(units)
+    for un in sorted(groups):
+        js = groups[un]
+        for i in range(0, len(js), CE_GROUP):
+            for j in js[i:i + CE_GROUP]:
+                rcopy[j] = nce
+            nce += 1
+    return nce, ucopy, rcopy
+
+
 def inst(w, mod, params, name, ports):
     """Write a module instance, one parameter and one port per line, aligned."""
     pw = max(len(k) for k, _ in params)
@@ -1232,14 +1335,14 @@ def emit_arms(w, arms, pb):
     w('        default:;')
 
 
-def oreg(w, sigs):
-    """Register a unit's operand signals (with --oreg) and return the name mapper."""
+def oreg(w, en, sigs):
+    """Register a unit's operand signals (with --oreg, under clock enable en) and return the name mapper."""
     if not OREG[0]:
         return lambda n: n
     for n, decl in sigs:
         w(f'    {decl} {n}_q;')
     w('    always_ff @(posedge clk) begin')
-    w('        if (ce) begin')
+    w(f'        if ({en}) begin')
     for n, _ in sigs:
         w(f'            {n}_q <= {n};')
     w('        end')
@@ -1390,6 +1493,7 @@ def main():
     ap.add_argument('--fp-split', action='store_true', help='one NR step per divider/square-root stage (Fmax; latency 31)')
     ap.add_argument('--oreg', action='store_true', help='register every shared unit\'s operands (Fmax; +1 cycle of unit latency)')
     ap.add_argument('--en-regs', action='store_true', help='registered per-register write enables and total operand multiplexers: no clock enable decodes the phase (Fmax; no cycle)')
+    ap.add_argument('--ce-split', action='store_true', help='the clock enable in preserved copies, one per unit and per group of value registers, each from a flop copy of the output slot (Fmax; no cycle; needs --share)')
     ap.add_argument('--ctl-share-overlap', action='store_true', help='known-bad control: off-by-one register sharing')
     ap.add_argument('--module', help='module name (default VX_raster_geom_setup / VX_raster_geom_prep)')
     ap.add_argument('--trace', action='store_true', help='emit `ifdef GEOM_SETUP_TRACE value displays')
@@ -1404,6 +1508,7 @@ def main():
     OREG[0] = 1 if a.oreg else 0
     FP_SPLIT[0] = 1 if a.fp_split else 0
     EN_REGS[0] = 1 if a.en_regs else 0
+    CE_SPLIT[0] = 1 if a.ce_split else 0
     if a.fp_split:
         a.fdiv_lat = a.fsqrt_lat = 31
     if a.check_prim:
