@@ -443,6 +443,21 @@ bool RtuUnit::trace2_reserve_slot(uint32_t wid) {
   return true;
 }
 
+// The first lane of the first ALU packet with an active lane. WGATHER writes
+// every lane of each packet the ALU executes, and the ALU does not execute an
+// all-masked packet, so that packet holds the gathered arguments.
+static uint32_t wgather_arg_base(const ThreadMask& tmask) {
+  if (VX_CFG_NUM_ALU_LANES >= VX_CFG_NUM_THREADS) {
+    return 0;
+  }
+  for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+    if (tmask.test(t)) {
+      return (t / VX_CFG_NUM_ALU_LANES) * VX_CFG_NUM_ALU_LANES;
+    }
+  }
+  return 0;
+}
+
 instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_id, uint32_t uop) {
   uint32_t wid = trace->wid;
   // No window access anywhere in here: a TRACE writes no slot.
@@ -454,19 +469,20 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
     // vx_wgather layout) and stage it.
     int32_t slot = trace_slot_.at(wid);
     assert(slot >= 0 && "TRACE uop0 issued without a reserved pool slot");
-    // Config rides the gathered wgather lanes (1..3), never the write-suppressed
-    // self slot (lane 0), so every word survives a partial/lane-0-dead mask.
-    // scene = wgather lane 1 (warp-uniform).
+    // Config rides the gathered wgather lanes (1..3 of the first ALU packet with
+    // an active lane), never the write-suppressed self slot (lane 0), so every
+    // word survives a partial/lane-0-dead mask. scene = wgather lane 1.
     auto& cfg = trace->src_data[0];
-    uint32_t flagscull = static_cast<uint32_t>(cfg.at(3).u);
+    const uint32_t b = wgather_arg_base(trace->tmask);
+    uint32_t flagscull = static_cast<uint32_t>(cfg.at(b + 3).u);
     // Warp-uniform: it rides the arm doorbell, so it is staged here, not written
     // into the window. The RTU writes the payload pointer back with the record.
-    trace_payload_.at(wid) = cfg.at(2).u;
+    trace_payload_.at(wid) = cfg.at(b + 2).u;
     trace_flags_.at(wid)   = flagscull & 0xffffu;
     trace_cull_.at(wid)    = flagscull >> 16;
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       if (!trace->tmask.test(t)) continue;
-      trace_scene_.at(wid)[t] = uint64_t(cfg.at(1).u) & kSceneAddrMask;
+      trace_scene_.at(wid)[t] = uint64_t(cfg.at(b + 1).u) & kSceneAddrMask;
       trace->dst_data[t].u    = uint32_t(slot);  // handle returns early
     }
     return trace;
