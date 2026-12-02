@@ -420,6 +420,44 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg                 s1_fresh;
     reg                 s1_rewalk;
 
+    // Effective word: a fresh (just-launched) context ignores the stale store
+    // row and starts from the init template. A re-walk (resumed after a
+    // callback verdict that did not end the ray) restarts from the root with
+    // the committed hit as its t_max and the decided candidate as its floor;
+    // the world-ray reciprocals are unchanged, so it skips the setup.
+    function automatic ctx_state_t word_eff(input logic       fresh,
+                                            input logic       rewalk,
+                                            input ctx_state_t w,
+                                            input logic [31:0] t_max,
+                                            input logic       restored,
+                                            input logic       seed_v,
+                                            input logic [31:0] seed_t);
+        ctx_state_t x = w;
+        if (fresh) begin
+            x            = '0;
+            x.cstate     = FLAT ? CS_HDR_REQ : CS_SETUP;
+            x.best_t     = t_max;
+            x.yld_t      = t_max;
+        end else if (rewalk) begin
+            x            = '0;
+            // a reloaded word has no reciprocals: set them up again; with no
+            // committed hit its t is the ray's own
+            x.cstate     = (restored && !FLAT) ? CS_SETUP : CS_HDR_REQ;
+            x.inv_d      = w.inv_d;
+            x.best_t     = seed_v ? seed_t : (restored ? t_max : w.best_t);
+        `ifdef VX_DBG_RTU_NAIVE_PRUNE
+            x.yld_t      = w.yld_t;   // the known-bad control: see prune_bound
+        `else
+            x.yld_t      = t_max;
+        `endif
+            x.has_floor  = 1'b1;
+            x.floor_t    = w.yld_t;
+            x.floor_ki   = w.yld_ki;
+            x.floor_ko   = w.yld_ko;
+        end
+        return x;
+    endfunction
+
     // ═══════════════════════ ALIGN snapshot ═══════════════════════════
     reg                      x_valid;
     reg [CTX_TAG_W-1:0]      sel_q;
@@ -448,6 +486,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg                      inst_last_q;    // the last instance of the leaf
     reg [31:0]               inst_next_off_q; // the next instance's record offset
     ctx_state_t              word_q;
+    ctx_state_t              wordx_q;   // word_eff of word_q, formed at ALIGN
     lane_ray_t               ray_q;
     reg [BUF_BITS-1:0]       f_aligned_q;   // fetched lines, byte-aligned to the structure
     reg [STK_ENTW-1:0]       stacktop_q;
@@ -533,6 +572,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         .raddr (g1_idx),
         .rdata (ray_rdata)
     );
+    lane_ray_t  ray_s1;
+    assign ray_s1 = lane_ray_t'(ray_rdata);
+    wire [31:0] ray_s1_tmax = ray_s1.t_max;
+    `UNUSED_VAR (ray_s1)   // only its t_max is read here
 
     // ── the context config RAM: each lane's flags, cull mask and scene ──
     // Written with its ray at launch, read at SELECT beside the ray store.
@@ -937,6 +980,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 inst_last_q  <= (inst_next_al == cs_word.inst_cnt);
                 inst_next_off_q <= cs_word.inst_base + (inst_next_al * 32'(RTU_INST_STRIDE));
                 word_q       <= cs_word;
+                wordx_q      <= word_eff(s1_fresh, s1_rewalk, cs_word, ray_s1_tmax,
+                                         restored_q[s1_sel], seed_v_q[s1_sel], seed_t_q[s1_sel]);
                 ray_q        <= lane_ray_t'(ray_rdata);
                 f_aligned_q  <= fbuf >> {s1_f_off, 3'b000};
                 stacktop_q   <= stk_rdata;
@@ -1645,6 +1690,12 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_LANES-1:0] bw_farther_n;
     // the lanes whose verdict did not end the ray: they re-walk above it
     reg [NUM_LANES-1:0] res_rewalk;
+    reg [NUM_LANES-1:0] res_rewalk_ref;   // the same, from the live state (checked)
+    // Per context, the part of the re-walk decision a resume does not change:
+    // the context yields, its CONTINUE answered and decides, and its action
+    // does not end the ray. Its inputs hold from the resume pulse to the
+    // walk's end, so the walk reads it one cycle old.
+    reg [NUM_CTX-1:0]   rw_ok_q;
     // Hit distances are non-negative floats, ordered as unsigned words once
     // -0.0 is taken as the +0.0 it equals.
     function automatic logic [31:0] t_order(input logic [31:0] t);
@@ -1662,7 +1713,20 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             ends = (act_q[c] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE))
                 || (decides && (act_q[c] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ABORT)))
                 || (bw_copy_mask[j] && tfirst_q[c]);
-            res_rewalk[j] = bw_is_res && yld_q[c] && ans_q[c] && decides && !ends;
+            res_rewalk[j] = bw_is_res && rw_ok_q[c] && !(bw_copy_mask[j] && tfirst_q[c]);
+            res_rewalk_ref[j] = bw_is_res && yld_q[c] && ans_q[c] && decides && !ends;
+        end
+    end
+    `RUNTIME_ASSERT(~bw_job_done || (res_rewalk == res_rewalk_ref),
+        ("%t: rtu re-walk flags out of step with the resumed lanes' state", $time))
+    `UNUSED_VAR (res_rewalk_ref)
+    for (genvar i = 0; i < NUM_CTX; ++i) begin : g_rw_ok
+        wire dec_i = (cbtype_q[i] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC))
+                  || (cbtype_q[i] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT));
+        wire end_i = (act_q[i] == RTU_CB_ACTION_BITS'(`VX_RT_CB_TERMINATE))
+                  || (dec_i && (act_q[i] == RTU_CB_ACTION_BITS'(`VX_RT_CB_ABORT)));
+        always_ff @(posedge clk) begin
+            rw_ok_q[i] <= yld_q[i] && ans_q[i] && dec_i && !end_i;
         end
     end
 
@@ -1790,38 +1854,13 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     end
 
     // ═══════════════════════ EXEC: the context FSM ════════════════════
-    // Effective word: a fresh (just-launched) context ignores the stale store
-    // row and starts from the init template. A re-walk (resumed after a
-    // callback verdict that did not end the ray) restarts from the root with
-    // the committed hit as its t_max and the decided candidate as its floor;
-    // the world-ray reciprocals are unchanged, so it skips the setup.
+    // Effective word (word_eff), formed at ALIGN: a context's ray row, restore
+    // and resume seed do not change while it is in the pipeline.
     ctx_state_t word_x;
-    always @(*) begin
-        word_x = word_q;
-        if (fresh_q) begin
-            word_x            = '0;
-            word_x.cstate     = FLAT ? CS_HDR_REQ : CS_SETUP;
-            word_x.best_t     = ray_q.t_max;
-            word_x.yld_t      = ray_q.t_max;
-        end else if (rewalk_q) begin
-            word_x            = '0;
-            // a reloaded word has no reciprocals: set them up again; with no
-            // committed hit its t is the ray's own
-            word_x.cstate     = (restored_q[sel_q] && !FLAT) ? CS_SETUP : CS_HDR_REQ;
-            word_x.inv_d      = word_q.inv_d;
-            word_x.best_t     = seed_v_q[sel_q] ? seed_t_q[sel_q]
-                              : (restored_q[sel_q] ? ray_q.t_max : word_q.best_t);
-        `ifdef VX_DBG_RTU_NAIVE_PRUNE
-            word_x.yld_t      = word_q.yld_t;   // the known-bad control: see prune_bound
-        `else
-            word_x.yld_t      = ray_q.t_max;
-        `endif
-            word_x.has_floor  = 1'b1;
-            word_x.floor_t    = word_q.yld_t;
-            word_x.floor_ki   = word_q.yld_ki;
-            word_x.floor_ko   = word_q.yld_ko;
-        end
-    end
+    assign word_x = wordx_q;
+    `RUNTIME_ASSERT(~x_valid || (wordx_q == word_eff(fresh_q, rewalk_q, word_q, ray_q.t_max,
+                                                       restored_q[sel_q], seed_v_q[sel_q], seed_t_q[sel_q])),
+        ("%t: rtu effective word formed at align out of step with exec", $time))
 
     // Candidate order: ascending (t, key), key = {instance id, record offset}.
     // A candidate is staged only above the floor and ahead of the staged one.
