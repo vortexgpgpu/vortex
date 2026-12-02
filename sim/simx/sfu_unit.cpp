@@ -43,6 +43,7 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core)
     : FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
     , warp_ctl_out(this)
     , sched_unlock_out(this)
+    , lsu_drained_in(this, 2)
 #ifdef VX_CFG_EXT_DXA_ENABLE
     , dxa_req_out(this)
 #endif
@@ -139,6 +140,11 @@ void SfuUnit::send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass
 }
 
 void SfuUnit::on_tick() {
+  while (!lsu_drained_in.empty()) {
+    lsu_drained_ = lsu_drained_in.peek();
+    lsu_drained_in.pop();
+  }
+
 #ifdef VX_CFG_EXT_RTU_ENABLE
   // Drain RTU rsps. Two flavors, both completing the warp's parked WAIT
   // through the same writeback path (candidate-return, no async trap):
@@ -391,10 +397,10 @@ void SfuUnit::on_tick() {
 			auto& ba = bar_arrive_.at(b);
 			uint64_t now = SimPlatform::instance().cycles();
 			if (ba.trace != trace) {
-				if (!core_->lsu_drained()) {
-					continue; // drain LSU before the barrier
-				}
-				ba = BarArrive{trace, now, false, false};
+        if (!lsu_drained_) {
+          continue; // drain LSU before the barrier
+        }
+        ba = BarArrive{trace, now, false, false};
 				ba.release_warp = wctl_unit_->process(trace, &ba.warp_exit);
 				continue;
 			}
@@ -436,8 +442,8 @@ void SfuUnit::on_tick() {
 					if (core_->has_pending_instrs(trace->wid))
 						continue; // wait for the warp's prior instrs to retire
 				} else if (*wctl_p == WctlType::BAR && !bar_arrive) {
-					if (!core_->lsu_drained())
-						continue; // drain LSU before the barrier
+          if (!lsu_drained_)
+            continue; // drain LSU before the barrier
 				}
 			}
 		}
@@ -511,6 +517,7 @@ void SfuUnit::on_reset() {
   rtu_beats_.fill(RtuBeats{});
 #endif
   bar_arrive_.fill(BarArrive{});
+  lsu_drained_ = true;
   for (auto &q : out_pe_) {
     q.clear();
   }
@@ -553,10 +560,10 @@ SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 		if (!bar_arrive && Outputs.at(block).full()) {
 			return RES_NONE;
 		}
-		if (*wctl_p == WctlType::BAR && trace->eop && !core_->lsu_drained()) {
-			return RES_NONE;
-		}
-		if (wctl_unit_->is_shared(trace)) {
+    if (*wctl_p == WctlType::BAR && trace->eop && !lsu_drained_) {
+      return RES_NONE;
+    }
+    if (wctl_unit_->is_shared(trace)) {
 			return RES_WCTL;
 		}
 	}

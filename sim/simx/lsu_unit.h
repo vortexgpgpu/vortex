@@ -101,7 +101,10 @@ public:
 	SimPortOutArray<LsuReq> mem_req_out;
 	SimPortInArray<LsuRsp> mem_rsp_in;
 
-	// Returns true when all LSU blocks have no in-flight requests.
+  // The drained level, sent whenever it changes.
+  SimPortOut<bool> drained_out;
+
+  // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
 
 	void on_reset();
@@ -222,6 +225,9 @@ private:
 	void arbitrate_results(uint32_t b);
 
 	uint64_t pending_loads_;
+
+  // The level last sent on drained_out.
+  bool drained_sent_;
 };
 
 }

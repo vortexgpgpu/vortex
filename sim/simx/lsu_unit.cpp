@@ -157,19 +157,20 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   return uop_instr;
 }
 
-LsuUnit::LsuUnit(const SimContext& ctx, const char* name, Core* core)
-	// the result arbiter's buffer, two entries
-	: FuncUnit<LsuUnit, VX_CFG_NUM_LSU_BLOCKS>(ctx, name, core, core, 2, 2)
+LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
+    // the result arbiter's buffer, two entries
+    : FuncUnit<LsuUnit, VX_CFG_NUM_LSU_BLOCKS>(ctx, name, core, core, 2, 2)
 #ifdef TCU_META_ENABLE
-	, TcuReqIn(this, TCU_AGU_PORTS, 2)
-	, TcuRspOut(this, TCU_AGU_PORTS)
+    , TcuReqIn(this, TCU_AGU_PORTS, 2)
+    , TcuRspOut(this, TCU_AGU_PORTS)
 #endif
-	, mem_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
-	, mem_rsp_in(this, VX_CFG_NUM_LSU_BLOCKS, 1)
-	, rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
-	, no_rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
-	, pending_loads_(0)
-{
+    , mem_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
+    , mem_rsp_in(this, VX_CFG_NUM_LSU_BLOCKS, 1)
+    , drained_out(this)
+    , rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
+    , no_rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
+    , pending_loads_(0)
+    , drained_sent_(true) {
 	// the lane-dispatch skid buffer's ready is registered
 	for (auto& input : Inputs) {
 		input.set_registered_ready(true);
@@ -222,6 +223,7 @@ void LsuUnit::on_reset() {
 		state.reset();
 	}
 	pending_loads_ = 0;
+  drained_sent_ = true;
 }
 
 // Work besides a packet in one of its ports: a trace queued, in flight or
@@ -231,7 +233,16 @@ bool LsuUnit::busy() const {
 	if (pending_loads_ != 0) {
 		return true;
 	}
-	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+#ifdef TCU_META_ENABLE
+  // a response still on its way to the TCU holds the drained level low until
+  // the TCU takes it
+  for (uint32_t p = 0; p < TCU_AGU_PORTS; ++p) {
+    if (TcuRspOut.at(p).size() != 0) {
+      return true;
+    }
+  }
+#endif
+  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
 		auto& state = states_.at(b);
 		if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0
 		 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token
@@ -882,4 +893,10 @@ void LsuUnit::on_tick() {
 		this->process_request_step(b);
 		this->ingest_inputs(b, queue_room, reads_held);
 	}
+
+  bool drained = this->drained();
+  if (drained != drained_sent_) {
+    drained_out.send(drained);
+    drained_sent_ = drained;
+  }
 }

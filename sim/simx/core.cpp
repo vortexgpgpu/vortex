@@ -368,6 +368,9 @@ public:
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
+    // The drained level is combinational from the LSU's queue state; the SFU,
+    // created after the LSU, sees it in the cycle the LSU drives it.
+    lsu->drained_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->lsu_drained_in, 0);
 #ifdef VX_CFG_EXT_TCU_ENABLE
     snprintf(sname, 100, "%s-tcu", name.c_str());
     tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_);
@@ -1565,10 +1568,6 @@ bool Core::running() const {
 
 bool Core::has_pending_instrs(uint32_t wid) const {
   return impl_->has_pending_instrs(wid);
-}
-
-bool Core::lsu_drained() const {
-  return impl_->lsu_drained();
 }
 
 void Core::resume(uint32_t wid) {

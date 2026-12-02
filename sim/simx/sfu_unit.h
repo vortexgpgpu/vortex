@@ -64,6 +64,9 @@ public:
   // retires (the warp id), registered at the unit's output.
   SimPortOut<uint32_t> sched_unlock_out;
 
+  // The LSU's drained level, which a barrier waits on.
+  SimPortIn<bool> lsu_drained_in;
+
   CsrUnit &csr_unit() { return *csr_unit_; }
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
@@ -159,6 +162,8 @@ private:
 		bool warp_exit = false;
   };
   std::array<BarArrive, VX_CFG_NUM_SFU_BLOCKS> bar_arrive_{};
+  // The newest level seen on lsu_drained_in.
+  bool lsu_drained_ = true;
 #ifdef VX_CFG_EXT_RTU_ENABLE
 	// Shared graphics register window (SETW/GETW/GETWF slot file) used by the RTU
 	// ray/hit stream, TEX (vx_tex4) u,v payload + texel, and OM (vx_om4) payload.
