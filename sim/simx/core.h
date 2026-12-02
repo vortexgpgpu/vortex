@@ -151,7 +151,9 @@ public:
   Scheduler&  scheduler();
   Scoreboard &scoreboard();
 
-  // DTM debug-only accessors (sim/simx/dtm/debug_module.cpp).
+  // DTM debug-only accessors (sim/simx/dtm/debug_module.cpp). The debug
+  // module calls them from the host loop between cycles, while the hart is
+  // halted, apart from a periodic log of the running PC.
   Word dtm_get_pc(uint32_t wid) const;
   void dtm_set_pc(uint32_t wid, Word pc);
   Word dtm_get_ireg(uint32_t wid, uint32_t reg);
