@@ -127,8 +127,7 @@ public:
     const std::string& name = simobject_->name();
     char sname[100];
 
-    static_assert(VX_CFG_FETCH_BLOCK >= 1 && (VX_CFG_FETCH_BLOCK & (VX_CFG_FETCH_BLOCK - 1)) == 0
-               && 4 * VX_CFG_FETCH_BLOCK <= VX_CFG_L1_LINE_SIZE, "invalid FETCH_BLOCK");
+    static_assert(VX_CFG_FETCH_BLOCK >= 1 && (VX_CFG_FETCH_BLOCK & (VX_CFG_FETCH_BLOCK - 1)) == 0 && 4 * VX_CFG_FETCH_BLOCK <= VX_CFG_L1_LINE_SIZE, "invalid FETCH_BLOCK");
   #ifdef VX_CFG_EXT_C_ENABLE
     static_assert(VX_CFG_FETCH_BLOCK == 1, "FETCH_BLOCK > 1 requires the C extension off");
     static_assert(VX_CFG_ICACHE_PF_LINES == 0, "ICACHE_PF_LINES requires the C extension off");
@@ -650,14 +649,13 @@ public:
 
     bool pf_rsp = false, pf_fire = false, dmd_fire = false;
     uint64_t dmd_addr = 0;
-    if (VX_CFG_ICACHE_PF_LINES != 0 && !icache_rsp.empty()
-     && (icache_rsp.peek().tag & FetchPrefetch::kTag)) {
+    if (VX_CFG_ICACHE_PF_LINES != 0 && !icache_rsp.empty() && (icache_rsp.peek().tag & FetchPrefetch::kTag)) {
       icache_rsp.pop();
       pf_rsp = true;
     }
 
     // handle icache response — extract instruction word from the TLM line payload
-    if (!pf_rsp && !icache_rsp.empty()){
+    if (!pf_rsp && !icache_rsp.empty()) {
       auto& mem_rsp = icache_rsp.peek();
       auto trace = pending_icache.at(mem_rsp.tag);
       assert(mem_rsp.data && "icache response must carry line payload");
@@ -840,7 +838,7 @@ public:
   }
 
   void decode_trace(uint32_t f, instr_trace_t* trace) {
-    __unused (f);
+    __unused(f);
     // the icache response took the buffer slot this instruction lands in
     auto& ibuffer = ibuffers_.at(trace->wid);
     assert(!ibuffer->full());
@@ -886,8 +884,7 @@ public:
     // stalling instructions (LSU, SFU, TCU, branches) stay suspended until commit
     if (!trace->fetch_stall) {
       // a fetch block goes on with the group's next word, the warp suspended
-      bool more = (VX_CFG_FETCH_BLOCK > 1)
-               && ((trace->PC / 4) % VX_CFG_FETCH_BLOCK) != (VX_CFG_FETCH_BLOCK - 1);
+      bool more = (VX_CFG_FETCH_BLOCK > 1) && ((trace->PC / 4) % VX_CFG_FETCH_BLOCK) != (VX_CFG_FETCH_BLOCK - 1);
       if (more) {
         auto& blk = fetch_blocks_.at(f);
         blk.valid = true;
@@ -1641,8 +1638,12 @@ private:
       if (dmd_valid) {
         bool in_window = (dmd_line < end) && (dmd_end >= next);
         if (in_window) {
-          if (next < dmd_next) next_n = dmd_next;
-          if (end < dmd_end) end_n = dmd_end;
+          if (next < dmd_next) {
+            next_n = dmd_next;
+          }
+          if (end < dmd_end) {
+            end_n = dmd_end;
+          }
         } else {
           next_n = dmd_next;
           end_n  = dmd_end;
@@ -1674,7 +1675,7 @@ private:
   std::vector<FetchBlock> fetch_blocks_ = std::vector<FetchBlock>(VX_CFG_FETCH_WIDTH);
   // [wid] the group of words the warp's last fetch returned (one fetch in flight per warp)
   std::vector<std::array<uint32_t, VX_CFG_FETCH_BLOCK>> fetch_groups_ =
-    std::vector<std::array<uint32_t, VX_CFG_FETCH_BLOCK>>(VX_CFG_NUM_WARPS);
+      std::vector<std::array<uint32_t, VX_CFG_FETCH_BLOCK>>(VX_CFG_NUM_WARPS);
 
   std::vector<uint32_t> ibuf_inflight_;
   std::vector<bool> ibuf_full_r_;

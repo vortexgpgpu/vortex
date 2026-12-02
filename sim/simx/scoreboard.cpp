@@ -73,8 +73,7 @@ bool Scoreboard::in_use(instr_trace_t* trace) const {
       if (accruals >= kAccrualMax - 1) {
         return true;
       }
-    } else if (accruals != 0
-            && ((instr.fcsr_reads() | instr.fcsr_writes()) & Instr::FCSR_FFLAGS)) {
+    } else if (accruals != 0 && ((instr.fcsr_reads() | instr.fcsr_writes()) & Instr::FCSR_FFLAGS)) {
       return true;
     }
   }
@@ -136,8 +135,7 @@ void Scoreboard::release(instr_trace_t* trace) {
 }
 
 bool Scoreboard::is_accrual(const instr_trace_t* trace) {
-  return (VX_CFG_FFLAGS_ACCRUE != 0) && trace->fu_type == FUType::FPU
-      && (trace->instr_ptr->fcsr_writes() & Instr::FCSR_FFLAGS);
+  return (VX_CFG_FFLAGS_ACCRUE != 0) && trace->fu_type == FUType::FPU && (trace->instr_ptr->fcsr_writes() & Instr::FCSR_FFLAGS);
 }
 
 void Scoreboard::reserve_fcsr(instr_trace_t* trace) {
@@ -154,8 +152,7 @@ void Scoreboard::release_fcsr(instr_trace_t* trace) {
   uint8_t fields = trace->instr_ptr->fcsr_writes();
   bool accrual = is_accrual(trace);
   assert(accrual || (in_use_fcsr_.at(trace->wid) & fields) == fields);
-  pending_releases_.push_back({trace->wid, {RegType::None, 0}, fields,
-                               SimPlatform::instance().cycles() + kReleaseDelay, accrual});
+  pending_releases_.push_back({trace->wid, {RegType::None, 0}, fields, SimPlatform::instance().cycles() + kReleaseDelay, accrual});
   this->tick_wake();
 }
 

@@ -24,10 +24,16 @@ int main(int argc, char** argv) {
   uint32_t wps = 0, iters = 64;
   int c;
   while ((c = getopt(argc, argv, "k:w:i:h")) != -1) {
-    if (c == 'k') kind = atoi(optarg);
-    else if (c == 'w') wps = atoi(optarg);
-    else if (c == 'i') iters = atoi(optarg);
-    else { printf("usage: [-k kind] [-w warps per slot] [-i iterations]\n"); return 0; }
+    if (c == 'k') {
+      kind = atoi(optarg);
+    } else if (c == 'w') {
+      wps = atoi(optarg);
+    } else if (c == 'i') {
+      iters = atoi(optarg);
+    } else {
+      printf("usage: [-k kind] [-w warps per slot] [-i iterations]\n");
+      return 0;
+    }
   }
   vx_device_h dev;
   vx_queue_h q;
@@ -54,11 +60,17 @@ int main(int argc, char** argv) {
   int errors = 0;
   printf("# issue,kind,warps_per_slot,cycles,ipc_per_slot,cycles_per_instr_per_warp\n");
   for (int k = 0; k < K_COUNT; ++k) {
-    if (kind >= 0 && k != kind) continue;
+    if (kind >= 0 && k != kind) {
+      continue;
+    }
     for (uint32_t w : {1u, 2u, 4u}) {
-      if (wps && w != wps) continue;
+      if (wps && w != wps) {
+        continue;
+      }
       uint32_t warps = w * issue_width;
-      if (warps > num_warps) continue;
+      if (warps > num_warps) {
+        continue;
+      }
       kernel_arg_t a = {uint32_t(k), iters, a_line, a_out};
       std::vector<uint64_t> o(2 * warps);
       uint64_t cyc[2] = {0, 0};
