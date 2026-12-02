@@ -173,6 +173,7 @@ int main(int argc, char** argv) {
     }
   }
   std::printf("fp_flags: xlen=%u, %u cases\n", xlen, count);
+  vx_device_dump_perf(dev, stdout);
 
   vx_buffer_release(src);
   vx_buffer_release(dst);

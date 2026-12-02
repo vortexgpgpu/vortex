@@ -92,6 +92,7 @@ int main(int argc, char** argv) {
       fflush(stdout);
     }
   }
+  vx_device_dump_perf(dev, stdout);
   vx_kernel_release(kern);
   vx_module_release(mod);
   vx_buffer_release(b_out);
