@@ -476,11 +476,11 @@ public:
   int init() {
     if (transport_.init() != 0)
       return -1;
-    // The kernel's drain-then-reset (foldsim_afu_reset), before anything else
+    // The kernel's drain-then-reset, before anything else
     // drives the kernel: on images that have it, a sequence must end DONE (its
     // masters drained, the kernel reset, the masters back on the
-    // interconnect), or the device is not used. Images from before it read
-    // FOLDSIM_ID there.
+    // interconnect), or the device is not used. Images without it read
+    // FOLDSIM_ID at that register.
     uint32_t rst_id = 0;
     if (transport_.reg_read(FOLDSIM_REG_RST_ID, &rst_id) != 0) {
       return -1;
@@ -563,7 +563,7 @@ public:
 
   // The virtual memories' controllers' telemetry counters (FOLDSIM_REG_VMEM_TEL), since the kernel's reset; none on
   // images without them. Controllers past the simulator's plain virtual memories are its page engines and link
-  // streams (foldsim --page-engines, hbm link kinds), in foldsim_sim.vh's order.
+  // streams, in the order the kernel numbers its controllers.
   std::vector<std::vector<uint64_t>> vmem_tel() {
     std::vector<std::vector<uint64_t>> t;
     uint32_t caps = 0;
@@ -1189,9 +1189,8 @@ private:
         std::string ports;
         for (uint32_t p = 0; p < mem_ports_; ++p) {
           char b[96];
-          // The latency statistic adds a read's completion cycle and subtracts its issue cycle (foldsim_mem_bank
-          // stat_latency): mid-launch it is the completed reads' latency sum minus the issue cycles of the reads in
-          // flight, negative while many are -- a signed value, printed as one (as unsigned it read 1.8e19).
+          // The latency statistic adds a read's completion cycle and subtracts its issue cycle: mid-launch it is the
+          // completed reads' latency sum minus the issue cycles of the reads in flight, so it is signed.
           snprintf(b, sizeof(b), " p%u %llu/%llu full %llu lat %lld", p,
                    (unsigned long long)read64(FOLDSIM_REG_MEM_STATS(p, FOLDSIM_MEM_STAT_READS)),
                    (unsigned long long)read64(FOLDSIM_REG_MEM_STATS(p, FOLDSIM_MEM_STAT_WRITES)),

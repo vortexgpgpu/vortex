@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+`include "VX_platform.vh"
+
 // foldsim_vmem_group under one of the setups of main.cpp (VG_CFG_<n>, the
 // same table there): its members' widths, rows and places in the image.
 `ifdef VG_CFG_1
@@ -99,9 +101,8 @@ module foldsim_vmem_group_tb #(
     input  wire                 m_rlast
 );
     // The controller's telemetry (tested by foldsim_vmem's test).
-    /* verilator lint_off UNUSEDSIGNAL */
     wire [7*48-1:0] tel;
-    /* verilator lint_on UNUSEDSIGNAL */
+    `UNUSED_VAR (tel)
     foldsim_vmem_group #(
         .N              (N),
         .IW             (IW),

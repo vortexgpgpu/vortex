@@ -19,7 +19,7 @@ SRCS := $(SRC_DIR)/main.cpp
 
 DBG_TRACE_FLAGS :=
 
-RTL_INCLUDE := -I$(FOLDSIM_RTL_DIR) -I$(SRC_DIR)
+RTL_INCLUDE := -I$(FOLDSIM_RTL_DIR) -I$(SRC_DIR) -I$(RTL_DIR)
 PARAMS += $(foreach p,$(VMEM),-G$(p))
 
 TOP := foldsim_vmem_share_tb

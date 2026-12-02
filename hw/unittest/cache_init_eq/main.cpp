@@ -10,7 +10,7 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 
-// Equivalence test for VX_cache_init: the module and its previous
+// Equivalence test for VX_cache_init: the module and a reference
 // implementation (VX_cache_init_ref) under the same random inputs (tokens
 // appearing and leaving, banks ending their walks, memory and response
 // handshakes, pending answers loaded and taken as the module asks), every

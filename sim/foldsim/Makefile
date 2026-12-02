@@ -28,7 +28,7 @@ CXXFLAGS += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN)
 LDFLAGS += $(THIRD_PARTY_DIR)/softfloat/build/Linux-x86_64-GCC/softfloat.a
 
 VL_FLAGS += -O3 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN --x-initial 0 --x-assign 0
-VL_FLAGS += -I$(FOLDSIM_RTL_DIR) -I$(WORK_DIR)/gen -I$(DPI_DIR)
+VL_FLAGS += -I$(FOLDSIM_RTL_DIR) -I$(WORK_DIR)/gen -I$(DPI_DIR) -I$(VORTEX_HOME)/hw/rtl
 # The kernel expands its virtual-memory controllers from one macro line
 # (FOLDSIM_VMEM_REPEAT): past ~32 controllers that line holds more than
 # Verilator's default 40000 preprocessor tokens.
@@ -46,7 +46,7 @@ TOP := foldsim_afu
 # flow generates for the manifest (hw/syn/foldsim's kernel_srcs.f, folded
 # memory ports' threaded endpoint included).
 KERNEL_SRCS := $(WORK_DIR)/kernel_srcs.f
-RTL_SRCS := $(SRC_DIR)/verilator.vlt $(SRC_DIR)/xilinx_fp_models.sv -f $(KERNEL_SRCS)
+RTL_SRCS := $(SRC_DIR)/xilinx_fp_models.sv -f $(KERNEL_SRCS)
 SRCS := $(FOLDSIM_SHELL)/emul/foldsim_emul.cpp $(DPI_DIR)/dpi_float.cpp $(DPI_DIR)/dpi_util.cpp \
         $(SW_COMMON_DIR)/softfloat_ext.cpp $(SW_COMMON_DIR)/rvfloats.cpp
 

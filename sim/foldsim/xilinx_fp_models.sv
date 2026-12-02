@@ -28,8 +28,10 @@
 // for signaling NaN inputs as for the invalid operations. Bit-exactness to the
 // cores can only be confirmed on silicon.
 
+`include "VX_platform.vh"
 `include "dpi_float.vh"
 
+// A DPI call returns a 64-bit result and every flag; each core uses its own part.
 
 package xilinx_fp_model_pkg;
   // A denormal input, as the cores read it: zero of its sign.
@@ -96,6 +98,8 @@ module xil_fma (
   import xilinx_fp_model_pkg::*;
   logic [63:0] r;
   logic [4:0] f;
+  `UNUSED_VAR (r[63:32])
+  `UNUSED_VAR ({f[3], f[0]})
   always @(*) begin
     dpi_fmadd(1'b1, 0, box(ftz_in(s_axis_a_tdata)), box(ftz_in(s_axis_b_tdata)),
               box(ftz_in(s_axis_c_tdata)), 3'b000, r, f);
@@ -122,6 +126,8 @@ module xil_fdiv (
   import xilinx_fp_model_pkg::*;
   logic [63:0] r;
   logic [4:0] f;
+  `UNUSED_VAR (r[63:32])
+  `UNUSED_VAR (f[0])
   always @(*) begin
     dpi_fdiv(1'b1, 0, box(ftz_in(s_axis_a_tdata)), box(ftz_in(s_axis_b_tdata)), 3'b000, r, f);
   end
@@ -145,6 +151,8 @@ module xil_fsqrt (
   import xilinx_fp_model_pkg::*;
   logic [63:0] r;
   logic [4:0] f;
+  `UNUSED_VAR (r[63:32])
+  `UNUSED_VAR (f[3:0])
   always @(*) begin
     dpi_fsqrt(1'b1, 0, box(ftz_in(s_axis_a_tdata)), 3'b000, r, f);
   end
@@ -170,6 +178,7 @@ module xil_fma64 (
   import xilinx_fp_model_pkg::*;
   logic [63:0] r;
   logic [4:0] f;
+  `UNUSED_VAR ({f[3], f[0]})
   always @(*) begin
     dpi_fmadd(1'b1, 1, ftz_in64(s_axis_a_tdata), ftz_in64(s_axis_b_tdata),
               ftz_in64(s_axis_c_tdata), 3'b000, r, f);
@@ -195,6 +204,7 @@ module xil_fdiv64 (
   import xilinx_fp_model_pkg::*;
   logic [63:0] r;
   logic [4:0] f;
+  `UNUSED_VAR (f[0])
   always @(*) begin
     dpi_fdiv(1'b1, 1, ftz_in64(s_axis_a_tdata), ftz_in64(s_axis_b_tdata), 3'b000, r, f);
   end
@@ -217,6 +227,7 @@ module xil_fsqrt64 (
   import xilinx_fp_model_pkg::*;
   logic [63:0] r;
   logic [4:0] f;
+  `UNUSED_VAR (f[3:0])
   always @(*) begin
     dpi_fsqrt(1'b1, 1, ftz_in64(s_axis_a_tdata), 3'b000, r, f);
   end
@@ -239,6 +250,8 @@ module xil_fmul (
   import xilinx_fp_model_pkg::*;
   logic [63:0] r;
   logic [4:0] f;
+  `UNUSED_VAR (r[63:32])
+  `UNUSED_VAR (f)
   always @(*) begin
     dpi_fmul(1'b1, 0, box(ftz_in(s_axis_a_tdata)), box(ftz_in(s_axis_b_tdata)), 3'b000, r, f);
   end
@@ -263,6 +276,9 @@ module xil_fadd (
   import xilinx_fp_model_pkg::*;
   logic [63:0] r;
   logic [4:0] f;
+  `UNUSED_VAR (s_axis_operation_tdata[7:1])
+  `UNUSED_VAR (r[63:32])
+  `UNUSED_VAR (f)
   // Operation bit 0: subtract.
   always @(*) begin
     if (s_axis_operation_tdata[0])

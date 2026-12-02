@@ -12,7 +12,7 @@
 
 `include "VX_cache_define.vh"
 
-// VX_cache_init beside its previous implementation (VX_cache_init_ref: the
+// VX_cache_init beside a reference implementation (VX_cache_init_ref: the
 // answers' end as (rsp_pending & ~rsp_take) == 0 after the priority encoder):
 // the same inputs to both, every output compared by main.cpp in every cycle.
 module VX_cache_init_eq_top import VX_gpu_pkg::*; #(

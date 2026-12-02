@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+`include "VX_platform.vh"
+
 // NC foldsim_vmem controllers on one AXI4 master through foldsim_vmem_share,
 // as foldsim_afu shares a master: one reset, `zero` and `move` for all, each
 // controller its own base. The controllers' request and response ports are
@@ -149,9 +151,7 @@ module foldsim_vmem_share_tb #(
             .m_rdata   (s_rdata[k]),
             .m_rid     (s_rid[k]),
             .m_rlast   (s_rlast[k]),
-            /* verilator lint_off PINCONNECTEMPTY */
-            .tel       ()
-            /* verilator lint_on PINCONNECTEMPTY */
+            `UNUSED_PIN (tel)
         );
     end
 

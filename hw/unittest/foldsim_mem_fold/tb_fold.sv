@@ -304,7 +304,7 @@ module tb;
   end
   // A record as the target sees it (AXI): R's data and id of copy x only with its rvalid, B's id only with bvalid.
   // The rest comes from the bank model's slot data and id registers, never reset (random here, per endpoint).
-  // RSP field offsets (PORTFOLD_IFACE.md 1a): rvalid, rdata, rid, bvalid, bid.
+  // RSP field offsets, in the record's field order: rvalid, rdata, rid, bvalid, bid.
   localparam RV_LO = 3 * NW, RD_LO = RV_LO + NC, RI_LO = RD_LO + NC * DATA_W + NC, BV_LO = RI_LO + NC * ID_W + NC * 2,
              BI_LO = BV_LO + 3;
   function automatic logic [RSP_W-1:0] seen(input logic [RSP_W-1:0] r);

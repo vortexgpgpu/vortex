@@ -18,7 +18,7 @@
 // Every read must return its own response, and the Vortex DCR port must
 // answer every read with exactly one one-cycle pulse (the protocol the
 // direct hosts -- rtlsim, FireSim, Foldsim -- sample as well). A response that outlives its
-// pulse (the MMU's used to be held until the next DCR access) answers the
+// pulse (one held until the next DCR access) answers the
 // proxy's next read: the slice delays that read's request past the start of
 // the proxy's wait.
 // ============================================================================
