@@ -43,6 +43,7 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     : FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
     , warp_ctl_out(this)
     , fflags_in(this, 2 * VX_CFG_NUM_FPU_BLOCKS)
+    , pending_alm_empty_in(this, 2 * VX_CFG_NUM_WARPS)
     , sched_unlock_out(this)
     , lsu_drained_in(this, 2)
 #ifdef VX_CFG_EXT_DXA_ENABLE
@@ -144,6 +145,11 @@ void SfuUnit::on_tick() {
   while (!lsu_drained_in.empty()) {
     lsu_drained_ = lsu_drained_in.peek();
     lsu_drained_in.pop();
+  }
+  while (!pending_alm_empty_in.empty()) {
+    auto& level = pending_alm_empty_in.peek();
+    pending_alm_empty_.at(level.wid) = level.value;
+    pending_alm_empty_in.pop();
   }
   while (!fflags_in.empty()) {
     auto &wr = fflags_in.peek();
@@ -445,7 +451,7 @@ void SfuUnit::on_tick() {
 		if (auto wctl_p = std::get_if<WctlType>(&trace->op_type)) {
 			if (trace->eop) {
 				if (*wctl_p == WctlType::WSYNC) {
-					if (core_->has_pending_instrs(trace->wid))
+					if (!pending_alm_empty_.at(trace->wid))
 						continue; // wait for the warp's prior instrs to retire
 				} else if (*wctl_p == WctlType::BAR && !bar_arrive) {
           if (!lsu_drained_)
@@ -525,6 +531,7 @@ void SfuUnit::on_reset() {
 #endif
   bar_arrive_.fill(BarArrive{});
   lsu_drained_ = true;
+  pending_alm_empty_.fill(true);
   for (auto &q : out_pe_) {
     q.clear();
   }

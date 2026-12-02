@@ -83,6 +83,9 @@ public:
   SimPortIn<uint32_t> bar_unlock_in;
   // Warps an SFU unit releases from a decode stall when the stalling op retires.
   SimPortIn<uint32_t> sched_unlock_in;
+  // Per warp, whether at most one instruction is in flight (the asking WSYNC
+  // itself).
+  SimPortOut<WarpLevel> pending_alm_empty_out;
 
   // Global-barrier event links, wired core <-> cluster at elaboration.
   SimEventLink<GbarArrive> gbar_arrive_out;
@@ -104,8 +107,6 @@ public:
   bool running() const;
 
   void resume(uint32_t wid);
-
-  bool has_pending_instrs(uint32_t wid) const;
 
   void barrier_arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar);
 

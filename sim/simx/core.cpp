@@ -366,6 +366,7 @@ public:
     snprintf(sname, 100, "%s-sfu", name.c_str());
     func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_, *scheduler_);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
+    simobject_->pending_alm_empty_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->pending_alm_empty_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
     // The drained level is combinational from the LSU's queue state; the SFU,
@@ -506,6 +507,7 @@ public:
     std::fill(head_staged_.begin(), head_staged_.end(), false);
 
     std::fill(pending_instrs_.begin(), pending_instrs_.end(), 0);
+    std::fill(pending_alm_empty_sent_.begin(), pending_alm_empty_sent_.end(), true);
     pending_total_ = 0;
     pending_ifetches_ = 0;
 
@@ -540,6 +542,15 @@ public:
     // moves data are not charged to it.
     if (scheduler_->running() || pending_total_ != 0) {
       ++perf_stats_.cycles;
+    }
+
+    // The SFU's WSYNC sees each warp's level from the cycle after it settles.
+    for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
+      bool alm_empty = (pending_instrs_[w] <= 1);
+      if (alm_empty != pending_alm_empty_sent_[w]) {
+        simobject_->pending_alm_empty_out.send(WarpLevel{w, alm_empty}, 1);
+        pending_alm_empty_sent_[w] = alm_empty;
+      }
     }
     DPN(2, std::flush);
   }
@@ -1285,9 +1296,6 @@ public:
     return false;
   }
 
-  bool has_pending_instrs(uint32_t wid) const {
-    return pending_instrs_.at(wid) > 1; // the asking instruction counts itself
-  }
 
   void pending_add(uint32_t wid) {
     ++pending_instrs_.at(wid);
@@ -1447,6 +1455,7 @@ private:
   // Scheduled, not yet committed: a macro until its last micro-op issues, then
   // each micro-op until it commits.
   std::vector<uint32_t> pending_instrs_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
+  std::vector<bool> pending_alm_empty_sent_ = std::vector<bool>(VX_CFG_NUM_WARPS, true);
   uint32_t pending_total_ = 0;
 
   uint64_t pending_ifetches_;
@@ -1537,6 +1546,7 @@ Core::Core(const SimContext &ctx,
     , warp_ctl_in(this, VX_CFG_NUM_WARPS)
     , bar_unlock_in(this, VX_CFG_NUM_WARPS)
     , sched_unlock_in(this, VX_CFG_NUM_WARPS)
+    , pending_alm_empty_out(this)
     , gbar_arrive_out(this)
     , gbar_resume_in(this)
 #ifdef VX_CFG_EXT_DXA_ENABLE
@@ -1565,10 +1575,6 @@ void Core::on_tick() {
 
 bool Core::running() const {
   return impl_->running();
-}
-
-bool Core::has_pending_instrs(uint32_t wid) const {
-  return impl_->has_pending_instrs(wid);
 }
 
 void Core::resume(uint32_t wid) {

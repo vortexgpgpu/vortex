@@ -61,6 +61,8 @@ public:
 	SimPortOut<WarpCtl> warp_ctl_out;
   // The exception flags of FP results, into the warps' fflags.
   SimPortIn<FpuCsrWrite> fflags_in;
+  // Per warp, whether only the asking WSYNC is still in flight.
+  SimPortIn<WarpLevel> pending_alm_empty_in;
 
   // A warp a unit stalled at decode, released as the op that stalled it
   // retires (the warp id), registered at the unit's output.
@@ -167,6 +169,8 @@ private:
   std::array<BarArrive, VX_CFG_NUM_SFU_BLOCKS> bar_arrive_{};
   // The newest level seen on lsu_drained_in.
   bool lsu_drained_ = true;
+  // The newest level per warp seen on pending_alm_empty_in.
+  std::array<bool, VX_CFG_NUM_WARPS> pending_alm_empty_;
 #ifdef VX_CFG_EXT_RTU_ENABLE
 	// Shared graphics register window (SETW/GETW/GETWF slot file) used by the RTU
 	// ray/hit stream, TEX (vx_tex4) u,v payload + texel, and OM (vx_om4) payload.

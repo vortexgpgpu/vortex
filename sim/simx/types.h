@@ -1259,6 +1259,12 @@ struct BranchCtl {
   uint32_t code = 0;
 };
 
+// A per-warp level, sent whenever it changes.
+struct WarpLevel {
+  uint32_t wid;
+  bool     value;
+};
+
 struct GbarResume {
   uint32_t bar_id;
 };
