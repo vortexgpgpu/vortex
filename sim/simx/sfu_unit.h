@@ -162,10 +162,18 @@ private:
 	// A WAIT that returns its status releases its warp through sched_unlock_out,
 	// not at commit.
 	void release_wait(instr_trace_t* trace);
+	// An op that streams its registers to the RTU, one per beat, holds its block
+	// until the last beat: true while it still has an earlier beat to send.
+	bool rtu_beats_pending(uint32_t b, const instr_trace_t* trace, uint32_t beats);
 #endif
 
 	// Per block, the CSR op that has spent its one-cycle CTA-context read.
 	std::array<const instr_trace_t*, VX_CFG_NUM_SFU_BLOCKS> csr_read_done_{};
+#ifdef VX_CFG_EXT_RTU_ENABLE
+	// Per block, the op streaming its beats to the RTU and the beats it has left.
+	struct RtuBeats { const instr_trace_t* trace = nullptr; uint32_t left = 0; };
+	std::array<RtuBeats, VX_CFG_NUM_SFU_BLOCKS> rtu_beats_{};
+#endif
 	// Per block, the barrier arrive waiting for the shared barrier unit's
 	// response, which carries the phase it writes back.
 	struct BarArrive {

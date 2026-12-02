@@ -60,6 +60,12 @@ public:
   // The TRACE uop that streams tmin/tmax and arms the ray: the last one.
   static constexpr uint32_t kArmUop = 3;
 
+  // Bus beats a TRACE uop streams to the RTU: CFG rings the arm; ORIGIN and
+  // DIR send three registers, ARM two.
+  static constexpr uint32_t beats(uint32_t uop) {
+    return (uop == 0) ? 1 : ((uop == kArmUop) ? 2 : 3);
+  }
+
   // Generate micro-op Instr at uop_index for the given macro instruction.
   Instr::Ptr get(const Instr& macro_instr, uint32_t uop_index);
 

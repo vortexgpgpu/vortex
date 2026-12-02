@@ -107,6 +107,19 @@ void SfuUnit::release_wait(instr_trace_t* trace) {
 	trace->resume_warp = false;
 	sched_unlock_out.send(trace->wid, kSchedUnlockDelay);
 }
+
+bool SfuUnit::rtu_beats_pending(uint32_t b, const instr_trace_t* trace, uint32_t beats) {
+	auto& bh = rtu_beats_.at(b);
+	if (bh.trace != trace) {
+		bh.trace = trace;
+		bh.left  = beats;
+	}
+	if (bh.left > 1) {
+		--bh.left;
+		return true;
+	}
+	return false;
+}
 #endif
 
 // Results sent toward commit with the unit that produced them, in the order
@@ -415,8 +428,11 @@ void SfuUnit::on_tick() {
 				// from the head of the input queue next cycle — which would resolve
 				// the same candidate twice.
 				if (output.full()) continue;
+				// The shader's t, then its hitAttribute.
+				if (rtu_beats_pending(b, trace, 2)) continue;
 				if (!rtu_unit_->process_cb_ret(trace, b))
 					continue; // bus backpressure — nothing was sent
+				rtu_beats_.at(b).trace = nullptr;
 				this->send_out(b, trace, this->latency_of(trace), PE_OTHER);
 				input.pop();
 				continue;
@@ -430,8 +446,10 @@ void SfuUnit::on_tick() {
 				// uop 0, bus full at uop 3 — retry the same uop next cycle.
 				auto args = std::get<IntrGfxwArgs>(trace->instr_ptr->get_args());
 				if (output.full()) continue;
+				if (rtu_beats_pending(b, trace, RtuUopGen::beats(args.uop))) continue;
 				if (!rtu_unit_->process_trace_uop(trace, b, args.uop))
 					continue;
+				rtu_beats_.at(b).trace = nullptr;
 				// The ARM uop hands the RTU the ray: the burst is done, and the
 				// warp runs on to its WAIT.
 				if (args.uop == RtuUopGen::kArmUop) {
@@ -622,6 +640,9 @@ bool SfuUnit::busy() const {
 void SfuUnit::on_reset() {
 	std::fill(std::begin(res_rr_), std::end(res_rr_), 0);
 	csr_read_done_.fill(nullptr);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+	rtu_beats_.fill(RtuBeats{});
+#endif
 	bar_arrive_.fill(BarArrive{});
 	for (auto& q : out_pe_) {
 		q.clear();
