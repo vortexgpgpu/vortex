@@ -17,9 +17,8 @@ defaults:
   - sw/runtime/common
 tests:
 # Full RTU smoke/conformance suite (drives every tests/raytracing app). The
-# subdir Makefile's run-rtlsim target auto-excludes RTLSIM_DEFERRED (the
-# multi-trace-in-flight tests the RTL core does not implement yet), so rtlsim
-# runs the single-trace set and simx runs everything.
+# subdir Makefile excludes DEFERRED on every backend: the two tests that keep
+# several traces in flight per warp, which neither model builds.
 - id: rt_suite
   via: make-run
   drivers:
@@ -123,6 +122,20 @@ tests:
   configs: -DVX_CFG_EXT_RTU_ENABLE
   # The RTU counters too: the traversal work both models must do identically.
   # busy is a timing counter and is left out.
+  flags: --perf=15
+  parity_counters:
+    prefix: rtu
+    exact: [rays, hits, box_tests, tri_tests, callbacks]
+
+# The same parity with two cores in one socket, so one RTU serves both and its
+# two slots are a shared pool: the fill engine hands a free slot to whichever
+# core has a staged trace, lowest core first.
+- id: model_parity-rt_raycast-mc
+  check: model_parity
+  via: blackbox
+  app: rt_raycast
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_SOCKET_SIZE=2
+  shape: {cores: 2, l2cache: true, threads: 4}
   flags: --perf=15
   parity_counters:
     prefix: rtu

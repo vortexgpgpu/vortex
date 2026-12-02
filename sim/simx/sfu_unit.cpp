@@ -92,17 +92,6 @@ uint32_t SfuUnit::latency_of(const instr_trace_t* /*trace*/) const {
 }
 
 #ifdef VX_CFG_EXT_RTU_ENABLE
-void SfuUnit::set_rtu_core(RtuCore* core) {
-	rtu_unit_->set_rtu_core(core);
-}
-
-bool SfuUnit::rtu_trace2_reserve_slot(uint32_t wid) {
-	return rtu_unit_->trace2_reserve_slot(wid);
-}
-#endif
-
-
-#ifdef VX_CFG_EXT_RTU_ENABLE
 void SfuUnit::release_wait(instr_trace_t* trace) {
 	trace->resume_warp = false;
 	sched_unlock_out.send(trace->wid, kSchedUnlockDelay);
@@ -161,25 +150,22 @@ void SfuUnit::on_tick() {
 	// Drain RTU rsps. Two flavors, both completing the warp's parked WAIT
 	// through the same writeback path (candidate-return, no async trap):
 	//   TERMINAL — the ray finished; apply hit attrs into the RTU regfile,
-	//              write the terminal status into trace->dst_data, free the
-	//              slot, forward the parked WAIT trace to writeback.
+	//              write the terminal status into trace->dst_data, forward
+	//              the parked WAIT trace to writeback.
 	//   CB_YIELD — a non-opaque candidate (AHS / procedural) is returned to
 	//              the issuing warp; stage candidate attrs into the yielded
 	//              lanes' RTU regs and complete the parked WAIT with a YIELD
-	//              status. The slot stays live; the warp reads the candidate,
-	//              decides, and issues vx_rt_continue (CB_ACTION) to resume.
+	//              status. The warp reads the candidate, decides, and issues
+	//              vx_rt_continue (CB_ACTION) to resume the traversal.
 	while (!rtu_rsp_in.empty()) {
 		auto& rsp = rtu_rsp_in.peek();
 		const bool is_candidate = (rsp.kind == RtuRspKind::CB_YIELD);
 		// Both paths complete the parked WAIT: pre-check output.full() before
-		// the destructive on_*_rsp() (which erases the parked entry / frees
-		// the slot). If no WAIT is parked yet, the rsp is latched and picked
-		// up when WAIT issues.
+		// the destructive on_*_rsp() (which erases the parked entry). If no
+		// WAIT is parked yet, the rsp is latched and picked up when WAIT
+		// issues.
 		uint32_t bid = 0;
-		const bool would_wb = is_candidate
-			? rtu_unit_->candidate_would_writeback(rsp, &bid)
-			: rtu_unit_->terminal_would_writeback(rsp, &bid);
-		if (would_wb && Outputs.at(bid).full()) {
+		if (rtu_unit_->rsp_would_writeback(rsp, &bid) && Outputs.at(bid).full()) {
 			break;  // backpressure: retry next tick
 		}
 		auto wb = is_candidate ? rtu_unit_->on_candidate_rsp(rsp)
@@ -411,7 +397,7 @@ void SfuUnit::on_tick() {
 		// VX_CFG_EXT_RTU_ENABLE — they are only ever decoded with the RTU built,
 		// and they touch rtu_unit_ which does not exist otherwise.
 		//   SETW / GETW[F]      — synchronous graphics-window updates / reads.
-		//   TRACE              — synchronous writeback of the slot handle; the
+		//   TRACE              — synchronous writeback of handle 0; the
 		//                          ray walks async in RtuCore.
 		//   WAIT               — fast path (short-circuit) when the TERMINAL
 		//                          already landed; otherwise parked in RtuUnit.
@@ -442,8 +428,8 @@ void SfuUnit::on_tick() {
 			// micro-ops; args.uop is the micro-op index.
 			if (*rtu_p == GfxwType::TRACE) {
 				// All 4 uops complete synchronously (the async traversal kicks
-				// off when uop 3 arms the slot). Backpressure: pool full at
-				// uop 0, bus full at uop 3 — retry the same uop next cycle.
+				// off when uop 3 arms the trace). Backpressure: bus full at
+				// uop 3 — retry the same uop next cycle.
 				auto args = std::get<IntrGfxwArgs>(trace->instr_ptr->get_args());
 				if (output.full()) continue;
 				if (rtu_beats_pending(b, trace, RtuUopGen::beats(args.uop))) continue;
@@ -464,8 +450,7 @@ void SfuUnit::on_tick() {
 				// WAIT, so it survives an async callback trap (parked traces are
 				// revived by on_terminal_rsp; a macro-op could not be). The hit
 				// window is delivered by the separate WAIT_WB that follows.
-				uint32_t slot = rtu_unit_->wait_handle(trace);
-				if (rtu_unit_->wait_would_short_circuit(trace->wid, slot)
+				if (rtu_unit_->wait_would_short_circuit(trace->wid)
 				    && output.full()) {
 					continue;
 				}

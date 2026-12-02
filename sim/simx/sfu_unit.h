@@ -46,7 +46,6 @@ namespace vortex {
 class TexCore;
 class OmCore;
 class RasterCore;
-class RtuCore;
 
 // SFU has a single dispatch port that fans out to per-op sub-units
 // (WCTL / CSR / DXA / TEX / OM / RASTER) by op_type, then gathers their
@@ -109,15 +108,6 @@ public:
 	// the terminal status word.
 	SimPortOut<RtuReq> rtu_req_out;
 	SimPortIn<RtuRsp> rtu_rsp_in;
-	// Async ray pool: Cluster calls this after RtuCore is created
-	// so RtuUnit can pre-allocate slot handles at vx_rt_trace time and
-	// free them at vx_rt_wait completion (the alloc/free path is a
-	// direct C++ call, not a port hop).
-	void set_rtu_core(RtuCore* core);
-
-	// Claim this warp's ray-pool slot for a TRACE2 macro head; false when the
-	// pool is full (see RtuUnit::trace2_reserve_slot).
-	bool rtu_trace2_reserve_slot(uint32_t wid);
 #endif
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE

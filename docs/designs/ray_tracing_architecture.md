@@ -148,9 +148,8 @@ A candidate batch covers only the lanes that actually yielded (`YIELD_ANYHIT` /
 `YIELD_PROC`); every other active lane reports `PENDING` — still traversing,
 nothing to shade this iteration — so it stays in the loop rather than exit on
 stale data, and the RTU ignores whatever action a PENDING lane contributes. This
-is what makes a partial batch (e.g. divergent-SBT reformation, which groups
-candidates by shader) correct. `vx_rt_continue`'s `t`/`attr` ride the CONTINUE
-operands, so the shader never writes RTU state.
+is what makes a partial batch correct. `vx_rt_continue`'s `t`/`attr` ride the
+CONTINUE operands, so the shader never writes RTU state.
 
 > A trap-style dispatcher (`VX_RT_CALLBACK_ENTRY` + `vx_mret`) also exists in the
 > ISA header for a future DXR `traceRays`+SBT pipeline with recursion; it shares
@@ -442,19 +441,23 @@ per-warp multi-trace pool and, for recursion, a per-warp context stack.
 
 ## 8. SimX model and performance counters
 
-[`sim/simx/rtu/`](../../sim/simx/rtu/) mirrors the RTL shape and is the **fuller
-oracle**:
+[`sim/simx/rtu/`](../../sim/simx/rtu/) mirrors the RTL shape:
 
 - **`rtu_unit.cpp`** — the per-core PE: TRACE/WAIT window ABI, macro-op → uop
-  generation, the park/revive of a WAIT against latched terminal/candidate
-  responses (same parked-WAIT semantics as the RTL), and the pool-slot claim at
-  TRACE-issue time — a full pool stalls the warp at issue instead of jamming the
-  in-order SFU head.
-- **`rtu_core.cpp`** — the traversal model: multi-AS / TLAS with instance
-  transforms, the object-ray slots, all four candidate types (AHS / IS / CHS /
-  MISS), a **ReformationEngine** that batches same-warp yields by `(warp_id,
-  sbt_idx)` under a per-warp callback-in-flight gate, and real `MemReq`/`MemRsp`
-  RTCache traffic for cycle parity on the `graphics_parity` matrix.
+  generation, and the park/revive of a WAIT against the warp's latched
+  terminal/candidate response (same parked-WAIT semantics as the RTL). The
+  TRACE's CFG and ARM uops never wait on the pool: the handle is 0 and a WAIT
+  is matched by its warp.
+- **`rtu_core.cpp`** — the traversal model: the RTL's staging (one entry per
+  `{src, wid}`) and fill engine (the lowest staged entry into the lowest free
+  slot, lane by lane, each lane launching as its ray lands), the record
+  write-back walk (one window word per step, STATUS last, which frees a
+  terminal record's slot), multi-AS / TLAS with instance transforms,
+  the object-ray slots, all four candidate types (AHS / IS / CHS / MISS), a
+  **ReformationEngine** that writes a slot's yielded lanes as one candidate
+  record, each lane with its own `sbt_idx`, under a per-slot
+  callback-in-flight gate, and real `MemReq`/`MemRsp` RTCache traffic
+  for cycle parity on the `graphics_parity` matrix.
 - **`rtu_walker.cpp` / `rtu_isect.cpp` / `rtu_classifier.cpp`** — the CW-BVH/flat
   walk under a demand-fetch replay model (a read of a line the context does not
   hold unwinds the walk; the sequence of misses *is* the hardware's node-fetch
@@ -465,11 +468,9 @@ oracle**:
   MSHR entry and exactly one load per fetch. Duplicate fetches are not coalesced
   (a static assert refuses `RTU_MERGE_DEPTH != 0`, matching the RTL's).
 
-SimX additionally models **per-warp multi-trace concurrency** (several traces in
-flight from one warp), which the RTL core does not implement — SimX remains the
-oracle for that. Its exploration counters (context occupancy, fetch merging,
-walker cycle accounting) stay in `PerfStats` and the `VX_RTU_STATS=1` teardown
-dump; the architectural set below is what both models expose.
+SimX's exploration counters (context occupancy, fetch merging, walker cycle
+accounting) stay in `PerfStats` and the `VX_RTU_STATS=1` teardown dump; the
+architectural set below is what both models expose.
 
 ### 8.1 Performance counters (MPM class 15)
 
@@ -556,15 +557,15 @@ Grades: ✅ done · ⚠️ partial · ❌ pending.
 | **Per-warp multi-trace pool** (async batch / recursion) | ❌ | staging is one entry per `{src, wid}`; recursion also needs a per-warp context stack |
 | **AS + module residency** | ❌ | BVH rebuilt per dispatch (driver) |
 
-**Tests:** [`tests/raytracing/`](../../tests/raytracing/) — **34/34 simx,
-32/34 rtlsim**; the two rtlsim-deferred (`rt_smoke_recursive`,
-`rt_smoke_async_batch`) both need several traces in flight *per warp*. These are
-the RTU regression gate. `rt_smoke_ahs_bvh` (a non-opaque triangle in a CW-BVH4
-leaf, IGNORE → MISS) is the CW-BVH any-hit gate; `rt_raycast` and
-`rt_bvh_multinode` (full framebuffer + 36-node BVH, one trace/warp) run on
-rtlsim. The Vulkan ray-query tests (`tests/vulkan/rtquery*`) run the *query* on
-the RTU but set `STRICT=0` because the lavapipe **AS-build** shaders fall back to
-llvmpipe — a driver gap, not an RTU gap.
+**Tests:** [`tests/raytracing/`](../../tests/raytracing/) — **32/34 on simx
+and rtlsim**; `rt_smoke_recursive` and `rt_smoke_async_batch` are deferred on
+every backend because they need several traces in flight *per warp*, which the
+RTL does not build. These are the RTU regression gate. `rt_smoke_ahs_bvh` (a
+non-opaque triangle in a CW-BVH4 leaf, IGNORE → MISS) is the CW-BVH any-hit
+gate; `rt_raycast` and `rt_bvh_multinode` (full framebuffer + 36-node BVH, one
+trace/warp) run on rtlsim. The Vulkan ray-query tests (`tests/vulkan/rtquery*`)
+run the *query* on the RTU but set `STRICT=0` because the lavapipe **AS-build**
+shaders fall back to llvmpipe — a driver gap, not an RTU gap.
 
 ---
 

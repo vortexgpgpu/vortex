@@ -909,16 +909,6 @@ public:
           if (fu_full_seen_.at(iw).test(fu)) {
             continue;
           }
-        #ifdef VX_CFG_EXT_RTU_ENABLE
-          // A TRACE macro must hold a ray-pool slot before its head uop enters
-          // the SFU, or it stalls at the head of that unit's queue and starves
-          // the WAIT that would release one. Claiming it here, rather than
-          // testing for a free one, also keeps another core from taking the
-          // last slot between issue and execute.
-          if (!this->rtu_trace_reserve(uop_trace)) {
-            continue; // ray pool full
-          }
-        #endif
           ready_set.set(w); // mark instruction as ready
           if (uop_trace->instr_ptr->get_issue_yield()) {
             yield_set.set(w);
@@ -1369,26 +1359,6 @@ public:
   std::shared_ptr<SfuUnit>  sfu_unit() {
     return std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU));
   }
-
-#ifdef VX_CFG_EXT_RTU_ENABLE
-  // Only a TRACE macro head claims a ray-pool slot; every other uop holds no
-  // new resource. The claim is per-warp and idempotent, so a warp that passes
-  // the ready-scan but loses arbitration keeps its slot for the next cycle.
-  bool rtu_trace_reserve(const instr_trace_t* uop_trace) {
-    // TRACE is a WINDOW op here, not an RTU op: the P2 inversion made the RTU the
-    // bus master and the window a passive slot file, so the macro lives in
-    // GfxwType/IntrGfxwArgs. Upstream still had a separate RtuType.
-    auto gfxw_p = std::get_if<GfxwType>(&uop_trace->op_type);
-    if (gfxw_p == nullptr || *gfxw_p != GfxwType::TRACE) {
-      return true;
-    }
-    auto args = std::get<IntrGfxwArgs>(uop_trace->instr_ptr->get_args());
-    if (args.uop != 0) {
-      return true;
-    }
-    return this->sfu_unit()->rtu_trace2_reserve_slot(uop_trace->wid);
-  }
-#endif
 
   const std::shared_ptr<LocalMem>& local_mem() const { return local_mem_; }
   const std::shared_ptr<MemCoalescer>& mem_coalescer(uint32_t idx) const { return mem_coalescers_.at(idx); }
