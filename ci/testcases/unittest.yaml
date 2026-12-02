@@ -142,6 +142,41 @@ tests:
     via: script
     run: "make -C hw/unittest/alu_muldiv run"
     touches: [hw/rtl/core/VX_alu_muldiv.sv, hw/rtl/libs/VX_mul_multipass.sv, hw/rtl/libs/VX_multiplier.sv, hw/rtl/libs/VX_serial_div.sv, hw/unittest/alu_muldiv]
+  # Equivalence and stress benches of units the system tests reach only
+  # indirectly: the LSU's two address stages against a single-cycle oracle,
+  # the serial multiplier and divider against the RISC-V definitions, a
+  # write-back cache against a memory that holds back requests until its
+  # responses are taken (the fill-room deadlock), the AXI adapter against an
+  # adversarial slave, and the allocator, AMO ALU and cache MSHR each against
+  # its reference.
+  - id: hw-lsu-agu
+    via: script
+    run: "make -C hw/unittest/lsu_agu run"
+    touches: [hw/rtl/core/VX_lsu_agu.sv, hw/unittest/lsu_agu]
+  - id: hw-serial-muldiv
+    via: script
+    run: "make -C hw/unittest/serial_muldiv run"
+    touches: [hw/rtl/libs/VX_serial_mul.sv, hw/rtl/libs/VX_serial_div.sv, hw/rtl/libs/VX_serial_div_lane.sv, hw/unittest/serial_muldiv]
+  - id: hw-cache-mem-bp
+    via: script
+    run: "make -C hw/unittest/cache_mem_bp run"
+    touches: [hw/rtl/cache, hw/unittest/cache_mem_bp]
+  - id: hw-mem-to-axi
+    via: script
+    run: "make -C hw/unittest/mem_to_axi run"
+    touches: [hw/rtl/libs/VX_mem_to_axi.sv, hw/unittest/mem_to_axi]
+  - id: hw-allocator
+    via: script
+    run: "make -C hw/unittest/allocator run"
+    touches: [hw/rtl/libs/VX_allocator.sv, hw/unittest/allocator]
+  - id: hw-amo-alu
+    via: script
+    run: "make -C hw/unittest/amo_alu run"
+    touches: [hw/rtl/cache/VX_amo_alu.sv, hw/unittest/amo_alu]
+  - id: hw-cache-mshr
+    via: script
+    run: "make -C hw/unittest/cache_mshr run"
+    touches: [hw/rtl/cache/VX_cache_mshr.sv, hw/unittest/cache_mshr]
   # TLB miss stations under a saturated walker: the L2 TLB's (and the dMMU's)
   # VX_tlb_mshr must issue every pending miss within a bounded number of walks.
   # A lowest-entry-first issue let the low entries recycle ahead of a waiting
