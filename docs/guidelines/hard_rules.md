@@ -6,14 +6,14 @@ The MUST rules, in one place. Breaking one is a rating-5 review finding ([code-r
 
 | ID | Rule |
 |---|---|
-| [X-EV-1](shared/evidence.md) | Golden data is regenerated only by its update command, run by a human, and named in the commit message; never hand-edited. |
+| [X-EV-1](shared/evidence.md) | Golden data is regenerated only by its update command, with the CI toolchain, by a human or an agent the maintainer delegated that re-record to; the commit names the command and who ran it; never hand-edited. |
 | [X-EV-2](shared/evidence.md) | No test is silenced (known_issue, wider tolerance, smaller args, removed case) without a measured reason, a root-cause plan and approval. |
 | [X-EV-3](shared/evidence.md) | SimX and RTL move in lockstep; a parity tolerance is never widened to absorb a gap. |
 | [X-EV-5](shared/evidence.md) | A red `logic_gate` is a regression under B-3; `fpga_gate`/`logic_gate` divergence is a finding; the DUT catalogs stay in step. |
 | [X-EV-6](shared/evidence.md) | A test that did not run is not a pass. |
 | [C-EFF-3](cpp/efficiency.md), [C-EFF-4](cpp/efficiency.md) | A speed claim comes with host measurements; a SimX framework or speed change is cycle-identical. |
 | [B-1](../bug_fixes.md) | Fix the root cause. A genuinely unavoidable patch is labelled `PATCH:`/`WORKAROUND:` in the commit message, with a follow-up. |
-| [B-3](../bug_fixes.md) | A perf, area or timing regression is fixed in the commit that caused it, or proven inherent there. |
+| [B-3](../bug_fixes.md) | A perf, area or timing regression is fixed in the commit that caused it, or proven inherent there; whole-design congestion follows bug_fixes.md §6 step 6. |
 | H-1 | A toolchain pin in `VERSION` moves only after the prebuilt tag exists with matching binaries ([AGENTS.md §2](../../AGENTS.md)). |
 | H-2 | A workflow never exposes a self-hosted runner or secrets to a fork. |
 | H-3 | No switch, option or flag that is parsed and then ignored. |
@@ -30,7 +30,7 @@ The MUST rules, in one place. Breaking one is a rating-5 review finding ([code-r
 | [X-LAY-4](shared/layering.md) | `RTL_PKGS` lists packages only. |
 | [X-CFG-1](shared/configuration.md) | `VX_CFG_*` is defined in `VX_config.toml` only. |
 | [X-CFG-6](shared/configuration.md) | Software and tests never include `VX_config.h`. |
-| [C-SIM-1](cpp/simx_modelling.md) | SimX units communicate only through ports and event links. |
+| [C-SIM-1](cpp/simx_modelling.md) | SimX units communicate only through ports and event links; only same-domain functional state is read through a `const` accessor. |
 | [C-SIM-3](cpp/simx_modelling.md) | SimX models only hardware the RTL builds; instruction counts match exactly. |
 | [C-SIM-4](cpp/simx_modelling.md), [C-SIM-5](cpp/simx_modelling.md) | No threading vocabulary in model code; the model is deterministic. |
 | [C-API-4](cpp/runtime_api.md) | An ABI change moves producer and consumer together. |
@@ -64,6 +64,6 @@ The MUST rules, in one place. Breaking one is a rating-5 review finding ([code-r
 
 | ID | Rule |
 |---|---|
-| [X-CMT-1](shared/comments_naming.md) | No task, PR, history or other-layer internals in comments and names. |
+| [X-CMT-1](shared/comments_naming.md) | No task, PR, history or other-layer internals in the comments and names a change adds; one pointer to the twin (`Mirrors:` / `Modelled by:`) is allowed. |
 | [V-STY-2](verilog/style.md), [C-STY-2](cpp/style.md) | `begin`/`end` and braces on every branch and loop body. |
 | [V-STY-5](verilog/style.md) | No blanket `lint_off`; warnings are resolved per signal. |

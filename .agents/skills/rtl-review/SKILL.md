@@ -64,11 +64,11 @@ The classifier's `clocking` detector flags a new clock, gated clock, latch, `neg
 
 ## Style rules that hide bugs
 
-- V-STY-2 (begin/end), V-STY-5 (no blanket `lint_off`), V-STY-3 (one port per line), V-STY-4 (`TRACE` commas), X-CMT-1 (comments). Skip any of these that a CI style check already reports.
+- V-STY-2 (begin/end), V-STY-5 (no blanket `lint_off`) and X-CMT-1 (comments) are MUST rules and stay review findings even where a CI style check reports them. V-STY-3 (one port per line) and V-STY-4 (`TRACE` commas): skip what a CI style check already reports.
 
 ## Timing and area
 
-- X-EV-4: a change to a pipeline, arbiter, queue, interface or datapath shows Beacon clean, or the reason a unit got deeper. X-EV-1: baselines are re-recorded by a human only.
+- X-EV-4: a change to a pipeline, arbiter, queue, interface or datapath shows Beacon clean, or the reason a unit got deeper. X-EV-1: baselines are re-recorded only by the update command, by a human or a delegated agent, and the commit names who ran it.
 - FPU latency changes move `C_Latency`, `VX_CFG_*_LATENCY` and SimX together (AGENTS.md §5).
 - X-EV-5: a new DUT, or a renamed one, is updated in both `hw/syn/{xilinx,yosys}/dut/catalog.mk`.
 

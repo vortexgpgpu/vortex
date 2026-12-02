@@ -177,8 +177,10 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # style — the mechanical style rules (docs/guidelines/verilog/style.md,
-  # cpp/style.md) on the lines a pull request adds. Report-only: it lists the
-  # findings and never fails, so reviews no longer spend rounds on layout.
+  # cpp/style.md) and the mechanical part of X-CMT-1 (comments_naming.md), on
+  # the lines a pull request adds. Report-only for findings: it lists them and
+  # does not fail on them, so reviews spend no rounds on layout. A check
+  # that cannot run fails the job: a check that did not run is not a pass.
   # ---------------------------------------------------------------------------
   style:
     if: github.event_name == 'pull_request'
@@ -193,10 +195,18 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: python3 ci/check_rtl_style.py --base "origin/$BASE_REF"
+      - name: clang-format of the toolchain's LLVM release
+        run: |
+          python3 -m pip install --user clang-format==20.1.8
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: C++ layout on added lines
         env:
           BASE_REF: ${{ github.base_ref }}
         run: bash ci/check_cpp_format.sh "origin/$BASE_REF"
+      - name: History and process references in added comments
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 ci/check_comment_history.py --base "origin/$BASE_REF"
 
   # ---------------------------------------------------------------------------
   # change-impact — advisory R0..R3 class of the diff

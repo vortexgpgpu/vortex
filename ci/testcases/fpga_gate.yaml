@@ -3,7 +3,7 @@
 # (ci/baselines/synthesis/xilinx/<group>.json).
 #
 # Sibling of the perf_gate (core.yaml): same discipline — golden baseline, hard
-# threshold, ratcheted improvements, results only ever re-recorded by a human —
+# threshold, ratcheted improvements, results only ever re-recorded by the update command (X-EV-1) —
 # but it gates what SYNTHESIS costs (timing closure, area) rather than what
 # execution costs (cycles).
 #

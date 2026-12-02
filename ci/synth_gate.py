@@ -2,7 +2,7 @@
 """synth_gate — synthesis-regression gate over a checked-in golden baseline.
 
 Same shape as the perf_gate (ci/perf_baseline.py): a golden baseline per build,
-a hard threshold around it, and baselines that only a human updates. The
+a hard threshold around it, and baselines that only the update command writes (X-EV-1). The
 assertion differs: instead of rtlsim cycles it compares THIS commit's
 post-synthesis timing and area against the recorded numbers, so an RTL change
 that quietly costs timing closure or area cannot land green.
@@ -577,7 +577,7 @@ class Beacon(Tool):
 
     Depth is deterministic -- the same RTL and tools give the same levels -- so
     the gate has no tolerance: a unit that gets deeper fails, by name, until it
-    is fixed or a human re-records it. Area is as deterministic, but a feature
+    is fixed or re-recorded per X-EV-1. Area is as deterministic, but a feature
     adds some by design, so a resource of the design fails past its baseline
     by more than fpga_gate's LUT tolerance (metric_tolerance), and a memory
     that moves between distributed and block RAM shows as both columns

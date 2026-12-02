@@ -69,6 +69,13 @@ if (!mem_req_out.full()) {
 - **A side effect lives in the unit that owns it.** `Memory` counts its own
   DRAM reads and writes as it receives them; a strobe to another block is an
   event link (§4).
+- **Functional state is the one exception.** A unit may read architectural
+  state the RTL reads as a plain register at the same point (a warp's thread
+  mask, a CTA id) through the owner's `const` accessor, reached by a `const`
+  reference the common parent hands it at construction, within its own
+  execution domain, and never to decide timing
+  ([C-SIM-1](guidelines/cpp/simx_modelling.md)). Status levels such as
+  "drained" or "busy" are timing state: they travel on a port (§3).
 
 ---
 
@@ -253,6 +260,16 @@ one with `busy()` stays awake while a plain port holds a visible packet or
 `busy()` is true; a handler port stays awake
 while its port holds a visible packet and its handler is not blocked on an
 output.
+
+**Level signals.** A status level the RTL routes as a wire (an LSU "drained",
+a busy flag, a pending count) is a port the owner drives: it sends the new
+value when the level changes, and the reader, a plain port read in `on_tick()`,
+pops every visible packet each cycle and keeps the newest.
+Bind it with latency 1 when the RTL registers the signal. Bind it with latency
+0 only for a genuinely combinational path inside one execution domain, and only
+when the reader is created after the owner: a latency-0 packet to a reader
+created earlier is seen a cycle late, with no error. The bind site says which
+creation order it relies on.
 
 ---
 

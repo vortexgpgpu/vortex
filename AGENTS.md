@@ -66,7 +66,7 @@ See [docs/bug_fixes.md](docs/bug_fixes.md) for the full rationale and examples. 
 
 - **Fix root causes, not symptoms** (B-1). Diagnose before patching.
 - **Don't paper over upstream regressions** or mask bugs with fallback paths and suppressed warnings.
-- **A perf, area or timing regression is fixed in the commit that caused it** (B-3), or justified on that commit's terms with proof that the cost is inherent; never by improving another part of the system. Attribute every regressed case to a commit before writing any fix (docs/bug_fixes.md §6).
+- **A perf, area or timing regression is fixed in the commit that caused it** (B-3), or justified on that commit's terms with proof that the cost is inherent; never by improving another part of the system (whole-design congestion: docs/bug_fixes.md §6 step 6). Attribute every regressed case to a commit before writing any fix (docs/bug_fixes.md §6).
 - **Don't add legacy API compatibility or fallback code** unless it is explicitly required for the change.
 - **If a patch is genuinely unavoidable** (e.g. blocked by an external dep), label it as a patch explicitly *in the commit message* and pair it with a follow-up to do the proper fix.
 
@@ -88,8 +88,8 @@ See [docs/testing.md](docs/testing.md) and [docs/debugging.md](docs/debugging.md
 - **Keep smoke/regression runs lean.** Don't enable debug or perf collection unless the run is explicitly for debug or measurement.
 - **RTL coverage path is `xrt`, not `rtlsim`.** When discussing or planning RTL verification, `xrt` is the canonical path — `rtlsim` bypasses the AFU surface. `rtlsim` remains useful for fast iteration on processor RTL; `xrt` is what proves the full integration.
 - **`ci/regression.sh` is the canonical source of tested configurations.** Use it to discover supported parameter combinations before inventing ad hoc ones.
-- **Golden data** (perf, synthesis and Beacon baselines, reference images) is regenerated only by its update command, run by a human, never hand-edited (X-EV-1); a red gate means real cycles, Fmax or area moved — root-cause it ([B-3](docs/bug_fixes.md#6-performance-and-area-regressions)). See [shared/evidence.md](docs/guidelines/shared/evidence.md).
-- **Beacon first for RTL that can move timing; synthesis only to confirm** (X-EV-4): `ci/logic_gate.py -b <dut> --against-rev HEAD` after each edit; a red `logic_gate` is a regression: fixed, or proven inherent per B-3 before a human re-records it (X-EV-5). Recipes: [continuous_integration.md §3.5](docs/designs/continuous_integration.md), [Beacon's docs/beacon.md §6.3](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md).
+- **Golden data** (perf, synthesis and Beacon baselines, reference images) is regenerated only by its update command, with the CI toolchain, by a human or an agent the maintainer delegated that re-record to, never hand-edited (X-EV-1); a red gate means real cycles, Fmax or area moved — root-cause it ([B-3](docs/bug_fixes.md#6-performance-and-area-regressions)). See [shared/evidence.md](docs/guidelines/shared/evidence.md).
+- **Beacon first for RTL that can move timing; synthesis only to confirm** (X-EV-4): `ci/logic_gate.py -b <dut> --against-rev HEAD` after each edit; a red `logic_gate` is a regression: fixed, or proven inherent per B-3 before it is re-recorded per X-EV-1 (X-EV-5). Recipes: [continuous_integration.md §3.5](docs/designs/continuous_integration.md), [Beacon's docs/beacon.md §6.3](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md).
 - **SimX is the RTL's timing model — keep them in lockstep** (X-EV-3, C-SIM-3): a cycle-moving change on either side lands with the other, and a `model_parity` case (`ci/testcases/core.yaml` + per-extension parity categories) shows it. Never widen a parity tolerance to absorb a divergence.
 - **When RTL debugging stalls, switch to the SimX-as-oracle pattern.** For numerical bugs, deep pipeline races, or any failure mode where rtlsim is "close but wrong": (1) build/extend the SimX C++ model so it mirrors the *new* RTL architecture and gets to PASS; (2) add matching trace dumps to both SimX and RTL (cycle, FU events, SRAM addresses+data, hazards) — same CSV format on both sides; (3) diff trace files — the first divergence is the bug. Don't keep guessing from output values; localize via trace diff. See [docs/debugging.md](docs/debugging.md#simx-as-oracle-for-rtl-debug).
 
@@ -154,7 +154,7 @@ python3 ci/roofline.py --app=sgemm --driver=simx --args="-n128" --flops=4194304 
 The rules are in [docs/guidelines/](docs/guidelines/README.md); the ones contributors trip over most:
 
 - **Layering** (X-LAY-1, X-LAY-3): `sw/{kernel,runtime}` and `sim/`, `hw/` never reference each other; shared ABI goes in `sw/common/`. Enforced by [ci/check_sw_sim_boundary.sh](ci/check_sw_sim_boundary.sh).
-- **Comments** ([X-CMT-1, X-CMT-2](docs/guidelines/shared/comments_naming.md)): default to no comment; never name a task, PR, issue, phase or fix, or the other layer's internals; no `// removed code` breadcrumbs.
+- **Comments** ([X-CMT-1, X-CMT-2](docs/guidelines/shared/comments_naming.md)): default to no comment; never name a task, PR, issue, phase or fix, or the other layer's internals (one `// Mirrors:` / `// Modelled by:` pointer to the twin is allowed); no `// removed code` breadcrumbs.
 - **`RTL_PKGS` is for `VX_*_pkg.sv` only** (X-LAY-4).
 - **Library RTL defaults to `TRACING_OFF`.** Modules under `hw/rtl/libs/` are excluded from VCD by default to keep waveform size manageable. Toggle per-file with `TRACING_ON`/`TRACING_OFF`, or globally with `CONFIGS="-DTRACING_ALL"`.
 

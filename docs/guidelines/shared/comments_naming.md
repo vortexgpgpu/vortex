@@ -5,10 +5,11 @@ These rules apply to every source file and script: RTL, SimX, runtime, kernel li
 ### X-CMT-1 · MUST · No history, process or cross-layer internals in code
 - Comments and names do not name a task, PR, issue, phase, step, version, proposal, spec, design document or "the fix".
 - They do not narrate debugging or change history ("was broken because…", "used to…", "fixing…"), and they leave no `// removed code` or stale-rename breadcrumbs.
-- Host-side code (SimX, runtime, drivers) does not name RTL signals or parameters, and RTL does not name host-side or SimX details.
+- Host-side code (SimX, runtime, drivers) does not name RTL signals or parameters, and RTL does not name host-side or SimX details. One exception: a SimX unit or an RTL module may carry one pointer to its twin at the top of the file, by module or file name only (`// Mirrors: VX_lsu_block`, `// Modelled by: sim/simx/lsu_unit.cpp`).
+- The rule applies to the lines a change adds. A line the change only moves or re-indents is not a finding.
 
-Why: history belongs in the commit message; in code it rots. The layers evolve independently, so a cross-layer reference silently goes stale.
-Check: review (code-review skill); `X-CMT-1` findings are rating 5.
+Why: history belongs in the commit message; in code it rots. The layers evolve independently, so a cross-layer signal reference silently goes stale; a module name is found by grep when it is renamed.
+Check: `ci/check_comment_history.py` on added lines (`ci/precheck.sh`, CI `style` job) for PR and issue numbers and named fixes; review (code-review skill) for the rest. Findings are rating 5 and are fixed before merge. A commit already on master, or carried unchanged by another open PR, is not rewritten for this rule alone: the fix lands as an added commit, in the same PR or in the base PR of a stack.
 
 ### X-CMT-2 · SHOULD · Default to no comment
 - Prefer self-documenting code: good abstractions and consistent names.

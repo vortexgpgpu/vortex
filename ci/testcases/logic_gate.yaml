@@ -3,7 +3,7 @@
 # (ci/baselines/synthesis/beacon/<group>.json). See ci/logic_gate.py.
 #
 # Sibling of fpga_gate (fpga_gate.yaml) and asic_gate (asic_gate.yaml): same
-# discipline -- golden baseline, results only ever re-recorded by a human --
+# discipline -- golden baseline, results only ever re-recorded by the update command (X-EV-1) --
 # over Beacon (orcaslab/beacon) instead of a synthesis tool. It counts logic
 # levels as Vivado counts them on DEVICE's family (LUTs, CARRY8s, DSP cells,
 # distributed-RAM reads) on the CIRCT netlist the Xilinx flow elaborates, so

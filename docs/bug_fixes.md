@@ -96,6 +96,14 @@ A gated metric that got worse is a bug report against the commit that moved it. 
    - **Measurement correction.** Show the silicon already had the cost: the commit's diff leaves the synthesized logic unchanged, and the model now matches the hardware cycle for cycle on a bench.
    - **Evidence by experiment.** Attribute by building or simulating with only the suspect change present or absent, never by reading code alone.
 6. **A fix touches only the culprit:** its code, its parameter or default, or a revert of it.
+
+   **Whole-design timing.** When every unit meets timing in its own synthesis run and the top misses with routing as the dominant delay, the culprit is the set of nets that drive the congestion, not one commit, and steps 3 and 6 apply to those nets:
+   - Run the stability check of step 2 first: a top that passes on another placement seed is bistable, and nothing is attributed to it.
+   - List the top failing nets by fanout, with the module that owns each net's driver.
+   - The change under test fixes the nets its own modules drive (register duplication, fanout splitting, restructuring that leaves the floorplan alone), with no added latency; the V-ISO rules apply unchanged.
+   - It does not edit a net owned by code outside the change (the base or another PR). If its own nets are fixed and the top still misses, the residual goes to the maintainer with the area or utilization the change adds, the residual WNS and the fix the owning code needs. The maintainer decides which change carries that fix and in what order they land.
+   - The top meets its timing target before the change merges. Assigning the fix to other code is not a waiver of the target.
+
 7. **Stop rule.** If a fix fails parity or worsens other cases or metrics, and making it pass needs a change in another subsystem, stop and reclassify that culprit. Do not follow the fix into the rest of the design.
 8. **Problems found on the way are separate changes.** A defect that already exists on the base (for example an arbiter that starves a unit) gets its own proposal, commit and measurement against the refreshed baseline. It is never folded into the regression fix or the re-record.
 9. **Keep the window small.** Re-record baselines when a feature lands, and treat a gate that is masked or stale as a CI bug. Attribution over hundreds of commits is the failure this rule exists to prevent.

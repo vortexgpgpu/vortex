@@ -16,7 +16,7 @@
 # drift apart.
 
 schema: 1
-policy_version: 6
+policy_version: 7
 
 classes:
   R0: "No effect on what is built, run or enforced: prose, comments, whitespace."
@@ -67,7 +67,7 @@ path_rules:
 
   - id: ci-enforcement
     class: R2
-    paths: [".github/**", "ci/testcase.py", "ci/conftest.py", "ci/test_runner.py", "ci/*_gate.py", "ci/synth_*.py", "ci/perf_baseline.py", "ci/toolchain_*", "ci/*_install.sh.in", "ci/check_*.sh", "ci/regression.sh.in", "ci/blackbox.sh", "ci/change_impact.py", "docs/review/change-impact.yaml"]
+    paths: [".github/**", "ci/testcase.py", "ci/conftest.py", "ci/test_runner.py", "ci/*_gate.py", "ci/synth_*.py", "ci/perf_baseline.py", "ci/toolchain_*", "ci/*_install.sh.in", "ci/check_*.sh", "ci/check_*.py", "ci/precheck.sh", "ci/regression.sh.in", "ci/blackbox.sh", "ci/change_impact.py", "docs/review/change-impact.yaml"]
 
   - id: golden-data
     class: R2
