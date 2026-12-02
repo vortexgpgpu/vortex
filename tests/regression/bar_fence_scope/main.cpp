@@ -110,18 +110,21 @@ int main(int argc, char *argv[]) {
   uint32_t spins_size = num_blocks * sizeof(uint32_t);
   RT_CHECK(vx_buffer_create(device, sizeof(uint32_t), VX_MEM_READ_WRITE, &flag_buffer));
   RT_CHECK(vx_buffer_address(flag_buffer, &kernel_arg.flag_addr));
-  RT_CHECK(vx_buffer_create(device, sizeof(uint32_t), VX_MEM_READ_WRITE, &progress_buffer));
+  RT_CHECK(vx_buffer_create(device, num_blocks * sizeof(uint32_t), VX_MEM_READ_WRITE, &progress_buffer));
   RT_CHECK(vx_buffer_address(progress_buffer, &kernel_arg.progress_addr));
   RT_CHECK(vx_buffer_create(device, spins_size, VX_MEM_READ_WRITE, &spins_buffer));
   RT_CHECK(vx_buffer_address(spins_buffer, &kernel_arg.spins_addr));
-  RT_CHECK(vx_buffer_create(device, num_blocks * num_warps * num_threads * sizeof(uint32_t), VX_MEM_WRITE, &sink_buffer));
+  // one 64-page store window per block (4 KiB pages)
+  RT_CHECK(vx_buffer_create(device, uint64_t(num_blocks) * 64 * 4096, VX_MEM_WRITE, &sink_buffer));
   RT_CHECK(vx_buffer_address(sink_buffer, &kernel_arg.sink_addr));
   kernel_arg.spin_limit = spin_limit;
+  kernel_arg.num_blocks = num_blocks;
 
   uint32_t zero = 0;
   std::vector<uint32_t> h_spins(num_blocks, 0);
   RT_CHECK(vx_enqueue_write(queue, flag_buffer, 0, &zero, sizeof(zero), 0, nullptr, nullptr));
-  RT_CHECK(vx_enqueue_write(queue, progress_buffer, 0, &zero, sizeof(zero), 0, nullptr, nullptr));
+  std::vector<uint32_t> h_progress(num_blocks, 0);
+  RT_CHECK(vx_enqueue_write(queue, progress_buffer, 0, h_progress.data(), num_blocks * sizeof(uint32_t), 0, nullptr, nullptr));
   RT_CHECK(vx_enqueue_write(queue, spins_buffer, 0, h_spins.data(), spins_size, 0, nullptr, nullptr));
 
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));

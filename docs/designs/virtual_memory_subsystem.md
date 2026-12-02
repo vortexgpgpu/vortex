@@ -182,9 +182,10 @@ Translation sits **at the socket, between the cores and the L1 caches**
 `SOCKET_SIZE × DCACHE_NUM_REQS` lanes (every core's coalesced dcache
 ports) and feeds `dcache_phys_bus_if`; one iMMU serves `SOCKET_SIZE` fetch
 lanes and feeds `icache_phys_bus_if`. The core emits virtual addresses only:
-`VX_core` passes its dcache / icache buses straight through and takes its
-`mmu_drained` status from the socket, so barrier and busy logic waits for
-in-flight translations. Placing the MMU after the coalescer means it sees
+`VX_core` passes its dcache / icache buses straight through. A barrier waits
+for this core's own data path only (`dcache_path_drained`: none of its
+requests in its dMMU lanes, the miss-station entries it parked included, or
+on the link to the dcache); the socket's busy waits for both MMUs. Placing the MMU after the coalescer means it sees
 coalesced requests, which are fewer than lanes, and that a socket's cores
 share one set of entries.
 
@@ -389,9 +390,9 @@ A unit's DCR base address is a virtual address, which on Sv32 spans the
 whole 32-bit space, so under VM the TEX base field (`TEX_ADDR_BITS`, a
 cache-block index) is 26 bits; without VM, 25 bits cover the physical range.
 
-The unit MMU's `empty` holds the socket `busy`, but not the per-core
-`mmu_drained` barrier gate: that gate orders a core's own loads and stores,
-none of which pass through the unit MMU.
+The unit MMU's `empty` holds the socket `busy`, but not a core's barrier
+fence: that fence orders a core's own loads and stores, none of which pass
+through the unit MMU.
 
 ### 3.9 The cluster unit MMU
 

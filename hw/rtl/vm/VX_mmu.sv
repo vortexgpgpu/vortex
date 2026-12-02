@@ -678,6 +678,13 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         assign pipe_busy[l] = s1_busy[l] || mem_bus_if[l].req_valid || pf_busy[l];
     end
     assign empty = ~(| pipe_busy) && tlb_empty;
-    assign lane_idle = ~pipe_busy & {NUM_REQS{tlb_empty}};
+    // A lane is idle when none of its own requests is held: with lane order
+    // the miss station's share is the lane's parked count, so another lane's
+    // walks never hold it; without it, the whole miss station counts.
+    if ((WRITE_ENABLE != 0) && (EXEC_SIDE == 0)) begin : g_lane_idle
+        assign lane_idle = ~pipe_busy & ~lane_parked;
+    end else begin : g_shared_idle
+        assign lane_idle = ~pipe_busy & {NUM_REQS{tlb_empty}};
+    end
 
 endmodule
