@@ -22,8 +22,8 @@
 //              scoreboard's LSU-credit pattern: all waiting warps see a freed
 //              dispatch credit in the same cycle) reach every requester within
 //              NUM_REQS windows. Not checked for "P" (fixed priority).
-// Before the fix, prev_grant survived the idle gap: the last grantee won every
-// window and the other requesters starved.
+// A grant that survives the idle gap lets the last grantee win every window
+// and starves the other requesters; checks 2 and 3 catch it.
 
 #include "VVX_sticky_arb_top.h"
 #include "vl_simulator.h"

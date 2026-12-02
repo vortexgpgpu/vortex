@@ -243,11 +243,6 @@ module VX_core_top import VX_gpu_pkg::*;
 
         .icache_bus_if  (icache_bus_if),
 
-    `ifdef VX_CFG_VM_ENABLE
-        // No socket MMU behind this standalone core: nothing is ever in translation.
-        .mmu_drained    (1'b1),
-    `endif
-
         .gbar_bus_if    (gbar_bus_if),
 
     `ifdef VX_CFG_EXT_DXA_ENABLE
