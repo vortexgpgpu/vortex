@@ -184,6 +184,14 @@
     `define UOP_ISSUE_YIELD_ENABLE
 `endif
 
+// A launch master supplies its warp's lane launch words: the raster engine's
+// fragment launch, one slice of its quad's stamp per lane. Internal derived
+// macros.
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    `define KMU_LANE_PAYLOAD_ENABLE
+    `define KMU_LANE_PAYLOAD_BITS ((2 * (`VX_RASTER_DIM_BITS - 1) + 4 + `VX_RASTER_PID_BITS) / 4)
+`endif
+
 // Convenience flag: the TCU metadata SRAM is present when any metadata-consuming
 // mode (MX or sparse) is enabled. Internal derived macro — not a VX_CFG_* knob.
 `ifdef VX_CFG_TCU_MX_ENABLE

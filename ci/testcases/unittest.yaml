@@ -163,4 +163,12 @@ tests:
   - id: hw-kmu
     via: script
     run: "make -C hw/unittest/kmu run"
-    touches: [hw/rtl/VX_kmu.sv, hw/rtl/raster/VX_raster_launch_if.sv, hw/unittest/kmu]
+    touches: [hw/rtl/VX_kmu.sv, hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/rtl/raster/VX_raster_launch_if.sv, hw/unittest/kmu]
+  # CTA dispatch, every warp's lane record checked: compute launches, then
+  # compute and lane-payload launches (header and payload beat) interleaved back
+  # to back at 16 threads, so a record written 15 cycles after its warp fires
+  # must still hold its own launch's words.
+  - id: hw-cta-dispatcher
+    via: script
+    run: "make -C hw/unittest run-cta-dispatcher"
+    touches: [hw/rtl/core/VX_cta_dispatch.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_define.vh, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/unittest/cta_dispatcher]

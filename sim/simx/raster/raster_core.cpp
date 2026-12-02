@@ -12,17 +12,17 @@
 // limitations under the License.
 
 #include "raster_core.h"
+#include "cluster.h"
+#include "constants.h"
+#include "debug.h"
+#include "gfx_ff_model.h"
+#include "processor_impl.h" // ProcessorImpl::ram() — early-Z committed-depth peek
 #include <array>
 #include <cstring>
 #include <deque>
 #include <queue>
 #include <unordered_map>
 #include <vector>
-#include "gfx_ff_model.h"
-#include "cluster.h"
-#include "processor_impl.h"   // ProcessorImpl::ram() — early-Z committed-depth peek
-#include "constants.h"
-#include "debug.h"
 
 using namespace vortex;
 
@@ -35,8 +35,7 @@ constexpr uint32_t kRcacheLineSize = VX_CFG_MEM_BLOCK_SIZE;
 constexpr uint64_t kRcacheLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
 
 // A packed fragment warp holds one quad per four lanes.
-static_assert(VX_CFG_NUM_THREADS >= VX_FRAG_QUAD_LANES
-           && (VX_CFG_NUM_THREADS % VX_FRAG_QUAD_LANES) == 0,
+static_assert(VX_CFG_NUM_THREADS >= VX_FRAG_QUAD_LANES && (VX_CFG_NUM_THREADS % VX_FRAG_QUAD_LANES) == 0,
               "a pixel quad occupies four adjacent lanes, so a warp must hold whole quads");
 constexpr uint32_t kPackQuads = VX_CFG_NUM_THREADS / VX_FRAG_QUAD_LANES;
 
@@ -115,7 +114,7 @@ inline bool earlyz_occluded(uint32_t func, uint32_t cand, uint32_t stored) {
 class RasterCore::Impl {
 public:
   enum class State : uint8_t {
-    IDLE,         // pre-DCR / tile_count==0
+    IDLE, // pre-DCR / tile_count==0
     LOAD_TILES,
     LOAD_PIDS,
     LOAD_PRIMS,
@@ -140,15 +139,14 @@ public:
     uint32_t length;
   };
 
-  Impl(RasterCore* simobject, Cluster* cluster)
-    : simobject_(simobject)
-    , cluster_(cluster)
-    , state_(State::IDLE)
-    , cores_per_cluster_(NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
-    , base_core_(cluster->id() * (NUM_SOCKETS * VX_CFG_SOCKET_SIZE))
-    , total_cores_(VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
-    , cycle_(0)
-  {}
+  Impl(RasterCore *simobject, Cluster *cluster)
+      : simobject_(simobject)
+      , cluster_(cluster)
+      , state_(State::IDLE)
+      , cores_per_cluster_(NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
+      , base_core_(cluster->id() * (NUM_SOCKETS * VX_CFG_SOCKET_SIZE))
+      , total_cores_(VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
+      , cycle_(0) {}
 
   void reset() {
     cycle_ = 0;
@@ -177,7 +175,7 @@ public:
     // re-arm a later draw's compute front end.
     arm_pending_ = true;
     kick_ctx_id_ = ctx_id;
-    startup_pc_  = startup_pc;
+    startup_pc_ = startup_pc;
   }
 
   // The draw's fragment launches are still being produced, packed or sent.
@@ -234,8 +232,8 @@ public:
     advance_producer();
 
     // 3) Launch, then pack: the launch builder takes a packed warp only when it
-    //    held none at the start of the cycle, so it launches at most every
-    //    other cycle.
+    //    held none at the start of the cycle, so with the two beats of a launch
+    //    it launches at most every third cycle.
     bool launch_free = !launch_valid_;
     send_launch();
     if (state_ == State::READY) {
@@ -244,8 +242,7 @@ public:
 
     // The draw's fragment phase ends once its last warp has launched; the warps
     // then run on their cores like any CTA.
-    if (frag_armed_ && state_ == State::READY && quads_.empty()
-     && pack_count_ == 0 && !flush_pending_ && !launch_valid_) {
+    if (frag_armed_ && state_ == State::READY && quads_.empty() && pack_count_ == 0 && !flush_pending_ && !launch_valid_) {
       frag_armed_ = false;
     }
 
@@ -547,7 +544,7 @@ private:
     uint16_t          pid;
     graphics::vec3e_t edges[3];
     graphics::vec3e_t extents;
-    uint32_t          owner;   // local index of the bin's owner core
+    uint32_t owner; // local index of the bin's owner core
   };
 
   struct TileWork {
@@ -876,7 +873,7 @@ private:
           ctx.edges[k] = prim.edges[k];
         }
         ctx.extents = compute_extents(ctx.edges);
-        ctx.owner   = owner - base_core_;
+        ctx.owner = owner - base_core_;
         prim_ctxs.push_back(ctx);
 
         TileWork init;
@@ -964,14 +961,14 @@ private:
       return;
     }
     idle_cnt_ = 0;
-    auto& head = quads_.front();
-    RasterStamp& s = head.stamp;
-  #if VX_CFG_RASTER_EARLYZ_ENABLED
+    auto &head = quads_.front();
+    RasterStamp &s = head.stamp;
+#if VX_CFG_RASTER_EARLYZ_ENABLED
     if (earlyz_safe_ && !head.tested) {
       early_z_cull(s);
       head.tested = true;
     }
-  #endif
+#endif
     if (pack_count_ != 0 && head.owner != pack_owner_) {
       flush_pending_ = true;
       return;
@@ -1005,21 +1002,21 @@ private:
   void build_launch() {
     uint32_t lanes = pack_count_ * VX_FRAG_QUAD_LANES;
     kmu_req_t req{};
-    req.PC        = startup_pc_;
-    req.entry     = frag_entry_;
-    req.param     = frag_param_;
-    req.cta_id    = 0;
+    req.PC = startup_pc_;
+    req.entry = frag_entry_;
+    req.param = frag_param_;
+    req.cta_id = 0;
     for (uint32_t d = 0; d < 3; ++d) {
-      req.block_idx[d]   = 0;
-      req.grid_dim[d]    = 1;
-      req.block_dim[d]   = (d == 0) ? lanes : 1;
-      req.warp_step[d]   = (d == 0) ? VX_CFG_NUM_THREADS : 0;
+      req.block_idx[d] = 0;
+      req.grid_dim[d] = 1;
+      req.block_dim[d] = (d == 0) ? lanes : 1;
+      req.warp_step[d] = (d == 0) ? VX_CFG_NUM_THREADS : 0;
       req.cluster_dim[d] = 1;
     }
-    req.lmem_size  = 0;
+    req.lmem_size = 0;
     req.block_size = lanes;
     req.is_first_of_cluster = true;
-    req.ctx_id     = kick_ctx_id_;
+    req.ctx_id = kick_ctx_id_;
     req.has_lane_payload = true;
     for (uint32_t q = 0; q < pack_count_; ++q) {
       uint64_t stamp = frag_stamp::pack(pack_buf_[q]);
@@ -1027,29 +1024,44 @@ private:
         req.lane_payload[q * VX_FRAG_QUAD_LANES + sub] = frag_stamp::lane_slice(stamp, sub);
       }
     }
-    launch_req_   = req;
+    launch_req_ = req;
     launch_owner_ = pack_owner_;
     launch_valid_ = true;
   }
 
+  // A launch is two beats on the lane: the header, then the payload beat with
+  // the lane words. Each leaves when the lane takes it, so a payload beat the
+  // dispatcher holds off holds the builder too.
   void send_launch() {
     if (!launch_valid_) {
       return;
     }
-    auto& out = simobject_->launch_out.at(launch_owner_);
+    auto &out = simobject_->launch_out.at(launch_owner_);
     if (out.full()) {
       return;
     }
-    out.send(launch_req_, 1);
+    if (!payload_beat_) {
+      kmu_req_t header = launch_req_;
+      header.lane_payload.fill(0);
+      out.send(header, 1);
+      payload_beat_ = true;
+      return;
+    }
+    kmu_req_t payload{};
+    payload.payload_beat = true;
+    payload.lane_payload = launch_req_.lane_payload;
+    out.send(payload, 1);
+    payload_beat_ = false;
     launch_valid_ = false;
   }
 
   void reset_pack_state() {
-    pack_count_    = 0;
-    pack_owner_    = 0;
+    pack_count_ = 0;
+    pack_owner_ = 0;
     flush_pending_ = false;
-    idle_cnt_      = 0;
-    launch_valid_  = false;
+    idle_cnt_ = 0;
+    launch_valid_ = false;
+    payload_beat_ = false;
   }
 
   // ── Members ─────────────────────────────────────────────────────────
@@ -1092,7 +1104,7 @@ private:
   // The draw's launch context and the program image base, from its kick;
   // every fragment launch of the draw belongs to it and starts there.
   uint8_t                    kick_ctx_id_ = 0;
-  uint64_t                   startup_pc_  = 0;
+  uint64_t startup_pc_ = 0;
 
   State                      state_;
 
@@ -1124,20 +1136,21 @@ private:
   // (local index). Early-Z tests a quad once, when the packer first reaches it.
   struct QueuedQuad {
     RasterStamp stamp;
-    uint32_t    owner;
-    bool        tested = false;
+    uint32_t owner;
+    bool tested = false;
   };
-  std::queue<QueuedQuad>                                quads_;
+  std::queue<QueuedQuad> quads_;
 
   // Packer and launch builder state.
-  std::array<RasterStamp, kPackQuads>                   pack_buf_{};
-  uint32_t                                              pack_count_    = 0;
-  uint32_t                                              pack_owner_    = 0;
-  bool                                                  flush_pending_ = false;
-  uint32_t                                              idle_cnt_      = 0;
-  bool                                                  launch_valid_  = false;
-  uint32_t                                              launch_owner_  = 0;
-  kmu_req_t                                             launch_req_{};
+  std::array<RasterStamp, kPackQuads> pack_buf_{};
+  uint32_t pack_count_ = 0;
+  uint32_t pack_owner_ = 0;
+  bool flush_pending_ = false;
+  uint32_t idle_cnt_ = 0;
+  bool launch_valid_ = false;
+  bool payload_beat_ = false;
+  uint32_t launch_owner_ = 0;
+  kmu_req_t launch_req_{};
 
   // TE/BE walker latency model: walk_cycles_ is the pipeline-cycle count of the
   // last run_rasterizer(); rast_latency_ counts it down in RASTER_DRAIN before
@@ -1154,13 +1167,12 @@ private:
 // RasterCore — wrappers
 // ════════════════════════════════════════════════════════════════════
 
-RasterCore::RasterCore(const SimContext& ctx, const char* name, Cluster* cluster)
-  : SimObject<RasterCore>(ctx, name)
-  , launch_out(this, NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
-  , rcache_req_out(this, kRcacheNumReqs)
-  , rcache_rsp_in(this, kRcacheNumReqs, 2)
-  , kick_in(this)
-{
+RasterCore::RasterCore(const SimContext &ctx, const char *name, Cluster *cluster)
+    : SimObject<RasterCore>(ctx, name)
+    , launch_out(this, NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
+    , rcache_req_out(this, kRcacheNumReqs)
+    , rcache_rsp_in(this, kRcacheNumReqs, 2)
+    , kick_in(this) {
   impl_ = new Impl(this, cluster);
   kick_in.bind(this, &RasterCore::on_frame_kick);
 }
@@ -1171,7 +1183,7 @@ RasterCore::~RasterCore() {
 
 void RasterCore::on_reset() { impl_->reset(); }
 void RasterCore::on_tick()  { impl_->tick(); }
-void RasterCore::on_frame_kick(const FrameKick& msg) { impl_->frame_kick(msg.ctx_id, msg.startup_pc); }
+void RasterCore::on_frame_kick(const FrameKick &msg) { impl_->frame_kick(msg.ctx_id, msg.startup_pc); }
 
 bool RasterCore::running() const {
   return impl_->running();

@@ -13,11 +13,11 @@
 
 #pragma once
 
+#include "VX_types.h"
+#include "types.h"
 #include <array>
 #include <cstdint>
 #include <vector>
-#include "types.h"
-#include "VX_types.h"
 
 namespace vortex {
 
@@ -38,8 +38,11 @@ struct kmu_req_t {
   // same kernel are still distinct contexts.
   uint8_t  ctx_id;
   // A launch that supplies its lanes' launch words: each lane of its one warp
-  // starts with its word in place of a computed thread index.
-  bool     has_lane_payload;
+  // starts with its word in place of a computed thread index. The header sets
+  // has_lane_payload and is followed by a payload beat, a message of its own
+  // with payload_beat set, which carries the words.
+  bool has_lane_payload;
+  bool payload_beat;
   std::array<uint32_t, VX_CFG_NUM_THREADS> lane_payload;
 };
 

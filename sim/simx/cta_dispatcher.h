@@ -13,11 +13,11 @@
 
 #pragma once
 
+#include "kmu.h"
+#include "types.h"
 #include <array>
 #include <cstdint>
 #include <vector>
-#include "types.h"
-#include "kmu.h"
 
 namespace vortex {
 
@@ -40,7 +40,7 @@ struct cta_warp_record_t {
   uint64_t   lmem_addr;
   uint32_t   cluster_size;
   // The launch supplied its lanes' launch words instead of thread indices.
-  bool       has_lane_payload;
+  bool has_lane_payload;
   std::array<uint32_t, VX_CFG_NUM_THREADS> lane_launch;
 };
 
@@ -136,10 +136,12 @@ private:
   uint32_t  shape_step_[3];
   uint32_t  shape_dim_[3];
 
-  // A launch's lane words are held in one register until the warp's record is
-  // written, the thread-index pipeline's depth after the warp fires, so the
-  // next launch is not accepted before this cycle.
-  uint64_t  payload_free_at_;
+  // A launch's lane words follow its header in a payload beat and are held in
+  // one register until the warp's record is written, the thread-index
+  // pipeline's depth after the warp fires, so no header is accepted before
+  // payload_free_at_; the payload beat behind a header is taken at once.
+  bool payload_wait_;
+  uint64_t payload_free_at_;
   uint8_t   cur_ctx_id_;
   // Which lanes of each warp slot have run the startup stub. Per LANE, not per
   // warp: the stub derives a lane's stack from its hart id, so a slot relaunched
