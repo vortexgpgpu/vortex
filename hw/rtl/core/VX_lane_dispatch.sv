@@ -224,6 +224,8 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
             // the gathered values: an all-masked packet is sent with the
             // operands and mask of the slice's last active packet to gather from.
             packet_t [NUM_PACKETS-1:0] iter_packets;
+            // every packet is sent once one has an active lane
+            wire fill_all;
 
             if (WGATHER_FILL != 0) begin : g_wgather_fill
                 dispatch_t dispatch_in;
@@ -250,8 +252,10 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 for (genvar i = 0; i < NUM_PACKETS; ++i) begin : g_iter_packets
                     assign iter_packets[i] = (is_wgather && ~packet_live[i]) ? packets[last_live] : packets[i];
                 end
+                assign fill_all = is_wgather;
             end else begin : g_no_wgather_fill
                 assign iter_packets = packets;
+                assign fill_all = 1'b0;
             end
 
             wire [LPID_WIDTH-1:0] start_p;
@@ -291,8 +295,56 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
             );
 
             if (NO_BUBBLE_REG) begin : g_no_bubble
+                // Whether the next take of the queue head is its last is
+                // registered at the take before, so the queue pops from
+                // registers. A single-packet instruction, whose first take is
+                // also its last, leaves the queue the cycle after it.
+                // The head's packets with an active lane, counted, against the
+                // packets taken so far (the iterator takes them in order).
+                localparam CNT_W = `CLOG2(NUM_PACKETS + 2);
+                reg [CNT_W-1:0] taken_r, taken_p1_r, taken_p2_r;
+                reg last_r, pend_r;
+
+                reg [CNT_W-1:0] raw_cnt;
+                always @(*) begin
+                    raw_cnt = '0;
+                    for (integer i = 0; i < NUM_PACKETS; ++i) begin
+                        raw_cnt = raw_cnt + CNT_W'(| packets[i].tmask);
+                    end
+                end
+                wire [CNT_W-1:0] live_cnt = (fill_all && (raw_cnt != '0)) ? CNT_W'(NUM_PACKETS) : raw_cnt;
+                wire first     = (taken_r == '0);
+                wire left_none = (live_cnt <= taken_p1_r);
+                wire left_one  = (live_cnt == taken_p2_r);
+
+                wire head_valid = dispatch_valid[issue_idx] && ~pend_r;
                 wire out_enable = ~valid_p || ready_p;
-                wire take_p = dispatch_valid[issue_idx] && out_enable;
+                wire take_p = head_valid && out_enable;
+                wire pop_p  = pend_r || (take_p && ~first && last_r);
+
+                always @(posedge clk) begin
+                    if (reset) begin
+                        taken_r    <= '0;
+                        taken_p1_r <= CNT_W'(1);
+                        taken_p2_r <= CNT_W'(2);
+                        last_r     <= 1'b0;
+                        pend_r     <= 1'b0;
+                    end else begin
+                        pend_r <= take_p && first && left_none;
+                        if (take_p) begin
+                            if (first ? left_none : last_r) begin
+                                taken_r    <= '0;
+                                taken_p1_r <= CNT_W'(1);
+                                taken_p2_r <= CNT_W'(2);
+                            end else begin
+                                taken_r    <= taken_p1_r;
+                                taken_p1_r <= taken_p2_r;
+                                taken_p2_r <= taken_p2_r + CNT_W'(1);
+                                last_r     <= left_one;
+                            end
+                        end
+                    end
+                end
 
                 VX_pipe_register #(
                     .DATAW  (1 + $bits(packet_t) + LPID_WIDTH + 1 + 1 + UUID_WIDTH + NW_WIDTH + NCTA_WIDTH + SIMD_IDX_W + 1 + 1 + OPS_W),
@@ -302,18 +354,19 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                     .clk      (clk),
                     .reset    (reset),
                     .enable   (out_enable),
-                    .data_in  ({dispatch_valid[issue_idx], iter_packet, iter_pid, iter_first, iter_last,
+                    .data_in  ({head_valid, iter_packet, iter_pid, iter_first, iter_last,
                                 dispatch_data[issue_idx][IN_DATAW-1 -: UUID_WIDTH], dispatch_wid, dispatch_cta_id, dispatch_sid, dispatch_sop, dispatch_eop, dispatch_ops}),
                     .data_out ({valid_p, block_packet, start_p, is_first_p, is_last_p,
                                 hdr_uuid, hdr_wid, hdr_cta_id, hdr_sid, hdr_sop, hdr_eop, hdr_ops})
                 );
 
                 assign iter_next = take_p;
-                assign block_release[block_idx]   = take_p && iter_last;
-                assign block_done[block_idx]      = (take_p && iter_last) || ~dispatch_valid[issue_idx];
-                assign block_fire_last[block_idx] = take_p && iter_last;
+                assign block_release[block_idx]   = pop_p;
+                assign block_done[block_idx]      = pop_p || ~dispatch_valid[issue_idx];
+                assign block_fire_last[block_idx] = pop_p;
                 `UNUSED_VAR ({iter_valid, fire_p})
             end else begin : g_out
+                `UNUSED_VAR (fill_all)
                 assign iter_next    = fire_p;
                 assign valid_p      = iter_valid;
                 assign block_packet = iter_packet;
