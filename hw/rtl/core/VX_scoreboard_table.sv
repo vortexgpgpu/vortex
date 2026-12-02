@@ -157,20 +157,27 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         localparam ACC_MAX = (1 << ACC_W) - 1;
         reg [ACC_W-1:0] acc_cnt;
         reg acc_busy_r, acc_one_r, acc_afull_r;
-        wire acc_inc = staging_fire && stg_data.wr_xregs[XREG_ACC];
         wire acc_dec = writeback_fire && wb_wr_xregs[XREG_ACC];
-        wire [ACC_W-1:0] acc_cnt_n = acc_cnt + ACC_W'(acc_inc) - ACC_W'(acc_dec);
+        // The next count for either issue outcome, from registered state: the
+        // grant (staging_fire) only selects between them.
+        wire [ACC_W-1:0] acc_cnt_hold = acc_cnt - ACC_W'(acc_dec);
+        wire [ACC_W-1:0] acc_cnt_fire = acc_cnt + ACC_W'(stg_data.wr_xregs[XREG_ACC]) - ACC_W'(acc_dec);
         always @(posedge clk) begin
             if (reset) begin
                 acc_cnt     <= '0;
                 acc_busy_r  <= 1'b0;
                 acc_one_r   <= 1'b0;
                 acc_afull_r <= 1'b0;
+            end else if (staging_fire) begin
+                acc_cnt     <= acc_cnt_fire;
+                acc_busy_r  <= (acc_cnt_fire != '0);
+                acc_one_r   <= (acc_cnt_fire == ACC_W'(1));
+                acc_afull_r <= (acc_cnt_fire >= ACC_W'(ACC_MAX - 1));
             end else begin
-                acc_cnt     <= acc_cnt_n;
-                acc_busy_r  <= (acc_cnt_n != '0);
-                acc_one_r   <= (acc_cnt_n == ACC_W'(1));
-                acc_afull_r <= (acc_cnt_n >= ACC_W'(ACC_MAX - 1));
+                acc_cnt     <= acc_cnt_hold;
+                acc_busy_r  <= (acc_cnt_hold != '0);
+                acc_one_r   <= (acc_cnt_hold == ACC_W'(1));
+                acc_afull_r <= (acc_cnt_hold >= ACC_W'(ACC_MAX - 1));
             end
         end
         // busy after this cycle's writeback
