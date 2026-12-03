@@ -99,6 +99,13 @@ private:
   // True once the device walker has latched a page fault.
   bool mmu_fault_pending() const;
 
+  // SIMX_PCPROF: a launch's profile opens where it starts (run(), or cycle()'s
+  // first call) and is written once where it ends: run()'s return, the cycle()
+  // that finds the device idle, or, for a driver that stops stepping first,
+  // the processor's destruction.
+  void pc_prof_begin();
+  void pc_prof_end();
+
   Kmu::Ptr    kmu_;
   std::vector<Cluster::Ptr> clusters_;
   GbarUnit::Ptr gbar_unit_;     // device-level global barrier (multi-cluster)
@@ -118,6 +125,8 @@ private:
   // kmu_->start()). reset() clears it so a back-to-back kernel launch
   // via cycle() re-dispatches the KMU.
   bool is_cycle_initialized_;
+  uint64_t pc_prof_c0_ = 0;   // cycle the open launch's profile started at
+  bool pc_prof_open_ = false; // a launch's profile is open, not yet written
   uint32_t flush_op_ = 0;  // fence operation of the flush the last start write opened
 };
 

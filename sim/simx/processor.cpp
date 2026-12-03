@@ -265,6 +265,7 @@ ProcessorImpl::ProcessorImpl()
 }
 
 ProcessorImpl::~ProcessorImpl() {
+  this->pc_prof_end();
   SimPlatform::instance().finalize();
 }
 
@@ -341,7 +342,7 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
 int ProcessorImpl::run() {
   this->launch_reset();
   kmu_->start();
-  const uint64_t prof_c0 = SimPlatform::instance().cycles();
+  this->pc_prof_begin();
 
   int exitcode = 0;
   // Evaluated after every cycle (see SimPlatform::run_until). busy: a core
@@ -396,17 +397,28 @@ int ProcessorImpl::run() {
     SimPlatform::instance().run_until([&]() { return stop(false); });
   }
 
-  if (PcProf::enabled()) {
-    std::vector<PcProfTable*> prof_tables;
-    for (auto& cluster : clusters_) {
-      for (uint32_t c = 0; c < NUM_SOCKETS * VX_CFG_SOCKET_SIZE; ++c) {
-        prof_tables.push_back(cluster->get_core(c)->pc_prof());
-      }
-    }
-    PcProf::dump(prof_tables, SimPlatform::instance().cycles() - prof_c0);
-  }
+  this->pc_prof_end();
 
   return exitcode;
+}
+
+void ProcessorImpl::pc_prof_begin() {
+  pc_prof_c0_ = SimPlatform::instance().cycles();
+  pc_prof_open_ = PcProf::enabled();
+}
+
+void ProcessorImpl::pc_prof_end() {
+  if (!pc_prof_open_) {
+    return;
+  }
+  pc_prof_open_ = false;
+  std::vector<PcProfTable *> prof_tables;
+  for (auto &cluster : clusters_) {
+    for (uint32_t c = 0; c < NUM_SOCKETS * VX_CFG_SOCKET_SIZE; ++c) {
+      prof_tables.push_back(cluster->get_core(c)->pc_prof());
+    }
+  }
+  PcProf::dump(prof_tables, SimPlatform::instance().cycles() - pc_prof_c0_);
 }
 
 void ProcessorImpl::cp_mem_write(uint64_t addr, const void* src, uint64_t size, bool noalloc) {
@@ -481,9 +493,14 @@ bool ProcessorImpl::cycle() {
     this->launch_reset();
     kmu_->start();
     is_cycle_initialized_ = true;
+    this->pc_prof_begin();
   }
   SimPlatform::instance().tick();
-  return this->any_running();
+  if (!this->any_running()) {
+    this->pc_prof_end();
+    return false;
+  }
+  return true;
 }
 
 int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
