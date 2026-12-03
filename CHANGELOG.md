@@ -73,7 +73,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   from 23 to 15 (the TFU no longer sets its depth); the ASIC estimate of `tfu` rises from 913 to 1239 MHz with 7% fewer cells.
 - **FPU tags ride the pipeline.** Each FPU block carries the instruction header through its backend's pipeline registers in place
   of the 2-entry tag store, so an FMA block keeps up to its pipeline depth in flight instead of two operations.
-  `VX_CFG_FPU_QUEUE_SIZE` is removed.
+  `VX_CFG_FPU_QUEUE_SIZE` is removed. The commit arbiter grants round-robin instead of FPU first, which the tag limit no
+  longer justifies and which would now starve the ALU and LSU.
 - **FDIV/FSQRT run on the TFU.** The FPU's divide/square-root units are gone: VX_uop_fdiv expands FDIV and FSQRT (.S and .D) into
   TFU reciprocal/rsqrt micro-ops plus FMUL, FSUB, FSGNJX and F2F, writing only rd. Results are not correctly rounded: FDIV and FSQRT
   are within 2 ulp in the normal range (3 for FDIV with rd == rs1), FDIV by a subnormal divisor gives ±inf or NaN (the TFU treats subnormal inputs as zero),
