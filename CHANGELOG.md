@@ -71,6 +71,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   negation are summed in parallel instead of a negate after the sum. Results stay bit-identical to `sw/common/tfu.cpp` and the
   pipeline stays 7 stages. Beacon: the `tfu` DUT drops from 24 to 13 logic levels, and a 16-warp, 8-thread core with the TFU
   from 23 to 15 (the TFU no longer sets its depth); the ASIC estimate of `tfu` rises from 913 to 1239 MHz with 7% fewer cells.
+- **FDIV/FSQRT run on the TFU.** The FPU's divide/square-root units are gone: VX_uop_fdiv expands FDIV and FSQRT (.S and .D) into
+  TFU reciprocal/rsqrt micro-ops plus FMUL, FSUB, FSGNJX and F2F, writing only rd. Results are within 3 ulp, not correctly rounded,
+  and raise only the flags of the FPU micro-ops (no DZ). The TFU is now part of every F build (`VX_CFG_EXT_TFU_ENABLE` follows
+  `VX_CFG_EXT_F_ENABLE`) with one lane per 8 FMA lanes. `VX_CFG_FDIV_LATENCY`, `VX_CFG_FSQRT_LATENCY`, `VX_CFG_FDIV_PE_RATIO` and
+  `VX_CFG_FSQRT_PE_RATIO` are removed. See [docs/designs/floating_point_unit.md](docs/designs/floating_point_unit.md).
 - **Machine-mode trap CSRs.** `mtvec` is one per core, held by the core scheduler and shared by every warp; `mcause` holds the
   4-bit exception codes the core raises; `mtval` reads as zero. `mstatus` (its `MIE`, `MPIE` and `FS` fields), `mepc` and `mcause`
   stay per warp. Per-warp trap state drops from 160 to at most 39 bits at XLEN 32.

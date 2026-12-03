@@ -44,7 +44,8 @@ VX_CFG_EXT_TEX_ENABLE = false
 VX_CFG_EXT_RASTER_ENABLE = false
 VX_CFG_EXT_OM_ENABLE = false
 VX_CFG_EXT_RTU_ENABLE = false
-VX_CFG_EXT_TFU_ENABLE = false
+# FDIV/FSQRT expand into TFU micro-ops (VX_uop_fdiv), so F needs the TFU
+VX_CFG_EXT_TFU_ENABLE = "expr: $VX_CFG_EXT_F_ENABLE"
 # Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words
 # to or from an aligned FP register group, one flw/fsw uop per word. Requires
 # F with FLEN 32 (no D).
@@ -163,17 +164,7 @@ VX_CFG_FPU_USE_DSP = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"
 fpu_dsp_quartus = "expr: $VX_CFG_FPU_TYPE_DSP and $QUARTUS"
 fpu_dsp_vivado  = "expr: $VX_CFG_FPU_TYPE_DSP and $VIVADO"
 
-# STD: FDIV_LATENCY must equal FSQRT_LATENCY (shared serializer in VX_fpu_std)
 VX_CFG_FMA_LATENCY  = "expr: 16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else (12 if $VX_CFG_EXT_D_ENABLE else 8))"
-# STD timing; DPI is a fast STD and takes the same values.
-fdiv_latency_std  = "expr: 32 if $VX_CFG_EXT_D_ENABLE else 17"
-fsqrt_latency_std = "expr: $fdiv_latency_std"
-# The vendor divide and square-root IP is F32 only; with D they are the RTL cores.
-fdiv_latency_dsp  = "expr: 32 if $VX_CFG_EXT_D_ENABLE else (15 if $QUARTUS else (28 if $VIVADO else 17))"
-fsqrt_latency_dsp = "expr: 32 if $VX_CFG_EXT_D_ENABLE else (10 if $QUARTUS else (28 if $VIVADO else 17))"
-
-VX_CFG_FDIV_LATENCY = "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else ($fdiv_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fdiv_latency_std)"
-VX_CFG_FSQRT_LATENCY= "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else ($fsqrt_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fsqrt_latency_std)"
 VX_CFG_FNCP_LATENCY = 2
 VX_CFG_FCVT_LATENCY = 5
 
@@ -183,14 +174,13 @@ VX_CFG_FCVT_LATENCY = 5
 # differs from FMA, the F64 FMAs get a separate pool of F64-only PEs.
 VX_CFG_FMA_PE_RATIO  = 1
 VX_CFG_FMA64_PE_RATIO= 1
-VX_CFG_FDIV_PE_RATIO = 1
-VX_CFG_FSQRT_PE_RATIO= 1
 VX_CFG_FCVT_PE_RATIO = 1
 VX_CFG_FNCP_PE_RATIO = 1
 
 [tfu]
 # TFU datapath lanes inside the SFU; the SFU's lanes are serialized onto them.
-VX_CFG_NUM_TFU_LANES = 1
+# One lane per 8 FMA lanes, the MUFU:FMA ratio of recent GPUs.
+VX_CFG_NUM_TFU_LANES = "expr: max(1, $VX_CFG_NUM_FPU_BLOCKS * $VX_CFG_NUM_FPU_LANES // 8)"
 
 [amo]
 # LR/SC reservation stations per LLC bank; line-indexed in BRAM, eviction yields legal spurious SC failures
@@ -448,9 +438,8 @@ VX_CFG_RTU_RECIP_DSP_SEED  = 0    # inv_d reciprocal backend: 0=LUT-NR, 1=BRAM s
 # synth, off for ASIC/sim (mirrors VX_CFG_FPU_USE_DSP).
 VX_CFG_RTU_USE_DSP         = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"
 # RTU divide latency. Unlike the flexible-latency soft FMA, VX_fdiv_unit has a FIXED
-# depth per backend, so this is BACKEND-keyed like VX_CFG_FMA_LATENCY — NOT FPU-type
-# keyed like VX_CFG_FDIV_LATENCY (which would hand the RTL divider the DPI/FPNEW
-# model's 15/16 that the RTU never uses). Vendor xil_fdiv=28 on Vivado, altera=15 on
+# depth per backend, so this is BACKEND-keyed like VX_CFG_FMA_LATENCY, not keyed
+# on the FPU type. Vendor xil_fdiv=28 on Vivado, altera=15 on
 # Quartus, soft VX_fdiv_unit_rtl F32=17 in sim/ASIC. Matches VX_fdiv_unit's own
 # USE_VENDOR_IP = USE_DSP(=RTU_USE_DSP) && (VIVADO||QUARTUS).
 VX_CFG_RTU_FDIV_LATENCY    = "expr: 28 if $VIVADO else (15 if $QUARTUS else 17)"

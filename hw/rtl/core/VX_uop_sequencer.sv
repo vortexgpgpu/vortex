@@ -212,6 +212,26 @@ module VX_uop_sequencer import
     );
 `endif
 
+`ifdef VX_CFG_EXT_F_ENABLE
+    // ------------------------------------------------------------------
+    // FDIV/FSQRT uop expander: TFU reciprocal/rsqrt plus FPU ops
+    // ------------------------------------------------------------------
+    assign uop_in_valid[UOP_FDIV] = (uop_in_data.ex_type == EX_FPU)
+        && (uop_in_data.op_type == INST_OP_BITS'(INST_FPU_DIV)
+         || uop_in_data.op_type == INST_OP_BITS'(INST_FPU_SQRT));
+
+    VX_uop_fdiv uop_fdiv (
+        .clk       (clk),
+        .reset     (reset),
+        .ibuf_in   (uop_in_data),
+        .start     (uop_in_start[UOP_FDIV]),
+        .advance   (uop_in_next[UOP_FDIV]),
+        .uop_idx   (uop_ctr),
+        .ibuf_out  (uop_out_data[UOP_FDIV]),
+        .uop_count (uop_out_count[UOP_FDIV])
+    );
+`endif
+
     wire uop_hold = is_uop_input && ~uop_active;
 
     assign output_if.valid = uop_active || (input_if.valid && ~uop_hold);

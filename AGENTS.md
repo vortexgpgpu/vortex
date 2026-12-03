@@ -139,9 +139,9 @@ python3 ci/roofline.py --app=sgemm --driver=simx --args="-n128" --flops=4194304 
 
 - **Vivado floating-point IP latency is an Fmax knob, and it is already at its maximum.**
   - `hw/scripts/xilinx_ip_gen.tcl` sets each `floating_point` IP's `C_Latency`. More cycles means more internal pipelining, up to a per-operation maximum; Vivado rejects any value above it.
-  - The single-precision maxima on V80 and U55C are: FMA 16 (`Medium_Usage`; 19 with `Full_Usage`), divide 28, square root 28, multiply 8, add 11. `xil_fma`, `xil_fdiv`, `xil_fsqrt` and the TCU's `xil_fmul`/`xil_fadd` already use them, so FMA with `Full_Usage` (more DSPs) is the only headroom left.
+  - The single-precision maxima on V80 and U55C are: FMA 16 (`Medium_Usage`; 19 with `Full_Usage`), divide 28, multiply 8, add 11. `xil_fma`, the RTU's `xil_fdiv` and the TCU's `xil_fmul`/`xil_fadd` already use them, so FMA with `Full_Usage` (more DSPs) is the only headroom left.
   - A change must move together: `C_Latency`, the matching `VX_CFG_*_LATENCY` in `VX_config.toml` (checked by the `STATIC_ASSERT`s in `hw/rtl/fpu/VX_f*_unit.sv`), and the SimX timing that reads it.
-  - This applies only to `FPU_TYPE_DSP`. The STD FPU's div/sqrt latency is fixed by its SRT stage count, and only its FMA latency is configurable.
+  - In the FPU this applies only to `FPU_TYPE_DSP`'s FMA; the FPU has no divider or square root (FDIV/FSQRT expand into TFU micro-ops).
 
 - **Pipeline isolation** ([V-ISO-1…6](docs/guidelines/verilog/pipeline_isolation.md)): extensions attach at the extension points (an execution unit behind dispatch, decode, the uop sequencer, the existing scheduler hooks, memory), never inside the shared pipeline; anything else needs the V-ISO-6 justification and the maintainer's approval. The change-impact classifier raises such a change to R3.
 

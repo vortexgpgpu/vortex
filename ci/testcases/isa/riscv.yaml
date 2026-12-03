@@ -64,7 +64,7 @@ tests:
   xlen:
   - 64
 # The F32 and F64 ISA suites on VX_fpu_std, the FPU the ASIC flow builds: its
-# merged VX_fdivsqrt_unit and VX_fma_unit_rtl are not reached by the DSP lanes.
+# VX_fma_unit_rtl is not reached by the DSP lanes.
 - id: isa-32f-std
   via: make-run
   drivers:

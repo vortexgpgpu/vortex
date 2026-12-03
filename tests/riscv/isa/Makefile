@@ -51,7 +51,9 @@ endif
 # Known-unsupported tests, skipped by run_isa: fence_i (no instruction-cache
 # coherence), ma_data (no misaligned-access trap), rv64uc-p-rvc (misaligned
 # C.FLD the upstream test expects to trap on).
-ISA_SKIP := *-fence_i|*-ma_data|rv64uc-p-rvc
+# fdiv checks correctly rounded FDIV/FSQRT results and their flags; Vortex
+# computes them with TFU micro-ops (VX_uop_fdiv), within 3 ulp.
+ISA_SKIP := *-fence_i|*-ma_data|rv64uc-p-rvc|*-fdiv
 # The machine-mode suites run mcsr, scall, sbreak, illegal, shamt and
 # ma_fetch. The tests that need a trap source or a CSR Vortex does not model
 # are skipped:

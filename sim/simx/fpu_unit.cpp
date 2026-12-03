@@ -70,10 +70,6 @@ uint32_t FpuUnit::latency_of(const instr_trace_t* trace) const {
 	case FpuType::FNMADD:
 	case FpuType::FNMSUB:
 		return VX_CFG_FMA_LATENCY;
-	case FpuType::FDIV:
-		return VX_CFG_FDIV_LATENCY;
-	case FpuType::FSQRT:
-		return VX_CFG_FSQRT_LATENCY;
 	case FpuType::F2I:
 	case FpuType::I2F:
 	case FpuType::F2F:
@@ -93,7 +89,7 @@ constexpr uint32_t pe_batches(uint32_t pe_ratio) {
 // pipeline and response arbiter input.
 constexpr bool kFma64Split = (VX_CFG_FLEN >= 64)
                           && (pe_batches(VX_CFG_FMA64_PE_RATIO) != pe_batches(VX_CFG_FMA_PE_RATIO));
-constexpr uint32_t kRspInputs = kFma64Split ? 5 : 4;
+constexpr uint32_t kRspInputs = kFma64Split ? 4 : 3;
 }
 
 uint32_t FpuUnit::pipe_of(const instr_trace_t* trace) const {
@@ -108,10 +104,6 @@ uint32_t FpuUnit::pipe_of(const instr_trace_t* trace) const {
     const auto& fpu_args = std::get<IntrFpuArgs>(trace->instr_ptr->get_args());
     return (kFma64Split && fpu_args.is_f64) ? kPipeFma64 : kPipeFma;
   }
-  case FpuType::FDIV:
-    return kPipeDiv;
-  case FpuType::FSQRT:
-    return kPipeSqrt;
   case FpuType::F2I:
   case FpuType::I2F:
   case FpuType::F2F:
@@ -148,10 +140,6 @@ uint32_t FpuUnit::batches_of(const instr_trace_t* trace) const {
     auto fpuArgs = std::get<IntrFpuArgs>(trace->instr_ptr->get_args());
     return fpuArgs.is_f64 ? pe_batches(VX_CFG_FMA64_PE_RATIO) : pe_batches(VX_CFG_FMA_PE_RATIO);
   }
-  case FpuType::FDIV:
-    return pe_batches(VX_CFG_FDIV_PE_RATIO);
-  case FpuType::FSQRT:
-    return pe_batches(VX_CFG_FSQRT_PE_RATIO);
   case FpuType::F2I:
   case FpuType::I2F:
   case FpuType::F2F:
@@ -220,32 +208,6 @@ uint32_t FpuUnit::execute(instr_trace_t *trace) {
 				rd_data[t].u64 = rv_fmul_d(rs1_data[t].u64, rs2_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fmul_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), frm, &fflags));
-			}
-      result_fflags |= fflags;
-    }
-	} break;
-	case FpuType::FDIV: {
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			if (!tmask.test(t)) continue;
-      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
-      uint32_t fflags = 0;
-			if (fpuArgs.is_f64) {
-				rd_data[t].u64 = rv_fdiv_d(rs1_data[t].u64, rs2_data[t].u64, frm, &fflags);
-			} else {
-				rd_data[t].u64 = nan_box(rv_fdiv_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), frm, &fflags));
-			}
-      result_fflags |= fflags;
-    }
-	} break;
-	case FpuType::FSQRT: {
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			if (!tmask.test(t)) continue;
-      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
-      uint32_t fflags = 0;
-			if (fpuArgs.is_f64) {
-				rd_data[t].u64 = rv_fsqrt_d(rs1_data[t].u64, frm, &fflags);
-			} else {
-				rd_data[t].u64 = nan_box(rv_fsqrt_s(check_boxing(rs1_data[t].u64), frm, &fflags));
 			}
       result_fflags |= fflags;
     }
@@ -497,9 +459,6 @@ void FpuUnit::respond(uint32_t b) {
   for (uint32_t i = 1; i <= kRspInputs; ++i) {
     uint32_t input = (rsp_grant_.at(b) + i) % kRspInputs;
     uint32_t p = input;
-    if (input == kPipeDiv && !ready(kPipeDiv)) {
-      p = kPipeSqrt;
-    }
     if (!ready(p)) {
       continue;
     }
@@ -558,4 +517,126 @@ bool FpuUnit::busy() const {
     }
   }
   return false;
+}
+
+namespace {
+enum class FdivStep { TFU, FMUL, FSUB, FABS, CVT_S, CVT_D };
+enum Sel : uint8_t { SEL_NONE, SEL_RS1, SEL_RS2, SEL_RD };
+
+struct FdivUop {
+  FdivStep step;
+  TfuType fn;
+  Sel a, b;
+};
+
+// The macro sequence before a double's TFU steps are wrapped in conversions.
+uint32_t fdiv_macro_steps(const Instr& instr, FdivUop steps[4]) {
+  bool is_sqrt = (std::get<FpuType>(instr.get_op_type()) == FpuType::FSQRT);
+  auto rd = instr.get_dest_reg().idx;
+  bool rd_is_rs1 = (rd == instr.get_src_reg(0).idx);
+  bool rd_is_rs2 = !is_sqrt && (rd == instr.get_src_reg(1).idx);
+  if (is_sqrt) {
+    steps[0] = {FdivStep::TFU, TfuType::RSQRT, SEL_RS1, SEL_NONE};
+    steps[1] = {FdivStep::TFU, TfuType::RCP, SEL_RD, SEL_NONE};
+    return 2;
+  }
+  if (!rd_is_rs1) {
+    steps[0] = {FdivStep::TFU, TfuType::RCP, SEL_RS2, SEL_NONE};
+    steps[1] = {FdivStep::FMUL, TfuType::RCP, SEL_RS1, SEL_RD};
+    return 2;
+  }
+  if (!rd_is_rs2) {
+    steps[0] = {FdivStep::TFU, TfuType::RCP, SEL_RD, SEL_NONE};
+    steps[1] = {FdivStep::FMUL, TfuType::RCP, SEL_RD, SEL_RS2};
+    steps[2] = {FdivStep::TFU, TfuType::RCP, SEL_RD, SEL_NONE};
+    return 3;
+  }
+  steps[0] = {FdivStep::FABS, TfuType::RCP, SEL_RD, SEL_RD};
+  steps[1] = {FdivStep::TFU, TfuType::LG2, SEL_RD, SEL_NONE};
+  steps[2] = {FdivStep::FSUB, TfuType::RCP, SEL_RD, SEL_RD};
+  steps[3] = {FdivStep::TFU, TfuType::EX2, SEL_RD, SEL_NONE};
+  return 4;
+}
+
+// The sequence's uop count; with out set, also uop uop_index's fields.
+uint32_t fdiv_uop(const Instr& instr, uint32_t uop_index, FdivUop* out) {
+  FdivUop steps[4];
+  uint32_t n = fdiv_macro_steps(instr, steps);
+  bool is_d = std::get<IntrFpuArgs>(instr.get_args()).is_f64;
+  uint32_t pos = 0;
+  for (uint32_t k = 0; k < n; ++k) {
+    if (is_d && steps[k].step == FdivStep::TFU) {
+      if (out && uop_index == pos)     *out = {FdivStep::CVT_S, steps[k].fn, steps[k].a, SEL_NONE};
+      if (out && uop_index == pos + 1) *out = {FdivStep::TFU, steps[k].fn, SEL_RD, SEL_NONE};
+      if (out && uop_index == pos + 2) *out = {FdivStep::CVT_D, steps[k].fn, SEL_RD, SEL_NONE};
+      pos += 3;
+    } else {
+      if (out && uop_index == pos) *out = steps[k];
+      pos += 1;
+    }
+  }
+  return pos;
+}
+
+uint32_t fdiv_sel_reg(const Instr& instr, Sel sel) {
+  switch (sel) {
+  case SEL_RS1: return instr.get_src_reg(0).idx;
+  case SEL_RS2: return instr.get_src_reg(1).idx;
+  default:      return instr.get_dest_reg().idx;
+  }
+}
+}
+
+uint32_t FdivUopGen::uop_count(const Instr& instr) {
+  return fdiv_uop(instr, 0, nullptr);
+}
+
+Instr::Ptr FdivUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
+  uint64_t parent_uuid = macro_instr.get_uuid();
+  uint64_t uop_uuid = make_uop_uuid(parent_uuid, uop_index);
+  FdivUop u{FdivStep::TFU, TfuType::RCP, SEL_NONE, SEL_NONE};
+  fdiv_uop(macro_instr, uop_index, &u);
+  auto margs = std::get<IntrFpuArgs>(macro_instr.get_args());
+  auto rd = macro_instr.get_dest_reg().idx;
+  Instr::Ptr uop;
+  if (u.step == FdivStep::TFU) {
+    uop = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::SFU);
+    uop->set_op_type(u.fn);
+  } else {
+    uop = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::FPU);
+    uint8_t frm_rd = (margs.frm == 0x7) ? Instr::FCSR_FRM : 0;
+    switch (u.step) {
+    case FdivStep::FMUL:
+      uop->set_op_type(FpuType::FMUL);
+      uop->set_args(IntrFpuArgs{margs.frm, 0, margs.is_f64, 0});
+      uop->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      break;
+    case FdivStep::FSUB:
+      uop->set_op_type(FpuType::FSUB);
+      uop->set_args(IntrFpuArgs{margs.frm, 0, margs.is_f64, 0});
+      uop->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      break;
+    case FdivStep::FABS:
+      uop->set_op_type(FpuType::FSGNJ);
+      uop->set_args(IntrFpuArgs{2, 0, margs.is_f64, 0}); // FSGNJX
+      break;
+    case FdivStep::CVT_S:
+      uop->set_op_type(FpuType::F2F);
+      uop->set_args(IntrFpuArgs{margs.frm, 1, 0, 0});
+      uop->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      break;
+    default: // CVT_D
+      uop->set_op_type(FpuType::F2F);
+      uop->set_args(IntrFpuArgs{margs.frm, 0, 1, 0});
+      uop->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      break;
+    }
+  }
+  uop->set_parent_uuid(parent_uuid);
+  uop->set_dest_reg(rd, RegType::Float);
+  uop->set_src_reg(0, fdiv_sel_reg(macro_instr, u.a), RegType::Float);
+  if (u.b != SEL_NONE) {
+    uop->set_src_reg(1, fdiv_sel_reg(macro_instr, u.b), RegType::Float);
+  }
+  return uop;
 }

@@ -2,7 +2,7 @@
 
 **Scope:** the Vortex floating-point unit for the RISC-V F and D extensions —
 the pipeline front end, the operation encoding, how single and double
-precision share hardware, the four per-operation cores and their pipelines,
+precision share hardware, the three per-operation cores and their pipelines,
 the backends and the vendor-IP selection inside them, configuration, and the
 SimX model. Covers the RTL ([`hw/rtl/fpu/`](../../hw/rtl/fpu/)) and the SimX
 model ([`sim/simx/fpu_unit.cpp`](../../sim/simx/fpu_unit.cpp)).
@@ -18,24 +18,26 @@ This document is the FPU deep-dive.
 
 ## 1. Overview
 
-The FPU is a **fixed set of four per-operation cores** behind a shared
+The FPU is a **fixed set of three per-operation cores** behind a shared
 front end:
 
 1. [`VX_fpu_unit`](../../hw/rtl/fpu/VX_fpu_unit.sv) takes dispatched
    instructions, parks each instruction's header in a tag store, resolves the
    rounding mode, and submits the operands to the backend.
-2. The **backend** steers the request to one of four cores by operation
-   class — fused multiply-add, divide/square-root, conversion, and
-   non-computational.
+2. The **backend** steers the request to one of three cores by operation
+   class — fused multiply-add, conversion, and non-computational.
 3. Each core **serializes** the request's lanes over its processing elements
    and runs them through a fixed-latency pipeline.
-4. A response arbiter merges the four cores' results; the front end restores
+4. A response arbiter merges the three cores' results; the front end restores
    the header from the tag, accumulates the exception flags, and commits.
 
-The cores run independently, so a long divide does not block an add. Results
+The cores run independently, so a conversion does not block an add. Results
 leave in completion order — the tag, not the order, identifies the
-instruction. A fifth core, an F64-only FMA, exists when the F64 FMA is given
+instruction. A fourth core, an F64-only FMA, exists when the F64 FMA is given
 a rate of its own (§5.2).
+
+Division and square root have no core: the uop sequencer expands them before
+they reach the FPU (§7), so every core is a fixed-latency pipeline.
 
 Four backends implement the same port list. Two are native Vortex RTL and are
 the subject of this document: `VX_fpu_std` (soft RTL) and `VX_fpu_dsp` (soft
@@ -77,7 +79,8 @@ Operands reach the backend as three `XLEN`-wide values per lane — `rs1`,
 
 Decode emits a 4-bit operation, a 2-bit `dst_fmt`, a 2-bit `src_fmt`, a
 1-bit `op_mod`, and a 3-bit `frm` ([`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)),
-as FPnew does. The top two operation bits **are** the core index.
+as FPnew does. The top two operation bits select the core: `00` FMA, `10`
+CVT, `11` NCP. `DIV` and `SQRT` (`01`) never reach the FPU (§7).
 
 The two format fields name the result and the operands. A float format uses
 the RISC-V `fmt` code (`INST_FMT_S` = 0, `INST_FMT_D` = 1, `INST_FMT_H` = 2)
@@ -96,15 +99,15 @@ variant of an operation is `op_mod`.
 | `0001` | `MUL` | FMA | float | 0 | rounding mode |
 | `0010` | `MADD` | FMA | float | subtract the addend | rounding mode |
 | `0011` | `NMADD` | FMA | float | subtract the addend | rounding mode |
-| `0100` | `DIV` | DIV/SQRT | float | 0 | rounding mode |
-| `0101` | `SQRT` | DIV/SQRT | float | 0 | rounding mode |
+| `0100` | `DIV` | expanded (§7) | float | 0 | rounding mode |
+| `0101` | `SQRT` | expanded (§7) | float | 0 | rounding mode |
 | `1000` / `1001` | `F2I` / `F2U` | CVT | integer width / float | 0 | rounding mode |
 | `1010` / `1011` | `I2F` / `U2F` | CVT | float / integer width | 0 | rounding mode |
 | `1100` | `CMP` | NCP | float | 0 | `LE` = 0, `LT` = 1, `EQ` = 2 |
 | `1101` | `F2F` | **CVT** | destination float / source float | 0 | rounding mode |
 | `1110` | `MISC` | NCP | float (half for `MVXW`/`MVWX` with Zfhmin) | 0 | `SGNJ`, `SGNJN`, `SGNJX`, `CLASS`, `MVXW`, `MVWX`, `FMIN`, `FMAX` = 0–7 |
 
-`F2F` is the exception to the index rule: its top bits say NCP, and the
+`F2F` is the exception to that rule: its top bits say NCP, and the
 request switch steers it to CVT. It covers every pair of distinct enabled
 formats; decode accepts a pair only when both formats are enabled (F64 with
 `VX_CFG_FLEN` = 64, F16 with `VX_CFG_EXT_ZFHMIN_ENABLE`), and the half moves
@@ -139,9 +142,8 @@ the operand width. A single-precision value in a 64-bit lane is NaN-boxed —
 upper 32 bits all ones. Every unit boxes its F32 results on the way out. Every
 unit also checks the box of an F32 operand and treats an unboxed one as the
 canonical quiet NaN, as the specification requires: the conversion and
-non-computational units in place, the FMA and div/sqrt inputs of the STD and
-DSP backends through `fp_unbox_s`/`fp_unbox_fmt` in `VX_fpu_pkg`, and the
-FPnew wrapper in front of the PULP divider, which ignores the box.
+non-computational units in place, and the FMA inputs of the STD and DSP
+backends through `fp_unbox_s`/`fp_unbox_fmt` in `VX_fpu_pkg`.
 
 **Double precision requires `XLEN = 64`.** Operand lanes are `XLEN` wide, so
 there is no place to carry a 64-bit value on a 32-bit build;
@@ -159,7 +161,6 @@ merging saves is bounded by what the F32 version would have cost.
 | class | choice | rationale |
 |---|---|---|
 | FMA | **separate** | a 24-bit multiplier is about a fifth of a 53-bit one, so merging saves little while putting the F64 multiply and aligner on every F32 operation — the hot path |
-| DIV / SQRT | **merged** | the iterator dominates the area and traffic is rare |
 | CVT | **merged** | conversion is inherently cross-format; one unpack, align and round tree sized to the widest format |
 | NCP | **merged** | comparators and muxes only, off the hot path |
 
@@ -217,12 +218,8 @@ of elements that each hold `fma32` and `fma64` (the default). When it differs,
 the backend adds an F64 FMA core: `dst_fmt` routes F64 FMA-class requests to a
 pool of `fma64`-only elements behind their own serializer, and the F32 pool
 drops its `fma64` units. A GPU with a narrow FP64 rate then pays for the F64
-multipliers it has, not one per lane. F64 division, square root and
-conversions run on the merged units of their classes, at the
-`FDIV`/`FSQRT`/`FCVT` ratios.
-
-In `VX_fpu_std`, division and square root share one unit and serializer, so
-`VX_CFG_FSQRT_PE_RATIO` must equal `VX_CFG_FDIV_PE_RATIO`.
+multipliers it has, not one per lane. F64 conversions run on the merged CVT
+unit, at the `FCVT` ratio.
 
 ### 5.3 The result path
 
@@ -255,13 +252,6 @@ cycle after the result leaves.
 `VX_fpu_dpi` puts the same register behind each class's pipeline, and SimX
 counts no cycle for it (§11), so the simulation backends time as the
 synthesized ones.
-
-`VX_fpu_std` differs from `VX_fpu_dsp` in one place. Its division and square
-root share a unit, a serializer and a skid register, so under back-pressure a
-waiting divide stalls the square roots behind it, and the reverse;
-`VX_fpu_dsp` gives each its own buffer and arbitrates between them. Without
-back-pressure, and with the two at the same ratio, they time alike.
-`VX_fpu_dpi` follows `VX_fpu_dsp`, the FPGA target.
 
 ---
 
@@ -342,45 +332,21 @@ the same units with both at 0 for its geometry path.
 
 ## 7. DIV / SQRT
 
-### 7.1 The iterator
+`FDIV` and `FSQRT` are not FPU operations. Decode still emits `DIV` and
+`SQRT`, and the uop sequencer
+([`VX_uop_sequencer.sv`](../../hw/rtl/core/VX_uop_sequencer.sv)) expands each
+into micro-ops on the TFU (reciprocal, reciprocal square root) and ordinary
+FPU operations (`FMUL`, `F2F`, `FSGNJX`, `FSUB`). No FPU backend has a divider
+or an iterator, so every FPU core is a fixed-latency pipeline.
 
-[`VX_fdivsqrt_unit.sv`](../../hw/rtl/fpu/VX_fdivsqrt_unit.sv) is a
-non-restoring radix-2 recurrence in **carry-save** form — no carry
-propagation inside the loop — shared by division and square root. It is
-sized for the widest enabled format and runs the same recurrence whatever
-the operation's format; only the ends are format-aware.
-
-| stage | cycles | work |
-|---|---|---|
-| PRE | 1 | unpack at the active format; left-justify the significand into the wide datapath |
-| INI | 1 | set up the partial remainder and divisor, or the partial root |
-| SRT | 13 (F32 build), 28 (F64 build) | two recurrence steps per stage |
-| CONV | 1 | carry-save to binary, sign correction |
-| NRM | 1 | normalize, round once at the active precision, pack and box |
-
-| build | significand | SRT stages | latency |
-|---|---|---|---|
-| `FLEN = 32` | 24 | 13 | 17 |
-| `FLEN = 64` | 53 | 28 | 32 |
-
-The latency is structural: the unit asserts `LATENCY` equals the sum above.
-**In an F64 build an F32 divide takes the full 32 cycles.** The exponent is
-tracked in the active format's frame, so an F32 operation rounds once at
-24-bit precision and overflows or underflows at the F32 boundary — there is
-no double rounding through the wider datapath.
-
-### 7.2 Single-function specializations
-
-[`VX_fdiv_unit_rtl.sv`](../../hw/rtl/fpu/VX_fdiv_unit_rtl.sv) and
-[`VX_fsqrt_unit_rtl.sv`](../../hw/rtl/fpu/VX_fsqrt_unit_rtl.sv) are the same
-recurrence with the other operation's path removed. They exist so that a
-consumer needing only one operation does not pay for both, and so that each
-can sit behind a backend selector (§9.2).
-
-| backend | units | request paths |
-|---|---|---|
-| `VX_fpu_std` | one merged `VX_fdivsqrt_unit` | one serializer; `FDIV_LATENCY` must equal `FSQRT_LATENCY` |
-| `VX_fpu_dsp` | `VX_fdiv_unit` and `VX_fsqrt_unit` | an inner switch, two serializers, an inner arbiter; the two latencies are independent |
+The divider leaf unit stays for the ray-tracing unit:
+[`VX_fdiv_unit`](../../hw/rtl/fpu/VX_fdiv_unit.sv) selects the vendor
+operator or the soft core (§9.2), and
+[`VX_fdiv_unit_rtl.sv`](../../hw/rtl/fpu/VX_fdiv_unit_rtl.sv) is a
+non-restoring radix-2 recurrence in carry-save form, sized for the widest
+format: 17 cycles for F32, 32 with F64. Its latency is
+`VX_CFG_RTU_FDIV_LATENCY`
+([`ray_tracing_architecture.md`](ray_tracing_architecture.md)).
 
 ---
 
@@ -439,12 +405,11 @@ helpers instantiated per format by the units above.
 | `FPNEW` | `VX_fpu_fpnew` | explicit override only |
 
 `VX_fpu_std` and `VX_fpu_dsp` share the front half of every core. They
-differ in the DIV/SQRT structure (§7.2) and in what the leaf units resolve
-to.
+differ in what the leaf units resolve to.
 
 ### 9.2 Leaf selectors and vendor IP
 
-`VX_fma_unit`, `VX_fdiv_unit` and `VX_fsqrt_unit` are **selectors**: each
+`VX_fma_unit` and `VX_fdiv_unit` (§7) are **selectors**: each
 instantiates either the soft core or the FPGA vendor's hardened
 floating-point operator.
 
@@ -492,24 +457,23 @@ cores and is conformant.
 | `VX_CFG_NUM_FPU_BLOCKS` | issue width | request paths |
 | `VX_CFG_NUM_FPU_LANES` | SIMD width | lanes per request |
 | `VX_CFG_FPU_QUEUE_SIZE` | `2 × SIMD_WIDTH / NUM_FPU_LANES` | tag-store depth |
-| `VX_CFG_F{MA,DIV,SQRT,CVT,NCP}_PE_RATIO` | 1 | lanes per processing element |
+| `VX_CFG_F{MA,CVT,NCP}_PE_RATIO` | 1 | lanes per processing element |
 | `VX_CFG_FMA64_PE_RATIO` | 1 | lanes per F64 FMA processing element (§5.2) |
 | `VX_CFG_FNCP_LATENCY` | 2 | |
 | `VX_CFG_FCVT_LATENCY` | 5 | plus one at `XLEN = 64`, in every backend |
 
-The arithmetic latencies are derived from the backend and the flow:
+The FMA latency is derived from the backend and the flow:
 
-| | `FMA` | `FDIV` | `FSQRT` |
-|---|---|---|---|
-| STD, F32 build | 8 | 17 | 17 |
-| STD, F64 build | 12 | 32 | 32 |
-| DSP, simulation, F32 / F64 build | 8 / 12 | 17 / 32 | 17 / 32 |
-| DSP, Vivado | 16 | 28 | 28 |
-| DSP, Quartus | 4 | 15 | 10 |
-| DPI | 8 / 12 | 17 / 32 | 17 / 32 |
-| FPNEW | 8 / 12 | 16 | 16 |
+| | `FMA` |
+|---|---|
+| STD, F32 / F64 build | 8 / 12 |
+| DSP, simulation, F32 / F64 build | 8 / 12 |
+| DSP, Vivado | 16 |
+| DSP, Quartus | 4 |
+| DPI | 8 / 12 |
+| FPNEW | 8 / 12 |
 
-The Vivado and Quartus rows are the vendor operators' fixed latencies.
+The Vivado and Quartus rows are the vendor operator's fixed latency.
 
 ---
 
@@ -522,7 +486,6 @@ latencies:
 | operation class | modeled latency |
 |---|---|
 | FMA | `VX_CFG_FMA_LATENCY` |
-| DIV, SQRT | `VX_CFG_FDIV_LATENCY`, `VX_CFG_FSQRT_LATENCY` |
 | CVT | `VX_CFG_FCVT_LATENCY`, plus one at `XLEN = 64` |
 | NCP | `VX_CFG_FNCP_LATENCY` |
 
@@ -557,7 +520,7 @@ little: the tags bound the FPU's results to two per round trip.
 
 | what | where | checks |
 |---|---|---|
-| leaf units | `hw/unittest/{fma,fdiv,fsqrt,fcvt,fdivsqrt}_unit`, run by `make -C hw/unittest run-fpu` | bit-exact result and flags against soft-float, over every RISC-V rounding mode, in the default and the area-reduced configurations (`fcvt` includes F32↔F16) |
+| leaf units | `hw/unittest/{fma,fdiv,fcvt}_unit`, run by `make -C hw/unittest run-fpu` | bit-exact result and flags against soft-float, over every RISC-V rounding mode, in the default and the area-reduced configurations (`fcvt` includes F32↔F16) |
 | Zfhmin | `zfhmin` category: the `zfhmin` app on simx and rtlsim, with the DPI, STD and DSP backends | every half conversion bit-exact with flags across all rounding modes (widening exhaustive), `flh`/`fsh`/`fmv` NaN-boxing |
 | FPU RTL end to end | `riscv` category, `isa-32f-dsp`: `rtlsim` rebuilt with the DSP backend, running `rv32uf` | the soft cores under the full pipeline, F32 |
 | ISA conformance | `riscv` category, every other lane: `rv32uf`, `rv64uf`, `rv64ud` | decode, the front end and writeback — arithmetic comes from the DPI model |
@@ -576,20 +539,14 @@ and it is F32 only: the F64 soft cores are covered by the unit tests alone.
 Approximate transcendentals (`rcp`, `rsqrt`, `ex2`, `lg2`, `sinpi`, `cospi`,
 `tanh`) run on the TFU, a processing element of the SFU, not on an FPU core.
 The SFU's lanes are serialized onto `VX_CFG_NUM_TFU_LANES` datapath lanes
-(default 1), so FPU and TFU instructions from different warps execute
-concurrently; it ignores `frm` and never writes `fflags`. The FPU's
-`fsqrt`/`fdiv` remain the correctly rounded operations.
+(default one per 8 FMA lanes), so FPU and TFU instructions from different warps execute
+concurrently; it ignores `frm` and never writes `fflags`. `fdiv` and `fsqrt`
+also reach the TFU, through the expansion of §7.
 
 ---
 
 ## 13. Known limitations
 
-- **F64 division and square root on a Vivado DSP build.** The latency keys
-  resolve to the vendor operators' 28 cycles, but only F32 uses the vendor
-  operator; the F64 path is the soft iterator, which is structurally 32
-  cycles. The iterator's latency assertion is compiled out under synthesis,
-  so the mismatch is silent. FPGA builds are 32-bit today, where the F64
-  path does not exist.
 - **Vendor operators are not IEEE-conformant** (§9.2): round-to-nearest-even
   only, flush-to-zero, no inexact flag.
 - **Double precision on a 32-bit build** (§4.1) is not supported by the

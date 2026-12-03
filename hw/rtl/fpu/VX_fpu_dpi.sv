@@ -59,8 +59,6 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam NUM_PES_FMA64 = `UP(NUM_LANES / `VX_CFG_FMA64_PE_RATIO);
     localparam BATCHES_FMA   = NUM_LANES / NUM_PES_FMA;
     localparam BATCHES_FMA64 = NUM_LANES / NUM_PES_FMA64;
-    localparam BATCHES_DIV   = NUM_LANES / `UP(NUM_LANES / `VX_CFG_FDIV_PE_RATIO);
-    localparam BATCHES_SQRT  = NUM_LANES / `UP(NUM_LANES / `VX_CFG_FSQRT_PE_RATIO);
     localparam BATCHES_CVT   = NUM_LANES / `UP(NUM_LANES / `VX_CFG_FCVT_PE_RATIO);
     localparam BATCHES_NCP   = NUM_LANES / `UP(NUM_LANES / `VX_CFG_FNCP_PE_RATIO);
     localparam CVT_LATENCY   = (`VX_CFG_XLEN == 64) ? `VX_CFG_FCVT_LATENCY + 1 : `VX_CFG_FCVT_LATENCY;
@@ -68,11 +66,10 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam FMA64_SPLIT = (`VX_CFG_FLEN >= 64) && (NUM_PES_FMA64 != NUM_PES_FMA);
 
     localparam FPU_FMA     = 0;
-    localparam FPU_DIVSQRT = 1;
-    localparam FPU_CVT     = 2;
-    localparam FPU_NCP     = 3;
-    localparam FPU_FMA64   = 4;
-    localparam NUM_FPC     = FMA64_SPLIT ? 5 : 4;
+    localparam FPU_CVT     = 1;
+    localparam FPU_NCP     = 2;
+    localparam FPU_FMA64   = 3;
+    localparam NUM_FPC     = FMA64_SPLIT ? 4 : 3;
     localparam FPC_BITS    = `LOG2UP(NUM_FPC);
     localparam FMA_PIPES   = FMA64_SPLIT ? 2 : 1;
 
@@ -87,14 +84,6 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [NUM_FPC-1:0] per_core_has_fflags;
     fflags_t [NUM_FPC-1:0] per_core_fflags;
 
-    wire div_ready_in, sqrt_ready_in;
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] div_result, sqrt_result;
-    wire [TAG_WIDTH-1:0] div_tag_out, sqrt_tag_out;
-    wire div_ready_out, sqrt_ready_out;
-    wire div_valid_out, sqrt_valid_out;
-    wire div_has_fflags, sqrt_has_fflags;
-    fflags_t div_fflags, sqrt_fflags;
-
     reg [FPC_BITS-1:0] core_select;
 
     // The models run only for an operation the pipeline has issued: at the first
@@ -104,7 +93,7 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire dpi_en = ~reset;
 
     reg is_fadd, is_fsub, is_fmul, is_fmadd, is_fmsub, is_fnmadd, is_fnmsub;
-    reg is_div, is_fcmp, is_itof, is_utof, is_ftoi, is_ftou, is_f2f;
+    reg is_fcmp, is_itof, is_utof, is_ftoi, is_ftou, is_f2f;
 
     reg [NUM_LANES-1:0][63:0] operands [3];
 
@@ -132,7 +121,6 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         is_fmsub  = 0;
         is_fnmadd = 0;
         is_fnmsub = 0;
-        is_div    = 0;
         is_fcmp   = 0;
         is_itof   = 0;
         is_utof   = 0;
@@ -145,8 +133,6 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             INST_FPU_MADD:  begin core_select = fma_select; is_fmadd = ~op_mod; is_fmsub = op_mod; end
             INST_FPU_NMADD: begin core_select = fma_select; is_fnmadd = ~op_mod; is_fnmsub = op_mod; end
             INST_FPU_MUL:   begin core_select = fma_select; is_fmul = 1; end
-            INST_FPU_DIV:   begin core_select = FPU_DIVSQRT; is_div = 1; end
-            INST_FPU_SQRT:  begin core_select = FPU_DIVSQRT; end
             INST_FPU_CMP:   begin core_select = FPU_NCP; is_fcmp = 1; end
             INST_FPU_F2I:   begin core_select = FPU_CVT; is_ftoi = 1; end
             INST_FPU_F2U:   begin core_select = FPU_CVT; is_ftou = 1; end
@@ -267,142 +253,6 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             assign per_core_has_fflags[CORE] = 1;
             assign per_core_ready_in[CORE] = fma_ready && fma_last;
         end
-
-    end
-
-    if (1) begin : g_fdiv
-
-        reg [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] result_fdiv_r;
-        reg [NUM_LANES-1:0][63:0] result_fdiv;
-        fflags_t [NUM_LANES-1:0] fflags_fdiv;
-
-        wire fdiv_valid = (valid_in && core_select == FPU_DIVSQRT) && is_div;
-        wire pipe_valid_out, pipe_ready_out;
-        wire [PIPE_DATAW-1:0] pipe_data_out;
-        wire fdiv_ready = pipe_ready_out || ~pipe_valid_out;
-        wire fdiv_last;
-
-        if (BATCHES_DIV > 1) begin : g_batch
-            reg [`LOG2UP(BATCHES_DIV)-1:0] batch_idx;
-            always @(posedge clk) begin
-                if (reset) begin
-                    batch_idx <= '0;
-                end else if (fdiv_valid && fdiv_ready) begin
-                    batch_idx <= fdiv_last ? '0 : (batch_idx + 1'b1);
-                end
-            end
-            assign fdiv_last = (batch_idx == `LOG2UP(BATCHES_DIV)'(BATCHES_DIV-1));
-        end else begin : g_no_batch
-            assign fdiv_last = 1'b1;
-        end
-
-        wire fdiv_fire = fdiv_valid && fdiv_ready && fdiv_last;
-
-        always @(*) begin
-            for (integer i = 0; i < NUM_LANES; ++i) begin
-                dpi_fdiv (fdiv_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], frm, result_fdiv[i], fflags_fdiv[i]);
-                result_fdiv_r[i] = result_fdiv[i][`VX_CFG_XLEN-1:0];
-            end
-        end
-
-        fflags_t fflags_merged;
-        `FPU_MERGE_FFLAGS(fflags_merged, fflags_fdiv, mask_in, NUM_LANES);
-
-        VX_shift_register #(
-            .DATAW  (1 + PIPE_DATAW),
-            .DEPTH  (`VX_CFG_FDIV_LATENCY),
-            .RESETW (1)
-        ) shift_reg (
-            .clk      (clk),
-            .reset    (reset),
-            .enable   (fdiv_ready),
-            .data_in  ({fdiv_valid && fdiv_last, tag_in, result_fdiv_r, fflags_merged}),
-            .data_out ({pipe_valid_out, pipe_data_out})
-        );
-
-        VX_bypass_buffer #(
-            .DATAW (PIPE_DATAW)
-        ) out_buf (
-            .clk       (clk),
-            .reset     (reset),
-            .valid_in  (pipe_valid_out),
-            .ready_in  (pipe_ready_out),
-            .data_in   (pipe_data_out),
-            .data_out  ({div_tag_out, div_result, div_fflags}),
-            .valid_out (div_valid_out),
-            .ready_out (div_ready_out)
-        );
-
-        assign div_has_fflags = 1;
-        assign div_ready_in = fdiv_ready && fdiv_last;
-
-    end
-
-    if (1) begin : g_fsqrt
-
-        reg [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] result_fsqrt_r;
-        reg [NUM_LANES-1:0][63:0] result_fsqrt;
-        fflags_t [NUM_LANES-1:0] fflags_fsqrt;
-
-        wire fsqrt_valid = (valid_in && core_select == FPU_DIVSQRT) && ~is_div;
-        wire pipe_valid_out, pipe_ready_out;
-        wire [PIPE_DATAW-1:0] pipe_data_out;
-        wire fsqrt_ready = pipe_ready_out || ~pipe_valid_out;
-        wire fsqrt_last;
-
-        if (BATCHES_SQRT > 1) begin : g_batch
-            reg [`LOG2UP(BATCHES_SQRT)-1:0] batch_idx;
-            always @(posedge clk) begin
-                if (reset) begin
-                    batch_idx <= '0;
-                end else if (fsqrt_valid && fsqrt_ready) begin
-                    batch_idx <= fsqrt_last ? '0 : (batch_idx + 1'b1);
-                end
-            end
-            assign fsqrt_last = (batch_idx == `LOG2UP(BATCHES_SQRT)'(BATCHES_SQRT-1));
-        end else begin : g_no_batch
-            assign fsqrt_last = 1'b1;
-        end
-
-        wire fsqrt_fire = fsqrt_valid && fsqrt_ready && fsqrt_last;
-
-        always @(*) begin
-            for (integer i = 0; i < NUM_LANES; ++i) begin
-                dpi_fsqrt (fsqrt_fire && dpi_en, int'(is_d), operands[0][i], frm, result_fsqrt[i], fflags_fsqrt[i]);
-                result_fsqrt_r[i] = result_fsqrt[i][`VX_CFG_XLEN-1:0];
-            end
-        end
-
-        fflags_t fflags_merged;
-        `FPU_MERGE_FFLAGS(fflags_merged, fflags_fsqrt, mask_in, NUM_LANES);
-
-        VX_shift_register #(
-            .DATAW  (1 + PIPE_DATAW),
-            .DEPTH  (`VX_CFG_FSQRT_LATENCY),
-            .RESETW (1)
-        ) shift_reg (
-            .clk      (clk),
-            .reset    (reset),
-            .enable   (fsqrt_ready),
-            .data_in  ({fsqrt_valid && fsqrt_last, tag_in, result_fsqrt_r, fflags_merged}),
-            .data_out ({pipe_valid_out, pipe_data_out})
-        );
-
-        VX_bypass_buffer #(
-            .DATAW (PIPE_DATAW)
-        ) out_buf (
-            .clk       (clk),
-            .reset     (reset),
-            .valid_in  (pipe_valid_out),
-            .ready_in  (pipe_ready_out),
-            .data_in   (pipe_data_out),
-            .data_out  ({sqrt_tag_out, sqrt_result, sqrt_fflags}),
-            .valid_out (sqrt_valid_out),
-            .ready_out (sqrt_ready_out)
-        );
-
-        assign sqrt_has_fflags = 1;
-        assign sqrt_ready_in = fsqrt_ready && fsqrt_last;
 
     end
 
@@ -622,28 +472,6 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         assign per_core_ready_in[FPU_NCP] = fncp_ready && fncp_last;
 
     end
-
-    ///////////////////////////////////////////////////////////////////////////
-
-    assign per_core_ready_in[FPU_DIVSQRT] = is_div ? div_ready_in : sqrt_ready_in;
-
-    VX_stream_arb #(
-        .NUM_INPUTS (2),
-        .DATAW      (RSP_DATAW),
-        .ARBITER    ("P"),
-        .OUT_BUF    (0)
-    ) div_sqrt_arb (
-        .clk       (clk),
-        .reset     (reset),
-        .valid_in  ({sqrt_valid_out, div_valid_out}),
-        .ready_in  ({sqrt_ready_out, div_ready_out}),
-        .data_in   ({{sqrt_result, sqrt_has_fflags, sqrt_fflags, sqrt_tag_out},
-                     {div_result, div_has_fflags, div_fflags, div_tag_out}}),
-        .data_out  ({per_core_result[FPU_DIVSQRT], per_core_has_fflags[FPU_DIVSQRT], per_core_fflags[FPU_DIVSQRT], per_core_tag_out[FPU_DIVSQRT]}),
-        .valid_out (per_core_valid_out[FPU_DIVSQRT]),
-        .ready_out (per_core_ready_out[FPU_DIVSQRT]),
-        `UNUSED_PIN (sel_out)
-    );
 
     ///////////////////////////////////////////////////////////////////////////
 

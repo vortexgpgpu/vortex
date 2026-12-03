@@ -318,8 +318,8 @@ from the tag the box PE presents one stage ahead of its result
 
 ### 4.4 The geometry PEs
 
-All FP32, all fixed-latency. The FMAs, divides and compares reuse the ISA FPU's
-cores (`VX_fma_unit`, `VX_fdiv_unit`, `VX_fncp_unit`); `VX_CFG_RTU_USE_DSP` maps
+All FP32, all fixed-latency. The FMAs, divides and compares use the FPU leaf
+units (`VX_fma_unit`, `VX_fdiv_unit`, `VX_fncp_unit`); `VX_CFG_RTU_USE_DSP` maps
 them onto the hardened vendor FP IP on FPGA synthesis (soft cores in sim/ASIC,
 subnormals flushed either way), and `VX_CFG_FMA_LATENCY` /
 `VX_CFG_RTU_FDIV_LATENCY` track the active backend — the barrel scheduler hides

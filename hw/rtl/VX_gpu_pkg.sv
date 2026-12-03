@@ -178,7 +178,9 @@ package VX_gpu_pkg;
     localparam UOP_GFX = UOP_TCU + `VX_CFG_EXT_TCU_ENABLED;
     // atomics with .aq/.rl expand into fences around the atomic
     localparam UOP_AMO = UOP_GFX + `EXT_GFX_ANY_ENABLED;
-    localparam UOP_MAX = UOP_AMO + `VX_CFG_EXT_A_ENABLED;
+    // FDIV/FSQRT expand into TFU micro-ops
+    localparam UOP_FDIV = UOP_AMO + `VX_CFG_EXT_A_ENABLED;
+    localparam UOP_MAX = UOP_FDIV + `VX_CFG_EXT_F_ENABLED;
     localparam UOP_CTR_W = 8;
 
     localparam CTA_TID_WIDTH = `UP(NW_BITS + NT_BITS);
