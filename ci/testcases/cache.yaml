@@ -350,6 +350,10 @@ tests:
   args: -f -n1
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_DCACHE_LAZY_FETCH=1
   flags: --perf=7
+# The host's pre-pattern must sit in memory, not in the L2: with the command
+# processor's DMA on the LLC (the default), the upload leaves every sector
+# fully written and resident, and the partially stored control lines then
+# loop back instead of reading memory. The DMA goes straight to memory here.
 - id: lazy_fetch-4
   via: blackbox
   drivers:
@@ -357,7 +361,7 @@ tests:
   - rtlsim
   app: lazy_fetch
   args: -f -n1
-  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1 -DVX_CFG_CP_LLC_CLIENT=0
   flags: --perf=7
   shape:
     cores: 4

@@ -103,7 +103,7 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         `UNUSED_PIN (lookup_ppn_raw),
         `UNUSED_PIN (lookup_level),
         .access_hit    (access_hit),
-        .install_valid (install_valid),
+        .install_valid (install_valid && !install_entry.flags[TLB_FLAG_N]),
         .install_entry (install_entry),
         .install_evict (install_evict),
         .flush         (flush)
@@ -157,6 +157,7 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .alloc_lane    (park_lane),
         .alloc_qdata   (park_payload),
         .alloc_ready   (park_ready),
+        `UNUSED_PIN (slot_valid),
         .issue_valid   (tlb_bus_if.req_valid),
         .issue_slot    (tlb_req_id),
         .issue_access  (tlb_req_access),

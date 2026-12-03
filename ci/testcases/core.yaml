@@ -160,12 +160,14 @@ tests:
   configs: -DVX_CFG_DCACHE_LAZY_FETCH=1
 # Fully written sectors on a lazy-fetch write-back L2 shared by 4 cores:
 # partial-miss loads and parked chain heads refetch them through the loopback.
+# The CP DMA bypasses the L2, as in cache:lazy_fetch-4, so the host's
+# pre-pattern is not already resident and fully written at launch.
 - id: parity-lazy-fetch-full
   check: model_parity
   via: blackbox
   app: lazy_fetch
   args: -f -n1
-  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1 -DVX_CFG_CP_LLC_CLIENT=0
   flags: --perf=7
   shape:
     cores: 4
@@ -224,11 +226,13 @@ tests:
   check: model_parity
   # Tighter than the default: the shape exercises those entries and the
   # collectors' output register exactly.
+  # The CP DMA stays off the LLC: on it, the RTL settles into one of two
+  # warp phasings (~145k or ~156k cycles) on an 8-cycle DRAM-latency change.
   tolerance: 0.03
   via: blackbox
   app: sgemm
   args: -n64
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_CP_LLC_CLIENT=0
   shape: {cores: 2, l2cache: true}
 # The same shape behind a 20-cycle link to the L2, each way: both cores' L2
 # traffic, its fills and its back-pressure cross the link's delay buffers.
@@ -475,6 +479,14 @@ tests:
   via: blackbox
   app: stencil3d
   args: -n32
+# Command-processor indirect launch: a kernel writes the grid record, the next
+# launch takes its grid from it, a predicated-off launch skips itself and the
+# launch behind it, and a dependent kernel consumes the result.
+- id: parity-indirect
+  check: model_parity
+  via: blackbox
+  app: indirect
+  args: -n16384
 # Software raycaster: divergent control flow + mixed ALU/FPU.
 - id: parity-raycast
   check: model_parity

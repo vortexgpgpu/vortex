@@ -23,7 +23,7 @@ launch path a draw delegates to), and
 CP that sequences a draw device-side).
 
 **Two trees:**
-- **`mesa_vortex`** (branch `vortex_3.x`) — the Vulkan/Gallium **driver**
+- **`mesa_vortex`** (branch `vortex_3.1`) — the Vulkan/Gallium **driver**
   (vortexpipe).
 - **this tree** — the Vortex **platform**:
   the SDK (runtime + device kernels + ABI), the SimX models, and the RTL. It is
