@@ -8,10 +8,23 @@ asm(".section .text\n"
     ".align 4\n"
     ".global trap_handler\n"
     "trap_handler:\n"
+#ifdef __riscv_compressed
+    "  csrr t6, mcause\n"
+    "  addi t6, t6, -3\n"
+    "  beqz t6, 1f\n"
+#endif
     "  csrr t6, mepc\n"
     "  addi t6, t6, 4\n"
     "  csrw mepc, t6\n"
-    "  mret\n");
+    "  mret\n"
+#ifdef __riscv_compressed
+    "1:\n"
+    "  csrr t6, mepc\n"
+    "  addi t6, t6, 2\n"
+    "  csrw mepc, t6\n"
+    "  mret\n"
+#endif
+    );
 extern "C" void trap_handler();
 
 // Even warps trap with ECALL and odd warps with EBREAK, at different sites, so
