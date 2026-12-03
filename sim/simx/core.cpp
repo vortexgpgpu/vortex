@@ -1330,7 +1330,9 @@ public:
   // where a later read of another block can be taken ahead of an earlier store.
   bool mem_req_drained() const {
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-      if (!lmem_switch_.at(b)->ReqIn.empty() || !mem_coalescers_.at(b)->drained()) {
+      // The switch's request inputs are wires: their size is that of the
+      // port they end in, a request still on its way included.
+      if (lmem_switch_.at(b)->ReqInDC.size() != 0 || !mem_coalescers_.at(b)->drained()) {
         return false;
       }
       // size(), not empty(): a request still in flight from the switch counts.
