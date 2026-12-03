@@ -114,9 +114,10 @@ module VX_fpu_fpnew
       PipeConfig: fpnew_pkg::DISTRIBUTED
     };
 
-    localparam LS_TAGW  = TAG_WIDTH + 1 + NUM_LANES; // {tag, has_fflags, mask}
-    localparam DS_TAGW  = TAG_WIDTH + NUM_LANES;     // {tag, mask}
-    localparam DS_DATAW = DS_TAGW + $bits(fflags_t) + `VX_CFG_XLEN;
+    localparam LS_TAGW      = TAG_WIDTH + 1 + NUM_LANES; // {tag, has_fflags, mask}
+    localparam LANE_LS_TAGW = LS_TAGW + 3 + INST_FMT_BITS; // {ls_tag, f2f_inf, f2f_sign, f2f_tiny, dst_fmt}
+    localparam DS_TAGW      = TAG_WIDTH + NUM_LANES;     // {tag, mask}
+    localparam DS_DATAW     = DS_TAGW + $bits(fflags_t) + `VX_CFG_XLEN;
 
     logic [2:0][NUM_LANES-1:0][`VX_CFG_XLEN-1:0] fpu_operands;
 
@@ -126,6 +127,20 @@ module VX_fpu_fpnew
     reg fpu_has_fflags;
     fpnew_pkg::fp_format_e fpu_src_fmt, fpu_dst_fmt;
     fpnew_pkg::int_format_e fpu_int_fmt;
+
+    function automatic logic f2f_round_up_all1(
+        input logic       sign,
+        input logic       r_bit,
+        input logic       s_bit,
+        input logic [2:0] rnd_mode
+    );
+        case (rnd_mode)
+            3'd0, 3'd4: f2f_round_up_all1 = r_bit;                      // RNE (LSB=1), RMM
+            3'd2:       f2f_round_up_all1 = sign && (r_bit || s_bit);   // RDN
+            3'd3:       f2f_round_up_all1 = !sign && (r_bit || s_bit);  // RUP
+            default:    f2f_round_up_all1 = 1'b0;                       // RTZ
+        endcase
+    endfunction
 
     function automatic fpnew_pkg::fp_format_e to_fpnew_fmt(input logic [INST_FMT_BITS-1:0] f);
         case (f)
@@ -208,7 +223,7 @@ module VX_fpu_fpnew
     wire [NUM_LANES-1:0] ls_ready_in;
     wire [NUM_LANES-1:0] ls_valid_out;
     wire ls_ready_out;
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] ls_result;
+    reg [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] ls_result;
     fflags_t [NUM_LANES-1:0] ls_status;
     wire [NUM_LANES-1:0][LS_TAGW-1:0] ls_tag;
 
@@ -255,10 +270,70 @@ module VX_fpu_fpnew
         `endif
         end
 
+        wire [`VX_CFG_XLEN-1:0] lane_ls_result;
+        fflags_t lane_ls_status;
+        wire [LANE_LS_TAGW-1:0] lane_ls_tag;
+
+        // cvfpu's fpnew_cast_multi routes F2F infinities through rounding (corrupting
+        // ±Inf under RTZ/RDN/RUP and setting NX) and checks underflow after rounding
+        // rather than before rounding as required by RISC-V.
+    `ifdef VX_CFG_XLEN_64
+        wire h_boxed = &dataa[i][63:16];
+        wire s_boxed = &dataa[i][63:32];
+    `else
+        wire h_boxed = &dataa[i][31:16];
+        wire s_boxed = 1'b1;
+    `endif
+        `UNUSED_VAR (h_boxed)
+        `UNUSED_VAR (s_boxed)
+
+        reg f2f_inf_in, f2f_sign_in, f2f_tiny_in;
+        always @(*) begin
+            f2f_inf_in  = 1'b0;
+            f2f_sign_in = 1'b0;
+            f2f_tiny_in = 1'b0;
+            if (op_type == INST_FPU_F2F) begin
+                case (src_fmt)
+                `ifdef VX_CFG_FLEN_64
+                    INST_FMT_D: begin
+                        f2f_sign_in = dataa[i][63];
+                        f2f_inf_in  = (dataa[i][62:52] == 11'h7ff) && (dataa[i][51:0] == 52'b0);
+                    `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
+                        if (dst_fmt == INST_FMT_H) begin
+                            f2f_tiny_in = (dataa[i][62:0] != 63'b0) && ((dataa[i][62:52] < 11'd1008) ||
+                                ((dataa[i][62:52] == 11'd1008) && !((dataa[i][51:42] == 10'h3ff) && f2f_round_up_all1(dataa[i][63], dataa[i][41], |dataa[i][40:0], frm))));
+                        end else
+                    `endif
+                        if (dst_fmt == INST_FMT_S) begin
+                            f2f_tiny_in = (dataa[i][62:0] != 63'b0) && ((dataa[i][62:52] < 11'd896) ||
+                                ((dataa[i][62:52] == 11'd896) && !((dataa[i][51:29] == 23'h7fffff) && f2f_round_up_all1(dataa[i][63], dataa[i][28], |dataa[i][27:0], frm))));
+                        end
+                    end
+                `endif
+                `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
+                    INST_FMT_H: begin
+                        f2f_sign_in = dataa[i][15];
+                        f2f_inf_in  = h_boxed && (dataa[i][14:10] == 5'h1f) && (dataa[i][9:0] == 10'b0);
+                    end
+                `endif
+                    default: begin // INST_FMT_S
+                        f2f_sign_in = dataa[i][31];
+                        f2f_inf_in  = s_boxed && (dataa[i][30:23] == 8'hff) && (dataa[i][22:0] == 23'b0);
+                    `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
+                        if (dst_fmt == INST_FMT_H) begin
+                            f2f_tiny_in = s_boxed && (dataa[i][30:0] != 31'b0) && ((dataa[i][30:23] < 8'd112) ||
+                                ((dataa[i][30:23] == 8'd112) && !((dataa[i][22:13] == 10'h3ff) && f2f_round_up_all1(dataa[i][31], dataa[i][12], |dataa[i][11:0], frm))));
+                        end
+                    `endif
+                    end
+                endcase
+            end
+        end
+
         fpnew_top #(
             .Features       (FPU_FEATURES),
             .Implementation (FPU_IMPL_LOCKSTEP),
-            .TagType        (logic[LS_TAGW-1:0])
+            .TagType        (logic[LANE_LS_TAGW-1:0])
         ) fpnew_lockstep (
             .clk_i          (clk),
             .rst_ni         (~reset),
@@ -271,17 +346,46 @@ module VX_fpu_fpnew
             .int_fmt_i      (fpu_int_fmt),
             .vectorial_op_i (1'b0),
             .simd_mask_i    (1'b1),
-            .tag_i          ({tag_in, fpu_has_fflags, mask_in}),
+            .tag_i          ({tag_in, fpu_has_fflags, mask_in, f2f_inf_in, f2f_sign_in, f2f_tiny_in, dst_fmt}),
             .in_valid_i     (ls_valid_in),
             .in_ready_o     (ls_ready_in[i]),
             .flush_i        (1'b0),
-            .result_o       (ls_result[i]),
-            .status_o       (ls_status[i]),
-            .tag_o          (ls_tag[i]),
+            .result_o       (lane_ls_result),
+            .status_o       (lane_ls_status),
+            .tag_o          (lane_ls_tag),
             .out_valid_o    (ls_valid_out[i]),
             .out_ready_i    (ls_ready_out),
             `UNUSED_PIN (busy_o)
         );
+
+        wire lane_f2f_inf, lane_f2f_sign, lane_f2f_tiny;
+        wire [INST_FMT_BITS-1:0] lane_dst_fmt;
+        assign {ls_tag[i], lane_f2f_inf, lane_f2f_sign, lane_f2f_tiny, lane_dst_fmt} = lane_ls_tag;
+
+        always @(*) begin
+            ls_result[i] = lane_ls_result;
+            ls_status[i] = lane_ls_status;
+            if (lane_f2f_inf) begin
+                ls_status[i] = '0;
+                case (lane_dst_fmt)
+                `ifdef VX_CFG_FLEN_64
+                    INST_FMT_D: ls_result[i] = {lane_f2f_sign, 11'h7ff, 52'b0};
+                `endif
+                `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
+                    INST_FMT_H: ls_result[i] = {{(`VX_CFG_XLEN-16){1'b1}}, lane_f2f_sign, 5'h1f, 10'b0};
+                `endif
+                    default: begin
+                    `ifdef VX_CFG_XLEN_64
+                        ls_result[i] = {32'hffffffff, lane_f2f_sign, 8'hff, 23'b0};
+                    `else
+                        ls_result[i] = {lane_f2f_sign, 8'hff, 23'b0};
+                    `endif
+                    end
+                endcase
+            end else if (lane_f2f_tiny && lane_ls_status.NX) begin
+                ls_status[i].UF = 1'b1;
+            end
+        end
 
         fpnew_top #(
             .Features       (FPU_FEATURES),
