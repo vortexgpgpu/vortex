@@ -2876,8 +2876,10 @@ protected:
       // tick does anything until a request is sent toward a port or a stage,
       // which re-arms the tick. Asleep, it holds no token and no IO request,
       // which the cache's own tick relies on (Cache::Impl::tick). The
-      // registered hold takes this cycle's: no token.
+      // registered hold and the realign registers take this cycle's empty
+      // heads, which they then keep while it sleeps.
       hold_r_ = false;
+      this->update_realign();
       if (this->tree_idle() && this->io_idle()) {
         asleep_ = true;
       }

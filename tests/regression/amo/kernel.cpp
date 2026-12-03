@@ -684,7 +684,7 @@ void kernel_amo_misaligned(kernel_arg_t* __UNIFORM__ arg) {
   ((volatile uint32_t*)base)[AMO_MIS_BYTES / 4 - 1] = flags;
 }
 
-// 17) LR/SC reservations are per hart.
+// 20) LR/SC reservations are per hart (16 without Zacas).
 //   In every warp, thread 0 reserves its warp's word with an LR. Then every
 //   other thread of the warp issues an SC to that word without ever having
 //   reserved it: each must fail and leave the word alone. Thread 0's own SC
