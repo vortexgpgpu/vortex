@@ -22,6 +22,9 @@
 //    pointer that advances by the number launched;
 //  - a warp asks for the startup stub exactly when its mask holds a lane the
 //    slot has not run in this context;
+//  - with a lane payload (KMU_LANE_PAYLOAD_ENABLE), payload launches (a header
+//    beat, then its payload beat) interleave with the compute ones, and each
+//    lane of a payload launch's warp starts with its launch word instead;
 //  - every CTA completes.
 
 #include "VVX_cta_dispatch_top.h"
@@ -75,6 +78,13 @@ static constexpr int NT = VX_CFG_NUM_THREADS;
 static constexpr int NL = VX_CFG_FETCH_WIDTH;
 static constexpr int NW_WIDTH = clog2(NW) > 0 ? clog2(NW) : 1;
 static constexpr int TID_W = (clog2(NW) + clog2(NT)) > 0 ? (clog2(NW) + clog2(NT)) : 1;
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+static constexpr int PAYLOAD_BITS = KMU_LANE_PAYLOAD_BITS;
+#else
+static constexpr int PAYLOAD_BITS = 0;
+#endif
+// a lane's launch word: its thread indices {z, y, x}, or a lane payload word
+static constexpr int LANE_BITS = (PAYLOAD_BITS > 3 * TID_W) ? PAYLOAD_BITS : 3 * TID_W;
 
 // bit field of a Verilator signal, scalar or wide
 template <typename T>
@@ -101,10 +111,20 @@ static void set_bits(T &v, int lo, int w, uint64_t x) {
     }
   }
 }
+template <std::size_t N>
+static void set_bits(VlWide<N> &v, int lo, int w, uint64_t x) {
+  for (int i = 0; i < w; ++i) {
+    int b = lo + i;
+    uint32_t m = 1u << (b % 32);
+    v[b / 32] = ((x >> i) & 1) ? (v[b / 32] | m) : (v[b / 32] & ~m);
+  }
+}
 
 struct Cta {
   int bs, bdx, bdy, nwarps, launched = 0, recorded = 0;
   std::vector<int> rank_seen;
+  bool payload = false;        // one warp whose lanes start with `words`
+  std::vector<uint32_t> words;
 };
 
 static int errors = 0;
@@ -169,14 +189,23 @@ int main(int argc, char **argv) {
   int rr = 0, next_group = 0;
   int cur_ctx = 0, req_ctx = 0;
   bool pending = false;
+  bool payload_beat = false;   // the header of a payload launch was taken
+  int payload_ctas = 0;
   int accepted = 0, completed_warps = 0, total_warps = 0;
   const uint64_t all_t = (NT >= 64) ? ~0ull : ((1ull << NT) - 1);
 
   int cycle = 0;
   for (; cycle < 4000000; ++cycle) {
     if (!pending && accepted < num_ctas && (rng() % 3 == 0)) {
+      Cta c;
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+      c.payload = (NT >= 4) && (rng() % 3 == 0);
+#endif
       int bs;
-      switch (rng() % 4) {
+      switch (c.payload ? 4 : (rng() % 4)) {
+      case 4:
+        bs = 4 * (1 + rng() % (NT / 4));
+        break;
       case 0:
         bs = 1 + rng() % NT;
         break;
@@ -194,7 +223,7 @@ int main(int argc, char **argv) {
         bs = NW * NT;
       }
       int bdx = bs, bdy = 1;
-      if (rng() % 3 == 0) {
+      if (!c.payload && rng() % 3 == 0) {
         for (int d = 2; d <= 16; ++d) {
           if (bs % d == 0 && (rng() % 2)) {
             bdx = bs / d;
@@ -213,9 +242,17 @@ int main(int argc, char **argv) {
         req_ctx = (req_ctx + 1) & 0xff;
       }
       sim->in_ctx_id = req_ctx;
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+      sim->in_has_payload = c.payload;
+      sim->in_payload_beat = 0;
+      for (int t = 0; t < NT; ++t) {
+        uint32_t word = (c.payload && t < bs) ? uint32_t(rng() & ((1u << PAYLOAD_BITS) - 1)) : 0;
+        c.words.push_back(word);
+        set_bits(sim->in_payload, t * PAYLOAD_BITS, PAYLOAD_BITS, word);
+      }
+#endif
       sim->task_in_valid = 1;
       pending = true;
-      Cta c;
       c.bs = bs;
       c.bdx = bdx;
       c.bdy = bdy;
@@ -242,7 +279,20 @@ int main(int argc, char **argv) {
     bool accept = sim->task_in_valid && sim->task_in_ready;
     tick = sim.step(tick, 2);
     ++timestamp;
+    if (accept && ctas.back().payload && !payload_beat) {
+      // the header was taken: its payload beat follows
+      payload_beat = true;
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+      sim->in_payload_beat = 1;
+#endif
+      accept = false;
+    }
     if (accept) {
+      payload_beat = false;
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+      sim->in_has_payload = 0;
+      sim->in_payload_beat = 0;
+#endif
       sim->task_in_valid = 0;
       pending = false;
       ++accepted;
@@ -319,14 +369,22 @@ int main(int argc, char **argv) {
         if (!((exp_tm >> i) & 1)) {
           continue;
         }
+        int lane_lo = (l * NT + i) * LANE_BITS;
+        if (cta.payload) {
+          uint64_t word = bits(sim->rec_lane, lane_lo, PAYLOAD_BITS);
+          CHECK(word == cta.words[i], "payload warp " << w << " lane " << i << " word 0x" << std::hex << word
+                                                      << " expected 0x" << cta.words[i] << std::dec);
+          continue;
+        }
         int lin = r * NT + i;
         int x = lin % cta.bdx, y = (lin / cta.bdx) % cta.bdy, z = lin / (cta.bdx * cta.bdy);
-        uint64_t tid = bits(sim->rec_tid, (l * NT + i) * 3 * TID_W, 3 * TID_W);
+        uint64_t tid = bits(sim->rec_lane, lane_lo, 3 * TID_W);
         uint64_t m = (1ull << TID_W) - 1;
         CHECK((tid & m) == uint64_t(x) && ((tid >> TID_W) & m) == uint64_t(y) && ((tid >> (2 * TID_W)) & m) == uint64_t(z),
               "rank " << r << " thread " << i << " index");
       }
       ++cta.recorded;
+      payload_ctas += cta.payload;
       int g = fire_group[w];
       if (--group_left[g] == 0) {
         // ranks follow round-robin order: groups[g] is in that order
@@ -361,13 +419,16 @@ int main(int argc, char **argv) {
   }
 
   CHECK(accepted == num_ctas, "only " << accepted << " of " << num_ctas << " CTAs accepted");
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+  CHECK(NT < 4 || payload_ctas > 0, "no launch with a lane payload was checked");
+#endif
   for (size_t c = 0; c < ctas.size() && c < size_t(accepted); ++c) {
     CHECK(ctas[c].launched == ctas[c].nwarps, "CTA " << c << " launched " << ctas[c].launched << " of " << ctas[c].nwarps);
     CHECK(ctas[c].recorded == ctas[c].nwarps, "CTA " << c << " recorded " << ctas[c].recorded << " of " << ctas[c].nwarps);
   }
 
   std::cout << "lanes " << NL << ", warps " << NW << ", threads " << NT << ", seed " << seed
-            << ": " << accepted << " CTAs, " << total_warps << " warps, " << cycle << " cycles, "
+            << ": " << accepted << " CTAs (" << payload_ctas << " with a lane payload), " << total_warps << " warps, " << cycle << " cycles, "
             << errors << " errors" << std::endl;
   if (errors) {
     std::cout << "FAILED!" << std::endl;

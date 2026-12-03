@@ -275,7 +275,7 @@ absorbs only benign micro-changes; there is no noise to handle.
 | staleness guards | a baseline entry carries a `config_hash` of the case and the workload's instruction count; a mismatch of either is an error asking for regeneration, not a comparison |
 | regression | cycles above the baseline by more than the tolerance — fails |
 | improvement | cycles **below** by more than the tolerance — **also fails**, asking for the baseline to be updated, so that the gain is locked in and a later regression back to the old number is still caught |
-| updating | `pytest ci -m perf_gate --update-baselines`, run by a human, reviewed as a diff |
+| updating | `pytest ci -m perf_gate --update-baselines`, run by a human or a delegated agent (X-EV-1), reviewed as a diff |
 
 **CI never passes `--update-baselines`.** An automatically updated baseline
 would absorb every regression. The same discipline applies to image goldens.
@@ -553,7 +553,7 @@ number into a location. They are never gated.
 | job | does |
 |---|---|
 | `plan` | applies the event policy and the escalations, runs `testcase.py matrix` and `lint`, emits the cells; on a push to master that touches a synthesis input, arms the ASIC gate (§4.5) |
-| `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
+| `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, and the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out |
@@ -748,6 +748,6 @@ workflow edit is needed; a new category needs only its file.
 | pytest, not a custom runner | load, select, run and report is a solved problem; Python is already on the CI path |
 | not `ctest` | it is CMake's, and Vortex builds with GNU Make only |
 | YAML for the catalog | a list of records with comments; TOML is awkward for record arrays and JSON has no comments |
-| baselines are checked in and human-updated | a regenerated baseline is a reviewed diff; an auto-updated one hides regressions |
+| baselines are checked in and updated only by the update command (X-EV-1) | a regenerated baseline is a reviewed diff; an auto-updated one hides regressions |
 | an improvement fails a gate | it forces the gain to be recorded, so it can be defended |
 | gates diagnose from the GitHub page | a nightly that needs a login to the runner to read is not read |

@@ -86,6 +86,14 @@ module VX_lsu_agu_swz import VX_gpu_pkg::*; (
     input  wire [`VX_CFG_XLEN-1:0] lin_addr,
     output wire [`VX_CFG_XLEN-1:0] addr
 );
+    // The stacks stay clear of the OM aperture and the page tables: wholly
+    // below the aperture, or wholly above the page tables.
+    localparam [`VX_CFG_XLEN-1:0] PAGE_TABLE_END = `VX_CFG_XLEN'(`VX_MEM_PAGE_TABLE_BASE_ADDR)
+                                                 + `VX_CFG_XLEN'(`VX_VM_PT_SIZE_LIMIT);
+    localparam [`VX_CFG_XLEN-1:0] OM_APERTURE_BASE = `VX_CFG_XLEN'(`VX_MEM_OM_BASE_ADDR);
+    `STATIC_ASSERT(STACK_WINDOW_SPAN <= STACK_WINDOW_TOP
+                   && (STACK_WINDOW_TOP <= OM_APERTURE_BASE || STACK_WINDOW_BOTTOM >= PAGE_TABLE_END),
+                   ("invalid parameter: stack window reaches into the OM aperture or the page-table region"))
 `ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
     // Thread t's stack is the STACK_SIZE bytes below STACK_TOP - t*STACK_SIZE.
     // Within each group of NUM_THREADS stacks, offset {thread, word, byte} is

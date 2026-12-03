@@ -390,10 +390,6 @@ public:
       auto sfu = cores_.at(c)->sfu_unit();
       sfu->rtu_req_out.bind(&rtu_bus->ReqIn.at(c));
       rtu_bus->RspOut.at(c).bind(&sfu->rtu_rsp_in);
-      // Async ray pool: give each SfuUnit a direct pointer to the
-      // socket's RtuCore so its RtuUnit can call allocate_slot() /
-      // free_slot() without going through the bus.
-      sfu->set_rtu_core(rtu_core_.get());
     }
     rtu_bus->ReqOut.at(0).bind(&rtu_core_->rtu_req_in.at(0));
     rtu_core_->rtu_rsp_out.at(0).bind(&rtu_bus->RspIn.at(0));
@@ -407,7 +403,7 @@ public:
     }
 
     // DxaCore::lmem_req_out[c] → core's LocalMem DMA port (first client).
-    // DxaCore::bar_release_out[c] fires barrier_event_release for each
+    // DxaCore::bar_release_out[c] releases a transaction event of the core's barrier unit for each
     // DXA-write packet carrying notify_done at the cycle LMEM receives it.
     static_assert(DxaCore::LMEM_PORTS_PER_CORE == LocalMem::DMA_PORTS,
                   "a DXA row write spans the LMEM DMA ports");

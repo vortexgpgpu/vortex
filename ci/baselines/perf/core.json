@@ -65,6 +65,17 @@
     "configs": "-DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
+  "core:sgemm2-wide:rtlsim": {
+    "32": {
+      "cycles": 313459,
+      "instrs": 111376
+    },
+    "app": "sgemm2",
+    "args": "-n64 -t4",
+    "config_hash": "a065efde961b6da8",
+    "configs": "-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_THREADS=16",
+    "driver": "rtlsim"
+  },
   "core:sgemmx-nt16:rtlsim": {
     "32": {
       "cycles": 1019849,

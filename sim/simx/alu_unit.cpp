@@ -76,6 +76,7 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 		case BrType::JALR:
 		case BrType::SYS:
 		case BrType::ILLEGAL:
+		case BrType::AMOCHK:
 			return 0;
 		default:
 			std::abort();
@@ -104,15 +105,13 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 	std::abort();
 }
 
-void AluUnit::execute(instr_trace_t* trace) {
-	auto& sched = core_->scheduler();
-	auto& warp = sched.warp(trace->wid);
-	// Use trace->tmask captured at issue for per-thread active checks.
-	// `warp.tmask` is the live warp state and may change due to divergent
-	// control flow before this trace executes; the rest of the pipeline
-	// (commit, writeback) keys off trace->tmask, so a mismatch leaves lanes
-	// with stale dst_data. See LsuUnit::execute for the same pattern.
-	auto& tmask = trace->tmask;
+void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
+  // Use trace->tmask captured at issue for per-thread active checks.
+  // The warp's live thread mask may change due to divergent
+  // control flow before this trace executes; the rest of the pipeline
+  // (commit, writeback) keys off trace->tmask, so a mismatch leaves lanes
+  // with stale dst_data. See LsuUnit::execute for the same pattern.
+  auto& tmask = trace->tmask;
 	auto& instr = *trace->instr_ptr;
 	auto instrArgs = instr.get_args();
 	uint32_t num_threads = VX_CFG_NUM_THREADS;
@@ -343,47 +342,48 @@ void AluUnit::execute(instr_trace_t* trace) {
 			rd_data[t].i = tmask.test(src) ? rs1_data[src].i : rs1_data[t].i;
 		}
 	} else if (std::get_if<WgatherType>(&trace->op_type)) {
-		// Each group of 4 lanes operates independently; the nominal source lane
-		// (group_base + src_offset) is suppressed by clearing its tmask bit so
-		// the standard writeback path skips it (regfile keeps its prior value).
-		// When that nominal lane is masked (partial warp), the read falls back
-		// to the last active lane of the ALU packet.
-		// WGATHER writes every non-source lane of its packet regardless of the
-		// active mask, so a consumer reading fixed lanes (the RTU's config in
-		// lanes 1-3, the DXA descriptor) sees the gathered values. The
-		// dispatcher sends an all-masked packet too, with the mask of its
-		// slice's last active packet, from whose lanes it gathers.
-		auto wgArgs = std::get<IntrWgatherArgs>(instrArgs);
-		uint32_t src_offset = wgArgs.src_lane;
-		const uint32_t L = (trace->pid < 0) ? num_threads : VX_CFG_NUM_ALU_LANES;
-		const uint32_t dst_base = (trace->pid < 0) ? 0 : uint32_t(trace->pid) * L;
-		// the packet whose lanes are gathered from: this one, or a borrowed one
-		const uint32_t src_base = (thread_start < num_threads) ? (thread_start / L) * L : dst_base;
-		// Snapshot the issue-time active mask: the loop below mutates trace->tmask
-		// (which `tmask` aliases) to suppress source lanes, so source-lane liveness
-		// must be judged against the pre-suppression mask, not the live one.
-		auto active = tmask;
-		uint32_t last_tid = (thread_last >= 0) ? uint32_t(thread_last) : 0;
-		trace->tmask.reset();
+    // Each group of 4 lanes operates independently; the nominal source lane
+    // (group_base + src_offset) is suppressed by clearing its tmask bit so
+    // the standard writeback path skips it (regfile keeps its prior value).
+    // When that nominal lane is masked (partial warp), the read falls back
+    // to the last active lane of the ALU packet.
+    // WGATHER writes every non-source lane of its packet regardless of the
+    // active mask; an all-masked packet is not executed, so its lanes keep
+    // their prior values.
+    auto wgArgs = std::get<IntrWgatherArgs>(instrArgs);
+    uint32_t src_offset = wgArgs.src_lane;
+    const uint32_t L = (trace->pid < 0) ? num_threads : VX_CFG_NUM_ALU_LANES;
+    const uint32_t dst_base = (trace->pid < 0) ? 0 : uint32_t(trace->pid) * L;
+    // Snapshot the issue-time active mask: the loop below mutates trace->tmask
+    // (which `tmask` aliases) to suppress source lanes, so source-lane liveness
+    // must be judged against the pre-suppression mask, not the live one.
+    auto active = tmask;
+    uint32_t last_tid = (thread_last >= 0) ? uint32_t(thread_last) : 0;
+    trace->tmask.reset();
 		for (uint32_t t = dst_base; t < dst_base + L; ++t) {
 			if ((t & 0x3u) == src_offset) {
 				continue;              // source lane: writeback suppressed
 			}
 			trace->tmask.set(t);       // force-write non-source lane
 			// a group wider than the packet (NUM_ALU_LANES < 4) has no nominal lane in it
-			int64_t nominal  = int64_t((t & ~0x3u) + src_offset) - dst_base + src_base;
-			bool in_packet   = (nominal >= int64_t(src_base)) && (nominal < int64_t(src_base + L));
-			uint32_t sl      = (in_packet && active.test(uint32_t(nominal))) ? uint32_t(nominal) : last_tid;
-			uint32_t offset  = (t - src_offset) & 0x3u;
-			if      (offset == 1) rd_data[t].i = rs1_data[sl].i;
-			else if (offset == 2) rd_data[t].i = rs2_data[sl].i;
+      int64_t nominal = int64_t((t & ~0x3u) + src_offset);
+      bool in_packet = (nominal >= int64_t(dst_base)) && (nominal < int64_t(dst_base + L));
+      uint32_t sl = (in_packet && active.test(uint32_t(nominal))) ? uint32_t(nominal) : last_tid;
+      uint32_t offset = (t - src_offset) & 0x3u;
+      if (offset == 1)
+        rd_data[t].i = rs1_data[sl].i;
+      else if (offset == 2) rd_data[t].i = rs2_data[sl].i;
 			else if (offset == 3) rd_data[t].i = rs3_data[sl].i;
 		}
 	} else if (std::get_if<BrType>(&trace->op_type)) {
 		auto br_type = std::get<BrType>(trace->op_type);
 		auto brArgs = std::get<IntrBrArgs>(instrArgs);
 		Word offset = sext<Word>(brArgs.offset, 32);
-		// Without C, a target with bit 1 set is misaligned: the jump or taken
+    branch_ctl_ = BranchCtl();
+    branch_ctl_.wid = trace->wid;
+    branch_ctl_.trap_pc = trace->PC;
+    branch_ctl_.code = trace->code;
+    // Without C, a target with bit 1 set is misaligned: the jump or taken
 		// branch traps instead, and writes no lane.
 		auto misaligned = [](Word target) {
 		#ifdef VX_CFG_EXT_C_ENABLE
@@ -412,14 +412,11 @@ void AluUnit::execute(instr_trace_t* trace) {
 			if (trace->eop) {
 				if (curr_taken) {
 					Word target = trace->PC + offset;
-					if (misaligned(target)) {
-						sched.trigger_misaligned_fetch(trace->wid, trace->PC, trace->code, target);
-					} else {
-						warp.PC = target;
-					}
-				}
-				core_->perf_stats().branches += 1;
-			}
+          branch_ctl_.op = misaligned(target) ? BranchCtl::MISALIGNED : BranchCtl::JUMP;
+          branch_ctl_.target = target;
+        }
+        ++branches_;
+      }
 		} break;
 		case BrType::JAL:
 		case BrType::JALR: {
@@ -437,35 +434,58 @@ void AluUnit::execute(instr_trace_t* trace) {
 				}
 			}
 			if (trace->eop) {
-				if (misaligned(target)) {
-					sched.trigger_misaligned_fetch(trace->wid, trace->PC, trace->code, target);
-				} else {
-					warp.PC = target;
-				}
-				core_->perf_stats().branches += 1;
-			}
+        branch_ctl_.op = misaligned(target) ? BranchCtl::MISALIGNED : BranchCtl::JUMP;
+        branch_ctl_.target = target;
+        ++branches_;
+      }
 		} break;
 		case BrType::SYS:
 			if (trace->eop) {
 				switch (brArgs.offset) {
 				// ECALL / EBREAK: synchronous trap — redirect warp PC to mtvec.
-				case 0x000: sched.trigger_ecall(trace->wid, trace->PC);  break;
-				case 0x001: sched.trigger_ebreak(trace->wid, trace->PC); break;
-				// URET / SRET / MRET: trap return — restore warp PC from mepc.
-				case 0x002: case 0x102: case 0x302: sched.mret(trace->wid); break;
-				// WFI: no interrupt to wait for, so it falls through.
+        case 0x000:
+          branch_ctl_.op = BranchCtl::ECALL;
+          break;
+        case 0x001:
+          branch_ctl_.op = BranchCtl::EBREAK;
+          break;
+        // URET / SRET / MRET: trap return — restore warp PC from mepc.
+        case 0x002:
+        case 0x102:
+        case 0x302:
+          branch_ctl_.op = BranchCtl::MRET;
+          break;
+        // WFI: no interrupt to wait for, so it falls through.
 				case 0x105: break;
 				default: std::abort();
 				}
-				core_->perf_stats().branches += 1;
-			}
+        ++branches_;
+      }
 			break;
 		case BrType::ILLEGAL:
 			if (trace->eop) {
-				sched.trigger_illegal(trace->wid, trace->PC, trace->code);
-				core_->perf_stats().branches += 1;
-			}
+        branch_ctl_.op = BranchCtl::ILLEGAL;
+        ++branches_;
+      }
 			break;
+		case BrType::AMOCHK: {
+			// The atomic traps when an active lane's address is not aligned to
+			// its size; the LSU drops the atomic itself.
+			bool mis = chk_mis_.at(b);
+			for (uint32_t t = thread_start; t < num_threads; ++t) {
+				if (tmask.test(t) && (rs1_data[t].u % brArgs.offset) != 0) {
+					mis = true;
+				}
+			}
+			chk_mis_.at(b) = mis && !trace->eop;
+			if (trace->eop) {
+				if (mis) {
+					// LR traps as a load, every other atomic as a store/AMO.
+					branch_ctl_.op = brArgs.cmp ? BranchCtl::LOAD_MISALIGNED : BranchCtl::AMO_MISALIGNED;
+				}
+				++branches_;
+			}
+		} break;
 		default:
 			std::abort();
 		}
@@ -634,6 +654,7 @@ void AluUnit::on_reset() {
     pending.clear();
   }
   out_free_.fill(0);
+  chk_mis_.fill(false);
 }
 
 uint32_t AluUnit::output_wait(uint32_t b, uint64_t ready) {
@@ -685,15 +706,18 @@ bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
     div_free_.at(b) = now + kSerialDivLatency + 1;
   }
   mul_pass_.at(b) = 0;
-  this->execute(trace);
+  this->execute(b, trace);
   uint32_t latency = this->latency_of(trace) + (kGather ? 1 : 0);
   uint32_t wait = this->output_wait(b, now + latency);
   // A branch releases its warp as it resolves, not when its result
   // retires: the result register, then the branch register. It resolves
   // as its result leaves the integer unit, behind a multiply or divide
   // result that the unit's result switch takes first.
-  if (std::get_if<BrType>(&trace->op_type) && trace->eop && trace->resume_warp) {
-    branch_ctl_out.send(trace->wid, 2 + wait);
+  // The scheduler applies the branch's redirect or trap as it releases the
+  // warp, which stays stalled until then.
+  if (std::get_if<BrType>(&trace->op_type) && trace->eop) {
+    assert(trace->resume_warp);
+    branch_ctl_out.send(branch_ctl_, 2 + wait);
     trace->resume_warp = false;
   }
   output.send(trace, latency);

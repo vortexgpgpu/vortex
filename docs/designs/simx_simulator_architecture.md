@@ -53,7 +53,7 @@ it serves as the RTL oracle for cycle-parity debugging.
   functional kernel can instead synchronize every `SIMX_QUANTUM` cycles
   (see [simobject.md](../simobject.md)).
 - **`SimEventLink<Msg>`** — a one-way, typed control-plane link (barrier
-  arrive/resume, FWD arm/done, doorbells): both ends are declared members,
+  arrive/resume, draw kicks, doorbells): both ends are declared members,
   the receiver binds a member-function handler, elaboration wires
   sender→receiver with `bind()`. `send(msg, delay >= 1)` is non-refusable
   and invokes the handler in the receiving unit's domain, in canonical
@@ -148,6 +148,30 @@ SFU{WCTL,CSR,TEX,RASTER,DXA,OM} / TCU) → commit arbiters → `OpcUnit`
 writeback. Memory: LSU → coalescer → L1 `Cache` → L2/L3 `cache_cluster` →
 `Memory`. Standalone, `main.cpp` loads an image into `RAM`, programs the
 KMU via DCR writes, and ticks `SimPlatform` until `!any_running()`.
+
+### 4.1 Diagnostics: PC profile and launch checkpoints
+
+Two opt-in diagnostics observe a run without changing simulated behaviour:
+
+- **Per-launch PC profile** ([`pc_prof.h`](../../sim/simx/pc_prof.h),
+  `SIMX_PCPROF=<dir>`). Each core counts per PC the committed instructions, the
+  threads they ran for and the cycles its warp spent since its previous commit
+  (warp residence; a warp's first commit in a launch counts one cycle). Each
+  core owns its table and alone writes it, from its own execution domain; at
+  the end of each launch the processor merges the tables in host context, with
+  no lock, and appends them with each PC's instruction word, as the core
+  fetched it, to `<dir>/pcprof.<pid>.txt`. It only reads commit events.
+- **Launch checkpoints** ([`launch_ckpt.h`](../../sim/simx/launch_ckpt.h)). With
+  `SIMX_CKPT=<dir>` (and `SIMX_CKPT_FROM` / `SIMX_CKPT_TO`) the simx runtime
+  saves, at the start of each launch in range, the DCR writes the device took
+  since reset (`<dir>/dcr.log`) and every allocated device page (content
+  deduplicated across launches in `<dir>/pages.dat`, indexed by
+  `<dir>/L<index>.idx`), after a system-scope cache flush so memory holds what
+  the command processor's DMA left in the last-level cache. `simx -C <dir>
+  -L <index>` replays that launch on any SimX build: it allocates exactly
+  those pages, replays the DCR writes in order and runs. A checkpoint carries
+  no cache contents, so the replayed launch starts with empty caches. Launch
+  indices are the PC profile's.
 
 ---
 

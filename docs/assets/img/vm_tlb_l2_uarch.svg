@@ -78,7 +78,8 @@
   <text x="1260" y="170" class="ts" text-anchor="middle">MSHR_SIZE entries · 4 tokens</text>
   <text x="1260" y="186" class="ts" text-anchor="middle">token = client id</text>
   <text x="1260" y="202" class="ts" text-anchor="middle">VPN dedup</text>
-  <text x="1260" y="226" class="ts" text-anchor="middle">alloc → issue → fill → drain</text>
+  <text x="1260" y="220" class="ts" text-anchor="middle">alloc → issue → fill → drain</text>
+  <text x="1260" y="240" class="ts" text-anchor="middle" style="font-size:11px">per-slot valid/MRU row copy → victim</text>
 
   <rect x="920" y="320" width="170" height="70" rx="6" class="blk"/>
   <text x="1005" y="346" class="t" text-anchor="middle">Install</text>

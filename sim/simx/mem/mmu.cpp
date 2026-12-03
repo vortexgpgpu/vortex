@@ -199,6 +199,12 @@ void Mmu::replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
                        << (req.addr >> VX_VM_PAGE_LOG2_SIZE) << std::dec);
     return;
   }
+  if (tlb_null(flags)) {
+    // Unbound sparse page: a load or an atomic reads 0, nothing is written,
+    // and nothing is reported.
+    kill_request(port, req);
+    return;
+  }
   uint64_t page_mask = (uint64_t(1) << VX_VM_PAGE_LOG2_SIZE) - 1;
   uint64_t low_mask = (uint64_t(1) << (level * TLB_VPN_LEVEL_BITS)) - 1;
   uint64_t vpn = req.addr >> VX_VM_PAGE_LOG2_SIZE;
@@ -256,9 +262,11 @@ void Mmu::on_tick() {
     const TlbRsp& rsp = TlbFillIn.peek();
     int id = (int)rsp.slot;
     // Dropping a fill would leave its parked requests waiting forever.
-    __assert(id >= 0 && id < (int)mshr_.size() && mshr_[id].valid,
+    VX_ASSERT(id >= 0 && id < (int)mshr_.size() && mshr_[id].valid,
              "TLB fill does not match an outstanding miss");
-    if (!rsp.fault) {
+    // A null translation is never cached here: its accesses are answered
+    // as kills, so keeping it would need a response path off the hit path.
+    if (!rsp.fault && !tlb_null(rsp.flags)) {
       tlb_.fill(mshr_[id].vpn, rsp.ppn, rsp.flags, rsp.level);
     }
     for (auto& [port, req] : mshr_[id].parked) {

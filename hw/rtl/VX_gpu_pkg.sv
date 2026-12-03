@@ -518,6 +518,12 @@ package VX_gpu_pkg;
     ///////////////////////////////////////////////////////////////////////////
 
     localparam INST_BR_BEQ =     4'b0000;
+    // An atomic's alignment check (VX_uop_amo): a store/AMO (AMOCHK) or load
+    // (LRCHK) address-misaligned trap when an active lane's rs1 is not aligned
+    // to the access size. It targets PC + 4, and its br_args.is_rvc bit says
+    // the access is 8 bytes (an atomic is never compressed).
+    localparam INST_BR_AMOCHK =  4'b0001;
+    localparam INST_BR_LRCHK =   4'b0011;
     localparam INST_BR_BNE =     4'b0010;
     localparam INST_BR_BLTU =    4'b0100;
     localparam INST_BR_BGEU =    4'b0110;
@@ -1248,34 +1254,8 @@ package VX_gpu_pkg;
     localparam FRAG_QUAD_LANES = 4;
     localparam FRAG_LANE_BITS  = FRAG_STAMP_BITS / FRAG_QUAD_LANES;
 
-    // A launch is EITHER a COMPUTE launch (a CTA grid: a GPGPU kernel, or a graphics
-    // frame's own geometry stages -- vertex shading, binning -- which run as compute
-    // grids too) or a FRAGMENT launch (a pixel wave a rasterizer pushes), selected by
-    // `kind`. The two carry different argument records, so kmu_req_t is a common
-    // envelope (every launch: PC/entry/param/ctx_id/lmem) plus a tagged `args` union of
-    // the two argument sets. A fragment is not a CTA -- no grid, no cluster, no
-    // thread-index stride -- so those fields live only in the compute variant and a
-    // fragment reuses their bits for its stamps.
-`ifdef VX_CFG_EXT_RASTER_ENABLE
-    // A fragment stamp: lane l holds slice (l & 3) of quad (l >> 2)'s stamp. Four
-    // lanes share a stamp, so this is a quarter of a naive per-lane copy.
-    localparam KMU_FRAG_BITS = `VX_CFG_NUM_THREADS * FRAG_LANE_BITS;
-    // A fragment carries its covered-quad count instead of borrowing a CTA's block_size;
-    // active lanes = count * FRAG_QUAD_LANES.
-    localparam FRAG_QUADS          = `VX_CFG_NUM_THREADS / FRAG_QUAD_LANES;
-    // UP() guards the degenerate NT < FRAG_QUAD_LANES case (FRAG_QUADS == 0), where
-    // CLOG2(1) is 0 and the count field would be a zero-width [-1:0] range.
-    localparam KMU_FRAG_COUNT_BITS = `UP(`CLOG2(FRAG_QUADS + 1));
-    localparam KMU_FRAG_PAYLOAD_BITS = KMU_FRAG_BITS + KMU_FRAG_COUNT_BITS;
-`else
-    localparam KMU_FRAG_BITS = 0;
-    localparam KMU_FRAG_PAYLOAD_BITS = 0;
-`endif
-
-    // Width of the compute variant's fields, computed arithmetically because the union
-    // envelope has to be sized before the type exists. The assertion under the typedef
-    // pins the two together: add or resize a field without updating this sum and
-    // elaboration fails, rather than the envelope silently mis-sizing.
+    // Width of the CTA descriptor's fields, computed arithmetically so the
+    // assertion under the typedef pins the two together.
     localparam KMU_COMPUTE_BITS = 3*32                    // grid_dim
                                 + 3*32                    // block_idx
                                 + 3*(CTA_TID_WIDTH+1)     // block_dim
@@ -1284,16 +1264,10 @@ package VX_gpu_pkg;
                                 + (NW_WIDTH+1)            // cluster_size
                                 + 1;                      // is_first_of_cluster
 
-    // The envelope takes whichever variant is wider. Compute dominates up to NT=16;
-    // the fragment's per-thread stamps grow with NT and overtake it by NT=32. The
-    // trailing +1 keeps both paddings non-zero: a zero-width packed field is illegal,
-    // and without it whichever variant is the wider one would have exactly zero.
-    localparam KMU_ARGS_BITS = `MAX(KMU_COMPUTE_BITS, KMU_FRAG_PAYLOAD_BITS) + 1;
-
-    // Compute arguments: the full CTA grid descriptor (a GPGPU kernel or a graphics
-    // geometry stage).
+    // Every launch is a CTA: a GPGPU kernel's, a graphics frame's geometry stage,
+    // or a degenerate one-warp CTA a launch master encodes itself (grid 1, block 0,
+    // block_dim {n,1,1}, cluster 1).
     typedef struct packed {
-        logic [KMU_ARGS_BITS-KMU_COMPUTE_BITS-1:0] __padding;
         logic [2:0][31:0]              grid_dim;
         logic [2:0][31:0]              block_idx;
         logic [2:0][CTA_TID_WIDTH:0]   block_dim;
@@ -1302,39 +1276,34 @@ package VX_gpu_pkg;
         logic [NW_WIDTH:0]             cluster_size;
         logic                          is_first_of_cluster;
     } kmu_compute_args_t;
-    `PACKAGE_ASSERT($bits(kmu_compute_args_t) == KMU_ARGS_BITS)
-
-`ifdef VX_CFG_EXT_RASTER_ENABLE
-    // Fragment arguments: the wave's stamps and its active-lane count. Self-describing --
-    // a fragment does not borrow a CTA's block_size.
-    typedef struct packed {
-        logic [KMU_ARGS_BITS-KMU_FRAG_PAYLOAD_BITS-1:0]     __padding;
-        logic [`VX_CFG_NUM_THREADS-1:0][FRAG_LANE_BITS-1:0] stamps;
-        logic [KMU_FRAG_COUNT_BITS-1:0]                     count;     // valid quads
-    } kmu_fragment_args_t;
-    `PACKAGE_ASSERT($bits(kmu_fragment_args_t) == KMU_ARGS_BITS)
-`endif
-
-    typedef union packed {
-        kmu_compute_args_t  compute;
-    `ifdef VX_CFG_EXT_RASTER_ENABLE
-        kmu_fragment_args_t fragment;
-    `endif
-    } kmu_args_t;
+    `PACKAGE_ASSERT($bits(kmu_compute_args_t) == KMU_COMPUTE_BITS)
 
     // Launch context: the KMU numbers every launch, compute or draw, and a core's
     // CTA dispatcher reruns the startup stub on a lane when the number changes.
     localparam KMU_CTX_ID_BITS = 8;
 
+    // A launch that supplies its lanes' launch words (KMU_LANE_PAYLOAD_ENABLE):
+    // its one warp's lanes start with these words in place of computed thread
+    // indices. Its header sets has_lane_payload and is followed, inside the same
+    // message, by one payload beat holding the words, KMU_LANE_PAYLOAD_BITS per
+    // lane.
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    localparam KMU_LANE_PAYLOAD_BITS = `KMU_LANE_PAYLOAD_BITS;
+`else
+    localparam KMU_LANE_PAYLOAD_BITS = 0;
+`endif
+
     typedef struct packed {
-        logic                              kind;   // KMU_KIND_* -- the args discriminant
         logic [PC_BITS-1:0]                PC;
         logic [PC_BITS-1:0]                entry;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] param;
         logic [KMU_CTX_ID_BITS-1:0]        ctx_id;
         logic [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size;
         logic [`VX_CFG_NUM_WARPS-1:0]      lmem_slots; // see lmem_slots_fit
-        kmu_args_t                         args;   // .compute | .fragment
+        kmu_compute_args_t                 args;
+    `ifdef KMU_LANE_PAYLOAD_ENABLE
+        logic                              has_lane_payload;
+    `endif
     } kmu_req_t;
 
     // The CTA slots whose LMEM partition fits, as a thermometer: bit m-1 is set
@@ -1350,11 +1319,12 @@ package VX_gpu_pkg;
     endfunction
 
     // ── KMU launch messages ──────────────────────────────────────────────
-    // Every beat is a self-contained kmu_req_t -- a fragment carries its stamps in
-    // the header, so nothing on this bus has a follow-on payload. A COMPUTE message
-    // still spans one beat per cluster member (see VX_kmu_bus_if); `eop` delimits
-    // it, not the beat count.
-    localparam KMU_DATAW = $bits(kmu_req_t);
+    // A header beat is a kmu_req_t. A COMPUTE message spans one header per
+    // cluster member (see VX_kmu_bus_if), and a header with a lane payload is
+    // followed by its payload beat; `eop` delimits the message, not the beat
+    // count. The bus is as wide as the wider of the two beats.
+    localparam KMU_LANE_PAYLOAD_DATAW = `VX_CFG_NUM_THREADS * KMU_LANE_PAYLOAD_BITS;
+    localparam KMU_DATAW = `MAX($bits(kmu_req_t), KMU_LANE_PAYLOAD_DATAW);
 
     localparam KMU_KIND_COMPUTE  = 1'b0;   // a cluster; its first member picks any ready core
     localparam KMU_KIND_FRAGMENT = 1'b1;   // one wave, routed by `dest`
@@ -1400,35 +1370,20 @@ package VX_gpu_pkg;
     } cta_ctx_t;
 
     // ── the per-lane launch record ─────────────────────────────────────────
-    // A warp is launched EITHER as a CTA warp (compute: the lane carries its
-    // expanded {x,y,z} thread index, read as the CTA_THREAD_ID_* CSRs) OR as a
-    // fragment warp (raster push: the lane carries one slice of its quad's
-    // stamp, read as the FRAG_* CSRs). The two are alternatives, not companions:
-    //
-    //   - a raster-pushed fragment warp is not a CTA. It has no block_dim, so a
-    //     thread index is not merely unused but undefined -- exactly as a real
-    //     GPU's fragment shader has gl_FragCoord and no threadIdx;
-    //   - a compute warp never reads FRAG_*.
-    //
-    // So they are one resource, and the lane payload is their OVERLAY, not their
-    // concatenation. This RAM is only 32 entries deep, so it is entirely
-    // width-bound in BRAM and the lane width is what costs area.
+    // A lane starts with EITHER its expanded {x,y,z} thread index (read as the
+    // CTA_THREAD_ID_* CSRs) OR the launch word its launch supplied (a launch with
+    // a lane payload computes no thread index). The two are alternatives, so the
+    // record is their overlay, not their concatenation: this RAM is only 32
+    // entries deep, so it is width-bound in BRAM and the lane width is what
+    // costs area.
     localparam CTA_TID_LANE_BITS = 3 * CTA_TID_WIDTH;
-`ifdef VX_CFG_EXT_RASTER_ENABLE
-    localparam LANE_LAUNCH_BITS = (FRAG_LANE_BITS > CTA_TID_LANE_BITS)
-                                ? FRAG_LANE_BITS : CTA_TID_LANE_BITS;
-`else
-    localparam LANE_LAUNCH_BITS = CTA_TID_LANE_BITS;
-`endif
+    localparam LANE_LAUNCH_BITS = (KMU_LANE_PAYLOAD_BITS > CTA_TID_LANE_BITS)
+                                ? KMU_LANE_PAYLOAD_BITS : CTA_TID_LANE_BITS;
 
-    // The per-lane record, holding whichever view the warp's launch kind selected
-    // (`is_frag_warp`, riding the pipeline): a compute warp's expanded thread index
-    // (CTA_THREAD_ID_* CSRs, low CTA_TID_LANE_BITS) or a fragment warp's stamp
-    // slice (FRAG_* CSRs, low FRAG_LANE_BITS). Both views sit in the low bits and
-    // the narrower one leaves the high bits unused. A packed union cannot express
-    // the overlay -- its members must be equal-width, and either view may be the
-    // wider one depending on NW/NT vs the raster dimensions -- so the record is
-    // the raw vector and each accessor takes its own slice.
+    // Both views sit in the low bits and the narrower one leaves the high bits
+    // unused. A packed union cannot express the overlay (its members must be
+    // equal-width, and either view may be the wider one), so the record is the
+    // raw vector and each reader takes its own slice.
     typedef logic [LANE_LAUNCH_BITS-1:0] cta_lane_t;
 
     typedef struct packed {
@@ -1750,11 +1705,16 @@ package VX_gpu_pkg;
         logic [NUM_REGS_BITS-1:0]   rs3;
         logic                       fu_lock;
         logic                       fu_unlock;
-    `ifdef EXT_LDST_ANY_ENABLE
-        // hand the next issue cycle to another ready warp
-        logic                       issue_yield;
-    `endif
     } ibuffer_t;
+
+    // The uop sequencer's issue hint: fu_lock on a sequence's first uop,
+    // fu_unlock on its last, both on a lone instruction. A uop with neither
+    // continues a sequence: while its warp holds the issue lock it keeps it,
+    // and while the lock is open it hands the next issue cycle to another warp
+    // that also continues one (UOP_ISSUE_YIELD_ENABLE).
+    function automatic logic uop_hint_continue(input logic fu_lock, input logic fu_unlock);
+        return ~fu_lock && ~fu_unlock;
+    endfunction
 
     typedef struct packed {
         logic [UUID_WIDTH-1:0]      uuid;

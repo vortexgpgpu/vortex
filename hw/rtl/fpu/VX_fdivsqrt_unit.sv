@@ -585,7 +585,7 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         .abs_rounded_o          (abs_rounded),
         .sign_o                 (round_sign),
         .exact_zero_o           (exact_zero),
-        `UNUSED_PIN   (round_up_o)
+        `UNUSED_PIN             (round_up_o)
     );
 
     wire sub_carry = abs_rounded[SUPER_MAN];

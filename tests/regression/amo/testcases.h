@@ -4,7 +4,9 @@
 #include <vector>
 #include <cstdint>
 #include <cstring>
+#include <algorithm>
 #include <vortex.h>
+#include <VX_types.h>
 #include "common.h"
 
 void cleanup();
@@ -504,8 +506,8 @@ public:
   }
 };
 
-// 17/18) LR/SC hart isolation (global / local memory): in each warp thread 0
-//     holds an LR reservation while every other thread issues an SC to the
+// 20/21) LR/SC hart isolation (global / local memory; 16/17 without Zacas):
+//     in each warp thread 0 holds an LR reservation while every other thread issues an SC to the
 //     same word. A reservation belongs to one hart, so all those SCs must fail
 //     and leave the word unwritten; thread 0's own SC may succeed or fail, but
 //     the word must agree with what it reported.
@@ -566,6 +568,162 @@ private:
   bool lmem_;
 };
 
+// 17) Compare-and-swap counter on global memory: each hart adds iters by
+//     read/compare-and-swap retries from a nonzero base, so the final word is
+//     base + n * iters only if every swap compared against the word it read.
+class Test_CAS_COUNTER : public ITestCase {
+public:
+  Test_CAS_COUNTER(TestSuite* s) : ITestCase(s, "cas_counter") {}
+  void setup(uint32_t, uint32_t* shared, uint32_t*) override {
+    *shared = CAS_COUNTER_BASE;
+  }
+  int verify(uint32_t n, uint32_t iters,
+             const uint32_t* shared, const uint32_t*) override {
+    const uint32_t expected = CAS_COUNTER_BASE + n * iters;
+    if (*shared != expected) {
+      std::cout << "  shared=0x" << std::hex << *shared << " expected=0x"
+                << expected << std::dec << std::endl;
+      return 1;
+    }
+    return 0;
+  }
+};
+
+// 18) Compare-and-swap counter on local memory: per-group counters from the same
+//     nonzero base; the leaders' published increments sum to n * iters.
+class Test_CAS_COUNTER_LMEM : public ITestCase {
+public:
+  Test_CAS_COUNTER_LMEM(TestSuite* s) : ITestCase(s, "cas_counter_lmem") {}
+  void setup(uint32_t n, uint32_t* /*shared*/, uint32_t* per_hart) override {
+    for (uint32_t h = 0; h < n; ++h) per_hart[h] = 0;
+  }
+  int verify(uint32_t n, uint32_t iters,
+             const uint32_t* /*shared*/, const uint32_t* per_hart) override {
+    uint64_t total = 0;
+    uint32_t groups = 0;
+    for (uint32_t h = 0; h < n; ++h) {
+      if (per_hart[h] != 0) { total += per_hart[h]; ++groups; }
+    }
+    const uint64_t expected = (uint64_t)n * iters;
+    if (groups == 0) {
+      std::cout << "  no group published a count -- the kernel did not run"
+                << std::endl;
+      return 1;
+    }
+    if (total != expected) {
+      std::cout << "  published total=" << total << " expected=" << expected
+                << " across " << groups << " group(s)" << std::endl;
+      return 1;
+    }
+    return 0;
+  }
+};
+
+
+class Test_AMOADD_SCATTER : public ITestCase {
+public:
+  Test_AMOADD_SCATTER(TestSuite* s) : ITestCase(s, "amoadd_scatter") {}
+  void setup(uint32_t n, uint32_t* shared, uint32_t*) override {
+    for (uint32_t l = 0; l < AMO_SCATTER_LINES; ++l) {
+      shared[n * 16 + l * 16] = 0;
+    }
+  }
+  int verify(uint32_t n, uint32_t iters, const uint32_t* shared, const uint32_t*) override {
+    std::vector<uint32_t> want(AMO_SCATTER_LINES, 0);
+    for (uint32_t h = 0; h < n; ++h) {
+      for (uint32_t i = 0; i < iters; ++i) {
+        ++want[amo_scatter_line(h, i, n)];
+      }
+    }
+    int errors = 0;
+    for (uint32_t l = 0; l < AMO_SCATTER_LINES; ++l) {
+      if (shared[n * 16 + l * 16] != want[l] && errors++ < 4) {
+        std::cout << "  line " << l << "=" << shared[n * 16 + l * 16]
+                  << " expected=" << want[l] << std::endl;
+      }
+    }
+    return errors;
+  }
+};
+
+// Each word of the burst lines counts the atomics its harts made.
+class Test_AMO_LINE_BURST : public ITestCase {
+public:
+  Test_AMO_LINE_BURST(TestSuite* s) : ITestCase(s, "amo_line_burst") {}
+  void setup(uint32_t n, uint32_t* shared, uint32_t*) override {
+    for (uint32_t w = 0; w < AMO_SCATTER_LINES * 16; ++w) {
+      shared[n * 16 + w] = 0;
+    }
+  }
+  int verify(uint32_t n, uint32_t iters, const uint32_t* shared, const uint32_t*) override {
+    std::vector<uint32_t> want(AMO_SCATTER_LINES * 16, 0);
+    for (uint32_t i = 0; i < iters; ++i) {
+      for (uint32_t h = 0; h < n; ++h) {
+        ++want[amo_burst_line(i, h / AMO_BURST_HARTS) * 16 + (h % AMO_BURST_HARTS)];
+      }
+    }
+    int errors = 0;
+    for (uint32_t w = 0; w < AMO_SCATTER_LINES * 16; ++w) {
+      if (shared[n * 16 + w] != want[w] && errors++ < 4) {
+        std::cout << "  line " << (w / 16) << " word " << (w % 16) << "=" << shared[n * 16 + w]
+                  << " expected=" << want[w] << std::endl;
+      }
+    }
+    return errors;
+  }
+};
+
+// Misaligned atomics trap precisely and change nothing from the LSU packet
+// holding the first misaligned lane on; aligned ones still run.
+class Test_AMO_MISALIGNED : public ITestCase {
+public:
+  Test_AMO_MISALIGNED(TestSuite* s, uint32_t num_threads_per_warp)
+    : ITestCase(s, "amo_misaligned"), num_threads_(num_threads_per_warp) {}
+  void setup(uint32_t n, uint32_t* shared, uint32_t*) override {
+    for (uint32_t h = 0; h < n; ++h)
+      for (uint32_t k = 0; k < AMO_MIS_BYTES / 4; ++k)
+        shared[h * (AMO_MIS_BYTES / 4) + k] = amo_mis_word(h, k);
+  }
+  int verify(uint32_t n, uint32_t,
+             const uint32_t* shared, const uint32_t* per_hart) override {
+    const uint32_t st = AMO_MIS_CAUSE_AMO, ld = AMO_MIS_CAUSE_LOAD;
+    const uint32_t cas = VX_CFG_EXT_ZACAS_ENABLED ? st : 0u;
+    // a warp of one LSU packet, or of one SIMD slice, has no misaligned lane
+    // in the packet and slice tries
+    const bool packets = num_threads_ > VX_CFG_NUM_LSU_LANES;
+    const bool slices  = num_threads_ > VX_CFG_SIMD_WIDTH;
+    const uint32_t expected = st | (ld << 4) | (st << 8) | (cas << 12) | (st << 16)
+                            | ((packets ? st : 0u) << 24) | ((slices ? st : 0u) << 28);
+    const uint32_t last = AMO_MIS_BYTES / 4 - 1;
+    int errors = 0;
+    for (uint32_t h = 0; h < n; ++h) {
+      if (per_hart[h] != expected && errors++ < 4) {
+        std::cout << "  hart " << h << " causes=0x" << std::hex << per_hart[h]
+                  << " expected=0x" << expected << std::dec << std::endl;
+      }
+      const uint32_t lane = h % num_threads_;
+      for (uint32_t k = 0; k < AMO_MIS_BYTES / 4; ++k) {
+        // word 3 takes the aligned atomic; words 5 and 8 the lanes ahead of
+        // the misaligned packet and slice
+        const bool add = (k == 3)
+                      || (k == 5 && lane < VX_CFG_NUM_LSU_LANES)
+                      || (k == 8 && lane < VX_CFG_SIMD_WIDTH);
+        const uint32_t want = (k == last) ? 0x1ffu : amo_mis_word(h, k) + (add ? 1u : 0u);
+        if (shared[h * (AMO_MIS_BYTES / 4) + k] != want && errors++ < 4) {
+          std::cout << "  hart " << h << " word " << k << "=0x" << std::hex
+                    << shared[h * (AMO_MIS_BYTES / 4) + k] << " expected=0x" << want
+                    << std::dec << std::endl;
+        }
+      }
+    }
+    return errors;
+  }
+
+private:
+  uint32_t num_threads_;
+};
+
+
 inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   // Test_ATOMIC_CRITICAL needs to know VX_CFG_NUM_THREADS to compute the
   // expected count; query it from the device caps.
@@ -594,9 +752,14 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   // this instruction exists to replace and which does not survive contention.
   add_test(new Test_CAS_LADDER(this));
   add_test(new Test_CAS_LMEM(this));
+  add_test(new Test_CAS_COUNTER(this));
+  add_test(new Test_CAS_COUNTER_LMEM(this));
 #endif
   add_test(new Test_LRSC_HART_ISOLATION(this, "lrsc_hart_isolation", (uint32_t)num_threads, false));
   add_test(new Test_LRSC_HART_ISOLATION(this, "lrsc_hart_isolation_lmem", (uint32_t)num_threads, true));
+  add_test(new Test_AMOADD_SCATTER(this));
+  add_test(new Test_AMO_LINE_BURST(this));
+  add_test(new Test_AMO_MISALIGNED(this, (uint32_t)num_threads));
 }
 
 inline TestSuite::~TestSuite() {

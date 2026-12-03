@@ -60,7 +60,7 @@ public:
   static uint32_t mul_passes(const instr_trace_t *trace);
 
   // Resolved branch of a stalled warp, registered toward the scheduler.
-  SimPortOut<uint32_t> branch_ctl_out;
+  SimPortOut<BranchCtl> branch_ctl_out;
   // Full bandwidth: the dispatch queue feeds the unit directly, so an op
   // returns its issue credit as the unit accepts it.
   SimPortOut<instr_trace_t*> ReleaseOut;
@@ -68,11 +68,18 @@ public:
   void on_reset();
   bool issue(uint32_t b, instr_trace_t*& trace);
 
+  // Branches resolved, for the core's perf counters; kept across resets.
+  uint64_t branches() const { return branches_; }
+
 private:
   // Per-unit functional execution. Called only from this unit's tick().
-  // Reads operands from trace->src_data, populates trace->dst_data,
-  // mutates warp.PC for branches.
-  void execute(instr_trace_t* trace);
+  // Reads operands from trace->src_data, populates trace->dst_data, and
+  // for a branch, fills branch_ctl_ with its outcome.
+  void execute(uint32_t b, instr_trace_t* trace);
+
+  // The outcome of the branch execute() last resolved.
+  BranchCtl branch_ctl_;
+  uint64_t branches_ = 0;
 
   uint32_t latency_of(const instr_trace_t* trace) const;
 
@@ -92,6 +99,11 @@ private:
   // Per block: the first cycle the output is free after the results already
   // gone from out_ready_.
   std::array<uint64_t, VX_CFG_NUM_ALU_BLOCKS> out_free_{};
+
+  // Per block: an atomic's alignment check found a misaligned lane in an
+  // earlier packet of the instruction; its packets reach the block back to
+  // back, and the last one resolves the check.
+  std::array<bool, VX_CFG_NUM_ALU_BLOCKS> chk_mis_{};
 };
 
 }

@@ -22,12 +22,14 @@
 namespace {
 
 constexpr int64_t CAUSE_ILLEGAL_INSTR = 2;
+constexpr int64_t CAUSE_ECALL_MMODE   = 11;
 constexpr uint64_t MSTATUS_FS_SHIFT = 13;
 constexpr uint64_t FS_INITIAL = 1, FS_DIRTY = 3;
 
 const char* probe_names[] = {
   "fadd.s with FS=Off", "flw with FS=Off", "csrr fflags with FS=Off", "fmv.x.w with FS=Off",
   "branch funct3=2", "branch funct3=3", "reserved SYSTEM", "SYSTEM funct3=4", "wfi",
+  "ecall after csrw mcause",
 };
 
 } // namespace
@@ -83,7 +85,9 @@ int main(int argc, char** argv) {
   int errors = 0;
   for (int i = 0; i < NUM_PROBES; ++i) {
     const probe_t& p = out.probes[i];
-    int64_t expected = (i == PROBE_WFI) ? -1 : CAUSE_ILLEGAL_INSTR;
+    int64_t expected = (i == PROBE_WFI) ? -1
+                     : (i == PROBE_ECALL_MCAUSE) ? CAUSE_ECALL_MMODE
+                     : CAUSE_ILLEGAL_INSTR;
     int64_t expected_offset = (i == PROBE_WFI) ? -1 : 0;
     if (p.cause != expected || p.epc_offset != expected_offset) {
       std::printf("*** %s: expected mcause %lld, mepc offset %lld; actual mcause %lld, mepc offset %lld\n",

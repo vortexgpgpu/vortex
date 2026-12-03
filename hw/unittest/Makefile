@@ -170,11 +170,28 @@ run:
 	$(MAKE) -C mem_req_pending run
 	$(MAKE) -C cache_init_eq run
 
+# Command processor blocks only — executed (not just built) so CI gates the CP.
+run-cp:
+	$(MAKE) -C cp_arbiter run
+	$(MAKE) -C cp_engine run
+	$(MAKE) -C cp_launch run
+	$(MAKE) -C cp_dcr_proxy run
+	$(MAKE) -C cp_unpack run
+	$(MAKE) -C cp_axil_regfile run
+	$(MAKE) -C cp_axi_path run
+	$(MAKE) -C cp_dma run
+	$(MAKE) -C cp_core run
+
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
 	$(MAKE) -C fma_unit run
 	$(MAKE) -C fdiv_unit run
 	$(MAKE) -C fsqrt_unit run
+	$(MAKE) -C fdiv_unit clean
+	$(MAKE) -C fdiv_unit run LATENCY=31 SPLIT=1
+	$(MAKE) -C fdiv_unit clean
+	$(MAKE) -C fsqrt_unit clean
+	$(MAKE) -C fsqrt_unit run LATENCY=31 SPLIT=1
 	$(MAKE) -C fsqrt_unit clean
 	$(MAKE) -C fsqrt_unit run FLEN=64 LATENCY=32
 	$(MAKE) -C fsqrt_unit clean
@@ -183,6 +200,19 @@ run-fpu:
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C fdivsqrt_unit run FLEN=64 LATENCY=32
 	$(MAKE) -C fdivsqrt_unit clean
+
+# CTA dispatch, its warp lane records checked: compute launches, then compute
+# and lane-payload launches interleaved and back to back at 16 threads (a
+# 15-stage thread-index pipeline), from a generic launch master, on one launch
+# lane and on two.
+run-cta-dispatcher:
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
+	$(MAKE) -C cta_dispatcher clean
 
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:

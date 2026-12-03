@@ -19,6 +19,8 @@
 
 namespace vortex {
 
+class CsrUnit;
+
 class FpuUnit : public FuncUnit<FpuUnit, VX_CFG_NUM_FPU_BLOCKS> {
 public:
   FpuUnit(const SimContext& ctx, const char* name, Core*);
@@ -44,13 +46,21 @@ public:
   // returns its issue credit as the unit accepts it.
   SimPortOut<instr_trace_t*> ReleaseOut;
 
+  // The exception flags of each result, toward the warp's fcsr.
+  SimPortOut<FpuCsrWrite> fflags_out;
+
+  // The CSR unit, whose frm the dynamic rounding mode reads. Set at
+  // elaboration.
+  void set_csr_unit(const CsrUnit *csr_unit) { csr_unit_ = csr_unit; }
+
   void on_reset();
   void on_tick();
   bool busy() const;
 
 private:
-  // Per-unit functional execution. Called only from this unit's tick().
-  void execute(instr_trace_t* trace);
+  // Per-unit functional execution, returning the exception flags the result
+  // raised. Called only from this unit's tick().
+  uint32_t execute(instr_trace_t *trace);
 
   uint32_t latency_of(const instr_trace_t* trace) const;
 
@@ -59,6 +69,8 @@ private:
 
   // Per block: batches of the FP64 operation at the input head still to issue.
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> fp64_batches_{};
+  // the flags of the FP64 operation whose batches are issuing
+  std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> fp64_fflags_{};
 
   // Per block: the narrow FP64 datapath's two-entry input buffer, an output
   // register the datapath reads and a skid slot that fills while the head
@@ -66,6 +78,7 @@ private:
   struct Fp64Batch {
     instr_trace_t *trace;
     bool last;
+    uint32_t fflags; // the operation's exception flags, reported with its result
   };
   struct Fp64Input {
     std::optional<Fp64Batch> head;
@@ -98,10 +111,12 @@ private:
   struct Result {
     uint64_t       ready; // cycle it reaches the response arbiter
     instr_trace_t* trace;
+    uint32_t fflags;
   };
   std::array<std::array<std::deque<Result>, kNumPipes>, VX_CFG_NUM_FPU_BLOCKS> results_;
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> num_results_{};
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> rsp_grant_{};
+  const CsrUnit *csr_unit_ = nullptr;
 };
 
 }

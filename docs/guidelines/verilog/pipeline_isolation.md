@@ -22,7 +22,9 @@ Hardware extensions and fixes therefore attach at the pipeline's extension point
 | commit | `VX_commit`, `VX_commit_slice` | the commit path in `core.*` |
 | slice wiring | `VX_frontend_slice`, `VX_frontend_xbar`, `VX_compute_slice`, `VX_backend_slice` | `core.*` |
 
-The interfaces between these stages (`VX_schedule_if`, `VX_dispatch_if`, `VX_commit_if`, the `*_sched_if` family) and the packets they carry in `VX_gpu_pkg` are part of the shared pipeline.
+The interfaces between these stages (`VX_schedule_if`, `VX_dispatch_if`, `VX_commit_if`, the `*_sched_if` family) and the packets they carry in `VX_gpu_pkg` are part of the shared pipeline, including the packet-contiguity contract: an execution unit's dispatch port receives an instruction's packets back to back ([microarchitecture.md](../../designs/microarchitecture.md#vortex-pipelinedatapath)).
+
+[`ci/check_pipeline_isolation.sh`](../../../ci/check_pipeline_isolation.sh) lists every extension knob (`VX_CFG_EXT_*_ENABLE`, `VX_CFG_TCU_*_ENABLE`, and every flag `VX_define.vh` derives from them) that appears in these RTL files and SimX models, and fails when one appears in a file that has none; the files that still name knobs are listed in its `PENDING` and leave it once clean, and a derived flag approved as an extension hook under V-ISO-6 is listed in its `HOOKS` with the stages that carry it.
 
 The units every configuration shares behind dispatch (ALU, FPU, LSU, SFU, CSR, warp control, the caches and the memory interconnect) are **shared units**. An extension uses their existing ports. A change to a shared unit made for an extension follows the same rules as a change to a shared stage.
 
@@ -32,7 +34,7 @@ Attach new hardware here, in this order of preference:
 
 1. **An execution unit behind dispatch.** The unit lives in its own directory, is instantiated in `VX_execute_slice`, takes `VX_dispatch_if` and returns its results through commit.
 2. **Decode.** `VX_decode` recognises the instruction and selects the execution unit and its `op_args`.
-3. **The uop sequencer.** `VX_uop_sequencer` and its generators (`VX_uop_*`) expand one instruction into several uops.
+3. **The uop sequencer.** `VX_uop_sequencer` and its generators (`VX_uop_*`) expand one instruction into several uops. A generator talks to issue only through each uop's `fu_lock`/`fu_unlock` hint (`uop_hint_continue` in `VX_gpu_pkg`): `10` acquires the FU lock, `01` releases it, `11` is a lone uop, and `00` continues a sequence, holding the lock while its warp owns it and otherwise yielding the next issue cycle to another continuing warp. Reuse it rather than add a field to the issue packet.
 4. **The existing scheduler hooks.** Warp control through the SFU path (`sched_wctl_t`), traps through the branch port (`is_trap`), and warp release through `VX_sched_unlock_if`. Reuse these; do not add another port beside them.
 5. **Memory.** Through the LSU, or through the unit's own port on the existing arbiters and crossbars.
 

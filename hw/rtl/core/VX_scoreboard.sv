@@ -134,14 +134,15 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // holder is requested while it holds the lock.
     reg [PER_ISSUE_WARPS-1:0] fu_locked;
 
-`ifdef EXT_LDST_ANY_ENABLE
-    // A warp that issues a yielding uop while another warp also requests with
-    // one sits out the next cycle, so the greedy arbiter moves on as it does
-    // between scalar instructions that arrive one per fetch.
+`ifdef UOP_ISSUE_YIELD_ENABLE
+    // A warp that issues an unlocked continuing uop while another warp also
+    // requests with one sits out the next cycle, so the greedy arbiter moves on
+    // as it does between scalar instructions that arrive one per fetch. Under
+    // the FU lock only its holder requests, so a locked sequence never yields.
     reg [PER_ISSUE_WARPS-1:0] yield_r;
     wire [PER_ISSUE_WARPS-1:0] staging_yield_vec;
     for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_staging_yield
-        assign staging_yield_vec[w] = staging_if[w].data.issue_yield;
+        assign staging_yield_vec[w] = uop_hint_continue(staging_if[w].data.fu_lock, staging_if[w].data.fu_unlock);
     end
     wire [PER_ISSUE_WARPS-1:0] yield_reqs = arb_valid_in & staging_yield_vec;
     wire [PER_ISSUE_WARPS-1:0] req_below;
@@ -242,6 +243,10 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire issue_fu_lock   = staging_fu_lock_vec[arb_index];
     wire issue_fu_unlock = staging_fu_unlock_vec[arb_index];
 
+    `RUNTIME_ASSERT(~(issue_fire && uop_hint_continue(issue_fu_lock, issue_fu_unlock))
+                 || (fu_locked == '1) || (fu_locked == arb_onehot),
+        ("%t: *** %s continuing uop of a warp that does not hold the FU lock: wis=%0d", $time, INSTANCE_ID, arb_index))
+
     always @(posedge clk) begin
         if (reset) begin
             fu_locked <= '1;
@@ -254,7 +259,7 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
         end
     end
 
-`ifdef EXT_LDST_ANY_ENABLE
+`ifdef UOP_ISSUE_YIELD_ENABLE
     always @(posedge clk) begin
         if (reset) begin
             yield_r <= '0;

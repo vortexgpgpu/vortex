@@ -55,9 +55,9 @@ typedef struct packed {
 // recomputes them from the primitive edges and its own pixel.
 
 // ── stamp delivery on the KMU launch bus ─────────────────────────────────
-// A fragment launch is a single kmu_req_t beat carrying the wave's stamps. A quad's
-// stamp is striped across the quad's four lanes rather than replicated, which is what
-// keeps the whole wave inside the header.
+// A fragment launch's payload beat carries the wave's stamps as lane launch words. A
+// quad's stamp is striped across the quad's four lanes rather than replicated, so a
+// lane word is a quarter of a stamp.
 localparam RASTER_STAMP_BITS = $bits(raster_stamp_t);
 
 // Cores a fragment launch may be placed on. Fragment work is bin->core affine,

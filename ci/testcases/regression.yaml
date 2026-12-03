@@ -18,6 +18,17 @@ tests:
   - rtlsim
   dir: tests/regression
   target: run-{driver}
+- id: trap-simd
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_order
+  xlen:
+  - 32
+  configs: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
+  shape:
+    threads: 8
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own
@@ -454,6 +465,71 @@ tests:
   app: bar_slot_phase
   shape:
     warps: 2
+# A CTA barrier orders the workgroup's memory: 32 warps of 4 threads are two
+# LSU blocks, and after each barrier a thread reads the word a thread on the
+# other block stored before it, with stores to other lines queued ahead.
+- id: bar-vis
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -r64 -j4
+- id: bar-vis-shared
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -r64 -s -j4
+- id: bar-vis-bank
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -m1 -r64 -j16
+# A barrier orders workgroup memory against the local memory's inputs: stores
+# of a pass per lane wait there for the write engine while the read engine is
+# busy, and a read issued after the barrier must not be taken ahead of them.
+# The functional kernel's unbounded channels let them queue at the inputs.
+- id: bar-vis-lmem-input
+  via: blackbox
+  drivers:
+  - simx
+  app: bar_vis
+  configs: -DSIMX_FUNCTIONAL
+  shape:
+    warps: 32
+    threads: 32
+  args: -m2 -r64 -b512
+- id: bar-vis-lmem-input-timed
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -m2 -r64
+- id: model_parity-bar-vis
+  check: model_parity
+  via: blackbox
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -r256 -j4
 - id: vecadd-1
   via: blackbox
   drivers:
@@ -484,6 +560,14 @@ tests:
   drivers:
   - rtlsim
   app: single_cta
+# Command-processor indirect launch through the RTL command processor (the
+# xrt path runs VX_cp_core; simx/rtlsim run its C++ model, covered by isa-*).
+- id: indirect-xrt
+  via: blackbox
+  drivers:
+  - xrt
+  app: indirect
+  args: -n1024
 - id: module_reload-1
   via: blackbox
   drivers:

@@ -13,7 +13,7 @@
 
 `include "VX_define.vh"
 
-// NUM_LANES launch lanes, as the scheduler instantiates it (one per fetch slot).
+// The dispatcher with one launch lane per fetch slot, as the core builds it.
 module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     parameter NUM_LANES = `VX_CFG_FETCH_WIDTH
 ) (
@@ -42,20 +42,30 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     input  wire [CTA_TID_WIDTH-1:0]     in_warp_step_z,
     input  wire [7:0]                   in_ctx_id,
 
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    // a header with a lane payload, and the payload beat that follows it
+    input  wire                         in_has_payload,
+    input  wire                         in_payload_beat,
+    input  wire [`VX_CFG_NUM_THREADS-1:0][KMU_LANE_PAYLOAD_BITS-1:0] in_payload,
+`endif
+
     input  wire [`VX_CFG_NUM_WARPS-1:0]        active_warps,
     input  wire                         warp_done,
     input  wire [NW_WIDTH-1:0]          warp_done_wid,
 
-    // Outputs: the warps launched, one per lane
+    // Outputs: the warps launched, one per launch lane
     output wire [NUM_LANES-1:0]         cta_fire,
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] cta_wid,
     output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0] cta_tmask,
     output wire [NUM_LANES-1:0]         cta_init,
-    // each lane's warp record (rank and thread indices), written TID_STAGES later
+
+    // The warp lane records as they are written, per launch lane: the warp's
+    // CTA rank and each lane's launch word (its thread indices {z, y, x}, or a
+    // lane payload word)
     output wire [NUM_LANES-1:0]         rec_write,
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] rec_wid,
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] rec_rank,
-    output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0][CTA_TID_LANE_BITS-1:0] rec_tid,
+    output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0][LANE_LAUNCH_BITS-1:0] rec_lane,
     output wire                         busy
 );
 
@@ -76,35 +86,42 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     kmu_req_t kmu_req;
     always_comb begin
         kmu_req = '0;
-        kmu_req.kind              = KMU_KIND_COMPUTE;
         kmu_req.PC                = in_PC;
         kmu_req.entry             = in_PC;
         kmu_req.param             = in_param;
         kmu_req.ctx_id            = in_ctx_id;
         kmu_req.aligned_lmem_size = aligned_lmem_size_w;
         kmu_req.lmem_slots        = lmem_slots_fit(aligned_lmem_size_w);
-        kmu_req.args.compute.grid_dim[0]  = in_grid_dim_x;
-        kmu_req.args.compute.grid_dim[1]  = in_grid_dim_y;
-        kmu_req.args.compute.grid_dim[2]  = in_grid_dim_z;
-        kmu_req.args.compute.block_idx[0] = in_block_idx_x;
-        kmu_req.args.compute.block_idx[1] = in_block_idx_y;
-        kmu_req.args.compute.block_idx[2] = in_block_idx_z;
-        kmu_req.args.compute.block_dim[0] = in_block_dim_x;
-        kmu_req.args.compute.block_dim[1] = in_block_dim_y;
-        kmu_req.args.compute.block_dim[2] = in_block_dim_z;
-        kmu_req.args.compute.block_size   = in_block_size;
-        kmu_req.args.compute.warp_step[0] = in_warp_step_x;
-        kmu_req.args.compute.warp_step[1] = in_warp_step_y;
-        kmu_req.args.compute.warp_step[2] = in_warp_step_z;
-        kmu_req.args.compute.cluster_size = (NW_WIDTH+1)'(1);
-        kmu_req.args.compute.is_first_of_cluster = 1'b1;
+        kmu_req.args.grid_dim[0]  = in_grid_dim_x;
+        kmu_req.args.grid_dim[1]  = in_grid_dim_y;
+        kmu_req.args.grid_dim[2]  = in_grid_dim_z;
+        kmu_req.args.block_idx[0] = in_block_idx_x;
+        kmu_req.args.block_idx[1] = in_block_idx_y;
+        kmu_req.args.block_idx[2] = in_block_idx_z;
+        kmu_req.args.block_dim[0] = in_block_dim_x;
+        kmu_req.args.block_dim[1] = in_block_dim_y;
+        kmu_req.args.block_dim[2] = in_block_dim_z;
+        kmu_req.args.block_size   = in_block_size;
+        kmu_req.args.warp_step[0] = in_warp_step_x;
+        kmu_req.args.warp_step[1] = in_warp_step_y;
+        kmu_req.args.warp_step[2] = in_warp_step_z;
+        kmu_req.args.cluster_size = (NW_WIDTH+1)'(1);
+        kmu_req.args.is_first_of_cluster = 1'b1;
+    `ifdef KMU_LANE_PAYLOAD_ENABLE
+        kmu_req.has_lane_payload  = in_has_payload;
+    `endif
     end
 
     assign kmu_bus.valid = task_in_valid;
     assign kmu_bus.kind  = KMU_KIND_COMPUTE;
-    assign kmu_bus.eop   = 1'b1;
     assign kmu_bus.dest  = '0;
-    assign kmu_bus.data  = kmu_req;
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    assign kmu_bus.eop   = in_payload_beat || ~in_has_payload;
+    assign kmu_bus.data  = in_payload_beat ? KMU_DATAW'(in_payload) : KMU_DATAW'(kmu_req);
+`else
+    assign kmu_bus.eop   = 1'b1;
+    assign kmu_bus.data  = KMU_DATAW'(kmu_req);
+`endif
     assign task_in_ready = kmu_bus.ready;
     `UNUSED_VAR (in_cta_id)
 
@@ -124,9 +141,7 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
         assign rec_write[l] = cta_lane_bcast[l].warp_write;
         assign rec_wid[l]   = cta_lane_bcast[l].warp_waddr;
         assign rec_rank[l]  = cta_lane_bcast[l].warp_wdata.cta_rank;
-        for (genvar i = 0; i < `VX_CFG_NUM_THREADS; ++i) begin : g_tid
-            assign rec_tid[l][i] = CTA_TID_LANE_BITS'(cta_lane_bcast[l].warp_wdata.lane_launch[i]);
-        end
+        assign rec_lane[l]  = cta_lane_bcast[l].warp_wdata.lane_launch;
         `UNUSED_VAR ({cta_lane_bcast[l].id_write, cta_lane_bcast[l].id_wid, cta_lane_bcast[l].id_cta})
     end
 

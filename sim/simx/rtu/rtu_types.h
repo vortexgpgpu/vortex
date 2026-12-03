@@ -62,9 +62,6 @@ struct RtuReq {
   uint32_t tag  = 0;
   uint64_t tmask_bits = 0;
 
-  // Async pool: pre-allocated slot index for TRACE_NEW.
-  uint32_t slot_idx = 0;
-
   // Per-lane ray descriptor snapshot (TRACE_NEW only).
   std::array<uint64_t, VX_CFG_NUM_THREADS> scene_root = {};
   std::array<float,    VX_CFG_NUM_THREADS> origin_x   = {};
@@ -89,13 +86,6 @@ struct RtuReq {
   // The intersection shader's hitAttribute, carried by the same verdict. Like
   // cb_hit_t it is committed only when the shader ACCEPTs.
   std::array<uint32_t, VX_CFG_NUM_THREADS> cb_attr    = {};
-
-  // Per-lane RtuCore slot handle (CB_ACTION only) — read from the kernel's
-  // VX_RT_CB_HANDLE slot at vx_rt_cb_ret time. Same-warp reformation may
-  // batch lanes from MULTIPLE slots into one virtual warp at CB_YIELD, so
-  // the action packet routes per-lane back to the originating slot rather
-  // than rely on a single warp-scoped slot id.
-  std::array<uint32_t, VX_CFG_NUM_THREADS> cb_handle  = {};
 
   // SimX-only: routing back to per-core SfuUnit writeback.
   instr_trace_t* trace    = nullptr;
@@ -151,28 +141,30 @@ struct RtuRsp {
 
   // CB_YIELD only — yielding-lane mask + per-lane callback metadata.
   uint64_t cb_active_mask = 0;
-  std::array<uint32_t, VX_CFG_NUM_THREADS> cb_type    = {};
-  std::array<uint32_t, VX_CFG_NUM_THREADS> cb_handle  = {};
+  std::array<uint32_t, VX_CFG_NUM_THREADS> cb_type = {};
   std::array<uint32_t, VX_CFG_NUM_THREADS> cb_sbt_idx = {};
 
   instr_trace_t* trace    = nullptr;
   uint32_t       block_id = 0;
-  uint32_t       warp_id  = 0;
-  // TERMINAL response carries the slot_idx so SfuUnit can look up
-  // parked vx_rt_wait traces in wait_parked_ keyed by slot.
-  uint32_t       slot_idx = 0;
+  uint32_t warp_id = 0;
 
   RtuRsp() = default;
   // A lane without a hit reads back its own ray: t = t_max (the committed t a
   // ray query reports with no hit, as the Vulkan reference does) and the world
   // ray as its object ray.
-  RtuRsp(const RtuReq& req)
-    : uuid(req.uuid), tag(req.tag),
-      hit_t(req.tmax),
-      obj_o_x(req.origin_x), obj_o_y(req.origin_y), obj_o_z(req.origin_z),
-      obj_d_x(req.dir_x), obj_d_y(req.dir_y), obj_d_z(req.dir_z),
-      trace(req.trace), block_id(req.block_id), warp_id(req.warp_id),
-      slot_idx(req.slot_idx) {}
+  RtuRsp(const RtuReq &req)
+      : uuid(req.uuid)
+      , tag(req.tag)
+      , hit_t(req.tmax)
+      , obj_o_x(req.origin_x)
+      , obj_o_y(req.origin_y)
+      , obj_o_z(req.origin_z)
+      , obj_d_x(req.dir_x)
+      , obj_d_y(req.dir_y)
+      , obj_d_z(req.dir_z)
+      , trace(req.trace)
+      , block_id(req.block_id)
+      , warp_id(req.warp_id) {}
 
   friend std::ostream& operator<<(std::ostream& os, const RtuRsp& rsp) {
     os << (rsp.kind == RtuRspKind::TERMINAL ? "DONE" : "CB_YIELD")
@@ -237,140 +229,153 @@ constexpr uint32_t kRtuSceneKindBvh6    = 3;
   constexpr uint32_t kRtuConfiguredKind = kRtuSceneKindBvh4;
 #endif
 
-// The context array: concurrent ray traversals. One context is one ray's live
-// BVH walk — its stack, its fetch buffer, its hit record. Decoupled from the
-// SIMD width, but never below it: a full-width trace must be able to bind all
-// its lanes at once or it could never start (see the all-or-nothing rule in
-// RtuCore::promote_slots).
-static_assert(VX_CFG_RTU_NUM_CTX >= VX_CFG_NUM_THREADS,
-              "RTU_NUM_CTX must cover a full-width trace");
+    // The context array: concurrent ray traversals. One context is one ray's live
+    // BVH walk — its stack, its fetch buffer, its hit record. A slot owns one
+    // context per lane, as in the RTL.
+    static_assert(VX_CFG_RTU_NUM_CTX == VX_CFG_RTU_NUM_SLOTS * VX_CFG_NUM_THREADS,
+                  "RTU_NUM_CTX must equal RTU_NUM_SLOTS * NUM_THREADS: a slot owns its contexts");
 
-// The slot pool: resident traces. A slot stages one trace's rays, its control
-// state and its result record, from issue to terminal record. Slots partition
-// statically across the cores one RTU serves, so a core with zero slots could
-// never issue a trace at all.
+    // The MSHR file that would merge duplicate in-flight node fetches onto one
+    // entry. It is not implemented: a fetch is one request per context, with
+    // per-context tags. Refuse a non-zero depth rather than model a table no
+    // configuration can select, which is how the two descriptions drift apart.
+    static_assert(VX_CFG_RTU_MERGE_DEPTH == 0,
+                  "node-fetch merging is not implemented");
 
-// The MSHR file that would merge duplicate in-flight node fetches onto one
-// entry. It is not implemented: a fetch is one request per context, with
-// per-context tags. Refuse a non-zero depth rather than model a table no
-// configuration can select, which is how the two descriptions drift apart.
-static_assert(VX_CFG_RTU_MERGE_DEPTH == 0,
-              "node-fetch merging is not implemented");
+    static_assert(!VX_CFG_EXT_RTU_ENABLED || (VX_CFG_SOCKET_SIZE % VX_CFG_NUM_RTU_CORES == 0),
+                  "SOCKET_SIZE must be a multiple of NUM_RTU_CORES");
 
-// Cores served by one RTU, and the per-core slot partition.
-constexpr uint32_t kRtuCoresPerRtu = VX_CFG_SOCKET_SIZE / VX_CFG_NUM_RTU_CORES;
-static_assert(!VX_CFG_EXT_RTU_ENABLED || (kRtuCoresPerRtu * VX_CFG_NUM_RTU_CORES == VX_CFG_SOCKET_SIZE),
-              "SOCKET_SIZE must be a multiple of NUM_RTU_CORES");
-constexpr uint32_t kRtuSlotsPerCore = VX_CFG_RTU_NUM_SLOTS / kRtuCoresPerRtu;
-static_assert(kRtuSlotsPerCore >= 1,
-              "a core with no slot of its own could never issue a trace");
+    // Staging: one entry per {src, wid}, src being the core's input on the RTU bus.
+    // The bus arbiter appends src to a request's tag (its low kRtuSrcBits bits).
+    constexpr uint32_t kRtuSrcBits = log2ceil(VX_CFG_SOCKET_SIZE);
+    constexpr uint32_t kRtuNumStg = VX_CFG_SOCKET_SIZE * VX_CFG_NUM_WARPS;
 
-// The traversal front end is one shared machine — select a runnable context,
-// then execute one step of it — serving the WHOLE context array, so the RTU
-// advances one context by one FSM state at a time however many contexts it
-// holds. That serialisation, not the PE arrays, is what a traversal step costs,
-// and it is the ceiling every other knob is measured against.
-//
-// A step costs two cycles, except a step that reads the fetched node image: that
-// one pays a third to stage the image out of the node RAM before it can be
-// decoded. So a step's cost is kRtuPhasesPerStep, plus one if it reads the image.
-constexpr uint32_t kRtuPhasesPerStep  = 2;
-constexpr uint32_t kRtuPhasesImageAdd = 1;
+    inline uint32_t rtu_stg_index(uint32_t tag, uint32_t wid) {
+      return (tag & ((1u << kRtuSrcBits) - 1)) * VX_CFG_NUM_WARPS + wid;
+    }
 
-// FSM states one traversal step costs, counted off the scheduler's own state
-// list. An internal node runs REQ / RSP / DISPATCH / WAIT / PUSH / POP plus one
-// FEED per child streamed to the box PE; a triangle leaf runs REQ / RSP /
-// DISPATCH / POP plus a FEED and a WAIT per triangle; an instance descent runs
-// the record fetch, the transform and the object-space reciprocal.
-constexpr uint32_t kRtuStatesPerNode = 6;
-constexpr uint32_t kRtuStatesPerBox  = 1;   // CS_FEED, one child per state
-constexpr uint32_t kRtuStatesPerLeaf = 4;
-constexpr uint32_t kRtuStatesPerTri  = 2;   // CS_TRI_FEED + CS_TRI_WAIT
-constexpr uint32_t kRtuStatesPerInst = 6;
-constexpr uint32_t kRtuStatesPerRay  = 3;   // CS_SETUP, CS_HDR_REQ, CS_HDR_WAIT
+    // The fill engine's cost per lane: an active lane reads its kRtuRayBeats ray
+    // words and launches on the cycle after the last read; a masked lane is skipped
+    // in one cycle.
+    constexpr uint32_t kRtuRayBeats = 8;
+    constexpr uint32_t kRtuFillActiveLane = kRtuRayBeats + 1;
+    constexpr uint32_t kRtuFillMaskedLane = 1;
 
-// Of those, the ones that decode the fetched image: the node/leaf response and
-// its dispatch, the instance record, and the scene header. The box feed, the
-// stack push/pop, the request states and the PE waits all run from state the
-// select already latched, so they never pay the staging cycle.
-constexpr uint32_t kRtuImageStatesPerNode = 2;   // RSP + DISPATCH
-constexpr uint32_t kRtuImageStatesPerBox  = 0;
-constexpr uint32_t kRtuImageStatesPerLeaf = 2;   // RSP + DISPATCH
-constexpr uint32_t kRtuImageStatesPerTri  = 0;
-constexpr uint32_t kRtuImageStatesPerInst = 1;   // instance record
-constexpr uint32_t kRtuImageStatesPerRay  = 1;   // scene header
+    // The record write-back walk, one window word per step, STATUS last. A step
+    // reads the word's rows and sends it: a hit-attribute word takes 3 cycles (5 in
+    // a candidate record, which reads its yield row and its hit row), an object-ray,
+    // sbt_idx or hitAttribute word 3, a payload, cb_type, cb_handle or STATUS word 2.
+    // The channel grant adds a cycle.
+    constexpr uint32_t kRtuPayloadWords = VX_CFG_XLEN / 32;
+    constexpr uint32_t kRtuWbTerminalCycles = 1 + 7 * 3 + 2 * kRtuPayloadWords + 3 + 2;
+    constexpr uint32_t kRtuWbCandidateCycles = 1 + 7 * 5 + 6 * 3 + 2 + 3 + 2 + 2 * kRtuPayloadWords + 3 + 2;
 
-// Per-ray setup span waited before traversal: the reciprocal (1/dir) pipeline
-// depth. Charged once per ray so the per-ray setup latency is accounted for
-// alongside the box/tri PE cycles.
-constexpr uint32_t kRtuSetupLatency = 17;   // reciprocal pipe depth
-constexpr uint32_t kRtuFdivLat      = 17;   // reciprocal pipe depth
-constexpr uint32_t kRtuLatencyFma   = 9;    // FMA pipe depth
-// Per-instance transform latency = 3 * FMA pipe depth = 27: three dependent
-// FMAs (VX_rtu_xform). Charged per TLAS instance descent in the SimX cost
-// model.
-constexpr uint32_t kRtuXformLatency = 27;   // 3 * FMA pipe depth
+    // The traversal front end is one shared machine — select a runnable context,
+    // then execute one step of it — serving the WHOLE context array, so the RTU
+    // advances one context by one FSM state at a time however many contexts it
+    // holds. That serialisation, not the PE arrays, is what a traversal step costs,
+    // and it is the ceiling every other knob is measured against.
+    //
+    // A step costs two cycles, except a step that reads the fetched node image: that
+    // one pays a third to stage the image out of the node RAM before it can be
+    // decoded. So a step's cost is kRtuPhasesPerStep, plus one if it reads the image.
+    constexpr uint32_t kRtuPhasesPerStep = 2;
+    constexpr uint32_t kRtuPhasesImageAdd = 1;
 
-// TLAS instance record (64 B). Lives inline after the scene header for
-// "TLAS + inline BLAS" layout.
-//   floats 0..11   = 3x4 affine transform (rows r0|r1|r2), world→object
-//   uint32 [48..52) = blas_byte_offset
-//   uint32 [52..56) = custom_id (Vulkan VK_INSTANCE_CUSTOM_INDEX_KHR)
-//   uint32 [56..60) = cull_mask (low byte = Vulkan instance mask;
-//                     walker skips the instance if
-//                     (instance_mask & ray.cull_mask) == 0). A 0 here
-//                     means "no ray hits this instance" per Vulkan,
-//                     so scene generators must set 0xff for the
-//                     no-culling default. Bits 15..8 carry the instance
-//                     flags byte (VkGeometryInstanceFlagBits); the low byte
-//                     alone gates culling.
-//   uint32 [60..64) = reserved
-constexpr uint32_t kRtuInstanceStride       = 64;
-constexpr uint32_t kRtuInstanceBlasOffOff   = 48;
-constexpr uint32_t kRtuInstanceCustomIdOff  = 52;
-constexpr uint32_t kRtuInstanceCullMaskOff  = 56;
+    // FSM states one traversal step costs, counted off the scheduler's own state
+    // list. An internal node runs REQ / RSP / DISPATCH / WAIT / PUSH / POP plus one
+    // FEED per child streamed to the box PE; a triangle leaf runs REQ / RSP /
+    // DISPATCH / POP plus a FEED and a WAIT per triangle; an instance descent runs
+    // the record fetch, the transform and the object-space reciprocal.
+    constexpr uint32_t kRtuStatesPerNode = 6;
+    constexpr uint32_t kRtuStatesPerBox = 1; // CS_FEED, one child per state
+    constexpr uint32_t kRtuStatesPerLeaf = 4;
+    constexpr uint32_t kRtuStatesPerTri = 2; // CS_TRI_FEED + CS_TRI_WAIT
+    constexpr uint32_t kRtuStatesPerInst = 6;
+    constexpr uint32_t kRtuStatesPerRay = 3; // CS_SETUP, CS_HDR_REQ, CS_HDR_WAIT
 
-// Layout guard: bind the flat-list TLAS byte offsets above to the CW-BVH
-// `VxBvhInstance` struct (rtu_bvh.h) so the two 64 B instance-record layouts —
-// selected at runtime by scene_kind (flat-list vs BVH4/6) — cannot silently
-// diverge (a change to one layout would compile clean and only surface as a
-// wrong-cull/instance-id bug on the other scene path).
-//   Shared prefix [0..56): MUST match (same stride, blas-offset, custom-id).
-static_assert(kRtuInstanceStride      == kVxBvhInstanceStride,   "flat/BVH instance stride diverged");
-static_assert(kRtuInstanceBlasOffOff  == kVxBvhInstanceBlasOff,  "flat/BVH BLAS-offset diverged");
-static_assert(kRtuInstanceCustomIdOff == kVxBvhInstanceCustomOff, "flat/BVH custom-id diverged");
-//   Tail [56..64): INTENTIONALLY divergent — flat cull_mask@56 (no instance_id);
-//   BVH instance_id@56 + cull_mask@60. Pin both ends so neither drifts unnoticed.
-static_assert(kRtuInstanceCullMaskOff == 56, "flat TLAS cull_mask offset drifted");
-static_assert(kVxBvhInstanceIdOff     == 56, "BVH instance_id offset drifted");
-static_assert(kVxBvhInstanceCullOff   == 60, "BVH cull_mask offset drifted");
+    // Of those, the ones that decode the fetched image: the node/leaf response and
+    // its dispatch, the instance record, and the scene header. The box feed, the
+    // stack push/pop, the request states and the PE waits all run from state the
+    // select already latched, so they never pay the staging cycle.
+    constexpr uint32_t kRtuImageStatesPerNode = 2; // RSP + DISPATCH
+    constexpr uint32_t kRtuImageStatesPerBox = 0;
+    constexpr uint32_t kRtuImageStatesPerLeaf = 2; // RSP + DISPATCH
+    constexpr uint32_t kRtuImageStatesPerTri = 0;
+    constexpr uint32_t kRtuImageStatesPerInst = 1; // instance record
+    constexpr uint32_t kRtuImageStatesPerRay = 1;  // scene header
 
-// VkGeometryInstanceFlagBits (low byte) packed into the reserved second byte
-// (bits 15..8) of the cull_mask word — cull_mask uses only its low byte. Kept
-// out of the cull-overlap test (which masks 0xff) and composed with the ray /
-// per-tri classifier by classify_tri_hit.
-constexpr uint32_t kRtuInstanceFlagsShift      = 8;    // within cull_mask word
-constexpr uint32_t kRtuInstanceFlagsMask       = 0xffu;
-constexpr uint32_t kRtuInstanceFlagTriCullDis  = 0x1u; // TRIANGLE_FACING_CULL_DISABLE
-constexpr uint32_t kRtuInstanceFlagTriFlip     = 0x2u; // TRIANGLE_FLIP_FACING
-constexpr uint32_t kRtuInstanceFlagForceOpaque = 0x4u; // FORCE_OPAQUE
-constexpr uint32_t kRtuInstanceFlagForceNoOpq  = 0x8u; // FORCE_NO_OPAQUE
+    // Per-ray setup span waited before traversal: the reciprocal (1/dir) pipeline
+    // depth. Charged once per ray so the per-ray setup latency is accounted for
+    // alongside the box/tri PE cycles.
+    constexpr uint32_t kRtuSetupLatency = 17; // reciprocal pipe depth
+    constexpr uint32_t kRtuFdivLat = 17;      // reciprocal pipe depth
+    constexpr uint32_t kRtuLatencyFma = 9;    // FMA pipe depth
+    // Per-instance transform latency = 3 * FMA pipe depth = 27: three dependent
+    // FMAs (VX_rtu_xform). Charged per TLAS instance descent in the SimX cost
+    // model.
+    constexpr uint32_t kRtuXformLatency = 27; // 3 * FMA pipe depth
 
-// Per-TLAS instance-count cap.
-constexpr uint32_t kRtuMaxInstancesPerTlas = 4;
+    // TLAS instance record (64 B). Lives inline after the scene header for
+    // "TLAS + inline BLAS" layout.
+    //   floats 0..11   = 3x4 affine transform (rows r0|r1|r2), world→object
+    //   uint32 [48..52) = blas_byte_offset
+    //   uint32 [52..56) = custom_id (Vulkan VK_INSTANCE_CUSTOM_INDEX_KHR)
+    //   uint32 [56..60) = cull_mask (low byte = Vulkan instance mask;
+    //                     walker skips the instance if
+    //                     (instance_mask & ray.cull_mask) == 0). A 0 here
+    //                     means "no ray hits this instance" per Vulkan,
+    //                     so scene generators must set 0xff for the
+    //                     no-culling default. Bits 15..8 carry the instance
+    //                     flags byte (VkGeometryInstanceFlagBits); the low byte
+    //                     alone gates culling.
+    //   uint32 [60..64) = reserved
+    constexpr uint32_t kRtuInstanceStride = 64;
+    constexpr uint32_t kRtuInstanceBlasOffOff = 48;
+    constexpr uint32_t kRtuInstanceCustomIdOff = 52;
+    constexpr uint32_t kRtuInstanceCullMaskOff = 56;
 
-// The scene is fetched on demand — one line at a time, as the walk discovers
-// it — so there is no whole-structure line budget to size. A malformed
-// acceleration structure is bounded by the walker's node-visit ceiling instead.
+    // Layout guard: bind the flat-list TLAS byte offsets above to the CW-BVH
+    // `VxBvhInstance` struct (rtu_bvh.h) so the two 64 B instance-record layouts —
+    // selected at runtime by scene_kind (flat-list vs BVH4/6) — cannot silently
+    // diverge (a change to one layout would compile clean and only surface as a
+    // wrong-cull/instance-id bug on the other scene path).
+    //   Shared prefix [0..56): MUST match (same stride, blas-offset, custom-id).
+    static_assert(kRtuInstanceStride == kVxBvhInstanceStride, "flat/BVH instance stride diverged");
+    static_assert(kRtuInstanceBlasOffOff == kVxBvhInstanceBlasOff, "flat/BVH BLAS-offset diverged");
+    static_assert(kRtuInstanceCustomIdOff == kVxBvhInstanceCustomOff, "flat/BVH custom-id diverged");
+    //   Tail [56..64): INTENTIONALLY divergent — flat cull_mask@56 (no instance_id);
+    //   BVH instance_id@56 + cull_mask@60. Pin both ends so neither drifts unnoticed.
+    static_assert(kRtuInstanceCullMaskOff == 56, "flat TLAS cull_mask offset drifted");
+    static_assert(kVxBvhInstanceIdOff == 56, "BVH instance_id offset drifted");
+    static_assert(kVxBvhInstanceCullOff == 60, "BVH cull_mask offset drifted");
 
-// ════════════════════════════════════════════════════════════════════
-// 3. Math primitives (intersection helpers in rtu_isect.{h,cpp} use these)
-// ════════════════════════════════════════════════════════════════════
+    // VkGeometryInstanceFlagBits (low byte) packed into the reserved second byte
+    // (bits 15..8) of the cull_mask word — cull_mask uses only its low byte. Kept
+    // out of the cull-overlap test (which masks 0xff) and composed with the ray /
+    // per-tri classifier by classify_tri_hit.
+    constexpr uint32_t kRtuInstanceFlagsShift = 8; // within cull_mask word
+    constexpr uint32_t kRtuInstanceFlagsMask = 0xffu;
+    constexpr uint32_t kRtuInstanceFlagTriCullDis = 0x1u;  // TRIANGLE_FACING_CULL_DISABLE
+    constexpr uint32_t kRtuInstanceFlagTriFlip = 0x2u;     // TRIANGLE_FLIP_FACING
+    constexpr uint32_t kRtuInstanceFlagForceOpaque = 0x4u; // FORCE_OPAQUE
+    constexpr uint32_t kRtuInstanceFlagForceNoOpq = 0x8u;  // FORCE_NO_OPAQUE
 
-struct Vec3 {
-  float x, y, z;
-  Vec3 operator-(const Vec3& o) const { return {x-o.x, y-o.y, z-o.z}; }
-};
+    // Per-TLAS instance-count cap.
+    constexpr uint32_t kRtuMaxInstancesPerTlas = 4;
+
+    // The scene is fetched on demand — one line at a time, as the walk discovers
+    // it — so there is no whole-structure line budget to size. A malformed
+    // acceleration structure is bounded by the walker's node-visit ceiling instead.
+
+    // ════════════════════════════════════════════════════════════════════
+    // 3. Math primitives (intersection helpers in rtu_isect.{h,cpp} use these)
+    // ════════════════════════════════════════════════════════════════════
+
+    struct Vec3 {
+      float x, y, z;
+      Vec3 operator-(const Vec3 &o) const { return {x - o.x, y - o.y, z - o.z}; }
+    };
 
 inline Vec3 cross(const Vec3& a, const Vec3& b) {
   return { a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x };
@@ -385,13 +390,12 @@ inline float dot(const Vec3& a, const Vec3& b) {
 // ════════════════════════════════════════════════════════════════════
 
 enum class SlotState : uint8_t {
-  RESERVED,         // claimed at trace issue; its rays have not arrived yet
-  READY,            // rays complete; waiting for contexts
-  WALKING,          // contexts bound; the rays are traversing
-  IN_QUEUE,         // yielded lanes queued for a callback; the slot stays here
-                    // until CB_ACTION drains every cb_pending lane
-  RESP,             // terminal record ready to emit
-  EMITTED           // TERMINAL sent; awaits free_slot()
+  FILL,     // claimed by the fill engine; its lanes are launching
+  READY,    // rays complete; waiting for contexts
+  WALKING,  // contexts bound; the rays are traversing
+  IN_QUEUE, // yielded lanes queued for a callback; the slot stays here
+            // until CB_ACTION drains every cb_pending lane
+  RESP      // terminal record to write; the slot frees with its STATUS
 };
 
 // One traversal context: the live BVH walk of a single ray. The scheduler binds
@@ -456,12 +460,11 @@ struct LaneState {
 
 struct Slot {
   bool      in_use = false;
-  SlotState state  = SlotState::RESERVED;
+  SlotState state = SlotState::FILL;
   RtuReq    req;
   std::array<LaneState, VX_CFG_NUM_THREADS> lanes = {};
-  // The core that owns this slot: slots partition per core, so the pool cannot
-  // hand one core's share to another.
-  uint32_t  core_id = 0;
+  // The staging entry the slot launched from: its {src, wid}.
+  uint32_t stg = 0;
   // Promote order. The scheduler runs the oldest READY slot first and lets no
   // younger slot bypass it, or a wide trace would starve behind narrow ones.
   uint64_t  age = 0;
@@ -515,12 +518,12 @@ struct Context {
   uint64_t chg_nodes = 0, chg_leaves = 0;
 };
 
-// Shader queue entry. One per yielded (slot, lane). The
-// reformation pass groups entries by (warp_id, sbt_idx) and dispatches
-// up to SIMD_WIDTH lanes per CB_YIELD.
+// Shader queue entry. One per yielded (slot, lane). The reformation pass
+// returns a slot's entries as one CB_YIELD, each lane with its own sbt_idx.
 struct QueueEntry {
   uint32_t slot_idx;
   uint32_t warp_id;
+  uint32_t tag; // the trace's bus tag: routes the candidate to its core
   uint8_t  lane;
   uint32_t sbt_idx;
   uint32_t cb_type;

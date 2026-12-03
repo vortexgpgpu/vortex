@@ -121,9 +121,11 @@ module VX_decode import
     wire is_csr_fflags = (u_12 == `VX_CSR_FFLAGS);
     wire is_csr_frm    = (u_12 == `VX_CSR_FRM);
     wire is_csr_fcsr   = (u_12 == `VX_CSR_FCSR);
-    // Trap CSRs that a trap or MRET reads when it executes in the ALU, while
-    // the CSR unit writes them: XREG_2 orders the two.
-    wire is_csr_trap   = (u_12 == `VX_CSR_MSTATUS) || (u_12 == `VX_CSR_MTVEC) || (u_12 == `VX_CSR_MEPC);
+    // Trap CSRs that a trap or MRET reads or writes when it executes in the
+    // ALU, while the CSR unit writes them: XREG_2 orders the two, so an older
+    // csrw mcause cannot land after a trap's cause.
+    wire is_csr_trap   = (u_12 == `VX_CSR_MSTATUS) || (u_12 == `VX_CSR_MTVEC) || (u_12 == `VX_CSR_MEPC)
+                      || (u_12 == `VX_CSR_MCAUSE);
     wire frm_is_dyn    = (funct3 == 3'b111);
     wire is_rd_zero    = (rd == 0);
     `UNUSED_VAR (frm_is_dyn)
@@ -512,6 +514,9 @@ module VX_decode import
                 op_args.lsu.amo_unsigned = amo_unsigned;
                 op_args.lsu.amo_aq   = instr[26];
                 op_args.lsu.amo_rl   = instr[25];
+                // The warp fetches on once the atomic's alignment check
+                // (VX_uop_amo) resolves through the branch port.
+                is_wstall = 1;
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
                 // LR has rs2=x0; the LSU just sees rs2_data=0 as rhs.
@@ -833,7 +838,6 @@ module VX_decode import
                                 op_type = INST_OP_BITS'(INST_SFU_BAR);
                                 op_args.wctl.is_sync_bar = 0;
                                 op_args.wctl.is_bar_arrive = ~is_rd_zero;
-                                is_wstall = is_rd_zero; // do not wati on arrival
                                 `USED_IREG (rd);
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);

@@ -18,18 +18,22 @@ VX_ISA_IMPL_ID   = 0
 # into them.
 [memmap]
 VX_MEM_USER_BASE_ADDR       = "expr: 0x0000000000010000 if ($XLEN == 64) else 0x00010000"
-VX_MEM_STACK_LOG2_SIZE      = 13
-# The stack window's top is aligned to max(256 KB, NUM_THREADS stacks): the
-# 256 KB-aligned top, rounded down to a whole group of NUM_THREADS stacks. The
+# 16 KiB per thread: a kernel's deepest call chain (register spills across an
+# unrolled loop of calls into the SW sampler) can need more than 8 KiB, and a
+# frame past its stack corrupts the neighbouring thread's.
+VX_MEM_STACK_LOG2_SIZE      = 14
+# The stack window's top is aligned to max(512 KB, NUM_THREADS stacks): the
+# 512 KB-aligned top, rounded down to a whole group of NUM_THREADS stacks. The
 # window then lies on whole groups and the stack interleave is a pure bit
 # permutation. The local memory window starts at the same address and runs to
 # the next such boundary, which bounds its capacity.
 # The stacks grow down, one per hardware thread, so their window's size follows
 # the machine while the apertures above it stay fixed: at XLEN 64 the window
 # sits above 4 GB, clear of the OM aperture and the page tables; at XLEN 32 it
-# sits directly below the OM aperture, its local memory window ending at the
-# aperture's base, so it grows into the user range and never into an aperture.
-stack_window_top            = "expr: 0x00000001FFFC0000 if ($XLEN == 64) else 0xDFFC0000"
+# sits below the OM aperture, its local memory window (up to 512 KB) ending at
+# or below the aperture's base, so it grows into the user range and never into
+# an aperture. The top is aligned to 512 KB (16 KB stacks).
+stack_window_top            = "expr: 0x00000001FFF80000 if ($XLEN == 64) else 0xDFF80000"
 VX_MEM_STACK_BASE_ADDR      = "expr: $stack_window_top - ($stack_window_top % ($VX_CFG_NUM_THREADS << $VX_MEM_STACK_LOG2_SIZE))"
 VX_MEM_LMEM_BASE_ADDR       = "expr: $VX_MEM_STACK_BASE_ADDR"
 VX_MEM_IO_BASE_ADDR         = "expr: 0x0000000000000040 if ($XLEN == 64) else 0x00000040"
@@ -80,6 +84,9 @@ VX_VM_PT_LEVEL       = "expr: 3 if ($XLEN == 64) else 2"
 VX_VM_PTE_SIZE       = "expr: 8 if ($XLEN == 64) else 4"
 VX_VM_PT_SIZE        = "expr: $VX_VM_PAGE_SIZE"
 VX_VM_PT_SIZE_LIMIT  = "expr: (1 << 25) if ($XLEN == 64) else (1 << 23)"
+# A leaf PTE with this RSW bit set is a null translation: the page is reserved
+# but unbound, so reads return 0 and writes are discarded (sparse residency).
+VX_VM_PTE_SPARSE_BIT = 8
 
 [dcr_base]
 VX_DCR_BASE_STATE_BEGIN = 0x000

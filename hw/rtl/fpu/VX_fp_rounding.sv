@@ -29,7 +29,7 @@ module VX_fp_rounding import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     output wire [DAT_WIDTH-1:0] abs_rounded_o, // absolute value without sign
     output wire                 sign_o,
     output wire                 exact_zero_o,            // output is an exact zero
-    output wire                 round_up_o               // abs_rounded_o = abs_value_i + 1
+    output wire                 round_up_o               // abs_rounded_o = abs_value_i + round_up_o
 );
 
     reg round_up;

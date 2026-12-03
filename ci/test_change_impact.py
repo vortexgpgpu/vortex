@@ -494,6 +494,21 @@ def test_simx_stage_model_change_is_r3(scratch):
     assert "pipeline-stage" in detectors(r)
 
 
+def test_simx_stage_assert_rename_is_not_r3(scratch):
+    repo, _ = scratch
+    before = SIMX.replace("  delay_ = 2;\n", "  __assert(delay_ < 8, \"delay\");\n  delay_ = 2;\n")
+    after = SIMX.replace("  delay_ = 2;\n", "  VX_ASSERT(delay_ < 8, \"delay\");\n  delay_ = 2;\n")
+    base = repo.commit({"sim/simx/scheduler.cpp": before}, "assert with the old macro")
+    head = repo.commit({"sim/simx/scheduler.cpp": after}, "rename the assert macro")
+    r = ci.Repo(repo.path)
+    try:
+        result = ci.classify(r, POLICY, base, head, "pull_request")
+    finally:
+        r.close()
+    assert "pipeline-stage" not in detectors(result)
+    assert "simx-rtl-lockstep" not in checks(result)
+
+
 def test_new_shared_stage_file_is_r3(scratch):
     r = run(scratch, {"hw/rtl/core/VX_ibuffer.sv": UNIT.replace("VX_unit", "VX_ibuffer")})
     assert "shared pipeline stage added" in contract(r, "pipeline-stage")

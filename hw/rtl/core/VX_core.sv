@@ -480,6 +480,7 @@ import VX_tcu_pkg::*;
                 .instret              (sched_instret),
                 .active_warps         (sched_active_warps),
                 .all_lsu_sched_empty  (lsu_sched_empty),
+                .all_lsu_store_empty  (lsu_store_empty),
                 .mmu_empty            (mmu_empty),
                 .cta_bcast            (cta_bcast),
             `ifdef VX_CFG_VM_ENABLE
@@ -535,7 +536,7 @@ import VX_tcu_pkg::*;
         VX_branch_ctl_if    branch_ctl_if[`VX_CFG_NUM_ALU_BLOCKS]();
         VX_warp_ctl_if      warp_ctl_if[`VX_CFG_NUM_SFU_BLOCKS]();
         VX_sched_csr_if     sched_csr_if[`VX_CFG_NUM_SFU_BLOCKS]();
-    `ifdef VX_CFG_EXT_RTU_ENABLE
+    `ifdef VX_SCHED_UNLOCK_ENABLE
         VX_sched_unlock_if  sched_unlock_if[`VX_CFG_NUM_SFU_BLOCKS]();
     `endif
         wire [`VX_CFG_ISSUE_WIDTH-1:0] issue_valid;
@@ -552,9 +553,9 @@ import VX_tcu_pkg::*;
         wire [FW-1:0][NPS-1:0][NW_WIDTH-1:0] fs_csr_rd_wid;
         sched_csr_rd_t [FW-1:0][NPS-1:0] fs_csr_rd;
         sched_csr_wr_t [FW-1:0][NPS-1:0] fs_csr_wr;
-    `ifdef VX_CFG_EXT_RTU_ENABLE
-        wire [FW-1:0][NPS-1:0] fs_rtu_unlock_valid;
-        wire [FW-1:0][NPS-1:0][NW_WIDTH-1:0] fs_rtu_unlock_wid;
+    `ifdef VX_SCHED_UNLOCK_ENABLE
+        wire [FW-1:0][NPS-1:0] fs_sched_unlock_valid;
+        wire [FW-1:0][NPS-1:0][NW_WIDTH-1:0] fs_sched_unlock_wid;
     `endif
         wire [FW-1:0][PER_FETCH_WARPS-1:0] fs_issued;
         wire [FW-1:0][PER_FETCH_WARPS-1:0] fs_committed;
@@ -572,13 +573,14 @@ import VX_tcu_pkg::*;
             .branch_ctl_if        (branch_ctl_if),
             .warp_ctl_if          (warp_ctl_if),
             .sched_csr_if         (sched_csr_if),
-        `ifdef VX_CFG_EXT_RTU_ENABLE
+        `ifdef VX_SCHED_UNLOCK_ENABLE
             .sched_unlock_if      (sched_unlock_if),
         `endif
             .cycles               (sched_cycles),
             .instret              (sched_instret),
             .active_warps         (sched_active_warps),
             .lsu_sched_empty      (lsu_sched_empty),
+            .lsu_store_empty      (lsu_store_empty),
             .mmu_empty            (mmu_empty),
         `ifdef VX_CFG_VM_ENABLE
             .satp                 (sched_satp),
@@ -596,9 +598,9 @@ import VX_tcu_pkg::*;
             .fs_dvstack_mscratch  (fs_dvstack_mscratch),
             .fs_csr_rd_wid        (fs_csr_rd_wid),
             .fs_csr_rd            (fs_csr_rd),
-        `ifdef VX_CFG_EXT_RTU_ENABLE
-            .fs_rtu_unlock_valid  (fs_rtu_unlock_valid),
-            .fs_rtu_unlock_wid    (fs_rtu_unlock_wid),
+        `ifdef VX_SCHED_UNLOCK_ENABLE
+            .fs_sched_unlock_valid (fs_sched_unlock_valid),
+            .fs_sched_unlock_wid   (fs_sched_unlock_wid),
         `endif
             .fs_csr_wr            (fs_csr_wr)
         );
@@ -645,9 +647,9 @@ import VX_tcu_pkg::*;
                 .csr_rd_wid        (fs_csr_rd_wid[f]),
                 .csr_rd            (fs_csr_rd[f]),
                 .csr_wr            (fs_csr_wr[f]),
-            `ifdef VX_CFG_EXT_RTU_ENABLE
-                .rtu_unlock_valid  (fs_rtu_unlock_valid[f]),
-                .rtu_unlock_wid    (fs_rtu_unlock_wid[f]),
+            `ifdef VX_SCHED_UNLOCK_ENABLE
+                .sched_unlock_valid (fs_sched_unlock_valid[f]),
+                .sched_unlock_wid   (fs_sched_unlock_wid[f]),
             `endif
                 .issued            (fs_issued[f]),
                 .committed         (fs_committed[f]),
@@ -709,7 +711,7 @@ import VX_tcu_pkg::*;
                     .branch_ctl_if        (branch_ctl_if[i]),
                     .warp_ctl_if          (warp_ctl_if[i]),
                     .sched_csr_if         (sched_csr_if[i]),
-                `ifdef VX_CFG_EXT_RTU_ENABLE
+                `ifdef VX_SCHED_UNLOCK_ENABLE
                     .sched_unlock_if      (sched_unlock_if[i]),
                 `endif
                 `ifdef PERF_ENABLE
@@ -824,6 +826,8 @@ import VX_tcu_pkg::*;
             `endif
             `ifdef VX_CFG_EXT_RTU_ENABLE
                 .rtu_bus_if           (block_rtu_bus_if),
+            `endif
+            `ifdef VX_SCHED_UNLOCK_ENABLE
                 .sched_unlock_if      (sched_unlock_if),
             `endif
 

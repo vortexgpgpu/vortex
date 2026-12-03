@@ -66,8 +66,10 @@ public:
   bool try_release(SimPortIn<instr_trace_t*>& out, bool pending_empty) {
     if (!locked_) return false;
     if (!pending_empty) return false;
+    // the token's answer retires as a load's response does: the response
+    // buffer, then the result arbiter's register
     if (out.full()) return false;
-    out.push(trace_, 1);
+    out.push(trace_, 2);
     locked_ = false;
     trace_ = nullptr;
     return true;
@@ -96,28 +98,48 @@ public:
 	SimPortOutArray<LsuRsp> TcuRspOut;
 #endif
 
-	// Per block: requests toward its lmem switch, and the switch's one-entry
-	// response buffer.
-	SimPortOutArray<LsuReq> mem_req_out;
-	SimPortInArray<LsuRsp> mem_rsp_in;
+  // Per block: the lanes of a request toward the data cache and toward
+  // local memory, each into its own lmem switch output buffer, and the
+  // switch's one-entry response buffer.
+  SimPortOutArray<LsuReq> dc_req_out;
+  SimPortOutArray<LsuReq> lmem_req_out;
+  SimPortInArray<LsuRsp> mem_rsp_in;
 
-	// Returns true when all LSU blocks have no in-flight requests.
+  // The drained level, sent whenever it changes.
+  SimPortOut<bool> drained_out;
+
+  // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
 
 	void on_reset();
 	void on_tick();
 	bool busy() const;
 
-private:
+  // The core's load and store perf counters; kept across resets.
+  struct PerfStats {
+    uint64_t loads = 0;
+    uint64_t stores = 0;
+    uint64_t load_latency = 0;
+  };
+  const PerfStats &perf_stats() const { return perf_; }
 
-	void compute_addrs(uint32_t b, instr_trace_t* trace);
+private:
+  PerfStats perf_;
+
+  void compute_addrs(uint32_t b, instr_trace_t* trace);
+  void check_amo(uint32_t b, instr_trace_t* trace);
 
 	// Per-cycle handlers.
 	void process_response_step(uint32_t b);
 	void process_request_step(uint32_t b);
 	void send_fence_token(uint32_t b);
 
-	// Drain Inputs[b] into req_queue.
+  // Whether the switch output buffers the lanes of a request address can
+  // take it this cycle, and the request's split into them.
+  bool req_ready(uint32_t b, bool to_dc, bool to_lmem);
+  void send_req(uint32_t b, const LsuReq &req);
+
+  // Drain Inputs[b] into req_queue.
 	void ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held);
 	void ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held);
 
@@ -191,6 +213,17 @@ private:
 		bool                      fence_token = false;
 		std::vector<mem_addr_size_t> addr_list;
 		uint32_t                  remain_addrs = 0;
+		// Misaligned atomics (check_amo): the atomic last checked, whether a
+		// packet of the open instruction faulted (its later packets fault
+		// too), and whether the checked one faulted from a later packet on or
+		// in all of them.
+		instr_trace_t*            amo_checked = nullptr;
+		bool                      amo_fault_open = false;
+		bool                      amo_partial = false;
+		bool                      amo_full = false;
+		// A partially faulted atomic whose requests are all sent: nothing
+		// passes it until they are answered, as its faulted end waits for them.
+		instr_trace_t*            fault_hold = nullptr;
 
 		void push_req(instr_trace_t* trace) {
 			this->req_queue.push(trace);
@@ -216,6 +249,11 @@ private:
 			this->fence_token = false;
 			this->addr_list.clear();
 			this->remain_addrs = 0;
+			this->amo_checked = nullptr;
+			this->amo_fault_open = false;
+			this->amo_partial = false;
+			this->amo_full = false;
+			this->fault_hold = nullptr;
 			this->rsp_tracks.clear();
 			this->open_track = kNoTrack;
 		}
@@ -234,6 +272,9 @@ private:
 	void arbitrate_results(uint32_t b);
 
 	uint64_t pending_loads_;
+
+  // The level last sent on drained_out.
+  bool drained_sent_;
 };
 
 }
