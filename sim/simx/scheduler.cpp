@@ -319,6 +319,17 @@ void Scheduler::set_tmask(uint32_t wid, const ThreadMask &tmask) {
   warp.tmask = tmask;
 }
 
+// RISC-V machine-mode synchronous exception cause codes (mcause).
+// Standard 0..15; 24..31 reserved for custom by the privileged spec.
+namespace {
+  constexpr Word TRAP_CAUSE_MISALIGNED_FETCH = 0;
+  constexpr Word TRAP_CAUSE_ILLEGAL_INSTR    = 2;
+  constexpr Word TRAP_CAUSE_BREAKPOINT       = 3;
+  constexpr Word TRAP_CAUSE_LOAD_MISALIGNED  = 4;
+  constexpr Word TRAP_CAUSE_AMO_MISALIGNED   = 6;
+  constexpr Word TRAP_CAUSE_ECALL_MMODE      = 11;
+}
+
 void Scheduler::branch_ctl(const BranchCtl &ctl) {
   switch (ctl.op) {
   case BranchCtl::RELEASE:
@@ -340,6 +351,12 @@ void Scheduler::branch_ctl(const BranchCtl &ctl) {
     break;
   case BranchCtl::ILLEGAL:
     this->trigger_illegal(ctl.wid, ctl.trap_pc, ctl.code);
+    break;
+  case BranchCtl::LOAD_MISALIGNED:
+    this->trigger_misaligned_amo(ctl.wid, ctl.trap_pc, TRAP_CAUSE_LOAD_MISALIGNED);
+    break;
+  case BranchCtl::AMO_MISALIGNED:
+    this->trigger_misaligned_amo(ctl.wid, ctl.trap_pc, TRAP_CAUSE_AMO_MISALIGNED);
     break;
   }
   this->resume(ctl.wid);
@@ -408,15 +425,6 @@ void Scheduler::warp_ctl(const WarpCtl &ctl) {
 
 // Barrier handling lives in BarrierUnit. See barrier_unit.{h,cpp}.
 
-// RISC-V machine-mode synchronous exception cause codes (mcause).
-// Standard 0..15; 24..31 reserved for custom by the privileged spec.
-namespace {
-  constexpr Word TRAP_CAUSE_MISALIGNED_FETCH = 0;
-  constexpr Word TRAP_CAUSE_ILLEGAL_INSTR    = 2;
-  constexpr Word TRAP_CAUSE_BREAKPOINT       = 3;
-  constexpr Word TRAP_CAUSE_ECALL_MMODE      = 11;
-}
-
 void Scheduler::raise_trap(uint32_t wid, Word cause, Word trap_pc) {
   auto& warp = warps_.at(wid);
   warp.mstatus = (warp.mstatus & ~(MSTATUS_MIE | MSTATUS_MPIE))
@@ -453,6 +461,16 @@ void Scheduler::trigger_illegal(uint32_t wid, Word trap_pc, uint32_t code) {
     std::abort();
   }
   this->raise_trap(wid, TRAP_CAUSE_ILLEGAL_INSTR, trap_pc);
+}
+
+void Scheduler::trigger_misaligned_amo(uint32_t wid, Word trap_pc, Word cause) {
+  if (csr_unit_->mtvec() == 0) {
+    std::cerr << "Error: misaligned atomic (mcause=" << cause
+              << ") with no trap handler (mtvec=0): " << core_->name() << ", wid=" << wid
+              << ", PC=0x" << std::hex << trap_pc << std::dec << std::endl;
+    std::abort();
+  }
+  this->raise_trap(wid, cause, trap_pc);
 }
 
 void Scheduler::trigger_misaligned_fetch(uint32_t wid, Word trap_pc, uint32_t code, Word target) {

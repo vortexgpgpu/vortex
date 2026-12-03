@@ -127,6 +127,7 @@ private:
   PerfStats perf_;
 
   void compute_addrs(uint32_t b, instr_trace_t* trace);
+  void check_amo(uint32_t b, instr_trace_t* trace);
 
 	// Per-cycle handlers.
 	void process_response_step(uint32_t b);
@@ -202,6 +203,17 @@ private:
 		bool                      fence_token = false;
 		std::vector<mem_addr_size_t> addr_list;
 		uint32_t                  remain_addrs = 0;
+		// Misaligned atomics (check_amo): the atomic last checked, whether a
+		// packet of the open instruction faulted (its later packets fault
+		// too), and whether the checked one faulted from a later packet on or
+		// in all of them.
+		instr_trace_t*            amo_checked = nullptr;
+		bool                      amo_fault_open = false;
+		bool                      amo_partial = false;
+		bool                      amo_full = false;
+		// A partially faulted atomic whose requests are all sent: nothing
+		// passes it until they are answered, as its faulted end waits for them.
+		instr_trace_t*            fault_hold = nullptr;
 
 		void push_req(instr_trace_t* trace) {
 			this->req_queue.push(trace);
@@ -225,6 +237,11 @@ private:
 			this->fence_token = false;
 			this->addr_list.clear();
 			this->remain_addrs = 0;
+			this->amo_checked = nullptr;
+			this->amo_fault_open = false;
+			this->amo_partial = false;
+			this->amo_full = false;
+			this->fault_hold = nullptr;
 			this->rsp_tracks.clear();
 			this->open_track = kNoTrack;
 		}

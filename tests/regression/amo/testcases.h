@@ -611,6 +611,57 @@ public:
   }
 };
 
+// Misaligned atomics trap precisely and change nothing from the LSU packet
+// holding the first misaligned lane on; aligned ones still run.
+class Test_AMO_MISALIGNED : public ITestCase {
+public:
+  Test_AMO_MISALIGNED(TestSuite* s, uint32_t num_threads_per_warp)
+    : ITestCase(s, "amo_misaligned"), num_threads_(num_threads_per_warp) {}
+  void setup(uint32_t n, uint32_t* shared, uint32_t*) override {
+    for (uint32_t h = 0; h < n; ++h)
+      for (uint32_t k = 0; k < AMO_MIS_BYTES / 4; ++k)
+        shared[h * (AMO_MIS_BYTES / 4) + k] = amo_mis_word(h, k);
+  }
+  int verify(uint32_t n, uint32_t,
+             const uint32_t* shared, const uint32_t* per_hart) override {
+    const uint32_t st = AMO_MIS_CAUSE_AMO, ld = AMO_MIS_CAUSE_LOAD;
+    const uint32_t cas = VX_CFG_EXT_ZACAS_ENABLED ? st : 0u;
+    // a warp of one LSU packet, or of one SIMD slice, has no misaligned lane
+    // in the packet and slice tries
+    const bool packets = num_threads_ > VX_CFG_NUM_LSU_LANES;
+    const bool slices  = num_threads_ > VX_CFG_SIMD_WIDTH;
+    const uint32_t expected = st | (ld << 4) | (st << 8) | (cas << 12) | (st << 16)
+                            | ((packets ? st : 0u) << 24) | ((slices ? st : 0u) << 28);
+    const uint32_t last = AMO_MIS_BYTES / 4 - 1;
+    int errors = 0;
+    for (uint32_t h = 0; h < n; ++h) {
+      if (per_hart[h] != expected && errors++ < 4) {
+        std::cout << "  hart " << h << " causes=0x" << std::hex << per_hart[h]
+                  << " expected=0x" << expected << std::dec << std::endl;
+      }
+      const uint32_t lane = h % num_threads_;
+      for (uint32_t k = 0; k < AMO_MIS_BYTES / 4; ++k) {
+        // word 3 takes the aligned atomic; words 5 and 8 the lanes ahead of
+        // the misaligned packet and slice
+        const bool add = (k == 3)
+                      || (k == 5 && lane < VX_CFG_NUM_LSU_LANES)
+                      || (k == 8 && lane < VX_CFG_SIMD_WIDTH);
+        const uint32_t want = (k == last) ? 0x1ffu : amo_mis_word(h, k) + (add ? 1u : 0u);
+        if (shared[h * (AMO_MIS_BYTES / 4) + k] != want && errors++ < 4) {
+          std::cout << "  hart " << h << " word " << k << "=0x" << std::hex
+                    << shared[h * (AMO_MIS_BYTES / 4) + k] << " expected=0x" << want
+                    << std::dec << std::endl;
+        }
+      }
+    }
+    return errors;
+  }
+
+private:
+  uint32_t num_threads_;
+};
+
+
 inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   // Test_ATOMIC_CRITICAL needs to know VX_CFG_NUM_THREADS to compute the
   // expected count; query it from the device caps.
@@ -644,6 +695,7 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
 #endif
   add_test(new Test_AMOADD_SCATTER(this));
   add_test(new Test_AMO_LINE_BURST(this));
+  add_test(new Test_AMO_MISALIGNED(this, (uint32_t)num_threads));
 }
 
 inline TestSuite::~TestSuite() {

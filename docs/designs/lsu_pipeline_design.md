@@ -146,7 +146,11 @@ level needs to know the aperture exists.
 | request direction | store, unless the instruction is an atomic — atomics always travel as `rw = 0` |
 
 **Misaligned access is not supported.** An address that is not a multiple of
-the access size is a runtime assertion, not a handled fault.
+the access size is a runtime assertion, not a handled fault -- except for an
+atomic: its warp traps through the atomic's alignment check, and the block
+drops it from the packet holding its first misaligned lane on, retiring those
+packets through the no-response path with an empty mask
+(atomic_memory_operations.md).
 
 ### 3.3 Fence ordering
 
@@ -458,7 +462,7 @@ into a failure at the slot that lost it.
 ## 10. Not implemented
 
 - **Misaligned access.** No splitting; the software contract requires
-  aligned addresses.
+  aligned addresses (a misaligned atomic traps instead).
 - **Prefetching.** Every request is demand-driven.
 - **Address-ranged fences.** A fence is a total barrier on its slice; there
   is no ordering between specific address ranges.

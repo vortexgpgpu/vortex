@@ -147,6 +147,7 @@ misaligned, so only there does `ma_fetch` reach the trap.
 | 2 illegal instruction | decoder (trap uop) | the instruction | 0 |
 | 3 breakpoint (`EBREAK`) | branch unit | the instruction | 0 |
 | 11 `ECALL` from M | branch unit | the instruction | 0 |
+| 4 load address misaligned (`LR`), 6 store/AMO address misaligned | branch unit, the atomic's alignment check uop | the atomic | 0 |
 
 **Misaligned fetch.** With C disabled (IALIGN=32), a JAL, a JALR or a
 *taken* conditional branch whose target has bit 1 set traps instead of

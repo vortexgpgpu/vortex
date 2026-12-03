@@ -7,7 +7,7 @@ defaults:
   configs: "-DVX_CFG_EXT_A_ENABLE"
   xlen: [32, 64]
   tier: smoke
-  touches: [hw/rtl/cache, hw/rtl/mem, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_lsu_block.sv, sim/simx/amo, sim/simx/mem]
+  touches: [hw/rtl/cache, hw/rtl/mem, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_lsu_block.sv, hw/rtl/core/VX_uop_amo.sv, hw/rtl/core/VX_alu_int.sv, sim/simx/amo, sim/simx/mem, sim/simx/lsu_unit.cpp, sim/simx/alu_unit.cpp]
 tests:
   # RISC-V 'A' ISA conformance (rv{XLEN}ua-p-{amo*,lrsc}); shares the A-built sim.
   - id: isa-conformance
@@ -62,6 +62,27 @@ tests:
     app: amo
     xlen: [32]
     args: "-n32 -t amoadd_scatter"
+  # The misaligned-atomic trap in cycles: the atomic's alignment check (an ALU
+  # branch-port uop) resolves its warp's fetch stall and traps; the LSU drops
+  # the atomic. SimX must trap and release the warp at the RTL's point.
+  - id: parity-amo-misaligned
+    check: model_parity
+    via: blackbox
+    app: amo
+    xlen: [32]
+    configs+: "-DVX_CFG_EXT_ZACAS_ENABLE"
+    args: "-n32 -t amo_misaligned"
+  # Two SIMD slices of two ALU and two LSU packets each (8 threads, SIMD 4,
+  # 2 lanes): the check holds a misaligned lane of an earlier packet or slice
+  # until the last, and the LSU drops every packet from the misaligned one on
+  # while the ones ahead of it perform.
+  - id: misaligned-simd-packets
+    app: amo
+    drivers: [simx, rtlsim]
+    xlen: [32]
+    configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_SIMD_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=2 -DVX_CFG_NUM_LSU_LANES=2"
+    shape: {threads: 8}
+    args: "-n8 -t amo_misaligned"
   # Four operand collectors and two SIMD packets per warp (32 warps x 8 threads,
   # SIMD 4): a three-operand compare-and-swap stalls between its packets on
   # bank conflicts, and the operand arbiter must keep an instruction's packets

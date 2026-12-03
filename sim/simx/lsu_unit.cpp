@@ -32,10 +32,16 @@
 
 using namespace vortex;
 
+// An atomic: check [release fence] atomic [acquire fence]. The fences order a
+// .aq/.rl atomic with the hart's other accesses, unless the dcache is itself
+// the point of coherence.
+static bool amo_fenced(uint32_t bit) {
+  return bit && !DCACHE_SHARED_LLC;
+}
+
 uint32_t LsuUopGen::uop_count(const Instr& instr) {
-  // An atomic with .aq/.rl: [release fence] atomic [acquire fence]
   if (auto amo = std::get_if<IntrAmoArgs>(&instr.get_args())) {
-    return 1 + amo->aq + amo->rl;
+    return 2 + amo_fenced(amo->aq) + amo_fenced(amo->rl);
   }
   // PACKLB.F: width=0 (LB), 4 byte-elements
   // PACKLH.F: width=1 (LH), 2 halfword-elements
@@ -60,9 +66,24 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   uint64_t uop_uuid = make_uop_uuid(parent_uuid, uop_index);
 
   if (auto amo = std::get_if<IntrAmoArgs>(&macro_instr.get_args())) {
+    if (uop_index == 0) {
+      // The alignment check, a branch-port uop on rs1: it traps when an active
+      // lane's address is misaligned, and releases the warp as it resolves.
+      // It reads the trap state so that an older mtvec write has landed.
+      auto chk_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::ALU);
+      chk_instr->set_parent_uuid(parent_uuid);
+      bool is_lr = (std::get<AmoType>(macro_instr.get_op_type()) == AmoType::LR);
+      chk_instr->set_op_type(BrType::AMOCHK);
+      chk_instr->set_args(IntrBrArgs{is_lr ? 1u : 0u, 0, 1u << (amo->width & 0x3)});
+      auto rs1 = macro_instr.get_src_reg(0);
+      chk_instr->set_src_reg(0, rs1.idx, rs1.type);
+      chk_instr->set_fcsr_use(Instr::TRAP_CSRS, 0);
+      chk_instr->set_wstall(true);
+      return chk_instr;
+    }
     auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::LSU);
     uop_instr->set_parent_uuid(parent_uuid);
-    uint32_t amo_index = amo->rl;
+    uint32_t amo_index = 1 + amo_fenced(amo->rl);
     if (uop_index == amo_index) {
       uop_instr->set_op_type(macro_instr.get_op_type());
       uop_instr->set_args(*amo);
@@ -344,6 +365,43 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 		state.addr_list.pop_back();
 	}
 	state.remain_addrs = state.addr_list.size();
+}
+
+// An atomic with an active lane whose address (rs1) is not aligned to the
+// access size performs no access from that lane's packet on: its warp traps
+// through the atomic's alignment check, and the instruction's later packets
+// fault too. Its earlier packets go to memory. The faulted lanes leave the
+// mask, so they write nothing.
+void LsuUnit::check_amo(uint32_t b, instr_trace_t* trace) {
+	auto& state = states_.at(b);
+	state.amo_checked = trace;
+	state.amo_partial = false;
+	state.amo_full = false;
+	auto amo_args = std::get<IntrAmoArgs>(trace->instr_ptr->get_args());
+	uint32_t size = 1u << (amo_args.width & 0x3);
+	auto& rs1_data = trace->src_data[0];
+	uint32_t num_threads = VX_CFG_NUM_THREADS;
+	uint32_t from = num_threads;
+	if (state.amo_fault_open) {
+		from = 0;
+	} else {
+		for (uint32_t t = 0; t < num_threads; ++t) {
+			if (trace->tmask.test(t) && (rs1_data[t].u % size) != 0) {
+				from = t - (t % VX_CFG_NUM_LSU_LANES);
+				break;
+			}
+		}
+	}
+	bool faulted = (from < num_threads);
+	state.amo_fault_open = faulted && !trace->eop;
+	if (!faulted)
+		return;
+	for (uint32_t t = from; t < num_threads; ++t) {
+		trace->tmask.reset(t);
+	}
+	state.amo_partial = trace->tmask.any();
+	state.amo_full = !state.amo_partial;
+	DT(3, this->name() << " amo-fault: from=" << from << ", " << *trace);
 }
 
 // Per-cycle response handler. Consumes at most one response packet
@@ -696,6 +754,16 @@ void LsuUnit::process_request_step(uint32_t b) {
 		return;
 	}
 
+	// A partially faulted atomic holds the block until its requests are
+	// answered.
+	if (state.fault_hold != nullptr) {
+		for (uint32_t i = 0; i < VX_CFG_LSU_PENDING_SIZE; ++i) {
+			if (state.pending_reqs.contains(i) && state.pending_reqs.at(i).trace == state.fault_hold)
+				return;
+		}
+		state.fault_hold = nullptr;
+	}
+
 	if (state.req_queue.empty())
 		return;
 
@@ -724,6 +792,23 @@ void LsuUnit::process_request_step(uint32_t b) {
 		state.fence.engage(trace);
 		state.fence_token = true;
 		DT(3, this->name() << " fence-lock: " << *trace);
+		state.pop_req();
+		return;
+	}
+
+	if (is_amo && state.amo_checked != trace) {
+		this->check_amo(b, trace);
+	}
+	if (is_amo && state.amo_full) {
+		// performs no access: retires writing nothing
+		if (no_rsp_bufs_.at(b).full())
+			return; // stall
+		assert(state.remain_addrs == 0);
+		// the read slot reserved at entry
+		--state.staged_reads;
+		state.amo_full = false;
+		state.amo_checked = nullptr;
+		no_rsp_bufs_.at(b).push(trace, 1);
 		state.pop_req();
 		return;
 	}
@@ -900,6 +985,13 @@ void LsuUnit::process_request_step(uint32_t b) {
 	}
 
 	if (state.remain_addrs == 0) {
+		if (is_amo) {
+			if (state.amo_partial) {
+				state.fault_hold = trace;
+			}
+			state.amo_partial = false;
+			state.amo_checked = nullptr;
+		}
 		if (direct_commit) {
 			no_rsp_bufs_.at(b).push(trace, 1);
 		}
