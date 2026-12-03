@@ -45,9 +45,12 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // instruction; with SIMD_COUNT > 1 its packets can outnumber the queue's
     // slots, so an issued op may wait in operand collection behind a full
     // queue. The FU drains its queue without the issue side, so the wait ends.
+    // The ALU and the FPU may hold more credits than queue slots
+    // (DISPATCH_CREDITS), to cover the operand read: their op then waits at the
+    // collector's output until its queue frees an entry.
     for (genvar e = 0; e < NUM_EX_UNITS; ++e) begin : g_fu_goingfull
         VX_pending_size #(
-            .SIZE (DISPATCH_QSIZE)
+            .SIZE (DISPATCH_CREDIT_UNITS[e] ? DISPATCH_CREDITS : DISPATCH_QSIZE)
         ) fu_pending (
             .clk        (clk),
             .reset      (reset),

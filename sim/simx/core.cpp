@@ -1176,11 +1176,20 @@ public:
     --ibuf_queued_.at(wid);
   }
 
+  // The ALU and the FPU may hold more credits than queue entries, to cover the
+  // operand read; every other unit holds one per entry.
+  static uint32_t dispatch_credits(FUType fu) {
+    static_assert(VX_CFG_DISPATCH_CREDITS >= 2, "dispatch credits must be at least 2");
+    bool more = (fu == FUType::ALU) || (fu == FUType::FPU);
+    return more ? VX_CFG_DISPATCH_CREDITS : VX_CFG_DISPATCH_QUEUE_SIZE;
+  }
+
   void update_queue_full() {
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       fu_full_seen_.at(iw) = fu_full_.at(iw);
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
-        bool full = (fu_credits_.at(iw).at(fu) >= VX_CFG_DISPATCH_QUEUE_SIZE - 1);
+        uint32_t credits = dispatch_credits((FUType)fu);
+        bool full = (fu_credits_.at(iw).at(fu) >= credits - 1);
         if (full) {
           fu_full_.at(iw).set(fu);
         } else {

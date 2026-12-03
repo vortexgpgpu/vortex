@@ -91,6 +91,9 @@ features with "—" in the summary are always on. The derived defaults:
 - `CP_LLC_CLIENT` takes effect only when one LLC serves every core.
 - The device-scope launch flush and the fence shortcuts apply whenever a
   single LLC is the point of coherence.
+- `DISPATCH_CREDITS` is the dispatch queue depth. Above it, the ALU and FPU
+  issue past their queue's depth to cover the operand read; the other units
+  keep one credit per entry.
 - The FPGA shell's memory port count follows the GPU's memory ports.
 
 ---
