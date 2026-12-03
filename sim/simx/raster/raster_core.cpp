@@ -16,7 +16,6 @@
 #include "constants.h"
 #include "debug.h"
 #include "gfx_ff_model.h"
-#include "processor_impl.h" // ProcessorImpl::ram() — early-Z committed-depth peek
 #include <array>
 #include <cstring>
 #include <deque>
@@ -57,6 +56,14 @@ inline uint32_t encode_pos_mask(uint32_t pos_x, uint32_t pos_y, uint32_t mask) {
 }
 
 #if VX_CFG_RASTER_EARLYZ_ENABLED
+
+// Early-Z depth reads go through the ocache, one request per port per batch.
+constexpr uint32_t kOcacheNumReqs = VX_CFG_OCACHE_NUM_BANKS;
+constexpr uint64_t kOcacheLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+
+// Waves the early-Z stage's output holds before the packer: the raster bus
+// arbiter's two-entry output buffer and the packer's wave register.
+constexpr uint32_t kEarlyzOutWaves = 3;
 
 // Early-Z: evaluate the screen-space depth plane at pixel center (X,Y) and
 // quantize to the 24-bit zbuf value. Bit-identical to the FS late-Z path (kernel
@@ -139,12 +146,11 @@ public:
     uint32_t length;
   };
 
-  Impl(RasterCore *simobject, Cluster *cluster)
+  Impl(RasterCore *simobject, uint32_t cluster_id)
       : simobject_(simobject)
-      , cluster_(cluster)
       , state_(State::IDLE)
       , cores_per_cluster_(NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
-      , base_core_(cluster->id() * (NUM_SOCKETS * VX_CFG_SOCKET_SIZE))
+      , base_core_(cluster_id * (NUM_SOCKETS * VX_CFG_SOCKET_SIZE))
       , total_cores_(VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
       , cycle_(0) {}
 
@@ -227,6 +233,9 @@ public:
 
     // 1) Drain rcache responses → deposit bytes per pending_reads_ map.
     drain_mem_rsp();
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    drain_earlyz_rsp();
+#endif
 
     // 2) Advance producer FSM.
     advance_producer();
@@ -238,11 +247,15 @@ public:
     send_launch();
     if (state_ == State::READY) {
       pack_quads(launch_free);
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+      // after the packer: a wave early-Z forwards reaches it through a register
+      earlyz_step();
+#endif
     }
 
     // The draw's fragment phase ends once its last warp has launched; the warps
     // then run on their cores like any CTA.
-    if (frag_armed_ && state_ == State::READY && quads_.empty() && pack_count_ == 0 && !flush_pending_ && !launch_valid_) {
+    if (frag_armed_ && state_ == State::READY && quads_.empty() && earlyz_idle() && pack_count_ == 0 && !flush_pending_ && !launch_valid_) {
       frag_armed_ = false;
     }
 
@@ -269,6 +282,9 @@ private:
     line_fetches_.clear();
     std::queue<QueuedQuad> empty;
     std::swap(quads_, empty);
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    reset_earlyz();
+#endif
     walk_cycles_  = 0;
     rast_latency_ = 0;
   }
@@ -672,7 +688,8 @@ private:
         RasterStamp stamp;
         stamp.pos_mask = encode_pos_mask(qr.qx_pix >> 1, qr.qy_pix >> 1, qr.mask);
         stamp.pid      = pid;
-        quads_.push({stamp, block.prim->owner});
+        bool wave_end = (q + 1 == kOutputQuads) || (idx + 1 == kPerBlockQuads);
+        quads_.push({stamp, block.prim->owner, wave_end});
       }
     }
   }
@@ -890,53 +907,226 @@ private:
     walk_cycles_ = te_walk_all(inputs);
   }
 
+  // The emitted quads in emission order, each tagged with its bin's owner core
+  // (local index); wave_end marks the last quad of a wave (one output batch).
+  struct QueuedQuad {
+    RasterStamp stamp;
+    uint32_t owner;
+    bool wave_end;
+  };
+
 #if VX_CFG_RASTER_EARLYZ_ENABLED
 
-  // ── Early-Z: narrow a packed quad's coverage against committed depth ──
-  // Tests each covered pixel's plane depth against the depth buffer and clears
-  // its coverage bit only when the fragment is STRICTLY behind (earlyz_occluded).
-  // The plane depth is bit-identical to the FS late-Z, and the strict-behind
-  // (reflexive-relaxed) test can never drop a visible fragment, so enabling
-  // early-Z is image-identical to the ROP-only path.
-  //
-  // SimX model note: the committed depth is peeked from the functional RAM, which
-  // is written by the OM as warps execute — not causally pinned to this
-  // fragment's submission slot (it may already hold this fragment's own, a
-  // co-planar, or a causally-later nearer write). The strict-behind rule makes
-  // the cull correct regardless: it is an ordering-independent condition that
-  // holds whatever the read freshness or pipeline ordering.
-  void early_z_cull(RasterStamp& s) {
-    uint32_t cov = s.pos_mask & 0xfu;
-    if (cov == 0)
-      return;
-    auto pit = prim_data_.find((uint16_t)s.pid);
-    if (pit == prim_data_.end())
-      return;
-    const auto& zp = pit->second.attribs.z;
-    RAM* ram = cluster_->processor()->ram();
-    uint32_t qx = (s.pos_mask >> 4) & ((1u << kPosBits) - 1u);
-    uint32_t qy = (s.pos_mask >> (4 + kPosBits)) & ((1u << kPosBits) - 1u);
-    uint32_t new_cov = cov;
-    for (uint32_t i = 0; i < 4; ++i) {
-      if (!((cov >> i) & 1u))
-        continue;
-      int X = int(qx) * 2 + int(i & 1u);
-      int Y = int(qy) * 2 + int(i >> 1);
-      uint32_t cand = earlyz_plane_depth(zp, X, Y);
-      uint64_t addr = zbuf_base_ + uint64_t(Y) * zbuf_pitch_ + uint64_t(X) * 4;
-      uint32_t stored = 0;
-      ram->read(&stored, addr, 4);
-      stored &= OM_DEPTH_MASK;
-      ++perf_stats_.earlyz_tested;
-      if (earlyz_occluded(depth_func_, cand, stored)) {
-        new_cov &= ~(1u << i);
-        ++perf_stats_.earlyz_culled;
+  // ── Early-Z ──────────────────────────────────────────────────────────
+  // One wave at a time between the walker and the packer: accept the wave,
+  // evaluate the plane depths and addresses for two cycles, hand the covered
+  // pixels' committed-depth reads to the read scheduler, which from the next cycle issues one batch (a pixel per ocache
+  // port) per cycle through the last batch with a read, wait for every
+  // response, then forward the wave with the coverage the depth test leaves it,
+  // or drop it when none is left. The reads go through the ocache, coherent
+  // with the OM's write-through depth stores; whatever their freshness, the
+  // strict-behind test (earlyz_occluded) never culls a visible fragment.
+  enum class EzState : uint8_t { IDLE,
+                                 EVAL,
+                                 READ,
+                                 ISSUE,
+                                 WAIT,
+                                 SEND };
+
+  struct EzPixel {
+    uint64_t addr; // byte address of its committed depth
+    uint32_t cand; // candidate depth
+    bool read;     // covered, so its depth is read and tested
+  };
+
+  bool earlyz_idle() const {
+    return ez_state_ == EzState::IDLE && ez_out_.empty();
+  }
+
+  void reset_earlyz() {
+    ez_state_ = EzState::IDLE;
+    ez_count_ = 0;
+    ez_batch_ = 0;
+    ez_last_batch_ = 0;
+    ez_pending_ = 0;
+    ez_outstanding_ = 0;
+    ez_wave_.clear();
+    ez_pix_.clear();
+    std::queue<QueuedQuad> empty;
+    std::swap(ez_out_, empty);
+    ez_out_waves_ = 0;
+  }
+
+  void earlyz_step() {
+    switch (ez_state_) {
+    case EzState::IDLE:
+      if (earlyz_safe_ && !quads_.empty()) {
+        earlyz_accept();
+        ez_state_ = EzState::EVAL;
+        ez_count_ = 2;
+      }
+      break;
+    case EzState::EVAL:
+      if (--ez_count_ == 0) {
+        ez_state_ = (ez_pending_ != 0) ? EzState::READ : EzState::SEND;
+      }
+      break;
+    case EzState::READ:
+      // the scheduler queues the request; its first batch leaves next cycle
+      ez_batch_ = 0;
+      ez_state_ = EzState::ISSUE;
+      break;
+    case EzState::ISSUE:
+      earlyz_issue();
+      break;
+    case EzState::WAIT:
+      // the last response crosses the early-Z merge's response buffer and the
+      // scheduler's output buffer before the wave moves on
+      if (ez_outstanding_ == 0 && --ez_count_ == 0) {
+        ez_state_ = EzState::SEND;
+      }
+      break;
+    case EzState::SEND:
+      earlyz_send();
+      break;
+    }
+  }
+
+  void earlyz_accept() {
+    ez_wave_.clear();
+    ez_pix_.clear();
+    ez_pending_ = 0;
+    ez_last_batch_ = 0;
+    bool last = false;
+    while (!last) {
+      assert(!quads_.empty()); // the walker emits whole waves
+      ez_wave_.push_back(quads_.front());
+      last = quads_.front().wave_end;
+      quads_.pop();
+    }
+    for (const auto &qq : ez_wave_) {
+      const RasterStamp &s = qq.stamp;
+      uint32_t cov = s.pos_mask & 0xfu;
+      uint32_t qx = (s.pos_mask >> 4) & ((1u << kPosBits) - 1u);
+      uint32_t qy = (s.pos_mask >> (4 + kPosBits)) & ((1u << kPosBits) - 1u);
+      auto pit = prim_data_.find((uint16_t)s.pid);
+      for (uint32_t i = 0; i < 4; ++i) {
+        int X = int(qx) * 2 + int(i & 1u);
+        int Y = int(qy) * 2 + int(i >> 1);
+        EzPixel px;
+        px.read = ((cov >> i) & 1u) && (pit != prim_data_.end());
+        px.cand = px.read ? earlyz_plane_depth(pit->second.attribs.z, X, Y) : 0;
+        px.addr = zbuf_base_ + uint64_t(Y) * zbuf_pitch_ + uint64_t(X) * 4;
+        if (px.read) {
+          ++ez_pending_;
+          ez_last_batch_ = uint32_t(ez_pix_.size()) / kOcacheNumReqs;
+        }
+        ez_pix_.push_back(px);
       }
     }
-    s.pos_mask = (s.pos_mask & ~0xfu) | new_cov;
+    ez_outstanding_ = 0;
+  }
+
+  // One batch per cycle, whole or not at all; a batch without a read still
+  // takes its cycle.
+  void earlyz_issue() {
+    uint32_t base = ez_batch_ * kOcacheNumReqs;
+    uint32_t end = std::min<uint32_t>(base + kOcacheNumReqs, uint32_t(ez_pix_.size()));
+    for (uint32_t p = base; p < end; ++p) {
+      if (ez_pix_[p].read && simobject_->earlyz_req_out.at(p - base).full()) {
+        return;
+      }
+    }
+    for (uint32_t p = base; p < end; ++p) {
+      if (!ez_pix_[p].read) {
+        continue;
+      }
+      MemReq mreq;
+      mreq.addr = ez_pix_[p].addr & kOcacheLineMask;
+      mreq.op = MemOp::LD;
+      mreq.tag = p;
+      mreq.hart_id = 0;
+      mreq.uuid = 0;
+      simobject_->earlyz_req_out.at(p - base).send(mreq);
+      --ez_pending_;
+      ++ez_outstanding_;
+    }
+    if (++ez_batch_ > ez_last_batch_) {
+      ez_state_ = EzState::WAIT;
+    }
+  }
+
+  void drain_earlyz_rsp() {
+    for (auto &ch : simobject_->earlyz_rsp_in) {
+      if (ch.empty()) {
+        continue;
+      }
+      auto &rsp = ch.peek();
+      uint32_t p = uint32_t(rsp.tag);
+      __assert((ez_state_ == EzState::ISSUE || ez_state_ == EzState::WAIT) && p < ez_pix_.size() && ez_outstanding_ != 0,
+               "early-Z depth response for pixel " << p << " with no read outstanding");
+      __assert(rsp.data != nullptr, "early-Z depth response for pixel " << p << " carries no data");
+      const EzPixel &px = ez_pix_[p];
+      uint32_t stored;
+      std::memcpy(&stored, rsp.data->data() + (px.addr & ~kOcacheLineMask), 4);
+      stored &= OM_DEPTH_MASK;
+      ++perf_stats_.earlyz_tested;
+      if (earlyz_occluded(depth_func_, px.cand, stored)) {
+        ez_wave_[p / 4].stamp.pos_mask &= ~(1u << (p % 4));
+        ++perf_stats_.earlyz_culled;
+      }
+      if (--ez_outstanding_ == 0 && ez_pending_ == 0) {
+        ez_count_ = 3;
+      }
+      ch.pop();
+    }
+  }
+
+  void earlyz_send() {
+    bool any = false;
+    for (const auto &qq : ez_wave_) {
+      any |= (qq.stamp.pos_mask & 0xfu) != 0;
+    }
+    if (any) {
+      if (ez_out_waves_ >= kEarlyzOutWaves) {
+        return;
+      }
+      for (const auto &qq : ez_wave_) {
+        ez_out_.push(qq);
+      }
+      ++ez_out_waves_;
+    }
+    ez_state_ = EzState::IDLE;
+  }
+
+#else
+
+  bool earlyz_idle() const {
+    return true;
   }
 
 #endif
+
+  // The packer's input: the early-Z stage's output, or the walker's when
+  // early-Z is off for the draw.
+  std::queue<QueuedQuad> &pack_in() {
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    if (earlyz_safe_) {
+      return ez_out_;
+    }
+#endif
+    return quads_;
+  }
+
+  void pack_pop() {
+    auto &in = pack_in();
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    if (earlyz_safe_ && in.front().wave_end) {
+      --ez_out_waves_;
+    }
+#endif
+    in.pop();
+  }
 
   // ── Fragment warp packing ──────────────────────────────────────────
   // The scan takes one emitted quad per cycle, in emission order, and appends
@@ -954,27 +1144,22 @@ private:
       }
       return;
     }
-    if (quads_.empty()) {
+    auto &in = pack_in();
+    if (in.empty()) {
       if (pack_count_ != 0 && ++idle_cnt_ >= kIdleFlushCycles) {
         flush_pending_ = true;
       }
       return;
     }
     idle_cnt_ = 0;
-    auto &head = quads_.front();
+    auto &head = in.front();
     RasterStamp &s = head.stamp;
-#if VX_CFG_RASTER_EARLYZ_ENABLED
-    if (earlyz_safe_ && !head.tested) {
-      early_z_cull(s);
-      head.tested = true;
-    }
-#endif
     if (pack_count_ != 0 && head.owner != pack_owner_) {
       flush_pending_ = true;
       return;
     }
     if ((s.pos_mask & 0xfu) == 0) {
-      quads_.pop();
+      pack_pop();
       return;
     }
     bool collide = false;
@@ -989,7 +1174,7 @@ private:
       pack_owner_ = head.owner;
     }
     pack_buf_[pack_count_++] = s;
-    quads_.pop();
+    pack_pop();
     if (pack_count_ == kPackQuads) {
       flush_pending_ = true;
     }
@@ -1065,8 +1250,7 @@ private:
   }
 
   // ── Members ─────────────────────────────────────────────────────────
-  RasterCore*                simobject_;
-  Cluster*                   cluster_;
+  RasterCore *simobject_;
   RasterDCRS       dcrs_;
 
 #if VX_CFG_RASTER_EARLYZ_ENABLED
@@ -1132,14 +1316,22 @@ private:
   std::unordered_map<uint32_t, PendingRead>             pending_reads_;
   uint32_t                                              next_mem_tag_ = 0;
 
-  // The emitted quads in emission order, each tagged with its bin's owner core
-  // (local index). Early-Z tests a quad once, when the packer first reaches it.
-  struct QueuedQuad {
-    RasterStamp stamp;
-    uint32_t owner;
-    bool tested = false;
-  };
   std::queue<QueuedQuad> quads_;
+
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+  // Early-Z stage: the wave under test, its pixels, the reads not yet issued
+  // and not yet answered, and the tested waves waiting for the packer.
+  EzState ez_state_ = EzState::IDLE;
+  uint32_t ez_count_ = 0;
+  uint32_t ez_batch_ = 0;
+  uint32_t ez_last_batch_ = 0;
+  uint32_t ez_pending_ = 0;
+  uint32_t ez_outstanding_ = 0;
+  std::vector<QueuedQuad> ez_wave_;
+  std::vector<EzPixel> ez_pix_;
+  std::queue<QueuedQuad> ez_out_;
+  uint32_t ez_out_waves_ = 0;
+#endif
 
   // Packer and launch builder state.
   std::array<RasterStamp, kPackQuads> pack_buf_{};
@@ -1172,8 +1364,12 @@ RasterCore::RasterCore(const SimContext &ctx, const char *name, Cluster *cluster
     , launch_out(this, NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
     , rcache_req_out(this, kRcacheNumReqs)
     , rcache_rsp_in(this, kRcacheNumReqs, 2)
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    , earlyz_req_out(this, kOcacheNumReqs)
+    , earlyz_rsp_in(this, kOcacheNumReqs, 2)
+#endif
     , kick_in(this) {
-  impl_ = new Impl(this, cluster);
+  impl_ = new Impl(this, cluster->id());
   kick_in.bind(this, &RasterCore::on_frame_kick);
 }
 

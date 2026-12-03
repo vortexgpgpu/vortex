@@ -58,6 +58,13 @@ public:
   SimPortOutArray<MemReq>     rcache_req_out;
   SimPortInArray<MemRsp>     rcache_rsp_in;
 
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+  // Early-Z committed-depth reads, through the ocache it shares with the OM.
+  // Size = OCACHE_NUM_REQS.
+  SimPortOutArray<MemReq> earlyz_req_out;
+  SimPortInArray<MemRsp> earlyz_rsp_in;
+#endif
+
   // The KMU's draw kick (a grid-less launch), carrying the draw's launch
   // context. It arrives after the draw's DCR sequence and after the per-launch
   // reset, and starts the draw.

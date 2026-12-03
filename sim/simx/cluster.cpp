@@ -278,11 +278,24 @@ public:
     });
     ocache_ = ocache;
 
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    // The raster engine's early-Z depth reads share the ocache's ports with the
+    // OM: per port a round-robin arbiter, OM first, registered each way.
+    snprintf(sname, 100, "%s-ocache-arb", name.c_str());
+    ocache_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, 2 * kOcacheNumReqs, kOcacheNumReqs, 1, 1);
+    for (uint32_t i = 0; i < kOcacheNumReqs; ++i) {
+      om_core_->ocache_req_out.at(i).bind(&ocache_arb_->ReqIn.at(2 * i));
+      ocache_arb_->RspOut.at(2 * i).bind(&om_core_->ocache_rsp_in.at(i));
+      ocache_arb_->ReqOut.at(i).bind(ocache->core_req_in.at(i));
+      ocache->core_rsp_out.at(i)->bind(&ocache_arb_->RspIn.at(i));
+    }
+#else
     // om_core ↔ ocache (per-port).
     for (uint32_t i = 0; i < kOcacheNumReqs; ++i) {
       om_core_->ocache_req_out.at(i).bind(ocache->core_req_in.at(i));
       ocache->core_rsp_out.at(i)->bind(&om_core_->ocache_rsp_in.at(i));
     }
+#endif
 
     // ocache memory side → l2arb.
     constexpr uint32_t kOmRow = 1;
@@ -346,6 +359,15 @@ public:
       raster_core_->rcache_req_out.at(i).bind(rcache->core_req_in.at(i));
       rcache->core_rsp_out.at(i)->bind(&raster_core_->rcache_rsp_in.at(i));
     }
+
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    // early-Z depth reads → the ocache arbiter's second input on each port,
+    // through the read scheduler's output buffer and the engine's early-Z merge
+    for (uint32_t i = 0; i < VX_CFG_OCACHE_NUM_BANKS; ++i) {
+      raster_core_->earlyz_req_out.at(i).bind(&ocache_arb_->ReqIn.at(2 * i + 1), 2);
+      ocache_arb_->RspOut.at(2 * i + 1).bind(&raster_core_->earlyz_rsp_in.at(i));
+    }
+#endif
 
     // rcache memory side → l2arb.
     constexpr uint32_t kRasterRow = 1 + VX_CFG_EXT_OM_ENABLED;
@@ -701,6 +723,9 @@ private:
 #ifdef VX_CFG_EXT_OM_ENABLE
   OmCore::Ptr                 om_core_;
   Cache::Ptr                  ocache_;
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+  MemArbiter::Ptr ocache_arb_;
+#endif
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   RasterCore::Ptr             raster_core_;
