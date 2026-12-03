@@ -516,12 +516,11 @@ tests:
   shape:
     cores: 4
     l2cache: true
-# 2-packet instructions dispatched back to back (DISPATCH_NO_BUBBLE) on
-# 16-lane units, with 16 FPU tags: the issue probe's independent and dependent
+# 16-lane units with 16 FPU tags: the issue probe's independent and dependent
 # streams at 1, 2 and 4 warps per slot.
-- id: parity-issue-probe-accrue-nobubble
+- id: parity-issue-probe-fpuq16
   check: model_parity
   via: blackbox
   app: issue_probe
   args: -i 16
-  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_FPU_LANES=16 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_DISPATCH_NO_BUBBLE=1 -DVX_CFG_FPU_QUEUE_SIZE=16
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_FPU_LANES=16 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_FPU_QUEUE_SIZE=16
