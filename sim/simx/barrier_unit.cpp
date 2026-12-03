@@ -34,11 +34,15 @@ BarrierUnit::BarrierUnit(const SimContext& ctx, const char* name, Core* core, Sc
   : SimObject<BarrierUnit>(ctx, name)
   , req_in(this, 2)
   , unlock_out(this)
+  , gbar_arrive_out(this)
+  , gbar_resume_in(this)
   , gbar_send_next_(0)
   , core_(core)
   , scheduler_(scheduler)
   , barriers_(VX_CFG_NUM_WARPS * VX_CFG_NUM_BARRIERS)
-{}
+{
+  gbar_resume_in.bind(this, &BarrierUnit::on_gbar_resume);
+}
 
 BarrierUnit::~BarrierUnit() {}
 
@@ -49,7 +53,7 @@ void BarrierUnit::gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag) {
   uint64_t now = SimPlatform::instance().cycles();
   uint64_t due = std::max(now + lag + 1, gbar_send_next_);
   gbar_send_next_ = due + 1;
-  core_->gbar_arrive_out.send({bar_id, count, core_->id()}, due - now);
+  gbar_arrive_out.send({bar_id, count, core_->id()}, due - now);
 }
 
 void BarrierUnit::release(uint32_t wid, uint32_t lag) {
@@ -150,7 +154,8 @@ void BarrierUnit::wait(uint32_t bar_id, uint32_t phase, uint32_t wid) {
   }
 }
 
-void BarrierUnit::global_resume(uint32_t bar_id) {
+void BarrierUnit::on_gbar_resume(const GbarResume& msg) {
+  auto bar_id = msg.bar_id;
   auto bar_index = bar_id & 0x7fffffff;
   auto& barrier = barriers_.at(bar_index);
   // Only resume warps that actually suspended on this barrier (sync_bar or

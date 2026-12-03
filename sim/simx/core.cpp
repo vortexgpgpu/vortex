@@ -1563,7 +1563,9 @@ Core::Core(const SimContext &ctx,
     , core_id_(core_id)
     , socket_(socket)
     , impl_(new Impl(this)) {
-  gbar_resume_in.bind(this, &Core::on_gbar_resume);
+  auto& barrier_unit = impl_->scheduler()->barrier_unit();
+  barrier_unit.gbar_arrive_out.bind(&gbar_arrive_out);
+  gbar_resume_in.bind(&barrier_unit.gbar_resume_in);
 #ifdef VX_CFG_EXT_DXA_ENABLE
   dxa_bar_release_in.bind(this, &Core::on_dxa_bar_release);
 #endif
@@ -1587,14 +1589,6 @@ bool Core::running() const {
 
 void Core::resume(uint32_t wid) {
   impl_->scheduler()->resume(wid);
-}
-
-void Core::global_barrier_resume(uint32_t bar_id) {
-  impl_->scheduler()->barrier_unit().global_resume(bar_id);
-}
-
-void Core::on_gbar_resume(const GbarResume& msg) {
-  this->global_barrier_resume(msg.bar_id);
 }
 
 #ifdef VX_CFG_EXT_DXA_ENABLE

@@ -88,7 +88,8 @@ public:
   // itself).
   SimPortOut<WarpLevel> pending_alm_empty_out;
 
-  // Global-barrier event links, wired core <-> cluster at elaboration.
+  // Global-barrier event links, wired core <-> cluster at elaboration; the
+  // core passes them through to its barrier unit.
   SimEventLink<GbarArrive> gbar_arrive_out;
   SimEventLink<GbarResume> gbar_resume_in;
 
@@ -108,8 +109,6 @@ public:
   bool running() const;
 
   void resume(uint32_t wid);
-
-  void global_barrier_resume(uint32_t bar_id);
 
   void barrier_event_release(uint32_t bar_id);
 
@@ -185,7 +184,6 @@ protected:
   // The pipeline stages poll the units around them: the core runs every cycle.
 
 private:
-  void on_gbar_resume(const GbarResume &msg);
 #ifdef VX_CFG_EXT_DXA_ENABLE
   void on_dxa_bar_release(const uint32_t& raw_bar_id);
 #endif

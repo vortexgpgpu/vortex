@@ -29,13 +29,16 @@ public:
   ~BarrierUnit();
 
   uint32_t get_phase(uint32_t bar_id) const;
-  void global_resume(uint32_t bar_id);
   void event_release(uint32_t bar_id);
 
   // barrier ops of the SFU's warp-control unit
   SimPortIn<BarReq> req_in;
   // warps a local barrier releases, to the core's warp scheduler
   SimPortOut<uint32_t> unlock_out;
+  // Global barriers, through the core's links to the cluster: this core's
+  // completed arrivals out, the cluster's releases in.
+  SimEventLink<GbarArrive> gbar_arrive_out;
+  SimEventLink<GbarResume> gbar_resume_in;
 
 protected:
   void on_tick();
@@ -51,6 +54,7 @@ private:
   // lag: cycles until the triggering request applies in the barrier store
   void gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag);
   void release(uint32_t wid, uint32_t lag);
+  void on_gbar_resume(const GbarResume& msg);
   void arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar);
   void wait(uint32_t bar_id, uint32_t phase, uint32_t wid);
   void event_attach(uint32_t bar_id, uint32_t count);
