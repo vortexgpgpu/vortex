@@ -501,15 +501,14 @@ waiting on the commit arbiter stalls only its own class:
   `NUM_FPU_LANES == SIMD_WIDTH`) the commit arbiter reads the response port
   directly. The result passes
   its core's skid register and crosses the response arbiter's register
-  (§5.3), and the commit arbiter grants the FPU ahead of every other unit,
-  so an FMA commits `VX_CFG_FMA_LATENCY + 1` cycles after it enters.
+  (§5.3), so an uncontended FMA commits `VX_CFG_FMA_LATENCY + 1` cycles after
+  it enters.
 - At partial bandwidth the lane-gather stage takes the result off the port.
 
-The commit arbiter's fixed priority puts the FPU first, then the ALU, LSU,
-SFU and TCU. A result that waited behind ALU or LSU results would stall its
-class's pipeline for the whole wait. Ranking the FPU first costs the other
-units little: in-order issue bounds the FPU's results to the slice's issue
-rate.
+The commit arbiter grants the units round-robin. A result that waits behind
+other units' results stalls its class's pipeline for the wait; with no tag
+limit the FPU can produce a result every cycle, and a fixed FPU-first priority
+would starve the ALU and LSU instead.
 
 ---
 

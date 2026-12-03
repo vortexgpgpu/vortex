@@ -493,6 +493,7 @@ public:
     }
   #endif
     gather_holds_.resize(VX_CFG_ISSUE_WIDTH, std::vector<GatherHold>((uint32_t)FUType::Count));
+    commit_rr_.resize(VX_CFG_ISSUE_WIDTH);
 
     if (PcProf::enabled()) {
       pc_prof_ = std::make_unique<PcProfTable>(VX_CFG_NUM_WARPS);
@@ -528,6 +529,7 @@ public:
     for (auto& holds : gather_holds_) {
       std::fill(holds.begin(), holds.end(), GatherHold());
     }
+    std::fill(commit_rr_.begin(), commit_rr_.end(), kNumCommitIns - 1);
 
     std::fill(ibuf_inflight_.begin(), ibuf_inflight_.end(), 0);
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
@@ -1216,27 +1218,22 @@ public:
     }
 
     // process completed instructions: one beat per issue slice per cycle,
-    // granted fixed-priority: the FPU first, then ALU, LSU, SFU and TCU.
-    // Without a lane gather an FPU result keeps its tag until granted, and the
-    // FPU has few, so waiting behind ALU or LSU results would stall its issue.
-    // The same tags bound the beats the FPU can take.
+    // granted round-robin over the units in EX order (ALU, LSU, SFU, FPU,
+    // TCU), starting after the last unit granted.
     //
     // A narrow unit's lane gather holds the passes of one SIMD slice of an
     // instruction and commits them in the beat of the pass that completes the
     // slice. Taking a pass into the hold costs no beat; a hold that the next
     // result does not continue leaves in a beat of its own, ahead of that
     // result.
-    static constexpr FUType kCommitPrio[] = {
-      FUType::FPU, FUType::ALU, FUType::LSU, FUType::SFU,
-    #ifdef VX_CFG_EXT_TCU_ENABLE
-      FUType::TCU,
-    #endif
-    };
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       auto& holds = gather_holds_.at(iw);
       SimPortIn<instr_trace_t*>* granted = nullptr;
       FUType granted_fu = FUType::ALU;
-      for (auto fu : kCommitPrio) {
+      uint32_t granted_in = 0;
+      for (uint32_t k = 1; k <= kNumCommitIns; ++k) {
+        uint32_t in = (commit_rr_.at(iw) + k) % kNumCommitIns;
+        auto fu = kCommitIns[in];
         // Without a lane-gather stage the FPU response port, one block per
         // issue slot, feeds the arbiter: a result holds its FPU tag until
         // granted.
@@ -1262,10 +1259,12 @@ public:
         if (!granted) {
           granted = &queue;
           granted_fu = fu;
+          granted_in = in;
         }
       }
       if (!granted)
         continue;
+      commit_rr_.at(iw) = granted_in;
       auto trace = granted->peek();
       if (granted_fu == FUType::FPU && !FpuUnit::kGather
        && trace->eop && trace->resume_warp) {
@@ -1627,6 +1626,19 @@ private:
     }
   };
   std::vector<std::vector<GatherHold>> gather_holds_; // [iw][fu]
+
+  // the commit arbiter's inputs, in EX order
+  static constexpr FUType kCommitIns[] = {
+      FUType::ALU,
+      FUType::LSU,
+      FUType::SFU,
+      FUType::FPU,
+#ifdef VX_CFG_EXT_TCU_ENABLE
+      FUType::TCU,
+#endif
+  };
+  static constexpr uint32_t kNumCommitIns = sizeof(kCommitIns) / sizeof(kCommitIns[0]);
+  std::vector<uint32_t> commit_rr_; // [iw] the input granted last
 
   std::vector<Arbiter> ibuffer_arbs_;
 
