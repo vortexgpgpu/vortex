@@ -121,9 +121,11 @@ module VX_decode import
     wire is_csr_fflags = (u_12 == `VX_CSR_FFLAGS);
     wire is_csr_frm    = (u_12 == `VX_CSR_FRM);
     wire is_csr_fcsr   = (u_12 == `VX_CSR_FCSR);
-    // Trap CSRs that a trap or MRET reads when it executes in the ALU, while
-    // the CSR unit writes them: XREG_2 orders the two.
-    wire is_csr_trap   = (u_12 == `VX_CSR_MSTATUS) || (u_12 == `VX_CSR_MTVEC) || (u_12 == `VX_CSR_MEPC);
+    // Trap CSRs that a trap or MRET reads or writes when it executes in the
+    // ALU, while the CSR unit writes them: XREG_2 orders the two, so an older
+    // csrw mcause cannot land after a trap's cause.
+    wire is_csr_trap   = (u_12 == `VX_CSR_MSTATUS) || (u_12 == `VX_CSR_MTVEC) || (u_12 == `VX_CSR_MEPC)
+                      || (u_12 == `VX_CSR_MCAUSE);
     wire frm_is_dyn    = (funct3 == 3'b111);
     wire is_rd_zero    = (rd == 0);
     `UNUSED_VAR (frm_is_dyn)

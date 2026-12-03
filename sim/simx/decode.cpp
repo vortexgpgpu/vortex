@@ -901,7 +901,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         if (imm12 == VX_CSR_FRM || imm12 == VX_CSR_FCSR) {
           fcsr_regs |= Instr::FCSR_FRM;
         }
-        if (imm12 == VX_CSR_MSTATUS || imm12 == VX_CSR_MTVEC || imm12 == VX_CSR_MEPC) {
+        if (imm12 == VX_CSR_MSTATUS || imm12 == VX_CSR_MTVEC || imm12 == VX_CSR_MEPC
+         || imm12 == VX_CSR_MCAUSE) {
           fcsr_regs |= Instr::TRAP_CSRS;
         }
         instr->set_fcsr_use(fcsr_regs, csr_write ? fcsr_regs : 0);

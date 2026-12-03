@@ -237,8 +237,8 @@ public:
 
   // CSR fields the scoreboard orders like GPRs: an instruction naming one,
   // read or written, waits for an older writer to commit. Besides the FP
-  // control fields, TRAP_CSRS stands for mstatus/mtvec/mepc, which a trap
-  // and MRET read outside the CSR unit.
+  // control fields, TRAP_CSRS stands for mstatus/mtvec/mepc/mcause, which a
+  // trap and MRET read or write outside the CSR unit.
   enum : uint8_t {
     FCSR_FFLAGS = 1u << 0,
     FCSR_FRM    = 1u << 1,
