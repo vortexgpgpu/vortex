@@ -53,58 +53,6 @@ static constexpr uint32_t kPeRatio = VX_CFG_TCU_PE_RATIO;
 static_assert(kPeRatio != 0 && (kPeRatio & (kPeRatio - 1)) == 0
            && ((cfg::tcM * cfg::tcN) % kPeRatio) == 0,
               "VX_CFG_TCU_PE_RATIO must be a power of two that divides tcM x tcN");
-
-// TCU_BEAT=1: a dense WMMA issues as kBeats operand beats instead of one uop
-// per k-step. Beat i reads A register i and one B and one C register, picked
-// so that the three sit in distinct GPR banks, and writes that C register.
-// The block assembles a warp's beats and runs the whole MMA.
-#ifndef TCU_BEAT
-#define TCU_BEAT 0
-#endif
-static constexpr uint32_t kBeats = cfg::NRC;
-static constexpr uint32_t kRaBase = 10;
-static constexpr uint32_t kRbBase = (cfg::NRB == 4) ? 28 : 24;
-static constexpr uint32_t kRcBase = 0;
-static constexpr uint32_t kMmaUops = cfg::m_steps * cfg::n_steps * cfg::k_steps;
-
-static constexpr bool beat_banks_distinct(uint32_t b_shift, uint32_t c_shift) {
-  for (uint32_t i = 0; i < kBeats; ++i) {
-    uint32_t ba = (kRaBase + i) % VX_CFG_NUM_GPR_BANKS;
-    uint32_t bb = (kRbBase + (i + b_shift) % kBeats) % VX_CFG_NUM_GPR_BANKS;
-    uint32_t bc = (kRcBase + (i + c_shift) % kBeats) % VX_CFG_NUM_GPR_BANKS;
-    if (ba == bb || ba == bc || bb == bc) {
-      return false;
-    }
-  }
-  return true;
-}
-
-// The smallest (B, C) register rotation whose beats read three distinct banks.
-static constexpr uint32_t beat_shifts() {
-  for (uint32_t sb = 0; sb < kBeats; ++sb) {
-    for (uint32_t sc = 0; sc < kBeats; ++sc) {
-      if (beat_banks_distinct(sb, sc)) {
-        return (sb << 8) | sc;
-      }
-    }
-  }
-  return ~0u;
-}
-static constexpr uint32_t kBeatShifts = beat_shifts();
-static constexpr uint32_t kBeatBShift = kBeatShifts >> 8;
-static constexpr uint32_t kBeatCShift = kBeatShifts & 0xff;
-
-#if TCU_BEAT
-static_assert(cfg::NRA == kBeats && cfg::NRB == kBeats,
-              "TCU_BEAT: one A, B and C register per beat (NRA == NRB == NRC)");
-static_assert(kBeatShifts != ~0u, "TCU_BEAT: no beat order reads three distinct GPR banks");
-static_assert(VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH,
-              "TCU_BEAT: a block assembles the beats of one issue slot");
-#endif
-
-static inline uint32_t beat_a_reg(uint32_t i) { return kRaBase + i; }
-static inline uint32_t beat_b_reg(uint32_t i) { return kRbBase + (i + kBeatBShift) % kBeats; }
-static inline uint32_t beat_c_reg(uint32_t i) { return kRcBase + (i + kBeatCShift) % kBeats; }
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
 static_assert(VX_CFG_LMEM_ENABLED, "TCU_WGMMA_ENABLE requires LMEM_ENABLE");
 static_assert(VX_CFG_LMEM_LOG_SIZE <= vt::smem_desc_offset_bits,
@@ -432,7 +380,6 @@ public:
       due.clear();
     }
     in_wgmma_.fill(false);
-    beat_.fill(BeatBlock{});
     lmem_desc_.clear();
     wgmma_desc_.fill({0, 0});
     cta_owner_a_.fill(-1);
@@ -658,9 +605,6 @@ public:
     #ifdef TCU_META_ENABLE
       result_ready &= !agu_.at(b).complete;
     #endif
-      if (TCU_BEAT && this->beat_step(b, now, completing && !result_ready)) {
-        continue;
-      }
       auto& input = simobject_->Inputs.at(b);
       if (input.empty())
         continue;
@@ -811,94 +755,6 @@ public:
       tbuf->invalidate_b();
     }
   #endif
-  }
-
-  // One block's operand-beat cycle: send a finished D register, start the
-  // assembled MMA once the FEDP array is free, and take one beat from the
-  // input into the assembly buffer. Returns true while the beat path owns the
-  // block, so no other uop enters the FEDP array or the result port.
-  bool beat_step(uint32_t b, uint64_t now, bool result_blocked) {
-    auto &bs = beat_.at(b);
-    if (!bs.outq.empty() && bs.outq.front().first <= now && !result_blocked) {
-      if (simobject_->Outputs.at(b).try_send(bs.outq.front().second, 1)) {
-        result_due_.at(b).push_back(now + 1);
-        DT(3, simobject_->name() << " execute: op=" << TcuType::WMMA << ", " << *bs.outq.front().second);
-        bs.outq.erase(bs.outq.begin());
-      }
-    }
-    if (bs.asm_n == kBeats && now >= bs.busy_until) {
-      this->beat_execute(bs.asm_t);
-      // The array runs the MMA's uop slots back to back, k-major: the D
-      // register of slot j leaves as that slot's result.
-      for (uint32_t i = 0; i < kBeats; ++i) {
-        uint32_t c = beat_c_reg(i) - kRcBase;
-        uint32_t j = 0;
-        for (uint32_t m = 0; m < cfg::m_steps; ++m) {
-          for (uint32_t n = 0; n < cfg::n_steps; ++n) {
-            if (frag::rc_off(m, n) == c) {
-              j = (cfg::k_steps - 1) * cfg::m_steps * cfg::n_steps + m * cfg::n_steps + n;
-            }
-          }
-        }
-        uint64_t leave = now + uint64_t(j + 1) * kPeRatio - 1 + kMmaLatency - 1;
-        auto it = std::upper_bound(bs.outq.begin(), bs.outq.end(), leave,
-                                   [](uint64_t t, const std::pair<uint64_t, instr_trace_t *> &e) { return t < e.first; });
-        bs.outq.insert(it, {leave, bs.asm_t.at(i)});
-      }
-      bs.busy_until = now + uint64_t(kMmaUops) * kPeRatio;
-      bs.asm_n = 0;
-    }
-    auto &input = simobject_->Inputs.at(b);
-    bool owns = (bs.asm_n != 0) || (now < bs.busy_until) || !bs.outq.empty();
-    if (input.empty()) {
-      return owns;
-    }
-    // With beats on, every dense WMMA uop is a beat.
-    auto trace = input.peek();
-    if (std::get<TcuType>(trace->op_type) != TcuType::WMMA) {
-      return owns;
-    }
-    auto args = std::get<IntrTcuArgs>(trace->instr_ptr->get_args());
-    if (bs.asm_n < kBeats) {
-      VX_ASSERT(args.step_m == bs.asm_n && (bs.asm_n == 0 || bs.asm_t.at(0)->wid == trace->wid),
-                "operand beats of a warp must reach the block back to back: " << *trace);
-      bs.asm_t.at(bs.asm_n++) = trace;
-      input.pop();
-    }
-    return true;
-  }
-
-  // The whole MMA, in the order of the per-k-step uops.
-  void beat_execute(const std::array<instr_trace_t *, kBeats> &t) {
-    constexpr uint32_t NT = VX_CFG_NUM_THREADS;
-    std::array<const RegDataVec *, kBeats> ra{}, rb{};
-    std::array<RegDataVec, kBeats> c;
-    for (uint32_t i = 0; i < kBeats; ++i) {
-      ra.at(beat_a_reg(i) - kRaBase) = &t.at(i)->src_data[0];
-      rb.at(beat_b_reg(i) - kRbBase) = &t.at(i)->src_data[1];
-      c.at(beat_c_reg(i) - kRcBase) = t.at(i)->src_data[2];
-    }
-    auto t0 = t.at(0);
-    auto a0 = std::get<IntrTcuArgs>(t0->instr_ptr->get_args());
-    if (!vt::tcu_output_valid(a0.fmt_s, a0.fmt_d)) {
-      std::cerr << "*** TCU output format " << a0.fmt_d << " for input format " << a0.fmt_s
-                << " is not supported: the TCU returns fp32 (int32 for integer inputs)" << std::endl;
-      std::abort();
-    }
-    for (uint32_t k = 0; k < cfg::k_steps; ++k) {
-      for (uint32_t m = 0; m < cfg::m_steps; ++m) {
-        for (uint32_t n = 0; n < cfg::n_steps; ++n) {
-          uint32_t rc = frag::rc_off(m, n);
-          RegDataVec out(NT, reg_data_t{});
-          this->wmma(t0->wid, a0.fmt_s, a0.fmt_d, m, n, k,
-                     *ra.at(frag::ra_off(m, k)), *rb.at(frag::rb_off(n, k)), c.at(rc), out, false);
-          c.at(rc) = std::move(out);
-        }
-      }
-    }
-    for (uint32_t i = 0; i < kBeats; ++i) {
-      t.at(i)->dst_data = c.at(beat_c_reg(i) - kRcBase);
-    }
   }
 
   // The tile buffers cannot fetch a descriptor that breaks the alignment rule,
@@ -1814,16 +1670,6 @@ private:
   std::array<std::vector<uint64_t>, VX_CFG_NUM_TCU_BLOCKS> result_due_;
   // True while a block is between its first and last WGMMA uop.
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> in_wgmma_;
-  // Per block: the assembly buffer (one warp's beats, kBeats x 3 registers)
-  // and the running MMA, whose operands stay in a second buffer of the same
-  // size until busy_until.
-  struct BeatBlock {
-    std::array<instr_trace_t *, kBeats> asm_t{};
-    uint32_t asm_n = 0;
-    uint64_t busy_until = 0;
-    std::vector<std::pair<uint64_t, instr_trace_t *>> outq;
-  };
-  std::array<BeatBlock, VX_CFG_NUM_TCU_BLOCKS> beat_;
   // Current block index, set before delegating to wgmma().
   uint32_t cur_block_ = 0;
   // A-descriptor base for the current wgmma(); distinguishes A from B in load_lmem_word.
@@ -1879,9 +1725,6 @@ uint32_t TcuUopGen::uop_count(const Instr& instr) {
   if (tcu_is_wmma(tcu_type)) {
     using wmma = vt::wmma_config_t<VX_CFG_NUM_THREADS>;
     bool is_sparse = tcu_is_sparse(tcu_type);
-    if (TCU_BEAT && !is_sparse) {
-      return kBeats;
-    }
     // Metadata SRAM is filled by a preceding TCU_LD instruction.
     uint32_t k_count = is_sparse ? (wmma::k_steps / 2) : wmma::k_steps;
     uint32_t mma_steps = (wmma::sym_sparse && is_sparse)
@@ -1923,21 +1766,6 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     bool is_sparse = tcu_is_sparse(tcu_type);
     uint32_t fmt_s = args.fmt_s;
     uint32_t fmt_d = args.fmt_d;
-
-    if (TCU_BEAT && !is_sparse) {
-      // Operand beat i: the slot's issue lock holds from the first beat to
-      // the last, so a block receives each warp's beats back to back.
-      uint32_t i = uop_index;
-      uop_instr->set_op_type(TcuType::WMMA);
-      uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, i, 0, 0, (i == 0), (i + 1 == kBeats), 0});
-      uop_instr->set_dest_reg(beat_c_reg(i), RegType::Float);
-      uop_instr->set_src_reg(0, beat_a_reg(i), RegType::Float);
-      uop_instr->set_src_reg(1, beat_b_reg(i), RegType::Float);
-      uop_instr->set_src_reg(2, beat_c_reg(i), RegType::Float);
-      uop_instr->set_fu_lock(i == 0);
-      uop_instr->set_fu_unlock(i + 1 == kBeats);
-      return uop_instr;
-    }
 
     {
       // MMA uops.
