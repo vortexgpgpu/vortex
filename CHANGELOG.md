@@ -77,9 +77,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Shallower TFU datapath, same results and latency.** Range reduction shares one shift and the lg2 negation is summed in
   parallel; results stay bit-identical and the pipeline 7 stages. *Why:* Beacon `tfu` 24 -> 13 logic levels, ASIC estimate
   913 -> 1239 MHz with 7% fewer cells.
-- **FPU tag store covers the FMA pipeline.** `VX_CFG_FPU_QUEUE_SIZE` defaults to `VX_CFG_FMA_LATENCY + 2` (10 in simulation
-  and ASIC, 14 with D, 18 on Vivado) instead of `2 * SIMD_WIDTH / NUM_FPU_LANES`: a request holds its tag from issue until its
-  result commits, `FMA_LATENCY + 2` cycles, so two tags let each FPU block keep only two operations in its 8-16 stage pipeline.
+- **FPU instruction header rides the pipeline.** Each FPU block carries the instruction header through its backend's pipeline
+  registers in place of the tag store, so the operations in flight are bounded by the pipelines, not by a store.
+  `VX_CFG_FPU_QUEUE_SIZE` is removed.
 - **FDIV/FSQRT run on the TFU.** The FPU's divide/square-root units are gone: VX_uop_fdiv expands FDIV and FSQRT (.S and .D) into
   TFU reciprocal/rsqrt micro-ops plus FMUL, FSUB, FSGNJX and F2F, writing only rd. Results are not correctly rounded: FDIV and FSQRT
   are within 2 ulp in the normal range (3 for FDIV with rd == rs1), FDIV by a subnormal divisor gives ±inf or NaN (the TFU treats subnormal inputs as zero),

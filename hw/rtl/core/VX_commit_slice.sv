@@ -39,9 +39,9 @@ module VX_commit_slice import VX_gpu_pkg::*; #(
     wire [NUM_EX_UNITS-1:0]            ready_in;
 
     // Fixed priority: the FPU first, then the other units in EX order (ALU,
-    // LSU, SFU, TCU). Without a lane gather an FPU result keeps its tag until
-    // granted, and the FPU has few, so a wait behind ALU or LSU results would
-    // stall its issue. The same tags bound the beats the FPU can take.
+    // LSU, SFU, TCU). Without a lane gather an FPU result waits in the last
+    // stage of its block, so a wait behind ALU or LSU results would stall
+    // the whole FPU pipeline.
     //
     // Decoded ahead of the output register so each warp's release reads
     // its own flop.

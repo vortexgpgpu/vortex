@@ -77,23 +77,47 @@ module VX_pe_serializer #(
 
     `STATIC_ASSERT (!OUT_BYPASS || DEPTH != 0, ("invalid parameter"))
 
-    wire [NUM_TAPS-1:0][1 + NUM_PES + TAG_WIDTH_S-1:0] shift_out;
+    // every stage is tapped: its valid bit enables the tag stage after it
+    localparam VTAPS = `UP(DEPTH);
+    wire [VTAPS-1:0][1 + NUM_PES-1:0] shift_out;
 
     VX_shift_register #(
-        .DATAW     (1 + NUM_PES + TAG_WIDTH_S),
+        .DATAW     (1 + NUM_PES),
         .DEPTH     (DEPTH),
         .RESETW    (1),
-        .NUM_TAPS  (NUM_TAPS),
-        .TAP_START (DEPTH - NUM_TAPS)
+        .NUM_TAPS  (VTAPS),
+        .TAP_START (0)
     ) shift_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({valid_in, pe_mask_out_w, tag_in}),
+        .data_in  ({valid_in, pe_mask_out_w}),
         .data_out (shift_out)
     );
 
-    assign {pe_valid_in, pe_mask_in_w, pe_tag_in} = shift_out[NUM_TAPS-1];
+    assign {pe_valid_in, pe_mask_in_w} = shift_out[VTAPS-1];
+    `UNUSED_VAR (shift_out)
+
+    // A tag stage loads only behind a valid request, so a wide tag does not
+    // toggle while the pipeline is idle or carries bubbles.
+    if (TAG_WIDTH != 0 && DEPTH != 0) begin : g_tag_pipe
+        reg [DEPTH-1:0][TAG_WIDTH_S-1:0] tag_pipe;
+        always @(posedge clk) begin
+            if (enable) begin
+                if (valid_in) begin
+                    tag_pipe[0] <= tag_in;
+                end
+                for (int i = 1; i < DEPTH; ++i) begin
+                    if (shift_out[i-1][NUM_PES]) begin
+                        tag_pipe[i] <= tag_pipe[i-1];
+                    end
+                end
+            end
+        end
+        assign pe_tag_in = tag_pipe[DEPTH-1];
+    end else begin : g_tag_passthru
+        assign pe_tag_in = tag_in;
+    end
 
     VX_pipe_register #(
         .DATAW  (NUM_PES * DATA_IN_WIDTH + SHARED_WIDTH_S),
@@ -180,7 +204,7 @@ module VX_pe_serializer #(
         assign tag_out_u   = pe_tag_in;
 
         if (NUM_TAPS > 1) begin : g_valid_tap
-            assign valid_out_n = shift_out[0][NUM_PES + TAG_WIDTH_S];
+            assign valid_out_n = shift_out[DEPTH-2][NUM_PES];
         end else begin : g_valid_in
             assign valid_out_n = valid_in;
         end

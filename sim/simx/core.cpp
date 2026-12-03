@@ -1235,9 +1235,8 @@ public:
 
     // process completed instructions: one beat per issue slice per cycle,
     // granted fixed-priority: the FPU first, then ALU, LSU, SFU and TCU.
-    // Without a lane gather an FPU result keeps its tag until granted, and the
-    // FPU has few, so waiting behind ALU or LSU results would stall its issue.
-    // The same tags bound the beats the FPU can take.
+    // Without a lane gather an FPU result waits in the last stage of its block,
+    // so waiting behind ALU or LSU results would stall the whole FPU pipeline.
     //
     // A narrow unit's lane gather holds the passes of one SIMD slice of an
     // instruction and commits them in the beat of the pass that completes the
@@ -1256,7 +1255,7 @@ public:
       FUType granted_fu = FUType::ALU;
       for (auto fu : kCommitPrio) {
         // Without a lane-gather stage the FPU response port, one block per
-        // issue slot, feeds the arbiter: a result holds its FPU tag until
+        // issue slot, feeds the arbiter: a result stalls its block until
         // granted.
         auto& queue = (fu == FUType::FPU && !FpuUnit::kGather)
                     ? func_units_.at((uint32_t)fu)->output(iw)

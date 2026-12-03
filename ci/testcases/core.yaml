@@ -446,14 +446,6 @@ tests:
   app: madmax
   args: -n4
   configs: -DVX_CFG_NUM_WARPS=1
-# The same on four warps with an 8-entry FPU queue, a depth other than the
-# default, so SimX and the RTL are compared at a second tag-store size.
-- id: parity-madmax-fq8
-  check: model_parity
-  via: blackbox
-  app: madmax
-  args: -n16
-  configs: -DVX_CFG_NUM_WARPS=4 -DVX_CFG_FPU_QUEUE_SIZE=8
 # Matrix fragment loads and stores: SimX and RTL expand and time them alike,
 # with the wide loads and stores sharing the expander.
 - id: parity-ldst-matrix

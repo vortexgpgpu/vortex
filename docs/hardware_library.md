@@ -705,7 +705,7 @@ Modules for splitting, merging, packing, and dispatching streaming data with val
 - Batches `NUM_LANES` inputs through `NUM_PES` processing elements over multiple cycles
 - Collects results and reassembles into lane-parallel output
 - Handles `NUM_LANES != NUM_PES` cases with eager or lockstep modes
-- Tracks in-flight operations via tags
+- Carries a tag beside each request; a tag stage loads only behind a valid request, so a wide tag does not toggle when idle
 
 ---
 

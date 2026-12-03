@@ -100,9 +100,9 @@ splits an instruction wider than the lanes into packets. Each lane carries
 
 ### 3.2 ② Request — tag and rounding mode
 
-The instruction header waits in a tag store (`VX_index_buffer`,
-`FPU_QUEUE_SIZE` entries, which bound the operations in flight); only the tag
-travels. The header keeps the decoded writeback bit: a compare may target
+The instruction header is the tag: it rides the backend's pipeline
+registers with the operands, so the pipelines, not a store, bound the
+operations in flight. The header keeps the decoded writeback bit: a compare may target
 `x0`, which decode does not reserve. A request with `frm = DYN` takes the
 warp's rounding mode from `fcsr`; `MISC` operations reuse `frm` as a
 sub-operation and keep it.
@@ -246,13 +246,12 @@ produces it; when two cores finish together, the deferred one parks there
 and its pipeline stalls. The skid's ready drives the core's clock enable
 (§4.8). The response
 arbiter (`VX_stream_arb`) registers the merged result: commit sees it at
-`L + 1` for a core latency `L` counted from the last batch. The default tag
-store depth `FMA_LATENCY + 2` covers exactly that round trip. `VX_fpu_dpi`
+`L + 1` for a core latency `L` counted from the last batch. `VX_fpu_dpi`
 has the same register per class.
 
 ### 3.6 ⑥ Response — flags and commit
 
-The front end restores the header from the tag and `VX_lane_gather`
+The header leaves the core with its result and `VX_lane_gather`
 reassembles the blocks. Each packet's flags are OR-ed into the warp's `fcsr`
 as it returns, through a registered `VX_fpu_csr_if`; packets of different
 instructions interleave, so a per-block accumulator would mix warps.
@@ -266,26 +265,24 @@ instructions interleave, so a per-block accumulator would mix warps.
   of it.
 - **Mechanism:** the request switch (③, §3.3) sends each operation to its
   class's core (④, §3.4); the response arbiter (⑤, §3.5) takes results as
-  they finish and the tag (②, ⑥) restores their header.
+  they finish, each with its header (②, ⑥).
 - **Gain:** a compare issued just after an FMA commits after
   `FNCP_LATENCY + 1` = 3 cycles instead of waiting for the FMA's 9 (STD, F32),
   from the latencies in §4.12. Not measured on a benchmark.
-- **Cost:** a tag store, a response arbiter and one skid register per core.
+- **Cost:** a response arbiter and one skid register per core.
 
-### 4.2 Only a tag travels through the cores
+### 4.2 The header travels through the cores
 
-- **Problem:** the instruction header (warp, PC, destination, thread mask)
-  is wide, and every pipeline stage of every core would have to register it.
-- **Mechanism:** the front end parks the header in a tag store
-  (`VX_index_buffer` in
-  [`VX_fpu_block.sv`](../../hw/rtl/fpu/VX_fpu_block.sv), ②, §3.2); the cores
-  carry only its index.
-- **Gain:** not measured. Basis: each stage carries `clog2(FPU_QUEUE_SIZE)`
-  bits (4 at the F32 default of 10 entries) instead of the header. The
-  default depth `FMA_LATENCY + 2` covers the FMA round trip, so back-to-back
-  FMAs never wait for a tag.
-- **Cost:** `FPU_QUEUE_SIZE` header entries per block; the depth bounds the
-  operations in flight.
+- **Problem:** a tag store must hold one header per operation in flight, and
+  its depth caps the operations in flight below what the pipelines can hold.
+- **Mechanism:** the instruction header is the tag that each core's
+  `VX_pe_serializer` carries beside the operands
+  ([`VX_fpu_block.sv`](../../hw/rtl/fpu/VX_fpu_block.sv), ②, §3.2).
+- **Gain:** no tag store and no limit on operations in flight but the
+  pipelines themselves.
+- **Cost:** every stage of every core registers the header (56 bits at the
+  4-thread default, 88 at 32 threads, XLEN 32). A header stage loads only
+  behind a valid request, so the header does not toggle while a core is idle.
 
 ### 4.3 Separate F32 and F64 FMA datapaths
 
@@ -473,7 +470,6 @@ the Beacon all-features configuration.
 | `VX_CFG_FPU_USE_DSP` | 1 on FPGA synthesis | soft multipliers on DSP blocks |
 | `VX_CFG_NUM_FPU_BLOCKS` | `ISSUE_WIDTH` | request paths |
 | `VX_CFG_NUM_FPU_LANES` | `SIMD_WIDTH` | lanes per request |
-| `VX_CFG_FPU_QUEUE_SIZE` | `FMA_LATENCY + 2` | tag-store depth |
 | `VX_CFG_F{MA,CVT,NCP}_PE_RATIO` | 1 | lanes per PE |
 | `VX_CFG_FMA64_PE_RATIO` | 1 | lanes per F64 FMA PE |
 | `VX_CFG_FMA_LATENCY` | §4 | per backend and flow |
@@ -589,13 +585,13 @@ those inputs, not proven.
 `rvfloats` soft-float library and uses the configured latencies (CVT +1 at
 `XLEN = 64`). An operation holds its block's input for its class's `B` cycles
 (the F64 FMA rate for F64 FMA-class operations) and enters with its last
-batch. The response port has one slot per tag and an operation keeps its tag
-until its result leaves that port, so tags bound operations in flight as in
-the RTL. At full bandwidth (`NUM_FPU_BLOCKS = ISSUE_WIDTH`, `NUM_FPU_LANES =
+batch. As in the RTL the header travels with the operation, so a class
+admits an operation unless its pipeline is stalled, which holds at most its
+latency plus the skid register. At full bandwidth (`NUM_FPU_BLOCKS = ISSUE_WIDTH`, `NUM_FPU_LANES =
 SIMD_WIDTH`) the commit arbiter reads the port directly; the FPU has the
 highest fixed priority (then ALU, LSU, SFU, TCU), so an FMA commits
 `FMA_LATENCY + 1` cycles after it enters. At partial bandwidth the
-lane-gather stage frees the tag.
+lane-gather stage takes the result off the port.
 
 **TFU.** [`TfuUnit`](../../sim/simx/tfu_unit.cpp) holds the SFU input for
 `NUM_SFU_LANES / NUM_TFU_LANES` cycles per packet with an active thread,
