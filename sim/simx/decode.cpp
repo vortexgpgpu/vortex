@@ -222,6 +222,7 @@ static op_string_t op_string(const Instr &instr) {
         case 0x002: return {"URET", ""};
         case 0x102: return {"SRET", ""};
         case 0x302: return {"MRET", ""};
+        case 0x105: return {"WFI", ""};
         default:
           std::abort();
         }
