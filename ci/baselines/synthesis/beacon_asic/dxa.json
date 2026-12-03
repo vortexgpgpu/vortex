@@ -1,15 +1,15 @@
 {
   "dxa": {
     "clock_mhz": 1000,
-    "config_hash": "11b60f263b37f97c",
+    "config_hash": "036e6dfa73e15d7d",
     "configs": "",
     "dut": "dxa",
     "result": {
-      "build_time_s": 20,
+      "build_time_s": 15,
       "cells": 85182,
       "endpoints": 11408,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
