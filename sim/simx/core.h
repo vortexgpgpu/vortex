@@ -26,7 +26,6 @@ namespace vortex {
 
 class Socket;
 class Scheduler;
-class Scoreboard;
 class TcuUnit;
 class SfuUnit;
 class LocalMem;
@@ -144,7 +143,6 @@ public:
 #endif
 
   Scheduler&  scheduler();
-  Scoreboard &scoreboard();
 
   // DTM debug-only accessors (sim/simx/dtm/debug_module.cpp). The debug
   // module calls them from the host loop between cycles, while the hart is

@@ -1372,7 +1372,6 @@ public:
   }
 
   Scheduler*    scheduler() { return scheduler_.get(); }
-  Scoreboard*   scoreboard() { return scoreboard_.get(); }
   // CSR is a sub-unit of SFU; reach it through SfuUnit.
   CsrUnit &csr_unit() { return this->sfu_unit()->csr_unit(); }
 #ifdef VX_CFG_EXT_TCU_ENABLE
@@ -1625,7 +1624,6 @@ int Core::get_exitcode() const {
 }
 
 Scheduler& Core::scheduler() { return *impl_->scheduler(); }
-Scoreboard &Core::scoreboard() { return *impl_->scoreboard(); }
 
 Word Core::dtm_get_pc(uint32_t wid) const         { return impl_->dtm_get_pc(wid); }
 void Core::dtm_set_pc(uint32_t wid, Word pc)      { impl_->dtm_set_pc(wid, pc); }
