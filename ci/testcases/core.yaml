@@ -191,6 +191,33 @@ tests:
   parity_counters:
     prefix: "core0: dcache"
     tolerance: [bank_st]
+# Dispatch credits beyond the queue depth: ALU and FPU ops wait at the
+# operand collector's output for their queue.
+- id: parity-dispatch-credits-sgemm
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_DISPATCH_CREDITS=8 -DVX_CFG_NUM_WARPS=8
+- id: parity-dispatch-credits-sgemmx
+  check: model_parity
+  via: blackbox
+  app: sgemmx
+  args: -n64
+  configs: -DVX_CFG_DISPATCH_CREDITS=8 -DVX_CFG_NUM_WARPS=8
+# The longest wait: a two-entry queue drained by half-width ALU and FPU lanes.
+- id: parity-dispatch-credits-q2-lanes
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n32
+  configs: -DVX_CFG_DISPATCH_QUEUE_SIZE=2 -DVX_CFG_DISPATCH_CREDITS=8 -DVX_CFG_NUM_ALU_LANES=2 -DVX_CFG_NUM_FPU_LANES=2 -DVX_CFG_NUM_WARPS=8
+- id: parity-dispatch-credits-iw2
+  check: model_parity
+  via: blackbox
+  app: sgemmx
+  args: -n64
+  configs: -DVX_CFG_DISPATCH_CREDITS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2
 # Softmax: elementwise exp + reduction (FPU + reduction traffic).
 - id: parity-softmax
   check: model_parity
