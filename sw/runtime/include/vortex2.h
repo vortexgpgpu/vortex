@@ -134,7 +134,9 @@ typedef struct vx_kernel* vx_kernel_h;
 // A sparse reservation: device virtual addresses with no memory behind them.
 // Every page reads 0 and discards writes until vx_buffer_bind maps memory
 // there. Needs a device with virtual memory; others return
-// VX_ERR_NOT_SUPPORTED.
+// VX_ERR_NOT_SUPPORTED. With VX_MEM_PHYS, or at a fixed address
+// (vx_buffer_reserve), it returns VX_ERR_INVALID_VALUE; without both
+// VX_MEM_READ and VX_MEM_WRITE, VX_ERR_NOT_SUPPORTED.
 #define VX_MEM_SPARSE               0x40
 
 // ============================================================================
@@ -342,7 +344,8 @@ vx_result_t vx_buffer_reserve (vx_device_h dev, uint64_t address,
 // and size are 4 KiB-aligned; several reservations may map the same memory,
 // which must be a buffer mapped at a device-chosen address (not VX_MEM_PHYS or
 // VX_MEM_HOST). Releasing `mem` unbinds every page bound to it. A bind applies
-// whole or not at all.
+// whole or not at all. A range outside a sparse reservation returns
+// VX_ERR_INVALID_VALUE.
 //
 // A bind is not a queue command: it rewrites the page table through the
 // command processor before it returns. Commands the command processor has
