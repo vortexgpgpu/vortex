@@ -279,6 +279,12 @@ VX_CFG_ICACHE_LATENCY = "expr: 2 + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(163
 # warps per slice that round trip bounds issue. Fixed-length fetch only (no C).
 VX_CFG_ICACHE_L0_ENABLE = false
 VX_CFG_ICACHE_L0_LINES = 4
+# Icache stream prefetch from the fetch L0: besides the next line for the L0, a
+# slice asks the icache for the line 4 past the one a fetch or a run enters, and
+# drops the response. It runs only while recent prefetch responses (the L0's and
+# its own) come back late, i.e. miss the icache, so straight-line code larger
+# than the icache streams in. Needs VX_CFG_ICACHE_L0_ENABLE.
+VX_CFG_ICACHE_STREAM_ENABLE = false
 
 VX_CFG_DCACHE_SIZE = 16384
 VX_CFG_DCACHE_NUM_WAYS = 4
