@@ -89,7 +89,7 @@
   },
   "core:sgemv-nt16:rtlsim": {
     "32": {
-      "cycles": 285869,
+      "cycles": 292363,
       "instrs": 66704
     },
     "app": "sgemv",
