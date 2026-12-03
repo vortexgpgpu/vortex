@@ -46,7 +46,7 @@ public:
   }
 
   FixedVector(std::initializer_list<T> init) : size_(0) {
-    __assert(init.size() <= N, "FixedVector: capacity " << N << " exceeded");
+    VX_ASSERT(init.size() <= N, "FixedVector: capacity " << N << " exceeded");
     for (auto& v : init) {
       data_[size_++] = v;
     }
@@ -69,11 +69,11 @@ public:
   const_reference operator[](size_type i) const { return data_[i]; }
 
   reference at(size_type i) {
-    __assert(i < size_, "FixedVector: index " << i << " out of range " << size_);
+    VX_ASSERT(i < size_, "FixedVector: index " << i << " out of range " << size_);
     return data_[i];
   }
   const_reference at(size_type i) const {
-    __assert(i < size_, "FixedVector: index " << i << " out of range " << size_);
+    VX_ASSERT(i < size_, "FixedVector: index " << i << " out of range " << size_);
     return data_[i];
   }
 
@@ -83,7 +83,7 @@ public:
   const_reference back() const { return data_[size_ - 1]; }
 
   void assign(size_type n, const T& value) {
-    __assert(n <= N, "FixedVector: capacity " << N << " exceeded");
+    VX_ASSERT(n <= N, "FixedVector: capacity " << N << " exceeded");
     for (size_type i = 0; i < n; ++i) {
       data_[i] = value;
     }
@@ -91,7 +91,7 @@ public:
   }
 
   void resize(size_type n, const T& value = T{}) {
-    __assert(n <= N, "FixedVector: capacity " << N << " exceeded");
+    VX_ASSERT(n <= N, "FixedVector: capacity " << N << " exceeded");
     for (size_type i = size_; i < n; ++i) {
       data_[i] = value;
     }
@@ -99,7 +99,7 @@ public:
   }
 
   void push_back(const T& value) {
-    __assert(size_ < N, "FixedVector: capacity " << N << " exceeded");
+    VX_ASSERT(size_ < N, "FixedVector: capacity " << N << " exceeded");
     data_[size_++] = value;
   }
 

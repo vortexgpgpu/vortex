@@ -25,13 +25,13 @@ changed with it -->
 
 A `not run` is not a pass. Say why it was not run. The minimum per kind of change is the evidence matrix in [docs/guidelines/shared/evidence.md](../docs/guidelines/shared/evidence.md#what-to-run).
 
-**Self-check:** `ci/precheck.sh` ran clean: yes / no <!-- layering, style on added lines, change-impact class -->
+**Self-check:** `ci/precheck.sh` summary: <!-- paste its last line, e.g. "precheck: 7 pass, 0 with findings, 0 fail, 0 not run" -->
 
 **Departures from SHOULD rules:** none <!-- rule ID and the one-line reason, e.g. "V-STY-3: generated port list" -->
 
 **Design note:** n/a <!-- link, for a new unit, a shared-stage hook, a V-ISO-6 change, a new ISA extension or a cross-subsystem change -->
 
 - [ ] No test silenced (`known_issue:`, wider tolerance, smaller args, removed case) without a root-cause plan.
-- [ ] Golden data changed only through its update command, named in the commit message.
+- [ ] Golden data changed only through its update command; the commit names the command and who ran it (X-EV-1).
 - [ ] Cycle-moving RTL changes carry the matching SimX change, or the parity case that shows none moved.
 - [ ] A toolchain pin moves only after the prebuilt tag exists.

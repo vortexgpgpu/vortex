@@ -51,7 +51,7 @@ import VX_tcu_pkg::*;
     VX_branch_ctl_if.master branch_ctl_if,
     VX_warp_ctl_if.master   warp_ctl_if,
     VX_sched_csr_if.slave   sched_csr_if,
-`ifdef VX_CFG_EXT_RTU_ENABLE
+`ifdef VX_SCHED_UNLOCK_ENABLE
     VX_sched_unlock_if.master sched_unlock_if,
 `endif
 
@@ -161,6 +161,8 @@ import VX_tcu_pkg::*;
     `endif
     `ifdef VX_CFG_EXT_RTU_ENABLE
         .rtu_bus_if           (rtu_bus_if),
+    `endif
+    `ifdef VX_SCHED_UNLOCK_ENABLE
         .sched_unlock_if      (sched_unlock_if),
     `endif
     `ifdef VX_CFG_TCU_WGMMA_ENABLE

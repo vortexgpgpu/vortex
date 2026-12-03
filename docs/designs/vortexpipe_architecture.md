@@ -18,7 +18,7 @@ This document is the **driver deep-dive** and builds on the platform map in
 [`graphics_software_stack.md`](graphics_software_stack.md) — the file
 inventory (both trees), the SDK boundary, and the layered stack diagram live
 there and are not repeated here. Filename references use the upstream layout
-in `mesa_vortex` (branch `vortex_3.x`). Vortex graphics ISA mnemonics
+in `mesa_vortex` (branch `vortex_3.1`). Vortex graphics ISA mnemonics
 (`vx_tex`, `vx_om_export`, `vx_barrier`) and CSR numbers come from
 `sw/kernel/include/vx_graphics.h`; the encodings quoted
 below were checked against the live driver emitters in `vp_nir_to_llvm.c`.

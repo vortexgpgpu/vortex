@@ -14,7 +14,7 @@ Load [docs/guidelines/](../../../docs/guidelines/README.md) (the principles, the
 
 ## Structure
 
-- **C-SIM-1** (the Cardinal Rule): units talk only through bound ports and `SimEventLink`s.
+- **C-SIM-1** (the Cardinal Rule): units talk only through bound ports and `SimEventLink`s; a status level is a port the owner drives; a latency-0 bind needs the reader created after the sender; only same-domain functional state is read through a `const` accessor.
 - **C-SIM-4:** no threading vocabulary in model code (`ci/check_simx_mt_boundary.sh`).
 - **C-SIM-5:** deterministic. No global reseeding, no unordered-container order deciding timing, same-cycle events in send order.
 - **X-CFG-1:** configuration comes from the generated `VX_config.h`.
@@ -39,10 +39,10 @@ Load [docs/guidelines/](../../../docs/guidelines/README.md) (the principles, the
 
 ## Style
 
-- C-STY-2 (braces), C-STY-3 (trace commas), X-CMT-1 (comments). Skip any of these that a CI style check already reports.
+- C-STY-2 (braces) and X-CMT-1 (comments) are MUST rules and stay review findings even where a CI style check reports them. C-STY-3 (trace commas): skip what a CI style check already reports.
 
 ## Evidence
 
 - **X-EV-3:** a timing change names the parity case before and after, and the perf baseline diff if `perf_gate` moves.
-- **X-EV-1:** perf baselines are re-recorded by a human with `--update-baselines`, never by an agent or CI.
+- **X-EV-1:** perf baselines are re-recorded only with `--update-baselines`, by a human or an agent the maintainer delegated that re-record to, never by CI; the commit names who ran it.
 - **B-2:** a functional change names the regression or ISA test that covers it.

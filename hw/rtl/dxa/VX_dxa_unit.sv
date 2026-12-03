@@ -41,29 +41,86 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     //   Lane 1: rs1=meta,      rs2=coord3
     //   Lane 2: rs1=coord0,    rs2=coord4
     //   Lane 3: rs1=coord1,    rs2=cta_mask (multicast, its low 32 bits)
-    wire [`VX_CFG_XLEN-1:0] lane0_rs1 = execute_if.data.rs1_data[0];
-    wire [`VX_CFG_XLEN-1:0] lane1_rs1 = execute_if.data.rs1_data[1];
-    wire [`VX_CFG_XLEN-1:0] lane2_rs1 = execute_if.data.rs1_data[2];
-    wire [`VX_CFG_XLEN-1:0] lane3_rs1 = execute_if.data.rs1_data[3];
-    wire [`VX_CFG_XLEN-1:0] lane0_rs2 = execute_if.data.rs2_data[0];
-    wire [`VX_CFG_XLEN-1:0] lane1_rs2 = execute_if.data.rs2_data[1];
-    wire [`VX_CFG_XLEN-1:0] lane2_rs2 = execute_if.data.rs2_data[2];
-    wire [`VX_CFG_XLEN-1:0] lane3_rs2 = execute_if.data.rs2_data[3];
-    `UNUSED_VAR (lane3_rs2)
-
+    //
     // Cluster-contiguous LMEM placement guarantees receiver bases are
     // `issuer_base + r × smem_stride`, so the bus carries the issuer's
     // LMEM-relative byte address (issuer_lmem_base + intra). The per-beat
     // receiver address is `bus_addr + r × stride` and is computed in
     // VX_dxa_smem_wr's replay path. No issuer-side intra_offset, no
     // per-receiver translation in VX_mem_unit.
-
+    //
     // Strip the global LMEM base prefix to land in LMEM's own byte-address
-    // space. Equivalently: `lane0_rs1[LMEM_BYTE_W-1:0]`, since `lane0_rs1`
-    // is a kernel-supplied LMEM pointer whose high bits ARE VX_MEM_LMEM_BASE
-    // when the kernel uses `__local_mem()` derivatives.
-    wire [`VX_CFG_XLEN-1:0] lmem_rel_byte_addr =
-        lane0_rs1 - `VX_CFG_XLEN'(`VX_MEM_LMEM_BASE_ADDR);
+    // space: lane 0's rs1 is a kernel-supplied LMEM pointer whose high bits ARE
+    // VX_MEM_LMEM_BASE when the kernel uses `__local_mem()` derivatives.
+    localparam CTA_W = `MIN(`VX_CFG_NUM_WARPS, 32);
+
+    wire [DXA_SMEM_ADDR_W-1:0] smem_addr;
+    wire [31:0]                meta;
+    wire [4:0][31:0]           coords;
+    wire [CTA_W-1:0]           cta_bits;
+
+    if (`VX_CFG_NUM_ALU_LANES < `VX_CFG_NUM_THREADS) begin : g_desc_select
+        // The ALU does not execute an all-masked packet, so WGATHER writes the
+        // descriptor only in packets holding an active lane: it is read from
+        // the first of them.
+        localparam GRP_LANES = `VX_CFG_NUM_ALU_LANES;
+        localparam NUM_GRPS  = `VX_CFG_NUM_THREADS / GRP_LANES;
+        localparam DESCW     = DXA_SMEM_ADDR_W + 6 * 32 + CTA_W;
+        wire [NUM_GRPS-1:0]            grp_live;
+        wire [NUM_GRPS-1:0][DESCW-1:0] grp_desc;
+        for (genvar g = 0; g < NUM_GRPS; ++g) begin : g_grps
+            localparam B = g * GRP_LANES;
+            assign grp_live[g] = (| execute_if.data.header.tmask[B +: GRP_LANES]);
+            assign grp_desc[g] = {execute_if.data.rs1_data[B + 0][DXA_SMEM_ADDR_W-1:0],
+                                  execute_if.data.rs1_data[B + 1][31:0],
+                                  execute_if.data.rs1_data[B + 2][31:0],
+                                  execute_if.data.rs1_data[B + 3][31:0],
+                                  execute_if.data.rs2_data[B + 0][31:0],
+                                  execute_if.data.rs2_data[B + 1][31:0],
+                                  execute_if.data.rs2_data[B + 2][31:0],
+                                  execute_if.data.rs2_data[B + 3][CTA_W-1:0]};
+        end
+        wire [DXA_SMEM_ADDR_W-1:0] lmem_byte_addr;
+        VX_find_first #(
+            .N     (NUM_GRPS),
+            .DATAW (DESCW)
+        ) desc_select (
+            .data_in   (grp_desc),
+            .valid_in  (grp_live),
+            .data_out  ({lmem_byte_addr, meta, coords[0], coords[1], coords[2], coords[3], coords[4], cta_bits}),
+            `UNUSED_PIN (valid_out)
+        );
+        assign smem_addr = lmem_byte_addr - DXA_SMEM_ADDR_W'(`VX_MEM_LMEM_BASE_ADDR);
+    end else begin : g_desc_fixed
+        wire [`VX_CFG_XLEN-1:0] lane0_rs1 = execute_if.data.rs1_data[0];
+        wire [`VX_CFG_XLEN-1:0] lane1_rs1 = execute_if.data.rs1_data[1];
+        wire [`VX_CFG_XLEN-1:0] lane2_rs1 = execute_if.data.rs1_data[2];
+        wire [`VX_CFG_XLEN-1:0] lane3_rs1 = execute_if.data.rs1_data[3];
+        wire [`VX_CFG_XLEN-1:0] lane0_rs2 = execute_if.data.rs2_data[0];
+        wire [`VX_CFG_XLEN-1:0] lane1_rs2 = execute_if.data.rs2_data[1];
+        wire [`VX_CFG_XLEN-1:0] lane2_rs2 = execute_if.data.rs2_data[2];
+        wire [`VX_CFG_XLEN-1:0] lane3_rs2 = execute_if.data.rs2_data[3];
+        wire [`VX_CFG_XLEN-1:0] lmem_rel_byte_addr =
+            lane0_rs1 - `VX_CFG_XLEN'(`VX_MEM_LMEM_BASE_ADDR);
+        assign smem_addr = lmem_rel_byte_addr[DXA_SMEM_ADDR_W-1:0];
+        assign meta      = lane1_rs1[31:0];
+        assign coords[0] = lane2_rs1[31:0];
+        assign coords[1] = lane3_rs1[31:0];
+        assign coords[2] = lane0_rs2[31:0];
+        assign coords[3] = lane1_rs2[31:0];
+        assign coords[4] = lane2_rs2[31:0];
+        assign cta_bits  = lane3_rs2[CTA_W-1:0];
+        // smem_addr (LMEM byte width) and meta/coords (32-bit ABI) take low bits;
+        // high bits unused when XLEN exceeds the field width
+        `UNUSED_VAR (lmem_rel_byte_addr)
+        `UNUSED_VAR (lane1_rs1)
+        `UNUSED_VAR (lane2_rs1)
+        `UNUSED_VAR (lane3_rs1)
+        `UNUSED_VAR (lane0_rs2)
+        `UNUSED_VAR (lane1_rs2)
+        `UNUSED_VAR (lane2_rs2)
+        `UNUSED_VAR (lane3_rs2)
+    end
 
     // Build dxa_req payload
     dxa_req_data_t dxa_req_data_in;
@@ -71,23 +128,10 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_req_data_in.core_id   = NC_WIDTH'(core_id % `VX_CFG_NUM_CORES);
     assign dxa_req_data_in.uuid      = execute_if.data.header.uuid;
     assign dxa_req_data_in.wid       = execute_if.data.header.wid;
-    assign dxa_req_data_in.smem_addr = lmem_rel_byte_addr[DXA_SMEM_ADDR_W-1:0];
-    assign dxa_req_data_in.meta      = lane1_rs1[31:0];
-    assign dxa_req_data_in.coords[0] = lane2_rs1[31:0];
-    assign dxa_req_data_in.coords[1] = lane3_rs1[31:0];
-    assign dxa_req_data_in.coords[2] = lane0_rs2[31:0];
-    assign dxa_req_data_in.coords[3] = lane1_rs2[31:0];
-    assign dxa_req_data_in.coords[4] = lane2_rs2[31:0];
-    assign dxa_req_data_in.cta_mask  = `VX_CFG_NUM_WARPS'(lane3_rs2[`MIN(`VX_CFG_NUM_WARPS, 32)-1:0]);
-    // smem_addr (LMEM byte width) and meta/coords (32-bit ABI) take low bits;
-    // high bits unused when XLEN exceeds the field width
-    `UNUSED_VAR (lmem_rel_byte_addr)
-    `UNUSED_VAR (lane1_rs1)
-    `UNUSED_VAR (lane2_rs1)
-    `UNUSED_VAR (lane3_rs1)
-    `UNUSED_VAR (lane0_rs2)
-    `UNUSED_VAR (lane1_rs2)
-    `UNUSED_VAR (lane2_rs2)
+    assign dxa_req_data_in.smem_addr = smem_addr;
+    assign dxa_req_data_in.meta      = meta;
+    assign dxa_req_data_in.coords    = coords;
+    assign dxa_req_data_in.cta_mask  = `VX_CFG_NUM_WARPS'(cta_bits);
 
     // Output elastic buffer breaks the combinatorial path between
     // dxa_req_arb and this unit. Barrier transaction registration is

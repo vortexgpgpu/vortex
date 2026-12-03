@@ -49,7 +49,7 @@
   <rect x="46" y="112" width="420" height="60" rx="6" class="adm"/>
   <text x="58" y="130" class="th">kmu_bus_if.slave</text>
   <text x="58" y="148" class="cm">kmu_req = kmu_req_t'(kmu_bus_if.data)</text>
-  <text x="58" y="164" class="tt">fragment kind: grid (1,1,1), block_size = count×4 lanes, cluster 1</text>
+  <text x="58" y="164" class="tt">has_lane_payload: wait for the payload beat; its words replace thread indices</text>
 
   <path d="M 256 172 L 256 186" class="req"/>
 
@@ -64,7 +64,7 @@
   <rect x="46" y="292" width="420" height="106" rx="6" class="adm"/>
   <text x="58" y="312" class="th">Slot window selection</text>
   <text x="58" y="332" class="cm">base_tail = (tail_r &gt;= usable_slots_r) ? 0 : tail_r</text>
-  <text x="58" y="348" class="cm">cluster_k = clamp(eff_cluster_size, 1, usable_slots_r)</text>
+  <text x="58" y="348" class="cm">cluster_k = clamp(cluster_size, 1, usable_slots_r)</text>
   <text x="58" y="364" class="cm">cluster_prewrap = is_first &amp;&amp; (base_tail + cluster_k &gt; usable)</text>
   <text x="58" y="380" class="cm">base_slot = cluster_prewrap ? 0 : base_tail</text>
   <text x="58" y="394" class="tt">pre-wrap keeps a cluster window contiguous rather than split across the wrap</text>
@@ -77,7 +77,7 @@
   <text x="58" y="482" class="cm">admit_ok = is_first ? ((slot_valid_r &amp; cluster_window) == 0)</text>
   <text x="58" y="498" class="cm">                    : ~slot_valid_r[base_slot]</text>
   <text x="58" y="520" class="cm">kmu_bus_if.ready = (state == IDLE) &amp;&amp; admit_ok</text>
-  <text x="58" y="534" class="cm">                &amp;&amp; !rem_warps_write_r &amp;&amp; !frag_inflight</text>
+  <text x="58" y="534" class="cm">                &amp;&amp; !rem_warps_write_r || payload_beat &amp;&amp; !payload_inflight</text>
 
   <!-- ===== FSM column ===== -->
   <rect x="502" y="80" width="472" height="470" rx="8" class="scope"/>

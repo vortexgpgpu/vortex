@@ -13,6 +13,11 @@
 
 `include "VX_define.vh"
 
+// One packet of an instruction per beat, as an execution unit receives it.
+// A port carries an instruction's packets (sop..eop) back to back and in
+// order, with no other instruction's packets between them; operand collection
+// and lane dispatch guarantee it, so a unit may keep one open instruction per
+// block.
 interface VX_execute_if import VX_gpu_pkg::*; #(
     parameter NUM_LANES = 1
 );

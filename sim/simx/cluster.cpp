@@ -278,11 +278,24 @@ public:
     });
     ocache_ = ocache;
 
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    // The raster engine's early-Z depth reads share the ocache's ports with the
+    // OM: per port a round-robin arbiter, OM first, registered each way.
+    snprintf(sname, 100, "%s-ocache-arb", name.c_str());
+    ocache_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, 2 * kOcacheNumReqs, kOcacheNumReqs, 1, 1);
+    for (uint32_t i = 0; i < kOcacheNumReqs; ++i) {
+      om_core_->ocache_req_out.at(i).bind(&ocache_arb_->ReqIn.at(2 * i));
+      ocache_arb_->RspOut.at(2 * i).bind(&om_core_->ocache_rsp_in.at(i));
+      ocache_arb_->ReqOut.at(i).bind(ocache->core_req_in.at(i));
+      ocache->core_rsp_out.at(i)->bind(&ocache_arb_->RspIn.at(i));
+    }
+#else
     // om_core ↔ ocache (per-port).
     for (uint32_t i = 0; i < kOcacheNumReqs; ++i) {
       om_core_->ocache_req_out.at(i).bind(ocache->core_req_in.at(i));
       ocache->core_rsp_out.at(i)->bind(&om_core_->ocache_rsp_in.at(i));
     }
+#endif
 
     // ocache memory side → l2arb.
     constexpr uint32_t kOmRow = 1;
@@ -347,45 +360,21 @@ public:
       rcache->core_rsp_out.at(i)->bind(&raster_core_->rcache_rsp_in.at(i));
     }
 
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    // early-Z depth reads → the ocache arbiter's second input on each port,
+    // through the read scheduler's output buffer and the engine's early-Z merge
+    for (uint32_t i = 0; i < VX_CFG_OCACHE_NUM_BANKS; ++i) {
+      raster_core_->earlyz_req_out.at(i).bind(&ocache_arb_->ReqIn.at(2 * i + 1), 2);
+      ocache_arb_->RspOut.at(2 * i + 1).bind(&raster_core_->earlyz_rsp_in.at(i));
+    }
+#endif
+
     // rcache memory side → l2arb.
     constexpr uint32_t kRasterRow = 1 + VX_CFG_EXT_OM_ENABLED;
     for (uint32_t i = 0; i < kRcacheMemPorts; ++i) {
       bind_gfx_port(kL2Rows * i + kRasterRow, CMMU_RCACHE_IDX, *rcache->mem_req_out.at(i), *rcache->mem_rsp_in.at(i));
     }
 
-    // Cluster-level RasterBus arbiter: NUM_CORES_PER_CLUSTER inputs (one per
-    // SfuUnit) → 1 lane (kNumRasterLanes=1).
-    snprintf(sname, 100, "%s-raster-bus", name.c_str());
-    uint32_t cores_per_cluster_r = sockets_per_cluster * cores_per_socket_;
-    auto raster_bus = RasterBusArbiter::Create(sname, ArbiterType::RoundRobin,
-                                               cores_per_cluster_r, 1);
-    raster_bus_arb_ = raster_bus;
-    // Both bus directions cross the core <-> cluster boundary through
-    // registered stages owned by their sending side: requests core-side,
-    // responses cluster-side.
-    for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
-      for (uint32_t c = 0; c < cores_per_socket_; ++c) {
-        uint32_t cid = s * cores_per_socket_ + c;
-        auto* core = sockets_.at(s)->core(c).get();
-        auto sfu = core->sfu_unit();
-        snprintf(sname, 100, "%s-raster-req-slice%d", name.c_str(), cid);
-        RegSlice<RasterReq>::Ptr req_slice;
-        {
-          SimPlatform::DomainScope core_scope(core);
-          req_slice = RegSlice<RasterReq>::Create(sname, 1);
-        }
-        sfu->raster_req_out.bind(&req_slice->In);
-        req_slice->Out.bind(&raster_bus->ReqIn.at(cid));
-        snprintf(sname, 100, "%s-raster-rsp-slice%d", name.c_str(), cid);
-        auto rsp_slice = RegSlice<RasterRsp>::Create(sname, 1);
-        raster_bus->RspOut.at(cid).bind(&rsp_slice->In);
-        rsp_slice->Out.bind(&sfu->raster_rsp_in);
-        raster_core_->fwd_arm_out.at(cid).bind(&core->fwd_arm_in);
-        core->fwd_done_out.bind(&raster_core_->fwd_done_in);
-      }
-    }
-    raster_bus->ReqOut.at(0).bind(&raster_core_->raster_req_in.at(0));
-    raster_core_->raster_rsp_out.at(0).bind(&raster_bus->RspIn.at(0));
 #endif
 
   }
@@ -409,18 +398,24 @@ public:
       return true;
     }
   #endif
-  #ifdef VX_CFG_VM_ENABLE
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    // A draw's fragment warps not yet launched are no channel packet either.
+    if (raster_core_->running()) {
+      return true;
+    }
+#endif
+#ifdef VX_CFG_VM_ENABLE
     // A parked fill holds no channel packet while it waits, so completion
     // must ask the TLB directly. (The device walker is the processor's.)
     if (l2tlb_->busy()) {
       return true;
     }
-  #endif
-  #ifdef SIMX_CLUSTER_UNIT_MMU
+#endif
+#ifdef SIMX_CLUSTER_UNIT_MMU
     if (!gfx_mmu_->empty()) {
       return true;
     }
-  #endif
+#endif
     return false;
   }
 
@@ -728,11 +723,13 @@ private:
 #ifdef VX_CFG_EXT_OM_ENABLE
   OmCore::Ptr                 om_core_;
   Cache::Ptr                  ocache_;
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+  MemArbiter::Ptr ocache_arb_;
+#endif
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   RasterCore::Ptr             raster_core_;
-  Cache::Ptr                  rcache_;
-  RasterBusArbiter::Ptr       raster_bus_arb_;
+  Cache::Ptr rcache_;
   // RASTER_FRAG_* descriptor halves, assembled across the 4 DCR writes.
   uint64_t                    frag_entry_ = 0;
   uint64_t                    frag_param_ = 0;

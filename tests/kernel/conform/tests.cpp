@@ -547,3 +547,22 @@ int test_reserved_funct7() {
 	}
 	return 0;
 }
+
+///////////////////////////////////////////////////////////////////////////////
+
+int test_mpm_csr() {
+	PRINTF("MPM CSR Test\n");
+	// The MPM counters are reachable only from the host: a kernel read of
+	// any of them returns zero, while every unit keeps running.
+	int num_threads = std::min(vx_num_threads(), 4);
+	vx_tmc(make_full_tmask(num_threads));
+	size_t lo = csr_read(VX_CSR_MPM_BASE + 3);
+	size_t hi = csr_read(VX_CSR_MPM_BASE_H + 3);
+	size_t last = csr_read(VX_CSR_MPM_BASE + 31);
+	vx_tmc_one();
+	if (lo != 0 || hi != 0 || last != 0) {
+		PRINTF("*** error: MPM CSR read: lo=0x%x, hi=0x%x, last=0x%x, expected 0\n", (int)lo, (int)hi, (int)last);
+		return 1;
+	}
+	return 0;
+}

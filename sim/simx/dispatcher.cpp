@@ -105,13 +105,8 @@ void Dispatcher::on_tick() {
         ++block_sent;
         continue;
       }
-      // A packet is sent when it has an active lane. A WGATHER writes masked
-      // lanes too: every packet of a SIMD slice with an active lane is sent,
-      // and an all-masked one carries the mask of the slice's last active
-      // packet, which the ALU gathers from.
+      // A packet is sent when it has an active lane.
       const uint32_t L = num_lanes_;
-      const uint32_t slice_pkts = std::max<uint32_t>(VX_CFG_SIMD_WIDTH / L, 1);
-      const bool fill = wgather_fill_ && std::get_if<WgatherType>(&trace->op_type);
       auto has_lane = [&](uint32_t p) {
         for (uint32_t k = 0; k < L; ++k) {
           if (trace->tmask.test(p * L + k))
@@ -119,15 +114,6 @@ void Dispatcher::on_tick() {
         }
         return false;
       };
-      auto last_live = [&](uint32_t p) { // last packet with an active lane in p's slice, or -1
-        uint32_t base = (p / slice_pkts) * slice_pkts;
-        for (int q = int(base + slice_pkts) - 1; q >= int(base); --q) {
-          if (has_lane(q))
-            return q;
-        }
-        return -1;
-      };
-      auto sent = [&](uint32_t p) { return has_lane(p) || (fill && last_live(p) >= 0); };
       // Compute the total number of packets we'll emit on the first call
       // for this trace (block_pid==0). Commit uses num_pkts to defer the
       // scoreboard release until every packet's writeback has applied --
@@ -137,14 +123,14 @@ void Dispatcher::on_tick() {
       if (block_pid == 0) {
         uint32_t n_pkts = 0;
         for (uint32_t p = 0; p < num_packets_; ++p) {
-          n_pkts += sent(p);
+          n_pkts += has_lane(p);
         }
         trace->num_pkts = n_pkts == 0 ? 1 : n_pkts;
       }
       // calculate current packet start and end
       int start(-1), end(-1);
       for (uint32_t p = block_pid; p < num_packets_; ++p) {
-        if (!sent(p))
+        if (!has_lane(p))
           continue;
         if (start == -1)
           start = p;
@@ -176,12 +162,8 @@ void Dispatcher::on_tick() {
         }
         ++block_sent;
       }
-      int src_pkt = start;
-      if (fill && !has_lane(start)) {
-        src_pkt = last_live(start);
-      }
       ThreadMask tmask(VX_CFG_NUM_THREADS);
-      for (int j = src_pkt * L, n = j + L; j < n; ++j) {
+      for (int j = start * L, n = j + L; j < n; ++j) {
         tmask[j] = trace->tmask[j];
       }
       new_trace->tmask = tmask;

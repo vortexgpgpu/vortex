@@ -113,7 +113,7 @@ int main(int argc, char* argv[]) {
     RT_CHECK(vx_buffer_create(device, tp_size, VX_MEM_WRITE, &tp_buffer));
     RT_CHECK(vx_buffer_address(tp_buffer, &kernel_arg.tp_addr));
 
-    uint32_t pm_size = num_threads_total * 2 * sizeof(uint32_t);
+    uint32_t pm_size = num_threads_total * 3 * sizeof(uint32_t);
     RT_CHECK(vx_buffer_create(device, pm_size, VX_MEM_WRITE, &pm_buffer));
     RT_CHECK(vx_buffer_address(pm_buffer, &kernel_arg.pm_addr));
 
@@ -166,9 +166,11 @@ int main(int argc, char* argv[]) {
 
     // ---- Masked lanes (pm_buffer) ----
     // Two gathers, source lanes 0 and 3, issued with only the upper half of each
-    // SIMD slice active. Every lane: its source lane keeps 0xdead0000 + tid; any other
-    // lane holds u{(tid - src) & 3}, u1 = 0x5000 + w*16 + 1, u2 = u1+1, u3 = u1+2.
-    std::vector<uint32_t> h_pm(num_threads_total * 2);
+    // SIMD slice active. Every lane of an ALU packet holding an active lane (the
+    // lanes of an all-masked packet are unspecified): its source lane keeps
+    // 0xdead0000 + tid; any other lane holds u{(tid - src) & 3},
+    // u1 = 0x5000 + w*16 + 1, u2 = u1+1, u3 = u1+2.
+    std::vector<uint32_t> h_pm(num_threads_total * 3);
     vx_event_h read_ev2 = nullptr;
     RT_CHECK(vx_enqueue_read(queue, h_pm.data(), pm_buffer, 0, pm_size, 1, &read_ev1, &read_ev2));
 
@@ -225,24 +227,33 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    uint32_t pm_checked = 0;
     for (uint32_t w = 0; w < num_warps; ++w) {
         for (uint32_t tid = 0; tid < threads_per_warp; ++tid) {
-            const uint32_t srcs[2] = {0, 3};
-            for (uint32_t k = 0; k < 2; ++k) {
-                uint32_t src = srcs[k];
-                uint32_t o   = (tid - src) & 0x3u;
-                uint32_t expected = (o == 0) ? (0xdead0000u + tid) : (0x5000u + w * 16 + o);
-                uint32_t actual   = h_pm[(w * threads_per_warp + tid) * 2 + k];
-                if (actual != expected) {
-                    if (errors < 20) {
-                        printf("*** masked-lane wgather error: warp=%u tid=%u src=%u"
-                               " expected=0x%x actual=0x%x\n",
-                               w, tid, src, expected, actual);
-                    }
-                    ++errors;
-                }
+          if (h_pm[(w * threads_per_warp + tid) * 3 + 2] == 0)
+            continue;
+          ++pm_checked;
+          const uint32_t srcs[2] = {0, 3};
+          for (uint32_t k = 0; k < 2; ++k) {
+            uint32_t src = srcs[k];
+            uint32_t o = (tid - src) & 0x3u;
+            uint32_t expected = (o == 0) ? (0xdead0000u + tid) : (0x5000u + w * 16 + o);
+            uint32_t actual = h_pm[(w * threads_per_warp + tid) * 3 + k];
+            if (actual != expected) {
+              if (errors < 20) {
+                printf("*** masked-lane wgather error: warp=%u tid=%u src=%u"
+                       " expected=0x%x actual=0x%x\n",
+                       w, tid, src, expected, actual);
+              }
+              ++errors;
             }
+          }
         }
+    }
+
+    if (pm_checked == 0) {
+      printf("*** masked-lane wgather error: no ALU packet held an active lane\n");
+      ++errors;
     }
 
     cleanup();

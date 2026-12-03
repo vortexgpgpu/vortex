@@ -13,6 +13,10 @@
 
 `include "VX_define.vh"
 
+// One SIMD slice of an issued instruction per beat. A port carries an
+// instruction's slices (sop..eop) back to back and in order, with no other
+// instruction's slices between them; units rely on it to keep one open
+// instruction per port.
 interface VX_dispatch_if import VX_gpu_pkg::*; ();
 
     logic  valid;

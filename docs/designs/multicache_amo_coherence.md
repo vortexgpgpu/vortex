@@ -254,19 +254,32 @@ forwards the token. The shared LLC, the point of coherence, answers it without
 a walk; a replicated LLC still walks. The fence holds its LSU block until the
 answer.
 
-So a memory `fence` gives the consumer-side invalidate above the point of
-coherence, at the cost of a flush walk of each private level. `fence_mp`
-passes data between cores this way on shared and replicated last levels.
-`atomic_critical`, which runs plain loads and stores inside a lock, is still
-skipped on multi-core configurations.
+| step | where | what happens |
+|---|---|---|
+| issue | LSU | the token goes out on every lane of the block, whatever the thread mask, behind every earlier request of the block (each copy follows the older requests on its own lane), and the block holds until every copy is answered; the MMU holds a copy behind its lane's parked misses |
+| drain | every cache it reaches | the cache holds its inputs until the admitted requests reach their banks; each bank drains its pipe, MSHR and memory-side queue, so every older write-through has left it |
+| invalidate | every cache above the point of coherence | the banks walk their sets (every way of a write-back cache), writing back dirty lines and clearing every valid bit, and the cache forwards the token, on every memory port once its crossbar is empty |
+| pass | the point of coherence | the shared LLC (the L3, the L2 of a single cluster, or the one data cache of a single-core device with no other memory client) answers the token without a walk; a replicated LLC still walks |
+
+So a fence makes this core's stores visible at the point of coherence and
+leaves no stale line in front of it: release and acquire at device scope, as
+GPU memory models need. It never writes back the point of coherence itself;
+host visibility comes from the kernel-boundary flush (the DCR flush, which
+walks every level). On a multi-core device without a shared cache level, the
+point of coherence is memory and every data cache is walked.
+
+A fence that orders only later reads (an acquire: `fence r, rw`, or the fence
+after an `.aq` atomic) owes no drain, and one that orders only earlier writes
+(a release: `fence rw, w`, or the fence before an `.rl` atomic) owes no
+invalidation; their tokens carry the kind (`is_addr_io` with byte enables set
+for an acquire, `is_noalloc` for a release) so each level skips the part not
+owed. A data cache that is itself the point of coherence drops the `.aq`/`.rl`
+fences altogether.
 
 A fence ordering only device accesses (`fence ow, ow`, no R or W) sends an
 **IO** token (`is_flush` with `io`): no level walks; each quiesces and waits
 until its uncached path is empty, then forwards, so the answer proves the
 earlier IO writes reached memory.
-
-Programs that share data across cores through plain memory are outside what
-is validated. Share through atomics, or through the single shared level.
 
 ---
 
@@ -303,6 +316,7 @@ At `PIPE_EX = 0` every one of these collapses to the two-stage bank.
 |---|---|---|
 | passthrough | MSHR entry + latched result word | a dedicated `AmoProbe` request type and an 8-entry passthrough table |
 | response routing | MSHR replay | the memory tag space is partitioned: passthrough ids sit above the MSHR ids |
+| response timing | the response takes the fill slot and crosses the pipe installing nothing; the entry replays the next cycle and responds at the commit stage | the same: an `AmoFill` pass through the bank pipe, then an `AmoRsp` replay that responds at the pipe head; the table entry stays held until then |
 | self-invalidate | tag-store `invalidate` | the probe invalidates the addressed sector on a hit |
 | a dirty copy at the probe | cannot occur — levels above the LLC are write-through | the probe writes it back first |
 | age ordering | registered MSHR probes | the probe is deferred in `processInputs` while the line has a pending fill |
@@ -334,16 +348,25 @@ Two cases in the suite exist for this design:
   fails on a design without the self-invalidate (§5.2) or without commit
   serialization (§5.6).
 
-`atomic_critical` is skipped when `cores > 1` (§6.2).
+`atomic_critical` is skipped when `cores > 1` (§6.2): it shares plain data
+inside a lock without fences.
+
+`fence_mp` covers fence-managed visibility (§6.2). In its message-passing
+modes (`-m0` fences, `-m1` acquire/release fences, `-m2` `.aq`/`.rl` atomics)
+one producer passes data to a consumer on the last core that already holds
+stale copies, on shared and replicated last levels (`fence_mp-*` in
+`regression.yaml`, with a slow bank 0 for the release cases). In its
+publication modes mirrored tasks on every core publish a payload with a plain
+store, a fence and an atomic guard (`-m3`), a fence publishes another lane's
+store (`-m4`), or the stores a data cache sent out on its other memory port
+(`-m5`): `fence-mp-*` in `amo.yaml`, and the `parity-fence-mp` model_parity
+case (2 cores, plain-store guard).
 
 ---
 
 ## 10. Not implemented
 
-- **A dedicated acquire-invalidate** (§6.2) — a consumer-side invalidate that
-  clears the inner cache's valid bits without the full flush walk, modeled
-  identically in RTL and SimX, with a regression case for fence-managed
-  visibility.
+- **A flash invalidate** (§6.2) in place of the per-set walk.
 - **rtlsim coverage of the L2-as-LLC hierarchy.** `mc-l2` runs on SimX only.
 - **Push coherence** with a directory or snoop filter (§4) — revisit only if
   a strong cross-core guarantee is ever required.

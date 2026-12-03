@@ -18,6 +18,7 @@
 #include "VX_types.h"
 #include <cassert>
 #include <cstdio>
+#include <random>
 
 #ifndef TRACE_START_TIME
 #define TRACE_START_TIME 0ull
@@ -89,6 +90,10 @@ int main(int argc, char **argv) {
   tick = write_dcr(sim, VX_DCR_KMU_WARP_STEP_X,   VX_CFG_NUM_THREADS, tick);
 
   sim->kick_ready = 1;
+  sim->pm_valid   = 0;
+  sim->pm_eop     = 0;
+  sim->pm_tag     = 0;
+  sim->out_ready  = 1;
 
   // Pulse start for one cycle to arm KMU dispatch
   sim->start = 1;
@@ -151,6 +156,66 @@ int main(int argc, char **argv) {
     }
     prev = ctx;
   }
-  std::printf("PASSED: 600 launches (%d draws, half held off), each in the next context\n", draws);
+  // The merge's message lock: a second master sends header-then-payload
+  // messages while the KMU streams a 64-CTA grid, under a random output ready.
+  // A header must be followed on the merged stream by its own payload beat,
+  // with nothing between them, and every beat of both masters must arrive.
+  {
+    std::mt19937 rng(11);
+    sim->kick_ready = 1;
+    tick = write_dcr(sim, VX_DCR_KMU_GRID_DIM_X, 64, tick);
+    sim->start = 1;
+    tick = sim.step(tick, 2);
+    sim->start = 0;
+    const int num_msgs = 200;
+    int sent = 0;          // master beats accepted
+    int got_master = 0, got_kmu = 0;
+    bool open_msg = false; // a header was output; its payload beat must be next
+    int open_tag = 0;
+    for (int c = 0; c < 20000 && (sent < 2 * num_msgs || sim->busy || sim->out_valid); ++c) {
+      // the master holds valid from a header through its payload beat
+      bool mid = (sent % 2) == 1;
+      sim->pm_valid  = (sent < 2 * num_msgs) && (mid || (rng() % 3) != 0);
+      sim->pm_eop    = mid;
+      sim->pm_tag    = sent;
+      sim->out_ready = (rng() % 4) != 0;
+      sim->eval();
+      if (sim->pm_valid && sim->pm_ready) {
+        ++sent;
+      }
+      if (sim->out_valid && sim->out_ready) {
+        bool master = (sim->out_kind != 0);
+        if (open_msg) {
+          if (!master || !sim->out_eop || sim->out_tag != open_tag + 1) {
+            std::printf("FAILED: a %s beat (tag %d, eop %d) came between header %d and its payload beat\n",
+                        master ? "master" : "KMU", int(sim->out_tag), int(sim->out_eop), open_tag);
+            return 1;
+          }
+          open_msg = false;
+        } else if (master) {
+          if (sim->out_eop || (sim->out_tag % 2) != 0) {
+            std::printf("FAILED: master beat %d (eop %d) out of order\n", int(sim->out_tag), int(sim->out_eop));
+            return 1;
+          }
+          open_msg = true;
+          open_tag = sim->out_tag;
+        }
+        if (master) {
+          ++got_master;
+        } else {
+          ++got_kmu;
+        }
+      }
+      tick = sim.step(tick, 2);
+    }
+    if (got_master != 2 * num_msgs || got_kmu != 64) {
+      std::printf("FAILED: merged stream carried %d master beats (of %d) and %d CTAs (of 64)\n",
+                  got_master, 2 * num_msgs, got_kmu);
+      return 1;
+    }
+  }
+
+  std::printf("PASSED: 600 launches (%d draws, half held off), each in the next context; "
+              "200 header-payload messages merged with a 64-CTA grid, never split\n", draws);
   return 0;
 }

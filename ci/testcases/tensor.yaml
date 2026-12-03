@@ -214,6 +214,16 @@ tests:
   args: -m 128 -n 128 -k 128
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32
 
+# The same with fragments moved by vx_ldm/vx_stm (VX_CFG_EXT_LDST_MATRIX_ENABLE):
+# each fragment access issues as consecutive uops, which interleave with other
+# warps' at the issue arbiter.
+- id: perf_gate-sgemm_tcu-ldm
+  check: perf_gate
+  via: blackbox
+  app: sgemm_tcu
+  args: -m 128 -n 128 -k 128
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DVX_CFG_EXT_LDST_MATRIX_ENABLE
+
 # TCU fp16 wide-issue: NT=NW=8, ISSUE_WIDTH=4 (4 TCU blocks). Locks in the
 # wide-issue tensor datapath perf against the same 128^3 SGEMM.
 - id: perf_gate-fp16-isw4

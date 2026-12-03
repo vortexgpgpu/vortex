@@ -38,6 +38,7 @@
 namespace vortex {
 
 class Core;
+class Scheduler;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -80,7 +81,7 @@ public:
 		}
 	};
 
-  TcuUnit(const SimContext &ctx, const char* name, Core* core);
+  TcuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched);
   virtual ~TcuUnit();
 
 #ifdef TCU_META_ENABLE

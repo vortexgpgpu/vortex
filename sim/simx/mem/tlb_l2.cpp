@@ -57,7 +57,7 @@ bool L2Tlb::busy() const {
   return false;
 }
 
-bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint8_t* flags, uint8_t* level) {
+bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint16_t* flags, uint8_t* level) {
   // Megapage side array first (one entry covers the whole range).
   {
     auto res = mega_.lookup(vpn);
@@ -81,7 +81,7 @@ bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint8_t* flags, uint8_t* level) 
   return false;
 }
 
-void L2Tlb::fill(uint64_t vpn, uint64_t ppn, uint8_t flags, uint8_t level) {
+void L2Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
   if (level != 0) {
     mega_.fill(vpn, ppn, flags, level);
     return;
@@ -127,7 +127,7 @@ void L2Tlb::on_tick() {
     const TlbRsp& rsp = PtwRspIn.peek();
     uint32_t id = rsp.slot;
     // Dropping a fill would strand every L1 miss station attached to it.
-    __assert(id < mshr_.size() && mshr_[id].valid,
+    VX_ASSERT(id < mshr_.size() && mshr_[id].valid,
              "walker fill does not match an outstanding entry");
     if (!rsp.fault) {
       fill(mshr_[id].vpn, rsp.ppn, rsp.flags, rsp.level);
@@ -166,7 +166,8 @@ void L2Tlb::on_tick() {
       return;
     }
     uint64_t ppn;
-    uint8_t flags, level;
+    uint16_t flags;
+    uint8_t level;
     if (lookup(req.vpn, &ppn, &flags, &level)) {
       ++perf_.hits;
       TlbRsp out;

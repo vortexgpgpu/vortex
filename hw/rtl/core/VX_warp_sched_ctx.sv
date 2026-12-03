@@ -66,8 +66,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     input wire              ctl_hit,
     input sched_csr_wr_t    csr_wr,
     input wire              csr_wr_hit,
-`ifdef VX_CFG_EXT_RTU_ENABLE
-    input wire              rtu_unlock_hit,
+`ifdef VX_SCHED_UNLOCK_ENABLE
+    input wire              unlock_hit,
 `endif
 
     // the SFU port's split/join stack
@@ -259,9 +259,9 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         end
     `endif
 
-    `ifdef VX_CFG_EXT_RTU_ENABLE
-        // A wstall'd TRACE retires: resume the warp so it proceeds to WAIT.
-        if (rtu_unlock_hit) begin
+    `ifdef VX_SCHED_UNLOCK_ENABLE
+        // An execution unit releases a warp it wstall'd at decode.
+        if (unlock_hit) begin
             stalled_n = 1'b0;
         end
     `endif

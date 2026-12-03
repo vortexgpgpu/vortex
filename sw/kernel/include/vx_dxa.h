@@ -309,9 +309,11 @@ namespace vortex {
 // XLEN (bit r = the issuer's CTA + r), so a group spans at most 32 CTAs.
 #define VX_DXA_MCAST_MAX_CTAS 32
 
-// The receiver mask of a K-member group; (1u << 32) is undefined in C++.
+// The receiver mask of a K-member group, 1 <= K <= 32. Shifting all-ones right
+// by 32 - K keeps every shift below the type's width, where (1u << K) - 1u
+// shifts by 32 at K = 32 (undefined in C++), and costs no compare.
 inline uint32_t vx_dxa_group_mask(uint32_t num_members) {
-  return (num_members >= 32) ? ~0u : ((1u << num_members) - 1u);
+  return ~0u >> (32 - num_members);
 }
 
 class dxa_multicast_1d {

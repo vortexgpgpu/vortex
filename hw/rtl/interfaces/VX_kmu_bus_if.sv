@@ -23,11 +23,12 @@
 //              the first member and the lock keeps the rest with it. `eop` marks
 //              the last member. cluster_dim (1,1,1) -- the default -- makes every
 //              CTA its own message, i.e. the plain per-CTA round-robin.
-//   FRAGMENT — one wave, a single beat. Routed by `dest` rather than balanced,
-//              because fragment work is bin->core affine.
+//   FRAGMENT — one wave: its header, then its payload beat (`eop`). Routed by
+//              `dest` rather than balanced, because fragment work is bin->core
+//              affine.
 //
-// Both masters drive `data` as a kmu_req_t and the endpoints cast it; nothing on
-// this bus is multi-beat today.
+// A header beat is a kmu_req_t, which the endpoints cast; a header with
+// has_lane_payload is followed by one payload beat of lane launch words.
 //
 // The master must hold `valid` bubble-free from the first beat through `eop`: the
 // lock releases on `eop`, not on a lull. A mid-message bubble would let another
@@ -45,7 +46,7 @@ interface VX_kmu_bus_if import VX_gpu_pkg::*; ();
     logic                   kind;   // KMU_KIND_COMPUTE | KMU_KIND_FRAGMENT
     logic                   eop;    // last beat of the message
     logic [KMU_DEST_W-1:0]  dest;   // placement hint (fragment only)
-    logic [KMU_DATAW-1:0]   data;   // beat 0 = kmu_req_t; payload beats = packed stamps
+    logic [KMU_DATAW-1:0]   data;   // a kmu_req_t header, or a payload beat
     logic                   ready;
 
     modport master (

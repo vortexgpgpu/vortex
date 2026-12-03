@@ -126,7 +126,7 @@
   <text x="1142" y="672" class="ts">JUnit XML per cell → the GitHub test report</text>
   <text x="1142" y="688" class="ts">PARITY: and PERF: lines in the log</text>
   <text x="1142" y="712" class="ts">ci/baselines/perf/&lt;category&gt;.json</text>
-  <text x="1142" y="728" class="ts">read by perf_gate, written only by a human</text>
+  <text x="1142" y="728" class="ts">read by perf_gate, written only by its update command</text>
   <path d="M 650 708 L 680 708" class="flow"/>
   <path d="M 1100 708 L 1130 708" class="flow"/>
   <path d="M 1333 550 L 1333 590 L 890 590 L 890 628" class="flow"/>

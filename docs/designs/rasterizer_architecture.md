@@ -411,34 +411,42 @@ in a warp.
 ### 9.2 The launch message
 
 [`VX_raster_launch.sv`](../../hw/rtl/raster/VX_raster_launch.sv) turns each
-packed wave into **one `kmu_req_t` beat** on the KMU launch bus
-(`KMU_KIND_FRAGMENT`), merged with the device-KMU compute stream by
-[`VX_kmu_bus_arb`](../../hw/rtl/core/VX_kmu_bus_arb.sv) and routed by `dest`
-(the owner core's global index; each fan-out level consumes its slice of the
-index, core-in-socket first):
+packed wave into one launch message on the KMU launch bus, merged with the
+device-KMU compute stream by [`VX_kmu_bus_arb`](../../hw/rtl/core/VX_kmu_bus_arb.sv)
+and routed by `dest` (the owner core's global index; each fan-out level
+consumes its slice of the index, core-in-socket first):
 
-- Common envelope: `PC` = the snooped KMU startup PC (`__vx_cta_entry`),
-  `entry` = `FRAG_ENTRY`, `param` = `FRAG_PARAM`, no LMEM.
-- `args.fragment` — one variant of the tagged `kmu_args_t` **packed union**
-  (the other, `args.compute`, is the full CTA grid descriptor; a fragment has
-  no grid, and the envelope takes whichever variant is wider): the wave's
-  stamps plus the covered-quad `count`.
-  A quad's 48-bit stamp is **striped across its four lanes** (lane `l`
-  carries slice `l & 3` of quad `l >> 2`'s stamp), which is what keeps the
-  whole wave inside the single-beat header.
+- **Header beat**, a `kmu_req_t` describing a degenerate one-warp CTA: `PC` =
+  the snooped KMU startup PC (`__vx_cta_entry`), `entry` = `FRAG_ENTRY`,
+  `param` = `FRAG_PARAM`, no LMEM, grid `(1,1,1)`, block index 0,
+  `block_dim = (4 × quads, 1, 1)`, cluster size 1, and `has_lane_payload`.
+- **Payload beat** (`eop`): the lanes' launch words. A quad's 48-bit stamp is
+  **striped across its four lanes** (lane `l` carries slice `l & 3` of quad
+  `l >> 2`'s stamp), 12 bits per lane.
+
+`valid` is held from the header through the payload beat, so the arbiters'
+message lock keeps the two together. The builder takes the next packed wave
+once the payload beat has left, so it launches at most one wave every three
+cycles. A core's dispatcher takes at most one launch every three cycles
+(header, then the payload beat with the warp's selection, then the warp's
+fire), and holds the next header until the last fragment warp's words have
+reached its record, so a faster builder bought no cycles, on one core or two.
+The two beats do halve how many launches the 2-entry buffers between the
+builder and the dispatcher hold, which back-pressures the raster engine
+earlier: draw3d at NT=4 takes 54 cycles more (0.01 %), and buffers twice as
+deep give the one-beat cycles back exactly.
 
 ### 9.3 Consumption — `VX_cta_dispatch`
 
 The per-core CTA dispatcher
-([`VX_cta_dispatch.sv`](../../hw/rtl/core/VX_cta_dispatch.sv)) treats a
-fragment launch as a degenerate CTA supplied from `kind`: grid `[1,1,1]`,
-`block_idx = 0`, block size = `count × 4` active lanes, cluster size 1 — one
-warp, one slot. The per-lane launch record (`cta_lane_t`) is a tagged
-**overlay** sized to the wider view (either may win, so a packed union cannot
-express it): a compute launch lands the expanded `{x,y,z}` thread index, a
-fragment launch lands the lane's stamp slice. The record is written into the warp's launch-register RAM
-before the warp is activated, so the shader's stamp is readable at its first
-instruction with no memory traffic.
+([`VX_cta_dispatch.sv`](../../hw/rtl/core/VX_cta_dispatch.sv)) admits the
+header like any CTA, into one slot, and knows nothing of fragments. A header
+with a lane payload makes it wait for the payload beat, whose words replace
+the computed thread indices in the warp's lane records (`cta_lane_t` is the
+overlay of the two). The record is written into the warp's launch-register
+RAM before the warp is activated, so the shader's stamp is readable at its
+first instruction with no memory traffic; the FRAG_* CSRs gather a quad's
+four slices back.
 
 ### 9.4 What a real GPU does
 
@@ -509,10 +517,10 @@ duplication) at exponential TE buffering cost.
 
 `OUTPUT_QUADS` is fixed to `VX_CFG_NUM_THREADS`, and raster requires
 `NUM_THREADS` to be a multiple of 4 (a quad is four lanes — statically
-asserted in the packer and launch builder). The launch envelope sizes itself
-to the wider `kmu_args_t` variant: the compute grid descriptor dominates up
-to NT = 16, and the fragment's per-thread stamp slices overtake it from
-NT = 32.
+asserted in the packer and launch builder). The launch bus is as wide as the
+wider of its two beats, `KMU_DATAW = MAX($bits(kmu_req_t), NT × 12)`: the
+header dominates up to NT = 16, and the payload beat's per-lane stamp slices
+from NT = 32.
 
 ## 13. SimX model and performance counters
 

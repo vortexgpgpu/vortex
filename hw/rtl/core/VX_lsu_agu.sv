@@ -59,6 +59,12 @@ module VX_lsu_agu import VX_gpu_pkg::*; (
     assign lin_addr = csa_sum[`VX_CFG_XLEN-1:0] + csa_carry[`VX_CFG_XLEN-1:0];
     `UNUSED_VAR ({csa_sum[`VX_CFG_XLEN+1:`VX_CFG_XLEN], csa_carry[`VX_CFG_XLEN+1:`VX_CFG_XLEN]})
 
+    // The stacks must stay above the page tables (and the OM aperture below them).
+    localparam [`VX_CFG_XLEN-1:0] PAGE_TABLE_END = `VX_CFG_XLEN'(`VX_MEM_PAGE_TABLE_BASE_ADDR)
+                                                 + `VX_CFG_XLEN'(`VX_VM_PT_SIZE_LIMIT);
+    `STATIC_ASSERT(STACK_WINDOW_SPAN <= STACK_WINDOW_TOP && STACK_WINDOW_BOTTOM >= PAGE_TABLE_END,
+                   ("invalid parameter: stack window reaches into the page-table region"))
+
 `ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
     // Thread t's stack is the STACK_SIZE bytes below STACK_TOP - t*STACK_SIZE.
     // Within each group of NUM_THREADS stacks, offset {thread, word, byte} is

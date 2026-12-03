@@ -31,6 +31,7 @@
 #include <processor.h>
 #include <util.h>
 #include <cmd_processor.h>
+#include <launch_ckpt.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -195,6 +196,7 @@ private:
       if (future_.valid()) {
         future_.wait();
       }
+      if (auto* ck = LaunchCkpt::saver()) ck->on_dcr_write(addr, value);   // SIMX_CKPT
       processor_.dcr_write(addr, value);
     };
     h.vortex_dcr_read = [this](uint32_t addr, uint32_t tag) -> uint32_t {
@@ -205,6 +207,17 @@ private:
       return v;
     };
     h.vortex_start = [this]() {
+      if (auto* ck = LaunchCkpt::saver()) {   // SIMX_CKPT
+        if (ck->next_saved()) {
+          // write every cache level back to RAM (a system-scope flush), so the
+          // saved pages hold what the launch will read
+          if (future_.valid()) future_.wait();
+          uint32_t v = 0;
+          processor_.dcr_write(VX_DCR_BASE_CACHE_FLUSH, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+          processor_.dcr_read(VX_DCR_BASE_CACHE_FLUSH, 0, &v);
+        }
+        ck->on_launch(ram_);
+      }
       future_ = std::async(std::launch::async, [&] { processor_.run(); });
     };
     h.vortex_busy = [this]() -> bool {

@@ -110,7 +110,7 @@ module VX_dp_ram #(
     localparam FORCE_BRAM = !LUTRAM && `FORCE_BRAM(SIZE, DATAW);
 `ifdef ASIC
     // The macro reads synchronously, so a combinational read stays in logic.
-    if (FORCE_BRAM && OUT_REG != 0) begin : g_asic
+    if (`ASIC_SRAM(SIZE, DATAW) && OUT_REG != 0) begin : g_asic
         `UNUSED_VAR (reset)
         wire [WRENW-1:0] wr_lanes = (WRENW != 1) ? wren : {WRENW{1'b1}};
         wire [DATAW-1:0] macro_rdata;

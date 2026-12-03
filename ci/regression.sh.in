@@ -58,6 +58,9 @@ echo "Vortex Regression Test: XLEN=$XLEN"
 # vocabulary; components communicate only through framework primitives.
 "@VORTEX_HOME@/ci/check_simx_mt_boundary.sh"
 
+# Enforce pipeline isolation: no extension knob in a shared stage that has none.
+"@VORTEX_HOME@/ci/check_pipeline_isolation.sh"
+
 
 dtm()
 {

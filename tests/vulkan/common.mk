@@ -16,6 +16,9 @@
 
 # Mesa-with-vortexpipe install + supporting toolchain libraries.
 MESA_PATH ?= $(TOOLDIR)/mesa-vortex
+# The Khronos loader of the toolchain (ci/toolchain_install.sh --vulkan-loader), linked and
+# run ahead of the host's libvulkan.so.1.
+VULKAN_LOADER_PATH ?= $(TOOLDIR)/vulkan-loader
 ZSTD_PATH ?= $(TOOLDIR)/zstd
 
 # Vortex runtime, built out-of-tree under the configure build dir.
@@ -71,14 +74,14 @@ GLSLC ?= glslc
 CC    ?= cc
 
 CFLAGS += -O2 -Wall -Wextra -Wfatal-errors -Werror
-LDLIBS += -lvulkan
+LDLIBS += -L$(VULKAN_LOADER_PATH)/lib -lvulkan
 
 # One SPIR-V module per shader source, stage kept in the name so a
 # test's .vert/.frag/.comp never collide (foo.vert -> foo.vert.spv).
 SPVS := $(addsuffix .spv, $(notdir $(SHADERS)))
 
 # Run the test under the lavapipe ICD with the vortexpipe driver
-# selected; LD_LIBRARY_PATH covers Mesa, host LLVM, zstd and the
+# selected; LD_LIBRARY_PATH covers the toolchain's Vulkan loader, Mesa, host LLVM, zstd and the
 # Vortex runtime. VORTEX_HOME / VORTEX_TOOLDIR tell vortexpipe's
 # .vxbin compiler where the Vortex tree and toolchain are -- needed
 # because a prebuilt Mesa's baked-in paths point at the build host.
@@ -160,28 +163,34 @@ runtime-%:
 
 run run-simx: all $(VORTEX_RT_LIB)/libvortex.so
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/simx DESTDIR=$(VORTEX_RT_LIB)
+	@$(VK_LOADER_CHECK)
 	@out=`$(RUN_ENV) LD_LIBRARY_PATH=$(RUN_LD_PATH) VORTEX_DRIVER=simx ./$(PROJECT) $(SPVS) $(OPTS) 2>&1`; \
 	$(check_run)
 
 run-rtlsim: all $(VORTEX_RT_LIB)/libvortex.so
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)
+	@$(VK_LOADER_CHECK)
 	@out=`$(RUN_ENV) LD_LIBRARY_PATH=$(RUN_LD_PATH) VORTEX_DRIVER=rtlsim ./$(PROJECT) $(SPVS) $(OPTS) 2>&1`; \
 	$(check_run)
 
 run-opae: all $(VORTEX_RT_LIB)/libvortex.so
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/opae DESTDIR=$(VORTEX_RT_LIB)
+	@$(VK_LOADER_CHECK)
 	@out=`SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json OPAE_DRV_PATHS=$(OPAE_DRV_PATHS) $(RUN_ENV) LD_LIBRARY_PATH=$(RUN_LD_PATH) VORTEX_DRIVER=opae ./$(PROJECT) $(SPVS) $(OPTS) 2>&1`; \
 	$(check_run)
 
 run-xrt: all $(VORTEX_RT_LIB)/libvortex.so
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/xrt DESTDIR=$(VORTEX_RT_LIB)
 ifeq ($(TARGET), hw)
+	@$(VK_LOADER_CHECK)
 	@out=`SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin $(RUN_ENV) LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(RUN_LD_PATH) VORTEX_DRIVER=xrt ./$(PROJECT) $(SPVS) $(OPTS) 2>&1`; \
 	$(check_run)
 else ifeq ($(TARGET), hw_emu)
+	@$(VK_LOADER_CHECK)
 	@out=`SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XCL_EMULATION_MODE=$(TARGET) XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin $(RUN_ENV) LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(RUN_LD_PATH) VORTEX_DRIVER=xrt ./$(PROJECT) $(SPVS) $(OPTS) 2>&1`; \
 	$(check_run)
 else
+	@$(VK_LOADER_CHECK)
 	@out=`SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json $(RUN_ENV) LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(RUN_LD_PATH) VORTEX_DRIVER=xrt ./$(PROJECT) $(SPVS) $(OPTS) 2>&1`; \
 	$(check_run)
 endif

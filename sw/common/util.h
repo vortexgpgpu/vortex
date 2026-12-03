@@ -33,7 +33,7 @@ void unused(Args &&...) {}
 
 // The failure report runs in a cold, out-of-line lambda: a call site keeps
 // only the test and a call, so small functions that assert stay inlinable.
-#define __assert(cond, msg)                                       \
+#define VX_ASSERT(cond, msg)                                       \
   if (__builtin_expect(!(cond), 0)) {                             \
     [&, vx_func_ = __func__]() __attribute__((noinline, cold)) {  \
       std::cerr << "Assertion failed: " << msg << "\n";           \

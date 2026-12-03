@@ -73,6 +73,11 @@ def force_bram(depth, width):
     return depth >= 64 and depth * width >= 2048
 
 
+def asic_sram(depth, width):
+    # `ASIC_SRAM in VX_platform.vh: on ASIC the placement hint does not count
+    return depth >= 32 and depth * width >= 2048
+
+
 def const_int(v):
     s = str(v)
     m = re.match(r"^(?:\d+)?'s?[dhbo]?([0-9a-fA-F_xXzZ]+)$", s)
@@ -443,6 +448,32 @@ def compatible(a, b):
         if x[0] == "idx" and x[1] is not None and y[1] is not None and x[1] != y[1]:
             return False
     return True
+
+
+def hierarchical(expr):
+    found = []
+
+    def visit(n):
+        if isinstance(n, ast.Expression) and n.kind == EK.HierarchicalValue:
+            found.append(n)
+        return ast.VisitAction.Advance
+
+    expr.visit(visit)
+    return bool(found)
+
+
+def width_of(srcs, exprs, concat=False):
+    """The width of exprs as twin text: $bits of their source, unless one names an
+    interface member, a hierarchical reference that Yosys's slang front end rejects
+    in $bits; that width is written as a literal, so a fold whose instances need
+    different literals in the shared text conflicts (Edits) and is not made."""
+    if any(hierarchical(e) for e in exprs):
+        ws = [e.type.bitstreamWidth if e.type is not None else 0 for e in exprs]
+        if not all(ws):
+            raise Unsupported("no fixed width for '%s'" % srcs.text(exprs[0].sourceRange))
+        return "%d" % sum(ws)
+    txt = ", ".join(srcs.text(e.sourceRange) for e in exprs)
+    return "$bits({%s})" % txt if concat else "$bits(%s)" % txt
 
 
 class Fold:
@@ -867,17 +898,16 @@ class Fold:
             stmt = stmt.parent
         fpath, ss, se = self.srcs.span(stmt.sourceRange)
         ind = self.srcs.indent(fpath, ss)
-        whole = self.srcs.text(lhs.sourceRange)
         tname = "%s_cat%d%s" % (sym.name, cs.syntax.sourceRange.start.offset, SFX)
         rtxt = self.nx_expr(rhs, (), tr)
         self.edits.add(("catw", fpath, se, tname), fpath, se, se,
-                       "\n%swire [$bits(%s)-1:0] %s = %s;" % (ind, whole, tname, rtxt))
+                       "\n%swire [%s-1:0] %s = %s;" % (ind, width_of(self.srcs, [lhs]), tname, rtxt))
         for i in mine:
-            later = [self.srcs.text(o.sourceRange) for o in ops[i + 1:]]
-            off = "$bits({%s})" % ", ".join(later) if later else "0"
+            later = ops[i + 1:]
+            off = width_of(self.srcs, later, concat=True) if later else "0"
             ltxt, _ = self.rename_root(ops[i], tr)
             self.edits.add(("cats", fpath, se, ltxt), fpath, se, se,
-                           "\n%sassign %s = %s[%s +: $bits(%s)];" % (ind, ltxt, tname, off, self.srcs.text(ops[i].sourceRange)))
+                           "\n%sassign %s = %s[%s +: %s];" % (ind, ltxt, tname, off, width_of(self.srcs, [ops[i]])))
         return True
 
     # ---- registers --------------------------------------------------------
@@ -1000,9 +1030,8 @@ class Fold:
         stmt = child.syntax.parent
         fpath, ss, se = self.srcs.span(stmt.sourceRange)
         ind = self.srcs.indent(fpath, ss)
-        whole = self.srcs.text(lv.sourceRange)
         self.edits.add(("fwire", fpath, ss, fname), fpath, ss, ss,
-                       "wire [$bits(%s)-1:0] %s;\n%s" % (whole, fname, ind))
+                       "wire [%s-1:0] %s;\n%s" % (width_of(self.srcs, [lv]), fname, ind))
         self.connect(child, pname, fname)
         covered = False
         for i, op in enumerate(ops):
@@ -1011,11 +1040,11 @@ class Fold:
                 continue
             if not compatible(p, path):
                 continue
-            later = [self.srcs.text(o.sourceRange) for o in ops[i + 1:]]
-            off = "$bits({%s})" % ", ".join(later) if later else "0"
+            later = ops[i + 1:]
+            off = width_of(self.srcs, later, concat=True) if later else "0"
             ltxt, _ = self.rename_root(op)
             self.edits.add(("fslice", fpath, se, ltxt), fpath, se, se,
-                           "\n%sassign %s = %s[%s +: $bits(%s)];" % (ind, ltxt, fname, off, self.srcs.text(op.sourceRange)))
+                           "\n%sassign %s = %s[%s +: %s];" % (ind, ltxt, fname, off, width_of(self.srcs, [op])))
             covered = True
         return covered
 
@@ -1087,6 +1116,7 @@ def run(args):
     report = []
     edits = Edits()
     targets = {}
+    asic = any(a == "-DASIC" or a.startswith("-DASIC=") for a in args.slang)
     for ram in design.rams:
         try:
             d = const_int(design.param(ram, "SIZE"))
@@ -1096,7 +1126,11 @@ def run(args):
         except (KeyError, ValueError) as ex:
             report.append("skip %s: parameters (%s)" % (ram.hierarchicalPath, ex))
             continue
-        if oreg != 0 or not args.all and (lut != 0 or not force_bram(d, w)):
+        if asic:
+            block = asic_sram(d, w)
+        else:
+            block = lut == 0 and force_bram(d, w)
+        if oreg != 0 or not args.all and not block:
             continue
         targets[ram.hierarchicalPath] = (ram, d, w)
     # A fold edits the RAM's instantiation statement, which every instance of its

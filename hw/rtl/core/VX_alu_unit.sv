@@ -42,8 +42,7 @@ module VX_alu_unit import VX_gpu_pkg::*; #(
     VX_lane_dispatch #(
         .BLOCK_SIZE (BLOCK_SIZE),
         .NUM_LANES  (NUM_LANES),
-        .OUT_BUF    (PARTIAL_BW ? 3 : 0),
-        .WGATHER_FILL (NUM_LANES != `VX_CFG_SIMD_WIDTH)
+        .OUT_BUF    (PARTIAL_BW ? 3 : 0)
     ) lane_dispatch (
         .clk        (clk),
         .reset      (reset),

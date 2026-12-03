@@ -86,6 +86,18 @@ tests:
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
   args: -d5
+# A 16-lane ALU under a 32-thread warp (the h100 and rtx2060 profiles): the
+# masked-issue section issues the copy from the warp's last thread alone, so the
+# descriptor's WGATHER leaves the first ALU packet unwritten and the DXA must
+# read the packet that holds the active lane.
+- id: dxa_copy-alu16
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
+  args: -d2 -t0 8 -t1 4 -m
 - id: dxa_copy-2c2s
   via: blackbox
   drivers:

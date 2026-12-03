@@ -21,6 +21,7 @@ rule is broken.
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -47,13 +48,15 @@ CHECKS = [
 
 
 def git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", *args], capture_output=True, encoding="utf-8", errors="replace",
+                          check=True).stdout
 
 
 def added_lines(base):
     """{path: [(lineno, text)]} for the lines the working tree adds over base."""
     out, path, lineno = {}, None, 0
-    for line in git("diff", "-U0", "--no-color", base, "--", *PATHS).splitlines():
+    for line in git("diff", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+                    base, "--", *PATHS).splitlines():
         if line.startswith("+++ "):
             path = line[6:] if line.startswith("+++ b/") else None
         elif line.startswith("@@"):
@@ -82,6 +85,7 @@ def main():
     ap.add_argument("--all", action="store_true", help="check every line, not only added ones")
     ap.add_argument("--strict", action="store_true", help="exit 1 when a rule is broken")
     args = ap.parse_args()
+    os.chdir(git("rev-parse", "--show-toplevel").strip())
 
     lines = all_lines() if args.all else added_lines(args.base)
     findings = []
@@ -102,4 +106,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as e:  # a check that could not run is not a pass (X-EV-6)
+        print("{}: NOT RUN ({}: {})".format(sys.argv[0].rsplit("/", 1)[-1].rsplit(".", 1)[0], type(e).__name__, e))
+        sys.exit(2)

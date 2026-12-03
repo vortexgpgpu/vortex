@@ -3,7 +3,7 @@
 # (ci/baselines/synthesis/xilinx/<group>.json).
 #
 # Sibling of the perf_gate (core.yaml): same discipline — golden baseline, hard
-# threshold, ratcheted improvements, results only ever re-recorded by a human —
+# threshold, ratcheted improvements, results only ever re-recorded by the update command (X-EV-1) —
 # but it gates what SYNTHESIS costs (timing closure, area) rather than what
 # execution costs (cycles).
 #
@@ -110,6 +110,17 @@ builds:
     -DVX_CFG_NUM_CORES=2
     -DVX_CFG_EXT_A_ENABLE -DVX_CFG_VM_ENABLE
     -DVX_CFG_DCACHE_LATENCY=3
+
+# --- command processor ---------------------------------------------------------
+
+# Command processor: ring fetch/unpack, per-queue engine, resource arbiters,
+# DMA, event unit, DCR proxy and KMU launch sequencer behind the host and
+# device AXI crossbars.
+- id: cp
+  group: core
+  dut: cp
+  clock_mhz: 300
+  configs: ""
 
 # --- dxa ---------------------------------------------------------------------
 
