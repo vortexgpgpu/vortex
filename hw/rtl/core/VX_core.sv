@@ -461,6 +461,7 @@ import VX_tcu_pkg::*;
                 .instret              (sched_instret),
                 .active_warps         (sched_active_warps),
                 .all_lsu_sched_empty  (lsu_sched_empty),
+                .all_lsu_store_empty  (lsu_store_empty),
                 .mmu_empty            (mmu_empty),
                 .cta_bcast            (cta_bcast),
             `ifdef VX_CFG_VM_ENABLE
@@ -559,6 +560,7 @@ import VX_tcu_pkg::*;
             .instret              (sched_instret),
             .active_warps         (sched_active_warps),
             .lsu_sched_empty      (lsu_sched_empty),
+            .lsu_store_empty      (lsu_store_empty),
             .mmu_empty            (mmu_empty),
         `ifdef VX_CFG_VM_ENABLE
             .satp                 (sched_satp),

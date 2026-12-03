@@ -99,11 +99,13 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 
     wire req_is_fence, rsp_is_fence;
 
+    // A fence goes out on every lane at address 0, which inactive lanes'
+    // register values would otherwise decide.
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] full_addr;
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] lin_addr;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_full_addr
         VX_lsu_agu lsu_agu (
-            .base     (execute_if.data.rs1_data[i]),
+            .base     (execute_if.data.rs1_data[i] & {`VX_CFG_XLEN{~req_is_fence}}),
             .stride   (execute_if.data.rs2_data[i]),
             .offset   (execute_if.data.op_args.lsu.offset),
             .pack     (execute_if.data.op_args.lsu.pack),
@@ -284,7 +286,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
                            && ~(no_rsp_buf_enable && ~no_rsp_buf_ready)
                            && ~fence_lock;
 
-    assign mem_req_mask = execute_if.data.header.tmask;
+    // A fence is sent on every lane, whatever the thread mask: the block's
+    // older requests travel on all of them, and each copy only follows those
+    // on its own lane.
+    assign mem_req_mask = req_is_fence ? {NUM_LANES{1'b1}}
+                                       : execute_if.data.header.tmask;
 `ifdef VX_CFG_EXT_A_ENABLE
     // AMO MemReq.rw is unconditionally 0: a missing line under SC must
     // miss-and-return-failure, not write-and-succeed.

@@ -111,6 +111,10 @@ public:
 
   void resume(uint32_t wid);
 
+  // Every request has left the LSU blocks' paths to the data cache and the
+  // local memory's block inputs (a barrier's memory drain).
+  bool mem_req_drained() const;
+
   uint32_t id() const {
     return core_id_;
   }

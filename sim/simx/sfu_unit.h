@@ -144,6 +144,8 @@ private:
 	void sync_out(uint32_t b);
 	bool pe_buf_full(uint32_t b, PeClass pe);
 	void send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass pe);
+	// A barrier's memory drain: see SfuUnit::mem_drained in sfu_unit.cpp.
+	bool mem_drained(uint32_t wid) const;
 #ifdef VX_CFG_EXT_RTU_ENABLE
   // A WAIT that returns its status releases its warp through sched_unlock_out,
   // not at commit.

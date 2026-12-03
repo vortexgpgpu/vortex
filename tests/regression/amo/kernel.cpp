@@ -478,7 +478,77 @@ void kernel_cas_lmem(kernel_arg_t* __UNIFORM__ arg) {
   }
   per_hart[hid] = wins + ((threadIdx.x == 0) ? CAS_LMEM_GROUP_MARK : 0);
 }
+
+// 18) Compare-and-swap increment on global memory.
+//   The classic lock-free counter: read, then swap in read+1 until no other hart
+//   intervened. Unlike the ladders, every swap after the first compares against
+//   a nonzero word the hart observed, and the counter starts from a nonzero
+//   base, so a comparand that does not reach the memory side is caught: the
+//   swap would then compare against the wrong word and the count would fall
+//   short of base + harts * iters.
+void kernel_cas_counter(kernel_arg_t* __UNIFORM__ arg) {
+  auto counter = (uint32_t*)arg->shared_addr;
+  for (uint32_t i = 0; i < arg->iters; ++i) {
+    uint32_t expected = __atomic_load_n(counter, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(counter, &expected, expected + 1, 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+    }
+  }
+}
+
+// 19) Compare-and-swap increment on local memory.
+//   Test 17 on a group's local-memory word, so the LMEM banks resolve the swap.
+//   Each group's leader publishes how far its counter moved past the base, and
+//   the published counts sum to harts * iters whatever the launch shape.
+void kernel_cas_counter_lmem(kernel_arg_t* __UNIFORM__ arg) {
+  auto counter  = (uint32_t*)__local_mem();
+  auto per_hart = (uint32_t*)arg->per_hart_addr;
+  if (threadIdx.x == 0) {
+    *counter = CAS_COUNTER_BASE;
+  }
+  __syncthreads();
+
+  for (uint32_t i = 0; i < arg->iters; ++i) {
+    uint32_t expected = __atomic_load_n(counter, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(counter, &expected, expected + 1, 0,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+    }
+  }
+  __syncthreads();
+
+  if (threadIdx.x == 0) {
+    per_hart[hart_id()] = *counter - CAS_COUNTER_BASE;
+  }
+}
 #endif
+
+
+// Scattered atomics: each hart adds into a line of a region larger than the
+// dcache, most of them missing.
+void kernel_amoadd_scatter(kernel_arg_t* __UNIFORM__ arg) {
+  auto lines = (uint32_t*)(arg->shared_addr + (uint64_t)arg->num_harts * 64);
+  const uint32_t hid = hart_id();
+  for (uint32_t i = 0; i < arg->iters; ++i) {
+    __atomic_fetch_add(&lines[amo_scatter_line(hid, i, arg->num_harts) * 16], 1u,
+                       __ATOMIC_RELAXED);
+  }
+}
+
+// Atomics bursting into cold lines: each group of AMO_BURST_HARTS harts adds
+// into one line per iteration, each hart its own word. The atomics that miss
+// wait in the line's MSHR entry and replay back to back on its fill, each a
+// store-bearing atomic to a distinct word, while other groups' fills arrive
+// between them: a stream into the LLC's writeback queue that its drain has to
+// keep up with.
+void kernel_amo_line_burst(kernel_arg_t* __UNIFORM__ arg) {
+  auto lines = (uint32_t*)(arg->shared_addr + (uint64_t)arg->num_harts * 64);
+  const uint32_t hid = hart_id();
+  for (uint32_t i = 0; i < arg->iters; ++i) {
+    __atomic_fetch_add(&lines[amo_burst_line(i, hid / AMO_BURST_HARTS) * 16 + (hid % AMO_BURST_HARTS)],
+                       1u, __ATOMIC_RELAXED);
+  }
+}
+
 
 static const PFN_Kernel sc_tests[] = {
   kernel_amoadd,             // 0
@@ -500,7 +570,11 @@ static const PFN_Kernel sc_tests[] = {
 #if VX_CFG_EXT_ZACAS_ENABLED
   kernel_cas_ladder,         // 16  native compare-and-swap (Zacas amocas)
   kernel_cas_lmem,           // 17  compare-and-swap on local memory (LMEM banks)
+  kernel_cas_counter,        // 18  compare-and-swap increment, nonzero comparands
+  kernel_cas_counter_lmem,   // 19  the same on local memory (LMEM banks)
 #endif
+  kernel_amoadd_scatter,     // atomics spread over more lines than the dcache holds
+  kernel_amo_line_burst,     // atomics to distinct words of cold lines, in bursts
 };
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {

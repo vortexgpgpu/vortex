@@ -208,9 +208,9 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     }
     // A member's cluster rank is its slot modulo the cluster size, and slot 0
     // is the only one granted beyond the kernel's capacity.
-    __assert(is_single || !next.is_first_of_cluster || (base % k) == 0,
+    VX_ASSERT(is_single || !next.is_first_of_cluster || (base % k) == 0,
              "cluster window at slot " << base << " is not aligned to its size " << k);
-    __assert(base == 0 || stride == 0 || (uint64_t(base) + 1) * stride <= lmem_capacity_,
+    VX_ASSERT(base == 0 || stride == 0 || (uint64_t(base) + 1) * stride <= lmem_capacity_,
              "slot " << base << " is outside the capacity for a " << stride << "-byte CTA");
 
     // A new launch is a new context: every slot owes the startup again. Keyed on

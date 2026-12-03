@@ -510,6 +510,12 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 #endif
 	if (input.empty())
 		return;
+	// While a fence is out, nothing else of the block enters the request
+	// queue: the block's input is held from the fence's request until its
+	// response, so a later store does not commit, and its warp does not move
+	// on, before the fence is answered.
+	if (state.fence.locked())
+		return;
 	auto trace = input.peek();
 	// Hold a fence at the input head until req_queue is empty so the
 	// fence becomes the next dispatched item — preserves total
@@ -563,10 +569,6 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
     if (!req.mask.test(i)) {
       continue;
     }
-    // An AMO whose address is Shared is executed by the LMEM bank. The RTL
-    // has no such path -- its local-memory switch drops the AMO and asserts --
-    // so the two models diverge on this op until the hardware path lands,
-    // and a Shared AMO cannot be run on FPGA.
     auto &part = (get_addr_type(req.addrs.at(i)) == AddrType::Shared) ? lmem_req : dc_req;
     part.mask.set(i);
     part.addrs.at(i) = req.addrs.at(i);
@@ -584,8 +586,10 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
   }
 }
 
-// The fence travels to the data cache as a flush token on the lanes of its
-// last packet, behind every request the block issued before it. The cache
+// The fence travels to the data cache as a flush token behind every request
+// the block issued before it. It goes out on every lane, whatever the thread
+// mask: the block's older requests travel on all of them, and each copy only
+// follows those on its own lane. The cache
 // answers once it has drained, flushed and invalidated, so the fence holds
 // the block until the token's response returns.
 void LsuUnit::send_fence_token(uint32_t b) {
@@ -601,15 +605,9 @@ void LsuUnit::send_fence_token(uint32_t b) {
 	lsu_req.flags.flush = 1;
 	lsu_req.flags.fence_op = std::get<IntrLsuArgs>(trace->instr_ptr->get_args()).fence_op;
 	std::vector<mem_addr_size_t> lane_entries(VX_CFG_NUM_LSU_LANES);
-	for (uint32_t t = base; t < VX_CFG_NUM_THREADS; ++t) {
-		if (trace->tmask.test(t)) {
-			lsu_req.mask.set(t - base);
-			lsu_req.tids.at(t - base) = t;
-		}
-	}
-	if (lsu_req.mask.none()) {
-		lsu_req.mask.set(0);
-		lsu_req.tids.at(0) = base;
+	for (uint32_t i = 0; i < VX_CFG_NUM_LSU_LANES; ++i) {
+		lsu_req.mask.set(i);
+		lsu_req.tids.at(i) = base + i;
 	}
 	uint32_t count = lsu_req.mask.count();
 	pending_req_t entry{nullptr, count, true, std::move(lane_entries), IntrLsuArgs{}, false};

@@ -6,6 +6,7 @@ TESTS := \
     minimal trap                                                      \
     basic demo dogfood dropout dotproduct dotproduct2 mstress io_addr \
     arith printf diverge diverge_large diverge_ptrarg sort fence      \
+    trap_order                                                        \
     fence_mp ldst_order                                               \
     vecadd vecadd_v1 sgemm sgemmx sgemm_v1 conv3 relu sgemv           \
     sgemm2 sgemm2_v1 madmax mixfu stencil3d raycast bfs jacobi pathfinder   \
@@ -15,7 +16,7 @@ TESTS := \
     sgemm2_dxa sgemm2_tcu sgemm_tcu_wg_dxa sgemm_tcu_wg_sp_dxa        \
     sgemm2_dxa_mcast sgemm_tcu_wg_dxa_mcast                           \
     dxa_copy dxa_copy_mcast dxa_kmajor_check dxa_lane                 \
-    async_barrier async_gbarrier gbar_phase bar_slot_phase packld wgather wsync quad_lod \
+    async_barrier async_gbarrier gbar_phase bar_slot_phase bar_vis packld wgather wsync quad_lod \
     occupancy multikernel reopen module_reload module_reloc single_cta            \
     flush_coherence lazy_fetch sector_merge raw_order cache_ways chase \
     vm_test vm_fault vm_stress trap_illegal cp_host_alias wb_drain

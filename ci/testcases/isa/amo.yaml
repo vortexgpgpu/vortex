@@ -35,6 +35,33 @@ tests:
     configs+: "-DVX_CFG_NUM_LSU_LANES=4"
     shape: {threads: 8}
     args: "-n8 -t lrsc_counter -t lrsc_counter_aqrl -t lrsc_lmem"
+  # Every lane of every warp hammering one word: the LLC bank admits no core
+  # request from an atomic's admission until its writeback re-enters the bank
+  # (the commit occupancy), which paces contended atomics at one per five cycles.
+  - id: parity-amo-contended
+    check: model_parity
+    via: blackbox
+    app: amo
+    xlen: [32]
+    args: "-n32 -t amoadd -t amoswap"
+  # The same at a shared L2 (the LLC, LATENCY 4: two commit-bubble stages more),
+  # the dcaches passing the atomics through.
+  - id: parity-amo-contended-l2
+    check: model_parity
+    via: blackbox
+    app: amo
+    xlen: [32]
+    shape: {cores: 4, l2cache: true}
+    args: "-n32 -t amoadd -t amoswap"
+    tier: full
+  # Atomics spread over more lines than the dcache holds: most miss, hold no
+  # admission at their S0, and commit as replays, which do.
+  - id: parity-amo-scatter
+    check: model_parity
+    via: blackbox
+    app: amo
+    xlen: [32]
+    args: "-n32 -t amoadd_scatter"
   # Four operand collectors and two SIMD packets per warp (32 warps x 8 threads,
   # SIMD 4): a three-operand compare-and-swap stalls between its packets on
   # bank conflicts, and the operand arbiter must keep an instruction's packets
@@ -45,7 +72,7 @@ tests:
     xlen: [32]
     configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4 -DVX_CFG_NUM_OPCS=4"
     shape: {threads: 8}
-    args: "-n8 -t cas_ladder -t cas_lmem"
+    args: "-n8 -t cas_ladder -t cas_lmem -t cas_counter -t cas_counter_lmem"
   # The same with two issue slots sharing one LSU block: the lane dispatcher
   # must not switch slots between an instruction's SIMD slices.
   - id: zacas-simd-lsu1
@@ -54,7 +81,7 @@ tests:
     xlen: [32]
     configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4 -DVX_CFG_NUM_LSU_BLOCKS=1"
     shape: {threads: 8}
-    args: "-n8 -t cas_ladder -t cas_lmem"
+    args: "-n8 -t cas_ladder -t cas_lmem -t cas_counter -t cas_counter_lmem"
   # Write-back D-cache variants (rtlsim only in the legacy suite).
   - id: wb-dirtybytes0
     app: amo
@@ -90,3 +117,67 @@ tests:
     shape: {cores: 4, l2cache: true, l3cache: true}
     args: "-n8"
     tier: full
+  # Fence-managed visibility of plain data across cores (fence_mp): a store
+  # published by a fence and an atomic guard must be read back, after the
+  # consumer's atomic and fence, through a data cache that already held the
+  # line. The fence drains the issuing core's stores to the LLC and invalidates
+  # every cache above it; the LLC itself is never flushed by a fence.
+  - id: fence-mp-1c
+    touches: [hw/rtl/cache, hw/rtl/core/VX_lsu_block.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/mem, sim/simx/lsu_unit.cpp, tests/regression/fence_mp]
+    app: fence_mp
+    drivers: [simx, rtlsim]
+    args: "-m3 -r8"
+  - id: fence-mp-mc-l2
+    touches: [hw/rtl/cache, hw/rtl/core/VX_lsu_block.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/mem, sim/simx/lsu_unit.cpp, tests/regression/fence_mp]
+    app: fence_mp
+    drivers: [simx, rtlsim]
+    shape: {cores: 4, l2cache: true}
+    args: "-m3 -r8"
+  - id: fence-mp-mc-l3
+    touches: [hw/rtl/cache, hw/rtl/core/VX_lsu_block.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/mem, sim/simx/lsu_unit.cpp, tests/regression/fence_mp]
+    app: fence_mp
+    drivers: [simx, rtlsim]
+    configs+: "-DVX_CFG_L2_WRITEBACK=0"
+    shape: {cores: 4, l2cache: true, l3cache: true}
+    args: "-m3 -r8"
+    tier: full
+  # A fence publishes every older store of its warp, whichever thread made it:
+  # the payload store waits on a lane backed up by misses while the fence,
+  # from threads whose lanes are free, reaches the data cache first. That
+  # cache is write-back and not the coherence point, so a store let in after
+  # its walk stays there; the writer publishes the guard by evicting its line,
+  # without atomics, which a write-back data cache does not support.
+  - id: fence-mp-lanes
+    touches: [hw/rtl/cache, hw/rtl/core/VX_lsu_block.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/mem, sim/simx/lsu_unit.cpp, tests/regression/fence_mp]
+    app: fence_mp
+    drivers: [simx, rtlsim]
+    # The writer evicts the guard's line with loads at whole-way strides, which
+    # land in its set only under the raw set index: the hashed one (the
+    # default since MLP) spreads them over other sets and nothing is evicted.
+    configs: "-DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_MSHR_SIZE=2 -DVX_CFG_DCACHE_SET_HASH=0"
+    shape: {cores: 2, l2cache: true}
+    args: "-m4"
+  # A fence publishes the stores its data cache sent out on each memory port:
+  # the payload queues on the second port behind stores to a next-level bank
+  # that six other cores keep busy, while the reader's read finds its own bank
+  # free. The addresses assume two data-cache banks, as at XLEN 32.
+  - id: fence-mp-ports
+    touches: [hw/rtl/cache, hw/rtl/core/VX_lsu_block.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/mem, sim/simx/lsu_unit.cpp, tests/regression/fence_mp]
+    app: fence_mp
+    drivers: [simx, rtlsim]
+    xlen: [32]
+    configs+: "-DVX_CFG_L2_NUM_BANKS=2 -DVX_CFG_L2_MSHR_SIZE=2"
+    shape: {cores: 8, l2cache: true}
+    args: "-m5"
+  # SimX models the fence's drain, walk and pass at each level as the RTL runs
+  # it. The guard is a plain word here: the retired instructions are fixed
+  # either way, and the cycles stay those of the fences and the misses they
+  # cause rather than of the atomics' round trips.
+  - id: parity-fence-mp
+    touches: [hw/rtl/cache, hw/rtl/core/VX_lsu_block.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/mem, sim/simx/lsu_unit.cpp, tests/regression/fence_mp]
+    check: model_parity
+    via: blackbox
+    app: fence_mp
+    shape: {cores: 2, l2cache: true}
+    args: "-m3 -r256 -g"
+    xlen: [32]

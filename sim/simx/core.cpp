@@ -186,7 +186,8 @@ public:
 
     // create the memory coalescer, or the lane adapter that replaces it.
     const bool dcache_coalescing = (VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE);
-    std::vector<LsuMemAdapter::Ptr> lsu_dcache_adapter(VX_CFG_NUM_LSU_BLOCKS);
+    auto& lsu_dcache_adapter = dcache_adapters_;
+    lsu_dcache_adapter.resize(VX_CFG_NUM_LSU_BLOCKS);
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       snprintf(sname, 100, "%s-coalescer%d", name.c_str(), b);
       // a batch crosses the coalescer's output register, then the lane
@@ -980,7 +981,7 @@ public:
           {
             bool fl = uop_trace->instr_ptr->get_fu_lock();
             bool ful = uop_trace->instr_ptr->get_fu_unlock();
-            __assert(fl || ful || issue_lock_owner_.at(iw) == kLockOpen || issue_lock_owner_.at(iw) == w,
+            VX_ASSERT(fl || ful || issue_lock_owner_.at(iw) == kLockOpen || issue_lock_owner_.at(iw) == w,
                      "continuing uop of a warp that does not hold the issue lock: " << *uop_trace);
             if (fl && !ful) {
               issue_lock_owner_.at(iw) = w;
@@ -1320,6 +1321,36 @@ public:
     return std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU))->drained();
   }
 
+  // No request is on its way from the LSU blocks to the local memory or the
+  // data cache: the switch, the coalescer or lane adapter and the address
+  // translation have handed every one over, and the local memory has taken
+  // every one off its block inputs. What the data cache has accepted and what
+  // the local memory's engines hold they keep in order per line; the requests
+  // still waiting at the local memory's inputs are arbitrated across blocks,
+  // where a later read of another block can be taken ahead of an earlier store.
+  bool mem_req_drained() const {
+    for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+      // The switch's request inputs are wires: their size is that of the
+      // port they end in, a request still on its way included.
+      if (lmem_switch_.at(b)->ReqInDC.size() != 0 || !mem_coalescers_.at(b)->drained()) {
+        return false;
+      }
+      // size(), not empty(): a request still in flight from the switch counts.
+      if (local_mem_->ReqIn.at(b).size() != 0) {
+        return false;
+      }
+      if (dcache_adapters_.at(b) && !dcache_adapters_.at(b)->ReqIn.empty()) {
+        return false;
+      }
+    }
+  #ifdef VX_CFG_VM_ENABLE
+    if (!dcache_mmu_->empty()) {
+      return false;
+    }
+  #endif
+    return true;
+  }
+
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {
     // tag arrives as (mpm_class << 6) | mpm_tag_idx after socket strips core_id
     switch (addr) {
@@ -1449,6 +1480,8 @@ private:
   LocalMem::Ptr local_mem_;
   std::vector<LocalMemSwitch::Ptr> lmem_switch_;
   std::vector<MemCoalescer::Ptr> mem_coalescers_;
+  // Without a coalescer, the per-block lane adapters into the data cache.
+  std::vector<LsuMemAdapter::Ptr> dcache_adapters_;
   std::vector<TxBuffer<MemReq>::Ptr> dcache_flush_bufs_;
   TxBuffer<MemReq>::Ptr icache_flush_buf_;
   // Fetch's icache requests and responses, one port per frontend slice.
@@ -1585,6 +1618,10 @@ void Core::on_tick() {
 
 bool Core::running() const {
   return impl_->running();
+}
+
+bool Core::mem_req_drained() const {
+  return impl_->mem_req_drained();
 }
 
 void Core::resume(uint32_t wid) {

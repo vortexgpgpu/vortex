@@ -107,10 +107,15 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
 
     // Two terms keep a store visible until it reaches the D-cache port: the
     // coalescer (or the adapter input without one), and the adapter's request
-    // buffer.
+    // buffer. A third keeps a local-memory request visible until the local
+    // memory takes it into an engine: an engine keeps every write in order
+    // against every read, but the requests waiting at its block inputs are
+    // arbitrated across blocks, so a read another block issues after a barrier
+    // could be taken ahead of a store still waiting there.
     wire path_empty;
     wire adapter_empty;
-    assign store_empty = path_empty && adapter_empty;
+    wire local_empty;
+    assign store_empty = path_empty && adapter_empty && local_empty;
     assign busy = ~sched_empty || ~store_empty;
 
     VX_lsu_mem_if #(
@@ -134,12 +139,15 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .local_out_if (lmem_if)
     );
 
+    assign local_empty = ~lmem_if.req_valid;
+
 `else
 
     VX_lsu_mem_connect lsu_dcache_connect (
         .bus_in_if  (lsu_mem_if),
         .bus_out_if (lsu_dcache_if)
     );
+    assign local_empty = 1'b1;
 
 `endif
 

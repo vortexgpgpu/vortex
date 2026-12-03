@@ -144,6 +144,15 @@ void SfuUnit::send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass
 	q.insert(it, OutPe{arrive, pe});
 }
 
+// BAR (vx_barrier and vx_barrier_arrive) is also a workgroup-scope memory
+// barrier (CUDA __syncthreads, OpenCL barrier(CLK_LOCAL_MEM_FENCE)): the
+// warp's earlier instructions must have reached the LSU and every request must
+// have left the LSU blocks for the data cache, or been taken in by the local
+// memory's engines.
+bool SfuUnit::mem_drained(uint32_t wid) const {
+	return pending_alm_empty_.at(wid) && lsu_drained_ && core_->mem_req_drained();
+}
+
 void SfuUnit::on_tick() {
   while (!lsu_drained_in.empty()) {
     lsu_drained_ = lsu_drained_in.peek();
@@ -412,17 +421,17 @@ void SfuUnit::on_tick() {
 			auto& ba = bar_arrive_.at(b);
 			uint64_t now = SimPlatform::instance().cycles();
 			if (ba.trace != trace) {
-        if (!lsu_drained_) {
-          continue; // drain LSU before the barrier
-        }
-        ba = BarArrive{trace, now, false, WarpCtl()};
-        ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
-        continue;
-      }
-      if (now < ba.sent + 2 || output.full()) {
-        continue;
-      }
-    }
+				if (!this->mem_drained(trace->wid)) {
+					continue;
+				}
+				ba = BarArrive{trace, now, false, WarpCtl()};
+				ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
+				continue;
+			}
+			if (now < ba.sent + 2 || output.full()) {
+				continue;
+			}
+		}
 #ifdef VX_CFG_EXT_TFU_ENABLE
 		if (std::get_if<TfuType>(&trace->op_type)) {
 			if (output.full()) {
@@ -449,16 +458,14 @@ void SfuUnit::on_tick() {
 			continue;
 
 		// WSYNC has a structural gate: cannot complete until prior insts retire.
-		// BAR (vx_barrier and vx_barrier_arrive) drains LSU before continuing —
-		// implements CUDA __syncthreads / OpenCL barrier(CLK_LOCAL_MEM_FENCE) semantic.
 		if (auto wctl_p = std::get_if<WctlType>(&trace->op_type)) {
 			if (trace->eop) {
 				if (*wctl_p == WctlType::WSYNC) {
 					if (!pending_alm_empty_.at(trace->wid))
 						continue; // wait for the warp's prior instrs to retire
 				} else if (*wctl_p == WctlType::BAR && !bar_arrive) {
-          if (!lsu_drained_)
-            continue; // drain LSU before the barrier
+					if (!this->mem_drained(trace->wid))
+						continue;
 				}
 			}
 		}
