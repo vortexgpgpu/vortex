@@ -148,13 +148,7 @@ package VX_gpu_pkg;
     localparam XREG_0      = 0;
     localparam XREG_1      = 1;
     localparam XREG_2      = 2;
-    // With FFLAGS_ACCRUE, an FP instruction that accrues fflags writes XREG_ACC
-    // instead of XREG_0: a per-warp count of accruals in flight, which a reader
-    // of XREG_ACC waits on to drain.
-    localparam FFLAGS_ACCRUE = `VX_CFG_FFLAGS_ACCRUE;
-    localparam XREG_ACC    = 3;
-    localparam NUM_XREGS   = 3 + ((FFLAGS_ACCRUE != 0) ? 1 : 0);
-    localparam [NUM_XREGS-1:0] XREG_ACC_MASK = (FFLAGS_ACCRUE != 0) ? (NUM_XREGS'(1) << XREG_ACC) : '0;
+    localparam NUM_XREGS   = 3;
 
     localparam DV_STACK_SIZE = `UP(`VX_CFG_NUM_THREADS-1);
     localparam DV_STACK_SIZEW = `LOG2UP(DV_STACK_SIZE);

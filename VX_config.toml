@@ -172,11 +172,6 @@ VX_CFG_FPU_QUEUE_SIZE = "expr: 2 * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_FPU_LANES)
 # shortens its path at large FPU_QUEUE_SIZE; FPU cycle behaviour is unchanged.
 # 0: it picks the first free tag after this cycle's release.
 VX_CFG_FPU_TAG_LOOKAHEAD = 0
-# 1: FP instructions accrue FFLAGS without waiting for each other. The scoreboard
-# counts each warp's accruals in flight instead of holding FFLAGS for one, and
-# an FFLAGS/FCSR access waits for the count to drain. 0: a warp has one
-# flag-setting FP instruction in flight.
-VX_CFG_FFLAGS_ACCRUE = 0
 # Map the soft FPU (STD) mantissa multipliers onto DSP48: on for FPGA synth, off
 # for ASIC/sim (mirrors VX_CFG_TCU_USE_DSP). Single source of truth.
 VX_CFG_FPU_USE_DSP = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"

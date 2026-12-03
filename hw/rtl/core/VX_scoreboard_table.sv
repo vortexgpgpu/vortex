@@ -80,9 +80,9 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     wire [NUM_OPDS-1:0] ibf_used_rs = {ibf_data.used_rs, ibf_data.wb};
     wire [NUM_OPDS-1:0] stg_used_rs = {stg_data.used_rs, stg_data.wb};
 
-    // Special-register dependency masks; the FFLAGS accrual count has its own
-    wire [NUM_XREGS-1:0] ibf_xregs_mask = (ibf_data.rd_xregs | ibf_data.wr_xregs) & ~XREG_ACC_MASK;
-    wire [NUM_XREGS-1:0] stg_xregs_mask = (stg_data.rd_xregs | stg_data.wr_xregs) & ~XREG_ACC_MASK;
+    // Special-register dependency masks
+    wire [NUM_XREGS-1:0] ibf_xregs_mask = ibf_data.rd_xregs | ibf_data.wr_xregs;
+    wire [NUM_XREGS-1:0] stg_xregs_mask = stg_data.rd_xregs | stg_data.wr_xregs;
 
     wire [NUM_OPDS-1:0][REG_TYPES-1:0][RV_REGS-1:0] ibf_opd_mask, stg_opd_mask;
 
@@ -201,55 +201,8 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
 `endif
     wire ibf_busy  = | ibf_opd_busy;
     wire stg_busy  = | stg_opd_busy;
-    // FFLAGS accruals in flight: a reader waits for the count to drain, an
-    // accrual only for room in the count.
-    wire acc_ibf_busy, acc_stg_busy, acc_ibf_rsv;
-    if (FFLAGS_ACCRUE != 0) begin : g_fflags_accrue
-        // the warp's accruals in flight are bounded by the FPU path's buffers;
-        // the count stops one short of its range for the same-cycle issue
-        localparam ACC_W   = 6;
-        localparam ACC_MAX = (1 << ACC_W) - 1;
-        reg [ACC_W-1:0] acc_cnt;
-        reg acc_busy_r, acc_one_r, acc_afull_r;
-        wire acc_dec = writeback_fire && wb_wr_xregs[XREG_ACC];
-        // The next count for either issue outcome, from registered state: the
-        // grant (staging_fire) only selects between them.
-        wire [ACC_W-1:0] acc_cnt_hold = acc_cnt - ACC_W'(acc_dec);
-        wire [ACC_W-1:0] acc_cnt_fire = acc_cnt + ACC_W'(stg_data.wr_xregs[XREG_ACC]) - ACC_W'(acc_dec);
-        always @(posedge clk) begin
-            if (reset) begin
-                acc_cnt     <= '0;
-                acc_busy_r  <= 1'b0;
-                acc_one_r   <= 1'b0;
-                acc_afull_r <= 1'b0;
-            end else if (staging_fire) begin
-                acc_cnt     <= acc_cnt_fire;
-                acc_busy_r  <= (acc_cnt_fire != '0);
-                acc_one_r   <= (acc_cnt_fire == ACC_W'(1));
-                acc_afull_r <= (acc_cnt_fire >= ACC_W'(ACC_MAX - 1));
-            end else begin
-                acc_cnt     <= acc_cnt_hold;
-                acc_busy_r  <= (acc_cnt_hold != '0);
-                acc_one_r   <= (acc_cnt_hold == ACC_W'(1));
-                acc_afull_r <= (acc_cnt_hold >= ACC_W'(ACC_MAX - 1));
-            end
-        end
-        // busy after this cycle's writeback
-        wire acc_wb_busy = acc_busy_r && ~(acc_dec && acc_one_r);
-        assign acc_ibf_busy = (ibf_data.rd_xregs[XREG_ACC] && acc_wb_busy) || (ibf_data.wr_xregs[XREG_ACC] && acc_afull_r);
-        assign acc_stg_busy = (stg_data.rd_xregs[XREG_ACC] && acc_wb_busy) || (stg_data.wr_xregs[XREG_ACC] && acc_afull_r);
-        assign acc_ibf_rsv  = stg_data.wr_xregs[XREG_ACC] && ibf_data.rd_xregs[XREG_ACC];
-    `ifdef SIMULATION
-        `RUNTIME_ASSERT(~acc_dec || acc_busy_r, ("invalid FFLAGS accrual writeback: wid=%0d, PC=0x%0h (#%0d)", wid, to_fullPC(wb_PC), wb_uuid))
-    `endif
-    end else begin : g_fflags_field
-        assign acc_ibf_busy = 1'b0;
-        assign acc_stg_busy = 1'b0;
-        assign acc_ibf_rsv  = 1'b0;
-    end
-
-    wire ibf_xbusy = | (wb_inuse_xregs & ibf_xregs_mask) || acc_ibf_busy;
-    wire stg_xbusy = | (wb_inuse_xregs & stg_xregs_mask) || acc_stg_busy;
+    wire ibf_xbusy = | (wb_inuse_xregs & ibf_xregs_mask);
+    wire stg_xbusy = | (wb_inuse_xregs & stg_xregs_mask);
 
     // On fire the staging instr also reserves its rd and wr_xregs. Its
     // successor sees that reservation only through a register it names,
@@ -268,8 +221,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
 `endif
     wire stg_rsv_rd = stg_data.wb;
     wire ibf_rsv    = (stg_rsv_rd && (| ibf_reads_rd))
-                   || (| (stg_data.wr_xregs & ibf_xregs_mask))
-                   || acc_ibf_rsv;
+                   || (| (stg_data.wr_xregs & ibf_xregs_mask));
     wire stg_rsv    = stg_rsv_rd
                    || (| (stg_data.wr_xregs & stg_xregs_mask));
 
@@ -348,7 +300,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         ("invalid writeback register: wid=%0d, PC=0x%0h, tmask=%b, rd=%0d (#%0d)",
             wid, to_fullPC(wb_PC), wb_tmask, wb_rd, wb_uuid))
 
-    `RUNTIME_ASSERT(~writeback_fire || ((wb_wr_xregs & ~inuse_xregs & ~XREG_ACC_MASK) == '0),
+    `RUNTIME_ASSERT(~writeback_fire || ((wb_wr_xregs & ~inuse_xregs) == '0),
         ("invalid writeback special register: wid=%0d, PC=0x%0h, tmask=%b, xregs=%b (#%0d)",
             wid, to_fullPC(wb_PC), wb_tmask, wb_wr_xregs, wb_uuid))
 `endif

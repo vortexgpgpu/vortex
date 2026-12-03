@@ -1209,22 +1209,6 @@ module VX_decode import
     // disable writes to x0
     wire wb = use_regs[RV_RD] && (reg_ids[RV_RD] != 0);
 
-    wire [NUM_XREGS-1:0] dec_rd_xregs, dec_wr_xregs;
-    if (FFLAGS_ACCRUE != 0) begin : g_fflags_accrue
-        // An FP instruction that sets flags accrues them (XREG_ACC) after any
-        // fflags write in flight; every other access to fflags waits for the
-        // accruals in flight.
-        localparam [NUM_XREGS-1:0] XREG_0_MASK = NUM_XREGS'(1) << XREG_0;
-        wire accrue = (ex_type == EX_FPU) && wr_xregs[XREG_0];
-        wire names_fflags = rd_xregs[XREG_0] || wr_xregs[XREG_0];
-        assign dec_wr_xregs = accrue ? ((wr_xregs & ~XREG_0_MASK) | XREG_ACC_MASK) : wr_xregs;
-        assign dec_rd_xregs = accrue ? (rd_xregs | XREG_0_MASK)
-                                     : (rd_xregs | (names_fflags ? XREG_ACC_MASK : '0));
-    end else begin : g_fflags_field
-        assign dec_rd_xregs = rd_xregs;
-        assign dec_wr_xregs = wr_xregs;
-    end
-
     VX_elastic_buffer #(
         .DATAW (OUT_DATAW),
         .SIZE  (0)
@@ -1233,7 +1217,7 @@ module VX_decode import
         .reset     (reset),
         .valid_in  (in_valid),
         .ready_in  (in_ready),
-        .data_in   ({in_uuid,             in_wid,             in_cta_id,             in_tmask,             in_PC,             ex_type,                op_type,                op_args,                wb,                dec_rd_xregs,            dec_wr_xregs,            use_regs[3:1],          reg_ids[RV_RD],    bytesel,                  reg_ids[RV_RS1],    reg_ids[RV_RS2],    reg_ids[RV_RS3]}),
+        .data_in   ({in_uuid,             in_wid,             in_cta_id,             in_tmask,             in_PC,             ex_type,                op_type,                op_args,                wb,                rd_xregs,                wr_xregs,                use_regs[3:1],          reg_ids[RV_RD],    bytesel,                  reg_ids[RV_RS1],    reg_ids[RV_RS2],    reg_ids[RV_RS3]}),
         .data_out  ({decode_if.data.uuid, decode_if.data.wid, decode_if.data.cta_id, decode_if.data.tmask, decode_if.data.PC, decode_if.data.ex_type, decode_if.data.op_type, decode_if.data.op_args, decode_if.data.wb, decode_if.data.rd_xregs, decode_if.data.wr_xregs, decode_if.data.used_rs, decode_if.data.rd, decode_if.data.bytesel,   decode_if.data.rs1, decode_if.data.rs2, decode_if.data.rs3}),
         .valid_out (decode_if.valid),
         .ready_out (decode_if.ready)
