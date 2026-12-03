@@ -56,7 +56,8 @@ public:
 
   // FCSR fields (Instr::FCSR_*) the instruction writes: claimed at
   // issue, freed on the same schedule as a destination register once the
-  // instruction's last packet commits.
+  // instruction's last packet commits. With FFLAGS_ACCRUE, an FP instruction
+  // that sets flags is counted among its warp's accruals in flight instead.
   void reserve_fcsr(instr_trace_t* trace);
   void release_fcsr(instr_trace_t* trace);
 
@@ -79,10 +80,17 @@ private:
     RegOpd   reg;
     uint8_t  fcsr;
     uint64_t due;
+    bool     accrual = false;
   };
+
+  static bool is_accrual(const instr_trace_t* trace);
+
+  // the count of a warp's accruals in flight stops one short of its range
+  static constexpr uint32_t kAccrualMax = 63;
 
   std::vector<std::vector<RegMask>> in_use_regs_;
   std::vector<uint8_t> in_use_fcsr_;
+  std::vector<uint32_t> accruals_;
   std::deque<pending_release_t> pending_releases_;
   std::unordered_map<uint32_t, instr_trace_t*> owners_;
   std::unordered_map<uint32_t, uint32_t> commit_counts_;

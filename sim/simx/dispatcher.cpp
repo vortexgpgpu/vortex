@@ -70,7 +70,8 @@ void Dispatcher::on_tick() {
       continue;
     auto& input = Inputs.at(held);
     if (!release_on_accept_) {
-      ReleaseOut.send(input.peek(), 0);
+      // DISPATCH_NO_BUBBLE: the credit comes back registered
+      ReleaseOut.send(input.peek(), VX_CFG_DISPATCH_NO_BUBBLE ? 1 : 0);
     }
     input.pop();
     held = -1;
@@ -147,7 +148,13 @@ void Dispatcher::on_tick() {
         block_pids_.at(b) = start + 1;
       } else {
         block_pids_.at(b) = -1; // mark block as processed
-        if (iter_out_reg_) {
+        // With DISPATCH_NO_BUBBLE the iterator's output register holds the
+        // op's header too, and whether a take is the op's last is known from
+        // the take before: an op of several packets leaves as its last packet
+        // enters the register, its credit coming back registered. A
+        // single-packet op, as every op without it, waits a cycle.
+        bool single = (block_pid == 0);
+        if (iter_out_reg_ && (!VX_CFG_DISPATCH_NO_BUBBLE || single)) {
           // The iterator's output register holds the last packet a cycle
           // more: the op leaves its slot queue then, and the register is
           // cleared as it does, so the next op's first packet comes a cycle
@@ -157,7 +164,9 @@ void Dispatcher::on_tick() {
         } else {
           input.pop();
           if (!release_on_accept_) {
-            ReleaseOut.send(trace, 0);
+            // the credit comes back registered as the last packet leaves the
+            // iterator's output register
+            ReleaseOut.send(trace, iter_out_reg_ ? 1 : 0);
           }
         }
         ++block_sent;

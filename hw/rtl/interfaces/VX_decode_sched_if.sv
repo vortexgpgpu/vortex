@@ -21,6 +21,9 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     wire                is_rvc;
 `endif
     wire [NW_WIDTH-1:0] wid;
+    // the instruction came from a fetch block's line, not a fetch: the warp's
+    // PC moves past it and its ibuffer slot is counted
+    wire                extra;
     // the decoded instruction may write FP state: mstatus.FS becomes Dirty
     wire                fs_dirty;
     // per slice warp: mstatus.FS is Off
@@ -33,6 +36,7 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         output is_rvc,
     `endif
         output wid,
+        output extra,
         output fs_dirty,
         input  fs_off
     );
@@ -44,6 +48,7 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         input is_rvc,
     `endif
         input wid,
+        input extra,
         input fs_dirty,
         output fs_off
     );

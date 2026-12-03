@@ -50,7 +50,15 @@ module VX_decode import
     reg use_rd, fs_write_fcsr;
     reg trap_uop;
 
-    wire [31:0] instr = fetch_if.data.instr;
+    // the instruction decoded this cycle
+    wire                    in_valid;
+    wire                    in_ready;
+    wire [UUID_WIDTH-1:0]   in_uuid;
+    wire [NW_WIDTH-1:0]     in_wid;
+    wire [NCTA_WIDTH-1:0]   in_cta_id;
+    wire [`VX_CFG_NUM_THREADS-1:0] in_tmask;
+    wire [PC_BITS-1:0]      in_PC;
+    wire [31:0]             instr;
     wire [6:0] opcode = instr[6:0];
     wire [1:0] funct2 = instr[26:25];
     wire [2:0] funct3 = instr[14:12];
@@ -150,7 +158,7 @@ module VX_decode import
     // mstatus.FS of the instruction's warp
     wire fs_off_w;
     if (FETCH_WFS_BITS != 0) begin : g_fs_off
-        assign fs_off_w = decode_sched_if.fs_off[fetch_if.data.wid[FETCH_WFS_W-1:0]];
+        assign fs_off_w = decode_sched_if.fs_off[in_wid[FETCH_WFS_W-1:0]];
     end else begin : g_fs_off_1
         assign fs_off_w = decode_sched_if.fs_off[0];
     end
@@ -1168,38 +1176,54 @@ module VX_decode import
     // decodes to no unit, and its undefined ex/op fields would dispatch an
     // arbitrary operation.
 `ifndef VX_CFG_EXT_TCU_ENABLE
-    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02)),
+    `RUNTIME_ASSERT(~(in_valid && (opcode == INST_EXT1) && (funct7 == 7'h02)),
         ("%t: %s TCU instruction on a core built without VX_CFG_EXT_TCU_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
-            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+            $time, INSTANCE_ID, in_wid, to_fullPC(in_PC), in_uuid))
 `endif
 `ifndef VX_CFG_EXT_DXA_ENABLE
-    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h03)),
+    `RUNTIME_ASSERT(~(in_valid && (opcode == INST_EXT1) && (funct7 == 7'h03)),
         ("%t: %s DXA instruction on a core built without VX_CFG_EXT_DXA_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
-            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+            $time, INSTANCE_ID, in_wid, to_fullPC(in_PC), in_uuid))
 `endif
     // Without either load/store extension the opcode is illegal and traps.
 `ifdef EXT_LDST_ANY_ENABLE
 `ifndef VX_CFG_EXT_LDST_WIDE_ENABLE
-    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT4) && (funct3 >= 3'h3) && (funct3 <= 3'h6)),
+    `RUNTIME_ASSERT(~(in_valid && (opcode == INST_EXT4) && (funct3 >= 3'h3) && (funct3 <= 3'h6)),
         ("%t: %s wide load/store on a core built without VX_CFG_EXT_LDST_WIDE_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
-            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+            $time, INSTANCE_ID, in_wid, to_fullPC(in_PC), in_uuid))
 `endif
 `endif
 `ifndef VX_CFG_EXT_LDST_MATRIX_ENABLE
 `ifdef EXT_LDST_ANY_ENABLE
-    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT4) && ((funct3 == 3'h0) || (funct3 == 3'h2))),
+    `RUNTIME_ASSERT(~(in_valid && (opcode == INST_EXT4) && ((funct3 == 3'h0) || (funct3 == 3'h2))),
         ("%t: %s matrix load/store on a core built without VX_CFG_EXT_LDST_MATRIX_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
-            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+            $time, INSTANCE_ID, in_wid, to_fullPC(in_PC), in_uuid))
 `endif
 `else
-    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT4)
+    `RUNTIME_ASSERT(~(in_valid && (opcode == INST_EXT4)
                       && (((funct3 == 3'h0) && ~mtx_ldm_valid(u_12[2:0])) || ((funct3 == 3'h2) && ~mtx_ldm_valid(rd[2:0])))),
         ("%t: %s matrix load/store with a reserved fragment shape, wid=%0d, PC=0x%0h (#%0d)",
-            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+            $time, INSTANCE_ID, in_wid, to_fullPC(in_PC), in_uuid))
 `endif
 
     // disable writes to x0
     wire wb = use_regs[RV_RD] && (reg_ids[RV_RD] != 0);
+
+    wire [NUM_XREGS-1:0] dec_rd_xregs, dec_wr_xregs;
+    if (FFLAGS_ACCRUE != 0) begin : g_fflags_accrue
+        // An FP instruction that sets flags accrues them (XREG_ACC) after any
+        // fflags write in flight; every other access to fflags waits for the
+        // accruals in flight.
+        localparam [NUM_XREGS-1:0] XREG_0_MASK = NUM_XREGS'(1) << XREG_0;
+        wire accrue = (ex_type == EX_FPU) && wr_xregs[XREG_0];
+        wire names_fflags = rd_xregs[XREG_0] || wr_xregs[XREG_0];
+        assign dec_wr_xregs = accrue ? ((wr_xregs & ~XREG_0_MASK) | XREG_ACC_MASK) : wr_xregs;
+        assign dec_rd_xregs = accrue ? (rd_xregs | XREG_0_MASK)
+                                     : (rd_xregs | (names_fflags ? XREG_ACC_MASK : '0));
+    end else begin : g_fflags_field
+        assign dec_rd_xregs = rd_xregs;
+        assign dec_wr_xregs = wr_xregs;
+    end
 
     VX_elastic_buffer #(
         .DATAW (OUT_DATAW),
@@ -1207,9 +1231,9 @@ module VX_decode import
     ) req_buf (
         .clk       (clk),
         .reset     (reset),
-        .valid_in  (fetch_if.valid),
-        .ready_in  (fetch_if.ready),
-        .data_in   ({fetch_if.data.uuid,  fetch_if.data.wid,  fetch_if.data.cta_id,  fetch_if.data.tmask,  fetch_if.data.PC,  ex_type,                op_type,                op_args,                wb,                rd_xregs,                wr_xregs,                use_regs[3:1],          reg_ids[RV_RD],    bytesel,                  reg_ids[RV_RS1],    reg_ids[RV_RS2],    reg_ids[RV_RS3]}),
+        .valid_in  (in_valid),
+        .ready_in  (in_ready),
+        .data_in   ({in_uuid,             in_wid,             in_cta_id,             in_tmask,             in_PC,             ex_type,                op_type,                op_args,                wb,                dec_rd_xregs,            dec_wr_xregs,            use_regs[3:1],          reg_ids[RV_RD],    bytesel,                  reg_ids[RV_RS1],    reg_ids[RV_RS2],    reg_ids[RV_RS3]}),
         .data_out  ({decode_if.data.uuid, decode_if.data.wid, decode_if.data.cta_id, decode_if.data.tmask, decode_if.data.PC, decode_if.data.ex_type, decode_if.data.op_type, decode_if.data.op_args, decode_if.data.wb, decode_if.data.rd_xregs, decode_if.data.wr_xregs, decode_if.data.used_rs, decode_if.data.rd, decode_if.data.bytesel,   decode_if.data.rs1, decode_if.data.rs2, decode_if.data.rs3}),
         .valid_out (decode_if.valid),
         .ready_out (decode_if.ready)
@@ -1217,7 +1241,88 @@ module VX_decode import
 
     ///////////////////////////////////////////////////////////////////////////
 
-    wire fetch_fire = fetch_if.valid && fetch_if.ready;
+    wire in_fire = in_valid && in_ready;
+
+    // The decode event sent to the warp's scheduler: its valid, whether it
+    // releases the warp, and whether it took its instruction from a fetch block.
+    wire dec_valid;
+    wire dec_unlock;
+    wire dec_extra;
+    wire dec_none;
+
+    if (FETCH_BLOCK > 1) begin : g_fetch_block
+    `ifdef VX_CFG_EXT_C_ENABLE
+        `STATIC_ASSERT (0, ("FETCH_BLOCK > 1 requires the C extension off"))
+    `endif
+        `STATIC_ASSERT (`IS_POW2(FETCH_BLOCK) && (FETCH_BLOCK * 4 <= ICACHE_LINE_SIZE), ("invalid parameter: FETCH_BLOCK"))
+
+        // The line register holds the fetched group of words while decode
+        // takes its instructions one per cycle, the warp staying suspended.
+        reg                     blk_valid_r;
+        reg [FETCH_BLOCK-1:0][31:0] blk_line_r;
+        reg [UUID_WIDTH-1:0]    blk_uuid_r;
+        reg [NW_WIDTH-1:0]      blk_wid_r;
+        reg [NCTA_WIDTH-1:0]    blk_cta_id_r;
+        reg [`VX_CFG_NUM_THREADS-1:0] blk_tmask_r;
+        reg [PC_BITS-1:0]       blk_PC_r;
+
+        // the word of the group a PC names
+        localparam WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
+
+        assign in_valid  = blk_valid_r || fetch_if.valid;
+        assign in_uuid   = blk_valid_r ? blk_uuid_r   : fetch_if.data.uuid;
+        assign in_wid    = blk_valid_r ? blk_wid_r    : fetch_if.data.wid;
+        assign in_cta_id = blk_valid_r ? blk_cta_id_r : fetch_if.data.cta_id;
+        assign in_tmask  = blk_valid_r ? blk_tmask_r  : fetch_if.data.tmask;
+        assign in_PC     = blk_valid_r ? blk_PC_r     : fetch_if.data.PC;
+        assign instr     = blk_valid_r ? blk_line_r[blk_PC_r[WORD_LSB +: FETCH_BLOCK_BITS]]
+                                       : fetch_if.data.instr[fetch_if.data.PC[WORD_LSB +: FETCH_BLOCK_BITS]];
+        assign fetch_if.ready = in_ready && ~blk_valid_r;
+
+        // The block goes on after a non-stalling instruction that is not its
+        // last word. A full ibuffer ends it instead of holding the slice's decode:
+        // the warp is released at the instruction it did not take.
+        wire blk_more    = (in_PC[WORD_LSB +: FETCH_BLOCK_BITS] != FETCH_BLOCK_BITS'(FETCH_BLOCK-1));
+        wire blk_next    = in_fire && ~is_wstall && blk_more;
+        wire blk_abandon = blk_valid_r && ~in_ready;
+
+        always @(posedge clk) begin
+            if (reset) begin
+                blk_valid_r <= 1'b0;
+            end else if (in_fire || blk_abandon) begin
+                blk_valid_r <= blk_next;
+            end
+            if (fetch_if.valid && fetch_if.ready) begin
+                blk_line_r <= fetch_if.data.instr;
+            end
+            if (in_fire) begin
+                blk_uuid_r   <= in_uuid;
+                blk_wid_r    <= in_wid;
+                blk_cta_id_r <= in_cta_id;
+                blk_tmask_r  <= in_tmask;
+                blk_PC_r     <= in_PC + from_fullPC(`VX_CFG_XLEN'(4));
+            end
+        end
+
+        assign dec_valid  = in_fire || blk_abandon;
+        assign dec_unlock = blk_abandon || (~is_wstall && ~blk_next);
+        assign dec_extra  = blk_valid_r && in_fire;
+        assign dec_none   = blk_abandon;
+    end else begin : g_fetch_word
+        assign in_valid  = fetch_if.valid;
+        assign in_uuid   = fetch_if.data.uuid;
+        assign in_wid    = fetch_if.data.wid;
+        assign in_cta_id = fetch_if.data.cta_id;
+        assign in_tmask  = fetch_if.data.tmask;
+        assign in_PC     = fetch_if.data.PC;
+        assign instr     = fetch_if.data.instr;
+        assign fetch_if.ready = in_ready;
+
+        assign dec_valid  = in_fire;
+        assign dec_unlock = ~is_wstall;
+        assign dec_extra  = 1'b0;
+        assign dec_none   = 1'b0;
+    end
 
     // Register decode_sched_if to break the long combinational path.
     reg                  decode_sched_valid_r;
@@ -1237,13 +1342,13 @@ module VX_decode import
         if (reset) begin
             decode_sched_valid_r <= 1'b0;
         end else begin
-            decode_sched_valid_r  <= fetch_fire;
-            decode_sched_unlock_r <= ~is_wstall;
+            decode_sched_valid_r  <= dec_valid;
+            decode_sched_unlock_r <= dec_unlock;
             decode_sched_use_rd_r   <= use_rd;
             decode_sched_rd_freg_r  <= (get_reg_type(reg_ids[RV_RD]) == REG_TYPE_F);
             decode_sched_fs_write_r <= fs_write_fcsr;
             decode_sched_trap_r     <= trap_uop;
-            decode_sched_wid_r    <= fetch_if.data.wid;
+            decode_sched_wid_r    <= in_wid;
         `ifdef VX_CFG_EXT_C_ENABLE
             decode_sched_is_rvc_r <= fetch_if.data.is_rvc;
         `endif
@@ -1253,8 +1358,23 @@ module VX_decode import
     assign decode_sched_if.valid  = decode_sched_valid_r;
     assign decode_sched_if.wid    = decode_sched_wid_r;
     assign decode_sched_if.unlock = decode_sched_unlock_r;
-    assign decode_sched_if.fs_dirty = ((decode_sched_use_rd_r && decode_sched_rd_freg_r) || decode_sched_fs_write_r)
-                                   && ~decode_sched_trap_r;
+    if (FETCH_BLOCK > 1) begin : g_sched_extra
+        // an ended block's release carries no instruction: no FP state write
+        reg decode_sched_extra_r;
+        reg decode_sched_none_r;
+        always @(posedge clk) begin
+            decode_sched_extra_r <= dec_extra;
+            decode_sched_none_r  <= dec_none;
+        end
+        assign decode_sched_if.extra    = decode_sched_extra_r;
+        assign decode_sched_if.fs_dirty = ((decode_sched_use_rd_r && decode_sched_rd_freg_r) || decode_sched_fs_write_r)
+                                       && ~decode_sched_trap_r && ~decode_sched_none_r;
+    end else begin : g_sched_word
+        `UNUSED_VAR ({dec_extra, dec_none})
+        assign decode_sched_if.extra    = 1'b0;
+        assign decode_sched_if.fs_dirty = ((decode_sched_use_rd_r && decode_sched_rd_freg_r) || decode_sched_fs_write_r)
+                                       && ~decode_sched_trap_r;
+    end
 `ifdef VX_CFG_EXT_C_ENABLE
     assign decode_sched_if.is_rvc = decode_sched_is_rvc_r;
 `endif

@@ -53,6 +53,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     input wire              dec_hit,
     input wire              dec_unlock,
     input wire              dec_fs_dirty,
+    input wire              dec_extra,
 `ifdef VX_CFG_EXT_C_ENABLE
     input wire              dec_is_rvc,
 `endif
@@ -251,6 +252,13 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         `endif
         end
 
+    `ifndef VX_CFG_EXT_C_ENABLE
+        // a fetch block's further instructions advance the suspended warp's PC
+        if ((FETCH_BLOCK > 1) && dec_hit && dec_extra) begin
+            pc_n = pc_r + from_fullPC(`VX_CFG_XLEN'(4));
+        end
+    `endif
+
     `ifdef VX_CFG_EXT_C_ENABLE
         // Every redirect source stalls its warp from schedule until it resolves, so
         // no redirect writes a warp's PC on the cycle that warp decode-advances.
@@ -339,7 +347,14 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // ibuffer occupancy: registered full keeps arbitration off the critical path
     logic [IBUF_CW-1:0] ibuf_size_r, ibuf_size_n;
     logic ibuf_full_r;
-    wire ibuf_incr = sched_fire && sched_sel;
+    wire ibuf_incr;
+    if (FETCH_BLOCK > 1) begin : g_ibuf_incr_block
+        // a fetch block's further instructions take ibuffer slots of their own
+        assign ibuf_incr = (sched_fire && sched_sel) || (dec_hit && dec_extra);
+    end else begin : g_ibuf_incr
+        `UNUSED_VAR (dec_extra)
+        assign ibuf_incr = sched_fire && sched_sel;
+    end
     assign ibuf_size_n = ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop);
     wire ibuf_full_n = (ibuf_size_n == IBUF_CW'(`VX_CFG_IBUF_SIZE));
     always @(posedge clk) begin
