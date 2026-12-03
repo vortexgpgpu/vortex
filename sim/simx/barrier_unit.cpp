@@ -36,12 +36,18 @@ BarrierUnit::BarrierUnit(const SimContext& ctx, const char* name, Core* core, Sc
   , unlock_out(this)
   , gbar_arrive_out(this)
   , gbar_resume_in(this)
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  , dxa_release_in(this)
+#endif
   , gbar_send_next_(0)
   , core_(core)
   , scheduler_(scheduler)
   , barriers_(VX_CFG_NUM_WARPS * VX_CFG_NUM_BARRIERS)
 {
   gbar_resume_in.bind(this, &BarrierUnit::on_gbar_resume);
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  dxa_release_in.bind(this, &BarrierUnit::on_dxa_release);
+#endif
 }
 
 BarrierUnit::~BarrierUnit() {}
@@ -176,6 +182,13 @@ void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
   auto& barrier = barriers_.at(bar_index);
   barrier.events += count;
 }
+
+#ifdef VX_CFG_EXT_DXA_ENABLE
+// The raw id carries the CTA in its low byte and the barrier above it.
+void BarrierUnit::on_dxa_release(const uint32_t& raw_bar_id) {
+  this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
+}
+#endif
 
 void BarrierUnit::event_release(uint32_t bar_id) {
   bool is_global = (bar_id >> 31);

@@ -378,23 +378,16 @@ private:
       }
     }
 
-    if (req.desc_slot >= VX_DCR_DXA_DESC_COUNT) {
-      // Invalid descriptor — release barrier(s) directly without any LMEM write.
-      release_all_barriers(w);
-      finish_worker(w);
-      return;
-    }
-
+    // Every transfer writes: the slot field addresses only valid slots, a
+    // tile dimension is at least one element, and a rank outside 1..5 is an
+    // invalid descriptor.
     w.desc = descriptors_.at(req.desc_slot);
     w.smem_stride = w.desc.smem_stride;
+    uint32_t rank = desc_rank(w.desc.meta);
+    __assert(rank >= 1 && rank <= 5, "invalid DXA rank " << rank << " in descriptor slot " << req.desc_slot);
 
     enumerate_work_list(w);
-    if (w.work_list.empty()) {
-      // No work — same edge case as above.
-      release_all_barriers(w);
-      finish_worker(w);
-      return;
-    }
+    assert(!w.work_list.empty());
 
     // Mark the *last* work item — its multicast replay's last write carries
     // notify_done.
@@ -872,19 +865,6 @@ private:
         break; // a scatter beat writes one element
       }
     } // per-tick row-beat emission loop
-  }
-
-  void release_all_barriers(Worker& w) {
-    // bar_id is RAW (encoded); decode at release call site.
-    if (w.is_multicast) {
-      for (uint32_t cta : w.cta_indices) {
-        uint32_t decoded = bar_decode_id(w.req.bar_id + cta, VX_CFG_NUM_BARRIERS);
-        w.req.core->barrier_event_release(decoded);
-      }
-    } else {
-      uint32_t decoded = bar_decode_id(w.req.bar_id, VX_CFG_NUM_BARRIERS);
-      w.req.core->barrier_event_release(decoded);
-    }
   }
 
   void finish_worker(Worker& w) {

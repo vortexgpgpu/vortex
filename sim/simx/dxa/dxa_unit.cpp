@@ -67,6 +67,7 @@ instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
   // The multicast mask is a 32-bit field of the issue ABI, as meta and the coordinates are.
   constexpr uint32_t kMaskBits = std::min<uint32_t>(VX_CFG_NUM_WARPS, 32);
   uint32_t cta_mask = static_cast<uint32_t>(rs2.at(b + 3).u) & static_cast<uint32_t>((uint64_t(1) << kMaskBits) - 1);
+  static_assert(VX_DCR_DXA_DESC_COUNT == 16, "the 4-bit slot field addresses every descriptor slot");
   uint32_t desc_slot = meta & 0x0fu;
   uint32_t raw_bar   = (meta >> 4) & 0x07ffffffu;
 

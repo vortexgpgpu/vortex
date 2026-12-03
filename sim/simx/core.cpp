@@ -1567,7 +1567,7 @@ Core::Core(const SimContext &ctx,
   barrier_unit.gbar_arrive_out.bind(&gbar_arrive_out);
   gbar_resume_in.bind(&barrier_unit.gbar_resume_in);
 #ifdef VX_CFG_EXT_DXA_ENABLE
-  dxa_bar_release_in.bind(this, &Core::on_dxa_bar_release);
+  dxa_bar_release_in.bind(&barrier_unit.dxa_release_in);
 #endif
 }
 
@@ -1589,17 +1589,6 @@ bool Core::running() const {
 
 void Core::resume(uint32_t wid) {
   impl_->scheduler()->resume(wid);
-}
-
-#ifdef VX_CFG_EXT_DXA_ENABLE
-// The raw id carries the CTA in its low byte and the barrier above it.
-void Core::on_dxa_bar_release(const uint32_t& raw_bar_id) {
-  this->barrier_event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
-}
-#endif
-
-void Core::barrier_event_release(uint32_t bar_id) {
-  impl_->scheduler()->barrier_unit().event_release(bar_id);
 }
 
 int Core::dcr_write(uint32_t addr, uint32_t value) {

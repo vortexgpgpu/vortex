@@ -400,7 +400,7 @@ public:
     }
 
     // DxaCore::lmem_req_out[c] → core's LocalMem DMA port (first client).
-    // DxaCore::bar_release_out[c] fires barrier_event_release for each
+    // DxaCore::bar_release_out[c] releases a transaction event of the core's barrier unit for each
     // DXA-write packet carrying notify_done at the cycle LMEM receives it.
     static_assert(DxaCore::LMEM_PORTS_PER_CORE == LocalMem::DMA_PORTS,
                   "a DXA row write spans the LMEM DMA ports");

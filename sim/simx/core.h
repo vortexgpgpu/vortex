@@ -94,7 +94,8 @@ public:
   SimEventLink<GbarResume> gbar_resume_in;
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
-  // DXA barrier release: the raw id of the barrier a transfer completes.
+  // DXA barrier release: the raw id of the barrier a transfer completes,
+  // passed through to the barrier unit.
   SimEventLink<uint32_t> dxa_bar_release_in;
 #endif
 
@@ -109,8 +110,6 @@ public:
   bool running() const;
 
   void resume(uint32_t wid);
-
-  void barrier_event_release(uint32_t bar_id);
 
   uint32_t id() const {
     return core_id_;
@@ -184,9 +183,6 @@ protected:
   // The pipeline stages poll the units around them: the core runs every cycle.
 
 private:
-#ifdef VX_CFG_EXT_DXA_ENABLE
-  void on_dxa_bar_release(const uint32_t& raw_bar_id);
-#endif
 
   uint32_t core_id_;
   Socket*  socket_;
