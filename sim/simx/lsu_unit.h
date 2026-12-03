@@ -141,7 +141,7 @@ private:
 
   // Drain Inputs[b] into req_queue.
 	void ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held);
-	void ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held);
+  void ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held);
 
   struct mem_addr_size_t {
 		uint64_t addr;
@@ -190,16 +190,16 @@ private:
 		std::deque<LsuReq>        meta_reqs;
 		bool                      meta_last = false;
 		bool                      head_staged = false;
-		// The address stages between the issue port and req_queue: the AGU's
-		// sum, and past 32 bits its stack interleave, are each registered with
-		// the request in a two-entry skid buffer whose ready is a register.
-		// [0] is the younger.
-		static constexpr uint32_t kAguStages = (VX_CFG_XLEN > 32 && VX_CFG_LSU_STACK_INTERLEAVE_ENABLED) ? 2 : 1;
-		RingQueue<instr_trace_t*> agu_stage[2]{RingQueue<instr_trace_t*>(2), RingQueue<instr_trace_t*>(2)};
-		// the stage requests leave from: past 32 bits with the stack interleave
-		// the interleave's, else the sum's
-		RingQueue<instr_trace_t*>& agu_out() { return agu_stage[kAguStages - 1]; }
-		// A load or AMO's requests still awaiting their last response, and
+    // The address stages between the issue port and req_queue: the AGU's
+    // sum, and past 32 bits its stack interleave, are each registered with
+    // the request in a two-entry skid buffer whose ready is a register.
+    // [0] is the younger.
+    static constexpr uint32_t kAguStages = (VX_CFG_XLEN > 32 && VX_CFG_LSU_STACK_INTERLEAVE_ENABLED) ? 2 : 1;
+    RingQueue<instr_trace_t *> agu_stage[2]{RingQueue<instr_trace_t *>(2), RingQueue<instr_trace_t *>(2)};
+    // the stage requests leave from: past 32 bits with the stack interleave
+    // the interleave's, else the sum's
+    RingQueue<instr_trace_t *> &agu_out() { return agu_stage[kAguStages - 1]; }
+    // A load or AMO's requests still awaiting their last response, and
 		// whether its final request has issued, in a slot the instruction
 		// takes with its first request and keeps until its last.
 		struct rsp_track_t {
@@ -243,9 +243,9 @@ private:
 			this->meta_reqs.clear();
 			this->meta_last = false;
 			this->head_staged = false;
-			this->agu_stage[0].clear();
-			this->agu_stage[1].clear();
-			this->fence.reset();
+      this->agu_stage[0].clear();
+      this->agu_stage[1].clear();
+      this->fence.reset();
 			this->fence_token = false;
 			this->addr_list.clear();
 			this->remain_addrs = 0;

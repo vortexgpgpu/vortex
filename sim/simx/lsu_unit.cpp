@@ -235,10 +235,10 @@ bool LsuUnit::drained() const {
 #endif
 	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
 		if (!states_.at(b).req_queue.empty()) return false;
-		if (!states_.at(b).agu_stage[0].empty() || !states_.at(b).agu_stage[1].empty()) {
-			return false;
-		}
-		if (!states_.at(b).pending_reqs.empty()) return false;
+    if (!states_.at(b).agu_stage[0].empty() || !states_.at(b).agu_stage[1].empty()) {
+      return false;
+    }
+    if (!states_.at(b).pending_reqs.empty()) return false;
 	}
 	return true;
 }
@@ -269,13 +269,10 @@ bool LsuUnit::busy() const {
 #endif
   for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
 		auto& state = states_.at(b);
-		if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0
-		 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token
-		 || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty()
-		 || !state.agu_stage[0].empty() || !state.agu_stage[1].empty()) {
-			return true;
-		}
-	}
+    if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty() || !state.agu_stage[0].empty() || !state.agu_stage[1].empty()) {
+      return true;
+    }
+  }
 	return false;
 }
 
@@ -558,25 +555,25 @@ void LsuUnit::process_response_step(uint32_t b) {
 void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 	auto& state = states_.at(b);
 	auto& input = Inputs.at(b);
-	auto& stage0 = state.agu_stage[0];
-	auto& stage1 = state.agu_stage[1];
-	// a stage's ready is its skid slot being empty as the cycle begins
-	bool stage0_ready = (stage0.size() < 2);
-	bool stage1_ready = (stage1.size() < 2);
-	this->ingest_staged(b, queue_room, reads_held);
-	if (state.kAguStages > 1 && stage1_ready && !stage0.empty()) {
-		stage1.push(stage0.front());
-		stage0.pop();
-	}
-	if (stage0_ready && !input.empty()) {
-		stage0.push(input.peek());
-		input.pop();
-	}
+  auto &stage0 = state.agu_stage[0];
+  auto &stage1 = state.agu_stage[1];
+  // a stage's ready is its skid slot being empty as the cycle begins
+  bool stage0_ready = (stage0.size() < 2);
+  bool stage1_ready = (stage1.size() < 2);
+  this->ingest_staged(b, queue_room, reads_held);
+  if (state.kAguStages > 1 && stage1_ready && !stage0.empty()) {
+    stage1.push(stage0.front());
+    stage0.pop();
+  }
+  if (stage0_ready && !input.empty()) {
+    stage0.push(input.peek());
+    input.pop();
+  }
 }
 
 void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
-	auto& state = states_.at(b);
-	if (!queue_room)
+  auto &state = states_.at(b);
+  if (!queue_room)
 		return;
 #ifdef TCU_META_ENABLE
 	// The TCU metadata client and the block's own requests share the request
@@ -584,26 +581,26 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
 	bool meta_req = (b < TCU_AGU_PORTS)
 	             && !TcuReqIn.at(b).empty()
 	             && (reads_held < VX_CFG_LSU_PENDING_SIZE);
-	if (meta_req && (state.agu_out().empty() || !state.meta_last)) {
-		state.meta_reqs.push_back(TcuReqIn.at(b).peek());
+  if (meta_req && (state.agu_out().empty() || !state.meta_last)) {
+    state.meta_reqs.push_back(TcuReqIn.at(b).peek());
 		TcuReqIn.at(b).pop();
 		state.push_req(nullptr);
 		++state.staged_reads;
 		state.meta_last = true;
 		return;
-	}
+  }
 #endif
-	if (state.agu_out().empty()) {
-		return;
-	}
-	// While a fence is out, nothing else of the block enters the request
+  if (state.agu_out().empty()) {
+    return;
+  }
+  // While a fence is out, nothing else of the block enters the request
 	// queue: the block's input is held from the fence's request until its
 	// response, so a later store does not commit, and its warp does not move
 	// on, before the fence is answered.
 	if (state.fence.locked())
 		return;
-	auto trace = state.agu_out().front();
-	// Hold a fence at the input head until req_queue is empty so the
+  auto trace = state.agu_out().front();
+  // Hold a fence at the input head until req_queue is empty so the
 	// fence becomes the next dispatched item — preserves total
 	// barrier semantics on a per-block basis.
 	auto lsu_type_tag = std::get_if<LsuType>(&trace->op_type);
@@ -628,7 +625,7 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
 		trace = copy;
 	}
 	state.push_req(trace);
-	state.agu_out().pop();
+  state.agu_out().pop();
 #ifdef TCU_META_ENABLE
 	state.meta_last = false;
 #endif

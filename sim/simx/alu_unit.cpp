@@ -25,18 +25,17 @@
 
 using namespace vortex;
 
-AluUnit::AluUnit(const SimContext& ctx, const char* name, Core* core)
-	// The input holds the op on its way in: without the lane-gather stage the
-	// dispatch queue feeds the block directly, so an op the block holds waits
-	// at the queue's head; with it, the stage's 2-entry buffer sits in
-	// between.
-	// The output channel also counts results still in flight: it covers the
-	// deepest path plus the result waiting for the commit side, so the
-	// multiplier keeps one result per cycle.
-	: FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kInputSlots, kMulLatency + (kGather ? 1 : 0) + 2)
-	, branch_ctl_out(this)
-	, ReleaseOut(this)
-{}
+AluUnit::AluUnit(const SimContext &ctx, const char *name, Core *core)
+    // The input holds the op on its way in: without the lane-gather stage the
+    // dispatch queue feeds the block directly, so an op the block holds waits
+    // at the queue's head; with it, the stage's 2-entry buffer sits in
+    // between.
+    // The output channel also counts results still in flight: it covers the
+    // deepest path plus the result waiting for the commit side, so the
+    // multiplier keeps one result per cycle.
+    : FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kInputSlots, kMulLatency + (kGather ? 1 : 0) + 2)
+    , branch_ctl_out(this)
+    , ReleaseOut(this) {}
 
 // Cycles from this unit's execute to its output, beyond the commit-queue hop.
 // Execute stands for the integer ALU's registered result (the branch_ctl
@@ -84,21 +83,21 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 	} else if (std::get_if<MdvType>(&trace->op_type)) {
 		auto mdv_type = std::get<MdvType>(trace->op_type);
 		switch (mdv_type) {
-		// Three multiplier stages plus the multiply/divide response register,
-		// against the integer ALU's single response stage (from the last pass,
-		// plus the accumulate stage of the multi-pass multiplier at XLEN 64),
-		// or the iterative divider's steps (see kSerialDiv).
-		case MdvType::MUL:
+    // Three multiplier stages plus the multiply/divide response register,
+    // against the integer ALU's single response stage (from the last pass,
+    // plus the accumulate stage of the multi-pass multiplier at XLEN 64),
+    // or the iterative divider's steps (see kSerialDiv).
+    case MdvType::MUL:
 		case MdvType::MULHU:
 		case MdvType::MULH:
 		case MdvType::MULHSU:
-			return kMulLatency;
-		case MdvType::DIV:
+      return kMulLatency;
+    case MdvType::DIV:
 		case MdvType::DIVU:
 		case MdvType::REM:
 		case MdvType::REMU:
-			return kSerialDiv ? kSerialDivLatency : kMulDivLatency;
-		default:
+      return kSerialDiv ? kSerialDivLatency : kMulDivLatency;
+    default:
 			std::abort();
 		}
 	}
@@ -626,7 +625,7 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 	}
 }
 
-uint32_t AluUnit::mul_passes(const instr_trace_t* trace) {
+uint32_t AluUnit::mul_passes(const instr_trace_t *trace) {
   if (!kMultiPassMul) {
     return 1;
   }
@@ -696,8 +695,7 @@ bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
   }
   // An operation for the busy iterative divider holds the block's input.
   auto mdv = std::get_if<MdvType>(&trace->op_type);
-  bool is_div = kSerialDiv && mdv && (*mdv == MdvType::DIV || *mdv == MdvType::DIVU
-                                   || *mdv == MdvType::REM || *mdv == MdvType::REMU);
+  bool is_div = kSerialDiv && mdv && (*mdv == MdvType::DIV || *mdv == MdvType::DIVU || *mdv == MdvType::REM || *mdv == MdvType::REMU);
   const uint64_t now = SimPlatform::instance().cycles();
   if (is_div && now < div_free_.at(b)) {
     return false;

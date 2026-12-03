@@ -123,7 +123,7 @@ static void set_bits(VlWide<N> &v, int lo, int w, uint64_t x) {
 struct Cta {
   int bs, bdx, bdy, nwarps, launched = 0, recorded = 0;
   std::vector<int> rank_seen;
-  bool payload = false;        // one warp whose lanes start with `words`
+  bool payload = false; // one warp whose lanes start with `words`
   std::vector<uint32_t> words;
 };
 
@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
   int rr = 0, next_group = 0;
   int cur_ctx = 0, req_ctx = 0;
   bool pending = false;
-  bool payload_beat = false;   // the header of a payload launch was taken
+  bool payload_beat = false; // the header of a payload launch was taken
   int payload_ctas = 0;
   int accepted = 0, completed_warps = 0, total_warps = 0;
   const uint64_t all_t = (NT >= 64) ? ~0ull : ((1ull << NT) - 1);

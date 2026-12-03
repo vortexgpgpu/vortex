@@ -50,8 +50,7 @@ public:
   static_assert(SPAN <= TOP, "stack window underflows the address space");
   // The stacks stay clear of the fixed regions: below the OM aperture (XLEN
   // 32), or above the page tables (XLEN 64), as VX_lsu_agu_swz asserts.
-  static_assert(TOP <= uint64_t(VX_MEM_OM_BASE_ADDR)
-                || BOTTOM >= uint64_t(VX_MEM_PAGE_TABLE_BASE_ADDR) + VX_VM_PT_SIZE_LIMIT,
+  static_assert(TOP <= uint64_t(VX_MEM_OM_BASE_ADDR) || BOTTOM >= uint64_t(VX_MEM_PAGE_TABLE_BASE_ADDR) + VX_VM_PT_SIZE_LIMIT,
                 "stack window reaches into the OM aperture or the page-table region");
   static_assert(!ENABLED || TOP % GROUP_SIZE == 0, "stack window top is not aligned to a group of stacks");
 

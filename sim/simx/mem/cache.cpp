@@ -3096,7 +3096,7 @@ protected:
   // No request in the port stage or the tree's buffers, delivered or on its
   // way, and no offer standing at a bank.
   bool tree_idle() const {
-    for (auto& stage : stage_) {
+    for (auto &stage : stage_) {
       if (stage.size() != 0) {
         return false;
       }

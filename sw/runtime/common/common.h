@@ -35,9 +35,9 @@
 // open, vortex::plan_sys_layout): a scene's acceleration structures and the
 // resident copies of its buffers can exceed 8 GB together (LumiBench CAR, ROBOT).
 #if (VX_CFG_XLEN == 64)
-#define GLOBAL_MEM_SIZE    0x800000000  // 32 GB
+#define GLOBAL_MEM_SIZE 0x800000000 // 32 GB
 #else
-#define GLOBAL_MEM_SIZE    0x100000000  // 4 GB
+#define GLOBAL_MEM_SIZE 0x100000000 // 4 GB
 #endif
 
 #ifndef NDEBUG

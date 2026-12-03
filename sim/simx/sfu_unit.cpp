@@ -434,15 +434,15 @@ void SfuUnit::on_tick() {
 		}
 
 #ifdef VX_CFG_EXT_TFU_ENABLE
-		// Each SFU block has its own TFU serializer, as in the RTL.
-		if (std::get_if<TfuType>(&trace->op_type)) {
+    // Each SFU block has its own TFU serializer, as in the RTL.
+    if (std::get_if<TfuType>(&trace->op_type)) {
 			if (output.full()) {
 				continue;
 			}
-			if (!tfu_units_.at(b).process(trace)) {
-				continue;
-			}
-			trace->resume_warp = trace->fetch_stall;
+      if (!tfu_units_.at(b).process(trace)) {
+        continue;
+      }
+      trace->resume_warp = trace->fetch_stall;
 			this->send_out(b, trace, this->latency_of(trace) + TfuUnit::kLatency, PE_OTHER);
 			input.pop();
 			continue;
