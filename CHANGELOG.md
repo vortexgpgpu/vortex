@@ -71,6 +71,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   negation are summed in parallel instead of a negate after the sum. Results stay bit-identical to `sw/common/tfu.cpp` and the
   pipeline stays 7 stages. Beacon: the `tfu` DUT drops from 24 to 13 logic levels, and a 16-warp, 8-thread core with the TFU
   from 23 to 15 (the TFU no longer sets its depth); the ASIC estimate of `tfu` rises from 913 to 1239 MHz with 7% fewer cells.
+- **FPU tags ride the pipeline.** Each FPU block carries the instruction header through its backend's pipeline registers in place
+  of the 2-entry tag store, so an FMA block keeps up to its pipeline depth in flight instead of two operations.
+  `VX_CFG_FPU_QUEUE_SIZE` is removed.
 - **FDIV/FSQRT run on the TFU.** The FPU's divide/square-root units are gone: VX_uop_fdiv expands FDIV and FSQRT (.S and .D) into
   TFU reciprocal/rsqrt micro-ops plus FMUL, FSUB, FSGNJX and F2F, writing only rd. Results are within 3 ulp, not correctly rounded,
   and raise only the flags of the FPU micro-ops (no DZ). The TFU is now part of every F build (`VX_CFG_EXT_TFU_ENABLE` follows

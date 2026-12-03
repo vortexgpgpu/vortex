@@ -22,8 +22,8 @@ The FPU is a **fixed set of three per-operation cores** behind a shared
 front end:
 
 1. [`VX_fpu_unit`](../../hw/rtl/fpu/VX_fpu_unit.sv) takes dispatched
-   instructions, parks each instruction's header in a tag store, resolves the
-   rounding mode, and submits the operands to the backend.
+   instructions, resolves the rounding mode, and submits the operands to the
+   backend with the instruction's header as the tag that rides its pipeline.
 2. The **backend** steers the request to one of three cores by operation
    class — fused multiply-add, conversion, and non-computational.
 3. Each core **serializes** the request's lanes over its processing elements
@@ -60,12 +60,12 @@ wide (the SIMD width).
 | element | role |
 |---|---|
 | `VX_lane_dispatch` | maps issue slots onto FPU blocks and SIMD lanes onto FPU lanes; an instruction wider than the lane count is split into packets |
-| tag store (`VX_index_buffer`, `VX_CFG_FPU_QUEUE_SIZE`) | holds the instruction header while the operands are in the backend; bounds the operations in flight |
+| tag | the instruction header rides the backend's pipeline registers as its tag, so the pipelines, not a tag store, bound the operations in flight |
 | rounding-mode resolve | a request with `frm = DYN` takes the issuing warp's rounding mode from `fcsr`; `MISC` operations reuse the `frm` field as a sub-operation and are left alone |
 | flag write | each packet's flags are OR-ed into the warp's `fcsr` as the packet returns, through a registered `VX_fpu_csr_if`; packets of different instructions can complete interleaved, so a per-block accumulator would hand one warp's flags to another |
 | `VX_lane_gather` | reassembles the blocks onto the commit interface |
 
-The header carries the decoded writeback bit through the tag store rather
+The header carries the decoded writeback bit through the pipeline rather
 than forcing it on the way out: a compare may target integer `x0`, which
 decode does not reserve, and a forced writeback would trip the invalid
 writeback assertion.
@@ -233,8 +233,7 @@ counted from the last batch:
 
 Every core ends in a zero-latency skid register (`VX_bypass_buffer`; the
 serializer's `OUT_BUF` bypass code, `` `OUT_BUF_BYPASS ``). A result passes it in the cycle the core produces
-it, so the register costs no latency; with the default tag store of two
-entries (§10) every cycle of latency is a cycle of FPU throughput. It stays
+it, so the register costs no latency. It stays
 because its ready is registered, and that ready drives the core's clock
 enable, a net that reaches every unit of the core: the vendor operators'
 clock enables and every pipeline register. Without it the enable starts at
@@ -456,7 +455,6 @@ cores and is conformant.
 | `VX_CFG_FPU_USE_DSP` | 1 on FPGA synthesis | soft multipliers target DSP blocks |
 | `VX_CFG_NUM_FPU_BLOCKS` | issue width | request paths |
 | `VX_CFG_NUM_FPU_LANES` | SIMD width | lanes per request |
-| `VX_CFG_FPU_QUEUE_SIZE` | `2 × SIMD_WIDTH / NUM_FPU_LANES` | tag-store depth |
 | `VX_CFG_F{MA,CVT,NCP}_PE_RATIO` | 1 | lanes per processing element |
 | `VX_CFG_FMA64_PE_RATIO` | 1 | lanes per F64 FMA processing element (§5.2) |
 | `VX_CFG_FNCP_LATENCY` | 2 | |
@@ -494,25 +492,24 @@ serialization (§5.1) — the F64 FMA rate for an F64 FMA-class operation — an
 enters the pipeline with its last batch, so every class's ratio costs what it
 costs the RTL, including the requests of other classes queued behind it.
 
-Its response port has one slot per tag (`VX_CFG_FPU_QUEUE_SIZE`). As in the
-RTL, an operation holds its tag from acceptance until its result is taken off
-that port, so the tags, not the pipeline depth, bound the operations in
-flight, and a result waiting on the commit arbiter keeps its tag:
+As in the RTL, the header travels with the operation, so the pipelines bound
+the operations in flight: a class admits an operation unless its pipeline is
+stalled, which holds at most its latency plus the skid register, and a result
+waiting on the commit arbiter stalls only its own class:
 
 - At full bandwidth (`NUM_FPU_BLOCKS == ISSUE_WIDTH` and
   `NUM_FPU_LANES == SIMD_WIDTH`) the commit arbiter reads the response port
-  directly and frees the tag when it grants the result. The result passes
+  directly. The result passes
   its core's skid register and crosses the response arbiter's register
   (§5.3), and the commit arbiter grants the FPU ahead of every other unit,
   so an FMA commits `VX_CFG_FMA_LATENCY + 1` cycles after it enters.
-- At partial bandwidth the lane-gather stage takes the result off the port and
-  frees the tag.
+- At partial bandwidth the lane-gather stage takes the result off the port.
 
 The commit arbiter's fixed priority puts the FPU first, then the ALU, LSU,
-SFU and TCU. A result that waited behind ALU or LSU results would hold its tag
-for the whole wait, and with two tags the FPU's issue stalls behind the most
-plentiful results in the core. Ranking the FPU first costs the other units
-little: the tags bound the FPU's results to two per round trip.
+SFU and TCU. A result that waited behind ALU or LSU results would stall its
+class's pipeline for the whole wait. Ranking the FPU first costs the other
+units little: in-order issue bounds the FPU's results to the slice's issue
+rate.
 
 ---
 

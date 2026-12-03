@@ -42,13 +42,16 @@ inline uint16_t check_boxing16(uint64_t a) {
 }
 }
 
+namespace {
+constexpr uint32_t kRspSlots = 2;
+}
+
 FpuUnit::FpuUnit(const SimContext &ctx, const char *name, Core *core)
-    // One output slot per tag: an operation holds its slot from acceptance
-    // until its result is taken off the response port, however deep the
-    // pipelines are.
+    // The header rides the pipelines as the tag, so the response port is only
+    // the arbiter's output register.
     // No buffer between the dispatch queue and the unit (!kGather): the input
     // holds only the queue's head.
-    : FuncUnit<FpuUnit, VX_CFG_NUM_FPU_BLOCKS>(ctx, name, core, core, kGather ? 2 : 1, VX_CFG_FPU_QUEUE_SIZE)
+    : FuncUnit<FpuUnit, VX_CFG_NUM_FPU_BLOCKS>(ctx, name, core, core, kGather ? 2 : 1, kRspSlots)
     , ReleaseOut(this)
     , fflags_out(this) {}
 
@@ -482,11 +485,11 @@ void FpuUnit::on_tick() {
     this->respond(b);
     auto& input = Inputs.at(b);
     if (!input.empty()) {
-      auto& output = Outputs.at(b);
-      // A full response port (every tag in use) stalls admission even though
-      // the arithmetic pipelines are deeper.
-      if (!output.full() && output.size() + num_results_.at(b) < output.capacity()) {
-        auto trace = input.peek();
+      auto trace = input.peek();
+      // A class's pipeline stalls once its last stage holds a result the
+      // arbiter has not taken and its skid register is full: it holds at most
+      // its latency plus one.
+      if (results_.at(b).at(this->pipe_of(trace)).size() < this->latency_of(trace) + 1) {
         // The operation holds the block's input, whatever its class, until its
         // last batch of lanes enters the pipeline.
         if (batch_idx_.at(b) + 1 < this->batches_of(trace)) {
