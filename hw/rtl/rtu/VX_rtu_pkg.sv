@@ -93,9 +93,8 @@ package VX_rtu_pkg;
     // The reciprocals (1/det, inv_d) reuse VX_fdiv_unit through the same USE_DSP
     // knob as the FMAs. Its latency is a FIXED property of the active backend, so
     // it uses the BACKEND-keyed VX_CFG_RTU_FDIV_LATENCY (vendor xil_fdiv 28 / altera
-    // 15 / soft 17) — mirroring VX_CFG_FMA_LATENCY, NOT the FPU-type-keyed
-    // VX_CFG_FDIV_LATENCY (which would mis-size the RTL divider to the DPI model's
-    // 15). PE delay lines + the scheduler setup window scale with this.
+    // 15 / soft 17) — mirroring VX_CFG_FMA_LATENCY. PE delay lines + the scheduler
+    // setup window scale with this.
     localparam RTU_FDIV_LAT    = `VX_CFG_RTU_FDIV_LATENCY;
 
     // ─────────────────────────────────────────────────────────────────

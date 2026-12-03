@@ -32,7 +32,6 @@ extern "C" {
   void dpi_fnmsub(bool enable, int dst_fmt, int64_t a, int64_t b, int64_t c, const svBitVecVal* frm, int64_t* result, svBitVecVal* fflags);
 
   void dpi_fdiv(bool enable, int dst_fmt, int64_t a, int64_t b, const svBitVecVal* frm, int64_t* result, svBitVecVal* fflags);
-  void dpi_fsqrt(bool enable, int dst_fmt, int64_t a, const svBitVecVal* frm, int64_t* result, svBitVecVal* fflags);
 
   void dpi_ftoi(bool enable, int dst_fmt, int src_fmt, int64_t a, const svBitVecVal* frm, int64_t* result, svBitVecVal* fflags);
   void dpi_ftou(bool enable, int dst_fmt, int src_fmt, int64_t a, const svBitVecVal* frm, int64_t* result, svBitVecVal* fflags);
@@ -171,16 +170,6 @@ void dpi_fdiv(bool enable, int dst_fmt, int64_t a, int64_t b, const svBitVecVal*
     *result = rv_fdiv_d(a, b, *frm, fflags);
   } else {
     *result = nan_box(rv_fdiv_s(check_boxing(a), check_boxing(b), *frm, fflags));
-  }
-}
-
-void dpi_fsqrt(bool enable, int dst_fmt, int64_t a, const svBitVecVal* frm, int64_t* result, svBitVecVal* fflags) {
-  if (!enable)
-    return;
-  if (dst_fmt) {
-    *result = rv_fsqrt_d(a, *frm, fflags);
-  } else {
-    *result = nan_box(rv_fsqrt_s(check_boxing(a), *frm, fflags));
   }
 }
 

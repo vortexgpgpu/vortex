@@ -67,7 +67,6 @@ set obj [get_filesets sources_1]
 set ip_files [list \
  [file normalize "${build_dir}/ip/xil_fdiv/xil_fdiv.xci"] \
  [file normalize "${build_dir}/ip/xil_fma/xil_fma.xci"] \
- [file normalize "${build_dir}/ip/xil_fsqrt/xil_fsqrt.xci"] \
  [file normalize "${build_dir}/ip/xil_fmul/xil_fmul.xci"] \
  [file normalize "${build_dir}/ip/xil_fadd/xil_fadd.xci"] \
 ]

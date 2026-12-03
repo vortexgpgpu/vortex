@@ -356,20 +356,6 @@ tests:
   app: dogfood
   configs: -DVX_CFG_FCVT_PE_RATIO=2
   args: -tftoi
-- id: dogfood-7
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: dogfood
-  configs: -DVX_CFG_FDIV_PE_RATIO=2
-  args: -tfdiv
-- id: dogfood-8
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: dogfood
-  configs: -DVX_CFG_FSQRT_PE_RATIO=2
-  args: -tfsqrt
 - id: dogfood-9
   via: blackbox
   drivers:

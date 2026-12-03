@@ -247,7 +247,7 @@ PLATFORM_DEFINES += -DPLATFORM_MEMORY_ID_WIDTH=4
 # latency in place of xil_fdiv's.
 ifeq ($(FIRESIM_PLATFORM), aved)
 PLATFORM_DEFINES += -DVX_CFG_FPU_TYPE_STD -DVX_CFG_RTU_USE_DSP=0 -DVX_CFG_RTU_FDIV_LATENCY=17
-VENDOR_FP_UNITS := VX_fma_unit.sv VX_fdiv_unit.sv VX_fsqrt_unit.sv
+VENDOR_FP_UNITS := VX_fma_unit.sv VX_fdiv_unit.sv
 endif
 
 # Vortex's performance counters are the only view inside the core that does not

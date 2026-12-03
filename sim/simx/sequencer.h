@@ -18,6 +18,7 @@
 #include "types.h"
 #include "instr.h"
 #include "lsu_unit.h"
+#include "fpu_unit.h"
 #ifdef VX_CFG_EXT_TCU_ENABLE
 #include "tcu_unit.h"
 #endif
@@ -83,6 +84,7 @@ private:
   Core* core_;
   State state_;
   LsuUopGen lsu_uop_gen_;
+  FdivUopGen fdiv_uop_gen_;
 #ifdef VX_CFG_EXT_TCU_ENABLE
   TcuUopGen tcu_uop_gen_;
 #endif

@@ -28,9 +28,7 @@ all:
 	$(MAKE) -C cp_core
 	$(MAKE) -C fma_unit
 	$(MAKE) -C fdiv_unit
-	$(MAKE) -C fsqrt_unit
 	$(MAKE) -C fcvt_unit
-	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
 	$(MAKE) -C tfu_unit
 	$(MAKE) -C mem_req_pending
@@ -66,9 +64,7 @@ run:
 	$(MAKE) -C cp_core run
 	$(MAKE) -C fma_unit run
 	$(MAKE) -C fdiv_unit run
-	$(MAKE) -C fsqrt_unit run
 	$(MAKE) -C fcvt_unit run
-	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
 	$(MAKE) -C tfu_unit run
 	$(MAKE) -C mem_req_pending run
@@ -90,20 +86,10 @@ run-cp:
 run-fpu:
 	$(MAKE) -C fma_unit run
 	$(MAKE) -C fdiv_unit run
-	$(MAKE) -C fsqrt_unit run
 	$(MAKE) -C fdiv_unit clean
 	$(MAKE) -C fdiv_unit run LATENCY=31 SPLIT=1
 	$(MAKE) -C fdiv_unit clean
-	$(MAKE) -C fsqrt_unit clean
-	$(MAKE) -C fsqrt_unit run LATENCY=31 SPLIT=1
-	$(MAKE) -C fsqrt_unit clean
-	$(MAKE) -C fsqrt_unit run FLEN=64 LATENCY=32
-	$(MAKE) -C fsqrt_unit clean
 	$(MAKE) -C fcvt_unit run
-	$(MAKE) -C fdivsqrt_unit run
-	$(MAKE) -C fdivsqrt_unit clean
-	$(MAKE) -C fdivsqrt_unit run FLEN=64 LATENCY=32
-	$(MAKE) -C fdivsqrt_unit clean
 
 # CTA dispatch, its warp lane records checked: compute launches, then compute
 # and lane-payload launches interleaved and back to back at 16 threads (a
@@ -294,9 +280,7 @@ clean:
 	$(MAKE) -C cp_core clean
 	$(MAKE) -C fma_unit clean
 	$(MAKE) -C fdiv_unit clean
-	$(MAKE) -C fsqrt_unit clean
 	$(MAKE) -C fcvt_unit clean
-	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C tex_lerp clean
 	$(MAKE) -C tfu_unit clean
 	$(MAKE) -C mem_req_pending clean

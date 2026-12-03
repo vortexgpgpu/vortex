@@ -38,7 +38,6 @@ echo Generating IP cores for $FBITS
     #$CMD -name acl_fmul FPMul $EXP_BITS $MAN_BITS
     $CMD -name acl_fmadd FPMultAdd $EXP_BITS $MAN_BITS
     $CMD -name acl_fdiv  FPDiv     $EXP_BITS $MAN_BITS 0
-    $CMD -name acl_fsqrt FPSqrt    $EXP_BITS $MAN_BITS
     #$CMD -name acl_ftoi FPToFXP $EXP_BITS $MAN_BITS 32 0 1
     #$CMD -name acl_ftou FPToFXP $EXP_BITS $MAN_BITS 32 0 0
     #$CMD -name acl_itof FXPToFP 32 0 1 $EXP_BITS $MAN_BITS
