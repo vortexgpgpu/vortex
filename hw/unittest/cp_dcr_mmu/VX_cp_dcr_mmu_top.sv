@@ -59,7 +59,8 @@ module VX_cp_dcr_mmu_top
     .dcr_req_data  (cp_side.dcr_req_data),
     .dcr_rsp_valid (cp_side.dcr_rsp_valid),
     .dcr_rsp_data  (cp_side.dcr_rsp_data),
-    .gpu_busy      (cp_side.busy)
+    .gpu_busy      (cp_side.busy),
+    `UNUSED_PIN    (idle)
   );
   assign cp_side.start = 1'b0;
   `UNUSED_VAR (cp_side.dcr_req_ready)

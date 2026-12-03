@@ -63,7 +63,7 @@ static constexpr int LVL_BITS = 9;
 static constexpr int VPN_W = 3 * LVL_BITS;
 static constexpr int PPN_W = VX_CFG_MEM_ADDR_WIDTH - 12;
 static constexpr int LEVEL_W = 2;
-static constexpr int FLAGS_W = 8;
+static constexpr int FLAGS_W = VX_VM_PTE_SPARSE_BIT + 1; // {N, D, A, G, U, X, W, R, V}
 static constexpr int DS = VX_CFG_L1_LINE_SIZE;
 static constexpr int NPTE = DS / 8;
 
@@ -179,7 +179,7 @@ static Walk walk(uint64_t vpn, int gen) {
   for (int level = 2; level >= 0; --level) {
     uint64_t idx = (vpn >> (level * LVL_BITS)) & 511;
     uint64_t pte = pte_at(table, idx, gen);
-    uint32_t flags = uint32_t(pte & 0xff);
+    uint32_t flags = uint32_t(pte & ((1u << FLAGS_W) - 1));
     uint64_t ppn = (pte >> 10) & ((1ull << PPN_W) - 1);
     bool v = flags & F_V, r = flags & F_R, w = flags & F_W, x = flags & F_X;
     bool leaf = r || w || x;
