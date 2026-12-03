@@ -44,6 +44,7 @@
 #include "processor_impl.h"
 #include "kmu.h"
 #include "debug.h"
+#include "pc_prof.h"
 #ifdef VX_CFG_EXT_TCU_ENABLE
 #include "tcu_unit.h"
 #endif
@@ -489,8 +490,14 @@ public:
   #endif
     gather_holds_.resize(VX_CFG_ISSUE_WIDTH, std::vector<GatherHold>((uint32_t)FUType::Count));
 
+    if (PcProf::enabled()) {
+      pc_prof_ = std::make_unique<PcProfTable>(VX_CFG_NUM_WARPS);
+    }
+
     this->reset();
   }
+
+  PcProfTable* pc_prof() const { return pc_prof_.get(); }
 
   void reset() {
     for (auto& arb : ibuffer_arbs_) {
@@ -520,6 +527,8 @@ public:
 
     std::fill(ibuf_inflight_.begin(), ibuf_inflight_.end(), 0);
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
+    ibuf_any_full_ = false;
+    queue_flags_idle_ = false;
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
     std::fill(ibuf_queue_full_r_.begin(), ibuf_queue_full_r_.end(), false);
 
@@ -531,6 +540,13 @@ public:
   }
 
   void tick() {
+  #if !defined(VX_CFG_EXT_C_ENABLE)
+    if (this->quiescent()) {
+      this->idle_tick();
+      return;
+    }
+    queue_flags_idle_ = false;
+  #endif
     this->commit();
     this->return_dispatch_credits();
     this->issue();
@@ -556,6 +572,60 @@ public:
       }
     }
     DPN(2, std::flush);
+  }
+
+  // Nothing resident, in flight, arriving or left to clock in: no warp, CTA,
+  // fragment wave or spawn to start, no instruction between schedule and
+  // commit, no instruction fetch or LSU request outstanding, no warp-control,
+  // branch or barrier message waiting, no dispatch credit to return and no
+  // instruction-buffer full flag set. A tick then changes nothing but the
+  // counters idle_tick() advances, as the full one would. (A core with the
+  // compressed-instruction decompressor, which can hold a refetch of its own,
+  // always takes the full tick.)
+  bool quiescent() const {
+    if (pending_total_ != 0 || pending_ifetches_ != 0 || ibuf_any_full_
+     || !scheduler_->settled() || this->running()) {
+      return false;
+    }
+    if (simobject_->branch_ctl_in.size() != 0 || simobject_->warp_ctl_in.size() != 0
+     || simobject_->bar_unlock_in.size() != 0 || simobject_->sched_unlock_in.size() != 0
+     || simobject_->sched_csr_wr_in.size() != 0) {
+      return false;
+    }
+    for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
+      if (dispatchers_.at(fu)->ReleaseOut.size() != 0) {
+        return false;
+      }
+    }
+    for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
+      if (ibuf_inflight_[w] != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // The full tick of a quiescent core, as far as it shows: schedule() counts
+  // the (inactive) warps and an idle cycle, and update_queue_full() re-derives
+  // the dispatch-queue flags from the unchanged credits. Every other stage
+  // finds its inputs empty, and busy() is false, so the cycle is not charged.
+  void idle_tick() {
+    perf_stats_.ifetch_latency += pending_ifetches_;
+    perf_stats_.active_warps += scheduler_->active_warps().count();
+    perf_stats_.stalled_warps += scheduler_->stalled_warps().count();
+    ++perf_stats_.sched_idle;
+    // The credits do not change while the core is quiescent, so after one
+    // update the flags hold still.
+    if (!queue_flags_idle_) {
+      this->update_queue_full();
+      queue_flags_idle_ = true;
+    }
+  }
+
+  bool busy() const {
+    return scheduler_->active_warps().any()
+        || pending_total_ != 0
+        || scheduler_->cta_dispatcher()->running();
   }
 
   // ----- Pipeline stages (private) -----
@@ -630,8 +700,10 @@ public:
     if (!any_cand) {
       ++perf_stats_.sched_idle;
     }
+    ibuf_any_full_ = false;
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
       ibuf_full_r_.at(w) = (ibuf_inflight_.at(w) == VX_CFG_IBUF_SIZE);
+      ibuf_any_full_ |= ibuf_full_r_.at(w);
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
     }
 
@@ -1263,6 +1335,10 @@ public:
     if (trace->eop && trace->instr_ptr->fcsr_writes()) {
       scoreboard_->release_fcsr(trace);
     }
+    if (pc_prof_) {
+      PcProf::commit(pc_prof_.get(), trace->wid, trace->PC, trace->code, (uint32_t)trace->tmask.count(),
+                     trace->eop, SimPlatform::instance().cycles());
+    }
 
     if (trace->eop) {
 
@@ -1339,7 +1415,10 @@ public:
       if (local_mem_->ReqIn.at(b).size() != 0) {
         return false;
       }
-      if (dcache_adapters_.at(b) && !dcache_adapters_.at(b)->ReqIn.empty()) {
+      // A single-channel adapter is a pass-through: its input forwards to the
+      // data cache and holds nothing of its own.
+      if (dcache_adapters_.at(b) && (DCACHE_CHANNELS > 1)
+       && !dcache_adapters_.at(b)->ReqIn.empty()) {
         return false;
       }
     }
@@ -1552,11 +1631,15 @@ private:
 
   std::vector<uint32_t> ibuf_inflight_;
   std::vector<bool> ibuf_full_r_;
+  bool ibuf_any_full_ = false;     // any ibuf_full_r_ set (schedule())
+  bool queue_flags_idle_ = false;  // update_queue_full() since the last full tick
   std::vector<uint32_t> ibuf_queued_;      // [wid] instructions past the icache, not yet staged
   std::vector<bool>     ibuf_queue_full_r_; // [wid] full flag from ibuf_queued_, registered
   std::vector<uint64_t> last_issue_;   // [wid] cycle of the warp's last issue
   std::vector<uint64_t> staged_since_; // [wid] cycle the last issued candidate was staged
   std::vector<bool>     head_staged_;  // [wid] the buffer head has left for staging
+
+  std::unique_ptr<PcProfTable> pc_prof_;   // SIMX_PCPROF only
 
   PoolAllocator<instr_trace_t, 64> trace_pool_;
 
@@ -1645,6 +1728,10 @@ Core::PerfStats& Core::perf_stats() {
 
 const Core::PerfStats& Core::perf_stats() const {
   return impl_->perf_stats();
+}
+
+PcProfTable* Core::pc_prof() const {
+  return impl_->pc_prof();
 }
 
 int Core::get_exitcode() const {

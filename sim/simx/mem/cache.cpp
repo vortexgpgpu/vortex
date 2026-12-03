@@ -2751,7 +2751,10 @@ public:
   }
 
   // The cache's line initialization holds the core ports for these cycles.
-  void set_init_cycles(uint32_t cycles) { init_cycles_ = cycles; }
+  void set_init_cycles(uint32_t cycles) {
+    init_cycles_ = cycles;
+    this->tick_wake();
+  }
 
 protected:
   // Sleeps once the ports, the tree and the offers have been empty for two
@@ -2773,7 +2776,6 @@ protected:
       offer.held = false;
     }
     held_ = false;
-    idle_ticks_ = 0;
     std::fill(realign_.begin(), realign_.end(), realign_t());
   }
 
@@ -2797,17 +2799,6 @@ protected:
     if (init_cycles_ != 0) {
       --init_cycles_;
       return;
-    }
-    // Sleep once the ports, the tree and the offers have been empty for two
-    // ticks: the second idle tick settles the realign registers, so a skipped
-    // tick cannot change them. A request sent toward any port wakes it.
-    if (this->quiescent()) {
-      if (++idle_ticks_ >= 2) {
-        idle_ticks_ = 0;
-        asleep_ = true;
-      }
-    } else {
-      idle_ticks_ = 0;
     }
     uint32_t nb = ReqOut.size();
     uint32_t nl = levels_.size();
@@ -2855,6 +2846,17 @@ protected:
       }
     }
     uint32_t n = ReqIn.size();
+    if (this->ports_idle()) {
+      // Nothing at any port: the port stage below would do nothing, and with
+      // the tree, the offers and the IO outputs empty too no later tick does
+      // anything until a request is sent toward a port or a stage, which
+      // re-arms the tick. Asleep, it holds no token and no IO request, which
+      // the cache's own tick relies on (Cache::Impl::tick).
+      if (this->tree_idle() && this->io_idle()) {
+        asleep_ = true;
+      }
+      return;
+    }
     const bool hold = this->any_token();
     this->update_realign();
     // merged ports riding each leader's bank access, by offset in its group
@@ -3033,6 +3035,44 @@ protected:
 
   bool offers_enabled() const { return levels_.empty() && delay_ == 0; }
 
+  // No request at a port, delivered or on its way.
+  bool ports_idle() const {
+    for (auto& in : ReqIn) {
+      if (in.size() != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // No non-cacheable request waiting for the cache to take it.
+  bool io_idle() const {
+    for (auto& out : IoOut) {
+      if (out.size() != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // No request in the tree's buffers, delivered or on its way, and no offer
+  // standing at a bank.
+  bool tree_idle() const {
+    for (auto& level : tree_stage_) {
+      for (auto& stage : level) {
+        if (stage.size() != 0) {
+          return false;
+        }
+      }
+    }
+    for (auto& offer : offers_) {
+      if (offer.valid) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // Under line merging, the merged ports' own tags, which ride the leader's
   // bank access and its response.
   std::shared_ptr<const std::vector<uint32_t>> merged_tags(uint32_t i, uint64_t mask) const {
@@ -3163,21 +3203,6 @@ protected:
     return (merge_group_ == 2) && !merge_line_;
   }
 
-  // Nothing at the ports, in the tree or offered to a bank.
-  bool quiescent() const {
-    for (auto& in : ReqIn) {
-      if (in.size() != 0) {
-        return false;
-      }
-    }
-    for (auto& offer : offers_) {
-      if (offer.valid || offer.held) {
-        return false;
-      }
-    }
-    return this->drained();
-  }
-
   // A plain read: no write, flush, IO, local or atomic attribute.
   bool is_plain_read(uint32_t i) const {
     if (ReqIn.at(i).empty()) {
@@ -3221,7 +3246,6 @@ private:
   std::vector<uint32_t> wants_;
   std::vector<uint8_t>  start_;
   std::vector<uint8_t>  owes_head_;
-  uint32_t idle_ticks_ = 0;
   bool asleep_ = false;
   SimObjectBase* token_waiter_ = nullptr;
   struct offer_t {
@@ -4003,6 +4027,7 @@ Cache::PerfStats Cache::perf_stats() const {
 
 void Cache::flush_begin(uint32_t fence_op) {
   impl_->flush_begin(fence_op);
+  this->tick_wake();
 }
 
 bool Cache::flush_done() const {
@@ -4011,4 +4036,5 @@ bool Cache::flush_done() const {
 
 void Cache::invalidate() {
   impl_->invalidate();
+  this->tick_wake();
 }

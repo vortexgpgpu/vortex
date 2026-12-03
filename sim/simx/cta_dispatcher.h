@@ -75,6 +75,12 @@ public:
     return has_cta_ || (bus_in.size() != 0);
   }
 
+  // Not running, and no warp retirement or CTA completion left to register:
+  // step() would leave every piece of state as it is.
+  bool settled() const {
+    return !this->running() && retiring_.empty() && !cta_done_ && !payload_wait_;
+  }
+
 protected:
   void on_reset();
 

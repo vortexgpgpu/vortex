@@ -30,6 +30,7 @@ class TcuUnit;
 class SfuUnit;
 class LocalMem;
 class MemCoalescer;
+struct PcProfTable;
 
 class Core : public SimObject<Core> {
 public:
@@ -178,6 +179,9 @@ public:
 
   const PerfStats& perf_stats() const;
   PerfStats& perf_stats();
+
+  // SIMX_PCPROF: this core's PC profile (nullptr when profiling is off)
+  PcProfTable* pc_prof() const;
 
   int get_exitcode() const;
 
