@@ -40,12 +40,16 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire [NUM_EX_UNITS-1:0] fu_issue;
     wire [NUM_EX_UNITS-1:0] fu_goingfull;
 
-    // going-full (not full): a 1-slot guard band keeps outstanding <= queue
-    // depth despite the registered suppress lag, so an issued op never stalls
-    // in the shared operand-collection path and HoL-blocks another FU.
+    // going-full (not full): a 1-slot guard band covers the registered suppress
+    // lag. With one credit per queue entry an issued op never stalls in the
+    // shared operand-collection path. The ALU and the FPU may hold more, to
+    // cover the operand read: their op then waits at the collector's output
+    // until its queue frees an entry. Neither unit's inputs wait on another
+    // unit, and at commit the ALU yields only to the FPU, whose results its
+    // tags bound, so the wait always ends.
     for (genvar e = 0; e < NUM_EX_UNITS; ++e) begin : g_fu_goingfull
         VX_pending_size #(
-            .SIZE (DISPATCH_QSIZE)
+            .SIZE (DISPATCH_CREDIT_UNITS[e] ? DISPATCH_CREDITS : DISPATCH_QSIZE)
         ) fu_pending (
             .clk        (clk),
             .reset      (reset),
