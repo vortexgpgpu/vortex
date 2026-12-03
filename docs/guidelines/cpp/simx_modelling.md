@@ -3,10 +3,20 @@
 SimX is the RTL's timing model and the functional reference. The framework is described in [simobject.md](../../simobject.md); these are the rules a model change follows.
 
 ### C-SIM-1 · MUST · Units communicate only through their ports and event links (the Cardinal Rule)
-- A `SimObject` may observe or mutate another unit's state only through its own bound `SimPortIn`/`SimPortOut` ports (`MemReq`/`MemRsp`, results, credits, …) or a `SimEventLink`.
+- A `SimObject` may observe or mutate another unit's state only through its own bound `SimPortIn`/`SimPortOut` ports (`MemReq`/`MemRsp`, results, credits, …) or a `SimEventLink`. This covers all *timing state*: anything whose value depends on what is in flight, such as queue occupancy, drained, busy or ready levels, pending counts and arbitration.
 - Never reach across the ownership hierarchy to touch another unit directly: no `core_->processor()->memsim()`, no `parent()->child()->field`, no leaf unit grabbing the global `Memory`.
+- Model each RTL signal with the matching form ([simobject.md §3](../../simobject.md#3-timing-rules)):
 
-Why: ports carry the timing; a direct call is a zero-latency path the hardware does not have, and it couples units that must evolve separately.
+  | RTL | SimX |
+  |---|---|
+  | registered signal or strobe | a port or `SimEventLink` with latency 1, or more where the RTL has more stages |
+  | combinational path within one execution domain | a latency-0 port. The receiver must be created after the sender, or the packet arrives a cycle late; the bind states that dependency. |
+  | combinational path across execution domains | not expressible: latency 1, with the `model_parity` delta in the PR |
+  | level signal (drained, busy, a count) | the owner sends the value when it changes; the reader pops every visible packet each cycle and keeps the newest |
+
+- Exception, functional state: a unit may read architectural state that the RTL reads as a plain register at the same point, such as a warp's thread mask or CTA id, through a `const` accessor of the owner, reached by a `const` reference its common parent hands it at construction, never by walking `parent()` or into a sibling. The accessor is named for what it returns, never mutates, is never used to decide timing, and reads only within the reader's own execution domain ([simobject.md §7](../../simobject.md#7-execution-domains-and-multi-threading)). State owned in another domain, such as a cluster's or the processor's perf counters read from a core, travels on a port or a domain-safe snapshot.
+
+Why: ports carry the timing; a direct read is a zero-latency path the hardware may not have, its result depends on tick order, and across execution domains it is a data race (C-SIM-4).
 Check: review (simx-review skill). See [simobject.md, The Cardinal Rule](../../simobject.md#the-cardinal-rule).
 
 ### C-SIM-2 · MUST · Pipeline isolation applies to the SimX pipeline models

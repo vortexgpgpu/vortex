@@ -64,6 +64,8 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     input  wire [`UP(`CLOG2(NUM_REQS))-1:0] alloc_lane,
     input  wire [QDATA_W-1:0]               alloc_qdata,
     output wire                             alloc_ready,
+    // Occupied slots (registered); an allocation takes a free one at its edge.
+    output wire [MSHR_SIZE-1:0]             slot_valid,
 
     // Walk issue.
     output wire                       issue_valid,
@@ -229,6 +231,7 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     // ---------------------------------------------------------------------
     assign alloc_ready = !flush && (has_match ? !q_full[match_slot] : has_free);
     wire alloc_fire = alloc_valid && alloc_ready;
+    assign slot_valid = valid_r;
 
     // ---------------------------------------------------------------------
     // Issue

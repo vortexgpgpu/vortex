@@ -32,7 +32,7 @@
     ".option pop"                                                       \
     : "=&r"(cause), "=&r"(epc_offset)                                   \
     :                                                                   \
-    : "t0", "t1", "t2", "ft0", "memory")
+    : "t0", "t1", "t2", "t3", "t4", "t5", "t6", "ft0", "memory")
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto out = reinterpret_cast<trap_out_t*>(arg->dst_addr);
@@ -51,6 +51,18 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // SYSTEM, funct3 4 (HLV.B, a hypervisor load)
   TRAP_PROBE("", ".word 0x60004073", cause[PROBE_SYSTEM_FUNCT3_4], epc_offset[PROBE_SYSTEM_FUNCT3_4]);
   TRAP_PROBE("", "wfi", cause[PROBE_WFI], epc_offset[PROBE_WFI]);
+  // A barrier arrive waits in the SFU for the LSU to drain three loads that
+  // miss the data cache (they read three lines of code, which no load has
+  // touched), and the csrw mcause queues behind it, so it fires after the
+  // ecall resolves unless the trap waits for it: the handler must still read
+  // the ecall's cause. The loads write registers nothing after them reads
+  // before the handler, so they do not hold the arrive at issue; the sequence
+  // and the ecall share one instruction-cache line, so the ecall is not held
+  // by a miss.
+#define MCAUSE_WRITE_QUEUED ".balign 64\n\tli t4, 1\n\tli t6, 7\n\tla t3, 2f\n\t" \
+                            "lw t0, 64(t3)\n\tlw t2, 128(t3)\n\tlw t3, 0(t3)\n\t" \
+                            ".insn r 0x0b, 6, 0, t5, x0, t4\n\tcsrw mcause, t6\n\t"
+  TRAP_PROBE(MCAUSE_WRITE_QUEUED, "ecall", cause[PROBE_ECALL_MCAUSE], epc_offset[PROBE_ECALL_MCAUSE]);
   for (int i = 0; i < NUM_PROBES; ++i) {
     out->probes[i].cause = cause[i];
     out->probes[i].epc_offset = epc_offset[i];

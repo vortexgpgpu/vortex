@@ -45,7 +45,7 @@
 
   <!-- libpocl -->
   <rect x="180" y="192" width="520" height="128" rx="6" class="pocl"/>
-  <text x="440" y="214" class="thp" text-anchor="middle">libpocl.so — PoCL ICD (external: vortexgpgpu/pocl @ vortex_3.x)</text>
+  <text x="440" y="214" class="thp" text-anchor="middle">libpocl.so — PoCL ICD (external: vortexgpgpu/pocl @ vortex_3.1)</text>
   <rect x="198" y="228" width="484" height="34" rx="4" class="pocl"/>
   <text x="210" y="250" class="ts">OpenCL-C / SPIR-V front end · work-group passes · host runtime</text>
   <rect x="198" y="268" width="238" height="42" rx="4" class="drv"/>

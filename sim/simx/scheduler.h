@@ -13,22 +13,20 @@
 
 #pragma once
 
-#include <vector>
-#include <stack>
-#include <queue>
-#include <array>
-#include "types.h"
-#include "instr.h"
-#include "cta_dispatcher.h"
-#include "barrier_unit.h"
 #include "VX_types.h"
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-#include <vx_gfx_abi.h>
-#endif
+#include "barrier_unit.h"
+#include "cta_dispatcher.h"
+#include "instr.h"
+#include "types.h"
+#include <array>
+#include <queue>
+#include <stack>
+#include <vector>
 
 namespace vortex {
 
 class Core;
+class CsrUnit;
 class Instr;
 class instr_trace_t;
 
@@ -103,8 +101,7 @@ struct warp_t {
   // see operands.h / opc_unit.h for routing.
   std::stack<ipdom_entry_t>         ipdom_stack;
   ThreadMask                        tmask;
-  Word                              PC;
-  Byte                              fcsr;
+  Word PC;
   uint32_t                          uuid;
 
   // Per-warp MSCRATCH (holds kernel arg pointer, set at CTA dispatch)
@@ -113,7 +110,7 @@ struct warp_t {
   // Per-warp machine-mode trap CSRs, held masked to their writable bits.
   // Synchronous traps stack mstatus.MIE and snapshot the trapping PC and
   // cause here; MRET restores the PC from mepc. mtvec is core-wide
-  // (Scheduler); see Scheduler::raise_trap.
+  // (CsrUnit); see Scheduler::raise_trap.
   Word                              mstatus = 0;
   Word                              mepc    = 0;
   Word                              mcause  = 0;
@@ -121,12 +118,9 @@ struct warp_t {
   // CTA CSR values set at dispatch time
   cta_csrs_t                        cta_csrs;
 
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Per-lane fragment stamp, delivered WITH the launch (the raster engine packs
-  // it into the launch message) and read back as the FRAG_* CSRs. The shader no
-  // longer fetches its own stamp out of a window.
-  std::array<graphics::frag_payload_t, VX_CFG_NUM_THREADS> frag;
-#endif
+  // Per-lane launch words of a launch that supplied them (in place of thread
+  // indices); a unit's CSRs read them back.
+  std::array<uint32_t, VX_CFG_NUM_THREADS> lane_launch;
 
   warp_t(uint32_t num_threads);
 
@@ -160,48 +154,22 @@ public:
   // depending on is_rvc; mirrors the hardware warp-PC update at decode).
   void advance_pc(const instr_trace_t* trace, uint32_t inc);
   bool running() const;
-  bool wspawn(uint32_t num_warps, Word nextPC);
-  bool setTmask(uint32_t wid, const ThreadMask& tmask);
+  // Apply a resolved branch to its warp and release it (see BranchCtl).
+  void branch_ctl(const BranchCtl &ctl);
+  // Apply a resolved warp-control op to its warp (see WarpCtl).
+  void warp_ctl(const WarpCtl &ctl);
+  // Apply a CSR unit's write of a scheduler-held CSR (see SchedCsrWrite).
+  void csr_write(const SchedCsrWrite &wr);
 
   CtaDispatcher* cta_dispatcher() const { return cta_dispatcher_.get(); }
 
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // ----- Fragment Work Distributor (FWD) -----
-  // The per-core FWD turns rasterized quad-waves into launched fragment warps.
-  // SfuUnit owns the raster-bus I/O and feeds ready waves here; injection
-  // (activate_warp + LMEM payload seed) and epoch accounting live in the
-  // scheduler because they touch warp lifecycle.
-  struct FwdWave {
-    ThreadMask tmask;
-    std::array<graphics::frag_payload_t, VX_CFG_NUM_THREADS> payload;
-    FwdWave() : tmask(VX_CFG_NUM_THREADS) {}
-  };
-  // Arm from the RASTER fragment-dispatch descriptor (RASTER_FRAG_* DCRs):
-  // remember the FS entry PC and arg pointer the distributor launches each
-  // fragment warp with, and the draw's launch context. There is no driver warp
-  // in the push model — the raster engine launches fragment warps directly.
-  void fwd_arm(Word frag_entry, Word frag_param, uint8_t ctx_id);
-  bool fwd_armed() const { return fwd_armed_; }
-  // Ready-wave queue admission (bounded so SfuUnit paces RasterReqs).
-  bool fwd_wave_queue_full() const;
-  void fwd_push_wave(const FwdWave& wave);
-  void fwd_mark_drained() { fwd_drained_ = true; }
-  // Outstanding-RasterReq budget so SfuUnit doesn't over-request.
-  bool fwd_can_request() const;
-  void fwd_on_request()  { ++fwd_reqs_outstanding_; }
-  void fwd_on_response() { if (fwd_reqs_outstanding_) --fwd_reqs_outstanding_; }
-  // Epoch complete: producer drained AND every launched wave retired.
-  bool fwd_done() const;
-  void fwd_disarm();
-#endif
-
   // ----- Barriers -----
   // Barrier handling lives on BarrierUnit (a child SimObject of Scheduler).
-  // Callers should reach it via `core_->scheduler().barrier_unit().X()`.
   BarrierUnit& barrier_unit() { return *barrier_unit_; }
+  const BarrierUnit &barrier_unit() const { return *barrier_unit_; }
 
-  // CSR access lives on CsrUnit. FpuUnit reaches its fcsr helpers via
-  // core_->csr_unit().
+  // The CSR unit, which holds mtvec, read at trap entry. Set at elaboration.
+  void set_csr_unit(const CsrUnit *csr_unit) { csr_unit_ = csr_unit; }
 
   // ----- Trap helpers -----
   // mcause holds only the exception codes the core raises (TRAP_CAUSE_BITS in RTL).
@@ -217,41 +185,44 @@ public:
   // A fault taken while the warp has no handler (mtvec=0) aborts the
   // simulation and reports the instruction (`code`).
   void trigger_illegal(uint32_t wid, Word trap_pc, uint32_t code);
+  void trigger_misaligned_amo(uint32_t wid, Word trap_pc, Word cause);
   // A taken jump or branch to `target`, which is not instruction-aligned.
   void trigger_misaligned_fetch(uint32_t wid, Word trap_pc, uint32_t code, Word target);
 
-  // ----- Core-wide trap CSRs -----
-  // Every warp runs the same trap handler, so mtvec is one per core: a write
-  // by any warp updates it for all.
-  Word mtvec() const { return mtvec_; }
-  void set_mtvec(Word value) { mtvec_ = value & MTVEC_WMASK; }
-
   // ----- Accessors -----
   warp_t& warp(uint32_t wid) { return warps_.at(wid); }
+  const warp_t &warp(uint32_t wid) const { return warps_.at(wid); }
   uint32_t ipdom_size() const { return ipdom_size_; }
   const auto& active_warps() const { return active_warps_; }
   const auto& stalled_warps() const { return stalled_warps_; }
+
+  // No warp, CTA, fragment wave or spawn to start and no stall change left to
+  // clock in: schedule_begin()/schedule_end() would leave the state as it is
+  // (see Core's idle tick).
+  bool settled() const {
+    return active_warps_.none() && cta_fire_cnt_ == 0 && !wspawn_.valid
+        && !wspawn_next_.valid && !single_warp_r_
+        && stalled_warps_ == stalled_warps_next_ && cta_active_view_ == active_warps_
+        && cta_dispatcher_->settled();
+  }
 
 protected:
   void on_reset();
 
 private:
-  Word mtvec_ = 0;
+  const CsrUnit *csr_unit_ = nullptr;
 
   struct wspawn_t {
     bool      valid;
     uint32_t  num_warps;
     Word      nextPC;
+    uint32_t wid;
   };
+
+  void set_tmask(uint32_t wid, const ThreadMask &tmask);
 
   void activate_warp(uint32_t wid, const cta_warp_record_t& rec);
   void check_stall_timeout();
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Inject as many ready fragment waves as there are free warp slots (called
-  // each cycle from schedule()).
-  void fwd_try_inject();
-#endif
 
   Core* core_;
 
@@ -273,22 +244,12 @@ private:
   uint64_t timeout_ctr_ = 0;
   bool     timeout_enable_ = false;
   uint32_t ipdom_size_;
+  // The pending wspawn, and the request applied this cycle, which joins it
+  // next cycle.
   wspawn_t wspawn_;
-  uint32_t mpm_class_;
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Fragment Work Distributor state (per core).
-  bool                fwd_armed_            = false;
-  bool                fwd_drained_          = false;
-  Word                fwd_frag_entry_       = 0;
-  Word                fwd_frag_param_       = 0;
-  uint8_t             fwd_ctx_id_           = 0;
-  uint64_t            fwd_launched_         = 0;
-  uint64_t            fwd_retired_          = 0;
-  uint32_t            fwd_reqs_outstanding_ = 0;
-  std::queue<FwdWave> fwd_waves_;
-  std::vector<bool>   fwd_is_fragment_;     // per-wid: this warp is an injected fragment wave
-#endif
+  wspawn_t wspawn_next_;
+  // Whether a single warp was active, as of the previous cycle.
+  bool single_warp_r_ = false;
 
   friend class SimObject<Scheduler>;
 };

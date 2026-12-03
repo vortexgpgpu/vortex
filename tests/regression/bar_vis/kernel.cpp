@@ -1,0 +1,95 @@
+// Copyright © 2019-2023
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "common.h"
+#include <vx_intrinsics.h>
+#include <vx_spawn2.h>
+
+// Every round each thread stores its round number, the CTA meets at a barrier,
+// and each thread loads the word its lane stored in the neighbouring warp. Warp
+// w issues on slice w % ISSUE_WIDTH, so with two LSU blocks that warp is on the
+// other one. A load that sees an older round read past a store the barrier
+// should have ordered before it.
+// Stores to other lines ahead of the exchange (junk) keep the memory path busy
+// when the barrier is reached.
+// Mode 1 is the barrier exchange with the backlog on one side: only the even
+// warps (one LSU block) store ahead of the exchange, 1 KiB apart from their
+// exchange line so every store queues for the same data-cache bank, while the
+// odd warps that read their words after the barrier find their own port idle.
+// Mode 2 is a gather in workgroup memory with stores waiting at the local
+// memory's inputs. The first half of the CTA meets at a barrier of its own:
+// every lane of a warp stores the warp's word, which takes the local memory a
+// pass per lane, so the stores reaching the barrier together wait for the one
+// write engine, and after the barrier the first lanes of warp 0 read the word
+// of every warp of the half. Meanwhile the other half keeps reading workgroup
+// memory, so the read engine is busy when a store waits: the barrier must not
+// let warp 0's read be taken ahead of a store still waiting at an input.
+__kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
+  if (arg->mode == 2) {
+    const uint32_t tid = threadIdx.x, T = blockDim.x, W = (uint32_t)vx_num_threads();
+    const uint32_t warp = tid / W, NW = T / W / 2;
+    auto buf = reinterpret_cast<volatile uint32_t*>(__local_mem());
+    volatile uint32_t* done = buf + NW;
+    volatile uint32_t* noise = buf + 2 * NW;   // T words
+    uint32_t stale = 0;
+    if (warp < NW) {
+      for (uint32_t r = 1; r <= arg->rounds; ++r) {
+        buf[warp] = r + warp;
+        vx_barrier(get_local_group_id(), NW);
+        if (tid < NW)
+          stale += (buf[tid] != r + tid) ? 1u : 0u;
+        vx_barrier(get_local_group_id(), NW);
+      }
+      if (tid == 0)
+        *done = arg->rounds;
+    } else {
+      uint32_t sink = 0;
+      while (*done != arg->rounds) {
+        for (uint32_t u = 0; u < 8; ++u)
+          sink += noise[(tid + u * W) % T];
+      }
+      stale = (sink == 0xffffffffu) ? 1u : 0u;  // keeps the reads; never true
+    }
+    reinterpret_cast<uint32_t*>(arg->err_addr)[blockIdx.x * T + tid] = stale;
+    return;
+  }
+  const uint32_t tid = threadIdx.x, T = blockDim.x;
+  uint32_t* buf = arg->shared ? reinterpret_cast<uint32_t*>(__local_mem())
+                              : reinterpret_cast<uint32_t*>(arg->buf_addr) + blockIdx.x * 2 * T;
+  const uint32_t W = (uint32_t)vx_num_threads();
+  const uint32_t peer = tid ^ W;
+  const bool writer = ((tid / W) & 1u) == 0;
+  auto junk = reinterpret_cast<volatile uint32_t*>(arg->junk_addr);
+  uint32_t stale = 0;
+  for (uint32_t r = 1; r <= arg->rounds; ++r) {
+    if (arg->mode == 1) {
+      if (writer) {
+        // Past every CTA's exchange words, in whole KiB.
+        const uintptr_t past = (gridDim.x * 2 * T * 4 + 1023u) & ~uintptr_t(1023);
+        const uintptr_t line = reinterpret_cast<uintptr_t>(&buf[tid]) & ~uintptr_t(63);
+        for (uint32_t j = 0; j < arg->junk; ++j) {
+          *reinterpret_cast<volatile uint32_t*>(line + past + 1024u * j) = r + j;
+        }
+      }
+    } else {
+      for (uint32_t j = 0; j < arg->junk; ++j) {
+        junk[((blockIdx.x * T + tid) * arg->junk + j) * 16u] = r + j;
+      }
+    }
+    buf[tid] = r;
+    __syncthreads();
+    stale += (buf[peer] != r) ? 1u : 0u;
+    __syncthreads();
+  }
+  reinterpret_cast<uint32_t*>(arg->err_addr)[blockIdx.x * T + tid] = stale;
+}

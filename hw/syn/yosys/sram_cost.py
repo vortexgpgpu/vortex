@@ -73,8 +73,48 @@ def get_arg_list(arg_list):
     return result
 
 # -----------------------------------------------------------------------------
+# Macro tiling on the ASAP7 SRAM generator's banks
+# -----------------------------------------------------------------------------
+# Banks of ASAP7_SRAM_0p0 (generated/LIB/srambank_<rows>x4x<width>_6t122.lib,
+# the "area" of each): words = rows x 4 (column mux 4), so the smallest bank is
+# 256 words. An array is a grid of banks: the fewest words that hold its depth
+# (1,024 per bank beyond that) and the cheapest set of bank widths covering its
+# width.
+BANK_WIDTHS = (16, 18, 20, 32, 34, 36, 40, 48, 64, 72, 74, 80)
+BANK_AREA = {
+    256:  (249.1, 269.9, 290.7, 415.2, 436.0, 456.8, 498.3, 581.3, 747.4, 830.5, 851.2, 913.5),
+    512:  (414.7, 449.3, 483.8, 691.2, 725.8, 760.3, 829.4, 967.7, 1244.2, 1382.4, 1417.0, 1520.6),
+    1024: (786.6, 852.2, 917.7, 1311.0, 1376.6, 1442.1, 1573.2, 1835.4, 2359.9, 2622.1, 2687.6, 2884.3),
+}
+
+def tile(depth, width):
+    """(area, words per bank, depth banks, bank widths) of the cheapest grid."""
+    words = next((n for n in sorted(BANK_AREA) if n >= depth), max(BANK_AREA))
+    rows = -(-depth // words)
+    area = dict(zip(BANK_WIDTHS, BANK_AREA[words]))
+    best = [(0.0, ())] + [None] * width     # best[x]: cheapest cover of x bits
+    for x in range(1, width + 1):
+        for bw in BANK_WIDTHS:
+            a, ws = best[max(0, x - bw)]
+            if best[x] is None or a + area[bw] < best[x][0]:
+                best[x] = (a + area[bw], ws + (bw,))
+    a, ws = best[width]
+    return a * rows, words, rows, ws
+
+def param_int(cell, name):
+    v = cell.get("parameters", {}).get(name)
+    if v is None:
+        return 0
+    try:
+        return int(v, 2) if set(str(v)) <= {"0", "1"} else int(v)
+    except ValueError:
+        return 0
+
+# -----------------------------------------------------------------------------
 # Hierarchical Calculation
 # -----------------------------------------------------------------------------
+TILED = []
+
 def get_module_area(mod_name, modules_dict, target_modules, w_ports, a_ports, args, memo, verbose=False):
     # Memoization to handle multiple instantiations of the same core/cluster
     if mod_name in memo:
@@ -103,6 +143,9 @@ def get_module_area(mod_name, modules_dict, target_modules, w_ports, a_ports, ar
             if w > 0 and d > 0:
                 inst_area = (w * d * args.bit_area) + args.overhead
                 total_area += inst_area
+                size = param_int(cell_data, "SIZE") or d
+                t_area, words, rows, ws = tile(size, w)
+                TILED.append((cell_name, size, w, inst_area, t_area, words, rows, ws))
                 if verbose:
                     print(f"  [RAM MATCH] {cell_name} ({cell_type})\n              -> inferred: {w}x{d} = {inst_area:.2f}")
             else:
@@ -172,6 +215,13 @@ def main():
 
     print("-" * 80)
     print(f"TOTAL SRAM ESTIMATED AREA: {total_area:.4f} um^2")
+    # The same macros tiled on the generator's banks, for comparison with the
+    # per-bit estimate above; the gates read the line above.
+    for name, size, w, a, t, words, rows, ws in sorted(TILED, key=lambda r: -r[4]):
+        grid = "%d x [%s] of %d words" % (rows, "+".join(map(str, ws)), words)
+        print(f"  {size:6d} x {w:5d}  est {a:10.1f}  tiled {t:10.1f}  {grid:40s} {name}")
+    print(f"TOTAL SRAM TILED AREA (ASAP7 generator banks, {len(TILED)} macros): "
+          f"{sum(r[4] for r in TILED):.4f} um^2")
     print("="*80 + "\n")
 
 if __name__ == "__main__":

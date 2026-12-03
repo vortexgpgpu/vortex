@@ -32,8 +32,8 @@ def ambient_xlen():
 
 def pytest_addoption(parser):
     # perf_gate record-mode: measure and rewrite the golden cycle
-    # baselines instead of asserting against them. Human-run + reviewed; CI
-    # never passes this flag. See ci/perf_baseline.py.
+    # baselines instead of asserting against them. Run per X-EV-1 and reviewed;
+    # CI never passes this flag. See ci/perf_baseline.py.
     parser.addoption("--update-baselines", action="store_true", default=False,
                      help="perf_gate: record measured cycles into "
                           "ci/baselines/perf/ instead of comparing")

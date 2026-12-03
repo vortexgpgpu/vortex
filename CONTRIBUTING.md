@@ -81,9 +81,9 @@ External contributions go through GitHub pull requests against
    `--hip`, `--gem5`, `--vm`, `--scope`).
 3. Keep the PR focused. Unrelated cleanups belong in their own PR so
    reviewers can evaluate each change on its own merits.
-4. Match the surrounding code style — Vortex doesn't enforce a strict
-   formatter, but new code should look at home next to the file it
-   sits in (C++17 in `sw/` and `sim/`, SystemVerilog conventions in
+4. Match the surrounding code style. Run `git-clang-format` (clang-format
+   20) on the C++ lines you add; beyond that, new code should look at home
+   next to the file it sits in (C++17 in `sw/` and `sim/`, SystemVerilog conventions in
    `hw/rtl/`, Python in `ci/`).
 5. Write commit messages that explain **why**, not just what. A diff
    already shows the what.

@@ -75,6 +75,12 @@
     `define EXT_GFX_ANY_ENABLED 0
 `endif
 
+// The warp-release hook (VX_sched_unlock_if) exists when an execution unit that
+// wstalls a warp at decode is built.
+`ifdef VX_CFG_EXT_RTU_ENABLE
+    `define VX_SCHED_UNLOCK_ENABLE
+`endif
+
 // Cluster-resident graphics units: RASTER and OM (and their caches) live at
 // cluster level; TEX, RTU and DXA are socket-resident.
 `ifdef VX_CFG_EXT_RASTER_ENABLE
@@ -170,6 +176,20 @@
     `define EXT_LDST_ANY_ENABLE
 `elsif VX_CFG_EXT_LDST_MATRIX_ENABLE
     `define EXT_LDST_ANY_ENABLE
+`endif
+
+// A uop generator emits unlocked continuing uops (see uop_hint_continue), so
+// the issue arbiter interleaves them with other warps'. Internal derived macro.
+`ifdef EXT_LDST_ANY_ENABLE
+    `define UOP_ISSUE_YIELD_ENABLE
+`endif
+
+// A launch master supplies its warp's lane launch words: the raster engine's
+// fragment launch, one slice of its quad's stamp per lane. Internal derived
+// macros.
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    `define KMU_LANE_PAYLOAD_ENABLE
+    `define KMU_LANE_PAYLOAD_BITS ((2 * (`VX_RASTER_DIM_BITS - 1) + 4 + `VX_RASTER_PID_BITS) / 4)
 `endif
 
 // Convenience flag: the TCU metadata SRAM is present when any metadata-consuming

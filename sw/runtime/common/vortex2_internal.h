@@ -239,7 +239,7 @@ public:
     vx_result_t cp_submit_launch();
 
     // Post one CMD_LAUNCH_QMD: the CP reads the KMU descriptor (a
-    // {count,(dcr_addr,value)...} list the caller staged to device memory at
+    // {count,reserved,(dcr_addr,value)...} list the caller staged to device memory at
     // `qmd_addr`) and replays it, then pulses start — one ring command in
     // place of a launch's ~18 CMD_DCR_WRITEs (NVIDIA QMD model). Flushed like
     // cp_submit_launch. Batch-aware.
@@ -251,10 +251,18 @@ public:
     // trailing COUT-drain discipline as cp_submit_launch_qmd.
     vx_result_t cp_submit_draw(uint64_t desc_addr);
 
+    // Post one CMD_LAUNCH_INDIRECT: arg0 = device address of a staged indirect
+    // launch descriptor (header + QMD body). cp_ring_append_ flushes ahead of
+    // it as for a transfer that reads device memory, and treats it as a
+    // launch whether or not it runs. Batch-aware.
+    vx_result_t cp_submit_launch_indirect(uint64_t ild_addr, bool launches);
+
     // True iff the CP decodes CMD_DRAW (OP_DRAW). When false, vx_enqueue_draw
     // streams the draw as a ring batch instead (functionally identical).
     bool cp_supports_draw() const { return cp_supports_draw_; }
     bool cp_supports_qmd()  const { return cp_supports_qmd_; }
+    bool cp_supports_indirect() const { return cp_supports_indirect_; }
+    bool cp_dma_llc_client() const { return cp_dma_llc_client_; }
 
     // Program the device MMU's SATP once, ahead of the first launch that
     // could translate. Called from every launch path.
@@ -354,6 +362,10 @@ public:
     vx_result_t mem_place  (uint64_t hint, uint64_t size, uint32_t flags,
                             uint64_t* out_addr);
     vx_result_t mem_free   (uint64_t addr);
+    // Point the pages of a VX_MEM_SPARSE range at the pages behind mem_addr,
+    // or back to unbound.
+    vx_result_t mem_bind   (uint64_t addr, bool bound, uint64_t mem_addr,
+                            uint64_t size);
     vx_result_t memory_info(uint64_t* out_free, uint64_t* out_used);
 
     // Decode a VX_CAPS_* id: the CP caps window (read via cp_reg_read +
@@ -445,6 +457,9 @@ private:
     std::unique_ptr<vortex::MemoryAllocator> pinned_mem_;
     uint64_t                       pinned_size_ = 0;
     uint64_t                       pinned_base_ = 0;
+    // Sparse reservations (VX_MEM_SPARSE), keyed by device address: their
+    // page-rounded size.
+    std::map<uint64_t, uint64_t> sparse_;
 
     // Lazily-loaded device/ISA caps words (read once from the CP regfile).
     uint64_t                       dev_caps_     = 0;
@@ -507,8 +522,10 @@ private:
     // the OP_DRAW mirror). Discovered at open.
     bool                                cp_supports_draw_ = false;
     bool                                cp_supports_qmd_ = false;
+    // CP decodes CMD_LAUNCH_INDIRECT (CP DEV_CAPS bit 28).
+    bool                                cp_supports_indirect_ = false;
     // The CP DMA reaches device memory through the last-level cache (CP
-    // DEV_CAPS bit 28), so transfers never need that cache flushed.
+    // DEV_CAPS bit 29), so transfers never need that cache flushed.
     bool                                cp_dma_llc_client_ = false;
     class CpMemIO;
     std::unique_ptr<CpMemIO>            vm_io_;
@@ -555,6 +572,7 @@ public:
                                Buffer** out);
     static vx_result_t reserve(Device* dev, uint64_t address, uint64_t size,
                                uint32_t flags, Buffer** out);
+    vx_result_t bind(uint64_t off, Buffer* mem, uint64_t mem_off, uint64_t size);
     // At `hint` when that range is free, else anywhere (Device::mem_place).
     static vx_result_t place  (Device* dev, uint64_t hint, uint64_t size,
                                uint32_t flags, Buffer** out);

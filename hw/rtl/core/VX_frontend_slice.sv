@@ -53,9 +53,9 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     input wire [FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] csr_rd_wid,
     output wire sched_csr_rd_t [FETCH_SFU_PORTS-1:0] csr_rd,
     input sched_csr_wr_t [FETCH_SFU_PORTS-1:0] csr_wr,
-`ifdef VX_CFG_EXT_RTU_ENABLE
-    input wire [FETCH_SFU_PORTS-1:0] rtu_unlock_valid,
-    input wire [FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] rtu_unlock_wid,
+`ifdef VX_SCHED_UNLOCK_ENABLE
+    input wire [FETCH_SFU_PORTS-1:0] sched_unlock_valid,
+    input wire [FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] sched_unlock_wid,
 `endif
 
     // per-warp pipeline events, indexed by wfs
@@ -111,9 +111,9 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .csr_rd_wid       (csr_rd_wid),
         .csr_rd           (csr_rd),
         .csr_wr           (csr_wr),
-    `ifdef VX_CFG_EXT_RTU_ENABLE
-        .rtu_unlock_valid (rtu_unlock_valid),
-        .rtu_unlock_wid   (rtu_unlock_wid),
+    `ifdef VX_SCHED_UNLOCK_ENABLE
+        .sched_unlock_valid (sched_unlock_valid),
+        .sched_unlock_wid   (sched_unlock_wid),
     `endif
         .decode_sched_if  (decode_sched_if),
         .issued           (issued),

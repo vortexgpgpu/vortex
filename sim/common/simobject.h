@@ -218,10 +218,10 @@ public:
   // kernel's cross-domain latencies are physical.
   void set_quantum(uint32_t cycles) {
     if constexpr (kSimFunctional) {
-      __assert(!mt_init_done_, "the quantum is fixed once execution starts");
+      VX_ASSERT(!mt_init_done_, "the quantum is fixed once execution starts");
       quantum_ = std::max(1u, cycles);
     } else {
-      __assert(cycles <= 1, "a synchronization quantum requires the functional kernel");
+      VX_ASSERT(cycles <= 1, "a synchronization quantum requires the functional kernel");
     }
   }
 
@@ -335,7 +335,7 @@ private:
   }
 
   __attribute__((noinline)) Domain& domain_grow(uint32_t d) {
-    __assert(!workers_started_, "domain created during parallel execution");
+    VX_ASSERT(!workers_started_, "domain created during parallel execution");
     while (domains_.size() <= d) {
       domains_.push_back(std::make_unique<Domain>());
       domains_.back()->id = uint32_t(domains_.size() - 1);
@@ -480,7 +480,7 @@ private:
   // Elaboration or serial execution only: parallel workers find every lane
   // materialized by init_mt.
   __attribute__((noinline)) CrossLane& cross_lane_grow(uint32_t target, uint32_t lane) {
-    __assert(!workers_started_, "cross-domain lane created during parallel execution");
+    VX_ASSERT(!workers_started_, "cross-domain lane created during parallel execution");
     if (mail_.size() <= target) {
       mail_.resize(target + 1);
     }
@@ -639,7 +639,7 @@ private:
           tl_exec_domain_ = HOST_DOMAIN;
           tl_exec_task_ = nullptr;
           if (sync_stop_fn_(sync_stop_arg_, busy)) {
-            __assert(!busy, "run_until: stop() returned true on a busy cycle");
+            VX_ASSERT(!busy, "run_until: stop() returned true on a busy cycle");
             sync_stop_.store(true, std::memory_order_release);
             return;
           }
@@ -796,7 +796,7 @@ private:
 inline SimTask::SimTask() : domain_(SimPlatform::instance().build_domain()) {}
 
 __attribute__((always_inline)) inline void SimPlatform::wake_at(SimTask* task, uint64_t cycle) {
-  __assert(task->scan_domain_ != nullptr, "a timed wake-up needs a task in a scan");
+  VX_ASSERT(task->scan_domain_ != nullptr, "a timed wake-up needs a task in a scan");
   auto& dom = *static_cast<Domain*>(task->scan_domain_);
   if (cycle <= dom.now) {
     *task->word_ |= task->bit_;
@@ -847,26 +847,26 @@ public:
 
   // Sender end: wire to the receiving end.
   void bind(SimEventLink<Msg>* sink) {
-    __assert(sink != nullptr, "bind target is null");
-    __assert(sink_ == nullptr && !handler_, "link end already bound");
+    VX_ASSERT(sink != nullptr, "bind target is null");
+    VX_ASSERT(sink_ == nullptr && !handler_, "link end already bound");
     sink_ = sink;
   }
 
   // Receiver end: the member-function handler invoked on delivery.
   template <typename Impl>
   void bind(Impl* obj, void (Impl::*handler)(const Msg&)) {
-    __assert(obj != nullptr, "handler object is null");
-    __assert(sink_ == nullptr && !handler_, "link end already bound");
+    VX_ASSERT(obj != nullptr, "handler object is null");
+    VX_ASSERT(sink_ == nullptr && !handler_, "link end already bound");
     handler_ = [obj, handler](const Msg& msg) { (obj->*handler)(msg); };
   }
 
   void send(const Msg& msg, uint64_t delay = 1) {
-    __assert(delay >= 1, "event link delivery requires a registered delay");
+    VX_ASSERT(delay >= 1, "event link delivery requires a registered delay");
     auto* ep = this;
     while (ep->sink_ != nullptr) {
       ep = ep->sink_;
     }
-    __assert(!!ep->handler_, "event link has no bound handler");
+    VX_ASSERT(!!ep->handler_, "event link has no bound handler");
     SimPlatform::instance().cross_call(ep->domain_, [ep, msg, delay]() {
       if (delay > 1) {
         ep->send(msg, delay - 1);   // re-issued from the receiver's own context
@@ -900,7 +900,7 @@ public:
   explicit DelayRing(uint32_t capacity)
     : capacity_(capacity)
     , slots_(new Slot[capacity]) {
-    __assert(capacity > 0, "a port needs a capacity");
+    VX_ASSERT(capacity > 0, "a port needs a capacity");
   }
   DelayRing(const DelayRing&) = delete;
   DelayRing& operator=(const DelayRing&) = delete;
@@ -930,7 +930,7 @@ public:
   template <typename P>
   void insert(P&& pkt, uint64_t ready) {
     if (size_ == capacity_) {
-      __assert(kSimFunctional, "port overflow");
+      VX_ASSERT(kSimFunctional, "port overflow");
       this->grow();
     }
     uint32_t i = size_;
@@ -967,7 +967,7 @@ private:
   // Functional kernel: no back-pressure, so a port doubles when it fills; a
   // feedback loop that outruns its reader fails at the high-water mark.
   __attribute__((noinline)) void grow() {
-    __assert(capacity_ < (1u << 20), "functional port high-water exceeded");
+    VX_ASSERT(capacity_ < (1u << 20), "functional port high-water exceeded");
     std::unique_ptr<Slot[]> slots(new Slot[capacity_ * 2]);
     for (uint32_t i = 0; i < size_; ++i) {
       auto& src = slots_[this->wrap(head_ + i)];
@@ -1108,7 +1108,7 @@ protected:
 
   SimPortInBase(SimObjectBase* owner, ServeFn serve) : owner_(owner) {
     if (serve != nullptr) {
-      __assert(!owner->ticks_, "a unit with on_tick() reads its ports itself: SimPortIn<T>{this, capacity}");
+      VX_ASSERT(!owner->ticks_, "a unit with on_tick() reads its ports itself: SimPortIn<T>{this, capacity}");
       entry_.reset(new Entry());
       entry_->in = this;
       entry_->serve = serve;
@@ -1116,7 +1116,7 @@ protected:
       owner->handlers_.push_back(this);
       reader_ = entry_.get();
     } else {
-      __assert(owner->ticks_, "a port without a handler is read by the unit's on_tick()");
+      VX_ASSERT(owner->ticks_, "a port without a handler is read by the unit's on_tick()");
       owner->plain_.push_back(this);
       reader_ = owner;
     }
@@ -1212,13 +1212,13 @@ public:
   bool empty() const { return ring_.head_ready() > *clock_; }
 
   const T& peek() const {
-    __assert(!this->empty(), "port is empty");
+    VX_ASSERT(!this->empty(), "port is empty");
     return ring_.front();
   }
 
   /// Take the oldest visible packet.
   T pop() {
-    __assert(!this->empty(), "port is empty");
+    VX_ASSERT(!this->empty(), "port is empty");
     T pkt(std::move(ring_.front()));
     this->remove();
     return pkt;
@@ -1338,7 +1338,7 @@ private:
         return;
       }
     }
-    __assert(num_waiters_ < kMaxWaiters, "too many producers waiting on one port");
+    VX_ASSERT(num_waiters_ < kMaxWaiters, "too many producers waiting on one port");
     waiters_[num_waiters_++] = waiter;
   }
 
@@ -1354,7 +1354,7 @@ private:
     auto& platform = SimPlatform::instance();
     uint32_t domain = reader_->domain();
     if (platform.is_cross_exec(domain)) {
-      __assert(latency >= 1, "a cross-domain send needs a registered latency");
+      VX_ASSERT(latency >= 1, "a cross-domain send needs a registered latency");
       if constexpr (sizeof(T) <= 128) {
         platform.cross_call(domain, [this, p = std::move(pkt), latency]() {
           this->arrive(T(p), latency - 1);
@@ -1366,7 +1366,7 @@ private:
       }
       return;
     }
-    __assert(this->has_room(), "send on a full port");
+    VX_ASSERT(this->has_room(), "send on a full port");
     uint64_t ready = *clock_ + latency;
     ++*inflight_;
     ring_.insert(std::move(pkt), ready);
@@ -1431,8 +1431,8 @@ public:
 
   /// Bind to a reader. `latency` is the one send(pkt) uses.
   void bind(SimPortIn<T>* sink, uint32_t latency = 1) {
-    __assert(sink != nullptr, "bind target is null");
-    __assert(sink_ == nullptr, "output already bound");
+    VX_ASSERT(sink != nullptr, "bind target is null");
+    VX_ASSERT(sink_ == nullptr, "output already bound");
     sink_ = sink;
     latency_ = latency;
   }
@@ -1508,10 +1508,10 @@ private:
   }
 
   __attribute__((noinline, cold)) void resolve_first() const {
-    __assert(sink_ != nullptr, "send on an unbound output");
+    VX_ASSERT(sink_ != nullptr, "send on an unbound output");
     SimPortIn<T>* in = sink_;
     while (in->fwd_ != nullptr) {
-      __assert(in->fwd_->sink_ != nullptr, "a wire to an unbound output");
+      VX_ASSERT(in->fwd_->sink_ != nullptr, "a wire to an unbound output");
       in = in->fwd_->sink_;
     }
     if (in->conv_) {
@@ -1796,7 +1796,7 @@ void SimPlatform::run_until(Stop&& stop) {
     } while (!stop());
     return;
   }
-  __assert(!run_active_, "run_until() is not reentrant");
+  VX_ASSERT(!run_active_, "run_until() is not reentrant");
   using StopFn = std::remove_reference_t<Stop>;
   run_stop_ = [](void* arg) -> bool { return (*static_cast<StopFn*>(arg))(); };
   run_stop_arg_ = const_cast<void*>(static_cast<const void*>(&stop));
@@ -1823,8 +1823,8 @@ void SimPlatform::run_until(Stop&& stop, const std::vector<Obj*>& voters, Busy&&
     } while (!stop(false));
     return;
   }
-  __assert(!run_active_ && !sync_active_, "run_until() is not reentrant");
-  __assert(stripe_domains_[0].front()->id == 0, "thread 0 owns the uncore domain");
+  VX_ASSERT(!run_active_ && !sync_active_, "run_until() is not reentrant");
+  VX_ASSERT(stripe_domains_[0].front()->id == 0, "thread 0 owns the uncore domain");
   if (sync_progress_ == nullptr) {
     this->sync_init_graph();
   }

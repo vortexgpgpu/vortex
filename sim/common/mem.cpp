@@ -458,6 +458,17 @@ void RAM::clear() {
   last_chunk_ = nullptr;
 }
 
+void RAM::for_each_page(const std::function<void(uint64_t addr, const uint8_t* data)>& fn) const {
+  for (const auto& entry : chunks_) {
+    for (int i = 0; i < CHUNK_SIZE; ++i) {
+      const uint8_t* page = entry.second[i];
+      if (page) {
+        fn(((entry.first << CHUNK_BITS) | uint64_t(i)) << page_bits_, page);
+      }
+    }
+  }
+}
+
 uint64_t RAM::size() const {
   uint64_t allocated_pages = 0;
   for (const auto& entry : chunks_) {

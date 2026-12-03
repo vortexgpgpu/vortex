@@ -275,6 +275,30 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     // uuid).
     wire is_wgather = (execute_if.data.op_args.alu.xtype == ALU_TYPE_OTHER) && alu_op[3];
     wire is_jmp_misaligned = br_misaligned && inst_br_is_static(br_op);
+
+`ifdef VX_CFG_EXT_A_ENABLE
+    // An atomic's alignment check traps when an active lane's address is not
+    // aligned to the access size. Its SIMD slices and packets reach the block
+    // back to back, so a misaligned lane of an earlier one is held until the
+    // last, which resolves the check.
+    wire is_chk = is_br_op && (br_op[3:2] == 2'b00) && br_op[0];
+    wire chk_is_d = execute_if.data.op_args.br.is_rvc;
+    wire [NUM_LANES-1:0] chk_lane_mis;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_chk_lane_mis
+        assign chk_lane_mis[i] = execute_if.data.header.tmask[i]
+                              && ((alu_in1[i][1:0] != 2'b00) || (chk_is_d && alu_in1[i][2]));
+    end
+    reg chk_mis_r;
+    wire chk_mis = chk_mis_r || (| chk_lane_mis);
+    always @(posedge clk) begin
+        if (reset) begin
+            chk_mis_r <= 1'b0;
+        end else if (execute_if.valid && execute_if.ready && is_chk) begin
+            chk_mis_r <= chk_mis && ~execute_if.data.header.eop;
+        end
+    end
+    wire chk_trap = is_chk && chk_mis;
+`endif
     wire [NUM_LANES-1:0] alu_tmask = is_jmp_misaligned ? NUM_LANES'(0)
                                    : is_wgather ? ~wg_src_mask
                                    : execute_if.data.header.tmask;
@@ -291,21 +315,27 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire is_rvc_r;
 `endif
     wire br_misaligned_r;
+    wire chk_trap_r;
 
     VX_elastic_buffer #(
-        .DATAW ($bits(header_t) + (NUM_LANES * `VX_CFG_XLEN) + PC_BITS + 1 + INST_BR_BITS + LANE_WIDTH + 1 + `VX_CFG_EXT_C_ENABLED)
+        .DATAW ($bits(header_t) + (NUM_LANES * `VX_CFG_XLEN) + PC_BITS + 1 + INST_BR_BITS + LANE_WIDTH + 1 + `VX_CFG_EXT_C_ENABLED + `VX_CFG_EXT_A_ENABLED)
     ) rsp_buf (
         .clk      (clk),
         .reset    (reset),
         .valid_in (execute_if.valid),
         .ready_in (execute_if.ready),
         .data_in  ({alu_hdr_in,           alu_result,   cbr_dest,   is_br_op,   br_op,   last_tid,   br_misaligned
-            `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_in `endif }),
+            `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_in `endif
+            `ifdef VX_CFG_EXT_A_ENABLE , chk_trap `endif }),
         .data_out ({result_if.data.header, alu_result_r, cbr_dest_r, is_br_op_r, br_op_r, last_tid_r, br_misaligned_r
-            `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_r `endif }),
+            `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_r `endif
+            `ifdef VX_CFG_EXT_A_ENABLE , chk_trap_r `endif }),
         .valid_out (result_if.valid),
         .ready_out (result_if.ready)
     );
+`ifndef VX_CFG_EXT_A_ENABLE
+    assign chk_trap_r = 1'b0;
+`endif
 
     `UNUSED_VAR (br_op_r)
     wire is_br_neg  = inst_br_is_neg(br_op_r);
@@ -320,16 +350,17 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire br_enable = result_fire && is_br_op_r && result_if.data.header.eop;
     wire br_taken = ((is_br_less ? is_less : is_equal) ^ is_br_neg) | is_br_static;
 
-    // Synchronous traps: ECALL/EBREAK, an illegal instruction and a taken
-    // transfer to a misaligned target enter a trap (redirect to mtvec);
+    // Synchronous traps: ECALL/EBREAK, an illegal instruction, a taken
+    // transfer to a misaligned target and a misaligned atomic's check enter a
+    // trap (redirect to mtvec);
     // MRET/SRET/URET return (restore PC from mepc). The scheduler acts on
     // these via branch_ctl_if.{is_trap,is_mret,trap_cause}.
     wire is_trap_op    = is_br_op_r && (br_op_r == INST_BR_ECALL || br_op_r == INST_BR_EBREAK || br_op_r == INST_BR_ILLEGAL);
     wire is_misaligned = br_misaligned_r && br_taken;
-    wire is_trap_entry = is_trap_op || is_misaligned;
+    wire is_trap_entry = is_trap_op || is_misaligned || chk_trap_r;
     // A trap's `dest` is its own PC (saved into mepc). The select does not wait
     // for the compare: a not-taken branch with a misaligned target ignores dest.
-    wire [PC_BITS-1:0] br_dest = (is_trap_op || br_misaligned_r) ? result_if.data.header.PC
+    wire [PC_BITS-1:0] br_dest = (is_trap_op || br_misaligned_r || chk_trap_r) ? result_if.data.header.PC
                                : is_br_static ? from_fullPC({br_result[`VX_CFG_XLEN-1:1], 1'b0})
                                : cbr_dest_r;
     wire is_mret_op    = is_br_op_r && (br_op_r == INST_BR_MRET || br_op_r == INST_BR_SRET || br_op_r == INST_BR_URET);
@@ -341,6 +372,10 @@ module VX_alu_int import VX_gpu_pkg::*; #(
             case (br_op_r)
                 INST_BR_EBREAK:  br_trap_cause = TRAP_CAUSE_BITS'(3);  // breakpoint
                 INST_BR_ILLEGAL: br_trap_cause = TRAP_CAUSE_BITS'(2);  // illegal instruction
+            `ifdef VX_CFG_EXT_A_ENABLE
+                INST_BR_LRCHK:   br_trap_cause = TRAP_CAUSE_BITS'(4);  // load address misaligned
+                INST_BR_AMOCHK:  br_trap_cause = TRAP_CAUSE_BITS'(6);  // store/AMO address misaligned
+            `endif
                 default:         br_trap_cause = TRAP_CAUSE_BITS'(11); // ECALL from M-mode
             endcase
         end

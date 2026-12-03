@@ -52,7 +52,7 @@ Vortex repo owns only the device-side contract plus the test/CI glue.
 
 | Component | Where |
 |---|---|
-| PoCL ICD, the Vortex device driver (`lib/CL/devices/vortex/`), the OpenCL-C/SPIR-V→LLVM pipeline, the kernel builtin library (`lib/kernel/vortex/`) | **External:** `vortexgpgpu/pocl` @ `vortex_3.x`, built against `$TOOLDIR/llvm-vortex`, installed to `$TOOLDIR/pocl` |
+| PoCL ICD, the Vortex device driver (`lib/CL/devices/vortex/`), the OpenCL-C/SPIR-V→LLVM pipeline, the kernel builtin library (`lib/kernel/vortex/`) | **External:** `vortexgpgpu/pocl` @ `vortex_3.1`, built against `$TOOLDIR/llvm-vortex`, installed to `$TOOLDIR/pocl` |
 | [`tests/opencl/`](../../tests/opencl/) — 48 applications + [`common.mk`](../../tests/opencl/common.mk) | In-tree |
 | [`ci/testcases/opencl.yaml`](../../ci/testcases/opencl.yaml) — the `opencl` catalog category (`pytest ci -m opencl`) | In-tree |
 | [`sw/kernel/`](../../sw/kernel/) → `libvortex2.a` — the **device runtime** every kernel ELF links against (`vx_vprintf`, KMU entry/startup), and [`sw/kernel/include/`](../../sw/kernel/include/) the builtin library compiles against | In-tree |

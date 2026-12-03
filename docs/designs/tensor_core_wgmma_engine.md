@@ -349,9 +349,14 @@ words through.
 
 ### 6.3 B buffer — `VX_tcu_bbuf`
 
-One for the whole unit. It holds the bank row of B that contains block
-`(k, n)`, keyed on `{descriptor, bank-row index}`, and drives all `Q` cores
-from the same storage — structural fan-out, not arbitration. A row often
+One for the whole unit. It holds the B row that contains block `(k, n)`,
+keyed on `{descriptor, B-row index}`, and drives all `Q` cores from the same
+storage — structural fan-out, not arbitration. A B row is one TCU block
+(`TCU_BLOCK_CAP` 32-bit words), holding `B_SUB_BLOCKS` consecutive `(k, n)`
+blocks; a local-memory bank row (`NUM_BANKS × XLEN` bits) carries `ROW_RATIO`
+B rows side by side, and asserts require whole blocks per B row and whole B
+rows per bank row. The whole B row goes to each core, whose `b_off` selects the
+block. A row often
 holds several consecutive blocks, which the `TBUF_CACHE_HITS` counter
 reports.
 

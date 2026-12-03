@@ -77,6 +77,11 @@ Every finding states:
 
 A finding without a concrete failure scenario or cost is not a finding.
 
+A review lists its rating-5 findings by class: correctness bugs, broken
+contracts and opened trust boundaries first, then evidence and gate findings,
+then structure and hygiene MUST rules. The rating does not change with the
+place in the list.
+
 **A review proposes; it does not only criticise.** For each finding the reviewer
 investigates a better alternative, starting from what the code already has: an
 existing mechanism, an extension point
@@ -104,7 +109,11 @@ its effort in this order:
    ([evidence.md](../guidelines/shared/evidence.md#what-to-run)) is met, and
    nothing counted is `not run`.
 4. **Maintainability:** simplicity, naming, self-documenting code, comments.
-5. **Style:** only what no tool checks. The CI `style` job reports the rest.
+5. **Style:** only what no tool checks, rated at most 2. Style that a
+   formatter or the CI `style` job reports is not a review finding: the author
+   runs the formatter on the lines the change adds (`git-clang-format`, not a
+   whole-file reformat). A MUST rule enforced by a style tool, such as V-STY-5
+   (no blanket `lint_off`), stays a review finding.
 
 **A design note before the code.** A new unit, a new hook into a shared stage,
 a change that would need V-ISO-6, a new ISA extension, or a cross-subsystem
@@ -126,6 +135,11 @@ Vortex has one maintainer. No rule below asks for a second human.
 An R3 change from an outside contributor needs the maintainer's approval;
 the review agent's report is advisory input to it.
 
+**A commit carried by more than one open PR is reviewed once.** The later PR
+is stacked on the earlier one's branch, so the commit exists once; the review
+happens in the PR that lands first, and the others cite it. A review fix is
+made there and reaches the stacked PRs by rebase.
+
 **A test that did not run is not a pass.** Evidence reports `run`, `not run`
 or `failed`, and `not run` never counts toward an obligation.
 
@@ -135,13 +149,13 @@ or `failed`, and `not run` never counts toward an obligation.
 |---|---|
 | `rtl-interface`, `gpu-pkg-types` | every instantiation updated in the same change; rtlsim or xrt elaborates; Beacon clean on the units that use it; the SimX mirror of the struct, if any, matches |
 | `isa-localparams`, `isa-decoder`, `isa-encoding` | the RTL decoder, SimX, runtime, kernel library and LLVM agree; an ISA test covers the instruction; a toolchain change follows the landing order (AGENTS.md §2) |
-| `config-knobs` | the profiles, the CI catalog and the docs that name the knob are updated; a moved default names the parity and perf cases that show its effect, and the perf baselines are re-recorded by a human, never by an agent or CI |
+| `config-knobs` | the profiles, the CI catalog and the docs that name the knob are updated; a moved default names the parity and perf cases that show its effect, and the perf baselines are re-recorded per X-EV-1, never by CI |
 | `sw-common-abi`, `installed-api` | the host writer and the device or model reader change together; the downstream consumers (PoCL, Mesa, chipStar, tests) build, or the prebuilts are refreshed first |
 | `build-surface` | the installed tree and the toolchain it names are checked from a clean `make install` |
-| `toolchain-pins` | the prebuilt tag exists with matching binaries before the change lands |
+| `toolchain-pins` | the prebuilt tag exists with matching binaries before the change lands; an LLVM release move also moves `CLANG_FORMAT_MAJOR` in `ci/check_cpp_format.sh` and the `clang-format` pin of the CI `style` job |
 | `workflow-trust` | the exposure is intended and stated; no self-hosted runner is reachable from a fork |
 | `test-coverage` | each changed or removed case states why, with the measurement behind it; a coverage cut or a silenced failure carries the root-cause plan of [bug_fixes.md](../bug_fixes.md) §3 |
-| `golden-values` | the update command that regenerated it, run by a human; the per-entry delta, with every value that moved toward a looser bar (more cycles, lower Fmax, more area) attributed to a commit and fixed or justified |
+| `golden-values` | the update command that regenerated it and who ran it (X-EV-1); the per-entry delta, with every value that moved toward a looser bar (more cycles, lower Fmax, more area) attributed to a commit and fixed or justified |
 | `pipeline-stage` | the V-ISO-6 justification of [pipeline_isolation.md](../guidelines/verilog/pipeline_isolation.md) in the PR: the goal and why no extension point reaches it; the isolated alternative built and measured; the gain over it; Beacon depth and area of every touched stage, default and knob on; knob-off identity (Beacon and `perf_gate` equal to the base); the maintainer's approval. A fix of the stage's own bug needs only the bug-fix obligations |
 | `clocking` | the rule of [clocks_resets_power.md](../guidelines/verilog/clocks_resets_power.md) it relies on: a platform-boundary clock or reset (V-CRP-1, V-CRP-9), a library CDC primitive (V-CRP-9), or a gated clock that meets V-CRP-7 and V-CRP-8, with the case that gates and wakes the unit under traffic; anything else is reworked |
 | `gate-thresholds` | the measured reason the bound must move; a widened bound is never the fix for a red gate |
@@ -156,8 +170,8 @@ These report; they never raise a change above R2.
 - **Golden-data provenance.** A file under `ci/baselines/` or a reference image
   changed (also R3 through `golden-values` when an existing value moved). The
   commit message names the update command that regenerated it.
-  Golden data is never hand-edited, and only a human re-records it, never an
-  agent or CI.
+  Golden data is never hand-edited, and CI never re-records it; an agent
+  re-records it only under the maintainer's delegation for that PR (X-EV-1).
 - **Silenced tests.** A `known_issue:`, a wider `tolerance:`/threshold, smaller
   `args:` or a removed case (also R3 through `test-coverage`). Each needs the root-cause plan of
   [bug_fixes.md](../bug_fixes.md) §3, or is reverted.

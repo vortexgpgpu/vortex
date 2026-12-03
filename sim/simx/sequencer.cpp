@@ -120,6 +120,13 @@ instr_trace_t* Sequencer::get(instr_trace_t* trace) {
       uop_trace->src_regs[i] = uop_instr->get_src_reg(i);
     }
     uop_trace->wb = (uop_instr->get_dest_reg().type != RegType::None);
+    // A uop that stalls fetch takes over its macro's fetch stall: the warp
+    // fetches on as that uop resolves, not once the macro's last uop issues.
+    if (uop_instr->is_wstall()) {
+      uop_trace->fetch_stall = true;
+      uop_trace->resume_warp = true;
+      trace->instr_ptr->set_wstall(false);
+    }
 
     state_.current_uop = uop_trace;
     return uop_trace;

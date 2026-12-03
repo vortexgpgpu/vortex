@@ -45,7 +45,8 @@ module VX_mmu_park_top import VX_gpu_pkg::*, VX_tlb_pkg::*; (
         .data_out  (walk.rsp_data.id)
     );
     assign walk.rsp_data.ppn = '0;
-    assign walk.rsp_data.flags = 8'h13; // user-readable leaf
+    // user-readable leaf (V|R|U), not a sparse page: TLB_FLAG_N clear
+    assign walk.rsp_data.flags = TLB_FLAGS_WIDTH'(8'h13);
     assign walk.rsp_data.level = '0;
     assign walk.rsp_data.fault = 1'b0;
     assign flush.req = 1'b0;

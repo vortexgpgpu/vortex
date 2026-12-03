@@ -86,6 +86,27 @@ so the operation field stays four bits wide.
 is the `funct5` bits and is otherwise unused — so the comparand reaches the
 LSU as `rs3_data` with no new operand path.
 
+A misaligned atomic (`.W` not on 4 bytes, `.D` not on 8) is never split: it
+raises the RISC-V address-misaligned exception, load (`mcause` 4) for `LR`,
+store/AMO (6) for every other atomic, with `mepc` the atomic. `mtval` stays
+read-only zero. The trap is precise: no instruction after the atomic runs
+before the handler, and the handler may return to `mepc + 4`.
+
+- **The check.** The uop sequencer (`VX_uop_amo`) puts an alignment check
+  ahead of every atomic: a branch-port uop on `rs1` (`INST_BR_AMOCHK`,
+  `INST_BR_LRCHK`) that the ALU resolves like a branch, not taken when every
+  active lane is aligned, a trap otherwise. The ALU holds a misaligned lane of
+  an earlier SIMD slice or packet until the instruction's last, which resolves
+  the check. The atomic stalls its warp's fetch at decode, as a branch does,
+  until the check resolves.
+- **The drop.** The LSU decides the same from `rs1` on its own: from the packet
+  holding the first misaligned lane on, the atomic's packets perform no access
+  and retire through the no-response path writing nothing. Packets ahead of it
+  have gone to memory, so with several LSU packets per warp their lanes
+  perform their atomics.
+
+The stall costs an atomic a branch's fetch bubble.
+
 ---
 
 ## 3. The LSU sideband
@@ -427,8 +448,11 @@ is the LLC.
 | 12 | `self_consistency` | a hart reads back its own atomic through a plain load |
 | 13, 14 | `amoadd_lmem`, `lrsc_lmem` | cases 0 and 7 on local memory |
 | 15, 16 | `cas_ladder`, `cas_lmem` | every hart races compare-and-swap for each slot; compiled only with Zacas |
+| 17, 18 | `cas_counter`, `cas_counter_lmem` | compare-and-swap increment from a nonzero base |
+| `amoadd_scatter`, `amo_line_burst` | atomics into more lines than the dcache holds; groups of harts adding into distinct words of cold lines | the counts, with missing atomics replaying back to back into the LLC |
+| last | `amo_misaligned` | `amoadd.w`, `lr.w`, `sc.w`, `amocas.w` at misaligned addresses; a warp whose lane 1 alone is misaligned; a misaligned lane opening the second LSU packet, and the second SIMD slice: `mcause`, `mepc` (and `mtval` 0), the instruction after the atomic running once and only after the handler, `rd` and every word of memory |
 
-The `amo` category in [`ci/testcases/amo.yaml`](../../ci/testcases/amo.yaml)
+The `amo` suite in [`ci/testcases/isa/amo.yaml`](../../ci/testcases/isa/amo.yaml)
 runs them on both simulators at both `XLEN`s, with and without Zacas, on a
 write-back LLC, at 8 threads, and across the 4-core L2 and L2+L3 hierarchies,
 alongside the `rv32ua` / `rv64ua` ISA conformance tests.

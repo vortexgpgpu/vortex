@@ -129,6 +129,8 @@ package VX_trace_pkg;
                 ALU_TYPE_BRANCH: begin
                     case (INST_BR_BITS'(op_type))
                         INST_BR_BEQ:   `TRACE(level, ("BEQ"))
+                        INST_BR_AMOCHK:`TRACE(level, ("AMOCHK"))
+                        INST_BR_LRCHK: `TRACE(level, ("LRCHK"))
                         INST_BR_BNE:   `TRACE(level, ("BNE"))
                         INST_BR_BLT:   `TRACE(level, ("BLT"))
                         INST_BR_BGE:   `TRACE(level, ("BGE"))

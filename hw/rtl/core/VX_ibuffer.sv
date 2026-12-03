@@ -67,9 +67,6 @@ module VX_ibuffer import VX_gpu_pkg::*; #(
                 decode_if.data.rs3,
                 1'b1, // fu_lock
                 1'b1  // fu_unlock
-            `ifdef EXT_LDST_ANY_ENABLE
-                , 1'b0 // issue_yield
-            `endif
             }),
             .ready_in (ibuf_ready_in[w]),
             .valid_out(ibuffer_tmp_if.valid),

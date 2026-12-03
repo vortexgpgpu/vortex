@@ -141,9 +141,9 @@
 
   <rect x="428" y="726" width="404" height="132" rx="6" class="unit"/>
   <text x="440" y="748" class="tb">VX_raster_launch</text>
-  <text x="440" y="768" class="ts">1 wave → 1 kmu_req_t beat, kind=FRAGMENT</text>
+  <text x="440" y="768" class="ts">1 wave → header (degenerate CTA) + payload beat</text>
   <text x="440" y="784" class="ts">PC=__vx_cta_entry · entry=FRAG_ENTRY · param=FRAG_PARAM</text>
-  <text x="440" y="800" class="ts">args.fragment = {stamps striped 4 lanes/quad, count}</text>
+  <text x="440" y="800" class="ts">payload = stamps striped 4 lanes/quad, 12 b/lane</text>
   <text x="440" y="824" class="tt">dest = owner core → VX_kmu_bus_arb merge,</text>
   <text x="440" y="840" class="tt">routed core-in-socket → socket → cluster</text>
 

@@ -32,16 +32,19 @@ uint32_t tiles[DXA_MAX_DIMS] = {4, 4, 1, 1, 1};
 
 vx_device_h device = nullptr;
 vx_buffer_h src_buffer = nullptr;
+vx_buffer_h dst_buffer = nullptr;
+bool masked = false;
 vx_queue_h  queue = nullptr;
 vx_module_h module_ = nullptr;
 vx_kernel_h kernel = nullptr;
 kernel_arg_t kernel_arg = {};
 
 static void show_usage() {
-  std::cout << "Usage: [-k kernel] [-d1|-d2|-d3|-d4|-d5] [-s<d> size] [-t<d> tile] [-h]\n";
+  std::cout << "Usage: [-k kernel] [-d1|-d2|-d3|-d4|-d5] [-s<d> size] [-t<d> tile] [-m] [-h]\n";
   std::cout << "  -d1..-d5: set number of dimensions (default: -d2)\n";
   std::cout << "  -s0 N:    set size of dimension 0 (innermost)\n";
   std::cout << "  -t0 N:    set tile size of dimension 0\n";
+  std::cout << "  -m:       also issue the copy from one thread, and check both tiles\n";
 }
 
 static void set_defaults() {
@@ -77,6 +80,10 @@ static void parse_args(int argc, char** argv) {
     if (argv[i][0] != '-') continue;
     if (strcmp(argv[i], "-k") == 0 && i + 1 < argc) { kernel_file = argv[++i]; continue; }
     if (strcmp(argv[i], "-h") == 0) { show_usage(); exit(0); }
+    if (strcmp(argv[i], "-m") == 0) {
+      masked = true;
+      continue;
+    }
     // -s<d> N and -t<d> N
     if (strlen(argv[i]) == 3 && i + 1 < argc) {
       int d = argv[i][2] - '0';
@@ -91,6 +98,8 @@ static void parse_args(int argc, char** argv) {
 void cleanup() {
   if (device) {
     if (src_buffer) vx_buffer_release(src_buffer);
+    if (dst_buffer)
+      vx_buffer_release(dst_buffer);
     if (kernel)  vx_kernel_release(kernel);
     if (module_) vx_module_release(module_);
     if (queue)   vx_queue_release(queue);
@@ -101,6 +110,12 @@ void cleanup() {
 
 int main(int argc, char* argv[]) {
   parse_args(argc, argv);
+#ifndef VX_CFG_EXT_DXA_ENABLE
+  if (masked) {
+    std::cout << "Error: -m needs the DXA\n";
+    return -1;
+  }
+#endif
 
   // Validate sizes are divisible by tiles.
   uint32_t total_elems = 1;
@@ -136,7 +151,8 @@ int main(int argc, char* argv[]) {
   std::cout << "\ntotal_elems: " << total_elems << ", groups: " << total_groups << "\n";
 
   const uint32_t buf_size = total_elems * sizeof(TYPE);
-  const uint32_t local_mem = group_size * sizeof(TYPE);
+  // -m stages a second tile, the masked issue's
+  const uint32_t local_mem = (masked ? 2 : 1) * group_size * sizeof(TYPE);
 
   RT_CHECK(vx_device_open(0, &device));
 
@@ -171,6 +187,11 @@ int main(int argc, char* argv[]) {
   for (uint32_t i = 0; i < total_elems; ++i)
     h_src[i] = static_cast<TYPE>(i + 1);
   RT_CHECK(vx_enqueue_write(queue, src_buffer, 0, h_src.data(), buf_size, 0, nullptr, nullptr));
+
+  if (masked) {
+    RT_CHECK(vx_buffer_create(device, 2 * buf_size, VX_MEM_WRITE, &dst_buffer));
+    RT_CHECK(vx_buffer_address(dst_buffer, &kernel_arg.dst_addr));
+  }
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
   // Program DXA descriptor for N-D source tile.
@@ -216,7 +237,7 @@ int main(int argc, char* argv[]) {
 #endif
 
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
-  RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
+  RT_CHECK(vx_module_get_kernel(module_, masked ? "masked_k" : "main", &kernel));
 
   // Launch with flattened 1D grid; kernel decomposes flat group ID.
   uint32_t grid_dim[1] = {total_groups};
@@ -238,6 +259,35 @@ int main(int argc, char* argv[]) {
   }
   RT_CHECK(vx_event_wait_value(launch_ev, 1, VX_TIMEOUT_INFINITE));
   vx_event_release(launch_ev);
+
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  if (masked) {
+    // Both tiles must equal the source.
+    std::vector<TYPE> h_dst(2 * total_elems);
+    vx_event_h read_ev = nullptr;
+    RT_CHECK(vx_enqueue_read(queue, h_dst.data(), dst_buffer, 0, 2 * buf_size, 0, nullptr, &read_ev));
+    RT_CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
+    vx_event_release(read_ev);
+    int errors = 0;
+    for (uint32_t s = 0; s < 2; ++s) {
+      for (uint32_t i = 0; i < total_elems; ++i) {
+        TYPE v = h_dst[s * total_elems + i];
+        if (v != h_src[i]) {
+          if (errors < 10) {
+            std::cout << "error: " << (s ? "masked" : "full") << " issue, element " << i
+                      << ": expected=" << h_src[i] << " actual=" << v << "\n";
+          }
+          ++errors;
+        }
+      }
+    }
+    if (errors != 0) {
+      std::cout << "FAILED (" << errors << " errors)\n";
+      cleanup();
+      return 1;
+    }
+  }
+#endif
 
   std::cout << "PASSED\n";
 

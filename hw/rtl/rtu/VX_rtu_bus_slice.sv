@@ -62,13 +62,16 @@ module VX_rtu_bus_slice import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 
     // The formulas above are hand-mirrored from VX_rtu_bus_if, and a stale one
     // undersizes an elastic buffer and TRUNCATES the payload silently. Pin each
-    // to the struct it mirrors: $bits is illegal in a parameter's initializer but
-    // fine in an elaboration check.
-    `STATIC_ASSERT((ARM_DATAW == $bits(bus_in_if.arm_data)),
+    // to the struct it mirrors, by its type: $bits of an interface member is a
+    // hierarchical reference, which Yosys's slang front end rejects.
+    typedef bus_in_if.arm_data_t bus_arm_data_t;
+    typedef bus_in_if.req_data_t bus_req_data_t;
+    typedef bus_in_if.win_data_t bus_win_data_t;
+    `STATIC_ASSERT((ARM_DATAW == $bits(bus_arm_data_t)),
         ("VX_rtu_bus_if arm_data_t width changed: fix ARM_DATAW"))
-    `STATIC_ASSERT((REQ_DATAW == $bits(bus_in_if.req_data)),
+    `STATIC_ASSERT((REQ_DATAW == $bits(bus_req_data_t)),
         ("VX_rtu_bus_if req_data_t width changed: fix REQ_DATAW"))
-    `STATIC_ASSERT((WIN_DATAW == $bits(bus_in_if.win_data)),
+    `STATIC_ASSERT((WIN_DATAW == $bits(bus_win_data_t)),
         ("VX_rtu_bus_if win_data_t width changed: fix WIN_DATAW"))
 
     // The arm may be buffered: it is plain flow control, not an acknowledgement. Every

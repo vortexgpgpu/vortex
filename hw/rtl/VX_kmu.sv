@@ -350,7 +350,6 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     // on the source side and adds no latency.
     // Compute kernel arguments: the full CTA grid descriptor.
     kmu_compute_args_t kmu_comp;
-    assign kmu_comp.__padding  = '0;
     assign kmu_comp.grid_dim   = dcr_grid_dim;
     assign kmu_comp.block_idx  = block_idx_r;
     assign kmu_comp.block_dim  = dcr_block_dim;
@@ -360,23 +359,23 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     assign kmu_comp.is_first_of_cluster = is_first_r;
 
     kmu_req_t kmu_req;
-    assign kmu_req.kind      = KMU_KIND_COMPUTE;
     assign kmu_req.PC        = from_fullPC(dcr_PC);
     assign kmu_req.entry     = from_fullPC(dcr_entry);
     assign kmu_req.param     = `VX_CFG_MEM_ADDR_WIDTH'(dcr_param);
     assign kmu_req.ctx_id    = ctx_id_r;
     assign kmu_req.aligned_lmem_size = aligned_lmem_size_r;
     assign kmu_req.lmem_slots = lmem_slots_r;
-    assign kmu_req.args.compute = kmu_comp;
+    assign kmu_req.args      = kmu_comp;
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    assign kmu_req.has_lane_payload = 1'b0;
+`endif
 
     // A compute message is one CLUSTER and carries no placement hint: the fan-out
     // drops its first member on any ready core and the lock keeps the rest with
     // it, so clusters -- not CTAs -- are what round-robin across the machine.
-    // `kind` is a tap of the payload tag so the arbiter routes without unpacking
-    // `data`.
     assign kmu_bus_if.valid = running;
     assign kmu_bus_if.data  = KMU_DATAW'(kmu_req);
-    assign kmu_bus_if.kind  = kmu_req.kind;
+    assign kmu_bus_if.kind  = KMU_KIND_COMPUTE;
     assign kmu_bus_if.eop   = is_last_r;
     assign kmu_bus_if.dest  = '0;
 

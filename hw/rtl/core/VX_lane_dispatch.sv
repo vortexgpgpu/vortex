@@ -17,9 +17,6 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
     parameter BLOCK_SIZE = 1,
     parameter NUM_LANES  = 1,
     parameter OUT_BUF    = 0,
-    // set by an ALU narrower than its SIMD slice: a WGATHER does not skip
-    // all-masked packets (see below)
-    parameter WGATHER_FILL = 0,
     parameter MAX_FANOUT = `MAX_FANOUT,
     // dispatch ports served, starting at issue slice port_base
     parameter NUM_PORTS  = `VX_CFG_ISSUE_WIDTH
@@ -220,44 +217,6 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 end
             end
 
-            // WGATHER writes masked lanes too, so a reader of fixed lanes gets
-            // the gathered values: an all-masked packet is sent with the
-            // operands and mask of the slice's last active packet to gather from.
-            packet_t [NUM_PACKETS-1:0] iter_packets;
-            // every packet is sent once one has an active lane
-            wire fill_all;
-
-            if (WGATHER_FILL != 0) begin : g_wgather_fill
-                dispatch_t dispatch_in;
-                assign dispatch_in = dispatch_t'(dispatch_data[issue_idx]);
-                wire is_wgather = (dispatch_in.op_args.alu.xtype == ALU_TYPE_OTHER) && dispatch_in.op_type[3];
-                `UNUSED_VAR (dispatch_in)
-
-                wire [NUM_PACKETS-1:0] packet_live;
-                for (genvar i = 0; i < NUM_PACKETS; ++i) begin : g_packet_live
-                    assign packet_live[i] = (| packets[i].tmask);
-                end
-
-                wire [LPID_WIDTH-1:0] last_live;
-                VX_priority_encoder #(
-                    .N       (NUM_PACKETS),
-                    .REVERSE (1)
-                ) last_live_sel (
-                    .data_in   (packet_live),
-                    .index_out (last_live),
-                    `UNUSED_PIN (onehot_out),
-                    `UNUSED_PIN (valid_out)
-                );
-
-                for (genvar i = 0; i < NUM_PACKETS; ++i) begin : g_iter_packets
-                    assign iter_packets[i] = (is_wgather && ~packet_live[i]) ? packets[last_live] : packets[i];
-                end
-                assign fill_all = is_wgather;
-            end else begin : g_no_wgather_fill
-                assign iter_packets = packets;
-                assign fill_all = 1'b0;
-            end
-
             wire [LPID_WIDTH-1:0] start_p;
             wire is_first_p, is_last_p;
             packet_t block_packet;
@@ -285,7 +244,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 .clk     (clk),
                 .reset   (reset),
                 .valid_in(dispatch_valid[issue_idx]),
-                .data_in (iter_packets),
+                .data_in (packets),
                 .next    (iter_next),
                 .valid_out(iter_valid),
                 .data_out(iter_packet),
@@ -312,7 +271,7 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                         raw_cnt = raw_cnt + CNT_W'(| packets[i].tmask);
                     end
                 end
-                wire [CNT_W-1:0] live_cnt = (fill_all && (raw_cnt != '0)) ? CNT_W'(NUM_PACKETS) : raw_cnt;
+                wire [CNT_W-1:0] live_cnt = raw_cnt;
                 wire first     = (taken_r == '0);
                 wire left_none = (live_cnt <= taken_p1_r);
                 wire left_one  = (live_cnt == taken_p2_r);
@@ -366,7 +325,6 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
                 assign block_fire_last[block_idx] = pop_p;
                 `UNUSED_VAR ({iter_valid, fire_p})
             end else begin : g_out
-                `UNUSED_VAR (fill_all)
                 assign iter_next    = fire_p;
                 assign valid_p      = iter_valid;
                 assign block_packet = iter_packet;
@@ -454,5 +412,32 @@ module VX_lane_dispatch import VX_gpu_pkg::*; #(
         end
     end
     assign dispatch_ready = ready_in;
+
+`ifdef SIMULATION
+    // The packet-contiguity contract: a block emits an instruction's packets,
+    // sop through eop, back to back.
+    for (genvar block_idx = 0; block_idx < BLOCK_SIZE; ++block_idx) begin : g_contiguity_check
+        wire out_fire = execute_if[block_idx].valid && execute_if[block_idx].ready;
+        wire [UUID_WIDTH-1:0] out_uuid = execute_if[block_idx].data.header.uuid;
+        wire [NW_WIDTH-1:0] out_wid = execute_if[block_idx].data.header.wid;
+        wire out_sop = execute_if[block_idx].data.header.sop;
+        wire out_eop = execute_if[block_idx].data.header.eop;
+        reg open_r;
+        reg [UUID_WIDTH-1:0] uuid_r;
+        reg [NW_WIDTH-1:0] wid_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                open_r <= 1'b0;
+            end else if (out_fire) begin
+                open_r <= ~out_eop;
+                uuid_r <= out_uuid;
+                wid_r  <= out_wid;
+            end
+        end
+        `RUNTIME_ASSERT(~out_fire || (out_sop ? ~open_r : (open_r && (out_uuid == uuid_r) && (out_wid == wid_r))),
+            ("broken packet contiguity: sop=%b, wid=%0d, open=%b, open_wid=%0d (#%0d, open #%0d)",
+                out_sop, out_wid, open_r, wid_r, out_uuid, uuid_r))
+    end
+`endif
 
 endmodule

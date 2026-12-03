@@ -42,15 +42,15 @@ inline uint16_t check_boxing16(uint64_t a) {
 }
 }
 
-FpuUnit::FpuUnit(const SimContext& ctx, const char* name, Core* core)
-	// One output slot per tag: an operation holds its slot from acceptance
-	// until its result is taken off the response port, however deep the
-	// pipelines are.
-	// No buffer between the dispatch queue and the unit (!kGather): the input
-	// holds only the queue's head.
-	: FuncUnit<FpuUnit, VX_CFG_NUM_FPU_BLOCKS>(ctx, name, core, core, kGather ? 2 : 1, VX_CFG_FPU_QUEUE_SIZE)
-	, ReleaseOut(this)
-{}
+FpuUnit::FpuUnit(const SimContext &ctx, const char *name, Core *core)
+    // One output slot per tag: an operation holds its slot from acceptance
+    // until its result is taken off the response port, however deep the
+    // pipelines are.
+    // No buffer between the dispatch queue and the unit (!kGather): the input
+    // holds only the queue's head.
+    : FuncUnit<FpuUnit, VX_CFG_NUM_FPU_BLOCKS>(ctx, name, core, core, kGather ? 2 : 1, VX_CFG_FPU_QUEUE_SIZE)
+    , ReleaseOut(this)
+    , fflags_out(this) {}
 
 uint32_t FpuUnit::latency_of(const instr_trace_t* trace) const {
 	auto fpu_type = std::get<FpuType>(trace->op_type);
@@ -161,9 +161,9 @@ uint32_t FpuUnit::batches_of(const instr_trace_t* trace) const {
   }
 }
 
-void FpuUnit::execute(instr_trace_t* trace) {
-	auto& emu = core_->csr_unit();           // CSR/FCSR helpers
-	// Use trace->tmask captured at issue, not the live warp.tmask; divergent
+uint32_t FpuUnit::execute(instr_trace_t *trace) {
+  uint32_t result_fflags = 0;
+  // Use trace->tmask captured at issue, not the live warp.tmask; divergent
 	// control flow may change the warp's tmask before this trace executes.
 	auto& tmask = trace->tmask;
 	auto& instr = *trace->instr_ptr;
@@ -188,67 +188,67 @@ void FpuUnit::execute(instr_trace_t* trace) {
 	case FpuType::FADD: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				rd_data[t].u64 = rv_fadd_d(rs1_data[t].u64, rs2_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fadd_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FSUB: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				rd_data[t].u64 = rv_fsub_d(rs1_data[t].u64, rs2_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fsub_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FMUL: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				rd_data[t].u64 = rv_fmul_d(rs1_data[t].u64, rs2_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fmul_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FDIV: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				rd_data[t].u64 = rv_fdiv_d(rs1_data[t].u64, rs2_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fdiv_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FSQRT: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				rd_data[t].u64 = rv_fsqrt_d(rs1_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fsqrt_s(check_boxing(rs1_data[t].u64), frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FSGNJ: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
@@ -267,8 +267,8 @@ void FpuUnit::execute(instr_trace_t* trace) {
 				case 2: rd_data[t].u64 = nan_box(rv_fsgnjx_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64))); break;
 				}
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FMINMAX: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
@@ -281,8 +281,8 @@ void FpuUnit::execute(instr_trace_t* trace) {
 				if (fpuArgs.frm) rd_data[t].u64 = nan_box(rv_fmax_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), &fflags));
 				else             rd_data[t].u64 = nan_box(rv_fmin_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FCMP: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
@@ -301,14 +301,14 @@ void FpuUnit::execute(instr_trace_t* trace) {
 				case 2: rd_data[t].i = rv_feq_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), &fflags); break;
 				}
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::F2I: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				switch (fpuArgs.cvt) {
 				case 0: rd_data[t].i = sext((uint64_t)rv_ftoi_d(rs1_data[t].u64, frm, &fflags), 32); break;
@@ -324,14 +324,14 @@ void FpuUnit::execute(instr_trace_t* trace) {
 				case 3: rd_data[t].i = rv_ftolu_s(check_boxing(rs1_data[t].u64), frm, &fflags); break;
 				}
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::I2F: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				switch (fpuArgs.cvt) {
 				case 0: rd_data[t].u64 = rv_itof_d(rs1_data[t].i, frm, &fflags); break;
@@ -347,14 +347,14 @@ void FpuUnit::execute(instr_trace_t* trace) {
 				case 3: rd_data[t].u64 = nan_box(rv_lutof_s(rs1_data[t].i, frm, &fflags)); break;
 				}
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::F2F: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f16) {
 				if (fpuArgs.cvt == 1) {
 					rd_data[t].u64 = nan_box16(rv_dtoh(rs1_data[t].u64, frm, &fflags));
@@ -373,8 +373,8 @@ void FpuUnit::execute(instr_trace_t* trace) {
 			} else {
 				rd_data[t].u64 = nan_box(rv_dtof(rs1_data[t].u64, frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FCLASS: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
@@ -385,8 +385,8 @@ void FpuUnit::execute(instr_trace_t* trace) {
 			} else {
 				rd_data[t].i = rv_fclss_s(check_boxing(rs1_data[t].u64));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FMVXW: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
@@ -400,8 +400,8 @@ void FpuUnit::execute(instr_trace_t* trace) {
 				uint32_t result = (uint32_t)rs1_data[t].u64;
 				rd_data[t].i = sext((uint64_t)result, 32);
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FMVWX: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
@@ -414,65 +414,66 @@ void FpuUnit::execute(instr_trace_t* trace) {
 			} else {
 				rd_data[t].u64 = nan_box((uint32_t)rs1_data[t].i);
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FMADD: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				rd_data[t].u64 = rv_fmadd_d(rs1_data[t].u64, rs2_data[t].u64, rs3_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fmadd_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), check_boxing(rs3_data[t].u64), frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FMSUB: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				rd_data[t].u64 = rv_fmsub_d(rs1_data[t].u64, rs2_data[t].u64, rs3_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fmsub_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), check_boxing(rs3_data[t].u64), frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FNMADD: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				rd_data[t].u64 = rv_fnmadd_d(rs1_data[t].u64, rs2_data[t].u64, rs3_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fnmadd_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), check_boxing(rs3_data[t].u64), frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	case FpuType::FNMSUB: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
-			uint32_t frm = emu.get_fpu_rm(fpuArgs.frm, wid, t);
-			uint32_t fflags = 0;
+      uint32_t frm = csr_unit_->fpu_rm(fpuArgs.frm, wid);
+      uint32_t fflags = 0;
 			if (fpuArgs.is_f64) {
 				rd_data[t].u64 = rv_fnmsub_d(rs1_data[t].u64, rs2_data[t].u64, rs3_data[t].u64, frm, &fflags);
 			} else {
 				rd_data[t].u64 = nan_box(rv_fnmsub_s(check_boxing(rs1_data[t].u64), check_boxing(rs2_data[t].u64), check_boxing(rs3_data[t].u64), frm, &fflags));
 			}
-			emu.update_fcrs(fflags, wid, t);
-		}
+      result_fflags |= fflags;
+    }
 	} break;
 	default:
 		std::abort();
 	}
 	DT(3, this->name() << " execute: op=" << fpu_type << ", " << *trace);
+  return result_fflags;
 }
 
 void FpuUnit::on_reset() {
@@ -503,7 +504,12 @@ void FpuUnit::respond(uint32_t b) {
       continue;
     }
     // the arbiter's output register
-    if (Outputs.at(b).try_send(pipes.at(p).front().trace, 1)) {
+    auto &result = pipes.at(p).front();
+    if (Outputs.at(b).try_send(result.trace, 1)) {
+      // the result's exception flags reach the warp's fcsr with it
+      if (result.fflags != 0) {
+        fflags_out.send(FpuCsrWrite{result.trace->wid, result.fflags}, 1);
+      }
       pipes.at(p).pop_front();
       --num_results_.at(b);
       rsp_grant_.at(b) = input;
@@ -529,12 +535,12 @@ void FpuUnit::on_tick() {
           continue;
         }
         batch_idx_.at(b) = 0;
-        this->execute(trace);
+        uint32_t fflags = this->execute(trace);
         // The result passes its class's zero-latency skid register to the
         // response arbiter, and keeps its tag until the lane gather, or
         // without one the commit arbiter, takes it.
         uint64_t ready = SimPlatform::instance().cycles() + this->latency_of(trace);
-        results_.at(b).at(this->pipe_of(trace)).push_back({ready, trace});
+        results_.at(b).at(this->pipe_of(trace)).push_back({ready, trace, fflags});
         ++num_results_.at(b);
         input.pop();
         if (!kGather && trace->eop) {
