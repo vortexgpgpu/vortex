@@ -108,17 +108,19 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
         "fmadd.s %0, %1, %1, %2, rne\n\t"   // NX (0x01) after clear
         : "=f"(r4) : "f"(one), "f"(tiny));
     __asm__ volatile("csrr %0, fflags" : "=r"(f2));
-    // Heterogeneous-latency overlap: long-latency fdiv.s (DZ=0x08) followed by
-    // short-latency fadd.s (NX=0x01) finishing out of order before csrr fflags.
-    float q0, q1;
-    long f3 = 0;
+    // Heterogeneous-latency overlap: an FMA-latency fmul.s (OF|NX=0x05)
+    // followed by a 2-cycle flt.s (NV=0x10) that finishes first, before csrr
+    // fflags.
+    float qnan = mv_w_x(0x7fc00000);
+    float q0;
+    long lt = 0, f3 = 0;
     __asm__ volatile(
         "csrw fflags, zero\n\t"
-        "fdiv.s %0, %2, %3\n\t"             // DZ (0x08): 1.0 / 0.0
-        "fadd.s %1, %2, %4, rne\n\t"        // NX (0x01): 1.0 + 2^-32
-        "csrr %5, fflags\n\t"
-        : "=&f"(q0), "=&f"(q1), "+f"(one), "+f"(zero), "+f"(tiny), "=r"(f3));
-    (void)r0; (void)r1; (void)r2; (void)r3; (void)r4; (void)q0; (void)q1;
+        "fmul.s %0, %2, %3, rne\n\t"       // OF|NX (0x05): FLT_MAX * 2
+        "flt.s %1, %4, %5\n\t"             // NV (0x10): ordered compare with a NaN
+        "csrr %6, fflags\n\t"
+        : "=&f"(q0), "=&r"(lt), "+f"(huge), "+f"(two), "+f"(one), "+f"(qnan), "=r"(f3));
+    (void)r0; (void)r1; (void)r2; (void)r3; (void)r4; (void)q0; (void)lt;
     res = ((uint32_t)f1 << 16) | ((uint32_t)f2 << 8) | (uint32_t)f3;
     dst[i].result = res;
     dst[i].fflags = (uint32_t)f3;

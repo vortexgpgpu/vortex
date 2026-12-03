@@ -65,7 +65,7 @@ Conventions:
 | `VX_CFG_EXT_OM_ENABLE` | `false` | Builds the cluster-level output merger units: depth, stencil and blend for exported fragments, with their framebuffer caches. |
 | `VX_CFG_EXT_OM_SRGB_ENABLE` | `$VX_CFG_EXT_OM_ENABLE` | OM_SRGB (misa ext bit 18): the output merger converts an SRGB8A8 attachment itself (decode before the blend, encode after). On with the OM by default; -DVX_CFG_EXT_OM_SRGB_DISABLE builds a merger without it. |
 | `VX_CFG_EXT_RTU_ENABLE` | `false` | Builds the ray-tracing units: asynchronous BVH traversal and ray-geometry tests (vx_rt instructions) with their BVH caches. |
-| `VX_CFG_EXT_TFU_ENABLE` | `false` | Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2; requires F. |
+| `VX_CFG_EXT_TFU_ENABLE` | `$VX_CFG_EXT_F_ENABLE` | Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2. FDIV and FSQRT expand into TFU micro-ops, so F needs it. |
 | `VX_CFG_EXT_LDST_WIDE_ENABLE` | `false` | Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words to or from an aligned FP register group, one flw/fsw uop per word. Requires F with FLEN 32 (no D). |
 | `VX_CFG_EXT_LDST_MATRIX_ENABLE` | `false` | Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one flw/fsw uop per register, in the fragment register layout the TCU reads. Requires F; does not require the TCU. |
 | `VX_CFG_VLEN` | `$VX_CFG_XLEN * 4` | Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet. |
@@ -150,15 +150,11 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_NUM_FPU_BLOCKS` | `$VX_CFG_ISSUE_WIDTH` | FPU blocks per core; warp wid uses block wid mod NUM_FPU_BLOCKS. Defaults to ISSUE_WIDTH. |
 | `VX_CFG_FPU_QUEUE_SIZE` | `$VX_CFG_FMA_LATENCY + 2` | FPU requests each FPU block keeps in flight: the depth of its tag store. A request holds its tag for FMA_LATENCY + 2 cycles, from issue until its result commits, so this keeps the FMA pipeline full at one request per cycle. |
 | `VX_CFG_FPU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map the soft FPU (STD) mantissa multipliers onto DSP48: on for FPGA synth, off for ASIC/sim (mirrors VX_CFG_TCU_USE_DSP). Single source of truth. |
-| `VX_CFG_FMA_LATENCY` | `16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else (12 if $VX_CFG_EXT_D_ENABLE else 8))` | STD: FDIV_LATENCY must equal FSQRT_LATENCY (shared serializer in VX_fpu_std) |
-| `VX_CFG_FDIV_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ($fdiv_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fdiv_latency_std)` | FP divide pipeline latency in cycles, derived per FPU backend; the STD backend's shared divide/square-root unit also uses it for square root. |
-| `VX_CFG_FSQRT_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ($fsqrt_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fsqrt_latency_std)` | FP square-root pipeline latency in cycles, derived per FPU backend; read by the DSP, DPI and FPNEW backends and SimX. |
+| `VX_CFG_FMA_LATENCY` | `16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else (12 if $VX_CFG_EXT_D_ENABLE else 8))` | FMA pipeline latency in cycles, derived per FPU backend and flow; the vendor operators fix it on Vivado and Quartus. |
 | `VX_CFG_FNCP_LATENCY` | `2` | Latency in cycles of the FP non-computational unit: sign injection, min/max, compare, classify and moves. |
 | `VX_CFG_FCVT_LATENCY` | `5` | Latency in cycles of FP conversions, plus one cycle at XLEN 64. |
 | `VX_CFG_FMA_PE_RATIO` | `1` | Lanes per processing element of each FPU class: a class serves its lanes on NUM_FPU_LANES / ratio PEs (at least one), so an instruction holds the FPU's input for that many cycles. FMA64 sets the F64 FMA rate on its own; when it differs from FMA, the F64 FMAs get a separate pool of F64-only PEs. |
 | `VX_CFG_FMA64_PE_RATIO` | `1` | FPU lanes per F64 FMA processing element; when its element count differs from FMA_PE_RATIO's, F64 FMAs get a separate pool. |
-| `VX_CFG_FDIV_PE_RATIO` | `1` | FPU lanes per FP divide processing element; a request holds the FPU input for that many cycles. The STD backend requires FSQRT_PE_RATIO equal. |
-| `VX_CFG_FSQRT_PE_RATIO` | `1` | FPU lanes per FP square-root processing element; the STD backend requires it to equal FDIV_PE_RATIO. |
 | `VX_CFG_FCVT_PE_RATIO` | `1` | FPU lanes per FP conversion processing element; a request holds the FPU input for that many cycles. |
 | `VX_CFG_FNCP_PE_RATIO` | `1` | FPU lanes per FP non-computational processing element; a request holds the FPU input for that many cycles. |
 
@@ -166,7 +162,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 
 | knob | default | description |
 |---|---|---|
-| `VX_CFG_NUM_TFU_LANES` | `1` | TFU datapath lanes inside the SFU; the SFU's lanes are serialized onto them. |
+| `VX_CFG_NUM_TFU_LANES` | `max(1, $VX_CFG_NUM_FPU_BLOCKS * $VX_CFG_NUM_FPU_LANES // 8)` | TFU datapath lanes inside the SFU; the SFU's lanes are serialized onto them. One lane per 8 FMA lanes, the MUFU:FMA ratio of recent GPUs. |
 
 ## `[amo]`
 
@@ -330,7 +326,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_RTU_STACK_DEPTH` | `16` | short-stack depth per context |
 | `VX_CFG_RTU_RECIP_DSP_SEED` | `1 if $VIVADO else 0` | inv_d reciprocal backend: 0 = LUT Newton-Raphson, 1 = BRAM seed + DSP Newton-Raphson (9 cycles), set by the target like the FPU latencies: 1 on every Vivado build, 0 elsewhere; SimX times either. |
 | `VX_CFG_RTU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map the geometry-PE F32 FMAs/FDIVs onto the hardened vendor FP IP: on for FPGA synth, off for ASIC/sim (mirrors VX_CFG_FPU_USE_DSP). |
-| `VX_CFG_RTU_FDIV_LATENCY` | `28 if $VIVADO else (15 if $QUARTUS else 17)` | RTU divide latency. Unlike the flexible-latency soft FMA, VX_fdiv_unit has a FIXED depth per backend, so this is BACKEND-keyed like VX_CFG_FMA_LATENCY — NOT FPU-type keyed like VX_CFG_FDIV_LATENCY (which would hand the RTL divider the DPI/FPNEW model's 15/16 that the RTU never uses). Vendor xil_fdiv=28 on Vivado, altera=15 on Quartus, soft VX_fdiv_unit_rtl F32=17 in sim/ASIC. Matches VX_fdiv_unit's own USE_VENDOR_IP = USE_DSP(=RTU_USE_DSP) && (VIVADO\|\|QUARTUS). |
+| `VX_CFG_RTU_FDIV_LATENCY` | `28 if $VIVADO else (15 if $QUARTUS else 17)` | RTU divide latency. Unlike the flexible-latency soft FMA, VX_fdiv_unit has a FIXED depth per backend, so this is BACKEND-keyed like VX_CFG_FMA_LATENCY, not keyed on the FPU type. Vendor xil_fdiv=28 on Vivado, altera=15 on Quartus, soft VX_fdiv_unit_rtl F32=17 in sim/ASIC. Matches VX_fdiv_unit's own USE_VENDOR_IP = USE_DSP(=RTU_USE_DSP) && (VIVADO\|\|QUARTUS). |
 | `VX_CFG_RTU_NUM_SLOTS` | `$VX_CFG_SOCKET_SIZE / $VX_CFG_NUM_RTU_CORES` | Slot pool: traversals in flight. The fill engine claims a slot for a staged trace (staging holds one per warp of every core the RTU serves), and the slot frees when the trace's terminal record is written. Every core the RTU serves (CORES_PER_RTU = SOCKET_SIZE / NUM_RTU_CORES) shares the pool; the expression below is one slot per such core. |
 | `VX_CFG_RTU_TRACE_DEPTH` | `4` | Open traces a warp may hold at once, each in a staging entry of the warp's own. |
 | `VX_CFG_RTU_MERGE_DEPTH` | `0` | RTU MSHR file: distinct node fetches the traversal front end may keep in flight, and the table that merges duplicate ones. Near the BVH root every context wants the same node, so one entry can serve many. 0 disables merging (per-context tags — one request per context per fetch). |

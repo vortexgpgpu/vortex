@@ -1031,6 +1031,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
       instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
+      instr->set_macro_op(); // TFU micro-ops (FdivUopGen)
       break;
     case 0x20: // FCVT.S.D, FCVT.S.H
     case 0x21: // FCVT.D.S, FCVT.D.H
@@ -1071,6 +1072,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
+      instr->set_macro_op(); // TFU micro-ops (FdivUopGen)
       break;
     case 0x50: // FLE.S, FLT.S, FEQ.S
     case 0x51: // FLE.D, FLT.D, FEQ.D

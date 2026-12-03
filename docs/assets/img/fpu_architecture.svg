@@ -88,8 +88,8 @@
   <text x="36" y="288" class="tb">Native backend — VX_fpu_std / VX_fpu_dsp</text>
 
   <rect x="40" y="304" width="1320" height="56" rx="6" class="unit"/>
-  <text x="200" y="326" class="ts">core = op_type[3:2] — 00 FMA · 01 DIV / SQRT · 10 CVT · 11 NCP;   F2F (1101) is steered to CVT</text>
-  <text x="200" y="346" class="tt">one request is in exactly one core; the four cores run independently and in parallel</text>
+  <text x="200" y="326" class="ts">core = op_type — 0xxx FMA · 10xx CVT · 11xx NCP;   F2F (1101) is steered to CVT</text>
+  <text x="200" y="346" class="tt">one request is in exactly one core; the three cores run independently and in parallel</text>
 
   <path d="M 830 236 L 830 264" class="flowb"/>
   <text x="840" y="256" class="lbl">STD or DSP selected</text>
@@ -115,23 +115,15 @@
   <text x="52" y="690" class="tt">separate datapaths: F32 is the hot path</text>
   <text x="52" y="708" class="tt">latency 8 (F32 build) / 12 (F64 build)</text>
 
-  <!-- DIVSQRT -->
-  <rect x="376" y="396" width="316" height="330" rx="6" class="unit"/>
-  <text x="388" y="418" class="tb">DIV / SQRT core</text>
-  <text x="388" y="438" class="ts">DIV, SQRT</text>
-  <rect x="388" y="450" width="292" height="40" rx="4" class="box"/>
-  <text x="398" y="468" class="ts">VX_pe_serializer</text>
-  <text x="398" y="483" class="tt">STD: one shared · DSP: one per operation</text>
-  <rect x="388" y="502" width="292" height="92" rx="4" class="pe"/>
-  <text x="398" y="522" class="t">STD: VX_fdivsqrt_unit</text>
-  <text x="398" y="542" class="ts">one iterator for both operations</text>
-  <text x="398" y="562" class="t">DSP: VX_fdiv_unit + VX_fsqrt_unit</text>
-  <text x="398" y="582" class="ts">vendor IP in FLEN-32 FPGA builds, else soft</text>
-  <rect x="388" y="606" width="292" height="56" rx="4" class="box"/>
-  <text x="398" y="626" class="ts">the unit packs and NaN-boxes at the</text>
-  <text x="398" y="642" class="ts">active format; no result mux</text>
-  <text x="388" y="690" class="tt">merged datapath: sized for the widest format</text>
-  <text x="388" y="708" class="tt">latency 17 (F32 build) / 32 (F64 build)</text>
+  <!-- DIV / SQRT: expanded before the FPU -->
+  <rect x="376" y="396" width="316" height="330" rx="6" class="grp"/>
+  <text x="388" y="418" class="tb">no DIV / SQRT core</text>
+  <text x="388" y="438" class="ts">DIV, SQRT (op_type 01xx) never reach the FPU</text>
+  <text x="388" y="470" class="ts">VX_uop_sequencer expands each into</text>
+  <text x="388" y="486" class="ts">TFU micro-ops (reciprocal, reciprocal</text>
+  <text x="388" y="502" class="ts">square root) plus ordinary FPU operations</text>
+  <text x="388" y="518" class="ts">(FMUL, F2F, FSGNJX, FSUB)</text>
+  <text x="388" y="690" class="tt">every FPU core is a fixed-latency pipeline</text>
 
   <!-- CVT -->
   <rect x="712" y="396" width="316" height="330" rx="6" class="unit"/>
@@ -170,16 +162,14 @@
   <text x="1060" y="708" class="tt">latency 2</text>
 
   <path d="M 198 360 L 198 396" class="flow"/>
-  <path d="M 534 360 L 534 396" class="flow"/>
   <path d="M 870 360 L 870 396" class="flow"/>
   <path d="M 1204 360 L 1204 396" class="flow"/>
 
   <rect x="40" y="756" width="1320" height="52" rx="6" class="unit"/>
-  <text x="236" y="778" class="ts">VX_stream_arb over the four cores → {per-lane result, fflags, has_fflags, tag}</text>
+  <text x="236" y="778" class="ts">VX_stream_arb over the three cores → {per-lane result, fflags, has_fflags, tag}</text>
   <text x="236" y="796" class="tt">each core merges fflags over its active lanes; responses leave in completion order, the tag restores the instruction</text>
 
   <path d="M 198 726 L 198 756" class="flow"/>
-  <path d="M 534 726 L 534 756" class="flow"/>
   <path d="M 870 726 L 870 756" class="flow"/>
   <path d="M 1204 726 L 1204 756" class="flow"/>
 

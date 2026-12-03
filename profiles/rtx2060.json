@@ -31,8 +31,6 @@
     "VX_CFG_EXT_RASTER_ENABLE": true,
     "VX_CFG_EXT_OM_ENABLE": true,
     "VX_CFG_EXT_RTU_ENABLE": true,
-    "VX_CFG_FDIV_PE_RATIO": 4,
-    "VX_CFG_FSQRT_PE_RATIO": 4,
     "VX_CFG_FCVT_PE_RATIO": 4,
     "VX_CFG_FMA64_PE_RATIO": 16,
     "VX_CFG_EXT_LDST_WIDE_ENABLE": true
@@ -67,7 +65,7 @@
     "NUM_CORES, NUM_WARPS, NUM_THREADS, ISSUE_WIDTH, FETCH_WIDTH": "30 SMs (1920 CUDA cores), 32 resident warps per SM (1024 threads, compute capability 7.5), 4 processing blocks each with its own scheduler and L0 instruction cache (NVIDIA Turing architecture whitepaper)",
     "NUM_ALU_LANES, NUM_FPU_LANES, NUM_LSU_LANES": "TU10x SM processing block: 16 FP32 cores, 16 INT32 cores, 4 LD/ST units, 4 SFUs and 2 tensor cores (Turing whitepaper, Figure 4). One Vortex ALU/FPU/LSU block per processing block with the part's INT32, FP32 and LD/ST lanes. FP64 FMAs run on their own F64 FMA PE (FMA64_PE_RATIO)",
     "FMA64_PE_RATIO": "FP64 FMA at 1/32 of the FP32 rate: 2 FP64 cores per SM (CUDA C++ Programming Guide, arithmetic instruction throughput, compute capability 7.5). A block keeps at least one PE, so 16 FPU lanes / 16 = 1 F64 FMA PE per block: 1/16 of FP32, twice the part's FP64 rate",
-    "FDIV_PE_RATIO, FSQRT_PE_RATIO, FCVT_PE_RATIO": "16 results per clock per SM, 4 per processing block: FP32 reciprocal and reciprocal square root, on which division and square root are built, and the 32-bit type conversions (CUDA C++ Programming Guide, compute capability 7.5); 16 FPU lanes / 4",
+    "FCVT_PE_RATIO": "16 results per clock per SM, 4 per processing block: the 32-bit type conversions (CUDA C++ Programming Guide, compute capability 7.5); 16 FPU lanes / 4",
     "DCACHE_SIZE, DCACHE_NUM_WAYS, DCACHE_NUM_BANKS": "96 KB L1/shared per SM (Turing whitepaper): 6 ways over power-of-two sets, the whole pool as in the other profiles (the driver gives a kernel the L1 its shared memory leaves). 64 B per clock of L1 data per SM, 16 LD/ST units x 4 B (Jia et al., T4, Table 3.2: 58.8 B/cycle/SM measured): 2 banks of the 32 B dcache word",
     "LMEM_SIZE, LMEM_LOG_SIZE": "64 KB maximum shared memory per SM (CUDA Programming Guide, compute capability 7.5)",
     "LMEM_NUM_BANKS": "128 B per clock per SM: 32 banks of 4 B on the part (CUDA C++ Programming Guide, shared memory). Vortex banks are XLEN wide (8 B), so 16 banks carry the same bytes per clock",

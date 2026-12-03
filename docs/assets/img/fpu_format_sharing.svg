@@ -86,31 +86,16 @@
   <text x="36" y="680" class="ts">stage.</text>
   <text x="36" y="714" class="tt">no F32 → F64 → F32 path: no double rounding</text>
 
-  <!-- ══════════ DIVSQRT ══════════ -->
+  <!-- ══════════ DIV / SQRT ══════════ -->
   <rect x="366" y="254" width="326" height="480" class="grp"/>
-  <text x="378" y="278" class="tb">DIV / SQRT — merged</text>
-  <text x="378" y="298" class="tt">one iterator at the widest format</text>
+  <text x="378" y="278" class="tb">DIV / SQRT — not in the FPU</text>
+  <text x="378" y="298" class="tt">expanded by the uop sequencer</text>
 
-  <rect x="386" y="318" width="288" height="40" rx="6" class="box"/>
-  <text x="530" y="343" class="ts" text-anchor="middle">unpack at the active format</text>
-  <rect x="386" y="378" width="288" height="90" rx="6" class="f64"/>
-  <text x="530" y="402" class="t" text-anchor="middle">radix-2 carry-save recurrence</text>
-  <text x="530" y="424" class="ts" text-anchor="middle">significand left-justified into 53 bits</text>
-  <text x="530" y="442" class="ts" text-anchor="middle">28 stages, two steps per stage</text>
-  <rect x="386" y="488" width="288" height="52" rx="6" class="box"/>
-  <text x="530" y="510" class="ts" text-anchor="middle">convert, normalize, round once at</text>
-  <text x="530" y="526" class="ts" text-anchor="middle">the active precision</text>
-  <path d="M 530 358 L 530 378" class="flow"/>
-  <path d="M 530 468 L 530 488" class="flow"/>
-
-  <text x="378" y="572" class="ts">The iterator dominates the area and the</text>
-  <text x="378" y="588" class="ts">traffic is rare, so one datapath serves</text>
-  <text x="378" y="604" class="ts">both formats.</text>
-  <text x="378" y="632" class="ts">The pipeline is fixed-depth: in an F64</text>
-  <text x="378" y="648" class="ts">build an F32 divide also takes 32 cycles.</text>
-  <text x="378" y="676" class="ts">The exponent is tracked in the active</text>
-  <text x="378" y="692" class="ts">format's frame, so F32 overflows and</text>
-  <text x="378" y="708" class="ts">underflows at the F32 boundary.</text>
+  <text x="378" y="342" class="ts">FDIV and FSQRT, F32 and F64, become TFU</text>
+  <text x="378" y="358" class="ts">micro-ops (reciprocal, reciprocal square</text>
+  <text x="378" y="374" class="ts">root) plus FMA, CVT and NCP operations,</text>
+  <text x="378" y="390" class="ts">so the format sharing is that of the</text>
+  <text x="378" y="406" class="ts">cores they run on.</text>
 
   <!-- ══════════ CVT ══════════ -->
   <rect x="708" y="254" width="326" height="480" class="grp"/>

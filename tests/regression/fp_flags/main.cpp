@@ -203,7 +203,7 @@ int main(int argc, char** argv) {
   uint32_t xlen = VX_ISA_ARCH(isa);
 
   auto tests = cases(S_QNAN, S_SNAN, S_NSNAN, S_ONE, S_NONE, S_TWO, 0);
-  tests.push_back({FF_OP_OVERLAP_FMA, 0, 0, 0x150109, 0x09});
+  tests.push_back({FF_OP_OVERLAP_FMA, 0, 0, 0x150115, 0x15});
   // RNE rounds 1.0 + 1.5*2^-24 up to 1.0+ulp; the younger csrw frm (RTZ) would round it down.
   tests.push_back({FF_OP_FRM_WAR, 0, 0, 0x3f800001, 0x01});
   auto ct = fcvt_wu_cases(xlen, 0);

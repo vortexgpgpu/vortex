@@ -139,6 +139,15 @@ tests:
 # check: model_parity — SimX vs rtlsim, same app/args/configs on both drivers
 # ---------------------------------------------------------------------------
 
+# FDIV/FSQRT as TFU micro-ops (VX_uop_fdiv): every register aliasing of the
+# sequences, on one TFU lane (4 threads) and two (16 threads).
+- id: parity-fdiv-tfu
+  check: model_parity
+  via: blackbox
+  app: fdiv_tfu
+  args: -n1024
+  shape:
+    threads: [4, 16]
 # Streaming stores into a lazy-fetch write-back L2: store misses allocate
 # through the bank loopback instead of a memory fill.
 - id: parity-vecadd-lazy-l2
@@ -445,14 +454,6 @@ tests:
   app: madmax
   args: -n16
   configs: -DVX_CFG_NUM_WARPS=4 -DVX_CFG_FPU_QUEUE_SIZE=8
-# Division and square root at a quarter rate, as the GPU profiles set them.
-# The F64 FMA rate needs XLEN 64, which the parity gate does not run.
-- id: parity-raycast-fdiv4
-  check: model_parity
-  via: blackbox
-  app: raycast
-  args: -w16 -h12
-  configs: -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4
 # Matrix fragment loads and stores: SimX and RTL expand and time them alike,
 # with the wide loads and stores sharing the expander.
 - id: parity-ldst-matrix

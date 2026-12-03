@@ -13,8 +13,7 @@
 
 // Single-lane pipelined FDIV (pure RTL, single-function).
 //
-// Specialization of VX_fdivsqrt_unit with the SQRT path removed: the same
-// non-restoring radix-2 carry-save NR recurrence, sized for the widest
+// A non-restoring radix-2 carry-save NR recurrence, sized for the widest
 // supported format (SUPER = F64 when FLEN>=64, else F32). Only the front
 // (unpack) and back (extract/round/pack) stages are format-aware:
 //   - operands are unpacked at their active format (F32/F64) and the

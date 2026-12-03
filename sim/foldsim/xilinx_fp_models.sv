@@ -122,27 +122,6 @@ module xil_fdiv (
     .q({m_axis_result_tvalid, m_axis_result_tdata, m_axis_result_tuser}));
 endmodule
 
-module xil_fsqrt (
-  input  wire        aclk,
-  input  wire        aclken,
-  input  wire        s_axis_a_tvalid,
-  input  wire [31:0] s_axis_a_tdata,
-  output wire        m_axis_result_tvalid,
-  output wire [31:0] m_axis_result_tdata,
-  output wire [0:0]  m_axis_result_tuser   // invalid
-);
-  import xilinx_fp_model_pkg::*;
-  logic [63:0] r;
-  logic [4:0] f;
-  always @(*) begin
-    dpi_fsqrt(1'b1, 0, box(ftz_in(s_axis_a_tdata)), 3'b000, r, f);
-  end
-  xilinx_fp_model_pipe #(.LATENCY(28), .D(1 + 32 + 1)) pipe (
-    .aclk(aclk), .aclken(aclken),
-    .d({s_axis_a_tvalid, ftz_out(r[31:0]), f[4]}),
-    .q({m_axis_result_tvalid, m_axis_result_tdata, m_axis_result_tuser}));
-endmodule
-
 module xil_fmul (
   input  wire        aclk,
   input  wire        aclken,

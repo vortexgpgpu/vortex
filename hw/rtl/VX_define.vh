@@ -150,6 +150,13 @@
     `endif
 `endif
 
+// FDIV/FSQRT are TFU micro-ops (VX_uop_fdiv)
+`ifdef VX_CFG_EXT_F_ENABLE
+    `ifndef VX_CFG_EXT_TFU_ENABLE
+        `error "VX_CFG_EXT_F_ENABLE requires VX_CFG_EXT_TFU_ENABLE"
+    `endif
+`endif
+
 `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
     `ifndef VX_CFG_EXT_F_ENABLE
         `error "VX_CFG_EXT_ZFHMIN_ENABLE requires VX_CFG_EXT_F_ENABLE"

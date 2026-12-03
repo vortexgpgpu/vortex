@@ -16,18 +16,19 @@ ray-tracing unit reuses the FPU's FMA and divider leaf units
 ## 1. What does it do
 
 The FPU executes every F, D and Zfhmin instruction with IEEE-754 results and
-`fflags`. It is four independent per-class cores (fused multiply-add,
-divide/square root, conversion, non-computational) behind one front end per
-issue slot; a long divide does not block an add, and results leave in
-completion order, identified by a tag. 
+`fflags`. It is three independent per-class cores (fused multiply-add,
+conversion, non-computational) behind one front end per issue slot, and
+results leave in completion order, identified by a tag. Division and square
+root have no core: the uop sequencer expands them into TFU and FPU micro-ops
+(DIV / SQRT in §3.4), so every core is a fixed-latency pipeline.
 
 The TFU computes `rcp`, `rsqrt`, `ex2`, `lg2`, `sinpi`, `cospi` and `tanh` in
 FP32 by table lookup and a quadratic polynomial, in 7 cycles, within the
 bounds of §7. It is a processing element of the SFU, so it runs beside the
 FPU; it ignores `frm` and never writes `fflags`. It exists for kernels that need fast approximations
 rather than correctly rounded results, such as softmax and the activations
-`vx_tfu.h` composes (sigmoid, SiLU, GELU); the FPU's `fdiv`/`fsqrt` remain the correctly
-rounded operations.
+`vx_tfu.h` composes (sigmoid, SiLU, GELU). `fdiv` and `fsqrt` also run on
+it, through that expansion.
 
 ![FPU and TFU in the core](../assets/img/fpu_system.svg)
 
@@ -119,8 +120,8 @@ them.
 | `0001` | `MUL` | FMA | float | 0 | rounding |
 | `0010` | `MADD` | FMA | float | subtract the addend | rounding |
 | `0011` | `NMADD` | FMA | float | subtract the addend | rounding |
-| `0100` | `DIV` | DIV/SQRT | float | 0 | rounding |
-| `0101` | `SQRT` | DIV/SQRT | float | 0 | rounding |
+| `0100` | `DIV` | expanded (§3.4) | float | 0 | rounding |
+| `0101` | `SQRT` | expanded (§3.4) | float | 0 | rounding |
 | `1000` / `1001` | `F2I` / `F2U` | CVT | integer width / float | 0 | rounding |
 | `1010` / `1011` | `I2F` / `U2F` | CVT | float / integer width | 0 | rounding |
 | `1100` | `CMP` | NCP | float | 0 | `LE` 0, `LT` 1, `EQ` 2 |
@@ -152,18 +153,16 @@ serializer owns, so back-pressure stalls a whole core together.
 as `FMA_PE_RATIO`, every FMA PE holds `fma32` and `fma64` (default);
 otherwise the backend adds an F64 FMA core of `fma64`-only PEs behind its own
 serializer, steered by `dst_fmt`, and the F32 pool drops its `fma64`s. F64
-divide, square root and conversion stay on the merged units of their classes.
-In `VX_fpu_std`, `FSQRT_PE_RATIO` must equal `FDIV_PE_RATIO`. `VX_fpu_fpnew`
-accepts only ratio 1.
+conversion stays on the merged unit of its class. `VX_fpu_fpnew` accepts only
+ratio 1.
 
 ![Format sharing](../assets/img/fpu_format_sharing.svg)
 
 **Formats.** The active format comes from `dst_fmt`, never the operand width. Every unit
 NaN-boxes F32 results and reads an unboxed F32 operand as the canonical quiet
-NaN (the STD and DSP FMA and div/sqrt inputs through `fp_unbox_s` /
-`fp_unbox_fmt` in `VX_fpu_pkg`; FPnew through a wrapper in front of the PULP
-divider). Only the FMA keeps separate F32 and F64 datapaths (§4.3); DIV/SQRT,
-CVT and NCP each use one unit sized for the widest format (§4.5).
+NaN (the STD and DSP FMA inputs through `fp_unbox_s` / `fp_unbox_fmt` in
+`VX_fpu_pkg`). Only the FMA keeps separate F32 and F64 datapaths (§4.3); CVT
+and NCP each use one unit sized for the widest format (§4.5).
 
 **FMA.** ![FMA pipeline](../assets/img/fpu_fma_pipeline.svg)
 [`VX_fma_unit_rtl.sv`](../../hw/rtl/fpu/VX_fma_unit_rtl.sv) is one parametric
@@ -188,24 +187,16 @@ multiplier style follows `USE_DSP`, the width and the MUL depth (§4.7).
 = finite operands, no flags) are 1 in the FPU; the RTU uses
 `SUBNORM_ENABLE = 0`.
 
-**DIV / SQRT.** [`VX_fdivsqrt_unit.sv`](../../hw/rtl/fpu/VX_fdivsqrt_unit.sv)
-is a carry-save non-restoring radix-2 recurrence sized for the widest format:
-
-| stage | cycles | work |
-|---|---|---|
-| PRE | 1 | unpack at the active format, left-justify |
-| INI | 1 | initial remainder and divisor, or partial root |
-| SRT | 13 (`FLEN 32`), 28 (`FLEN 64`) | two steps per stage |
-| CONV | 1 | carry-save to binary |
-| NRM | 1 | normalize, round once at the active precision, pack, box |
-
-Latency is 17 or 32 and asserted. In an `FLEN 64` build an F32 divide takes
-32 cycles, rounding once at 24 bits in the F32 exponent frame (no double
-rounding). `VX_fpu_std` uses this merged unit behind one serializer;
-`VX_fpu_dsp` uses the single-function [`VX_fdiv_unit_rtl`](../../hw/rtl/fpu/VX_fdiv_unit_rtl.sv)
-and [`VX_fsqrt_unit_rtl`](../../hw/rtl/fpu/VX_fsqrt_unit_rtl.sv), each with its
-serializer and skid buffer, under an inner switch and arbiter, so their
-latencies are independent.
+**DIV / SQRT.** `FDIV` and `FSQRT` are not FPU operations. Decode still
+emits `DIV` and `SQRT`, and the uop sequencer
+([`VX_uop_fdiv.sv`](../../hw/rtl/core/VX_uop_fdiv.sv)) expands each into a TFU
+reciprocal or reciprocal square root and ordinary FPU operations (`FMUL`,
+`FSUB`, `FSGNJX`, `F2F`) that write only `rd`. Results are within 2 ulp (3 when
+`rd` is `rs1`, more for divisors beyond 2^126), not correctly rounded, and raise only the flags of the FPU
+micro-ops (no DZ). The divider leaf unit stays for the ray-tracing unit:
+[`VX_fdiv_unit`](../../hw/rtl/fpu/VX_fdiv_unit.sv) selects the vendor operator
+or [`VX_fdiv_unit_rtl.sv`](../../hw/rtl/fpu/VX_fdiv_unit_rtl.sv), with latency
+`VX_CFG_RTU_FDIV_LATENCY`.
 
 **CVT.** [`VX_fcvt_unit.sv`](../../hw/rtl/fpu/VX_fcvt_unit.sv) unpacks to one
 canonical value sized to the widest format and rounds and packs through one
@@ -221,7 +212,7 @@ split from the leading-zero count.
 injection, min/max, compares, classify and moves in one `FLEN`-wide unit;
 its `XLEN`-wide result feeds integer registers for compare and classify.
 
-**Vendor operators.** `VX_fma_unit`, `VX_fdiv_unit` and `VX_fsqrt_unit` select
+**Vendor operators.** `VX_fma_unit` and `VX_fdiv_unit` (the RTU's divider) select
 the FPGA vendor operator when `USE_DSP ∧ SUBNORM_ENABLE = 0 ∧ FLEN = 32 ∧
 (Vivado ∨ Quartus)` (the DSP backend sets `SUBNORM_ENABLE = 0` on those flows),
 else the soft core. A vendor operator rounds to nearest even only (`frm`
@@ -252,15 +243,15 @@ instructions interleave, so a per-block accumulator would mix warps.
 
 ### 4.1 Per-class cores that finish out of order
 
-- **Problem:** FP latencies range from 2 cycles (NCP) to 32 (an F64 divide).
+- **Problem:** FP latencies range from 2 cycles (NCP) to 12 (an F64 FMA).
   One in-order pipeline would hold every result behind the slowest one ahead
   of it.
 - **Mechanism:** the request switch (③, §3.3) sends each operation to its
   class's core (④, §3.4); the response arbiter (⑤, §3.5) takes results as
   they finish and the tag (②, ⑥) restores their header.
-- **Gain:** an FMA issued just after an F32 divide commits after
-  `FMA_LATENCY + 1` = 9 cycles (STD, F32) instead of waiting for the divide's
-  18, from the latencies in §4.12. Not measured on a benchmark.
+- **Gain:** a compare issued just after an FMA commits after
+  `FNCP_LATENCY + 1` = 3 cycles instead of waiting for the FMA's 9 (STD, F32),
+  from the latencies in §4.12. Not measured on a benchmark.
 - **Cost:** a tag store, a response arbiter and one skid register per core.
 
 ### 4.2 Only a tag travels through the cores
@@ -299,7 +290,7 @@ instructions interleave, so a per-block accumulator would mix warps.
 ### 4.4 Fewer processing elements per class (`*_PE_RATIO`)
 
 - **Problem:** a full set of lanes per class is idle most of the time for
-  the rare classes (divide, square root, conversion).
+  the rare classes (conversion, non-computational).
 - **Mechanism:** each core's `VX_pe_serializer` (④, §3.4) builds
   `NUM_LANES / ratio` PEs and feeds them in batches.
 - **Gain:** PE count of the class ÷ ratio; area not measured per ratio (the
@@ -311,23 +302,21 @@ instructions interleave, so a per-block accumulator would mix warps.
 
 ### 4.5 One unit for all formats in the rare classes
 
-- **Problem:** separate F32 and F64 divide, conversion and compare units
-  would double the area of classes that run rarely.
-- **Mechanism:** DIV/SQRT, CVT and NCP (④) are each sized for the widest
-  format and round once at the active precision
-  ([`VX_fdivsqrt_unit.sv`](../../hw/rtl/fpu/VX_fdivsqrt_unit.sv),
-  [`VX_fcvt_unit.sv`](../../hw/rtl/fpu/VX_fcvt_unit.sv),
-  [`VX_fncp_unit.sv`](../../hw/rtl/fpu/VX_fncp_unit.sv)). In the divider the
-  radix-2 iterator dominates the area, and in the converter one canonical
-  value serves every format pair.
-- **Gain:** one iterator, one conversion tree and one compare unit per PE
-  instead of one per format; area not measured.
-- **Cost:** in an `FLEN 64` build an F32 divide or square root takes 32
-  cycles instead of 17 (§4.12).
+- **Problem:** separate F32 and F64 conversion and compare units would
+  double the area of classes that run rarely.
+- **Mechanism:** CVT and NCP (④) are each sized for the widest format and
+  round once at the active precision
+  ([`VX_fcvt_unit.sv`](../../hw/rtl/fpu/VX_fcvt_unit.sv),
+  [`VX_fncp_unit.sv`](../../hw/rtl/fpu/VX_fncp_unit.sv)); in the converter
+  one canonical value serves every format pair.
+- **Gain:** one conversion tree and one compare unit per PE instead of one
+  per format; area not measured.
+- **Cost:** none in latency: CVT and NCP latencies do not depend on the
+  format.
 
 ### 4.6 FPGA vendor operators
 
-- **Problem:** soft FMA, divide and square-root cores use many LUTs on FPGA.
+- **Problem:** a soft FMA core uses many LUTs on FPGA.
 - **Mechanism:** the `DSP` backend (§2.2) selects the Xilinx or Altera
   floating-point operator for an `FLEN = 32` build (④, "Vendor operators" in
   §3.4).
@@ -389,7 +378,7 @@ instructions interleave, so a per-block accumulator would mix warps.
 - **Gain:** the `tfu` `fpga_gate` entry uses 1 BRAM, 3 DSPs and 2,030 LUTs
   at 317.9 MHz against a 300 MHz target
   (`ci/baselines/synthesis/xilinx/tfu.json`, recorded 2026-11-14). An FP32
-  `rcp` takes 7 cycles against 17 for an F32 `fdiv` (§4.12).
+  `rcp` takes 7 cycles against 8 for an F32 FMA (§4.12).
 - **Cost:** approximate results within the §7.8 bounds; no flags, no
   rounding modes.
 
@@ -414,14 +403,17 @@ instructions interleave, so a per-block accumulator would mix warps.
 
 FPU latencies in cycles (`VX_config.toml` `[fpu]`; "F64" = D enabled):
 
-| backend | `FMA` | `FDIV` | `FSQRT` |
-|---|---|---|---|
-| STD, F32 / F64 | 8 / 12 | 17 / 32 | 17 / 32 |
-| DSP, simulation, F32 / F64 | 8 / 12 | 17 / 32 | 17 / 32 |
-| DSP, Vivado, F32 / F64 | 16 | 28 / 32 | 28 / 32 |
-| DSP, Quartus, F32 / F64 | 4 | 15 / 32 | 10 / 32 |
-| DPI, F32 / F64 | 8 / 12 | 17 / 32 | 17 / 32 |
-| FPNEW | 8 / 12 | 16 | 16 |
+| backend | `FMA` |
+|---|---|
+| STD, F32 / F64 | 8 / 12 |
+| DSP, simulation, F32 / F64 | 8 / 12 |
+| DSP, Vivado | 16 |
+| DSP, Quartus | 4 |
+| DPI, F32 / F64 | 8 / 12 |
+| FPNEW | 8 / 12 |
+
+`FDIV` and `FSQRT` take the latency of their micro-op chain (DIV / SQRT in
+§3.4): a TFU `rcp` or `rsqrt`, then dependent FPU operations.
 
 `FNCP_LATENCY` 2, `FCVT_LATENCY` 5 (+1 at `XLEN = 64`). A result reaches
 commit at latency + 1 + (`B` − 1); each core accepts one request per `B`
@@ -463,16 +455,16 @@ the Beacon all-features configuration.
 | `VX_CFG_NUM_FPU_BLOCKS` | `ISSUE_WIDTH` | request paths |
 | `VX_CFG_NUM_FPU_LANES` | `SIMD_WIDTH` | lanes per request |
 | `VX_CFG_FPU_QUEUE_SIZE` | `FMA_LATENCY + 2` | tag-store depth |
-| `VX_CFG_F{MA,DIV,SQRT,CVT,NCP}_PE_RATIO` | 1 | lanes per PE |
+| `VX_CFG_F{MA,CVT,NCP}_PE_RATIO` | 1 | lanes per PE |
 | `VX_CFG_FMA64_PE_RATIO` | 1 | lanes per F64 FMA PE |
-| `VX_CFG_F{MA,DIV,SQRT}_LATENCY` | §4 | per backend and flow |
+| `VX_CFG_FMA_LATENCY` | §4 | per backend and flow |
 | `VX_CFG_FNCP_LATENCY`, `VX_CFG_FCVT_LATENCY` | 2, 5 | |
-| `VX_CFG_EXT_TFU_ENABLE` | false | TFU |
-| `VX_CFG_NUM_TFU_LANES` | 1 | TFU PEs per SFU block |
+| `VX_CFG_EXT_TFU_ENABLE` | `EXT_F_ENABLE` | TFU; FDIV/FSQRT need it |
+| `VX_CFG_NUM_TFU_LANES` | one per 8 FMA lanes | TFU PEs per SFU block |
 
 | check | where | covers |
 |---|---|---|
-| leaf units | `hw-fpu` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `make -C hw/unittest run-fpu`) | `fma`, `fdiv`, `fsqrt`, `fcvt`, `fdivsqrt` bit-exact with flags against soft-float, all rounding modes, default and area-reduced configs, F32↔F16 |
+| leaf units | `hw-fpu` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `make -C hw/unittest run-fpu`) | `fma`, `fdiv`, `fcvt` bit-exact with flags against soft-float, all rounding modes, default and area-reduced configs, F32↔F16 |
 | backends end to end | `isa-32f-dsp`, `isa-64d-dsp-fma64`, `isa-32f-std`, `isa-64f-std`, `isa-64d-std` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml)) | rtlsim with the DSP or STD backend on `rv32uf`, `rv64uf`, `rv64ud` |
 | ISA conformance | other `riscv` lanes | decode, front end, writeback (arithmetic from DPI) |
 | NaN handling | `fp_flags-{1,std,dsp}` ([`isa/fp_flags.yaml`](../../ci/testcases/isa/fp_flags.yaml)) | sign injection, min/max, compare on NaNs, every backend |

@@ -1,5 +1,6 @@
 #include "common.h"
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <string.h>
 #include <unistd.h>
@@ -144,7 +145,14 @@ int main(int argc, char *argv[]) {
   compute_reference(h_ref.data(), size);
 
   for (uint32_t i = 0; i < h_ref.size(); ++i) {
-    if (memcmp(&h_C[i].f, &h_ref[i].f, sizeof(float)) != 0 || h_C[i].i != h_ref[i].i) {
+#ifdef MIXFU_DIV
+    // FDIV and FSQRT are approximations (within a few ulp), and the loop chains
+    // them, so the float result matches the exact host reference only closely.
+    bool f_ok = std::fabs(h_C[i].f - h_ref[i].f) <= 1e-5f * std::fabs(h_ref[i].f);
+#else
+    bool f_ok = memcmp(&h_C[i].f, &h_ref[i].f, sizeof(float)) == 0;
+#endif
+    if (!f_ok || h_C[i].i != h_ref[i].i) {
       if (errors < 3) {
         printf("*** error: [%d] expected=(%f, 0x%x), actual=(%f, 0x%x)\n", i,
                h_ref[i].f, h_ref[i].i, h_C[i].f, h_C[i].i);
