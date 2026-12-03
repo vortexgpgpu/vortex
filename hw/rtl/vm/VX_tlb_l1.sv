@@ -95,6 +95,10 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire               install_valid;
     tlb_entry_t        install_entry;
     wire               install_evict;
+    // A null translation (an unbound sparse page) is never installed here:
+    // the miss station replays it, and the MMU tears the access down. The
+    // held match vectors take the same installs as the array.
+    wire               cam_install = install_valid && !install_entry.flags[TLB_FLAG_N];
 
     VX_tlb_cam #(
         .NUM_REQS  (NUM_REQS),
@@ -116,13 +120,13 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         `UNUSED_PIN (lookup_ppn_raw),
         `UNUSED_PIN (lookup_level),
         .access_hit    (access_hit),
-        .install_valid (install_valid && !install_entry.flags[TLB_FLAG_N]),
+        .install_valid (cam_install),
         .install_entry (install_entry),
         .install_evict (install_evict),
         .install_victim(install_victim),
         .flush         (flush)
     );
-    assign install_fire = install_valid;
+    assign install_fire = cam_install;
     assign install_data = install_entry;
 `ifndef PERF_ENABLE
     `UNUSED_VAR (install_evict)
@@ -228,7 +232,7 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             perf_reads  <= perf_reads  + PERF_CTR_BITS'(n_hits) + PERF_CTR_BITS'(miss_ev);
             perf_hits   <= perf_hits   + PERF_CTR_BITS'(n_hits);
             perf_misses <= perf_misses + PERF_CTR_BITS'(miss_ev);
-            if (install_valid && install_evict) begin
+            if (cam_install && install_evict) begin
                 perf_evicts <= perf_evicts + PERF_CTR_BITS'(1);
             end
             if (tlb_bus_if.req_valid && tlb_bus_if.req_ready) begin
