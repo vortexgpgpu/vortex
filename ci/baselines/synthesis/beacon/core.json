@@ -172,6 +172,105 @@
       "watch_levels": 8
     }
   },
+  "core_ldst": {
+    "clock_mhz": 300,
+    "config_hash": "ca6370266f3bb84b",
+    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE",
+    "dut": "core",
+    "result": {
+      "bram": 39.0,
+      "build_time_s": 45,
+      "deep_endpoints": 1519,
+      "deepest_paths": [
+        "15  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/inflight[2] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/req_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d[29]",
+        "15  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/inflight[2] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/req_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d[30]",
+        "15  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/inflight[2] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/req_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d[31]",
+        "15  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/inflight[2] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/req_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d[32]",
+        "15  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/inflight[2] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/req_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d[33]",
+        "15  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/inflight[2] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/req_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d[34]",
+        "15  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/lsu_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[1551] -> core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw.req_queue/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r.d[822]",
+        "15  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/lsu_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[1551] -> core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw.req_queue/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r.d[823]",
+        "15  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/lsu_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[1551] -> core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw.req_queue/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r.d[824]",
+        "15  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/lsu_dispatch/g_blocks_0.buf_out/g_eb2.stream_buffer/g_buffer.data_out_r[1551] -> core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw.req_queue/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r.d[825]"
+      ],
+      "dsp": 97,
+      "endpoints": 92883,
+      "env": {
+        "beacon": "beacon 4060e3af4",
+        "circt": "CIRCT 90c5fd313",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 32
+      },
+      "ff": 140290,
+      "fix_levels": 12,
+      "interfaces": {
+        "core.dcache_bus_if_0_rsp_ready": 1,
+        "core.dcache_bus_if_1_rsp_ready": 1,
+        "core.dcache_bus_if_2_rsp_ready": 1,
+        "core.dcache_bus_if_3_rsp_ready": 1,
+        "core.icache_bus_if_0_rsp_ready": 1,
+        "core.kmu_bus_if_ready": 1
+      },
+      "lut": 127384,
+      "lutram": 6860,
+      "max_levels": 15,
+      "pred_fmax_mhz": 275.2,
+      "risk_endpoints": 12,
+      "tied_bits": 2,
+      "tied_ports": [
+        {
+          "bits": 1,
+          "port": "core.core_id",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.dcache_path_drained",
+          "width": 1
+        }
+      ],
+      "units": {
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/alu_block/alu_int/rsp_buf/g_eb1_pipe_buffer/g_register_g_pipe_regs_*_pipe_register": 13,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/alu_block/muldiv_unit/g_multiplier_*_multiplier/pipe_reg": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/alu_block/muldiv_unit/serial_div/g_lanes_*_div_lane": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/alu_block/pe_switch/rsp_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg2": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg4": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg5": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg_out": 13,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/fpu_dsp/rsp_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/g_coalescing_mem_coalescer/req_ibuf/allocator": 12,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue": 15,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 13,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/rsp_buf/g_eb2_stream_buffer": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/wctl_reg": 14,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/ibuffer/g_bufs_*_g_uop_uop_sequencer": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue/g_depth_n_dp_ram": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue/pending_size": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard/g_fu_goingfull_*_fu_pending": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/decode": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/decompressor": 14,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/decompressor/buffer_ram": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/decompressor/rsp_buffer_ram": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/req_buf/g_eb2_stream_buffer": 15,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/g_warps_*_warp_ctx": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/sched_buf/g_eb2_stream_buffer": 9,
+        "core/mem_unit/lmem_unit/g_data_store_*_bank/g_single_port_lmem_store": 9,
+        "core/scheduler": 10,
+        "core/scheduler/cta_dispatcher": 11,
+        "core/scheduler/warp_shared_unit": 11,
+        "core/scheduler/warp_shared_unit/bar_unit": 9
+      },
+      "uram": 0,
+      "watch_endpoints": 8918,
+      "watch_levels": 8
+    }
+  },
   "lmem": {
     "clock_mhz": 300,
     "config_hash": "968b5f4a8657420f",

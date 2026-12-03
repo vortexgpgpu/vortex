@@ -53,7 +53,7 @@ it serves as the RTL oracle for cycle-parity debugging.
   functional kernel can instead synchronize every `SIMX_QUANTUM` cycles
   (see [simobject.md](../simobject.md)).
 - **`SimEventLink<Msg>`** — a one-way, typed control-plane link (barrier
-  arrive/resume, FWD arm/done, doorbells): both ends are declared members,
+  arrive/resume, draw kicks, doorbells): both ends are declared members,
   the receiver binds a member-function handler, elaboration wires
   sender→receiver with `bind()`. `send(msg, delay >= 1)` is non-refusable
   and invokes the handler in the receiving unit's domain, in canonical

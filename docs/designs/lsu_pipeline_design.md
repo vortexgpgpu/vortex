@@ -183,6 +183,12 @@ This separates the **memory-level** start and end of a response, which the
 scheduler reports per request, from the **instruction-level** start and end
 the writeback sees.
 
+The slot is taken per block, not per warp, so the slice relies on the dispatch
+path's packet-contiguity contract (see
+[microarchitecture.md](microarchitecture.md#vortex-pipelinedatapath)): an
+instruction's packets reach the block back to back, and a first packet arriving
+while another instruction is open is a protocol error the slice asserts on.
+
 ### 3.5 The tag
 
 Everything the response side needs rides in the request tag:

@@ -222,6 +222,7 @@ static op_string_t op_string(const Instr &instr) {
         case 0x002: return {"URET", ""};
         case 0x102: return {"SRET", ""};
         case 0x302: return {"MRET", ""};
+        case 0x105: return {"WFI", ""};
         default:
           std::abort();
         }
@@ -900,7 +901,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         if (imm12 == VX_CSR_FRM || imm12 == VX_CSR_FCSR) {
           fcsr_regs |= Instr::FCSR_FRM;
         }
-        if (imm12 == VX_CSR_MSTATUS || imm12 == VX_CSR_MTVEC || imm12 == VX_CSR_MEPC) {
+        if (imm12 == VX_CSR_MSTATUS || imm12 == VX_CSR_MTVEC || imm12 == VX_CSR_MEPC
+         || imm12 == VX_CSR_MCAUSE) {
           fcsr_regs |= Instr::TRAP_CSRS;
         }
         instr->set_fcsr_use(fcsr_regs, csr_write ? fcsr_regs : 0);
@@ -1318,7 +1320,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       // sees a single fragment, submitted on the last beat.
       if ((omArgs.export_mask & 0x3) == 0x3) {
         instr->set_macro_op();
-        instr->set_wstall(true);
       }
     } break;
 #endif
@@ -1361,7 +1362,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_args(args);
         if (args.count > 1) {                      // windowed (RTU) -> macro-op
           instr->set_macro_op();
-          instr->set_wstall(true);
         }
       } break;
       case 3: { // GETW — GP twin of GETWF: read `count` contiguous integer slots.
@@ -1374,7 +1374,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_args(args);
         if (args.count > 1) {                      // windowed (RTU) -> macro-op
           instr->set_macro_op();
-          instr->set_wstall(true);
         }
       } break;
       default:
@@ -1415,8 +1414,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         // WAIT owns the block: it suspends its warp until a record lands and it
         // retires with the status. That is what keeps the warp from fetching past
         // a WAIT whose response has not arrived, so TRACE does not have to hold
-        // the warp until the traversal answers — it is released at burst end like
-        // any other macro-op.
+        // the warp until the traversal answers — the RTU releases it once the
+        // burst has handed over the ray.
         instr->set_wstall(true);
       } break;
       default:

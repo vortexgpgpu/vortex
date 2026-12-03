@@ -73,7 +73,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     // every non-source lane from the active lanes' operands. Source lanes keep
     // the per-lane sentinel written under the full mask. Lanes 0 and 3 are the
     // sources of the two gathers.
-    auto pm_ptr = reinterpret_cast<uint32_t*>(arg->pm_addr) + (wid * threads_per_warp + tid) * 2;
+    auto pm_ptr = reinterpret_cast<uint32_t *>(arg->pm_addr) + (wid * threads_per_warp + tid) * 3;
     size_t full_mask  = vx_active_threads();
     size_t upper_mask = 0;
     for (uint32_t base = 0; base < threads_per_warp; base += VX_CFG_SIMD_WIDTH) {
@@ -106,4 +106,12 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
         : "t0", "t1", "t2", "x30", "x31", "memory");
     pm_ptr[0] = (uint32_t)r0;
     pm_ptr[1] = (uint32_t)r3;
+    // Whether this lane's ALU packet held an active lane: the lanes of an
+    // all-masked packet are unspecified.
+    const uint32_t alu_lanes = (VX_CFG_NUM_ALU_LANES < threads_per_warp) ? VX_CFG_NUM_ALU_LANES : threads_per_warp;
+    const uint32_t pkt_base = (tid / alu_lanes) * alu_lanes;
+    uint64_t pkt_mask = 0;
+    for (uint32_t l = pkt_base; l < pkt_base + alu_lanes; ++l)
+      pkt_mask |= uint64_t(1) << l;
+    pm_ptr[2] = ((uint64_t(upper_mask) & pkt_mask) != 0);
 }

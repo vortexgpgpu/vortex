@@ -96,28 +96,47 @@ public:
 	SimPortOutArray<LsuRsp> TcuRspOut;
 #endif
 
-	// Per block: requests toward its lmem switch, and the switch's one-entry
-	// response buffer.
-	SimPortOutArray<LsuReq> mem_req_out;
-	SimPortInArray<LsuRsp> mem_rsp_in;
+  // Per block: the lanes of a request toward the data cache and toward
+  // local memory, each into its own lmem switch output buffer, and the
+  // switch's one-entry response buffer.
+  SimPortOutArray<LsuReq> dc_req_out;
+  SimPortOutArray<LsuReq> lmem_req_out;
+  SimPortInArray<LsuRsp> mem_rsp_in;
 
-	// Returns true when all LSU blocks have no in-flight requests.
+  // The drained level, sent whenever it changes.
+  SimPortOut<bool> drained_out;
+
+  // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
 
 	void on_reset();
 	void on_tick();
 	bool busy() const;
 
-private:
+  // The core's load and store perf counters; kept across resets.
+  struct PerfStats {
+    uint64_t loads = 0;
+    uint64_t stores = 0;
+    uint64_t load_latency = 0;
+  };
+  const PerfStats &perf_stats() const { return perf_; }
 
-	void compute_addrs(uint32_t b, instr_trace_t* trace);
+private:
+  PerfStats perf_;
+
+  void compute_addrs(uint32_t b, instr_trace_t* trace);
 
 	// Per-cycle handlers.
 	void process_response_step(uint32_t b);
 	void process_request_step(uint32_t b);
 	void send_fence_token(uint32_t b);
 
-	// Drain Inputs[b] into req_queue.
+  // Whether the switch output buffers the lanes of a request address can
+  // take it this cycle, and the request's split into them.
+  bool req_ready(uint32_t b, bool to_dc, bool to_lmem);
+  void send_req(uint32_t b, const LsuReq &req);
+
+  // Drain Inputs[b] into req_queue.
 	void ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held);
 
   struct mem_addr_size_t {
@@ -222,6 +241,9 @@ private:
 	void arbitrate_results(uint32_t b);
 
 	uint64_t pending_loads_;
+
+  // The level last sent on drained_out.
+  bool drained_sent_;
 };
 
 }

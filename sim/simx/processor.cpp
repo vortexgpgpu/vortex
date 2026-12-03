@@ -15,6 +15,10 @@
 #include "processor_impl.h"
 #include "core.h"
 #include "scheduler.h"
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+#include "launch_merge.h"
+#include "raster_core.h"
+#endif
 #include <VX_types.h>
 #ifdef VX_CFG_EXT_RTU_ENABLE
 #include "rtu_raylog.h"
@@ -93,14 +97,37 @@ ProcessorImpl::ProcessorImpl()
 
   // Launch bus: a registered, credit-gated lane from the KMU to each core's
   // dispatcher; CTAs cross into the core's domain through the slice, and
-  // admission credits return to the KMU through a slice of their own.
+  // admission credits return to the KMU through a slice of their own. With a
+  // rasterizer, the cluster's raster engine is a second launch master: its
+  // fragment launches merge with the KMU's ahead of the dispatcher.
   constexpr uint32_t cores_per_cluster = NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
   for (uint32_t i = 0; i < total_cores; ++i) {
     snprintf(sname, 100, "kmu-lane%d", i);
     auto slice = RegSlice<kmu_req_t>::Create(sname, 1);
     auto* core = clusters_.at(i / cores_per_cluster)->get_core(i % cores_per_cluster);
+    auto *dispatcher = core->scheduler().cta_dispatcher();
     kmu_->bus_out.at(i).bind(&slice->In);
-    slice->Out.bind(&core->scheduler().cta_dispatcher()->bus_in);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    auto *raster = clusters_.at(i / cores_per_cluster)->raster_core().get();
+    snprintf(sname, 100, "raster-lane%d", i);
+    RegSlice<kmu_req_t>::Ptr rslice;
+    {
+      SimPlatform::DomainScope raster_scope(raster);
+      rslice = RegSlice<kmu_req_t>::Create(sname, 1);
+    }
+    raster->launch_out.at(i % cores_per_cluster).bind(&rslice->In);
+    snprintf(sname, 100, "launch-merge%d", i);
+    LaunchMerge::Ptr merge;
+    {
+      SimPlatform::DomainScope core_scope(core);
+      merge = LaunchMerge::Create(sname);
+    }
+    slice->Out.bind(&merge->kmu_in);
+    rslice->Out.bind(&merge->master_in);
+    merge->launch_out.bind(&dispatcher->bus_in);
+    // latency 0: the merge is created after the core that sends the credit
+    dispatcher->credit_out.bind(&merge->credit_in);
+#endif
     snprintf(sname, 100, "kmu-credit%d", i);
     RegSlice<uint8_t>::Ptr cslice;
     {
@@ -109,8 +136,14 @@ ProcessorImpl::ProcessorImpl()
       SimPlatform::DomainScope core_scope(core);
       cslice = RegSlice<uint8_t>::Create(sname, 1);
     }
-    core->scheduler().cta_dispatcher()->credit_out.bind(&cslice->In);
     cslice->Out.bind(&kmu_->credit_in.at(i));
+    // latency 0: the credit slice is created after its sender
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    merge->credit_out.bind(&cslice->In);
+#else
+    slice->Out.bind(&dispatcher->bus_in);
+    dispatcher->credit_out.bind(&cslice->In);
+#endif
   }
 
   // create L3 cache; when L3 is enabled it is the LLC, otherwise it is a

@@ -88,6 +88,19 @@ run-fpu:
 	$(MAKE) -C fdivsqrt_unit run FLEN=64 LATENCY=32
 	$(MAKE) -C fdivsqrt_unit clean
 
+# CTA dispatch, its warp lane records checked: compute launches, then compute
+# and lane-payload launches interleaved and back to back at 16 threads (a
+# 15-stage thread-index pipeline), from a generic launch master, on one launch
+# lane and on two.
+run-cta-dispatcher:
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
+	$(MAKE) -C cta_dispatcher clean
+
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:
 	$(MAKE) -C tfu_unit run

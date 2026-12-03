@@ -55,9 +55,6 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
                   ibf_data.op_args, ibf_data.bytesel, ibf_data.fu_lock, ibf_data.fu_unlock})
     `UNUSED_VAR ({stg_data.wid, stg_data.cta_id, stg_data.op_type, stg_data.op_args, stg_data.bytesel,
                   stg_data.fu_lock, stg_data.fu_unlock})
-`ifdef EXT_LDST_ANY_ENABLE
-    `UNUSED_VAR ({ibf_data.issue_yield, stg_data.issue_yield})
-`endif
 `ifndef SIMULATION
     `UNUSED_VAR ({wid, stg_data.uuid, stg_data.tmask, stg_data.PC, wb_PC, wb_tmask, wb_uuid})
 `endif

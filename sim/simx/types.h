@@ -1239,33 +1239,104 @@ struct GbarArrive {
   uint32_t core_id;
 };
 
+// A resolved branch, from the ALU to the scheduler, which applies its PC
+// redirect or trap and releases the warp.
+struct BranchCtl {
+  enum Op : uint8_t { RELEASE,
+                      JUMP,
+                      MISALIGNED,
+                      ECALL,
+                      EBREAK,
+                      MRET,
+                      ILLEGAL };
+  uint32_t wid = 0;
+  Op op = RELEASE;
+  // JUMP and MISALIGNED: the target.
+  Word target = 0;
+  // The traps: the PC of the branch.
+  Word trap_pc = 0;
+  // MISALIGNED and ILLEGAL: the instruction.
+  uint32_t code = 0;
+};
+
+// A per-warp level, sent whenever it changes.
+struct WarpLevel {
+  uint32_t wid;
+  bool     value;
+};
+
+// A write of a per-warp CSR the warp scheduler holds (mscratch, mstatus, mepc,
+// mcause), from the CSR unit as it fires; the scheduler takes it the next
+// cycle. The trap-CSR scoreboard entry orders it before a trap or MRET.
+struct SchedCsrWrite {
+  uint32_t wid = 0;
+  uint32_t addr = 0;
+  Word value = 0;
+};
+
+// A barrier op of the SFU's warp-control unit, registered into the barrier
+// unit, which applies it the cycle after the op read the barrier's phase.
+struct BarReq {
+  enum Op : uint8_t { ARRIVE,
+                      WAIT,
+                      ATTACH };
+  Op op = ARRIVE;
+  uint32_t bar_id = 0;
+  // ARRIVE: the arrival count; WAIT: the phase awaited; ATTACH: the pending
+  // transactions.
+  uint32_t arg = 0;
+  uint32_t wid = 0;
+  // ARRIVE: the warp waits for the barrier's release.
+  bool is_sync = false;
+};
+
 struct GbarResume {
   uint32_t bar_id;
 };
 
-// A resolved warp-control op, registered from the SFU to the scheduler: the
-// warp is released, or deactivated when it disabled all its threads.
-struct WarpCtl {
+// The exception flags an FP result raised, from the FPU to the warp's fcsr in
+// the CSR unit as the result leaves the unit.
+struct FpuCsrWrite {
   uint32_t wid;
-  bool     exit;
+  uint32_t fflags;
 };
 
-// Fragment-work-distributor control messages, carried on raster-core <-> core
-// event links.
-struct FwdArm {
-  Word    frag_entry;
-  Word    frag_param;
-  uint8_t ctx_id;     // the draw's launch context
+// A resolved warp-control op, registered from the SFU to the scheduler, which
+// applies it to the warp's state: the warp is released, takes its next thread
+// mask and divergence-stack update, retires when it disabled all its threads,
+// or spawns warps and waits for them to launch.
+struct WarpCtl {
+  enum Op : uint8_t { RELEASE,
+                      EXIT,
+                      TMC,
+                      SPLIT,
+                      JOIN,
+                      WSPAWN };
+  uint32_t wid = 0;
+  Op op = RELEASE;
+  // TMC and SPLIT: the warp's next thread mask.
+  ThreadMask tmask;
+  // SPLIT: whether both sides have lanes, pushing the reconvergence entry.
+  bool divergent = false;
+  // SPLIT: the else side's PC; WSPAWN: the spawned warps' PC.
+  Word pc = 0;
+  // JOIN: the stack depth its SPLIT returned.
+  uint32_t stack_ptr = 0;
+  // WSPAWN: the warp count, the spawning warp included.
+  uint32_t num_warps = 0;
+
+  WarpCtl() = default;
+  WarpCtl(uint32_t wid, Op op)
+      : wid(wid)
+      , op(op) {}
 };
 
 // The draw kick from the KMU to a cluster's raster engine: a grid-less launch
-// is a draw, and its fragment launches belong to the draw's context.
+// is a draw, and its fragment launches belong to the draw's context and start
+// at the program image base, as a CTA does.
 struct FrameKick {
   uint8_t ctx_id;
-};
-
-struct FwdDone {
-  uint32_t core_id;
+  uint64_t startup_pc;
 };
 
 ///////////////////////////////////////////////////////////////////////////////

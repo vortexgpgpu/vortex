@@ -13,10 +13,11 @@
 
 #pragma once
 
+#include "VX_types.h"
+#include "types.h"
+#include <array>
 #include <cstdint>
 #include <vector>
-#include "types.h"
-#include "VX_types.h"
 
 namespace vortex {
 
@@ -36,6 +37,13 @@ struct kmu_req_t {
   // Launch identity: bumped on every start(), so consecutive launches of the
   // same kernel are still distinct contexts.
   uint8_t  ctx_id;
+  // A launch that supplies its lanes' launch words: each lane of its one warp
+  // starts with its word in place of a computed thread index. The header sets
+  // has_lane_payload and is followed by a payload beat, a message of its own
+  // with payload_beat set, which carries the words.
+  bool has_lane_payload;
+  bool payload_beat;
+  std::array<uint32_t, VX_CFG_NUM_THREADS> lane_payload;
 };
 
 // Kernel Management Unit. Holds the in-flight kernel descriptor, walks the
@@ -79,11 +87,6 @@ public:
   bool launch_delegated() const {
     return !(grid_dim_[0] && grid_dim_[1] && grid_dim_[2]);
   }
-
-  // Program image base PC (KMU STARTUP_ADDR) — where every warp begins
-  // executing (__vx_cta_entry). Persists across reset; the Fragment Work
-  // Distributor reuses it as the launch PC for injected fragment warps.
-  uint64_t startup_pc() const { return PC_; }
 
 protected:
   void on_reset();
