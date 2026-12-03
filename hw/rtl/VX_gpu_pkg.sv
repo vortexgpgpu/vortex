@@ -148,7 +148,13 @@ package VX_gpu_pkg;
     localparam XREG_0      = 0;
     localparam XREG_1      = 1;
     localparam XREG_2      = 2;
-    localparam NUM_XREGS   = 3;
+    // With FFLAGS_ACCRUE, an FP instruction that accrues fflags writes XREG_ACC
+    // instead of XREG_0: a per-warp count of accruals in flight, which a reader
+    // of XREG_ACC waits on to drain.
+    localparam FFLAGS_ACCRUE = `VX_CFG_FFLAGS_ACCRUE;
+    localparam XREG_ACC    = 3;
+    localparam NUM_XREGS   = 3 + ((FFLAGS_ACCRUE != 0) ? 1 : 0);
+    localparam [NUM_XREGS-1:0] XREG_ACC_MASK = (FFLAGS_ACCRUE != 0) ? (NUM_XREGS'(1) << XREG_ACC) : '0;
 
     localparam DV_STACK_SIZE = `UP(`VX_CFG_NUM_THREADS-1);
     localparam DV_STACK_SIZEW = `LOG2UP(DV_STACK_SIZE);
@@ -768,6 +774,7 @@ package VX_gpu_pkg;
     localparam TRAP_CAUSE_BITS = 4;
 
     localparam DISPATCH_QSIZE = `VX_CFG_DISPATCH_QUEUE_SIZE;
+    localparam DISPATCH_NO_BUBBLE = `VX_CFG_DISPATCH_NO_BUBBLE;
 
     localparam PER_OPC_WARPS = `CDIV(PER_ISSUE_WARPS, `VX_CFG_NUM_OPCS);
     localparam PER_OPC_NW_BITS = `CLOG2(PER_OPC_WARPS);
@@ -813,6 +820,10 @@ package VX_gpu_pkg;
     localparam PER_FETCH_WARPS = `VX_CFG_NUM_WARPS / `VX_CFG_FETCH_WIDTH;
     localparam FETCH_WFS_BITS  = `CLOG2(PER_FETCH_WARPS);
     localparam FETCH_WFS_W     = `UP(FETCH_WFS_BITS);
+
+    // Instructions one fetch returns: an aligned group of FETCH_BLOCK words.
+    localparam FETCH_BLOCK      = `VX_CFG_FETCH_BLOCK;
+    localparam FETCH_BLOCK_BITS = `CLOG2(FETCH_BLOCK);
 
     function automatic logic [NW_WIDTH-1:0] wfs_to_wid(
         input logic [FETCH_WFS_W-1:0] wfs,
@@ -1655,7 +1666,7 @@ package VX_gpu_pkg;
         logic [NCTA_WIDTH-1:0]  cta_id;
         logic [`VX_CFG_NUM_THREADS-1:0] tmask;
         logic [PC_BITS-1:0]     PC;
-        logic [31:0]            instr;
+        logic [FETCH_BLOCK-1:0][31:0] instr;
     `ifdef VX_CFG_EXT_C_ENABLE
         logic                   is_rvc;
     `endif
@@ -2108,7 +2119,7 @@ package VX_gpu_pkg;
     ////////////////////////// Icache Parameters //////////////////////////////
 
     // Word size in bytes
-    localparam ICACHE_WORD_SIZE	    = 4;
+    localparam ICACHE_WORD_SIZE     = 4 * FETCH_BLOCK;
     localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
     // Block size in bytes
@@ -2121,8 +2132,14 @@ package VX_gpu_pkg;
     // Core request tag Id bits: the warp id local to the requesting frontend slice
     localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
 
-    // Core request tag bits as VX_fetch writes them (UUID + warp id).
-    localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_TAG_ID_BITS);
+    // Lines each fetch slice prefetches past its last demand fetch.
+    localparam ICACHE_PF_LINES = `VX_CFG_ICACHE_PF_LINES;
+    // A prefetch's tag carries a bit of its own, which marks its response.
+    localparam ICACHE_PF_BITS  = (ICACHE_PF_LINES != 0) ? 1 : 0;
+
+    // Core request tag bits as VX_fetch writes them (UUID + warp id, and the
+    // prefetch bit with prefetch on).
+    localparam ICACHE_FETCH_TAG_WIDTH = (ICACHE_PF_BITS + UUID_WIDTH + ICACHE_TAG_ID_BITS);
 
     // Core request tag bits on mmu_icache_if (post-flush, pre-MMU). When
     // VM_ENABLE is on, the iMMU widens this by ICACHE_TLB_SOURCE_BITS for
