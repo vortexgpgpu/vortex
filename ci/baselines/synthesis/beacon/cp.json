@@ -1,24 +1,7 @@
 {
   "cp_dma": {
-    "accepted": {
-      "against": "3c6f0a590348f1bf4ccfe67f34b524a76e6bb310",
-      "regressions": [
-        {
-          "after": 2929.0,
-          "before": 1261.0,
-          "kind": "area",
-          "name": "lut"
-        },
-        {
-          "after": 1594.0,
-          "before": 248.0,
-          "kind": "area",
-          "name": "ff"
-        }
-      ]
-    },
     "clock_mhz": 300,
-    "config_hash": "1d3454ebad96b893",
+    "config_hash": "b914ed2f4d0bf802",
     "configs": "",
     "dut": "cp_dma",
     "result": {
@@ -40,7 +23,7 @@
       "dsp": 0,
       "endpoints": 3540,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
@@ -51,40 +34,22 @@
       "lut": 2929,
       "lutram": 0,
       "max_levels": 17,
-      "pred_fmax_mhz": 343.2,
+      "pred_fmax_mhz": 309.8,
       "risk_endpoints": 0,
       "tied_bits": 0,
       "tied_ports": [],
       "units": {
         "<top>": 10,
-        "u_dut": 17,
-        "u_dut/chunk_buf": 8
+        "u_dut": 17
       },
       "uram": 0,
-      "watch_endpoints": 250,
+      "watch_endpoints": 244,
       "watch_levels": 8
     }
   },
   "cp_dma_vm": {
-    "accepted": {
-      "against": "3c6f0a590348f1bf4ccfe67f34b524a76e6bb310",
-      "regressions": [
-        {
-          "after": 2933.0,
-          "before": 1265.0,
-          "kind": "area",
-          "name": "lut"
-        },
-        {
-          "after": 1594.0,
-          "before": 248.0,
-          "kind": "area",
-          "name": "ff"
-        }
-      ]
-    },
     "clock_mhz": 300,
-    "config_hash": "41fc152aa3f4a3be",
+    "config_hash": "24d157c4b68016a1",
     "configs": "-DVX_CFG_VM_ENABLE",
     "dut": "cp_dma",
     "result": {
@@ -106,7 +71,7 @@
       "dsp": 0,
       "endpoints": 3540,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
@@ -117,17 +82,16 @@
       "lut": 2933,
       "lutram": 0,
       "max_levels": 17,
-      "pred_fmax_mhz": 343.2,
+      "pred_fmax_mhz": 309.8,
       "risk_endpoints": 0,
       "tied_bits": 0,
       "tied_ports": [],
       "units": {
         "<top>": 10,
-        "u_dut": 17,
-        "u_dut/chunk_buf": 8
+        "u_dut": 17
       },
       "uram": 0,
-      "watch_endpoints": 250,
+      "watch_endpoints": 244,
       "watch_levels": 8
     }
   }

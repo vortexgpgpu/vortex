@@ -91,8 +91,8 @@ private:
   out_round_t out_round_;
 #ifdef LSU_WIDE_ENABLE
   // A wide load at the input head goes out in two passes of half its lanes,
-  // lane j of the pass on lanes 2j and 2j+1, one word each; wide_view_ is
-  // the current pass.
+  // lane j of the pass on lanes 2j and 2j+1, one word each, as the RTL's
+  // D-cache narrowing sends it; wide_view_ is the current pass.
   bool     wide_active_ = false;
   uint32_t wide_pass_ = 0;
   LsuReq   wide_view_{0};

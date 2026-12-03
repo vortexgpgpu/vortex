@@ -199,6 +199,16 @@
     `define KMU_LANE_PAYLOAD_BITS ((2 * (`VX_RASTER_DIM_BITS - 1) + 4 + `VX_RASTER_PID_BITS) / 4)
 `endif
 
+// Convenience flag: with 64-bit FP registers a wide FP load is one LSU
+// instruction, not a macro-op. Its lane reads its 8 or 16 bytes in one access,
+// the LSU lanes are 16 bytes wide, and one writeback writes its 2 or 4
+// registers, one per GPR bank. Internal derived macro.
+`ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+`ifdef VX_CFG_FLEN_64
+    `define LSU_WIDE_ENABLE
+`endif
+`endif
+
 // Convenience flag: the TCU metadata SRAM is present when any metadata-consuming
 // mode (MX or sparse) is enabled. Internal derived macro — not a VX_CFG_* knob.
 `ifdef VX_CFG_TCU_MX_ENABLE

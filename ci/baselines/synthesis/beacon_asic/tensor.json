@@ -1,25 +1,25 @@
 {
   "tcu": {
     "clock_mhz": 1000,
-    "config_hash": "8c7019c964989df5",
+    "config_hash": "a6c51d8584f9745e",
     "configs": "",
     "dut": "tcu",
     "result": {
-      "build_time_s": 105,
+      "build_time_s": 25,
       "cells": 1306990,
       "endpoints": 43913,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
       "ff": 66554,
-      "fmax_mhz": 913.2,
+      "fmax_mhz": 977.5,
       "macros": 0,
-      "max_stages": 36,
+      "max_stages": 33,
       "overhead_ps": 231,
-      "period_ps": 1095,
+      "period_ps": 1023,
       "stage_ps": 24,
       "tied_bits": 0,
       "tied_ports": []
@@ -27,22 +27,22 @@
   },
   "tensor": {
     "clock_mhz": 1000,
-    "config_hash": "01f9fdb6826efe3c",
+    "config_hash": "2acb7775bc79ccb3",
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tensor",
     "result": {
-      "build_time_s": 80,
-      "cells": 860566,
-      "endpoints": 89362,
+      "build_time_s": 85,
+      "cells": 838075,
+      "endpoints": 89487,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 188305,
+      "ff": 166953,
       "fmax_mhz": 977.5,
-      "macros": 28,
+      "macros": 34,
       "max_stages": 33,
       "overhead_ps": 231,
       "period_ps": 1023,
