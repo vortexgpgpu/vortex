@@ -384,7 +384,7 @@ private:
     w.desc = descriptors_.at(req.desc_slot);
     w.smem_stride = w.desc.smem_stride;
     uint32_t rank = desc_rank(w.desc.meta);
-    __assert(rank >= 1 && rank <= 5, "invalid DXA rank " << rank << " in descriptor slot " << req.desc_slot);
+    VX_ASSERT(rank >= 1 && rank <= 5, "invalid DXA rank " << rank << " in descriptor slot " << req.desc_slot);
 
     enumerate_work_list(w);
     assert(!w.work_list.empty());

@@ -1063,9 +1063,9 @@ private:
       }
       auto &rsp = ch.peek();
       uint32_t p = uint32_t(rsp.tag);
-      __assert((ez_state_ == EzState::ISSUE || ez_state_ == EzState::WAIT) && p < ez_pix_.size() && ez_outstanding_ != 0,
+      VX_ASSERT((ez_state_ == EzState::ISSUE || ez_state_ == EzState::WAIT) && p < ez_pix_.size() && ez_outstanding_ != 0,
                "early-Z depth response for pixel " << p << " with no read outstanding");
-      __assert(rsp.data != nullptr, "early-Z depth response for pixel " << p << " carries no data");
+      VX_ASSERT(rsp.data != nullptr, "early-Z depth response for pixel " << p << " carries no data");
       const EzPixel &px = ez_pix_[p];
       uint32_t stored;
       std::memcpy(&stored, rsp.data->data() + (px.addr & ~kOcacheLineMask), 4);

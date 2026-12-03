@@ -981,7 +981,7 @@ public:
           {
             bool fl = uop_trace->instr_ptr->get_fu_lock();
             bool ful = uop_trace->instr_ptr->get_fu_unlock();
-            __assert(fl || ful || issue_lock_owner_.at(iw) == kLockOpen || issue_lock_owner_.at(iw) == w,
+            VX_ASSERT(fl || ful || issue_lock_owner_.at(iw) == kLockOpen || issue_lock_owner_.at(iw) == w,
                      "continuing uop of a warp that does not hold the issue lock: " << *uop_trace);
             if (fl && !ful) {
               issue_lock_owner_.at(iw) = w;
