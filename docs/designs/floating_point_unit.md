@@ -41,7 +41,11 @@ Four backends implement the same port list. Two are native Vortex RTL and are
 the subject of this document: `VX_fpu_std` (soft RTL) and `VX_fpu_dsp` (soft
 RTL plus FPGA DSP blocks and vendor IP). The other two are
 `VX_fpu_dpi`, a C soft-float model for simulation, and `VX_fpu_fpnew`, the
-third-party CVFPU library.
+third-party CVFPU library. `VX_fpu_dpi` calls its DPI models
+([`dpi_float.cpp`](../../hw/dpi/dpi_float.cpp)) from combinational blocks, each
+enabled by its sub-unit's fire and by the FPU's reset being low, so a random
+initial register value at the first settle cannot call a model for an
+operation nobody issued.
 
 ---
 
