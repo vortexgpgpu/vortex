@@ -21,17 +21,18 @@
 
 using namespace vortex;
 
-// Cycles from an SFU barrier op to its effect in the barrier store: the store
-// is read a cycle before an arrival applies, and with several SFU blocks the
-// request is also registered out of its block. A transaction-barrier
-// completion crosses the completion queue and a register before it applies; a
-// global-barrier release applies as it arrives. A release then reaches the
-// warp scheduler registered.
-static constexpr uint32_t kOpApplyLag    = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 2 : 1;
+// Cycles from a barrier op's arrival on req_in to its effect in the barrier
+// store: req_in registers the op a cycle after it read the store, and with
+// several SFU blocks the request is also registered out of its block. A
+// transaction-barrier completion crosses the completion queue and a register
+// before it applies; a global-barrier release applies as it arrives. A release
+// then reaches the warp scheduler registered.
+static constexpr uint32_t kOpApplyLag    = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
 static constexpr uint32_t kEventApplyLag = 2;
 
 BarrierUnit::BarrierUnit(const SimContext& ctx, const char* name, Core* core, Scheduler* scheduler)
   : SimObject<BarrierUnit>(ctx, name)
+  , req_in(this, 2)
   , unlock_out(this)
   , gbar_send_next_(0)
   , core_(core)
@@ -53,6 +54,18 @@ void BarrierUnit::gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag) {
 
 void BarrierUnit::release(uint32_t wid, uint32_t lag) {
   unlock_out.send(wid, lag + 1);
+}
+
+void BarrierUnit::on_tick() {
+  while (!req_in.empty()) {
+    auto& req = req_in.peek();
+    switch (req.op) {
+    case BarReq::ARRIVE: this->arrive(req.bar_id, req.arg, req.wid, req.is_sync); break;
+    case BarReq::WAIT:   this->wait(req.bar_id, req.arg, req.wid); break;
+    case BarReq::ATTACH: this->event_attach(req.bar_id, req.arg); break;
+    }
+    req_in.pop();
+  }
 }
 
 void BarrierUnit::on_reset() {

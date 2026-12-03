@@ -1265,6 +1265,22 @@ struct WarpLevel {
   bool     value;
 };
 
+// A barrier op of the SFU's warp-control unit, registered into the barrier
+// unit, which applies it the cycle after the op read the barrier's phase.
+struct BarReq {
+  enum Op : uint8_t { ARRIVE,
+                      WAIT,
+                      ATTACH };
+  Op op = ARRIVE;
+  uint32_t bar_id = 0;
+  // ARRIVE: the arrival count; WAIT: the phase awaited; ATTACH: the pending
+  // transactions.
+  uint32_t arg = 0;
+  uint32_t wid = 0;
+  // ARRIVE: the warp waits for the barrier's release.
+  bool is_sync = false;
+};
+
 struct GbarResume {
   uint32_t bar_id;
 };

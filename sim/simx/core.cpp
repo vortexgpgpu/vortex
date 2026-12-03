@@ -366,6 +366,7 @@ public:
     snprintf(sname, 100, "%s-sfu", name.c_str());
     func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_, *scheduler_);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
+    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->bar_req_out.bind(&scheduler_->barrier_unit().req_in);
     simobject_->pending_alm_empty_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->pending_alm_empty_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
@@ -1581,14 +1582,6 @@ void Core::resume(uint32_t wid) {
   impl_->scheduler()->resume(wid);
 }
 
-void Core::barrier_arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar) {
-  impl_->scheduler()->barrier_unit().arrive(bar_id, count, wid, is_sync_bar);
-}
-
-void Core::barrier_wait(uint32_t bar_id, uint32_t phase, uint32_t wid) {
-  impl_->scheduler()->barrier_unit().wait(bar_id, phase, wid);
-}
-
 void Core::global_barrier_resume(uint32_t bar_id) {
   impl_->scheduler()->barrier_unit().global_resume(bar_id);
 }
@@ -1603,10 +1596,6 @@ void Core::on_dxa_bar_release(const uint32_t& raw_bar_id) {
   this->barrier_event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
 }
 #endif
-
-void Core::barrier_event_attach(uint32_t bar_id, uint32_t count) {
-  impl_->scheduler()->barrier_unit().event_attach(bar_id, count);
-}
 
 void Core::barrier_event_release(uint32_t bar_id) {
   impl_->scheduler()->barrier_unit().event_release(bar_id);

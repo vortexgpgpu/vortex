@@ -29,16 +29,17 @@ public:
   ~BarrierUnit();
 
   uint32_t get_phase(uint32_t bar_id) const;
-  void arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar);
-  void wait(uint32_t bar_id, uint32_t phase, uint32_t wid);
   void global_resume(uint32_t bar_id);
-  void event_attach(uint32_t bar_id, uint32_t count = 1);
   void event_release(uint32_t bar_id);
 
+  // barrier ops of the SFU's warp-control unit
+  SimPortIn<BarReq> req_in;
   // warps a local barrier releases, to the core's warp scheduler
   SimPortOut<uint32_t> unlock_out;
 
 protected:
+  void on_tick();
+  bool busy() const { return false; }
   void on_reset();
 
 private:
@@ -50,6 +51,9 @@ private:
   // lag: cycles until the triggering request applies in the barrier store
   void gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag);
   void release(uint32_t wid, uint32_t lag);
+  void arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar);
+  void wait(uint32_t bar_id, uint32_t phase, uint32_t wid);
+  void event_attach(uint32_t bar_id, uint32_t count);
 
   Core*       core_;
   Scheduler*  scheduler_;

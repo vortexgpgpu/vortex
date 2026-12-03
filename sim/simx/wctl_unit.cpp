@@ -158,15 +158,15 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
       if (is_tx_expect) {
         // Pre-register pending transaction event(s); does not advance arrival count.
         uint32_t tx_count = arg2 & 0x7fffffff;
-        core_->barrier_event_attach(bar_id, tx_count);
+        bar_req_out_.send({BarReq::ATTACH, bar_id, tx_count, trace->wid, false}, 1);
       } else if (trace->wb || is_sync_bar) {
-        core_->barrier_arrive(bar_id, arg2, trace->wid, is_sync_bar);
+        bar_req_out_.send({BarReq::ARRIVE, bar_id, arg2, trace->wid, is_sync_bar}, 1);
         if (is_sync_bar) {
           release_warp = false;
         }
       } else {
         // the barrier unit releases the warp once its phase has passed
-        core_->barrier_wait(bar_id, arg2, trace->wid);
+        bar_req_out_.send({BarReq::WAIT, bar_id, arg2, trace->wid, false}, 1);
         release_warp = false;
       }
     }

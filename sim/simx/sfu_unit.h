@@ -59,6 +59,8 @@ public:
   // Resolved warp-control op of a stalled warp, registered toward the
 	// scheduler.
 	SimPortOut<WarpCtl> warp_ctl_out;
+  // Barrier ops, registered into the barrier unit.
+  SimPortOut<BarReq> bar_req_out;
   // The exception flags of FP results, into the warps' fflags.
   SimPortIn<FpuCsrWrite> fflags_in;
   // Per warp, whether only the asking WSYNC is still in flight.

@@ -42,6 +42,7 @@ static constexpr uint32_t kSchedUnlockDelay = 1;
 SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched)
     : FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
     , warp_ctl_out(this)
+    , bar_req_out(this)
     , fflags_in(this, 2 * VX_CFG_NUM_FPU_BLOCKS)
     , pending_alm_empty_in(this, 2 * VX_CFG_NUM_WARPS)
     , sched_unlock_out(this)
@@ -60,7 +61,7 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , rtu_req_out(this)
     , rtu_rsp_in(this)
 #endif
-    , wctl_unit_(new WctlUnit(core, sched))
+    , wctl_unit_(new WctlUnit(sched, bar_req_out))
     , csr_unit_(new CsrUnit(core, sched))
 #ifdef VX_CFG_EXT_DXA_ENABLE
     , dxa_unit_(new DxaUnit(core, dxa_req_out, kBusMergeDelay))

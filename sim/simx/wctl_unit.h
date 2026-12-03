@@ -17,7 +17,6 @@
 
 namespace vortex {
 
-class Core;
 class Scheduler;
 
 // Warp-control sub-unit of the SFU. Handles WctlType ops (TMC, WSPAWN,
@@ -26,9 +25,9 @@ class Scheduler;
 // channels.
 class WctlUnit {
 public:
-  WctlUnit(Core *core, const Scheduler &sched)
-      : core_(core)
-      , sched_(sched) {}
+  WctlUnit(const Scheduler &sched, SimPortOut<BarReq> &bar_req_out)
+      : sched_(sched)
+      , bar_req_out_(bar_req_out) {}
 
   // Execute `trace` and fill `ctl` with the warp-state update the scheduler
   // applies. Returns whether a plain release (RELEASE) is due after the eop
@@ -48,9 +47,9 @@ private:
   // Thread mask a TMC or PRED installs.
   ThreadMask next_tmask(const instr_trace_t* trace) const;
 
-  // The barrier calls; the warp state is read through sched_.
-  Core* core_;
   const Scheduler &sched_;
+  // The SFU's port to the barrier unit.
+  SimPortOut<BarReq> &bar_req_out_;
   uint64_t divergence_ = 0;
 };
 
