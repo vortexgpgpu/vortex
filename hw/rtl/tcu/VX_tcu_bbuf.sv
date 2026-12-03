@@ -241,15 +241,17 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // The slot is reset only by reset and by a setup uop, so a block-major B row
     // can outlive the WGMMA that fetched it, and the kernel launch too. A WGMMA's
     // first uops refetch it, as for K-major below: a WGMMA never reads a B row an
-    // earlier WGMMA or kernel left in the slot.
+    // earlier WGMMA or kernel left in the slot. A block-major hit also needs a
+    // slot filled block-major: a K-major fill holds extracted rows under the
+    // same address key, not the bank row.
     wire bank_row_resident_dense =
-        slot_a_valid_r && !slot_is_sparse_r
+        slot_a_valid_r && !slot_is_sparse_r && !slot_row_major_r
         && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_a_addr_r == fetch_addr_dense)
         && (slot_a_sub_half_r == dense_sub_half);
 
     wire bank_row_resident_sparse =
-        slot_a_valid_r && slot_is_sparse_r
+        slot_a_valid_r && slot_is_sparse_r && !slot_row_major_r
         && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_a_addr_r == fetch_addr_a_sparse)
         && (slot_a_sub_half_r == sp_sub_a)
