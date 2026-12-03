@@ -168,6 +168,10 @@ VX_CFG_FPU_TYPE = "expr: ('STD' if $ASIC else 'DSP') if $SYNTHESIS else ('DPI' i
 VX_CFG_NUM_FPU_LANES = "expr: $VX_CFG_SIMD_WIDTH"
 VX_CFG_NUM_FPU_BLOCKS = "expr: $VX_CFG_ISSUE_WIDTH"
 VX_CFG_FPU_QUEUE_SIZE = "expr: 2 * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_FPU_LANES)"
+# 1: the FPU tag allocator picks the next free tag from registered state, which
+# shortens its path at large FPU_QUEUE_SIZE; FPU cycle behaviour is unchanged.
+# 0: it picks the first free tag after this cycle's release.
+VX_CFG_FPU_TAG_LOOKAHEAD = 0
 # 1: FP instructions accrue FFLAGS without waiting for each other. The scoreboard
 # counts each warp's accruals in flight instead of holding FFLAGS for one, and
 # an FFLAGS/FCSR access waits for the count to drain. 0: a warp has one
