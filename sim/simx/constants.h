@@ -150,7 +150,13 @@ inline constexpr uint32_t ISSUE_WIS_BITS  = log2ceil(PER_ISSUE_WARPS);
 // Frontend slice f owns the warps with wid % VX_CFG_FETCH_WIDTH == f; each has its
 // own warp scheduler, fetch unit, decoder and icache request port.
 inline constexpr uint32_t PER_FETCH_WARPS = VX_CFG_NUM_WARPS / VX_CFG_FETCH_WIDTH;
-inline constexpr uint32_t ICACHE_NUM_REQS = VX_CFG_FETCH_WIDTH;
+// With the fetch L0, the slices share one icache port for their line fills.
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+inline constexpr uint32_t ICACHE_L0_LINES = VX_CFG_ICACHE_L0_LINES;
+#else
+inline constexpr uint32_t ICACHE_L0_LINES = 0;
+#endif
+inline constexpr uint32_t ICACHE_NUM_REQS = (ICACHE_L0_LINES != 0) ? 1 : VX_CFG_FETCH_WIDTH;
 static_assert(VX_CFG_ISSUE_WIDTH != 0 && (VX_CFG_ISSUE_WIDTH & (VX_CFG_ISSUE_WIDTH - 1)) == 0,
               "ISSUE_WIDTH must be a power of two: the RTL takes a warp's issue slice from the low bits of its id");
 static_assert(VX_CFG_FETCH_WIDTH != 0 && (VX_CFG_FETCH_WIDTH & (VX_CFG_FETCH_WIDTH - 1)) == 0

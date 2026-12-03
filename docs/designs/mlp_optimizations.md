@@ -76,6 +76,7 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 | Icache same-line merge | `VX_CFG_ICACHE_READ_MERGE` | 1 (on). No effect with one fetch slice. |
 | CP DMA through the LLC | `VX_CFG_CP_LLC_CLIENT` | 1 (on). Takes effect only when one LLC serves every core. |
 | Per-slice fetch | `VX_CFG_FETCH_WIDTH` | Equal to the issue width (a power of two) |
+| Fetch L0 | `VX_CFG_ICACHE_L0_ENABLE`, `VX_CFG_ICACHE_L0_LINES` | **Off**; 4 lines. Fixed-length fetch only (no C extension). |
 | Miss tracking | `VX_CFG_{DCACHE,L2,L3}_MSHR_SIZE`, `VX_CFG_LSU_PENDING_LIMIT` | Derived from the platform's bandwidth × latency (`VX_CFG_PLATFORM_MEMORY_PEAK_BW`, `VX_CFG_PLATFORM_CLOCK_RATE`, `VX_CFG_PLATFORM_MEMORY_LATENCY`, `VX_CFG_{L1,L2}_LINK_LATENCY`). The stock shapes set no memory latency and resolve to the floors: 16 MSHR entries, an LSU limit of 32 |
 | Non-power-of-two way count | `VX_CFG_{ICACHE,DCACHE,L2,L3}_NUM_WAYS` | 4, 4, 8, 8. Any count; the sets per bank stay a power of two |
 | Stack interleave | `VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` | On |
@@ -117,6 +118,29 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 - rtlsim, issue width 4, 16 warps × 16 threads, FW 1 → 2: sgemm 103,793 → 70,957 cycles (−31.6%), raycast 307,307 → 299,006 (−2.7%).
 - SimX, 4 cores, FW 4 against FW 1: sgemm −29.7% on the rtx5080 profile (-n192) and −40.7% on the a100 profile (-n128).
 - At issue width 1 the split structure moves rtlsim by at most +132 cycles (printf).
+
+### Fetch L0
+
+**Problem.** A warp fetches again only after its instruction is decoded, so each warp waits out the icache round trip (request buffer, icache, response) between two instructions. With few warps per fetch slice nothing hides it, and the round trip, not the operands, bounds issue. Kernels that use many registers per thread leave few warps resident, so they are hit hardest.
+
+**How it works:**
+- Each fetch slice keeps `VX_CFG_ICACHE_L0_LINES` whole icache lines, fully associative and replaced round-robin. A fetch that hits reaches decode the next cycle; a miss asks the icache for the whole line and keeps it.
+- Decode reads only a two-entry registered output buffer, so every handshake into it is registered.
+- Once an instruction is delivered, the L0 delivers the warp's next instruction behind it (a run), into the next line too when the L0 holds it, up to 16. The warp stays locked until the run's last instruction is decoded. Decode drops the instruction behind a stalling one, and the run gives its ibuffer slot back.
+- One prefetch of the next line per slice is in flight at a time, sent in a cycle no fetch misses.
+- The slices share one icache port, round-robin, and the icache has one bank.
+- The icache flush invalidates the L0.
+- SimX models the same structure in `fetch_l0()`.
+
+**Gain** (rtlsim, 1 core, 4 threads):
+
+| app | 4 warps off → on | 2 warps off → on |
+|---|---|---|
+| sgemm -n64 | 787,625 → 540,413 (−31.4%) | 1,569,734 → 923,326 (−41.2%) |
+| sgemv -m512 -n512 | 746,326 → 642,652 (−13.9%) | 1,480,487 → 1,127,469 (−23.8%) |
+| softmax -n64 | 4,850,762 → 3,640,724 (−24.9%) | 9,621,362 → 5,706,496 (−40.7%) |
+| vecadd -n16384 | 348,467 → 267,246 (−23.3%) | 663,834 → 486,621 (−26.7%) |
+| geomean | −23.6% | −33.6% |
 
 ---
 
