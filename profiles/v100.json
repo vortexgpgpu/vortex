@@ -30,7 +30,8 @@
     "VX_CFG_FSQRT_PE_RATIO": 4,
     "VX_CFG_FCVT_PE_RATIO": 4,
     "VX_CFG_FMA64_PE_RATIO": 2,
-    "VX_CFG_DCACHE_NUM_BANKS": 4
+    "VX_CFG_DCACHE_NUM_BANKS": 4,
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -80,6 +81,7 @@
     "FDIV_PE_RATIO, FSQRT_PE_RATIO, FCVT_PE_RATIO": "16 results per clock per SM, 4 per processing block: FP32 reciprocal and reciprocal square root, on which division and square root are built, and the 32-bit type conversions (CUDA C++ Programming Guide, arithmetic instruction throughput); 16 FPU lanes / 4, compute capability 7.0",
     "DCACHE_NUM_BANKS": "128 B per clock of L1 data per SM: 4 banks of the 32 B dcache word. The default (one bank per LSU request channel) gives 8, twice the part (Volta whitepaper: 128 B/clk L1)",
     "LMEM_SIZE, LMEM_LOG_SIZE, DCACHE_SIZE": "96 KB maximum shared memory per SM (CUDA Programming Guide, compute capability 7.0) in a 128 KB window. DCACHE_SIZE keeps the whole 128 KB L1/shared pool: the driver gives a kernel the L1 its shared-memory use leaves, so a kernel without shared memory sees the full pool",
+    "EXT_LDST_WIDE_ENABLE": "128-bit vector loads and stores: SASS LDS.128, LDG.128 and STS.128, present since Fermi; PTX ld/st with a .v4 vector of .f32/.b32 elements, up to 128 bits per access (PTX ISA, ld and st instructions; CUDA C++ Programming Guide, device memory accesses: a naturally aligned 16-byte float4 load or store compiles to one 128-bit instruction). vx_flw.q and vx_fsw.q move four FP32 words per lane; on the 64-bit core a wide load is one 16-byte access per lane and, as LDS.128, needs 16-byte alignment",
     "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies: Jia et al., Dissecting the NVIDIA Volta GPU Architecture via Microbenchmarking (arXiv 1804.06826), Figure 3.2: L1 hit 28, L2 hit 193, L2 miss with a TLB hit 375 cycles",
     "L2_LINK_LATENCY": "65 core cycles each way between an SM and the L2, the SM-to-L2 network, which the L2 bank pipeline (L2_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 193-cycle L2 hit latency in 'reference'",
     "PLATFORM_MEMORY_LATENCY": "88 core cycles of PHY/NoC latency beyond the L2 link, calibrated with ci/profile_check.py so the SimX cold pointer chase gives the 375-cycle global memory latency in 'reference'",

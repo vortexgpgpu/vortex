@@ -52,6 +52,13 @@ public:
   // Byte write enable
   uint8_t dst_bytesel;
 
+#ifdef LSU_WIDE_ENABLE
+  // A wide load writes dst_reg .. dst_reg + dst_cnt - 1: words 0 and 1 of a
+  // lane in dst_data, words 2 and 3 in dst_data_hi, NaN-boxed at writeback.
+  uint32_t dst_cnt;
+  std::vector<uint64_t> dst_data_hi;
+#endif
+
   std::shared_ptr<Instr> instr_ptr;
 
   int  pid;
@@ -95,6 +102,10 @@ public:
      , src_data(NUM_SRC_REGS, RegDataVec(VX_CFG_NUM_THREADS))
     , dst_data(VX_CFG_NUM_THREADS)
     , dst_bytesel(0xFF)
+#ifdef LSU_WIDE_ENABLE
+    , dst_cnt(1)
+    , dst_data_hi(VX_CFG_NUM_THREADS, 0)
+#endif
     , pid(-1)
     , sop(true)
     , eop(true)
@@ -123,6 +134,10 @@ public:
     , src_data(rhs.src_data)
     , dst_data(rhs.dst_data)
     , dst_bytesel(rhs.dst_bytesel)
+#ifdef LSU_WIDE_ENABLE
+    , dst_cnt(rhs.dst_cnt)
+    , dst_data_hi(rhs.dst_data_hi)
+#endif
     , instr_ptr(rhs.instr_ptr)
     , pid(rhs.pid)
     , sop(rhs.sop)

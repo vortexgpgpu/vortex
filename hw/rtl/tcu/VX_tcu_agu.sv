@@ -55,7 +55,7 @@ module VX_tcu_agu import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `STATIC_ASSERT (LSU_CLIENT_TAG_WIDTH >= BATCH_W, ("TCU_LD batch index wider than the LSU client tag"))
 
     // An LSU word holds XLEN/32 metadata words; lane i reads word i.
-    localparam LSU_W32_RATIO = LSU_WORD_SIZE / 4;
+    localparam LSU_W32_RATIO = LSU_MEM_WORD_SIZE / 4;
     localparam LG_W32_RATIO  = (LSU_W32_RATIO > 1) ? $clog2(LSU_W32_RATIO) : 0;
 
     reg                     busy_r, issued_r, done_r;
@@ -138,17 +138,17 @@ module VX_tcu_agu import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // -----------------------------------------------------------------------
     // Request: one warp-wide load of NUM_LANES consecutive 32-bit words.
     // -----------------------------------------------------------------------
-    wire [LSU_ADDR_WIDTH-1:0] base_word_addr = LSU_ADDR_WIDTH'(addr_r >> `CLOG2(LSU_WORD_SIZE));
-    `UNUSED_VAR (addr_r[`CLOG2(LSU_WORD_SIZE)-1:0])
+    wire [LSU_ADDR_WIDTH-1:0] base_word_addr = LSU_ADDR_WIDTH'(addr_r >> `CLOG2(LSU_MEM_WORD_SIZE));
+    `UNUSED_VAR (addr_r[`CLOG2(LSU_MEM_WORD_SIZE)-1:0])
 
 `ifdef VX_CFG_LMEM_ENABLE
     // Equality on the word-address bits above the window: the base is asserted
     // aligned to the capacity, so the prefix compare is exact and needs no end
     // address -- which is not representable when the window ends at the top of
     // the address space.
-    localparam LMEM_WORD_LSB = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_WORD_SIZE);
+    localparam LMEM_WORD_LSB = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_MEM_WORD_SIZE);
     localparam [LSU_ADDR_WIDTH-1:0] LMEM_WORD_BASE =
-        LSU_ADDR_WIDTH'(`VX_CFG_XLEN'(`VX_MEM_LMEM_BASE_ADDR) >> `CLOG2(LSU_WORD_SIZE));
+        LSU_ADDR_WIDTH'(`VX_CFG_XLEN'(`VX_MEM_LMEM_BASE_ADDR) >> `CLOG2(LSU_MEM_WORD_SIZE));
     `STATIC_ASSERT (LSU_ADDR_WIDTH > LMEM_WORD_LSB, ("LMEM window wider than the word address space"))
     wire base_is_local = (base_word_addr[LSU_ADDR_WIDTH-1:LMEM_WORD_LSB]
                        == LMEM_WORD_BASE[LSU_ADDR_WIDTH-1:LMEM_WORD_LSB]);
@@ -170,7 +170,7 @@ module VX_tcu_agu import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         req_data.tag  = LSU_CLIENT_TAG_WIDTH'(req_batch);
         for (int i = 0; i < LSU_LANES; ++i) begin
             req_data.addr[i]   = base_word_addr + (LSU_ADDR_WIDTH'(int'(req_batch) * LSU_LANES + i) >> LG_W32_RATIO);
-            req_data.byteen[i] = {LSU_WORD_SIZE{1'b1}};
+            req_data.byteen[i] = LSU_WORD_SIZE'({LSU_MEM_WORD_SIZE{1'b1}});
             req_data.attr[i]   = req_attr;
         end
     end
@@ -203,7 +203,7 @@ module VX_tcu_agu import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // TCU lane t is LSU lane t % LSU_LANES of batch t / LSU_LANES.
     for (genvar i = 0; i < TCU_BLOCK_CAP; ++i) begin : g_meta_wr
         if (i < NUM_LANES) begin : g_lane
-            wire [LSU_W32_RATIO-1:0][31:0] rsp_w32 = client_if.rsp_data.data[i % LSU_LANES];
+            wire [LSU_W32_RATIO-1:0][31:0] rsp_w32 = client_if.rsp_data.data[i % LSU_LANES][LSU_W32_RATIO*32-1:0];
             assign meta_wr_mask[i] = client_if.rsp_data.mask[i % LSU_LANES]
                                   && (rsp_batch == BATCH_W'(i / LSU_LANES));
             assign meta_wr_data[i] = rsp_w32[i % LSU_W32_RATIO];

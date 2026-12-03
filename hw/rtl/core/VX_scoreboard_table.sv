@@ -41,6 +41,10 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     input wire              wb_eop,
     input wire              wb_wb,
     input wire [NUM_REGS_BITS-1:0] wb_rd,
+`ifdef LSU_WIDE_ENABLE
+    // log2 of the registers a wide load writes from wb_rd
+    input wire [WB_GRP_BITS-1:0] wb_grp,
+`endif
     // wb_rd decoded, shared by every warp's table
     input wire [NUM_REGS-1:0] wb_rd_onehot,
     input wire [NUM_XREGS-1:0] wb_wr_xregs,
@@ -104,12 +108,30 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         end
     end
 
+`ifdef LSU_WIDE_ENABLE
+    // A wide load names rd and the registers after it in its aligned group:
+    // a register is in a group when it matches rd above the group's low bits.
+    function automatic logic [1:0] grp_low(input logic [WB_GRP_BITS-1:0] grp);
+        return (grp == 2) ? 2'b11 : ((grp == 1) ? 2'b01 : 2'b00);
+    endfunction
+    wire [1:0] ibf_grp_low = grp_low(bytesel_grp(ibf_data.bytesel));
+    wire [1:0] stg_grp_low = grp_low(bytesel_grp(stg_data.bytesel));
+    wire [1:0] wb_grp_low  = grp_low(wb_grp);
+    wire [3:0] stg_rd_grp = {{2{stg_grp_low[1]}}, stg_grp_low[0], 1'b1};
+    wire [NUM_REGS-1:0] stg_rd_mask = NUM_REGS'(stg_rd_grp) << stg_data.rd;
+    `UNUSED_VAR (stg_opd_mask[0])
+`endif
+
     always @(*) begin
         inuse_regs_n  = wb_inuse_regs;
         inuse_xregs_n = wb_inuse_xregs;
         if (staging_fire) begin
             if (stg_data.wb) begin
+            `ifdef LSU_WIDE_ENABLE
+                inuse_regs_n |= stg_rd_mask; // reserve rd and its group
+            `else
                 inuse_regs_n |= stg_opd_mask[0]; // reserve rd
+            `endif
             end
             inuse_xregs_n |= stg_data.wr_xregs; // reserve special regs
         end
@@ -136,12 +158,47 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     // masks against the whole released set.
     wire wb_release = writeback_fire && wb_wb;
     wire [NUM_OPDS-1:0] ibf_opd_busy, stg_opd_busy;
+`ifdef LSU_WIDE_ENABLE
+    // An operand is busy when a register of its group (a wide load's rd: its
+    // aligned group; any other operand: itself) is in use and this cycle's
+    // writeback, whose own group is aligned too, does not release it. Both
+    // groups lie in one aligned nibble of registers, so the register file is
+    // read a nibble at a time and only the low two bits are matched per
+    // register, as deep as one register's check.
+    localparam NIB_BITS = NUM_REGS_BITS - 2;
+    wire [NUM_REGS/4-1:0][3:0] inuse_nibs = inuse_regs;
+    function automatic logic low_match(input logic [1:0] a, input logic [1:0] b, input logic [1:0] low);
+        return ((a ^ b) & ~low) == '0;
+    endfunction
+    function automatic logic nib_busy(input logic [3:0] nib, input logic [1:0] r_lo, input logic [1:0] low,
+                                      input logic release_nib, input logic [1:0] wb_lo, input logic [1:0] wb_low);
+        logic any = 1'b0;
+        for (integer k = 0; k < 4; ++k) begin
+            any |= low_match(2'(k), r_lo, low) && nib[k]
+                && ~(release_nib && low_match(2'(k), wb_lo, wb_low));
+        end
+        return any;
+    endfunction
+    for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_opd_busy
+        wire [NIB_BITS-1:0] ibf_nib = ibf_opds[i][NUM_REGS_BITS-1:2];
+        wire [NIB_BITS-1:0] stg_nib = stg_opds[i][NUM_REGS_BITS-1:2];
+        wire [1:0] ibf_low = (i == 0) ? ibf_grp_low : 2'b00;
+        wire [1:0] stg_low = (i == 0) ? stg_grp_low : 2'b00;
+        wire ibf_release = wb_release && (ibf_nib == wb_rd[NUM_REGS_BITS-1:2]);
+        wire stg_release = wb_release && (stg_nib == wb_rd[NUM_REGS_BITS-1:2]);
+        assign ibf_opd_busy[i] = ibf_used_rs[i] && nib_busy(inuse_nibs[ibf_nib], ibf_opds[i][1:0], ibf_low,
+                                                            ibf_release, wb_rd[1:0], wb_grp_low);
+        assign stg_opd_busy[i] = stg_used_rs[i] && nib_busy(inuse_nibs[stg_nib], stg_opds[i][1:0], stg_low,
+                                                            stg_release, wb_rd[1:0], wb_grp_low);
+    end
+`else
     for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_opd_busy
         assign ibf_opd_busy[i] = ibf_used_rs[i] && inuse_regs[ibf_opds[i]]
                               && ~(wb_release && (wb_rd == ibf_opds[i]));
         assign stg_opd_busy[i] = stg_used_rs[i] && inuse_regs[stg_opds[i]]
                               && ~(wb_release && (wb_rd == stg_opds[i]));
     end
+`endif
     wire ibf_busy  = | ibf_opd_busy;
     wire stg_busy  = | stg_opd_busy;
     wire ibf_xbusy = | (wb_inuse_xregs & ibf_xregs_mask);
@@ -151,9 +208,17 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     // successor sees that reservation only through a register it names,
     // and a lone staging instr always names its own rd.
     wire [NUM_OPDS-1:0] ibf_reads_rd;
+`ifdef LSU_WIDE_ENABLE
+    // an operand of the ibuffer instr overlaps the staged instr's rd group
+    for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_ibf_reads_rd
+        wire [1:0] low = (i == 0) ? (ibf_grp_low | stg_grp_low) : stg_grp_low;
+        assign ibf_reads_rd[i] = ibf_used_rs[i] && (((ibf_opds[i] ^ stg_opds[0]) & ~NUM_REGS_BITS'(low)) == '0);
+    end
+`else
     for (genvar i = 0; i < NUM_OPDS; ++i) begin : g_ibf_reads_rd
         assign ibf_reads_rd[i] = ibf_used_rs[i] && (ibf_opds[i] == stg_opds[0]);
     end
+`endif
     wire stg_rsv_rd = stg_data.wb;
     wire ibf_rsv    = (stg_rsv_rd && (| ibf_reads_rd))
                    || (| (stg_data.wr_xregs & ibf_xregs_mask));

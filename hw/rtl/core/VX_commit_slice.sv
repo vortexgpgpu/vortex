@@ -125,7 +125,7 @@ module VX_commit_slice import VX_gpu_pkg::*; #(
 
     // Writeback
 
-    wire [XLENB_W-1:0] bytesel_size = commit_arb_if.data.bytesel[BYTESEL_BITS-1 -: XLENB_W];
+    wire [XLENB_W-1:0] bytesel_size = commit_arb_if.data.bytesel[XLENB_W +: XLENB_W];
     wire [XLENB_W-1:0] bytesel_off  = commit_arb_if.data.bytesel[0 +: XLENB_W];
     wire [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] writeback_data;
     wire [`VX_CFG_SIMD_WIDTH-1:0][XLENB-1:0] writeback_byteen;
@@ -157,6 +157,11 @@ module VX_commit_slice import VX_gpu_pkg::*; #(
     assign writeback_if.data.rd   = commit_arb_if.data.rd;
     assign writeback_if.data.byteen = writeback_byteen;
     assign writeback_if.data.data = writeback_data;
+`ifdef LSU_WIDE_ENABLE
+    // a wide load's byte select is the whole register at offset 0
+    assign writeback_if.data.grp     = bytesel_grp(commit_arb_if.data.bytesel);
+    assign writeback_if.data.data_hi = commit_arb_if.data.data_hi;
+`endif
     assign writeback_if.data.sop  = commit_arb_if.data.sop;
     assign writeback_if.data.eop  = commit_arb_if.data.eop;
     assign commit_arb_if.ready    = 1;

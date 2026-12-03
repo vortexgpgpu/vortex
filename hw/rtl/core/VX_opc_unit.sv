@@ -261,6 +261,31 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     // to extract simd_pid, which must match writeback_if.data.sid on the write path.
     wire [SIMD_IDX_W-1:0] rd_sid = pipe_mdata_st1[META_DATAW-UUID_WIDTH-ISSUE_WIS_W-NCTA_WIDTH-1 -: SIMD_IDX_W];
 
+`ifdef LSU_WIDE_ENABLE
+    // A wide load writes 2^grp registers from an aligned rd, register rd + k in
+    // bank rd + k, so each bank of the group takes its own word, NaN-boxed.
+    `STATIC_ASSERT (NUM_BANKS >= 4, ("a wide load's 4 registers need 4 GPR banks"))
+    `STATIC_ASSERT (`VX_CFG_XLEN == 64, ("wide loads need 64-bit FP registers"))
+    wire [1:0] wb_grp_mask = (writeback_if.data.grp == 2) ? 2'b11 : ((writeback_if.data.grp == 1) ? 2'b01 : 2'b00);
+    wire [NUM_BANKS-1:0] gpr_wr_valid;
+    wire [NUM_BANKS-1:0][`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] gpr_wr_data;
+    for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_gpr_wr
+        wire [BANK_SEL_BITS-1:0] bank_off = BANK_SEL_BITS'(b) ^ writeback_if.data.rd[BANK_SEL_BITS-1:0];
+        assign gpr_wr_valid[b] = writeback_if.valid
+                              && ((bank_off & ~BANK_SEL_BITS'(wb_grp_mask)) == '0);
+        for (genvar i = 0; i < `VX_CFG_SIMD_WIDTH; ++i) begin : g_lanes
+            wire [3:0][31:0] words = {writeback_if.data.data_hi[i], writeback_if.data.data[i]};
+            wire [31:0] word = words[(b % 4) & int'(wb_grp_mask)];
+            assign gpr_wr_data[b][i] = (writeback_if.data.grp != 0) ? {32'hffffffff, word}
+                                                                    : writeback_if.data.data[i];
+        end
+    end
+    `RUNTIME_ASSERT(~writeback_if.valid || ((writeback_if.data.rd[1:0] & wb_grp_mask) == '0),
+        ("%t: *** %s misaligned wide load register group: rd=%0d, grp=%0d", $time, INSTANCE_ID,
+            writeback_if.data.rd, writeback_if.data.grp))
+    `UNUSED_VAR (gpr_wr_bank_idx)
+`endif
+
     // GPR banks
     for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_gpr_rams
         VX_opc_gpr_bank #(
@@ -270,11 +295,19 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
             .clk         (clk),
             .reset       (reset),
             .bank_id     (BANK_SEL_WIDTH'(b)),
+        `ifdef LSU_WIDE_ENABLE
+            .wr_valid    (gpr_wr_valid[b]),
+            .wr_bank_idx (BANK_SEL_WIDTH'(b)),
+            .wr_addr     (gpr_wr_addr),
+            .wr_byteen   (gpr_wr_byteen),
+            .wr_data     (gpr_wr_data[b]),
+        `else
             .wr_valid    (writeback_if.valid),
             .wr_bank_idx (gpr_wr_bank_idx),
             .wr_addr     (gpr_wr_addr),
             .wr_byteen   (gpr_wr_byteen),
             .wr_data     (writeback_if.data.data),
+        `endif
             .rd_fire     (pipe_fire_st1),
             .rd_valid    (gpr_rd_valid_st1[b]),
             .rd_slot     (rd_slot),

@@ -79,7 +79,7 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 | Miss tracking | `VX_CFG_{DCACHE,L2,L3}_MSHR_SIZE`, `VX_CFG_LSU_PENDING_LIMIT` | Derived from the platform's bandwidth × latency (`VX_CFG_PLATFORM_MEMORY_PEAK_BW`, `VX_CFG_PLATFORM_CLOCK_RATE`, `VX_CFG_PLATFORM_MEMORY_LATENCY`, `VX_CFG_{L1,L2}_LINK_LATENCY`). The stock shapes set no memory latency and resolve to the floors: 16 MSHR entries, an LSU limit of 32 |
 | Non-power-of-two way count | `VX_CFG_{ICACHE,DCACHE,L2,L3}_NUM_WAYS` | 4, 4, 8, 8. Any count; the sets per bank stay a power of two |
 | Stack interleave | `VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` | On |
-| Wide loads and stores | `VX_CFG_EXT_LDST_WIDE_ENABLE` | **Off.** Needs F with 32-bit FP registers. |
+| Wide loads and stores | `VX_CFG_EXT_LDST_WIDE_ENABLE` | **Off.** Needs F; on in the NVIDIA and AMD profiles. |
 | Matrix fragment loads and stores | `VX_CFG_EXT_LDST_MATRIX_ENABLE` | **Off.** Independent of the TCU. |
 | Atomics at the LLC | `VX_CFG_EXT_A_ENABLE` | Off |
 | Sectored L2/L3 | `VX_CFG_{L2,L3}_SECTOR_SIZE` (a size) | One bus granule. Setting it to the line size removes sectoring. |
@@ -556,11 +556,19 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 **Problem.** A thread that reads consecutive words, such as a row of a matrix tile, fetches and decodes one load per word. At one fetched instruction per cycle, those loads take front-end slots the arithmetic needs.
 
 **How it works:**
-- `vx_flw.d` and `vx_flw.q` load 2 or 4 consecutive words into an aligned group of FP registers; `vx_fsw.d` and `vx_fsw.q` store them. Each is exactly its sequence of `flw`/`fsw`: word k goes between address + 4k and register + k, with 4-byte alignment, in any memory space.
+- `vx_flw.d` and `vx_flw.q` load 2 or 4 consecutive words into an aligned group of FP registers; `vx_fsw.d` and `vx_fsw.q` store them. Word k goes between address + 4k and register + k, in any memory space, as its `flw`/`fsw` would; with 32-bit FP registers each word needs 4-byte alignment.
 - The register must be even (`.d`) or a multiple of 4 (`.q`), and the immediate a multiple of 8 or 16, so uop k ORs k into the register and into the offset's word bits, with no adder.
 - Decode marks the instruction as a macro-op, and the micro-op sequencer (`VX_uop_packld` in `VX_uop_sequencer`) expands it into its 2 or 4 `flw`/`fsw` micro-ops. They issue like scalar loads, each with its own register in the scoreboard, so dispatch, the LSU, memory and commit see nothing new. SimX expands it the same way (`LsuUopGen`).
 - Every uop of a wide access but its last continues its sequence unlocked: it carries neither `fu_lock` nor `fu_unlock`, the code a locked sequence's middle uops carry. When a warp issues one while the FU lock is open and another requesting warp also holds one, the scoreboard leaves it out of the next cycle's arbitration, so the warps' wide accesses interleave as their scalar loads do instead of reaching the LSU as one burst per warp.
-- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; it needs F with 32-bit FP registers. Without it the encodings are not decoded.
+- With 64-bit FP registers (the 64-bit core with D) a wide load is not a macro-op but one LSU instruction, as NVIDIA's `LDS.128` and AMD's `DS_READ_B128`:
+  - Decode puts its log2 register count (1 or 2) in a group field above the result's byte select (`bytesel_grp`). The scoreboard reserves and releases the whole aligned group, and its hazard checks compare a register with the group.
+  - The LSU's lanes are 16 bytes (`LSU_WORD_SIZE`), two memory words (`LSU_MEM_WORD_SIZE`, the local-memory bank word and the D-cache lane word). A lane addresses one memory word and accesses it in its low half, formatted as without wide lanes; only a `.q` lane also enables its high half, the next word. A lane reads its 8 or 16 bytes in one access, which needs natural alignment (8 or 16 bytes); a misaligned one asserts as any misaligned access does.
+  - Local memory serves a `.q` request's lanes whole: its engines (`VX_lmem_engine`, `LANE_WORDS = 2`) give each lane the aligned bank pair of its two words in the same pass, the lowest lane on the pair winning both banks, and return both words. Eight 16-byte lanes fill sixteen 8-byte banks in one pass.
+  - Toward the D-cache, `VX_lsu_dcache_narrow` passes every one-word access on its own lane, so the coalescer sees what it sees without wide lanes. A `.q` load goes in two passes of half the lanes, lane j of the pass on lanes 2j and 2j+1, which the coalescer merges into one D-cache word; each pass's response is a partial response the scheduler merges. The stage takes the load with its first pass and holds the second pass's lanes, so its ready is a register and no cycle is added.
+  - The LSU result carries the lane's 16 bytes, through the lane gather and the commit port (`data_hi`), and one writeback writes the 2 or 4 registers, register rd + k in GPR bank rd + k, each word NaN-boxed. That needs 4 GPR banks.
+  - A wide store stays a macro-op of 2 or 4 `fsw`, each storing the low 32 bits of its register, with 4-byte alignment.
+  - SimX models the same: one LSU instruction, a 16-byte lane in local memory taking both banks in one pass, the two D-cache passes in the coalescer, the group in the scoreboard and one writeback.
+- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; it needs F. The NVIDIA and AMD profiles enable it. Without it the encodings are not decoded.
 - Kernels use it through the `vx_flw_d/q<FD, OFF>()` and `vx_fsw_d/q<FD, OFF>()` intrinsics in `vx_intrinsics.h`, defined only when the knob is set. The FP register group is a template argument, so two groups can be live at once. They are `.insn` encodings and need no compiler support. LLVM can also emit the instructions under its `xvortexldstwide` extension, which is off unless passed.
 - The device reports the extension in its ISA flags (`VX_ISA_EXT_LDST_WIDE`).
 

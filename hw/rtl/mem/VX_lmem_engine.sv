@@ -35,6 +35,12 @@
 // payload mux. The first pass's winners come from S0; a replay finds the next
 // winners in the cycle after a pass, so a conflicting request replays at one
 // pass per two cycles. The last pass frees S1 in its own cycle.
+//
+// With LANE_WORDS > 1 a request either accesses one word per lane, as above,
+// or reads whole lanes: each lane's LANE_WORDS aligned words, from that many
+// consecutive banks in the same pass. A whole lane's address is its first
+// word's, so lanes compare as words do and a bank goes to the lowest lane
+// whose word group holds it; the response carries each lane's words in order.
 module VX_lmem_engine import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_LANES       = 4,
@@ -49,6 +55,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     parameter ATTR_WIDTH      = 1,
     parameter NUM_BLOCKS      = 1,
     parameter RSP_QUEUE_SIZE  = 8,
+    // words a lane may read at once (a power of two)
+    parameter LANE_WORDS      = 1,
 
     parameter WORD_WIDTH      = WORD_SIZE * 8,
     parameter BLOCK_WIDTH     = `UP(`CLOG2(NUM_BLOCKS)),
@@ -71,6 +79,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     input wire [NUM_LANES-1:0][ADDR_WIDTH-1:0]       req_addr,
     input wire [NUM_LANES-1:0][PAYLOAD_WIDTH-1:0]    req_payload,
     input wire [TAG_WIDTH-1:0]                       req_tag,
+    // a read of whole lanes (LANE_WORDS > 1 only)
+    input wire                                       req_whole,
     output wire                                      req_ready,
 
     // the engine holds a request; the one it holds is a store or an atomic
@@ -98,7 +108,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     output wire                                      rsp_valid,
     output wire [BLOCK_WIDTH-1:0]                    rsp_block,
     output wire [NUM_LANES-1:0]                      rsp_mask,
-    output wire [NUM_LANES-1:0][WORD_WIDTH-1:0]      rsp_data,
+    output wire [NUM_LANES-1:0][LANE_WORDS-1:0][WORD_WIDTH-1:0] rsp_data,
     output wire [TAG_WIDTH-1:0]                      rsp_tag,
     input wire                                       rsp_take,
     input wire [DONE_WIDTH-1:0]                      rsp_done,
@@ -114,9 +124,11 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     localparam BANK_SEL_BITS  = `CLOG2(NUM_BANKS);
     localparam BANK_SEL_WIDTH = `UP(BANK_SEL_BITS);
     localparam CREDIT_WIDTH   = `CLOG2(RSP_QUEUE_SIZE + 1);
-    localparam RSP_DATAW      = BLOCK_WIDTH + NUM_LANES + NUM_LANES * WORD_WIDTH + TAG_WIDTH;
+    localparam LANE_WORDS_BITS = `CLOG2(LANE_WORDS);
+    localparam RSP_DATAW      = BLOCK_WIDTH + NUM_LANES + NUM_LANES * LANE_WORDS * WORD_WIDTH + TAG_WIDTH;
 
     `STATIC_ASSERT(ADDR_WIDTH > BANK_SEL_BITS, ("invalid parameter"))
+    `STATIC_ASSERT(`IS_POW2(LANE_WORDS) && (BANK_SEL_BITS >= LANE_WORDS_BITS), ("invalid parameter"))
 
     // S0: the engine's input queue. Holding two requests, it takes one in any
     // cycle that starts with at most one, so its ready is a register and the
@@ -151,6 +163,46 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         .valid_out (s0_valid),
         .ready_out (s1_free)
     );
+
+    // the whole-lane flag of S0's head request, and of S1's
+    wire s0_whole;
+    wire s1_whole;
+    if (LANE_WORDS > 1) begin : g_whole
+        VX_fifo_queue #(
+            .DATAW (1),
+            .DEPTH (2)
+        ) s0_whole_queue (
+            .clk      (clk),
+            .reset    (reset),
+            .push     (req_valid && req_ready),
+            .pop      (s0_valid && s1_free),
+            .data_in  (req_whole),
+            .data_out (s0_whole),
+            `UNUSED_PIN (empty),
+            `UNUSED_PIN (alm_empty),
+            `UNUSED_PIN (full),
+            `UNUSED_PIN (alm_full),
+            `UNUSED_PIN (size)
+        );
+        reg s1_whole_r;
+        always @(posedge clk) begin
+            if (s0_valid && s1_free) begin
+                s1_whole_r <= s0_whole;
+            end
+        end
+        assign s1_whole = s1_whole_r;
+        // a whole lane's address is aligned to its word group
+        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_aligned
+            `RUNTIME_ASSERT(~(s0_valid && s0_whole && s0_mask[i]) || (s0_addr[i][LANE_WORDS_BITS-1:0] == '0),
+                ("%t: *** %s whole lane %0d not aligned: addr=0x%0h", $time, INSTANCE_ID, i, s0_addr[i]))
+        end
+    end else begin : g_no_whole
+        assign s0_whole = 1'b0;
+        assign s1_whole = 1'b0;
+        `UNUSED_VAR (req_whole)
+        `UNUSED_VAR (s0_whole)
+        `UNUSED_VAR (s1_whole)
+    end
 
     // pairwise comparison: same_bank[i][j] and same_word[i][j] for lower lanes j < i
 
@@ -304,7 +356,15 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_banks
         wire [NUM_LANES-1:0] sel;
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_sel
-            assign sel[i] = s1_winners[i] && (s1_bank[i] == BANK_SEL_WIDTH'(b));
+            if (LANE_WORDS > 1) begin : g_group
+                // a whole lane takes every bank of its word group
+                wire [LANE_WORDS_BITS-1:0] b_low = LANE_WORDS_BITS'(b);
+                assign sel[i] = s1_winners[i]
+                             && ((s1_bank[i] >> LANE_WORDS_BITS) == (BANK_SEL_WIDTH'(b) >> LANE_WORDS_BITS))
+                             && (s1_whole || (s1_bank[i][LANE_WORDS_BITS-1:0] == b_low));
+            end else begin : g_word
+                assign sel[i] = s1_winners[i] && (s1_bank[i] == BANK_SEL_WIDTH'(b));
+            end
         end
 
         wire [BANK_ADDR_WIDTH-1:0] sel_addr;
@@ -363,7 +423,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         .data_out ({m2_valid, m2_block, m2_mask, m2_bank, m2_tag})
     );
 
-    wire [NUM_LANES-1:0][WORD_WIDTH-1:0] m2_data;
+    wire [NUM_LANES-1:0][LANE_WORDS-1:0][WORD_WIDTH-1:0] m2_data;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_rsp_data
         VX_mux #(
             .DATAW (WORD_WIDTH),
@@ -371,8 +431,27 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         ) rsp_data_mux (
             .data_in  (bank_rdata),
             .sel_in   (m2_bank[i]),
-            .data_out (m2_data[i])
+            .data_out (m2_data[i][0])
         );
+        // a whole lane's next words, from the next banks of its group
+        for (genvar w = 1; w < LANE_WORDS; ++w) begin : g_words
+            wire [NUM_BANKS/LANE_WORDS-1:0][WORD_WIDTH-1:0] group_rdata;
+            for (genvar g = 0; g < NUM_BANKS/LANE_WORDS; ++g) begin : g_group
+                assign group_rdata[g] = bank_rdata[g * LANE_WORDS + w];
+            end
+            if (NUM_BANKS > LANE_WORDS) begin : g_mux
+                VX_mux #(
+                    .DATAW (WORD_WIDTH),
+                    .N     (NUM_BANKS / LANE_WORDS)
+                ) rsp_word_mux (
+                    .data_in  (group_rdata),
+                    .sel_in   (m2_bank[i][BANK_SEL_WIDTH-1:LANE_WORDS_BITS]),
+                    .data_out (m2_data[i][w])
+                );
+            end else begin : g_one_group
+                assign m2_data[i][w] = group_rdata[0];
+            end
+        end
     end
 
     // The lane mux reads the SRAM outputs; its result is registered before it
@@ -380,7 +459,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     wire                                 m3_valid;
     wire [BLOCK_WIDTH-1:0]               m3_block;
     wire [NUM_LANES-1:0]                 m3_mask;
-    wire [NUM_LANES-1:0][WORD_WIDTH-1:0] m3_data;
+    wire [NUM_LANES-1:0][LANE_WORDS-1:0][WORD_WIDTH-1:0] m3_data;
     wire [TAG_WIDTH-1:0]                 m3_tag;
 
     VX_pipe_register #(

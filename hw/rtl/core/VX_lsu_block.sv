@@ -57,7 +57,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     localparam NUM_LANES    = `VX_CFG_NUM_LSU_LANES;
     localparam PID_BITS     = `CLOG2(`VX_CFG_NUM_THREADS / NUM_LANES);
     localparam LSUQ_SIZEW   = `LOG2UP(`VX_CFG_LSU_PENDING_SIZE);
-    localparam REQ_ASHIFT   = `CLOG2(LSU_WORD_SIZE);
+    localparam REQ_ASHIFT   = `CLOG2(LSU_MEM_WORD_SIZE);
     localparam MEM_ASHIFT   = `CLOG2(`VX_CFG_MEM_BLOCK_SIZE);
     localparam MEM_ADDRW    = `VX_CFG_MEM_ADDR_WIDTH - MEM_ASHIFT;
     // Window membership is an equality on the block-address bits above the
@@ -78,11 +78,13 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `STATIC_ASSERT (TAG_WIDTH == LSU_CLIENT_TAG_WIDTH, ("LSU client tag width mismatch — pkg/slice out of sync"))
 
     VX_result_if #(
-        .NUM_LANES (`VX_CFG_NUM_LSU_LANES)
+        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
+        .DATAW     (LSU_RESULT_DATAW)
     ) result_rsp_if();
 
     VX_result_if #(
-        .NUM_LANES (`VX_CFG_NUM_LSU_LANES)
+        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
+        .DATAW     (LSU_RESULT_DATAW)
     ) result_no_rsp_if();
 
     // The third operand slot is read only by compare-and-swap, which needs
@@ -407,6 +409,39 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end
 
     // byte enable formatting
+`ifdef LSU_WIDE_ENABLE
+    `STATIC_ASSERT (`VX_CFG_XLEN == 64, ("wide LSU lanes need XLEN 64"))
+    // An access is formatted in the lane's low half, the word it addresses, as
+    // with one-word lanes; a wide load's pair takes that whole word and its
+    // quad the next word too, in the high half.
+    wire [WB_GRP_BITS-1:0] req_grp = bytesel_grp(execute_if.data.header.bytesel);
+    wire [2:0] req_wsize = (req_grp != 0) ? (3'd2 + 3'(req_grp)) : 3'(inst_lsu_wsize(execute_if.data.op_type));
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_byteen_w
+        reg [LSU_MEM_WORD_SIZE-1:0] word_byteen;
+        always @(*) begin
+            word_byteen = '0;
+            case (inst_lsu_wsize(execute_if.data.op_type))
+                0: begin // 8-bit
+                    word_byteen[req_align[i]] = 1'b1;
+                end
+                1: begin // 16 bit
+                    word_byteen[{req_align[i][REQ_ASHIFT-1:1], 1'b0}] = 1'b1;
+                    word_byteen[{req_align[i][REQ_ASHIFT-1:1], 1'b1}] = 1'b1;
+                end
+                2: begin // 32 bit
+                    word_byteen[{req_align[i][REQ_ASHIFT-1:2], 2'b00}] = 1'b1;
+                    word_byteen[{req_align[i][REQ_ASHIFT-1:2], 2'b01}] = 1'b1;
+                    word_byteen[{req_align[i][REQ_ASHIFT-1:2], 2'b10}] = 1'b1;
+                    word_byteen[{req_align[i][REQ_ASHIFT-1:2], 2'b11}] = 1'b1;
+                end
+                // 3: 64 bit
+                default : word_byteen = {LSU_MEM_WORD_SIZE{1'b1}};
+            endcase
+        end
+        assign mem_req_byteen[i] = {{LSU_MEM_WORD_SIZE{req_grp == 2}},
+                                    ((req_grp != 0) ? {LSU_MEM_WORD_SIZE{1'b1}} : word_byteen)};
+    end
+`else
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_byteen_w
         reg [LSU_WORD_SIZE-1:0] mem_req_byteen_w;
         always @(*) begin
@@ -433,16 +468,43 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         end
         assign mem_req_byteen[i] = mem_req_byteen_w;
     end
+`endif
 
     // memory misalignment not supported! (a misaligned atomic traps instead)
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_missalign
         wire lsu_req_fire = execute_if.valid && execute_if.ready;
+    `ifdef LSU_WIDE_ENABLE
+        `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || req_fault || (full_addr[i] % (1 << req_wsize)) == 0),
+            ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
+                $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), full_addr[i], req_wsize, execute_if.data.header.uuid))
+    `else
         `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || req_fault || (full_addr[i] % (1 << inst_lsu_wsize(execute_if.data.op_type))) == 0),
             ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
                 $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), full_addr[i], inst_lsu_wsize(execute_if.data.op_type), execute_if.data.header.uuid))
+    `endif
     end
 
     // store data formatting
+`ifdef LSU_WIDE_ENABLE
+    // a store writes within its word (wide stores are uops): the low half
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_data
+        reg [`VX_CFG_XLEN-1:0] word_data;
+        always @(*) begin
+            word_data = execute_if.data.rs2_data[i];
+            case (req_align[i])
+                1: word_data[`VX_CFG_XLEN-1:8]  = execute_if.data.rs2_data[i][`VX_CFG_XLEN-9:0];
+                2: word_data[`VX_CFG_XLEN-1:16] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-17:0];
+                3: word_data[`VX_CFG_XLEN-1:24] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-25:0];
+                4: word_data[`VX_CFG_XLEN-1:32] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-33:0];
+                5: word_data[`VX_CFG_XLEN-1:40] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-41:0];
+                6: word_data[`VX_CFG_XLEN-1:48] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-49:0];
+                7: word_data[`VX_CFG_XLEN-1:56] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-57:0];
+                default:;
+            endcase
+            mem_req_data[i] = (LSU_WORD_SIZE*8)'(word_data);
+        end
+    end
+`else
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_data
         always @(*) begin
             mem_req_data[i] = execute_if.data.rs2_data[i];
@@ -460,6 +522,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
             endcase
         end
     end
+`endif
 
     // multi-packet load responses could return out-of-order.
     // we should track and flag SOP and EOP responses.
@@ -635,7 +698,10 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 `endif
 
     for (genvar i = 0; i < NUM_LANES; i++) begin : g_rsp_data
-    `ifdef VX_CFG_XLEN_64
+    `ifdef LSU_WIDE_ENABLE
+        wire [63:0] rsp_data64 = mem_rsp_data[i][63:0];
+        wire [31:0] rsp_data32 = (rsp_align[i][2] ? rsp_data64[63:32] : rsp_data64[31:0]);
+    `elsif VX_CFG_XLEN_64
         wire [63:0] rsp_data64 = mem_rsp_data[i];
         wire [31:0] rsp_data32 = (rsp_align[i][2] ? mem_rsp_data[i][63:32] : mem_rsp_data[i][31:0]);
     `else
@@ -666,6 +732,19 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         end
     end
 
+    // A wide load's words go to their registers unformatted; the register
+    // file NaN-boxes each.
+    wire [NUM_LANES-1:0][LSU_RESULT_DATAW-1:0] rsp_result;
+`ifdef LSU_WIDE_ENABLE
+    wire [WB_GRP_BITS-1:0] rsp_grp = bytesel_grp(rsp_hdr.bytesel);
+    for (genvar i = 0; i < NUM_LANES; i++) begin : g_rsp_result
+        assign rsp_result[i] = (rsp_grp == 2) ? mem_rsp_data[i]
+                             : {64'(0), ((rsp_grp != 0) ? mem_rsp_data[i][63:0] : rsp_data[i])};
+    end
+`else
+    assign rsp_result = rsp_data;
+`endif
+
     // result
 
     header_t rsp_hdr2;
@@ -684,7 +763,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .reset     (reset),
         .valid_in  (mem_rsp_valid),
         .ready_in  (mem_rsp_ready),
-        .data_in   ({rsp_hdr2, rsp_data}),
+        .data_in   ({rsp_hdr2, rsp_result}),
         .data_out  (result_rsp_if.data),
         .valid_out (result_rsp_if.valid),
         .ready_out (result_rsp_if.ready)
@@ -769,7 +848,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire reset_negedge;
     `NEG_EDGE (reset_negedge, reset);
     `SCOPE_TAP_EX (0, 3, 4, 2, (
-            1 + NUM_LANES * (`VX_CFG_XLEN + LSU_WORD_SIZE + LSU_WORD_SIZE * 8) + UUID_WIDTH + NUM_LANES * LSU_WORD_SIZE * 8 + UUID_WIDTH
+            1 + NUM_LANES * (`VX_CFG_XLEN + LSU_WORD_SIZE + LSU_WORD_SIZE * 8) + UUID_WIDTH + NUM_LANES * `VX_CFG_XLEN + UUID_WIDTH
         ), {
             mem_req_valid,
             mem_req_ready,
