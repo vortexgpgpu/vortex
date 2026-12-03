@@ -16,6 +16,9 @@
 module VX_lane_gather import VX_gpu_pkg::*; #(
     parameter BLOCK_SIZE = 1,
     parameter NUM_LANES  = 1,
+    // bits of result per lane: a register, or with LSU_WIDE_ENABLE a wide
+    // load's words, the upper register's worth of which commits as data_hi
+    parameter LANE_DATAW = `VX_CFG_XLEN,
     parameter OUT_BUF    = 0,
     // commit ports served
     parameter NUM_PORTS  = `VX_CFG_ISSUE_WIDTH
@@ -44,6 +47,11 @@ module VX_lane_gather import VX_gpu_pkg::*; #(
 
     // a partial gather recovers the issue slice from the warp id
     `STATIC_ASSERT ((BLOCK_SIZE == NUM_PORTS) || (NUM_PORTS == `VX_CFG_ISSUE_WIDTH), ("invalid parameter"))
+`ifdef LSU_WIDE_ENABLE
+    `STATIC_ASSERT ((LANE_DATAW == `VX_CFG_XLEN) || (LANE_DATAW == 2 * `VX_CFG_XLEN), ("invalid parameter"))
+`else
+    `STATIC_ASSERT ((LANE_DATAW == `VX_CFG_XLEN), ("invalid parameter"))
+`endif
 
     wire [BLOCK_SIZE-1:0] result_in_valid;
     wire [BLOCK_SIZE-1:0][DATAW-1:0] result_in_data;
@@ -100,8 +108,26 @@ module VX_lane_gather import VX_gpu_pkg::*; #(
 
     for (genvar i = 0; i < NUM_PORTS; ++i) begin: g_out_bufs
         VX_result_if #(
-            .NUM_LANES (NUM_LANES)
+            .NUM_LANES (NUM_LANES),
+            .DATAW     (LANE_DATAW)
         ) result_tmp_if();
+
+        // the committed lanes' results
+        logic [`VX_CFG_SIMD_WIDTH-1:0][LANE_DATAW-1:0] commit_lanes;
+        logic [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] commit_data;
+    `ifdef LSU_WIDE_ENABLE
+        logic [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] commit_data_hi;
+    `endif
+        for (genvar k = 0; k < `VX_CFG_SIMD_WIDTH; ++k) begin : g_commit_data
+            assign commit_data[k] = commit_lanes[k][`VX_CFG_XLEN-1:0];
+        `ifdef LSU_WIDE_ENABLE
+            if (LANE_DATAW > `VX_CFG_XLEN) begin : g_hi
+                assign commit_data_hi[k] = commit_lanes[k][LANE_DATAW-1:`VX_CFG_XLEN];
+            end else begin : g_no_hi
+                assign commit_data_hi[k] = '0;
+            end
+        `endif
+        end
 
         // a narrow unit's results carry whether they complete their beat and
         // whether they continue the hold
@@ -200,7 +226,7 @@ module VX_lane_gather import VX_gpu_pkg::*; #(
             reg hold_sop;
             hold_hdr_t hold_hdr;
             reg [HOLD_LANES-1:0] hold_tmask;
-            reg [HOLD_LANES-1:0][`VX_CFG_XLEN-1:0] hold_data;
+            reg [HOLD_LANES-1:0][LANE_DATAW-1:0] hold_data;
 
             // A hold the head does not continue commits alone first, and a
             // head that does not complete its beat takes its place in that
@@ -239,7 +265,7 @@ module VX_lane_gather import VX_gpu_pkg::*; #(
 
             hold_hdr_t commit_hdr;
             logic [`VX_CFG_SIMD_WIDTH-1:0] commit_tmask_w;
-            logic [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] commit_data_w;
+            logic [`VX_CFG_SIMD_WIDTH-1:0][LANE_DATAW-1:0] commit_data_w;
 
             // a hold the head continues names the head's instruction too
             assign commit_hdr = hold_valid ? hold_hdr : out_hdr;
@@ -255,6 +281,7 @@ module VX_lane_gather import VX_gpu_pkg::*; #(
                 end
             end
 
+            assign commit_lanes = commit_data_w;
             assign commit_if[i].valid = result_tmp_if.valid && (out_last || flush_hold);
             assign commit_if[i].data = {
                 commit_hdr.uuid,
@@ -267,13 +294,17 @@ module VX_lane_gather import VX_gpu_pkg::*; #(
                 commit_hdr.wr_xregs,
                 commit_hdr.rd,
                 commit_hdr.bytesel,
-                commit_data_w,
+                commit_data,
+            `ifdef LSU_WIDE_ENABLE
+                commit_data_hi,
+            `endif
                 hold_valid ? hold_sop : result_tmp_if.data.header.sop,
                 result_tmp_if.data.header.eop && ~flush_hold
             };
         end else begin : g_no_lpid
             assign buf_in = result_out_data[i];
 
+            assign commit_lanes = result_tmp_if.data.data;
             assign commit_if[i].valid = result_tmp_if.valid;
             assign commit_if[i].data = {
                 result_tmp_if.data.header.uuid,
@@ -286,7 +317,10 @@ module VX_lane_gather import VX_gpu_pkg::*; #(
                 result_tmp_if.data.header.wr_xregs,
                 result_tmp_if.data.header.rd,
                 result_tmp_if.data.header.bytesel,
-                result_tmp_if.data.data,
+                commit_data,
+            `ifdef LSU_WIDE_ENABLE
+                commit_data_hi,
+            `endif
                 result_tmp_if.data.header.sop,
                 result_tmp_if.data.header.eop
             };

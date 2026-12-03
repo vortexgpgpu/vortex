@@ -105,8 +105,21 @@ package VX_gpu_pkg;
 
     localparam XLENB    = `VX_CFG_XLEN / 8;
     localparam XLENB_W  = `CLOG2(XLENB);
-    localparam BYTESEL_BITS = (XLENB_W + XLENB_W);
-    localparam [BYTESEL_BITS-1:0] BYTESEL_DEFAULT = {XLENB_W'(XLENB-1), XLENB_W'(0)};
+    // A result's byte select: {byte count - 1, byte offset} within its
+    // register. With wide LSU lanes it also carries, above them, the log2 count
+    // of consecutive registers from rd that one wide load writes (0, 1 or 2).
+`ifdef LSU_WIDE_ENABLE
+    localparam WB_GRP_BITS  = 2;
+`else
+    localparam WB_GRP_BITS  = 0;
+`endif
+    localparam BYTESEL_BITS = (XLENB_W + XLENB_W + WB_GRP_BITS);
+    localparam [BYTESEL_BITS-1:0] BYTESEL_DEFAULT = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(0)});
+`ifdef LSU_WIDE_ENABLE
+    function automatic logic [WB_GRP_BITS-1:0] bytesel_grp(input logic [BYTESEL_BITS-1:0] bytesel);
+        return bytesel[2 * XLENB_W +: WB_GRP_BITS];
+    endfunction
+`endif
 
     localparam RV_REGS = 32;
     localparam RV_REGS_BITS = 5;
@@ -1772,6 +1785,10 @@ package VX_gpu_pkg;
         logic [NUM_REGS_BITS-1:0]           rd;
         logic [BYTESEL_BITS-1:0]            bytesel;
         logic [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0]  data;
+    `ifdef LSU_WIDE_ENABLE
+        // a wide load's words 2 and 3
+        logic [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0]  data_hi;
+    `endif
         logic                               sop;
         logic                               eop;
     } commit_t;
@@ -1789,6 +1806,12 @@ package VX_gpu_pkg;
         logic [NUM_REGS_BITS-1:0]           rd;
         logic [`VX_CFG_SIMD_WIDTH-1:0][XLENB-1:0]  byteen;
         logic [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0]  data;
+    `ifdef LSU_WIDE_ENABLE
+        // a wide load writes registers rd .. rd + 2^grp - 1, word k of
+        // {data_hi, data} NaN-boxed into register rd + k
+        logic [WB_GRP_BITS-1:0]             grp;
+        logic [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0]  data_hi;
+    `endif
         logic                               sop;
         logic                               eop;
     } writeback_t;
@@ -1995,19 +2018,30 @@ package VX_gpu_pkg;
 
     ///////////////////////// LSU memory Parameters ///////////////////////////
 
-    localparam LSU_WORD_SIZE        = XLENB;
-    localparam LSU_ADDR_WIDTH	    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(LSU_WORD_SIZE));
+    // The word of a local-memory bank and of a D-cache request lane. An LSU
+    // lane addresses one: it accesses that word in its low half, and with wide
+    // lanes a wide load's lane also the next word, in its high half (16 bytes,
+    // aligned). The high half's byte enables are set only by such a lane.
+    localparam LSU_MEM_WORD_SIZE    = XLENB;
+`ifdef LSU_WIDE_ENABLE
+    localparam LSU_WORD_SIZE        = 2 * LSU_MEM_WORD_SIZE;
+`else
+    localparam LSU_WORD_SIZE        = LSU_MEM_WORD_SIZE;
+`endif
+    localparam LSU_ADDR_WIDTH	    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(LSU_MEM_WORD_SIZE));
     localparam LSU_MEM_BATCHES      = 1;
     localparam LSU_TAG_ID_BITS      = (`CLOG2(`VX_CFG_LSU_PENDING_SIZE) + `CLOG2(LSU_MEM_BATCHES));
     localparam LSU_TAG_WIDTH        = (UUID_WIDTH + LSU_TAG_ID_BITS);
     localparam LSU_NUM_REQS	        = `VX_CFG_NUM_LSU_BLOCKS * `VX_CFG_NUM_LSU_LANES;
+    // an LSU result lane: a register, or a wide load's words
+    localparam LSU_RESULT_DATAW     = `VX_CFG_XLEN * (LSU_WORD_SIZE / LSU_MEM_WORD_SIZE);
 
     // Mem-side queue depth: derived, not a config knob. Its CLOG2 sets the
     // dcache-facing tag-id width (DCACHE_TAG_ID_BITS) and the word-coalescer's
     // slot count, so it must cover both the outstanding pool and one LSU
     // line's worth of words; sizing it below either would truncate slot ids
     // (response aliasing) or cap MLP at the coalescer.
-    localparam LSU_QUEUE_OUT_SIZE   = `MAX(`VX_CFG_LSU_PENDING_SIZE, `VX_CFG_LSU_LINE_SIZE / LSU_WORD_SIZE);
+    localparam LSU_QUEUE_OUT_SIZE   = `MAX(`VX_CFG_LSU_PENDING_SIZE, `VX_CFG_LSU_LINE_SIZE / LSU_MEM_WORD_SIZE);
     localparam LMEM_TAG_WIDTH_BASE  = LSU_TAG_WIDTH + `CLOG2(`VX_CFG_NUM_LSU_BLOCKS);
     localparam LMEM_TAG_WIDTH       = LMEM_TAG_WIDTH_BASE;
 
@@ -2015,7 +2049,7 @@ package VX_gpu_pkg;
     // + per-lane align + packet allocator addr + fence flag (matches the
     // local TAG_WIDTH built inside VX_lsu_block).
     localparam LSU_CLIENT_TAG_WIDTH = exec_header_bits(`VX_CFG_NUM_LSU_LANES) + INST_LSU_BITS
-                                    + (`VX_CFG_NUM_LSU_LANES * `CLOG2(LSU_WORD_SIZE))
+                                    + (`VX_CFG_NUM_LSU_LANES * `CLOG2(LSU_MEM_WORD_SIZE))
                                     + `LOG2UP(`VX_CFG_LSU_PENDING_SIZE) + 1;
 
     // Request/response payloads for VX_lsu_sched_if. Valid/ready live on
@@ -2056,8 +2090,8 @@ package VX_gpu_pkg;
     // LMEM DMA port parameters. (The raster FWD needs no LMEM DMA agent —
     // the raster stamp rides the launch itself.)
     localparam LMEM_DMA_EN         = (`VX_CFG_EXT_DXA_ENABLED + `VX_CFG_TCU_WGMMA_ENABLED) != 0;
-    localparam LMEM_DMA_DATA_SIZE  = `VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE;
-    localparam LMEM_DMA_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(`VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE);
+    localparam LMEM_DMA_DATA_SIZE  = `VX_CFG_LMEM_NUM_BANKS * LSU_MEM_WORD_SIZE;
+    localparam LMEM_DMA_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(`VX_CFG_LMEM_NUM_BANKS * LSU_MEM_WORD_SIZE);
     localparam LMEM_DMA_ATTR_W     = `MAX(DXA_LMEM_ATTR_W, TCU_LMEM_ATTR_W);
     localparam LMEM_DMA_DXA_IDX    = 0;
     localparam LMEM_DMA_TCU_IDX    = LMEM_DMA_DXA_IDX + `VX_CFG_EXT_DXA_ENABLED;
@@ -2127,13 +2161,13 @@ package VX_gpu_pkg;
     localparam DCACHE_SECTOR_SIZE   = `VX_CFG_DCACHE_SECTOR_SIZE;
 
     // Input request size (using coalesced memory blocks)
-    localparam DCACHE_CHANNELS	    = `UP((`VX_CFG_NUM_LSU_LANES * LSU_WORD_SIZE) / DCACHE_WORD_SIZE);
+    localparam DCACHE_CHANNELS	    = `UP((`VX_CFG_NUM_LSU_LANES * LSU_MEM_WORD_SIZE) / DCACHE_WORD_SIZE);
     localparam DCACHE_NUM_REQS	    = `VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS;
     localparam DCACHE_NUM_BANKS     = `VX_CFG_DCACHE_NUM_BANKS;
     localparam L1_MEM_PORTS         = `VX_CFG_L1_MEM_PORTS;
 
     // Core request tag Id bits
-    localparam DCACHE_MERGED_REQS   = (`VX_CFG_NUM_LSU_LANES * LSU_WORD_SIZE) / DCACHE_WORD_SIZE;
+    localparam DCACHE_MERGED_REQS   = (`VX_CFG_NUM_LSU_LANES * LSU_MEM_WORD_SIZE) / DCACHE_WORD_SIZE;
     localparam DCACHE_MEM_BATCHES   = `CDIV(DCACHE_MERGED_REQS, DCACHE_CHANNELS);
     localparam DCACHE_TAG_ID_BITS   = (`CLOG2(LSU_QUEUE_OUT_SIZE) + `CLOG2(DCACHE_MEM_BATCHES));
 

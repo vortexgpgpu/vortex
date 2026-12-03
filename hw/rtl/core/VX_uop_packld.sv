@@ -135,7 +135,7 @@ module VX_uop_packld import VX_gpu_pkg::*; (
         ibuf_r.rd  = ibuf_in.rd  | NUM_REGS_BITS'(wide_idx);
         ibuf_r.rs2 = ibuf_in.rs2 | NUM_REGS_BITS'(wide_idx);
     `endif
-        ibuf_r.bytesel = {byte_size, byte_off};
+        ibuf_r.bytesel = BYTESEL_BITS'({byte_size, byte_off});
         // every uop of a wide or fragment access but its last continues the
         // sequence unlocked, so several warps' accesses interleave at issue as
         // their scalar loads do
@@ -164,7 +164,7 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     always_comb begin
         ibuf_r = ibuf_in;
         ibuf_r.op_args.lsu.offset = {10'd0, idx2};
-        ibuf_r.bytesel = {byte_size, byte_off};
+        ibuf_r.bytesel = BYTESEL_BITS'({byte_size, byte_off});
     end
     assign ibuf_out = ibuf_r;
 `endif

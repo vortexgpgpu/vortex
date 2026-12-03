@@ -302,6 +302,11 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 	} else {
 		auto lsu_args = std::get<IntrLsuArgs>(trace->instr_ptr->get_args());
 		data_bytes = 1u << (lsu_args.width & 0x3);
+	#ifdef LSU_WIDE_ENABLE
+		if (lsu_args.wide) {
+			data_bytes = 4u * lsu_args.wide; // one 8 / 16 B access per lane
+		}
+	#endif
 		is_write   = (lsu_tag && *lsu_tag == LsuType::STORE);
 		offset     = lsu_args.offset;
 		stride     = lsu_args.stride;
@@ -474,6 +479,17 @@ void LsuUnit::process_response_step(uint32_t b) {
 			uint32_t off = lane_info.addr & (VX_CFG_MEM_BLOCK_SIZE - 1);
 			uint64_t read_data = 0;
 			std::memcpy(&read_data, lsu_rsp.data.at(lane)->data() + off, data_bytes);
+		#ifdef LSU_WIDE_ENABLE
+			if (entry.lsu_args.wide) {
+				// a wide load's words go to their registers unformatted;
+				// writeback NaN-boxes each
+				uint64_t words[2] = {0, 0};
+				std::memcpy(words, lsu_rsp.data.at(lane)->data() + off, 4 * entry.lsu_args.wide);
+				entry.trace->dst_data.at(lane_info.tid).u64 = words[0];
+				entry.trace->dst_data_hi.at(lane_info.tid) = words[1];
+				continue;
+			}
+		#endif
 			// Format the loaded value at low bits per RISC-V load semantics.
 			uint64_t formatted = 0;
 			switch (entry.lsu_args.width) {
@@ -918,6 +934,13 @@ void LsuUnit::process_request_step(uint32_t b) {
 				lsu_req.data.at(i) = block;
 				lsu_req.byteen.at(i) = ((1ull << entry.size) - 1) << off;
 			}
+		#ifdef LSU_WIDE_ENABLE
+			else if (entry.size > XLENB) {
+				// a wide load's byte enables tell the memory it spans two words
+				uint32_t off = entry.addr & (VX_CFG_MEM_BLOCK_SIZE - 1);
+				lsu_req.byteen.at(i) = ((1ull << entry.size) - 1) << off;
+			}
+		#endif
 			lsu_req.amo_cmp.at(i) = entry.amo_cmp;
 			// The lane's original thread index rides along so the adapter can
 			// recover hart_id = make_hart_id(cid, wid, tids[i]).
