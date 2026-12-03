@@ -364,12 +364,13 @@ public:
       create_fpu();
     }
     snprintf(sname, 100, "%s-sfu", name.c_str());
-    func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_, *scheduler_);
+    func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_, *scheduler_, perf_stats_);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->bar_req_out.bind(&scheduler_->barrier_unit().req_in);
     simobject_->pending_alm_empty_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->pending_alm_empty_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
+    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_csr_wr_out.bind(&simobject_->sched_csr_wr_in);
     // The drained level is combinational from the LSU's queue state; the SFU,
     // created after the LSU, sees it in the cycle the LSU drives it.
     lsu->drained_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->lsu_drained_in, 0);
@@ -1069,7 +1070,13 @@ public:
   void commit() {
     // A resolved branch or warp-control op releases its warp, or applies its
     // warp-state update, a cycle after it resolves; the scheduler observes
-    // the change the cycle after that.
+    // the change the cycle after that. A CSR write lands first: it fired no
+    // later than the op that releases its warp.
+    auto& csr_wr = simobject_->sched_csr_wr_in;
+    while (!csr_wr.empty()) {
+      scheduler_->csr_write(csr_wr.peek());
+      csr_wr.pop();
+    }
     auto& branch_ctl = simobject_->branch_ctl_in;
     while (!branch_ctl.empty()) {
       scheduler_->branch_ctl(branch_ctl.peek());
@@ -1546,6 +1553,7 @@ Core::Core(const SimContext &ctx,
     , warp_ctl_in(this, VX_CFG_NUM_WARPS)
     , bar_unlock_in(this, VX_CFG_NUM_WARPS)
     , sched_unlock_in(this, VX_CFG_NUM_WARPS)
+    , sched_csr_wr_in(this, 2 * VX_CFG_NUM_SFU_BLOCKS)
     , pending_alm_empty_out(this)
     , gbar_arrive_out(this)
     , gbar_resume_in(this)

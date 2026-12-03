@@ -82,6 +82,8 @@ public:
   SimPortIn<uint32_t> bar_unlock_in;
   // Warps an SFU unit releases from a decode stall when the stalling op retires.
   SimPortIn<uint32_t> sched_unlock_in;
+  // Writes of the scheduler-held CSRs, from the CSR unit.
+  SimPortIn<SchedCsrWrite> sched_csr_wr_in;
   // Per warp, whether at most one instruction is in flight (the asking WSYNC
   // itself).
   SimPortOut<WarpLevel> pending_alm_empty_out;

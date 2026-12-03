@@ -345,6 +345,17 @@ void Scheduler::branch_ctl(const BranchCtl &ctl) {
   this->resume(ctl.wid);
 }
 
+void Scheduler::csr_write(const SchedCsrWrite &wr) {
+  auto &warp = warps_.at(wr.wid);
+  switch (wr.addr) {
+  case VX_CSR_MSCRATCH: warp.mscratch = wr.value; break;
+  case VX_CSR_MSTATUS:  warp.mstatus  = wr.value & MSTATUS_WMASK; break;
+  case VX_CSR_MEPC:     warp.mepc     = wr.value & MEPC_WMASK; break;
+  case VX_CSR_MCAUSE:   warp.mcause   = wr.value & TRAP_CAUSE_MASK; break;
+  default: std::abort();
+  }
+}
+
 void Scheduler::warp_ctl(const WarpCtl &ctl) {
   auto &warp = warps_.at(ctl.wid);
   switch (ctl.op) {

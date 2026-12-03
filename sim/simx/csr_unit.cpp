@@ -138,8 +138,8 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   case VX_CSR_CTA_LMEM_ADDR:   return warp.cta_csrs.lmem_addr;
   case VX_CSR_CTA_CLUSTER_SIZE: return warp.cta_csrs.cluster_size;
 
-    CSR_READ_64(VX_CSR_MCYCLE, core_->perf_stats().cycles);
-    CSR_READ_64(VX_CSR_MINSTRET, core_->perf_stats().instrs);
+    CSR_READ_64(VX_CSR_MCYCLE, core_perf_.cycles);
+    CSR_READ_64(VX_CSR_MINSTRET, core_perf_.instrs);
   default:
     // The MPM counters are reachable only from the host (mpm_read); a
     // kernel read returns zero, as in the RTL.
@@ -362,8 +362,6 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
 
 void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
   __unused(tid);
-  auto& sched = core_->scheduler();
-  auto& warp  = sched.warp(wid);
   switch (addr) {
   case VX_CSR_FFLAGS:
     fcsr_.at(wid) = (fcsr_.at(wid) & ~0x1F) | (value & 0x1F);
@@ -374,8 +372,12 @@ void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
   case VX_CSR_FCSR:
     fcsr_.at(wid) = value & 0xff;
     break;
+  // The scheduler-held CSRs, written the cycle after the op fires.
   case VX_CSR_MSCRATCH:
-    warp.mscratch = value;
+  case VX_CSR_MSTATUS:
+  case VX_CSR_MEPC:
+  case VX_CSR_MCAUSE:
+    sched_csr_wr_out_.send({wid, addr, value}, 1);
     break;
   case VX_CSR_SATP:
 #ifdef VX_CFG_VM_ENABLE
@@ -386,18 +388,8 @@ void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
     satp_ = value;
 #endif
     break;
-  // Machine-mode trap CSRs: mtvec core-wide, mstatus/mepc/mcause per warp.
-  case VX_CSR_MSTATUS:
-    warp.mstatus = value & MSTATUS_WMASK;
-    break;
   case VX_CSR_MTVEC:
     mtvec_ = value & MTVEC_WMASK;
-    break;
-  case VX_CSR_MEPC:
-    warp.mepc = value & MEPC_WMASK;
-    break;
-  case VX_CSR_MCAUSE:
-    warp.mcause = value & Scheduler::TRAP_CAUSE_MASK;
     break;
   case VX_CSR_MTVAL:
     break;

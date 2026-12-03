@@ -54,7 +54,8 @@ class RasterCore;
 // at which point on_tick() forwards it to the original writeback lane.
 class SfuUnit : public FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS> {
 public:
-  SfuUnit(const SimContext &ctx, const char *name, Core *, const Scheduler &sched);
+  SfuUnit(const SimContext &ctx, const char *name, Core *, const Scheduler &sched,
+          const Core::PerfStats &core_perf);
 
   // Resolved warp-control op of a stalled warp, registered toward the
 	// scheduler.
@@ -69,6 +70,8 @@ public:
   // A warp a unit stalled at decode, released as the op that stalled it
   // retires (the warp id), registered at the unit's output.
   SimPortOut<uint32_t> sched_unlock_out;
+  // Writes of the scheduler-held CSRs, registered toward the scheduler.
+  SimPortOut<SchedCsrWrite> sched_csr_wr_out;
 
   // The LSU's drained level, which a barrier waits on.
   SimPortIn<bool> lsu_drained_in;

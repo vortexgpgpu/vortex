@@ -158,6 +158,8 @@ public:
   void branch_ctl(const BranchCtl &ctl);
   // Apply a resolved warp-control op to its warp (see WarpCtl).
   void warp_ctl(const WarpCtl &ctl);
+  // Apply a CSR unit's write of a scheduler-held CSR (see SchedCsrWrite).
+  void csr_write(const SchedCsrWrite &wr);
 
   CtaDispatcher* cta_dispatcher() const { return cta_dispatcher_.get(); }
 

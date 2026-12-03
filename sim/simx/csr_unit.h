@@ -13,9 +13,10 @@
 
 #pragma once
 
-#include <array>
-#include "instr_trace.h"
 #include "constants.h"
+#include "core.h"
+#include "instr_trace.h"
+#include <array>
 
 namespace vortex {
 
@@ -28,9 +29,12 @@ class Scheduler;
 // mscratch and the per-warp trap CSRs live on the Scheduler.
 class CsrUnit {
 public:
-  CsrUnit(Core *core, const Scheduler &sched)
+  CsrUnit(Core *core, const Scheduler &sched, const Core::PerfStats &core_perf,
+          SimPortOut<SchedCsrWrite> &sched_csr_wr_out)
       : core_(core)
-      , sched_(sched) {}
+      , sched_(sched)
+      , core_perf_(core_perf)
+      , sched_csr_wr_out_(sched_csr_wr_out) {}
 
   // Execute the CsrType side effects for `trace` (CSRRW / CSRRS / CSRRC).
   // Caller (SfuUnit) is responsible for the input/output channel push and
@@ -60,10 +64,13 @@ public:
   Word mpm_read(uint32_t addr, uint32_t perf_class) const;
 
 private:
-  // Writes of the scheduler-held CSRs, and the host's MPM reads; reads of
-  // the warp state go through sched_.
+  // The core's id and the host's MPM reads; reads of the warp state go
+  // through sched_, a kernel's mcycle/minstret reads through core_perf_, and
+  // writes of the scheduler-held CSRs leave on sched_csr_wr_out_.
   Core* core_;
   const Scheduler &sched_;
+  const Core::PerfStats &core_perf_;
+  SimPortOut<SchedCsrWrite> &sched_csr_wr_out_;
   std::array<Byte, VX_CFG_NUM_WARPS> fcsr_{};
   Word mtvec_ = 0;
 #ifdef VX_CFG_VM_ENABLE

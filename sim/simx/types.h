@@ -1265,6 +1265,15 @@ struct WarpLevel {
   bool     value;
 };
 
+// A write of a per-warp CSR the warp scheduler holds (mscratch, mstatus, mepc,
+// mcause), from the CSR unit as it fires; the scheduler takes it the next
+// cycle. The trap-CSR scoreboard entry orders it before a trap or MRET.
+struct SchedCsrWrite {
+  uint32_t wid = 0;
+  uint32_t addr = 0;
+  Word value = 0;
+};
+
 // A barrier op of the SFU's warp-control unit, registered into the barrier
 // unit, which applies it the cycle after the op read the barrier's phase.
 struct BarReq {

@@ -39,13 +39,15 @@ static constexpr bool kWctlBuffered = (VX_CFG_NUM_SFU_BLOCKS > 1);
 static constexpr uint32_t kSchedUnlockDelay = 1;
 #endif
 
-SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched)
+SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched,
+                 const Core::PerfStats &core_perf)
     : FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
     , warp_ctl_out(this)
     , bar_req_out(this)
     , fflags_in(this, 2 * VX_CFG_NUM_FPU_BLOCKS)
     , pending_alm_empty_in(this, 2 * VX_CFG_NUM_WARPS)
     , sched_unlock_out(this)
+    , sched_csr_wr_out(this)
     , lsu_drained_in(this, 2)
 #ifdef VX_CFG_EXT_DXA_ENABLE
     , dxa_req_out(this)
@@ -62,7 +64,7 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , rtu_rsp_in(this)
 #endif
     , wctl_unit_(new WctlUnit(sched, bar_req_out))
-    , csr_unit_(new CsrUnit(core, sched))
+    , csr_unit_(new CsrUnit(core, sched, core_perf, sched_csr_wr_out))
 #ifdef VX_CFG_EXT_DXA_ENABLE
     , dxa_unit_(new DxaUnit(core, dxa_req_out, kBusMergeDelay))
 #endif
