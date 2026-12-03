@@ -224,6 +224,21 @@ tests:
   app: vecadd
   args: -n4096
   configs: -DVX_CFG_ICACHE_L0_ENABLE -DVX_CFG_VM_ENABLE
+- id: parity-l0-stream-jacobi
+  check: model_parity
+  via: blackbox
+  app: jacobi
+  configs: -DVX_CFG_ICACHE_L0_ENABLE -DVX_CFG_ICACHE_STREAM_ENABLE -DVX_CFG_NUM_WARPS=2 -DVX_CFG_ICACHE_SIZE=4096
+- id: parity-l0-stream-dogfood
+  check: model_parity
+  via: blackbox
+  app: dogfood
+  configs: -DVX_CFG_ICACHE_L0_ENABLE -DVX_CFG_ICACHE_STREAM_ENABLE -DVX_CFG_NUM_WARPS=2 -DVX_CFG_ICACHE_SIZE=4096
+- id: parity-l0-stream-fw2
+  check: model_parity
+  via: blackbox
+  app: jacobi
+  configs: -DVX_CFG_ICACHE_L0_ENABLE -DVX_CFG_ICACHE_STREAM_ENABLE -DVX_CFG_ICACHE_SIZE=4096 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2
 # Softmax: elementwise exp + reduction (FPU + reduction traffic).
 - id: parity-softmax
   check: model_parity

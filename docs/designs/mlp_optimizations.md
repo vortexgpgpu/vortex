@@ -77,6 +77,7 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 | CP DMA through the LLC | `VX_CFG_CP_LLC_CLIENT` | 1 (on). Takes effect only when one LLC serves every core. |
 | Per-slice fetch | `VX_CFG_FETCH_WIDTH` | Equal to the issue width (a power of two) |
 | Fetch L0 | `VX_CFG_ICACHE_L0_ENABLE`, `VX_CFG_ICACHE_L0_LINES` | **Off**; 4 lines. Fixed-length fetch only (no C extension). |
+| Icache stream prefetch | `VX_CFG_ICACHE_STREAM_ENABLE` | **Off**. Needs the fetch L0. |
 | Miss tracking | `VX_CFG_{DCACHE,L2,L3}_MSHR_SIZE`, `VX_CFG_LSU_PENDING_LIMIT` | Derived from the platform's bandwidth × latency (`VX_CFG_PLATFORM_MEMORY_PEAK_BW`, `VX_CFG_PLATFORM_CLOCK_RATE`, `VX_CFG_PLATFORM_MEMORY_LATENCY`, `VX_CFG_{L1,L2}_LINK_LATENCY`). The stock shapes set no memory latency and resolve to the floors: 16 MSHR entries, an LSU limit of 32 |
 | Non-power-of-two way count | `VX_CFG_{ICACHE,DCACHE,L2,L3}_NUM_WAYS` | 4, 4, 8, 8. Any count; the sets per bank stay a power of two |
 | Stack interleave | `VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` | On |
@@ -129,6 +130,7 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 - Once an instruction is delivered, the L0 delivers the warp's next instruction behind it (a run), into the next line too when the L0 holds it, up to 16. The warp stays locked until the run's last instruction is decoded. Decode drops the instruction behind a stalling one, and the run gives its ibuffer slot back.
 - One prefetch of the next line per slice is in flight at a time, sent in a cycle no fetch misses.
 - The slices share one icache port, round-robin, and the icache has one bank.
+- With `VX_CFG_ICACHE_STREAM_ENABLE`, a slice also asks the icache for the line 4 past the one a fetch or a run enters, at the lowest priority, and drops the response. It does so only while recent prefetch responses came back late (two or more 16-cycle ticks, carried in the request tag), so code that fits in the icache sends none.
 - The icache flush invalidates the L0.
 - SimX models the same structure in `fetch_l0()`.
 

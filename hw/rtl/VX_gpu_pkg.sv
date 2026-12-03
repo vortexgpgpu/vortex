@@ -2133,8 +2133,16 @@ package VX_gpu_pkg;
     // Core request tag Id bits: the warp id local to the requesting frontend slice
     localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
 
-    // An L0 prefetch is marked in its request tag.
-    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? 1 : 0;
+    // The L0's icache stream prefetch
+`ifdef VX_CFG_ICACHE_STREAM_ENABLE
+    localparam ICACHE_STREAM        = (ICACHE_L0_LINES != 0);
+`else
+    localparam ICACHE_STREAM        = 0;
+`endif
+
+    // An L0 prefetch is marked in its request tag; with the stream prefetch, so
+    // is a stream request and the 16-cycle tick a prefetch left in.
+    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES == 0) ? 0 : (ICACHE_STREAM ? 6 : 1);
 
     // Core request tag bits as VX_fetch writes them (UUID + [L0 prefetch] + warp id).
     localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_FETCH_PF_BITS + ICACHE_TAG_ID_BITS);

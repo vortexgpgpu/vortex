@@ -6,7 +6,7 @@
     },
     "app": "raycast",
     "args": "",
-    "config_hash": "ee62a428d0faeabb",
+    "config_hash": "96d42b4c8df45fd3",
     "configs": "-DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -17,7 +17,7 @@
     },
     "app": "raycast",
     "args": "",
-    "config_hash": "582945597853fc7a",
+    "config_hash": "c041c74c6cdf80b5",
     "configs": "-DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
@@ -28,7 +28,7 @@
     },
     "app": "sgemm",
     "args": "-n128",
-    "config_hash": "c4ed8061884b8581",
+    "config_hash": "67228a9770a0ff16",
     "configs": "-DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_CORES=2 -DVX_CFG_NUM_THREADS=16 -DVX_CFG_L2_ENABLE",
     "driver": "rtlsim"
   },
@@ -39,7 +39,7 @@
     },
     "app": "sgemm",
     "args": "-n128",
-    "config_hash": "6d28c41cb33bab0a",
+    "config_hash": "960d0a80bbb98506",
     "configs": "-DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_CORES=2 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_L2_ENABLE",
     "driver": "rtlsim"
   },
@@ -50,7 +50,7 @@
     },
     "app": "sgemm",
     "args": "-n128",
-    "config_hash": "f2953a53cc1970ff",
+    "config_hash": "04420cfd60c45de6",
     "configs": "-DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -61,7 +61,7 @@
     },
     "app": "sgemm",
     "args": "-n128",
-    "config_hash": "cd10e4f446959b85",
+    "config_hash": "14df404ee13ec736",
     "configs": "-DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
@@ -72,7 +72,7 @@
     },
     "app": "sgemm2",
     "args": "-n64 -t4",
-    "config_hash": "5ad3bee978bc681d",
+    "config_hash": "76dcf247c15172fd",
     "configs": "-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -83,7 +83,7 @@
     },
     "app": "sgemmx",
     "args": "-n128",
-    "config_hash": "696055b197a0176e",
+    "config_hash": "34649a64cb30061e",
     "configs": "-DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -94,7 +94,7 @@
     },
     "app": "sgemmx",
     "args": "-n128",
-    "config_hash": "83033a42a7ef3c6f",
+    "config_hash": "892baa25ed4f1a80",
     "configs": "-DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
@@ -105,7 +105,7 @@
     },
     "app": "sgemv",
     "args": "-m512 -n512",
-    "config_hash": "26982abdfbeb85ee",
+    "config_hash": "799382fa85661906",
     "configs": "-DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -116,7 +116,7 @@
     },
     "app": "sgemv",
     "args": "-m512 -n512",
-    "config_hash": "71520c03ef99f807",
+    "config_hash": "1bdd54a6563e8275",
     "configs": "-DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
@@ -127,7 +127,7 @@
     },
     "app": "softmax",
     "args": "-n64",
-    "config_hash": "dac769be8957ba2d",
+    "config_hash": "b6b94847d69f9e2b",
     "configs": "-DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -138,7 +138,7 @@
     },
     "app": "softmax",
     "args": "-n64",
-    "config_hash": "d050a332df68acaa",
+    "config_hash": "d0414d4082bf73aa",
     "configs": "-DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
@@ -149,7 +149,7 @@
     },
     "app": "stencil3d",
     "args": "-n32",
-    "config_hash": "c5893a783df02fa6",
+    "config_hash": "2481638a112fc234",
     "configs": "-DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -160,7 +160,7 @@
     },
     "app": "stencil3d",
     "args": "-n32",
-    "config_hash": "98aba4d66a20a6c5",
+    "config_hash": "bbc10d0ff76c4368",
     "configs": "-DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   },
@@ -171,7 +171,7 @@
     },
     "app": "vecadd",
     "args": "-n16384",
-    "config_hash": "eec2891c0f4dc7d1",
+    "config_hash": "78691c448a12cbb4",
     "configs": "-DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
@@ -182,7 +182,7 @@
     },
     "app": "vecadd",
     "args": "-n16384",
-    "config_hash": "43c063b7b2bc8353",
+    "config_hash": "5483d9cf12081f91",
     "configs": "-DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   }

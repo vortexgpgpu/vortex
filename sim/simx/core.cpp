@@ -504,6 +504,7 @@ public:
   PcProfTable* pc_prof() const { return pc_prof_.get(); }
 
   void reset() {
+    l0_tick_base_ = SimPlatform::instance().cycles();
     for (auto& arb : ibuffer_arbs_) {
       arb.reset();
     }
@@ -616,7 +617,7 @@ public:
 #ifdef VX_CFG_ICACHE_L0_ENABLE
     // an L0 prefetch may still be wanted, queued or in flight
     for (auto &l0 : l0_) {
-      if (l0.pf_want || l0.pf_inflight || !l0.reqq.empty() || !l0.out.empty()) {
+      if (l0.pf_want || l0.pf_inflight || l0.ipf_want || !l0.reqq.empty() || !l0.out.empty()) {
         return false;
       }
     }
@@ -765,7 +766,34 @@ public:
     bool cont;
   };
   static constexpr uint32_t L0_PF_TAG = 0x80000000u;
+  static constexpr uint32_t L0_IPF_TAG = 0x40000000u;
   static constexpr uint32_t L0_SLICE_SHIFT = 16;
+  static constexpr uint32_t L0_STAMP_MASK = 0xf;
+  // the 16-cycle tick a prefetch leaves in, carried in its tag
+  uint32_t l0_tick(uint64_t now) const { return ((now - l0_tick_base_) >> 4) & L0_STAMP_MASK; }
+
+  // The stream prefetch: L0_IPF_DIST lines past a line a fetch or a run
+  // enters, unless it is the line already wanted at the start of the cycle
+  // (want0, line0) or one of the last two sent; only while recent prefetches
+  // came back late, i.e. missed the icache.
+  template <typename L>
+  void ipf_note(L &l0, Word line, bool &noted, bool want0, Word line0) {
+    if (!ICACHE_STREAM || l0.ipf_conf == 0) {
+      return;
+    }
+    Word t = line + L0_IPF_DIST;
+    if (want0 && line0 == t) {
+      return;
+    }
+    for (auto &e : l0.ipf_sent) {
+      if (e.first && e.second == t) {
+        return;
+      }
+    }
+    l0.ipf_want = true;
+    l0.ipf_line = t;
+    noted = true;
+  }
 
   void l0_fill_code(instr_trace_t *trace, const uint8_t *line) {
     uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
@@ -831,7 +859,8 @@ public:
     // waits, and its prefetch state
     std::array<uint32_t, FW> occ;
     std::array<bool, FW> running, rsp_waiting, pf_want, pf_present;
-    std::array<bool, FW> xwant{};
+    std::array<bool, FW> xwant{}, ipf_want, ipf_noted{}, ipf_fired{};
+    std::array<Word, FW> ipf_line;
     std::array<Word, FW> pf_want_line;
     std::array<uint32_t, FW> reqq_size;
     for (uint32_t f = 0; f < FW; ++f) {
@@ -844,6 +873,8 @@ public:
       pf_want[f] = l0.pf_want;
       pf_want_line[f] = l0.pf_want_line;
       pf_present[f] = l0.pf_want && this->l0_lookup(f, l0.pf_want_line * VX_CFG_MEM_BLOCK_SIZE) >= 0;
+      ipf_want[f] = l0.ipf_want;
+      ipf_line[f] = l0.ipf_line;
     }
     if (!icache_rsp.empty() && !(icache_rsp.peek().tag & L0_PF_TAG)) {
       rsp_waiting[icache_rsp.peek().tag >> L0_SLICE_SHIFT] = true;
@@ -895,6 +926,7 @@ public:
             xwant[f] = true;
             l0.pf_want_line = nline + 1;
           }
+          this->ipf_note(l0, nline, ipf_noted[f], ipf_want[f], ipf_line[f]);
         }
         this->l0_fill_code(nt, l0.lines.at(nway).data.data());
         trace->run_more = true;
@@ -919,6 +951,7 @@ public:
       auto trace = fetch_latch.peek();
       auto &l0 = l0_.at(f);
       Word next_line = trace->PC / VX_CFG_MEM_BLOCK_SIZE + 1;
+      this->ipf_note(l0, next_line - 1, ipf_noted[f], ipf_want[f], ipf_line[f]);
       int next_way = this->l0_lookup(f, next_line * VX_CFG_MEM_BLOCK_SIZE);
       if (next_way < 0 && !(l0.pf_inflight && l0.pf_line == next_line)) {
         want_set[f] = true;
@@ -943,9 +976,17 @@ public:
     if (!icache_rsp.empty()) {
       auto &mem_rsp = icache_rsp.peek();
       assert(mem_rsp.data && "icache response must carry line payload");
-      uint32_t f = (mem_rsp.tag & ~L0_PF_TAG) >> L0_SLICE_SHIFT;
+      uint32_t f = (mem_rsp.tag & ~(L0_PF_TAG | L0_IPF_TAG)) >> L0_SLICE_SHIFT;
       auto &l0 = l0_.at(f);
-      if (mem_rsp.tag & L0_PF_TAG) {
+      if (ICACHE_STREAM && (mem_rsp.tag & L0_PF_TAG)) {
+        // a prefetch back late (two or more 16-cycle ticks) missed the icache
+        bool late = ((l0_tick(now) - mem_rsp.tag) & L0_STAMP_MASK) >= 2;
+        l0.ipf_conf = late ? 3 : (l0.ipf_conf ? l0.ipf_conf - 1 : 0);
+      }
+      if (mem_rsp.tag & L0_IPF_TAG) {
+        icache_rsp.pop();
+        --pending_ifetches_;
+      } else if (mem_rsp.tag & L0_PF_TAG) {
         assert(l0.pf_inflight);
         if (!l0.pf_stale) {
           this->l0_install(f, l0.pf_line * VX_CFG_MEM_BLOCK_SIZE, mem_rsp.data->data());
@@ -990,7 +1031,7 @@ public:
       auto &l0 = l0_.at(f);
       if (reqq_size[f] >= 2) {
         // a request waits for room in the slice's request buffer
-        if (miss[f] != nullptr || (pf_want[f] && !l0.pf_inflight && !pf_present[f])) {
+        if (miss[f] != nullptr || (pf_want[f] && !l0.pf_inflight && !pf_present[f]) || ipf_want[f]) {
           ++perf_stats_.fetch_stalls;
         }
         continue;
@@ -1010,12 +1051,20 @@ public:
         fetch_latch_.at(f)->pop();
       } else if (pf_want[f] && !l0.pf_inflight && !pf_present[f]) {
         mem_req.addr = pf_want_line[f] * VX_CFG_MEM_BLOCK_SIZE;
-        mem_req.tag = L0_PF_TAG | (f << L0_SLICE_SHIFT);
+        mem_req.tag = L0_PF_TAG | (f << L0_SLICE_SHIFT) | (ICACHE_STREAM ? l0_tick(now) : 0);
         mem_req.hart_id = simobject_->id();
         DT(3, simobject_->name() << " l0-prefetch: addr=0x" << std::hex << mem_req.addr << std::dec);
         l0.pf_inflight = true;
         l0.pf_line = pf_want_line[f];
         pf_want[f] = false;
+      } else if (ipf_want[f]) {
+        mem_req.addr = ipf_line[f] * VX_CFG_MEM_BLOCK_SIZE;
+        mem_req.tag = L0_PF_TAG | L0_IPF_TAG | (f << L0_SLICE_SHIFT) | l0_tick(now);
+        mem_req.hart_id = simobject_->id();
+        DT(3, simobject_->name() << " icache-prefetch: addr=0x" << std::hex << mem_req.addr << std::dec);
+        l0.ipf_sent[1] = l0.ipf_sent[0];
+        l0.ipf_sent[0] = {true, ipf_line[f]};
+        ipf_fired[f] = true;
       } else {
         continue;
       }
@@ -1026,6 +1075,9 @@ public:
     for (uint32_t f = 0; f < FW; ++f) {
       auto &l0 = l0_.at(f);
       l0.hit_waited = hit_waits[f];
+      if (ipf_fired[f] && !ipf_noted[f]) {
+        l0.ipf_want = false;
+      }
       if (want_set[f] || xwant[f]) {
         l0.pf_want = true;
       } else {
@@ -1043,6 +1095,8 @@ public:
       l0.victim = 0;
       l0.pf_want = false;
       l0.pf_stale = l0.pf_inflight;
+      l0.ipf_want = false;
+      l0.ipf_sent = {};
       for (auto &e : l0.out) {
         e.nx = -1;
       }
@@ -1993,6 +2047,10 @@ private:
   static_assert(ICACHE_L0_LINES >= 1, "the L0 needs at least one line");
   // instructions one run can deliver before its slot serves another fetch
   static constexpr uint32_t L0_RUN_MAX = 16;
+  // lines ahead of the fetch the stream prefetch asks for
+  static constexpr uint32_t L0_IPF_DIST = 4;
+  // the cycle of the last reset, from which the stream prefetch's tick counts
+  uint64_t l0_tick_base_ = 0;
   // per fetch slice: whole icache lines, replaced round-robin, and its output buffer
   struct L0 {
     struct Line {
@@ -2010,6 +2068,12 @@ private:
     Word pf_line = 0;
     // the icache was flushed while the prefetch was in flight: its line is not installed
     bool pf_stale = false;
+    // the stream prefetch wanted next, the last two sent, and how recently a
+    // prefetch missed the icache
+    bool ipf_want = false;
+    Word ipf_line = 0;
+    std::array<std::pair<bool, Word>, 2> ipf_sent{};
+    uint32_t ipf_conf = 0;
     // a fetch hit but could not enter the output buffer last cycle
     bool hit_waited = false;
     // the requests on their way to the shared icache port, and the cycle each

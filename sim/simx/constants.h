@@ -157,6 +157,13 @@ inline constexpr uint32_t ICACHE_L0_LINES = VX_CFG_ICACHE_L0_LINES;
 inline constexpr uint32_t ICACHE_L0_LINES = 0;
 #endif
 inline constexpr uint32_t ICACHE_NUM_REQS = (ICACHE_L0_LINES != 0) ? 1 : VX_CFG_FETCH_WIDTH;
+// The L0's icache stream prefetch.
+#ifdef VX_CFG_ICACHE_STREAM_ENABLE
+static_assert(ICACHE_L0_LINES != 0, "the icache stream prefetch needs the fetch L0");
+inline constexpr bool ICACHE_STREAM = true;
+#else
+inline constexpr bool ICACHE_STREAM = false;
+#endif
 static_assert(VX_CFG_ISSUE_WIDTH != 0 && (VX_CFG_ISSUE_WIDTH & (VX_CFG_ISSUE_WIDTH - 1)) == 0,
               "ISSUE_WIDTH must be a power of two: the RTL takes a warp's issue slice from the low bits of its id");
 static_assert(VX_CFG_FETCH_WIDTH != 0 && (VX_CFG_FETCH_WIDTH & (VX_CFG_FETCH_WIDTH - 1)) == 0

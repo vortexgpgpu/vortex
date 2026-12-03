@@ -51,6 +51,9 @@ module VX_fetch import VX_gpu_pkg::*; #(
 
     localparam WID_W = `LOG2UP(NUM_WARPS);
     `STATIC_ASSERT (WID_W == ICACHE_TAG_ID_BITS, ("invalid parameter"))
+`ifdef VX_CFG_ICACHE_STREAM_ENABLE
+    `STATIC_ASSERT (ICACHE_L0_LINES != 0, ("the icache stream prefetch needs the fetch L0"))
+`endif
 
     wire [WID_W-1:0] sched_wid = schedule_if.data.wid[WID_W-1:0];
     if (NW_WIDTH > WID_W) begin : g_sched_wid_unused
@@ -81,12 +84,14 @@ module VX_fetch import VX_gpu_pkg::*; #(
     assign req_tag = sched_wid;
 
     wire rsp_pf;
+    wire [`UP(ICACHE_FETCH_PF_BITS)-1:0] rsp_pfb;
     if (ICACHE_FETCH_PF_BITS != 0) begin : g_rsp_pf
-        assign {rsp_uuid, rsp_pf, rsp_tag} = icache_bus_if.rsp_data.tag;
+        assign {rsp_uuid, rsp_pfb, rsp_tag} = icache_bus_if.rsp_data.tag;
     end else begin : g_rsp_no_pf
         assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
-        assign rsp_pf = 1'b0;
+        assign rsp_pfb = '0;
     end
+    assign rsp_pf = rsp_pfb[0];
 
     VX_dp_ram #(
         .DATAW (PC_BITS + `VX_CFG_NUM_THREADS + NCTA_WIDTH),
@@ -358,7 +363,9 @@ module VX_fetch import VX_gpu_pkg::*; #(
         wire rsp_take   = rsp_demand && (ob_count != 2'd2);
         assign icache_bus_if.rsp_ready = rsp_pf || (ob_count != 2'd2);
         wire rsp_fire   = icache_bus_if.rsp_valid && icache_bus_if.rsp_ready;
-        wire install    = rsp_fire && ~(rsp_pf && pf_stale_r) && ~(| rsp_match);
+        // a stream prefetch's response is dropped
+        wire rsp_ipf;
+        wire install    = rsp_fire && ~rsp_ipf && ~(rsp_pf && pf_stale_r) && ~(| rsp_match);
         wire [NWW-1:0] rsp_way = (| rsp_match) ? rsp_hit_way : l0_victim;
 
         // one L0 read: the front's next instruction while it runs, else the hit
@@ -388,15 +395,21 @@ module VX_fetch import VX_gpu_pkg::*; #(
         wire [31:0] rd_instr  = rd_words[rd_idx];
         wire [31:0] rsp_instr = icache_bus_if.rsp_data.data[rsp_PC[2-PC_LSB +: FW_WORDSW] * 32 +: 32];
 
-        // a fetch miss asks the icache; else a prefetch of the line it wants next
+        // a fetch miss asks the icache; else a prefetch of the line it wants
+        // next; else the stream prefetch
+        wire          ipf_want;
+        wire [AW-1:0] ipf_line;
+        wire [ICACHE_FETCH_PF_BITS-1:0] req_pfb;
         wire demand_req = schedule_if.valid && ~sched_hit;
         wire pf_req     = pf_want_r && ~pf_inflight_r && ~(| want_match) && ~demand_req;
-        assign icache_req_valid  = demand_req || pf_req;
+        wire ipf_req    = ipf_want && ~demand_req && ~pf_req;
+        assign icache_req_valid  = demand_req || pf_req || ipf_req;
         assign icache_req_pf     = ~demand_req;
-        assign icache_req_addr   = demand_req ? sched_line : pf_want_line_r;
-        assign icache_req_tag    = {icache_req_uuid, icache_req_pf, icache_req_wid};
+        assign icache_req_addr   = demand_req ? sched_line : (ipf_req ? ipf_line : pf_want_line_r);
+        assign icache_req_tag    = {icache_req_uuid, req_pfb, icache_req_wid};
         assign schedule_if.ready = sched_hit ? hit_take : icache_req_ready;
-        wire pf_fire = icache_req_fire && pf_req;
+        wire pf_fire  = icache_req_fire && pf_req;
+        wire ipf_fire = icache_req_fire && ipf_req;
 
         // the next prefetch wanted: a scheduled fetch's, else a crossing run's
         wire sched_want = schedule_if.valid && ~(| next_match) && ~(pf_inflight_r && (pf_pline_r == sched_line));
@@ -474,12 +487,12 @@ module VX_fetch import VX_gpu_pkg::*; #(
                 end
                 if (pf_fire) begin
                     pf_inflight_r <= 1'b1;
-                end else if (rsp_fire && rsp_pf) begin
+                end else if (rsp_fire && rsp_pf && ~rsp_ipf) begin
                     pf_inflight_r <= 1'b0;
                 end
                 if (icache_flush && pf_inflight_r) begin
                     pf_stale_r <= 1'b1;
-                end else if (rsp_fire && rsp_pf) begin
+                end else if (rsp_fire && rsp_pf && ~rsp_ipf) begin
                     pf_stale_r <= 1'b0;
                 end
             end
@@ -509,6 +522,78 @@ module VX_fetch import VX_gpu_pkg::*; #(
                 l0_ptag[l0_victim]  <= rsp_line - AW'(1);
                 l0_p2tag[l0_victim] <= rsp_line - AW'(2);
             end
+        end
+
+        if (ICACHE_STREAM) begin : g_stream
+            // Below the L0's next line, the stream prefetch asks the icache for
+            // the line IPF_DIST past the one a fetch or a run enters, unless it
+            // is one of the last two sent. It runs only while recent prefetches
+            // came back late (two or more 16-cycle ticks), i.e. missed the icache.
+            localparam IPF_DIST = 4;
+            reg               ipf_want_r;
+            reg [AW-1:0]      ipf_line_r;
+            reg [1:0]         ipf_sent_v_r;
+            reg [1:0][AW-1:0] ipf_sent_r;
+            reg [1:0]         ipf_conf_r;
+            reg [7:0]         tick_r;
+
+            wire [AW-1:0] sched_ipf_line = sched_line + AW'(IPF_DIST);
+            wire [AW-1:0] cross_ipf_line = front_line + AW'(1 + IPF_DIST);
+            // a line already wanted or one of the last two sent is not asked again
+            wire sched_ipf_sent = (ipf_want_r && (ipf_line_r == sched_ipf_line))
+                               || (ipf_sent_v_r[0] && (ipf_sent_r[0] == sched_ipf_line))
+                               || (ipf_sent_v_r[1] && (ipf_sent_r[1] == sched_ipf_line));
+            wire cross_ipf_sent = (ipf_want_r && (ipf_line_r == cross_ipf_line))
+                               || (ipf_sent_v_r[0] && (ipf_sent_r[0] == cross_ipf_line))
+                               || (ipf_sent_v_r[1] && (ipf_sent_r[1] == cross_ipf_line));
+            wire sched_ipf = schedule_if.valid && (ipf_conf_r != 2'd0) && ~sched_ipf_sent;
+            wire cross_ipf = front_rewrite && front_cross && (ipf_conf_r != 2'd0) && ~cross_ipf_sent;
+            wire rsp_late  = (4'(tick_r[7:4] - rsp_pfb[5:2]) >= 4'd2);
+
+            always @(posedge clk) begin
+                if (reset) begin
+                    ipf_want_r   <= 1'b0;
+                    ipf_sent_v_r <= '0;
+                    ipf_conf_r   <= '0;
+                    tick_r       <= '0;
+                end else begin
+                    tick_r <= tick_r + 8'd1;
+                    if (icache_flush) begin
+                        ipf_want_r <= 1'b0;
+                    end else if (sched_ipf || cross_ipf) begin
+                        ipf_want_r <= 1'b1;
+                    end else if (ipf_fire) begin
+                        ipf_want_r <= 1'b0;
+                    end
+                    if (icache_flush) begin
+                        ipf_sent_v_r <= '0;
+                    end else if (ipf_fire) begin
+                        ipf_sent_v_r <= {ipf_sent_v_r[0], 1'b1};
+                    end
+                    if (rsp_fire && rsp_pf) begin
+                        ipf_conf_r <= rsp_late ? 2'd3 : ((ipf_conf_r != 2'd0) ? (ipf_conf_r - 2'd1) : 2'd0);
+                    end
+                end
+                if (sched_ipf) begin
+                    ipf_line_r <= sched_ipf_line;
+                end else if (cross_ipf) begin
+                    ipf_line_r <= cross_ipf_line;
+                end
+                if (ipf_fire) begin
+                    ipf_sent_r <= {ipf_sent_r[0], ipf_line_r};
+                end
+            end
+
+            assign ipf_want = ipf_want_r;
+            assign ipf_line = ipf_line_r;
+            assign rsp_ipf  = rsp_pfb[1];
+            assign req_pfb  = {tick_r[7:4], ipf_req, icache_req_pf};
+        end else begin : g_no_stream
+            assign ipf_want = 1'b0;
+            assign ipf_line = '0;
+            assign rsp_ipf  = 1'b0;
+            assign req_pfb  = icache_req_pf;
+            `UNUSED_VAR (ipf_fire)
         end
 
         assign run_take   = NUM_WARPS'(front_rewrite) << ob_r[0].wid;
