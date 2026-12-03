@@ -200,78 +200,78 @@ private:
     // the interleave's, else the sum's
     RingQueue<instr_trace_t *> &agu_out() { return agu_stage[kAguStages - 1]; }
     // A load or AMO's requests still awaiting their last response, and
-		// whether its final request has issued, in a slot the instruction
-		// takes with its first request and keeps until its last.
-		struct rsp_track_t {
-			uint32_t outstanding = 0;
-			bool     last_issued = false;
-		};
-		HashTable<rsp_track_t>    rsp_tracks{VX_CFG_LSU_PENDING_SIZE};
-		uint32_t                  open_track = kNoTrack;
-		FenceController           fence;
-		// the engaged fence's flush token is still to be sent
-		bool                      fence_token = false;
-		std::vector<mem_addr_size_t> addr_list;
-		uint32_t                  remain_addrs = 0;
-		// Misaligned atomics (check_amo): the atomic last checked, whether a
-		// packet of the open instruction faulted (its later packets fault
-		// too), and whether the checked one faulted from a later packet on or
-		// in all of them.
-		instr_trace_t*            amo_checked = nullptr;
-		bool                      amo_fault_open = false;
-		bool                      amo_partial = false;
-		bool                      amo_full = false;
-		// A partially faulted atomic whose requests are all sent: nothing
-		// passes it until they are answered, as its faulted end waits for them.
-		instr_trace_t*            fault_hold = nullptr;
+    // whether its final request has issued, in a slot the instruction
+    // takes with its first request and keeps until its last.
+    struct rsp_track_t {
+      uint32_t outstanding = 0;
+      bool last_issued = false;
+    };
+    HashTable<rsp_track_t> rsp_tracks{VX_CFG_LSU_PENDING_SIZE};
+    uint32_t open_track = kNoTrack;
+    FenceController fence;
+    // the engaged fence's flush token is still to be sent
+    bool fence_token = false;
+    std::vector<mem_addr_size_t> addr_list;
+    uint32_t remain_addrs = 0;
+    // Misaligned atomics (check_amo): the atomic last checked, whether a
+    // packet of the open instruction faulted (its later packets fault
+    // too), and whether the checked one faulted from a later packet on or
+    // in all of them.
+    instr_trace_t *amo_checked = nullptr;
+    bool amo_fault_open = false;
+    bool amo_partial = false;
+    bool amo_full = false;
+    // A partially faulted atomic whose requests are all sent: nothing
+    // passes it until they are answered, as its faulted end waits for them.
+    instr_trace_t *fault_hold = nullptr;
 
-		void push_req(instr_trace_t* trace) {
-			this->req_queue.push(trace);
-			this->req_cycle.push(SimPlatform::instance().cycles());
-		}
+    void push_req(instr_trace_t *trace) {
+      this->req_queue.push(trace);
+      this->req_cycle.push(SimPlatform::instance().cycles());
+    }
 
-		void pop_req() {
-			this->req_queue.pop();
-			this->req_cycle.pop();
-		}
+    void pop_req() {
+      this->req_queue.pop();
+      this->req_cycle.pop();
+    }
 
-		void reset() {
-			this->req_queue.clear();
-			this->req_cycle.clear();
-			this->pending_reqs.clear();
-			this->staged_reads = 0;
-			this->meta_reqs.clear();
-			this->meta_last = false;
-			this->head_staged = false;
+    void reset() {
+      this->req_queue.clear();
+      this->req_cycle.clear();
+      this->pending_reqs.clear();
+      this->staged_reads = 0;
+      this->meta_reqs.clear();
+      this->meta_last = false;
+      this->head_staged = false;
       this->agu_stage[0].clear();
       this->agu_stage[1].clear();
       this->fence.reset();
-			this->fence_token = false;
-			this->addr_list.clear();
-			this->remain_addrs = 0;
-			this->amo_checked = nullptr;
-			this->amo_fault_open = false;
-			this->amo_partial = false;
-			this->amo_full = false;
-			this->fault_hold = nullptr;
-			this->rsp_tracks.clear();
-			this->open_track = kNoTrack;
-		}
-	};
+      this->fence_token = false;
+      this->addr_list.clear();
+      this->remain_addrs = 0;
+      this->amo_checked = nullptr;
+      this->amo_fault_open = false;
+      this->amo_partial = false;
+      this->amo_full = false;
+      this->fault_hold = nullptr;
+      this->rsp_tracks.clear();
+      this->open_track = kNoTrack;
+    }
+  };
 
-	std::array<lsu_state_t, VX_CFG_NUM_LSU_BLOCKS> states_;
+  std::array<lsu_state_t, VX_CFG_NUM_LSU_BLOCKS> states_;
 
-	// The result path's two input buffers, two entries each, ahead of the
-	// result arbiter, whose own two-entry buffer is Outputs: responses, and the
-	// instructions that commit without one (stores, skipped requests, fences).
-	// Each registers its ready.
-	SimPortInArray<instr_trace_t*> rsp_bufs_;
-	SimPortInArray<instr_trace_t*> no_rsp_bufs_;
+  // The result path's two input buffers, two entries each, ahead of the
+  // result arbiter, whose own two-entry buffer is Outputs: responses, and the
+  // instructions that commit without one (stores, skipped requests, fences).
+  // Each registers its ready.
+  SimPortInArray<instr_trace_t *> rsp_bufs_;
+  SimPortInArray<instr_trace_t *> no_rsp_bufs_;
 
-	// Moves one result into the arbiter's buffer, a response first.
-	void arbitrate_results(uint32_t b);
+  // Moves one result into the arbiter's buffer, a response first.
+  void arbitrate_results(uint32_t b);
 
-	uint64_t pending_loads_;
+  uint64_t pending_loads_;
 
   // The level last sent on drained_out.
   bool drained_sent_;

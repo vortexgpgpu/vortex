@@ -59,51 +59,51 @@ public:
     bool port_stages = true;       // over more than two ports, a request stage (and, with read merging, a response stage) at the ports
   };
 
-	struct PerfStats {
-		uint64_t reads = 0;
-		uint64_t writes = 0;
-		uint64_t read_misses = 0;
-		uint64_t write_misses = 0;
-		uint64_t evictions = 0;
-		uint64_t bank_stalls = 0;
-		uint64_t mshr_stalls = 0;
-		uint64_t mem_latency = 0;
+  struct PerfStats {
+    uint64_t reads = 0;
+    uint64_t writes = 0;
+    uint64_t read_misses = 0;
+    uint64_t write_misses = 0;
+    uint64_t evictions = 0;
+    uint64_t bank_stalls = 0;
+    uint64_t mshr_stalls = 0;
+    uint64_t mem_latency = 0;
 
-		PerfStats& operator+=(const PerfStats& rhs) {
-			this->reads += rhs.reads;
-			this->writes += rhs.writes;
-			this->read_misses += rhs.read_misses;
-			this->write_misses += rhs.write_misses;
-			this->evictions += rhs.evictions;
-			this->bank_stalls += rhs.bank_stalls;
-			this->mshr_stalls += rhs.mshr_stalls;
-			this->mem_latency += rhs.mem_latency;
-			return *this;
-		}
-	};
+    PerfStats &operator+=(const PerfStats &rhs) {
+      this->reads += rhs.reads;
+      this->writes += rhs.writes;
+      this->read_misses += rhs.read_misses;
+      this->write_misses += rhs.write_misses;
+      this->evictions += rhs.evictions;
+      this->bank_stalls += rhs.bank_stalls;
+      this->mshr_stalls += rhs.mshr_stalls;
+      this->mem_latency += rhs.mem_latency;
+      return *this;
+    }
+  };
 
-	// The ports of the units inside that carry each interface.
-	std::vector<SimPortIn<MemReq>*> core_req_in;
-	std::vector<SimPortOut<MemRsp>*> core_rsp_out;
-	std::vector<SimPortOut<MemReq>*> mem_req_out;
-	std::vector<SimPortIn<MemRsp>*> mem_rsp_in;
+  // The ports of the units inside that carry each interface.
+  std::vector<SimPortIn<MemReq> *> core_req_in;
+  std::vector<SimPortOut<MemRsp> *> core_rsp_out;
+  std::vector<SimPortOut<MemReq> *> mem_req_out;
+  std::vector<SimPortIn<MemRsp> *> mem_rsp_in;
 
-	Cache(const SimContext& ctx, const char* name, const Config& config);
-	~Cache();
+  Cache(const SimContext &ctx, const char *name, const Config &config);
+  ~Cache();
 
-	PerfStats perf_stats() const;
+  PerfStats perf_stats() const;
 
-	// Flush API: arm a walk that emits dirty lines via mem_req_out, then drops
-	// every line. flush_done() returns true once the walk completes; the caller
-	// is expected to tick the simulator until then. On a device-scope flush
-	// (fence_op without VX_FENCE_SYS) the shared last-level cache, the point of
-	// coherence, skips the walk and keeps its lines.
-	void flush_begin(uint32_t fence_op = VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
-	bool flush_done() const;
+  // Flush API: arm a walk that emits dirty lines via mem_req_out, then drops
+  // every line. flush_done() returns true once the walk completes; the caller
+  // is expected to tick the simulator until then. On a device-scope flush
+  // (fence_op without VX_FENCE_SYS) the shared last-level cache, the point of
+  // coherence, skips the walk and keeps its lines.
+  void flush_begin(uint32_t fence_op = VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+  bool flush_done() const;
 
-	// Drop every line (a read-only, virtually tagged cache on an
-	// address-space change). Called between launches.
-	void invalidate();
+  // Drop every line (a read-only, virtually tagged cache on an
+  // address-space change). Called between launches.
+  void invalidate();
 
 protected:
 	void on_reset();

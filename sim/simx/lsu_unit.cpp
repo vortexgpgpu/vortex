@@ -238,9 +238,10 @@ bool LsuUnit::drained() const {
     if (!states_.at(b).agu_stage[0].empty() || !states_.at(b).agu_stage[1].empty()) {
       return false;
     }
-    if (!states_.at(b).pending_reqs.empty()) return false;
-	}
-	return true;
+    if (!states_.at(b).pending_reqs.empty())
+      return false;
+  }
+  return true;
 }
 
 void LsuUnit::on_reset() {
@@ -273,7 +274,7 @@ bool LsuUnit::busy() const {
       return true;
     }
   }
-	return false;
+  return false;
 }
 
 void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
@@ -574,7 +575,7 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
   auto &state = states_.at(b);
   if (!queue_room)
-		return;
+    return;
 #ifdef TCU_META_ENABLE
 	// The TCU metadata client and the block's own requests share the request
 	// queue, one entry per cycle, granted round-robin.
@@ -583,48 +584,48 @@ void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
 	             && (reads_held < VX_CFG_LSU_PENDING_SIZE);
   if (meta_req && (state.agu_out().empty() || !state.meta_last)) {
     state.meta_reqs.push_back(TcuReqIn.at(b).peek());
-		TcuReqIn.at(b).pop();
-		state.push_req(nullptr);
-		++state.staged_reads;
-		state.meta_last = true;
-		return;
+    TcuReqIn.at(b).pop();
+    state.push_req(nullptr);
+    ++state.staged_reads;
+    state.meta_last = true;
+    return;
   }
 #endif
   if (state.agu_out().empty()) {
     return;
   }
   // While a fence is out, nothing else of the block enters the request
-	// queue: the block's input is held from the fence's request until its
-	// response, so a later store does not commit, and its warp does not move
-	// on, before the fence is answered.
-	if (state.fence.locked())
-		return;
+  // queue: the block's input is held from the fence's request until its
+  // response, so a later store does not commit, and its warp does not move
+  // on, before the fence is answered.
+  if (state.fence.locked())
+    return;
   auto trace = state.agu_out().front();
   // Hold a fence at the input head until req_queue is empty so the
-	// fence becomes the next dispatched item — preserves total
-	// barrier semantics on a per-block basis.
-	auto lsu_type_tag = std::get_if<LsuType>(&trace->op_type);
-	if (lsu_type_tag && *lsu_type_tag == LsuType::FENCE && !state.req_queue.empty())
-		return;
-	const bool is_read = !lsu_type_tag || *lsu_type_tag == LsuType::LOAD;
-	if (is_read) {
-		if (reads_held >= VX_CFG_LSU_PENDING_SIZE) {
-			return;
-		}
-		++state.staged_reads;
-	}
-	if (lsu_type_tag && *lsu_type_tag == LsuType::STORE) {
-		// A store commits as the request queue accepts it, through the
-		// no-response path, and is sent to memory later. The commit stage
-		// retires the trace, so the queue keeps a copy of its own.
-		if (no_rsp_bufs_.at(b).full()) {
-			return;
-		}
-		auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
-		no_rsp_bufs_.at(b).push(trace, 1);
-		trace = copy;
-	}
-	state.push_req(trace);
+  // fence becomes the next dispatched item — preserves total
+  // barrier semantics on a per-block basis.
+  auto lsu_type_tag = std::get_if<LsuType>(&trace->op_type);
+  if (lsu_type_tag && *lsu_type_tag == LsuType::FENCE && !state.req_queue.empty())
+    return;
+  const bool is_read = !lsu_type_tag || *lsu_type_tag == LsuType::LOAD;
+  if (is_read) {
+    if (reads_held >= VX_CFG_LSU_PENDING_SIZE) {
+      return;
+    }
+    ++state.staged_reads;
+  }
+  if (lsu_type_tag && *lsu_type_tag == LsuType::STORE) {
+    // A store commits as the request queue accepts it, through the
+    // no-response path, and is sent to memory later. The commit stage
+    // retires the trace, so the queue keeps a copy of its own.
+    if (no_rsp_bufs_.at(b).full()) {
+      return;
+    }
+    auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
+    no_rsp_bufs_.at(b).push(trace, 1);
+    trace = copy;
+  }
+  state.push_req(trace);
   state.agu_out().pop();
 #ifdef TCU_META_ENABLE
 	state.meta_last = false;

@@ -71,34 +71,34 @@ uint32_t FpuUnit::latency_of(const instr_trace_t* trace) const {
   // FP64 one at the shared depth.
   bool split_f32 = kFp64Split && !is_fp64(trace);
   auto fpu_type = std::get<FpuType>(trace->op_type);
-	switch (fpu_type) {
-	case FpuType::FCMP:
-	case FpuType::FSGNJ:
-	case FpuType::FCLASS:
-	case FpuType::FMVXW:
-	case FpuType::FMVWX:
-	case FpuType::FMINMAX:
-		return VX_CFG_FNCP_LATENCY;
-	case FpuType::FADD:
-	case FpuType::FSUB:
-	case FpuType::FMUL:
-	case FpuType::FMADD:
-	case FpuType::FMSUB:
-	case FpuType::FNMADD:
-	case FpuType::FNMSUB:
+  switch (fpu_type) {
+  case FpuType::FCMP:
+  case FpuType::FSGNJ:
+  case FpuType::FCLASS:
+  case FpuType::FMVXW:
+  case FpuType::FMVWX:
+  case FpuType::FMINMAX:
+    return VX_CFG_FNCP_LATENCY;
+  case FpuType::FADD:
+  case FpuType::FSUB:
+  case FpuType::FMUL:
+  case FpuType::FMADD:
+  case FpuType::FMSUB:
+  case FpuType::FNMADD:
+  case FpuType::FNMSUB:
     return split_f32 ? VX_CFG_FMA_F32_LATENCY : VX_CFG_FMA_LATENCY;
   case FpuType::FDIV:
     return split_f32 ? VX_CFG_FDIV_F32_LATENCY : VX_CFG_FDIV_LATENCY;
   case FpuType::FSQRT:
     return split_f32 ? VX_CFG_FSQRT_F32_LATENCY : VX_CFG_FSQRT_LATENCY;
   case FpuType::F2I:
-	case FpuType::I2F:
-	case FpuType::F2F:
-		// A 64-bit build splits the 64-bit negate from the leading-zero count.
-		return VX_CFG_FCVT_LATENCY + ((VX_CFG_XLEN == 64) ? 1 : 0);
-	default:
-		std::abort();
-	}
+  case FpuType::I2F:
+  case FpuType::F2F:
+    // A 64-bit build splits the 64-bit negate from the leading-zero count.
+    return VX_CFG_FCVT_LATENCY + ((VX_CFG_XLEN == 64) ? 1 : 0);
+  default:
+    std::abort();
+  }
 }
 
 namespace {

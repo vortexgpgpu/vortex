@@ -88,20 +88,20 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
     // plus the accumulate stage of the multi-pass multiplier at XLEN 64),
     // or the iterative divider's steps (see kSerialDiv).
     case MdvType::MUL:
-		case MdvType::MULHU:
-		case MdvType::MULH:
-		case MdvType::MULHSU:
+    case MdvType::MULHU:
+    case MdvType::MULH:
+    case MdvType::MULHSU:
       return kMulLatency;
     case MdvType::DIV:
-		case MdvType::DIVU:
-		case MdvType::REM:
-		case MdvType::REMU:
+    case MdvType::DIVU:
+    case MdvType::REM:
+    case MdvType::REMU:
       return kSerialDiv ? kSerialDivLatency : kMulDivLatency;
     default:
-			std::abort();
-		}
-	}
-	std::abort();
+      std::abort();
+    }
+  }
+  std::abort();
 }
 
 void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
