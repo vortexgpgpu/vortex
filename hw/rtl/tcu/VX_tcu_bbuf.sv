@@ -277,8 +277,23 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire bank_row_resident = req_wants_kmajor
         ? bank_row_resident_kmajor
         : (req_is_sparse ? bank_row_resident_sparse : bank_row_resident_dense);
+
+    // A setup abandons the fetch in flight, but not its reads. Each fetch
+    // tags its reads with an epoch that toggles on alloc, so the abandoned
+    // reads' responses carry the other epoch and are dropped. A fetch may
+    // reuse an epoch only once no read of it is outstanding, which matters
+    // only when two setups fall within one read latency. That hold ends when
+    // those reads return: the LMEM answers every read it accepted and this
+    // buffer always takes responses, so the return never waits on the alloc.
+    // Stressed by dense FEDP2K RS with several blocks; no case forces it.
+    logic                      rd_epoch_r;
+    logic [1:0][KM_CTR_W-1:0]  rd_pend_r;   // reads outstanding, per epoch
+    wire rsp_epoch = tcu_lmem_if.rsp_data.tag.value[0];
+    wire rsp_cur   = tcu_lmem_if.rsp_valid && (rsp_epoch == rd_epoch_r);
+    wire epoch_free = (rd_pend_r[~rd_epoch_r] == '0);
+
     wire need_fetch        = req_valid && !bank_row_resident;
-    wire alloc_en          = need_fetch && !slot_fetching_r;
+    wire alloc_en          = need_fetch && !slot_fetching_r && epoch_free;
 
     assign bbuf_ready = !req_valid || bank_row_resident;
     wire fire = req_valid && bbuf_ready;
@@ -432,9 +447,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire km_pipelined = slot_row_major_r && !slot_is_sparse_r;
     wire can_issue  = in_fetch && (!req_inflight_r || km_pipelined) && km_more_to_request;
     wire km_final_rsp = slot_row_major_r
-                     && tcu_lmem_if.rsp_valid
+                     && rsp_cur
                      && km_rsp_last;
-    wire bm_final_rsp = !slot_row_major_r && tcu_lmem_if.rsp_valid;
+    wire bm_final_rsp = !slot_row_major_r && rsp_cur;
     wire last_rsp  = in_fetch && (km_final_rsp || bm_final_rsp);
 
     // Issue address: K-major path uses km_lmem_addr (re-derived per
@@ -450,9 +465,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign tcu_lmem_if.req_data.byteen = '0;
     assign tcu_lmem_if.req_data.attr   = '0;
     assign tcu_lmem_if.req_data.tag.uuid  = req_uuid;
-    assign tcu_lmem_if.req_data.tag.value = '0;
+    assign tcu_lmem_if.req_data.tag.value = rd_epoch_r;
     assign tcu_lmem_if.rsp_ready       = 1'b1;
-    `UNUSED_VAR (tcu_lmem_if.rsp_data.tag)
+    `UNUSED_VAR (tcu_lmem_if.rsp_data.tag.uuid)
 
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -479,7 +494,15 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             km_word_off_rsp_r      <= '0;
             km_fresh_r             <= 1'b0;
             km_thr_r               <= '0;
+            rd_epoch_r             <= 1'b0;
+            rd_pend_r              <= '0;
         end else begin
+            for (int e = 0; e < 2; ++e) begin
+                rd_pend_r[e] <= rd_pend_r[e]
+                    + KM_CTR_W'(tcu_lmem_if.req_valid && tcu_lmem_if.req_ready
+                             && (rd_epoch_r == 1'(e)))
+                    - KM_CTR_W'(tcu_lmem_if.rsp_valid && (rsp_epoch == 1'(e)));
+            end
             // a fetch's first cycle follows S_IDLE, where its slot was allocated
             km_fresh_r <= (fsm_state_r == S_IDLE);
             // only a fetch reads the thresholds: load them in every idle
@@ -496,7 +519,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 km_rsp_ctr_r    <= '0;
                 refetched_for_first_uop_r <= 1'b0;
             end else begin
-                if (tcu_lmem_if.rsp_valid)
+                if (rsp_cur)
                     req_inflight_r <= 1'b0;
                 if (tcu_lmem_if.req_valid && tcu_lmem_if.req_ready)
                     req_inflight_r <= 1'b1;
@@ -512,7 +535,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     km_req_ctr_r      <= km_req_ctr_next;
                     km_word_off_req_r <= km_word_off_req_next;
                 end
-                if (slot_row_major_r && tcu_lmem_if.rsp_valid && !km_final_rsp) begin
+                if (slot_row_major_r && rsp_cur && !km_final_rsp) begin
                     km_rsp_ctr_r      <= km_rsp_ctr_next;
                     km_word_off_rsp_r <= km_word_off_rsp_next;
                 end
@@ -521,6 +544,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     S_IDLE: begin
                         if (alloc_en) begin
                             fsm_state_r         <= S_FETCH_A;
+                            rd_epoch_r          <= ~rd_epoch_r;
                             slot_fetching_r     <= 1'b1;
                             slot_a_valid_r      <= 1'b0;
                             slot_b_valid_r      <= 1'b0;
@@ -625,7 +649,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         storage_a_wren  = '0;
         storage_b_wdata = '0;
         storage_b_wren  = '0;
-        if (tcu_lmem_if.rsp_valid) begin
+        if (rsp_cur) begin
             if (slot_row_major_r && slot_is_sparse_r) begin
                 // K-major sparse: per N-row r (= km_rsp_ctr_r = column j) the
                 // response carries this column's K dimension z-major with the
@@ -704,7 +728,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .clk   (clk),
         .reset (reset),
         .read  (1'b1),
-        .write (in_fetch_a && tcu_lmem_if.rsp_valid),
+        .write (in_fetch_a && rsp_cur),
         .wren  (storage_a_wren),
         .waddr (1'b0),
         .wdata (storage_a_wdata),
@@ -723,8 +747,8 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .clk   (clk),
         .reset (reset),
         .read  (1'b1),
-        .write ((in_fetch_b && tcu_lmem_if.rsp_valid)
-             || (in_fetch_a && tcu_lmem_if.rsp_valid && slot_is_sparse_r
+        .write ((in_fetch_b && rsp_cur)
+             || (in_fetch_a && rsp_cur && slot_is_sparse_r
                  && (slot_row_major_r || sparse_b_from_a))),
         .wren  (storage_b_wren),
         .waddr (1'b0),
