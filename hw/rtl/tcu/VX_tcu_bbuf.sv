@@ -404,7 +404,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                                 || ((KM_CTR_W'(jj) > km_rsp_ctr_r)
                                  && (KM_TH_W'(BANK_ROW_WORDS_LOG2'(km_word_off_rsp_r)) < km_thr_r[d]));
     end
-    wire km_rsp_last = (km_rsp_ctr_next == KM_CTR_W'(TCU_TC_N));
+    // A run is a prefix of the remaining rows, so a response is the block's
+    // last iff it carries the last row; this skips the run-length adder.
+    wire km_rsp_last = km_row_in_rsp[TCU_TC_N-1];
 
     // Storage offset where this K-major block lands (matches tcu_core's
     // b_off = (step_n & (B_SUB_BLOCKS-1)) << LG_B_BLOCK_WORDS so the
