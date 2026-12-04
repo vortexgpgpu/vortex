@@ -26,6 +26,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0] tbuf_rs2_data,
     input wire          tbuf_ready,
 `endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // execute_if.ready with the tile buffers' ready left out
+    output wire         admit_ok,
+`endif
 
     // Metadata write port from the block's VX_tcu_agu.
 `ifdef TCU_META_ENABLE
@@ -287,9 +291,9 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // overflow guarantee for the free-running array.
     // A setup uop needs no FEDP slot but must not overwrite a setup result
     // still waiting on the consumer.
-    wire admit_ready = ~mdata_queue_full && ~landq_credits_full
-                    && (~fedp_done || result_if.ready)
-                    && exe_ready_extra;
+    wire admit_base  = ~mdata_queue_full && ~landq_credits_full
+                    && (~fedp_done || result_if.ready);
+    wire admit_ready = admit_base && exe_ready_extra;
 
     wire setup_ready = ~is_wgmma_setup || ~setup_valid_r || result_if.ready;
 
@@ -657,6 +661,9 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire slice_blocked = landq_credits_full || (fedp_done && ~result_if.ready)
                           || (execute_if.data.header.wb && ~slice_last);
         assign execute_if.ready = ~slice_blocked && exe_ready_extra && setup_ready;
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        assign admit_ok = ~slice_blocked && setup_ready;
+    `endif
         wire slice_issue = execute_if.valid && ~is_wgmma_setup && ~landq_credits_full
                         && (~fedp_done || result_if.ready) && exe_ready_extra;
         wire slice_done  = slice_delay_pipe[0];
@@ -722,6 +729,9 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     end else begin : g_no_slices
         assign execute_if.ready = admit_ready && setup_ready;
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        assign admit_ok = admit_base && setup_ready;
+    `endif
         assign slice_idx   = '0;
         assign array_issue = fedp_enqueue;
         assign d_val       = d_pe;

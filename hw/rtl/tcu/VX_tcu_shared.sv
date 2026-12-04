@@ -56,6 +56,7 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .clk      (clk),
         .reset    (reset),
         .exec_if  (exec_if),
+        .tbuf_ready (tbuf_ready_eff),
         .turn     (turn),
         .prefetch (prefetch)
     );

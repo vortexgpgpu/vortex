@@ -149,6 +149,8 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign execute_if.ready    = in_execute_if.ready;
     end
 
+    wire ctl_in_ready;
+
     VX_tcu_ctl #(
         .INSTANCE_ID (`SFORMATF(("%s-ctl%s", INSTANCE_ID, BLOCK_STR)))
     ) tcu_ctl (
@@ -158,6 +160,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .turn           (turn),
         .execute_in_if  (in_execute_if),
         .execute_out_if (mma_execute_if),
+        .ctl_in_ready   (ctl_in_ready),
         .result_in_if   (mma_result_if),
         .result_out_if  (result_if),
         .commit_valid   (commit_valid),
@@ -174,6 +177,11 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign result_if.valid      = mma_result_if.valid;
     assign result_if.data       = mma_result_if.data;
     assign mma_result_if.ready  = result_if.ready;
+`endif
+
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // the core's ready with the tile buffers' ready left out
+    wire core_admit_ok;
 `endif
 
 `ifdef TCU_META_ENABLE
@@ -214,6 +222,9 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign core_execute_if.valid = mma_execute_if.valid && !is_tcu_ld;
     assign core_execute_if.data  = mma_execute_if.data;
     assign mma_execute_if.ready  = is_tcu_ld ? agu_execute_if.ready : core_execute_if.ready;
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    wire mma_admit_ok = is_tcu_ld ? agu_execute_if.ready : core_admit_ok;
+`endif
 
     // AGU wins same-cycle conflicts; the core stalls and retries next cycle.
     assign mma_result_if.valid   = agu_result_if.valid || core_result_if.valid;
@@ -253,6 +264,9 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign core_execute_if.valid = mma_execute_if.valid;
     assign core_execute_if.data  = mma_execute_if.data;
     assign mma_execute_if.ready  = core_execute_if.ready;
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    wire mma_admit_ok = core_admit_ok;
+`endif
 
     assign mma_result_if.valid   = core_result_if.valid;
     assign mma_result_if.data    = core_result_if.data;
@@ -263,12 +277,15 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
     // The tile buffers and the turn gate see the control ops as they leave
     // the input FIFO and every other op as VX_tcu_ctl passes it on, each pair
-    // half on its own, under its async op type.
+    // half on its own, under its async op type. Its ready leaves out the tile
+    // buffers' ready, which VX_tcu_shared applies with the gang check: an op
+    // is taken when the tap is valid and ready and, for a WGMMA uop, its
+    // tbuf_ready is set.
     wire in_is_ctl = (in_execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_COMMIT))
                   || (in_execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_WAIT))
                   || (in_execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_ARRIVE));
     assign exec_if.valid = in_is_ctl ? in_execute_if.valid : mma_execute_if.valid;
-    assign exec_if.ready = in_is_ctl ? in_execute_if.ready : mma_execute_if.ready;
+    assign exec_if.ready = in_is_ctl ? ctl_in_ready : mma_admit_ok;
     always_comb begin
         exec_if.data = mma_execute_if.data;
         exec_if.data.op_type = in_execute_if.data.op_type;
@@ -297,6 +314,9 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .tbuf_rs1_data (tbuf_rs1_data),
         .tbuf_rs2_data (tbuf_rs2_data),
         .tbuf_ready    (tbuf_ready),
+    `endif
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        .admit_ok      (core_admit_ok),
     `endif
     `ifdef TCU_META_ENABLE
         .ext_meta_wr_en   (meta_wr_en),

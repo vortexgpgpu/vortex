@@ -22,6 +22,9 @@
 // Observation-only on the dispatch path: this module does not drive
 // .ready. VX_tcu_shared exports tbuf_ready_eff per block; the block's
 // tcu_core produces the actual handshake .ready going back to dispatch.
+// With async WGMMA the observed ready leaves out the tile buffers' ready
+// (VX_tcu_block), so a WGMMA uop is taken when it is valid, ready and
+// tbuf_ready_eff is set.
 
 module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID     = "",
@@ -101,7 +104,12 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 ;
         assign is_wgmma_b_w[bi]     = exec_if[bi].valid && is_wgmma_op && !is_setup_uop_b_w[bi];
         assign new_cta_b_w[bi]      = exec_if[bi].data.header.cta_id;
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        assign exec_fire_b_w[bi]    = exec_if[bi].valid && exec_if[bi].ready
+                                   && (~is_wgmma_op || tbuf_ready_eff[bi]);
+    `else
         assign exec_fire_b_w[bi]    = exec_if[bi].valid && exec_if[bi].ready;
+    `endif
         assign is_first_uop_b_w[bi] = is_wgmma_op && exec_if[bi].data.op_args.tcu.is_first_uop;
         assign is_last_uop_b_w[bi]  = is_wgmma_op && exec_if[bi].data.op_args.tcu.is_last_uop;
         assign a_from_smem_b_w[bi]  = exec_if[bi].data.op_args.tcu.a_from_smem;
@@ -281,10 +289,49 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .tbuf_ready     (tbuf_ready)
     );
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // Gang fire: the blocks take the turn's async compute uops together or
+    // not at all. A block presenting one holds it until every block presents
+    // one with its core and tile buffers ready; since all the blocks take
+    // the turn's uops in the same order, they are the same uop of the turn.
+    // A control op retires beside the check. A FEDP array narrower than the
+    // block (PE_RATIO > 1) takes a uop over several cycles: no gang.
+    localparam GANG = (`VX_CFG_TCU_PE_RATIO == 1);
+    wire [BLOCK_SIZE-1:0] gang_head;
+    wire [BLOCK_SIZE-1:0] gang_ok;
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_gang
+        assign gang_head[bi] = GANG && exec_if[bi].valid && !is_setup_uop_b_w[bi]
+                            && tcu_op_is_async(exec_if[bi].data.op_type);
+        assign gang_ok[bi]   = gang_head[bi] && exec_if[bi].ready
+                            && tbuf_ready[bi] && !cta_conflict[bi];
+    end
+    wire gang_all = (& gang_ok);
+
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_tbuf_eff
+        assign tbuf_ready_eff[bi] = is_setup_uop_b_w[bi] ? 1'b1
+                                  : (tbuf_ready[bi] && !cta_conflict[bi]
+                                  && (!gang_head[bi] || gang_all));
+    end
+
+    // the blocks' heads, all presented, are one uop of one warpgroup
+    for (genvar bi = 1; bi < BLOCK_SIZE; ++bi) begin : g_gang_asserts
+        `RUNTIME_ASSERT (~((& gang_head)
+                        && ((wid_to_wis(exec_if[bi].data.header.wid) != wid_to_wis(exec_if[0].data.header.wid))
+                         || (exec_if[bi].data.op_type != exec_if[0].data.op_type)
+                         || (exec_if[bi].data.header.rd != exec_if[0].data.header.rd)
+                         || (exec_if[bi].data.op_args.tcu.step_m != exec_if[0].data.op_args.tcu.step_m)
+                         || (exec_if[bi].data.op_args.tcu.step_n != exec_if[0].data.op_args.tcu.step_n)
+                         || (exec_if[bi].data.op_args.tcu.step_k != exec_if[0].data.op_args.tcu.step_k))),
+            ("%t: *** %s: gang heads differ: block %0d wid=%0d rd=%0d (#%0d), block 0 wid=%0d rd=%0d (#%0d)",
+                $time, INSTANCE_ID, bi, exec_if[bi].data.header.wid, exec_if[bi].data.header.rd, exec_if[bi].data.header.uuid,
+                exec_if[0].data.header.wid, exec_if[0].data.header.rd, exec_if[0].data.header.uuid))
+    end
+`else
     for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_tbuf_eff
         assign tbuf_ready_eff[bi] = is_setup_uop_b_w[bi] ? 1'b1
                                   : (tbuf_ready[bi] && !cta_conflict[bi]);
     end
+`endif
 
     // -----------------------------------------------------------------------
     // WGMMA perf counters (instrs / stalls).
@@ -305,8 +352,8 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                        || tcu_op_is_async(exec_if[bi].data.op_type)
                     `endif
                        ;
-        assign wgmma_fire_b [bi] = exec_if[bi].valid && exec_if[bi].ready && is_wgmma_p;
-        assign wgmma_stall_b[bi] = exec_if[bi].valid && !exec_if[bi].ready && is_wgmma_p;
+        assign wgmma_fire_b [bi] = exec_fire_b_w[bi] && is_wgmma_p;
+        assign wgmma_stall_b[bi] = exec_if[bi].valid && !exec_fire_b_w[bi] && is_wgmma_p;
     end
 
     logic [PERF_CTR_BITS-1:0] wgmma_instrs_ctr_r;

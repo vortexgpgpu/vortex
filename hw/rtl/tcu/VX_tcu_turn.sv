@@ -45,6 +45,8 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire reset,
 
     VX_execute_if.monitor               exec_if [BLOCK_SIZE],
+    // a WGMMA uop is taken with its block's tile-buffer ready (VX_tcu_wgmma)
+    input wire [BLOCK_SIZE-1:0]         tbuf_ready,
 
     output tcu_turn_t                   turn,
     output tcu_prefetch_t [BLOCK_SIZE-1:0] prefetch
@@ -78,7 +80,12 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire is_async  = tcu_op_is_async(op);
         wire is_commit = (op == INST_OP_BITS'(INST_TCU_WG_COMMIT));
         wire commit    = is_async && op[INST_TCU_ASYNC_COMMIT_BIT];
-        assign fire_b[b]     = exec_if[b].valid && exec_if[b].ready;
+        wire is_wgmma  = is_async || (op == INST_OP_BITS'(INST_TCU_WGMMA))
+                      `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                       || (op == INST_OP_BITS'(INST_TCU_WGMMA_SP))
+                      `endif
+                       ;
+        assign fire_b[b]     = exec_if[b].valid && exec_if[b].ready && (~is_wgmma || tbuf_ready[b]);
         assign desc_a_b[b]   = exec_if[b].data.rs1_data[0][31:0];
         assign desc_b_b[b]   = exec_if[b].data.rs2_data[0][31:0];
         assign cta_b[b]      = exec_if[b].data.header.cta_id;

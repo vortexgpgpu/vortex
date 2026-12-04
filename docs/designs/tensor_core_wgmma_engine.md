@@ -218,8 +218,10 @@ is muxed by `op_type`:
 `VX_tcu_wgmma` is a third party that only **observes** the dispatch path. It
 builds the tile-buffer request from each WGMMA micro-op and returns operand
 data and a ready signal, but never drives the handshake itself; the core
-does. `VX_tcu_agu` and `VX_tcu_wgmma` serve every block, so they live in
-the core-level `VX_tcu_shared` and reach each block through per-block ports.
+does. With async WGMMA the observed ready leaves out the tile buffers' ready,
+which `VX_tcu_wgmma` combines with the gang check (§6.6). `VX_tcu_agu` and
+`VX_tcu_wgmma` serve every block, so they live in the core-level
+`VX_tcu_shared` and reach each block through per-block ports.
 
 ---
 
@@ -548,6 +550,19 @@ block sees all of a turn's uops before any uop of the next. The A buffer keys a
 resident stripe on its descriptor and the K-major B buffer on its B descriptor,
 so a prefetch for one warpgroup is never consumed by another.
 
+**Gang fire** (`VX_tcu_wgmma`). The blocks take the turn's async compute
+uops together or not at all: a block presenting one holds it until every block
+presents one with its core ready (the tap's ready, which with async WGMMA
+leaves out the tile buffers' ready; `VX_tcu_core.admit_ok`) and its tile
+buffers ready, and then all of them take it in the same cycle. Each pair half
+is ganged on its own. Because every block takes a turn's uops in the same
+order, the gang's uops are the same uop of the turn (asserted: warpgroup, op,
+`rd` and steps match). Control ops retire beside the check, in `VX_tcu_ctl`.
+The four warps' uops therefore stay in step even when one warp's front end
+lags, so the shared B buffer serves them all with one fetch. A FEDP array
+narrower than the block (`PE_RATIO > 1`) takes a uop over several cycles and
+has no gang.
+
 **Groups** (`VX_tcu_ctl`, per warp). A `WG_COMMIT`, or the last uop of a
 WGMMA with the commit bit, closes the warp's open group. A group is complete
 when:
@@ -596,6 +611,7 @@ Forward progress (V-FP-1):
 | `WG_ARRIVE` park | the turn grant | a grant waits only on other warps' arrivals and on the current turn's commit WGMMA, whose warps are already released | `-wgs2-persist` (4 warpgroups) |
 | `WG_WAIT` park | the warp's groups completing | completion needs only the blocks' inputs and result paths | `-refill`, `-sync` (`WG_WAIT 0`) |
 | closing op at the block input | its warp's oldest group returning its results | results drain to commit without the input | `-sfu2-dq2` |
+| gang hold (a block's async compute uop at its head) | every block presenting the turn's same uop with its core and tile buffers ready | each block's head advances without the gang: a control op retires beside it, an empty head fills from its own warp's issue (whose credits are free while the input is not full), and a held core drains its results without taking input; every block takes the turn's uops in the same order, so the next uops at the heads are the same uop | `-1`, `model_parity-wgmma-async`, `-sfu2-dq2` |
 | merge pending bit | the round-robin, one pulse per cycle | the scheduler port has no ready; a bit waits at most `NUM_WARPS` cycles | `-1` (`NUM_SFU_BLOCKS=1`, `ISSUE_WIDTH=4`) |
 
 ### 6.7 Streaming tile buffers — `VX_CFG_TCU_STREAM_ENABLE`

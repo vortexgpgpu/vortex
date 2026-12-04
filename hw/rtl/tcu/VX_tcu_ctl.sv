@@ -63,6 +63,8 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     VX_execute_if.slave         execute_in_if,
     VX_execute_if.master        execute_out_if,
+    // execute_in_if.ready for a control op, which does not wait on the block
+    output wire                 ctl_in_ready,
 
     VX_result_if.slave          result_in_if,
     VX_result_if.master         result_out_if,
@@ -146,6 +148,7 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
     end
     assign execute_in_if.ready = ~close_hold && (is_ctl ? ctl_ready : (execute_out_if.ready && ~pair_hi));
+    assign ctl_in_ready = ~close_hold && ctl_ready;
 
     wire in_fire    = execute_in_if.valid && execute_in_if.ready;
     wire ctl_fire   = in_fire && is_ctl;

@@ -854,11 +854,11 @@ public:
     uint32_t setup_fired = 0;
 #endif
 
+    // A result completing in a cycle the result port refuses it holds
+    // admission for the cycle. The port refuses while the lane-gather buffer
+    // is full and, in VX_tcu_block, while the AGU's TCU_LD result takes it.
+    std::array<bool, VX_CFG_NUM_TCU_BLOCKS> result_hold{};
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
-      // A result completing in a cycle the result port refuses it holds
-      // admission for the cycle. The port refuses while the lane-gather
-      // buffer is full and, in VX_tcu_block, while the AGU's TCU_LD result
-      // takes it.
       auto& due = result_due_.at(b);
       due.erase(std::remove_if(due.begin(), due.end(), [now](uint64_t t) { return t < now; }), due.end());
       bool completing = std::any_of(due.begin(), due.end(), [now](uint64_t t) { return t == now; });
@@ -871,6 +871,39 @@ public:
     #ifdef TCU_META_ENABLE
       result_ready &= !agu_.at(b).complete;
     #endif
+      result_hold.at(b) = completing && !result_ready;
+    }
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // Gang fire (VX_tcu_wgmma): the blocks take the turn's async compute uops
+    // together or not at all, once every block presents one with its result
+    // path and tile buffers ready. A control op retires beside the check.
+    uint32_t gang_heads = 0;
+    bool gang_all = true;
+    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+      auto &input = simobject_->Inputs.at(b);
+      if (input.empty()) {
+        gang_all = false;
+        continue;
+      }
+      auto head = input.peek();
+      auto head_type = std::get<TcuType>(head->op_type);
+      auto head_args = std::get<IntrTcuArgs>(head->instr_ptr->get_args());
+      if (tcu_is_ctl(head_type) || !head_args.is_async || (head_args.commit && head_args.is_last_uop && !exec_done_.at(b) && this->async_close_full(head->wid))) {
+        gang_all = false;
+        continue;
+      }
+      gang_heads |= (1u << b);
+      bool tbuf_ready = exec_done_.at(b) || ((wgmma_ready >> b) & 1u);
+      gang_all &= !result_hold.at(b) && tbuf_ready && !simobject_->Outputs.at(b).full();
+    }
+    if (kPeRatio != 1) {
+      gang_heads = 0; // a uop over several cycles: no gang
+    }
+#endif
+
+    for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+      auto &due = result_due_.at(b);
       auto& input = simobject_->Inputs.at(b);
       if (input.empty())
         continue;
@@ -941,17 +974,23 @@ public:
       }
 #endif
 
-      if (completing && !result_ready) {
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      if (((gang_heads >> b) & 1u) && !gang_all) {
+        continue;
+      }
+#endif
+
+      if (result_hold.at(b)) {
         continue;
       }
 
-    #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
       // A WGMMA compute uop fires once its tile-buffer operands are ready.
       if (tcu_is_wgmma(tcu_type) && !tpuArgs.is_setup_uop
        && !exec_done_.at(b) && !((wgmma_ready >> b) & 1u)) {
         continue;
       }
-    #endif
+#endif
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       // MPAIR (VX_tcu_ctl): a pair uop runs fragment m1 first, with C(r+1)
@@ -1104,10 +1143,10 @@ public:
       }
     }
 
-  #ifdef TCU_META_ENABLE
+#ifdef TCU_META_ENABLE
     this->agu_issue();
     this->agu_retire(now);
-  #endif
+#endif
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
     this->async_end();
