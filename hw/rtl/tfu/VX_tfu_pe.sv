@@ -26,15 +26,16 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     wire [7:0]  in_e   = dataa[30:23];
     wire [23:0] in_sig = {1'b1, dataa[22:0]};
 
-    wire [3:0] ex2_lsh = 4'(in_e - 8'd120);
-    wire [7:0] ex2_rsh = 8'd120 - in_e;
-    wire [37:0] ex2_mag_in = (in_e >= 8'd120) ? (38'(in_sig) << ex2_lsh)
-                           : ((ex2_rsh < 8'd24) ? 38'(in_sig >> ex2_rsh[4:0]) : 38'd0);
+    // Both take in_sig * 2^(in_e - 96) over in_e in [96, 159], where the
+    // shift amount is {in_e[7], in_e[4:0]}: no subtract, no compare. Below 96
+    // both arguments are zero; above 159 the sine's is zero and EX2's
+    // (in_e >= 134) is a special.
+    wire        in_e_mid = (in_e[7:5] == 3'b011) || (in_e[7:5] == 3'b100);
+    wire [61:0] in_sig_sh = in_e_mid ? (62'(in_sig) << {in_e[7], in_e[4:0]}) : 62'd0;
 
-    wire [7:0] trig_lsh = in_e - 8'd119;
-    wire [7:0] trig_rsh = 8'd119 - in_e;
-    wire [31:0] trig_u0_in = (in_e >= 8'd119) ? ((trig_lsh < 8'd32) ? (32'(in_sig) << trig_lsh[4:0]) : 32'd0)
-                           : ((trig_rsh < 8'd24) ? 32'(in_sig >> trig_rsh[4:0]) : 32'd0);
+    wire [37:0] ex2_mag_in = in_sig_sh[61:24];
+    wire [31:0] trig_u0_in = in_sig_sh[54:23];
+    `UNUSED_VAR (in_sig_sh[22:0])
 
     wire [2:0]  s0_fn;
     wire [31:0] s0_data;
