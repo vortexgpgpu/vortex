@@ -25,6 +25,17 @@
 //
 // LMEM master count: BLOCK_SIZE (abufs) + 1 (bbuf).
 //
+// With VX_CFG_TCU_STREAM_ENABLE, the streaming tile buffers sit beside them:
+//   - 1        × VX_tcu_bbuf_stream (shared B ring, a read port per block)
+//   - BLOCK_SIZE × VX_tcu_abuf_stream
+// An async WGMMA uop whose A (or B) operand streams (tcu_stream_ok) takes it
+// from the streaming buffer; sync WGMMA and the other operands keep the
+// buffers above. The streaming masters follow on the port arbiter: stream B,
+// then stream A by block. Each block's next WGMMA, which the streaming buffers
+// prefetch, is the guess from its last two WGMMAs while its batch is open
+// (next = current + stride, learned within the turn), else the turn's first
+// WGMMA from its WG_ARRIVE descriptors (VX_tcu_turn).
+//
 // Sparse-metadata note: WGMMA sparse — both RS and SS — preloads metadata
 // into VX_tcu_sp_meta SRAM via TCU_LD ahead of the MMA dispatch; no buffer
 // here participates in metadata fetch.
@@ -56,6 +67,13 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Per-block uop observation (sized BLOCK_SIZE; req.valid pre-gated to WGMMA)
     input  tcu_tbuf_req_t [BLOCK_SIZE-1:0]                              req,
 
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    // Each block's turn epoch, the async WGMMAs it starts, and the turn's prefetch.
+    input  wire [BLOCK_SIZE-1:0][TCU_STREAM_TE_W-1:0]                   stream_te,
+    input  wire [BLOCK_SIZE-1:0]                                        stream_first_fire,
+    input  tcu_prefetch_t [BLOCK_SIZE-1:0]                              prefetch,
+`endif
+
     // Single LMEM master out (post-arb)
     VX_mem_bus_if.master                                                tcu_lmem_if,
 
@@ -67,7 +85,32 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `UNUSED_SPARAM (INSTANCE_ID)
 
     localparam BBUF_IDX         = BLOCK_SIZE;
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    localparam SBBUF_IDX        = BLOCK_SIZE + 1;
+    localparam SABUF_IDX        = BLOCK_SIZE + 2;
+    localparam NUM_LMEM_MASTERS = 2 * BLOCK_SIZE + 2;
+`else
     localparam NUM_LMEM_MASTERS = BLOCK_SIZE + 1;
+`endif
+    `STATIC_ASSERT (NUM_LMEM_MASTERS == TCU_LMEM_NUM_MASTERS, ("VX_tcu_tbuf: LMEM master count"))
+
+    // Which blocks' uops take each operand from the streaming buffers.
+    wire [BLOCK_SIZE-1:0] sa_use;
+    wire [BLOCK_SIZE-1:0] sb_use;
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_use
+        wire dense_async = req[b].valid && req[b].is_async
+                        `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                           && !req[b].is_sparse
+                        `endif
+                           ;
+        assign sa_use[b] = dense_async && req[b].a_is_smem && tcu_stream_ok(req[b].desc_a[31:0]);
+        assign sb_use[b] = dense_async && tcu_stream_ok(req[b].desc_b[31:0]);
+    end
+`else
+    assign sa_use = '0;
+    assign sb_use = '0;
+`endif
 
     // -----------------------------------------------------------------------
     // LMEM master fan-in interface array (BLOCK_SIZE abufs + 1 bbuf)
@@ -105,7 +148,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .lmem_reads     (abuf_lmem_reads_w[b]),
         `endif
             .req_wid        (req[b].wid),
-            .req_valid      (req[b].valid),
+            .req_valid      (req[b].valid && !sa_use[b]),
             .req_setup      (req[b].setup_fire),
             .req_step_m     (req[b].step_m),
             .req_step_n     (req[b].step_n),
@@ -156,7 +199,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     if (BLOCK_SIZE == 1) begin : g_bbuf_inputs_n1
         assign bbuf_req_uuid         = req[0].uuid;
-        assign bbuf_req_valid        = req[0].valid;
+        assign bbuf_req_valid        = req[0].valid && !sb_use[0];
         assign bbuf_req_setup        = req[0].setup_fire;
         assign bbuf_req_is_first_uop = req[0].is_first_uop;
         assign bbuf_req_is_last_uop  = req[0].is_last_uop;
@@ -175,7 +218,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire [BLOCK_SIZE-1:0] req_valid_v;
         wire [BLOCK_SIZE-1:0] req_setup_v;
         for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_req_valid_v
-            assign req_valid_v[b] = req[b].valid;
+            assign req_valid_v[b] = req[b].valid && !sb_use[b];
             assign req_setup_v[b] = req[b].setup_fire;
         end
 
@@ -275,6 +318,183 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     );
 
     // -----------------------------------------------------------------------
+    // Streaming tile buffers
+    // -----------------------------------------------------------------------
+
+    wire [BLOCK_SIZE-1:0]                                            sa_ready_w;
+    wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0]  sa_rs1_data_w;
+    wire [BLOCK_SIZE-1:0]                                            sb_ready_w;
+    wire [BLOCK_SIZE-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]    sb_rs2_data_w;
+`ifdef PERF_ENABLE
+    wire [PERF_CTR_BITS-1:0] stream_stalls_w;
+    wire [PERF_CTR_BITS-1:0] stream_reads_w;
+`endif
+
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    // Each block's next WGMMA: within a turn whose batch is still open, its
+    // current descriptors plus the stride between its last two WGMMAs; else
+    // the turn's first WGMMA. A guess that misses only costs reads: its slots
+    // never match.
+    localparam TE_W = TCU_STREAM_TE_W;
+
+    logic [BLOCK_SIZE-1:0]             tg_valid;
+    logic [BLOCK_SIZE-1:0][TE_W-1:0]   tg_te;
+    logic [BLOCK_SIZE-1:0][31:0]       tg_desc_a;
+    logic [BLOCK_SIZE-1:0][31:0]       tg_desc_b;
+    logic [BLOCK_SIZE-1:0][1:0]        tg_cdn;
+
+    for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_pred
+        logic            open_r;      // the block's WGMMA at its head is counted
+        logic            have_r;
+        logic            stride_ok_r;
+        logic            commit_r;
+        logic [TE_W-1:0] te_r;
+        logic [31:0]     desc_a_r, desc_b_r;
+        logic [31:0]     stride_a_r, stride_b_r;
+        logic [1:0]      cdn_r;
+
+        wire learn = req[b].valid && req[b].is_async && req[b].is_first_uop && !open_r
+                `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                  && !req[b].is_sparse
+                `endif
+                  ;
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                open_r      <= 1'b0;
+                have_r      <= 1'b0;
+                stride_ok_r <= 1'b0;
+                cdn_r       <= '0;
+            end else begin
+                if (learn) begin
+                    if (have_r && (te_r == stream_te[b])) begin
+                        stride_a_r  <= req[b].desc_a[31:0] - desc_a_r;
+                        stride_b_r  <= req[b].desc_b[31:0] - desc_b_r;
+                        stride_ok_r <= 1'b1;
+                    end
+                    have_r   <= 1'b1;
+                    open_r   <= 1'b1;
+                    te_r     <= stream_te[b];
+                    desc_a_r <= req[b].desc_a[31:0];
+                    desc_b_r <= req[b].desc_b[31:0];
+                    cdn_r    <= req[b].cd_nregs;
+                    commit_r <= req[b].commit;
+                end
+                if (stream_first_fire[b]) begin
+                    open_r <= 1'b0;
+                end
+            end
+        end
+
+        wire guess = have_r && (te_r == stream_te[b]) && !commit_r && stride_ok_r;
+        assign tg_valid[b]  = guess || prefetch[b].valid;
+        assign tg_te[b]     = guess ? te_r : prefetch[b].te;
+        assign tg_desc_a[b] = guess ? (desc_a_r + stride_a_r) : prefetch[b].desc_a;
+        assign tg_desc_b[b] = guess ? (desc_b_r + stride_b_r) : prefetch[b].desc_b;
+        assign tg_cdn[b]    = cdn_r;
+        `UNUSED_VAR ({prefetch[b].wid, prefetch[b].cta_id})
+    end
+
+`ifdef PERF_ENABLE
+    wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] sa_stalls_w;
+    wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] sa_reads_w;
+`endif
+    for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_sabufs
+        VX_tcu_abuf_stream #(
+            .INSTANCE_ID    (`SFORMATF(("%s-sabuf%0d", INSTANCE_ID, b))),
+            .NUM_BANKS      (NUM_BANKS),
+            .BANK_ADDR_WIDTH(BANK_ADDR_WIDTH)
+        ) sabuf (
+            .clk         (clk),
+            .reset       (reset),
+        `ifdef PERF_ENABLE
+            .abuf_stalls (sa_stalls_w[b]),
+            .lmem_reads  (sa_reads_w[b]),
+        `endif
+            .te          (stream_te[b]),
+            .req_valid   (sa_use[b]),
+            .req_off     (req[b].desc_a[TCU_SMEM_DESC_OFF_BITS-1:0]),
+            .req_step_m  (req[b].step_m),
+            .req_step_k  (req[b].step_k),
+            .req_uuid    (req[b].uuid),
+            .tg_valid    (tg_valid[b] && tcu_stream_ok(tg_desc_a[b])),
+            .tg_te       (tg_te[b]),
+            .tg_off      (tg_desc_a[b][TCU_SMEM_DESC_OFF_BITS-1:0]),
+            .tcu_lmem_if (lmem_masters[SABUF_IDX + b]),
+            .abuf_ready  (sa_ready_w[b]),
+            .abuf_rs1_data (sa_rs1_data_w[b])
+        );
+    end
+
+    // The shared ring prefetches the next WGMMA of the lowest block that has one.
+    logic              sb_tg_valid;
+    logic [TE_W-1:0]   sb_tg_te;
+    logic [31:0]       sb_tg_desc;
+    logic [1:0]        sb_tg_cdn;
+    always_comb begin
+        sb_tg_valid = 1'b0;
+        sb_tg_te    = '0;
+        sb_tg_desc  = '0;
+        sb_tg_cdn   = '0;
+        for (int b = BLOCK_SIZE-1; b >= 0; --b) begin
+            if (tg_valid[b]) begin
+                sb_tg_valid = 1'b1;
+                sb_tg_te    = tg_te[b];
+                sb_tg_desc  = tg_desc_b[b];
+                sb_tg_cdn   = tg_cdn[b];
+            end
+        end
+    end
+
+    wire [BLOCK_SIZE-1:0][TCU_SMEM_DESC_OFF_BITS-1:0] sb_req_off;
+    wire [BLOCK_SIZE-1:0][1:0]                        sb_req_cdn;
+    wire [BLOCK_SIZE-1:0][3:0]                        sb_req_step_k;
+    wire [BLOCK_SIZE-1:0][3:0]                        sb_req_step_n;
+    for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_sb_req
+        assign sb_req_off[b]    = req[b].desc_b[TCU_SMEM_DESC_OFF_BITS-1:0];
+        assign sb_req_cdn[b]    = req[b].cd_nregs;
+        assign sb_req_step_k[b] = req[b].step_k;
+        assign sb_req_step_n[b] = req[b].step_n;
+    end
+
+    VX_tcu_bbuf_stream #(
+        .INSTANCE_ID    (`SFORMATF(("%s-sbbuf", INSTANCE_ID))),
+        .NUM_BANKS      (NUM_BANKS),
+        .BANK_ADDR_WIDTH(BANK_ADDR_WIDTH),
+        .BLOCK_SIZE     (BLOCK_SIZE)
+    ) sbbuf (
+        .clk          (clk),
+        .reset        (reset),
+    `ifdef PERF_ENABLE
+        .bbuf_stalls  (stream_stalls_w),
+        .lmem_reads   (stream_reads_w),
+    `endif
+        .te           (stream_te),
+        .req_valid    (sb_use),
+        .req_off      (sb_req_off),
+        .req_cd_nregs (sb_req_cdn),
+        .req_step_k   (sb_req_step_k),
+        .req_step_n   (sb_req_step_n),
+        .req_uuid     (bbuf_req_uuid),
+        .tg_valid     (sb_tg_valid && tcu_stream_ok(sb_tg_desc)),
+        .tg_te        (sb_tg_te),
+        .tg_off       (sb_tg_desc[TCU_SMEM_DESC_OFF_BITS-1:0]),
+        .tg_cd_nregs  (sb_tg_cdn),
+        .tcu_lmem_if  (lmem_masters[SBBUF_IDX]),
+        .bbuf_ready   (sb_ready_w),
+        .bbuf_rs2_data(sb_rs2_data_w)
+    );
+`else
+    assign sa_ready_w    = '0;
+    assign sa_rs1_data_w = '0;
+    assign sb_ready_w    = '0;
+    assign sb_rs2_data_w = '0;
+`ifdef PERF_ENABLE
+    assign stream_stalls_w = '0;
+    assign stream_reads_w  = '0;
+`endif
+`endif
+
+    // -----------------------------------------------------------------------
     // LMEM port arbitration (NUM_LMEM_MASTERS → 1)
     // -----------------------------------------------------------------------
 
@@ -320,9 +540,9 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire same_step_k = (req[b].step_k       == bbuf_req_step_k);
         wire same_step_n = (req[b].step_n       == bbuf_req_step_n);
         wire same_cd_n   = (req[b].cd_nregs     == bbuf_req_cd_nregs);
-        // Inactive blocks always "match" (they don't consume bbuf data).
-        // Active blocks must match the representative's key.
-        assign block_key_match[b] = !req[b].valid
+        // Inactive blocks, and blocks streaming B, always "match" (they don't
+        // consume bbuf data). Active blocks must match the representative's key.
+        assign block_key_match[b] = !req[b].valid || sb_use[b]
                                   || (same_desc_b && same_step_k && same_step_n && same_cd_n);
     end
 
@@ -334,9 +554,10 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // -----------------------------------------------------------------------
 
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_outs
-        assign tbuf_rs1_data[b] = abuf_rs1_data_w[b];
-        assign tbuf_rs2_data[b] = bbuf_rs2_data_w;
-        assign tbuf_ready[b]    = abuf_ready_w[b] && bbuf_ready_w && block_key_match[b];
+        assign tbuf_rs1_data[b] = sa_use[b] ? sa_rs1_data_w[b] : abuf_rs1_data_w[b];
+        assign tbuf_rs2_data[b] = sb_use[b] ? sb_rs2_data_w[b] : bbuf_rs2_data_w;
+        assign tbuf_ready[b]    = (sa_use[b] ? sa_ready_w[b] : abuf_ready_w[b])
+                               && (sb_use[b] ? sb_ready_w[b] : (bbuf_ready_w && block_key_match[b]));
     end
 
     // -----------------------------------------------------------------------
@@ -347,11 +568,15 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [PERF_CTR_BITS-1:0] stalls_sum;
     logic [PERF_CTR_BITS-1:0] reads_sum;
     always_comb begin
-        stalls_sum = bbuf_stalls_w;
-        reads_sum  = bbuf_lmem_reads_w;
+        stalls_sum = bbuf_stalls_w + stream_stalls_w;
+        reads_sum  = bbuf_lmem_reads_w + stream_reads_w;
         for (int bi = 0; bi < BLOCK_SIZE; bi++) begin
             stalls_sum += abuf_stalls_w[bi];
             reads_sum  += abuf_lmem_reads_w[bi];
+        `ifdef VX_CFG_TCU_STREAM_ENABLE
+            stalls_sum += sa_stalls_w[bi];
+            reads_sum  += sa_reads_w[bi];
+        `endif
         end
     end
     assign tbuf_stalls     = stalls_sum;

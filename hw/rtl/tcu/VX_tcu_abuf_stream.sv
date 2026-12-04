@@ -1,0 +1,494 @@
+// Copyright © 2019-2023
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+`include "VX_define.vh"
+
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+
+// Streaming per-block A buffer, for the async WGMMA uops whose A is a dense
+// row-major slab in the 128-byte swizzle with a 128-byte row stride.
+//
+// NSLOTS slots each hold one k-stripe (a unit): M_STEPS x TC_M rows of FEDP_K
+// words. A slot is keyed by (te, offset, unit): te is the block's turn epoch
+// (VX_tcu_tbuf), offset the descriptor's LMEM offset. A turn's stages are
+// stable from its WG_ARRIVE to its close, so a slot serves only the turn it
+// was fetched in.
+//
+// One allocation per cycle, in priority:
+//   1. the uop's own stripe, into a free slot or over an idle slot that is
+//      not its own;
+//   2. the WGMMA's next stripes [k+1, k+NSLOTS), into a free slot;
+//   3. the prefetch target's stripes [0, NSLOTS) (the block's next WGMMA),
+//      into a free slot.
+// A slot that is neither at or after the block's position in its turn nor
+// the target's is dropped, with its unsent reads; it is free once its reads
+// in flight have returned. Reads issue from the slot of lowest (not current,
+// stripe), all of a slot's reads may be in flight, and they carry {read,
+// slot} in their tag. A read gathers 8 rows' 16 B segments, or with FEDP2K's
+// 32 B segments the 4 rows of one parity in an 8-row group.
+module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
+    parameter `STRING INSTANCE_ID     = "",
+    parameter         NUM_BANKS       = 4,
+    parameter         BANK_ADDR_WIDTH = 12
+) (
+    input  wire clk,
+    input  wire reset,
+
+`ifdef PERF_ENABLE
+    output wire [PERF_CTR_BITS-1:0] abuf_stalls,
+    output wire [PERF_CTR_BITS-1:0] lmem_reads,
+`endif
+
+    // The block's turn epoch, and its uop when that streams A.
+    input  wire [TCU_STREAM_TE_W-1:0]        te,
+    input  wire                              req_valid,
+    input  wire [TCU_SMEM_DESC_OFF_BITS-1:0] req_off,
+    input  wire [3:0]                        req_step_m,
+    input  wire [3:0]                        req_step_k,
+    input  wire [UUID_WIDTH-1:0]             req_uuid,
+
+    // The block's next WGMMA, when its A streams.
+    input  wire                              tg_valid,
+    input  wire [TCU_STREAM_TE_W-1:0]        tg_te,
+    input  wire [TCU_SMEM_DESC_OFF_BITS-1:0] tg_off,
+
+    VX_mem_bus_if.master                     tcu_lmem_if,
+
+    output wire                              abuf_ready,
+    output wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] abuf_rs1_data
+);
+    `UNUSED_SPARAM (INSTANCE_ID)
+
+    localparam NSLOTS          = `VX_CFG_TCU_STREAM_ASLOTS;
+    localparam SLOT_W          = `UP($clog2(NSLOTS));
+    localparam TE_W            = TCU_STREAM_TE_W;
+    localparam OFF_W           = TCU_SMEM_DESC_OFF_BITS;
+    localparam XLEN_RATIO      = `VX_CFG_XLEN / 32;
+    localparam BANK_ROW_WORDS  = NUM_BANKS * XLEN_RATIO;
+    localparam SEG_WORDS       = TCU_WG_FEDP_K;               // one row's segment
+    localparam bit SEG32       = (SEG_WORDS == 8);
+    localparam GATHER_ROWS     = SEG32 ? 4 : 8;
+    localparam BANKS_PER_SEG   = (SEG_WORDS * 4) / (`VX_CFG_XLEN / 8);
+    localparam ROWS            = TCU_WG_M_STEPS * TCU_TC_M;
+    localparam A_BLOCK_WORDS   = TCU_TC_M * SEG_WORDS;
+    localparam STRIPE_WORDS    = ROWS * SEG_WORDS;
+    localparam NREADS          = ROWS / GATHER_ROWS;
+    localparam RD_W            = `UP($clog2(NREADS));
+    localparam CNT_W           = $clog2(NREADS + 1);
+    localparam K_STEPS         = TCU_WG_K_STEPS;
+    localparam K_W             = `UP($clog2(K_STEPS));
+    localparam U_W             = K_W + 1;                     // a stripe index past the WGMMA
+    localparam WIN             = (K_STEPS < NSLOTS) ? K_STEPS : NSLOTS;
+
+    `STATIC_ASSERT (BANK_ROW_WORDS * 4 == 128, ("streaming A buffer needs a 128-byte LMEM row"))
+    `STATIC_ASSERT (SEG_WORDS == 4 || SEG_WORDS == 8, ("streaming A buffer needs 16 B or 32 B row segments"))
+    `STATIC_ASSERT (ROWS % 8 == 0, ("streaming A buffer gathers groups of 8 rows"))
+    `STATIC_ASSERT (SLOT_W + RD_W <= TCU_LMEM_TAG_VALUE_W, ("LMEM tag too narrow for {read, slot}"))
+
+    // First stripe row of read g: 8 consecutive rows with 16 B segments; with
+    // 32 B segments the rows of parity g[0] in the 8-row group g >> 1.
+    function automatic logic [BANK_ADDR_WIDTH-1:0] rd_row_off(input logic [RD_W-1:0] g);
+        if (SEG32) begin
+            rd_row_off = BANK_ADDR_WIDTH'(g >> 1) * BANK_ADDR_WIDTH'(8) + BANK_ADDR_WIDTH'(g[0]);
+        end else begin
+            rd_row_off = BANK_ADDR_WIDTH'(g) * BANK_ADDR_WIDTH'(GATHER_ROWS);
+        end
+    endfunction
+
+    wire [K_W-1:0] req_k = K_W'(req_step_k);
+    if (4 > K_W) begin : g_k_unused
+        `UNUSED_VAR (req_step_k[3:K_W])
+    end
+    if (K_STEPS == 1) begin : g_k1_unused
+        `UNUSED_VAR (req_k)
+    end
+
+    // -----------------------------------------------------------------------
+    // Slot state and the block's position
+    // -----------------------------------------------------------------------
+
+    logic [NSLOTS-1:0]                      live_r;
+    logic [NSLOTS-1:0][TE_W-1:0]            te_r;
+    logic [NSLOTS-1:0][OFF_W-1:0]           off_r;
+    logic [NSLOTS-1:0][K_W-1:0]             unit_r;
+    logic [NSLOTS-1:0][CNT_W-1:0]           sent_r;   // reads issued
+    logic [NSLOTS-1:0][CNT_W-1:0]           got_r;    // reads returned
+    logic [NSLOTS-1:0][CNT_W-1:0]           pend_r;   // reads in flight
+    logic [NSLOTS-1:0][BANK_ADDR_WIDTH-1:0] row0_r;
+    logic [NSLOTS-1:0][2:0]                 c0_r;
+
+    logic                 pos_valid_r;
+    logic [TE_W-1:0]      pos_te_r;
+    logic [OFF_W-1:0]     pos_off_r;
+    logic [K_W-1:0]       pos_unit_r;
+
+    // The position includes this cycle's uop.
+    wire                  pos_valid = req_valid || pos_valid_r;
+    wire [TE_W-1:0]       pos_te    = req_valid ? te      : pos_te_r;
+    wire [OFF_W-1:0]      pos_off   = req_valid ? req_off : pos_off_r;
+    wire [K_W-1:0]        pos_unit  = req_valid ? req_k   : pos_unit_r;
+
+    logic [NSLOTS-1:0] own, cur, is_tg, alive, done, idle, free, exact, evict_ok;
+    always_comb begin
+        for (int i = 0; i < NSLOTS; ++i) begin
+            own[i]      = (te_r[i] == te) && (off_r[i] == req_off);
+            cur[i]      = pos_valid && (te_r[i] == pos_te) && (off_r[i] == pos_off);
+            is_tg[i]    = tg_valid && (te_r[i] == tg_te) && (off_r[i] == tg_off);
+            alive[i]    = live_r[i] && ((cur[i] && (pos_te == te) && (unit_r[i] >= pos_unit)) || is_tg[i]);
+            done[i]     = (got_r[i] == CNT_W'(NREADS));
+            idle[i]     = (pend_r[i] == '0);
+            free[i]     = !alive[i] && idle[i];
+            exact[i]    = req_valid && alive[i] && own[i] && (unit_r[i] == req_k);
+            evict_ok[i] = alive[i] && idle[i] && !exact[i];
+        end
+    end
+
+    // The uop's stripe, once all its reads have returned.
+    logic              hit_valid;
+    logic [SLOT_W-1:0] hit_slot;
+    always_comb begin
+        hit_valid = 1'b0;
+        hit_slot  = '0;
+        for (int i = 0; i < NSLOTS; ++i) begin
+            if (exact[i] && done[i]) begin
+                hit_valid = 1'b1;
+                hit_slot  = SLOT_W'(i);
+            end
+        end
+    end
+
+    // -----------------------------------------------------------------------
+    // Allocation
+    // -----------------------------------------------------------------------
+
+    logic              any_free, any_evict;
+    logic [SLOT_W-1:0] free_slot, evict_slot;
+    always_comb begin
+        any_free   = 1'b0;
+        any_evict  = 1'b0;
+        free_slot  = '0;
+        evict_slot = '0;
+        for (int i = NSLOTS-1; i >= 0; --i) begin
+            if (free[i]) begin
+                any_free  = 1'b1;
+                free_slot = SLOT_W'(i);
+            end
+        end
+        for (int i = 0; i < NSLOTS; ++i) begin
+            if (evict_ok[i]) begin
+                any_evict  = 1'b1;
+                evict_slot = SLOT_W'(i);
+            end
+        end
+    end
+
+    // The first stripe missing from the WGMMA's window and from the target's.
+    logic           win_found, tgu_found;
+    logic [K_W-1:0] win_u, tg_u;
+    always_comb begin
+        win_found = 1'b0;
+        tgu_found = 1'b0;
+        win_u     = '0;
+        tg_u      = '0;
+        for (int d = WIN-1; d >= 1; --d) begin
+            automatic logic [U_W-1:0] u = U_W'(req_k) + U_W'(d);
+            automatic logic present = 1'b0;
+            for (int i = 0; i < NSLOTS; ++i) begin
+                present |= alive[i] && own[i] && (U_W'(unit_r[i]) == u);
+            end
+            if ((u < U_W'(K_STEPS)) && !present) begin
+                win_found = 1'b1;
+                win_u     = K_W'(u);
+            end
+        end
+        for (int d = WIN-1; d >= 0; --d) begin
+            automatic logic present = 1'b0;
+            for (int i = 0; i < NSLOTS; ++i) begin
+                present |= alive[i] && is_tg[i] && (unit_r[i] == K_W'(d));
+            end
+            if (!present) begin
+                tgu_found = 1'b1;
+                tg_u      = K_W'(d);
+            end
+        end
+    end
+
+    wire need_miss = req_valid && ~(|exact);
+
+    logic              alloc_valid;
+    logic [SLOT_W-1:0] alloc_slot;
+    logic [TE_W-1:0]   alloc_te;
+    logic [OFF_W-1:0]  alloc_off;
+    logic [K_W-1:0]    alloc_unit;
+    always_comb begin
+        alloc_valid = 1'b0;
+        alloc_slot  = free_slot;
+        alloc_te    = te;
+        alloc_off   = req_off;
+        alloc_unit  = req_k;
+        if (need_miss) begin
+            alloc_valid = any_free || any_evict;
+            alloc_slot  = any_free ? free_slot : evict_slot;
+        end else if (req_valid && win_found) begin
+            alloc_valid = any_free;
+            alloc_unit  = win_u;
+        end else if (tg_valid && tgu_found) begin
+            alloc_valid = any_free;
+            alloc_te    = tg_te;
+            alloc_off   = tg_off;
+            alloc_unit  = tg_u;
+        end
+    end
+
+    // The stripe's first row and 16 B chunk in it: byte offset
+    // offset + unit * FEDP_K * 4 of a slab with 128 B rows.
+    wire [OFF_W-1:0] alloc_byte = alloc_off + OFF_W'(alloc_unit) * OFF_W'(SEG_WORDS * 4);
+
+    // -----------------------------------------------------------------------
+    // Read issue
+    // -----------------------------------------------------------------------
+
+    logic              iss_valid;
+    logic [SLOT_W-1:0] iss_slot;
+    always_comb begin
+        iss_valid = 1'b0;
+        iss_slot  = '0;
+        for (int i = 0; i < NSLOTS; ++i) begin
+            if (alive[i] && (sent_r[i] != CNT_W'(NREADS))
+             && !(alloc_valid && (alloc_slot == SLOT_W'(i)))
+             && (!iss_valid || ({!cur[i], unit_r[i]} < {!cur[iss_slot], unit_r[iss_slot]}))) begin
+                iss_valid = 1'b1;
+                iss_slot  = SLOT_W'(i);
+            end
+        end
+    end
+
+    wire [RD_W-1:0]            iss_rd  = RD_W'(sent_r[iss_slot]);
+    wire [BANK_ADDR_WIDTH-1:0] iss_row = row0_r[iss_slot] + rd_row_off(iss_rd);
+    wire [2:0]                 iss_c0  = c0_r[iss_slot];
+    if (SEG32) begin : g_iss_c0_unused
+        `UNUSED_VAR (iss_c0[0])
+    end
+
+    // Row j of a read (row R + j, or R + 2j with 32 B segments) keeps its
+    // segment at 16 B chunk c0 ^ (R + j)[2:0], or at 32 B column
+    // c0[2:1] ^ (R[2:1] + j). The banks of chunk p read row
+    // R + ((p ^ c0) - R)[2:0]; those of column q row R + 2 * ((q ^ c0[2:1]) - R[2:1])[1:0].
+    logic [NUM_BANKS-1:0][`VX_CFG_XLEN-1:0] g_req_addrs;
+    always_comb begin
+        for (int b = 0; b < NUM_BANKS; ++b) begin
+            if (SEG32) begin
+                automatic logic [1:0] q = 2'(b / BANKS_PER_SEG);
+                automatic logic [1:0] j = (q ^ iss_c0[2:1]) - iss_row[2:1];
+                g_req_addrs[b] = `VX_CFG_XLEN'(iss_row + BANK_ADDR_WIDTH'({j, 1'b0}));
+            end else begin
+                automatic logic [2:0] p = 3'(b / BANKS_PER_SEG);
+                automatic logic [2:0] j = (p ^ iss_c0) - 3'(iss_row);
+                g_req_addrs[b] = `VX_CFG_XLEN'(iss_row + BANK_ADDR_WIDTH'(j));
+            end
+        end
+    end
+
+    wire iss_fire = tcu_lmem_if.req_valid && tcu_lmem_if.req_ready;
+
+    assign tcu_lmem_if.req_valid          = iss_valid;
+    assign tcu_lmem_if.req_data.rw        = 1'b0;
+    assign tcu_lmem_if.req_data.addr      = iss_row;
+    assign tcu_lmem_if.req_data.data      = g_req_addrs;
+    assign tcu_lmem_if.req_data.byteen    = '1;
+    assign tcu_lmem_if.req_data.attr      = '0;
+    assign tcu_lmem_if.req_data.tag.uuid  = req_uuid;
+    assign tcu_lmem_if.req_data.tag.value = TCU_LMEM_TAG_VALUE_W'({iss_rd, iss_slot});
+    assign tcu_lmem_if.rsp_ready          = 1'b1;
+    `UNUSED_VAR (tcu_lmem_if.rsp_data.tag.uuid)
+
+    // -----------------------------------------------------------------------
+    // Responses and storage
+    // -----------------------------------------------------------------------
+
+    wire [SLOT_W-1:0] rsp_slot = tcu_lmem_if.rsp_data.tag.value[SLOT_W-1:0];
+    wire [RD_W-1:0]   rsp_rd   = RD_W'(tcu_lmem_if.rsp_data.tag.value >> SLOT_W);
+    if (NREADS == 1) begin : g_rd_unused
+        `UNUSED_VAR (rsp_rd)
+    end
+    if (TCU_LMEM_TAG_VALUE_W > SLOT_W + RD_W) begin : g_tag_unused
+        `UNUSED_VAR (tcu_lmem_if.rsp_data.tag.value[TCU_LMEM_TAG_VALUE_W-1:SLOT_W+RD_W])
+    end
+    wire rsp_fire  = tcu_lmem_if.rsp_valid;
+    wire rsp_write = rsp_fire && live_r[rsp_slot];
+
+    wire [BANK_ROW_WORDS-1:0][31:0] rsp_words = tcu_lmem_if.rsp_data.data;
+    wire [2:0] rsp_row = 3'(row0_r[rsp_slot]) + 3'(rd_row_off(rsp_rd));
+    wire [2:0] rsp_c0  = c0_r[rsp_slot];
+    if (SEG32) begin : g_rsp_c0_unused
+        `UNUSED_VAR (rsp_c0[0])
+    end
+
+    // Row j's segment: 16 B chunk c0 ^ (row + j); 32 B column
+    // c0[2:1] ^ (row[2:1] + j), its halves swapped on odd rows.
+    wire [GATHER_ROWS-1:0][SEG_WORDS-1:0][31:0] g_rows;
+    for (genvar j = 0; j < GATHER_ROWS; ++j) begin : g_gather_rows
+        if (SEG32) begin : g_seg32
+            wire [1:0] qj = rsp_c0[2:1] ^ (rsp_row[2:1] + 2'(j));
+            for (genvar k = 0; k < SEG_WORDS; ++k) begin : g_k
+                assign g_rows[j][k] = rsp_words[{qj, 1'(k / 4) ^ rsp_row[0], 2'(k % 4)}];
+            end
+        end else begin : g_seg16
+            wire [2:0] pj = rsp_c0 ^ (rsp_row + 3'(j));
+            for (genvar k = 0; k < SEG_WORDS; ++k) begin : g_k
+                assign g_rows[j][k] = rsp_words[{pj, 2'(k)}];
+            end
+        end
+    end
+
+    // Stripe word (row r, k) = r * FEDP_K + k; row r comes from read
+    // RD_OF_ROW as its row J_OF_ROW.
+    wire [STRIPE_WORDS-1:0][31:0] st_wdata;
+    wire [STRIPE_WORDS-1:0]       st_wren;
+    for (genvar w = 0; w < STRIPE_WORDS; ++w) begin : g_st_wr
+        localparam ROW       = w / SEG_WORDS;
+        localparam K         = w % SEG_WORDS;
+        localparam RD_OF_ROW = SEG32 ? (2 * (ROW / 8) + (ROW % 2)) : (ROW / GATHER_ROWS);
+        localparam J_OF_ROW  = SEG32 ? ((ROW % 8) / 2) : (ROW % GATHER_ROWS);
+        assign st_wren[w]  = (int'(rsp_rd) == RD_OF_ROW);
+        assign st_wdata[w] = g_rows[J_OF_ROW][K];
+    end
+
+    wire [STRIPE_WORDS-1:0][31:0] st_rdata;
+
+    VX_dp_ram #(
+        .DATAW   (STRIPE_WORDS * 32),
+        .SIZE    (NSLOTS),
+        .WRENW   (STRIPE_WORDS),
+        .LUTRAM  (1),
+        .OUT_REG (0),
+        .RDW_MODE("W")
+    ) storage_ram (
+        .clk   (clk),
+        .reset (reset),
+        .read  (1'b1),
+        .write (rsp_write),
+        .wren  (st_wren),
+        .waddr (rsp_slot),
+        .wdata (st_wdata),
+        .raddr (hit_slot),
+        .rdata (st_rdata)
+    );
+
+    // Output: A block step_m.
+    logic [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] rs1_mux;
+    always_comb begin
+        rs1_mux = '0;
+        for (int lane = 0; lane < A_BLOCK_WORDS; ++lane) begin
+            rs1_mux[lane] = `VX_CFG_XLEN'(st_rdata[int'(req_step_m) * A_BLOCK_WORDS + lane]);
+        end
+    end
+    assign abuf_rs1_data = rs1_mux;
+    assign abuf_ready    = !req_valid || hit_valid;
+
+    // -----------------------------------------------------------------------
+    // State update
+    // -----------------------------------------------------------------------
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            live_r      <= '0;
+            sent_r      <= '0;
+            got_r       <= '0;
+            pend_r      <= '0;
+            pos_valid_r <= 1'b0;
+        end else begin
+            for (int i = 0; i < NSLOTS; ++i) begin
+                automatic logic is_iss = iss_fire && (iss_slot == SLOT_W'(i));
+                automatic logic is_rsp = rsp_fire && (rsp_slot == SLOT_W'(i));
+                pend_r[i] <= pend_r[i] + CNT_W'(is_iss) - CNT_W'(is_rsp);
+                if (alloc_valid && (alloc_slot == SLOT_W'(i))) begin
+                    live_r[i] <= 1'b1;
+                    sent_r[i] <= '0;
+                    got_r[i]  <= '0;
+                end else begin
+                    if (!alive[i]) begin
+                        live_r[i] <= 1'b0;
+                    end
+                    if (is_iss) begin
+                        sent_r[i] <= sent_r[i] + CNT_W'(1);
+                    end
+                    if (is_rsp && live_r[i]) begin
+                        got_r[i] <= got_r[i] + CNT_W'(1);
+                    end
+                end
+            end
+            if (req_valid) begin
+                pos_valid_r <= 1'b1;
+            end
+        end
+        for (int i = 0; i < NSLOTS; ++i) begin
+            if (alloc_valid && (alloc_slot == SLOT_W'(i))) begin
+                te_r[i]   <= alloc_te;
+                off_r[i]  <= alloc_off;
+                unit_r[i] <= alloc_unit;
+                row0_r[i] <= BANK_ADDR_WIDTH'(alloc_byte >> 7);
+                c0_r[i]   <= alloc_byte[6:4];
+            end
+        end
+        if (req_valid) begin
+            pos_te_r   <= te;
+            pos_off_r  <= req_off;
+            pos_unit_r <= req_k;
+        end
+    end
+
+    // -----------------------------------------------------------------------
+    // Counters, checks
+    // -----------------------------------------------------------------------
+
+`ifdef PERF_ENABLE
+    reg [PERF_CTR_BITS-1:0] stall_ctr_r;
+    reg [PERF_CTR_BITS-1:0] reads_ctr_r;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            stall_ctr_r <= '0;
+            reads_ctr_r <= '0;
+        end else begin
+            if (req_valid && !abuf_ready)
+                stall_ctr_r <= stall_ctr_r + PERF_CTR_BITS'(1);
+            if (iss_fire)
+                reads_ctr_r <= reads_ctr_r + PERF_CTR_BITS'(1);
+        end
+    end
+    assign abuf_stalls = stall_ctr_r;
+    assign lmem_reads  = reads_ctr_r;
+`endif
+
+`ifdef DBG_TRACE_TCU
+    always @(posedge clk) begin
+        if (!reset) begin
+            if (alloc_valid)
+                `TRACE(3, ("%t: %s sabuf: alloc slot=%0d te=%0d off=0x%0h stripe=%0d\n",
+                    $time, INSTANCE_ID, alloc_slot, alloc_te, alloc_off, alloc_unit))
+            if (iss_fire)
+                `TRACE(3, ("%t: %s sabuf: rd_req slot=%0d read=%0d row=0x%0h\n",
+                    $time, INSTANCE_ID, iss_slot, iss_rd, iss_row))
+            if (rsp_fire)
+                `TRACE(3, ("%t: %s sabuf: rd_rsp slot=%0d read=%0d live=%0d\n",
+                    $time, INSTANCE_ID, rsp_slot, rsp_rd, live_r[rsp_slot]))
+        end
+    end
+`endif
+
+    `RUNTIME_ASSERT (~(alloc_valid && SEG32 && alloc_byte[4]),
+        ("%t: *** %s: streaming A needs 32-byte aligned row segments", $time, INSTANCE_ID))
+
+endmodule
+
+`endif // VX_CFG_TCU_STREAM_ENABLE

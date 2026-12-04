@@ -183,20 +183,55 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         assign req[bi].is_sparse = (exec_if[bi].data.op_type == INST_TCU_WGMMA_SP);
     `endif
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
+        assign req[bi].is_async  = tcu_op_is_async(exec_if[bi].data.op_type);
+        assign req[bi].commit    = tcu_op_is_async(exec_if[bi].data.op_type)
+                                && exec_if[bi].data.op_type[INST_TCU_ASYNC_COMMIT_BIT];
+    `endif
     end
+
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    // Streaming tile buffers: each block's turn epoch counts the batch closes
+    // it has accepted (the last uop of a commit WGMMA, or a WG_COMMIT), so a
+    // block's uops carry the epoch of the turn they belong to; and the first
+    // uop of each async WGMMA it accepts.
+    logic [BLOCK_SIZE-1:0][TCU_STREAM_TE_W-1:0] stream_te_r;
+    wire  [BLOCK_SIZE-1:0]                      stream_first_fire;
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_stream_te
+        wire [INST_OP_BITS-1:0] op = exec_if[bi].data.op_type;
+        wire is_async = tcu_op_is_async(op);
+        wire close = exec_fire_b_w[bi]
+                  && ((op == INST_OP_BITS'(INST_TCU_WG_COMMIT))
+                   || (is_async && op[INST_TCU_ASYNC_COMMIT_BIT] && exec_if[bi].data.op_args.tcu.is_last_uop));
+        assign stream_first_fire[bi] = exec_fire_b_w[bi] && is_async && exec_if[bi].data.op_args.tcu.is_first_uop;
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                stream_te_r[bi] <= TCU_STREAM_TE_W'(1);
+            end else if (close) begin
+                stream_te_r[bi] <= stream_te_r[bi] + TCU_STREAM_TE_W'(1);
+            end
+        end
+    end
+`endif
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
     // While no block presents or is in the middle of a WGMMA, a block with a
     // pending prefetch presents the turn's first compute uop to the tile
     // buffers. All of them belong to the turn's warpgroup, so they share the
     // B key; the buffers key their slots by descriptor, so a prefetch that
-    // does not match the first WGMMA is refetched.
+    // does not match the first WGMMA is refetched. The streaming tile buffers
+    // prefetch a turn whose operands both stream themselves.
     wire tbuf_idle = ~(|wgmma_valid_b_w) && ~(|in_expansion);
     tcu_tbuf_req_t [BLOCK_SIZE-1:0] tbuf_req;
     for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_prefetch
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
+        wire pf_legacy = !(tcu_stream_ok(prefetch[bi].desc_a) && tcu_stream_ok(prefetch[bi].desc_b));
+    `else
+        wire pf_legacy = 1'b1;
+    `endif
         always_comb begin
             tbuf_req[bi] = req[bi];
-            if (tbuf_idle && prefetch[bi].valid) begin
+            if (tbuf_idle && prefetch[bi].valid && pf_legacy) begin
                 tbuf_req[bi]              = '0;
                 tbuf_req[bi].valid        = 1'b1;
                 tbuf_req[bi].wid          = prefetch[bi].wid;
@@ -235,6 +270,11 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .lmem_reads     (lmem_reads_w),
     `endif
         .req            (tbuf_req),
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
+        .stream_te      (stream_te_r),
+        .stream_first_fire (stream_first_fire),
+        .prefetch       (prefetch),
+    `endif
         .tcu_lmem_if    (tcu_lmem_if),
         .tbuf_rs1_data  (tbuf_rs1_data),
         .tbuf_rs2_data  (tbuf_rs2_data),

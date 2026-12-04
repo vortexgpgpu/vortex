@@ -496,6 +496,10 @@ package VX_tcu_pkg;
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
         logic                       is_sparse;
 `endif
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+        logic                       is_async;   // an async WGMMA uop
+        logic                       commit;     // of a WGMMA that closes its group
+`endif
     } tcu_tbuf_req_t;
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
@@ -507,6 +511,20 @@ package VX_tcu_pkg;
     // as WG_WAIT min(N, TCU_ASYNC_GROUPS - 1), and a group closing beyond
     // them waits at the block input for the oldest group's results.
     localparam TCU_ASYNC_GROUPS  = 4;
+
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    // Streaming tile buffers: a slot is keyed by the turn epoch it was
+    // fetched in. A block's epoch counts the batch closes it has accepted, and
+    // the turn gate's grants; live slots are at most one epoch apart.
+    localparam TCU_STREAM_TE_W = 4;
+
+    // An operand the streaming tile buffers serve: a slab in the 128-byte
+    // swizzle with a 128-byte (32-word) row stride.
+    function automatic logic tcu_stream_ok(input logic [31:0] desc);
+        return (desc[TCU_SMEM_DESC_SWZ_LSB +: 2] == TCU_SMEM_SWZ_128B)
+            && (desc[TCU_SMEM_DESC_OFF_BITS +: TCU_SMEM_DESC_LDM_BITS] == TCU_SMEM_DESC_LDM_BITS'(32));
+    endfunction
+`endif
 
     // From the warpgroup turn gate (VX_tcu_turn) to every block, registered.
     typedef struct packed {
@@ -523,6 +541,9 @@ package VX_tcu_pkg;
         logic [NCTA_WIDTH-1:0]  cta_id;
         logic [31:0]            desc_a;
         logic [31:0]            desc_b;
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
+        logic [TCU_STREAM_TE_W-1:0] te;     // the turn's epoch: grants so far
+    `endif
     } tcu_prefetch_t;
 `endif
 

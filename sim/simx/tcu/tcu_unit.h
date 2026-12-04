@@ -31,6 +31,9 @@
 #if defined(VX_CFG_TCU_ASYNC_ENABLE) && !defined(VX_CFG_TCU_WGMMA_ENABLE)
 #error "VX_CFG_TCU_ASYNC_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
 #endif
+#if defined(VX_CFG_TCU_STREAM_ENABLE) && !(defined(VX_CFG_TCU_ASYNC_ENABLE) && defined(VX_CFG_TCU_SWIZZLE_ENABLE))
+#error "VX_CFG_TCU_STREAM_ENABLE requires VX_CFG_TCU_ASYNC_ENABLE and VX_CFG_TCU_SWIZZLE_ENABLE"
+#endif
 
 // TCU_LD memory ports: one per TCU block, through the LSU block that serves
 // the same warps, when the LSU has one block per TCU block; otherwise all

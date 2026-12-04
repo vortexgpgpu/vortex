@@ -190,7 +190,21 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             end
         end
     end
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    // The turn epoch of the streaming tile buffers: grants so far.
+    reg [TCU_STREAM_TE_W-1:0] te_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            te_r <= '0;
+        end else if (grant_valid) begin
+            te_r <= te_r + TCU_STREAM_TE_W'(1);
+        end
+    end
+`endif
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_pf
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
+        assign prefetch[b].te     = te_r;
+    `endif
         assign prefetch[b].valid  = pf_valid_r[b];
         assign prefetch[b].wid    = wis_to_wid(turn_wg_r, ISSUE_ISW_W'(b));
         assign prefetch[b].cta_id = cta_r[turn_wg_r];

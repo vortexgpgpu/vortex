@@ -376,7 +376,8 @@ stripe at NT=16 and `tcN` reads for a K-major B block. The knob adds Hopper's
   NT=16), and a K-major B block its `tcN` rows in one.
 - **Otherwise** a swizzled operand (FEDP2K's 32-byte slice, another stride)
   is read one row per access, and the buffer unswizzles the chunks of each
-  row. An unswizzled descriptor is read as before.
+  row. An unswizzled descriptor is read as before. The streaming tile
+  buffers (§6.7) also gather 32-byte slices.
 - **Limits.** The knob needs a 128-byte LMEM bank row (NT=16 at XLEN 64,
   NT=32 at XLEN 32; static asserts in the A buffer and the DXA writer). Only
   the 128-byte mode of a dense row-major operand (K-major for B) is
@@ -581,6 +582,53 @@ Forward progress (V-FP-1):
 | closing op at the block input | its warp's oldest group returning its results | results drain to commit without the input | `-sfu2-dq2` |
 | merge pending bit | the round-robin, one pulse per cycle | the scheduler port has no ready; a bit waits at most `NUM_WARPS` cycles | `-1` (`NUM_SFU_BLOCKS=1`, `ISSUE_WIDTH=4`) |
 
+### 6.7 Streaming tile buffers — `VX_CFG_TCU_STREAM_ENABLE`
+
+The buffers of §6.2–§6.3 hold one stripe and one B row, fetch them one read
+at a time, and start fetching when a micro-op asks. With the knob (which
+needs `TCU_ASYNC_ENABLE` and `TCU_SWIZZLE_ENABLE`), an async WGMMA micro-op
+whose operand is a dense slab in the 128-byte swizzle with a 128-byte row
+stride (`tcu_stream_ok`; K-major for B, shared memory for A) reads it from
+the streaming buffers in `VX_tcu_tbuf`. Sync WGMMA, sparse WGMMA, register A
+and every other layout keep the buffers of §6.2–§6.3, which stay beside them.
+
+- **Slots.** `VX_tcu_abuf_stream`, one per block, has
+  `VX_CFG_TCU_STREAM_ASLOTS` slots of one k-stripe. `VX_tcu_bbuf_stream`, one
+  ring for the unit, has `VX_CFG_TCU_STREAM_BSLOTS` slots of one **unit**:
+  8 K-major rows, the `8 / tcN` consecutive `(k, n)` blocks from block
+  `u · 8 / tcN`, where block `(k, n)` is `k · N_STEPS + n`. Each block reads
+  the ring through its own port, so blocks may be at different units; a
+  block's words go out where the B row of §6.3 holds them.
+- **Reads.** All of a slot's reads may be in flight; they carry `{read, slot}`
+  in their tag. A read is a gather (§6.1): 8 rows' 16-byte slices, or with
+  FEDP2K's 32-byte slices the 4 rows of one parity in an 8-row group (the
+  swizzle keeps a 32-byte pair in column `(c >> 1) ^ (r >> 1)`, halves swapped
+  on odd rows). An A stripe takes `M_STEPS·tcM / 8` reads, or twice that with
+  FEDP2K; a B unit one, or two.
+- **Identity.** A slot is keyed by `(te, offset, cd_nregs, unit)`. `te` is a
+  turn epoch: each block counts the batch closes it accepts (the last
+  micro-op of a commit WGMMA, or `WG_COMMIT`), and the turn gate counts its
+  grants. A turn's stages are stable from its `WG_ARRIVE` to its close, so a
+  slot fetched for one turn never serves another, and no WGMMA reads data an
+  earlier turn or kernel left.
+- **Prefetch.** A block's next WGMMA is the guess `current + stride` (the
+  descriptor step between its last two WGMMAs of the turn) while its batch is
+  open, and otherwise the turn's first WGMMA from the `WG_ARRIVE` descriptors
+  (`VX_tcu_turn`'s prefetch, with the grant's epoch). A wrong guess only
+  wastes reads: its slots never match. The B ring prefetches the next WGMMA
+  of the lowest block that has one.
+- **Policy.** One allocation per buffer per cycle, in priority: a micro-op's
+  own unit, which may take an idle slot that is no micro-op's own; the window
+  `[u + 1, u + SLOTS)` of the WGMMA; the next WGMMA's first units. A slot
+  that is neither at or after a block's position in its turn nor the next
+  WGMMA's is dropped with its unsent reads, and is free once its reads in
+  flight return. Reads go out lowest (not current, unit) first.
+- **Port.** The streaming buffers are `Q + 1` more masters of the LMEM read
+  port, after the A and B buffers: stream B, then stream A by block, at fixed
+  priority.
+- **SimX** models the same slots, keys, prefetch and policy
+  (`TcuUnit::sa_step`, `sb_step`; `TcuTbuf::stream_*`).
+
 ## 7. The metadata path — `TCU_LD`
 
 ### 7.1 Address generation — `VX_tcu_agu`
@@ -699,6 +747,9 @@ waited on tile-buffer data), `TCU_TBUF_CACHE_HITS` (0xB04, B rows reused),
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K`, one K step |
 | `VX_CFG_TCU_ASYNC_ENABLE` | false | async WGMMA, `WG_COMMIT`, `WG_WAIT`, `WG_ARRIVE` (§6.6); needs `TCU_WGMMA_ENABLE` |
 | `VX_CFG_TCU_SWIZZLE_ENABLE` | false | the 128-byte shared-memory swizzle: descriptor mode field, DXA swizzled writes, gather reads (§6.1); 1 KB CTA slots; needs `TCU_WGMMA_ENABLE` and a 128-byte LMEM bank row |
+| `VX_CFG_TCU_STREAM_ENABLE` | false | streaming tile buffers for async WGMMA, with prefetch across WGMMAs and turns (§6.7); needs `TCU_ASYNC_ENABLE` and `TCU_SWIZZLE_ENABLE` |
+| `VX_CFG_TCU_STREAM_ASLOTS` | 2 | k-stripe slots per block's streaming A buffer |
+| `VX_CFG_TCU_STREAM_BSLOTS` | 6 | unit slots of the streaming B ring |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op; the grid holds `TC_M × TC_N / R` FEDPs (§5.3). A power of two dividing `NUM_THREADS` |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
 | `VX_CFG_TCU_DSM_ENABLE` | false | dynamic sparsity mask |
@@ -741,7 +792,7 @@ packing helpers.
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA, register- and memory-sourced, with and without FEDP2K |
-| `dxa` `sgemm_tcu_wg_async-*`, `model_parity-wgmma-async` | async WGMMA over a DXA stage ring: NT8/16/32, the release merge, a two-entry dispatch queue, sync WGMMA on an async core, the epilogue read after `WG_WAIT 0`, two warpgroups per CTA and two persistent CTAs, a stage refilled right after `WG_WAIT 0`, SimX/rtlsim cycle parity; `-swz*` the 128-byte swizzle with DXA-written K-major stages, sync and async, one and two LSU blocks |
+| `dxa` `sgemm_tcu_wg_async-*`, `model_parity-wgmma-async` | async WGMMA over a DXA stage ring: NT8/16/32, the release merge, a two-entry dispatch queue, sync WGMMA on an async core, the epilogue read after `WG_WAIT 0`, two warpgroups per CTA and two persistent CTAs, a stage refilled right after `WG_WAIT 0`, SimX/rtlsim cycle parity; `-swz*` the 128-byte swizzle with DXA-written K-major stages, sync and async, one and two LSU blocks; `-stream*`, `model_parity-wgmma-async-stream` the streaming tile buffers at NT16 / XLEN 64 and NT32 / XLEN 32, with FEDP2K, and sync WGMMA beside them |
 | `tensor_sp`, `tensor_mx`, `tensor_sp_mx` | sparsity, block-scaled formats, and both together |
 | `unittest`, `hw-tcu` | the FEDP datapath per format, against a windowed reference |
 | `fpga_gate`, `asic_gate`, `tensor` device | timing and area of the unit |
@@ -752,15 +803,17 @@ Test definitions are in [`ci/testcases/`](../../ci/testcases/).
 
 ## 13. Not implemented
 
-- **Async WGMMA prefetch.** The tile buffers prefetch only a batch's first
-  tiles (from `WG_ARRIVE`); later WGMMAs of a batch fetch theirs when their
-  first micro-op arrives.
+- **Async WGMMA prefetch** without `VX_CFG_TCU_STREAM_ENABLE`. The buffers
+  of §6.2–§6.3 prefetch only a batch's first tiles (from `WG_ARRIVE`); later
+  WGMMAs of a batch fetch theirs when their first micro-op arrives. The
+  streaming buffers (§6.7) serve only swizzled slabs with a 128-byte stride.
 
 - **Retiring the block-major B path.** Both layouts are implemented in the
   B buffer, which roughly doubles it. Block-major is kept as the default
   while producers move to row-major slabs.
-- **Latency hiding across `k`.** There is no prefetch of the next stripe and
-  no ping-pong B buffer; a `k` transition pays a refill.
+- **Latency hiding across `k`** in the buffers of §6.2–§6.3. There is no
+  prefetch of the next stripe and no ping-pong B buffer; a `k` transition
+  pays a refill (the streaming buffers, §6.7, prefetch it).
 - **A general metadata loader.** One fetch per instruction, single-buffered
   metadata, and the tensor unit is the only second client of the LSU
   scheduler.

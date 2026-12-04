@@ -723,6 +723,78 @@ tests:
   shape:
     threads: 32
     warps: 8
+# Streaming tile buffers (VX_CFG_TCU_STREAM_ENABLE): async WGMMA reads its
+# swizzled A stripes and K-major B units into slots, with the next stripes,
+# units and WGMMA prefetched; NT16 at XLEN 64 and NT32 at XLEN 32 (16-byte
+# slices, a B row of two blocks), FEDP2K at NT32 (32-byte slices, parity
+# gathers), and sync WGMMA on the abuf/bbuf beside them.
+- id: sgemm_tcu_wg_async-stream
+  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+            sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/runtime/include/dxa.h]
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DPERSIST=2 -DWGMMA_NRC=16
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 16
+    warps: 16
+- id: sgemm_tcu_wg_async-stream-nt32
+  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+            sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 32
+    warps: 8
+- id: sgemm_tcu_wg_async-stream-fedp2k
+  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+            sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2
+    -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 32
+    warps: 8
+- id: sgemm_tcu_wg_async-stream-sync
+  touches: [hw/rtl/tcu, sim/simx/tcu]
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DASYNC=0 -DPERSIST=2 -DWGMMA_NRC=16
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 16
+    warps: 8
 - id: sgemm_tcu_wg_sp_dxa-1
   via: blackbox
   drivers:
@@ -862,6 +934,16 @@ tests:
   app: sgemm_tcu_wg_async
   args: -m 64 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  shape: {threads: 16, warps: 16}
+# The same with the streaming tile buffers: slot prefetch across WGMMAs and
+# turns, all of a slot's reads in flight.
+- id: model_parity-wgmma-async-stream
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_async
+  args: -m 64 -n 64 -k 256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 16, warps: 16}
 - id: perf_gate-wgmma-sp-dxa
   check: perf_gate
