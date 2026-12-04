@@ -663,9 +663,9 @@ inline float vx_packlh_f(const void* base, size_t stride) {
 // 64-bit FP registers a load is one access and needs 8- or 16-byte alignment
 // (each word lands NaN-boxed in its own register). FD only binds the asm
 // operands: values live at once in the same group stay correct but cost
-// register copies, so they are best given different FD. Wide loads address
-// global or local memory, not the stack: the stack window interleaves the
-// threads' stacks word by word.
+// register copies, so they are best given different FD. With 64-bit FP
+// registers a vx_flw.q addresses global or local memory, not the stack: the
+// stack window interleaves the threads' stacks word by word.
 typedef float vx_float2 __attribute__((vector_size(8), aligned(4)));
 typedef float vx_float4 __attribute__((vector_size(16), aligned(4)));
 

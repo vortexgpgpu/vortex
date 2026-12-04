@@ -480,7 +480,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
         // The stack window interleaves the threads' stacks word by word, so a
         // quad there would take its second word from another thread's stack:
-        // wide loads address global or local memory.
+        // quads address global or local memory.
         `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || (req_grp != 2)
                       || (`VX_CFG_NUM_THREADS == 1)
                       || ~((lin_addr[i] >= STACK_WINDOW_BOTTOM) && (lin_addr[i] < STACK_WINDOW_TOP))),
