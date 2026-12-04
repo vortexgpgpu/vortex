@@ -125,12 +125,11 @@ so it cannot set a hardwired bit. `misa` is read-only: a write is ignored.
 The upstream riscv-tests run unmodified through `tests/riscv/isa`
 (`make run-{simx,rtlsim}-{32,64}mi` for the machine-mode suites; the
 `run-*` aggregates of the matching XLEN include them). Of `rv32mi-p` and
-`rv64mi-p`, `mcsr`, `scall`, `sbreak`, `illegal`, `shamt` (RV32 only) and
-`ma_fetch` run. The rest are skipped, with the reason beside the skip list
+`rv64mi-p`, `mcsr`, `scall`, `sbreak`, `illegal`, `shamt` (RV32 only), `csr`
+and `ma_fetch` run. The rest are skipped, with the reason beside the skip list
 in [`tests/riscv/isa/Makefile`](../../tests/riscv/isa/Makefile): they need a
-misaligned load/store trap, `misa.U` cleared or an unimplemented-CSR trap
-(`csr`, tests 14-15), or a CSR Vortex does not model (Sdtrig triggers, the
-Zicntr user counters, writable `minstret`/`mcountinhibit`, PMP).
+misaligned load/store trap, or a CSR Vortex does not model (Sdtrig triggers,
+the Zicntr user counters, writable `minstret`/`mcountinhibit`, PMP).
 
 CI runs the machine-mode suites on the default build, with C off (`isa-mi`
 in `ci/testcases/isa/riscv.yaml`): only there can a branch target be
@@ -247,9 +246,9 @@ The named **preemption** capability is future work:
 7. **Guardrails** (open risks): same-cycle `csrw`/trap conflict assertion,
    multi-warp `tohost` race. (`mtvec` MODE≠0 can no longer happen: MODE is
    hardwired to Direct.)
-8. **`misa.U`** is still set (`VX_CFG_MISA_STD` bit 20) although U-mode does
-   not exist and `mstatus.MPP` is hardwired to M. Clearing it also lets the
-   `csr` riscv-test run.
+8. ~~**`misa.U`** is still set (`VX_CFG_MISA_STD` bit 20)~~ — cleared in
+   `VX_config.toml` (`misa.U = 0`, matching `mstatus.MPP = M`); `rv*mi-p-csr`
+   is now enabled.
 
 **Superseded directions** (recorded to avoid revival): the standalone
 `VX_trap_if.sv` interface (folded into `VX_branch_ctl_if`); adding CSR
