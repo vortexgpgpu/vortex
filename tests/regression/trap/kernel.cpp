@@ -2,29 +2,28 @@
 #include <vx_intrinsics.h>
 #include "common.h"
 
-// Steps mepc past the trapping instruction and returns. Uses only t6, which
-// the trap sites below declare clobbered.
+// Steps mepc past the trapping instruction and returns. The instruction's low
+// two bits give its length: 11 is a 4-byte instruction, anything else a 2-byte
+// compressed one (EBREAK assembles to C.EBREAK when C is on). Uses only t6,
+// which the trap sites below declare clobbered.
 asm(".section .text\n"
     ".align 4\n"
     ".global trap_handler\n"
     "trap_handler:\n"
-#ifdef __riscv_compressed
-    "  csrr t6, mcause\n"
+    "  csrr t6, mepc\n"
+    "  lhu  t6, 0(t6)\n"
+    "  andi t6, t6, 3\n"
     "  addi t6, t6, -3\n"
-    "  beqz t6, 1f\n"
-#endif
+    "  bnez t6, 1f\n"
     "  csrr t6, mepc\n"
     "  addi t6, t6, 4\n"
     "  csrw mepc, t6\n"
     "  mret\n"
-#ifdef __riscv_compressed
     "1:\n"
     "  csrr t6, mepc\n"
     "  addi t6, t6, 2\n"
     "  csrw mepc, t6\n"
-    "  mret\n"
-#endif
-    );
+    "  mret\n");
 extern "C" void trap_handler();
 
 // Even warps trap with ECALL and odd warps with EBREAK, at different sites, so
