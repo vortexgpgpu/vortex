@@ -711,6 +711,18 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
             ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
                 $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), full_addr[i], inst_lsu_wsize(execute_if.data.op_type), execute_if.data.header.uuid))
     `endif
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+    `ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
+        // The stack window interleaves the threads' stacks word by word, so a
+        // pair atomic there would take its high word from another thread's
+        // stack: pair atomics address global or local memory.
+        `RUNTIME_ASSERT((~lsu_req_fire || ~req_is_pair || ~execute_if.data.header.tmask[i] || req_fault
+                      || (`VX_CFG_NUM_THREADS == 1)
+                      || ~((lin_addr[i] >= STACK_WINDOW_BOTTOM) && (lin_addr[i] < STACK_WINDOW_TOP))),
+            ("%t: 64-bit atomic in the stack window, which interleaves the threads' stacks word by word, wid=%0d, PC=0x%0h, addr=0x%0h (#%0d)",
+                $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), lin_addr[i], execute_if.data.header.uuid))
+    `endif
+    `endif
     end
 
     // store data formatting
