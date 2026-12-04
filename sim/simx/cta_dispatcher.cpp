@@ -47,7 +47,8 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     , rank_(0)
     , block_size_rem_(0)
     , lmem_addr_(0)
-    , lane_rr_(0)
+    , slice_rr_(0)
+    , cta_slice_(0)
     , init_wait_(0)
     , payload_wait_(false)
     , payload_free_at_(0)
@@ -77,13 +78,13 @@ void CtaDispatcher::on_reset() {
   }
   payload_wait_ = false;
   payload_free_at_ = 0;
-  // lane_rr_ and the cluster window pointer are device state: a device reset
+  // slice_rr_ and the cluster window pointer are device state: a device reset
   // clears them, as the RTL reset clears its tail and window registers, and a
   // launch keeps them.
   if (!SimPlatform::instance().launch_resetting()) {
     tail_slot_ = 0;
     win_k_     = 0;
-    lane_rr_   = 0;
+    slice_rr_  = 0;
   }
   // The cached block shape is device state, like warp_init_lanes_.
   // warp_init_lanes_ and cur_ctx_id_ are excluded:
@@ -286,20 +287,41 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     return 0;
   }
 
-  // Lanes with a free slot, round-robin from lane_rr_, up to the warps left;
-  // each launches its lowest free slot.
-  uint32_t count = 0;
-  for (uint32_t o = 0; o < VX_CFG_FETCH_WIDTH && !cta_done_; ++o) {
-    uint32_t lane = (lane_rr_ + o) % VX_CFG_FETCH_WIDTH;
-    int free_wid = -1;
-    for (uint32_t wid = lane; wid < num_warps_; wid += VX_CFG_FETCH_WIDTH) {
+  // Warp rank r of a CTA runs on issue slice (s0 + r) % ISSUE_WIDTH, s0 the
+  // slice of its rank 0, so a WGMMA warpgroup's warps sit on distinct slices.
+  // Rank 0 takes the first slice with a free warp, round-robin from
+  // slice_rr_, or waits for slice_rr_ itself in a cluster's later member, so
+  // a cluster's warps take consecutive slices; each later rank waits for its
+  // own slice. Ranks launch in order, at most one per lane per cycle, each on
+  // its slice's lowest free warp.
+  auto slice_free_wid = [&](uint32_t slice) -> int {
+    for (uint32_t wid = slice; wid < num_warps_; wid += VX_CFG_ISSUE_WIDTH) {
       if (!active_warps.test(wid) && !cta_wids_.test(wid)) {
-        free_wid = int(wid);
+        return int(wid);
+      }
+    }
+    return -1;
+  };
+  bool first_launch = cta_wids_.none();
+  bool cluster_follower = !cta_.is_first_of_cluster
+                       && (cta_.cluster_dim[0] * cta_.cluster_dim[1] * cta_.cluster_dim[2]) > 1;
+  uint32_t run_slice = (cta_slice_ + rank_) % VX_CFG_ISSUE_WIDTH;
+  if (first_launch && cluster_follower) {
+    run_slice = slice_rr_;
+  } else if (first_launch) {
+    for (uint32_t o = 0; o < VX_CFG_ISSUE_WIDTH; ++o) {
+      uint32_t slice = (slice_rr_ + o) % VX_CFG_ISSUE_WIDTH;
+      if (slice_free_wid(slice) >= 0) {
+        run_slice = slice;
         break;
       }
     }
+  }
+  uint32_t count = 0;
+  for (uint32_t o = 0; o < VX_CFG_FETCH_WIDTH && !cta_done_; ++o) {
+    int free_wid = slice_free_wid((run_slice + o) % VX_CFG_ISSUE_WIDTH);
     if (free_wid < 0) {
-      continue;
+      break;
     }
     // Skip the startup only if every lane this launch activates has already run it.
     uint32_t active = (block_size_rem_ >= num_threads_) ? num_threads_ : block_size_rem_;
@@ -322,7 +344,11 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     wids[count] = uint32_t(free_wid);
     ++count;
   }
-  lane_rr_ = (lane_rr_ + count) % VX_CFG_FETCH_WIDTH;
+  // The next CTA's rank 0 looks first past this CTA's last rank.
+  if (first_launch && count != 0) {
+    cta_slice_ = run_slice;
+    slice_rr_  = (run_slice + cta_size_) % VX_CFG_ISSUE_WIDTH;
+  }
   if (count != 0 && cta_.has_lane_payload) {
     payload_free_at_ = now + kTidStages + 1;
   }
