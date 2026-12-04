@@ -8,6 +8,19 @@
 #define VM_MODE_AMO        3  // atomics contended on cold pages
 #define VM_MODE_SUPERPAGE  4  // repeated reads through a superpage-mapped region
 #define VM_MODE_SP_ORDER   5  // cold-page store, delayed readback, per superpage
+#define VM_MODE_REUSE      6  // freed pages reused by a larger buffer, then a new one
+#define VM_MODE_RELEASE    7  // cold-page store, fence, atomic guard; the partner acquires
+
+// Release mode: block 0 writes and block 1 reads. The writer's lanes send
+// RELEASE_PAD_BURSTS bursts of stores to cold pages ahead of the page store,
+// one page per page-table region, so the buffer must span
+// RELEASE_REGIONS regions.
+#define RELEASE_BLOCK_SIZE 4u
+#define RELEASE_PAD_BURSTS 3u
+#define RELEASE_REGIONS    ((RELEASE_PAD_BURSTS + 1) * RELEASE_BLOCK_SIZE)
+
+// Pages mapped by one leaf page-table page.
+#define VM_REGION_PAGES    (VX_VM_PT_SIZE / VX_VM_PTE_SIZE)
 
 typedef struct {
   uint32_t mode;

@@ -25,15 +25,12 @@
 namespace vortex {
 
 class Socket;
-class ProcessorImpl;
 class Scheduler;
-class Scoreboard;
-class CsrUnit;
 class TcuUnit;
 class SfuUnit;
 class LocalMem;
-class LocalMemSwitch;
 class MemCoalescer;
+struct PcProfTable;
 
 class Core : public SimObject<Core> {
 public:
@@ -72,26 +69,35 @@ public:
     uint64_t load_latency = 0;
   };
 
-  std::vector<SimChannel<MemReq>> icache_req_out;
-  std::vector<SimChannel<MemRsp>> icache_rsp_in;
+  // The ports of the units inside that face the icache and the dcache.
+  std::vector<SimPortOut<MemReq>*> icache_req_out;
+  std::vector<SimPortIn<MemRsp>*>  icache_rsp_in;
 
-  std::vector<SimChannel<MemReq>> dcache_req_out;
-  std::vector<SimChannel<MemRsp>> dcache_rsp_in;
+  std::vector<SimPortOut<MemReq>*> dcache_req_out;
+  std::vector<SimPortIn<MemRsp>*>  dcache_rsp_in;
 
   // Warp releases from resolved branches (ALU) and warp-control ops (SFU).
   // A warp has at most one release in flight, so NUM_WARPS bounds each.
-  SimChannel<uint32_t> branch_ctl_in;
-  SimChannel<WarpCtl>  warp_ctl_in;
-  SimChannel<uint32_t> bar_unlock_in;
+  SimPortIn<BranchCtl> branch_ctl_in;
+  SimPortIn<WarpCtl>  warp_ctl_in;
+  SimPortIn<uint32_t> bar_unlock_in;
+  // Warps an SFU unit releases from a decode stall when the stalling op retires.
+  SimPortIn<uint32_t> sched_unlock_in;
+  // Writes of the scheduler-held CSRs, from the CSR unit.
+  SimPortIn<SchedCsrWrite> sched_csr_wr_in;
+  // Per warp, whether at most one instruction is in flight (the asking WSYNC
+  // itself).
+  SimPortOut<WarpLevel> pending_alm_empty_out;
 
-  // Global-barrier event links, wired core <-> cluster at elaboration.
+  // Global-barrier event links, wired core <-> cluster at elaboration; the
+  // core passes them through to its barrier unit.
   SimEventLink<GbarArrive> gbar_arrive_out;
   SimEventLink<GbarResume> gbar_resume_in;
 
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Fragment-work-distributor event links, wired core <-> raster core.
-  SimEventLink<FwdArm>  fwd_arm_in;
-  SimEventLink<FwdDone> fwd_done_out;
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  // DXA barrier release: the raw id of the barrier a transfer completes,
+  // passed through to the barrier unit.
+  SimEventLink<uint32_t> dxa_bar_release_in;
 #endif
 
   Core(const SimContext& ctx,
@@ -109,22 +115,9 @@ public:
   // the icache is invalidated: so is the fetch L0
   void icache_l0_flush();
 
-  bool has_pending_instrs(uint32_t wid) const;
-  bool lsu_drained() const;
-
-  void barrier_arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar);
-
-  void barrier_wait(uint32_t bar_id, uint32_t phase, uint32_t wid);
-
-  void global_barrier_resume(uint32_t bar_id);
-
-  void barrier_event_attach(uint32_t bar_id, uint32_t count = 1);
-
-  void barrier_event_release(uint32_t bar_id);
-
-  bool wspawn(uint32_t num_warps, Word nextPC);
-
-  bool setTmask(uint32_t wid, const ThreadMask& tmask);
+  // Every request has left the LSU blocks' paths to the data cache and the
+  // local memory's block inputs (a barrier's memory drain).
+  bool mem_req_drained() const;
 
   uint32_t id() const {
     return core_id_;
@@ -151,23 +144,17 @@ public:
 
   // Miss/fill channel access for cluster-level TLB binding:
   // which 0 = dcache-side, 1 = icache-side.
-  SimChannel<TlbReq>& tlb_miss_out(uint32_t which);
-  SimChannel<TlbRsp>& tlb_fill_in(uint32_t which);
+  SimPortOut<TlbReq>& tlb_miss_out(uint32_t which);
+  SimPortIn<TlbRsp>& tlb_fill_in(uint32_t which);
 
   // Device-idle TLB invalidation (host-driven flush broadcast).
 #endif
 
-  // Used by LsuUnit to drive the per-block load/store switch.
-  const std::shared_ptr<LocalMemSwitch>& lmem_switch(uint32_t idx) const;
-
-  ProcessorImpl* processor() const;
-
   Scheduler&  scheduler();
-  Scoreboard& scoreboard();
-  CsrUnit&    csr_unit();
-  uint32_t    mpm_class() const;
 
-  // DTM debug-only accessors (sim/simx/dtm/debug_module.cpp).
+  // DTM debug-only accessors (sim/simx/dtm/debug_module.cpp). The debug
+  // module calls them from the host loop between cycles, while the hart is
+  // halted, apart from a periodic log of the running PC.
   Word dtm_get_pc(uint32_t wid) const;
   void dtm_set_pc(uint32_t wid, Word pc);
   Word dtm_get_ireg(uint32_t wid, uint32_t reg);
@@ -196,17 +183,17 @@ public:
   const PerfStats& perf_stats() const;
   PerfStats& perf_stats();
 
+  // SIMX_PCPROF: this core's PC profile (nullptr when profiling is off)
+  PcProfTable* pc_prof() const;
+
   int get_exitcode() const;
 
 protected:
   void on_reset();
   void on_tick();
+  // The pipeline stages poll the units around them: the core runs every cycle.
 
 private:
-  void on_gbar_resume(const GbarResume& msg);
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  void on_fwd_arm(const FwdArm& msg);
-#endif
 
   uint32_t core_id_;
   Socket*  socket_;

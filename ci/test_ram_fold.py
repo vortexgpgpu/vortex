@@ -374,6 +374,7 @@ def tool(env, name):
 
 VERILATOR = tool("VERILATOR", "verilator")
 CIRCT = tool("CIRCT_VERILOG", "circt-verilog")
+YOSYS = tool("YOSYS", "yosys")
 PYTHON = os.environ.get("RAM_FOLD_PYTHON", sys.executable)
 
 
@@ -467,6 +468,25 @@ class RamFoldTest(unittest.TestCase):
         self.assertNotIn("ram_fold:", out_c, out_c[-2000:])
         self.assertEqual(trace_o.count("\n"), 20000)
         self.assertTrue(trace_o == trace_c, "folded design diverges from the original")
+
+    @unittest.skipUnless(YOSYS, "needs yosys")
+    def test_synthesis_patch_elaborates_in_yosys(self):
+        # read_slang, unlike circt-verilog, rejects $bits of an interface
+        # member (a hierarchical reference): rf_src's twin of its interface
+        # outputs must be sized without one
+        syn = self.tmp / "syn"
+        env = dict(os.environ, CIRCT_VERILOG=CIRCT, RAM_FOLD_PYTHON=PYTHON)
+        r = subprocess.run(["bash", str(GEN), "-DSYNTHESIS", "-DYOSYS", "-I" + str(self.tmp / "rtl"),
+                            "-P", "-F", "-Trf_top", "-C" + str(syn)],
+                           cwd=self.tmp, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("fold "), 4, r.stdout)
+        self.assertIn("pr_data_out__nx", (syn / "rf_design.sv").read_text())
+        files = " ".join(sorted(str(p) for p in syn.glob("*.sv")))
+        r = subprocess.run([YOSYS, "-p", "read_slang --top rf_top --ignore-assertions %s; "
+                            "hierarchy -check -top rf_top" % files],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
 
     def test_known_bad_patch_is_caught(self):
         # read the counter's current value instead of its next one: a fold off by a cycle

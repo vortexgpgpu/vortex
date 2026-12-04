@@ -2,7 +2,7 @@
 """synth_gate — synthesis-regression gate over a checked-in golden baseline.
 
 Same shape as the perf_gate (ci/perf_baseline.py): a golden baseline per build,
-a hard threshold around it, and baselines that only a human updates. The
+a hard threshold around it, and baselines that only the update command writes (X-EV-1). The
 assertion differs: instead of rtlsim cycles it compares THIS commit's
 post-synthesis timing and area against the recorded numbers, so an RTL change
 that quietly costs timing closure or area cannot land green.
@@ -198,7 +198,7 @@ class Tool:
         return _make_var(_catalog(dut_root), dut + self.top_var)
 
     def diff_levels(self, build, metrics):
-        """(watch, fix) thresholds for `beacon.py diff` against a reference."""
+        """(watch, fix) thresholds for `beacon diff` against a reference."""
         return metrics.get("watch_levels") or 8, metrics.get("fix_levels") or 12
 
     def incomplete(self, metrics):
@@ -242,16 +242,73 @@ def dut_names(dut_root):
 
 # --- Beacon, both targets ----------------------------------------------------
 
+def toolchain_dir():
+    """The prebuilt toolchain, resolved the way make resolves it: $TOOLDIR,
+    else the TOOLDIR the build tree in the working directory was configured
+    with (config.mk's `TOOLDIR ?=`), else configure's default. A merge-base
+    reference build configured from anything else could use another toolchain
+    than the build it is compared with."""
+    if os.environ.get("TOOLDIR"):
+        return os.environ["TOOLDIR"]
+    try:
+        with open("config.mk") as fh:
+            for line in fh:
+                m = re.match(r"\s*TOOLDIR\s*[?:]?=\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return os.path.expanduser("~/tools")
+
+
+def beacon_tool():
+    """The Beacon driver (orcaslab/beacon's `beacon`), resolved the way
+    hw/syn/common.mk resolves it: $BEACON, else $BEACON_PATH/bin/beacon, else
+    the toolchain's $TOOLDIR/beacon/bin/beacon, else `beacon` on the PATH."""
+    if os.environ.get("BEACON"):
+        return os.environ["BEACON"]
+    tooldir = toolchain_dir()
+    root = os.environ.get("BEACON_PATH") or os.path.join(tooldir, "beacon")
+    binary = os.path.join(root, "bin", "beacon")
+    if os.path.exists(binary):
+        return binary
+    return shutil.which("beacon") or binary
+
+
+_BEACON_MODULE = None
+
+
+def beacon_module():
+    """The Beacon driver as a Python module (its run readers: const_ties,
+    netlist_top, score_run), loaded from the installed driver."""
+    global _BEACON_MODULE
+    if _BEACON_MODULE is None:
+        import importlib.machinery
+        import importlib.util
+        path = os.path.realpath(beacon_tool())
+        if not os.path.exists(path):
+            raise BuildError("no Beacon driver at %s: install orcaslab/beacon "
+                             "(ci/toolchain_install.sh --beacon) or set "
+                             "BEACON_PATH" % path)
+        sys.path.insert(0, os.path.dirname(path))
+        loader = importlib.machinery.SourceFileLoader("beacon", path)
+        spec = importlib.util.spec_from_loader("beacon", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        _BEACON_MODULE = module
+    return _BEACON_MODULE
+
+
 def harness_ties(work):
     """The instance-input bits the DUT top ties to constants, from the Beacon
-    run's netlist (ci/beacon.py ties): the count and the ports that carry
+    run's netlist (`beacon ties`): the count and the ports that carry
     the most. A finished run always has its netlist, so a missing or
     unreadable one is a build error, never a count of zero."""
     run = os.path.join(work, "beacon")
     netlist = os.path.join(run, "netlist.mlir")
     if not os.path.exists(netlist):
         raise BuildError("no %s to count the harness's constant ties in" % netlist)
-    import beacon
+    beacon = beacon_module()
     try:
         rows = beacon.const_ties(netlist, beacon.netlist_top(run))
     except ValueError as e:
@@ -528,9 +585,10 @@ class Beacon(Tool):
     """Beacon: logic levels per RTL unit and the design's area
     (hw/syn/xilinx/dut, target `beacon`).
 
-    foldsim-estimate-timing ranks every register-to-register path of the CIRCT
-    netlist the Xilinx flow elaborates by its logic levels, counted as Vivado
-    counts them on DEVICE's family; foldsim-estimate-area counts its LUTs,
+    Beacon (orcaslab/beacon: beacon-estimate-timing) ranks every
+    register-to-register path of the CIRCT netlist the Xilinx flow elaborates
+    by its logic levels, counted as Vivado counts them on DEVICE's family;
+    beacon-estimate-area counts its LUTs,
     flip-flops, distributed and block RAM, UltraRAM and DSPs, placing each
     memory as Vivado infers it. It needs no Vivado and no licence and takes
     seconds per DUT, so it can run on every change where the Fmax gate runs
@@ -538,7 +596,7 @@ class Beacon(Tool):
 
     Depth is deterministic -- the same RTL and tools give the same levels -- so
     the gate has no tolerance: a unit that gets deeper fails, by name, until it
-    is fixed or a human re-records it. Area is as deterministic, but a feature
+    is fixed or re-recorded per X-EV-1. Area is as deterministic, but a feature
     adds some by design, so a resource of the design fails past its baseline
     by more than fpga_gate's LUT tolerance (metric_tolerance), and a memory
     that moves between distributed and block RAM shows as both columns
@@ -582,17 +640,16 @@ class Beacon(Tool):
     mem_gb = {"gfx": 9.5, "gfxvm": 10.0}
     job_label = "make"
 
-    # The netlist exists once foldsim-opt starts mapping it; a typo in a define
-    # or an include dies in gen_sources.sh or circt_elaborate.sh before that.
-    elab_done = "foldsim-beacon-map"
+    # The netlist exists once `beacon run` starts mapping it; a typo in a
+    # define or an include dies in gen_sources.sh or circt_elaborate.sh before
+    # that.
+    elab_done = "beacon run"
     elab_label = "elaboration"
     phases = (
         ("gen_sources.sh", "sources"),
         ("circt_elaborate.sh", "elaboration"),
         (elab_done, "mapping"),
-        ("foldsim-estimate-timing", "levels"),
-        ("foldsim-estimate-area", "area"),
-        ("beacon_summary.py", "reporting"),
+        ("beacon summary", "reporting"),
     )
     error_re = re.compile(r"^(?:ERROR|FATAL|Error)\b|: error:|^\S+: \*\*\* ")
 
@@ -600,27 +657,28 @@ class Beacon(Tool):
     PATHS = "beacon_paths.txt"
     AREA = "beacon_area.txt"
     RISK = "beacon_risk.txt"
-    # The learned calibration per device family (docs/designs/beacon.md 7.1).
-    CALIBRATIONS = {"xcu55c": "beacon_calibration_u55c.json"}
+    # The learned calibration per device family (Beacon's docs/beacon.md 7.1),
+    # installed with Beacon in its calibrations/.
+    CALIBRATIONS = {"xcu55c": "u55c.json"}
     RISK_ROWS = 40
 
     def env(self, args):
         return {"circt": tool_version("circt-verilog", "--version",
                                       package="circt", line_prefix="CIRCT"),
-                "foldsim": tool_version("foldsim-opt", "--version",
-                                        package="foldsim",
-                                        line_prefix="foldsim"),
+                "beacon": tool_version("beacon-opt", "--version",
+                                       package="beacon",
+                                       line_prefix="beacon"),
                 "device": os.environ.get("DEVICE", "xcu55c-fsvh2892-2L-e"),
                 "xlen": args.xlen}
 
     def hash_key(self, env):
-        # The levels are the model's: a new foldsim or CIRCT can map the same
+        # The levels are the model's: a new Beacon or CIRCT can map the same
         # RTL to other levels, and another device's family counts them
         # differently; either must read as STALE, not as a regression.
-        return [env["circt"], env["foldsim"], env["device"], str(env["xlen"])]
+        return [env["circt"], env["beacon"], env["device"], str(env["xlen"])]
 
     def env_warning(self, build, env):
-        for key, label in (("foldsim", "foldsim"), ("circt", "CIRCT")):
+        for key, label in (("beacon", "Beacon"), ("circt", "CIRCT")):
             ref = build.get("baseline_env", {}).get(key)
             if ref and env.get(key) and ref != env[key]:
                 return ("baseline was recorded on %s %s, running %s -- this "
@@ -670,8 +728,9 @@ class Beacon(Tool):
         run = os.path.join(work, "beacon")
         if cal is None or not os.path.isdir(run):
             return {}
-        import beacon
-        with open(os.path.join(source_root(), "hw", "scripts", cal)) as fh:
+        beacon = beacon_module()
+        with open(os.path.join(os.path.dirname(os.path.realpath(beacon_tool())),
+                               "calibrations", cal)) as fh:
             model = json.load(fh)
         rows, pathless = beacon.score_run(run, model)
         if not rows:
@@ -771,9 +830,9 @@ class BeaconAsic(Tool):
     target=$(PDK)): asic_gate's builds, DUT for DUT and config for config, in
     minutes instead of hours.
 
-    foldsim-estimate-timing counts cell stages (docs/designs/beacon.md 4.3)
-    and converts the deepest path to a period with the library's delays;
-    foldsim-estimate-area counts cells, flip-flops and SRAM macros, a memory
+    Beacon's beacon-estimate-timing counts cell stages (Beacon's
+    docs/beacon.md 4.3) and converts the deepest path to a period with the
+    library's delays; beacon-estimate-area counts cells, flip-flops and SRAM macros, a memory
     without a macro as flip-flops. Flip-flops and cells are held to the
     baseline (5 %), so a memory that leaves its SRAM macro, or one Yosys must
     build from flip-flops, fails here before the nightly synthesis. The
@@ -820,13 +879,11 @@ class BeaconAsic(Tool):
     weights = {"top": 600, "gfx": 600, "core": 300, "tensor": 300, "vm": 300}
     fallback_weight = 120
     job_label = "make"
-    elab_done = "foldsim-beacon-map"
+    elab_done = "beacon run"
     phases = (
         ("gen_sources.sh", "sources"),
         ("circt_elaborate.sh", "elaboration"),
         (elab_done, "mapping"),
-        ("foldsim-estimate-timing", "stages"),
-        ("foldsim-estimate-area", "area"),
         ("asic-summary", "reporting"),
     )
     error_re = re.compile(r"^(?:ERROR|FATAL|Error)\b|: error:|^\S+: \*\*\* ")
@@ -837,14 +894,14 @@ class BeaconAsic(Tool):
     def env(self, args):
         return {"circt": tool_version("circt-verilog", "--version",
                                       package="circt", line_prefix="CIRCT"),
-                "foldsim": tool_version("foldsim-opt", "--version",
-                                        package="foldsim",
-                                        line_prefix="foldsim"),
+                "beacon": tool_version("beacon-opt", "--version",
+                                       package="beacon",
+                                       line_prefix="beacon"),
                 "pdk": os.environ.get("PDK", "asap7"),
                 "xlen": args.xlen}
 
     def hash_key(self, env):
-        return [env["circt"], env["foldsim"], env["pdk"], str(env["xlen"])]
+        return [env["circt"], env["beacon"], env["pdk"], str(env["xlen"])]
 
     def env_warning(self, build, env):
         return Beacon.env_warning(self, build, env)
@@ -853,7 +910,7 @@ class BeaconAsic(Tool):
     work_dir = Yosys.work_dir
 
     def diff_levels(self, build, metrics):
-        """(watch, fix) stages for `beacon.py diff`: the most that fit 90 %
+        """(watch, fix) stages for `beacon diff`: the most that fit 90 %
         and 100 % of the target period, plus one, with the run's own delays
         (period = overhead + stages x stage)."""
         period = 1e6 / float(build["clock_mhz"])
@@ -873,8 +930,7 @@ class BeaconAsic(Tool):
 
     def build_command(self, dut_root, work, build, env, args):
         os.makedirs(work, exist_ok=True)
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                              "beacon.py")
+        script = beacon_tool()
         make = " ".join(shlex.quote(a) for a in self._make(dut_root, build, "beacon"))
         return ["sh", "-c", "%s && echo asic-summary && %s %s asic-summary %s %s"
                 % (make, shlex.quote(sys.executable), shlex.quote(script),
@@ -928,7 +984,7 @@ def tool_version(name, flag, package=None, line_prefix=None):
     the prebuilt toolchain is not on PATH, and a version recorded from some other
     copy of yosys would make the baseline's tool env a lie.
     """
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     package = package or name
     # <PACKAGE>_PATH overrides the toolchain copy, as in hw/syn/common.mk.
     root = os.environ.get(package.upper() + "_PATH") or \
@@ -1024,12 +1080,15 @@ def load_catalog(root, tool, xlen=32, baselines_from=None):
         if bid in builds:
             sys.exit("ERROR: duplicate build id '%s' in %s"
                      % (bid, spec_path(root, tool.spec or tool.gate)))
-        required = {"dut", "clock_mhz", "configs"} | ({tool.budget_key} if tool.budget_key else set())
-        missing = required - set(entry)
+        missing = {"dut", "clock_mhz", "configs"} - set(entry)
         if missing:
             sys.exit("ERROR: %s: missing %s" % (bid, ", ".join(sorted(missing))))
         group = entry.get("group", "default")
         build = dict(entry)
+        # The budget is checked only for the builds a run selects (see
+        # check_budgets()): an entry another group has not budgeted yet must
+        # not stop `-b graphics`, and a selected build never runs without one.
+        build["no_budget"] = bool(tool.budget_key) and tool.budget_key not in entry
         build["group"] = group
         build["configs"] = entry["configs"] or ""
         # A build may pin its own ISA width and hardware profile
@@ -1074,6 +1133,13 @@ def select(builds, selectors):
         for b in hits:
             picked[b["id"]] = b
     return [picked[b] for b in sorted(picked)]
+
+
+def check_budgets(selected, tool):
+    """Every build a run gates needs its catalog budget (area is held to it)."""
+    unbudgeted = [b["id"] for b in selected if b.get("no_budget")]
+    if unbudgeted:
+        sys.exit("ERROR: %s: missing %s" % (", ".join(unbudgeted), tool.budget_key))
 
 
 def config_hash(build, env, tool):
@@ -1148,7 +1214,7 @@ def prepare_build_tree(root, build_dir, xlen):
     """Configure the gate's own out-of-tree build if it is not there yet."""
     if os.path.exists(os.path.join(build_dir, "config.mk")):
         return
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     os.makedirs(build_dir, exist_ok=True)
     print("configuring build tree %s (xlen=%d, tooldir=%s)"
           % (build_dir, xlen, tooldir))
@@ -1742,13 +1808,22 @@ def report(results, env, args, gated, tool, mode="gate"):
 # reference runs (--against, --against-rev)
 # ---------------------------------------------------------------------------
 
+# The design's generators: configure, which runs them with the options the
+# design point records, ci/gen_config.py, which folds the TOMLs and a build's
+# hardware profile into the headers, the profiles, and the generators of the
+# RTL configure writes into the build tree. Their output is design, so with
+# this checkout's copies a generator-only change would be measured on both
+# sides and never show in the diff.
+DESIGN_GEN = ("configure", "ci/gen_config.py", "profiles",
+              "hw/scripts/geom_setup_gen.py", "hw/scripts/geom_prep_prog.py",
+              "hw/scripts/geom_setup_vectors.py")
 # Where --against-rev's reference takes REV's files: the RTL, the harnesses,
-# the RTL the flows add (DPI headers, the ASIC RAM stubs) and the
-# configuration; submodules are taken at the commit REV pins. Every other
-# file is this checkout's, so both sides are measured by the same flow and
-# the same tools.
+# the RTL the flows add (DPI headers, the ASIC RAM stubs), the configuration
+# and DESIGN_GEN; submodules are taken at the commit REV pins. Every other
+# file is this checkout's (hw/scripts' flow scripts among them), so both
+# sides are measured by the same flow and the same tools.
 REF_PATHS = ("hw/rtl", "hw/unittest", "hw/dpi", "hw/syn/libs/no_mem",
-             "VX_config.toml", "VX_types.toml")
+             "VX_config.toml", "VX_types.toml") + DESIGN_GEN
 # Tracked paths no Beacon run reads: the reference stays valid across them.
 FLOW_EXCLUDE = ("docs", "sim", "tests", "**/*.md")
 # The default of --against-rev: how CI passes a pull request's merge base.
@@ -2027,7 +2102,7 @@ def regression_reason(reg, tool, fix):
 
 def compare_against(results, ref_dir, tool, env, root, rev=None, absent=()):
     """Each finished build's Beacon run against the same build in ref_dir
-    (ci/beacon.py diff): register by register, area by resource, and the
+    (`beacon diff`): register by register, area by resource, and the
     harness's constant ties. Sets each result's `against`: its verdict,
     the regressions, and the reasons.
 
@@ -2040,7 +2115,7 @@ def compare_against(results, ref_dir, tool, env, root, rev=None, absent=()):
     --against-rev, stored in the baseline entry) reads ACCEPTED until that
     acceptance reaches the reference (live_acceptance). One the re-record
     did not see fails."""
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "beacon.py")
+    script = beacon_tool()
     label = rev[:12] if rev else ref_dir
     rows = []
     for r in results:
@@ -2096,7 +2171,7 @@ def compare_against(results, ref_dir, tool, env, root, rev=None, absent=()):
             doc = None
         if rc not in (0, 1, 3) or doc is None:
             against.update(verdict="BUILD-FAIL",
-                           reasons=["beacon.py diff failed (exit %d): %s" % (rc, out)])
+                           reasons=["beacon diff failed (exit %d): %s" % (rc, out)])
             rows.append((b["id"], "BUILD-FAIL", "-"))
             continue
         regs = [dict(kind="deeper", name=d["register"], before=d["before"],
@@ -2261,7 +2336,7 @@ def main(argv=None, default_tool="xilinx"):
                     help="Beacon only: the build tree of a reference run, "
                          "typically the parent revision's; each build's end "
                          "points are compared register by register, its "
-                         "area by resource and unit (ci/beacon.py diff), and "
+                         "area by resource and unit (beacon diff), and "
                          "its harness's constant ties, with the same build "
                          "there; a register that got deeper, area grown past "
                          "the tolerance, or changed ties fail the run")
@@ -2377,6 +2452,7 @@ def main(argv=None, default_tool="xilinx"):
     env = tool.env(args)
 
     selected = select(builds, args.build)
+    check_budgets(selected, tool)
     if args.configs:
         for b in selected:
             b["configs"] = (b["configs"] + " " + args.configs).strip()

@@ -46,6 +46,7 @@
 #include "processor_impl.h"
 #include "kmu.h"
 #include "debug.h"
+#include "pc_prof.h"
 #ifdef VX_CFG_EXT_TCU_ENABLE
 #include "tcu_unit.h"
 #endif
@@ -72,6 +73,15 @@ static bool commit_single_hop(uint32_t fu) {
   }
 }
 
+// Stage `trace` into one of the core's own queues, if it has room.
+static bool try_stage(SimPortIn<instr_trace_t*>& queue, instr_trace_t* trace, uint32_t delay) {
+  if (queue.full()) {
+    return false;
+  }
+  queue.push(trace, delay);
+  return true;
+}
+
 // Lanes per pass of a unit whose lane gather merges the passes of one SIMD
 // slice of an instruction into a single commit beat; 0 when the unit takes a
 // whole SIMD slice per pass.
@@ -92,41 +102,37 @@ static uint32_t gather_merge_lanes(uint32_t fu) {
 
 class Core::Impl {
 public:
-  Impl(const SimContext& ctx, Core* simobject)
-    : simobject_(simobject)
-    , sequencers_(VX_CFG_NUM_WARPS)
-    , mpm_class_(0)
-    , ibuffers_(VX_CFG_NUM_WARPS)
-    , operands_(VX_CFG_ISSUE_WIDTH)
-    , dispatchers_((uint32_t)FUType::Count)
-    , func_units_((uint32_t)FUType::Count)
-    , lmem_switch_(VX_CFG_NUM_LSU_BLOCKS)
-    , mem_coalescers_(VX_CFG_NUM_LSU_BLOCKS)
-    // As the scoreboard's out_arb: a matrix arbiter past 8 warps per slot.
-    , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
-    , issue_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
-    , issue_yield_(VX_CFG_ISSUE_WIDTH, kNoYield)
-    , fu_credits_(VX_CFG_ISSUE_WIDTH, std::vector<uint32_t>((uint32_t)FUType::Count, 0))
-    , fu_full_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
-    , fu_full_seen_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
-    , ibuf_inflight_(VX_CFG_NUM_WARPS, 0)
-    , ibuf_full_r_(VX_CFG_NUM_WARPS, false)
-    , ibuf_queued_(VX_CFG_NUM_WARPS, 0)
-    , ibuf_queue_full_r_(VX_CFG_NUM_WARPS, false)
-    , last_issue_(VX_CFG_NUM_WARPS, 0)
-    , staged_since_(VX_CFG_NUM_WARPS, 0)
-    , head_staged_(VX_CFG_NUM_WARPS, false)
-  {
+  explicit Impl(Core *simobject)
+      : simobject_(simobject)
+      , sequencers_(VX_CFG_NUM_WARPS)
+      , ibuffers_(VX_CFG_NUM_WARPS)
+      , operands_(VX_CFG_ISSUE_WIDTH)
+      , dispatchers_((uint32_t)FUType::Count)
+      , func_units_((uint32_t)FUType::Count)
+      , lmem_switch_(VX_CFG_NUM_LSU_BLOCKS)
+      , mem_coalescers_(VX_CFG_NUM_LSU_BLOCKS)
+      // As the scoreboard's out_arb: a matrix arbiter past 8 warps per slot.
+      , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {(PER_ISSUE_WARPS > 8) ? ArbiterType::GreedyMatrix : ArbiterType::GreedyRR, PER_ISSUE_WARPS})
+      , issue_lock_owner_(VX_CFG_ISSUE_WIDTH, kLockOpen)
+      , issue_yield_(VX_CFG_ISSUE_WIDTH, kNoYield)
+      , fu_credits_(VX_CFG_ISSUE_WIDTH, std::vector<uint32_t>((uint32_t)FUType::Count, 0))
+      , fu_full_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
+      , fu_full_seen_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
+      , ibuf_inflight_(VX_CFG_NUM_WARPS, 0)
+      , ibuf_full_r_(VX_CFG_NUM_WARPS, false)
+      , ibuf_queued_(VX_CFG_NUM_WARPS, 0)
+      , ibuf_queue_full_r_(VX_CFG_NUM_WARPS, false)
+      , last_issue_(VX_CFG_NUM_WARPS, 0)
+      , staged_since_(VX_CFG_NUM_WARPS, 0)
+      , head_staged_(VX_CFG_NUM_WARPS, false) {
     const std::string& name = simobject_->name();
     char sname[100];
 
     // per frontend slice: scheduler-to-fetch and fetch-to-decode latches, and the
     // icache tags of the slice's in-flight fetches
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
-      snprintf(sname, 100, "fetch_latch%d", f);
-      fetch_latch_.emplace_back(std::make_unique<TFifo<instr_trace_t*>>(ctx, sname, 1, 2));
-      snprintf(sname, 100, "decode_latch%d", f);
-      decode_latch_.emplace_back(std::make_unique<TFifo<instr_trace_t*>>(ctx, sname, 1, 2));
+      fetch_latch_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
+      decode_latch_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
       pending_icache_.emplace_back(PER_FETCH_WARPS);
     }
 
@@ -160,29 +166,35 @@ public:
     // create operands
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       snprintf(sname, 100, "%s-operand%d", name.c_str(), iw);
-      operands_.at(iw) = Operands::Create(sname, simobject_);
+      operands_.at(iw) = Operands::Create(sname, *scheduler_);
+      operand_ports_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, 2));
+      operands_.at(iw)->Output.bind(operand_ports_.back().get());
+      operand_out_.emplace_back(std::make_unique<SimPortOut<instr_trace_t*>>(simobject_));
+      operand_out_.back()->bind(&operands_.at(iw)->Input);
     }
 
     // create ibuffers
     for (uint32_t i = 0; i < ibuffers_.size(); ++i) {
-      snprintf(sname, 100, "%s-ibuffer%d", name.c_str(), i);
       // IBUF_SIZE entries plus the head, which stands for the warp's staging
       // register once it has moved there
-      ibuffers_.at(i) = TFifo<instr_trace_t*>::Create(sname, 1, VX_CFG_IBUF_SIZE + 1);
+      ibuffers_.at(i) = std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, VX_CFG_IBUF_SIZE + 1);
     }
 
     // The LSU ticks ahead of the coalescer, the lane adapters and the lmem
-    // switch. The switch routes a request into its output buffers in the cycle
-    // the LSU hands it over, as the RTL's combinational split does. The
-    // switch's one-entry response buffer is drained by the LSU before the
-    // coalescer or an adapter refills it, its ready being combinational in the
-    // RTL.
+    // switch. The switch's one-entry response buffer is drained by the LSU
+    // before the coalescer or an adapter refills it, its ready being
+    // combinational in the RTL.
     snprintf(sname, 100, "%s-lsu", name.c_str());
     func_units_.at((int)FUType::LSU) = SimPlatform::instance().create_object<LsuUnit>(sname, simobject_);
 
     // create the memory coalescer, or the lane adapter that replaces it.
     const bool dcache_coalescing = (VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE);
-    std::vector<LsuMemAdapter::Ptr> lsu_dcache_adapter(VX_CFG_NUM_LSU_BLOCKS);
+  #ifdef LSU_WIDE_ENABLE
+    static_assert((VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE) && ((VX_CFG_NUM_LSU_LANES % 2) == 0),
+                  "wide loads need the D-cache coalescer and an even LSU lane count");
+  #endif
+    auto& lsu_dcache_adapter = dcache_adapters_;
+    lsu_dcache_adapter.resize(VX_CFG_NUM_LSU_BLOCKS);
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       snprintf(sname, 100, "%s-coalescer%d", name.c_str(), b);
       // a batch crosses the coalescer's output register, then the lane
@@ -218,9 +230,16 @@ public:
     });
 
     // create lmem switch
+    auto lsu = std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU));
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       snprintf(sname, 100, "%s-lmem_switch%d", name.c_str(), b);
-      lmem_switch_.at(b) = LocalMemSwitch::Create(sname, 1);
+      lmem_switch_.at(b) = LocalMemSwitch::Create(sname);
+      // The LSU splits a request by address, combinationally as in the RTL,
+      // into the switch's output buffers, which a request enters in the cycle
+      // the LSU sends it and leaves the next.
+      lsu->dc_req_out.at(b).bind(&lmem_switch_.at(b)->ReqInDC, 1);
+      lsu->lmem_req_out.at(b).bind(&lmem_switch_.at(b)->ReqInLmem, 1);
+      lmem_switch_.at(b)->RspOut.bind(&lsu->mem_rsp_in.at(b));
     }
 
     // connect lmem switch to local memory
@@ -230,8 +249,8 @@ public:
     }
 
     // Per-channel request/response endpoints facing the dcache ports.
-    std::vector<SimChannel<MemReq>*> dc_req_out(VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS);
-    std::vector<SimChannel<MemRsp>*> dc_rsp_in(VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS);
+    std::vector<SimPortOut<MemReq>*> dc_req_out(VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS);
+    std::vector<SimPortIn<MemRsp>*> dc_rsp_in(VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS);
 
     if (dcache_coalescing) {
       // connect memory coalescer; its memory side drives the dcache
@@ -240,7 +259,7 @@ public:
         lmem_switch_.at(b)->ReqOutDC.bind(&mem_coalescers_.at(b)->ReqIn);
         // the coalescer's response reaches the switch's response buffer
         // combinationally, ahead of a local-memory response
-        mem_coalescers_.at(b)->RspOut.bind(&lmem_switch_.at(b)->RspOut);
+        mem_coalescers_.at(b)->RspOut.bind(&lsu->mem_rsp_in.at(b));
         for (uint32_t c = 0; c < DCACHE_CHANNELS; ++c) {
           dc_req_out.at(b * DCACHE_CHANNELS + c) = &mem_coalescers_.at(b)->ReqOut.at(c);
           dc_rsp_in.at(b * DCACHE_CHANNELS + c) = &mem_coalescers_.at(b)->RspIn.at(c);
@@ -255,7 +274,7 @@ public:
         // switch's response buffer; a single-channel one passes the cache's
         // own output buffer through, which the switch then drains.
         if (DCACHE_CHANNELS > 1) {
-          lsu_dcache_adapter.at(b)->RspOut.bind(&lmem_switch_.at(b)->RspOut);
+          lsu_dcache_adapter.at(b)->RspOut.bind(&lsu->mem_rsp_in.at(b));
         } else {
           lsu_dcache_adapter.at(b)->RspOut.bind(&lmem_switch_.at(b)->RspInDC);
         }
@@ -282,6 +301,7 @@ public:
     // The first icache port does the same for the icache.
     snprintf(sname, 100, "%s-icache_flush_buf", name.c_str());
     icache_flush_buf_ = TxBuffer<MemReq>::Create(sname, 2);
+    fetch_req_out_.at(0).bind(&icache_flush_buf_->In);
 
   #ifdef VX_CFG_VM_ENABLE
     // Per-core L1 TLB stages: hits translate in place, misses park in
@@ -294,9 +314,9 @@ public:
                               VX_CFG_DTLB_SIZE, local_core * 2 + 0, false,
                               false, true, false, true);
 
-    // Per-core icache MMU, one port per frontend slice. Fetch reads/writes its
-    // upstream channels directly; the downstream side is bound to the Core's
-    // icache ports below.
+    // Per-core icache MMU, one port per frontend slice. Fetch's ports are bound
+    // to its upstream side; the downstream side is the Core's icache ports
+    // below.
     snprintf(sname, 100, "%s-icache_mmu", name.c_str());
     icache_mmu_ = Mmu::Create(sname, ICACHE_NUM_REQS,
                               VX_CFG_ITLB_SIZE, local_core * 2 + 1, true,
@@ -306,24 +326,31 @@ public:
     for (uint32_t p = 0; p < VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS; ++p) {
       dc_req_out.at(p)->bind(&dcache_mmu_->ReqIn.at(p));
       dcache_mmu_->RspOut.at(p).bind(dc_rsp_in.at(p));
-      dcache_mmu_->ReqOut.at(p).bind(&simobject_->dcache_req_out.at(p));
-      simobject_->dcache_rsp_in.at(p).bind(&dcache_mmu_->RspIn.at(p));
+      simobject_->dcache_req_out.at(p) = &dcache_mmu_->ReqOut.at(p);
+      simobject_->dcache_rsp_in.at(p) = &dcache_mmu_->RspIn.at(p);
     }
 
     // icache MMU downstream side -> core's icache ports. Upstream side is
-    // consumed directly by fetch() in on_tick.
+    // bound to fetch's ports.
     for (uint32_t f = 0; f < ICACHE_NUM_REQS; ++f) {
-      icache_mmu_->ReqOut.at(f).bind(&simobject_->icache_req_out.at(f));
-      simobject_->icache_rsp_in.at(f).bind(&icache_mmu_->RspIn.at(f));
+      if (f != 0) {
+        fetch_req_out_.at(f).bind(&icache_mmu_->ReqIn.at(f));
+      }
+      icache_mmu_->RspOut.at(f).bind(&fetch_rsp_in_.at(f));
+      simobject_->icache_req_out.at(f) = &icache_mmu_->ReqOut.at(f);
+      simobject_->icache_rsp_in.at(f) = &icache_mmu_->RspIn.at(f);
     }
     icache_flush_buf_->Out.bind(&icache_mmu_->ReqIn.at(0));
   #else
     // No-VM: direct passthrough.
     for (uint32_t p = 0; p < VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS; ++p) {
-      dc_req_out.at(p)->bind(&simobject_->dcache_req_out.at(p));
-      simobject_->dcache_rsp_in.at(p).bind(dc_rsp_in.at(p));
+      simobject_->dcache_req_out.at(p) = dc_req_out.at(p);
+      simobject_->dcache_rsp_in.at(p) = dc_rsp_in.at(p);
     }
-    icache_flush_buf_->Out.bind(&simobject_->icache_req_out.at(0));
+    for (uint32_t f = 0; f < ICACHE_NUM_REQS; ++f) {
+      simobject_->icache_req_out.at(f) = (f == 0) ? &icache_flush_buf_->Out : &fetch_req_out_.at(f);
+      simobject_->icache_rsp_in.at(f) = &fetch_rsp_in_.at(f);
+    }
   #endif
 
     // initialize execute units. A full-bandwidth ALU or FPU takes its op
@@ -345,19 +372,25 @@ public:
       create_fpu();
     }
     snprintf(sname, 100, "%s-sfu", name.c_str());
-    func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_);
+    func_units_.at((int)FUType::SFU) = SimPlatform::instance().create_object<SfuUnit>(sname, simobject_, *scheduler_, perf_stats_);
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->warp_ctl_out.bind(&simobject_->warp_ctl_in);
+    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->bar_req_out.bind(&scheduler_->barrier_unit().req_in);
+    simobject_->pending_alm_empty_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->pending_alm_empty_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
-  #ifdef VX_CFG_EXT_TCU_ENABLE
+    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
+    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_csr_wr_out.bind(&simobject_->sched_csr_wr_in);
+    // The drained level is combinational from the LSU's queue state; the SFU,
+    // created after the LSU, sees it in the cycle the LSU drives it.
+    lsu->drained_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->lsu_drained_in, 0);
+#ifdef VX_CFG_EXT_TCU_ENABLE
     snprintf(sname, 100, "%s-tcu", name.c_str());
-    tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_);
+    tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_, *scheduler_);
     func_units_.at((int)FUType::TCU) = tcu_unit_;
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     // Created after the TCU so it ticks after it: a fill the TCU starts sends
     // its first read in the same cycle, seen by the LMEM the next.
     snprintf(sname, 100, "%s-tcu-tbuf", name.c_str());
     tcu_unit_->set_tbuf(TcuTbuf::Create(sname));
-
-  #ifdef VX_CFG_TCU_WGMMA_ENABLE
     // Bind the TCU tile-buffer subsystem (TcuTbuf) to the LMEM DMA port,
     // as the client after the DXA.
     {
@@ -368,8 +401,8 @@ public:
         local_mem_->DmaOutputs.at(base + p).bind(&tbuf->lmem_rsp_in.at(p));
       }
     }
-  #endif
-  #ifdef TCU_META_ENABLE
+#endif
+#ifdef TCU_META_ENABLE
     // Bind the TCU metadata AGU ports to the LSU client ports.
     {
       auto lsu = std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU));
@@ -378,8 +411,8 @@ public:
         lsu->TcuRspOut.at(p).bind(&tcu_unit_->agu_rsp_in.at(p));
       }
     }
-  #endif
-  #endif
+#endif
+#endif
 
     // initialize dispatchers after the buffered units they feed, so such a
     // unit takes its input before the dispatcher fills it in the same cycle.
@@ -395,19 +428,34 @@ public:
     #ifdef VX_CFG_EXT_TCU_ENABLE
       dispatchers_.at((int)FUType::TCU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_TCU_BLOCKS, VX_CFG_NUM_TCU_LANES, 1);
     #endif
+      for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
+        release_ports_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, VX_CFG_ISSUE_WIDTH));
+        dispatchers_.at(fu)->ReleaseOut.bind(release_ports_.back().get());
+        dispatch_out_.emplace_back(std::make_unique<SimPortOutArray<instr_trace_t*>>(simobject_, VX_CFG_ISSUE_WIDTH));
+        for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
+          dispatch_out_.back()->at(iw).bind(&dispatchers_.at(fu)->Inputs.at(iw));
+        }
+      }
       if (!AluUnit::kGather) {
         create_alu();
         auto& dispatch = dispatchers_.at((int)FUType::ALU);
         dispatch->set_release_on_accept();
-        std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU))->ReleaseOut.bind(&dispatch->ReleaseOut);
+        std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU))->ReleaseOut.bind(release_ports_.at((int)FUType::ALU).get());
       }
       if (!FpuUnit::kGather) {
         create_fpu();
         auto& dispatch = dispatchers_.at((int)FUType::FPU);
         dispatch->set_release_on_accept();
-        std::static_pointer_cast<FpuUnit>(func_units_.at((int)FUType::FPU))->ReleaseOut.bind(&dispatch->ReleaseOut);
+        std::static_pointer_cast<FpuUnit>(func_units_.at((int)FUType::FPU))->ReleaseOut.bind(release_ports_.at((int)FUType::FPU).get());
       }
       std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU))->branch_ctl_out.bind(&simobject_->branch_ctl_in);
+      // The CSR unit holds the FP CSRs and mtvec: the FPU reads frm and sends
+      // its results' exception flags, and the scheduler reads mtvec.
+      auto sfu = std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU));
+      auto fpu = std::static_pointer_cast<FpuUnit>(func_units_.at((int)FUType::FPU));
+      fpu->set_csr_unit(&sfu->csr_unit());
+      fpu->fflags_out.bind(&sfu->fflags_in);
+      scheduler_->set_csr_unit(&sfu->csr_unit());
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
         auto& dispatch = dispatchers_.at(fu);
         auto& func_unit = func_units_.at(fu);
@@ -430,7 +478,7 @@ public:
         // two and takes a third slot so that it still retires one result per
         // cycle.
         uint32_t capacity = commit_single_hop(fu) ? 2 : 3;
-        queues.emplace_back(std::make_unique<SimChannel<instr_trace_t*>>(simobject_, capacity));
+        queues.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, capacity));
         if (fu == (uint32_t)FUType::LSU) {
           // the LSU's gather buffer registers its ready, as its result path's
           // buffers do
@@ -442,14 +490,20 @@ public:
     // one TCU block per issue slot, as VX_tcu_unit requires
     static_assert(VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH, "one TCU block per issue slot");
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
-      tcu_stall_out_.emplace_back(std::make_unique<SimChannel<uint64_t>>(simobject_));
+      tcu_stall_out_.emplace_back(std::make_unique<SimPortOut<uint64_t>>(simobject_));
       tcu_stall_out_.back()->bind(&tcu_unit_->result_stall_in.at(b));
     }
   #endif
     gather_holds_.resize(VX_CFG_ISSUE_WIDTH, std::vector<GatherHold>((uint32_t)FUType::Count));
 
+    if (PcProf::enabled()) {
+      pc_prof_ = std::make_unique<PcProfTable>(VX_CFG_NUM_WARPS);
+    }
+
     this->reset();
   }
+
+  PcProfTable* pc_prof() const { return pc_prof_.get(); }
 
   void reset() {
     for (auto& arb : ibuffer_arbs_) {
@@ -469,6 +523,7 @@ public:
     std::fill(head_staged_.begin(), head_staged_.end(), false);
 
     std::fill(pending_instrs_.begin(), pending_instrs_.end(), 0);
+    std::fill(pending_alm_empty_sent_.begin(), pending_alm_empty_sent_.end(), true);
     pending_total_ = 0;
     pending_ifetches_ = 0;
 
@@ -491,6 +546,8 @@ public:
     std::fill(burst_kill_.begin(), burst_kill_.end(), false);
   #endif
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
+    ibuf_any_full_ = false;
+    queue_flags_idle_ = false;
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
     std::fill(ibuf_queue_full_r_.begin(), ibuf_queue_full_r_.end(), false);
 
@@ -502,6 +559,13 @@ public:
   }
 
   void tick() {
+  #if !defined(VX_CFG_EXT_C_ENABLE)
+    if (this->quiescent()) {
+      this->idle_tick();
+      return;
+    }
+    queue_flags_idle_ = false;
+  #endif
     this->commit();
     this->return_dispatch_credits();
     this->issue();
@@ -517,7 +581,70 @@ public:
     if (scheduler_->running() || pending_total_ != 0) {
       ++perf_stats_.cycles;
     }
+
+    // The SFU's WSYNC sees each warp's level from the cycle after it settles.
+    for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
+      bool alm_empty = (pending_instrs_[w] <= 1);
+      if (alm_empty != pending_alm_empty_sent_[w]) {
+        simobject_->pending_alm_empty_out.send(WarpLevel{w, alm_empty}, 1);
+        pending_alm_empty_sent_[w] = alm_empty;
+      }
+    }
     DPN(2, std::flush);
+  }
+
+  // Nothing resident, in flight, arriving or left to clock in: no warp, CTA,
+  // fragment wave or spawn to start, no instruction between schedule and
+  // commit, no instruction fetch or LSU request outstanding, no warp-control,
+  // branch or barrier message waiting, no dispatch credit to return and no
+  // instruction-buffer full flag set. A tick then changes nothing but the
+  // counters idle_tick() advances, as the full one would. (A core with the
+  // compressed-instruction decompressor, which can hold a refetch of its own,
+  // always takes the full tick.)
+  bool quiescent() const {
+    if (pending_total_ != 0 || pending_ifetches_ != 0 || ibuf_any_full_
+     || !scheduler_->settled() || this->running()) {
+      return false;
+    }
+    if (simobject_->branch_ctl_in.size() != 0 || simobject_->warp_ctl_in.size() != 0
+     || simobject_->bar_unlock_in.size() != 0 || simobject_->sched_unlock_in.size() != 0
+     || simobject_->sched_csr_wr_in.size() != 0) {
+      return false;
+    }
+    for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
+      if (dispatchers_.at(fu)->ReleaseOut.size() != 0) {
+        return false;
+      }
+    }
+    for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
+      if (ibuf_inflight_[w] != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // The full tick of a quiescent core, as far as it shows: schedule() counts
+  // the (inactive) warps and an idle cycle, and update_queue_full() re-derives
+  // the dispatch-queue flags from the unchanged credits. Every other stage
+  // finds its inputs empty, and busy() is false, so the cycle is not charged.
+  void idle_tick() {
+    perf_stats_.ifetch_latency += pending_ifetches_;
+    perf_stats_.active_warps += scheduler_->active_warps().count();
+    perf_stats_.stalled_warps += scheduler_->stalled_warps().count();
+    ++perf_stats_.sched_idle;
+    // The credits do not change while the core is quiescent, so after one
+    // update the flags hold still.
+    if (!queue_flags_idle_) {
+      this->update_queue_full();
+      queue_flags_idle_ = true;
+    }
+  }
+
+  bool busy() const {
+    return scheduler_->active_warps().any()
+        || pending_total_ != 0
+        || scheduler_->cta_dispatcher()->running();
   }
 
   // ----- Pipeline stages (private) -----
@@ -584,7 +711,7 @@ public:
       }
       any_cand = true;
 
-      fetch_latch->push(trace);
+      fetch_latch->push(trace, 1);
       DT(3, simobject_->name() << "-pipeline schedule: " << *trace);
       this->pending_add(trace->wid);
       ++ibuf_inflight_.at(trace->wid);
@@ -594,8 +721,10 @@ public:
     if (!any_cand) {
       ++perf_stats_.sched_idle;
     }
+    ibuf_any_full_ = false;
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
       ibuf_full_r_.at(w) = (ibuf_inflight_.at(w) >= VX_CFG_IBUF_SIZE);
+      ibuf_any_full_ |= ibuf_full_r_.at(w);
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
     }
 
@@ -623,17 +752,8 @@ public:
     auto& decompressor   = decompressors_.at(f);
   #endif
 
-  #ifdef VX_CFG_VM_ENABLE
-    // With VM, fetch reads/writes the icache MMU's upstream channels.
-    // The MMU translates and forwards to simobject_->icache_req_out
-    // downstream (driven by SimChannel binding in the constructor).
-    auto& icache_rsp = icache_mmu_->RspOut.at(f);
-    auto& icache_port = icache_mmu_->ReqIn.at(f);
-  #else
-    auto& icache_rsp = simobject_->icache_rsp_in.at(f);
-    auto& icache_port = simobject_->icache_req_out.at(f);
-  #endif
-    auto& icache_req = (f == 0) ? icache_flush_buf_->In : icache_port;
+    auto& icache_rsp = fetch_rsp_in_.at(f);
+    auto& icache_req = fetch_req_out_.at(f);
 
     // handle icache response — extract instruction word from the TLM line payload
     if (!icache_rsp.empty()){
@@ -650,14 +770,14 @@ public:
       // Decompressor classifies the rsp: emit-ready (sets trace->code) or
       // queues a refetch internally for cross-word 32-bit completion.
       bool emit = decompressor->on_icache_rsp(trace, *mem_rsp.data);
-      bool progressed = !emit || (ibuf_room && decode_latch.try_push(trace));
+      bool progressed = !emit || (ibuf_room && try_stage(decode_latch, trace, 1));
       if (emit && progressed) {
         decompressor->on_emit(trace);
       }
     #else
       bool emit = true;
       bool progressed = false;
-      if (ibuf_room && decode_latch.try_push(trace)) {
+      if (ibuf_room && try_stage(decode_latch, trace, 1)) {
         this->fill_code(trace, mem_rsp.data->data());
         progressed = true;
       }
@@ -1113,7 +1233,7 @@ public:
   }
 
   // One frontend slice's decoder: it feeds the issue slice of each decoded warp.
-  void decode_slice(TFifo<instr_trace_t*>& decode_latch) {
+  void decode_slice(SimPortIn<instr_trace_t*>& decode_latch) {
     if (decode_latch.empty()) {
       return;
     }
@@ -1127,6 +1247,8 @@ public:
     // Decode: fill trace metadata from instruction bits. The decoder
     // recognises RVC encoding (low 2 bits != 11), expands internally, and
     // stamps IntrBrArgs.is_rvc.
+    auto& warp = scheduler_->warp(trace->wid);
+    bool fs_off = (warp.mstatus & MSTATUS_FS) == 0;
   #ifdef VX_CFG_EXT_RWIN_ENABLE
     // vx_rwin is consumed here: it takes a fetch slot but no ibuffer entry or issue slot
     auto rwin_op = Decoder::decode_rwin(trace->code);
@@ -1171,7 +1293,7 @@ public:
       trace_pool_.deallocate(trace, 1);
       return;
     }
-    auto instr = decoder_->decode(trace->code, trace->uuid, win);
+    auto instr = decoder_->decode(trace->code, trace->uuid, fs_off, win);
     ++rwin_stats_.decoded;
     {
       bool high = instr->get_dest_reg().idx >= 32;
@@ -1181,14 +1303,22 @@ public:
       rwin_stats_.high_instrs += high;
     }
   #else
-    auto instr = decoder_->decode(trace->code, trace->uuid);
+    auto instr = decoder_->decode(trace->code, trace->uuid, fs_off);
   #endif
+    if (instr->fs_dirty()) {
+      warp.mstatus |= MSTATUS_FS;
+    }
     DP(1, "Instr: " << *instr << " (#" << trace->uuid << ")");
     trace->instr_ptr   = instr;
     trace->fu_type     = instr->get_fu_type();
     trace->op_type     = instr->get_op_type();
     trace->dst_reg     = instr->get_dest_reg();
     trace->dst_bytesel = instr->get_dst_bytesel();
+  #ifdef LSU_WIDE_ENABLE
+    if (auto la = std::get_if<IntrLsuArgs>(&instr->get_args()); la && la->wide) {
+      trace->dst_cnt = la->wide;
+    }
+  #endif
     for (uint32_t i = 0; i < NUM_SRC_REGS; ++i) {
       trace->src_regs[i] = instr->get_src_reg(i);
     }
@@ -1230,7 +1360,7 @@ public:
 
     // insert to ibuffer
     trace->ibuf_time = SimPlatform::instance().cycles();
-    ibuffer->push(trace);
+    ibuffer->push(trace, 1);
 
     decode_latch.pop();
   }
@@ -1238,13 +1368,13 @@ public:
   void issue() {
     // dispatch operands
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
-      auto& operand = operands_.at(iw);
-      if (operand->Output.empty())
+      auto& operand = operand_ports_.at(iw);
+      if (operand->empty())
         continue;
-      auto trace = operand->Output.peek();
+      auto trace = operand->peek();
       // The collector's output register adds a cycle before the slot queue.
-      if (dispatchers_.at((int)trace->fu_type)->Inputs.at(iw).try_send(trace, 2)) {
-        operand->Output.pop();
+      if (dispatch_out_.at((int)trace->fu_type)->at(iw).try_send(trace, 2)) {
+        operand->pop();
       } else {
         switch (trace->fu_type) {
         case FUType::ALU: ++perf_stats_.alu_stalls; break;
@@ -1302,8 +1432,9 @@ public:
         this->check_issue_timeout(iw, wid, trace, uop_trace);
 
         if (scoreboard_->in_use(uop_trace)) {
-          auto uses = scoreboard_->get_uses(uop_trace);
-          if (!uop_trace->log_once(true)) {
+          if (!uop_trace->log_once(true) && 4 <= VX_DBG_DEBUG_LEVEL) {
+            // The dependents are listed for the trace once per stall.
+            auto uses = scoreboard_->get_uses(uop_trace);
             DTH(4, "*** scoreboard-stall: dependents={");
             for (uint32_t j = 0, n = uses.size(); j < n; ++j) {
               auto& use = uses.at(j);
@@ -1337,25 +1468,15 @@ public:
           if (fu_full_seen_.at(iw).test(fu)) {
             continue;
           }
-        #ifdef VX_CFG_EXT_RTU_ENABLE
-          // A TRACE macro must hold a ray-pool slot before its head uop enters
-          // the SFU, or it stalls at the head of that unit's queue and starves
-          // the WAIT that would release one. Claiming it here, rather than
-          // testing for a free one, also keeps another core from taking the
-          // last slot between issue and execute.
-          if (!this->rtu_trace_reserve(uop_trace)) {
-            continue; // ray pool full
-          }
-        #endif
           ready_set.set(w); // mark instruction as ready
-          if (uop_trace->instr_ptr->get_issue_yield()) {
+          if (uop_trace->instr_ptr->uop_hint_continue()) {
             yield_set.set(w);
           }
         }
       }
 
       // The arbiter advances only on an issue that fires.
-      if (ready_set.any() && !operands_.at(iw)->Input.full()) {
+      if (ready_set.any() && !operand_out_.at(iw)->full()) {
         // select one instruction from ready set
         auto w = ibuffer_arbs_.at(iw).select(ready_set);
         uint32_t wid = w * VX_CFG_ISSUE_WIDTH + iw;
@@ -1367,7 +1488,7 @@ public:
         auto uop_trace = seq->get(trace);
 
         // to operand stage
-        if (operands_.at(iw)->Input.try_send(uop_trace)) {
+        if (operand_out_.at(iw)->try_send(uop_trace)) {
           ibuffer_arbs_.at(iw).commit(w);
           // capture register operands at issue (Operands owns regfile)
           operands_.at(iw)->fetch_operands(uop_trace);
@@ -1395,25 +1516,23 @@ public:
           {
             bool fl = uop_trace->instr_ptr->get_fu_lock();
             bool ful = uop_trace->instr_ptr->get_fu_unlock();
+            VX_ASSERT(fl || ful || issue_lock_owner_.at(iw) == kLockOpen || issue_lock_owner_.at(iw) == w,
+                     "continuing uop of a warp that does not hold the issue lock: " << *uop_trace);
             if (fl && !ful) {
               issue_lock_owner_.at(iw) = w;
             } else if (ful) {
               issue_lock_owner_.at(iw) = kLockOpen;
             }
           }
-          // A yielding uop issued while another warp also requested with one
-          // masks its own warp for the next cycle, so the greedy grant moves on.
-          if (uop_trace->instr_ptr->get_issue_yield() && (ready_set & yield_set).count() >= 2) {
+          // An unlocked continuing uop issued while another warp also requested
+          // with one masks its own warp for the next cycle, so the greedy grant
+          // moves on. Under the issue lock only its holder requests.
+          if (uop_trace->instr_ptr->uop_hint_continue() && (ready_set & yield_set).count() >= 2) {
             issue_yield_.at(iw) = w;
           }
           // Advance sequencer; pop ibuffer only when all micro-ops issued
           if (seq->advance()) {
             if (trace->instr_ptr->is_macro_op()) {
-              // A macro that stalled fetch at decode releases its warp once
-              // its last micro-op issues.
-              if (trace->instr_ptr->is_wstall()) {
-                scheduler_->resume(trace->wid);
-              }
               // Macro trace never reaches commit (only micro-ops do),
               // so remove it from pending tracking and deallocate here.
               this->pending_remove(trace->wid);
@@ -1503,7 +1622,7 @@ public:
 
   void return_dispatch_credits() {
     for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
-      auto& release = dispatchers_.at(fu)->ReleaseOut;
+      auto& release = *release_ports_.at(fu);
       while (!release.empty()) {
         uint32_t iw = release.peek()->wid % VX_CFG_ISSUE_WIDTH;
         assert(fu_credits_.at(iw).at(fu) > 0);
@@ -1514,28 +1633,34 @@ public:
   }
 
   void commit() {
-    // A resolved branch or warp-control op releases its warp, or retires it
-    // when it disabled all its threads, a cycle after it resolves; the
-    // scheduler observes the change the cycle after that.
+    // A resolved branch or warp-control op releases its warp, or applies its
+    // warp-state update, a cycle after it resolves; the scheduler observes
+    // the change the cycle after that. A CSR write lands first: it fired no
+    // later than the op that releases its warp.
+    auto& csr_wr = simobject_->sched_csr_wr_in;
+    while (!csr_wr.empty()) {
+      scheduler_->csr_write(csr_wr.peek());
+      csr_wr.pop();
+    }
     auto& branch_ctl = simobject_->branch_ctl_in;
     while (!branch_ctl.empty()) {
-      scheduler_->resume(branch_ctl.peek());
+      scheduler_->branch_ctl(branch_ctl.peek());
       branch_ctl.pop();
     }
     auto& warp_ctl = simobject_->warp_ctl_in;
     while (!warp_ctl.empty()) {
-      auto& ctl = warp_ctl.peek();
-      if (ctl.exit) {
-        scheduler_->setTmask(ctl.wid, ThreadMask(VX_CFG_NUM_THREADS));
-      } else {
-        scheduler_->resume(ctl.wid);
-      }
+      scheduler_->warp_ctl(warp_ctl.peek());
       warp_ctl.pop();
     }
     auto& bar_unlock = simobject_->bar_unlock_in;
     while (!bar_unlock.empty()) {
       scheduler_->resume(bar_unlock.peek());
       bar_unlock.pop();
+    }
+    auto &sched_unlock = simobject_->sched_unlock_in;
+    while (!sched_unlock.empty()) {
+      scheduler_->resume(sched_unlock.peek());
+      sched_unlock.pop();
     }
 
     // Fan-in: route per-block FU outputs to per-iw commit queues by trace->wid.
@@ -1560,7 +1685,7 @@ public:
         // FPU's output register and the TCU's result landing queue are in
         // their channels, leaving each its lane gather.
         uint32_t commit_delay = commit_single_hop(fu) ? 1 : 2;
-        if (arb_in.try_send(trace, commit_delay)) {
+        if (try_stage(arb_in, trace, commit_delay)) {
           // Release the warp as soon as its stalling instruction's result leaves
           // the functional unit — the branch target / fence / warp-control is
           // resolved at that point. The release lands in stalled_warps so the
@@ -1592,7 +1717,7 @@ public:
     };
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       auto& holds = gather_holds_.at(iw);
-      SimChannel<instr_trace_t*>* granted = nullptr;
+      SimPortIn<instr_trace_t*>* granted = nullptr;
       FUType granted_fu = FUType::ALU;
       for (auto fu : kCommitPrio) {
         // Without a lane-gather stage the FPU response port, one block per
@@ -1702,6 +1827,10 @@ public:
     if (trace->eop && trace->instr_ptr->fcsr_writes()) {
       scoreboard_->release_fcsr(trace);
     }
+    if (pc_prof_) {
+      PcProf::commit(pc_prof_.get(), trace->wid, trace->PC, trace->code, (uint32_t)trace->tmask.count(),
+                     trace->eop, SimPlatform::instance().cycles());
+    }
 
     if (trace->eop) {
 
@@ -1757,9 +1886,6 @@ public:
     return false;
   }
 
-  bool has_pending_instrs(uint32_t wid) const {
-    return pending_instrs_.at(wid) > 1; // the asking instruction counts itself
-  }
 
   void pending_add(uint32_t wid) {
     ++pending_instrs_.at(wid);
@@ -1776,6 +1902,39 @@ public:
     return std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU))->drained();
   }
 
+  // No request is on its way from the LSU blocks to the local memory or the
+  // data cache: the switch, the coalescer or lane adapter and the address
+  // translation have handed every one over, and the local memory has taken
+  // every one off its block inputs. What the data cache has accepted and what
+  // the local memory's engines hold they keep in order per line; the requests
+  // still waiting at the local memory's inputs are arbitrated across blocks,
+  // where a later read of another block can be taken ahead of an earlier store.
+  bool mem_req_drained() const {
+    for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+      // The switch's request inputs are wires: their size is that of the
+      // port they end in, a request still on its way included.
+      if (lmem_switch_.at(b)->ReqInDC.size() != 0 || !mem_coalescers_.at(b)->drained()) {
+        return false;
+      }
+      // size(), not empty(): a request still in flight from the switch counts.
+      if (local_mem_->ReqIn.at(b).size() != 0) {
+        return false;
+      }
+      // A single-channel adapter is a pass-through: its input forwards to the
+      // data cache and holds nothing of its own.
+      if (dcache_adapters_.at(b) && (DCACHE_CHANNELS > 1)
+       && !dcache_adapters_.at(b)->ReqIn.empty()) {
+        return false;
+      }
+    }
+  #ifdef VX_CFG_VM_ENABLE
+    if (!dcache_mmu_->empty()) {
+      return false;
+    }
+  #endif
+    return true;
+  }
+
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {
     // tag arrives as (mpm_class << 6) | mpm_tag_idx after socket strips core_id
     switch (addr) {
@@ -1788,10 +1947,7 @@ public:
       bool     is_hi       = (mpm_tag_idx >> 5) & 1;
       uint32_t idx         = mpm_tag_idx & 0x1f;
       uint32_t csr_addr    = is_hi ? (VX_CSR_MPM_BASE_H + idx) : (VX_CSR_MPM_BASE + idx);
-      auto saved_class = mpm_class_;
-      mpm_class_ = mpm_class;
-      *value = static_cast<uint32_t>(this->csr_unit().get_csr(csr_addr, 0, 0));
-      mpm_class_ = saved_class;
+      *value = static_cast<uint32_t>(this->csr_unit().mpm_read(csr_addr, mpm_class));
       break;
     }
     default:
@@ -1805,6 +1961,15 @@ public:
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       perf_stats_.opds_stalls += operands_.at(iw)->total_stalls();
     }
+    // the counters the units keep
+    auto alu = std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU));
+    auto lsu = std::static_pointer_cast<LsuUnit>(func_units_.at((int)FUType::LSU));
+    auto sfu = std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU));
+    perf_stats_.branches = alu->branches();
+    perf_stats_.loads = lsu->perf_stats().loads;
+    perf_stats_.stores = lsu->perf_stats().stores;
+    perf_stats_.load_latency = lsu->perf_stats().load_latency;
+    perf_stats_.divergence = sfu->wctl_unit().divergence();
     return perf_stats_;
   }
 
@@ -1829,10 +1994,8 @@ public:
   }
 
   Scheduler*    scheduler() { return scheduler_.get(); }
-  Scoreboard*   scoreboard() { return scoreboard_.get(); }
   // CSR is a sub-unit of SFU; reach it through SfuUnit.
-  CsrUnit&      csr_unit()  { return this->sfu_unit()->csr_unit(); }
-  uint32_t      mpm_class() const { return mpm_class_; }
+  CsrUnit &csr_unit() { return this->sfu_unit()->csr_unit(); }
 #ifdef VX_CFG_EXT_TCU_ENABLE
   std::shared_ptr<TcuUnit>& tcu_unit() { return tcu_unit_; }
 #endif
@@ -1840,29 +2003,8 @@ public:
     return std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU));
   }
 
-#ifdef VX_CFG_EXT_RTU_ENABLE
-  // Only a TRACE macro head claims a ray-pool slot; every other uop holds no
-  // new resource. The claim is per-warp and idempotent, so a warp that passes
-  // the ready-scan but loses arbitration keeps its slot for the next cycle.
-  bool rtu_trace_reserve(const instr_trace_t* uop_trace) {
-    // TRACE is a WINDOW op here, not an RTU op: the P2 inversion made the RTU the
-    // bus master and the window a passive slot file, so the macro lives in
-    // GfxwType/IntrGfxwArgs. Upstream still had a separate RtuType.
-    auto gfxw_p = std::get_if<GfxwType>(&uop_trace->op_type);
-    if (gfxw_p == nullptr || *gfxw_p != GfxwType::TRACE) {
-      return true;
-    }
-    auto args = std::get<IntrGfxwArgs>(uop_trace->instr_ptr->get_args());
-    if (args.uop != 0) {
-      return true;
-    }
-    return this->sfu_unit()->rtu_trace2_reserve_slot(uop_trace->wid);
-  }
-#endif
-
   const std::shared_ptr<LocalMem>& local_mem() const { return local_mem_; }
-  const std::shared_ptr<MemCoalescer>& mem_coalescer(uint32_t idx) const { return mem_coalescers_.at(idx); }
-  const std::shared_ptr<LocalMemSwitch>& lmem_switch(uint32_t idx) const { return lmem_switch_.at(idx); }
+  const std::shared_ptr<MemCoalescer> &mem_coalescer(uint32_t idx) const { return mem_coalescers_.at(idx); }
 
 #ifdef VX_CFG_VM_ENABLE
   // Device satp (from the DCR, via Cluster::set_mmu_satp) fans out to both
@@ -1883,11 +2025,11 @@ public:
     return stats;
   }
 
-  SimChannel<TlbReq>& tlb_miss_out(uint32_t which) {
+  SimPortOut<TlbReq>& tlb_miss_out(uint32_t which) {
     return (which == 0) ? dcache_mmu_->TlbMissOut : icache_mmu_->TlbMissOut;
   }
 
-  SimChannel<TlbRsp>& tlb_fill_in(uint32_t which) {
+  SimPortIn<TlbRsp>& tlb_fill_in(uint32_t which) {
     return (which == 0) ? dcache_mmu_->TlbFillIn : icache_mmu_->TlbFillIn;
   }
 
@@ -1905,27 +2047,39 @@ private:
   PoolAllocator<Instr, 64> instr_pool_;
   Decoder::Ptr decoder_;
   std::vector<Sequencer::Ptr> sequencers_;
-  uint32_t    mpm_class_;
   Scheduler::Ptr scheduler_;
 
-  std::vector<TFifo<instr_trace_t*>::Ptr> ibuffers_;
+  std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> ibuffers_;
   Scoreboard::Ptr scoreboard_;
   std::vector<Operands::Ptr> operands_;
+  // Ops leaving the operand collectors.
+  std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> operand_ports_;
+  std::vector<std::unique_ptr<SimPortOut<instr_trace_t*>>> operand_out_;
   std::vector<Dispatcher::Ptr> dispatchers_;
+  // Ops leaving a dispatcher's slot queue, returning their issue credits.
+  std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> release_ports_;
+  // Per FU: ops toward its dispatcher's slot queues.
+  std::vector<std::unique_ptr<SimPortOutArray<instr_trace_t*>>> dispatch_out_;
   std::vector<std::shared_ptr<FuncUnitBase>> func_units_;
   LocalMem::Ptr local_mem_;
   std::vector<LocalMemSwitch::Ptr> lmem_switch_;
   std::vector<MemCoalescer::Ptr> mem_coalescers_;
+  // Without a coalescer, the per-block lane adapters into the data cache.
+  std::vector<LsuMemAdapter::Ptr> dcache_adapters_;
   std::vector<TxBuffer<MemReq>::Ptr> dcache_flush_bufs_;
   TxBuffer<MemReq>::Ptr icache_flush_buf_;
+  // Fetch's icache requests and responses, one port per frontend slice.
+  SimPortOutArray<MemReq> fetch_req_out_{simobject_, ICACHE_NUM_REQS};
+  SimPortInArray<MemRsp> fetch_rsp_in_{simobject_, ICACHE_NUM_REQS, 2};
 
-  std::vector<std::unique_ptr<TFifo<instr_trace_t*>>> fetch_latch_;
-  std::vector<std::unique_ptr<TFifo<instr_trace_t*>>> decode_latch_;
+  std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> fetch_latch_;
+  std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> decode_latch_;
 
   std::vector<HashTable<instr_trace_t*>> pending_icache_;
   // Scheduled, not yet committed: a macro until its last micro-op issues, then
   // each micro-op until it commits.
   std::vector<uint32_t> pending_instrs_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
+  std::vector<bool> pending_alm_empty_sent_ = std::vector<bool>(VX_CFG_NUM_WARPS, true);
   uint32_t pending_total_ = 0;
 
   uint64_t pending_ifetches_;
@@ -1986,11 +2140,11 @@ private:
 
   // [iw][fu] commit staging: FU outputs land here one registered stage
   // before retirement; commit() grants among them fixed-priority.
-  std::vector<std::vector<std::unique_ptr<SimChannel<instr_trace_t*>>>> commit_queues_;
+  std::vector<std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>>> commit_queues_;
 
 #ifdef VX_CFG_EXT_TCU_ENABLE
   // [block] the TCU lane-gather buffer's ready, to the block's admission
-  std::vector<std::unique_ptr<SimChannel<uint64_t>>> tcu_stall_out_;
+  std::vector<std::unique_ptr<SimPortOut<uint64_t>>> tcu_stall_out_;
 #endif
 
   // A lane gather's hold: the SIMD slice of an instruction whose passes wait
@@ -2034,11 +2188,15 @@ private:
 
   std::vector<uint32_t> ibuf_inflight_;
   std::vector<bool> ibuf_full_r_;
+  bool ibuf_any_full_ = false;     // any ibuf_full_r_ set (schedule())
+  bool queue_flags_idle_ = false;  // update_queue_full() since the last full tick
   std::vector<uint32_t> ibuf_queued_;      // [wid] instructions past the icache, not yet staged
   std::vector<bool>     ibuf_queue_full_r_; // [wid] full flag from ibuf_queued_, registered
   std::vector<uint64_t> last_issue_;   // [wid] cycle of the warp's last issue
   std::vector<uint64_t> staged_since_; // [wid] cycle the last issued candidate was staged
   std::vector<bool>     head_staged_;  // [wid] the buffer head has left for staging
+
+  std::unique_ptr<PcProfTable> pc_prof_;   // SIMX_PCPROF only
 
   PoolAllocator<instr_trace_t, 64> trace_pool_;
 
@@ -2055,32 +2213,34 @@ private:
 
 ///////////////////////////////////////////////////////////////////////////////
 
-Core::Core(const SimContext& ctx,
-           const char* name,
+Core::Core(const SimContext &ctx,
+           const char *name,
            uint32_t core_id,
-           Socket* socket
-           )
-  : SimObject(ctx, name)
-  , icache_req_out(ICACHE_NUM_REQS, this)
-  , icache_rsp_in(ICACHE_NUM_REQS, this)
-  , dcache_req_out(VX_CFG_DCACHE_NUM_REQS, this)
-  , dcache_rsp_in(VX_CFG_DCACHE_NUM_REQS, this)
-  , branch_ctl_in(this, VX_CFG_NUM_WARPS)
-  , warp_ctl_in(this, VX_CFG_NUM_WARPS)
-  , bar_unlock_in(this, VX_CFG_NUM_WARPS)
-  , gbar_arrive_out(this)
-  , gbar_resume_in(this)
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  , fwd_arm_in(this)
-  , fwd_done_out(this)
+           Socket *socket)
+    : SimObject(ctx, name)
+    , icache_req_out(ICACHE_NUM_REQS)
+    , icache_rsp_in(ICACHE_NUM_REQS)
+    , dcache_req_out(VX_CFG_DCACHE_NUM_REQS)
+    , dcache_rsp_in(VX_CFG_DCACHE_NUM_REQS)
+    , branch_ctl_in(this, VX_CFG_NUM_WARPS)
+    , warp_ctl_in(this, VX_CFG_NUM_WARPS)
+    , bar_unlock_in(this, VX_CFG_NUM_WARPS)
+    , sched_unlock_in(this, VX_CFG_NUM_WARPS)
+    , sched_csr_wr_in(this, 2 * VX_CFG_NUM_SFU_BLOCKS)
+    , pending_alm_empty_out(this)
+    , gbar_arrive_out(this)
+    , gbar_resume_in(this)
+#ifdef VX_CFG_EXT_DXA_ENABLE
+    , dxa_bar_release_in(this)
 #endif
-  , core_id_(core_id)
-  , socket_(socket)
-  , impl_(new Impl(ctx, this))
-{
-  gbar_resume_in.bind(this, &Core::on_gbar_resume);
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  fwd_arm_in.bind(this, &Core::on_fwd_arm);
+    , core_id_(core_id)
+    , socket_(socket)
+    , impl_(new Impl(this)) {
+  auto& barrier_unit = impl_->scheduler()->barrier_unit();
+  barrier_unit.gbar_arrive_out.bind(&gbar_arrive_out);
+  gbar_resume_in.bind(&barrier_unit.gbar_resume_in);
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  dxa_bar_release_in.bind(&barrier_unit.dxa_release_in);
 #endif
 }
 
@@ -2096,20 +2256,12 @@ void Core::on_tick() {
   impl_->tick();
 }
 
-ProcessorImpl* Core::processor() const {
-  return socket_->cluster()->processor();
-}
-
 bool Core::running() const {
   return impl_->running();
 }
 
-bool Core::has_pending_instrs(uint32_t wid) const {
-  return impl_->has_pending_instrs(wid);
-}
-
-bool Core::lsu_drained() const {
-  return impl_->lsu_drained();
+bool Core::mem_req_drained() const {
+  return impl_->mem_req_drained();
 }
 
 void Core::icache_l0_flush() {
@@ -2118,44 +2270,6 @@ void Core::icache_l0_flush() {
 
 void Core::resume(uint32_t wid) {
   impl_->scheduler()->resume(wid);
-}
-
-void Core::barrier_arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar) {
-  impl_->scheduler()->barrier_unit().arrive(bar_id, count, wid, is_sync_bar);
-}
-
-void Core::barrier_wait(uint32_t bar_id, uint32_t phase, uint32_t wid) {
-  impl_->scheduler()->barrier_unit().wait(bar_id, phase, wid);
-}
-
-void Core::global_barrier_resume(uint32_t bar_id) {
-  impl_->scheduler()->barrier_unit().global_resume(bar_id);
-}
-
-void Core::on_gbar_resume(const GbarResume& msg) {
-  this->global_barrier_resume(msg.bar_id);
-}
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-void Core::on_fwd_arm(const FwdArm& msg) {
-  impl_->scheduler()->fwd_arm(msg.frag_entry, msg.frag_param);
-}
-#endif
-
-void Core::barrier_event_attach(uint32_t bar_id, uint32_t count) {
-  impl_->scheduler()->barrier_unit().event_attach(bar_id, count);
-}
-
-void Core::barrier_event_release(uint32_t bar_id) {
-  impl_->scheduler()->barrier_unit().event_release(bar_id);
-}
-
-bool Core::wspawn(uint32_t num_warps, Word nextPC) {
-  return impl_->scheduler()->wspawn(num_warps, nextPC);
-}
-
-bool Core::setTmask(uint32_t wid, const ThreadMask& tmask) {
-  return impl_->scheduler()->setTmask(wid, tmask);
 }
 
 int Core::dcr_write(uint32_t addr, uint32_t value) {
@@ -2177,14 +2291,15 @@ const Core::PerfStats& Core::perf_stats() const {
   return impl_->perf_stats();
 }
 
+PcProfTable* Core::pc_prof() const {
+  return impl_->pc_prof();
+}
+
 int Core::get_exitcode() const {
   return impl_->get_exitcode();
 }
 
 Scheduler& Core::scheduler() { return *impl_->scheduler(); }
-Scoreboard& Core::scoreboard() { return *impl_->scoreboard(); }
-CsrUnit& Core::csr_unit() { return impl_->csr_unit(); }
-uint32_t Core::mpm_class() const { return impl_->mpm_class(); }
 
 Word Core::dtm_get_pc(uint32_t wid) const         { return impl_->dtm_get_pc(wid); }
 void Core::dtm_set_pc(uint32_t wid, Word pc)      { impl_->dtm_set_pc(wid, pc); }
@@ -2209,20 +2324,16 @@ const std::shared_ptr<MemCoalescer>& Core::mem_coalescer(uint32_t idx) const {
   return impl_->mem_coalescer(idx);
 }
 
-const std::shared_ptr<LocalMemSwitch>& Core::lmem_switch(uint32_t idx) const {
-  return impl_->lmem_switch(idx);
-}
-
 #ifdef VX_CFG_VM_ENABLE
 Core::MmuPerfStats Core::mmu_perf_stats() const {
   return impl_->mmu_perf_stats();
 }
 
-SimChannel<TlbReq>& Core::tlb_miss_out(uint32_t which) {
+SimPortOut<TlbReq>& Core::tlb_miss_out(uint32_t which) {
   return impl_->tlb_miss_out(which);
 }
 
-SimChannel<TlbRsp>& Core::tlb_fill_in(uint32_t which) {
+SimPortIn<TlbRsp>& Core::tlb_fill_in(uint32_t which) {
   return impl_->tlb_fill_in(which);
 }
 

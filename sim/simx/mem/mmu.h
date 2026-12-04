@@ -39,16 +39,16 @@ public:
   using Ptr = std::shared_ptr<Mmu>;
 
   // Upstream side (LSU/coalescer/fetch).
-  std::vector<SimChannel<MemReq>> ReqIn;
-  std::vector<SimChannel<MemRsp>> RspOut;
+  SimPortInArray<MemReq> ReqIn;
+  SimPortOutArray<MemRsp> RspOut;
 
   // Downstream side (cache cluster).
-  std::vector<SimChannel<MemReq>> ReqOut;
-  std::vector<SimChannel<MemRsp>> RspIn;
+  SimPortOutArray<MemReq> ReqOut;
+  SimPortInArray<MemRsp> RspIn;
 
   // Miss/fill link to the shared cluster TLB.
-  SimChannel<TlbReq> TlbMissOut;
-  SimChannel<TlbRsp> TlbFillIn;
+  SimPortOut<TlbReq> TlbMissOut;
+  SimPortIn<TlbRsp> TlbFillIn;
 
   Mmu(const SimContext& ctx,
       const char* name,
@@ -125,6 +125,8 @@ private:
   // earliest; the stage takes a request only while empty, and a lane whose
   // page is staged holds meanwhile.
   bool                     park_reg_;
+  uint32_t                 next_park_port_ = 0;
+  uint32_t                 reserved_port_;
   struct Staged {
     uint32_t port;
     MemReq   req;
@@ -136,6 +138,7 @@ private:
   Tlb                      tlb_;
 
   std::vector<MshrEntry>          mshr_;
+  uint32_t                        rr_miss_ = 0; // first MSHR entry the next miss issue tries
   std::vector<std::queue<MemReq>> replay_;   // per-port, drains before new input
   std::vector<std::queue<MemRsp>> fault_rsp_;// per-port, kills faulted accesses
   // Per-port single slot answering a permission fault on a hit; a lane whose

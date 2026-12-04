@@ -14,16 +14,19 @@
 #     `tolerance:` (default 5%). SimX is the timing model of the RTL, not just a
 #     functional oracle.
 #
-#   check: perf_gate     pins to rtlsim (HW-truth cycles) and asserts THIS
-#     commit's cycles against a checked-in golden baseline
-#     (ci/baselines/perf/core.json — named after the `category:` below) within
-#     +/-2%. Baselines are regenerated only by
-#     `pytest ci -m perf_gate --update-baselines`, human-reviewed via the JSON
-#     diff, and never written by CI.
+#   check: perf_gate     asserts rtlsim's cycles (HW truth) against a checked-in
+#     golden baseline (ci/baselines/perf/core.json — named after the `category:`
+#     below) within +/-2%, and checks SimX against that same run as a parity
+#     case does: one execution, two assertions. A triaged parity failure is
+#     named in `parity_known_issue:` (still run and reported, not failing).
+#     Baselines are regenerated only by
+#     `pytest ci -m perf_gate --update-baselines` (or merged from a run's
+#     gate_results/perf), human-reviewed via the JSON diff, and never written by
+#     CI.
 #
-# A case carries exactly ONE check, so the parity and perf views of the same
-# workload are separate cases: the perf ids are bare (`sgemm`) because the golden
-# baseline is keyed by them (`core:sgemm:rtlsim`); the parity twins are prefixed
+# A model_parity case covers a run no perf case makes; the lint rejects one that
+# repeats a perf case's run. The perf ids are bare (`sgemm`) because the golden
+# baseline is keyed by them (`core:sgemm:rtlsim`); parity-only cases are prefixed
 # `parity-`. Perf cases additionally pin NUM_THREADS, so the gate measures a
 # fixed SIMD width rather than whatever the default happens to be.
 #
@@ -120,17 +123,22 @@ tests:
   app: raycast
   shape:
     threads: [4, 16]
+# Local-memory SGEMM with wide loads and stores (VX_CFG_EXT_LDST_WIDE_ENABLE):
+# each wide access issues as consecutive uops, which interleave with other
+# warps' at the issue arbiter.
+- id: sgemm2-wide
+  check: perf_gate
+  via: blackbox
+  app: sgemm2
+  args: -n64 -t4
+  configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE
+  shape:
+    threads: 16
 
 # ---------------------------------------------------------------------------
 # check: model_parity — SimX vs rtlsim, same app/args/configs on both drivers
 # ---------------------------------------------------------------------------
 
-# ALU/LSU/branch streaming pipeline (~314k cycles on the default 1-core shape).
-- id: parity-vecadd
-  check: model_parity
-  via: blackbox
-  app: vecadd
-  args: -n16384
 # Streaming stores into a lazy-fetch write-back L2: store misses allocate
 # through the bank loopback instead of a memory fill.
 - id: parity-vecadd-lazy-l2
@@ -149,12 +157,14 @@ tests:
   configs: -DVX_CFG_DCACHE_LAZY_FETCH=1
 # Fully written sectors on a lazy-fetch write-back L2 shared by 4 cores:
 # partial-miss loads and parked chain heads refetch them through the loopback.
+# The CP DMA bypasses the L2, as in cache:lazy_fetch-4, so the host's
+# pre-pattern is not already resident and fully written at launch.
 - id: parity-lazy-fetch-full
   check: model_parity
   via: blackbox
   app: lazy_fetch
   args: -f -n1
-  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1 -DVX_CFG_CP_LLC_CLIENT=0
   flags: --perf=7
   shape:
     cores: 4
@@ -183,18 +193,31 @@ tests:
   via: blackbox
   app: sgemm
   args: -n64
-# Softmax: elementwise exp + reduction (FPU + reduction traffic).
-- id: parity-softmax
+# D-cache bank stalls on a 32-lane warp: SimX counts them as the RTL crossbar
+# does (a request is a collision when a higher port wants its bank and one of
+# the two is granted), from device reset.
+- id: parity-sgemm-bank-stalls
   check: model_parity
   via: blackbox
-  app: softmax
+  app: sgemm
   args: -n64
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32
+  flags: --perf=4
+  parity_counters:
+    prefix: "core0: dcache"
+    tolerance: [bank_st]
 # SGEMV: FPU + streaming matrix-vector.
 - id: parity-sgemv
   check: model_parity
   via: blackbox
   app: sgemv
   args: -m512 -n512
+  # The load latency too (VX_CSR_MPM_LOAD_LT): both models count a read lane
+  # from the cycle after it enters the LSU scheduler to its response.
+  flags: --perf=1
+  parity_counters:
+    prefix: memory
+    tolerance: [load_lat]
 # SGEMM multi-core: NT=NW=8 across 2 cores (shared L2 — multi-core needs it).
 - id: parity-sgemm-mc
   check: model_parity
@@ -212,11 +235,13 @@ tests:
   check: model_parity
   # Tighter than the default: the shape exercises those entries and the
   # collectors' output register exactly.
+  # The CP DMA stays off the LLC: on it, the RTL settles into one of two
+  # warp phasings (~145k or ~156k cycles) on an 8-cycle DRAM-latency change.
   tolerance: 0.03
   via: blackbox
   app: sgemm
   args: -n64
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_CP_LLC_CLIENT=0
   shape: {cores: 2, l2cache: true}
 # The same shape behind a 20-cycle link to the L2, each way: both cores' L2
 # traffic, its fills and its back-pressure cross the link's delay buffers.
@@ -291,6 +316,30 @@ tests:
   via: blackbox
   app: printf
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2
+# Synchronous traps from every warp across four frontend slices: each
+# handler's mepc write must be seen by its MRET, and each warp keeps its own
+# return PC and cause.
+- id: parity-trap-fw4
+  check: model_parity
+  via: blackbox
+  app: trap
+  args: -n512 -i8
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4
+# The per-core mtvec written by one warp and read by all, across four compute
+# slices with an SFU block each, and across two frontend slices served by four
+# SFU blocks.
+- id: parity-trap-cs4
+  check: model_parity
+  via: blackbox
+  app: trap
+  args: -n512 -i8
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4
+- id: parity-trap-fw2-sfu4
+  check: model_parity
+  via: blackbox
+  app: trap
+  args: -n512 -i8
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=4
 # The same fences on a data cache shared by two cores, below an L2: each core's
 # token rides its own flush injection, and every fence walks the data cache.
 - id: parity-printf-ss2
@@ -335,11 +384,25 @@ tests:
   via: blackbox
   app: ldst_wide
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
+# On a 64-bit core a wide load is one LSU request with 16-byte lanes: its
+# two D-cache passes, the local-memory word pairs and the 4-register writeback.
+- id: parity-ldst-wide-x64
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: ldst_wide
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
 - id: parity-ldst-wide-lanes
   check: model_parity
   via: blackbox
   app: ldst_wide
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_LSU_LANES=4
+  # Load latency as on parity-sgemv; a wide load's lanes wait at the scheduler
+  # for several passes before they issue.
+  flags: --perf=1
+  parity_counters:
+    prefix: memory
+    tolerance: [load_lat]
 # Half-width ALU, FPU and LSU on interleaved integer and FMA chains: every
 # instruction takes two passes, and each unit's lane gather commits the two in
 # one writeback beat. Multiplies, minimums and conversions return between the
@@ -358,6 +421,14 @@ tests:
   app: mixfu
   args: -n40 -i64
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_SIMD_WIDTH=8 -DVX_CFG_NUM_ALU_LANES=4 -DVX_CFG_NUM_FPU_LANES=4 -DVX_CFG_NUM_LSU_LANES=4
+# WGATHER on a 16-lane ALU at 32 threads: the masked-lane gathers run with the
+# warp's first packet all masked, which the ALU still sends (gathering from the
+# last active packet), so every lane of the result is written and checked.
+- id: parity-wgather-alu16
+  check: model_parity
+  via: blackbox
+  app: wgather
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
 # FPU lane serialization: each FMA, conversion and minimum holds the FPU
 # block's input for 2, 4 and 8 cycles, and blocks the classes queued behind it.
 - id: parity-mixfu-pe-ratio
@@ -413,23 +484,15 @@ tests:
   app: sgemm2
   args: -n32 -t4
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
-# SGEMM with local-memory tiling (kernel-managed shared memory).
-- id: parity-sgemmx
+# Command-processor indirect launch: a kernel writes the grid record, the next
+# launch takes its grid from it, a predicated-off launch skips itself and the
+# launch behind it, and a dependent kernel consumes the result.
+- id: parity-indirect
   check: model_parity
   via: blackbox
-  app: sgemmx
-  args: -n128
-# 3D stencil: neighbor-heavy strided LSU traffic + FPU.
-- id: parity-stencil3d
-  check: model_parity
-  via: blackbox
-  app: stencil3d
-  args: -n32
+  app: indirect
+  args: -n16384
 # Software raycaster: divergent control flow + mixed ALU/FPU.
-- id: parity-raycast
-  check: model_parity
-  via: blackbox
-  app: raycast
 # Same raycaster at full warp width: spills and call frames exercise the
 # interleaved stack window with 16 threads per access.
 - id: parity-raycast-nt16

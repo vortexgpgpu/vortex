@@ -139,7 +139,7 @@ logic                   valid;
 logic                   kind;   // KMU_KIND_COMPUTE | KMU_KIND_FRAGMENT
 logic                   eop;    // last beat of the message
 logic [KMU_DEST_W-1:0]  dest;   // placement hint (fragment only)
-logic [KMU_DATAW-1:0]   data;   // beat 0 = kmu_req_t
+logic [KMU_DATAW-1:0]   data;   // a kmu_req_t header, or a payload beat
 logic                   ready;
 ```
 
@@ -151,13 +151,15 @@ together*, which differs by kind:
 | Kind | Message | `eop` |
 |---|---|---|
 | COMPUTE | one **cluster** (K CTAs) | last member — `VX_kmu.sv:is_last_r` |
-| FRAGMENT | one wave | always 1 — `VX_raster_launch.sv:158` |
+| FRAGMENT | one wave: its header, then its payload beat | the payload beat — `VX_raster_launch.sv` |
 
-Every launch is a single beat: a fragment carries its stamps in the header
-([`VX_gpu_pkg.sv:776-779`](../../hw/rtl/VX_gpu_pkg.sv#L776)), so nothing on this
-bus is multi-beat. A message spans several beats only because a compute
-message is a whole cluster — `eop` delimits it, not the beat count. §4.5 is
-why.
+A launch is a header beat (`kmu_req_t`), and a launch whose header sets
+`has_lane_payload` is followed, inside the same message, by one **payload
+beat** carrying its lanes' launch words (`NUM_THREADS × KMU_LANE_PAYLOAD_BITS`
+bits). The bus is as wide as the wider of the two beats
+(`KMU_DATAW = MAX($bits(kmu_req_t), KMU_LANE_PAYLOAD_DATAW)`), so one payload
+beat always suffices. A compute message spans several beats because it is a
+whole cluster; `eop` delimits a message, not the beat count. §4.5 is why.
 
 The lock keys on `eop`, deliberately **not** on `valid` falling. `VX_kmu`
 holds `valid` high continuously for as long as it has CTAs left to issue, so
@@ -169,45 +171,30 @@ The master must hold `valid` bubble-free from the first beat through `eop`.
 mid-message bubble would let another master's beat interleave into the same
 output stream, which for a compute message means splitting a cluster.
 
-### 2.3 `kmu_req_t` — envelope plus tagged union
+### 2.3 `kmu_req_t` — every launch is a CTA
 
-A launch is either a **compute** launch (a CTA grid: a GPGPU kernel, or a
-graphics geometry stage such as vertex shading or binning, which run as
-compute grids too) or a **fragment** launch (a pixel wave a rasterizer
-pushes). They carry different argument records, so `kmu_req_t`
-([`VX_gpu_pkg.sv:765-773`](../../hw/rtl/VX_gpu_pkg.sv#L765)) is a common
-envelope plus a `kind`-discriminated union:
+A launch is a CTA: a GPGPU kernel's, a graphics geometry stage's (vertex
+shading, binning), or a **degenerate** one-warp CTA that a launch master
+encodes itself. The raster engine launches each fragment wave as grid
+`(1,1,1)`, block index 0, `block_dim = (4 × quads, 1, 1)`, cluster size 1, no
+LMEM ([`VX_raster_launch.sv`](../../hw/rtl/raster/VX_raster_launch.sv)), so the
+dispatcher admits it like any CTA and knows nothing of fragments.
 
-| Envelope | Meaning |
+| Field | Meaning |
 |---|---|
-| `kind` | the `args` discriminant |
 | `PC`, `entry` | program image PC and kernel entry PC |
 | `param` | kargs pointer |
-| `ctx_id` | 8-bit launch identity, bumped every `start` |
-| `aligned_lmem_size` | per-CTA LMEM footprint, rounded to `MEM_BLOCK_SIZE` |
+| `ctx_id` | 8-bit launch identity, bumped every `start`, compute or draw; a draw's fragment launches carry their draw's |
+| `aligned_lmem_size`, `lmem_slots` | per-CTA LMEM footprint, rounded to `LMEM_SLOT_ALIGN`, and the slots it fits |
+| `args` | `grid_dim[3]`, `block_idx[3]`, `block_dim[3]`, `block_size`, `warp_step[3]`, `cluster_size`, `is_first_of_cluster`, at their `CTA_TID_WIDTH`-derived widths (§2.1) |
+| `has_lane_payload` | present only under `KMU_LANE_PAYLOAD_ENABLE`: a payload beat follows |
 
-`args.compute` ([`:735-744`](../../hw/rtl/VX_gpu_pkg.sv#L735)) carries
-`grid_dim[3]`, `block_idx[3]`, `block_dim[3]`, `block_size`, `warp_step[3]`,
-`cluster_size`, `is_first_of_cluster` — the geometry fields at their
-`CTA_TID_WIDTH`-derived widths (§2.1), not 32 bits. `args.fragment`
-([`:750-756`](../../hw/rtl/VX_gpu_pkg.sv#L750)) carries `stamps[NUM_THREADS]`
-and `count`, the wave's covered-quad count. The envelope is sized to
-**whichever variant is wider**:
-`KMU_ARGS_BITS = MAX(KMU_COMPUTE_BITS, KMU_FRAG_PAYLOAD_BITS) + 1`
-([`:719-731`](../../hw/rtl/VX_gpu_pkg.sv#L719)). Compute dominates up to
-`NT = 16`; the fragment's per-thread stamps grow with `NT` and overtake it by
-`NT = 32`; the trailing `+1` keeps both variants' `__padding` non-zero-width
-(a zero-width packed field is illegal, and whichever variant is the wider one
-would have exactly zero). Each variant `PACKAGE_ASSERT`s its own width against
-the envelope, so resizing a field without updating the sum fails elaboration
-rather than silently mis-sizing.
-
-A fragment is **self-describing** — it borrows nothing from the compute
-descriptor, whose bits simply read as stamp bits under a fragment `kind`. The
-consumer reconstructs the fragment's degenerate-CTA constants from `kind`
-alone: grid `(1,1,1)`, block index 0, a single warp of
-`count × FRAG_QUAD_LANES` active lanes, cluster size 1
-([`VX_cta_dispatch.sv:167-186`](../../hw/rtl/core/VX_cta_dispatch.sv#L167)).
+A launch with a lane payload is one warp: its lanes start with the supplied
+words in place of computed thread indices, so the dispatcher skips the
+thread-index window for it and lands the words in the lane records
+(§5.3). `KMU_LANE_PAYLOAD_ENABLE` and `KMU_LANE_PAYLOAD_BITS` are derived in
+`VX_define.vh` from the masters that use them (the raster engine's 12-bit
+stamp slices); without one the field and the payload logic do not exist.
 
 Two things are worth noticing about what is *not* here:
 
@@ -222,7 +209,7 @@ Two things are worth noticing about what is *not* here:
 
 ### 2.4 Routing — and why the two kinds differ
 
-`kind` selects the fan-out rule ([`VX_kmu_bus_arb.sv:187-189`](../../hw/rtl/core/VX_kmu_bus_arb.sv#L187)):
+The bus's `kind` sideband selects the fan-out rule ([`VX_kmu_bus_arb.sv:187-189`](../../hw/rtl/core/VX_kmu_bus_arb.sv#L187)):
 
 - **COMPUTE** → round-robin over the ready outputs. A cluster carries no
   placement hint, so the fan-out drops its first member on any ready core and
@@ -301,6 +288,10 @@ CTAs and forwards the frame kick to the raster engines over
 until every engine acknowledges, so the launch fence always observes the
 frame; with no raster engines it self-completes. Hence
 `busy = running | raster_start_r` ([`VX_kmu.sv:371`](../../hw/rtl/VX_kmu.sv#L371)).
+A draw is a launch like any other: its `start` takes the next `ctx_id`, and
+the kick carries it to every engine, whose fragment launches stamp it into
+their envelopes (`VX_raster_launch`). Two draws of the same fragment shader
+are therefore two contexts at the dispatcher (§5.6).
 
 ---
 
@@ -376,6 +367,19 @@ receiver-side translation. The stride must be `MEM_BLOCK_SIZE`-aligned (the
 KMU rounds it) because LMEM is block-addressed; a ragged stride would target
 the wrong block.
 
+When the core has an LMEM DMA agent (`VX_CFG_EXT_DXA_ENABLE` or
+`VX_CFG_TCU_WGMMA_ENABLE`) the KMU rounds the stride to a whole LMEM bank row
+(`LMEM_NUM_BANKS × XLEN/8` bytes) instead, when that is larger: the agents
+move whole bank rows, so DXA multicast steps receivers by whole rows and a
+block-major WGMMA operand at `__local_mem()` must start one
+([tensor_core_wgmma_engine.md §6.1](tensor_core_wgmma_engine.md)). This is
+`LMEM_SLOT_ALIGN` in `VX_gpu_pkg`, mirrored for SimX and the runtime by
+[`lmem_slot.h`](../../sw/common/lmem_slot.h). The bank row exceeds
+`MEM_BLOCK_SIZE` only when `LMEM_NUM_BANKS` x XLEN/8 does: with the default
+64-byte block, more than 16 LMEM banks at XLEN 32 or more than 8 at XLEN 64
+(one bank per thread by default), so narrower cores keep the `MEM_BLOCK_SIZE`
+pitch.
+
 `get_cluster_rank()` is derived, never sent:
 `CTA_ID % CTA_CLUSTER_SIZE` ([`vx_spawn2.h:133`](../../sw/kernel/include/vx_spawn2.h#L133)).
 
@@ -404,8 +408,9 @@ Hopper thread-block clusters address peer SMEM by rank as
 ### 4.4 Nothing expensive on the ready path
 
 ```systemverilog
-assign kmu_bus_if.ready = (state == IDLE) && admit_ok
-                       && !rem_warps_write_r && !frag_inflight;
+assign kmu_bus_if.ready = ((state == IDLE) && admit_ok && !rem_warps_write_r
+                         && !payload_inflight)                   // KMU_LANE_PAYLOAD_ENABLE only
+                       || payload_beat;                          // KMU_LANE_PAYLOAD_ENABLE only
 ```
 
 The occupancy bound is registered, the LMEM multiply is latched at accept,
@@ -413,13 +418,21 @@ and the warp count is captured at accept into `cta_size_r` so retirement
 keeps the RAM read port to itself. What remains on the handshake is a mask
 compare against `slot_valid_r`.
 
-`frag_inflight` is a fragment-only interlock: a fragment launch's stamps land
-in the warp record `TID_STAGES` cycles after the warp fires, but
-`frag_stamps_r` is a single bank, so a new launch must not overwrite it while
-an earlier fragment warp is still in that pipeline. Holding the header off
-costs a launch bubble; pipelining the stamps instead would cost
+`payload_inflight` and the second term exist only with a lane-payload
+master. After a header with `has_lane_payload`, `payload_beat` is set and
+the launch's warp fires in the cycle its payload beat is accepted, so a
+payload launch takes no more dispatcher cycles than a one-beat launch. The
+words land in the warp record `TID_STAGES` cycles after the warp fires, but
+`payload_r` is a single bank, so the next payload beat must not overwrite it
+while an earlier payload warp is still in that pipeline (`payload_inflight`).
+The hold sits on the header, so the payload beat behind it is always taken
+at once and a fragment launch fires the cycle after its header, as a
+one-beat launch does. Every header is held, a compute one too: decoding
+`has_lane_payload` into the ready path would add a data term to it, and
+holding the payload beat instead fires the next fragment a cycle earlier,
+which moves the fragment warps' issue interleaving without gaining cycles
+(raster NT=4 +35 cycles, 0.07 %). Pipelining the words instead would cost
 `NUM_THREADS × LANE_LAUNCH_BITS` per stage — the whole record replicated.
-It is tied to 0 in a build with no rasterizer.
 
 ### 4.5 What actually keeps a cluster on one core
 
@@ -439,8 +452,8 @@ affine (§2.4). Both are affinity that must not be load-balanced, so both are
 expressed as message length rather than as a second, parallel lock.
 
 `cluster_dim = (1,1,1)` — the default — makes every CTA its own message:
-`eop` is 1 on every beat, the lock never engages, and the stream is the plain
-per-CTA round-robin, bit for bit.
+`eop` is 1 on every compute beat, the lock never engages for compute, and the
+stream is the plain per-CTA round-robin, bit for bit.
 
 `eop` is the walk's own `group_complete` predicate, registered one beat early
 ([`VX_kmu.sv:213-241`](../../hw/rtl/VX_kmu.sv#L213)). Both properties matter:
@@ -554,19 +567,17 @@ truncated full-width dimension would read as 0 and make every lane wrap
 
 **`lane_launch` is an overlay, not a concatenation** ([`cta_lane_t`,
 `VX_gpu_pkg.sv:838-854`](../../hw/rtl/VX_gpu_pkg.sv#L838)). A warp is
-launched *either* as a compute warp (the lane carries its expanded `{x,y,z}`
-thread index, read as `CTA_THREAD_ID_*`) *or* as a fragment warp (the lane
-carries one slice of its quad's stamp, read as `FRAG_*`). They are
-alternatives, not companions: a raster-pushed fragment warp has no
-`block_dim`, so a thread index is not merely unused but undefined — exactly
-as a real GPU's fragment shader has `gl_FragCoord` and no `threadIdx`. So
-they are one resource. A packed union cannot express the overlay — its
-members must be equal-width, and either view may be the wider one depending
-on `NW`/`NT` versus the raster dimensions — so `cta_lane_t` is the raw
-`LANE_LAUNCH_BITS` vector: both views sit in the low bits and each accessor
-takes its own slice. Which view a warp holds is a property of the **warp**,
-not of whatever launch the header stage is holding, so `is_frag_warp` rides
-the pipeline alongside it. The RAM is only `NUM_WARPS` deep and therefore
+launched *either* with its lanes' expanded `{x,y,z}` thread indices (read as
+`CTA_THREAD_ID_*`) *or* with the launch words its launch supplied (the
+raster engine's stamp slices, read as `FRAG_*`). They are alternatives, not
+companions: a launch with a lane payload computes no thread index, exactly as
+a real GPU's fragment shader has `gl_FragCoord` and no `threadIdx`. So they
+are one resource. A packed union cannot express the overlay — its members
+must be equal-width, and either view may be the wider one — so `cta_lane_t`
+is the raw `LANE_LAUNCH_BITS` vector: both views sit in the low bits and each
+reader takes its own slice. Which view a warp holds is a property of the
+**warp**, not of whatever launch the header stage is holding, so
+`is_payload_warp` rides the pipeline alongside it. The RAM is only `NUM_WARPS` deep and therefore
 entirely width-bound in BRAM — the lane width is what costs area.
 
 A quad's four lanes share **one** stamp (lane *l* holds slice `l & 3`), so
@@ -612,7 +623,10 @@ is tracked per **lane**, not per warp (`warp_init_lanes_r`), and
 per slot — off the `warp_id_n` path, so the encoder still feeds only a 1-bit
 mux. A new `ctx_id` clears the whole record, which is why the identity is
 keyed on the **launch id and not the PC**: relaunching the same kernel is
-still a distinct context.
+still a distinct context. The same holds for draws: each draw's fragment
+launches carry that draw's `ctx_id` (§3.2), so a lane that ran the previous
+draw's fragments reruns the stub and starts the next draw with fresh
+thread-local state.
 
 The scheduler consumes it as:
 
@@ -727,7 +741,7 @@ Area scales as: `cta_ctx_ram` is `NUM_CTA_MAX`-deep (`= NUM_WARPS`), and
 `cta_warp_ram` is `NUM_WARPS`-deep × `NUM_THREADS × LANE_LAUNCH_BITS` wide —
 the latter is width-bound, which is what motivates the lane overlay (§5.3).
 `TID_STAGES` grows with `NUM_THREADS`, which is invisible at NT=4 and is what
-makes `frag_inflight` necessary by NT=16.
+makes `payload_inflight` necessary by NT=16.
 
 ---
 
@@ -770,13 +784,21 @@ The differences are deliberate, not drift:
 | `cta_id` on the bus | absent | present (model-only, unused as identity) |
 | Stride rounding | in the KMU | in the dispatcher |
 | Launch pacing | elastic-skid back-pressure | explicit credits (`LAUNCH_CREDITS = 2`) |
-| Fragment path | through `kmu_bus_if` → `VX_cta_dispatch` | injected at the scheduler by the FWD |
 
-The last row is the significant one: in RTL a fragment wave is a launch that
-traverses the same bus and the same dispatcher as a CTA, whereas SimX's
-per-core Fragment Work Distributor injects fragment warps directly at the
-scheduler ([`scheduler.h:135-160`](../../sim/simx/scheduler.h#L135)). The
-`kmu_req_t` union and `lane_launch` overlay exist only on the RTL side.
+A fragment wave is a launch on both sides: the cluster's raster engine packs
+covered quads into warps and sends each to its owner core, where a per-core
+[`LaunchMerge`](../../sim/simx/kmu/launch_merge.h) interleaves it with the
+KMU's CTAs ahead of the dispatcher. The RTL merges the two streams once per
+cluster, ahead of the fan-out to its cores; SimX merges per core because its
+KMU lanes are per core, so the cluster merge's head-of-line blocking between
+cores is not modelled. The dispatcher admits it into a CTA slot like any CTA
+and lands its lane words in the warp's `lane_launch` instead of thread
+indices. As in the RTL, the payload beat is a message of its own: after a
+header the merge takes nothing but that master's payload beat, and the
+dispatcher takes no header until the last payload warp's record is written
+(`payload_inflight`), so a held header holds the merge and, through the
+lane's back-pressure, the raster launch builder. The merge returns the dispatcher's
+admission credits to the KMU only for the KMU's own CTAs.
 
 The `cluster_dim[3]`-vs-`cluster_size` split is a real ABI divergence, though
 a benign one — SimX computes the product where RTL receives it
@@ -791,10 +813,15 @@ a benign one — SimX computes the product where RTL receives it
    stream), and its fan-in lock masks the other input for the length of a
    message. A compute cluster
    therefore holds the merged stream for K beats — including any cycles the
-   KMU spends back-pressured — and fragment dispatch waits. This is zero-cost
-   today (`cluster_dim` is (1,1,1) on every graphics path, so `eop` is 1 every
-   beat and the lock never engages) and it is a latency effect, not a
-   correctness one. It becomes real only if a geometry stage ever launches
+   KMU spends back-pressured — and fragment dispatch waits. In the other
+   direction a fragment launch holds the merge and the fan-outs for its two
+   beats, longer when its header waits at the dispatcher for the previous
+   payload warp's record (`payload_inflight`), and sibling cores' compute CTAs
+   wait; the 2-deep output buffers (`OUT_BUF = 3`) at each fan-out level hide
+   most of it and should stay that deep with a lane-payload master. Compute
+   costs nothing here today (`cluster_dim` is (1,1,1) on every graphics path,
+   so a compute message is one beat) and both are latency effects, not
+   correctness ones. It becomes real only if a geometry stage ever launches
    clustered while raster is pushing. The fix then is to keep the distribute
    lock (co-residency) while releasing the merge between a cluster's beats —
    but that needs a cluster sideband and a `sel` that exempts fragments, which

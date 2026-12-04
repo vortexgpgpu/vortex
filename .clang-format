@@ -6,3 +6,5 @@ ColumnLimit: 0
 UseTab: Never
 BreakBeforeBraces: Attach
 AlwaysBreakTemplateDeclarations: true
+BreakConstructorInitializers: BeforeComma
+PackConstructorInitializers: Never

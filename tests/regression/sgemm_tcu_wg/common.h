@@ -28,11 +28,34 @@
 #ifndef A_OFF_K
 #define A_OFF_K 0
 #endif
+// Extra A offset in elements: one that is not a multiple of the K-slice builds
+// a descriptor the TCU cannot fetch, which SimX must reject.
+#ifndef A_OFF_ELEMS
+#define A_OFF_ELEMS 0
+#endif
 #ifndef B_PAD_K
 #define B_PAD_K 0
 #endif
 #ifndef B_OFF_K
 #define B_OFF_K 0
+#endif
+// Extra per-CTA LMEM in bytes: a footprint that is not a multiple of an LMEM
+// bank row still gives every co-resident CTA a bank-row aligned base.
+#ifndef SMEM_PAD_BYTES
+#define SMEM_PAD_BYTES 0
+#endif
+// B_RELAUNCH: the host runs the GEMM a second time in the same device session,
+// with new A and B and the B tile one B row short of a B tile further on, so
+// the first B row the second launch reads is the one the first launch's last
+// B fetch was keyed on (one CTA).
+#ifndef B_RELAUNCH
+#define B_RELAUNCH 0
+#endif
+// B_RELAYOUT: even K tiles stage B K-major, odd K tiles block-major at a base
+// one LMEM bank row short of a B tile further on, so the first bank row an odd
+// tile reads is the one the previous WGMMA's last B fetch was keyed on.
+#ifndef B_RELAYOUT
+#define B_RELAYOUT 0
 #endif
 
 typedef struct {
@@ -40,6 +63,9 @@ typedef struct {
   uint64_t A_addr;
   uint64_t B_addr;
   uint64_t C_addr;
+#if B_RELAUNCH
+  uint32_t b_shift;  // B tile offset in LMEM, in elements
+#endif
 } kernel_arg_t;
 
 #endif

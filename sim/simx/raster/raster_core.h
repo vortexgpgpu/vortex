@@ -13,19 +13,20 @@
 
 #pragma once
 
-#include <memory>
-#include "types.h"
+#include "kmu.h"
 #include "raster_unit.h"
+#include "types.h"
+#include <memory>
 
 namespace vortex {
 
 class Cluster;
 
-// Cluster-shared RASTER engine. On the first wave request, walks the host-built
+// Cluster-shared RASTER engine. On the draw's kick, walks the host-built
 // tile/primitive buffers via the rcache (MemReq/MemRsp), runs
-// graphics::Rasterizer to enumerate every covered quad's pos_mask, then
-// serves per-core pop requests from the internal queue. Returns done=0
-// (encoded as 0) when drained.
+// graphics::Rasterizer to enumerate every covered quad's pos_mask, packs the
+// covered quads into fragment warps, and launches each on its owner core as a
+// CTA whose lanes start with their stamp slices.
 class RasterCore : public SimObject<RasterCore> {
 public:
   using Ptr = std::shared_ptr<RasterCore>;
@@ -49,20 +50,25 @@ public:
     }
   };
 
-  // Cluster-level inbound request / outbound response (one lane per cluster).
-  // RasterBusArbiter fans per-core inputs into this lane and routes
-  // responses back per-core.
-  std::vector<SimChannel<RasterReq>>  raster_req_in;
-  std::vector<SimChannel<RasterRsp>>  raster_rsp_out;
+  // Fragment launches, one lane per core of the cluster: a launch goes to the
+  // core that owns its quads' screen bin.
+  SimPortOutArray<kmu_req_t> launch_out;
 
   // Memory ports to the rcache. Size = RCACHE_NUM_REQS.
-  std::vector<SimChannel<MemReq>>     rcache_req_out;
-  std::vector<SimChannel<MemRsp>>     rcache_rsp_in;
+  SimPortOutArray<MemReq>     rcache_req_out;
+  SimPortInArray<MemRsp>     rcache_rsp_in;
 
-  // Fragment-work-distributor control links: one arm strobe per owned core;
-  // every core reports its drain back on the shared done link.
-  std::vector<SimEventLink<FwdArm>>   fwd_arm_out;
-  SimEventLink<FwdDone>               fwd_done_in;
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+  // Early-Z committed-depth reads, through the ocache it shares with the OM.
+  // Size = OCACHE_NUM_REQS.
+  SimPortOutArray<MemReq> earlyz_req_out;
+  SimPortInArray<MemRsp> earlyz_rsp_in;
+#endif
+
+  // The KMU's draw kick (a grid-less launch), carrying the draw's launch
+  // context. It arrives after the draw's DCR sequence and after the per-launch
+  // reset, and starts the draw.
+  SimEventLink<FrameKick>             kick_in;
 
   RasterCore(const SimContext& ctx, const char* name, Cluster* cluster);
   virtual ~RasterCore();
@@ -82,19 +88,18 @@ public:
   // KMU descriptor); consumed when the delegated launch arms the frame.
   void set_frag_descriptor(uint64_t frag_entry, uint64_t frag_param);
 
-  // Frame kick — the KMU's delegated draw launch (grid-less kernel launch).
-  // Arrives after the draw's DCR sequence and after the per-launch reset;
-  // arms the owned cores' fragment work distributors on the next tick.
-  void frame_kick();
-
   const PerfStats& perf_stats() const;
+
+  // True while the draw's fragment launches are still being produced, packed
+  // or sent: state outside any port that the device's completion must see.
+  bool running() const;
 
 protected:
   void on_reset();
   void on_tick();
 
 private:
-  void on_fwd_done(const FwdDone& msg);
+  void on_frame_kick(const FrameKick& msg);
 
   class Impl;
   Impl* impl_;

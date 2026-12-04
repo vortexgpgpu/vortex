@@ -116,7 +116,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
 
     // Per-lane startup record: the stub derives each lane's stack from its hart id,
     // so a slot relaunched with lanes it has not run before must run it again.
-    reg [7:0]           cur_ctx_id_r;
+    reg [KMU_CTX_ID_BITS-1:0] cur_ctx_id_r;
     reg [`VX_CFG_NUM_WARPS-1:0][`VX_CFG_NUM_THREADS-1:0] warp_init_lanes_r;
 
     // -------------------------------------------------------------------------
@@ -181,58 +181,63 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     end
 
     wire kmu_bus_if_fire = kmu_bus_if.valid && kmu_bus_if.ready;
+    // A header with a lane payload was accepted and its payload beat is next:
+    // the launch's warp fires with it.
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    reg payload_beat;
+`else
+    wire payload_beat = 1'b0;
+`endif
+    // a launch header is accepted
+    wire hdr_fire = kmu_bus_if_fire && ~payload_beat;
 
-    // A launch is one beat. The routing sidebands (kind/eop/dest) are consumed
-    // by the fan-out arbiters; the endpoint discriminates via kmu_req.kind.
+    // A launch is a header beat, and a payload beat when it has a lane payload.
+    // The routing sidebands (kind/eop/dest) are consumed by the fan-out arbiters.
     kmu_req_t kmu_req;
-    assign kmu_req = kmu_req_t'(kmu_bus_if.data);
+    assign kmu_req = kmu_req_t'(kmu_bus_if.data[$bits(kmu_req_t)-1:0]);
     `UNUSED_VAR (kmu_bus_if.kind)
     `UNUSED_VAR (kmu_bus_if.dest)
     `UNUSED_VAR (kmu_bus_if.eop)
 
-    // A fragment is not a CTA: it carries only args.fragment, and the compute-descriptor
-    // fields (grid geometry, cluster, block_size) read as stamp bits for a fragment. So the
-    // consumer supplies a fragment's constants from `kind` -- grid [1,1,1], block [0,0,0], a single
-    // warp of count*FRAG_QUAD_LANES active lanes, admitted to a single slot (cluster 1).
-    // When RASTER is off, `kind` is always COMPUTE and these are the plain compute reads.
-    wire kmu_is_frag = (kmu_req.kind == KMU_KIND_FRAGMENT);
-    wire [2:0][31:0] kmu_grid_dim  = kmu_is_frag ? {3{32'd1}} : kmu_req.args.compute.grid_dim;
-    wire [2:0][31:0] kmu_block_idx = kmu_is_frag ? '0         : kmu_req.args.compute.block_idx;
+    wire [2:0][31:0]       kmu_grid_dim     = kmu_req.args.grid_dim;
+    wire [2:0][31:0]       kmu_block_idx    = kmu_req.args.block_idx;
+    wire [CTA_TID_WIDTH:0] kmu_block_size   = kmu_req.args.block_size;
+    wire [NW_WIDTH:0]      kmu_cluster_size = kmu_req.args.cluster_size;
+    wire                   kmu_is_first     = kmu_req.args.is_first_of_cluster;
 
-`ifdef VX_CFG_EXT_RASTER_ENABLE
-    wire [CTA_TID_WIDTH:0] eff_block_size = kmu_is_frag
-        ? (CTA_TID_WIDTH+1)'(kmu_req.args.fragment.count) * (CTA_TID_WIDTH+1)'(FRAG_QUAD_LANES)
-        : kmu_req.args.compute.block_size;
-    wire [NW_WIDTH:0]      eff_cluster_size = kmu_is_frag ? (NW_WIDTH+1)'(1) : kmu_req.args.compute.cluster_size;
-    wire                   eff_is_first     = kmu_is_frag ? 1'b1              : kmu_req.args.compute.is_first_of_cluster;
-`else
-    wire [CTA_TID_WIDTH:0] eff_block_size   = kmu_req.args.compute.block_size;
-    wire [NW_WIDTH:0]      eff_cluster_size = kmu_req.args.compute.cluster_size;
-    wire                   eff_is_first     = kmu_req.args.compute.is_first_of_cluster;
-`endif
+    // A launch with a lane payload supplies its warp's lane launch words, which
+    // its lanes start with in place of computed thread indices. `payload_inflight`
+    // holds the next header off while a payload warp's record is still in the
+    // thread-index pipeline; `is_payload_warp`/`payload_sel` pick the
+    // lane-record view being written.
+    wire kmu_has_payload;
+    wire payload_inflight;
+    wire [`VX_CFG_NUM_THREADS-1:0][LANE_LAUNCH_BITS-1:0] payload_sel;
 
-    // Fragment-launch signals, defaulted so their consumers stay unconditional (the
-    // RASTER-only logic that drives them lives in one place, below). `frag_inflight`
-    // holds the header off while an earlier fragment warp is still in the thread-index
-    // pipeline; `is_frag_warp`/`frag_stamps_sel` pick the lane-record view being
-    // written. All benign (0) in a build with no rasterizer.
-    wire frag_inflight;
-    wire [`VX_CFG_NUM_THREADS-1:0][FRAG_LANE_BITS-1:0] frag_stamps_sel;
-
-`ifdef VX_CFG_EXT_RASTER_ENABLE
-    // The wave's stamps, taken from the launch header. The lane record is an overlay
-    // (see cta_warp_t), so the write side must also know WHICH view to land: a
-    // fragment launch lands a stamp slice, a compute launch its expanded thread
-    // index. Both are held with the header and are stable until the next one.
-    reg [`VX_CFG_NUM_THREADS-1:0][FRAG_LANE_BITS-1:0] frag_stamps_r;
-    reg is_frag_r;
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    assign kmu_has_payload = kmu_req.has_lane_payload;
+    // Held from the payload beat until the next one; the record of the warp
+    // being written says whether it applies.
+    reg [`VX_CFG_NUM_THREADS-1:0][KMU_LANE_PAYLOAD_BITS-1:0] payload_r;
+    reg has_payload_r;
 
     always @(posedge clk) begin
-        if ((state == IDLE) && kmu_bus_if_fire) begin
-            frag_stamps_r <= kmu_req.args.fragment.stamps;   // the fragment's stamps
-            is_frag_r     <= kmu_is_frag;
+        if (reset) begin
+            payload_beat <= 1'b0;
+        end else if (hdr_fire) begin
+            payload_beat <= kmu_has_payload;
+        end else if (kmu_bus_if_fire) begin
+            payload_beat <= 1'b0;
+        end
+        if (hdr_fire) begin
+            has_payload_r <= kmu_has_payload;
+        end
+        if (kmu_bus_if_fire && payload_beat) begin
+            payload_r <= kmu_bus_if.data[KMU_LANE_PAYLOAD_DATAW-1:0];
         end
     end
+`else
+    assign kmu_has_payload = 1'b0;
 `endif
 
     // -------------------------------------------------------------------------
@@ -246,7 +251,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     if (NT_BITS > 0) begin : g_nt_nonzero
         // Ceiling division block_size / NUM_THREADS: upper bits + OR of lower bits.
         // From KMU data at accept time (used to initialise table + cta_size output)
-        assign kmu_num_warps = (NW_WIDTH+1)'(eff_block_size[CTA_TID_WIDTH:NT_BITS]) + (NW_WIDTH+1)'(|eff_block_size[NT_BITS-1:0]);
+        assign kmu_num_warps = (NW_WIDTH+1)'(kmu_block_size[CTA_TID_WIDTH:NT_BITS]) + (NW_WIDTH+1)'(|kmu_block_size[NT_BITS-1:0]);
         // Shared block_size decrement: low NT_BITS bits unchanged; upper bits drop by
         // the warps launched.
         assign block_size_next = {block_size_r[CTA_TID_WIDTH:NT_BITS] - (CTA_TID_WIDTH+1-NT_BITS)'(nfired_r), block_size_r[NT_BITS-1:0]};
@@ -256,7 +261,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         assign part_warp_r = (| block_size_r[NT_BITS-1:0]);
     end else begin : g_nt_zero
         // NT_BITS=0: NUM_THREADS=1, each warp has exactly 1 thread, no partial warps.
-        assign kmu_num_warps = (NW_WIDTH+1)'(eff_block_size);
+        assign kmu_num_warps = (NW_WIDTH+1)'(kmu_block_size);
         assign block_size_next = (CTA_TID_WIDTH+1)'(block_size_r - (CTA_TID_WIDTH+1)'(nfired_r));
         assign partial_tmask = `VX_CFG_NUM_THREADS'(0);
         assign part_warp_r = 1'b0;
@@ -400,9 +405,9 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     reg [2:0][CTA_TID_WIDTH-1:0] init_acc_r;
     wire                         init_busy = (init_cnt_r != '0);
     wire [2:0][CTA_TID_WIDTH-1:0] init_next = tid_advance(init_acc_r, warp_step_r, block_dim_r[0], block_dim_r[1]);
-    wire shape_new = (NUM_LANES > 1) && !kmu_is_frag
-                  && ((kmu_req.args.compute.warp_step != shape_step_r)
-                   || (kmu_req.args.compute.block_dim != shape_dim_r));
+    wire shape_new = (NUM_LANES > 1) && !kmu_has_payload
+                  && ((kmu_req.args.warp_step != shape_step_r)
+                   || (kmu_req.args.block_dim != shape_dim_r));
 
     // The window: a launch header reloads it (cleared for a new shape), the
     // window build writes one entry per cycle, and launches shift it. No warp
@@ -476,11 +481,12 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
 
     localparam LMEM_LOG = `VX_CFG_LMEM_LOG_SIZE;
 
-    // Per-CTA LMEM footprint, block-aligned to MEM_BLOCK_SIZE by the KMU (DXA
-    // multicast resolves receiver addresses as issuer_addr + r*smem_stride;
-    // a non-aligned stride would target the wrong block).
+    // Per-CTA LMEM footprint, aligned to LMEM_SLOT_ALIGN by the KMU, so every
+    // slot base is too (DXA multicast resolves receiver addresses as
+    // issuer_addr + r*smem_stride; a non-aligned stride would target the wrong
+    // block).
     wire [LMEM_LOG:0] stride = kmu_req.aligned_lmem_size;
-    wire is_first_of_cluster = eff_is_first;
+    wire is_first_of_cluster = kmu_is_first;
 
     // Occupancy bound as a thermometer, a kernel constant the KMU computes once
     // and every launch beat carries: usable_therm[m-1] is set iff m slots fit.
@@ -491,9 +497,9 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
 
     // `data` is a launch descriptor only while `valid` is high: the launch buffers
     // reset the valid bit alone, so an idle beat carries arbitrary bits.
-    `RUNTIME_ASSERT(~kmu_bus_if.valid || (stride == 0) || (PROD_W'(stride) <= PROD_W'(LMEM_SIZE)),
+    `RUNTIME_ASSERT(~kmu_bus_if.valid || payload_beat || (stride == 0) || (PROD_W'(stride) <= PROD_W'(LMEM_SIZE)),
         ("%t: %s CTA shared-memory footprint %0d exceeds the %0d-byte capacity; the CTA overruns its slot", $time, INSTANCE_ID, stride, LMEM_SIZE))
-    `RUNTIME_ASSERT(~kmu_bus_if.valid || (usable_therm == lmem_slots_fit(stride)),
+    `RUNTIME_ASSERT(~kmu_bus_if.valid || payload_beat || (usable_therm == lmem_slots_fit(stride)),
         ("%t: %s slot map %b does not match the %0d-byte CTA footprint", $time, INSTANCE_ID, usable_therm, stride))
 
     // A cluster member's slot base is either the round-robin tail or slot 0: the
@@ -514,7 +520,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // than co-residency degenerates to a clamp.
     wire [NUM_CTA_SLOTS-1:0] cluster_therm;
     for (genvar j = 0; j < NUM_CTA_SLOTS; ++j) begin : g_cluster_therm
-        assign cluster_therm[j] = (j == 0) || (eff_cluster_size > (NW_WIDTH+1)'(j));
+        assign cluster_therm[j] = (j == 0) || (kmu_cluster_size > (NW_WIDTH+1)'(j));
     end
     wire [NUM_CTA_SLOTS-1:0] window_ones = cluster_therm & usable_therm;
     wire window_fits_tail = ((cluster_therm & ~tail_room[NUM_CTA_SLOTS-1:0]) == '0);
@@ -524,9 +530,9 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // The tail is a multiple of the last window's size, so a window of another
     // size, or one after a clamped window, restarts at slot 0: every window
     // stays aligned to its size across launches.
-    wire win_k_new   = (eff_cluster_size != win_k_r);
+    wire win_k_new   = (kmu_cluster_size != win_k_r);
     wire win_clamped = ((cluster_therm & ~usable_therm) != '0)
-                    || (eff_cluster_size > (NW_WIDTH+1)'(NUM_CTA_SLOTS));
+                    || (kmu_cluster_size > (NW_WIDTH+1)'(NUM_CTA_SLOTS));
     wire tail_usable = tail_room[0];
     wire base_zero   = is_first_of_cluster ? (~window_fits_tail | win_k_new) : ~tail_usable;
 
@@ -544,7 +550,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         .valid_out (free_any)
     );
 
-    wire is_single = (eff_cluster_size <= (NW_WIDTH+1)'(1));
+    wire is_single = (kmu_cluster_size <= (NW_WIDTH+1)'(1));
     wire [CS_BITS-1:0] base_slot = is_single ? free_slot
                                  : (base_zero ? CS_BITS'(0) : tail_r);
 
@@ -556,7 +562,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
 
     // Occupancy updates: an admitted CTA sets its slot, a finished one clears
     // its own; the two never meet, as an admitted slot was free.
-    wire [NUM_CTA_SLOTS-1:0] slot_set   = kmu_bus_if_fire ? base_onehot : '0;
+    wire [NUM_CTA_SLOTS-1:0] slot_set   = hdr_fire ? base_onehot : '0;
     wire [NUM_CTA_SLOTS-1:0] slot_clear = NUM_CTA_SLOTS'(cta_done) << done_slot_r_dly;
 
     // Round-robin advance: next slot wraps to 0 at the usable count.
@@ -577,21 +583,32 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // starts at a multiple of it; and an admitted slot lies within the current
     // kernel's capacity (slot 0 is always granted).
     `RUNTIME_ASSERT(~(kmu_bus_if_fire && (state == IDLE) && !is_single && is_first_of_cluster)
-                 || ((32'(base_slot) % 32'(eff_cluster_size)) == 0),
-        ("%t: %s cluster window at slot %0d is not aligned to its size %0d", $time, INSTANCE_ID, base_slot, eff_cluster_size))
+                 || ((32'(base_slot) % 32'(kmu_cluster_size)) == 0),
+        ("%t: %s cluster window at slot %0d is not aligned to its size %0d", $time, INSTANCE_ID, base_slot, kmu_cluster_size))
     `RUNTIME_ASSERT(~(kmu_bus_if_fire && (state == IDLE)) || (base_slot == '0) || (stride == 0)
                  || ((32'(base_slot) + 32'd1) * 32'(stride) <= 32'(LMEM_SIZE)),
         ("%t: %s slot %0d is outside the capacity for a %0d-byte CTA", $time, INSTANCE_ID, base_slot, stride))
-    // A fragment launch's stamps land in the warp record TID_STAGES cycles after the
-    // warp fires (the thread-index ripple), but frag_stamps_r is a single bank. So a
-    // new launch must not overwrite it while an earlier fragment warp is still in that
-    // pipeline, or the earlier warp's record is written from the later launch's stamps
-    // (frag_inflight, below). The window is TID_STAGES deep, which grows with the warp
-    // width -- invisible at 4 threads, and a fragment-dropping race by 16. Holding the
-    // header off costs a launch bubble; pipelining the stamps instead would cost
-    // NUM_THREADS x LANE_LAUNCH_BITS per stage -- the whole record replicated.
-    assign kmu_bus_if.ready = (state == IDLE) && admit_ok && !rem_warps_write_r
-                           && !frag_inflight;
+    // A launch's lane payload lands in the warp record TID_STAGES cycles after the
+    // warp fires (the thread-index ripple), but payload_r is a single bank. So a
+    // payload beat must not overwrite it while an earlier payload warp is still in
+    // that pipeline, or the earlier warp's record is written from the later
+    // launch's words. The header is held off for that window, as is every header
+    // (its payload kind not decoded into the ready path), so the payload beat that
+    // follows is always taken and its warp fires the cycle after the header;
+    // pipelining the words instead would cost NUM_THREADS x LANE_LAUNCH_BITS per
+    // stage.
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    assign kmu_bus_if.ready = ((state == IDLE) && admit_ok && !rem_warps_write_r && !payload_inflight)
+                           || payload_beat;
+`else
+    assign kmu_bus_if.ready = (state == IDLE) && admit_ok && !rem_warps_write_r;
+    `UNUSED_VAR (payload_inflight)
+`endif
+    // A payload launch is one warp: its words are one warp's lanes.
+    `RUNTIME_ASSERT(~(hdr_fire && kmu_has_payload) || (kmu_num_warps == (NW_WIDTH+1)'(1)),
+        ("%t: %s a launch with a lane payload spans %0d warps", $time, INSTANCE_ID, kmu_num_warps))
+    `RUNTIME_ASSERT(~(kmu_bus_if_fire && payload_beat) || !payload_inflight,
+        ("%t: %s a payload beat overwrites the words of a warp still in the thread-index pipeline", $time, INSTANCE_ID))
 
     // -------------------------------------------------------------------------
     // BRAM access
@@ -694,21 +711,21 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
                         warp_PC      <= kmu_req.PC;
                         entry_r      <= kmu_req.entry;
                         block_idx_r  <= kmu_block_idx;
-                        block_dim_r  <= kmu_req.args.compute.block_dim;
+                        block_dim_r  <= kmu_req.args.block_dim;
                         for (integer d = 0; d < 2; ++d) begin
-                            block_last_r[d] <= CTA_TID_WIDTH'(kmu_req.args.compute.block_dim[d] - (CTA_TID_WIDTH+1)'(1));
+                            block_last_r[d] <= CTA_TID_WIDTH'(kmu_req.args.block_dim[d] - (CTA_TID_WIDTH+1)'(1));
                         end
                         grid_dim_r   <= kmu_grid_dim;
                         param_r      <= kmu_req.param;
-                        block_size_r <= eff_block_size;
-                        warp_step_r  <= kmu_req.args.compute.warp_step;
-                        cluster_size_r <= eff_cluster_size;
+                        block_size_r <= kmu_block_size;
+                        warp_step_r  <= kmu_req.args.warp_step;
+                        cluster_size_r <= kmu_cluster_size;
                         cta_rank_r   <= '0;
-                        group_step_r <= (NUM_LANES == 1) ? kmu_req.args.compute.warp_step : group_step_r;
+                        group_step_r <= (NUM_LANES == 1) ? kmu_req.args.warp_step : group_step_r;
                         // A new block shape rebuilds the window constants before launching.
                         if (shape_new) begin
-                            shape_step_r <= kmu_req.args.compute.warp_step;
-                            shape_dim_r  <= kmu_req.args.compute.block_dim;
+                            shape_step_r <= kmu_req.args.warp_step;
+                            shape_dim_r  <= kmu_req.args.block_dim;
                             init_cnt_r   <= LCNT_WIDTH'(1);
                             init_acc_r   <= '0;
                         end
@@ -723,7 +740,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
                         if (!is_single) begin
                             tail_r <= (`VX_CFG_NUM_WARPS > 1) ? next_tail : CS_BITS'(0);
                             if (is_first_of_cluster) begin
-                                win_k_r <= win_clamped ? '0 : eff_cluster_size;
+                                win_k_r <= win_clamped ? '0 : kmu_cluster_size;
                             end
                         end
                         cur_slot_r <= base_slot;
@@ -795,7 +812,11 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // and cta_param.
     cta_csrs_t cta_csrs;
 
-    assign launch_en = (state == DISPATCH) && !init_busy;
+    // A payload launch's warp fires in the cycle its payload beat is accepted:
+    // the words land in payload_r with it, and the record reads them TID_STAGES
+    // cycles later.
+    assign launch_en = (state == DISPATCH) && !init_busy
+                    && (!payload_beat || kmu_bus_if.valid);
 
     assign cta_fire  = warp_fire_r;
     assign cta_wid   = warp_id_r;
@@ -808,7 +829,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     always @(posedge clk) begin
         if (reset) begin
             cta_size_r <= '0;
-        end else if (kmu_bus_if_fire) begin
+        end else if (hdr_fire) begin
             cta_size_r <= (NW_WIDTH+1)'(kmu_num_warps);
         end
     end
@@ -825,7 +846,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
                                | `VX_CFG_MEM_ADDR_WIDTH'(cur_lmem_base_r);
     assign cta_csrs.cluster_size = 32'(cluster_size_r);
 
-    // The accept cycle (kmu_bus_if_fire) is covered by the issuer of the launch,
+    // The accept cycle (hdr_fire) is covered by the issuer of the launch,
     // the socket, so busy has no path from this unit's inputs. Without it, a
     // registered busy aggregation would leave a 1-cycle device-busy gap on the
     // final CTA, which the host's edge-sensitive idle-wait latches as premature
@@ -873,7 +894,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
 
     typedef logic [`VX_CFG_NUM_THREADS-1:0][2:0][CTA_TID_WIDTH-1:0] cta_tid_arr_t;
 
-    wire [NUM_LANES-1:0] lane_frag_inflight;
+    wire [NUM_LANES-1:0] lane_payload_inflight;
 
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_lanes
         cta_tid_arr_t                          tidp_tid [TID_STAGES+1];
@@ -932,34 +953,30 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             assign tidp_last_y[s] = last_y_r;
         end
 
-        wire is_frag_warp;
-    `ifdef VX_CFG_EXT_RASTER_ENABLE
-        // Which in-flight warps came from a fragment launch. One bit per stage rather
-        // than the stamps themselves: the write side needs to know WHICH view of the
-        // lane record to land, and the header side needs to know whether frag_stamps_r
-        // is still owed to someone. Shaped exactly like tidp_valid -- stage 0
-        // combinational, the rest registered -- so the bit and the warp it describes
+        wire is_payload_warp;
+    `ifdef KMU_LANE_PAYLOAD_ENABLE
+        // Which in-flight warps came from a payload launch: one bit per stage,
+        // shaped exactly like tidp_valid, so the bit and the warp it describes
         // stay in step.
-        wire [TID_STAGES:0] tidp_frag;
-        assign tidp_frag[0] = warp_fire_r[l] && is_frag_r;
-        for (genvar s = 1; s <= TID_STAGES; ++s) begin : g_frag_pipe
-            reg f_r;
+        wire [TID_STAGES:0] tidp_payload;
+        assign tidp_payload[0] = warp_fire_r[l] && has_payload_r;
+        for (genvar s = 1; s <= TID_STAGES; ++s) begin : g_payload_pipe
+            reg p_r;
             always @(posedge clk) begin
                 if (reset) begin
-                    f_r <= 1'b0;
+                    p_r <= 1'b0;
                 end else begin
-                    f_r <= tidp_frag[s-1];
+                    p_r <= tidp_payload[s-1];
                 end
             end
-            assign tidp_frag[s] = f_r;
+            assign tidp_payload[s] = p_r;
         end
-        assign lane_frag_inflight[l] = |tidp_frag;
-        assign is_frag_warp = tidp_frag[TID_STAGES];
+        assign lane_payload_inflight[l] = |tidp_payload;
+        assign is_payload_warp = tidp_payload[TID_STAGES];
     `else
-        assign lane_frag_inflight[l] = 1'b0;
-        assign is_frag_warp = 1'b0;
-        // its only consumer (the lane-launch view mux) is RASTER-only
-        `UNUSED_VAR (is_frag_warp)
+        assign lane_payload_inflight[l] = 1'b0;
+        assign is_payload_warp = 1'b0;
+        `UNUSED_VAR (is_payload_warp)
     `endif
 
         // last_x/last_y are consumed only by stages still rippling; the final
@@ -970,19 +987,17 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         cta_warp_t cta_warp_wdata;
         assign cta_warp_wdata.cta_rank = tidp_rank[TID_STAGES];
 
-        // The lane record is an overlay: a fragment launch lands its stamp slice, and a
-        // compute launch lands the expanded thread index. Which of the two applies is a
+        // The lane record is an overlay: a payload launch lands its lane words, and
+        // any other launch the expanded thread index. Which of the two applies is a
         // property of the WARP being written, not of whatever launch the header stage
         // happens to be holding now, so it rides the pipeline with it.
         for (genvar i = 0; i < `VX_CFG_NUM_THREADS; ++i) begin : g_lane_launch
-            cta_lane_t lane_compute;
-            assign lane_compute = LANE_LAUNCH_BITS'(tidp_tid[TID_STAGES][i]);
-        `ifdef VX_CFG_EXT_RASTER_ENABLE
-            cta_lane_t lane_fragment;
-            assign lane_fragment = LANE_LAUNCH_BITS'(frag_stamps_sel[i]);
-            assign cta_warp_wdata.lane_launch[i] = is_frag_warp ? lane_fragment : lane_compute;
+            cta_lane_t lane_tid;
+            assign lane_tid = LANE_LAUNCH_BITS'(tidp_tid[TID_STAGES][i]);
+        `ifdef KMU_LANE_PAYLOAD_ENABLE
+            assign cta_warp_wdata.lane_launch[i] = is_payload_warp ? payload_sel[i] : lane_tid;
         `else
-            assign cta_warp_wdata.lane_launch[i] = lane_compute;
+            assign cta_warp_wdata.lane_launch[i] = lane_tid;
         `endif
         end
 
@@ -994,14 +1009,16 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
         assign cta_lane_bcast[l].id_cta     = cta_csrs.cta_id;
     end
 
-`ifdef VX_CFG_EXT_RASTER_ENABLE
-    assign frag_inflight   = |lane_frag_inflight;
-    assign frag_stamps_sel = frag_stamps_r;
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    assign payload_inflight = |lane_payload_inflight;
+    for (genvar i = 0; i < `VX_CFG_NUM_THREADS; ++i) begin : g_payload_sel
+        assign payload_sel[i] = LANE_LAUNCH_BITS'(payload_r[i]);
+    end
 `else
-    assign frag_inflight   = 1'b0;
-    assign frag_stamps_sel = '0;
-    `UNUSED_VAR (lane_frag_inflight)
-    `UNUSED_VAR (frag_stamps_sel)
+    assign payload_inflight = 1'b0;
+    assign payload_sel      = '0;
+    `UNUSED_VAR (lane_payload_inflight)
+    `UNUSED_VAR (payload_sel)
 `endif
 
     assign cta_ctx_write = fire_any_r;
@@ -1035,7 +1052,7 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     always @(posedge clk) begin
         // CTA accepted from KMU. cta_id is the dispatcher slot (= VX_CSR_CTA_ID
         // value seen by the kernel).
-        if (kmu_bus_if_fire) begin
+        if (hdr_fire) begin
             `TRACE(1, ("%t: %s kmu-accept: cta_id=%0d, PC=0x%0h, param=0x%0h, stride=%0d, num_warps=%0d, usable_slots=%0d\n",
                 $time, INSTANCE_ID, base_slot, to_fullPC(kmu_req.PC),
                 kmu_req.param,

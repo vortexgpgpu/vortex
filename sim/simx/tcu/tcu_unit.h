@@ -38,6 +38,7 @@
 namespace vortex {
 
 class Core;
+class Scheduler;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -59,7 +60,7 @@ private:
 
 ///////////////////////////////////////////////////////////////////////////////
 
-class TcuUnit : public FuncUnit<VX_CFG_NUM_TCU_BLOCKS> {
+class TcuUnit : public FuncUnit<TcuUnit, VX_CFG_NUM_TCU_BLOCKS> {
 public:
   using Ptr = std::shared_ptr<TcuUnit>;
 
@@ -80,20 +81,20 @@ public:
 		}
 	};
 
-  TcuUnit(const SimContext &ctx, const char* name, Core* core);
+  TcuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched);
   virtual ~TcuUnit();
 
 #ifdef TCU_META_ENABLE
   // Metadata AGU ports (TCU_AGU_PORTS): TCU_LD issues load requests through
   // the LSU client ports; response fragments return here and accumulate into
   // the metadata SRAM.
-  std::vector<SimChannel<LsuReq>> agu_req_out;
-  std::vector<SimChannel<LsuRsp>> agu_rsp_in;
+  SimPortOutArray<LsuReq> agu_req_out;
+  SimPortInArray<LsuRsp> agu_rsp_in;
 #endif
 
   // Per block: the cycles its lane-gather buffer refuses a result (its ready
   // is a register, sent the cycle before).
-  std::vector<SimChannel<uint64_t>> result_stall_in;
+  SimPortInArray<uint64_t> result_stall_in;
 
 	void wmma(uint32_t wid,
 	          uint32_t fmt_s,
@@ -101,10 +102,10 @@ public:
 	          uint32_t step_m,
 	          uint32_t step_n,
 	          uint32_t step_k,
-	          const std::vector<reg_data_t>& rs1_data,
-	          const std::vector<reg_data_t>& rs2_data,
-	          const std::vector<reg_data_t>& rs3_data,
-	          std::vector<reg_data_t>& rd_data,
+	          const RegDataVec& rs1_data,
+	          const RegDataVec& rs2_data,
+	          const RegDataVec& rs3_data,
+	          RegDataVec& rd_data,
 	          bool is_sparse);
 
 	void wgmma(uint32_t wid,
@@ -115,10 +116,10 @@ public:
 	           uint32_t step_k,
 	           uint32_t a_desc,
 	           uint32_t b_desc,
-	           const std::vector<reg_data_t>& rs1_data,
-	           const std::vector<reg_data_t>& rs2_data,
-	           const std::vector<reg_data_t>& rs3_data,
-	           std::vector<reg_data_t>& rd_data,
+	           const RegDataVec& rs1_data,
+	           const RegDataVec& rs2_data,
+	           const RegDataVec& rs3_data,
+	           RegDataVec& rd_data,
 	           bool is_sparse,
 	           uint32_t cd_nregs,
 	           uint32_t is_a_smem,
@@ -131,9 +132,9 @@ public:
 
 	const PerfStats& perf_stats() const;
 
-protected:
-  void on_reset() override;
-  void on_tick() override;
+  void on_reset();
+  void on_tick();
+  // The Core reports a full result queue every cycle it stays full.
 
 private:
 	class Impl;

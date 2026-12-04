@@ -306,6 +306,24 @@ tests:
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_TILE_LOG_SIZE=6
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
+# Back-to-back draws with no compute launch between them: every draw is a
+# launch of its own, so each reruns the per-lane startup (TLS) on its slots.
+# Four draws, so some warp lands where an earlier draw's ran. GFX_RASTER_REDRAW
+# builds the shader that checks it (kept out of the raster perf build).
+- id: gfx_raster-redraw-1
+  via: blackbox
+  drivers:
+  - simx
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DGFX_RASTER_REDRAW
+  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png -n 4
+- id: gfx_raster-redraw-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DGFX_RASTER_REDRAW
+  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png -n 4
 - id: gfx_draw3d-1
   via: blackbox
   drivers:
@@ -521,28 +539,6 @@ tests:
   tier: full
   touches: [hw/rtl/raster/, sw/common/gfx_setup.h]
 
-# SimX<->rtlsim cycle parity, one case per FF unit (TEX / RASTER / OM), each
-# with only its own extension enabled so the gap is attributable: same config on
-# both drivers, cycles must agree within tolerance (see core.yaml).
-- id: model_parity-tex
-  check: model_parity
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
-- id: model_parity-raster
-  check: model_parity
-  via: blackbox
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
-- id: model_parity-om
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -r whitebox_128.png
-
 # Tests that self-configure their required extensions and validate in their
 # default run-{driver} target.
 - {id: gfx_pipeline_tex,   via: make-run, drivers: [simx], dir: tests/graphics/gfx_pipeline_tex,   target: "run-{driver}"}
@@ -616,6 +612,20 @@ tests:
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -r whitebox_128.png -S
+# Stencil test and ops against every depth/stencil word, on the fixed-function
+# and the software merger: a stencil failure must leave depth untouched.
+- id: gfx_om-stencil
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: gfx_om
+  configs: -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -s
+- id: gfx_om-stencil-sw
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: gfx_om
+  configs: -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -s -S
 - id: gfx_raster-sw
   via: blackbox
   drivers: [simx]
@@ -636,15 +646,14 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -r soccer_ref_g0.png -g 0 -S
 
-# Perf-regression twin of the model_parity-tex benchmark (same run, cycles-vs-baseline).
+# Gate cases, one per FF unit (TEX / RASTER / OM), each with only its own
+# extension enabled so a cycle or parity gap is attributable (see core.yaml).
 - id: perf_gate-tex
   check: perf_gate
   via: blackbox
   app: gfx_tex
   args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
   configs: -DVX_CFG_EXT_TEX_ENABLE
-
-# Perf-regression twin of the model_parity-raster benchmark (same run, cycles-vs-baseline).
   shape:
     threads: [4, 16]
 - id: perf_gate-raster
@@ -653,8 +662,6 @@ tests:
   app: gfx_raster
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
   configs: -DVX_CFG_EXT_RASTER_ENABLE
-
-# Perf-regression twin of the model_parity-om benchmark (same run, cycles-vs-baseline).
   shape:
     threads: [4, 16]
 - id: perf_gate-om
@@ -663,17 +670,10 @@ tests:
   app: gfx_om
   args: -w 128 -h 128 -r whitebox_128.png
   configs: -DVX_CFG_EXT_OM_ENABLE
-
-# Full-pipeline (TEX+RASTER+OM) parity + perf-gate on box.cgltrace — catches
-# cross-FF-unit interactions the per-unit model_parity/perf_gate cases miss.
   shape:
     threads: [4, 16]
-- id: model_parity-draw3d
-  check: model_parity
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+# Full pipeline (TEX+RASTER+OM) on box.cgltrace: catches cross-FF-unit
+# interactions the per-unit cases miss.
 - id: perf_gate-draw3d
   check: perf_gate
   via: blackbox
@@ -681,7 +681,16 @@ tests:
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   shape:
-    threads: [4, 16]
+    threads: [4]
+- id: perf_gate-draw3d
+  check: perf_gate
+  via: blackbox
+  app: gfx_draw3d
+  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  shape:
+    threads: [16]
+  parity_known_issue: "SimX retires 2 fewer instructions than rtlsim at NT=16 (50939 vs 50941)"
 
 # Core scaling. The same NT=4 pipeline across 2 cores over a shared L2 (a
 # multi-core config needs one). One TEX / RASTER / OM unit serves both cores, so

@@ -273,8 +273,11 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_CTX-1:0][RTU_CB_TYPE_BITS-1:0] cbtype_q;
     reg [NUM_CTX-1:0]                       objv_q;    // candidate came from inside a BLAS
     reg [NUM_CTX-1:0]                       attr_q;
-    reg [NUM_CTX-1:0][RTU_STACK_BITS-1:0]   sp_q_arr;
-    reg [NUM_CTX-1:0][LVLW-1:0]             lvl_q_arr;
+    wire                                    sp_wr;
+    wire [RTU_STACK_BITS-1:0]               sp_wdata;
+    wire [RTU_STACK_BITS-1:0]               sp_s1_rdata;
+    wire                                    lvl_wr;
+    wire [LVLW-1:0]                         lvl_wdata;
     reg [NUM_CTX-1:0][LB-1:0]               f_slot_q;
     reg [NUM_CTX-1:0][RTU_CB_ACTION_BITS-1:0] act_q;
 
@@ -484,6 +487,41 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     wire [PATHW-1:0]    path_wdata;
     wire [PATHW-1:0]    path_rdata;
     if (!FLAT) begin : g_stack
+        wire [RTU_STACK_BITS-1:0] sp_g1_rdata;
+        wire [LVLW-1:0]           lvl_g1_rdata;
+
+        VX_dp_ram #(
+            .DATAW  (RTU_STACK_BITS),
+            .SIZE   (NUM_CTX),
+            .LUTRAM (1)
+        ) sp_g1_ram (
+            .clk   (clk),
+            .reset (reset),
+            .read  (1'b1),
+            .write (sp_wr),
+            .wren  (1'b1),
+            .waddr (sel_q),
+            .wdata (sp_wdata),
+            .raddr (g1_idx),
+            .rdata (sp_g1_rdata)
+        );
+
+        VX_dp_ram #(
+            .DATAW  (LVLW),
+            .SIZE   (NUM_CTX),
+            .LUTRAM (1)
+        ) lvl_g1_ram (
+            .clk   (clk),
+            .reset (reset),
+            .read  (1'b1),
+            .write (lvl_wr),
+            .wren  (1'b1),
+            .waddr (sel_q),
+            .wdata (lvl_wdata),
+            .raddr (g1_idx),
+            .rdata (lvl_g1_rdata)
+        );
+
         VX_dp_ram #(
             .DATAW    (STK_ENTW),
             .SIZE     (NUM_CTX << STK_IDXW),
@@ -497,7 +535,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             .wren  (1'b1),
             .waddr ({sel_q, sp_q[STK_IDXW-1:0]}),
             .wdata (stk_wdata),
-            .raddr ({g1_idx, STK_IDXW'(sp_q_arr[g1_idx] - RTU_STACK_BITS'(1))}),
+            .raddr ({g1_idx, STK_IDXW'(sp_g1_rdata - RTU_STACK_BITS'(1))}),
             .rdata (stk_rdata)
         );
         // the rank recorded at each level of the current path
@@ -514,24 +552,24 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             .wren  (1'b1),
             .waddr ({sel_q, path_wlvl}),
             .wdata (path_wdata),
-            .raddr ({g1_idx, LVLW'(lvl_q_arr[g1_idx] + LVLW'(1))}),
+            .raddr ({g1_idx, LVLW'(lvl_g1_rdata + LVLW'(1))}),
             .rdata (path_rdata)
         );
     end else begin : g_no_stack
         assign stk_rdata  = '0;
         assign path_rdata = '0;
-        `UNUSED_VAR ({stk_wr, stk_wdata, sp_q_arr, path_wr, path_wlvl, path_wdata, lvl_q_arr})
+        `UNUSED_VAR ({stk_wr, stk_wdata, path_wr, path_wlvl, path_wdata, lvl_wr, lvl_wdata})
     end
 
-    reg [COLL_SIZE-1:0]                     coll_busy;
-    reg [COLL_SIZE-1:0]                     coll_proc;
-    reg [COLL_SIZE-1:0][CTX_TAG_W-1:0]      coll_ctx;
-    reg [COLL_SIZE-1:0][RTU_CHILD_BITS-1:0] coll_cnt;
-    reg [COLL_SIZE-1:0][RTU_CHILD_BITS-1:0] coll_last;
-    reg [COLL_SIZE-1:0][RTU_CHILD_BITS-1:0] coll_ordcnt;
-    reg [COLL_SIZE-1:0][NODE_W-1:0][31:0]   coll_ordoff;
-    reg [COLL_SIZE-1:0][NODE_W-1:0][31:0]   coll_ordt;
-    reg [COLL_SIZE-1:0]                     coll_prochit;
+    wire [COLL_SIZE-1:0]                     coll_busy;
+    wire [COLL_SIZE-1:0]                     coll_proc;
+    reg  [COLL_SIZE-1:0][CTX_TAG_W-1:0]      coll_ctx;
+    wire [COLL_SIZE-1:0][RTU_CHILD_BITS-1:0] coll_cnt;
+    reg  [COLL_SIZE-1:0][RTU_CHILD_BITS-1:0] coll_last;
+    wire [COLL_SIZE-1:0][RTU_CHILD_BITS-1:0] coll_ordcnt;
+    wire [COLL_SIZE-1:0][NODE_W-1:0][31:0]   coll_ordoff;
+    wire [COLL_SIZE-1:0][NODE_W-1:0][31:0]   coll_ordt;
+    wire [COLL_SIZE-1:0]                     coll_prochit;
 
     wire [31:0] cand_ki_al = cs_word.in_blas ? cs_word.inst_id : 32'd0;
     wire        key_gt_floor_al = {cand_ki_al, cs_word.cur_off} > {cs_word.floor_ki, cs_word.floor_ko};
@@ -591,7 +629,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 // either walk starts at the scene base (the template's cur_off is 0)
                 structaddr_q <= slot_scene[s1_slot]
                               + ((s1_fresh || s1_rewalk) ? ADDRW'(0) : ADDRW'(cs_word.cur_off));
-                sp_q         <= sp_q_arr[s1_sel];
+                sp_q         <= sp_s1_rdata;
                 flags_q      <= slot_flags[s1_slot];
                 cull_q       <= slot_cull[s1_slot];
                 {trihit_q, triback_q, trit_q, triu_q, triv_q} <= trires_rdata;
@@ -1997,6 +2035,29 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
 
     assign rdy_next = (rdy_set & ~g1_onehot) | rdy_wake_mask;
 
+    // per-context stack pointer and path level, written on each EXEC outcome
+    wire sp_rst = fresh_q || rewalk_q || sp_clr;
+    assign sp_wr     = ~reset && x_valid && (sp_rst || sp_inc || sp_dec);
+    assign sp_wdata  = sp_rst ? '0 : (sp_inc ? (sp_q + RTU_STACK_BITS'(1)) : (sp_q - RTU_STACK_BITS'(1)));
+    assign lvl_wr    = ~reset && x_valid;
+    assign lvl_wdata = word_n.lvl;
+
+    VX_dp_ram #(
+        .DATAW  (RTU_STACK_BITS),
+        .SIZE   (NUM_CTX),
+        .LUTRAM (1)
+    ) sp_s1_ram (
+        .clk   (clk),
+        .reset (reset),
+        .read  (1'b1),
+        .write (sp_wr),
+        .wren  (1'b1),
+        .waddr (sel_q),
+        .wdata (sp_wdata),
+        .raddr (s1_sel),
+        .rdata (sp_s1_rdata)
+    );
+
     integer k;
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -2053,14 +2114,6 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 end
                 if (exec_hit_set) begin
                     hit_q[sel_q] <= 1'b1;
-                end
-                lvl_q_arr[sel_q] <= word_n.lvl;
-                if (fresh_q || rewalk_q || sp_clr) begin
-                    sp_q_arr[sel_q] <= '0;
-                end else if (sp_inc) begin
-                    sp_q_arr[sel_q] <= sp_q + RTU_STACK_BITS'(1);
-                end else if (sp_dec) begin
-                    sp_q_arr[sel_q] <= sp_q - RTU_STACK_BITS'(1);
                 end
                 if (mem_fire) begin
                     f_slot_q[sel_q] <= mem_fslot;
@@ -2190,74 +2243,31 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         end
     end
 
-    // Each row decodes its own write enables and insertion slot, so the
-    // ordering write is one mux per entry. The admit bits are a prefix of ones
-    // (the list is sorted ascending and the count mask is a prefix), so the
-    // insertion slot is the first zero: a neighbouring-bit decode.
+    // Allocation and release name one row by index; each row owns its update.
     for (genvar c = 0; c < COLL_SIZE; ++c) begin : g_coll_upd
-        wire alloc_c = x_valid && coll_alloc_r && (coll_alloc_idx == COLL_IDW'(c));
-        wire free_c  = x_valid && coll_free_r && (word_x.coll_id == COLL_IDW'(c));
-        wire box_c   = box_valid_out && box_coll_hot[c];
-        wire proc_c  = box_c && coll_proc[c];
-        wire tree_c  = box_c && ~coll_proc[c];
-        wire ins_c   = tree_c && coll_pushable;
-
-        always_ff @(posedge clk) begin
-            if (reset) begin
-                coll_busy[c] <= 1'b0;
-            end else begin
-                if (free_c) begin
-                    coll_busy[c] <= 1'b0;
-                end else if (alloc_c) begin
-                    coll_busy[c] <= 1'b1;
-                end
-                if (alloc_c) begin
-                    coll_proc[c] <= box_raw_r;
-                end
-                if (tree_c) begin
-                    coll_cnt[c] <= coll_cnt[c] + RTU_CHILD_BITS'(1);
-                end else if (alloc_c) begin
-                    coll_cnt[c] <= '0;
-                end
-                if (ins_c) begin
-                    coll_ordcnt[c] <= coll_ordcnt[c] + RTU_CHILD_BITS'(1);
-                end else if (alloc_c) begin
-                    coll_ordcnt[c] <= '0;
-                end
-                if (proc_c) begin
-                    coll_prochit[c] <= box_hit;
-                end
-            end
-        end
-
-        wire [NODE_W-1:0] ins_le;
-        for (genvar oc = 0; oc < NODE_W; ++oc) begin : g_le
-            assign ins_le[oc] = (RTU_CHILD_BITS'(oc) < coll_ordcnt[c]) && ins_t_le[oc];
-        end
-
-        // a procedural box stores its t in slot 0
-        for (genvar oc = 0; oc < NODE_W; ++oc) begin : g_slot
-            localparam PREV = (oc != 0) ? (oc - 1) : 0;
-            wire ins_here  = ~ins_le[oc] && ((oc == 0) || ins_le[PREV]);
-            wire ins_shift = (oc != 0) && ~ins_le[PREV];
-            wire set_t   = ((oc == 0) && proc_c) || (ins_c && ins_here);
-            wire set_off = ins_c && ins_here;
-            wire shift_c = ins_c && ins_shift;
-            always_ff @(posedge clk) begin
-                if (~reset) begin
-                    if (set_t) begin
-                        coll_ordt[c][oc] <= box_t_near;
-                    end else if (shift_c) begin
-                        coll_ordt[c][oc] <= coll_ordt[c][PREV];
-                    end
-                    if (set_off) begin
-                        coll_ordoff[c][oc] <= box_childoff;
-                    end else if (shift_c) begin
-                        coll_ordoff[c][oc] <= coll_ordoff[c][PREV];
-                    end
-                end
-            end
-        end
+        VX_rtu_coll_entry #(
+            .NODE_W (NODE_W)
+        ) coll_entry (
+            .clk          (clk),
+            .reset        (reset),
+            .alloc        (x_valid && coll_alloc_r && (coll_alloc_idx == COLL_IDW'(c))),
+            .alloc_proc   (box_raw_r),
+            .free         (x_valid && coll_free_r && (word_x.coll_id == COLL_IDW'(c))),
+            .box_valid    (box_valid_out),
+            .box_sel      (box_coll_hot[c]),
+            .box_hit      (box_hit),
+            .box_pushable (coll_pushable),
+            .box_t_near   (box_t_near),
+            .box_childoff (box_childoff),
+            .ins_t_le     (ins_t_le),
+            .busy         (coll_busy[c]),
+            .proc         (coll_proc[c]),
+            .cnt          (coll_cnt[c]),
+            .ordcnt       (coll_ordcnt[c]),
+            .prochit      (coll_prochit[c]),
+            .ordt         (coll_ordt[c]),
+            .ordoff       (coll_ordoff[c])
+        );
     end
 
     // ── barrier walker FSM ────────────────────────────────────────────

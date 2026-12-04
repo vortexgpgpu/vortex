@@ -28,6 +28,9 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     VX_warp_shared_if.master warp_shared_if,
     VX_result_if.master     result_if
 );
+
+    typedef result_if.header_t header_t;
+
     `UNUSED_SPARAM (INSTANCE_ID)
     `STATIC_ASSERT(`VX_CFG_NUM_THREADS <= `VX_CFG_XLEN, ("a thread mask must fit a register: NUM_THREADS=%0d", `VX_CFG_NUM_THREADS))
     localparam PID_BITS   = `CLOG2(`VX_CFG_NUM_THREADS / NUM_LANES);
@@ -177,12 +180,21 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
 
     // WSYNC: hold execute until this warp's pipeline is drained (alm_empty=1
     // means only WSYNC itself is pending — all prior instructions committed).
-    wire wsync_drain = execute_if.valid && is_wsync
-                    && !warp_ctl_if.warp_pending_alm_empty[wid_to_sfu_local(execute_if.data.header.wid)];
+    wire pending_alm_empty = warp_ctl_if.warp_pending_alm_empty[wid_to_sfu_local(execute_if.data.header.wid)];
+    wire wsync_drain = execute_if.valid && is_wsync && !pending_alm_empty;
 
-    // BAR (vx_barrier or vx_barrier_arrive) drains LSU before continuing.
-    wire lsu_sched_drained = (& warp_ctl_if.lsu_sched_empty) && warp_ctl_if.mmu_empty;
-    wire bar_drain = execute_if.valid && is_bar && !lsu_sched_drained;
+    // BAR (vx_barrier or vx_barrier_arrive) is a workgroup-scope memory barrier
+    // too: the warp's earlier instructions must have reached the LSU, and every
+    // request ahead of the barrier must have left the LSU blocks for the L1,
+    // and been taken by the local memory's engines, which keep a line's
+    // requests in order (lsu_store_empty covers both). Otherwise a store still
+    // in one LSU block's path, or waiting at its local-memory input, can lose
+    // arbitration to a load another block issues after the barrier.
+    wire mem_drained = pending_alm_empty
+                    && (& warp_ctl_if.lsu_sched_empty)
+                    && (& warp_ctl_if.lsu_store_empty)
+                    && warp_ctl_if.mmu_empty;
+    wire bar_drain = execute_if.valid && is_bar && !mem_drained;
 
     // Barriers, wspawn and warp retirement are core-wide requests to the shared
     // unit. Only a barrier arrive writes a result, the barrier phase, so it alone
@@ -286,7 +298,9 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
         end
     end
 
-    assign wsync_valid = wctl_valid && is_wsync;
+    // A barrier arrival waits only for its own drain, not for the barrier.
+    assign wsync_valid = wctl_valid && (is_wsync
+                                     || (is_bar && execute_if.data.op_args.wctl.is_bar_arrive));
 
     VX_pipe_register #(
         .DATAW (4 + NW_WIDTH + WCTL_WIDTH),
@@ -325,7 +339,7 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     wire bar_phase_r;
 
     VX_elastic_buffer #(
-        .DATAW ($bits(sfu_header_t) + DV_STACK_SIZEW + 1 + 1),
+        .DATAW ($bits(header_t) + DV_STACK_SIZEW + 1 + 1),
         .SIZE  (2)
     ) rsp_buf (
         .clk       (clk),

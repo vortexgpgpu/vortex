@@ -17,6 +17,7 @@
 #include <iostream>
 #include <iomanip>
 #include "types.h"
+#include <nan_box.h>
 
 using namespace vortex;
 
@@ -25,23 +26,8 @@ inline static constexpr uint32_t wid_to_opc_slot(uint32_t wid) {
   return (wid / VX_CFG_ISSUE_WIDTH) / VX_CFG_NUM_OPCS;
 }
 
-OpcUnit::OpcUnit(const SimContext &ctx, const char* name,
-                 uint32_t num_warp_slots, uint32_t num_threads)
-  : SimObject<OpcUnit>(ctx, name)
-  , Input(this)
-  , Output(this)
-  , num_threads_(num_threads) {
-  // The scoreboard's output skid buffer: two entries, the one being collected
-  // among them, with a registered ready.
-  Input.set_registered_ready(true);
-  regs_.reserve(num_warp_slots);
-  for (uint32_t i = 0; i < num_warp_slots; ++i) {
-    regs_.emplace_back(num_threads);
-  }
-  this->on_reset();
-}
-
-OpcUnit::~OpcUnit() {}
+OpcUnit::OpcUnit(uint32_t num_warp_slots)
+  : regs_(num_warp_slots) {}
 
 void OpcUnit::on_reset() {
   total_stalls_ = 0;
@@ -72,35 +58,16 @@ static uint32_t compute_bank_conflicts(const instr_trace_t* trace) {
   return most ? (most - 1) : 0;
 }
 
-void OpcUnit::on_tick() {
-  auto cur_cycle = SimPlatform::instance().cycles();
-
-  // forward held uop once its collection phase has elapsed
-  if (cur_trace_ != nullptr && cur_cycle >= release_cycle_) {
-    if (!Output.try_send(cur_trace_, 1))
-      return;
-    DT(3, this->name() << "-pipeline operands: " << *cur_trace_);
-    cur_trace_ = nullptr;
-  }
-
-  // accept next uop into the holding slot; it stays in the input buffer
-  // until its last operand read
-  if (cur_trace_ == nullptr && !Input.empty()) {
-    auto trace = Input.peek();
-    uint32_t stalls = compute_bank_conflicts(trace);
-    total_stalls_ += stalls;
-    cur_trace_ = trace;
-    consume_cycle_ = cur_cycle + stalls;
-    release_cycle_ = cur_cycle + 1 + stalls;
-    consumed_ = false;
-  }
-  if (cur_trace_ != nullptr && !consumed_ && cur_cycle >= consume_cycle_) {
-    Input.pop();
-    consumed_ = true;
-  }
+void OpcUnit::accept(instr_trace_t* trace, uint64_t cur_cycle) {
+  uint32_t stalls = compute_bank_conflicts(trace);
+  total_stalls_ += stalls;
+  cur_trace_ = trace;
+  consume_cycle_ = cur_cycle + stalls;
+  release_cycle_ = cur_cycle + 1 + stalls;
+  consumed_ = false;
 }
 
-void OpcUnit::read_src(std::vector<reg_data_t>& out,
+void OpcUnit::read_src(RegDataVec& out,
                        uint32_t wid,
                        uint32_t src_index,
                        const RegOpd& reg) const {
@@ -109,7 +76,7 @@ void OpcUnit::read_src(std::vector<reg_data_t>& out,
   switch (reg.type) {
   case RegType::Integer: {
     const auto& src = slot.ireg_file[reg.idx];
-    for (uint32_t t = 0; t < num_threads_; ++t) {
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       out[t].u = src[t];
     }
   } break;
@@ -135,7 +102,7 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
     return;
   uint32_t warp_slot = wid_to_opc_slot(wid);
   auto& rdest = trace->dst_reg;
-  auto num_threads = num_threads_;
+  constexpr uint32_t num_threads = VX_CFG_NUM_THREADS;
   // Bytesel: 0xFF (default) collapses to full overwrite. Partial-width writers
   // (packLD uops) supply a sub-mask so we OR-merge into the regfile slot.
   uint64_t mask = expand_bytesel64(trace->dst_bytesel);

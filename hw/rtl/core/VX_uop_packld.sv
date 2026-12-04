@@ -121,6 +121,7 @@ module VX_uop_packld import VX_gpu_pkg::*; (
 `endif
 
     ibuffer_t ibuf_r;
+    logic uop_continue;
     always_comb begin
         ibuf_r = ibuf_in;
         ibuf_r.op_args.lsu.pack = is_wide ? 2'b00 : ibuf_in.op_args.lsu.pack;
@@ -134,19 +135,21 @@ module VX_uop_packld import VX_gpu_pkg::*; (
         ibuf_r.rd  = ibuf_in.rd  | NUM_REGS_BITS'(wide_idx);
         ibuf_r.rs2 = ibuf_in.rs2 | NUM_REGS_BITS'(wide_idx);
     `endif
-        ibuf_r.bytesel = {byte_size, byte_off};
-        // every uop of a wide or fragment access but its last may yield the
-        // next issue cycle, so several warps' accesses interleave as their
-        // scalar loads do
+        ibuf_r.bytesel = BYTESEL_BITS'({byte_size, byte_off});
+        // every uop of a wide or fragment access but its last continues the
+        // sequence unlocked, so several warps' accesses interleave at issue as
+        // their scalar loads do
     `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
-        ibuf_r.issue_yield = (is_matrix && (uop_idx[2:0] != 3'(uop_count - 1)))
+        uop_continue = (is_matrix && (uop_idx[2:0] != 3'(uop_count - 1)))
     `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
-                          || (is_wide_word && (~idx2[0] || (ibuf_in.bytesel[0] && ~idx2[1])))
+                    || (is_wide_word && (~idx2[0] || (ibuf_in.bytesel[0] && ~idx2[1])))
     `endif
-                           ;
+                     ;
     `else
-        ibuf_r.issue_yield = is_wide_word && (~idx2[0] || (ibuf_in.bytesel[0] && ~idx2[1]));
+        uop_continue = is_wide_word && (~idx2[0] || (ibuf_in.bytesel[0] && ~idx2[1]));
     `endif
+        ibuf_r.fu_lock   = ~uop_continue;
+        ibuf_r.fu_unlock = ~uop_continue;
     end
     assign ibuf_out = ibuf_r;
 `else
@@ -161,7 +164,7 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     always_comb begin
         ibuf_r = ibuf_in;
         ibuf_r.op_args.lsu.offset = {10'd0, idx2};
-        ibuf_r.bytesel = {byte_size, byte_off};
+        ibuf_r.bytesel = BYTESEL_BITS'({byte_size, byte_off});
     end
     assign ibuf_out = ibuf_r;
 `endif

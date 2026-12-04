@@ -291,7 +291,7 @@ def lint_policy(policy):
         eid = check_entry("detectors", entry, DETECTOR_KINDS)
         if isinstance(entry, dict):
             for key, kind in (("names", "sv_names"), ("patterns", "decoder_ops"),
-                              ("keys", "version_pins")):
+                              ("patterns", "code_tokens"), ("keys", "version_pins")):
                 if entry.get("kind") == kind and not isinstance(entry.get(key), list):
                     errors.append("detectors {}: {} needs a {} list".format(eid, kind, key))
             if entry.get("kind") == "make_surface" and not isinstance(entry.get("groups"), dict):
@@ -938,6 +938,25 @@ def detect_decoder_ops(diff, rule):
             parts.append(_listing("decodes new", new - old))
         if old - new:
             parts.append(_listing("no longer decodes", old - new))
+        if parts:
+            found.append({"path": c.path, "detail": "; ".join(parts)})
+    return found
+
+
+@detector("code_tokens")
+def detect_code_tokens(diff, rule):
+    """A construct (a regex token in the code, not its comments) added or removed."""
+    found = []
+    for c in diff.matching(rule["paths"]):
+        if diff.cosmetic(c):
+            continue
+        old = decoder_tokens(diff.old(c) or "", c.old_path, rule["patterns"])
+        new = decoder_tokens(diff.new(c) or "", c.path, rule["patterns"])
+        parts = []
+        if new - old:
+            parts.append(_listing("adds", new - old))
+        if old - new:
+            parts.append(_listing("removes", old - new))
         if parts:
             found.append({"path": c.path, "detail": "; ".join(parts)})
     return found
@@ -1615,6 +1634,43 @@ def _substantive(diff, change, lang, macros):
         body = drop_calls(strip_comments(text, lang), macros, lang == "sv")
         return tuple(_WORDS.findall(body))
     return form(old) != form(new)
+
+
+def _reordered_only(diff, change, lang, macros):
+    """True when the file keeps the same statements and only their order moved
+    (declarations hoisted before first use, ports regrouped)."""
+    old, new = diff.old(change), diff.new(change)
+    if old is None or new is None:
+        return False
+
+    def statements(text):
+        body = drop_calls(strip_comments(text, lang), macros, lang == "sv")
+        return sorted(" ".join(_WORDS.findall(s)) for s in body.split(";"))
+    return statements(old) == statements(new)
+
+
+@detector("pipeline_stage")
+def detect_pipeline_stage(diff, rule):
+    """A logic change to a shared pipeline stage: comments, whitespace and the
+    trace, assertion and unused-signal macros do not count."""
+    found = []
+    for c in diff.matching(rule["paths"], rule.get("exclude", ())):
+        lang = language(c.path)
+        if lang not in ("sv", "c") or diff.cosmetic(c):
+            continue
+        macros = rule.get("sv_ignore_macros" if lang == "sv" else "c_ignore_macros", [])
+        if not _substantive(diff, c, lang, macros) or _reordered_only(diff, c, lang, macros):
+            continue
+        if diff.old(c) is None:
+            what, path = "shared pipeline stage added", c.path
+        elif diff.new(c) is None:
+            what, path = "shared pipeline stage removed", c.old_path
+        else:
+            what, path = "shared pipeline stage logic changed", c.path
+        found.append({"path": path,
+                      "detail": what + ": needs the pipeline-isolation justification "
+                                "(V-ISO-6, docs/guidelines/verilog/pipeline_isolation.md) or a fix of the stage's own bug"})
+    return found
 
 
 @evidence_check("lockstep")

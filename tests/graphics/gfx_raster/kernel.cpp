@@ -7,6 +7,7 @@ using namespace vortex::graphics;
 
 const uint32_t out_color = 0xffffffff;
 
+
 // Software fine-rasterizer: walks the screen with gfx_rast::rast_walk_primitive
 // (the same coverage core the FF model uses) and writes out_color at every covered
 // sub-pixel — no FF RASTER. Coverage is binning-independent, so the image matches
@@ -71,3 +72,38 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
         *dst_ptr = out_color;
     }
 }
+
+#ifdef GFX_RASTER_REDRAW
+
+// The startup stub (__vx_cta_entry -> __init_tls) zeroes this at the first warp
+// of every launch on each lane, and a draw is a launch: a lane that finds another
+// draw's id here skipped this draw's startup.
+thread_local uint32_t t_draw = 0;
+
+// noinline so the accesses are real tp-relative loads and stores.
+__attribute__((noinline)) static uint32_t tls_swap(uint32_t id) {
+    uint32_t prev = t_draw;
+    t_draw = id;
+    return prev;
+}
+
+// The same shader for back-to-back draws (-n): a lane that finds an earlier
+// draw's id in its thread-local state skipped this draw's startup, and paints
+// its pixel STALE_COLOR. Built only with GFX_RASTER_REDRAW: thread-local state
+// makes every launch's startup initialize it, which the raster perf baseline
+// must not measure.
+__kernel void redraw_main(kernel_arg_t* __UNIFORM__ arg) {
+    uint32_t prev = tls_swap(arg->draw_id);
+    bool stale = (prev != 0) && (prev != arg->draw_id);
+
+    frag_payload_t p;
+    vx_frag_load(p);
+    if (vx_frag_covered(p)) {
+        auto dst_ptr = reinterpret_cast<uint32_t*>(
+            arg->cbuf_addr + vx_frag_x(p) * arg->cbuf_stride
+                           + vx_frag_y(p) * arg->cbuf_pitch);
+        *dst_ptr = stale ? STALE_COLOR : out_color;
+    }
+}
+
+#endif

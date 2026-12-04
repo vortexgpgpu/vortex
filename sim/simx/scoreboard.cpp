@@ -53,9 +53,6 @@ void Scoreboard::on_tick() {
     }
     pending_releases_.pop_front();
   }
-  if (pending_releases_.empty()) {
-    this->tick_sleep();
-  }
 }
 
 bool Scoreboard::in_use(instr_trace_t* trace) const {
@@ -68,6 +65,14 @@ bool Scoreboard::in_use(instr_trace_t* trace) const {
     if (in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type).test(trace->dst_reg.idx)) {
       return true;
     }
+  #ifdef LSU_WIDE_ENABLE
+    // a wide load's other registers
+    for (uint32_t k = 1; k < trace->dst_cnt; ++k) {
+      if (in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type).test(trace->dst_reg.idx + k)) {
+        return true;
+      }
+    }
+  #endif
   }
   for (uint32_t i = 0; i < trace->src_regs.size(); ++i) {
     if (trace->src_regs[i].type != RegType::None) {
@@ -88,6 +93,15 @@ std::vector<Scoreboard::reg_use_t> Scoreboard::get_uses(instr_trace_t* trace) co
       auto owner = owners_.at(reg_id);
       out.push_back({trace->dst_reg.type, trace->dst_reg.idx, owner->fu_type, owner->op_type, owner->uuid});
     }
+  #ifdef LSU_WIDE_ENABLE
+    for (uint32_t k = 1; k < trace->dst_cnt; ++k) {
+      RegOpd r{trace->dst_reg.type, trace->dst_reg.idx + k};
+      if (in_use_regs_.at(trace->wid).at((int)r.type).test(r.idx)) {
+        auto owner = owners_.at(get_reg_id(r, trace->wid));
+        out.push_back({r.type, r.idx, owner->fu_type, owner->op_type, owner->uuid});
+      }
+    }
+  #endif
   }
   for (uint32_t i = 0; i < trace->src_regs.size(); ++i) {
     if (trace->src_regs[i].type != RegType::None) {
@@ -107,6 +121,13 @@ void Scoreboard::reserve(instr_trace_t* trace) {
   in_use_regs_.at(trace->wid).at((int)trace->dst_reg.type).set(trace->dst_reg.idx);
   assert(owners_.count(reg_id) == 0);
   owners_[reg_id] = trace;
+#ifdef LSU_WIDE_ENABLE
+  for (uint32_t k = 1; k < trace->dst_cnt; ++k) {
+    RegOpd r{trace->dst_reg.type, trace->dst_reg.idx + k};
+    in_use_regs_.at(trace->wid).at((int)r.type).set(r.idx);
+    owners_[get_reg_id(r, trace->wid)] = trace;
+  }
+#endif
 }
 
 void Scoreboard::release(instr_trace_t* trace) {
@@ -117,6 +138,12 @@ void Scoreboard::release(instr_trace_t* trace) {
   commit_counts_.erase(reg_id);
   pending_releases_.push_back({trace->wid, trace->dst_reg, 0,
                                SimPlatform::instance().cycles() + kReleaseDelay});
+#ifdef LSU_WIDE_ENABLE
+  for (uint32_t k = 1; k < trace->dst_cnt; ++k) {
+    pending_releases_.push_back({trace->wid, {trace->dst_reg.type, trace->dst_reg.idx + k}, 0,
+                                 SimPlatform::instance().cycles() + kReleaseDelay});
+  }
+#endif
   this->tick_wake();
 }
 

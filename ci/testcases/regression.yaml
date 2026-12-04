@@ -18,6 +18,17 @@ tests:
   - rtlsim
   dir: tests/regression
   target: run-{driver}
+- id: trap-simd
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_order
+  xlen:
+  - 32
+  configs: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
+  shape:
+    threads: 8
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own
@@ -307,6 +318,48 @@ tests:
   - xrt
   app: dogfood
   args: -n1 -tbar
+# The FPnew FPU backend. Its div/sqrt latency depends on the operands, so
+# fdiv-special makes the lanes of a warp finish out of step; fflags-lanes checks
+# the warp's flags across lanes, and fp-nanbox the 64-bit NaN-boxing.
+- id: dogfood-fpnew
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -xbar -xgbar
+  configs: -DVX_CFG_FPU_TYPE_FPNEW
+# Fewer FPU lanes than threads: an instruction runs as several lane packets,
+# and packets of different warps' instructions complete interleaved, so each
+# must carry its flags to its own warp.
+- id: dogfood-fflags-pbw-std
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfflags-lanes
+  configs: -DVX_CFG_FPU_TYPE_STD -DVX_CFG_NUM_FPU_LANES=2
+  xlen:
+  - 32
+- id: dogfood-fflags-pbw-fpnew
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -n16 -tfflags-lanes
+  configs: -DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_NUM_FPU_LANES=2
+  xlen:
+  - 32
+# NaN-boxing of single-precision operands on the DSP backend's FMA and
+# div/sqrt inputs, with 64-bit FP registers.
+- id: dogfood-nanbox-dsp
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: dogfood
+  args: -tfp-nanbox
+  configs: -DVX_CFG_FPU_TYPE_DSP
+  xlen:
+  - 64
 - id: gbar-phase-1
   via: blackbox
   drivers:
@@ -412,6 +465,71 @@ tests:
   app: bar_slot_phase
   shape:
     warps: 2
+# A CTA barrier orders the workgroup's memory: 32 warps of 4 threads are two
+# LSU blocks, and after each barrier a thread reads the word a thread on the
+# other block stored before it, with stores to other lines queued ahead.
+- id: bar-vis
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -r64 -j4
+- id: bar-vis-shared
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -r64 -s -j4
+- id: bar-vis-bank
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -m1 -r64 -j16
+# A barrier orders workgroup memory against the local memory's inputs: stores
+# of a pass per lane wait there for the write engine while the read engine is
+# busy, and a read issued after the barrier must not be taken ahead of them.
+# The functional kernel's unbounded channels let them queue at the inputs.
+- id: bar-vis-lmem-input
+  via: blackbox
+  drivers:
+  - simx
+  app: bar_vis
+  configs: -DSIMX_FUNCTIONAL
+  shape:
+    warps: 32
+    threads: 32
+  args: -m2 -r64 -b512
+- id: bar-vis-lmem-input-timed
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -m2 -r64
+- id: model_parity-bar-vis
+  check: model_parity
+  via: blackbox
+  app: bar_vis
+  shape:
+    warps: 32
+    threads: 4
+  args: -r256 -j4
 - id: vecadd-1
   via: blackbox
   drivers:
@@ -442,11 +560,73 @@ tests:
   drivers:
   - rtlsim
   app: single_cta
+# Command-processor indirect launch through the RTL command processor (the
+# xrt path runs VX_cp_core; simx/rtlsim run its C++ model, covered by isa-*).
+- id: indirect-xrt
+  via: blackbox
+  drivers:
+  - xrt
+  app: indirect
+  args: -n1024
 - id: module_reload-1
   via: blackbox
   drivers:
   - simx
   app: module_reload
+# Device memory at the address of the command processor's host memory (the
+# ring) is still device memory: a position-dependent host's heap shares the
+# low addresses device buffers are allocated from.
+- id: cp_host_alias-1
+  via: blackbox
+  drivers:
+  - simx
+  app: cp_host_alias
+# A relocatable image placed away from its link address: a second copy while
+# the first is resident, and a load after buffers took the link range.
+- id: module_reloc-1
+  via: blackbox
+  drivers:
+  - simx
+  app: module_reloc
+# Every image placed away from its link address and rebased: function-pointer
+# tables (dogfood), AMO kernels, multi-entry images with TLS (multikernel), libc
+# (printf) and the legacy upload path (sgemm_v1).
+- id: module-force-reloc-dogfood
+  via: blackbox
+  drivers:
+  - simx
+  app: dogfood
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
+- id: module-force-reloc-amo
+  via: blackbox
+  drivers:
+  - simx
+  app: amo
+  configs: -DVX_CFG_EXT_A_ENABLE
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
+- id: module-force-reloc-multikernel
+  via: blackbox
+  drivers:
+  - simx
+  app: multikernel
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
+- id: module-force-reloc-printf
+  via: blackbox
+  drivers:
+  - simx
+  app: printf
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
+- id: module-force-reloc-sgemm_v1
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_v1
+  env:
+    VORTEX_MODULE_FORCE_RELOC: 1
 # Kernel-boundary flush coherence: back-to-back launches with host rewrites,
 # rotating line ownership across cores and cross-launch read-modify-writes.
 # The shapes cover a write-back L1, a write-back L2 shared by 4 cores, and a

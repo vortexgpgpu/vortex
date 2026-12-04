@@ -35,7 +35,7 @@ public:
 
   explicit RingQueue(uint32_t cap)
     : capacity_(cap), head_(0), tail_(0), size_(0) {
-    __assert(capacity_ > 0, "RingQueue: capacity must be > 0");
+    VX_ASSERT(capacity_ > 0, "RingQueue: capacity must be > 0");
     storage_.reset(new Storage[capacity_]);
   }
 
@@ -76,26 +76,26 @@ public:
   uint32_t capacity() const { return capacity_; }
 
   const T& front() const {
-    __assert(size_ > 0, "RingQueue: empty");
+    VX_ASSERT(size_ > 0, "RingQueue: empty");
     return *ptr(head_);
   }
 
   void pop() {
-    __assert(size_ > 0, "RingQueue: empty");
+    VX_ASSERT(size_ > 0, "RingQueue: empty");
     ptr(head_)->~T();
     head_ = inc(head_);
     --size_;
   }
 
   void push(const T& v) {
-    __assert(size_ < capacity_, "RingQueue: full");
+    VX_ASSERT(size_ < capacity_, "RingQueue: full");
     new (&storage_[tail_]) T(v);
     tail_ = inc(tail_);
     ++size_;
   }
 
   void push(T&& v) {
-    __assert(size_ < capacity_, "RingQueue: full");
+    VX_ASSERT(size_ < capacity_, "RingQueue: full");
     new (&storage_[tail_]) T(std::move(v));
     tail_ = inc(tail_);
     ++size_;
@@ -105,6 +105,21 @@ public:
     while (size_ != 0) {
       this->pop();
     }
+  }
+
+  // Double the capacity, keeping the queued elements in order (for queues
+  // that are unbounded by design).
+  void grow() {
+    uint32_t new_cap = (capacity_ != 0) ? capacity_ * 2 : 4;
+    std::unique_ptr<Storage[]> grown(new Storage[new_cap]);
+    for (uint32_t i = 0, idx = head_; i < size_; ++i, idx = inc(idx)) {
+      new (&grown[i]) T(std::move(*ptr(idx)));
+      ptr(idx)->~T();
+    }
+    storage_ = std::move(grown);
+    capacity_ = new_cap;
+    head_ = 0;
+    tail_ = size_;
   }
 
 private:

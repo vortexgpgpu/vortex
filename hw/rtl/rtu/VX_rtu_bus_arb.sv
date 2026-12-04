@@ -49,7 +49,7 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     VX_rtu_bus_if.master    bus_out_if [NUM_OUTPUTS]
 );
     localparam CORES_PER_RTU = NUM_INPUTS / NUM_OUTPUTS;
-    localparam LOG_NUM_REQS  = `ARB_SEL_BITS(CORES_PER_RTU, 1);
+    localparam LOG_NUM_REQS  = arb_sel_bits(CORES_PER_RTU, 1);
     localparam SEL_W         = `UP(LOG_NUM_REQS);
 
     // The arm MAY be buffered: a beat names its owner ({src, wid}) and the RTU
@@ -75,13 +75,16 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                          + NUM_LANES + NUM_LANES * 32 + TAG_WIDTH;
 
     // Pin the hand-mirrored widths to the structs they mirror (see VX_rtu_bus_slice).
-    `STATIC_ASSERT((ARM_DATAW + SRC_IN_W == $bits(bus_in_if[0].arm_data)),
+    typedef bus_in_if[0].arm_data_t bus_arm_data_t;
+    typedef bus_in_if[0].req_data_t bus_req_data_t;
+    typedef bus_in_if[0].win_data_t bus_win_data_t;
+    `STATIC_ASSERT((ARM_DATAW + SRC_IN_W == $bits(bus_arm_data_t)),
         ("VX_rtu_bus_if arm_data_t width changed: fix ARM_DATAW"))
-    `STATIC_ASSERT((REQ_DATAW + SRC_IN_W == $bits(bus_in_if[0].req_data)),
+    `STATIC_ASSERT((REQ_DATAW + SRC_IN_W == $bits(bus_req_data_t)),
         ("VX_rtu_bus_if req_data_t width changed: fix REQ_DATAW"))
-    `STATIC_ASSERT((WIN_DATAW == $bits(bus_in_if[0].win_data)),
+    `STATIC_ASSERT((WIN_DATAW == $bits(bus_win_data_t)),
         ("VX_rtu_bus_if win_data_t width changed: fix WIN_DATAW"))
-    `STATIC_ASSERT((SEL_W == $bits(bus_out_if[0].req_data.src)),
+    `STATIC_ASSERT((SEL_W == bus_out_if[0].SRC_WIDTH),
         ("an RTU-core-side bus must be instanced SRC_WIDTH = SEL_W"))
 
 

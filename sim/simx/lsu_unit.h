@@ -15,6 +15,7 @@
 
 #include <array>
 #include <deque>
+#include <list>
 #include <mempool.h>
 #include <ringqueue.h>
 #include "func_unit.h"
@@ -63,10 +64,13 @@ public:
   // Try to release the lock. Returns true on success (lock cleared,
   // trace forwarded). Conditions: pending-requests table empty AND
   // output channel can accept the trace.
-  bool try_release(SimChannel<instr_trace_t*>& out, bool pending_empty) {
+  bool try_release(SimPortIn<instr_trace_t*>& out, bool pending_empty) {
     if (!locked_) return false;
     if (!pending_empty) return false;
-    if (!out.try_send(trace_)) return false;
+    // the token's answer retires as a load's response does: the response
+    // buffer, then the result arbiter's register
+    if (out.full()) return false;
+    out.push(trace_, 2);
     locked_ = false;
     trace_ = nullptr;
     return true;
@@ -81,7 +85,7 @@ private:
   bool locked_ = false;
 };
 
-class LsuUnit : public FuncUnit<VX_CFG_NUM_LSU_BLOCKS> {
+class LsuUnit : public FuncUnit<LsuUnit, VX_CFG_NUM_LSU_BLOCKS> {
 public:
 	LsuUnit(const SimContext& ctx, const char* name, Core*);
 	~LsuUnit();
@@ -91,27 +95,55 @@ public:
 	// load requests arbitrate with the block's own traffic into its
 	// lmem_switch; response fragments return here with the client's own tag
 	// restored.
-	std::vector<SimChannel<LsuReq>> TcuReqIn;
-	std::vector<SimChannel<LsuRsp>> TcuRspOut;
+	SimPortInArray<LsuReq> TcuReqIn;
+	SimPortOutArray<LsuRsp> TcuRspOut;
 #endif
 
-	// Returns true when all LSU blocks have no in-flight requests.
+  // Per block: the lanes of a request toward the data cache and toward
+  // local memory, each into its own lmem switch output buffer, and the
+  // switch's one-entry response buffer.
+  SimPortOutArray<LsuReq> dc_req_out;
+  SimPortOutArray<LsuReq> lmem_req_out;
+  SimPortInArray<LsuRsp> mem_rsp_in;
+
+  // The drained level, sent whenever it changes.
+  SimPortOut<bool> drained_out;
+
+  // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
 
-protected:
-	void on_reset() override;
-	void on_tick() override;
+	// A 64-bit atomic on a 32-bit hart: a register-pair atomic.
+	static bool is_pair_amo(const instr_trace_t* trace);
+
+	void on_reset();
+	void on_tick();
+	bool busy() const;
+
+  // The core's load and store perf counters; kept across resets.
+  struct PerfStats {
+    uint64_t loads = 0;
+    uint64_t stores = 0;
+    uint64_t load_latency = 0;
+  };
+  const PerfStats &perf_stats() const { return perf_; }
 
 private:
+  PerfStats perf_;
 
-	void compute_addrs(uint32_t b, instr_trace_t* trace);
+  void compute_addrs(uint32_t b, instr_trace_t* trace);
+  void check_amo(uint32_t b, instr_trace_t* trace);
 
 	// Per-cycle handlers.
 	void process_response_step(uint32_t b);
 	void process_request_step(uint32_t b);
 	void send_fence_token(uint32_t b);
 
-	// Drain Inputs[b] into req_queue.
+  // Whether the switch output buffers the lanes of a request address can
+  // take it this cycle, and the request's split into them.
+  bool req_ready(uint32_t b, bool to_dc, bool to_lmem);
+  void send_req(uint32_t b, const LsuReq &req);
+
+  // Drain Inputs[b] into req_queue.
 	void ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held);
 
   struct mem_addr_size_t {
@@ -121,6 +153,31 @@ private:
 		uint64_t amo_cmp;
 		uint32_t tid;
 	};
+
+	// A register-pair atomic in flight. A warp's pair uops reach its block in
+	// program order, so each state is matched by (warp, packet) to the oldest
+	// one still waiting for that uop: AMO_CMP opens it with the comparand, the
+	// AMO claims it and fills `hi` from its responses, and AMO_HI retires the
+	// high words once every beat of the AMO has returned.
+	struct pair_state_t {
+		uint32_t       wid;
+		int            pid;
+		std::vector<uint64_t> cmp;
+		std::vector<uint32_t> hi;
+		// the threads whose atomic went to memory (check_amo): AMO_HI retires
+		// only these, and writes nothing for the faulted ones
+		ThreadMask     hi_mask{VX_CFG_NUM_THREADS};
+		bool           has_amo  = false;
+		uint32_t       beats    = 0;
+		bool           issued   = false;
+		bool           has_hi   = false;
+		instr_trace_t* hi_trace = nullptr;
+	};
+
+	// Register-pair atomic support (64-bit atomics on a 32-bit hart).
+	pair_state_t* claim_pair(uint32_t b, const instr_trace_t* trace);
+	bool process_pair_uop(uint32_t b, instr_trace_t* trace);
+	bool process_pair_response(uint32_t b);
 
  	struct pending_req_t {
 		instr_trace_t* trace;
@@ -135,6 +192,8 @@ private:
 		// TcuRspOut with client_tag restored instead of written to registers.
 		bool        is_tcu     = false;
 		uint32_t    client_tag = 0;
+		// Register-pair atomic beat: one thread's 64-bit operation.
+		pair_state_t* pair     = nullptr;
 		// A fence's flush token: its response only releases the fence.
 		bool        is_flush   = false;
 	};
@@ -144,6 +203,8 @@ private:
 	// Per-block LSU state. Each member is a named hardware sub-block.
 	struct lsu_state_t {
 		RingQueue<instr_trace_t*> req_queue{VX_CFG_LSU_QUEUE_IN_SIZE};
+		// the cycle each req_queue entry entered it (where the load latency counts from)
+		RingQueue<uint64_t>       req_cycle{VX_CFG_LSU_QUEUE_IN_SIZE};
 		// In-flight LSU requests, keyed by the tag the LSU allocates on
 		// issue. Stores the originating trace + per-lane (tid, addr, size)
 		// info needed to write the response back to the right registers.
@@ -173,9 +234,39 @@ private:
 		bool                      fence_token = false;
 		std::vector<mem_addr_size_t> addr_list;
 		uint32_t                  remain_addrs = 0;
+		// Misaligned atomics (check_amo): the atomic last checked, whether a
+		// packet of the open instruction faulted (its later packets fault
+		// too), and whether the checked one faulted from a later packet on or
+		// in all of them.
+		instr_trace_t*            amo_checked = nullptr;
+		bool                      amo_fault_open = false;
+		bool                      amo_partial = false;
+		bool                      amo_full = false;
+		// A partially faulted atomic whose requests are all sent: nothing
+		// passes it until they are answered, as its faulted end waits for them.
+		instr_trace_t*            fault_hold = nullptr;
+		std::list<pair_state_t>   pairs;
+		// A pair response retires in two beats, low half then high half; the
+		// response stays at the head of the stream between them.
+		bool                      rsp_hi_phase = false;
+		pair_state_t*             rsp_pair = nullptr;
+		// the pair state of the trace at the head of req_queue
+		pair_state_t*             head_pair = nullptr;
+		instr_trace_t*            rsp_hi_beat = nullptr;
+
+		void push_req(instr_trace_t* trace) {
+			this->req_queue.push(trace);
+			this->req_cycle.push(SimPlatform::instance().cycles());
+		}
+
+		void pop_req() {
+			this->req_queue.pop();
+			this->req_cycle.pop();
+		}
 
 		void reset() {
 			this->req_queue.clear();
+			this->req_cycle.clear();
 			this->pending_reqs.clear();
 			this->staged_reads = 0;
 			this->meta_reqs.clear();
@@ -185,6 +276,16 @@ private:
 			this->fence_token = false;
 			this->addr_list.clear();
 			this->remain_addrs = 0;
+			this->amo_checked = nullptr;
+			this->amo_fault_open = false;
+			this->amo_partial = false;
+			this->amo_full = false;
+			this->fault_hold = nullptr;
+			this->pairs.clear();
+			this->rsp_hi_phase = false;
+			this->rsp_hi_beat = nullptr;
+			this->rsp_pair = nullptr;
+			this->head_pair = nullptr;
 			this->rsp_tracks.clear();
 			this->open_track = kNoTrack;
 		}
@@ -196,13 +297,16 @@ private:
 	// result arbiter, whose own two-entry buffer is Outputs: responses, and the
 	// instructions that commit without one (stores, skipped requests, fences).
 	// Each registers its ready.
-	std::vector<SimChannel<instr_trace_t*>> rsp_bufs_;
-	std::vector<SimChannel<instr_trace_t*>> no_rsp_bufs_;
+	SimPortInArray<instr_trace_t*> rsp_bufs_;
+	SimPortInArray<instr_trace_t*> no_rsp_bufs_;
 
 	// Moves one result into the arbiter's buffer, a response first.
 	void arbitrate_results(uint32_t b);
 
 	uint64_t pending_loads_;
+
+  // The level last sent on drained_out.
+  bool drained_sent_;
 };
 
 }

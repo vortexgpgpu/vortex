@@ -5,9 +5,9 @@
     "configs": "",
     "dut": "dxa",
     "result": {
-      "build_time_s": 80,
-      "cell_area_um2": 12868.366,
-      "cell_count": 121130,
+      "build_time_s": 140,
+      "cell_area_um2": 12927.867,
+      "cell_count": 121698,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -16,12 +16,12 @@
         "xlen": 32,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1135.074,
-      "power_mw": 45.5,
-      "seq_area_um2": 5658.206,
+      "fmax_mhz": 1132.631,
+      "power_mw": 45.7,
+      "seq_area_um2": 5686.2,
       "sram_area_um2": 0.0,
       "tns_ns": 0.0,
-      "wns_ns": 0.119
+      "wns_ns": 0.117
     }
   }
 }

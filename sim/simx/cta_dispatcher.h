@@ -13,10 +13,11 @@
 
 #pragma once
 
+#include "kmu.h"
+#include "types.h"
+#include <array>
 #include <cstdint>
 #include <vector>
-#include "types.h"
-#include "kmu.h"
 
 namespace vortex {
 
@@ -38,6 +39,9 @@ struct cta_warp_record_t {
   uint64_t   param;
   uint64_t   lmem_addr;
   uint32_t   cluster_size;
+  // The launch supplied its lanes' launch words instead of thread indices.
+  bool has_lane_payload;
+  std::array<uint32_t, VX_CFG_NUM_THREADS> lane_launch;
 };
 
 // CTA dispatcher: consumes CTAs pushed by the KMU and, per step(), launches up
@@ -45,13 +49,15 @@ struct cta_warp_record_t {
 // lane's frontend slice.
 class CtaDispatcher : public SimObject<CtaDispatcher> {
 public:
-  // Launch-lane endpoint (capacity 1): the CTA the KMU has committed to this
-  // core. An unadmitted CTA stays here, holding the lane's credit.
-  SimChannel<kmu_req_t> bus_in;
+  // Launch-lane endpoint (capacity 1): the launch committed to this core. An
+  // unadmitted launch stays here, holding the lane; the core reads it, and
+  // admits it from within its own tick.
+  SimPortIn<kmu_req_t> bus_in;
 
-  // Credit return to the KMU: one message per admitted CTA, so launch pacing
-  // rests on explicit slot accounting rather than transport back-pressure.
-  SimChannel<uint8_t> credit_out;
+  // Credit return to the launch source: one message per admitted launch, so
+  // the KMU's pacing rests on explicit slot accounting rather than transport
+  // back-pressure.
+  SimPortOut<uint8_t> credit_out;
 
   CtaDispatcher(const SimContext& ctx, const char* name, Core* core);
   ~CtaDispatcher();
@@ -64,29 +70,26 @@ public:
   // Notify that a warp has exited; frees its lmem slot when all warps of the CTA are done.
   void warp_done(uint32_t wid);
 
-  // Startup-stub bookkeeping for launches that do not come through step().
-  // A fragment warp lands in the same slots as a compute CTA and owes the same
-  // per-lane startup, so it has to read and update this state rather than keep
-  // its own: a slot the compute path has already initialized must not run the
-  // stub again, and vice versa.
-  bool slot_needs_init(uint32_t wid, const ThreadMask& tmask) const;
-  void mark_slot_inited(uint32_t wid, const ThreadMask& tmask);
-
   // True while a CTA is being dispatched or waits in the launch lane.
   bool running() const {
     return has_cta_ || (bus_in.size() != 0);
   }
 
-  // Kernel start PC of the most recently dispatched CTA. The Fragment Work
-  // Distributor reuses it as the entry PC for injected fragment-wave warps
-  // (which run the same kernel as the host-launched driver warp).
-  Word kernel_pc() const { return cur_kernel_pc_; }
+  // Not running, and no warp retirement or CTA completion left to register:
+  // step() would leave every piece of state as it is.
+  bool settled() const {
+    return !this->running() && retiring_.empty() && !cta_done_ && !payload_wait_;
+  }
 
 protected:
   void on_reset();
 
 private:
   bool next_warp(bool is_init, cta_warp_record_t* out);
+
+  // A launch of context `ctx_id` is accepted: a context other than the last
+  // one's clears every slot's startup record.
+  void enter_ctx(uint8_t ctx_id);
 
   // Usable slot count for a given per-CTA stride: floor(capacity/stride) capped
   // at NUM_WARPS (all slots when stride is 0). This is the occupancy bound that
@@ -102,7 +105,7 @@ private:
   mutable bool lmem_overrun_reported_;
 
   // Fixed-stride slot allocation. Every resident CTA gets LMEM base
-  // slot × stride, where stride = align(lmem_size, MEM_BLOCK_SIZE) is uniform
+  // slot × stride, where stride = lmem_slot_pitch(lmem_size) is uniform
   // within a kernel. The occupancy bound floor(capacity/stride) (capped at
   // NUM_WARPS) replaces the byte ring's free_size accounting, so no wrap or
   // padding arithmetic is needed. A CTA alone in its cluster takes the lowest
@@ -139,7 +142,12 @@ private:
   uint32_t  shape_step_[3];
   uint32_t  shape_dim_[3];
 
-  Word      cur_kernel_pc_;
+  // A launch's lane words follow its header in a payload beat and are held in
+  // one register until the warp's record is written, the thread-index
+  // pipeline's depth after the warp fires, so no header is accepted before
+  // payload_free_at_; the payload beat behind a header is taken at once.
+  bool payload_wait_;
+  uint64_t payload_free_at_;
   uint8_t   cur_ctx_id_;
   // Which lanes of each warp slot have run the startup stub. Per LANE, not per
   // warp: the stub derives a lane's stack from its hart id, so a slot relaunched

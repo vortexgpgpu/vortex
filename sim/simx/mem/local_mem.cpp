@@ -56,6 +56,10 @@ protected:
   // An atomic reads its word, registers it, then writes the new value back:
   // the two cycles after its pass the banks take nothing else.
   static constexpr uint32_t AMO_STALL_CYCLES = 2;
+  // A 64-bit atomic of a 32-bit hart reads its two words from adjacent banks
+  // in one pass, but registers its 64-bit result before writing both back,
+  // one cycle later.
+  static constexpr uint32_t AMO_WIDE_STALL_CYCLES = 3;
 #endif
 
   struct Request {
@@ -109,8 +113,8 @@ protected:
   Selection a_sel_;
   Selection b_sel_;
   bool      write_waiting_r_;
-  bool      dma_slot_;
-  uint32_t  dma_last_grant_;
+  bool dma_slot_;     // a DMA request was seen the cycle before
+  bool dma_rd_first_; // the shared port's round-robin choice
   mutable PerfStats perf_stats_;
 
   uint64_t to_local_addr(uint64_t addr) const {
@@ -149,6 +153,33 @@ protected:
     std::vector<int32_t> winner(num_banks, -1);
     BitVector<> served(pending.size());
     bool join = is_plain_read(req);
+  #ifdef LSU_WIDE_ENABLE
+    // A lane of a wide load reads two words: each takes its bank as an
+    // engine lane of its own, and the lane is served when both are. Its words
+    // sit on an aligned bank pair, so the lowest lane on the pair wins both.
+    std::vector<int64_t> winner_word(num_banks, -1);
+    for (uint32_t i = 0; i < pending.size(); ++i) {
+      if (!pending.test(i)) {
+        continue;
+      }
+      uint32_t words = std::max<uint32_t>(1, uint32_t(__builtin_popcountll(req.byteen.at(i))) >> lg2_word_);
+      bool all = true;
+      for (uint32_t h = 0; h < words; ++h) {
+        uint64_t a = req.addrs.at(i) + (uint64_t(h) << lg2_word_);
+        uint32_t b = this->bank_of(a);
+        int64_t w = int64_t(this->bank_word(a));
+        if (winner_word.at(b) == -1) {
+          winner_word.at(b) = w;
+        } else if (!(join && winner_word.at(b) == w)) {
+          all = false;
+        }
+      }
+      if (all) {
+        served.set(i);
+      }
+    }
+    (void)winner;
+  #else
     for (uint32_t i = 0; i < pending.size(); ++i) {
       if (!pending.test(i)) {
         continue;
@@ -161,8 +192,16 @@ protected:
         served.set(i);
       }
     }
+  #endif
     return served;
   }
+
+#if VX_CFG_EXT_A_ENABLED
+  // A 64-bit atomic of a 32-bit hart covers the words of two adjacent banks.
+  bool is_wide_amo(const LsuReq& req, uint32_t i) const {
+    return req.is_amo() && ((uint32_t)__builtin_popcountll(req.byteen.at(i)) > (1u << lg2_word_));
+  }
+#endif
 
   // Do one lane's bank access and return the word the lane gets back, if any.
   std::shared_ptr<mem_block_t> access(const LsuReq& req, uint32_t i) {
@@ -178,6 +217,7 @@ protected:
       const uint64_t byteen   = req.byteen.at(i);
       const uint32_t wbytes   = byteen ? (uint32_t)__builtin_popcountll(byteen) : 4u;
       const uint8_t  width    = (wbytes >= 8) ? 3 : 2;
+      const bool     is_wide  = this->is_wide_amo(req, i);
       const bool     is_lr    = (req.op == MemOp::AMO_LR);
       const bool     is_sc    = (req.op == MemOp::AMO_SC);
       const bool     sc_fail  = is_sc && !amo_unit_.check(hart_id, la);
@@ -210,9 +250,13 @@ protected:
         amo_store_word(sbuf, 0, width, rmw.new_word);
         ram_.write(sbuf, la, wbytes);
         amo_unit_.invalidate(la, hart_id);
+        // a 64-bit atomic on a 32-bit hart writes the words of two banks
+        if (is_wide) {
+          amo_unit_.invalidate(la + (1u << lg2_word_), hart_id);
+        }
       }
-      // an atomic responds, so it counts as a read
-      ++perf_stats_.reads;
+      // an atomic responds, so it counts as a read, of each bank it reads
+      perf_stats_.reads += is_wide ? 2 : 1;
       return rsp_data;
     }
 #endif
@@ -247,60 +291,106 @@ protected:
     return false;
   }
 
-  // Serve one DMA client's row access. Clients are served round-robin,
-  // starting after the last one served.
-  void dma_fire() {
-    for (uint32_t i = 0; i < config_.dma_clients; ++i) {
-      uint32_t c = (dma_last_grant_ + 1 + i) % config_.dma_clients;
-      bool pending = false;
-      bool rsp_ready = true;
-      for (uint32_t p = 0; p < DMA_PORTS; ++p) {
-        auto& in = simobject_->DmaInputs.at(c * DMA_PORTS + p);
-        if (in.empty()) {
-          continue;
-        }
-        pending = true;
-        if (!in.peek().is_write() && simobject_->DmaOutputs.at(c * DMA_PORTS + p).full()) {
-          rsp_ready = false;
-        }
+  bool dma_client_pending(uint32_t c) const {
+    for (uint32_t p = 0; p < DMA_PORTS; ++p) {
+      if (!simobject_->DmaInputs.at(c * DMA_PORTS + p).empty()) {
+        return true;
       }
-      if (!pending) {
+    }
+    return false;
+  }
+
+  // A client's row: a write, or a read with room for its response. A client
+  // only writes or only reads, so its pending ports agree on the direction.
+  bool dma_client_ready(uint32_t c, bool *is_write) const {
+    bool ready = true;
+    bool seen = false;
+    for (uint32_t p = 0; p < DMA_PORTS; ++p) {
+      auto &in = simobject_->DmaInputs.at(c * DMA_PORTS + p);
+      if (in.empty()) {
         continue;
       }
-      if (!rsp_ready) {
-        return;
+      bool w = in.peek().is_write();
+      VX_ASSERT(!seen || w == *is_write, "DMA client " << c << " mixes row writes and row reads");
+      seen = true;
+      *is_write = w;
+      if (!*is_write && simobject_->DmaOutputs.at(c * DMA_PORTS + p).full()) {
+        ready = false;
       }
-      for (uint32_t p = 0; p < DMA_PORTS; ++p) {
-        auto& in = simobject_->DmaInputs.at(c * DMA_PORTS + p);
-        if (in.empty()) {
-          continue;
-        }
-        auto& req = in.peek();
-        uint64_t line_addr = to_local_addr(req.addr) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
-        if (req.is_write()) {
-          for (uint32_t b = 0; req.data && b < VX_CFG_MEM_BLOCK_SIZE; ++b) {
-            if (req.byteen & (1ull << b)) {
-              uint8_t value = (*req.data)[b];
-              ram_.write(&value, line_addr + b, 1);
-            }
+    }
+    return ready;
+  }
+
+  // Serve one DMA client's row access.
+  void dma_serve(uint32_t c) {
+    for (uint32_t p = 0; p < DMA_PORTS; ++p) {
+      auto &in = simobject_->DmaInputs.at(c * DMA_PORTS + p);
+      if (in.empty()) {
+        continue;
+      }
+      auto &req = in.peek();
+      uint64_t line_addr = to_local_addr(req.addr) & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+      if (req.is_write()) {
+        for (uint32_t b = 0; req.data && b < VX_CFG_MEM_BLOCK_SIZE; ++b) {
+          if (req.byteen & (1ull << b)) {
+            uint8_t value = (*req.data)[b];
+            ram_.write(&value, line_addr + b, 1);
           }
-#if VX_CFG_EXT_A_ENABLED
-          amo_unit_.invalidate(to_local_addr(req.addr), req.hart_id);
-#endif
-        } else {
-          MemRsp rsp{req.tag, req.hart_id, req.uuid};
-          auto rsp_data = make_mem_block();
-          ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
-          rsp.data = rsp_data;
-          // The request arrived over a registered channel; the read data
-          // returns the cycle after it was issued.
-          simobject_->DmaOutputs.at(c * DMA_PORTS + p).send(rsp, 0);
         }
-        DT(4, simobject_->name() << "-dma" << c << " req : " << req);
-        in.pop();
+#if VX_CFG_EXT_A_ENABLED
+        amo_unit_.invalidate(to_local_addr(req.addr), req.hart_id);
+#endif
+      } else {
+        MemRsp rsp{req.tag, req.hart_id, req.uuid};
+        auto rsp_data = make_mem_block();
+        ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+        rsp.data = rsp_data;
+        // The request arrived over a registered channel; the read data
+        // returns the cycle after it was issued.
+        simobject_->DmaOutputs.at(c * DMA_PORTS + p).send(rsp, 0);
       }
-      dma_last_grant_ = c;
-      return;
+      DT(4, simobject_->name() << "-dma" << c << " req : " << req);
+      in.pop();
+    }
+  }
+
+  // Serve the DMA clients, the cycle after a DMA request was seen. Each client only
+  // writes (DXA) or only reads (TCU). With several LSU blocks a row read has
+  // the banks' second port and goes through beside a row write; with one, the
+  // banks are single-ported and the two alternate. Reads go first: a read of
+  // the row written in the same cycle sees the old data.
+  void dma_fire() {
+    uint32_t n = config_.dma_clients;
+    uint32_t can = 0;      // bit c: client c is served this cycle
+    uint32_t is_write = 0; // bit c: client c writes rows
+    for (uint32_t c = 0; c < n; ++c) {
+      bool w = false;
+      if (this->dma_client_pending(c) && this->dma_client_ready(c, &w)) {
+        can |= (1u << c);
+      }
+      is_write |= (uint32_t(w) << c);
+    }
+    bool shared = (config_.num_blocks == 1);
+    if (shared && can != 0) {
+      // the side served last yields to the other
+      if ((can & (can - 1)) != 0) {
+        can &= dma_rd_first_ ? ~is_write : is_write;
+      }
+      for (uint32_t c = 0; c < n; ++c) {
+        if (can & (1u << c)) {
+          dma_rd_first_ = (is_write >> c) & 1;
+        }
+      }
+    }
+    for (uint32_t c = 0; c < n; ++c) {
+      if ((can & ~is_write) & (1u << c)) {
+        this->dma_serve(c);
+      }
+    }
+    for (uint32_t c = 0; c < n; ++c) {
+      if ((can & is_write) & (1u << c)) {
+        this->dma_serve(c);
+      }
     }
   }
 
@@ -314,6 +404,9 @@ protected:
       return false;
     }
     auto served = this->select_pass(req, e.pending);
+#if VX_CFG_EXT_A_ENABLED
+    bool wide = false;
+#endif
     LsuRsp rsp(config_.num_lanes);
     rsp.tag  = req.tag;
     rsp.cid  = req.cid;
@@ -323,6 +416,9 @@ protected:
         continue;
       }
       auto data = this->access(req, i);
+#if VX_CFG_EXT_A_ENABLED
+      wide = wide || this->is_wide_amo(req, i);
+#endif
       if (has_rsp) {
         rsp.mask.set(i);
         rsp.data.at(i) = data;
@@ -335,7 +431,7 @@ protected:
     }
 #if VX_CFG_EXT_A_ENABLED
     if (req.is_amo()) {
-      stall_cycles_ = AMO_STALL_CYCLES;
+      stall_cycles_ = wide ? AMO_WIDE_STALL_CYCLES : AMO_STALL_CYCLES;
     }
 #endif
     if (e.pending.none()) {
@@ -425,23 +521,23 @@ protected:
   }
 
 public:
-  Impl(LocalMem* simobject, const Config& config)
-    : simobject_(simobject)
-    , config_(config)
-    , ram_(1ull << log2ceil(config.capacity))
-    , addr_bits_(log2ceil(config.capacity))
-    , lg2_word_(log2ceil(config.word_size))
+  Impl(LocalMem *simobject, const Config &config)
+      : simobject_(simobject)
+      , config_(config)
+      , ram_(1ull << log2ceil(config.capacity))
+      , addr_bits_(log2ceil(config.capacity))
+      , lg2_word_(log2ceil(config.word_size))
 #if VX_CFG_EXT_A_ENABLED
-    , amo_unit_(VX_CFG_AMO_RS_SIZE < 2 ? 2u : (uint32_t)VX_CFG_AMO_RS_SIZE)
+      , amo_unit_(VX_CFG_AMO_RS_SIZE < 2 ? 2u : (uint32_t)VX_CFG_AMO_RS_SIZE)
 #endif
-    , stall_cycles_(0)
-    , engines_((config.num_blocks > 1) ? 2 : 1)
-    , rsp_regs_(config.num_blocks)
-    , arb_last_(engines_.size(), 0)
-    , write_waiting_r_(false)
-    , dma_slot_(false)
-    , dma_last_grant_(0)
-  {
+      , stall_cycles_(0)
+      , engines_((config.num_blocks > 1) ? 2 : 1)
+      , rsp_regs_(config.num_blocks)
+      , arb_last_(engines_.size(), 0)
+      , write_waiting_r_(false)
+      , dma_slot_(false)
+      , dma_rd_first_(false) {
+    VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
     for (auto& e : engines_) {
       e.pending = BitVector<>(config.num_lanes);
     }
@@ -469,7 +565,7 @@ public:
     b_sel_ = Selection();
     write_waiting_r_ = false;
     dma_slot_ = false;
-    dma_last_grant_ = config_.dma_clients ? (config_.dma_clients - 1) : 0;
+    dma_rd_first_ = false;
   }
 
   void tick() {
@@ -569,7 +665,9 @@ public:
     } else {
       this->arbitrate(s0_ready, a_write, b_busy);
     }
+  }
 
+  bool busy() const {
     bool idle = (stall_cycles_ == 0) && !dma_slot_ && !a_sel_.valid && !b_sel_.valid;
     for (auto& e : engines_) {
       idle = idle && e.s0.empty() && !e.s1_valid && e.rsp_queue.empty();
@@ -577,9 +675,7 @@ public:
     for (auto& r : rsp_regs_) {
       idle = idle && !r.valid;
     }
-    if (idle && !this->dma_pending()) {
-      simobject_->tick_sleep();
-    }
+    return !idle || this->dma_pending();
   }
 
   const PerfStats& perf_stats() const {
@@ -591,10 +687,10 @@ public:
 
 LocalMem::LocalMem(const SimContext& ctx, const char* name, const Config& config)
   : SimObject<LocalMem>(ctx, name)
-  , ReqIn(config.num_blocks, this)
-  , RspOut(config.num_blocks, this)
-  , DmaInputs(config.dma_clients * DMA_PORTS, this)
-  , DmaOutputs(config.dma_clients * DMA_PORTS, this)
+  , ReqIn(this, config.num_blocks, 2)
+  , RspOut(this, config.num_blocks)
+  , DmaInputs(this, config.dma_clients * DMA_PORTS, 2)
+  , DmaOutputs(this, config.dma_clients * DMA_PORTS)
   , impl_(new Impl(this, config))
 {}
 
@@ -608,6 +704,10 @@ void LocalMem::on_reset() {
 
 void LocalMem::on_tick() {
   impl_->tick();
+}
+
+bool LocalMem::busy() const {
+  return impl_->busy();
 }
 
 const LocalMem::PerfStats& LocalMem::perf_stats() const {

@@ -24,9 +24,10 @@
 - [Kernel Debugging](kernel_debugging.md): source-level kernel debugging with GDB and OpenOCD
 - [Perfetto Analysis](perfetto_analysis.md): performance analysis with Perfetto traces
 - [Synthesis and Power Analysis](synthesis_analysis.md): FPGA/ASIC synthesis flows and PPA reporting
-- [SimObject Framework](designs/simobject.md): the SimX simulator's component model
-- [Coding Guidelines — Verilog](coding_guidelines_verilog.md)
-- [Coding Guidelines — C++](coding_guidelines_cpp.md)
+- [SimX Simulation Framework](simobject.md): the SimX simulator's units, ports and kernel
+- [Guidelines: principles, hard rules and modules](guidelines/README.md)
+- [Coding Guidelines — Verilog](coding_guidelines_verilog.md) (index)
+- [Coding Guidelines — C++](coding_guidelines_cpp.md) (index)
 - [Bug-Fix Discipline](bug_fixes.md): root-cause-first rules for fixing defects
 - [References](references.md): foundational external resources on GPU architecture
 - [Contributing](../CONTRIBUTING.md): process for contributing your own features

@@ -37,11 +37,21 @@ static uint32_t frag_reg(uint32_t base, uint32_t off) {
   return (base & ~0x1fu) | ((base + off) & 0x1fu);
 }
 #endif
+// An atomic: check [release fence] atomic [acquire fence]. The fences order a
+// .aq/.rl atomic with the hart's other accesses, unless the dcache is itself
+// the point of coherence. On a 32-bit hart a 64-bit atomic is a three-uop
+// register-pair burst (amo_pair_uop).
+static bool amo_fenced(uint32_t bit) {
+  return bit && !DCACHE_SHARED_LLC;
+}
+
+static uint32_t amo_body_count(const IntrAmoArgs& amo) {
+  return (VX_CFG_XLEN == 32 && amo.width == 3) ? 3 : 1;
+}
 
 uint32_t LsuUopGen::uop_count(const Instr& instr) {
-  // An atomic with .aq/.rl: [release fence] atomic [acquire fence]
   if (auto amo = std::get_if<IntrAmoArgs>(&instr.get_args())) {
-    return 1 + amo->aq + amo->rl;
+    return 1 + amo_body_count(*amo) + amo_fenced(amo->aq) + amo_fenced(amo->rl);
   }
   // PACKLB.F: width=0 (LB), 4 byte-elements
   // PACKLH.F: width=1 (LH), 2 halfword-elements
@@ -61,14 +71,86 @@ uint32_t LsuUopGen::uop_count(const Instr& instr) {
   return (args.width == 0) ? 4 : 2;
 }
 
+// A 64-bit atomic on a 32-bit hart reads rs1, the rs2 pair and the rd pair
+// (the compare-and-swap comparand), and writes the rd pair: more than one
+// instruction's three source slots and one destination. It issues as a locked
+// burst:
+//   AMO_CMP : reads rd, rd+1 -> the LSU stages them as the comparand
+//   AMO     : reads rs1, rs2, rs2+1; writes rd (the old low word)
+//   AMO_HI  : writes rd+1 (the old high word)
+// AMO_CMP leads every pair atomic: reading rd+1 orders the burst after an older
+// write of rd+1, which the atomic's high word would otherwise race. AMO_HI
+// reserves rd+1 at issue; the LSU retires it with the high half of the AMO's
+// response. x0 as a pair base names x0 for both halves.
+static Instr::Ptr amo_pair_uop(PoolAllocator<Instr, 64>& pool,
+                               const Instr& macro_instr,
+                               uint32_t uop_index,
+                               uint64_t uop_uuid) {
+  auto amo_type = std::get<AmoType>(macro_instr.get_op_type());
+  uint32_t role  = uop_index; // 0: CMP, 1: AMO, 2: HI
+  uint32_t rd    = macro_instr.get_dest_reg().idx;
+  uint32_t rs1   = macro_instr.get_src_reg(0).idx;
+  uint32_t rs2   = macro_instr.get_src_reg(1).idx;
+  uint32_t rd_hi  = rd  ? (rd + 1)  : 0;
+  uint32_t rs2_hi = rs2 ? (rs2 + 1) : 0;
+
+  auto uop = std::allocate_shared<Instr>(pool, uop_uuid, FUType::LSU);
+  uop->set_parent_uuid(macro_instr.get_uuid());
+  switch (role) {
+  case 0:
+    uop->set_op_type(LsuType::AMO_CMP);
+    uop->set_args(IntrLsuArgs{3, 0, 0});
+    uop->set_src_reg(1, rd, RegType::Integer);
+    uop->set_src_reg(2, rd_hi, RegType::Integer);
+    break;
+  case 1:
+    uop->set_op_type(amo_type);
+    uop->set_args(macro_instr.get_args());
+    uop->set_dest_reg(rd, RegType::Integer);
+    uop->set_src_reg(0, rs1, RegType::Integer);
+    uop->set_src_reg(1, rs2, RegType::Integer);
+    uop->set_src_reg(2, rs2_hi, RegType::Integer);
+    break;
+  default:
+    uop->set_op_type(LsuType::AMO_HI);
+    uop->set_args(IntrLsuArgs{3, 0, 0});
+    uop->set_dest_reg(rd_hi, RegType::Integer);
+    break;
+  }
+  // The comparand is staged per issue slot and operand collector, so no other
+  // warp of the slot may issue inside the burst.
+  uop->set_fu_lock(role == 0);
+  uop->set_fu_unlock(role == 2);
+  return uop;
+}
+
 Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   uint64_t parent_uuid = macro_instr.get_uuid();
   uint64_t uop_uuid = make_uop_uuid(parent_uuid, uop_index);
 
   if (auto amo = std::get_if<IntrAmoArgs>(&macro_instr.get_args())) {
+    if (uop_index == 0) {
+      // The alignment check, a branch-port uop on rs1: it traps when an active
+      // lane's address is misaligned, and releases the warp as it resolves.
+      // It reads the trap state so that an older mtvec write has landed.
+      auto chk_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::ALU);
+      chk_instr->set_parent_uuid(parent_uuid);
+      bool is_lr = (std::get<AmoType>(macro_instr.get_op_type()) == AmoType::LR);
+      chk_instr->set_op_type(BrType::AMOCHK);
+      chk_instr->set_args(IntrBrArgs{is_lr ? 1u : 0u, 0, 1u << (amo->width & 0x3)});
+      auto rs1 = macro_instr.get_src_reg(0);
+      chk_instr->set_src_reg(0, rs1.idx, rs1.type);
+      chk_instr->set_fcsr_use(Instr::TRAP_CSRS, 0);
+      chk_instr->set_wstall(true);
+      return chk_instr;
+    }
+    uint32_t amo_index = 1 + amo_fenced(amo->rl);
+    uint32_t body = amo_body_count(*amo);
+    if (body > 1 && uop_index >= amo_index && uop_index < amo_index + body) {
+      return amo_pair_uop(pool_, macro_instr, uop_index - amo_index, uop_uuid);
+    }
     auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::LSU);
     uop_instr->set_parent_uuid(parent_uuid);
-    uint32_t amo_index = amo->rl;
     if (uop_index == amo_index) {
       uop_instr->set_op_type(macro_instr.get_op_type());
       uop_instr->set_args(*amo);
@@ -107,9 +189,11 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       uop_instr->set_src_reg(1, frag_reg(macro_instr.get_src_reg(1).idx, u.reg_off), FpRegType);
     }
     uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, int32_t((args.offset & ~int32_t(frag::kLdmMask)) | u.col)});
-    // every uop but the last may hand the next issue cycle to another warp,
-    // so several warps' fragment accesses interleave as their scalar loads would
-    uop_instr->set_issue_yield(uop_index + 1 != uop_count(macro_instr));
+    // every uop but the last continues the sequence unlocked, so several
+    // warps' fragment accesses interleave at issue as their scalar loads would
+    bool last = (uop_index + 1 == uop_count(macro_instr));
+    uop_instr->set_fu_lock(last);
+    uop_instr->set_fu_unlock(last);
     return uop_instr;
   }
 #endif
@@ -127,9 +211,11 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       uop_instr->set_src_reg(1, macro_instr.get_src_reg(1).idx + uop_index, FpRegType);
     }
     uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, args.offset + int32_t(4 * uop_index)});
-    // every uop but the last may hand the next issue cycle to another warp,
-    // so several warps' wide accesses interleave as their scalar loads would
-    uop_instr->set_issue_yield(uop_index + 1 != uop_count(macro_instr));
+    // every uop but the last continues the sequence unlocked, so several
+    // warps' wide accesses interleave at issue as their scalar loads would
+    bool last = (uop_index + 1 == uop_count(macro_instr));
+    uop_instr->set_fu_lock(last);
+    uop_instr->set_fu_unlock(last);
     return uop_instr;
   }
 #endif
@@ -157,17 +243,21 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   return uop_instr;
 }
 
-LsuUnit::LsuUnit(const SimContext& ctx, const char* name, Core* core)
-	// the result arbiter's buffer, two entries
-	: FuncUnit<VX_CFG_NUM_LSU_BLOCKS>(ctx, name, core, 2)
+LsuUnit::LsuUnit(const SimContext &ctx, const char *name, Core *core)
+    // the result arbiter's buffer, two entries
+    : FuncUnit<LsuUnit, VX_CFG_NUM_LSU_BLOCKS>(ctx, name, core, core, 2, 2)
 #ifdef TCU_META_ENABLE
-	, TcuReqIn(TCU_AGU_PORTS, this)
-	, TcuRspOut(TCU_AGU_PORTS, this)
+    , TcuReqIn(this, TCU_AGU_PORTS, 2)
+    , TcuRspOut(this, TCU_AGU_PORTS)
 #endif
-	, rsp_bufs_(VX_CFG_NUM_LSU_BLOCKS, SimChannel<instr_trace_t*>(this, 2))
-	, no_rsp_bufs_(VX_CFG_NUM_LSU_BLOCKS, SimChannel<instr_trace_t*>(this, 2))
-	, pending_loads_(0)
-{
+    , dc_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
+    , lmem_req_out(this, VX_CFG_NUM_LSU_BLOCKS)
+    , mem_rsp_in(this, VX_CFG_NUM_LSU_BLOCKS, 1)
+    , drained_out(this)
+    , rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
+    , no_rsp_bufs_(this, VX_CFG_NUM_LSU_BLOCKS, 2)
+    , pending_loads_(0)
+    , drained_sent_(true) {
 	// the lane-dispatch skid buffer's ready is registered
 	for (auto& input : Inputs) {
 		input.set_registered_ready(true);
@@ -176,7 +266,7 @@ LsuUnit::LsuUnit(const SimContext& ctx, const char* name, Core* core)
 	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
 		rsp_bufs_.at(b).set_registered_ready(true);
 		no_rsp_bufs_.at(b).set_registered_ready(true);
-		Outputs.at(b).set_registered_ready(true);
+		this->output(b).set_registered_ready(true);
 	}
 }
 
@@ -201,8 +291,7 @@ LsuUnit::~LsuUnit()
 // a barrier.
 bool LsuUnit::drained() const {
 #ifdef TCU_META_ENABLE
-	// TcuRspOut forwards to the TCU's endpoint, so query via size() (empty()
-	// asserts on forwarding channels).
+	// TcuRspOut forwards to the TCU's endpoint, so query via size().
 	for (uint32_t p = 0; p < TCU_AGU_PORTS; ++p) {
 		if (!TcuReqIn.at(p).empty() || TcuRspOut.at(p).size() != 0) {
 			return false;
@@ -221,6 +310,208 @@ void LsuUnit::on_reset() {
 		state.reset();
 	}
 	pending_loads_ = 0;
+  drained_sent_ = true;
+}
+
+bool LsuUnit::is_pair_amo(const instr_trace_t* trace) {
+	auto* amo_tag = std::get_if<AmoType>(&trace->op_type);
+	if (amo_tag == nullptr || VX_CFG_XLEN != 32) {
+		return false;
+	}
+	auto amo_args = std::get<IntrAmoArgs>(trace->instr_ptr->get_args());
+	return (amo_args.width == 3);
+}
+
+static uint64_t sext_word(uint32_t value) {
+	return (uint64_t)(int64_t)(int32_t)value;
+}
+
+// AMO_HI retires the old high words of the threads whose atomic went to
+// memory; a faulted thread's lane writes nothing.
+static void retire_pair_hi(instr_trace_t* hi_trace, const std::vector<uint32_t>& hi, const ThreadMask& hi_mask) {
+	hi_trace->tmask &= hi_mask;
+	for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+		if (hi_trace->tmask.test(t)) {
+			hi_trace->dst_data.at(t).u64 = sext_word(hi.at(t));
+		}
+	}
+}
+
+// The pair atomic claims the state its AMO_CMP opened: the oldest of its warp
+// and packet not yet claimed. Its lanes left after the alignment check
+// (check_amo) are the ones its AMO_HI retires.
+LsuUnit::pair_state_t* LsuUnit::claim_pair(uint32_t b, const instr_trace_t* trace) {
+	auto& state = states_.at(b);
+	auto it = state.pairs.begin();
+	while (it != state.pairs.end()
+	    && !(it->wid == trace->wid && it->pid == trace->pid && !it->has_amo)) {
+		++it;
+	}
+	if (it == state.pairs.end()) {
+		std::cout << "Error: pair AMO without its AMO_CMP: " << *trace << std::endl;
+		std::abort();
+	}
+	it->has_amo = true;
+	it->hi.assign(VX_CFG_NUM_THREADS, 0);
+	it->hi_mask = trace->tmask;
+	return &*it;
+}
+
+// The companion uops of a register-pair atomic. AMO_CMP stages the comparand
+// and retires like a store; AMO_HI retires the old high words once the AMO has
+// returned every beat, and parks with the pair until then. Returns false on
+// output backpressure.
+bool LsuUnit::process_pair_uop(uint32_t b, instr_trace_t* trace) {
+	auto& state = states_.at(b);
+	// it commits without a response, through the no-response buffer
+	auto& output = no_rsp_bufs_.at(b);
+	auto lsu_type = std::get<LsuType>(trace->op_type);
+	if (lsu_type == LsuType::AMO_CMP) {
+		if (output.full()) {
+			return false;
+		}
+		pair_state_t ps;
+		ps.wid = trace->wid;
+		ps.pid = trace->pid;
+		ps.cmp.assign(VX_CFG_NUM_THREADS, 0);
+		for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+			if (!trace->tmask.test(t)) {
+				continue;
+			}
+			ps.cmp.at(t) = (uint64_t)(uint32_t)trace->src_data[1][t].u
+			             | ((uint64_t)(uint32_t)trace->src_data[2][t].u << 32);
+		}
+		state.pairs.push_back(std::move(ps));
+		DT(3, this->name() << " amo-cmp: " << *trace);
+		output.push(trace, 1);
+		return true;
+	}
+	assert(lsu_type == LsuType::AMO_HI);
+	auto it = state.pairs.begin();
+	while (it != state.pairs.end()
+	    && !(it->wid == trace->wid && it->pid == trace->pid && it->has_amo && !it->has_hi)) {
+		++it;
+	}
+	if (it == state.pairs.end()) {
+		std::cout << "Error: AMO_HI without its AMO: " << *trace << std::endl;
+		std::abort();
+	}
+	if (it->issued && it->beats == 0) {
+		if (output.full()) {
+			return false;
+		}
+		retire_pair_hi(trace, it->hi, it->hi_mask);
+		DT(3, this->name() << " amo-hi: " << *trace);
+		output.push(trace, 1);
+		state.pairs.erase(it);
+	} else {
+		it->has_hi = true;
+		it->hi_trace = trace;
+	}
+	return true;
+}
+
+// A pair response retires as two beats, as the hardware's does: the low half
+// into the AMO's rd, then the high half into rd+1. The high beat is AMO_HI's
+// retirement when it completes the AMO and AMO_HI has arrived, otherwise a
+// writeback-less commit-port slot.
+bool LsuUnit::process_pair_response(uint32_t b) {
+	auto& state = states_.at(b);
+	auto& lsu_rsp_in = mem_rsp_in[b];
+	auto& lsu_rsp = lsu_rsp_in.peek();
+	auto& entry = state.pending_reqs.at(lsu_rsp.tag);
+	auto& output = rsp_bufs_.at(b);
+	if (output.full()) {
+		return false;
+	}
+	if (!state.rsp_hi_phase) {
+		auto trace = entry.trace;
+		auto ps = entry.pair;
+		state.rsp_pair = ps;
+		DT(3, this->name() << " mem-rsp: " << lsu_rsp);
+		for (uint32_t lane = 0; lane < lsu_rsp.mask.size(); ++lane) {
+			if (!lsu_rsp.mask.test(lane)) {
+				continue;
+			}
+			const auto& lane_info = entry.lanes.at(lane);
+			uint32_t off = lane_info.addr & (VX_CFG_MEM_BLOCK_SIZE - 1);
+			uint64_t old = 0;
+			std::memcpy(&old, lsu_rsp.data.at(lane)->data() + off, 8);
+			trace->dst_data.at(lane_info.tid).u64 = sext_word((uint32_t)old);
+			ps->hi.at(lane_info.tid) = (uint32_t)(old >> 32);
+		}
+		if (ps->issued && (ps->beats == 1)) {
+			// the AMO's last beat: the AMO retires, and its trace is not
+			// touched again
+			state.rsp_hi_beat = nullptr;
+			output.push(trace, 1);
+		} else {
+			auto beat_alloc = core_->trace_pool().allocate(1);
+			auto beat = new (beat_alloc) instr_trace_t(*trace);
+			beat->wb = false;
+			beat->eop = false;
+			auto hi_alloc = core_->trace_pool().allocate(1);
+			state.rsp_hi_beat = new (hi_alloc) instr_trace_t(*beat);
+			output.push(beat, 1);
+		}
+		state.rsp_hi_phase = true;
+		return true;
+	}
+	auto ps = state.rsp_pair;
+	if (state.rsp_hi_beat) {
+		output.push(state.rsp_hi_beat, 1);
+		state.rsp_hi_beat = nullptr;
+		ps->beats -= 1;
+	} else if (ps->hi_trace) {
+		retire_pair_hi(ps->hi_trace, ps->hi, ps->hi_mask);
+		DT(3, this->name() << " amo-hi: " << *ps->hi_trace);
+		output.push(ps->hi_trace, 1);
+		for (auto it = state.pairs.begin(); it != state.pairs.end(); ++it) {
+			if (&*it == ps) {
+				state.pairs.erase(it);
+				break;
+			}
+		}
+	} else {
+		// AMO_HI has not reached the unit yet; it retires on arrival
+		ps->beats = 0;
+	}
+	state.rsp_pair = nullptr;
+	entry.count -= lsu_rsp.mask.count();
+	assert(entry.count == 0);
+	state.pending_reqs.release(lsu_rsp.tag);
+	pending_loads_ -= lsu_rsp.mask.count();
+	state.rsp_hi_phase = false;
+	lsu_rsp_in.pop();
+	return true;
+}
+
+// Work besides a packet in one of its ports: a trace queued, in flight or
+// awaiting a response, a fence engaged, or a load outstanding (a tick
+// accumulates their latency).
+bool LsuUnit::busy() const {
+	if (pending_loads_ != 0) {
+		return true;
+	}
+#ifdef TCU_META_ENABLE
+  // a response still on its way to the TCU holds the drained level low until
+  // the TCU takes it
+  for (uint32_t p = 0; p < TCU_AGU_PORTS; ++p) {
+    if (TcuRspOut.at(p).size() != 0) {
+      return true;
+    }
+  }
+#endif
+  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+		auto& state = states_.at(b);
+		if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0
+		 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token
+		 || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty()
+		 || !state.pairs.empty() || state.rsp_hi_phase) {
+			return true;
+		}
+	}
+	return false;
 }
 
 void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
@@ -236,6 +527,8 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 	// Compare-and-swap alone reads a third operand: the comparand, which the
 	// instruction takes from rd. Decode adds rd to the source set for it.
 	const bool is_cas = is_amo && (*amo_tag == AmoType::AMOCAS);
+	pair_state_t* pair = is_pair_amo(trace) ? this->claim_pair(b, trace) : nullptr;
+	state.head_pair = pair;
 	uint32_t num_threads = VX_CFG_NUM_THREADS;
 	uint32_t data_bytes;
 	bool is_write;
@@ -250,6 +543,11 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 	} else {
 		auto lsu_args = std::get<IntrLsuArgs>(trace->instr_ptr->get_args());
 		data_bytes = 1u << (lsu_args.width & 0x3);
+	#ifdef LSU_WIDE_ENABLE
+		if (lsu_args.wide) {
+			data_bytes = 4u * lsu_args.wide; // one 8 / 16 B access per lane
+		}
+	#endif
 		is_write   = (lsu_tag && *lsu_tag == LsuType::STORE);
 		offset     = lsu_args.offset;
 		stride     = lsu_args.stride;
@@ -304,6 +602,12 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 			if (is_cas) {
 				e.amo_cmp = trace->src_data[2][t].u64;
 			}
+			if (pair) {
+				// the operand is the rs2 pair; the comparand was staged by AMO_CMP
+				e.data = (uint64_t)(uint32_t)rs2_data[t].u
+				       | ((uint64_t)(uint32_t)trace->src_data[2][t].u << 32);
+				e.amo_cmp = is_cas ? pair->cmp.at(t) : 0;
+			}
 		}
 		state.addr_list.push_back(e);
 	}
@@ -315,18 +619,59 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 	state.remain_addrs = state.addr_list.size();
 }
 
+// An atomic with an active lane whose address (rs1) is not aligned to the
+// access size performs no access from that lane's packet on: its warp traps
+// through the atomic's alignment check, and the instruction's later packets
+// fault too. Its earlier packets go to memory. The faulted lanes leave the
+// mask, so they write nothing.
+void LsuUnit::check_amo(uint32_t b, instr_trace_t* trace) {
+	auto& state = states_.at(b);
+	state.amo_checked = trace;
+	state.amo_partial = false;
+	state.amo_full = false;
+	auto amo_args = std::get<IntrAmoArgs>(trace->instr_ptr->get_args());
+	uint32_t size = 1u << (amo_args.width & 0x3);
+	auto& rs1_data = trace->src_data[0];
+	uint32_t num_threads = VX_CFG_NUM_THREADS;
+	uint32_t from = num_threads;
+	if (state.amo_fault_open) {
+		from = 0;
+	} else {
+		for (uint32_t t = 0; t < num_threads; ++t) {
+			if (trace->tmask.test(t) && (rs1_data[t].u % size) != 0) {
+				from = t - (t % VX_CFG_NUM_LSU_LANES);
+				break;
+			}
+		}
+	}
+	bool faulted = (from < num_threads);
+	state.amo_fault_open = faulted && !trace->eop;
+	if (!faulted)
+		return;
+	for (uint32_t t = from; t < num_threads; ++t) {
+		trace->tmask.reset(t);
+	}
+	state.amo_partial = trace->tmask.any();
+	state.amo_full = !state.amo_partial;
+	DT(3, this->name() << " amo-fault: from=" << from << ", " << *trace);
+}
+
 // Per-cycle response handler. Consumes at most one response packet
 // from lmem_switch and forwards through to writeback when the
 // originating request retires. Includes the per-lane response
 // formatter (sign-extend, NaN-box) and the response demux that
 // matches each fragment back to its in-flight request entry.
 void LsuUnit::process_response_step(uint32_t b) {
-	auto& lsu_rsp_in = core_->lmem_switch(b)->RspOut;
+	auto& lsu_rsp_in = mem_rsp_in[b];
 	if (lsu_rsp_in.empty())
 		return;
 	auto& state = states_.at(b);
 	auto& lsu_rsp = lsu_rsp_in.peek();
 	auto& entry = state.pending_reqs.at(lsu_rsp.tag);
+	if (entry.pair) {
+		this->process_pair_response(b);
+		return;
+	}
 
 #ifdef TCU_META_ENABLE
 	// TCU metadata response: forward the fragment with the client's tag
@@ -382,6 +727,17 @@ void LsuUnit::process_response_step(uint32_t b) {
 			uint32_t off = lane_info.addr & (VX_CFG_MEM_BLOCK_SIZE - 1);
 			uint64_t read_data = 0;
 			std::memcpy(&read_data, lsu_rsp.data.at(lane)->data() + off, data_bytes);
+		#ifdef LSU_WIDE_ENABLE
+			if (entry.lsu_args.wide) {
+				// a wide load's words go to their registers unformatted;
+				// writeback NaN-boxes each
+				uint64_t words[2] = {0, 0};
+				std::memcpy(words, lsu_rsp.data.at(lane)->data() + off, 4 * entry.lsu_args.wide);
+				entry.trace->dst_data.at(lane_info.tid).u64 = words[0];
+				entry.trace->dst_data_hi.at(lane_info.tid) = words[1];
+				continue;
+			}
+		#endif
 			// Format the loaded value at low bits per RISC-V load semantics.
 			uint64_t formatted = 0;
 			switch (entry.lsu_args.width) {
@@ -426,7 +782,7 @@ void LsuUnit::process_response_step(uint32_t b) {
 	if (is_final && entry.eop) {
 		trace->rsp_tracked = true;
 		trace->rsp_last = rsp_last;
-		output.send(trace, 1);
+		output.push(trace, 1);
 	} else {
 		// A non-final fragment still spends a commit-port slot: it drains
 		// as a writeback-less beat that carries no retirement, so a
@@ -438,7 +794,7 @@ void LsuUnit::process_response_step(uint32_t b) {
 		beat->eop = false;
 		beat->rsp_tracked = true;
 		beat->rsp_last = rsp_last;
-		output.send(beat, 1);
+		output.push(beat, 1);
 	}
 	pending_loads_ -= lsu_rsp.mask.count();
 	lsu_rsp_in.pop();
@@ -462,13 +818,19 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 	if (meta_req && (input.empty() || !state.meta_last)) {
 		state.meta_reqs.push_back(TcuReqIn.at(b).peek());
 		TcuReqIn.at(b).pop();
-		state.req_queue.push(nullptr);
+		state.push_req(nullptr);
 		++state.staged_reads;
 		state.meta_last = true;
 		return;
 	}
 #endif
 	if (input.empty())
+		return;
+	// While a fence is out, nothing else of the block enters the request
+	// queue: the block's input is held from the fence's request until its
+	// response, so a later store does not commit, and its warp does not move
+	// on, before the fence is answered.
+	if (state.fence.locked())
 		return;
 	auto trace = input.peek();
 	// Hold a fence at the input head until req_queue is empty so the
@@ -492,42 +854,76 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 			return;
 		}
 		auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
-		no_rsp_bufs_.at(b).send(trace, 1);
+		no_rsp_bufs_.at(b).push(trace, 1);
 		trace = copy;
 	}
-	state.req_queue.push(trace);
+	state.push_req(trace);
 	input.pop();
 #ifdef TCU_META_ENABLE
 	state.meta_last = false;
 #endif
 }
 
-// The fence travels to the data cache as a flush token on the lanes of its
-// last packet, behind every request the block issued before it. The cache
+bool LsuUnit::req_ready(uint32_t b, bool to_dc, bool to_lmem) {
+  return !(to_dc && dc_req_out[b].full()) && !(to_lmem && lmem_req_out[b].full());
+}
+
+void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
+  uint32_t num_lanes = req.mask.size();
+  LsuReq dc_req(num_lanes);
+  LsuReq lmem_req(num_lanes);
+  for (auto *part : {&dc_req, &lmem_req}) {
+    part->op = req.op;
+    part->flags = req.flags;
+    part->tids = req.tids;
+    part->tag = req.tag;
+    part->cid = req.cid;
+    part->wid = req.wid;
+    part->uuid = req.uuid;
+  }
+  for (uint32_t i = 0; i < num_lanes; ++i) {
+    if (!req.mask.test(i)) {
+      continue;
+    }
+    auto &part = (get_addr_type(req.addrs.at(i)) == AddrType::Shared) ? lmem_req : dc_req;
+    part.mask.set(i);
+    part.addrs.at(i) = req.addrs.at(i);
+    part.data.at(i) = req.data.at(i);
+    part.byteen.at(i) = req.byteen.at(i);
+    part.amo_cmp.at(i) = req.amo_cmp.at(i);
+  }
+  if (dc_req.mask.any()) {
+    dc_req_out[b].send(dc_req);
+    DT(4, this->name() << " dc-req: " << dc_req);
+  }
+  if (lmem_req.mask.any()) {
+    lmem_req_out[b].send(lmem_req);
+    DT(4, this->name() << " lmem-req: " << lmem_req);
+  }
+}
+
+// The fence travels to the data cache as a flush token behind every request
+// the block issued before it. It goes out on every lane, whatever the thread
+// mask: the block's older requests travel on all of them, and each copy only
+// follows those on its own lane. The cache
 // answers once it has drained, flushed and invalidated, so the fence holds
 // the block until the token's response returns.
 void LsuUnit::send_fence_token(uint32_t b) {
 	auto& state = states_.at(b);
 	// the token's lanes carry no address: it goes to the data cache
-	if (state.pending_reqs.full() || !core_->lmem_switch(b)->req_ready(true, false)) {
-		return;
-	}
-	auto trace = state.fence.trace();
+  if (state.pending_reqs.full() || !this->req_ready(b, true, false)) {
+    return;
+  }
+  auto trace = state.fence.trace();
 	uint32_t base = ((VX_CFG_NUM_THREADS - 1) / VX_CFG_NUM_LSU_LANES) * VX_CFG_NUM_LSU_LANES;
 	LsuReq lsu_req(VX_CFG_NUM_LSU_LANES);
 	lsu_req.op = MemOp::LD;
 	lsu_req.flags.flush = 1;
 	lsu_req.flags.fence_op = std::get<IntrLsuArgs>(trace->instr_ptr->get_args()).fence_op;
 	std::vector<mem_addr_size_t> lane_entries(VX_CFG_NUM_LSU_LANES);
-	for (uint32_t t = base; t < VX_CFG_NUM_THREADS; ++t) {
-		if (trace->tmask.test(t)) {
-			lsu_req.mask.set(t - base);
-			lsu_req.tids.at(t - base) = t;
-		}
-	}
-	if (lsu_req.mask.none()) {
-		lsu_req.mask.set(0);
-		lsu_req.tids.at(0) = base;
+	for (uint32_t i = 0; i < VX_CFG_NUM_LSU_LANES; ++i) {
+		lsu_req.mask.set(i);
+		lsu_req.tids.at(i) = base + i;
 	}
 	uint32_t count = lsu_req.mask.count();
 	pending_req_t entry{nullptr, count, true, std::move(lane_entries), IntrLsuArgs{}, false};
@@ -536,8 +932,8 @@ void LsuUnit::send_fence_token(uint32_t b) {
 	lsu_req.cid  = trace->cid;
 	lsu_req.wid  = trace->wid;
 	lsu_req.uuid = trace->uuid;
-	core_->lmem_switch(b)->ReqIn.send(lsu_req, 0);
-	DT(3, this->name() << " fence-token: " << lsu_req);
+  this->send_req(b, lsu_req);
+  DT(3, this->name() << " fence-token: " << lsu_req);
 	state.fence_token = false;
 }
 
@@ -577,8 +973,8 @@ void LsuUnit::process_request_step(uint32_t b) {
 				to_dc   |= !local;
 			}
 		}
-		if (!state.pending_reqs.full() && core_->lmem_switch(b)->req_ready(to_dc, to_lmem)) {
-			LsuReq lsu_req = meta_req;
+    if (!state.pending_reqs.full() && this->req_ready(b, to_dc, to_lmem)) {
+      LsuReq lsu_req = meta_req;
 			uint32_t count = lsu_req.mask.count();
 			std::vector<mem_addr_size_t> lane_entries(VX_CFG_NUM_LSU_LANES);
 			for (uint32_t i = 0; i < VX_CFG_NUM_LSU_LANES; ++i) {
@@ -600,13 +996,13 @@ void LsuUnit::process_request_step(uint32_t b) {
 			entry.client_tag = lsu_req.tag;
 			uint32_t tag = state.pending_reqs.allocate(std::move(entry));
 			lsu_req.tag = tag;
-			core_->lmem_switch(b)->ReqIn.send(lsu_req, 0);
-			DT(3, this->name() << " tcu-meta-req: " << lsu_req);
+      this->send_req(b, lsu_req);
+      DT(3, this->name() << " tcu-meta-req: " << lsu_req);
 			state.meta_reqs.pop_front();
-			state.req_queue.pop();
+			state.pop_req();
 			--state.staged_reads;
-		}
-		return; // one request per cycle into the switch
+    }
+    return; // one request per cycle into the switch
 	}
 #endif
 
@@ -614,6 +1010,16 @@ void LsuUnit::process_request_step(uint32_t b) {
 	// release attempt already ran above.
 	if (fence_locked) {
 		return;
+	}
+
+	// A partially faulted atomic holds the block until its requests are
+	// answered.
+	if (state.fault_hold != nullptr) {
+		for (uint32_t i = 0; i < VX_CFG_LSU_PENDING_SIZE; ++i) {
+			if (state.pending_reqs.contains(i) && state.pending_reqs.at(i).trace == state.fault_hold)
+				return;
+		}
+		state.fault_hold = nullptr;
 	}
 
 	if (state.req_queue.empty())
@@ -634,9 +1040,19 @@ void LsuUnit::process_request_step(uint32_t b) {
 		std::abort();
 	}
 #endif
+	if (lsu_tag && (*lsu_tag == LsuType::AMO_CMP || *lsu_tag == LsuType::AMO_HI)) {
+		if (this->process_pair_uop(b, trace)) {
+			state.pop_req();
+		}
+		return;
+	}
 	const bool is_amo   = (amo_tag != nullptr);
 	const bool is_fence = (lsu_tag && *lsu_tag == LsuType::FENCE);
 	const bool is_write = (lsu_tag && *lsu_tag == LsuType::STORE);
+	// A register-pair atomic issues one thread per beat: the hardware carries
+	// its 64-bit operand on two adjacent lanes that the coalescer fuses.
+	const bool is_pair = is_pair_amo(trace);
+	const uint32_t beat_lanes = is_pair ? 1 : VX_CFG_NUM_LSU_LANES;
 
 	if (is_fence) {
 		// Engage fence lock; the next call will try to release it once
@@ -644,7 +1060,29 @@ void LsuUnit::process_request_step(uint32_t b) {
 		state.fence.engage(trace);
 		state.fence_token = true;
 		DT(3, this->name() << " fence-lock: " << *trace);
-		state.req_queue.pop();
+		state.pop_req();
+		return;
+	}
+
+	if (is_amo && state.amo_checked != trace) {
+		this->check_amo(b, trace);
+	}
+	if (is_amo && state.amo_full) {
+		// performs no access: retires writing nothing
+		if (no_rsp_bufs_.at(b).full())
+			return; // stall
+		assert(state.remain_addrs == 0);
+		// the read slot reserved at entry
+		--state.staged_reads;
+		state.amo_full = false;
+		state.amo_checked = nullptr;
+		if (is_pair) {
+			// no beat goes: its AMO_HI retires on arrival, writing nothing
+			auto pair = this->claim_pair(b, trace);
+			pair->issued = true;
+		}
+		no_rsp_bufs_.at(b).push(trace, 1);
+		state.pop_req();
 		return;
 	}
 
@@ -675,7 +1113,7 @@ void LsuUnit::process_request_step(uint32_t b) {
 	// Skip beats whose tid group is entirely inactive — nothing to issue.
 	while (state.remain_addrs != 0) {
 		uint32_t t0 = state.addr_list.size() - state.remain_addrs;
-		uint32_t n  = std::min<uint32_t>(VX_CFG_NUM_LSU_LANES, state.remain_addrs);
+		uint32_t n  = std::min<uint32_t>(beat_lanes, state.remain_addrs);
 		bool any = false;
 		for (uint32_t i = 0; i < n; ++i) {
 			if (state.addr_list.at(t0 + i).size != 0) {
@@ -702,7 +1140,7 @@ void LsuUnit::process_request_step(uint32_t b) {
 	if (state.remain_addrs != 0) {
 		// check backpressure at the switch buffers this beat addresses
 		uint32_t beat_t0 = state.addr_list.size() - state.remain_addrs;
-		uint32_t beat_len = std::min<uint32_t>(VX_CFG_NUM_LSU_LANES, state.remain_addrs);
+		uint32_t beat_len = std::min<uint32_t>(beat_lanes, state.remain_addrs);
 		bool to_dc = false, to_lmem = false;
 		for (uint32_t i = 0; i < beat_len; ++i) {
 			auto& entry = state.addr_list.at(beat_t0 + i);
@@ -712,8 +1150,8 @@ void LsuUnit::process_request_step(uint32_t b) {
 			to_lmem |= local;
 			to_dc   |= !local;
 		}
-		if (!core_->lmem_switch(b)->req_ready(to_dc, to_lmem))
-			return; // stall
+    if (!this->req_ready(b, to_dc, to_lmem))
+      return; // stall
 
 		// setup memory request
 		LsuReq lsu_req(VX_CFG_NUM_LSU_LANES);
@@ -728,18 +1166,21 @@ void LsuUnit::process_request_step(uint32_t b) {
 			lsu_req.flags.amo_unsigned = amo_is_unsigned(*amo_tag);
 		}
 		uint32_t t0 = state.addr_list.size() - state.remain_addrs;
-		uint32_t beat_n = std::min<uint32_t>(VX_CFG_NUM_LSU_LANES, state.remain_addrs);
+		uint32_t beat_n = std::min<uint32_t>(beat_lanes, state.remain_addrs);
 		std::vector<mem_addr_size_t> lane_entries(VX_CFG_NUM_LSU_LANES);
 		for (uint32_t i = 0; i < beat_n; ++i) {
 			auto& entry = state.addr_list.at(t0 + i);
 			if (entry.size == 0)
 				continue; // inactive tid: keep the lane hole (tid-stable mapping)
+			// A pair atomic rides its thread's own lane, which keeps it behind
+			// the thread's older accesses to the same word.
+			const uint32_t lane = is_pair ? (entry.tid % VX_CFG_NUM_LSU_LANES) : i;
 			// Address goes downstream as VA. The per-core dcache MMU
 			// (under VX_CFG_VM_ENABLE) substitutes PA before the request reaches
 			// the cache; with VM off, the address is already the PA.
-			lsu_req.mask.set(i);
-			lsu_req.addrs.at(i) = entry.addr;
-			lane_entries.at(i) = entry;
+			lsu_req.mask.set(lane);
+			lsu_req.addrs.at(lane) = entry.addr;
+			lane_entries.at(lane) = entry;
 			if (is_write || is_amo) {
 				// Package the lane's value into a per-lane block + byteen.
 				// Stores: store data. AMOs: rhs (rs2). The cache extracts
@@ -750,13 +1191,20 @@ void LsuUnit::process_request_step(uint32_t b) {
 				for (uint32_t bo = 0; bo < entry.size; ++bo) {
 					(*block)[off + bo] = uint8_t((entry.data >> (8 * bo)) & 0xff);
 				}
-				lsu_req.data.at(i) = block;
-				lsu_req.byteen.at(i) = ((1ull << entry.size) - 1) << off;
+				lsu_req.data.at(lane) = block;
+				lsu_req.byteen.at(lane) = ((1ull << entry.size) - 1) << off;
 			}
-			lsu_req.amo_cmp.at(i) = entry.amo_cmp;
+		#ifdef LSU_WIDE_ENABLE
+			else if (entry.size > XLENB) {
+				// a wide load's byte enables tell the memory it spans two words
+				uint32_t off = entry.addr & (VX_CFG_MEM_BLOCK_SIZE - 1);
+				lsu_req.byteen.at(lane) = ((1ull << entry.size) - 1) << off;
+			}
+		#endif
+			lsu_req.amo_cmp.at(lane) = entry.amo_cmp;
 			// The lane's original thread index rides along so the adapter can
 			// recover hart_id = make_hart_id(cid, wid, tids[i]).
-			lsu_req.tids.at(i) = entry.tid;
+			lsu_req.tids.at(lane) = entry.tid;
 		}
 		state.remain_addrs -= beat_n;
 
@@ -782,47 +1230,71 @@ void LsuUnit::process_request_step(uint32_t b) {
 				--state.staged_reads;
 				state.head_staged = false;
 			}
-			if (state.open_track == kNoTrack) {
-				state.open_track = state.rsp_tracks.allocate({});
+			pending_req_t pending{trace, count, is_eop, std::move(lane_entries), entry_args, true};
+			if (state.head_pair) {
+				// a register-pair atomic retires through process_pair_response,
+				// beat by beat, not through the response tracking
+				pending.track = kNoTrack;
+			} else {
+				if (state.open_track == kNoTrack) {
+					state.open_track = state.rsp_tracks.allocate({});
+				}
+				uint32_t track_id = state.open_track;
+				auto& track = state.rsp_tracks.at(track_id);
+				++track.outstanding;
+				if (trace->eop && is_eop) {
+					track.last_issued = true;
+					state.open_track = kNoTrack;
+				}
+				pending.track = track_id;
 			}
-			uint32_t track_id = state.open_track;
-			auto& track = state.rsp_tracks.at(track_id);
-			++track.outstanding;
-			if (trace->eop && is_eop) {
-				track.last_issued = true;
-				state.open_track = kNoTrack;
+			pending.pair = state.head_pair;
+			tag = state.pending_reqs.allocate(std::move(pending));
+			if (state.head_pair) {
+				state.head_pair->beats += 1;
+				state.head_pair->issued = (state.remain_addrs == 0);
 			}
-			pending_req_t entry{trace, count, is_eop, std::move(lane_entries), entry_args, true};
-			entry.track = track_id;
-			tag = state.pending_reqs.allocate(std::move(entry));
 		}
 		lsu_req.tag  = tag;
 		lsu_req.cid  = trace->cid;
 		lsu_req.uuid = trace->uuid;
 
 		// send memory request
-		core_->lmem_switch(b)->ReqIn.send(lsu_req, 0);
-		DT(3, this->name() << " mem-req: " << lsu_req);
+    this->send_req(b, lsu_req);
+    DT(3, this->name() << " mem-req: " << lsu_req);
 
 		// update stats
 		if (is_write) {
-			core_->perf_stats().stores += count;
-		} else {
-			core_->perf_stats().loads += count;
-			pending_loads_ += count;
-		}
+      perf_.stores += count;
+    } else {
+      perf_.loads += count;
+      pending_loads_ += count;
+			// VX_CSR_MPM_LOAD_LT counts a read lane from the cycle after it
+			// entered the scheduler's request queue (its registered request);
+			// pending_loads_ covers it from issue on.
+			uint64_t entered = state.req_cycle.front();
+			assert(SimPlatform::instance().cycles() > entered);
+      perf_.load_latency += uint64_t(count) * (SimPlatform::instance().cycles() - entered - 1);
+    }
 	}
 
 	if (state.remain_addrs == 0) {
+		if (is_amo) {
+			if (state.amo_partial) {
+				state.fault_hold = trace;
+			}
+			state.amo_partial = false;
+			state.amo_checked = nullptr;
+		}
 		if (direct_commit) {
-			no_rsp_bufs_.at(b).send(trace, 1);
+			no_rsp_bufs_.at(b).push(trace, 1);
 		}
 		if (state.head_staged) {
 			// a read with no active lane never issues: return its reservation
 			--state.staged_reads;
 			state.head_staged = false;
 		}
-		state.req_queue.pop();
+		state.pop_req();
 		if (is_write) {
 			trace->~instr_trace_t();
 			core_->trace_pool().deallocate(trace, 1);
@@ -831,9 +1303,9 @@ void LsuUnit::process_request_step(uint32_t b) {
 }
 
 void LsuUnit::on_tick() {
-	core_->perf_stats().load_latency += pending_loads_;
+  perf_.load_latency += pending_loads_;
 
-	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
 		// Drain-before-fill ordering: consume responses, dispatch from req_queue
 		// as it stood at the start of this cycle, THEN ingest one new trace for
 		// next cycle. Dispatching before ingest makes req_queue a 1-cycle stage
@@ -848,4 +1320,10 @@ void LsuUnit::on_tick() {
 		this->process_request_step(b);
 		this->ingest_inputs(b, queue_room, reads_held);
 	}
+
+  bool drained = this->drained();
+  if (drained != drained_sent_) {
+    drained_out.send(drained);
+    drained_sent_ = drained;
+  }
 }

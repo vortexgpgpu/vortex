@@ -24,6 +24,17 @@ document is the architecture underneath.
 
 ## 1. Overview
 
+> **CI tests ensure correctness; gates ensure quality.**
+
+- A **test** checks behaviour against its specification. A failed test is a
+  bug.
+- A **gate** measures what the design costs and how faithfully SimX models it:
+  cycles (`perf_gate`), logic depth and area (`logic_gate`, `fpga_gate`,
+  `asic_gate`), and SimX against the RTL (`model_parity`). It compares each
+  number with a reference, either a recorded baseline or the other model. A
+  red gate means a number moved: fix it in the culprit, or accept it and
+  re-record it with evidence (X-EV-1).
+
 Vortex tests are **declarative data run by pytest**.
 
 1. A **catalog** of YAML files describes every test case — what to run, on
@@ -207,12 +218,20 @@ A check is an assertion across runs rather than a clean exit.
 
 | | `model_parity` | `perf_gate` |
 |---|---|---|
-| compares | a model against rtlsim, same case (SimX by default; Foldsim) | rtlsim against a checked-in baseline |
-| asserts | instructions equal; cycles within tolerance | cycles within tolerance; instructions equal |
-| tolerance | 5 %, overridable per case or per category (0 for Foldsim) | 2 %, one constant |
+| compares | a model against rtlsim, same case (SimX by default; Foldsim) | rtlsim against a checked-in baseline, and SimX against that same run |
+| asserts | instructions equal; cycles within tolerance | cycles within tolerance; instructions equal; and the parity checks |
+| tolerance | 5 %, overridable per case or per category (0 for Foldsim) | 2 %, one constant (its parity half uses the parity tolerance) |
 | golden data | none | `ci/baselines/perf/<category>.json` |
 | tier | `full` | `full` |
 | pinned to | the rtlsim driver, which elaborates the RTL | the rtlsim driver |
+
+**Every verdict, failed once.** A check case evaluates all of its checks —
+the parity instructions, cycle gap and counters, and the perf configuration,
+instructions and cycles — even after one fails, prints a `VERDICT:` line for
+each, and fails once listing every failed one (`ci/gate_report.py`). A first
+failure therefore never hides a second. At the end of the session the
+verdicts are written as a table to `gate_results/summary.md`, which CI appends
+to the job summary.
 
 **A check is a marker, never a file or a category.** Each check gets one cell
 of its own — `-m "<check> and rtlsim"` sweeps every such case catalog-wide —
@@ -271,13 +290,29 @@ absorbs only benign micro-changes; there is no noise to handle.
 | staleness guards | a baseline entry carries a `config_hash` of the case and the workload's instruction count; a mismatch of either is an error asking for regeneration, not a comparison |
 | regression | cycles above the baseline by more than the tolerance — fails |
 | improvement | cycles **below** by more than the tolerance — **also fails**, asking for the baseline to be updated, so that the gain is locked in and a later regression back to the old number is still caught |
-| updating | `pytest ci -m perf_gate --update-baselines`, run by a human, reviewed as a diff |
+| updating | `pytest ci -m perf_gate --update-baselines`, run by a human or a delegated agent (X-EV-1), reviewed as a diff |
 
 **CI never passes `--update-baselines`.** An automatically updated baseline
 would absorb every regression. The same discipline applies to image goldens.
 
-The benchmarks reuse the parity workloads. A case carries exactly one check,
-so the parity and perf views of one workload are two cases.
+**One execution, two assertions.** A perf case is also a parity case: the
+runner runs its `legs` (SimX, then rtlsim), checks the rtlsim run against the
+baseline, and checks SimX against that same run, with the parity case's
+tolerance and `parity_counters` rules. A measured, triaged parity failure is
+named in `parity_known_issue:`: the parity checks still run and are reported,
+as known issues, but do not fail the case, and the entry is removed with the
+fix. The lint
+rejects a `model_parity` case whose run, resolved the way the build resolves
+its configuration, repeats a perf case's: that case would simulate the RTL a
+second time for the same verdicts. `model_parity` cases cover the runs no perf
+case makes.
+
+**Every run publishes its numbers.** Each perf case's measurement is written,
+in the baseline format, to `gate_results/perf/<category>.json` in the build
+tree, whether it passed or not; CI uploads `gate_results/` as the cell's
+`gate-results-*` artifact. `python3 ci/perf_baseline.py merge <dir> [case ids]`
+folds such a directory into `ci/baselines/perf`, so recording a baseline —
+a new case's first one, or a re-record — needs no second run.
 
 ### 3.5 Synthesis gates
 
@@ -292,7 +327,7 @@ and without synthesis.
 
 | | `fpga_gate` | `asic_gate` | `logic_gate` |
 |---|---|---|---|
-| flow | Vivado synthesis, place and route | Yosys (slang frontend) → ABC → OpenSTA, on ASAP7 | CIRCT → `foldsim-estimate-timing` (logic levels as Vivado counts them on `DEVICE`'s family; ASAP7 cell stages with `--tool beacon_asic`) and `foldsim-estimate-area` (its cells, memories and DSPs) |
+| flow | Vivado synthesis, place and route | Yosys (slang frontend) → ABC → OpenSTA, on ASAP7 | CIRCT → Beacon (`beacon-estimate-timing`) (logic levels as Vivado counts them on `DEVICE`'s family; ASAP7 cell stages with `--tool beacon_asic`) and `foldsim-estimate-area` (its cells, memories and DSPs) |
 | design tree | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` | `hw/syn/xilinx/dut` (`fpga_gate`'s builds) and `hw/syn/yosys/dut` (`asic_gate`'s), target `beacon` |
 | gated | `fmax_mhz` against the target clock, `lut` against `lut_budget` | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2` | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
 | also recorded | `wns_ns`, `lutram`, `ff`, `bram`, `uram`, `dsp`, critical paths, high-fanout nets | `wns_ns`, `tns_ns`, `seq_area_um2`, `sram_area_um2`, `cell_count`, `power_mw` | end point bits at ≥ 12 and ≥ 8 levels, the deepest paths, the calibrated `p_fmax`; ASIC: stages, period, SRAM macros |
@@ -393,7 +428,7 @@ so the flow reports the signed worst slack instead.
 
 #### What `logic_gate` asserts
 
-Beacon ([beacon.md](beacon.md)) counts logic levels, not
+Beacon ([beacon.md](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md)) counts logic levels, not
 slack: it does not see wires, so it gates depth, which it predicts (Spearman
 0.50–0.93 against Vivado per register on the V80 gates), and leaves Fmax to
 `fpga_gate`. It counts them for the family of
@@ -415,11 +450,11 @@ calibration exists for the U55C only. A
 | no resource of the design (`lut`, `ff`, `lutram`, `bram`, `uram`, `dsp`) more than 5 % above its baseline | area found in minutes, not in a nightly Vivado run; a memory that moves between distributed and block RAM moves two columns, and `beacon_area.txt` names each memory's placement |
 | the harness ties as many instance-input bits to constants as at its baseline (`tied`) | synthesis folds the logic behind a tied input and Beacon does not, so a harness edit makes `fpga_gate`/`asic_gate` measure a different design while Beacon's numbers stay put; the change needs a reviewed budget, then a re-record |
 | ASIC (`gate_asic`): flip-flops and cells within 5 % of the baseline | a memory that leaves its SRAM macro, or one Yosys must build from flip-flops, found before the nightly `asic_gate` |
-| ASIC: predicted Fmax no more than 32 % below `clock_mhz` | a backstop for a path far too deep to close; Beacon's period runs 0.59–1.05 × OpenSTA's, so a tighter band fails designs that close ([beacon.md §6.2](beacon.md)) |
+| ASIC: predicted Fmax no more than 32 % below `clock_mhz` | a backstop for a path far too deep to close; Beacon's period runs 0.59–1.05 × OpenSTA's, so a tighter band fails designs that close ([beacon.md §6.2](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md)) |
 | on a pull request: no register at or above the watch threshold (8 levels; ASIC: the stages that fit 90 % of the period, 28 at 1 GHz) 4 or more levels (stages) deeper than on the merge base, none newly at the fix threshold, no resource past 5 %, the same tied bits; a reference that failed fails (`REF-FAIL`) | a baseline the pull request re-records cannot hide the pull request's own deltas |
 
 Beside the assertions, each build reports what levels miss: the learned
-calibration ([beacon.md §7.1](beacon.md)) scores every register from its
+calibration ([beacon.md §7.1](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md)) scores every register from its
 levels, width, fan-out and span, and `beacon_risk.txt` lists the slowest
 predicted, with the design's predicted Fmax and its count of likely failures
 as the `p_fmax` and `risk` columns. They are recorded, not gated: held out,
@@ -441,7 +476,9 @@ On a pull request, `ci.yml` computes `git merge-base HEAD origin/<target>`
 into) and passes it as `BEACON_AGAINST_REV`, the default of
 `ci/logic_gate.py --against-rev`. The gate then stages the merge base's
 design (`hw/rtl`, `hw/unittest`, `hw/dpi`, `hw/syn/libs/no_mem`, the
-configuration TOMLs, the submodules it pins) under the pull request's own
+configuration TOMLs, the submodules it pins, and the generators of the RTL
+and headers `configure` writes: `configure` itself, `ci/gen_config.py`,
+`profiles/` and the `hw/scripts` generators it runs) under the pull request's own
 flow, measures the same builds there, and compares each build register by
 register (`beacon_diff.txt`). A DUT the merge base does not have, neither
 in its catalog nor as a top module, reads `NO-REFERENCE` and is judged
@@ -482,7 +519,7 @@ flow's `beacon/report.txt` and `beacon/area.txt`) as the
 Depth has no tolerance: the same RTL and tools give the same levels. Area is
 as deterministic, but a feature adds some by design, so it has `fpga_gate`'s
 LUT tolerance; its LUTs are the area mapping's scaled to Vivado's average
-([beacon.md §4.5](beacon.md)), so it gates their change, not a budget. A new CIRCT
+([beacon.md §4.5](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md)), so it gates their change, not a budget. A new CIRCT
 or foldsim can map the same RTL differently, so both versions are in the config
 hash and a tool change reads `STALE`. `make -C hw/syn/xilinx/dut <dut>-beacon`
 runs Beacon on one DUT by hand; its `beacon_paths.txt` lists every deep path op by op,
@@ -547,14 +584,26 @@ number into a location. They are never gated.
 | job | does |
 |---|---|
 | `plan` | applies the event policy and the escalations, runs `testcase.py matrix` and `lint`, emits the cells; on a push to master that touches a synthesis input, arms the ASIC gate (§4.5) |
+| `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, and the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
-| `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out |
-| `complete` | the single required check |
+| `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
+| `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`) into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
+| `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
 
 `setup` exists so that a cold cache prepares the toolchain once, not once per
 XLEN.
+
+**Shards are balanced on recorded times.** `plan` splits a cell whose recorded
+time exceeds its budget into shards (`testcase.py shard_plan`), on the newest
+`runtimes-*` cache entry, or on the committed `ci/runtimes.json` until one
+exists. A sharded cell restores that same entry before `pytest --shard`, so
+the plan and the shards split identically.
+
+**A new push supersedes the previous run** on the same pull request or
+branch, which is cancelled. A run on the default branch is keyed by its
+commit and never cancelled.
 
 | event | drivers | tiers |
 |---|---|---|
@@ -574,9 +623,19 @@ The event policy is a floor. Two conditions raise it:
 |---|---|---|
 | the toolchain cache missed | every driver, every tier | the toolchain will be rebuilt, which affects everything |
 | the diff touches RTL, DPI models, a simulator's own sources, or a configuration TOML | the driver that elaborates it is added | SimX is a separate C++ model and cannot exercise the RTL; an RTL change with SimX-only coverage is untested |
-| the diff is indeterminate — a new branch, a force-push | every driver | there is no base to compare against |
+| the diff is indeterminate — no passing run to compare against | every driver | there is no base to compare against |
 
-AFU paths additionally force the `xrt` and `opae` drivers.
+AFU paths additionally force the `xrtsim` and `opaesim` drivers.
+
+A push diffs from the last commit CI passed (`ci/last_green.py`), not from
+the previous push. A run that failed, was cancelled, or stopped before a
+driver verified nothing, so the changes it carried stay in the diff until a
+run passes. Diffing from the previous push lets an RTL change escape: its own
+run fails before rtlsim, the next push touches only SimX, plans simx alone and
+passes, and master reads green over RTL that never elaborated. Only push and
+schedule runs on commits that carry `ci/last_green.py` count: a dispatch run
+may have narrowed its drivers, and an older run was planned from the previous
+push.
 
 `touches` supports path-scaled selection of cases as well
 (`matrix --changed-from`, `select`). `ci.yml` applies the diff to driver
@@ -587,7 +646,15 @@ escalation only; every category of the selected tier still runs.
 The cache and dependency boilerplate is one composite action,
 parameterized by a profile — `lite`, or `full` when a cell needs SST or
 gem5. A `prepare` input, true only in the `setup` job, makes it populate the
-caches on a miss; every other job only restores.
+caches on a miss; every other job only restores, and fails at once on a miss
+rather than running its tests against an empty `tools`.
+
+The toolchain cache key carries the commit the prebuilt tag resolves to. The
+tag can be force-moved while a run is in flight, so a workflow resolves it once
+(`ci/toolchain_rev.sh`, in its first job) and passes that identity to every
+`setup-vortex` through the `toolchain` input; the prepare job installs from
+that commit, not from the tag. A job that re-resolved the tag on its own would
+look up a key the prepare job never saved.
 
 ### 4.3 `apptainer-ci.yml`
 
@@ -723,6 +790,6 @@ workflow edit is needed; a new category needs only its file.
 | pytest, not a custom runner | load, select, run and report is a solved problem; Python is already on the CI path |
 | not `ctest` | it is CMake's, and Vortex builds with GNU Make only |
 | YAML for the catalog | a list of records with comments; TOML is awkward for record arrays and JSON has no comments |
-| baselines are checked in and human-updated | a regenerated baseline is a reviewed diff; an auto-updated one hides regressions |
+| baselines are checked in and updated only by the update command (X-EV-1) | a regenerated baseline is a reviewed diff; an auto-updated one hides regressions |
 | an improvement fails a gate | it forces the gain to be recorded, so it can be defended |
 | gates diagnose from the GitHub page | a nightly that needs a login to the runner to read is not read |

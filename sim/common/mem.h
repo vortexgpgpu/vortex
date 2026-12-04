@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include <VX_types.h>
 #include <cstdint>
 #include <vector>
@@ -314,6 +316,14 @@ public:
   void enable_acl(bool enable) {
     check_acl_ = enable;
   }
+
+  // Bytes per page.
+  uint64_t page_size() const { return uint64_t(1) << page_bits_; }
+
+  // Visit every allocated (written) page: its byte address and
+  // contents (page_size() bytes). A page never written is not visited and
+  // reads as the sentinel page. (SimX launch checkpoints.)
+  void for_each_page(const std::function<void(uint64_t addr, const uint8_t* data)>& fn) const;
 
 private:
 

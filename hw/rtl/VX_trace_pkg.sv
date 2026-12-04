@@ -129,6 +129,8 @@ package VX_trace_pkg;
                 ALU_TYPE_BRANCH: begin
                     case (INST_BR_BITS'(op_type))
                         INST_BR_BEQ:   `TRACE(level, ("BEQ"))
+                        INST_BR_AMOCHK:`TRACE(level, ("AMOCHK"))
+                        INST_BR_LRCHK: `TRACE(level, ("LRCHK"))
                         INST_BR_BNE:   `TRACE(level, ("BNE"))
                         INST_BR_BLT:   `TRACE(level, ("BLT"))
                         INST_BR_BGE:   `TRACE(level, ("BGE"))
@@ -141,6 +143,7 @@ package VX_trace_pkg;
                         INST_BR_URET:  `TRACE(level, ("URET"))
                         INST_BR_SRET:  `TRACE(level, ("SRET"))
                         INST_BR_MRET:  `TRACE(level, ("MRET"))
+                        INST_BR_ILLEGAL:`TRACE(level, ("ILLEGAL"))
                         default:       `TRACE(level, ("?"))
                     endcase
                 end
@@ -191,6 +194,10 @@ package VX_trace_pkg;
                         end
                     end
                 endcase
+        `ifdef LSU_WIDE_ENABLE
+            end else if (bytesel_grp(bytesel) != 0) begin
+                `TRACE(level, ((bytesel_grp(bytesel) == 2) ? "VX_FLW.Q" : "VX_FLW.D"))
+        `endif
             end else if (op_args.lsu.is_float) begin
                 case (INST_LSU_BITS'(op_type))
                     INST_LSU_LW: `TRACE(level, ("FLW"))

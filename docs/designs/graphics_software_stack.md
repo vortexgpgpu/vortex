@@ -23,7 +23,7 @@ launch path a draw delegates to), and
 CP that sequences a draw device-side).
 
 **Two trees:**
-- **`mesa_vortex`** (branch `vortex_3.x`) — the Vulkan/Gallium **driver**
+- **`mesa_vortex`** (branch `vortex_3.1`) — the Vulkan/Gallium **driver**
   (vortexpipe).
 - **this tree** — the Vortex **platform**:
   the SDK (runtime + device kernels + ABI), the SimX models, and the RTL. It is
@@ -122,7 +122,7 @@ back without arithmetic.
 
 | Dir | Contains |
 |-----|----------|
-| [`sim/simx/raster/`](../../sim/simx/raster/) | `raster_core.*` (RasterCore: tile/prim walk, TE/BE descent → covered quads, fragment dispatch, `early_z_cull`) + `raster_unit.h` (header-only PE glue; the pull consumer retired) |
+| [`sim/simx/raster/`](../../sim/simx/raster/) | `raster_core.*` (RasterCore: tile/prim walk, TE/BE descent → covered quads, warp packing and fragment launch, `early_z_cull`) + `raster_unit.h` (the stamp encoding a fragment launch carries) |
 | [`sim/simx/om/`](../../sim/simx/om/) | `om_core.*` + `om_unit.*` — depth / stencil / blend / ROP with the same-pixel R-M-W interlock |
 | [`sim/simx/tex/`](../../sim/simx/tex/) | `tex_core.*` + `tex_unit.*` — sampler: address / filter / format-decode (incl. the two-level mip blend + border substitution) |
 | [`sim/simx/rtu/`](../../sim/simx/rtu/) | `rtu_unit.*` + `rtu_core.*` + walker/isect/classifier — the ray-tracing traversal model (the fuller oracle; see [`ray_tracing_architecture.md`](ray_tracing_architecture.md) §8) |

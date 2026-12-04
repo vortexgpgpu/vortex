@@ -97,6 +97,12 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     reg [FPC_BITS-1:0] core_select;
 
+    // The models run only for an operation the pipeline has issued: at the first
+    // settle, before reset has cleared them, the pipeline registers that form each
+    // fire hold random initial values, and a model aborts on a format pair it does
+    // not implement.
+    wire dpi_en = ~reset;
+
     reg is_fadd, is_fsub, is_fmul, is_fmadd, is_fmsub, is_fnmadd, is_fnmsub;
     reg is_div, is_fcmp, is_itof, is_utof, is_ftoi, is_ftou, is_f2f;
 
@@ -176,13 +182,13 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         always @(*) begin
             for (integer i = 0; i < NUM_LANES; ++i) begin
-                dpi_fadd   (fma_fire, int'(is_d), operands[0][i], operands[1][i], frm, result_fadd[i], fflags_fadd[i]);
-                dpi_fsub   (fma_fire, int'(is_d), operands[0][i], operands[1][i], frm, result_fsub[i], fflags_fsub[i]);
-                dpi_fmul   (fma_fire, int'(is_d), operands[0][i], operands[1][i], frm, result_fmul[i], fflags_fmul[i]);
-                dpi_fmadd  (fma_fire, int'(is_d), operands[0][i], operands[1][i], operands[2][i], frm, result_fmadd[i], fflags_fmadd[i]);
-                dpi_fmsub  (fma_fire, int'(is_d), operands[0][i], operands[1][i], operands[2][i], frm, result_fmsub[i], fflags_fmsub[i]);
-                dpi_fnmadd (fma_fire, int'(is_d), operands[0][i], operands[1][i], operands[2][i], frm, result_fnmadd[i], fflags_fnmadd[i]);
-                dpi_fnmsub (fma_fire, int'(is_d), operands[0][i], operands[1][i], operands[2][i], frm, result_fnmsub[i], fflags_fnmsub[i]);
+                dpi_fadd   (fma_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], frm, result_fadd[i], fflags_fadd[i]);
+                dpi_fsub   (fma_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], frm, result_fsub[i], fflags_fsub[i]);
+                dpi_fmul   (fma_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], frm, result_fmul[i], fflags_fmul[i]);
+                dpi_fmadd  (fma_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], operands[2][i], frm, result_fmadd[i], fflags_fmadd[i]);
+                dpi_fmsub  (fma_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], operands[2][i], frm, result_fmsub[i], fflags_fmsub[i]);
+                dpi_fnmadd (fma_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], operands[2][i], frm, result_fnmadd[i], fflags_fnmadd[i]);
+                dpi_fnmsub (fma_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], operands[2][i], frm, result_fnmsub[i], fflags_fnmsub[i]);
 
                 result_fma[i] = is_fadd   ? result_fadd[i][`VX_CFG_XLEN-1:0] :
                                 is_fsub   ? result_fsub[i][`VX_CFG_XLEN-1:0] :
@@ -294,7 +300,7 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         always @(*) begin
             for (integer i = 0; i < NUM_LANES; ++i) begin
-                dpi_fdiv (fdiv_fire, int'(is_d), operands[0][i], operands[1][i], frm, result_fdiv[i], fflags_fdiv[i]);
+                dpi_fdiv (fdiv_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], frm, result_fdiv[i], fflags_fdiv[i]);
                 result_fdiv_r[i] = result_fdiv[i][`VX_CFG_XLEN-1:0];
             end
         end
@@ -362,7 +368,7 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         always @(*) begin
             for (integer i = 0; i < NUM_LANES; ++i) begin
-                dpi_fsqrt (fsqrt_fire, int'(is_d), operands[0][i], frm, result_fsqrt[i], fflags_fsqrt[i]);
+                dpi_fsqrt (fsqrt_fire && dpi_en, int'(is_d), operands[0][i], frm, result_fsqrt[i], fflags_fsqrt[i]);
                 result_fsqrt_r[i] = result_fsqrt[i][`VX_CFG_XLEN-1:0];
             end
         end
@@ -445,11 +451,11 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         // valid pairs for them.
         always @(*) begin
             for (integer i = 0; i < NUM_LANES; ++i) begin
-                dpi_itof (fcvt_fire && is_itof, int'(dst_fmt), int'(src_int64), operands[0][i], frm, result_itof[i], fflags_itof[i]);
-                dpi_utof (fcvt_fire && is_utof, int'(dst_fmt), int'(src_int64), operands[0][i], frm, result_utof[i], fflags_utof[i]);
-                dpi_ftoi (fcvt_fire && is_ftoi, int'(dst_int64), int'(src_fmt), operands[0][i], frm, result_ftoi[i], fflags_ftoi[i]);
-                dpi_ftou (fcvt_fire && is_ftou, int'(dst_int64), int'(src_fmt), operands[0][i], frm, result_ftou[i], fflags_ftou[i]);
-                dpi_f2f  (fcvt_fire && is_f2f, int'(dst_fmt), int'(src_fmt), operands[0][i], frm, result_f2f[i], fflags_f2f[i]);
+                dpi_itof (fcvt_fire && is_itof && dpi_en, int'(dst_fmt), int'(src_int64), operands[0][i], frm, result_itof[i], fflags_itof[i]);
+                dpi_utof (fcvt_fire && is_utof && dpi_en, int'(dst_fmt), int'(src_int64), operands[0][i], frm, result_utof[i], fflags_utof[i]);
+                dpi_ftoi (fcvt_fire && is_ftoi && dpi_en, int'(dst_int64), int'(src_fmt), operands[0][i], frm, result_ftoi[i], fflags_ftoi[i]);
+                dpi_ftou (fcvt_fire && is_ftou && dpi_en, int'(dst_int64), int'(src_fmt), operands[0][i], frm, result_ftou[i], fflags_ftou[i]);
+                dpi_f2f  (fcvt_fire && is_f2f && dpi_en, int'(dst_fmt), int'(src_fmt), operands[0][i], frm, result_f2f[i], fflags_f2f[i]);
 
                 result_fcvt[i] = is_itof ? result_itof[i][`VX_CFG_XLEN-1:0] :
                                  is_utof ? result_utof[i][`VX_CFG_XLEN-1:0] :
@@ -546,15 +552,15 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         always @(*) begin
             for (integer i = 0; i < NUM_LANES; ++i) begin
-                dpi_fclss  (fncp_fire, int'(is_d), operands[0][i], result_fclss[i]);
-                dpi_fle    (fncp_fire, int'(is_d), operands[0][i], operands[1][i], result_fle[i], fflags_fle[i]);
-                dpi_flt    (fncp_fire, int'(is_d), operands[0][i], operands[1][i], result_flt[i], fflags_flt[i]);
-                dpi_feq    (fncp_fire, int'(is_d), operands[0][i], operands[1][i], result_feq[i], fflags_feq[i]);
-                dpi_fmin   (fncp_fire, int'(is_d), operands[0][i], operands[1][i], result_fmin[i], fflags_fmin[i]);
-                dpi_fmax   (fncp_fire, int'(is_d), operands[0][i], operands[1][i], result_fmax[i], fflags_fmax[i]);
-                dpi_fsgnj  (fncp_fire, int'(is_d), operands[0][i], operands[1][i], result_fsgnj[i]);
-                dpi_fsgnjn (fncp_fire, int'(is_d), operands[0][i], operands[1][i], result_fsgnjn[i]);
-                dpi_fsgnjx (fncp_fire, int'(is_d), operands[0][i], operands[1][i], result_fsgnjx[i]);
+                dpi_fclss  (fncp_fire && dpi_en, int'(is_d), operands[0][i], result_fclss[i]);
+                dpi_fle    (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_fle[i], fflags_fle[i]);
+                dpi_flt    (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_flt[i], fflags_flt[i]);
+                dpi_feq    (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_feq[i], fflags_feq[i]);
+                dpi_fmin   (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_fmin[i], fflags_fmin[i]);
+                dpi_fmax   (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_fmax[i], fflags_fmax[i]);
+                dpi_fsgnj  (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_fsgnj[i]);
+                dpi_fsgnjn (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_fsgnjn[i]);
+                dpi_fsgnjx (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_fsgnjx[i]);
                 result_fmvx[i] = is_d ? operands[0][i] : 64'($signed(operands[0][i][31:0]));      // sign-extension
                 result_fmvf[i] = is_d ? operands[0][i] : (operands[0][i] | 64'hffffffff00000000); // nan-boxing
             `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
@@ -571,9 +577,9 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             fflags_fncp = 'x;
             for (integer i = 0; i < NUM_LANES; ++i) begin
                 case (frm)
-                0:  begin result_fncp[i] = is_fcmp ? result_fle[i][`VX_CFG_XLEN-1:0] : result_fsgnj[i][`VX_CFG_XLEN-1:0];  fflags_fncp[i] = fflags_fle[i]; end
-                1:  begin result_fncp[i] = is_fcmp ? result_flt[i][`VX_CFG_XLEN-1:0] : result_fsgnjn[i][`VX_CFG_XLEN-1:0]; fflags_fncp[i] = fflags_flt[i]; end
-                2:  begin result_fncp[i] = is_fcmp ? result_feq[i][`VX_CFG_XLEN-1:0] : result_fsgnjx[i][`VX_CFG_XLEN-1:0]; fflags_fncp[i] = fflags_feq[i]; end
+                0:  begin result_fncp[i] = is_fcmp ? result_fle[i][`VX_CFG_XLEN-1:0] : result_fsgnj[i][`VX_CFG_XLEN-1:0];  fflags_fncp[i] = is_fcmp ? fflags_fle[i] : '0; end
+                1:  begin result_fncp[i] = is_fcmp ? result_flt[i][`VX_CFG_XLEN-1:0] : result_fsgnjn[i][`VX_CFG_XLEN-1:0]; fflags_fncp[i] = is_fcmp ? fflags_flt[i] : '0; end
+                2:  begin result_fncp[i] = is_fcmp ? result_feq[i][`VX_CFG_XLEN-1:0] : result_fsgnjx[i][`VX_CFG_XLEN-1:0]; fflags_fncp[i] = is_fcmp ? fflags_feq[i] : '0; end
                 3:  begin result_fncp[i] = result_fclss[i][`VX_CFG_XLEN-1:0]; end
                 4:  begin result_fncp[i] = result_fmvx[i][`VX_CFG_XLEN-1:0]; end
                 5:  begin result_fncp[i] = result_fmvf[i][`VX_CFG_XLEN-1:0]; end

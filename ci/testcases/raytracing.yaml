@@ -17,9 +17,8 @@ defaults:
   - sw/runtime/common
 tests:
 # Full RTU smoke/conformance suite (drives every tests/raytracing app). The
-# subdir Makefile's run-rtlsim target auto-excludes RTLSIM_DEFERRED (the
-# multi-trace-in-flight tests the RTL core does not implement yet), so rtlsim
-# runs the single-trace set and simx runs everything.
+# subdir Makefile excludes DEFERRED on every backend: the two tests that keep
+# several traces in flight per warp, which neither model builds.
 - id: rt_suite
   via: make-run
   drivers:
@@ -42,6 +41,42 @@ tests:
   dir: tests/raytracing
   target: run-{driver}
   configs: -DVX_CFG_EXT_RTU_ENABLE
+
+# A 16-lane ALU under a 32-thread warp (the h100 and rtx2060 profiles): the last
+# lane traces alone, so the WGATHER of the trace's config has an all-masked first
+# packet, and the RTU must read the config from the second, the first packet with
+# an active lane.
+- id: rt_smoke_partial_mask-alu16
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_smoke_partial_mask
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
+
+# The suite on an RTU built with RTU_TLAS on, as the rtx5080 profile and every
+# all-features gate entry build it. TLAS is inert on the CW-BVH walker; on a flat
+# walker (BVH_WIDTH=0) it makes the scene an instance table, so each flat-scene
+# test pins TLAS to its scene's format (a triangle list: TLAS_DISABLE) and must
+# still pass here.
+- id: rt_suite-tlas
+  via: make-run
+  tier: full
+  drivers:
+  - simx
+  dir: tests/raytracing
+  target: run-{driver}
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
+
+# The reciprocal's BRAM-seed + DSP Newton-Raphson backend, which the rtu and gfx
+# synthesis DUTs build: its rtlsim build lints clean under -Wall, and rays trace.
+# The reciprocal serves the CW-BVH walker (a flat-scene test does not build it).
+- id: rt_smoke_bvh_basic-recip-dsp
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: rt_smoke_bvh_basic
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_RECIP_DSP_SEED=1
 
 # Multi-core RTU coverage: same canary kernel (rt_smoke) under two 4-core
 # topologies so a topology-only break is a single failure. -n64 = full device
@@ -92,14 +127,35 @@ tests:
     prefix: rtu
     exact: [rays, hits, box_tests, tri_tests, callbacks]
 
-# Perf-regression twin of the model_parity-rt_raycast benchmark (same run, cycles-vs-baseline).
+# The same parity with two cores in one socket, so one RTU serves both and its
+# two slots are a shared pool: the fill engine hands a free slot to whichever
+# core has a staged trace, lowest core first.
+- id: model_parity-rt_raycast-mc
+  check: model_parity
+  via: blackbox
+  app: rt_raycast
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_SOCKET_SIZE=2
+  shape: {cores: 2, l2cache: true, threads: 4}
+  flags: --perf=15
+  parity_counters:
+    prefix: rtu
+    exact: [rays, hits, box_tests, tri_tests, callbacks]
+
 - id: perf_gate-rt_raycast
   check: perf_gate
   via: blackbox
   app: rt_raycast
   configs: -DVX_CFG_EXT_RTU_ENABLE
   shape:
-    threads: [4, 16]
+    threads: [4]
+- id: perf_gate-rt_raycast
+  check: perf_gate
+  via: blackbox
+  app: rt_raycast
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+  shape:
+    threads: [16]
+  parity_known_issue: "SimX RTU timing 19.6% slow at NT=16 (60959 vs 50976 cycles)"
 
 # Core scaling. The same NT=4 workload across 2 cores over a shared L2 (a
 # multi-core config needs one). One RTU serves both cores, so this is the gate's

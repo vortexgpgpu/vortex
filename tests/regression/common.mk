@@ -22,10 +22,9 @@ CONFIGS := $(if $(findstring -DWGMMA_RS,$(CONFIGS))$(findstring -DWGMMA_SS,$(CON
 endif
 
 # config.mk folded the profile in before this app appended its own flags; fold
-# again so an app flag replaces the profile's setting of the same knob.
-ifneq ($(strip $(PROFILE)),)
+# again so an app flag replaces the profile's or the caller's setting of the
+# same knob (an app's TLAS_DISABLE over a caller's TLAS_ENABLE).
 CONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --profile=$(PROFILE) --xlen=$(XLEN) --merge-configs --cflags='$(CONFIGS)')
-endif
 
 XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
 
@@ -117,7 +116,8 @@ VX_LIBS += -L$(LIBC_PATH)/lib -lm -lc
 VX_LIBS += $(LIBCRT_PATH)/lib/baremetal/libclang_rt.builtins-riscv$(XLEN).a
 #VX_LIBS += -lgcc
 
-VX_LDFLAGS += -Wl,-Bstatic,--gc-sections,-T,$(VORTEX_HOME)/sw/kernel/scripts/link$(XLEN).ld,--defsym=STARTUP_ADDR=$(STARTUP_ADDR) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(VX_LIBS)
+include $(VORTEX_HOME)/sw/kernel/scripts/kernel_link.mk
+VX_LDFLAGS += $(VX_KERNEL_LDFLAGS) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(VX_LIBS)
 
 VX_STARTUP_SRC := $(VORTEX_HOME)/sw/kernel/src/vx_start.S
 VX_KMU_FLAG := $(if $(filter vortex2,$(KERNEL_LIB)),-DKMU_ENABLE)

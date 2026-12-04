@@ -36,6 +36,8 @@
 #include <stdlib.h>
 #include <chrono>
 #include <cstring>
+#include <cstdlib>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -707,36 +709,37 @@ private:
     std::this_thread::sleep_for(std::chrono::microseconds(us));
   }
 
-  void* host_region_ptr(uint64_t addr) {
+  // The host pointer behind a cp_addr this backend handed out (cp_addr is the
+  // pointer). The CP reaches only those regions as host memory, so an access
+  // outside them is a runtime bug.
+  void* host_ptr(uint64_t addr, std::size_t bytes) {
     std::lock_guard<std::mutex> g(host_mu_);
-    if (host_regions_.empty())
-      return nullptr;
     auto it = host_regions_.upper_bound(addr);
-    if (it == host_regions_.begin())
-      return nullptr;
-    --it;
-    if (addr >= it->first && addr < it->first + it->second)
-      return reinterpret_cast<void*>(addr);
-    return nullptr;
+    if (it != host_regions_.begin()) {
+      --it;
+      if (addr >= it->first && addr + bytes <= it->first + it->second)
+        return reinterpret_cast<void*>(addr);
+    }
+    std::fprintf(stderr, "error: CP host access [0x%llx, +%zu) outside every CP-visible host region\n",
+                 (unsigned long long)addr, bytes);
+    std::abort();
   }
 
   vortex::CommandProcessor::Hooks make_cp_hooks() {
     vortex::CommandProcessor::Hooks h;
+    h.host_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
+      std::memcpy(dst, this->host_ptr(addr, bytes), bytes);
+    };
+    h.host_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
+      std::memcpy(this->host_ptr(addr, bytes), src, bytes);
+    };
     h.dram_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
-      if (void* hp = host_region_ptr(addr)) {
-        std::memcpy(dst, hp, bytes);
-        return;
-      }
       if (failed_ || transport_.mem_read(addr, dst, bytes) != 0) {
         fail("cannot read device memory");
         std::memset(dst, 0, bytes);
       }
     };
     h.dram_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
-      if (void* hp = host_region_ptr(addr)) {
-        std::memcpy(hp, src, bytes);
-        return;
-      }
       if (failed_ || transport_.mem_write(addr, src, bytes) != 0)
         fail("cannot write device memory");
     };
@@ -760,8 +763,8 @@ private:
       if (!failed_ && command(FOLDSIM_CMD_START, 0, 0) == 0)
         launch_start_ = std::chrono::steady_clock::now();
     };
-    // A failed device reads idle, so the launch ends; the access after it
-    // reports the failure.
+    // A failed device reads idle, so the launch ends (busy_from_start below);
+    // the access after it reports the failure.
     h.vortex_busy = [this]() -> bool {
       uint32_t s = 0;
       if (failed_ || status(&s) != 0 || mem_error(s))
@@ -777,6 +780,13 @@ private:
       poll_backoff(busy);
       return busy;
     };
+    // The shell's busy covers a queued start the target has not yet answered
+    // with busy, so it holds from the command until the kernel is done. The
+    // target runs between two status reads -- on the card while the host is
+    // off the CPU or across a PCIe round trip, in-process for the kernel cycles
+    // each register access costs -- and a short kernel can be done by the
+    // first.
+    h.busy_from_start = true;
 #ifdef VX_CFG_VM_ENABLE
     h.mmu_fault_report = true;
 #endif

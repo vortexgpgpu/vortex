@@ -40,12 +40,12 @@ public:
   };
 
   // Client side (one pair per L1 TLB instance, indexed by client_id).
-  std::vector<SimChannel<TlbReq>> ReqIn;
-  std::vector<SimChannel<TlbRsp>> RspOut;
+  SimPortInArray<TlbReq> ReqIn;
+  SimPortOutArray<TlbRsp> RspOut;
 
   // Walker side.
-  SimChannel<TlbReq> PtwReqOut;
-  SimChannel<TlbRsp> PtwRspIn;
+  SimPortOut<TlbReq> PtwReqOut;
+  SimPortIn<TlbRsp> PtwRspIn;
 
   L2Tlb(const SimContext& ctx, const char* name, uint32_t num_clients);
   ~L2Tlb();
@@ -73,7 +73,7 @@ private:
     bool     mru = false;
     uint64_t vpn = 0;
     uint64_t ppn = 0;
-    uint8_t  flags = 0;
+    uint16_t flags = 0;
   };
 
   struct MshrEntry {
@@ -85,12 +85,13 @@ private:
     std::vector<std::pair<uint32_t, uint32_t>> requesters;  // (client, slot)
   };
 
-  bool lookup(uint64_t vpn, uint64_t* ppn, uint8_t* flags, uint8_t* level);
-  void fill(uint64_t vpn, uint64_t ppn, uint8_t flags, uint8_t level);
+  bool lookup(uint64_t vpn, uint64_t* ppn, uint16_t* flags, uint8_t* level);
+  void fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level);
 
   uint32_t num_clients_;
   uint32_t num_sets_;
   uint32_t rr_client_ = 0;
+  uint32_t rr_walk_ = 0;    // first MSHR entry the next walk issue tries
 
   std::vector<std::vector<Entry>> sets_;   // [set][way], 4KB entries
   Tlb                             mega_;   // megapage side array

@@ -13,8 +13,13 @@
 
 #include "processor.h"
 #include "processor_impl.h"
+#include "pc_prof.h"
 #include "core.h"
 #include "scheduler.h"
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+#include "launch_merge.h"
+#include "raster_core.h"
+#endif
 #include <VX_types.h>
 #ifdef VX_CFG_EXT_RTU_ENABLE
 #include "rtu_raylog.h"
@@ -24,6 +29,14 @@
 #include <execinfo.h>
 
 using namespace vortex;
+
+// Tick until done() holds, testing it first: `while (!done()) tick();`.
+template <typename Done>
+static void tick_until(Done&& done) {
+  if (!done()) {
+    SimPlatform::instance().run_until(done);
+  }
+}
 
 static void simx_print_backtrace() {
   void* addrs[64];
@@ -43,12 +56,13 @@ ProcessorImpl::ProcessorImpl()
 {
   SimPlatform::instance().initialize();
   SimPlatform::instance().set_num_workers(SIMX_NUM_WORKERS);
+  SimPlatform::instance().set_quantum(SIMX_QUANTUM_CYCLES);
 
 	assert(VX_CFG_PLATFORM_MEMORY_DATA_SIZE == VX_CFG_MEM_BLOCK_SIZE);
 
   // create kernel management unit (SimObject)
   constexpr uint32_t total_cores = VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
-  kmu_ = Kmu::Create("kmu", total_cores);
+  kmu_ = Kmu::Create("kmu", total_cores, VX_CFG_NUM_CLUSTERS);
 
   // create memory simulator; with the CP writing into the last-level cache,
   // the memory side carries a transfer's fills across the launch reset
@@ -67,6 +81,13 @@ ProcessorImpl::ProcessorImpl()
     clusters_.at(i) = Cluster::Create(sname, i, this);
   }
 
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // Draw kicks: a grid-less start reaches every cluster's raster engine.
+  for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
+    kmu_->kick_out.at(i).bind(&clusters_.at(i)->raster_core()->kick_in);
+  }
+#endif
+
   if constexpr (VX_CFG_NUM_CLUSTERS > 1) {
     gbar_unit_ = GbarUnit::Create("gbar", VX_CFG_NUM_CLUSTERS);
     for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
@@ -77,14 +98,37 @@ ProcessorImpl::ProcessorImpl()
 
   // Launch bus: a registered, credit-gated lane from the KMU to each core's
   // dispatcher; CTAs cross into the core's domain through the slice, and
-  // admission credits return to the KMU through a slice of their own.
+  // admission credits return to the KMU through a slice of their own. With a
+  // rasterizer, the cluster's raster engine is a second launch master: its
+  // fragment launches merge with the KMU's ahead of the dispatcher.
   constexpr uint32_t cores_per_cluster = NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
   for (uint32_t i = 0; i < total_cores; ++i) {
     snprintf(sname, 100, "kmu-lane%d", i);
     auto slice = RegSlice<kmu_req_t>::Create(sname, 1);
     auto* core = clusters_.at(i / cores_per_cluster)->get_core(i % cores_per_cluster);
+    auto *dispatcher = core->scheduler().cta_dispatcher();
     kmu_->bus_out.at(i).bind(&slice->In);
-    slice->Out.bind(&core->scheduler().cta_dispatcher()->bus_in);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    auto *raster = clusters_.at(i / cores_per_cluster)->raster_core().get();
+    snprintf(sname, 100, "raster-lane%d", i);
+    RegSlice<kmu_req_t>::Ptr rslice;
+    {
+      SimPlatform::DomainScope raster_scope(raster);
+      rslice = RegSlice<kmu_req_t>::Create(sname, 1);
+    }
+    raster->launch_out.at(i % cores_per_cluster).bind(&rslice->In);
+    snprintf(sname, 100, "launch-merge%d", i);
+    LaunchMerge::Ptr merge;
+    {
+      SimPlatform::DomainScope core_scope(core);
+      merge = LaunchMerge::Create(sname);
+    }
+    slice->Out.bind(&merge->kmu_in);
+    rslice->Out.bind(&merge->master_in);
+    merge->launch_out.bind(&dispatcher->bus_in);
+    // latency 0: the merge is created after the core that sends the credit
+    dispatcher->credit_out.bind(&merge->credit_in);
+#endif
     snprintf(sname, 100, "kmu-credit%d", i);
     RegSlice<uint8_t>::Ptr cslice;
     {
@@ -93,8 +137,14 @@ ProcessorImpl::ProcessorImpl()
       SimPlatform::DomainScope core_scope(core);
       cslice = RegSlice<uint8_t>::Create(sname, 1);
     }
-    core->scheduler().cta_dispatcher()->credit_out.bind(&cslice->In);
     cslice->Out.bind(&kmu_->credit_in.at(i));
+    // latency 0: the credit slice is created after its sender
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    merge->credit_out.bind(&cslice->In);
+#else
+    slice->Out.bind(&dispatcher->bus_in);
+    dispatcher->credit_out.bind(&cslice->In);
+#endif
   }
 
   // create L3 cache; when L3 is enabled it is the LLC, otherwise it is a
@@ -152,8 +202,8 @@ ProcessorImpl::ProcessorImpl()
   // connect L3 core interfaces
   for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
     for (uint32_t j = 0; j < VX_CFG_L2_MEM_PORTS; ++j) {
-      clusters_.at(i)->mem_req_out.at(j).bind(&l3cache_->core_req_in.at(i * VX_CFG_L2_MEM_PORTS + j));
-      l3cache_->core_rsp_out.at(i * VX_CFG_L2_MEM_PORTS + j).bind(&clusters_.at(i)->mem_rsp_in.at(j));
+      clusters_.at(i)->mem_req_out.at(j)->bind(l3cache_->core_req_in.at(i * VX_CFG_L2_MEM_PORTS + j));
+      l3cache_->core_rsp_out.at(i * VX_CFG_L2_MEM_PORTS + j)->bind(clusters_.at(i)->mem_rsp_in.at(j));
     }
   }
 
@@ -174,8 +224,8 @@ ProcessorImpl::ProcessorImpl()
     dev_ptw_->MemReqOut.bind(&clusters_.at(0)->ptw_mem_req_in());
     clusters_.at(0)->ptw_mem_rsp_out().bind(&dev_ptw_->MemRspIn);
   } else {
-    dev_ptw_->MemReqOut.bind(&l3cache_->core_req_in.at(VX_CFG_L3_PTW_IDX));
-    l3cache_->core_rsp_out.at(VX_CFG_L3_PTW_IDX).bind(&dev_ptw_->MemRspIn);
+    dev_ptw_->MemReqOut.bind(l3cache_->core_req_in.at(VX_CFG_L3_PTW_IDX));
+    l3cache_->core_rsp_out.at(VX_CFG_L3_PTW_IDX)->bind(&dev_ptw_->MemRspIn);
   }
 #endif
 
@@ -187,29 +237,15 @@ ProcessorImpl::ProcessorImpl()
       cp_llc_port_->MemReqOut.bind(&clusters_.at(0)->cp_mem_req_in());
       clusters_.at(0)->cp_mem_rsp_out().bind(&cp_llc_port_->MemRspIn);
     } else {
-      cp_llc_port_->MemReqOut.bind(&l3cache_->core_req_in.at(L3_CP_IDX));
-      l3cache_->core_rsp_out.at(L3_CP_IDX).bind(&cp_llc_port_->MemRspIn);
+      cp_llc_port_->MemReqOut.bind(l3cache_->core_req_in.at(L3_CP_IDX));
+      l3cache_->core_rsp_out.at(L3_CP_IDX)->bind(&cp_llc_port_->MemRspIn);
     }
   }
 
   // connect L3 memory interfaces
   for (uint32_t i = 0; i < VX_CFG_L3_MEM_PORTS; ++i) {
-    l3cache_->mem_req_out.at(i).bind(&memsim_->mem_req_in.at(i));
-    memsim_->mem_rsp_out.at(i).bind(&l3cache_->mem_rsp_in.at(i));
-  }
-
-  // set up memory profiling
-  for (uint32_t i = 0; i < VX_CFG_L3_MEM_PORTS; ++i) {
-    memsim_->mem_req_in.at(i).tx_callback([&](const MemReq& req, uint64_t cycle){
-      __unused (cycle);
-      perf_mem_reads_  += !req.is_write();
-      perf_mem_writes_ += req.is_write();
-      perf_mem_pending_reads_ += !req.is_write();
-    });
-    memsim_->mem_rsp_out.at(i).tx_callback([&](const MemRsp&, uint64_t cycle){
-      __unused (cycle);
-      --perf_mem_pending_reads_;
-    });
+    l3cache_->mem_req_out.at(i)->bind(memsim_->mem_req_in.at(i));
+    memsim_->mem_rsp_out.at(i)->bind(l3cache_->mem_rsp_in.at(i));
   }
 
 #ifndef NDEBUG
@@ -263,7 +299,7 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
     cluster->rtcache_flush_begin();
 #endif
   }
-  while (true) {
+  tick_until([&]() {
     bool all_done = true;
     for (auto& cluster : clusters_) {
       if (!cluster->dcache_flush_done()) { all_done = false; break; }
@@ -281,41 +317,39 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
       if (!cluster->rtcache_flush_done()) { all_done = false; break; }
 #endif
     }
-    if (all_done && SimPlatform::instance().idle())
-      break;
-    SimPlatform::instance().tick();
-  }
+    return all_done && SimPlatform::instance().idle();
+  });
 
   // L2 caches.
   for (auto& cluster : clusters_) {
     cluster->l2_flush_begin(fence_op);
   }
-  while (true) {
-    bool all_done = true;
+  tick_until([&]() {
     for (auto& cluster : clusters_) {
-      if (!cluster->l2_flush_done()) { all_done = false; break; }
+      if (!cluster->l2_flush_done()) {
+        return false;
+      }
     }
-    if (all_done && SimPlatform::instance().idle())
-      break;
-    SimPlatform::instance().tick();
-  }
+    return SimPlatform::instance().idle();
+  });
 
   // L3 cache (single instance at processor level).
   l3cache_->flush_begin(fence_op);
-  while (!l3cache_->flush_done() || !SimPlatform::instance().idle()) {
-    SimPlatform::instance().tick();
-  }
+  tick_until([&]() { return l3cache_->flush_done() && SimPlatform::instance().idle(); });
 }
 
 int ProcessorImpl::run() {
   this->launch_reset();
   kmu_->start();
-  this->forward_delegated_launch();
+  const uint64_t prof_c0 = SimPlatform::instance().cycles();
 
-  bool done;
   int exitcode = 0;
-  do {
-    SimPlatform::instance().tick();
+  // Evaluated after every cycle (see SimPlatform::run_until). busy: a core
+  // still runs, so the launch cannot end.
+  auto stop = [&](bool busy) {
+    if (busy) {
+      return false;
+    }
     bool any_running = false;
     for (auto cluster : clusters_) {
       if (cluster->running()) {
@@ -337,12 +371,40 @@ int ProcessorImpl::run() {
     // latched and the fabric is quiet, and let the host read the report.
     bool faulted = this->mmu_fault_pending();
     // Stop only when cores are idle AND the platform holds no undelivered
-    // work: cache pipelines wrap a SimChannel inside TFifo, so cache-pipe
+    // work: a cache bank's pipeline is one of its own ports, so cache-pipe
     // state (and any in-flight cache→memory writethrough) shows up in
     // idle(), as do launch-lane CTAs and barrier hops between domains.
-    done = (!any_running || faulted) && SimPlatform::instance().idle();
-    perf_mem_latency_ += perf_mem_pending_reads_;
-  } while (!done);
+    return (!any_running || faulted) && SimPlatform::instance().idle();
+  };
+
+  // With one cluster, a running core leaves no idle cluster whose exit code
+  // the check would collect, so the launch can let its cores vote. With
+  // several clusters, or with VM (a latched fault ends the launch while cores
+  // run), every cycle takes the full check.
+#ifdef VX_CFG_VM_ENABLE
+  constexpr bool voted = false;
+#else
+  constexpr bool voted = (VX_CFG_NUM_CLUSTERS == 1);
+#endif
+  if constexpr (voted) {
+    std::vector<Core*> cores;
+    for (uint32_t c = 0; c < NUM_SOCKETS * VX_CFG_SOCKET_SIZE; ++c) {
+      cores.push_back(clusters_.at(0)->get_core(c));
+    }
+    SimPlatform::instance().run_until(stop, cores, [](Core* core) { return core->running(); });
+  } else {
+    SimPlatform::instance().run_until([&]() { return stop(false); });
+  }
+
+  if (PcProf::enabled()) {
+    std::vector<PcProfTable*> prof_tables;
+    for (auto& cluster : clusters_) {
+      for (uint32_t c = 0; c < NUM_SOCKETS * VX_CFG_SOCKET_SIZE; ++c) {
+        prof_tables.push_back(cluster->get_core(c)->pc_prof());
+      }
+    }
+    PcProf::dump(prof_tables, SimPlatform::instance().cycles() - prof_c0);
+  }
 
   return exitcode;
 }
@@ -356,7 +418,7 @@ void ProcessorImpl::cp_mem_read(uint64_t addr, void* dst, uint64_t size) {
 }
 
 void ProcessorImpl::cp_mem_transfer(uint64_t addr, const uint8_t* src, uint8_t* dst, uint64_t size, bool noalloc) {
-  __assert(cp_llc_port_, "no CP port on the last-level cache");
+  VX_ASSERT(cp_llc_port_, "no CP port on the last-level cache");
   if (!platform_reset_) {
     this->reset();
   }
@@ -373,9 +435,7 @@ void ProcessorImpl::cp_mem_transfer(uint64_t addr, const uint8_t* src, uint8_t* 
       dst += n;
     }
   }
-  while (!cp_llc_port_->idle()) {
-    SimPlatform::instance().tick();
-  }
+  tick_until([&]() { return cp_llc_port_->idle(); });
 }
 
 void ProcessorImpl::launch_reset() {
@@ -392,12 +452,9 @@ void ProcessorImpl::launch_reset() {
     if (cp_llc_port_->writes_pending()) {
       cp_llc_port_->fence();
     }
-    while (!cp_llc_port_->idle()) {
-      SimPlatform::instance().tick();
-    }
+    tick_until([&]() { return cp_llc_port_->idle(); });
   }
   SimPlatform::instance().reset_launch();
-  // The perf_mem_* counters survive: the MPM counters run from device reset.
   is_cycle_initialized_ = false;
 }
 
@@ -409,21 +466,9 @@ bool ProcessorImpl::mmu_fault_pending() const {
 #endif
 }
 
-void ProcessorImpl::forward_delegated_launch() {
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  if (kmu_->launch_delegated()) {
-    for (auto& cluster : clusters_) {
-      cluster->raster_core()->frame_kick();
-    }
-  }
-#endif
-}
-
 void ProcessorImpl::reset() {
   SimPlatform::instance().reset();
   platform_reset_ = true;
-  // The perf_mem_* counters survive: the MPM counters run from device reset.
-  perf_mem_pending_reads_ = 0;
   is_cycle_initialized_ = false;
 }
 
@@ -435,11 +480,9 @@ bool ProcessorImpl::cycle() {
   if (!is_cycle_initialized_) {
     this->launch_reset();
     kmu_->start();
-    this->forward_delegated_launch();
     is_cycle_initialized_ = true;
   }
   SimPlatform::instance().tick();
-  perf_mem_latency_ += perf_mem_pending_reads_;
   return this->any_running();
 }
 
@@ -540,9 +583,9 @@ bool ProcessorImpl::any_running() const {
 
 ProcessorImpl::PerfStats ProcessorImpl::perf_stats() const {
   ProcessorImpl::PerfStats perf;
-  perf.mem_reads   = perf_mem_reads_;
-  perf.mem_writes  = perf_mem_writes_;
-  perf.mem_latency = perf_mem_latency_;
+  perf.mem_reads   = memsim_->perf_stats().reads;
+  perf.mem_writes  = memsim_->perf_stats().writes;
+  perf.mem_latency = memsim_->perf_stats().latency;
   perf.l3cache     = l3cache_->perf_stats();
   perf.memsim      = memsim_->perf_stats();
 #ifdef VX_CFG_VM_ENABLE

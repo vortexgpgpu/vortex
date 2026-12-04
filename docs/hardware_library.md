@@ -1054,7 +1054,7 @@ Parameterized arithmetic units supporting various area/performance trade-offs.
 
 **Features:**
 - Restoring division algorithm -- minimal area, multi-cycle latency
-- Multi-lane support for throughput
+- Multi-lane support for throughput; each lane is a `VX_serial_div_lane` instance sharing one iteration counter
 - Signed and unsigned modes
 - Suitable for area-constrained designs
 
@@ -1249,7 +1249,7 @@ Parameterized memory primitives with support for FPGA (LUTRAM/BRAM) and ASIC syn
 - Bit-level write enable (`WRENW` granularity)
 - Three read forms: registered address, registered data, combinational (see [Block RAM and asynchronous reads](#block-ram-and-asynchronous-reads))
 - FPGA: infers LUTRAM or BRAM based on `LUTRAM` parameter
-- ASIC: a registered read of block-RAM size maps to the SRAM macro (`VX_dp_ram_asic`); the registered-address form forwards the lanes written at the captured address around it. Other RAMs are flops
+- ASIC: a registered read of at least 32 words and 2 Kb (`ASIC_SRAM`, whatever `LUTRAM` says) maps to the SRAM macro (`VX_dp_ram_asic`); the registered-address form forwards the lanes written at the captured address around it. Other RAMs are flops
 - Optional output register for timing improvement
 - File-based initialization for preloaded content
 
@@ -1336,13 +1336,18 @@ Block RAMs and SRAM macros read only synchronously. `VX_dp_ram` and
 
 The form fixes the behaviour, identically in simulation and synthesis; size
 and `LUTRAM` only pick the implementation (`FORCE_BRAM`), locally, inside the
-RAM.
+RAM. On ASIC the placement hint does not count: an array of at least 32 words and
+2 Kb (`ASIC_SRAM`) is an SRAM macro in any form that reads synchronously, because
+the macro generator's smallest bank (256 words) holding it is about the size of
+its flip-flops or smaller. `VX_fifo_queue` reads such an array through the
+registered-address form, and the RAM fold folds a combinational read of one.
 
 **The RAM fold.** Write a read in whatever form the design needs; a
 combinational read of a `VX_dp_ram` is fine at any size. Every synthesis flow
 but Altera OPAE (which does not preprocess) runs `hw/scripts/ram_fold.py` on its preprocessed sources (`gen_sources.sh -P
 -F`) before any tool reads them. For each block-RAM-sized `VX_dp_ram` that reads
-combinationally and does not ask for `LUTRAM`, it computes the read address one
+combinationally and does not ask for `LUTRAM` (on ASIC: each of `ASIC_SRAM`
+size, `LUTRAM` or not), it computes the read address one
 cycle early and gives the RAM the registered-address form, reading on every
 cycle (`read` tied high), which reads exactly what the combinational read did:
 
@@ -1698,15 +1703,15 @@ Modules for clock management, reset distribution, and edge detection.
 
 | Port | Direction | Width | Description |
 |------|-----------|-------|-------------|
-| `clk` | input | 1 | Input clock |
-| `enable` | input | 1 | Gate enable |
+| `clk_in` | input | 1 | Free-running source clock |
+| `en` | input | 1 | Active-high gate enable |
 | `clk_out` | output | 1 | Gated clock |
 
 **Features:**
 - Glitch-free output using a transparent latch
 - Latch is transparent while clock is low, capturing enable
 - Gated clock output is AND of latched enable and input clock
-- Essential for dynamic power reduction in large designs
+- Use only under the clock-gating rules ([clocks_resets_power.md](guidelines/verilog/clocks_resets_power.md), V-CRP-7 and V-CRP-8): on FPGA it needs the flow's gated-clock conversion
 
 ---
 

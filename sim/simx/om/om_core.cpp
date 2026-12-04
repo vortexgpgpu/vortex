@@ -151,6 +151,13 @@ public:
 
   const OmCore::PerfStats& perf_stats() const { return perf_stats_; }
 
+  bool busy() const {
+    for (auto& s : slots_) {
+      if (s.in_use) return true;
+    }
+    return false;
+  }
+
   void tick() {
     ++cycle_;
 
@@ -675,9 +682,9 @@ private:
 
 OmCore::OmCore(const SimContext& ctx, const char* name, Cluster* cluster)
   : SimObject<OmCore>(ctx, name)
-  , om_req_in(kCoresPerCluster, this)
-  , ocache_req_out(kOcacheNumReqs, this)
-  , ocache_rsp_in(kOcacheNumReqs, this)
+  , om_req_in(this, kCoresPerCluster, 2)
+  , ocache_req_out(this, kOcacheNumReqs)
+  , ocache_rsp_in(this, kOcacheNumReqs, 2)
 {
   __unused(cluster);
   impl_ = new Impl(this);
@@ -696,4 +703,8 @@ int OmCore::dcr_write(uint32_t addr, uint32_t value) {
 
 const OmCore::PerfStats& OmCore::perf_stats() const {
   return impl_->perf_stats();
+}
+
+bool OmCore::busy() const {
+  return impl_->busy();
 }

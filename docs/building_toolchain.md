@@ -27,6 +27,7 @@ The components covered here are:
 13. [SLASH / Alveo V80](#13-slash--alveo-v80-the-aved-backend) — AMD Alveo V80 platform stack for the `aved` backend (optional)
 14. [CIRCT](#14-circt) — the SystemVerilog preprocessor of the synthesis flows and the frontend of Beacon and Foldsim (`circt-verilog`, `circt-opt`, `firtool`)
 15. [Foldsim](#15-foldsim) — FAME-5 simulator compiler of `hw/syn/foldsim`, built on CIRCT (optional)
+16. [Beacon](#16-beacon) — logic-level and area screen of `ci/logic_gate.py` and the `<dut>-beacon` targets, built on CIRCT (optional)
 
 ---
 
@@ -211,9 +212,10 @@ The translator binary `llvm-spirv` is built separately against an
 installed LLVM and lives alongside it.
 
 ```bash
-git clone --branch llvm_release_200 --depth 1 \
+git clone --branch llvm_release_200 \
     https://github.com/KhronosGroup/SPIRV-LLVM-Translator.git
 cd SPIRV-LLVM-Translator
+git checkout df411ebb66357d28ed954988708c71ba98ec1aed
 mkdir build && cd build
 
 cmake -DCMAKE_BUILD_TYPE=Release \
@@ -227,6 +229,17 @@ cmake --install .
 Match the translator branch to the LLVM major version you built
 (`llvm_release_200` for LLVM 20, `llvm_release_180` for LLVM 18,
 etc.). v3.0 uses `llvm_release_200`.
+
+Pin the commit; don't build the branch head. clang's HIP-on-SPIR-V
+toolchain, which chipStar's `hipcc` drives, runs `llvm-spirv
+--spirv-max-version=1.1 --spirv-ext=+all`. From `llvm_release_200`
+`2a0cfc1b` onward (`SPV_KHR_float_controls2`, committed 2026-10-12), `+all`
+lets the translator decorate fast-math operations with
+`SPV_KHR_float_controls2`, which needs SPIR-V 1.2. Every HIP device link then
+fails: "SPIR-V version was restricted to at most 1.1 ... requires SPIR-V
+version 1.2". `df411ebb` is the translator the v3.0.3 `ubuntu/focal`
+llvm-vortex bundle ships. The v3.0.4 llvm-vortex bundles for both OSes are
+built with it (since v3.0.4's 2026-11-28 update).
 
 ---
 
@@ -260,6 +273,8 @@ cmake -G "Unix Makefiles" \
     -DCMAKE_RANLIB="$LLVM_PREFIX/bin/llvm-ranlib" \
     -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" \
     -DCMAKE_C_COMPILER_TARGET="riscv32-unknown-elf" \
+    -DCMAKE_ASM_COMPILER_TARGET="riscv32-unknown-elf" \
+    -DCMAKE_ASM_FLAGS="-march=rv32imaf -mabi=ilp32f -mcmodel=medany" \
     -DCMAKE_C_FLAGS="--gcc-toolchain=$RISCV_GCC_TOOLCHAIN \
         -march=rv32ima_zfinx -mabi=ilp32 \
         -Xclang -target-feature -Xclang +xvortex \
@@ -280,6 +295,10 @@ cmake -G "Unix Makefiles" \
     -DCOMPILER_RT_BUILD_PROFILE=OFF \
     -DCOMPILER_RT_BUILD_SANITIZERS=OFF \
     -DCOMPILER_RT_BUILD_XRAY=OFF \
+    -DCOMPILER_RT_BUILD_CTX_PROFILE=OFF \
+    -DCOMPILER_RT_BUILD_ORC=OFF \
+    -DCOMPILER_RT_BUILD_GWP_ASAN=OFF \
+    -DCOMPILER_RT_BUILD_CRT=ON \
     -DCOMPILER_RT_BAREMETAL_BUILD=ON \
     -DCOMPILER_RT_INCLUDE_TESTS=OFF \
     ../compiler-rt
@@ -288,6 +307,18 @@ make -j$(nproc)
 make install
 ```
 
+The output is `libclang_rt.builtins-riscv32.a` plus `clang_rt.crtbegin-riscv32.o`
+and `clang_rt.crtend-riscv32.o`. Two of the settings above matter with LLVM 20
+and CMake 3.31:
+
+- `CTX_PROFILE`, `ORC` and `GWP_ASAN` default to on and build
+  `sanitizer_common`, which needs glibc's `features.h` and stops the
+  baremetal build.
+- CMake compiles the assembly builtins (`riscv/save.S`, `restore.S`,
+  `muldi3.S`) as `ASM`, which takes neither `CMAKE_C_COMPILER_TARGET` nor
+  `CMAKE_C_FLAGS`. Without the two `CMAKE_ASM_*` settings, clang assembles
+  them for the host and stops at `xlen must be 32 or 64`.
+
 ### 64-bit
 
 Identical to the 32-bit build except for the substitutions:
@@ -295,8 +326,8 @@ Identical to the 32-bit build except for the substitutions:
 | 32-bit value | 64-bit value |
 |---|---|
 | `-DCMAKE_INSTALL_PREFIX=$TOOLDIR/libcrt32` | `$TOOLDIR/libcrt64` |
-| `-DCMAKE_C_COMPILER_TARGET="riscv32-unknown-elf"` | `riscv64-unknown-elf` |
-| `-march=rv32ima_zfinx -mabi=ilp32` | `-march=rv64ima_zdinx -mabi=lp64` |
+| `-DCMAKE_C_COMPILER_TARGET` / `-DCMAKE_ASM_COMPILER_TARGET` `"riscv32-unknown-elf"` | `riscv64-unknown-elf` |
+| `-march=rv32ima_zfinx -mabi=ilp32` (C and ASM flags) | `-march=rv64ima_zdinx -mabi=lp64` |
 | `link32.ld` | `link64.ld` |
 | `riscv32-gnu-toolchain` (sysroot path) | `riscv64-gnu-toolchain` |
 | `riscv32-unknown-elf` (sysroot subdir, default triple) | `riscv64-unknown-elf` |
@@ -330,8 +361,9 @@ mkdir build && cd build
 ### 32-bit
 
 ```bash
-CC=$LLVM_PREFIX/bin/clang \
-CFLAGS="--sysroot=$TOOLDIR/riscv32-gnu-toolchain/riscv32-unknown-elf \
+CC=$LLVM_PREFIX/bin/clang AR=$LLVM_PREFIX/bin/llvm-ar RANLIB=$LLVM_PREFIX/bin/llvm-ranlib \
+CFLAGS="--target=riscv32-unknown-elf \
+        --sysroot=$TOOLDIR/riscv32-gnu-toolchain/riscv32-unknown-elf \
         --gcc-toolchain=$TOOLDIR/riscv32-gnu-toolchain \
         -march=rv32ima_zfinx -mabi=ilp32 \
         -Xclang -target-feature -Xclang +xvortex \
@@ -347,8 +379,9 @@ make install
 ### 64-bit
 
 ```bash
-CC=$LLVM_PREFIX/bin/clang \
-CFLAGS="--sysroot=$TOOLDIR/riscv64-gnu-toolchain/riscv64-unknown-elf \
+CC=$LLVM_PREFIX/bin/clang AR=$LLVM_PREFIX/bin/llvm-ar RANLIB=$LLVM_PREFIX/bin/llvm-ranlib \
+CFLAGS="--target=riscv64-unknown-elf \
+        --sysroot=$TOOLDIR/riscv64-gnu-toolchain/riscv64-unknown-elf \
         --gcc-toolchain=$TOOLDIR/riscv64-gnu-toolchain \
         -march=rv64imafd -mabi=lp64d \
         -Xclang -target-feature -Xclang +xvortex \
@@ -363,6 +396,25 @@ make install
 `--disable-shared` keeps musl as `.a` archives only — Vortex
 kernels are statically linked.
 
+One local change, in the v3.0.4 libc bundles: **riscv32
+`setjmp`/`longjmp`** save and restore `fs0`-`fs11` with `fsw`/`flw` under
+`ilp32f` (rv32imaf has no D, so musl's `fsd`/`fld` do not assemble); same
+`jmp_buf` offsets.
+
+Use llvm-vortex `a0df07abbec2` or later. `a81a5957f406` crashes on
+`src/misc/wordexp.c`, `src/network/lookup_serv.c` and
+`src/network/resolvconf.c`, and never finishes `src/passwd/getgr_a.c`.
+The crash comes from duplicated `vx_join` blocks that leave `vx_split`/`vx_join`
+dominance invalid after instruction selection. `a0df07abbec2` ("A join is never
+duplicated") compiles all four in about a second and passes
+`-verify-machineinstrs`.
+
+Rebuild libc whenever llvm-vortex changes code generation for `+xvortex`:
+the libc carries split/join code, and a libc compiled by an older compiler
+keeps that compiler's bugs (the libc of 2026-05-17, built by llvm-vortex
+`87f0227cb`, returned `rint(+0.0) = -0.0`: its divergent `>=` select was
+lowered as `>`, fixed by llvm-vortex `69af3fd0084d`).
+
 ---
 
 ## 6. POCL for Vortex
@@ -372,7 +424,14 @@ target. POCL ingests OpenCL-C (and, with SPIR-V enabled,
 SPIR-V via `clCreateProgramWithIL`) and dispatches to the
 Vortex runtime.
 
-> **v3.0 baseline:** branch `vortex_3.x`, POCL 7.0 derived from
+> **Branch:** `vortex_3.1`, which the prebuilt bundles build (v3.0.4 (updated 2026-11-28): `6b98cc8d4f5c`). Since
+> `e6df1d510` it programs the TEX unit in texels (`VX_DCR_TEX_DIM`, DCR `0x042`), as Vortex has
+> read that DCR since `f2d4c7edc`. It also carries `vortex_3.x`'s atomics, fence and
+> TEX-descriptor commits (`49593dcdc`, `7fac914a7`, `471f88096`, forward-ported), so it holds
+> everything `vortex_3.x` has. A PoCL without `e6df1d510` writes log2 dimensions there, so the
+> TEX unit samples a 16x16 image as 4x4.
+>
+> **v3.0 baseline:** POCL 7.0 derived from
 > `upstream/release_6_0`. Includes the SPIR-V ingestion path
 > (`clCreateProgramWithIL`) and the
 > `cl_ext_buffer_device_address` extension that chipStar's
@@ -388,7 +447,7 @@ POCL consumes Vortex through its install tree (`$VORTEX_PATH`) via
 `vortex-kernel.pc` exist under `$VORTEX_PATH/lib/pkgconfig/`.
 
 ```bash
-git clone --branch vortex_3.x --recursive https://github.com/vortexgpgpu/pocl
+git clone --branch vortex_3.1 --recursive https://github.com/vortexgpgpu/pocl
 cd pocl
 mkdir build && cd build
 
@@ -599,6 +658,19 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > Tests pick the install up via the `MESA_PATH` make var declared in
 > `tests/vulkan/common.mk` (defaults to `$(TOOLDIR)/mesa-vortex`).
 
+> **Vulkan loader:** the tests and the CTS load the ICD through the
+> Khronos loader of the toolchain, `$TOOLDIR/vulkan-loader/lib/libvulkan.so.1`
+> (`ci/toolchain_install.sh --vulkan-loader`, folded into the default
+> install and `--all`), not the host's: `tests/vulkan/common.mk` links
+> against it and puts it first on `LD_LIBRARY_PATH` (`VULKAN_LOADER_PATH`,
+> default `$(TOOLDIR)/vulkan-loader`). The host loader of EL9 (1.4.328.1)
+> closes the ICD twice when an allocation fails inside `vkCreateInstance`
+> and crashes CTS `api.device_init.create_instance_device_intentional_alloc_fail`;
+> Vulkan-Loader v1.4.333 fixed it (upstream `dc509c2de`). The bundle is
+> Vulkan-Loader `v1.4.369` built per OS with the XCB, Xlib and Wayland WSI
+> and the distribution search paths (`SYSCONFDIR=/etc`), so it finds the
+> same ICDs and layers as the host loader.
+
 > **Build-from-source path:** `ci/mesa_install.sh` performs every
 > step below (build deps, meson configure, build, install) and is
 > the *producer* of the `mesa-vortex` prebuilt — run once per OS by
@@ -606,8 +678,12 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > `ci/toolchain_prebuilt.sh --mesa`. This section documents the
 > manual build for maintainers.
 
-> **v3.0 pin:** branch `vortex_3.x` of
-> `github.com/vortexgpgpu/mesa` — a fork of upstream Mesa at tag
+> **Branch:** `vortex_3.1` of `github.com/vortexgpgpu/mesa`, which the prebuilt bundles build
+> (v3.0.4 (updated 2026-11-28): `d6393456d15`, not yet published on vortexgpgpu/mesa (vortex_3.1 is
+> `f14e52d6aaf`)). It contains every `vortex_3.x` commit, so it holds everything
+> `vortex_3.x` has.
+>
+> **v3.0 baseline:** `github.com/vortexgpgpu/mesa` — a fork of upstream Mesa at tag
 > `mesa-25.1.0`, carrying the `vortexpipe` Gallium driver. Built
 > with `gallium-drivers=llvmpipe,vortexpipe`.
 
@@ -642,7 +718,7 @@ the Vortex build dir first so `vortex-runtime.pc` is on
 `PKG_CONFIG_PATH`.
 
 ```bash
-git clone --branch vortex_3.x https://github.com/vortexgpgpu/mesa.git mesa_vortex
+git clone --branch vortex_3.1 https://github.com/vortexgpgpu/mesa.git mesa_vortex
 cd mesa_vortex
 
 # Put the Vortex LLVM's llvm-config first so meson selects it.
@@ -910,38 +986,19 @@ platform stack an administrator installs once per machine — CI never consumes
 it, and only an FPGA flow can use it. Install it by hand:
 
 ```bash
-git clone --branch vortex_3.x https://github.com/vortexgpgpu/firesim.git ~/dev/firesim
+git clone https://github.com/orcaslab/firesim.git ~/dev/firesim
 cd ~/dev/firesim && ./build-setup.sh      # needs `conda` on PATH (e.g. Miniforge)
 ln -s ~/dev/firesim $TOOLDIR/firesim
 ```
 
 The checkout must contain the fork commit pinned as `FIRESIM_REV` in `VERSION`;
-`make -C hw/syn/firesim stage` checks it.
+`make -C hw/syn/firesim stage` checks it. `conda` must stay on `PATH` for
+`ci/firesim_env.sh`. The first elaboration downloads sbt's own compiler jars
+into `~/.cache/coursier` and `~/.sbt`, so it needs network access once.
+There is no FireSim prebuilt: its conda environment and platform SDKs make a
+bundle of over 2 GB.
 
-**From the prebuilt (faster).** `vortex-toolchain-prebuilt` carries the same
-tree for ubuntu/focal with its conda environment already resolved — the part
-of a setup that takes time — conda-packed, plus a shallow `.git` of the
-`FIRESIM_REV` commit so `check-firesim` passes and `git fetch` works:
-
-```bash
-REPO=https://github.com/vortexgpgpu/vortex-toolchain-prebuilt/raw/v3.0.1/firesim/ubuntu/focal
-for x in a b c d e f g h i j k l m n o p q r s t u v; do
-    wget $REPO/firesim.tar.bz2.parta$x
-done
-cat firesim.tar.bz2.parta* | tar -C ~/dev -xjf - && rm firesim.tar.bz2.parta*
-cd ~/dev/firesim/.conda-env
-tar -xf firesim-conda-env.tar && rm firesim-conda-env.tar
-python3 bin/conda-unpack                 # rewrite the packed prefixes for this location
-ln -s ~/dev/firesim $TOOLDIR/firesim
-```
-
-The v3.0.1 bundle is 22 parts (`partaa`..`partav`). `env.sh` locates its own
-directory, so the tree works wherever it is unpacked; `conda` must still be on
-`PATH` for `ci/firesim_env.sh`. The first elaboration downloads sbt's own
-compiler jars into `~/.cache/coursier` and `~/.sbt`, so it needs network
-access once.
-
-`vortex_3.x` is based on upstream tag 1.21.0. Clone it wherever you keep
+The fork's `main` (orcaslab/firesim) is based on upstream tag 1.21.0. Clone it wherever you keep
 sources; `$TOOLDIR/firesim` only has to resolve to the checkout.
 
 Unlike POCL, Mesa or chipStar there is no compile-and-install step: FireSim is
@@ -1006,7 +1063,7 @@ does not apply to it — SLASH replaces that whole layer. It provides:
 ### We build from a fork, not upstream
 
 The prebuilt bundle carries
-[`vortexgpgpu/slash`](https://github.com/vortexgpgpu/slash), a fork of
+[`orcaslab/slash`](https://github.com/orcaslab/slash), a fork of
 [`Xilinx/SLASH`](https://github.com/Xilinx/SLASH). The fork is not
 cosmetic — Vortex does not run on upstream as shipped:
 
@@ -1080,7 +1137,7 @@ and rebuilds it on upgrade — nothing to do by hand.
 Building it manually is a development fallback only:
 
 ```bash
-git clone https://github.com/vortexgpgpu/slash.git
+git clone https://github.com/orcaslab/slash.git
 cd slash && git submodule update --init --recursive
 make -C driver          # kcompat probes the running kernel; no flags needed
 sudo insmod driver/slash.ko
@@ -1146,8 +1203,8 @@ never an elaborated netlist; Yosys reads them with its slang frontend. Only Beac
 the netlist CIRCT elaborates (`hw/scripts/circt_elaborate.sh`); Foldsim imports
 the sources with CIRCT in its own flow.
 
-> **Baseline:** Vortex's CIRCT fork, branch `vortex_3.x` of
-> `vortexgpgpu/circt`: upstream CIRCT with the import, lowering and
+> **Baseline:** Vortex's CIRCT fork, branch `main` of
+> [`orcaslab/circt`](https://github.com/orcaslab/circt): upstream CIRCT with the import, lowering and
 > memory fixes the Vortex flows need. It pins its own LLVM (a submodule),
 > separate from `llvm-vortex`: CIRCT tracks LLVM main.
 
@@ -1199,7 +1256,7 @@ cmake -G Ninja -S $CIRCT_SRC/llvm/llvm -B $CIRCT_SRC/build \
 `foldsim-opt`. Foldsim is its own project and builds on CIRCT, as POCL builds
 on LLVM.
 
-> **Baseline:** branch `vortex_3.x` of `vortexgpgpu/foldsim`.
+> **Baseline:** branch `main` of [`orcaslab/foldsim`](https://github.com/orcaslab/foldsim).
 
 ### Build
 
@@ -1236,6 +1293,42 @@ cmake -G Ninja -S $FOLDSIM_SRC -B $FOLDSIM_SRC/build \
 - The prebuilt is opt-in: `./ci/toolchain_install.sh --foldsim` (or `--all`)
   installs it; the default install leaves it out, since only the Foldsim
   flow needs it.
+
+---
+
+## 16. Beacon
+
+**Purpose**: the logic-level and area screen of `ci/logic_gate.py` and of the
+`<dut>-beacon` targets (`hw/syn/xilinx/dut`, `hw/syn/yosys/dut`): the `beacon`
+driver and `beacon-opt`. Beacon is its own project,
+[`orcaslab/beacon`](https://github.com/orcaslab/beacon) (design document:
+[docs/beacon.md](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md)),
+and builds on CIRCT, as Foldsim does. Vortex keeps only its DUT catalog
+(`ci/testcases/logic_gate.yaml`), the baselines
+(`ci/baselines/synthesis/beacon*/`) and the gate (`ci/logic_gate.py`).
+
+> **Baseline:** branch `main` of [`orcaslab/beacon`](https://github.com/orcaslab/beacon).
+
+### Build
+
+Build CIRCT first (§14), then:
+
+```bash
+./ci/beacon_install.sh      # BEACON_REPO, BEACON_REV, CIRCT_PREFIX override the defaults
+```
+
+which configures Beacon against `$TOOLDIR/circt`, builds it, runs its lit
+tests (`check-beacon`) and installs `bin/beacon`, `bin/beacon-opt` and the
+calibrations into `$TOOLDIR/beacon`.
+
+### Notes
+
+- `hw/syn/common.mk` sets `BEACON_PATH ?= $(TOOLDIR)/beacon` and
+  `BEACON ?= $(BEACON_PATH)/bin/beacon`; `ci/synth_gate.py` resolves the
+  driver the same way (`BEACON`, `BEACON_PATH`, `$TOOLDIR/beacon`, `PATH`).
+  To use a Beacon build tree, set `BEACON_PATH=<build>` (same `bin/` layout).
+- The prebuilt is opt-in: `./ci/toolchain_install.sh --beacon` (or `--all`)
+  installs it; CI's `logic_gate` cells install it (`needs: beacon`).
 
 ---
 
@@ -1374,10 +1467,14 @@ kernel library depends on.
 | verilator | §1 at the focal version, `--disable-tcmalloc` (so no gperftools runtime dependency) |
 | yosys | CMake, `BUILD_SHARED_LIBS=OFF`, `YOSYS_ENABLE_UNIT_TESTS=OFF`, libffi linked statically |
 | sta | §8 at the focal commit; CUDD, SWIG and Eigen built into a private prefix |
-| pocl, chipstar, mesa-vortex | the focal binaries, copied unchanged (glibc ≤ 2.34, `GLIBCXX` ≤ 3.4.29); they link the `rhel/9` LLVM, which has the same sonames and ABI |
+| pocl | §6 against the `rhel/9` LLVM with system GCC 11, plus `-DCMAKE_INSTALL_LIBDIR=lib` (GNUInstallDirs picks `lib64` on EL9) and an OpenCL ICD loader on `PKG_CONFIG_PATH` (EL9 has no `ocl-icd` by default, and without a loader `ENABLE_ICD` quietly turns off and a standalone `libOpenCL.so` is built). The bundle has the focal bundle's files (`lib/libpocl.so*`, `etc/OpenCL/vendors/pocl.icd`, both kernel bitcodes) plus `include/CL`, because EL9 ships no OpenCL headers and `tests/opencl` compiles with `-I$(POCL_PATH)/include` |
+| chipstar | the focal binaries, copied unchanged (glibc ≤ 2.34, `GLIBCXX` ≤ 3.4.29); they link the `rhel/9` LLVM, which has the same sonames and ABI |
+| mesa-vortex | §9 with `ci/mesa_install.sh`'s options against the `rhel/9` LLVM, built in an `almalinux:9` container (system GCC 11; EL9 has no X11/Wayland development packages by default) with the XCB, Xlib, Wayland and libglvnd development packages; the focal one in `ubuntu:22.04` the same way. Both are built against the same Vortex source tree, so the front-end kernels `vortexpipe` embeds are byte-identical on the two OSes. Mesa must be rebuilt whenever an input of those kernels changes, because `vortexpipe` compiles and embeds them: `sw/gfx`, `sw/common`, `sw/kernel` (headers, the `libvortex2.a` sources, the linker scripts and `vxbin.py`), `VX_config.toml`/`VX_types.toml` (the generated config headers), or `third_party/cocogfx` |
+| circt, beacon, foldsim | §14-16 with the focal configuration (Release, slang, libstdc++ static) built with gcc-toolset-13 (EL9's GCC 11 has no `libstdc++.a`); circt at the focal bundle's commit, so `circt-verilog` prints the same `CIRCT <sha>` line on both OSes (the Beacon gate fingerprint). The focal `circt-verilog` binds `hypot@GLIBC_2.35` and does not load on EL9 |
+| vulkan-loader | Khronos Vulkan-Loader at the focal bundle's tag, built in an `almalinux:9` container (glibc 2.34) with the WSI development headers (XCB, Xlib, Xrandr, Wayland; the loader does not link those libraries) and `SYSCONFDIR=/etc`; the focal one in `ubuntu:22.04` the same way |
 
-Keep the two OS slots in lockstep. When llvm, verilator, yosys or sta is
-refreshed for `ubuntu/focal`, rebuild it on EL9 and package it with
+Keep the two OS slots in lockstep. When llvm, verilator, yosys, sta, circt,
+beacon, foldsim or vulkan-loader is refreshed for `ubuntu/focal`, rebuild it on EL9 and package it with
 `OSVERSION=rhel/9 ./ci/toolchain_prebuilt.sh --<component>`. When pocl, chipstar
 or mesa is refreshed, copy the new tarball into `<component>/rhel/9/`. After any
 `rhel/9` refresh, confirm the binaries still load on a stock EL9 host (no

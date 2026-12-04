@@ -90,6 +90,8 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
     input  wire                          core_req_is_amo,
     input  wire                          core_req_rw,
     input  wire                          core_req_fire,
+    input  wire [REQ_SEL_WIDTH-1:0]      core_req_idx,   // requester the bank is offered
+    input  wire [LINE_ADDR_BITS-1:0]     core_req_addr,  // the probed line (checked in simulation)
     input  wire                          rw_st0,
     input  wire                          mshr_probe_pending_ld,
     input  wire                          mshr_probe_pending_amo,
@@ -126,16 +128,20 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
     output wire [WORD_WIDTH-1:0]         amo_ptw_word_st1,
     output wire                          req_input_defer
 );
-    // Registered same-line probe: the MSHR CAM evaluates the held input
-    // payload (stable while the request waits) into flops, so the live defer
-    // equations consume only registered state and req_input_defer stays off
-    // the payload->CAM->ready cone. fresh_r marks a request the registered
-    // result does not yet describe; the persist pulses bridge the one
-    // transition a result captured last cycle cannot have seen. The defers
-    // are a per-cycle superset of the combinational originals -- deferral
-    // only ever gets stronger, by at most one cycle, and only while the
-    // hazard class has a pending entry.
+    // Registered same-line probe: the MSHR CAM evaluates the waiting input
+    // payload into flops, so the live defer equations consume only registered
+    // state and req_input_defer stays off the payload->CAM->ready cone. The
+    // result describes the offered request only while that request kept
+    // waiting (fresh_r clear) and the same requester is still offered: an
+    // unbuffered request crossbar re-arbitrates while the bank holds its offer
+    // back, so a waiting request is held by its requester, not at the bank
+    // port. Otherwise the any-entry superset stands in for one cycle. The
+    // persist pulses bridge the one transition a result captured last cycle
+    // cannot have seen. The defers are a per-cycle superset of the
+    // combinational originals -- deferral only ever gets stronger, by at most
+    // one cycle, and only while the hazard class has a pending entry.
     reg fresh_r, probe_ld_hit_r, probe_amo_hit_r, persist_ld_r, persist_amo_r;
+    reg [REQ_SEL_WIDTH-1:0] probe_idx_r;
     always @(posedge clk) begin
         if (reset) begin
             fresh_r         <= 1'b1;
@@ -150,7 +156,19 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
             persist_ld_r    <= mshr_persist_ld;
             persist_amo_r   <= mshr_persist_amo;
         end
+        probe_idx_r <= core_req_idx;
     end
+    wire probe_cur = ~fresh_r && (core_req_idx == probe_idx_r);
+`ifdef SIMULATION
+    reg [LINE_ADDR_BITS-1:0] probe_addr_r;
+    always @(posedge clk) begin
+        probe_addr_r <= core_req_addr;
+    end
+    `RUNTIME_ASSERT (~(core_req_valid && probe_cur && (core_req_addr != probe_addr_r)),
+        ("%t: registered same-line probe applied to another line: probed=0x%0h, offered=0x%0h", $time, probe_addr_r, core_req_addr))
+`else
+    `UNUSED_VAR (core_req_addr)
+`endif
     wire st0_ld_alloc_any  = mshr_allocate_st0 && ~pipe_stall && ~amo_st0.amo_valid && ~rw_st0;
     wire st0_amo_alloc_any = mshr_allocate_st0 && ~pipe_stall &&  amo_st0.amo_valid;
     // The allocation one stage on: at S1 it finalizes, and the MSHR probe
@@ -184,6 +202,17 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
         localparam BIT_OFF_BITS  = `CLOG2(WORD_WIDTH);
         localparam LANE_OFF_BITS = `CLOG2(LANE_WIDTH);
         localparam AMO_OLD_BITS  = (LANE_WIDTH < 64) ? LANE_WIDTH : 64;
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        // the wide flag only steers the coalescer; the width is the byteen's
+        `UNUSED_VAR (amo_st1.amo_wide)
+    `endif
+        // A 32-bit hart issues 64-bit atomics only with AMO64 (register
+        // pairs); otherwise the arithmetic is register-wide.
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        localparam AMO_ARITH_BITS = AMO_OLD_BITS;
+    `else
+        localparam AMO_ARITH_BITS = `MIN(`VX_CFG_XLEN, AMO_OLD_BITS);
+    `endif
 
         // Writeback queue: a completed AMO pushes its result here instead of
         // overwriting a still-draining writeback. The head (slot 0) drains
@@ -531,7 +560,7 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
             .NUM_RES_ENTRIES (NUM_RES_ENTRIES),
             .LINE_ADDR_BITS  (LINE_ADDR_BITS),
             .DATA_WIDTH      (AMO_OLD_BITS),  // 32-bit word cache -> 32-bit RMW datapath
-            .ARITH_WIDTH     (`MIN(`VX_CFG_XLEN, AMO_OLD_BITS)) // only the Zacas pair is wider than a register
+            .ARITH_WIDTH     (AMO_ARITH_BITS)
         ) amo_unit (
             .clk           (clk),
             .reset         (reset),
@@ -562,8 +591,10 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
         wire [LANE_WIDTH-1:0] wb_data_w = LANE_WIDTH'(new_word) << cmp_bit_off;
 
         // Compute finished this cycle (result ready to enqueue): the compute
-        // stage is occupied and not being reloaded by a fresh latch.
-        assign wb_push = cmp_valid && ~(do_store_st1 && ~pipe_stall);
+        // stage is occupied, and a fresh latch never reloads an occupied stage
+        // (asserted below), so occupancy alone is the push and the late S1
+        // commit terms stay off the queue's count and key matches.
+        assign wb_push = cmp_valid;
         // A same-WORD result coalesces into that word's existing entry, byte-
         // merging its bytes (see the enqueue) so repeated or adjacent sub-word
         // AMOs to one word collapse to a single writeback. Different words of the
@@ -872,11 +903,11 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
             || (&lane_byteen_st1) || (lane_byteen_st1 == LANE_SIZE'(4'hF))
             || ((LANE_SIZE == 8) && (lane_byteen_st1 == LANE_SIZE'(8'hF0))),
             ("%t: AMO operand is not a naturally aligned word or doubleword (addr=0x%0h)", $time, addr_st1))
-        // The narrowed arithmetic width rests on the ISA: on a 32-bit hart
-        // only the Zacas pair carries a 64-bit operand.
-        if (`MIN(`VX_CFG_XLEN, AMO_OLD_BITS) < AMO_OLD_BITS) begin : g_arith_width_guard
-            `RUNTIME_ASSERT (~(do_store_st1 && (width_st1 == 2'd3) && (amo_st1.amo_op != AMO_OP_CAS)),
-                ("%t: non-CAS 64-bit AMO on a 32-bit hart (addr=0x%0h)", $time, addr_st1))
+        // The narrowed arithmetic width rests on the ISA: without AMO64 a
+        // 32-bit hart refuses every .D atomic, so none reaches the cache.
+        if (AMO_ARITH_BITS < AMO_OLD_BITS) begin : g_arith_width_guard
+            `RUNTIME_ASSERT (~(do_store_st1 && (width_st1 == 2'd3)),
+                ("%t: 64-bit AMO on a 32-bit hart without AMO64 (addr=0x%0h)", $time, addr_st1))
         end
         assign wb_pending  = wb_pending_r;
         assign wb_addr     = wb_addr_r;
@@ -902,7 +933,7 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
         // the header block) so the CAM stays out of core_req_ready.
         assign req_input_defer = core_req_valid
                               && (st0_amo_alloc_any || st1_amo_alloc_r || persist_amo_r
-                               || (fresh_r ? mshr_any_amo : probe_amo_hit_r));
+                               || (probe_cur ? probe_amo_hit_r : mshr_any_amo));
         `UNUSED_VAR (st1_ld_alloc_r)
 
         `UNUSED_VAR (amo_st0) // only amo_valid/amo_op are consumed at S0
@@ -928,12 +959,26 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
 
         reg [MSHR_SIZE-1:0]      ptw_flag;   // entry awaits a passthru fill
         reg [WORD_SEL_WIDTH-1:0] ptw_wsel [MSHR_SIZE];
-        reg [WORD_WIDTH-1:0]     ptw_word [MSHR_SIZE];
 
         wire [WORDS_PER_SECTOR-1:0][WORD_WIDTH-1:0] mem_rsp_words = mem_rsp_data;
 
         assign is_passthru_fill_sel = is_fill_sel && ptw_flag[mem_rsp_id];
-        assign amo_ptw_word_st1     = ptw_word[mshr_id_st1];
+
+        VX_dp_ram #(
+            .DATAW  (WORD_WIDTH),
+            .SIZE   (MSHR_SIZE),
+            .LUTRAM (1)
+        ) ptw_word_ram (
+            .clk   (clk),
+            .reset (reset),
+            .read  (1'b1),
+            .write (~reset && mem_rsp_fire && ptw_flag[mem_rsp_id]),
+            .wren  (1'b1),
+            .waddr (mem_rsp_id),
+            .wdata (mem_rsp_words[ptw_wsel[mem_rsp_id]]),
+            .raddr (mshr_id_st1),
+            .rdata (amo_ptw_word_st1)
+        );
 
         always @(posedge clk) begin
             if (reset) begin
@@ -946,7 +991,6 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
                 end
                 // latch the result word on the passthru fill, clear the flag
                 if (mem_rsp_fire && ptw_flag[mem_rsp_id]) begin
-                    ptw_word[mem_rsp_id] <= mem_rsp_words[ptw_wsel[mem_rsp_id]];
                     ptw_flag[mem_rsp_id] <= 1'b0;
                 end
             end
@@ -958,10 +1002,10 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
         // alloc terms catch the window between admit and the probe.
         wire amo_input_defer  = core_req_valid && core_req_is_amo
                              && (st0_ld_alloc_any || st1_ld_alloc_r || persist_ld_r
-                              || (fresh_r ? mshr_any_ld : probe_ld_hit_r));
+                              || (probe_cur ? probe_ld_hit_r : mshr_any_ld));
         wire load_input_defer = core_req_valid && ~core_req_is_amo && ~core_req_rw
                              && (st0_amo_alloc_any || st1_amo_alloc_r || persist_amo_r
-                              || (fresh_r ? mshr_any_amo : probe_amo_hit_r));
+                              || (probe_cur ? probe_amo_hit_r : mshr_any_amo));
         assign req_input_defer = amo_input_defer || load_input_defer;
 
         // commit outputs unused in this role

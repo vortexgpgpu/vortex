@@ -195,18 +195,53 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     assign flush_rsp_idx   = rsp_sel_idx;
     wire flush_rsp_fire = flush_rsp_valid && flush_rsp_ready;
 
+    // The answers end when no token is left after this cycle's: none is
+    // pending, or the one pending is answered now (only the lowest is). At
+    // most one pending comes from a tree of (any, several) over the inputs,
+    // off the priority encoder's carry chain. Node k reduces children 2k+1
+    // and 2k+2; the tree is local to one block so no node feeds itself, which
+    // the -O0 builds, splitting no vector, would otherwise read as a loop.
+    localparam RSP_TREE = 1 << `CLOG2(NUM_REQS);
+    reg rsp_any, rsp_many;
+    always @(*) begin : g_rsp_tree
+        reg [2*RSP_TREE-2:0] any_n, many_n;
+        any_n  = '0;
+        many_n = '0;
+        for (integer i = 0; i < NUM_REQS; ++i) begin
+            any_n[RSP_TREE-1+i] = rsp_pending[i];
+        end
+        for (integer k = RSP_TREE-2; k >= 0; --k) begin
+            any_n[k]  = any_n[2*k+1] | any_n[2*k+2];
+            many_n[k] = many_n[2*k+1] | many_n[2*k+2] | (any_n[2*k+1] & any_n[2*k+2]);
+        end
+        rsp_any  = any_n[0];
+        rsp_many = many_n[0];
+    end
+    wire rsp_last = ~rsp_any || (flush_rsp_fire && ~rsp_many);
+
+    // The lowest pending input's tag by a tree of selects over the pending
+    // bits rather than a one-hot mux behind the encoder's carry chain; zero
+    // when none is pending, as the one-hot mux gives.
     wire [NUM_REQS-1:0][TAG_WIDTH-1:0] core_bus_in_tag;
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_in_tag
         assign core_bus_in_tag[i] = core_bus_in_if[i].req_data.tag;
     end
-    VX_onehot_mux #(
-        .DATAW (TAG_WIDTH),
-        .N     (NUM_REQS)
-    ) rsp_tag_mux (
-        .data_in  (core_bus_in_tag),
-        .sel_in   (rsp_sel_onehot),
-        .data_out (flush_rsp_tag)
-    );
+    if (NUM_REQS > 1) begin : g_rsp_tag_sel
+        wire [TAG_WIDTH-1:0] rsp_tag_first;
+        wire                 rsp_tag_valid;
+        VX_find_first #(
+            .N     (NUM_REQS),
+            .DATAW (TAG_WIDTH)
+        ) rsp_tag_sel (
+            .data_in   (core_bus_in_tag),
+            .valid_in  (rsp_pending),
+            .data_out  (rsp_tag_first),
+            .valid_out (rsp_tag_valid)
+        );
+        assign flush_rsp_tag = rsp_tag_valid ? rsp_tag_first : '0;
+    end else begin : g_rsp_tag_one
+        assign flush_rsp_tag = core_bus_in_tag[0];
+    end
 
     wire [NUM_REQS-1:0] dbg_stall;
 `ifdef DBG_FLUSH_STALL
@@ -364,7 +399,7 @@ module VX_cache_init import VX_gpu_pkg::*; #(
                 end
             end
             STATE_RESPOND: begin
-                if (rsp_pending_n == '0) begin
+                if (rsp_last) begin
                     state_n = STATE_IDLE;
                 end
             end

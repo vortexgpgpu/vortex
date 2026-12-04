@@ -39,7 +39,7 @@ Every MLP feature of Phase 1 and Phase 2, plus the earlier features this design 
 | P1 | [Targeted fences](#targeted-fences) | Device-scope token for memory fences; I/O fences drain without a walk | `3f27ba402`, `18b6fe521` | none | on | N | printf 13.6×, fence −55% | n/m |
 | P1 | [CP DMA through the LLC](#command-processor-dma-through-the-llc) | The command processor's DMA is a client of the shared LLC | `1d3db49b6`, `cc7bb17cc`, `bbad636e3`, `f93df327f`, default `60d79470a` | `VX_CFG_CP_LLC_CLIENT` | on (acts only with one shared LLC) | N | multikernel −42.7%, dogfood −30% | est. +2–3k LUT (not synthesized) |
 | P1 | [Dcache read merge](#dcache-read-merge) | Same-word reads of one LSU block share one bank access | `4e1d2a7ec`, `2342ffdcd`, port 0 `d6be497d7` | `VX_CFG_DCACHE_READ_MERGE` | on | N | sgemm −6.5% to −17.2% | n/m |
-| P1 | [LMEM DMA round-robin](#local-memory-dma-round-robin) | DXA writes and TCU reads share the LMEM DMA port round-robin | `c96140253` | none | on | N | WGMMA+DXA −10.2%, sparse −11.6% | 1 bit |
+| P1 | [LMEM DMA round-robin](#local-memory-dma-round-robin) | DXA writes and TCU reads alternate round-robin where they share a bank port (one LSU block) | `c96140253` | none | on | N | WGMMA+DXA −10.2%, sparse −11.6% | 1 bit |
 | P1 | [Per-block LSU memory paths](#per-block-lsu-memory-paths) | Each LSU block owns its memory path; TCU blocks their metadata ports | `8e2aa619c`, `304e0db17`, `8410590f4`, `47844854f`, `fc0a35bb4`, `0c603f49b` | none | on | N | cycle-identical; bandwidth scales with blocks | n/m |
 | P1 | [Non-power-of-two warps per slice](#non-power-of-two-gpu-shapes) | %, / and * instead of bit slices in OPC, IPDOM, mhartid | `e311957d9`, `365895a61` | none | on | N | enables 48-warp rtx5080 | pow2 netlists unchanged |
 | P1 | [Many AXI transactions in flight](#many-axi-transactions-in-flight) | AXI limit removed, responses routed by ID | `45e6a2356` | none | on | N | xrtsim 4-core sgemv 1.30× | n/m |
@@ -79,7 +79,7 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 | Miss tracking | `VX_CFG_{DCACHE,L2,L3}_MSHR_SIZE`, `VX_CFG_LSU_PENDING_LIMIT` | Derived from the platform's bandwidth × latency (`VX_CFG_PLATFORM_MEMORY_PEAK_BW`, `VX_CFG_PLATFORM_CLOCK_RATE`, `VX_CFG_PLATFORM_MEMORY_LATENCY`, `VX_CFG_{L1,L2}_LINK_LATENCY`). The stock shapes set no memory latency and resolve to the floors: 16 MSHR entries, an LSU limit of 32 |
 | Non-power-of-two way count | `VX_CFG_{ICACHE,DCACHE,L2,L3}_NUM_WAYS` | 4, 4, 8, 8. Any count; the sets per bank stay a power of two |
 | Stack interleave | `VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` | On |
-| Wide loads and stores | `VX_CFG_EXT_LDST_WIDE_ENABLE` | **Off.** Needs F with 32-bit FP registers. |
+| Wide loads and stores | `VX_CFG_EXT_LDST_WIDE_ENABLE` | **Off.** Needs F; on in the NVIDIA and AMD profiles. |
 | Matrix fragment loads and stores | `VX_CFG_EXT_LDST_MATRIX_ENABLE` | **Off.** Independent of the TCU. |
 | Atomics at the LLC | `VX_CFG_EXT_A_ENABLE` | Off |
 | Sectored L2/L3 | `VX_CFG_{L2,L3}_SECTOR_SIZE` (a size) | One bus granule. Setting it to the line size removes sectoring. |
@@ -449,7 +449,7 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 - A request retires before the next one starts, so the banks see every lane in program order.
 - With several LSU blocks, a second, read-only engine uses the banks' second port (`VX_1rw1r_ram`), so two warps' reads go through each cycle. Stores and atomics use the first engine alone and are ordered against every read.
 - Each block's response leaves from its own register; the response queue is bypassed when it is empty, so no latency is added.
-- The DMA port (DXA writes, TCU reads) takes whole bank rows, in the cycle after its request is seen.
+- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. With several LSU blocks a row read uses the banks' second port, so a DXA write and a TCU read go through in the same cycle; with one LSU block the banks are single-ported and the two alternate. A read of the row written in the same cycle returns undefined data: the kernel's barrier keeps a stage from being read while the DXA fills it.
 - SimX (`LocalMem`) models the same passes, engines and response registers.
 
 **Gain:**
@@ -490,9 +490,9 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 
 ![LMEM DMA round-robin](../assets/img/mlp_lmem_round_robin.svg)
 
-**Problem.** Two clients share the local-memory DMA port: the DXA engine, which writes tiles into shared memory, and the tensor core, which reads WGMMA operands from it. The DXA had fixed priority. One tiled-scatter transfer held the port for about 540 cycles, and a tensor-core batch caught behind it stalled for about 510. That stall delayed the warpgroup barrier, and the barrier delayed the next DXA request.
+**Problem.** Two clients share the local-memory banks: the DXA engine, which writes tiles into shared memory, and the tensor core, which reads WGMMA operands from it. The DXA had fixed priority. One tiled-scatter transfer held the port for about 540 cycles, and a tensor-core batch caught behind it stalled for about 510. That stall delayed the warpgroup barrier, and the barrier delayed the next DXA request.
 
-**How it works.** The port grants round-robin, so a tensor-core read waits at most one DXA write. It costs one bit of state, and a single-client configuration is unchanged.
+**How it works.** Where the two share a bank port (one LSU block), it grants round-robin, so a tensor-core read waits at most one DXA write. It costs one bit of state, and a single-client configuration is unchanged. With several LSU blocks the TCU reads on the banks' second port and never waits for the DXA.
 
 **Gain (rtlsim):** WGMMA with DXA −10.2%, sparse WGMMA with DXA −11.6%.
 
@@ -556,11 +556,19 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 **Problem.** A thread that reads consecutive words, such as a row of a matrix tile, fetches and decodes one load per word. At one fetched instruction per cycle, those loads take front-end slots the arithmetic needs.
 
 **How it works:**
-- `vx_flw.d` and `vx_flw.q` load 2 or 4 consecutive words into an aligned group of FP registers; `vx_fsw.d` and `vx_fsw.q` store them. Each is exactly its sequence of `flw`/`fsw`: word k goes between address + 4k and register + k, with 4-byte alignment, in any memory space.
+- `vx_flw.d` and `vx_flw.q` load 2 or 4 consecutive words into an aligned group of FP registers; `vx_fsw.d` and `vx_fsw.q` store them. Word k goes between address + 4k and register + k, in any memory space, as its `flw`/`fsw` would; with 32-bit FP registers each word needs 4-byte alignment.
 - The register must be even (`.d`) or a multiple of 4 (`.q`), and the immediate a multiple of 8 or 16, so uop k ORs k into the register and into the offset's word bits, with no adder.
 - Decode marks the instruction as a macro-op, and the micro-op sequencer (`VX_uop_packld` in `VX_uop_sequencer`) expands it into its 2 or 4 `flw`/`fsw` micro-ops. They issue like scalar loads, each with its own register in the scoreboard, so dispatch, the LSU, memory and commit see nothing new. SimX expands it the same way (`LsuUopGen`).
-- Every uop of a wide access but its last carries an issue-yield bit. When a warp issues one while another requesting warp also holds one, the scoreboard leaves it out of the next cycle's arbitration, so the warps' wide accesses interleave as their scalar loads do instead of reaching the LSU as one burst per warp.
-- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; it needs F with 32-bit FP registers. Without it the encodings are not decoded.
+- Every uop of a wide access but its last continues its sequence unlocked: it carries neither `fu_lock` nor `fu_unlock`, the code a locked sequence's middle uops carry. When a warp issues one while the FU lock is open and another requesting warp also holds one, the scoreboard leaves it out of the next cycle's arbitration, so the warps' wide accesses interleave as their scalar loads do instead of reaching the LSU as one burst per warp.
+- With 64-bit FP registers (the 64-bit core with D) a wide load is not a macro-op but one LSU instruction, as NVIDIA's `LDS.128` and AMD's `DS_READ_B128`:
+  - Decode puts its log2 register count (1 or 2) in a group field above the result's byte select (`bytesel_grp`). The scoreboard reserves and releases the whole aligned group, and its hazard checks compare a register with the group.
+  - The LSU's lanes are 16 bytes (`LSU_WORD_SIZE`), two memory words (`LSU_MEM_WORD_SIZE`, the local-memory bank word and the D-cache lane word). A lane addresses one memory word and accesses it in its low half, formatted as without wide lanes; only a `.q` lane also enables its high half, the next word. A lane reads its 8 or 16 bytes in one access, which needs natural alignment (8 or 16 bytes); a misaligned one asserts as any misaligned access does.
+  - Local memory serves a `.q` request's lanes whole: its engines (`VX_lmem_engine`, `LANE_WORDS = 2`) give each lane the aligned bank pair of its two words in the same pass, the lowest lane on the pair winning both banks, and return both words. Eight 16-byte lanes fill sixteen 8-byte banks in one pass.
+  - Toward the D-cache, `VX_lsu_dcache_narrow` passes every one-word access on its own lane, so the coalescer sees what it sees without wide lanes. A `.q` load goes in two passes of half the lanes, lane j of the pass on lanes 2j and 2j+1, which the coalescer merges into one D-cache word; each pass's response is a partial response the scheduler merges. The stage takes the load with its first pass and holds the second pass's lanes, so its ready is a register and no cycle is added.
+  - The LSU result carries the lane's 16 bytes, through the lane gather and the commit port (`data_hi`), and one writeback writes the 2 or 4 registers, register rd + k in GPR bank rd + k, each word NaN-boxed. That needs 4 GPR banks.
+  - A wide store stays a macro-op of 2 or 4 `fsw`, each storing the low 32 bits of its register, with 4-byte alignment.
+  - SimX models the same: one LSU instruction, a 16-byte lane in local memory taking both banks in one pass, the two D-cache passes in the coalescer, the group in the scoreboard and one writeback.
+- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; it needs F. The NVIDIA and AMD profiles enable it. Without it the encodings are not decoded.
 - Kernels use it through the `vx_flw_d/q<FD, OFF>()` and `vx_fsw_d/q<FD, OFF>()` intrinsics in `vx_intrinsics.h`, defined only when the knob is set. The FP register group is a template argument, so two groups can be live at once. They are `.insn` encodings and need no compiler support. LLVM can also emit the instructions under its `xvortexldstwide` extension, which is off unless passed.
 - The device reports the extension in its ISA flags (`VX_ISA_EXT_LDST_WIDE`).
 

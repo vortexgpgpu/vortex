@@ -1,0 +1,81 @@
+# Evidence
+
+What a change must show, and how the measurements are kept honest. Recipes live in [testing.md](../../testing.md) and [continuous_integration.md](../../designs/continuous_integration.md).
+
+### X-EV-1 · MUST · Golden data is regenerated only by its update command
+- Perf baselines (`ci/baselines/perf/*.json`), synthesis and Beacon baselines (`ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/*.json`) and reference images are golden data.
+- They are never hand-edited, and a red gate is never "fixed" by bumping a number.
+- They are regenerated only by the gate's update command, run by a human or by an agent the maintainer has delegated that re-record to:
+  - `pytest ci -m perf_gate --update-baselines`;
+  - `ci/fpga_gate.py`, `ci/asic_gate.py` or `ci/logic_gate.py --update-baseline`.
+
+  CI never passes those flags.
+- A delegation is given per pull request and dated; it is never standing. Without one, an agent measures and reports the delta and does not re-record.
+- The re-record runs with the CI toolchain pinned in `VERSION` (`TOOLCHAIN_REV`), never a local build of a component.
+- The commit message names the command and who ran it: `Re-recorded by: <name>`, or `Re-recorded by: agent, delegated by the maintainer YYYY-MM-DD`.
+- A re-record on a pull request runs with `--against-rev $(git merge-base HEAD origin/master)`, so the baseline diff shows the accepted regressions. The PR gives the per-entry delta table, and the maintainer's approval of the PR covers the re-record.
+- Every value that moved toward a looser bar (more cycles, lower Fmax, more area) is attributed to a commit and fixed or justified ([B-3](../../bug_fixes.md#6-performance-and-area-regressions)).
+
+Why: a re-record absorbs whatever regression the recorded tree carries; review of the baseline diff is the only guard.
+Check: the `golden-values` detector and the `golden-provenance` evidence check.
+
+### X-EV-2 · MUST · No silenced test without a root-cause plan
+A `known_issue:`, a wider `tolerance:` or threshold, smaller `args:`, or a removed or weakened case needs a stated, measured reason, the root-cause plan of [bug_fixes.md](../../bug_fixes.md) §3, and the maintainer's approval.
+
+Why: each of these can turn a real failure green.
+Check: the `test-coverage` detector and the `test-silencing` evidence check.
+
+### X-EV-3 · MUST · SimX and RTL move in lockstep
+- Any change that moves RTL cycles (pipeline structure, arbitration, queue depths, cache or memory behaviour) lands with the matching SimX timing-model change, and the reverse.
+- A `check: model_parity` case runs the same app, arguments and configuration on simx and rtlsim. It requires an exact retired-instruction match and cycle agreement within the case tolerance (default 5 %).
+- Never widen a tolerance to absorb a divergence; model the behaviour.
+- A new hardware feature adds or extends a parity case that exercises it.
+
+Why: principle 4.
+Check: the `simx-rtl-lockstep` evidence check; the `model_parity` gate.
+
+### X-EV-4 · SHOULD · Beacon first for RTL that can move timing; synthesis only to confirm
+- A change to a pipeline, arbiter, queue, interface or datapath runs `ci/logic_gate.py -b <dut> --against-rev HEAD` after each edit, on every DUT it reaches (`--tool beacon_asic` for the ASIC flow).
+- Iterate on `<build>/beacon_diff.txt` until nothing fails. `beacon paths` shows a deep unit's paths op by op.
+- Run synthesis once per change, on the DUTs whose depth moved, and feed the result back with `beacon validate`.
+- A change that only the whole GPU assembles (cluster, socket, L2) also runs the `gpu` group (`ci/logic_gate.py -b gpu -j 1`).
+- Beacon does not see wires, placement or congestion; a change that moves those still needs synthesis.
+
+Why: Beacon finds a deeper path in minutes, where the nightly `fpga_gate` finds it hours later.
+Check: the `logic_gate` CI cell, which runs whenever `perf_gate`'s rtlsim cells run.
+
+### X-EV-5 · MUST · A red `logic_gate` is fixed or justified
+- A unit that got deeper, or a design whose area grew past 5 %, is a regression: it is fixed or proven inherent per [B-3](../../bug_fixes.md#6-performance-and-area-regressions), and only then re-recorded per X-EV-1.
+- `fpga_gate` and `logic_gate` measure the same `hw/unittest/*/VX_*_top.sv` wrappers through different flows, so a divergence between them is a finding, not noise.
+- Keep `hw/syn/{xilinx,yosys}/dut/catalog.mk` in step when adding or renaming a DUT.
+
+Why: logic_gate guards depth and area the way perf_gate guards cycles.
+Check: the `logic_gate` CI cell.
+
+### X-EV-6 · MUST · A test that did not run is not a pass
+- Evidence is reported as `run`, `not run` or `failed`, and `not run` never counts toward an obligation.
+- A PR says what ran, what did not, and why.
+
+Why: silent gaps in evidence are how regressions land.
+Check: review against the PR template.
+
+## What to run
+
+### X-EV-7 · SHOULD · Run the evidence the change needs, and nothing whose outcome is already known
+Before running anything, read the diff and decide what it can break. The table gives the minimum per kind of change; the PR names what ran (X-EV-6). A check whose result the diff cannot move is not run.
+
+| Change | Minimum evidence | Not needed (known by construction) |
+|---|---|---|
+| RTL that can move depth or area | Beacon on every DUT the change reaches; with the knob off, identical (X-CFG-4) | synthesis, except once to confirm a depth move |
+| RTL or SimX that moves cycles | the `model_parity` case; `perf_gate` on the affected categories | unaffected categories |
+| SimX framework or speed only | host Ir or wall time on the reference kernels (C-EFF-3); parity and perf cycle-identical (C-EFF-4) | Beacon, rtlsim |
+| `hw/rtl/libs/` | an equivalence argument for every existing user, or a new parameter defaulting to the old behaviour (V-LIB-3); Beacon on the DUTs that instantiate it | — |
+| Bug fix | the case that failed before and passes after, shown failing on the parent (B-2) | sibling cases that cannot reach the change |
+| Logic-identical rewrite (e.g. a simulator-miscompile workaround) | lint, and the failing case | Beacon, synthesis, `perf_gate`, sibling cases |
+| New test, assertion or check | shown to fail on a known-bad tree, and to pass on the fixed one | — |
+| Docs, comments only | none | everything |
+
+Measurements that feed a baseline use the CI toolchain pinned in `VERSION` (`TOOLCHAIN_REV`), never a local build of a component.
+
+Why: tests and gates are expensive, and a run whose outcome is known by construction adds cost without evidence.
+Check: review of the PR's evidence table.

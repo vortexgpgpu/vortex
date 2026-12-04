@@ -51,6 +51,7 @@ import VX_tcu_pkg::*;
     input wire [PERF_CTR_BITS-1:0] instret,
     input wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_sched_empty,
+    input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_store_empty,
     input wire              mmu_empty,
     input cta_bcast_t       cta_bcast,
 `ifdef VX_CFG_VM_ENABLE
@@ -58,6 +59,9 @@ import VX_tcu_pkg::*;
     output wire             satp_wr_valid,
     output wire [`VX_CFG_XLEN-1:0] satp_wr_data,
 `endif
+    input wire [`VX_CFG_XLEN-1:0] mtvec,
+    output wire             mtvec_wr_valid,
+    output wire [`VX_CFG_XLEN-1:0] mtvec_wr_data,
 
     // LSU
 `ifdef PERF_ENABLE
@@ -87,9 +91,7 @@ import VX_tcu_pkg::*;
 
     // TCU
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-    output wire             tcu_exec_valid,
-    output wire             tcu_exec_ready,
-    output tcu_execute_t    tcu_exec_data,
+    VX_execute_if.tap       tcu_exec_if,
     input wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data,
     input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data,
     input wire              tcu_tbuf_ready,
@@ -108,7 +110,7 @@ import VX_tcu_pkg::*;
     VX_branch_ctl_if    branch_ctl_if();
     VX_warp_ctl_if      warp_ctl_if();
     VX_sched_csr_if     sched_csr_if();
-`ifdef VX_CFG_EXT_RTU_ENABLE
+`ifdef VX_SCHED_UNLOCK_ENABLE
     VX_sched_unlock_if  sched_unlock_if();
 `endif
 
@@ -125,9 +127,9 @@ import VX_tcu_pkg::*;
     wire [0:0][NW_WIDTH-1:0] csr_rd_wid;
     sched_csr_rd_t [0:0] csr_rd;
     sched_csr_wr_t [0:0] csr_wr;
-`ifdef VX_CFG_EXT_RTU_ENABLE
-    wire [0:0] rtu_unlock_valid;
-    wire [0:0][NW_WIDTH-1:0] rtu_unlock_wid;
+`ifdef VX_SCHED_UNLOCK_ENABLE
+    wire [0:0] sched_unlock_valid;
+    wire [0:0][NW_WIDTH-1:0] sched_unlock_wid;
 `endif
     wire [SW-1:0] issued;
     wire [SW-1:0] pending_alm_empty;
@@ -160,6 +162,7 @@ import VX_tcu_pkg::*;
     assign fs_sched_if.bar_unlock_valid = slice_sched_if.bar_unlock_valid;
     assign fs_sched_if.bar_unlock_mask  = slice_sched_if.bar_unlock_mask;
     assign fs_sched_if.slice_ibuf_full  = slice_sched_if.slice_ibuf_full;
+    assign fs_sched_if.mtvec            = slice_sched_if.mtvec;
 `ifdef EXT_SCHED_TIMEOUT_DUMP
     assign fs_sched_if.timeout_dump     = slice_sched_if.timeout_dump;
 `endif
@@ -209,9 +212,9 @@ import VX_tcu_pkg::*;
         .csr_rd_wid        (csr_rd_wid),
         .csr_rd            (csr_rd),
         .csr_wr            (csr_wr),
-    `ifdef VX_CFG_EXT_RTU_ENABLE
-        .rtu_unlock_valid  (rtu_unlock_valid),
-        .rtu_unlock_wid    (rtu_unlock_wid),
+    `ifdef VX_SCHED_UNLOCK_ENABLE
+        .sched_unlock_valid (sched_unlock_valid),
+        .sched_unlock_wid   (sched_unlock_wid),
     `endif
         .issued            (issued),
         .committed         (committed_wis),
@@ -243,6 +246,7 @@ import VX_tcu_pkg::*;
     assign warp_ctl_if.mscratch    = dvstack_mscratch[0];
     assign warp_ctl_if.warp_pending_alm_empty = pending_alm_empty;
     assign warp_ctl_if.lsu_sched_empty        = all_lsu_sched_empty;
+    assign warp_ctl_if.lsu_store_empty        = all_lsu_store_empty;
     assign warp_ctl_if.mmu_empty              = mmu_empty;
 
     assign csr_rd_wid[0]        = sched_csr_if.csr_rd_wid;
@@ -251,6 +255,7 @@ import VX_tcu_pkg::*;
     assign csr_wr[0].data       = sched_csr_if.csr_wr_data;
     assign csr_wr[0].trap_valid = sched_csr_if.trap_csr_wr_valid;
     assign csr_wr[0].trap_data  = sched_csr_if.trap_csr_wr_data;
+    assign csr_wr[0].unlock     = sched_csr_if.csr_unlock;
 
     assign sched_csr_if.cycles       = cycles;
     assign sched_csr_if.instret      = instret;
@@ -258,10 +263,8 @@ import VX_tcu_pkg::*;
     assign sched_csr_if.thread_mask  = csr_rd[0].thread_mask;
     assign sched_csr_if.mscratch     = csr_rd[0].mscratch;
     assign sched_csr_if.csr_mstatus  = csr_rd[0].mstatus;
-    assign sched_csr_if.csr_mtvec    = csr_rd[0].mtvec;
     assign sched_csr_if.csr_mepc     = csr_rd[0].mepc;
     assign sched_csr_if.csr_mcause   = csr_rd[0].mcause;
-    assign sched_csr_if.csr_mtval    = csr_rd[0].mtval;
     assign sched_csr_if.cta_rank     = csr_rd[0].cta_rank;
     assign sched_csr_if.cta_lane     = csr_rd[0].cta_lane;
 `ifdef VX_CFG_VM_ENABLE
@@ -269,10 +272,13 @@ import VX_tcu_pkg::*;
     assign satp_wr_valid             = sched_csr_if.satp_wr_valid;
     assign satp_wr_data              = sched_csr_if.satp_wr_data;
 `endif
+    assign sched_csr_if.csr_mtvec    = mtvec;
+    assign mtvec_wr_valid            = sched_csr_if.mtvec_wr_valid;
+    assign mtvec_wr_data             = sched_csr_if.mtvec_wr_data;
 
-`ifdef VX_CFG_EXT_RTU_ENABLE
-    assign rtu_unlock_valid[0] = sched_unlock_if.valid;
-    assign rtu_unlock_wid[0]   = sched_unlock_if.wid;
+`ifdef VX_SCHED_UNLOCK_ENABLE
+    assign sched_unlock_valid[0] = sched_unlock_if.valid;
+    assign sched_unlock_wid[0]   = sched_unlock_if.wid;
 `endif
 
     VX_backend_slice #(
@@ -294,7 +300,7 @@ import VX_tcu_pkg::*;
         .branch_ctl_if        (branch_ctl_if),
         .warp_ctl_if          (warp_ctl_if),
         .sched_csr_if         (sched_csr_if),
-    `ifdef VX_CFG_EXT_RTU_ENABLE
+    `ifdef VX_SCHED_UNLOCK_ENABLE
         .sched_unlock_if      (sched_unlock_if),
     `endif
     `ifdef PERF_ENABLE
@@ -320,9 +326,7 @@ import VX_tcu_pkg::*;
         .rtu_bus_if           (rtu_bus_if),
     `endif
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
-        .tcu_exec_valid       (tcu_exec_valid),
-        .tcu_exec_ready       (tcu_exec_ready),
-        .tcu_exec_data        (tcu_exec_data),
+        .tcu_exec_if          (tcu_exec_if),
         .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data),
         .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data),
         .tcu_tbuf_ready       (tcu_tbuf_ready),

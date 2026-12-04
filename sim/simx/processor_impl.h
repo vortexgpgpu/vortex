@@ -86,7 +86,6 @@ private:
 
   // A grid-less launch is a delegated draw launch: the KMU walks no CTAs and
   // the frame kick is forwarded to every cluster's raster engine instead.
-  void forward_delegated_launch();
 
   // Queue a transfer on the CP port and tick until it has entered, or for a
   // read returned; the last-level cache keeps what it took into the next launch.
@@ -115,10 +114,6 @@ private:
   Cache::Ptr l3cache_;
   CpLlcPort::Ptr cp_llc_port_;  // CP DMA client of the last-level cache
   bool platform_reset_ = false;
-  uint64_t perf_mem_reads_ = 0;
-  uint64_t perf_mem_writes_ = 0;
-  uint64_t perf_mem_latency_ = 0;
-  uint64_t perf_mem_pending_reads_ = 0;
   // Tracks whether cycle() has done its first-call init (reset +
   // kmu_->start()). reset() clears it so a back-to-back kernel launch
   // via cycle() re-dispatches the KMU.

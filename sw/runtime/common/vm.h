@@ -34,6 +34,9 @@ constexpr uint32_t PTE_X = 1u << 3;
 constexpr uint32_t PTE_U = 1u << 4;
 constexpr uint32_t PTE_A = 1u << 6;
 constexpr uint32_t PTE_D = 1u << 7;
+// RSW bit: a null translation, the page of a sparse reservation with nothing
+// bound (reads return 0, writes are discarded).
+constexpr uint32_t PTE_N = 1u << VX_VM_PTE_SPARSE_BIT;
 
 // Driver-supplied raw device-memory I/O. PA-addressed bulk read/write
 // with no ACL semantics — VMManager batches all PT updates at PT-page
@@ -77,7 +80,10 @@ public:
   ~VMManager();
 
   int init();
-  int phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flags);
+  // *mapped tells whether the call installed a mapping the caller must undo
+  // with unmap(): false when the PA is reached untranslated or through the
+  // identity-mapped heap.
+  int phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flags, bool* mapped);
   bool need_trans(uint64_t dev_pAddr);
   uint64_t page_table_walk(uint64_t vAddr_bits);
   uint64_t map_p2v(uint64_t ppn, uint32_t flags);
@@ -86,6 +92,23 @@ public:
   // Install an identity (VA == PA) mapping covering [addr, addr + size).
   // Uses megapage PTEs where alignment + size permit, leaf PTEs otherwise.
   int install_identity_map(uint64_t addr, uint64_t size);
+
+  // Whether install_identity_map(addr, size) can take those VAs: they are
+  // unallocated, or inside a range already identity-mapped.
+  bool identity_map_available(uint64_t addr, uint64_t size);
+
+  // Undo phy_to_virt_map for a freed buffer: clear its PTEs, forget its pages'
+  // VAs and return the VA range, so neither outlives the physical pages.
+  int unmap(uint64_t va, uint64_t size);
+  // Sparse reservations: a VA range of base pages with no PA behind it, every
+  // page a null translation until bound. bind_page points one page at a PA,
+  // or back to null; several VAs may map one PA. release_sparse clears the
+  // range's PTEs and returns its VAs.
+  int reserve_sparse(uint64_t size, uint64_t* va);
+  // Whether `va` is a base page bind_page can rewrite.
+  bool bindable(uint64_t va);
+  int bind_page(uint64_t va, bool bound, uint64_t pa);
+  int release_sparse(uint64_t va, uint64_t size);
 
   // Push every dirty shadow PT page to device memory (one device write
   // per dirty page). Implicitly invoked at the end of init() /
@@ -99,7 +122,13 @@ public:
 
 private:
   uint8_t alloc_page_table(uint64_t* pt_addr);
-  int16_t update_page_table(uint64_t ppn, uint64_t vpn, uint32_t flag, uint8_t leaf_level = 0);
+  // *written_pte, when given, receives the address of a leaf PTE this call
+  // wrote (left untouched when an existing leaf already held the mapping).
+  int16_t update_page_table(uint64_t ppn, uint64_t vpn, uint32_t flag, uint8_t leaf_level = 0,
+                            uint64_t* written_pte = nullptr);
+  // The PA of the base-page PTE that maps `va`, whose interior tables exist;
+  // 0 when the walk does not reach a base-page entry.
+  uint64_t leaf_pte_addr(uint64_t va);
 
   uint64_t read_pte(uint64_t addr);
   void write_pte(uint64_t addr, uint64_t value = 0xbaadf00d);
@@ -118,6 +147,11 @@ private:
   MemoryAllocator* page_table_mem_;
   MemoryAllocator* virtual_mem_;
   std::unordered_map<uint64_t, uint64_t> addr_mapping;
+  // Bound sparse pages: reservation VPN -> PPN, and each PPN's reservation
+  // VPNs, so freeing the memory behind them unbinds them.
+  std::unordered_map<uint64_t, uint64_t> sparse_bound_;
+  std::unordered_multimap<uint64_t, uint64_t> sparse_aliases_;
+  void forget_alias(uint64_t vpn);
 
   // Host shadow: key = PT-page-aligned PA, value = VX_VM_PT_SIZE bytes.
   std::unordered_map<uint64_t, std::vector<uint8_t>> shadow_pt_;

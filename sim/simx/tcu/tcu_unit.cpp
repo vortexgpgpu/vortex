@@ -64,7 +64,12 @@ static constexpr uint64_t kLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
 // WGMMA tile-buffer geometry in 32-bit words.
 static constexpr uint32_t kLmemBanks     = VX_CFG_LMEM_NUM_BANKS;
 static constexpr uint32_t kBankRowWords  = kLmemBanks * (VX_CFG_XLEN / 32);
-static constexpr uint32_t kBBlockWords   = kFedpWords * cfg::tcN;
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
+// A slice-aligned row-major K-slice then never straddles two bank rows.
+static_assert((kBankRowWords % kFedpWords) == 0 && (kBankRowWords % (2 * cfg::tcK)) == 0,
+              "a WGMMA K-slice must divide an LMEM bank row");
+#endif
+static constexpr uint32_t kBBlockWords  = kFedpWords * cfg::tcN;
 static constexpr uint32_t kBBlockWordsSp = cfg::tcK * cfg::tcN * 2;
 // One bank row holds kBSubBlocks consecutive dense B blocks.
 static constexpr uint32_t kBSubBlocks =
@@ -338,16 +343,16 @@ public:
     bool col_major = false;
   };
 
-  Impl(TcuUnit* simobject, Core* core)
-    : simobject_(simobject)
-    , core_(core)
-    , sparse_meta_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(kMetaBanks * kMaxMetaCols, 0))
-  #ifdef VX_CFG_TCU_MX_ENABLE
-    , mx_meta_a_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
-    , mx_meta_b_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
+  Impl(TcuUnit *simobject, Core *core, const Scheduler &sched)
+      : simobject_(simobject)
+      , core_(core)
+      , sched_(sched)
+      , sparse_meta_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(kMetaBanks * kMaxMetaCols, 0))
+#ifdef VX_CFG_TCU_MX_ENABLE
+      , mx_meta_a_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
+      , mx_meta_b_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
   #endif
-    , perf_stats_()
-  {
+      , perf_stats_() {
     exec_done_.fill(false);
     slices_.fill(0);
     in_wgmma_.fill(false);
@@ -665,7 +670,7 @@ public:
           uint32_t a_desc = rs1_data.empty() ? 0 : rs1_data.at(0).u32;
           uint32_t b_desc = rs2_data.empty() ? 0 : rs2_data.at(0).u32;
           cur_block_ = b;
-          int32_t this_cta = (int32_t)core_->scheduler().warp(wid).cta_csrs.cta_id;
+          int32_t this_cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
           // CTA lockstep invariant: no block may execute a WGMMA uop for a
           // different cta_id while another block is mid-WGMMA.
           if (!tpuArgs.is_setup_uop) {
@@ -752,6 +757,44 @@ public:
   #endif
   }
 
+  // The tile buffers cannot fetch a descriptor that breaks the alignment rule,
+  // so SimX must not read it from its exact address either.
+  static void check_desc(uint32_t desc, bool is_b, bool is_sparse) {
+    uint32_t slice_words = vt::wgmma_slice_words(is_b, is_sparse, cfg::tcK, kFedpWords);
+    auto fault = vt::smem_desc_check(desc, slice_words, kBankRowWords * 4);
+    if (fault == vt::smem_desc_fault::none) {
+      return;
+    }
+    std::cerr << "*** WGMMA " << (is_b ? "B" : "A") << " descriptor 0x" << std::hex << desc << std::dec
+              << " (offset " << vt::smem_desc_offset(desc) << " B, stride " << vt::smem_desc_stride(desc) << " B): ";
+    switch (fault) {
+    case vt::smem_desc_fault::block_base:
+      std::cerr << "a block-major base must be aligned to an LMEM bank row (" << (kBankRowWords * 4) << " B)";
+      break;
+    case vt::smem_desc_fault::row_base:
+      std::cerr << "a row-major base must be a multiple of the " << (slice_words * 4) << "-byte K-slice";
+      break;
+    default:
+      std::cerr << "a row-major stride must be a multiple of the " << (slice_words * 4) << "-byte K-slice";
+      break;
+    }
+    std::cerr << std::endl;
+    std::abort();
+  }
+
+  // Decode a warp's WGMMA descriptors into LMEM base and row stride.
+  void decode_descs(uint32_t wid, uint32_t fmt_s, bool is_a_smem, bool is_sparse) {
+    uint32_t e_bits = elem_bits(fmt_s);
+    uint32_t a_desc = wgmma_desc_[wid][0];
+    uint32_t b_desc = wgmma_desc_[wid][1];
+    if (is_a_smem) {
+      check_desc(a_desc, false, is_sparse);
+      lmem_desc_[wid][0] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(a_desc), vt::smem_desc_stride(a_desc) * 8 / e_bits, false};
+    }
+    check_desc(b_desc, true, is_sparse);
+    lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false};
+  }
+
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
   // A block's A buffer: one k-stripe.
   struct abuf_slot_t {
@@ -790,6 +833,7 @@ public:
     uint32_t wid = 0;
     int32_t  cta = -1;
     bool     is_first_uop = false;
+    bool is_last_uop = false;
     bool     is_sparse = false;
     bool     a_is_smem = false;
     uint32_t step_m = 0;
@@ -835,7 +879,7 @@ public:
         continue;
       }
       uint32_t wid = trace->wid;
-      int32_t cta = (int32_t)core_->scheduler().warp(wid).cta_csrs.cta_id;
+      int32_t cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
       // CTA lockstep: wait while another block is mid-WGMMA for another CTA.
       bool cta_conflict = false;
       for (uint32_t k = 0; k < VX_CFG_NUM_TCU_BLOCKS; ++k) {
@@ -856,7 +900,7 @@ public:
           wgmma_desc_[wid][0] = trace->src_data.at(0).at(0).u32;
         }
         wgmma_desc_[wid][1] = trace->src_data.at(1).at(0).u32;
-        this->decode_descs(wid, tpuArgs.fmt_s, tpuArgs.is_a_smem);
+        this->decode_descs(wid, tpuArgs.fmt_s, tpuArgs.is_a_smem, is_sparse);
       }
 
       auto& req = reqs.at(b);
@@ -864,6 +908,7 @@ public:
       req.wid          = wid;
       req.cta          = cta;
       req.is_first_uop = tpuArgs.is_first_uop;
+      req.is_last_uop = tpuArgs.is_last_uop;
       req.is_sparse    = is_sparse;
       req.a_is_smem    = tpuArgs.is_a_smem;
       req.step_m       = tpuArgs.step_m;
@@ -882,8 +927,8 @@ public:
     if (rep >= 0) {
       auto& r = reqs.at(rep);
       bbuf_slot_t key = this->bbuf_key(r);
-      bool resident = bbuf_.valid && bbuf_.same_row(key)
-                   && (!key.kmajor || !r.is_first_uop || bbuf_.first_refetched);
+      // A WGMMA's first uops refetch its B row once, whatever the layout.
+      bool resident = bbuf_.valid && bbuf_.same_row(key) && (!r.is_first_uop || bbuf_.first_refetched);
       if (resident) {
         ++perf_stats_.tbuf_cache_hits;
       } else {
@@ -950,7 +995,7 @@ public:
       if (rep >= 0 && reqs.at(rep).is_first_uop) {
         bbuf_.first_refetched = true;
       }
-    } else if (rep >= 0 && bbuf_ready && !reqs.at(rep).is_first_uop) {
+    } else if (rep >= 0 && bbuf_ready && reqs.at(rep).is_last_uop) {
       bbuf_.first_refetched = false;
     }
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
@@ -968,17 +1013,6 @@ public:
     }
 
     return ready_mask;
-  }
-
-  // Decode a warp's WGMMA descriptors into LMEM base and row stride.
-  void decode_descs(uint32_t wid, uint32_t fmt_s, bool is_a_smem) {
-    uint32_t e_bits = elem_bits(fmt_s);
-    uint32_t a_desc = wgmma_desc_[wid][0];
-    uint32_t b_desc = wgmma_desc_[wid][1];
-    if (is_a_smem) {
-      lmem_desc_[wid][0] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(a_desc), vt::smem_desc_stride(a_desc) * 8 / e_bits, false};
-    }
-    lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false};
   }
 
   static uint32_t xtile_n_of(uint32_t cd_nregs) {
@@ -1103,10 +1137,10 @@ public:
             uint32_t step_m,
             uint32_t step_n,
             uint32_t step_k,
-            const std::vector<reg_data_t>& rs1_data,
-            const std::vector<reg_data_t>& rs2_data,
-            const std::vector<reg_data_t>& rs3_data,
-            std::vector<reg_data_t>& rd_data,
+            const RegDataVec& rs1_data,
+            const RegDataVec& rs2_data,
+            const RegDataVec& rs3_data,
+            RegDataVec& rd_data,
             bool is_sparse) {
     if (is_sparse) {
       if (!vt::sparse_format_supported(fmt_s)) {
@@ -1183,10 +1217,10 @@ public:
              uint32_t step_k,
              uint32_t a_desc,
              uint32_t b_desc,
-             const std::vector<reg_data_t>& rs1_data,
-             const std::vector<reg_data_t>& rs2_data,
-             const std::vector<reg_data_t>& rs3_data,
-             std::vector<reg_data_t>& rd_data,
+             const RegDataVec& rs1_data,
+             const RegDataVec& rs2_data,
+             const RegDataVec& rs3_data,
+             RegDataVec& rd_data,
              bool is_sparse,
              uint32_t cd_nregs,
              uint32_t is_a_smem,
@@ -1199,16 +1233,12 @@ public:
 
     uint32_t ratio   = elem_ratio(fmt_s);
     uint32_t k_words = is_sparse ? cfg::tcK : kFedpWords;
-    uint32_t e_bits = elem_bits(fmt_s);
 
     // Decode smem descriptors (B always from smem, A optionally).
     if (is_setup_uop) {
       wgmma_desc_[wid][0] = a_desc;
       wgmma_desc_[wid][1] = b_desc;
-      if (is_a_smem) {
-        lmem_desc_[wid][0] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(a_desc), vt::smem_desc_stride(a_desc) * 8 / e_bits, false};
-      }
-      lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false};
+      this->decode_descs(wid, fmt_s, is_a_smem, is_sparse);
       uint32_t nrc = (cd_nregs == 0) ? 8 : (cd_nregs == 1) ? 16 : 32;
       cur_xtile_n_ = (nrc * VX_CFG_NUM_THREADS) / wg_cfg::xtileM;
       return;
@@ -1311,8 +1341,10 @@ public:
   }
 
   const PerfStats& perf_stats() const {
+  #ifdef VX_CFG_TCU_WGMMA_ENABLE
     // lmem_reads: total MemReq traffic from TcuTbuf (abuf + bbuf).
     perf_stats_.lmem_reads = simobject_->tbuf()->reads();
+  #endif
     return perf_stats_;
   }
 
@@ -1588,8 +1620,8 @@ private:
                  uint32_t fmt_s, uint32_t fmt_d,
                  const reg_data_t* a_tile,
                  const reg_data_t* b_tile,
-                 const std::vector<reg_data_t>& rs3_data,
-                 std::vector<reg_data_t>& rd_data,
+                 const RegDataVec& rs3_data,
+                 RegDataVec& rd_data,
                  bool is_sparse,
                  uint32_t k_words = cfg::tcK,
                  uint32_t fedp_words = cfg::tcK,
@@ -1622,6 +1654,8 @@ private:
 
   TcuUnit*   simobject_;
   Core*         core_;
+  // Read for a warp's CTA id.
+  const Scheduler &sched_;
   std::vector<std::vector<uint32_t>> sparse_meta_;
 #ifdef VX_CFG_TCU_MX_ENABLE
   std::vector<std::vector<uint32_t>> mx_meta_a_;
@@ -1869,15 +1903,15 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-TcuUnit::TcuUnit(const SimContext &ctx, const char* name, Core* core)
-	: FuncUnit(ctx, name, core, 1u << log2ceil(VX_CFG_TCU_LATENCY + 1)) // landing-queue depth bounds results awaiting the consumer
+TcuUnit::TcuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched)
+    : FuncUnit(ctx, name, core, core, 2, 1u << log2ceil(VX_CFG_TCU_LATENCY + 1)) // landing-queue depth bounds results awaiting the consumer
 #ifdef TCU_META_ENABLE
-	, agu_req_out(TCU_AGU_PORTS, this)
-	, agu_rsp_in(TCU_AGU_PORTS, this)
+    , agu_req_out(this, TCU_AGU_PORTS)
+    , agu_rsp_in(this, TCU_AGU_PORTS, 2)
 #endif
-	, result_stall_in(VX_CFG_NUM_TCU_BLOCKS, this)
-	, impl_(new Impl(this, core))
-{}
+    , result_stall_in(this, VX_CFG_NUM_TCU_BLOCKS, 2)
+    , impl_(new Impl(this, core, sched)) {
+}
 
 TcuUnit::~TcuUnit() {
   delete impl_;
@@ -1909,10 +1943,10 @@ void TcuUnit::wmma(uint32_t wid,
                       uint32_t step_m,
                       uint32_t step_n,
                       uint32_t step_k,
-                      const std::vector<reg_data_t>& rs1_data,
-                      const std::vector<reg_data_t>& rs2_data,
-                      const std::vector<reg_data_t>& rs3_data,
-                      std::vector<reg_data_t>& rd_data,
+                      const RegDataVec& rs1_data,
+                      const RegDataVec& rs2_data,
+                      const RegDataVec& rs3_data,
+                      RegDataVec& rd_data,
                       bool is_sparse) {
   impl_->wmma(wid, fmt_s, fmt_d, step_m, step_n, step_k,
               rs1_data, rs2_data, rs3_data,
@@ -1928,10 +1962,10 @@ void TcuUnit::wgmma(uint32_t wid,
                     uint32_t step_k,
                     uint32_t a_desc,
                     uint32_t b_desc,
-                    const std::vector<reg_data_t>& rs1_data,
-                    const std::vector<reg_data_t>& rs2_data,
-                    const std::vector<reg_data_t>& rs3_data,
-                    std::vector<reg_data_t>& rd_data,
+                    const RegDataVec& rs1_data,
+                    const RegDataVec& rs2_data,
+                    const RegDataVec& rs3_data,
+                    RegDataVec& rd_data,
                     bool is_sparse,
                     uint32_t cd_nregs,
                     uint32_t is_a_smem,

@@ -12,13 +12,12 @@
 // limitations under the License.
 
 #include "rtu_unit.h"
-#include "core.h"
 #include "constants.h"
+#include "core.h"
 #include "debug.h"
-#include "rtu_core.h"  // async pool: allocate_slot / free_slot
-#include <util.h>      // log2ceil (uop uuid derivation)
 #include <cassert>
 #include <cstring>
+#include <util.h> // log2ceil (uop uuid derivation)
 
 using namespace vortex;
 
@@ -35,39 +34,26 @@ inline uint32_t float_to_bits(float f) {
 }
 } // namespace
 
-RtuUnit::RtuUnit(Core* core, SimChannel<RtuReq>& req_out, RtuWindow& window, uint32_t bus_delay)
-  : window_(window)
-  , core_(core)
-  , req_out_(req_out)
-  , bus_delay_(bus_delay)
-{
-  trace_slot_.fill(-1);
+RtuUnit::RtuUnit(Core *core, SimPortOut<RtuReq> &req_out, RtuWindow &window, uint32_t bus_delay)
+    : window_(window)
+    , core_(core)
+    , req_out_(req_out)
+    , bus_delay_(bus_delay) {
   for (auto& s : trace_scene_) s.fill(0);
 }
 
-uint32_t RtuUnit::wait_handle(const instr_trace_t* trace) {
-  // handle = TRACE's rd = WAIT's rs1. Assumes all active lanes carry
-  // the same handle (one TRACE allocates one slot covering the whole
-  // warp). Read the first active lane's rs1 as the canonical handle
-  // for the WAIT.
-  for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-    if (trace->tmask.test(t)) {
-      return static_cast<uint32_t>(trace->src_data[0].at(t).u);
-    }
-  }
-  return 0;
+bool RtuUnit::wait_would_short_circuit(uint32_t wid) const {
+  return pending_rsp_.at(wid).has_value();
 }
 
-bool RtuUnit::wait_would_short_circuit(uint32_t wid, uint32_t slot) const {
-  return pending_terminals_.at(wid).count(slot) != 0;
-}
-
-bool RtuUnit::terminal_would_writeback(const RtuRsp& rsp,
-                                       uint32_t* out_block_id) const {
+bool RtuUnit::rsp_would_writeback(const RtuRsp &rsp, uint32_t *block_id) const {
   const auto& parked = wait_parked_.at(rsp.warp_id);
-  auto it = parked.find(rsp.slot_idx);
-  if (it == parked.end()) return false;
-  if (out_block_id) *out_block_id = it->second.block_id;
+  if (!parked) {
+    return false;
+  }
+  if (block_id) {
+    *block_id = parked->block_id;
+  }
   return true;
 }
 
@@ -83,62 +69,51 @@ constexpr uint64_t kSceneAddrMask = (VX_CFG_MEM_ADDR_WIDTH >= 64)
 } // namespace
 
 instr_trace_t* RtuUnit::process_wait(instr_trace_t* trace, uint32_t block_id) {
-  uint32_t slot = wait_handle(trace);
-  auto& pending = pending_terminals_.at(trace->wid);
-  auto it = pending.find(slot);
-  if (it == pending.end()) {
+  auto &pending = pending_rsp_.at(trace->wid);
+  if (!pending) {
     // No response has landed yet — park the trace and bail. The matching
     // on_terminal_rsp() / on_candidate_rsp() call revives it. dst_data stays
     // uninitialised; SfuUnit won't output.send the parked trace, so the
     // scoreboard keeps WAIT's rd reserved (which is exactly the ordering
     // that gates a post-WAIT windowed read).
-    wait_parked_.at(trace->wid)[slot] = ParkedWait{trace, block_id};
-    DT(3, "rtu-wait park: core=" << core_->id() << ", wid=" << trace->wid
-         << ", slot=" << slot);
+    wait_parked_.at(trace->wid) = ParkedWait{trace, block_id};
+    DT(3, "rtu-wait park: core=" << core_->id() << ", wid=" << trace->wid);
     return nullptr;
   }
-  // Fast path: a response was already cached. A TERMINAL frees the slot; a
-  // CANDIDATE keeps it live (traversal resumes after the warp's CONTINUE).
-  // Either way, stage the payload into the regfile and write the per-lane
-  // status word into trace's dst_data so the SFU output.send delivers it.
-  const RtuRsp& rsp = it->second;
+  // Fast path: a response was already cached. Stage the payload into the
+  // regfile and write the per-lane status word into trace's dst_data so the
+  // SFU output.send delivers it.
+  const RtuRsp &rsp = *pending;
   const bool is_candidate = (rsp.kind == RtuRspKind::CB_YIELD);
   if (is_candidate) apply_callback_payload(rsp);
   else              apply_response(rsp);
   write_status(trace, rsp, is_candidate);
   if (is_candidate) last_cand_mask_.at(trace->wid) = rsp.cb_active_mask;
-  pending.erase(it);
-  if (!is_candidate) rtu_core_->free_slot(slot);
+  pending.reset();
   DT(3, "rtu-wait short-circuit: core=" << core_->id() << ", wid=" << trace->wid
-       << ", slot=" << slot << ", cand=" << is_candidate);
+                                        << ", cand=" << is_candidate);
   return trace;
 }
 
 RtuUnit::PendingWriteback RtuUnit::on_terminal_rsp(const RtuRsp& rsp) {
-  uint32_t wid  = rsp.warp_id;
-  uint32_t slot = rsp.slot_idx;
+  uint32_t wid = rsp.warp_id;
   auto& parked = wait_parked_.at(wid);
-  auto it = parked.find(slot);
-  if (it == parked.end()) {
-    // WAIT hasn't issued yet — latch the rsp. Slot stays live in
-    // RtuCore (EMITTED state) until the eventual WAIT consumes the
-    // pending_terminals_ entry and calls free_slot.
-    pending_terminals_.at(wid)[slot] = rsp;
-    DT(3, "rtu-terminal latch: core=" << core_->id() << ", wid=" << wid
-         << ", slot=" << slot);
+  if (!parked) {
+    // WAIT hasn't issued yet — latch the rsp for it.
+    pending_rsp_.at(wid) = rsp;
+    DT(3, "rtu-terminal latch: core=" << core_->id() << ", wid=" << wid);
     return {nullptr, 0};
   }
   // Common path: WAIT was parked, now we can complete it. Apply
   // hit attrs to the regfile so post-WAIT windowed reads see
   // coherent data; write status word into the parked trace's
   // dst_data; return it so SfuUnit can output.send.
-  ParkedWait pw = it->second;
-  parked.erase(it);
+  ParkedWait pw = *parked;
+  parked.reset();
   apply_response(rsp);
   write_status(pw.trace, rsp, false);
-  rtu_core_->free_slot(slot);
   DT(3, "rtu-terminal deliver: core=" << core_->id() << ", wid=" << wid
-       << ", slot=" << slot << ", block=" << pw.block_id);
+                                      << ", block=" << pw.block_id);
   return {pw.trace, pw.block_id};
 }
 
@@ -166,62 +141,36 @@ void RtuUnit::write_status(instr_trace_t* trace, const RtuRsp& rsp, bool is_cand
 // The candidate-return counterpart of on_terminal_rsp: a non-opaque candidate
 // (AHS / procedural) is returned to the issuing warp. Complete the parked WAIT
 // with the YIELD status (the warp then loops in software: read the candidate,
-// decide, vx_rt_continue). The slot is NOT freed — the ray is still traversing
-// and resumes when the warp's CONTINUE lands its CB_ACTION.
-uint32_t RtuUnit::candidate_slot(const RtuRsp& rsp) {
-  for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-    if ((rsp.cb_active_mask >> t) & 1u) return rsp.cb_handle[t];
-  }
-  return 0;
-}
-
-bool RtuUnit::candidate_would_writeback(const RtuRsp& rsp,
-                                        uint32_t* out_block_id) const {
-  const auto& parked = wait_parked_.at(rsp.warp_id);
-  auto it = parked.find(candidate_slot(rsp));
-  if (it == parked.end()) return false;
-  if (out_block_id) *out_block_id = it->second.block_id;
-  return true;
-}
-
+// decide, vx_rt_continue). The ray is still traversing and resumes when the
+// warp's CONTINUE lands its CB_ACTION.
 RtuUnit::PendingWriteback RtuUnit::on_candidate_rsp(const RtuRsp& rsp) {
-  uint32_t wid  = rsp.warp_id;
-  uint32_t slot = candidate_slot(rsp);
+  uint32_t wid = rsp.warp_id;
   auto& parked = wait_parked_.at(wid);
-  auto it = parked.find(slot);
-  if (it == parked.end()) {
-    // WAIT hasn't issued yet — latch the candidate; the slot stays live.
-    pending_terminals_.at(wid)[slot] = rsp;
-    DT(3, "rtu-candidate latch: core=" << core_->id() << ", wid=" << wid
-         << ", slot=" << slot);
+  if (!parked) {
+    // WAIT hasn't issued yet — latch the candidate for it.
+    pending_rsp_.at(wid) = rsp;
+    DT(3, "rtu-candidate latch: core=" << core_->id() << ", wid=" << wid);
     return {nullptr, 0};
   }
-  ParkedWait pw = it->second;
-  parked.erase(it);
+  ParkedWait pw = *parked;
+  parked.reset();
   apply_callback_payload(rsp);
   write_status(pw.trace, rsp, true);
   last_cand_mask_.at(wid) = rsp.cb_active_mask;
-  // Candidate: leave the slot live; the warp's CONTINUE resumes traversal.
   DT(3, "rtu-candidate deliver: core=" << core_->id() << ", wid=" << wid
-       << ", slot=" << slot << ", block=" << pw.block_id);
+                                       << ", block=" << pw.block_id);
   return {pw.trace, pw.block_id};
 }
 
 instr_trace_t* RtuUnit::process_cb_ret(instr_trace_t* trace, uint32_t block_id) {
   // vx_rt_continue resumes traversal for the returned candidate. Per lane it
-  // reports an action code (ACCEPT/IGNORE/TERMINATE) AND the slot handle (from
-  // VX_RT_CB_HANDLE, staged by apply_callback_payload when the candidate was
-  // returned). The RtuCore CB_ACTION drain uses the per-lane handle to route
-  // the action back to the originating slot — necessary because same-warp
-  // reformation may bundle lanes from multiple slots into one candidate.
+  // reports an action code (ACCEPT/IGNORE/TERMINATE); RtuCore routes the action
+  // to the slot its warp's staging entry launched.
   //
   // The action mask is the mask of the candidate we actually returned, NOT the
   // warp's SIMT mask. A lane that is still traversing (PENDING) rides along in
-  // the warp's loop and contributes a garbage action against a stale
-  // VX_RT_CB_HANDLE; it may nonetheless have a candidate queued for a LATER
-  // batch (divergent-SBT reformation), so a cb_pending check alone would let
-  // that garbage action resolve the wrong batch. Masking to the returned
-  // candidate is what keeps partial batches correct.
+  // the warp's loop and contributes a garbage action; masking to the returned
+  // candidate keeps that action from resolving anything.
   if (req_out_.full()) {
     return nullptr;
   }
@@ -243,7 +192,6 @@ instr_trace_t* RtuUnit::process_cb_ret(instr_trace_t* trace, uint32_t block_id) 
     bits |= (uint64_t(1) << t);
     // rs1 holds the action (ACCEPT/IGNORE/TERMINATE).
     req.cb_action[t] = static_cast<uint32_t>(trace->src_data[0].at(t).u);
-    req.cb_handle[t] = cb_handle_.at(trace->wid)[t];
     // The shader's verdict carries its OWN hit distance (rs2, FP) and
     // hitAttribute (rs3) — that is why the RTU never has to read the window back.
     // An intersection shader reports the real t, so RtuCore commits it (not the
@@ -294,13 +242,10 @@ void RtuUnit::stage_payload_ptr(RtuWindow::LaneRegs& lregs, uint32_t wid) const 
 }
 
 void RtuUnit::apply_callback_payload(const RtuRsp& rsp) {
-  // Stage candidate-hit attrs + cb_type + cb_handle into the RTU regs
-  // for the lanes whose rays yielded, so the dispatcher's vx_rt_get
-  // sees the right payload AND so vx_rt_cb_ret can route the action
-  // back to the originating slot. Only the yielded lanes
-  // (cb_active_mask) are touched. With same-warp reformation we may
-  // batch lanes from MULTIPLE slots into one CB_YIELD, so
-  // VX_RT_CB_HANDLE is per-lane (not warp-scoped).
+  // Stage candidate-hit attrs + cb_type into the RTU regs for the lanes whose
+  // rays yielded, so the dispatcher's vx_rt_get sees the right payload. Only
+  // the yielded lanes (cb_active_mask) are touched. The handle reads 0: a warp
+  // holds one trace, so the CONTINUE needs no other name.
   auto& wregs = window_.warp(rsp.warp_id);
   for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
     if (((rsp.cb_active_mask >> t) & 1u) == 0) continue;
@@ -318,9 +263,7 @@ void RtuUnit::apply_callback_payload(const RtuRsp& rsp) {
     lregs[VX_RT_HIT_INSTANCE_CUSTOM] = rsp.hit_instance_custom[t];
     lregs[VX_RT_HIT_GEOMETRY_INDEX] = rsp.hit_geometry_index[t];
     lregs[VX_RT_CB_TYPE]            = rsp.cb_type[t];
-    lregs[VX_RT_CB_HANDLE]          = rsp.cb_handle[t];
-    // ... and keep the RTU's own copy, so its CONTINUE never has to read a slot.
-    cb_handle_.at(rsp.warp_id)[t]   = rsp.cb_handle[t];
+    lregs[VX_RT_CB_HANDLE] = 0;
     lregs[VX_RT_HIT_SBT_IDX]        = rsp.cb_sbt_idx[t];
     // Candidate's object-space ray, so the AHS/IS dispatcher can read
     // gl_ObjectRay{Origin,Direction}EXT before computing the
@@ -386,7 +329,7 @@ Instr::Ptr RtuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   } else if (rtu_type == GfxwType::TRACE) {
     // f0..f7 ray window streamed three regs per uop.
     switch (uop_index) {
-    case 0: // GP config: read rs1 lanes, alloc slot, write handle.
+    case 0: // GP config: read rs1 lanes, write handle 0.
       uop->set_dest_reg(rd_idx, RegType::Integer);
       uop->set_src_reg(0, rs1_idx, RegType::Integer);
       break;
@@ -424,23 +367,19 @@ Instr::Ptr RtuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   return uop;
 }
 
-// Claim this warp's slot BEFORE the TRACE head uop is issued. A functional unit
-// retries a uop it cannot complete by leaving it at the head of its input queue,
-// so allocating inside the unit meant an empty pool jammed that queue -- and the
-// WAIT stuck behind it was the only thing that could ever free a slot.
-bool RtuUnit::trace2_reserve_slot(uint32_t wid) {
-  if (rtu_core_ == nullptr) {
-    return false;
+// The first lane of the first ALU packet with an active lane. WGATHER writes
+// every lane of each packet the ALU executes, and the ALU does not execute an
+// all-masked packet, so that packet holds the gathered arguments.
+static uint32_t wgather_arg_base(const ThreadMask &tmask) {
+  if (VX_CFG_NUM_ALU_LANES >= VX_CFG_NUM_THREADS) {
+    return 0;
   }
-  if (trace_slot_.at(wid) >= 0) {
-    return true; // this warp's TRACE already holds a slot
+  for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+    if (tmask.test(t)) {
+      return (t / VX_CFG_NUM_ALU_LANES) * VX_CFG_NUM_ALU_LANES;
+    }
   }
-  int32_t slot = rtu_core_->allocate_slot(core_->id());
-  if (slot < 0) {
-    return false;
-  }
-  trace_slot_.at(wid) = slot;
-  return true;
+  return 0;
 }
 
 instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_id, uint32_t uop) {
@@ -448,26 +387,25 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
   // No window access anywhere in here: a TRACE writes no slot.
   switch (uop) {
   case 0: {
-    // GP config uop: the pool slot was claimed at issue (trace2_reserve_slot),
-    // so this uop has no backpressure source. Unpack the lane-packed config
-    // (lane1=scene, lane2=payload, lane3=flags|cull — the implicit
-    // vx_wgather layout) and stage it.
-    int32_t slot = trace_slot_.at(wid);
-    assert(slot >= 0 && "TRACE uop0 issued without a reserved pool slot");
-    // Config rides the gathered wgather lanes (1..3), never the write-suppressed
-    // self slot (lane 0), so every word survives a partial/lane-0-dead mask.
-    // scene = wgather lane 1 (warp-uniform).
+    // GP config uop: no backpressure source, since the RTU stages the warp's
+    // trace unconditionally. Unpack the lane-packed config (lane1=scene,
+    // lane2=payload, lane3=flags|cull — the implicit vx_wgather layout) and
+    // stage it.
+    // Config rides the gathered wgather lanes (1..3 of the first ALU packet with
+    // an active lane), never the write-suppressed self slot (lane 0), so every
+    // word survives a partial/lane-0-dead mask. scene = wgather lane 1.
     auto& cfg = trace->src_data[0];
-    uint32_t flagscull = static_cast<uint32_t>(cfg.at(3).u);
+    const uint32_t b = wgather_arg_base(trace->tmask);
+    uint32_t flagscull = static_cast<uint32_t>(cfg.at(b + 3).u);
     // Warp-uniform: it rides the arm doorbell, so it is staged here, not written
     // into the window. The RTU writes the payload pointer back with the record.
-    trace_payload_.at(wid) = cfg.at(2).u;
+    trace_payload_.at(wid) = cfg.at(b + 2).u;
     trace_flags_.at(wid)   = flagscull & 0xffffu;
     trace_cull_.at(wid)    = flagscull >> 16;
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       if (!trace->tmask.test(t)) continue;
-      trace_scene_.at(wid)[t] = uint64_t(cfg.at(1).u) & kSceneAddrMask;
-      trace->dst_data[t].u    = uint32_t(slot);  // handle returns early
+      trace_scene_.at(wid)[t] = uint64_t(cfg.at(b + 1).u) & kSceneAddrMask;
+      trace->dst_data[t].u = 0; // the handle: the warp names its trace
     }
     return trace;
   }
@@ -489,24 +427,22 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
       ray.dir[2] = fp_src_bits(trace, 2, t);
     }
     return trace;
-  case 3: {  // tmin,tmax <- f6,f7, then ARM the slot.
+  case 3: { // tmin,tmax <- f6,f7, then ARM.
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       if (!trace->tmask.test(t)) continue;
       auto& ray = trace_ray_.at(wid)[t];
       ray.t_min = fp_src_bits(trace, 0, t);
       ray.t_max = fp_src_bits(trace, 1, t);
     }
-    // ARM: hand the staged ray to RtuCore (bus full => retry uop 3 idempotently;
-    // the slot was already latched at uop 0). This IS the ray's only destination
-    // — it was never written to the window and is never read back from it.
+    // ARM: hand the staged ray to RtuCore (bus full => retry uop 3
+    // idempotently). This IS the ray's only destination — it was never written
+    // to the window and is never read back from it.
     if (req_out_.full())
       return nullptr;
-    int32_t slot = trace_slot_.at(wid);
     RtuReq req;
     req.kind     = RtuReqKind::TRACE_NEW;
     req.uuid     = trace->uuid;
-    req.tag      = uint32_t(trace->uuid);
-    req.slot_idx = uint32_t(slot);
+    req.tag = uint32_t(trace->uuid);
     req.trace    = trace;
     req.block_id = block_id;
     req.warp_id  = wid;
@@ -529,9 +465,8 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
     }
     req.tmask_bits = bits;
     req_out_.send(req, 1 + bus_delay_);
-    trace_slot_.at(wid) = -1;
     DT(3, "rtu-trace arm: core=" << core_->id() << ", wid=" << wid
-         << ", slot=" << slot << ", tmask=0x" << std::hex << bits << std::dec);
+                                 << ", tmask=0x" << std::hex << bits << std::dec);
     return trace;
   }
   default:

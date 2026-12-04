@@ -43,7 +43,32 @@
 // vx_flw.d/.q (custom-3 funct3 3/4, I-type like fld/flq) and vx_fsw.d/.q
 // (funct3 5/6, S-type like fsd/fsq), written as .insn so the encodings are
 // tested independently of the compiler. fd/fs2 is an aligned pair or quad and
-// imm a multiple of 8 or 16; each word needs only 4-byte alignment.
+// imm a multiple of 8 or 16. With FLEN 32 each word needs only 4-byte
+// alignment; with FLEN 64 a wide load is one access and needs 8- or 16-byte
+// alignment, and a wide store is still one store per word.
+
+// generic accesses that move the same words
+#define VX_GENERIC_LD(n, off, p, w) \
+  do { \
+    auto _a = reinterpret_cast<volatile const uint32_t*>((p) + (off)); \
+    for (uint32_t _k = 0; _k < (n); ++_k) { \
+      (w)[_k] = _a[_k]; \
+    } \
+  } while (0)
+#define VX_GENERIC_ST(n, off, p, w) \
+  do { \
+    auto _a = reinterpret_cast<volatile uint32_t*>((p) + (off)); \
+    for (uint32_t _k = 0; _k < (n); ++_k) { \
+      _a[_k] = (w)[_k]; \
+    } \
+  } while (0)
+
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && defined(VX_CFG_FLEN_64)
+#define WIDE_LD_ALIGNED_ONLY 1
+#else
+#define WIDE_LD_ALIGNED_ONLY 0
+#endif
+
 #ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
 // A wide load and the reads of its registers sit in one asm block, so the
 // compiler cannot reuse them in between. The last uop's register is read first.
@@ -65,43 +90,47 @@
                 : "r"(p), "i"(off) \
                 : r0, r1, "memory")
 
+#ifdef VX_CFG_FLEN_64
+// The registers' upper halves hold junk, not a NaN box: a wide store takes
+// the low word of each.
+#define VX_FMV_ST(r, x) MV_F_X " " r ", " x "\n\t"
+#define VX_ST_WORD(x) "r"(0xDEADBEEF00000000ull | (uint64_t)(x))
+#else
+#define VX_FMV_ST(r, x) MV_F_X " " r ", " x "\n\t"
+#define VX_ST_WORD(x) "r"(x)
+#endif
+
 #define VX_FSW_Q(r0, r1, r2, r3, off, p, w) \
-  asm volatile (MV_F_X " " r0 ", %0\n\t" \
-                MV_F_X " " r1 ", %1\n\t" \
-                MV_F_X " " r2 ", %2\n\t" \
-                MV_F_X " " r3 ", %3\n\t" \
+  asm volatile (VX_FMV_ST(r0, "%0") \
+                VX_FMV_ST(r1, "%1") \
+                VX_FMV_ST(r2, "%2") \
+                VX_FMV_ST(r3, "%3") \
                 ".insn s 0x7b, 6, " r0 ", %5(%4)" \
                 : \
-                : "r"((w)[0]), "r"((w)[1]), "r"((w)[2]), "r"((w)[3]), "r"(p), "i"(off) \
+                : VX_ST_WORD((w)[0]), VX_ST_WORD((w)[1]), VX_ST_WORD((w)[2]), VX_ST_WORD((w)[3]), "r"(p), "i"(off) \
                 : r0, r1, r2, r3, "memory")
 
 #define VX_FSW_D(r0, r1, off, p, w) \
-  asm volatile (MV_F_X " " r0 ", %0\n\t" \
-                MV_F_X " " r1 ", %1\n\t" \
+  asm volatile (VX_FMV_ST(r0, "%0") \
+                VX_FMV_ST(r1, "%1") \
                 ".insn s 0x7b, 5, " r0 ", %3(%2)" \
                 : \
-                : "r"((w)[0]), "r"((w)[1]), "r"(p), "i"(off) \
+                : VX_ST_WORD((w)[0]), VX_ST_WORD((w)[1]), "r"(p), "i"(off) \
                 : r0, r1, "memory")
 #else
-// Without the wide forms, generic accesses move the same words.
-#define VX_GENERIC_LD(n, off, p, w) \
-  do { \
-    auto _a = reinterpret_cast<volatile const uint32_t*>((p) + (off)); \
-    for (uint32_t _k = 0; _k < (n); ++_k) { \
-      (w)[_k] = _a[_k]; \
-    } \
-  } while (0)
-#define VX_GENERIC_ST(n, off, p, w) \
-  do { \
-    auto _a = reinterpret_cast<volatile uint32_t*>((p) + (off)); \
-    for (uint32_t _k = 0; _k < (n); ++_k) { \
-      _a[_k] = (w)[_k]; \
-    } \
-  } while (0)
 #define VX_FLW_Q(r0, r1, r2, r3, off, p, w) VX_GENERIC_LD(4, off, p, w)
 #define VX_FLW_D(r0, r1, off, p, w)         VX_GENERIC_LD(2, off, p, w)
 #define VX_FSW_Q(r0, r1, r2, r3, off, p, w) VX_GENERIC_ST(4, off, p, w)
 #define VX_FSW_D(r0, r1, off, p, w)         VX_GENERIC_ST(2, off, p, w)
+#endif
+
+// a wide load at a 4-byte aligned address, which FLEN 64 does not allow
+#if WIDE_LD_ALIGNED_ONLY
+#define VX_FLW_Q_A4(r0, r1, r2, r3, off, p, w) VX_GENERIC_LD(4, off, p, w)
+#define VX_FLW_D_A4(r0, r1, off, p, w)         VX_GENERIC_LD(2, off, p, w)
+#else
+#define VX_FLW_Q_A4 VX_FLW_Q
+#define VX_FLW_D_A4 VX_FLW_D
 #endif
 
 static inline uint32_t ro_misses(const uint32_t* w, uint32_t n, uint32_t first, uint32_t salt) {
@@ -118,7 +147,7 @@ static inline uint32_t ro_misses(const uint32_t* w, uint32_t n, uint32_t first, 
 // the words the host defines:
 //   - a warp-uniform group (broadcast), a 16-byte lane stride (every lane on
 //     the same banks), a lane permutation, half the lanes under a divergent
-//     branch, and addresses 4- but not 8- or 16-byte aligned
+//     branch, and (FLEN 32) addresses 4- but not 8- or 16-byte aligned
 //   - fd = FR(0) and FR(28); two wide loads back to back
 //   - scalar writes to fd + 2 just before and just after a wide load
 //   - a wide load, an FP op on fd + 2 that waits for it, and a wide load of
@@ -159,11 +188,11 @@ static inline uint32_t check_loads(uintptr_t ro, uint32_t salt, uint32_t lid) {
     errors += ro_misses(w, 2, gp + 2, salt);
   }
 
-  VX_FLW_Q(FR(20), FR(21), FR(22), FR(23), 16, ro + (gs + 1) * 4, w);
+  VX_FLW_Q_A4(FR(20), FR(21), FR(22), FR(23), 16, ro + (gs + 1) * 4, w);
   errors += ro_misses(w, 4, gs + 5, salt);
-  VX_FLW_Q(FR(24), FR(25), FR(26), FR(27), 0, ro + (gp + 2) * 4, w);
+  VX_FLW_Q_A4(FR(24), FR(25), FR(26), FR(27), 0, ro + (gp + 2) * 4, w);
   errors += ro_misses(w, 4, gp + 2, salt);
-  VX_FLW_D(FR(26), FR(27), 8, ro + (gq - 1) * 4, w);
+  VX_FLW_D_A4(FR(26), FR(27), 8, ro + (gq - 1) * 4, w);
   errors += ro_misses(w, 2, gq + 1, salt);
 
   VX_FLW_Q(FR(0), FR(1), FR(2), FR(3), 0, ro + gp * 4, w);
@@ -177,14 +206,19 @@ static inline uint32_t check_loads(uintptr_t ro, uint32_t salt, uint32_t lid) {
   errors += ro_misses(w, 4, go, salt);
   VX_FLW_Q(FR(4), FR(5), FR(6), FR(7), 2032, ro + go * 4 - 2032, w);
   errors += ro_misses(w, 4, go, salt);
-  VX_FLW_Q(FR(24), FR(25), FR(26), FR(27), -2048, ro + (gs + 1) * 4 + 2048, w);
+  VX_FLW_Q_A4(FR(24), FR(25), FR(26), FR(27), -2048, ro + (gs + 1) * 4 + 2048, w);
   errors += ro_misses(w, 4, gs + 1, salt);
   VX_FLW_Q(FR(24), FR(25), FR(26), FR(27), 2032, ro + gq * 4 - 2032, w);
   errors += ro_misses(w, 4, gq, salt);
   VX_FLW_D(FR(26), FR(27), -2048, ro + gp * 4 + 2048, w);
   errors += ro_misses(w, 2, gp, salt);
-  VX_FLW_D(FR(26), FR(27), 2040, ro + (gq + 1) * 4 - 2040, w);
+  VX_FLW_D_A4(FR(26), FR(27), 2040, ro + (gq + 1) * 4 - 2040, w);
   errors += ro_misses(w, 2, gq + 1, salt);
+  // the last read-only words, at the end of a group of rows
+  VX_FLW_Q(FR(8), FR(9), FR(10), FR(11), 0, ro + (RO_WORDS - 4) * 4, w);
+  errors += ro_misses(w, 4, RO_WORDS - 4, salt);
+  VX_FLW_D(FR(30), FR(31), 8, ro + (RO_WORDS - 4) * 4, w);
+  errors += ro_misses(w, 2, RO_WORDS - 2, salt);
 
 #ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
   asm volatile (".insn i 0x7b, 4, " FR(8) ", %8, 0\n\t"
@@ -234,6 +268,40 @@ static inline uint32_t check_loads(uintptr_t ro, uint32_t salt, uint32_t lid) {
                 : FR(8), FR(9), FR(10), FR(11), "memory");
   errors += ro_misses(w, 4, gs + 4, salt);
 #endif
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && defined(VX_CFG_FLEN_64)
+  // Each register a wide load writes holds its word NaN-boxed, whatever the
+  // register held before: a quad over 64-bit junk, then a pair on banks 2, 3.
+  {
+    const uint64_t junk = 0x0123456789ABCDEFull ^ lid;
+    const uint64_t box  = 0xFFFFFFFF00000000ull;
+    uint64_t r[4];
+    asm volatile ("fmv.d.x f8, %4\n\t"
+                  "fmv.d.x f9, %4\n\t"
+                  "fmv.d.x f10, %4\n\t"
+                  "fmv.d.x f11, %4\n\t"
+                  ".insn i 0x7b, 4, f8, %5, 0\n\t"
+                  "fmv.x.d %0, f8\n\t"
+                  "fmv.x.d %1, f9\n\t"
+                  "fmv.x.d %2, f10\n\t"
+                  "fmv.x.d %3, f11"
+                  : "=&r"(r[0]), "=&r"(r[1]), "=&r"(r[2]), "=&r"(r[3])
+                  : "r"(junk), "r"(ro + gp * 4)
+                  : "f8", "f9", "f10", "f11", "memory");
+    for (uint32_t k = 0; k < 4; ++k) {
+      errors += (r[k] != (box | (ro_word(gp + k) ^ salt)));
+    }
+    asm volatile ("fmv.d.x f26, %2\n\t"
+                  "fmv.d.x f27, %2\n\t"
+                  ".insn i 0x7b, 3, f26, %3, 8\n\t"
+                  "fmv.x.d %1, f27\n\t"
+                  "fmv.x.d %0, f26"
+                  : "=&r"(r[0]), "=&r"(r[1])
+                  : "r"(junk), "r"(ro + gs * 4)
+                  : "f26", "f27", "memory");
+    errors += (r[0] != (box | (ro_word(gs + 2) ^ salt)));
+    errors += (r[1] != (box | (ro_word(gs + 3) ^ salt)));
+  }
+#endif
   return errors;
 }
 
@@ -274,7 +342,7 @@ static inline uint32_t check_stores(uintptr_t slot, uint32_t tid, uint32_t lid) 
   for (uint32_t k = 0; k < 4; ++k) {
     errors += (w[k] != slot_word(tid, lid, k));
   }
-  VX_FLW_Q(FR(0), FR(1), FR(2), FR(3), 0, slot + 20, w);
+  VX_FLW_Q_A4(FR(0), FR(1), FR(2), FR(3), 0, slot + 20, w);
   for (uint32_t k = 0; k < 4; ++k) {
     errors += (w[k] != slot_word(tid, lid, 5 + k));
   }
@@ -282,7 +350,7 @@ static inline uint32_t check_stores(uintptr_t slot, uint32_t tid, uint32_t lid) 
   for (uint32_t k = 0; k < 2; ++k) {
     errors += (w[k] != slot_word(tid, lid, 10 + k));
   }
-  VX_FLW_D(FR(6), FR(7), 0, slot + 52, w);
+  VX_FLW_D_A4(FR(6), FR(7), 0, slot + 52, w);
   for (uint32_t k = 0; k < 2; ++k) {
     errors += (w[k] != slot_word(tid, lid, 13 + k));
   }

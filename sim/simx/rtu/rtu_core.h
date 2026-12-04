@@ -40,30 +40,17 @@ public:
   using PerfStats = ::vortex::rtu::PerfStats;
 
   // Inputs from per-socket RtuBus arbiter (cluster collapses sockets → 1).
-  std::vector<SimChannel<RtuReq>>  rtu_req_in;
-  std::vector<SimChannel<RtuRsp>>  rtu_rsp_out;
+  SimPortInArray<RtuReq>  rtu_req_in;
+  SimPortOutArray<RtuRsp>  rtu_rsp_out;
 
   // Memory ports to the cluster dcache cluster. Size = NUM_RTU_BLOCKS.
-  std::vector<SimChannel<MemReq>>  dcache_req_out;
-  std::vector<SimChannel<MemRsp>>  dcache_rsp_in;
+  SimPortOutArray<MemReq>  dcache_req_out;
+  SimPortInArray<MemRsp>  dcache_rsp_in;
 
   RtuCore(const SimContext& ctx, const char* name, Socket* socket);
   virtual ~RtuCore();
 
   const PerfStats& perf_stats() const;
-
-  // The slot pool's credit gate. The per-core RtuUnit claims a slot at
-  // TRACE-issue time — before the macro-op enters the SFU — so a full pool
-  // stalls the warp at issue instead of jamming the in-order SFU head behind a
-  // TRACE that only a WAIT queued behind it could ever release. The claim also
-  // gives vx_rt_wtrace a real handle to write back. free_slot() returns the slot
-  // once the WAIT has consumed the record.
-  //
-  // Slots partition per core (RTU_SLOTS_PER_CORE), so one core cannot spend
-  // another's share. Returns the slot index, or -1 if this core is already at
-  // its quota — the caller retries next cycle.
-  int32_t allocate_slot(uint32_t core_id);
-  void    free_slot(uint32_t slot_idx);
 
 protected:
   void on_reset();

@@ -21,6 +21,7 @@
 #endif
 #include <algorithm>
 #include <cstring>
+#include <deque>
 #include <list>
 #include <queue>
 #include <unordered_map>
@@ -438,7 +439,9 @@ struct bank_req_t {
     Core = 3,
     AmoProbe = 4, // non-LLC AMO passthrough: probe-and-invalidate then forward
     Park = 5,     // chain head parked on a partial sector: issues its refetch
-    AmoWb = 6     // an LLC atomic's result written back through the pipe
+    AmoWb = 6,    // an LLC atomic's result written back through the pipe
+    AmoFill = 7,  // a non-LLC atomic's response crossing the pipe as a fill; installs nothing
+    AmoRsp = 8    // a non-LLC atomic replayed behind its fill; responds at the pipe head
   };
 
   uint64_t addr;
@@ -484,6 +487,13 @@ struct bank_req_t {
   // coalesced at admission).
   uint64_t adm_seq;
 
+  // A store-bearing LLC atomic holding core admission from its S0: a core
+  // request whose sector is resident, or a replay.
+  bool amo_held;
+  // An LLC atomic between its S0 and the compute stage, counted against the
+  // writeback queue's room.
+  bool amo_inpipe;
+
   // AMO state. memop_is_atomic(op) classifies the request; the LSU
   // packs rs2 into data at byte_off, so the cache extracts rhs via
   // amo_load_word and width via byteen popcount.
@@ -511,6 +521,8 @@ struct bank_req_t {
     amo_cmp = 0;
     flags = MemFlags{};
     adm_seq = 0;
+    amo_held = false;
+    amo_inpipe = false;
   }
 
   friend std::ostream &operator<<(std::ostream &os, const bank_req_t &req) {
@@ -553,8 +565,9 @@ struct mshr_entry_t {
 
 class MSHR {
 public:
-  MSHR(uint32_t size)
-      : entries_(size), ready_reqs_(0), size_(0) {}
+  // amo_ordered: the LLC, where no request links behind a pending atomic
+  MSHR(uint32_t size, bool amo_ordered)
+      : entries_(size), ready_reqs_(0), size_(0), amo_ordered_(amo_ordered) {}
 
   uint32_t capacity() const {
     return entries_.size();
@@ -575,6 +588,27 @@ public:
 
   bool has_ready_reqs() const {
     return (ready_reqs_ != 0);
+  }
+
+  // Whether any entry holds an atomic.
+  bool has_amo() const {
+    for (const auto &entry : entries_) {
+      if (entry.bank_req.type != bank_req_t::None && memop_is_atomic(entry.bank_req.op)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Whether an entry holding an atomic is pending on the line (any sector).
+  bool has_amo_on_line(uint32_t set_id, uint64_t addr_tag) const {
+    for (const auto &entry : entries_) {
+      if (entry.bank_req.type != bank_req_t::None && memop_is_atomic(entry.bank_req.op)
+       && entry.set_id == set_id && entry.addr_tag == addr_tag) {
+        return true;
+      }
+    }
+    return false;
   }
 
   const mshr_entry_t &peek(uint32_t id) const {
@@ -637,6 +671,8 @@ public:
   int enqueue(const bank_req_t &bank_req, uint32_t set_id, uint64_t addr_tag, uint32_t sector_id,
               bool refetch = false) {
     assert(bank_req.type == bank_req_t::Core);
+    // the bank defers every request to a line while an atomic to it waits here
+    assert(!(amo_ordered_ && this->has_amo_on_line(set_id, addr_tag)) && "request linked behind a pending AMO");
     for (uint32_t i = 0, n = entries_.size(); i < n; ++i) {
       auto &entry = entries_.at(i);
       if (entry.bank_req.type == bank_req_t::None) {
@@ -652,7 +688,11 @@ public:
         return i;
       }
     }
-    std::abort(); // no free slot found!
+    // Invariant (release builds too): admission reserves an MSHR entry for every
+    // request it lets into the pipe, replays riding it included
+    // (mshr_occupancy_), so a miss always finds a free entry here.
+    VX_ASSERT(false, "MSHR admission invariant violated: enqueue found all "
+              << entries_.size() << " entries taken (size " << size_ << ")");
     return -1;
   }
 
@@ -765,6 +805,7 @@ private:
   std::vector<mshr_entry_t> entries_;
   uint32_t ready_reqs_;
   uint32_t size_;
+  bool amo_ordered_;
 };
 
 class CacheBank : public SimObject<CacheBank> {
@@ -785,24 +826,24 @@ public:
   // tag namespace and counts toward the response-sink credit on mem_rsp_in.
   static constexpr uint32_t AMO_PASSTHRU_CAP = 8;
 
-  SimChannel<MemReq> core_req_in;
-  SimChannel<MemRsp> core_rsp_out;
+  SimPortIn<MemReq> core_req_in;
+  SimPortOut<MemRsp> core_rsp_out;
 
-  SimChannel<MemReq> mem_req_out;
+  SimPortOut<MemReq> mem_req_out;
   // Sized to sink every response this bank can solicit (one per MSHR fill
   // plus one per AMO passthrough probe). A memory response must never
   // back-pressure its sender: if it can, the request and response channels
   // deadlock through each other across cache levels — this bank's pipe head
   // stalls on a full mem_req_out while the downstream cache's pipe head
   // stalls on the response it cannot deliver here.
-  SimChannel<MemRsp> mem_rsp_in;
+  SimPortIn<MemRsp> mem_rsp_in;
 
   CacheBank(const SimContext &ctx,
             const char *name,
             const Cache::Config &config,
             const params_t &params,
             uint32_t bank_id)
-      : SimObject<CacheBank>(ctx, name), core_req_in(this), core_rsp_out(this), mem_req_out(this), mem_rsp_in(this, config.mshr_size + AMO_PASSTHRU_CAP), config_(config), params_(params), bank_id_(bank_id), mem_req_delay_(mem_req_delay(config)), sets_(params.sets_per_bank, set_t(params.lines_per_set, params.sectors_per_line)), mshr_(config.mshr_size), pipe_req_(TFifo<bank_req_t>::Create("", config.latency, std::max<uint32_t>(2u, config.latency))), lazy_q_(TFifo<uint32_t>::Create("", 1, lazyq_size(config))), rand_ctr_(0), adm_seq_ctr_(0)
+      : SimObject<CacheBank>(ctx, name), core_req_in(this, 2), core_rsp_out(this), mem_req_out(this), mem_rsp_in(this, config.mshr_size + AMO_PASSTHRU_CAP), config_(config), params_(params), bank_id_(bank_id), mem_req_delay_(mem_req_delay(config)), sets_(params.sets_per_bank, set_t(params.lines_per_set, params.sectors_per_line)), mshr_(config.mshr_size, config.is_llc), pipe_req_(this, std::max<uint32_t>(2u, config.latency)), lazy_q_(this, lazyq_size(config)), rand_ctr_(0), adm_seq_ctr_(0)
 #if VX_CFG_EXT_A_ENABLED
       , amo_unit_(__MAX(2u, (uint32_t)VX_CFG_AMO_RS_SIZE))
 #endif
@@ -839,7 +880,7 @@ public:
       return;
     }
     // the two walks share the sector cursor
-    __assert(!token_flushing_, "flush walk started during a flush-token walk");
+    VX_ASSERT(!token_flushing_, "flush walk started during a flush-token walk");
     flushing_ = true;
     flush_set_idx_ = 0;
     flush_way_idx_ = 0;
@@ -854,12 +895,12 @@ public:
   // A flush token's walk: one entry per cycle, every set (every way of a
   // write-back cache), writing back dirty data and invalidating the lines.
   void token_flush_begin(bool skip) {
-    __assert(!flushing_, "flush-token walk started during a flush walk");
+    VX_ASSERT(!flushing_, "flush-token walk started during a flush walk");
     token_flushing_ = true;
     token_flush_skip_ = skip;
+    token_flush_quiesced_ = false;
     token_flush_idx_ = 0;
     token_flush_settle_ = 0;
-    token_flush_walking_ = false;
     flush_sector_idx_ = 0;
     this->tick_wake();
   }
@@ -869,12 +910,20 @@ public:
   }
 
 protected:
+  // Replay, forward or flush work, a fill outstanding (a tick accumulates its
+  // latency), or an atomic's write-back due.
+  bool busy() const {
+    return mshr_.has_ready_reqs() || fwd_active_ || flushing_ || token_flushing_
+        || pending_fill_reqs_ != 0 || !amo_wbq_.empty() || !amo_rsp_q_.empty();
+  }
+
   void on_reset() {
     // perf_stats_ survives: the MPM counters run from device reset.
     pending_mshr_size_ = 0;
     mshr_occupancy_ = 0;
     pending_amo_probes_ = 0;
     pipe_core_lines_.clear();
+    pipe_fill_sets_.clear();
     pending_read_reqs_ = 0;
     pending_write_reqs_ = 0;
     pending_fill_reqs_ = 0;
@@ -901,16 +950,22 @@ protected:
     chain_sector_  = 0;
     refetch_hold_  = false;
     refetch_hold_retry_ = false;
-    amo_busy_ = false;
-    amo_wb_pending_ = false;
-    amo_wb_tick_ = 0;
+    amo_held_ = 0;
+    amo_inpipe_ = 0;
+    amo_wbq_.clear();
+    amo_rsp_q_.clear();
+    core_admits_ = 0;
+    core_probe_seen_ = UINT64_MAX;
+    core_fresh_ = false;
+    amo_alloc_cycle_ = UINT64_MAX - 2;
     flushing_ = false;
     flush_set_idx_ = 0;
     flush_way_idx_ = 0;
     flush_sector_idx_ = 0;
     token_flushing_ = false;
+    token_flush_quiesced_ = false;
+    token_flush_settle_ = 0;
     token_flush_idx_ = 0;
-    token_flush_walking_ = false;
 #if VX_CFG_EXT_A_ENABLED
     amo_unit_.reset();
     for (auto &e : amo_passthru_) {
@@ -932,10 +987,10 @@ protected:
     // retire stalls the whole pipeline, its input stage included: a bubble
     // behind the head stays a bubble, and nothing enters or forwards.
     bool pipe_stall = false;
-    if (!pipe_req_->empty()) {
-        uint32_t pipe_size = pipe_req_->size();
+    if (!pipe_req_.empty()) {
+        uint32_t pipe_size = pipe_req_.size();
         this->processRequests();
-        pipe_stall = (pipe_req_->size() == pipe_size);
+        pipe_stall = (pipe_req_.size() == pipe_size);
     }
 
     // Fill-forward drain: complete the read-prefix of a fill's pending chain
@@ -947,7 +1002,7 @@ protected:
     }
 
     // Accept one new input if there's room.
-    if (!pipe_req_->full() && !pipe_stall) {
+    if (!pipe_req_.full() && !pipe_stall) {
         this->processInputs(fwd_consumed);
     }
 
@@ -961,17 +1016,6 @@ protected:
 
     // calculate memory latency
     perf_stats_.mem_latency += pending_fill_reqs_;
-
-    // sleep when fully drained: no queued or in-flight input, an empty pipe,
-    // and no replay/forward/flush work. pending_fill_reqs_ == 0 also keeps
-    // the mem_latency accumulation exact. flush_begin() re-arms explicitly;
-    // any packet reserved toward core_req_in/mem_rsp_in re-arms on arrival.
-    if (this->core_req_in.size() == 0 && this->mem_rsp_in.size() == 0
-     && pipe_req_->size() == 0 && lazy_q_->size() == 0 && !mshr_.has_ready_reqs()
-     && !fwd_active_ && !flushing_ && !token_flushing_ && pending_fill_reqs_ == 0
-     && !amo_wb_pending_) {
-      this->tick_sleep();
-    }
   }
 
 private:
@@ -988,10 +1032,22 @@ private:
   //
   // At most one input fires per tick. All inputs flow through pipe_req_.
   void processInputs(bool fwd_consumed) {
+#if VX_CFG_EXT_A_ENABLED
+    // The input head's first cycle there.
+    core_fresh_ = !this->core_req_in.empty() && core_probe_seen_ != core_admits_;
+    if (!this->core_req_in.empty()) {
+      core_probe_seen_ = core_admits_;
+    }
+#endif
     // A refetch fill learns whether its sector is still resident at its tag
     // lookup, the tick after it enters: nothing enters behind it meanwhile,
     // and its chain then replays, or parks again if the sector was evicted.
+    // That lookup sees the victims of every older fill, which this model
+    // installs only at pipe exit: it waits until those to its set have left.
     if (refetch_hold_) {
+      if (!refetch_hold_retry_ && this->pipeFillBusy(chain_set_)) {
+        return;
+      }
       refetch_hold_ = false;
       bool evicted = false;
       if (!refetch_hold_retry_) {
@@ -1003,6 +1059,22 @@ private:
       chain_retry_   = evicted;
       return;
     }
+
+#if VX_CFG_EXT_A_ENABLED
+    // A passthrough atomic whose response just crossed the pipe as a fill
+    // replays behind it, like a chain woken by its fill, and answers its
+    // requester from the pipe head.
+    if (!amo_rsp_q_.empty() && !fwd_consumed) {
+      bank_req_t rsp_req;
+      rsp_req.reset();
+      rsp_req.type    = bank_req_t::AmoRsp;
+      rsp_req.mshr_id = amo_rsp_q_.front();
+      pipe_req_.push(rsp_req, config_.latency);
+      amo_rsp_q_.pop_front();
+      DT(3, this->name() << " amo-passthru-replay: pid=" << rsp_req.mshr_id);
+      return;
+    }
+#endif
 
     // 1) replay: one chain entry leaves per tick — when the fill-forward
     // drain completed the head this tick, this slot goes to new core
@@ -1018,14 +1090,19 @@ private:
           bank_req_t park_req = head->bank_req;
           park_req.mshr_id = mshr_.park_next_replay(chain_retry_);
           park_req.type    = bank_req_t::Park;
-          pipe_req_->push(park_req);
+          pipe_req_.push(park_req, config_.latency);
           DT(3, this->name() << " mshr-park: " << park_req);
           return;
         }
       }
       bank_req_t bank_req;
       mshr_.dequeue(&bank_req);
-      pipe_req_->push(bank_req);
+#if VX_CFG_EXT_A_ENABLED
+      bank_req.amo_held   = false;
+      bank_req.amo_inpipe = false;
+      this->amo_hold(bank_req, true);
+#endif
+      pipe_req_.push(bank_req, config_.latency);
       DT(3, this->name() << " replay-deq: " << bank_req);
       return;
     }
@@ -1040,11 +1117,17 @@ private:
     bool fill_held = false;
     uint32_t held_set_id = 0;
     uint64_t held_addr_tag = 0;
-    if (!this->mem_rsp_in.empty() && !fwd_active_) {
+#if VX_CFG_EXT_A_ENABLED
+    const bool wbq_full = this->amo_wbq_full();
+#else
+    const bool wbq_full = false;
+#endif
+    if (!this->mem_rsp_in.empty() && !fwd_active_ && !wbq_full) {
       auto &mem_rsp = this->mem_rsp_in.peek();
 #if VX_CFG_EXT_A_ENABLED
-      // Non-LLC AMO passthrough response: forward straight to core
-      // without filling. The original tag was rewritten to
+      // Non-LLC AMO passthrough response: it takes the fill slot and
+      // crosses the pipe installing nothing; its entry then replays to
+      // answer the requester. The original tag was rewritten to
       // (mshr_capacity + pid) when the bank emitted the request from
       // the AmoProbe handler — that namespace partition survives
       // arbiter tag mangling.
@@ -1053,14 +1136,15 @@ private:
         uint32_t pid = mem_rsp.tag - amo_passthru_tag_base();
         auto &e = amo_passthru_.at(pid);
         assert(e.valid && "AMO passthru response without entry");
-        if (this->core_rsp_out.full()) {
-          return; // stall
-        }
-        MemRsp core_rsp{e.req_tag, e.cid, e.uuid};
-        core_rsp.data = mem_rsp.data;
-        this->core_rsp_out.send(core_rsp);
-        DT(3, this->name() << " amo-passthru-rsp: " << core_rsp);
-        e.valid = false;
+        e.data = mem_rsp.data;
+        bank_req_t fill_req;
+        fill_req.reset();
+        fill_req.type    = bank_req_t::AmoFill;
+        fill_req.mshr_id = pid;
+        pipe_req_.push(fill_req, config_.latency);
+        assert(amo_rsp_q_.size() < AMO_PASSTHRU_CAP);
+        amo_rsp_q_.push_back(pid);
+        DT(3, this->name() << " amo-passthru-fill: pid=" << pid);
         this->mem_rsp_in.pop();
         --pending_fill_reqs_;
         return;
@@ -1086,7 +1170,8 @@ private:
         bank_req.data    = mem_rsp.data;
         bank_req.refetch = root_peek.refetch;
         bank_req.refetch_retry = root_peek.refetch_retry;
-        pipe_req_->push(bank_req);
+        pipe_req_.push(bank_req, config_.latency);
+        this->pipeFillPush(bank_req, set_id);
         // The chain wakes at accept: its replays enter the pipe behind the fill,
         // so they reach the array after the install. The forward window answers
         // the chain's leading reads from the staged sector meanwhile; a refetch
@@ -1108,11 +1193,11 @@ private:
         --pending_fill_reqs_;
         return;
       }
-    } else if (!lazy_q_->empty() && !fwd_active_) {
+    } else if (!lazy_q_.empty() && !fwd_active_ && !wbq_full) {
       // A data-less fill through the same path, below memory fills in
       // priority: the allocation of a write-miss root, or the refetch of a
       // sector every store has covered.
-      uint32_t mshr_id = lazy_q_->peek();
+      uint32_t mshr_id = lazy_q_.peek();
       const auto &root_peek = mshr_.peek(mshr_id);
       const uint32_t set_id    = root_peek.set_id;
       const uint64_t addr_tag  = root_peek.addr_tag;
@@ -1132,7 +1217,8 @@ private:
         bank_req.nodata  = true;
         bank_req.refetch = root_peek.refetch;
         bank_req.refetch_retry = root_peek.refetch_retry;
-        pipe_req_->push(bank_req);
+        pipe_req_.push(bank_req, config_.latency);
+        this->pipeFillPush(bank_req, set_id);
         mshr_.replay(mshr_id);
         // A looped-back refetch completes a fully written sector: like a
         // memory refetch, its chain waits for it to install.
@@ -1142,21 +1228,21 @@ private:
           refetch_hold_retry_ = bank_req.refetch_retry;
         }
         DT(3, this->name() << " lazy-fill: " << bank_req);
-        lazy_q_->pop();
+        lazy_q_.pop();
         return;
       }
     }
 
 #if VX_CFG_EXT_A_ENABLED
     // An LLC atomic's result goes back into the line as a synthetic write
-    // through the core-request slot, one compute cycle after its commit.
-    if (amo_wb_pending_ && SimPlatform::instance().cycles() >= amo_wb_tick_) {
+    // through the core-request slot, one compute cycle after its commit, the
+    // writeback queue's oldest entry first.
+    if (!amo_wbq_.empty() && SimPlatform::instance().cycles() >= amo_wbq_.front().ready) {
       bank_req_t wb_req;
       wb_req.reset();
       wb_req.type = bank_req_t::AmoWb;
-      pipe_req_->push(wb_req);
-      amo_wb_pending_ = false;
-      amo_busy_ = false;
+      pipe_req_.push(wb_req, config_.latency);
+      amo_wbq_.pop_front();
       return;
     }
 #endif
@@ -1164,9 +1250,10 @@ private:
     // 3) core request
     if (!this->core_req_in.empty()) {
 #if VX_CFG_EXT_A_ENABLED
-      // A store-bearing atomic holds new core requests off from its lookup
-      // until its result is written back.
-      if (amo_busy_) {
+      // A store-bearing atomic that hit holds new core requests off from its
+      // lookup until its result is written back; the ordering guard defers a
+      // request behind an atomic the MSHR holds.
+      if (amo_held_ != 0 || !amo_wbq_.empty() || this->amo_input_defer(this->core_req_in.peek().addr)) {
         return;
       }
 #endif
@@ -1299,6 +1386,9 @@ private:
               ++perf_stats_.read_misses;
             }
             this->core_req_in.pop();
+#if VX_CFG_EXT_A_ENABLED
+            ++core_admits_;
+#endif
             return;
           }
         }
@@ -1323,7 +1413,16 @@ private:
       bank_req.byteen  = core_req.byteen;
       bank_req.amo_cmp = core_req.amo_cmp;
       bank_req.flags   = core_req.flags;
-      pipe_req_->push(bank_req);
+#if VX_CFG_EXT_A_ENABLED
+      {
+        const bool resident = this->sector_resident(core_req.addr);
+        this->amo_hold(bank_req, resident);
+        if (config_.is_llc && memop_is_atomic(core_req.op) && !resident) {
+          amo_alloc_cycle_ = SimPlatform::instance().cycles();
+        }
+      }
+#endif
+      pipe_req_.push(bank_req, config_.latency);
       DT(3, this->name() << " core-req: " << core_req);
       // pending_mshr_size_ tracks Core-typed in-flight requests so the
       // MSHR pre-reservation in processInputs is conservative. AmoProbe
@@ -1336,13 +1435,13 @@ private:
       }
 #if VX_CFG_EXT_A_ENABLED
       if (is_amo_passthru) ++pending_amo_probes_;
-      if (is_amo && config_.is_llc && core_req.op != MemOp::AMO_LR) {
-        amo_busy_ = true;
-      }
 #endif
       if (core_req.is_write()) ++perf_stats_.writes;
       else                ++perf_stats_.reads;
       this->core_req_in.pop();
+#if VX_CFG_EXT_A_ENABLED
+      ++core_admits_;
+#endif
       return;
     }
   }
@@ -1484,7 +1583,7 @@ private:
   // admitted, and a refetch with no data to read may loop back; one that
   // cannot reads memory instead.
   bool lazyRoom() const {
-    return lazy_q_->size() < lazyq_size(config_) - config_.latency;
+    return lazy_q_.size() < lazyq_size(config_) - config_.latency;
   }
 
   // Fill-forward drain: complete the oldest ready replay directly when it is
@@ -1611,13 +1710,11 @@ private:
       amo_unit_.invalidate(line_addr, /*except=*/hid);
     }
 
-    // A stored result is written back into the line through the pipe; without
-    // a store the commit frees the bank at once.
+    // A stored result is written back into the line through the pipe, from
+    // the writeback queue; a result for a word already queued merges into its
+    // entry. Without a store the commit frees the bank at once.
     if (do_store) {
-      amo_wb_pending_ = true;
-      amo_wb_tick_ = SimPlatform::instance().cycles() + 2;
-    } else {
-      amo_busy_ = false;
+      this->amo_wb_push(bank_req.addr & ~uint64_t(7));
     }
 
     // Send AMO response.
@@ -1691,7 +1788,7 @@ private:
   }
 
   void processRequests() {
-    const bank_req_t &bank_req = pipe_req_->peek();
+    const bank_req_t &bank_req = pipe_req_.peek();
 
     // Stores get a response when (a) the cache is configured to always emit
     // them (config_.write_reponse, global), or (b) the request opts in via
@@ -1703,10 +1800,27 @@ private:
     switch (bank_req.type) {
     case bank_req_t::None:
     case bank_req_t::AmoWb:
-      pipe_req_->pop();
+    case bank_req_t::AmoFill:
+      pipe_req_.pop();
       return;
 
 #if VX_CFG_EXT_A_ENABLED
+    case bank_req_t::AmoRsp: {
+      auto &e = amo_passthru_.at(bank_req.mshr_id);
+      assert(e.valid && "AMO passthru replay without entry");
+      if (this->core_rsp_out.full()) {
+        return; // stall
+      }
+      MemRsp core_rsp{e.req_tag, e.cid, e.uuid};
+      core_rsp.data = e.data;
+      this->core_rsp_out.send(core_rsp);
+      crsp_sent_ = true;
+      DT(3, this->name() << " amo-passthru-rsp: " << core_rsp);
+      e = amo_passthru_entry_t{};
+      pipe_req_.pop();
+      return;
+    }
+
     case bank_req_t::AmoProbe: {
       // Non-LLC AMO passthrough. Probe the local line first so any
       // cached copy doesn't shadow the LLC's view: dirty line →
@@ -1782,7 +1896,7 @@ private:
       DT(3, this->name() << " amo-probe-fwd: " << amo_fwd);
       ++pending_fill_reqs_; // counts as an outstanding mem-roundtrip for perf
       --pending_amo_probes_; // reservation transferred to the table entry
-      pipe_req_->pop();
+      pipe_req_.pop();
       return;
     }
 #endif
@@ -1791,7 +1905,8 @@ private:
       if (!this->processFill(bank_req)) {
         return; // stall
       }
-      pipe_req_->pop();
+      this->pipeFillPop(bank_req);
+      pipe_req_.pop();
     } break;
 
     case bank_req_t::Park: {
@@ -1807,9 +1922,9 @@ private:
       if (resident_id != -1) {
         const auto &sec = set.lines.at(resident_id).sectors.at(sector_id);
         if (sec.valid && sec.partial && sector_written(sec) && this->lazyRoom()) {
-          lazy_q_->push(bank_req.mshr_id);
+          lazy_q_.push(bank_req.mshr_id, 1);
           DT(3, this->name() << " refetch-loop: " << bank_req);
-          pipe_req_->pop();
+          pipe_req_.pop();
           return;
         }
       }
@@ -1821,7 +1936,7 @@ private:
       this->send_mem_req(fill);
       DT(3, this->name() << " refetch-req: " << fill);
       ++pending_fill_reqs_;
-      pipe_req_->pop();
+      pipe_req_.pop();
     } break;
 
     case bank_req_t::Replay: {
@@ -1846,7 +1961,7 @@ private:
         // A write-through merge already propagated its store downstream at
         // miss time, so a vanished line needs no replay — drop it.
         if (bank_req.write && bank_req.skip_core_rsp) {
-          pipe_req_->pop();
+          pipe_req_.pop();
           return;
         }
         // Load / AMO: the sector must be re-fetched before the access can
@@ -1860,8 +1975,13 @@ private:
           return; // stall
         if (mshr_.full())
           return; // stall: need a slot to re-track the miss
+#if VX_CFG_EXT_A_ENABLED
+        this->amo_release(bank_req);
+#endif
         bank_req_t refill = bank_req;
         refill.type = bank_req_t::Core;
+        refill.amo_held   = false;
+        refill.amo_inpipe = false;
         const bool refetch = (present_id != -1) && set.lines.at(present_id).sectors.at(sector_id).valid;
         int mshr_id = mshr_.enqueue(refill, set_id, addr_tag, sector_id, refetch);
         if (!fill_pending) {
@@ -1873,7 +1993,7 @@ private:
           this->send_mem_req(fill);
           ++pending_fill_reqs_;
         }
-        pipe_req_->pop();
+        pipe_req_.pop();
         return;
       }
 
@@ -1882,9 +2002,10 @@ private:
         assert(config_.is_llc && "AMO replay reached non-LLC bank");
         if (!this->commitAmo(bank_req, set, hit_id, set_id))
           return; // stall
+        this->amo_release(bank_req);
         if (config_.repl_policy == Cache::PLRU)
           set.update_lru(hit_id);
-        pipe_req_->pop();
+        pipe_req_.pop();
         return;
       }
 #endif
@@ -1927,7 +2048,7 @@ private:
       if (config_.repl_policy == Cache::PLRU)
         set.update_lru(hit_id);
 
-      pipe_req_->pop();
+      pipe_req_.pop();
     } break;
 
     case bank_req_t::Core: {
@@ -1985,8 +2106,8 @@ private:
             DT(3, this->name() << " mshr-defer: " << bank_req);
           }
           --pending_mshr_size_;
-          this->pipeLineErase(set_id, addr_tag);
-          pipe_req_->pop();
+          this->pipeLineErase(set_id, addr_tag, bank_req);
+          pipe_req_.pop();
           return;
         }
 #if VX_CFG_EXT_A_ENABLED
@@ -1997,8 +2118,8 @@ private:
           if (config_.repl_policy == Cache::PLRU)
             set.update_lru(hit_id);
           --pending_mshr_size_;
-          this->pipeLineErase(set_id, addr_tag);
-          pipe_req_->pop();
+          this->pipeLineErase(set_id, addr_tag, bank_req);
+          pipe_req_.pop();
           return;
         }
 #endif
@@ -2102,7 +2223,7 @@ private:
           const bool refetch_loop = partial_resident && !fill_pending
                                  && sector_written(set.lines.at(present_id).sectors.at(sector_id))
                                  && this->lazyRoom();
-          if ((lazy_alloc || refetch_loop) && lazy_q_->full()) {
+          if ((lazy_alloc || refetch_loop) && lazy_q_.full()) {
             return;
           }
           if (!fill_pending && !lazy_alloc && !refetch_loop && this->mem_req_out.full()) {
@@ -2113,7 +2234,7 @@ private:
           int mshr_id = mshr_.enqueue(bank_req, set_id, addr_tag, sector_id, partial_resident);
           DT(3, this->name() << " mshr-enqueue: " << bank_req);
           if (lazy_alloc || refetch_loop) {
-            lazy_q_->push(mshr_id);
+            lazy_q_.push(mshr_id, 1);
             DT(3, this->name() << (lazy_alloc ? " lazy-alloc: " : " refetch-loop: ") << bank_req);
           } else if (!fill_pending) {
             MemReq fill;
@@ -2134,8 +2255,8 @@ private:
       if (config_.repl_policy == Cache::PLRU)
         set.update_lru(hit_id);
       --pending_mshr_size_;
-      this->pipeLineErase(set_id, addr_tag);
-      pipe_req_->pop();
+      this->pipeLineErase(set_id, addr_tag, bank_req);
+      pipe_req_.pop();
     } break;
 
     default:
@@ -2151,8 +2272,9 @@ private:
     // and invisible to empty(), and a replay in that window still carries a
     // store that must merge before its line is walked.
     if (pending_fill_reqs_ != 0
-     || pipe_req_->size() != 0
-     || !mshr_.empty()) {
+     || pipe_req_.size() != 0
+     || !mshr_.empty()
+     || !amo_rsp_q_.empty()) {
       return;
     }
     while (flush_set_idx_ < params_.sets_per_bank) {
@@ -2190,7 +2312,9 @@ private:
   }
 
   void processTokenFlush() {
-    // the bank leaves its write-backs, then signals the end, a cycle each
+    // after its last line the bank waits for the line to leave its pipeline,
+    // then for the write-backs to leave the bank, then signals the end, a
+    // cycle each
     if (token_flush_settle_ != 0) {
       if (--token_flush_settle_ == 0) {
         token_flushing_ = false;
@@ -2200,17 +2324,19 @@ private:
     }
     if (pending_fill_reqs_ != 0
      || this->core_req_in.size() != 0
-     || pipe_req_->size() != 0
-     || !mshr_.empty()) {
+     || pipe_req_.size() != 0
+     || !mshr_.empty()
+     || !amo_rsp_q_.empty()) {
       return;
     }
     if (token_flush_skip_) {
       token_flush_settle_ = TOKEN_FLUSH_SETTLE;
       return;
     }
-    // the walk starts the cycle after the bank is seen quiet
-    if (!token_flush_walking_) {
-      token_flush_walking_ = true;
+    // the cycle the bank finds itself quiescent (WAIT1) comes before its
+    // first line
+    if (!token_flush_quiesced_) {
+      token_flush_quiesced_ = true;
       return;
     }
     uint32_t ways = config_.write_back ? params_.lines_per_set : 1;
@@ -2278,7 +2404,12 @@ private:
   }
 
   // The pipe is in order, so the oldest match is the request leaving it.
-  void pipeLineErase(uint32_t set_id, uint64_t addr_tag) {
+  void pipeLineErase(uint32_t set_id, uint64_t addr_tag, const bank_req_t& bank_req) {
+#if VX_CFG_EXT_A_ENABLED
+    this->amo_release(bank_req);
+#else
+    __unused(bank_req);
+#endif
     for (auto it = pipe_core_lines_.begin(); it != pipe_core_lines_.end(); ++it) {
       if (it->set_id == set_id && it->addr_tag == addr_tag) {
         pipe_core_lines_.erase(it);
@@ -2288,8 +2419,36 @@ private:
     assert(false && "in-pipe line mirror underflow");
   }
 
-  TFifo<bank_req_t>::Ptr pipe_req_;
-  TFifo<uint32_t>::Ptr   lazy_q_;   // roots awaiting a data-less fill: write misses and written refetches
+  // Sets of the fills inside the pipe that may take a victim: every fill but
+  // the first refetch of a resident sector.
+  std::vector<uint32_t> pipe_fill_sets_;
+
+  static bool takesVictim(const bank_req_t &fill) {
+    return !(fill.refetch && !fill.refetch_retry);
+  }
+
+  void pipeFillPush(const bank_req_t &fill, uint32_t set_id) {
+    if (takesVictim(fill)) {
+      pipe_fill_sets_.push_back(set_id);
+    }
+  }
+
+  void pipeFillPop(const bank_req_t &fill) {
+    if (!takesVictim(fill)) {
+      return;
+    }
+    uint32_t set_id = params_.addr_set_id(fill.addr);
+    auto it = std::find(pipe_fill_sets_.begin(), pipe_fill_sets_.end(), set_id);
+    VX_ASSERT(it != pipe_fill_sets_.end(), "in-pipe fill mirror underflow");
+    pipe_fill_sets_.erase(it);
+  }
+
+  bool pipeFillBusy(uint32_t set_id) const {
+    return std::find(pipe_fill_sets_.begin(), pipe_fill_sets_.end(), set_id) != pipe_fill_sets_.end();
+  }
+
+  SimPortIn<bank_req_t> pipe_req_;
+  SimPortIn<uint32_t>   lazy_q_;   // roots awaiting a data-less fill: write misses and written refetches
 
   Cache::PerfStats perf_stats_;
 
@@ -2315,9 +2474,113 @@ private:
   uint32_t chain_sector_;
   bool     refetch_hold_; // a refetch fill is at its tag lookup: its chain waits
   bool     refetch_hold_retry_;
-  bool     amo_busy_;       // a store-bearing LLC atomic holds core requests off
-  bool     amo_wb_pending_; // its result still has to be written back
-  uint64_t amo_wb_tick_;    // ... from this cycle on
+  uint32_t amo_held_;       // store-bearing LLC atomics holding core requests off
+  uint32_t amo_inpipe_;     // LLC atomics between S0 and the compute stage
+  // The atomic writeback queue: results still to be written
+  // back, each draining through the core-request slot from `ready` on.
+  static constexpr uint32_t AMO_WBQ_SIZE = 4;  // the hardware's cap for an LLC line
+  struct amo_wb_entry_t {
+    uint64_t word;   // the 8-byte word
+    uint64_t ready;  // first cycle its drain may take a slot
+  };
+  std::deque<amo_wb_entry_t> amo_wbq_;
+  // Passthrough-table entries whose response has crossed the pipe as a fill
+  // and now waits for its replay, oldest first (at most AMO_PASSTHRU_CAP).
+  std::deque<uint32_t> amo_rsp_q_;
+  // The same-line ordering guard reads a registered
+  // MSHR probe: in its first cycle at the input a request waits on any atomic
+  // the MSHR holds, and every request waits while an atomic that misses
+  // allocates its entry (its S0 and S1 cycles, and the one after, before the
+  // registered probe shows the entry). Same-line ordering itself is
+  // the MSHR chain join.
+  uint64_t core_admits_;      // core requests taken off the input
+  uint64_t core_probe_seen_;  // core_admits_ when the head was first seen there
+  bool     core_fresh_;       // this cycle is the head's first at the input
+  uint64_t amo_alloc_cycle_;  // admission cycle of the last atomic that misses
+
+#if VX_CFG_EXT_A_ENABLED
+  // Core admission is held from the S0 of a store-bearing
+  // atomic that hits -- a core request whose sector is resident at its lookup,
+  // or a replay -- until its writeback has re-entered the bank. An atomic that
+  // misses holds nothing until its replay. Replays themselves are never held.
+  static bool amo_holds_commit(MemOp op) {
+    return memop_is_atomic(op) && op != MemOp::AMO_LR;
+  }
+
+  // Called as an atomic enters the pipe (a core request or a replay); `hit`
+  // is the S0 tag lookup's prediction.
+  void amo_hold(bank_req_t& bank_req, bool hit) {
+    if (!config_.is_llc || !memop_is_atomic(bank_req.op)) {
+      return;
+    }
+    bank_req.amo_inpipe = true;
+    ++amo_inpipe_;
+    if (hit && amo_holds_commit(bank_req.op)) {
+      bank_req.amo_held = true;
+      ++amo_held_;
+    }
+  }
+
+  // Called as an atomic leaves the pipe: committed, or into the MSHR.
+  void amo_release(const bank_req_t& bank_req) {
+    if (bank_req.amo_inpipe) {
+      assert(amo_inpipe_ != 0);
+      --amo_inpipe_;
+    }
+    if (bank_req.amo_held) {
+      assert(amo_held_ != 0);
+      --amo_held_;
+    }
+  }
+
+  void amo_wb_push(uint64_t word) {
+    for (const auto& e : amo_wbq_) {
+      if (e.word == word) {
+        return;
+      }
+    }
+    assert(amo_wbq_.size() < AMO_WBQ_SIZE);
+    amo_wbq_.push_back({word, SimPlatform::instance().cycles() + 2});
+  }
+
+  bool amo_input_defer(uint64_t addr) const {
+    if (!config_.is_llc) {
+      return false;
+    }
+    const uint64_t now = SimPlatform::instance().cycles();
+    // S0, S1, and the cycle after S1, whose registered MSHR probe cannot
+    // yet show the entry S1 finalized
+    if (now >= amo_alloc_cycle_ + 1 && now <= amo_alloc_cycle_ + 3) {
+      return true;
+    }
+    // a head still waiting: an atomic pending on its line (the registered
+    // probe); a fresh head: an atomic pending anywhere
+    if (core_fresh_) {
+      return mshr_.has_amo();
+    }
+    return mshr_.has_amo_on_line(params_.addr_set_id(addr), params_.addr_tag(addr));
+  }
+
+  // A fill starts a replay chain that may carry an atomic, so it waits until
+  // the writeback queue has room for every atomic already in the pipe and one
+  // more; the queue drains meanwhile.
+  bool amo_wbq_full() const {
+    return config_.is_llc && (amo_wbq_.size() + amo_inpipe_ + 1) >= AMO_WBQ_SIZE;
+  }
+
+  // The S0 tag lookup: whether the sector holding `addr` is resident.
+  bool sector_resident(uint64_t addr) const {
+    const auto& set = sets_.at(params_.addr_set_id(addr));
+    const uint64_t tag = params_.addr_tag(addr);
+    const uint32_t sector = params_.addr_sector_id(addr);
+    for (const auto& line : set.lines) {
+      if (line.tag == tag && sector_hit(line.sectors.at(sector), true)) {
+        return true;
+      }
+    }
+    return false;
+  }
+#endif
 #ifdef DBG_MEM_BANK0_WDELAY
   uint64_t dbg_mem_req_free_ = 0; // the memory queue's next free departure cycle
 #endif
@@ -2329,9 +2592,9 @@ private:
   uint32_t flush_sector_idx_;
   bool     token_flushing_;
   bool     token_flush_skip_ = false;
+  bool     token_flush_quiesced_ = false;
   static constexpr uint32_t TOKEN_FLUSH_SETTLE = 2;
   uint32_t token_flush_settle_ = 0;
-  bool     token_flush_walking_ = false;
   uint32_t token_flush_idx_;
 
 #if VX_CFG_EXT_A_ENABLED
@@ -2339,7 +2602,8 @@ private:
 
   // Non-LLC AMO passthrough table. When config_.is_llc==false, AMOs
   // probe-and-invalidate the local line, forward the MemReq downstream,
-  // and route the response straight to core_rsp_out without a fill.
+  // and answer the core from a replay behind the response's fill-slot pass,
+  // installing nothing. An entry stays valid until that replay responds.
   // Tag namespace is partitioned: fill responses use [0, mshr_capacity),
   // passthru responses use [mshr_capacity, mshr_capacity + AMO_PASSTHRU_CAP).
   // Arbiters add bits at the LSB, preserving the partition across the round-trip.
@@ -2348,6 +2612,7 @@ private:
     uint64_t req_tag = 0;
     uint32_t cid     = 0;
     uint64_t uuid    = 0;
+    std::shared_ptr<mem_block_t> data;  // the downstream response, held for the replay
   };
   std::array<amo_passthru_entry_t, AMO_PASSTHRU_CAP> amo_passthru_;
   uint32_t amo_passthru_tag_base() const { return mshr_.capacity(); }
@@ -2371,17 +2636,17 @@ private:
 // and tag.
 class CachePortArb : public SimObject<CachePortArb> {
 public:
-  std::vector<SimChannel<MemReq>> ReqIn;  // core ports
-  std::vector<SimChannel<MemReq>> ReqOut; // banks
-  std::vector<SimChannel<MemReq>> IoOut;  // non-cacheable requests, per port
+  SimPortInArray<MemReq> ReqIn;   // core ports
+  SimPortOutArray<MemReq> ReqOut; // banks
+  SimPortOutArray<MemReq> IoOut;  // non-cacheable requests, per port
 
   CachePortArb(const SimContext& ctx, const char* name, const params_t& params,
                uint32_t num_inputs, uint32_t num_banks, uint32_t merge_group,
                bool merge_line, bool skid)
     : SimObject<CachePortArb>(ctx, name)
-    , ReqIn(num_inputs, this)
-    , ReqOut(num_banks, this)
-    , IoOut(num_inputs, this)
+    , ReqIn(this, num_inputs, 2)
+    , ReqOut(this, num_banks)
+    , IoOut(this, num_inputs)
     , params_(params)
     , lg2_inputs_(log2ceil(num_inputs))
     // the request crossbar registers its output when it has more than two inputs
@@ -2391,11 +2656,11 @@ public:
     , merge_line_(merge_line)
     , skid_(skid)
   {
-    __assert(merge_group_ <= 1 || (merge_group_ <= 64 && ispow2(merge_group_) && (num_inputs % merge_group_) == 0),
+    VX_ASSERT(merge_group_ <= 1 || (merge_group_ <= 64 && ispow2(merge_group_) && (num_inputs % merge_group_) == 0),
              "a read-merge group must be a power of two of at most 64 dividing the ports");
     tree_stage_.reserve(levels_.size());
     for (auto slices : levels_) {
-      tree_stage_.emplace_back(num_banks * slices, this);
+      tree_stage_.emplace_back(this, num_banks * slices, 2);
     }
     rr_.resize(levels_.size() + 1);
     for (uint32_t s = 0; s <= levels_.size(); ++s) {
@@ -2413,7 +2678,7 @@ public:
   // the untaken offer is caught there instead and the ports are released; the
   // register's occupancy is the bank's ready, so the bank is offered nothing
   // while it holds a request, the cycle the bank takes it included.
-  void attach_bank(uint32_t b, SimChannel<MemReq>* bank_in) {
+  void attach_bank(uint32_t b, SimPortIn<MemReq>* bank_in) {
     if (!this->offers_enabled()) {
       return;
     }
@@ -2421,6 +2686,9 @@ public:
     offers_.at(b).bank_in = bank_in;
     bank_in->pop_callback([this, b]() { this->on_bank_pop(b); });
   }
+
+  // The unit woken when a flush token reaches the head of a port.
+  void set_token_waiter(SimObjectBase* unit) { token_waiter_ = unit; }
 
   // Bits of the merged-port mask carried below the request tag.
   uint32_t merge_bits() const { return (merge_group_ > 1) ? merge_group_ : 0; }
@@ -2483,14 +2751,25 @@ public:
   }
 
   // The cache's line initialization holds the core ports for these cycles.
-  void set_init_cycles(uint32_t cycles) { init_cycles_ = cycles; }
+  void set_init_cycles(uint32_t cycles) {
+    init_cycles_ = cycles;
+    this->tick_wake();
+  }
 
 protected:
+  // Sleeps once the ports, the tree and the offers have been empty for two
+  // ticks (see tick), or while nothing is left of the line initialization.
+  bool busy() const { return !asleep_; }
+
   void on_reset() {
+    asleep_ = false;
     for (auto &rr : rr_) {
       std::fill(rr.begin(), rr.end(), 0);
     }
-    collisions_ = 0;
+    // the MPM counters run from device reset: a launch keeps the count
+    if (!SimPlatform::instance().launch_resetting()) {
+      collisions_ = 0;
+    }
     for (auto& offer : offers_) {
       offer.valid = false;
       offer.withdrawing = false;
@@ -2516,6 +2795,7 @@ protected:
   }
 
   void on_tick() {
+    asleep_ = false;
     if (init_cycles_ != 0) {
       --init_cycles_;
       return;
@@ -2547,8 +2827,7 @@ protected:
       uint32_t inputs = levels_.at(s - 1);
       for (uint32_t b = 0; b < nb; ++b) {
         for (uint32_t sl = 0; sl < slices; ++sl) {
-          auto& out = (s < nl) ? tree_stage_.at(s).at(b * slices + sl) : ReqOut.at(b);
-          if (out.full()) {
+          if (!this->can_put(s, b * slices + sl, b)) {
             continue;
           }
           uint32_t lo = (s < nl) ? sl * kMaxFanout : 0;
@@ -2558,8 +2837,7 @@ protected:
             uint32_t j = (rr + k) % size;
             auto& in = tree_stage_.at(s - 1).at(b * inputs + lo + j);
             if (!in.empty()) {
-              out.send(in.peek(), (s < nl) ? 1 : delay_);
-              in.pop();
+              this->put(s, b * slices + sl, b, in.pop(), delay_);
               rr = (j + 1) % size;
               break;
             }
@@ -2568,11 +2846,24 @@ protected:
       }
     }
     uint32_t n = ReqIn.size();
+    if (this->ports_idle()) {
+      // Nothing at any port: the port stage below would do nothing, and with
+      // the tree, the offers and the IO outputs empty too no later tick does
+      // anything until a request is sent toward a port or a stage, which
+      // re-arms the tick. Asleep, it holds no token and no IO request, which
+      // the cache's own tick relies on (Cache::Impl::tick).
+      if (this->tree_idle() && this->io_idle()) {
+        asleep_ = true;
+      }
+      return;
+    }
     const bool hold = this->any_token();
     this->update_realign();
     // merged ports riding each leader's bank access, by offset in its group
-    std::vector<bool> followers(n, false);
-    std::vector<uint64_t> merged(n, 0);
+    auto& followers = followers_;
+    auto& merged = merged_;
+    followers.assign(n, 0);
+    merged.assign(n, 0);
     if (merge_group_ > 1 && !hold) {
       for (uint32_t i = 0; i < n; ++i) {
         if (!this->is_plain_read(i) || this->realign_hold(i)) {
@@ -2601,8 +2892,10 @@ protected:
     // leave on their own port
     uint32_t slices = this->arb_slices(0);
     uint32_t slice_ports = (nl != 0) ? kMaxFanout : n;
-    std::vector<uint32_t> want(nb * slices, 0);
-    std::vector<uint32_t> wants(nb, 0);
+    auto& want = want_;
+    auto& wants = wants_;
+    want.assign(nb * slices, 0);
+    wants.assign(nb, 0);
     for (uint32_t i = 0; i < n; ++i) {
       auto& in = ReqIn.at(i);
       if (in.empty() || followers.at(i)) {
@@ -2632,11 +2925,10 @@ protected:
       if (this->offers_enabled() && offers_.at(b).held) {
         continue;
       }
-      bool granted = false;
+      uint64_t granted = 0;
       for (uint32_t sl = 0; sl < slices; ++sl) {
         uint32_t slice_want = want.at(b * slices + sl);
-        auto& out = (nl != 0) ? tree_stage_.at(0).at(b * slices + sl) : ReqOut.at(b);
-        if (slice_want == 0 || out.full()) {
+        if (slice_want == 0 || !this->can_put(0, b * slices + sl, b)) {
           continue;
         }
         uint32_t size = this->arb_slice_size(0, sl);
@@ -2646,27 +2938,53 @@ protected:
           j = (j + 1) % size;
         }
         if (this->offers_enabled()) {
-          this->offer(b, sl * slice_ports + j, out, merged, wants.at(b) - 1, &rr, (j + 1) % size);
+          this->offer(b, sl * slice_ports + j, merged, wants.at(b) - 1, &rr, (j + 1) % size);
           continue;
         }
-        this->grant(sl * slice_ports + j, out, merged);
+        this->grant(b * slices + sl, b, sl * slice_ports + j, merged);
         rr = (j + 1) % size;
-        granted = true;
+        granted |= 1ull << (sl * slice_ports + j);
       }
-      if (granted) {
-        collisions_ += wants.at(b) - 1;
+      if (granted != 0) {
+        collisions_ += this->count_collisions(b, slices, slice_ports, granted);
       }
     }
+    if (this->any_token()) {
+      token_waiter_->tick_wake();
+    }
+  }
+
+  // The RTL crossbar's count: a requesting port is a collision when a higher
+  // port wants the same bank and one of the two is granted this cycle.
+  uint32_t count_collisions(uint32_t b, uint32_t slices, uint32_t slice_ports, uint64_t granted) const {
+    uint32_t count = 0;
+    bool higher = false;
+    bool higher_granted = false;
+    for (uint32_t sl = slices; sl-- > 0;) {
+      uint32_t slice_want = want_.at(b * slices + sl);
+      for (uint32_t k = slice_ports; k-- > 0;) {
+        if (!(slice_want & (1u << k))) {
+          continue;
+        }
+        bool is_granted = (granted >> (sl * slice_ports + k)) & 1;
+        if (higher_granted || (higher && is_granted)) {
+          ++count;
+        }
+        higher = true;
+        higher_granted |= is_granted;
+      }
+    }
+    return count;
   }
 
   // Offer port i's request, with the ports merged into it, to bank b; the
   // ports are dequeued when the bank takes it (on_bank_pop).
-  void offer(uint32_t b, uint32_t i, SimChannel<MemReq>& out, const std::vector<uint64_t>& merged,
+  void offer(uint32_t b, uint32_t i, const std::vector<uint64_t>& merged,
              uint32_t collisions, uint32_t* rr, uint32_t rr_next) {
     auto req = ReqIn.at(i).peek();
     uint64_t mask = (merge_group_ > 1) ? merged.at(i) : 0;
     uint64_t tag = (((uint64_t(req.tag) << this->merge_bits()) | mask) << lg2_inputs_) | i;
-    __assert((tag >> 32) == 0, "cache bank tag overflow");
+    VX_ASSERT((tag >> 32) == 0, "cache bank tag overflow");
     req.tag = uint32_t(tag);
     req.merged_tags = this->merged_tags(i, mask);
     auto& offer = offers_.at(b);
@@ -2676,7 +2994,7 @@ protected:
     offer.collisions = collisions;
     offer.rr         = rr;
     offer.rr_next    = rr_next;
-    out.send(req, 0);
+    ReqOut.at(b).send(req, 0);
   }
 
   void on_bank_pop(uint32_t b) {
@@ -2688,7 +3006,7 @@ protected:
       offer.held = false;
       return;
     }
-    __assert(offer.valid, "bank took a request the arbiter did not offer");
+    VX_ASSERT(offer.valid, "bank took a request the arbiter did not offer");
     this->release_ports(b);
   }
 
@@ -2696,21 +3014,64 @@ protected:
   void release_ports(uint32_t b) {
     auto& offer = offers_.at(b);
     uint32_t i = offer.port;
+    bool token = false;
     if (offer.mask != 0) {
       uint32_t base = (i / merge_group_) * merge_group_;
       for (uint64_t f = offer.mask; f != 0; f &= f - 1) {
         uint32_t port = base + __builtin_ctzll(f);
         DT(3, this->name() << " read-merge: port=" << port << ", leader=" << i << ", " << ReqIn.at(port).peek());
         ReqIn.at(port).pop();
+        token |= this->is_token(port);
       }
     }
     ReqIn.at(i).pop();
+    if (token || this->is_token(i)) {
+      token_waiter_->tick_wake();
+    }
     *offer.rr = offer.rr_next;
     collisions_ += offer.collisions;
     offer.valid = false;
   }
 
   bool offers_enabled() const { return levels_.empty() && delay_ == 0; }
+
+  // No request at a port, delivered or on its way.
+  bool ports_idle() const {
+    for (auto& in : ReqIn) {
+      if (in.size() != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // No non-cacheable request waiting for the cache to take it.
+  bool io_idle() const {
+    for (auto& out : IoOut) {
+      if (out.size() != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // No request in the tree's buffers, delivered or on its way, and no offer
+  // standing at a bank.
+  bool tree_idle() const {
+    for (auto& level : tree_stage_) {
+      for (auto& stage : level) {
+        if (stage.size() != 0) {
+          return false;
+        }
+      }
+    }
+    for (auto& offer : offers_) {
+      if (offer.valid) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   // Under line merging, the merged ports' own tags, which ride the leader's
   // bank access and its response.
@@ -2727,8 +3088,26 @@ protected:
     return tags;
   }
 
-  // Send port i's request to its bank, with the ports merged into it.
-  void grant(uint32_t i, SimChannel<MemReq>& out, const std::vector<uint64_t>& merged) {
+  // Level s's output `k` (of bank b): a tree buffer of the level above, or,
+  // past the last level, the bank's input.
+  bool can_put(uint32_t s, uint32_t k, uint32_t b) {
+    if (s < levels_.size()) {
+      return !tree_stage_.at(s).at(k).full();
+    }
+    return !ReqOut.at(b).full();
+  }
+
+  void put(uint32_t s, uint32_t k, uint32_t b, MemReq req, uint32_t delay) {
+    if (s < levels_.size()) {
+      tree_stage_.at(s).at(k).push(std::move(req), 1);
+    } else {
+      ReqOut.at(b).send(std::move(req), delay);
+    }
+  }
+
+  // Send port i's request to its bank (output k of the first level), with the
+  // ports merged into it.
+  void grant(uint32_t k, uint32_t b, uint32_t i, const std::vector<uint64_t>& merged) {
     auto req = ReqIn.at(i).peek();
     uint64_t mask = 0;
     if (merge_group_ > 1) {
@@ -2742,9 +3121,9 @@ protected:
       }
     }
     uint64_t tag = (((uint64_t(req.tag) << this->merge_bits()) | mask) << lg2_inputs_) | i;
-    __assert((tag >> 32) == 0, "cache bank tag overflow");
+    VX_ASSERT((tag >> 32) == 0, "cache bank tag overflow");
     req.tag = uint32_t(tag);
-    out.send(req, levels_.empty() ? delay_ : 1);
+    this->put(0, k, b, req, delay_);
     ReqIn.at(i).pop();
   }
 
@@ -2778,7 +3157,10 @@ protected:
       return;
     }
     uint32_t n = ReqIn.size();
-    std::vector<bool> start(n), owes_head(n);
+    auto& start = start_;
+    auto& owes_head = owes_head_;
+    start.assign(n, 0);
+    owes_head.assign(n, 0);
     for (uint32_t i = 0; i < n; ++i) {
       auto& r = realign_.at(i);
       auto& in = ReqIn.at(i);
@@ -2836,7 +3218,7 @@ private:
   uint32_t delay_;
   uint32_t init_cycles_ = 0;
   std::vector<uint32_t> levels_;                            // [level] slices per bank
-  std::vector<std::vector<SimChannel<MemReq>>> tree_stage_; // [level][bank][slice]
+  std::vector<SimPortInArray<MemReq>> tree_stage_; // [level][bank][slice]
   std::vector<std::vector<uint32_t>> rr_;                   // [arbiter level][bank][slice] next to grant
   uint32_t merge_group_;
   bool merge_line_;
@@ -2857,8 +3239,17 @@ private:
     bool     hold       = false;
   };
   std::vector<realign_t> realign_;
+  // per-tick scratch, kept to avoid an allocation per cycle
+  std::vector<uint8_t>  followers_;
+  std::vector<uint64_t> merged_;
+  std::vector<uint32_t> want_;
+  std::vector<uint32_t> wants_;
+  std::vector<uint8_t>  start_;
+  std::vector<uint8_t>  owes_head_;
+  bool asleep_ = false;
+  SimObjectBase* token_waiter_ = nullptr;
   struct offer_t {
-    SimChannel<MemReq>* bank_in = nullptr;
+    SimPortIn<MemReq>* bank_in = nullptr;
     bool     valid       = false;
     bool     withdrawing = false;
     bool     held        = false; // caught by the bank's skid register
@@ -2886,15 +3277,15 @@ class CacheRspMcast : public SimObject<CacheRspMcast> {
 public:
   using Ptr = std::shared_ptr<CacheRspMcast>;
 
-  std::vector<SimChannel<MemRsp>> RspIn;  // banks
-  std::vector<SimChannel<MemRsp>> RspOut; // core ports
+  SimPortInArray<MemRsp> RspIn;   // banks
+  SimPortOutArray<MemRsp> RspOut; // core ports
 
   CacheRspMcast(const SimContext& ctx, const char* name, uint32_t num_banks,
                 uint32_t num_outputs, uint32_t merge_group, bool merge_line,
                 uint32_t out_delay)
     : SimObject<CacheRspMcast>(ctx, name)
-    , RspIn(num_banks, this)
-    , RspOut(num_outputs, this)
+    , RspIn(this, num_banks, 2)
+    , RspOut(this, num_outputs)
     , lg2_outputs_(log2ceil(num_outputs))
     , merge_group_(merge_group)
     , merge_line_(merge_line)
@@ -2903,10 +3294,10 @@ public:
     , sent_(num_banks, 0)
     , last_grant_(num_outputs * slices_, num_banks - 1)
     , join_rr_(num_outputs, slices_ - 1)
-    , tree_stage_((slices_ > 1) ? num_outputs * slices_ : 0, this)
+    , tree_stage_(this, (slices_ > 1) ? num_outputs * slices_ : 0, 2)
   {
-    __assert(num_outputs <= 64 && merge_group < 64, "the read-merge response network takes at most 64 ports");
-    __assert(arb_tree_levels(num_banks).size() <= 1, "the read-merge response network takes one tree level");
+    VX_ASSERT(num_outputs <= 64 && merge_group < 64, "the read-merge response network takes at most 64 ports");
+    VX_ASSERT(arb_tree_levels(num_banks).size() <= 1, "the read-merge response network takes one tree level");
     // A bank's response queue and each tree slice are skid buffers: a slot
     // the arbiter frees takes a new response from the next cycle.
     for (auto& in : RspIn) {
@@ -2924,10 +3315,11 @@ protected:
     std::fill(join_rr_.begin(), join_rr_.end(), slices_ - 1);
   }
 
+  bool busy() const { return false; }  // no work beyond its inputs
+
   void on_tick() {
     uint32_t nb = RspIn.size();
     uint32_t no = RspOut.size();
-    bool idle = true;
     // the tree's join level: one slice buffer per port per cycle
     for (uint32_t o = 0; o < no && slices_ > 1; ++o) {
       for (uint32_t k = 1; k <= slices_; ++k) {
@@ -2944,30 +3336,34 @@ protected:
         break;
       }
     }
-    for (auto& stage : tree_stage_) {
-      idle &= (stage.size() == 0);
-    }
     std::vector<uint64_t> pending(nb, 0);
     for (uint32_t b = 0; b < nb; ++b) {
       if (RspIn.at(b).empty()) {
         continue;
       }
-      idle = false;
       auto tag = RspIn.at(b).peek().tag;
       uint32_t port = tag & ((1u << lg2_outputs_) - 1);
       uint64_t mask = (tag >> lg2_outputs_) & ((1ull << merge_group_) - 1);
       uint64_t targets = (1ull << port) | (mask << ((port / merge_group_) * merge_group_));
       pending.at(b) = targets & ~sent_.at(b);
     }
-    if (idle) {
-      this->tick_sleep();
-      return;
-    }
+    // A slice grants into its tree stage; a single slice grants straight into
+    // the port.
+    auto try_put = [&](uint32_t o, uint32_t sl, const MemRsp& rsp) {
+      if (slices_ == 1) {
+        return RspOut.at(o).try_send(rsp, out_delay_);
+      }
+      auto& stage = tree_stage_.at(o * slices_ + sl);
+      if (stage.full()) {
+        return false;
+      }
+      stage.push(rsp, 1);
+      return true;
+    };
     for (uint32_t o = 0; o < no; ++o) {
       for (uint32_t sl = 0; sl < slices_; ++sl) {
         uint32_t lo = (slices_ > 1) ? sl * kMaxFanout : 0;
         uint32_t hi = (slices_ > 1) ? std::min(lo + kMaxFanout, nb) : nb;
-        auto& out = (slices_ > 1) ? tree_stage_.at(o * slices_ + sl) : RspOut.at(o);
         auto& rr = last_grant_.at(o * slices_ + sl);
         for (uint32_t k = 1; k <= nb; ++k) {
           uint32_t b = (rr + k) % nb;
@@ -2978,10 +3374,10 @@ protected:
           uint32_t lane_tag = rsp.tag;
           rsp.tag >>= (lg2_outputs_ + merge_group_);
           if (merge_line_ && o != (lane_tag & ((1u << lg2_outputs_) - 1))) {
-            __assert(rsp.merged_tags, "a line-merged response lost its merged tags");
+            VX_ASSERT(rsp.merged_tags, "a line-merged response lost its merged tags");
             rsp.tag = rsp.merged_tags->at(o % merge_group_);
           }
-          if (out.try_send(rsp, (slices_ > 1) ? 1 : out_delay_)) {
+          if (try_put(o, sl, rsp)) {
             DT(4, this->name() << " rsp" << b << "_" << o << ": " << rsp);
             if (slices_ == 1) {
               DT(3, this->name() << " core-rsp" << o << ": " << rsp);
@@ -3010,7 +3406,7 @@ private:
   std::vector<uint64_t> sent_;       // [bank] ports that took the lane's response
   std::vector<uint32_t> last_grant_; // [port][slice] round-robin pointer
   std::vector<uint32_t> join_rr_;    // [port]
-  std::vector<SimChannel<MemRsp>> tree_stage_; // [port][slice]
+  SimPortInArray<MemRsp> tree_stage_; // [port][slice]
 
   friend class SimObject<CacheRspMcast>;
 };
@@ -3023,12 +3419,12 @@ class FlushTap : public SimObject<FlushTap> {
 public:
   using Ptr = std::shared_ptr<FlushTap>;
 
-  SimChannel<MemRsp> RspIn;
-  SimChannel<MemRsp> RspOut;
+  SimPortIn<MemRsp> RspIn;
+  SimPortOut<MemRsp> RspOut;
 
   FlushTap(const SimContext& ctx, const char* name, uint32_t delay)
     : SimObject<FlushTap>(ctx, name)
-    , RspIn(this)
+    , RspIn(this, 2, &FlushTap::pass)
     , RspOut(this)
     , delay_(delay)
   {}
@@ -3052,19 +3448,14 @@ protected:
     answered_ = false;
   }
 
-  void on_tick() {
-    if (RspIn.empty()) {
-      this->tick_sleep();
-      return;
-    }
+  bool pass(MemRsp& rsp) {
     if (armed_) {
       DT(3, this->name() << " flush-fwd-rsp");
       armed_ = false;
       answered_ = true;
-      RspIn.pop();
-    } else if (RspOut.try_send(RspIn.peek(), delay_)) {
-      RspIn.pop();
+      return true;
     }
+    return RspOut.try_send(rsp, delay_);
   }
 
 private:
@@ -3078,7 +3469,7 @@ private:
 class Cache::Impl {
 public:
   Impl(Cache *simobject, const Config &config)
-      : simobject_(simobject), config_(config), params_(config), banks_(1 << config.B), nc_mem_arbs_(config.mem_ports) {
+      : simobject_(simobject), config_(config), params_(config), banks_(1 << config.B), nc_mem_arbs_(config.mem_ports), nc_rsp_in_(simobject, 0, 2), nc_bypass_out_(simobject, 0), mem_req_net_(simobject, 0, 0), net_out_(simobject, 0), token_out_(simobject, 0), bank_rsp_in_(simobject, 0, 2), io_req_in_(simobject, 0, 2), core_rsp_out_(simobject, 0), mcast_rsp_in_(simobject, 0, 2) {
     char sname[100];
 
     uint32_t num_banks = (1 << config.B);
@@ -3087,12 +3478,12 @@ public:
       snprintf(sname, 100, "%s-bypass_arb", simobject->name().c_str());
       auto bypass_arb = MemArbiter::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, config_.mem_ports);
       for (uint32_t i = 0; i < config_.num_inputs; ++i) {
-        simobject->core_req_in.at(i).bind(&bypass_arb->ReqIn.at(i));
-        bypass_arb->RspOut.at(i).bind(&simobject->core_rsp_out.at(i));
+        simobject->core_req_in.at(i) = &bypass_arb->ReqIn.at(i);
+        simobject->core_rsp_out.at(i) = &bypass_arb->RspOut.at(i);
       }
       for (uint32_t i = 0; i < config_.mem_ports; ++i) {
-        bypass_arb->ReqOut.at(i).bind(&simobject->mem_req_out.at(i));
-        simobject->mem_rsp_in.at(i).bind(&bypass_arb->RspIn.at(i));
+        simobject->mem_req_out.at(i) = &bypass_arb->ReqOut.at(i);
+        simobject->mem_rsp_in.at(i) = &bypass_arb->RspIn.at(i);
       }
       return;
     }
@@ -3101,6 +3492,12 @@ public:
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
       snprintf(sname, 100, "%s-nc_arb%d", simobject->name().c_str(), i);
       nc_mem_arbs_.at(i) = MemArbiter::Create(sname, ArbiterType::Priority, 2, 1);
+    }
+    nc_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.mem_ports, 2);
+    nc_bypass_out_ = SimPortOutArray<MemReq>(simobject, config_.mem_ports);
+    for (uint32_t i = 0; i < config_.mem_ports; ++i) {
+      nc_mem_arbs_.at(i)->RspOut.at(1).bind(&nc_rsp_in_.at(i));
+      nc_bypass_out_.at(i).bind(&nc_mem_arbs_.at(i)->ReqIn.at(1));
     }
 
     // Bank memory arbiter delays. Each level of the memory-side request
@@ -3111,14 +3508,14 @@ public:
     uint32_t mem_net_delay = omega_stages(num_banks, config_.mem_ports) - 1;
     uint32_t mem_net_extra = (mem_net_delay > mem_arb_delay) ? (mem_net_delay - mem_arb_delay) : 0;
     uint32_t mem_arb_rsp_delay = (num_banks != config_.mem_ports) ? (mem_arb_delay + mem_net_extra) : 0;
-    __assert(num_banks >= config_.mem_ports, "a cache needs a bank per memory port");
+    VX_ASSERT(num_banks >= config_.mem_ports, "a cache needs a bank per memory port");
 
     // A memory response reaches its bank through the port's response queue,
     // when there is one, and a response network registered at every level.
     // The taps carry what the bank arbiter's response delay does not.
     uint32_t mem_rsp_regs = omega_stages(config_.mem_ports, num_banks) + (config_.mem_rsp_queue ? 1 : 0);
     uint32_t mem_rsp_credit = mem_arb_rsp_delay + (config_.mem_rsp_slice ? 1 : 0);
-    __assert(mem_rsp_regs >= mem_rsp_credit, "memory response path shorter than its arbiter");
+    VX_ASSERT(mem_rsp_regs >= mem_rsp_credit, "memory response path shorter than its arbiter");
     uint32_t tap_delay = mem_rsp_regs - mem_rsp_credit;
 
     // flush-token taps, ticking after the arbiters that feed them and before
@@ -3132,8 +3529,8 @@ public:
 
     // Connect non-cacheable arbiter output port 0 to outgoing memory ports
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
-      nc_mem_arbs_.at(i)->ReqOut.at(0).bind(&simobject->mem_req_out.at(i));
-      simobject->mem_rsp_in.at(i).bind(&nc_mem_arbs_.at(i)->RspIn.at(0));
+      simobject->mem_req_out.at(i) = &nc_mem_arbs_.at(i)->ReqOut.at(0);
+      simobject->mem_rsp_in.at(i) = &nc_mem_arbs_.at(i)->RspIn.at(0);
     }
 
     snprintf(sname, 100, "%s-mem_arb", simobject->name().c_str());
@@ -3142,14 +3539,13 @@ public:
 
     // Connect bank's memory arbiter to non-cacheable arbiter's input port 0
     if (mem_net_extra != 0) {
-      mem_req_net_.reserve(config_.mem_ports);
-      for (uint32_t i = 0; i < config_.mem_ports; ++i) {
-        mem_req_net_.emplace_back(simobject, mem_arb_delay + mem_net_extra + 1);
-      }
+      mem_req_net_ = SimPortInArray<MemReq>(simobject, config_.mem_ports, mem_arb_delay + mem_net_extra + 1);
+      net_out_ = SimPortOutArray<MemReq>(simobject, config_.mem_ports);
     }
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
       if (mem_net_extra != 0) {
         bank_mem_arb->ReqOut.at(i).bind(&mem_req_net_.at(i));
+        net_out_.at(i).bind(&nc_mem_arbs_.at(i)->ReqIn.at(0));
       } else {
         bank_mem_arb->ReqOut.at(i).bind(&nc_mem_arbs_.at(i)->ReqIn.at(0));
       }
@@ -3158,6 +3554,10 @@ public:
       flush_taps_.at(i)->RspOut.bind(&bank_mem_arb->RspIn.at(i));
     }
     bank_arb_ = bank_mem_arb;
+    token_out_ = SimPortOutArray<MemReq>(simobject, num_banks);
+    for (uint32_t l = 0; l < num_banks; ++l) {
+      token_out_.at(l).bind(&bank_arb_->ReqIn.at(l));
+    }
 
     // Create the core-port arbiter ahead of the banks it feeds
     snprintf(sname, 100, "%s-port_arb", simobject->name().c_str());
@@ -3165,8 +3565,16 @@ public:
     const bool merge_line = config_.merge_line && merge_group > 1;
     port_arb_ = CachePortArb::Create(sname, params_, config_.num_inputs, num_banks, merge_group, merge_line,
                                      config_.core_req_skid);
+    port_arb_->set_token_waiter(simobject);
     for (uint32_t i = 0; i < config_.num_inputs; ++i) {
-      simobject->core_req_in.at(i).bind(&port_arb_->ReqIn.at(i));
+      simobject->core_req_in.at(i) = &port_arb_->ReqIn.at(i);
+    }
+
+    // The cache sends core responses itself, and under read merging the
+    // response network feeds the same ports through wires of the cache.
+    core_rsp_out_ = SimPortOutArray<MemRsp>(simobject, config_.num_inputs);
+    for (uint32_t i = 0; i < config_.num_inputs; ++i) {
+      simobject->core_rsp_out.at(i) = &core_rsp_out_.at(i);
     }
 
     // Create bank's core crossbar; it carries the bank responses back to the
@@ -3178,7 +3586,7 @@ public:
     };
     if (port_arb_->merge_bits() != 0) {
       // one buffered arbiter per core port over the bank lanes
-      __assert(config_.core_out_buf, "read merging needs a registered core-response port");
+      VX_ASSERT(config_.core_out_buf, "read merging needs a registered core-response port");
       core_rsp_delay_ = 1;
     } else if (config_.core_out_buf) {
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel, 0, 0);
@@ -3192,8 +3600,10 @@ public:
     if (port_arb_->merge_bits() != 0) {
       rsp_mcast_ = CacheRspMcast::Create(sname, num_banks, config_.num_inputs, port_arb_->merge_bits(), merge_line,
                                          core_rsp_delay_);
+      mcast_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 2);
       for (uint32_t i = 0; i < config_.num_inputs; ++i) {
-        rsp_mcast_->RspOut.at(i).bind(&simobject->core_rsp_out.at(i));
+        mcast_rsp_in_.at(i).bypass_to(core_rsp_out_.at(i));
+        rsp_mcast_->RspOut.at(i).bind(&mcast_rsp_in_.at(i));
       }
     }
 
@@ -3211,6 +3621,19 @@ public:
       banks_.at(i)->mem_req_out.bind(&bank_mem_arb->ReqIn.at(this->bank_lane(i)));
       bank_mem_arb->RspOut.at(this->bank_lane(i)).bind(&banks_.at(i)->mem_rsp_in);
     }
+
+    // The cache reads the core-response crossbar's outputs and the port
+    // arbiter's non-cacheable requests on ports of its own.
+    io_req_in_ = SimPortInArray<MemReq>(simobject, config_.num_inputs, 2);
+    if (bank_core_xbar_) {
+      bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 2);
+    }
+    for (uint32_t i = 0; i < config_.num_inputs; ++i) {
+      if (bank_core_xbar_) {
+        bank_core_xbar_->RspOut.at(i).bind(&bank_rsp_in_.at(i));
+      }
+      port_arb_->IoOut.at(i).bind(&io_req_in_.at(i));
+    }
   }
 
   void reset() {
@@ -3221,6 +3644,13 @@ public:
     // coherent, so it does not walk them again.
     init_cycles_ = SimPlatform::instance().launch_resetting() ? 0 : params_.sets_per_bank;
     port_arb_->set_init_cycles(init_cycles_);
+  }
+
+  // The line initialization, a flush in progress, or a flush token at a port's
+  // head (the port arbiter wakes the cache when one gets there).
+  bool busy() const {
+    return !config_.bypass
+        && (init_cycles_ != 0 || flush_state_ != FlushState::Idle || port_arb_->any_token());
   }
 
   void tick() {
@@ -3237,7 +3667,7 @@ public:
     // handle cache bypasss responses
     for (uint32_t i = 0, n = config_.mem_ports; i < n; ++i) {
       // Forward non-cacheable arbiter's output (1) to core response ports
-      auto &bypass = nc_mem_arbs_.at(i)->RspOut.at(1);
+      auto &bypass = nc_rsp_in_.at(i);
       if (!bypass.empty()) {
         auto &mem_rsp = bypass.peek();
         if (this->processBypassResponse(mem_rsp)) {
@@ -3251,18 +3681,18 @@ public:
     // bank memory requests through the memory-side network's deeper levels
     for (uint32_t i = 0, n = mem_req_net_.size(); i < n; ++i) {
       auto &net = mem_req_net_.at(i);
-      if (!net.empty() && nc_mem_arbs_.at(i)->ReqIn.at(0).try_send(net.peek(), 0)) {
+      if (!net.empty() && net_out_.at(i).try_send(net.peek(), 0)) {
         net.pop();
       }
     }
 
     // schedule core responses
     for (uint32_t req_id = 0, n = rsp_mcast_ ? 0 : config_.num_inputs; req_id < n; ++req_id) {
-      auto &bank_rsp = bank_core_xbar_->RspOut.at(req_id);
+      auto &bank_rsp = bank_rsp_in_.at(req_id);
       if (bank_rsp.empty())
         continue;
       auto &core_rsp = bank_rsp.peek();
-      if (simobject_->core_rsp_out.at(req_id).try_send(core_rsp, core_rsp_delay_)) {
+      if (simobject_->core_rsp_out.at(req_id)->try_send(core_rsp, core_rsp_delay_)) {
         DT(3, simobject_->name() << " core-rsp: " << core_rsp);
         bank_rsp.pop();
       }
@@ -3270,7 +3700,7 @@ public:
 
     // non-cacheable core requests split off by the port arbiter
     for (uint32_t req_id = 0, n = config_.num_inputs; req_id < n; ++req_id) {
-      auto &io_req = port_arb_->IoOut.at(req_id);
+      auto &io_req = io_req_in_.at(req_id);
       if (!io_req.empty() && this->processBypassRequest(io_req.peek(), req_id)) {
         io_req.pop();
       }
@@ -3379,7 +3809,7 @@ public:
         token.flags.flush = 1;
         token.flags.fence_op = fwd_op_;
         token.tag = 0;
-        if (bank_arb_->ReqIn.at(this->bank_lane(i)).try_send(token, 1)) {
+        if (token_out_.at(this->bank_lane(i)).try_send(token, 1)) {
           DT(3, simobject_->name() << " flush-fwd: " << token);
           flush_taps_.at(i)->arm();
           fwd_sent_ |= 1ull << i;
@@ -3405,7 +3835,7 @@ public:
       uint32_t i = std::distance(rsp_pending_.begin(), next);
       auto &token = port_arb_->ReqIn.at(i).peek();
       MemRsp rsp{token.tag, token.hart_id, token.uuid};
-      if (simobject_->core_rsp_out.at(i).try_send(rsp, core_rsp_delay_)) {
+      if (simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_)) {
         DT(3, simobject_->name() << " flush-rsp: " << rsp);
         if (std::find(next + 1, rsp_pending_.end(), true) == rsp_pending_.end()) {
           flush_state_ = FlushState::Idle;
@@ -3506,12 +3936,12 @@ private:
   bool processBypassResponse(const MemRsp &mem_rsp) {
     // core response backpressure check
     uint32_t req_id = mem_rsp.tag & ((1 << params_.log2_num_inputs) - 1);
-    if (simobject_->core_rsp_out.at(req_id).full())
+    if (simobject_->core_rsp_out.at(req_id)->full())
       return false; // stall
     uint64_t tag = mem_rsp.tag >> params_.log2_num_inputs;
     MemRsp core_rsp{tag, mem_rsp.hart_id, mem_rsp.uuid};
     core_rsp.data = mem_rsp.data;  // forward TLM payload through bypass
-    simobject_->core_rsp_out.at(req_id).send(core_rsp, 0);
+    simobject_->core_rsp_out.at(req_id)->send(core_rsp, 0);
     DT(3, simobject_->name() << " bypass-core-rsp: " << core_rsp);
     return true;
   }
@@ -3519,11 +3949,11 @@ private:
   bool processBypassRequest(const MemReq &core_req, uint32_t req_id) {
     // Push core request to non-cacheable arbiter's input (1)
     uint32_t mem = req_id % config_.mem_ports;
-    if (nc_mem_arbs_.at(mem)->ReqIn.at(1).full())
+    if (nc_bypass_out_.at(mem).full())
       return false; // stall
     MemReq mem_req(core_req);
     mem_req.tag = (core_req.tag << params_.log2_num_inputs) + req_id;
-    nc_mem_arbs_.at(mem)->ReqIn.at(1).send(mem_req, 0);
+    nc_bypass_out_.at(mem).send(mem_req, 0);
     DT(3, simobject_->name() << " bypass-dram-req: " << mem_req);
     return true;
   }
@@ -3548,7 +3978,16 @@ private:
   bool fwd_go_ = false;   // nothing is left ahead of the forwarded tokens
   uint32_t fwd_op_ = 0;   // the forwarded tokens' operation
   bool walk_skip_ = false;  // the banks only quiesce: no walk is owed
-  std::vector<SimChannel<MemReq>> mem_req_net_;
+  // The cache's own ports into its network.
+  SimPortInArray<MemRsp>  nc_rsp_in_;     // [mem port] bypass responses
+  SimPortOutArray<MemReq> nc_bypass_out_; // [mem port] bypass requests
+  SimPortInArray<MemReq>  mem_req_net_;   // [mem port] deeper network levels
+  SimPortOutArray<MemReq> net_out_;       // [mem port] their next hop
+  SimPortOutArray<MemReq> token_out_;     // [bank lane] flush tokens
+  SimPortInArray<MemRsp>  bank_rsp_in_;   // [core port] crossbar outputs
+  SimPortInArray<MemReq>  io_req_in_;     // [core port] non-cacheable requests
+  SimPortOutArray<MemRsp> core_rsp_out_;  // [core port] core responses
+  SimPortInArray<MemRsp>  mcast_rsp_in_;  // [core port] wires from the response network
   std::vector<FlushTap::Ptr> flush_taps_;
 
   // Bank i drives memory port i mod mem_ports: its lane into the bank-to-port
@@ -3564,7 +4003,7 @@ private:
 ///////////////////////////////////////////////////////////////////////////////
 
 Cache::Cache(const SimContext &ctx, const char *name, const Config &config)
-    : SimObject<Cache>(ctx, name), core_req_in(config.num_inputs, this), core_rsp_out(config.num_inputs, this), mem_req_out(config.mem_ports, this), mem_rsp_in(config.mem_ports, this), impl_(new Impl(this, config)) {}
+    : SimObject<Cache>(ctx, name), core_req_in(config.num_inputs), core_rsp_out(config.num_inputs), mem_req_out(config.mem_ports), mem_rsp_in(config.mem_ports), impl_(new Impl(this, config)) {}
 
 Cache::~Cache() {
   delete impl_;
@@ -3578,12 +4017,17 @@ void Cache::on_tick() {
   impl_->tick();
 }
 
+bool Cache::busy() const {
+  return impl_->busy();
+}
+
 Cache::PerfStats Cache::perf_stats() const {
   return impl_->perf_stats();
 }
 
 void Cache::flush_begin(uint32_t fence_op) {
   impl_->flush_begin(fence_op);
+  this->tick_wake();
 }
 
 bool Cache::flush_done() const {
@@ -3592,4 +4036,5 @@ bool Cache::flush_done() const {
 
 void Cache::invalidate() {
   impl_->invalidate();
+  this->tick_wake();
 }

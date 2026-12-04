@@ -26,7 +26,9 @@ module VX_fsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // 1: full IEEE subnormals (soft core only). 0: flush-to-zero; required for IP.
     parameter SUBNORM_ENABLE = 1,
     // 1: produce IEEE special results + fflags. 0: assume finite, tie 0.
-    parameter EXCEPT_ENABLE = 1
+    parameter EXCEPT_ENABLE = 1,
+    // soft core only: 1 = one NR step per stage (Fmax), see VX_fsqrt_unit_rtl
+    parameter SPLIT = 0
 ) (
     input  wire clk,
     input  wire reset,
@@ -92,7 +94,8 @@ module VX_fsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .FLEN          (FLEN),
             .USE_DSP       (USE_DSP),
             .SUBNORM_ENABLE  (SUBNORM_ENABLE),
-            .EXCEPT_ENABLE (EXCEPT_ENABLE)
+            .EXCEPT_ENABLE (EXCEPT_ENABLE),
+            .SPLIT         (SPLIT)
         ) core (
             .clk     (clk),
             .reset   (reset),
