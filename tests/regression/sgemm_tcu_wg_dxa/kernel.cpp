@@ -18,9 +18,14 @@ using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, W
 #if defined(B_KMAJOR) && defined(SW_LOAD_B)
 #error "B_KMAJOR stages B by DXA; SW_LOAD_B writes the block-major layout"
 #endif
+#if !defined(B_KMAJOR) && (B_LDM_PAD != 0)
+#error "B_LDM_PAD pads the K-major B rows; it needs B_KMAJOR"
+#endif
 #ifdef B_KMAJOR
-constexpr uint32_t kBLdmBytes = ctx::tileK * sizeof(ctx::input_t);
+constexpr uint32_t kBLdm      = ctx::tileK + B_LDM_PAD;
+constexpr uint32_t kBLdmBytes = kBLdm * sizeof(ctx::input_t);
 #else
+[[maybe_unused]] constexpr uint32_t kBLdm = ctx::tileK;
 constexpr uint32_t kBLdmBytes = 0;
 #endif
 
@@ -62,7 +67,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // The XOR toggle needs only two extra loop-invariant constants (the A and
   // B pointer toggles) and mutates state in registers, so the live set stays
   // within caller-saved registers and the stack is never touched.
-  //   buffer: A [cta_M x tileK] then B [tileK x xtileN]
+  //   buffer: A [cta_M x tileK] then B [tileK x xtileN] (K-major: [xtileN x kBLdm])
   uint32_t a_elems   = cta_M * ctx::tileK;
   auto smem = reinterpret_cast<ctx::input_t *>(reinterpret_cast<uint8_t *>(__local_mem()) + LMEM_PAD);
   ctx::input_t* A_cur = smem;
@@ -74,7 +79,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint32_t bar_cur = get_local_group_id();
   const uint32_t num_bar_warps = get_num_sub_groups();
 #ifdef DXA_DOUBLE_BUFFER
-  uint32_t buf_elems = a_elems + ctx::tileK * ctx::xtileN;
+  uint32_t buf_elems = a_elems + kBLdm * ctx::xtileN;
   const uintptr_t a_tog = reinterpret_cast<uintptr_t>(smem) ^
                           reinterpret_cast<uintptr_t>(smem + buf_elems);
   const uintptr_t b_tog = reinterpret_cast<uintptr_t>(smem + a_elems) ^

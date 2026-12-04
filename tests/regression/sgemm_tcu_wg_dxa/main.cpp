@@ -340,6 +340,15 @@ int main(int argc, char *argv[]) {
   size_t sizeA = M * K;
   size_t sizeB = K * N;
   size_t sizeC = M * N;
+  // B_KMAJOR: the device holds B^T with rows of K + B_LDM_PAD elements, the
+  // pad zero, so a tile of tileK + B_LDM_PAD elements stays inside its row.
+#ifdef B_KMAJOR
+  constexpr uint32_t b_pad = B_LDM_PAD;
+#else
+  constexpr uint32_t b_pad = 0;
+#endif
+  constexpr uint32_t b_ldm = cfg::tileK + b_pad;
+  size_t sizeB_dev = (size_t)N * (K + b_pad);
 
   // Grid: one block per CTA output tile. Block: warps * NT threads.
   uint32_t grid_dim[2]  = {N / cfg::xtileN, M / cta_M};
@@ -350,9 +359,9 @@ int main(int argc, char *argv[]) {
   // dispatcher can keep resident in a 16KB LMEM, and the DXA worker runs one
   // transfer at a time, so the extra prefetch depth does not pay for it.
 #ifdef DXA_DOUBLE_BUFFER
-  uint32_t smem_size = 2 * (cta_M * cfg::tileK + cfg::tileK * cfg::xtileN) * sizeof(itype_t);
+  uint32_t smem_size = 2 * (cta_M * cfg::tileK + b_ldm * cfg::xtileN) * sizeof(itype_t);
 #else
-  uint32_t smem_size = (cta_M * cfg::tileK + cfg::tileK * cfg::xtileN) * sizeof(itype_t);
+  uint32_t smem_size = (cta_M * cfg::tileK + b_ldm * cfg::xtileN) * sizeof(itype_t);
 #endif
   smem_size += LMEM_PAD;
 
@@ -372,7 +381,7 @@ int main(int argc, char *argv[]) {
   std::cout << "allocate device memory" << std::endl;
   RT_CHECK(vx_buffer_create(device, sizeA * sizeof(itype_t), VX_MEM_READ, &A_buffer));
   RT_CHECK(vx_buffer_address(A_buffer, &kernel_arg.A_addr));
-  RT_CHECK(vx_buffer_create(device, sizeB * sizeof(itype_t), VX_MEM_READ, &B_buffer));
+  RT_CHECK(vx_buffer_create(device, sizeB_dev * sizeof(itype_t), VX_MEM_READ, &B_buffer));
   RT_CHECK(vx_buffer_address(B_buffer, &kernel_arg.B_addr));
   RT_CHECK(vx_buffer_create(device, sizeC * sizeof(otype_t), VX_MEM_WRITE, &C_buffer));
   RT_CHECK(vx_buffer_address(C_buffer, &kernel_arg.C_addr));
@@ -393,20 +402,20 @@ int main(int argc, char *argv[]) {
 
   std::cout << "upload source data" << std::endl;
   RT_CHECK(vx_enqueue_write(queue, A_buffer, 0, h_A.data(), sizeA * sizeof(itype_t), 0, nullptr, nullptr));
-  // B_KMAJOR: the device holds B^T ([N][K]); h_B stays the [K][N] operand
-  // the reference uses.
+  // B_KMAJOR: the device holds B^T ([N][K + b_pad]); h_B stays the [K][N]
+  // operand the reference uses.
 #ifdef B_KMAJOR
-  std::vector<itype_t> h_BT(sizeB);
+  std::vector<itype_t> h_BT(sizeB_dev);
   for (uint32_t k = 0; k < K; ++k) {
     for (uint32_t n = 0; n < N; ++n) {
-      h_BT[(size_t)n * K + k] = h_B[(size_t)k * N + n];
+      h_BT[(size_t)n * (K + b_pad) + k] = h_B[(size_t)k * N + n];
     }
   }
   const itype_t* b_upload = h_BT.data();
 #else
   const itype_t* b_upload = h_B.data();
 #endif
-  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, b_upload, sizeB * sizeof(itype_t), 0, nullptr, nullptr));
+  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, b_upload, sizeB_dev * sizeof(itype_t), 0, nullptr, nullptr));
 
   // Program DXA descriptors.
   // Descriptor A: fetches tileK columns x cta_M rows from A[row, k].
@@ -426,11 +435,11 @@ int main(int argc, char *argv[]) {
   //            (vx_tensor.h::b_blockmajor_idx); set_tile_geometry conveys tcN
   //            and the dense block K extent.
 #ifdef B_KMAJOR
-  // B^T[N][K]: a plain row-major copy of a [xtileN][tileK] tile.
+  // B^T[N][K + b_pad]: a plain row-major copy of a [xtileN][b_ldm] tile.
   RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
-    /*size0=*/K, /*size1=*/N,
-    /*stride0_bytes=*/K * sizeof(itype_t),
-    /*tile0=*/cfg::tileK, /*tile1=*/cfg::xtileN,
+    /*size0=*/K + b_pad, /*size1=*/N,
+    /*stride0_bytes=*/(K + b_pad) * sizeof(itype_t),
+    /*tile0=*/b_ldm, /*tile1=*/cfg::xtileN,
     /*elem_bytes=*/sizeof(itype_t)));
   RT_CHECK(vortex::dxa::set_layout(device, kDescB,
     vortex::dxa::Layout::RowMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t)));
