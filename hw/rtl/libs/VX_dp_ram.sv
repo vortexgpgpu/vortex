@@ -155,32 +155,24 @@ module VX_dp_ram #(
         end else begin : g_read_first
             assign rdata = macro_rdata;
         end
-    end else if (INIT_FILE == "" && DATAW >= 4) begin : g_cg
-        // Flip-flop rows, each behind its own clock gate; rows under 4 bits
-        // cost more in gates than they save.
-        VX_cg_ram #(
-            .DATAW    (DATAW),
-            .SIZE     (SIZE),
-            .WRENW    (WRENW),
-            .OUT_REG  (OUT_REG),
-            .RDW_MODE (RDW_MODE)
-        ) cg_ram (
-            .clk   (clk),
-            .read  (read),
-            .write (write),
-            .wren  (wren),
-            .waddr (waddr),
-            .wdata (wdata),
-            .raddr (raddr),
-            .rdata (rdata)
-        );
-        `UNUSED_VAR (reset)
-        `UNUSED_PARAM (RESET_RAM)
-        `UNUSED_PARAM (INIT_ENABLE)
-        `UNUSED_PARAM (INIT_VALUE)
     end else begin : g_no_asic
 `else
     if (1) begin : g_no_asic
+`endif
+`ifdef ASIC
+        // One clock gate for the whole flip-flop array, open only on a cycle
+        // that writes it, reads it, or resets it; the array stays a plain
+        // memory so synthesis still recognizes it.
+        wire ram_clk;
+        if (SIZE * DATAW >= 8) begin : g_ram_cg
+            VX_clockgate ram_cg (
+                .clk_in  (clk),
+                .en      (write || (OUT_REG != 0 && read) || (RESET_RAM != 0 && reset)),
+                .clk_out (ram_clk)
+            );
+        end else begin : g_ram_clk
+            assign ram_clk = clk;
+        end
 `endif
     if (OUT_REG != 0) begin : g_sync
         if (FORCE_BRAM) begin : g_bram
@@ -189,7 +181,7 @@ module VX_dp_ram #(
                     `RW_RAM_CHECK `USE_BLOCK_BRAM `RAM_ARRAY_WREN
                     `RAM_INITIALIZATION
                     reg [ADDRW-1:0] raddr_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_WREN
                         if (read) begin
                             raddr_r <= raddr;
@@ -200,7 +192,7 @@ module VX_dp_ram #(
                     `RW_RAM_CHECK `USE_BLOCK_BRAM reg [DATAW-1:0] ram [0:SIZE-1];
                     `RAM_INITIALIZATION
                     reg [ADDRW-1:0] raddr_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_ALL
                         if (read) begin
                             raddr_r <= raddr;
@@ -213,7 +205,7 @@ module VX_dp_ram #(
                     `USE_BLOCK_BRAM `RAM_ARRAY_WREN
                     `RAM_INITIALIZATION
                     reg [DATAW-1:0] rdata_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_WREN
                         if (read) begin
                             rdata_r <= ram[raddr];
@@ -224,7 +216,7 @@ module VX_dp_ram #(
                     `USE_BLOCK_BRAM reg [DATAW-1:0] ram [0:SIZE-1];
                     `RAM_INITIALIZATION
                     reg [DATAW-1:0] rdata_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_ALL
                         if (read) begin
                             rdata_r <= ram[raddr];
@@ -242,7 +234,7 @@ module VX_dp_ram #(
                     `RW_RAM_CHECK `USE_FAST_BRAM `RAM_ARRAY_WREN
                     `RAM_INITIALIZATION
                     reg [ADDRW-1:0] raddr_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_WREN
                         if (read) begin
                             raddr_r <= raddr;
@@ -253,7 +245,7 @@ module VX_dp_ram #(
                     `RW_RAM_CHECK `USE_FAST_BRAM reg [DATAW-1:0] ram [0:SIZE-1];
                     `RAM_INITIALIZATION
                     reg [ADDRW-1:0] raddr_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_ALL
                         if (read) begin
                             raddr_r <= raddr;
@@ -266,7 +258,7 @@ module VX_dp_ram #(
                     `USE_FAST_BRAM `RAM_ARRAY_WREN
                     `RAM_INITIALIZATION
                     reg [DATAW-1:0] rdata_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_WREN
                         if (read) begin
                             rdata_r <= ram[raddr];
@@ -277,7 +269,7 @@ module VX_dp_ram #(
                     `USE_FAST_BRAM reg [DATAW-1:0] ram [0:SIZE-1];
                     `RAM_INITIALIZATION
                     reg [DATAW-1:0] rdata_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_ALL
                         if (read) begin
                             rdata_r <= ram[raddr];
@@ -292,7 +284,7 @@ module VX_dp_ram #(
                     `RW_RAM_CHECK `RAM_ARRAY_WREN
                     `RAM_INITIALIZATION
                     reg [ADDRW-1:0] raddr_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_WREN
                         if (read) begin
                             raddr_r <= raddr;
@@ -303,7 +295,7 @@ module VX_dp_ram #(
                     `RW_RAM_CHECK reg [DATAW-1:0] ram [0:SIZE-1];
                     `RAM_INITIALIZATION
                     reg [ADDRW-1:0] raddr_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_ALL
                         if (read) begin
                             raddr_r <= raddr;
@@ -316,7 +308,7 @@ module VX_dp_ram #(
                     `RAM_ARRAY_WREN
                     `RAM_INITIALIZATION
                     reg [DATAW-1:0] rdata_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_WREN
                         if (read) begin
                             rdata_r <= ram[raddr];
@@ -327,7 +319,7 @@ module VX_dp_ram #(
                     reg [DATAW-1:0] ram [0:SIZE-1];
                     `RAM_INITIALIZATION
                     reg [DATAW-1:0] rdata_r;
-                    always @(posedge clk) begin
+                    always @(posedge `GATED_CLK(clk, ram_clk)) begin
                         `RAM_WRITE_ALL
                         if (read) begin
                             rdata_r <= ram[raddr];
@@ -343,14 +335,14 @@ module VX_dp_ram #(
             if (WRENW != 1) begin : g_wren
                 `RW_RAM_CHECK `RAM_ARRAY_WREN
                 `RAM_INITIALIZATION
-                always @(posedge clk) begin
+                always @(posedge `GATED_CLK(clk, ram_clk)) begin
                     `RAM_WRITE_WREN
                 end
                 assign rdata = ram[raddr];
             end else begin : g_no_wren
                 `RW_RAM_CHECK reg [DATAW-1:0] ram [0:SIZE-1];
                 `RAM_INITIALIZATION
-                always @(posedge clk) begin
+                always @(posedge `GATED_CLK(clk, ram_clk)) begin
                     `RAM_WRITE_ALL
                 end
                 assign rdata = ram[raddr];
@@ -359,14 +351,14 @@ module VX_dp_ram #(
             if (WRENW != 1) begin : g_wren
                 `NO_RW_RAM_CHECK `RAM_ARRAY_WREN
                 `RAM_INITIALIZATION
-                always @(posedge clk) begin
+                always @(posedge `GATED_CLK(clk, ram_clk)) begin
                     `RAM_WRITE_WREN
                 end
                 assign rdata = ram[raddr];
             end else begin : g_no_wren
                 `NO_RW_RAM_CHECK reg [DATAW-1:0] ram [0:SIZE-1];
                 `RAM_INITIALIZATION
-                always @(posedge clk) begin
+                always @(posedge `GATED_CLK(clk, ram_clk)) begin
                     `RAM_WRITE_ALL
                 end
                 assign rdata = ram[raddr];
