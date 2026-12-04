@@ -148,7 +148,10 @@ module VX_pending_size #(
                 wire is_empty_n = (used_r == ADDRW'(1));
                 wire is_full_n  = (used_r == ADDRW'(SIZE-1));
 
-                wire [1:0] delta = {~incr & decr, incr ^ decr};
+                // The count's next values come from the register alone, so the
+                // late incr and decr only select one: no carry chain after them.
+                wire [ADDRW-1:0] used_inc = used_r + ADDRW'(1);
+                wire [ADDRW-1:0] used_dec = used_r - ADDRW'(1);
 
                 always @(posedge clk) begin
                     if (reset) begin
@@ -163,13 +166,14 @@ module VX_pending_size #(
                                 empty_r <= 0;
                                 if (is_full_n)
                                     full_r <= 1;
+                                used_r <= used_inc;
                             end
                         end else if (decr) begin
                             full_r <= 0;
                             if (is_empty_n)
                                 empty_r <= 1;
+                            used_r <= used_dec;
                         end
-                        used_r <= $signed(used_r) + ADDRW'($signed(delta));
                     end
                 end
 
