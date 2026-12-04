@@ -1,34 +1,34 @@
 {
   "raytracing:perf_gate-rt_raycast-mc:rtlsim": {
     "32": {
-      "cycles": 76398,
+      "cycles": 75902,
       "instrs": 40823
     },
     "app": "rt_raycast",
     "args": "",
-    "config_hash": "5890229c4cfb0f70",
+    "config_hash": "c1316110e7960098",
     "configs": "-DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_L2_ENABLE",
     "driver": "rtlsim"
   },
   "raytracing:perf_gate-rt_raycast-nt16:rtlsim": {
     "32": {
-      "cycles": 51640,
+      "cycles": 51487,
       "instrs": 11815
     },
     "app": "rt_raycast",
     "args": "",
-    "config_hash": "8e711be399e5a018",
+    "config_hash": "6cdc58cfcc94440a",
     "configs": "-DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_THREADS=16",
     "driver": "rtlsim"
   },
   "raytracing:perf_gate-rt_raycast-nt4:rtlsim": {
     "32": {
-      "cycles": 150258,
+      "cycles": 149916,
       "instrs": 40807
     },
     "app": "rt_raycast",
     "args": "",
-    "config_hash": "6699102628f13e70",
+    "config_hash": "e05fe1c60ea734e3",
     "configs": "-DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_THREADS=4",
     "driver": "rtlsim"
   }
