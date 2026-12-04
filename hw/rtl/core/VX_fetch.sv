@@ -66,23 +66,10 @@ module VX_fetch import VX_gpu_pkg::*; #(
     wire [NCTA_WIDTH-1:0]   rsp_cta_id;
 
     wire icache_req_fire = icache_req_valid && icache_req_ready;
-    // a fetch for a warp, not a prefetch
-    wire dmd_req_valid;
-    wire dmd_req_fire;
-`ifndef PERF_ENABLE
-    `UNUSED_VAR (dmd_req_valid)
-`endif
 
     assign req_tag = sched_wid;
 
-    wire rsp_pf;
-    if (ICACHE_PF_LINES != 0) begin : g_rsp_pf
-        assign {rsp_uuid, rsp_pf, rsp_tag} = icache_bus_if.rsp_data.tag;
-    end else begin : g_rsp
-        assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
-        assign rsp_pf = 1'b0;
-        `UNUSED_VAR (rsp_pf)
-    end
+    assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
 
     VX_dp_ram #(
         .DATAW (PC_BITS + `VX_CFG_NUM_THREADS + NCTA_WIDTH),
@@ -93,7 +80,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
         .clk   (clk),
         .reset (reset),
         .read  (1'b1),
-        .write (dmd_req_fire),
+        .write (icache_req_fire),
         .wren  (1'b1),
         .waddr (req_tag),
         .wdata ({schedule_if.data.PC, schedule_if.data.tmask, schedule_if.data.cta_id}),
@@ -108,10 +95,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
     // ------------------------------------------------------------------------
     // RVC path: VX_decompressor + follow-up request mux
     // ------------------------------------------------------------------------
-
-    `STATIC_ASSERT (ICACHE_PF_LINES == 0, ("ICACHE_PF_LINES requires the C extension off"))
-    assign dmd_req_valid = icache_req_valid;
-    assign dmd_req_fire  = icache_req_fire;
 
     wire [PC_BITS-1:0]      icache_req_PC;
     wire [`VX_CFG_NUM_THREADS-1:0] icache_req_tmask;
@@ -218,60 +201,22 @@ module VX_fetch import VX_gpu_pkg::*; #(
     // Direct path (no RVC): scheduler PC → icache request → fetch_if.
     // ------------------------------------------------------------------------
 
-    wire [ICACHE_ADDR_WIDTH-1:0] dmd_req_addr = schedule_if.data.PC[`CLOG2(ICACHE_WORD_SIZE)-(`VX_CFG_XLEN-PC_BITS) +: ICACHE_ADDR_WIDTH];
+    assign icache_req_valid = schedule_if.valid;
+    assign icache_req_addr  = schedule_if.data.PC[2-(`VX_CFG_XLEN-PC_BITS) +: ICACHE_ADDR_WIDTH];
     assign icache_req_wid   = sched_wid;
     assign icache_req_uuid  = schedule_if.data.uuid;
+    assign icache_req_tag   = {icache_req_uuid, icache_req_wid};
     assign schedule_if.ibuf_pop = fetch_if.ibuf_pop;
     assign schedule_if.ready = icache_req_ready;
 
-    if (ICACHE_PF_LINES != 0) begin : g_prefetch
-    `ifndef VX_CFG_ICACHE_ENABLE
-        `STATIC_ASSERT (0, ("ICACHE_PF_LINES requires the icache"))
-    `endif
-        // a prefetch takes the port in a cycle without a fetch; its response,
-        // marked in its tag, only fills the cache
-        wire pf_valid;
-        wire [ICACHE_ADDR_WIDTH-1:0] pf_addr;
-
-        VX_fetch_prefetch #(
-            .LINES (ICACHE_PF_LINES)
-        ) prefetch (
-            .clk      (clk),
-            .reset    (reset),
-            .dmd_fire (dmd_req_fire),
-            .dmd_addr (dmd_req_addr),
-            .pf_valid (pf_valid),
-            .pf_addr  (pf_addr),
-            .pf_ready (icache_req_ready && ~schedule_if.valid),
-            .pf_rsp   (icache_bus_if.rsp_valid && rsp_pf)
-        );
-
-        assign icache_req_valid = schedule_if.valid || pf_valid;
-        assign icache_req_addr  = schedule_if.valid ? dmd_req_addr : pf_addr;
-        assign icache_req_tag   = {icache_req_uuid, ~schedule_if.valid, icache_req_wid};
-        assign dmd_req_valid    = schedule_if.valid;
-        assign dmd_req_fire     = schedule_if.valid && icache_req_ready;
-        `UNUSED_VAR (icache_req_fire)
-
-        assign fetch_if.valid          = icache_bus_if.rsp_valid && ~rsp_pf;
-        assign icache_bus_if.rsp_ready = fetch_if.ready || rsp_pf;
-    end else begin : g_no_prefetch
-        assign icache_req_valid = schedule_if.valid;
-        assign icache_req_addr  = dmd_req_addr;
-        assign icache_req_tag   = {icache_req_uuid, icache_req_wid};
-        assign dmd_req_valid    = icache_req_valid;
-        assign dmd_req_fire     = icache_req_fire;
-
-        assign fetch_if.valid          = icache_bus_if.rsp_valid;
-        assign icache_bus_if.rsp_ready = fetch_if.ready;
-    end
-
+    assign fetch_if.valid       = icache_bus_if.rsp_valid;
     assign fetch_if.data.tmask  = rsp_tmask;
     assign fetch_if.data.wid    = NW_WIDTH'(rsp_tag);
     assign fetch_if.data.cta_id = rsp_cta_id;
     assign fetch_if.data.PC     = rsp_PC;
     assign fetch_if.data.instr  = icache_bus_if.rsp_data.data;
     assign fetch_if.data.uuid   = rsp_uuid;
+    assign icache_bus_if.rsp_ready = fetch_if.ready;
 `endif
 
     // ------------------------------------------------------------------------
@@ -301,7 +246,7 @@ module VX_fetch import VX_gpu_pkg::*; #(
 `ifdef PERF_ENABLE
     reg [PERF_CTR_BITS-1:0] perf_fetch_stalls;
 
-    wire icache_req_stall = dmd_req_valid && ~icache_req_ready;
+    wire icache_req_stall = icache_req_valid && ~icache_req_ready;
 
     always @(posedge clk) begin
         if (reset) begin

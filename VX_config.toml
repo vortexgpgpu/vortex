@@ -62,12 +62,6 @@ VX_CFG_NUM_BARRIERS = 8
 VX_CFG_MAX_BAR_EVENTS = 32
 
 VX_CFG_IBUF_SIZE = 4
-# Instructions one icache fetch returns (1, 2, 4, 8 or 16, at most a line): the
-# aligned group of FETCH_BLOCK words holding the PC. Decode takes them one per
-# cycle while the warp stays suspended, and releases the warp after the last
-# one, at a stalling instruction, or when the warp's ibuffer is full. Above 1 the
-# icache word widens to 4 * FETCH_BLOCK bytes. Requires the C extension off.
-VX_CFG_FETCH_BLOCK = 1
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
 # A power of two: a warp's issue slice is the low bits of its id.
 VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
@@ -281,11 +275,6 @@ VX_CFG_ICACHE_NUM_BANKS = "expr: pow(2, clog2($VX_CFG_FETCH_WIDTH))"
 # Merge same-line fetches from the core's slices in the same cycle into one
 # bank access; the response goes to every merged slice, each with its word.
 VX_CFG_ICACHE_READ_MERGE = 1
-# Next-line instruction prefetch: each fetch slice keeps the PF_LINES lines
-# after its last demand fetch requested, within the fetch's 4 KB page, on its
-# own icache port in cycles without a demand fetch. 0 = off. Requires the C
-# extension off.
-VX_CFG_ICACHE_PF_LINES = 0
 VX_CFG_ICACHE_LATENCY = "expr: 2 + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
 
 VX_CFG_DCACHE_SIZE = 16384
