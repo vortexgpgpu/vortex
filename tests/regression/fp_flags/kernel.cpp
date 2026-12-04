@@ -124,6 +124,34 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     dst[i].fflags = (uint32_t)f3;
     return;
   }
+  case FF_OP_FRM_WAR: {
+    // A divider slower than the warp's issue (the D-enabled one) backs the
+    // divides up in the FPU, so the dynamic-rounding fadd still waits at its
+    // input when the younger csrwi frm executes. The fadd must round with the
+    // frm in effect when it issued (RNE), not RTZ. The result is read before
+    // frm is restored, so a late restore cannot mask a late read.
+    float one = mv_w_x(0x3f800000);   // 1.0f
+    float three = mv_w_x(0x40400000); // 3.0f
+    float frac = mv_w_x(0x33c00000);  // 1.5 * 2^-24: RNE rounds up, RTZ down
+    float q0, q1, q2, q3, q4, q5, r;
+    long bits = 0;
+    __asm__ volatile(
+        "csrwi frm, 0\n\t"
+        "fdiv.s %0, %8, %9, rne\n\t"
+        "fdiv.s %1, %8, %9, rne\n\t"
+        "fdiv.s %2, %8, %9, rne\n\t"
+        "fdiv.s %3, %8, %9, rne\n\t"
+        "fdiv.s %4, %8, %9, rne\n\t"
+        "fdiv.s %5, %8, %9, rne\n\t"
+        "fadd.s %6, %8, %10, dyn\n\t"
+        "csrwi frm, 1\n\t"
+        "fmv.x.w %7, %6\n\t"
+        "csrwi frm, 0\n\t"
+        : "=&f"(q0), "=&f"(q1), "=&f"(q2), "=&f"(q3), "=&f"(q4), "=&f"(q5), "=&f"(r), "=&r"(bits)
+        : "f"(one), "f"(three), "f"(frac));
+    (void)q0; (void)q1; (void)q2; (void)q3; (void)q4; (void)q5;
+    res = (uint32_t)bits;
+  } break;
 #if __riscv_xlen == 64
   default: {
     double da = mv_d_x(src[i].a);

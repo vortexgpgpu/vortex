@@ -939,7 +939,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
           fcsr_wr |= Instr::FCSR_FFLAGS;
         }
         if (imm12 == VX_CSR_FRM || imm12 == VX_CSR_FCSR) {
-          fcsr_rd |= Instr::FCSR_FRM;
+          // A frm write waits for the older FP ops, which read frm when the
+          // FPU takes them, not at issue.
+          fcsr_rd |= Instr::FCSR_FRM | (csr_write ? Instr::FCSR_FFLAGS_ACC : 0);
           fcsr_wr |= Instr::FCSR_FRM;
         }
         if (imm12 == VX_CSR_MSTATUS || imm12 == VX_CSR_MTVEC || imm12 == VX_CSR_MEPC

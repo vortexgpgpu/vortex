@@ -619,7 +619,9 @@ module VX_decode import
                     op_args.csr.use_imm = funct3[2];
                     op_args.csr.imm5 = rs1;
                     rd_xregs[XREG_0] = is_csr_fcsr || is_csr_fflags;
-                    rd_xregs[XREG_FFLAGS_ACC] = is_csr_fcsr || is_csr_fflags;
+                    // A frm write waits for the older FP ops, which read frm at
+                    // the FPU input, not at issue.
+                    rd_xregs[XREG_FFLAGS_ACC] = is_csr_fcsr || is_csr_fflags || (csr_write && is_csr_frm);
                     rd_xregs[XREG_1]    = is_csr_fcsr || is_csr_frm;
                     wr_xregs[XREG_0] = csr_write && (is_csr_fcsr || is_csr_fflags);
                     wr_xregs[XREG_1]    = csr_write && (is_csr_fcsr || is_csr_frm);
