@@ -64,6 +64,13 @@
 #define REFILL 0
 #endif
 
+// Compute-only timing probe: no DXA loads and no stage barriers, so the
+// WGMMAs run on whatever shared memory holds (the WG_ARRIVE, commit and wait
+// sequence is kept). The result is not checked.
+#ifndef NOLOAD
+#define NOLOAD 0
+#endif
+
 // Completion probe (async): read the last accumulator register right after the
 // final WG_WAIT and again after the C store; a mismatch writes NaN to the
 // warp's first C element.

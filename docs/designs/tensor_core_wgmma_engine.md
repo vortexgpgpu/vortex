@@ -522,10 +522,16 @@ turn, a second `WG_ARRIVE` before the turn, an op from a parked warp, and a
 A warpgroup is the issue-width warps `wid >> log2(ISSUE_WIDTH)`, and the CTA
 dispatcher places a CTA's warps on the lowest free warps without aligning
 them to warpgroups. A CTA that launches while another CTA still runs on the
-core can therefore share a warpgroup with it. Its warps would then wait on
-another CTA's `WG_ARRIVE`, which hangs once that CTA has finished. When more
-than one CTA fits on a core, an async kernel's grid must run in one wave
-(persistent CTAs); `sgemm_tcu_wg_async` checks this on the host.
+core can therefore share a warpgroup with it, and its warps need not sit on
+distinct issue slices. Its warps would then wait on another CTA's
+`WG_ARRIVE`, which hangs once that CTA has finished. When a core has the warps
+and an LMEM slot for a CTA beside a running one, an async kernel's grid must
+run in one wave (persistent CTAs), counting residency by both warps and LMEM
+slots; `sgemm_tcu_wg_async` checks this on the host.
+
+`sgemm_tcu_wg_async` with `NOLOAD=1` is a compute-only timing probe: no DXA
+loads and no stage barriers, the `WG_ARRIVE`, WGMMA and `WG_WAIT` sequence
+unchanged, and the result unchecked.
 
 Forward progress (V-FP-1):
 

@@ -9,9 +9,11 @@
 namespace vt = vortex::tensor;
 using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, WGMMA_NRC, vt::ldst_matrix_enabled>;
 
+#if !NOLOAD
 // DXA descriptor slots (programmed by the host).
 constexpr uint32_t kDescA = 0;
 constexpr uint32_t kDescB = 1;
+#endif
 
 constexpr uint32_t BK = KSUB * ctx::tileK; // K per stage
 
@@ -29,6 +31,7 @@ static_assert(STAGES >= 1 && 1 + 2 * STAGES <= VX_CFG_NUM_BARRIERS, "STAGES exce
 static_assert(!ASYNC || (WAITN >= 0 && WAITN < STAGES), "WAITN must leave a stage to refill");
 static_assert(!EPI_RP1 || ASYNC, "EPI_RP1 probes the async epilogue");
 static_assert(!REFILL || ASYNC, "REFILL probes the async WG_WAIT");
+static_assert(!NOLOAD || !REFILL, "REFILL needs the stage ring");
 
 // Stage s: A [cta_M x BK] row-major, then B [BK x xtileN] block-major (KSUB
 // tileK-slabs back to back).
@@ -103,6 +106,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const bool is_dxa_warp = (get_sub_group_id() == 0);
   auto full_id = [=](uint32_t s) { return ((kBarFull + s) << 8) | slot; };
   auto empty_id = [=](uint32_t s) { return ((kBarEmpty + s) << 8) | slot; };
+#if NOLOAD
+  (void)full_id;
+#endif
 
   // Output tiles: this CTA's own (one per CTA), or, persistent, cta_lin,
   // cta_lin + ncta, ... The ring step g runs on across tiles: tile g / psteps,
@@ -123,6 +129,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   auto tile_of = [=](uint32_t g) { return cta_lin + (g / psteps) * ncta; };
 
   auto load = [&](uint32_t g) {
+#if NOLOAD
+    (void)g;
+#else
     const uint32_t s = g % STAGES;
     const uint32_t t = tile_of(g);
     const uint32_t trow = (t / tiles_x) * cta_M;
@@ -131,6 +140,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     vx_barrier_expect_tx(full_id(s), 2);
     vx_dxa_issue_2d_wg(kDescA, full_id(s), L.A(s), k, trow);
     vx_dxa_issue_2d_wg(kDescB, full_id(s), L.B(s), tcol, k);
+#endif
   };
 
 #if REFILL
@@ -159,7 +169,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 
   for (uint32_t g = 0; g < G; ++g) {
     const uint32_t s = g % STAGES;
+#if !NOLOAD
     vx_barrier(full_id(s), nwb); // stage g landed
+#endif
 #if REFILL
     if (late_warp) {
       *late_rank = warp_rank;
@@ -186,14 +198,14 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       vx_fence(); // before the stage's reload
     }
 #endif
-    if (g >= WAITN && r + STAGES < G) {
+    if (!NOLOAD && g >= WAITN && r + STAGES < G) {
       vx_barrier(empty_id(r % STAGES), nwb);
       if (is_dxa_warp) {
         load(r + STAGES);
       }
     }
 #else
-    if (g + STAGES < G) {
+    if (!NOLOAD && g + STAGES < G) {
       vx_barrier(empty_id(s), nwb); // every warp done reading stage g
       if (is_dxa_warp) {
         load(g + STAGES);

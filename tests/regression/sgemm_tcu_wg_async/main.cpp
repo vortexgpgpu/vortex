@@ -367,20 +367,6 @@ int main(int argc, char *argv[]) {
     grid_dim[1] = 1;
   }
 #endif
-#if ASYNC
-  // The CTA dispatcher places a CTA's warps on the lowest free warps, so a CTA
-  // launched while another CTA still runs on the core can share a warpgroup
-  // with it, and async WGMMA needs each warpgroup's warps in one CTA. When more
-  // than one CTA fits on a core, the grid must run in one wave (PERSIST).
-  {
-    uint32_t resident = (uint32_t)(num_warps / warps) * (uint32_t)num_cores;
-    if (num_warps > warps && grid_dim[0] * grid_dim[1] > resident) {
-      std::cout << "Error: async WGMMA grid (" << grid_dim[0] * grid_dim[1]
-                << " CTAs) exceeds one wave (" << resident << " CTAs); use PERSIST" << std::endl;
-      return -1;
-    }
-  }
-#endif
   uint32_t block_dim[2] = {warps * (uint32_t)NT, 1};
 
   // SMEM: STAGES x {A [cta_M x BK], B [BK x tileN]}.
@@ -388,6 +374,27 @@ int main(int argc, char *argv[]) {
 #if REFILL
   // and the refill probe's late-warp rank per warpgroup of the core
   smem_size += (uint32_t)num_warps * sizeof(uint32_t);
+#endif
+
+#if ASYNC
+  // The CTA dispatcher places a CTA's warps on the lowest free warps, so a CTA
+  // launched while another CTA still runs on the core can share a warpgroup
+  // with it, and async WGMMA needs each warpgroup's warps in one CTA. A CTA
+  // launches beside a running one when the core has warps and an LMEM slot to
+  // spare; then the grid must run in one wave (PERSIST).
+  {
+    uint64_t lmem_size;
+    RT_CHECK(vx_device_query(device, VX_CAPS_LOCAL_MEM_SIZE, &lmem_size));
+    const uint32_t slot_bytes = (smem_size + 255) & ~255u; // LMEM slots are row aligned
+    const uint32_t slots = (uint32_t)(lmem_size / slot_bytes);
+    const uint32_t resident = std::min<uint32_t>(slots, (uint32_t)(num_warps / warps));
+    const uint32_t wave = resident * (uint32_t)num_cores;
+    if (slots > 1 && num_warps > warps && grid_dim[0] * grid_dim[1] > wave) {
+      std::cout << "Error: async WGMMA grid (" << grid_dim[0] * grid_dim[1]
+                << " CTAs) exceeds one wave (" << wave << " CTAs); use PERSIST" << std::endl;
+      return -1;
+    }
+  }
 #endif
 
   std::cout << "input type: " << vt::ITYPE::name << ", output type: " << vt::OTYPE::name << std::endl;
@@ -498,7 +505,9 @@ int main(int argc, char *argv[]) {
 
   std::cout << "verify result" << std::endl;
   int errors = 0;
-  {
+  if (NOLOAD) {
+    std::cout << "NOLOAD: timing only, result not checked" << std::endl;
+  } else {
     std::vector<otype_t> h_ref(sizeC);
     matmul_cpu(h_ref.data(), h_A.data(), h_B.data(), M, N, K);
     for (uint32_t i = 0; i < h_ref.size(); ++i) {
