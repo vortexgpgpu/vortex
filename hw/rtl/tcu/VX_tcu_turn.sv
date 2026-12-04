@@ -19,7 +19,10 @@
 // blocks' VX_tcu_ctl inputs).
 //
 // Turn: a warpgroup whose warps have all accepted their WG_ARRIVE at their
-// blocks is granted the turn, round-robin; the grant releases its warps
+// blocks is granted the turn, ping-pong: the owner CTA's warpgroups first,
+// round-robin, else any CTA's; a CTA granted 2 turns in a row while the owner
+// had none ready becomes the owner (the first grant sets it). The grant
+// releases its warps
 // (VX_tcu_ctl) and starts the tile buffers' fetch of the batch's first A and B
 // tiles from the WG_ARRIVE descriptors. The turn ends once every block has
 // accepted the first uop of the turn's commit WGMMA, or a WG_COMMIT of the
@@ -35,8 +38,10 @@
 //
 // Forward progress (V-FP-1): a grant waits only on arrivals and on the
 // current turn's commit WGMMA, whose warps are already released; a block
-// accepts a turn's uops without waiting on later turns. Stress: 2 CTAs x 2
-// warpgroups, sgemm_tcu_wg_async PERSIST.
+// accepts a turn's uops without waiting on later turns. Ping-pong passes a
+// fully arrived warpgroup over only for the owner CTA's fully arrived
+// warpgroups, whose turns end without it. Stress: 2 CTAs x 2 warpgroups,
+// sgemm_tcu_wg_async PERSIST.
 module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter         BLOCK_SIZE  = `VX_CFG_NUM_TCU_BLOCKS
@@ -121,13 +126,24 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [G-1:0]           grant_onehot;
     wire                   grant_valid;
 
+    // Ping-pong turn policy over the fully arrived warpgroups.
+    reg                   owner_valid_r;
+    reg [NCTA_WIDTH-1:0]  owner_r;
+    reg                   owner_miss_r; // the last grant went past the owner
+    wire [G-1:0] ready_wg = full_arrived & {G{~turn_valid_r}};
+    wire [G-1:0] owner_wg;
+    for (genvar g = 0; g < G; ++g) begin : g_owner
+        assign owner_wg[g] = ready_wg[g] && owner_valid_r && (cta_r[g] == owner_r);
+    end
+    wire owner_hit = (| owner_wg);
+
     VX_generic_arbiter #(
         .NUM_REQS (G),
         .TYPE     ("R")
     ) grant_arb (
         .clk          (clk),
         .reset        (reset),
-        .requests     (full_arrived & {G{~turn_valid_r}}),
+        .requests     (owner_hit ? owner_wg : ready_wg),
         .grant_index  (grant_idx),
         .grant_onehot (grant_onehot),
         .grant_valid  (grant_valid),
@@ -138,6 +154,25 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     reg                   grant_r;
     reg [ISSUE_WIS_W-1:0] grant_wg_r;
+
+    always @(posedge clk) begin
+        if (reset) begin
+            owner_valid_r <= 1'b0;
+            owner_miss_r  <= 1'b0;
+        end else if (grant_valid) begin
+            if (owner_hit) begin
+                owner_miss_r <= 1'b0;
+            end else if (~owner_valid_r || owner_miss_r) begin
+                owner_valid_r <= 1'b1;
+                owner_miss_r  <= 1'b0;
+            end else begin
+                owner_miss_r  <= 1'b1;
+            end
+        end
+        if (grant_valid && ~owner_hit && (~owner_valid_r || owner_miss_r)) begin
+            owner_r <= cta_r[grant_idx];
+        end
+    end
 
     always @(posedge clk) begin
         if (reset) begin
@@ -255,6 +290,9 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // -----------------------------------------------------------------------
     // Order invariant checks
     // -----------------------------------------------------------------------
+    `RUNTIME_ASSERT (~(grant_valid && ~full_arrived[grant_idx]),
+        ("%t: *** %s: turn granted to warpgroup %0d before all its warps arrived", $time, INSTANCE_ID, grant_idx))
+
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_asserts
         // every async WGMMA starts inside its warpgroup's turn, before the
         // turn's end at this block
