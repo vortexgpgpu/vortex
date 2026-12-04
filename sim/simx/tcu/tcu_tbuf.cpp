@@ -14,9 +14,12 @@
 #include "tcu_tbuf.h"
 #include "constants.h"
 #include "debug.h"
-#include <unordered_map>
-#include <deque>
+#include "mem_block_pool.h"
 #include <array>
+#include <cassert>
+#include <cstring>
+#include <deque>
+#include <unordered_map>
 
 using namespace vortex;
 
@@ -34,6 +37,9 @@ constexpr uint32_t kBOffset    = VX_CFG_NUM_TCU_BLOCKS;
 struct Buffer {
   std::deque<TcuTbuf::LmemRead> pending_;
   std::unordered_map<uint32_t, uint64_t> inflight_;   // tag → line
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  std::unordered_map<uint32_t, std::vector<uint64_t>> gather_segs_; // tag → segments
+#endif
   std::unordered_map<uint64_t, std::shared_ptr<mem_block_t>> lines_;
   bool     rsp_seen_ = false;   // a response arrived this cycle
   uint32_t next_tag_ = 0;
@@ -62,6 +68,9 @@ struct Buffer {
   void invalidate() {
     pending_.clear();
     inflight_.clear();
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    gather_segs_.clear();
+#endif
     lines_.clear();
   }
 
@@ -126,7 +135,25 @@ public:
         auto& b = bufs_.at(source);
         auto it = b.inflight_.find(unpack_sub_tag(r.tag));
         if (it != b.inflight_.end()) {
-          if (r.data) {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+          auto git = b.gather_segs_.find(unpack_sub_tag(r.tag));
+          if (git != b.gather_segs_.end()) {
+            // each segment's bytes go to its line; the rest of the line is
+            // never read
+            for (uint32_t i = 0; r.data && i < git->second.size(); ++i) {
+              uint64_t seg = git->second.at(i);
+              auto &line = b.lines_[seg & kLineMask];
+              if (!line) {
+                line = make_mem_block();
+              }
+              std::memcpy(line->data() + (seg & (VX_CFG_MEM_BLOCK_SIZE - 1)),
+                          r.data->data() + LocalMem::GATHER_SEG_BYTES * i,
+                          LocalMem::GATHER_SEG_BYTES);
+            }
+            b.gather_segs_.erase(git);
+          } else
+#endif
+              if (r.data) {
             b.lines_[it->second] = r.data;
           }
           b.inflight_.erase(it);
@@ -165,6 +192,12 @@ public:
 private:
   void issue(uint32_t source, Buffer& b) {
     auto& lines = b.pending_.front();
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    if (lines.gather) {
+      this->issue_gather(source, b);
+      return;
+    }
+#endif
     uint32_t n = std::min<uint32_t>(lines.size(), LMEM_PORTS);
     for (uint32_t p = 0; p < n; ++p) {
       if (simobject_->lmem_req_out.at(p).full()) {
@@ -193,6 +226,44 @@ private:
     }
     ++b.reads_;
   }
+
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // A gather read: its segments go on the channels in order,
+  // GATHER_SEGS_PER_PORT to a channel, all in one access.
+  void issue_gather(uint32_t source, Buffer &b) {
+    constexpr uint32_t kPer = LocalMem::GATHER_SEGS_PER_PORT;
+    auto &segs = b.pending_.front();
+    assert(!segs.empty() && segs.size() <= LMEM_PORTS * kPer);
+    uint32_t ports = (segs.size() + kPer - 1) / kPer;
+    for (uint32_t p = 0; p < ports; ++p) {
+      if (simobject_->lmem_req_out.at(p).full()) {
+        return;
+      }
+    }
+    for (uint32_t p = 0; p < ports; ++p) {
+      uint32_t first = p * kPer;
+      uint32_t count = std::min<uint32_t>(kPer, segs.size() - first);
+      auto addrs = make_mem_block();
+      std::vector<uint64_t> list(segs.begin() + first, segs.begin() + first + count);
+      for (uint32_t i = 0; i < count; ++i) {
+        std::memcpy(addrs->data() + 8 * i, &list.at(i), sizeof(uint64_t));
+      }
+      uint32_t sub_tag = (b.next_tag_++) & kSubTagMask;
+      MemReq m(MemOp::LD, list.front(), addrs, /*byteen*/ count,
+               pack_tag(source, sub_tag), /*hart_id*/ 0, /*uuid*/ 0);
+      m.flags.local = 1;
+      m.flags.gather = 1;
+      simobject_->lmem_req_out.at(p).send(m, 1);
+      b.inflight_[sub_tag] = list.front() & kLineMask;
+      b.gather_segs_[sub_tag] = std::move(list);
+    }
+    DT(3, simobject_->name() << " " << this->buf_name(source)
+                             << ": gather_req addr=0x" << std::hex << segs.front() << std::dec
+                             << ", segments=" << segs.size());
+    b.pending_.pop_front();
+    ++b.reads_;
+  }
+#endif
 
   std::string buf_name(uint32_t source) const {
     return (source == kBOffset) ? std::string("bbuf")

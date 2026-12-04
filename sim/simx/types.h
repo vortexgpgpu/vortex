@@ -500,6 +500,11 @@ struct MemFlags {
       uint32_t dxa_notify_done   : 1;   // bit 10
       uint32_t dxa_notify_bar_id : 16;  // bits 11..26
     #endif
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+      // A TCU gather row read (LocalMem::gather_read): the request carries
+      // its 16-byte segment addresses, the response their data.
+      uint32_t gather : 1;
+#endif
     };
   };
 

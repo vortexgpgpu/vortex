@@ -344,6 +344,45 @@ rule once: SimX aborts on a descriptor that breaks it rather than read the
 exact address the hardware cannot, and `wgmma_sync` asserts it in debug
 kernel builds.
 
+**Shared-memory swizzle — `VX_CFG_TCU_SWIZZLE_ENABLE`.** A row-major slab
+with a 128-byte row stride puts the K-slice of rows `r` and `r + 1` in the
+same banks, so the buffers above read one row per access: 16 reads for an A
+stripe at NT=16 and `tcN` reads for a K-major B block. The knob adds Hopper's
+128-byte swizzle as a layout contract between the producer and the TCU:
+
+| bits (knob on) | field |
+|---|---|
+| `[17:0]` | byte offset of the slab |
+| `[29:18]` | row stride in 4-byte words (12 bits, rows up to 16 KB apart) |
+| `[31:30]` | swizzle mode, `tensor_cfg.h` `smem_swizzle_mode`: 0 none, 3 the 128-byte mode |
+
+- **The layout.** The 16-byte chunk at LMEM byte address `a` holds the
+  chunk that `a ^ (((a >> 7) & 7) << 4)` names (`smem_swizzle`): a 128-byte
+  row's chunk `c` sits at `c ^ row[2:0]`. It is a function of the LMEM
+  address, so a descriptor may point inside a slab (a K step), and every CTA
+  slot starts on the same 1 KB phase (`LMEM_SLOT_ALIGN`, `lmem_slot_align()`).
+- **The producer.** DXA writes the layout: a row-major transfer whose meta
+  `SWIZZLE` field is 3 permutes the 16-byte chunks of each 128-byte beat by
+  the beat's LMEM row (`VX_dxa_smem_wr`). A kernel may also store the layout
+  itself.
+- **The gather.** A swizzled dense row-major operand whose rows are one LMEM
+  row apart and whose K-slice is one chunk (`fedpK` = 4 words) has 8
+  consecutive rows' slices in 8 different chunk columns. The A buffer reads
+  them with one **gather read**: a row read on the TCU's LMEM read port
+  (`dma_rd_if`) with byte enables set, whose data carries one row address per
+  bank (`VX_lmem_unit`). The bank holding chunk `p` reads row
+  `R + ((p ^ c0) − R)[2:0]`, where `R` is the read's first row and `c0` the
+  slice's unswizzled chunk. An A stripe takes `M_STEPS·tcM / 8` reads (2 at
+  NT=16), and a K-major B block its `tcN` rows in one.
+- **Otherwise** a swizzled operand (FEDP2K's 32-byte slice, another stride)
+  is read one row per access, and the buffer unswizzles the chunks of each
+  row. An unswizzled descriptor is read as before.
+- **Limits.** The knob needs a 128-byte LMEM bank row (NT=16 at XLEN 64,
+  NT=32 at XLEN 32; static asserts in the A buffer and the DXA writer). Only
+  the 128-byte mode of a dense row-major operand (K-major for B) is
+  implemented; the buffers, DXA and SimX assert anything else. Sync and async
+  WGMMA both use it.
+
 ### 6.2 A buffer — `VX_tcu_abuf`
 
 One per block. It holds one **k-stripe**: the `M_STEPS` A blocks of the
@@ -659,6 +698,7 @@ waited on tile-buffer data), `TCU_TBUF_CACHE_HITS` (0xB04, B rows reused),
 | `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, the tile buffers, the lockstep gate |
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K`, one K step |
 | `VX_CFG_TCU_ASYNC_ENABLE` | false | async WGMMA, `WG_COMMIT`, `WG_WAIT`, `WG_ARRIVE` (§6.6); needs `TCU_WGMMA_ENABLE` |
+| `VX_CFG_TCU_SWIZZLE_ENABLE` | false | the 128-byte shared-memory swizzle: descriptor mode field, DXA swizzled writes, gather reads (§6.1); 1 KB CTA slots; needs `TCU_WGMMA_ENABLE` and a 128-byte LMEM bank row |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op; the grid holds `TC_M × TC_N / R` FEDPs (§5.3). A power of two dividing `NUM_THREADS` |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
 | `VX_CFG_TCU_DSM_ENABLE` | false | dynamic sparsity mask |
@@ -684,7 +724,7 @@ constant on both sides.
 |---|---|
 | `wmma_context`, `wgmma_context` | compile-time tile geometry and the instruction emitters for a given pair of formats |
 | `wgmma_arrive`, `wgmma_async<commit>`, `wgmma_commit`, `wgmma_wait<N>(frag)` | async WGMMA (§6.6) |
-| `vx_make_smem_desc(ptr, leading_bytes)` | build a shared-memory descriptor; a zero stride selects block-major; `ptr` and `leading_bytes` follow the alignment rule of §6.1 |
+| `vx_make_smem_desc(ptr, leading_bytes, swizzle)` | build a shared-memory descriptor; a zero stride selects block-major; `ptr` and `leading_bytes` follow the alignment rule of §6.1; `swizzle` names the slab's `smem_swizzle_mode` (knob on) |
 | `load_sp_metadata`, `load_mx_metadata` | emit the `TCU_LD` instructions for a fragment |
 | `a_blockmajor_idx`, `b_blockmajor_idx`, `a_sp_blockmajor_idx` | where element `(r, c)` lives in a block-major slab |
 
@@ -701,7 +741,7 @@ packing helpers.
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA, register- and memory-sourced, with and without FEDP2K |
-| `dxa` `sgemm_tcu_wg_async-*`, `model_parity-wgmma-async` | async WGMMA over a DXA stage ring: NT8/16/32, the release merge, a two-entry dispatch queue, sync WGMMA on an async core, the epilogue read after `WG_WAIT 0`, two warpgroups per CTA and two persistent CTAs, a stage refilled right after `WG_WAIT 0`, SimX/rtlsim cycle parity |
+| `dxa` `sgemm_tcu_wg_async-*`, `model_parity-wgmma-async` | async WGMMA over a DXA stage ring: NT8/16/32, the release merge, a two-entry dispatch queue, sync WGMMA on an async core, the epilogue read after `WG_WAIT 0`, two warpgroups per CTA and two persistent CTAs, a stage refilled right after `WG_WAIT 0`, SimX/rtlsim cycle parity; `-swz*` the 128-byte swizzle with DXA-written K-major stages, sync and async, one and two LSU blocks |
 | `tensor_sp`, `tensor_mx`, `tensor_sp_mx` | sparsity, block-scaled formats, and both together |
 | `unittest`, `hw-tcu` | the FEDP datapath per format, against a windowed reference |
 | `fpga_gate`, `asic_gate`, `tensor` device | timing and area of the unit |

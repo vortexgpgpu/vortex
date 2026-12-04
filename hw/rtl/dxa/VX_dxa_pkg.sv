@@ -118,6 +118,7 @@ package VX_dxa_pkg;
         // All tile divisors are powers of two → log shift amounts. Derived once
         // in setup from the tile geometry (estride2) and elem_bytes.
         logic [1:0]                 dest_mode;   // DXA_DEST_*
+        logic [1:0]                 swizzle;     // smem swizzle mode (row-major only)
         logic [3:0]                 lg_ratio;    // log2(32-bit-word / elem) = 2 - log2(elem_bytes)
         logic [3:0]                 lg_tcN;      // log2(tcN)  (= log2(tcK))
         logic [3:0]                 lg_nsteps;   // log2(xtileN / tcN)

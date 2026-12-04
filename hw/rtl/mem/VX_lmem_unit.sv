@@ -560,8 +560,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // from it in the next cycle's slot, so port B's read enable and address
     // come from registers only. Elsewhere a row read fires from the port.
     wire                       dma_rd_req_valid;
-    wire [BANK_ADDR_WIDTH-1:0] dma_rd_addr;
     wire [DMA_TAG_WIDTH-1:0]   dma_rd_tag;
+    // Each bank's row address of a row read: the request's row, or with the
+    // shared-memory swizzle, a gather's own row per bank.
+    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] dma_rd_bank_addr;
 
     wire dma_wr_valid = DMA_WR_ENABLE && dma_wr_if.req_valid;
     wire dma_rd_valid = DMA_RD_ENABLE && (dma_rd_if.req_valid || (DMA_RD_PORT_B && dma_rd_req_valid));
@@ -633,16 +635,38 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     if (DMA_RD_ENABLE) begin : g_dma_rd
         `UNUSED_VAR (dma_rd_if.req_data.attr)
-        `UNUSED_VAR (dma_rd_if.req_data.data)
-        `UNUSED_VAR (dma_rd_if.req_data.byteen)
         `UNUSED_VAR (dma_rd_if.req_data.rw)
         `RUNTIME_ASSERT(~dma_rd_if.req_valid || ~dma_rd_if.req_data.rw, ("%t: *** %s DMA row-read port given a write", $time, INSTANCE_ID))
+
+    `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+        // The port's per-bank row addresses: a row read with byte enables set
+        // is a gather, and each bank takes its own row address from its lane
+        // of the otherwise unused write data.
+        wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] port_bank_addr;
+        wire port_gather = (| dma_rd_if.req_data.byteen);
+        for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_port_addr
+            assign port_bank_addr[i] = port_gather ? dma_rd_if.req_data.data[i*WORD_WIDTH +: BANK_ADDR_WIDTH]
+                                                   : BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
+        end
+        if (WORD_WIDTH > BANK_ADDR_WIDTH) begin : g_gather_hi_unused
+            for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_lane
+                `UNUSED_VAR (dma_rd_if.req_data.data[i*WORD_WIDTH + BANK_ADDR_WIDTH +: (WORD_WIDTH - BANK_ADDR_WIDTH)])
+            end
+        end
+    `else
+        `UNUSED_VAR (dma_rd_if.req_data.data)
+        `UNUSED_VAR (dma_rd_if.req_data.byteen)
+    `endif
 
         if (DMA_RD_PORT_B) begin : g_rd_reg
             // Taken whenever the register is free or its read fires, which is
             // the cycle before the read could fire straight from the port.
             reg                       rd_valid_r;
+        `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+            reg [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] rd_addr_r;
+        `else
             reg [BANK_ADDR_WIDTH-1:0] rd_addr_r;
+        `endif
             reg [DMA_TAG_WIDTH-1:0]   rd_tag_r;
             wire rd_take = ~rd_valid_r || dma_rd_fire;
             always @(posedge clk) begin
@@ -652,17 +676,29 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
                     rd_valid_r <= dma_rd_if.req_valid;
                 end
                 if (rd_take) begin
+                `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+                    rd_addr_r <= port_bank_addr;
+                `else
                     rd_addr_r <= BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
+                `endif
                     rd_tag_r  <= dma_rd_if.req_data.tag;
                 end
             end
             assign dma_rd_req_valid    = rd_valid_r;
-            assign dma_rd_addr         = rd_addr_r;
+        `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+            assign dma_rd_bank_addr    = rd_addr_r;
+        `else
+            assign dma_rd_bank_addr    = {NUM_BANKS{rd_addr_r}};
+        `endif
             assign dma_rd_tag          = rd_tag_r;
             assign dma_rd_if.req_ready = rd_take;
         end else begin : g_rd_port
             assign dma_rd_req_valid    = dma_rd_if.req_valid;
-            assign dma_rd_addr         = BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
+        `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+            assign dma_rd_bank_addr    = port_bank_addr;
+        `else
+            assign dma_rd_bank_addr    = {NUM_BANKS{BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr)}};
+        `endif
             assign dma_rd_tag          = dma_rd_if.req_data.tag;
             assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant;
         end
@@ -705,7 +741,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     end else begin : g_no_dma_rd
         assign dma_rsp_buf_ready   = 1'b0;
         assign dma_rd_req_valid    = 1'b0;
-        assign dma_rd_addr         = '0;
+        assign dma_rd_bank_addr    = '0;
         assign dma_rd_tag          = '0;
         assign dma_rd_if.req_ready = 1'b0;
         `UNUSED_VAR (dma_rd_tag)
@@ -874,7 +910,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .dma_fire     (dma_a),
             .dma_rd_fire  (dma_rd_a),
             .dma_rw       (dma_wr_fire),
-            .dma_addr     ((DMA_RD_PORT_B || dma_wr_fire) ? dma_wr_addr : dma_rd_addr),
+            .dma_addr     ((DMA_RD_PORT_B || dma_wr_fire) ? dma_wr_addr : dma_rd_bank_addr[i]),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .a_valid      (a_bank_valid[i]),
@@ -886,7 +922,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .sram_rdata_a (per_bank_rdata_a[i]),
             .a_rdata      (a_bank_rdata[i]),
             .b_valid      (dma_rd_b || b_bank_valid[i]),
-            .b_addr       (dma_rd_b ? dma_rd_addr : b_bank_addr[i]),
+            .b_addr       (dma_rd_b ? dma_rd_bank_addr[i] : b_bank_addr[i]),
             .b_rdata      (per_bank_rdata_b[i]),
             .wide_pass    (wide_pass),
             .wide_wr      (wide_wr[i]),

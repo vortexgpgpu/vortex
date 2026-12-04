@@ -32,9 +32,16 @@ static_assert(!ASYNC || (WAITN >= 0 && WAITN < STAGES), "WAITN must leave a stag
 static_assert(!EPI_RP1 || ASYNC, "EPI_RP1 probes the async epilogue");
 static_assert(!REFILL || ASYNC, "REFILL probes the async WG_WAIT");
 static_assert(!NOLOAD || !REFILL, "REFILL needs the stage ring");
+static_assert(!SWZ || (B_KMAJOR && BK * sizeof(ctx::input_t) == 128),
+              "SWZ needs B_KMAJOR and 128-byte stage rows (BK = 64 fp16)");
 
-// Stage s: A [cta_M x BK] row-major, then B [BK x xtileN] block-major (KSUB
-// tileK-slabs back to back).
+// The stages' shared-memory swizzle, named by every descriptor.
+constexpr uint32_t kSwz = SWZ ? vt::smem_swizzle_128B : vt::smem_swizzle_none;
+// B's descriptor: K-major rows of BK elements, or block-major.
+constexpr uint32_t kLdB = B_KMAJOR ? BK * sizeof(ctx::input_t) : 0;
+
+// Stage s: A [cta_M x BK] row-major, then B: [xtileN x BK] row-major with
+// B_KMAJOR, else [BK x xtileN] block-major (KSUB tileK-slabs back to back).
 struct stage_layout_t {
   ctx::input_t *smem;
   uint32_t a_elems;
@@ -51,8 +58,8 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
                                                             bool zc) {
 #if ASYNC
   // the batch's first descriptors; returns at the warpgroup's turn
-  ctx::wgmma_arrive(vt::vx_make_smem_desc(A_warp, BK * sizeof(ctx::input_t)),
-                    vt::vx_make_smem_desc(B_stage, 0));
+  ctx::wgmma_arrive(vt::vx_make_smem_desc(A_warp, BK * sizeof(ctx::input_t), kSwz),
+                    vt::vx_make_smem_desc(B_stage, kLdB, kSwz));
 #endif
 #if REFILL
   // the warpgroup's late warp starts its WGMMAs kRefillLag cycles late
@@ -66,8 +73,8 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
 #endif
   vt::detail::unroll_for<KSUB>([&](auto kk_v) {
     constexpr uint32_t kk = decltype(kk_v)::value;
-    auto desc_a = vt::vx_make_smem_desc(A_warp + kk * ctx::tileK, BK * sizeof(ctx::input_t));
-    auto desc_b = vt::vx_make_smem_desc(B_stage + kk * ctx::tileK * ctx::xtileN, 0);
+    auto desc_a = vt::vx_make_smem_desc(A_warp + kk * ctx::tileK, BK * sizeof(ctx::input_t), kSwz);
+    auto desc_b = vt::vx_make_smem_desc(B_stage + kk * ctx::tileK * (B_KMAJOR ? 1 : ctx::xtileN), kLdB, kSwz);
 #if ASYNC
     // the stage's last WGMMA closes its group; a tile's first reads no C
     if constexpr (kk == 0) {
@@ -139,7 +146,11 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     const uint32_t k = (g % psteps) * BK;
     vx_barrier_expect_tx(full_id(s), 2);
     vx_dxa_issue_2d_wg(kDescA, full_id(s), L.A(s), k, trow);
+#if B_KMAJOR
+    vx_dxa_issue_2d_wg(kDescB, full_id(s), L.B(s), k, tcol);
+#else
     vx_dxa_issue_2d_wg(kDescB, full_id(s), L.B(s), tcol, k);
+#endif
 #endif
   };
 

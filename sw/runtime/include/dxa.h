@@ -272,14 +272,20 @@ inline int set_multicast(
 // program_Nd, passing the same rank and elem_bytes you used. (DCR is
 // write-only on most paths — we don't read-modify-write META; we re-pack
 // it locally.)
+// `swizzle` (RowMajor only, needs VX_CFG_TCU_SWIZZLE_ENABLE): the 16-byte-chunk
+// XOR swizzle the writer applies to every destination address, the function
+// the TCU's descriptor names (tensor_cfg.h smem_swizzle). The hardware
+// implements 0 (none) and 3 (128 B) on a 128-byte LMEM row; without the knob
+// the field is ignored.
 inline int set_layout(
     vx_device_h dev, uint32_t slot,
     Layout layout,
-    uint32_t rank, uint32_t elem_bytes) {
+    uint32_t rank, uint32_t elem_bytes,
+    uint32_t swizzle = 0) {
   uint32_t dcr  = VX_DCR_DXA_DESC_BASE + slot * VX_DCR_DXA_DESC_STRIDE;
-  uint32_t meta = detail::pack_meta(rank, detail::elem_size_enc(elem_bytes))
-                | ((static_cast<uint32_t>(layout) & ((1u << DXA_DESC_META_LAYOUT_BITS) - 1u))
-                   << DXA_DESC_META_LAYOUT_LSB);
+  uint32_t layout_bits = (static_cast<uint32_t>(layout) & ((1u << DXA_DESC_META_LAYOUT_BITS) - 1u)) << DXA_DESC_META_LAYOUT_LSB;
+  uint32_t swizzle_bits = (swizzle & ((1u << DXA_DESC_META_SWIZZLE_BITS) - 1u)) << DXA_DESC_META_SWIZZLE_LSB;
+  uint32_t meta = detail::pack_meta(rank, detail::elem_size_enc(elem_bytes)) | layout_bits | swizzle_bits;
   return vx_dcr_write(dev, dcr + VX_DCR_DXA_DESC_META_OFF, meta);
 }
 

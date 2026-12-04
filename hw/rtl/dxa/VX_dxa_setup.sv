@@ -101,6 +101,14 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     wire [1:0] dec_dest_mode =
         desc_data.meta[DXA_DESC_META_LAYOUT_LSB +: DXA_DESC_META_LAYOUT_BITS];
     wire dec_dest_kmajor = (dec_dest_mode == DXA_DEST_KMAJOR);
+    // SWIZZLE field: the shared-memory swizzle mode of a row-major
+    // destination (VX_dxa_smem_wr). Without the swizzle it is ignored.
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    wire [1:0] dec_swizzle =
+        desc_data.meta[DXA_DESC_META_SWIZZLE_LSB +: DXA_DESC_META_SWIZZLE_BITS];
+`else
+    wire [1:0] dec_swizzle = 2'd0;
+`endif
 
     // Tiled (Flat/BlockMajor) geometry — log shift amounts (computed below,
     // after dec_tile0). tcN rides ESTRIDE2[15:0] and the dense B block K
@@ -206,6 +214,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     reg [15:0]                             r_per_lane_stride_bytes;
     reg [3:0]                              r_elem_bytes;
     reg [1:0]                              r_dest_mode;
+    reg [1:0]                              r_swizzle;
     reg [3:0]                              r_lg_ratio;
     reg [3:0]                              r_lg_tcN;
     reg [3:0]                              r_lg_nsteps;
@@ -235,6 +244,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     reg [15:0]                             s_per_lane_stride_bytes;
     reg [3:0]                              s_elem_bytes;
     reg [1:0]                              s_dest_mode;
+    reg [1:0]                              s_swizzle;
     reg [3:0]                              s_lg_ratio;
     reg [3:0]                              s_lg_tcN;
     reg [3:0]                              s_lg_nsteps;
@@ -404,6 +414,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
             r_per_lane_stride_bytes <= '0;
             r_elem_bytes       <= '0;
             r_dest_mode        <= DXA_DEST_ROWMAJOR;
+            r_swizzle          <= '0;
             r_lg_ratio         <= '0;
             r_lg_tcN           <= '0;
             r_lg_nsteps        <= '0;
@@ -412,6 +423,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
             s_per_lane_stride_bytes <= '0;
             s_elem_bytes       <= '0;
             s_dest_mode        <= DXA_DEST_ROWMAJOR;
+            s_swizzle          <= '0;
             s_lg_ratio         <= '0;
             s_lg_tcN           <= '0;
             s_lg_nsteps        <= '0;
@@ -442,6 +454,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
                 r_per_lane_stride_bytes <= s_per_lane_stride_bytes;
                 r_elem_bytes        <= s_elem_bytes;
                 r_dest_mode         <= s_dest_mode;
+                r_swizzle           <= s_swizzle;
                 r_lg_ratio          <= s_lg_ratio;
                 r_lg_tcN            <= s_lg_tcN;
                 r_lg_nsteps         <= s_lg_nsteps;
@@ -477,6 +490,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
                     s_per_lane_stride_bytes <= dec_per_lane_stride_bytes;
                     s_elem_bytes        <= 4'(dec_elem_bytes);
                     s_dest_mode         <= dec_dest_mode;
+                    s_swizzle           <= dec_swizzle;
                     s_lg_ratio          <= dec_lg_ratio;
                     s_lg_tcN            <= dec_lg_tcN;
                     s_lg_nsteps         <= dec_lg_nsteps;
@@ -584,6 +598,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     assign setup_params.per_lane_stride_bytes = r_per_lane_stride_bytes;
     assign setup_params.elem_bytes         = r_elem_bytes;
     assign setup_params.dest_mode          = r_dest_mode;
+    assign setup_params.swizzle            = r_swizzle;
     assign setup_params.lg_ratio           = r_lg_ratio;
     assign setup_params.lg_tcN             = r_lg_tcN;
     assign setup_params.lg_nsteps          = r_lg_nsteps;

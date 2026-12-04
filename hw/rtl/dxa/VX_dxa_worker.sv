@@ -79,6 +79,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [15:0]                 ag_per_lane_stride_bytes;
     wire [3:0]                  ag_elem_bytes;
     wire [1:0]                  ag_dest_mode;
+    wire [1:0]                  ag_swizzle;
     wire [3:0]                  ag_lg_ratio;
     wire [3:0]                  ag_lg_tcN;
     wire [3:0]                  ag_lg_nsteps;
@@ -170,6 +171,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .out_per_lane_stride_bytes (ag_per_lane_stride_bytes),
         .out_elem_bytes       (ag_elem_bytes),
         .out_dest_mode        (ag_dest_mode),
+        .out_swizzle          (ag_swizzle),
         .out_lg_ratio         (ag_lg_ratio),
         .out_lg_tcN           (ag_lg_tcN),
         .out_lg_nsteps        (ag_lg_nsteps),
@@ -280,6 +282,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .per_lane_stride_bytes (ag_per_lane_stride_bytes),
         .elem_bytes            (ag_elem_bytes),
         .dest_mode             (ag_dest_mode),
+        .swizzle               (ag_swizzle),
         .lg_ratio              (ag_lg_ratio),
         .lg_tcN                (ag_lg_tcN),
         .lg_nsteps             (ag_lg_nsteps),

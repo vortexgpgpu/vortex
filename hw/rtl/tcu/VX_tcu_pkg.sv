@@ -102,6 +102,15 @@ package VX_tcu_pkg;
     // WGMMA shared-memory descriptor: the slab's local-memory byte offset,
     // and above it the row stride in 32-bit words.
     localparam TCU_SMEM_DESC_OFF_BITS = 18;
+    // With the shared-memory swizzle, [31:30] carry its mode and the stride
+    // shrinks to 12 bits (rows up to 16 KB apart).
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    localparam TCU_SMEM_DESC_LDM_BITS = 12;
+`else
+    localparam TCU_SMEM_DESC_LDM_BITS = 32 - TCU_SMEM_DESC_OFF_BITS;
+`endif
+    localparam TCU_SMEM_DESC_SWZ_LSB  = TCU_SMEM_DESC_OFF_BITS + TCU_SMEM_DESC_LDM_BITS;
+    localparam TCU_SMEM_SWZ_128B      = 2'd3;
 
     // Symmetric sparse flag (NT=4, NT=16: block_em == block_en). It selects the
     // WMMA_SP layout only: WGMMA_SP always reads the full interleaved layout.

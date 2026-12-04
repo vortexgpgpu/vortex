@@ -38,11 +38,22 @@ struct smem_matrix_desc {
 //     in every configuration, so stepping a descriptor along K by tileK does.
 //   block-major (leading_bytes == 0): ptr starts an LMEM bank row,
 //     NUM_THREADS * XLEN/8 bytes.
-static inline __attribute__((always_inline)) smem_matrix_desc vx_make_smem_desc(const void* ptr, uint32_t leading_bytes) {
+// `swizzle` (VX_CFG_TCU_SWIZZLE_ENABLE): the smem_swizzle_mode the slab was
+// written with, e.g. by DXA (dxa::set_layout). Only smem_swizzle_128B is
+// implemented, on a row-major operand. The swizzle is a function of the LMEM
+// address, so a descriptor may point inside a slab (a K step), as on Hopper.
+static inline __attribute__((always_inline)) smem_matrix_desc vx_make_smem_desc(const void *ptr, uint32_t leading_bytes,
+                                                                                uint32_t swizzle = smem_swizzle_none) {
   assert((leading_bytes % 4) == 0 && "smem descriptor stride must be a multiple of 4 bytes");
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  assert((leading_bytes >> smem_desc_stride_lg) < (1u << smem_desc_stride_bits) && "smem descriptor stride too large for the swizzle field");
+  assert((swizzle == smem_swizzle_none || (swizzle == smem_swizzle_128B && leading_bytes != 0)) && "only the 128-byte swizzle of a row-major operand is implemented");
+#else
+  assert(swizzle == smem_swizzle_none && "a swizzled descriptor needs VX_CFG_TCU_SWIZZLE_ENABLE");
+#endif
   size_t lmem_base = csr_read_nv(VX_CSR_LOCAL_MEM_BASE);
   uint32_t offset = static_cast<uint32_t>(static_cast<size_t>(reinterpret_cast<uintptr_t>(ptr)) - lmem_base);
-  return {smem_desc_pack(offset, leading_bytes)};
+  return {smem_desc_pack(offset, leading_bytes, swizzle)};
 }
 
 namespace detail {

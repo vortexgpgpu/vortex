@@ -59,6 +59,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [3:0]                  out_elem_bytes,
     // Tiled (Flat/BlockMajor) scatter: stable geometry + per-CL (k_row, n_base).
     output wire [1:0]                  out_dest_mode,
+    output wire [1:0]                  out_swizzle,
     output wire [3:0]                  out_lg_ratio,
     output wire [3:0]                  out_lg_tcN,
     output wire [3:0]                  out_lg_nsteps,
@@ -111,6 +112,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // Tiled (Flat/BlockMajor) scatter: stable geometry + per-CL token state.
     reg [1:0]                  tiled_mode_r;
+    reg [1:0]                  swizzle_r;
     reg [3:0]                  tiled_lg_ratio_r, tiled_lg_tcN_r, tiled_lg_nsteps_r;
     reg [3:0]                  tiled_lg_bkK_r;
     reg [3:0]                  km_esize_r;       // log2(elem_bytes)
@@ -125,6 +127,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign out_per_lane_stride_bytes = km_per_lane_stride_r;
     assign out_elem_bytes = km_elem_bytes_r;
     assign out_dest_mode  = tiled_mode_r;
+    assign out_swizzle    = swizzle_r;
     assign out_lg_ratio   = tiled_lg_ratio_r;
     assign out_lg_tcN     = tiled_lg_tcN_r;
     assign out_lg_nsteps  = tiled_lg_nsteps_r;
@@ -234,6 +237,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             km_tile1_r       <= '0;
             km_row_base_r    <= '0;
             tiled_mode_r     <= DXA_DEST_ROWMAJOR;
+            swizzle_r        <= '0;
             tiled_lg_ratio_r <= '0;
             tiled_lg_tcN_r   <= '0;
             tiled_lg_nsteps_r<= '0;
@@ -262,6 +266,7 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                               : (32'(setup_params.per_lane_stride_bytes) >> start_km_esize);
             km_row_base_r    <= setup_params.initial_smem_base;
             tiled_mode_r     <= setup_params.dest_mode;
+            swizzle_r        <= setup_params.swizzle;
             tiled_lg_ratio_r <= setup_params.lg_ratio;
             tiled_lg_tcN_r   <= setup_params.lg_tcN;
             tiled_lg_nsteps_r<= setup_params.lg_nsteps;

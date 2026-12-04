@@ -93,6 +93,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // bbuf-native index dxa_tiled_dest_byte(k_row, n), drained 1 element/beat
     // like K-major but with a permuted (non-uniform) destination.
     input  wire [1:0]                  dest_mode,
+    input  wire [1:0]                  swizzle,
     input  wire [3:0]                  lg_ratio,
     input  wire [3:0]                  lg_tcN,
     input  wire [3:0]                  lg_nsteps,
@@ -125,6 +126,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // setup/addr-gen configuration registers on every beat.
     // ════════════════════════════════════════════════════════════════════
     reg [1:0]                 dest_mode_q;
+    reg [1:0]                 swizzle_q;
     reg                       dest_kmajor_q;
     reg [3:0]                 elem_bytes_q;
     reg [3:0]                 lg_ratio_q, lg_tcN_q, lg_nsteps_q, lg_bkK_q;
@@ -132,6 +134,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [DXA_SMEM_ADDR_W-1:0] per_lane_stride_q;
     always @(posedge clk) begin
         dest_mode_q       <= dest_mode;
+        swizzle_q         <= swizzle;
         dest_kmajor_q     <= dest_kmajor;
         elem_bytes_q      <= elem_bytes;
         lg_ratio_q        <= lg_ratio;
@@ -316,8 +319,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [SMEM_DATAW-1:0] km_elem_data_shifted =
         SMEM_DATAW'(km_elem_bytes_slice) << ({3'b000, km_in_word_off} << 3);
 
-    wire [SMEM_DATAW-1:0] fb_word_data = scatter ? km_elem_data_shifted
-                                                 : fb_data_r[SMEM_DATAW-1:0];
+    wire [SMEM_DATAW-1:0] fb_word_data_raw = scatter ? km_elem_data_shifted
+                                                     : fb_data_r[SMEM_DATAW-1:0];
 
     // K-major byteen: `elem_bytes` contiguous bytes at km_in_word_off.
     wire [SMEM_WORD_SIZE-1:0] km_elem_mask_raw =
@@ -334,7 +337,34 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             assign rm_byteen[i] = byte_has_data;
         end
     end
-    wire [SMEM_WORD_SIZE-1:0] fb_word_byteen = scatter ? km_byteen : rm_byteen;
+    wire [SMEM_WORD_SIZE-1:0] fb_word_byteen_raw = scatter ? km_byteen : rm_byteen;
+
+    // Shared-memory swizzle: a row-major beat is one 128 B LMEM row, and its
+    // 16 B chunk c lands at chunk c ^ row[2:0] (address bits [9:7]), the
+    // layout the TCU's gather reads see conflict-free. CTA slots are 1 KB
+    // aligned under the knob, so a multicast replay keeps the same key.
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    localparam SWZ_CHUNKS = SMEM_WORD_SIZE / 16;
+    `STATIC_ASSERT(SMEM_WORD_SIZE == 128, ("the shared-memory swizzle needs a 128 B LMEM row"))
+    wire swz_on = (swizzle_q == 2'd3) && ~scatter;
+    wire [2:0] swz_key = swz_on ? 3'(fb_word_addr_r) : 3'd0;
+    logic [SMEM_DATAW-1:0]     fb_word_data;
+    logic [SMEM_WORD_SIZE-1:0] fb_word_byteen;
+    always_comb begin
+        for (int c = 0; c < SWZ_CHUNKS; ++c) begin
+            fb_word_data[(c ^ int'(swz_key)) * 128 +: 128] = fb_word_data_raw[c * 128 +: 128];
+            fb_word_byteen[(c ^ int'(swz_key)) * 16 +: 16] = fb_word_byteen_raw[c * 16 +: 16];
+        end
+    end
+    `RUNTIME_ASSERT(~(transfer_active && (swizzle_q != 2'd0) && (swizzle_q != 2'd3)),
+        ("%t: *** DXA smem_wr: only the 128 B swizzle is supported", $time))
+    `RUNTIME_ASSERT(~(transfer_active && (swizzle_q != 2'd0) && scatter),
+        ("%t: *** DXA smem_wr: the swizzle applies to row-major transfers only", $time))
+`else
+    `UNUSED_VAR (swizzle_q)
+    wire [SMEM_DATAW-1:0]     fb_word_data   = fb_word_data_raw;
+    wire [SMEM_WORD_SIZE-1:0] fb_word_byteen = fb_word_byteen_raw;
+`endif
 
     // ════════════════════════════════════════════════════════════════════
     // sw-channel accept + load scheduling

@@ -66,9 +66,13 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   host over a DCR block `[dcr_dxa]` at 0x100, 16 descriptors
   ([`VX_types.toml:87-123`](../../VX_types.toml#L87)).
 - **META subfields** `[dxa_desc_meta]`: `DIM` (3b), `ELEMSZ` (2b),
-  `LAYOUT` (1b @5, row-major vs K-major). `SWIZZLE`/`INTERLEAVE`/`L2PROMO`
-  fields are allocated but unwired
-  ([`VX_types.toml:278-291`](../../VX_types.toml#L278)) — see §7.
+  `LAYOUT` (1b @5, row-major vs K-major). `SWIZZLE` is wired under
+  `VX_CFG_TCU_SWIZZLE_ENABLE`: a row-major transfer with `SWIZZLE` = 3 writes
+  the 128-byte shared-memory swizzle the WGMMA tile buffers gather from
+  (`VX_dxa_smem_wr` XOR-permutes the 16-byte chunks of each 128-byte beat by
+  the beat's LMEM row; [tensor_core_wgmma_engine.md §6.1](tensor_core_wgmma_engine.md#61-the-descriptor)).
+  Without the knob it is ignored. `INTERLEAVE`/`L2PROMO` are allocated but
+  unwired ([`VX_types.toml:278-291`](../../VX_types.toml#L278)) — see §7.
 - **Config** ([`VX_config.toml:40-58`](../../VX_config.toml#L40)):
   `VX_CFG_NUM_DXA_UNITS = max(1, ceil(NUM_CORES/8))`,
   `VX_CFG_DXA_QUEUE_SIZE = 16`, `VX_CFG_DXA_MAX_INFLIGHT = 8`,
@@ -174,7 +178,8 @@ intrinsics `vx_dxa_issue_{1..5}d_wg` and `..._multicast_wg`, plus the C++
 [`sw/runtime/include/dxa.h`](../../sw/runtime/include/dxa.h): host
 descriptor programming `vortex::dxa::program_{1..5}d`,
 `vortex::dxa::set_multicast`, and
-`vortex::dxa::set_layout` (`Layout::RowMajor` / `Layout::KMajor`,
+`vortex::dxa::set_layout` (`Layout::RowMajor` / `Layout::KMajor`, and the
+row-major `swizzle` mode,
 [`:71-71`](../../sw/runtime/include/dxa.h#L71),
 [`:263-273`](../../sw/runtime/include/dxa.h#L263)).
 
@@ -206,9 +211,10 @@ descriptor programming `vortex::dxa::program_{1..5}d`,
    `dxa_smem_done_t`), and correct the stale
    [`VX_dxa_worker.sv:16`](../../hw/rtl/dxa/VX_dxa_worker.sv#L16) header
    that still names 5 submodules including rsp_buf.
-5. **Reserved META extension fields** `SWIZZLE`/`INTERLEAVE`/`L2PROMO`
+5. **Reserved META extension fields** `INTERLEAVE`/`L2PROMO`
    ([`VX_types.toml:282-291`](../../VX_types.toml#L282)) — allocated but
-   wired nowhere; placeholders for SMEM swizzling / L2 prefetch promotion.
+   wired nowhere; placeholders for L2 prefetch promotion. `SWIZZLE` is wired
+   for the 128-byte mode only (`VX_CFG_TCU_SWIZZLE_ENABLE`).
 6. **Cross-issuer multicast** (`dxa_multicast_from(rank)`) and the
    Hopper-style cross-core DSMEM path, plus a
    zero-arg `dxa_multicast` overload now feasible against the

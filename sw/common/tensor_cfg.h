@@ -159,11 +159,42 @@ inline const char* fmt_string(uint32_t fmt) {
 // WGMMA shared-memory matrix descriptor (32-bit): the slab's byte offset from
 // the local memory base in [17:0], and its row stride in 4-byte words in
 // [31:18], 0 selecting the block-major layout.
+//
+// VX_CFG_TCU_SWIZZLE_ENABLE: [31:30] carry the swizzle mode instead, and the
+// stride shrinks to 12 bits (rows up to 16 KB apart).
 constexpr uint32_t smem_desc_offset_bits = 18;
 constexpr uint32_t smem_desc_stride_lg   = 2;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+constexpr uint32_t smem_desc_stride_bits = 12;
+#else
+constexpr uint32_t smem_desc_stride_bits = 14;
+#endif
+constexpr uint32_t smem_desc_swizzle_lsb = smem_desc_offset_bits + smem_desc_stride_bits;
 
-inline constexpr uint32_t smem_desc_pack(uint32_t offset, uint32_t stride) {
+// Shared-memory swizzle modes, as Hopper's: the 16-byte chunk index inside a
+// row of 32, 64 or 128 bytes is XORed with the address bits just above 128
+// bytes (Swizzle<1|2|3, 4, 3>). In the 128-byte mode, 8 consecutive 128-byte
+// rows then hold their chunk k in 8 different chunk columns, so one LMEM
+// access with a row address per bank reads all 8. The hardware implements the
+// 128-byte mode only.
+enum smem_swizzle_mode : uint32_t {
+  smem_swizzle_none = 0,
+  smem_swizzle_32B = 1,
+  smem_swizzle_64B = 2,
+  smem_swizzle_128B = 3,
+};
+
+inline constexpr uint64_t smem_swizzle(uint64_t addr, uint32_t mode) {
+  return mode ? (addr ^ (((addr >> 7) & ((1u << mode) - 1)) << 4)) : addr;
+}
+
+inline constexpr uint32_t smem_desc_pack(uint32_t offset, uint32_t stride, uint32_t swizzle = 0) {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  return (swizzle << smem_desc_swizzle_lsb) | ((stride >> smem_desc_stride_lg) << smem_desc_offset_bits) | offset;
+#else
+  (void)swizzle;
   return ((stride >> smem_desc_stride_lg) << smem_desc_offset_bits) | offset;
+#endif
 }
 
 inline constexpr uint32_t smem_desc_offset(uint32_t desc) {
@@ -171,7 +202,16 @@ inline constexpr uint32_t smem_desc_offset(uint32_t desc) {
 }
 
 inline constexpr uint32_t smem_desc_stride(uint32_t desc) {
-  return (desc >> smem_desc_offset_bits) << smem_desc_stride_lg;
+  return ((desc >> smem_desc_offset_bits) & ((1u << smem_desc_stride_bits) - 1)) << smem_desc_stride_lg;
+}
+
+inline constexpr uint32_t smem_desc_swizzle(uint32_t desc) {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  return desc >> smem_desc_swizzle_lsb;
+#else
+  (void)desc;
+  return 0;
+#endif
 }
 
 // 32-bit words of its K dimension one row of a row-major operand supplies to

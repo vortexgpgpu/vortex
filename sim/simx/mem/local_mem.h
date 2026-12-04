@@ -32,6 +32,20 @@ public:
   static constexpr uint32_t DMA_PORTS =
       (DMA_ROW_SIZE > VX_CFG_MEM_BLOCK_SIZE) ? (DMA_ROW_SIZE / VX_CFG_MEM_BLOCK_SIZE) : 1;
 
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // A gather row read (flags.gather) takes a row address per bank, so one
+  // access returns 16-byte segments of different rows when they sit in
+  // different bank columns. Its request on a channel carries up to
+  // GATHER_SEGS_PER_PORT segment byte addresses as 64-bit words in `data`,
+  // their count in `byteen`; the response holds segment i's 16 bytes at byte
+  // 16 * i of its `data`. The segments of one access go on its channels in
+  // the same cycle, like a row read's blocks.
+  static constexpr uint32_t GATHER_SEG_BYTES = 16;
+  static constexpr uint32_t GATHER_SEGS_PER_PORT = VX_CFG_MEM_BLOCK_SIZE / GATHER_SEG_BYTES;
+  static_assert(DMA_ROW_SIZE == 128 && DMA_PORTS * GATHER_SEGS_PER_PORT == DMA_ROW_SIZE / GATHER_SEG_BYTES,
+                "VX_CFG_TCU_SWIZZLE_ENABLE needs a 128-byte LMEM bank row");
+#endif
+
   struct Config {
     uint32_t capacity;
     uint32_t word_size;

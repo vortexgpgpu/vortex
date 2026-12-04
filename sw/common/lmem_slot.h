@@ -28,7 +28,16 @@ namespace vortex {
 inline constexpr uint32_t lmem_slot_align() {
   constexpr uint32_t bank_row = VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8);
   constexpr bool has_dma = VX_CFG_EXT_DXA_ENABLED || VX_CFG_TCU_WGMMA_ENABLED;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // The 128 B shared-memory swizzle XORs LMEM address bits [6:4] with bits
+  // [9:7]: every CTA slot starts on the same 1 KB phase, so a slab keeps its
+  // swizzle in any slot and a DXA multicast replay keeps its key.
+  (void)has_dma;
+  constexpr uint32_t row_align = (bank_row > VX_CFG_MEM_BLOCK_SIZE) ? bank_row : VX_CFG_MEM_BLOCK_SIZE;
+  return (row_align > 1024u) ? row_align : 1024u;
+#else
   return (has_dma && bank_row > VX_CFG_MEM_BLOCK_SIZE) ? bank_row : VX_CFG_MEM_BLOCK_SIZE;
+#endif
 }
 
 static_assert((lmem_slot_align() & (lmem_slot_align() - 1)) == 0,

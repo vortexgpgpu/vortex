@@ -14,6 +14,9 @@
 #include "dxa_core.h"
 #include "dxa_meta.h"
 #include "lmem_slot.h"
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+#include "tensor_cfg.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -287,6 +290,14 @@ private:
   // row-major base + i1 * tile0 * elem_bytes + e0 * elem_bytes).
   static bool desc_dest_kmajor(uint32_t meta) { return desc_layout(meta) == DestLayout::KMajor; }
 
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+  // Shared-memory swizzle of a row-major destination (2-bit SWIZZLE meta
+  // field, tensor_cfg.h smem_swizzle).
+  static uint32_t desc_swizzle(uint32_t meta) {
+    return (meta >> DXA_DESC_META_SWIZZLE_LSB) & ((1u << DXA_DESC_META_SWIZZLE_BITS) - 1u);
+  }
+#endif
+
   // Flat (sparse) / BlockMajor (dense) reuse the K-major SCATTER datapath
   // (contiguous GMEM read → permuted SMEM write) with a richer per-element
   // destination index. The tile geometry rides ESTRIDE2 (set_tile_geometry).
@@ -429,6 +440,13 @@ private:
     // Both share the single-element scatter datapath (one read → per-element
     // strided/permuted writes); row-major writes the span contiguously.
     bool scatter = dest_kmajor || dest_tiled;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    uint32_t swz = desc_swizzle(desc.meta);
+    if (swz != 0 && (scatter || swz != vortex::tensor::smem_swizzle_128B)) {
+      std::cerr << "*** DXA: only the 128-byte swizzle of a row-major destination is implemented" << std::endl;
+      std::abort();
+    }
+#endif
 
     uint32_t total_rows = 1;
     for (uint32_t d = 1; d < rank; ++d) total_rows *= tiles[d];
@@ -715,6 +733,19 @@ private:
     constexpr uint64_t kRowMask = ~uint64_t(DxaCore::LMEM_ROW_SIZE - 1);
     uint64_t beat_row = UINT64_MAX;
 
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    // A swizzled row-major beat permutes the 16-byte chunks of its LMEM row,
+    // so a span may land in either row half: the beat's spans are merged into
+    // one byte-masked write per half, sent when the beat ends.
+    constexpr uint32_t kHalves = DxaCore::LMEM_PORTS_PER_CORE;
+    const uint32_t swz = desc_swizzle(w.desc.meta);
+    std::array<std::shared_ptr<mem_block_t>, kHalves> swz_blk{};
+    std::array<uint64_t, kHalves> swz_ben{};
+    bool swz_notify = false;
+    uint32_t swz_bar = 0;
+    bool swz_beat = false;
+#endif
+
     for (uint32_t emitted = 0; emitted < DxaCore::LMEM_PORTS_PER_CORE; ++emitted) {
       slot = w.drain_slot;
       if (slot == UINT32_MAX) {
@@ -770,6 +801,46 @@ private:
       } else if (row != beat_row) {
         break; // next block lands in a different row — next cycle's beat
       }
+
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+      if (swz != 0 && !lw.scatter) {
+        for (uint32_t b = 0; b < wlen; ++b) {
+          uint64_t d = vortex::tensor::smem_swizzle(base_byte0 + b, swz);
+          uint32_t h = (kHalves > 1) ? uint32_t((d / kLmemWordSize) & (kHalves - 1)) : 0u;
+          uint32_t off = uint32_t(d & (kLmemWordSize - 1));
+          if (!swz_blk[h]) {
+            swz_blk[h] = make_mem_block();
+          }
+          swz_ben[h] |= uint64_t(1) << off;
+          (*swz_blk[h])[off] = s.rsp_data ? (*s.rsp_data)[lw.cl_byte_offset + b]
+                                          : uint8_t((lw.cfill >> ((b & 3) * 8)) & 0xff);
+        }
+        swz_beat = true;
+        bool is_last_replay = !w.is_multicast || (w.mc_cta_idx + 1 == w.cta_indices.size());
+        if (lw.last && (w.is_multicast || is_last_replay)) {
+          swz_notify = true;
+          swz_bar = w.req.bar_id + (w.is_multicast ? cta_warp_idx : 0u);
+        }
+        ++w.writes_emitted;
+        // the span is written: next multicast receiver, or release the slot
+        w.km_elem_idx = 0;
+        if (w.is_multicast && (w.mc_cta_idx + 1) < w.cta_indices.size()) {
+          ++w.mc_cta_idx;
+        } else {
+          w.mc_cta_idx = 0;
+          s.allocated = false;
+          s.rsp_arrived = false;
+          s.deferred = false;
+          s.free_cycle = cycle_ + 1;
+          s.rsp_data.reset();
+          auto it = std::find(w.issued_order.begin(), w.issued_order.end(), slot);
+          if (it != w.issued_order.end())
+            w.issued_order.erase(it);
+          w.drain_slot = UINT32_MAX;
+        }
+        continue;
+      }
+#endif
 
       // Route this row half to its own LMEM DMA channel.
       uint32_t half = (DxaCore::LMEM_PORTS_PER_CORE > 1)
@@ -865,6 +936,39 @@ private:
         break; // a scatter beat writes one element
       }
     } // per-tick row-beat emission loop
+
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    if (swz_beat) {
+      int last_h = -1;
+      for (uint32_t h = 0; h < kHalves; ++h) {
+        if (swz_ben[h]) {
+          last_h = int(h);
+        }
+      }
+      for (uint32_t h = 0; h < kHalves; ++h) {
+        if (!swz_ben[h]) {
+          continue;
+        }
+        MemReq req;
+        req.addr = beat_row + uint64_t(h) * kLmemWordSize;
+        req.op = MemOp::ST;
+        req.tag = w.req.core->id();
+        req.hart_id = w.req.core->id();
+        req.uuid = w.req.uuid;
+        req.byteen = swz_ben[h];
+        req.data = swz_blk[h];
+        if (swz_notify && int(h) == last_h) {
+          req.flags.dxa_notify_done = 1;
+          req.flags.dxa_notify_bar_id = swz_bar;
+        }
+        simobject_->lmem_req_out.at(socket_local_cid * kHalves + h).send(req);
+      }
+      if (swz_notify) {
+        simobject_->bar_release_out.at(socket_local_cid).send(swz_bar, DxaCore::LMEM_WRITE_DELAY);
+      }
+      ++perf_stats_.lmem_writes;
+    }
+#endif
   }
 
   void finish_worker(Worker& w) {

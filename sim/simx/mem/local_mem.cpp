@@ -343,7 +343,20 @@ protected:
       } else {
         MemRsp rsp{req.tag, req.hart_id, req.uuid};
         auto rsp_data = make_mem_block();
-        ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+        if (req.flags.gather) {
+          // each bank reads its own row: one segment per listed address
+          VX_ASSERT(req.data && req.byteen >= 1 && req.byteen <= GATHER_SEGS_PER_PORT,
+                    "malformed LMEM gather read");
+          for (uint32_t i = 0; i < req.byteen; ++i) {
+            uint64_t seg;
+            std::memcpy(&seg, req.data->data() + 8 * i, sizeof(seg));
+            ram_.read(rsp_data->data() + GATHER_SEG_BYTES * i,
+                      to_local_addr(seg) & ~uint64_t(GATHER_SEG_BYTES - 1), GATHER_SEG_BYTES);
+          }
+        } else
+#endif
+          ram_.read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
         rsp.data = rsp_data;
         // The request arrived over a registered channel; the read data
         // returns the cycle after it was issued.

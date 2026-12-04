@@ -2138,8 +2138,15 @@ package VX_gpu_pkg;
     // Alignment of every CTA's LMEM slot, and so of its LMEM base. A DMA agent
     // moves whole bank rows: a block-major WGMMA operand must start one, and
     // DXA multicast steps receivers by whole rows.
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    // The 128 B shared-memory swizzle XORs LMEM address bits [6:4] with bits
+    // [9:7]: every CTA slot starts on the same 1 KB phase, so a slab keeps its
+    // swizzle in any slot and a DXA multicast replay keeps its key.
+    localparam LMEM_SLOT_ALIGN = `MAX(1024, `MAX(`VX_CFG_MEM_BLOCK_SIZE, LMEM_DMA_DATA_SIZE));
+`else
     localparam LMEM_SLOT_ALIGN = LMEM_DMA_EN ? `MAX(`VX_CFG_MEM_BLOCK_SIZE, LMEM_DMA_DATA_SIZE)
                                              : `VX_CFG_MEM_BLOCK_SIZE;
+`endif
 
     ////////////////////////// Icache Parameters //////////////////////////////
 

@@ -440,6 +440,13 @@ VX_CFG_TCU_FEDP2K = false
 # commit_group / wait_group. The TCU releases WG_ARRIVE and WG_WAIT through the
 # warp-release hook.
 VX_CFG_TCU_ASYNC_ENABLE = false
+# 128-byte shared-memory swizzle (needs TCU_WGMMA and a 128-byte LMEM bank
+# row): a WGMMA descriptor names the swizzle mode in its top bits, DXA writes a
+# row-major tile with each row's 16 B chunks XOR-permuted (Hopper's 128B
+# swizzle), and the TCU tile buffers read 8 swizzled rows' K-slices in one
+# LMEM access through per-bank row addresses on the TCU's LMEM read port. CTA
+# LMEM slots become 1 KB aligned. Sync and async WGMMA both use it.
+VX_CFG_TCU_SWIZZLE_ENABLE = false
 
 [dxa]
 # Cluster-level DXA engine count, decoupled from cores/socket size.

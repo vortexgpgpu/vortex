@@ -684,6 +684,45 @@ tests:
   shape:
     threads: 8
     warps: 8
+# 128-byte shared-memory swizzle (VX_CFG_TCU_SWIZZLE_ENABLE): DXA writes the A
+# and K-major B stages swizzled and the tile buffers gather 8 rows (A) or a B
+# block's rows per LMEM read. Async on one LSU block (the row read shares the
+# banks' single port with the DXA writes), and sync at NT32 / XLEN 32 on two
+# (the row read takes port B through its register).
+- id: sgemm_tcu_wg_async-swz
+  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+            sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/runtime/include/dxa.h]
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1
+    -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 16
+    warps: 8
+- id: sgemm_tcu_wg_async-swz-sync-nt32
+  touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
+            sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h]
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DASYNC=0 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI
+    -DVX_CFG_NUM_LSU_BLOCKS=2
+  args: -m 128 -n 64 -k 256
+  shape:
+    threads: 32
+    warps: 8
 - id: sgemm_tcu_wg_sp_dxa-1
   via: blackbox
   drivers:
@@ -813,6 +852,16 @@ tests:
   app: sgemm_tcu_wg_async
   args: -m 64 -n 64 -k 128
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  shape: {threads: 16, warps: 16}
+# The same with the 128-byte swizzle: DXA's swizzled stage writes and the
+# tile buffers' gather reads modelled alike.
+- id: model_parity-wgmma-async-swz
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_async
+  args: -m 64 -n 64 -k 256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 16, warps: 16}
 - id: perf_gate-wgmma-sp-dxa
   check: perf_gate

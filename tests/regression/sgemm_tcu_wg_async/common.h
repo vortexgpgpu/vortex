@@ -71,6 +71,20 @@
 #define NOLOAD 0
 #endif
 
+// B staged K-major: each of the tile's xtileN columns is a row of BK elements
+// in shared memory, loaded from a B^T [N][K] global matrix (a TN GEMM). 0
+// stages B block-major from B [K][N].
+#ifndef B_KMAJOR
+#define B_KMAJOR 0
+#endif
+
+// 128-byte shared-memory swizzle of the A and B stages (needs B_KMAJOR, a
+// 128-byte stage row, BK = 64 fp16, and VX_CFG_TCU_SWIZZLE_ENABLE): DXA writes
+// the stages swizzled and the WGMMA descriptors name the swizzle.
+#ifndef SWZ
+#define SWZ 0
+#endif
+
 // Completion probe (async): read the last accumulator register right after the
 // final WG_WAIT and again after the C store; a mismatch writes NaN to the
 // warp's first C element.

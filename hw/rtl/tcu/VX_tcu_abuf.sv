@@ -111,7 +111,7 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam FETCH_CTR_W        = (FETCH_CTR_W_BM > FETCH_CTR_W_RM) ? FETCH_CTR_W_BM : FETCH_CTR_W_RM;
     localparam K_STEPS_W          = `CLOG2(TCU_WG_K_STEPS);
     // ldm field width: the descriptor's per-row 32-bit-word stride.
-    localparam LDM_W              = 32 - TCU_SMEM_DESC_OFF_BITS;
+    localparam LDM_W              = TCU_SMEM_DESC_LDM_BITS;
 
     // Canonical configs fit an A block in one bank-row normally and two
     // bank-rows with dense FEDP2K.
@@ -131,6 +131,15 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [LDM_W-1:0]           slot_ldm_words_r;
     logic [BANK_ROW_WORDS_LOG2-1:0] slot_desc_a_inrow_r;
     logic                       slot_is_sparse_r;
+    // Swizzled row-major slab (128 B mode) and whether this fetch gathers
+    // GATHER_ROWS rows per LMEM read.
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    logic                       slot_swz_r;
+    logic                       slot_gather_r;
+`else
+    wire                        slot_swz_r    = 1'b0;
+    wire                        slot_gather_r = 1'b0;
+`endif
 
     wire [`UP(K_STEPS_W)-1:0]   req_step_k_trunc = `UP(K_STEPS_W)'(req_step_k);
     if (4 > K_STEPS_W) begin : g_step_k_upper_unused
@@ -186,7 +195,10 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // desc_a's low bits encode the smem byte offset; the bits above carry the
     // per-row word stride (matches WGMMA SS descriptor). Stride=0 keeps
     // the canonical block-major layout; non-zero selects the row-major path.
-    wire [LDM_W-1:0] desc_a_ldm_words = req_desc_a[31:TCU_SMEM_DESC_OFF_BITS];
+    wire [LDM_W-1:0] desc_a_ldm_words = req_desc_a[TCU_SMEM_DESC_OFF_BITS +: LDM_W];
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    wire desc_a_swz = (req_desc_a[TCU_SMEM_DESC_SWZ_LSB +: 2] == TCU_SMEM_SWZ_128B);
+`endif
     // The base's 32-bit-word offset inside its bank row; the row-major row
     // offsets start from it, as SimX reads A from the exact base.
     wire [BANK_ROW_WORDS_LOG2-1:0] desc_a_inrow = BANK_ROW_WORDS_LOG2'(req_desc_a[TCU_SMEM_DESC_OFF_BITS-1:0] >> 2);
@@ -203,6 +215,10 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [LDM_W-1:0]            effective_ldm_words =
         is_first_compute_uop ? desc_a_ldm_words : slot_ldm_words_r;
     wire                        effective_row_major = (effective_ldm_words != '0);
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    wire                        effective_swz =
+        is_first_compute_uop ? desc_a_swz : slot_swz_r;
+`endif
     wire [BANK_ROW_WORDS_LOG2-1:0] effective_inrow =
         is_first_compute_uop ? desc_a_inrow : slot_desc_a_inrow_r;
 
@@ -235,7 +251,7 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     //   block-major: A_STRIPE_LMEM_ROWS adjacent bank-row reads
     //   row-major:   A_TOTAL_ROWS per-row reads (one per logical row)
     wire [FETCH_CTR_W-1:0] target_fetches = slot_row_major_r
-        ? FETCH_CTR_W'(A_TOTAL_ROWS)
+        ? (slot_gather_r ? FETCH_CTR_W'(A_TOTAL_ROWS / GATHER_ROWS) : FETCH_CTR_W'(A_TOTAL_ROWS))
         : (slot_is_sparse_r ? FETCH_CTR_W'(A_STRIPE_LMEM_ROWS_SP)
                             : FETCH_CTR_W'(A_STRIPE_LMEM_ROWS));
 
@@ -252,6 +268,19 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // and each request/response accumulates the row stride, keeping the
     // multiplier off the LMEM request-address and response-lane paths.
     localparam ROW_OFF_W = LDM_W + FETCH_CTR_W + 4;
+
+    // Shared-memory swizzle (128 B mode): 16 B chunk c of LMEM row r sits at
+    // chunk c ^ r[2:0]. With 16 B row segments and a one-row stride, 8
+    // consecutive rows' segments occupy 8 distinct chunks, so one gather read
+    // (a per-bank row address) returns all of them.
+    localparam GATHER_ROWS = 8;
+    localparam CHUNK_WORDS = 4;
+    localparam BANKS_PER_CHUNK = 16 / (`VX_CFG_XLEN / 8);
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    `STATIC_ASSERT(BANK_ROW_WORDS * 4 == 128, ("VX_CFG_TCU_SWIZZLE_ENABLE needs a 128-byte LMEM bank row"))
+    localparam bit GATHER_OK = (TCU_WG_FEDP_K == CHUNK_WORDS) && (A_TOTAL_ROWS % GATHER_ROWS == 0);
+`endif
+    localparam ROW_STEP_GATHER = BANK_ROW_WORDS * GATHER_ROWS;
     wire [3:0] row_k_words_alloc = req_is_sparse ? 4'(TCU_TC_K) : 4'(TCU_WG_FEDP_K);
 
     wire [ROW_OFF_W-1:0] row_word_off_init =
@@ -270,8 +299,22 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign tcu_lmem_if.req_data.addr   = slot_row_major_r
         ? row_lmem_addr
         : (fetch_base_r + BANK_ADDR_WIDTH'(req_ctr_r));
-    assign tcu_lmem_if.req_data.data   = '0;
-    assign tcu_lmem_if.req_data.byteen = '0;
+    // Gather read q covers rows 8q..8q+7. Row j's segment is in LMEM row
+    // R + j (R = this read's first row) at chunk c0 ^ (R + j)[2:0], so the
+    // bank holding chunk p reads row R + ((p ^ c0) - R)[2:0].
+    wire [BANK_ADDR_WIDTH-1:0] g_req_row = fetch_base_r + BANK_ADDR_WIDTH'(row_word_off_req_r >> BANK_ROW_WORDS_LOG2);
+    wire [2:0]                 g_req_c0  = 3'((row_word_off_req_r & ROW_OFF_W'(BANK_ROW_WORDS - 1)) >> 2);
+    logic [NUM_BANKS-1:0][`VX_CFG_XLEN-1:0] g_req_addrs;
+    always_comb begin
+        g_req_addrs = '0;
+        for (int b = 0; b < NUM_BANKS; ++b) begin
+            automatic logic [2:0] p = 3'(b / BANKS_PER_CHUNK);
+            automatic logic [2:0] j = (p ^ g_req_c0) - 3'(g_req_row);
+            g_req_addrs[b] = `VX_CFG_XLEN'(g_req_row + BANK_ADDR_WIDTH'(j));
+        end
+    end
+    assign tcu_lmem_if.req_data.data   = slot_gather_r ? g_req_addrs : '0;
+    assign tcu_lmem_if.req_data.byteen = slot_gather_r ? '1 : '0;
     assign tcu_lmem_if.req_data.attr   = '0;
     assign tcu_lmem_if.req_data.tag.uuid  = req_uuid;
     assign tcu_lmem_if.req_data.tag.value = '0;
@@ -295,6 +338,10 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             slot_ldm_words_r       <= '0;
             slot_desc_a_inrow_r    <= '0;
             slot_is_sparse_r       <= 1'b0;
+        `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+            slot_swz_r             <= 1'b0;
+            slot_gather_r          <= 1'b0;
+        `endif
             refetched_for_first_compute_r <= 1'b0;
         end else begin
             if (req_setup) begin
@@ -323,6 +370,9 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     slot_ldm_words_r       <= desc_a_ldm_words;
                     slot_desc_a_inrow_r    <= desc_a_inrow;
                     slot_row_major_r       <= (desc_a_ldm_words != '0);
+                `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+                    slot_swz_r             <= desc_a_swz;
+                `endif
                 end
 
                 if (last_rsp && is_first_compute_uop)
@@ -338,6 +388,10 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             slot_valid_r     <= 1'b0;
                             slot_step_k_r    <= req_step_k_trunc;
                             slot_is_sparse_r  <= req_is_sparse;
+                        `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+                            slot_gather_r     <= GATHER_OK && effective_row_major && effective_swz && !req_is_sparse
+                                              && (effective_ldm_words == LDM_W'(BANK_ROW_WORDS));
+                        `endif
                             // Row-major base is the A_warp start bank-row (no
                             // step_k offset; per-row arithmetic derives the
                             // exact LMEM addr). Block-major base is the stripe
@@ -358,7 +412,8 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     S_FETCH: begin
                         if (tcu_lmem_if.req_valid && tcu_lmem_if.req_ready) begin
                             req_ctr_r <= req_ctr_r + FETCH_CTR_W'(1);
-                            row_word_off_req_r <= row_word_off_req_r + ROW_OFF_W'(slot_ldm_words_r);
+                            row_word_off_req_r <= row_word_off_req_r + (slot_gather_r ? ROW_OFF_W'(ROW_STEP_GATHER)
+                                                                                         : ROW_OFF_W'(slot_ldm_words_r));
                         end
                         if (last_rsp) begin
                             fsm_state_r     <= S_IDLE;
@@ -367,7 +422,8 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             req_inflight_r  <= 1'b0;
                         end else if (tcu_lmem_if.rsp_valid) begin
                             rsp_ctr_r <= rsp_ctr_r + FETCH_CTR_W'(1);
-                            row_word_off_rsp_r <= row_word_off_rsp_r + ROW_OFF_W'(slot_ldm_words_r);
+                            row_word_off_rsp_r <= row_word_off_rsp_r + (slot_gather_r ? ROW_OFF_W'(ROW_STEP_GATHER)
+                                                                                         : ROW_OFF_W'(slot_ldm_words_r));
                         end
                     end
                     default: fsm_state_r <= S_IDLE;
@@ -395,11 +451,43 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     // Source word k of the current row. A lane past the response is never
     // written, so its index may wrap.
+    // The response's LMEM row: its low bits are the swizzle key.
+    wire [2:0] rsp_row = 3'(fetch_base_r) + 3'(row_word_off_rsp_r >> BANK_ROW_WORDS_LOG2);
+    wire [2:0] rsp_key = slot_swz_r ? rsp_row : 3'd0;
+`ifndef VX_CFG_TCU_SWIZZLE_ENABLE
+    `UNUSED_VAR (rsp_key)
+`endif
+
     wire [TCU_WG_FEDP_K-1:0][31:0] row_src_words;
     for (genvar k = 0; k < TCU_WG_FEDP_K; ++k) begin : g_row_src
-        wire [`UP(BANK_ROW_WORDS_LOG2)-1:0] src_idx = `UP(BANK_ROW_WORDS_LOG2)'(row_lane_rsp)
+        wire [`UP(BANK_ROW_WORDS_LOG2)-1:0] lin_idx = `UP(BANK_ROW_WORDS_LOG2)'(row_lane_rsp)
                                                     + `UP(BANK_ROW_WORDS_LOG2)'(k);
+    `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+        // 16 B chunk lin_idx[4:2] is stored at chunk lin_idx[4:2] ^ key.
+        wire [`UP(BANK_ROW_WORDS_LOG2)-1:0] src_idx = (BANK_ROW_WORDS * 4 == 128)
+            ? {lin_idx[`UP(BANK_ROW_WORDS_LOG2)-1:2] ^ (`UP(BANK_ROW_WORDS_LOG2)-2)'(rsp_key), lin_idx[1:0]}
+            : lin_idx;
+    `else
+        wire [`UP(BANK_ROW_WORDS_LOG2)-1:0] src_idx = lin_idx;
+    `endif
         assign row_src_words[k] = rsp_words[src_idx];
+    end
+
+    // Gather response: row j (of this read's 8) is chunk c0 ^ (rsp_row + j)[2:0].
+    wire [2:0] g_rsp_c0 = 3'((row_word_off_rsp_r & ROW_OFF_W'(BANK_ROW_WORDS - 1)) >> 2);
+    if (BANK_ROW_WORDS < GATHER_ROWS * CHUNK_WORDS) begin : g_gather_unused
+        `UNUSED_VAR (g_rsp_c0)
+    end
+    wire [GATHER_ROWS-1:0][CHUNK_WORDS-1:0][31:0] g_rows;
+    for (genvar j = 0; j < GATHER_ROWS; ++j) begin : g_gather_rows
+        for (genvar k = 0; k < CHUNK_WORDS; ++k) begin : g_k
+            if (BANK_ROW_WORDS >= GATHER_ROWS * CHUNK_WORDS) begin : g_fit
+                wire [2:0] pj = g_rsp_c0 ^ (rsp_row + 3'(j));
+                assign g_rows[j][k] = rsp_words[{pj, 2'(k)}];
+            end else begin : g_nofit
+                assign g_rows[j][k] = '0;
+            end
+        end
     end
 
     // Stripe word w has one source per mode: response word w % BANK_ROW_WORDS
@@ -413,15 +501,17 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         localparam BM_ROW = w / BANK_ROW_WORDS;
         localparam BM_B   = w % BANK_ROW_WORDS;
 
-        wire dn_wren = (int'(rsp_ctr_r) == DN_ROW) && (int'(row_lane_rsp) + DN_K < BANK_ROW_WORDS);
+        wire dn_wren = slot_gather_r ? ((int'(rsp_ctr_r) == DN_ROW / GATHER_ROWS) && (DN_K < CHUNK_WORDS))
+                                     : ((int'(rsp_ctr_r) == DN_ROW) && (int'(row_lane_rsp) + DN_K < BANK_ROW_WORDS));
         wire sp_wren = (int'(rsp_ctr_r) == SP_ROW) && (int'(row_lane_rsp) + SP_K < BANK_ROW_WORDS);
         wire bm_wren = (int'(rsp_ctr_r) == BM_ROW);
 
         assign storage_wren[w] = storage_write
                               && (slot_row_major_r ? (slot_is_sparse_r ? sp_wren : dn_wren)
                                                    : bm_wren);
+        wire [31:0] dn_word = slot_gather_r ? g_rows[DN_ROW % GATHER_ROWS][DN_K % CHUNK_WORDS] : row_src_words[DN_K];
         assign storage_wdata[w] = slot_row_major_r
-            ? (slot_is_sparse_r ? row_src_words[SP_K] : row_src_words[DN_K])
+            ? (slot_is_sparse_r ? row_src_words[SP_K] : dn_word)
             : rsp_words[BM_B];
     end
 
@@ -517,6 +607,14 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 `TRACE(3, ("%t: %s abuf: stripe READY\n", $time, INSTANCE_ID))
         end
     end
+`endif
+
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    // Only the 128-byte swizzle of a dense row-major operand is implemented.
+    `RUNTIME_ASSERT (~(req_valid && req_a_is_smem && is_first_compute_uop
+                     && (req_desc_a[TCU_SMEM_DESC_SWZ_LSB +: 2] != 2'd0)
+                     && (~desc_a_swz || (desc_a_ldm_words == '0) || req_is_sparse)),
+        ("%t: *** %s: a swizzled A operand must be dense row-major in the 128-byte mode", $time, INSTANCE_ID))
 `endif
 
     // A block-major A operand must start an LMEM bank row: the fetch drops the

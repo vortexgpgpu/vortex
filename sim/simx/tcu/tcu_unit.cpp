@@ -60,6 +60,9 @@ static_assert(VX_CFG_LMEM_LOG_SIZE <= vt::smem_desc_offset_bits,
 #endif
 
 static constexpr uint64_t kLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+// A row-major operand row's K-slice, and the rows one gather read covers.
+static constexpr uint32_t kSegBytes = kFedpWords * 4;
+static constexpr uint32_t kGatherRows = 8;
 
 // WGMMA tile-buffer geometry in 32-bit words.
 static constexpr uint32_t kLmemBanks     = VX_CFG_LMEM_NUM_BANKS;
@@ -341,6 +344,7 @@ public:
     uint64_t base = 0;
     uint32_t ldm = 0;
     bool col_major = false;
+    uint32_t swz = vt::smem_swizzle_none; // the slab's shared-memory swizzle
   };
 
   Impl(TcuUnit *simobject, Core *core, const Scheduler &sched)
@@ -1135,10 +1139,25 @@ public:
     uint32_t b_desc = wgmma_desc_[wid][1];
     if (is_a_smem) {
       check_desc(a_desc, false, is_sparse);
-      lmem_desc_[wid][0] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(a_desc), vt::smem_desc_stride(a_desc) * 8 / e_bits, false};
+      lmem_desc_[wid][0] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(a_desc), vt::smem_desc_stride(a_desc) * 8 / e_bits, false,
+                            vt::smem_desc_swizzle(a_desc)};
     }
     check_desc(b_desc, true, is_sparse);
-    lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false};
+    lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false,
+                          vt::smem_desc_swizzle(b_desc)};
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    // The tile buffers unswizzle the 128-byte mode of a dense row-major
+    // operand only.
+    for (uint32_t i = (is_a_smem ? 0 : 1); i < 2; ++i) {
+      uint32_t desc = wgmma_desc_[wid][i];
+      uint32_t swz = vt::smem_desc_swizzle(desc);
+      if (swz != vt::smem_swizzle_none && (swz != vt::smem_swizzle_128B || vt::smem_desc_stride(desc) == 0 || is_sparse)) {
+        std::cerr << "*** WGMMA " << (i ? "B" : "A") << " descriptor 0x" << std::hex << desc << std::dec
+                  << ": only the 128-byte swizzle of a dense row-major operand is implemented" << std::endl;
+        std::abort();
+      }
+    }
+#endif
   }
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -1471,6 +1490,8 @@ public:
     uint32_t blk = req.step_k * n_steps + req.step_n;
     uint32_t blks = (kmajor || req.is_sparse) ? 1 : kBSubBlocks;
     uint32_t first_blk = blk - (blk % blks);
+    // A gather read takes the block's tcN row segments at once.
+    bool gather = gather_ok(sd_b, e_bits, req.is_sparse) && (cfg::tcN <= kGatherRows);
 
     std::vector<uint64_t> lines;
     for (uint32_t bi = first_blk; bi < first_blk + blks; ++bi) {
@@ -1484,12 +1505,16 @@ public:
           for (uint32_t e = 0; e < k_elems; ++e) {
             uint64_t off = elem_offset(sd_b, k_elem + e, col, e_bits, xtile_n,
                                        true, req.is_sparse, false);
-            lines.push_back((sd_b.base + off * e_bits / 8) & kLineMask);
+            uint64_t addr = vt::smem_swizzle(sd_b.base + off * e_bits / 8, sd_b.swz);
+            lines.push_back(gather ? (addr & ~uint64_t(kSegBytes - 1)) : (addr & kLineMask));
           }
         }
       }
     }
 
+    if (gather) {
+      return gather_reads(std::move(lines), cfg::tcN);
+    }
     uint32_t num_reads = kmajor ? cfg::tcN
                        : (req.is_sparse && kBSparseTwoFetch) ? 2 : 1;
     return split_reads(std::move(lines), num_reads);
@@ -1504,21 +1529,59 @@ public:
     uint32_t xtile_n = xtile_n_of(req.cd_nregs);
     uint32_t k_words = req.is_sparse ? cfg::tcK : kFedpWords;
 
+    // A gather read takes kGatherRows rows' segments at once.
+    constexpr uint32_t kRows = wg_cfg::m_steps * cfg::tcM;
+    bool gather = gather_ok(sd_a, e_bits, req.is_sparse) && (kRows % kGatherRows) == 0;
+
     std::vector<uint64_t> lines;
-    for (uint32_t row = 0; row < wg_cfg::m_steps * cfg::tcM; ++row) {
+    for (uint32_t row = 0; row < kRows; ++row) {
       for (uint32_t z = 0; z < k_words; ++z) {
         uint32_t k_elem = (req.step_k * k_words + z) * ratio;
         for (uint32_t e = 0; e < ratio; ++e) {
           uint64_t off = elem_offset(sd_a, row, k_elem + e, e_bits, xtile_n,
                                      false, false, req.is_sparse);
-          lines.push_back((sd_a.base + off * e_bits / 8) & kLineMask);
+          uint64_t addr = vt::smem_swizzle(sd_a.base + off * e_bits / 8, sd_a.swz);
+          lines.push_back(gather ? (addr & ~uint64_t(kSegBytes - 1)) : (addr & kLineMask));
         }
       }
     }
 
+    if (gather) {
+      return gather_reads(std::move(lines), kGatherRows);
+    }
     uint32_t num_reads = (sd_a.ldm != 0) ? (wg_cfg::m_steps * cfg::tcM)
                        : req.is_sparse ? kAStripeReadsSp : kAStripeReads;
     return split_reads(std::move(lines), num_reads);
+  }
+
+  // The tile buffers gather a dense row-major operand in the 128-byte swizzle
+  // whose rows are one LMEM row apart and whose K-slice is one 16-byte chunk:
+  // consecutive rows' slices then sit in distinct chunk columns, and one LMEM
+  // access returns 8 of them (VX_tcu_abuf, VX_tcu_bbuf).
+  static bool gather_ok(const lmem_desc_t &sd, uint32_t e_bits, bool is_sparse) {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    return (sd.swz == vt::smem_swizzle_128B) && !is_sparse && (kSegBytes == LocalMem::GATHER_SEG_BYTES) && (uint64_t(sd.ldm) * e_bits / 8 == kBankRowWords * 4);
+#else
+    (void)sd;
+    (void)e_bits;
+    (void)is_sparse;
+    return false;
+#endif
+  }
+
+  // A refill's row segments, in row order, as gather reads of `rows_per_read`
+  // rows each.
+  static std::vector<TcuTbuf::LmemRead> gather_reads(std::vector<uint64_t> segs,
+                                                     uint32_t rows_per_read) {
+    segs.erase(std::unique(segs.begin(), segs.end()), segs.end());
+    std::vector<TcuTbuf::LmemRead> reads;
+    for (uint32_t i = 0; i < segs.size(); i += rows_per_read) {
+      TcuTbuf::LmemRead r;
+      r.gather = true;
+      r.assign(segs.begin() + i, segs.begin() + std::min<size_t>(segs.size(), i + rows_per_read));
+      reads.push_back(std::move(r));
+    }
+    return reads;
   }
 
   // Spread a refill's distinct lines over the hardware's read count.
@@ -1977,7 +2040,7 @@ private:
       uint32_t cur_col = pack_along_row ? col       : (col + r);
       uint64_t elem_off = elem_offset(desc, cur_row, cur_col, e_bits, cur_xtile_n_,
                                       pack_along_row, sparse_b, sparse_a_layout);
-      uint64_t byte_addr = desc.base + elem_off * e_bits / 8;
+      uint64_t byte_addr = vt::smem_swizzle(desc.base + elem_off * e_bits / 8, desc.swz);
       auto line = read_line(byte_addr);
       if (!line) {
         std::cout << "Error: TCU buffer miss at 0x" << std::hex << byte_addr

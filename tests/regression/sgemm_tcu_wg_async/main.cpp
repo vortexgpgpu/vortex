@@ -405,7 +405,8 @@ int main(int argc, char *argv[]) {
   std::cout << "matrix A: " << M << "x" << K << std::endl;
   std::cout << "matrix B: " << K << "x" << N << std::endl;
   std::cout << "smem: " << smem_size << " bytes, stages=" << STAGES << ", BK=" << BK
-            << ", " << (ASYNC ? "async" : "sync") << " WGMMA" << std::endl;
+            << ", " << (ASYNC ? "async" : "sync") << " WGMMA, B " << (B_KMAJOR ? "K-major" : "block-major")
+            << (SWZ ? ", 128B swizzle" : "") << std::endl;
 
   kernel_arg.M = M;
   kernel_arg.N = N;
@@ -435,7 +436,17 @@ int main(int argc, char *argv[]) {
 
   std::cout << "upload source data" << std::endl;
   RT_CHECK(vx_enqueue_write(queue, A_buffer, 0, h_A.data(), sizeA * sizeof(itype_t), 0, nullptr, nullptr));
+#if B_KMAJOR
+  std::vector<itype_t> h_Bt(sizeB); // B^T [N][K]
+  for (uint32_t k = 0; k < K; ++k) {
+    for (uint32_t n = 0; n < N; ++n) {
+      h_Bt[n * K + k] = h_B[k * N + n];
+    }
+  }
+  RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, h_Bt.data(), sizeB * sizeof(itype_t), 0, nullptr, nullptr));
+#else
   RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, h_B.data(), sizeB * sizeof(itype_t), 0, nullptr, nullptr));
+#endif
 
   // Program DXA descriptors.
   // Descriptor A: fetches BK columns x cta_M rows from A[row, k].
@@ -447,6 +458,22 @@ int main(int argc, char *argv[]) {
                                    /*tile0=*/BK, /*tile1=*/cta_M,
                                    /*elem_bytes=*/sizeof(itype_t)));
 
+#if B_KMAJOR
+  // Descriptor B: fetches BK columns x tileN rows from B^T[col, k], staged
+  // as tileN rows of BK.
+  RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
+                                   /*size0=*/K, /*size1=*/N,
+                                   /*stride0_bytes=*/K * sizeof(itype_t),
+                                   /*tile0=*/BK, /*tile1=*/cfg::xtileN,
+                                   /*elem_bytes=*/sizeof(itype_t)));
+#if SWZ
+  // Both stages are written in the 128-byte swizzle the descriptors name.
+  RT_CHECK(vortex::dxa::set_layout(device, kDescA, vortex::dxa::Layout::RowMajor, /*rank=*/2,
+                                   /*elem_bytes=*/sizeof(itype_t), /*swizzle=*/vt::smem_swizzle_128B));
+  RT_CHECK(vortex::dxa::set_layout(device, kDescB, vortex::dxa::Layout::RowMajor, /*rank=*/2,
+                                   /*elem_bytes=*/sizeof(itype_t), /*swizzle=*/vt::smem_swizzle_128B));
+#endif
+#else
   // Descriptor B: fetches tileN columns x BK rows from B[k, col].
   //   dim0 = N-axis (tile0 = tileN), dim1 = K-axis (tile1 = BK)
   //   stride0_bytes = row stride of B = N * sizeof(itype_t)
@@ -462,6 +489,7 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vortex::dxa::set_layout(device, kDescB,
                                    vortex::dxa::Layout::BlockMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t)));
   RT_CHECK(vortex::dxa::set_tile_geometry(device, kDescB, /*tcN=*/cfg::tcN, /*blk_k=*/cfg::b_blk_k));
+#endif
 
   std::cout << "load kernel module" << std::endl;
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
