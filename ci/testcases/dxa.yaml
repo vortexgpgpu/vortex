@@ -329,6 +329,19 @@ tests:
   app: sgemm_tcu_wg_dxa_mcast
   configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE=DPI
   args: -m 128 -n 64 -k 32
+# Four-warp CTAs in clusters that fill the core, at four issue slices on two
+# fetch lanes: a later member starts at the dispatcher's rotation pointer and
+# each rank waits for its own slice.
+- id: sgemm_tcu_wg_dxa_mcast-iw4
+  touches: [hw/rtl/core/VX_cta_dispatch.sv, sim/simx/cta_dispatcher.cpp]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa_mcast
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 128 -n 128 -k 32
 # A per-CTA LMEM size that is not a slot-pitch multiple, passed as the multicast
 # stride: the device rounds it to the pitch the receivers sit at.
 - id: sgemm_tcu_wg_dxa_mcast-pad
