@@ -56,6 +56,10 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // warp unlock (-> scheduler)
     VX_sched_unlock_if.master sched_unlock_if
 );
+
+    typedef result_if.header_t header_t;
+    typedef result_if.data_t result_t;
+
     `UNUSED_SPARAM (INSTANCE_ID)
 
     // This SFU block serves the warps with wid mod NUM_SFU_BLOCKS == block_idx;
@@ -171,14 +175,14 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // only the execute port is freed. A warp holds at most one trace, so one entry
     // per warp is exact, not a heuristic.
     reg [NLW-1:0] wait_pend;
-    sfu_header_t  wait_hdr [NLW];
+    header_t      wait_hdr [NLW];
 
     // ── result stage (the RAM read is synchronous) ─────────────────────────
     // One op is accepted per cycle into s1; its word arrives from the RAM on the
     // next, where result_if presents it.
     reg          s1_valid;
     reg          s1_from_ram;
-    sfu_header_t s1_header;
+    header_t     s1_header;
 
     wire s1_ready = ~s1_valid || result_if.ready;
 
@@ -199,6 +203,38 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     localparam CFG_L2 = (NUM_LANES > 2) ? 2 : 0;
     localparam CFG_L3 = (NUM_LANES > 3) ? 3 : 0;
 
+    // The ALU does not execute an all-masked packet, so on an ALU narrower than
+    // the warp WGATHER writes the config only in packets holding an active
+    // lane: the config is read from the first of them.
+    localparam CFGW = `VX_CFG_MEM_ADDR_WIDTH + `VX_CFG_XLEN + 32;
+    wire [CFGW-1:0] cfg_data;
+
+    if (`VX_CFG_NUM_ALU_LANES < NUM_LANES) begin : g_cfg_select
+        localparam GRP_LANES = `VX_CFG_NUM_ALU_LANES;
+        localparam NUM_GRPS  = NUM_LANES / GRP_LANES;
+        wire [NUM_GRPS-1:0]           grp_live;
+        wire [NUM_GRPS-1:0][CFGW-1:0] grp_cfg;
+        for (genvar g = 0; g < NUM_GRPS; ++g) begin : g_grps
+            assign grp_live[g] = (| execute_if.data.header.tmask[g * GRP_LANES +: GRP_LANES]);
+            assign grp_cfg[g]  = {execute_if.data.rs1_data[g * GRP_LANES + 1][`VX_CFG_MEM_ADDR_WIDTH-1:0],
+                                  execute_if.data.rs1_data[g * GRP_LANES + 2],
+                                  execute_if.data.rs1_data[g * GRP_LANES + 3][31:0]};
+        end
+        VX_find_first #(
+            .N     (NUM_GRPS),
+            .DATAW (CFGW)
+        ) cfg_select (
+            .data_in   (grp_cfg),
+            .valid_in  (grp_live),
+            .data_out  (cfg_data),
+            `UNUSED_PIN (valid_out)
+        );
+    end else begin : g_cfg_fixed
+        assign cfg_data = {execute_if.data.rs1_data[CFG_L1][`VX_CFG_MEM_ADDR_WIDTH-1:0],
+                           execute_if.data.rs1_data[CFG_L2],
+                           execute_if.data.rs1_data[CFG_L3][31:0]};
+    end
+
     // The arm CANNOT block: the RTU keeps a ray slot per warp, and a warp holds at
     // most one trace (decode wstalls it at TRACE and it does not run past its WAIT),
     // so the slot this arm targets is free by construction. That is what makes a
@@ -208,10 +244,10 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     assign rtu_bus_w.arm_data.src         = 1'b0;   // the arbiter's grant is the real one
     assign rtu_bus_w.arm_data.wid         = wid;
     assign rtu_bus_w.arm_data.mask        = execute_if.data.header.tmask;
-    assign rtu_bus_w.arm_data.scene_base  = execute_if.data.rs1_data[CFG_L1][`VX_CFG_MEM_ADDR_WIDTH-1:0];
-    assign rtu_bus_w.arm_data.payload_ptr = execute_if.data.rs1_data[CFG_L2];
-    assign rtu_bus_w.arm_data.flags       = execute_if.data.rs1_data[CFG_L3][15:0];
-    assign rtu_bus_w.arm_data.cull_mask   = execute_if.data.rs1_data[CFG_L3][31:16];
+    assign {rtu_bus_w.arm_data.scene_base,
+            rtu_bus_w.arm_data.payload_ptr,
+            rtu_bus_w.arm_data.cull_mask,
+            rtu_bus_w.arm_data.flags}     = cfg_data;
     assign rtu_bus_w.arm_data.tag         = ($bits(rtu_bus_w.arm_data.tag))'(execute_if.data.header.uuid);
 
     wire arm_fire = rtu_bus_w.arm_valid && rtu_bus_w.arm_ready;
@@ -329,10 +365,20 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     //           status this returns is the one the warp was waiting for.
     //
     // The two are mutually exclusive: one op is at execute_if at a time, and a
-    // stream op is never a read.
+    // stream op is never a read. The release is registered here, so no path from
+    // the result stage's ready reaches the scheduler's stall state.
     wire trace_burst_end = stream_fire && is_trace && (uop == RTUW_UOP_ARM);
-    assign sched_unlock_if.valid = trace_burst_end || wake_fire;
-    assign sched_unlock_if.wid   = trace_burst_end ? wid : wake_wid;
+
+    VX_pipe_register #(
+        .DATAW  (1 + NW_WIDTH),
+        .RESETW (1)
+    ) unlock_reg (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (1'b1),
+        .data_in  ({(trace_burst_end || wake_fire), (trace_burst_end ? wid : wake_wid)}),
+        .data_out ({sched_unlock_if.valid, sched_unlock_if.wid})
+    );
 
     // The RAM read: a waking WAIT reads its warp's STATUS slot; an execute-stage
     // read reads the slot its op names.
@@ -396,7 +442,7 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // ── result path ───────────────────────────────────────────────────────
     // Only a slot read returns a word. CFG's handle and the posted stream ops
     // write back zero.
-    sfu_result_t rsp_data_out;
+    result_t rsp_data_out;
     assign rsp_data_out.header = s1_header;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_rsp_data
         wire [31:0] rsp_word = s1_from_ram ? core_rdata[i] : 32'd0;

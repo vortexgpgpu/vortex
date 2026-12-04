@@ -27,9 +27,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     // MMA execute handshake observed by the WGMMA tile buffers
-    output wire             exec_valid,
-    output wire             exec_ready,
-    output tcu_execute_t    exec_data,
+    VX_execute_if.tap       exec_if,
     input wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
     input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tbuf_rs2_data,
     input wire              tbuf_ready,
@@ -51,17 +49,22 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `STATIC_ASSERT (`VX_CFG_NUM_TCU_LANES == `VX_CFG_NUM_THREADS, ("must be full warp execution"));
 
     VX_execute_if #(
-        .data_t (tcu_execute_t)
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) core_execute_if();
 
     VX_result_if #(
-        .data_t (tcu_result_t)
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) core_result_if();
 
 `ifdef TCU_META_ENABLE
-    wire                    agu_ld_valid, agu_ld_ready;
-    wire                    agu_result_valid, agu_result_ready;
-    tcu_result_t            agu_result_data;
+    VX_execute_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) agu_execute_if();
+
+    VX_result_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) agu_result_if();
+
     wire                    meta_wr_en;
     wire [NW_WIDTH-1:0]     meta_wr_wid;
     wire [4:0]              meta_wr_idx;
@@ -73,18 +76,14 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     ) agu (
         .clk          (clk),
         .reset        (reset),
-        .ld_valid     (agu_ld_valid),
-        .ld_data      (execute_if.data),
-        .ld_ready     (agu_ld_ready),
+        .ld_if        (agu_execute_if),
         .client_if    (tcu_mem_if),
         .meta_wr_en   (meta_wr_en),
         .meta_wr_wid  (meta_wr_wid),
         .meta_wr_idx  (meta_wr_idx),
         .meta_wr_mask (meta_wr_mask),
         .meta_wr_data (meta_wr_data),
-        .result_valid (agu_result_valid),
-        .result_data  (agu_result_data),
-        .result_ready (agu_result_ready)
+        .result_if    (agu_result_if)
     );
 
 `endif
@@ -115,9 +114,10 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `ifdef VX_CFG_TCU_TMEM_ENABLE
     // Tensor-op MMA steps take the core ahead of warp MMAs.
     assign job_if.op_valid       = execute_if.valid && is_tj_op;
-    assign job_if.op_data        = execute_if.data;
+    assign job_if.op_data        = tcu_execute_t'(execute_if.data);
     assign core_execute_if.valid = job_if.job_valid ? job_if.job_fire : warp_core_valid;
-    assign core_execute_if.data  = job_if.job_valid ? job_if.job_data : execute_if.data;
+    typedef core_execute_if.data_t core_execute_t;
+    assign core_execute_if.data  = job_if.job_valid ? core_execute_t'(job_if.job_data) : execute_if.data;
     assign job_if.core_ready     = core_execute_if.ready;
     wire warp_core_ready = core_execute_if.ready && !job_if.job_valid;
     wire tj_ready        = job_if.op_ready;
@@ -133,8 +133,9 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire tj_ready        = 1'b0;
 `endif
 `ifdef TCU_META_ENABLE
-    assign agu_ld_valid = execute_if.valid && is_tcu_ld;
-    wire agu_ready = agu_ld_ready;
+    assign agu_execute_if.valid = execute_if.valid && is_tcu_ld;
+    assign agu_execute_if.data  = execute_if.data;
+    wire agu_ready = agu_execute_if.ready;
 `else
     wire agu_ready = 1'b0;
 `endif
@@ -144,20 +145,21 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     // Results: the AGU, then the tensor memory, then the core. A tensor-op
     // MMA step's result goes back to the tensor memory, in issue order.
+    typedef result_if.data_t result_t;
 `ifdef TCU_META_ENABLE
-    wire a_valid = agu_result_valid;
-    tcu_result_t a_data;
-    assign a_data = agu_result_data;
-    assign agu_result_ready = result_if.ready;
+    wire a_valid = agu_result_if.valid;
+    result_t a_data;
+    assign a_data = agu_result_if.data;
+    assign agu_result_if.ready = result_if.ready;
 `else
     wire a_valid = 1'b0;
-    tcu_result_t a_data;
+    result_t a_data;
     assign a_data = 'x;
 `endif
 `ifdef VX_CFG_TCU_TMEM_ENABLE
     wire t_valid = job_if.rsp_valid;
-    tcu_result_t t_data;
-    assign t_data = job_if.rsp_data;
+    result_t t_data;
+    assign t_data = result_t'(job_if.rsp_data);
     assign job_if.rsp_ready = result_if.ready && !a_valid;
 
     wire is_job_head, order_empty, order_full;
@@ -190,7 +192,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign core_result_if.ready = is_job_head || (result_if.ready && !a_valid && !t_valid);
 `else
     wire t_valid = 1'b0;
-    tcu_result_t t_data;
+    result_t t_data;
     assign t_data = 'x;
     wire c_valid = core_result_if.valid;
     assign core_result_if.ready = result_if.ready && !a_valid;
@@ -201,9 +203,9 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                            : core_result_if.data;
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-    assign exec_valid = core_execute_if.valid;
-    assign exec_ready = core_execute_if.ready;
-    assign exec_data  = core_execute_if.data;
+    assign exec_if.valid = core_execute_if.valid;
+    assign exec_if.ready = core_execute_if.ready;
+    assign exec_if.data  = core_execute_if.data;
 `endif
 
     VX_tcu_core #(

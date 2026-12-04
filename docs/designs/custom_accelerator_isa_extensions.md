@@ -119,8 +119,17 @@ result. `vx_wgather_from` names a source lane other than 0.
 | capacity | `SIMD_WIDTH` scalars per register |
 | requirement | the scalars must be warp-uniform — the lane dimension now means argument index |
 | requirement | they must be valid in the source lane whatever the active mask, so compute them **before** any divergence |
+| masked lanes | written too (all but the source lane of each group) in every ALU packet that holds an active lane; the lanes of an all-masked packet are unspecified, so a consumer reads its arguments from the first ALU packet with an active lane |
 
 A value that genuinely differs per thread belongs in §2.3 or §2.4.
+
+An accelerator that reads WGATHER'd lanes (the DXA, the RTU) takes a whole warp
+in one SFU beat, `NUM_SFU_LANES == NUM_THREADS` (so `SIMD_WIDTH == NUM_THREADS`),
+which both units assert: each SIMD slice would otherwise issue a request of its
+own. It reads its argument lanes from the first ALU packet with an active lane
+(lanes `p * NUM_ALU_LANES + {0..3}`), a select it builds only when
+`NUM_ALU_LANES < NUM_THREADS`; with a full-width ALU it reads lanes 0..3. This is
+the CUDA rule that an inactive lane's value is undefined, applied per packet.
 
 ### 2.3 Register window — per-thread operands
 
@@ -242,16 +251,29 @@ the table in the same change.
 | | | `1`, `7` | reserved | |
 
 The wide loads and stores have the layout of `fld`/`flq` and `fsd`/`fsq`, with a
-signed 12-bit byte offset. Each is a macro-op of 2 or 4 plain `flw`/`fsw`: uop
-*k* moves word *k* at `rs1 + imm + 4k` to or from register `fd + k` (`fs2 + k`),
-so the result is exactly that of the scalar sequence, with the same address
-windows, exceptions and lane mask, and no atomicity across the words. Each word
-needs only 4-byte alignment. The register must be a multiple of 2 (`.d`) or 4
-(`.q`) and `imm` a multiple of 8 or 16, which lets the expander place *k* in the
-low bits of both without an adder. An encoding that breaks either rule is
-reserved and its result undefined; the assembler rejects it. They exist when
-the core is built with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires F with
-FLEN 32 (no D); the device reports them in `VX_ISA_EXT_LDST_WIDE`.
+signed 12-bit byte offset. Word *k* at `rs1 + imm + 4k` moves to or from
+register `fd + k` (`fs2 + k`), with the same address windows, exceptions and
+lane mask as the scalar `flw`/`fsw` sequence, and no atomicity across the
+words. The register must be a multiple of 2 (`.d`) or 4 (`.q`) and `imm` a
+multiple of 8 or 16. An encoding that breaks either rule is reserved and its
+result undefined; the assembler rejects it. They exist when the core is built
+with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires F; the device reports them in
+`VX_ISA_EXT_LDST_WIDE`. How they execute depends on the FP register width:
+
+- **FLEN 32.** Each is a macro-op of 2 or 4 plain `flw`/`fsw`, uop *k* placing
+  *k* in the low bits of the register and the offset without an adder, so the
+  result is exactly that of the scalar sequence. Each word needs only 4-byte
+  alignment.
+- **FLEN 64.** A wide load is one LSU instruction, as NVIDIA's `LDS.128`/`LDG.128`
+  and AMD's `DS_READ_B128`/`GLOBAL_LOAD_DWORDX4` are: each lane reads its 8 or
+  16 bytes in one memory access, and one writeback writes the 2 or 4 registers,
+  each word NaN-boxed in its own register (as `flw` leaves it), one register per
+  GPR bank. The address must therefore be naturally aligned, 8 bytes for `.d`
+  and 16 for `.q`; a misaligned one is an error, as any misaligned access is
+  (the RTL asserts, SimX stops). A wide store stays a macro-op of 2 or 4 `fsw`,
+  each storing the low 32 bits of its register, with the 4-byte alignment of
+  `fsw`: the operand collector reads three registers, and a quad store would
+  need five.
 
 The matrix fragment load and store move one matrix fragment (the registers
 `vx_tensor.h`'s `load_matrix_sync`/`store_matrix_sync` fill, in the register
@@ -260,33 +282,38 @@ built with `VX_CFG_EXT_LDST_MATRIX_ENABLE`, which requires F but not the tensor
 core, so any kernel can move its data in that layout; the device reports them
 in `VX_ISA_EXT_LDST_MATRIX`. A core built without one of the two extensions
 does not decode its encodings: the RTL asserts and SimX stops on them, as for
-the other extensions. `imm[4:0]` is the fragment **shape**, `imm[11:5]` a byte offset
-`off` (a multiple of 32), and `rs1` the first of a **base group** of J integer
+the other extensions. `imm[2:0]` is the fragment **shape**, `imm[11:3]` a byte offset
+`off` (a multiple of 8), and `rs1` the first of a **base group** of J integer
 registers, a multiple of J, where register `rs1 + j` holds the lane's address
 of the fragment's row group *j*. Each is a macro-op of one plain `flw`/`fsw` per
-fragment register: uop *e* moves register `fd + e` (`fs2 + e`) to or from the
-word at `x[rs1 | j(r)] + (off | c(r)·CS)`, where *r* = π⁻¹(*e*) is the fragment
-element that register holds (π is the fragment's bank-conflict-free register
-order, the one the WMMA/WGMMA expansion reads), `(j, c)` a bit split of *r*, and CS the byte
-stride between a lane's words in a row. The register add takes the uop counter
-directly; the shape only selects the row group and column. So neither the LSU
+fragment register: uop *e* moves fragment element *e* to or from the word at
+`x[rs1 | j(e)] + (off | c(e)·CS)` and register `fd + π(e)` (`fs2 + π(e)`), where
+`(j, c)` is a bit split of *e*, column-major (the row group in the low bits, so
+the uops walk the fragment column by column, the order the MMA's K-outer steps
+read it), π the fragment's bank-conflict-free register order (the one the
+WMMA/WGMMA expansion reads), and CS the byte stride between a lane's words in a
+row. Every uop but the last continues the sequence unlocked (neither
+`fu_lock` nor `fu_unlock`), so it yields the next issue cycle to another warp
+holding one, as a wide access's do. So neither the LSU
 nor the address path does anything new: the
 row step and the lane's own offset live in the base group, computed by
 software once per tile, and the column offsets are bit selects. `off` must be
 zero in the bits the column offsets use, which makes the OR an add; unrolled K
-tiles then share one base group and differ only in `off`. The shapes are
-`{ctx, role[1:0], trans, sparse}`. The fragment geometry follows from the warp
+tiles then share one base group and differ only in `off`; the 8-byte step
+reaches the narrowest K tile, a sparse A's at NT=2 and 4, so every unrolled
+tile folds. The shapes are an enumeration; codes 6 and 7, and `funct3` rows 1
+and 7, stay reserved. The fragment geometry follows from the warp
 width alone (a tile of 8 words per lane, computed in blocks of one word per
 lane), so every core with the extension has
 
 | shape | fragment | J | per row group | registers |
 |---|---|---|---|---|
-| `0x00` | A, row-major | M steps | K steps, `4·tcK` B apart | 8 |
-| `0x01` | sparse A, row-major | M steps | K/2 steps, `4·tcK` B apart | 4 |
-| `0x06` | B, col-major | N steps per register | K steps, `4·tcK` B apart | 4 or 8 |
-| `0x07` | symmetric sparse B, col-major | one N step per register | 1 word | 4 or 8 |
-| `0x08` | C, row-major | M steps | N steps, `4·tcN` B apart | 8 |
-| `0x18` | warp-group C, row-major, one 8-register chunk | 2 | 4 columns, `4·tcN` B apart | 8 |
+| 0 | A, row-major | M steps | K steps, `4·tcK` B apart | 8 |
+| 1 | sparse A, row-major | M steps | K/2 steps, `4·tcK` B apart | 4 |
+| 2 | B, col-major | N steps per register | K steps, `4·tcK` B apart | 4 or 8 |
+| 3 | symmetric sparse B, col-major | one N step per register | 1 word | 4 or 8 |
+| 4 | C, row-major | M steps | N steps, `4·tcN` B apart | 8 |
+| 5 | warp-group C, row-major, one 8-register chunk | 2 | 4 columns, `4·tcN` B apart | 8 |
 
 with the symmetric sparse B only in the symmetric layouts (NT=4 and NT=16);
 every other shape is reserved (SimX stops on it). In the RTL,
@@ -294,10 +321,10 @@ every other shape is reserved (SimX stops on it). In the RTL,
 (`MTX_*`), the bank-conflict-free register permutations (`mtx_ra/rb/rc_off`)
 and the shapes' closed-form uop order (`mtx_ldm_uop`); the tensor core takes
 its tile geometry and operand permutations from it, and `VX_uop_packld`
-asserts in simulation that every uop of every shape maps back through the
-permutations to its own register. SimX keeps the permutations in `fragment_layout.h`, shared by the
-tensor core and the LSU, and derives the uop order from them by search. So the
-layouts cannot drift apart. The words of a fragment register span its element type,
+asserts at elaboration that every uop of every shape lands on the register the
+permutations give its element, a distinct one per uop. SimX keeps the
+permutations and the same closed form in `fragment_layout.h`, shared by the
+tensor core and the LSU. So the layouts cannot drift apart. The words of a fragment register span its element type,
 so one shape serves every ITYPE. A layout whose register gathers words from
 several rows (a sub-word B row-major, A col-major) has no shape: software stages
 such a tile transposed. A 16- or 32-register WGMMA accumulator takes 2 or 4
@@ -453,13 +480,13 @@ Each of these was built or drafted, and each is wrong.
 | rule | reason |
 |---|---|
 | classify the instruction in decode: functional unit, operation, source and destination register types, macro-op or not | the timing model and the RTL must agree on what is issued |
-| every memory access is a real request through a channel | reading memory behind the timing model's back produces results the RTL cannot reproduce |
+| every memory access is a real request through a port | reading memory behind the timing model's back produces results the RTL cannot reproduce |
 | the micro-op generator mirrors the RTL expander's order and count | the per-micro-op cycle accounting is what gives the macro-op its latency |
 | a bounded in-flight pool with real back-pressure | an unbounded queue hides exactly the stalls the design must survive |
 | deterministic ordering: insertion-order containers, stable arbitration | runs reproduce bit for bit |
 
-A module may touch another only through its channels — see
-[`simobject.md`](simobject.md).
+A unit may touch another only through its ports and event links — see
+[`simobject.md`](../simobject.md).
 
 ---
 

@@ -487,7 +487,8 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
         .effective_subtraction_i (1'b0),
         .abs_rounded_o       (rounded_abs_s5),
         .sign_o              (rounded_sign_s5),
-        `UNUSED_PIN          (exact_zero_o)
+        `UNUSED_PIN          (exact_zero_o),
+        `UNUSED_PIN          (round_up_o)
     );
 
     wire [63:0] safe_rounded_abs = 64'(rounded_abs_s5);
@@ -580,7 +581,8 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
             .effective_subtraction_i (1'b0),
             .abs_rounded_o       (fine_rounded),
             `UNUSED_PIN          (sign_o),
-            `UNUSED_PIN          (exact_zero_o)
+            `UNUSED_PIN          (exact_zero_o),
+            `UNUSED_PIN          (round_up_o)
         );
         `UNUSED_VAR (fine_rounded[0])
         wire not_tiny = f2f_tiny0_s5 & fine_round_s5[2] & fine_rounded[1];

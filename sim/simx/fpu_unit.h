@@ -18,7 +18,9 @@
 
 namespace vortex {
 
-class FpuUnit : public FuncUnit<VX_CFG_NUM_FPU_BLOCKS> {
+class CsrUnit;
+
+class FpuUnit : public FuncUnit<FpuUnit, VX_CFG_NUM_FPU_BLOCKS> {
 public:
   FpuUnit(const SimContext& ctx, const char* name, Core*);
 
@@ -29,15 +31,23 @@ public:
 
   // Full bandwidth: the dispatch queue feeds the unit directly, so an op
   // returns its issue credit as the unit accepts it.
-  SimChannel<instr_trace_t*> ReleaseOut;
+  SimPortOut<instr_trace_t*> ReleaseOut;
 
-protected:
-  void on_reset() override;
-  void on_tick() override;
+  // The exception flags of each result, toward the warp's fcsr.
+  SimPortOut<FpuCsrWrite> fflags_out;
+
+  // The CSR unit, whose frm the dynamic rounding mode reads. Set at
+  // elaboration.
+  void set_csr_unit(const CsrUnit *csr_unit) { csr_unit_ = csr_unit; }
+
+  void on_reset();
+  void on_tick();
+  bool busy() const;
 
 private:
-  // Per-unit functional execution. Called only from this unit's tick().
-  void execute(instr_trace_t* trace);
+  // Per-unit functional execution, returning the exception flags the result
+  // raised. Called only from this unit's tick().
+  uint32_t execute(instr_trace_t *trace);
 
   uint32_t latency_of(const instr_trace_t* trace) const;
 
@@ -61,10 +71,12 @@ private:
   struct Result {
     uint64_t       ready; // cycle it reaches the response arbiter
     instr_trace_t* trace;
+    uint32_t fflags;
   };
   std::array<std::array<std::deque<Result>, kNumPipes>, VX_CFG_NUM_FPU_BLOCKS> results_;
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> num_results_{};
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> rsp_grant_{};
+  const CsrUnit *csr_unit_ = nullptr;
 };
 
 }

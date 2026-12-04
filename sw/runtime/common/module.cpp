@@ -11,30 +11,35 @@
 // Module = a loaded .vxbin (device-side image + parsed symbol table).
 // Kernel = a named entry point inside a module, with its PC cached.
 //
-// .vxbin layout:
-//   [min_vma   : 8 bytes LE]
-//   [max_vma   : 8 bytes LE]
-//   [binary bytes ...]                                     <- length = bin_sz
-//   --- optional symbol-table footer ---
-//   [string blob (variable, all symbol names back-to-back, NUL-separated)]
-//   [entries: N × { name_off:4, name_len:2, regs:2, pc:8 }  = 16 bytes each ]
-//     regs: {Ru:4, Rx:6} counts in units of 4 registers; 0 = every register
-//   [n_symbols : 4 bytes LE]
-//   [magic     : 8 bytes 'VXSYMTAB']                       <- end of file
-//
-// Loader checks the last 8 bytes for the magic. If present, parses
-// backward to recover the symbol table. If absent, falls back to a single
-// "main" entry whose PC is min_vma.
+// The .vxbin layout is described in sw/common/vxbin.h. A relocatable image
+// goes to its link address when that range is free and anywhere else in
+// device memory otherwise, with its address words rebased for where it
+// landed; a fixed image loads only at its link address.
 // ============================================================================
 
 #include "vortex2_internal.h"
+#include "common.h"    // CACHE_BLOCK_SIZE
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <vector>
 
 namespace vx {
+
+namespace {
+// VORTEX_MODULE_FORCE_RELOC=1 places every relocatable image away from its
+// link address, so a run exercises the rebased path that otherwise only a
+// conflict reaches.
+bool force_relocation() {
+    static const bool force = [] {
+        const char* s = std::getenv("VORTEX_MODULE_FORCE_RELOC");
+        return s != nullptr && std::atoi(s) != 0;
+    }();
+    return force;
+}
+} // namespace
 
 // ----------------------------------------------------------------------------
 // Module
@@ -68,112 +73,111 @@ vx_result_t Module::load_file(Device* dev, const char* path, Module** out) {
     return load_bytes(dev, all.data(), all.size(), out);
 }
 
-vx_result_t Module::load_bytes(Device* dev, const void* bytes_, size_t size,
-                               Module** out) {
-    if (!dev || !bytes_ || size < 16 || !out) return VX_ERR_INVALID_VALUE;
-    auto* bytes = static_cast<const uint8_t*>(bytes_);
-
-    const uint64_t min_vma = *reinterpret_cast<const uint64_t*>(bytes + 0);
-    const uint64_t max_vma = *reinterpret_cast<const uint64_t*>(bytes + 8);
-    if (max_vma <= min_vma) return VX_ERR_INVALID_VALUE;
-    const uint64_t rt_sz = max_vma - min_vma;
-
-    // Sniff for the symbol footer. It lives at the END of the file; the bin
-    // proper is everything between the 16-byte header and (start-of-footer).
-    static const char kFooterMagic[8] = {'V','X','S','Y','M','T','A','B'};
-    size_t footer_total = 0;
-    uint32_t n_syms = 0;
-    bool has_footer = false;
-    if (size >= 16 + 12 &&
-        std::memcmp(bytes + size - 8, kFooterMagic, 8) == 0) {
-        n_syms = *reinterpret_cast<const uint32_t*>(bytes + size - 12);
-        const size_t entries_sz = size_t(n_syms) * 16;
-        if (size >= 16 + 12 + entries_sz) {
-            footer_total = 12 + entries_sz;
-            // String blob sits between the bin and the entries; we figure
-            // its size out from the entries' (name_off, name_len) pairs.
-            const uint8_t* entries_start = bytes + size - 12 - entries_sz;
-            size_t max_end_off = 0;
-            for (uint32_t i = 0; i < n_syms; ++i) {
-                const uint8_t* e = entries_start + size_t(i) * 16;
-                const uint32_t name_off = *reinterpret_cast<const uint32_t*>(e + 0);
-                const uint16_t name_len = *reinterpret_cast<const uint16_t*>(e + 4);
-                const size_t end_off = size_t(name_off) + name_len;
-                if (end_off > max_end_off) max_end_off = end_off;
-            }
-            footer_total += max_end_off;   // string blob included
-            if (footer_total <= size - 16) {
-                has_footer = true;
-            } else {
-                footer_total = 0;
-                n_syms = 0;
-            }
+vx_result_t Module::place_image(Device* dev, const vortex::VxImage& img,
+                                Buffer** out_image, uint64_t* out_base) {
+    // Each hart's TLS block follows the image's end, so the image owns them.
+    uint64_t tls_bytes = 0;
+    if (img.tls_block_size != 0) {
+        uint64_t cores = 0, warps = 0, threads = 0;
+        auto r = dev->query_caps(VX_CAPS_NUM_CORES, &cores);
+        if (r == VX_SUCCESS) {
+            r = dev->query_caps(VX_CAPS_NUM_WARPS, &warps);
         }
+        if (r == VX_SUCCESS) {
+            r = dev->query_caps(VX_CAPS_NUM_THREADS, &threads);
+        }
+        if (r != VX_SUCCESS) {
+            return r;
+        }
+        tls_bytes = cores * warps * threads * img.tls_block_size;
     }
+    const uint64_t footprint = img.mem_size + tls_bytes;
 
-    const uint64_t bin_sz = size - 16 - footer_total;
-    if (bin_sz > rt_sz) return VX_ERR_INVALID_VALUE;
-    const uint8_t* bin = bytes + 16;
-
-    // Reserve the image's VMA range on the device.
     Buffer* image = nullptr;
-    auto r = Buffer::reserve(dev, min_vma, rt_sz, 0, &image);
-    if (r != VX_SUCCESS) return r;
-
-    // .text/.rodata read-only, .bss read-write.
-    r = image->access(0, bin_sz, VX_MEM_READ);
-    if (r != VX_SUCCESS) { image->release(); return r; }
-    if (rt_sz > bin_sz) {
-        r = image->access(bin_sz, rt_sz - bin_sz, VX_MEM_READ_WRITE);
-        if (r != VX_SUCCESS) { image->release(); return r; }
+    uint64_t base = img.link_base;
+    vx_result_t r;
+    if (img.relocatable) {
+        // Room for an align-aligned base wherever the allocation lands.
+        const uint64_t pad = (img.align > CACHE_BLOCK_SIZE) ? img.align - CACHE_BLOCK_SIZE : 0;
+        // Writable: the image's data, bss and TLS blocks share the allocation.
+        r = force_relocation()
+          ? Buffer::create(dev, footprint + pad, VX_MEM_READ_WRITE, &image)
+          : Buffer::place(dev, img.link_base, footprint + pad, VX_MEM_READ_WRITE, &image);
+        if (r == VX_SUCCESS) {
+            base = (image->dev_address() + img.align - 1) & ~uint64_t(img.align - 1);
+        }
+    } else {
+        r = Buffer::reserve(dev, img.link_base, footprint, 0, &image);
+    }
+    if (r != VX_SUCCESS) {
+        return r;
     }
 
-    // Synchronously upload the binary payload + zero the BSS region.
+    const uint64_t off = base - image->dev_address();
+    r = image->access(off, img.bin_size, VX_MEM_READ);
+    if (r == VX_SUCCESS && footprint > img.bin_size) {
+        r = image->access(off + img.bin_size, footprint - img.bin_size, VX_MEM_READ_WRITE);
+    }
+
+    // Synchronously upload the rebased payload + zero the BSS region.
     // Routed via dev_write (the CP's DMA on a CP-only-DMA backend); still
     // synchronous, so Module stays a pure synchronous primitive — the
     // caller doesn't need a queue handy to load a module.
-    r = dev->dev_write(min_vma, bin, bin_sz);
-    if (r != VX_SUCCESS) { image->release(); return r; }
-    if (rt_sz > bin_sz) {
-        std::vector<uint8_t> zeros(rt_sz - bin_sz, 0);
-        r = dev->dev_write(min_vma + bin_sz, zeros.data(), rt_sz - bin_sz);
-        if (r != VX_SUCCESS) { image->release(); return r; }
+    if (r == VX_SUCCESS) {
+        std::vector<uint8_t> bin(img.bin, img.bin + img.bin_size);
+        vortex::relocate_vx_image(img, base, bin.data());
+        r = dev->dev_write(base, bin.data(), bin.size());
+    }
+    if (r == VX_SUCCESS && img.mem_size > img.bin_size) {
+        std::vector<uint8_t> zeros(img.mem_size - img.bin_size, 0);
+        r = dev->dev_write(base + img.bin_size, zeros.data(), zeros.size());
+    }
+    if (r != VX_SUCCESS) {
+        image->release();
+        return r;
+    }
+    *out_image = image;
+    *out_base  = base;
+    return VX_SUCCESS;
+}
+
+vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
+                               Module** out) {
+    if (!dev || !bytes || !out) {
+        return VX_ERR_INVALID_VALUE;
+    }
+    vortex::VxImage img;
+    if (!vortex::parse_vx_image(static_cast<const uint8_t*>(bytes), size, &img)) {
+        return VX_ERR_INVALID_VALUE;
     }
 
-    // Build the Module. Symbol table comes from the footer if present;
-    // otherwise we fall back to a single "main" entry at min_vma.
-    Module* m = new Module(dev, image, min_vma);
-    if (has_footer) {
-        const uint8_t* entries_start = bytes + size - 12 - size_t(n_syms) * 16;
-        const uint8_t* strings_start = bytes + 16 + bin_sz;
-        for (uint32_t i = 0; i < n_syms; ++i) {
-            const uint8_t* e = entries_start + size_t(i) * 16;
-            const uint32_t name_off = *reinterpret_cast<const uint32_t*>(e + 0);
-            const uint16_t name_len = *reinterpret_cast<const uint16_t*>(e + 4);
-            const uint16_t regs     = *reinterpret_cast<const uint16_t*>(e + 6);
-            const uint64_t pc       = *reinterpret_cast<const uint64_t*>(e + 8);
-            // {Ru, Rx} in units of 4 registers, to VX_DCR_KMU_NUM_REGS's
-            // bytes; 0 runs with every register
-            const uint32_t num_regs = (uint32_t(regs & 0x3f) * 4)
-                                    | (uint32_t((regs >> 6) & 0xf) * 4) << 8;
-            m->symbols_.push_back({
-                std::string(reinterpret_cast<const char*>(strings_start + name_off),
-                            name_len),
-                pc,
-                num_regs
-            });
-        }
-        // A single-kernel vxbin (the regression tests) carries exactly one
-        // entry stub. Expose "main" @ min_vma too — the same launch entry
-        // used for stub-less single-entry images — so callers using the
-        // conventional entry name resolve it whether or not the compiler
-        // emitted a per-kernel entry stub. Multi-kernel images keep their
-        // explicit names.
-        if (m->symbols_.size() == 1 && m->symbols_[0].name != "main") {
-            m->symbols_.push_back({"main", min_vma, m->symbols_[0].num_regs});
-        }
-    } else {
-        m->symbols_.push_back({"main", min_vma, 0});
+    Buffer* image = nullptr;
+    uint64_t base = 0;
+    auto r = place_image(dev, img, &image, &base);
+    if (r != VX_SUCCESS) {
+        return r;
+    }
+
+    // Symbol table from the footer when present; otherwise a single "main"
+    // entry at the image base, which runs with every register.
+    const uint64_t delta = base - img.link_base;
+    Module* m = new Module(dev, image, base);
+    for (const auto& s : img.symbols) {
+        // {Ru, Rx} in units of 4 registers, to VX_DCR_KMU_NUM_REGS's bytes;
+        // 0 runs with every register
+        const uint32_t num_regs = (uint32_t(s.regs & 0x3f) * 4)
+                                | (uint32_t((s.regs >> 6) & 0xf) * 4) << 8;
+        m->symbols_.push_back({s.name, s.pc + delta, num_regs});
+    }
+    // A single-kernel vxbin (the regression tests) carries exactly one
+    // entry stub. Expose "main" @ base too — the same launch entry used for
+    // stub-less single-entry images — so callers using the conventional
+    // entry name resolve it whether or not the compiler emitted a per-kernel
+    // entry stub. Multi-kernel images keep their explicit names.
+    if (m->symbols_.empty()) {
+        m->symbols_.push_back({"main", base, 0});
+    } else if (m->symbols_.size() == 1 && m->symbols_[0].name != "main") {
+        m->symbols_.push_back({"main", base, m->symbols_[0].num_regs});
     }
 
     *out = m;

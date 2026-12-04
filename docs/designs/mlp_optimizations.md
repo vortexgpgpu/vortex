@@ -32,14 +32,14 @@ Every MLP feature of Phase 1 and Phase 2, plus the earlier features this design 
 | P1 | [Broadcast flush, per-port tokens](#broadcast-flush-and-per-port-flush-tokens) | One flush DCR starts every core; a token down every memory port | `046ff33b0`, `62dc764f4` | none | on | N | flush per launch 2.76M → 16.5k cycles; fixes lost writes | n/m |
 | P1 | [Hashed bank select](#hashed-bank-select) | Bank = low line bits XOR an IPOLY fold of the upper bits | `ef75f8e62` | `VX_CFG_DCACHE_BANK_HASH`, `VX_CFG_L2_BANK_HASH` | L2 on; dcache on at ≥ 4 banks | N | sgemv −32.8%, fp16 tensor −13.8%, WGMMA+DXA −13.5% | cache DUT 281.4 vs 278.8 MHz; LUT n/m |
 | P1 | [Back-to-back fills](#back-to-back-fills) | Fills enter a bank on consecutive cycles, each with its own staged sector | `f9dfa6a13` | none | on | N | rtx5080 stream −6.2% | cache DUT 300.4 → 309.6 MHz |
-| P1 | [L1-only launch flush](#l1-only-flush-between-launches) | The shared LLC answers a launch's L1-only token without a walk | `7ce8a7483`, `9473f26e9` | none (from topology) | on | N | flush 2,750 → 180 cycles; chained launches −11% | n/m |
+| P1 | [Device-scope launch flush](#device-scope-flush-between-launches) | The shared LLC answers a launch's device-scope token without a walk | `7ce8a7483`, `9473f26e9` | none (from topology) | on | N | flush 2,750 → 180 cycles; chained launches −11% | n/m |
 | P1 | [Write-allocate without fetch (lazy fetch)](#write-allocate-without-fetch-lazy-fetch) | A store miss installs the sector with a dirty-byte mask, no fill | `4f173e313`, `bdf39536d`, `1de9126e6`, default `a99c1be47` | `VX_CFG_{DCACHE,L2,L3}_LAZY_FETCH` | on where the cache is a write-back LLC | N | DRAM reads −33% (cycles flat) | cache DUT 1.4k LUT below the earlier dirty-byte RAMs, 288.3 vs 276.9 MHz |
 | P1 | [Per-slice fetch and core partitioning](#per-slice-fetch) | FW fetch slices, each with scheduler, fetch, decode and icache port | `e58720478`, `8705e2b7b` | `VX_CFG_FETCH_WIDTH` | = issue width | N | sgemm IW4 −31.6%; SimX profiles −29.7% / −40.7% | n/m |
 | P1 | [Device-wide global barrier](#device-wide-global-barrier) | One gbar unit counts every core across clusters | `5f1ef4fad`, `c1516d3e1` | none | on | N | correctness at > 1 cluster | n/m |
-| P1 | [Targeted fences](#targeted-fences) | L1-only token for memory fences; I/O fences drain without a walk | `3f27ba402`, `18b6fe521` | none | on | N | printf 13.6×, fence −55% | n/m |
+| P1 | [Targeted fences](#targeted-fences) | Device-scope token for memory fences; I/O fences drain without a walk | `3f27ba402`, `18b6fe521` | none | on | N | printf 13.6×, fence −55% | n/m |
 | P1 | [CP DMA through the LLC](#command-processor-dma-through-the-llc) | The command processor's DMA is a client of the shared LLC | `1d3db49b6`, `cc7bb17cc`, `bbad636e3`, `f93df327f`, default `60d79470a` | `VX_CFG_CP_LLC_CLIENT` | on (acts only with one shared LLC) | N | multikernel −42.7%, dogfood −30% | est. +2–3k LUT (not synthesized) |
 | P1 | [Dcache read merge](#dcache-read-merge) | Same-word reads of one LSU block share one bank access | `4e1d2a7ec`, `2342ffdcd`, port 0 `d6be497d7` | `VX_CFG_DCACHE_READ_MERGE` | on | N | sgemm −6.5% to −17.2% | n/m |
-| P1 | [LMEM DMA round-robin](#local-memory-dma-round-robin) | DXA writes and TCU reads share the LMEM DMA port round-robin | `c96140253` | none | on | N | WGMMA+DXA −10.2%, sparse −11.6% | 1 bit |
+| P1 | [LMEM DMA round-robin](#local-memory-dma-round-robin) | DXA writes and TCU reads alternate round-robin where they share a bank port (one LSU block) | `c96140253` | none | on | N | WGMMA+DXA −10.2%, sparse −11.6% | 1 bit |
 | P1 | [Per-block LSU memory paths](#per-block-lsu-memory-paths) | Each LSU block owns its memory path; TCU blocks their metadata ports | `8e2aa619c`, `304e0db17`, `8410590f4`, `47844854f`, `fc0a35bb4`, `0c603f49b` | none | on | N | cycle-identical; bandwidth scales with blocks | n/m |
 | P1 | [Non-power-of-two warps per slice](#non-power-of-two-gpu-shapes) | %, / and * instead of bit slices in OPC, IPDOM, mhartid | `e311957d9`, `365895a61` | none | on | N | enables 48-warp rtx5080 | pow2 netlists unchanged |
 | P1 | [Many AXI transactions in flight](#many-axi-transactions-in-flight) | AXI limit removed, responses routed by ID | `45e6a2356` | none | on | N | xrtsim 4-core sgemv 1.30× | n/m |
@@ -79,7 +79,7 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 | Miss tracking | `VX_CFG_{DCACHE,L2,L3}_MSHR_SIZE`, `VX_CFG_LSU_PENDING_LIMIT` | Derived from the platform's bandwidth × latency (`VX_CFG_PLATFORM_MEMORY_PEAK_BW`, `VX_CFG_PLATFORM_CLOCK_RATE`, `VX_CFG_PLATFORM_MEMORY_LATENCY`, `VX_CFG_{L1,L2}_LINK_LATENCY`). The stock shapes set no memory latency and resolve to the floors: 16 MSHR entries, an LSU limit of 32 |
 | Non-power-of-two way count | `VX_CFG_{ICACHE,DCACHE,L2,L3}_NUM_WAYS` | 4, 4, 8, 8. Any count; the sets per bank stay a power of two |
 | Stack interleave | `VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` | On |
-| Wide loads and stores | `VX_CFG_EXT_LDST_WIDE_ENABLE` | **Off.** Needs F with 32-bit FP registers. |
+| Wide loads and stores | `VX_CFG_EXT_LDST_WIDE_ENABLE` | **Off.** Needs F; on in the NVIDIA and AMD profiles. |
 | Matrix fragment loads and stores | `VX_CFG_EXT_LDST_MATRIX_ENABLE` | **Off.** Independent of the TCU. |
 | Atomics at the LLC | `VX_CFG_EXT_A_ENABLE` | Off |
 | Sectored L2/L3 | `VX_CFG_{L2,L3}_SECTOR_SIZE` (a size) | One bus granule. Setting it to the line size removes sectoring. |
@@ -88,7 +88,7 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 **Always on:** fill forwarding, back-to-back fills, broadcast flush and per-port flush tokens, launch argument slots, targeted fences, acquire/release fences, the device-wide global barrier, write-through ordering, victim advance on a new line only, request skids at the L2 and MMU inputs, the warp-wide local-memory unit, the lane-gather writeback merge, local-memory DMA round-robin, per-block LSU memory paths, TCU loads in LSU-lane passes, non-power-of-two GPU shapes, many AXI transactions in flight, and write fall-through.
 
 **Selected automatically:**
-- The L1-only launch flush and the fence shortcuts apply whenever a single LLC is the point of coherence.
+- The device-scope launch flush and the fence shortcuts apply whenever a single LLC is the point of coherence.
 - Write-allocate without fetch, the full-sector refetch skip and the dirty-byte masks turn on in whichever cache is a write-back LLC.
 - The FPGA shell's memory port count follows the GPU's memory ports.
 
@@ -349,13 +349,13 @@ With the merge, 16 icache banks are no longer slower than 4.
 
 **Gain:** flush cost per launch dropped from 2.76M to 16.5k cycles on the measured shape. It also fixed the lost-write case above.
 
-### L1-only flush between launches
+### Device-scope flush between launches
 
-![L1-only launch flush](../assets/img/mlp_launch_flush.svg)
+![Device-scope launch flush](../assets/img/mlp_launch_flush.svg)
 
 **Problem.** Every kernel launch flushed the whole hierarchy, including a walk of the LLC. Back-to-back launches paid for it each time.
 
-**How it works.** When a single LLC serves every memory client, it is the point of coherence: launches only need the L1s cleaned. The launch flush becomes an L1-only token, which the shared LLC answers without walking. LLCs that are replicated per core or per cluster, and LLCs with peer clients beside them (texture, ray tracing, raster, output merger, DXA), still walk. A dcache counts as the LLC only when it is the single dcache of a single socket with no other memory client. The runtime posts flushes lazily and flushes fully before any device-memory transfer that needs it. The device reports busy until every core write, including uncached I/O stores, is visible in memory.
+**How it works.** When a single LLC serves every memory client, it is the point of coherence: launches only need the L1s cleaned. The launch flush becomes a device-scope (`ACQ|REL`) token, which the shared LLC answers without walking. LLCs that are replicated per core or per cluster, and LLCs with peer clients beside them (texture, ray tracing, raster, output merger, DXA), still walk. A dcache counts as the LLC only when it is the single dcache of a single socket with no other memory client. The runtime posts flushes lazily and flushes fully before any device-memory transfer that needs it. The device reports busy until every core write, including uncached I/O stores, is visible in memory.
 
 **Gain:** flush cycles per launch 422 → 152 at 1 core and 2,750 → 180 at 4 cores + L2. Chained launches at 4 cores + L2: −11%.
 
@@ -363,7 +363,7 @@ With the merge, 16 icache banks are no longer slower than 4.
 
 ![Launch argument slots](../assets/img/mlp_arg_slots.svg)
 
-**Problem.** Each launch uploads its arguments and launch descriptors to device memory. That upload made the LLC dirty, so the next launch needed a full flush. Workloads that launch many small kernels behaved as if the L1-only flush didn't exist.
+**Problem.** Each launch uploads its arguments and launch descriptors to device memory. That upload made the LLC dirty, so the next launch needed a full flush. Workloads that launch many small kernels behaved as if the device-scope flush didn't exist.
 
 **How it works.** Arguments and descriptors go into a pool of slots. A slot is reused only if no kernel has read it since the last full flush, so no cache can hold a stale copy and the upload needs no flush. This is the same dirty tracking AMD's driver does for its argument buffers.
 
@@ -376,8 +376,8 @@ With the merge, 16 icache banks are no longer slower than 4.
 **Problem.** A memory fence flushed the whole hierarchy: every level walked all of its lines and wrote dirty data to DRAM. `printf` fences after every device write, so printf-heavy kernels spent most of their time walking caches.
 
 **How it works.**
-- A memory fence sends an L1-only token. The L1s write their dirty lines back to the shared LLC, and the LLC answers without walking. DRAM is not touched.
-- A fence that orders only device (I/O) accesses becomes its own LSU operation. Every level drains its in-flight writes to its memory ports, with no walk anywhere.
+- A memory fence sends a device-scope token. The L1s write their dirty lines back to the shared LLC, and the LLC answers without walking. DRAM is not touched.
+- A fence that orders only device (I/O) accesses sends an `IO` token. Every level drains its in-flight writes to its memory ports, with no walk anywhere.
 
 **Gain (rtlsim):**
 - printf at 2 cores + L2: 4,006,822 → 295,165 cycles (13.6×)
@@ -449,7 +449,7 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 - A request retires before the next one starts, so the banks see every lane in program order.
 - With several LSU blocks, a second, read-only engine uses the banks' second port (`VX_1rw1r_ram`), so two warps' reads go through each cycle. Stores and atomics use the first engine alone and are ordered against every read.
 - Each block's response leaves from its own register; the response queue is bypassed when it is empty, so no latency is added.
-- The DMA port (DXA writes, TCU reads) takes whole bank rows, in the cycle after its request is seen.
+- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. With several LSU blocks a row read uses the banks' second port, so a DXA write and a TCU read go through in the same cycle; with one LSU block the banks are single-ported and the two alternate. A read of the row written in the same cycle returns undefined data: the kernel's barrier keeps a stage from being read while the DXA fills it.
 - SimX (`LocalMem`) models the same passes, engines and response registers.
 
 **Gain:**
@@ -470,9 +470,9 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 
 **How it works:**
 - When one LLC serves every core, the command processor's DMA becomes a client of it on its own slot. A page-table walker attaches the same way.
-- Host data flows through the LLC and keeps it coherent, so a transfer needs only an L1-only flush.
+- Host data flows through the LLC and keeps it coherent, so a transfer needs only a device-scope flush.
 - Transfers of at least half the LLC write around it, so they don't evict the working set.
-- A launch issued after DMA writes waits for an L1-only flush token sent on the DMA's slot.
+- A launch issued after DMA writes waits for a device-scope flush token sent on the DMA's slot.
 - The runtime detects the feature through the `DMA_LLC_CLIENT` capability.
 - Controlled by `VX_CFG_CP_LLC_CLIENT`: on by default.
 
@@ -490,9 +490,9 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 
 ![LMEM DMA round-robin](../assets/img/mlp_lmem_round_robin.svg)
 
-**Problem.** Two clients share the local-memory DMA port: the DXA engine, which writes tiles into shared memory, and the tensor core, which reads WGMMA operands from it. The DXA had fixed priority. One tiled-scatter transfer held the port for about 540 cycles, and a tensor-core batch caught behind it stalled for about 510. That stall delayed the warpgroup barrier, and the barrier delayed the next DXA request.
+**Problem.** Two clients share the local-memory banks: the DXA engine, which writes tiles into shared memory, and the tensor core, which reads WGMMA operands from it. The DXA had fixed priority. One tiled-scatter transfer held the port for about 540 cycles, and a tensor-core batch caught behind it stalled for about 510. That stall delayed the warpgroup barrier, and the barrier delayed the next DXA request.
 
-**How it works.** The port grants round-robin, so a tensor-core read waits at most one DXA write. It costs one bit of state, and a single-client configuration is unchanged.
+**How it works.** Where the two share a bank port (one LSU block), it grants round-robin, so a tensor-core read waits at most one DXA write. It costs one bit of state, and a single-client configuration is unchanged. With several LSU blocks the TCU reads on the banks' second port and never waits for the DXA.
 
 **Gain (rtlsim):** WGMMA with DXA −10.2%, sparse WGMMA with DXA −11.6%.
 
@@ -556,11 +556,19 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 **Problem.** A thread that reads consecutive words, such as a row of a matrix tile, fetches and decodes one load per word. At one fetched instruction per cycle, those loads take front-end slots the arithmetic needs.
 
 **How it works:**
-- `vx_flw.d` and `vx_flw.q` load 2 or 4 consecutive words into an aligned group of FP registers; `vx_fsw.d` and `vx_fsw.q` store them. Each is exactly its sequence of `flw`/`fsw`: word k goes between address + 4k and register + k, with 4-byte alignment, in any memory space.
+- `vx_flw.d` and `vx_flw.q` load 2 or 4 consecutive words into an aligned group of FP registers; `vx_fsw.d` and `vx_fsw.q` store them. Word k goes between address + 4k and register + k, in any memory space, as its `flw`/`fsw` would; with 32-bit FP registers each word needs 4-byte alignment.
 - The register must be even (`.d`) or a multiple of 4 (`.q`), and the immediate a multiple of 8 or 16, so uop k ORs k into the register and into the offset's word bits, with no adder.
 - Decode marks the instruction as a macro-op, and the micro-op sequencer (`VX_uop_packld` in `VX_uop_sequencer`) expands it into its 2 or 4 `flw`/`fsw` micro-ops. They issue like scalar loads, each with its own register in the scoreboard, so dispatch, the LSU, memory and commit see nothing new. SimX expands it the same way (`LsuUopGen`).
-- Every uop of a wide access but its last carries an issue-yield bit. When a warp issues one while another requesting warp also holds one, the scoreboard leaves it out of the next cycle's arbitration, so the warps' wide accesses interleave as their scalar loads do instead of reaching the LSU as one burst per warp.
-- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; it needs F with 32-bit FP registers. Without it the encodings are not decoded.
+- Every uop of a wide access but its last continues its sequence unlocked: it carries neither `fu_lock` nor `fu_unlock`, the code a locked sequence's middle uops carry. When a warp issues one while the FU lock is open and another requesting warp also holds one, the scoreboard leaves it out of the next cycle's arbitration, so the warps' wide accesses interleave as their scalar loads do instead of reaching the LSU as one burst per warp.
+- With 64-bit FP registers (the 64-bit core with D) a wide load is not a macro-op but one LSU instruction, as NVIDIA's `LDS.128` and AMD's `DS_READ_B128`:
+  - Decode puts its log2 register count (1 or 2) in a group field above the result's byte select (`bytesel_grp`). The scoreboard reserves and releases the whole aligned group, and its hazard checks compare a register with the group.
+  - The LSU's lanes are 16 bytes (`LSU_WORD_SIZE`), two memory words (`LSU_MEM_WORD_SIZE`, the local-memory bank word and the D-cache lane word). A lane addresses one memory word and accesses it in its low half, formatted as without wide lanes; only a `.q` lane also enables its high half, the next word. A lane reads its 8 or 16 bytes in one access, which needs natural alignment (8 or 16 bytes); a misaligned one asserts as any misaligned access does.
+  - Local memory serves a `.q` request's lanes whole: its engines (`VX_lmem_engine`, `LANE_WORDS = 2`) give each lane the aligned bank pair of its two words in the same pass, the lowest lane on the pair winning both banks, and return both words. Eight 16-byte lanes fill sixteen 8-byte banks in one pass.
+  - Toward the D-cache, `VX_lsu_dcache_narrow` passes every one-word access on its own lane, so the coalescer sees what it sees without wide lanes. A `.q` load goes in two passes of half the lanes, lane j of the pass on lanes 2j and 2j+1, which the coalescer merges into one D-cache word; each pass's response is a partial response the scheduler merges. The stage takes the load with its first pass and holds the second pass's lanes, so its ready is a register and no cycle is added.
+  - The LSU result carries the lane's 16 bytes, through the lane gather and the commit port (`data_hi`), and one writeback writes the 2 or 4 registers, register rd + k in GPR bank rd + k, each word NaN-boxed. That needs 4 GPR banks.
+  - A wide store stays a macro-op of 2 or 4 `fsw`, each storing the low 32 bits of its register, with 4-byte alignment.
+  - SimX models the same: one LSU instruction, a 16-byte lane in local memory taking both banks in one pass, the two D-cache passes in the coalescer, the group in the scoreboard and one writeback.
+- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; it needs F. The NVIDIA and AMD profiles enable it. Without it the encodings are not decoded.
 - Kernels use it through the `vx_flw_d/q<FD, OFF>()` and `vx_fsw_d/q<FD, OFF>()` intrinsics in `vx_intrinsics.h`, defined only when the knob is set. The FP register group is a template argument, so two groups can be live at once. They are `.insn` encodings and need no compiler support. LLVM can also emit the instructions under its `xvortexldstwide` extension, which is off unless passed.
 - The device reports the extension in its ISA flags (`VX_ISA_EXT_LDST_WIDE`).
 
@@ -589,18 +597,19 @@ Area: +33 LUT in decode and +3 LUT per warp in the expander; the issue yield add
 **Problem.** A tensor kernel loads each matrix fragment with one `flw` per register, plus the per-lane address arithmetic: 4 or 8 fetched loads per fragment and K step. In the K loop those loads take front-end slots the tensor instructions need.
 
 **How it works:**
-- `vx_ldm` and `vx_stm` move a whole fragment. The immediate's low 5 bits name the fragment shape (A, B, C, sparse A, symmetric sparse B, WGMMA C), and its upper bits are a byte offset.
-- The micro-op sequencer (`VX_uop_packld`) expands the instruction into one `flw` or `fsw` per register, 4 or 8 per fragment, in closed form: each uop's row group and column come from the micro-op counter. A uop takes its address from register rs1 | its row group and ORs its column into the immediate, so it reaches the element the fragment layout puts in that register. The uops issue like scalar loads, each with its own register in the scoreboard.
-- Any kernel can use it: it does not depend on the TCU. The fragment geometry and shape table live in `VX_gpu_pkg`, and SimX's `fragment_layout.h` is shared by the LSU and the TCU model. A simulation check in `VX_uop_packld` walks every shape and uop through the TCU's register permutation and asserts each uop lands on its own register.
+- `vx_ldm` and `vx_stm` move a whole fragment. The immediate's low 3 bits name the fragment shape (A, B, C, sparse A, symmetric sparse B, WGMMA C), and its upper bits are a byte offset in 8-byte steps, so every K tile of an unrolled loop folds into it.
+- The micro-op sequencer (`VX_uop_packld`) expands the instruction into one `flw` or `fsw` per register, 4 or 8 per fragment, in closed form: each uop's row group and column come from the micro-op counter, column by column, the order the MMA's K-outer steps read them, and its register from the TCU's register permutation. A uop takes its address from register rs1 | its row group and ORs its column into the immediate. The uops issue like scalar loads, each with its own register in the scoreboard; every uop but the last may yield the next issue cycle to another warp holding one, so the warps' fragment accesses interleave as their scalar loads do.
+- Any kernel can use it: it does not depend on the TCU. The fragment geometry and shape table live in `VX_gpu_pkg`, and SimX's `fragment_layout.h` is shared by the LSU and the TCU model. An elaboration check in `VX_uop_packld` walks every shape and uop through the TCU's register permutation and asserts each uop lands on the register of its element, a distinct one per uop.
 - Every shape is valid whenever the knob is on, except that the symmetric sparse B shape needs a square TCU block (a thread count that is an even power of two, such as 4 or 16). Asymmetric sparse B and sparse MX fragments have no shape and use scalar loads.
-- Kernels pass one address register per fragment row group. `ldm_group` in `vx_tensor.h` derives the B fragment's groups, and the A fragment's in sparse and MX kernels, from one live base, so the K loop does not run out of registers; a dense A pair stays hoisted.
+- Kernels pass one address register per fragment row group. `ldm_group` in `vx_tensor.h` derives the B fragment's groups, and the A fragment's in sparse and MX kernels, from one live base with adds the compiler cannot turn into induction variables, so the K loop does not run out of registers; the base goes into the group uncopied, and unrolled K tiles share the adds. A dense A pair stays hoisted.
 - Controlled by `VX_CFG_EXT_LDST_MATRIX_ENABLE`, **off by default**; it needs F. Kernels use it through the `vx_ldm`/`vx_stm` intrinsics in `vx_intrinsics.h` (`.insn` encodings, no compiler support needed); `vx_tensor.h` calls them when a context is built with `ldst_matrix`. The device reports it in its ISA flags (`VX_ISA_EXT_LDST_MATRIX`).
 
 **Gain:**
 - rtlsim: dense, MX and sparse TCU kernels −3.4% to −10.1%, with bit-identical results.
 - SimX, knob off → on: sgemm_tcu 64³ / 128³ / 256³ −9.4% / −1.0% / −11.6%; sgemm_tcu_mx 32³ / 64³ / 128³ −8.1% / −7.2% / −5.8%, and −5.4% at its CI shape; sgemm_tcu_sp −6.5% / −5.2% / −4.8%; sgemm2_tcu 64³ / 128³ / 256³ −0.01% / −0.51% / −0.42%; sgemm_tcu_wg_dxa −0.2% to −0.8%.
 - Five WGMMA points stay within +0.18% of the scalar loads (`sgemm_tcu_wg` 64³ and 256³, `sgemm_tcu_wg_mx` 128³, `sgemm_tcu_wg_sp` 64³, `sgemm_tcu_wg_sp_dxa` 256³), from CTA composition and code layout that shift with the epilogue.
-- Area: core with TCU +169 LUT; core without the TCU +157 LUT; nothing deeper.
+- The rtlsim and SimX points above were measured before the column-major uop order and the issue yield. With both, the SimX A/B over 114 knob-off/knob-on pairs has a geomean of −1.3% (−0.3% before), with 57 pairs still slower with the knob on (87 before).
+- Area (Beacon, core with TCU, knob off → on): +407 LUT, nothing deeper.
 
 ---
 

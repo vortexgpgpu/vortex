@@ -133,21 +133,20 @@ public:
   };
 
   Instr(uint64_t uuid, FUType fu_type = FUType::ALU)
-    : uuid_(uuid)
-    , parent_uuid_(uuid)
-    , fu_type_(fu_type)
-    , dst_bytesel_(0xFF)
-    , fcsr_rd_(0)
-    , fcsr_wr_(0)
-    , is_uop_(false)
-    , is_macro_op_(false)
-    , is_wstall_(false)
-    , has_tmask_(false)
-    , fu_lock_(true)
-    , fu_unlock_(true)
-    , issue_yield_(false)
-    , umode_(UMODE_STD)
-  {}
+      : uuid_(uuid)
+      , parent_uuid_(uuid)
+      , fu_type_(fu_type)
+      , dst_bytesel_(0xFF)
+      , fcsr_rd_(0)
+      , fcsr_wr_(0)
+      , is_uop_(false)
+      , is_macro_op_(false)
+      , is_wstall_(false)
+      , has_tmask_(false)
+      , fu_lock_(true)
+      , fu_unlock_(true)
+      , umode_(UMODE_STD)
+      , fs_dirty_(false) {}
 
   // Instruction bits [1:0] with XVortexU: which operands are uniform.
   enum : uint8_t {
@@ -261,15 +260,18 @@ public:
   void set_fu_unlock(bool value) { fu_unlock_ = value; }
   bool get_fu_unlock() const { return fu_unlock_; }
 
-  void set_issue_yield(bool value) { issue_yield_ = value; }
-  bool get_issue_yield() const { return issue_yield_; }
+  // A uop that neither takes nor releases the issue lock continues a sequence:
+  // while its warp holds the lock it keeps it, and while the lock is open it
+  // hands the next issue cycle to another warp that also continues one.
+  bool uop_hint_continue() const { return !fu_lock_ && !fu_unlock_; }
 
   void set_dst_bytesel(uint8_t value) { dst_bytesel_ = value; }
   uint8_t get_dst_bytesel() const { return dst_bytesel_; }
 
   // CSR fields the scoreboard orders like GPRs: an instruction naming one,
-  // read or written, waits for an older writer to commit. TRAP_CSRS stands for
-  // mstatus/mtvec/mepc, which ECALL/EBREAK/MRET read outside the CSR unit.
+  // read or written, waits for an older writer to commit. Besides the FP
+  // control fields, TRAP_CSRS stands for mstatus/mtvec/mepc/mcause, which a
+  // trap and MRET read or write outside the CSR unit.
   enum : uint8_t {
     FCSR_FFLAGS = 1u << 0,
     FCSR_FRM    = 1u << 1,
@@ -281,6 +283,10 @@ public:
   }
   uint8_t fcsr_reads() const { return fcsr_rd_; }
   uint8_t fcsr_writes() const { return fcsr_wr_; }
+
+  // the instruction may write the F/D state (mstatus.FS becomes Dirty)
+  void set_fs_dirty(bool value) { fs_dirty_ = value; }
+  bool fs_dirty() const { return fs_dirty_; }
 
 private:
 
@@ -302,8 +308,8 @@ private:
   bool     has_tmask_;
   bool     fu_lock_;
   bool     fu_unlock_;
-  bool     issue_yield_;
   uint8_t  umode_;
+  bool     fs_dirty_;
 
   friend std::ostream &operator<<(std::ostream &, const Instr &);
 };

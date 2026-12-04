@@ -1,13 +1,13 @@
 {
   "vm": {
-    "clock_mhz": 800,
-    "config_hash": "45673f23cbf3b123",
+    "clock_mhz": 1000,
+    "config_hash": "b76c79624308b9cc",
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "vm",
     "result": {
-      "build_time_s": 889,
-      "cell_area_um2": 133457.913,
-      "cell_count": 1190756,
+      "build_time_s": 1150,
+      "cell_area_um2": 154415.162,
+      "cell_count": 1388104,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -16,12 +16,12 @@
         "xlen": 32,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1265.983,
-      "power_mw": 348.0,
-      "seq_area_um2": 63571.424,
-      "sram_area_um2": 103470.4,
+      "fmax_mhz": 1261.193,
+      "power_mw": 487.0,
+      "seq_area_um2": 73601.298,
+      "sram_area_um2": 299464.0,
       "tns_ns": 0.0,
-      "wns_ns": 0.46
+      "wns_ns": 0.207
     }
   }
 }

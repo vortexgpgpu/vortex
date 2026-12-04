@@ -29,20 +29,23 @@
 #include <VX_types.h>
 
 // Simulation-kernel selection for the SimX build. The component-facing API
-// (SimObject, SimChannel, SimEventLink, SimPlatform) is identical in both
+// (SimObject, SimPortIn/SimPortOut, SimEventLink, SimPlatform) is identical in both
 // kernels; -DSIMX_FUNCTIONAL (set via build CONFIGS, uniform across every
 // object in a build) selects the functional kernel, which disables timing
 // simulation (unit latency, no back-pressure) for full-speed architectural
 // runs. Each kernel's symbols differ at link time, so mixing objects built
 // against different kernels fails loudly instead of violating ODR.
-#ifdef SIMX_FUNCTIONAL
-#include <simobject_functional.h>
-#else
-#include <simobject.h>
-#endif
+#include <simobject_lib.h>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <sstream>
+#include <linked_list.h>
+#include <mempool.h>
+#include <ringqueue.h>
 
-#include <regslice.h>
 #include <bitvector.h>
+#include <fixed_vector.h>
 #include <iostream>
 #include "debug.h"
 
@@ -53,11 +56,18 @@
 #ifndef SIMX_MT
 #define SIMX_MT 0
 #endif
+// Synchronization quantum of the functional kernel, in cycles (e.g.
+// CONFIGS="-DSIMX_FUNCTIONAL -DSIMX_MT=8 -DSIMX_QUANTUM=100"); 1 keeps
+// per-cycle lockstep. The timed kernel accepts only 1.
+#ifndef SIMX_QUANTUM
+#define SIMX_QUANTUM 1
+#endif
 #include "constants.h"
 
 namespace vortex {
 
 constexpr uint32_t SIMX_NUM_WORKERS = (SIMX_MT > 1) ? SIMX_MT : 1;
+constexpr uint32_t SIMX_QUANTUM_CYCLES = (SIMX_QUANTUM > 1) ? SIMX_QUANTUM : 1;
 
 // One memory block (a cache line / DRAM transfer unit). Carried by
 // MemReq/MemRsp in TLM data-path mode. Use `shared_ptr<mem_block_t>` so
@@ -109,6 +119,10 @@ union reg_data_t {
   int32_t  i32;
   int64_t  i64;
 };
+
+// One register value per thread: inline storage sized by the build's thread
+// count, so traces and operand reads never touch the heap.
+using RegDataVec = FixedVector<reg_data_t, VX_CFG_NUM_THREADS>;
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -268,6 +282,11 @@ enum class BrType {
   JAL,
   JALR,
   SYS,
+  ILLEGAL,
+  // An atomic's alignment check: traps when an active lane's rs1 is not a
+  // multiple of `offset` (the access size), with the load (cmp = 1, LR) or
+  // the store/AMO address-misaligned cause.
+  AMOCHK,
 };
 
 struct IntrBrArgs {
@@ -282,6 +301,8 @@ inline std::ostream &operator<<(std::ostream &os, const BrType& type) {
   case BrType::JAL:  os << "JAL"; break;
   case BrType::JALR: os << "JALR"; break;
   case BrType::SYS:  os << "SYS"; break;
+  case BrType::ILLEGAL: os << "ILLEGAL"; break;
+  case BrType::AMOCHK: os << "AMOCHK"; break;
   default:
     assert(false);
   }
@@ -380,33 +401,42 @@ inline std::ostream &operator<<(std::ostream &os, const MdvType& type) {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+// AMO_CMP and AMO_HI are the companion uops of a register-pair atomic on a
+// 32-bit hart: AMO_CMP stages the rd pair (the compare-and-swap comparand),
+// AMO_HI retires the upper half of the old value into rd+1.
 enum class LsuType {
   LOAD,
   STORE,
-  FENCE
+  FENCE,
+  AMO_CMP,
+  AMO_HI
 };
+
+// With 64-bit FP registers a wide FP load (vx_flw.d/.q) is one LSU
+// instruction: its lane reads its 8 or 16 bytes in one access, and one
+// writeback writes its 2 or 4 registers, one per GPR bank.
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && defined(VX_CFG_FLEN_64)
+#define LSU_WIDE_ENABLE
+#endif
 
 struct IntrLsuArgs {
   uint32_t width : 3;
   uint32_t stride : 4;  // per-uop multiplier: 0 = regular LD/ST; 0..N-1 = packLD uop_idx
   int32_t  offset;      // immediate addr offset (signed); 0 for packLD uops
-  bool     matrix = false; // vx_ldm/vx_stm: offset[4:0] is the fragment shape
+  bool     matrix = false; // vx_ldm/vx_stm: offset[2:0] is the fragment shape
+  uint8_t  fence_op = 0;   // a fence's operation (VX_FENCE_*)
+#ifdef LSU_WIDE_ENABLE
+  uint8_t  wide = 0;       // a wide load's words per lane (2, 4); width is LW
+#endif
 };
-
-// A fence carries no access width; its width field says what it orders.
-enum class FenceKind : uint32_t {
-  FULL    = 0, // earlier writes visible and later reads see others' writes
-  IO      = 1, // only device (IO) accesses
-  ACQUIRE = 2, // only later reads see others' writes
-  RELEASE = 3  // only earlier writes visible
-};
-inline FenceKind lsu_fence_kind(const IntrLsuArgs& args) { return static_cast<FenceKind>(args.width); }
 
 inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {
   switch (type) {
   case LsuType::LOAD:   os << "LOAD"; break;
   case LsuType::STORE:  os << "STORE"; break;
   case LsuType::FENCE:  os << "FENCE"; break;
+  case LsuType::AMO_CMP: os << "AMO_CMP"; break;
+  case LsuType::AMO_HI: os << "AMO_HI"; break;
   default:
     assert(false);
   }
@@ -461,8 +491,8 @@ struct MemFlags {
       uint32_t local        : 1;  // bit 2: LMEM port
       uint32_t amo_unsigned : 1;  // bit 3: MIN/MAX signedness (1=unsigned)
       uint32_t flush        : 1;  // bit 4: flush token (a fence)
-      uint32_t flush_l1     : 1;  // bit 5: L1-only flush token: stops at the shared LLC
-      uint32_t noalloc      : 1;  // bit 6: a write that misses a write-around cache goes to memory
+      uint32_t fence_op     : VX_FENCE_OP_BITS; // bits 5..8: a flush token's operation (VX_FENCE_*)
+      uint32_t noalloc      : 1;  // bit 9: a write that misses a write-around cache goes to memory
     #ifdef VX_CFG_EXT_DXA_ENABLE
       // DXA completion sideband — populated only on DXA's LMEM-DMA writes.
       // notify_bar_id carries the RAW (kernel-encoded) bar handle:
@@ -472,8 +502,8 @@ struct MemFlags {
       // be wide enough to hold (bar_no << 8) | (MAX_CTAS_per_core - 1).
       // For NUM_BARRIERS = 8 and NUM_WARPS ≤ 16, that's at most 11 bits;
       // 16 bits leaves headroom for larger configs.
-      uint32_t dxa_notify_done   : 1;   // bit 7
-      uint32_t dxa_notify_bar_id : 16;  // bits 8..23
+      uint32_t dxa_notify_done   : 1;   // bit 10
+      uint32_t dxa_notify_bar_id : 16;  // bits 11..26
     #endif
     };
   };
@@ -971,15 +1001,6 @@ inline std::ostream &operator<<(std::ostream &os, const AddrType& type) {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-enum class ArbiterType {
-  Priority,
-  RoundRobin,
-  Matrix,
-  GreedyRR,
-  GreedyMatrix,
-  GreedyMatrix2
-};
-
 inline std::ostream &operator<<(std::ostream &os, const ArbiterType& type) {
   switch (type) {
   case ArbiterType::Priority:   os << "Priority"; break;
@@ -993,300 +1014,23 @@ inline std::ostream &operator<<(std::ostream &os, const ArbiterType& type) {
   return os;
 }
 
-// select() names the requester an arbiter would grant without changing its
-// state; commit() records that grant, so a grant the receiver refuses leaves
-// the order as it was.
-class IArbiterImpl {
-public:
-  IArbiterImpl() {}
-  virtual ~IArbiterImpl() {}
-  virtual uint32_t select(const BitVector<>& requests) const = 0;
-  virtual void commit(uint32_t idx) = 0;
-  virtual void reset() = 0;
-};
-
-class PriorityArbiter : public IArbiterImpl {
-public:
-  PriorityArbiter(uint32_t size) : size_(size) {
-    this->reset();
-  }
-
-  uint32_t select(const BitVector<>& requests) const override {
-    assert(requests.size() == size_);
-    for (uint32_t i = 0; i < size_; ++i) {
-      if (requests.test(i)) {
-        return i;
-      }
-    }
-    return -1;
-  }
-
-  void commit(uint32_t) override {}
-
-  void reset() override {
-    //--
-  }
-private:
-  uint32_t size_;
-};
-
-class RoundRobinArbiter : public IArbiterImpl {
-public:
-  RoundRobinArbiter(uint32_t size) : size_(size) {
-    this->reset();
-  }
-
-  uint32_t select(const BitVector<>& requests) const override {
-    assert(requests.size() == size_);
-    uint32_t start = (last_grant_ + 1) % size_;
-    for (uint32_t i = 0; i < size_; ++i) {
-      uint32_t idx = (start + i) % size_;
-      if (requests.test(idx)) {
-        return idx;
-      }
-    }
-    return -1;
-  }
-
-  void commit(uint32_t idx) override {
-    last_grant_ = idx;
-  }
-
-  void reset() override {
-    last_grant_ = 0;
-  }
-
-private:
-  uint32_t size_;
-  uint32_t last_grant_;
-};
-
-// Least-recently-granted, as VX_matrix_arbiter: a grant drops its requester
-// to the lowest priority; from reset the highest index ranks first. A greedy
-// one keeps granting its owner while it requests, without updating the order.
-class MatrixArbiter : public IArbiterImpl {
-public:
-  MatrixArbiter(uint32_t size, bool greedy = false)
-    : size_(size), greedy_(greedy) {
-    this->reset();
-  }
-
-  uint32_t select(const BitVector<>& requests) const override {
-    assert(requests.size() == size_);
-    if (greedy_ && last_grant_ < size_ && requests.test(last_grant_)) {
-      return last_grant_;
-    }
-    for (uint32_t idx : order_) {
-      if (requests.test(idx)) {
-        return idx;
-      }
-    }
-    return -1u;
-  }
-
-  void commit(uint32_t idx) override {
-    if (greedy_ && idx == last_grant_) {
-      return;
-    }
-    order_.erase(std::find(order_.begin(), order_.end(), idx));
-    order_.push_back(idx);
-    last_grant_ = idx;
-  }
-
-  void reset() override {
-    order_.clear();
-    for (uint32_t i = size_; i-- > 0;) {
-      order_.push_back(i);
-    }
-    last_grant_ = -1u;
-  }
-
-private:
-  uint32_t size_;
-  bool greedy_;
-  std::vector<uint32_t> order_;
-  uint32_t last_grant_;
-};
-
-// Two-level greedy least-recently-granted, as VX_matrix2_arbiter: requesters
-// form groups of kGroup; the least recently granted group with a request
-// wins, then its least recently granted member. A greedy one keeps granting
-// its owner while it requests, without updating either order.
-class GreedyMatrix2Arbiter : public IArbiterImpl {
-public:
-  static constexpr uint32_t kGroup = 8;
-
-  GreedyMatrix2Arbiter(uint32_t size)
-    : size_(size)
-    , groups_((size + kGroup - 1) / kGroup)
-    , members_(groups_) {
-    this->reset();
-  }
-
-  uint32_t select(const BitVector<>& requests) const override {
-    assert(requests.size() == size_);
-    if (last_grant_ < size_ && requests.test(last_grant_)) {
-      return last_grant_;
-    }
-    for (uint32_t g : group_order_) {
-      for (uint32_t m : members_.at(g)) {
-        uint32_t idx = g * kGroup + m;
-        if (idx < size_ && requests.test(idx)) {
-          return idx;
-        }
-      }
-    }
-    return -1u;
-  }
-
-  void commit(uint32_t idx) override {
-    if (idx == last_grant_) {
-      return;
-    }
-    uint32_t g = idx / kGroup, m = idx % kGroup;
-    group_order_.erase(std::find(group_order_.begin(), group_order_.end(), g));
-    group_order_.push_back(g);
-    auto& mo = members_.at(g);
-    mo.erase(std::find(mo.begin(), mo.end(), m));
-    mo.push_back(m);
-    last_grant_ = idx;
-  }
-
-  void reset() override {
-    group_order_.clear();
-    for (uint32_t g = groups_; g-- > 0;) {
-      group_order_.push_back(g);
-    }
-    for (uint32_t g = 0; g < groups_; ++g) {
-      uint32_t n = std::min(kGroup, size_ - g * kGroup);
-      auto& mo = members_.at(g);
-      mo.clear();
-      for (uint32_t m = n; m-- > 0;) {
-        mo.push_back(m);
-      }
-    }
-    last_grant_ = -1u;
-  }
-
-private:
-  uint32_t size_;
-  uint32_t groups_;
-  std::vector<uint32_t> group_order_;
-  std::vector<std::vector<uint32_t>> members_;
-  uint32_t last_grant_;
-};
-
-// Greedy round-robin: keeps granting the current owner while it requests,
-// then hands over to the next requester after it in index order.
-class GreedyRRArbiter : public IArbiterImpl {
-public:
-  GreedyRRArbiter(uint32_t size) : size_(size) {
-    this->reset();
-  }
-
-  uint32_t select(const BitVector<>& requests) const override {
-    assert(requests.size() == size_);
-    if (last_grant_ < size_ && requests.test(last_grant_)) {
-      return last_grant_;
-    }
-    uint32_t start = (last_grant_ < size_) ? (last_grant_ + 1) % size_ : 0;
-    for (uint32_t i = 0; i < size_; ++i) {
-      uint32_t idx = (start + i) % size_;
-      if (requests.test(idx)) {
-        return idx;
-      }
-    }
-    return -1u;
-  }
-
-  void commit(uint32_t idx) override {
-    last_grant_ = idx;
-  }
-
-  void reset() override {
-    last_grant_ = -1u;
-  }
-
-private:
-  uint32_t size_;
-  uint32_t last_grant_;
-};
-
-class Arbiter {
-public:
-  Arbiter(ArbiterType type = ArbiterType::Priority, uint32_t size = 0)
-    : type_(type), size_(size) {
-    switch (type) {
-    case ArbiterType::Priority:
-      impl_ = std::make_shared<PriorityArbiter>(size);
-      break;
-    case ArbiterType::RoundRobin:
-      impl_ = std::make_shared<RoundRobinArbiter>(size);
-      break;
-    case ArbiterType::Matrix:
-      impl_ = std::make_shared<MatrixArbiter>(size);
-      break;
-    case ArbiterType::GreedyRR:
-      impl_ = std::make_shared<GreedyRRArbiter>(size);
-      break;
-    case ArbiterType::GreedyMatrix:
-      impl_ = std::make_shared<MatrixArbiter>(size, true);
-      break;
-    case ArbiterType::GreedyMatrix2:
-      impl_ = std::make_shared<GreedyMatrix2Arbiter>(size);
-      break;
-    default:
-      assert(false);
-    }
-  }
-
-  // A copy is a separate arbiter with its own grant state, so a vector of
-  // arbiters built from one prototype does not share a single state.
-  Arbiter(const Arbiter& other) : Arbiter(other.type_, other.size_) {}
-
-  Arbiter& operator=(const Arbiter& other) {
-    if (this != &other) {
-      *this = Arbiter(other.type_, other.size_);
-    }
-    return *this;
-  }
-
-  Arbiter(Arbiter&&) = default;
-  Arbiter& operator=(Arbiter&&) = default;
-
-  virtual ~Arbiter() {}
-
-  uint32_t select(const BitVector<>& requests) const {
-    return impl_->select(requests);
-  }
-
-  void commit(uint32_t idx) {
-    impl_->commit(idx);
-  }
-
-  void reset() {
-    impl_->reset();
-  }
-
-private:
-  ArbiterType type_;
-  uint32_t size_;
-  std::shared_ptr<IArbiterImpl> impl_;
-};
-
 ///////////////////////////////////////////////////////////////////////////////
+
+// Lanes of an LSU request or response: the core's LSU lanes or the D-cache
+// channels behind them, whichever is wider.
+inline constexpr uint32_t LSU_MAX_LANES = (LSU_CHANNELS > DCACHE_CHANNELS) ? LSU_CHANNELS : DCACHE_CHANNELS;
 
 struct LsuReq {
   MemOp op;
   MemFlags flags;
-  std::vector<uint64_t> addrs;
-  std::vector<std::shared_ptr<mem_block_t>> data;
-  std::vector<uint64_t> byteen;
+  FixedVector<uint64_t, LSU_MAX_LANES> addrs;
+  FixedVector<std::shared_ptr<mem_block_t>, LSU_MAX_LANES> data;
+  FixedVector<uint64_t, LSU_MAX_LANES> byteen;
   // Comparand per lane. Only compare-and-swap reads it; it is a separate
   // field because the data operand is already carrying the swap value.
-  std::vector<uint64_t> amo_cmp;
+  FixedVector<uint64_t, LSU_MAX_LANES> amo_cmp;
   BitVector<> mask;
-  std::vector<uint32_t> tids;
+  FixedVector<uint32_t, LSU_MAX_LANES> tids;
   uint32_t tag;
   uint32_t cid;
   uint32_t wid;
@@ -1337,7 +1081,7 @@ struct LsuRsp {
   uint64_t uuid;
 
   // TLM data: per-lane block populated for loads/AMO returns.
-  std::vector<std::shared_ptr<mem_block_t>> data;
+  FixedVector<std::shared_ptr<mem_block_t>, LSU_MAX_LANES> data;
 
  LsuRsp(uint32_t size)
     : mask(size)
@@ -1543,628 +1287,6 @@ private:
 
 ///////////////////////////////////////////////////////////////////////////////
 
-template <typename T>
-class TFifo : public SimObject<TFifo<T>> {
-public:
-  using Ptr = std::shared_ptr<TFifo<T>>;
-  using Type = T;
-
-  TFifo(const SimContext& ctx, const char* name, uint32_t delay, uint32_t capacity = 2)
-    : SimObject<TFifo<T>>(ctx, name)
-    , channel_(this, capacity)
-    , delay_(delay) {
-  }
-
-  bool empty() const {
-    return channel_.empty();
-  }
-
-  bool full() const {
-    return channel_.full();
-  }
-
-  uint32_t size() const {
-    return channel_.size();
-  }
-
-  bool try_push(const Type& value) {
-    return channel_.try_send(value, delay_);
-  }
-
-  void push(const Type& value) {
-    channel_.send(value, delay_);
-  }
-
-  const Type& peek() const {
-    if (channel_.empty()) {
-      throw std::runtime_error("FIFO is empty");
-    }
-    return channel_.peek();
-  }
-
-  void pop() {
-    if (channel_.empty()) {
-      throw std::runtime_error("FIFO is empty");
-    }
-    channel_.pop();
-  }
-
-private:
-  SimChannel<Type> channel_;
-  uint32_t delay_;
-
-  friend class SimObject<TFifo<T>>;
-};
-
-///////////////////////////////////////////////////////////////////////////////
-
-// A registered elastic buffer: In holds its entries, and the head moves on
-// through Out one register later, one per cycle.
-template <typename Type>
-class TxBuffer : public SimObject<TxBuffer<Type>> {
-public:
-  using Ptr = std::shared_ptr<TxBuffer<Type>>;
-
-  SimChannel<Type> In;
-  SimChannel<Type> Out;
-
-  TxBuffer(const SimContext& ctx, const char* name, uint32_t size)
-    : SimObject<TxBuffer<Type>>(ctx, name)
-    , In(this, size)
-    , Out(this)
-  {}
-
-protected:
-  void on_reset() {}
-
-  void on_tick() {
-    if (!In.empty() && Out.try_send(In.peek(), 1)) {
-      In.pop();
-    }
-    if (In.size() == 0) {
-      this->tick_sleep();
-    }
-  }
-
-  friend class SimObject<TxBuffer<Type>>;
-};
-
-///////////////////////////////////////////////////////////////////////////////
-
-template <typename Type>
-class TxArbiter : public SimObject<TxArbiter<Type>> {
-public:
-  using Ptr = std::shared_ptr<TxArbiter<Type>>;
-  typedef Type ReqType;
-
-  struct RspType {
-    Type     data;
-    uint32_t input;
-
-    RspType(const Type& _data, uint32_t _input = 0)
-      : data(_data)
-      , input(_input)
-    {}
-
-    operator Type() const {
-      return data;
-    }
-  };
-
-  std::vector<SimChannel<ReqType>> Inputs;
-  std::vector<SimChannel<RspType>> Outputs;
-
-  TxArbiter(
-    const SimContext& ctx,
-    const char* name,
-    ArbiterType type,
-    uint32_t num_inputs,
-    uint32_t num_outputs,
-    uint32_t delay
-  ) : SimObject<TxArbiter<Type>>(ctx, name)
-    , Inputs(num_inputs, this)
-    , Outputs(num_outputs, this)
-    , delay_(delay)
-    , lg2_num_reqs_(log2ceil((num_inputs + num_outputs - 1) / num_outputs))
-    , arbiters_(num_outputs, {type, 1u << lg2_num_reqs_})
-  {
-    assert(num_inputs <= 64);
-    assert(num_outputs <= 64);
-    assert(num_inputs >= num_outputs);
-
-    // bypass mode
-    if (num_inputs == num_outputs) {
-      for (uint32_t i = 0; i < num_inputs; ++i) {
-        Inputs.at(i).bind(&Outputs.at(i));
-      }
-    }
-  }
-
-  TxArbiter(
-    const SimContext& ctx,
-    const char* name,
-    ArbiterType type,
-    uint32_t num_inputs,
-    uint32_t num_outputs
-  ) : TxArbiter<Type>(ctx, name, type, num_inputs, num_outputs,
-      ((num_inputs > 2) || (num_outputs > 2)) ? 1 : 0)
-  {}
-
-protected:
-  void on_reset();
-  void on_tick();
-
-  uint32_t delay_;
-  uint32_t lg2_num_reqs_;
-  std::vector<Arbiter> arbiters_;
-
-  friend class SimObject<TxArbiter<Type>>;
-};
-
-template <typename Type>
-void TxArbiter<Type>::on_reset() {
-  for (auto& arb : arbiters_) {
-    arb.reset();
-  }
-}
-
-template <typename Type>
-void TxArbiter<Type>::on_tick() {
-  uint32_t I = Inputs.size();
-  uint32_t O = Outputs.size();
-  uint32_t R = 1 << lg2_num_reqs_;
-
-  // bypass mode: inputs are forwarded to outputs at bind time; this object
-  // never has per-cycle work.
-  if (I == O) {
-    this->tick_sleep();
-    return;
-  }
-
-  // process inputs
-  for (uint32_t o = 0; o < O; ++o) {
-    BitVector<> requests(R);
-    for (uint32_t r = 0; r < R; ++r) {
-      uint32_t i = o * R + r;
-      if (i >= I)
-        continue;
-      requests.set(r, !Inputs.at(i).empty());
-    }
-    if (requests.any()) {
-      uint32_t g = arbiters_.at(o).select(requests);
-      uint32_t i = o * R + g;
-      auto& req_in = Inputs.at(i);
-      auto& req = req_in.peek();
-      if (Outputs.at(o).try_send(RspType(req, i), delay_)) {
-        DT(4, this->name() << " req" << i << "_" << o << ": " << req);
-        req_in.pop();
-        arbiters_.at(o).commit(g);
-      }
-    }
-  }
-
-  // sleep when no input holds a queued or in-flight request; any reserve()
-  // toward an input channel re-arms the tick.
-  bool idle = true;
-  for (uint32_t i = 0; i < I; ++i) {
-    idle &= (Inputs.at(i).size() == 0);
-  }
-  if (idle) {
-    this->tick_sleep();
-  }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-template <typename Type>
-class TxCrossBar : public SimObject<TxCrossBar<Type>> {
-public:
-  using Ptr = std::shared_ptr<TxCrossBar<Type>>;
-  typedef Type ReqType;
-
-  struct RspType {
-    Type     data;
-    uint32_t input;
-
-    RspType(const Type& _data, uint32_t _input= 0)
-      : data(_data)
-      , input(_input)
-    {}
-
-    operator Type() const {
-      return data;
-    }
-  };
-
-  std::vector<SimChannel<ReqType>> Inputs;
-  std::vector<SimChannel<RspType>> Outputs;
-
-  TxCrossBar(
-    const SimContext& ctx,
-    const char* name,
-    ArbiterType type,
-    uint32_t num_inputs,
-    uint32_t num_outputs,
-    std::function<uint32_t(const Type& req)> output_sel,
-    uint32_t delay
-  )
-    : SimObject<TxCrossBar<Type>>(ctx, name)
-    , Inputs(num_inputs, this)
-    , Outputs(num_outputs, this)
-    , type_(type)
-    , last_grant_(num_outputs, num_inputs - 1)
-    , delay_(delay)
-    , lg2_inputs_(log2ceil(num_inputs))
-    , lg2_outputs_(log2ceil(num_outputs))
-    , output_sel_(output_sel)
-    , collisions_(0) {
-    // per-output round-robin pointers only: no bound on the input count
-    assert(num_outputs <= 64);
-    assert(ispow2(num_outputs));
-    assert(output_sel != nullptr);
-    assert(type == ArbiterType::Priority || type == ArbiterType::RoundRobin);
-
-    // bypass mode
-    if (num_inputs == 1 && num_outputs == 1) {
-      Inputs.at(0).bind(&Outputs.at(0));
-    }
-  }
-
-  TxCrossBar(
-    const SimContext& ctx,
-    const char* name,
-    ArbiterType type,
-    uint32_t num_inputs,
-    uint32_t num_outputs,
-    std::function<uint32_t(const Type& req)> output_sel
-  ) : TxCrossBar<Type>(ctx, name, type, num_inputs, num_outputs,
-      output_sel, ((num_inputs > 2) || (num_outputs > 2)) ? 1 : 0)
-  {}
-
-  uint64_t collisions() const {
-    return collisions_;
-  }
-
-protected:
-  void on_reset() {
-    std::fill(last_grant_.begin(), last_grant_.end(), Inputs.size() - 1);
-  }
-  void on_tick();
-
-  ArbiterType type_;
-  std::vector<uint32_t> last_grant_; // per output
-  uint32_t delay_;
-  uint32_t lg2_inputs_;
-  uint32_t lg2_outputs_;
-  std::function<uint32_t(const Type& req)> output_sel_;
-  uint64_t collisions_;
-
-  friend class SimObject<TxCrossBar<Type>>;
-};
-
-template <typename Type>
-void TxCrossBar<Type>::on_tick() {
-  uint32_t I = Inputs.size();
-  uint32_t O = Outputs.size();
-  if (I == 1 && O == 1) {
-    this->tick_sleep();
-    return;
-  }
-
-  // process incoming requests: each output arbitrates on its own, and a
-  // round-robin grant advances only when the request is accepted.
-  for (uint32_t o = 0; o < O; ++o) {
-    uint32_t start = (type_ == ArbiterType::RoundRobin) ? (last_grant_.at(o) + 1) : 0;
-    int32_t input_idx = -1;
-    bool has_collision = false;
-    for (uint32_t k = 0; k < I; ++k) {
-      uint32_t i = (start + k) % I;
-      auto& req_in = Inputs.at(i);
-      if (req_in.empty())
-        continue;
-      auto& req = req_in.peek();
-      uint32_t output_idx = 0;
-      if (lg2_outputs_ != 0) {
-        // select output index
-        output_idx = output_sel_(req);
-        // skip if input is not going to current output
-        if (output_idx != o)
-          continue;
-      }
-      if (input_idx != -1) {
-        has_collision = true;
-        break;
-      }
-      input_idx = i;
-    }
-    if (input_idx != -1) {
-      auto& req_in = Inputs.at(input_idx);
-      auto& req = req_in.peek();
-      if (Outputs.at(o).try_send(RspType(req, input_idx), delay_)) {
-        DT(4, this->name() << " req" << input_idx << "_" << o << ": " << req);
-        req_in.pop();
-        last_grant_.at(o) = input_idx;
-      }
-      collisions_ += has_collision;
-    }
-  }
-
-  bool idle = true;
-  for (uint32_t i = 0; i < I; ++i) {
-    idle &= (Inputs.at(i).size() == 0);
-  }
-  if (idle) {
-    this->tick_sleep();
-  }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-template <typename Req, typename Rsp>
-class TxRxArbiter : public SimObject<TxRxArbiter<Req, Rsp>> {
-public:
-  using Ptr = std::shared_ptr<TxRxArbiter<Req, Rsp>>;
-  typedef Req ReqType;
-  typedef Rsp RspType;
-
-  std::vector<SimChannel<Req>>  ReqIn;
-  std::vector<SimChannel<Rsp>>  RspOut;
-
-  std::vector<SimChannel<Req>>  ReqOut;
-  std::vector<SimChannel<Rsp>>  RspIn;
-
-  TxRxArbiter(
-    const SimContext& ctx,
-    const char* name,
-    ArbiterType type,
-    uint32_t num_inputs,
-    uint32_t num_outputs,
-    uint32_t req_delay,
-    uint32_t rsp_delay
-  )
-    : SimObject<TxRxArbiter<Req, Rsp>>(ctx, name)
-    , ReqIn(num_inputs, this)
-    , RspOut(num_inputs, this)
-    , ReqOut(num_outputs, this)
-    , RspIn(num_outputs, this)
-    , arbiter_(nullptr)
-    , rsp_delay_(rsp_delay)
-    , lg2_num_reqs_(log2ceil((num_inputs + num_outputs - 1) / num_outputs))
-  {
-    if (num_inputs != num_outputs) {
-      arbiter_ = ReqArb::Create(name, type, num_inputs, num_outputs, req_delay);
-      for (uint32_t i = 0; i < num_inputs; ++i) {
-        ReqIn.at(i).bind(&arbiter_->Inputs.at(i));
-      }
-      for (uint32_t o = 0; o < num_outputs; ++o) {
-        arbiter_->Outputs.at(o).bind(&ReqOut.at(o),
-          [lg2_num_reqs = lg2_num_reqs_](const typename ReqArb::RspType& arb_rsp) {
-            Req req(arb_rsp.data);
-            if (lg2_num_reqs != 0) {
-              uint32_t r = arb_rsp.input & ((1 << lg2_num_reqs) - 1);
-              req.tag = (req.tag << lg2_num_reqs) | r;
-            }
-            return req;
-          });
-      }
-    } else {
-      // bypass mode
-      for (uint32_t i = 0; i < num_inputs; ++i) {
-        ReqIn.at(i).bind(&ReqOut.at(i));
-        RspIn.at(i).bind(&RspOut.at(i));
-      }
-    }
-  }
-
-  TxRxArbiter(
-    const SimContext& ctx,
-    const char* name,
-    ArbiterType type,
-    uint32_t num_inputs,
-    uint32_t num_outputs
-  ) : TxRxArbiter<Req, Rsp>(ctx, name, type, num_inputs, num_outputs,
-      ((num_inputs > 2) || (num_outputs > 2)) ? 1 : 0,
-      ((num_inputs > 2) || (num_outputs > 2)) ? 1 : 0)
-  {}
-
-protected:
-  void on_reset() {
-    //--
-  }
-  void on_tick();
-
-  typedef TxArbiter<Req> ReqArb;
-
-  typename ReqArb::Ptr arbiter_;
-  uint32_t rsp_delay_;
-  uint32_t lg2_num_reqs_;
-
-  friend class SimObject<TxRxArbiter<Req, Rsp>>;
-};
-
-template <typename Req, typename Rsp>
-void TxRxArbiter<Req, Rsp>::on_tick() {
-  // bypass mode: all channels are forwarded at bind time.
-  if (!arbiter_) {
-    this->tick_sleep();
-    return;
-  }
-
-  uint32_t O = ReqOut.size();
-  uint32_t R = 1 << lg2_num_reqs_;
-
-  // process outgoing responses
-  bool idle = true;
-  for (uint32_t o = 0; o < O; ++o) {
-    auto& rsp_in = RspIn.at(o);
-    if (!rsp_in.empty()) {
-      auto& rsp = rsp_in.peek();
-      uint32_t r = 0;
-      Rsp out_rsp(rsp);
-      if (lg2_num_reqs_ != 0) {
-        r = rsp.tag & (R-1);
-        out_rsp.tag = rsp.tag >> lg2_num_reqs_;
-      }
-      uint32_t i = o * R + r;
-      if (RspOut.at(i).try_send(out_rsp, rsp_delay_)) {
-        DT(4, this->name() << " rsp" << o << "_" << i << ": " << out_rsp);
-        rsp_in.pop();
-      }
-    }
-    idle &= (rsp_in.size() == 0);
-  }
-  if (idle) {
-    this->tick_sleep();
-  }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-template <typename Req, typename Rsp>
-class TxRxCrossBar : public SimObject<TxRxCrossBar<Req, Rsp>> {
-public:
-  using Ptr = std::shared_ptr<TxRxCrossBar<Req, Rsp>>;
-  typedef Req ReqType;
-  typedef Rsp RspType;
-
-  std::vector<SimChannel<Req>> ReqIn;
-  std::vector<SimChannel<Rsp>> RspOut;
-
-  std::vector<SimChannel<Req>> ReqOut;
-  std::vector<SimChannel<Rsp>> RspIn;
-
-  TxRxCrossBar(
-    const SimContext& ctx,
-    const char* name,
-    ArbiterType type,
-    uint32_t num_inputs,
-    uint32_t num_outputs,
-    std::function<uint32_t(const Req& req)> output_sel,
-    uint32_t req_delay,
-    uint32_t rsp_delay
-  )
-    : SimObject<TxRxCrossBar<Req, Rsp>>(ctx, name)
-    , ReqIn(num_inputs, this)
-    , RspOut(num_inputs, this)
-    , ReqOut(num_outputs, this)
-    , RspIn(num_outputs, this)
-    , crossbar_(nullptr)
-    , arbiter_(type, num_outputs)
-    , rsp_delay_(rsp_delay)
-    , lg2_inputs_(log2ceil(num_inputs)) {
-
-    if (num_inputs != 1 || num_outputs != 1) {
-      crossbar_ = ReqXbar::Create(name, type, num_inputs, num_outputs, output_sel, req_delay);
-      for (uint32_t i = 0; i < num_inputs; ++i) {
-        ReqIn.at(i).bind(&crossbar_->Inputs.at(i));
-      }
-      for (uint32_t o = 0; o < num_outputs; ++o) {
-        crossbar_->Outputs.at(o).bind(&ReqOut.at(o),
-          [lg2_inputs = lg2_inputs_](const typename ReqXbar::RspType& xbar_rsp) {
-            Req req(xbar_rsp.data);
-            if (lg2_inputs != 0) {
-              req.tag = (req.tag << lg2_inputs) | xbar_rsp.input;
-            }
-            return req;
-          });
-      }
-    } else {
-      // bypass mode
-      ReqIn.at(0).bind(&ReqOut.at(0));
-      RspIn.at(0).bind(&RspOut.at(0));
-    }
-  }
-
-  TxRxCrossBar(
-    const SimContext& ctx,
-    const char* name,
-    ArbiterType type,
-    uint32_t num_inputs,
-    uint32_t num_outputs,
-    std::function<uint32_t(const Req& req)> output_sel
-  ) : TxRxCrossBar<Req, Rsp>(ctx, name, type, num_inputs, num_outputs, output_sel,
-      ((num_inputs > 2) || (num_outputs > 2)) ? 1 : 0,
-      ((num_inputs > 2) || (num_outputs > 2)) ? 1 : 0)
-  {}
-
-  uint64_t collisions() const {
-    if (crossbar_) {
-      return crossbar_->collisions();
-    }
-    return 0;
-  }
-
-protected:
-  void on_reset() {
-    arbiter_.reset();
-  }
-  void on_tick();
-
-  typedef TxCrossBar<Req> ReqXbar;
-
-  typename ReqXbar::Ptr crossbar_;
-  Arbiter arbiter_;
-  uint32_t rsp_delay_;
-  uint32_t lg2_inputs_;
-
-  friend class SimObject<TxRxCrossBar<Req, Rsp>>;
-};
-
-template <typename Req, typename Rsp>
-void TxRxCrossBar<Req, Rsp>::on_tick() {
-  // bypass mode: all channels are forwarded at bind time.
-  if (!crossbar_) {
-    this->tick_sleep();
-    return;
-  }
-
-  uint32_t I = ReqIn.size();
-  uint32_t O = ReqOut.size();
-  uint32_t R = 1 << lg2_inputs_;
-
-  // process outgoing responses
-  for (uint32_t i = 0; i < I; ++i) {
-    BitVector<> requests(O);
-    for (uint32_t o = 0; o < O; ++o) {
-      auto& rsp_in = RspIn.at(o);
-      if (rsp_in.empty())
-        continue;
-      auto& rsp = rsp_in.peek();
-      // skip if response is not going to current input
-      if (lg2_inputs_ != 0) {
-        uint32_t input_idx = rsp.tag & (R-1);
-        if (input_idx != i)
-          continue;
-      }
-      requests.set(o);
-    }
-    if (requests.any()) {
-      uint32_t g = arbiter_.select(requests);
-      auto& rsp_in = RspIn.at(g);
-      auto& rsp = rsp_in.peek();
-      Rsp out_rsp(rsp);
-      if (lg2_inputs_ != 0) {
-        out_rsp.tag = rsp.tag >> lg2_inputs_;
-      }
-      if (RspOut.at(i).try_send(out_rsp, rsp_delay_)) {
-        DT(4, this->name() << " rsp" << g << "_" << i << ": " << out_rsp);
-        rsp_in.pop();
-        arbiter_.commit(g);
-      }
-    }
-  }
-
-  bool idle = true;
-  for (uint32_t o = 0; o < O; ++o) {
-    idle &= (RspIn.at(o).size() == 0);
-  }
-  if (idle) {
-    this->tick_sleep();
-  }
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
 // Global-barrier control messages, carried on core <-> cluster event links.
 struct GbarArrive {
   uint32_t bar_id;
@@ -2172,26 +1294,106 @@ struct GbarArrive {
   uint32_t core_id;
 };
 
+// A resolved branch, from the ALU to the scheduler, which applies its PC
+// redirect or trap and releases the warp.
+struct BranchCtl {
+  enum Op : uint8_t { RELEASE,
+                      JUMP,
+                      MISALIGNED,
+                      ECALL,
+                      EBREAK,
+                      MRET,
+                      ILLEGAL,
+                      LOAD_MISALIGNED,
+                      AMO_MISALIGNED };
+  uint32_t wid = 0;
+  Op op = RELEASE;
+  // JUMP and MISALIGNED: the target.
+  Word target = 0;
+  // The traps: the PC of the branch.
+  Word trap_pc = 0;
+  // MISALIGNED and ILLEGAL: the instruction.
+  uint32_t code = 0;
+};
+
+// A per-warp level, sent whenever it changes.
+struct WarpLevel {
+  uint32_t wid;
+  bool     value;
+};
+
+// A write of a per-warp CSR the warp scheduler holds (mscratch, mstatus, mepc,
+// mcause), from the CSR unit as it fires; the scheduler takes it the next
+// cycle. The trap-CSR scoreboard entry orders it before a trap or MRET.
+struct SchedCsrWrite {
+  uint32_t wid = 0;
+  uint32_t addr = 0;
+  Word value = 0;
+};
+
+// A barrier op of the SFU's warp-control unit, registered into the barrier
+// unit, which applies it the cycle after the op read the barrier's phase.
+struct BarReq {
+  enum Op : uint8_t { ARRIVE,
+                      WAIT,
+                      ATTACH };
+  Op op = ARRIVE;
+  uint32_t bar_id = 0;
+  // ARRIVE: the arrival count; WAIT: the phase awaited; ATTACH: the pending
+  // transactions.
+  uint32_t arg = 0;
+  uint32_t wid = 0;
+  // ARRIVE: the warp waits for the barrier's release.
+  bool is_sync = false;
+};
+
 struct GbarResume {
   uint32_t bar_id;
 };
 
-// A resolved warp-control op, registered from the SFU to the scheduler: the
-// warp is released, or deactivated when it disabled all its threads.
-struct WarpCtl {
+// The exception flags an FP result raised, from the FPU to the warp's fcsr in
+// the CSR unit as the result leaves the unit.
+struct FpuCsrWrite {
   uint32_t wid;
-  bool     exit;
+  uint32_t fflags;
 };
 
-// Fragment-work-distributor control messages, carried on raster-core <-> core
-// event links.
-struct FwdArm {
-  Word frag_entry;
-  Word frag_param;
+// A resolved warp-control op, registered from the SFU to the scheduler, which
+// applies it to the warp's state: the warp is released, takes its next thread
+// mask and divergence-stack update, retires when it disabled all its threads,
+// or spawns warps and waits for them to launch.
+struct WarpCtl {
+  enum Op : uint8_t { RELEASE,
+                      EXIT,
+                      TMC,
+                      SPLIT,
+                      JOIN,
+                      WSPAWN };
+  uint32_t wid = 0;
+  Op op = RELEASE;
+  // TMC and SPLIT: the warp's next thread mask.
+  ThreadMask tmask;
+  // SPLIT: whether both sides have lanes, pushing the reconvergence entry.
+  bool divergent = false;
+  // SPLIT: the else side's PC; WSPAWN: the spawned warps' PC.
+  Word pc = 0;
+  // JOIN: the stack depth its SPLIT returned.
+  uint32_t stack_ptr = 0;
+  // WSPAWN: the warp count, the spawning warp included.
+  uint32_t num_warps = 0;
+
+  WarpCtl() = default;
+  WarpCtl(uint32_t wid, Op op)
+      : wid(wid)
+      , op(op) {}
 };
 
-struct FwdDone {
-  uint32_t core_id;
+// The draw kick from the KMU to a cluster's raster engine: a grid-less launch
+// is a draw, and its fragment launches belong to the draw's context and start
+// at the program image base, as a CTA does.
+struct FrameKick {
+  uint8_t ctx_id;
+  uint64_t startup_pc;
 };
 
 ///////////////////////////////////////////////////////////////////////////////

@@ -2,7 +2,7 @@
 
 This guide explains how to run synthesis, timing analysis, area analysis, and power analysis for Vortex across all supported back-ends: Xilinx (Vivado), Altera (Quartus), Yosys (open-source), and Synopsys Design Compiler.
 
-**Timing work starts in Beacon, not here.** For an RTL change that can move timing, iterate on [Beacon](designs/beacon.md) (§6.3): it counts the logic levels of every register in minutes, compares them with the parent revision's (`ci/logic_gate.py -b <dut> --against <ref build tree>`), and names the registers a change made deeper. Synthesize once the change passes there, to confirm Fmax and to measure what Beacon does not see: wires, placement, congestion, area and power.
+**Timing work starts in Beacon, not here.** For an RTL change that can move timing, iterate on [Beacon](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md) (§6.3): it counts the logic levels of every register in minutes, compares them with the parent revision's (`ci/logic_gate.py -b <dut> --against <ref build tree>`), and names the registers a change made deeper. Synthesize once the change passes there, to confirm Fmax and to measure what Beacon does not see: wires, placement, congestion, area and power.
 
 ---
 
@@ -526,7 +526,11 @@ Yosys uses blackbox modules (`VX_dp_ram_asic`, `VX_sp_ram_asic`) for SRAM. The `
 Area = (width x depth x SRAM_BIT_AREA) + SRAM_OVERHEAD
 ```
 
-Defaults: `SRAM_BIT_AREA=0.1` um^2/bit, `SRAM_OVERHEAD=100.0` um^2. These can be overridden via environment variables.
+Defaults: `SRAM_BIT_AREA=0.1` um^2/bit, `SRAM_OVERHEAD=100.0` um^2. These can be overridden via environment variables. This total is the `sram_area_um2` that `synth_summary.csv` and the gates read.
+
+The report also tiles every macro on the banks of the ASAP7 SRAM generator (`ASAP7_SRAM_0p0`: 256, 512 or 1,024 words of 16 to 80 bits, each bank's area from its Liberty file): the fewest words that hold the array's `SIZE` and the cheapest set of bank widths that covers its width. Each macro gets a line with both figures and its bank grid, and `TOTAL SRAM TILED AREA` sums them. The tiled figure is the one to compare with flip-flops: below 256 words a bank is partly empty, which the per-bit estimate does not see.
+
+Which arrays become macros is the RTL's decision, not the estimator's: on ASIC, `VX_dp_ram` and `VX_sp_ram` instantiate the black box for every synchronously read array of at least 32 words and 2 Kb (`ASIC_SRAM` in `hw/rtl/VX_platform.vh`), whatever their FPGA `LUTRAM` hint; `VX_fifo_queue` and the RAM fold give such arrays a synchronous read where the original read is combinational, cycle for cycle the same. From 32 words a 256-word bank is about the size of the flip-flops and read multiplexer it replaces (a flip-flop is 0.29 um^2, `DFFHQNx1_ASAP7_75t_R`); a 16-word array would need a bank 16 times its depth and stays in flip-flops. See [Block RAM and asynchronous reads](hardware_library.md#block-ram-and-asynchronous-reads).
 
 ### Where to Find Reports
 

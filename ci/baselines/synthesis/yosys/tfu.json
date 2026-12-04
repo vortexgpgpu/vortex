@@ -1,13 +1,13 @@
 {
   "tfu": {
-    "clock_mhz": 800,
-    "config_hash": "e22492d24465c10d",
+    "clock_mhz": 1000,
+    "config_hash": "5e071e2419b516e2",
     "configs": "",
     "dut": "tfu",
     "result": {
-      "build_time_s": 30,
-      "cell_area_um2": 2008.322,
-      "cell_count": 19919,
+      "build_time_s": 65,
+      "cell_area_um2": 2014.329,
+      "cell_count": 19943,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -16,12 +16,12 @@
         "xlen": 32,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1026.167,
-      "power_mw": 15.6,
-      "seq_area_um2": 507.384,
+      "fmax_mhz": 1054.852,
+      "power_mw": 19.3,
+      "seq_area_um2": 509.425,
       "sram_area_um2": 0.0,
       "tns_ns": 0.0,
-      "wns_ns": 0.276
+      "wns_ns": 0.052
     }
   }
 }

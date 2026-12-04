@@ -15,6 +15,9 @@ tests:
   via: make-run
   drivers:
   - simx
+  # run-simx covers rv32ud/rv64ud: build the hart with D at both XLENs
+  # (a 32-bit hart has no D by default).
+  configs+: "-DVX_CFG_EXT_D_ENABLE"
   dir: tests/riscv
   target: run-{driver}
 - id: riscv-2
@@ -23,30 +26,18 @@ tests:
   - rtlsim
   dir: tests/riscv
   target: run-{driver}
-- id: isa-32f-1
+# rv64ud on rtlsim, as riscv-1 runs it on simx. A 32-bit RTL hart has no D: its
+# stack interleave needs FLEN <= XLEN (VX_lsu_agu).
+- id: riscv-2d
   via: make-run
   drivers:
   - rtlsim
+  xlen:
+  - 64
+  configs+: "-DVX_CFG_EXT_D_ENABLE"
   dir: tests/riscv/isa
-  target: run-{driver}-32f
-- id: isa-32f-2
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-32f
-- id: isa-32f-3
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-32f
-- id: isa-32f-4
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-32f
+  target: run-{driver}-64d
+# isa-32f-1: rv32uf-p, run by riscv-2 (32imf) at both xlens
 # RTL FPU coverage: rebuild rtlsim with the pure-RTL FPU (VX_fpu_dsp -> VX_fma/
 # fdiv/fsqrt/fcvt with USE_DSP=1) instead of the default DPI/softfloat model, and
 # run the F32 ISA suite (rv32uf) against it. This is the only ISA lane that
@@ -101,33 +92,33 @@ tests:
   configs+: "-DVX_CFG_FPU_TYPE_STD"
   xlen:
   - 64
-- id: isa-64d-1
+# isa-64d-1: rv64ud-p, empty without EXT_D: ran nothing
+# isa-64f-1: rv64uf-p, run by riscv-2 (64imf) at x64; no rv64 binary in an x32 tree
+# The machine-mode suites on the default config, with C off: only then can a
+# branch target be misaligned, so this is the case that reaches the
+# misaligned-fetch trap (ma_fetch); riscv-1/riscv-2 build with C on.
+- id: isa-mi
   via: make-run
   drivers:
+  - simx
   - rtlsim
   dir: tests/riscv/isa
-  target: run-{driver}-64d
-- id: isa-64d-2
-  via: make-run
+  target: run-{driver}-{xlen}mi
+  configs: ""
+# Illegal-instruction traps raised at decode: FP instructions with
+# mstatus.FS=Off and reserved branch/SYSTEM encodings; an FP write sets FS
+# to Dirty and SD.
+- id: trap-illegal
+  via: blackbox
   drivers:
+  - simx
   - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64d
-- id: isa-64f-1
-  via: make-run
+  app: trap_illegal
+# ECALL and EBREAK traps with C on: EBREAK assembles to the 2-byte C.EBREAK,
+# whose mepc the handler must step past by 2.
+- id: trap-rvc
+  via: blackbox
   drivers:
+  - simx
   - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64f
-- id: isa-64f-2
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64f
-- id: isa-64f-3
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64f
+  app: trap

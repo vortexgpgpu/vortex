@@ -13,25 +13,29 @@
 
 `include "VX_define.vh"
 
-// KMU → raster-engine delegated-launch kick: a payload-less single-token
-// stream with standard valid/ready semantics (one launch outstanding at a
-// time — the kernel-launch fence serializes frames). Distributed by an
-// eager VX_stream_fork (VX_raster_launch_fork), so the master's handshake
-// completes only when every engine has consumed the kick — the KMU holds
-// the device busy across delivery and each engine holds it from its own
-// acceptance, leaving the launch fence no busy gap to observe.
-interface VX_raster_launch_if ();
+// KMU → raster-engine delegated-launch kick: a single-token stream with
+// standard valid/ready semantics (one launch outstanding at a time — the
+// kernel-launch fence serializes frames), carrying the draw's launch
+// context. Distributed by an eager VX_stream_fork (VX_raster_launch_fork),
+// so the master's handshake completes only when every engine has consumed
+// the kick — the KMU holds the device busy across delivery and each engine
+// holds it from its own acceptance, leaving the launch fence no busy gap to
+// observe.
+interface VX_raster_launch_if import VX_gpu_pkg::*; ();
 
-    logic valid;
-    logic ready;
+    logic                       valid;
+    logic [KMU_CTX_ID_BITS-1:0] ctx_id;
+    logic                       ready;
 
     modport master (
         output valid,
+        output ctx_id,
         input  ready
     );
 
     modport slave (
         input  valid,
+        input  ctx_id,
         output ready
     );
 

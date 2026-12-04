@@ -32,6 +32,7 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     input wire [VX_DCR_DATA_WIDTH-1:0]     dcr_write_data,
 
     input  wire                             launch_valid,
+    input  wire [KMU_CTX_ID_BITS-1:0]       launch_ctx_id,
     output wire                             launch_ready,
 
     // The raster core emits fragment LAUNCHES now (header + stamp payload beats
@@ -75,7 +76,8 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
     VX_raster_launch_if launch_if();
 
-    assign launch_if.valid = launch_valid;
+    assign launch_if.valid  = launch_valid;
+    assign launch_if.ctx_id = launch_ctx_id;
     assign launch_ready    = launch_if.ready;
 
     VX_kmu_bus_if kmu_bus_if();

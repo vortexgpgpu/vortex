@@ -34,6 +34,12 @@ VX_CFG_EXT_A_ENABLE = false
 # an atomic, it does not replace the set. Off by default because it widens the
 # memory request with a comparand operand.
 VX_CFG_EXT_ZACAS_ENABLE = false
+# 64-bit atomics on a 32-bit hart. The .D encodings of the read-modify-write
+# atomics, and of Zacas amocas.d, operate on even-aligned register pairs
+# (rd/rd+1, rs2/rs2+1), the pairing Zacas defines for amocas.d on RV32. LR.D and
+# SC.D stay illegal. Requires the A extension and XLEN=32 (a 64-bit hart has the
+# .D forms natively). Without it, a .D atomic on a 32-bit hart traps as illegal.
+VX_CFG_EXT_AMO64_ENABLE = false
 
 VX_CFG_EXT_ZICOND_ENABLE = true
 # Zfhmin as Zhinxmin: fp16<->fp32 conversions on x registers, half results
@@ -446,9 +452,10 @@ tcu_latency_dsp   = "expr: 1 + 8 + clog2(2 * $tcu_tc_k + 1) * 11"
 tcu_latency_bhf   = "expr: 4 + clog2(2 * $tcu_tc_k + 1) * 3"
 tcu_latency_fpnew = "expr: 14 + clog2(2 * $tcu_tc_k) * 7"
 tcu_latency_dpi   = 4
-# TFR = mul stages + align + accumulate + round: 5 = 2-stage multiply
-# (DSP48 PREG on FPGA), 4 = single-cycle multiply used in simulation.
-tcu_latency_tfr   = "expr: 5 if ($VIVADO or $QUARTUS) else 4"
+# TFR = mul stages + align + accumulate + round: 5 = 2-stage multiply, the
+# hardware build (DSP48 PREG on FPGA, a product register on ASIC);
+# 4 = single-cycle multiply used in simulation.
+tcu_latency_tfr   = "expr: 5 if ($VIVADO or $QUARTUS or $ASIC) else 4"
 VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_TYPE_DPI else $tcu_latency_tfr)))"
 # Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot
 # products and a micro-op occupies it for `ratio` cycles. A power of two that
@@ -504,14 +511,11 @@ VX_CFG_RTU_USE_DSP         = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"
 # Quartus, soft VX_fdiv_unit_rtl F32=17 in sim/ASIC. Matches VX_fdiv_unit's own
 # USE_VENDOR_IP = USE_DSP(=RTU_USE_DSP) && (VIVADO||QUARTUS).
 VX_CFG_RTU_FDIV_LATENCY    = "expr: 28 if $VIVADO else (15 if $QUARTUS else 17)"
-# Slot pool: resident traces. A slot stages one vx_rt_wtrace (its rays, its
-# control state and its result record) from issue to terminal; a context is one
-# ray's live BVH walk. The two are independent axes: slots buy residency,
-# contexts buy traversal parallelism. Slots partition statically across the
-# cores an RTU serves (CORES_PER_RTU = SOCKET_SIZE / NUM_RTU_CORES), so the
-# count must be a whole multiple of that — the expression below is one slot per
-# core at every socket size. A kernel that keeps more traces in flight per warp
-# than its core owns slots needs a larger pool (see tests/raytracing).
+# Slot pool: traversals in flight. The fill engine claims a slot for a staged
+# trace (staging holds one per warp of every core the RTU serves), and the slot
+# frees when the trace's terminal record is written. Every core the RTU serves
+# (CORES_PER_RTU = SOCKET_SIZE / NUM_RTU_CORES) shares the pool; the expression
+# below is one slot per such core.
 VX_CFG_RTU_NUM_SLOTS       = "expr: $VX_CFG_SOCKET_SIZE / $VX_CFG_NUM_RTU_CORES"
 # In-flight ray contexts. DERIVED, not a free knob: a SLOT OWNS ITS CONTEXTS (one per
 # thread of the warp it is tracing), so the two cannot be set independently. They used to
@@ -607,10 +611,10 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 [isa_signatures]
 
 # Standard extension signature
-VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | (0 << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (1 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
+VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | (0 << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
 # Custom extensions signature
-VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_F_ENABLED << 16)"
+VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_F_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17)"
 
 [toolchain]
 ASIC = false
@@ -622,7 +626,9 @@ SYNOPSYS = false
 SV_DPI = false
 
 [debug]
-VX_DBG_STALL_TIMEOUT = "expr: (100000 * (1 << ($VX_CFG_L2_ENABLED + $VX_CFG_L3_ENABLED)))"
+# A fair turn at a shared memory system takes longer the more warps contend
+# for it, so the deadlock watchdog scales with the machine past 64 warps.
+VX_DBG_STALL_TIMEOUT = "expr: (100000 * (1 << ($VX_CFG_L2_ENABLED + $VX_CFG_L3_ENABLED)) * max(1, $VX_CFG_NUM_CLUSTERS * $VX_CFG_NUM_CORES * $VX_CFG_NUM_WARPS // 64))"
 VX_DBG_DEBUG_LEVEL = 3
 
 [[enum]]

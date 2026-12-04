@@ -13,7 +13,6 @@
 
 #include "cluster.h"
 #include <algorithm>
-#include "delay_buffer.h"
 #include "socket.h"
 #include "core.h"
 #include "local_mem.h"
@@ -109,7 +108,7 @@ public:
         CP_ON_L2 != 0,                 // write_around
         VX_CFG_L2_MRSQ_SIZE != 0,      // memory-response queue
         false,                         // memory-response slice
-        false,                         // acquire forward
+        true,                          // next_is_poc
         false,                         // line merging
         true,                          // core-request skid
       });
@@ -118,15 +117,15 @@ public:
 
     // connect l2cache memory interface
     for (uint32_t i = 0; i < VX_CFG_L2_MEM_PORTS; ++i) {
-      l2cache_->mem_req_out.at(i).bind(&simobject_->mem_req_out.at(i));
-      simobject_->mem_rsp_in.at(i).bind(&l2cache_->mem_rsp_in.at(i));
+      simobject_->mem_req_out.at(i) = l2cache_->mem_req_out.at(i);
+      simobject_->mem_rsp_in.at(i) = l2cache_->mem_rsp_in.at(i);
     }
 
     // A socket memory port reaches its L2 port across the link to the L2,
     // VX_CFG_L2_LINK_LATENCY cycles each way.
     auto bind_l2_link = [&](uint32_t port,
-                            SimChannel<MemReq>& req_src, SimChannel<MemReq>& req_dst,
-                            SimChannel<MemRsp>& rsp_src, SimChannel<MemRsp>& rsp_dst) {
+                            SimPortOut<MemReq>& req_src, SimPortIn<MemReq>& req_dst,
+                            SimPortOut<MemRsp>& rsp_src, SimPortIn<MemRsp>& rsp_dst) {
       if constexpr (VX_CFG_L2_LINK_LATENCY != 0) {
         snprintf(sname, 100, "%s-l2link-req%d", name.c_str(), port);
         auto req_link = DelayBuffer<MemReq>::Create(sname, VX_CFG_L2_LINK_LATENCY);
@@ -160,15 +159,15 @@ public:
     for (uint32_t i = 0; i < sockets_per_cluster; ++i) {
       for (uint32_t j = 0; j < VX_CFG_L1_MEM_PORTS; ++j) {
         uint32_t port = i * VX_CFG_L1_MEM_PORTS + j;
-        bind_l2_link(port, sockets_.at(i)->mem_req_out.at(j), l2arb->ReqIn.at(kL2Rows * port + 0),
-                     l2arb->RspOut.at(kL2Rows * port + 0), sockets_.at(i)->mem_rsp_in.at(j));
+        bind_l2_link(port, *sockets_.at(i)->mem_req_out.at(j), l2arb->ReqIn.at(kL2Rows * port + 0),
+                     l2arb->RspOut.at(kL2Rows * port + 0), *sockets_.at(i)->mem_rsp_in.at(j));
       }
     }
     // A gfx cache's memory port reaches the L2 arbiter through the cluster
     // unit MMU under VM.
     auto bind_gfx_port = [&](uint32_t arb_idx, uint32_t cmmu_idx,
-                             SimChannel<MemReq>& req_src,
-                             SimChannel<MemRsp>& rsp_dst) {
+                             SimPortOut<MemReq>& req_src,
+                             SimPortIn<MemRsp>& rsp_dst) {
     #ifdef SIMX_CLUSTER_UNIT_MMU
       req_src.bind(&gfx_mmu_->ReqIn.at(cmmu_idx));
       gfx_mmu_->RspOut.at(cmmu_idx).bind(&rsp_dst);
@@ -182,16 +181,16 @@ public:
     };
     // L2 arb outputs → l2cache (after all rows are bound).
     for (uint32_t i = 0; i < VX_CFG_L2_DEMAND_REQS; ++i) {
-      l2arb->ReqOut.at(i).bind(&l2cache_->core_req_in.at(i));
-      l2cache_->core_rsp_out.at(i).bind(&l2arb->RspIn.at(i));
+      l2arb->ReqOut.at(i).bind(l2cache_->core_req_in.at(i));
+      l2cache_->core_rsp_out.at(i)->bind(&l2arb->RspIn.at(i));
     }
 #else
     // No cluster-resident gfx caches: direct sockets → L2.
     for (uint32_t i = 0; i < sockets_per_cluster; ++i) {
       for (uint32_t j = 0; j < VX_CFG_L1_MEM_PORTS; ++j) {
         uint32_t port = i * VX_CFG_L1_MEM_PORTS + j;
-        bind_l2_link(port, sockets_.at(i)->mem_req_out.at(j), l2cache_->core_req_in.at(port),
-                     l2cache_->core_rsp_out.at(port), sockets_.at(i)->mem_rsp_in.at(j));
+        bind_l2_link(port, *sockets_.at(i)->mem_req_out.at(j), *l2cache_->core_req_in.at(port),
+                     *l2cache_->core_rsp_out.at(port), *sockets_.at(i)->mem_rsp_in.at(j));
       }
     }
 #endif // cluster-resident gfx caches
@@ -279,16 +278,29 @@ public:
     });
     ocache_ = ocache;
 
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    // The raster engine's early-Z depth reads share the ocache's ports with the
+    // OM: per port a round-robin arbiter, OM first, registered each way.
+    snprintf(sname, 100, "%s-ocache-arb", name.c_str());
+    ocache_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, 2 * kOcacheNumReqs, kOcacheNumReqs, 1, 1);
+    for (uint32_t i = 0; i < kOcacheNumReqs; ++i) {
+      om_core_->ocache_req_out.at(i).bind(&ocache_arb_->ReqIn.at(2 * i));
+      ocache_arb_->RspOut.at(2 * i).bind(&om_core_->ocache_rsp_in.at(i));
+      ocache_arb_->ReqOut.at(i).bind(ocache->core_req_in.at(i));
+      ocache->core_rsp_out.at(i)->bind(&ocache_arb_->RspIn.at(i));
+    }
+#else
     // om_core ↔ ocache (per-port).
     for (uint32_t i = 0; i < kOcacheNumReqs; ++i) {
-      om_core_->ocache_req_out.at(i).bind(&ocache->core_req_in.at(i));
-      ocache->core_rsp_out.at(i).bind(&om_core_->ocache_rsp_in.at(i));
+      om_core_->ocache_req_out.at(i).bind(ocache->core_req_in.at(i));
+      ocache->core_rsp_out.at(i)->bind(&om_core_->ocache_rsp_in.at(i));
     }
+#endif
 
     // ocache memory side → l2arb.
     constexpr uint32_t kOmRow = 1;
     for (uint32_t i = 0; i < kOcacheMemPorts; ++i) {
-      bind_gfx_port(kL2Rows * i + kOmRow, CMMU_OCACHE_IDX, ocache->mem_req_out.at(i), ocache->mem_rsp_in.at(i));
+      bind_gfx_port(kL2Rows * i + kOmRow, CMMU_OCACHE_IDX, *ocache->mem_req_out.at(i), *ocache->mem_rsp_in.at(i));
     }
 
     // Per-core SFU.om_req_out (OmUnit decodes onto it) → OmCore::om_req_in[cid],
@@ -344,49 +356,25 @@ public:
 
     // raster_core ↔ rcache (per-port).
     for (uint32_t i = 0; i < kRcacheNumReqs; ++i) {
-      raster_core_->rcache_req_out.at(i).bind(&rcache->core_req_in.at(i));
-      rcache->core_rsp_out.at(i).bind(&raster_core_->rcache_rsp_in.at(i));
+      raster_core_->rcache_req_out.at(i).bind(rcache->core_req_in.at(i));
+      rcache->core_rsp_out.at(i)->bind(&raster_core_->rcache_rsp_in.at(i));
     }
+
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    // early-Z depth reads → the ocache arbiter's second input on each port,
+    // through the read scheduler's output buffer and the engine's early-Z merge
+    for (uint32_t i = 0; i < VX_CFG_OCACHE_NUM_BANKS; ++i) {
+      raster_core_->earlyz_req_out.at(i).bind(&ocache_arb_->ReqIn.at(2 * i + 1), 2);
+      ocache_arb_->RspOut.at(2 * i + 1).bind(&raster_core_->earlyz_rsp_in.at(i));
+    }
+#endif
 
     // rcache memory side → l2arb.
     constexpr uint32_t kRasterRow = 1 + VX_CFG_EXT_OM_ENABLED;
     for (uint32_t i = 0; i < kRcacheMemPorts; ++i) {
-      bind_gfx_port(kL2Rows * i + kRasterRow, CMMU_RCACHE_IDX, rcache->mem_req_out.at(i), rcache->mem_rsp_in.at(i));
+      bind_gfx_port(kL2Rows * i + kRasterRow, CMMU_RCACHE_IDX, *rcache->mem_req_out.at(i), *rcache->mem_rsp_in.at(i));
     }
 
-    // Cluster-level RasterBus arbiter: NUM_CORES_PER_CLUSTER inputs (one per
-    // SfuUnit) → 1 lane (kNumRasterLanes=1).
-    snprintf(sname, 100, "%s-raster-bus", name.c_str());
-    uint32_t cores_per_cluster_r = sockets_per_cluster * cores_per_socket_;
-    auto raster_bus = RasterBusArbiter::Create(sname, ArbiterType::RoundRobin,
-                                               cores_per_cluster_r, 1);
-    raster_bus_arb_ = raster_bus;
-    // Both bus directions cross the core <-> cluster boundary through
-    // registered stages owned by their sending side: requests core-side,
-    // responses cluster-side.
-    for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
-      for (uint32_t c = 0; c < cores_per_socket_; ++c) {
-        uint32_t cid = s * cores_per_socket_ + c;
-        auto* core = sockets_.at(s)->core(c).get();
-        auto sfu = core->sfu_unit();
-        snprintf(sname, 100, "%s-raster-req-slice%d", name.c_str(), cid);
-        RegSlice<RasterReq>::Ptr req_slice;
-        {
-          SimPlatform::DomainScope core_scope(core);
-          req_slice = RegSlice<RasterReq>::Create(sname, 1);
-        }
-        sfu->raster_req_out.bind(&req_slice->In);
-        req_slice->Out.bind(&raster_bus->ReqIn.at(cid));
-        snprintf(sname, 100, "%s-raster-rsp-slice%d", name.c_str(), cid);
-        auto rsp_slice = RegSlice<RasterRsp>::Create(sname, 1);
-        raster_bus->RspOut.at(cid).bind(&rsp_slice->In);
-        rsp_slice->Out.bind(&sfu->raster_rsp_in);
-        raster_core_->fwd_arm_out.at(cid).bind(&core->fwd_arm_in);
-        core->fwd_done_out.bind(&raster_core_->fwd_done_in);
-      }
-    }
-    raster_bus->ReqOut.at(0).bind(&raster_core_->raster_req_in.at(0));
-    raster_core_->raster_rsp_out.at(0).bind(&raster_bus->RspIn.at(0));
 #endif
 
   }
@@ -404,18 +392,30 @@ public:
       if (socket->running())
         return true;
     }
-  #ifdef VX_CFG_VM_ENABLE
+  #ifdef VX_CFG_EXT_OM_ENABLE
+    // Fragments the merger holds between memory accesses are no channel packet.
+    if (om_core_->busy()) {
+      return true;
+    }
+  #endif
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    // A draw's fragment warps not yet launched are no channel packet either.
+    if (raster_core_->running()) {
+      return true;
+    }
+#endif
+#ifdef VX_CFG_VM_ENABLE
     // A parked fill holds no channel packet while it waits, so completion
     // must ask the TLB directly. (The device walker is the processor's.)
     if (l2tlb_->busy()) {
       return true;
     }
-  #endif
-  #ifdef SIMX_CLUSTER_UNIT_MMU
+#endif
+#ifdef SIMX_CLUSTER_UNIT_MMU
     if (!gfx_mmu_->empty()) {
       return true;
     }
-  #endif
+#endif
     return false;
   }
 
@@ -542,20 +542,20 @@ public:
   #endif
   }
 
-  SimChannel<TlbReq>& ptw_req_out() {
+  SimPortOut<TlbReq>& ptw_req_out() {
     return l2tlb_->PtwReqOut;
   }
 
-  SimChannel<TlbRsp>& ptw_rsp_in() {
+  SimPortIn<TlbRsp>& ptw_rsp_in() {
     return l2tlb_->PtwRspIn;
   }
 
-  SimChannel<MemReq>& ptw_mem_req_in() {
-    return l2cache_->core_req_in.at(VX_CFG_L2_PTW_IDX);
+  SimPortIn<MemReq>& ptw_mem_req_in() {
+    return *l2cache_->core_req_in.at(VX_CFG_L2_PTW_IDX);
   }
 
-  SimChannel<MemRsp>& ptw_mem_rsp_out() {
-    return l2cache_->core_rsp_out.at(VX_CFG_L2_PTW_IDX);
+  SimPortOut<MemRsp>& ptw_mem_rsp_out() {
+    return *l2cache_->core_rsp_out.at(VX_CFG_L2_PTW_IDX);
   }
 #endif
 
@@ -615,9 +615,9 @@ public:
     return 0;
   }
 
-  void dcache_flush_begin(bool l1_only) {
+  void dcache_flush_begin(uint32_t fence_op) {
     for (auto& socket : sockets_) {
-      socket->dcache_flush_begin(l1_only);
+      socket->dcache_flush_begin(fence_op);
     }
   }
 
@@ -679,20 +679,16 @@ public:
   }
 #endif
 
-  void l2_flush_begin(bool l1_only) {
-    l2cache_->flush_begin(l1_only);
+  void l2_flush_begin(uint32_t fence_op) {
+    l2cache_->flush_begin(fence_op);
   }
 
-  void l2_keep_lines() {
-    l2cache_->keep_lines();
+  SimPortIn<MemReq>& cp_mem_req_in() {
+    return *l2cache_->core_req_in.at(L2_CP_IDX);
   }
 
-  SimChannel<MemReq>& cp_mem_req_in() {
-    return l2cache_->core_req_in.at(L2_CP_IDX);
-  }
-
-  SimChannel<MemRsp>& cp_mem_rsp_out() {
-    return l2cache_->core_rsp_out.at(L2_CP_IDX);
+  SimPortOut<MemRsp>& cp_mem_rsp_out() {
+    return *l2cache_->core_rsp_out.at(L2_CP_IDX);
   }
 
   bool l2_flush_done() const {
@@ -727,11 +723,13 @@ private:
 #ifdef VX_CFG_EXT_OM_ENABLE
   OmCore::Ptr                 om_core_;
   Cache::Ptr                  ocache_;
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+  MemArbiter::Ptr ocache_arb_;
+#endif
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   RasterCore::Ptr             raster_core_;
-  Cache::Ptr                  rcache_;
-  RasterBusArbiter::Ptr       raster_bus_arb_;
+  Cache::Ptr rcache_;
   // RASTER_FRAG_* descriptor halves, assembled across the 4 DCR writes.
   uint64_t                    frag_entry_ = 0;
   uint64_t                    frag_param_ = 0;
@@ -745,8 +743,8 @@ Cluster::Cluster(const SimContext& ctx,
                  uint32_t cluster_id,
                  ProcessorImpl* processor)
   : SimObject(ctx, name)
-  , mem_req_out(VX_CFG_L2_MEM_PORTS, this)
-  , mem_rsp_in(VX_CFG_L2_MEM_PORTS, this)
+  , mem_req_out(VX_CFG_L2_MEM_PORTS)
+  , mem_rsp_in(VX_CFG_L2_MEM_PORTS)
   , gbar_arrive_in(this)
   , gbar_resume_out(NUM_SOCKETS * VX_CFG_SOCKET_SIZE, this)
   , gbar_fwd_out(this)
@@ -792,19 +790,19 @@ void Cluster::set_mmu_satp(uint64_t value) {
   impl_->set_mmu_satp(value);
 }
 
-SimChannel<TlbReq>& Cluster::ptw_req_out() {
+SimPortOut<TlbReq>& Cluster::ptw_req_out() {
   return impl_->ptw_req_out();
 }
 
-SimChannel<TlbRsp>& Cluster::ptw_rsp_in() {
+SimPortIn<TlbRsp>& Cluster::ptw_rsp_in() {
   return impl_->ptw_rsp_in();
 }
 
-SimChannel<MemReq>& Cluster::ptw_mem_req_in() {
+SimPortIn<MemReq>& Cluster::ptw_mem_req_in() {
   return impl_->ptw_mem_req_in();
 }
 
-SimChannel<MemRsp>& Cluster::ptw_mem_rsp_out() {
+SimPortOut<MemRsp>& Cluster::ptw_mem_rsp_out() {
   return impl_->ptw_mem_rsp_out();
 }
 #endif
@@ -821,8 +819,8 @@ Core* Cluster::get_core(uint32_t idx) const {
   return impl_->get_core(idx);
 }
 
-void Cluster::dcache_flush_begin(bool l1_only) {
-  impl_->dcache_flush_begin(l1_only);
+void Cluster::dcache_flush_begin(uint32_t fence_op) {
+  impl_->dcache_flush_begin(fence_op);
 }
 
 bool Cluster::dcache_flush_done() const {
@@ -857,19 +855,15 @@ void Cluster::rtcache_flush_begin() { impl_->rtcache_flush_begin(); }
 bool Cluster::rtcache_flush_done() const { return impl_->rtcache_flush_done(); }
 #endif
 
-void Cluster::l2_flush_begin(bool l1_only) {
-  impl_->l2_flush_begin(l1_only);
+void Cluster::l2_flush_begin(uint32_t fence_op) {
+  impl_->l2_flush_begin(fence_op);
 }
 
-void Cluster::l2_keep_lines() {
-  impl_->l2_keep_lines();
-}
-
-SimChannel<MemReq>& Cluster::cp_mem_req_in() {
+SimPortIn<MemReq>& Cluster::cp_mem_req_in() {
   return impl_->cp_mem_req_in();
 }
 
-SimChannel<MemRsp>& Cluster::cp_mem_rsp_out() {
+SimPortOut<MemRsp>& Cluster::cp_mem_rsp_out() {
   return impl_->cp_mem_rsp_out();
 }
 

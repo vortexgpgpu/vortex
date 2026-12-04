@@ -35,6 +35,8 @@ int main() {
 
 	errors += test_reserved_funct7();
 
+	errors += test_mpm_csr();
+
 	if (0 == errors) {
 		PRINTF("Passed!\n");
 	} else {

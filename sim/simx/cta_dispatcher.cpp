@@ -13,6 +13,7 @@
 
 #include <VX_types.h>
 #include "cta_dispatcher.h"
+#include <lmem_slot.h>
 #include "core.h"
 #include <VX_config.h>
 #include <algorithm>
@@ -21,34 +22,40 @@
 
 using namespace vortex;
 
-CtaDispatcher::CtaDispatcher(const SimContext& ctx, const char* name, Core* core)
-  : SimObject<CtaDispatcher>(ctx, name)
-  , bus_in(this, 1)
-  , credit_out(this)
-  , core_(core)
-  , num_threads_(VX_CFG_NUM_THREADS)
-  , num_warps_(VX_CFG_NUM_WARPS)
-  , lmem_base_(VX_MEM_LMEM_BASE_ADDR)
-  , lmem_capacity_(VX_CFG_LMEM_SIZE)
-  , lmem_overrun_reported_(false)
-  , regs_overrun_reported_(false)
-  , usable_warps_(num_warps_)
-  , slot_rem_warps_(num_warps_, 0)
-  , wid_to_slot_(num_warps_, num_warps_)  // num_warps_ = invalid/unassigned
-  , tail_slot_(0)
-  , has_cta_(false)
-  , cta_done_(false)
-  , cur_slot_(0)
-  , cta_size_(0)
-  , rank_(0)
-  , block_size_rem_(0)
-  , lmem_addr_(0)
-  , lane_rr_(0)
-  , init_wait_(0)
-  , cur_kernel_pc_(0)
-  , cur_ctx_id_(0)
-  , warp_init_lanes_(num_warps_)
-{
+// The thread-index pipeline's depth: a warp's lane record is written this many
+// cycles after the warp fires.
+static constexpr uint32_t kTidStep = (VX_CFG_NUM_THREADS > 8) ? 1 : 2;
+static constexpr uint32_t kTidStages = (VX_CFG_NUM_THREADS - 1 + kTidStep - 1) / kTidStep;
+
+CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core)
+    : SimObject<CtaDispatcher>(ctx, name)
+    , bus_in(core, 1)
+    , credit_out(core)
+    , core_(core)
+    , num_threads_(VX_CFG_NUM_THREADS)
+    , num_warps_(VX_CFG_NUM_WARPS)
+    , lmem_base_(VX_MEM_LMEM_BASE_ADDR)
+    , lmem_capacity_(VX_CFG_LMEM_SIZE)
+    , lmem_overrun_reported_(false)
+    , regs_overrun_reported_(false)
+    , usable_warps_(num_warps_)
+    , slot_rem_warps_(num_warps_, 0)
+    , wid_to_slot_(num_warps_, num_warps_) // num_warps_ = invalid/unassigned
+    , tail_slot_(0)
+    , win_k_(0)
+    , has_cta_(false)
+    , cta_done_(false)
+    , cur_slot_(0)
+    , cta_size_(0)
+    , rank_(0)
+    , block_size_rem_(0)
+    , lmem_addr_(0)
+    , lane_rr_(0)
+    , init_wait_(0)
+    , payload_wait_(false)
+    , payload_free_at_(0)
+    , cur_ctx_id_(0)
+    , warp_init_lanes_(num_warps_) {
   thread_idx_[0] = thread_idx_[1] = thread_idx_[2] = 0;
   for (uint32_t i = 0; i < 3; ++i) {
     shape_step_[i] = 0;
@@ -65,21 +72,29 @@ void CtaDispatcher::on_reset() {
   has_cta_    = false;
   cta_done_   = false;
   cta_wids_.reset();
-  tail_slot_  = 0;
   init_wait_  = 0;
   retiring_.clear();
   for (uint32_t i = 0; i < num_warps_; ++i) {
     slot_rem_warps_[i] = 0;
     wid_to_slot_[i]    = num_warps_;  // invalid
   }
-  cur_kernel_pc_ = 0;
-  // lane_rr_ and the cached block shape are device state, like warp_init_lanes_.
-  // warp_init_lanes_ and cur_ctx_id_ are excluded: which lanes of a slot have
-  // already run the startup is keyed on the context, and a launch is not a
-  // device reset. Clearing them here would make the context check dead and
-  // re-run the startup on every launch, including one that dispatches no CTAs
-  // of its own. A context change in step() remains the only invalidator, and
-  // both are zero-initialized at construction.
+  payload_wait_ = false;
+  payload_free_at_ = 0;
+  // lane_rr_ and the cluster window pointer are device state: a device reset
+  // clears them, as the RTL reset clears its tail and window registers, and a
+  // launch keeps them.
+  if (!SimPlatform::instance().launch_resetting()) {
+    tail_slot_ = 0;
+    win_k_     = 0;
+    lane_rr_   = 0;
+  }
+  // The cached block shape is device state, like warp_init_lanes_.
+  // warp_init_lanes_ and cur_ctx_id_ are excluded:
+  // which lanes of a slot have already run the startup is keyed on the context,
+  // and a launch is not a device reset. Clearing them here would make the
+  // context check dead and re-run the startup on every launch, including one
+  // that dispatches no CTAs of its own. A context change in step() remains the
+  // only invalidator, and all are initialized at construction.
 }
 
 uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
@@ -170,65 +185,82 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     // endpoint holds the one CTA committed to this core. It is popped only on
     // admission — an unadmitted CTA keeps the lane's credit, so the KMU
     // cannot over-commit work to a busy core.
-    if (bus_in.empty() || retire_write)
+    // No header is taken while a payload warp's words are still on their way
+    // to its record (every header: the RTL does not decode its kind for this).
+    if (bus_in.empty() || retire_write || now < payload_free_at_)
       return 0;
     const kmu_req_t& next = bus_in.peek();
+    assert(!next.payload_beat);
 
-    // Fixed-stride admission. Round the per-CTA LMEM size up to a
-    // MEM_BLOCK_SIZE multiple — this uniform stride is the slot pitch.
-    // Multicast resolves receiver destinations as `issuer_base + r * stride`
-    // and the LMEM model is block-addressed (byteen-masked), so a non-aligned
-    // stride would truncate the destination; the descriptor handler rounds
-    // its stride the same way to stay consistent.
-    uint32_t stride = (next.lmem_size + VX_CFG_MEM_BLOCK_SIZE - 1u)
-                      & ~uint32_t(VX_CFG_MEM_BLOCK_SIZE - 1u);
+    // Fixed-stride admission. Round the per-CTA LMEM size up to the slot
+    // alignment — this uniform stride is the slot pitch. Multicast resolves
+    // receiver destinations as `issuer_base + r * stride` and the LMEM model
+    // is block-addressed (byteen-masked), so a non-aligned stride would
+    // truncate the destination; the descriptor handler rounds its stride the
+    // same way to stay consistent.
+    uint32_t stride = lmem_slot_pitch(next.lmem_size);
     uint32_t max_slots = usable_slots(stride);
     usable_warps_ = fitting_warps(next.num_regs,
                                   (next.block_size + num_threads_ - 1) / num_threads_);
 
-    // Round-robin slot allocation over the usable range. Normalize the tail in
-    // case a kernel transition shrank the usable count.
-    if (tail_slot_ >= max_slots)
-      tail_slot_ = 0;
-    uint32_t base = tail_slot_;
-
-    // Cluster start: reserve K consecutive usable slots. Pre-wrap to 0 if the
-    // window would overrun the usable range so the cluster stays contiguous
-    // (members must occupy consecutive slots for multicast). All K must be free
-    // up front so the following members never stall mid-cluster.
-    uint32_t k = 1;
-    if (next.is_first_of_cluster) {
-      k = next.cluster_dim[0]
-        * next.cluster_dim[1]
-        * next.cluster_dim[2];
-      if (k == 0) k = 1;
-      if (base + k > max_slots)
-        base = 0;
-      if (k > max_slots)
-        k = max_slots;  // cluster larger than co-residency: clamp (degenerate)
-      for (uint32_t i = 0; i < k; ++i) {
-        if (slot_rem_warps_[base + i] != 0)
-          return 0;  // window not free yet — wait
+    uint32_t k = next.cluster_dim[0]
+               * next.cluster_dim[1]
+               * next.cluster_dim[2];
+    uint32_t k_full = k;
+    bool is_single = (k <= 1);
+    uint32_t base = 0;
+    if (is_single) {
+      // A CTA alone in its cluster takes the lowest free usable slot.
+      while (base < max_slots && slot_rem_warps_[base] != 0) {
+        ++base;
+      }
+      if (base == max_slots) {
+        return 0;
       }
     } else {
-      // Standalone CTA, or a following cluster member (its slot was reserved by
-      // the first-of-cluster window above and is guaranteed free).
-      if (slot_rem_warps_[base] != 0)
+      // Round-robin cluster windows over the usable range. Normalize the tail
+      // in case a kernel transition shrank the usable count.
+      if (tail_slot_ >= max_slots) {
+        tail_slot_ = 0;
+      }
+      base = tail_slot_;
+      if (next.is_first_of_cluster) {
+        // Cluster start: reserve K consecutive usable slots. Pre-wrap to 0 if
+        // the window would overrun the usable range so the cluster stays
+        // contiguous (members must occupy consecutive slots for multicast). All
+        // K must be free up front so the following members never stall
+        // mid-cluster. The pointer is a multiple of the last window's size;
+        // a window of another size, or after a clamped one, restarts at 0.
+        if (base + k > max_slots || k != win_k_) {
+          base = 0;
+        }
+        if (k > max_slots) {
+          k = max_slots;  // cluster larger than co-residency: clamp (degenerate)
+        }
+        for (uint32_t i = 0; i < k; ++i) {
+          if (slot_rem_warps_[base + i] != 0) {
+            return 0;  // window not free yet — wait
+          }
+        }
+      } else if (slot_rem_warps_[base] != 0) {
+        // A following member's slot was reserved by the first-of-cluster window
+        // above and is guaranteed free.
         return 0;
+      }
     }
+    // A member's cluster rank is its slot modulo the cluster size, and slot 0
+    // is the only one granted beyond the kernel's capacity.
+    VX_ASSERT(is_single || !next.is_first_of_cluster || (base % k) == 0,
+             "cluster window at slot " << base << " is not aligned to its size " << k);
+    VX_ASSERT(base == 0 || stride == 0 || (uint64_t(base) + 1) * stride <= lmem_capacity_,
+             "slot " << base << " is outside the capacity for a " << stride << "-byte CTA");
 
     // A new launch is a new context: every slot owes the startup again. Keyed on
     // the launch id, not the PC, so relaunching the same kernel still re-inits.
-    cur_kernel_pc_ = next.PC;
-    if (next.ctx_id != cur_ctx_id_) {
-      cur_ctx_id_ = next.ctx_id;
-      for (uint32_t i = 0; i < num_warps_; ++i) {
-        warp_init_lanes_[i].reset();
-      }
-    }
+    enter_ctx(next.ctx_id);
 
-    // Accept the CTA into its slot; the pop returns the lane's credit and
-    // the admission is reported back to the KMU's launch accounting.
+    // Accept the CTA into its slot; the pop frees the lane and the admission
+    // is reported back to the launch source's accounting.
     cta_ = next;
     bus_in.pop();
     // the lane's buffer offers the freed entry to the KMU next cycle
@@ -243,14 +275,22 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     cur_slot_  = base;
     lmem_addr_ = lmem_base_ + uint64_t(base) * stride;
     slot_rem_warps_[base] = cta_size_;
-    tail_slot_ = (base + 1) % max_slots;
+    if (!is_single) {
+      tail_slot_ = (base + 1) % max_slots;
+      if (cta_.is_first_of_cluster) {
+        win_k_ = (k_full > max_slots) ? 0 : k_full;
+      }
+    }
 
     has_cta_ = true;
 
-    // The accept moves the dispatcher to its launch state.
+    // The accept moves the dispatcher to its launch state; a launch with lane
+    // words first waits for its payload beat.
     init_wait_ = 1;
+    payload_wait_ = cta_.has_lane_payload;
 
-    if (VX_CFG_FETCH_WIDTH > 1) {
+    // A launch that supplies its lane words needs no thread-index window.
+    if (VX_CFG_FETCH_WIDTH > 1 && !cta_.has_lane_payload) {
       bool same_shape = true;
       for (uint32_t d = 0; d < 3; ++d) {
         same_shape = same_shape && (shape_step_[d] == cta_.warp_step[d])
@@ -264,6 +304,23 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
         init_wait_ += VX_CFG_FETCH_WIDTH;
       }
     }
+  }
+
+  // The payload beat, the next message on the lane, is taken as it arrives,
+  // and the warp is selected in the same cycle: it launches in the next, as a
+  // launch without lane words launches the cycle after its header.
+  if (payload_wait_) {
+    if (bus_in.empty()) {
+      if (init_wait_ != 0) {
+        --init_wait_;
+      }
+      return 0;
+    }
+    const kmu_req_t &beat = bus_in.peek();
+    assert(beat.payload_beat);
+    cta_.lane_payload = beat.lane_payload;
+    bus_in.pop();
+    payload_wait_ = false;
   }
 
   if (init_wait_ != 0) {
@@ -308,6 +365,9 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     ++count;
   }
   lane_rr_ = (lane_rr_ + count) % VX_CFG_FETCH_WIDTH;
+  if (count != 0 && cta_.has_lane_payload) {
+    payload_free_at_ = now + kTidStages + 1;
+  }
   return count;
 }
 
@@ -320,20 +380,14 @@ void CtaDispatcher::warp_done(uint32_t wid) {
   retiring_.emplace_back(slot, SimPlatform::instance().cycles() + 3);
 }
 
-bool CtaDispatcher::slot_needs_init(uint32_t wid, const ThreadMask& tmask) const {
-  const auto& inited = warp_init_lanes_[wid];
-  for (uint32_t t = 0; t < num_threads_; ++t) {
-    if (tmask.test(t) && !inited.test(t))
-      return true;
-  }
-  return false;
-}
-
-void CtaDispatcher::mark_slot_inited(uint32_t wid, const ThreadMask& tmask) {
-  auto& inited = warp_init_lanes_[wid];
-  for (uint32_t t = 0; t < num_threads_; ++t) {
-    if (tmask.test(t))
-      inited.set(t);
+void CtaDispatcher::enter_ctx(uint8_t ctx_id) {
+  // Each accepted launch's context is compared with the last one; a change
+  // clears every slot's startup record.
+  if (ctx_id != cur_ctx_id_) {
+    cur_ctx_id_ = ctx_id;
+    for (uint32_t i = 0; i < num_warps_; ++i) {
+      warp_init_lanes_[i].reset();
+    }
   }
 }
 
@@ -367,6 +421,11 @@ bool CtaDispatcher::next_warp(bool do_init, cta_warp_record_t* out) {
 
   out->lmem_addr = lmem_addr_;
   out->cluster_size = cta_.cluster_dim[0] * cta_.cluster_dim[1] * cta_.cluster_dim[2];
+
+  out->has_lane_payload = cta_.has_lane_payload;
+  if (cta_.has_lane_payload) {
+    out->lane_launch = cta_.lane_payload;
+  }
 
   // Thread mask: full warp or partial last warp.
   // The record is reused across launches, so clear the lanes of the last one.

@@ -42,12 +42,27 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   RISC-V `custom0` / `funct7=0x3`, decoded at
   [`VX_decode.sv:694-698`](../../hw/rtl/core/VX_decode.sv#L694). The issue
   intrinsic packs 4 lanes via `vx_wgather` (lane0 = smem addr, lane1 =
-  `meta = (bar<<4)|desc_slot`, coords, lane3 = `cta_mask`).
+  `meta = (bar<<4)|desc_slot`, coords, lane3 = `cta_mask`). Lane 0 is the
+  gather's source lane, which keeps its own value, so `vx_dxa.h` first writes
+  it with a gather sourced from lane 1: any one lane may issue, lane 0 masked
+  or not (`tests/regression/dxa_lane`).
+- **Full-warp issue.** The DXA unit sends one request per execute beat, so it
+  requires `NUM_SFU_LANES == NUM_THREADS` (hence `SIMD_WIDTH == NUM_THREADS`), as
+  the RTU does: a narrower SFU or SIMD slice would issue one copy per packet.
+- **Multicast group limit.** `cta_mask` is the low 32 bits of rs2 lane 3 at
+  every XLEN, as `meta` and the coordinates are 32-bit fields: bit `r` names
+  the CTA `r` slots above the issuer, so a group spans at most
+  32 co-resident CTAs (`VX_DXA_MCAST_MAX_CTAS` in `vx_dxa.h`; CUDA's cluster limit is 16).
+  The RTL reads `min(NUM_WARPS, 32)` bits and zero-extends them to its
+  `NUM_WARPS`-wide receiver vector, so DXA builds and runs at any warp count,
+  including `NUM_WARPS > XLEN`; SimX and `vx_dxa_group_mask()` read the same bits.
 - **Descriptor** `dxa_desc_t`
   ([`VX_dxa_pkg.sv:54`](../../hw/rtl/dxa/VX_dxa_pkg.sv#L54)): `base_addr` +
   `meta` + packed tile sizes (`tile01/tile23/tile4`) + `cfill` +
   `size0..4` (OOB bounds) + `stride0..3` (byte row strides) +
-  `smem_stride` (per-CTA LMEM stride for multicast). Programmed by the
+  `smem_stride` (per-CTA LMEM stride for multicast: the host writes the
+  kernel's per-CTA LMEM size, and the setup stage rounds it up to the CTA
+  slot pitch, `LMEM_SLOT_ALIGN`, as the KMU rounds the slots). Programmed by the
   host over a DCR block `[dcr_dxa]` at 0x100, 16 descriptors
   ([`VX_types.toml:87-123`](../../VX_types.toml#L87)).
 - **META subfields** `[dxa_desc_meta]`: `DIM` (3b), `ELEMSZ` (2b),
@@ -120,14 +135,14 @@ queue out to `NUM_DXA_UNITS` workers.
    walk replays each receiver's writes at `+r·smem_stride` — **serial**,
    `popcount(mask)` beats/word — and the last write per receiver sets
    `attr = {notify, bar_addr + (idx<<NB_BITS)}`.
-9. **LMEM + completion.** Writes go through the `VX_mem_unit` LMEM-DMA
-   priority arbiter (DXA = idx 0, TCU = idx 1). `VX_dxa_completion` snoops
+9. **LMEM + completion.** Writes go to the LMEM's DMA row-write port; the
+   TCU reads on the row-read port. `VX_dxa_completion` snoops
    the bank fire, reads the attr, and releases barriers via `txbar_bus_if`;
    software `arrive_and_wait` unblocks the consumer.
 
 **K-major / TCU tie-in.** `dest_kmajor` produces the transposed SMEM
 layout `smem[i0·tile1 + i1]` that the WGMMA B-tile path consumes directly
-from LMEM (the DXA and TCU share the LMEM-DMA port). K-major drains ~8×
+from LMEM (on the LMEM's DMA row-read port). K-major drains ~8×
 slower (1 element/beat) but is amortized over many WGMMA micro-ops.
 
 ---
@@ -136,9 +151,9 @@ slower (1 element/beat) but is amortized over many WGMMA micro-ops.
 
 [`sim/simx/dxa/dxa_unit.{h,cpp}`](../../sim/simx/dxa/dxa_unit.cpp) is a
 plain `DxaUnit` helper owned by `SfuUnit`; it lane-decodes a `DxaType`
-trace into a `DxaReq` channel with no functional read/write.
+trace into `DxaReq`s on its output port with no functional read/write.
 [`dxa_core.{h,cpp}`](../../sim/simx/dxa/dxa_core.cpp) is the `DxaCore`
-SimObject: NoC-only (GMEM via `MemReq`/`MemRsp`, LMEM via real `MemReq`
+unit: NoC-only (GMEM via `MemReq`/`MemRsp`, LMEM via real `MemReq`
 with `mem_block_t` payload and `flags.dxa_notify_done`/`dxa_notify_bar_id`),
 with K-major and serial multicast replay modeled. The SimX worker is a
 **flat two-step** engine over a pre-enumerated `work_list`

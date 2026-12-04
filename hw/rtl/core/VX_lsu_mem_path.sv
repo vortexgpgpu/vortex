@@ -51,6 +51,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
     VX_lsu_mem_if #(
         .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
         .DATA_SIZE (LSU_WORD_SIZE),
+        .ADDR_WIDTH (LSU_ADDR_WIDTH),
         .TAG_WIDTH (LSU_TAG_WIDTH)
     ) lsu_mem_if();
 
@@ -107,15 +108,21 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
 
     // Two terms keep a store visible until it reaches the D-cache port: the
     // coalescer (or the adapter input without one), and the adapter's request
-    // buffer.
+    // buffer. A third keeps a local-memory request visible until the local
+    // memory takes it into an engine: an engine keeps every write in order
+    // against every read, but the requests waiting at its block inputs are
+    // arbitrated across blocks, so a read another block issues after a barrier
+    // could be taken ahead of a store still waiting there.
     wire path_empty;
     wire adapter_empty;
-    assign store_empty = path_empty && adapter_empty;
+    wire local_empty;
+    assign store_empty = path_empty && adapter_empty && local_empty;
     assign busy = ~sched_empty || ~store_empty;
 
     VX_lsu_mem_if #(
         .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
         .DATA_SIZE (LSU_WORD_SIZE),
+        .ADDR_WIDTH (LSU_ADDR_WIDTH),
         .TAG_WIDTH (LSU_TAG_WIDTH)
     ) lsu_dcache_if();
 
@@ -134,10 +141,46 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .local_out_if (lmem_if)
     );
 
+    assign local_empty = ~lmem_if.req_valid;
+
 `else
 
-    `ASSIGN_VX_MEM_BUS_IF (lsu_dcache_if, lsu_mem_if);
+    VX_lsu_mem_connect lsu_dcache_connect (
+        .bus_in_if  (lsu_mem_if),
+        .bus_out_if (lsu_dcache_if)
+    );
+    assign local_empty = 1'b1;
 
+`endif
+
+    // The D-cache path's lanes are one memory word wide.
+`ifdef LSU_WIDE_ENABLE
+    localparam DC_TAG_WIDTH = LSU_TAG_WIDTH + 2;
+`else
+    localparam DC_TAG_WIDTH = LSU_TAG_WIDTH;
+`endif
+
+    VX_lsu_mem_if #(
+        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
+        .DATA_SIZE (LSU_MEM_WORD_SIZE),
+        .TAG_WIDTH (DC_TAG_WIDTH)
+    ) lsu_dcache_word_if();
+
+`ifdef LSU_WIDE_ENABLE
+    VX_lsu_dcache_narrow #(
+        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
+        .TAG_WIDTH (LSU_TAG_WIDTH)
+    ) dcache_narrow (
+        .clk        (clk),
+        .reset      (reset),
+        .lsu_in_if  (lsu_dcache_if),
+        .lsu_out_if (lsu_dcache_word_if)
+    );
+`else
+    VX_lsu_mem_connect lsu_dcache_word_connect (
+        .bus_in_if  (lsu_dcache_if),
+        .bus_out_if (lsu_dcache_word_if)
+    );
 `endif
 
     VX_lsu_mem_if #(
@@ -146,16 +189,28 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .TAG_WIDTH (DCACHE_CORE_TAG_WIDTH)
     ) dcache_coalesced_if();
 
-    if ((`VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE)) begin : g_coalescing
+    if ((`VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_MEM_WORD_SIZE)) begin : g_coalescing
+
+        // An atomic lane is never merged with another, except that the two
+        // lanes of a 64-bit atomic on a 32-bit hart (AMO64) fuse into the
+        // one 8-byte operation they encode.
+        mem_bus_attr_t lane0_attr;
+        assign lane0_attr = mem_bus_attr_t'(lsu_dcache_word_if.req_data.user[0]);
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        wire req_no_merge = lane0_attr.amo.amo_valid && ~lane0_attr.amo.amo_wide;
+    `else
+        wire req_no_merge = lane0_attr.amo.amo_valid;
+    `endif
+        `UNUSED_VAR (lane0_attr)
 
         VX_mem_coalescer #(
             .INSTANCE_ID    (`SFORMATF(("%s-coalescer", INSTANCE_ID))),
             .NUM_REQS       (`VX_CFG_NUM_LSU_LANES),
-            .DATA_IN_SIZE   (LSU_WORD_SIZE),
+            .DATA_IN_SIZE   (LSU_MEM_WORD_SIZE),
             .DATA_OUT_SIZE  (DCACHE_WORD_SIZE),
             .ADDR_WIDTH     (LSU_ADDR_WIDTH),
             .USER_WIDTH     (MEM_ATTR_WIDTH),
-            .TAG_WIDTH      (LSU_TAG_WIDTH),
+            .TAG_WIDTH      (DC_TAG_WIDTH),
             .UUID_WIDTH     (UUID_WIDTH),
             .QUEUE_SIZE     (LSU_QUEUE_OUT_SIZE),
             .PERF_CTR_BITS  (PERF_CTR_BITS)
@@ -172,23 +227,23 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
             .empty          (path_empty),
 
             // Input request
-            .in_req_valid   (lsu_dcache_if.req_valid),
-            .in_req_mask    (lsu_dcache_if.req_data.mask),
-            .in_req_rw      (lsu_dcache_if.req_data.rw),
-            .in_req_byteen  (lsu_dcache_if.req_data.byteen),
-            .in_req_addr    (lsu_dcache_if.req_data.addr),
-            .in_req_user    (lsu_dcache_if.req_data.user),
-            .in_req_no_merge(lsu_dcache_if.req_data.user[0][MEM_ATTR_AMO_OFFS]),
-            .in_req_data    (lsu_dcache_if.req_data.data),
-            .in_req_tag     (lsu_dcache_if.req_data.tag),
-            .in_req_ready   (lsu_dcache_if.req_ready),
+            .in_req_valid   (lsu_dcache_word_if.req_valid),
+            .in_req_mask    (lsu_dcache_word_if.req_data.mask),
+            .in_req_rw      (lsu_dcache_word_if.req_data.rw),
+            .in_req_byteen  (lsu_dcache_word_if.req_data.byteen),
+            .in_req_addr    (lsu_dcache_word_if.req_data.addr),
+            .in_req_user    (lsu_dcache_word_if.req_data.user),
+            .in_req_no_merge(req_no_merge),
+            .in_req_data    (lsu_dcache_word_if.req_data.data),
+            .in_req_tag     (lsu_dcache_word_if.req_data.tag),
+            .in_req_ready   (lsu_dcache_word_if.req_ready),
 
             // Input response
-            .in_rsp_valid   (lsu_dcache_if.rsp_valid),
-            .in_rsp_mask    (lsu_dcache_if.rsp_data.mask),
-            .in_rsp_data    (lsu_dcache_if.rsp_data.data),
-            .in_rsp_tag     (lsu_dcache_if.rsp_data.tag),
-            .in_rsp_ready   (lsu_dcache_if.rsp_ready),
+            .in_rsp_valid   (lsu_dcache_word_if.rsp_valid),
+            .in_rsp_mask    (lsu_dcache_word_if.rsp_data.mask),
+            .in_rsp_data    (lsu_dcache_word_if.rsp_data.data),
+            .in_rsp_tag     (lsu_dcache_word_if.rsp_data.tag),
+            .in_rsp_ready   (lsu_dcache_word_if.rsp_ready),
 
             // Output request
             .out_req_valid  (dcache_coalesced_if.req_valid),
@@ -214,9 +269,15 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         // The passthrough narrows the tag from LSU_TAG_WIDTH to
         // DCACHE_CORE_TAG_WIDTH: the dcache tag-id space must cover the
         // mem-scheduler slot id or responses alias.
-        `STATIC_ASSERT (DCACHE_CORE_TAG_WIDTH >= LSU_TAG_WIDTH, ("dcache tag-id space cannot hold the LSU outstanding slot id"))
+        `STATIC_ASSERT (DCACHE_CORE_TAG_WIDTH >= DC_TAG_WIDTH, ("dcache tag-id space cannot hold the LSU outstanding slot id"))
 
-        `ASSIGN_VX_MEM_BUS_IF (dcache_coalesced_if, lsu_dcache_if);
+    `ifdef LSU_WIDE_ENABLE
+        `STATIC_ASSERT (0, ("wide LSU lanes need the D-cache coalescer: a D-cache word wider than a memory word"))
+    `endif
+        VX_lsu_mem_connect dcache_coalesced_connect (
+            .bus_in_if  (lsu_dcache_word_if),
+            .bus_out_if (dcache_coalesced_if)
+        );
     `ifdef PERF_ENABLE
         assign coalescer_misses = '0;
     `endif
@@ -225,6 +286,50 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         assign path_empty = ~dcache_coalesced_if.req_valid;
 
     end
+
+    VX_lsu_mem_if #(
+        .NUM_LANES (DCACHE_CHANNELS),
+        .DATA_SIZE (DCACHE_WORD_SIZE),
+        .TAG_WIDTH (DCACHE_CORE_TAG_WIDTH)
+    ) dcache_token_if();
+
+`ifdef VX_CFG_EXT_A_ENABLE
+    VX_lsu_mem_connect dcache_token_connect (
+        .bus_in_if  (dcache_coalesced_if),
+        .bus_out_if (dcache_token_if)
+    );
+`else
+    // Without atomics no lane carries the operation field: a flush token
+    // crosses the memory path with its release half in the noalloc bit and its
+    // acquire half in the io bit (VX_lsu_block), and takes its operation here.
+    // A fence with neither orders the IO path.
+    assign dcache_token_if.req_valid       = dcache_coalesced_if.req_valid;
+    assign dcache_token_if.req_data.mask   = dcache_coalesced_if.req_data.mask;
+    assign dcache_token_if.req_data.rw     = dcache_coalesced_if.req_data.rw;
+    assign dcache_token_if.req_data.addr   = dcache_coalesced_if.req_data.addr;
+    assign dcache_token_if.req_data.data   = dcache_coalesced_if.req_data.data;
+    assign dcache_token_if.req_data.byteen = dcache_coalesced_if.req_data.byteen;
+    assign dcache_token_if.req_data.tag    = dcache_coalesced_if.req_data.tag;
+    assign dcache_coalesced_if.req_ready   = dcache_token_if.req_ready;
+    for (genvar j = 0; j < DCACHE_CHANNELS; ++j) begin : g_token_op
+        mem_bus_attr_t in_attr, lane_attr;
+        assign in_attr = mem_bus_attr_t'(dcache_coalesced_if.req_data.user[j]);
+        // the operation field means nothing without amo_valid or the flush bit
+        always @(*) begin
+            lane_attr = in_attr;
+            lane_attr.is_addr_io = in_attr.is_addr_io && ~in_attr.is_flush;
+            lane_attr.is_noalloc = in_attr.is_noalloc && ~in_attr.is_flush;
+            lane_attr.amo.amo_op = amo_op_e'(fence_op_t'{io:  ~in_attr.is_addr_io && ~in_attr.is_noalloc,
+                                                        sys: 1'b0,
+                                                        rel: in_attr.is_noalloc,
+                                                        acq: in_attr.is_addr_io});
+        end
+        assign dcache_token_if.req_data.user[j] = lane_attr;
+    end
+    assign dcache_coalesced_if.rsp_valid   = dcache_token_if.rsp_valid;
+    assign dcache_coalesced_if.rsp_data    = dcache_token_if.rsp_data;
+    assign dcache_token_if.rsp_ready       = dcache_coalesced_if.rsp_ready;
+`endif
 
     VX_mem_bus_if #(
         .DATA_SIZE (DCACHE_WORD_SIZE),
@@ -242,7 +347,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
     ) dcache_adapter (
         .clk        (clk),
         .reset      (reset),
-        .lsu_mem_if (dcache_coalesced_if),
+        .lsu_mem_if (dcache_token_if),
         .mem_bus_if (dcache_adapter_if)
     );
 

@@ -33,11 +33,13 @@
 #include "dtm/debug_module.h"
 #include "dtm/jtag_dtm.h"
 #include "dtm/remote_bitbang.h"
+#include "launch_ckpt.h"
 
 using namespace vortex;
 
 static void show_usage() {
    std::cout << "Usage: [-s: stats] [-d: debug-mode] [-p <port>: RBB port] [-V: verbose debug logging] [-h: help] <program>" << std::endl;
+   std::cout << "       -C <dir> -L <index>: replay launch <index> of a SimX launch checkpoint (launch_ckpt.h)" << std::endl;
 }
 
 bool showStats = false;
@@ -45,10 +47,12 @@ bool debug_mode = false;
 bool debug_verbose = false;  // Verbose debug module logging
 uint16_t rbb_port = 9823;    // Default OpenOCD remote bitbang port
 const char* program = nullptr;
+const char* ckpt_dir = nullptr;  // -C: launch checkpoint directory
+long long ckpt_launch = -1;      // -L: the launch to replay
 
 static void parse_args(int argc, char **argv) {
   	int c;
-  	while ((c = getopt(argc, argv, "shdp:V")) != -1) {
+        while ((c = getopt(argc, argv, "shdp:VC:L:")) != -1) {
     	switch (c) {
       case 's':
         showStats = true;
@@ -62,6 +66,12 @@ static void parse_args(int argc, char **argv) {
       case 'V':
         debug_verbose = true;
         break;
+      case 'C':
+        ckpt_dir = optarg;
+        break;
+      case 'L':
+        ckpt_launch = atoll(optarg);
+        break;
     	case 'h':
       	show_usage();
       	exit(0);
@@ -72,6 +82,13 @@ static void parse_args(int argc, char **argv) {
     	}
 	}
 
+	if (ckpt_dir) {
+		if (ckpt_launch < 0) {
+			show_usage();
+			exit(-1);
+		}
+		return;
+	}
 	if (optind < argc) {
 		program = argv[optind];
     if (!debug_mode) {
@@ -87,6 +104,28 @@ int main(int argc, char **argv) {
   int exitcode = 0;
 
   parse_args(argc, argv);
+
+  if (ckpt_dir) {
+    // Replay one launch of a checkpoint: its pages, its DCR writes, its run.
+    RAM ram(0, VX_VM_PAGE_SIZE);
+    ram.enable_acl(false);
+    Processor processor;
+    processor.attach_ram(&ram);
+    std::vector<LaunchCkpt::Rec> dcrs;
+    if (!LaunchCkpt::load(ckpt_dir, (uint64_t)ckpt_launch, ram, &dcrs)) {
+      std::cerr << "Error: cannot load launch " << ckpt_launch << " of " << ckpt_dir << std::endl;
+      return -1;
+    }
+    for (auto& r : dcrs) {
+      processor.dcr_write(r.addr, r.value);
+    }
+    const uint64_t c0 = SimPlatform::instance().cycles();
+    exitcode = processor.run();
+    const uint64_t c1 = SimPlatform::instance().cycles();
+    std::cout << "CKPT: launch=" << ckpt_launch << ", dcrs=" << dcrs.size()
+              << ", cycles=" << (c1 - c0) << ", exitcode=" << exitcode << std::endl;
+    return exitcode;
+  }
 
   {
     // create memory module
@@ -233,7 +272,7 @@ int main(int argc, char **argv) {
       // flush GPU caches before reading back results
       {
         uint32_t dummy;
-        processor.dcr_write(VX_DCR_BASE_CACHE_FLUSH, 0);
+        processor.dcr_write(VX_DCR_BASE_CACHE_FLUSH, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
         for (uint32_t cid = 0; cid < VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS; ++cid) {
           processor.dcr_read(VX_DCR_BASE_CACHE_FLUSH, cid, &dummy);
         }

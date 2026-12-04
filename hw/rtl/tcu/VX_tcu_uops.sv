@@ -125,6 +125,13 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     localparam WG_UOPS_SP_NR32 = WG_MN_NR32 * TCU_WG_K_STEPS_SP;
 `endif
 
+    // VX_tcu_bbuf sets its first-uop refetch flag on a first compute uop and
+    // clears it on a last one, so a WGMMA is never a single compute uop.
+    `STATIC_ASSERT (WG_UOPS_NR8 > 1, ("a dense WGMMA must have more than one compute uop"))
+`ifdef VX_CFG_TCU_SPARSE_ENABLE
+    `STATIC_ASSERT (WG_UOPS_SP_NR8 > 1, ("a sparse WGMMA must have more than one compute uop"))
+`endif
+
     // Mux uop count based on cd_nregs: 0→8, 1→16, 2→32
     reg [UOP_CTR_W-1:0] wg_uop_cnt;
     reg [UOP_CTR_W-1:0] wg_compute_uop_cnt;
@@ -359,29 +366,29 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             ibuf_r.op_args.tcu.step_n = is_wg_setup_uop ? 4'd0 : 4'(wg_n_index);
             ibuf_r.op_args.tcu.step_k = is_wg_setup_uop ? 4'd0 : 4'(wg_k_index);
             ibuf_r.wb  = !is_wg_setup_uop;
-            ibuf_r.rd  = make_reg_num(REG_TYPE_I, TCU_WG_RC + wg_rs3_off);
-            ibuf_r.rs3 = make_reg_num(REG_TYPE_I, TCU_WG_RC + wg_rs3_off);
+            ibuf_r.rd  = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(TCU_WG_RC + wg_rs3_off));
+            ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(TCU_WG_RC + wg_rs3_off));
             ibuf_r.used_rs[2] = !is_wg_setup_uop;
             if (is_wg_setup_uop) begin
                 ibuf_r.used_rs[0] = 1'b0;
             end else if (is_wg_first_compute_uop && wg_a_from_smem) begin
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, 5'd10);
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(5'd10));
                 ibuf_r.used_rs[0] = 1'b1;
             end else if (wg_a_from_smem) begin
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, 5'd10);
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(5'd10));
                 ibuf_r.used_rs[0] = 1'b0;
             end else begin
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, wg_ra_base + 5'(wg_rs1_reg_off));
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(wg_ra_base) + RV_REGS_BITS'(wg_rs1_reg_off));
                 ibuf_r.used_rs[0] = 1'b1;
             end
             // FEDP2K RS (dense, or sparse FULLK) reserves rs2 for upper A and
             // transports the B descriptor in its setup uop. Other modes read
             // x11 on first compute.
-            ibuf_r.rs2 = make_reg_num(REG_TYPE_I, 5'd11);
+            ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(5'd11));
             if (is_wg_setup_uop || (!wg_needs_setup && is_wg_first_compute_uop)) begin
                 ibuf_r.used_rs[1] = 1'b1;
             end else if (wg_needs_setup) begin
-                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, wg_ra_base + 5'(wg_rs1_reg_off) + 5'd1);
+                ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(wg_ra_base) + RV_REGS_BITS'(wg_rs1_reg_off) + RV_REGS_BITS'(1));
                 ibuf_r.used_rs[1] = 1'b1;
             end else begin
                 ibuf_r.used_rs[1] = 1'b0;
@@ -402,10 +409,10 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         ibuf_r.op_args.tcu.step_n = SYM_SPARSE && is_sparse ? 4'(n_sp_s >> LG_K) : 4'(n_index);
         ibuf_r.op_args.tcu.step_k = SYM_SPARSE && is_sparse ? 4'(0)      : 4'(k_index);
         ibuf_r.wb = 1'b1;
-        ibuf_r.rd = make_reg_num(REG_TYPE_I, rs3);
-        ibuf_r.rs1 = make_reg_num(REG_TYPE_I, rs1);
-        ibuf_r.rs2 = make_reg_num(REG_TYPE_I, rs2);
-        ibuf_r.rs3 = make_reg_num(REG_TYPE_I, rs3);
+        ibuf_r.rd = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rs3));
+        ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rs1));
+        ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rs2));
+        ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rs3));
         ibuf_r.used_rs[0] = 1'b1;
         ibuf_r.used_rs[1] = 1'b1;
         ibuf_r.used_rs[2] = 1'b1;
@@ -414,10 +421,10 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         ibuf_r.op_args.tcu.step_n = 4'(n_index);
         ibuf_r.op_args.tcu.step_k = 4'(k_index);
         ibuf_r.wb  = 1'b1;
-        ibuf_r.rd  = make_reg_num(REG_TYPE_I, rs3);
-        ibuf_r.rs1 = make_reg_num(REG_TYPE_I, rs1);
-        ibuf_r.rs2 = make_reg_num(REG_TYPE_I, rs2);
-        ibuf_r.rs3 = make_reg_num(REG_TYPE_I, rs3);
+        ibuf_r.rd  = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rs3));
+        ibuf_r.rs1 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rs1));
+        ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rs2));
+        ibuf_r.rs3 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rs3));
         ibuf_r.used_rs[0] = 1'b1;
         ibuf_r.used_rs[1] = 1'b1;
         ibuf_r.used_rs[2] = 1'b1;

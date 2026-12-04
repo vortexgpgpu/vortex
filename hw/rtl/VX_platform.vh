@@ -63,7 +63,7 @@
 
 `define IGNORE_UNOPTFLAT_BEGIN /* verilator lint_off UNOPTFLAT */
 
-`define IGNORE_UNOPTFLAT_END  /* verilator lint_off UNOPTFLAT */
+`define IGNORE_UNOPTFLAT_END  /* verilator lint_on UNOPTFLAT */
 
 `define IGNORE_UNUSED_BEGIN   /* verilator lint_off UNUSED */
 
@@ -133,7 +133,13 @@
 
 `else // SYNTHESIS
 
-`define STATIC_ASSERT(cond, msg)
+// An elaboration-time check, so a configuration the RTL does not support fails
+// the synthesis build instead of producing wrong hardware; a block that is not
+// generated adds no logic.
+`define STATIC_ASSERT(cond, msg) \
+    if (!(cond)) begin : g_static_assert_at_line_`__LINE__ \
+        $error msg; \
+    end
 `define PACKAGE_ASSERT(cond)
 `define ERROR(msg)                  //
 `define ASSERT(cond, msg)           //
@@ -199,6 +205,11 @@
 `define LATENCY_IMUL    3
 `define IMUL_IN_REG     1
 `define FORCE_BRAM(d,w) (((d) >= 64) && (((d) * (w)) >= 2048))
+// An array becomes an SRAM macro from 32 words and 2 Kb, whatever its FPGA
+// placement hint: from there the generator's smallest bank holding it (256
+// words of 16-80 bits, hw/syn/yosys/sram_cost.py) is about the size of its
+// flip-flops or smaller.
+`define ASIC_SRAM(d,w) (((d) >= 32) && (((d) * (w)) >= 2048))
 `define FORCE_BUILTIN_ADDER(w)  0
 `define USE_BLOCK_BRAM
 `define USE_BLOCK_ROM
@@ -327,6 +338,12 @@
 
 // lut(x): (x & 8) != 0
 `define TO_OUT_BUF_LUTRAM(s)  ((s & 8) != 0)
+
+// bypass(x): (x & 16) != 0, a one-entry VX_bypass_buffer: zero latency, the
+// input ready registered, the output not. A module without that buffer reads
+// the low bits and falls back to one registered entry.
+`define TO_OUT_BUF_BYPASS(s)  ((s & 16) != 0)
+`define OUT_BUF_BYPASS        (16 | 1)
 
 `define MP_REPEAT(n,f,s)   `_MP_REPEAT_``n(f,s)
 `define _MP_REPEAT_0(f,s)

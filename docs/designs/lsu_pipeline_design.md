@@ -146,7 +146,11 @@ level needs to know the aperture exists.
 | request direction | store, unless the instruction is an atomic — atomics always travel as `rw = 0` |
 
 **Misaligned access is not supported.** An address that is not a multiple of
-the access size is a runtime assertion, not a handled fault.
+the access size is a runtime assertion, not a handled fault -- except for an
+atomic: its warp traps through the atomic's alignment check, and the block
+drops it from the packet holding its first misaligned lane on, retiring those
+packets through the no-response path with an empty mask
+(atomic_memory_operations.md).
 
 ### 3.3 Fence ordering
 
@@ -154,9 +158,9 @@ A fence is a **total barrier on its slice**. The slice sets `fence_lock` when
 a fence's last packet is accepted and clears it when that fence's response
 returns. While locked, the slice accepts nothing.
 
-The fence itself travels to memory as a request with `is_flush` (an IO token,
-the `io` attribute set, for a fence ordering only device accesses; otherwise an
-L1-only token, byte enables set), behind every
+The fence itself travels to memory as a request with `is_flush` carrying its
+fence operation (`IO` for a fence ordering only device accesses; otherwise
+`ACQ`, `REL` or both), behind every
 request the slice issued before it, so its response proves they have drained.
 Only the last packet of a multi-packet fence is sent; the earlier packets
 complete immediately.
@@ -182,6 +186,12 @@ instruction can span packets:
 This separates the **memory-level** start and end of a response, which the
 scheduler reports per request, from the **instruction-level** start and end
 the writeback sees.
+
+The slot is taken per block, not per warp, so the slice relies on the dispatch
+path's packet-contiguity contract (see
+[microarchitecture.md](microarchitecture.md#vortex-pipelinedatapath)): an
+instruction's packets reach the block back to back, and a first packet arriving
+while another instruction is open is a protocol error the slice asserts on.
 
 ### 3.5 The tag
 
@@ -452,7 +462,7 @@ into a failure at the slot that lost it.
 ## 10. Not implemented
 
 - **Misaligned access.** No splitting; the software contract requires
-  aligned addresses.
+  aligned addresses (a misaligned atomic traps instead).
 - **Prefetching.** Every request is demand-driven.
 - **Address-ranged fences.** A fence is a total barrier on its slice; there
   is no ordering between specific address ranges.

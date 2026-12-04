@@ -40,12 +40,33 @@ so it stays 4 bytes for CTA rewind.
 `(name → PC)` entries + count + magic. A binary with no such symbols is
 **byte-identical** to the legacy single-entry format.
 
-The on-disk `.vxbin` layout is `[min_vma][max_vma][image][VXSYMTAB?]`. The
-runtime loader [`module.cpp:75-119`](../../sw/runtime/common/module.cpp#L75)
-sniffs the trailing magic: with a footer it parses the entries and
-`vx_module_get_kernel(name)` resolves a name to a PC; without a footer it
-synthesizes a single `"main"` → `min_vma` entry. This keeps legacy
-single-kernel binaries working unchanged.
+The on-disk layout, parsed by [`sw/common/vxbin.h`](../../sw/common/vxbin.h)
+for the runtime and the bare simulators alike, is
+`['VXBIN\0'][version][min_vma][max_vma][image][VXLAYOUT?][VXSYMTAB?]`. With
+a `VXSYMTAB` footer, `vx_module_get_kernel(name)` resolves a name to a PC;
+without one the loader synthesizes a single `"main"` entry at the image base.
+An image with the earlier 16-byte `[min_vma][max_vma]` header still loads.
+
+### 2.1 Placement and relocation
+
+A kernel links as a static position-independent executable at
+`STARTUP_ADDR` ([`kernel_link.mk`](../../sw/kernel/scripts/kernel_link.mk)).
+Code addresses everything PC-relatively, so the image can run at any base;
+the only words that hold absolute image addresses -- function-pointer and
+jump tables, `.init_array`, data pointers -- appear as `R_RISCV_RELATIVE`
+relocations, which `vxbin.py` records in the `VXLAYOUT` trailer along with
+the per-hart TLS block size and the image's alignment.
+
+The loader places a relocatable image at its link address when that range is
+free and anywhere in device memory otherwise, rebasing the recorded words by
+the difference. It reserves the harts' TLS blocks, which the prologue places
+after the image's end, with the image. An image not marked relocatable (an
+ET_EXEC link such as GNU ld's, or an older producer without the trailer) is
+fixed: it loads only at its link address.
+
+`VORTEX_MODULE_FORCE_RELOC=1` places every relocatable image away from its
+link address, so a run exercises the rebased path that otherwise only an
+address conflict reaches.
 
 ---
 
@@ -53,8 +74,8 @@ single-kernel binaries working unchanged.
 
 1. The compiler emits one `__vx_kentry_<name>` stub per kernel into
    `.vx_entry`; `vxbin.py` records them in the `VXSYMTAB` footer.
-2. At load, `vx_module_load_file/bytes` parses the footer into a
-   name→PC table.
+2. At load, `vx_module_load_file/bytes` places and rebases the image (§2.1)
+   and parses the footer into a name→PC table, shifted with the image.
 3. `vx_module_get_kernel("<name>")` returns a `vx_kernel_h`; launch
    programs that PC into the KMU.
 4. Every kernel shares `__vx_cta_entry`; `s11` carries its entry address,

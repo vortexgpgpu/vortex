@@ -36,6 +36,11 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
     wire mmu_empty;
 
+    // Every LSU block's store path has handed its requests to the L1 and local
+    // memory, past the last point where two blocks' requests can reorder. BAR
+    // waits for it, so a peer warp past the barrier sees this warp's stores.
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty;
+
     // IPDOM stack address and mscratch of the warp at dvstack_wid
     wire [NW_WIDTH-1:0] dvstack_wid;
     wire [DV_STACK_SIZEW-1:0] dvstack_ptr;
@@ -52,6 +57,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
         output sjoin,
         input  warp_pending_alm_empty,
         input  lsu_sched_empty,
+        input  lsu_store_empty,
         input  mmu_empty,
         output dvstack_wid,
         input  dvstack_ptr,
@@ -69,6 +75,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
         input  sjoin,
         output warp_pending_alm_empty,
         output lsu_sched_empty,
+        output lsu_store_empty,
         output mmu_empty,
         input  dvstack_wid,
         output dvstack_ptr,

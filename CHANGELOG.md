@@ -9,6 +9,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Wide FP loads and stores on 64-bit cores (`VX_CFG_EXT_LDST_WIDE_ENABLE` at FLEN 64; on in the NVIDIA and AMD profiles).**
+  The extension required 32-bit FP registers. With 64-bit FP registers a `vx_flw.d/.q` is one LSU instruction, as `LDS.128` /
+  `DS_READ_B128`: each lane reads its 8 or 16 bytes in one access (16-byte LSU lanes; two 8-byte local-memory banks per lane in one
+  pass; one coalesced D-cache word per lane), and one writeback writes the 2 or 4 registers, each word NaN-boxed. The address must be
+  naturally aligned (8 / 16 B). `vx_fsw.d/.q` stay macro-ops of `fsw` uops (low 32 bits of each register, 4-byte alignment). FLEN 32
+  and the default configuration are unchanged. Every NVIDIA and AMD profile enables it; `tinygpu` does not.
+  See [docs/designs/mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
 - **Branch naming types.** Branches are named `<type>/<name>` with one of six types (`feature/`, `fix/`, `perf/`, `refactor/`,
   `ci/`, `docs/`), plus the maintainers' `release/` and `archive/`. See [CONTRIBUTING.md](CONTRIBUTING.md#submitting-changes).
 - **Hardware profiles.** `profiles/<name>.json` names a machine (`tinygpu`, `gtx1080`, `v100`, `a100`, `h100`, `rtx5080`) that every flow
@@ -40,7 +47,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   DRAM reads -33%.
 - **Command-processor DMA through the shared LLC (`VX_CFG_CP_LLC_CLIENT`, on by default).** When one LLC serves every core, the
   CP's transfers enter it on their own client slot, so host transfers need only an L1 flush, not a walk of the whole LLC; transfers
-  of at least half the LLC write around it. A launch behind DMA writes waits for an L1-only flush token sent on the slot. The runtime
+  of at least half the LLC write around it. A launch behind DMA writes waits for a device-scope flush token sent on the slot. The runtime
   sees the new `DMA_LLC_CLIENT` CP capability. *Why:* rtlsim at 2 clusters + L2 + L3: dogfood -30%, multikernel -42.7%; dogfood
   -64% with an 8 MB L3.
 - **Foldsim: threaded FPGA simulation of Vortex on the Alveo V80, built on CIRCT.** Every class of identical units (sockets, issue slices, ALUs, FPUs, load-store units) is time-multiplexed through one physical copy, cycle-exact against the RTL, with no Yosys or sv2v: `circt-verilog` imports Vortex, Foldsim's `foldsim-extract-models` / `foldsim-compose` cut it into threaded models joined by one token fabric (Foldsim is its own project on CIRCT, installed by `ci/toolchain_install.sh --foldsim`; [hw/syn/foldsim/](hw/syn/foldsim/)), and the V80's native flow packages it with a latency-bandwidth memory endpoint and a command-queue control block ([hw/rtl/afu/foldsim/](hw/rtl/afu/foldsim/)). `--driver=foldsim` runs it on the card (`TARGET=hw`, VRT + QDMA) or in-process in Verilator (`avedsim`, the default). Vortex's RTL is unchanged: units get plain-port boundaries and instance IDs as ports from a source-to-source pass on the flow's copy ([hw/syn/foldsim/lift_boundaries.py](hw/syn/foldsim/lift_boundaries.py)). See [docs/designs/foldsim.md](docs/designs/foldsim.md).
@@ -98,8 +105,39 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Shallower TFU datapath, same results and latency.** The ex2 and sin/cos range reduction share one shift whose amount is
+  bits of the exponent, the ex2 negation's +1 and the sin/cos ±1 test move to the stage after, and the lg2 result and its
+  negation are summed in parallel instead of a negate after the sum. Results stay bit-identical to `sw/common/tfu.cpp` and the
+  pipeline stays 7 stages. Beacon: the `tfu` DUT drops from 24 to 13 logic levels, and a 16-warp, 8-thread core with the TFU
+  from 23 to 15 (the TFU no longer sets its depth); the ASIC estimate of `tfu` rises from 913 to 1239 MHz with 7% fewer cells.
+- **Machine-mode trap CSRs.** `mtvec` is one per core, held by the core scheduler and shared by every warp; `mcause` holds the
+  4-bit exception codes the core raises; `mtval` reads as zero. `mstatus` (its `MIE`, `MPIE` and `FS` fields), `mepc` and `mcause`
+  stay per warp. Per-warp trap state drops from 160 to at most 39 bits at XLEN 32.
+- **One operand collector per issue slice (`VX_CFG_NUM_OPCS`, default 1).** It was one per 4 warps of a slice. The scoreboard
+  already issues only when the target unit's dispatch queue has room, so extra collectors only absorbed register bank conflicts.
+  *Why:* each collector holds three full-width operands and its own register-file banks. At 64 warps, 4 issue slices and 32
+  threads (rtlsim, 8 SIMT kernels), 1 collector per slice instead of 4 is 2.1% faster on geomean, worst +0.8% (sgemv), and
+  2 per slice matches 4 to the cycle. Beacon's `core` build (16 warps, 16 threads, 4 collectors to 1): LUTs -12.1%,
+  flip-flops -13.3%, block RAM -70%, same logic depth.
+- **V80 image reuse across runs.** A design the card already holds is no longer written again on every device open. SLASH now does
+  what XRT does for xclbins: `slashkit` stamps a UUID into the vbin, `vrtd` remembers the UUID it wrote and skips a write of the same
+  one, `VRT_FORCE_PROGRAM=1` overrides, `v80-smi forget-design` reports a design loaded over JTAG (`jtag_load_vortex.sh` now runs
+  it), and a design another client uses cannot be replaced. The `aved` driver is unchanged in this
+  respect and still opens with `program=true`. Needs a SLASH with design UUIDs ([orcaslab/slash](https://github.com/orcaslab/slash) `main`, from f23273d5); rebuild runtimes linked against an earlier SLASH, whose client-library ABI differs; a vbin linked earlier gets one with
+  `slashkit stamp-uuid`. See [docs/designs/aved_driver_architecture.md](docs/designs/aved_driver_architecture.md#31-opening-the-device).
+- **Beacon is its own project, [orcaslab/beacon](https://github.com/orcaslab/beacon).** The driver (`ci/beacon.py`), the gate
+  summary (`hw/scripts/beacon_summary.py`), the U55C calibration and `docs/designs/beacon.md` moved there with their history, and
+  the passes left Foldsim (`foldsim-beacon-map` etc. are `beacon-map`, `beacon-estimate-timing`, `beacon-estimate-area`). Vortex keeps
+  its DUT catalog, baselines and gate; the `<dut>-beacon` targets and `ci/logic_gate.py` run the installed `beacon`
+  (`BEACON_PATH`, default `$(TOOLDIR)/beacon`; `ci/toolchain_install.sh --beacon`, `ci/beacon_install.sh`). The CIRCT, Foldsim,
+  FireSim and SLASH forks moved to the [orcaslab](https://github.com/orcaslab) organization (`main` branches).
 - **Toolchain pinned to v3.0.2** (`TOOLCHAIN_REV`): LLVM f44a6bb2af4c, with PoCL rebuilt on it. Wide loads/stores and 64-bit
   atomics stay behind `+xvortexldstwide` and `+xvortexamod`, so code built with plain `+xvortex` uses no new instructions.
+- **Toolchain pinned to v3.0.3** (`TOOLCHAIN_REV`): v3.0.2 plus CIRCT, Foldsim, Beacon (new) and SLASH from their
+  [orcaslab](https://github.com/orcaslab) `main` branches (CIRCT ab733d13d, Foldsim 50551085, Beacon 4060e3af4, SLASH
+  29eb84fb), built on Ubuntu 22.04 with GCC 11.4. The Beacon baselines are re-recorded with them: no build got deeper (top
+  and vm 23 to 21 levels), area moved by a few percent (CIRCT 892a65a01 to ab733d13d), and core's watch list (>= 8 levels)
+  grew 6% with its >= 12-level end points unchanged.
 - **Dcache read-merge pairs realign.** A pair of same-word merge ports whose parts a bank served a cycle apart waits for its partner,
   so the pair's later uniform reads merge again; a pair that waited on each other is released. Groups of 4 ports do not realign.
   *Why:* the drift was lost on every following uniform load: vecadd on 4 LSU blocks -11.3% in rtlsim, and its SimX/RTL gap over 7
@@ -128,13 +166,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   flush token down every memory port and answers once all ports have; every independently buffered write path (each dcache lane, each
   OM input of the ocache) carries its own token. Read-only caches (icache, tcache, rtcache, rcache) no longer forward flushes.
   `DBG_FLUSH_STALL` adds random input backpressure to the flush path for stress tests.
-- **L1-only flush between launches.** When a single LLC serves every memory client it is the point of coherence, so a launch
-  boundary cleans only the L1s: `CMD_CACHE_FLUSH` gains an L1-only flag, carried as a flush-token kind that a shared LLC answers
-  without a walk. Replicated LLCs and LLCs with peer clients (TEX, RTU, RASTER, OM, DXA) still walk. The runtime posts flushes
+- **Device-scope flush between launches.** When a single LLC serves every memory client it is the point of coherence, so a launch
+  boundary cleans only the levels above it. One typed fence operation (`VX_FENCE_ACQ`/`REL`/`SYS`/`IO` in `VX_types.toml`) carries
+  the cache work from the `CMD_CACHE_FLUSH` header through the `CACHE_FLUSH` DCR write to every flush token, and a shared LLC
+  answers a device-scope (`ACQ|REL`) token without a walk. Replicated LLCs and LLCs with peer clients (TEX, RTU, RASTER, OM, DXA) still walk. The runtime posts flushes
   lazily and flushes fully before any device-memory transfer, and device busy stays high until every core write, uncached IO stores
   included, is visible in memory. *Why:* per-launch flush cost at 4 cores + L2 drops from 2,750 to 180 cycles.
-- **Targeted fences.** A memory fence sends an L1-only flush token that the shared LLC answers without a walk. A fence that orders
-  only device (I/O) accesses decodes as its own LSU op, and its token makes each level drain to its memory ports without walking.
+- **Targeted fences.** A memory fence sends its fence operation (acquire, release or both) in a flush token that the shared LLC
+  answers without a walk. A fence that orders only device (I/O) accesses sends an `IO` token, which makes each level drain to its
+  memory ports without walking.
   *Why:* printf, which fences after each device write, runs 13.6x faster on rtlsim at 2 cores + L2.
 - **LMEM DMA arbitration.** DXA writes into shared memory and the TCU's WGMMA operand reads now share the local-memory DMA port
   round-robin. DXA had fixed priority and starved the TCU for about 510 cycles per tiled-scatter transfer. *Why:* rtlsim WGMMA with
@@ -146,6 +186,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Trap CSR writes before ECALL, EBREAK and MRET.** A `csrw mepc` in a trap handler could still be pending when the following `mret`
+  read `mepc`, returning the warp to the trapping instruction. ECALL, EBREAK, an illegal-instruction trap and MRET now wait for pending
+  writes to `mstatus`, `mtvec` and `mepc`, in SimX and RTL. New regression test `trap` and parity cases
+  `core:parity-trap-fw4`, `core:parity-trap-cs4` and `core:parity-trap-fw2-sfu4`.
 - **ASIC core and top at 800 MHz.** On ASAP7 the core reached 655 MHz and top 654 MHz against the 800 MHz catalog clock, held by
   three datapaths: the FDIV/FSQRT result stage, the FMA's accumulate and rounding stages, and the integer multiplier. Each is
   retimed with no change in latency, so SimX and every cycle count are unchanged. FDIV/FSQRT decides the subnormal shift and tests
@@ -210,7 +254,7 @@ The 3.0 release introduces a fixed-function graphics stack (rasterizer, texture 
 
 ### Added
 
-- **FireSim FPGA-accelerated simulation (Alveo U55C).** Vortex runs as a host-decoupled FireSim target — Chisel BlackBox + FASED memory timing model ([hw/syn/firesim/src/main/scala/VortexTarget.scala](hw/syn/firesim/src/main/scala/VortexTarget.scala)), AFU wrapper ([hw/rtl/afu/firesim/VX_firesim_wrap.sv](hw/rtl/afu/firesim/VX_firesim_wrap.sv)), transport ([sim/firesim/firesim_sim.cpp](sim/firesim/firesim_sim.cpp)) and runtime HAL ([sw/runtime/firesim/vortex.cpp](sw/runtime/firesim/vortex.cpp)) — selected by `--driver=firesim`, built from [vortexgpgpu/firesim](https://github.com/vortexgpgpu/firesim) `vortex_3.x` consumed as `$(FIRESIM_PATH)` and packaged by `ci/toolchain_{install,prebuilt}.sh --firesim`; the image is `$(FPGA_BIN_DIR)/firesim.xclbin`, and `XCLBIN_PATH` now names the image for both the xrt and firesim drivers, replacing `XRT_XCLBIN_PATH`.
+- **FireSim FPGA-accelerated simulation (Alveo U55C).** Vortex runs as a host-decoupled FireSim target — Chisel BlackBox + FASED memory timing model ([hw/syn/firesim/src/main/scala/VortexTarget.scala](hw/syn/firesim/src/main/scala/VortexTarget.scala)), AFU wrapper ([hw/rtl/afu/firesim/VX_firesim_wrap.sv](hw/rtl/afu/firesim/VX_firesim_wrap.sv)), transport ([sim/firesim/firesim_sim.cpp](sim/firesim/firesim_sim.cpp)) and runtime HAL ([sw/runtime/firesim/vortex.cpp](sw/runtime/firesim/vortex.cpp)) — selected by `--driver=firesim`, built from [orcaslab/firesim](https://github.com/orcaslab/firesim) `vortex_3.x` consumed as `$(FIRESIM_PATH)` and packaged by `ci/toolchain_{install,prebuilt}.sh --firesim`; the image is `$(FPGA_BIN_DIR)/firesim.xclbin`, and `XCLBIN_PATH` now names the image for both the xrt and firesim drivers, replacing `XRT_XCLBIN_PATH`.
   *Why:* every target clock edge is scheduled by the host and target DRAM is served by a timing model, so cycle counts are reproducible run to run and the modelled memory system can be varied independently of the card — `sgemm -n1024` (1.19 B instructions) runs in ~85 s with instruction counts matching rtlsim exactly, at 10.09 % LUT / 5.41 % BRAM / 0.27 % DSP and WNS +5.283 ns.
   *Limits:* U55C only — the host-memory base address, the `HBM[0:7]` binding and the single memory bank are fixed to that card, and on any other platform the target DRAM path fails silently. See [docs/designs/firesim_integration.md](docs/designs/firesim_integration.md).
 - **AMD Alveo V80 support (`aved` backend).** New AFU, runtime, Verilator model and synthesis flow targeting the V80 through the SLASH platform (VRT runtime, `slashkit` linker, IP-XACT packaging) — the board is not an XDMA shell, so XRT does not apply. `TARGET=hw|sim|avedsim` selects what executes the RTL; `avedsim` is the iteration loop and matches the `xrt` backend cycle-for-cycle.

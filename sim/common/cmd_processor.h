@@ -59,6 +59,13 @@
 //   from one host doorbell with no host round-trip — the "true GPU" draw. The
 //   descriptor is an indirect command bundle, so the executed sequence is
 //   byte-identical to streaming the same commands through the ring.
+//
+// CMD_LAUNCH_INDIRECT (OP_LAUNCH_INDIRECT, opcode 0x0D) — predicated launch.
+//   arg0 points at an indirect launch descriptor (cp_launch_abi.h): a predicate,
+//   a grid read from a device-memory record, and a QMD body. When the
+//   predicate fails or a grid dimension is zero, the command retires and the
+//   next skip_n commands of its stream (ring, or the enclosing OP_DRAW bundle)
+//   retire unexecuted, so a device-computed zero never reaches the KMU.
 // ============================================================================
 
 #ifndef VORTEX_COMMAND_PROCESSOR_H
@@ -74,13 +81,26 @@ namespace vortex {
 class CommandProcessor {
 public:
     struct Hooks {
-        // Read `bytes` bytes from device DRAM at `addr` into `dst`.
-        // Used for ring-buffer fetches (one cache line at a time).
+        // The CP reaches two memories, and the command says which: host
+        // memory (the command ring, the completion line, a CMD_MEM_WRITE's
+        // source and a CMD_MEM_READ's destination) and device memory
+        // (everything else). A host address and a device address may be
+        // equal, so neither side is told from the other by its value.
+
+        // Read `bytes` bytes from device memory at `addr` into `dst`:
+        // page-table entries, launch and draw descriptors, event slots, and
+        // the device side of a CMD_MEM_* transfer.
         std::function<void(uint64_t addr, void* dst, std::size_t bytes)> dram_read;
 
-        // Write `bytes` bytes from `src` into device DRAM at `addr`.
-        // Used for completion-slot writebacks (8 B seqnum).
+        // Write `bytes` bytes from `src` into device memory at `addr`.
         std::function<void(uint64_t addr, const void* src, std::size_t bytes)> dram_write;
+
+        // Read and write CP-visible host memory at `addr`, an address the
+        // backend's host_mem_alloc handed out (cp_addr). Unset: the backend's
+        // host memory is its device memory, reached through dram_read and
+        // dram_write.
+        std::function<void(uint64_t addr, void* dst, std::size_t bytes)> host_read;
+        std::function<void(uint64_t addr, const void* src, std::size_t bytes)> host_write;
 
         // Issue a single DCR write to Vortex (for CMD_DCR_WRITE).
         std::function<void(uint32_t addr, uint32_t value)> vortex_dcr_write;
@@ -100,6 +120,16 @@ public:
         // before retiring the CMD_LAUNCH.
         std::function<bool()> vortex_busy;
 
+        // vortex_busy() is true from the return of vortex_start() until the
+        // kernel is done, so the launch FSM waits only for it to fall. A
+        // backend whose kernel can start and end between two busy polls sets
+        // it, and a rise it never sees would otherwise hold the launch -- and
+        // the ring -- forever: SimX's and rtlsim's async processor_.run(),
+        // done while the thread ticking the CP was off the CPU; FireSim's
+        // target, stepped a batch before each sample; foldsim's, running
+        // between two status reads; gem5's Vortex tick, ahead of the CP's.
+        bool busy_from_start = false;
+
         // Block until memory has acknowledged every write Vortex issued. A
         // full CMD_CACHE_FLUSH retires only then. Unset for a model whose
         // writes land as they are issued.
@@ -110,10 +140,10 @@ public:
         // the DCR bus waiting for a response.
         bool mmu_fault_report = false;
 
-        // Write `bytes` bytes from `src` to `addr` for a CMD_MEM_* transfer.
-        // `no_alloc` marks a transfer of at least dma_no_alloc_min bytes,
-        // whose writes should not allocate in the device caches. Unset:
-        // dram_write.
+        // Write `bytes` bytes from `src` to device memory at `addr` for a
+        // CMD_MEM_WRITE or CMD_MEM_COPY. `no_alloc` marks a transfer of at
+        // least dma_no_alloc_min bytes, whose writes should not allocate in
+        // the device caches. Unset: dram_write.
         std::function<void(uint64_t addr, const void* src, std::size_t bytes, bool no_alloc)> dma_write;
         uint64_t dma_no_alloc_min = 0;
 
@@ -167,13 +197,16 @@ private:
         OP_CACHE_FLUSH = 0x0A,
         OP_LAUNCH_QMD = 0x0B,  // atomic launch: KMU descriptor read from memory
         OP_DRAW       = 0x0C,  // device-orchestrated draw: arg0 = draw descriptor addr
+        OP_LAUNCH_INDIRECT = 0x0D,  // predicated launch: arg0 = indirect launch descriptor addr
     };
+
+    // Outcome of evaluating an indirect launch descriptor.
+    enum class IldAction { Skip, Retire, Launch };
 
     // Fixed per-step stride inside a draw descriptor: the 28-byte cmd-record
     // prefix (opcode/flags/reserved + arg0/arg1/arg2). A uniform stride keeps
     // the descriptor walk (and the RTL CP mirror) simple.
     static constexpr int DRAW_STEP_BYTES = 28;
-    static constexpr uint32_t MAX_DRAW_STEPS = 256;  // corrupt-count backstop
 
     // CMD_MEM_* header flag (cmd_t.flags bit2 = F_MEM_PHYSICAL): the device
     // operand is a physical address — the MMU-aware CP DMA skips translation.
@@ -181,10 +214,6 @@ private:
     // dedicated bit, distinct from flags bit0 (F_PROFILE) — the addressing
     // mode is its own descriptor field (modern-GPU convention).
     static constexpr uint8_t MEM_FLAG_PHYSICAL = 0x04;
-
-    // CMD_CACHE_FLUSH header flag: flush only the levels above the last-level
-    // cache.
-    static constexpr uint8_t FLUSH_FLAG_L1_ONLY = 0x04;
 
     // Decoded cmd record (matches cmd_t struct layout on-wire).
     struct Cmd {
@@ -225,9 +254,14 @@ private:
     Cmd         cur_cmd_{};
     bool        cur_is_launch_ = false;
     bool        cur_is_no_resource_ = false;
+    // Commands still to retire unexecuted after a predicated-off indirect launch.
+    uint32_t    skip_cnt_ = 0;
+    // A launch has drained with no CMD_CACHE_FLUSH behind it yet: an indirect
+    // read now could miss data that kernel left in the caches.
+    bool        unflushed_launch_ = false;
 
     // ----- Draw-bundle state (OP_DRAW walk) -----
-    uint64_t    draw_phys_      = 0;   // descriptor base (translated)
+    uint64_t    draw_addr_      = 0;   // descriptor base (device VA)
     uint32_t    draw_num_steps_ = 0;
     uint32_t    draw_step_      = 0;
     Cmd         draw_cmd_{};           // decoded current step
@@ -262,20 +296,44 @@ private:
     // compares to cur_cmd_.arg1 under the wait_op encoded in arg2[1:0].
     bool event_wait_satisfied_();
     // CMD_LAUNCH_QMD: read the in-memory KMU descriptor at `qmd_addr` and
-    // replay its {dcr_addr,value} pairs through the DCR-write hook.
-    void apply_qmd_(uint64_t qmd_addr);
-    // CMD_CACHE_FLUSH across cores [0, num_cores); l1_only leaves the
-    // last-level cache unwalked.
-    void flush_cores_(uint32_t num_cores, bool l1_only);
+    // replay its {dcr_addr,value} pairs through the DCR-write hook. False when
+    // the descriptor is not line aligned: nothing is replayed, Q_ERROR is set,
+    // and the launch must not start.
+    bool apply_qmd_(uint64_t qmd_addr);
+    // CMD_LAUNCH_INDIRECT: evaluate the descriptor at `ild_addr` (predicate,
+    // grid select/scale). On IldAction::Launch the QMD pairs have been
+    // replayed with the computed grid; on IldAction::Skip `*skip_n` is the
+    // number of following commands to retire unexecuted. A descriptor that is
+    // not line aligned retires (IldAction::Retire) and sets Q_ERROR.
+    IldAction apply_ild_(uint64_t ild_addr, uint32_t* skip_n);
+    uint32_t read_dev32_(uint64_t vaddr) const;
+    // CMD_CACHE_FLUSH across cores [0, num_cores); a device-scope flush
+    // leaves the shared last-level cache unwalked.
+    void flush_cores_(uint32_t num_cores, uint8_t flags);
     // Advance the launch FSM one step using cur_cmd_.
     void tick_launch();
     // Advance the engine FSM one step.
     void tick_engine();
     // Fetch one CL from ring into cl_buf_ if needed.
     void fetch_if_needed();
+    // CP-visible host memory, through the host hooks or, when the backend
+    // leaves them unset, the device-memory hooks.
+    void host_read_(uint64_t addr, void* dst, std::size_t bytes);
+    void host_write_(uint64_t addr, const void* src, std::size_t bytes);
     // VM: translate a device virtual address to physical via a page-table
-    // walk. A no-op when VM is disabled, SATP is unset/BARE, or physical.
-    uint64_t cp_translate(uint64_t vaddr, bool physical) const;
+    // walk; the identity when VM is disabled, SATP is unset/BARE, or
+    // physical. False for a null translation (an unbound sparse page, which
+    // reads 0 and drops writes).
+    bool cp_translate_page(uint64_t vaddr, bool physical, uint64_t* paddr) const;
+    // Whether device addresses are translated (VM on, SATP set, not BARE).
+    bool cp_paged(bool physical) const;
+    // Read `size` bytes at device VA `vaddr`, page by page, 0 from unbound
+    // pages: a descriptor or argument may cross a page of a reservation.
+    void cp_dev_read(uint64_t vaddr, void* dst, uint64_t size) const;
+    // CMD_MEM_*: copy `size` bytes, translating each device operand page by
+    // page, since a virtual range need not be physically contiguous.
+    void cp_mem_copy(uint64_t dst, bool dst_dev, uint64_t src, bool src_dev,
+                     uint64_t size, bool physical);
 };
 
 } // namespace vortex

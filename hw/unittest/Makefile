@@ -1,6 +1,7 @@
 all:
 	$(MAKE) -C generic_queue
 	$(MAKE) -C mem_scheduler
+	$(MAKE) -C mmu_park
 	$(MAKE) -C cache
 	$(MAKE) -C core
 	$(MAKE) -C issue
@@ -32,10 +33,13 @@ all:
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
 	$(MAKE) -C tfu_unit
+	$(MAKE) -C mem_req_pending
+	$(MAKE) -C cache_init_eq
 
 run:
 	$(MAKE) -C generic_queue run
 	$(MAKE) -C mem_scheduler run
+	$(MAKE) -C mmu_park run
 	$(MAKE) -C cache run
 	$(MAKE) -C core run
 	$(MAKE) -C issue run
@@ -67,21 +71,74 @@ run:
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
 	$(MAKE) -C tfu_unit run
+	$(MAKE) -C mem_req_pending run
+	$(MAKE) -C cache_init_eq run
+
+# Command processor blocks only — executed (not just built) so CI gates the CP.
+run-cp:
+	$(MAKE) -C cp_arbiter run
+	$(MAKE) -C cp_engine run
+	$(MAKE) -C cp_launch run
+	$(MAKE) -C cp_dcr_proxy run
+	$(MAKE) -C cp_unpack run
+	$(MAKE) -C cp_axil_regfile run
+	$(MAKE) -C cp_axi_path run
+	$(MAKE) -C cp_dma run
+	$(MAKE) -C cp_core run
 
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
 	$(MAKE) -C fma_unit run
 	$(MAKE) -C fdiv_unit run
 	$(MAKE) -C fsqrt_unit run
+	$(MAKE) -C fdiv_unit clean
+	$(MAKE) -C fdiv_unit run LATENCY=31 SPLIT=1
+	$(MAKE) -C fdiv_unit clean
+	$(MAKE) -C fsqrt_unit clean
+	$(MAKE) -C fsqrt_unit run LATENCY=31 SPLIT=1
+	$(MAKE) -C fsqrt_unit clean
+	$(MAKE) -C fsqrt_unit run FLEN=64 LATENCY=32
+	$(MAKE) -C fsqrt_unit clean
 	$(MAKE) -C fcvt_unit run
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C fdivsqrt_unit run FLEN=64 LATENCY=32
 	$(MAKE) -C fdivsqrt_unit clean
 
+# CTA dispatch, its warp lane records checked: compute launches, then compute
+# and lane-payload launches interleaved and back to back at 16 threads (a
+# 15-stage thread-index pipeline), from a generic launch master, on one launch
+# lane and on two.
+run-cta-dispatcher:
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
+	$(MAKE) -C cta_dispatcher clean
+
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:
 	$(MAKE) -C tfu_unit run
+
+# VX_mem_req_pending against its definition, over input/output counts (NI:NO)
+# from one input to the widest arbiters, both of its forms (up to five inputs
+# and more).
+MEM_REQ_PENDING_SHAPES := 1:1 1:2 4:2 5:1 6:1 9:1 2:8 16:16 33:3 64:1
+run-mem-req-pending:
+	$(foreach s,$(MEM_REQ_PENDING_SHAPES),$(MAKE) -C mem_req_pending clean && \
+	  $(MAKE) -C mem_req_pending run NI=$(word 1,$(subst :, ,$(s))) NO=$(word 2,$(subst :, ,$(s))) &&) true
+	$(MAKE) -C mem_req_pending clean
+
+# VX_cache_init against its reference over input counts, with and without a
+# request crossbar, and as a write-back shared LLC.
+CACHE_INIT_CASES := NR=1 NR=3 NR=4 NR=16 NR=54 \
+                    NR=4+XBAR_SIZE=4 NR=54+XBAR_SIZE=4 NR=16+WRITEBACK=1+SHARED_LLC=1
+run-cache-init:
+	$(foreach c,$(CACHE_INIT_CASES),$(MAKE) -C cache_init_eq clean && \
+	  $(MAKE) -C cache_init_eq run $(subst +, ,$(c)) &&) true
+	$(MAKE) -C cache_init_eq clean
 
 # TCU FEDP datapath — executed per format so a tcu/tfr change is gated by CI.
 # Each format must enable its own RTL datapath (FP16-only is the default). Covers
@@ -130,6 +187,15 @@ define tcu_tfr_suite
 	$(call tcu_int_pair,TFR,INT4,19,20)
 	$(call tcu_int_all)
 endef
+# HardFloat bf8: two cases whose only inexact step is rounding one pair sum
+# a0*b0 + a1*b1 to fp32, checked bit for bit. Random cases cannot use --ulp=0
+# here, as the reference adds the products in a different order.
+TCU_BHF := $(TCU_BASE) -DVX_CFG_TCU_TYPE_BHF -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_TF32_ENABLE
+define tcu_bhf_bf8
+	$(MAKE) -C tcu_fedp clean
+	$(MAKE) -C tcu_fedp NUM_REGS=2 CONFIGS="$(TCU_BHF)"
+	$(foreach t,94094 95270,$(MAKE) -C tcu_fedp run NUM_REGS=2 CONFIGS="$(TCU_BHF)" OPTS="--fmt=5 --ulp=0 --test=$(t)" &&) true
+endef
 run-tcu:
 	# native TFR — LUT/Wallace multipliers (USE_DSP=0)
 	$(call tcu_tfr_suite)
@@ -142,6 +208,8 @@ run-tcu:
 	# DPI reference — integer
 	$(call tcu_int_pair,DPI,INT8,17,18)
 	$(call tcu_int_pair,DPI,INT4,19,20)
+	# HardFloat (BHF) — bf8 pair-sum rounding
+	$(call tcu_bhf_bf8)
 
 # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit for bit
 # (--ulp=0) against the reference of each datapath: the native TFR one against
@@ -177,6 +245,9 @@ TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -D
           -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
 # format:sf_a:sf_b
 TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38
+# NaN scales over all-zero A (--sparsity=100 clears every lane's valid bit, as
+# the dynamic sparsity mask does): the masked elements are still NaN.
+TCU_MX_MASKED := 8:0xff:127 10:0xff:127 11:0x7f:0x38
 tcu_mx_opts = --fmt=$(word 1,$(subst :, ,$(1))) --sfa=$(word 2,$(subst :, ,$(1))) --sfb=$(word 3,$(subst :, ,$(1)))
 # $(1)=NUM_REGS $(2)=SF
 define tcu_mx_suite
@@ -185,6 +256,7 @@ define tcu_mx_suite
 	$(foreach f,4 5 8 9 10 11,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --no-trace" &&) true
 	$(foreach f,4 8 9,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --features=zeros --tests=20000 --no-trace" &&) true
 	$(foreach o,$(TCU_MX_DIRECTED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --W=25 --ulp=0 --tests=20000 --no-trace" &&) true
+	$(foreach o,$(TCU_MX_MASKED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --sparsity=100 --W=25 --ulp=0 --tests=2000 --no-trace" &&) true
 endef
 
 # Same native-TFR formats as run-tcu, but with the multipliers mapped onto DSP48
@@ -197,6 +269,7 @@ run-tcu-dsp:
 clean:
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
+	$(MAKE) -C mmu_park clean
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
 	$(MAKE) -C issue clean
@@ -226,3 +299,5 @@ clean:
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C tex_lerp clean
 	$(MAKE) -C tfu_unit clean
+	$(MAKE) -C mem_req_pending clean
+	$(MAKE) -C cache_init_eq clean

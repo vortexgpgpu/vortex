@@ -80,6 +80,12 @@ VMManager::~VMManager() {
 }
 
 int VMManager::virtual_mem_reserve(uint64_t dev_addr, uint64_t size, int /*flags*/) {
+  // A range inside an identity-mapped region, as the OM aperture is inside
+  // the superpage heap, is held out of the VA space already.
+  for (auto [start, end] : identity_ranges_) {
+    if (dev_addr >= start && dev_addr + size <= end)
+      return 0;
+  }
   CHECK_ERR(virtual_mem_->reserve(dev_addr, size), {
     return err;
   });
@@ -209,7 +215,8 @@ uint64_t VMManager::map_p2v(uint64_t ppn, uint32_t flags) {
   return vpn;
 }
 
-int VMManager::phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flags) {
+int VMManager::phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flags, bool* mapped) {
+  *mapped = false;
   if (!need_trans(*dev_pAddr))
     return 0;
   if (megapage_heap_ && *dev_pAddr >= ALLOC_BASE_ADDR && *dev_pAddr < VX_MEM_PAGE_TABLE_BASE_ADDR) {
@@ -224,6 +231,7 @@ int VMManager::phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flag
   uint64_t base_ppn = init_pAddr >> VX_VM_PAGE_LOG2_SIZE;
 
   uint64_t base_vpn;
+  bool va_allocated = false;
   if (addr_mapping.find(base_ppn) != addr_mapping.end()) {
     base_vpn = addr_mapping[base_ppn];
   } else {
@@ -262,30 +270,47 @@ int VMManager::phy_to_virt_map(uint64_t size, uint64_t* dev_pAddr, uint32_t flag
         }
       }
       if (!allocated) {
-        base_va = 0;
-        CHECK_ERR(virtual_mem_->allocate(size, &base_va), );
+        CHECK_ERR(virtual_mem_->allocate(size, &base_va), { return err; });
       }
     } else {
-      base_va = 0;
-      CHECK_ERR(virtual_mem_->allocate(size, &base_va), );
+      CHECK_ERR(virtual_mem_->allocate(size, &base_va), { return err; });
     }
     base_vpn = base_va >> VX_VM_PAGE_LOG2_SIZE;
+    va_allocated = true;
   }
 
   uint64_t init_vAddr = (base_vpn << VX_VM_PAGE_LOG2_SIZE) | (init_pAddr & ((1 << VX_VM_PAGE_LOG2_SIZE) - 1));
 
+  // A conflict partway leaves no trace: the pages mapped so far and the VA
+  // range are given back.
+  std::vector<std::pair<uint64_t, uint64_t>> installed;  // (ppn, leaf PTE address)
   for (uint64_t i = 0; i < num_pages; i++) {
     uint64_t ppn = base_ppn + i;
     uint64_t vpn = base_vpn + i;
     if (addr_mapping.find(ppn) == addr_mapping.end()) {
-      CHECK_ERR(update_page_table(ppn, vpn, pte_flags_from_access(flags)), );
+      uint64_t pte_addr = 0;
+      CHECK_ERR(update_page_table(ppn, vpn, pte_flags_from_access(flags), 0, &pte_addr), {
+        for (auto [m_ppn, m_pte] : installed) {
+          addr_mapping.erase(m_ppn);
+          if (m_pte != 0) {
+            write_pte(m_pte, 0);
+          }
+        }
+        if (va_allocated) {
+          virtual_mem_->release(base_vpn << VX_VM_PAGE_LOG2_SIZE);
+        }
+        flush();
+        return err;
+      });
       addr_mapping[ppn] = vpn;
+      installed.emplace_back(ppn, pte_addr);
     }
   }
 
   assert(page_table_walk(init_vAddr) == init_pAddr && "VA->PA round-trip mismatch");
 
   *dev_pAddr = init_vAddr;
+  *mapped = true;
   return flush();
 }
 
@@ -298,7 +323,8 @@ uint8_t VMManager::alloc_page_table(uint64_t* pt_addr) {
   return 0;
 }
 
-int16_t VMManager::update_page_table(uint64_t ppn, uint64_t vpn, uint32_t pte_flag, uint8_t leaf_level) {
+int16_t VMManager::update_page_table(uint64_t ppn, uint64_t vpn, uint32_t pte_flag, uint8_t leaf_level,
+                                     uint64_t* written_pte) {
 #if VX_VM_ADDR_MODE == SV39
   assert((((ppn >> 44) == 0) && ((vpn >> 27) == 0)) && "Upper bits are not zero!");
 #else
@@ -335,6 +361,9 @@ int16_t VMManager::update_page_table(uint64_t ppn, uint64_t vpn, uint32_t pte_fl
         // Leaf: caller supplies the raw PTE permission bits.
         PTE_t new_pte(ppn << VX_VM_PAGE_LOG2_SIZE, pte_flag);
         write_pte(pte_addr, new_pte.pte_bytes);
+        if (written_pte) {
+          *written_pte = pte_addr;
+        }
         break;
       } else {
         // Interior: allocate next-level table; PTE_V only (RWX cleared
@@ -348,6 +377,121 @@ int16_t VMManager::update_page_table(uint64_t ppn, uint64_t vpn, uint32_t pte_fl
     i--;
   }
   return 0;
+}
+
+int VMManager::reserve_sparse(uint64_t size, uint64_t* va) {
+  const uint64_t num_pages = (size + VX_VM_PAGE_SIZE - 1) >> VX_VM_PAGE_LOG2_SIZE;
+  uint64_t base_va = 0;
+  CHECK_ERR(virtual_mem_->allocate(num_pages << VX_VM_PAGE_LOG2_SIZE, &base_va), { return -1; });
+  const uint32_t null_flags = PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D | PTE_N;
+  for (uint64_t i = 0; i < num_pages; ++i) {
+    const uint64_t vpn = (base_va >> VX_VM_PAGE_LOG2_SIZE) + i;
+    if (update_page_table(0, vpn, null_flags) != 0) {
+      release_sparse(base_va, i << VX_VM_PAGE_LOG2_SIZE);
+      return -1;
+    }
+  }
+  *va = base_va;
+  return flush();
+}
+
+uint64_t VMManager::leaf_pte_addr(uint64_t va) {
+  vAddr_t vaddr(va);
+  uint64_t base_ppn = get_base_ppn();
+  for (int i = VX_VM_PT_LEVEL - 1; i > 0; --i) {
+    const uint64_t pte_addr = base_ppn * VX_VM_PT_SIZE + vaddr.vpn[i] * VX_VM_PTE_SIZE;
+    PTE_t pte(read_pte(pte_addr));
+    if (!pte.v || pte.r || pte.w || pte.x) {
+      return 0;
+    }
+    base_ppn = pte.ppn;
+  }
+  return base_ppn * VX_VM_PT_SIZE + vaddr.vpn[0] * VX_VM_PTE_SIZE;
+}
+
+int VMManager::unmap(uint64_t va, uint64_t size) {
+  for (uint64_t off = 0; off < size; off += VX_VM_PAGE_SIZE) {
+    const uint64_t pte_addr = leaf_pte_addr(va + off);
+    if (pte_addr == 0) {
+      continue;
+    }
+    PTE_t pte(read_pte(pte_addr));
+    auto it = addr_mapping.find(pte.ppn);
+    if (it != addr_mapping.end() && it->second == ((va + off) >> VX_VM_PAGE_LOG2_SIZE)) {
+      addr_mapping.erase(it);
+    }
+    write_pte(pte_addr, 0);
+    // Sparse pages bound to this page lose their memory with it: unbound,
+    // they read 0 rather than whatever is allocated here next.
+    auto range = sparse_aliases_.equal_range(pte.ppn);
+    std::vector<uint64_t> aliases;
+    for (auto a = range.first; a != range.second; ++a) {
+      aliases.push_back(a->second);
+    }
+    for (uint64_t vpn : aliases) {
+      bind_page(vpn << VX_VM_PAGE_LOG2_SIZE, false, 0);
+    }
+  }
+  virtual_mem_->release(va & ~uint64_t(VX_VM_PAGE_SIZE - 1));
+  return flush();
+}
+
+bool VMManager::bindable(uint64_t va) {
+  return leaf_pte_addr(va) != 0;
+}
+
+void VMManager::forget_alias(uint64_t vpn) {
+  auto it = sparse_bound_.find(vpn);
+  if (it == sparse_bound_.end()) {
+    return;
+  }
+  auto range = sparse_aliases_.equal_range(it->second);
+  for (auto a = range.first; a != range.second; ++a) {
+    if (a->second == vpn) {
+      sparse_aliases_.erase(a);
+      break;
+    }
+  }
+  sparse_bound_.erase(it);
+}
+
+int VMManager::bind_page(uint64_t va, bool bound, uint64_t pa) {
+  const uint64_t pte_addr = leaf_pte_addr(va);
+  if (pte_addr == 0) {
+    return -1;
+  }
+  const uint64_t vpn = va >> VX_VM_PAGE_LOG2_SIZE;
+  forget_alias(vpn);
+  const uint32_t flags = PTE_V | PTE_R | PTE_W | PTE_U | PTE_A | PTE_D | (bound ? 0u : PTE_N);
+  PTE_t pte(bound ? (pa & ~uint64_t(VX_VM_PAGE_SIZE - 1)) : 0, flags);
+  write_pte(pte_addr, pte.pte_bytes);
+  if (bound) {
+    const uint64_t ppn = pa >> VX_VM_PAGE_LOG2_SIZE;
+    sparse_bound_[vpn] = ppn;
+    sparse_aliases_.emplace(ppn, vpn);
+  }
+  return 0;
+}
+
+int VMManager::release_sparse(uint64_t va, uint64_t size) {
+  for (uint64_t off = 0; off < size; off += VX_VM_PAGE_SIZE) {
+    forget_alias((va + off) >> VX_VM_PAGE_LOG2_SIZE);
+    const uint64_t pte_addr = leaf_pte_addr(va + off);
+    if (pte_addr != 0) {
+      write_pte(pte_addr, 0);
+    }
+  }
+  CHECK_ERR(virtual_mem_->release(va), { return -1; });
+  return flush();
+}
+
+bool VMManager::identity_map_available(uint64_t addr, uint64_t size) {
+  for (auto [start, end] : identity_ranges_) {
+    if (addr >= start && addr + size <= end) {
+      return true;
+    }
+  }
+  return virtual_mem_->available(addr, size);
 }
 
 int VMManager::install_identity_map(uint64_t addr, uint64_t size) {
@@ -374,8 +518,24 @@ int VMManager::install_identity_map(uint64_t addr, uint64_t size) {
       break;
     }
   }
-  if (!reserved && virtual_mem_->reserve(addr, size) == 0)
+  const bool reserved_here = !reserved && virtual_mem_->reserve(addr, size) == 0;
+  if (reserved_here) {
     identity_ranges_.emplace_back(addr, addr + size);
+  }
+
+  // A conflict partway leaves no trace: the leaves written so far and the VA
+  // reservation are undone, so the caller can map the range elsewhere.
+  std::vector<uint64_t> written;
+  auto undo = [&]() {
+    for (auto pte_addr : written) {
+      write_pte(pte_addr, 0);
+    }
+    if (reserved_here) {
+      identity_ranges_.pop_back();
+      virtual_mem_->release(addr);
+    }
+    flush();
+  };
 
   uint64_t cur = addr;
   uint64_t end = addr + size;
@@ -389,9 +549,14 @@ int VMManager::install_identity_map(uint64_t addr, uint64_t size) {
       }
     }
     uint64_t vpn = cur >> VX_VM_PAGE_LOG2_SIZE;
-    CHECK_ERR(update_page_table(vpn, vpn, IDENTITY_PTE_FLAGS, leaf_level), {
+    uint64_t pte_addr = 0;
+    CHECK_ERR(update_page_table(vpn, vpn, IDENTITY_PTE_FLAGS, leaf_level, &pte_addr), {
+      undo();
       return err;
     });
+    if (pte_addr != 0) {
+      written.push_back(pte_addr);
+    }
     cur += level_size[leaf_level];
   }
   return flush();

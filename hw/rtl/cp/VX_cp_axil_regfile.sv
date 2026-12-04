@@ -16,7 +16,8 @@
 //     0x004 CP_STATUS   RO   bit0=busy, bit1=error
 //     0x008 CP_DEV_CAPS RO   [7:0]NUM_QUEUES | [15:8]RING_SIZE_LOG2_MAX
 //                            [23:16]AXI_TID_WIDTH | [24]VM_ENABLED
-//                            [28]DMA_LLC_CLIENT
+//                            [26]SUPPORTS_QMD | [28]SUPPORTS_INDIRECT
+//                            [29]DMA_LLC_CLIENT
 //     0x00C GPU_DEV_CAPS_EXT RO  device-config caps extension: [7:0]SOCKET_SIZE
 //     0x010 CP_CYCLE_LO RO   free-running cycle counter low 32 bits
 //     0x014 CP_CYCLE_HI RO   high 32 bits
@@ -233,9 +234,12 @@ module VX_cp_axil_regfile
       case (addr[5:0])
         6'h00: return r_cp_ctrl;
         6'h04: return {30'd0, cp_error, cp_busy};
-        6'h08: return {3'd0,
+        6'h08: return {2'd0,
                        1'(DMA_LLC_CLIENT),
-                       3'd0,
+                       1'b1,                    // SUPPORTS_INDIRECT
+                       1'b0,
+                       1'b1,                    // SUPPORTS_QMD
+                       1'b0,
                        1'(`VX_CFG_VM_ENABLED),
                        8'(AXI_TID_W),
                        8'(RING_SIZE_LOG2_MAX),

@@ -7,7 +7,8 @@
 
 // trap — synchronous traps taken by many warps at once.
 //
-// Every warp installs the same handler, then traps in a loop: even warps with
+// Each block's first warp installs the handler in the core's one mtvec, and
+// every warp of the block reads it back, then traps in a loop: even warps with
 // ECALL, odd warps with EBREAK, each at its own site. The handler steps mepc
 // past the trap, so an MRET that misses that write traps again. Each thread
 // reports whether its warp saw its own cause and return PC, so a return PC or

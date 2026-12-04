@@ -157,9 +157,20 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [TAG_BITS-1:0]     fill_tag = install_entry.vpn[TLB_VPN_WIDTH-1:SET_SEL_BITS];
     wire set_fill = install_valid && ~install_is_mega;
 
+    // Each miss-station slot keeps a registered copy of its set's {valid, mru}
+    // row, updated by the same fill and hit writes the arrays take, so it
+    // always equals the arrays' row (asserted at every fill). The fill's
+    // victim reads its slot's copy, a select of flops by the walk's id, not
+    // the id -> VPN -> set-row mux chain.
+    wire [MSHR_SIZE-1:0]    mshr_slot_valid;
+    reg [SET_SEL_BITS-1:0]  slot_set_r   [MSHR_SIZE];
+    reg [NUM_WAYS-1:0]      slot_valid_r [MSHR_SIZE];
+    reg [NUM_WAYS-1:0]      slot_mru_r   [MSHR_SIZE];
+    wire [`UP(SLOT_W)-1:0]  fill_slot_idx = `UP(SLOT_W)'(ptw_if.rsp_data.id);
+
     // Victim within the fill's set: first invalid, else first non-MRU, else 0.
-    wire [NUM_WAYS-1:0] fill_valid = set_valid_r[fill_set];
-    wire [NUM_WAYS-1:0] fill_mru   = set_mru_r[fill_set];
+    wire [NUM_WAYS-1:0] fill_valid = slot_valid_r[fill_slot_idx];
+    wire [NUM_WAYS-1:0] fill_mru   = slot_mru_r[fill_slot_idx];
     wire has_invalid = (| (~fill_valid));
     wire has_non_mru = (| (fill_valid & ~fill_mru));
     reg [WAY_W-1:0] victim_way;
@@ -286,6 +297,7 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .alloc_lane    (alloc_lane),
         .alloc_qdata   (t_id),
         .alloc_ready   (alloc_ready),
+        .slot_valid    (mshr_slot_valid),
         .issue_valid   (ptw_if.req_valid),
         .issue_slot    (ptw_req_slot),
         .issue_access  (ptw_req_acc),
@@ -401,6 +413,37 @@ module VX_tlb_l2 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             end
         end
     end
+
+    // The slots' row copies take the same updates (see fill_valid). A free
+    // slot follows the pipe head's set: an allocation takes a free slot and
+    // gives it the head's VPN (alloc_vpn = t_vpn) at this edge, so the copy
+    // is right from its first cycle, without the allocate's match logic.
+    wire [NUM_WAYS-1:0] victim_oh = NUM_WAYS'(1) << victim_way;
+    wire [NUM_WAYS-1:0] hit_oh    = NUM_WAYS'(1) << hit_way;
+    for (genvar e = 0; e < MSHR_SIZE; ++e) begin : g_slot_row
+        wire                    load     = ~mshr_slot_valid[e];
+        wire [SET_SEL_BITS-1:0] row_set  = load ? t_set : slot_set_r[e];
+        wire [NUM_WAYS-1:0]     row_vld  = load ? set_valid_r[t_set] : slot_valid_r[e];
+        wire [NUM_WAYS-1:0]     row_mru  = load ? set_mru_r[t_set] : slot_mru_r[e];
+        wire                    fill_hit = set_fill && (fill_set == row_set);
+        wire                    bump_hit = set_hit_fire && (t_set == row_set);
+        always @(posedge clk) begin
+            if (reset || flush_clear) begin
+                slot_valid_r[e] <= '0;
+                slot_mru_r[e]   <= '0;
+            end else begin
+                slot_valid_r[e] <= row_vld | (fill_hit ? victim_oh : '0);
+                slot_mru_r[e]   <= ((fill_hit && all_mru_fill) ? '0 : row_mru)
+                                 | (fill_hit ? victim_oh : '0)
+                                 | (bump_hit ? hit_oh : '0);
+            end
+            slot_set_r[e] <= row_set;
+        end
+    end
+    `RUNTIME_ASSERT (~set_fill || ((slot_set_r[fill_slot_idx] == fill_set)
+                                && (fill_valid == set_valid_r[fill_set])
+                                && (fill_mru == set_mru_r[fill_set])),
+        ("%t: L2 TLB slot row copy out of sync (slot=%0d, set=%0d)", $time, fill_slot_idx, fill_set))
 
     // ---------------------------------------------------------------------
     // Drain / flush

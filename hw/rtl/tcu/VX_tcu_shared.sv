@@ -24,9 +24,7 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-    input wire [BLOCK_SIZE-1:0] exec_valid,
-    input wire [BLOCK_SIZE-1:0] exec_ready,
-    input tcu_execute_t     exec_data [BLOCK_SIZE],
+    VX_execute_if.monitor   exec_if [BLOCK_SIZE],
     output wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
     output wire [BLOCK_SIZE-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tbuf_rs2_data,
     output wire [BLOCK_SIZE-1:0] tbuf_ready_eff,
@@ -50,6 +48,8 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
 
 `ifdef VX_CFG_TCU_TMEM_ENABLE
+    `STATIC_ASSERT ($bits(tcu_execute_t) == execute_data_bits(TCU_LANES), ("tcu_execute_t disagrees with VX_execute_if"))
+    `STATIC_ASSERT ($bits(tcu_result_t) == result_data_bits(TCU_LANES), ("tcu_result_t disagrees with VX_result_if"))
     wire [BLOCK_SIZE-1:0] tj_op_valid, tj_op_ready;
     tcu_execute_t         tj_op_data [BLOCK_SIZE];
     wire [BLOCK_SIZE-1:0] tj_rsp_valid, tj_rsp_ready;
@@ -158,9 +158,7 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `ifdef PERF_ENABLE
         .tcu_perf       (wgmma_perf),
     `endif
-        .exec_valid     (exec_valid),
-        .exec_ready     (exec_ready),
-        .exec_data      (exec_data),
+        .exec_if        (exec_if),
         .tcu_lmem_if    (tcu_lmem_if),
     `ifdef VX_CFG_TCU_TMEM_ENABLE
         .job_req        (job_tbuf_req),

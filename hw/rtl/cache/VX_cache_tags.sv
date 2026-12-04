@@ -86,6 +86,12 @@ module VX_cache_tags import VX_gpu_pkg::*; #(
     output wire [`CS_TAG_SEL_BITS-1:0]  evict_tag,
     // the evict way holds a valid sector
     output wire                         evict_valid,
+    // last cycle's dirty-store transitions, per way and sector: sectors set,
+    // sectors cleared by an evicting fill or a flush (written back), and
+    // sectors cleared otherwise (a refill's or an invalidate's own sector)
+    output wire [NUM_WAYS*`CS_SECTORS_PER_LINE-1:0] dirty_set,
+    output wire [NUM_WAYS*`CS_SECTORS_PER_LINE-1:0] dirty_clr_wb,
+    output wire [NUM_WAYS*`CS_SECTORS_PER_LINE-1:0] dirty_clr_nwb,
     // the requested sector is resident but partial (a load/AMO to it refetches)
     output wire                         partial_match
 );
@@ -101,6 +107,7 @@ module VX_cache_tags import VX_gpu_pkg::*; #(
     wire [NUM_WAYS-1:0][SEC-1:0] read_dirty;
     wire [NUM_WAYS-1:0][SEC-1:0] read_partial;
     wire [NUM_WAYS-1:0]          partial_hit;
+    wire [NUM_WAYS*SEC-1:0]      dirty_set_c, dirty_clr_wb_c, dirty_clr_nwb_c;
 
     assign evict_valid = (| read_valid[evict_way]);
 
@@ -273,11 +280,23 @@ module VX_cache_tags import VX_gpu_pkg::*; #(
             `BUFFER_EX(rdw_dclr, (same_set ? dclr_oh : {SEC{1'b0}}), ~stall, SEC, 1);
             `BUFFER_EX(rdw_dclr_all, same_set && dclr_all, ~stall, 1, 1);
             assign read_dirty[i] = (dirty_rdata[i] & ~rdw_dclr & ~{SEC{rdw_dclr_all}}) | rdw_dset;
+
+            // Transitions against the exact current bits; init rewrites an
+            // undefined store and is not one.
+            wire [SEC-1:0] d_we  = init ? {SEC{1'b0}} : dirty_wren[i];
+            wire [SEC-1:0] d_clr = d_we & ~dirty_wdata[i] & read_dirty[i];
+            wire           wb_clr = do_flush || (do_fill && ~fill_refill);
+            assign dirty_set_c[i*SEC +: SEC]     = d_we & dirty_wdata[i] & ~read_dirty[i];
+            assign dirty_clr_wb_c[i*SEC +: SEC]  = wb_clr ? d_clr : {SEC{1'b0}};
+            assign dirty_clr_nwb_c[i*SEC +: SEC] = wb_clr ? {SEC{1'b0}} : d_clr;
         end else begin : g_no_dirty
             `UNUSED_VAR (do_write)
             assign dirty_wren[i]  = '0;
             assign dirty_wdata[i] = '0;
             assign read_dirty[i]  = {SEC{1'b0}};
+            assign dirty_set_c[i*SEC +: SEC]     = '0;
+            assign dirty_clr_wb_c[i*SEC +: SEC]  = '0;
+            assign dirty_clr_nwb_c[i*SEC +: SEC] = '0;
         end
 
         if (LAZY_FETCH != 0) begin : g_partial
@@ -378,10 +397,45 @@ module VX_cache_tags import VX_gpu_pkg::*; #(
             .wdata (dirty_wdata),
             .rdata (dirty_rdata)
         );
+    `ifndef SYNTHESIS
+        // The transition outputs, accumulated, equal the store's dirty count:
+        // a mirror of the store gives the count from its own contents.
+        reg [NUM_WAYS*SEC-1:0] dirty_shadow [`CS_LINES_PER_BANK];
+        integer dirty_shadow_cnt, dirty_delta_cnt;
+        always @(posedge clk) begin
+            if (reset) begin
+                for (integer l = 0; l < `CS_LINES_PER_BANK; ++l) begin
+                    dirty_shadow[l] <= '0;
+                end
+                dirty_shadow_cnt <= 0;
+                dirty_delta_cnt  <= 0;
+            end else begin
+                if (dirty_write) begin
+                    dirty_shadow[line_idx] <= (dirty_shadow[line_idx] & ~dirty_wren) | (dirty_wdata & dirty_wren);
+                    dirty_shadow_cnt <= dirty_shadow_cnt + $countones((dirty_shadow[line_idx] & ~dirty_wren) | (dirty_wdata & dirty_wren))
+                                                         - $countones(dirty_shadow[line_idx]);
+                end
+                dirty_delta_cnt <= dirty_delta_cnt + $countones(dirty_set_c) - $countones(dirty_clr_wb_c) - $countones(dirty_clr_nwb_c);
+            end
+        end
+        `RUNTIME_ASSERT (reset || (dirty_delta_cnt == dirty_shadow_cnt), ("%t: dirty-sector count %0d disagrees with the dirty store's %0d", $time, dirty_delta_cnt, dirty_shadow_cnt))
+    `endif
     end else begin : g_no_dirty_store
         assign dirty_rdata = '0;
         `UNUSED_VAR ({dirty_wren, dirty_wdata, dirty_rdata, dirty_write})
     end
+
+    // The transitions leave registered: they come off the tag compare.
+    VX_pipe_register #(
+        .DATAW  (3 * NUM_WAYS * SEC),
+        .RESETW (3 * NUM_WAYS * SEC)
+    ) dirty_trans (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (1'b1),
+        .data_in  ({dirty_set_c, dirty_clr_wb_c, dirty_clr_nwb_c}),
+        .data_out ({dirty_set, dirty_clr_wb, dirty_clr_nwb})
+    );
 
     if (LAZY_FETCH != 0) begin : g_partial_store
         VX_dp_ram #(

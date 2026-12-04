@@ -40,9 +40,9 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     input wire [FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] csr_rd_wid,
     output wire sched_csr_rd_t [FETCH_SFU_PORTS-1:0] csr_rd,
     input sched_csr_wr_t [FETCH_SFU_PORTS-1:0] csr_wr,
-`ifdef VX_CFG_EXT_RTU_ENABLE
-    input wire [FETCH_SFU_PORTS-1:0] rtu_unlock_valid,
-    input wire [FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] rtu_unlock_wid,
+`ifdef VX_SCHED_UNLOCK_ENABLE
+    input wire [FETCH_SFU_PORTS-1:0] sched_unlock_valid,
+    input wire [FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] sched_unlock_wid,
 `endif
 
     // per-warp pipeline events, indexed by wfs
@@ -93,8 +93,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     end
 
     wire [NPS-1:0][LW-1:0] ctl_lid, csr_rd_lid, csr_wr_lid;
-`ifdef VX_CFG_EXT_RTU_ENABLE
-    wire [NPS-1:0][LW-1:0] rtu_lid;
+`ifdef VX_SCHED_UNLOCK_ENABLE
+    wire [NPS-1:0][LW-1:0] unlock_lid;
 `endif
 
     // split/join, one stack per SFU port over the port's warps
@@ -110,9 +110,9 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         assign csr_rd_lid[q] = wid_to_wfs(csr_rd_wid[q]);
         assign csr_wr_lid[q] = wid_to_wfs(csr_wr[q].wid);
         `UNUSED_VAR ({wid_to_fsw(wctl[q].wid), wid_to_fsw(csr_rd_wid[q]), wid_to_fsw(csr_wr[q].wid), wid_to_fsw(dvstack_wid[q])})
-    `ifdef VX_CFG_EXT_RTU_ENABLE
-        assign rtu_lid[q]    = wid_to_wfs(rtu_unlock_wid[q]);
-        `UNUSED_VAR (wid_to_fsw(rtu_unlock_wid[q]))
+    `ifdef VX_SCHED_UNLOCK_ENABLE
+        assign unlock_lid[q] = wid_to_wfs(sched_unlock_wid[q]);
+        `UNUSED_VAR (wid_to_fsw(sched_unlock_wid[q]))
     `endif
 
         VX_split_join #(
@@ -148,11 +148,44 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     wire          cand_valid;
     wire          sched_fire;
 
+    // M is the only privilege mode, so mstatus keeps MIE/MPIE/FS, and mepc
+    // keeps the bits that can be set.
+`ifdef VX_CFG_EXT_C_ENABLE
+    localparam MEPC_LSB  = 1;
+`else
+    localparam MEPC_LSB  = 2;
+`endif
+    // FS resets to Initial so that FP code runs without first writing mstatus.
+    // Without F, FS is read-only zero.
+`ifdef VX_CFG_EXT_F_ENABLE
+    localparam [1:0] FS_RESET = 2'b01;
+    localparam [1:0] FS_WMASK = 2'b11;
+`else
+    localparam [1:0] FS_RESET = 2'b00;
+    localparam [1:0] FS_WMASK = 2'b00;
+`endif
+
+    function automatic logic [`VX_CFG_XLEN-1:0] mstatus_value(
+        input logic       mie,
+        input logic       mpie,
+        input logic [1:0] fs
+    );
+        mstatus_value = '0;
+        mstatus_value[`VX_CSR_MSTATUS_MIE]      = mie;
+        mstatus_value[`VX_CSR_MSTATUS_MPIE]     = mpie;
+        mstatus_value[`VX_CSR_MSTATUS_MPP +: 2] = 2'b11;
+        mstatus_value[`VX_CSR_MSTATUS_FS +: 2]  = fs;
+        mstatus_value[`VX_CFG_XLEN-1]           = (fs == 2'b11); // SD
+    endfunction
+
     reg [SW-1:0][`VX_CFG_MEM_ADDR_WIDTH-1:0] mscratch_r;
-    reg [SW-1:0][`VX_CFG_XLEN-1:0] mepc_r;
+    reg [SW-1:0] mstatus_mie_r, mstatus_mpie_r;
+    reg [SW-1:0][1:0] mstatus_fs_r;
+    reg [SW-1:0][`VX_CFG_XLEN-1:MEPC_LSB] mepc_r;
     reg [SW-1:0][TRAP_CAUSE_BITS-1:0] mcause_r;
-    // this slice's copy of the core-wide trap CSRs (TRAP_CSR_SHARED)
-    reg [`VX_CFG_XLEN-1:0] mstatus_r, mtvec_r;
+    wire [SW-1:0][`VX_CFG_MEM_ADDR_WIDTH-1:0] mscratch;
+    wire [SW-1:0][`VX_CFG_XLEN-1:0] mstatus, mepc;
+    wire [SW-1:0][TRAP_CAUSE_BITS-1:0] mcause;
 
     // PC targets are computed once, where a cycle has at most one of each, and
     // offered to every warp: a warp's PC register selects among them rather
@@ -177,11 +210,23 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         wire ctl_hit  = (ctl_lid[QS] == LID);
         wire br_hit   = branch[QA].valid && (br_lid[QA] == LID);
         wire join_hit = join_valid[QS] && (join_k[QS] == K);
+        wire dec_hit  = decode_sched_if.valid && (dec_lid == LID);
+        wire csr_wr_hit = (csr_wr_lid[QS] == LID);
+    `ifdef VX_SCHED_UNLOCK_ENABLE
+        wire unlock_hit = sched_unlock_valid[QS] && (unlock_lid[QS] == LID);
+    `endif
+
+        assign mstatus[l]  = mstatus_value(mstatus_mie_r[l], mstatus_mpie_r[l], mstatus_fs_r[l]);
+        assign mepc[l]     = {mepc_r[l], MEPC_LSB'(0)};
+        assign mscratch[l] = mscratch_r[l];
+        assign mcause[l]   = mcause_r[l];
+        assign decode_sched_if.fs_off[l] = (mstatus_fs_r[l] == 2'b00);
 
         // Every event that can change this warp's state: without one, the next
         // state is the current one, so on ASIC the registers take no clock edge.
         wire state_upd = (sched_if.cta_fire && (sched_if.cta_lid == LID))
-                      || (decode_sched_if.valid && (decode_sched_if.unlock || decode_sched_if.fused) && (dec_lid == LID))
+                      || (dec_hit && (decode_sched_if.unlock || decode_sched_if.fused))
+                      || (csr_wr[QS].unlock && csr_wr_hit)
                   `ifdef VX_CFG_EXT_RWIN_ENABLE
                       || (decode_sched_if.valid && decode_sched_if.cont && (dec_lid == LID))
                   `endif
@@ -193,16 +238,17 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
                       || br_hit
                       || (sched_fire && cand_onehot[l])
                       || (seq_valid && (seq_lid == LID))
-                  `ifdef VX_CFG_EXT_RTU_ENABLE
-                      || (rtu_unlock_valid[QS] && (rtu_lid[QS] == LID))
+                  `ifdef VX_SCHED_UNLOCK_ENABLE
+                      || unlock_hit
                   `endif
                       ;
 
         // Every write of this warp's trap CSRs.
         wire csr_upd = (sched_if.wspawn_apply && sched_if.wspawn_wmask[l])
                     || (sched_if.cta_fire && (sched_if.cta_lid == LID))
-                    || ((csr_wr_lid[QS] == LID) && (csr_wr[QS].valid || (| csr_wr[QS].trap_valid)))
-                    || (br_hit && branch[QA].is_trap);
+                    || (csr_wr_hit && (csr_wr[QS].valid || (| csr_wr[QS].trap_valid)))
+                    || (dec_hit && decode_sched_if.fs_dirty)
+                    || (br_hit && (branch[QA].is_trap || branch[QA].is_mret));
 
     `ifdef ASIC
         wire state_clk, csr_clk;
@@ -227,7 +273,11 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
                 tmask_n = sched_if.cta_tmask;
             end
 
-            if (decode_sched_if.valid && decode_sched_if.unlock && (dec_lid == LID)) begin
+            if (dec_hit && decode_sched_if.unlock) begin
+                stalled_n = 0;
+            end
+
+            if (csr_wr[QS].unlock && csr_wr_hit) begin
                 stalled_n = 0;
             end
 
@@ -296,6 +346,13 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
                 stalled_n = 1;
             end
 
+        `ifdef VX_SCHED_UNLOCK_ENABLE
+            // An execution unit releases a warp it wstall'd at decode.
+            if (unlock_hit) begin
+                stalled_n = 0;
+            end
+        `endif
+
             // Every redirect source stalls its warp from schedule until it resolves, so
             // no redirect writes a warp's PC on the cycle its advance lands.
             if (seq_valid && (seq_lid == LID)) begin
@@ -316,13 +373,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
                 pc_n = pc_n + from_fullPC(`VX_CFG_XLEN'(4));
             end
         `endif
-        `endif
-
-        `ifdef VX_CFG_EXT_RTU_ENABLE
-            // A wstall'd TRACE retires: resume the warp so it proceeds to WAIT.
-            if (rtu_unlock_valid[QS] && (rtu_lid[QS] == LID)) begin
-                stalled_n = 1'b0;
-            end
         `endif
         end
 
@@ -345,9 +395,12 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 
         always @(posedge `GATED_CLK(clk, csr_clk)) begin
             if (reset) begin
-                mscratch_r[l] <= '0;
-                mepc_r[l]     <= '0;
-                mcause_r[l]   <= '0;
+                mscratch_r[l]     <= '0;
+                mstatus_mie_r[l]  <= 1'b0;
+                mstatus_mpie_r[l] <= 1'b0;
+                mstatus_fs_r[l]   <= FS_RESET;
+                mepc_r[l]         <= '0;
+                mcause_r[l]       <= '0;
             end else begin
                 // spawned warps inherit the spawning warp's mscratch
                 if (sched_if.wspawn_apply && sched_if.wspawn_wmask[l]
@@ -358,23 +411,38 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
                 if (sched_if.cta_fire && (sched_if.cta_lid == LID)) begin
                     mscratch_r[l] <= sched_if.cta_param;
                 end
-                if (csr_wr[QS].valid && (csr_wr_lid[QS] == LID)) begin
+                if (csr_wr[QS].valid && csr_wr_hit) begin
                     mscratch_r[l] <= csr_wr[QS].data;
                 end
 
-                if (csr_wr_lid[QS] == LID) begin
+                if (dec_hit && decode_sched_if.fs_dirty) begin
+                    mstatus_fs_r[l] <= 2'b11;
+                end
+
+                if (csr_wr_hit) begin
+                    if (csr_wr[QS].trap_valid[TRAP_CSR_MSTATUS]) begin
+                        mstatus_mie_r[l]  <= csr_wr[QS].trap_data[`VX_CSR_MSTATUS_MIE];
+                        mstatus_mpie_r[l] <= csr_wr[QS].trap_data[`VX_CSR_MSTATUS_MPIE];
+                        mstatus_fs_r[l]   <= csr_wr[QS].trap_data[`VX_CSR_MSTATUS_FS +: 2] & FS_WMASK;
+                    end
                     if (csr_wr[QS].trap_valid[TRAP_CSR_MEPC]) begin
-                        mepc_r[l] <= csr_wr[QS].trap_data;
+                        mepc_r[l] <= csr_wr[QS].trap_data[`VX_CFG_XLEN-1:MEPC_LSB];
                     end
                     if (csr_wr[QS].trap_valid[TRAP_CSR_MCAUSE]) begin
                         mcause_r[l] <= TRAP_CAUSE_BITS'(csr_wr[QS].trap_data);
                     end
                 end
 
-                // Hardware trap entry (ECALL/EBREAK) wins a same-cycle software write.
+                // Hardware trap entry and return win a same-cycle software write.
                 if (br_hit && branch[QA].is_trap) begin
-                    mepc_r[l]   <= to_fullPC(branch[QA].dest);
+                    mstatus_mie_r[l]  <= 1'b0;
+                    mstatus_mpie_r[l] <= mstatus_mie_r[l];
+                    mepc_r[l]   <= (`VX_CFG_XLEN-MEPC_LSB)'(to_fullPC(branch[QA].dest) >> MEPC_LSB);
                     mcause_r[l] <= branch[QA].trap_cause;
+                end
+                if (br_hit && branch[QA].is_mret) begin
+                    mstatus_mie_r[l]  <= mstatus_mpie_r[l];
+                    mstatus_mpie_r[l] <= 1'b1;
                 end
             end
         end
@@ -435,16 +503,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             `UNUSED_PIN (alm_full),
             `UNUSED_PIN (size)
         );
-
-    `ifdef DBG_TRACE_PIPELINE
-        always @(posedge clk) begin
-            if (active_n != active_r
-             || (active_r && (stalled_n != stalled_r || tmask_n != tmask_r))) begin
-                `TRACE(1, ("%t: %s warp-state: wid=%0d, active=%b, stalled=%b, tmask=%b\n",
-                    $time, INSTANCE_ID, wfs_to_wid(LID, slice_id), active_n, stalled_n, tmask_n))
-            end
-        end
-    `endif
     end
 
     // the slice's lowest ready warp
@@ -478,10 +536,9 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
                   : (warp_pcs[sched_if.cta_lid] - from_fullPC(`VX_CFG_XLEN'(20)));
 
     for (genvar q = 0; q < NPA; ++q) begin : g_br_pc
-        // ECALL/EBREAK: the trap vector (mtvec[1:0] = MODE field; mask off to get base address).
-        // MRET/SRET/URET: the saved PC in mepc.
-        assign br_pc[q] = branch[q].is_trap ? from_fullPC(mtvec_r & ~`VX_CFG_XLEN'(3))
-                        : branch[q].is_mret ? from_fullPC(mepc_r[br_lid[q]])
+        // A trap: the trap vector (mtvec, direct mode). MRET/SRET/URET: the saved PC in mepc.
+        assign br_pc[q] = branch[q].is_trap ? from_fullPC(sched_if.mtvec)
+                        : branch[q].is_mret ? from_fullPC(mepc[br_lid[q]])
                         : branch[q].dest;
     end
 
@@ -537,30 +594,12 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         );
 
         assign csr_rd[q].thread_mask = thread_masks[csr_rd_lid[q]];
-        assign csr_rd[q].mscratch    = mscratch_r[csr_rd_lid[q]];
-        assign csr_rd[q].mstatus     = mstatus_r;
-        assign csr_rd[q].mtvec       = mtvec_r;
-        assign csr_rd[q].mepc        = mepc_r[csr_rd_lid[q]];
-        assign csr_rd[q].mcause      = `VX_CFG_XLEN'(mcause_r[csr_rd_lid[q]]);
+        assign csr_rd[q].mscratch    = mscratch[csr_rd_lid[q]];
+        assign csr_rd[q].mstatus     = mstatus[csr_rd_lid[q]];
+        assign csr_rd[q].mepc        = mepc[csr_rd_lid[q]];
+        assign csr_rd[q].mcause      = `VX_CFG_XLEN'(mcause[csr_rd_lid[q]]);
 
-        assign dvstack_mscratch[q]   = mscratch_r[wid_to_wfs(dvstack_wid[q])];
-    end
-
-    // Core-wide trap CSRs, written by a software write from any SFU port.
-    always @(posedge clk) begin
-        if (reset) begin
-            mstatus_r <= '0;
-            mtvec_r   <= '0;
-        end else begin
-            for (int q = 0; q < NPS; ++q) begin
-                if (csr_wr[q].trap_valid[TRAP_CSR_MSTATUS]) begin
-                    mstatus_r <= csr_wr[q].trap_data;
-                end
-                if (csr_wr[q].trap_valid[TRAP_CSR_MTVEC]) begin
-                    mtvec_r <= csr_wr[q].trap_data;
-                end
-            end
-        end
+        assign dvstack_mscratch[q]   = mscratch[wid_to_wfs(dvstack_wid[q])];
     end
 
     wire [NCTA_WIDTH-1:0] cand_cta_id = port_cta_id[32'(cand_lid) % NPS];
@@ -584,9 +623,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
 `else
     assign sched_uuid = '0;
     `UNUSED_VAR (core_id)
-`ifndef DBG_TRACE_PIPELINE
-    `UNUSED_VAR (slice_id)
-`endif
 `endif
 
     VX_elastic_buffer #(

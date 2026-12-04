@@ -107,14 +107,18 @@ module VX_fifo_queue #(
         end
 
         // OUT_REG=0: the head is ram[rd_ptr_r]. Read combinationally, except at
-        //   block-RAM size, where the RAM registers rd_ptr_r's next value itself
+        //   block-RAM (ASIC: SRAM-macro) size, where the RAM registers rd_ptr_r's next value itself
         //   (registered-address form) and so reads the same word on every cycle.
         // OUT_REG=1: synchronous BRAM. rd_ptr_r already leads the head by one, so
         //   present the look-ahead address (rd_ptr_n, the next read pointer): the
         //   registered read then returns ram[rd_ptr_r] on the same cycle the async
         //   read would have, making the output bit-identical while letting Vivado
         //   infer native BRAM.
+`ifdef ASIC
+        localparam RAM_OUT_REG = (OUT_REG != 0) || `ASIC_SRAM(DEPTH, DATAW);
+`else
         localparam RAM_OUT_REG = (OUT_REG != 0) || (LUTRAM == 0 && `FORCE_BRAM(DEPTH, DATAW));
+`endif
         wire [ADDRW-1:0] rd_addr;
         if (OUT_REG != 0) begin : g_rd_lookahead
             assign rd_addr = rd_ptr_n;

@@ -16,8 +16,8 @@ using namespace vortex;
 
 L2Tlb::L2Tlb(const SimContext& ctx, const char* name, uint32_t num_clients)
   : SimObject(ctx, name)
-  , ReqIn(num_clients, this)
-  , RspOut(num_clients, this)
+  , ReqIn(this, num_clients, 2)
+  , RspOut(this, num_clients)
   , PtwReqOut(this)
   , PtwRspIn(this)
   , num_clients_(num_clients)
@@ -42,6 +42,7 @@ void L2Tlb::on_reset() {
   pipe_ = {};
   rsp_q_ = {};
   rr_client_ = 0;
+  rr_walk_ = 0;
 }
 
 bool L2Tlb::busy() const {
@@ -56,7 +57,7 @@ bool L2Tlb::busy() const {
   return false;
 }
 
-bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint8_t* flags, uint8_t* level) {
+bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint16_t* flags, uint8_t* level) {
   // Megapage side array first (one entry covers the whole range).
   {
     auto res = mega_.lookup(vpn);
@@ -80,7 +81,7 @@ bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint8_t* flags, uint8_t* level) 
   return false;
 }
 
-void L2Tlb::fill(uint64_t vpn, uint64_t ppn, uint8_t flags, uint8_t level) {
+void L2Tlb::fill(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) {
   if (level != 0) {
     mega_.fill(vpn, ppn, flags, level);
     return;
@@ -126,7 +127,7 @@ void L2Tlb::on_tick() {
     const TlbRsp& rsp = PtwRspIn.peek();
     uint32_t id = rsp.slot;
     // Dropping a fill would strand every L1 miss station attached to it.
-    __assert(id < mshr_.size() && mshr_[id].valid,
+    VX_ASSERT(id < mshr_.size() && mshr_[id].valid,
              "walker fill does not match an outstanding entry");
     if (!rsp.fault) {
       fill(mshr_[id].vpn, rsp.ppn, rsp.flags, rsp.level);
@@ -165,7 +166,8 @@ void L2Tlb::on_tick() {
       return;
     }
     uint64_t ppn;
-    uint8_t flags, level;
+    uint16_t flags;
+    uint8_t level;
     if (lookup(req.vpn, &ppn, &flags, &level)) {
       ++perf_.hits;
       TlbRsp out;
@@ -207,8 +209,10 @@ void L2Tlb::on_tick() {
     }
   }
 
-  // 4) Issue one pending walk request.
-  for (size_t i = 0; i < mshr_.size(); ++i) {
+  // 4) Issue one pending walk request, round-robin from the entry after the
+  // last issued one so a pending entry cannot be passed over indefinitely.
+  for (size_t n = 0; n < mshr_.size(); ++n) {
+    size_t i = (rr_walk_ + n) % mshr_.size();
     auto& e = mshr_[i];
     if (!e.valid || e.issued) {
       continue;
@@ -225,6 +229,7 @@ void L2Tlb::on_tick() {
     PtwReqOut.send(walk, 1);
     DT(4, this->name() << " walk-req: " << walk);
     e.issued = true;
+    rr_walk_ = uint32_t((i + 1) % mshr_.size());
     break;
   }
 

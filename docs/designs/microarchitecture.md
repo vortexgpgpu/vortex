@@ -74,6 +74,12 @@ Vortex has a 6-stage pipeline:
     - Handle Control Status Registers (CSRs) operations
   - TCU Unit
     - Handle warp matrix multiply accumulate operations
+  - Packet contiguity: an instruction is dispatched as one packet per SIMD
+    slice or pass (`sop` through `eop`). Each execution unit's dispatch port
+    receives an instruction's packets back to back and in order, with no other
+    instruction's packets between them; operand collection and lane dispatch
+    guarantee it, and a simulation assertion at lane dispatch's outputs checks
+    it. A unit may therefore keep one open instruction per block.
 - **Commit**
   - Write result back to the register file and update the Scoreboard.
   - One writeback beat per issue slice per cycle, granted by fixed priority:

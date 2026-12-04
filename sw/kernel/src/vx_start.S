@@ -90,7 +90,10 @@ __vx_cta_entry:
 #endif
 #ifdef NEED_GP
   # set global pointer register
+  .option push
+  .option norelax
   la    gp, __global_pointer
+  .option pop
 #endif
   # set stack pointer register
   LOAD_IMMEDIATE64(sp, VX_MEM_STACK_BASE_ADDR)
@@ -110,12 +113,20 @@ __vx_cta_entry:
   mul   t0, t0, t1
   la    tp, _end
   add   tp, tp, t0
-  # initialize TLS for all warps
+  # initialize TLS for all warps; an image without thread-locals has none to
+  # copy or clear, and every launch starts here on cold caches
+  beqz  t1, 1f
   call  __init_tls
+1:
 #endif
 #ifdef NEED_INITFINI
-  # run global initialization functions
+  # run global initialization functions, if the image has any (the preinit
+  # and init arrays are adjacent, so the two ends meet when both are empty)
+  la    t0, __preinit_array_start
+  la    t1, __init_array_end
+  beq   t0, t1, 2f
   call  __libc_init_array
+2:
 #endif
   # Per-CTA dispatch window: the scheduler re-enters here for each new CTA on
   # this warp slot by rewinding PC over this exact 5-instruction (20-byte)
@@ -156,7 +167,10 @@ __vx_cta_entry:
   .insn r RISCV_CUSTOM0, 0, 0, x0, t0, x0  # tmc t0
 
 #ifdef NEED_TLS
-  # initialize TLS for all warps
+  # initialize TLS for all warps, if the image has thread-locals
+  lui   t1, %hi(__tls_block_size)
+  addi  t1, t1, %lo(__tls_block_size)
+  beqz  t1, 3f
   csrr  t0, VX_CSR_NUM_WARPS  # get num warps
   la    t1, init_tls_all
   .insn r RISCV_CUSTOM0, 1, 0, x0, t0, t1  # wspawn t0, t1
@@ -165,6 +179,7 @@ __vx_cta_entry:
   call  __init_tls
   li    t0, 1
   .insn r RISCV_CUSTOM0, 0, 0, x0, t0, x0  # tmc t0
+3:
 #endif
 
 

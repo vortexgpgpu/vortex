@@ -41,7 +41,11 @@ Four backends implement the same port list. Two are native Vortex RTL and are
 the subject of this document: `VX_fpu_std` (soft RTL) and `VX_fpu_dsp` (soft
 RTL plus FPGA DSP blocks and vendor IP). The other two are
 `VX_fpu_dpi`, a C soft-float model for simulation, and `VX_fpu_fpnew`, the
-third-party CVFPU library.
+third-party CVFPU library. `VX_fpu_dpi` calls its DPI models
+([`dpi_float.cpp`](../../hw/dpi/dpi_float.cpp)) from combinational blocks, each
+enabled by its sub-unit's fire and by the FPU's reset being low, so a random
+initial register value at the first settle cannot call a model for an
+operation nobody issued.
 
 ---
 
@@ -56,7 +60,7 @@ wide (the SIMD width).
 | `VX_lane_dispatch` | maps issue slots onto FPU blocks and SIMD lanes onto FPU lanes; an instruction wider than the lane count is split into packets |
 | tag store (`VX_index_buffer`, `VX_CFG_FPU_QUEUE_SIZE`) | holds the instruction header while the operands are in the backend; bounds the operations in flight |
 | rounding-mode resolve | a request with `frm = DYN` takes the issuing warp's rounding mode from `fcsr`; `MISC` operations reuse the `frm` field as a sub-operation and are left alone |
-| flag accumulation | flags are OR-ed across the packets of one instruction and written to the warp's `fcsr` on the last packet, through a registered `VX_fpu_csr_if` |
+| flag write | each packet's flags are OR-ed into the warp's `fcsr` as the packet returns, through a registered `VX_fpu_csr_if`; packets of different instructions can complete interleaved, so a per-block accumulator would hand one warp's flags to another |
 | `VX_lane_gather` | reassembles the blocks onto the commit interface |
 
 The header carries the decoded writeback bit through the tag store rather
@@ -132,10 +136,12 @@ build elaborates the F32-only RTL and carries **no** 64-bit datapath.
 
 The active format is selected **per instruction from `dst_fmt`**, never from
 the operand width. A single-precision value in a 64-bit lane is NaN-boxed —
-upper 32 bits all ones. Every unit boxes its F32 results on the way out. The
-arithmetic cores read the low 32 bits of an F32 operand; the
-non-computational unit additionally checks the box and treats an unboxed F32
-operand as the canonical quiet NaN, as the specification requires.
+upper 32 bits all ones. Every unit boxes its F32 results on the way out. Every
+unit also checks the box of an F32 operand and treats an unboxed one as the
+canonical quiet NaN, as the specification requires: the conversion and
+non-computational units in place, the FMA and div/sqrt inputs of the STD and
+DSP backends through `fp_unbox_s`/`fp_unbox_fmt` in `VX_fpu_pkg`, and the
+FPnew wrapper in front of the PULP divider, which ignores the box.
 
 **Double precision requires `XLEN = 64`.** Operand lanes are `XLEN` wide, so
 there is no place to carry a 64-bit value on a 32-bit build;
@@ -229,7 +235,7 @@ counted from the last batch:
 | `L + 1` | the response arbiter's registered output, read by the commit arbiter or the lane gather |
 
 Every core ends in a zero-latency skid register (`VX_bypass_buffer`; the
-serializer's `OUT_SKID`). A result passes it in the cycle the core produces
+serializer's `OUT_BUF` bypass code, `` `OUT_BUF_BYPASS ``). A result passes it in the cycle the core produces
 it, so the register costs no latency; with the default tag store of two
 entries (§10) every cycle of latency is a cycle of FPU throughput. It stays
 because its ready is registered, and that ready drives the core's clock

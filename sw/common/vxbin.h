@@ -1,0 +1,180 @@
+// Copyright © 2019-2023
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#pragma once
+
+// .vxbin device image, as sw/kernel/scripts/vxbin.py writes it:
+//
+//   ['VXBIN\0'][version : u16][min_vma : u64][max_vma : u64]
+//   [bin : initialized bytes, loaded at min_vma; bss runs on to max_vma]
+//   [VXLAYOUT trailer]                                         optional
+//     [relocs : N x u32 image offset][N : u32][tls_size : u32]
+//     [align : u32][flags : u32]['VXLAYOUT']
+//   [VXSYMTAB trailer]                                         optional
+//     [names][N x {name_off : u32, name_len : u16, regs : u16, pc : u64}]
+//     regs: {Ru:4, Rx:6} in units of 4 registers; 0 = every register
+//     [N : u32]['VXSYMTAB']
+//
+// An image without a VXLAYOUT trailer, or whose flags do not mark it
+// relocatable, runs only at min_vma. An image without the magic carries the
+// earlier 16-byte header, [min_vma][max_vma]; the magic reads as a min_vma
+// above any max_vma there, so a loader of that format refuses this one.
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace vortex {
+
+struct VxImage {
+  struct Symbol {
+    std::string name;
+    uint64_t    pc;
+    uint16_t    regs;
+  };
+
+  uint64_t link_base = 0;
+  uint64_t mem_size = 0;
+  const uint8_t* bin = nullptr;
+  uint64_t bin_size = 0;
+  bool     relocatable = false;
+  uint32_t align = 64;
+  uint32_t reloc_word = 4;
+  // Each hart's TLS block lives at link_base + mem_size + hartid * tls_block_size.
+  uint32_t tls_block_size = 0;
+  // Image offsets of the reloc_word-sized words that hold link-time addresses.
+  std::vector<uint32_t> relocs;
+  std::vector<Symbol> symbols;
+};
+
+namespace vxbin_detail {
+template <typename T>
+inline T load(const uint8_t* p) {
+  T v;
+  std::memcpy(&v, p, sizeof(T));
+  return v;
+}
+} // namespace vxbin_detail
+
+inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
+  using vxbin_detail::load;
+  static const char kImageMagic[6]  = {'V','X','B','I','N','\0'};
+  static const char kSymtabMagic[8] = {'V','X','S','Y','M','T','A','B'};
+  static const char kLayoutMagic[8] = {'V','X','L','A','Y','O','U','T'};
+  constexpr uint16_t kVersion         = 1;
+  constexpr uint32_t kFlagRelocatable = 1u << 0;
+  constexpr uint32_t kFlagReloc64     = 1u << 1;
+
+  size_t header_size = 16;
+  if (size >= 8 && std::memcmp(bytes, kImageMagic, 6) == 0) {
+    if (load<uint16_t>(bytes + 6) != kVersion) {
+      return false;
+    }
+    header_size = 24;
+  }
+  if (size < header_size) {
+    return false;
+  }
+  *img = VxImage();
+  const uint64_t min_vma = load<uint64_t>(bytes + header_size - 16);
+  const uint64_t max_vma = load<uint64_t>(bytes + header_size - 8);
+  if (max_vma <= min_vma) {
+    return false;
+  }
+  img->link_base = min_vma;
+  img->mem_size  = max_vma - min_vma;
+
+  size_t end = size;
+
+  if (end >= header_size + 12 && std::memcmp(bytes + end - 8, kSymtabMagic, 8) == 0) {
+    const uint32_t n_syms = load<uint32_t>(bytes + end - 12);
+    const size_t entries_sz = size_t(n_syms) * 16;
+    if (end < header_size + 12 + entries_sz) {
+      return false;
+    }
+    const uint8_t* entries = bytes + end - 12 - entries_sz;
+    size_t names_sz = 0;
+    for (uint32_t i = 0; i < n_syms; ++i) {
+      const uint8_t* e = entries + size_t(i) * 16;
+      const size_t name_end = size_t(load<uint32_t>(e + 0)) + load<uint16_t>(e + 4);
+      if (name_end > names_sz) {
+        names_sz = name_end;
+      }
+    }
+    const size_t footer_sz = names_sz + entries_sz + 12;
+    if (footer_sz > end - header_size) {
+      return false;
+    }
+    end -= footer_sz;
+    const uint8_t* names = bytes + end;
+    for (uint32_t i = 0; i < n_syms; ++i) {
+      const uint8_t* e = entries + size_t(i) * 16;
+      img->symbols.push_back({
+        std::string(reinterpret_cast<const char*>(names + load<uint32_t>(e + 0)),
+                    load<uint16_t>(e + 4)),
+        load<uint64_t>(e + 8),
+        load<uint16_t>(e + 6)
+      });
+    }
+  }
+
+  if (end >= header_size + 24 && std::memcmp(bytes + end - 8, kLayoutMagic, 8) == 0) {
+    const uint32_t flags    = load<uint32_t>(bytes + end - 12);
+    const uint32_t align    = load<uint32_t>(bytes + end - 16);
+    const uint32_t tls_size = load<uint32_t>(bytes + end - 20);
+    const uint32_t n_relocs = load<uint32_t>(bytes + end - 24);
+    const size_t trailer_sz = 24 + size_t(n_relocs) * 4;
+    if (trailer_sz > end - header_size || align == 0 || (align & (align - 1)) != 0) {
+      return false;
+    }
+    end -= trailer_sz;
+    img->relocatable    = (flags & kFlagRelocatable) != 0;
+    img->reloc_word     = (flags & kFlagReloc64) ? 8 : 4;
+    img->align          = align;
+    img->tls_block_size = tls_size;
+    img->relocs.resize(n_relocs);
+    if (n_relocs != 0) {
+      std::memcpy(img->relocs.data(), bytes + end, size_t(n_relocs) * 4);
+    }
+  }
+
+  img->bin      = bytes + header_size;
+  img->bin_size = end - header_size;
+  if (img->bin_size > img->mem_size) {
+    return false;
+  }
+  for (auto off : img->relocs) {
+    if (uint64_t(off) + img->reloc_word > img->bin_size) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Rebases a copy of img.bin for an image placed at `base`.
+inline void relocate_vx_image(const VxImage& img, uint64_t base, uint8_t* bin) {
+  const uint64_t delta = base - img.link_base;
+  for (auto off : img.relocs) {
+    if (img.reloc_word == 8) {
+      const uint64_t v = vxbin_detail::load<uint64_t>(bin + off) + delta;
+      std::memcpy(bin + off, &v, 8);
+    } else {
+      const uint32_t v = vxbin_detail::load<uint32_t>(bin + off) + uint32_t(delta);
+      std::memcpy(bin + off, &v, 4);
+    }
+  }
+}
+
+} // namespace vortex

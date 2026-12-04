@@ -13,7 +13,7 @@
 
 `include "VX_fpu_define.vh"
 
-// One FPU block: the FP datapath with its tag store and fflags accumulation.
+// One FPU block: the FP datapath with its tag store and fflags writes.
 module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_LANES  = 1,
@@ -28,8 +28,10 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     VX_result_if.master     result_if,
     VX_fpu_csr_if.master    fpu_csr_if
 );
+
+    typedef result_if.header_t header_t;
+
     `UNUSED_SPARAM (INSTANCE_ID)
-    localparam PID_BITS   = `CLOG2(`VX_CFG_NUM_THREADS / NUM_LANES);
     localparam TAG_WIDTH  = `LOG2UP(`VX_CFG_FPU_QUEUE_SIZE);
 
     wire fpu_req_valid, fpu_req_ready;
@@ -38,7 +40,7 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     fflags_t fpu_rsp_fflags;
     wire fpu_rsp_has_fflags;
 
-    fpu_header_t fpu_hdr, fpu_hdr_wb, fpu_hdr_store;
+    header_t fpu_hdr, fpu_hdr_wb, fpu_hdr_store;
 
     // Carry the decoded wb through the tag store: FPU compares may target
     // integer x0 (e.g. feq.s x0, ...), which decode does not reserve in the
@@ -64,7 +66,7 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire fpu_rsp_fire = fpu_rsp_valid && fpu_rsp_ready;
 
     VX_index_buffer #(
-        .DATAW  ($bits(fpu_header_t)),
+        .DATAW  ($bits(header_t)),
         .SIZE   (`VX_CFG_FPU_QUEUE_SIZE)
     ) tag_store (
         .clk          (clk),
@@ -81,7 +83,7 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     // resolve dynamic FRM from CSR
     wire [INST_FRM_BITS-1:0] fpu_req_frm;
-    `ASSIGN_BLOCKED_WID (fpu_csr_if.read_wid, execute_if.data.header.wid, block_idx, `VX_CFG_NUM_FPU_BLOCKS)
+    assign fpu_csr_if.read_wid = blocked_wid(execute_if.data.header.wid, NW_WIDTH'(block_idx), `VX_CFG_NUM_FPU_BLOCKS);
     if (`VX_CFG_NUM_FPU_BLOCKS == 1) begin : g_block_idx_unused
         `UNUSED_VAR (block_idx)
     end
@@ -219,27 +221,13 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
 `endif
 
-    // handle CSR update
-    fflags_t fpu_rsp_fflags_q;
-
-    if (PID_BITS != 0) begin : g_fflags_pid
-        fflags_t fpu_rsp_fflags_r;
-        always @(posedge clk) begin
-            if (reset) begin
-                fpu_rsp_fflags_r <= '0;
-            end else if (fpu_rsp_fire) begin
-                fpu_rsp_fflags_r <= fpu_hdr.eop ? '0 : (fpu_rsp_fflags_r | fpu_rsp_fflags);
-            end
-        end
-        assign fpu_rsp_fflags_q = fpu_rsp_fflags_r | fpu_rsp_fflags;
-    end else begin : g_fflags_no_pid
-        assign fpu_rsp_fflags_q = fpu_rsp_fflags;
-    end
-
+    // handle CSR update: fflags accrue in the CSR, so each lane packet writes
+    // its own flags as it returns, in whatever order the packets of different
+    // instructions complete.
     VX_fpu_csr_if fpu_csr_tmp_if();
-    assign fpu_csr_tmp_if.write_enable = fpu_rsp_fire && fpu_hdr.eop && fpu_rsp_has_fflags;
-    `ASSIGN_BLOCKED_WID (fpu_csr_tmp_if.write_wid, fpu_hdr.wid, block_idx, `VX_CFG_NUM_FPU_BLOCKS)
-    assign fpu_csr_tmp_if.write_fflags = fpu_rsp_fflags_q;
+    assign fpu_csr_tmp_if.write_enable = fpu_rsp_fire && fpu_rsp_has_fflags;
+    assign fpu_csr_tmp_if.write_wid = blocked_wid(fpu_hdr.wid, NW_WIDTH'(block_idx), `VX_CFG_NUM_FPU_BLOCKS);
+    assign fpu_csr_tmp_if.write_fflags = fpu_rsp_fflags;
 
      VX_pipe_register #(
         .DATAW  (1 + NW_WIDTH + $bits(fflags_t)),
@@ -255,7 +243,7 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // send response
 
     VX_elastic_buffer #(
-        .DATAW ($bits(fpu_header_t) + (NUM_LANES * `VX_CFG_XLEN)),
+        .DATAW ($bits(header_t) + (NUM_LANES * `VX_CFG_XLEN)),
         .SIZE  (0)
     ) rsp_buf (
         .clk       (clk),

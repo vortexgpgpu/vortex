@@ -125,27 +125,27 @@
 
   <text x="1130" y="158" class="ts">kind — the args discriminant, tapped from</text>
   <text x="1130" y="174" class="ts">the payload so an arb routes without unpacking</text>
-  <text x="1130" y="196" class="ts">eop — always 1 today: every launch is ONE beat</text>
-  <text x="1130" y="212" class="ts">(a fragment carries its stamps in the header)</text>
+  <text x="1130" y="196" class="ts">eop — last beat: a compute cluster&#8217;s last member,</text>
+  <text x="1130" y="212" class="ts">or a fragment&#8217;s payload beat after its header</text>
   <text x="1130" y="234" class="ts">dest — global core index, FRAGMENT only. Each</text>
   <text x="1130" y="250" class="ts">level consumes its slice, LSB first: core-in-socket,</text>
   <text x="1130" y="266" class="ts">socket-in-cluster, then cluster.</text>
 
   <!-- kmu_req_t -->
   <rect x="762" y="312" width="712" height="292" rx="8" class="box"/>
-  <text x="776" y="334" class="th">kmu_req_t — a common envelope plus a tagged union</text>
-  <text x="776" y="354" class="ts">Compute and fragment carry different argument records, so the union pins to the compute side (the wider variant at every NT ≤ 16).</text>
+  <text x="776" y="334" class="th">kmu_req_t — every launch is a CTA</text>
+  <text x="776" y="354" class="ts">A fragment wave is a degenerate one-warp CTA its producer encodes; its lane words follow in a payload beat.</text>
 
   <rect x="776" y="368" width="326" height="118" rx="5" class="kmu"/>
-  <text x="788" y="388" class="cmb">logic               kind</text>
+  <text x="788" y="388" class="cmb">logic               has_lane_payload</text>
   <text x="788" y="406" class="cmb">logic [PC_BITS-1:0] PC, entry</text>
   <text x="788" y="424" class="cmb">logic [...]         param</text>
   <text x="788" y="442" class="cmb">logic [7:0]         ctx_id</text>
   <text x="788" y="460" class="cmb">logic [...]         aligned_lmem_size</text>
-  <text x="788" y="478" class="cmb">kmu_args_t          args</text>
+  <text x="788" y="478" class="cmb">kmu_compute_args_t  args</text>
 
   <rect x="1128" y="368" width="330" height="118" rx="5" class="arb"/>
-  <text x="1140" y="388" class="th">args.compute — kmu_compute_args_t</text>
+  <text x="1140" y="388" class="th">args — kmu_compute_args_t</text>
   <text x="1140" y="406" class="cm">grid_dim[3], block_idx[3]</text>
   <text x="1140" y="424" class="cm">block_dim[3], block_size</text>
   <text x="1140" y="442" class="cm">warp_step[3]</text>
@@ -153,10 +153,10 @@
   <text x="1140" y="478" class="tt">a GPGPU kernel, or a geometry stage</text>
 
   <rect x="1128" y="498" width="330" height="92" rx="5" class="gfx"/>
-  <text x="1140" y="518" class="th">args.fragment — kmu_fragment_args_t</text>
-  <text x="1140" y="536" class="cm">stamps[NUM_THREADS], count</text>
-  <text x="1140" y="556" class="ts">A fragment is not a CTA: no grid, no cluster,</text>
-  <text x="1140" y="572" class="ts">no thread-index stride. It reuses those bits.</text>
+  <text x="1140" y="518" class="th">payload beat (KMU_LANE_PAYLOAD_ENABLE)</text>
+  <text x="1140" y="536" class="cm">lane_words[NUM_THREADS]</text>
+  <text x="1140" y="556" class="ts">replace the lanes&#8217; thread indices; a fragment</text>
+  <text x="1140" y="572" class="ts">wave sends its stamps, 4 lanes per quad.</text>
 
   <rect x="776" y="498" width="326" height="92" rx="5" class="box"/>
   <text x="788" y="518" class="th">Why cluster_size, not cluster_dim[3]</text>
@@ -167,7 +167,7 @@
 
   <!-- routing -->
   <rect x="762" y="620" width="712" height="170" rx="8" class="box"/>
-  <text x="776" y="642" class="th">Fan-out picks the output by `kind` — and the difference is architectural</text>
+  <text x="776" y="642" class="th">Fan-out picks the output by the `kind` sideband — and the difference is architectural</text>
 
   <rect x="776" y="656" width="326" height="118" rx="5" class="arb"/>
   <text x="788" y="676" class="th">COMPUTE — a message is one CLUSTER</text>

@@ -1,0 +1,34 @@
+{
+  "dxa": {
+    "clock_mhz": 1000,
+    "config_hash": "036e6dfa73e15d7d",
+    "configs": "",
+    "dut": "dxa",
+    "result": {
+      "build_time_s": 15,
+      "cells": 85182,
+      "endpoints": 11408,
+      "env": {
+        "beacon": "beacon 134d03b9e",
+        "circt": "CIRCT 90c5fd313",
+        "pdk": "asap7",
+        "xlen": 32
+      },
+      "ff": 25280,
+      "fmax_mhz": 977.5,
+      "macros": 0,
+      "max_stages": 33,
+      "overhead_ps": 231,
+      "period_ps": 1023,
+      "stage_ps": 24,
+      "tied_bits": 1,
+      "tied_ports": [
+        {
+          "bits": 1,
+          "port": "dxa_core.smem_bus_if_0_rsp_valid",
+          "width": 1
+        }
+      ]
+    }
+  }
+}

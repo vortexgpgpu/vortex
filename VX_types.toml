@@ -18,13 +18,16 @@ VX_ISA_IMPL_ID   = 0
 # into them.
 [memmap]
 VX_MEM_USER_BASE_ADDR       = "expr: 0x0000000000010000 if ($XLEN == 64) else 0x00010000"
-VX_MEM_STACK_LOG2_SIZE      = 13
-# The stack window's top is aligned to max(256 KB, NUM_THREADS stacks): the
-# 256 KB-aligned top, rounded down to a whole group of NUM_THREADS stacks. The
+# 16 KiB per thread: a kernel's deepest call chain (register spills across an
+# unrolled loop of calls into the SW sampler) can need more than 8 KiB, and a
+# frame past its stack corrupts the neighbouring thread's.
+VX_MEM_STACK_LOG2_SIZE      = 14
+# The stack window's top is aligned to max(512 KB, NUM_THREADS stacks): the
+# 512 KB-aligned top, rounded down to a whole group of NUM_THREADS stacks. The
 # window then lies on whole groups and the stack interleave is a pure bit
 # permutation. The local memory window starts at the same address and runs to
 # the next such boundary, which bounds its capacity.
-stack_window_top            = "expr: 0x00000001FFFC0000 if ($XLEN == 64) else 0xFFFC0000"
+stack_window_top            = "expr: 0x00000001FFF80000 if ($XLEN == 64) else 0xFFF80000"
 VX_MEM_STACK_BASE_ADDR      = "expr: $stack_window_top - ($stack_window_top % ($VX_CFG_NUM_THREADS << $VX_MEM_STACK_LOG2_SIZE))"
 VX_MEM_LMEM_BASE_ADDR       = "expr: $VX_MEM_STACK_BASE_ADDR"
 VX_MEM_IO_BASE_ADDR         = "expr: 0x0000000000000040 if ($XLEN == 64) else 0x00000040"
@@ -75,6 +78,9 @@ VX_VM_PT_LEVEL       = "expr: 3 if ($XLEN == 64) else 2"
 VX_VM_PTE_SIZE       = "expr: 8 if ($XLEN == 64) else 4"
 VX_VM_PT_SIZE        = "expr: $VX_VM_PAGE_SIZE"
 VX_VM_PT_SIZE_LIMIT  = "expr: (1 << 25) if ($XLEN == 64) else (1 << 23)"
+# A leaf PTE with this RSW bit set is a null translation: the page is reserved
+# but unbound, so reads return 0 and writes are discarded (sparse residency).
+VX_VM_PTE_SPARSE_BIT = 8
 
 [dcr_base]
 VX_DCR_BASE_STATE_BEGIN = 0x000
@@ -82,10 +88,21 @@ VX_DCR_BASE_CACHE_FLUSH = 0x000
 VX_DCR_BASE_MPM_VALUE   = 0x001
 VX_DCR_BASE_STATE_END   = 0x002
 
-[cache_flush]
-# VX_DCR_BASE_CACHE_FLUSH write value: flush only the levels above the
-# last-level cache, which stays the point of coherence for the next kernel.
-VX_CACHE_FLUSH_L1_ONLY  = 0x10000
+# Fence operation: the cache work a memory fence or a cache flush owes, carried
+# by the CMD_CACHE_FLUSH header, the VX_DCR_BASE_CACHE_FLUSH write value and
+# every flush token. Device scope ends at the shared last-level cache, system
+# scope at memory.
+[fence_op]
+VX_FENCE_ACQ     = 0x1  # acquire: later reads see writes made visible at the scope
+VX_FENCE_REL     = 0x2  # release: earlier writes reach the scope's point of coherence
+VX_FENCE_SYS     = 0x4  # system scope
+VX_FENCE_IO      = 0x8  # also order the non-cacheable (IO) path
+VX_FENCE_OP_BITS = 4
+# CMD_CACHE_FLUSH carries its fence operation in the header flags, above the
+# flags every command shares. A cache flush, as a command and as the
+# VX_DCR_BASE_CACHE_FLUSH write value, is ACQ|REL at device scope or
+# ACQ|REL|SYS at system scope; any other value is illegal.
+VX_CP_FLUSH_OP_SHIFT = 2
 
 [dcr_mmu]
 VX_DCR_MMU_STATE_BEGIN  = 0x004
@@ -516,6 +533,7 @@ VX_RT_CB_TYPE_PROC          = 2
 
 [traps]
 # RISC-V M-mode synchronous trap causes. 0..15 are standard.
+VX_TRAP_CAUSE_ILLEGAL_INSTR    = 2
 VX_TRAP_CAUSE_BREAKPOINT       = 3
 VX_TRAP_CAUSE_ECALL_MMODE      = 11
 
@@ -528,6 +546,11 @@ VX_CSR_SATP = 0x180
 VX_CSR_PMPCFG0 = 0x3A0
 VX_CSR_PMPADDR0 = 0x3B0
 VX_CSR_MSTATUS = 0x300
+# mstatus field LSBs; MPP and FS are 2 bits wide
+VX_CSR_MSTATUS_MIE = 3
+VX_CSR_MSTATUS_MPIE = 7
+VX_CSR_MSTATUS_MPP = 11
+VX_CSR_MSTATUS_FS = 13
 VX_CSR_MISA = 0x301
 VX_CSR_MEDELEG = 0x302
 VX_CSR_MIDELEG = 0x303

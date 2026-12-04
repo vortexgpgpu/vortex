@@ -43,6 +43,7 @@ construct the pass does not handle: it reports the RAM and leaves it alone.
 
 import argparse
 import difflib
+import gc
 import os
 import re
 import shlex
@@ -71,6 +72,11 @@ class Unsupported(Exception):
 def force_bram(depth, width):
     # `FORCE_BRAM in VX_platform.vh
     return depth >= 64 and depth * width >= 2048
+
+
+def asic_sram(depth, width):
+    # `ASIC_SRAM in VX_platform.vh: on ASIC the placement hint does not count
+    return depth >= 32 and depth * width >= 2048
 
 
 def const_int(v):
@@ -165,15 +171,49 @@ class Edits:
         return out
 
 
+class _Lazy:
+    """A view of one of the design's indices that indexes the bodies on the
+    way to a key before looking it up."""
+
+    def __init__(self, design, data):
+        self.d = design
+        self.data = data
+
+    def get(self, key, default=None):
+        self.d.reach(key)
+        return self.data.get(key, default)
+
+    def __getitem__(self, key):
+        self.d.reach(key)
+        return self.data[key]
+
+    def __contains__(self, key):
+        self.d.reach(key)
+        return key in self.data
+
+
+class _IfaceUsers:
+    """interface instance path -> [(instance, port)], found on first use."""
+
+    def __init__(self, design):
+        self.d = design
+        self.cache = {}
+
+    def get(self, path, default=None):
+        if path not in self.cache:
+            self.cache[path] = self.d.users(path)
+        return self.cache[path] or default
+
+
 class Design:
     """An elaborated design and its indices."""
 
-    def __init__(self, args, files):
+    def __init__(self, args, files, analyze=True):
         self.dr = driver.Driver()
         self.dr.addStandardArgs()
         # no error limit: slang stops its driver analysis once the limit is reached
         cmd = ["slang", "--allow-use-before-declare", "--allow-hierarchical-const",
-               "--ignore-unknown-modules", "--disable-instance-caching", "--error-limit=0"] + args + files
+               "--ignore-unknown-modules", "--error-limit=0"] + args + files
         if not self.dr.parseCommandLine(shlex.join(cmd), driver.CommandLineOptions()):
             raise SystemExit("ram_fold: bad slang arguments")
         if not (self.dr.processOptions() and self.dr.parseAllSources()):
@@ -181,26 +221,48 @@ class Design:
         self.comp = self.dr.createCompilation()
         self.root = self.comp.getRoot()
         self.errors = self._errors()
-        self.am = analysis.AnalysisManager()
-        self.am.analyze(self.comp)
+        # the drivers the folds trace; a design only checked for errors needs none
+        self.am = None
+        if analyze:
+            self.am = analysis.AnalysisManager()
+            self.am.analyze(self.comp)
         self.srcs = Sources(self.dr.sourceManager)
-        self.parent = {}    # instance path -> parent instance
-        self.owner = {}     # value symbol path -> instance
-        self.by_path = {}   # value symbol path -> symbol
-        self.insts = {}     # instance path -> instance
+        # The indices hold what a walk of every instance would find, but are
+        # filled lazily: the walk stops at an instance slang shares a body with
+        # another (canonicalBody), as walking its own body makes slang elaborate
+        # a private copy of the whole subtree -- most of a GPU's instances -- and
+        # a lookup indexes only the bodies along its path.
+        self._parent = {}   # instance path -> parent instance
+        self._owner = {}    # value symbol path -> instance
+        self._by_path = {}  # value symbol path -> symbol
+        self._insts = {}    # instance path -> instance
+        self._arrayed = set()  # instances that are elements of an instance array
+        self._kids = {}     # instance path -> its child instances, in walk order
+        self._unindexed = {}   # instance path -> instance whose body is not indexed yet
+        self.parent = _Lazy(self, self._parent)
+        self.owner = _Lazy(self, self._owner)
+        self.by_path = _Lazy(self, self._by_path)
+        self.insts = _Lazy(self, self._insts)
+        self.arrayed = _Lazy(self, self._arrayed)
+        self.iface_users = _IfaceUsers(self)   # interface instance path -> [(instance, port)]
         self.iface_maps = {}
-        self.iface_users = {}   # interface instance path -> [(instance, port)]
-        self.rams = []
-        self.arrayed = set()   # instances that are elements of an instance array
         # A gated clock is the gate's input clock: every register on one keeps
         # its load enable, so it loads exactly when it would on the free clock.
+        # Both are filled with the body that holds them.
         self.gated_clk = {}    # net path driven by a VX_clockgate -> its clk_in expression
         self.clk_alias = {}    # net path -> right-hand side of `assign net = value;`
         for top in self.root.topInstances:
-            self.parent[top.hierarchicalPath] = None
-            self.insts[top.hierarchicalPath] = top
-            self._index(top.body, top)
-
+            self._parent[top.hierarchicalPath] = None
+            self._insts[top.hierarchicalPath] = top
+            self._index(top.body, top, True)
+        self.rams = []
+        self._ram_paths = {}
+        for top in self.root.topInstances:
+            for p in self._rams_under(top):
+                ram = self.insts.get(p)
+                if ram is None:
+                    raise SystemExit("ram_fold: internal error, no instance at %s" % p)
+                self.rams.append(ram)
 
     def _errors(self):
         de = pyslang.DiagnosticEngine(self.dr.sourceManager)
@@ -214,18 +276,15 @@ class Design:
                 errs.add(re.sub(r":\d+:\d+:", ":", cl.getString().split("\n")[0]))
         return errs
 
-    def _index(self, scope, inst):
+    def _index(self, scope, inst, walk):
+        """Index the members of one body; with walk, also the bodies below it
+        that slang elaborated as their own (not a shared one)."""
         for m in scope:
             k = m.kind
             if k == SK.Instance:
-                self.parent[m.hierarchicalPath] = inst
-                self.insts[m.hierarchicalPath] = m
-                self._ifaces(m)
-                if m.definition.name in RAM_MODULES:
-                    self.rams.append(m)
                 if m.definition.name == CLOCK_GATE:
                     self._index_clock_gate(m)
-                self._index(m.body, m)
+                self._add(m, inst, False, walk)
             elif k == SK.ContinuousAssign:
                 a = m.assignment
                 if a.kind == EK.Assignment and a.left.kind == EK.NamedValue:
@@ -233,12 +292,12 @@ class Design:
             elif k in (SK.GenerateBlock, SK.GenerateBlockArray):
                 if k == SK.GenerateBlock and m.isUninstantiated:
                     continue
-                self._index(m, inst)
+                self._index(m, inst, walk)
             elif k in (SK.Net, SK.Variable):
-                self.owner[m.hierarchicalPath] = inst
-                self.by_path[m.hierarchicalPath] = m
+                self._owner[m.hierarchicalPath] = inst
+                self._by_path[m.hierarchicalPath] = m
             elif k == SK.InstanceArray:
-                self._index_array(m, inst)
+                self._index_array(m, inst, walk)
 
     def _index_clock_gate(self, inst):
         conns = {c.port.name: c.expression for c in inst.portConnections if c.port.kind == SK.Port}
@@ -248,23 +307,90 @@ class Design:
         if out is not None and src is not None and out.kind == EK.NamedValue:
             self.gated_clk[out.symbol.hierarchicalPath] = src
 
-    def _ifaces(self, inst):
-        for p in inst.body.portList:
-            if p.kind == SK.InterfacePort:
-                c = inst.getPortConnection(p)
-                if c is not None and c.ifaceConn is not None and c.ifaceConn[0] is not None:
-                    self.iface_users.setdefault(c.ifaceConn[0].hierarchicalPath, []).append((inst, p))
-
-    def _index_array(self, arr, inst):
+    def _index_array(self, arr, inst, walk):
         for e in arr:
             if e.kind == SK.InstanceArray:
-                self._index_array(e, inst)
+                self._index_array(e, inst, walk)
             elif e.kind == SK.Instance:
-                self.parent[e.hierarchicalPath] = inst
-                self.insts[e.hierarchicalPath] = e
-                self.arrayed.add(e.hierarchicalPath)
-                self._ifaces(e)
-                self._index(e.body, e)
+                self._add(e, inst, True, walk)
+
+    def _add(self, m, inst, arrayed, walk):
+        p = m.hierarchicalPath
+        self._parent[p] = inst
+        self._insts[p] = m
+        if arrayed:
+            self._arrayed.add(p)
+        self._kids.setdefault(inst.hierarchicalPath, []).append(m)
+        if walk and m.canonicalBody is None:
+            self._index(m.body, m, True)
+        else:
+            self._unindexed[p] = m
+
+    def _open(self, p):
+        """Index the body of the instance at p (not the bodies below it)."""
+        m = self._unindexed.pop(p)
+        self._index(m.body, m, False)
+
+    def reach(self, path):
+        """Index the bodies on the way to path, outermost first."""
+        while path not in self._insts and path not in self._by_path:
+            for i in range(len(path) - 1, 0, -1):
+                if path[i] in ".[" and path[:i] in self._unindexed:
+                    self._open(path[:i])
+                    break
+            else:
+                return
+
+    def kids(self, inst):
+        p = inst.hierarchicalPath
+        if p in self._unindexed:
+            self._open(p)
+        return self._kids.get(p, [])
+
+    def _rams_under(self, inst):
+        """Paths of the RAM instances below inst, in walk order (preorder). A
+        body slang shares has the RAMs of the body it shares, at its own paths."""
+        p = inst.hierarchicalPath
+        if p in self._ram_paths:
+            return self._ram_paths[p]
+        cb = inst.canonicalBody if p in self._unindexed and not inst.isInterface else None
+        ci = cb.parentInstance if cb is not None else None
+        if ci is not None and ci.hierarchicalPath != p:
+            cp = ci.hierarchicalPath
+            res = [p + q[len(cp):] for q in self._rams_under(ci)]
+        else:
+            res = []
+            for m in self.kids(inst):
+                if m.definition.name in RAM_MODULES:
+                    res.append(m.hierarchicalPath)
+                res += self._rams_under(m)
+        self._ram_paths[p] = res
+        return res
+
+    def users(self, ipath):
+        """[(instance, port)] whose interface port connects the interface
+        instance at ipath, in walk order. Only an instance that connects it can
+        pass it further down, so the walk enters only those."""
+        self.reach(ipath)
+        decl = self._parent.get(ipath)
+        if decl is None:
+            return []
+        found = []
+
+        def walk(inst):
+            for m in self.kids(inst):
+                mine = False
+                for p in m.body.portList:
+                    if p.kind == SK.InterfacePort:
+                        c = m.getPortConnection(p)
+                        if c is not None and c.ifaceConn is not None and c.ifaceConn[0] is not None and \
+                                c.ifaceConn[0].hierarchicalPath == ipath:
+                            found.append((m, p))
+                            mine = True
+                if mine:
+                    walk(m)
+        walk(decl)
+        return found
 
     def param(self, inst, name):
         for p in inst.body.parameters:
@@ -342,6 +468,32 @@ def compatible(a, b):
         if x[0] == "idx" and x[1] is not None and y[1] is not None and x[1] != y[1]:
             return False
     return True
+
+
+def hierarchical(expr):
+    found = []
+
+    def visit(n):
+        if isinstance(n, ast.Expression) and n.kind == EK.HierarchicalValue:
+            found.append(n)
+        return ast.VisitAction.Advance
+
+    expr.visit(visit)
+    return bool(found)
+
+
+def width_of(srcs, exprs, concat=False):
+    """The width of exprs as twin text: $bits of their source, unless one names an
+    interface member, a hierarchical reference that Yosys's slang front end rejects
+    in $bits; that width is written as a literal, so a fold whose instances need
+    different literals in the shared text conflicts (Edits) and is not made."""
+    if any(hierarchical(e) for e in exprs):
+        ws = [e.type.bitstreamWidth if e.type is not None else 0 for e in exprs]
+        if not all(ws):
+            raise Unsupported("no fixed width for '%s'" % srcs.text(exprs[0].sourceRange))
+        return "%d" % sum(ws)
+    txt = ", ".join(srcs.text(e.sourceRange) for e in exprs)
+    return "$bits({%s})" % txt if concat else "$bits(%s)" % txt
 
 
 class Fold:
@@ -772,17 +924,16 @@ class Fold:
             stmt = stmt.parent
         fpath, ss, se = self.srcs.span(stmt.sourceRange)
         ind = self.srcs.indent(fpath, ss)
-        whole = self.srcs.text(lhs.sourceRange)
         tname = "%s_cat%d%s" % (sym.name, cs.syntax.sourceRange.start.offset, SFX)
         rtxt = self.nx_expr(rhs, (), tr)
         self.edits.add(("catw", fpath, se, tname), fpath, se, se,
-                       "\n%swire [$bits(%s)-1:0] %s = %s;" % (ind, whole, tname, rtxt))
+                       "\n%swire [%s-1:0] %s = %s;" % (ind, width_of(self.srcs, [lhs]), tname, rtxt))
         for i in mine:
-            later = [self.srcs.text(o.sourceRange) for o in ops[i + 1:]]
-            off = "$bits({%s})" % ", ".join(later) if later else "0"
+            later = ops[i + 1:]
+            off = width_of(self.srcs, later, concat=True) if later else "0"
             ltxt, _ = self.rename_root(ops[i], tr)
             self.edits.add(("cats", fpath, se, ltxt), fpath, se, se,
-                           "\n%sassign %s = %s[%s +: $bits(%s)];" % (ind, ltxt, tname, off, self.srcs.text(ops[i].sourceRange)))
+                           "\n%sassign %s = %s[%s +: %s];" % (ind, ltxt, tname, off, width_of(self.srcs, [ops[i]])))
         return True
 
     # ---- registers --------------------------------------------------------
@@ -905,9 +1056,8 @@ class Fold:
         stmt = child.syntax.parent
         fpath, ss, se = self.srcs.span(stmt.sourceRange)
         ind = self.srcs.indent(fpath, ss)
-        whole = self.srcs.text(lv.sourceRange)
         self.edits.add(("fwire", fpath, ss, fname), fpath, ss, ss,
-                       "wire [$bits(%s)-1:0] %s;\n%s" % (whole, fname, ind))
+                       "wire [%s-1:0] %s;\n%s" % (width_of(self.srcs, [lv]), fname, ind))
         self.connect(child, pname, fname)
         covered = False
         for i, op in enumerate(ops):
@@ -916,11 +1066,11 @@ class Fold:
                 continue
             if not compatible(p, path):
                 continue
-            later = [self.srcs.text(o.sourceRange) for o in ops[i + 1:]]
-            off = "$bits({%s})" % ", ".join(later) if later else "0"
+            later = ops[i + 1:]
+            off = width_of(self.srcs, later, concat=True) if later else "0"
             ltxt, _ = self.rename_root(op)
             self.edits.add(("fslice", fpath, se, ltxt), fpath, se, se,
-                           "\n%sassign %s = %s[%s +: $bits(%s)];" % (ind, ltxt, fname, off, self.srcs.text(op.sourceRange)))
+                           "\n%sassign %s = %s[%s +: %s];" % (ind, ltxt, fname, off, width_of(self.srcs, [op])))
             covered = True
         return covered
 
@@ -992,6 +1142,7 @@ def run(args):
     report = []
     edits = Edits()
     targets = {}
+    asic = any(a == "-DASIC" or a.startswith("-DASIC=") for a in args.slang)
     for ram in design.rams:
         try:
             d = const_int(design.param(ram, "SIZE"))
@@ -1001,7 +1152,11 @@ def run(args):
         except (KeyError, ValueError) as ex:
             report.append("skip %s: parameters (%s)" % (ram.hierarchicalPath, ex))
             continue
-        if oreg != 0 or not args.all and (lut != 0 or not force_bram(d, w)):
+        if asic:
+            block = asic_sram(d, w)
+        else:
+            block = lut == 0 and force_bram(d, w)
+        if oreg != 0 or not args.all and not block:
             continue
         targets[ram.hierarchicalPath] = (ram, d, w)
     # A fold edits the RAM's instantiation statement, which every instance of its
@@ -1067,11 +1222,16 @@ def main():
     diff = []
     if patched and not args.dry_run:
         originals = {p: design.srcs.bytes(p) for p in patched}
+        errors = design.errors
+        # A whole GPU's elaboration and analysis take tens of GB: the check
+        # elaborates the patched sources only once the first design is gone.
+        del design
+        gc.collect()
         for p, b in patched.items():
             with open(p, "wb") as f:
                 f.write(b)
-        new = Design(args.slang, args.files)
-        added = new.errors - design.errors
+        new = Design(args.slang, args.files, analyze=False)
+        added = new.errors - errors
         if added:
             for p, b in originals.items():
                 with open(p, "wb") as f:

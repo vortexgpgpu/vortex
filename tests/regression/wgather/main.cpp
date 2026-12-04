@@ -22,6 +22,7 @@ uint32_t threads_per_warp = 0; // 0 = use device default (num_threads)
 vx_device_h device      = nullptr;
 vx_buffer_h dst_buffer  = nullptr;
 vx_buffer_h tp_buffer   = nullptr;
+vx_buffer_h pm_buffer   = nullptr;
 vx_queue_h  queue       = nullptr;
 vx_module_h module_     = nullptr;
 vx_kernel_h kernel      = nullptr;
@@ -49,6 +50,7 @@ void cleanup() {
     if (device) {
         if (dst_buffer) vx_buffer_release(dst_buffer);
         if (tp_buffer)  vx_buffer_release(tp_buffer);
+        if (pm_buffer)  vx_buffer_release(pm_buffer);
         if (kernel)  vx_kernel_release(kernel);
         if (module_) vx_module_release(module_);
         if (queue)   vx_queue_release(queue);
@@ -111,6 +113,10 @@ int main(int argc, char* argv[]) {
     RT_CHECK(vx_buffer_create(device, tp_size, VX_MEM_WRITE, &tp_buffer));
     RT_CHECK(vx_buffer_address(tp_buffer, &kernel_arg.tp_addr));
 
+    uint32_t pm_size = num_threads_total * 3 * sizeof(uint32_t);
+    RT_CHECK(vx_buffer_create(device, pm_size, VX_MEM_WRITE, &pm_buffer));
+    RT_CHECK(vx_buffer_address(pm_buffer, &kernel_arg.pm_addr));
+
     RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
     RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
 
@@ -158,8 +164,19 @@ int main(int argc, char* argv[]) {
     vx_event_h read_ev1 = nullptr;
     RT_CHECK(vx_enqueue_read(queue, h_tp.data(), tp_buffer, 0, tp_size, 1, &read_ev0, &read_ev1));
 
+    // ---- Masked lanes (pm_buffer) ----
+    // Two gathers, source lanes 0 and 3, issued with only the upper half of each
+    // SIMD slice active. Every lane of an ALU packet holding an active lane (the
+    // lanes of an all-masked packet are unspecified): its source lane keeps
+    // 0xdead0000 + tid; any other lane holds u{(tid - src) & 3},
+    // u1 = 0x5000 + w*16 + 1, u2 = u1+1, u3 = u1+2.
+    std::vector<uint32_t> h_pm(num_threads_total * 3);
+    vx_event_h read_ev2 = nullptr;
+    RT_CHECK(vx_enqueue_read(queue, h_pm.data(), pm_buffer, 0, pm_size, 1, &read_ev1, &read_ev2));
+
     // wait for the last read to complete
-    RT_CHECK(vx_event_wait_value(read_ev1, 1, VX_TIMEOUT_INFINITE));
+    RT_CHECK(vx_event_wait_value(read_ev2, 1, VX_TIMEOUT_INFINITE));
+    vx_event_release(read_ev2);
     vx_event_release(read_ev1);
     vx_event_release(read_ev0);
     vx_event_release(launch_ev);
@@ -208,6 +225,35 @@ int main(int argc, char* argv[]) {
                 }
             }
         }
+    }
+
+    uint32_t pm_checked = 0;
+    for (uint32_t w = 0; w < num_warps; ++w) {
+        for (uint32_t tid = 0; tid < threads_per_warp; ++tid) {
+          if (h_pm[(w * threads_per_warp + tid) * 3 + 2] == 0)
+            continue;
+          ++pm_checked;
+          const uint32_t srcs[2] = {0, 3};
+          for (uint32_t k = 0; k < 2; ++k) {
+            uint32_t src = srcs[k];
+            uint32_t o = (tid - src) & 0x3u;
+            uint32_t expected = (o == 0) ? (0xdead0000u + tid) : (0x5000u + w * 16 + o);
+            uint32_t actual = h_pm[(w * threads_per_warp + tid) * 3 + k];
+            if (actual != expected) {
+              if (errors < 20) {
+                printf("*** masked-lane wgather error: warp=%u tid=%u src=%u"
+                       " expected=0x%x actual=0x%x\n",
+                       w, tid, src, expected, actual);
+              }
+              ++errors;
+            }
+          }
+        }
+    }
+
+    if (pm_checked == 0) {
+      printf("*** masked-lane wgather error: no ALU packet held an active lane\n");
+      ++errors;
     }
 
     cleanup();

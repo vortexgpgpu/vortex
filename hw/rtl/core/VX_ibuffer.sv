@@ -80,9 +80,6 @@ module VX_ibuffer import VX_gpu_pkg::*; #(
         decode_if.data.rs3,
         1'b1, // fu_lock
         1'b1  // fu_unlock
-    `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
-        , 1'b0 // issue_yield
-    `endif
     };
     assign decode_if.ready = seq_in_if.ready;
 

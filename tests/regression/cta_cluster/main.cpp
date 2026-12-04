@@ -74,12 +74,15 @@ static vx_buffer_h out_buffer = nullptr;
 static vx_buffer_h scale_buffer = nullptr;
 
 constexpr uint32_t kDescScale = 0;
+// A DXA multicast group spans at most 32 CTAs (its receiver mask is 32 bits).
+constexpr uint32_t kDxaMcastMaxCtas = 32;
 
 static void show_usage() {
     std::cout << "Usage: [-k kernel] [-g num_clusters] [-l K,G,L]... [-q skip_verify] [-h]\n"
               << "  -l K,G,L  one launch of G clusters of K CTAs with L bytes of shared\n"
               << "            memory each; repeat for back-to-back launches. Default: one\n"
-              << "            launch with K = warps per core and L = one memory block.\n";
+              << "            launch with K = warps per core (at most 32)\n"
+              << "            and L = one memory block.\n";
 }
 
 static launch_spec_t parse_launch_spec(const char* s) {
@@ -241,12 +244,11 @@ int main(int argc, char* argv[]) {
     RT_CHECK(vx_device_query(device, VX_CAPS_NUM_WARPS,   &num_warps));
 
     // Default: one launch where one cluster fills one core (= num_warps
-    // single-warp CTAs). The cta_dispatcher rounds each CTA's LMEM up to
-    // VX_CFG_MEM_BLOCK_SIZE so consecutive CTAs land at block-aligned
-    // offsets; the DXA multicast descriptor's smem_stride must match that,
-    // else peer CTAs receive the scale at the wrong SMEM offset.
+    // single-warp CTAs). The device rounds each CTA's LMEM slot, and the DXA
+    // multicast descriptor's smem_stride, up to the same slot alignment, so a
+    // stride of the per-CTA LMEM size lands peer CTAs at their slot offsets.
     if (launch_specs.empty()) {
-        const uint32_t K = (uint32_t)num_warps;
+        const uint32_t K = std::min<uint32_t>((uint32_t)num_warps, kDxaMcastMaxCtas);
         launch_specs.push_back({K, num_clusters, VX_CFG_MEM_BLOCK_SIZE});
         std::cout << "cta_cluster — broadcast SAXPY: out[i] = scale[i/K] * x[i] + y[i]\n"
                   << "  scale stream bandwidth:\n"
@@ -260,6 +262,12 @@ int main(int argc, char* argv[]) {
         if (sp.K > num_warps) {
             std::cerr << "Error: cluster size " << sp.K << " exceeds the "
                       << num_warps << " warps of a core\n";
+            cleanup();
+            return -1;
+        }
+        if (sp.K > kDxaMcastMaxCtas) {
+            std::cerr << "Error: cluster size " << sp.K << " exceeds a DXA multicast group ("
+                      << kDxaMcastMaxCtas << " CTAs)\n";
             cleanup();
             return -1;
         }

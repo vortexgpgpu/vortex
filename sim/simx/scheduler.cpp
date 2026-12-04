@@ -18,39 +18,44 @@
 #include <assert.h>
 #include <util.h>
 
-#include "scheduler.h"
-#include "instr_trace.h"
-#include "instr.h"
-#include "core.h"
-#include "scoreboard.h"
-#include "socket.h"
 #include "cluster.h"
-#include "processor_impl.h"
-#include "local_mem.h"
+#include "core.h"
+#include "csr_unit.h"
+#include "instr.h"
+#include "instr_trace.h"
 #include "kmu/kmu.h"
+#include "local_mem.h"
+#include "processor_impl.h"
+#include "scheduler.h"
+#include "scoreboard.h"
 #include "sfu_unit.h"
+#include "socket.h"
 
 using namespace vortex;
 
 warp_t::warp_t(uint32_t num_threads)
-  : tmask(num_threads)
-  , PC(0)
-  , uuid(0)
-  , mscratch(0)
-  , cta_csrs()
-{
+    : tmask(num_threads)
+    , PC(0)
+    , uuid(0)
+    , mscratch(0)
+    , cta_csrs()
+    , lane_launch{} {
 }
 
-void warp_t::reset() {
+void warp_t::reset(bool launch) {
   this->tmask.reset();
   // PC is excluded: a slot that has already run the startup resumes at its
   // dispatch window, which is derived from where the previous CTA left this
   // register, and a launch is not a device reset. It is zero-initialized at
   // construction, and every activation path assigns the PC before it is read.
   this->uuid = 0;
-  this->fcsr = 0;
-  this->mepc    = 0;
-  this->mcause  = 0;
+  // The trap CSRs are device state, as in the RTL: a device reset clears
+  // them and a launch keeps them.
+  if (!launch) {
+    this->mstatus = MSTATUS_FS_RESET;
+    this->mepc    = 0;
+    this->mcause  = 0;
+  }
 #ifdef VX_CFG_EXT_RWIN_ENABLE
   this->rwin = 0;
 #endif
@@ -66,27 +71,21 @@ Scheduler::Scheduler(const SimContext& ctx, const char* name, Core* core)
     , ipdom_size_(VX_CFG_NUM_THREADS - 1)
 {
   // create child SimObjects (CTA dispatcher + barrier unit). Both are
-  // registered with SimPlatform and get their own do_reset()/do_tick() calls.
+  // registered with SimPlatform and get their own do_reset() calls.
   char sname[128];
   snprintf(sname, sizeof(sname), "%s-cta", name);
   cta_dispatcher_ = SimPlatform::instance().create_object<CtaDispatcher>(sname, core);
   snprintf(sname, sizeof(sname), "%s-barrier", name);
   barrier_unit_ = SimPlatform::instance().create_object<BarrierUnit>(sname, core, this);
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  fwd_is_fragment_.assign(VX_CFG_NUM_WARPS, false);
-#endif
 }
 
 Scheduler::~Scheduler() {}
 
 void Scheduler::on_reset() {
+  bool launch = SimPlatform::instance().launch_resetting();
   for (auto& warp : warps_) {
-    warp.reset();
+    warp.reset(launch);
   }
-
-  mstatus_ = 0;
-  mtvec_   = 0;
 
   stalled_warps_.reset();
   stalled_warps_next_.reset();
@@ -97,17 +96,8 @@ void Scheduler::on_reset() {
   timeout_enable_ = false;
   // Sequencers live on Core now; Core::on_reset() resets them.
   wspawn_.valid = false;
-
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  fwd_armed_   = false;
-  fwd_drained_ = false;
-  fwd_launched_ = 0;
-  fwd_retired_  = 0;
-  fwd_reqs_outstanding_ = 0;
-  std::queue<FwdWave> empty;
-  std::swap(fwd_waves_, empty);
-  std::fill(fwd_is_fragment_.begin(), fwd_is_fragment_.end(), false);
-#endif
+  wspawn_next_.valid = false;
+  single_warp_r_ = false;
 
   // cta_dispatcher_ and barrier_unit_ are SimObjects — SimPlatform calls
   // their do_reset() directly.
@@ -144,6 +134,9 @@ void Scheduler::activate_warp(uint32_t wid, const cta_warp_record_t& rec) {
   warp.cta_csrs.entry         = rec.entry;
   warp.cta_csrs.lmem_addr     = rec.lmem_addr;
   warp.cta_csrs.cluster_size  = rec.cluster_size;
+  if (rec.has_lane_payload) {
+    warp.lane_launch = rec.lane_launch;
+  }
 
   while (!warp.ipdom_stack.empty()) warp.ipdom_stack.pop();
 
@@ -173,17 +166,16 @@ void Scheduler::schedule_begin() {
   }
   cta_fire_cnt_ = cta_dispatcher_->step(cta_active_view_, cta_fire_wids_.data(), cta_fire_recs_.data());
 
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Inject ready fragment waves into free warp slots.
-  if (fwd_armed_)
-    fwd_try_inject();
-#endif
-
-  // process pending wspawn when we are down to a single active warp
-  if (wspawn_.valid && active_warps_.count() == 1) {
+  // A wspawn request launches its warps once the spawning warp is the only
+  // active one, as of the cycle before. The spawned warps are schedulable the
+  // cycle after they launch, when the spawning warp is released.
+  if (wspawn_.valid && single_warp_r_) {
     DP(3, "*** Activate " << (wspawn_.num_warps-1) << " warps at PC: " << std::hex << wspawn_.nextPC << std::dec);
-    auto spawning_mscratch = warps_.at(0).mscratch;
-    for (uint32_t i = 1; i < wspawn_.num_warps; ++i) {
+    auto spawning_mscratch = warps_.at(wspawn_.wid).mscratch;
+    for (uint32_t i = 0; i < wspawn_.num_warps; ++i) {
+      if (i == wspawn_.wid) {
+        continue;
+      }
       auto& warp = warps_.at(i);
       warp.PC = wspawn_.nextPC;
       warp.tmask.set(0);
@@ -192,13 +184,12 @@ void Scheduler::schedule_begin() {
       warp.rwin = 0;
     #endif
       active_warps_.set(i);
-      // wspawn activation, like CTA dispatch: immediate (both current + next).
-      stalled_warps_.reset(i);
+      stalled_warps_.set(i);
       stalled_warps_next_.reset(i);
       DT(3, core_->name() << " warp-state: wid=" << i << ", active=true, stalled=false, tmask=" << warp.tmask);
     }
     wspawn_.valid = false;
-    this->resume(0);
+    this->resume(wspawn_.wid);
   }
 }
 
@@ -261,6 +252,11 @@ void Scheduler::schedule_end() {
   // becomes visible to the pick loop next cycle — so a warp released as its
   // instruction resolves is never re-scheduled the same cycle.
   stalled_warps_ = stalled_warps_next_;
+  if (wspawn_next_.valid) {
+    wspawn_ = wspawn_next_;
+    wspawn_next_.valid = false;
+  }
+  single_warp_r_ = (active_warps_.count() == 1);
   cta_active_view_ = active_warps_;
   for (uint32_t i = 0; i < cta_fire_cnt_; ++i) {
     cta_active_view_.set(cta_fire_wids_[i]);
@@ -299,11 +295,7 @@ void Scheduler::check_stall_timeout() {
 }
 
 bool Scheduler::running() const {
-  return active_warps_.any() || (cta_fire_cnt_ != 0) || cta_dispatcher_->running()
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-    || fwd_armed_
-#endif
-    ;
+  return active_warps_.any() || (cta_fire_cnt_ != 0) || cta_dispatcher_->running();
 }
 
 // suspend()/resume() drive the next-state; schedule() clocks it into the
@@ -339,63 +331,135 @@ void Scheduler::set_reg_window(uint32_t wid, uint32_t win) {
 }
 #endif
 
-bool Scheduler::setTmask(uint32_t wid, const ThreadMask& tmask) {
+void Scheduler::set_tmask(uint32_t wid, const ThreadMask &tmask) {
   auto& warp = warps_.at(wid);
   if (warp.tmask != tmask) {
     DT(3, core_->name() << " warp-state: wid=" << wid << ", tmask=" << tmask);
   }
   warp.tmask = tmask;
-  // deactivate warp if no active threads
-  if (!tmask.any()) {
-    active_warps_.reset(wid);
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-    // An injected fragment wave retiring closes one FWD epoch slot.
-    if (fwd_is_fragment_[wid]) {
-      fwd_is_fragment_[wid] = false;
-      ++fwd_retired_;
-    }
-#endif
-    cta_dispatcher_->warp_done(wid);
-    return false;
-  }
-  return true;
 }
-
-bool Scheduler::wspawn(uint32_t num_warps, Word nextPC) {
-  num_warps = std::min<uint32_t>(num_warps, VX_CFG_NUM_WARPS);
-  if (num_warps < 2 && active_warps_.count() == 1)
-    return true; // nothing to do
-  // schedule wspawn
-  wspawn_.valid = true;
-  wspawn_.num_warps = num_warps;
-  wspawn_.nextPC = nextPC;
-  return false;
-}
-
-// Barrier handling lives in BarrierUnit. See barrier_unit.{h,cpp}.
 
 // RISC-V machine-mode synchronous exception cause codes (mcause).
 // Standard 0..15; 24..31 reserved for custom by the privileged spec.
 namespace {
-  constexpr Word TRAP_CAUSE_BREAKPOINT   = 3;
-  constexpr Word TRAP_CAUSE_ECALL_MMODE  = 11;
-  // mcause holds only the exception codes the core raises (TRAP_CAUSE_BITS in RTL).
-  constexpr Word TRAP_CAUSE_MASK = 0xF;
+  constexpr Word TRAP_CAUSE_MISALIGNED_FETCH = 0;
+  constexpr Word TRAP_CAUSE_ILLEGAL_INSTR    = 2;
+  constexpr Word TRAP_CAUSE_BREAKPOINT       = 3;
+  constexpr Word TRAP_CAUSE_LOAD_MISALIGNED  = 4;
+  constexpr Word TRAP_CAUSE_AMO_MISALIGNED   = 6;
+  constexpr Word TRAP_CAUSE_ECALL_MMODE      = 11;
 }
+
+void Scheduler::branch_ctl(const BranchCtl &ctl) {
+  switch (ctl.op) {
+  case BranchCtl::RELEASE:
+    break;
+  case BranchCtl::JUMP:
+    warps_.at(ctl.wid).PC = ctl.target;
+    break;
+  case BranchCtl::MISALIGNED:
+    this->trigger_misaligned_fetch(ctl.wid, ctl.trap_pc, ctl.code, ctl.target);
+    break;
+  case BranchCtl::ECALL:
+    this->trigger_ecall(ctl.wid, ctl.trap_pc);
+    break;
+  case BranchCtl::EBREAK:
+    this->trigger_ebreak(ctl.wid, ctl.trap_pc);
+    break;
+  case BranchCtl::MRET:
+    this->mret(ctl.wid);
+    break;
+  case BranchCtl::ILLEGAL:
+    this->trigger_illegal(ctl.wid, ctl.trap_pc, ctl.code);
+    break;
+  case BranchCtl::LOAD_MISALIGNED:
+    this->trigger_misaligned_amo(ctl.wid, ctl.trap_pc, TRAP_CAUSE_LOAD_MISALIGNED);
+    break;
+  case BranchCtl::AMO_MISALIGNED:
+    this->trigger_misaligned_amo(ctl.wid, ctl.trap_pc, TRAP_CAUSE_AMO_MISALIGNED);
+    break;
+  }
+  this->resume(ctl.wid);
+}
+
+void Scheduler::csr_write(const SchedCsrWrite &wr) {
+  auto &warp = warps_.at(wr.wid);
+  switch (wr.addr) {
+  case VX_CSR_MSCRATCH: warp.mscratch = wr.value; break;
+  case VX_CSR_MSTATUS:  warp.mstatus  = wr.value & MSTATUS_WMASK; break;
+  case VX_CSR_MEPC:     warp.mepc     = wr.value & MEPC_WMASK; break;
+  case VX_CSR_MCAUSE:   warp.mcause   = wr.value & TRAP_CAUSE_MASK; break;
+  default: std::abort();
+  }
+}
+
+void Scheduler::warp_ctl(const WarpCtl &ctl) {
+  auto &warp = warps_.at(ctl.wid);
+  switch (ctl.op) {
+  case WarpCtl::RELEASE:
+    break;
+  case WarpCtl::EXIT:
+    this->set_tmask(ctl.wid, ThreadMask(VX_CFG_NUM_THREADS));
+    active_warps_.reset(ctl.wid);
+    cta_dispatcher_->warp_done(ctl.wid);
+    return;
+  case WarpCtl::TMC:
+    this->set_tmask(ctl.wid, ctl.tmask);
+    break;
+  case WarpCtl::SPLIT:
+    if (ctl.divergent) {
+      if (warp.ipdom_stack.size() == ipdom_size_) {
+        std::cout << "IPDOM stack is full! size=" << warp.ipdom_stack.size() << ", PC=0x" << std::hex << warp.PC << std::dec << std::endl;
+        std::abort();
+      }
+      warp.ipdom_stack.emplace(warp.tmask, ctl.pc);
+    }
+    this->set_tmask(ctl.wid, ctl.tmask);
+    break;
+  case WarpCtl::JOIN: {
+    ThreadMask next_tmask = warp.tmask;
+    if (ctl.stack_ptr != warp.ipdom_stack.size()) {
+      if (warp.ipdom_stack.empty()) {
+        std::cout << "IPDOM stack is empty!" << std::endl;
+        std::abort();
+      }
+      auto &top = warp.ipdom_stack.top();
+      if (top.fallthrough) {
+        next_tmask = top.orig_tmask;
+        warp.ipdom_stack.pop();
+      } else {
+        next_tmask = ~warp.tmask & top.orig_tmask;
+        warp.PC = top.else_PC;
+        top.fallthrough = true;
+      }
+    }
+    this->set_tmask(ctl.wid, next_tmask);
+  } break;
+  case WarpCtl::WSPAWN:
+    // registered: the request takes part in the launch check from next cycle
+    wspawn_next_ = {true, ctl.num_warps, ctl.pc, ctl.wid};
+    return;
+  }
+  this->resume(ctl.wid);
+}
+
+// Barrier handling lives in BarrierUnit. See barrier_unit.{h,cpp}.
 
 void Scheduler::raise_trap(uint32_t wid, Word cause, Word trap_pc) {
   auto& warp = warps_.at(wid);
-  warp.mepc   = trap_pc;
+  warp.mstatus = (warp.mstatus & ~(MSTATUS_MIE | MSTATUS_MPIE))
+               | ((warp.mstatus & MSTATUS_MIE) ? MSTATUS_MPIE : 0);
+  warp.mepc   = trap_pc & MEPC_WMASK;
   warp.mcause = cause & TRAP_CAUSE_MASK;
-  // Redirect to the handler. Low 2 bits of mtvec are the MODE field;
-  // v1 supports direct mode only, so mask them off.
-  warp.PC = mtvec_ & ~Word(3);
+  warp.PC = csr_unit_->mtvec();
   DT(3, core_->name() << " trap: wid=" << wid << ", cause=" << cause
-     << ", mepc=0x" << std::hex << trap_pc << ", mtvec=0x" << mtvec_ << std::dec);
+                      << ", mepc=0x" << std::hex << trap_pc << ", mtvec=0x" << csr_unit_->mtvec() << std::dec);
 }
 
 void Scheduler::mret(uint32_t wid) {
   auto& warp = warps_.at(wid);
+  warp.mstatus = (warp.mstatus & ~MSTATUS_MIE) | MSTATUS_MPIE
+               | ((warp.mstatus & MSTATUS_MPIE) ? MSTATUS_MIE : 0);
   warp.PC    = warp.mepc;
   DT(3, core_->name() << " mret: wid=" << wid
      << ", mepc=0x" << std::hex << warp.mepc << std::dec);
@@ -409,117 +473,33 @@ void Scheduler::trigger_ebreak(uint32_t wid, Word trap_pc) {
   this->raise_trap(wid, TRAP_CAUSE_BREAKPOINT, trap_pc);
 }
 
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-///////////////////////////////////////////////////////////////////////////////
-// Fragment Work Distributor (FWD).
-///////////////////////////////////////////////////////////////////////////////
-
-// Per-warp LMEM band stride. The payload itself is seeded into the register
-// window (FWD-5), so the FS reads no LMEM; this only gives each injected warp a
-// distinct lmem_addr base (the FS declares no LMEM of its own).
-static constexpr uint32_t kFwdPayloadStride =
-  VX_CFG_NUM_THREADS * uint32_t(sizeof(graphics::frag_payload_t));
-
-void Scheduler::fwd_arm(Word frag_entry, Word frag_param) {
-  fwd_armed_      = true;
-  fwd_drained_    = false;
-  fwd_frag_entry_ = frag_entry;
-  fwd_frag_param_ = frag_param;
-  fwd_launched_   = 0;
-  fwd_retired_    = 0;
-  fwd_reqs_outstanding_ = 0;
-}
-
-bool Scheduler::fwd_wave_queue_full() const {
-  return fwd_waves_.size() >= VX_CFG_NUM_WARPS;
-}
-
-void Scheduler::fwd_push_wave(const FwdWave& wave) {
-  fwd_waves_.push(wave);
-}
-
-bool Scheduler::fwd_can_request() const {
-  // Bound in-flight work to ~NUM_WARPS waves (queued + outstanding requests).
-  return !fwd_drained_
-      && (fwd_waves_.size() + fwd_reqs_outstanding_) < VX_CFG_NUM_WARPS;
-}
-
-bool Scheduler::fwd_done() const {
-  return fwd_armed_ && fwd_drained_ && fwd_waves_.empty()
-      && (fwd_reqs_outstanding_ == 0)
-      && (fwd_launched_ == fwd_retired_);
-}
-
-void Scheduler::fwd_disarm() {
-  fwd_armed_ = false;
-  core_->fwd_done_out.send({core_->id()});
-}
-
-void Scheduler::fwd_try_inject() {
-  // A fresh warp slot begins at the program image base (where __vx_cta_entry is
-  // linked), exactly as a KMU-launched CTA does; the per-CTA dispatch window
-  // reads VX_CSR_CTA_ENTRY (= rec.entry, the FS function) and VX_CSR_MSCRATCH
-  // (= rec.mscratch, the FS args) and calls into the shader. The image base
-  // is the KMU's startup PC (set by the grid-less draw kick, persists across
-  // SimPlatform reset); the FS entry/arg come from the RASTER_FRAG_* descriptor.
-  // A slot that already ran the startup for these lanes rewinds into the
-  // dispatch window instead -- see activate_warp.
-  const Word startup_pc =
-    Word(core_->socket()->cluster()->processor()->kmu().startup_pc());
-
-  while (!fwd_waves_.empty()) {
-    // Find any free warp slot — there is no driver warp to skip in the push model.
-    int wid = -1;
-    // A fragment wave is one warp of the image the KMU launches, so it has the
-    // image's register counts.
-    const uint32_t fit = cta_dispatcher_->fitting_warps(
-      core_->socket()->cluster()->processor()->kmu().num_regs(), 1);
-    for (uint32_t w = 0; w < fit; ++w) {
-      bool firing = false;
-      for (uint32_t i = 0; i < cta_fire_cnt_; ++i) {
-        firing = firing || (cta_fire_wids_[i] == w);
-      }
-      if (!active_warps_.test(w) && !firing) { wid = int(w); break; }
-    }
-    if (wid < 0) break;  // no free slot this cycle
-
-    const FwdWave& wave = fwd_waves_.front();
-
-    cta_warp_record_t rec;  // ThreadMask member needs sizing; assigned below
-    // A slot that has already run the startup for these lanes rewinds into the
-    // dispatch window instead of re-entering at the image base, exactly as a
-    // compute CTA does. The state is the dispatcher's because a slot is shared
-    // between the two launch paths.
-    rec.do_init  = cta_dispatcher_->slot_needs_init(uint32_t(wid), wave.tmask);
-    rec.PC       = startup_pc;                                         // image base (__vx_cta_entry)
-    rec.entry    = fwd_frag_entry_;                                    // FS function entry (CTA_ENTRY)
-    rec.mscratch = fwd_frag_param_;                                    // FS args pointer
-    rec.param    = fwd_frag_param_;
-    rec.cta_id   = 0;
-    rec.cta_rank = 0;
-    rec.cta_size = 1;
-    rec.thread_idx[0] = rec.thread_idx[1] = rec.thread_idx[2] = 0;
-    // A fragment warp is not a CTA: it has no block index, and its "block" is
-    // exactly the lanes the packer filled — four per packed quad, so an empty quad
-    // slot costs no threads.
-    rec.block_idx[0]  = rec.block_idx[1]  = rec.block_idx[2]  = 0;
-    rec.block_dim[0]  = uint32_t(wave.tmask.count());
-    rec.block_dim[1]  = rec.block_dim[2]  = 1;
-    rec.grid_dim[0]   = rec.grid_dim[1]   = rec.grid_dim[2]   = 1;
-    rec.lmem_addr     = uint64_t(VX_MEM_LMEM_BASE_ADDR) + uint64_t(wid) * kFwdPayloadStride;
-    rec.cluster_size  = 1;
-    rec.tmask         = wave.tmask;
-
-    activate_warp(uint32_t(wid), rec);
-    cta_dispatcher_->mark_slot_inited(uint32_t(wid), wave.tmask);
-
-    // The stamp arrives with the launch: land it in this warp's launch registers
-    // (read back as the FRAG_* CSRs). No window tenancy, no slot, no window op.
-    warps_.at(wid).frag = wave.payload;
-
-    fwd_is_fragment_[wid] = true;
-    ++fwd_launched_;
-    fwd_waves_.pop();
+void Scheduler::trigger_illegal(uint32_t wid, Word trap_pc, uint32_t code) {
+  if (csr_unit_->mtvec() == 0) {
+    std::cerr << "Error: illegal instruction (mcause=" << TRAP_CAUSE_ILLEGAL_INSTR
+              << ") with no trap handler (mtvec=0): " << core_->name() << ", wid=" << wid
+              << ", PC=0x" << std::hex << trap_pc << ", instr=0x" << code << std::dec << std::endl;
+    std::abort();
   }
+  this->raise_trap(wid, TRAP_CAUSE_ILLEGAL_INSTR, trap_pc);
 }
-#endif // VX_CFG_EXT_RASTER_ENABLE
+
+void Scheduler::trigger_misaligned_amo(uint32_t wid, Word trap_pc, Word cause) {
+  if (csr_unit_->mtvec() == 0) {
+    std::cerr << "Error: misaligned atomic (mcause=" << cause
+              << ") with no trap handler (mtvec=0): " << core_->name() << ", wid=" << wid
+              << ", PC=0x" << std::hex << trap_pc << std::dec << std::endl;
+    std::abort();
+  }
+  this->raise_trap(wid, cause, trap_pc);
+}
+
+void Scheduler::trigger_misaligned_fetch(uint32_t wid, Word trap_pc, uint32_t code, Word target) {
+  if (csr_unit_->mtvec() == 0) {
+    std::cerr << "Error: instruction address misaligned (mcause=" << TRAP_CAUSE_MISALIGNED_FETCH
+              << ") with no trap handler (mtvec=0): " << core_->name() << ", wid=" << wid
+              << ", PC=0x" << std::hex << trap_pc << ", instr=0x" << code
+              << ", target=0x" << target << std::dec << std::endl;
+    std::abort();
+  }
+  this->raise_trap(wid, TRAP_CAUSE_MISALIGNED_FETCH, trap_pc);
+}

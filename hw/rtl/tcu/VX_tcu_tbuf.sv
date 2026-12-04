@@ -159,6 +159,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire                          bbuf_req_setup;
     wire                          bbuf_req_is_first_uop;
     wire                          bbuf_req_pf_ok;
+    wire                          bbuf_req_is_last_uop;
     wire                          bbuf_req_is_sparse;
     wire [3:0]                    bbuf_req_step_m;
     wire [3:0]                    bbuf_req_step_k;
@@ -174,6 +175,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign bbuf_req_setup        = req[0].setup_fire;
         assign bbuf_req_is_first_uop = req[0].is_first_uop;
         assign bbuf_req_pf_ok        = req[0].pf_ok;
+        assign bbuf_req_is_last_uop  = req[0].is_last_uop;
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         assign bbuf_req_is_sparse    = req[0].is_sparse;
     `else
@@ -208,6 +210,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // masked values is equivalent to selecting via the one-hot index.
         logic              sel_is_first_uop;
         logic              sel_pf_ok;
+        logic              sel_is_last_uop;
         logic              sel_is_sparse;
         logic [3:0]        sel_step_m;
         logic [3:0]        sel_step_k;
@@ -219,6 +222,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         always_comb begin
             sel_is_first_uop = 1'b0;
             sel_pf_ok        = 1'b0;
+            sel_is_last_uop  = 1'b0;
             sel_is_sparse    = 1'b0;
             sel_step_m       = '0;
             sel_step_k       = '0;
@@ -231,6 +235,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 if (bbuf_sel_oh[b]) begin
                     sel_is_first_uop = req[b].is_first_uop;
                     sel_pf_ok        = req[b].pf_ok;
+                    sel_is_last_uop  = req[b].is_last_uop;
                 `ifdef VX_CFG_TCU_SPARSE_ENABLE
                     sel_is_sparse = req[b].is_sparse;
                 `endif
@@ -250,6 +255,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign bbuf_req_setup        = |req_setup_v;
         assign bbuf_req_is_first_uop = sel_is_first_uop;
         assign bbuf_req_pf_ok        = sel_pf_ok;
+        assign bbuf_req_is_last_uop  = sel_is_last_uop;
         assign bbuf_req_is_sparse    = sel_is_sparse;
         assign bbuf_req_step_m       = sel_step_m;
         assign bbuf_req_step_k       = sel_step_k;
@@ -275,6 +281,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .req_setup        (bbuf_req_setup),
         .req_is_first_uop (bbuf_req_is_first_uop),
         .req_pf_ok        (bbuf_req_pf_ok),
+        .req_is_last_uop  (bbuf_req_is_last_uop),
         .req_is_sparse    (bbuf_req_is_sparse),
         .req_step_m       (bbuf_req_step_m),
         .req_step_k       (bbuf_req_step_k),
@@ -289,7 +296,10 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     );
 
 `ifdef VX_CFG_TCU_TMEM_ENABLE
-    `ASSIGN_VX_MEM_BUS_IF (lmem_masters[CBUF_IDX], tcu_cp_lmem_if);
+    VX_mem_bus_connect cp_lmem_connect (
+        .bus_in_if  (tcu_cp_lmem_if),
+        .bus_out_if (lmem_masters[CBUF_IDX])
+    );
 `else
     `UNUSED_PARAM (CBUF_IDX)
 `endif
@@ -320,7 +330,10 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .bus_out_if (lmem_arb_out_if)
     );
 
-    `ASSIGN_VX_MEM_BUS_IF (tcu_lmem_if, lmem_arb_out_if[0]);
+    VX_mem_bus_connect tcu_lmem_connect (
+        .bus_in_if  (lmem_arb_out_if[0]),
+        .bus_out_if (tcu_lmem_if)
+    );
 
     // -----------------------------------------------------------------------
     // Per-block bbuf-key match.

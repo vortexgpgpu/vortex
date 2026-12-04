@@ -1,315 +1,60 @@
 # Verilog Coding Guidelines
 
-Keep your code warning-free, consistent and easy to read.
+The Verilog rules live in modules under [guidelines/](guidelines/README.md). Start with the [principles](guidelines/principles.md) and the [hard rules](guidelines/hard_rules.md). This page maps the former sections to their modules, so older links still land.
 
 ## 1. Indentation
-- Use **4 spaces** per indent level.
-- **Do not** use tab characters.
-
-```verilog
-if (condition) begin
-    assign value = 1'b1;
-end
-```
+[verilog/style.md](guidelines/verilog/style.md) V-STY-1.
 
 ## 2. Naming & Style
-- **Modules**: `PascalCase` prefixed with `VX_`.
-- **Signals**: `lower_snake_case`.
-- **Macros**: `UPPER_SNAKE_CASE`.
-- **Parameters**: `UPPER_SNAKE_CASE`.
-- **Generate block name** prefix with `g_`.
-- **Clock name**: clk.
-- **Reset name**: reset.
-- **Comment** use `//`.
+[shared/comments_naming.md](guidelines/shared/comments_naming.md) X-NAM-1.
 
 ## 3. Logic Organization
-- **conditional statement** with spacing before parenthesis and begin/end
-  ```verilog
-  if (condition) begin
-      assign valid = 1'b1;
-  end
-  ```
-- **`begin`/`end` are mandatory** on **every** `if`, `else if`, `else`,
-  `for`, `while`, `repeat`, and `forever` body — even when the body is a
-  single statement. The single-statement shortcut is forbidden because:
-    - Adding a second statement to the branch silently re-scopes the first
-      to be unconditional (the next statement falls outside the implicit
-      one-line body). This is a perennial source of bugs.
-    - Diff hygiene: changing a one-liner into a multi-statement block
-      produces a noisy multi-line diff that obscures the actual change.
-
-  ```verilog
-  // BANNED — single-statement shortcut
-  if (intra_x_wrap) intra_offset[0] <= 0;
-  else              intra_offset[0] <= intra_x_n;
-
-  // REQUIRED — always begin/end
-  if (intra_x_wrap) begin
-      intra_offset[0] <= 0;
-  end else begin
-      intra_offset[0] <= intra_x_n;
-  end
-  ```
-- **switch statement** with spacing before parenthesis and begin/end
-  ```verilog
-  case (op_type)
-      INST_ALU,
-      INST_BR:  ex = EX_ALU;
-      INST_LSU: ex = EX_LSU;
-      default:  ex = EX_NONE;
-  endcase
-  ```
-- **Generate loops** with `genvar` and block labels:
-  ```verilog
-  for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lanes
-      ...
-  end
-  ```
+[verilog/style.md](guidelines/verilog/style.md) V-STY-1, V-STY-2.
 
 ## 4. Interfaces
-- **with backpressure** use `valid` and `ready` signala:
-  ```verilog
-  interface VX_dispatch_if ();
-
-    logic      valid;
-    dispatch_t data;
-    logic      ready;
-
-    modport master (
-        output valid,
-        output data,
-        input  ready
-    );
-
-    modport slave (
-        input  valid,
-        input  data,
-        output ready
-    );
-
-  endinterface
-  ```
-
-- **No backpressure** with `valid` signal:
-  ```verilog
-  interface VX_writeback_if ();
-    logic       valid;
-    writeback_t data;
-
-    modport master (
-        output valid,
-        output data
-    );
-
-    modport slave (
-        input valid,
-        input data
-    );
-  endinterface
-  ```
-
-- **Interface ownership.** A module *owns* the signals it drives on an interface — a master port's `valid`/`data`, a slave port's `ready` — **if and only if** it contains the combinational logic that produces them. Combinationally routing a sub-module's port onward — an `ASSIGN_*` re-label, a rename, a passthrough wire — does **not** transfer ownership: the sub-module that implements the logic stays the owner. A module that only receives or re-wires an interface owns nothing on it.
-
-- **The owner registers its own interface; no other module may register it.** The owner **must** export every signal it drives *fully registered at its own output boundary* — via its own `*_OUT_BUF` knob at a registered depth, a `VX_elastic_buffer`, or a `VX_*_bus_slice` on its own output. Conversely, **it is illegal for any module to register (slice or buffer) an interface it does not own.** This forbids, equally: a `.slave` consumer re-registering its incoming bus, and a parent inserting a slice on a sub-module's port it merely routes. Registering another module's driven signals desynchronizes that endpoint from every other endpoint of a shared broadcast/fork (breaking the delivery contract) and hides the retiming from the module that owns the route. When a path off an interface fails timing, the register belongs in the **owning** module's output — raise that module's `*_OUT_BUF` or add the slice *inside* it, never latch the interface in a downstream consumer or a routing parent.
+[verilog/interfaces.md](guidelines/verilog/interfaces.md) V-IF-1, V-IF-2, V-HS-1…4.
 
 ## 5. Handling Warnings
-Vortex uses explicit warning management i.e. we directly resolve the warning inside the code. Warnings that exist inside external code should be resolved using **Verilator.vlt** lint file. For unused signals/pins/params use the warning handling macros defined in **VX_platform.vh** (below). Some code structures the static analyzer cannot schedule (e.g. apparent cyclic loops in arrays) are resolved structurally — see Circular Combinational Logic below.
-
-- **Blanket `/* verilator lint_off … */` / `/* verilator lint_on … */` pragmas are forbidden in Vortex RTL.** They suppress warnings over wide spans, hide future regressions, and bypass the per-signal review the macros below enforce. Use `` `UNUSED_VAR `` / `` `UNUSED_PARAM `` / `` `UNUSED_PIN `` / `` `UNUSED_SPARAM `` to tag the *specific* signal/pin/param being silenced. Warnings inside third-party code go in **Verilator.vlt**, not pragmas embedded in `.sv` files.
-
-  ```verilog
-  // BANNED — blanket scope silencer
-  /* verilator lint_off UNUSED */
-  wire [31:0] dbg_lo;
-  wire [31:0] dbg_hi;
-  /* verilator lint_on  UNUSED */
-
-  // REQUIRED — per-signal tag
-  wire [31:0] dbg_lo;
-  wire [31:0] dbg_hi;
-  `UNUSED_VAR ({dbg_lo, dbg_hi})
-  ```
-
-- **Unused variables**
-  ```verilog
-  `UNUSED_VAR (a)
-  `UNUSED_VAR ({a, B, C})
-  ```
-- **Unused parameters**
-  ```verilog
-  `UNUSED_PARAM (COUNT)
-  `UNUSED_SPARAM (NAME)
-  ```
-- **Unused pin**
-  ```verilog
-  VX_onehot_encoder #(
-      .N (NUM_WAYS)
-  ) way_idx_enc (
-      .data_in  (tag_matches),
-      .data_out (hit_idx),
-      `UNUSED_PIN (valid_out)
-  );
-  ```
-- **Circular Combinational Logic (`UNOPTFLAT`) false positives.** Multi-level prefix/tree
-  arrays where element `i` reads element `i-1` are acyclic per element but can look
-  self-referential to Verilator. Resolve by declaring the array **fully packed** — Verilator
-  auto-splits packed variables and schedules each element independently. Do **not** reach for
-  the `/* verilator split_var */` pragma, and avoid multi-dimensional *unpacked* arrays for
-  these patterns (those are what still trip `UNOPTFLAT`).
-
-  ```verilog
-  // AVOID — 2D unpacked array trips UNOPTFLAT
-  wire [WN-1:0] tree_sig [DEPTH+1][TOP_N];
-
-  // PREFERRED — fully packed, auto-split by Verilator; same indexing tree_sig[lvl][i]
-  wire [DEPTH:0][TOP_N-1:0][WN-1:0] tree_sig;
-  ```
-
-  The split is an optimization pass, so the `-O0` builds (the `debug` CI category) do not
-  split anything. Never put a module's combinational input and its registered outputs in one
-  vector (`valid[0] = valid_in`, `valid[1..]` registers): through any outer path from
-  `valid_out` back to `valid_in` the unsplit vector reads as a loop. Give the input and the
-  registers separate variables.
+[verilog/style.md](guidelines/verilog/style.md) V-STY-5, V-STY-6.
 
 ## 6. Assertions
-- runtime macro will include always block
-  ```verilog
-  `RUNTIME_ASSERT(cond, ("%t: invalid a; a=0x%0h", $time, a))
-  ```
-- static assertion can check parameter or localparam
-  ```verilog
-  `STATIC_ASSERT(cond, ("invalid parameter: N=%0d", N))
-  ```
+[verilog/interfaces.md](guidelines/verilog/interfaces.md) V-AS-1.
 
 ## 7. Using `ifdef
-- `VX_CFG_*` macros are assigned in `VX_config.toml` ONLY — never `define` or
-  default them in RTL headers or sources. The generated `VX_config.vh` is their
-  single source of truth; a stray `ifndef/define` fallback silently forks the
-  configuration. The one exception is a test Makefile passing `-DVX_CFG_*` to
-  configure that test's default settings.
-- Preserve indent of nested code and shift pre-processor left by one level
-
-Base version (before):
-  ```verilog
-  always_comb begin
-      decode_valid = issue_valid;
-      if (is_mtype) begin
-          if (is_dp) begin
-              decode_unit = UNIT_MULDIV_DP;
-          end else begin
-              decode_unit = UNIT_MULDIV;
-          end
-      end else if (is_fp) begin
-          decode_unit = UNIT_FPU;
-      end else begin
-          decode_unit = UNIT_ALU;
-      end
-  end
-  ```
-
-Adding ifdef (after):
-  ```verilog
-  always_comb begin
-      decode_valid = issue_valid;
-      if (is_mtype) begin
-      `ifdef EXT_M_ENABLE
-          if (is_dp) begin
-              decode_unit = UNIT_MULDIV_DP;
-          end else begin
-              decode_unit = UNIT_MULDIV;
-          end
-      `else
-          decode_unit = UNIT_MULDIV;
-          `UNUSED_VAR (is_dp)
-      `endif
-      end else if (is_fp) begin
-          decode_unit = UNIT_FPU;
-      end else begin
-          decode_unit = UNIT_ALU;
-      end
-  end
-  ```
+[shared/configuration.md](guidelines/shared/configuration.md) X-CFG-1, X-CFG-3.
 
 ## 8. Trace Macros
-- **Arguments inside the `` `TRACE `` must be comma-separated**.
-
-Correct:
-  ```verilog
-  `TRACE(2, ("%t: %s req: wid=%0d, pc=0x%0h\n", $time, INSTANCE_ID, wid, pc))
-  ```
-
-Incorrect (space-separated entries):
-  ```verilog
-  `TRACE(2, ("%t: %s req: wid=%0d pc=0x%0h\n", $time, INSTANCE_ID, wid, pc))
-  ```
+[verilog/style.md](guidelines/verilog/style.md) V-STY-4.
 
 ## 9. Comment Content & Intent
-
-Comments describe what the adjacent code does and why, not the process that produced it. Prefer self-documenting code — good abstractions and consistent naming — and drop comments on code whose intent is already obvious; keep the rest brief, one or two lines per block as the norm (longer only where genuinely warranted, at the author's discretion), since over-detailed comments obscure the code and drift out of sync with later changes. Never embed development metadata or history (phase/step/version/part/feature/bug numbers, "proposal", "spec"), debugging or change narration ("fixing bug…", "was broken because…" — that is what commit messages are for), or references to design documents. Comments and names must not reference the other implementation layer's internals: host-side models (SimX, runtime, drivers) must not name RTL signals or parameters, and RTL must not name host-side/SimX details. The layers evolve independently, so any such reference silently goes stale. These rules apply to every source file and script.
+[shared/comments_naming.md](guidelines/shared/comments_naming.md) X-CMT-1, X-CMT-2.
 
 ## 10. Combinational Logic Depth & Timing Closure
-
-Strive for moderate combinatorial logic depths that balance latency with synthesis portability. Our baseline for timing closure is the U55C prototyping board running at 300 MHz, so paths should be kept short enough to meet this frequency. When a cross-module path fails timing, add the register in the module that *owns* the interface (raise its `OUT_BUF` or slice inside it) — never by latching the interface in a downstream consumer or a routing parent (see §4, Interface ownership).
+[verilog/timing_area.md](guidelines/verilog/timing_area.md) V-TA-1.
 
 ## 11. Reuse the Hardware IP Library
-
-Before writing new RTL, consult the hardware IP library in [hw/rtl/libs/](../hw/rtl/libs/) — the [hardware_library.md](hardware_library.md) reference catalogs the reusable, parameterized modules it provides: elastic buffers and flow control, arbiters, mux/demux, stream fork/join/pack/dispatch, crossbars and interconnect, encoders/decoders, arithmetic (multipliers, dividers, adders, CSA trees), RAM/FIFO primitives, memory adapters, and bit-manipulation utilities. Prefer instantiating an existing library module over hand-rolling equivalent logic: the library modules carry consistent valid/ready handshake semantics, inherit the FPGA/ASIC synthesis support, and are already verified, so reuse avoids duplicating tested logic and the subtle handshake/timing bugs that re-implementation invites. If a needed primitive is genuinely missing, add it to the library rather than embedding a one-off in a block.
-
-**Memories go through `VX_dp_ram` / `VX_sp_ram`.** Never hand-write a RAM array. Choose the read form the design needs; a combinational read (`OUT_REG=0`) of a block-RAM-sized `VX_dp_ram` becomes block RAM through the synthesis flows' RAM fold, which computes its address one cycle early from the registers that feed it, wherever they are. Keep that address computable: drive it from registers on the RAM's clock through assigns, ports, interfaces and functions, not from a top-level input or an `always_comb` block; connect the modules on its path by name; and give a RAM whose read form is a parameter one instantiation per form, since the fold edits the instantiation every instance shares. `<src>/ram_fold.rpt` names every RAM the fold kept and why. See [Block RAM and asynchronous reads](hardware_library.md#block-ram-and-asynchronous-reads).
+[verilog/timing_area.md](guidelines/verilog/timing_area.md) V-LIB-1…3.
 
 ## 12. Module & Interface Declarations & Instantiations
+[verilog/style.md](guidelines/verilog/style.md) V-STY-3.
 
-Declare and instantiate modules **and parameterized interfaces** with one
-parameter/port per line, vertically aligned so the diff stays clean when
-entries are added or renamed.
+## 13. Pipeline Isolation
+[verilog/pipeline_isolation.md](guidelines/verilog/pipeline_isolation.md).
 
-- **Module header** — one `parameter` and one port per line. Align the `=` of
-  the parameter defaults into a column, and align the port names after the
-  direction/type so the names form a column.
+### 13.1 The shared pipeline
+[verilog/pipeline_isolation.md, The shared pipeline](guidelines/verilog/pipeline_isolation.md#the-shared-pipeline).
 
-  ```verilog
-  module VX_example #(
-      parameter N        = 4,
-      parameter LANES    = 1,
-      parameter USE_DSP  = 0
-  ) (
-      input  wire [LANES-1:0][N-1:0] a,
-      input  wire [LANES-1:0][N-1:0] b,
-      output wire [LANES-1:0][2*N-1:0] p
-  );
-  ```
+### 13.2 Extension points
+[verilog/pipeline_isolation.md, Extension points](guidelines/verilog/pipeline_isolation.md#extension-points).
 
-- **Instantiation** — one `.param`/`.port` connection per line; do not pack
-  several onto one line. Pad the names so the opening `(` of every connection
-  lines up in a column.
+### 13.3 Rules
+[verilog/pipeline_isolation.md](guidelines/verilog/pipeline_isolation.md) V-ISO-1…5; the SimX side is [cpp/simx_modelling.md](guidelines/cpp/simx_modelling.md) C-SIM-2.
 
-  ```verilog
-  // REQUIRED
-  VX_example #(
-      .N       (4),
-      .LANES   (2),
-      .USE_DSP (USE_DSP)
-  ) u_example (
-      .a (a_in),
-      .b (b_in),
-      .p (p_out)
-  );
+### 13.4 The exception bar
+[verilog/pipeline_isolation.md](guidelines/verilog/pipeline_isolation.md) V-ISO-6.
 
-  // BANNED — multiple connections per line
-  VX_example #(.N(4), .LANES(2), .USE_DSP(USE_DSP)) u_example (
-      .a(a_in), .b(b_in), .p(p_out));
-  ```
+## Clocks, resets and power
+[verilog/clocks_resets_power.md](guidelines/verilog/clocks_resets_power.md) V-CRP-1…10.
 
-- **Parameterized interface instances** follow the same rule — never pack the
-  params onto the declaration line.
-
-  ```verilog
-  // REQUIRED
-  VX_axi_if #(
-      .ADDR_W (ADDR_W),
-      .DATA_W (DATA_W)
-  ) axi_bus ();
-
-  // BANNED — packed params on the declaration line
-  VX_axi_if #(.ADDR_W(ADDR_W), .DATA_W(DATA_W)) axi_bus ();
-  ```
+## Forward progress
+[verilog/forward_progress.md](guidelines/verilog/forward_progress.md) V-FP-1…3.

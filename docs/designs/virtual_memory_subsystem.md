@@ -145,7 +145,30 @@ The runtime sets `V|R|X|U|A|D` on every leaf and adds `W` for
 `VX_MEM_WRITE` buffers; `A`/`D` are pre-set because the device never writes
 them back.
 
-### 2.4 What is translated, and what is not
+### 2.4 Null translations (sparse residency)
+
+A leaf PTE whose RSW bit 8 is set (`VX_VM_PTE_SPARSE_BIT`, Sv32 and Sv39
+alike) is a **null translation**: the page belongs to a sparse reservation but
+nothing is bound behind it. Its PPN is ignored. The flags every TLB level keeps
+are therefore nine bits, `{N, D, A, G, U, X, W, R, V}` (`TLB_FLAGS_WIDTH`).
+
+- The walker returns a null leaf like any leaf; it is not a fault.
+- The cluster TLB caches it like any translation.
+- The L1 stage never installs it. The requests parked on the walk drain as
+  replays, and a replay of a null translation that passes its permission check
+  takes the kill teardown with no fault report: a load or an atomic is answered
+  with zeroed data, a store retires. The hit path is unchanged; each access to
+  an unbound page pays a cluster-TLB round trip instead.
+- The emulation CP's copies translate page by page; a null page reads 0 and
+  drops writes.
+
+The runtime builds sparse reservations from these
+(`VX_MEM_SPARSE`, `vx_buffer_bind`, §8.4). A bind rewrites base-page PTEs and
+commits `SATP_HI` behind them on the command processor, which flushes every TLB
+level before any later launch. Several reservation pages may map one physical
+page.
+
+### 2.5 What is translated, and what is not
 
 `VX_mmu` bypasses translation for a request when
 `¬vm_active ∨ attr[FLUSH] ∨ attr[IO] ∨ attr[OM]`: BARE mode (satp not yet
@@ -202,7 +225,7 @@ storage be reused by the cluster TLB's megapage side array.
 
 ### 3.3 The hit path
 
-With `REQ_SKID` (the socket's dMMU and iMMU), each lane takes its requests
+With `REQ_SKID` (the socket's dMMU and iMMU, and the cluster unit MMU `cmmu`), each lane takes its requests
 through a zero-latency skid register (`VX_bypass_buffer`): the lane's accept
 follows the lookup of the offered request, and the skid keeps that cone out of
 the client's output register by presenting a registered ready. An empty skid
@@ -371,9 +394,12 @@ differences:
   entry that filled and freed while the park was staged still matches: it is
   re-armed as filled and replays from its kept translation (`retired_r`),
   so the staged park neither walks the page again nor installs it twice.
-- **`WRITE_ENABLE = 0`.** Its clients only read, so a parked request keeps
-  `{rw, addr, attr, tag}` and the replay restores zero data and all byte
-  enables; the miss-station payload is a line's address, not a line.
+- **`WRITE_ENABLE` follows the RTU.** The tcache and the DXA only read; the
+  rtcache writes a trace's spill record (write-through). With the RTU built a
+  parked request keeps `{data, byteen}` in the miss station's pool and in the
+  park stage; without it a parked request keeps `{rw, addr, attr, tag}` and
+  the replay restores zero data and all byte enables, and a read-only MMU
+  asserts that it never parks a write.
 - **The unit caches are virtually indexed and tagged**, since translation
   happens after them. They are invalidated whenever translation changes: the
   socket snoop's `SATP_HI` flush (§8.2) also flushes the unit MMU's TLB and,
@@ -382,8 +408,8 @@ differences:
   graphics flush), held until both caches report done. The two legs are
   independent: a cache flush waits for its outstanding misses, which may need
   a unit-TLB park, and a TLB under flush refuses parks, so holding the TLB
-  flush for a cache's walk could deadlock. Both caches are read-only, so the
-  flush only invalidates.
+  flush for a cache's walk could deadlock. The tcache is read-only and the rtcache
+  write-through, so the flush only invalidates.
   A single address space has no synonyms, so a VIVT read-only cache flushed
   on every `satp` change is exact.
 
@@ -403,21 +429,24 @@ Raster and OM live in the cluster (`VX_graphics`) and reach the L2 directly
 through the rcache and the ocache, past every socket. Under VM a fourth
 `VX_mmu`, `cmmu` ([`VX_cluster.sv`](../../hw/rtl/VX_cluster.sv)), sits between
 those caches' memory ports and their L2 client slots (`L2_GFX_RASTER_IDX`,
-`L2_GFX_OM_IDX`), one lane each (`CMMU_RCACHE_IDX`, `CMMU_OCACHE_IDX`), with
+`L2_GFX_OM_IDX`), one lane each (`CMMU_RCACHE_IDX`, `CMMU_OCACHE_IDX`), plus the
+geometry front end's port (`CMMU_GEOM_IDX`) under GEOM, with
 the same registered reply (`RSP_OUT_BUF = 2`) and registered park
-(`PARK_REG = 1`) as the socket unit MMU; the rcache and ocache register their
+(`PARK_REG = 1`) as the socket unit MMU, and the request skid (`REQ_SKID`,
+§3.3) of the dMMU and iMMU, so the TLB lookup stays off the upstream
+arbiters' enables; the rcache and ocache register their
 memory requests (`MEM_OUT_BUF`). Its TLB is
 `VX_CFG_CTLB_SIZE` (8) entries, and its misses enter the cluster TLB arbiter
 as one more client after the sockets (`CLUSTER_NUM_TLB_PORTS`), its slot id
-zero-extended to the socket buses' width. `WRITE_ENABLE` follows OM, since the
-ocache writes (write-through) through it, so its park stage holds a full
-line. `vm_active` comes from the device's
+zero-extended to the socket buses' width. `WRITE_ENABLE` follows OM or GEOM,
+since the ocache (write-through) and the geometry front end's record writes
+pass through it, so its park stage holds a full line. `vm_active` comes from the device's
 `satp` mode, fanned to the clusters from [`Vortex.sv`](../../hw/rtl/Vortex.sv).
 
 The rcache and ocache are virtually tagged, so the device's `SATP_HI` flush
 (`mmu_flush_req`, §8.1) also reaches `VX_graphics` as an address-space-change
 requester: the rcache invalidates through its `VX_dcr_flush` leg, and the OM
-flush sequencer takes it as an L1-only round, draining the OM's fragments and
+flush sequencer takes it as a device-scope round, draining the OM's fragments and
 the ocache's writes into the L2 before invalidating. Only then does the
 cluster flush the `cmmu` TLB those writes went through; the cluster's
 `mmu_flush_done` waits on the L2 TLB and on `cmmu`. `cmmu.empty` joins the
@@ -484,6 +513,10 @@ one-request-per-cycle lookup engine in front of the walker:
   misses on one VPN from any sockets share one walk (`DEDUP_LIVE_EXCLUDES_FAULT
   = 0` here: joiners share a faulted result, since each requester kills its
   own accesses). The issue side is `ptw_if.req {id = slot, access, amo, vpn}`.
+  Each slot keeps a registered copy of its set's `{valid, mru}` row, updated
+  by the same fill and hit writes as the arrays (a free slot follows the pipe
+  head's set; asserted equal at every fill), so a fill picks its victim from
+  the copy its walk id selects, not through the id → VPN → set-row select.
 - **Response arbitration.** Pipe-head hits and miss-station drains share the
   single client response port through a `VX_stream_arb` (`OUT_BUF = 2`).
 - **Update order.** A fill and a same-set hit in one cycle resolve
@@ -679,7 +712,18 @@ DCRs. Then:
   ~1024 (Sv32) PTEs, the host-shadow / batched-update pattern of mainstream
   GPU drivers. `init()` reserves the PT region in the PA allocator so no later
   allocation can overlap it, allocates the root, and installs the identity
-  maps of §2.4.
+  maps of §2.5.
+- **Freeing** a buffer mapped at a minted VA clears its PTEs, forgets its
+  pages' VAs and returns the VA range, so a later buffer on the same physical
+  pages gets fresh VAs and no translation outlives its pages. The free then
+  commits satp again (`commit_mmu_satp()`), queued behind its PTE writes, which
+  flushes every TLB level before any later launch.
+- **Sparse reservations.** `vx_buffer_create(VX_MEM_SPARSE)` takes VAs only,
+  each page a null translation (§2.4). `vx_buffer_bind` checks every page,
+  then points reservation pages at another buffer's pages, or back to null,
+  and commits satp behind its PTE writes; it is ordered on the command
+  processor, not on a queue. Freeing the memory behind bound pages makes them
+  null again; releasing the reservation clears its PTEs.
 - **`vx_mem_alloc`** takes a PA from the global pool, mints a VA
   (identity by default; `VORTEX_RANDOMIZE_VA=1` picks a random page-aligned
   base seeded by `VORTEX_VA_SEED`, keeping multi-page buffers VA-contiguous
@@ -699,21 +743,24 @@ DCRs. Then:
 ### 8.5 The command processor
 
 Both command processors are MMU-aware: the emulation CP
-([`cmd_processor.cpp`](../../sim/common/cmd_processor.cpp), `cp_translate()`)
-and the RTL DMA ([`VX_cp_dma.sv`](../../hw/rtl/cp/VX_cp_dma.sv), the
-`S_XLATE_*` states) perform the same Sv32/Sv39 walk as
-`VMManager::page_table_walk` against device memory for every `CMD_MEM_*` VA
-operand, skipped by `F_MEM_PHYSICAL`. Their root is `CP_SATP_LO/HI` (regfile
-0x028/0x02C), programmed at open, and both advertise `DEV_CAPS.VM_ENABLED`
-in a VM build, so VM runs the same on simulators and FPGA
-([`command_processor.md`](command_processor.md) §8).
+([`cmd_processor.cpp`](../../sim/common/cmd_processor.cpp),
+`cp_translate_page()`) and the RTL DMA
+([`VX_cp_dma.sv`](../../hw/rtl/cp/VX_cp_dma.sv), the `S_XLATE_*` states)
+perform the same Sv32/Sv39 walk as `VMManager::page_table_walk` against device
+memory for every `CMD_MEM_*` VA operand, skipped by `F_MEM_PHYSICAL`. The
+emulation CP walks page by page, and also for the descriptors and arguments it
+reads itself (`cp_dev_read`: QMD, indirect-launch header, record and
+predicate, draw descriptor); a null translation reads 0 and drops writes.
+Their root is `CP_SATP_LO/HI` (regfile 0x028/0x02C), programmed at open, and
+both advertise `DEV_CAPS.VM_ENABLED` in a VM build, so VM runs the same on
+simulators and FPGA ([`command_processor.md`](command_processor.md) §8).
 
 ---
 
 ## 9. SimX model
 
 [`sim/simx/mem/`](../../sim/simx/mem/) mirrors the RTL shape with three
-SimObjects bound through channels:
+units bound through ports:
 
 - **`Mmu`** ([`mmu.cpp`](../../sim/simx/mem/mmu.cpp)) — the L1 stage.
   `ReqIn/ReqOut` per port, a `Tlb` CAM (`mmu_tlb.cpp`, MRU replacement,
@@ -737,7 +784,7 @@ SimObjects bound through channels:
 - **`Ptw`** ([`ptw.cpp`](../../sim/simx/mem/ptw.cpp)) — `PTW_NUM_WALKERS`
   walkers with the `W_IDLE/W_REQ/W_WAIT/W_FILL` machine, the same structural
   fault rules, the same walk cache (tag = `vpn >> LEVEL_BITS`, written on the
-  1 → 0 step), PTE fetches on a dedicated `MemReqOut` channel demuxed by
+  1 → 0 step), PTE fetches on a dedicated `MemReqOut` port demuxed by
   walker index in the tag, and the first-fault latch.
 
 Wiring ([`cluster.cpp`](../../sim/simx/cluster.cpp)): every core's two `Mmu`
@@ -752,7 +799,7 @@ translated access behind a walk is blocked until it completes, and the
 walkers issue far too little traffic to starve the demand stream (the reverse
 order starves the walker once untranslated clients share the port).
 `Cluster::running()` folds in `l2tlb_->busy() ∨ ptw_->busy()` because a
-pending walk holds no channel packet.
+pending walk holds no packet in a port.
 
 The control plane is identical in shape: `VX_DCR_MMU_SATP_LO` stores the
 half, `SATP_HI` fans the assembled value to the walker and every core's MMUs
@@ -852,7 +899,8 @@ sizes must be powers of two ≥ 2 (static asserts).
 | `vm-stress` | `vm_stress` | paged and `VX_MEM_PHYS` identity translations contending |
 | `tlb-concurrent`, `mc-l2-amo`, `mc-l3` | 2–4 cores, L2 / L3 | shared cluster TLB and walker across cores and cache levels |
 | `vm-fault` | `vm_fault -t0` | unmapped page → device error and first-fault report |
-| `parity-vm-sgemm/vecadd` | `check: model_parity` | exact instret + cycles within tolerance, simx vs rtlsim |
+| `vm-sparse` | `vm_sparse`, `EXT_A` | null translations: unbound pages read 0 and drop stores and atomics, rebinds, two pages on one, CP copies |
+| `parity-vm-sgemm/vecadd/sparse` | `check: model_parity` | exact instret + cycles within tolerance, simx vs rtlsim |
 | `vm-rtu` | `rt_smoke`, `EXT_RTU`, randomized VA | rtcache misses through the socket unit MMU |
 | `vm-dxa` | `sgemm2_dxa`, `EXT_DXA`, randomized VA | DXA gmem reads through the socket unit MMU |
 | `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: model_parity`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
@@ -892,7 +940,8 @@ Grades: ✅ done · ⚠️ partial · ❌ pending.
 | Structural fault kill + first-fault DCR report | ✅ | walker faults only |
 | Single DCR translation root, flush done-tree, socket snoop | ✅ | `csrw satp` is a mirror |
 | Host-shadowed page tables, batched PT flush, randomized VA | ✅ | `VMManager` |
-| Emulation CP MMU-aware DMA | ✅ | `cp_translate` |
+| Emulation CP MMU-aware DMA | ✅ | `cp_translate_page`, per page |
+| Null translations for sparse reservations | ✅ | RTL + SimX + CP; `VX_MEM_SPARSE`, `vx_buffer_bind` |
 | **L1 permission-fault report** | ⚠️ | detected and killed in RTL, not surfaced to the host; SimX reports it. `vm_fault -t1` waits on this |
 | **RTL MMU perf counters** | ⚠️ | computed at the socket, not routed through `sysmem_perf`; MPM reads zero on rtlsim / FPGA |
 | **SimX L1 placement** | ⚠️ | per core, vs per socket in RTL — identical only at `SOCKET_SIZE = 1` |
@@ -943,7 +992,7 @@ not drive translation.
 slice MMU; a flat 32-entry per-cache-port TLB with an embedded single-walk
 Sv32-only walker (replaced by the L1 / cluster / walker hierarchy); wiring
 the orphaned `sim/common/mem.cpp` `MemoryUnit` (replaced by the dedicated
-SimObjects); the per-core `csrw satp` as the translation root (replaced by
+units); the per-core `csrw satp` as the translation root (replaced by
 the DCR pair); and the original compile-time `VM_ENABLE` + per-transfer
 host-side translation model (replaced by runtime `DEV_CAPS` discovery and an
 MMU-aware CP DMA).

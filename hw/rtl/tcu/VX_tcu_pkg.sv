@@ -467,7 +467,41 @@ package VX_tcu_pkg;
     endtask
 `endif
 
-    `DECL_EXECUTE_T (tcu, `VX_CFG_NUM_TCU_LANES);
+`ifdef VX_CFG_TCU_TMEM_ENABLE
+    // The TCU lanes' VX_execute_if / VX_result_if packets, for the tensor
+    // memory's flat per-block ports; VX_tcu_shared checks them against the
+    // interfaces' data_t.
+    localparam TCU_LANES = `VX_CFG_NUM_TCU_LANES;
+
+    typedef struct packed {
+        logic [UUID_WIDTH-1:0]           uuid;
+        logic [NW_WIDTH-1:0]             wid;
+        logic [NCTA_WIDTH-1:0]           cta_id;
+        logic [TCU_LANES-1:0]            tmask;
+        logic [`LOG2UP(`VX_CFG_NUM_THREADS / TCU_LANES)-1:0] pid;
+        logic                            sop;
+        logic                            eop;
+        logic [PC_BITS-1:0]              PC;
+        logic                            wb;
+        logic [NUM_XREGS-1:0]            wr_xregs;
+        logic [NUM_REGS_BITS-1:0]        rd;
+        logic [BYTESEL_BITS-1:0]         bytesel;
+    } tcu_header_t;
+
+    typedef struct packed {
+        tcu_header_t                     header;
+        logic [INST_OP_BITS-1:0]         op_type;
+        op_args_t                        op_args;
+        logic [TCU_LANES-1:0][`VX_CFG_XLEN-1:0] rs1_data;
+        logic [TCU_LANES-1:0][`VX_CFG_XLEN-1:0] rs2_data;
+        logic [TCU_LANES-1:0][`VX_CFG_XLEN-1:0] rs3_data;
+    } tcu_execute_t;
+
+    typedef struct packed {
+        tcu_header_t                     header;
+        logic [TCU_LANES-1:0][`VX_CFG_XLEN-1:0] data;
+    } tcu_result_t;
+`endif
 
     // tcu_tbuf_req_t — per-block uop request packed for VX_tcu_tbuf.
     // `valid` is pre-gated to WGMMA and masked by `cta_conflict`.

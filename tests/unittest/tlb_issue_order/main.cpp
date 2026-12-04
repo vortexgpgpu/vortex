@@ -1,0 +1,228 @@
+// Copyright © 2019-2026
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Issue order of the two TLB miss stations (the per-core L1 TLB's misses to
+// the shared TLB, the shared TLB's walks to the walker). Each station
+// allocates the lowest free entry and issues one pending entry whenever its
+// output takes one. With the output backed up, a freed low entry is refilled
+// before the next issue, so a station that always issues its lowest pending
+// entry keeps reissuing the same low entries while a higher one waits for as
+// long as new misses arrive. Both stations must issue round-robin: with every
+// entry pending, any MSHR_SIZE consecutive issues cover every entry.
+//
+// A system run barely shows the core-side order: a run that backs a core's
+// misses up is bound by walker throughput, which the order does not change.
+
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <VX_types.h>
+#include <vm_types.h>
+#include "mem/mmu.h"
+#include "mem/tlb_l2.h"
+#include "simobject.h"
+
+using namespace vortex;
+
+namespace {
+
+constexpr uint8_t PTE_FLAGS = 0xdf;  // V R W X U A D: any access is permitted
+constexpr uint64_t FIRST_VPN = 0x10000;
+constexpr uint32_t ROUNDS_PER_ENTRY = 4;
+
+[[noreturn]] void fail(const std::string &message) {
+  std::cerr << "FAILED: " << message << std::endl;
+  std::exit(1);
+}
+
+void tick(uint32_t cycles = 1) {
+  for (uint32_t i = 0; i < cycles; ++i) {
+    SimPlatform::instance().tick();
+  }
+}
+
+// Takes whatever the unit under test sends it.
+template <typename T>
+class Sink : public SimObject<Sink<T>> {
+public:
+  SimPortIn<T> in{this, 4, &Sink::take};
+  using SimObject<Sink<T>>::SimObject;
+  bool take(T &) { return true; }
+};
+
+// The unit's request output ends here, in a one-entry port the test drains
+// when it chooses, so the output stays backed up between drains. Responses
+// for the unit go back through `rsp_out`.
+template <typename Req, typename Rsp>
+class Stub : public SimObject<Stub<Req, Rsp>> {
+public:
+  SimPortOut<Req> req_out{this};
+  SimPortIn<Req> held{this, 1};
+  SimPortOut<Rsp> rsp_out{this};
+  using SimObject<Stub<Req, Rsp>>::SimObject;
+  // A port without a handler belongs to a ticking unit; the test reads `held`
+  // between cycles.
+  void on_tick() {}
+};
+
+template <typename Req>
+Req wait_issue(SimPortIn<Req> &held, const char *what) {
+  for (uint32_t i = 0; i < 64; ++i) {
+    if (!held.empty()) {
+      return held.pop();
+    }
+    tick();
+  }
+  fail(std::string(what) + ": no request issued");
+}
+
+// With every entry pending throughout, a fair station issues each entry
+// once in every window of `size` consecutive issues.
+void check_rotation(const std::vector<uint32_t> &order, uint32_t size,
+                    const char *what) {
+  for (size_t i = 0; i + size <= order.size(); ++i) {
+    std::set<uint32_t> window(order.begin() + i, order.begin() + i + size);
+    if (window.size() != size) {
+      std::string seq;
+      for (auto slot : order) {
+        seq += std::to_string(slot) + " ";
+      }
+      fail(std::string(what) + ": a pending entry was passed over; issue order: " + seq);
+    }
+  }
+  std::cout << what << ": " << order.size() << " issues rotate over "
+            << size << " entries" << std::endl;
+}
+
+TlbRsp fill_for(uint32_t slot, uint64_t vpn) {
+  TlbRsp rsp;
+  rsp.ppn = vpn;
+  rsp.flags = PTE_FLAGS;
+  rsp.level = 0;
+  rsp.client_id = 0;
+  rsp.slot = slot;
+  return rsp;
+}
+
+// The L1 TLB's miss station, its link to the shared TLB held by the test.
+struct L1Bench {
+  Mmu::Ptr mmu = Mmu::Create("mmu", 1, VX_CFG_DTLB_SIZE, 0, false);
+  Stub<MemReq, MemRsp>::Ptr core = Stub<MemReq, MemRsp>::Create("core");
+  Sink<MemReq>::Ptr cache = Sink<MemReq>::Create("cache");
+  Sink<MemRsp>::Ptr rsp = Sink<MemRsp>::Create("rsp");
+  Stub<TlbReq, TlbRsp>::Ptr l2 = Stub<TlbReq, TlbRsp>::Create("l2tlb");
+
+  L1Bench() {
+    core->req_out.bind(&mmu->ReqIn.at(0));
+    core->rsp_out.bind(&mmu->RspIn.at(0));
+    mmu->ReqOut.at(0).bind(&cache->in);
+    mmu->RspOut.at(0).bind(&rsp->in);
+    mmu->TlbMissOut.bind(&l2->held);
+    l2->rsp_out.bind(&mmu->TlbFillIn);
+  }
+};
+
+// The shared TLB's walk station, its link to the walker held by the test.
+struct L2Bench {
+  L2Tlb::Ptr l2 = L2Tlb::Create("l2tlb", 1);
+  Stub<TlbReq, TlbRsp>::Ptr l1 = Stub<TlbReq, TlbRsp>::Create("l1tlb");
+  Sink<TlbRsp>::Ptr fills = Sink<TlbRsp>::Create("fills");
+  Stub<TlbReq, TlbRsp>::Ptr ptw = Stub<TlbReq, TlbRsp>::Create("ptw");
+
+  L2Bench() {
+    l1->req_out.bind(&l2->ReqIn.at(0));
+    l2->RspOut.at(0).bind(&fills->in);
+    l2->PtwReqOut.bind(&ptw->held);
+    ptw->rsp_out.bind(&l2->PtwRspIn);
+  }
+};
+
+void test_l1_miss_issue(L1Bench &b) {
+  constexpr uint32_t size = VX_CFG_L1_TLB_MSHR_SIZE;
+  b.mmu->set_satp(SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp());
+
+  uint64_t next_vpn = FIRST_VPN;
+  auto miss = [&]() {
+    uint64_t vpn = next_vpn++;
+    b.core->req_out.send(MemReq(MemOp::LD, vpn << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, vpn));
+  };
+
+  // Every entry takes a miss on its own page; the first fills the link.
+  for (uint32_t i = 0; i < size; ++i) {
+    miss();
+    tick();
+  }
+  tick(4);
+
+  // Each round answers the miss on the link and sends a fresh page, which
+  // takes the entry just freed: every entry stays pending.
+  std::vector<uint32_t> order;
+  for (uint32_t round = 0; round < ROUNDS_PER_ENTRY * size; ++round) {
+    TlbReq req = wait_issue(b.l2->held, "L1 TLB");
+    order.push_back(req.slot);
+    b.l2->rsp_out.send(fill_for(req.slot, req.vpn));
+    miss();
+    tick(4);
+  }
+  check_rotation(order, size, "L1 TLB miss issue");
+}
+
+void test_l2_walk_issue(L2Bench &b) {
+  constexpr uint32_t size = VX_CFG_L2_TLB_MSHR_SIZE;
+
+  uint64_t next_vpn = FIRST_VPN;
+  auto lookup = [&]() {
+    TlbReq req;
+    req.vpn = next_vpn++;
+    req.client_id = 0;
+    req.slot = 0;
+    b.l1->req_out.send(req);
+  };
+
+  // Every entry takes a walk, the first fills the walker's input, and two
+  // more misses wait at the lookup head for an entry to free.
+  for (uint32_t i = 0; i < size + 2; ++i) {
+    lookup();
+    tick();
+  }
+  tick(VX_CFG_L2_TLB_LATENCY + 4);
+
+  // Each round answers the walk on the link and sends one more miss, so a
+  // waiting miss takes the entry just freed: every entry stays pending.
+  std::vector<uint32_t> order;
+  for (uint32_t round = 0; round < ROUNDS_PER_ENTRY * size; ++round) {
+    TlbReq walk = wait_issue(b.ptw->held, "L2 TLB");
+    order.push_back(walk.slot);
+    b.ptw->rsp_out.send(fill_for(walk.slot, walk.vpn));
+    lookup();
+    tick(4);
+  }
+  check_rotation(order, size, "L2 TLB walk issue");
+}
+
+} // namespace
+
+int main() {
+  L1Bench l1;
+  L2Bench l2;
+  SimPlatform::instance().reset();
+  test_l1_miss_issue(l1);
+  test_l2_walk_issue(l2);
+  std::cout << "PASSED" << std::endl;
+  return 0;
+}
