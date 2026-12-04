@@ -22,7 +22,7 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     localparam F32_NEG_INF = 32'hff800000;
     localparam F32_ONE     = 32'h3f800000;
 
-    // Stage 0: unpack and the argument shifts of EX2 and SINPI/COSPI.
+    // Stage 0: unpack and the shared argument shift of EX2 and SINPI/COSPI.
     wire [7:0]  in_e   = dataa[30:23];
     wire [23:0] in_sig = {1'b1, dataa[22:0]};
 

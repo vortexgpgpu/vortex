@@ -71,7 +71,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   gets its own stage, with LG2's add on the top bits only and its magnitude negated in two parts side by side. `VX_TFU_LATENCY`
   7 -> 9: TFU operations complete two cycles later (SimX reads the same constant). Results stay bit-identical to
   `sw/common/tfu.cpp`. Beacon, a 16-warp, 8-thread core with the TFU: the TFU's deepest register 11 levels (#584's 7-stage PE: 14);
-  ASIC `tfu` 36 -> 23 stages, 1,813 -> 2,156 FF.
+  ASIC `tfu`, against #584's 7-stage PE: 24 -> 23 stages, 1,816 -> 2,165 FF (the two added pipeline stages).
 - **Machine-mode trap CSRs.** `mtvec` is one per core, held by the core scheduler and shared by every warp; `mcause` holds the
   4-bit exception codes the core raises; `mtval` reads as zero. `mstatus` (its `MIE`, `MPIE` and `FS` fields), `mepc` and `mcause`
   stay per warp. Per-warp trap state drops from 160 to at most 39 bits at XLEN 32.
