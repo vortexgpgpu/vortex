@@ -341,7 +341,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [NUM_REQS-1:0] cat_hit;
     wire [NUM_REQS-1:0] cat_pfault;
     wire [NUM_REQS-1:0] pfault_fire;
-    wire [NUM_REQS-1:0] pf_busy;       // a hit fault's response is owed on the lane
+    wire [NUM_REQS-1:0] pf_busy;       // a teardown's response is owed on the lane
     wire [NUM_REQS-1:0] lane_parked;   // the lane has requests in the miss station
 
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_cat
@@ -462,13 +462,18 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // silently. `kill_*` reuse the replay decode.
     wire                  kill_any     = kill_valid || replay_drop || replay_void;
     wire [TAG_WIDTH-1:0]  kill_tag     = replay_fields[F_TAG_LO +: TAG_WIDTH];
+    if (EXEC_SIDE != 0) begin : g_no_kill_rsp
+        // A fetch teardown is answered by the fault report alone.
+        `UNUSED_VAR (kill_tag)
+    end
     wire                  kill_needs_rsp = (EXEC_SIDE == 0) && (!replay_rw || replay_amo);
     wire [NUM_REQS-1:0]  kill_to_lane;
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_kill_sel
         assign kill_to_lane[l] = kill_any && kill_needs_rsp && (replay_lane == LANE_W'(l));
     end
     wire [NUM_REQS-1:0]  core_rsp_ready;
-    assign kill_ready = kill_needs_rsp ? core_rsp_ready[replay_lane] : 1'b1;
+    wire [NUM_REQS-1:0]  kill_buf_ready;
+    assign kill_ready = kill_needs_rsp ? kill_buf_ready[replay_lane] : 1'b1;
 
     wire [FIELDS_W-1:0] replay_out_fields = {
         replay_rw, replay_taddr,
@@ -534,11 +539,31 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         wire                 pf_accept;
         wire                 pf_rsp_valid;
         wire [TAG_WIDTH-1:0] pf_rsp_tag;
+        wire                 kill_rsp_valid;
+        wire [TAG_WIDTH-1:0] kill_rsp_tag;
         if (EXEC_SIDE == 0) begin : g_pf_rsp
+            // A teardown's response waits in a registered buffer and is
+            // answered from the next cycle, so the replay decode that picks
+            // its lane stays off the client's response path.
+            VX_elastic_buffer #(
+                .DATAW   (TAG_WIDTH),
+                .SIZE    (2),
+                .OUT_REG (1)
+            ) kill_buf (
+                .clk       (clk),
+                .reset     (reset),
+                .valid_in  (kill_to_lane[l]),
+                .ready_in  (kill_buf_ready[l]),
+                .data_in   (kill_tag),
+                .data_out  (kill_rsp_tag),
+                .valid_out (kill_rsp_valid),
+                .ready_out (core_rsp_ready[l])
+            );
+
             wire pf_needs_rsp = !req_rw[l] || req_amo[l];
             reg                 pf_rsp_valid_r;
             reg [TAG_WIDTH-1:0] pf_rsp_tag_r;
-            wire pf_rsp_fire = pf_rsp_valid_r && !kill_to_lane[l] && core_rsp_ready[l];
+            wire pf_rsp_fire = pf_rsp_valid_r && !kill_rsp_valid && core_rsp_ready[l];
             always @(posedge clk) begin
                 if (reset) begin
                     pf_rsp_valid_r <= 1'b0;
@@ -560,11 +585,16 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             assign pf_rsp_tag   = pf_rsp_tag_r;
         end else begin : g_pf_no_rsp
             // A fetch is answered by the fault report alone.
-            assign pf_accept    = 1'b1;
-            assign pf_rsp_valid = 1'b0;
-            assign pf_rsp_tag   = '0;
+            assign pf_accept         = 1'b1;
+            assign pf_rsp_valid      = 1'b0;
+            assign pf_rsp_tag        = '0;
+            assign kill_buf_ready[l] = 1'b1;
+            assign kill_rsp_valid    = 1'b0;
+            assign kill_rsp_tag      = '0;
+            `UNUSED_VAR (kill_to_lane[l])
+            `UNUSED_VAR (core_rsp_ready[l])
         end
-        assign pf_busy[l] = pf_rsp_valid;
+        assign pf_busy[l] = pf_rsp_valid || kill_rsp_valid;
 
         // The input stage's head leaves.
         assign s1_deq[l] =
@@ -578,8 +608,8 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         // Response path wires straight back, except a teardown injects a
         // zeroed response ahead of the cache reply for its lane. The injected
         // tag is chosen ahead of the one select on the reply.
-        wire                 inj_rsp = kill_to_lane[l] || pf_rsp_valid;
-        wire [TAG_WIDTH-1:0] inj_tag = kill_to_lane[l] ? kill_tag : pf_rsp_tag;
+        wire                 inj_rsp = kill_rsp_valid || pf_rsp_valid;
+        wire [TAG_WIDTH-1:0] inj_tag = kill_rsp_valid ? kill_rsp_tag : pf_rsp_tag;
         assign core_rsp_ready[l] = req_if[l].rsp_ready;
         assign req_if[l].rsp_valid     = inj_rsp || mem_bus_if[l].rsp_valid;
         assign req_if[l].rsp_data.data = inj_rsp ? '0 : mem_bus_if[l].rsp_data.data;
@@ -607,7 +637,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         for (genvar l = 0; l < NUM_REQS; ++l) begin : g_parked
             // The park and drain events are registered and folded into the
             // count a cycle later, keeping the count's adder off their cones
-            // (a kill's drain waits on the core's response ready). The lane
+            // (a kill's drain waits on its lane's response buffer). The lane
             // is parked while the count with the pending events applied is
             // non-zero: a token cannot drain in the cycle it parks, so with a
             // pending park it is.
