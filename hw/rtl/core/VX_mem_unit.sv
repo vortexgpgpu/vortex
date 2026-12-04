@@ -232,6 +232,11 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
     end
     assign busy = (| flush_req_valid);
 
+`ifdef VX_CFG_EXT_AMO64_ENABLE
+    `STATIC_ASSERT ((`VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE >= 8),
+        ("AMO64 needs the dcache coalescer to fuse a wide atomic's two lanes"))
+`endif
+
     // A block's D-cache request carries a clear tag LSB, the flush arbiter's
     // select bit; the block takes the cache response directly and drops the
     // flush token's.
