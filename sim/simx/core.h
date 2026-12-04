@@ -157,6 +157,12 @@ public:
   Word dtm_get_ireg(uint32_t wid, uint32_t reg);
   void dtm_set_ireg(uint32_t wid, uint32_t reg, Word val);
 
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  // The first half of an async WGMMA m-pair (TcuUnit): its result is written
+  // to the register file with no scoreboard entry.
+  void tcu_writeback(instr_trace_t *trace);
+#endif
+
   int dcr_write(uint32_t addr, uint32_t value);
 
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value);

@@ -21,6 +21,12 @@
 #define ASYNC 1
 #endif
 
+// Async: a tile's first WGMMA computes D = A x B (ZC), reading no C, so the
+// accumulator needs no clearing between tiles.
+#ifndef ZC
+#define ZC 1
+#endif
+
 // Shared-memory ring depth (stages of A and B in flight).
 #ifndef STAGES
 #define STAGES 2

@@ -94,6 +94,23 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
     wire wg_is_sparse = (ibuf_in.op_type == INST_TCU_WGMMA_SP);
 `endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // Async WGMMA (SS, dense): uop 0 is fragment (m0, n0, k0) with the
+    // descriptors, uop 1 fragment (m1, n0, k0), and every later uop u a pair
+    // (MPAIR): fragments m0 and m1 of fragment index 2(u - 1), C(r) on rs3 and
+    // C(r+1) on rs1, writing r (VX_tcu_ctl splits it). ZC: the k0 uops read no
+    // C. The commit WGMMA's uops are locked in their slot (10 ... 01), so the
+    // turn's uops all reach every block before the next turn's; the others are
+    // unlocked (00) and interleave with other warps' instructions.
+    wire is_async     = tcu_op_is_async(ibuf_in.op_type);
+    wire async_commit = ibuf_in.op_type[INST_TCU_ASYNC_COMMIT_BIT];
+    wire async_zc     = ibuf_in.op_type[INST_TCU_ASYNC_ZC_BIT];
+    wire is_mpair     = is_async && (ctr >= `UP(CTR_W)'(2));
+    wire [`UP(CTR_W)-1:0] wg_ctr = is_mpair ? ((ctr - `UP(CTR_W)'(1)) << 1) : ctr;
+    `STATIC_ASSERT (TCU_WG_M_STEPS == 2, ("a pair is the two m-fragments"))
+`else
+    wire [`UP(CTR_W)-1:0] wg_ctr = ctr;
+`endif
     wire wg_a_from_smem = ibuf_in.op_args.tcu.a_from_smem;
     wire wg_needs_setup =
         `ifdef VX_CFG_TCU_FEDP2K
@@ -156,6 +173,11 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         end else
     `endif
             wg_uop_cnt = wg_compute_uop_cnt + UOP_CTR_W'(wg_needs_setup);
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        if (is_async) begin
+            wg_uop_cnt = (wg_compute_uop_cnt >> 1) + UOP_CTR_W'(1);
+        end
+    `endif
     end
 
     // K-outer index extraction:
@@ -166,7 +188,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     wire is_wg_setup_uop = wg_needs_setup && (ctr == '0);
     wire [`UP(CTR_W)-1:0] wg_idx_ctr = wg_needs_setup
         ? (is_wg_setup_uop ? '0 : (ctr - `UP(CTR_W)'(1)))
-        : ctr;
+        : wg_ctr;
     wire is_wg_first_compute_uop = !is_wg_setup_uop && (wg_idx_ctr == '0);
     wire [`UP(LG_M_WG)-1:0] wg_m_index = wg_idx_ctr[0 +: `UP(LG_M_WG)];
     reg [`UP(LG_K_WG)-1:0] wg_k_index;
@@ -375,6 +397,18 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             end else begin
                 ibuf_r.used_rs[1] = 1'b0;
             end
+        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            if (is_mpair) begin
+                ibuf_r.rs1 = make_reg_num(REG_TYPE_F, TCU_WG_RC + wg_rs3_off + 5'd1);
+                ibuf_r.used_rs[0] = 1'b1;
+            end
+            if (is_async && async_zc && (wg_k_index == '0)) begin
+                ibuf_r.used_rs[2] = 1'b0;
+                if (is_mpair) begin
+                    ibuf_r.used_rs[0] = 1'b0;
+                end
+            end
+        `endif
         end else
     `endif
         begin
@@ -416,6 +450,12 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         if (is_wgmma) begin
             ibuf_r.fu_lock   = (uop_idx == '0);
             ibuf_r.fu_unlock = (uop_idx == (uop_count - UOP_CTR_W'(1)));
+        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            if (is_async && !async_commit) begin
+                ibuf_r.fu_lock   = 1'b0;
+                ibuf_r.fu_unlock = 1'b0;
+            end
+        `endif
             // Expose first/last-uop predicates via op_args.tcu so downstream
             // consumers (bbuf, lockstep) read a single source of truth.
             ibuf_r.op_args.tcu.is_first_uop = is_wg_first_compute_uop;

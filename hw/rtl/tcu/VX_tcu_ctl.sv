@@ -19,7 +19,14 @@
 //
 // WG_COMMIT, WG_WAIT and WG_ARRIVE retire here, through a one-entry result
 // register ahead of the block's results; every other op passes to the block,
-// an async WGMMA uop as INST_TCU_WGMMA. WG_WAIT and WG_ARRIVE hold their warp
+// an async WGMMA uop as INST_TCU_WGMMA:
+//   - a pair uop (MPAIR, VX_tcu_uops) enters the block twice: first fragment
+//     m1 with C(r+1) from rs1, writing r+1 with sop = eop = 0, which the
+//     scoreboard and the commit count ignore, then fragment m0 with C(r) from
+//     rs3, writing r with the uop's eop. r+1 thus commits before r, whose
+//     scoreboard entry orders every later reader of either;
+//   - a ZC uop of step k0 reads C as zero.
+// WG_WAIT and WG_ARRIVE hold their warp
 // in a per-warp register here, never at the block input (V-FP-3), and release
 // it through a registered pulse:
 //   - WG_ARRIVE at its warpgroup's turn grant (VX_tcu_turn);
@@ -87,6 +94,14 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire is_async     = tcu_op_is_async(op_type);
     wire [ISSUE_WIS_W-1:0] in_l = wid_to_wis(execute_in_if.data.header.wid);
 
+    // MPAIR and ZC
+    wire is_pair = is_async && ~execute_in_if.data.op_args.tcu.is_first_uop
+                && (execute_in_if.data.op_args.tcu.step_m == '0);
+    wire zero_c  = is_async && op_type[INST_TCU_ASYNC_ZC_BIT]
+                && (execute_in_if.data.op_args.tcu.step_k == '0);
+    reg  pair_hi_sent_r; // the pair's m1 fragment has entered the block
+    wire pair_hi = is_pair && ~pair_hi_sent_r;
+
     // the op closes its warp's open group
     wire closes = is_commit_op
                || (is_async && op_type[INST_TCU_ASYNC_COMMIT_BIT] && execute_in_if.data.op_args.tcu.is_last_uop);
@@ -118,8 +133,19 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         if (is_async) begin
             execute_out_if.data.op_type = INST_OP_BITS'(INST_TCU_WGMMA);
         end
+        if (pair_hi) begin
+            execute_out_if.data.op_args.tcu.step_m      = 4'd1;
+            execute_out_if.data.op_args.tcu.is_last_uop = 1'b0;
+            execute_out_if.data.rs3_data   = execute_in_if.data.rs1_data;
+            execute_out_if.data.header.rd  = execute_in_if.data.header.rd + NUM_REGS_BITS'(1);
+            execute_out_if.data.header.sop = 1'b0;
+            execute_out_if.data.header.eop = 1'b0;
+        end
+        if (zero_c) begin
+            execute_out_if.data.rs3_data = '0;
+        end
     end
-    assign execute_in_if.ready = ~close_hold && (is_ctl ? ctl_ready : execute_out_if.ready);
+    assign execute_in_if.ready = ~close_hold && (is_ctl ? ctl_ready : (execute_out_if.ready && ~pair_hi));
 
     wire in_fire    = execute_in_if.valid && execute_in_if.ready;
     wire ctl_fire   = in_fire && is_ctl;
@@ -177,7 +203,13 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             rel_r          <= '0;
             ctl_valid_r    <= 1'b0;
             unlock_valid_r <= 1'b0;
+            pair_hi_sent_r <= 1'b0;
         end else begin
+            if (in_fire) begin
+                pair_hi_sent_r <= 1'b0;
+            end else if (execute_out_if.valid && execute_out_if.ready && pair_hi) begin
+                pair_hi_sent_r <= 1'b1;
+            end
             for (int l = 0; l < L; ++l) begin
                 if (op_fire && (in_l == ISSUE_WIS_W'(l))) begin
                     acc_r[l] <= acc_r[l] + CNT_W'(1);

@@ -72,7 +72,7 @@ Flags of an MMA instruction:
 | `rs2[0]` | sparse — selects the `_SP` operation |
 | `rs2[2:1]` | `cd_nregs` — accumulator registers: 0 = 8, 1 = 16, 2 = 32 |
 | `rs2[3]` | `a_from_smem` — A comes from shared memory; B always does for WGMMA |
-| `rs2[4]` | async WGMMA (`funct3` 1 only, §6.6). The other bits then read: `rs2[0]` commit, `rs2[2:1]` `cd_nregs`, `rs2[3]` reserved (ZC); A and B come from shared memory |
+| `rs2[4]` | async WGMMA (`funct3` 1 only, §6.6). The other bits then read: `rs2[0]` commit, `rs2[2:1]` `cd_nregs`, `rs2[3]` ZC (D = A×B, no C read); A and B come from shared memory |
 
 `fmt_d` is fp32 for float and MX inputs and int32 for integer inputs; the
 tensor core has no other output format. The kernel API rejects any other output
@@ -432,8 +432,9 @@ ctx::wgmma_async<true>(fragC, da1, db1, fragC);// the last of the batch closes i
 ctx::wgmma_wait<1>(fragC);                     // WG_WAIT 1, then fence fragC
 ```
 
-An async WGMMA is dense, SS and non-MX; it expands into the same micro-ops as
-a sync WGMMA (§3). `WG_COMMIT`, `WG_WAIT` and `WG_ARRIVE` are not expanded:
+An async WGMMA is dense, SS and non-MX; its micro-ops are those of a sync
+WGMMA (§3) with the m-fragments paired (below). `WG_COMMIT`, `WG_WAIT` and
+`WG_ARRIVE` are not expanded:
 they go to the TCU block of their warp, where `VX_tcu_ctl` retires them
 through a one-entry result register ahead of the block's results (they write
 no register).
@@ -449,9 +450,35 @@ raiser drives the port directly. The merge sits where the units are wired:
 block `j × NUM_SFU_BLOCKS + s` feeds SFU port `s`).
 
 Decode gives an async WGMMA op type 12 to 15 (`INST_TCU_WGMMA_ASYNC`, low
-bits {ZC, commit}). The `UOP_TCU` selector of `VX_uop_sequencer` expands it like
-a sync WGMMA, and `VX_tcu_ctl` turns it back into `INST_TCU_WGMMA` toward the
-block, so the block's datapath is the sync one.
+bits {ZC, commit}). The `UOP_TCU` selector of `VX_uop_sequencer` expands it in
+`VX_tcu_uops`, and `VX_tcu_ctl` turns each micro-op back into
+`INST_TCU_WGMMA` toward the block, so the block's datapath is the sync one.
+
+**Expansion.** Fragment order is that of §3.2 (m inner, then n, then k).
+
+| micro-op | fragments | reads | writes |
+|---|---|---|---|
+| 0 | (m0, n0, k0) | the A and B descriptors (`x10`, `x11`), C(0) | 0 |
+| 1 | (m1, n0, k0) | C(1) | 1 |
+| u ≥ 2 (MPAIR) | m0 and m1 of fragment index r = 2(u − 1) | C(r) on rs3, C(r+1) on rs1 | r, and r+1 unreserved |
+
+A pair halves the micro-ops through issue and the register-file reads: 9
+instead of 16 for `cd_nregs` 0. `VX_tcu_ctl` feeds it to the block twice:
+first m1 with C(r+1), writing r+1 with `sop = eop = 0`, which the scoreboard
+and the commit count ignore; then m0 with C(r), writing r with the micro-op's
+`eop`. r+1 thus commits before r, and every later reader of r+1 (the next
+k-step's pair, or the epilogue after `WG_WAIT`) is ordered behind r's
+scoreboard entry or behind the group's completion. The first micro-op stays
+unpaired because rs1 carries the A descriptor. ZC: the k0 micro-ops read no C
+(`used_rs` clears it) and `VX_tcu_ctl` feeds the block a zero C.
+
+**Issue hints.** The batch's commit WGMMA is a locked sequence (`10 … 01`,
+`fu_lock` then `fu_unlock`): no other warp's micro-op enters its slot until it
+ends, so the turn's micro-ops all reach every block before any of the next
+turn's. Every other async WGMMA is unlocked (`00` on every micro-op): the
+issue arbiter interleaves it with the slot's other warps (`UOP_ISSUE_YIELD`).
+The next turn is granted once every block has accepted the commit WGMMA's
+first micro-op, so the next warpgroup's front end runs in that WGMMA's shadow.
 
 **Turn gate** (`VX_tcu_turn`, in `VX_tcu_shared`). It observes every block's
 input. A warpgroup (the warps with the same `wid_to_wis`, one per block) whose
@@ -679,10 +706,9 @@ Test definitions are in [`ci/testcases/`](../../ci/testcases/).
 
 ## 13. Not implemented
 
-- **Async WGMMA overlap.** An async WGMMA still expands into the locked
-  micro-op sequence of a sync WGMMA, so a warp's other instructions do not
-  issue in the slot during it; there is no MPAIR pairing or ZC (D = A×B), and
-  the tile buffers prefetch only a batch's first tiles.
+- **Async WGMMA prefetch.** The tile buffers prefetch only a batch's first
+  tiles (from `WG_ARRIVE`); later WGMMAs of a batch fetch theirs when their
+  first micro-op arrives.
 
 - **Retiring the block-major B path.** Both layouts are implemented in the
   B buffer, which roughly doubles it. Block-major is kept as the default

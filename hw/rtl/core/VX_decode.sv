@@ -999,8 +999,9 @@ module VX_decode import
                         end else if (funct3 == 3'h1 && rs2[4]) begin
                             // Async WGMMA: dense, A and B in shared memory.
                             // rs2[0] (commit) closes the warp's open group,
-                            // rs2[2:1] is cd_nregs, rs2[3] (ZC) is reserved;
-                            // the flags ride in the op type.
+                            // rs2[2:1] is cd_nregs, rs2[3] (ZC) computes
+                            // D = A x B, reading no C; the flags ride in the
+                            // op type.
                             op_type = INST_OP_BITS'(INST_TCU_WGMMA_ASYNC)
                                     | INST_OP_BITS'({rs2[3], rs2[0]});
                             op_args.tcu.cd_nregs     = rs2[2:1];
@@ -1279,11 +1280,10 @@ module VX_decode import
             $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // An async WGMMA is dense, fp-format and reads C: ZC (rs2[3]) and the MX
-    // formats are not decoded.
+    // An async WGMMA is dense and fp-format: the MX formats are not decoded.
     `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02) && (funct3 == 3'h1)
-                      && rs2[4] && (rs2[3] || (rs1[4:3] == 2'b01))),
-        ("%t: %s async WGMMA with ZC or an MX format, wid=%0d, PC=0x%0h (#%0d)",
+                      && rs2[4] && (rs1[4:3] == 2'b01)),
+        ("%t: %s async WGMMA with an MX format, wid=%0d, PC=0x%0h (#%0d)",
             $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
 `ifndef VX_CFG_EXT_DXA_ENABLE

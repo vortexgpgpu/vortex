@@ -492,6 +492,9 @@ public:
 
   std::array<async_warp_t, VX_CFG_NUM_WARPS> aw_;
   std::array<async_wg_t, kWgs> awg_;
+  std::array<bool, kBlocks> pair_hi_done_{};     // the head pair's m1 fragment is out
+  std::array<RegDataVec, kBlocks> pair_hi_data_; // its result
+  const RegDataVec zero_c_ = RegDataVec(VX_CFG_NUM_THREADS);
   bool turn_valid_ = false;
   uint32_t turn_wg_ = 0;
   uint32_t turn_ended_ = 0; // blocks past the turn's commit WGMMA
@@ -510,6 +513,7 @@ public:
     grant_q_ = -1;
     rd_done_q_ = 0;
     pf_valid_ = 0;
+    pair_hi_done_.fill(false);
   }
 
   [[noreturn]] void async_error(const char *what, uint32_t wid) {
@@ -926,6 +930,15 @@ public:
       }
     #endif
 
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      // MPAIR (VX_tcu_ctl): a pair uop runs fragment m1 first, with C(r+1)
+      // from rs1, writing r+1 straight to the register file (no scoreboard
+      // entry), then fragment m0 as the uop itself.
+      bool pair_hi = tpuArgs.is_async && !tpuArgs.is_first_uop && (tpuArgs.step_m == 0) && !pair_hi_done_.at(b);
+#else
+      bool pair_hi = false;
+#endif
+
       // Execute once per trace; results persist across backpressure retries
       // via exec_done_[b].
       if (!exec_done_.at(b)) {
@@ -972,11 +985,26 @@ public:
               }
             }
           }
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+          // ZC: the k0 uops read C as zero
+          bool zero_c = tpuArgs.is_async && tpuArgs.zc && (tpuArgs.step_k == 0);
+          const RegDataVec &c_data = zero_c ? zero_c_ : (pair_hi ? rs1_data : rs3_data);
+          if (pair_hi) {
+            pair_hi_data_.at(b).assign(num_threads, reg_data_t{});
+          }
+          this->wgmma(wid, tpuArgs.fmt_s, tpuArgs.fmt_d,
+                      pair_hi ? 1 : tpuArgs.step_m, tpuArgs.step_n, tpuArgs.step_k,
+                      a_desc, b_desc, rs1_data, rs2_data, c_data,
+                      pair_hi ? pair_hi_data_.at(b) : rd_data,
+                      tcu_is_sparse(tcu_type),
+                      tpuArgs.cd_nregs, tpuArgs.is_a_smem, tpuArgs.is_setup_uop);
+#else
           this->wgmma(wid, tpuArgs.fmt_s, tpuArgs.fmt_d,
                       tpuArgs.step_m, tpuArgs.step_n, tpuArgs.step_k,
                       a_desc, b_desc, rs1_data, rs2_data, rs3_data, rd_data,
                       tcu_is_sparse(tcu_type),
                       tpuArgs.cd_nregs, tpuArgs.is_a_smem, tpuArgs.is_setup_uop);
+#endif
           if (tpuArgs.is_setup_uop) {
             setup_fired |= (1u << b);
           } else {
@@ -985,13 +1013,13 @@ public:
               in_wgmma_.at(b) = true;
               cta_owner_a_.at(b) = this_cta;
             }
-            if (tpuArgs.is_last_uop) {
+            if (tpuArgs.is_last_uop && !pair_hi) {
               in_wgmma_.at(b) = false;
               cta_owner_a_.at(b) = -1;
             }
           }
         } break;
-      #endif
+#endif
         default:
           std::abort();
         }
@@ -1013,9 +1041,27 @@ public:
         continue;
       }
 
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      if (pair_hi) {
+        if (!simobject_->Outputs.at(b).full()) {
+          instr_trace_t hi_trace(*trace);
+          hi_trace.dst_reg.idx += 1;
+          hi_trace.dst_data = pair_hi_data_.at(b);
+          core_->tcu_writeback(&hi_trace);
+          due.push_back(now + kMmaLatency);
+          pair_hi_done_.at(b) = true;
+          exec_done_.at(b) = false;
+          slices_.at(b) = 0;
+          DT(3, simobject_->name() << " execute: op=" << tcu_type << " (m1 of a pair), " << *trace);
+        }
+        continue;
+      }
+#endif
+
       if (simobject_->Outputs.at(b).try_send(trace, kMmaLatency)) {
         due.push_back(now + kMmaLatency);
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
+        pair_hi_done_.at(b) = false;
         aw_.at(trace->wid).last_due = now + kMmaLatency;
         if (tpuArgs.is_async) {
           this->async_uop(b, trace->wid, tpuArgs, now + kMmaLatency);
@@ -2115,6 +2161,12 @@ uint32_t TcuUopGen::uop_count(const Instr& instr) {
     uint32_t nrc = (args.cd_nregs == 0) ? 8 : (args.cd_nregs == 1) ? 16 : 32;
     uint32_t k_count = is_sparse ? std::max(1u, wg_cfg::k_steps / 2) : wg_cfg::k_steps;
     uint32_t mma_uops = k_count * nrc;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // MPAIR: the first two fragments alone, then one uop per m-pair
+    if (args.is_async) {
+      return mma_uops / wg_cfg::m_steps + 1;
+    }
+#endif
     return mma_uops + needs_setup;
   }
 #endif
@@ -2241,6 +2293,17 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       // (n,m) inner sweep, and each shared B[k,n] is consumed for m_steps
       // consecutive uops.
       uint32_t compute_total = total - needs_setup;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      // Async (MPAIR, VX_tcu_uops): uop 0 is fragment 0 with the descriptors,
+      // uop 1 fragment 1, and uop u >= 2 the m-pair at fragment 2(u - 1).
+      bool pair = args.is_async && (uop_index >= 2);
+      if (args.is_async) {
+        compute_total = (total - 1) * m_steps;
+        if (pair) {
+          mma_idx = (uop_index - 1) * m_steps;
+        }
+      }
+#endif
       uint32_t mn = compute_total / k_count;
       uint32_t k = mma_idx / mn;
       uint32_t rem = mma_idx % mn;
@@ -2264,11 +2327,27 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       }
       if (first && !needs_setup)
         uop_instr->set_src_reg(1, a1, RegType::Integer);
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      // a pair reads C(r+1) on rs1; ZC: the k0 uops read no C
+      bool zero_c = args.is_async && args.zc && (k == 0);
+      if (pair && !zero_c)
+        uop_instr->set_src_reg(0, r + 1, RegType::Float);
+      if (!zero_c)
+        uop_instr->set_src_reg(2, r, RegType::Float);
+#else
       uop_instr->set_src_reg(2, r, RegType::Float);
+#endif
     }
     // fu_lock on first uop, fu_unlock on last uop
     uop_instr->set_fu_lock(uop_index == 0);
     uop_instr->set_fu_unlock(uop_index == (total - 1));
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // only the commit WGMMA is locked in its slot (VX_tcu_uops)
+    if (args.is_async && !args.commit) {
+      uop_instr->set_fu_lock(false);
+      uop_instr->set_fu_unlock(false);
+    }
+#endif
   }
 #endif
 

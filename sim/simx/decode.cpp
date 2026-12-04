@@ -1262,14 +1262,14 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
         if (rs2 & 0x10) {
           // async WGMMA: SS operands, dense, non-MX. rs2[0] (commit) closes the
-          // warp's open group; rs2[3] (ZC) is reserved.
-          if ((rs2 & 0x8) || ((fmt_s >> 3) & 0x3) == 0x1) {
-            std::cout << "Error: async WGMMA with a reserved flag or an MX format" << std::endl;
+          // warp's open group; rs2[3] (ZC) computes D = A x B, reading no C.
+          if (((fmt_s >> 3) & 0x3) == 0x1) {
+            std::cout << "Error: async WGMMA with an MX format" << std::endl;
             std::abort();
           }
           uint32_t cd_nregs = (rs2 >> 1) & 0x3;
           instr->set_op_type(TcuType::WGMMA);
-          instr->set_args(IntrTcuArgs{1u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 1u, rs2 & 0x1, 0});
+          instr->set_args(IntrTcuArgs{1u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 1u, rs2 & 0x1, (rs2 >> 3) & 0x1});
           instr->set_fcsr_use(tcu_meta_reads(fmt_s, false), 0);
           instr->set_macro_op();
           break;

@@ -1236,8 +1236,9 @@ public:
   //                                 execute it before a batch of async WGMMAs;
   //                                 it returns at the warpgroup's turn. The
   //                                 descriptors are the batch's first A and B.
-  //   wgmma_async<commit>(...)      async WGMMA (SS, dense, non-MX); commit
-  //                                 closes the warp's open group after it.
+  //   wgmma_async<commit, zc>(...)  async WGMMA (SS, dense, non-MX); commit
+  //                                 closes the warp's open group after it;
+  //                                 zc computes D = A x B, reading no C.
   //   wgmma_commit()                WG_COMMIT: closes the open group.
   //   wgmma_wait<N>(frag)           WG_WAIT N: returns once at most N of the
   //                                 warp's committed groups are incomplete,
@@ -1245,8 +1246,8 @@ public:
   // The accumulator registers belong to the tensor core from an async WGMMA
   // until the wgmma_wait that covers it: the warp does not read or write them
   // in between. A later async WGMMA on the same accumulator chains behind it.
-  static constexpr int wgmma_async_flags(bool commit) {
-    return (1 << 4) | (cd_nregs_code << 1) | (commit ? 1 : 0);
+  static constexpr int wgmma_async_flags(bool commit, bool zc) {
+    return (1 << 4) | (zc ? (1 << 3) : 0) | (cd_nregs_code << 1) | (commit ? 1 : 0);
   }
 
   static __attribute__((always_inline)) void wgmma_arrive(smem_matrix_desc desc_a,
@@ -1254,14 +1255,14 @@ public:
     __asm__ volatile(".insn r %[insn], 5, 2, x0, %[a], %[b]" ::[insn] "i"(RISCV_CUSTOM0), [a] "r"(desc_a.value), [b] "r"(desc_b.value) : "memory");
   }
 
-  template <bool commit = false, typename FragD, typename FragC>
+  template <bool commit = false, bool zc = false, typename FragD, typename FragC>
   static __attribute__((always_inline)) void wgmma_async(FragD &frag_d,
                                                          smem_matrix_desc desc_a,
                                                          smem_matrix_desc desc_b,
                                                          const FragC &frag_c) {
     static_assert(!is_sparse, "an async WGMMA is dense");
     static_assert(((It::id >> 3) & 0x3) != 0x1, "an async WGMMA takes no MX format");
-    wgmma_issue<wgmma_async_flags(commit)>(frag_d, desc_a, desc_b, frag_c);
+    wgmma_issue<wgmma_async_flags(commit, zc)>(frag_d, desc_a, desc_b, frag_c);
   }
 
   static __attribute__((always_inline)) void wgmma_commit() {

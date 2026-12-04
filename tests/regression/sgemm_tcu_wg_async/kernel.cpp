@@ -44,7 +44,8 @@ struct stage_layout_t {
 static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &fragC,
                                                             ctx::input_t *A_warp,
                                                             ctx::input_t *B_stage,
-                                                            bool lag) {
+                                                            bool lag,
+                                                            bool zc) {
 #if ASYNC
   // the batch's first descriptors; returns at the warpgroup's turn
   ctx::wgmma_arrive(vt::vx_make_smem_desc(A_warp, BK * sizeof(ctx::input_t)),
@@ -65,9 +66,18 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
     auto desc_a = vt::vx_make_smem_desc(A_warp + kk * ctx::tileK, BK * sizeof(ctx::input_t));
     auto desc_b = vt::vx_make_smem_desc(B_stage + kk * ctx::tileK * ctx::xtileN, 0);
 #if ASYNC
-    // the stage's last WGMMA closes its group
-    ctx::wgmma_async<kk + 1 == KSUB>(fragC, desc_a, desc_b, fragC);
+    // the stage's last WGMMA closes its group; a tile's first reads no C
+    if constexpr (kk == 0) {
+      if (zc) {
+        ctx::wgmma_async<kk + 1 == KSUB, true>(fragC, desc_a, desc_b, fragC);
+      } else {
+        ctx::wgmma_async<kk + 1 == KSUB>(fragC, desc_a, desc_b, fragC);
+      }
+    } else {
+      ctx::wgmma_async<kk + 1 == KSUB>(fragC, desc_a, desc_b, fragC);
+    }
 #else
+    (void)zc;
     ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
 #endif
   });
@@ -136,6 +146,8 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const bool late_warp = false;
 #endif
 
+  // with ZC each tile's first WGMMA restarts the accumulator
+  constexpr bool kZc = ASYNC && ZC;
   ctx::fragment_acc fragC;
   ctx::fill_fragment(fragC, 0);
 
@@ -154,7 +166,8 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       vx_fence(); // before its WG_ARRIVE
     }
 #endif
-    mma_stage(fragC, L.A(s) + warp_rank * ctx::xtileM * BK, L.B(s), late_warp);
+    mma_stage(fragC, L.A(s) + warp_rank * ctx::xtileM * BK, L.B(s), late_warp,
+              kZc && (g % psteps) == 0);
 
 #if ASYNC
     // Stage g-WAITN's WGMMAs are done: its buffers may be refilled while the
@@ -191,7 +204,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     if ((g % psteps) != psteps - 1)
       continue;
 
-    // Tile done: drain, store, restart the accumulator.
+    // Tile done: drain, store, restart the accumulator (or let ZC do it).
 #if EPI_RP1
     // WG_WAIT 0 and, as the very next instruction, a read of the last register
     uint32_t rp1_early;
@@ -212,6 +225,8 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       *reinterpret_cast<volatile uint32_t *>(pT) = 0x7fc00000;
     }
 #endif
-    ctx::fill_fragment(fragC, 0);
+    if (!kZc) {
+      ctx::fill_fragment(fragC, 0);
+    }
   }
 }

@@ -185,10 +185,21 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // the tile buffers and the turn gate see every op at the block input
-    assign exec_if.valid = execute_if.valid;
-    assign exec_if.ready = execute_if.ready;
-    assign exec_if.data  = execute_if.data;
+    // The tile buffers and the turn gate see the control ops at the block
+    // input and every other op as it enters the block, each pair half
+    // (VX_tcu_ctl) on its own, under its async op type.
+    wire in_is_ctl = (execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_COMMIT))
+                  || (execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_WAIT))
+                  || (execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_ARRIVE));
+    assign exec_if.valid = in_is_ctl ? execute_if.valid : mma_execute_if.valid;
+    assign exec_if.ready = in_is_ctl ? execute_if.ready : mma_execute_if.ready;
+    always_comb begin
+        exec_if.data = mma_execute_if.data;
+        exec_if.data.op_type = execute_if.data.op_type;
+        if (in_is_ctl) begin
+            exec_if.data = execute_if.data;
+        end
+    end
 `else
     assign exec_if.valid = core_execute_if.valid;
     assign exec_if.ready = core_execute_if.ready;

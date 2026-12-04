@@ -1506,6 +1506,12 @@ public:
     operands_.at(wid % VX_CFG_ISSUE_WIDTH)->dtm_ireg(wid, reg) = val;
   }
 
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  void tcu_writeback(instr_trace_t *trace) {
+    operands_.at(trace->wid % VX_CFG_ISSUE_WIDTH)->writeback(trace);
+  }
+#endif
+
   Scheduler*    scheduler() { return scheduler_.get(); }
   // CSR is a sub-unit of SFU; reach it through SfuUnit.
   CsrUnit &csr_unit() { return this->sfu_unit()->csr_unit(); }
@@ -1762,6 +1768,9 @@ Word Core::dtm_get_pc(uint32_t wid) const         { return impl_->dtm_get_pc(wid
 void Core::dtm_set_pc(uint32_t wid, Word pc)      { impl_->dtm_set_pc(wid, pc); }
 Word Core::dtm_get_ireg(uint32_t wid, uint32_t reg)            { return impl_->dtm_get_ireg(wid, reg); }
 void Core::dtm_set_ireg(uint32_t wid, uint32_t reg, Word val)  { impl_->dtm_set_ireg(wid, reg, val); }
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+void Core::tcu_writeback(instr_trace_t *trace) { impl_->tcu_writeback(trace); }
+#endif
 
 #ifdef VX_CFG_EXT_TCU_ENABLE
 std::shared_ptr<TcuUnit>& Core::tcu_unit() {
