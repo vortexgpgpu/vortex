@@ -168,8 +168,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
               `ifdef VX_CFG_EXT_C_ENABLE
                   || dec_hit
               `endif
-              `ifdef VX_CFG_EXT_RTU_ENABLE
-                  || rtu_unlock_hit
+              `ifdef VX_SCHED_UNLOCK_ENABLE
+                  || unlock_hit
               `endif
                   ;
 
