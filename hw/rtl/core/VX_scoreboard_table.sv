@@ -63,10 +63,15 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     `UNUSED_VAR ({wid, stg_data.uuid, stg_data.tmask, stg_data.PC, wb_PC, wb_tmask, wb_uuid})
 `endif
 
-    localparam NUM_OPDS = NUM_SRC_OPDS + 1;
+    localparam NUM_OPDS     = NUM_SRC_OPDS + 1;
+    // The xregs below XREG_ACC are exclusive bits; XREG_ACC is a count.
+    localparam XREG_ACC     = NUM_XREGS - 1;
+    localparam FFLAGS_CNT_W = 6;
+    `STATIC_ASSERT (XREG_FFLAGS_ACC == XREG_ACC, ("invalid parameter: XREG_FFLAGS_ACC must be the last xreg"))
 
-    reg [NUM_REGS-1:0] inuse_regs, inuse_regs_n;
-    reg [NUM_XREGS-1:0] inuse_xregs, inuse_xregs_n;
+    reg [NUM_REGS-1:0]     inuse_regs, inuse_regs_n;
+    reg [XREG_ACC-1:0]     inuse_xregs, inuse_xregs_n;
+    reg [FFLAGS_CNT_W-1:0] fflags_cnt;
 
     wire ibuffer_fire = ibf_valid && ibf_ready;
     wire staging_fire = stg_valid && stg_ready;
@@ -81,8 +86,8 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     wire [NUM_OPDS-1:0] stg_used_rs = {stg_data.used_rs, stg_data.wb};
 
     // Special-register dependency masks
-    wire [NUM_XREGS-1:0] ibf_xregs_mask = ibf_data.rd_xregs | ibf_data.wr_xregs;
-    wire [NUM_XREGS-1:0] stg_xregs_mask = stg_data.rd_xregs | stg_data.wr_xregs;
+    wire [XREG_ACC-1:0] ibf_xregs_mask = ibf_data.rd_xregs[XREG_ACC-1:0] | ibf_data.wr_xregs[XREG_ACC-1:0];
+    wire [XREG_ACC-1:0] stg_xregs_mask = stg_data.rd_xregs[XREG_ACC-1:0] | stg_data.wr_xregs[XREG_ACC-1:0];
 
     wire [NUM_OPDS-1:0][REG_TYPES-1:0][RV_REGS-1:0] ibf_opd_mask, stg_opd_mask;
 
@@ -95,8 +100,8 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
 
     // Writeback release feeds wb_inuse_regs; the staging reserve is added on
     // top to form the next state, inuse_regs_n.
-    reg [NUM_REGS-1:0]  wb_inuse_regs;
-    reg [NUM_XREGS-1:0] wb_inuse_xregs;
+    reg [NUM_REGS-1:0] wb_inuse_regs;
+    reg [XREG_ACC-1:0] wb_inuse_xregs;
     always @(*) begin
         wb_inuse_regs  = inuse_regs;
         wb_inuse_xregs = inuse_xregs;
@@ -104,7 +109,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
             if (wb_wb) begin
                 wb_inuse_regs &= ~wb_rd_onehot; // release rd
             end
-            wb_inuse_xregs &= ~wb_wr_xregs; // release special regs
+            wb_inuse_xregs &= ~wb_wr_xregs[XREG_ACC-1:0]; // release special regs
         end
     end
 
@@ -133,8 +138,28 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
                 inuse_regs_n |= stg_opd_mask[0]; // reserve rd
             `endif
             end
-            inuse_xregs_n |= stg_data.wr_xregs; // reserve special regs
+            inuse_xregs_n |= stg_data.wr_xregs[XREG_ACC-1:0]; // reserve special regs
         end
+    end
+
+    // In-flight fflags writers: counted up at issue and down at their
+    // writeback. A reader of fflags waits for the count to drain.
+    wire fflags_inc  = staging_fire && stg_data.wr_xregs[XREG_FFLAGS_ACC];
+    wire fflags_dec  = writeback_fire && wb_wr_xregs[XREG_FFLAGS_ACC];
+    wire fflags_busy = (| fflags_cnt[FFLAGS_CNT_W-1:1]) || (fflags_cnt[0] && ~fflags_dec);
+    // A full count holds the next fflags writer: full now, or one short of
+    // it when the staged writer issues this cycle. The writers in flight
+    // release it at writeback, and none of them waits on the held one.
+    wire fflags_full = & fflags_cnt;
+    wire fflags_near = & fflags_cnt[FFLAGS_CNT_W-1:1];
+
+    reg [FFLAGS_CNT_W-1:0] fflags_cnt_n;
+    always @(*) begin
+        case ({fflags_inc, fflags_dec})
+            2'b10:   fflags_cnt_n = fflags_cnt + FFLAGS_CNT_W'(1);
+            2'b01:   fflags_cnt_n = fflags_cnt - FFLAGS_CNT_W'(1);
+            default: fflags_cnt_n = fflags_cnt;
+        endcase
     end
 
     // Readiness folds data hazards and FU-congestion into one flop; FU-lock
@@ -201,8 +226,12 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
 `endif
     wire ibf_busy  = | ibf_opd_busy;
     wire stg_busy  = | stg_opd_busy;
-    wire ibf_xbusy = | (wb_inuse_xregs & ibf_xregs_mask);
-    wire stg_xbusy = | (wb_inuse_xregs & stg_xregs_mask);
+    wire ibf_xbusy = (| (wb_inuse_xregs & ibf_xregs_mask))
+                  || (fflags_busy && ibf_data.rd_xregs[XREG_FFLAGS_ACC])
+                  || (fflags_full && ibf_data.wr_xregs[XREG_FFLAGS_ACC]);
+    wire stg_xbusy = (| (wb_inuse_xregs & stg_xregs_mask))
+                  || (fflags_busy && stg_data.rd_xregs[XREG_FFLAGS_ACC])
+                  || (fflags_full && stg_data.wr_xregs[XREG_FFLAGS_ACC]);
 
     // On fire the staging instr also reserves its rd and wr_xregs. Its
     // successor sees that reservation only through a register it names,
@@ -219,11 +248,16 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         assign ibf_reads_rd[i] = ibf_used_rs[i] && (ibf_opds[i] == stg_opds[0]);
     end
 `endif
-    wire stg_rsv_rd = stg_data.wb;
-    wire ibf_rsv    = (stg_rsv_rd && (| ibf_reads_rd))
-                   || (| (stg_data.wr_xregs & ibf_xregs_mask));
-    wire stg_rsv    = stg_rsv_rd
-                   || (| (stg_data.wr_xregs & stg_xregs_mask));
+    wire stg_rsv_rd  = stg_data.wb;
+    wire stg_rsv_acc = stg_data.wr_xregs[XREG_FFLAGS_ACC];
+    wire ibf_rsv     = (stg_rsv_rd && (| ibf_reads_rd))
+                    || (| (stg_data.wr_xregs[XREG_ACC-1:0] & ibf_xregs_mask))
+                    || (stg_rsv_acc && ibf_data.rd_xregs[XREG_FFLAGS_ACC])
+                    || (stg_rsv_acc && fflags_near && ibf_data.wr_xregs[XREG_FFLAGS_ACC]);
+    wire stg_rsv     = stg_rsv_rd
+                    || (| (stg_data.wr_xregs[XREG_ACC-1:0] & stg_xregs_mask))
+                    || (stg_rsv_acc && stg_data.rd_xregs[XREG_FFLAGS_ACC])
+                    || (stg_rsv_acc && fflags_near);
 
     wire hold_ibf = ibf_valid && ~stg_valid;
     wire fire_ibf = ibf_valid;
@@ -251,7 +285,11 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         wire [REG_TYPE_BITS-1:0] rtype = get_reg_type(stg_opds[i]);
         assign operands_busy[i] = | (in_use_mask[rtype] & stg_opd_mask[i][rtype]);
     end
-    wire xregs_busy = | (inuse_xregs_n & (ibuffer_fire ? ibf_xregs_mask : stg_xregs_mask));
+    wire [NUM_XREGS-1:0] trc_rd_xregs = ibuffer_fire ? ibf_data.rd_xregs : stg_data.rd_xregs;
+    wire [NUM_XREGS-1:0] trc_wr_xregs = ibuffer_fire ? ibf_data.wr_xregs : stg_data.wr_xregs;
+    wire xregs_busy = (| (inuse_xregs_n & (ibuffer_fire ? ibf_xregs_mask : stg_xregs_mask)))
+                   || ((fflags_cnt_n != '0) && trc_rd_xregs[XREG_FFLAGS_ACC])
+                   || ((& fflags_cnt_n) && trc_wr_xregs[XREG_FFLAGS_ACC]);
     `UNUSED_VAR (xregs_busy)
 `else
     `UNUSED_VAR (ibuffer_fire)
@@ -262,9 +300,11 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         if (reset) begin
             inuse_regs  <= '0;
             inuse_xregs <= '0;
+            fflags_cnt  <= '0;
         end else begin
             inuse_regs  <= inuse_regs_n;
             inuse_xregs <= inuse_xregs_n;
+            fflags_cnt  <= fflags_cnt_n;
         end
         operands_ready_r <= operands_ready_n;
     end
@@ -300,9 +340,17 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
         ("invalid writeback register: wid=%0d, PC=0x%0h, tmask=%b, rd=%0d (#%0d)",
             wid, to_fullPC(wb_PC), wb_tmask, wb_rd, wb_uuid))
 
-    `RUNTIME_ASSERT(~writeback_fire || ((wb_wr_xregs & ~inuse_xregs) == '0),
+    `RUNTIME_ASSERT(~writeback_fire || ((wb_wr_xregs[XREG_ACC-1:0] & ~inuse_xregs) == '0),
         ("invalid writeback special register: wid=%0d, PC=0x%0h, tmask=%b, xregs=%b (#%0d)",
             wid, to_fullPC(wb_PC), wb_tmask, wb_wr_xregs, wb_uuid))
+
+    `RUNTIME_ASSERT(~(writeback_fire && wb_wr_xregs[XREG_FFLAGS_ACC]) || (fflags_cnt != '0),
+        ("invalid writeback fflags accumulator: wid=%0d, PC=0x%0h, tmask=%b (#%0d)",
+            wid, to_fullPC(wb_PC), wb_tmask, wb_uuid))
+
+    `RUNTIME_ASSERT(~(staging_fire && stg_data.wr_xregs[XREG_FFLAGS_ACC]) || ~(&fflags_cnt) || fflags_dec,
+        ("fflags_cnt overflow: wid=%0d, PC=0x%0h, tmask=%b (#%0d)",
+            wid, to_fullPC(stg_data.PC), stg_data.tmask, stg_data.uuid))
 `endif
 
 endmodule

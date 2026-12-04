@@ -29,7 +29,7 @@ constexpr uint64_t S_ONE = 0x3f800000, S_NONE = 0xbf800000, S_TWO = 0x40000000;
 constexpr uint64_t D_QNAN = 0x7ff8000000000000, D_SNAN = 0x7ff4000000000000, D_NSNAN = 0xfff4000000000000;
 constexpr uint64_t D_ONE = 0x3ff0000000000000, D_NONE = 0xbff0000000000000, D_TWO = 0x4000000000000000;
 
-const char* op_names[] = {"fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax", "feq", "flt", "fle"};
+const char* op_names[] = {"fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax", "feq", "flt", "fle", "overlap_fma", "frm_war"};
 
 struct Case {
   uint32_t op;
@@ -109,6 +109,9 @@ int main(int argc, char** argv) {
   uint32_t xlen = VX_ISA_ARCH(isa);
 
   auto tests = cases(S_QNAN, S_SNAN, S_NSNAN, S_ONE, S_NONE, S_TWO, 0);
+  tests.push_back({FF_OP_OVERLAP_FMA, 0, 0, 0x150109, 0x09});
+  // RNE rounds 1.0 + 1.5*2^-24 up to 1.0+ulp; the younger csrw frm (RTZ) would round it down.
+  tests.push_back({FF_OP_FRM_WAR, 0, 0, 0x3f800001, 0x01});
   if (xlen == 64) {
     auto dt = cases(D_QNAN, D_SNAN, D_NSNAN, D_ONE, D_NONE, D_TWO, FF_NUM_OPS);
     tests.insert(tests.end(), dt.begin(), dt.end());

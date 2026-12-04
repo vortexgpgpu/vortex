@@ -13,6 +13,8 @@ enum {
   FF_OP_FEQ,
   FF_OP_FLT,
   FF_OP_FLE,
+  FF_OP_OVERLAP_FMA,
+  FF_OP_FRM_WAR,
   FF_NUM_OPS,
 };
 

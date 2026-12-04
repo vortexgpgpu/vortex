@@ -427,6 +427,23 @@ tests:
   app: mixfu
   args: -n40 -i32
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_ALU_LANES=8 -DVX_CFG_NUM_FPU_LANES=8 -DVX_CFG_NUM_LSU_LANES=8 -DMIXFU_DIV
+# Independent FMAs (16 chains per thread) on one warp: the FP ops that raise
+# flags count in flight instead of waiting for each other's writeback, so one
+# warp keeps several FMAs in the FPU.
+- id: parity-madmax-w1
+  check: model_parity
+  via: blackbox
+  app: madmax
+  args: -n4
+  configs: -DVX_CFG_NUM_WARPS=1
+# The same on four warps with an 8-entry FPU queue: the default 2-entry queue
+# caps four warps' FMAs whether or not they overlap.
+- id: parity-madmax-fq8
+  check: model_parity
+  via: blackbox
+  app: madmax
+  args: -n16
+  configs: -DVX_CFG_NUM_WARPS=4 -DVX_CFG_FPU_QUEUE_SIZE=8
 # Division and square root at a quarter rate, as the GPU profiles set them.
 # The F64 FMA rate needs XLEN 64, which the parity gate does not run.
 - id: parity-raycast-fdiv4
