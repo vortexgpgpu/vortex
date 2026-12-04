@@ -514,8 +514,8 @@ bool LsuUnit::busy() const {
 
 void LsuUnit::compute_addrs(uint32_t b, instr_trace_t *trace) {
   // AGU formula: addr[t] = rs1[t] + stride * rs2[t] + offset
-  auto& state = states_.at(b);
-	state.addr_list.clear();
+  auto &state = states_.at(b);
+  state.addr_list.clear();
 	auto* lsu_tag = std::get_if<LsuType>(&trace->op_type);
 	auto* amo_tag = std::get_if<AmoType>(&trace->op_type);
 	const bool is_amo = (amo_tag != nullptr);
