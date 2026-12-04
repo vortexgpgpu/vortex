@@ -32,6 +32,14 @@
 // request is seen, and it is accepted in the cycle that follows. An atomic owns
 // its bank for three cycles (read, capture, write back), so no pass or DMA access
 // is issued in the two cycles after an atomic pass.
+//
+// A 64-bit atomic of a 32-bit hart (AMO64) comes as one request whose two lanes
+// hold the low word, on an even word, and the high word: one pass gives them two
+// adjacent banks on one row and reads both old words as the response. The
+// banks' own atomic stage works a word at a time, so the pair's 64-bit result is
+// computed apart, registered to keep the 64-bit ALU off the SRAM write path, and
+// written to both banks a cycle later than a word atomic's, so nothing reaches
+// the banks in the three cycles after a wide atomic's pass.
 module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
 
@@ -90,15 +98,21 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // Compare-and-swap adds a comparand: the request's data word already
     // carries the swap value, so the third operand needs its own room.
 `ifdef VX_CFG_EXT_ZACAS_ENABLE
-    localparam AMO_CMP_WIDTH   = `VX_CFG_XLEN;
+    localparam AMO_CMP_WIDTH   = AMO_CMP_BITS;
 `else
     localparam AMO_CMP_WIDTH   = 0;
+`endif
+`ifdef VX_CFG_EXT_AMO64_ENABLE
+    localparam AMO_WIDE_ENABLE = (AMO_ENABLE != 0) ? 1 : 0;
+`else
+    localparam AMO_WIDE_ENABLE = 0;
 `endif
     // per lane: the hart id that holds a reservation, and the comparand
     localparam LANE_SB_WIDTH   = AMO_ENABLE ? (HART_ID_WIDTH + AMO_CMP_WIDTH) : 0;
     localparam PAYLOAD_WIDTH   = WORD_WIDTH + WORD_SIZE + LANE_SB_WIDTH;
-    // common to all lanes: the atomic op and its signedness
-    localparam ATTR_WIDTH      = AMO_OP_WIDTH + 1;
+    // common to all lanes: the atomic op, its signedness, and whether it is a
+    // 64-bit atomic of a 32-bit hart
+    localparam ATTR_WIDTH      = AMO_OP_WIDTH + 1 + AMO_WIDE_ENABLE;
     // A lane of several words accesses the word it addresses, in its first
     // word, or reads all of its aligned words: a request's lanes do one or the
     // other, and the engines serve a whole lane's words in one pass.
@@ -131,7 +145,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign in_rw[k]    = lsu_mem_if[k].req_data.rw;
         assign in_amo[k]   = AMO_ENABLE ? attr0.amo.amo_valid : 1'b0;
         assign in_read[k]  = ~in_rw[k] && ~in_amo[k];
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        assign in_attr[k]  = AMO_ENABLE ? {attr0.amo.amo_wide, attr0.amo.amo_op, attr0.amo.amo_unsigned} : '0;
+    `else
         assign in_attr[k]  = AMO_ENABLE ? {attr0.amo.amo_op, attr0.amo.amo_unsigned} : '0;
+    `endif
         assign in_mask[k]  = lsu_mem_if[k].req_data.mask;
         assign in_tag[k]   = lsu_mem_if[k].req_data.tag;
         assign in_whole[k] = (LANE_WORDS > 1) && lsu_mem_if[k].req_data.byteen[0][LANE_SIZE-1];
@@ -507,6 +525,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     // DMA and atomic slots
 
+    // a wide atomic's pass reaching the banks, and its write-back to them
+    wire                                 wide_pass;
+    wire [NUM_BANKS-1:0]                 wide_wr;
+    wire [BANK_ADDR_WIDTH-1:0]           wide_row;
+    wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] wide_wdata;
+
     reg [1:0] amo_stall_r;
     wire amo_stall = (amo_stall_r != 2'd0);
     always @(posedge clk) begin
@@ -514,7 +538,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             amo_stall_r <= 2'd0;
         end else if (a_pass_amo) begin
             amo_stall_r <= 2'd2;
-        end else if (amo_stall) begin
+        end else if (amo_stall && ~wide_pass) begin
             amo_stall_r <= amo_stall_r - 2'd1;
         end
     end
@@ -590,6 +614,140 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (per_bank_rdata_a)
     end
 
+    if (AMO_WIDE_ENABLE != 0) begin : g_wide_amo
+        localparam NUM_PAIRS  = NUM_BANKS / 2;
+        localparam PAIR_DATAW = BANK_ADDR_WIDTH + 2 * WORD_WIDTH;
+
+        `STATIC_ASSERT (NUM_BANKS >= 2, ("wide atomics need two banks for one word pair"))
+        `STATIC_ASSERT (WORD_WIDTH == 32, ("wide atomics are made of two 32-bit words"))
+
+        assign wide_pass = (| a_bank_valid) && a_bank_amo && a_bank_attr[ATTR_WIDTH-1];
+
+        // the pass's pair of banks, by its even bank
+        wire [NUM_PAIRS-1:0] pass_pair;
+        wire [NUM_PAIRS-1:0][PAIR_DATAW-1:0] pair_req;
+        wire [NUM_PAIRS-1:0][63:0] pair_rdata;
+        for (genvar j = 0; j < NUM_PAIRS; ++j) begin : g_pairs
+            assign pass_pair[j]  = a_bank_valid[2*j];
+            assign pair_req[j]   = {a_bank_addr[2*j],
+                                    a_bank_payload[2*j+1][WORD_WIDTH-1:0],
+                                    a_bank_payload[2*j][WORD_WIDTH-1:0]};
+            assign pair_rdata[j] = {per_bank_rdata_a[2*j+1], per_bank_rdata_a[2*j]};
+        end
+
+        // The LSU sends a register pair as a request of its own thread, so a
+        // pass carries at most one pair: the one-hot selects below would OR
+        // two pairs' operands together and write one result to both.
+        `RUNTIME_ASSERT(~wide_pass || $onehot0(pass_pair),
+            ("%t: *** %s wide atomic pass with more than one register pair: 0x%0h", $time, INSTANCE_ID, pass_pair))
+
+        wire [BANK_ADDR_WIDTH-1:0] pass_row;
+        wire [63:0]                pass_rhs;
+        VX_onehot_mux #(
+            .DATAW (PAIR_DATAW),
+            .N     (NUM_PAIRS)
+        ) pair_req_mux (
+            .data_in  (pair_req),
+            .sel_in   (pass_pair),
+            .data_out ({pass_row, pass_rhs})
+        );
+
+        wire [63:0] pass_cmp;
+    `ifdef VX_CFG_EXT_ZACAS_ENABLE
+        // both lanes carry the comparand
+        wire [NUM_PAIRS-1:0][63:0] pair_cmp;
+        for (genvar j = 0; j < NUM_PAIRS; ++j) begin : g_pair_cmp
+            assign pair_cmp[j] = a_bank_payload[2*j][WORD_WIDTH + WORD_SIZE +: AMO_CMP_WIDTH];
+        end
+        VX_onehot_mux #(
+            .DATAW (64),
+            .N     (NUM_PAIRS)
+        ) pair_cmp_mux (
+            .data_in  (pair_cmp),
+            .sel_in   (pass_pair),
+            .data_out (pass_cmp)
+        );
+    `else
+        assign pass_cmp = '0;
+    `endif
+
+        reg                       rd_valid_r;
+        reg                       alu_valid_r;
+        reg                       wb_valid_r;
+        reg [NUM_PAIRS-1:0]       pair_r;
+        reg [BANK_ADDR_WIDTH-1:0] row_r;
+        reg [AMO_OP_WIDTH-1:0]    op_r;
+        reg                       unsigned_r;
+        reg [63:0]                rhs_r;
+        reg [63:0]                cmp_r;
+        reg [63:0]                old_r;
+        reg [63:0]                new_r;
+
+        wire [63:0] old_word;
+        VX_onehot_mux #(
+            .DATAW (64),
+            .N     (NUM_PAIRS)
+        ) pair_rdata_mux (
+            .data_in  (pair_rdata),
+            .sel_in   (pair_r),
+            .data_out (old_word)
+        );
+
+        wire [63:0] new_word;
+        wire [63:0] ret_word;
+        VX_amo_alu #(
+            .DATA_WIDTH (64)
+        ) amo_alu (
+            .op          (amo_op_e'(op_r)),
+            .is_unsigned (unsigned_r),
+            .width       (2'd3),
+            .old_word    (old_r),
+            .rhs         (rhs_r),
+            .cmp         (cmp_r),
+            .new_word    (new_word),
+            .ret_word    (ret_word)
+        );
+        `UNUSED_VAR (ret_word)
+
+        always @(posedge clk) begin
+            if (reset) begin
+                rd_valid_r  <= 1'b0;
+                alu_valid_r <= 1'b0;
+                wb_valid_r  <= 1'b0;
+            end else begin
+                rd_valid_r  <= wide_pass;
+                alu_valid_r <= rd_valid_r;
+                wb_valid_r  <= alu_valid_r;
+            end
+            if (wide_pass) begin
+                pair_r     <= pass_pair;
+                row_r      <= pass_row;
+                op_r       <= a_bank_attr[1 +: AMO_OP_WIDTH];
+                unsigned_r <= a_bank_attr[0];
+                rhs_r      <= pass_rhs;
+                cmp_r      <= pass_cmp;
+            end
+            if (rd_valid_r) begin
+                old_r <= old_word;
+            end
+            if (alu_valid_r) begin
+                new_r <= new_word;
+            end
+        end
+
+        for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_wide_wr
+            assign wide_wr[i]    = wb_valid_r && pair_r[i / 2];
+            assign wide_wdata[i] = ((i % 2) != 0) ? new_r[63:32] : new_r[31:0];
+        end
+        assign wide_row = row_r;
+
+    end else begin : g_no_wide_amo
+        assign wide_pass  = 1'b0;
+        assign wide_wr    = '0;
+        assign wide_row   = '0;
+        assign wide_wdata = '0;
+    end
+
     // banks
 
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_data_store
@@ -620,7 +778,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .a_rdata      (a_bank_rdata[i]),
             .b_valid      (b_bank_valid[i]),
             .b_addr       (b_bank_addr[i]),
-            .b_rdata      (b_bank_rdata[i])
+            .b_rdata      (b_bank_rdata[i]),
+            .wide_pass    (wide_pass),
+            .wide_wr      (wide_wr[i]),
+            .wide_row     (wide_row),
+            .wide_wdata   (wide_wdata[i])
         );
     end
 
