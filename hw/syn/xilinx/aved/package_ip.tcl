@@ -86,7 +86,7 @@ if {$ooc_xdc ne ""} {
 # alongside the RTL. The set matches the XRT flow's package_kernel.tcl.
 if {$vendor_ip} {
     set ip_files [list]
-    foreach ip {xil_fdiv xil_fma xil_fsqrt xil_fmul xil_fadd} {
+    foreach ip {xil_fdiv xil_fma xil_fmul xil_fadd} {
         lappend ip_files [file normalize "${build_dir}/ip/${ip}/${ip}.xci"]
     }
     add_files -verbose -norecurse -fileset [get_filesets sources_1] $ip_files

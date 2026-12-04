@@ -1,179 +1,179 @@
 {
   "tfu": {
     "clock_mhz": 300,
-    "config_hash": "5d5eb85429e40b51",
+    "config_hash": "75ae5ac6627b2276",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "tfu",
     "result": {
-      "bram": 1,
-      "build_time_s": 2418,
+      "bram": 2,
+      "build_time_s": 890,
       "critical_paths": [
         {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][77]/S",
           "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 1.33,
-          "route_ns": 1.795,
-          "route_pct": 57.443,
-          "slack_ns": 0.187,
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.068,
+          "route_pct": 76.535,
+          "slack_ns": 0.513,
           "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
         },
         {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][77]/S",
           "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 1.33,
-          "route_ns": 1.792,
-          "route_pct": 57.397,
-          "slack_ns": 0.191,
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.068,
+          "route_pct": 76.535,
+          "slack_ns": 0.513,
           "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
         },
         {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][80]/S",
           "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 1.328,
-          "route_ns": 1.793,
-          "route_pct": 57.452,
-          "slack_ns": 0.191,
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.068,
+          "route_pct": 76.535,
+          "slack_ns": 0.513,
           "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
         },
         {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][80]/S",
           "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 1.329,
-          "route_ns": 1.791,
-          "route_pct": 57.402,
-          "slack_ns": 0.193,
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.068,
+          "route_pct": 76.535,
+          "slack_ns": 0.513,
           "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
         },
         {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][81]/S",
           "group": "core_clock",
-          "levels": 11,
-          "logic_ns": 1.225,
-          "route_ns": 1.879,
-          "route_pct": 60.54,
-          "slack_ns": 0.209,
-          "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[3]/C"
-        },
-        {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
-          "group": "core_clock",
-          "levels": 13,
-          "logic_ns": 1.333,
-          "route_ns": 1.739,
-          "route_pct": 56.615,
-          "slack_ns": 0.24,
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.068,
+          "route_pct": 76.535,
+          "slack_ns": 0.513,
           "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
         },
         {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][81]/S",
           "group": "core_clock",
-          "levels": 13,
-          "logic_ns": 1.335,
-          "route_ns": 1.737,
-          "route_pct": 56.545,
-          "slack_ns": 0.24,
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.068,
+          "route_pct": 76.535,
+          "slack_ns": 0.513,
           "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
         },
         {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][82]/S",
           "group": "core_clock",
-          "levels": 13,
-          "logic_ns": 1.334,
-          "route_ns": 1.737,
-          "route_pct": 56.568,
-          "slack_ns": 0.241,
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.068,
+          "route_pct": 76.535,
+          "slack_ns": 0.513,
           "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
         },
         {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][82]/S",
           "group": "core_clock",
-          "levels": 13,
-          "logic_ns": 1.332,
-          "route_ns": 1.733,
-          "route_pct": 56.544,
-          "slack_ns": 0.247,
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.068,
+          "route_pct": 76.535,
+          "slack_ns": 0.513,
           "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
         },
         {
-          "endpoint": "tfu_unit/g_pes[0].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][16]/D",
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][78]/S",
           "group": "core_clock",
-          "levels": 13,
-          "logic_ns": 1.31,
-          "route_ns": 1.752,
-          "route_pct": 57.215,
-          "slack_ns": 0.251,
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.05,
+          "route_pct": 76.377,
+          "slack_ns": 0.532,
+          "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
+        },
+        {
+          "endpoint": "tfu_unit/g_pes[1].pe/s1_reg/g_pipe.g_no_reset.pipe_reg[0][78]/S",
+          "group": "core_clock",
+          "levels": 7,
+          "logic_ns": 0.634,
+          "route_ns": 2.05,
+          "route_pct": 76.377,
+          "slack_ns": 0.532,
           "startpoint": "tfu_unit/pe_serializer/g_serialize.batch_in_idx_reg[1]/C"
         }
       ],
-      "dsp": 3,
+      "dsp": 6,
       "env": {
         "device": "xcu55c-fsvh2892-2L-e",
         "opt_level": 3,
         "vivado": "2024.2",
         "xlen": 32
       },
-      "ff": 1105,
-      "fmax_mhz": 317.9,
+      "ff": 1745,
+      "fmax_mhz": 354.6,
       "high_fanout_nets": [
         {
-          "driver": "FDRE",
-          "fanout": 1044,
-          "net": "tfu_unit/pe_serializer/shift_reg/pe_valid_in"
-        },
-        {
           "driver": "LUT2",
-          "fanout": 718,
+          "fanout": 1348,
           "net": "tfu_unit/pe_serializer/pe_enable"
         },
         {
-          "driver": "FDRE",
-          "fanout": 165,
-          "net": "tfu_unit/pe_serializer/g_serialize.batch_out_idx_reg[3]_rep_n_0"
+          "driver": "PORT",
+          "fanout": 212,
+          "net": "execute_data[1536]"
         },
         {
-          "driver": "MUXF8",
-          "fanout": 164,
-          "net": "tfu_unit/pe_serializer/pe_data_in[0]_39[24]"
-        },
-        {
-          "driver": "MUXF8",
-          "fanout": 162,
-          "net": "tfu_unit/pe_serializer/pe_data_in[0]_39[23]"
+          "driver": "PORT",
+          "fanout": 195,
+          "net": "execute_data[1537]"
         },
         {
           "driver": "FDRE",
-          "fanout": 154,
-          "net": "tfu_unit/pe_serializer/g_serialize.batch_out_idx[3]"
-        },
-        {
-          "driver": "MUXF8",
-          "fanout": 148,
-          "net": "tfu_unit/pe_serializer/pe_data_in[0]_39[25]"
+          "fanout": 168,
+          "net": "tfu_unit/pe_serializer/g_serialize.batch_out_idx_reg[0]_rep__0_n_0"
         },
         {
           "driver": "FDRE",
-          "fanout": 133,
-          "net": "tfu_unit/pe_serializer/g_serialize.batch_in_idx[0]"
+          "fanout": 166,
+          "net": "tfu_unit/pe_serializer/g_serialize.batch_out_idx_reg[1]_rep__0_n_0"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 166,
+          "net": "tfu_unit/pe_serializer/g_serialize.batch_out_idx_reg[2]_rep__2_n_0"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 166,
+          "net": "tfu_unit/pe_serializer/shift_reg/g_shift.g_partial_reset.pipe_rst_reg[6][0]_rep__2_n_0"
+        },
+        {
+          "driver": "PORT",
+          "fanout": 140,
+          "net": "execute_data[1538]"
         },
         {
           "driver": "FDRE",
           "fanout": 132,
-          "net": "tfu_unit/pe_serializer/g_serialize.batch_in_idx[1]"
+          "net": "tfu_unit/pe_serializer/g_serialize.batch_in_idx[0]"
         },
         {
           "driver": "FDRE",
           "fanout": 131,
-          "net": "tfu_unit/pe_serializer/g_serialize.batch_out_idx[1]"
+          "net": "tfu_unit/pe_serializer/g_serialize.batch_in_idx[1]"
         }
       ],
-      "lut": 2030,
-      "lutram": 64,
+      "lut": 2052,
+      "lutram": 42,
       "uram": 0,
-      "wns_ns": 0.187
+      "wns_ns": 0.513
     }
   }
 }

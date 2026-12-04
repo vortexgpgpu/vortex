@@ -674,15 +674,17 @@ class Test_FFLAGS_LANES : public ITestCase {
 public:
   Test_FFLAGS_LANES(TestSuite* suite) : ITestCase(suite, "fflags-lanes") {}
 
-  enum { FL_NX = 0x01, FL_OF = 0x04, FL_DZ = 0x08, FL_NV = 0x10 };
+  enum { FL_NX = 0x01, FL_OF = 0x04, FL_NV = 0x10 };
   enum { K_NONE, K_NX, K_X1, K_X2 };
 
   // A warp divides or adds by the parity of its iteration plus its index, so
-  // warps running side by side mix the two; X1 is DZ or OF, X2 is NV.
+  // warps running side by side mix the two; X1 is OF, X2 is NV. FDIV is a TFU
+  // reciprocal and an FMUL, and the reciprocal raises no flags: 1/3 and 1/0
+  // raise nothing, and 0/0 raises NV in the multiply (0 * inf).
   static uint32_t recipe(bool is_add, int kind, float* a, float* b) {
     static const float div_a[] = {1.0f, 1.0f, 1.0f, 0.0f};
     static const float div_b[] = {2.0f, 3.0f, 0.0f, 0.0f};
-    static const uint32_t div_f[] = {0, FL_NX, FL_DZ, FL_NV};
+    static const uint32_t div_f[] = {0, 0, 0, FL_NV};
     static const float add_a[] = {1.0f, 1.0f, std::numeric_limits<float>::max(), INFINITY};
     static const float add_b[] = {2.0f, 0x1p-30f, std::numeric_limits<float>::max(), -INFINITY};
     static const uint32_t add_f[] = {0, FL_NX, FL_OF | FL_NX, FL_NV};

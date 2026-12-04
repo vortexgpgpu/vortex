@@ -14,11 +14,27 @@
 #pragma once
 
 #include <deque>
+#include <mempool.h>
 #include "func_unit.h"
+#include "instr.h"
 
 namespace vortex {
 
 class CsrUnit;
+
+// Micro-op generator for FDIV/FSQRT: TFU reciprocal/rsqrt plus FPU ops,
+// mirroring VX_uop_fdiv.
+class FdivUopGen {
+public:
+  FdivUopGen(PoolAllocator<Instr, 64>& pool) : pool_(pool) {}
+
+  static uint32_t uop_count(const Instr& instr);
+
+  Instr::Ptr get(const Instr& macro_instr, uint32_t uop_index);
+
+private:
+  PoolAllocator<Instr, 64>& pool_;
+};
 
 class FpuUnit : public FuncUnit<FpuUnit, VX_CFG_NUM_FPU_BLOCKS> {
 public:
@@ -57,11 +73,8 @@ private:
 
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> batch_idx_{};
 
-  // Result pipelines, in the order of the block's response arbiter inputs;
-  // the divider and the square root share one input, the divider first.
-  enum : uint32_t { kPipeFma, kPipeDiv, kPipeCvt, kPipeNcp, kPipeFma64, kPipeSqrt, kNumPipes };
-  // respond() indexes arbiter inputs 0..4 directly as pipes; sqrt shares div's input.
-  static_assert(kPipeFma64 == 4 && kPipeSqrt == kNumPipes - 1, "arbiter input order");
+  // Result pipelines, in the order of the block's response arbiter inputs.
+  enum : uint32_t { kPipeFma, kPipeCvt, kPipeNcp, kPipeFma64, kNumPipes };
   uint32_t pipe_of(const instr_trace_t* trace) const;
 
   // Hands the block one result per cycle, round-robin over the classes whose

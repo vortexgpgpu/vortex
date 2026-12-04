@@ -182,7 +182,6 @@ proc run_setup {} {
     set ip_dir $::env(FPU_IP)
     add_files -norecurse -verbose ${ip_dir}/xil_fma/xil_fma.xci
     add_files -norecurse -verbose ${ip_dir}/xil_fdiv/xil_fdiv.xci
-    add_files -norecurse -verbose ${ip_dir}/xil_fsqrt/xil_fsqrt.xci
     add_files -norecurse -verbose ${ip_dir}/xil_fmul/xil_fmul.xci
     add_files -norecurse -verbose ${ip_dir}/xil_fadd/xil_fadd.xci
   }

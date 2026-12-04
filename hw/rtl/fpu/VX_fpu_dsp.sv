@@ -51,8 +51,6 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 );
     localparam NUM_PES_FMA   = `UP(NUM_LANES / `VX_CFG_FMA_PE_RATIO);
     localparam NUM_PES_FMA64 = `UP(NUM_LANES / `VX_CFG_FMA64_PE_RATIO);
-    localparam NUM_PES_DIV   = `UP(NUM_LANES / `VX_CFG_FDIV_PE_RATIO);
-    localparam NUM_PES_SQRT  = `UP(NUM_LANES / `VX_CFG_FSQRT_PE_RATIO);
     localparam NUM_PES_CVT   = `UP(NUM_LANES / `VX_CFG_FCVT_PE_RATIO);
     localparam NUM_PES_NCP   = `UP(NUM_LANES / `VX_CFG_FNCP_PE_RATIO);
     localparam CVT_LATENCY   = (`VX_CFG_XLEN == 64) ? `VX_CFG_FCVT_LATENCY + 1 : `VX_CFG_FCVT_LATENCY;
@@ -63,15 +61,14 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam FMA_HAS_F64 = (`VX_CFG_FLEN >= 64) && !FMA64_SPLIT;
 
     localparam FPU_FMA     = 0;
-    localparam FPU_DIVSQRT = 1;
-    localparam FPU_CVT     = 2;
-    localparam FPU_NCP     = 3;
-    localparam FPU_FMA64   = 4;
-    localparam NUM_FPCORES = FMA64_SPLIT ? 5 : 4;
+    localparam FPU_CVT     = 1;
+    localparam FPU_NCP     = 2;
+    localparam FPU_FMA64   = 3;
+    localparam NUM_FPCORES = FMA64_SPLIT ? 4 : 3;
     localparam FPCORES_BITS = `LOG2UP(NUM_FPCORES);
 
     // The vendor FP IP (Xilinx/Altera) is flush-to-zero, so on those FPGA flows the
-    // FMA/DIV/SQRT units run FTZ to select it; every other flow (ASIC, simulation)
+    // FMA units run FTZ to select it; every other flow (ASIC, simulation)
     // keeps full IEEE subnormals in the soft core.
 `ifdef VIVADO
     localparam FPU_SNORM = 0;
@@ -107,9 +104,13 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [NUM_FPCORES-1:0] per_core_ready_out;
 
     // Decode fpu core type
-    wire is_fma64 = FMA64_SPLIT && (op_type[3:2] == 2'(FPU_FMA)) && (dst_fmt == INST_FMT_D);
-    wire [FPCORES_BITS-1:0] core_select = (op_type == INST_FPU_F2F) ? FPCORES_BITS'(FPU_CVT)
-                                        : (is_fma64 ? FPCORES_BITS'(FPU_FMA64) : FPCORES_BITS'(op_type[3:2]));
+    wire is_fma = ~op_type[3];
+    wire is_ncp = (op_type[3:2] == 2'b11) && (op_type != INST_FPU_F2F);
+    wire is_fma64 = FMA64_SPLIT && is_fma && (dst_fmt == INST_FMT_D);
+    wire [FPCORES_BITS-1:0] core_select = is_fma64 ? FPCORES_BITS'(FPU_FMA64)
+                                        : is_fma   ? FPCORES_BITS'(FPU_FMA)
+                                        : is_ncp   ? FPCORES_BITS'(FPU_NCP)
+                                                   : FPCORES_BITS'(FPU_CVT);
 
     VX_stream_switch #(
         .DATAW       (REQ_DATAW),
@@ -387,265 +388,6 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         fflags_t merged_fflags;
         `FPU_MERGE_FFLAGS(merged_fflags, fflags_lanes, mask_out, NUM_LANES);
         assign per_core_fflags[FPU_FMA64] = merged_fflags;
-
-    end
-
-    // Div/Sqrt core //////////////////////////////////////////////////////////
-
-    if (1) begin : g_fdivsqrt
-
-        localparam PATH_REQ_DATAW = NUM_LANES + TAG_WIDTH + INST_FMT_BITS + INST_FRM_BITS + 2 * (NUM_LANES * `VX_CFG_XLEN);
-        localparam PATH_RSP_DATAW = (NUM_LANES * `VX_CFG_XLEN) + 1 + $bits(fflags_t) + TAG_WIDTH;
-
-        wire is_sqrt = per_core_op_type[FPU_DIVSQRT][0];
-
-        wire [1:0] path_valid_in;
-        wire [1:0][PATH_REQ_DATAW-1:0] path_data_in;
-        wire [1:0] path_ready_in;
-
-        wire [1:0][NUM_LANES-1:0] path_mask;
-        wire [1:0][TAG_WIDTH-1:0] path_tag;
-        wire [1:0][INST_FMT_BITS-1:0] path_fmt;
-        wire [1:0][INST_FRM_BITS-1:0] path_frm;
-        wire [1:0][NUM_LANES-1:0][`VX_CFG_XLEN-1:0] path_dataa;
-        wire [1:0][NUM_LANES-1:0][`VX_CFG_XLEN-1:0] path_datab;
-
-        `UNUSED_VAR (per_core_datac[FPU_DIVSQRT])
-        `UNUSED_VAR (path_datab[1])
-
-        VX_stream_switch #(
-            .DATAW       (PATH_REQ_DATAW),
-            .NUM_INPUTS  (1),
-            .NUM_OUTPUTS (2),
-            .OUT_BUF     (0)
-        ) req_switch (
-            .clk       (clk),
-            .reset     (reset),
-            .sel_in    (is_sqrt),
-            .valid_in  (per_core_valid_in[FPU_DIVSQRT]),
-            .ready_in  (per_core_ready_in[FPU_DIVSQRT]),
-            .data_in   ({per_core_mask_in[FPU_DIVSQRT], per_core_tag_in[FPU_DIVSQRT], per_core_dst_fmt[FPU_DIVSQRT], per_core_frm[FPU_DIVSQRT], per_core_dataa[FPU_DIVSQRT], per_core_datab[FPU_DIVSQRT]}),
-            .data_out  (path_data_in),
-            .valid_out (path_valid_in),
-            .ready_out (path_ready_in)
-        );
-
-        for (genvar i = 0; i < 2; ++i) begin : g_unpack
-            assign {
-                path_mask[i],
-                path_tag[i],
-                path_fmt[i],
-                path_frm[i],
-                path_dataa[i],
-                path_datab[i]
-            } = path_data_in[i];
-        end
-
-        wire [1:0] path_valid_out;
-        wire [1:0][PATH_RSP_DATAW-1:0] path_data_out;
-        wire [1:0] path_ready_out;
-
-        // DIV path (index 0)
-
-        wire [TAG_WIDTH-1:0] div_tag_out;
-        wire [NUM_LANES-1:0] div_mask_out;
-        wire [NUM_LANES-1:0][(`FP_FLAGS_BITS+`VX_CFG_XLEN)-1:0] div_data_out;
-        wire [NUM_PES_DIV-1:0] div_pe_enable;
-        wire [NUM_PES_DIV-1:0] div_pe_mask_out;
-        wire [NUM_PES_DIV-1:0][(2*`VX_CFG_XLEN)-1:0] div_pe_data_in;
-        wire [INST_FMT_BITS+INST_FRM_BITS-1:0] div_pe_shared;
-        wire [NUM_PES_DIV-1:0][(`FP_FLAGS_BITS+`VX_CFG_XLEN)-1:0] div_pe_data_out;
-        wire [NUM_LANES-1:0][(2*`VX_CFG_XLEN)-1:0] div_lane_data;
-
-        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_div_lane_data
-            assign div_lane_data[i] = {path_datab[0][i], path_dataa[0][i]};
-        end
-
-        VX_pe_serializer #(
-            .NUM_LANES      (NUM_LANES),
-            .NUM_PES        (NUM_PES_DIV),
-            .LATENCY        (`VX_CFG_FDIV_LATENCY),
-            .DATA_IN_WIDTH  (2*`VX_CFG_XLEN),
-            .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
-            .SHARED_WIDTH   (INST_FMT_BITS+INST_FRM_BITS),
-            .TAG_WIDTH      (TAG_WIDTH),
-            .PE_REG         (0),
-            .OUT_BUF        (`OUT_BUF_BYPASS),
-            .PE_ENABLES     (NUM_PES_DIV)
-        ) div_pe_ser (
-            .clk           (clk),
-            .reset         (reset),
-            .valid_in      (path_valid_in[0]),
-            .mask_in       (path_mask[0]),
-            .data_in       (div_lane_data),
-            .shared_in     ({path_fmt[0], path_frm[0]}),
-            .tag_in        (path_tag[0]),
-            .ready_in      (path_ready_in[0]),
-            .pe_enable     (div_pe_enable),
-            .pe_mask_out   (div_pe_mask_out),
-            .pe_data_out   (div_pe_data_in),
-            .pe_shared_out (div_pe_shared),
-            .pe_data_in    (div_pe_data_out),
-            .valid_out     (path_valid_out[0]),
-            .mask_out      (div_mask_out),
-            .data_out      (div_data_out),
-            .tag_out       (div_tag_out),
-            .ready_out     (path_ready_out[0])
-        );
-
-        fflags_t [NUM_LANES-1:0] div_fflags_lanes;
-        wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] div_result;
-
-        // Pass-through: the F32 IPs box their output explicitly; the native
-        // merged unit self-boxes (F64 fills the width, F32 NaN-boxed).
-        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_div_result
-            assign div_result[i] = div_data_out[i][0+:`VX_CFG_XLEN];
-            assign div_fflags_lanes[i] = div_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS];
-        end
-
-        wire div_has_fflags;
-
-        // Per-IP enable copies so each backend IP's clock-enable fanout stays
-        // local routing instead of merging into one global buffer.
-        wire [NUM_PES_DIV-1:0] div_pe_ce;
-        assign div_pe_ce = div_pe_enable;
-
-        wire div_pe_is_s = (div_pe_shared[INST_FRM_BITS+:INST_FMT_BITS] == INST_FMT_S);
-
-        for (genvar i = 0; i < NUM_PES_DIV; ++i) begin : g_div_units
-            if (`VX_CFG_XLEN > `VX_CFG_FLEN) begin : g_pad
-                assign div_pe_data_out[i][`VX_CFG_FLEN +: (`VX_CFG_XLEN-`VX_CFG_FLEN)] = '0;
-            end
-            VX_fdiv_unit #(
-                .LATENCY (`VX_CFG_FDIV_LATENCY),
-                .FLEN    (`VX_CFG_FLEN),
-                .USE_DSP (1),
-                .SUBNORM_ENABLE (FPU_SNORM)
-            ) fdiv_unit (
-                .clk     (clk),
-                .reset   (reset),
-                .enable  (div_pe_ce[i]),
-                .mask    (div_pe_mask_out[i]),
-                .fmt     (div_pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
-                .frm     (div_pe_shared[0+:INST_FRM_BITS]),
-                .dataa   (fp_unbox_fmt(div_pe_data_in[i][0+:`VX_CFG_FLEN], div_pe_is_s)),
-                .datab   (fp_unbox_fmt(div_pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN], div_pe_is_s)),
-                .result  (div_pe_data_out[i][0+:`VX_CFG_FLEN]),
-                .fflags  (div_pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
-            );
-        end
-
-        assign div_has_fflags = 1;
-
-        fflags_t div_merged_fflags;
-        `FPU_MERGE_FFLAGS(div_merged_fflags, div_fflags_lanes, div_mask_out, NUM_LANES);
-        assign path_data_out[0] = {div_result, div_has_fflags, div_merged_fflags, div_tag_out};
-
-        // SQRT path (index 1)
-
-        wire [TAG_WIDTH-1:0] sqrt_tag_out;
-        wire [NUM_LANES-1:0] sqrt_mask_out;
-        wire [NUM_LANES-1:0][(`FP_FLAGS_BITS+`VX_CFG_XLEN)-1:0] sqrt_data_out;
-        wire [NUM_PES_SQRT-1:0] sqrt_pe_enable;
-        wire [NUM_PES_SQRT-1:0] sqrt_pe_mask_out;
-        wire [NUM_PES_SQRT-1:0][`VX_CFG_XLEN-1:0] sqrt_pe_data_in;
-        wire [INST_FMT_BITS+INST_FRM_BITS-1:0] sqrt_pe_shared;
-        wire [NUM_PES_SQRT-1:0][(`FP_FLAGS_BITS+`VX_CFG_XLEN)-1:0] sqrt_pe_data_out;
-
-        VX_pe_serializer #(
-            .NUM_LANES      (NUM_LANES),
-            .NUM_PES        (NUM_PES_SQRT),
-            .LATENCY        (`VX_CFG_FSQRT_LATENCY),
-            .DATA_IN_WIDTH  (`VX_CFG_XLEN),
-            .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
-            .SHARED_WIDTH   (INST_FMT_BITS+INST_FRM_BITS),
-            .TAG_WIDTH      (TAG_WIDTH),
-            .PE_REG         (0),
-            .OUT_BUF        (`OUT_BUF_BYPASS),
-            .PE_ENABLES     (NUM_PES_SQRT)
-        ) sqrt_pe_ser (
-            .clk           (clk),
-            .reset         (reset),
-            .valid_in      (path_valid_in[1]),
-            .mask_in       (path_mask[1]),
-            .data_in       (path_dataa[1]),
-            .shared_in     ({path_fmt[1], path_frm[1]}),
-            .tag_in        (path_tag[1]),
-            .ready_in      (path_ready_in[1]),
-            .pe_enable     (sqrt_pe_enable),
-            .pe_mask_out   (sqrt_pe_mask_out),
-            .pe_data_out   (sqrt_pe_data_in),
-            .pe_shared_out (sqrt_pe_shared),
-            .pe_data_in    (sqrt_pe_data_out),
-            .valid_out     (path_valid_out[1]),
-            .mask_out      (sqrt_mask_out),
-            .data_out      (sqrt_data_out),
-            .tag_out       (sqrt_tag_out),
-            .ready_out     (path_ready_out[1])
-        );
-
-        fflags_t [NUM_LANES-1:0] sqrt_fflags_lanes;
-        wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] sqrt_result;
-
-        // Pass-through: F32 IP boxes explicitly; native merged unit self-boxes.
-        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_sqrt_result
-            assign sqrt_result[i] = sqrt_data_out[i][0+:`VX_CFG_XLEN];
-            assign sqrt_fflags_lanes[i] = sqrt_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS];
-        end
-
-        wire sqrt_has_fflags;
-
-        // Per-IP enable copies so each backend IP's clock-enable fanout stays
-        // local routing instead of merging into one global buffer.
-        wire [NUM_PES_SQRT-1:0] sqrt_pe_ce;
-        assign sqrt_pe_ce = sqrt_pe_enable;
-
-        wire sqrt_pe_is_s = (sqrt_pe_shared[INST_FRM_BITS+:INST_FMT_BITS] == INST_FMT_S);
-
-        for (genvar i = 0; i < NUM_PES_SQRT; ++i) begin : g_sqrt_units
-            if (`VX_CFG_XLEN > `VX_CFG_FLEN) begin : g_pad
-                assign sqrt_pe_data_out[i][`VX_CFG_FLEN +: (`VX_CFG_XLEN-`VX_CFG_FLEN)] = '0;
-            end
-            VX_fsqrt_unit #(
-                .LATENCY (`VX_CFG_FSQRT_LATENCY),
-                .FLEN    (`VX_CFG_FLEN),
-                .USE_DSP (1),
-                .SUBNORM_ENABLE (FPU_SNORM)
-            ) fsqrt_unit (
-                .clk     (clk),
-                .reset   (reset),
-                .enable  (sqrt_pe_ce[i]),
-                .mask    (sqrt_pe_mask_out[i]),
-                .fmt     (sqrt_pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
-                .frm     (sqrt_pe_shared[0+:INST_FRM_BITS]),
-                .dataa   (fp_unbox_fmt(sqrt_pe_data_in[i][0+:`VX_CFG_FLEN], sqrt_pe_is_s)),
-                .result  (sqrt_pe_data_out[i][0+:`VX_CFG_FLEN]),
-                .fflags  (sqrt_pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
-            );
-        end
-
-        assign sqrt_has_fflags = 1;
-
-        fflags_t sqrt_merged_fflags;
-        `FPU_MERGE_FFLAGS(sqrt_merged_fflags, sqrt_fflags_lanes, sqrt_mask_out, NUM_LANES);
-        assign path_data_out[1] = {sqrt_result, sqrt_has_fflags, sqrt_merged_fflags, sqrt_tag_out};
-
-        VX_stream_arb #(
-            .NUM_INPUTS (2),
-            .DATAW      (PATH_RSP_DATAW),
-            .ARBITER    ("P"),
-            .OUT_BUF    (0)
-        ) rsp_arb (
-            .clk       (clk),
-            .reset     (reset),
-            .valid_in  (path_valid_out),
-            .ready_in  (path_ready_out),
-            .data_in   (path_data_out),
-            .data_out  ({per_core_result[FPU_DIVSQRT], per_core_has_fflags[FPU_DIVSQRT], per_core_fflags[FPU_DIVSQRT], per_core_tag_out[FPU_DIVSQRT]}),
-            .valid_out (per_core_valid_out[FPU_DIVSQRT]),
-            .ready_out (per_core_ready_out[FPU_DIVSQRT]),
-            `UNUSED_PIN (sel_out)
-        );
 
     end
 

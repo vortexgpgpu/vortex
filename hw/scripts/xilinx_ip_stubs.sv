@@ -42,21 +42,6 @@ module xil_fdiv (
 );
 endmodule
 
-(* black_box, fixed_latency = 28, clock = "aclk", clock_enable = "aclken",
-   data_in = "s_axis_a_tdata",
-   data_out = "m_axis_result_tdata m_axis_result_tuser",
-   tie = "s_axis_a_tvalid=1", pure_pipeline *)
-module xil_fsqrt (
-    input  wire        aclk,
-    input  wire        aclken,
-    input  wire        s_axis_a_tvalid,
-    input  wire [31:0] s_axis_a_tdata,
-    output wire        m_axis_result_tvalid,
-    output wire [31:0] m_axis_result_tdata,
-    output wire [0:0]  m_axis_result_tuser   // invalid
-);
-endmodule
-
 (* black_box, fixed_latency = 16, clock = "aclk", clock_enable = "aclken",
    data_in = "s_axis_a_tdata s_axis_b_tdata s_axis_c_tdata",
    data_out = "m_axis_result_tdata m_axis_result_tuser",
