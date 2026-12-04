@@ -31,8 +31,8 @@
     "dut": "core",
     "result": {
       "build_time_s": 575,
-      "cell_area_um2": 54699.801,
-      "cell_count": 523300,
+      "cell_area_um2": 54993.281,
+      "cell_count": 525941,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -41,12 +41,12 @@
         "xlen": 32,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1045.697,
-      "power_mw": 906.0,
-      "seq_area_um2": 19442.43,
+      "fmax_mhz": 1038.314,
+      "power_mw": 898.0,
+      "seq_area_um2": 19604.268,
       "sram_area_um2": 27770.4,
       "tns_ns": 0.0,
-      "wns_ns": 0.044
+      "wns_ns": 0.037
     }
   },
   "lmem": {
@@ -80,9 +80,9 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "top",
     "result": {
-      "build_time_s": 1020,
-      "cell_area_um2": 124052.516,
-      "cell_count": 1144564,
+      "build_time_s": 1010,
+      "cell_area_um2": 124467.55,
+      "cell_count": 1147758,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -91,12 +91,12 @@
         "xlen": 32,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1039.501,
-      "power_mw": 224.0,
-      "seq_area_um2": 52577.813,
+      "fmax_mhz": 1036.807,
+      "power_mw": 225.0,
+      "seq_area_um2": 52809.343,
       "sram_area_um2": 101472.0,
       "tns_ns": 0.0,
-      "wns_ns": 0.038
+      "wns_ns": 0.035
     }
   }
 }

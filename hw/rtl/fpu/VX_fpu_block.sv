@@ -13,7 +13,9 @@
 
 `include "VX_fpu_define.vh"
 
-// One FPU block: the FP datapath with its tag store and fflags writes.
+// One FPU block: the FP datapath and its fflags writes. The instruction header
+// rides the datapath's pipeline registers as its tag, so the block holds as
+// many operations in flight as its pipelines have stages.
 module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_LANES  = 1,
@@ -32,7 +34,7 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     typedef result_if.header_t header_t;
 
     `UNUSED_SPARAM (INSTANCE_ID)
-    localparam TAG_WIDTH  = `LOG2UP(`VX_CFG_FPU_QUEUE_SIZE);
+    localparam TAG_WIDTH  = $bits(header_t);
 
     wire fpu_req_valid, fpu_req_ready;
     wire fpu_rsp_valid, fpu_rsp_ready;
@@ -40,46 +42,17 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     fflags_t fpu_rsp_fflags;
     wire fpu_rsp_has_fflags;
 
-    header_t fpu_hdr, fpu_hdr_wb, fpu_hdr_store;
-
-    // Carry the decoded wb through the tag store: FPU compares may target
-    // integer x0 (e.g. feq.s x0, ...), which decode does not reserve in the
-    // scoreboard, so forcing wb=1 on readback would trip the invalid
-    // writeback assertion.
-    always_comb begin
-        fpu_hdr_store = execute_if.data.header;
-    end
-
-    always_comb begin
-        fpu_hdr_wb = fpu_hdr;
-    end
-
-    wire [TAG_WIDTH-1:0] fpu_req_tag, fpu_rsp_tag;
-    wire mdata_full;
+    wire [TAG_WIDTH-1:0] fpu_req_tag = execute_if.data.header;
+    wire [TAG_WIDTH-1:0] fpu_rsp_tag;
+    header_t fpu_hdr;
+    assign fpu_hdr = fpu_rsp_tag;
 
     wire [INST_FMT_BITS-1:0] fpu_dst_fmt = execute_if.data.op_args.fpu.dst_fmt;
     wire [INST_FMT_BITS-1:0] fpu_src_fmt = execute_if.data.op_args.fpu.src_fmt;
     wire                     fpu_op_mod  = execute_if.data.op_args.fpu.op_mod;
     wire [INST_FRM_BITS-1:0] fpu_frm     = execute_if.data.op_args.fpu.frm;
 
-    wire execute_fire = execute_if.valid && execute_if.ready;
     wire fpu_rsp_fire = fpu_rsp_valid && fpu_rsp_ready;
-
-    VX_index_buffer #(
-        .DATAW  ($bits(header_t)),
-        .SIZE   (`VX_CFG_FPU_QUEUE_SIZE)
-    ) tag_store (
-        .clk          (clk),
-        .reset        (reset),
-        .acquire_en   (execute_fire),
-        .write_addr   (fpu_req_tag),
-        .write_data   (fpu_hdr_store),
-        .read_data    (fpu_hdr),
-        .read_addr    (fpu_rsp_tag),
-        .release_en   (fpu_rsp_fire),
-        .full         (mdata_full),
-        `UNUSED_PIN (empty)
-    );
 
     // resolve dynamic FRM from CSR
     wire [INST_FRM_BITS-1:0] fpu_req_frm;
@@ -92,8 +65,8 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     // submit FPU request
 
-    assign fpu_req_valid = execute_if.valid && ~mdata_full;
-    assign execute_if.ready = fpu_req_ready && ~mdata_full;
+    assign fpu_req_valid = execute_if.valid;
+    assign execute_if.ready = fpu_req_ready;
 
 `ifdef VX_CFG_FPU_TYPE_DPI
 
@@ -250,7 +223,7 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         .reset     (reset),
         .valid_in  (fpu_rsp_valid),
         .ready_in  (fpu_rsp_ready),
-        .data_in   ({fpu_hdr_wb, fpu_rsp_result}),
+        .data_in   ({fpu_hdr, fpu_rsp_result}),
         .data_out  (result_if.data),
         .valid_out (result_if.valid),
         .ready_out (result_if.ready)
