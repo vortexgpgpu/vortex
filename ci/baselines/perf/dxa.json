@@ -100,7 +100,7 @@
   },
   "dxa:perf_gate-wgmma-dxa-mcast-nt4:rtlsim": {
     "32": {
-      "cycles": 378836,
+      "cycles": 355570,
       "instrs": 170560
     },
     "app": "sgemm_tcu_wg_dxa_mcast",
