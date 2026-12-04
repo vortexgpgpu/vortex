@@ -284,7 +284,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=mxfp8 -DOTYPE=fp32 -DVX_CFG_TCU_TYPE_DPI
   args: "-k32"
 
-# Perf-regression twin of the model_parity-mxfp8 benchmark (same run, cycles-vs-baseline).
 - id: perf_gate-mxfp8
   check: perf_gate
   via: blackbox
