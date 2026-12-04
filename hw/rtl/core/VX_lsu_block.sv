@@ -477,6 +477,16 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || req_fault || (full_addr[i] % (1 << req_wsize)) == 0),
             ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
                 $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), full_addr[i], req_wsize, execute_if.data.header.uuid))
+    `ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
+        // The stack window interleaves the threads' stacks word by word, so a
+        // quad there would take its second word from another thread's stack:
+        // wide loads address global or local memory.
+        `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || (req_grp != 2)
+                      || (`VX_CFG_NUM_THREADS == 1)
+                      || ~((lin_addr[i] >= STACK_WINDOW_BOTTOM) && (lin_addr[i] < STACK_WINDOW_TOP))),
+            ("%t: quad access in the stack window, which interleaves the threads' stacks word by word, wid=%0d, PC=0x%0h, addr=0x%0h (#%0d)",
+                $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), lin_addr[i], execute_if.data.header.uuid))
+    `endif
     `else
         `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || req_fault || (full_addr[i] % (1 << inst_lsu_wsize(execute_if.data.op_type))) == 0),
             ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
