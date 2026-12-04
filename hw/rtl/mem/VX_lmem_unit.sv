@@ -857,6 +857,9 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_data_store
         wire dma_a = dma_wr_fire || dma_rd_a;
+        // a DMA slot keeps both engines off the banks, so neither port is shared
+        `RUNTIME_ASSERT(~(dma_a && a_bank_valid[i]), ("%t: *** %s bank %0d: DMA access meets a pass on port A", $time, INSTANCE_ID, i))
+        `RUNTIME_ASSERT(~(dma_rd_b && b_bank_valid[i]), ("%t: *** %s bank %0d: DMA read meets a pass on port B", $time, INSTANCE_ID, i))
         VX_lmem_bank #(
             .SIZE          (WORDS_PER_BANK),
             .WORD_SIZE     (WORD_SIZE),
