@@ -76,7 +76,8 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     output wire                       flush_rsp_valid,
     output wire [REQ_SEL_WIDTH-1:0]   flush_rsp_idx,
     output wire [TAG_WIDTH-1:0]       flush_rsp_tag,
-    input wire                        flush_rsp_ready
+    input wire                        flush_rsp_ready,
+    output wire                       busy           // a flush or fence is in progress
 );
     localparam STATE_IDLE    = 0;
     localparam STATE_WAIT1   = 1;
@@ -86,6 +87,8 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     localparam STATE_RESPOND = 5;
 
     reg [2:0] state, state_n;
+
+    assign busy = (state != STATE_IDLE);
 
     // track requests inside the request crossbar
 
