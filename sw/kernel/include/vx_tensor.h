@@ -1263,7 +1263,10 @@ public:
 
   static __attribute__((always_inline)) void wgmma_arrive(smem_matrix_desc desc_a,
                                                           smem_matrix_desc desc_b) {
-    __asm__ volatile(".insn r %[insn], 5, 2, x0, %[a], %[b]" ::[insn] "i"(RISCV_CUSTOM0), [a] "r"(desc_a.value), [b] "r"(desc_b.value) : "memory");
+    // in a0/a1, where the batch's first WGMMA reads them
+    register uint32_t ra __asm__("a0") = desc_a.value;
+    register uint32_t rb __asm__("a1") = desc_b.value;
+    __asm__ volatile(".insn r %[insn], 5, 2, x0, %[a], %[b]" ::[insn] "i"(RISCV_CUSTOM0), [a] "r"(ra), [b] "r"(rb) : "memory");
   }
 
   template <bool commit = false, bool zc = false, typename FragD, typename FragC>

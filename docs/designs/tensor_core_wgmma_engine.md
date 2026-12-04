@@ -609,7 +609,9 @@ slots; `sgemm_tcu_wg_async` checks this on the host.
 
 `sgemm_tcu_wg_async` with `NOLOAD=1` is a compute-only timing probe: no DXA
 loads and no stage barriers, the `WG_ARRIVE`, WGMMA and `WG_WAIT` sequence
-unchanged, and the result unchecked.
+unchanged, and the result unchecked. The kernel peels each tile's first k-step
+off its k loop, so the ZC choice is static and no branch sits between a
+warpgroup's batches.
 
 Forward progress (V-FP-1):
 
@@ -814,7 +816,7 @@ constant on both sides.
 | API | purpose |
 |---|---|
 | `wmma_context`, `wgmma_context` | compile-time tile geometry and the instruction emitters for a given pair of formats |
-| `wgmma_arrive`, `wgmma_async<commit>`, `wgmma_commit`, `wgmma_wait<N>(frag)` | async WGMMA (§6.6) |
+| `wgmma_arrive`, `wgmma_async<commit>`, `wgmma_commit`, `wgmma_wait<N>(frag)` | async WGMMA (§6.6); `wgmma_arrive` passes its descriptors in `a0`/`a1` (`x10`/`x11`), where the batch's first WGMMA reads them, so no move sits between the two |
 | `vx_make_smem_desc(ptr, leading_bytes, swizzle)` | build a shared-memory descriptor; a zero stride selects block-major; `ptr` and `leading_bytes` follow the alignment rule of §6.1; `swizzle` names the slab's `smem_swizzle_mode` (knob on) |
 | `load_sp_metadata`, `load_mx_metadata` | emit the `TCU_LD` instructions for a fragment |
 | `a_blockmajor_idx`, `b_blockmajor_idx`, `a_sp_blockmajor_idx` | where element `(r, c)` lives in a block-major slab |

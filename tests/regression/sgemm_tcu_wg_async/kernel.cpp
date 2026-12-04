@@ -51,12 +51,12 @@ struct stage_layout_t {
   ctx::input_t *B(uint32_t s) const { return smem + (NOLOAD ? 0 : s) * stage_elems + a_elems; }
 };
 
-// One stage's KSUB WGMMAs into fragC.
+// One stage's KSUB WGMMAs into fragC; with zc the first reads no C.
+template <bool zc>
 static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &fragC,
                                                             ctx::input_t *A_warp,
                                                             ctx::input_t *B_stage,
-                                                            bool lag,
-                                                            bool zc) {
+                                                            bool lag) {
 #if ASYNC
   // the batch's first descriptors; returns at the warpgroup's turn
   ctx::wgmma_arrive(vt::vx_make_smem_desc(A_warp, BK * sizeof(ctx::input_t), kSwz),
@@ -72,23 +72,15 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
 #else
   (void)lag;
 #endif
-  vt::detail::unroll_for<KSUB>([&](auto kk_v) {
+  vt::detail::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
     constexpr uint32_t kk = decltype(kk_v)::value;
     auto desc_a = vt::vx_make_smem_desc(A_warp + kk * ctx::tileK, BK * sizeof(ctx::input_t), kSwz);
     auto desc_b = vt::vx_make_smem_desc(B_stage + kk * ctx::tileK * (B_KMAJOR ? 1 : ctx::xtileN), kLdB, kSwz);
 #if ASYNC
-    // the stage's last WGMMA closes its group; a tile's first reads no C
-    if constexpr (kk == 0) {
-      if (zc) {
-        ctx::wgmma_async<kk + 1 == KSUB, true>(fragC, desc_a, desc_b, fragC);
-      } else {
-        ctx::wgmma_async<kk + 1 == KSUB>(fragC, desc_a, desc_b, fragC);
-      }
-    } else {
-      ctx::wgmma_async<kk + 1 == KSUB>(fragC, desc_a, desc_b, fragC);
-    }
+    // the stage's last WGMMA closes its group
+    ctx::wgmma_async<kk + 1 == KSUB, zc && kk == 0>(fragC, desc_a, desc_b, fragC);
 #else
-    (void)zc;
+    static_assert(!zc, "ZC is async");
     ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
 #endif
   });
@@ -179,7 +171,10 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     }
   }
 
-  for (uint32_t g = 0; g < G; ++g) {
+  // One k-step g of the ring, inlined at both calls (fragC stays in
+  // registers).
+  auto kstep = [&](uint32_t g, auto zc_v) __attribute__((always_inline)) {
+    constexpr bool zc = decltype(zc_v)::value;
     const uint32_t s = g % STAGES;
 #if !NOLOAD
     vx_barrier(full_id(s), nwb); // stage g landed
@@ -190,8 +185,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       vx_fence(); // before its WG_ARRIVE
     }
 #endif
-    mma_stage(fragC, L.A(s) + warp_rank * ctx::xtileM * BK, L.B(s), late_warp,
-              kZc && (g % psteps) == 0);
+    mma_stage<zc>(fragC, L.A(s) + warp_rank * ctx::xtileM * BK, L.B(s), late_warp);
 
 #if ASYNC
     // Stage g-WAITN's WGMMAs are done: its buffers may be refilled while the
@@ -224,9 +218,16 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       }
     }
 #endif
+  };
 
-    if ((g % psteps) != psteps - 1)
-      continue;
+  // A tile's k-steps. With ZC the first restarts the accumulator: it is
+  // peeled off the loop so that no branch on the k-step sits between the
+  // stages' WGMMAs.
+  for (uint32_t ti = 0, g = 0; ti < my_tiles; ++ti) {
+    kstep(g++, std::integral_constant<bool, kZc>{});
+    for (uint32_t ks = 1; ks < psteps; ++ks) {
+      kstep(g++, std::false_type{});
+    }
 
     // Tile done: drain, store, restart the accumulator (or let ZC do it).
 #if EPI_RP1
@@ -239,7 +240,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 #elif ASYNC
     ctx::wgmma_wait<0>(fragC);
 #endif
-    const uint32_t t = tile_of(g);
+    const uint32_t t = tile_of(g - 1);
     auto pT = pC + ((t / tiles_x) * cta_M + warp_rank * ctx::xtileM) * N + (t % tiles_x) * ctx::xtileN;
     ctx::store_matrix_sync(pT, fragC, N);
 #if EPI_RP1
