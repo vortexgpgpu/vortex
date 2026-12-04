@@ -58,6 +58,12 @@ All tensor instructions are R-type on opcode `0x0B` (custom-0) with
 | 0 | WMMA | output format `fmt_d` | input format `fmt_s` | flags |
 | 1 | WGMMA | output format `fmt_d` | input format `fmt_s` | flags |
 | 2 | TCU_LD | metadata slot | **register**: base address | input format `fmt_s` |
+| 3 | WG_COMMIT | — | — | — |
+| 4 | WG_WAIT | group count `N` | — | — |
+| 5 | WG_ARRIVE | — | **register**: the batch's first A descriptor | **register**: its first B descriptor |
+
+`funct3` 3 to 5 and the async WGMMA flags exist under
+`VX_CFG_TCU_ASYNC_ENABLE` (§6.6).
 
 Flags of an MMA instruction:
 
@@ -66,6 +72,7 @@ Flags of an MMA instruction:
 | `rs2[0]` | sparse — selects the `_SP` operation |
 | `rs2[2:1]` | `cd_nregs` — accumulator registers: 0 = 8, 1 = 16, 2 = 32 |
 | `rs2[3]` | `a_from_smem` — A comes from shared memory; B always does for WGMMA |
+| `rs2[4]` | async WGMMA (`funct3` 1 only, §6.6). The other bits then read: `rs2[0]` commit, `rs2[2:1]` `cd_nregs`, `rs2[3]` reserved (ZC); A and B come from shared memory |
 
 `fmt_d` is fp32 for float and MX inputs and int32 for integer inputs; the
 tensor core has no other output format. The kernel API rejects any other output
@@ -79,6 +86,9 @@ encodes one anyway trips an assertion in the RTL (`VX_tcu_core`) and in SimX.
 | `INST_TCU_WMMA_SP` | 3 | sparse warp MMA |
 | `INST_TCU_WGMMA_SP` | 4 | sparse warpgroup MMA |
 | `INST_TCU_LD` | 5 | metadata load |
+| `INST_TCU_WG_COMMIT` | 6 | close the warp's open WGMMA group |
+| `INST_TCU_WG_WAIT` | 7 | wait for the warp's groups; `N` in `fmt_d` |
+| `INST_TCU_WG_ARRIVE` | 8 | a warp of a warpgroup arrives for its turn |
 
 Sparsity is a distinct operation rather than a per-micro-op flag, so the
 micro-op arguments do not carry a sparse bit.
@@ -408,6 +418,47 @@ simulation assertion catches a forgotten mask.
 
 ---
 
+### 6.6 Asynchronous WGMMA — `VX_CFG_TCU_ASYNC_ENABLE`
+
+The PTX `wgmma.fence` / `wgmma.mma_async` / `wgmma.commit_group` /
+`wgmma.wait_group N` sequence, one instruction each (Hopper SASS:
+`WARPGROUP.ARRIVE`, `HGMMA` with `gsb0` on the last, `WARPGROUP.DEPBAR.LE`):
+
+```c
+ctx::wgmma_arrive(desc_a0, desc_b0);           // WG_ARRIVE: the warpgroup's turn
+ctx::wgmma_async(fragC, da0, db0, fragC);      // async WGMMA
+ctx::wgmma_async<true>(fragC, da1, db1, fragC);// the last of the batch closes its group
+ctx::wgmma_wait<1>(fragC);                     // WG_WAIT 1, then fence fragC
+```
+
+An async WGMMA is dense, SS and non-MX; it expands into the same micro-ops as
+a sync WGMMA (§3). `WG_COMMIT`, `WG_WAIT` and `WG_ARRIVE` are not expanded:
+they go to the TCU block of their warp, where `VX_tcu_ctl` retires them
+through a one-entry result register ahead of the block's results (they write
+no register).
+
+`WG_WAIT` and `WG_ARRIVE` stall fetch at decode (`is_wstall`) and are released
+by the TCU through the warp-release hook (`VX_sched_unlock_if`), not at
+commit: `VX_tcu_ctl` raises a registered pulse when it accepts one. The
+releases of the TCU blocks serving the warps of one SFU block (and, with the
+RTU, that SFU block's own) merge in `VX_tcu_unlock_merge`: per-warp pending
+bits and a round-robin that sends one warp per cycle from a register. A sole
+raiser drives the port directly. The merge sits where the units are wired:
+`VX_execute_slice` (one TCU and one SFU block per slice) or `VX_execute` (TCU
+block `j × NUM_SFU_BLOCKS + s` feeds SFU port `s`).
+
+Every WGMMA completes in issue order and its accumulators are scoreboarded,
+so the warp's later accumulator reads wait in the scoreboard: a `WG_WAIT`
+releases its warp when it reaches the TCU, and a warpgroup's turn is granted
+on its `WG_ARRIVE`. An async WGMMA behaves as a sync one. The commit bit and
+the arrive descriptors are decoded and read but change nothing (§13).
+
+Forward progress: a held warp is released when its op is accepted by
+`VX_tcu_ctl`, which waits only for its result register; that register drains
+to commit, which never waits on the held warp. A pending merge bit waits at
+most `NUM_WARPS` cycles. Stress cases: `NUM_SFU_BLOCKS=1` with
+`ISSUE_WIDTH=4`, `DISPATCH_QUEUE_SIZE=2`.
+
 ## 7. The metadata path — `TCU_LD`
 
 ### 7.1 Address generation — `VX_tcu_agu`
@@ -524,6 +575,7 @@ waited on tile-buffer data), `TCU_TBUF_CACHE_HITS` (0xB04, B rows reused),
 | `VX_CFG_TCU_LATENCY` | from the backend | FEDP pipeline depth |
 | `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, the tile buffers, the lockstep gate |
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K`, one K step |
+| `VX_CFG_TCU_ASYNC_ENABLE` | false | async WGMMA, `WG_COMMIT`, `WG_WAIT`, `WG_ARRIVE` (§6.6); needs `TCU_WGMMA_ENABLE` |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op; the grid holds `TC_M × TC_N / R` FEDPs (§5.3). A power of two dividing `NUM_THREADS` |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
 | `VX_CFG_TCU_DSM_ENABLE` | false | dynamic sparsity mask |
@@ -548,6 +600,7 @@ constant on both sides.
 | API | purpose |
 |---|---|
 | `wmma_context`, `wgmma_context` | compile-time tile geometry and the instruction emitters for a given pair of formats |
+| `wgmma_arrive`, `wgmma_async<commit>`, `wgmma_commit`, `wgmma_wait<N>(frag)` | async WGMMA (§6.6) |
 | `vx_make_smem_desc(ptr, leading_bytes)` | build a shared-memory descriptor; a zero stride selects block-major; `ptr` and `leading_bytes` follow the alignment rule of §6.1 |
 | `load_sp_metadata`, `load_mx_metadata` | emit the `TCU_LD` instructions for a fragment |
 | `a_blockmajor_idx`, `b_blockmajor_idx`, `a_sp_blockmajor_idx` | where element `(r, c)` lives in a block-major slab |
@@ -565,6 +618,7 @@ packing helpers.
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA, register- and memory-sourced, with and without FEDP2K |
+| `dxa` `sgemm_tcu_wg_async-*` | async WGMMA over a DXA stage ring: NT8/16/32, the release merge, a two-entry dispatch queue, sync WGMMA on an async core, the epilogue read after `WG_WAIT 0` |
 | `tensor_sp`, `tensor_mx`, `tensor_sp_mx` | sparsity, block-scaled formats, and both together |
 | `unittest`, `hw-tcu` | the FEDP datapath per format, against a windowed reference |
 | `fpga_gate`, `asic_gate`, `tensor` device | timing and area of the unit |
@@ -574,6 +628,12 @@ Test definitions are in [`ci/testcases/`](../../ci/testcases/).
 ---
 
 ## 13. Not implemented
+
+- **Async WGMMA turn gate and groups.** `WG_ARRIVE` is granted at once, the
+  commit bit and the arrive descriptors change nothing, and a `WG_WAIT` does
+  not wait for the tile buffers to read the shared-memory operands of the
+  warp's WGMMAs: as for a sync WGMMA, a kernel that overwrites a stage right
+  after its WGMMAs relies on the refill's latency.
 
 - **Retiring the block-major B path.** Both layouts are implemented in the
   B buffer, which roughly doubles it. Block-major is kept as the default

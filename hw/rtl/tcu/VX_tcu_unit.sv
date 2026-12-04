@@ -34,6 +34,12 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_lsu_sched_if.master  tcu_mem_if [`VX_CFG_NUM_LSU_BLOCKS],
 `endif
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // per-block warp releases (VX_tcu_ctl), registered
+    output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] unlock_valid,
+    output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][NW_WIDTH-1:0] unlock_wid,
+`endif
+
     // Inputs
     VX_dispatch_if.slave    dispatch_if [`VX_CFG_ISSUE_WIDTH],
 
@@ -149,6 +155,29 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     for (genvar block_idx = 0; block_idx < BLOCK_SIZE; ++block_idx) begin : g_blocks
 
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        VX_execute_if #(
+            .NUM_LANES (NUM_LANES)
+        ) block_execute_if();
+
+        VX_result_if #(
+            .NUM_LANES (NUM_LANES)
+        ) block_result_if();
+
+        VX_tcu_ctl #(
+            .INSTANCE_ID (`SFORMATF(("%s-ctl%0d", INSTANCE_ID, block_idx)))
+        ) tcu_ctl (
+            .clk            (clk),
+            .reset          (reset),
+            .execute_in_if  (per_block_execute_if[block_idx]),
+            .execute_out_if (block_execute_if),
+            .result_in_if   (block_result_if),
+            .result_out_if  (per_block_result_if[block_idx]),
+            .unlock_valid   (unlock_valid[block_idx]),
+            .unlock_wid     (unlock_wid[block_idx])
+        );
+    `endif
+
         VX_tcu_block #(
             .INSTANCE_ID (INSTANCE_ID),
             .BLOCK_STR   (`SFORMATF(("%0d", block_idx)))
@@ -165,8 +194,13 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         `ifdef TCU_META_ENABLE
             .tcu_mem_if       (block_mem_if[block_idx]),
         `endif
+        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            .execute_if       (block_execute_if),
+            .result_if        (block_result_if)
+        `else
             .execute_if       (per_block_execute_if[block_idx]),
             .result_if        (per_block_result_if[block_idx])
+        `endif
         );
     end
 

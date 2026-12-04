@@ -971,6 +971,53 @@ module VX_decode import
                             `USED_IREG (rs1);
                         end else
                     `endif
+                    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                        if (funct3 == 3'h3 || funct3 == 3'h4 || funct3 == 3'h5) begin
+                            // WG_COMMIT (3); WG_WAIT N (4, N in rd); WG_ARRIVE
+                            // (5, the batch's first A and B descriptors in rs1
+                            // and rs2). WG_WAIT and WG_ARRIVE hold their warp
+                            // until the TCU releases it.
+                            case (funct3)
+                                3'h3:    op_type = INST_OP_BITS'(INST_TCU_WG_COMMIT);
+                                3'h4:    op_type = INST_OP_BITS'(INST_TCU_WG_WAIT);
+                                default: op_type = INST_OP_BITS'(INST_TCU_WG_ARRIVE);
+                            endcase
+                            op_args.tcu.cd_nregs     = '0;
+                            op_args.tcu.a_from_smem  = 1'b0;
+                            op_args.tcu.fmt_s        = '0;
+                            op_args.tcu.fmt_d        = (funct3 == 3'h4) ? rd[4:0] : 5'd0;
+                            op_args.tcu.step_m       = '0;
+                            op_args.tcu.step_n       = '0;
+                            op_args.tcu.step_k       = '0;
+                            op_args.tcu.is_first_uop = 1'b0;
+                            op_args.tcu.is_last_uop  = 1'b0;
+                            is_wstall = (funct3 != 3'h3);
+                            if (funct3 == 3'h5) begin
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                            end
+                        end else if (funct3 == 3'h1 && rs2[4]) begin
+                            // Async WGMMA: dense, A and B in shared memory.
+                            // rs2[0] closes the warp's open group, rs2[2:1] is
+                            // cd_nregs, rs2[3] (ZC) is reserved. Every WGMMA
+                            // completes in issue order, so a group boundary
+                            // changes nothing a later WG_WAIT can observe.
+                            op_type = INST_OP_BITS'(INST_TCU_WGMMA);
+                            op_args.tcu.cd_nregs     = rs2[2:1];
+                            op_args.tcu.a_from_smem  = 1'b1;
+                            op_args.tcu.fmt_s        = rs1[4:0];
+                            op_args.tcu.fmt_d        = rd[4:0];
+                            op_args.tcu.step_m       = '0;
+                            op_args.tcu.step_n       = '0;
+                            op_args.tcu.step_k       = '0;
+                            op_args.tcu.is_first_uop = 1'b0;
+                            op_args.tcu.is_last_uop  = 1'b0;
+                            `USED_FREG (rd);
+                            `USED_FREG (rs1);
+                            `USED_FREG (rs2);
+                            `USED_FREG (rs3);
+                        end else
+                    `endif
                         begin
                             // WMMA / WGMMA (dense or sparse).
                     `ifdef VX_CFG_TCU_SPARSE_ENABLE
@@ -1229,6 +1276,14 @@ module VX_decode import
 `ifndef VX_CFG_EXT_TCU_ENABLE
     `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02)),
         ("%t: %s TCU instruction on a core built without VX_CFG_EXT_TCU_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
+            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+`endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // An async WGMMA is dense, fp-format and reads C: ZC (rs2[3]) and the MX
+    // formats are not decoded.
+    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02) && (funct3 == 3'h1)
+                      && rs2[4] && (rs2[3] || (rs1[4:3] == 2'b01))),
+        ("%t: %s async WGMMA with ZC or an MX format, wid=%0d, PC=0x%0h (#%0d)",
             $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
 `endif
 `ifndef VX_CFG_EXT_DXA_ENABLE

@@ -830,9 +830,14 @@ inline std::ostream &operator<<(std::ostream &os, const CsrType& type) {
 enum class TcuType {
   WMMA,
   WGMMA,
-  WMMA_SP,    // Sparse variants live in distinct op_types so IntrTcuArgs
-  WGMMA_SP,   // doesn't carry a per-uop is_sparse bit.
-  TCU_LD,     // Warp-level metadata load. rd[4] selects sparse/MX namespace.
+  WMMA_SP,  // Sparse variants live in distinct op_types so IntrTcuArgs
+  WGMMA_SP, // doesn't carry a per-uop is_sparse bit.
+  TCU_LD,   // Warp-level metadata load. rd[4] selects sparse/MX namespace.
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  WG_COMMIT, // async WGMMA control ops, retired by the TCU
+  WG_WAIT,   // group count N in fmt_d
+  WG_ARRIVE,
+#endif
 };
 
 struct IntrTcuArgs {
@@ -863,6 +868,12 @@ inline bool tcu_is_wmma(TcuType t) {
   return t == TcuType::WMMA || t == TcuType::WMMA_SP;
 }
 
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+inline bool tcu_is_ctl(TcuType t) {
+  return t == TcuType::WG_COMMIT || t == TcuType::WG_WAIT || t == TcuType::WG_ARRIVE;
+}
+#endif
+
 inline std::ostream &operator<<(std::ostream &os, const TcuType& type) {
   switch (type) {
   case TcuType::WMMA:       os << "WMMA"; break;
@@ -870,6 +881,17 @@ inline std::ostream &operator<<(std::ostream &os, const TcuType& type) {
   case TcuType::WMMA_SP:    os << "WMMA.SP"; break;
   case TcuType::WGMMA_SP:   os << "WGMMA.SP"; break;
   case TcuType::TCU_LD:     os << "TCU_LD"; break;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  case TcuType::WG_COMMIT:
+    os << "WG_COMMIT";
+    break;
+  case TcuType::WG_WAIT:
+    os << "WG_WAIT";
+    break;
+  case TcuType::WG_ARRIVE:
+    os << "WG_ARRIVE";
+    break;
+#endif
   default:
     assert(false);
   }

@@ -241,6 +241,13 @@ import VX_tcu_pkg::*;
     wire [INST_FRM_BITS+`FP_FLAGS_BITS-1:0] fcsr_wr_data;
 `endif
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef VX_CFG_EXT_RTU_ENABLE
+    // the SFU block's warp releases, merged with the TCU block's below
+    VX_sched_unlock_if sfu_unlock_if();
+`endif
+`endif
+
     VX_sfu_block #(
         .INSTANCE_ID ((`VX_CFG_NUM_SFU_BLOCKS > 1) ? `SFORMATF(("%s-sfu%s", INSTANCE_ID, SLICE_STR)) : `SFORMATF(("%s-sfu", INSTANCE_ID)))
     ) sfu_block (
@@ -265,8 +272,12 @@ import VX_tcu_pkg::*;
     `ifdef VX_CFG_EXT_RTU_ENABLE
         .rtu_bus_if     (rtu_bus_if),
     `endif
-    `ifdef VX_SCHED_UNLOCK_ENABLE
+    `ifdef VX_CFG_EXT_RTU_ENABLE
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        .sched_unlock_if(sfu_unlock_if),
+    `else
         .sched_unlock_if(sched_unlock_if),
+    `endif
     `endif
         .sched_csr_if   (sched_csr_if),
         .warp_shared_if (warp_shared_if),
@@ -376,6 +387,58 @@ import VX_tcu_pkg::*;
         .execute_if (tcu_execute_if)
     );
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    VX_execute_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) tcu_block_execute_if();
+
+    VX_result_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) tcu_block_result_if();
+
+    wire                tcu_unlock_valid;
+    wire [NW_WIDTH-1:0] tcu_unlock_wid;
+
+    VX_tcu_ctl #(
+        .INSTANCE_ID (`SFORMATF(("%s-tcuctl", INSTANCE_ID)))
+    ) tcu_ctl (
+        .clk            (clk),
+        .reset          (reset),
+        .execute_in_if  (tcu_execute_if[0]),
+        .execute_out_if (tcu_block_execute_if),
+        .result_in_if   (tcu_block_result_if),
+        .result_out_if  (tcu_result_if[0]),
+        .unlock_valid   (tcu_unlock_valid),
+        .unlock_wid     (tcu_unlock_wid)
+    );
+
+    // One warp-release port per slice: the TCU block's releases merge with the
+    // SFU block's.
+`ifdef VX_CFG_EXT_RTU_ENABLE
+    VX_tcu_unlock_merge #(
+        .INSTANCE_ID (`SFORMATF(("%s-unlock", INSTANCE_ID))),
+        .NUM_REQS    (2)
+    ) unlock_merge (
+        .clk             (clk),
+        .reset           (reset),
+        .req_valid       ({sfu_unlock_if.valid, tcu_unlock_valid}),
+        .req_wid         ({sfu_unlock_if.wid, tcu_unlock_wid}),
+        .sched_unlock_if (sched_unlock_if)
+    );
+`else
+    VX_tcu_unlock_merge #(
+        .INSTANCE_ID (`SFORMATF(("%s-unlock", INSTANCE_ID))),
+        .NUM_REQS    (1)
+    ) unlock_merge (
+        .clk             (clk),
+        .reset           (reset),
+        .req_valid       (tcu_unlock_valid),
+        .req_wid         (tcu_unlock_wid),
+        .sched_unlock_if (sched_unlock_if)
+    );
+`endif
+`endif
+
     VX_tcu_block #(
         .INSTANCE_ID (`SFORMATF(("%s-tcu", INSTANCE_ID))),
         .BLOCK_STR   (SLICE_STR)
@@ -392,8 +455,13 @@ import VX_tcu_pkg::*;
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (lsu_tcu_mem_if),
     `endif
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        .execute_if       (tcu_block_execute_if),
+        .result_if        (tcu_block_result_if)
+    `else
         .execute_if       (tcu_execute_if[0]),
         .result_if        (tcu_result_if[0])
+    `endif
     );
 
     VX_lane_gather #(

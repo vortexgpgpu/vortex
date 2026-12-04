@@ -19,9 +19,10 @@
 //                an asynchronous event: decode set the stall strictly earlier, so
 //                the pulse cannot race it.
 //
-// One master per SFU block. A block with several raisers merges them inside the
-// block, behind a register; the warp scheduler sees one port per block. The
-// raiser registers valid/wid at its output.
+// One master per SFU block. Several raisers for the same warps (the SFU block,
+// the TCU blocks) merge inside the execution slice or unit wiring, behind a
+// register; the warp scheduler sees one port per SFU block. The raiser
+// registers valid/wid at its output.
 
 interface VX_sched_unlock_if import VX_gpu_pkg::*; ();
 

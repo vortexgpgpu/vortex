@@ -149,6 +149,15 @@ import VX_tcu_pkg::*;
     );
 `endif
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0]               tcu_unlock_valid;
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][NW_WIDTH-1:0] tcu_unlock_wid;
+`ifdef VX_CFG_EXT_RTU_ENABLE
+    // the SFU blocks' warp releases, merged with the TCU blocks' below
+    VX_sched_unlock_if sfu_unlock_if [`VX_CFG_NUM_SFU_BLOCKS]();
+`endif
+`endif
+
 `ifdef VX_CFG_EXT_TCU_ENABLE
     VX_tcu_unit #(
         .INSTANCE_ID (`SFORMATF(("%s-tcu", INSTANCE_ID)))
@@ -156,6 +165,10 @@ import VX_tcu_pkg::*;
         `SCOPE_IO_BIND  (1)
         .clk              (clk),
         .reset            (reset),
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        .unlock_valid     (tcu_unlock_valid),
+        .unlock_wid       (tcu_unlock_wid),
+    `endif
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         .exec_if          (tcu_exec_if),
         .tbuf_rs1_data    (tcu_tbuf_rs1_data),
@@ -190,13 +203,50 @@ import VX_tcu_pkg::*;
     `ifdef VX_CFG_EXT_RTU_ENABLE
         .rtu_bus_if     (rtu_bus_if),
     `endif
-    `ifdef VX_SCHED_UNLOCK_ENABLE
+    `ifdef VX_CFG_EXT_RTU_ENABLE
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        .sched_unlock_if (sfu_unlock_if),
+    `else
         .sched_unlock_if (sched_unlock_if),
+    `endif
     `endif
         .sched_csr_if   (sched_csr_if),
         .warp_shared_if (warp_shared_if),
         .warp_ctl_if    (warp_ctl_if),
         .cta_bcast      (cta_bcast)
     );
+
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // One warp-release port per SFU block: the releases of the TCU blocks
+    // serving its warps (block b serves wid % ISSUE_WIDTH == b, SFU block s
+    // wid % NUM_SFU_BLOCKS == s) merge with the SFU block's.
+    localparam NUM_SFU_B     = `VX_CFG_NUM_SFU_BLOCKS;
+    localparam TCU_PER_SFU   = `VX_CFG_NUM_TCU_BLOCKS / NUM_SFU_B;
+    localparam UNLOCK_REQS   = TCU_PER_SFU + `VX_CFG_EXT_RTU_ENABLED;
+    `STATIC_ASSERT ((`VX_CFG_NUM_TCU_BLOCKS % NUM_SFU_B) == 0, ("NUM_SFU_BLOCKS must divide NUM_TCU_BLOCKS"))
+
+    for (genvar s = 0; s < NUM_SFU_B; ++s) begin : g_unlock_merge
+        wire [UNLOCK_REQS-1:0]               req_valid;
+        wire [UNLOCK_REQS-1:0][NW_WIDTH-1:0] req_wid;
+        for (genvar j = 0; j < TCU_PER_SFU; ++j) begin : g_tcu
+            assign req_valid[j] = tcu_unlock_valid[j * NUM_SFU_B + s];
+            assign req_wid[j]   = tcu_unlock_wid[j * NUM_SFU_B + s];
+        end
+    `ifdef VX_CFG_EXT_RTU_ENABLE
+        assign req_valid[TCU_PER_SFU] = sfu_unlock_if[s].valid;
+        assign req_wid[TCU_PER_SFU]   = sfu_unlock_if[s].wid;
+    `endif
+        VX_tcu_unlock_merge #(
+            .INSTANCE_ID (`SFORMATF(("%s-unlock%0d", INSTANCE_ID, s))),
+            .NUM_REQS    (UNLOCK_REQS)
+        ) unlock_merge (
+            .clk             (clk),
+            .reset           (reset),
+            .req_valid       (req_valid),
+            .req_wid         (req_wid),
+            .sched_unlock_if (sched_unlock_if[s])
+        );
+    end
+`endif
 
 endmodule

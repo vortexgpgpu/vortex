@@ -28,6 +28,10 @@
 #define TCU_META_ENABLE
 #endif
 
+#if defined(VX_CFG_TCU_ASYNC_ENABLE) && !defined(VX_CFG_TCU_WGMMA_ENABLE)
+#error "VX_CFG_TCU_ASYNC_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
+#endif
+
 // TCU_LD memory ports: one per TCU block, through the LSU block that serves
 // the same warps, when the LSU has one block per TCU block; otherwise all
 // TCU blocks share LSU block 0, as in the RTL (VX_tcu_unit).
@@ -90,6 +94,15 @@ public:
   // the metadata SRAM.
   SimPortOutArray<LsuReq> agu_req_out;
   SimPortInArray<LsuRsp> agu_rsp_in;
+#endif
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  // Warp releases of WG_WAIT and WG_ARRIVE, merged with the SFU's releases
+  // (sfu_unlock_in, with the RTU) for the warps an SFU block serves.
+  SimPortOut<uint32_t> sched_unlock_out;
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  SimPortIn<uint32_t> sfu_unlock_in;
+#endif
 #endif
 
   // Per block: the cycles its lane-gather buffer refuses a result (its ready

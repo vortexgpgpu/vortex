@@ -1259,6 +1259,23 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     #ifdef VX_CFG_TCU_WGMMA_ENABLE
       case 1: { // WGMMA_SYNC — single macro Instr, sequencer expands to micro-ops
         uint32_t fmt_d = rd, fmt_s = rs1;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        if (rs2 & 0x10) {
+          // async WGMMA: SS operands, dense, non-MX. rs2[0] is its group commit
+          // bit; every WGMMA completes in issue order, so a group closes with
+          // the WGMMAs before it.
+          if ((rs2 & 0x8) || ((fmt_s >> 3) & 0x3) == 0x1) {
+            std::cout << "Error: async WGMMA with a reserved flag or an MX format" << std::endl;
+            std::abort();
+          }
+          uint32_t cd_nregs = (rs2 >> 1) & 0x3;
+          instr->set_op_type(TcuType::WGMMA);
+          instr->set_args(IntrTcuArgs{1u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0});
+          instr->set_fcsr_use(tcu_meta_reads(fmt_s, false), 0);
+          instr->set_macro_op();
+          break;
+        }
+#endif
         bool is_sparse = (rs2 & 1) != 0;
         uint32_t cd_nregs = (rs2 >> 1) & 0x3;
         bool is_a_smem = (rs2 >> 3) & 1;
@@ -1267,8 +1284,26 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_fcsr_use(tcu_meta_reads(fmt_s, is_sparse), 0);
         instr->set_macro_op();
       } break;
-    #endif // VX_CFG_TCU_WGMMA_ENABLE
-    #ifdef TCU_META_ENABLE
+#endif // VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      case 3: // WG_COMMIT: closes the warp's open WGMMA group
+        instr->set_op_type(TcuType::WG_COMMIT);
+        instr->set_args(IntrTcuArgs{0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        break;
+      case 4: // WG_WAIT N: holds the warp until at most N of its groups are pending
+        instr->set_op_type(TcuType::WG_WAIT);
+        instr->set_args(IntrTcuArgs{0, 0, 0, rd, 0, 0, 0, 0, 0, 0});
+        instr->set_wstall(true);
+        break;
+      case 5: // WG_ARRIVE rs1, rs2: the warpgroup's A/B descriptors, holds the warp until its turn
+        instr->set_op_type(TcuType::WG_ARRIVE);
+        instr->set_args(IntrTcuArgs{0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        instr->set_src_reg(0, rs1, RegType::Integer);
+        instr->set_src_reg(1, rs2, RegType::Integer);
+        instr->set_wstall(true);
+        break;
+#endif // VX_CFG_TCU_ASYNC_ENABLE
+#ifdef TCU_META_ENABLE
       case 2: { // TCU_LD — rd[4] selects sparse/MX metadata namespace.
         uint32_t fmt_s = rs2;
         uint32_t slot  = rd;
@@ -1278,16 +1313,16 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_src_reg(0, rs1, RegType::Integer);
         instr->set_fcsr_use(0, (rd & 0x10) ? Instr::FCSR_FRM : Instr::FCSR_FFLAGS);
       } break;
-    #endif // TCU_META_ENABLE
+#endif // TCU_META_ENABLE
       default:
         std::abort();
       }
     } break;
-  #else
+#else
     case 2:
       std::cout << "Error: TCU instruction on a core built without VX_CFG_EXT_TCU_ENABLE" << std::endl;
       std::abort();
-  #endif
+#endif
     case 4: { // Load/Store Packing extensions — macro-ops, sequencer expands to N single-elem uops
       instr->set_fu_type(FUType::LSU);
       instr->set_op_type(LsuType::LOAD);
@@ -1572,7 +1607,11 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
   // a tensor MMA writes its result fragment to FP registers
   auto op_type = instr->get_op_type();
   if (auto tcu = std::get_if<TcuType>(&op_type)) {
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    fs_dirty |= (*tcu != TcuType::TCU_LD) && !tcu_is_ctl(*tcu);
+#else
     fs_dirty |= (*tcu != TcuType::TCU_LD);
+#endif
   }
 #endif
   instr->set_fs_dirty(fs_dirty);

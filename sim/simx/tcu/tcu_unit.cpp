@@ -388,11 +388,82 @@ public:
     bbuf_ = bbuf_slot_t{};
   #endif
     cur_block_ = 0;
-  #ifdef TCU_META_ENABLE
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    raised_.clear();
+    unlock_pending_.fill(0);
+    unlock_rr_.fill(0);
+#endif
+#ifdef TCU_META_ENABLE
     agu_.fill(agu_state_t{});
     agu_issue_rr_ = 0;
-  #endif
+#endif
   }
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  // Warp releases (VX_tcu_ctl's registered pulse, VX_tcu_unlock_merge). The
+  // releases for the warps of SFU block s (wid % NUM_SFU_BLOCKS) come from the
+  // TCU blocks serving them and, with the RTU, from that SFU block. A sole
+  // raiser drives the scheduler port; several merge behind a register that
+  // sends one pending warp per cycle, round-robin.
+  static constexpr uint32_t kTcuPerSfu = VX_CFG_NUM_TCU_BLOCKS / VX_CFG_NUM_SFU_BLOCKS;
+  static_assert(VX_CFG_NUM_TCU_BLOCKS % VX_CFG_NUM_SFU_BLOCKS == 0, "TCU blocks must divide over SFU blocks");
+  static constexpr bool kUnlockMerge = (kTcuPerSfu + VX_CFG_EXT_RTU_ENABLED) > 1;
+  static constexpr uint32_t kUnlockDelay = 1; // the raiser's register
+
+  std::vector<uint32_t> raised_;   // raised by the blocks this cycle
+  std::vector<uint32_t> raised_q_; // raised last cycle: the raisers' registers
+  std::array<uint64_t, VX_CFG_NUM_SFU_BLOCKS> unlock_pending_{};
+  std::array<uint32_t, VX_CFG_NUM_SFU_BLOCKS> unlock_rr_{};
+
+  void unlock_tick() {
+    static_assert(VX_CFG_NUM_WARPS <= 64, "pending mask holds 64 warps");
+    if (!kUnlockMerge) {
+      for (auto wid : raised_) {
+        simobject_->sched_unlock_out.send(wid, kUnlockDelay);
+      }
+      raised_.clear();
+      return;
+    }
+    // the merge sees last cycle's raises (out of the raisers' registers) and
+    // the SFU's, which arrive registered
+    auto raise = [&](uint32_t wid) {
+      auto &pending = unlock_pending_.at(wid % VX_CFG_NUM_SFU_BLOCKS);
+      if ((pending >> wid) & 1) {
+        std::cerr << "*** " << simobject_->name() << ": warp " << wid
+                  << " released while a release is pending" << std::endl;
+        std::abort();
+      }
+      pending |= (1ull << wid);
+    };
+    for (auto wid : raised_q_) {
+      raise(wid);
+    }
+    raised_q_.swap(raised_);
+    raised_.clear();
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    auto &sfu_in = simobject_->sfu_unlock_in;
+    while (!sfu_in.empty()) {
+      raise(sfu_in.peek());
+      sfu_in.pop();
+    }
+#endif
+    for (uint32_t s = 0; s < VX_CFG_NUM_SFU_BLOCKS; ++s) {
+      auto &pending = unlock_pending_.at(s);
+      if (pending == 0)
+        continue;
+      auto &rr = unlock_rr_.at(s);
+      for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
+        uint32_t wid = (rr + i) % VX_CFG_NUM_WARPS;
+        if ((pending >> wid) & 1) {
+          pending &= ~(1ull << wid);
+          rr = (wid + 1) % VX_CFG_NUM_WARPS;
+          simobject_->sched_unlock_out.send(wid, 1);
+          break;
+        }
+      }
+    }
+  }
+#endif
 
 #ifdef TCU_META_ENABLE
   // Each TCU block's AGU tracks one metadata load and writes each returned
@@ -612,7 +683,26 @@ public:
       auto tcu_type = std::get<TcuType>(trace->op_type);
       auto tpuArgs = std::get<IntrTcuArgs>(trace->instr_ptr->get_args());
 
-    #ifdef TCU_META_ENABLE
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      // A control op retires through the one-entry result register ahead of
+      // the block (VX_tcu_ctl); WG_WAIT and WG_ARRIVE release their warp from
+      // there instead of at commit. Every WGMMA completes in issue order with
+      // its accumulators scoreboarded, so a WG_WAIT releases its warp here and
+      // a WG_ARRIVE's turn is granted here (as VX_tcu_ctl).
+      if (tcu_is_ctl(tcu_type)) {
+        if (simobject_->Outputs.at(b).try_send(trace, 1)) {
+          if (tcu_type != TcuType::WG_COMMIT) {
+            trace->resume_warp = false;
+            raised_.push_back(trace->wid);
+          }
+          DT(3, simobject_->name() << " execute: op=" << tcu_type << ", " << *trace);
+          input.pop();
+        }
+        continue;
+      }
+#endif
+
+#ifdef TCU_META_ENABLE
       // A TCU_LD leaves the input for the AGU once the AGU is free, so the ops
       // behind it run while its metadata is in flight; it retires from the AGU.
       if (tcu_type == TcuType::TCU_LD) {
@@ -625,7 +715,7 @@ public:
         }
         continue;
       }
-    #endif
+#endif
 
       if (completing && !result_ready) {
         continue;
@@ -740,7 +830,11 @@ public:
     this->agu_retire(now);
   #endif
 
-  #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    this->unlock_tick();
+#endif
+
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     // A setup uop drops its block's A stripe and the shared B row at the end
     // of the cycle; uops firing alongside it still read the old contents.
     if (setup_fired != 0) {
@@ -754,7 +848,7 @@ public:
       bbuf_ = bbuf_slot_t{};
       tbuf->invalidate_b();
     }
-  #endif
+#endif
   }
 
   // The tile buffers cannot fetch a descriptor that breaks the alignment rule,
@@ -1708,6 +1802,14 @@ op_string_t TcuUnit::op_string(TcuType tcu_type, IntrTcuArgs args) {
   case TcuType::TCU_LD:
     return {"TCU_LD." + std::string((args.fmt_d & 0x10) ? "MX." : "SP.")
              + std::string(vt::fmt_string(args.fmt_s)) + ".slot" + std::to_string(args.fmt_d & 0xf), ""};
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  case TcuType::WG_COMMIT:
+    return {"WG_COMMIT", ""};
+  case TcuType::WG_WAIT:
+    return {"WG_WAIT." + std::to_string(args.fmt_d), ""};
+  case TcuType::WG_ARRIVE:
+    return {"WG_ARRIVE", ""};
+#endif
   default:
     std::abort();
   }
@@ -1908,6 +2010,12 @@ TcuUnit::TcuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
 #ifdef TCU_META_ENABLE
     , agu_req_out(this, TCU_AGU_PORTS)
     , agu_rsp_in(this, TCU_AGU_PORTS, 2)
+#endif
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    , sched_unlock_out(this)
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    , sfu_unlock_in(this, VX_CFG_NUM_WARPS)
+#endif
 #endif
     , result_stall_in(this, VX_CFG_NUM_TCU_BLOCKS, 2)
     , impl_(new Impl(this, core, sched)) {

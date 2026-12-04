@@ -79,6 +79,8 @@
 // wstalls a warp at decode is built.
 `ifdef VX_CFG_EXT_RTU_ENABLE
     `define VX_SCHED_UNLOCK_ENABLE
+`elsif VX_CFG_TCU_ASYNC_ENABLE
+    `define VX_SCHED_UNLOCK_ENABLE
 `endif
 
 // Cluster-resident graphics units: RASTER and OM (and their caches) live at
@@ -160,6 +162,11 @@
         `error "VX_CFG_TCU_DSM_ENABLE requires VX_CFG_EXT_TCU_ENABLE"
     `endif
 `endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    `ifndef VX_CFG_TCU_WGMMA_ENABLE
+        `error "VX_CFG_TCU_ASYNC_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
+    `endif
+`endif
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
     `ifndef VX_CFG_LMEM_ENABLE
@@ -188,6 +195,8 @@
 // A uop generator emits unlocked continuing uops (see uop_hint_continue), so
 // the issue arbiter interleaves them with other warps'. Internal derived macro.
 `ifdef EXT_LDST_ANY_ENABLE
+    `define UOP_ISSUE_YIELD_ENABLE
+`elsif VX_CFG_TCU_ASYNC_ENABLE
     `define UOP_ISSUE_YIELD_ENABLE
 `endif
 

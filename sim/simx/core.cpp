@@ -375,7 +375,9 @@ public:
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->bar_req_out.bind(&scheduler_->barrier_unit().req_in);
     simobject_->pending_alm_empty_out.bind(&std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->pending_alm_empty_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
+#if !(defined(VX_CFG_TCU_ASYNC_ENABLE) && defined(VX_CFG_EXT_RTU_ENABLE))
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&simobject_->sched_unlock_in);
+#endif
     std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_csr_wr_out.bind(&simobject_->sched_csr_wr_in);
     // The drained level is combinational from the LSU's queue state; the SFU,
     // created after the LSU, sees it in the cycle the LSU drives it.
@@ -384,6 +386,13 @@ public:
     snprintf(sname, 100, "%s-tcu", name.c_str());
     tcu_unit_ = SimPlatform::instance().create_object<TcuUnit>(sname, simobject_, *scheduler_);
     func_units_.at((int)FUType::TCU) = tcu_unit_;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // The TCU's warp releases merge with the SFU's in front of the scheduler.
+    tcu_unit_->sched_unlock_out.bind(&simobject_->sched_unlock_in);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    std::static_pointer_cast<SfuUnit>(func_units_.at((int)FUType::SFU))->sched_unlock_out.bind(&tcu_unit_->sfu_unlock_in);
+#endif
+#endif
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
     // Created after the TCU so it ticks after it: a fill the TCU starts sends
     // its first read in the same cycle, seen by the LMEM the next.

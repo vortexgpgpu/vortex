@@ -14,6 +14,7 @@
 #pragma once
 
 #include <tensor_cfg.h>
+#include <utility>
 #include <vx_intrinsics.h>
 
 namespace vortex {
@@ -909,6 +910,8 @@ private:
   //   bit 0     : is_sparse
   //   bits [2:1]: cd_nregs — 0=8, 1=16, 2=32
   //   bit 3     : a_from_smem
+  //   bit 4     : async (VX_CFG_TCU_ASYNC_ENABLE); bit 0 is then the group
+  //               commit bit and bit 3 is reserved: A and B are in smem
   static constexpr int cd_nregs_code = (NRC_ == 8) ? 0 : (NRC_ == 16) ? 1 : 2;
 
   template <bool a_is_smem>
@@ -1223,6 +1226,85 @@ public:
                                                          const OpA &op_a,
                                                          const OpB &op_b,
                                                          const FragC &frag_c) {
+    wgmma_issue<0>(frag_d, op_a, op_b, frag_c);
+  }
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  // ---- Async WGMMA ----
+  // As PTX wgmma.fence / mma_async / commit_group / wait_group:
+  //   wgmma_arrive(desc_a, desc_b)  WG_ARRIVE: all four warps of the warpgroup
+  //                                 execute it before a batch of async WGMMAs;
+  //                                 it returns at the warpgroup's turn. The
+  //                                 descriptors are the batch's first A and B.
+  //   wgmma_async<commit>(...)      async WGMMA (SS, dense, non-MX); commit
+  //                                 closes the warp's open group after it.
+  //   wgmma_commit()                WG_COMMIT: closes the open group.
+  //   wgmma_wait<N>(frag)           WG_WAIT N: returns once at most N of the
+  //                                 warp's committed groups are incomplete,
+  //                                 then fences frag.
+  // The accumulator registers belong to the tensor core from an async WGMMA
+  // until the wgmma_wait that covers it: the warp does not read or write them
+  // in between. A later async WGMMA on the same accumulator chains behind it.
+  static constexpr int wgmma_async_flags(bool commit) {
+    return (1 << 4) | (cd_nregs_code << 1) | (commit ? 1 : 0);
+  }
+
+  static __attribute__((always_inline)) void wgmma_arrive(smem_matrix_desc desc_a,
+                                                          smem_matrix_desc desc_b) {
+    __asm__ volatile(".insn r %[insn], 5, 2, x0, %[a], %[b]" ::[insn] "i"(RISCV_CUSTOM0), [a] "r"(desc_a.value), [b] "r"(desc_b.value) : "memory");
+  }
+
+  template <bool commit = false, typename FragD, typename FragC>
+  static __attribute__((always_inline)) void wgmma_async(FragD &frag_d,
+                                                         smem_matrix_desc desc_a,
+                                                         smem_matrix_desc desc_b,
+                                                         const FragC &frag_c) {
+    static_assert(!is_sparse, "an async WGMMA is dense");
+    static_assert(((It::id >> 3) & 0x3) != 0x1, "an async WGMMA takes no MX format");
+    wgmma_issue<wgmma_async_flags(commit)>(frag_d, desc_a, desc_b, frag_c);
+  }
+
+  static __attribute__((always_inline)) void wgmma_commit() {
+    __asm__ volatile(".insn r %0, 3, 2, x0, x0, x0" ::"i"(RISCV_CUSTOM0) : "memory");
+  }
+
+  template <uint32_t N>
+  static __attribute__((always_inline)) void wgmma_wait() {
+    static_assert(N < 32, "wgmma_wait: N fits the rd field");
+    __asm__ volatile(".insn r %0, 4, 2, x%1, x0, x0" ::"i"(RISCV_CUSTOM0), "i"(N) : "memory");
+  }
+
+  // The compiler moves no access to `frag` across this point.
+  template <typename Frag>
+  static __attribute__((always_inline)) void fence_operand(Frag &frag) {
+    fence_operand_all(frag, std::make_index_sequence<Frag::NR>{});
+  }
+
+  template <uint32_t N, typename Frag>
+  static __attribute__((always_inline)) void wgmma_wait(Frag &frag) {
+    wgmma_wait<N>();
+    fence_operand(frag);
+  }
+#endif // VX_CFG_TCU_ASYNC_ENABLE
+
+private:
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  template <size_t I, typename Frag>
+  static __attribute__((always_inline)) void fence_operand_one(Frag &frag) {
+    __asm__ volatile("" : "+f"(frag.data[I])::"memory");
+  }
+  template <typename Frag, size_t... Is>
+  static __attribute__((always_inline)) void fence_operand_all(Frag &frag, std::index_sequence<Is...>) {
+    (fence_operand_one<Is>(frag), ...);
+  }
+#endif
+
+  // Issues one WGMMA. async_flags is the async rs2 encoding, 0 for sync.
+  template <int async_flags, typename OpA, typename OpB, typename FragD, typename FragC>
+  static __attribute__((always_inline)) void wgmma_issue(FragD &frag_d,
+                                                         const OpA &op_a,
+                                                         const OpB &op_b,
+                                                         const FragC &frag_c) {
     static_assert(FragC::NR == NRC_, "C fragment size mismatch");
     static_assert(FragD::NR == NRC_, "D fragment size mismatch");
     static_assert(FragC::Use == frag_use_t::accumulator, "C must be accumulator");
@@ -1244,7 +1326,8 @@ public:
     }
     assert(smem_desc_valid(op_b, true) && "WGMMA B descriptor breaks the TCU alignment rule (vx_make_smem_desc)");
 
-    constexpr int flags = wgmma_flags<a_is_smem>();
+    static_assert(async_flags == 0 || a_is_smem, "an async WGMMA takes A from shared memory");
+    constexpr int flags = (async_flags != 0) ? async_flags : wgmma_flags<a_is_smem>();
 
     // --- SS path: both from smem ---
     if constexpr (a_is_smem && b_is_smem) {

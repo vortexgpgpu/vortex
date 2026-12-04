@@ -1,0 +1,65 @@
+#ifndef _SGEMM_TCU_WG_ASYNC_COMMON_H_
+#define _SGEMM_TCU_WG_ASYNC_COMMON_H_
+
+#include <stdint.h>
+
+#ifndef WGMMA_NRC
+#define WGMMA_NRC 32
+#endif
+
+#ifndef ITYPE
+#define ITYPE fp16
+#endif
+
+#ifndef OTYPE
+#define OTYPE fp32
+#endif
+
+// 1: per stage, WG_ARRIVE, the stage's async WGMMAs (the last with the group
+// commit bit) and WG_WAIT WAITN; 0: wgmma_sync, the same schedule otherwise.
+#ifndef ASYNC
+#define ASYNC 1
+#endif
+
+// Shared-memory ring depth (stages of A and B in flight).
+#ifndef STAGES
+#define STAGES 2
+#endif
+
+// WGMMAs per stage: a stage holds KSUB x tileK of K.
+#ifndef KSUB
+#define KSUB 2
+#endif
+
+// Async: committed groups (stages) a warp keeps in flight.
+#ifndef WAITN
+#define WAITN 1
+#endif
+
+// Warpgroups per CTA: 2 gives a CTA tile two warpgroups compute from one
+// shared B stage.
+#ifndef WGS
+#define WGS 1
+#endif
+
+// Persistent CTAs: 0 = one CTA per output tile; N = N CTAs per core, each
+// looping over tiles with the stage ring running on across tiles.
+#ifndef PERSIST
+#define PERSIST 0
+#endif
+
+// Completion probe (async): read the last accumulator register right after the
+// final WG_WAIT and again after the C store; a mismatch writes NaN to the
+// warp's first C element.
+#ifndef EPI_RP1
+#define EPI_RP1 0
+#endif
+
+typedef struct {
+  uint32_t M, N, K;
+  uint64_t A_addr;
+  uint64_t B_addr;
+  uint64_t C_addr;
+} kernel_arg_t;
+
+#endif

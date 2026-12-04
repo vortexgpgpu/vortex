@@ -521,6 +521,127 @@ tests:
   shape:
     threads: 8
     warps: 8
+# Async WGMMA (VX_CFG_TCU_ASYNC_ENABLE): per stage WG_ARRIVE, async WGMMAs (the
+# last with the group commit bit) and WG_WAIT, over a DXA-fed stage ring. The
+# TCU releases WG_ARRIVE and WG_WAIT through the warp-release hook: with one SFU
+# block and four issue slots the four TCU blocks' releases merge onto one port
+# (VX_execute); with one SFU block per slot each raiser drives its own.
+- id: sgemm_tcu_wg_async-1
+  touches: [hw/rtl/tcu, hw/rtl/core/VX_execute.sv, hw/rtl/core/VX_execute_slice.sv, hw/rtl/core/VX_decode.sv,
+            sim/simx/tcu, sim/simx/decode.cpp, sw/kernel/include/vx_tensor.h, hw/rtl/dxa, sim/simx/dxa]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 128 -n 64 -k 64
+  shape:
+    threads: 16
+    warps: 8
+# NT32, XLEN 32, two stages in flight per warp (WAITN 1 of 3 stages).
+- id: sgemm_tcu_wg_async-nt32
+  touches: [hw/rtl/tcu, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/decode.cpp, sw/kernel/include/vx_tensor.h]
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DWGMMA_NRC=8 -DSTAGES=3 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 128 -n 64 -k 128
+  shape:
+    threads: 32
+    warps: 8
+# One SFU block per issue slot: each TCU block's releases drive its slot's
+# port directly. A two-entry dispatch queue: a parked warp holds no slot.
+- id: sgemm_tcu_wg_async-sfu2-dq2
+  touches: [hw/rtl/tcu, hw/rtl/core/VX_execute.sv, sim/simx/tcu]
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_DISPATCH_QUEUE_SIZE=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1
+    -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 64 -n 64 -k 64
+  shape:
+    threads: 8
+    warps: 8
+# Sync WGMMA (ASYNC=0) on an async core, and the epilogue probe: WG_WAIT 0 then,
+# as the very next instruction, a read of the last accumulator register.
+- id: sgemm_tcu_wg_async-sync
+  touches: [hw/rtl/tcu, sim/simx/tcu, sw/kernel/include/vx_tensor.h]
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DASYNC=0 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  shape:
+    threads: 8
+    warps: 8
+# The probe on backend slices (one block of every unit per slot): the slice's
+# TCU block drives its warp-release port alone.
+- id: sgemm_tcu_wg_async-rp1
+  touches: [hw/rtl/tcu, hw/rtl/core/VX_execute_slice.sv, sim/simx/tcu, sw/kernel/include/vx_tensor.h]
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_SFU_BLOCKS=2
+    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DEPI_RP1=1 -DWAITN=0 -DWGMMA_NRC=8
+    -DVX_CFG_TCU_TYPE=DPI
+  args: -m 64 -n 64 -k 64
+  shape:
+    threads: 8
+    warps: 8
+# With the RTU the SFU block raises releases too: they merge with the TCU's, in
+# the backend slice (one SFU and one TCU block) and in the stage-sliced back end
+# (one SFU block, two TCU blocks).
+- id: sgemm_tcu_wg_async-rtu-slices
+  touches: [hw/rtl/tcu, hw/rtl/core/VX_execute_slice.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tcu, sim/simx/core.cpp]
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_SFU_BLOCKS=2
+    -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8
+    -DVX_CFG_TCU_TYPE=DPI
+  args: -m 64 -n 64 -k 64
+  shape:
+    threads: 8
+    warps: 8
+- id: sgemm_tcu_wg_async-rtu-sfu1
+  touches: [hw/rtl/tcu, hw/rtl/core/VX_execute.sv, hw/rtl/core/VX_sfu_unit.sv, sim/simx/tcu, sim/simx/core.cpp]
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_EXT_RTU_ENABLE
+    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI
+  args: -m 64 -n 64 -k 64
+  shape:
+    threads: 8
+    warps: 8
 - id: sgemm_tcu_wg_sp_dxa-1
   via: blackbox
   drivers:

@@ -1176,6 +1176,13 @@ package VX_gpu_pkg;
     // TCU_LD — warp-level load into a metadata SRAM namespace.
     localparam INST_TCU_LD         = 4'h5;
 `endif
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // Async WGMMA control ops: retired by the TCU, never expanded into uops.
+    // WG_WAIT carries its group count N in op_args.tcu.fmt_d.
+    localparam INST_TCU_WG_COMMIT  = 4'h6;
+    localparam INST_TCU_WG_WAIT    = 4'h7;
+    localparam INST_TCU_WG_ARRIVE  = 4'h8;
+`endif
     localparam INST_TCU_BITS = 4;
 `endif
 
