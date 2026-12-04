@@ -15,6 +15,12 @@ constexpr uint32_t kDescB = 1;
 
 constexpr uint32_t BK = KSUB * ctx::tileK; // K per stage
 
+#if REFILL
+// how late the warpgroup's late warp starts each stage's WGMMAs, well past the
+// other warps' WGMMA results
+constexpr uint32_t kRefillLag = 512;
+#endif
+
 // Barrier numbers: full[s] = stage s landed, empty[s] = every warp is done
 // reading it.
 constexpr uint32_t kBarFull = 1;
@@ -22,6 +28,7 @@ constexpr uint32_t kBarEmpty = 1 + STAGES;
 static_assert(STAGES >= 1 && 1 + 2 * STAGES <= VX_CFG_NUM_BARRIERS, "STAGES exceeds the barrier count");
 static_assert(!ASYNC || (WAITN >= 0 && WAITN < STAGES), "WAITN must leave a stage to refill");
 static_assert(!EPI_RP1 || ASYNC, "EPI_RP1 probes the async epilogue");
+static_assert(!REFILL || ASYNC, "REFILL probes the async WG_WAIT");
 
 // Stage s: A [cta_M x BK] row-major, then B [BK x xtileN] block-major (KSUB
 // tileK-slabs back to back).
@@ -36,11 +43,22 @@ struct stage_layout_t {
 // One stage's KSUB WGMMAs into fragC.
 static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &fragC,
                                                             ctx::input_t *A_warp,
-                                                            ctx::input_t *B_stage) {
+                                                            ctx::input_t *B_stage,
+                                                            bool lag) {
 #if ASYNC
   // the batch's first descriptors; returns at the warpgroup's turn
   ctx::wgmma_arrive(vt::vx_make_smem_desc(A_warp, BK * sizeof(ctx::input_t)),
                     vt::vx_make_smem_desc(B_stage, 0));
+#endif
+#if REFILL
+  // the warpgroup's late warp starts its WGMMAs kRefillLag cycles late
+  if (lag) {
+    const uint32_t t0 = csr_read(VX_CSR_MCYCLE);
+    while (uint32_t(csr_read(VX_CSR_MCYCLE)) - t0 < kRefillLag) {
+    }
+  }
+#else
+  (void)lag;
 #endif
   vt::detail::unroll_for<KSUB>([&](auto kk_v) {
     constexpr uint32_t kk = decltype(kk_v)::value;
@@ -105,6 +123,19 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     vx_dxa_issue_2d_wg(kDescB, full_id(s), L.B(s), tcol, k);
   };
 
+#if REFILL
+  // The probe's roles go by the warp's issue slot, as the turn gate's
+  // warpgroups do (a CTA's warps need not take the core's warps in rank
+  // order): the last slot's warp starts late, and publishes its rank for the
+  // slot-0 warp of its warpgroup.
+  const uint32_t slot_w = vx_warp_id() % VX_CFG_ISSUE_WIDTH;
+  const bool late_warp = (slot_w == VX_CFG_ISSUE_WIDTH - 1);
+  auto *late_rank = reinterpret_cast<volatile uint32_t *>(L.smem + STAGES * L.stage_elems)
+                  + vx_warp_id() / VX_CFG_ISSUE_WIDTH;
+#else
+  const bool late_warp = false;
+#endif
+
   ctx::fragment_acc fragC;
   ctx::fill_fragment(fragC, 0);
 
@@ -117,13 +148,31 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   for (uint32_t g = 0; g < G; ++g) {
     const uint32_t s = g % STAGES;
     vx_barrier(full_id(s), nwb); // stage g landed
-    mma_stage(fragC, L.A(s) + warp_rank * ctx::xtileM * BK, L.B(s));
+#if REFILL
+    if (late_warp) {
+      *late_rank = warp_rank;
+      vx_fence(); // before its WG_ARRIVE
+    }
+#endif
+    mma_stage(fragC, L.A(s) + warp_rank * ctx::xtileM * BK, L.B(s), late_warp);
 
 #if ASYNC
     // Stage g-WAITN's WGMMAs are done: its buffers may be refilled while the
     // later stages run.
     ctx::wgmma_wait<WAITN>();
     const uint32_t r = g - WAITN;
+#if REFILL
+    // Overwrite the late warp's A rows of stage r at once: every warp of the
+    // warpgroup has finished reading the stage.
+    if (g >= WAITN && slot_w == 0) {
+      auto *a = reinterpret_cast<volatile uint32_t *>(L.A(r % STAGES) + *late_rank * ctx::xtileM * BK);
+      const uint32_t words = ctx::xtileM * BK * sizeof(ctx::input_t) / sizeof(uint32_t);
+      for (uint32_t i = tid % VX_CFG_NUM_THREADS; i < words; i += VX_CFG_NUM_THREADS) {
+        a[i] = 0x5a5a5a5a;
+      }
+      vx_fence(); // before the stage's reload
+    }
+#endif
     if (g >= WAITN && r + STAGES < G) {
       vx_barrier(empty_id(r % STAGES), nwb);
       if (is_dxa_warp) {

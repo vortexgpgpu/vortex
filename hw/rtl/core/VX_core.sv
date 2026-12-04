@@ -362,7 +362,7 @@ import VX_tcu_pkg::*;
     ) tcu_exec_if [`VX_CFG_NUM_TCU_BLOCKS] ();
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data;
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data;
-    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_tbuf_ready;
+    tcu_shared_rsp_t [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_shared_rsp;
 `endif
 
     VX_sfu_shared #(
@@ -396,7 +396,7 @@ import VX_tcu_pkg::*;
         .exec_if          (tcu_exec_if),
         .tbuf_rs1_data    (tcu_tbuf_rs1_data),
         .tbuf_rs2_data    (tcu_tbuf_rs2_data),
-        .tbuf_ready_eff   (tcu_tbuf_ready),
+        .shared_rsp       (tcu_shared_rsp),
         .tcu_lmem_if      (tcu_lmem_if),
     `endif
         .clk              (clk),
@@ -499,7 +499,7 @@ import VX_tcu_pkg::*;
                 .tcu_exec_if          (tcu_exec_if[i]),
                 .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data[i]),
                 .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data[i]),
-                .tcu_tbuf_ready       (tcu_tbuf_ready[i]),
+                .tcu_shared_rsp       (tcu_shared_rsp[i]),
             `endif
                 .warp_shared_if       (warp_shared_if[i])
             );
@@ -720,7 +720,7 @@ import VX_tcu_pkg::*;
                     .tcu_exec_if          (tcu_exec_if[i]),
                     .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data[i]),
                     .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data[i]),
-                    .tcu_tbuf_ready       (tcu_tbuf_ready[i]),
+                    .tcu_shared_rsp       (tcu_shared_rsp[i]),
                 `endif
                     .warp_shared_if       (warp_shared_if[i]),
                     .cta_bcast            (cta_bcast)
@@ -796,7 +796,7 @@ import VX_tcu_pkg::*;
                 .tcu_exec_if          (tcu_exec_if),
                 .tcu_tbuf_rs1_data    (tcu_tbuf_rs1_data),
                 .tcu_tbuf_rs2_data    (tcu_tbuf_rs2_data),
-                .tcu_tbuf_ready       (tcu_tbuf_ready),
+                .tcu_shared_rsp       (tcu_shared_rsp),
             `endif
             `ifdef VX_CFG_EXT_DXA_ENABLE
                 .dxa_req_bus_if       (block_dxa_req_bus_if),

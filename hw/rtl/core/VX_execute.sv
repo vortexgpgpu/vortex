@@ -75,7 +75,7 @@ import VX_tcu_pkg::*;
     VX_execute_if.tap       tcu_exec_if [`VX_CFG_NUM_TCU_BLOCKS],
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data,
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data,
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_tbuf_ready,
+    input tcu_shared_rsp_t [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_shared_rsp,
 `endif
 
     // scheduler interfaces
@@ -173,7 +173,7 @@ import VX_tcu_pkg::*;
         .exec_if          (tcu_exec_if),
         .tbuf_rs1_data    (tcu_tbuf_rs1_data),
         .tbuf_rs2_data    (tcu_tbuf_rs2_data),
-        .tbuf_ready       (tcu_tbuf_ready),
+        .shared_rsp       (tcu_shared_rsp),
     `endif
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (lsu_tcu_mem_if),

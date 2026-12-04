@@ -358,19 +358,37 @@ int main(int argc, char *argv[]) {
   // Grid: one CTA per output tile, or PERSIST CTAs per core looping over
   // the tiles. Block: warps * NT threads.
   uint32_t grid_dim[2] = {N / cfg::xtileN, M / cta_M};
+  uint64_t num_cores;
+  RT_CHECK(vx_device_query(device, VX_CAPS_NUM_CORES, &num_cores));
 #if PERSIST
   {
-    uint64_t num_cores;
-    RT_CHECK(vx_device_query(device, VX_CAPS_NUM_CORES, &num_cores));
     uint32_t ntiles = grid_dim[0] * grid_dim[1];
     grid_dim[0] = std::min<uint32_t>(ntiles, PERSIST * (uint32_t)num_cores);
     grid_dim[1] = 1;
+  }
+#endif
+#if ASYNC
+  // The CTA dispatcher places a CTA's warps on the lowest free warps, so a CTA
+  // launched while another CTA still runs on the core can share a warpgroup
+  // with it, and async WGMMA needs each warpgroup's warps in one CTA. When more
+  // than one CTA fits on a core, the grid must run in one wave (PERSIST).
+  {
+    uint32_t resident = (uint32_t)(num_warps / warps) * (uint32_t)num_cores;
+    if (num_warps > warps && grid_dim[0] * grid_dim[1] > resident) {
+      std::cout << "Error: async WGMMA grid (" << grid_dim[0] * grid_dim[1]
+                << " CTAs) exceeds one wave (" << resident << " CTAs); use PERSIST" << std::endl;
+      return -1;
+    }
   }
 #endif
   uint32_t block_dim[2] = {warps * (uint32_t)NT, 1};
 
   // SMEM: STAGES x {A [cta_M x BK], B [BK x tileN]}.
   uint32_t smem_size = STAGES * (cta_M * BK + BK * cfg::xtileN) * sizeof(itype_t);
+#if REFILL
+  // and the refill probe's late-warp rank per warpgroup of the core
+  smem_size += (uint32_t)num_warps * sizeof(uint32_t);
+#endif
 
   std::cout << "input type: " << vt::ITYPE::name << ", output type: " << vt::OTYPE::name << std::endl;
   std::cout << "WGMMA tile: M=" << cfg::xtileM << ", N=" << cfg::xtileN << ", K=" << cfg::tileK << std::endl;

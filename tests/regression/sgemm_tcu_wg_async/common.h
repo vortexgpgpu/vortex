@@ -48,6 +48,16 @@
 #define PERSIST 0
 #endif
 
+// Refill probe (async): in each warpgroup of the core the last issue slot's
+// warp starts each stage's WGMMAs late, and right after each WG_WAIT the slot-0
+// warp overwrites the late warp's A rows in the stage the wait released,
+// without a barrier, before the stage's reload. A WG_WAIT that releases before
+// every block has read the operands of the covered WGMMAs lets the late warp
+// read the overwritten rows.
+#ifndef REFILL
+#define REFILL 0
+#endif
+
 // Completion probe (async): read the last accumulator register right after the
 // final WG_WAIT and again after the C store; a mismatch writes NaN to the
 // warp's first C element.

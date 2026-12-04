@@ -414,6 +414,24 @@ package VX_tcu_pkg;
                     op_args.tcu.step_m, op_args.tcu.step_n));
             end
         `endif
+        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+            INST_TCU_WG_COMMIT: `TRACE(level, ("WG_COMMIT"))
+            INST_TCU_WG_WAIT:   `TRACE(level, ("WG_WAIT.%0d", op_args.tcu.fmt_d))
+            INST_TCU_WG_ARRIVE: `TRACE(level, ("WG_ARRIVE"))
+            INST_TCU_WGMMA_ASYNC,
+            INST_TCU_WGMMA_ASYNC | 4'(1 << INST_TCU_ASYNC_COMMIT_BIT),
+            INST_TCU_WGMMA_ASYNC | 4'(1 << INST_TCU_ASYNC_ZC_BIT),
+            INST_TCU_WGMMA_ASYNC | 4'(1 << INST_TCU_ASYNC_COMMIT_BIT) | 4'(1 << INST_TCU_ASYNC_ZC_BIT): begin
+                `TRACE(level, ("WGMMA.ASYNC%s%s.", op_type[INST_TCU_ASYNC_COMMIT_BIT] ? ".COMMIT" : "",
+                    op_type[INST_TCU_ASYNC_ZC_BIT] ? ".ZC" : ""));
+                trace_fmt(level, op_args.tcu.fmt_s);
+                `TRACE(level, ("."));
+                trace_fmt(level, op_args.tcu.fmt_d);
+                `TRACE(level, (".%0d.SS.%0d.%0d",
+                    (op_args.tcu.cd_nregs == 2'd0) ? 8 : (op_args.tcu.cd_nregs == 2'd1) ? 16 : 32,
+                    op_args.tcu.step_m, op_args.tcu.step_n));
+            end
+        `endif
         `ifdef TCU_META_ENABLE
             INST_TCU_LD: begin
                 `TRACE(level, ("TCU_LD.%s.slot=%0d.",
@@ -470,6 +488,44 @@ package VX_tcu_pkg;
         logic                       is_sparse;
 `endif
     } tcu_tbuf_req_t;
+
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // Async WGMMA warpgroups: warp w is in warpgroup wid_to_wis(w) and is
+    // served by TCU block wid_to_isw(w), so a block holds one warp of each
+    // warpgroup.
+    localparam TCU_ASYNC_WGS     = PER_ISSUE_WARPS;
+    // Committed groups a warp may have in flight at a block. WG_WAIT N waits
+    // as WG_WAIT min(N, TCU_ASYNC_GROUPS - 1), and a group closing beyond
+    // them waits at the block input for the oldest group's results.
+    localparam TCU_ASYNC_GROUPS  = 4;
+
+    // From the warpgroup turn gate (VX_tcu_turn) to every block, registered.
+    typedef struct packed {
+        logic                              grant;    // warpgroup grant_wg takes the turn
+        logic [ISSUE_WIS_W-1:0]            grant_wg;
+        logic [TCU_ASYNC_WGS-1:0]          rd_done;  // the warpgroup's oldest unread group is read at every block
+    } tcu_turn_t;
+
+    // A block's tile-buffer prefetch for the warp of the turn's warpgroup,
+    // from its WG_ARRIVE descriptors.
+    typedef struct packed {
+        logic                   valid;
+        logic [NW_WIDTH-1:0]    wid;
+        logic [NCTA_WIDTH-1:0]  cta_id;
+        logic [31:0]            desc_a;
+        logic [31:0]            desc_b;
+    } tcu_prefetch_t;
+`endif
+
+`ifdef VX_CFG_TCU_WGMMA_ENABLE
+    // What the core-wide TCU state (VX_tcu_shared) returns to one block.
+    typedef struct packed {
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        tcu_turn_t  turn;
+    `endif
+        logic       tbuf_ready;
+    } tcu_shared_rsp_t;
+`endif
 
 endpackage
 

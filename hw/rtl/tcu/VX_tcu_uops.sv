@@ -87,6 +87,9 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
               `ifdef VX_CFG_TCU_SPARSE_ENABLE
                  || (ibuf_in.op_type == INST_TCU_WGMMA_SP)
               `endif
+              `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                 || tcu_op_is_async(ibuf_in.op_type)
+              `endif
                  ;
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
     wire wg_is_sparse = (ibuf_in.op_type == INST_TCU_WGMMA_SP);

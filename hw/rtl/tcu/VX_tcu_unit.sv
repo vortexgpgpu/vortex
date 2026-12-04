@@ -26,7 +26,7 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_execute_if.tap       exec_if [`VX_CFG_NUM_TCU_BLOCKS],
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tbuf_rs2_data,
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tbuf_ready,
+    input tcu_shared_rsp_t [`VX_CFG_NUM_TCU_BLOCKS-1:0] shared_rsp,
 `endif
 
 `ifdef TCU_META_ENABLE
@@ -35,7 +35,7 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // per-block warp releases (VX_tcu_ctl), registered
+    // per-block warp releases, registered
     output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] unlock_valid,
     output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][NW_WIDTH-1:0] unlock_wid,
 `endif
@@ -155,29 +155,6 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     for (genvar block_idx = 0; block_idx < BLOCK_SIZE; ++block_idx) begin : g_blocks
 
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
-        VX_execute_if #(
-            .NUM_LANES (NUM_LANES)
-        ) block_execute_if();
-
-        VX_result_if #(
-            .NUM_LANES (NUM_LANES)
-        ) block_result_if();
-
-        VX_tcu_ctl #(
-            .INSTANCE_ID (`SFORMATF(("%s-ctl%0d", INSTANCE_ID, block_idx)))
-        ) tcu_ctl (
-            .clk            (clk),
-            .reset          (reset),
-            .execute_in_if  (per_block_execute_if[block_idx]),
-            .execute_out_if (block_execute_if),
-            .result_in_if   (block_result_if),
-            .result_out_if  (per_block_result_if[block_idx]),
-            .unlock_valid   (unlock_valid[block_idx]),
-            .unlock_wid     (unlock_wid[block_idx])
-        );
-    `endif
-
         VX_tcu_block #(
             .INSTANCE_ID (INSTANCE_ID),
             .BLOCK_STR   (`SFORMATF(("%0d", block_idx)))
@@ -189,18 +166,22 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .exec_if          (exec_if[block_idx]),
             .tbuf_rs1_data    (tbuf_rs1_data[block_idx]),
             .tbuf_rs2_data    (tbuf_rs2_data[block_idx]),
-            .tbuf_ready       (tbuf_ready[block_idx]),
+            .tbuf_ready       (shared_rsp[block_idx].tbuf_ready),
         `endif
         `ifdef TCU_META_ENABLE
             .tcu_mem_if       (block_mem_if[block_idx]),
         `endif
         `ifdef VX_CFG_TCU_ASYNC_ENABLE
-            .execute_if       (block_execute_if),
-            .result_if        (block_result_if)
-        `else
+            .block_idx        (ISSUE_ISW_W'(block_idx)),
+            .turn             (shared_rsp[block_idx].turn),
+            .unlock_valid     (unlock_valid[block_idx]),
+            .unlock_wid       (unlock_wid[block_idx]),
+            .commit_valid     (commit_if[block_idx].valid && commit_if[block_idx].ready
+                            && commit_if[block_idx].data.eop && commit_if[block_idx].data.wb),
+            .commit_wid       (commit_if[block_idx].data.wid),
+        `endif
             .execute_if       (per_block_execute_if[block_idx]),
             .result_if        (per_block_result_if[block_idx])
-        `endif
         );
     end
 

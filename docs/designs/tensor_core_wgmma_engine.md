@@ -89,6 +89,7 @@ encodes one anyway trips an assertion in the RTL (`VX_tcu_core`) and in SimX.
 | `INST_TCU_WG_COMMIT` | 6 | close the warp's open WGMMA group |
 | `INST_TCU_WG_WAIT` | 7 | wait for the warp's groups; `N` in `fmt_d` |
 | `INST_TCU_WG_ARRIVE` | 8 | a warp of a warpgroup arrives for its turn |
+| `INST_TCU_WGMMA_ASYNC` | 12–15 | async warpgroup MMA; bit 0 commit, bit 1 ZC |
 
 Sparsity is a distinct operation rather than a per-micro-op flag, so the
 micro-op arguments do not carry a sparse bit.
@@ -439,7 +440,7 @@ no register).
 
 `WG_WAIT` and `WG_ARRIVE` stall fetch at decode (`is_wstall`) and are released
 by the TCU through the warp-release hook (`VX_sched_unlock_if`), not at
-commit: `VX_tcu_ctl` raises a registered pulse when it accepts one. The
+commit: `VX_tcu_ctl` raises a registered pulse when it releases one. The
 releases of the TCU blocks serving the warps of one SFU block (and, with the
 RTU, that SFU block's own) merge in `VX_tcu_unlock_merge`: per-warp pending
 bits and a round-robin that sends one warp per cycle from a register. A sole
@@ -447,17 +448,66 @@ raiser drives the port directly. The merge sits where the units are wired:
 `VX_execute_slice` (one TCU and one SFU block per slice) or `VX_execute` (TCU
 block `j × NUM_SFU_BLOCKS + s` feeds SFU port `s`).
 
-Every WGMMA completes in issue order and its accumulators are scoreboarded,
-so the warp's later accumulator reads wait in the scoreboard: a `WG_WAIT`
-releases its warp when it reaches the TCU, and a warpgroup's turn is granted
-on its `WG_ARRIVE`. An async WGMMA behaves as a sync one. The commit bit and
-the arrive descriptors are decoded and read but change nothing (§13).
+Decode gives an async WGMMA op type 12 to 15 (`INST_TCU_WGMMA_ASYNC`, low
+bits {ZC, commit}). The `UOP_TCU` selector of `VX_uop_sequencer` expands it like
+a sync WGMMA, and `VX_tcu_ctl` turns it back into `INST_TCU_WGMMA` toward the
+block, so the block's datapath is the sync one.
 
-Forward progress: a held warp is released when its op is accepted by
-`VX_tcu_ctl`, which waits only for its result register; that register drains
-to commit, which never waits on the held warp. A pending merge bit waits at
-most `NUM_WARPS` cycles. Stress cases: `NUM_SFU_BLOCKS=1` with
-`ISSUE_WIDTH=4`, `DISPATCH_QUEUE_SIZE=2`.
+**Turn gate** (`VX_tcu_turn`, in `VX_tcu_shared`). It observes every block's
+input. A warpgroup (the warps with the same `wid_to_wis`, one per block) whose
+warps have all had their `WG_ARRIVE` accepted is granted the turn, round-robin.
+The grant releases the four warps and starts each block's tile-buffer fetch of
+the batch's first A and B tiles from the `WG_ARRIVE` descriptors; a block stops
+prefetching when it accepts the turn's first async uop. The turn ends once
+every block has accepted the first uop of the turn's commit WGMMA (or a
+`WG_COMMIT` of the turn's warpgroup). Its uops are locked in their slot, so each
+block sees all of a turn's uops before any uop of the next. The A buffer keys a
+resident stripe on its descriptor and the K-major B buffer on its B descriptor,
+so a prefetch for one warpgroup is never consumed by another.
+
+**Groups** (`VX_tcu_ctl`, per warp). A `WG_COMMIT`, or the last uop of a
+WGMMA with the commit bit, closes the warp's open group. A group is complete
+when:
+
+- every block has accepted the group's closing op (the turn gate's `rd_done`),
+  so the tile buffers have read all the operands of all the warpgroup's
+  WGMMAs in the group; and
+- all of the warp's results up to the close have committed (counted at the
+  TCU's commit port, which the register write follows at a fixed cycle).
+
+`WG_WAIT N` releases its warp once at most N of its closed groups are
+incomplete (N is capped at `TCU_ASYNC_GROUPS - 1` = 3). A closing op waits at
+the block input while its warp has `TCU_ASYNC_GROUPS` groups with results in
+flight.
+
+`WG_ARRIVE` and `WG_WAIT` park in per-warp registers of `VX_tcu_ctl`, never at
+the block input: they retire at once through the result register, and their
+warp stays stalled at decode (`is_wstall`) until the release pulse.
+
+Software contract, as PTX: the warps of a warpgroup (one CTA's, asserted)
+all execute `WG_ARRIVE` before each batch, with no barrier between them; a
+batch has exactly one
+WGMMA with the commit bit, and it is the batch's last; no WMMA or sync WGMMA
+runs while a turn is open. Assertions check the turn, a sync MMA during a
+turn, a second `WG_ARRIVE` before the turn, an op from a parked warp, and a
+`WG_ARRIVE` from a CTA other than the warpgroup's.
+
+A warpgroup is the issue-width warps `wid >> log2(ISSUE_WIDTH)`, and the CTA
+dispatcher places a CTA's warps on the lowest free warps without aligning
+them to warpgroups. A CTA that launches while another CTA still runs on the
+core can therefore share a warpgroup with it. Its warps would then wait on
+another CTA's `WG_ARRIVE`, which hangs once that CTA has finished. When more
+than one CTA fits on a core, an async kernel's grid must run in one wave
+(persistent CTAs); `sgemm_tcu_wg_async` checks this on the host.
+
+Forward progress (V-FP-1):
+
+| hold | released by | why the releaser does not wait on the holder | stress |
+|---|---|---|---|
+| `WG_ARRIVE` park | the turn grant | a grant waits only on other warps' arrivals and on the current turn's commit WGMMA, whose warps are already released | `-wgs2-persist` (4 warpgroups) |
+| `WG_WAIT` park | the warp's groups completing | completion needs only the blocks' inputs and result paths | `-refill`, `-sync` (`WG_WAIT 0`) |
+| closing op at the block input | its warp's oldest group returning its results | results drain to commit without the input | `-sfu2-dq2` |
+| merge pending bit | the round-robin, one pulse per cycle | the scheduler port has no ready; a bit waits at most `NUM_WARPS` cycles | `-1` (`NUM_SFU_BLOCKS=1`, `ISSUE_WIDTH=4`) |
 
 ## 7. The metadata path — `TCU_LD`
 
@@ -618,7 +668,7 @@ packing helpers.
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA, register- and memory-sourced, with and without FEDP2K |
-| `dxa` `sgemm_tcu_wg_async-*` | async WGMMA over a DXA stage ring: NT8/16/32, the release merge, a two-entry dispatch queue, sync WGMMA on an async core, the epilogue read after `WG_WAIT 0` |
+| `dxa` `sgemm_tcu_wg_async-*`, `model_parity-wgmma-async` | async WGMMA over a DXA stage ring: NT8/16/32, the release merge, a two-entry dispatch queue, sync WGMMA on an async core, the epilogue read after `WG_WAIT 0`, two warpgroups per CTA and two persistent CTAs, a stage refilled right after `WG_WAIT 0`, SimX/rtlsim cycle parity |
 | `tensor_sp`, `tensor_mx`, `tensor_sp_mx` | sparsity, block-scaled formats, and both together |
 | `unittest`, `hw-tcu` | the FEDP datapath per format, against a windowed reference |
 | `fpga_gate`, `asic_gate`, `tensor` device | timing and area of the unit |
@@ -629,11 +679,10 @@ Test definitions are in [`ci/testcases/`](../../ci/testcases/).
 
 ## 13. Not implemented
 
-- **Async WGMMA turn gate and groups.** `WG_ARRIVE` is granted at once, the
-  commit bit and the arrive descriptors change nothing, and a `WG_WAIT` does
-  not wait for the tile buffers to read the shared-memory operands of the
-  warp's WGMMAs: as for a sync WGMMA, a kernel that overwrites a stage right
-  after its WGMMAs relies on the refill's latency.
+- **Async WGMMA overlap.** An async WGMMA still expands into the locked
+  micro-op sequence of a sync WGMMA, so a warp's other instructions do not
+  issue in the slot during it; there is no MPAIR pairing or ZC (D = A×B), and
+  the tile buffers prefetch only a batch's first tiles.
 
 - **Retiring the block-major B path.** Both layouts are implemented in the
   B buffer, which roughly doubles it. Block-major is kept as the default

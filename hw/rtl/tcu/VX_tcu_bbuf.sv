@@ -262,9 +262,18 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // K-major residency (dense + sparse): same (step_k, step_n) already in
     // the slot pair. For sparse, both slots must be filled because sparse B
     // is split across the two dense candidate streams.
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // The descriptor the slot was fetched for: an async turn's prefetch may
+    // fill the slot for a descriptor its first WGMMA does not use.
+    logic [31:0] slot_desc_b_key_r;
+    wire kmajor_key_match = (slot_desc_b_key_r == req_desc_b[31:0]);
+`else
+    wire kmajor_key_match = 1'b1;
+`endif
     wire bank_row_resident_kmajor =
         slot_a_valid_r && slot_row_major_r
         && (!slot_is_sparse_r || slot_b_valid_r)
+        && kmajor_key_match
         && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_cta_id_r == req_cta_id)
         && (slot_step_k_r == req_step_k)
@@ -441,6 +450,9 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             slot_b_sub_half_r   <= sp_sub_b;
                             slot_is_sparse_r    <= req_is_sparse;
                             slot_desc_b_row_base_r <= desc_b_row_base;
+                        `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                            slot_desc_b_key_r   <= req_desc_b[31:0];
+                        `endif
                             slot_ldm_words_r    <= desc_b_ldm_words;
                             slot_row_major_r    <= req_wants_kmajor;
                             // K-major per-compute slot state for this

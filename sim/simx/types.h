@@ -851,6 +851,29 @@ struct IntrTcuArgs {
   uint32_t is_first_uop : 1; // set per-uop by tcu_uops expansion (C4)
   uint32_t is_last_uop  : 1;
   uint32_t is_setup_uop : 1; // WGMMA descriptor setup uop, no FEDP compute
+  uint32_t is_async : 1;     // async WGMMA (VX_CFG_TCU_ASYNC_ENABLE)
+  uint32_t commit : 1;       // async: closes the warp's open group
+  uint32_t zc : 1;           // async: D = A x B, reads no C
+
+  // The async flags default to off, so the positional initializers of the
+  // other TCU ops leave them out.
+  IntrTcuArgs(uint32_t is_a_smem = 0, uint32_t cd_nregs = 0, uint32_t fmt_s = 0, uint32_t fmt_d = 0,
+              uint32_t step_m = 0, uint32_t step_n = 0, uint32_t step_k = 0,
+              uint32_t is_first_uop = 0, uint32_t is_last_uop = 0, uint32_t is_setup_uop = 0,
+              uint32_t is_async = 0, uint32_t commit = 0, uint32_t zc = 0)
+      : is_a_smem(is_a_smem)
+      , cd_nregs(cd_nregs)
+      , fmt_s(fmt_s)
+      , fmt_d(fmt_d)
+      , step_m(step_m)
+      , step_n(step_n)
+      , step_k(step_k)
+      , is_first_uop(is_first_uop)
+      , is_last_uop(is_last_uop)
+      , is_setup_uop(is_setup_uop)
+      , is_async(is_async)
+      , commit(commit)
+      , zc(zc) {}
 };
 
 // Helper: is_sparse derived from op_type (no per-uop bit).

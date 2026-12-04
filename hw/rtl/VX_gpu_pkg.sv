@@ -1182,6 +1182,16 @@ package VX_gpu_pkg;
     localparam INST_TCU_WG_COMMIT  = 4'h6;
     localparam INST_TCU_WG_WAIT    = 4'h7;
     localparam INST_TCU_WG_ARRIVE  = 4'h8;
+    // Async WGMMA, 4'b11{zc, commit}: commit closes the warp's open group, zc
+    // starts from D = 0 instead of reading C. Its uops keep the flags up to
+    // VX_tcu_ctl, which hands the block INST_TCU_WGMMA.
+    localparam INST_TCU_WGMMA_ASYNC      = 4'hC;
+    localparam INST_TCU_ASYNC_COMMIT_BIT = 0;
+    localparam INST_TCU_ASYNC_ZC_BIT     = 1;
+
+    function automatic logic tcu_op_is_async(input logic [INST_OP_BITS-1:0] op_type);
+        return (op_type[3:2] == 2'b11);
+    endfunction
 `endif
     localparam INST_TCU_BITS = 4;
 `endif

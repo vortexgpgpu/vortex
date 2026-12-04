@@ -78,7 +78,7 @@ import VX_tcu_pkg::*;
     VX_execute_if.tap       tcu_exec_if,
     input wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data,
     input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data,
-    input wire              tcu_tbuf_ready,
+    input tcu_shared_rsp_t  tcu_shared_rsp,
 `endif
 
     // SFU warp control and CSRs
@@ -388,29 +388,8 @@ import VX_tcu_pkg::*;
     );
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    VX_execute_if #(
-        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
-    ) tcu_block_execute_if();
-
-    VX_result_if #(
-        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
-    ) tcu_block_result_if();
-
     wire                tcu_unlock_valid;
     wire [NW_WIDTH-1:0] tcu_unlock_wid;
-
-    VX_tcu_ctl #(
-        .INSTANCE_ID (`SFORMATF(("%s-tcuctl", INSTANCE_ID)))
-    ) tcu_ctl (
-        .clk            (clk),
-        .reset          (reset),
-        .execute_in_if  (tcu_execute_if[0]),
-        .execute_out_if (tcu_block_execute_if),
-        .result_in_if   (tcu_block_result_if),
-        .result_out_if  (tcu_result_if[0]),
-        .unlock_valid   (tcu_unlock_valid),
-        .unlock_wid     (tcu_unlock_wid)
-    );
 
     // One warp-release port per slice: the TCU block's releases merge with the
     // SFU block's.
@@ -450,18 +429,22 @@ import VX_tcu_pkg::*;
         .exec_if          (tcu_exec_if),
         .tbuf_rs1_data    (tcu_tbuf_rs1_data),
         .tbuf_rs2_data    (tcu_tbuf_rs2_data),
-        .tbuf_ready       (tcu_tbuf_ready),
+        .tbuf_ready       (tcu_shared_rsp.tbuf_ready),
     `endif
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (lsu_tcu_mem_if),
     `endif
     `ifdef VX_CFG_TCU_ASYNC_ENABLE
-        .execute_if       (tcu_block_execute_if),
-        .result_if        (tcu_block_result_if)
-    `else
+        .block_idx        (slice_id),
+        .turn             (tcu_shared_rsp.turn),
+        .unlock_valid     (tcu_unlock_valid),
+        .unlock_wid       (tcu_unlock_wid),
+        .commit_valid     (commit_if[EX_TCU].valid && commit_if[EX_TCU].ready
+                        && commit_if[EX_TCU].data.eop && commit_if[EX_TCU].data.wb),
+        .commit_wid       (commit_if[EX_TCU].data.wid),
+    `endif
         .execute_if       (tcu_execute_if[0]),
         .result_if        (tcu_result_if[0])
-    `endif
     );
 
     VX_lane_gather #(

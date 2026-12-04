@@ -392,6 +392,7 @@ public:
     raised_.clear();
     unlock_pending_.fill(0);
     unlock_rr_.fill(0);
+    this->async_reset();
 #endif
 #ifdef TCU_META_ENABLE
     agu_.fill(agu_state_t{});
@@ -461,6 +462,170 @@ public:
           break;
         }
       }
+    }
+  }
+
+  // Warpgroup turn gate and groups (VX_tcu_turn, VX_tcu_ctl). Warp w is in
+  // warpgroup w / ISSUE_WIDTH and is served by block w % ISSUE_WIDTH.
+  static constexpr uint32_t kBlocks = VX_CFG_NUM_TCU_BLOCKS;
+  static constexpr uint32_t kWgs = VX_CFG_NUM_WARPS / kBlocks;
+  static constexpr uint32_t kAllBlocks = (1u << kBlocks) - 1;
+  static constexpr uint32_t kGroups = 4; // TCU_ASYNC_GROUPS
+  static_assert(VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH, "a TCU block per issue slice");
+  static_assert(kWgs <= 64, "read mask holds 64 warpgroups");
+
+  struct async_warp_t {
+    std::deque<uint64_t> res_due; // closed groups with results in flight: when the last leaves
+    uint64_t last_due = 0;        // when the warp's latest result leaves
+    uint32_t rd_pend = 0;         // closed groups not yet read at every block
+    int32_t wait_n = -1;          // parked WG_WAIT N
+    bool arrived = false;         // parked WG_ARRIVE
+    uint32_t fmt_s = 2;           // last WGMMA input format, for the prefetch's layout
+  };
+  struct async_wg_t {
+    uint32_t arrived = 0; // blocks whose warp accepted WG_ARRIVE
+    uint32_t cta = 0;     // the arrived warps' CTA slot
+    std::array<uint32_t, kBlocks> desc_a{};
+    uint32_t desc_b = 0;
+    std::array<uint32_t, kBlocks> lead{}; // closes ahead of the slowest block
+  };
+
+  std::array<async_warp_t, VX_CFG_NUM_WARPS> aw_;
+  std::array<async_wg_t, kWgs> awg_;
+  bool turn_valid_ = false;
+  uint32_t turn_wg_ = 0;
+  uint32_t turn_ended_ = 0; // blocks past the turn's commit WGMMA
+  uint32_t grant_rr_ = 0;
+  int32_t grant_q_ = -1;   // granted last cycle
+  uint64_t rd_done_q_ = 0; // warpgroups read at every block last cycle
+  uint32_t pf_valid_ = 0;  // blocks prefetching the turn's first tiles
+
+  void async_reset() {
+    aw_.fill(async_warp_t{});
+    awg_.fill(async_wg_t{});
+    turn_valid_ = false;
+    turn_wg_ = 0;
+    turn_ended_ = 0;
+    grant_rr_ = 0;
+    grant_q_ = -1;
+    rd_done_q_ = 0;
+    pf_valid_ = 0;
+  }
+
+  [[noreturn]] void async_error(const char *what, uint32_t wid) {
+    std::cerr << "*** " << simobject_->name() << ": " << what << ", wid=" << wid << std::endl;
+    std::abort();
+  }
+
+  // A group of warp wid closes at its block; its results are out at `due`.
+  void async_close(uint32_t wid, uint64_t due) {
+    auto &w = aw_.at(wid);
+    w.res_due.push_back(due);
+    ++w.rd_pend;
+    ++awg_.at(wid / kBlocks).lead.at(wid % kBlocks);
+  }
+
+  // A closing op waits at the block input while its warp has kGroups groups
+  // with results in flight (VX_tcu_ctl).
+  bool async_close_full(uint32_t wid) const {
+    return aw_.at(wid).res_due.size() >= kGroups;
+  }
+
+  // The turn's batch is all at block b once it accepts the turn's commit
+  // WGMMA (first uop) or WG_COMMIT.
+  void async_turn_end(uint32_t b, uint32_t wid) {
+    if (turn_valid_ && (wid / kBlocks) == turn_wg_) {
+      turn_ended_ |= (1u << b);
+    }
+  }
+
+  // An async WGMMA uop leaves block b; its result is out at `due`.
+  void async_uop(uint32_t b, uint32_t wid, const IntrTcuArgs &args, uint64_t due) {
+    if (args.is_first_uop) {
+      if (!turn_valid_ || (wid / kBlocks) != turn_wg_ || ((turn_ended_ >> b) & 1)) {
+        async_error("async WGMMA outside its warpgroup's turn", wid);
+      }
+      pf_valid_ &= ~(1u << b);
+      if (args.commit) {
+        async_turn_end(b, wid);
+      }
+    }
+    if (args.is_last_uop && args.commit) {
+      this->async_close(wid, due);
+    }
+  }
+
+  // Start of cycle: last cycle's registered grant and reads; groups whose
+  // results have left.
+  void async_begin(uint64_t now) {
+    if (grant_q_ >= 0) {
+      for (uint32_t b = 0; b < kBlocks; ++b) {
+        uint32_t wid = grant_q_ * kBlocks + b;
+        auto &w = aw_.at(wid);
+        if (!w.arrived) {
+          async_error("turn granted to a warp with no WG_ARRIVE", wid);
+        }
+        w.arrived = false;
+        raised_.push_back(wid);
+      }
+      grant_q_ = -1;
+    }
+    for (uint32_t g = 0; g < kWgs; ++g) {
+      if ((rd_done_q_ >> g) & 1) {
+        for (uint32_t b = 0; b < kBlocks; ++b) {
+          auto &w = aw_.at(g * kBlocks + b);
+          if (w.rd_pend == 0) {
+            async_error("group read at every block before it closed", g * kBlocks + b);
+          }
+          --w.rd_pend;
+        }
+      }
+    }
+    rd_done_q_ = 0;
+    for (auto &w : aw_) {
+      while (!w.res_due.empty() && w.res_due.front() < now) {
+        w.res_due.pop_front();
+      }
+    }
+  }
+
+  // End of cycle: WG_WAIT releases, groups read at every block, the turn's
+  // end and the next grant.
+  void async_end() {
+    for (uint32_t wid = 0; wid < VX_CFG_NUM_WARPS; ++wid) {
+      auto &w = aw_.at(wid);
+      if (w.wait_n >= 0 && w.rd_pend <= uint32_t(w.wait_n) && w.res_due.size() <= uint32_t(w.wait_n)) {
+        w.wait_n = -1;
+        raised_.push_back(wid);
+      }
+    }
+    for (uint32_t g = 0; g < kWgs; ++g) {
+      auto &lead = awg_.at(g).lead;
+      if (std::all_of(lead.begin(), lead.end(), [](uint32_t l) { return l != 0; })) {
+        for (auto &l : lead) {
+          --l;
+        }
+        rd_done_q_ |= (1ull << g);
+      }
+    }
+    if (!turn_valid_) {
+      for (uint32_t i = 0; i < kWgs; ++i) {
+        uint32_t g = (grant_rr_ + i) % kWgs;
+        if (awg_.at(g).arrived == kAllBlocks) {
+          awg_.at(g).arrived = 0;
+          grant_rr_ = (g + 1) % kWgs;
+          turn_valid_ = true;
+          turn_wg_ = g;
+          turn_ended_ = 0;
+          pf_valid_ = kAllBlocks;
+          grant_q_ = g;
+          DT(3, simobject_->name() << " turn: grant wg=" << g);
+          break;
+        }
+      }
+    } else if (turn_ended_ == kAllBlocks) {
+      turn_valid_ = false;
+      pf_valid_ = 0;
     }
   }
 #endif
@@ -650,15 +815,18 @@ public:
 #endif // TCU_META_ENABLE
 
   void tick() {
-  #ifdef TCU_META_ENABLE
+    uint64_t now = SimPlatform::instance().cycles();
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    this->async_begin(now);
+#endif
+#ifdef TCU_META_ENABLE
     this->agu_collect();
-  #endif
-  #ifdef VX_CFG_TCU_WGMMA_ENABLE
+#endif
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
     uint32_t wgmma_ready = this->tbuf_step();
     uint32_t setup_fired = 0;
-  #endif
+#endif
 
-    uint64_t now = SimPlatform::instance().cycles();
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       // A result completing in a cycle the result port refuses it holds
       // admission for the cycle. The port refuses while the lane-gather
@@ -685,19 +853,48 @@ public:
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       // A control op retires through the one-entry result register ahead of
-      // the block (VX_tcu_ctl); WG_WAIT and WG_ARRIVE release their warp from
-      // there instead of at commit. Every WGMMA completes in issue order with
-      // its accumulators scoreboarded, so a WG_WAIT releases its warp here and
-      // a WG_ARRIVE's turn is granted here (as VX_tcu_ctl).
+      // the block (VX_tcu_ctl). WG_WAIT and WG_ARRIVE park their warp, which
+      // the TCU releases instead of commit: WG_ARRIVE at its warpgroup's turn
+      // grant, WG_WAIT N once at most N of its groups are incomplete.
       if (tcu_is_ctl(tcu_type)) {
+        uint32_t wid = trace->wid;
+        if (tcu_type == TcuType::WG_COMMIT && this->async_close_full(wid)) {
+          continue;
+        }
         if (simobject_->Outputs.at(b).try_send(trace, 1)) {
-          if (tcu_type != TcuType::WG_COMMIT) {
+          auto &w = aw_.at(wid);
+          switch (tcu_type) {
+          case TcuType::WG_COMMIT:
+            this->async_close(wid, std::max(w.last_due, now));
+            this->async_turn_end(b, wid);
+            break;
+          case TcuType::WG_WAIT:
             trace->resume_warp = false;
-            raised_.push_back(trace->wid);
+            w.wait_n = std::min<int32_t>(tpuArgs.fmt_d, kGroups - 1);
+            break;
+          default: { // WG_ARRIVE
+            trace->resume_warp = false;
+            auto &wg = awg_.at(wid / kBlocks);
+            if ((wg.arrived >> b) & 1) {
+              this->async_error("second WG_ARRIVE before its turn", wid);
+            }
+            if (wg.arrived != 0 && wg.cta != trace->cta_id) {
+              this->async_error("WG_ARRIVE joins a warpgroup of another CTA", wid);
+            }
+            wg.cta = trace->cta_id;
+            wg.arrived |= (1u << b);
+            wg.desc_a.at(b) = trace->src_data.at(0).at(0).u32;
+            wg.desc_b = trace->src_data.at(1).at(0).u32;
+            w.arrived = true;
+          } break;
           }
           DT(3, simobject_->name() << " execute: op=" << tcu_type << ", " << *trace);
           input.pop();
         }
+        continue;
+      }
+      // The last uop of a commit WGMMA closes a group (as WG_COMMIT above).
+      if (tpuArgs.is_async && tpuArgs.commit && tpuArgs.is_last_uop && !exec_done_.at(b) && this->async_close_full(trace->wid)) {
         continue;
       }
 #endif
@@ -818,6 +1015,14 @@ public:
 
       if (simobject_->Outputs.at(b).try_send(trace, kMmaLatency)) {
         due.push_back(now + kMmaLatency);
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        aw_.at(trace->wid).last_due = now + kMmaLatency;
+        if (tpuArgs.is_async) {
+          this->async_uop(b, trace->wid, tpuArgs, now + kMmaLatency);
+        } else if (turn_valid_ && !tpuArgs.is_setup_uop) {
+          this->async_error("WMMA or sync WGMMA during an async turn", trace->wid);
+        }
+#endif
         exec_done_.at(b) = false;
         slices_.at(b) = 0;
         DT(3, simobject_->name() << " execute: op=" << tcu_type << ", " << *trace);
@@ -831,6 +1036,7 @@ public:
   #endif
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
+    this->async_end();
     this->unlock_tick();
 #endif
 
@@ -896,6 +1102,9 @@ public:
     bool     fetching = false;
     bool     first_refetched = false;
     uint32_t step_k = 0;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    uint32_t desc = 0; // the A descriptor the slot was fetched for
+#endif
   };
 
   // The shared B buffer and its refill key.
@@ -909,12 +1118,20 @@ public:
     int32_t  cta = -1;      // K-major: the (cta, step_k, step_n) block
     uint32_t step_k = 0;
     uint32_t step_n = 0;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    uint32_t desc = 0; // K-major: the B descriptor
+#endif
 
     bool same_row(const bbuf_slot_t& key) const {
       if (kmajor != key.kmajor || sparse != key.sparse) {
         return false;
       }
       if (kmajor) {
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        if (desc != key.desc) {
+          return false;
+        }
+#endif
         return cta == key.cta && step_k == key.step_k && step_n == key.step_n;
       }
       return row == key.row;
@@ -936,6 +1153,9 @@ public:
     uint32_t cd_nregs = 0;
     uint32_t fmt_s = 0;
     uint32_t desc_b = 0;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    uint32_t desc_a = 0;
+#endif
 
     // The A buffer forces a refetch on a WGMMA's first compute uop.
     bool first_compute() const {
@@ -956,6 +1176,9 @@ public:
 
     std::array<tbuf_req_t, VX_CFG_NUM_TCU_BLOCKS> reqs;
     int32_t rep = -1;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    bool any_wgmma = false;
+#endif
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto& input = simobject_->Inputs.at(b);
       // A uop requests its tiles for as long as it holds the block's input,
@@ -969,6 +1192,9 @@ public:
         continue;
       }
       auto tpuArgs = std::get<IntrTcuArgs>(trace->instr_ptr->get_args());
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      any_wgmma = true;
+#endif
       if (tpuArgs.is_setup_uop) {
         continue;
       }
@@ -1011,10 +1237,48 @@ public:
       req.cd_nregs     = tpuArgs.cd_nregs;
       req.fmt_s        = tpuArgs.fmt_s;
       req.desc_b       = wgmma_desc_[wid][1];
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      req.desc_a = wgmma_desc_[wid][0];
+      aw_.at(wid).fmt_s = tpuArgs.fmt_s;
+#endif
       if (rep < 0) {
         rep = b;
       }
     }
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // While no block presents or is in the middle of a WGMMA, the blocks
+    // prefetching for the turn present its first compute uop, from the
+    // WG_ARRIVE descriptors (VX_tcu_wgmma). The turn's warps have no WGMMA in
+    // flight, so their descriptors can be decoded for it.
+    bool tbuf_idle = !any_wgmma && std::none_of(in_wgmma_.begin(), in_wgmma_.end(), [](bool v) { return v; });
+    if (tbuf_idle && pf_valid_ != 0) {
+      auto &wg = awg_.at(turn_wg_);
+      for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
+        if (!((pf_valid_ >> b) & 1)) {
+          continue;
+        }
+        uint32_t wid = turn_wg_ * kBlocks + b;
+        uint32_t fmt_s = aw_.at(wid).fmt_s;
+        wgmma_desc_[wid][0] = wg.desc_a.at(b);
+        wgmma_desc_[wid][1] = wg.desc_b;
+        this->decode_descs(wid, fmt_s, true, false);
+        auto &req = reqs.at(b);
+        req = tbuf_req_t{};
+        req.valid = true;
+        req.wid = wid;
+        req.cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
+        req.is_first_uop = true;
+        req.a_is_smem = true;
+        req.fmt_s = fmt_s;
+        req.desc_b = wg.desc_b;
+        req.desc_a = wg.desc_a.at(b);
+        if (rep < 0) {
+          rep = b;
+        }
+      }
+    }
+#endif
 
     // Shared B buffer, keyed by the lowest block with a uop.
     bool bbuf_ready = true;
@@ -1051,8 +1315,11 @@ public:
       if (!r.valid || !r.a_is_smem) {
         continue;
       }
-      bool resident = slot.valid && slot.step_k == r.step_k
-                   && (!r.first_compute() || slot.first_refetched);
+      bool resident = slot.valid && slot.step_k == r.step_k && (!r.first_compute() || slot.first_refetched)
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+                      && slot.desc == r.desc_a
+#endif
+          ;
       if (resident) {
         continue;
       }
@@ -1062,6 +1329,9 @@ public:
         slot.valid    = false;
         slot.fetching = true;
         slot.step_k   = r.step_k;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        slot.desc = r.desc_a;
+#endif
         tbuf->fill_a(b, this->a_refill(r));
       }
     }
@@ -1126,6 +1396,9 @@ public:
       key.cta    = req.cta;
       key.step_k = req.step_k;
       key.step_n = req.step_n;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      key.desc = req.desc_b;
+#endif
     } else {
       uint32_t n_steps = xtile_n_of(req.cd_nregs) / cfg::tcN;
       uint32_t blk = req.step_k * n_steps + req.step_n;
@@ -1795,9 +2068,7 @@ op_string_t TcuUnit::op_string(TcuType tcu_type, IntrTcuArgs args) {
   case TcuType::WGMMA_SP: {
     uint32_t nrc = (args.cd_nregs == 0) ? 8 : (args.cd_nregs == 1) ? 16 : 32;
     std::string src_mode = std::string(args.is_a_smem ? "S" : "R") + "S";
-    return {"WGMMA." + std::string(is_sparse ? "SP." : "") + std::string(vt::fmt_string(args.fmt_s)) + "." + std::string(vt::fmt_string(args.fmt_d))
-             + "." + std::to_string(nrc) + "." + src_mode
-             + "." + std::to_string(args.step_m) + "." + std::to_string(args.step_n), ""};
+    return {"WGMMA." + std::string(is_sparse ? "SP." : "") + std::string(args.is_async ? (args.commit ? "ASYNC.COMMIT." : "ASYNC.") : "") + std::string(vt::fmt_string(args.fmt_s)) + "." + std::string(vt::fmt_string(args.fmt_d)) + "." + std::to_string(nrc) + "." + src_mode + "." + std::to_string(args.step_m) + "." + std::to_string(args.step_n), ""};
   }
   case TcuType::TCU_LD:
     return {"TCU_LD." + std::string((args.fmt_d & 0x10) ? "MX." : "SP.")
@@ -1980,7 +2251,8 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       bool first = (mma_idx == 0);
       bool last  = (uop_index == (total - 1));
       uop_instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs,
-                                     fmt_s, fmt_d, m, n, k, first ? 1u : 0u, last ? 1u : 0u, 0});
+                                      fmt_s, fmt_d, m, n, k, first ? 1u : 0u, last ? 1u : 0u, 0,
+                                      args.is_async, args.commit, args.zc});
       uop_instr->set_dest_reg(r, RegType::Float);
       if (!is_a_smem) {
         uint32_t rs1_off = is_sparse ? m : (m * a_reg_k_steps + k);

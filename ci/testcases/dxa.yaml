@@ -525,7 +525,9 @@ tests:
 # last with the group commit bit) and WG_WAIT, over a DXA-fed stage ring. The
 # TCU releases WG_ARRIVE and WG_WAIT through the warp-release hook: with one SFU
 # block and four issue slots the four TCU blocks' releases merge onto one port
-# (VX_execute); with one SFU block per slot each raiser drives its own.
+# (VX_execute); with one SFU block per slot each raiser drives its own. Where
+# more than one CTA fits on the core, the grid runs in one wave (PERSIST), so
+# every warpgroup's warps belong to one CTA.
 - id: sgemm_tcu_wg_async-1
   touches: [hw/rtl/tcu, hw/rtl/core/VX_execute.sv, hw/rtl/core/VX_execute_slice.sv, hw/rtl/core/VX_decode.sv,
             sim/simx/tcu, sim/simx/decode.cpp, sw/kernel/include/vx_tensor.h, hw/rtl/dxa, sim/simx/dxa]
@@ -535,7 +537,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg_async
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DPERSIST=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   args: -m 128 -n 64 -k 64
   shape:
     threads: 16
@@ -551,7 +553,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg_async
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DWGMMA_NRC=8 -DSTAGES=3 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DPERSIST=2 -DWGMMA_NRC=8 -DSTAGES=3 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   args: -m 128 -n 64 -k 128
   shape:
     threads: 32
@@ -568,8 +570,8 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg_async
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_DISPATCH_QUEUE_SIZE=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
-    -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1
-    -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DPERSIST=4 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1
+    -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   args: -m 64 -n 64 -k 64
   shape:
     threads: 8
@@ -602,7 +604,7 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg_async
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_SFU_BLOCKS=2
-    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DEPI_RP1=1 -DWAITN=0 -DWGMMA_NRC=8
+    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DEPI_RP1=1 -DWAITN=0 -DPERSIST=4 -DWGMMA_NRC=8
     -DVX_CFG_TCU_TYPE=DPI
   args: -m 64 -n 64 -k 64
   shape:
@@ -621,8 +623,8 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg_async
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_SFU_BLOCKS=2
-    -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8
-    -DVX_CFG_TCU_TYPE=DPI
+    -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DPERSIST=4
+    -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI
   args: -m 64 -n 64 -k 64
   shape:
     threads: 8
@@ -637,8 +639,48 @@ tests:
   - rtlsim
   app: sgemm_tcu_wg_async
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_EXT_RTU_ENABLE
-    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI
+    -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DPERSIST=4 -DWGMMA_NRC=8
+    -DVX_CFG_TCU_TYPE=DPI
   args: -m 64 -n 64 -k 64
+  shape:
+    threads: 8
+    warps: 8
+# Two persistent CTAs of two warpgroups each, resident together: four
+# warpgroups take turns on the tile buffers, and each CTA's stage ring runs on
+# across its output tiles.
+- id: sgemm_tcu_wg_async-wgs2-persist
+  touches: [hw/rtl/tcu, sim/simx/tcu, sw/kernel/include/vx_tensor.h]
+  via: blackbox
+  xlen:
+  - 32
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DWGS=2 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 128 -n 64 -k 64
+  shape:
+    threads: 8
+    warps: 16
+# Refill probe: the last warp of each warpgroup starts its WGMMAs late, and
+# right after each WG_WAIT 0 the first warp overwrites the late warp's A rows
+# in the released stage. Fails unless WG_WAIT waits for every block's operand
+# reads of the covered groups, not only the warp's own results. (With
+# WG_WAIT N > 0 the turn grant of the warp's newest group already implies the
+# older groups were read at every block.)
+- id: sgemm_tcu_wg_async-refill
+  touches: [hw/rtl/tcu, sim/simx/tcu]
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_async
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DWGS=2 -DREFILL=1 -DWAITN=0 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 64 -n 64 -k 128
   shape:
     threads: 8
     warps: 8
@@ -762,6 +804,16 @@ tests:
   args: -m 128 -n 128 -k 128
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 32, warps: 8}
+# Async WGMMA timing: two CTAs of two warpgroups each on one core, every
+# warpgroup's turn, tile-buffer prefetch and group completion modelled alike.
+- id: model_parity-wgmma-async
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_async
+  args: -m 64 -n 64 -k 128
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  shape: {threads: 16, warps: 16}
 - id: perf_gate-wgmma-sp-dxa
   check: perf_gate
   via: blackbox

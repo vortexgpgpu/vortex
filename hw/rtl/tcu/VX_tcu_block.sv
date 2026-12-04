@@ -15,7 +15,7 @@
 
 // One TCU block: the MMA datapath and the TCU_LD unit that fills its metadata
 // RAM, with WGMMA operands supplied by the core-wide tile buffers
-// (VX_tcu_shared).
+// (VX_tcu_shared), behind the async WGMMA front end (VX_tcu_ctl).
 module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter `STRING BLOCK_STR   = ""
@@ -38,6 +38,18 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_lsu_sched_if.master  tcu_mem_if,
 `endif
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // the block serves the warps with wid_to_isw(wid) == block_idx
+    input wire [ISSUE_ISW_W-1:0] block_idx,
+    input tcu_turn_t        turn,
+    // warp releases, registered
+    output wire             unlock_valid,
+    output wire [NW_WIDTH-1:0] unlock_wid,
+    // a last result of this block's ops committed
+    input wire              commit_valid,
+    input wire [NW_WIDTH-1:0] commit_wid,
+`endif
+
     VX_execute_if.slave     execute_if,
     VX_result_if.master     result_if
 );
@@ -51,6 +63,42 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_result_if #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) core_result_if();
+
+    // the ops past the async WGMMA front end
+    VX_execute_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) mma_execute_if();
+
+    VX_result_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) mma_result_if();
+
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    VX_tcu_ctl #(
+        .INSTANCE_ID (`SFORMATF(("%s-ctl%s", INSTANCE_ID, BLOCK_STR)))
+    ) tcu_ctl (
+        .clk            (clk),
+        .reset          (reset),
+        .block_idx      (block_idx),
+        .turn           (turn),
+        .execute_in_if  (execute_if),
+        .execute_out_if (mma_execute_if),
+        .result_in_if   (mma_result_if),
+        .result_out_if  (result_if),
+        .commit_valid   (commit_valid),
+        .commit_wid     (commit_wid),
+        .unlock_valid   (unlock_valid),
+        .unlock_wid     (unlock_wid)
+    );
+`else
+    assign mma_execute_if.valid = execute_if.valid;
+    assign mma_execute_if.data  = execute_if.data;
+    assign execute_if.ready     = mma_execute_if.ready;
+
+    assign result_if.valid      = mma_result_if.valid;
+    assign result_if.data       = mma_result_if.data;
+    assign mma_result_if.ready  = result_if.ready;
+`endif
 
 `ifdef TCU_META_ENABLE
     VX_execute_if #(
@@ -83,19 +131,19 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     );
 
     // TCU_LD goes to the AGU, every MMA op to the core
-    wire is_tcu_ld = (execute_if.data.op_type == INST_TCU_LD);
+    wire is_tcu_ld = (mma_execute_if.data.op_type == INST_TCU_LD);
 
-    assign agu_execute_if.valid  = execute_if.valid && is_tcu_ld;
-    assign agu_execute_if.data   = execute_if.data;
-    assign core_execute_if.valid = execute_if.valid && !is_tcu_ld;
-    assign core_execute_if.data  = execute_if.data;
-    assign execute_if.ready      = is_tcu_ld ? agu_execute_if.ready : core_execute_if.ready;
+    assign agu_execute_if.valid  = mma_execute_if.valid && is_tcu_ld;
+    assign agu_execute_if.data   = mma_execute_if.data;
+    assign core_execute_if.valid = mma_execute_if.valid && !is_tcu_ld;
+    assign core_execute_if.data  = mma_execute_if.data;
+    assign mma_execute_if.ready  = is_tcu_ld ? agu_execute_if.ready : core_execute_if.ready;
 
     // AGU wins same-cycle conflicts; the core stalls and retries next cycle.
-    assign result_if.valid       = agu_result_if.valid || core_result_if.valid;
-    assign result_if.data        = agu_result_if.valid ? agu_result_if.data : core_result_if.data;
-    assign agu_result_if.ready   = result_if.ready;
-    assign core_result_if.ready  = result_if.ready && !agu_result_if.valid;
+    assign mma_result_if.valid   = agu_result_if.valid || core_result_if.valid;
+    assign mma_result_if.data    = agu_result_if.valid ? agu_result_if.data : core_result_if.data;
+    assign agu_result_if.ready   = mma_result_if.ready;
+    assign core_result_if.ready  = mma_result_if.ready && !agu_result_if.valid;
 
     // A TCU_LD writes its response fragments straight into the metadata RAM,
     // which an MMA reads while it is presented to the core. That is safe only
@@ -105,40 +153,47 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // one waits at issue on the scoreboard until the TCU_LD retires.
 `ifndef SYNTHESIS
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
-    wire mma_reads_sp = (execute_if.data.op_type == INST_TCU_WMMA_SP)
+    wire mma_reads_sp = (mma_execute_if.data.op_type == INST_TCU_WMMA_SP)
                     `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                     || (execute_if.data.op_type == INST_TCU_WGMMA_SP)
+                     || (mma_execute_if.data.op_type == INST_TCU_WGMMA_SP)
                     `endif
                      ;
 `else
     wire mma_reads_sp = 1'b0;
 `endif
 `ifdef VX_CFG_TCU_MX_ENABLE
-    wire mma_reads_mx = tcu_fmt_is_mx(execute_if.data.op_args.tcu.fmt_s);
+    wire mma_reads_mx = tcu_fmt_is_mx(mma_execute_if.data.op_args.tcu.fmt_s);
 `else
     wire mma_reads_mx = 1'b0;
 `endif
     // ~agu_execute_if.ready: the AGU holds a TCU_LD, so its wid and slot are registered
     wire mma_reads_ld_region = meta_wr_idx[4] ? mma_reads_mx : mma_reads_sp;
     `RUNTIME_ASSERT(~(core_execute_if.valid && ~agu_execute_if.ready
-                   && (execute_if.data.header.wid == meta_wr_wid) && mma_reads_ld_region),
+                   && (mma_execute_if.data.header.wid == meta_wr_wid) && mma_reads_ld_region),
         ("%t: *** %s MMA reads metadata a TCU_LD is loading: wid=%0d, slot=%0d, op_type=%0d (#%0d)",
-            $time, INSTANCE_ID, meta_wr_wid, meta_wr_idx, execute_if.data.op_type, execute_if.data.header.uuid))
+            $time, INSTANCE_ID, meta_wr_wid, meta_wr_idx, mma_execute_if.data.op_type, mma_execute_if.data.header.uuid))
 `endif
 `else
-    assign core_execute_if.valid = execute_if.valid;
-    assign core_execute_if.data  = execute_if.data;
-    assign execute_if.ready      = core_execute_if.ready;
+    assign core_execute_if.valid = mma_execute_if.valid;
+    assign core_execute_if.data  = mma_execute_if.data;
+    assign mma_execute_if.ready  = core_execute_if.ready;
 
-    assign result_if.valid       = core_result_if.valid;
-    assign result_if.data        = core_result_if.data;
-    assign core_result_if.ready  = result_if.ready;
+    assign mma_result_if.valid   = core_result_if.valid;
+    assign mma_result_if.data    = core_result_if.data;
+    assign core_result_if.ready  = mma_result_if.ready;
 `endif
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // the tile buffers and the turn gate see every op at the block input
+    assign exec_if.valid = execute_if.valid;
+    assign exec_if.ready = execute_if.ready;
+    assign exec_if.data  = execute_if.data;
+`else
     assign exec_if.valid = core_execute_if.valid;
     assign exec_if.ready = core_execute_if.ready;
     assign exec_if.data  = core_execute_if.data;
+`endif
 `endif
 
     VX_tcu_core #(

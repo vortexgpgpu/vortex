@@ -998,11 +998,11 @@ module VX_decode import
                             end
                         end else if (funct3 == 3'h1 && rs2[4]) begin
                             // Async WGMMA: dense, A and B in shared memory.
-                            // rs2[0] closes the warp's open group, rs2[2:1] is
-                            // cd_nregs, rs2[3] (ZC) is reserved. Every WGMMA
-                            // completes in issue order, so a group boundary
-                            // changes nothing a later WG_WAIT can observe.
-                            op_type = INST_OP_BITS'(INST_TCU_WGMMA);
+                            // rs2[0] (commit) closes the warp's open group,
+                            // rs2[2:1] is cd_nregs, rs2[3] (ZC) is reserved;
+                            // the flags ride in the op type.
+                            op_type = INST_OP_BITS'(INST_TCU_WGMMA_ASYNC)
+                                    | INST_OP_BITS'({rs2[3], rs2[0]});
                             op_args.tcu.cd_nregs     = rs2[2:1];
                             op_args.tcu.a_from_smem  = 1'b1;
                             op_args.tcu.fmt_s        = rs1[4:0];

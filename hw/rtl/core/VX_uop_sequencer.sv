@@ -139,6 +139,9 @@ module VX_uop_sequencer import
         || uop_in_data.op_type == INST_TCU_WGMMA_SP
       `endif
     `endif
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        || tcu_op_is_async(uop_in_data.op_type)
+    `endif
         );
     VX_tcu_uops tcu_uops (
         .clk       (clk),

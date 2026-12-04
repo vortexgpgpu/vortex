@@ -14,7 +14,8 @@
 `include "VX_define.vh"
 
 // TCU state shared by every TCU block: the WGMMA tile buffers (a warpgroup's
-// B operand is common to its blocks).
+// B operand is common to its blocks) and, with async WGMMA, the warpgroup
+// turn gate.
 module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter BLOCK_SIZE = `VX_CFG_NUM_TCU_BLOCKS
@@ -27,7 +28,7 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_execute_if.monitor   exec_if [BLOCK_SIZE],
     output wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
     output wire [BLOCK_SIZE-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tbuf_rs2_data,
-    output wire [BLOCK_SIZE-1:0] tbuf_ready_eff,
+    output tcu_shared_rsp_t [BLOCK_SIZE-1:0] shared_rsp,
     // Bank-parallel LMEM read port
     VX_mem_bus_if.master    tcu_lmem_if,
 `endif
@@ -42,6 +43,31 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
+    wire [BLOCK_SIZE-1:0] tbuf_ready_eff;
+
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    tcu_turn_t                     turn;
+    tcu_prefetch_t [BLOCK_SIZE-1:0] prefetch;
+
+    VX_tcu_turn #(
+        .INSTANCE_ID (`SFORMATF(("%s-turn", INSTANCE_ID))),
+        .BLOCK_SIZE  (BLOCK_SIZE)
+    ) tcu_turn (
+        .clk      (clk),
+        .reset    (reset),
+        .exec_if  (exec_if),
+        .turn     (turn),
+        .prefetch (prefetch)
+    );
+`endif
+
+    for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_rsp
+        assign shared_rsp[b].tbuf_ready = tbuf_ready_eff[b];
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        assign shared_rsp[b].turn       = turn;
+    `endif
+    end
+
     VX_tcu_wgmma #(
         .INSTANCE_ID (`SFORMATF(("%s-wgmma", INSTANCE_ID))),
         .BLOCK_SIZE  (BLOCK_SIZE)
@@ -52,6 +78,9 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .tcu_perf       (tcu_perf),
     `endif
         .exec_if        (exec_if),
+    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+        .prefetch       (prefetch),
+    `endif
         .tcu_lmem_if    (tcu_lmem_if),
         .tbuf_rs1_data  (tbuf_rs1_data),
         .tbuf_rs2_data  (tbuf_rs2_data),
