@@ -68,7 +68,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
     `STATIC_ASSERT(0 == (`VX_MEM_LMEM_BASE_ADDR % (1 << `VX_CFG_LMEM_LOG_SIZE)),
                    ("LMEM exceeds its address window: LMEM_LOG_SIZE=%0d", `VX_CFG_LMEM_LOG_SIZE))
 
-    localparam LMEM_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_MEM_WORD_SIZE);
+    localparam LMEM_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_WORD_SIZE);
 
     // DMA ports: the DXA writes bank rows, the TCU reads them, each on a port
     // of its own.
@@ -100,7 +100,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
     for (genvar i = 0; i < `VX_CFG_LMEM_NUM_BANKS; ++i) begin : g_dxa_bank_wr_fire
         assign dxa_bank_wr_fire[i] = lmem_dma_wr_if.req_valid
                                   && lmem_dma_wr_if.req_ready
-                                  && (|lmem_dma_wr_if.req_data.byteen[i*LSU_MEM_WORD_SIZE +: LSU_MEM_WORD_SIZE]);
+                                  && (|lmem_dma_wr_if.req_data.byteen[i*LSU_WORD_SIZE +: LSU_WORD_SIZE]);
     end
 
     VX_dxa_completion #(
@@ -152,8 +152,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
         .NUM_BLOCKS    (`VX_CFG_NUM_LSU_BLOCKS),
         .NUM_LANES     (`VX_CFG_NUM_LSU_LANES),
         .NUM_BANKS     (`VX_CFG_LMEM_NUM_BANKS),
-        .WORD_SIZE     (LSU_MEM_WORD_SIZE),
-        .LANE_SIZE     (LSU_WORD_SIZE),
+        .WORD_SIZE     (LSU_WORD_SIZE),
         .ADDR_WIDTH    (LMEM_ADDR_WIDTH),
         .TAG_WIDTH     (LSU_TAG_WIDTH),
         .DMA_WR_ENABLE (`VX_CFG_EXT_DXA_ENABLED),

@@ -67,8 +67,8 @@
   },
   "core:sgemm2-wide:rtlsim": {
     "32": {
-      "cycles": 328310,
-      "instrs": 111376
+      "cycles": 319917,
+      "instrs": 99088
     },
     "app": "sgemm2",
     "args": "-n64 -t4",

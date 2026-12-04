@@ -187,10 +187,6 @@ public:
 
     // create the memory coalescer, or the lane adapter that replaces it.
     const bool dcache_coalescing = (VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE);
-  #ifdef LSU_WIDE_ENABLE
-    static_assert((VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE) && ((VX_CFG_NUM_LSU_LANES % 2) == 0),
-                  "wide loads need the D-cache coalescer and an even LSU lane count");
-  #endif
     auto& lsu_dcache_adapter = dcache_adapters_;
     lsu_dcache_adapter.resize(VX_CFG_NUM_LSU_BLOCKS);
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {

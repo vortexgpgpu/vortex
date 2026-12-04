@@ -717,28 +717,28 @@ module VX_decode import
                     end
                 `endif
                 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
-                    // vx_flw.d/.q and vx_fsw.d/.q: 2 or 4 words of an aligned FP register
-                    // group, expanded into flw/fsw uops; the bytesel offset carries the
-                    // group size.
+                    // vx_flw.d/.q: 2 or 4 words into an aligned FP register
+                    // group, one LSU instruction. Each of its words is a slot of
+                    // XLEN bits, which the LSU serves in phases; the bytesel
+                    // group field carries the log2 register count.
                     3'h3, 3'h4: begin
                         ex_type = EX_LSU;
+                    `ifdef VX_CFG_XLEN_64
+                        op_type = INST_OP_BITS'(INST_LSU_LD);
+                    `else
                         op_type = INST_OP_BITS'(INST_LSU_LW);
+                    `endif
                         op_args.lsu.is_store = 0;
                         op_args.lsu.is_float = 1;
-                        op_args.lsu.offset   = u_12;
-                    `ifdef LSU_WIDE_ENABLE
-                        // with 64-bit FP registers a wide load is one LSU
-                        // instruction: the bytesel group field carries its log2
-                        // register count, and the LSU reads its 8 or 16 bytes at once
                         op_args.lsu.pack     = 2'b00;
-                        bytesel = {WB_GRP_BITS'(funct3[2] ? 2 : 1), XLENB_W'(XLENB-1), XLENB_W'(0)};
-                    `else
-                        op_args.lsu.pack     = 2'b11;
-                        bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])});
-                    `endif
+                        op_args.lsu.offset   = u_12;
+                        bytesel = {WB_PHASE_BITS'(0), WB_CNT_BITS'(funct3[2] ? 2 : 1), XLENB_W'(XLENB-1), XLENB_W'(0)};
                         `USED_IREG (rs1);
                         `USED_FREG (rd);
                     end
+                    // vx_fsw.d/.q: 2 or 4 words of an aligned FP register group,
+                    // expanded into fsw uops; the bytesel offset carries the
+                    // group size.
                     3'h5, 3'h6: begin
                         ex_type = EX_LSU;
                         op_type = INST_OP_BITS'(INST_LSU_SW);

@@ -124,8 +124,8 @@ tests:
   shape:
     threads: [4, 16]
 # Local-memory SGEMM with wide loads and stores (VX_CFG_EXT_LDST_WIDE_ENABLE):
-# each wide access issues as consecutive uops, which interleave with other
-# warps' at the issue arbiter.
+# a wide load is one LSU instruction served in passes; a wide store issues as
+# consecutive uops, which interleave with other warps' at the issue arbiter.
 - id: sgemm2-wide
   check: perf_gate
   via: blackbox
@@ -360,14 +360,15 @@ tests:
   app: lmem_access
   args: -n16 -s
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2
-# Wide loads and stores: SimX and RTL expand and time them alike.
+# Wide loads and stores: SimX and RTL serve a wide load's slots in the same
+# passes and phases, expand a wide store alike, and time both alike.
 - id: parity-ldst-wide
   check: model_parity
   via: blackbox
   app: ldst_wide
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
-# On a 64-bit core a wide load is one LSU request with 16-byte lanes: its
-# two D-cache passes, the local-memory word pairs and the 4-register writeback.
+# On a 64-bit core a wide load's slots are 8 bytes: a .q takes two passes of
+# the packet, and each phase writes its threads' 4 registers NaN-boxed.
 - id: parity-ldst-wide-x64
   check: model_parity
   via: blackbox
@@ -379,8 +380,8 @@ tests:
   via: blackbox
   app: ldst_wide
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_LSU_LANES=4
-  # Load latency as on parity-sgemv; a wide load's lanes wait at the scheduler
-  # for several passes before they issue.
+  # Load latency as on parity-sgemv; a wide load's passes enter the scheduler
+  # queue one by one, and empty passes between active ones take a cycle each.
   flags: --perf=1
   parity_counters:
     prefix: memory

@@ -4,9 +4,10 @@
 // vx_flw.d/.q (custom-3 funct3 3/4, I-type like fld/flq) and vx_fsw.d/.q
 // (funct3 5/6, S-type like fsd/fsq), written as .insn so the encodings are
 // tested independently of the compiler. fd/fs2 is an aligned pair or quad and
-// imm a multiple of 8 or 16. With FLEN 32 each word needs only 4-byte
-// alignment; with FLEN 64 a wide load is one access and needs 8- or 16-byte
-// alignment, and a wide store is still one store per word.
+// imm a multiple of 8 or 16. A wide load is one instruction whose words the
+// LSU reads as XLEN-bit slots, so each word needs 4-byte alignment at XLEN 32
+// and each word pair 8-byte alignment at XLEN 64; a wide store is one store
+// per word.
 
 // generic accesses that move the same words
 #define VX_GENERIC_LD(n, off, p, w) \
@@ -24,7 +25,7 @@
     } \
   } while (0)
 
-#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && defined(VX_CFG_FLEN_64)
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && (VX_CFG_XLEN == 64)
 #define WIDE_LD_ALIGNED_ONLY 1
 #else
 #define WIDE_LD_ALIGNED_ONLY 0
@@ -85,7 +86,7 @@
 #define VX_FSW_D(r0, r1, off, p, w)         VX_GENERIC_ST(2, off, p, w)
 #endif
 
-// a wide load at a 4-byte aligned address, which FLEN 64 does not allow
+// a wide load at a 4-byte aligned address, which XLEN 64 does not allow
 #if WIDE_LD_ALIGNED_ONLY
 #define VX_FLW_Q_A4(r0, r1, r2, r3, off, p, w) VX_GENERIC_LD(4, off, p, w)
 #define VX_FLW_D_A4(r0, r1, off, p, w)         VX_GENERIC_LD(2, off, p, w)
@@ -107,8 +108,10 @@ static inline uint32_t ro_misses(const uint32_t* w, uint32_t n, uint32_t first, 
 // Wide loads of the read-only words at ro (local or global), checked against
 // the words the host defines:
 //   - a warp-uniform group (broadcast), a 16-byte lane stride (every lane on
-//     the same banks), a lane permutation, half the lanes under a divergent
-//     branch, and (FLEN 32) addresses 4- but not 8- or 16-byte aligned
+//     the same banks), a lane permutation, divergent branches that leave a
+//     packet's leading, middle or trailing passes empty, a .q 8- but not
+//     16-byte aligned, and (XLEN 32) addresses 4-
+//     but not 8- or 16-byte aligned
 //   - fd = f0 and f28; two wide loads back to back
 //   - scalar writes to fd + 2 just before and just after a wide load
 //   - a wide load, an FP op on fd + 2 that waits for it, and a wide load of
@@ -148,7 +151,26 @@ static inline uint32_t check_loads(uintptr_t ro, uint32_t salt, uint32_t lid) {
     VX_FLW_D("f22", "f23", 8, ro + gp * 4, w);
     errors += ro_misses(w, 2, gp + 2, salt);
   }
+  // with 4 LSU lanes a .q's pass j holds thread j of its packet at XLEN 32
+  // and threads 2j and 2j + 1 at XLEN 64: these masks leave a packet's last
+  // passes empty (trailing), or its first pass empty at XLEN 64
+  if ((lid & 3) != 3) {
+    VX_FLW_Q("f20", "f21", "f22", "f23", 0, ro + gp * 4, w);
+    errors += ro_misses(w, 4, gp, salt);
+  }
+  if ((lid & 2) == 0) {
+    VX_FLW_Q("f20", "f21", "f22", "f23", 0, ro + gs * 4, w);
+    errors += ro_misses(w, 4, gs, salt);
+    VX_FLW_D("f22", "f23", 8, ro + gs * 4, w);
+    errors += ro_misses(w, 2, gs + 2, salt);
+  }
+  if (lid & 2) {
+    VX_FLW_Q("f20", "f21", "f22", "f23", 16, ro + gp * 4, w);
+    errors += ro_misses(w, 4, gp + 4, salt);
+  }
 
+  VX_FLW_Q("f20", "f21", "f22", "f23", 0, ro + (gs + 2) * 4, w);
+  errors += ro_misses(w, 4, gs + 2, salt);
   VX_FLW_Q_A4("f20", "f21", "f22", "f23", 16, ro + (gs + 1) * 4, w);
   errors += ro_misses(w, 4, gs + 5, salt);
   VX_FLW_Q_A4("f24", "f25", "f26", "f27", 0, ro + (gp + 2) * 4, w);

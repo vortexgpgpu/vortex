@@ -1513,9 +1513,10 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       std::abort();
     #endif
     }
-    // vx_flw.d/.q (funct3 3/4) and vx_fsw.d/.q (funct3 5/6): a macro-op of 2
-    // or 4 flw/fsw uops over an aligned FP register group. The width is the
-    // access's log2 bytes, as for fld/flq.
+    // vx_flw.d/.q (funct3 3/4) and vx_fsw.d/.q (funct3 5/6) over an aligned
+    // FP register group of 2 or 4: a wide load is one LSU instruction, a wide
+    // store a macro-op of 2 or 4 fsw uops. The width is the access's log2
+    // bytes, as for fld/flq.
     bool is_load = (funct3 == 3 || funct3 == 4);
     if (!is_load && funct3 != 5 && funct3 != 6) {
       std::abort();
@@ -1540,16 +1541,15 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     } else {
       instr->set_src_reg(1, rs2, RegType::Float);
     }
-  #ifdef LSU_WIDE_ENABLE
     if (is_load) {
-      // with 64-bit FP registers: one LSU instruction, one access of
-      // 4 * words bytes per lane, one writeback of its registers
-      IntrLsuArgs la{/*LW*/ 2, /*stride*/ 0, offset};
+      // one LSU instruction: its words travel as XLEN-bit slots (LW at XLEN
+      // 32, LD at XLEN 64), served in phases, each writing the registers of
+      // the threads it completes
+      IntrLsuArgs la{(VX_CFG_XLEN == 64) ? 3u : 2u, /*stride*/ 0, offset};
       la.wide = uint8_t(words);
       instr->set_args(la);
       break;
     }
-  #endif
     instr->set_args(IntrLsuArgs{width, /*stride*/ 0, offset});
     instr->set_macro_op();
   #else
