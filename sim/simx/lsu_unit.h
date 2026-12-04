@@ -202,25 +202,25 @@ private:
 	static constexpr uint32_t kNoTrack = -1u;
 
 	// Per-block LSU state. Each member is a named hardware sub-block.
-	struct lsu_state_t {
-		RingQueue<instr_trace_t*> req_queue{VX_CFG_LSU_QUEUE_IN_SIZE};
-		// the cycle each req_queue entry entered it (where the load latency counts from)
-		RingQueue<uint64_t>       req_cycle{VX_CFG_LSU_QUEUE_IN_SIZE};
-		// In-flight LSU requests, keyed by the tag the LSU allocates on
-		// issue. Stores the originating trace + per-lane (tid, addr, size)
-		// info needed to write the response back to the right registers.
-		// (Not a miss-status table — the cache has its own MSHR for that.)
-		// Sized by the outstanding pool (MLP depth), decoupled from the
-		// input staging queue above.
-		HashTable<pending_req_t>  pending_reqs{VX_CFG_LSU_PENDING_SIZE};
-		// Reads waiting in req_queue hold a pending_reqs slot from the moment
-		// they enter it, so staged and outstanding reads share the pool.
-		uint32_t                  staged_reads = 0;
-		// TCU metadata requests granted a req_queue slot (a null entry there),
-		// and whether the TCU client took the last queue entry.
-		std::deque<LsuReq>        meta_reqs;
-		bool                      meta_last = false;
-		bool                      head_staged = false;
+  struct lsu_state_t {
+    RingQueue<instr_trace_t *> req_queue{VX_CFG_LSU_QUEUE_IN_SIZE};
+    // the cycle each req_queue entry entered it (where the load latency counts from)
+    RingQueue<uint64_t> req_cycle{VX_CFG_LSU_QUEUE_IN_SIZE};
+    // In-flight LSU requests, keyed by the tag the LSU allocates on
+    // issue. Stores the originating trace + per-lane (tid, addr, size)
+    // info needed to write the response back to the right registers.
+    // (Not a miss-status table — the cache has its own MSHR for that.)
+    // Sized by the outstanding pool (MLP depth), decoupled from the
+    // input staging queue above.
+    HashTable<pending_req_t> pending_reqs{VX_CFG_LSU_PENDING_SIZE};
+    // Reads waiting in req_queue hold a pending_reqs slot from the moment
+    // they enter it, so staged and outstanding reads share the pool.
+    uint32_t staged_reads = 0;
+    // TCU metadata requests granted a req_queue slot (a null entry there),
+    // and whether the TCU client took the last queue entry.
+    std::deque<LsuReq> meta_reqs;
+    bool meta_last = false;
+    bool head_staged = false;
     // The address stages between the issue port and req_queue: the AGU's
     // sum, and past 32 bits its stack interleave, are each registered with
     // the request in a two-entry skid buffer whose ready is a register.

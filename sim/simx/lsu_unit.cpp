@@ -491,9 +491,9 @@ bool LsuUnit::process_pair_response(uint32_t b) {
 // awaiting a response, a fence engaged, or a load outstanding (a tick
 // accumulates their latency).
 bool LsuUnit::busy() const {
-	if (pending_loads_ != 0) {
-		return true;
-	}
+  if (pending_loads_ != 0) {
+    return true;
+  }
 #ifdef TCU_META_ENABLE
   // a response still on its way to the TCU holds the drained level low until
   // the TCU takes it
@@ -504,7 +504,7 @@ bool LsuUnit::busy() const {
   }
 #endif
   for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-		auto& state = states_.at(b);
+    auto &state = states_.at(b);
     if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty() || !state.agu_stage[0].empty() || !state.agu_stage[1].empty() || !state.pairs.empty() || state.rsp_hi_phase) {
       return true;
     }
@@ -512,9 +512,9 @@ bool LsuUnit::busy() const {
   return false;
 }
 
-void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
-	// AGU formula: addr[t] = rs1[t] + stride * rs2[t] + offset
-	auto& state = states_.at(b);
+void LsuUnit::compute_addrs(uint32_t b, instr_trace_t *trace) {
+  // AGU formula: addr[t] = rs1[t] + stride * rs2[t] + offset
+  auto& state = states_.at(b);
 	state.addr_list.clear();
 	auto* lsu_tag = std::get_if<LsuType>(&trace->op_type);
 	auto* amo_tag = std::get_if<AmoType>(&trace->op_type);
