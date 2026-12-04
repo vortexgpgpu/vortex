@@ -66,7 +66,8 @@
 
 // Compute-only timing probe: no DXA loads and no stage barriers, so the
 // WGMMAs run on whatever shared memory holds (the WG_ARRIVE, commit and wait
-// sequence is kept). The result is not checked.
+// sequence is kept). The stages share one stage's shared memory, so a CTA
+// takes one stage's LMEM. The result is not checked.
 #ifndef NOLOAD
 #define NOLOAD 0
 #endif

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <dxa.h>
 #include <iostream>
+#include <lmem_slot.h>
 #include <rvfloats.h>
 #include <string.h>
 #include <tensor_cfg.h>
@@ -369,8 +370,8 @@ int main(int argc, char *argv[]) {
 #endif
   uint32_t block_dim[2] = {warps * (uint32_t)NT, 1};
 
-  // SMEM: STAGES x {A [cta_M x BK], B [BK x tileN]}.
-  uint32_t smem_size = STAGES * (cta_M * BK + BK * cfg::xtileN) * sizeof(itype_t);
+  // SMEM: STAGES x {A [cta_M x BK], B [BK x tileN]}; NOLOAD's stages share one.
+  uint32_t smem_size = (NOLOAD ? 1 : STAGES) * (cta_M * BK + BK * cfg::xtileN) * sizeof(itype_t);
 #if REFILL
   // and the refill probe's late-warp rank per warpgroup of the core
   smem_size += (uint32_t)num_warps * sizeof(uint32_t);
@@ -385,7 +386,7 @@ int main(int argc, char *argv[]) {
   {
     uint64_t lmem_size;
     RT_CHECK(vx_device_query(device, VX_CAPS_LOCAL_MEM_SIZE, &lmem_size));
-    const uint32_t slot_bytes = (smem_size + 255) & ~255u; // LMEM slots are row aligned
+    const uint32_t slot_bytes = vortex::lmem_slot_pitch(smem_size);
     const uint32_t slots = (uint32_t)(lmem_size / slot_bytes);
     const uint32_t resident = std::min<uint32_t>(slots, (uint32_t)(num_warps / warps));
     const uint32_t wave = resident * (uint32_t)num_cores;

@@ -46,8 +46,9 @@ struct stage_layout_t {
   ctx::input_t *smem;
   uint32_t a_elems;
   uint32_t stage_elems;
-  ctx::input_t *A(uint32_t s) const { return smem + s * stage_elems; }
-  ctx::input_t *B(uint32_t s) const { return smem + s * stage_elems + a_elems; }
+  // NOLOAD: every stage is the one stage in shared memory.
+  ctx::input_t *A(uint32_t s) const { return smem + (NOLOAD ? 0 : s) * stage_elems; }
+  ctx::input_t *B(uint32_t s) const { return smem + (NOLOAD ? 0 : s) * stage_elems + a_elems; }
 };
 
 // One stage's KSUB WGMMAs into fragC.
