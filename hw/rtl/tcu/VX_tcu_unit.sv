@@ -57,10 +57,19 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) per_block_execute_if[BLOCK_SIZE]();
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // each block buffers its own input (VX_tcu_block)
+    localparam LANE_OUT_BUF = 0;
+    localparam BLOCK_IN_FIFO = 1;
+`else
+    localparam LANE_OUT_BUF = 3;
+    localparam BLOCK_IN_FIFO = 0;
+`endif
+
     VX_lane_dispatch #(
         .BLOCK_SIZE (BLOCK_SIZE),
         .NUM_LANES  (NUM_LANES),
-        .OUT_BUF    (3)
+        .OUT_BUF    (LANE_OUT_BUF)
     ) lane_dispatch (
         .clk        (clk),
         .reset      (reset),
@@ -157,7 +166,8 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
         VX_tcu_block #(
             .INSTANCE_ID (INSTANCE_ID),
-            .BLOCK_STR   (`SFORMATF(("%0d", block_idx)))
+            .BLOCK_STR   (`SFORMATF(("%0d", block_idx))),
+            .IN_FIFO     (BLOCK_IN_FIFO)
         ) tcu_block (
             `SCOPE_IO_BIND (block_idx)
             .clk              (clk),

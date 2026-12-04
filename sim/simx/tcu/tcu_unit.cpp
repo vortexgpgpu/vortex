@@ -2936,8 +2936,18 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+// A block's input buffer: the lane-dispatch output buffer, or, with
+// TCU_ASYNC in a core with no backend slices, the block's input FIFO
+// (VX_tcu_block). A backend slice keeps its lane-dispatch buffer.
+static constexpr bool kBackendSlices = (VX_CFG_NUM_ALU_BLOCKS == VX_CFG_ISSUE_WIDTH) && (VX_CFG_NUM_LSU_BLOCKS == VX_CFG_ISSUE_WIDTH) && (VX_CFG_NUM_SFU_BLOCKS == VX_CFG_ISSUE_WIDTH) && (!VX_CFG_EXT_F_ENABLED || (VX_CFG_NUM_FPU_BLOCKS == VX_CFG_ISSUE_WIDTH)) && (VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH);
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+static constexpr uint32_t TCU_IN_CAPACITY = kBackendSlices ? 2 : VX_CFG_TCU_ASYNC_IQDEPTH;
+#else
+static constexpr uint32_t TCU_IN_CAPACITY = 2;
+#endif
+
 TcuUnit::TcuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched)
-    : FuncUnit(ctx, name, core, core, 2, 1u << log2ceil(VX_CFG_TCU_LATENCY + 1)) // landing-queue depth bounds results awaiting the consumer
+    : FuncUnit(ctx, name, core, core, TCU_IN_CAPACITY, 1u << log2ceil(VX_CFG_TCU_LATENCY + 1)) // landing-queue depth bounds results awaiting the consumer
 #ifdef TCU_META_ENABLE
     , agu_req_out(this, TCU_AGU_PORTS)
     , agu_rsp_in(this, TCU_AGU_PORTS, 2)

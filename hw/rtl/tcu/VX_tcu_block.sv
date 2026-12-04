@@ -18,7 +18,10 @@
 // (VX_tcu_shared), behind the async WGMMA front end (VX_tcu_ctl).
 module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
-    parameter `STRING BLOCK_STR   = ""
+    parameter `STRING BLOCK_STR   = "",
+    // with TCU_ASYNC: buffer the input in the block's own FIFO (the lane
+    // dispatch in front passes ops straight through)
+    parameter         IN_FIFO     = 0
 ) (
     `SCOPE_IO_DECL
 
@@ -74,6 +77,78 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     ) mma_result_if();
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
+    VX_execute_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) in_execute_if();
+
+    if (IN_FIFO != 0) begin : g_in_fifo
+        // The block's input FIFO, TCU_ASYNC_IQDEPTH entries. An entry keeps the
+        // low 32 bits of each operand lane, all the TCU reads, and rs1's lane 0
+        // whole: TCU_LD's address.
+        localparam NUM_LANES = `VX_CFG_NUM_TCU_LANES;
+        localparam OPD_BITS  = NUM_LANES * `VX_CFG_XLEN;
+        localparam HDR_BITS  = execute_data_bits(NUM_LANES) - 3 * OPD_BITS;
+        localparam LANE32_BITS = NUM_LANES * 32;
+        localparam RS1_HI_BITS = `UP(`VX_CFG_XLEN - 32);
+        localparam IQ_DATAW  = HDR_BITS + 3 * LANE32_BITS + RS1_HI_BITS;
+        `STATIC_ASSERT (`IS_POW2(TCU_ASYNC_IQDEPTH), ("TCU_ASYNC_IQDEPTH must be a power of 2"))
+
+        wire [HDR_BITS-1:0] iq_hdr_in = execute_if.data[execute_data_bits(NUM_LANES)-1 -: HDR_BITS];
+        wire [2:0][NUM_LANES-1:0][31:0] iq_opd_in;
+        wire [RS1_HI_BITS-1:0] iq_rs1_hi_in;
+        for (genvar l = 0; l < NUM_LANES; ++l) begin : g_iq_in
+            assign iq_opd_in[0][l] = execute_if.data.rs1_data[l][31:0];
+            assign iq_opd_in[1][l] = execute_if.data.rs2_data[l][31:0];
+            assign iq_opd_in[2][l] = execute_if.data.rs3_data[l][31:0];
+        end
+`ifdef VX_CFG_XLEN_64
+        assign iq_rs1_hi_in = execute_if.data.rs1_data[0][`VX_CFG_XLEN-1:32];
+`else
+        assign iq_rs1_hi_in = '0;
+`endif
+
+        wire [HDR_BITS-1:0] iq_hdr_out;
+        wire [2:0][NUM_LANES-1:0][31:0] iq_opd_out;
+        wire [RS1_HI_BITS-1:0] iq_rs1_hi_out;
+
+        VX_elastic_buffer #(
+            .DATAW   (IQ_DATAW),
+            .SIZE    (TCU_ASYNC_IQDEPTH),
+            .OUT_REG (1)
+        ) iq (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (execute_if.valid),
+            .ready_in  (execute_if.ready),
+            .data_in   ({iq_hdr_in, iq_opd_in, iq_rs1_hi_in}),
+            .data_out  ({iq_hdr_out, iq_opd_out, iq_rs1_hi_out}),
+            .valid_out (in_execute_if.valid),
+            .ready_out (in_execute_if.ready)
+        );
+
+        assign in_execute_if.data[execute_data_bits(NUM_LANES)-1 -: HDR_BITS] = iq_hdr_out;
+        for (genvar l = 0; l < NUM_LANES; ++l) begin : g_iq_out
+        `ifdef VX_CFG_XLEN_64
+            if (l == 0) begin : g_rs1_whole
+                assign in_execute_if.data.rs1_data[l] = {iq_rs1_hi_out, iq_opd_out[0][l]};
+            end else begin : g_rs1_low
+                assign in_execute_if.data.rs1_data[l] = `VX_CFG_XLEN'(iq_opd_out[0][l]);
+            end
+        `else
+            assign in_execute_if.data.rs1_data[l] = iq_opd_out[0][l];
+        `endif
+            assign in_execute_if.data.rs2_data[l] = `VX_CFG_XLEN'(iq_opd_out[1][l]);
+            assign in_execute_if.data.rs3_data[l] = `VX_CFG_XLEN'(iq_opd_out[2][l]);
+        end
+`ifndef VX_CFG_XLEN_64
+        `UNUSED_VAR (iq_rs1_hi_out)
+`endif
+    end else begin : g_no_in_fifo
+        assign in_execute_if.valid = execute_if.valid;
+        assign in_execute_if.data  = execute_if.data;
+        assign execute_if.ready    = in_execute_if.ready;
+    end
+
     VX_tcu_ctl #(
         .INSTANCE_ID (`SFORMATF(("%s-ctl%s", INSTANCE_ID, BLOCK_STR)))
     ) tcu_ctl (
@@ -81,7 +156,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .reset          (reset),
         .block_idx      (block_idx),
         .turn           (turn),
-        .execute_in_if  (execute_if),
+        .execute_in_if  (in_execute_if),
         .execute_out_if (mma_execute_if),
         .result_in_if   (mma_result_if),
         .result_out_if  (result_if),
@@ -91,6 +166,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .unlock_wid     (unlock_wid)
     );
 `else
+    `UNUSED_PARAM (IN_FIFO)
     assign mma_execute_if.valid = execute_if.valid;
     assign mma_execute_if.data  = execute_if.data;
     assign execute_if.ready     = mma_execute_if.ready;
@@ -185,19 +261,19 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // The tile buffers and the turn gate see the control ops at the block
-    // input and every other op as it enters the block, each pair half
-    // (VX_tcu_ctl) on its own, under its async op type.
-    wire in_is_ctl = (execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_COMMIT))
-                  || (execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_WAIT))
-                  || (execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_ARRIVE));
-    assign exec_if.valid = in_is_ctl ? execute_if.valid : mma_execute_if.valid;
-    assign exec_if.ready = in_is_ctl ? execute_if.ready : mma_execute_if.ready;
+    // The tile buffers and the turn gate see the control ops as they leave
+    // the input FIFO and every other op as VX_tcu_ctl passes it on, each pair
+    // half on its own, under its async op type.
+    wire in_is_ctl = (in_execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_COMMIT))
+                  || (in_execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_WAIT))
+                  || (in_execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_ARRIVE));
+    assign exec_if.valid = in_is_ctl ? in_execute_if.valid : mma_execute_if.valid;
+    assign exec_if.ready = in_is_ctl ? in_execute_if.ready : mma_execute_if.ready;
     always_comb begin
         exec_if.data = mma_execute_if.data;
-        exec_if.data.op_type = execute_if.data.op_type;
+        exec_if.data.op_type = in_execute_if.data.op_type;
         if (in_is_ctl) begin
-            exec_if.data = execute_if.data;
+            exec_if.data = in_execute_if.data;
         end
     end
 `else
