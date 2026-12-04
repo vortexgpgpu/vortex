@@ -207,12 +207,18 @@ uint32_t normalize(uint64_t mag, int32_t exp, bool neg, bool zsign) {
   uint32_t sig = uint32_t(norm >> 16);
   uint32_t rnd = uint32_t(norm >> 15) & 1;
   int32_t bexp = lead - int32_t(FRAC) + exp + 127;
+  uint32_t sgn = uint32_t(neg) << 31;
+  // Results within two binades below the normal range (the reciprocal of a
+  // large finite value) become subnormals; a rounding carry yields 2^-126.
+  if (bexp == 0 || bexp == -1) {
+    uint32_t s25 = ((sig << 1) | rnd) >> (1 - bexp);
+    return sgn | ((s25 >> 1) + (s25 & 1));
+  }
   sig += rnd;
   if (sig >> 24) {
     sig >>= 1;
     bexp += 1;
   }
-  uint32_t sgn = uint32_t(neg) << 31;
   if (bexp >= 255) {
     return sgn | POS_INF;
   }

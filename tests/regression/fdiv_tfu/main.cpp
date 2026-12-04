@@ -17,9 +17,11 @@
      exit(-1);                                                  \
    } while (false)
 
-// FDIV/FSQRT run as TFU micro-ops and are not correctly rounded. These are the
-// bounds the sequences meet for normal inputs whose results stay normal.
-static const double kMaxUlp[OP_COUNT] = {2.0, 3.0, 2.0, 0.0, 2.0, 2.0, 2.0};
+// FDIV/FSQRT run as TFU micro-ops and are not correctly rounded. kMaxUlp holds
+// for inputs and results in [2^-126, 2^126]; kMaxUlpExt holds elsewhere in the
+// domain in_domain() describes.
+static const double kMaxUlp[OP_COUNT]    = {2.0, 3.0, 2.0, 0.0, 2.0, 2.0, 2.0};
+static const double kMaxUlpExt[OP_COUNT] = {4.5, 5.0, 4.5, 0.0, 4.5, 2.0, 2.0};
 
 static const char* kOpNames[OP_COUNT] = {
   "div", "div_rd_rs1", "div_rd_rs2", "div_self", "div_src_eq", "sqrt", "sqrt_self"
@@ -31,6 +33,13 @@ static const uint32_t kSpecials[][2] = {
   {0x7f800000, 0x7f800000}, {0x40400000, 0x7f800000}, {0x7f800000, 0x40400000},
   {0x00000000, 0x40400000}, {0x7fc00000, 0x3f800000}, {0x3f800000, 0x7fc00000},
   {0xbf800000, 0x3f800000}, {0x80000000, 0x3f800000},
+};
+
+// (a, b) pairs at the ends of the range: large divisors, subnormal operands
+static const uint32_t kEdges[][2] = {
+  {0x7e967699, 0x7e967699}, {0x7ee1b1e6, 0x41200000}, {0x40400000, 0x7ee1b1e6},
+  {0x7f7fffff, 0x7f7fffff}, {0x00000400, 0x3f800000}, {0x00800000, 0x00000400},
+  {0x00000001, 0x3f800000}, {0x007fffff, 0x00400000}, {0x00200000, 0x7f000000},
 };
 
 const char* kernel_file = "kernel.vxbin";
@@ -103,6 +112,7 @@ static double reference(int op, float a, float b) {
 
 static double ulp_error(float got, double exact) {
   if (std::isnan(exact)) return std::isnan(got) ? 0 : INFINITY;
+  if (std::isnan(got)) return INFINITY;
   if (std::isinf(exact) || std::isinf(got) || exact == 0) {
     return (got == (float)exact && std::signbit(got) == std::signbit(exact)) ? 0 : INFINITY;
   }
@@ -117,18 +127,51 @@ static float gen_normal(std::mt19937& rng, int exp_range) {
   return as_float((sign(rng) << 31) | (uint32_t(ex(rng)) << 23) | man(rng));
 }
 
+// any nonzero finite value, subnormals included
+static float gen_finite(std::mt19937& rng) {
+  std::uniform_int_distribution<uint32_t> bits(1, 0x7f7fffff), sign(0, 1);
+  return as_float((sign(rng) << 31) | bits(rng));
+}
+
+// Where the sequences give a finite approximation. The TFU flushes subnormal
+// inputs, so each reciprocal, rsqrt or lg2 input must be normal: the divisor,
+// rs1 for x/x and sqrt, and for rd == rs1 both rs1 and the intermediate b/a,
+// which is a rounded product, so it keeps a small margin above 2^-126.
+static bool in_domain(int op, float a, float b) {
+  const double lo = std::ldexp(1.0, -126), hi = std::ldexp(1.0, 128);
+  double aa = std::fabs((double)a), ab = std::fabs((double)b);
+  switch (op) {
+  case OP_DIV:
+  case OP_DIV_RD_RS2: return ab >= lo;
+  case OP_DIV_RD_RS1: return aa >= lo && ab / aa > lo * (1 + std::ldexp(1.0, -20)) && ab / aa < hi;
+  default:            return aa >= lo;
+  }
+}
+
+static bool in_core_range(double x) {
+  double m = std::fabs(x);
+  return m >= std::ldexp(1.0, -126) && m <= std::ldexp(1.0, 126);
+}
+
 static int run_op(int op, std::mt19937& rng, uint64_t a_addr, uint64_t b_addr, uint64_t dst_addr) {
   std::vector<float> h_a(num_points), h_b(num_points), h_dst(num_points);
-  uint32_t ns = std::min<uint32_t>(num_points, sizeof(kSpecials) / sizeof(kSpecials[0]));
+  const uint32_t ns = sizeof(kSpecials) / sizeof(kSpecials[0]);
+  const uint32_t ne = sizeof(kEdges) / sizeof(kEdges[0]);
   for (uint32_t i = 0; i < num_points; ++i) {
     if (i < ns) {
       h_a[i] = as_float(kSpecials[i][0]);
       h_b[i] = as_float(kSpecials[i][1]);
-    } else {
+    } else if (i < ns + ne) {
+      h_a[i] = as_float(kEdges[i - ns][0]);
+      h_b[i] = as_float(kEdges[i - ns][1]);
+    } else if (i % 2) {
       h_a[i] = gen_normal(rng, 60);
       h_b[i] = gen_normal(rng, 60);
-      if (is_sqrt(op)) h_a[i] = std::fabs(h_a[i]);
+    } else {
+      h_a[i] = gen_finite(rng);
+      h_b[i] = gen_finite(rng);
     }
+    if (is_sqrt(op) && i >= ns) h_a[i] = std::fabs(h_a[i]);
   }
 
   kernel_arg_t arg = {};
@@ -161,12 +204,22 @@ static int run_op(int op, std::mt19937& rng, uint64_t a_addr, uint64_t b_addr, u
   vx_event_release(read_ev);
   vx_event_release(launch_ev);
 
-  int errors = 0;
+  int errors = 0, skipped = 0;
   double max_err = 0;
   for (uint32_t i = 0; i < num_points; ++i) {
     double exact = reference(op, h_a[i], h_b[i]);
+    double bound = kMaxUlp[op];
+    if (i >= ns) {
+      if (!in_domain(op, h_a[i], h_b[i]) || std::isinf((float)exact)) {
+        ++skipped;
+        continue;
+      }
+      bool core = in_core_range(h_a[i]) && in_core_range(exact)
+               && (is_sqrt(op) || in_core_range(h_b[i]));
+      if (!core) bound = kMaxUlpExt[op];
+    }
     double err = ulp_error(h_dst[i], exact);
-    if (err > kMaxUlp[op]) {
+    if (err > bound) {
       if (errors < 20) {
         printf("*** error: %s[%u] a=%a b=%a: actual=%a (0x%08x) expected=%a (%.2f ulp)\n",
                kOpNames[op], i, h_a[i], h_b[i], h_dst[i], as_bits(h_dst[i]), exact, err);
@@ -176,7 +229,7 @@ static int run_op(int op, std::mt19937& rng, uint64_t a_addr, uint64_t b_addr, u
       max_err = err;
     }
   }
-  printf("%s: max %.2f ulp, %d errors\n", kOpNames[op], max_err, errors);
+  printf("%s: max %.2f ulp, %d errors, %d outside the domain\n", kOpNames[op], max_err, errors, skipped);
   return errors;
 }
 

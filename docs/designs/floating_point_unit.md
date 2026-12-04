@@ -339,6 +339,25 @@ into micro-ops on the TFU (reciprocal, reciprocal square root) and ordinary
 FPU operations (`FMUL`, `F2F`, `FSGNJX`, `FSUB`). No FPU backend has a divider
 or an iterator, so every FPU core is a fixed-latency pipeline.
 
+The results are approximations, not correctly rounded
+(`tests/regression/fdiv_tfu` checks these bounds):
+
+- **FDIV** is `rs1 * rcp(rs2)`: within 2 ulp, and 4.5 ulp when |rs2| > 2^126,
+  whose reciprocal is subnormal. The TFU treats a subnormal input as zero, as
+  under flush-to-zero, so a subnormal divisor gives ±inf or NaN. On FPGA
+  builds the FPU flushes subnormals too (§9.2), so the multiply also flushes
+  the reciprocal of a divisor above 2^126 and the quotient is 0.
+- **FDIV with rd == rs1** has no register left for the reciprocal of rs2 and
+  runs `rcp(rcp(rs1) * rs2)`: within 3 ulp, and 5 ulp outside [2^-126, 2^126].
+  It needs |rs1| ≥ 2^-126 and 2^-126 < |rs2 / rs1| < 2^128; otherwise the
+  result is 0 or ±inf.
+- **FSQRT** is `rcp(rsqrt(rs1))`: within 2 ulp; a subnormal operand gives 0.
+- **Flags** are those of the FPU micro-ops: no DZ and no NX, and a negative
+  or signaling-NaN operand gives NaN without NV.
+- **`.D`** runs each TFU step on the operand converted to single precision,
+  so its accuracy is the `.S` bound (relative error about 2^-22), for
+  operands and results within the single-precision range.
+
 The divider leaf unit stays for the ray-tracing unit:
 [`VX_fdiv_unit`](../../hw/rtl/fpu/VX_fdiv_unit.sv) selects the vendor
 operator or the soft core (§9.2), and
@@ -541,7 +560,9 @@ Approximate transcendentals (`rcp`, `rsqrt`, `ex2`, `lg2`, `sinpi`, `cospi`,
 The SFU's lanes are serialized onto `VX_CFG_NUM_TFU_LANES` datapath lanes
 (default one per 8 FMA lanes), so FPU and TFU instructions from different warps execute
 concurrently; it ignores `frm` and never writes `fflags`. `fdiv` and `fsqrt`
-also reach the TFU, through the expansion of §7.
+also reach the TFU, through the expansion of §7. Every function treats
+a subnormal input as zero. A result in the two binades below 2^-126, such as
+the reciprocal of a value above 2^126, is returned as a subnormal.
 
 ---
 
