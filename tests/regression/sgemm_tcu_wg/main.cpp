@@ -715,6 +715,10 @@ int main(int argc, char *argv[]) {
 #else
   uint32_t b_smem = wg_cfg::tileK * per_warp_N;
 #endif
+#if B_RELAYOUT
+  // Odd K tiles stage B one bank row short of a B tile further on.
+  b_smem += b_smem - (uint32_t)(NT * (VX_CFG_XLEN / 8) / sizeof(itype_t));
+#endif
   uint32_t smem_size = (a_smem + b_smem) * sizeof(itype_t) + SMEM_PAD_BYTES;
   vx_event_h launch_ev = nullptr;
   {
@@ -759,6 +763,64 @@ int main(int argc, char *argv[]) {
       }
     }
   }
+#if B_RELAUNCH
+  static_assert(!std::is_same<vt::ITYPE, vt::int4>::value && !std::is_same<vt::ITYPE, vt::uint4>::value,
+                "B_RELAUNCH uploads B row-major");
+  {
+    // Second launch, same device session: new data, B one B row short of a B
+    // tile further on.
+    for (uint32_t i = 0; i < sizeA; ++i) {
+      h_A[i] = generate_A_value<vt::ITYPE>();
+    }
+    for (uint32_t i = 0; i < sizeB; ++i) {
+      h_B[i] = generate_B_value<vt::ITYPE>();
+    }
+    RT_CHECK(vx_enqueue_write(queue, A_buffer, 0, h_A.data(), sizeA * sizeof(itype_t), 0, nullptr, nullptr));
+    RT_CHECK(vx_enqueue_write(queue, B_buffer, 0, h_B.data(), sizeB * sizeof(itype_t), 0, nullptr, nullptr));
+    // One B row, in elements: one tcu block of NUM_THREADS 32-bit words, the
+    // unit the B buffer keys its slot on. The shifted tile must still start an
+    // LMEM bank row, as every block-major operand does, so the case needs a B
+    // row that is exactly one bank row.
+    const uint32_t b_row = VX_CFG_NUM_THREADS * 4 / sizeof(itype_t);
+    const uint32_t bank_row = VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8) / sizeof(itype_t);
+    if (bank_row != b_row || (b_smem % b_row) != 0 || b_smem < 2 * b_row) {
+      std::cout << "Error: B_RELAUNCH needs a B row of one LMEM bank row and a B tile of at least"
+                << " two whole B rows (B tile " << b_smem << ", B row " << b_row << ", bank row "
+                << bank_row << " elements)" << std::endl;
+      cleanup();
+      return -1;
+    }
+    kernel_arg.b_shift = b_smem - b_row;
+    vx_launch_info_t li = {};
+    li.struct_size  = sizeof(li);
+    li.kernel       = kernel;
+    li.args_host    = &kernel_arg;
+    li.args_size    = sizeof(kernel_arg);
+    li.ndim         = 2;
+    li.grid_dim[0]  = grid_dim[0];
+    li.grid_dim[1]  = grid_dim[1];
+    li.block_dim[0] = block_dim[0];
+    li.block_dim[1] = block_dim[1];
+    li.lmem_size    = smem_size + kernel_arg.b_shift * sizeof(itype_t);
+    vx_event_h relaunch_ev = nullptr;
+    RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &relaunch_ev));
+    vx_event_h reread_ev = nullptr;
+    RT_CHECK(vx_enqueue_read(queue, h_C.data(), C_buffer, 0, sizeC * sizeof(otype_t), 1, &relaunch_ev, &reread_ev));
+    RT_CHECK(vx_event_wait_value(reread_ev, 1, VX_TIMEOUT_INFINITE));
+    vx_event_release(reread_ev);
+    vx_event_release(relaunch_ev);
+
+    std::cout << "verify relaunch result" << std::endl;
+    std::vector<otype_t> h_ref(sizeC);
+    matmul_cpu(h_ref.data(), h_A.data(), h_B.data(), M, N, K);
+    for (uint32_t i = 0; i < h_ref.size(); ++i) {
+      if (!Comparator<vt::OTYPE>::compare(h_C[i], h_ref[i], i, errors)) {
+        ++errors;
+      }
+    }
+  }
+#endif
+
   // std::dec: an earlier dump leaves the stream in hex.
   std::cout << std::dec << "reference drift: max=" << g_max_ulp << " ULP, bound="
             << g_float_ulp << " ULP (K=" << K << ")" << std::endl;

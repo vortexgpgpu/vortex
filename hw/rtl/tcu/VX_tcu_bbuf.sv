@@ -56,6 +56,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input  wire                     req_valid,
     input  wire                     req_setup,
     input  wire                     req_is_first_uop,
+    input  wire                     req_is_last_uop,
     input  wire                     req_is_sparse,
     input  wire [3:0]               req_step_m,
     input  wire [3:0]               req_step_k,
@@ -210,7 +211,10 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic [3:0]                 slot_step_k_r;
     logic [3:0]                 slot_step_n_r;
     logic [NCTA_WIDTH-1:0]      slot_cta_id_r;
-    // K-major descriptors can point to storage rewritten between WGMMA instructions.
+    // A WGMMA's first uops may use the slot only after a fetch made for one of
+    // them: its B tile, in either layout, can be rewritten between WGMMAs and
+    // kernels. Set by that fetch and cleared by a last uop, so one refetch
+    // serves the first uops of all warps of the WGMMA, in whatever order they come.
     logic                       refetched_for_first_uop_r;
     // K-major multi-fetch counters (count up to TCU_TC_N requests / responses
     // per WGMMA uop, one per N-row of the (step_k, step_n) block).
@@ -234,13 +238,21 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BANK_ADDR_WIDTH-1:0] fetch_addr_a =
         req_is_sparse ? fetch_addr_a_sparse : fetch_addr_dense;
 
+    // The slot is reset only by reset and by a setup uop, so a block-major B row
+    // can outlive the WGMMA that fetched it, and the kernel launch too. A WGMMA's
+    // first uops refetch it, as for K-major below: a WGMMA never reads a B row an
+    // earlier WGMMA or kernel left in the slot. A block-major hit also needs a
+    // slot filled block-major: a K-major fill holds extracted rows under the
+    // same address key, not the bank row.
     wire bank_row_resident_dense =
-        slot_a_valid_r && !slot_is_sparse_r
+        slot_a_valid_r && !slot_is_sparse_r && !slot_row_major_r
+        && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_a_addr_r == fetch_addr_dense)
         && (slot_a_sub_half_r == dense_sub_half);
 
     wire bank_row_resident_sparse =
-        slot_a_valid_r && slot_is_sparse_r
+        slot_a_valid_r && slot_is_sparse_r && !slot_row_major_r
+        && (!req_is_first_uop || refetched_for_first_uop_r)
         && (slot_a_addr_r == fetch_addr_a_sparse)
         && (slot_a_sub_half_r == sp_sub_a)
         && (!SPARSE_TWO_SLOT || (slot_b_valid_r
@@ -402,7 +414,7 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
                 if (last_rsp && req_is_first_uop)
                     refetched_for_first_uop_r <= 1'b1;
-                else if (fire && !req_is_first_uop)
+                else if (fire && req_is_last_uop)
                     refetched_for_first_uop_r <= 1'b0;
 
                 // K-major req/rsp counters advance independently of FSM state

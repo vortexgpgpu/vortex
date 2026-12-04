@@ -833,6 +833,7 @@ public:
     uint32_t wid = 0;
     int32_t  cta = -1;
     bool     is_first_uop = false;
+    bool is_last_uop = false;
     bool     is_sparse = false;
     bool     a_is_smem = false;
     uint32_t step_m = 0;
@@ -907,6 +908,7 @@ public:
       req.wid          = wid;
       req.cta          = cta;
       req.is_first_uop = tpuArgs.is_first_uop;
+      req.is_last_uop = tpuArgs.is_last_uop;
       req.is_sparse    = is_sparse;
       req.a_is_smem    = tpuArgs.is_a_smem;
       req.step_m       = tpuArgs.step_m;
@@ -925,8 +927,8 @@ public:
     if (rep >= 0) {
       auto& r = reqs.at(rep);
       bbuf_slot_t key = this->bbuf_key(r);
-      bool resident = bbuf_.valid && bbuf_.same_row(key)
-                   && (!key.kmajor || !r.is_first_uop || bbuf_.first_refetched);
+      // A WGMMA's first uops refetch its B row once, whatever the layout.
+      bool resident = bbuf_.valid && bbuf_.same_row(key) && (!r.is_first_uop || bbuf_.first_refetched);
       if (resident) {
         ++perf_stats_.tbuf_cache_hits;
       } else {
@@ -993,7 +995,7 @@ public:
       if (rep >= 0 && reqs.at(rep).is_first_uop) {
         bbuf_.first_refetched = true;
       }
-    } else if (rep >= 0 && bbuf_ready && !reqs.at(rep).is_first_uop) {
+    } else if (rep >= 0 && bbuf_ready && reqs.at(rep).is_last_uop) {
       bbuf_.first_refetched = false;
     }
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {

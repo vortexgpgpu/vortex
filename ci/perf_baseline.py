@@ -8,13 +8,20 @@ never writes them. See docs/designs/continuous_integration.md §3.4.
 The harness runs from a build tree, so the source root is resolved from the
 build tree's config.mk (VORTEX_HOME) — baselines are source data, not copied
 into build/, so an update lands directly on the golden a human then reviews.
+
+Every perf_gate run also writes what it measured, in the same format, to
+<build>/gate_results/perf/<category>.json (CANDIDATE_DIR). CI publishes that
+directory, and `perf_baseline.py merge <dir>` folds such a directory into the
+baselines, so recording a number never needs a second run.
 """
 
+import argparse
 import collections
 import hashlib
 import json
 import os
 import re
+import sys
 
 # Perf-regression tolerance: cycles must stay within +/-2% of baseline. The
 # upper bound is the regression gate; the lower bound is the ratchet — an
@@ -38,10 +45,12 @@ def _source_root():
 
 
 BASELINE_DIR = os.path.join(_source_root(), "ci", "baselines", "perf")
+# Relative to the build tree the harness runs in.
+CANDIDATE_DIR = os.path.join("gate_results", "perf")
 
 
-def _path(category):
-    return os.path.join(BASELINE_DIR, category + ".json")
+def _path(category, directory=None):
+    return os.path.join(directory or BASELINE_DIR, category + ".json")
 
 
 # The generated headers the drivers and the RTL compile against. They are a
@@ -132,20 +141,21 @@ def resolved_configs(case):
     return " ".join(parts)
 
 
-def load(category):
+def load(category, directory=None):
     try:
-        with open(_path(category)) as fh:
+        with open(_path(category, directory)) as fh:
             return json.load(fh)
     except OSError:
         return {}
 
 
-# --update-baselines accumulates here across the session; conftest flushes once.
-_pending = collections.defaultdict(dict)
+# Every run's measurements accumulate here across the session; conftest writes
+# them to CANDIDATE_DIR once, and also to the baselines under --update-baselines.
+_measured = collections.defaultdict(dict)
 
 
 def record(case, xlen, cycles, instrs):
-    entry = _pending[case.category].setdefault(case.id, {})
+    entry = _measured[case.category].setdefault(case.id, {})
     entry["app"], entry["args"] = case.app, case.args
     entry["driver"] = case.driver
     entry["configs"] = resolved_configs(case)
@@ -153,15 +163,62 @@ def record(case, xlen, cycles, instrs):
     entry[str(xlen)] = {"cycles": int(cycles), "instrs": int(instrs)}
 
 
-def flush():
-    """Merge pending records into the per-category files (preserving other xlens)."""
-    for category, entries in _pending.items():
-        merged = load(category)
+def _merge_into(directory, tables):
+    """Merge {category: {case id: entry}} into the per-category files of
+    `directory`, keeping the xlens an entry does not carry."""
+    for category, entries in tables.items():
+        merged = load(category, directory)
         for cid, entry in entries.items():
-            cur = merged.setdefault(cid, {})
-            cur.update(entry)  # entry carries this-run's xlen key + metadata
-        os.makedirs(BASELINE_DIR, exist_ok=True)
-        with open(_path(category), "w") as fh:
+            merged.setdefault(cid, {}).update(entry)
+        os.makedirs(directory, exist_ok=True)
+        with open(_path(category, directory), "w") as fh:
             json.dump(merged, fh, indent=2, sort_keys=True)
             fh.write("\n")
-    _pending.clear()
+
+
+def flush(update_baselines=False):
+    """Write this session's measurements as candidates, and into the baselines
+    when they are being updated."""
+    _merge_into(CANDIDATE_DIR, _measured)
+    if update_baselines:
+        _merge_into(BASELINE_DIR, _measured)
+    _measured.clear()
+
+
+def merge(candidate_dir, case_ids=None):
+    """Fold a candidate directory (a run's gate_results/perf) into the
+    baselines; with case_ids, only those cases. Returns the ids merged."""
+    tables, done = {}, []
+    for name in sorted(os.listdir(candidate_dir)):
+        if not name.endswith(".json"):
+            continue
+        with open(os.path.join(candidate_dir, name)) as fh:
+            entries = json.load(fh)
+        keep = {cid: e for cid, e in entries.items()
+                if case_ids is None or cid in case_ids}
+        if keep:
+            tables[name[:-len(".json")]] = keep
+            done += sorted(keep)
+    _merge_into(BASELINE_DIR, tables)
+    return done
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="perf_gate baselines")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    m = sub.add_parser("merge", help="fold a run's measured values (its "
+                       "gate_results/perf directory) into ci/baselines/perf")
+    m.add_argument("candidates", help="directory of <category>.json files")
+    m.add_argument("cases", nargs="*", help="only these case ids (default: all)")
+    args = p.parse_args(argv)
+    done = merge(args.candidates, set(args.cases) if args.cases else None)
+    missing = sorted(set(args.cases) - set(done))
+    for cid in done:
+        print("merged", cid)
+    for cid in missing:
+        print("not in the candidates:", cid, file=sys.stderr)
+    return 1 if missing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

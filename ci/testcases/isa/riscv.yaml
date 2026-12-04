@@ -114,3 +114,11 @@ tests:
   - simx
   - rtlsim
   app: trap_illegal
+# ECALL and EBREAK traps with C on: EBREAK assembles to the 2-byte C.EBREAK,
+# whose mepc the handler must step past by 2.
+- id: trap-rvc
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap

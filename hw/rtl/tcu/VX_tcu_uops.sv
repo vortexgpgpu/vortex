@@ -126,6 +126,13 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     localparam WG_UOPS_SP_NR32 = WG_MN_NR32 * TCU_WG_K_STEPS_SP;
 `endif
 
+    // VX_tcu_bbuf sets its first-uop refetch flag on a first compute uop and
+    // clears it on a last one, so a WGMMA is never a single compute uop.
+    `STATIC_ASSERT (WG_UOPS_NR8 > 1, ("a dense WGMMA must have more than one compute uop"))
+`ifdef VX_CFG_TCU_SPARSE_ENABLE
+    `STATIC_ASSERT (WG_UOPS_SP_NR8 > 1, ("a sparse WGMMA must have more than one compute uop"))
+`endif
+
     // Mux uop count based on cd_nregs: 0→8, 1→16, 2→32
     reg [UOP_CTR_W-1:0] wg_uop_cnt;
     reg [UOP_CTR_W-1:0] wg_compute_uop_cnt;

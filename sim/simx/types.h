@@ -396,10 +396,15 @@ inline std::ostream &operator<<(std::ostream &os, const MdvType& type) {
 
 ///////////////////////////////////////////////////////////////////////////////
 
+// AMO_CMP and AMO_HI are the companion uops of a register-pair atomic on a
+// 32-bit hart: AMO_CMP stages the rd pair (the compare-and-swap comparand),
+// AMO_HI retires the upper half of the old value into rd+1.
 enum class LsuType {
   LOAD,
   STORE,
-  FENCE
+  FENCE,
+  AMO_CMP,
+  AMO_HI
 };
 
 // With 64-bit FP registers a wide FP load (vx_flw.d/.q) is one LSU
@@ -425,6 +430,8 @@ inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {
   case LsuType::LOAD:   os << "LOAD"; break;
   case LsuType::STORE:  os << "STORE"; break;
   case LsuType::FENCE:  os << "FENCE"; break;
+  case LsuType::AMO_CMP: os << "AMO_CMP"; break;
+  case LsuType::AMO_HI: os << "AMO_HI"; break;
   default:
     assert(false);
   }

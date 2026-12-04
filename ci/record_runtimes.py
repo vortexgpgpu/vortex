@@ -14,7 +14,10 @@ that cell's history.
 
   ci/record_runtimes.py --run 37241939097 [--repo vortexgpgpu/vortex]
 
-Needs an authenticated `gh` CLI.
+Needs an authenticated `gh` CLI. Inside CI, a master run records its own times
+from the junit files it downloaded, with no API call:
+
+  ci/record_runtimes.py --junit-dir junit --run $GITHUB_RUN_ID --sha $GITHUB_SHA
 """
 
 import argparse
@@ -51,27 +54,64 @@ def artifacts(repo, run):
         page += 1
 
 
+def xml_times(xml):
+    """{case id: seconds} from one junit report."""
+    times = {}
+    for case in ET.fromstring(xml).iter("testcase"):
+        m = CASE_RE.match(case.get("name", ""))
+        if m and case.find("skipped") is None:
+            times[m.group(1)] = round(float(case.get("time", 0)))
+    return times
+
+
 def case_times(blob):
     """{case id: seconds} from one junit artifact zip."""
     times = {}
     with zipfile.ZipFile(io.BytesIO(blob)) as zf:
         for name in zf.namelist():
-            if not name.endswith(".xml"):
-                continue
-            for case in ET.fromstring(zf.read(name)).iter("testcase"):
-                m = CASE_RE.match(case.get("name", ""))
-                if m and case.find("skipped") is None:
-                    times[m.group(1)] = round(float(case.get("time", 0)))
+            if name.endswith(".xml"):
+                times.update(xml_times(zf.read(name)))
     return times
+
+
+def run_times(repo, run):
+    """[(xlen, {case id: seconds})] from a run's junit artifacts, by API."""
+    found = []
+    for art in artifacts(repo, run):
+        m = ARTIFACT_RE.match(art["name"])
+        if not m or art.get("expired"):
+            continue
+        blob = gh_api("repos/{}/actions/artifacts/{}/zip".format(repo, art["id"]),
+                      raw=True)
+        found.append((m.group(1), case_times(blob)))
+    return found
+
+
+def dir_times(directory):
+    """[(xlen, {case id: seconds})] from junit-<cell>.xml files on disk."""
+    found = []
+    for name in sorted(os.listdir(directory)):
+        m = ARTIFACT_RE.match(name[:-len(".xml")]) if name.endswith(".xml") else None
+        if m:
+            with open(os.path.join(directory, name), "rb") as fh:
+                found.append((m.group(1), xml_times(fh.read())))
+    return found
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--run", required=True, help="GitHub Actions run id of a CI run")
     p.add_argument("--repo", default="vortexgpgpu/vortex")
+    p.add_argument("--junit-dir", help="read the run's junit-<cell>.xml files "
+                   "from this directory instead of downloading them")
+    p.add_argument("--sha", help="the run's commit (with --junit-dir)")
     args = p.parse_args()
 
-    run = gh_api("repos/{}/actions/runs/{}".format(args.repo, args.run))
+    if args.junit_dir:
+        sha, found = args.sha or "", dir_times(args.junit_dir)
+    else:
+        sha = gh_api("repos/{}/actions/runs/{}".format(args.repo, args.run))["head_sha"]
+        found = run_times(args.repo, args.run)
     try:
         with open(tc.RUNTIMES_FILE) as fh:
             table = json.load(fh)
@@ -79,22 +119,15 @@ def main():
         table = {}
 
     updated = 0
-    for art in artifacts(args.repo, args.run):
-        m = ARTIFACT_RE.match(art["name"])
-        if not m or art.get("expired"):
-            continue
-        blob = gh_api("repos/{}/actions/artifacts/{}/zip".format(args.repo, art["id"]),
-                      raw=True)
-        times = case_times(blob)
-        table.setdefault(m.group(1), {}).update(times)
+    for xlen, times in found:
+        table.setdefault(xlen, {}).update(times)
         updated += len(times)
 
-    table["source"] = {"run": int(args.run), "sha": run["head_sha"]}
+    table["source"] = {"run": int(args.run), "sha": sha}
     with open(tc.RUNTIMES_FILE, "w") as fh:
         json.dump(table, fh, indent=1, sort_keys=True)
         fh.write("\n")
-    print("recorded {} case times from run {} ({})".format(
-        updated, args.run, run["head_sha"][:9]))
+    print("recorded {} case times from run {} ({})".format(updated, args.run, sha[:9]))
     return 0
 
 

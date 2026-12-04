@@ -274,10 +274,27 @@ package VX_gpu_pkg;
     // word already carries the swap value, so the comparand travels here. It
     // must reach wherever the read-modify-write commits, which is the local
     // bank for shared memory and the last-level bank for global memory.
+    // A 64-bit atomic on a 32-bit hart (AMO64) carries its operand on two
+    // adjacent lanes, low word first, that the dcache coalescer fuses into one
+    // 8-byte request and the local memory serves as one; amo_wide marks both
+    // lanes. Its comparand is 64 bits, so the sideband widens with it.
+`ifdef VX_CFG_EXT_AMO64_ENABLE
+    localparam AMO_CMP_BITS = 64;
+    `PACKAGE_ASSERT(`VX_CFG_XLEN == 32)
+    `PACKAGE_ASSERT(`VX_CFG_EXT_A_ENABLED != 0)
+    // The LSU tells a pair atomic by its 8-byte operation type, which on a
+    // 32-bit hart an FLD would otherwise share.
+    `PACKAGE_ASSERT(`VX_CFG_FLEN == 32)
+`else
+    localparam AMO_CMP_BITS = `VX_CFG_XLEN;
+`endif
     typedef struct packed {
         logic [HART_ID_WIDTH-1:0]   hart_id;
     `ifdef VX_CFG_EXT_ZACAS_ENABLE
-        logic [`VX_CFG_XLEN-1:0]     amo_cmp;
+        logic [AMO_CMP_BITS-1:0]     amo_cmp;
+    `endif
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        logic                        amo_wide;
     `endif
         logic                        amo_unsigned;
         amo_op_e                     amo_op;
@@ -1509,8 +1526,13 @@ package VX_gpu_pkg;
     // (the expander clears it), so the LSU stays a general-purpose unit.
     // Spends two of the struct's spare padding bits -- INST_ARGS_BITS is
     // unchanged (the PACKAGE_ASSERT below proves it).
+    // amo_pair marks the companion uops of a register-pair atomic (AMO64,
+    // VX_uop_amo): with is_store, the comparand stage (rd/rd+1 ride rs2/rs3
+    // and are held for the atomic); without, the high-half uop that reserves
+    // rd+1 and retires with the atomic's response. Neither sends a memory
+    // request. It spends the struct's last spare bit.
     typedef struct packed {
-        logic [(INST_ARGS_BITS-1-1-12-2-1-1-$bits(amo_op_e)-2-2)-1:0] __padding;
+        logic                       amo_pair;
         logic [1:0]                 export_mask;
         logic                       amo_valid;
         logic                       amo_unsigned;
@@ -2072,13 +2094,13 @@ package VX_gpu_pkg;
         logic                                                       eop;
     } lsu_rsp_data_t;
 
-    // DXA lmem tag and attr widths for DMA arb.
+    // DXA lmem tag and attr widths on the LMEM DMA row-write port.
     localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + 1);
     localparam DXA_LMEM_ENGINE_TAG_W = UUID_WIDTH + 1;
     localparam DXA_LMEM_TAG_W = DXA_LMEM_ENGINE_TAG_W + NC_BITS;
     localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
 
-    // TCU lmem tag and attr widths for DMA arb.
+    // TCU lmem tag and attr widths on the LMEM DMA row-read port.
     // Masters into the TCU LMEM port: BLOCK_SIZE abufs + 1 shared bbuf.
     // (Sparse metadata does not fetch from LMEM — it preloads into the
     // VX_tcu_sp_meta SRAM via TCU_LD ahead of the MMA dispatch.)
@@ -2093,11 +2115,8 @@ package VX_gpu_pkg;
     localparam LMEM_DMA_DATA_SIZE  = `VX_CFG_LMEM_NUM_BANKS * LSU_MEM_WORD_SIZE;
     localparam LMEM_DMA_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(`VX_CFG_LMEM_NUM_BANKS * LSU_MEM_WORD_SIZE);
     localparam LMEM_DMA_ATTR_W     = `MAX(DXA_LMEM_ATTR_W, TCU_LMEM_ATTR_W);
-    localparam LMEM_DMA_DXA_IDX    = 0;
-    localparam LMEM_DMA_TCU_IDX    = LMEM_DMA_DXA_IDX + `VX_CFG_EXT_DXA_ENABLED;
-    localparam LMEM_DMA_INPUTS     = `VX_CFG_EXT_DXA_ENABLED + `VX_CFG_TCU_WGMMA_ENABLED;
-    localparam LMEM_DMA_IN_TAG_MAX = `MAX(DXA_LMEM_OUT_TAG_W, TCU_LMEM_TAG_W);
-    localparam LMEM_DMA_TAG_WIDTH  = LMEM_DMA_IN_TAG_MAX + arb_sel_bits(LMEM_DMA_INPUTS, 1);
+    localparam LMEM_DMA_WR_TAG_W   = DXA_LMEM_OUT_TAG_W;  // DXA row writes
+    localparam LMEM_DMA_RD_TAG_W   = TCU_LMEM_TAG_W;      // TCU row reads
 
     // Alignment of every CTA's LMEM slot, and so of its LMEM base. A DMA agent
     // moves whole bank rows: a block-major WGMMA operand must start one, and

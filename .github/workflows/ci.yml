@@ -29,6 +29,12 @@ on:
 # builds and its config-invariant objects (Verilator runtime, host driver) into
 # cache hits.
 
+# A new push supersedes the run of the previous one on the same pull request or
+# branch. The default branch keys each run by its commit, so none is cancelled.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.sha || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # ---------------------------------------------------------------------------
   # plan — read the test cases and emit the (category x driver x xlen) matrix
@@ -44,6 +50,7 @@ jobs:
       run: ${{ steps.q.outputs.run }}
       profile: ${{ steps.q.outputs.profile }}
       toolchain: ${{ steps.vers.outputs.toolchain }}
+      runtimes: ${{ steps.runtimes.outputs.cache-matched-key }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,6 +99,17 @@ jobs:
           key: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-lite
           restore-keys: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-
           lookup-only: true
+      # The per-case times the shards are balanced on, as the newest master
+      # run recorded them (the runtimes job below); the committed table until
+      # one has. Every shard restores the same entry, so plan and pytest --shard
+      # split a cell identically.
+      - name: Restore the recorded runtimes
+        id: runtimes
+        uses: actions/cache/restore@v4
+        with:
+          path: ci/runtimes.json
+          key: runtimes-${{ github.run_id }}
+          restore-keys: runtimes-
       - name: Plan matrix
         id: q
         env:
@@ -338,6 +356,16 @@ jobs:
         with:
           name: build-${{ matrix.xlen }}
           path: build${{ matrix.xlen }}
+      - name: Restore the runtimes the plan used
+        if: matrix.shards && needs.plan.outputs.runtimes
+        uses: actions/cache/restore@v4
+        with:
+          path: ci/runtimes.json
+          key: ${{ needs.plan.outputs.runtimes }}
+          fail-on-cache-miss: true
+      - name: Use them in the build tree
+        if: matrix.shards && needs.plan.outputs.runtimes
+        run: cp ci/runtimes.json build${{ matrix.xlen }}/ci/runtimes.json
       - name: Per-category deps
         run: |
           case "${{ matrix.category }}" in
@@ -431,6 +459,20 @@ jobs:
         with:
           name: junit-${{ env.CELL }}
           path: junit-*.xml
+      # What the gate cases measured: every verdict in the job summary, and the
+      # values in the baseline format (gate_results/perf), which
+      # `ci/perf_baseline.py merge` folds into ci/baselines/perf.
+      - name: Summarize the gate verdicts
+        if: always()
+        run: |
+          f=build${{ matrix.xlen }}/gate_results/summary.md
+          if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-results-${{ env.CELL }}
+          path: build${{ matrix.xlen }}/gate_results
+          if-no-files-found: ignore
       # The gate's verdicts in the job summary, and per build the evidence a
       # verdict names: the diff against the merge base, the area by unit, the
       # calibrated risk, the deepest paths.
@@ -485,6 +527,37 @@ jobs:
         with:
           path: .beacon_ref
           key: beacon-ref-${{ steps.mb.outputs.base }}-${{ steps.mb.outputs.flow }}-${{ steps.refsave.outputs.id }}
+
+  # ---------------------------------------------------------------------------
+  # runtimes — a default-branch push records the case times its cells measured,
+  # for the next plan to balance shards on. Cases the run did not report keep
+  # their time.
+  # ---------------------------------------------------------------------------
+  runtimes:
+    needs: [tests]
+    # A push measures the smoke cells and the weekly full run the gate cells;
+    # each run's times are merged into the newest recorded table.
+    if: always() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: ci/runtimes.json
+          key: runtimes-${{ github.run_id }}
+          restore-keys: runtimes-
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: junit-*
+          path: junit
+          merge-multiple: true
+      - run: pip install --quiet pyyaml
+      - name: Record
+        run: python3 ci/record_runtimes.py --junit-dir junit --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+      - uses: actions/cache/save@v4
+        with:
+          path: ci/runtimes.json
+          key: runtimes-${{ github.run_id }}
 
   complete:
     runs-on: ubuntu-22.04

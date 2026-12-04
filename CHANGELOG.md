@@ -66,6 +66,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Shallower TFU datapath, same results and latency.** The ex2 and sin/cos range reduction share one shift whose amount is
+  bits of the exponent, the ex2 negation's +1 and the sin/cos ±1 test move to the stage after, and the lg2 result and its
+  negation are summed in parallel instead of a negate after the sum. Results stay bit-identical to `sw/common/tfu.cpp` and the
+  pipeline stays 7 stages. Beacon: the `tfu` DUT drops from 24 to 13 logic levels, and a 16-warp, 8-thread core with the TFU
+  from 23 to 15 (the TFU no longer sets its depth); the ASIC estimate of `tfu` rises from 913 to 1239 MHz with 7% fewer cells.
 - **Machine-mode trap CSRs.** `mtvec` is one per core, held by the core scheduler and shared by every warp; `mcause` holds the
   4-bit exception codes the core raises; `mtval` reads as zero. `mstatus` (its `MIE`, `MPIE` and `FS` fields), `mepc` and `mcause`
   stay per warp. Per-warp trap state drops from 160 to at most 39 bits at XLEN 32.

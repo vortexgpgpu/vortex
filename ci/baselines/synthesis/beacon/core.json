@@ -281,27 +281,27 @@
         "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[9]"
       ],
       "dsp": 0,
-      "endpoints": 17366,
+      "endpoints": 17390,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 14361,
+      "ff": 14407,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 18880,
+      "lut": 18761,
       "lutram": 726,
       "max_levels": 9,
-      "pred_fmax_mhz": 324.3,
+      "pred_fmax_mhz": 326.2,
       "risk_endpoints": 0,
       "tied_bits": 17,
       "tied_ports": [
         {
           "bits": 17,
-          "port": "dma_req_buf.data_in",
-          "width": 607
+          "port": "dma_rd_buf.data_in",
+          "width": 31
         }
       ],
       "units": {

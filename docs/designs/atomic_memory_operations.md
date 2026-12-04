@@ -86,7 +86,8 @@ so the operation field stays four bits wide.
 is the `funct5` bits and is otherwise unused — so the comparand reaches the
 LSU as `rs3_data` with no new operand path.
 
-A misaligned atomic (`.W` not on 4 bytes, `.D` not on 8) is never split: it
+A misaligned atomic (`.W` not on 4 bytes, `.D`, native or register pair, not
+on 8) is never split: it
 raises the RISC-V address-misaligned exception, load (`mcause` 4) for `LR`,
 store/AMO (6) for every other atomic, with `mepc` the atomic. `mtval` stays
 read-only zero. The trap is precise: no instruction after the atomic runs
@@ -107,6 +108,62 @@ before the handler, and the handler may return to `mepc + 4`.
 
 The stall costs an atomic a branch's fetch bubble.
 
+**Refused encodings trap.** An encoding the build does not implement raises
+the illegal-instruction trap (`mcause` 2, through the same ALU trap path as
+`ECALL`): a `funct5` with no operation, `AMOCAS` without Zacas, a `funct3`
+other than `.W`/`.D`, and on a 32-bit hart every `.D` atomic unless AMO64 is
+built in. Under AMO64, `LR.D`/`SC.D` and a `.D` atomic naming an odd `rd` or
+`rs2` still trap. A 32-bit hart also refuses the RV64 load and store encodings
+(`LD`, `LWU`, `SD`, and `FLD`/`FSD` when `FLEN` is 32), so on it an LSU op of
+64-bit width is only ever a register-pair atomic.
+
+### 2.1 64-bit atomics on a 32-bit hart (AMO64)
+
+With `VX_CFG_EXT_AMO64_ENABLE` a 32-bit hart runs the `.D` read-modify-write
+atomics and `AMOCAS.D` on even-aligned register pairs — the pairing Zacas
+defines for `amocas.d` on RV32: `rs2`/`rs2+1` is the operand (low word in the
+even register), `rd`/`rd+1` receives the old value and, for compare-and-swap,
+carries the comparand in. `x0` as a pair base names `x0` for both halves.
+
+Five registers in and two out exceed one instruction's three source slots and
+one destination, so the atomic expander
+([`VX_uop_amo.sv`](../../hw/rtl/core/VX_uop_amo.sv), SimX `LsuUopGen`) makes
+its atomic a burst of three uops:
+
+    check [release fence] CMP AMO HI [acquire fence]
+
+| uop | reads | writes | does |
+|---|---|---|---|
+| CMP | `rd`, `rd+1` | — | the LSU stages the 64-bit comparand (used by `AMOCAS.D`); retires like a store |
+| AMO | `rs1`, `rs2`, `rs2+1` | `rd` | the atomic; retires the old low word |
+| HI | — | `rd+1` | reserves `rd+1`; the LSU drops it and retires the old high word into `rd+1` from the AMO's response |
+
+CMP leads every pair atomic, not only compare-and-swap: AMO's own register
+check covers `rd` alone, and an older still-pending write of `rd+1` (a load
+that missed) would otherwise land after HI's reservation, clobbering the high
+word and leaving `rd+1` reserved forever. Reading `rd+1` in CMP orders the burst
+behind it.
+
+The burst holds the issue slot's lock (`fu_lock` on CMP, `fu_unlock` on HI).
+The LSU keeps one staging entry per (issue slot within the block, operand
+collector, packet): a warp's uops leave its collector in order and the lock
+keeps another warp of the slot from issuing inside the burst, so the entry
+cannot be overwritten in between. The entry holds the staged comparand and
+whether the AMO's packet faulted: a misaligned pair atomic is checked and
+dropped like a word atomic, and its HI uop, which otherwise only waits for the
+AMO's response, retires writing nothing exactly for the packets the AMO
+dropped. Packets ahead of the misaligned one went to memory, and their lanes
+get both old words.
+
+HI reserves `rd+1` when it issues, behind the AMO, so the AMO's last high-word
+response can reach the LSU first. `rd+1` is released by whichever of the two
+arrives last. If HI arrives first, it marks the AMO's packet slot (recorded in
+the staging entry) and the response retires as usual. If the response arrives
+first, it writes `rd+1` without ending the instruction and marks the staging
+entry; HI then retires writing nothing, which releases `rd+1`. The memory
+response path never waits on HI. AMO64 needs FLEN 32: the LSU recognizes a
+pair atomic by its 8-byte operation type, which an `FLD` would otherwise share.
+
 ---
 
 ## 3. The LSU sideband
@@ -118,7 +175,8 @@ per lane into the lane's memory attribute
 | field | width | meaning |
 |---|---|---|
 | `hart_id` | `NC_BITS + NW_BITS + NT_BITS` | `{core, warp, thread}` — the reservation owner |
-| `amo_cmp` | `XLEN` | compare-and-swap comparand; present only with Zacas |
+| `amo_cmp` | `XLEN`, 64 with AMO64 | compare-and-swap comparand; present only with Zacas |
+| `amo_wide` | 1 | AMO64 only: the lane is half of a 64-bit atomic on a 32-bit hart |
 | `amo_unsigned` | 1 | unsigned `MIN`/`MAX` |
 | `amo_op` | 4 | `amo_op_e` |
 | `amo_valid` | 1 | the lane is an atomic; sits at `MEM_ATTR_AMO_OFFS` |
@@ -141,7 +199,23 @@ Load-bearing properties:
   `hw/rtl/libs/` contain no atomic logic. The coalescer is told only
   `in_req_no_merge` ([`VX_mem_unit.sv`](../../hw/rtl/core/VX_mem_unit.sv)):
   an atomic lane is never merged, because two read-modify-writes to one word
-  are two operations, not one.
+  are two operations, not one — except the two halves of an AMO64 atomic.
+
+**AMO64 requests.** A 32-bit hart's LSU word is four bytes, so a 64-bit atomic
+rides two lanes, as a 64-bit access does on NVIDIA's 32-bit banks: the LSU
+issues one thread per request on the even/odd lane pair holding the thread's
+own lane (the low word on the even lane), both marked `amo_wide` and carrying
+the thread's attribute and 64-bit comparand. Staying on the thread's lane pair
+keeps the atomic behind the thread's older accesses to the same word, which
+travel the same lane, through the coalescer group and the cache port. The dcache coalescer fuses the pair into one 8-byte request (its
+byte enables make the commit point a `.D`), and splits the old value back onto
+the two lanes. The LSU retires each response twice, the low word into `rd`,
+then the high word into `rd+1`. One thread per request keeps two threads'
+atomics to one word from ever being fused; the alignment field of the request
+tag, unused by an 8-byte-aligned pair, names the thread. Wider issue (several
+pairs per request) is not implemented, and the local memory relies on it: its
+wide path serves exactly one pair per pass (a runtime assertion in
+`VX_lmem_unit`).
 
 A virtual-memory build checks an atomic's permissions as a **write**: the
 request arrives with `rw = 0`, so the MMU takes the write intent from the
@@ -180,10 +254,10 @@ Two parameters keep the datapath no wider than the build needs:
 - `DATA_WIDTH` — the operand width, the cache word capped at 64. A 32-bit
   word can only carry `.W`, so the adder and comparators are built 32-bit.
 - `ARITH_WIDTH` — the width of every operation **except** compare-and-swap.
-  A 32-bit hart issues 64-bit operands only for the Zacas pair, so its adder
-  and comparators shrink to 32 bits while the equality compare stays full
-  width. The bank asserts that no `.D` arithmetic atomic reaches a narrowed
-  build.
+  A 32-bit hart without AMO64 issues no 64-bit atomic, so its adder and
+  comparators shrink to 32 bits (the equality compare stays full width); the
+  bank asserts that no `.D` atomic reaches such a build. With AMO64 the
+  arithmetic is 64-bit.
 
 **A failed compare-and-swap still stores.** On a mismatch the old value is
 written back unchanged rather than the store being suppressed. The commit
@@ -368,6 +442,29 @@ A plain store reaches the reservation stage the same way an atomic does, one
 cycle after acceptance, so a plain store to a reserved word breaks the
 reservation.
 
+**Wide atomics (AMO64).** The two words of a 64-bit atomic on a 32-bit hart sit
+in adjacent banks on one row, and arrive as one warp request whose two lanes
+(the low word on the even lane) are marked `amo_wide`. The engine serves a
+request whole and in order, after the issuing block's older requests, and a
+store or atomic only once the read engine has drained, so the atomic is
+already behind every older access to its words; its one pass gives the two
+lanes their two banks. The banks do their atomics word by word, so the pair's
+read-modify-write is done apart, in `VX_lmem_unit`:
+
+| cycle | banks | wide read-modify-write |
+|---|---|---|
+| 1 — read | both words are read; the reads are the response, on both lanes | the reservation stage of each bank sees an atomic: a reservation on either word breaks |
+| 2 — capture | — | both words are registered |
+| 3 — compute | — | the 64-bit result (`VX_amo_alu`, 64-bit) is registered, keeping the adder off the bank write path |
+| 4 — write back | the even bank takes the low word, the odd bank the high word | — |
+
+No pass and no DMA access is issued in the three cycles after a wide atomic's
+pass, one more than after a word atomic's. The performance counters count a
+wide atomic as its two lanes, both reads (atomics carry `rw = 0`).
+
+Without AMO64 the attribute carries no wide flag and the wide path is not
+built: the banks and their timing are those of a build without it.
+
 ---
 
 ## 8. SimX model
@@ -380,6 +477,7 @@ reservation.
 | LLC commit | `VX_cache_amo`, commit role | `CacheBank::commitAmo()` |
 | above the LLC | `VX_cache_amo`, passthrough role | `AmoProbe` request type |
 | local memory | 3-cycle in-place RMW | same occupancy, modeled as a per-bank busy count |
+| AMO64 pair | the thread's lane pair, fused by the coalescer; at local memory one pass on two banks and a 64-bit read-modify-write | one 8-byte request on the thread's lane; at local memory one pass, the banks held one cycle longer than for a word atomic, as the RTL does |
 | reservations | bounded line-indexed stations with hold credit | one reservation **per hart** |
 
 Two of these differences matter when mirroring logic between the models:
@@ -407,6 +505,7 @@ Two of these differences matter when mirroring logic between the models:
 |---|---|---|
 | `VX_CFG_EXT_A_ENABLE` | false | the A extension; sets `MISA` bit 0 |
 | `VX_CFG_EXT_ZACAS_ENABLE` | false | compare-and-swap; requires A, widens every memory request by `XLEN` |
+| `VX_CFG_EXT_AMO64_ENABLE` | false | 64-bit atomics on a 32-bit hart (§2.1); requires A, `XLEN` 32, `FLEN` 32, an even number of LSU lanes, a dcache word of at least 8 bytes and, with local memory, at least two local-memory banks; `AMOCAS.D` also needs Zacas |
 | `VX_CFG_AMO_RS_SIZE` | `max(NUM_WARPS, NUM_CORES × NUM_WARPS / L2_NUM_BANKS)` | reservation stations per LLC bank |
 
 `AMO_ENABLE` is a **parameter** on the cache and local-memory modules, driven
@@ -449,8 +548,14 @@ is the LLC.
 | 13, 14 | `amoadd_lmem`, `lrsc_lmem` | cases 0 and 7 on local memory |
 | 15, 16 | `cas_ladder`, `cas_lmem` | every hart races compare-and-swap for each slot; compiled only with Zacas |
 | 17, 18 | `cas_counter`, `cas_counter_lmem` | compare-and-swap increment from a nonzero base |
+| `amo64_*` | `arith`, `bits` (global and local), `cas_counter`, `cas_counter_lmem`, `cas_ladder` | every 64-bit atomic, contended; operands that make each half matter, and every returned old value checked; on a 64-bit hart, or a 32-bit one with AMO64 |
+| `amo64_illegal` | a 32-bit hart's refused `.D` encodings | `LR.D`, an odd `rd` or `rs2` pair (AMO64) or any `.D` atomic (without), trap with `mcause` 2 and leave memory alone |
+| `amo64_war`, `amo64_war_lmem` | a load into `rd+1` that misses, then `amoadd.d` | the atomic waits for the older write of `rd+1`; every old value decodable and the counter exact |
+| `amo64_store_amo`, `amo64_store_amo_lmem` | a thread stores 0 then adds 1 to its own word | the atomic stays behind the thread's store (lane pair, the local memory's in-order engine) |
+| `amo64_x0` | `x0` as a pair's destination | the old value is discarded and `x0` stays zero |
 | `amoadd_scatter`, `amo_line_burst` | atomics into more lines than the dcache holds; groups of harts adding into distinct words of cold lines | the counts, with missing atomics replaying back to back into the LLC |
 | last | `amo_misaligned` | `amoadd.w`, `lr.w`, `sc.w`, `amocas.w` at misaligned addresses; a warp whose lane 1 alone is misaligned; a misaligned lane opening the second LSU packet, and the second SIMD slice: `mcause`, `mepc` (and `mtval` 0), the instruction after the atomic running once and only after the handler, `rd` and every word of memory |
+| `amo64_misaligned` | `amoadd.d` word aligned but not doubleword aligned: every lane, a misaligned lane opening the second LSU packet, and the second SIMD slice; misaligned and aligned warps side by side | `mcause`, `mepc`, the instruction after the atomic running once, `rd` and `rd+1`, and every word of memory: only the lanes ahead of the misaligned packet or slice, and the aligned warps, perform; AMO64 only |
 
 The `amo` suite in [`ci/testcases/isa/amo.yaml`](../../ci/testcases/isa/amo.yaml)
 runs them on both simulators at both `XLEN`s, with and without Zacas, on a

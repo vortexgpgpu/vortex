@@ -242,13 +242,32 @@ def dut_names(dut_root):
 
 # --- Beacon, both targets ----------------------------------------------------
 
+def toolchain_dir():
+    """The prebuilt toolchain, resolved the way make resolves it: $TOOLDIR,
+    else the TOOLDIR the build tree in the working directory was configured
+    with (config.mk's `TOOLDIR ?=`), else configure's default. A merge-base
+    reference build configured from anything else could use another toolchain
+    than the build it is compared with."""
+    if os.environ.get("TOOLDIR"):
+        return os.environ["TOOLDIR"]
+    try:
+        with open("config.mk") as fh:
+            for line in fh:
+                m = re.match(r"\s*TOOLDIR\s*[?:]?=\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return os.path.expanduser("~/tools")
+
+
 def beacon_tool():
     """The Beacon driver (orcaslab/beacon's `beacon`), resolved the way
     hw/syn/common.mk resolves it: $BEACON, else $BEACON_PATH/bin/beacon, else
     the toolchain's $TOOLDIR/beacon/bin/beacon, else `beacon` on the PATH."""
     if os.environ.get("BEACON"):
         return os.environ["BEACON"]
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     root = os.environ.get("BEACON_PATH") or os.path.join(tooldir, "beacon")
     binary = os.path.join(root, "bin", "beacon")
     if os.path.exists(binary):
@@ -965,7 +984,7 @@ def tool_version(name, flag, package=None, line_prefix=None):
     the prebuilt toolchain is not on PATH, and a version recorded from some other
     copy of yosys would make the baseline's tool env a lie.
     """
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     package = package or name
     # <PACKAGE>_PATH overrides the toolchain copy, as in hw/syn/common.mk.
     root = os.environ.get(package.upper() + "_PATH") or \
@@ -1195,7 +1214,7 @@ def prepare_build_tree(root, build_dir, xlen):
     """Configure the gate's own out-of-tree build if it is not there yet."""
     if os.path.exists(os.path.join(build_dir, "config.mk")):
         return
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     os.makedirs(build_dir, exist_ok=True)
     print("configuring build tree %s (xlen=%d, tooldir=%s)"
           % (build_dir, xlen, tooldir))

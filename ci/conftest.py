@@ -33,7 +33,8 @@ def ambient_xlen():
 def pytest_addoption(parser):
     # perf_gate record-mode: measure and rewrite the golden cycle
     # baselines instead of asserting against them. Run per X-EV-1 and reviewed;
-    # CI never passes this flag. See ci/perf_baseline.py.
+    # CI never passes this flag (every run already writes its measurements to
+    # gate_results/perf). See ci/perf_baseline.py.
     parser.addoption("--update-baselines", action="store_true", default=False,
                      help="perf_gate: record measured cycles into "
                           "ci/baselines/perf/ instead of comparing")
@@ -91,10 +92,19 @@ def _select_shard(config, items):
         items[:] = keep
 
 
+def pytest_sessionstart(session):
+    """gate_results/ describes this session only: a measurement left by an
+    earlier one would otherwise be merged into the baselines as current."""
+    shutil.rmtree("gate_results", ignore_errors=True)
+
+
 def pytest_sessionfinish(session):
-    if session.config.getoption("--update-baselines"):
-        import perf_baseline
-        perf_baseline.flush()
+    """Publish what the gate cases measured (gate_results/), and update the
+    baselines with it under --update-baselines."""
+    import gate_report
+    import perf_baseline
+    perf_baseline.flush(session.config.getoption("--update-baselines"))
+    gate_report.write_summary()
 
 
 def _build_vars():

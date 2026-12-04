@@ -27,11 +27,25 @@
 // the first engine may be taking one. A write therefore never meets a read of
 // the other port in a bank, and keeps its order against every read.
 //
-// The DMA port (DXA writes, TCU reads) takes whole bank rows. A DMA request seen
-// in one cycle gets the banks the next: no pass is issued in a cycle a DMA
-// request is seen, and it is accepted in the cycle that follows. An atomic owns
-// its bank for three cycles (read, capture, write back), so no pass or DMA access
-// is issued in the two cycles after an atomic pass.
+// Agents other than the LSU (the DXA writing, the TCU reading) take whole bank
+// rows through two DMA ports, one for row writes and one for row reads. A DMA
+// request seen in one cycle gets the banks the next: no pass is issued in a
+// cycle a DMA request is seen, and it is accepted in the cycle that follows.
+// With both ports and several LSU blocks, row reads use the banks' second port,
+// so a row write and a row read go through in the same cycle; a read of the
+// row written in that cycle returns undefined data, as a race the kernel's
+// barrier rules out. With one LSU block the banks are single-ported, and the
+// two alternate.
+// An atomic owns its bank for three cycles (read, capture, write back), so no
+// pass or DMA access is issued in the two cycles after an atomic pass.
+//
+// A 64-bit atomic of a 32-bit hart (AMO64) comes as one request whose two lanes
+// hold the low word, on an even word, and the high word: one pass gives them two
+// adjacent banks on one row and reads both old words as the response. The
+// banks' own atomic stage works a word at a time, so the pair's 64-bit result is
+// computed apart, registered to keep the 64-bit ALU off the SRAM write path, and
+// written to both banks a cycle later than a word atomic's, so nothing reaches
+// the banks in the three cycles after a wide atomic's pass.
 module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
 
@@ -52,8 +66,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // Request tag size
     parameter TAG_WIDTH     = 16,
 
-    // Enable DMA port
-    parameter DMA_ENABLE    = 0,
+    // Enable the DMA row-write and row-read ports
+    parameter DMA_WR_ENABLE = 0,
+    parameter DMA_RD_ENABLE = 0,
+    // Row-read tag size
     parameter DMA_TAG_WIDTH = 1,
 
     // Synthesize atomic-op + LR/SC logic in the banks
@@ -69,8 +85,9 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // LSU blocks' warp requests
     VX_lsu_mem_if.slave lsu_mem_if [NUM_BLOCKS],
 
-    // DMA read/write port
-    VX_mem_bus_if.slave dma_bus_if
+    // DMA row writes and row reads
+    VX_mem_bus_if.slave dma_wr_if,
+    VX_mem_bus_if.slave dma_rd_if
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -81,6 +98,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     localparam BLOCK_BITS      = `CLOG2(NUM_BLOCKS);
     localparam BLOCK_WIDTH     = `UP(BLOCK_BITS);
     localparam DUAL            = (NUM_BLOCKS > 1);
+    // With both DMA ports, row reads take the banks' second port when there is
+    // one, and otherwise alternate with row writes on the first.
+    localparam DMA_RD_PORT_B   = DMA_WR_ENABLE && DMA_RD_ENABLE && DUAL;
+    localparam DMA_SHARED      = DMA_WR_ENABLE && DMA_RD_ENABLE && !DUAL;
     // A pass's response reaches its block's response register four cycles
     // after the pass at the earliest, and its slot is free for a pass the cycle
     // after the block takes it: eight slots keep one pass per cycle going.
@@ -90,15 +111,21 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // Compare-and-swap adds a comparand: the request's data word already
     // carries the swap value, so the third operand needs its own room.
 `ifdef VX_CFG_EXT_ZACAS_ENABLE
-    localparam AMO_CMP_WIDTH   = `VX_CFG_XLEN;
+    localparam AMO_CMP_WIDTH   = AMO_CMP_BITS;
 `else
     localparam AMO_CMP_WIDTH   = 0;
+`endif
+`ifdef VX_CFG_EXT_AMO64_ENABLE
+    localparam AMO_WIDE_ENABLE = (AMO_ENABLE != 0) ? 1 : 0;
+`else
+    localparam AMO_WIDE_ENABLE = 0;
 `endif
     // per lane: the hart id that holds a reservation, and the comparand
     localparam LANE_SB_WIDTH   = AMO_ENABLE ? (HART_ID_WIDTH + AMO_CMP_WIDTH) : 0;
     localparam PAYLOAD_WIDTH   = WORD_WIDTH + WORD_SIZE + LANE_SB_WIDTH;
-    // common to all lanes: the atomic op and its signedness
-    localparam ATTR_WIDTH      = AMO_OP_WIDTH + 1;
+    // common to all lanes: the atomic op, its signedness, and whether it is a
+    // 64-bit atomic of a 32-bit hart
+    localparam ATTR_WIDTH      = AMO_OP_WIDTH + 1 + AMO_WIDE_ENABLE;
     // A lane of several words accesses the word it addresses, in its first
     // word, or reads all of its aligned words: a request's lanes do one or the
     // other, and the engines serve a whole lane's words in one pass.
@@ -131,7 +158,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign in_rw[k]    = lsu_mem_if[k].req_data.rw;
         assign in_amo[k]   = AMO_ENABLE ? attr0.amo.amo_valid : 1'b0;
         assign in_read[k]  = ~in_rw[k] && ~in_amo[k];
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        assign in_attr[k]  = AMO_ENABLE ? {attr0.amo.amo_wide, attr0.amo.amo_op, attr0.amo.amo_unsigned} : '0;
+    `else
         assign in_attr[k]  = AMO_ENABLE ? {attr0.amo.amo_op, attr0.amo.amo_unsigned} : '0;
+    `endif
         assign in_mask[k]  = lsu_mem_if[k].req_data.mask;
         assign in_tag[k]   = lsu_mem_if[k].req_data.tag;
         assign in_whole[k] = (LANE_WORDS > 1) && lsu_mem_if[k].req_data.byteen[0][LANE_SIZE-1];
@@ -507,6 +538,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     // DMA and atomic slots
 
+    // a wide atomic's pass reaching the banks, and its write-back to them
+    wire                                 wide_pass;
+    wire [NUM_BANKS-1:0]                 wide_wr;
+    wire [BANK_ADDR_WIDTH-1:0]           wide_row;
+    wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] wide_wdata;
+
     reg [1:0] amo_stall_r;
     wire amo_stall = (amo_stall_r != 2'd0);
     always @(posedge clk) begin
@@ -514,35 +551,121 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             amo_stall_r <= 2'd0;
         end else if (a_pass_amo) begin
             amo_stall_r <= 2'd2;
-        end else if (amo_stall) begin
+        end else if (amo_stall && ~wide_pass) begin
             amo_stall_r <= amo_stall_r - 2'd1;
         end
     end
 
-    wire dma_valid = DMA_ENABLE && dma_bus_if.req_valid;
+    // A row read for port B is taken into a register as it arrives and fires
+    // from it in the next cycle's slot, so port B's read enable and address
+    // come from registers only. Elsewhere a row read fires from the port.
+    wire                       dma_rd_req_valid;
+    wire [BANK_ADDR_WIDTH-1:0] dma_rd_addr;
+    wire [DMA_TAG_WIDTH-1:0]   dma_rd_tag;
+
+    wire dma_wr_valid = DMA_WR_ENABLE && dma_wr_if.req_valid;
+    wire dma_rd_valid = DMA_RD_ENABLE && (dma_rd_if.req_valid || (DMA_RD_PORT_B && dma_rd_req_valid));
+    // A DMA request of either port keeps passes off the banks, so the next
+    // cycle the banks are free for both ports.
     reg  dma_slot_r;
     always @(posedge clk) begin
         if (reset) begin
             dma_slot_r <= 1'b0;
         end else begin
-            dma_slot_r <= dma_valid && ~amo_stall;
+            dma_slot_r <= (dma_wr_valid || dma_rd_valid) && ~amo_stall;
         end
     end
-    assign pass_en = ~dma_valid && ~amo_stall;
+    assign pass_en = ~dma_wr_valid && ~dma_rd_valid && ~amo_stall;
 
-    // DMA port handshake
-    //   rw=0 reads  : accepted when the response pipe-buffer has space.
-    //   rw=1 writes : no response issued.
+    // A row write issues no response; a row read is accepted when the
+    // response pipe-buffer has space.
 
     wire dma_rsp_buf_ready;
-    wire dma_fire = dma_slot_r && dma_valid && (dma_bus_if.req_data.rw || dma_rsp_buf_ready);
-    wire dma_rd_fire = dma_fire && ~dma_bus_if.req_data.rw;
+    wire dma_wr_can = dma_slot_r && dma_wr_valid;
+    wire dma_rd_can = dma_slot_r && dma_rd_req_valid && dma_rsp_buf_ready;
+    wire dma_wr_grant;
+    wire dma_rd_grant;
+    wire dma_wr_fire = dma_wr_can && dma_wr_grant;
+    wire dma_rd_fire = dma_rd_can && dma_rd_grant;
+    if (DMA_SHARED) begin : g_dma_rr
+        // one bank port: round-robin between row writes and row reads, the
+        // side served last yielding to the other
+        reg rd_first_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                rd_first_r <= 1'b0;
+            end else if (dma_wr_fire || dma_rd_fire) begin
+                rd_first_r <= dma_wr_fire;
+            end
+        end
+        assign dma_wr_grant = ~(dma_rd_can && rd_first_r);
+        assign dma_rd_grant = ~(dma_wr_can && ~rd_first_r);
+    end else begin : g_dma_no_rr
+        assign dma_wr_grant = 1'b1;
+        assign dma_rd_grant = 1'b1;
+    end
+    // A row read on port A when the banks have no second port for it.
+    wire dma_rd_a = !DMA_RD_PORT_B && dma_rd_fire;
+    wire dma_rd_b = DMA_RD_PORT_B && dma_rd_fire;
+    wire [BANK_ADDR_WIDTH-1:0] dma_wr_addr = BANK_ADDR_WIDTH'(dma_wr_if.req_data.addr);
+
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_a;
+    wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_b;
+    wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_dma = DMA_RD_PORT_B ? per_bank_rdata_b : per_bank_rdata_a;
 
-    if (DMA_ENABLE) begin : g_dma_enable
-        `UNUSED_VAR (dma_bus_if.req_data.attr)
+    if (DMA_WR_ENABLE) begin : g_dma_wr
+        `UNUSED_VAR (dma_wr_if.req_data.attr)
+        `UNUSED_VAR (dma_wr_if.req_data.tag)
+        `UNUSED_VAR (dma_wr_if.req_data.rw)
+        `UNUSED_VAR (dma_wr_if.rsp_ready)
+        `RUNTIME_ASSERT(~dma_wr_if.req_valid || dma_wr_if.req_data.rw, ("%t: *** %s DMA row-write port given a read", $time, INSTANCE_ID))
+        assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant;
+        assign dma_wr_if.rsp_valid = 1'b0;
+        assign dma_wr_if.rsp_data  = '0;
+    end else begin : g_no_dma_wr
+        assign dma_wr_if.req_ready = 1'b0;
+        assign dma_wr_if.rsp_valid = 1'b0;
+        assign dma_wr_if.rsp_data  = '0;
+        `UNUSED_VAR (dma_wr_if.req_valid)
+        `UNUSED_VAR (dma_wr_if.req_data)
+        `UNUSED_VAR (dma_wr_if.rsp_ready)
+    end
 
-        assign dma_bus_if.req_ready = dma_slot_r && (dma_bus_if.req_data.rw || dma_rsp_buf_ready);
+    if (DMA_RD_ENABLE) begin : g_dma_rd
+        `UNUSED_VAR (dma_rd_if.req_data.attr)
+        `UNUSED_VAR (dma_rd_if.req_data.data)
+        `UNUSED_VAR (dma_rd_if.req_data.byteen)
+        `UNUSED_VAR (dma_rd_if.req_data.rw)
+        `RUNTIME_ASSERT(~dma_rd_if.req_valid || ~dma_rd_if.req_data.rw, ("%t: *** %s DMA row-read port given a write", $time, INSTANCE_ID))
+
+        if (DMA_RD_PORT_B) begin : g_rd_reg
+            // Taken whenever the register is free or its read fires, which is
+            // the cycle before the read could fire straight from the port.
+            reg                       rd_valid_r;
+            reg [BANK_ADDR_WIDTH-1:0] rd_addr_r;
+            reg [DMA_TAG_WIDTH-1:0]   rd_tag_r;
+            wire rd_take = ~rd_valid_r || dma_rd_fire;
+            always @(posedge clk) begin
+                if (reset) begin
+                    rd_valid_r <= 1'b0;
+                end else if (rd_take) begin
+                    rd_valid_r <= dma_rd_if.req_valid;
+                end
+                if (rd_take) begin
+                    rd_addr_r <= BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
+                    rd_tag_r  <= dma_rd_if.req_data.tag;
+                end
+            end
+            assign dma_rd_req_valid    = rd_valid_r;
+            assign dma_rd_addr         = rd_addr_r;
+            assign dma_rd_tag          = rd_tag_r;
+            assign dma_rd_if.req_ready = rd_take;
+        end else begin : g_rd_port
+            assign dma_rd_req_valid    = dma_rd_if.req_valid;
+            assign dma_rd_addr         = BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
+            assign dma_rd_tag          = dma_rd_if.req_data.tag;
+            assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant;
+        end
 
         // the tag follows the SRAM read to its output register
         VX_pipe_buffer #(
@@ -552,10 +675,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .reset     (reset),
             .valid_in  (dma_rd_fire),
             .ready_in  (dma_rsp_buf_ready),
-            .data_in   (dma_bus_if.req_data.tag),
-            .valid_out (dma_bus_if.rsp_valid),
-            .data_out  (dma_bus_if.rsp_data.tag),
-            .ready_out (dma_bus_if.rsp_ready)
+            .data_in   (dma_rd_tag),
+            .valid_out (dma_rd_if.rsp_valid),
+            .data_out  (dma_rd_if.rsp_data.tag),
+            .ready_out (dma_rd_if.rsp_ready)
         );
 
         // The response buffer holds only the tag; the data is the live SRAM
@@ -563,53 +686,197 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         // back-pressured, serve a copy of the row latched on its first cycle.
         reg [NUM_BANKS-1:0][WORD_WIDTH-1:0] dma_rsp_hold_data_r;
         reg                                 dma_rsp_hold_valid_r;
-        wire dma_rsp_consumed = dma_bus_if.rsp_valid && dma_bus_if.rsp_ready;
+        wire dma_rsp_consumed = dma_rd_if.rsp_valid && dma_rd_if.rsp_ready;
         always @(posedge clk) begin
             if (reset) begin
                 dma_rsp_hold_valid_r <= 1'b0;
             end else if (dma_rsp_consumed) begin
                 dma_rsp_hold_valid_r <= 1'b0;
-            end else if (dma_bus_if.rsp_valid && ~dma_rsp_hold_valid_r) begin
-                dma_rsp_hold_data_r  <= per_bank_rdata_a;
+            end else if (dma_rd_if.rsp_valid && ~dma_rsp_hold_valid_r) begin
+                dma_rsp_hold_data_r  <= per_bank_rdata_dma;
                 dma_rsp_hold_valid_r <= 1'b1;
             end
         end
         for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_dma_rsp_data
-            assign dma_bus_if.rsp_data.data[i*WORD_WIDTH +: WORD_WIDTH] =
-                dma_rsp_hold_valid_r ? dma_rsp_hold_data_r[i] : per_bank_rdata_a[i];
+            assign dma_rd_if.rsp_data.data[i*WORD_WIDTH +: WORD_WIDTH] =
+                dma_rsp_hold_valid_r ? dma_rsp_hold_data_r[i] : per_bank_rdata_dma[i];
         end
 
-    end else begin : g_no_dma
-        assign dma_rsp_buf_ready    = 1'b0;
-        assign dma_bus_if.req_ready = 1'b0;
-        assign dma_bus_if.rsp_valid = 1'b0;
-        assign dma_bus_if.rsp_data  = '0;
-        `UNUSED_VAR (dma_bus_if.req_valid)
-        `UNUSED_VAR (dma_bus_if.req_data)
-        `UNUSED_VAR (dma_bus_if.rsp_ready)
-        `UNUSED_VAR (per_bank_rdata_a)
+    end else begin : g_no_dma_rd
+        assign dma_rsp_buf_ready   = 1'b0;
+        assign dma_rd_req_valid    = 1'b0;
+        assign dma_rd_addr         = '0;
+        assign dma_rd_tag          = '0;
+        assign dma_rd_if.req_ready = 1'b0;
+        `UNUSED_VAR (dma_rd_tag)
+        assign dma_rd_if.rsp_valid = 1'b0;
+        assign dma_rd_if.rsp_data  = '0;
+        `UNUSED_VAR (dma_rd_if.req_valid)
+        `UNUSED_VAR (dma_rd_if.req_data)
+        `UNUSED_VAR (dma_rd_if.rsp_ready)
+        `UNUSED_VAR (per_bank_rdata_dma)
     end
 
-    // banks
+    if (AMO_WIDE_ENABLE != 0) begin : g_wide_amo
+        localparam NUM_PAIRS  = NUM_BANKS / 2;
+        localparam PAIR_DATAW = BANK_ADDR_WIDTH + 2 * WORD_WIDTH;
+
+        `STATIC_ASSERT (NUM_BANKS >= 2, ("wide atomics need two banks for one word pair"))
+        `STATIC_ASSERT (WORD_WIDTH == 32, ("wide atomics are made of two 32-bit words"))
+
+        assign wide_pass = (| a_bank_valid) && a_bank_amo && a_bank_attr[ATTR_WIDTH-1];
+
+        // the pass's pair of banks, by its even bank
+        wire [NUM_PAIRS-1:0] pass_pair;
+        wire [NUM_PAIRS-1:0][PAIR_DATAW-1:0] pair_req;
+        wire [NUM_PAIRS-1:0][63:0] pair_rdata;
+        for (genvar j = 0; j < NUM_PAIRS; ++j) begin : g_pairs
+            assign pass_pair[j]  = a_bank_valid[2*j];
+            assign pair_req[j]   = {a_bank_addr[2*j],
+                                    a_bank_payload[2*j+1][WORD_WIDTH-1:0],
+                                    a_bank_payload[2*j][WORD_WIDTH-1:0]};
+            assign pair_rdata[j] = {per_bank_rdata_a[2*j+1], per_bank_rdata_a[2*j]};
+        end
+
+        // The LSU sends a register pair as a request of its own thread, so a
+        // pass carries at most one pair: the one-hot selects below would OR
+        // two pairs' operands together and write one result to both.
+        `RUNTIME_ASSERT(~wide_pass || $onehot0(pass_pair),
+            ("%t: *** %s wide atomic pass with more than one register pair: 0x%0h", $time, INSTANCE_ID, pass_pair))
+
+        wire [BANK_ADDR_WIDTH-1:0] pass_row;
+        wire [63:0]                pass_rhs;
+        VX_onehot_mux #(
+            .DATAW (PAIR_DATAW),
+            .N     (NUM_PAIRS)
+        ) pair_req_mux (
+            .data_in  (pair_req),
+            .sel_in   (pass_pair),
+            .data_out ({pass_row, pass_rhs})
+        );
+
+        wire [63:0] pass_cmp;
+    `ifdef VX_CFG_EXT_ZACAS_ENABLE
+        // both lanes carry the comparand
+        wire [NUM_PAIRS-1:0][63:0] pair_cmp;
+        for (genvar j = 0; j < NUM_PAIRS; ++j) begin : g_pair_cmp
+            assign pair_cmp[j] = a_bank_payload[2*j][WORD_WIDTH + WORD_SIZE +: AMO_CMP_WIDTH];
+        end
+        VX_onehot_mux #(
+            .DATAW (64),
+            .N     (NUM_PAIRS)
+        ) pair_cmp_mux (
+            .data_in  (pair_cmp),
+            .sel_in   (pass_pair),
+            .data_out (pass_cmp)
+        );
+    `else
+        assign pass_cmp = '0;
+    `endif
+
+        reg                       rd_valid_r;
+        reg                       alu_valid_r;
+        reg                       wb_valid_r;
+        reg [NUM_PAIRS-1:0]       pair_r;
+        reg [BANK_ADDR_WIDTH-1:0] row_r;
+        reg [AMO_OP_WIDTH-1:0]    op_r;
+        reg                       unsigned_r;
+        reg [63:0]                rhs_r;
+        reg [63:0]                cmp_r;
+        reg [63:0]                old_r;
+        reg [63:0]                new_r;
+
+        wire [63:0] old_word;
+        VX_onehot_mux #(
+            .DATAW (64),
+            .N     (NUM_PAIRS)
+        ) pair_rdata_mux (
+            .data_in  (pair_rdata),
+            .sel_in   (pair_r),
+            .data_out (old_word)
+        );
+
+        wire [63:0] new_word;
+        wire [63:0] ret_word;
+        VX_amo_alu #(
+            .DATA_WIDTH (64)
+        ) amo_alu (
+            .op          (amo_op_e'(op_r)),
+            .is_unsigned (unsigned_r),
+            .width       (2'd3),
+            .old_word    (old_r),
+            .rhs         (rhs_r),
+            .cmp         (cmp_r),
+            .new_word    (new_word),
+            .ret_word    (ret_word)
+        );
+        `UNUSED_VAR (ret_word)
+
+        always @(posedge clk) begin
+            if (reset) begin
+                rd_valid_r  <= 1'b0;
+                alu_valid_r <= 1'b0;
+                wb_valid_r  <= 1'b0;
+            end else begin
+                rd_valid_r  <= wide_pass;
+                alu_valid_r <= rd_valid_r;
+                wb_valid_r  <= alu_valid_r;
+            end
+            if (wide_pass) begin
+                pair_r     <= pass_pair;
+                row_r      <= pass_row;
+                op_r       <= a_bank_attr[1 +: AMO_OP_WIDTH];
+                unsigned_r <= a_bank_attr[0];
+                rhs_r      <= pass_rhs;
+                cmp_r      <= pass_cmp;
+            end
+            if (rd_valid_r) begin
+                old_r <= old_word;
+            end
+            if (alu_valid_r) begin
+                new_r <= new_word;
+            end
+        end
+
+        for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_wide_wr
+            assign wide_wr[i]    = wb_valid_r && pair_r[i / 2];
+            assign wide_wdata[i] = ((i % 2) != 0) ? new_r[63:32] : new_r[31:0];
+        end
+        assign wide_row = row_r;
+
+    end else begin : g_no_wide_amo
+        assign wide_pass  = 1'b0;
+        assign wide_wr    = '0;
+        assign wide_row   = '0;
+        assign wide_wdata = '0;
+    end
+
+    // banks: port A takes a row write (or a row read with no second port for
+    // it), port B a row read beside the read engine, which no pass uses in a
+    // DMA cycle
 
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_data_store
+        wire dma_a = dma_wr_fire || dma_rd_a;
+        // a DMA slot keeps both engines off the banks, so neither port is shared
+        `RUNTIME_ASSERT(~(dma_a && a_bank_valid[i]), ("%t: *** %s bank %0d: DMA access meets a pass on port A", $time, INSTANCE_ID, i))
+        `RUNTIME_ASSERT(~(dma_rd_b && b_bank_valid[i]), ("%t: *** %s bank %0d: DMA read meets a pass on port B", $time, INSTANCE_ID, i))
         VX_lmem_bank #(
             .SIZE          (WORDS_PER_BANK),
             .WORD_SIZE     (WORD_SIZE),
             .DUAL          (DUAL),
-            .DMA_ENABLE    (DMA_ENABLE),
+            .DMA_ENABLE    (DMA_WR_ENABLE || DMA_RD_ENABLE),
             .AMO_ENABLE    (AMO_ENABLE),
             .PAYLOAD_WIDTH (PAYLOAD_WIDTH),
             .ATTR_WIDTH    (ATTR_WIDTH)
         ) bank (
             .clk          (clk),
             .reset        (reset),
-            .dma_fire     (dma_fire),
-            .dma_rd_fire  (dma_rd_fire),
-            .dma_rw       (dma_bus_if.req_data.rw),
-            .dma_addr     (BANK_ADDR_WIDTH'(dma_bus_if.req_data.addr)),
-            .dma_wdata    (dma_bus_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
-            .dma_byteen   (dma_bus_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
+            .dma_fire     (dma_a),
+            .dma_rd_fire  (dma_rd_a),
+            .dma_rw       (dma_wr_fire),
+            .dma_addr     ((DMA_RD_PORT_B || dma_wr_fire) ? dma_wr_addr : dma_rd_addr),
+            .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
+            .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .a_valid      (a_bank_valid[i]),
             .a_rw         (a_bank_rw),
             .a_amo        (a_bank_amo),
@@ -618,10 +885,15 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .a_payload    (a_bank_payload[i]),
             .sram_rdata_a (per_bank_rdata_a[i]),
             .a_rdata      (a_bank_rdata[i]),
-            .b_valid      (b_bank_valid[i]),
-            .b_addr       (b_bank_addr[i]),
-            .b_rdata      (b_bank_rdata[i])
+            .b_valid      (dma_rd_b || b_bank_valid[i]),
+            .b_addr       (dma_rd_b ? dma_rd_addr : b_bank_addr[i]),
+            .b_rdata      (per_bank_rdata_b[i]),
+            .wide_pass    (wide_pass),
+            .wide_wr      (wide_wr[i]),
+            .wide_row     (wide_row),
+            .wide_wdata   (wide_wdata[i])
         );
+        assign b_bank_rdata[i] = per_bank_rdata_b[i];
     end
 
 `ifdef PERF_ENABLE
