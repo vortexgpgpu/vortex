@@ -191,9 +191,27 @@ multiplier style follows `USE_DSP`, the width and the MUL depth (§4.7).
 emits `DIV` and `SQRT`, and the uop sequencer
 ([`VX_uop_fdiv.sv`](../../hw/rtl/core/VX_uop_fdiv.sv)) expands each into a TFU
 reciprocal or reciprocal square root and ordinary FPU operations (`FMUL`,
-`FSUB`, `FSGNJX`, `F2F`) that write only `rd`. Results are within 2 ulp (3 when
-`rd` is `rs1`, more for divisors beyond 2^126), not correctly rounded, and raise only the flags of the FPU
-micro-ops (no DZ). The divider leaf unit stays for the ray-tracing unit:
+`FSUB`, `FSGNJX`, `F2F`) that write only `rd`. The results are
+approximations, not correctly rounded (`tests/regression/fdiv_tfu` checks
+these bounds):
+
+- **FDIV** is `rs1 * rcp(rs2)`: within 2 ulp, and 4.5 ulp when |rs2| > 2^126,
+  whose reciprocal is subnormal. A subnormal divisor reads as zero and gives
+  ±inf or NaN. On FPGA builds the FMA flushes subnormals, so the reciprocal of
+  a divisor above 2^126 flushes too and the quotient is 0.
+- **FDIV with rd == rs1** has no register left for the reciprocal of rs2 and
+  runs `rcp(rcp(rs1) * rs2)`: within 3 ulp, and 5 ulp outside
+  [2^-126, 2^126]. It needs |rs1| ≥ 2^-126 and 2^-126 < |rs2 / rs1| < 2^128;
+  otherwise the result is 0 or ±inf.
+- **FSQRT** is `rcp(rsqrt(rs1))`: within 2 ulp; a subnormal operand gives 0.
+- **Flags** are those of the FPU micro-ops: no DZ and no NX, and a negative
+  or signaling-NaN operand gives NaN without NV.
+- **`.D`** runs each TFU step on the operand converted to single precision,
+  so its accuracy is the `.S` bound (relative error about 2^-22), for
+  operands and results within the single-precision range.
+
+The divider leaf unit stays for the ray-tracing unit and the raster geometry
+front end (with `VX_fsqrt_unit_rtl`):
 [`VX_fdiv_unit`](../../hw/rtl/fpu/VX_fdiv_unit.sv) selects the vendor operator
 or [`VX_fdiv_unit_rtl.sv`](../../hw/rtl/fpu/VX_fdiv_unit_rtl.sv), with latency
 `VX_CFG_RTU_FDIV_LATENCY`.
@@ -439,7 +457,8 @@ the Beacon all-features configuration.
   source as overflow, so `RTZ` and `RDN`/`RUP` toward zero return the largest
   finite value (`FCVT.S.D`, `FCVT.H.S`, `FCVT.H.D`), and `FCVT.H.S` of a
   signaling NaN does not raise NV. DPI, STD and DSP are correct.
-- **TFU:** FP32 only, subnormal inputs flush, results within the §7 bounds only,
+- **TFU:** FP32 only, subnormal inputs flush (results in the two binades below
+  2^-126 are returned as subnormals), results within the §7 bounds only,
   no flags, one rounding (half up).
 
 ## 6. How is it checked and configured

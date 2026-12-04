@@ -81,8 +81,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   and ASIC, 14 with D, 18 on Vivado) instead of `2 * SIMD_WIDTH / NUM_FPU_LANES`: a request holds its tag from issue until its
   result commits, `FMA_LATENCY + 2` cycles, so two tags let each FPU block keep only two operations in its 8-16 stage pipeline.
 - **FDIV/FSQRT run on the TFU.** The FPU's divide/square-root units are gone: VX_uop_fdiv expands FDIV and FSQRT (.S and .D) into
-  TFU reciprocal/rsqrt micro-ops plus FMUL, FSUB, FSGNJX and F2F, writing only rd. Results are within 3 ulp, not correctly rounded,
-  and raise only the flags of the FPU micro-ops (no DZ). The TFU is now part of every F build (`VX_CFG_EXT_TFU_ENABLE` follows
+  TFU reciprocal/rsqrt micro-ops plus FMUL, FSUB, FSGNJX and F2F, writing only rd. Results are not correctly rounded: FDIV and FSQRT
+  are within 2 ulp in the normal range (3 for FDIV with rd == rs1), FDIV by a subnormal divisor gives ±inf or NaN (the TFU treats subnormal inputs as zero),
+  `.D` has single-precision accuracy and range, and only the flags of the FPU micro-ops are raised (no DZ, NX, or NV for a negative
+  FSQRT operand). The TFU now returns results in the two binades below 2^-126 as subnormals instead of zero, so FDIV by a divisor above 2^126 is
+  correct on ASIC and in simulation; on FPGA builds the flush-to-zero FMUL still flushes that reciprocal and the quotient is 0. The TFU is now part of every F build (`VX_CFG_EXT_TFU_ENABLE` follows
   `VX_CFG_EXT_F_ENABLE`) with one lane per 8 FMA lanes. `VX_CFG_FDIV_LATENCY`, `VX_CFG_FSQRT_LATENCY`, `VX_CFG_FDIV_PE_RATIO` and
   `VX_CFG_FSQRT_PE_RATIO` are removed. See [docs/designs/floating_point_unit.md](docs/designs/floating_point_unit.md).
 - **Machine-mode trap CSRs.** `mtvec` is one per core, held by the core scheduler and shared by every warp; `mcause` holds the

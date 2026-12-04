@@ -379,12 +379,22 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     wire signed [11:0] bexp = s6_bexp + 12'(sig_r[24]);
     wire [22:0] mant = sig_r[24] ? sig_r[23:1] : sig_r[22:0];
 
+    // Results within two binades below the normal range (the reciprocal of a
+    // large finite value) become subnormals, rounded beside the normal path;
+    // a rounding carry yields 2^-126.
+    wire s6_dn1 = (s6_bexp == 12'sd0);
+    wire s6_dn2 = (s6_bexp == -12'sd1);
+    wire [23:0] dn_sig = s6_dn2 ? {2'b00, s6_sig[24:3]} : {1'b0, s6_sig[24:2]};
+    wire [23:0] dn_r = dn_sig + 24'(s6_dn2 ? s6_sig[2] : s6_sig[1]);
+
     reg [31:0] packed_res;
     always @(*) begin
         if (s6_special) begin
             packed_res = s6_sval;
         end else if (~s6_nz) begin
             packed_res = {s6_zsign, 31'd0};
+        end else if (s6_dn1 || s6_dn2) begin
+            packed_res = {s6_neg, 7'd0, dn_r};
         end else if (bexp >= 12'sd255) begin
             packed_res = {s6_neg, F32_POS_INF[30:0]};
         end else if (bexp <= 12'sd0) begin
