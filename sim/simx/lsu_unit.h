@@ -15,6 +15,7 @@
 
 #include <array>
 #include <deque>
+#include <list>
 #include <mempool.h>
 #include <ringqueue.h>
 #include "func_unit.h"
@@ -111,6 +112,9 @@ public:
   // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
 
+	// A 64-bit atomic on a 32-bit hart: a register-pair atomic.
+	static bool is_pair_amo(const instr_trace_t* trace);
+
 	void on_reset();
 	void on_tick();
 	bool busy() const;
@@ -151,6 +155,31 @@ private:
 		uint32_t tid;
 	};
 
+	// A register-pair atomic in flight. A warp's pair uops reach its block in
+	// program order, so each state is matched by (warp, packet) to the oldest
+	// one still waiting for that uop: AMO_CMP opens it with the comparand, the
+	// AMO claims it and fills `hi` from its responses, and AMO_HI retires the
+	// high words once every beat of the AMO has returned.
+	struct pair_state_t {
+		uint32_t       wid;
+		int            pid;
+		std::vector<uint64_t> cmp;
+		std::vector<uint32_t> hi;
+		// the threads whose atomic went to memory (check_amo): AMO_HI retires
+		// only these, and writes nothing for the faulted ones
+		ThreadMask     hi_mask{VX_CFG_NUM_THREADS};
+		bool           has_amo  = false;
+		uint32_t       beats    = 0;
+		bool           issued   = false;
+		bool           has_hi   = false;
+		instr_trace_t* hi_trace = nullptr;
+	};
+
+	// Register-pair atomic support (64-bit atomics on a 32-bit hart).
+	pair_state_t* claim_pair(uint32_t b, const instr_trace_t* trace);
+	bool process_pair_uop(uint32_t b, instr_trace_t* trace);
+	bool process_pair_response(uint32_t b);
+
  	struct pending_req_t {
 		instr_trace_t* trace;
 		uint32_t count;
@@ -164,6 +193,8 @@ private:
 		// TcuRspOut with client_tag restored instead of written to registers.
 		bool        is_tcu     = false;
 		uint32_t    client_tag = 0;
+		// Register-pair atomic beat: one thread's 64-bit operation.
+		pair_state_t* pair     = nullptr;
 		// A fence's flush token: its response only releases the fence.
 		bool        is_flush   = false;
 	};
@@ -224,6 +255,14 @@ private:
     // A partially faulted atomic whose requests are all sent: nothing
     // passes it until they are answered, as its faulted end waits for them.
     instr_trace_t *fault_hold = nullptr;
+    std::list<pair_state_t> pairs;
+    // A pair response retires in two beats, low half then high half; the
+    // response stays at the head of the stream between them.
+    bool rsp_hi_phase = false;
+    pair_state_t *rsp_pair = nullptr;
+    // the pair state of the trace at the head of req_queue
+    pair_state_t *head_pair = nullptr;
+    instr_trace_t *rsp_hi_beat = nullptr;
 
     void push_req(instr_trace_t *trace) {
       this->req_queue.push(trace);
@@ -254,6 +293,11 @@ private:
       this->amo_partial = false;
       this->amo_full = false;
       this->fault_hold = nullptr;
+      this->pairs.clear();
+      this->rsp_hi_phase = false;
+      this->rsp_hi_beat = nullptr;
+      this->rsp_pair = nullptr;
+      this->head_pair = nullptr;
       this->rsp_tracks.clear();
       this->open_track = kNoTrack;
     }

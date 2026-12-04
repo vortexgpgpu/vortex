@@ -18,6 +18,15 @@ deterministic ISA-level executions, so any delta is functional divergence) and
 cycles must agree within the case's `tolerance` (SimX is the timing model of the
 RTL, not just a functional oracle; Foldsim is cycle-exact, so its tolerance is 0).
 A case with `parity_counters` also compares that MPM class's counters.
+
+A `check: perf_gate` case is one execution with two assertions: its rtlsim run
+is compared with the recorded baseline, and the same run is the reference of a
+parity check against SimX.
+
+A gate case evaluates every one of its checks and fails once, listing all the
+failed ones (ci/gate_report.py), so one fault never hides another. A case with
+a `parity_known_issue:` reason still runs and reports its parity checks, but a
+failed one does not fail the case.
 """
 
 import os
@@ -27,23 +36,40 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testcase as tc  # noqa: E402
 import perf_baseline as pb  # noqa: E402
+import gate_report as gr  # noqa: E402
 
 # The device-level summary vx_device_dump_perf always prints (per-core lines
 # have a `coreN:` prefix and don't match). cycles is max across cores.
 _PERF_RE = re.compile(r"^PERF: instrs=(\d+), cycles=(\d+), IPC=", re.M)
 
 
+class LegFailed(Exception):
+    """A leg that produced no numbers: it exited non-zero or printed no summary."""
+
+
 def _run_one(case, xlen, driver):
-    """One parity leg: run under `driver`, return (instrs, cycles, output)."""
+    """One leg: run under `driver`, return (instrs, cycles, output)."""
     argv, env = case.run_command(xlen, driver=driver)
     rc, out = tc.execute_capture(argv, env)
-    assert rc == 0, "{} [{}] failed (exit {}): {}".format(
-        case.id, driver, rc, " ".join(argv))
+    if rc != 0:
+        raise LegFailed("exit {}: {}".format(rc, " ".join(argv)))
     perf = _PERF_RE.findall(out)
-    assert perf, "{} [{}]: no 'PERF: instrs=…, cycles=…' summary in output " \
-                 "(app must call vx_device_dump_perf)".format(case.id, driver)
+    if not perf:
+        raise LegFailed("no 'PERF: instrs=…, cycles=…' summary in output "
+                        "(app must call vx_device_dump_perf)")
     instrs, cycles = perf[-1]
     return int(instrs), int(cycles), out
+
+
+def _run_legs(case, xlen, drivers, verdicts):
+    """Run every leg, even after one fails; {driver: (instrs, cycles, out)}."""
+    results = {}
+    for driver in drivers:
+        try:
+            results[driver] = _run_one(case, xlen, driver)
+        except LegFailed as e:
+            verdicts.fail("{} run".format(driver), str(e))
+    return results
 
 
 def parse_counters(out, prefix):
@@ -74,22 +100,22 @@ def rtu_invariants(c, cycles):
     return errs
 
 
-def _compare_counters(case, model_leg, ref_leg):
-    """Compare an MPM class's counters between the two legs, each given as
-    (driver, output, cycles)."""
+def _counter_failures(case, model_leg, ref_leg):
+    """The parity_counters mismatches of a case (empty when they agree); each
+    leg is given as (driver, output, cycles)."""
     pc = case.parity_counters
     prefix = pc["prefix"]
     (m, m_out, m_cycles), (r, r_out, r_cycles) = model_leg, ref_leg
     mc = parse_counters(m_out, prefix)
     rc = parse_counters(r_out, prefix)
-    assert mc and rc, "{}: no 'PERF: {}: ...' counter line ({}={}, {}={})".format(
-        case.id, prefix, m, mc is not None, r, rc is not None)
+    if not (mc and rc):
+        return ["no 'PERF: {}: ...' counter line ({}={}, {}={})".format(
+            prefix, m, mc is not None, r, rc is not None)]
+    fails = []
     if prefix == "rtu":
         for drv, c, cyc in ((m, mc, m_cycles), (r, rc, r_cycles)):
-            errs = rtu_invariants(c, cyc)
-            assert not errs, "{} [{}]: RTU counter invariants violated: {}".format(
-                case.id, drv, "; ".join(errs))
-    fails = []
+            fails += ["[{}] RTU counter invariant: {}".format(drv, e)
+                      for e in rtu_invariants(c, cyc)]
     for name in pc.get("exact", []):
         print("PARITY: {}: {} {}={} {}={}".format(case.id, name, m, mc.get(name), r, rc.get(name)))
         if name not in mc or mc[name] != rc.get(name):
@@ -100,7 +126,7 @@ def _compare_counters(case, model_leg, ref_leg):
         print("PARITY: {}: {} {}={} {}={} gap={:.2%}".format(case.id, name, m, s, r, t, gap))
         if gap > case.tolerance:
             fails.append("{} {}={} {}={} gap={:.2%}".format(name, m, s, r, t, gap))
-    assert not fails, "{}: {} counter mismatch: {}".format(case.id, prefix, "; ".join(fails))
+    return fails
 
 
 def _perf_of(text, what):
@@ -136,56 +162,90 @@ def _release_parity(case, xlen):
             case.id, dbg_instrs, rel_instrs, dbg_cycles, rel_cycles)
 
 
-def _model_parity(case, xlen):
-    model, ref = case.legs
-    model_instrs, model_cycles, model_out = _run_one(case, xlen, model)
-    ref_instrs, ref_cycles, ref_out = _run_one(case, xlen, ref)
+def _parity_checks(case, legs, results, v):
+    """SimX (the model leg) against the RTL leg: instructions exactly, cycles
+    within the case tolerance, and the case's parity_counters."""
+    model, ref = legs
+    if model not in results or ref not in results:
+        return
+    model_instrs, model_cycles, model_out = results[model]
+    ref_instrs, ref_cycles, ref_out = results[ref]
+    known = case.parity_known_issue
     gap = abs(ref_cycles - model_cycles) / float(ref_cycles)
     print("PARITY: {}: instrs {m}={} {r}={}, cycles {m}={} {r}={}, "
           "gap={:.2%} (tolerance {:.0%})".format(
               case.id, model_instrs, ref_instrs, model_cycles, ref_cycles,
               gap, case.tolerance, m=model, r=ref))
-    assert model_instrs == ref_instrs, \
-        "{}: retired-instruction mismatch ({m}={}, {r}={}) — functional " \
-        "divergence, not a timing gap".format(case.id, model_instrs, ref_instrs,
-                                              m=model, r=ref)
-    assert gap <= case.tolerance, \
-        "{}: cycle gap {:.2%} exceeds tolerance {:.0%} ({m}={}, {r}={})".format(
-            case.id, gap, case.tolerance, model_cycles, ref_cycles, m=model, r=ref)
+    v.check("parity instrs", model_instrs == ref_instrs,
+            "{m}={} {r}={}{}".format(
+                model_instrs, ref_instrs,
+                "" if model_instrs == ref_instrs
+                else " (functional divergence, not a timing gap)", m=model, r=ref),
+            known)
+    v.check("parity cycles", gap <= case.tolerance,
+            "{m}={} {r}={} gap={:.2%} (tolerance {:.0%})".format(
+                model_cycles, ref_cycles, gap, case.tolerance, m=model, r=ref),
+            known)
     if case.parity_counters:
-        _compare_counters(case, (model, model_out, model_cycles),
-                          (ref, ref_out, ref_cycles))
+        fails = _counter_failures(case, (model, model_out, model_cycles),
+                                  (ref, ref_out, ref_cycles))
+        v.check("parity counters", not fails,
+                "; ".join(fails) or "{} agree".format(case.parity_counters["prefix"]),
+                known)
 
 
-def _perf_gate(case, xlen, update):
-    """Run the benchmark on rtlsim; record or compare its cycles vs baseline."""
-    instrs, cycles, _ = _run_one(case, xlen, "rtlsim")
+def _perf_checks(case, xlen, instrs, cycles, update, v):
+    """The rtlsim run against its recorded baseline. The measurement is always
+    kept (gate_results/perf), so a missing or moved baseline can be recorded
+    from this run."""
+    pb.record(case, xlen, cycles, instrs)
+    measured = "cycles={} instrs={}".format(cycles, instrs)
     if update:
-        pb.record(case, xlen, cycles, instrs)
-        print("PERF-BASELINE: {} xlen={} record cycles={} instrs={}".format(
-            case.id, xlen, cycles, instrs))
+        print("PERF-BASELINE: {} xlen={} record {}".format(case.id, xlen, measured))
+        v.check("perf baseline", True, "recorded " + measured)
         return
-    cat = pb.load(case.category)
-    base = cat.get(case.id)
-    assert base, "{}: no perf baseline — run pytest --update-baselines".format(case.id)
-    assert base.get("config_hash") == pb.config_hash(case), \
-        "{}: baseline stale (run config changed) — regenerate with " \
-        "--update-baselines".format(case.id)
-    ref = base.get(str(xlen))
-    assert ref, "{}: no perf baseline at xlen {} — regenerate".format(case.id, xlen)
-    assert instrs == ref["instrs"], \
-        "{}: workload changed (instrs {} != baseline {}) — regenerate " \
-        "baseline".format(case.id, instrs, ref["instrs"])
+    base = pb.load(case.category).get(case.id)
+    ref = base.get(str(xlen)) if base else None
+    if not ref:
+        v.fail("perf baseline", "none at xlen {}; measured {}".format(xlen, measured))
+        return
+    stale = base.get("config_hash") != pb.config_hash(case)
+    v.check("perf config", not stale,
+            "the run's configuration changed since the baseline was recorded"
+            if stale else "matches the baseline")
+    v.check("perf instrs", instrs == ref["instrs"],
+            "{} (baseline {}){}".format(instrs, ref["instrs"],
+                                        "" if instrs == ref["instrs"]
+                                        else ": the workload changed"))
     ratio = cycles / float(ref["cycles"])
     print("PERF: {}: cycles={} baseline={} ratio={:.3f} (tolerance +/-{:.0%})".format(
         case.id, cycles, ref["cycles"], ratio, pb.TOLERANCE))
-    assert ratio <= 1 + pb.TOLERANCE, \
-        "{}: perf REGRESSION — cycles {} exceed baseline {} by {:.1%} " \
-        "(> {:.0%})".format(case.id, cycles, ref["cycles"], ratio - 1, pb.TOLERANCE)
-    assert ratio >= 1 - pb.TOLERANCE, \
-        "{}: perf IMPROVEMENT of {:.1%} beyond ratchet — rerun " \
-        "--update-baselines to lock the gain in (baseline={}, now={})".format(
-            case.id, 1 - ratio, ref["cycles"], cycles)
+    if ratio > 1 + pb.TOLERANCE:
+        what = ": REGRESSION"
+    elif ratio < 1 - pb.TOLERANCE:
+        what = ": IMPROVEMENT beyond the ratchet, re-record to lock it in"
+    else:
+        what = ""
+    v.check("perf cycles", not what,
+            "{} (baseline {}, {:+.1%}, tolerance +/-{:.0%}){}".format(
+                cycles, ref["cycles"], ratio - 1, pb.TOLERANCE, what))
+
+
+def _model_parity(case, xlen):
+    with gr.Verdicts(case.id) as v:
+        results = _run_legs(case, xlen, case.legs, v)
+        _parity_checks(case, case.legs, results, v)
+
+
+def _perf_gate(case, xlen, update):
+    """One execution, two assertions: the rtlsim run against its baseline,
+    and SimX against that same run."""
+    with gr.Verdicts(case.id) as v:
+        results = _run_legs(case, xlen, case.legs, v)
+        if "rtlsim" in results:
+            instrs, cycles, _ = results["rtlsim"]
+            _perf_checks(case, xlen, instrs, cycles, update, v)
+        _parity_checks(case, case.legs, results, v)
 
 
 def test_case(case, sim_build, request):

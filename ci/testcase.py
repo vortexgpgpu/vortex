@@ -128,14 +128,18 @@ class Spec:
         self.release_parity = bool(entry.get("release_parity", False))
         self.tolerance = float(entry.get("tolerance",
                                          defaults.get("tolerance", DEFAULT_PARITY_TOLERANCE)))
-        # The two drivers a model_parity case runs: the model, then the RTL it
-        # is checked against.
-        self.legs = list(entry.get("legs", defaults.get("legs", DEFAULT_PARITY_LEGS)))
         # model_parity can also compare an MPM class's counters, read from the
         # runtime's `PERF: <prefix>: name=value, ...` device-total line (the run
         # must pass the class with --perf=N): `exact` counters must match, and
         # `tolerance` counters must agree within the case tolerance.
         self.parity_counters = dict(entry.get("parity_counters", {}))
+        # The two drivers a model_parity case runs: the model, then the RTL it
+        # is checked against.
+        self.legs = list(entry.get("legs", defaults.get("legs", DEFAULT_PARITY_LEGS)))
+        # A perf_gate case is also a parity case: its rtlsim run is checked
+        # against SimX too. A measured, triaged parity failure is named here:
+        # the parity checks still run and are reported, but do not fail CI.
+        self.parity_known_issue = entry.get("parity_known_issue", "")
         self.authored_drivers = ("driver" in entry) or ("drivers" in entry)
         # make-run / script fields
         self.dir = entry.get("dir", "")
@@ -582,6 +586,25 @@ def cmd_checks(args):
     return 0
 
 
+def effective_run(case):
+    """What a check case simulates: its app, args and run flags, plus its
+    configuration resolved the way the build resolves it, so a knob spelled at
+    its default value (`threads: 4`) is the same run as leaving it out."""
+    import contextlib
+    import io
+    import gen_config
+    import perf_baseline
+    flags = perf_baseline.resolved_configs(case)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        gen_config.main(["-c", os.path.join(perf_baseline._source_root(), "VX_config.toml"),
+                         "--cflags=" + flags + " -DVX_CFG_XLEN=32"])
+    app_defines = sorted(t for t in flags.split() if not t.startswith("-DVX_CFG_"))
+    return (case.app, case.args, case.flags, tuple(sorted(out.getvalue().split())),
+            tuple(app_defines), tuple(case.xlens), tuple(case.legs),
+            tuple(sorted(case.env.items())))
+
+
 def cmd_lint(args):
     cases = load_all()
     errors, seen = [], {}
@@ -620,6 +643,15 @@ def cmd_lint(args):
         if not any(c.check == check for c in cases):
             errors.append("check {!r} has no cases -- its cell would run nothing"
                           .format(check))
+    # A perf_gate case already runs its parity check, so a model_parity case of
+    # the same run would simulate the RTL twice for the same verdicts.
+    perf_runs = {effective_run(c): c.id for c in cases if c.check == "perf_gate"}
+    for c in cases:
+        twin = perf_runs.get(effective_run(c)) if c.check == "model_parity" else None
+        if twin:
+            errors.append("{}: the same run as {}, whose parity check already covers "
+                          "it -- remove this case (move any parity_counters or "
+                          "tolerance onto {})".format(c.id, twin, twin))
     for c in cases:
         if c.id in seen:
             errors.append("duplicate id: {}".format(c.id))
@@ -661,10 +693,20 @@ def cmd_lint(args):
             # construction.
             if not (0.0 <= c.tolerance < 1.0):
                 errors.append("{}: tolerance must be in [0, 1)".format(c.id))
+            # The perf baseline is an rtlsim number, so a perf case's parity
+            # reference leg is its rtlsim run.
+            if c.check == "perf_gate" and c.legs[-1] != "rtlsim":
+                errors.append("{}: a perf_gate case's parity legs must end with "
+                              "rtlsim, the run its baseline measures".format(c.id))
+        if c.parity_known_issue and (not c.check
+                                     or not isinstance(c.parity_known_issue, str)):
+            errors.append("{}: parity_known_issue is a reason string, on a "
+                          "perf_gate or model_parity case".format(c.id))
         if c.parity_counters:
             pc = c.parity_counters
-            if c.check != "model_parity":
-                errors.append("{}: parity_counters needs check: model_parity".format(c.id))
+            if not c.check:
+                errors.append("{}: parity_counters needs a check (perf_gate or "
+                              "model_parity)".format(c.id))
             if not isinstance(pc.get("prefix"), str) or not pc.get("prefix"):
                 errors.append("{}: parity_counters needs a 'prefix'".format(c.id))
             if set(pc) - {"prefix", "exact", "tolerance"}:

@@ -24,6 +24,17 @@ document is the architecture underneath.
 
 ## 1. Overview
 
+> **CI tests ensure correctness; gates ensure quality.**
+
+- A **test** checks behaviour against its specification. A failed test is a
+  bug.
+- A **gate** measures what the design costs and how faithfully SimX models it:
+  cycles (`perf_gate`), logic depth and area (`logic_gate`, `fpga_gate`,
+  `asic_gate`), and SimX against the RTL (`model_parity`). It compares each
+  number with a reference, either a recorded baseline or the other model. A
+  red gate means a number moved: fix it in the culprit, or accept it and
+  re-record it with evidence (X-EV-1).
+
 Vortex tests are **declarative data run by pytest**.
 
 1. A **catalog** of YAML files describes every test case — what to run, on
@@ -207,12 +218,20 @@ A check is an assertion across runs rather than a clean exit.
 
 | | `model_parity` | `perf_gate` |
 |---|---|---|
-| compares | a model against rtlsim, same case (SimX by default; Foldsim) | rtlsim against a checked-in baseline |
-| asserts | instructions equal; cycles within tolerance | cycles within tolerance; instructions equal |
-| tolerance | 5 %, overridable per case or per category (0 for Foldsim) | 2 %, one constant |
+| compares | a model against rtlsim, same case (SimX by default; Foldsim) | rtlsim against a checked-in baseline, and SimX against that same run |
+| asserts | instructions equal; cycles within tolerance | cycles within tolerance; instructions equal; and the parity checks |
+| tolerance | 5 %, overridable per case or per category (0 for Foldsim) | 2 %, one constant (its parity half uses the parity tolerance) |
 | golden data | none | `ci/baselines/perf/<category>.json` |
 | tier | `full` | `full` |
 | pinned to | the rtlsim driver, which elaborates the RTL | the rtlsim driver |
+
+**Every verdict, failed once.** A check case evaluates all of its checks —
+the parity instructions, cycle gap and counters, and the perf configuration,
+instructions and cycles — even after one fails, prints a `VERDICT:` line for
+each, and fails once listing every failed one (`ci/gate_report.py`). A first
+failure therefore never hides a second. At the end of the session the
+verdicts are written as a table to `gate_results/summary.md`, which CI appends
+to the job summary.
 
 **A check is a marker, never a file or a category.** Each check gets one cell
 of its own — `-m "<check> and rtlsim"` sweeps every such case catalog-wide —
@@ -280,8 +299,24 @@ absorbs only benign micro-changes; there is no noise to handle.
 **CI never passes `--update-baselines`.** An automatically updated baseline
 would absorb every regression. The same discipline applies to image goldens.
 
-The benchmarks reuse the parity workloads. A case carries exactly one check,
-so the parity and perf views of one workload are two cases.
+**One execution, two assertions.** A perf case is also a parity case: the
+runner runs its `legs` (SimX, then rtlsim), checks the rtlsim run against the
+baseline, and checks SimX against that same run, with the parity case's
+tolerance and `parity_counters` rules. A measured, triaged parity failure is
+named in `parity_known_issue:`: the parity checks still run and are reported,
+as known issues, but do not fail the case, and the entry is removed with the
+fix. The lint
+rejects a `model_parity` case whose run, resolved the way the build resolves
+its configuration, repeats a perf case's: that case would simulate the RTL a
+second time for the same verdicts. `model_parity` cases cover the runs no perf
+case makes.
+
+**Every run publishes its numbers.** Each perf case's measurement is written,
+in the baseline format, to `gate_results/perf/<category>.json` in the build
+tree, whether it passed or not; CI uploads `gate_results/` as the cell's
+`gate-results-*` artifact. `python3 ci/perf_baseline.py merge <dir> [case ids]`
+folds such a directory into `ci/baselines/perf`, so recording a baseline —
+a new case's first one, or a re-record — needs no second run.
 
 ### 3.5 Synthesis gates
 
@@ -556,12 +591,23 @@ number into a location. They are never gated.
 | `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, and the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
-| `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out |
+| `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
+| `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`) into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
 
 `setup` exists so that a cold cache prepares the toolchain once, not once per
 XLEN.
+
+**Shards are balanced on recorded times.** `plan` splits a cell whose recorded
+time exceeds its budget into shards (`testcase.py shard_plan`), on the newest
+`runtimes-*` cache entry, or on the committed `ci/runtimes.json` until one
+exists. A sharded cell restores that same entry before `pytest --shard`, so
+the plan and the shards split identically.
+
+**A new push supersedes the previous run** on the same pull request or
+branch, which is cancelled. A run on the default branch is keyed by its
+commit and never cancelled.
 
 | event | drivers | tiers |
 |---|---|---|

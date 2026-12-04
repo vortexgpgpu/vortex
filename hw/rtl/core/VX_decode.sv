@@ -275,10 +275,14 @@ module VX_decode import
 `ifdef VX_CFG_EXT_A_ENABLE
     // Map RVA funct5 (instr[31:27]) to amo_op_e + amo_unsigned bit.
     // MINU/MAXU collapse into MIN/MAX + amo_unsigned=1.
+    // amo_legal clears for a funct5 with no operation (amocas without Zacas
+    // included); the width check below adds the funct3 and register rules.
     amo_op_e amo_type;
     reg      amo_unsigned;
+    reg      amo_legal;
     always @(*) begin
         amo_unsigned = 1'b0;
+        amo_legal    = 1'b1;
         case (funct5)
             5'h00: amo_type = AMO_OP_ADD;
             5'h01: amo_type = AMO_OP_SWAP;
@@ -294,9 +298,25 @@ module VX_decode import
         `ifdef VX_CFG_EXT_ZACAS_ENABLE
             5'h05: amo_type = AMO_OP_CAS;
         `endif
-            default: amo_type = AMO_OP_LR;
+            default: begin amo_type = AMO_OP_LR; amo_legal = 1'b0; end
         endcase
     end
+    // From funct5, not amo_type: the case's output is too deep for the illegal
+    // flag. They differ only where amo_legal already clears.
+    wire amo_is_lrsc = (funct5 == 5'h02) || (funct5 == 5'h03);
+`ifdef VX_CFG_XLEN_64
+    wire amo_width_ok = (funct3 == 3'h2) || (funct3 == 3'h3);
+    `UNUSED_VAR (amo_is_lrsc)
+`elsif VX_CFG_EXT_AMO64_ENABLE
+    // A .D atomic on a 32-bit hart names even-aligned register pairs (the
+    // VX_uop_amo expander splits it); LR.D and SC.D have no pair form.
+    wire amo_width_ok = (funct3 == 3'h2)
+                     || ((funct3 == 3'h3) && ~amo_is_lrsc && ~rd[0] && ~rs2[0]);
+`else
+    wire amo_width_ok = (funct3 == 3'h2);
+    `UNUSED_VAR (amo_is_lrsc)
+`endif
+    wire amo_ok = amo_legal && amo_width_ok;
 `endif
 
 `ifdef VX_CFG_EXT_C_ENABLE
@@ -304,6 +324,40 @@ module VX_decode import
 `else
     wire decode_is_rvc = 1'b0;
 `endif
+
+    // A 32-bit hart has no 64-bit integer access (ld, lwu, sd), and its
+    // floating-point loads and stores are FLEN wide.
+`ifdef VX_CFG_XLEN_32
+    // flw/fsw, fld/fsd with a 64-bit FLEN, and Zfhmin's flh/fsh
+    // Written as gates of the funct3 bits: compare nodes would sit in series
+    // with the opcode decode on the illegal flag's path.
+    wire ls_fp_ok = ~funct3[2] && ((funct3[1] && ~funct3[0])
+                                || ((`VX_CFG_FLEN == 64) && funct3[1] && funct3[0])
+                                || (`VX_CFG_EXT_ZFHMIN_ENABLED && ~funct3[1] && funct3[0]));
+    // integer loads lb/lh/lw/lbu/lhu (0, 1, 2, 4, 5); stores sb/sh/sw (0, 1, 2)
+    wire ld_ok = opcode[2] ? ls_fp_ok : ~(funct3[1] && (funct3[0] || funct3[2]));
+    wire st_ok = opcode[2] ? ls_fp_ok : ~(funct3[2] || (funct3[1] && funct3[0]));
+`else
+    wire ld_ok = 1'b1;
+    wire st_ok = 1'b1;
+`endif
+
+    // A load, store or AMO encoding the decoder refuses. It is decided from the
+    // raw fields beside the opcode case, whose arms decode unconditionally, so
+    // the width checks stay off the arms' data path.
+`ifdef VX_CFG_EXT_F_ENABLE
+    wire is_load  = (opcode == INST_L) || (opcode == INST_FL);
+    wire is_store = (opcode == INST_S) || (opcode == INST_FS);
+`else
+    wire is_load  = (opcode == INST_L);
+    wire is_store = (opcode == INST_S);
+`endif
+`ifdef VX_CFG_EXT_A_ENABLE
+    wire amo_illegal = (opcode == INST_AMO) && ~amo_ok;
+`else
+    wire amo_illegal = 1'b0;
+`endif
+    wire lsa_illegal = (is_load && ~ld_ok) || (is_store && ~st_ok) || amo_illegal;
 
     fence_op_t fence_op;
 
@@ -325,6 +379,10 @@ module VX_decode import
         // Default the LSU amo sideband to "not an AMO" so plain
         // loads/stores/fences/packed-loads don't propagate 'x through
         op_args.lsu.amo_valid = 1'b0;
+    `endif
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        // the pair-uop marker is set only by the expander
+        op_args.lsu.amo_pair = 1'b0;
     `endif
     `ifdef VX_CFG_EXT_OM_ENABLE
         // Same reason: op_args defaults to 'x, and a stale export_mask makes
@@ -1125,10 +1183,11 @@ module VX_decode import
 
         // An illegal instruction, or an F/D instruction while mstatus.FS is
         // Off, becomes a trap uop: no operands, no writeback.
-        trap_uop = illegal || (is_fp_inst && fs_off_w);
+        trap_uop = illegal || lsa_illegal || (is_fp_inst && fs_off_w);
         if (trap_uop) begin
             ex_type = EX_ALU;
             op_type = INST_OP_BITS'(INST_BR_ILLEGAL);
+            op_args = '0;
             op_args.br.xtype   = ALU_TYPE_BRANCH;
             op_args.br.use_PC  = 1;
             op_args.br.use_imm = 1;

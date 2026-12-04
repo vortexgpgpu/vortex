@@ -56,6 +56,10 @@ protected:
   // An atomic reads its word, registers it, then writes the new value back:
   // the two cycles after its pass the banks take nothing else.
   static constexpr uint32_t AMO_STALL_CYCLES = 2;
+  // A 64-bit atomic of a 32-bit hart reads its two words from adjacent banks
+  // in one pass, but registers its 64-bit result before writing both back,
+  // one cycle later.
+  static constexpr uint32_t AMO_WIDE_STALL_CYCLES = 3;
 #endif
 
   struct Request {
@@ -192,6 +196,13 @@ protected:
     return served;
   }
 
+#if VX_CFG_EXT_A_ENABLED
+  // A 64-bit atomic of a 32-bit hart covers the words of two adjacent banks.
+  bool is_wide_amo(const LsuReq& req, uint32_t i) const {
+    return req.is_amo() && ((uint32_t)__builtin_popcountll(req.byteen.at(i)) > (1u << lg2_word_));
+  }
+#endif
+
   // Do one lane's bank access and return the word the lane gets back, if any.
   std::shared_ptr<mem_block_t> access(const LsuReq& req, uint32_t i) {
     uint64_t la = to_local_addr(req.addrs.at(i));
@@ -206,6 +217,7 @@ protected:
       const uint64_t byteen   = req.byteen.at(i);
       const uint32_t wbytes   = byteen ? (uint32_t)__builtin_popcountll(byteen) : 4u;
       const uint8_t  width    = (wbytes >= 8) ? 3 : 2;
+      const bool     is_wide  = this->is_wide_amo(req, i);
       const bool     is_lr    = (req.op == MemOp::AMO_LR);
       const bool     is_sc    = (req.op == MemOp::AMO_SC);
       const bool     sc_fail  = is_sc && !amo_unit_.check(hart_id, la);
@@ -238,9 +250,13 @@ protected:
         amo_store_word(sbuf, 0, width, rmw.new_word);
         ram_.write(sbuf, la, wbytes);
         amo_unit_.invalidate(la, hart_id);
+        // a 64-bit atomic on a 32-bit hart writes the words of two banks
+        if (is_wide) {
+          amo_unit_.invalidate(la + (1u << lg2_word_), hart_id);
+        }
       }
-      // an atomic responds, so it counts as a read
-      ++perf_stats_.reads;
+      // an atomic responds, so it counts as a read, of each bank it reads
+      perf_stats_.reads += is_wide ? 2 : 1;
       return rsp_data;
     }
 #endif
@@ -342,6 +358,9 @@ protected:
       return false;
     }
     auto served = this->select_pass(req, e.pending);
+#if VX_CFG_EXT_A_ENABLED
+    bool wide = false;
+#endif
     LsuRsp rsp(config_.num_lanes);
     rsp.tag  = req.tag;
     rsp.cid  = req.cid;
@@ -351,6 +370,9 @@ protected:
         continue;
       }
       auto data = this->access(req, i);
+#if VX_CFG_EXT_A_ENABLED
+      wide = wide || this->is_wide_amo(req, i);
+#endif
       if (has_rsp) {
         rsp.mask.set(i);
         rsp.data.at(i) = data;
@@ -363,7 +385,7 @@ protected:
     }
 #if VX_CFG_EXT_A_ENABLED
     if (req.is_amo()) {
-      stall_cycles_ = AMO_STALL_CYCLES;
+      stall_cycles_ = wide ? AMO_WIDE_STALL_CYCLES : AMO_STALL_CYCLES;
     }
 #endif
     if (e.pending.none()) {

@@ -191,6 +191,18 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
 
     if ((`VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_MEM_WORD_SIZE)) begin : g_coalescing
 
+        // An atomic lane is never merged with another, except that the two
+        // lanes of a 64-bit atomic on a 32-bit hart (AMO64) fuse into the
+        // one 8-byte operation they encode.
+        mem_bus_attr_t lane0_attr;
+        assign lane0_attr = mem_bus_attr_t'(lsu_dcache_word_if.req_data.user[0]);
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        wire req_no_merge = lane0_attr.amo.amo_valid && ~lane0_attr.amo.amo_wide;
+    `else
+        wire req_no_merge = lane0_attr.amo.amo_valid;
+    `endif
+        `UNUSED_VAR (lane0_attr)
+
         VX_mem_coalescer #(
             .INSTANCE_ID    (`SFORMATF(("%s-coalescer", INSTANCE_ID))),
             .NUM_REQS       (`VX_CFG_NUM_LSU_LANES),
@@ -221,7 +233,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
             .in_req_byteen  (lsu_dcache_word_if.req_data.byteen),
             .in_req_addr    (lsu_dcache_word_if.req_data.addr),
             .in_req_user    (lsu_dcache_word_if.req_data.user),
-            .in_req_no_merge(lsu_dcache_word_if.req_data.user[0][MEM_ATTR_AMO_OFFS]),
+            .in_req_no_merge(req_no_merge),
             .in_req_data    (lsu_dcache_word_if.req_data.data),
             .in_req_tag     (lsu_dcache_word_if.req_data.tag),
             .in_req_ready   (lsu_dcache_word_if.req_ready),
