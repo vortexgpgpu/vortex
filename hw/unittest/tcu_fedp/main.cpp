@@ -881,7 +881,8 @@ public:
 
     #ifdef USE_FEDP
       float expected = mx ? fedp(a_packed.data(), b_packed.data(), c_value_float, NUM_REGS,
-                                 sf_lane_a.data(), sf_lane_b.data(), config_.fmt_s == 11)
+                                 sf_lane_a.data(), sf_lane_b.data(),
+                                 config_.fmt_s == 11 ? TfrFedp::Scale::UE4M3 : TfrFedp::Scale::E8M0, SF)
                           : fedp(a_packed.data(), b_packed.data(), c_value_float, NUM_REGS);
     #else
       float expected = dot_product(a_value_hex.data(), b_value_hex.data(),
