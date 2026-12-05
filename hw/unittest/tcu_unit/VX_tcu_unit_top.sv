@@ -171,7 +171,7 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     ) tcu_exec_if [`VX_CFG_NUM_TCU_BLOCKS] ();
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data;
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data;
-    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_tbuf_ready;
+    tcu_shared_rsp_t [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_shared_rsp;
 `endif
 
     VX_tcu_unit #(
@@ -184,7 +184,7 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
         .exec_if          (tcu_exec_if),
         .tbuf_rs1_data    (tcu_tbuf_rs1_data),
         .tbuf_rs2_data    (tcu_tbuf_rs2_data),
-        .tbuf_ready       (tcu_tbuf_ready),
+        .shared_rsp       (tcu_shared_rsp),
     `endif
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (tcu_mem_if),
@@ -202,7 +202,7 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
         .exec_if          (tcu_exec_if),
         .tbuf_rs1_data    (tcu_tbuf_rs1_data),
         .tbuf_rs2_data    (tcu_tbuf_rs2_data),
-        .tbuf_ready_eff   (tcu_tbuf_ready),
+        .shared_rsp       (tcu_shared_rsp),
         .tcu_lmem_if      (tcu_lmem_if),
     `endif
         .clk              (clk),
