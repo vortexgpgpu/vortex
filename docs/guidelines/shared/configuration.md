@@ -3,8 +3,10 @@
 ### X-CFG-1 · MUST · `VX_CFG_*` knobs are defined in `VX_config.toml` only
 Never `define` or default a `VX_CFG_*` macro in an RTL header or source, or in a C++ header, and never inject `-DVX_CFG_*` in a Makefile to work around a stale generated header (re-`configure` instead). The one exception is a test Makefile that passes `-DVX_CFG_*` to configure that test's own default settings.
 
+A new, renamed or removed knob, or a changed default or comment, regenerates [`docs/configuration_reference.md`](../../configuration_reference.md) with `python3 ci/gen_config_doc.py` in the same commit.
+
 Why: the generated `VX_config.vh` / `VX_config.h` is the single source of truth; a stray fallback silently forks the configuration between RTL, SimX and the runtime.
-Check: review; the `config-knobs` detector of the change-impact classifier.
+Check: review; the `config-knobs` detector of the change-impact classifier; `ci/gen_config_doc.py --check` in CI.
 
 ### X-CFG-2 · SHOULD · Derived flags for internal gating
 A condition several units test (for example "any wide or matrix load/store extension is built") is derived once in `VX_define.vh` (RTL) or the matching C++ header from the user-facing knobs, with a feature-neutral name when the users are not one feature, and every unit tests the derived flag.
