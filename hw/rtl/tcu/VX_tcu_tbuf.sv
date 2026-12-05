@@ -31,7 +31,9 @@
 // An async WGMMA uop whose A (or B) operand streams (tcu_stream_ok) takes it
 // from the streaming buffer; sync WGMMA and the other operands keep the
 // buffers above. The streaming masters follow on the port arbiter: stream B,
-// then stream A by block. Each block's next WGMMA, which the streaming buffers
+// then stream A. The blocks' stream A buffers compete on their slots' keys
+// (current turn first, then stripe; ties to the lower block): the blocks fire
+// together, so all their first stripes of a turn go before any second. Each block's next WGMMA, which the streaming buffers
 // prefetch, is the guess from its last two WGMMAs while its batch is open
 // (next = current + stride, learned within the turn), else the turn's first
 // WGMMA from its WG_ARRIVE descriptors (VX_tcu_turn).
@@ -405,6 +407,27 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] sa_stalls_w;
     wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] sa_reads_w;
 `endif
+    // Stream A port competition: a slot waits while another block's slot with
+    // reads left has a lower key, or the same key in a lower block.
+    wire  [BLOCK_SIZE-1:0][TCU_STREAM_ASLOTS-1:0]      sk_pend;
+    wire  [BLOCK_SIZE-1:0][TCU_STREAM_ASLOTS-1:0][4:0] sk_key;
+    logic [BLOCK_SIZE-1:0][TCU_STREAM_ASLOTS-1:0]      sk_hold;
+    always_comb begin
+        for (int b = 0; b < BLOCK_SIZE; ++b) begin
+            for (int i = 0; i < TCU_STREAM_ASLOTS; ++i) begin
+                sk_hold[b][i] = 1'b0;
+                for (int o = 0; o < BLOCK_SIZE; ++o) begin
+                    for (int j = 0; j < TCU_STREAM_ASLOTS; ++j) begin
+                        if ((o != b) && sk_pend[o][j]
+                         && ((sk_key[o][j] < sk_key[b][i]) || ((sk_key[o][j] == sk_key[b][i]) && (o < b)))) begin
+                            sk_hold[b][i] = 1'b1;
+                        end
+                    end
+                end
+            end
+        end
+    end
+
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_sabufs
         VX_tcu_abuf_stream #(
             .INSTANCE_ID    (`SFORMATF(("%s-sabuf%0d", INSTANCE_ID, b))),
@@ -426,6 +449,9 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .tg_valid    (tg_valid[b] && tcu_stream_ok(tg_desc_a[b])),
             .tg_te       (tg_te[b]),
             .tg_off      (tg_desc_a[b][TCU_SMEM_DESC_OFF_BITS-1:0]),
+            .sk_pend     (sk_pend[b]),
+            .sk_key      (sk_key[b]),
+            .sk_hold     (sk_hold[b]),
             .tcu_lmem_if (lmem_masters[SABUF_IDX + b]),
             .abuf_ready  (sa_ready_w[b]),
             .abuf_rs1_data (sa_rs1_data_w[b])

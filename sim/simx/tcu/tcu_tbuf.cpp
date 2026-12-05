@@ -201,7 +201,9 @@ public:
     }
 #ifdef VX_CFG_TCU_STREAM_ENABLE
     // A streaming buffer presents its slot of lowest priority value with
-    // reads left, whatever is in flight.
+    // reads left, whatever is in flight. Stream A's slots compete across the
+    // blocks on that value (ties to the lower block): the blocks fire
+    // together, so all their first stripes of a turn go before any second.
     auto stream_pick = [&](uint32_t first, uint32_t count) -> int32_t {
       int32_t pick = -1;
       for (uint32_t s = first; s < first + count; ++s) {
@@ -213,8 +215,8 @@ public:
       return pick;
     };
     int32_t pick = stream_pick(kSBOffset, TcuTbuf::STREAM_B_SLOTS);
-    for (uint32_t q = 0; pick < 0 && q < VX_CFG_NUM_TCU_BLOCKS; ++q) {
-      pick = stream_pick(kSAOffset + q * TcuTbuf::STREAM_A_SLOTS, TcuTbuf::STREAM_A_SLOTS);
+    if (pick < 0) {
+      pick = stream_pick(kSAOffset, VX_CFG_NUM_TCU_BLOCKS * TcuTbuf::STREAM_A_SLOTS);
     }
     if (pick >= 0) {
       this->issue(uint32_t(pick), bufs_.at(pick));
