@@ -1060,8 +1060,11 @@ public:
           auto fu = (int)uop_trace->fu_type;
           // FU dispatch queue near full: the warp does not request. Credits also
           // count ops still in operand collection. The flag reaches issue through
-          // two registers, so a warp sees the count as of two cycles back.
-          if (fu_full_seen_.at(iw).test(fu)) {
+          // two registers, so a warp sees the count as of two cycles back; an
+          // exact unit's full flag, through one.
+          bool fu_full = dispatch_exact((FUType)fu) ? fu_full_.at(iw).test(fu)
+                                                    : fu_full_seen_.at(iw).test(fu);
+          if (fu_full) {
             continue;
           }
           ready_set.set(w); // mark instruction as ready
@@ -1184,12 +1187,18 @@ public:
     return more ? VX_CFG_DISPATCH_CREDITS : VX_CFG_DISPATCH_QUEUE_SIZE;
   }
 
+  // With extra credits on, the LSU stops at its exact count, as the RTL does.
+  static bool dispatch_exact(FUType fu) {
+    return (VX_CFG_DISPATCH_CREDITS > VX_CFG_DISPATCH_QUEUE_SIZE) && (fu == FUType::LSU);
+  }
+
   void update_queue_full() {
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       fu_full_seen_.at(iw) = fu_full_.at(iw);
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
         uint32_t credits = dispatch_credits((FUType)fu);
-        bool full = (fu_credits_.at(iw).at(fu) >= credits - 1);
+        uint32_t limit = dispatch_exact((FUType)fu) ? credits : (credits - 1);
+        bool full = (fu_credits_.at(iw).at(fu) >= limit);
         if (full) {
           fu_full_.at(iw).set(fu);
         } else {
