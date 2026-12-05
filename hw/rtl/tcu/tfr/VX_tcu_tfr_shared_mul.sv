@@ -150,7 +150,7 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
 
 `ifdef VX_CFG_TCU_MX_ENABLE
 `ifdef VX_CFG_TCU_FP4_ENABLE
-    // MXFP4 / NVFP4
+    // MXFP4 / NVFP4 / LNSF4
     wire [TCK-1:0][24:0]      mul_f4_sig;
     wire [TCK-1:0][EXP_W-1:0] mul_f4_exp;
     fedp_excep_t [TCK-1:0]    mul_f4_exc;
@@ -352,6 +352,12 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
         `endif
         `ifdef VX_CFG_TCU_NVFP4_ENABLE
             TCU_NVFP4_ID: begin
+                sig_sel  = mul_f4_sig;
+                sig_zero = mul_f4_zero;
+            end
+        `endif
+        `ifdef VX_CFG_TCU_LNSF4_ENABLE
+            TCU_LNSF4_ID: begin
                 sig_sel  = mul_f4_sig;
                 sig_zero = mul_f4_zero;
             end

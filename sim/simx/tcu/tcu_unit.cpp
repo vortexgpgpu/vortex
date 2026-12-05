@@ -1391,6 +1391,7 @@ private:
     case vt::uint4::id:
     case vt::mxfp4::id:
     case vt::nvfp4::id:
+    case vt::lnsf4::id:
       return 4;
     default:
       std::abort();
@@ -1447,7 +1448,13 @@ private:
         } else if (fmt_s == vt::mxfp4::id) {
           eb = 2; sb = 1;
         } else if (fmt_s == vt::nvfp4::id) {
-          eb = 2; sb = 1; scale = TfrFedp::Scale::UE4M3;
+          eb = 2;
+          sb = 1;
+          scale = TfrFedp::Scale::UE4M3;
+        } else if (fmt_s == vt::lnsf4::id) {
+          eb = 2;
+          sb = 1;
+          scale = TfrFedp::Scale::LNS8;
         } else {
           std::abort();
         }
@@ -1468,17 +1475,18 @@ private:
         // The datapath's scale slots split its lanes evenly. Sized for the
         // build, not the uop: a 16-element block (8 compressed elements in
         // a sparse-capable build) spans 4 / sp lanes of 4-bit elements.
-      #ifdef VX_CFG_TCU_SPARSE_ENABLE
+#ifdef VX_CFG_TCU_SPARSE_ENABLE
         constexpr uint32_t kSlotSparse = 2;
-      #else
+#else
         constexpr uint32_t kSlotSparse = 1;
-      #endif
+#endif
         uint32_t slot_lanes = std::min<uint32_t>(4 / kSlotSparse, 2 * kFedpWords);
         uint32_t sf_slots = std::max<uint32_t>(1, (2 * fedp_words) / slot_lanes);
         TfrFedp fedp(eb, sb);
         float c;
         std::memcpy(&c, &c_val, sizeof(c));
-        float d = fedp(a.data(), b.data(), c, fedp_words, sf_a.data(), sf_b.data(), scale, sf_slots);
+        float d = fedp(a.data(), b.data(), c, fedp_words, sf_a.data(), sf_b.data(), scale, sf_slots,
+                       VX_CFG_TCU_LNSF4_ANTILOG_BITS);
         uint32_t d_bits;
         std::memcpy(&d_bits, &d, sizeof(d_bits));
         return d_bits;
@@ -1502,6 +1510,9 @@ private:
           } else if (fmt_s == vt::nvfp4::id) {
             xa = rv_nvfp4tof_s((a_row[z].u32 >> (4 * e)) & 0xf, scale_a(elem_k), 0, nullptr);
             xb = rv_nvfp4tof_s((b_col[z].u32 >> (4 * e)) & 0xf, scale_b(elem_k), 0, nullptr);
+          } else if (fmt_s == vt::lnsf4::id) {
+            xa = rv_lnsf4tof_s((a_row[z].u32 >> (4 * e)) & 0xf, scale_a(elem_k), 0, nullptr);
+            xb = rv_lnsf4tof_s((b_col[z].u32 >> (4 * e)) & 0xf, scale_b(elem_k), 0, nullptr);
           } else {
             std::abort();
           }

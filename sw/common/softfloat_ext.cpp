@@ -1041,6 +1041,28 @@ nvfloat4_t f32_to_nvfp4(float32_t a, sffloat8_t scale_factor) {
   return res;
 }
 
+// An LNS8 scale holds log2(scale) as a signed Q4.3 fixed-point value in its
+// low 7 bits (LSB = 1/8 octave); bit 7 is padding, like UE4M3's sign bit.
+float32_t lns8_to_f32(sflns8_t a) {
+  int32_t raw = int32_t(int8_t(uint8_t(a.sf << 1))) >> 1;
+  return {vortex::bit_cast<uint32_t>(std::exp2(float(raw) / 8.0f))};
+}
+
+float32_t lnsf4_to_f32(lnsfloat4_t a) {
+  float4_t base = {uint8_t(a.v & 0x0f)};
+  float value = vortex::bit_cast<float>(f4e2m1_to_f32(base).v) * vortex::bit_cast<float>(lns8_to_f32({a.sf}).v);
+  return {vortex::bit_cast<uint32_t>(value)};
+}
+
+lnsfloat4_t f32_to_lnsf4(float32_t a, sflns8_t scale_factor) {
+  float scale = vortex::bit_cast<float>(lns8_to_f32(scale_factor).v);
+  float scaled = vortex::bit_cast<float>(a.v) / scale;
+  lnsfloat4_t res;
+  res.v = f32_to_f4e2m1({vortex::bit_cast<uint32_t>(scaled)}).v & 0x0f;
+  res.sf = scale_factor.sf;
+  return res;
+}
+
 float32_t f4e2m1_to_f32(float4_t a) {
   static constexpr float values[8] = {
     0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f
