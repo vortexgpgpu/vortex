@@ -18,8 +18,9 @@
 //  - a CTA launches ceil(block_size / NUM_THREADS) warps, ranks 0..n-1 once,
 //    rank r full unless it is the last of a partial block;
 //  - each lane's thread indices are the rank's, linearized over block_dim;
-//  - the lanes launched in a cycle are ranked in round-robin order from a
-//    pointer that advances by the number launched;
+//  - a CTA's rank r runs on issue slice (s0 + r) % ISSUE_WIDTH, s0 the slice
+//    of its rank 0, and its ranks launch in order: the ranks launched in a
+//    cycle are consecutive, and none launches before a lower rank;
 //  - a warp asks for the startup stub exactly when its mask holds a lane the
 //    slot has not run in this context;
 //  - with a lane payload (KMU_LANE_PAYLOAD_ENABLE), payload launches (a header
@@ -31,6 +32,7 @@
 #include "VX_config.h"
 #include "VX_types.h"
 #include "vl_simulator.h"
+#include <algorithm>
 #include <deque>
 #include <iostream>
 #include <map>
@@ -76,6 +78,7 @@ static constexpr int clog2(int n) {
 static constexpr int NW = VX_CFG_NUM_WARPS;
 static constexpr int NT = VX_CFG_NUM_THREADS;
 static constexpr int NL = VX_CFG_FETCH_WIDTH;
+static constexpr int NS = VX_CFG_ISSUE_WIDTH;
 static constexpr int NW_WIDTH = clog2(NW) > 0 ? clog2(NW) : 1;
 static constexpr int TID_W = (clog2(NW) + clog2(NT)) > 0 ? (clog2(NW) + clog2(NT)) : 1;
 #ifdef KMU_LANE_PAYLOAD_ENABLE
@@ -123,6 +126,7 @@ static void set_bits(VlWide<N> &v, int lo, int w, uint64_t x) {
 struct Cta {
   int bs, bdx, bdy, nwarps, launched = 0, recorded = 0;
   std::vector<int> rank_seen;
+  std::vector<int> rank_group; // the launch cycle of each rank
   bool payload = false; // one warp whose lanes start with `words`
   std::vector<uint32_t> words;
 };
@@ -182,11 +186,11 @@ int main(int argc, char **argv) {
   std::vector<int> fire_group(NW, -1);
   std::vector<uint64_t> init_lanes(NW, 0);
   std::vector<Cta> ctas;
-  // per launch cycle: the lanes in round-robin order from the model pointer,
-  // and their warps; checked once every rank of the group is recorded
+  // per launch cycle: its warps; checked once every rank of the group is
+  // recorded
   std::map<int, std::vector<int>> groups;
   std::map<int, int> group_left;
-  int rr = 0, next_group = 0;
+  int next_group = 0;
   int cur_ctx = 0, req_ctx = 0;
   bool pending = false;
   bool payload_beat = false; // the header of a payload launch was taken
@@ -258,6 +262,7 @@ int main(int argc, char **argv) {
       c.bdy = bdy;
       c.nwarps = (bs + NT - 1) / NT;
       c.rank_seen.assign(c.nwarps, -1);
+      c.rank_group.assign(c.nwarps, -1);
       ctas.push_back(c);
     }
 
@@ -311,8 +316,7 @@ int main(int argc, char **argv) {
 
     // launches (registered outputs, visible after the edge)
     std::vector<int> fired;
-    for (int o = 0; o < NL; ++o) {
-      int l = (rr + o) % NL;
+    for (int l = 0; l < NL; ++l) {
       if (!bits(sim->cta_fire, l, 1)) {
         continue;
       }
@@ -341,7 +345,6 @@ int main(int argc, char **argv) {
       groups[next_group] = fired;
       group_left[next_group] = int(fired.size());
       ++next_group;
-      rr = (rr + int(fired.size())) % NL;
     }
 
     // warp records
@@ -361,6 +364,7 @@ int main(int argc, char **argv) {
       if (r < cta.nwarps) {
         CHECK(cta.rank_seen[r] < 0, "rank " << r << " launched twice");
         cta.rank_seen[r] = w;
+        cta.rank_group[r] = fire_group[w];
       }
       bool full = (r < cta.bs / NT);
       uint64_t exp_tm = full ? all_t : ((1ull << (cta.bs % NT)) - 1);
@@ -384,22 +388,31 @@ int main(int argc, char **argv) {
               "rank " << r << " thread " << i << " index");
       }
       ++cta.recorded;
+      if (cta.recorded == cta.nwarps) {
+        // rank r on slice (s0 + r) % ISSUE_WIDTH, ranks launched in order
+        int s0 = cta.rank_seen[0] % NS;
+        for (int k = 0; k < cta.nwarps; ++k) {
+          CHECK(cta.rank_seen[k] % NS == (s0 + k) % NS,
+                "rank " << k << " on slice " << cta.rank_seen[k] % NS << " expected " << (s0 + k) % NS);
+          CHECK(k == 0 || cta.rank_group[k] >= cta.rank_group[k - 1], "rank " << k << " launched before rank " << k - 1);
+        }
+      }
       payload_ctas += cta.payload;
       int g = fire_group[w];
       if (--group_left[g] == 0) {
-        // ranks follow round-robin order: groups[g] is in that order
+        // the ranks launched in one cycle are consecutive
         std::vector<int> rk;
         for (int gw : groups[g]) {
-          int rw = -1;
           for (int k = 0; k < cta.nwarps; ++k) {
             if (cta.rank_seen[k] == gw) {
-              rw = k;
+              rk.push_back(k);
             }
           }
-          rk.push_back(rw);
         }
+        CHECK(rk.size() == groups[g].size(), "launch group spans CTAs");
+        std::sort(rk.begin(), rk.end());
         for (size_t k = 1; k < rk.size(); ++k) {
-          CHECK(rk[k] == rk[k - 1] + 1, "launch group out of round-robin order");
+          CHECK(rk[k] == rk[k - 1] + 1, "launch group ranks not consecutive");
         }
         groups.erase(g);
         group_left.erase(g);
