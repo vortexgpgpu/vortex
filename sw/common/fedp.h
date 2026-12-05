@@ -18,6 +18,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 #include <vector>
@@ -47,18 +48,24 @@ public:
     assert(frm_ >= 0 && frm_ <= 4);
   }
 
+  // Block-scale encodings: E8M0 (MXFP8/MXBF8/MXFP4) or UE4M3 (NVFP4).
+  enum class Scale { E8M0, UE4M3 };
+
   // Block-scaled formats: one scale byte per lane for A and B, two lanes per
   // 32-bit register (a lane is 16 bits of it: two fp8 or four fp4 elements).
-  //   fp8/bf8 (MXFP8/MXBF8) and fp4 (MXFP4): E8M0 scales;
-  //   fp4 with e4m3_scale (NVFP4): E4M3 scales.
+  // sf_slots is the datapath's scale-slot count; the lanes split evenly
+  // across the slots, and a UE4M3 slot's lanes are reduced as one term.
   float operator()(const uint32_t *a, const uint32_t *b, float c, uint32_t n,
-                   const uint8_t *sf_a, const uint8_t *sf_b, bool e4m3_scale = false) {
+                   const uint8_t *sf_a, const uint8_t *sf_b,
+                   Scale scale = Scale::E8M0, uint32_t sf_slots = 1) {
     sf_a_ = sf_a;
     sf_b_ = sf_b;
-    e4m3_scale_ = e4m3_scale;
+    scale_ = scale;
+    sf_slots_ = sf_slots;
     float d = (*this)(a, b, c, n);
     sf_a_ = sf_b_ = nullptr;
-    e4m3_scale_ = false;
+    scale_ = Scale::E8M0;
+    sf_slots_ = 1;
     return d;
   }
 
@@ -459,83 +466,82 @@ private:
     return {out, L , shifts, flags};
   }
 
-  // Block-scaled fp4 (E2M1), one lane per 16 bits: its four products are
-  // aligned to their largest exponent in a 6-bit lane field, summed in 27-bit
-  // two's complement, and leave the datapath as one term. E2M1 has no
-  // infinity or NaN. MXFP4 adds the E8M0 scales to the lane exponent; NVFP4
-  // folds the E4M3 scales' exponent fields into the 6-bit field (they fit) and
-  // multiplies each product by the scales' mantissa product.
+  // Block-scaled fp4 (E2M1). Each element product is an exact integer in
+  // units of 1/4 (E2M1 magnitudes are multiples of 1/2), so the products are
+  // summed as integers; E2M1 has no infinity or NaN.
+  //   MXFP4: one term per lane (16 bits, four products), its E8M0 scales
+  //   joining the lane exponent; 0xFF is NaN.
+  //   NVFP4: one term per scale slot, emitted on the slot's first lane: the
+  //   slot's products are summed and multiplied once by the UE4M3 scales'
+  //   mantissa product, their exponent fields joining a 6-bit field; 0x7F is
+  //   NaN. The slot's other lanes are empty.
   mul_res_t multiply_f4(const uint32_t *a, const uint32_t *b, uint32_t n, const cterm_t &c_term) {
     assert(sf_a_ && sf_b_ && "fp4 needs block scales");
-    const int SIG_SHIFT = 11;
-    const int EXP_TERM_BIAS = 32;
-    const int exp_comp = e4m3_scale_ ? -(2 * 1 + 2 * (7 + 3)) : -(2 * 1 + 10);
-    const int exp_adj = (EXP_TERM_BIAS + exp_comp) & 63;
+    const uint32_t lanes = 2 * n;
     // the lane exponent the datapath emits is 10 bits wide; this
     // model's lane exponents sit WA - 1 below it
-    const int WA = acc_width(2 * n);
+    const int WA = acc_width(lanes);
     const int bias_base = F32_BIAS + 2 * (23 - 22) - W_ + WA - 1 + EXP_POS_BIAS;
-    auto f4_man = [](uint32_t x) -> uint32_t { return ((x >> 1) & 3) == 0 ? 1u : (2u | (x & 1)); };
-    auto f4_exp = [](uint32_t x) -> uint32_t {
-      uint32_t e2 = (x >> 2) & 1, e1 = (x >> 1) & 1;
-      return (e2 & ~e1 & 1) | ((e2 & e1) << 1);
+    auto mag_x2 = [](uint32_t x) -> int {
+      static constexpr int kMag[8] = {0, 1, 2, 3, 4, 6, 8, 12};
+      return kMag[x & 7];
     };
-    std::vector<pterm_t> out;
-    std::vector<int> eps;
+    // The lane's (or slot's) signed sum of element products, in units of 1/4.
+    auto lane_dot = [&](uint32_t lane) -> int {
+      const uint32_t word = lane / 2, off = (lane % 2) * 16;
+      int dot = 0;
+      for (int j = 0; j < 4; ++j) {
+        uint32_t ra = (a[word] >> (off + 4 * j)) & 0xf;
+        uint32_t rb = (b[word] >> (off + 4 * j)) & 0xf;
+        int p = mag_x2(ra) * mag_x2(rb);
+        dot += ((ra ^ rb) & 8) ? -p : p;
+      }
+      return dot;
+    };
+    std::vector<pterm_t> out(lanes, pterm_t{0, 0});
+    std::vector<int> eps(lanes, kZeroE);
     uint8_t flags = 0;
     if (c_term.sp == 3) flags |= FL_NAN;
     if (c_term.sp == 1) flags |= FL_PINF;
     if (c_term.sp == 2) flags |= FL_NINF;
-    for (uint32_t lane = 0; lane < 2 * n; ++lane) {
-      const uint32_t word = lane / 2, off = (lane % 2) * 16;
-      const uint32_t sfa = sf_a_[lane], sfb = sf_b_[lane];
-      // NVFP4 UE4M3 scales (bit 7 is padding): 0x7F is NaN. MXFP4 E8M0
-      // scales join the lane exponent; 0xFF is NaN.
-      uint32_t sf_man_prod = 1;
-      int sf_exp = 0;        // into the 6-bit term exponent (NVFP4)
-      int sf_lane_exp = 0;   // into the lane exponent (MXFP4)
-      if (e4m3_scale_) {
-        sf_man_prod = (8u | (sfa & 7)) * (8u | (sfb & 7));
-        sf_exp = int((sfa >> 3) & 15) + int((sfb >> 3) & 15);
-        if ((sfa & 0x7f) == 0x7f || (sfb & 0x7f) == 0x7f) {
-          flags |= FL_NAN;
-        }
-      } else {
-        sf_lane_exp = int(sfa) + int(sfb) - 254;
+
+    if (scale_ == Scale::E8M0) {
+      const int exp_adj = 32 - (2 + 10) + 4;
+      for (uint32_t lane = 0; lane < lanes; ++lane) {
+        const uint32_t sfa = sf_a_[lane], sfb = sf_b_[lane];
         if (sfa == 0xff || sfb == 0xff) {
           flags |= FL_NAN;
         }
+        int dot = lane_dot(lane);
+        if (dot == 0) continue;
+        const int lane_exp = (exp_adj + bias_base - (2 + 10) + int(sfa) + int(sfb) - 254) & 1023;
+        out[lane] = {dot < 0, (std::abs(dot) << 7) & 0xffffff};
+        eps[lane] = lane_exp - (WA - 1);
       }
-      uint32_t texp[4], tprod[4], tsign[4];
-      bool tvalid[4];
-      uint32_t max_exp = 0;
-      for (int j = 0; j < 4; ++j) {
-        uint32_t ra = (a[word] >> (off + 4 * j)) & 0xf;
-        uint32_t rb = (b[word] >> (off + 4 * j)) & 0xf;
-        tvalid[j] = (ra & 7) != 0 && (rb & 7) != 0;
-        tsign[j] = ((ra ^ rb) >> 3) & 1;
-        uint32_t prod = f4_man(ra) * f4_man(rb);
-        tprod[j] = e4m3_scale_ ? ((prod * sf_man_prod) & 0x7ff) : prod;
-        texp[j] = tvalid[j] ? (uint32_t(exp_adj + sf_exp + int(f4_exp(ra)) + int(f4_exp(rb))) & 63) : 0;
-        max_exp = std::max(max_exp, texp[j]);
+      return add_c_term(std::move(out), std::move(eps), c_term, flags);
+    }
+
+    assert(sf_slots_ > 0 && (lanes % sf_slots_) == 0);
+    const uint32_t lpg = lanes / sf_slots_;
+    const int lpg_w = 32 - lzcN(lpg - 1, 32);
+    for (uint32_t g = 0; g < sf_slots_; ++g) {
+      const uint32_t lead = g * lpg;
+      const uint32_t sfa = sf_a_[lead], sfb = sf_b_[lead];
+      int dot = 0;
+      for (uint32_t l = 0; l < lpg; ++l) {
+        dot += lane_dot(lead + l);
       }
-      uint32_t sum = 0; // 27-bit two's complement
-      for (int j = 0; j < 4; ++j) {
-        uint32_t shift = (max_exp - texp[j]) & 63;
-        uint32_t mag = tvalid[j] ? ((tprod[j] << SIG_SHIFT) & 0xffffff) : 0;
-        uint32_t aligned = (shift >= 24) ? 0 : (mag >> shift);
-        sum = (sum + (tsign[j] ? (0u - aligned) : aligned)) & 0x7ffffff;
+      if ((sfa & 0x7f) == 0x7f || (sfb & 0x7f) == 0x7f) {
+        flags |= FL_NAN;
       }
-      uint32_t sum_sign = (sum >> 26) & 1;
-      uint32_t abs_sum = (sum_sign ? (0u - sum) : sum) & 0x3ffffff;
-      if (abs_sum == 0) {
-        out.push_back({0, 0});
-        eps.push_back(kZeroE);
-        continue;
-      }
-      const int lane_exp = (int(max_exp) + bias_base + exp_comp + sf_lane_exp) & 1023;
-      out.push_back({int(sum_sign), int(abs_sum & 0xffffff)});
-      eps.push_back(lane_exp - (WA - 1));
+      if (dot == 0) continue;
+      const int exp_comp = -(2 + 2 * (7 + 3));
+      const uint32_t sf_man_prod = (8u | (sfa & 7)) * (8u | (sfb & 7));
+      const int exp6 = (32 + exp_comp + 4 + int((sfa >> 3) & 15) + int((sfb >> 3) & 15)) & 63;
+      const uint32_t mag = (uint32_t(std::abs(dot)) * sf_man_prod) << (7 - lpg_w);
+      const int lane_exp = (exp6 + bias_base + exp_comp + lpg_w) & 1023;
+      out[lead] = {dot < 0, int(mag & 0xffffff)};
+      eps[lead] = lane_exp - (WA - 1);
     }
     return add_c_term(std::move(out), std::move(eps), c_term, flags);
   }
@@ -726,6 +732,7 @@ private:
   bool renorm_, no_window_;
   const uint8_t *sf_a_ = nullptr; // per-lane block scales, null when unscaled
   const uint8_t *sf_b_ = nullptr;
-  bool e4m3_scale_ = false;
+  Scale scale_ = Scale::E8M0;
+  uint32_t sf_slots_ = 1;
   uint64_t req_id_ = 0;
 };

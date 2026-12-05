@@ -169,7 +169,8 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
             .WA(WA),
             .EXP_W(EXP_W),
             .USE_DSP(USE_DSP),
-            .PROD_REG(PROD_REG)
+            .PROD_REG(PROD_REG),
+            .SF(SF)
         ) mul_f4 (
             .clk        (clk),
             .enable     (enable),
@@ -279,7 +280,8 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
     wire [TCK-1:0] lane_mask_w;
     VX_tcu_tfr_lane_mask #(
         .N   (N),
-        .TCK (TCK)
+        .TCK (TCK),
+        .SF  (SF)
     ) lane_mask_inst (
         .vld_mask (vld_mask),
         .fmt_s    (fmt_s),

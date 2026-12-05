@@ -15,7 +15,8 @@
 
 module VX_tcu_tfr_lane_mask import VX_tcu_pkg::*; #(
     parameter N   = 2,
-    parameter TCK = 2 * N
+    parameter TCK = 2 * N,
+    parameter SF  = 1   // scale slots, as in VX_tcu_tfr_mul_f4
 ) (
     input wire [N * TCU_MAX_ELT_RATIO-1:0] vld_mask,
     input wire [4:0]                fmt_s,
@@ -58,6 +59,21 @@ module VX_tcu_tfr_lane_mask import VX_tcu_pkg::*; #(
     end
     `UNUSED_VAR (mask_4)
 
+    // 4-bit mask of a slot-reduced format (NVFP4, LNSF4): mul_f4 emits each
+    // scale slot's sum on its first lane, so that lane is valid when any of
+    // the slot's elements is, and the slot's other lanes never are.
+    localparam SLOT_LANES = (TCK + SF - 1) / SF;
+    wire [TCK-1:0] mask_4s;
+    for (genvar i = 0; i < TCK; ++i) begin : g_mask_4s
+        if ((i % SLOT_LANES) == 0) begin : g_lead
+            localparam SLOT_BITS = `MIN(SLOT_LANES, TCK - i) * 4;
+            assign mask_4s[i] = |vld_mask[i * 4 +: SLOT_BITS];
+        end else begin : g_idle
+            assign mask_4s[i] = 1'b0;
+        end
+    end
+    `UNUSED_VAR (mask_4s)
+
     // Format selection
     always_comb begin
         case (fmt_s)
@@ -79,7 +95,7 @@ module VX_tcu_tfr_lane_mask import VX_tcu_pkg::*; #(
             TCU_MXFP4_ID:lane_mask = mask_4;
         `endif
         `ifdef VX_CFG_TCU_NVFP4_ENABLE
-            TCU_NVFP4_ID:lane_mask = mask_4;
+            TCU_NVFP4_ID:lane_mask = mask_4s;
         `endif
         `endif
         `endif
