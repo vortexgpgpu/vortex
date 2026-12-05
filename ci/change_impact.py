@@ -968,9 +968,10 @@ def parse_toml_keys(text):
         line = line.strip()
         if not line:
             continue
-        sm = re.match(r"^\[\s*([^\]]+?)\s*\]$", line)
+        # an array-of-tables header ([[enum]], [[no_mirror]]) opens its own section
+        sm = re.match(r"^(\[\[?)\s*([^\]]+?)\s*\]\]?$", line)
         if sm:
-            section = sm.group(1)
+            section = sm.group(2) if sm.group(1) == "[" else "[[{}]]".format(sm.group(2))
             continue
         km = re.match(r"^([\w.\-\"]+)\s*=\s*(.*)$", line)
         if km:

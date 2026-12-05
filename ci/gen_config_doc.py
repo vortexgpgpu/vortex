@@ -32,7 +32,7 @@ KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 MACRO = re.compile(r"^VX_(CFG|DBG)_")
 DERIVED = "Derived:"
 # Tables that declare names rather than set knobs.
-DECL_TABLES = ("enum", "param", "builtin", "extern")
+DECL_TABLES = ("enum", "param", "builtin", "extern", "no_mirror")
 
 
 def split_value(rest):
@@ -47,8 +47,9 @@ def split_value(rest):
 
 
 def parse(path):
-    """Sections in file order: name, intro notes, keys; plus enums and params."""
-    sections, enums, params = [], {}, set()
+    """Sections in file order: name, intro notes, keys; plus enums, params and
+    the [[no_mirror]] knobs."""
+    sections, enums, params, no_mirror = [], {}, set(), set()
     cur, decl = None, None
     pending = []          # comment lines not yet attached
     for raw in open(path, encoding="utf-8").read().splitlines():
@@ -82,11 +83,13 @@ def parse(path):
                 enums[name] = value
             elif decl == "param":
                 params.add(name)
+            elif decl == "no_mirror":
+                no_mirror.add(name)
         elif cur is not None:
             comment = " ".join(p for p in pending + [inline] if p)
             cur["keys"].append({"name": name, "value": value, "comment": comment})
         pending = []
-    return sections, enums, params
+    return sections, enums, params, no_mirror
 
 
 def settable(key):
@@ -103,7 +106,7 @@ def default_of(value):
     return "`" + cell(value) + "`"
 
 
-def render(sections, enums, params):
+def render(sections, enums, params, no_mirror):
     out = []
     w = out.append
     w("<!-- Generated from VX_config.toml by ci/gen_config_doc.py. Do not edit by hand: -->")
@@ -126,7 +129,8 @@ def render(sections, enums, params):
     w("- A default written as an expression (`$NAME` refers to another key) is computed")
     w("  when the configuration is generated; override any knob with `-D<NAME>=<value>`")
     w("  through `CONFIGS`.")
-    w("- Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`;")
+    w("- Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`,")
+    w("  except the knobs marked *no `_ENABLED` mirror* (`[[no_mirror]]` in the TOML);")
     w("  a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.")
     w("- An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).")
     w("- Lowercase keys are private helpers and are not listed.")
@@ -151,6 +155,8 @@ def render(sections, enums, params):
             if k["name"] in enums:
                 desc = (desc + " " if desc else "") + "Values: `{}`.".format(
                     cell(enums[k["name"]].strip("[]")))
+            if k["name"] in no_mirror:
+                desc = (desc + " " if desc else "") + "No `_ENABLED` mirror."
             w("| `{}` | {} | {} |".format(k["name"], default_of(k["value"]), cell(desc)))
         w("")
     assigned = {k["name"] for s in sections for k in s["keys"]}
@@ -175,7 +181,7 @@ def main(argv):
     ap.add_argument("--config", default=TOML)
     ap.add_argument("--output", default=DOC)
     args = ap.parse_args(argv)
-    sections, enums, params = parse(args.config)
+    sections, enums, params, no_mirror = parse(args.config)
     bare = [k["name"] for s in sections if s["name"] != "toolchain"
             for k in s["keys"] if MACRO.match(k["name"]) and not k["comment"]]
     if bare:
@@ -184,7 +190,7 @@ def main(argv):
                   len(bare), os.path.relpath(args.config, ROOT), "\n  ".join(bare)),
               file=sys.stderr)
         return 1
-    text = render(sections, enums, params)
+    text = render(sections, enums, params, no_mirror)
     if args.check:
         try:
             current = open(args.output, encoding="utf-8").read()

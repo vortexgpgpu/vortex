@@ -18,7 +18,8 @@ Conventions:
 - A default written as an expression (`$NAME` refers to another key) is computed
   when the configuration is generated; override any knob with `-D<NAME>=<value>`
   through `CONFIGS`.
-- Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`;
+- Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`,
+  except the knobs marked *no `_ENABLED` mirror* (`[[no_mirror]]` in the TOML);
   a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
 - Lowercase keys are private helpers and are not listed.
@@ -305,10 +306,10 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_SPARSE_ENABLE` | `false` | Tensor core: 2:4 structured sparsity, with metadata selecting which B elements meet each compressed A element. |
 | `VX_CFG_TCU_DSM_ENABLE` | `false` | Tensor core: dynamic sparsity mask that disables dot-product terms whose A or B element is zero (TFR backend). |
 | `VX_CFG_TCU_WGMMA_ENABLE` | `false` | Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the warpgroup lockstep gate. |
-| `VX_CFG_TCU_FEDP2K_ENABLE` | `false` | Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op. |
-| `VX_CFG_TCU_ASYNC_ENABLE` | `false` | Asynchronous WGMMA (needs TCU_WGMMA): WG_ARRIVE, async WGMMA with its group commit bit, WG_COMMIT and WG_WAIT N, as wgmma.fence / mma_async / commit_group / wait_group. The TCU releases WG_ARRIVE and WG_WAIT through the warp-release hook. |
-| `VX_CFG_TCU_SWIZZLE_ENABLE` | `false` | 128-byte shared-memory swizzle (needs TCU_WGMMA and a 128-byte LMEM bank row): a WGMMA descriptor names the swizzle mode in its top bits, DXA writes a row-major tile with each row's 16 B chunks XOR-permuted (Hopper's 128B swizzle), and the TCU tile buffers read 8 swizzled rows' K-slices in one LMEM access through per-bank row addresses on the TCU's LMEM read port. CTA LMEM slots become 1 KB aligned. Sync and async WGMMA both use it. |
-| `VX_CFG_TCU_STREAM_ENABLE` | `false` | Streaming tile buffers (needs TCU_ASYNC and TCU_SWIZZLE): an async WGMMA operand in the 128-byte swizzle with a 128-byte row stride is read into slots that keep all their gather reads in flight: per block, two A k-stripes; shared, a ring of two units of 8 K-major B rows. While a uop is served, the WGMMA's next units are read, and then the next WGMMA's first units (its descriptors guessed from the last stride within a batch, or the next turn's WG_ARRIVE descriptors). Sync WGMMA and other operands keep the abuf/bbuf, which stay beside them. |
+| `VX_CFG_TCU_FEDP2K_ENABLE` | `false` | Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op. No `_ENABLED` mirror. |
+| `VX_CFG_TCU_ASYNC_ENABLE` | `false` | Asynchronous WGMMA (needs TCU_WGMMA): WG_ARRIVE, async WGMMA with its group commit bit, WG_COMMIT and WG_WAIT N, as wgmma.fence / mma_async / commit_group / wait_group. The TCU releases WG_ARRIVE and WG_WAIT through the warp-release hook. No `_ENABLED` mirror. |
+| `VX_CFG_TCU_SWIZZLE_ENABLE` | `false` | 128-byte shared-memory swizzle (needs TCU_WGMMA and a 128-byte LMEM bank row): a WGMMA descriptor names the swizzle mode in its top bits, DXA writes a row-major tile with each row's 16 B chunks XOR-permuted (Hopper's 128B swizzle), and the TCU tile buffers read 8 swizzled rows' K-slices in one LMEM access through per-bank row addresses on the TCU's LMEM read port. CTA LMEM slots become 1 KB aligned. Sync and async WGMMA both use it. No `_ENABLED` mirror. |
+| `VX_CFG_TCU_STREAM_ENABLE` | `false` | Streaming tile buffers (needs TCU_ASYNC and TCU_SWIZZLE): an async WGMMA operand in the 128-byte swizzle with a 128-byte row stride is read into slots that keep all their gather reads in flight: per block, two A k-stripes; shared, a ring of two units of 8 K-major B rows. While a uop is served, the WGMMA's next units are read, and then the next WGMMA's first units (its descriptors guessed from the last stride within a batch, or the next turn's WG_ARRIVE descriptors). Sync WGMMA and other operands keep the abuf/bbuf, which stay beside them. No `_ENABLED` mirror. |
 
 ## `[dxa]`
 

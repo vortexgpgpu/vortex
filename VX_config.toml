@@ -809,3 +809,12 @@ VX_CFG_L3_NUM_REQS = "int"
 [[builtin]]
 __FILE__ = "string"
 __LINE__ = "int"
+
+# Boolean knobs that get no generated VX_CFG_X_ENABLED mirror. Nothing reads
+# one, and a build that leaves such a knob off generates the same headers as
+# a tree without it. No expr: may reference their _ENABLED form.
+[[no_mirror]]
+VX_CFG_TCU_FEDP2K_ENABLE = true
+VX_CFG_TCU_ASYNC_ENABLE = true
+VX_CFG_TCU_SWIZZLE_ENABLE = true
+VX_CFG_TCU_STREAM_ENABLE = true

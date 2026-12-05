@@ -139,12 +139,19 @@ different consumers:
 | form | emitted | used for |
 |---|---|---|
 | `VX_CFG_X_ENABLE` | only when true | `` `ifdef `` / `#ifdef` presence gates |
-| `VX_CFG_X_ENABLED` | always, `0` or `1` | arithmetic, `localparam`, C++ `if`, other `expr:` keys |
+| `VX_CFG_X_ENABLED` | always, `0` or `1` (not for a `[[no_mirror]]` knob) | arithmetic, `localparam`, C++ `if`, other `expr:` keys |
 
 **Author only the `_ENABLE` boolean.** The mirror is generated, and the
 resolver derives it too, so an `expr:` may reference `$VX_CFG_X_ENABLED`
 freely (the `VX_CFG_MISA_*` bit-packing is built this way). The two forms
 cannot drift, and a feature's on/off truth stays in a single boolean.
+
+A knob listed under `[[no_mirror]]` (`VX_CFG_X_ENABLE = true`, one line per
+knob) gets no mirror in any output, and the generator rejects an `expr:` that
+references its `$VX_CFG_X_ENABLED`. It is for a feature knob that nothing reads
+as an integer: a build that leaves it off then generates the same headers as a
+tree without the knob, so header fingerprints (`perf_gate`) do not move. RTL
+that needs the integer form derives it in `VX_define.vh`.
 
 A default-true knob is turned off with `-DVX_CFG_X_DISABLE`. The generator
 rewrites it to `VX_CFG_X_ENABLE = false`; the unresolved header guards the
