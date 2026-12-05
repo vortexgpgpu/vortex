@@ -1,52 +1,861 @@
 {
-  "gfx": {
-    "clock_mhz": 250,
-    "config_hash": "3742afa514a7f6af",
-    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
-    "dut": "gfx",
+  "geom": {
+    "clock_mhz": 300,
+    "config_hash": "fa4382e87dde10ee",
+    "configs": "",
+    "dut": "geom",
     "result": {
-      "bram": 183.5,
-      "build_time_s": 140,
-      "deep_endpoints": 1435,
+      "bram": 0.0,
+      "build_time_s": 251,
+      "deep_endpoints": 2016,
       "deepest_paths": [
-        "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/g1_idx.d[4]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[16]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[24]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[25]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[26]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[27]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[28]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[29]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[30]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[31]"
+        "16  fetch/lb_age[56] -> fetch/victim_r.d[0]",
+        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[72] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[17]",
+        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[72] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[18]",
+        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[72] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[19]",
+        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[72] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
+        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[72] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[17]",
+        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[72] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[18]",
+        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[72] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[19]",
+        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[72] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
+        "16  core/prep/fma2/pipe_aln/g_pipe.g_no_reset.pipe[72] -> core/prep/fma2/pipe_acc/g_pipe.g_no_reset.pipe.d[17]"
       ],
-      "dsp": 1140,
-      "endpoints": 280483,
+      "dsp": 50,
+      "endpoints": 77261,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 355864,
+      "ff": 74887,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 305708,
-      "lutram": 18012,
-      "max_levels": 19,
-      "pred_fmax_mhz": 275.4,
-      "risk_endpoints": 214,
-      "tied_bits": 1071,
-      "tied_ports": [
+      "lut": 117021,
+      "lutram": 1948,
+      "max_levels": 16,
+      "pred_fmax_mhz": 283.7,
+      "risk_endpoints": 1,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "<top>": 8,
+        "core": 10,
+        "core/prep": 11,
+        "core/prep/fcvt0/pipe_reg4": 10,
+        "core/prep/fcvt0/pipe_reg5": 10,
+        "core/prep/fcvt0/pipe_reg_out": 13,
+        "core/prep/fdiv0/conv_reg": 14,
+        "core/prep/fdiv0/ini_reg": 10,
+        "core/prep/fdiv0/nrm_reg": 9,
+        "core/prep/fdiv0/pre_reg": 12,
+        "core/prep/fma0/pipe_acc": 16,
+        "core/prep/fma0/pipe_aln": 15,
+        "core/prep/fma0/pipe_ini": 10,
+        "core/prep/fma0/pipe_nrm": 11,
+        "core/prep/fma0/pipe_rnd": 8,
+        "core/prep/fma0/pipe_rnd1": 12,
+        "core/prep/fma1/pipe_acc": 16,
+        "core/prep/fma1/pipe_aln": 15,
+        "core/prep/fma1/pipe_ini": 10,
+        "core/prep/fma1/pipe_nrm": 11,
+        "core/prep/fma1/pipe_rnd": 8,
+        "core/prep/fma1/pipe_rnd1": 12,
+        "core/prep/fma2/pipe_acc": 16,
+        "core/prep/fma2/pipe_aln": 15,
+        "core/prep/fma2/pipe_ini": 10,
+        "core/prep/fma2/pipe_nrm": 11,
+        "core/prep/fma2/pipe_rnd": 8,
+        "core/prep/fma2/pipe_rnd1": 12,
+        "core/prep/fma3/pipe_acc": 16,
+        "core/prep/fma3/pipe_aln": 15,
+        "core/prep/fma3/pipe_ini": 10,
+        "core/prep/fma3/pipe_nrm": 11,
+        "core/prep/fma3/pipe_rnd": 8,
+        "core/prep/fma3/pipe_rnd1": 12,
+        "core/prep/fma4/pipe_acc": 16,
+        "core/prep/fma4/pipe_aln": 15,
+        "core/prep/fma4/pipe_ini": 10,
+        "core/prep/fma4/pipe_nrm": 11,
+        "core/prep/fma4/pipe_rnd": 8,
+        "core/prep/fma4/pipe_rnd1": 12,
+        "core/prep/fma5/pipe_acc": 16,
+        "core/prep/fma5/pipe_aln": 15,
+        "core/prep/fma5/pipe_ini": 10,
+        "core/prep/fma5/pipe_nrm": 11,
+        "core/prep/fma5/pipe_rnd": 8,
+        "core/prep/fma5/pipe_rnd1": 12,
+        "core/prep/fma6/pipe_acc": 16,
+        "core/prep/fma6/pipe_aln": 15,
+        "core/prep/fma6/pipe_ini": 10,
+        "core/prep/fma6/pipe_nrm": 11,
+        "core/prep/fma6/pipe_rnd": 8,
+        "core/prep/fma6/pipe_rnd1": 12,
+        "core/prep/fma7/pipe_acc": 16,
+        "core/prep/fma7/pipe_aln": 15,
+        "core/prep/fma7/pipe_ini": 10,
+        "core/prep/fma7/pipe_nrm": 11,
+        "core/prep/fma7/pipe_rnd": 8,
+        "core/prep/fma7/pipe_rnd1": 12,
+        "core/prep/fma8/pipe_acc": 16,
+        "core/prep/fma8/pipe_aln": 15,
+        "core/prep/fma8/pipe_ini": 10,
+        "core/prep/fma8/pipe_nrm": 11,
+        "core/prep/fma8/pipe_rnd": 8,
+        "core/prep/fma8/pipe_rnd1": 12,
+        "core/prep/fma9/pipe_acc": 16,
+        "core/prep/fma9/pipe_aln": 15,
+        "core/prep/fma9/pipe_ini": 10,
+        "core/prep/fma9/pipe_nrm": 11,
+        "core/prep/fma9/pipe_rnd": 8,
+        "core/prep/fma9/pipe_rnd1": 12,
+        "core/prep/fsqrt0/conv_reg": 12,
+        "core/prep/fsqrt0/g_srt_*_srt_reg": 8,
+        "core/prep/fsqrt0/nrm_reg": 9,
+        "core/prep/fsqrt0/pre_reg": 16,
+        "core/setup": 11,
+        "core/setup/fcvt0/pipe_reg4": 10,
+        "core/setup/fcvt0/pipe_reg5": 10,
+        "core/setup/fcvt0/pipe_reg_out": 13,
+        "core/setup/fdiv0/conv_reg": 14,
+        "core/setup/fdiv0/ini_reg": 10,
+        "core/setup/fdiv0/nrm_reg": 9,
+        "core/setup/fdiv0/pre_reg": 13,
+        "core/setup/fma0/g_mul_dsp_pm": 10,
+        "core/setup/fma0/pipe_acc": 16,
+        "core/setup/fma0/pipe_aln": 15,
+        "core/setup/fma0/pipe_ini": 10,
+        "core/setup/fma0/pipe_nrm": 11,
+        "core/setup/fma0/pipe_rnd": 8,
+        "core/setup/fma0/pipe_rnd1": 12,
+        "core/setup/fma1/g_mul_dsp_pm": 10,
+        "core/setup/fma1/pipe_acc": 16,
+        "core/setup/fma1/pipe_aln": 15,
+        "core/setup/fma1/pipe_ini": 10,
+        "core/setup/fma1/pipe_nrm": 11,
+        "core/setup/fma1/pipe_rnd": 8,
+        "core/setup/fma1/pipe_rnd1": 12,
+        "core/setup/fma2/g_mul_dsp_pm": 10,
+        "core/setup/fma2/pipe_acc": 16,
+        "core/setup/fma2/pipe_aln": 15,
+        "core/setup/fma2/pipe_ini": 10,
+        "core/setup/fma2/pipe_nrm": 11,
+        "core/setup/fma2/pipe_rnd": 8,
+        "core/setup/fma2/pipe_rnd1": 12,
+        "core/setup/fma3/g_mul_dsp_pm": 10,
+        "core/setup/fma3/pipe_acc": 16,
+        "core/setup/fma3/pipe_aln": 15,
+        "core/setup/fma3/pipe_ini": 10,
+        "core/setup/fma3/pipe_nrm": 11,
+        "core/setup/fma3/pipe_rnd": 8,
+        "core/setup/fma3/pipe_rnd1": 12,
+        "core/setup/fma4/g_mul_dsp_pm": 10,
+        "core/setup/fma4/pipe_acc": 16,
+        "core/setup/fma4/pipe_aln": 15,
+        "core/setup/fma4/pipe_ini": 10,
+        "core/setup/fma4/pipe_nrm": 11,
+        "core/setup/fma4/pipe_rnd": 8,
+        "core/setup/fma4/pipe_rnd1": 12,
+        "core/setup/imul0/g_dsp_pipe_reg": 10,
+        "core/stip_cvt/pipe_reg4": 10,
+        "core/stip_cvt/pipe_reg5": 10,
+        "core/stip_cvt/pipe_reg_out": 13,
+        "core/stip_sub/pipe_acc": 16,
+        "core/stip_sub/pipe_aln": 15,
+        "core/stip_sub/pipe_nrm": 10,
+        "core/stip_sub/pipe_rnd": 8,
+        "core/stip_sub/pipe_rnd1": 12,
+        "cull": 14,
+        "fetch": 16,
+        "writer": 11
+      },
+      "uram": 0,
+      "watch_endpoints": 5722,
+      "watch_levels": 8
+    }
+  },
+  "gfx": {
+    "accepted": {
+      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "regressions": [
         {
-          "bits": 533,
-          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_req_data",
-          "width": 636
+          "after": 46,
+          "before": 14,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/scheduler/done_q.d"
         },
         {
-          "bits": 533,
+          "after": 38,
+          "before": 11,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/scheduler/hit_q.d"
+        },
+        {
+          "after": 15,
+          "before": 11,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/scheduler/seed_v_q.d"
+        },
+        {
+          "after": 13,
+          "before": 9,
+          "kind": "deeper",
+          "name": "graphics/g_om_core_0.om_core/om_ds/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 13,
+          "before": 9,
+          "kind": "deeper",
+          "name": "graphics/g_om_core_0.om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 12,
+          "before": 6,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/tstate.d"
+        },
+        {
+          "after": 11,
+          "before": 5,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/stg_armed.d"
+        },
+        {
+          "after": 11,
+          "before": 6,
+          "kind": "deeper",
+          "name": "graphics/g_raster_core_0.raster_core/raster_slices_0.raster_earlyz/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r.d"
+        },
+        {
+          "after": 11,
+          "before": 7,
+          "kind": "deeper",
+          "name": "graphics/g_raster_core_0.raster_core/raster_slices_0.raster_earlyz/wave_cand.d"
+        },
+        {
+          "after": 10,
+          "before": 0,
+          "kind": "deeper",
+          "name": "graphics/g_raster_core_0.raster_core/raster_slices_0.raster_earlyz/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.dp_ram/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram.wd"
+        },
+        {
+          "after": 10,
+          "before": 5,
+          "kind": "deeper",
+          "name": "graphics/rcache/g_cache_wrap_0.cache_wrap/g_cache.cache/mem_req_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.valid_in_r.d"
+        },
+        {
+          "after": 10,
+          "before": 6,
+          "kind": "deeper",
+          "name": "graphics/rcache/g_cache_wrap_0.cache_wrap/g_cache.cache/mem_req_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.valid_out_r.d"
+        },
+        {
+          "after": 10,
+          "before": 6,
+          "kind": "deeper",
+          "name": "graphics/rcache/g_cache_wrap_0.cache_wrap/g_cache.cache/mem_req_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 10,
+          "before": 6,
+          "kind": "deeper",
+          "name": "graphics/ocache/g_cache_wrap_0.cache_wrap/g_cache.cache/mem_req_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 4,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/scheduler/running.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "g_tex_core_0.tex_core/tex_dcr/dcrs.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "graphics/g_om_steer_0.om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.valid_in_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "graphics/g_om_steer_0.om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.valid_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "graphics/g_om_steer_0.om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "graphics/g_om_core_0.om_core/om_mem/g_DS_0.shift_reg/g_shift.g_no_reset.pipe.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_0.xbar_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_1.xbar_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_2.xbar_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_3.xbar_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg5/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/victim_r.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma2/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma3/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma4/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma5/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma6/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma7/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma8/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma9/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fsqrt0/pre_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/stip_sub/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma2/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma3/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma4/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg5a/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/st.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/ra.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma2/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma3/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma4/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma5/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma6/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma7/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma8/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma9/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/stip_sub/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma0/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma1/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma2/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma3/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma4/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/scheduler/pb_a_q.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fdiv0/conv_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fdiv0/conv_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/cull/st.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/cull/c_keep.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/scheduler/ctx_store/g_no_asic.g_sync.g_lutram.g_write_first.g_no_wren.ram.wd"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/slot.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fcvt0/pipe_reg_out/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/stip_cvt/pipe_reg_out/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fcvt0/pipe_reg_out/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fdiv0/pre_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg1/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/scheduler/g_box_pe.box_pe/opd_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/scheduler/sel_slot.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/stg_waited.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/ra_mv.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fdiv0/pre_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma0/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma1/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma2/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma3/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma4/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma5/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma6/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma7/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma8/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma9/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fsqrt0/conv_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/stip_sub/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma0/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma1/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma2/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma3/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma4/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 460501.0,
+          "before": 305719.0,
+          "kind": "area",
+          "name": "lut"
+        },
+        {
+          "after": 456665.0,
+          "before": 355856.0,
+          "kind": "area",
+          "name": "ff"
+        },
+        {
+          "after": 21714.0,
+          "before": 18012.0,
+          "kind": "area",
+          "name": "lutram"
+        },
+        {
+          "after": 1076,
+          "before": 1071,
+          "kind": "ties",
+          "name": "tied_bits"
+        }
+      ]
+    },
+    "clock_mhz": 250,
+    "config_hash": "0b0a656deca28f7c",
+    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "dut": "gfx",
+    "result": {
+      "bram": 161.5,
+      "build_time_s": 406,
+      "deep_endpoints": 3775,
+      "deepest_paths": [
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[0]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[1]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[2]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[3]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[4]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[5]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[6]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[7]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[8]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[9]"
+      ],
+      "dsp": 546,
+      "endpoints": 387046,
+      "env": {
+        "beacon": "beacon 134d03b9e",
+        "circt": "CIRCT 90c5fd313",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 32
+      },
+      "ff": 456665,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 460501,
+      "lutram": 21714,
+      "max_levels": 46,
+      "pred_fmax_mhz": 247.1,
+      "risk_endpoints": 267,
+      "tied_bits": 1076,
+      "tied_ports": [
+        {
+          "bits": 534,
+          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_req_data",
+          "width": 637
+        },
+        {
+          "bits": 534,
           "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_4_req_data",
-          "width": 636
+          "width": 637
+        },
+        {
+          "bits": 1,
+          "port": "g_rtu_core_0.rtu_core.core_base",
+          "width": 1
         },
         {
           "bits": 1,
@@ -56,73 +865,257 @@
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_0_arm_data",
-          "width": 120
+          "width": 124
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_0_req_data",
-          "width": 550
+          "width": 573
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_1_arm_data",
-          "width": 120
+          "width": 124
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_1_req_data",
-          "width": 550
+          "width": 573
+        },
+        {
+          "bits": 1,
+          "port": "tex_socket_arb.bus_in_if_0_req_data",
+          "width": 567
+        },
+        {
+          "bits": 1,
+          "port": "tex_socket_arb.bus_in_if_1_req_data",
+          "width": 567
         }
       ],
       "units": {
-        "g_rtu_core_*_rtu_core": 9,
-        "g_rtu_core_*_rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 10,
+        "<top>": 10,
+        "g_rtu_core_*_rtu_core": 12,
+        "g_rtu_core_*_rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 9,
         "g_rtu_core_*_rtu_core/rtu_bus_reg/win_buf/g_eb2_stream_buffer": 8,
-        "g_rtu_core_*_rtu_core/scheduler": 19,
-        "g_rtu_core_*_rtu_core/scheduler/commit_fifo": 8,
-        "g_rtu_core_*_rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 9,
-        "g_rtu_core_*_rtu_core/scheduler/commit_fifo/pending_size": 9,
-        "g_rtu_core_*_rtu_core/scheduler/ctx_arbiter": 18,
+        "g_rtu_core_*_rtu_core/scheduler": 46,
+        "g_rtu_core_*_rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 8,
+        "g_rtu_core_*_rtu_core/scheduler/commit_fifo/pending_size": 8,
         "g_rtu_core_*_rtu_core/scheduler/ctx_store": 13,
         "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe": 12,
-        "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe/sr_corner": 12,
-        "g_rtu_core_*_rtu_core/scheduler/g_coll_upd_*_coll_entry": 10,
-        "g_rtu_core_*_rtu_core/scheduler/g_stack_lvl_g1_ram": 8,
+        "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe/opd_reg": 12,
+        "g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recip": 8,
+        "g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recipres_ram": 8,
+        "g_rtu_core_*_rtu_core/scheduler/g_slot_pick_slot_arbiter": 11,
+        "g_rtu_core_*_rtu_core/scheduler/g_stack_lvl_g1_ram": 9,
         "g_rtu_core_*_rtu_core/scheduler/tri_pe": 15,
-        "g_rtu_core_*_rtu_core/scheduler/window_store": 9,
-        "g_tex_core_*_tex_core/tex_addr/pipe_reg0": 10,
+        "g_rtu_core_*_rtu_core/scheduler/window_store": 11,
+        "g_tex_core_*_tex_core/tex_addr": 10,
+        "g_tex_core_*_tex_core/tex_addr/g_base_group_grp_reg": 10,
+        "g_tex_core_*_tex_core/tex_addr/pipe_reg0": 8,
         "g_tex_core_*_tex_core/tex_addr/pipe_reg1": 11,
-        "g_tex_core_*_tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue": 9,
-        "g_tex_core_*_tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 8,
-        "g_tex_core_*_tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/pending_size": 8,
+        "g_tex_core_*_tex_core/tex_addr/pipe_regf": 9,
+        "g_tex_core_*_tex_core/tex_dcr": 9,
+        "g_tex_core_*_tex_core/tex_desc": 11,
         "g_tex_core_*_tex_core/tex_mem/mem_scheduler/req_ibuf/allocator": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/id_table/allocator": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/align_reg": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_a": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_b": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c1": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c2a": 11,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/g_d1_split_cut_d1a": 11,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc7_align": 11,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc7_dec/cut_a": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc7_dec/cut_a1": 10,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc7_dec/cut_c": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/cut_b": 10,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/cut_b2": 11,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/cut_c": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/out_reg": 8,
+        "g_tex_core_*_tex_core/tex_sampler/g_tex_lerp_LOD_*_g_j_*_tex_lerp_lod": 9,
+        "g_tex_core_*_tex_core/tex_sampler/g_xcut_b_pipe_regb": 11,
+        "g_tex_core_*_tex_core/tex_sampler/pipe_rega": 9,
+        "g_tex_core_*_tex_core/tex_sampler/side_rega": 11,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg1": 12,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg2": 8,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg2a": 10,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg3": 15,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg3a": 16,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg4": 16,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg4a": 15,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg5": 16,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg5a": 15,
+        "g_tex_core_*_tex_core/tex_sampler/wide_in_reg": 8,
         "graphics/g_om_core_*_om_core": 8,
         "graphics/g_om_core_*_om_core/mem_req_buf/g_ebN_fifo_queue/pending_size": 8,
         "graphics/g_om_core_*_om_core/om_blend/g_blend_multadd_*_blend_multadd": 9,
-        "graphics/g_om_core_*_om_core/om_blend/g_blend_multadd_*_blend_multadd/pipe_reg": 12,
-        "graphics/g_om_core_*_om_core/om_blend/pipe_reg1": 9,
-        "graphics/g_om_core_*_om_core/om_ds/pipe_reg1": 9,
-        "graphics/g_om_core_*_om_core/om_mem/landing_buf/g_ebN_fifo_queue": 8,
+        "graphics/g_om_core_*_om_core/om_blend/g_blend_multadd_*_blend_multadd/pipe_reg": 11,
+        "graphics/g_om_core_*_om_core/om_blend/pipe_reg1": 13,
+        "graphics/g_om_core_*_om_core/om_ds/pipe_reg1": 13,
+        "graphics/g_om_core_*_om_core/om_mem/g_DS_*_shift_reg": 9,
+        "graphics/g_om_core_*_om_core/om_mem/g_color_*_addr_reg": 8,
+        "graphics/g_om_core_*_om_core/om_mem/landing_buf/g_ebN_fifo_queue": 10,
+        "graphics/g_om_core_*_om_core/pending_reads": 8,
         "graphics/g_om_ingress_*_om_ingress": 9,
-        "graphics/g_om_ingress_*_om_ingress/rec_buf/g_eb2_stream_buffer": 15,
-        "graphics/g_om_ingress_*_om_ingress/req_buf/g_eb2_stream_buffer": 9,
+        "graphics/g_om_ingress_*_om_ingress/rec_buf/g_eb2_stream_buffer": 13,
+        "graphics/g_om_steer_*_om_steer/l2_req_buf/g_eb2_stream_buffer": 9,
         "graphics/g_om_steer_*_om_steer/om_req_buf/g_eb2_stream_buffer": 8,
-        "graphics/g_om_steer_*_steer_pending": 8,
+        "graphics/g_om_steer_*_steer_pending": 9,
+        "graphics/g_raster_core_*_raster_core/geom/core": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fcvt0/pipe_reg4": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fcvt0/pipe_reg5": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fcvt0/pipe_reg_out": 13,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fdiv0/conv_reg": 14,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fdiv0/ini_reg": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fdiv0/nrm_reg": 9,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fdiv0/pre_reg": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fsqrt0/conv_reg": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fsqrt0/g_srt_*_srt_reg": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fsqrt0/nrm_reg": 9,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fsqrt0/pre_reg": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fcvt0/pipe_reg4": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fcvt0/pipe_reg5": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fcvt0/pipe_reg_out": 13,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/conv_reg": 14,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/ini_reg": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/nrm_reg": 9,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/pre_reg": 13,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/imul0/g_dsp_pipe_reg": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_cvt/pipe_reg4": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_cvt/pipe_reg5": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_cvt/pipe_reg_out": 13,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_nrm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/cull": 14,
+        "graphics/g_raster_core_*_raster_core/geom/fetch": 16,
+        "graphics/g_raster_core_*_raster_core/geom/writer": 11,
+        "graphics/g_raster_core_*_raster_core/geom_bins": 9,
         "graphics/g_raster_core_*_raster_core/packer": 8,
         "graphics/g_raster_core_*_raster_core/raster_mem": 14,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz": 14,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/pipe_reg": 9,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/quad_evaluator/pipe_reg": 12,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/tile_evaluator/pipe_reg": 10,
-        "graphics/g_raster_core_*_raster_core/slice_req_arb/g_passthru_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz": 11,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue": 11,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 10,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/pending_size": 8,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator": 9,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/pipe_reg": 10,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/quad_evaluator/pipe_reg": 11,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/tile_evaluator": 8,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/tile_evaluator/pipe_reg": 11,
+        "graphics/g_raster_core_*_raster_core/slice_req_arb/g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
+        "graphics/geom_arb/req_arb/g_passthru_g_out_buf_*_out_buf/g_eb2_stream_buffer": 10,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
-        "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
+        "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 10,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
+        "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 10,
+        "l2cache/g_cache_cache/cache_init": 8,
+        "l2cache/g_cache_cache/core_req_xbar/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_arbiter_arbiter/g_round_robin_rr_arbiter": 9,
+        "l2cache/g_cache_cache/core_req_xbar/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 9,
         "l2cache/g_cache_cache/g_banks_*_bank": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
@@ -135,73 +1128,712 @@
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*_g_dirty___buffer_ex281": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/valid_store": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/g_lazy_pipe_reg_lz_s0": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue/pending_size": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 10,
-        "l2cache/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
+        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue/pending_size": 8,
+        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue": 10,
+        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/g_depth_n_dp_ram": 10,
+        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 11,
+        "l2cache/g_cache_cache/g_banks_*_bank/mshr_pending_size": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/reg_dat_hazard": 9,
+        "l2cache/g_cache_cache/g_banks_*_bank/reg_s0": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/reg_s1": 9,
+        "l2cache/g_cache_cache/mem_req_xbar/g_omega_g_switches_*_g_stages_*_xbar_switch/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_arbiter_arbiter/g_round_robin_rr_arbiter": 8,
+        "l2cache/g_cache_cache/mem_req_xbar/g_omega_g_switches_*_g_stages_*_xbar_switch/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb1_pipe_buffer/g_register_g_pipe_regs_*_pipe_register": 8,
+        "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 11,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 9,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
-        "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
+        "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 9,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8
       },
       "uram": 0,
-      "watch_endpoints": 15838,
+      "watch_endpoints": 31269,
       "watch_levels": 8
     }
   },
   "gfxvm": {
+    "accepted": {
+      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "regressions": [
+        {
+          "after": 46,
+          "before": 14,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/scheduler/done_q.d"
+        },
+        {
+          "after": 38,
+          "before": 11,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/scheduler/hit_q.d"
+        },
+        {
+          "after": 15,
+          "before": 11,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/scheduler/seed_v_q.d"
+        },
+        {
+          "after": 13,
+          "before": 9,
+          "kind": "deeper",
+          "name": "graphics/g_om_core_0.om_core/om_ds/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 13,
+          "before": 9,
+          "kind": "deeper",
+          "name": "graphics/g_om_core_0.om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 12,
+          "before": 6,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/tstate.d"
+        },
+        {
+          "after": 11,
+          "before": 5,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/stg_armed.d"
+        },
+        {
+          "after": 11,
+          "before": 6,
+          "kind": "deeper",
+          "name": "graphics/g_raster_core_0.raster_core/raster_slices_0.raster_earlyz/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r.d"
+        },
+        {
+          "after": 11,
+          "before": 7,
+          "kind": "deeper",
+          "name": "graphics/g_raster_core_0.raster_core/raster_slices_0.raster_earlyz/wave_cand.d"
+        },
+        {
+          "after": 10,
+          "before": 0,
+          "kind": "deeper",
+          "name": "graphics/g_raster_core_0.raster_core/raster_slices_0.raster_earlyz/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.dp_ram/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram.wd"
+        },
+        {
+          "after": 10,
+          "before": 6,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/mem_req_xbar/g_omega.g_switches_0.g_stages_0.xbar_switch/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_0.xbar_arb/g_input_select.g_arbiter.arbiter/g_round_robin.rr_arbiter/g_lut2.state.d"
+        },
+        {
+          "after": 10,
+          "before": 6,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/mem_req_xbar/g_omega.g_switches_0.g_stages_0.xbar_switch/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_0.xbar_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb1.pipe_buffer/g_register.g_pipe_regs_0.pipe_register/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 9,
+          "before": 4,
+          "kind": "deeper",
+          "name": "g_rtu_core_0.rtu_core/scheduler/running.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "g_tex_core_0.tex_core/tex_dcr/dcrs.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "graphics/g_om_steer_0.om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.valid_in_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "graphics/g_om_steer_0.om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.valid_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "graphics/g_om_steer_0.om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "graphics/g_om_core_0.om_core/om_mem/g_DS_0.shift_reg/g_shift.g_no_reset.pipe.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_0.xbar_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_1.xbar_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_2.xbar_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs_3.xbar_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg5/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/victim_r.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma2/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma3/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma4/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma5/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma6/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma7/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma8/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma9/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fsqrt0/pre_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/stip_sub/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma2/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma3/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma4/pipe_acc/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg5a/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/st.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/ra.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma2/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma3/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma4/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma5/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma6/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma7/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma8/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma9/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/stip_sub/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma0/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma1/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma2/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma3/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma4/pipe_aln/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/scheduler/pb_a_q.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fdiv0/conv_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fdiv0/conv_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/cull/st.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/cull/c_keep.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/scheduler/ctx_store/g_no_asic.g_sync.g_lutram.g_write_first.g_no_wren.ram.wd"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/slot.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fcvt0/pipe_reg_out/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/stip_cvt/pipe_reg_out/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fcvt0/pipe_reg_out/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fdiv0/pre_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "l2cache/g_cache.cache/g_banks_4.bank/mem_req_queue/pending_size/g_size_gt1.g_single_step.used_r.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "g_tex_core_0.tex_core/tex_sampler/tex_wide/reg1/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/scheduler/g_box_pe.box_pe/opd_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/scheduler/sel_slot.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "g_rtu_core_0.rtu_core/stg_waited.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/fetch/ra_mv.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fdiv0/pre_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma0/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma1/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma2/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma3/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma4/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma5/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma6/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma7/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma8/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fma9/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/prep/fsqrt0/conv_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/stip_sub/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma0/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma1/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma2/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma3/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma4/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 527202.0,
+          "before": 317060.0,
+          "kind": "area",
+          "name": "lut"
+        },
+        {
+          "after": 537675.0,
+          "before": 370728.0,
+          "kind": "area",
+          "name": "ff"
+        },
+        {
+          "after": 26246.0,
+          "before": 18451.0,
+          "kind": "area",
+          "name": "lutram"
+        },
+        {
+          "after": 237.5,
+          "before": 183.5,
+          "kind": "area",
+          "name": "bram"
+        },
+        {
+          "after": 1078,
+          "before": 1073,
+          "kind": "ties",
+          "name": "tied_bits"
+        }
+      ]
+    },
     "clock_mhz": 250,
-    "config_hash": "0dbea0cfe6184d2a",
-    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
+    "config_hash": "79fa70759e02f1d4",
+    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "gfxvm",
     "result": {
-      "bram": 183.5,
-      "build_time_s": 140,
-      "deep_endpoints": 1453,
+      "bram": 237.5,
+      "build_time_s": 442,
+      "deep_endpoints": 3797,
       "deepest_paths": [
-        "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/g1_idx.d[4]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[16]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[24]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[25]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[26]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[27]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[28]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[29]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[30]",
-        "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[31]"
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[0]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[1]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[2]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[3]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[4]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[5]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[6]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[7]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[8]",
+        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[9]"
       ],
-      "dsp": 1140,
-      "endpoints": 295149,
+      "dsp": 546,
+      "endpoints": 464245,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 370736,
+      "ff": 537675,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 317049,
-      "lutram": 18451,
-      "max_levels": 19,
-      "pred_fmax_mhz": 254.1,
-      "risk_endpoints": 214,
-      "tied_bits": 1073,
+      "lut": 527202,
+      "lutram": 26246,
+      "max_levels": 46,
+      "pred_fmax_mhz": 247.5,
+      "risk_endpoints": 470,
+      "tied_bits": 1078,
       "tied_ports": [
         {
-          "bits": 533,
+          "bits": 534,
           "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_req_data",
-          "width": 636
+          "width": 637
         },
         {
-          "bits": 533,
+          "bits": 534,
           "port": "ummu.core_bus_if_2_req_data",
-          "width": 636
+          "width": 637
+        },
+        {
+          "bits": 1,
+          "port": "g_rtu_core_0.rtu_core.core_base",
+          "width": 1
         },
         {
           "bits": 1,
@@ -210,116 +1842,291 @@
         },
         {
           "bits": 1,
-          "port": "l2cache.core_bus_if_3_req_valid",
+          "port": "l2cache.core_bus_if_4_req_valid",
           "width": 1
         },
         {
           "bits": 1,
-          "port": "l2cache.core_bus_if_3_rsp_ready",
+          "port": "l2cache.core_bus_if_4_rsp_ready",
           "width": 1
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_0_arm_data",
-          "width": 120
+          "width": 124
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_0_req_data",
-          "width": 550
+          "width": 573
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_1_arm_data",
-          "width": 120
+          "width": 124
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_1_req_data",
-          "width": 550
+          "width": 573
         }
       ],
       "units": {
-        "<top>": 8,
+        "<top>": 10,
         "cmmu": 9,
-        "cmmu/g_pipe_*_out_pipe/g_eb2_stream_buffer": 9,
+        "cmmu/g_lane_bus_*_req_skid": 8,
+        "cmmu/g_pipe_*_out_pipe/g_eb2_stream_buffer": 11,
         "cmmu/tlb/cam": 12,
         "cmmu/tlb/mshr": 12,
-        "cmmu/tlb/mshr/reqpool": 9,
-        "g_rtu_core_*_rtu_core": 9,
-        "g_rtu_core_*_rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 10,
+        "cmmu/tlb/mshr/reqpool": 11,
+        "g_rtu_core_*_rtu_core": 12,
+        "g_rtu_core_*_rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 9,
         "g_rtu_core_*_rtu_core/rtu_bus_reg/win_buf/g_eb2_stream_buffer": 8,
-        "g_rtu_core_*_rtu_core/scheduler": 19,
-        "g_rtu_core_*_rtu_core/scheduler/commit_fifo": 8,
-        "g_rtu_core_*_rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 9,
-        "g_rtu_core_*_rtu_core/scheduler/commit_fifo/pending_size": 9,
-        "g_rtu_core_*_rtu_core/scheduler/ctx_arbiter": 18,
+        "g_rtu_core_*_rtu_core/scheduler": 46,
+        "g_rtu_core_*_rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 8,
+        "g_rtu_core_*_rtu_core/scheduler/commit_fifo/pending_size": 8,
         "g_rtu_core_*_rtu_core/scheduler/ctx_store": 13,
         "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe": 12,
-        "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe/sr_corner": 12,
-        "g_rtu_core_*_rtu_core/scheduler/g_coll_upd_*_coll_entry": 10,
-        "g_rtu_core_*_rtu_core/scheduler/g_stack_lvl_g1_ram": 8,
+        "g_rtu_core_*_rtu_core/scheduler/g_box_pe_box_pe/opd_reg": 12,
+        "g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recip": 8,
+        "g_rtu_core_*_rtu_core/scheduler/g_recip_pe_recipres_ram": 8,
+        "g_rtu_core_*_rtu_core/scheduler/g_slot_pick_slot_arbiter": 11,
+        "g_rtu_core_*_rtu_core/scheduler/g_stack_lvl_g1_ram": 9,
         "g_rtu_core_*_rtu_core/scheduler/tri_pe": 15,
-        "g_rtu_core_*_rtu_core/scheduler/window_store": 9,
-        "g_tex_core_*_tex_core/tex_addr/pipe_reg0": 10,
+        "g_rtu_core_*_rtu_core/scheduler/window_store": 11,
+        "g_tex_core_*_tex_core/tex_addr": 10,
+        "g_tex_core_*_tex_core/tex_addr/g_base_group_grp_reg": 10,
+        "g_tex_core_*_tex_core/tex_addr/pipe_reg0": 8,
         "g_tex_core_*_tex_core/tex_addr/pipe_reg1": 11,
-        "g_tex_core_*_tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue": 9,
-        "g_tex_core_*_tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 8,
-        "g_tex_core_*_tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/pending_size": 8,
+        "g_tex_core_*_tex_core/tex_addr/pipe_regf": 9,
+        "g_tex_core_*_tex_core/tex_dcr": 9,
+        "g_tex_core_*_tex_core/tex_desc": 11,
         "g_tex_core_*_tex_core/tex_mem/mem_scheduler/req_ibuf/allocator": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/id_table/allocator": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/align_reg": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_a": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_b": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c1": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c2a": 11,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/g_d1_split_cut_d1a": 11,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc7_align": 11,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc7_dec/cut_a": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc7_dec/cut_a1": 10,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc7_dec/cut_c": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/cut_b": 10,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/cut_b2": 11,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/cut_c": 9,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/out_reg": 8,
+        "g_tex_core_*_tex_core/tex_sampler/g_tex_lerp_LOD_*_g_j_*_tex_lerp_lod": 9,
+        "g_tex_core_*_tex_core/tex_sampler/g_xcut_b_pipe_regb": 11,
+        "g_tex_core_*_tex_core/tex_sampler/pipe_rega": 9,
+        "g_tex_core_*_tex_core/tex_sampler/side_rega": 11,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg1": 12,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg2": 8,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg2a": 10,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg3": 15,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg3a": 16,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg4": 16,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg4a": 15,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg5": 16,
+        "g_tex_core_*_tex_core/tex_sampler/tex_wide/reg5a": 15,
+        "g_tex_core_*_tex_core/tex_sampler/wide_in_reg": 8,
         "graphics/g_om_core_*_om_core": 8,
         "graphics/g_om_core_*_om_core/mem_req_buf/g_ebN_fifo_queue/pending_size": 8,
         "graphics/g_om_core_*_om_core/om_blend/g_blend_multadd_*_blend_multadd": 9,
-        "graphics/g_om_core_*_om_core/om_blend/g_blend_multadd_*_blend_multadd/pipe_reg": 12,
-        "graphics/g_om_core_*_om_core/om_blend/pipe_reg1": 9,
-        "graphics/g_om_core_*_om_core/om_ds/pipe_reg1": 9,
-        "graphics/g_om_core_*_om_core/om_mem/landing_buf/g_ebN_fifo_queue": 8,
+        "graphics/g_om_core_*_om_core/om_blend/g_blend_multadd_*_blend_multadd/pipe_reg": 11,
+        "graphics/g_om_core_*_om_core/om_blend/pipe_reg1": 13,
+        "graphics/g_om_core_*_om_core/om_ds/pipe_reg1": 13,
+        "graphics/g_om_core_*_om_core/om_mem/g_DS_*_shift_reg": 9,
+        "graphics/g_om_core_*_om_core/om_mem/g_color_*_addr_reg": 8,
+        "graphics/g_om_core_*_om_core/om_mem/landing_buf/g_ebN_fifo_queue": 10,
+        "graphics/g_om_core_*_om_core/pending_reads": 8,
         "graphics/g_om_ingress_*_om_ingress": 9,
-        "graphics/g_om_ingress_*_om_ingress/rec_buf/g_eb2_stream_buffer": 15,
-        "graphics/g_om_ingress_*_om_ingress/req_buf/g_eb2_stream_buffer": 9,
+        "graphics/g_om_ingress_*_om_ingress/rec_buf/g_eb2_stream_buffer": 13,
+        "graphics/g_om_steer_*_om_steer/l2_req_buf/g_eb2_stream_buffer": 9,
         "graphics/g_om_steer_*_om_steer/om_req_buf/g_eb2_stream_buffer": 8,
-        "graphics/g_om_steer_*_steer_pending": 8,
+        "graphics/g_om_steer_*_steer_pending": 9,
+        "graphics/g_raster_core_*_raster_core/geom/core": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fcvt0/pipe_reg4": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fcvt0/pipe_reg5": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fcvt0/pipe_reg_out": 13,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fdiv0/conv_reg": 14,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fdiv0/ini_reg": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fdiv0/nrm_reg": 9,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fdiv0/pre_reg": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma0/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma1/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma2/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma3/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma4/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma5/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma6/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma7/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma8/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fma9/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fsqrt0/conv_reg": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fsqrt0/g_srt_*_srt_reg": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fsqrt0/nrm_reg": 9,
+        "graphics/g_raster_core_*_raster_core/geom/core/prep/fsqrt0/pre_reg": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fcvt0/pipe_reg4": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fcvt0/pipe_reg5": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fcvt0/pipe_reg_out": 13,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/conv_reg": 14,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/ini_reg": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/nrm_reg": 9,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fdiv0/pre_reg": 13,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma0/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma1/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma2/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma3/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/g_mul_dsp_pm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_ini": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_nrm": 11,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/fma4/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/core/setup/imul0/g_dsp_pipe_reg": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_cvt/pipe_reg4": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_cvt/pipe_reg5": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_cvt/pipe_reg_out": 13,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_acc": 16,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_aln": 15,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_nrm": 10,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_rnd": 8,
+        "graphics/g_raster_core_*_raster_core/geom/core/stip_sub/pipe_rnd1": 12,
+        "graphics/g_raster_core_*_raster_core/geom/cull": 14,
+        "graphics/g_raster_core_*_raster_core/geom/fetch": 16,
+        "graphics/g_raster_core_*_raster_core/geom/writer": 11,
+        "graphics/g_raster_core_*_raster_core/geom_bins": 9,
         "graphics/g_raster_core_*_raster_core/packer": 8,
         "graphics/g_raster_core_*_raster_core/raster_mem": 14,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz": 14,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/pipe_reg": 9,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/quad_evaluator/pipe_reg": 12,
-        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/tile_evaluator/pipe_reg": 10,
-        "graphics/g_raster_core_*_raster_core/slice_req_arb/g_passthru_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz": 11,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue": 11,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 10,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_earlyz/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/pending_size": 8,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator": 9,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/pipe_reg": 10,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/block_evaluator/quad_evaluator/pipe_reg": 11,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/tile_evaluator": 8,
+        "graphics/g_raster_core_*_raster_core/raster_slices_*_raster_slice/tile_evaluator/pipe_reg": 11,
+        "graphics/g_raster_core_*_raster_core/slice_req_arb/g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
-        "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
-        "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank": 9,
+        "l2cache/g_bypass_cache_bypass/g_req_pending_req_pending": 8,
+        "l2cache/g_cache_cache/cache_init": 10,
+        "l2cache/g_cache_cache/core_req_xbar/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_arbiter_arbiter/g_round_robin_rr_arbiter": 8,
+        "l2cache/g_cache_cache/core_req_xbar/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 9,
+        "l2cache/g_cache_cache/g_banks_*_bank": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 10,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
+        "l2cache/g_cache_cache/g_banks_*_bank/cache_mshr": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/dirty_trans": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_dirty_store_dirty_store": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_partial_store_partial_store": 9,
+        "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_partial_store_partial_store": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*_g_dirty___buffer_ex279": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*_g_dirty___buffer_ex280": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*_g_dirty___buffer_ex281": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/cache_tags/valid_store": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/g_lazy_pipe_reg_lz_s0": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue/pending_size": 9,
-        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/g_depth_n_dp_ram": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 10,
+        "l2cache/g_cache_cache/g_banks_*_bank/g_lazyq_lazy_queue/pending_size": 8,
+        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue": 11,
+        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/g_depth_n_dp_ram": 11,
+        "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 13,
         "l2cache/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/reg_dat_hazard": 9,
+        "l2cache/g_cache_cache/g_banks_*_bank/reg_s0": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/reg_s1": 9,
+        "l2cache/g_cache_cache/mem_req_xbar/g_omega_g_switches_*_g_stages_*_xbar_switch/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_arbiter_arbiter/g_round_robin_rr_arbiter": 10,
+        "l2cache/g_cache_cache/mem_req_xbar/g_omega_g_switches_*_g_stages_*_xbar_switch/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb1_pipe_buffer/g_register_g_pipe_regs_*_pipe_register": 10,
+        "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 11,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 9,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
-        "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
+        "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 9,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
@@ -330,54 +2137,96 @@
         "ummu/tlb/mshr/reqpool": 11
       },
       "uram": 0,
-      "watch_endpoints": 17710,
+      "watch_endpoints": 41085,
       "watch_levels": 8
     }
   },
   "om": {
+    "accepted": {
+      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "regressions": [
+        {
+          "after": 13,
+          "before": 9,
+          "kind": "deeper",
+          "name": "om_core/om_ds/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 13,
+          "before": 9,
+          "kind": "deeper",
+          "name": "om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "om_core/om_mem/g_DS_0.shift_reg/g_shift.g_no_reset.pipe.d"
+        },
+        {
+          "after": 11267.0,
+          "before": 4637.0,
+          "kind": "area",
+          "name": "lut"
+        },
+        {
+          "after": 5608.0,
+          "before": 4192.0,
+          "kind": "area",
+          "name": "ff"
+        },
+        {
+          "after": 531.0,
+          "before": 405.0,
+          "kind": "area",
+          "name": "lutram"
+        },
+        {
+          "after": 1,
+          "before": 3,
+          "kind": "ties",
+          "name": "tied_bits"
+        }
+      ]
+    },
     "clock_mhz": 300,
     "config_hash": "44473dc4000814a9",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "om",
     "result": {
       "bram": 0.0,
-      "build_time_s": 10,
-      "deep_endpoints": 32,
+      "build_time_s": 15,
+      "deep_endpoints": 37,
       "deepest_paths": [
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_b[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[0]",
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_b[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[1]",
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_b[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[2]",
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_b[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[3]",
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_b[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[4]",
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_b[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[5]",
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_b[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[6]",
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_b[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[7]",
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_g[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[8]",
-        "12  om_core/om_blend/g_blend_multadd_0.blend_multadd/sum_g[0] -> om_core/om_blend/g_blend_multadd_0.blend_multadd/pipe_reg/g_pipe.g_no_reset.pipe.d[9]"
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[138] -> om_core/om_ds/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[141]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[9]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[14]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[15]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[17]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[23]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[41]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[46]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[47]",
+        "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[7] -> om_core/om_blend/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[49]"
       ],
       "dsp": 10,
-      "endpoints": 4946,
+      "endpoints": 6464,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 4192,
+      "ff": 5608,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 4637,
-      "lutram": 405,
-      "max_levels": 12,
-      "pred_fmax_mhz": 357.3,
+      "lut": 11267,
+      "lutram": 531,
+      "max_levels": 13,
+      "pred_fmax_mhz": 325.2,
       "risk_endpoints": 0,
-      "tied_bits": 3,
+      "tied_bits": 1,
       "tied_ports": [
-        {
-          "bits": 2,
-          "port": "om_core.om_bus_if_req_data",
-          "width": 59
-        },
         {
           "bits": 1,
           "port": "om_core.dcr_bus_if_req_data",
@@ -388,13 +2237,16 @@
         "om_core": 8,
         "om_core/mem_req_buf/g_ebN_fifo_queue/pending_size": 8,
         "om_core/om_blend/g_blend_multadd_*_blend_multadd": 9,
-        "om_core/om_blend/g_blend_multadd_*_blend_multadd/pipe_reg": 12,
-        "om_core/om_blend/pipe_reg1": 9,
-        "om_core/om_ds/pipe_reg1": 9,
-        "om_core/om_mem/landing_buf/g_ebN_fifo_queue": 8
+        "om_core/om_blend/g_blend_multadd_*_blend_multadd/pipe_reg": 11,
+        "om_core/om_blend/pipe_reg1": 13,
+        "om_core/om_ds/pipe_reg1": 13,
+        "om_core/om_mem/g_DS_*_shift_reg": 9,
+        "om_core/om_mem/g_color_*_addr_reg": 8,
+        "om_core/om_mem/landing_buf/g_ebN_fifo_queue": 10,
+        "om_core/pending_reads": 8
       },
       "uram": 0,
-      "watch_endpoints": 323,
+      "watch_endpoints": 386,
       "watch_levels": 8
     }
   },
@@ -405,8 +2257,8 @@
     "dut": "raster",
     "result": {
       "bram": 8.0,
-      "build_time_s": 10,
-      "deep_endpoints": 49,
+      "build_time_s": 15,
+      "deep_endpoints": 45,
       "deepest_paths": [
         "14  raster_core/raster_dcr/dcrs[0] -> raster_core/raster_mem/mem_req_addr.d[24]",
         "14  raster_core/raster_dcr/dcrs[0] -> raster_core/raster_mem/mem_req_addr.d[25]",
@@ -419,22 +2271,22 @@
         "13  raster_core/raster_dcr/dcrs[0] -> raster_core/raster_mem/mem_req_addr.d[19]",
         "13  raster_core/raster_dcr/dcrs[0] -> raster_core/raster_mem/mem_req_addr.d[20]"
       ],
-      "dsp": 14,
-      "endpoints": 11428,
+      "dsp": 34,
+      "endpoints": 19598,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 10904,
+      "ff": 18108,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 8270,
-      "lutram": 666,
+      "lut": 14817,
+      "lutram": 1667,
       "max_levels": 14,
-      "pred_fmax_mhz": 332.9,
-      "risk_endpoints": 0,
+      "pred_fmax_mhz": 324.9,
+      "risk_endpoints": 1,
       "tied_bits": 2,
       "tied_ports": [
         {
@@ -451,112 +2303,241 @@
       "units": {
         "raster_core/packer": 8,
         "raster_core/raster_mem": 14,
-        "raster_core/raster_slices_*_raster_slice/block_evaluator/pipe_reg": 9,
-        "raster_core/raster_slices_*_raster_slice/block_evaluator/quad_evaluator/pipe_reg": 12,
+        "raster_core/raster_slices_*_raster_earlyz": 11,
+        "raster_core/raster_slices_*_raster_earlyz/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue": 11,
+        "raster_core/raster_slices_*_raster_earlyz/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 10,
+        "raster_core/raster_slices_*_raster_slice/block_evaluator": 9,
+        "raster_core/raster_slices_*_raster_slice/block_evaluator/pipe_reg": 10,
+        "raster_core/raster_slices_*_raster_slice/block_evaluator/quad_evaluator/pipe_reg": 11,
+        "raster_core/raster_slices_*_raster_slice/tile_evaluator": 8,
         "raster_core/raster_slices_*_raster_slice/tile_evaluator/pipe_reg": 10,
-        "raster_core/slice_req_arb/g_passthru_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8
+        "raster_core/slice_req_arb/g_out_buf_*_out_buf/g_eb2_stream_buffer": 8
       },
       "uram": 0,
-      "watch_endpoints": 463,
+      "watch_endpoints": 1825,
       "watch_levels": 8
     }
   },
   "rtu": {
+    "accepted": {
+      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "regressions": [
+        {
+          "after": 25,
+          "before": 10,
+          "kind": "deeper",
+          "name": "rtu_core/scheduler/done_q.d"
+        },
+        {
+          "after": 20,
+          "before": 10,
+          "kind": "deeper",
+          "name": "rtu_core/scheduler/hit_q.d"
+        },
+        {
+          "after": 14,
+          "before": null,
+          "kind": "new",
+          "name": "rtu_core/scheduler/pb_a_q.d"
+        },
+        {
+          "after": 13,
+          "before": null,
+          "kind": "new",
+          "name": "rtu_core/scheduler/ctx_store/g_no_asic.g_sync.g_lutram.g_write_first.g_no_wren.ram.wd"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "rtu_core/scheduler/g_box_pe.box_pe/opd_reg/g_pipe.g_no_reset.pipe.d"
+        },
+        {
+          "after": 2043.0,
+          "before": 1945.0,
+          "kind": "area",
+          "name": "lutram"
+        },
+        {
+          "after": 23.5,
+          "before": 16.5,
+          "kind": "area",
+          "name": "bram"
+        },
+        {
+          "after": 156.0,
+          "before": 140.0,
+          "kind": "area",
+          "name": "dsp"
+        },
+        {
+          "after": 1,
+          "before": 0,
+          "kind": "ties",
+          "name": "tied_bits"
+        }
+      ]
+    },
     "clock_mhz": 300,
     "config_hash": "a8d6909cb511a7d2",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "rtu",
     "result": {
-      "bram": 16.5,
-      "build_time_s": 30,
-      "deep_endpoints": 750,
+      "bram": 23.5,
+      "build_time_s": 45,
+      "deep_endpoints": 799,
       "deepest_paths": [
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[32]",
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[33]",
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[34]",
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[35]",
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[36]",
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[37]",
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[38]",
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[39]",
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[40]",
-        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[41]"
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[0]",
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[1]",
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[2]",
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[3]",
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[4]",
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[5]",
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[6]",
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[7]",
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[8]",
+        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[9]"
       ],
-      "dsp": 140,
-      "endpoints": 77818,
+      "dsp": 156,
+      "endpoints": 81444,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 170567,
+      "ff": 173578,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 132290,
-      "lutram": 1945,
-      "max_levels": 15,
-      "pred_fmax_mhz": 293.5,
-      "risk_endpoints": 0,
-      "tied_bits": 0,
-      "tied_ports": [],
+      "lut": 133099,
+      "lutram": 2043,
+      "max_levels": 25,
+      "pred_fmax_mhz": 290.6,
+      "risk_endpoints": 1,
+      "tied_bits": 1,
+      "tied_ports": [
+        {
+          "bits": 1,
+          "port": "rtu_core.core_base",
+          "width": 1
+        }
+      ],
       "units": {
-        "rtu_core": 8,
+        "rtu_core": 9,
         "rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 9,
-        "rtu_core/scheduler": 14,
-        "rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 10,
+        "rtu_core/scheduler": 25,
+        "rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 9,
         "rtu_core/scheduler/commit_fifo/pending_size": 8,
-        "rtu_core/scheduler/ctx_arbiter": 14,
         "rtu_core/scheduler/ctx_store": 13,
         "rtu_core/scheduler/g_box_pe_box_pe": 12,
-        "rtu_core/scheduler/g_box_pe_box_pe/sr_corner": 12,
-        "rtu_core/scheduler/g_coll_upd_*_coll_entry": 9,
+        "rtu_core/scheduler/g_box_pe_box_pe/opd_reg": 12,
+        "rtu_core/scheduler/g_recip_pe_recip": 8,
+        "rtu_core/scheduler/g_recip_pe_recipres_ram": 8,
         "rtu_core/scheduler/g_stack_lvl_g1_ram": 8,
         "rtu_core/scheduler/tri_pe": 15,
-        "rtu_core/scheduler/window_store": 8
+        "rtu_core/scheduler/window_store": 9
       },
       "uram": 0,
-      "watch_endpoints": 1378,
+      "watch_endpoints": 2503,
       "watch_levels": 8
     }
   },
   "tex": {
+    "accepted": {
+      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "regressions": [
+        {
+          "after": 9,
+          "before": 5,
+          "kind": "deeper",
+          "name": "tex_core/tex_dcr/dcrs.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 16,
+          "before": null,
+          "kind": "new",
+          "name": "tex_core/tex_sampler/tex_wide/reg5/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "tex_core/tex_sampler/tex_wide/reg3/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 15,
+          "before": null,
+          "kind": "new",
+          "name": "tex_core/tex_sampler/tex_wide/reg5a/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 12,
+          "before": null,
+          "kind": "new",
+          "name": "tex_core/tex_sampler/tex_wide/reg1/g_pipe.g_partial_reset.pipe_free.d"
+        },
+        {
+          "after": 4.0,
+          "before": 0.0,
+          "kind": "area",
+          "name": "bram"
+        }
+      ]
+    },
     "clock_mhz": 300,
-    "config_hash": "375b4e35a9ba74a2",
-    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
+    "config_hash": "d46e6cac9610631b",
+    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "tex",
     "result": {
-      "bram": 0.0,
-      "build_time_s": 40,
-      "deep_endpoints": 0,
+      "bram": 4.0,
+      "build_time_s": 45,
+      "deep_endpoints": 636,
       "deepest_paths": [
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[831]",
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[832]",
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[833]",
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[834]",
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[835]",
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[836]",
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[837]",
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[838]",
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[863]",
-        "11  tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free[4197] -> tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[864]"
+        "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
+        "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[47]",
+        "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[52] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[82]",
+        "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[52] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[83]",
+        "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[148] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[264]",
+        "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[148] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[265]",
+        "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[184] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[300]",
+        "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[184] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[301]",
+        "16  tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[42]",
+        "16  tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[43]"
       ],
-      "dsp": 896,
-      "endpoints": 68929,
+      "dsp": 236,
+      "endpoints": 68568,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 63157,
+      "ff": 61326,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 74103,
-      "lutram": 5649,
-      "max_levels": 11,
-      "pred_fmax_mhz": 287.6,
-      "risk_endpoints": 2,
+      "lut": 75110,
+      "lutram": 5233,
+      "max_levels": 16,
+      "pred_fmax_mhz": 292.2,
+      "risk_endpoints": 6,
       "tied_bits": 1,
       "tied_ports": [
         {
@@ -566,15 +2547,45 @@
         }
       ],
       "units": {
-        "tex_core/tex_addr/pipe_reg0": 10,
+        "tex_core/tex_addr": 10,
+        "tex_core/tex_addr/g_base_group_grp_reg": 10,
+        "tex_core/tex_addr/pipe_reg0": 8,
         "tex_core/tex_addr/pipe_reg1": 11,
-        "tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue": 9,
-        "tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 8,
-        "tex_core/tex_mem/mem_scheduler/g_req_queue_ro_req_queue/g_ebN_fifo_queue/pending_size": 8,
-        "tex_core/tex_mem/mem_scheduler/req_ibuf/allocator": 8
+        "tex_core/tex_addr/pipe_regf": 9,
+        "tex_core/tex_dcr": 9,
+        "tex_core/tex_desc": 11,
+        "tex_core/tex_mem/mem_scheduler/req_ibuf/allocator": 8,
+        "tex_core/tex_mem/tex_fetch/tex_decode/align_reg": 8,
+        "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_a": 9,
+        "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_b": 8,
+        "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c1": 9,
+        "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c2a": 11,
+        "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/g_d1_split_cut_d1a": 11,
+        "tex_core/tex_mem/tex_fetch/tex_decode/bc7_align": 11,
+        "tex_core/tex_mem/tex_fetch/tex_decode/bc7_dec/cut_a": 9,
+        "tex_core/tex_mem/tex_fetch/tex_decode/bc7_dec/cut_a1": 10,
+        "tex_core/tex_mem/tex_fetch/tex_decode/bc7_dec/cut_c": 9,
+        "tex_core/tex_mem/tex_fetch/tex_decode/cut_b": 10,
+        "tex_core/tex_mem/tex_fetch/tex_decode/cut_b2": 11,
+        "tex_core/tex_mem/tex_fetch/tex_decode/cut_c": 9,
+        "tex_core/tex_mem/tex_fetch/tex_decode/out_reg": 8,
+        "tex_core/tex_sampler/g_tex_lerp_LOD_*_g_j_*_tex_lerp_lod": 9,
+        "tex_core/tex_sampler/g_xcut_b_pipe_regb": 11,
+        "tex_core/tex_sampler/pipe_rega": 9,
+        "tex_core/tex_sampler/side_rega": 11,
+        "tex_core/tex_sampler/tex_wide/reg1": 12,
+        "tex_core/tex_sampler/tex_wide/reg2": 8,
+        "tex_core/tex_sampler/tex_wide/reg2a": 10,
+        "tex_core/tex_sampler/tex_wide/reg3": 15,
+        "tex_core/tex_sampler/tex_wide/reg3a": 16,
+        "tex_core/tex_sampler/tex_wide/reg4": 16,
+        "tex_core/tex_sampler/tex_wide/reg4a": 15,
+        "tex_core/tex_sampler/tex_wide/reg5": 16,
+        "tex_core/tex_sampler/tex_wide/reg5a": 15,
+        "tex_core/tex_sampler/wide_in_reg": 8
       },
       "uram": 0,
-      "watch_endpoints": 8045,
+      "watch_endpoints": 6949,
       "watch_levels": 8
     }
   }
