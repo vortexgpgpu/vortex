@@ -92,7 +92,8 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         localparam RS1_HI_BITS = `UP(`VX_CFG_XLEN - 32);
         localparam IQ_DATAW  = HDR_BITS + 3 * LANE32_BITS + RS1_HI_BITS;
 
-        wire [HDR_BITS-1:0] iq_hdr_in = execute_if.data[execute_data_bits(NUM_LANES)-1 -: HDR_BITS];
+        wire [execute_data_bits(NUM_LANES)-1:0] iq_flat_in = execute_if.data;
+        wire [HDR_BITS-1:0] iq_hdr_in = iq_flat_in[execute_data_bits(NUM_LANES)-1 -: HDR_BITS];
         wire [2:0][NUM_LANES-1:0][31:0] iq_opd_in;
         wire [RS1_HI_BITS-1:0] iq_rs1_hi_in;
         for (genvar l = 0; l < NUM_LANES; ++l) begin : g_iq_in
@@ -125,20 +126,24 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .ready_out (in_execute_if.ready)
         );
 
-        assign in_execute_if.data[execute_data_bits(NUM_LANES)-1 -: HDR_BITS] = iq_hdr_out;
+        // The output is built as one flat word (header, then rs1, rs2 and rs3
+        // lanes, as execute_t packs them) and assigned whole.
+        wire [execute_data_bits(NUM_LANES)-1:0] iq_flat_out;
+        assign iq_flat_out[execute_data_bits(NUM_LANES)-1 -: HDR_BITS] = iq_hdr_out;
         for (genvar l = 0; l < NUM_LANES; ++l) begin : g_iq_out
         `ifdef VX_CFG_XLEN_64
             if (l == 0) begin : g_rs1_whole
-                assign in_execute_if.data.rs1_data[l] = {iq_rs1_hi_out, iq_opd_out[0][l]};
+                assign iq_flat_out[2*OPD_BITS + l*`VX_CFG_XLEN +: `VX_CFG_XLEN] = {iq_rs1_hi_out, iq_opd_out[0][l]};
             end else begin : g_rs1_low
-                assign in_execute_if.data.rs1_data[l] = `VX_CFG_XLEN'(iq_opd_out[0][l]);
+                assign iq_flat_out[2*OPD_BITS + l*`VX_CFG_XLEN +: `VX_CFG_XLEN] = `VX_CFG_XLEN'(iq_opd_out[0][l]);
             end
         `else
-            assign in_execute_if.data.rs1_data[l] = iq_opd_out[0][l];
+            assign iq_flat_out[2*OPD_BITS + l*`VX_CFG_XLEN +: `VX_CFG_XLEN] = iq_opd_out[0][l];
         `endif
-            assign in_execute_if.data.rs2_data[l] = `VX_CFG_XLEN'(iq_opd_out[1][l]);
-            assign in_execute_if.data.rs3_data[l] = `VX_CFG_XLEN'(iq_opd_out[2][l]);
+            assign iq_flat_out[OPD_BITS + l*`VX_CFG_XLEN +: `VX_CFG_XLEN] = `VX_CFG_XLEN'(iq_opd_out[1][l]);
+            assign iq_flat_out[l*`VX_CFG_XLEN +: `VX_CFG_XLEN] = `VX_CFG_XLEN'(iq_opd_out[2][l]);
         end
+        assign in_execute_if.data = iq_flat_out;
 `ifndef VX_CFG_XLEN_64
         `UNUSED_VAR (iq_rs1_hi_out)
 `endif
