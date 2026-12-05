@@ -175,10 +175,13 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const bool late_warp = false;
 #endif
 
-  // with ZC each tile's first WGMMA restarts the accumulator
+  // With ZC each tile's first WGMMA restarts the accumulator, so fragC is
+  // never zeroed: its first value comes from the first WGMMA.
   constexpr bool kZc = ASYNC && ZC;
   ctx::fragment_acc fragC;
-  ctx::fill_fragment(fragC, 0);
+  if (!kZc) {
+    ctx::fill_fragment(fragC, 0);
+  }
 
   if (is_dxa_warp) {
     for (uint32_t j = 0; j < STAGES && j < G; ++j) {
