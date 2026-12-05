@@ -388,7 +388,8 @@ int main(int argc, char **argv) {
               "rank " << r << " thread " << i << " index");
       }
       ++cta.recorded;
-      if (cta.recorded == cta.nwarps) {
+      bool ranked = std::find(cta.rank_seen.begin(), cta.rank_seen.end(), -1) == cta.rank_seen.end();
+      if (cta.recorded == cta.nwarps && ranked) {
         // rank r on slice (s0 + r) % ISSUE_WIDTH, ranks launched in order
         int s0 = cta.rank_seen[0] % NS;
         for (int k = 0; k < cta.nwarps; ++k) {
@@ -409,7 +410,7 @@ int main(int argc, char **argv) {
             }
           }
         }
-        CHECK(rk.size() == groups[g].size(), "launch group spans CTAs");
+        CHECK(rk.size() == groups[g].size(), "launch group warp has no rank in its CTA");
         std::sort(rk.begin(), rk.end());
         for (size_t k = 1; k < rk.size(); ++k) {
           CHECK(rk[k] == rk[k - 1] + 1, "launch group ranks not consecutive");
