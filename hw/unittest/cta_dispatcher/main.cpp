@@ -126,7 +126,8 @@ static void set_bits(VlWide<N> &v, int lo, int w, uint64_t x) {
 struct Cta {
   int bs, bdx, bdy, nwarps, launched = 0, recorded = 0;
   std::vector<int> rank_seen;
-  std::vector<int> rank_group; // the launch cycle of each rank
+  // the launch cycle of each rank
+  std::vector<int> rank_group;
   bool payload = false; // one warp whose lanes start with `words`
   std::vector<uint32_t> words;
 };
