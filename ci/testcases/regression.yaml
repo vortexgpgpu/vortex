@@ -503,8 +503,8 @@ tests:
     threads: 4
   args: -m1 -r64 -j16
 # A barrier orders workgroup memory against the local memory's inputs: stores
-# of a pass per lane wait there for the write engine while the read engine is
-# busy, and a read issued after the barrier must not be taken ahead of them.
+# of a pass per lane wait there while the one engine's block arbitration serves
+# another block, and a read issued after the barrier must not be taken ahead of them.
 # The functional kernel's unbounded channels let them queue at the inputs.
 - id: bar-vis-lmem-input
   via: blackbox
