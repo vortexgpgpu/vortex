@@ -25,7 +25,7 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
     input  wire clk,
     input  wire reset,
     input  wire enable,
-    input  wire [TCU_MAX_INPUTS-1:0] vld_mask,
+    input  wire [N * TCU_MAX_ELT_RATIO-1:0] vld_mask,
     input  wire [4:0] fmt_s,
     input  wire [4:0] fmt_d,
     input  wire [N-1:0][31:0] a_row,
