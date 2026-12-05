@@ -685,6 +685,32 @@ package VX_gpu_pkg;
         return (op[3:1] == 3'b111);
     endfunction
 
+`ifdef VX_CFG_EXT_CPA_ENABLE
+    // Asynchronous global-to-shared copy (custom0, funct7 7): vx.cp.async,
+    // vx.cp.commit and vx.cp.wait, one LSU operation. Its arguments ride in the
+    // LSU offset field (cpa_args_t): a copy's addresses are rs1 and rs2 whole.
+    localparam INST_LSU_CPA  =   4'b0111;
+
+    localparam CPA_OP_COPY   =   2'd0;
+    localparam CPA_OP_COMMIT =   2'd1;
+    localparam CPA_OP_WAIT   =   2'd2;
+
+    typedef struct packed {
+        logic                       __padding;
+        logic [4:0]                 groups;     // a wait's N
+        logic                       cg;         // .cg rather than .ca
+        logic [2:0]                 size_log2;  // a copy's bytes per thread: 4, 8 or 16
+        logic [1:0]                 op;         // CPA_OP_*
+    } cpa_args_t;
+    `PACKAGE_ASSERT($bits(cpa_args_t) == 12)
+
+    // A wait's result bits (vx_cpa.h): a copy since the warp's last wait had a
+    // thread whose source was misaligned, outside global memory or in the
+    // stack, or whose destination was misaligned or outside shared memory.
+    localparam CPA_FAULT_SRC =   0;
+    localparam CPA_FAULT_DST =   1;
+`endif
+
     ///////////////////////////////////////////////////////////////////////////
 
     localparam INST_FPU_ADD =    4'b0000; // SUB=op_mod

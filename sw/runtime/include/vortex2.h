@@ -114,6 +114,7 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_ISA_EXT_ZFHMIN           (1ull << (32 + 13))
 #define VX_ISA_EXT_LDST_WIDE        (1ull << (32 + 14))
 #define VX_ISA_EXT_LDST_MATRIX      (1ull << (32 + 15))
+#define VX_ISA_EXT_CPA              (1ull << (32 + 16))
 // 64-bit atomics on a 32-bit hart (register pairs, VX_CFG_EXT_AMO64_ENABLE).
 #define VX_ISA_EXT_AMO64            (1ull << (32 + 17))
 

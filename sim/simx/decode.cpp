@@ -490,6 +490,21 @@ static op_string_t op_string(const Instr &instr) {
       return {"DXA.ISSUE", ""};
     }
 #endif
+#ifdef VX_CFG_EXT_CPA_ENABLE
+    ,[&](CpaType cpa_type)-> op_string_t {
+      auto cpaArgs = std::get<IntrCpaArgs>(instrArgs);
+      switch (cpa_type) {
+      case CpaType::COPY:
+        return {std::string(cpaArgs.cg ? "CP.ASYNC.CG." : "CP.ASYNC.CA.") + std::to_string(1u << cpaArgs.size_log2), ""};
+      case CpaType::COMMIT:
+        return {"CP.COMMIT", ""};
+      case CpaType::WAIT:
+        return {"CP.WAIT", std::to_string(cpaArgs.groups)};
+      default:
+        std::abort();
+      }
+    }
+#endif
   #ifdef VX_CFG_EXT_TCU_ENABLE
     ,[&](TcuType tcu_type)-> op_string_t {
       auto tpuArgs = std::get<IntrTcuArgs>(instrArgs);
@@ -1347,6 +1362,36 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       }
       instr->set_macro_op();
     } break;
+#ifdef VX_CFG_EXT_CPA_ENABLE
+    case 7: { // asynchronous global-to-shared copy
+      instr->set_fu_type(FUType::LSU);
+      IntrCpaArgs cpaArgs{};
+      switch (funct3) {
+      case 1: // commit: closes the warp's open copy group
+        instr->set_op_type(CpaType::COMMIT);
+        break;
+      case 2: // wait: rd <- the warp's copy fault bits once at most rs2-field groups are in flight
+        instr->set_op_type(CpaType::WAIT);
+        instr->set_dest_reg(rd, RegType::Integer);
+        cpaArgs.groups = rs2;
+        break;
+      case 3: // .ca: 2^rd-field bytes per lane from global rs1 to shared rs2
+      case 4: // .cg
+        if (rd < 2 || rd > 4) {
+          std::abort();
+        }
+        instr->set_op_type(CpaType::COPY);
+        instr->set_src_reg(0, rs1, RegType::Integer);
+        instr->set_src_reg(1, rs2, RegType::Integer);
+        cpaArgs.size_log2 = rd;
+        cpaArgs.cg = (funct3 == 4);
+        break;
+      default:
+        std::abort();
+      }
+      instr->set_args(cpaArgs);
+    } break;
+#endif
     default:
       std::abort();
     }

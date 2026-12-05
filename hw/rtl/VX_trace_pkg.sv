@@ -220,6 +220,9 @@ package VX_trace_pkg;
                     INST_LSU_SW: `TRACE(level, ("SW"))
                     INST_LSU_SD: `TRACE(level, ("SD"))
                     INST_LSU_FENCE:`TRACE(level,("FENCE"))
+                `ifdef VX_CFG_EXT_CPA_ENABLE
+                    INST_LSU_CPA:`TRACE(level, ("CP.ASYNC"))
+                `endif
                     default:     `TRACE(level, ("?"))
                 endcase
             end

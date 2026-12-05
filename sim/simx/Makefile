@@ -55,6 +55,12 @@ ifneq ($(filter -DVX_CFG_EXT_TCU_ENABLE, $(XCONFIGS)),)
 	SRCS += $(SRC_DIR)/tcu/tcu_tbuf.cpp
 endif
 
+# Add CPA extension sources
+ifneq ($(filter -DVX_CFG_EXT_CPA_ENABLE, $(XCONFIGS)),)
+	CXXFLAGS += -I$(SRC_DIR)/cpa
+	SRCS += $(SRC_DIR)/cpa/cpa_engine.cpp
+endif
+
 # Add TFU extension sources
 ifneq ($(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)),)
 	SRCS += $(SRC_DIR)/tfu_unit.cpp

@@ -1,0 +1,26 @@
+# cp.async (custom-0 funct7 7: vx.cp.async.ca/.cg, vx.cp.commit, vx.cp.wait).
+# The `cpa_probe` app self-enables VX_CFG_EXT_CPA_ENABLE. Its default mode
+# checks the copied data (sizes 4/8/16, .ca/.cg, inactive lanes, groups, and
+# the source and destination faults reported at the wait); `-t check` (32-thread warps) checks
+# that outstanding copies do not slow the block's own LDS/LDG or barriers.
+category: isa
+defaults:
+  xlen:
+  - 32
+  - 64
+  tier: smoke
+  touches: [hw/rtl/core/VX_cpa_engine.sv, hw/rtl/core/VX_lsu_block.sv, hw/rtl/core/VX_lsu_mem_path.sv, hw/rtl/core/VX_decode.sv, sim/simx/cpa, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, sw/kernel/include/vx_cpa.h]
+tests:
+- id: cpa-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: cpa_probe
+- id: cpa-check
+  via: blackbox
+  drivers:
+  - simx
+  app: cpa_probe
+  args: -t check
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=16
