@@ -79,7 +79,7 @@ Some of these features can be set with a `VX_CFG_*` knob (see [Build Configurati
 | Miss tracking | `VX_CFG_{DCACHE,L2,L3}_MSHR_SIZE`, `VX_CFG_LSU_PENDING_LIMIT` | Derived from the platform's bandwidth × latency (`VX_CFG_PLATFORM_MEMORY_PEAK_BW`, `VX_CFG_PLATFORM_CLOCK_RATE`, `VX_CFG_PLATFORM_MEMORY_LATENCY`, `VX_CFG_{L1,L2}_LINK_LATENCY`). The stock shapes set no memory latency and resolve to the floors: 16 MSHR entries, an LSU limit of 32 |
 | Non-power-of-two way count | `VX_CFG_{ICACHE,DCACHE,L2,L3}_NUM_WAYS` | 4, 4, 8, 8. Any count; the sets per bank stay a power of two |
 | Stack interleave | `VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` | On |
-| Dispatch credits | `VX_CFG_DISPATCH_CREDITS` | The dispatch queue depth. Above it, the ALU and FPU issue past their queue's depth to cover the operand read; the other units keep one credit per entry. |
+| Dispatch credits | `VX_CFG_DISPATCH_CREDITS` | The dispatch queue depth. Above it, the ALU and FPU issue past their queue's depth to cover the operand read, and the LSU stops at its exact count instead of one entry early; the other units keep one credit per entry. |
 | Wide loads and stores | `VX_CFG_EXT_LDST_WIDE_ENABLE` | **Off.** Needs F; on in the NVIDIA and AMD profiles. |
 | Matrix fragment loads and stores | `VX_CFG_EXT_LDST_MATRIX_ENABLE` | **Off.** Independent of the TCU. |
 | Atomics at the LLC | `VX_CFG_EXT_A_ENABLE` | Off |

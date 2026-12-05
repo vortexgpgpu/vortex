@@ -39,15 +39,19 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // credit covers ops still in operand collection (not yet at the queue).
     wire [NUM_EX_UNITS-1:0] fu_issue;
     wire [NUM_EX_UNITS-1:0] fu_goingfull;
+    wire [NUM_EX_UNITS-1:0] fu_full;
 
     // going-full (not full): a 1-slot guard band covers the registered suppress
-    // lag. With one credit per queue entry an issued op never stalls in the
-    // shared operand-collection path. The ALU and the FPU may hold more, to
-    // cover the operand read: their op then waits at the collector's output
-    // until its queue frees an entry. Neither unit's inputs wait on another
+    // lag. An exact unit has none: it flags the count this cycle's issue and
+    // release bring it to, so issue stops at exactly its credits. With one
+    // credit per queue entry an issued op never stalls in the shared
+    // operand-collection path. The ALU and the FPU may hold more, to cover the
+    // operand read: their op then waits at the collector's output until its
+    // queue frees an entry. Neither unit's inputs wait on another
     // unit, and at commit the ALU yields only to the FPU, whose results its
     // tags bound, so the wait always ends.
     for (genvar e = 0; e < NUM_EX_UNITS; ++e) begin : g_fu_goingfull
+        wire fu_alm_full;
         VX_pending_size #(
             .SIZE (DISPATCH_CREDIT_UNITS[e] ? DISPATCH_CREDITS : DISPATCH_QSIZE)
         ) fu_pending (
@@ -57,10 +61,17 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
             .decr       (fu_release[e]),
             `UNUSED_PIN (empty),
             `UNUSED_PIN (alm_empty),
-            `UNUSED_PIN (full),
-            .alm_full   (fu_goingfull[e]),
+            .full       (fu_full[e]),
+            .alm_full   (fu_alm_full),
             `UNUSED_PIN (size)
         );
+        if (DISPATCH_EXACT_UNITS[e]) begin : g_exact
+            assign fu_goingfull[e] = fu_full[e] ? (fu_issue[e] || ~fu_release[e])
+                                                : (fu_alm_full && fu_issue[e] && ~fu_release[e]);
+        end else begin : g_guard
+            assign fu_goingfull[e] = fu_alm_full;
+            `UNUSED_VAR (fu_full[e])
+        end
     end
 
     VX_ibuffer_if staging_if [PER_ISSUE_WARPS]();
