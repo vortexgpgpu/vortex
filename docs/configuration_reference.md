@@ -144,7 +144,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_FPU_TYPE` | `('STD' if $ASIC else 'DSP') if $SYNTHESIS else ('DPI' if $dpi_is_enabled else 'STD')` | string enum: 'DPI'\|'DSP'\|'FPNEW'\|'STD'; synth ASIC=>STD FPGA=>DSP, sim DPI/STD Values: `"DPI", "DSP", "FPNEW", "STD"`. |
 | `VX_CFG_NUM_FPU_LANES` | `$VX_CFG_SIMD_WIDTH` | Lanes per FPU block; must divide SIMD_WIDTH, and a narrower FPU runs each SIMD slice in several passes. |
 | `VX_CFG_NUM_FPU_BLOCKS` | `$VX_CFG_ISSUE_WIDTH` | FPU blocks per core; warp wid uses block wid mod NUM_FPU_BLOCKS. Defaults to ISSUE_WIDTH. |
-| `VX_CFG_FPU_QUEUE_SIZE` | `2 * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_FPU_LANES)` | FPU requests each FPU block keeps in flight: the depth of its tag store. |
+| `VX_CFG_FPU_QUEUE_SIZE` | `$VX_CFG_FMA_LATENCY + 2` | FPU requests each FPU block keeps in flight: the depth of its tag store. A request holds its tag for FMA_LATENCY + 2 cycles, from issue until its result commits, so this keeps the FMA pipeline full at one request per cycle. |
 | `VX_CFG_FPU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map the soft FPU (STD) mantissa multipliers onto DSP48: on for FPGA synth, off for ASIC/sim (mirrors VX_CFG_TCU_USE_DSP). Single source of truth. |
 | `VX_CFG_FMA_LATENCY` | `16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else (12 if $VX_CFG_EXT_D_ENABLE else 8))` | STD: FDIV_LATENCY must equal FSQRT_LATENCY (shared serializer in VX_fpu_std) |
 | `VX_CFG_FDIV_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ($fdiv_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fdiv_latency_std)` | FP divide pipeline latency in cycles, derived per FPU backend; the STD backend's shared divide/square-root unit also uses it for square root. |

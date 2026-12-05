@@ -236,8 +236,9 @@ counted from the last batch:
 
 Every core ends in a zero-latency skid register (`VX_bypass_buffer`; the
 serializer's `OUT_BUF` bypass code, `` `OUT_BUF_BYPASS ``). A result passes it in the cycle the core produces
-it, so the register costs no latency; with the default tag store of two
-entries (§10) every cycle of latency is a cycle of FPU throughput. It stays
+it, so the register costs no latency; the default tag store (§10) covers
+exactly the `L + 2` cycles a request holds its tag, so a cycle of added
+latency would cost FPU throughput. It stays
 because its ready is registered, and that ready drives the core's clock
 enable, a net that reaches every unit of the core: the vendor operators'
 clock enables and every pipeline register. Without it the enable starts at
@@ -491,7 +492,7 @@ cores and is conformant.
 | `VX_CFG_FPU_USE_DSP` | 1 on FPGA synthesis | soft multipliers target DSP blocks |
 | `VX_CFG_NUM_FPU_BLOCKS` | issue width | request paths |
 | `VX_CFG_NUM_FPU_LANES` | SIMD width | lanes per request |
-| `VX_CFG_FPU_QUEUE_SIZE` | `2 × SIMD_WIDTH / NUM_FPU_LANES` | tag-store depth |
+| `VX_CFG_FPU_QUEUE_SIZE` | `VX_CFG_FMA_LATENCY + 2` | tag-store depth |
 | `VX_CFG_F{MA,DIV,SQRT,CVT,NCP}_PE_RATIO` | 1 | lanes per processing element |
 | `VX_CFG_FMA64_PE_RATIO` | 1 | lanes per F64 FMA processing element (§5.2) |
 | `VX_CFG_FNCP_LATENCY` | 2 | |
@@ -547,9 +548,10 @@ flight, and a result waiting on the commit arbiter keeps its tag:
 
 The commit arbiter's fixed priority puts the FPU first, then the ALU, LSU,
 SFU and TCU. A result that waited behind ALU or LSU results would hold its tag
-for the whole wait, and with two tags the FPU's issue stalls behind the most
-plentiful results in the core. Ranking the FPU first costs the other units
-little: the tags bound the FPU's results to two per round trip.
+for the whole wait, and the tags cover only the FPU's own round trip, so its
+issue would stall behind the most plentiful results in the core. Ranking the
+FPU first costs the other units little: in-order issue bounds the FPU's results
+to the slice's issue rate.
 
 ---
 

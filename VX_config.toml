@@ -223,8 +223,10 @@ VX_CFG_FPU_TYPE = "expr: ('STD' if $ASIC else 'DSP') if $SYNTHESIS else ('DPI' i
 VX_CFG_NUM_FPU_LANES = "expr: $VX_CFG_SIMD_WIDTH"
 # FPU blocks per core; warp wid uses block wid mod NUM_FPU_BLOCKS. Defaults to ISSUE_WIDTH.
 VX_CFG_NUM_FPU_BLOCKS = "expr: $VX_CFG_ISSUE_WIDTH"
-# FPU requests each FPU block keeps in flight: the depth of its tag store.
-VX_CFG_FPU_QUEUE_SIZE = "expr: 2 * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_FPU_LANES)"
+# FPU requests each FPU block keeps in flight: the depth of its tag store. A request holds its
+# tag for FMA_LATENCY + 2 cycles, from issue until its result commits, so this keeps the FMA
+# pipeline full at one request per cycle.
+VX_CFG_FPU_QUEUE_SIZE = "expr: $VX_CFG_FMA_LATENCY + 2"
 # Map the soft FPU (STD) mantissa multipliers onto DSP48: on for FPGA synth, off
 # for ASIC/sim (mirrors VX_CFG_TCU_USE_DSP). Single source of truth.
 VX_CFG_FPU_USE_DSP = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"
