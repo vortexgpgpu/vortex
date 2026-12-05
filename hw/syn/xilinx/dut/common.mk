@@ -70,18 +70,61 @@ else
 	MAX_JOBS=$(JOBS) OPT_LEVEL=$(OPT_LEVEL) TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -source $(SRC_DIR)/project.tcl -tclargs $(TOP_LEVEL_ENTITY) $(DEVICE) project_1/sources.txt $(SRC_DIR)/project.xdc
 endif
 
-# Re-run power analysis on an existing post-implementation checkpoint.
-# Requires SAIF_FILE=<path>.  Does not rebuild the design.
+# Power analysis on the post-implementation checkpoint, from the SAIF of a
+# simulation (docs/synthesis_analysis.md). Does not rebuild the design.
 # Example: make power SAIF_FILE=/path/to/trace.saif SAIF_INST=TOP.rtlsim_shim.vortex
-power:
-	@if [ ! -f post_impl.dcp ]; then \
-	  echo "ERROR: post_impl.dcp not found. Run 'make build' first."; exit 1; \
-	fi
+#
+# read_saif matches activity by net name, and RTL names survive synthesis only
+# for ports and a few registers, so an RTL SAIF leaves most nets at vectorless
+# activity. When rtlsim recorded the ports of SAIF_INST next to its SAIF
+# (<trace>.ports) and that instance is this DUT's top, the recording is
+# replayed into the post-route netlist instead (gate-saif, with a generated
+# testbench that also checks the netlist reproduces the recorded outputs), and
+# power is annotated from that netlist SAIF.
+power: post_impl.dcp
 	@if [ -z "$(SAIF_FILE)" ]; then \
 	  echo "ERROR: SAIF_FILE not specified. Usage: make power SAIF_FILE=<path/to/trace.saif>"; exit 1; \
 	fi
-	TOOL_DIR=$(SCRIPT_DIR) SAIF_FILE=$(SAIF_FILE) SAIF_INST=$(SAIF_INST) \
+	@if python3 $(SCRIPT_DIR)/saif_netlist.py replay --probe $(SAIF_FILE) "$(SAIF_INST)"; then \
+	  $(MAKE) replay-power; \
+	else \
+	  $(MAKE) vivado-power POWER_SAIF=$(SAIF_FILE) POWER_INST="$(SAIF_INST)"; \
+	fi
+
+post_impl.dcp:
+	@echo "ERROR: post_impl.dcp not found. Run 'make build' first."; exit 1
+
+vivado-power:
+	TOOL_DIR=$(SCRIPT_DIR) SAIF_FILE=$(POWER_SAIF) SAIF_INST=$(POWER_INST) \
 	  $(VIVADO) -mode batch -source $(SCRIPT_DIR)/xilinx_power_analysis.tcl
+
+replay-power: netlist_funcsim.v
+	python3 $(SCRIPT_DIR)/saif_netlist.py replay netlist_funcsim.v $(TOP_LEVEL_ENTITY) \
+	  $(SAIF_FILE) "$(SAIF_INST)" $(GATE_DIR)
+	$(MAKE) gate-saif TB_FILELIST=$(CURDIR)/$(GATE_DIR)/replay.f TB_TOP=vx_replay_tb GATE_DUT_INSTANCE=dut
+	$(MAKE) vivado-power POWER_SAIF=$(GATE_SAIF) POWER_INST=$(TOP_LEVEL_ENTITY)
+
+# Gate-level SAIF of the post-route netlist (gate-sim / gate-saif,
+# hw/syn/gate_saif.mk, as in hw/syn/yosys) under Verilator with the UNISIM
+# models of hw/scripts/verilator_unisims. The testbench instantiates the
+# netlist top (it splits packed-array ports into one port per element, see
+# netlist_funcsim.v) and also the netlist's glbl, whose GSR the models use.
+GATE_DIR        = gate
+GATE_NETLIST    = $(GATE_DIR)/netlist.v
+GATE_MODELS     = -y $(SCRIPT_DIR)/verilator_unisims +libext+.v
+GATE_VL_FLAGS   = -O2 -j $(JOBS) -Wno-lint -Wno-style
+GATE_SAIF_FLAGS = --netlist netlist_funcsim.v --idmap $(GATE_DIR)/idmap.json
+include $(VORTEX_HOME)/hw/syn/gate_saif.mk
+gate-sim: $(GATE_NETLIST)
+
+netlist_funcsim.v: post_impl.dcp
+	$(VIVADO) -mode batch -source $(SCRIPT_DIR)/xilinx_funcsim.tcl
+
+# Verilator mis-handles part-selects of long escaped netlist names.
+$(GATE_NETLIST): netlist_funcsim.v
+	mkdir -p $(GATE_DIR)
+	python3 $(SCRIPT_DIR)/saif_netlist.py shorten netlist_funcsim.v $(TOP_LEVEL_ENTITY) \
+	  $(GATE_NETLIST) $(GATE_DIR)/idmap.json
 
 # Beacon (orcaslab/beacon, $(BEACON)): the logic levels of every
 # register-to-register path of the design, counted as Vivado counts them on
@@ -119,7 +162,7 @@ beacon:
 
 clean:
 ifndef RESUME
-	rm -rf project_1 beacon beacon_summary.csv beacon_units.json beacon_paths.txt beacon_area.txt
+	rm -rf project_1 gate netlist_funcsim.v beacon beacon_summary.csv beacon_units.json beacon_paths.txt beacon_area.txt
 	rm -rf .Xil
 	rm -f *.rpt
 	rm -f *.log
@@ -129,4 +172,4 @@ else
 	@echo "RESUME is defined, skipping clean."
 endif
 
-.PHONY: all gen-sources build beacon clean power
+.PHONY: all gen-sources build beacon clean power vivado-power replay-power

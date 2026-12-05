@@ -35,7 +35,7 @@ $(DUTS):
 	@if [ ! -d $(PREFIX)_$* ]; then \
 	  echo "ERROR: $(PREFIX)_$* not found. Run 'make $*' first."; exit 1; \
 	fi
-	$(MAKE) -C $(PREFIX)_$* DUT=$* power SAIF_FILE=$(SAIF_FILE) SAIF_INST=$(SAIF_INST)
+	$(MAKE) -C $(PREFIX)_$* DUT=$* power SAIF_FILE=$(if $(SAIF_FILE),$(abspath $(SAIF_FILE))) SAIF_INST="$(SAIF_INST)"
 
 .PHONY: list
 list:

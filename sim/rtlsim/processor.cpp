@@ -29,6 +29,7 @@ typedef Vrtlsim_shim Device;
 #endif
 
 #ifdef SAIF_OUTPUT
+#include <port_recorder.h>
 #include <verilated_saif_c.h>
 #endif
 
@@ -183,6 +184,7 @@ public:
     sfp_ = new VerilatedSaifC();
     device_->trace(sfp_, 99);
     const char* saif_file = std::getenv("SAIF_FILE");
+    ports_.open(context_, PortRecorder::path_for(saif_file));
     sfp_->open(saif_file ? saif_file : "trace.saif");
   #endif
 
@@ -204,6 +206,7 @@ public:
   #endif
   #ifdef SAIF_OUTPUT
     sfp_->close();
+    ports_.close();
     delete sfp_;
   #endif
 
@@ -461,6 +464,16 @@ private:
 #endif
 
   void eval() {
+#ifdef SAIF_OUTPUT
+    if (device_->clk && !ports_clk_) {
+      // The ports as the coming rising edge samples them: inputs settled, no
+      // register updated yet.
+      device_->clk = 0;
+      device_->eval();
+      ports_.sample(timestamp);
+      device_->clk = 1;
+    }
+#endif
     device_->eval();
   #ifdef VCD_OUTPUT
     if (sim_trace_enabled()) {
@@ -468,6 +481,8 @@ private:
     }
   #endif
   #ifdef SAIF_OUTPUT
+    ports_.sample(timestamp);
+    ports_clk_ = device_->clk;
     if (sim_trace_enabled()) {
       sfp_->dump(timestamp);
     }
@@ -908,6 +923,8 @@ private:
 #endif
 #ifdef SAIF_OUTPUT
   VerilatedSaifC *sfp_;
+  PortRecorder ports_;
+  bool ports_clk_ = false;
 #endif
 };
 

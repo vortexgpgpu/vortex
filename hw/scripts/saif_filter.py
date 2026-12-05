@@ -21,8 +21,12 @@
 #   --rename-root rename the extracted root instance to --top instead of wrapping it.
 #   --all        extract every match instead of requiring a unique match.
 #   --list       print the instance hierarchy (for discovering paths) and exit.
+#   --netlist    Vivado funcsim netlist the SAIF was simulated from (requires
+#                --rename-root and -o): rewrite the result for Vivado read_saif
+#                (saif_netlist.py fix), with --idmap from saif_netlist.py shorten.
 
 import argparse
+import os
 import re
 import sys
 
@@ -156,6 +160,8 @@ def main():
     ap.add_argument('-o', '--output', help='output SAIF path (default: stdout)')
     ap.add_argument('--list', action='store_true', help='print the instance hierarchy and exit')
     ap.add_argument('--list-depth', type=int, default=6, help='max depth for --list (default 6)')
+    ap.add_argument('--netlist', help='Vivado funcsim netlist: rewrite the output for Vivado read_saif')
+    ap.add_argument('--idmap', help='identifier map written by saif_netlist.py shorten')
     args = ap.parse_args()
 
     with open(args.saif) as f:
@@ -173,6 +179,8 @@ def main():
         ap.error('--rename-root requires --top')
     if args.rename_root and args.all:
         ap.error('--rename-root cannot be combined with --all')
+    if args.netlist and not (args.rename_root and args.output):
+        ap.error('--netlist requires --rename-root and -o')
 
     target = [p for p in args.instance.strip('/').split('/') if p]
     n = len(target)
@@ -189,12 +197,18 @@ def main():
     subtrees = [capture_subtree(lines, idx) for idx in matches]
     header = grab_header(lines)
 
-    out = open(args.output, 'w') if args.output else sys.stdout
+    dest = args.output + '.raw' if args.netlist else args.output
+    out = open(dest, 'w') if dest else sys.stdout
     try:
         emit(out, header, args.top, subtrees, args.rename_root)
     finally:
-        if args.output:
+        if dest:
             out.close()
+    if args.netlist:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import saif_netlist
+        saif_netlist.fix(args.netlist, args.top, args.top, dest, args.output, args.idmap)
+        os.remove(dest)
 
     fedp = sum(1 for b in subtrees for ln in b if INSTANCE_RE.match(ln) and INSTANCE_RE.match(ln).group(2) == 'fedp')
     sys.stderr.write('saif_filter: extracted %d instance(s) under "%s"; %d fedp leaf instance(s)\n'

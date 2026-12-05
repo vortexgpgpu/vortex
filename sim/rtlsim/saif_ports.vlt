@@ -1,0 +1,6 @@
+`verilator_config
+
+// Exposes the processor's ports to the port recorder (sim/common/port_recorder.h)
+// so the Xilinx DUT flow can replay this run into the post-route netlist of the
+// vortex DUT.
+public_flat_rw -module "Vortex" -var "*"

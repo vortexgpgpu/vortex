@@ -276,6 +276,49 @@ make power SAIF_FILE=/path/to/trace.saif SAIF_INST=TOP.vortex_afu_shim.vortex_af
 
 The script (`hw/scripts/xilinx_power_analysis.tcl`) resolves the post-implementation checkpoint from `BUILD_DIR` automatically.
 
+#### Netlist-Level SAIF
+
+`read_saif` matches activity to the implemented design by net name, and RTL names survive synthesis
+only for ports and a few registers: an RTL SAIF typically matches a few percent of the design nets,
+and `report_power` uses vectorless activity for the rest. `make power` prints the coverage
+(`Design Nets Matched` in `power_saif.rpt`) and fails when a SAIF matches no design net.
+
+In the DUT flow (`hw/syn/xilinx/dut`), the commands stay those of
+[Generating SAIF Files](#generating-saif-files) and the DUT targets:
+
+```bash
+./ci/blackbox.sh --driver=rtlsim --app=<kernel> ... --saif
+make <dut>-power SAIF_FILE=trace.saif SAIF_INST=<instance>
+```
+
+Underneath:
+
+- A SAIF build of `rtlsim` also writes `trace.ports` next to `trace.saif`: the ports of the
+  processor (`Vortex`, made visible by `sim/rtlsim/saif_ports.vlt`) at every evaluation of the run
+  (`sim/common/port_recorder.h`).
+- When `SAIF_INST` names a recorded instance and that instance is the DUT's top (`TOP.rtlsim_shim.vortex`
+  for the `vortex` DUT), `power` exports the post-route netlist (`hw/scripts/xilinx_funcsim.tcl`),
+  generates a testbench that replays the recording into it (`hw/scripts/saif_netlist.py replay`),
+  and simulates it with Verilator and the UNISIM models of
+  [`hw/scripts/verilator_unisims`](../hw/scripts/verilator_unisims/README.md) through `gate-saif`,
+  the same target and variables as the Yosys flow (`hw/syn/gate_saif.mk`, see
+  [Arbitrary DUT and Gate-Level SAIF](#arbitrary-dut-and-gate-level-saif)). The testbench checks
+  every netlist output against the recording at every evaluation and fails on any difference. The
+  netlist SAIF then annotates every design net.
+- Otherwise (no `trace.ports`, or `SAIF_INST` names an instance that is not the DUT's top, as for
+  the DUTs whose top is a `hw/unittest` wrapper that the system simulation does not contain), the
+  RTL SAIF is annotated directly, as before.
+
+`make gate-saif TB_FILELIST=<tb.f> [TB_TOP=tb] [GATE_DUT_INSTANCE=dut] [SIM_ARGS=...]` in a DUT build
+directory runs the same simulation under your own testbench, as in the Yosys flow; the testbench
+also instantiates the netlist's `glbl` (`glbl glbl ();`). Annotate the result with
+`make power SAIF_FILE=$PWD/gate/gate.saif SAIF_INST=<DUT top module>`.
+
+A netlist with a primitive or primitive configuration the models do not cover stops with an error
+naming it, at build or at simulation start; it is never simulated with a guessed behaviour. The
+simulation is zero-delay: the SAIF holds settled per-cycle activity, so the netlist SAIF power has
+no glitch power.
+
 #### Where to Find Reports
 
 **XRT flow** (under `<BUILD_DIR>/`):
@@ -299,7 +342,7 @@ The script (`hw/scripts/xilinx_power_analysis.tcl`) resolves the post-implementa
 | RAM utilization | `ram_utilization.rpt` | Detailed RAM/BRAM usage |
 | Power (vectorless) | `power_vectorless.rpt` | Baseline power |
 | Power (VCD) | `power_vcd.rpt` | VCD-annotated power (if VCD_FILE set) |
-| Power (SAIF) | `power_saif.rpt` | SAIF-annotated power (via `make power`) |
+| Power (SAIF) | `power_saif.rpt` | SAIF-annotated power (via `make power`). From a netlist SAIF, zero-delay activity: no glitch power |
 | DRC | `drc.rpt` | Design rule violations |
 | High fanout nets | `high_fanout_nets.rpt` | Nets with >100 fanout |
 
@@ -516,7 +559,7 @@ make -C build/hw/syn/yosys timing TOP_LEVEL_ENTITY=my_dut \
   SAIF_FILE=$PWD/build_my_dut/gate.saif
 ```
 
-The gate simulation traces Yosys-generated underscore nets and retains the complete mapped-cell hierarchy before re-rooting the DUT SAIF scope. OpenSTA writes annotated and unannotated pin reports and treats a requested SAIF with zero coverage as an error.
+The gate simulation (`hw/syn/gate_saif.mk`, shared with the Xilinx DUT flow) traces Yosys-generated underscore nets and retains the complete mapped-cell hierarchy before re-rooting the DUT SAIF scope. OpenSTA writes annotated and unannotated pin reports and treats a requested SAIF with zero coverage as an error.
 
 ### SRAM Area Estimation
 

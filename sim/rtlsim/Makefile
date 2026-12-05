@@ -209,9 +209,12 @@ ifdef VCD
 endif
 
 # Enable SAIF tracing
+# A SAIF run also records the processor's ports for replay into a synthesized
+# netlist, whose registers and memories power up at 0: start the RTL there too,
+# so state never reset (data registers, RAM contents) matches.
 ifdef SAIF
-	VL_FLAGS += --trace-saif
-	CXXFLAGS += -DSAIF_OUTPUT
+	VL_FLAGS += --trace-saif $(SRC_DIR)/saif_ports.vlt
+	CXXFLAGS += -DSAIF_OUTPUT -DVERILATOR_RESET_VALUE=0
 endif
 
 PROJECT := rtlsim
