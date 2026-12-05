@@ -170,6 +170,21 @@ puts "INFO: Generating SAIF-annotated power report..."
 report_power -file $out_dir/power_saif.rpt
 puts "INFO: SAIF-annotated report written to: $out_dir/power_saif.rpt"
 
+# A requested SAIF must annotate something; zero matched nets means SAIF_INST
+# or the SAIF hierarchy is wrong and the report above is vectorless.
+set fp [open $out_dir/power_saif.rpt r]
+set rpt [read $fp]
+close $fp
+if {![regexp {Design Nets Matched\s*\|\s*([^|]*?)\s*\|} $rpt -> matched]} {
+  puts "ERROR: power_saif.rpt has no 'Design Nets Matched' entry"
+  exit 1
+}
+puts "INFO: SAIF coverage, design nets matched: $matched"
+if {![regexp {\((\d+)\s*/\s*(\d+)\)} $matched -> n_matched n_nets] || $n_matched == 0} {
+  puts "ERROR: the SAIF annotated no design net; check SAIF_INST and the SAIF hierarchy"
+  exit 1
+}
+
 # ---- Summary ----------------------------------------------------------------
 
 puts ""
