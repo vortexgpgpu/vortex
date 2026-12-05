@@ -602,7 +602,7 @@ VX_CFG_TCU_STREAM_ENABLE = false
 # Streaming tile buffers: A k-stripe slots per TCU block (TCU_STREAM).
 VX_CFG_TCU_STREAM_ASLOTS = 2
 # Streaming tile buffers: units of 8 K-major B rows in the shared B ring (TCU_STREAM).
-VX_CFG_TCU_STREAM_BSLOTS = 6
+VX_CFG_TCU_STREAM_BSLOTS = 2
 
 [dxa]
 # Cluster-level DXA engine count, decoupled from cores/socket size.

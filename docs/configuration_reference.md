@@ -310,7 +310,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_SWIZZLE_ENABLE` | `false` | 128-byte shared-memory swizzle (needs TCU_WGMMA and a 128-byte LMEM bank row): a WGMMA descriptor names the swizzle mode in its top bits, DXA writes a row-major tile with each row's 16 B chunks XOR-permuted (Hopper's 128B swizzle), and the TCU tile buffers read 8 swizzled rows' K-slices in one LMEM access through per-bank row addresses on the TCU's LMEM read port. CTA LMEM slots become 1 KB aligned. Sync and async WGMMA both use it. |
 | `VX_CFG_TCU_STREAM_ENABLE` | `false` | Streaming tile buffers (needs TCU_ASYNC and TCU_SWIZZLE): an async WGMMA operand in the 128-byte swizzle with a 128-byte row stride is read into slots that keep all their gather reads in flight: per block, ASLOTS A k-stripes; shared, a ring of BSLOTS units of 8 K-major B rows. While a uop is served, the WGMMA's next units are read, and then the next WGMMA's first units (its descriptors guessed from the last stride within a batch, or the next turn's WG_ARRIVE descriptors). Sync WGMMA and other operands keep the abuf/bbuf, which stay beside them. |
 | `VX_CFG_TCU_STREAM_ASLOTS` | `2` | Streaming tile buffers: A k-stripe slots per TCU block (TCU_STREAM). |
-| `VX_CFG_TCU_STREAM_BSLOTS` | `6` | Streaming tile buffers: units of 8 K-major B rows in the shared B ring (TCU_STREAM). |
+| `VX_CFG_TCU_STREAM_BSLOTS` | `2` | Streaming tile buffers: units of 8 K-major B rows in the shared B ring (TCU_STREAM). |
 
 ## `[dxa]`
 
