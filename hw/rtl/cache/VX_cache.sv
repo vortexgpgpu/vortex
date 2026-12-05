@@ -1038,7 +1038,7 @@ module VX_cache import VX_gpu_pkg::*; #(
     // waiting handshake completes), while a bank or the flush/fence unit is
     // busy, and for CACHE_CG_LINGER cycles after the last of these, which
     // covers the short pipeline tails that show on no port.
-`ifdef ASIC
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
     localparam CACHE_CG_LINGER = 16;
     wire [NUM_REQS-1:0]  core_port_act;
     wire [MEM_PORTS-1:0] mem_port_act;

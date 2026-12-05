@@ -458,8 +458,9 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [PE_M-1:0][PE_N-1:0][31:0] d_pe;
 
     // The array free-runs, but only the PIPE_LATENCY cycles after a slice
-    // enters it carry a result anyone reads (fedp_done / slice_done), so on
-    // ASIC it is clocked only then and holds its state the rest of the time.
+    // enters it carry a result anyone reads (fedp_done / slice_done), so with
+    // clock gating it is clocked only then and holds its state otherwise.
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
     wire fedp_clk;
     VX_pipe_clockgate #(
         .DEPTH (PIPE_LATENCY)
@@ -470,6 +471,9 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .valid_in (array_issue),
         .clk_out  (fedp_clk)
     );
+`else
+    `UNUSED_VAR (array_issue)
+`endif
 
     for (genvar i = 0; i < PE_M; ++i) begin : g_i
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
@@ -598,7 +602,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 .ROW_W        (ROW_W),
                 .COL_W        (COL_W)
             ) pe (
-                .clk         (fedp_clk),
+                .clk         (`GATED_CLK(clk, fedp_clk)),
                 .reset       (reset),
                 .fmt_s       (fmt_s),
                 .fmt_d       (fmt_d),

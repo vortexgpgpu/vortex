@@ -75,6 +75,14 @@
     `define EXT_GFX_ANY_ENABLED 0
 `endif
 
+// Clock of a unit behind a VX_clockgate: the gated net with clock gating built,
+// and the free clock otherwise.
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+`define GATED_CLK(clk, gclk) gclk
+`else
+`define GATED_CLK(clk, gclk) clk
+`endif
+
 // The warp-release hook (VX_sched_unlock_if) exists when an execution unit that
 // wstalls a warp at decode is built.
 `ifdef VX_CFG_EXT_RTU_ENABLE

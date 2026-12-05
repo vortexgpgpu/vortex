@@ -187,6 +187,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_FMA])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
         // The units are clocked only while a request is in flight.
         wire unit_clk;
         VX_pipe_clockgate #(
@@ -198,6 +199,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in (per_core_valid_in[FPU_FMA]),
             .clk_out  (unit_clk)
         );
+    `endif
 
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
@@ -243,7 +245,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .EXP_BITS (8),
                 .USE_DSP  (`VX_CFG_FPU_USE_DSP)
             ) fma32 (
-                .clk     (unit_clk),
+                .clk     (`GATED_CLK(clk, unit_clk)),
                 .reset   (reset),
                 .enable  (pe_enable),
                 .mask    (pe_mask_out[i]),
@@ -265,7 +267,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                     .EXP_BITS (11),
                     .USE_DSP  (`VX_CFG_FPU_USE_DSP)
                 ) fma64 (
-                    .clk     (unit_clk),
+                    .clk     (`GATED_CLK(clk, unit_clk)),
                     .reset   (reset),
                     .enable  (pe_enable),
                     .mask    (pe_mask_out[i]),
@@ -348,6 +350,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_FMA64])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
         // The units are clocked only while a request is in flight.
         wire unit_clk;
         VX_pipe_clockgate #(
@@ -359,6 +362,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in (per_core_valid_in[FPU_FMA64]),
             .clk_out  (unit_clk)
         );
+    `endif
 
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
@@ -374,7 +378,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .EXP_BITS (11),
                 .USE_DSP  (`VX_CFG_FPU_USE_DSP)
             ) fma64 (
-                .clk     (unit_clk),
+                .clk     (`GATED_CLK(clk, unit_clk)),
                 .reset   (reset),
                 .enable  (pe_enable),
                 .mask    (pe_mask_out[i]),
@@ -450,6 +454,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_DIVSQRT])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
         // The units are clocked only while a request is in flight.
         wire unit_clk;
         VX_pipe_clockgate #(
@@ -461,6 +466,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in (per_core_valid_in[FPU_DIVSQRT]),
             .clk_out  (unit_clk)
         );
+    `endif
 
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
@@ -480,7 +486,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .LATENCY (`VX_CFG_FDIV_LATENCY),
                 .FLEN    (`VX_CFG_FLEN)
             ) fdiv_sqrt_unit (
-                .clk     (unit_clk),
+                .clk     (`GATED_CLK(clk, unit_clk)),
                 .reset   (reset),
                 .enable  (pe_enable),
                 .mask    (pe_mask_out[i]),
@@ -548,6 +554,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_CVT])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
         // The units are clocked only while a request is in flight.
         wire unit_clk;
         VX_pipe_clockgate #(
@@ -559,6 +566,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in (per_core_valid_in[FPU_CVT]),
             .clk_out  (unit_clk)
         );
+    `endif
 
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
@@ -586,7 +594,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             `endif
                 .OUT_REG (1)
             ) fcvt_unit (
-                .clk        (unit_clk),
+                .clk        (`GATED_CLK(clk, unit_clk)),
                 .reset      (reset),
                 .enable     (pe_enable),
                 .mask       (pe_mask_out[i]),
@@ -662,6 +670,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_NCP])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
         // The units are clocked only while a request is in flight.
         wire unit_clk;
         VX_pipe_clockgate #(
@@ -673,6 +682,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .valid_in (per_core_valid_in[FPU_NCP]),
             .clk_out  (unit_clk)
         );
+    `endif
 
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
@@ -687,7 +697,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .FLEN    (`VX_CFG_FLEN),
                 .OUT_REG (1)
             ) fncp_unit (
-                .clk     (unit_clk),
+                .clk     (`GATED_CLK(clk, unit_clk)),
                 .reset   (reset),
                 .enable  (pe_enable),
                 .mask    (pe_mask_out[i]),
