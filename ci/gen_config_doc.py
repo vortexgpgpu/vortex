@@ -10,6 +10,9 @@ same commit:
   python3 ci/gen_config_doc.py            # rewrite docs/configuration_reference.md
   python3 ci/gen_config_doc.py --check    # exit 1 if the page is stale
 
+Every knob needs a description: a comment line directly above its key (or a
+trailing comment on the same line). Both modes fail when one has none.
+
 It reads the TOML line by line rather than through gen_config.py's parser,
 because that parser drops the comments this page is made of.
 """
@@ -108,8 +111,9 @@ def render(sections, enums, params):
     w("generator resolves defaults and overrides is described in")
     w("[Build configuration system](designs/build_configuration_system.md).")
     w("")
-    w("**Adding or changing a knob:** edit `VX_config.toml`, then regenerate this page")
-    w("with `python3 ci/gen_config_doc.py` and commit both together.")
+    w("**Adding or changing a knob:** edit `VX_config.toml`, with a comment line directly")
+    w("above the key describing it, then regenerate this page with")
+    w("`python3 ci/gen_config_doc.py` and commit both together.")
     w("")
     w("Conventions:")
     w("- A default written as an expression (`$NAME` refers to another key) is computed")
@@ -171,7 +175,16 @@ def main(argv):
     ap.add_argument("--config", default=TOML)
     ap.add_argument("--output", default=DOC)
     args = ap.parse_args(argv)
-    text = render(*parse(args.config))
+    sections, enums, params = parse(args.config)
+    bare = [k["name"] for s in sections if s["name"] != "toolchain"
+            for k in s["keys"] if MACRO.match(k["name"]) and not k["comment"]]
+    if bare:
+        print("gen_config_doc: {} knob(s) in {} have no description; add a "
+              "comment line directly above each:\n  {}".format(
+                  len(bare), os.path.relpath(args.config, ROOT), "\n  ".join(bare)),
+              file=sys.stderr)
+        return 1
+    text = render(sections, enums, params)
     if args.check:
         try:
             current = open(args.output, encoding="utf-8").read()
