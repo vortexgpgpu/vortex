@@ -341,16 +341,17 @@ run-tcu-unit:
 
 # The native datapath's fp8 and block-scaled formats against the TfrFedp
 # reference model, bit for bit: fp8/bf8, MXFP8/MXBF8 (E8M0 scales), MXFP4 (E8M0)
-# and NVFP4 (E4M3). VX_tcu_unit takes its block scales from the metadata path,
-# so these run on the FEDP. Two shapes: 2 registers on one scale slot, 4 on two.
-# Directed legs pin zero products in an fp8 lane, MXFP4 scales far from one
-# (2^-34), MXFP8/MXBF8 scales so small the lane underflows, and NaN scales.
+# NVFP4 (E4M3) and LNSF4 (LNS8). VX_tcu_unit takes its block scales from the
+# metadata path, so these run on the FEDP. Two shapes: 2 registers on one scale
+# slot, 4 on two. Directed legs pin zero products in an fp8 lane, MXFP4 scales
+# far from one (2^-34), MXFP8/MXBF8 scales so small the lane underflows, NaN
+# scales, and the LNS8 extremes (2^-16 and 2^15.75 together).
 # The NVFP4 scale sweep checks every UE4M3 scale, subnormals and zero included,
 # against its exact value instead of TfrFedp, which shares the decode.
 TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
-          -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
+          -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE
 # format:sf_a:sf_b
-TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38
+TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38 12:0x40:0x40 12:0x3f:0x3f 12:0x47:0x05
 # NaN scales over all-zero A (--sparsity=100 clears every lane's valid bit, as
 # the dynamic sparsity mask does): the masked elements are still NaN.
 TCU_MX_MASKED := 8:0xff:127 10:0xff:127 11:0x7f:0x38
@@ -359,7 +360,7 @@ tcu_mx_opts = --fmt=$(word 1,$(subst :, ,$(1))) --sfa=$(word 2,$(subst :, ,$(1))
 define tcu_mx_suite
 	$(MAKE) -C tcu_fedp clean
 	$(MAKE) -C tcu_fedp NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)"
-	$(foreach f,4 5 8 9 10 11,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --no-trace" &&) true
+	$(foreach f,4 5 8 9 10 11 12,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --no-trace" &&) true
 	$(foreach f,4 8 9,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --features=zeros --tests=20000 --no-trace" &&) true
 	$(foreach o,$(TCU_MX_DIRECTED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --W=25 --ulp=0 --tests=20000 --no-trace" &&) true
 	$(foreach o,$(TCU_MX_MASKED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --sparsity=100 --W=25 --ulp=0 --tests=2000 --no-trace" &&) true

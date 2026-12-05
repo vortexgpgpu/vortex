@@ -71,7 +71,7 @@ A format is a 5-bit id ([`VX_tcu_pkg.sv`](../../hw/rtl/tcu/VX_tcu_pkg.sv),
 | class | formats | id |
 |---|---|---|
 | float | fp32, tf32, fp16, bf16, fp8 (e4m3), bf8 (e5m2) | 0–5 |
-| block-scaled (MX) | mxfp8, mxbf8, mxfp4, nvfp4 | 8–11 |
+| block-scaled (MX) | mxfp8, mxbf8, mxfp4, nvfp4, lnsf4 | 8–12 |
 | integer | i32, i8, u8, i4, u4 | 16–20 |
 
 Bit 3 marks an MX format, bit 4 an integer one. Scales follow OCP MX and
@@ -81,6 +81,12 @@ NVFP4:
   0xFF is NaN. A product of two scales spans 2^−254 to 2^254.
 - nvfp4: one UE4M3 scale per 16 elements (bit 7 is padding, 0x7F is NaN). A
   zero exponent field is read as a normal.
+- lnsf4: E2M1 elements with one LNS8 scale per 16 elements. Bits 6:0 hold
+  log2(scale) as signed Q4.3, worth 2^(e/8) for e in −64..63; bit 7 is
+  padding and there is no NaN. The native datapath adds the two scales as
+  fixed point, sends the integer octave to the exponent, and approximates
+  2^(k/8) of the 3-bit fraction with a table of
+  `VX_CFG_TCU_LNSF4_ANTILOG_BITS` fraction bits.
 - A NaN scale makes its block NaN. A product scaled below the datapath's
   exponent range reaches only the sticky bit.
 
@@ -539,7 +545,8 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
 | `VX_CFG_TCU_DSM_ENABLE` | false | dynamic sparsity mask |
 | `VX_CFG_TCU_MX_ENABLE` | false | block-scaled formats |
-| `VX_CFG_TCU_{FP16,TF32,FP8,FP4,INT8,INT4,MXFP4,NVFP4}_ENABLE` | FP16 only | per-format datapaths |
+| `VX_CFG_TCU_{FP16,TF32,FP8,FP4,INT8,INT4,MXFP4,NVFP4,LNSF4}_ENABLE` | FP16 only | per-format datapaths |
+| `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | 5 | fraction bits of the LNSF4 antilog table (2..8) |
 
 The metadata path exists when sparsity or MX is enabled (`TCU_META_ENABLE`,
 derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh)).

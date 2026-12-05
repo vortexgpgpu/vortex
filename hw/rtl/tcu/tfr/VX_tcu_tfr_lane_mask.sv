@@ -97,6 +97,9 @@ module VX_tcu_tfr_lane_mask import VX_tcu_pkg::*; #(
         `ifdef VX_CFG_TCU_NVFP4_ENABLE
             TCU_NVFP4_ID:lane_mask = mask_4s;
         `endif
+        `ifdef VX_CFG_TCU_LNSF4_ENABLE
+            TCU_LNSF4_ID:lane_mask = mask_4s;
+        `endif
         `endif
         `endif
         `endif

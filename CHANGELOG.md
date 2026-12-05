@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **LNSF4 tensor format (`VX_CFG_TCU_LNSF4_ENABLE`, `VX_CFG_TCU_LNSF4_ANTILOG_BITS`).** NVFP4's E2M1 blocks with an LNS8
+  (Q4.3 log2) scale and a configurable antilog table. *Why:* NVFP4 perplexity with 5.9% fewer LUTs and 4.3% less dynamic power
+  on the U55C FEDP (Ten-Four). See [lnsf4_design_note.md](docs/proposals/lnsf4_design_note.md).
 - **Fixed-function geometry front end (`VX_CFG_EXT_GEOM_ENABLE`, off by default).** Primitive assembly, clipping, culling and
   triangle setup run in hardware in front of RASTER instead of in shader code. *Why:* 3.3x fewer cycles on 20 geometry tests,
   6.3x on bigdraw (SimX, 2026-11-20). See [geometry_pipeline_architecture.md](docs/designs/geometry_pipeline_architecture.md).
