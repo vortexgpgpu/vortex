@@ -509,6 +509,44 @@ tests:
   shape:
     threads: 32
     warps: 8
+# K-major B (B^T staged row-major by DXA): the B buffer reads the rows of a
+# block whose words lie in one bank row at once and keeps the reads in flight.
+- id: sgemm_tcu_wg_dxa-kmajor
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DB_KMAJOR
+# Guards the K-major B fetch's cycles, and its SimX parity in the same run.
+- id: perf_gate-wg-dxa-kmajor
+  check: perf_gate
+  via: blackbox
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DB_KMAJOR
+# K-major B with padded rows at 32 threads: a block has 4 rows of a 4-word
+# K-slice. A 24-element (12-word) row stride starts the blocks at bank-row lanes
+# 0, 4, 16 and 20 (by step_n, step_k), so at XLEN 32 (32-word bank row) their
+# rows split into reads of 3+1, 3+1, 2+2 and 1+3.
+- id: sgemm_tcu_wg_dxa-kmajor-pad
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k64
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DB_KMAJOR -DB_LDM_PAD=8
+  shape:
+    threads: 32
+    warps: 8
 # Doubled-K FEDP: the DXA block-major producer must follow the consumer's
 # block K extent, which the descriptor conveys explicitly.
 - id: sgemm_tcu_wg_dxa-fedp2k
