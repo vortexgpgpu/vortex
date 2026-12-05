@@ -24,7 +24,10 @@ constexpr uint32_t kRefillLag = 512;
 #endif
 
 // Barrier numbers: full[s] = stage s landed, empty[s] = every warp is done
-// reading it.
+// reading it. Async: no warp arrives on full[s]; its phase completes when the
+// stage's expected transfers complete, and the warps only wait on it. Every
+// warp arrives on empty[s] without blocking and only the producer waits on
+// it. Sync: both are CTA-wide barriers.
 constexpr uint32_t kBarFull = 1;
 constexpr uint32_t kBarEmpty = 1 + STAGES;
 static_assert(STAGES >= 1 && 1 + 2 * STAGES <= VX_CFG_NUM_BARRIERS, "STAGES exceeds the barrier count");
@@ -189,7 +192,12 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     constexpr bool zc = decltype(zc_v)::value;
     const uint32_t s = g % STAGES;
 #if !NOLOAD
+#if ASYNC
+    // stage g landed: generation g / STAGES of full[s] has completed
+    vx_barrier_wait(full_id(s), (g / STAGES) & 1);
+#else
     vx_barrier(full_id(s), nwb); // stage g landed
+#endif
 #endif
 #if REFILL
     if (late_warp) {
@@ -217,8 +225,11 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     }
 #endif
     if (!NOLOAD && g >= WAITN && r + STAGES < G) {
-      vx_barrier(empty_id(r % STAGES), nwb);
+      // Every warp arrives without blocking; only the producer waits for
+      // the last reader of stage r before refilling it.
+      const int ph = vx_barrier_arrive(empty_id(r % STAGES), nwb);
       if (is_dxa_warp) {
+        vx_barrier_wait(empty_id(r % STAGES), ph);
         load(r + STAGES);
       }
     }

@@ -622,7 +622,14 @@ tile is `WGS / WGN` warpgroups high and `WGN` WGMMA tiles wide, the warpgroups
 of one row read the same A rows, and each reads its own N slice of the
 K-major B stage (`B_KMAJOR`). A wider CTA tile moves fewer bytes per output
 (A is re-read `N / (WGN * xtileN)` times instead of `N / xtileN`), and the
-host's one-wave check counts the larger stage.
+host's one-wave check counts the larger stage. In async mode the stage
+barriers do not hold the consumers together: no warp arrives on `full[s]`,
+whose phase completes when the stage's expected DXA transfers complete, and
+the warps wait on it; every warp arrives on `empty[s]` without blocking, and
+only the producer warp waits on it before the refill. An arrival on
+`full[s]` after the issue would race the transfers: a transfer that
+completes first finds no arrival pending and completes the phase, and the
+late arrival then completes the next one.
 
 Forward progress (V-FP-1):
 
