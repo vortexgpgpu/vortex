@@ -245,6 +245,8 @@ run-tcu-unit:
 # so these run on the FEDP. Two shapes: 2 registers on one scale slot, 4 on two.
 # Directed legs pin zero products in an fp8 lane, MXFP4 scales far from one
 # (2^-34), MXFP8/MXBF8 scales so small the lane underflows, and NaN scales.
+# The NVFP4 scale sweep checks every UE4M3 scale, subnormals and zero included,
+# against its exact value instead of TfrFedp, which shares the decode.
 TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
           -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
 # format:sf_a:sf_b
@@ -261,6 +263,7 @@ define tcu_mx_suite
 	$(foreach f,4 8 9,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --features=zeros --tests=20000 --no-trace" &&) true
 	$(foreach o,$(TCU_MX_DIRECTED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --W=25 --ulp=0 --tests=20000 --no-trace" &&) true
 	$(foreach o,$(TCU_MX_MASKED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --sparsity=100 --W=25 --ulp=0 --tests=2000 --no-trace" &&) true
+	$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=11 --W=25 --scale-sweep --no-trace"
 endef
 
 # Same native-TFR formats as run-tcu, but with the multipliers mapped onto DSP48
