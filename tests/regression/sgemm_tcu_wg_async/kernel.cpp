@@ -60,10 +60,14 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
                                                             ctx::input_t *A_warp,
                                                             ctx::input_t *B_stage,
                                                             bool lag) {
+  // The stage's first descriptors; a later WGMMA's is one add away: the
+  // descriptor's low field is the byte offset, and a step of tileK along K
+  // stays inside it.
+  const auto da0 = vt::vx_make_smem_desc(A_warp, BK * sizeof(ctx::input_t), kSwz);
+  const auto db0 = vt::vx_make_smem_desc(B_stage, kLdB, kSwz);
 #if ASYNC
-  // the batch's first descriptors; returns at the warpgroup's turn
-  ctx::wgmma_arrive(vt::vx_make_smem_desc(A_warp, BK * sizeof(ctx::input_t), kSwz),
-                    vt::vx_make_smem_desc(B_stage, kLdB, kSwz));
+  // returns at the warpgroup's turn
+  ctx::wgmma_arrive(da0, db0);
 #endif
 #if REFILL
   // the warpgroup's late warp starts its WGMMAs kRefillLag cycles late
@@ -77,8 +81,8 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
 #endif
   vt::detail::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
     constexpr uint32_t kk = decltype(kk_v)::value;
-    auto desc_a = vt::vx_make_smem_desc(A_warp + kk * ctx::tileK, BK * sizeof(ctx::input_t), kSwz);
-    auto desc_b = vt::vx_make_smem_desc(B_stage + kk * ctx::tileK * (B_KMAJOR ? 1 : ctx::xtileN), kLdB, kSwz);
+    const vt::smem_matrix_desc desc_a{da0.value + kk * ctx::tileK * uint32_t(sizeof(ctx::input_t))};
+    const vt::smem_matrix_desc desc_b{db0.value + kk * ctx::tileK * (B_KMAJOR ? 1 : ctx::xtileN) * uint32_t(sizeof(ctx::input_t))};
 #if ASYNC
     // the stage's last WGMMA closes its group
     ctx::wgmma_async<kk + 1 == KSUB, zc && kk == 0>(fragC, desc_a, desc_b, fragC);
