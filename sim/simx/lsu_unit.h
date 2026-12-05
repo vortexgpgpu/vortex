@@ -148,6 +148,9 @@ private:
   // Drain Inputs[b] into req_queue.
 	void ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held);
   void ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held);
+#ifdef LSU_WIDE_ENABLE
+  static bool wide_input_hold(const instr_trace_t *trace, uint32_t *passes, uint32_t *empty);
+#endif
 
   struct mem_addr_size_t {
 		uint64_t addr;
@@ -282,6 +285,12 @@ private:
       bool last_issued = false;
     };
     std::unordered_map<instr_trace_t *, wide_track_t> wide_tracks;
+    // A wide load's packet holds the block's input for its passes up to its
+    // last active one, one pass a cycle, as the RTL forms them ahead of the
+    // address sum: the passes still to take, and which of them are empty
+    // (bit 0 the next; an empty pass takes its cycle without the stage).
+    uint32_t hold_passes = 0;
+    uint32_t hold_empty = 0;
     // The scheduler's request queue takes one request a cycle: a wide load's
     // pass enters it on its own, a cycle after the request before it (an
     // empty pass takes that cycle too, a packet's first pass follows the
@@ -351,6 +360,8 @@ private:
       this->wide_tracks.clear();
       this->pass_enter = 0;
       this->issue_cycles.clear();
+      this->hold_passes = 0;
+      this->hold_empty = 0;
 #endif
     }
   };

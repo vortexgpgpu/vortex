@@ -879,11 +879,62 @@ void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
     stage1.push(stage0.front());
     stage0.pop();
   }
+#ifdef LSU_WIDE_ENABLE
+  if (state.hold_passes != 0) {
+    // the packet's later passes: an active one waits for the stage, an empty
+    // one only takes the cycle; the input is free after the last
+    if ((state.hold_empty & 1) || stage0_ready) {
+      state.hold_empty >>= 1;
+      if (--state.hold_passes == 0) {
+        input.pop();
+      }
+    }
+    return;
+  }
+#endif
   if (stage0_ready && !input.empty()) {
-    stage0.push(input.peek());
+    auto trace = input.peek();
+    stage0.push(trace);
+#ifdef LSU_WIDE_ENABLE
+    if (wide_input_hold(trace, &state.hold_passes, &state.hold_empty)) {
+      return;
+    }
+#endif
     input.pop();
   }
 }
+
+#ifdef LSU_WIDE_ENABLE
+// A wide load packet's passes after its first, up to its last active pass:
+// lane l of pass j reads slot j * L + l of the packet's thread-major slots
+// (S per thread), so thread t's slots fall in passes (t * S) / L through
+// (t * S + S - 1) / L.
+bool LsuUnit::wide_input_hold(const instr_trace_t *trace, uint32_t *passes, uint32_t *empty) {
+  auto lsu_tag = std::get_if<LsuType>(&trace->op_type);
+  if (!lsu_tag || *lsu_tag != LsuType::LOAD)
+    return false;
+  auto la = std::get<IntrLsuArgs>(trace->instr_ptr->get_args());
+  if (!la.wide)
+    return false;
+  const uint32_t L = VX_CFG_NUM_LSU_LANES;
+  const uint32_t S = (4 * la.wide) / (1u << (la.width & 0x3));
+  const uint32_t t0 = (trace->pid < 0) ? 0 : uint32_t(trace->pid) * L;
+  uint32_t active = 0;
+  for (uint32_t t = 0; t < L; ++t) {
+    if (trace->tmask.test(t0 + t)) {
+      for (uint32_t s = 0; s < S; ++s) {
+        active |= 1u << ((t * S + s) / L);
+      }
+    }
+  }
+  if (active <= 1)
+    return false;
+  uint32_t span = 32 - __builtin_clz(active);
+  *passes = span - 1;
+  *empty = ~(active >> 1) & ((1u << (span - 1)) - 1);
+  return true;
+}
+#endif
 
 void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
   auto &state = states_.at(b);
