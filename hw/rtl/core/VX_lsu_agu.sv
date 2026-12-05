@@ -19,6 +19,8 @@
 //   - pack-load uop:          addr = base + uop_idx * stride
 //     (uop_idx = offset[1:0], stride = rs2; a 2-bit shift-and-add
 //      collapsed with a 3:2 compressor — no multiplier)
+//   - wide-load slot:         addr = base + sext(offset) + slot_off
+//     (LSU_WIDE_ENABLE; the slot offset is the compressor's third input)
 // Both forms are base + addend, so the form select sits ahead of the compressor
 // and a single carry-propagate adder serves both. Addresses in the per-thread
 // stack window are then interleaved by word across threads.
@@ -34,6 +36,10 @@ module VX_lsu_agu import VX_gpu_pkg::*; (
     input  wire [`VX_CFG_XLEN-1:0] stride,  // rs2 (pack stride)
     input  wire [11:0]             offset,  // immediate offset; [1:0] = pack uop_idx
     input  wire [1:0]              pack,    // 0 = plain, non-zero = pack-load
+`ifdef LSU_WIDE_ENABLE
+    // a wide load's slot within its thread's words, in bytes (plain form only)
+    input  wire [3:0]              slot_off,
+`endif
     // the address before the stack interleave, which maps the stack window
     // onto itself: any window disjoint from it classifies both alike
     output wire [`VX_CFG_XLEN-1:0] lin_addr
@@ -45,8 +51,14 @@ module VX_lsu_agu import VX_gpu_pkg::*; (
     // carry-propagate adder.
     wire [`VX_CFG_XLEN-1:0] addend_b = is_pack ? ({`VX_CFG_XLEN{uop_idx[0]}} & stride)
                                                : `SEXT(`VX_CFG_XLEN, offset);
+`ifdef LSU_WIDE_ENABLE
+    // the slot offset takes the compressor's free third input
+    wire [`VX_CFG_XLEN-1:0] addend_c = is_pack ? ({`VX_CFG_XLEN{uop_idx[1]}} & (stride << 1))
+                                               : `VX_CFG_XLEN'(slot_off);
+`else
     wire [`VX_CFG_XLEN-1:0] addend_c = is_pack ? ({`VX_CFG_XLEN{uop_idx[1]}} & (stride << 1))
                                                : '0;
+`endif
 
     wire [`VX_CFG_XLEN+1:0] csa_sum, csa_carry;
     VX_csa_32 #(

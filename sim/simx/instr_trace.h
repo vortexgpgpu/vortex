@@ -49,12 +49,13 @@ public:
   // Destination data
   RegDataVec dst_data;
 
-  // Byte write enable
-  uint8_t dst_bytesel;
+  // Byte write enable; above it, a wide load's result phase (LSU_WIDE_ENABLE),
+  // which keeps the lane gather from merging phases
+  uint16_t dst_bytesel;
 
 #ifdef LSU_WIDE_ENABLE
   // A wide load writes dst_reg .. dst_reg + dst_cnt - 1: words 0 and 1 of a
-  // lane in dst_data, words 2 and 3 in dst_data_hi, NaN-boxed at writeback.
+  // thread in dst_data, words 2 and 3 in dst_data_hi, NaN-boxed at writeback.
   uint32_t dst_cnt;
   std::vector<uint64_t> dst_data_hi;
 #endif

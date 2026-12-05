@@ -59,8 +59,6 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter NUM_BANKS     = 4,
     // Size of a word in bytes
     parameter WORD_SIZE     = `VX_CFG_XLEN/8,
-    // Size of a request lane in bytes, a whole number of words
-    parameter LANE_SIZE     = WORD_SIZE,
     // Word address width
     parameter ADDR_WIDTH    = `CLOG2(SIZE / WORD_SIZE),
     // Request tag size
@@ -126,14 +124,9 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // common to all lanes: the atomic op, its signedness, and whether it is a
     // 64-bit atomic of a 32-bit hart
     localparam ATTR_WIDTH      = AMO_OP_WIDTH + 1 + AMO_WIDE_ENABLE;
-    // A lane of several words accesses the word it addresses, in its first
-    // word, or reads all of its aligned words: a request's lanes do one or the
-    // other, and the engines serve a whole lane's words in one pass.
-    localparam LANE_WORDS      = LANE_SIZE / WORD_SIZE;
 
     `STATIC_ASSERT(ADDR_WIDTH == (BANK_ADDR_WIDTH + `CLOG2(NUM_BANKS)), ("invalid parameter"))
     `STATIC_ASSERT(`IS_POW2(NUM_BANKS), ("invalid parameter"))
-    `STATIC_ASSERT(`IS_POW2(LANE_WORDS) && (LANE_SIZE == LANE_WORDS * WORD_SIZE), ("invalid parameter"))
 
     // the blocks' requests
 
@@ -145,8 +138,6 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [NUM_BLOCKS-1:0][NUM_LANES-1:0]                    in_mask;
     wire [NUM_BLOCKS-1:0][NUM_LANES-1:0][ADDR_WIDTH-1:0]    in_addr;
     wire [NUM_BLOCKS-1:0][NUM_LANES-1:0][PAYLOAD_WIDTH-1:0] in_payload;
-    // a read of whole lanes: only it enables a lane's last word
-    wire [NUM_BLOCKS-1:0]                                   in_whole;
     wire [NUM_BLOCKS-1:0][TAG_WIDTH-1:0]                    in_tag;
     wire [NUM_BLOCKS-1:0]                                   in_ready;
 
@@ -165,31 +156,23 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     `endif
         assign in_mask[k]  = lsu_mem_if[k].req_data.mask;
         assign in_tag[k]   = lsu_mem_if[k].req_data.tag;
-        assign in_whole[k] = (LANE_WORDS > 1) && lsu_mem_if[k].req_data.byteen[0][LANE_SIZE-1];
         `UNUSED_VAR (attr0)
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lanes
-            // a lane's first word carries its access's byte enables and data
-            wire [WORD_SIZE-1:0]  lane_byteen = lsu_mem_if[k].req_data.byteen[i][WORD_SIZE-1:0];
-            wire [WORD_WIDTH-1:0] lane_data   = lsu_mem_if[k].req_data.data[i][WORD_WIDTH-1:0];
             assign in_addr[k][i] = lsu_mem_if[k].req_data.addr[i][ADDR_WIDTH-1:0];
             if (AMO_ENABLE != 0) begin : g_amo
                 mem_bus_attr_t lane_attr;
                 assign lane_attr = mem_bus_attr_t'(lsu_mem_if[k].req_data.user[i]);
             `ifdef VX_CFG_EXT_ZACAS_ENABLE
                 assign in_payload[k][i] = {lane_attr.amo.hart_id, lane_attr.amo.amo_cmp,
-                                           lane_byteen, lane_data};
+                                           lsu_mem_if[k].req_data.byteen[i], lsu_mem_if[k].req_data.data[i]};
             `else
                 assign in_payload[k][i] = {lane_attr.amo.hart_id,
-                                           lane_byteen, lane_data};
+                                           lsu_mem_if[k].req_data.byteen[i], lsu_mem_if[k].req_data.data[i]};
             `endif
                 `UNUSED_VAR (lane_attr)
             end else begin : g_no_amo
-                assign in_payload[k][i] = {lane_byteen, lane_data};
+                assign in_payload[k][i] = {lsu_mem_if[k].req_data.byteen[i], lsu_mem_if[k].req_data.data[i]};
                 `UNUSED_VAR (lsu_mem_if[k].req_data.user[i])
-            end
-            if (LANE_WORDS > 1) begin : g_lane_words
-                `UNUSED_VAR (lsu_mem_if[k].req_data.byteen[i][LANE_SIZE-1:WORD_SIZE])
-                `UNUSED_VAR (lsu_mem_if[k].req_data.data[i][LANE_SIZE*8-1:WORD_WIDTH])
             end
             `UNUSED_VAR (lsu_mem_if[k].req_data.addr[i])
         end
@@ -223,7 +206,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [DONE_WIDTH-1:0]                a_rsp_done;
     wire [BLOCK_WIDTH-1:0]               a_rsp_block;
     wire [NUM_LANES-1:0]                 a_rsp_mask;
-    wire [NUM_LANES-1:0][LANE_WORDS-1:0][WORD_WIDTH-1:0] a_rsp_data;
+    wire [NUM_LANES-1:0][WORD_WIDTH-1:0] a_rsp_data;
     wire [TAG_WIDTH-1:0]                 a_rsp_tag;
 
     wire [NUM_LANES-1:0] a_perf_served;
@@ -240,7 +223,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [DONE_WIDTH-1:0]                b_rsp_done;
     wire [BLOCK_WIDTH-1:0]               b_rsp_block;
     wire [NUM_LANES-1:0]                 b_rsp_mask;
-    wire [NUM_LANES-1:0][LANE_WORDS-1:0][WORD_WIDTH-1:0] b_rsp_data;
+    wire [NUM_LANES-1:0][WORD_WIDTH-1:0] b_rsp_data;
     wire [TAG_WIDTH-1:0]                 b_rsp_tag;
 
     wire [NUM_LANES-1:0] b_perf_served;
@@ -359,8 +342,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .PAYLOAD_WIDTH  (PAYLOAD_WIDTH),
         .ATTR_WIDTH     (ATTR_WIDTH),
         .NUM_BLOCKS     (NUM_BLOCKS),
-        .RSP_QUEUE_SIZE (RSP_QUEUE_SIZE),
-        .LANE_WORDS     (LANE_WORDS)
+        .RSP_QUEUE_SIZE (RSP_QUEUE_SIZE)
     ) engine_a (
         .clk          (clk),
         .reset        (reset),
@@ -374,7 +356,6 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .req_addr     (in_addr[a_req_block]),
         .req_payload  (in_payload[a_req_block]),
         .req_tag      (in_tag[a_req_block]),
-        .req_whole    (in_whole[a_req_block]),
         .req_ready    (a_req_ready),
         .busy         (a_busy),
         .holds_write  (a_holds_write),
@@ -421,8 +402,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .PAYLOAD_WIDTH  (1),
             .ATTR_WIDTH     (ATTR_WIDTH),
             .NUM_BLOCKS     (NUM_BLOCKS),
-            .RSP_QUEUE_SIZE (RSP_QUEUE_SIZE),
-            .LANE_WORDS     (LANE_WORDS)
+            .RSP_QUEUE_SIZE (RSP_QUEUE_SIZE)
         ) engine_b (
             .clk          (clk),
             .reset        (reset),
@@ -436,7 +416,6 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .req_addr     (in_addr[b_req_block]),
             .req_payload  (b_req_payload),
             .req_tag      (in_tag[b_req_block]),
-            .req_whole    (in_whole[b_req_block]),
             .req_ready    (b_req_ready),
             .busy         (b_busy),
             .holds_write  (b_holds_write),
@@ -498,7 +477,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         reg                                 rsp_valid_r;
         reg                                 rsp_from_b_r;
         reg [NUM_LANES-1:0]                 rsp_mask_r;
-        reg [NUM_LANES-1:0][LANE_WORDS-1:0][WORD_WIDTH-1:0] rsp_data_r;
+        reg [NUM_LANES-1:0][WORD_WIDTH-1:0] rsp_data_r;
         reg [TAG_WIDTH-1:0]                 rsp_tag_r;
 
         wire rsp_fire = rsp_valid_r && lsu_mem_if[k].rsp_ready;

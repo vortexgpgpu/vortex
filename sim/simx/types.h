@@ -407,10 +407,10 @@ enum class LsuType {
   AMO_HI
 };
 
-// With 64-bit FP registers a wide FP load (vx_flw.d/.q) is one LSU
-// instruction: its lane reads its 8 or 16 bytes in one access, and one
-// writeback writes its 2 or 4 registers, one per GPR bank.
-#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && defined(VX_CFG_FLEN_64)
+// A wide FP load (vx_flw.d/.q) is one LSU instruction: the LSU serves its
+// XLEN-bit slots in phases, each completing a part of the warp's threads, and
+// each phase writes the 2 or 4 registers of its threads, one per GPR bank.
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE)
 #define LSU_WIDE_ENABLE
 #endif
 
@@ -421,7 +421,7 @@ struct IntrLsuArgs {
   bool     matrix = false; // vx_ldm/vx_stm: offset[2:0] is the fragment shape
   uint8_t  fence_op = 0;   // a fence's operation (VX_FENCE_*)
 #ifdef LSU_WIDE_ENABLE
-  uint8_t  wide = 0;       // a wide load's words per lane (2, 4); width is LW
+  uint8_t wide = 0; // a wide load's words per thread (2, 4); width is the slot's (LW, LD)
 #endif
 };
 

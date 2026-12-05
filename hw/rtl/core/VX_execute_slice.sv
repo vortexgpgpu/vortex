@@ -149,8 +149,7 @@ import VX_tcu_pkg::*;
     ) lsu_execute_if[1]();
 
     VX_result_if #(
-        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
-        .DATAW     (LSU_RESULT_DATAW)
+        .NUM_LANES (`VX_CFG_NUM_LSU_LANES)
     ) lsu_result_if[1]();
 
     VX_lane_dispatch #(
@@ -201,7 +200,6 @@ import VX_tcu_pkg::*;
     VX_lane_gather #(
         .BLOCK_SIZE (1),
         .NUM_LANES  (`VX_CFG_NUM_LSU_LANES),
-        .LANE_DATAW (LSU_RESULT_DATAW),
         .OUT_BUF    (3),
         .NUM_PORTS  (1)
     ) lsu_gather (

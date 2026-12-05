@@ -57,7 +57,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     localparam NUM_LANES    = `VX_CFG_NUM_LSU_LANES;
     localparam PID_BITS     = `CLOG2(`VX_CFG_NUM_THREADS / NUM_LANES);
     localparam LSUQ_SIZEW   = `LOG2UP(`VX_CFG_LSU_PENDING_SIZE);
-    localparam REQ_ASHIFT   = `CLOG2(LSU_MEM_WORD_SIZE);
+    localparam REQ_ASHIFT   = `CLOG2(LSU_WORD_SIZE);
     localparam MEM_ASHIFT   = `CLOG2(`VX_CFG_MEM_BLOCK_SIZE);
     localparam MEM_ADDRW    = `VX_CFG_MEM_ADDR_WIDTH - MEM_ASHIFT;
     // Window membership is an equality on the block-address bits above the
@@ -78,13 +78,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `STATIC_ASSERT (TAG_WIDTH == LSU_CLIENT_TAG_WIDTH, ("LSU client tag width mismatch — pkg/slice out of sync"))
 
     VX_result_if #(
-        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
-        .DATAW     (LSU_RESULT_DATAW)
+        .NUM_LANES (`VX_CFG_NUM_LSU_LANES)
     ) result_rsp_if();
 
     VX_result_if #(
-        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
-        .DATAW     (LSU_RESULT_DATAW)
+        .NUM_LANES (`VX_CFG_NUM_LSU_LANES)
     ) result_no_rsp_if();
 
     // The third operand slot is read only by compare-and-swap, which needs
@@ -125,12 +123,107 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire req_is_pair_hi  = 1'b0;
 `endif
 
+    // Wide FP loads (vx_flw.d/.q, LSU_WIDE_ENABLE): one instruction whose
+    // threads each read 2 or 4 words. The packet is served in passes of one
+    // request each; a request's lanes carry XLEN-bit slots, thread-major: lane
+    // l of pass j serves slot f = j * NUM_LANES + l, which is slot f % S of the
+    // packet's thread f / S, S slots to a thread (16 or 8 bytes / XLENB). The
+    // passes are formed at the block's input, ahead of the AGU: the input
+    // packet is held while each pass goes through the AGU stages as an entry of
+    // its own, carrying its pass, its lanes' mask and whether it is the
+    // packet's first or last active pass. A pass without an active thread
+    // before the packet's last active one sends nothing and takes a cycle.
+    // Each pass's result is the part of a SIMD-wide phase its slots fill: the
+    // result's packet id and the bytesel phase say which (VX_opc_unit writes
+    // the registers from it), and the instruction's responses are tracked like
+    // a multi-packet load's, so only its last ends it.
+    wire in_is_wide, in_wide_empty, in_wide_last;
+    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] in_base;
+`ifdef LSU_WIDE_ENABLE
+    localparam WSLOTS    = 16 / XLENB;
+    localparam WSEL_BITS = `CLOG2(WSLOTS);
+    localparam LPID_BITS = `CLOG2(`VX_CFG_SIMD_WIDTH / NUM_LANES);
+    localparam LPID_W    = `UP(LPID_BITS);
+    localparam DSLOTS    = 8 / XLENB;
+    localparam DSEL_BITS = `CLOG2(DSLOTS);
+    // a pass entry's own fields: its lanes' mask, its pass, first and last
+    localparam WIDE_W    = NUM_LANES + WSEL_BITS + 2;
+
+    wire [WB_CNT_BITS-1:0] in_cnt = bytesel_grp(execute_in_if.data.header.bytesel);
+    assign in_is_wide = (in_cnt != 0);
+
+    // the group size: a quad (count 2) or a pair (count 1)
+    wire in_q = in_cnt[1];
+    wire in_d = in_cnt[0];
+
+    reg [WSEL_BITS-1:0] in_pass_r;
+    wire [NUM_LANES-1:0][3:0] in_off;
+    wire [NUM_LANES-1:0] in_mask;
+    wire [WSLOTS-1:0] q_used;
+    wire [DSLOTS-1:0] d_used;
+    wire [WSLOTS-1:0] wide_used;
+
+    // A lane's thread is one of WSLOTS for a quad and DSLOTS for a pair,
+    // picked by the pass register alone; the group size then selects among
+    // the two and the lane's own thread. Each address bit is thus two small
+    // muxes on registers and one select, ahead of the AGU's compressor.
+    wire [`UP(DSEL_BITS)-1:0] d_pass;
+    if (DSEL_BITS != 0) begin : g_d_pass
+        assign d_pass = in_pass_r[`UP(DSEL_BITS)-1:0];
+    end else begin : g_d_pass0
+        assign d_pass = '0;
+    end
+    for (genvar l = 0; l < NUM_LANES; ++l) begin : g_wide_lanes
+        wire [WSLOTS-1:0][`VX_CFG_XLEN-1:0] q_base;
+        wire [WSLOTS-1:0]                   q_mask;
+        wire [WSLOTS-1:0][3:0]              q_off;
+        wire [DSLOTS-1:0][`VX_CFG_XLEN-1:0] d_base;
+        wire [DSLOTS-1:0]                   d_mask;
+        wire [DSLOTS-1:0][3:0]              d_off;
+        for (genvar j = 0; j < WSLOTS; ++j) begin : g_q
+            assign q_base[j] = execute_in_if.data.rs1_data[(j * NUM_LANES + l) / WSLOTS];
+            assign q_mask[j] = execute_in_if.data.header.tmask[(j * NUM_LANES + l) / WSLOTS];
+            assign q_off[j]  = 4'(((j * NUM_LANES + l) % WSLOTS) * XLENB);
+        end
+        for (genvar j = 0; j < DSLOTS; ++j) begin : g_d
+            assign d_base[j] = execute_in_if.data.rs1_data[(j * NUM_LANES + l) / DSLOTS];
+            assign d_mask[j] = execute_in_if.data.header.tmask[(j * NUM_LANES + l) / DSLOTS];
+            assign d_off[j]  = 4'(((j * NUM_LANES + l) % DSLOTS) * XLENB);
+        end
+        assign in_base[l] = in_q ? q_base[in_pass_r] : (in_d ? d_base[d_pass] : execute_in_if.data.rs1_data[l]);
+        assign in_mask[l] = in_q ? q_mask[in_pass_r] : (in_d ? d_mask[d_pass] : execute_in_if.data.header.tmask[l]);
+        assign in_off[l]  = in_q ? q_off[in_pass_r]  : (in_d ? d_off[d_pass]  : 4'd0);
+    end
+    // whether a pass has an active thread
+    for (genvar j = 0; j < WSLOTS; ++j) begin : g_q_used
+        assign q_used[j] = | execute_in_if.data.header.tmask[(j * NUM_LANES) / WSLOTS +: `MAX(NUM_LANES / WSLOTS, 1)];
+    end
+    for (genvar j = 0; j < DSLOTS; ++j) begin : g_d_used
+        assign d_used[j] = | execute_in_if.data.header.tmask[(j * NUM_LANES) / DSLOTS +: `MAX(NUM_LANES / DSLOTS, 1)];
+    end
+    assign wide_used = in_q ? q_used : (in_d ? WSLOTS'(d_used) : '0);
+
+    // the active passes before and after the current one
+    wire [WSLOTS-1:0] pass_below = (WSLOTS'(1) << in_pass_r) - WSLOTS'(1);
+    wire [WSLOTS-1:0] pass_above = ~(pass_below | (WSLOTS'(1) << in_pass_r));
+    wire in_wide_first = ~(| (wide_used & pass_below));
+    assign in_wide_empty = in_is_wide && ~wide_used[in_pass_r];
+    assign in_wide_last  = ~(| (wide_used & pass_above));
+    wire [WIDE_W-1:0] in_wide = {in_mask, in_pass_r, in_wide_first, in_wide_last};
+`else
+    assign in_is_wide    = 1'b0;
+    assign in_wide_empty = 1'b0;
+    assign in_wide_last  = 1'b1;
+    assign in_base       = execute_in_if.data.rs1_data;
+`endif
+
     // full address calculation — per-lane AGU (all address forms live in
     // VX_lsu_agu; this slice contains no address arithmetic). The AGU takes
     // registered stages ahead of the request's classification and the memory
     // scheduler's queue: the adder (agu_buf), then, past 32 bits, the
     // stack-window test and interleave of the registered address
-    // (VX_lsu_agu_swz, swz_buf).
+    // (VX_lsu_agu_swz, swz_buf). A wide load's slots are interleaved one by
+    // one, each an XLEN-bit word of its thread's stack.
     wire req_is_fence, rsp_is_fence;
     // A fence goes out on every lane at address 0, which inactive lanes'
     // register values would otherwise decide.
@@ -138,10 +231,13 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] lin_addr_in, lin_addr_agu, lin_addr;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lin_addr
         VX_lsu_agu lsu_agu (
-            .base     (execute_in_if.data.rs1_data[i] & {`VX_CFG_XLEN{~in_is_fence}}),
+            .base     (in_base[i] & {`VX_CFG_XLEN{~in_is_fence}}),
             .stride   (execute_in_if.data.rs2_data[i]),
             .offset   (execute_in_if.data.op_args.lsu.offset),
             .pack     (execute_in_if.data.op_args.lsu.pack),
+        `ifdef LSU_WIDE_ENABLE
+            .slot_off (in_off[i]),
+        `endif
             .lin_addr (lin_addr_in[i])
         );
     end
@@ -154,16 +250,44 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .NUM_LANES (NUM_LANES)
     ) execute_if();
 
+    // a wide load's empty pass is skipped; the packet leaves with its last pass
+    wire agu_valid_in = execute_in_if.valid && ~in_wide_empty;
+    wire agu_ready_in;
+    assign execute_in_if.ready = agu_ready_in && (~in_is_wide || in_wide_last);
+`ifdef LSU_WIDE_ENABLE
+    wire [WIDE_W-1:0] agu_wide, swz_wide;
+
+    // the next pass, after the current one enters the AGU or is found empty
+    always @(posedge clk) begin
+        if (reset) begin
+            in_pass_r <= '0;
+        end else if (execute_in_if.valid && in_is_wide && (in_wide_empty || (agu_valid_in && agu_ready_in))) begin
+            in_pass_r <= (agu_ready_in && in_wide_last) ? '0 : (in_pass_r + WSEL_BITS'(1));
+        end
+    end
+    `RUNTIME_ASSERT(~(execute_in_if.valid && in_wide_empty && in_wide_last),
+        ("%t: wide load packet without an active thread", $time))
+`endif
+
     VX_elastic_buffer #(
+    `ifdef LSU_WIDE_ENABLE
+        .DATAW (WIDE_W + NUM_LANES * `VX_CFG_XLEN + $bits(exec_data_t)),
+    `else
         .DATAW (NUM_LANES * `VX_CFG_XLEN + $bits(exec_data_t)),
+    `endif
         .SIZE  (2)
     ) agu_buf (
         .clk       (clk),
         .reset     (reset),
-        .valid_in  (execute_in_if.valid),
-        .ready_in  (execute_in_if.ready),
+        .valid_in  (agu_valid_in),
+        .ready_in  (agu_ready_in),
+    `ifdef LSU_WIDE_ENABLE
+        .data_in   ({in_wide,  lin_addr_in,  execute_in_if.data}),
+        .data_out  ({agu_wide, lin_addr_agu, execute_agu_if.data}),
+    `else
         .data_in   ({lin_addr_in,  execute_in_if.data}),
         .data_out  ({lin_addr_agu, execute_agu_if.data}),
+    `endif
         .valid_out (execute_agu_if.valid),
         .ready_out (execute_agu_if.ready)
     );
@@ -186,19 +310,46 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     localparam SWZ_STAGE = 0;
 `endif
     VX_elastic_buffer #(
+    `ifdef LSU_WIDE_ENABLE
+        .DATAW (WIDE_W + 2 * NUM_LANES * `VX_CFG_XLEN + $bits(exec_data_t)),
+    `else
         .DATAW (2 * NUM_LANES * `VX_CFG_XLEN + $bits(exec_data_t)),
+    `endif
         .SIZE  (SWZ_STAGE ? 2 : 0)
     ) swz_buf (
         .clk       (clk),
         .reset     (reset),
         .valid_in  (execute_agu_if.valid),
         .ready_in  (execute_agu_if.ready),
+    `ifdef LSU_WIDE_ENABLE
+        .data_in   ({agu_wide, full_addr_agu, lin_addr_agu, execute_agu_if.data}),
+        .data_out  ({swz_wide, full_addr,     lin_addr,     execute_if.data}),
+    `else
         .data_in   ({full_addr_agu, lin_addr_agu, execute_agu_if.data}),
         .data_out  ({full_addr,     lin_addr,     execute_if.data}),
+    `endif
         .valid_out (execute_if.valid),
         .ready_out (execute_if.ready)
     );
     `UNUSED_VAR (execute_if.data.rs1_data)
+
+    // a pass entry of a wide load: its lanes' mask, its pass, and whether it
+    // is its packet's first or last active pass
+    wire req_is_wide;
+    wire wide_first, wide_last;
+    wire [NUM_LANES-1:0] req_tmask;
+`ifdef LSU_WIDE_ENABLE
+    wire [WSEL_BITS-1:0] wide_pass;
+    wire [WB_CNT_BITS-1:0] req_cnt = bytesel_grp(execute_if.data.header.bytesel);
+    assign req_is_wide = (req_cnt != 0);
+    assign {req_tmask, wide_pass, wide_first, wide_last} = swz_wide;
+`else
+    assign req_is_wide = 1'b0;
+    assign wide_first  = 1'b1;
+    assign wide_last   = 1'b1;
+    assign req_tmask   = execute_if.data.header.tmask;
+    `UNUSED_VAR ({req_is_wide, wide_first, wide_last})
+`endif
 
     // Pair atomic: one thread per request, lowest pending lane first.
     wire [NUM_LANES-1:0] pair_pending;
@@ -555,7 +706,8 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     // retires through the no-response path without a memory request
     wire req_bypass = req_skip || req_is_pair_cmp || req_fault || hi_retire;
     wire no_rsp_buf_enable = (mem_req_rw && ~execute_if.data.header.wb) || req_bypass;
-    // a pair atomic holds the packet until its last thread's request
+    // a pair atomic holds the packet until its last thread's request; a wide
+    // load's pass entry leaves with its request
     wire req_done = ~req_is_pair || pair_last;
 
     assign mem_req_valid = execute_if.valid
@@ -581,7 +733,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     // on its own lane.
     assign mem_req_mask = req_is_pair  ? pair_lanes
                         : req_is_fence ? {NUM_LANES{1'b1}}
-                                       : execute_if.data.header.tmask;
+                                       : req_tmask;
 
 `ifdef VX_CFG_EXT_AMO64_ENABLE
     always @(posedge clk) begin
@@ -598,8 +750,8 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 `endif
 
     // a pair atomic's requests carry one packet's sop/eop between them
-    wire req_sop = execute_if.data.header.sop && (~req_is_pair || pair_first);
-    wire req_eop = execute_if.data.header.eop && req_done;
+    wire req_sop = execute_if.data.header.sop && (~req_is_pair || pair_first) && (~req_is_wide || wide_first);
+    wire req_eop = execute_if.data.header.eop && req_done && wide_last;
 `ifdef VX_CFG_EXT_A_ENABLE
     // AMO MemReq.rw is unconditionally 0: a missing line under SC must
     // miss-and-return-failure, not write-and-succeed.
@@ -628,39 +780,6 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end
 
     // byte enable formatting
-`ifdef LSU_WIDE_ENABLE
-    `STATIC_ASSERT (`VX_CFG_XLEN == 64, ("wide LSU lanes need XLEN 64"))
-    // An access is formatted in the lane's low half, the word it addresses, as
-    // with one-word lanes; a wide load's pair takes that whole word and its
-    // quad the next word too, in the high half.
-    wire [WB_GRP_BITS-1:0] req_grp = bytesel_grp(execute_if.data.header.bytesel);
-    wire [2:0] req_wsize = (req_grp != 0) ? (3'd2 + 3'(req_grp)) : 3'(inst_lsu_wsize(execute_if.data.op_type));
-    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_byteen_w
-        reg [LSU_MEM_WORD_SIZE-1:0] word_byteen;
-        always @(*) begin
-            word_byteen = '0;
-            case (inst_lsu_wsize(execute_if.data.op_type))
-                0: begin // 8-bit
-                    word_byteen[req_align[i]] = 1'b1;
-                end
-                1: begin // 16 bit
-                    word_byteen[{req_align[i][REQ_ASHIFT-1:1], 1'b0}] = 1'b1;
-                    word_byteen[{req_align[i][REQ_ASHIFT-1:1], 1'b1}] = 1'b1;
-                end
-                2: begin // 32 bit
-                    word_byteen[{req_align[i][REQ_ASHIFT-1:2], 2'b00}] = 1'b1;
-                    word_byteen[{req_align[i][REQ_ASHIFT-1:2], 2'b01}] = 1'b1;
-                    word_byteen[{req_align[i][REQ_ASHIFT-1:2], 2'b10}] = 1'b1;
-                    word_byteen[{req_align[i][REQ_ASHIFT-1:2], 2'b11}] = 1'b1;
-                end
-                // 3: 64 bit
-                default : word_byteen = {LSU_MEM_WORD_SIZE{1'b1}};
-            endcase
-        end
-        assign mem_req_byteen[i] = {{LSU_MEM_WORD_SIZE{req_grp == 2}},
-                                    ((req_grp != 0) ? {LSU_MEM_WORD_SIZE{1'b1}} : word_byteen)};
-    end
-`else
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_byteen_w
         reg [LSU_WORD_SIZE-1:0] mem_req_byteen_w;
         always @(*) begin
@@ -687,30 +806,13 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         end
         assign mem_req_byteen[i] = mem_req_byteen_w;
     end
-`endif
 
     // memory misalignment not supported! (a misaligned atomic traps instead)
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_missalign
         wire lsu_req_fire = execute_if.valid && execute_if.ready;
-    `ifdef LSU_WIDE_ENABLE
-        `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || req_fault || req_is_pair_cmp || req_is_pair_hi || (full_addr[i] % (1 << req_wsize)) == 0),
-            ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
-                $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), full_addr[i], req_wsize, execute_if.data.header.uuid))
-    `ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
-        // The stack window interleaves the threads' stacks word by word, so a
-        // quad there would take its second word from another thread's stack:
-        // quads address global or local memory.
-        `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || (req_grp != 2)
-                      || (`VX_CFG_NUM_THREADS == 1)
-                      || ~((lin_addr[i] >= STACK_WINDOW_BOTTOM) && (lin_addr[i] < STACK_WINDOW_TOP))),
-            ("%t: quad access in the stack window, which interleaves the threads' stacks word by word, wid=%0d, PC=0x%0h, addr=0x%0h (#%0d)",
-                $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), lin_addr[i], execute_if.data.header.uuid))
-    `endif
-    `else
-        `RUNTIME_ASSERT((~lsu_req_fire || ~execute_if.data.header.tmask[i] || req_is_fence || req_fault || req_is_pair_cmp || req_is_pair_hi || (full_addr[i] % (1 << inst_lsu_wsize(execute_if.data.op_type))) == 0),
+        `RUNTIME_ASSERT((~lsu_req_fire || ~req_tmask[i] || req_is_fence || req_fault || req_is_pair_cmp || req_is_pair_hi || (full_addr[i] % (1 << inst_lsu_wsize(execute_if.data.op_type))) == 0),
             ("%t: misaligned memory access, wid=%0d, PC=0x%0h, addr=0x%0h, wsize=%0d! (#%0d)",
                 $time, execute_if.data.header.wid, to_fullPC(execute_if.data.header.PC), full_addr[i], inst_lsu_wsize(execute_if.data.op_type), execute_if.data.header.uuid))
-    `endif
     `ifdef VX_CFG_EXT_AMO64_ENABLE
     `ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
         // The stack window interleaves the threads' stacks word by word, so a
@@ -726,26 +828,6 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end
 
     // store data formatting
-`ifdef LSU_WIDE_ENABLE
-    // a store writes within its word (wide stores are uops): the low half
-    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_data
-        reg [`VX_CFG_XLEN-1:0] word_data;
-        always @(*) begin
-            word_data = execute_if.data.rs2_data[i];
-            case (req_align[i])
-                1: word_data[`VX_CFG_XLEN-1:8]  = execute_if.data.rs2_data[i][`VX_CFG_XLEN-9:0];
-                2: word_data[`VX_CFG_XLEN-1:16] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-17:0];
-                3: word_data[`VX_CFG_XLEN-1:24] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-25:0];
-                4: word_data[`VX_CFG_XLEN-1:32] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-33:0];
-                5: word_data[`VX_CFG_XLEN-1:40] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-41:0];
-                6: word_data[`VX_CFG_XLEN-1:48] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-49:0];
-                7: word_data[`VX_CFG_XLEN-1:56] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-57:0];
-                default:;
-            endcase
-            mem_req_data[i] = (LSU_WORD_SIZE*8)'(word_data);
-        end
-    end
-`else
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_data
         always @(*) begin
             mem_req_data[i] = execute_if.data.rs2_data[i];
@@ -772,13 +854,23 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
             end
         end
     end
-`endif
 
     // multi-packet load responses could return out-of-order.
     // we should track and flag SOP and EOP responses.
     // A pair atomic sends one request per thread, so it needs the tracking
     // even for a single packet, and its count spans every thread.
+    // A wide load sends one request per pass, so it needs the tracking too,
+    // its count spanning every pass of every packet.
+`ifdef LSU_WIDE_ENABLE
+    localparam WIDE_CTR_BITS = `CLOG2((`VX_CFG_NUM_THREADS / NUM_LANES) * WSLOTS + 1);
 `ifdef VX_CFG_EXT_AMO64_ENABLE
+    localparam PKT_TRACK    = 1;
+    localparam PKT_CTR_BITS = `MAX(`CLOG2(`VX_CFG_NUM_THREADS + 1), WIDE_CTR_BITS);
+`else
+    localparam PKT_TRACK    = 1;
+    localparam PKT_CTR_BITS = `MAX(PID_BITS + 1, WIDE_CTR_BITS);
+`endif
+`elsif VX_CFG_EXT_AMO64_ENABLE
     localparam PKT_TRACK    = 1;
     localparam PKT_CTR_BITS = `CLOG2(`VX_CFG_NUM_THREADS + 1);
 `else
@@ -788,7 +880,12 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 
     if (PKT_TRACK) begin : g_pid
         wire [`VX_CFG_LSU_PENDING_SIZE-1:0][PKT_CTR_BITS-1:0] pkt_ctr;
-        wire [`VX_CFG_LSU_PENDING_SIZE-1:0] pkt_sop, pkt_eop;
+        wire [`VX_CFG_LSU_PENDING_SIZE-1:0] pkt_sop;
+    `ifdef LSU_WIDE_ENABLE
+        wire [`VX_CFG_LSU_PENDING_SIZE-1:0] pkt_fin;
+    `else
+        wire [`VX_CFG_LSU_PENDING_SIZE-1:0] pkt_eop;
+    `endif
 
         wire mem_req_rd_fire     = mem_req_fire && ~mem_req_rw;
         wire mem_req_rd_sop_fire = mem_req_rd_fire && req_sop;
@@ -849,12 +946,31 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
             end
             assign pkt_ctr[k] = ctr_r;
             assign pkt_sop[k] = sop_r;
+        `ifndef LSU_WIDE_ENABLE
             assign pkt_eop[k] = eop_r;
+        `else
+            // Whether the slot's packet ends with its next eop response: its
+            // eop request is sent and one response is left. A register that
+            // follows eop_r and ctr_r, so the release reads one bit of the
+            // slot instead of comparing its counter.
+            wire eop_clr = dec && eop_r && (ctr_r == PKT_CTR_BITS'(1));
+            wire eop_n = ~eop_clr && (eop_r || (mem_req_rd_eop_fire && is_w));
+            wire [PKT_CTR_BITS-1:0] ctr_n = ctr_r + PKT_CTR_BITS'(inc && ~dec) - PKT_CTR_BITS'(dec && ~inc);
+            reg fin_r;
+            always @(posedge clk) begin
+                fin_r <= ~reset && eop_n && (ctr_n == PKT_CTR_BITS'(1));
+            end
+            assign pkt_fin[k] = fin_r;
+        `endif
         end
 
         assign mem_rsp_sop_pkt = pkt_sop[pkt_raddr];
         assign pkt_open = (pkt_ctr[pkt_waddr] != 0);
+    `ifdef LSU_WIDE_ENABLE
+        assign mem_rsp_eop_pkt = mem_rsp_eop && pkt_fin[pkt_raddr];
+    `else
         assign mem_rsp_eop_pkt = mem_rsp_eop && pkt_eop[pkt_raddr] && (pkt_ctr[pkt_raddr] == 1);
+    `endif
         `RUNTIME_ASSERT(~(mem_req_rd_fire && full), ("allocator full!"))
         `RUNTIME_ASSERT(~(mem_req_rd_sop_fire && pkt_ctr[pkt_waddr] != 0), ("oops! broken sop request!"))
         // pkt_ctr is guarded against a same-cycle same-slot request/response
@@ -882,9 +998,38 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         assign mem_req_attr_out[i] = pair_lanes[i] ? pair_attr[i / 2] : mem_req_attr[i];
     end
 
+    // A wide load's pass carries, in its result's packet id and phase, the
+    // part of a phase it fills: pass j of packet p is part p * S + j of the
+    // SIMD slice, of NUM_PACKETS parts to a phase.
+    header_t req_hdr;
+`ifdef LSU_WIDE_ENABLE
+    localparam PART_W = LPID_W + WSEL_BITS;
+    wire [LPID_W-1:0] req_lpid;
+    if (LPID_BITS != 0) begin : g_req_lpid
+        assign req_lpid = execute_if.data.header.pid[LPID_W-1:0];
+    end else begin : g_req_no_lpid
+        assign req_lpid = '0;
+    end
+    // {packet, pass}: the pass in log2(S) bits
+    wire [PART_W-1:0] req_part = (req_cnt == WB_CNT_BITS'(2))
+        ? ((PART_W'(req_lpid) << `CLOG2(16 / XLENB)) | PART_W'(wide_pass))
+        : ((PART_W'(req_lpid) << `CLOG2(8 / XLENB))  | PART_W'(wide_pass));
+    always @(*) begin
+        req_hdr = execute_if.data.header;
+        if (req_is_wide) begin
+            if (LPID_BITS != 0) begin
+                req_hdr.pid[LPID_W-1:0] = req_part[LPID_W-1:0];
+            end
+            req_hdr.bytesel[2 * XLENB_W + WB_CNT_BITS +: WB_PHASE_BITS] = WB_PHASE_BITS'(req_part >> LPID_BITS);
+        end
+    end
+`else
+    assign req_hdr = execute_if.data.header;
+`endif
+
     // pack memory request tag
     assign mem_req_tag = {
-        execute_if.data.header,
+        req_hdr,
         execute_if.data.op_type,
         req_align_tag,
         pkt_waddr,
@@ -1057,10 +1202,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 `endif
 
     for (genvar i = 0; i < NUM_LANES; i++) begin : g_rsp_data
-    `ifdef LSU_WIDE_ENABLE
-        wire [63:0] rsp_data64 = mem_rsp_data[i][63:0];
-        wire [31:0] rsp_data32 = (rsp_align[i][2] ? rsp_data64[63:32] : rsp_data64[31:0]);
-    `elsif VX_CFG_XLEN_64
+    `ifdef VX_CFG_XLEN_64
         wire [63:0] rsp_data64 = mem_rsp_data[i];
         wire [31:0] rsp_data32 = (rsp_align[i][2] ? mem_rsp_data[i][63:32] : mem_rsp_data[i][31:0]);
     `else
@@ -1091,34 +1233,21 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         end
     end
 
-    // A wide load's words go to their registers unformatted; the register
-    // file NaN-boxes each.
-    wire [NUM_LANES-1:0][LSU_RESULT_DATAW-1:0] rsp_result;
-`ifdef LSU_WIDE_ENABLE
-    wire [WB_GRP_BITS-1:0] rsp_grp = bytesel_grp(rsp_hdr.bytesel);
-    for (genvar i = 0; i < NUM_LANES; i++) begin : g_rsp_result
-        assign rsp_result[i] = (rsp_grp == 2) ? mem_rsp_data[i]
-                             : {64'(0), ((rsp_grp != 0) ? mem_rsp_data[i][63:0] : rsp_data[i])};
-    end
-`else
-    assign rsp_result = rsp_data;
-`endif
-
     // result
 
     header_t rsp_hdr2;
-    reg [NUM_LANES-1:0][LSU_RESULT_DATAW-1:0] rsp_result2;
+    reg [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] rsp_data2;
     wire [RV_REGS_BITS-1:0] rsp_rd_idx = get_reg_idx(rsp_hdr.rd);
     always @(*) begin
         rsp_hdr2 = rsp_hdr;
         rsp_hdr2.tmask = mem_rsp_mask;
         rsp_hdr2.sop = mem_rsp_sop_pkt;
         rsp_hdr2.eop = mem_rsp_eop_pkt && ~rsp_defer;
-        rsp_result2 = rsp_result;
+        rsp_data2 = rsp_data;
         if (rsp_is_pair) begin
             rsp_hdr2.tmask = NUM_LANES'(1) << rsp_pair_sel;
-            rsp_result2[rsp_pair_sel] = LSU_RESULT_DATAW'(rsp_hi ? `VX_CFG_XLEN'(mem_rsp_data[rsp_pair_lo + 1])
-                                                                 : `VX_CFG_XLEN'(mem_rsp_data[rsp_pair_lo]));
+            rsp_data2[rsp_pair_sel] = rsp_hi ? `VX_CFG_XLEN'(mem_rsp_data[rsp_pair_lo + 1])
+                                              : `VX_CFG_XLEN'(mem_rsp_data[rsp_pair_lo]);
             if (rsp_hi && (rsp_rd_idx != 0)) begin
                 rsp_hdr2.rd = make_reg_num(REG_TYPE_I, rsp_rd_idx | RV_REGS_BITS'(1));
             end
@@ -1133,7 +1262,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .reset     (reset),
         .valid_in  (mem_rsp_valid),
         .ready_in  (rsp_buf_ready),
-        .data_in   ({rsp_hdr2, rsp_result2}),
+        .data_in   ({rsp_hdr2, rsp_data2}),
         .data_out  (result_rsp_if.data),
         .valid_out (result_rsp_if.valid),
         .ready_out (result_rsp_if.ready)
@@ -1218,7 +1347,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire reset_negedge;
     `NEG_EDGE (reset_negedge, reset);
     `SCOPE_TAP_EX (0, 3, 4, 2, (
-            1 + NUM_LANES * (`VX_CFG_XLEN + LSU_WORD_SIZE + LSU_WORD_SIZE * 8) + UUID_WIDTH + NUM_LANES * `VX_CFG_XLEN + UUID_WIDTH
+            1 + NUM_LANES * (`VX_CFG_XLEN + LSU_WORD_SIZE + LSU_WORD_SIZE * 8) + UUID_WIDTH + NUM_LANES * LSU_WORD_SIZE * 8 + UUID_WIDTH
         ), {
             mem_req_valid,
             mem_req_ready,

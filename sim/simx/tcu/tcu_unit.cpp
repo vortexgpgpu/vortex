@@ -943,7 +943,9 @@ public:
                 << std::dec << ", sparse=" << r.is_sparse << ", step_k=" << r.step_k
                 << ", step_n=" << r.step_n << ", row=0x" << std::hex << key.row
                 << std::dec << ", wid=" << r.wid);
-          tbuf->fill_b(this->b_refill(r));
+          // A dense K-major block keeps its row reads in flight together.
+          bool b_pipelined = (lmem_desc_[r.wid][1].ldm != 0) && !r.is_sparse;
+          tbuf->fill_b(this->b_refill(r), b_pipelined ? cfg::tcN : 1);
         }
       }
     }
@@ -1043,8 +1045,9 @@ public:
   }
 
   // LMEM reads that refill the B buffer for `req`: one bank row for a
-  // block-major row (two when a sparse block spans two rows) and one per
-  // N-row of the block in K-major layout.
+  // block-major row (two when a sparse block spans two rows); in K-major
+  // layout one per N-row of a sparse block and one per bank row the N-rows
+  // of a dense block span (consecutive rows sharing a bank row read at once).
   std::vector<TcuTbuf::LmemRead> b_refill(const tbuf_req_t& req) {
     const auto& sd_b = lmem_desc_[req.wid][1];
     uint32_t e_bits  = elem_bits(req.fmt_s);
@@ -1079,6 +1082,25 @@ public:
 
     uint32_t num_reads = kmajor ? cfg::tcN
                        : (req.is_sparse && kBSparseTwoFetch) ? 2 : 1;
+    if (kmajor && !req.is_sparse) {
+      // A row joins the current read when all its k_words lie in that read's
+      // bank row; otherwise it starts the next read.
+      constexpr uint64_t kBankRowBytes = uint64_t(kBankRowWords) * 4;
+      uint32_t k_elem = req.step_k * k_words * ratio;
+      uint64_t read_row = ~uint64_t(0);
+      num_reads = 0;
+      for (uint32_t j = 0; j < cfg::tcN; ++j) {
+        uint64_t off = elem_offset(sd_b, k_elem, req.step_n * cfg::tcN + j, e_bits, xtile_n,
+                                   true, false, false);
+        uint64_t first = sd_b.base + off * e_bits / 8;
+        uint64_t row = first / kBankRowBytes;
+        uint64_t last_row = (first + k_words * 4 - 1) / kBankRowBytes;
+        if (row != read_row || last_row != read_row) {
+          ++num_reads;
+          read_row = row;
+        }
+      }
+    }
     return split_reads(std::move(lines), num_reads);
   }
 

@@ -43,7 +43,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     input wire [NUM_REGS_BITS-1:0] wb_rd,
 `ifdef LSU_WIDE_ENABLE
     // log2 of the registers a wide load writes from wb_rd
-    input wire [WB_GRP_BITS-1:0] wb_grp,
+    input wire [WB_CNT_BITS-1:0] wb_grp,
 `endif
     // wb_rd decoded, shared by every warp's table
     input wire [NUM_REGS-1:0] wb_rd_onehot,
@@ -116,7 +116,7 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
 `ifdef LSU_WIDE_ENABLE
     // A wide load names rd and the registers after it in its aligned group:
     // a register is in a group when it matches rd above the group's low bits.
-    function automatic logic [1:0] grp_low(input logic [WB_GRP_BITS-1:0] grp);
+    function automatic logic [1:0] grp_low(input logic [WB_CNT_BITS-1:0] grp);
         return (grp == 2) ? 2'b11 : ((grp == 1) ? 2'b01 : 2'b00);
     endfunction
     wire [1:0] ibf_grp_low = grp_low(bytesel_grp(ibf_data.bytesel));

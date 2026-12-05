@@ -22,6 +22,8 @@
 #include "instr.h"
 #include "VX_config.h"
 
+#include <unordered_map>
+
 // The TCU metadata SRAM is present when the tensor core is and any
 // metadata-consuming mode (MX or sparse) is enabled. Internal derived macro —
 // not a VX_CFG_* knob; same derivation as tcu_unit.h.
@@ -153,6 +155,10 @@ private:
 		uint64_t data;
 		uint64_t amo_cmp;
 		uint32_t tid;
+#ifdef LSU_WIDE_ENABLE
+    // a wide load's slot within its thread's words
+    uint32_t slot;
+#endif
 	};
 
 	// A register-pair atomic in flight. A warp's pair uops reach its block in
@@ -197,6 +203,13 @@ private:
 		pair_state_t* pair     = nullptr;
 		// A fence's flush token: its response only releases the fence.
 		bool        is_flush   = false;
+#ifdef LSU_WIDE_ENABLE
+    // A wide load's pass: the packet id and the phase its result carries
+    // to the lane gather.
+    bool is_wide = false;
+    int beat_pid = -1;
+    uint32_t beat_phase = 0;
+#endif
 	};
 
 	static constexpr uint32_t kNoTrack = -1u;
@@ -260,6 +273,40 @@ private:
     // response stays at the head of the stream between them.
     bool rsp_hi_phase = false;
     pair_state_t *rsp_pair = nullptr;
+#ifdef LSU_WIDE_ENABLE
+    // A wide load's packet in flight: its passes' requests not yet answered
+    // in full, and whether its last pass has issued. It retires with the
+    // last of them.
+    struct wide_track_t {
+      uint32_t outstanding = 0;
+      bool last_issued = false;
+    };
+    std::unordered_map<instr_trace_t *, wide_track_t> wide_tracks;
+    // The scheduler's request queue takes one request a cycle: a wide load's
+    // pass enters it on its own, a cycle after the request before it (an
+    // empty pass takes that cycle too, a packet's first pass follows the
+    // previous packet's last), once the request LSU_QUEUE_IN_SIZE ahead of
+    // it has left the queue. VX_CSR_MPM_LOAD_LT counts its lanes from then.
+    uint64_t pass_enter = 0;
+    std::deque<uint64_t> issue_cycles;
+
+    uint64_t next_pass_enter(uint64_t entered, bool empty) {
+      uint64_t e = std::max<uint64_t>(entered, pass_enter + 1);
+      if (!empty && issue_cycles.size() == VX_CFG_LSU_QUEUE_IN_SIZE) {
+        e = std::max<uint64_t>(e, issue_cycles.front() + 1);
+      }
+      assert(e < SimPlatform::instance().cycles());
+      pass_enter = e;
+      return e;
+    }
+
+    void note_issue() {
+      issue_cycles.push_back(SimPlatform::instance().cycles());
+      if (issue_cycles.size() > VX_CFG_LSU_QUEUE_IN_SIZE) {
+        issue_cycles.pop_front();
+      }
+    }
+#endif
     // the pair state of the trace at the head of req_queue
     pair_state_t *head_pair = nullptr;
     instr_trace_t *rsp_hi_beat = nullptr;
@@ -300,6 +347,11 @@ private:
       this->head_pair = nullptr;
       this->rsp_tracks.clear();
       this->open_track = kNoTrack;
+#ifdef LSU_WIDE_ENABLE
+      this->wide_tracks.clear();
+      this->pass_enter = 0;
+      this->issue_cycles.clear();
+#endif
     }
   };
 

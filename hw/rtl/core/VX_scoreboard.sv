@@ -98,7 +98,8 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
 
 `ifdef LSU_WIDE_ENABLE
     // a wide load releases its whole register group
-    wire [3:0] wb_rd_grp = (writeback_if.data.grp == 2) ? 4'hf : ((writeback_if.data.grp == 1) ? 4'h3 : 4'h1);
+    wire [WB_CNT_BITS-1:0] wb_cnt = writeback_if.data.grp[WB_CNT_BITS-1:0];
+    wire [3:0] wb_rd_grp = (wb_cnt == 2) ? 4'hf : ((wb_cnt == 1) ? 4'h3 : 4'h1);
     wire [NUM_REGS-1:0] wb_rd_onehot = NUM_REGS'(wb_rd_grp) << writeback_if.data.rd;
 `else
     wire [NUM_REGS-1:0] wb_rd_onehot = NUM_REGS'(1) << writeback_if.data.rd;
@@ -123,7 +124,7 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
             .wb_wb          (writeback_if.data.wb),
             .wb_rd          (writeback_if.data.rd),
         `ifdef LSU_WIDE_ENABLE
-            .wb_grp         (writeback_if.data.grp),
+            .wb_grp         (wb_cnt),
         `endif
             .wb_rd_onehot   (wb_rd_onehot),
             .wb_wr_xregs    (writeback_if.data.wr_xregs),
