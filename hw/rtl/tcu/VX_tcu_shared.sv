@@ -47,7 +47,9 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
     tcu_turn_t                     turn;
+`ifdef VX_CFG_TCU_STREAM_ENABLE
     tcu_prefetch_t [BLOCK_SIZE-1:0] prefetch;
+`endif
 
     VX_tcu_turn #(
         .INSTANCE_ID (`SFORMATF(("%s-turn", INSTANCE_ID))),
@@ -57,8 +59,10 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .reset    (reset),
         .exec_if  (exec_if),
         .tbuf_ready (tbuf_ready_eff),
-        .turn     (turn),
-        .prefetch (prefetch)
+        .turn     (turn)
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
+      , .prefetch (prefetch)
+    `endif
     );
 `endif
 
@@ -79,7 +83,7 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .tcu_perf       (tcu_perf),
     `endif
         .exec_if        (exec_if),
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
         .prefetch       (prefetch),
     `endif
         .tcu_lmem_if    (tcu_lmem_if),

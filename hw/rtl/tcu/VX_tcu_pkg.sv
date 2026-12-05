@@ -552,18 +552,16 @@ package VX_tcu_pkg;
         logic [TCU_ASYNC_WGS-1:0]          rd_done;  // the warpgroup's oldest unread group is read at every block
     } tcu_turn_t;
 
-    // A block's tile-buffer prefetch for the warp of the turn's warpgroup,
-    // from its WG_ARRIVE descriptors.
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    // A block's streaming tile-buffer prefetch for the warp of the turn's
+    // warpgroup, from its WG_ARRIVE descriptors.
     typedef struct packed {
-        logic                   valid;
-        logic [NW_WIDTH-1:0]    wid;
-        logic [NCTA_WIDTH-1:0]  cta_id;
-        logic [31:0]            desc_a;
-        logic [31:0]            desc_b;
-    `ifdef VX_CFG_TCU_STREAM_ENABLE
+        logic                       valid;
+        logic [31:0]                desc_a;
+        logic [31:0]                desc_b;
         logic [TCU_STREAM_TE_W-1:0] te;     // the turn's epoch: grants so far
-    `endif
     } tcu_prefetch_t;
+`endif
 `endif
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE

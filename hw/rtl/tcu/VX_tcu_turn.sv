@@ -20,8 +20,8 @@
 //
 // Turn: a warpgroup whose warps have all accepted their WG_ARRIVE at their
 // blocks is granted the turn, round-robin. The grant releases its warps
-// (VX_tcu_ctl) and starts the tile buffers' fetch of the batch's first A and B
-// tiles from the WG_ARRIVE descriptors. The turn ends once every block has
+// (VX_tcu_ctl) and, with streaming tile buffers, starts their fetch of the
+// batch's first A and B tiles from the WG_ARRIVE descriptors. The turn ends once every block has
 // accepted the first uop of the turn's commit WGMMA, or a WG_COMMIT of the
 // turn's warp: that WGMMA's uops are locked in its slot, so every block sees
 // all of the turn's uops before any uop of the next turn.
@@ -49,8 +49,10 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // a WGMMA uop is taken with its block's tile-buffer ready (VX_tcu_wgmma)
     input wire [BLOCK_SIZE-1:0]         tbuf_ready,
 
-    output tcu_turn_t                   turn,
-    output tcu_prefetch_t [BLOCK_SIZE-1:0] prefetch
+    output tcu_turn_t                   turn
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+  , output tcu_prefetch_t [BLOCK_SIZE-1:0] prefetch
+`endif
 );
     `UNUSED_SPARAM (INSTANCE_ID)
     `STATIC_ASSERT (BLOCK_SIZE == `VX_CFG_ISSUE_WIDTH, ("a TCU block per issue slice"))
@@ -68,8 +70,10 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0]                  turn_end_b; // the turn's batch is all here
     wire [BLOCK_SIZE-1:0]                  first_b;    // first uop of an async WGMMA
     wire [BLOCK_SIZE-1:0]                  sync_mma_b; // a WMMA or sync WGMMA uop
+`ifdef VX_CFG_TCU_STREAM_ENABLE
     wire [BLOCK_SIZE-1:0][31:0]            desc_a_b;
     wire [BLOCK_SIZE-1:0][31:0]            desc_b_b;
+`endif
     wire [BLOCK_SIZE-1:0][NCTA_WIDTH-1:0]  cta_b;
 
     reg                   turn_valid_r;
@@ -87,8 +91,10 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                       `endif
                        ;
         assign fire_b[b]     = exec_if[b].valid && exec_if[b].ready && (~is_wgmma || tbuf_ready[b]);
+    `ifdef VX_CFG_TCU_STREAM_ENABLE
         assign desc_a_b[b]   = exec_if[b].data.rs1_data[0][31:0];
         assign desc_b_b[b]   = exec_if[b].data.rs2_data[0][31:0];
+    `endif
         assign cta_b[b]      = exec_if[b].data.header.cta_id;
         assign wg_b[b]       = wid_to_wis(exec_if[b].data.header.wid);
         assign arrive_b[b]   = fire_b[b] && (op == INST_OP_BITS'(INST_TCU_WG_ARRIVE));
@@ -109,8 +115,10 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Arrivals: per warpgroup, a bit per block and the batch's descriptors.
     // -----------------------------------------------------------------------
     reg [G-1:0][BLOCK_SIZE-1:0]        arrived_r;
+`ifdef VX_CFG_TCU_STREAM_ENABLE
     reg [G-1:0][BLOCK_SIZE-1:0][31:0]  desc_a_r;
     reg [G-1:0][31:0]                  desc_b_r;
+`endif
     reg [G-1:0][NCTA_WIDTH-1:0]        cta_r;
 
     wire [G-1:0] full_arrived;
@@ -175,16 +183,19 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         grant_wg_r <= grant_idx;
         for (int b = 0; b < BLOCK_SIZE; ++b) begin
             if (arrive_b[b]) begin
+            `ifdef VX_CFG_TCU_STREAM_ENABLE
                 desc_a_r[wg_b[b]][b] <= desc_a_b[b];
                 desc_b_r[wg_b[b]]    <= desc_b_b[b];
+            `endif
                 cta_r[wg_b[b]]       <= cta_b[b];
             end
         end
     end
 
+`ifdef VX_CFG_TCU_STREAM_ENABLE
     // -----------------------------------------------------------------------
-    // Prefetch: each block fetches the turn's first tiles until it takes the
-    // turn's first async uop.
+    // Prefetch: each block's streaming tile buffers fetch the turn's first
+    // tiles until the block takes the turn's first async uop.
     // -----------------------------------------------------------------------
     reg [BLOCK_SIZE-1:0] pf_valid_r;
     always @(posedge clk) begin
@@ -200,7 +211,6 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             end
         end
     end
-`ifdef VX_CFG_TCU_STREAM_ENABLE
     // The turn epoch of the streaming tile buffers: grants so far.
     reg [TCU_STREAM_TE_W-1:0] te_r;
     always @(posedge clk) begin
@@ -210,17 +220,13 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             te_r <= te_r + TCU_STREAM_TE_W'(1);
         end
     end
-`endif
     for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_pf
-    `ifdef VX_CFG_TCU_STREAM_ENABLE
         assign prefetch[b].te     = te_r;
-    `endif
         assign prefetch[b].valid  = pf_valid_r[b];
-        assign prefetch[b].wid    = wis_to_wid(turn_wg_r, ISSUE_ISW_W'(b));
-        assign prefetch[b].cta_id = cta_r[turn_wg_r];
         assign prefetch[b].desc_a = desc_a_r[turn_wg_r][b];
         assign prefetch[b].desc_b = desc_b_r[turn_wg_r];
     end
+`endif
 
     // -----------------------------------------------------------------------
     // Groups read at every block: per warpgroup and block, the closes the

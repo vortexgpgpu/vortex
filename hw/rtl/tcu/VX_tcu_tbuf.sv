@@ -391,7 +391,6 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign tg_desc_a[b] = guess ? (desc_a_r + stride_a_r) : prefetch[b].desc_a;
         assign tg_desc_b[b] = guess ? (desc_b_r + stride_b_r) : prefetch[b].desc_b;
         assign tg_cdn[b]    = cdn_r;
-        `UNUSED_VAR ({prefetch[b].wid, prefetch[b].cta_id})
     end
 
 `ifdef PERF_ENABLE

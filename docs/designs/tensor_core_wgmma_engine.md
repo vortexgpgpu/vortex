@@ -544,14 +544,15 @@ input. A warpgroup (the warps with the same `wid_to_wis`, one per block) whose
 warps have all had their `WG_ARRIVE` accepted is granted the turn,
 round-robin over the fully arrived warpgroups. The warps of a warpgroup run
 one CTA (the `cta_id` they carry at `WG_ARRIVE`, asserted).
-The grant releases the four warps and starts each block's tile-buffer fetch of
-the batch's first A and B tiles from the `WG_ARRIVE` descriptors; a block stops
-prefetching when it accepts the turn's first async uop. The turn ends once
-every block has accepted the first uop of the turn's commit WGMMA (or a
-`WG_COMMIT` of the turn's warpgroup). Its uops are locked in their slot, so each
-block sees all of a turn's uops before any uop of the next. The A buffer keys a
-resident stripe on its descriptor and the K-major B buffer on its B descriptor,
-so a prefetch for one warpgroup is never consumed by another.
+The grant releases the four warps and, with the streaming buffers (§6.7),
+starts each block's fetch of the batch's first A and B tiles from the
+`WG_ARRIVE` descriptors; a block stops prefetching when it accepts the turn's
+first async uop. The turn ends once every block has accepted the first uop of
+the turn's commit WGMMA (or a `WG_COMMIT` of the turn's warpgroup). Its uops are
+locked in their slot, so each block sees all of a turn's uops before any uop of
+the next. The A buffer keys a resident stripe on its descriptor and the K-major
+B buffer on its B descriptor, so a stripe fetched for one warpgroup is never
+consumed by another.
 
 **Gang fire** (`VX_tcu_wgmma`). The blocks take the turn's async compute
 uops together or not at all: a block presenting one holds it until every block
@@ -855,8 +856,7 @@ Test definitions are in [`ci/testcases/`](../../ci/testcases/).
 ## 13. Not implemented
 
 - **Async WGMMA prefetch** without `VX_CFG_TCU_STREAM_ENABLE`. The buffers
-  of §6.2–§6.3 prefetch only a batch's first tiles (from `WG_ARRIVE`); later
-  WGMMAs of a batch fetch theirs when their first micro-op arrives. The
+  of §6.2–§6.3 fetch a WGMMA's tiles when its first micro-op arrives. The
   streaming buffers (§6.7) serve only swizzled slabs with a 128-byte stride.
 
 - **Retiring the block-major B path.** Both layouts are implemented in the

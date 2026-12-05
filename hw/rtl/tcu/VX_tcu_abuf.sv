@@ -159,8 +159,8 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // on later compute uops so the next WGMMA always triggers a fresh fetch.
     reg refetched_for_first_compute_r;
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // The descriptor the slot was fetched for: an async turn's prefetch may
-    // fill the slot for a descriptor its first WGMMA does not use.
+    // The descriptor the slot was fetched for: a hit also needs the
+    // request's descriptor.
     logic [31:0] slot_key_r;
     wire key_match = (slot_key_r == req_desc_a[31:0]);
 `else

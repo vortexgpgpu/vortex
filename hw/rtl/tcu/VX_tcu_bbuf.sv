@@ -279,8 +279,8 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // the slot pair. For sparse, both slots must be filled because sparse B
     // is split across the two dense candidate streams.
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // The descriptor the slot was fetched for: an async turn's prefetch may
-    // fill the slot for a descriptor its first WGMMA does not use.
+    // The descriptor the slot was fetched for: a hit also needs the
+    // request's descriptor.
     logic [31:0] slot_desc_b_key_r;
     wire kmajor_key_match = (slot_desc_b_key_r == req_desc_b[31:0]);
 `else

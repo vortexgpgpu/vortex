@@ -47,9 +47,6 @@ module VX_tcu_lockstep import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input  wire [BLOCK_SIZE-1:0]                 is_last_uop_b,
 
     // gating output
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
-    output wire [BLOCK_SIZE-1:0]                 in_expansion,
-`endif
     output wire [BLOCK_SIZE-1:0]                 cta_conflict
 );
     `UNUSED_SPARAM (INSTANCE_ID)
@@ -96,10 +93,6 @@ module VX_tcu_lockstep import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             end
         end
     end
-
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
-    assign in_expansion = in_expansion_r;
-`endif
 
     // -----------------------------------------------------------------------
     // Per-block conflict — flat combinational, no propagation chain.

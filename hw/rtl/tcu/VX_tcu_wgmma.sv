@@ -43,8 +43,8 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Observation of dispatch path (read-only; does not drive .ready).
     VX_execute_if.monitor                                                exec_if [BLOCK_SIZE],
 
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // The turn's first tiles, fetched while no block has a WGMMA.
+`ifdef VX_CFG_TCU_STREAM_ENABLE
+    // The turn's first tiles, for the streaming tile buffers.
     input tcu_prefetch_t [BLOCK_SIZE-1:0]                                prefetch,
 `endif
 
@@ -73,11 +73,6 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0]                  a_from_smem_b_w;
     wire [BLOCK_SIZE-1:0][`VX_CFG_XLEN-1:0] desc_a_b_w;
     wire [BLOCK_SIZE-1:0][`VX_CFG_XLEN-1:0] desc_b_b_w;
-
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
-    wire [BLOCK_SIZE-1:0]                  wgmma_valid_b_w;
-    wire [BLOCK_SIZE-1:0]                  in_expansion;
-`endif
 
     logic [BLOCK_SIZE-1:0][`VX_CFG_XLEN-1:0] desc_a_r;
     logic [BLOCK_SIZE-1:0][`VX_CFG_XLEN-1:0] desc_b_r;
@@ -115,9 +110,6 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign a_from_smem_b_w[bi]  = exec_if[bi].data.op_args.tcu.a_from_smem;
         assign desc_a_b_w[bi]       = exec_if[bi].data.rs1_data[0];
         assign desc_b_b_w[bi]       = exec_if[bi].data.rs2_data[0];
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
-        assign wgmma_valid_b_w[bi]  = exec_if[bi].valid && is_wgmma_op;
-    `endif
     end
 
     always_ff @(posedge clk) begin
@@ -148,9 +140,6 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .exec_fire_b    (exec_fire_b_w),
         .is_first_uop_b (is_first_uop_b_w),
         .is_last_uop_b  (is_last_uop_b_w),
-    `ifdef VX_CFG_TCU_ASYNC_ENABLE
-        .in_expansion   (in_expansion),
-    `endif
         .cta_conflict   (cta_conflict)
     );
 
@@ -222,40 +211,6 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     end
 `endif
 
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // While no block presents or is in the middle of a WGMMA, a block with a
-    // pending prefetch presents the turn's first compute uop to the tile
-    // buffers. All of them belong to the turn's warpgroup, so they share the
-    // B key; the buffers key their slots by descriptor, so a prefetch that
-    // does not match the first WGMMA is refetched. The streaming tile buffers
-    // prefetch a turn whose operands both stream themselves.
-    wire tbuf_idle = ~(|wgmma_valid_b_w) && ~(|in_expansion);
-    tcu_tbuf_req_t [BLOCK_SIZE-1:0] tbuf_req;
-    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_prefetch
-    `ifdef VX_CFG_TCU_STREAM_ENABLE
-        wire pf_legacy = !(tcu_stream_ok(prefetch[bi].desc_a) && tcu_stream_ok(prefetch[bi].desc_b));
-    `else
-        wire pf_legacy = 1'b1;
-    `endif
-        always_comb begin
-            tbuf_req[bi] = req[bi];
-            if (tbuf_idle && prefetch[bi].valid && pf_legacy) begin
-                tbuf_req[bi]              = '0;
-                tbuf_req[bi].valid        = 1'b1;
-                tbuf_req[bi].wid          = prefetch[bi].wid;
-                tbuf_req[bi].cta_id       = prefetch[bi].cta_id;
-                tbuf_req[bi].desc_a       = `VX_CFG_XLEN'(prefetch[bi].desc_a);
-                tbuf_req[bi].desc_b       = `VX_CFG_XLEN'(prefetch[bi].desc_b);
-                tbuf_req[bi].a_is_smem    = 1'b1;
-                tbuf_req[bi].is_first_uop = 1'b1;
-            end
-        end
-    end
-`else
-    tcu_tbuf_req_t [BLOCK_SIZE-1:0] tbuf_req;
-    assign tbuf_req = req;
-`endif
-
     wire [BLOCK_SIZE-1:0] tbuf_ready;
 
 `ifdef PERF_ENABLE
@@ -277,7 +232,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .tbuf_cache_hits(tbuf_cache_hits_w),
         .lmem_reads     (lmem_reads_w),
     `endif
-        .req            (tbuf_req),
+        .req            (req),
     `ifdef VX_CFG_TCU_STREAM_ENABLE
         .stream_te      (stream_te_r),
         .stream_first_fire (stream_first_fire),

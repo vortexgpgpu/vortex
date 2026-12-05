@@ -516,13 +516,14 @@ public:
     uint32_t rd_pend = 0;         // closed groups not yet read at every block
     int32_t wait_n = -1;          // parked WG_WAIT N
     bool arrived = false;         // parked WG_ARRIVE
-    uint32_t fmt_s = 2;           // last WGMMA input format, for the prefetch's layout
   };
   struct async_wg_t {
     uint32_t arrived = 0; // blocks whose warp accepted WG_ARRIVE
     uint32_t cta = 0;     // the arrived warps' CTA slot
+#ifdef VX_CFG_TCU_STREAM_ENABLE
     std::array<uint32_t, kBlocks> desc_a{};
     uint32_t desc_b = 0;
+#endif
     std::array<uint32_t, kBlocks> lead{}; // closes ahead of the slowest block
   };
 
@@ -550,7 +551,9 @@ public:
   uint32_t grant_rr_ = 0;
   int32_t grant_q_ = -1;   // granted last cycle
   uint64_t rd_done_q_ = 0; // warpgroups read at every block last cycle
+#ifdef VX_CFG_TCU_STREAM_ENABLE
   uint32_t pf_valid_ = 0;  // blocks prefetching the turn's first tiles
+#endif
 
   void async_reset() {
     aw_.fill(async_warp_t{});
@@ -561,7 +564,9 @@ public:
     grant_rr_ = 0;
     grant_q_ = -1;
     rd_done_q_ = 0;
+#ifdef VX_CFG_TCU_STREAM_ENABLE
     pf_valid_ = 0;
+#endif
     phase_.fill(0);
   }
 
@@ -601,7 +606,9 @@ public:
       if (!turn_valid_ || (wid / kBlocks) != turn_wg_ || ((turn_ended_ >> b) & 1)) {
         async_error("async WGMMA outside its warpgroup's turn", wid);
       }
+#ifdef VX_CFG_TCU_STREAM_ENABLE
       pf_valid_ &= ~(1u << b);
+#endif
       if (args.commit) {
         async_turn_end(b, wid);
       }
@@ -674,9 +681,9 @@ public:
           turn_valid_ = true;
           turn_wg_ = g;
           turn_ended_ = 0;
-          pf_valid_ = kAllBlocks;
           grant_q_ = g;
 #ifdef VX_CFG_TCU_STREAM_ENABLE
+          pf_valid_ = kAllBlocks;
           ++te_g_;
 #endif
           DT(3, simobject_->name() << " turn: grant wg=" << g);
@@ -685,7 +692,9 @@ public:
       }
     } else if (turn_ended_ == kAllBlocks) {
       turn_valid_ = false;
+#ifdef VX_CFG_TCU_STREAM_ENABLE
       pf_valid_ = 0;
+#endif
     }
   }
 #endif
@@ -976,8 +985,10 @@ public:
             }
             wg.cta = trace->cta_id;
             wg.arrived |= (1u << b);
+#ifdef VX_CFG_TCU_STREAM_ENABLE
             wg.desc_a.at(b) = trace->src_data.at(0).at(0).u32;
             wg.desc_b = trace->src_data.at(1).at(0).u32;
+#endif
             w.arrived = true;
           } break;
           }
@@ -1748,9 +1759,6 @@ public:
 
     std::array<tbuf_req_t, VX_CFG_NUM_TCU_BLOCKS> reqs;
     int32_t rep = -1;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-    bool any_wgmma = false;
-#endif
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto& input = simobject_->Inputs.at(b);
       // A uop requests its tiles for as long as it holds the block's input,
@@ -1764,9 +1772,6 @@ public:
         continue;
       }
       auto tpuArgs = std::get<IntrTcuArgs>(trace->instr_ptr->get_args());
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-      any_wgmma = true;
-#endif
       if (tpuArgs.is_setup_uop) {
         continue;
       }
@@ -1822,52 +1827,11 @@ public:
       req.desc_a = wgmma_desc_[wid][0];
       req.is_async = tpuArgs.is_async;
       req.commit = tpuArgs.commit;
-      aw_.at(wid).fmt_s = tpuArgs.fmt_s;
 #endif
       if (rep < 0) {
         rep = b;
       }
     }
-
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // While no block presents or is in the middle of a WGMMA, the blocks
-    // prefetching for the turn present its first compute uop, from the
-    // WG_ARRIVE descriptors (VX_tcu_wgmma). The turn's warps have no WGMMA in
-    // flight, so their descriptors can be decoded for it.
-    bool tbuf_idle = !any_wgmma && std::none_of(in_wgmma_.begin(), in_wgmma_.end(), [](bool v) { return v; });
-    if (tbuf_idle && pf_valid_ != 0) {
-      auto &wg = awg_.at(turn_wg_);
-      for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
-        if (!((pf_valid_ >> b) & 1)) {
-          continue;
-        }
-#ifdef VX_CFG_TCU_STREAM_ENABLE
-        // the streaming buffers prefetch a streaming turn themselves
-        if (stream_ok(wg.desc_a.at(b)) && stream_ok(wg.desc_b)) {
-          continue;
-        }
-#endif
-        uint32_t wid = turn_wg_ * kBlocks + b;
-        uint32_t fmt_s = aw_.at(wid).fmt_s;
-        wgmma_desc_[wid][0] = wg.desc_a.at(b);
-        wgmma_desc_[wid][1] = wg.desc_b;
-        this->decode_descs(wid, fmt_s, true, false);
-        auto &req = reqs.at(b);
-        req = tbuf_req_t{};
-        req.valid = true;
-        req.wid = wid;
-        req.cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
-        req.is_first_uop = true;
-        req.a_is_smem = true;
-        req.fmt_s = fmt_s;
-        req.desc_b = wg.desc_b;
-        req.desc_a = wg.desc_a.at(b);
-        if (rep < 0) {
-          rep = b;
-        }
-      }
-    }
-#endif
 
 #ifdef VX_CFG_TCU_STREAM_ENABLE
     // Async uops with streaming operands take the streaming buffers; the
