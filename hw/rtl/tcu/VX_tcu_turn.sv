@@ -226,34 +226,36 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Groups read at every block: per warpgroup and block, the closes the
     // block is ahead of the slowest block.
     // -----------------------------------------------------------------------
-    reg [G-1:0][BLOCK_SIZE-1:0][LEAD_W-1:0] lead_r;
-    reg [G-1:0]                             rd_done_r;
+    wire [G-1:0] rd_done;
     for (genvar g = 0; g < G; ++g) begin : g_lead
+        reg [BLOCK_SIZE-1:0][LEAD_W-1:0] lead_r;
+        reg                              rd_done_r;
+        assign rd_done[g] = rd_done_r;
         wire [BLOCK_SIZE-1:0] inc;
         wire [BLOCK_SIZE-1:0] pos;
         for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_b
             assign inc[b] = close_b[b] && (wg_b[b] == ISSUE_WIS_W'(g));
-            assign pos[b] = (lead_r[g][b] != '0) || inc[b];
-            `RUNTIME_ASSERT (~(inc[b] && (lead_r[g][b] == {LEAD_W{1'b1}})),
+            assign pos[b] = (lead_r[b] != '0) || inc[b];
+            `RUNTIME_ASSERT (~(inc[b] && (lead_r[b] == {LEAD_W{1'b1}})),
                 ("%t: *** %s: block %0d is too many groups ahead for warpgroup %0d", $time, INSTANCE_ID, b, g))
         end
         wire all_read = &pos;
         always @(posedge clk) begin
             if (reset) begin
-                lead_r[g]    <= '0;
-                rd_done_r[g] <= 1'b0;
+                lead_r    <= '0;
+                rd_done_r <= 1'b0;
             end else begin
                 for (int b = 0; b < BLOCK_SIZE; ++b) begin
-                    lead_r[g][b] <= lead_r[g][b] + LEAD_W'(inc[b]) - LEAD_W'(all_read);
+                    lead_r[b] <= lead_r[b] + LEAD_W'(inc[b]) - LEAD_W'(all_read);
                 end
-                rd_done_r[g] <= all_read;
+                rd_done_r <= all_read;
             end
         end
     end
 
     assign turn.grant    = grant_r;
     assign turn.grant_wg = grant_wg_r;
-    assign turn.rd_done  = rd_done_r;
+    assign turn.rd_done  = rd_done;
 
     // -----------------------------------------------------------------------
     // Order invariant checks
