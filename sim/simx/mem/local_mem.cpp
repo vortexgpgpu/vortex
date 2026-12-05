@@ -90,16 +90,16 @@ protected:
   AmoUnit   amo_unit_;
 #endif
   uint32_t  stall_cycles_;
-  Engine    engine_;
+  Engine engine_;
   struct RspReg {
-    bool     valid = false;
+    bool valid = false;
     LsuRsp   rsp;
     RspReg() : rsp(0) {}
   };
   std::vector<RspReg> rsp_regs_; // per block
-  uint32_t  arb_last_;  // the round-robin arbiter's last choice
-  bool      sel_valid_; // the block the engine takes from next cycle
-  uint32_t  sel_block_;
+  uint32_t arb_last_;            // the round-robin arbiter's last choice
+  bool sel_valid_;               // the block the engine takes from next cycle
+  uint32_t sel_block_;
   bool dma_slot_;     // a DMA request was seen the cycle before
   bool dma_rd_first_; // the shared port's round-robin choice
   mutable PerfStats perf_stats_;
@@ -473,7 +473,7 @@ public:
   }
 
   void tick() {
-    auto& e = engine_;
+    auto &e = engine_;
     uint64_t now = SimPlatform::instance().cycles();
 
     // Responses. Each block's response register goes to the block; a free
@@ -494,7 +494,7 @@ public:
       auto& r = rsp_regs_.at(e.rsp_queue.front().block);
       if (!r.valid) {
         r.valid = true;
-        r.rsp   = std::move(e.rsp_queue.front().rsp);
+        r.rsp = std::move(e.rsp_queue.front().rsp);
         e.rsp_queue.pop_front();
       }
     }
@@ -546,8 +546,7 @@ public:
   }
 
   bool busy() const {
-    bool idle = (stall_cycles_ == 0) && !dma_slot_ && !sel_valid_
-             && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
+    bool idle = (stall_cycles_ == 0) && !dma_slot_ && !sel_valid_ && engine_.s0.empty() && !engine_.s1_valid && engine_.rsp_queue.empty();
     for (auto& r : rsp_regs_) {
       idle = idle && !r.valid;
     }
