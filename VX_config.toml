@@ -33,7 +33,7 @@ VX_CFG_VM_ENABLE = false
 
 # Enables the RISC-V D extension (double-precision floating point) by setting FLEN to 64; on by default at XLEN 64.
 VX_CFG_EXT_D_ENABLE = "expr: $VX_CFG_XLEN_64"
-# Floating-point register width in bits: 64 when the D extension is built, otherwise 32.
+# Derived: floating-point register width in bits, 64 when the D extension is built, otherwise 32; set VX_CFG_EXT_D_ENABLE instead.
 VX_CFG_FLEN = "expr: 64 if $VX_CFG_EXT_D_ENABLE else 32"
 
 # Enables the RISC-V M extension: integer multiply and divide instructions.
@@ -204,7 +204,7 @@ VX_CFG_LSU_QUEUE_IN_SIZE = "expr: max(4, 2 * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_
 # provisioned for miss-latency hiding (~2 in-flight loads per warp), bounded by
 # LSU_PENDING_LIMIT.
 VX_CFG_LSU_PENDING_SIZE = "expr: min($VX_CFG_LSU_PENDING_LIMIT, max(8, 2 * $VX_CFG_NUM_WARPS * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_LSU_LANES)))"
-# The pool's bound: an LSU block's share of the memory bytes in flight, in
+# Derived: the pool's bound, an LSU block's share of the memory bytes in flight, in
 # full packets, and at least 32, which keeps the slot id cheap in the dcache tag.
 VX_CFG_LSU_PENDING_LIMIT = "expr: clamp(pow(2, clog2(($lsu_mem_bytes_in_flight + $lsu_inflight_bytes - 1) // $lsu_inflight_bytes)), 32, 256)"
 lsu_inflight_bytes = "expr: $VX_CFG_NUM_CLUSTERS * $VX_CFG_NUM_CORES * $VX_CFG_NUM_LSU_BLOCKS * $VX_CFG_LSU_LINE_SIZE"
@@ -392,6 +392,7 @@ VX_CFG_DCACHE_REPL_POLICY = "expr: $__cache_repl_fifo"
 # depth a platform without a memory latency, or a disabled level, gets.
 VX_CFG_DCACHE_MSHR_SIZE = "expr: clamp(pow(2, clog2(($l1_mem_bytes_in_flight + $dcache_inflight_bytes - 1) // $dcache_inflight_bytes)), 16, 64) if $VX_CFG_DCACHE_ENABLE else 16"
 dcache_inflight_bytes = "expr: $VX_CFG_NUM_CLUSTERS * up($VX_CFG_NUM_CORES // $VX_CFG_SOCKET_SIZE) * up($VX_CFG_NUM_DCACHES) * $VX_CFG_DCACHE_NUM_BANKS * $VX_CFG_DCACHE_SECTOR_SIZE"
+# Derived: data cache line size in bytes, always the L1 line size; set VX_CFG_L1_LINE_SIZE instead.
 # dcache is unsectored: line = sector = mem transaction granule = L1_LINE (which
 # defaults to MEM_BLOCK but can be configured smaller). Banking comes from the
 # reduced WORD above (>= sector is clamped), not the line. Deriving from L1_LINE
@@ -527,7 +528,7 @@ VX_CFG_LMEM_SIZE = "expr: pow(2, $VX_CFG_LMEM_LOG_SIZE)"
 # string enum: 'DPI'|'DSP'|'BHF'|'TFR'|'FPNEW'; TFR is the universal default. On
 # FPGA its FEDP multipliers map onto DSP48 via VX_CFG_TCU_USE_DSP below.
 VX_CFG_TCU_TYPE = "TFR"
-# Tensor core: lanes per TCU block; defaults to the thread count.
+# Derived: tensor core lanes per TCU block, always the thread count (VX_tcu_block asserts full-warp execution).
 VX_CFG_NUM_TCU_LANES = "expr: $VX_CFG_NUM_THREADS"
 # Tensor core: TCU blocks per core, one per issue slot; defaults to the issue width.
 VX_CFG_NUM_TCU_BLOCKS = "expr: $VX_CFG_ISSUE_WIDTH"
@@ -615,7 +616,7 @@ VX_CFG_RTU_FDIV_LATENCY    = "expr: 28 if $VIVADO else (15 if $QUARTUS else 17)"
 # (CORES_PER_RTU = SOCKET_SIZE / NUM_RTU_CORES) shares the pool; the expression
 # below is one slot per such core.
 VX_CFG_RTU_NUM_SLOTS       = "expr: $VX_CFG_SOCKET_SIZE / $VX_CFG_NUM_RTU_CORES"
-# In-flight ray contexts. DERIVED, not a free knob: a SLOT OWNS ITS CONTEXTS (one per
+# Derived: in-flight ray contexts, not a free knob: a SLOT OWNS ITS CONTEXTS (one per
 # thread of the warp it is tracing), so the two cannot be set independently. They used to
 # be, and the "extra contexts idle" configuration that allowed was a machine in which
 # slots bought residency but never traversal parallelism.
@@ -750,10 +751,10 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 
 [isa_signatures]
 
-# Standard extension signature
+# Derived: the misa CSR standard-extension bits, encoded from the VX_CFG_EXT_*_ENABLE knobs.
 VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | ($VX_CFG_EXT_F_ENABLED << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
-# Custom extensions signature
+# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs.
 VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_AMO64_ENABLED << 17)"
 
 [toolchain]

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Write docs/configuration_reference.md from VX_config.toml.
 
-The reference lists every VX_CFG_* and VX_DBG_* key with its section, default
-and the comment above it in the TOML. VX_config.toml stays the single source of
+The reference lists every VX_CFG_* and VX_DBG_* key a user can set, with its
+section, default and the comment above it in the TOML. A key whose comment
+starts with "Derived:" is computed from other knobs and must not be overridden,
+so it is left out, as are the [[param]] names a consumer defines. VX_config.toml stays the single source of
 truth (X-CFG-1); this page is generated from it and checked by
 ci/check_config_doc.sh, so a new or changed knob regenerates the page in the
 same commit:
@@ -28,6 +30,7 @@ DOC = os.path.join(ROOT, "docs", "configuration_reference.md")
 
 KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 MACRO = re.compile(r"^VX_(CFG|DBG)_")
+DERIVED = "Derived:"
 # Tables that declare names rather than set knobs.
 DECL_TABLES = ("enum", "param", "builtin", "extern")
 
@@ -86,6 +89,10 @@ def parse(path):
     return sections, enums, params
 
 
+def settable(key):
+    return bool(MACRO.match(key["name"])) and not key["comment"].startswith(DERIVED)
+
+
 def cell(text):
     return text.replace("|", "\\|").replace("\n", " ")
 
@@ -104,7 +111,7 @@ def render(sections, enums, params):
     w("")
     w("# Configuration reference")
     w("")
-    w("Every hardware build knob (`VX_CFG_*`) and debug knob (`VX_DBG_*`) defined in")
+    w("Every hardware build knob (`VX_CFG_*`) and debug knob (`VX_DBG_*`) a user can set in")
     w("[`VX_config.toml`](../VX_config.toml), with its default and description. The TOML")
     w("is the single source of truth ([X-CFG-1](guidelines/shared/configuration.md));")
     w("this page is generated from it, and CI fails when the two differ. How the")
@@ -123,16 +130,13 @@ def render(sections, enums, params):
     w("  a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.")
     w("- An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).")
     w("- Lowercase keys are private helpers and are not listed.")
-    w("")
-    names = {k["name"] for s in sections for k in s["keys"] if MACRO.match(k["name"])}
-    total = len(names | set(enums) | params)
-    w("{} knobs in {} sections.".format(
-        total, sum(1 for s in sections if any(MACRO.match(k["name"]) for k in s["keys"]))))
+    w("- A key whose TOML comment starts with `Derived:` is computed from other knobs and")
+    w("  must not be overridden; it is not listed. Change the knobs it is derived from.")
     w("")
     for s in sections:
         if s["name"] == "toolchain":
             continue
-        keys = [k for k in s["keys"] if MACRO.match(k["name"])]
+        keys = [k for k in s["keys"] if settable(k)]
         if not keys:
             continue
         w("## `[{}]`".format(s["name"]))
@@ -147,16 +151,12 @@ def render(sections, enums, params):
             if k["name"] in enums:
                 desc = (desc + " " if desc else "") + "Values: `{}`.".format(
                     cell(enums[k["name"]].strip("[]")))
-            if k["name"] in params:
-                desc = (desc + " " if desc else "") + "Declared `[[param]]`."
             w("| `{}` | {} | {} |".format(k["name"], default_of(k["value"]), cell(desc)))
         w("")
     assigned = {k["name"] for s in sections for k in s["keys"]}
     declared = [(n, "enum, values `{}`; set by `configure --xlen`".format(cell(v.strip("[]")))
                  if n == "VX_CFG_XLEN" else "enum, values `{}`".format(cell(v.strip("[]"))))
                 for n, v in enums.items() if n not in assigned]
-    declared += [(n, "`[[param]]`: defined by the consumer in its own scope "
-                     "(an RTL `localparam`)") for n in sorted(params - assigned)]
     if declared:
         w("## Declared without a default")
         w("")

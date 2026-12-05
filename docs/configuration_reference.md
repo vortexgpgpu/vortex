@@ -3,7 +3,7 @@
 
 # Configuration reference
 
-Every hardware build knob (`VX_CFG_*`) and debug knob (`VX_DBG_*`) defined in
+Every hardware build knob (`VX_CFG_*`) and debug knob (`VX_DBG_*`) a user can set in
 [`VX_config.toml`](../VX_config.toml), with its default and description. The TOML
 is the single source of truth ([X-CFG-1](guidelines/shared/configuration.md));
 this page is generated from it, and CI fails when the two differ. How the
@@ -22,8 +22,8 @@ Conventions:
   a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
 - Lowercase keys are private helpers and are not listed.
-
-259 knobs in 30 sections.
+- A key whose TOML comment starts with `Derived:` is computed from other knobs and
+  must not be overridden; it is not listed. Change the knobs it is derived from.
 
 ## `[platform]`
 
@@ -45,7 +45,6 @@ Conventions:
 |---|---|---|
 | `VX_CFG_VM_ENABLE` | `false` | Builds virtual memory: the per-socket MMUs and L1 TLBs, the cluster L2 TLB and page-table walkers for Sv32/Sv39 translation. |
 | `VX_CFG_EXT_D_ENABLE` | `$VX_CFG_XLEN_64` | Enables the RISC-V D extension (double-precision floating point) by setting FLEN to 64; on by default at XLEN 64. |
-| `VX_CFG_FLEN` | `64 if $VX_CFG_EXT_D_ENABLE else 32` | Floating-point register width in bits: 64 when the D extension is built, otherwise 32. Values: `32, 64`. |
 | `VX_CFG_EXT_M_ENABLE` | `true` | Enables the RISC-V M extension: integer multiply and divide instructions. |
 | `VX_CFG_EXT_F_ENABLE` | `true` | Enables the RISC-V F extension: single-precision floating-point instructions, the FP register file and the FPU. |
 | `VX_CFG_EXT_C_ENABLE` | `false` | Enables the RISC-V C extension: 16-bit compressed instructions, expanded by a decompressor in the fetch stage. |
@@ -136,7 +135,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_LSU_LINE_SIZE` | `min($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN / 8), $VX_CFG_L1_LINE_SIZE)` | LSU packet size in bytes, min(lanes x XLEN/8, L1 line); sizes the LSU memory-side queue and the outstanding-load pool limit. |
 | `VX_CFG_LSU_QUEUE_IN_SIZE` | `max(4, 2 * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_LSU_LANES))` | Depth of each LSU block's input staging queue, in whole requests with every lane's address and data. |
 | `VX_CFG_LSU_PENDING_SIZE` | `min($VX_CFG_LSU_PENDING_LIMIT, max(8, 2 * $VX_CFG_NUM_WARPS * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_LSU_LANES)))` | Outstanding-load pool (MLP depth): decoupled from the input staging queue and provisioned for miss-latency hiding (~2 in-flight loads per warp), bounded by LSU_PENDING_LIMIT. |
-| `VX_CFG_LSU_PENDING_LIMIT` | `clamp(pow(2, clog2(($lsu_mem_bytes_in_flight + $lsu_inflight_bytes - 1) // $lsu_inflight_bytes)), 32, 256)` | The pool's bound: an LSU block's share of the memory bytes in flight, in full packets, and at least 32, which keeps the slot id cheap in the dcache tag. |
 
 ## `[fpu]`
 
@@ -202,7 +200,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | knob | default | description |
 |---|---|---|
 | `VX_CFG_CP_LLC_CLIENT` | `1` | The command processor's DMA becomes a client of the last-level cache, which is then the point of coherence for host transfers: they need no cache flush. Only a last-level cache that alone serves every core can take it (an L2 with one cluster, or an L3); VX_CFG_CP_ON_LLC is set where it took effect. |
-| `VX_CFG_CP_ON_LLC` | `int($VX_CFG_CP_LLC_CLIENT != 0 and (($l2_is_llc and $single_cluster) or $l3_is_llc))` | Derived: 1 when the command processor's DMA is a last-level cache client (one-cluster L2, or L3), so host transfers need no cache flush. |
 
 ## `[l1cache]`
 
@@ -227,7 +224,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DCACHE_LAZY_FETCH` | `int($VX_CFG_DCACHE_WRITEBACK and $dcache_is_llc)` | Data cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC. |
 | `VX_CFG_DCACHE_REPL_POLICY` | `$__cache_repl_fifo` | Data cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU. |
 | `VX_CFG_DCACHE_MSHR_SIZE` | `clamp(pow(2, clog2(($l1_mem_bytes_in_flight + $dcache_inflight_bytes - 1) // $dcache_inflight_bytes)), 16, 64) if $VX_CFG_DCACHE_ENABLE else 16` | Misses per bank: the bank's share of the memory bytes in flight, in sectors, rounded up to a power of two, here and at the L2 and L3. The floor is the depth a platform without a memory latency, or a disabled level, gets. |
-| `VX_CFG_DCACHE_LINE_SIZE` | `$VX_CFG_L1_LINE_SIZE` | dcache is unsectored: line = sector = mem transaction granule = L1_LINE (which defaults to MEM_BLOCK but can be configured smaller). Banking comes from the reduced WORD above (>= sector is clamped), not the line. Deriving from L1_LINE (rather than hardcoding MEM_BLOCK) keeps line/sector/word/mem-bus consistent when L1_LINE is overridden, so a sub-block line stays a valid sectored config. |
 | `VX_CFG_DCACHE_SECTOR_SIZE` | `$VX_CFG_L1_LINE_SIZE` | Data cache: sector size in bytes, the fill and memory-request granule; defaults to the L1 line size, so the dcache is unsectored. |
 | `VX_CFG_DCACHE_LATENCY` | `2 + max(0, clog2($VX_CFG_DCACHE_SIZE) - clog2(16384))` | Data cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that. |
 | `VX_CFG_L1_LINK_LATENCY` | `0` | The link between a core's memory port and the dcache, in cycles each way: a request reaches the dcache, and its response the core, this many cycles later, at full throughput, so every global access (an L1 hit, and every miss) grows by twice it, and shared memory, inside the core, does not. It stands for a GPU whose global loads go through its L1/texture pipeline, which DCACHE_LATENCY (the bank pipeline) is not. The dcache MSHRs do not wait on it; the LSU's pending pool does. |
@@ -293,7 +289,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | knob | default | description |
 |---|---|---|
 | `VX_CFG_TCU_TYPE` | `"TFR"` | string enum: 'DPI'\|'DSP'\|'BHF'\|'TFR'\|'FPNEW'; TFR is the universal default. On FPGA its FEDP multipliers map onto DSP48 via VX_CFG_TCU_USE_DSP below. Values: `"DPI", "DSP", "BHF", "TFR", "FPNEW"`. |
-| `VX_CFG_NUM_TCU_LANES` | `$VX_CFG_NUM_THREADS` | Tensor core: lanes per TCU block; defaults to the thread count. |
 | `VX_CFG_NUM_TCU_BLOCKS` | `$VX_CFG_ISSUE_WIDTH` | Tensor core: TCU blocks per core, one per issue slot; defaults to the issue width. |
 | `VX_CFG_TCU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map FEDP multipliers onto DSP48: on for FPGA synth, off for ASIC/sim. |
 | `VX_CFG_TCU_LATENCY` | `$tcu_latency_dsp if $VX_CFG_TCU_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_TYPE_DPI else $tcu_latency_tfr)))` | Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_TYPE; each backend checks it at elaboration. |
@@ -333,7 +328,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_RTU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map the geometry-PE F32 FMAs/FDIVs onto the hardened vendor FP IP: on for FPGA synth, off for ASIC/sim (mirrors VX_CFG_FPU_USE_DSP). |
 | `VX_CFG_RTU_FDIV_LATENCY` | `28 if $VIVADO else (15 if $QUARTUS else 17)` | RTU divide latency. Unlike the flexible-latency soft FMA, VX_fdiv_unit has a FIXED depth per backend, so this is BACKEND-keyed like VX_CFG_FMA_LATENCY — NOT FPU-type keyed like VX_CFG_FDIV_LATENCY (which would hand the RTL divider the DPI/FPNEW model's 15/16 that the RTU never uses). Vendor xil_fdiv=28 on Vivado, altera=15 on Quartus, soft VX_fdiv_unit_rtl F32=17 in sim/ASIC. Matches VX_fdiv_unit's own USE_VENDOR_IP = USE_DSP(=RTU_USE_DSP) && (VIVADO\|\|QUARTUS). |
 | `VX_CFG_RTU_NUM_SLOTS` | `$VX_CFG_SOCKET_SIZE / $VX_CFG_NUM_RTU_CORES` | Slot pool: traversals in flight. The fill engine claims a slot for a staged trace (staging holds one per warp of every core the RTU serves), and the slot frees when the trace's terminal record is written. Every core the RTU serves (CORES_PER_RTU = SOCKET_SIZE / NUM_RTU_CORES) shares the pool; the expression below is one slot per such core. |
-| `VX_CFG_RTU_NUM_CTX` | `$VX_CFG_RTU_NUM_SLOTS * $VX_CFG_NUM_THREADS` | In-flight ray contexts. DERIVED, not a free knob: a SLOT OWNS ITS CONTEXTS (one per thread of the warp it is tracing), so the two cannot be set independently. They used to be, and the "extra contexts idle" configuration that allowed was a machine in which slots bought residency but never traversal parallelism. Raising slots past 1 MEASURES WORSE (rt_raycast, rtlsim: 1 slot 197,404 cy; 2 slots +3.7%; 4 slots +28.5%) — more contexts spread a saturated front end across more claimants and lengthen every ray's serial chain. Widen the front end before revisiting. |
 | `VX_CFG_RTU_MERGE_DEPTH` | `0` | RTU MSHR file: distinct node fetches the traversal front end may keep in flight, and the table that merges duplicate ones. Near the BVH root every context wants the same node, so one entry can serve many. 0 disables merging (per-context tags — one request per context per fetch). |
 | `VX_CFG_NUM_RTU_BLOCKS` | `2` | parallel memory request ports per RtuCore |
 
@@ -418,13 +412,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_OCACHE_MREQ_SIZE` | `0` | Output-merger cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only. |
 | `VX_CFG_NUM_OCACHES` | `max(1, up($VX_CFG_NUM_OM_CORES / 4))` | Output-merger cache instances per cluster, shared by its output-merger units. |
 
-## `[isa_signatures]`
-
-| knob | default | description |
-|---|---|---|
-| `VX_CFG_MISA_STD` | `($VX_CFG_EXT_A_ENABLED << 0) \| (0 << 1) \| ($VX_CFG_EXT_C_ENABLED << 2) \| ($VX_CFG_EXT_D_ENABLED << 3) \| (0 << 4) \| ($VX_CFG_EXT_F_ENABLED << 5) \| (0 << 6) \| (0 << 7) \| (1 << 8) \| (0 << 9) \| (0 << 10) \| (0 << 11) \| ($VX_CFG_EXT_M_ENABLED << 12) \| (0 << 13) \| (0 << 14) \| (0 << 15) \| (0 << 16) \| (0 << 17) \| (0 << 18) \| (0 << 19) \| (0 << 20) \| (0 << 21) \| (0 << 22) \| (1 << 23) \| (0 << 24) \| (0 << 25)` | Standard extension signature |
-| `VX_CFG_MISA_EXT` | `($VX_CFG_ICACHE_ENABLED << 0) \| ($VX_CFG_DCACHE_ENABLED << 1) \| ($VX_CFG_L2_ENABLED << 2) \| ($VX_CFG_L3_ENABLED << 3) \| ($VX_CFG_LMEM_ENABLED << 4) \| ($VX_CFG_EXT_ZICOND_ENABLED << 5) \| ($VX_CFG_EXT_TCU_ENABLED << 9) \| ($VX_CFG_EXT_DXA_ENABLED << 10) \| ($VX_CFG_EXT_TEX_ENABLED << 6) \| ($VX_CFG_EXT_RASTER_ENABLED << 7) \| ($VX_CFG_EXT_OM_ENABLED << 8) \| ($VX_CFG_EXT_RTU_ENABLED << 11) \| ($VX_CFG_EXT_TFU_ENABLED << 12) \| ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) \| ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) \| ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) \| ($VX_CFG_EXT_AMO64_ENABLED << 17)` | Custom extensions signature |
-
 ## `[debug]`
 
 | knob | default | description |
@@ -437,6 +424,3 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | knob | kind |
 |---|---|
 | `VX_CFG_XLEN` | enum, values `32, 64`; set by `configure --xlen` |
-| `VX_CFG_DCACHE_NUM_REQS` | `[[param]]`: defined by the consumer in its own scope (an RTL `localparam`) |
-| `VX_CFG_L2_NUM_REQS` | `[[param]]`: defined by the consumer in its own scope (an RTL `localparam`) |
-| `VX_CFG_L3_NUM_REQS` | `[[param]]`: defined by the consumer in its own scope (an RTL `localparam`) |
