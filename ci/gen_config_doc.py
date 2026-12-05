@@ -118,18 +118,15 @@ def render(sections, enums, params):
     w("- Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`;")
     w("  a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.")
     w("- An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).")
-    w("- Lowercase keys are private helpers and are not listed; the `[toolchain]`")
-    w("  predicates are listed at the end.")
+    w("- Lowercase keys are private helpers and are not listed.")
     w("")
     names = {k["name"] for s in sections for k in s["keys"] if MACRO.match(k["name"])}
     total = len(names | set(enums) | params)
     w("{} knobs in {} sections.".format(
         total, sum(1 for s in sections if any(MACRO.match(k["name"]) for k in s["keys"]))))
     w("")
-    toolchain = None
     for s in sections:
         if s["name"] == "toolchain":
-            toolchain = s
             continue
         keys = [k for k in s["keys"] if MACRO.match(k["name"])]
         if not keys:
@@ -163,17 +160,6 @@ def render(sections, enums, params):
         w("|---|---|")
         for n, kind in declared:
             w("| `{}` | {} |".format(n, kind))
-        w("")
-    if toolchain:
-        w("## `[toolchain]` predicates")
-        w("")
-        w("Set by the build flow, not by the user; tested by `expr:` defaults above.")
-        w("")
-        w("| predicate | default |")
-        w("|---|---|")
-        for k in toolchain["keys"]:
-            if not k["name"].islower():
-                w("| `{}` | {} |".format(k["name"], default_of(k["value"])))
         w("")
     return "\n".join(out)
 

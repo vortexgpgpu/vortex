@@ -20,8 +20,7 @@ Conventions:
 - Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`;
   a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
-- Lowercase keys are private helpers and are not listed; the `[toolchain]`
-  predicates are listed at the end.
+- Lowercase keys are private helpers and are not listed.
 
 259 knobs in 30 sections.
 
@@ -440,17 +439,3 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DCACHE_NUM_REQS` | `[[param]]`: defined by the consumer in its own scope (an RTL `localparam`) |
 | `VX_CFG_L2_NUM_REQS` | `[[param]]`: defined by the consumer in its own scope (an RTL `localparam`) |
 | `VX_CFG_L3_NUM_REQS` | `[[param]]`: defined by the consumer in its own scope (an RTL `localparam`) |
-
-## `[toolchain]` predicates
-
-Set by the build flow, not by the user; tested by `expr:` defaults above.
-
-| predicate | default |
-|---|---|
-| `ASIC` | `false` |
-| `SYNTHESIS` | `false` |
-| `VIVADO` | `false` |
-| `QUARTUS` | `false` |
-| `YOSYS` | `false` |
-| `SYNOPSYS` | `false` |
-| `SV_DPI` | `false` |
