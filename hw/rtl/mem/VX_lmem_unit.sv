@@ -323,31 +323,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             end else if (rsp_free) begin
                 rsp_valid_r <= a_hit;
             end
-        end
-
-        // The response is read only with rsp_valid_r, so on ASIC it loads only
-        // when one is captured.
-        wire rsp_load = rsp_free && a_hit;
-    `ifdef ASIC
-        wire rsp_clk;
-        VX_clockgate rsp_cg (.clk_in (clk), .en (rsp_load), .clk_out (rsp_clk));
-        always @(posedge rsp_clk) begin
-            if (rsp_load) begin
-                rsp_mask_r <= a_rsp_mask;
-                rsp_data_r <= a_rsp_data;
-                rsp_tag_r  <= a_rsp_tag;
-            end
-        end
-    `else
-        `UNUSED_VAR (rsp_load)
-        always @(posedge clk) begin
             if (rsp_free) begin
                 rsp_mask_r <= a_rsp_mask;
                 rsp_data_r <= a_rsp_data;
                 rsp_tag_r  <= a_rsp_tag;
             end
         end
-    `endif
 
         assign lsu_mem_if[k].rsp_valid     = rsp_valid_r;
         assign lsu_mem_if[k].rsp_data.mask = rsp_mask_r;
@@ -477,17 +458,12 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         reg [NUM_BANKS-1:0][WORD_WIDTH-1:0] dma_rsp_hold_data_r;
         reg                                 dma_rsp_hold_valid_r;
         wire dma_rsp_consumed = dma_rd_if.rsp_valid && dma_rd_if.rsp_ready;
-        wire dma_rsp_hold_set = dma_rd_if.rsp_valid && ~dma_rsp_hold_valid_r;
-    `ifdef ASIC
-        wire dma_hold_clk;
-        VX_clockgate dma_hold_cg (.clk_in (clk), .en (reset || dma_rsp_consumed || dma_rsp_hold_set), .clk_out (dma_hold_clk));
-    `endif
-        always @(posedge `GATED_CLK(clk, dma_hold_clk)) begin
+        always @(posedge clk) begin
             if (reset) begin
                 dma_rsp_hold_valid_r <= 1'b0;
             end else if (dma_rsp_consumed) begin
                 dma_rsp_hold_valid_r <= 1'b0;
-            end else if (dma_rsp_hold_set) begin
+            end else if (dma_rd_if.rsp_valid && ~dma_rsp_hold_valid_r) begin
                 dma_rsp_hold_data_r  <= per_bank_rdata_a;
                 dma_rsp_hold_valid_r <= 1'b1;
             end

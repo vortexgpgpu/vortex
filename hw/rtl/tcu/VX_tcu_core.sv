@@ -250,17 +250,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             end
             if (setup_enqueue) begin
                 setup_valid_r <= 1'b1;
+                setup_header_r <= execute_if.data.header;
             end
-        end
-    end
-
-`ifdef ASIC
-    wire setup_clk;
-    VX_clockgate setup_cg (.clk_in (clk), .en (setup_enqueue), .clk_out (setup_clk));
-`endif
-    always @(posedge `GATED_CLK(clk, setup_clk)) begin
-        if (setup_enqueue) begin
-            setup_header_r <= execute_if.data.header;
         end
     end
 
@@ -704,11 +695,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             localparam ROW_BASE = PE_M * (s / PE_RATIO_N);
             localparam COL_BASE = PE_N * (s % PE_RATIO_N);
             if (s < PE_RATIO - 1) begin : g_held
-            `ifdef ASIC
-                wire held_clk;
-                VX_clockgate held_cg (.clk_in (clk), .en (slice_done && slice_out_r == SLICE_W'(s)), .clk_out (held_clk));
-            `endif
-                always @(posedge `GATED_CLK(clk, held_clk)) begin
+                always @(posedge clk) begin
                     if (slice_done && slice_out_r == SLICE_W'(s)) begin
                         d_slices_r[s] <= d_pe;
                     end

@@ -96,23 +96,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     reg [NW_WIDTH:0]                 cluster_size_r;
     reg [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size_r;
     reg [`VX_CFG_NUM_WARPS-1:0]      lmem_slots_r;
-
-    // ASIC clock gates: the DCR file loads only on a DCR write, and the launch
-    // constants derived from it settle one cycle later (and once after reset).
-    wire dcr_wr = dcr_req_valid && dcr_req_rw;
-    reg  dcr_upd_r;
-    always @(posedge clk) begin
-        dcr_upd_r <= reset || dcr_wr;
-    end
-`ifdef ASIC
-    wire dcr_clk, cfg_clk;
-    VX_clockgate dcr_cg (.clk_in (clk), .en (reset || dcr_wr), .clk_out (dcr_clk));
-    VX_clockgate cfg_cg (.clk_in (clk), .en (reset || dcr_upd_r), .clk_out (cfg_clk));
-`else
-    `UNUSED_VAR (dcr_upd_r)
-`endif
-
-    always_ff @(posedge `GATED_CLK(clk, cfg_clk)) begin
+    always_ff @(posedge clk) begin
         if (reset) begin
             cluster_size_r      <= (NW_WIDTH+1)'(1);
             aligned_lmem_size_r <= '0;
@@ -127,19 +111,13 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
 
     wire kmu_bus_if_fire = kmu_bus_if.valid && kmu_bus_if.ready;
 
-    // The grid walk advances only on a launch or a CTA fire.
-`ifdef ASIC
-    wire walk_clk;
-    VX_clockgate walk_cg (.clk_in (clk), .en (reset || start || kmu_bus_if_fire), .clk_out (walk_clk));
-`endif
-
     // DCR write logic
-    always_ff @(posedge `GATED_CLK(clk, dcr_clk)) begin
+    always_ff @(posedge clk) begin
         if (reset) begin
             // Defaults to (1,1,1): the cluster shape sizes the launch message, so
             // a launch that never programs it would otherwise stall the stream.
             dcr_cluster_dim <= {3{(NW_WIDTH+1)'(1)}};
-        end else if (dcr_wr) begin
+        end else if (dcr_req_valid && dcr_req_rw) begin
             case(dcr_req_addr)
                 // Program startup PC
                 `VX_DCR_KMU_STARTUP_ADDR0: dcr_PC[31:0] <= dcr_req_data;
@@ -256,7 +234,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
                       && ((NW_WIDTH+1)'(1) == dcr_cluster_dim[2]);
 
     reg is_last_r;
-    always_ff @(posedge `GATED_CLK(clk, walk_clk)) begin
+    always_ff @(posedge clk) begin
         if (reset) begin
             is_last_r <= 1'b1;
         end else if (start) begin
@@ -272,7 +250,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
         ("%t: %s: cluster eop out of step with the grid walk", $time, INSTANCE_ID))
 
     // CTA distribution state machine
-    always_ff @(posedge `GATED_CLK(clk, walk_clk)) begin
+    always_ff @(posedge clk) begin
         if (reset) begin
             running   <= 0;
             ctx_id_r  <= '0;

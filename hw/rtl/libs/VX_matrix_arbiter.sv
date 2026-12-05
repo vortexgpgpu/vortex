@@ -46,21 +46,10 @@ module VX_matrix_arbiter #(
 
         reg [NUM_REQS-1:0] prev_grant;
 
-        // The priority matrix and the last grant change only on an accepted grant.
-        wire arb_upd = grant_valid && grant_ready;
-    `ifdef ASIC
-        wire arb_clk;
-        if (NUM_REQS >= 4) begin : g_cg
-            VX_clockgate cg (.clk_in (clk), .en (reset || arb_upd), .clk_out (arb_clk));
-        end else begin : g_clk
-            assign arb_clk = clk;
-        end
-    `endif
-
-        always @(posedge `GATED_CLK(clk, arb_clk)) begin
+        always @(posedge clk) begin
             if (reset) begin
                 prev_grant <= '0;
-            end else if (arb_upd) begin
+            end else if (grant_valid && grant_ready) begin
                 prev_grant <= grant_onehot;
             end
         end
@@ -87,10 +76,10 @@ module VX_matrix_arbiter #(
 
         for (genvar r = 0; r < NUM_REQS; ++r) begin : g_state_r
             for (genvar c = r + 1; c < NUM_REQS; ++c) begin : g_state_c
-                always @(posedge `GATED_CLK(clk, arb_clk)) begin
+                always @(posedge clk) begin
                     if (reset) begin
                         state[r][c] <= '0;
-                    end else if (arb_upd && ~retain_grant) begin
+                    end else if (grant_valid && grant_ready && ~retain_grant) begin
                         state[r][c] <= (state[r][c] || grant[c]) && ~grant[r];
                     end
                 end
