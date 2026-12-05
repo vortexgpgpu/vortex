@@ -1933,9 +1933,9 @@ public:
       abuf_ready.at(b) = false;
       ++perf_stats_.tbuf_stalls;
       if (!slot.fetching) {
-        slot.valid    = false;
+        slot.valid = false;
         slot.fetching = true;
-        slot.step_k   = r.step_k;
+        slot.step_k = r.step_k;
         tbuf->fill_a(b, this->a_refill(r));
       }
     }
