@@ -153,14 +153,12 @@ module VX_scoreboard_table import VX_gpu_pkg::*; #(
     wire fflags_full = & fflags_cnt;
     wire fflags_near = & fflags_cnt[FFLAGS_CNT_W-1:1];
 
-    reg [FFLAGS_CNT_W-1:0] fflags_cnt_n;
-    always @(*) begin
-        case ({fflags_inc, fflags_dec})
-            2'b10:   fflags_cnt_n = fflags_cnt + FFLAGS_CNT_W'(1);
-            2'b01:   fflags_cnt_n = fflags_cnt - FFLAGS_CNT_W'(1);
-            default: fflags_cnt_n = fflags_cnt;
-        endcase
-    end
+    // fflags_inc follows the issue arbitration (staging_fire), so both of its
+    // outcomes are counted from the count and the writeback alone and it only
+    // selects one, as operands_ready_n does below.
+    wire [FFLAGS_CNT_W-1:0] fflags_cnt_inc  = fflags_dec ? fflags_cnt : (fflags_cnt + FFLAGS_CNT_W'(1));
+    wire [FFLAGS_CNT_W-1:0] fflags_cnt_hold = fflags_dec ? (fflags_cnt - FFLAGS_CNT_W'(1)) : fflags_cnt;
+    wire [FFLAGS_CNT_W-1:0] fflags_cnt_n    = fflags_inc ? fflags_cnt_inc : fflags_cnt_hold;
 
     // Readiness folds data hazards and FU-congestion into one flop; FU-lock
     // is enforced downstream by masking the arbiter requests.
