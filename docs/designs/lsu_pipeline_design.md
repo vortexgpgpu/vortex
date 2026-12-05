@@ -341,13 +341,9 @@ banks in program order. A request without bank conflicts takes the banks for a
 single cycle, so one such request issues every cycle; the response
 carries every lane the pass served.
 
-With several LSU blocks, a second engine for plain reads only works the banks'
-second port, so two warps' reads go through in a cycle. Stores and atomics use
-the first engine alone and wait for the read engine to drain; the read engine
-takes no read while a store or atomic sits in the first engine, while one
-waited at an input the cycle before, or in a cycle the first engine may be
-taking one. Each engine's block is chosen a cycle ahead, so the ready a block
-sees comes from registers.
+The banks are single-ported, for area and power, and one engine serves every
+LSU block. With several blocks, the engine's block is chosen a cycle ahead, so
+the ready a block sees comes from a register.
 
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows on the first port: a DMA request seen in one cycle stops the

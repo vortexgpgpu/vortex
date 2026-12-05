@@ -60,6 +60,6 @@
 <line x1="454" y1="96" x2="466" y2="96" class="ln" marker-end="url(#lmemun_g)"/>
 <text x="340" y="176" class="dm">each bank serves its lowest pending lane;</text>
 <text x="340" y="192" class="dm">L1 rides along on word A, L3 replays: 2 passes</text>
-<text x="340" y="208" class="dm">several LSU blocks: a read engine on port 2</text>
+<text x="340" y="208" class="dm">single-ported banks: one engine for all blocks</text>
 </g>
 </svg>

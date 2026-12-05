@@ -17,25 +17,13 @@
 // serves each in bank-conflict-free passes (VX_lmem_engine): same-word reads
 // are broadcast to every lane reading the word, conflicting lanes replay, and
 // requests retire in order, so every lane's accesses reach the banks in program
-// order.
-//
-// With several LSU blocks a second engine, for plain reads only, works the
-// banks' second port, so two warps' reads go through each cycle. Stores and
-// atomics use the first engine alone: one enters it only once the read engine
-// has drained, and the read engine takes no read while a store or atomic sits in
-// the first engine, while one waited at an input the cycle before, or in a cycle
-// the first engine may be taking one. A write therefore never meets a read of
-// the other port in a bank, and keeps its order against every read.
+// order. The banks are single-ported, and one engine serves every block.
 //
 // Agents other than the LSU (the DXA writing, the TCU reading) take whole bank
 // rows through two DMA ports, one for row writes and one for row reads. A DMA
 // request seen in one cycle gets the banks the next: no pass is issued in a
 // cycle a DMA request is seen, and it is accepted in the cycle that follows.
-// With both ports and several LSU blocks, row reads use the banks' second port,
-// so a row write and a row read go through in the same cycle; a read of the
-// row written in that cycle returns undefined data, as a race the kernel's
-// barrier rules out. With one LSU block the banks are single-ported, and the
-// two alternate.
+// With both ports, row writes and row reads alternate.
 // An atomic owns its bank for three cycles (read, capture, write back), so no
 // pass or DMA access is issued in the two cycles after an atomic pass.
 //
@@ -95,11 +83,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     localparam BANK_ADDR_WIDTH = `CLOG2(WORDS_PER_BANK);
     localparam BLOCK_BITS      = `CLOG2(NUM_BLOCKS);
     localparam BLOCK_WIDTH     = `UP(BLOCK_BITS);
-    localparam DUAL            = (NUM_BLOCKS > 1);
-    // With both DMA ports, row reads take the banks' second port when there is
-    // one, and otherwise alternate with row writes on the first.
-    localparam DMA_RD_PORT_B   = DMA_WR_ENABLE && DMA_RD_ENABLE && DUAL;
-    localparam DMA_SHARED      = DMA_WR_ENABLE && DMA_RD_ENABLE && !DUAL;
+    localparam DMA_SHARED      = DMA_WR_ENABLE && DMA_RD_ENABLE;
     // A pass's response reaches its block's response register four cycles
     // after the pass at the earliest, and its slot is free for a pass the cycle
     // after the block takes it: eight slots keep one pass per cycle going.
@@ -179,7 +163,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign lsu_mem_if[k].req_ready = in_ready[k];
     end
 
-    // the engines
+    // the engine
 
     wire  pass_en;
     wire  a_pass_amo;
@@ -189,9 +173,6 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire                   a_busy;
     wire                   a_holds_write;
     wire [BLOCK_WIDTH-1:0] a_req_block;
-    wire                   b_req_valid;
-    wire                   b_req_ready;
-    wire [BLOCK_WIDTH-1:0] b_req_block;
 
     wire [NUM_BANKS-1:0]                      a_bank_valid;
     wire                                      a_bank_rw;
@@ -213,122 +194,57 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire                 a_perf_store;
     wire                 a_perf_replay;
 
-    wire                                      b_busy;
-    wire [NUM_BANKS-1:0]                      b_bank_valid;
-    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] b_bank_addr;
-    wire [NUM_BANKS-1:0][WORD_WIDTH-1:0]      b_bank_rdata;
+    // Block arbitration. The ready each block sees comes from a register only:
+    // the engine's block is chosen a cycle ahead, from the requests waiting
+    // then, and the engine takes it if it is still there.
 
-    wire                                 b_rsp_valid;
-    wire                                 b_rsp_take;
-    wire [DONE_WIDTH-1:0]                b_rsp_done;
-    wire [BLOCK_WIDTH-1:0]               b_rsp_block;
-    wire [NUM_LANES-1:0]                 b_rsp_mask;
-    wire [NUM_LANES-1:0][WORD_WIDTH-1:0] b_rsp_data;
-    wire [TAG_WIDTH-1:0]                 b_rsp_tag;
+    if (NUM_BLOCKS > 1) begin : g_multi_arb
 
-    wire [NUM_LANES-1:0] b_perf_served;
-    wire                 b_perf_replay;
+        reg                   sel_valid_r;
+        reg [BLOCK_WIDTH-1:0] sel_r;
 
-    // Block arbitration. The ready each block sees comes from registers only:
-    // each engine's block is chosen a cycle ahead, from the requests waiting
-    // then, and the engine takes it if it is still there. A block that was
-    // just served may present a new request of either kind, so a choice of it
-    // counts as a store: the first engine takes a store only while the read
-    // engine is idle, and the read engine takes nothing in that cycle.
-
-    wire [NUM_BLOCKS-1:0] in_fire = in_valid & in_ready;
-
-    if (DUAL) begin : g_dual_arb
-
-        reg                   a_sel_valid_r;
-        reg [BLOCK_WIDTH-1:0] a_sel_r;
-        reg                   a_sel_read_r;
-        reg                   b_sel_valid_r;
-        reg [BLOCK_WIDTH-1:0] b_sel_r;
-        reg                   write_waiting_r;
-
-        wire a_take = a_sel_valid_r && a_req_ready && (a_sel_read_r || ~b_busy);
-        wire b_take = b_sel_valid_r && b_req_ready && ~a_holds_write && ~write_waiting_r
-                   && ~(a_take && ~a_sel_read_r);
+        wire take = sel_valid_r && a_req_ready;
 
         for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_ready
-            assign in_ready[k] = (a_take && (a_sel_r == BLOCK_WIDTH'(k)))
-                              || (b_take && (b_sel_r == BLOCK_WIDTH'(k)));
+            assign in_ready[k] = take && (sel_r == BLOCK_WIDTH'(k));
         end
 
-        assign a_req_valid = a_take && in_valid[a_sel_r];
-        assign a_req_block = a_sel_r;
-        assign b_req_valid = b_take && in_valid[b_sel_r];
-        assign b_req_block = b_sel_r;
+        assign a_req_valid = take && in_valid[sel_r];
+        assign a_req_block = sel_r;
 
-        // the next cycle's choices, from the requests waiting now
-        wire [NUM_BLOCKS-1:0] known_read = in_valid & in_read & ~in_fire;
-        wire b_busy_n = b_busy || (b_req_valid && b_req_ready);
-        wire [NUM_BLOCKS-1:0] a_eligible = known_read | (in_valid & {NUM_BLOCKS{~b_busy_n}});
-
-        wire                   a_next_valid;
-        wire [BLOCK_WIDTH-1:0] a_next;
-        wire [NUM_BLOCKS-1:0]  a_next_onehot;
+        wire                   next_valid;
+        wire [BLOCK_WIDTH-1:0] next;
+        wire [NUM_BLOCKS-1:0]  next_onehot;
 
         VX_generic_arbiter #(
             .NUM_REQS (NUM_BLOCKS),
             .TYPE     ("R")
-        ) a_arbiter (
+        ) arbiter (
             .clk          (clk),
             .reset        (reset),
-            .requests     (a_eligible),
-            .grant_index  (a_next),
-            .grant_onehot (a_next_onehot),
-            .grant_valid  (a_next_valid),
+            .requests     (in_valid),
+            .grant_index  (next),
+            .grant_onehot (next_onehot),
+            .grant_valid  (next_valid),
             .grant_ready  (1'b1)
         );
-
-        wire [NUM_BLOCKS-1:0] b_eligible = known_read & ~a_next_onehot;
-
-        wire                   b_next_valid;
-        wire [BLOCK_WIDTH-1:0] b_next;
-        wire [NUM_BLOCKS-1:0]  b_next_onehot;
-
-        VX_generic_arbiter #(
-            .NUM_REQS (NUM_BLOCKS),
-            .TYPE     ("R")
-        ) b_arbiter (
-            .clk          (clk),
-            .reset        (reset),
-            .requests     (b_eligible),
-            .grant_index  (b_next),
-            .grant_onehot (b_next_onehot),
-            .grant_valid  (b_next_valid),
-            .grant_ready  (1'b1)
-        );
-        `UNUSED_VAR (b_next_onehot)
+        `UNUSED_VAR (next_onehot)
 
         always @(posedge clk) begin
             if (reset) begin
-                a_sel_valid_r   <= 1'b0;
-                b_sel_valid_r   <= 1'b0;
-                write_waiting_r <= 1'b0;
+                sel_valid_r <= 1'b0;
             end else begin
-                a_sel_valid_r   <= a_next_valid;
-                b_sel_valid_r   <= b_next_valid;
-                write_waiting_r <= (| (in_valid & ~in_read & ~in_fire));
+                sel_valid_r <= next_valid;
             end
-            a_sel_r      <= a_next;
-            a_sel_read_r <= known_read[a_next];
-            b_sel_r      <= b_next;
+            sel_r <= next;
         end
 
     end else begin : g_single_arb
 
-        // one block: its request goes straight to the first engine
+        // one block: its request goes straight to the engine
         assign a_req_valid = in_valid[0];
         assign a_req_block = '0;
         assign in_ready[0] = a_req_ready;
-        assign b_req_valid = 1'b0;
-        assign b_req_block = '0;
-        `UNUSED_VAR (in_fire)
-        `UNUSED_VAR (b_req_ready)
-        `UNUSED_VAR (b_busy)
 
     end
 
@@ -379,103 +295,17 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .perf_store   (a_perf_store),
         .perf_replay  (a_perf_replay)
     );
-    `UNUSED_VAR (a_busy)
+    `UNUSED_VAR ({a_busy, a_holds_write})
 
-    if (DUAL) begin : g_read_engine
-
-        wire [NUM_LANES-1:0][0:0] b_req_payload = '0;
-        wire                      b_bank_rw;
-        wire                      b_bank_amo;
-        wire                      b_holds_write;
-        wire                      b_pass_amo;
-        wire                      b_perf_store;
-        wire [ATTR_WIDTH-1:0]     b_bank_attr;
-        wire [NUM_BANKS-1:0][0:0] b_bank_payload;
-
-        VX_lmem_engine #(
-            .INSTANCE_ID    (`SFORMATF(("%s-engine1", INSTANCE_ID))),
-            .NUM_LANES      (NUM_LANES),
-            .NUM_BANKS      (NUM_BANKS),
-            .WORD_SIZE      (WORD_SIZE),
-            .ADDR_WIDTH     (ADDR_WIDTH),
-            .TAG_WIDTH      (TAG_WIDTH),
-            .PAYLOAD_WIDTH  (1),
-            .ATTR_WIDTH     (ATTR_WIDTH),
-            .NUM_BLOCKS     (NUM_BLOCKS),
-            .RSP_QUEUE_SIZE (RSP_QUEUE_SIZE)
-        ) engine_b (
-            .clk          (clk),
-            .reset        (reset),
-            .req_valid    (b_req_valid),
-            .req_block    (b_req_block),
-            .req_rw       (1'b0),
-            .req_read     (1'b1),
-            .req_amo      (1'b0),
-            .req_attr     ('0),
-            .req_mask     (in_mask[b_req_block]),
-            .req_addr     (in_addr[b_req_block]),
-            .req_payload  (b_req_payload),
-            .req_tag      (in_tag[b_req_block]),
-            .req_ready    (b_req_ready),
-            .busy         (b_busy),
-            .holds_write  (b_holds_write),
-            .pass_en      (pass_en),
-            .pass_amo     (b_pass_amo),
-            .bank_valid   (b_bank_valid),
-            .bank_rw      (b_bank_rw),
-            .bank_amo     (b_bank_amo),
-            .bank_attr    (b_bank_attr),
-            .bank_addr    (b_bank_addr),
-            .bank_payload (b_bank_payload),
-            .bank_rdata   (b_bank_rdata),
-            .rsp_valid    (b_rsp_valid),
-            .rsp_block    (b_rsp_block),
-            .rsp_mask     (b_rsp_mask),
-            .rsp_data     (b_rsp_data),
-            .rsp_tag      (b_rsp_tag),
-            .rsp_take     (b_rsp_take),
-            .rsp_done     (b_rsp_done),
-            .perf_served  (b_perf_served),
-            .perf_store   (b_perf_store),
-            .perf_replay  (b_perf_replay)
-        );
-        `UNUSED_VAR ({b_bank_rw, b_bank_amo, b_holds_write, b_pass_amo, b_bank_attr, b_bank_payload, b_perf_store})
-
-    end else begin : g_no_read_engine
-
-        assign b_busy        = 1'b0;
-        assign b_bank_valid  = '0;
-        assign b_bank_addr   = '0;
-        assign b_rsp_valid   = 1'b0;
-        assign b_rsp_block   = '0;
-        assign b_rsp_mask    = '0;
-        assign b_rsp_data    = '0;
-        assign b_rsp_tag     = '0;
-        assign b_perf_served = '0;
-        assign b_perf_replay = 1'b0;
-        `UNUSED_VAR (b_bank_rdata)
-        `UNUSED_VAR (b_rsp_take)
-        `UNUSED_VAR (b_rsp_done)
-        `UNUSED_VAR (a_holds_write)
-        `UNUSED_VAR (b_req_valid)
-        `UNUSED_VAR (b_req_block)
-        assign b_req_ready = 1'b0;
-
-    end
-
-    // Responses. Each block has a response register, which takes the first
-    // engine's queue head ahead of the read engine's when it is empty or is
-    // being emptied. A response's queue slot is free again once its block has
-    // taken it on.
+    // Responses. Each block has a response register, which takes the engine's
+    // queue head when it is empty or is being emptied. A response's queue slot
+    // is free again once its block has taken it on.
 
     wire [NUM_BLOCKS-1:0] a_load;
-    wire [NUM_BLOCKS-1:0] b_load;
     wire [NUM_BLOCKS-1:0] a_done;
-    wire [NUM_BLOCKS-1:0] b_done;
 
     for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_rsp
         reg                                 rsp_valid_r;
-        reg                                 rsp_from_b_r;
         reg [NUM_LANES-1:0]                 rsp_mask_r;
         reg [NUM_LANES-1:0][WORD_WIDTH-1:0] rsp_data_r;
         reg [TAG_WIDTH-1:0]                 rsp_tag_r;
@@ -483,24 +313,20 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         wire rsp_fire = rsp_valid_r && lsu_mem_if[k].rsp_ready;
         wire rsp_free = ~rsp_valid_r || lsu_mem_if[k].rsp_ready;
         wire a_hit    = a_rsp_valid && (a_rsp_block == BLOCK_WIDTH'(k));
-        wire b_hit    = b_rsp_valid && (b_rsp_block == BLOCK_WIDTH'(k));
 
         assign a_load[k] = rsp_free && a_hit;
-        assign b_load[k] = rsp_free && ~a_hit && b_hit;
-        assign a_done[k] = rsp_fire && ~rsp_from_b_r;
-        assign b_done[k] = rsp_fire && rsp_from_b_r;
+        assign a_done[k] = rsp_fire;
 
         always @(posedge clk) begin
             if (reset) begin
                 rsp_valid_r <= 1'b0;
             end else if (rsp_free) begin
-                rsp_valid_r <= a_hit || b_hit;
+                rsp_valid_r <= a_hit;
             end
             if (rsp_free) begin
-                rsp_from_b_r <= ~a_hit;
-                rsp_mask_r   <= a_hit ? a_rsp_mask : b_rsp_mask;
-                rsp_data_r   <= a_hit ? a_rsp_data : b_rsp_data;
-                rsp_tag_r    <= a_hit ? a_rsp_tag  : b_rsp_tag;
+                rsp_mask_r <= a_rsp_mask;
+                rsp_data_r <= a_rsp_data;
+                rsp_tag_r  <= a_rsp_tag;
             end
         end
 
@@ -511,9 +337,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     end
 
     `POP_COUNT(a_rsp_done, a_done);
-    `POP_COUNT(b_rsp_done, b_done);
     assign a_rsp_take = (| a_load);
-    assign b_rsp_take = (| b_load);
 
     // DMA and atomic slots
 
@@ -535,17 +359,14 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         end
     end
 
-    // A row read for port B is taken into a register as it arrives and fires
-    // from it in the next cycle's slot, so port B's read enable and address
-    // come from registers only. Elsewhere a row read fires from the port.
     wire                       dma_rd_req_valid;
     wire [BANK_ADDR_WIDTH-1:0] dma_rd_addr;
     wire [DMA_TAG_WIDTH-1:0]   dma_rd_tag;
 
     wire dma_wr_valid = DMA_WR_ENABLE && dma_wr_if.req_valid;
-    wire dma_rd_valid = DMA_RD_ENABLE && (dma_rd_if.req_valid || (DMA_RD_PORT_B && dma_rd_req_valid));
+    wire dma_rd_valid = DMA_RD_ENABLE && dma_rd_if.req_valid;
     // A DMA request of either port keeps passes off the banks, so the next
-    // cycle the banks are free for both ports.
+    // cycle the banks are free for it.
     reg  dma_slot_r;
     always @(posedge clk) begin
         if (reset) begin
@@ -567,8 +388,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire dma_wr_fire = dma_wr_can && dma_wr_grant;
     wire dma_rd_fire = dma_rd_can && dma_rd_grant;
     if (DMA_SHARED) begin : g_dma_rr
-        // one bank port: round-robin between row writes and row reads, the
-        // side served last yielding to the other
+        // round-robin between row writes and row reads, the side served last
+        // yielding to the other
         reg rd_first_r;
         always @(posedge clk) begin
             if (reset) begin
@@ -583,14 +404,9 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign dma_wr_grant = 1'b1;
         assign dma_rd_grant = 1'b1;
     end
-    // A row read on port A when the banks have no second port for it.
-    wire dma_rd_a = !DMA_RD_PORT_B && dma_rd_fire;
-    wire dma_rd_b = DMA_RD_PORT_B && dma_rd_fire;
     wire [BANK_ADDR_WIDTH-1:0] dma_wr_addr = BANK_ADDR_WIDTH'(dma_wr_if.req_data.addr);
 
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_a;
-    wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_b;
-    wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_dma = DMA_RD_PORT_B ? per_bank_rdata_b : per_bank_rdata_a;
 
     if (DMA_WR_ENABLE) begin : g_dma_wr
         `UNUSED_VAR (dma_wr_if.req_data.attr)
@@ -617,34 +433,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_rd_if.req_data.rw)
         `RUNTIME_ASSERT(~dma_rd_if.req_valid || ~dma_rd_if.req_data.rw, ("%t: *** %s DMA row-read port given a write", $time, INSTANCE_ID))
 
-        if (DMA_RD_PORT_B) begin : g_rd_reg
-            // Taken whenever the register is free or its read fires, which is
-            // the cycle before the read could fire straight from the port.
-            reg                       rd_valid_r;
-            reg [BANK_ADDR_WIDTH-1:0] rd_addr_r;
-            reg [DMA_TAG_WIDTH-1:0]   rd_tag_r;
-            wire rd_take = ~rd_valid_r || dma_rd_fire;
-            always @(posedge clk) begin
-                if (reset) begin
-                    rd_valid_r <= 1'b0;
-                end else if (rd_take) begin
-                    rd_valid_r <= dma_rd_if.req_valid;
-                end
-                if (rd_take) begin
-                    rd_addr_r <= BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
-                    rd_tag_r  <= dma_rd_if.req_data.tag;
-                end
-            end
-            assign dma_rd_req_valid    = rd_valid_r;
-            assign dma_rd_addr         = rd_addr_r;
-            assign dma_rd_tag          = rd_tag_r;
-            assign dma_rd_if.req_ready = rd_take;
-        end else begin : g_rd_port
-            assign dma_rd_req_valid    = dma_rd_if.req_valid;
-            assign dma_rd_addr         = BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
-            assign dma_rd_tag          = dma_rd_if.req_data.tag;
-            assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant;
-        end
+        assign dma_rd_req_valid    = dma_rd_if.req_valid;
+        assign dma_rd_addr         = BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
+        assign dma_rd_tag          = dma_rd_if.req_data.tag;
+        assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant;
 
         // the tag follows the SRAM read to its output register
         VX_pipe_buffer #(
@@ -672,13 +464,13 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             end else if (dma_rsp_consumed) begin
                 dma_rsp_hold_valid_r <= 1'b0;
             end else if (dma_rd_if.rsp_valid && ~dma_rsp_hold_valid_r) begin
-                dma_rsp_hold_data_r  <= per_bank_rdata_dma;
+                dma_rsp_hold_data_r  <= per_bank_rdata_a;
                 dma_rsp_hold_valid_r <= 1'b1;
             end
         end
         for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_dma_rsp_data
             assign dma_rd_if.rsp_data.data[i*WORD_WIDTH +: WORD_WIDTH] =
-                dma_rsp_hold_valid_r ? dma_rsp_hold_data_r[i] : per_bank_rdata_dma[i];
+                dma_rsp_hold_valid_r ? dma_rsp_hold_data_r[i] : per_bank_rdata_a[i];
         end
 
     end else begin : g_no_dma_rd
@@ -693,7 +485,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_rd_if.req_valid)
         `UNUSED_VAR (dma_rd_if.req_data)
         `UNUSED_VAR (dma_rd_if.rsp_ready)
-        `UNUSED_VAR (per_bank_rdata_dma)
+        `UNUSED_VAR (per_bank_rdata_a)
     end
 
     if (AMO_WIDE_ENABLE != 0) begin : g_wide_amo
@@ -830,19 +622,14 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign wide_wdata = '0;
     end
 
-    // banks: port A takes a row write (or a row read with no second port for
-    // it), port B a row read beside the read engine, which no pass uses in a
-    // DMA cycle
+    // banks: a row write or row read, which no pass uses in a DMA cycle
 
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_data_store
-        wire dma_a = dma_wr_fire || dma_rd_a;
-        // a DMA slot keeps both engines off the banks, so neither port is shared
-        `RUNTIME_ASSERT(~(dma_a && a_bank_valid[i]), ("%t: *** %s bank %0d: DMA access meets a pass on port A", $time, INSTANCE_ID, i))
-        `RUNTIME_ASSERT(~(dma_rd_b && b_bank_valid[i]), ("%t: *** %s bank %0d: DMA read meets a pass on port B", $time, INSTANCE_ID, i))
+        wire dma_acc = dma_wr_fire || dma_rd_fire;
+        `RUNTIME_ASSERT(~(dma_acc && a_bank_valid[i]), ("%t: *** %s bank %0d: DMA access meets a pass", $time, INSTANCE_ID, i))
         VX_lmem_bank #(
             .SIZE          (WORDS_PER_BANK),
             .WORD_SIZE     (WORD_SIZE),
-            .DUAL          (DUAL),
             .DMA_ENABLE    (DMA_WR_ENABLE || DMA_RD_ENABLE),
             .AMO_ENABLE    (AMO_ENABLE),
             .PAYLOAD_WIDTH (PAYLOAD_WIDTH),
@@ -850,10 +637,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         ) bank (
             .clk          (clk),
             .reset        (reset),
-            .dma_fire     (dma_a),
-            .dma_rd_fire  (dma_rd_a),
+            .dma_fire     (dma_acc),
+            .dma_rd_fire  (dma_rd_fire),
             .dma_rw       (dma_wr_fire),
-            .dma_addr     ((DMA_RD_PORT_B || dma_wr_fire) ? dma_wr_addr : dma_rd_addr),
+            .dma_addr     (dma_wr_fire ? dma_wr_addr : dma_rd_addr),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .a_valid      (a_bank_valid[i]),
@@ -864,22 +651,16 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .a_payload    (a_bank_payload[i]),
             .sram_rdata_a (per_bank_rdata_a[i]),
             .a_rdata      (a_bank_rdata[i]),
-            .b_valid      (dma_rd_b || b_bank_valid[i]),
-            .b_addr       (dma_rd_b ? dma_rd_addr : b_bank_addr[i]),
-            .b_rdata      (per_bank_rdata_b[i]),
             .wide_pass    (wide_pass),
             .wide_wr      (wide_wr[i]),
             .wide_row     (wide_row),
             .wide_wdata   (wide_wdata[i])
         );
-        assign b_bank_rdata[i] = per_bank_rdata_b[i];
     end
 
 `ifdef PERF_ENABLE
     wire [`CLOG2(NUM_LANES+1)-1:0] perf_a_served;
-    wire [`CLOG2(NUM_LANES+1)-1:0] perf_b_served;
     `POP_COUNT(perf_a_served, a_perf_served);
-    `POP_COUNT(perf_b_served, b_perf_served);
 
     wire [NUM_BLOCKS-1:0] perf_crsp_stall_per_blk;
     for (genvar k = 0; k < NUM_BLOCKS; ++k) begin : g_perf_crsp
@@ -900,9 +681,9 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             perf_bank_stalls <= '0;
             perf_crsp_stalls <= '0;
         end else begin
-            perf_reads       <= perf_reads + PERF_CTR_BITS'(a_perf_store ? 0 : perf_a_served) + PERF_CTR_BITS'(perf_b_served);
+            perf_reads       <= perf_reads + PERF_CTR_BITS'(a_perf_store ? 0 : perf_a_served);
             perf_writes      <= perf_writes + PERF_CTR_BITS'(a_perf_store ? perf_a_served : 0);
-            perf_bank_stalls <= perf_bank_stalls + PERF_CTR_BITS'(a_perf_replay) + PERF_CTR_BITS'(b_perf_replay);
+            perf_bank_stalls <= perf_bank_stalls + PERF_CTR_BITS'(a_perf_replay);
             perf_crsp_stalls <= perf_crsp_stalls + PERF_CTR_BITS'(perf_crsp_stalls_per_cycle);
         end
     end
@@ -912,7 +693,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     assign lmem_perf.bank_stalls = perf_bank_stalls;
     assign lmem_perf.crsp_stalls = perf_crsp_stalls;
 `else
-    `UNUSED_VAR ({a_perf_served, a_perf_store, a_perf_replay, b_perf_served, b_perf_replay})
+    `UNUSED_VAR ({a_perf_served, a_perf_store, a_perf_replay})
 `endif
 
 `ifdef DBG_TRACE_MEM
