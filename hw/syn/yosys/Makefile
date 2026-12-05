@@ -136,6 +136,14 @@ override CONFIGS += $(EXTRA_CONFIGS)
 
 XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
 
+# With clock gating built, synthesis also turns every flip-flop load enable into
+# the PDK's integrated clock-gating cell (run_synth.sh CLOCK_GATING).
+ifneq (,$(filter -DVX_CFG_CLOCK_GATING_ENABLE, $(XCONFIGS)))
+CLOCK_GATING := 1
+else
+CLOCK_GATING := 0
+endif
+
 # include paths
 RTL_INCLUDE = -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache
 ifneq (,$(filter -DVX_CFG_EXT_F_ENABLE, $(XCONFIGS)))
@@ -220,6 +228,7 @@ synthesis: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	SDC_FILE=$(SDC_FILE) \
 	BB_MODULES="$(BB_MODULES)" \
 	ICG_MAP="$(ICG_MAP)" \
+	CLOCK_GATING=$(CLOCK_GATING) \
 	PDK=$(PDK) \
 	$(SYN_LIB_ENV) \
 	TOOL_DIR=$(SCRIPT_DIR) \
@@ -232,6 +241,7 @@ techmap: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	SDC_FILE=$(SDC_FILE) \
 	BB_MODULES="$(BB_MODULES)" \
 	ICG_MAP="$(ICG_MAP)" \
+	CLOCK_GATING=$(CLOCK_GATING) \
 	CLOCK_FREQ=$(CLOCK_FREQ) \
 	DFF_DONT_USE="$(DFF_DONT_USE)" \
 	ABC_DRIVER_CELL=$(ABC_DRIVER_CELL) \
@@ -250,6 +260,7 @@ timing: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	SDC_FILE=$(SDC_FILE) \
 	BB_MODULES="$(BB_MODULES)" \
 	ICG_MAP="$(ICG_MAP)" \
+	CLOCK_GATING=$(CLOCK_GATING) \
 	CLOCK_FREQ=$(CLOCK_FREQ) \
 	DELAY_UNC=$(DELAY_UNC) \
 	DELAY_IO=$(DELAY_IO) \

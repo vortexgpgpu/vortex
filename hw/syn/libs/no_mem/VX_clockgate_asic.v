@@ -22,8 +22,9 @@ module VX_clockgate_asic (
     /* verilator lint_off LATCH */
     reg en_latched;
     always @(*) begin
-        if (~clk_in)
+        if (~clk_in) begin
             en_latched = en;
+        end
     end
     /* verilator lint_on LATCH */
     assign clk_out = clk_in & en_latched;

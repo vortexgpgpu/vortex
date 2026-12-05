@@ -632,6 +632,28 @@ def test_rtl_gated_clock_is_r3(scratch):
     assert "adds: VX_clockgate, posedge core_clk" in detail
 
 
+def test_rtl_gated_clk_macro_and_wrappers_are_clocking(scratch):
+    r = run(scratch, {"hw/rtl/fpu/VX_gated_fpu.sv":
+                      "module VX_gated_fpu (input wire clk, input wire reset, input wire v);\n"
+                      "    wire unit_clk;\n"
+                      "    VX_pipe_clockgate #(.DEPTH (4)) cg (.clk_in (clk), .reset (reset), .enable (1'b1),\n"
+                      "                                        .valid_in (v), .clk_out (unit_clk));\n"
+                      "    always @(posedge `GATED_CLK(clk, unit_clk)) begin\n"
+                      "    end\n"
+                      "endmodule\n"})
+    assert "clocking" in detectors(r)
+    detail = [c for c in r["contracts"] if c["detector"] == "clocking"][0]["detail"]
+    assert "VX_pipe_clockgate" in detail and "`GATED_CLK" in detail
+    r = run(scratch, {"hw/rtl/VX_parent.sv":
+                      "module VX_parent (input wire clk, input wire reset, input wire a);\n"
+                      "    wire core_clk, en;\n"
+                      "    VX_idle_clockgate cg (.clk_in (clk), .reset (reset), .active (a),\n"
+                      "                          .clk_en (en), .clk_out (core_clk));\n"
+                      "    VX_unit unit (.clk (`GATED_CLK(clk, core_clk)));\n"
+                      "endmodule\n"})
+    assert "clocking" in detectors(r)
+
+
 def test_rtl_clk_only_is_not_clocking(scratch):
     r = run(scratch, {"hw/rtl/core/VX_plain.sv":
                       "module VX_plain (input wire clk, input wire reset);\n"

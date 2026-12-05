@@ -100,7 +100,7 @@ Check: review.
 - Warnings inside third-party code go in `verilator.vlt`, never in pragmas in `.sv` files.
 - **The exceptions:**
   - the macro headers `VX_platform.vh` and `VX_define.vh`, whose macros implement the per-signal waivers;
-  - a library primitive whose function *is* the warned construct, today only the ICG latch in `hw/rtl/libs/VX_clockgate.sv`, which may wrap that single statement in a pragma pair.
+  - a library primitive whose function *is* the warned construct, today only the ICG latch in `hw/syn/libs/no_mem/VX_clockgate_asic.v`, the clock-gating cell's model, which may wrap that single statement in a pragma pair.
 
 ```verilog
 // BANNED: blanket scope silencer
