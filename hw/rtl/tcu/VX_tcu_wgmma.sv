@@ -112,6 +112,50 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign desc_b_b_w[bi]       = exec_if[bi].data.rs2_data[0];
     end
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // Async step form. When a block's async WGMMA fires its last uop, the
+    // block's latched descriptors move one WGMMA K step on; a step form's
+    // first uop takes them in place of rs1/rs2. A block runs one warp's
+    // WGMMAs of a batch in order, so the latched descriptors are the same
+    // warp's previous WGMMA's. The step is tileK along K for a row-major
+    // operand (stride field != 0), and the next tileK slab of a block-major
+    // one: xtileM x tileK for A, tileK x xtileN for B.
+    localparam DESC_STEP_BYTES = TCU_WG_TILE_K * 4;
+
+    function automatic logic [`VX_CFG_XLEN-1:0] desc_step(input logic [`VX_CFG_XLEN-1:0] desc,
+                                                          input logic                     is_b,
+                                                          input logic [1:0]               cd_nregs);
+        logic [TCU_SMEM_DESC_OFF_BITS-1:0] inc;
+        logic [`VX_CFG_XLEN-1:0] res;
+        if (desc[TCU_SMEM_DESC_OFF_BITS +: TCU_SMEM_DESC_LDM_BITS] != '0) begin
+            inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES);
+        end else if (!is_b) begin
+            inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * TCU_WG_TILE_M);
+        end else begin
+            case (cd_nregs)
+                2'd0:    inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * (TCU_WG_TILE_N / 4));
+                2'd1:    inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * (TCU_WG_TILE_N / 2));
+                default: inc = TCU_SMEM_DESC_OFF_BITS'(DESC_STEP_BYTES * TCU_WG_TILE_N);
+            endcase
+        end
+        res = desc;
+        res[TCU_SMEM_DESC_OFF_BITS-1:0] = desc[TCU_SMEM_DESC_OFF_BITS-1:0] + inc;
+        return res;
+    endfunction
+
+    wire [BLOCK_SIZE-1:0]      is_step_b_w;
+    wire [BLOCK_SIZE-1:0]      desc_adv_b_w;
+    wire [BLOCK_SIZE-1:0][1:0] cd_nregs_b_w;
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_desc_step
+        assign is_step_b_w[bi]  = tcu_op_is_step(exec_if[bi].data.op_type);
+        assign desc_adv_b_w[bi] = exec_fire_b_w[bi] && is_last_uop_b_w[bi]
+                               && tcu_op_is_async(exec_if[bi].data.op_type);
+        assign cd_nregs_b_w[bi] = exec_if[bi].data.op_args.tcu.cd_nregs;
+    end
+`else
+    wire [BLOCK_SIZE-1:0] is_step_b_w = '0;
+`endif
+
     always_ff @(posedge clk) begin
         if (reset) begin
             desc_a_r <= '0;
@@ -120,14 +164,44 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             for (int bi = 0; bi < BLOCK_SIZE; ++bi) begin
                 if (exec_fire_b_w[bi]
                  && (is_setup_uop_b_w[bi]
-                  || (is_first_uop_b_w[bi] && !needs_setup_b_w[bi]))) begin
+                  || (is_first_uop_b_w[bi] && !needs_setup_b_w[bi] && !is_step_b_w[bi]))) begin
                     if (a_from_smem_b_w[bi])
                         desc_a_r[bi] <= desc_a_b_w[bi];
                     desc_b_r[bi] <= desc_b_b_w[bi];
                 end
+            `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                else if (desc_adv_b_w[bi]) begin
+                    desc_a_r[bi] <= desc_step(desc_a_r[bi], 1'b0, cd_nregs_b_w[bi]);
+                    desc_b_r[bi] <= desc_step(desc_b_r[bi], 1'b1, cd_nregs_b_w[bi]);
+                end
+            `endif
             end
         end
     end
+
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+`ifdef SIMULATION
+    // A step form follows an async WGMMA of the same batch at its block.
+    logic [BLOCK_SIZE-1:0] step_ok_r;
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_step_check
+        wire first_fire = exec_fire_b_w[bi] && is_first_uop_b_w[bi];
+        wire close_fire = exec_fire_b_w[bi] && is_last_uop_b_w[bi]
+                       && tcu_op_is_async(exec_if[bi].data.op_type)
+                       && exec_if[bi].data.op_type[INST_TCU_ASYNC_COMMIT_BIT];
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                step_ok_r[bi] <= 1'b0;
+            end else if (close_fire) begin
+                step_ok_r[bi] <= 1'b0;
+            end else if (first_fire) begin
+                step_ok_r[bi] <= tcu_op_is_async(exec_if[bi].data.op_type);
+            end
+        end
+        `RUNTIME_ASSERT (~first_fire || ~is_step_b_w[bi] || step_ok_r[bi],
+            ("%t: *** %s block %0d: async WGMMA step form without a previous async WGMMA in the batch", $time, INSTANCE_ID, bi))
+    end
+`endif
+`endif
 
     VX_tcu_lockstep #(
         .INSTANCE_ID (`SFORMATF(("%s-lockstep", INSTANCE_ID))),
@@ -170,7 +244,8 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign req[bi].step_n       = exec_if[bi].data.op_args.tcu.step_n;
         assign req[bi].cd_nregs     = exec_if[bi].data.op_args.tcu.cd_nregs;
         wire use_live_desc = is_first_uop_b_w[bi]
-                          && !needs_setup_b_w[bi];
+                          && !needs_setup_b_w[bi]
+                          && !is_step_b_w[bi];
         assign req[bi].desc_a       = use_live_desc ? exec_if[bi].data.rs1_data[0] : desc_a_r[bi];
         assign req[bi].desc_b       = use_live_desc ? exec_if[bi].data.rs2_data[0] : desc_b_r[bi];
         assign req[bi].a_is_smem    = exec_if[bi].data.op_args.tcu.a_from_smem;

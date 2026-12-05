@@ -1196,9 +1196,21 @@ package VX_gpu_pkg;
     localparam INST_TCU_WGMMA_ASYNC      = 4'hC;
     localparam INST_TCU_ASYNC_COMMIT_BIT = 0;
     localparam INST_TCU_ASYNC_ZC_BIT     = 1;
+    // Async WGMMA step form, 4'b101{commit}: an async WGMMA whose descriptors
+    // are the warp's previous async WGMMA's, one K step on (VX_tcu_wgmma). It
+    // reads no integer register and never has ZC.
+    localparam INST_TCU_WGMMA_STEP       = 4'hA;
 
     function automatic logic tcu_op_is_async(input logic [INST_OP_BITS-1:0] op_type);
-        return (op_type[3:2] == 2'b11);
+        return op_type[3] && (op_type[2] || op_type[1]);
+    endfunction
+
+    function automatic logic tcu_op_is_step(input logic [INST_OP_BITS-1:0] op_type);
+        return (op_type[3:1] == 3'b101);
+    endfunction
+
+    function automatic logic tcu_op_async_zc(input logic [INST_OP_BITS-1:0] op_type);
+        return (op_type[3:2] == 2'b11) && op_type[INST_TCU_ASYNC_ZC_BIT];
     endfunction
 `endif
     localparam INST_TCU_BITS = 4;

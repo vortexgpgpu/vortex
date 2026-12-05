@@ -84,12 +84,17 @@ static inline __attribute__((always_inline)) void mma_stage(ctx::fragment_acc &f
 #endif
   vt::detail::unroll_for<KSUB>([&](auto kk_v) __attribute__((always_inline)) {
     constexpr uint32_t kk = decltype(kk_v)::value;
+#if ASYNC
+    // the stage's first WGMMA takes the descriptors, the later ones step them
+    // one tileK on in the TCU; the last closes the stage's group
+    if constexpr (kk == 0) {
+      ctx::wgmma_async<kk + 1 == KSUB, zc>(fragC, da0, db0, fragC);
+    } else {
+      ctx::wgmma_async_step<kk + 1 == KSUB>(fragC, fragC);
+    }
+#else
     const vt::smem_matrix_desc desc_a{da0.value + kk * ctx::tileK * uint32_t(sizeof(ctx::input_t))};
     const vt::smem_matrix_desc desc_b{db0.value + kk * ctx::tileK * (B_KMAJOR ? 1 : ctx::xtileN) * uint32_t(sizeof(ctx::input_t))};
-#if ASYNC
-    // the stage's last WGMMA closes its group
-    ctx::wgmma_async<kk + 1 == KSUB, zc && kk == 0>(fragC, desc_a, desc_b, fragC);
-#else
     static_assert(!zc, "ZC is async");
     ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
 #endif

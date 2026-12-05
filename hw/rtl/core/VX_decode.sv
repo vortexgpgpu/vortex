@@ -1025,6 +1025,26 @@ module VX_decode import
                             `USED_FREG (rs1);
                             `USED_FREG (rs2);
                             `USED_FREG (rs3);
+                        end else if (funct3 == 3'h6) begin
+                            // Async WGMMA step form: as the async WGMMA, with
+                            // the descriptors of the warp's previous one, one
+                            // K step on (VX_tcu_wgmma). rs2[0] (commit) closes
+                            // the warp's open group, rs2[2:1] is cd_nregs.
+                            op_type = INST_OP_BITS'(INST_TCU_WGMMA_STEP)
+                                    | INST_OP_BITS'(rs2[0]);
+                            op_args.tcu.cd_nregs     = rs2[2:1];
+                            op_args.tcu.a_from_smem  = 1'b1;
+                            op_args.tcu.fmt_s        = rs1[4:0];
+                            op_args.tcu.fmt_d        = rd[4:0];
+                            op_args.tcu.step_m       = '0;
+                            op_args.tcu.step_n       = '0;
+                            op_args.tcu.step_k       = '0;
+                            op_args.tcu.is_first_uop = 1'b0;
+                            op_args.tcu.is_last_uop  = 1'b0;
+                            `USED_FREG (rd);
+                            `USED_FREG (rs1);
+                            `USED_FREG (rs2);
+                            `USED_FREG (rs3);
                         end else
                     `endif
                         begin

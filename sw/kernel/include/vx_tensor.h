@@ -1279,6 +1279,101 @@ public:
     wgmma_issue<wgmma_async_flags(commit, zc)>(frag_d, desc_a, desc_b, frag_c);
   }
 
+  // Async WGMMA step form: A and B are the warp's previous async WGMMA's
+  // descriptors one K step on (tileK along K; a block-major operand's next
+  // tileK slab), so it reads no register; only after an async WGMMA of the
+  // same batch.
+  template <bool commit = false, typename FragD, typename FragC>
+  static __attribute__((always_inline)) void wgmma_async_step(FragD &frag_d, const FragC &frag_c) {
+    static_assert(!is_sparse, "an async WGMMA is dense");
+    static_assert(((It::id >> 3) & 0x3) != 0x1, "an async WGMMA takes no MX format");
+    static_assert(FragC::NR == NRC_ && FragD::NR == NRC_, "C/D fragment size mismatch");
+    constexpr int flags = (cd_nregs_code << 1) | (commit ? 1 : 0);
+    if constexpr (NRC_ == 32) {
+      register float fd0 __asm__("f0") = frag_c.data[0];
+      register float fd1 __asm__("f1") = frag_c.data[1];
+      register float fd2 __asm__("f2") = frag_c.data[2];
+      register float fd3 __asm__("f3") = frag_c.data[3];
+      register float fd4 __asm__("f4") = frag_c.data[4];
+      register float fd5 __asm__("f5") = frag_c.data[5];
+      register float fd6 __asm__("f6") = frag_c.data[6];
+      register float fd7 __asm__("f7") = frag_c.data[7];
+      register float fd8 __asm__("f8") = frag_c.data[8];
+      register float fd9 __asm__("f9") = frag_c.data[9];
+      register float fd10 __asm__("f10") = frag_c.data[10];
+      register float fd11 __asm__("f11") = frag_c.data[11];
+      register float fd12 __asm__("f12") = frag_c.data[12];
+      register float fd13 __asm__("f13") = frag_c.data[13];
+      register float fd14 __asm__("f14") = frag_c.data[14];
+      register float fd15 __asm__("f15") = frag_c.data[15];
+      register float fd16 __asm__("f16") = frag_c.data[16];
+      register float fd17 __asm__("f17") = frag_c.data[17];
+      register float fd18 __asm__("f18") = frag_c.data[18];
+      register float fd19 __asm__("f19") = frag_c.data[19];
+      register float fd20 __asm__("f20") = frag_c.data[20];
+      register float fd21 __asm__("f21") = frag_c.data[21];
+      register float fd22 __asm__("f22") = frag_c.data[22];
+      register float fd23 __asm__("f23") = frag_c.data[23];
+      register float fd24 __asm__("f24") = frag_c.data[24];
+      register float fd25 __asm__("f25") = frag_c.data[25];
+      register float fd26 __asm__("f26") = frag_c.data[26];
+      register float fd27 __asm__("f27") = frag_c.data[27];
+      register float fd28 __asm__("f28") = frag_c.data[28];
+      register float fd29 __asm__("f29") = frag_c.data[29];
+      register float fd30 __asm__("f30") = frag_c.data[30];
+      register float fd31 __asm__("f31") = frag_c.data[31];
+      __asm__ volatile(".insn r %[insn], 6, 2, x%[fmd], x%[fms], x%[flags]"
+                       : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
+                         "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
+                         "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
+                         "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15),
+                         "+f"(fd16), "+f"(fd17), "+f"(fd18), "+f"(fd19),
+                         "+f"(fd20), "+f"(fd21), "+f"(fd22), "+f"(fd23),
+                         "+f"(fd24), "+f"(fd25), "+f"(fd26), "+f"(fd27),
+                         "+f"(fd28), "+f"(fd29), "+f"(fd30), "+f"(fd31)
+                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags));
+      frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7, fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15, fd16, fd17, fd18, fd19, fd20, fd21, fd22, fd23, fd24, fd25, fd26, fd27, fd28, fd29, fd30, fd31};
+    } else if constexpr (NRC_ == 16) {
+      register float fd0 __asm__("f0") = frag_c.data[0];
+      register float fd1 __asm__("f1") = frag_c.data[1];
+      register float fd2 __asm__("f2") = frag_c.data[2];
+      register float fd3 __asm__("f3") = frag_c.data[3];
+      register float fd4 __asm__("f4") = frag_c.data[4];
+      register float fd5 __asm__("f5") = frag_c.data[5];
+      register float fd6 __asm__("f6") = frag_c.data[6];
+      register float fd7 __asm__("f7") = frag_c.data[7];
+      register float fd8 __asm__("f8") = frag_c.data[8];
+      register float fd9 __asm__("f9") = frag_c.data[9];
+      register float fd10 __asm__("f10") = frag_c.data[10];
+      register float fd11 __asm__("f11") = frag_c.data[11];
+      register float fd12 __asm__("f12") = frag_c.data[12];
+      register float fd13 __asm__("f13") = frag_c.data[13];
+      register float fd14 __asm__("f14") = frag_c.data[14];
+      register float fd15 __asm__("f15") = frag_c.data[15];
+      __asm__ volatile(".insn r %[insn], 6, 2, x%[fmd], x%[fms], x%[flags]"
+                       : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
+                         "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
+                         "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
+                         "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
+                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags));
+      frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7, fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15};
+    } else {
+      register float fd0 __asm__("f0") = frag_c.data[0];
+      register float fd1 __asm__("f1") = frag_c.data[1];
+      register float fd2 __asm__("f2") = frag_c.data[2];
+      register float fd3 __asm__("f3") = frag_c.data[3];
+      register float fd4 __asm__("f4") = frag_c.data[4];
+      register float fd5 __asm__("f5") = frag_c.data[5];
+      register float fd6 __asm__("f6") = frag_c.data[6];
+      register float fd7 __asm__("f7") = frag_c.data[7];
+      __asm__ volatile(".insn r %[insn], 6, 2, x%[fmd], x%[fms], x%[flags]"
+                       : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
+                         "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
+                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags));
+      frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7};
+    }
+  }
+
   static __attribute__((always_inline)) void wgmma_commit() {
     __asm__ volatile(".insn r %0, 3, 2, x0, x0, x0" ::"i"(RISCV_CUSTOM0) : "memory");
   }

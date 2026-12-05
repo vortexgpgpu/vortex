@@ -449,9 +449,11 @@ package VX_tcu_pkg;
             INST_TCU_WGMMA_ASYNC,
             INST_TCU_WGMMA_ASYNC | 4'(1 << INST_TCU_ASYNC_COMMIT_BIT),
             INST_TCU_WGMMA_ASYNC | 4'(1 << INST_TCU_ASYNC_ZC_BIT),
-            INST_TCU_WGMMA_ASYNC | 4'(1 << INST_TCU_ASYNC_COMMIT_BIT) | 4'(1 << INST_TCU_ASYNC_ZC_BIT): begin
-                `TRACE(level, ("WGMMA.ASYNC%s%s.", op_type[INST_TCU_ASYNC_COMMIT_BIT] ? ".COMMIT" : "",
-                    op_type[INST_TCU_ASYNC_ZC_BIT] ? ".ZC" : ""));
+            INST_TCU_WGMMA_ASYNC | 4'(1 << INST_TCU_ASYNC_COMMIT_BIT) | 4'(1 << INST_TCU_ASYNC_ZC_BIT),
+            INST_TCU_WGMMA_STEP,
+            INST_TCU_WGMMA_STEP | 4'(1 << INST_TCU_ASYNC_COMMIT_BIT): begin
+                `TRACE(level, ("WGMMA.ASYNC%s%s%s.", op_type[INST_TCU_ASYNC_COMMIT_BIT] ? ".COMMIT" : "",
+                    tcu_op_async_zc(op_type) ? ".ZC" : "", tcu_op_is_step(op_type) ? ".STEP" : ""));
                 trace_fmt(level, op_args.tcu.fmt_s);
                 `TRACE(level, ("."));
                 trace_fmt(level, op_args.tcu.fmt_d);

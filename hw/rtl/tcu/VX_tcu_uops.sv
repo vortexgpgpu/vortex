@@ -106,7 +106,8 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     // instructions.
     wire is_async     = tcu_op_is_async(ibuf_in.op_type);
     wire async_commit = ibuf_in.op_type[INST_TCU_ASYNC_COMMIT_BIT];
-    wire async_zc     = ibuf_in.op_type[INST_TCU_ASYNC_ZC_BIT];
+    wire async_zc     = tcu_op_async_zc(ibuf_in.op_type);
+    wire async_step   = tcu_op_is_step(ibuf_in.op_type);
     wire [5:0] async_nrc = tcu_async_nrc(ibuf_in.op_args.tcu.cd_nregs);
     wire [3:0] async_ng  = tcu_async_groups(ibuf_in.op_args.tcu.cd_nregs);
     `STATIC_ASSERT (TCU_WG_K_STEPS <= 2, ("an async uop's k-step is ctr >= G"))
@@ -425,6 +426,12 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
                         ibuf_r.used_rs[0] = 1'b0;
                         ibuf_r.used_rs[1] = 1'b0;
                     end
+                end
+                // the step form's descriptors come from the TCU: its first
+                // uop reads neither a0 nor a1
+                if (async_step && is_wg_first_compute_uop) begin
+                    ibuf_r.used_rs[0] = 1'b0;
+                    ibuf_r.used_rs[1] = 1'b0;
                 end
             end
         `endif

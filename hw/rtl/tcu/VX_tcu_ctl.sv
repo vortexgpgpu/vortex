@@ -112,7 +112,7 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [5:0] grp_frag  = (phase_r == 2'd0) ? grp_first : frag_r;
     wire [1:0] grp_left  = grp_size - phase_r - 2'd1; // fragments after this one
     wire       grp_part  = is_async && (grp_left != 2'd0);
-    wire zero_c  = is_async && op_type[INST_TCU_ASYNC_ZC_BIT]
+    wire zero_c  = tcu_op_async_zc(op_type)
                 && (execute_in_if.data.op_args.tcu.step_k == '0);
 
     // the op closes its warp's open group

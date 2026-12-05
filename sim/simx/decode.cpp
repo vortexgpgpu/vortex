@@ -1290,6 +1290,21 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_fcsr_use(tcu_meta_reads(fmt_s, is_sparse), 0);
         instr->set_macro_op();
       } break;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      case 6: { // async WGMMA step form: reads no register; the TCU steps the
+                // warp's previous descriptors by one K step. rs2[0] commits.
+        uint32_t fmt_d = rd, fmt_s = rs1;
+        if (((fmt_s >> 3) & 0x3) == 0x1 || (rs2 & 0x18) != 0) {
+          std::cout << "Error: async WGMMA step with an MX format or reserved rs2 bits" << std::endl;
+          std::abort();
+        }
+        uint32_t cd_nregs = (rs2 >> 1) & 0x3;
+        instr->set_op_type(TcuType::WGMMA);
+        instr->set_args(IntrTcuArgs{1u, cd_nregs, fmt_s, fmt_d, 0, 0, 0, 0, 0, 0, 1u, rs2 & 0x1, 0u, 1u});
+        instr->set_fcsr_use(tcu_meta_reads(fmt_s, false), 0);
+        instr->set_macro_op();
+      } break;
+#endif
 #endif // VX_CFG_TCU_WGMMA_ENABLE
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       case 3: // WG_COMMIT: closes the warp's open WGMMA group

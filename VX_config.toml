@@ -580,8 +580,9 @@ VX_CFG_TCU_WGMMA_ENABLE = false
 VX_CFG_TCU_FEDP2K_ENABLE = false
 # Asynchronous WGMMA (needs TCU_WGMMA): WG_ARRIVE, async WGMMA with its group
 # commit bit, WG_COMMIT and WG_WAIT N, as wgmma.fence / mma_async /
-# commit_group / wait_group. The TCU releases WG_ARRIVE and WG_WAIT through the
-# warp-release hook.
+# commit_group / wait_group, and the async WGMMA step form, which takes the
+# warp's previous async WGMMA's descriptors one K step on from the TCU. The TCU
+# releases WG_ARRIVE and WG_WAIT through the warp-release hook.
 VX_CFG_TCU_ASYNC_ENABLE = false
 # 128-byte shared-memory swizzle (needs TCU_WGMMA and a 128-byte LMEM bank
 # row): a WGMMA descriptor names the swizzle mode in its top bits, DXA writes a

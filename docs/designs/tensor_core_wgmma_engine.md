@@ -61,8 +61,9 @@ All tensor instructions are R-type on opcode `0x0B` (custom-0) with
 | 3 | WG_COMMIT | — | — | — |
 | 4 | WG_WAIT | group count `N` | — | — |
 | 5 | WG_ARRIVE | — | **register**: the batch's first A descriptor | **register**: its first B descriptor |
+| 6 | WGMMA.ASYNC.STEP | output format `fmt_d` | input format `fmt_s` | flags: `rs2[0]` commit, `rs2[2:1]` `cd_nregs`, `rs2[4:3]` 0 |
 
-`funct3` 3 to 5 and the async WGMMA flags exist under
+`funct3` 3 to 6 and the async WGMMA flags exist under
 `VX_CFG_TCU_ASYNC_ENABLE` (§6.6).
 
 Flags of an MMA instruction:
@@ -89,6 +90,7 @@ encodes one anyway trips an assertion in the RTL (`VX_tcu_core`) and in SimX.
 | `INST_TCU_WG_COMMIT` | 6 | close the warp's open WGMMA group |
 | `INST_TCU_WG_WAIT` | 7 | wait for the warp's groups; `N` in `fmt_d` |
 | `INST_TCU_WG_ARRIVE` | 8 | a warp of a warpgroup arrives for its turn |
+| `INST_TCU_WGMMA_STEP` | 10–11 | async warpgroup MMA, step form; bit 0 commit |
 | `INST_TCU_WGMMA_ASYNC` | 12–15 | async warpgroup MMA; bit 0 commit, bit 1 ZC |
 
 Sparsity is a distinct operation rather than a per-micro-op flag, so the
@@ -475,7 +477,32 @@ ctx::wgmma_wait<1>(fragC);                     // WG_WAIT 1, then fence fragC
 ```
 
 An async WGMMA is dense, SS and non-MX; its micro-ops are those of a sync
-WGMMA (§3) in groups of up to three fragments (below). `WG_COMMIT`, `WG_WAIT` and
+WGMMA (§3) in groups of up to three fragments (below).
+
+**Step form.** `WGMMA.ASYNC.STEP` (`funct3` 6, `ctx::wgmma_async_step`) is an
+async WGMMA that names no descriptor: it takes the warp's previous async
+WGMMA's A and B descriptors, one WGMMA K step on, the step CUTLASS's
+descriptor iterator takes on Hopper. A row-major operand (stride field ≠ 0)
+moves `tileK` along K (`2·tcK` words); a block-major one moves to its next
+`tileK` slab (× `xtileM` for A, × `xtileN` for B). It is legal only after an
+async WGMMA of the same warp in the same batch, with the same types and
+`cd_nregs`, and never has ZC (a simulation assertion in `VX_tcu_wgmma`, an
+error in SimX). Its first micro-op reads neither `a0` nor `a1`
+(`VX_tcu_uops`), so a batch's later WGMMAs do not wait for the integer writes
+of their descriptors. `VX_tcu_wgmma` moves a block's latched descriptors
+(`desc_a_r`, `desc_b_r`) one step on when the block's async WGMMA fires its
+last micro-op, and a step form's first micro-op takes them where the async
+WGMMA takes `rs1`/`rs2`: no register is added and the request path keeps its
+2:1 mux. A block runs one warp's WGMMAs of a batch in order, so the latched
+descriptors are the same warp's previous WGMMA's.
+
+```c
+ctx::wgmma_arrive(da0, db0);
+ctx::wgmma_async(fragC, da0, db0, fragC);       // the batch's first takes the descriptors
+ctx::wgmma_async_step(fragC, fragC);            // da0/db0 one K step on
+ctx::wgmma_async_step<true>(fragC, fragC);      // two K steps on; closes the group
+ctx::wgmma_wait<1>(fragC);
+``` `WG_COMMIT`, `WG_WAIT` and
 `WG_ARRIVE` are not expanded:
 they go to the TCU block of their warp, where `VX_tcu_ctl` retires them
 through a one-entry result register ahead of the block's results (they write

@@ -380,6 +380,10 @@ public:
     slices_.fill(0);
     in_wgmma_.fill(false);
     wgmma_desc_.fill({0, 0});
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    step_taken_.fill(false);
+    step_ok_.fill(false);
+#endif
   }
 
   ~Impl() {}
@@ -405,6 +409,10 @@ public:
     in_wgmma_.fill(false);
     lmem_desc_.clear();
     wgmma_desc_.fill({0, 0});
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    step_taken_.fill(false);
+    step_ok_.fill(false);
+#endif
     cta_owner_a_.fill(-1);
   #ifdef VX_CFG_TCU_WGMMA_ENABLE
     abuf_.fill(abuf_slot_t{});
@@ -1208,6 +1216,9 @@ public:
 #endif
         exec_done_.at(b) = false;
         slices_.at(b) = 0;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        step_taken_.at(b) = false;
+#endif
         DT(3, simobject_->name() << " execute: op=" << tcu_type << ", " << *trace);
         input.pop();
       }
@@ -1813,11 +1824,30 @@ public:
       bool is_sparse = (tcu_type == TcuType::WGMMA_SP);
       bool needs_setup = kFedp2K && !tpuArgs.is_a_smem && !is_sparse;
       if (tpuArgs.is_first_uop && !needs_setup) {
-        // The first compute uop carries the live descriptors.
-        if (tpuArgs.is_a_smem) {
-          wgmma_desc_[wid][0] = trace->src_data.at(0).at(0).u32;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+        if (tpuArgs.is_step) {
+          // The step form: the warp's previous descriptors, one K step on,
+          // taken once per WGMMA.
+          if (!step_taken_.at(b)) {
+            if (!step_ok_.at(wid)) {
+              this->async_error("WGMMA step without a previous async WGMMA in the batch", wid);
+            }
+            wgmma_desc_[wid][0] = desc_step(wgmma_desc_[wid][0], false, tpuArgs.cd_nregs);
+            wgmma_desc_[wid][1] = desc_step(wgmma_desc_[wid][1], true, tpuArgs.cd_nregs);
+            step_taken_.at(b) = true;
+          }
+        } else
+#endif
+        {
+          // The first compute uop carries the live descriptors.
+          if (tpuArgs.is_a_smem) {
+            wgmma_desc_[wid][0] = trace->src_data.at(0).at(0).u32;
+          }
+          wgmma_desc_[wid][1] = trace->src_data.at(1).at(0).u32;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+          step_ok_.at(wid) = tpuArgs.is_async;
+#endif
         }
-        wgmma_desc_[wid][1] = trace->src_data.at(1).at(0).u32;
         this->decode_descs(wid, tpuArgs.fmt_s, tpuArgs.is_a_smem, is_sparse);
       }
 
@@ -1998,6 +2028,20 @@ public:
 
     return ready_mask;
   }
+
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  // One WGMMA K step of a descriptor in its own layout: tileK elements of a
+  // row-major operand (2 tcK words), or a whole tileK slab of a block-major
+  // one. The offset field wraps on its own.
+  static uint32_t desc_step(uint32_t desc, bool is_b, uint32_t cd_nregs) {
+    uint32_t step = cfg::tcK * 2 * sizeof(uint32_t);
+    if (vt::smem_desc_stride(desc) == 0) {
+      step *= is_b ? xtile_n_of(cd_nregs) : wg_cfg::xtileM;
+    }
+    uint32_t mask = (1u << vt::smem_desc_offset_bits) - 1;
+    return (desc & ~mask) | ((desc + step) & mask);
+  }
+#endif
 
   static uint32_t xtile_n_of(uint32_t cd_nregs) {
     // NRC: cd_nregs 0/1/2 → 8/16/32; xtileN = NRC * NT / xtileM.
@@ -2729,6 +2773,11 @@ private:
 #endif
   std::unordered_map<uint32_t, lmem_desc_t[2]> lmem_desc_;
   std::array<std::array<uint32_t, 2>, VX_CFG_NUM_WARPS> wgmma_desc_;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+  // Per-block: the head uop's step form has taken its descriptors; reset on pop().
+  std::array<bool, VX_CFG_NUM_TCU_BLOCKS> step_taken_{};
+  std::array<bool, VX_CFG_NUM_WARPS> step_ok_{};
+#endif
   mutable PerfStats perf_stats_;
   // Per-block guard: execute already happened for this trace; reset on pop().
   std::array<bool, VX_CFG_NUM_TCU_BLOCKS> exec_done_;
@@ -2778,7 +2827,7 @@ op_string_t TcuUnit::op_string(TcuType tcu_type, IntrTcuArgs args) {
   case TcuType::WGMMA_SP: {
     uint32_t nrc = (args.cd_nregs == 0) ? 8 : (args.cd_nregs == 1) ? 16 : 32;
     std::string src_mode = std::string(args.is_a_smem ? "S" : "R") + "S";
-    return {"WGMMA." + std::string(is_sparse ? "SP." : "") + std::string(args.is_async ? (args.commit ? "ASYNC.COMMIT." : "ASYNC.") : "") + std::string(vt::fmt_string(args.fmt_s)) + "." + std::string(vt::fmt_string(args.fmt_d)) + "." + std::to_string(nrc) + "." + src_mode + "." + std::to_string(args.step_m) + "." + std::to_string(args.step_n), ""};
+    return {"WGMMA." + std::string(is_sparse ? "SP." : "") + std::string(args.is_async ? (args.commit ? "ASYNC.COMMIT." : "ASYNC.") : "") + std::string(args.is_step ? "STEP." : "") + std::string(vt::fmt_string(args.fmt_s)) + "." + std::string(vt::fmt_string(args.fmt_d)) + "." + std::to_string(nrc) + "." + src_mode + "." + std::to_string(args.step_m) + "." + std::to_string(args.step_n), ""};
   }
   case TcuType::TCU_LD:
     return {"TCU_LD." + std::string((args.fmt_d & 0x10) ? "MX." : "SP.")
@@ -2980,7 +3029,7 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       bool last  = (uop_index == (total - 1));
       uop_instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs,
                                       fmt_s, fmt_d, m, n, k, first ? 1u : 0u, last ? 1u : 0u, 0,
-                                      args.is_async, args.commit, args.zc});
+                                      args.is_async, args.commit, args.zc, args.is_step});
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       uop_instr->set_dest_reg(r + group - 1, RegType::Float);
 #else
@@ -2991,10 +3040,10 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
         uop_instr->set_src_reg(0, ra_base + rs1_off, RegType::Float);
         if (needs_setup)
           uop_instr->set_src_reg(1, ra_base + rs1_off + 1, RegType::Float);
-      } else if (first) {
+      } else if (first && !args.is_step) {
         uop_instr->set_src_reg(0, a0, RegType::Integer);
       }
-      if (first && !needs_setup)
+      if (first && !needs_setup && !args.is_step)
         uop_instr->set_src_reg(1, a1, RegType::Integer);
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
       // a group reads C(r) on rs1 and C(r+1) on rs2 ahead of its last
