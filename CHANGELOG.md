@@ -9,6 +9,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Clock gating for idle power on ASIC flows (`VX_CFG_CLOCK_GATING_ENABLE`, off by default).** Each core and each cache is
+  gated by its parent (the socket, the cache wrapper) through a PDK integrated clock-gating cell. The gate opens on the
+  unit's registered busy or any port valid, so it wakes the unit in the cycle a request arrives, and closes 16 quiet cycles
+  later. The STD FPU's sub-cores and the TCU FEDP array get pipeline gates. With the knob, the Yosys flow also turns every flip-flop
+  load enable into a clock-gating cell. Builds without `ASIC` (the FPGA flows, rtlsim's default view) and the Synopsys
+  flow refuse the knob; with it off, every flow builds master's logic. `ci/testcases/config2.yaml` (`clock-gating-*`) runs it on rtlsim's ASIC view.
+  See [docs/hardware_library.md](docs/hardware_library.md#vx_idle_clockgate).
 - **Wide FP loads as one LSU instruction at every XLEN (`VX_CFG_EXT_LDST_WIDE_ENABLE`; on in the NVIDIA and AMD profiles).**
   A `vx_flw.d/.q` is one LSU instruction on the 32-bit and the 64-bit core, as `LDS.64/.128` / `DS_READ_B64/B128`. The LSU reads
   it as XLEN-bit slots of the warp's threads, thread-major, in 16 / XLENB (`.q`) or 8 / XLENB (`.d`) passes of its lanes, and each
