@@ -154,6 +154,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     end
 
     wire ctl_in_ready;
+    wire ctl_async_hold;
 
     VX_tcu_ctl #(
         .INSTANCE_ID (`SFORMATF(("%s-ctl%s", INSTANCE_ID, BLOCK_STR)))
@@ -165,6 +166,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .execute_in_if  (in_execute_if),
         .execute_out_if (mma_execute_if),
         .ctl_in_ready   (ctl_in_ready),
+        .async_hold     (ctl_async_hold),
         .result_in_if   (mma_result_if),
         .result_out_if  (result_if),
         .commit_valid   (commit_valid),
@@ -281,21 +283,20 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
     // The tile buffers and the turn gate see the control ops as they leave
     // the input FIFO and every other op as VX_tcu_ctl passes it on, each pair
-    // half on its own, under its async op type. Its ready leaves out the tile
-    // buffers' ready, which VX_tcu_shared applies with the gang check: an op
-    // is taken when the tap is valid and ready and, for a WGMMA uop, its
-    // tbuf_ready is set.
+    // half on its own, under its async op type. A WGMMA uop held at the input
+    // (VX_tcu_ctl's close hold) is presented but not ready, so its tiles are
+    // fetched while it waits. The ready leaves out the tile buffers' ready,
+    // which VX_tcu_shared applies with the gang check: an op is taken when the
+    // tap is valid and ready and, for a WGMMA uop, its tbuf_ready is set.
     wire in_is_ctl = (in_execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_COMMIT))
                   || (in_execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_WAIT))
                   || (in_execute_if.data.op_type == INST_OP_BITS'(INST_TCU_WG_ARRIVE));
-    assign exec_if.valid = in_is_ctl ? in_execute_if.valid : mma_execute_if.valid;
-    assign exec_if.ready = in_is_ctl ? ctl_in_ready : mma_admit_ok;
+    assign exec_if.valid = in_execute_if.valid;
+    assign exec_if.ready = in_is_ctl ? ctl_in_ready : (mma_admit_ok && ~ctl_async_hold);
+    // VX_tcu_ctl passes a control op's data through unchanged.
     always_comb begin
         exec_if.data = mma_execute_if.data;
         exec_if.data.op_type = in_execute_if.data.op_type;
-        if (in_is_ctl) begin
-            exec_if.data = in_execute_if.data;
-        end
     end
 `else
     assign exec_if.valid = core_execute_if.valid;

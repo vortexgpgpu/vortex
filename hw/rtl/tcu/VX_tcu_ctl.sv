@@ -67,6 +67,9 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     VX_execute_if.master        execute_out_if,
     // execute_in_if.ready for a control op, which does not wait on the block
     output wire                 ctl_in_ready,
+    // the input op is an async WGMMA uop that closes a group and must wait
+    // (close_hold of an op that is not a control op)
+    output wire                 async_hold,
 
     VX_result_if.slave          result_in_if,
     VX_result_if.master         result_out_if,
@@ -99,12 +102,14 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [ISSUE_WIS_W-1:0] in_l = wid_to_wis(execute_in_if.data.header.wid);
 
     // Groups (tcu_async_group_size) and ZC. A group uop's steps are its first
-    // fragment's; fragment first + phase_r goes to the block next.
+    // fragment's; fragment first + phase_r goes to the block next, registered
+    // past the first so that no adder sits on the tile-buffer request.
     wire [5:0] grp_first = 6'({execute_in_if.data.op_args.tcu.step_n, execute_in_if.data.op_args.tcu.step_m[0]});
     wire [1:0] grp_size  = is_async ? tcu_async_group_size(grp_first, tcu_async_nrc(execute_in_if.data.op_args.tcu.cd_nregs))
                                     : 2'd1;
     reg  [1:0] phase_r;  // the group's fragments that have entered the block
-    wire [5:0] grp_frag  = grp_first + 6'(phase_r);
+    reg  [5:0] frag_r;   // the fragment after the last one that entered
+    wire [5:0] grp_frag  = (phase_r == 2'd0) ? grp_first : frag_r;
     wire [1:0] grp_left  = grp_size - phase_r - 2'd1; // fragments after this one
     wire       grp_part  = is_async && (grp_left != 2'd0);
     wire zero_c  = is_async && op_type[INST_TCU_ASYNC_ZC_BIT]
@@ -120,13 +125,16 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     reg [L-1:0][D-1:0][CNT_W-1:0] marker_r;   // accepted count at each group's close
     reg [L-1:0][DW-1:0]           ncl_r;      // next marker slot
     reg [L-1:0][PW-1:0]           res_pend_r; // closed groups with results in flight
+    reg [L-1:0]                   res_full_r; // res_pend_r == D
     reg [L-1:0][RD_W-1:0]         rd_pend_r;  // closed groups not yet read at every block
     reg [L-1:0]                   wait_r;     // WG_WAIT parked
     reg [L-1:0][DW-1:0]           wait_n_r;
     reg [L-1:0]                   arrive_r;   // WG_ARRIVE parked
     reg [L-1:0]                   rel_r;      // release pending
 
-    wire close_hold = closes && (res_pend_r[in_l] == PW'(D));
+    wire close_hold = closes && res_full_r[in_l];
+    assign async_hold = is_async && op_type[INST_TCU_ASYNC_COMMIT_BIT]
+                     && execute_in_if.data.op_args.tcu.is_last_uop && res_full_r[in_l];
 
     // Control-op result register
     reg      ctl_valid_r;
@@ -190,11 +198,17 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [L-1:0] old_done;
     wire [L-1:0] wait_ok;
     wire [L-1:0] grant_l;
+    // The group counters' next values are computed from registers only; the
+    // input handshake just selects one.
+    wire [L-1:0][PW-1:0]   res_pend_n;
+    wire [L-1:0][RD_W-1:0] rd_pend_n;
     for (genvar l = 0; l < L; ++l) begin : g_done
         wire [DW-1:0]    old_idx  = ncl_r[l] - DW'(res_pend_r[l]);
         wire [CNT_W-1:0] in_block = acc_r[l] - res_r[l];
         wire [CNT_W-1:0] since    = acc_r[l] - marker_r[l][old_idx];
         assign old_done[l] = (res_pend_r[l] != '0) && (in_block <= since);
+        assign res_pend_n[l] = res_pend_r[l] - PW'(old_done[l]);
+        assign rd_pend_n[l]  = rd_pend_r[l] - RD_W'(turn.rd_done[l]);
         assign wait_ok[l]  = wait_r[l]
                           && (rd_pend_r[l] <= RD_W'(wait_n_r[l]))
                           && (res_pend_r[l] <= PW'(wait_n_r[l]));
@@ -207,6 +221,7 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             res_r          <= '0;
             ncl_r          <= '0;
             res_pend_r     <= '0;
+            res_full_r     <= '0;
             rd_pend_r      <= '0;
             wait_r         <= '0;
             arrive_r       <= '0;
@@ -230,12 +245,15 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 if (close_fire && (in_l == ISSUE_WIS_W'(l))) begin
                     ncl_r[l] <= ncl_r[l] + DW'(1);
                 end
-                res_pend_r[l] <= res_pend_r[l]
-                               + PW'(close_fire && (in_l == ISSUE_WIS_W'(l)))
-                               - PW'(old_done[l]);
-                rd_pend_r[l]  <= rd_pend_r[l]
-                               + RD_W'(close_fire && (in_l == ISSUE_WIS_W'(l)))
-                               - RD_W'(turn.rd_done[l]);
+                if (close_fire && (in_l == ISSUE_WIS_W'(l))) begin
+                    res_pend_r[l] <= res_pend_n[l] + PW'(1);
+                    res_full_r[l] <= (res_pend_n[l] == PW'(D - 1));
+                    rd_pend_r[l]  <= rd_pend_n[l] + RD_W'(1);
+                end else begin
+                    res_pend_r[l] <= res_pend_n[l];
+                    res_full_r[l] <= (res_pend_n[l] == PW'(D));
+                    rd_pend_r[l]  <= rd_pend_n[l];
+                end
                 if (ctl_fire && is_wait_op && (in_l == ISSUE_WIS_W'(l))) begin
                     wait_r[l] <= 1'b1;
                 end else if (wait_ok[l]) begin
@@ -259,10 +277,14 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             end
             unlock_valid_r <= rel_valid;
         end
+        if (execute_out_if.valid && execute_out_if.ready && grp_part) begin
+            frag_r <= grp_frag + 6'd1;
+        end
         for (int l = 0; l < L; ++l) begin
             if (close_fire && (in_l == ISSUE_WIS_W'(l))) begin
-                // the accepted count including this cycle's op
-                marker_r[l][ncl_r[l]] <= acc_r[l] + CNT_W'(op_fire);
+                // the accepted count including this op (close_fire is an
+                // in_fire, so it counts if it writes a register)
+                marker_r[l][ncl_r[l]] <= acc_r[l] + CNT_W'(~is_ctl && execute_in_if.data.header.wb);
             end
             if (ctl_fire && is_wait_op && (in_l == ISSUE_WIS_W'(l))) begin
                 wait_n_r[l] <= (execute_in_if.data.op_args.tcu.fmt_d >= 5'(D)) ? DW'(D - 1)
