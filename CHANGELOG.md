@@ -15,7 +15,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   pass writes back the 2 or 4 registers of the threads it completes, each word NaN-boxed on the 64-bit core; the scoreboard holds
   the register group until the last pass. No datapath is widened: the LSU lanes, local memory, the D-cache, the lane gather and the
   commit port keep their XLEN-bit words, replacing the 16-byte LSU lanes of #568. Each slot needs XLEN alignment (4 B on the
-  32-bit core, 8 B on the 64-bit core). `vx_fsw.d/.q` stay macro-ops of `fsw` uops. Knob off, the core is unchanged.
+  32-bit core, 8 B on the 64-bit core). Each slot goes through the stack interleave on its own, so a pair or quad in a thread's stack
+  reads that thread's words. `vx_fsw.d/.q` stay macro-ops of `fsw` uops. Knob off, the core is unchanged.
   See [docs/designs/mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
 - **Branch naming types.** Branches are named `<type>/<name>` with one of six types (`feature/`, `fix/`, `perf/`, `refactor/`,
   `ci/`, `docs/`), plus the maintainers' `release/` and `archive/`. See [CONTRIBUTING.md](CONTRIBUTING.md#submitting-changes).
