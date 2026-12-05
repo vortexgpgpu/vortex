@@ -2640,18 +2640,14 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             || rewalk_wake[me];
     end
 
-    integer k, ss, cc;
+    integer k, ss;
     always_ff @(posedge clk) begin
         if (reset) begin
             rdy_set     <= '0;
             fresh_set   <= '0;
             rewalk_set  <= '0;
             live_q      <= '0;
-            seed_v_q    <= '0;
-            restored_q  <= '0;
-            done_q      <= '0;
             mask_q      <= '0;
-            hit_q       <= '0;
             attr_q      <= '0;
             running     <= '0;
             finalised   <= '0;
@@ -2677,7 +2673,6 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     pend_resume[ss] <= 1'b0;
                     for (k = 0; k < NUM_LANES; k = k + 1) begin
                         mask_q[ss*NUM_LANES + k] <= 1'b0;
-                        done_q[ss*NUM_LANES + k] <= 1'b1;
                         live_q[ss*NUM_LANES + k] <= 1'b0;
                     end
                 end
@@ -2690,11 +2685,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     pend_resume[ss] <= 1'b0;
                     for (k = 0; k < NUM_LANES; k = k + 1) begin
                         mask_q[ss*NUM_LANES + k]   <= slot_load_mask[k];
-                        done_q[ss*NUM_LANES + k]   <= 1'b1;
                         live_q[ss*NUM_LANES + k]   <= 1'b0;
-                        hit_q[ss*NUM_LANES + k]    <= slot_load_hit[k];
                         attr_q[ss*NUM_LANES + k]   <= slot_load_attr[k];
-                        seed_v_q[ss*NUM_LANES + k] <= slot_load_hit[k];
                     end
                 end
             end
@@ -2706,11 +2698,8 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     finalised[ss]  <= 1'b0;
                     for (k = 0; k < NUM_LANES; k = k + 1) begin
                         mask_q[ss*NUM_LANES + k]   <= slot_start_mask[k];
-                        done_q[ss*NUM_LANES + k]   <= ~slot_start_mask[k];
-                        hit_q[ss*NUM_LANES + k]    <= 1'b0;
                         attr_q[ss*NUM_LANES + k]   <= 1'b0;
                         live_q[ss*NUM_LANES + k]   <= slot_start_mask[k];
-                        seed_v_q[ss*NUM_LANES + k] <= 1'b0;
                     end
                 end
             end
@@ -2719,7 +2708,6 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             // is a restored trace's, which waits for its CONTINUE
             if (ray_wr_valid) begin
                 fresh_set[ray_wr_ctx]  <= ~ray_wr_restore;
-                restored_q[ray_wr_ctx] <= ray_wr_restore;
                 chs_en_q[ray_wr_ctx]  <= ((ray_wr_flags & 16'(`VX_RT_FLAG_ENABLE_CHS)) != 0)
                                       && ((ray_wr_flags & 16'(`VX_RT_FLAG_SKIP_CLOSEST_HIT)) == 0);
                 miss_en_q[ray_wr_ctx] <= ((ray_wr_flags & 16'(`VX_RT_FLAG_ENABLE_MISS)) != 0);
@@ -2730,20 +2718,6 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             if (x_valid) begin
                 fresh_set[sel_q]  <= 1'b0;
                 rewalk_set[sel_q] <= 1'b0;
-                for (cc = 0; cc < NUM_CTX; cc = cc + 1) begin
-                    if (sel_q == CTX_TAG_W'(cc)) begin
-                        if (rewalk_q) begin
-                            seed_v_q[cc]   <= 1'b0;
-                            restored_q[cc] <= 1'b0;
-                        end
-                        if (exec_done) begin
-                            done_q[cc] <= 1'b1;
-                        end
-                        if (exec_hit_set) begin
-                            hit_q[cc] <= 1'b1;
-                        end
-                    end
-                end
                 if (mem_fire) begin
                     f_slot_q[sel_q] <= mem_fslot;
                 end
@@ -2770,9 +2744,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     if (bw_is_res) begin
                         for (k = 0; k < NUM_LANES; k = k + 1) begin
                             if (bw_copy_mask[k]) begin
-                                hit_q[ss*NUM_LANES + k]    <= 1'b1;
                                 attr_q[ss*NUM_LANES + k]   <= 1'b1;
-                                seed_v_q[ss*NUM_LANES + k] <= 1'b1;
                             end
                             // a candidate the CONTINUE did not answer for stays, and
                             // comes back with the next record (its yield flag: g_yld_upd)
@@ -2781,7 +2753,6 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                                 live_q[ss*NUM_LANES + k] <= res_rewalk[k];
                             end
                             if (res_rewalk[k]) begin
-                                done_q[ss*NUM_LANES + k]     <= 1'b0;
                                 rewalk_set[ss*NUM_LANES + k] <= 1'b1;
                             end
                         end
@@ -2801,6 +2772,62 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                  && ce_idle && bw_idle && !pend_resume[k]) begin
                     running[k] <= 1'b0;
                     done_r[k]  <= 1'b1;
+                end
+            end
+        end
+    end
+
+    // Walk flags, per context: each bit is one priority mux of its own decoded
+    // writes (the slot's clear, load and start, the EXEC outcome, the resume's
+    // barrier-walker commit, last wins), so the slot writes do not ripple
+    // through a whole-vector update per context of the EXEC write.
+    for (genvar i = 0; i < NUM_CTX; ++i) begin : g_ctx_upd
+        localparam SLOT = i / NUM_LANES;
+        localparam LANE = i % NUM_LANES;
+        wire clear_i = slot_clear_valid && (slot_clear_slot == SLOT_W'(SLOT));
+        wire load_i  = slot_load_valid && (slot_load_slot == SLOT_W'(SLOT));
+        wire start_i = slot_start_valid && (slot_start_slot == SLOT_W'(SLOT));
+        wire ray_i   = ray_wr_valid && (ray_wr_ctx == CTX_TAG_W'(i));
+        wire exec_i  = x_valid && (sel_q == CTX_TAG_W'(i));
+        wire res_i   = bw_job_done && (bw_slot == SLOT_W'(SLOT)) && bw_is_res;
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                done_q[i]     <= 1'b0;
+                hit_q[i]      <= 1'b0;
+                seed_v_q[i]   <= 1'b0;
+                restored_q[i] <= 1'b0;
+            end else begin
+                if (res_i && res_rewalk[LANE]) begin
+                    done_q[i] <= 1'b0;
+                end else if (exec_i && exec_done) begin
+                    done_q[i] <= 1'b1;
+                end else if (start_i) begin
+                    done_q[i] <= ~slot_start_mask[LANE];
+                end else if (load_i || clear_i) begin
+                    done_q[i] <= 1'b1;
+                end
+                if (res_i && bw_copy_mask[LANE]) begin
+                    hit_q[i] <= 1'b1;
+                end else if (exec_i && exec_hit_set) begin
+                    hit_q[i] <= 1'b1;
+                end else if (start_i) begin
+                    hit_q[i] <= 1'b0;
+                end else if (load_i) begin
+                    hit_q[i] <= slot_load_hit[LANE];
+                end
+                if (res_i && bw_copy_mask[LANE]) begin
+                    seed_v_q[i] <= 1'b1;
+                end else if (exec_i && rewalk_q) begin
+                    seed_v_q[i] <= 1'b0;
+                end else if (start_i) begin
+                    seed_v_q[i] <= 1'b0;
+                end else if (load_i) begin
+                    seed_v_q[i] <= slot_load_hit[LANE];
+                end
+                if (exec_i && rewalk_q) begin
+                    restored_q[i] <= 1'b0;
+                end else if (ray_i) begin
+                    restored_q[i] <= ray_wr_restore;
                 end
             end
         end
