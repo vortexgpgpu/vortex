@@ -29,6 +29,9 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
     // execute_if.ready with the tile buffers' ready left out
     output wire         admit_ok,
+    // the op is an async WGMMA uop: admitted past a result that waits on the
+    // consumer
+    input wire          admit_park,
 `endif
 
     // Metadata write port from the block's VX_tcu_agu.
@@ -289,10 +292,18 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // keeps the landing queue shallow so a chained MMA never sees queueing
     // delay behind other warps' results. The credit bound stays as the hard
     // overflow guarantee for the free-running array.
+    // An async WGMMA uop is admitted anyway and the result waits in the
+    // landing queue: no uop of its batch reads it, and the blocks take a
+    // batch's uops together, so one block's stall would stall every block.
     // A setup uop needs no FEDP slot but must not overwrite a setup result
     // still waiting on the consumer.
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    wire admit_past = admit_park;
+`else
+    wire admit_past = 1'b0;
+`endif
     wire admit_base  = ~mdata_queue_full && ~landq_credits_full
-                    && (~fedp_done || result_if.ready);
+                    && (~fedp_done || result_if.ready || admit_past);
     wire admit_ready = admit_base && exe_ready_extra;
 
     wire setup_ready = ~is_wgmma_setup || ~setup_valid_r || result_if.ready;

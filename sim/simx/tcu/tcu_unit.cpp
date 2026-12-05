@@ -912,6 +912,8 @@ public:
     // A result completing in a cycle the result port refuses it holds
     // admission for the cycle. The port refuses while the lane-gather buffer
     // is full and, in VX_tcu_block, while the AGU's TCU_LD result takes it.
+    // An async WGMMA uop is admitted anyway; the result waits in the landing
+    // queue (VX_tcu_core).
     std::array<bool, VX_CFG_NUM_TCU_BLOCKS> result_hold{};
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto& due = result_due_.at(b);
@@ -931,8 +933,8 @@ public:
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
     // Gang fire (VX_tcu_wgmma): the blocks take the turn's async compute uops
-    // together or not at all, once every block presents one with its result
-    // path and tile buffers ready. A control op retires beside the check.
+    // together or not at all, once every block presents one with its tile
+    // buffers ready and an output slot. A control op retires beside the check.
     uint32_t gang_heads = 0;
     bool gang_all = true;
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
@@ -950,7 +952,7 @@ public:
       }
       gang_heads |= (1u << b);
       bool tbuf_ready = exec_done_.at(b) || ((wgmma_ready >> b) & 1u);
-      gang_all &= !result_hold.at(b) && tbuf_ready && !simobject_->Outputs.at(b).full();
+      gang_all &= tbuf_ready && !simobject_->Outputs.at(b).full();
     }
     if (kPeRatio != 1) {
       gang_heads = 0; // a uop over several cycles: no gang
@@ -1035,7 +1037,7 @@ public:
       }
 #endif
 
-      if (result_hold.at(b)) {
+      if (result_hold.at(b) && !tpuArgs.is_async) {
         continue;
       }
 
