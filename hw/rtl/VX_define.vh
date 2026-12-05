@@ -195,16 +195,6 @@
     `define EXT_LDST_ANY_ENABLE
 `endif
 
-// Convenience flag: with 64-bit FP registers a wide FP load is one LSU
-// instruction, not a macro-op. Its lane reads its 8 or 16 bytes in one access,
-// the LSU lanes are 16 bytes wide, and one writeback writes its 2 or 4
-// registers, one per GPR bank. Internal derived macro.
-`ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
-`ifdef VX_CFG_FLEN_64
-    `define LSU_WIDE_ENABLE
-`endif
-`endif
-
 // A uop generator emits unlocked continuing uops (see uop_hint_continue), so
 // the issue arbiter interleaves them with other warps'. Internal derived macro.
 `ifdef EXT_LDST_ANY_ENABLE
