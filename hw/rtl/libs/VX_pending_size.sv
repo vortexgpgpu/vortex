@@ -64,12 +64,6 @@ module VX_pending_size #(
         reg empty_r, alm_empty_r;
         reg full_r, alm_full_r;
 
-        // The count and its flags change only on an increment or a decrement.
-    `ifdef ASIC
-        wire pend_clk;
-        VX_clockgate cg (.clk_in (clk), .en (reset || (| incr) || (| decr)), .clk_out (pend_clk));
-    `endif
-
         localparam MAX_INCR = (1 << INCRW) - 1;
         localparam MAX_DECR = (1 << DECRW) - 1;
         localparam NUM_STEPS = MAX_INCR + MAX_DECR + 1;
@@ -115,7 +109,7 @@ module VX_pending_size #(
                 .data_out ({size_n, empty_n, full_n, alm_empty_n, alm_full_n})
             );
 
-            always @(posedge `GATED_CLK(clk, pend_clk)) begin
+            always @(posedge clk) begin
                 if (reset) begin
                     empty_r     <= 1;
                     full_r      <= 0;
@@ -145,7 +139,7 @@ module VX_pending_size #(
 
             assign size_n = $signed(size_r) + SIZEW'($signed(delta));
 
-            always @(posedge `GATED_CLK(clk, pend_clk)) begin
+            always @(posedge clk) begin
                 if (reset) begin
                     empty_r     <= 1;
                     full_r      <= 0;
@@ -176,7 +170,7 @@ module VX_pending_size #(
             wire is_alm_full    = (used_r == ADDRW'(ALM_FULL));
             wire is_alm_full_n  = (used_r == ADDRW'(ALM_FULL-1));
 
-            always @(posedge `GATED_CLK(clk, pend_clk)) begin
+            always @(posedge clk) begin
                 if (reset) begin
                     alm_empty_r <= 1;
                     alm_full_r  <= 0;
@@ -204,7 +198,7 @@ module VX_pending_size #(
 
                 wire [1:0] delta = {~incr & decr, incr ^ decr};
 
-                always @(posedge `GATED_CLK(clk, pend_clk)) begin
+                always @(posedge clk) begin
                     if (reset) begin
                         empty_r <= 1;
                         full_r  <= 0;
@@ -227,7 +221,7 @@ module VX_pending_size #(
 
             end else begin : g_size_eq2
 
-                always @(posedge `GATED_CLK(clk, pend_clk)) begin
+                always @(posedge clk) begin
                     if (reset) begin
                         empty_r <= 1;
                         full_r  <= 0;

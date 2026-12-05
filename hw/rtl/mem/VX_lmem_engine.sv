@@ -232,18 +232,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     assign s1_free  = ~s1_valid || s1_release;
     wire   s1_load  = s0_valid && s1_free;
 
-    // S1 control changes on a load, a pass, a release and the cycle after a
-    // pass; S1's request fields load only with the request.
-    wire s1_ctl_upd = s1_load || pass_fire || s1_release || ~s1_ready;
-`ifdef ASIC
-    wire s1_ctl_clk, s1_data_clk;
-    VX_clockgate s1_ctl_cg (.clk_in (clk), .en (reset || s1_ctl_upd), .clk_out (s1_ctl_clk));
-    VX_clockgate s1_data_cg (.clk_in (clk), .en (s1_load), .clk_out (s1_data_clk));
-`else
-    `UNUSED_VAR (s1_ctl_upd)
-`endif
-
-    always @(posedge `GATED_CLK(clk, s1_ctl_clk)) begin
+    always @(posedge clk) begin
         if (reset) begin
             s1_valid <= 1'b0;
         end else if (s1_load) begin
@@ -256,18 +245,6 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             s1_last      <= s0_one_pass;
             s1_winners   <= s0_first;
             s1_pending   <= s0_mask;
-        end else if (pass_fire) begin
-            s1_ready     <= 1'b0;
-            s1_pending   <= s1_pending & ~served;
-        end else if (~s1_ready) begin
-            s1_ready     <= 1'b1;
-            s1_last      <= last_n;
-            s1_winners   <= winners_n;
-        end
-    end
-
-    always @(posedge `GATED_CLK(clk, s1_data_clk)) begin
-        if (s1_load) begin
             s1_block     <= s0_block;
             s1_rw        <= s0_rw;
             s1_read      <= s0_read;
@@ -278,6 +255,13 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             s1_tag       <= s0_tag;
             s1_same_bank <= s0_same_bank;
             s1_same_word <= s0_same_word;
+        end else if (pass_fire) begin
+            s1_ready     <= 1'b0;
+            s1_pending   <= s1_pending & ~served;
+        end else if (~s1_ready) begin
+            s1_ready     <= 1'b1;
+            s1_last      <= last_n;
+            s1_winners   <= winners_n;
         end
     end
 
@@ -314,8 +298,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     reg                                      bank_rw_r;
     reg                                      bank_amo_r;
     reg [ATTR_WIDTH-1:0]                     bank_attr_r;
-    wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] bank_addr_r;
-    wire [NUM_BANKS-1:0][PAYLOAD_WIDTH-1:0]   bank_payload_r;
+    reg [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] bank_addr_r;
+    reg [NUM_BANKS-1:0][PAYLOAD_WIDTH-1:0]   bank_payload_r;
 
     for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_banks
         wire [NUM_LANES-1:0] sel;
@@ -341,50 +325,16 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             end else begin
                 bank_valid_r[b] <= pass_fire && (| sel);
             end
-        end
-
-        // The bank's address and payload are read only with its valid, so on
-        // ASIC they load only when the bank is used.
-        wire bank_load = pass_fire && (| sel);
-        reg [BANK_ADDR_WIDTH-1:0] addr_r;
-        reg [PAYLOAD_WIDTH-1:0]   payload_r;
-    `ifdef ASIC
-        wire bank_clk;
-        VX_clockgate bank_cg (.clk_in (clk), .en (bank_load), .clk_out (bank_clk));
-        always @(posedge bank_clk) begin
-            if (bank_load) begin
-                addr_r    <= sel_addr;
-                payload_r <= sel_payload;
-            end
-        end
-    `else
-        `UNUSED_VAR (bank_load)
-        always @(posedge clk) begin
-            addr_r    <= sel_addr;
-            payload_r <= sel_payload;
-        end
-    `endif
-        assign bank_addr_r[b]    = addr_r;
-        assign bank_payload_r[b] = payload_r;
-    end
-
-`ifdef ASIC
-    wire pass_clk;
-    VX_clockgate pass_cg (.clk_in (clk), .en (pass_fire), .clk_out (pass_clk));
-    always @(posedge pass_clk) begin
-        if (pass_fire) begin
-            bank_rw_r   <= s1_rw;
-            bank_amo_r  <= s1_amo;
-            bank_attr_r <= s1_attr;
+            bank_addr_r[b]    <= sel_addr;
+            bank_payload_r[b] <= sel_payload;
         end
     end
-`else
+
     always @(posedge clk) begin
         bank_rw_r   <= s1_rw;
         bank_amo_r  <= s1_amo;
         bank_attr_r <= s1_attr;
     end
-`endif
 
     assign bank_valid   = bank_valid_r;
     assign bank_rw      = bank_rw_r;
@@ -404,7 +354,6 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     VX_pipe_register #(
         .DATAW  (1 + BLOCK_WIDTH + NUM_LANES + NUM_LANES * BANK_SEL_WIDTH + TAG_WIDTH),
         .RESETW (1),
-        .DATA_GATE (1),
         .DEPTH  (2)
     ) rsp_meta_pipe (
         .clk      (clk),
@@ -436,8 +385,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
 
     VX_pipe_register #(
         .DATAW  (RSP_DATAW + 1),
-        .RESETW (1),
-        .DATA_GATE (1)
+        .RESETW (1)
     ) rsp_data_reg (
         .clk      (clk),
         .reset    (reset),

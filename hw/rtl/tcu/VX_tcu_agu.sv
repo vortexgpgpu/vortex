@@ -97,18 +97,6 @@ module VX_tcu_agu import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 done_r   <= 1'b0;
             end
         end
-    end
-
-    // The request registers load on a TCU_LD and step per pass; on ASIC they
-    // are clocked only then.
-    wire req_upd = ld_fire || (req_fire && (NUM_PASSES > 1));
-`ifdef ASIC
-    wire req_clk;
-    VX_clockgate req_cg (.clk_in (clk), .en (req_upd), .clk_out (req_clk));
-`else
-    `UNUSED_VAR (req_upd)
-`endif
-    always @(posedge `GATED_CLK(clk, req_clk)) begin
         if (ld_fire) begin
             header_r <= ld_if.data.header;
             slot_r   <= ld_if.data.op_args.tcu.fmt_d;

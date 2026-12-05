@@ -138,13 +138,7 @@ module VX_amo_unit import VX_gpu_pkg::*; #(
     wire                 rdw_set = rs_we && (rs_idx == rs_idx_n);
     reg                  rdw_valid_r;
     reg [RS_DATA_W-1:0]  rdw_data_r;
-    // rdw_data_r is read only while rdw_valid_r is set, so the pair loads only to
-    // set or clear a forward.
-`ifdef ASIC
-    wire rdw_clk;
-    VX_clockgate rdw_cg (.clk_in (clk), .en (reset || (en && (rdw_set || rdw_valid_r))), .clk_out (rdw_clk));
-`endif
-    always @(posedge `GATED_CLK(clk, rdw_clk)) begin
+    always @(posedge clk) begin
         if (reset) begin
             rdw_valid_r <= 1'b0;
         end else if (en) begin
@@ -193,12 +187,7 @@ module VX_amo_unit import VX_gpu_pkg::*; #(
     wire   rs_clr = en && ((res_invalidate && line_match)      // any write breaks the reserver
                         || (res_clear && own_match));          // SC clears its own
 
-    // The station table changes only on an install, a clear or a refused LR.
-`ifdef ASIC
-    wire rs_clk;
-    VX_clockgate rs_cg (.clk_in (clk), .en (reset || rs_we || rs_clr || res_held), .clk_out (rs_clk));
-`endif
-    always @(posedge `GATED_CLK(clk, rs_clk)) begin
+    always @(posedge clk) begin
         if (reset) begin
             rs_valid <= '0;
             rs_hold_r <= '0;
