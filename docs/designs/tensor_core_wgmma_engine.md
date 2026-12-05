@@ -601,12 +601,14 @@ runs while a turn is open. Assertions check the turn, a sync MMA during a
 turn, a second `WG_ARRIVE` before the turn, an op from a parked warp, and a
 `WG_ARRIVE` from a CTA other than the warpgroup's.
 
-A warpgroup is the issue-width warps `wid >> log2(ISSUE_WIDTH)`, and the CTA
-dispatcher places a CTA's warps on the lowest free warps without aligning
-them to warpgroups. A CTA that launches while another CTA still runs on the
-core can therefore share a warpgroup with it, and its warps need not sit on
-distinct issue slices. Its warps would then wait on another CTA's
-`WG_ARRIVE`, which hangs once that CTA has finished. When a core has the warps
+A warpgroup is the issue-width warps `wid >> log2(ISSUE_WIDTH)`. The CTA
+dispatcher puts a CTA's warp ranks on consecutive issue slices, so a CTA
+warpgroup's warps sit on distinct slices, but each rank takes its slice's
+lowest free warp, which does not align them to one hardware warpgroup. A CTA
+that launches while another CTA still runs on the core, after that CTA has
+retired some of its warps, can therefore take warps of two warpgroups and
+share one with it. Its warps would then wait on another CTA's `WG_ARRIVE`,
+which hangs once that CTA has finished. When a core has the warps
 and an LMEM slot for a CTA beside a running one, an async kernel's grid must
 run in one wave (persistent CTAs), counting residency by both warps and LMEM
 slots; `sgemm_tcu_wg_async` checks this on the host.

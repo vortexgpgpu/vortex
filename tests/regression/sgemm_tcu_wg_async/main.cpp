@@ -378,9 +378,11 @@ int main(int argc, char *argv[]) {
 #endif
 
 #if ASYNC
-  // The CTA dispatcher places a CTA's warps on the lowest free warps, so a CTA
-  // launched while another CTA still runs on the core can share a warpgroup
-  // with it, and async WGMMA needs each warpgroup's warps in one CTA. A CTA
+  // The CTA dispatcher puts a CTA's warp ranks on consecutive issue slices,
+  // each on its slice's lowest free warp. A CTA launched while another CTA
+  // still runs on the core can then take warps of two hardware warpgroups and
+  // share one with that CTA, and async WGMMA needs each warpgroup's warps in
+  // one CTA. A CTA
   // launches beside a running one when the core has warps and an LMEM slot to
   // spare; then the grid must run in one wave (PERSIST).
   {
