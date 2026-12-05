@@ -41,7 +41,7 @@ tests:
   app: lmem_access
   shape:
     threads: 16
-# Two LSU blocks: the read engine on the banks' second port.
+# Two LSU blocks sharing the one engine on the single-ported banks.
 - id: lmem-access-2
   via: blackbox
   drivers:
@@ -62,8 +62,7 @@ tests:
   configs: -DVX_CFG_EXT_A_ENABLE
   shape:
     threads: 16
-# Atomics with two LSU blocks: the read engine drains before an atomic enters
-# the first engine.
+# Atomics with two LSU blocks, both through the one engine.
 - id: lmem-access-amo-iw2
   via: blackbox
   drivers:
