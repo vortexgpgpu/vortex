@@ -726,6 +726,7 @@ Power reports across all flows break down total power into similar categories. U
 
 - **Vectorless**: The tool assumes a default toggle rate (typically 12.5%) and static probability (0.5) for all signals. Provides a rough baseline but can significantly over- or under-estimate actual power.
 - **SAIF/VCD-annotated**: Uses real switching activity captured during simulation. Much more accurate for the specific workload simulated. Signals not covered by the SAIF/VCD fall back to the default toggle rate.
+- **Zero-delay activity**: every Vortex SAIF source (rtlsim, xrtsim, opaesim, the Verilator gate and netlist simulations) is zero-delay. It counts settled per-cycle transitions, so glitch power on combinational logic is not included. `power_saif.rpt` from the Xilinx flow states this on its first line.
 
 Always compare the vectorless and annotated reports to understand which modules differ most from the default assumption.
 

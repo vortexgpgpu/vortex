@@ -168,6 +168,16 @@ set_switching_activity -deassert_resets
 
 puts "INFO: Generating SAIF-annotated power report..."
 report_power -file $out_dir/power_saif.rpt
+
+# Both SAIF sources (rtlsim, the Verilator netlist simulation) are zero-delay:
+# they count settled per-cycle transitions, so glitch power is not included.
+set fh [open $out_dir/power_saif.rpt r]
+set body [read $fh]
+close $fh
+set fh [open $out_dir/power_saif.rpt w]
+puts $fh "NOTE: activity from a zero-delay simulation (settled per-cycle toggles); glitch power is not included."
+puts -nonewline $fh $body
+close $fh
 puts "INFO: SAIF-annotated report written to: $out_dir/power_saif.rpt"
 
 # ---- Summary ----------------------------------------------------------------
