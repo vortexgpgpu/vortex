@@ -48,6 +48,13 @@
 #define WGS 1
 #endif
 
+// Warpgroups along N: the CTA tile is WGS / WGN warpgroups high and WGN
+// WGMMA tiles wide. The warpgroups of one row share its A rows, and each
+// reads its own N slice of the B stage (needs B_KMAJOR).
+#ifndef WGN
+#define WGN 1
+#endif
+
 // Persistent CTAs: 0 = one CTA per output tile; N = N CTAs per core, each
 // looping over tiles with the stage ring running on across tiles.
 #ifndef PERSIST

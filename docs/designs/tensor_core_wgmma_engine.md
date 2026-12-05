@@ -617,7 +617,12 @@ slots; `sgemm_tcu_wg_async` checks this on the host.
 loads and no stage barriers, the `WG_ARRIVE`, WGMMA and `WG_WAIT` sequence
 unchanged, and the result unchecked. The kernel peels each tile's first k-step
 off its k loop, so the ZC choice is static and no branch sits between a
-warpgroup's batches.
+warpgroup's batches. `WGN` splits the CTA's `WGS` warpgroups along N: the CTA
+tile is `WGS / WGN` warpgroups high and `WGN` WGMMA tiles wide, the warpgroups
+of one row read the same A rows, and each reads its own N slice of the
+K-major B stage (`B_KMAJOR`). A wider CTA tile moves fewer bytes per output
+(A is re-read `N / (WGN * xtileN)` times instead of `N / xtileN`), and the
+host's one-wave check counts the larger stage.
 
 Forward progress (V-FP-1):
 
@@ -840,7 +845,7 @@ packing helpers.
 |---|---|
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA, register- and memory-sourced, with and without FEDP2K |
-| `dxa` `sgemm_tcu_wg_async-*`, `model_parity-wgmma-async` | async WGMMA over a DXA stage ring: NT8/16/32, the release merge, a two-entry dispatch queue, sync WGMMA on an async core, the epilogue read after `WG_WAIT 0`, two warpgroups per CTA and two persistent CTAs, a stage refilled right after `WG_WAIT 0`, SimX/rtlsim cycle parity; `-swz*` the 128-byte swizzle with DXA-written K-major stages, sync and async, one and two LSU blocks; `-stream*`, `model_parity-wgmma-async-stream` the streaming tile buffers at NT16 / XLEN 64 and NT32 / XLEN 32, with FEDP2K, and sync WGMMA beside them |
+| `dxa` `sgemm_tcu_wg_async-*`, `model_parity-wgmma-async` | async WGMMA over a DXA stage ring: NT8/16/32, the release merge, a two-entry dispatch queue, sync WGMMA on an async core, the epilogue read after `WG_WAIT 0`, two warpgroups per CTA and two persistent CTAs, a stage refilled right after `WG_WAIT 0`, SimX/rtlsim cycle parity; `-swz*` the 128-byte swizzle with DXA-written K-major stages, sync and async, one and two LSU blocks; `-stream*`, `model_parity-wgmma-async-stream` the streaming tile buffers at NT16 / XLEN 64 and NT32 / XLEN 32, with FEDP2K, and sync WGMMA beside them; `-wgn2` two warpgroups along N, whose turns of one stage stream different B slices |
 | `tensor_sp`, `tensor_mx`, `tensor_sp_mx` | sparsity, block-scaled formats, and both together |
 | `unittest`, `hw-tcu` | the FEDP datapath per format, against a windowed reference |
 | `fpga_gate`, `asic_gate`, `tensor` device | timing and area of the unit |

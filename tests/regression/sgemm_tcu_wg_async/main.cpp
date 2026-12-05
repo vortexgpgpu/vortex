@@ -336,14 +336,16 @@ int main(int argc, char *argv[]) {
 
   g_float_ulp = float_ulp(K);
 
-  uint32_t cta_M = warps * cfg::xtileM;
+  // The CTA tile: WGS / WGN warpgroups high, WGN WGMMA tiles wide.
+  uint32_t cta_M = warps / WGN * cfg::xtileM;
+  const uint32_t cta_N = WGN * cfg::xtileN;
 
   if ((M % cta_M) != 0) {
     std::cout << "Error: M (" << M << ") must be a multiple of cta_M=" << cta_M << std::endl;
     return -1;
   }
-  if ((N % cfg::xtileN) != 0) {
-    std::cout << "Error: N (" << N << ") must be a multiple of tileN=" << cfg::xtileN << std::endl;
+  if ((N % cta_N) != 0) {
+    std::cout << "Error: N (" << N << ") must be a multiple of cta_N=" << cta_N << std::endl;
     return -1;
   }
   const uint32_t BK = KSUB * cfg::tileK;
@@ -358,7 +360,7 @@ int main(int argc, char *argv[]) {
 
   // Grid: one CTA per output tile, or PERSIST CTAs per core looping over
   // the tiles. Block: warps * NT threads.
-  uint32_t grid_dim[2] = {N / cfg::xtileN, M / cta_M};
+  uint32_t grid_dim[2] = {N / cta_N, M / cta_M};
   uint64_t num_cores;
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_CORES, &num_cores));
 #if PERSIST
@@ -370,8 +372,8 @@ int main(int argc, char *argv[]) {
 #endif
   uint32_t block_dim[2] = {warps * (uint32_t)NT, 1};
 
-  // SMEM: STAGES x {A [cta_M x BK], B [BK x tileN]}; NOLOAD's stages share one.
-  uint32_t smem_size = (NOLOAD ? 1 : STAGES) * (cta_M * BK + BK * cfg::xtileN) * sizeof(itype_t);
+  // SMEM: STAGES x {A [cta_M x BK], B [BK x cta_N]}; NOLOAD's stages share one.
+  uint32_t smem_size = (NOLOAD ? 1 : STAGES) * (cta_M * BK + BK * cta_N) * sizeof(itype_t);
 #if REFILL
   // and the refill probe's late-warp rank per warpgroup of the core
   smem_size += (uint32_t)num_warps * sizeof(uint32_t);
@@ -402,7 +404,7 @@ int main(int argc, char *argv[]) {
 
   std::cout << "input type: " << vt::ITYPE::name << ", output type: " << vt::OTYPE::name << std::endl;
   std::cout << "WGMMA tile: M=" << cfg::xtileM << ", N=" << cfg::xtileN << ", K=" << cfg::tileK << std::endl;
-  std::cout << "CTA tile: M=" << cta_M << " (warps=" << warps << ")" << std::endl;
+  std::cout << "CTA tile: M=" << cta_M << ", N=" << cta_N << " (warps=" << warps << ")" << std::endl;
   std::cout << "grid: " << grid_dim[0] << "x" << grid_dim[1] << std::endl;
   std::cout << "block: " << block_dim[0] << "x" << block_dim[1] << std::endl;
   std::cout << "matrix A: " << M << "x" << K << std::endl;
@@ -462,12 +464,12 @@ int main(int argc, char *argv[]) {
                                    /*elem_bytes=*/sizeof(itype_t)));
 
 #if B_KMAJOR
-  // Descriptor B: fetches BK columns x tileN rows from B^T[col, k], staged
-  // as tileN rows of BK.
+  // Descriptor B: fetches BK columns x cta_N rows from B^T[col, k], staged
+  // as cta_N rows of BK.
   RT_CHECK(vortex::dxa::program_2d(device, kDescB, kernel_arg.B_addr,
                                    /*size0=*/K, /*size1=*/N,
                                    /*stride0_bytes=*/K * sizeof(itype_t),
-                                   /*tile0=*/BK, /*tile1=*/cfg::xtileN,
+                                   /*tile0=*/BK, /*tile1=*/cta_N,
                                    /*elem_bytes=*/sizeof(itype_t)));
 #if SWZ
   // Both stages are written in the 128-byte swizzle the descriptors name.

@@ -32,6 +32,9 @@ static_assert(!ASYNC || (WAITN >= 0 && WAITN < STAGES), "WAITN must leave a stag
 static_assert(!EPI_RP1 || ASYNC, "EPI_RP1 probes the async epilogue");
 static_assert(!REFILL || ASYNC, "REFILL probes the async WG_WAIT");
 static_assert(!NOLOAD || !REFILL, "REFILL needs the stage ring");
+static_assert(WGN >= 1 && (WGS % WGN) == 0, "WGN must divide WGS");
+static_assert(WGN == 1 || B_KMAJOR, "WGN > 1 needs B_KMAJOR (a warpgroup's B slice is its rows)");
+static_assert(WGN == 1 || !REFILL, "REFILL addresses A by warp rank");
 static_assert(!SWZ || (B_KMAJOR && BK * sizeof(ctx::input_t) == 128),
               "SWZ needs B_KMAJOR and 128-byte stage rows (BK = 64 fp16)");
 
@@ -40,7 +43,7 @@ constexpr uint32_t kSwz = SWZ ? vt::smem_swizzle_128B : vt::smem_swizzle_none;
 // B's descriptor: K-major rows of BK elements, or block-major.
 constexpr uint32_t kLdB = B_KMAJOR ? BK * sizeof(ctx::input_t) : 0;
 
-// Stage s: A [cta_M x BK] row-major, then B: [xtileN x BK] row-major with
+// Stage s: A [cta_M x BK] row-major, then B: [cta_N x BK] row-major with
 // B_KMAJOR, else [BK x xtileN] block-major (KSUB tileK-slabs back to back).
 struct stage_layout_t {
   ctx::input_t *smem;
@@ -94,12 +97,17 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   const uint32_t tid = threadIdx.x;
   const uint32_t warp_rank = tid / VX_CFG_NUM_THREADS;
   const uint32_t num_warps = blockDim.x / VX_CFG_NUM_THREADS;
-  const uint32_t cta_M = num_warps * ctx::xtileM;
+  const uint32_t cta_M = num_warps / WGN * ctx::xtileM;
+  constexpr uint32_t cta_N = WGN * ctx::xtileN;
+  // This warp's A rows (its rank within its warpgroup row) and N slice.
+  const uint32_t wg = warp_rank / VX_CFG_ISSUE_WIDTH;
+  const uint32_t warp_m = (WGN == 1) ? warp_rank : (wg / WGN) * VX_CFG_ISSUE_WIDTH + warp_rank % VX_CFG_ISSUE_WIDTH;
+  const uint32_t wg_n = (WGN == 1) ? 0 : wg % WGN;
 
   stage_layout_t L;
   L.smem = reinterpret_cast<ctx::input_t *>(__local_mem());
   L.a_elems = cta_M * BK;
-  L.stage_elems = L.a_elems + BK * ctx::xtileN;
+  L.stage_elems = L.a_elems + BK * cta_N;
 
   const uint32_t slot = get_local_group_id();
   const uint32_t nwb = get_num_sub_groups();
@@ -113,7 +121,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   // Output tiles: this CTA's own (one per CTA), or, persistent, cta_lin,
   // cta_lin + ncta, ... The ring step g runs on across tiles: tile g / psteps,
   // k-step g % psteps.
-  const uint32_t tiles_x = N / ctx::xtileN;
+  const uint32_t tiles_x = N / cta_N;
   const uint32_t psteps = K / BK;
 #if PERSIST
   const uint32_t ntiles = tiles_x * (arg->M / cta_M);
@@ -135,7 +143,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     const uint32_t s = g % STAGES;
     const uint32_t t = tile_of(g);
     const uint32_t trow = (t / tiles_x) * cta_M;
-    const uint32_t tcol = (t % tiles_x) * ctx::xtileN;
+    const uint32_t tcol = (t % tiles_x) * cta_N;
     const uint32_t k = (g % psteps) * BK;
     vx_barrier_expect_tx(full_id(s), 2);
     vx_dxa_issue_2d_wg(kDescA, full_id(s), L.A(s), k, trow);
@@ -185,7 +193,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
       vx_fence(); // before its WG_ARRIVE
     }
 #endif
-    mma_stage<zc>(fragC, L.A(s) + warp_rank * ctx::xtileM * BK, L.B(s), late_warp);
+    mma_stage<zc>(fragC, L.A(s) + warp_m * ctx::xtileM * BK, L.B(s) + wg_n * ctx::xtileN * BK, late_warp);
 
 #if ASYNC
     // Stage g-WAITN's WGMMAs are done: its buffers may be refilled while the
@@ -241,7 +249,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     ctx::wgmma_wait<0>(fragC);
 #endif
     const uint32_t t = tile_of(g - 1);
-    auto pT = pC + ((t / tiles_x) * cta_M + warp_rank * ctx::xtileM) * N + (t % tiles_x) * ctx::xtileN;
+    auto pT = pC + ((t / tiles_x) * cta_M + warp_m * ctx::xtileM) * N + (t % tiles_x) * cta_N + wg_n * ctx::xtileN;
     ctx::store_matrix_sync(pT, fragC, N);
 #if EPI_RP1
     uint32_t rp1_late;
