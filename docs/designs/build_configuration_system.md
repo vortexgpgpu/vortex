@@ -47,8 +47,10 @@ consumer is a stale generated header, never a divergent definition.
 | [`VX_config.toml`](../../VX_config.toml) | hardware **build configuration** — platform shape, ISA extensions, pipeline, caches, FPU, accelerators | `VX_CFG_*`, `VX_DBG_*`, bare `[toolchain]` predicates | RTL and simulators only |
 | [`VX_types.toml`](../../VX_types.toml) | the **ISA/ABI contract** — CSR and DCR addresses, the device memory map, the page-table format, perf-counter classes | `VX_CSR_*`, `VX_DCR_*`, `VX_ISA_*`, `VX_MEM_*`, `VX_VM_*` | hardware and software |
 
-`VX_config.toml` holds about 230 `VX_CFG_*` knobs in per-subsystem sections
-(`[platform]`, `[isa]`, `[pipeline]`, `[l1cache]`, `[tcu]`, `[raster]`, …).
+`VX_config.toml` holds the `VX_CFG_*` knobs in per-subsystem sections
+(`[platform]`, `[isa]`, `[pipeline]`, `[l1cache]`, `[tcu]`, `[raster]`, …);
+[the configuration reference](../configuration_reference.md), generated from
+it by `ci/gen_config_doc.py`, lists every knob with its default.
 Keys carry their full prefix in the TOML itself — the generator has no naming
 logic, so the spelling in the file is the spelling of the macro.
 

@@ -11,6 +11,7 @@ The MUST rules, in one place. Breaking one is a rating-5 review finding ([code-r
 | [X-EV-3](shared/evidence.md) | SimX and RTL move in lockstep; a parity tolerance is never widened to absorb a gap. |
 | [X-EV-5](shared/evidence.md) | A red `logic_gate` is a regression under B-3; `fpga_gate`/`logic_gate` divergence is a finding; the DUT catalogs stay in step. |
 | [X-EV-6](shared/evidence.md) | A test that did not run is not a pass. |
+| [X-EV-8](shared/evidence.md) | An added mechanism shows its own gain and cost. |
 | [C-EFF-3](cpp/efficiency.md), [C-EFF-4](cpp/efficiency.md) | A speed claim comes with host measurements; a SimX framework or speed change is cycle-identical. |
 | [B-1](../bug_fixes.md) | Fix the root cause. A genuinely unavoidable patch is labelled `PATCH:`/`WORKAROUND:` in the commit message, with a follow-up. |
 | [B-3](../bug_fixes.md) | A perf, area or timing regression is fixed in the commit that caused it, or proven inherent there; whole-design congestion follows bug_fixes.md §6 step 6. |

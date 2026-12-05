@@ -194,6 +194,8 @@ jobs:
         run: bash ci/check_simx_mt_boundary.sh
       - name: Shared pipeline stages name no extension knob
         run: bash ci/check_pipeline_isolation.sh
+      - name: The configuration reference matches VX_config.toml
+        run: python3 ci/gen_config_doc.py --check
 
   # ---------------------------------------------------------------------------
   # style — the mechanical style rules (docs/guidelines/verilog/style.md,
