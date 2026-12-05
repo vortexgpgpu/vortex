@@ -16,8 +16,8 @@
 // Generic unsigned mantissa multiplier for the TFR FEDP.
 //   p[i] = a[i] * b[SHARED_B ? 0 : i]   (i = 0 .. LANES-1)
 //
-// USE_DSP=0: LUT fabric — a Wallace tree per lane when square (N==M), else an
-//            inferred multiply. Area-optimal / ASIC-portable.
+// USE_DSP=0: LUT fabric — a Wallace tree per lane; non-square operands are
+//            zero-extended to max(N,M). Area-optimal / ASIC-portable.
 // USE_DSP=1: pack all LANES products into ONE DSP48 by placing the per-lane
 //            operands in non-overlapping fields of the 27x18 product:
 //   LANES==1            : plain DSP multiply.
