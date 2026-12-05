@@ -31,8 +31,8 @@ DOC = os.path.join(ROOT, "docs", "configuration_reference.md")
 KEY = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 MACRO = re.compile(r"^VX_(CFG|DBG)_")
 DERIVED = "Derived:"
-# Tables that declare names rather than set knobs.
-DECL_TABLES = ("enum", "param", "builtin", "extern")
+# Tables that declare names or dependencies rather than set knobs.
+DECL_TABLES = ("enum", "param", "builtin", "extern", "require")
 
 
 def split_value(rest):
