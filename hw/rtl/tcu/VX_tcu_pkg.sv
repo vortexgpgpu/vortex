@@ -530,8 +530,6 @@ package VX_tcu_pkg;
     // as WG_WAIT min(N, TCU_ASYNC_GROUPS - 1), and a group closing beyond
     // them waits at the block input for the oldest group's results.
     localparam TCU_ASYNC_GROUPS  = 4;
-    // Depth of each block's input FIFO (VX_tcu_block).
-    localparam TCU_ASYNC_IQDEPTH = `VX_CFG_TCU_ASYNC_IQDEPTH;
 
 `ifdef VX_CFG_TCU_STREAM_ENABLE
     // Streaming tile buffers: a slot is keyed by the turn epoch it was

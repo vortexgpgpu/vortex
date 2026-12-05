@@ -587,13 +587,6 @@ VX_CFG_TCU_FEDP2K_ENABLE = false
 # commit_group / wait_group. The TCU releases WG_ARRIVE and WG_WAIT through the
 # warp-release hook.
 VX_CFG_TCU_ASYNC_ENABLE = false
-# With TCU_ASYNC each TCU block takes its ops through an input FIFO of this
-# depth (a power of two) in place of the lane-dispatch output buffer, except in
-# backend slices, which keep theirs; an op's issue credit returns when the FIFO
-# accepts it. An entry keeps the low 32 bits
-# of each operand lane, all the TCU reads, and rs1's lane 0 whole (TCU_LD's
-# address).
-VX_CFG_TCU_ASYNC_IQDEPTH = 2
 # 128-byte shared-memory swizzle (needs TCU_WGMMA and a 128-byte LMEM bank
 # row): a WGMMA descriptor names the swizzle mode in its top bits, DXA writes a
 # row-major tile with each row's 16 B chunks XOR-permuted (Hopper's 128B

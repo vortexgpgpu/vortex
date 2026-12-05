@@ -82,16 +82,15 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     ) in_execute_if();
 
     if (IN_FIFO != 0) begin : g_in_fifo
-        // The block's input FIFO, TCU_ASYNC_IQDEPTH entries. An entry keeps the
-        // low 32 bits of each operand lane, all the TCU reads, and rs1's lane 0
-        // whole: TCU_LD's address.
+        // The block's input FIFO, two entries, as the lane-dispatch buffer it
+        // replaces. An entry keeps the low 32 bits of each operand lane, all
+        // the TCU reads, and rs1's lane 0 whole: TCU_LD's address.
         localparam NUM_LANES = `VX_CFG_NUM_TCU_LANES;
         localparam OPD_BITS  = NUM_LANES * `VX_CFG_XLEN;
         localparam HDR_BITS  = execute_data_bits(NUM_LANES) - 3 * OPD_BITS;
         localparam LANE32_BITS = NUM_LANES * 32;
         localparam RS1_HI_BITS = `UP(`VX_CFG_XLEN - 32);
         localparam IQ_DATAW  = HDR_BITS + 3 * LANE32_BITS + RS1_HI_BITS;
-        `STATIC_ASSERT (`IS_POW2(TCU_ASYNC_IQDEPTH), ("TCU_ASYNC_IQDEPTH must be a power of 2"))
 
         wire [HDR_BITS-1:0] iq_hdr_in = execute_if.data[execute_data_bits(NUM_LANES)-1 -: HDR_BITS];
         wire [2:0][NUM_LANES-1:0][31:0] iq_opd_in;
@@ -113,7 +112,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
         VX_elastic_buffer #(
             .DATAW   (IQ_DATAW),
-            .SIZE    (TCU_ASYNC_IQDEPTH),
+            .SIZE    (2),
             .OUT_REG (1)
         ) iq (
             .clk       (clk),

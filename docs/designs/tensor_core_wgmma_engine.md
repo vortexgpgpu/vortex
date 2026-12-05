@@ -493,8 +493,7 @@ block `j × NUM_SFU_BLOCKS + s` feeds SFU port `s`).
 
 **Block input.** With async WGMMA, `VX_tcu_unit`'s lane dispatch passes each
 op straight through (`OUT_BUF(0)`), and each block takes it into its own input
-FIFO in `VX_tcu_block` (`IN_FIFO`), `VX_CFG_TCU_ASYNC_IQDEPTH` entries
-(default 2, a power of two), ahead of `VX_tcu_ctl`. A core with backend slices
+FIFO in `VX_tcu_block` (`IN_FIFO`), two entries, ahead of `VX_tcu_ctl`. A core with backend slices
 instantiates the blocks in `VX_execute_slice`, whose lane-dispatch buffer (2
 entries) stays the block's input. The op's issue credit returns when the FIFO
 accepts it, as with the lane-dispatch buffer it replaces, so the dispatcher
@@ -798,7 +797,6 @@ waited on tile-buffer data), `TCU_TBUF_CACHE_HITS` (0xB04, B rows reused),
 | `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, the tile buffers, the lockstep gate |
 | `VX_CFG_TCU_FEDP2K_ENABLE` | false | dense WGMMA dot product of `2 × TC_K`, one K step |
 | `VX_CFG_TCU_ASYNC_ENABLE` | false | async WGMMA, `WG_COMMIT`, `WG_WAIT`, `WG_ARRIVE` (§6.6); needs `TCU_WGMMA_ENABLE` |
-| `VX_CFG_TCU_ASYNC_IQDEPTH` | 2 | entries of each block's async input FIFO (§6.6), a power of two |
 | `VX_CFG_TCU_SWIZZLE_ENABLE` | false | the 128-byte shared-memory swizzle: descriptor mode field, DXA swizzled writes, gather reads (§6.1); 1 KB CTA slots; needs `TCU_WGMMA_ENABLE` and a 128-byte LMEM bank row |
 | `VX_CFG_TCU_STREAM_ENABLE` | false | streaming tile buffers for async WGMMA, with prefetch across WGMMAs and turns (§6.7); needs `TCU_ASYNC_ENABLE` and `TCU_SWIZZLE_ENABLE` |
 | `VX_CFG_TCU_STREAM_ASLOTS` | 2 | k-stripe slots per block's streaming A buffer |
