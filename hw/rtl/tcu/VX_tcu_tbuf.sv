@@ -351,6 +351,9 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         logic [TE_W-1:0] te_r;
         logic [31:0]     desc_a_r, desc_b_r;
         logic [31:0]     stride_a_r, stride_b_r;
+        // the guess desc + stride, summed as the two are learnt so that no
+        // adder sits on the prefetch target
+        logic [31:0]     guess_a_r, guess_b_r;
         logic [1:0]      cdn_r;
 
         wire learn = req[b].valid && req[b].is_async && req[b].is_first_uop && !open_r
@@ -358,6 +361,9 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                   && !req[b].is_sparse
                 `endif
                   ;
+        wire        restride   = have_r && (te_r == stream_te[b]);
+        wire [31:0] stride_a_n = restride ? (req[b].desc_a[31:0] - desc_a_r) : stride_a_r;
+        wire [31:0] stride_b_n = restride ? (req[b].desc_b[31:0] - desc_b_r) : stride_b_r;
         always_ff @(posedge clk) begin
             if (reset) begin
                 open_r      <= 1'b0;
@@ -366,11 +372,13 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 cdn_r       <= '0;
             end else begin
                 if (learn) begin
-                    if (have_r && (te_r == stream_te[b])) begin
-                        stride_a_r  <= req[b].desc_a[31:0] - desc_a_r;
-                        stride_b_r  <= req[b].desc_b[31:0] - desc_b_r;
+                    if (restride) begin
                         stride_ok_r <= 1'b1;
                     end
+                    stride_a_r <= stride_a_n;
+                    stride_b_r <= stride_b_n;
+                    guess_a_r  <= req[b].desc_a[31:0] + stride_a_n;
+                    guess_b_r  <= req[b].desc_b[31:0] + stride_b_n;
                     have_r   <= 1'b1;
                     open_r   <= 1'b1;
                     te_r     <= stream_te[b];
@@ -388,8 +396,8 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire guess = have_r && (te_r == stream_te[b]) && !commit_r && stride_ok_r;
         assign tg_valid[b]  = guess || prefetch[b].valid;
         assign tg_te[b]     = guess ? te_r : prefetch[b].te;
-        assign tg_desc_a[b] = guess ? (desc_a_r + stride_a_r) : prefetch[b].desc_a;
-        assign tg_desc_b[b] = guess ? (desc_b_r + stride_b_r) : prefetch[b].desc_b;
+        assign tg_desc_a[b] = guess ? guess_a_r : prefetch[b].desc_a;
+        assign tg_desc_b[b] = guess ? guess_b_r : prefetch[b].desc_b;
         assign tg_cdn[b]    = cdn_r;
     end
 
