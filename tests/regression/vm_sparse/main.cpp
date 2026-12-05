@@ -384,6 +384,113 @@ int main() {
     std::cout << "phase 6 (memory freed under a bound page): " << (errors ? "errors" : "ok") << std::endl;
   }
 
+  // Phase 7: what a sparse buffer cannot honour is refused, not dropped: a
+  // physical or read-only sparse buffer, a sparse reservation at a
+  // caller-chosen address (and a bind onto one, should it be made), and a
+  // bind onto a buffer that is not sparse.
+  {
+    auto refused = [&](const char *what, vx_result_t expected, vx_result_t r) {
+      expect(what, 0, (uint32_t)expected, (uint32_t)r);
+    };
+    vx_buffer_h b = nullptr;
+    vx_result_t r = vx_buffer_create(device, PAGE_SIZE, VX_MEM_READ_WRITE | VX_MEM_PHYS | VX_MEM_SPARSE, &b);
+    refused("sparse PHYS buffer", VX_ERR_INVALID_VALUE, r);
+    if (r == VX_SUCCESS) {
+      vx_buffer_release(b);
+    }
+    b = nullptr;
+    r = vx_buffer_create(device, PAGE_SIZE, VX_MEM_READ | VX_MEM_SPARSE, &b);
+    refused("read-only sparse buffer", VX_ERR_NOT_SUPPORTED, r);
+    if (r == VX_SUCCESS) {
+      vx_buffer_release(b);
+    }
+    // a free address: a released buffer's
+    vx_buffer_h p = nullptr;
+    uint64_t va = 0;
+    RT_CHECK(vx_buffer_create(device, PAGE_SIZE, VX_MEM_READ_WRITE, &p));
+    RT_CHECK(vx_buffer_address(p, &va));
+    RT_CHECK(vx_buffer_release(p));
+    b = nullptr;
+    r = vx_buffer_reserve(device, va, PAGE_SIZE, VX_MEM_READ_WRITE | VX_MEM_SPARSE, &b);
+    refused("sparse reservation at an address", VX_ERR_INVALID_VALUE, r);
+    if (r == VX_SUCCESS) {
+      // its pages are its own memory, identity mapped: a bind must not
+      // rewrite them
+      refused("bind onto a reserved buffer", VX_ERR_INVALID_VALUE, vx_buffer_bind(b, 0, mem_buffer[1], 0, PAGE_SIZE));
+      vx_buffer_release(b);
+    }
+    refused("bind onto a buffer that is not sparse", VX_ERR_INVALID_VALUE,
+            vx_buffer_bind(mem_buffer[0], 0, mem_buffer[1], 0, PAGE_SIZE));
+    std::cout << "phase 7 (refused requests): " << (errors ? "errors" : "ok") << std::endl;
+  }
+
+  // Phase 8: physical buffers beside buffers at minted addresses. A physical
+  // buffer's address is its PA (identity mapped), which must not land on a
+  // minted VA in use; their data and the minted buffers' stay apart. One-page
+  // buffers are taken until their PAs pass every minted range (64 at most), so
+  // the run sweeps the addresses the minted buffers hold.
+  {
+    struct range_t {
+      uint64_t start, end;
+    };
+    std::vector<range_t> minted;
+    uint64_t minted_end = 0;
+    const std::pair<vx_buffer_h, uint64_t> named[] = {
+        {sparse_buffer, SPARSE_PAGES * PAGE_SIZE},
+        {mem_buffer[0], MEM_PAGES * PAGE_SIZE},
+        {mem_buffer[1], MEM_PAGES * PAGE_SIZE},
+        {read_buffer, NUM_THREADS * sizeof(uint32_t)},
+        {amo_buffer, NUM_THREADS * sizeof(uint32_t)},
+    };
+    for (auto &[b, size] : named) {
+      uint64_t a = 0;
+      RT_CHECK(vx_buffer_address(b, &a));
+      minted.push_back({a, a + size});
+      minted_end = std::max(minted_end, a + size);
+    }
+    std::vector<uint32_t> before[2];
+    for (int m = 0; m < 2; ++m) {
+      before[m] = read_buffer_words(mem_buffer[m], MEM_PAGES * WORDS_PER_PAGE);
+    }
+    std::vector<vx_buffer_h> phys;
+    for (uint32_t k = 0; k < 64; ++k) {
+      vx_buffer_h ph = nullptr;
+      vx_result_t r = vx_buffer_create(device, PAGE_SIZE, VX_MEM_READ_WRITE | VX_MEM_PHYS, &ph);
+      expect("physical buffer beside minted VAs", k, (uint32_t)VX_SUCCESS, (uint32_t)r);
+      if (r != VX_SUCCESS) {
+        break;
+      }
+      phys.push_back(ph);
+      uint64_t pa = 0;
+      RT_CHECK(vx_buffer_address(ph, &pa));
+      for (auto &m : minted) {
+        expect("physical buffer's address apart from a minted one", k, 1u,
+               (uint32_t)(pa + PAGE_SIZE <= m.start || pa >= m.end));
+      }
+      write_buffer(ph, std::vector<uint32_t>(WORDS_PER_PAGE, 0xE8000000u + k));
+      if (pa >= minted_end) {
+        break;
+      }
+    }
+    for (uint32_t k = 0; k < phys.size(); ++k) {
+      auto back = read_buffer_words(phys[k], WORDS_PER_PAGE);
+      for (uint32_t i = 0; i < WORDS_PER_PAGE; ++i) {
+        expect("physical buffer", k * WORDS_PER_PAGE + i, 0xE8000000u + k, back[i]);
+      }
+    }
+    for (int m = 0; m < 2; ++m) {
+      auto after = read_buffer_words(mem_buffer[m], MEM_PAGES * WORDS_PER_PAGE);
+      for (uint32_t i = 0; i < after.size(); ++i) {
+        expect("minted buffer beside the physical ones", m * MEM_PAGES * WORDS_PER_PAGE + i, before[m][i], after[i]);
+      }
+    }
+    for (auto ph : phys) {
+      RT_CHECK(vx_buffer_release(ph));
+    }
+    std::cout << "phase 8 (" << phys.size() << " physical buffers beside minted addresses): " << (errors ? "errors" : "ok")
+              << std::endl;
+  }
+
   cleanup();
 
   if (errors != 0) {
