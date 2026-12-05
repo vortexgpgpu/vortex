@@ -158,18 +158,9 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // current WGMMA's first compute fetch completes, then set; cleared again
     // on later compute uops so the next WGMMA always triggers a fresh fetch.
     reg refetched_for_first_compute_r;
-`ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // The descriptor the slot was fetched for: a hit also needs the
-    // request's descriptor.
-    logic [31:0] slot_key_r;
-    wire key_match = (slot_key_r == req_desc_a[31:0]);
-`else
-    wire key_match = 1'b1;
-`endif
     wire stripe_resident = slot_valid_r
                         && (slot_step_k_r == req_step_k_trunc)
-                        && (!is_first_compute_uop || refetched_for_first_compute_r)
-                        && key_match;
+                        && (!is_first_compute_uop || refetched_for_first_compute_r);
 
     // RS mode (a_from_smem=0): A from registers, abuf bypassed → always ready.
     wire need_smem  = req_valid && req_a_is_smem;
@@ -359,13 +350,8 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 if (tcu_lmem_if.req_valid && tcu_lmem_if.req_ready)
                     req_inflight_r <= 1'b1;
 
-                // Latch descriptor fields on the first compute uop, and with
-                // async WGMMA not under a fetch, which reads them.
-                if (req_valid && is_first_compute_uop
-                `ifdef VX_CFG_TCU_ASYNC_ENABLE
-                    && !slot_fetching_r
-                `endif
-                    ) begin
+                // Latch descriptor fields on the first compute uop.
+                if (req_valid && is_first_compute_uop) begin
                     slot_desc_a_row_base_r <= desc_a_row_base;
                     slot_ldm_words_r       <= desc_a_ldm_words;
                     slot_desc_a_inrow_r    <= desc_a_inrow;
@@ -399,9 +385,6 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             fetch_base_r     <= effective_row_major
                                 ? effective_desc_a_row_base
                                 : stripe_base;
-                        `ifdef VX_CFG_TCU_ASYNC_ENABLE
-                            slot_key_r       <= req_desc_a[31:0];
-                        `endif
                             req_ctr_r        <= '0;
                             rsp_ctr_r        <= '0;
                             row_word_off_req_r <= row_word_off_init;

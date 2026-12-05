@@ -1276,9 +1276,6 @@ public:
     bool     fetching = false;
     bool     first_refetched = false;
     uint32_t step_k = 0;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-    uint32_t desc = 0; // the A descriptor the slot was fetched for
-#endif
   };
 
   // The shared B buffer and its refill key.
@@ -1292,20 +1289,12 @@ public:
     int32_t  cta = -1;      // K-major: the (cta, step_k, step_n) block
     uint32_t step_k = 0;
     uint32_t step_n = 0;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-    uint32_t desc = 0; // K-major: the B descriptor
-#endif
 
     bool same_row(const bbuf_slot_t& key) const {
       if (kmajor != key.kmajor || sparse != key.sparse) {
         return false;
       }
       if (kmajor) {
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-        if (desc != key.desc) {
-          return false;
-        }
-#endif
         return cta == key.cta && step_k == key.step_k && step_n == key.step_n;
       }
       return row == key.row;
@@ -1907,11 +1896,8 @@ public:
         continue;
       }
 #endif
-      bool resident = slot.valid && slot.step_k == r.step_k && (!r.first_compute() || slot.first_refetched)
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-                      && slot.desc == r.desc_a
-#endif
-          ;
+      bool resident = slot.valid && slot.step_k == r.step_k
+                   && (!r.first_compute() || slot.first_refetched);
       if (resident) {
         continue;
       }
@@ -1921,9 +1907,6 @@ public:
         slot.valid    = false;
         slot.fetching = true;
         slot.step_k   = r.step_k;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-        slot.desc = r.desc_a;
-#endif
         tbuf->fill_a(b, this->a_refill(r));
       }
     }
@@ -2002,9 +1985,6 @@ public:
       key.cta    = req.cta;
       key.step_k = req.step_k;
       key.step_n = req.step_n;
-#ifdef VX_CFG_TCU_ASYNC_ENABLE
-      key.desc = req.desc_b;
-#endif
     } else {
       uint32_t n_steps = xtile_n_of(req.cd_nregs) / cfg::tcN;
       uint32_t blk = req.step_k * n_steps + req.step_n;
