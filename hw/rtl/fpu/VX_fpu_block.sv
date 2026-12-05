@@ -66,9 +66,8 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire fpu_rsp_fire = fpu_rsp_valid && fpu_rsp_ready;
 
     VX_index_buffer #(
-        .DATAW     ($bits(header_t)),
-        .SIZE      (`VX_CFG_FPU_QUEUE_SIZE),
-        .LOOKAHEAD (`VX_CFG_FPU_TAG_LOOKAHEAD)
+        .DATAW  ($bits(header_t)),
+        .SIZE   (`VX_CFG_FPU_QUEUE_SIZE)
     ) tag_store (
         .clk          (clk),
         .reset        (reset),

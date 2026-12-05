@@ -16,11 +16,6 @@
 `TRACING_OFF
 module VX_allocator #(
     parameter SIZE  = 1,
-    // 1: the next index comes from an encoder over registered state only, so
-    // acquire_en and the release inputs reach just a final select. A released
-    // index is taken only when no other one is free. The full and empty flags
-    // are unchanged; the index values differ.
-    parameter LOOKAHEAD = 0,
     parameter ADDRW = `LOG2UP(SIZE)
 ) (
     input  wire             clk,
@@ -40,8 +35,6 @@ module VX_allocator #(
     reg empty_r, full_r;
     wire [ADDRW-1:0] free_index;
     wire free_valid;
-    wire [ADDRW-1:0] first_index;
-    wire first_valid;
 
     always @(*) begin
         free_slots_n = free_slots;
@@ -57,38 +50,10 @@ module VX_allocator #(
         .N (SIZE)
     ) free_slots_sel (
         .data_in   (free_slots_n),
-        .index_out (first_index),
-        .valid_out (first_valid),
+        .index_out (free_index),
+        .valid_out (free_valid),
         `UNUSED_PIN (onehot_out)
     );
-
-    if (LOOKAHEAD != 0) begin : g_lookahead
-
-        // Free slots other than the one acquire_addr_r offers: registered state only.
-        wire [SIZE-1:0] others = free_slots & ~(SIZE'(1) << acquire_addr_r);
-        wire [ADDRW-1:0] others_index;
-        wire others_valid;
-
-        VX_priority_encoder #(
-            .N (SIZE)
-        ) others_sel (
-            .data_in   (others),
-            .index_out (others_index),
-            .valid_out (others_valid),
-            `UNUSED_PIN (onehot_out)
-        );
-
-        // While not full, acquire_addr_r holds a free slot until it is acquired.
-        assign free_index = (acquire_en && others_valid) ? others_index : release_addr;
-        assign free_valid = acquire_en ? (others_valid || release_en) : (~full_r || release_en);
-        `UNUSED_VAR ({first_index, first_valid})
-
-    end else begin : g_first_free
-
-        assign free_index = first_index;
-        assign free_valid = first_valid;
-
-    end
 
     always @(posedge clk) begin
         if (reset) begin
