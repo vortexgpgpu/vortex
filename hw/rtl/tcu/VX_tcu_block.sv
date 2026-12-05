@@ -322,6 +322,7 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `endif
     `ifdef VX_CFG_TCU_ASYNC_ENABLE
         .admit_ok      (core_admit_ok),
+        .admit_park    (tcu_op_is_async(in_execute_if.data.op_type)),
     `endif
     `ifdef TCU_META_ENABLE
         .ext_meta_wr_en   (meta_wr_en),

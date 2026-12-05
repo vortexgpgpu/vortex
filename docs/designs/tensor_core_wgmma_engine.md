@@ -573,7 +573,13 @@ a group is ganged on its own. Because every block takes a turn's uops in the sam
 order, the gang's uops are the same uop of the turn (asserted: warpgroup, op,
 `rd` and steps match). Control ops retire beside the check, in `VX_tcu_ctl`.
 The four warps' uops therefore stay in step even when one warp's front end
-lags, so the shared B buffer serves them all with one fetch. A FEDP array
+lags, so the shared B buffer serves them all with one fetch. An async uop is
+admitted even while a completed result waits on its block's commit port, and
+that result parks in the landing queue (§5.4) instead of stalling admission.
+No uop of its batch reads it, and under the gang one block's admission stall
+would stop all four: each fragment takes a commit beat at the lowest commit
+priority, so every ALU result on a slice would otherwise cost the whole gang a
+cycle. A FEDP array
 narrower than the block (`PE_RATIO > 1`) takes a uop over several cycles and
 has no gang.
 
