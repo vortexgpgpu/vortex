@@ -348,13 +348,14 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     `STATIC_ASSERT(SMEM_WORD_SIZE == 128, ("the shared-memory swizzle needs a 128 B LMEM row"))
     wire swz_on = (swizzle_q == 2'd3) && ~scatter;
     wire [2:0] swz_key = swz_on ? 3'(fb_word_addr_r) : 3'd0;
-    logic [SMEM_DATAW-1:0]     fb_word_data;
-    logic [SMEM_WORD_SIZE-1:0] fb_word_byteen;
-    always_comb begin
-        for (int c = 0; c < SWZ_CHUNKS; ++c) begin
-            fb_word_data[(c ^ int'(swz_key)) * 128 +: 128] = fb_word_data_raw[c * 128 +: 128];
-            fb_word_byteen[(c ^ int'(swz_key)) * 16 +: 16] = fb_word_byteen_raw[c * 16 +: 16];
-        end
+    // Chunk c takes source chunk c ^ key (the XOR is its own inverse): each
+    // output chunk is written once, at a fixed position.
+    wire [SMEM_DATAW-1:0]     fb_word_data;
+    wire [SMEM_WORD_SIZE-1:0] fb_word_byteen;
+    for (genvar c = 0; c < SWZ_CHUNKS; ++c) begin : g_swz
+        wire [2:0] src = 3'(c) ^ swz_key;
+        assign fb_word_data[c * 128 +: 128] = fb_word_data_raw[src * 128 +: 128];
+        assign fb_word_byteen[c * 16 +: 16] = fb_word_byteen_raw[src * 16 +: 16];
     end
     `RUNTIME_ASSERT(~(transfer_active && (swizzle_q != 2'd0) && (swizzle_q != 2'd3)),
         ("%t: *** DXA smem_wr: only the 128 B swizzle is supported", $time))
