@@ -954,9 +954,12 @@ protected:
     amo_inpipe_ = 0;
     amo_wbq_.clear();
     amo_rsp_q_.clear();
-    core_admits_ = 0;
-    core_probe_seen_ = UINT64_MAX;
-    core_fresh_ = false;
+    core_slot_fires_ = 0;
+    probe_fires_ = 0;
+    probe_cycle_ = UINT64_MAX - 1;
+    probe_idx_ = 0;
+    probe_valid_ = false;
+    core_fresh_ = true;
     amo_alloc_cycle_ = UINT64_MAX - 2;
     flushing_ = false;
     flush_set_idx_ = 0;
@@ -978,6 +981,10 @@ protected:
     // The core-response port takes one response per tick; the pipeline has
     // priority and the forward drain yields (crsp_sent_).
     crsp_sent_ = false;
+
+#if VX_CFG_EXT_A_ENABLED
+    this->sample_probe();
+#endif
 
     // MSHR occupancy is a registered count: slots a forward, replay or
     // release frees this tick admit a new request only from the next one.
@@ -1032,13 +1039,6 @@ private:
   //
   // At most one input fires per tick. All inputs flow through pipe_req_.
   void processInputs(bool fwd_consumed) {
-#if VX_CFG_EXT_A_ENABLED
-    // The input head's first cycle there.
-    core_fresh_ = !this->core_req_in.empty() && core_probe_seen_ != core_admits_;
-    if (!this->core_req_in.empty()) {
-      core_probe_seen_ = core_admits_;
-    }
-#endif
     // A refetch fill learns whether its sector is still resident at its tag
     // lookup, the tick after it enters: nothing enters behind it meanwhile,
     // and its chain then replays, or parks again if the sector was evicted.
@@ -1243,6 +1243,7 @@ private:
       wb_req.type = bank_req_t::AmoWb;
       pipe_req_.push(wb_req, config_.latency);
       amo_wbq_.pop_front();
+      ++core_slot_fires_;
       return;
     }
 #endif
@@ -1387,7 +1388,7 @@ private:
             }
             this->core_req_in.pop();
 #if VX_CFG_EXT_A_ENABLED
-            ++core_admits_;
+            ++core_slot_fires_;
 #endif
             return;
           }
@@ -1440,7 +1441,7 @@ private:
       else                ++perf_stats_.reads;
       this->core_req_in.pop();
 #if VX_CFG_EXT_A_ENABLED
-      ++core_admits_;
+      ++core_slot_fires_;
 #endif
       return;
     }
@@ -2488,14 +2489,19 @@ private:
   // and now waits for its replay, oldest first (at most AMO_PASSTHRU_CAP).
   std::deque<uint32_t> amo_rsp_q_;
   // The same-line ordering guard reads a registered
-  // MSHR probe: in its first cycle at the input a request waits on any atomic
-  // the MSHR holds, and every request waits while an atomic that misses
-  // allocates its entry (its S0 and S1 cycles, and the one after, before the
-  // registered probe shows the entry). Same-line ordering itself is
-  // the MSHR chain join.
-  uint64_t core_admits_;      // core requests taken off the input
-  uint64_t core_probe_seen_;  // core_admits_ when the head was first seen there
-  bool     core_fresh_;       // this cycle is the head's first at the input
+  // MSHR probe: every request waits while an atomic that misses allocates its
+  // entry (its S0 and S1 cycles, and the one after, before the registered
+  // probe shows the entry). The probe stands for the head only while the same
+  // requester was offered the cycle before and the core-request slot did not
+  // fire then (an admission or an atomic's writeback); otherwise the head
+  // waits on any atomic the MSHR holds, as a new request does. Same-line
+  // ordering itself is the MSHR chain join.
+  uint64_t core_slot_fires_; // admissions and atomic writebacks through the core-request slot
+  uint64_t probe_fires_;     // core_slot_fires_ at the last probe sample
+  uint64_t probe_cycle_;     // cycle of the last probe sample
+  uint32_t probe_idx_;       // requester offered at the last probe sample
+  bool probe_valid_;         // a request was offered at the last probe sample
+  bool core_fresh_;          // the registered probe does not stand for the head
   uint64_t amo_alloc_cycle_;  // admission cycle of the last atomic that misses
 
 #if VX_CFG_EXT_A_ENABLED
@@ -2543,6 +2549,21 @@ private:
     amo_wbq_.push_back({word, SimPlatform::instance().cycles() + 2});
   }
 
+  // The registered probe's state, every cycle: whether a request was offered,
+  // by which requester, and whether the core-request slot fired. A cycle the
+  // bank did not tick offered it nothing.
+  void sample_probe() {
+    const uint64_t now = SimPlatform::instance().cycles();
+    const bool valid = !this->core_req_in.empty();
+    const uint32_t idx = valid ? (this->core_req_in.peek().tag & ((1u << params_.log2_num_inputs) - 1)) : 0;
+    const bool held = probe_valid_ && (probe_cycle_ + 1 == now) && (probe_fires_ == core_slot_fires_);
+    core_fresh_ = !(held && valid && (idx == probe_idx_));
+    probe_valid_ = valid;
+    probe_idx_ = idx;
+    probe_cycle_ = now;
+    probe_fires_ = core_slot_fires_;
+  }
+
   bool amo_input_defer(uint64_t addr) const {
     if (!config_.is_llc) {
       return false;
@@ -2553,8 +2574,8 @@ private:
     if (now >= amo_alloc_cycle_ + 1 && now <= amo_alloc_cycle_ + 3) {
       return true;
     }
-    // a head still waiting: an atomic pending on its line (the registered
-    // probe); a fresh head: an atomic pending anywhere
+    // a head the registered probe stands for: an atomic pending on its line;
+    // otherwise an atomic pending anywhere
     if (core_fresh_) {
       return mshr_.has_amo();
     }
