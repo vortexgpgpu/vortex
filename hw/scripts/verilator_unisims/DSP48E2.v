@@ -16,7 +16,11 @@
 // Zero-delay Verilator model of DSP48E2 for netlist SAIF runs (see README.md).
 // Supports the subset Vivado infers for plain A*B (+C/+P) mappings:
 // AREG=BREG=MREG=0, no pre-adder (INMODE=0), ALUMODE=0, CARRYIN=0,
-// optional CREG/PREG, OPMODE X/Y/Z/W muxes. Anything else is a fatal error.
+// optional CREG/PREG, OPMODE X/Y/Z/W muxes, PCIN. Anything else is a fatal error:
+// unsupported parameters at start-up, unsupported control values or a driven
+// cascade input (ACIN/BCIN/CARRYCASCIN/MULTSIGNIN) at the first clock edge, and
+// used ACOUT/BCOUT/CARRYOUT/CARRYCASCOUT/MULTSIGNOUT/pattern-detect/XOROUT
+// outputs before the build (saif_netlist.py shorten).
 module DSP48E2 #(
   parameter LOC = "UNPLACED",
   parameter integer ACASCREG = 1, parameter integer ADREG = 1, parameter integer ALUMODEREG = 1,
@@ -101,6 +105,9 @@ module DSP48E2 #(
   always @(posedge CLK) if (!glbl.GSR) begin
     if (INMODE != 5'b0 || ALUMODE != 4'b0 || CARRYIN != 1'b0 || CARRYINSEL != 3'b0)
       $fatal(1, "DSP48E2 fast model: unsupported INMODE/ALUMODE/CARRYIN in %m");
+    if (ACIN != 30'b0 || BCIN != 18'b0 || CARRYCASCIN != 1'b0 || MULTSIGNIN != 1'b0) begin
+      $fatal(1, "DSP48E2 fast model: cascade input driven in %m");
+    end
     if ((opm[1:0] == 2'b01) != (opm[3:2] == 2'b01))
       $fatal(1, "DSP48E2 fast model: X/Y must both select M in %m");
     if (PREG == 0 && (opm[1:0] == 2'b10 || opm[6:4] == 3'b010 || opm[6:4] == 3'b100 || opm[6:4] == 3'b110 || opm[8:7] == 2'b01))
@@ -109,6 +116,8 @@ module DSP48E2 #(
 
   assign P = (PREG != 0) ? p_r : alu;
   assign PCOUT = P;
+  // Not modeled. saif_netlist.py refuses a netlist in which any of these drives
+  // a net (only NLW_*_UNCONNECTED is accepted), so the zeros are never observed.
   assign ACOUT = 30'h0; assign BCOUT = 18'h0; assign CARRYCASCOUT = 1'b0; assign CARRYOUT = 4'h0;
   assign MULTSIGNOUT = 1'b0; assign OVERFLOW = 1'b0; assign UNDERFLOW = 1'b0;
   assign PATTERNBDETECT = 1'b0; assign PATTERNDETECT = 1'b0; assign XOROUT = 8'h0;

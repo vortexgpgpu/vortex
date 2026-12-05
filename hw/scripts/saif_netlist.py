@@ -51,9 +51,60 @@ INST = re.compile(r'^\s*([A-Za-z_][\w$]*)\s+(\\\S+\s|[A-Za-z_][\w$]*)\s*(?:\(|$)
 NOT_INST = {'module', 'wire', 'assign', 'input', 'output', 'reg', 'inout'}
 SHORT_PREFIX = 'vlid_'
 
+# Pins the verilator_unisims DSP48E2 model does not implement. An output on this
+# list that drives a net, or an input on it that is not a constant 0, would
+# simulate wrong without an error, so the netlist is refused instead.
+DSP_UNMODELED_OUT = ('ACOUT', 'BCOUT', 'CARRYCASCOUT', 'CARRYOUT', 'MULTSIGNOUT', 'OVERFLOW',
+                     'UNDERFLOW', 'PATTERNDETECT', 'PATTERNBDETECT', 'XOROUT')
+DSP_UNMODELED_IN = ('ACIN', 'BCIN', 'CARRYCASCIN', 'MULTSIGNIN')
+DSP_INST = re.compile(r'\bDSP48E2\s*#\(.*?\)\s*(\\\S+\s|[A-Za-z_][\w$]*)\s*\((.*?)\);', re.S)
+PIN = re.compile(r'\.([A-Z0-9_]+)\s*\(')
+NET_ID = re.compile(r'\\\S+|[A-Za-z_][\w$]*')
+LITERAL = re.compile(r"\d*'[bBhHdDoO]([0-9a-fA-FxXzZ_]+)")
+
+
+def pin_expr(ports, pin):
+    """The connection expression of .pin(...) in an instance's port list, or None."""
+    for m in PIN.finditer(ports):
+        if m.group(1) != pin:
+            continue
+        depth, i = 1, m.end()
+        while i < len(ports) and depth:
+            depth += {'(': 1, ')': -1}.get(ports[i], 0)
+            i += 1
+        return ports[m.end():i - 1].strip()
+    return None
+
+
+def check_dsp_pins(text):
+    """Return one message per DSP48E2 pin the model would get wrong."""
+    errors = []
+    for m in DSP_INST.finditer(text):
+        inst, ports = m.group(1).strip(), m.group(2)
+        for pin in DSP_UNMODELED_OUT:
+            expr = pin_expr(ports, pin)
+            nets = NET_ID.findall(LITERAL.sub('', expr)) if expr else []
+            if any(not n.lstrip('\\').startswith('NLW_') for n in nets):
+                errors.append(f'{inst}: output {pin} drives {expr}')
+        for pin in DSP_UNMODELED_IN:
+            expr = pin_expr(ports, pin)
+            if not expr:
+                continue
+            nets = NET_ID.findall(LITERAL.sub('', expr))
+            consts = LITERAL.findall(expr)
+            if any(n.strip() != '\\<const0>' for n in nets) or \
+               any(c.strip('0_') for c in consts):
+                errors.append(f'{inst}: input {pin} is driven by {expr}')
+    return errors
+
 
 def shorten(netlist, top, out, idmap):
     text = open(netlist).read()
+    errors = check_dsp_pins(text)
+    if errors:
+        sys.exit('error: the netlist uses DSP48E2 pins hw/scripts/verilator_unisims does not model '
+                 '(cascade, carry-out, pattern detect, wide XOR); add them to the model:\n  '
+                 + '\n  '.join(errors))
     if SHORT_PREFIX in text:
         sys.exit(f'error: {netlist} already contains "{SHORT_PREFIX}" identifiers')
     m = re.search(r'^module\s+' + re.escape(top) + r'\b(.*?)\);', text, re.S | re.M)
