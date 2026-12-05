@@ -108,11 +108,12 @@ atomics, threads, locks, or deferred-call plumbing — enforced by
 
 **Functional units**
 - `alu_unit`, `fpu_unit` — own private `execute()` (ISA semantics).
-- `lsu_unit` — loads/stores/AMO; `LsuUopGen` for packed loads, wide loads/stores and
+- `lsu_unit` — loads/stores/AMO; `LsuUopGen` for packed loads, wide stores and
   matrix fragment loads/stores (`vx_ldm`/`vx_stm`, whose geometry and register order
   `frag::ldm_uop` in `fragment_layout.h` derives from the fragment register
-  permutations the TCU's WMMA expansion also reads with); pulls load data from
-  `MemRsp::data`.
+  permutations the TCU's WMMA expansion also reads with); serves a wide load
+  as one instruction of XLEN-bit slots in passes and result phases; pulls load
+  data from `MemRsp::data`.
 - `sfu_unit` — special-function dispatcher routing to sub-units: WCTL,
   CSR, TEX, RASTER, DXA, OM.
 - `csr_unit`, `wctl_unit` — SFU sub-units (CSR/FCSR/MPM; warp control →

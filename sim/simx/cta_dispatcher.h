@@ -134,10 +134,13 @@ private:
   // warp it launched there has exited.
   WarpMask  cta_wids_;
 
-  // Launch lanes are taken round-robin from lane_rr_. Several lanes need the
+  // A CTA's rank 0 takes the first issue slice with a free warp from
+  // slice_rr_ (a later cluster member, slice_rr_ itself), and its rank r
+  // slice cta_slice_ + r. Several lanes need the
   // per-lane thread-index window rebuilt when the block shape changes, which
   // holds the launch for one cycle per lane.
-  uint32_t  lane_rr_;
+  uint32_t  slice_rr_;
+  uint32_t  cta_slice_;
   uint32_t  init_wait_;
   uint32_t  shape_step_[3];
   uint32_t  shape_dim_[3];

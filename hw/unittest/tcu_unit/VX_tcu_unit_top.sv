@@ -28,7 +28,7 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     // LMEM request (output — driven by DUT)
     output wire                                             tcu_lmem_req_valid,
     input  wire                                             tcu_lmem_req_ready,
-    output wire [`VX_CFG_LMEM_LOG_SIZE-`CLOG2(LSU_MEM_WORD_SIZE)-`CLOG2(`VX_CFG_LMEM_NUM_BANKS)-1:0] tcu_lmem_req_addr,
+    output wire [`VX_CFG_LMEM_LOG_SIZE-`CLOG2(LSU_WORD_SIZE)-`CLOG2(`VX_CFG_LMEM_NUM_BANKS)-1:0] tcu_lmem_req_addr,
     // LMEM response (input — driven by testbench)
     input  wire                                             tcu_lmem_rsp_valid,
     input  wire [`VX_CFG_LMEM_NUM_BANKS*`VX_CFG_XLEN-1:0]               tcu_lmem_rsp_data,
@@ -89,10 +89,10 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     `STATIC_ASSERT (`VX_CFG_ISSUE_WIDTH == 1, ("tcu_unit_top: only ISSUE_WIDTH=1 is supported"))
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-    localparam TCU_LMEM_BANK_ADDR_W = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_MEM_WORD_SIZE) - `CLOG2(`VX_CFG_LMEM_NUM_BANKS);
+    localparam TCU_LMEM_BANK_ADDR_W = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_WORD_SIZE) - `CLOG2(`VX_CFG_LMEM_NUM_BANKS);
 
     VX_mem_bus_if #(
-        .DATA_SIZE  (`VX_CFG_LMEM_NUM_BANKS * LSU_MEM_WORD_SIZE),
+        .DATA_SIZE  (`VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE),
         .TAG_WIDTH  (TCU_LMEM_TAG_W),
         .ATTR_WIDTH (LMEM_DMA_ATTR_W),
         .ADDR_WIDTH (TCU_LMEM_BANK_ADDR_W)
@@ -163,9 +163,6 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     assign commit_sop                = commit_if[0].data.sop;
     assign commit_eop                = commit_if[0].data.eop;
     `UNUSED_VAR (commit_if[0].data.cta_id)
-`ifdef LSU_WIDE_ENABLE
-    `UNUSED_VAR (commit_if[0].data.data_hi)
-`endif
 
     // ---- DUT -------------------------------------------------------------
 `ifdef VX_CFG_TCU_WGMMA_ENABLE

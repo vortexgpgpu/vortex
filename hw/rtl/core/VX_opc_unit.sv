@@ -262,28 +262,72 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     wire [SIMD_IDX_W-1:0] rd_sid = pipe_mdata_st1[META_DATAW-UUID_WIDTH-ISSUE_WIS_W-NCTA_WIDTH-1 -: SIMD_IDX_W];
 
 `ifdef LSU_WIDE_ENABLE
-    // A wide load writes 2^grp registers from an aligned rd, register rd + k in
-    // bank rd + k, so each bank of the group takes its own word, NaN-boxed.
+    // A wide load's result comes in phases. Its words are numbered thread-major
+    // across the SIMD slice, word k of thread u being word u * N + k
+    // (N = 2^count registers), and a phase brings SIMD_WIDTH slots of XLEN bits:
+    // the slot of word F sits on lane (F / RPS) % SIMD_WIDTH of phase
+    // F / (RPS * SIMD_WIDTH), RPS words to a slot. Register rd + k of the
+    // group, rd aligned to N, is in bank (rd + k) % NUM_BANKS, so each bank
+    // writes its thread's word from a fixed lane of the phase that holds it,
+    // NaN-boxed at XLEN 64, and the other banks keep their rows.
+    localparam RPS = XLENB / 4;
     `STATIC_ASSERT (NUM_BANKS >= 4, ("a wide load's 4 registers need 4 GPR banks"))
-    `STATIC_ASSERT (`VX_CFG_XLEN == 64, ("wide loads need 64-bit FP registers"))
-    wire [1:0] wb_grp_mask = (writeback_if.data.grp == 2) ? 2'b11 : ((writeback_if.data.grp == 1) ? 2'b01 : 2'b00);
+    wire [WB_CNT_BITS-1:0]   wb_cnt   = writeback_if.data.grp[WB_CNT_BITS-1:0];
+    wire [WB_PHASE_BITS-1:0] wb_phase = writeback_if.data.grp[WB_CNT_BITS +: WB_PHASE_BITS];
+    wire [1:0] wb_grp_mask = (wb_cnt == 2) ? 2'b11 : ((wb_cnt == 1) ? 2'b01 : 2'b00);
     wire [NUM_BANKS-1:0] gpr_wr_valid;
-    wire [NUM_BANKS-1:0][`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] gpr_wr_data;
+    wire [NUM_BANKS-1:0][BANK_DATA_SIZE-1:0] gpr_wr_byteen_b;
+    wire [NUM_BANKS-1:0][`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] gpr_wr_data_b;
     for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_gpr_wr
         wire [BANK_SEL_BITS-1:0] bank_off = BANK_SEL_BITS'(b) ^ writeback_if.data.rd[BANK_SEL_BITS-1:0];
         assign gpr_wr_valid[b] = writeback_if.valid
                               && ((bank_off & ~BANK_SEL_BITS'(wb_grp_mask)) == '0);
-        for (genvar i = 0; i < `VX_CFG_SIMD_WIDTH; ++i) begin : g_lanes
-            wire [3:0][31:0] words = {writeback_if.data.data_hi[i], writeback_if.data.data[i]};
-            wire [31:0] word = words[(b % 4) & int'(wb_grp_mask)];
-            assign gpr_wr_data[b][i] = (writeback_if.data.grp != 0) ? {32'hffffffff, word}
-                                                                    : writeback_if.data.data[i];
+        for (genvar u = 0; u < `VX_CFG_SIMD_WIDTH; ++u) begin : g_lanes
+            // the word, its lane and its phase, for 2 and 4 registers
+            localparam F2 = u * 2 + (b % 2);
+            localparam F4 = u * 4 + (b % 4);
+            localparam L2 = (F2 / RPS) % `VX_CFG_SIMD_WIDTH;
+            localparam L4 = (F4 / RPS) % `VX_CFG_SIMD_WIDTH;
+            localparam P2 = F2 / (RPS * `VX_CFG_SIMD_WIDTH);
+            localparam P4 = F4 / (RPS * `VX_CFG_SIMD_WIDTH);
+            wire [31:0] word2 = writeback_if.data.data[L2][32 * (F2 % RPS) +: 32];
+            wire [31:0] word4 = writeback_if.data.data[L4][32 * (F4 % RPS) +: 32];
+            wire in_phase2 = (wb_phase == WB_PHASE_BITS'(P2));
+            wire in_phase4 = (wb_phase == WB_PHASE_BITS'(P4));
+            wire [`VX_CFG_XLEN-1:0] box2, box4;
+            if (`VX_CFG_XLEN == 64) begin : g_nan_box
+                assign box2 = `VX_CFG_XLEN'({32'hffffffff, word2});
+                assign box4 = `VX_CFG_XLEN'({32'hffffffff, word4});
+            end else begin : g_no_box
+                assign box2 = `VX_CFG_XLEN'(word2);
+                assign box4 = `VX_CFG_XLEN'(word4);
+            end
+            reg [`VX_CFG_XLEN-1:0] wdata;
+            reg [XLENB-1:0]        wbyteen;
+            always @(*) begin
+                case (wb_cnt)
+                2: begin
+                    wdata   = box4;
+                    wbyteen = in_phase4 ? writeback_if.data.byteen[L4] : '0;
+                end
+                1: begin
+                    wdata   = box2;
+                    wbyteen = in_phase2 ? writeback_if.data.byteen[L2] : '0;
+                end
+                default: begin
+                    wdata   = writeback_if.data.data[u];
+                    wbyteen = writeback_if.data.byteen[u];
+                end
+                endcase
+            end
+            assign gpr_wr_data_b[b][u] = wdata;
+            assign gpr_wr_byteen_b[b][u*XLENB +: XLENB] = wbyteen;
         end
     end
     `RUNTIME_ASSERT(~writeback_if.valid || ((writeback_if.data.rd[1:0] & wb_grp_mask) == '0),
-        ("%t: *** %s misaligned wide load register group: rd=%0d, grp=%0d", $time, INSTANCE_ID,
-            writeback_if.data.rd, writeback_if.data.grp))
-    `UNUSED_VAR (gpr_wr_bank_idx)
+        ("%t: *** %s misaligned wide load register group: rd=%0d, count=%0d", $time, INSTANCE_ID,
+            writeback_if.data.rd, wb_cnt))
+    `UNUSED_VAR ({gpr_wr_bank_idx, gpr_wr_byteen})
 `endif
 
     // GPR banks
@@ -299,8 +343,8 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
             .wr_valid    (gpr_wr_valid[b]),
             .wr_bank_idx (BANK_SEL_WIDTH'(b)),
             .wr_addr     (gpr_wr_addr),
-            .wr_byteen   (gpr_wr_byteen),
-            .wr_data     (gpr_wr_data[b]),
+            .wr_byteen   (gpr_wr_byteen_b[b]),
+            .wr_data     (gpr_wr_data_b[b]),
         `else
             .wr_valid    (writeback_if.valid),
             .wr_bank_idx (gpr_wr_bank_idx),

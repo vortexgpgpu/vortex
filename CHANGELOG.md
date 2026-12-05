@@ -9,12 +9,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
-- **Wide FP loads and stores on 64-bit cores (`VX_CFG_EXT_LDST_WIDE_ENABLE` at FLEN 64; on in the NVIDIA and AMD profiles).**
-  The extension required 32-bit FP registers. With 64-bit FP registers a `vx_flw.d/.q` is one LSU instruction, as `LDS.128` /
-  `DS_READ_B128`: each lane reads its 8 or 16 bytes in one access (16-byte LSU lanes; two 8-byte local-memory banks per lane in one
-  pass; one coalesced D-cache word per lane), and one writeback writes the 2 or 4 registers, each word NaN-boxed. The address must be
-  naturally aligned (8 / 16 B). `vx_fsw.d/.q` stay macro-ops of `fsw` uops (low 32 bits of each register, 4-byte alignment). FLEN 32
-  and the default configuration are unchanged. Every NVIDIA and AMD profile enables it; `tinygpu` does not.
+- **Wide FP loads as one LSU instruction at every XLEN (`VX_CFG_EXT_LDST_WIDE_ENABLE`; on in the NVIDIA and AMD profiles).**
+  A `vx_flw.d/.q` is one LSU instruction on the 32-bit and the 64-bit core, as `LDS.64/.128` / `DS_READ_B64/B128`. The LSU reads
+  it as XLEN-bit slots of the warp's threads, thread-major, in 16 / XLENB (`.q`) or 8 / XLENB (`.d`) passes of its lanes, and each
+  pass writes back the 2 or 4 registers of the threads it completes, each word NaN-boxed on the 64-bit core; the scoreboard holds
+  the register group until the last pass. No datapath is widened: the LSU lanes, local memory, the D-cache, the lane gather and the
+  commit port keep their XLEN-bit words, replacing the 16-byte LSU lanes of #568. Each slot needs XLEN alignment (4 B on the
+  32-bit core, 8 B on the 64-bit core). `vx_fsw.d/.q` stay macro-ops of `fsw` uops. Knob off, the core is unchanged.
   See [docs/designs/mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
 - **Branch naming types.** Branches are named `<type>/<name>` with one of six types (`feature/`, `fix/`, `perf/`, `refactor/`,
   `ci/`, `docs/`), plus the maintainers' `release/` and `archive/`. See [CONTRIBUTING.md](CONTRIBUTING.md#submitting-changes).

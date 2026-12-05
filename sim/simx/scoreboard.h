@@ -74,6 +74,10 @@ private:
   // register, and the issue stage reads a registered readiness.
   static constexpr uint32_t kReleaseDelay = 2;
 
+  // In-flight fflags writers a warp may have; the next one waits while the
+  // count is at this cap.
+  static constexpr uint32_t kFflagsAccMax = 63;
+
   struct pending_release_t {
     uint32_t wid;
     RegOpd   reg;
@@ -83,6 +87,7 @@ private:
 
   std::vector<std::vector<RegMask>> in_use_regs_;
   std::vector<uint8_t> in_use_fcsr_;
+  std::vector<uint32_t> in_use_fflags_acc_;
   std::deque<pending_release_t> pending_releases_;
   std::unordered_map<uint32_t, instr_trace_t*> owners_;
   std::unordered_map<uint32_t, uint32_t> commit_counts_;

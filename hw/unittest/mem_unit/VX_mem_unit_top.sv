@@ -49,7 +49,6 @@ module VX_mem_unit_top import VX_gpu_pkg::*; #(
     VX_lsu_mem_if #(
         .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
         .DATA_SIZE (LSU_WORD_SIZE),
-        .ADDR_WIDTH (LSU_ADDR_WIDTH),
         .TAG_WIDTH (LSU_TAG_WIDTH)
     ) lsu_lmem_if[`VX_CFG_NUM_LSU_BLOCKS]();
 `endif

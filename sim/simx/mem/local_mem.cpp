@@ -153,33 +153,6 @@ protected:
     std::vector<int32_t> winner(num_banks, -1);
     BitVector<> served(pending.size());
     bool join = is_plain_read(req);
-  #ifdef LSU_WIDE_ENABLE
-    // A lane of a wide load reads two words: each takes its bank as an
-    // engine lane of its own, and the lane is served when both are. Its words
-    // sit on an aligned bank pair, so the lowest lane on the pair wins both.
-    std::vector<int64_t> winner_word(num_banks, -1);
-    for (uint32_t i = 0; i < pending.size(); ++i) {
-      if (!pending.test(i)) {
-        continue;
-      }
-      uint32_t words = std::max<uint32_t>(1, uint32_t(__builtin_popcountll(req.byteen.at(i))) >> lg2_word_);
-      bool all = true;
-      for (uint32_t h = 0; h < words; ++h) {
-        uint64_t a = req.addrs.at(i) + (uint64_t(h) << lg2_word_);
-        uint32_t b = this->bank_of(a);
-        int64_t w = int64_t(this->bank_word(a));
-        if (winner_word.at(b) == -1) {
-          winner_word.at(b) = w;
-        } else if (!(join && winner_word.at(b) == w)) {
-          all = false;
-        }
-      }
-      if (all) {
-        served.set(i);
-      }
-    }
-    (void)winner;
-  #else
     for (uint32_t i = 0; i < pending.size(); ++i) {
       if (!pending.test(i)) {
         continue;
@@ -192,7 +165,6 @@ protected:
         served.set(i);
       }
     }
-  #endif
     return served;
   }
 

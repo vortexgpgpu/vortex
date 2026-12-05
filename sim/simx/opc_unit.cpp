@@ -111,7 +111,7 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
   constexpr uint32_t num_threads = VX_CFG_NUM_THREADS;
   // Bytesel: 0xFF (default) collapses to full overwrite. Partial-width writers
   // (packLD uops) supply a sub-mask so we OR-merge into the regfile slot.
-  uint64_t mask = expand_bytesel64(trace->dst_bytesel);
+  uint64_t mask = expand_bytesel64(uint8_t(trace->dst_bytesel));
   switch (rdest.type) {
   case RegType::None:
     break;
@@ -151,9 +151,11 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
     }
     DPN(2, "} (#" << std::dec << trace->uuid << ")" << std::endl);
   #ifdef LSU_WIDE_ENABLE
+    static_assert(VX_CFG_NUM_GPR_BANKS >= 4, "a wide load's 4 registers need 4 GPR banks");
     if (trace->dst_cnt > 1) {
-      // A wide load writes its registers in the same writeback, one per GPR
-      // bank: word k of a lane, NaN-boxed, to register rd + k.
+      // A wide load writes its registers, one per GPR bank: word k of a
+      // thread, NaN-boxed, to register rd + k. (The phases' writebacks are
+      // modelled as beats; the last one carries the values.)
       for (uint32_t k = 0; k < trace->dst_cnt; ++k) {
         auto& wbank = regs_.at(warp_slot).freg_file.at(rdest.idx + k);
         for (uint32_t t = 0; t < num_threads; ++t) {

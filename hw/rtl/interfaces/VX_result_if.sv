@@ -14,9 +14,7 @@
 `include "VX_define.vh"
 
 interface VX_result_if import VX_gpu_pkg::*; #(
-    parameter NUM_LANES = 1,
-    // bits of result per lane
-    parameter DATAW     = `VX_CFG_XLEN
+    parameter NUM_LANES = 1
 ) ();
 
     typedef struct packed {
@@ -36,12 +34,12 @@ interface VX_result_if import VX_gpu_pkg::*; #(
 
     typedef struct packed {
         header_t                         header;
-        logic [NUM_LANES-1:0][DATAW-1:0] data;
+        logic [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] data;
     } data_t;
 
     `STATIC_ASSERT ($bits(header_t) == exec_header_bits(NUM_LANES),
         ("exec_header_bits() disagrees with header_t"))
-    `STATIC_ASSERT ($bits(data_t) == result_data_bits(NUM_LANES) + NUM_LANES * (DATAW - `VX_CFG_XLEN),
+    `STATIC_ASSERT ($bits(data_t) == result_data_bits(NUM_LANES),
         ("result_data_bits() disagrees with data_t"))
 
     logic  valid;

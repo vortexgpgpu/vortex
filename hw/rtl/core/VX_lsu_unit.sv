@@ -71,8 +71,7 @@ module VX_lsu_unit import VX_gpu_pkg::*; #(
     );
 
     VX_result_if #(
-        .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
-        .DATAW     (LSU_RESULT_DATAW)
+        .NUM_LANES (`VX_CFG_NUM_LSU_LANES)
     ) per_block_result_if[BLOCK_SIZE]();
 
     for (genvar block_idx = 0; block_idx < BLOCK_SIZE; ++block_idx) begin : g_blocks
@@ -118,7 +117,6 @@ module VX_lsu_unit import VX_gpu_pkg::*; #(
     VX_lane_gather #(
         .BLOCK_SIZE (BLOCK_SIZE),
         .NUM_LANES  (NUM_LANES),
-        .LANE_DATAW (LSU_RESULT_DATAW),
         .OUT_BUF    (3)
     ) lane_gather (
         .clk       (clk),

@@ -659,9 +659,9 @@ inline float vx_packlh_f(const void* base, size_t stride) {
 
 // vx_flw.d/.q fd, OFF(addr) and vx_fsw.d/.q fs2, OFF(addr): 2 or 4 consecutive
 // words to or from the FP register group fd = FD (a multiple of 2 or 4); OFF is
-// a multiple of 8 or 16. Each word needs 4-byte alignment, except that with
-// 64-bit FP registers a load is one access and needs 8- or 16-byte alignment
-// (each word lands NaN-boxed in its own register). FD only binds the asm
+// a multiple of 8 or 16. Each word needs 4-byte alignment, except that on a
+// 64-bit core a load reads its words in 8-byte slots and needs 8-byte
+// alignment (each word lands NaN-boxed in its own register). FD only binds the asm
 // operands: values live at once in the same group stay correct but cost
 // register copies, so they are best given different FD.
 typedef float vx_float2 __attribute__((vector_size(8), aligned(4)));

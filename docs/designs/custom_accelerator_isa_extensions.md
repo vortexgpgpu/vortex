@@ -258,22 +258,23 @@ words. The register must be a multiple of 2 (`.d`) or 4 (`.q`) and `imm` a
 multiple of 8 or 16. An encoding that breaks either rule is reserved and its
 result undefined; the assembler rejects it. They exist when the core is built
 with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires F; the device reports them in
-`VX_ISA_EXT_LDST_WIDE`. How they execute depends on the FP register width:
+`VX_ISA_EXT_LDST_WIDE`.
 
-- **FLEN 32.** Each is a macro-op of 2 or 4 plain `flw`/`fsw`, uop *k* placing
-  *k* in the low bits of the register and the offset without an adder, so the
-  result is exactly that of the scalar sequence. Each word needs only 4-byte
-  alignment.
-- **FLEN 64.** A wide load is one LSU instruction, as NVIDIA's `LDS.128`/`LDG.128`
-  and AMD's `DS_READ_B128`/`GLOBAL_LOAD_DWORDX4` are: each lane reads its 8 or
-  16 bytes in one memory access, and one writeback writes the 2 or 4 registers,
-  each word NaN-boxed in its own register (as `flw` leaves it), one register per
-  GPR bank. The address must therefore be naturally aligned, 8 bytes for `.d`
-  and 16 for `.q`; a misaligned one is an error, as any misaligned access is
-  (the RTL asserts, SimX stops). A wide store stays a macro-op of 2 or 4 `fsw`,
-  each storing the low 32 bits of its register, with the 4-byte alignment of
-  `fsw`: the operand collector reads three registers, and a quad store would
-  need five.
+- **Loads.** A wide load is one LSU instruction, as NVIDIA's `LDS.64`/`LDS.128`
+  and AMD's `DS_READ_B64`/`DS_READ_B128` are, on the 32-bit and the 64-bit
+  core alike. The LSU reads it as XLEN-bit slots of the warp's threads, in as
+  many passes of its lanes as the slots need, without a wider datapath, and
+  each pass writes back registers `fd`..`fd+N-1` of the threads it completes,
+  each word NaN-boxed in its own register (as `flw` leaves it), one register
+  per GPR bank. Each slot is an XLEN-bit access, so the address needs 4-byte
+  alignment on the 32-bit core and 8-byte alignment on the 64-bit core; a
+  misaligned one is an error, as any misaligned access is (the RTL asserts,
+  SimX stops). See [mlp_optimizations.md](mlp_optimizations.md#wide-loads-and-stores).
+- **Stores.** A wide store is a macro-op of 2 or 4 plain `fsw`, uop *k* placing
+  *k* in the low bits of the register and the offset without an adder, each
+  storing the low 32 bits of its register with the 4-byte alignment of `fsw`:
+  the operand collector reads three registers, and a quad store would need
+  five.
 
 The matrix fragment load and store move one matrix fragment (the registers
 `vx_tensor.h`'s `load_matrix_sync`/`store_matrix_sync` fill, in the register
@@ -294,7 +295,7 @@ read it), π the fragment's bank-conflict-free register order (the one the
 WMMA/WGMMA expansion reads), and CS the byte stride between a lane's words in a
 row. Every uop but the last continues the sequence unlocked (neither
 `fu_lock` nor `fu_unlock`), so it yields the next issue cycle to another warp
-holding one, as a wide access's do. So neither the LSU
+holding one, as a wide store's do. So neither the LSU
 nor the address path does anything new: the
 row step and the lane's own offset live in the base group, computed by
 software once per tile, and the column offsets are bit selects. `off` must be
@@ -368,7 +369,7 @@ a priority encoder in the sequencer:
 
 | slot | expander | macro-ops |
 |---|---|---|
-| `UOP_PACKLD` | [`VX_uop_packld.sv`](../../hw/rtl/core/VX_uop_packld.sv) | packed loads, wide loads and stores, matrix fragment loads and stores |
+| `UOP_PACKLD` | [`VX_uop_packld.sv`](../../hw/rtl/core/VX_uop_packld.sv) | packed loads, wide stores, matrix fragment loads and stores |
 | `UOP_TCU` | [`VX_tcu_uops.sv`](../../hw/rtl/tcu/VX_tcu_uops.sv) | WMMA, WGMMA |
 | `UOP_GFX` | [`VX_gfx_uops.sv`](../../hw/rtl/core/VX_gfx_uops.sv) | ray-trace windows, fragment export |
 

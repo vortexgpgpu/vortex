@@ -13,22 +13,21 @@
 
 `include "VX_define.vh"
 
-// VX_uop_packld: Micro-op sequencer for pack-load, wide and matrix load/store instructions.
+// VX_uop_packld: Micro-op sequencer for pack-load, wide store and matrix load/store instructions.
 //
 // Expands one vx_packlb_f / vx_packlh_f instruction into N sequential LSU uops:
 //   pack==1 (PACKLB) → 4 uops of INST_LSU_LBU (unsigned byte loads)
 //   pack==2 (PACKLH) → 2 uops of INST_LSU_LHU (unsigned halfword loads)
-//   pack==3 (vx_flw.d/.q, vx_fsw.d/.q) → 2 or 4 plain flw/fsw uops
+//   pack==3 (vx_fsw.d/.q) → 2 or 4 plain fsw uops (a wide load, vx_flw.d/.q,
+//   is one LSU instruction and does not come here)
 //   pack==3 with bytesel offset 2/3 (vx_ldm, vx_stm) → 4/8 flw/fsw, one per
 //   register of a matrix fragment
 //
 // A pack-load uop encodes its index in op_args.lsu.offset[1:0]; the LSU AGU
 // reads pack (non-zero) to identify it and computes
 //   eff_rs1[lane] = rs1[lane] + rs2[lane] * uop_idx   (shift-and-add)
-// A wide uop carries word k in offset[3:2] and register fd+k / fs2+k, and
-// leaves with pack cleared, so the LSU sees a plain flw/fsw. The NaN-boxing of
-// a loaded word is handled automatically because is_float==1 and rd is a float
-// register (triggers nan-box in lsu_block).
+// A wide uop carries word k in offset[3:2] and register fs2+k, and leaves
+// with pack cleared, so the LSU sees a plain fsw.
 // A fragment uop e moves element e of the fragment, column by column: it
 // reads its base from rs1 | grp(e), ORs its column into the immediate (whose
 // low 3 bits hold the shape) and moves register fd/fs2 + reg(e), where the
@@ -98,7 +97,7 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     // Decode leaves a packed load's offset zero, and a wide access's offset and
     // register have their low group bits clear, so each uop ORs its index in:
     // into offset[1:0] for a packed load; into offset[3:2] (word k) and the
-    // register (fd+k, fs2+k) for a wide access, which becomes a plain flw/fsw.
+    // register (fs2+k) for a wide store, which becomes a plain fsw.
     // A fragment uop replaces offset[2:0] (the shape) with its column and adds
     // its register offset, through the same adder the wide uops use.
 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
@@ -132,13 +131,12 @@ module VX_uop_packld import VX_gpu_pkg::*; (
         ibuf_r.rs2 = {ibuf_in.rs2[NUM_REGS_BITS-1:5], ibuf_in.rs2[4:0] + reg_add};
     `else
         ibuf_r.op_args.lsu.offset = ibuf_in.op_args.lsu.offset | {8'd0, wide_idx, pack_idx};
-        ibuf_r.rd  = ibuf_in.rd  | NUM_REGS_BITS'(wide_idx);
         ibuf_r.rs2 = ibuf_in.rs2 | NUM_REGS_BITS'(wide_idx);
     `endif
         ibuf_r.bytesel = BYTESEL_BITS'({byte_size, byte_off});
-        // every uop of a wide or fragment access but its last continues the
-        // sequence unlocked, so several warps' accesses interleave at issue as
-        // their scalar loads do
+        // every uop of a wide store or fragment access but its last continues
+        // the sequence unlocked, so several warps' accesses interleave at issue
+        // as their scalar accesses do
     `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
         uop_continue = (is_matrix && (uop_idx[2:0] != 3'(uop_count - 1)))
     `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE

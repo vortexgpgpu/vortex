@@ -524,9 +524,35 @@ the dispatcher, not the KMU, sets the launch rate.
 
 ### 5.2 Warp expansion
 
-A `VX_priority_encoder` over `~(active_warps | dispatched_warps)` picks the
-free warp; `dispatched_warps` is cleared at accept and prevents offering the
-same warp twice before the scheduler marks it active.
+Each issue slice (`wid % ISSUE_WIDTH`) offers its lowest free warp, from a
+`VX_priority_encoder` over `~(active_warps | dispatched_warps)`;
+`dispatched_warps` is cleared at accept and prevents offering the same warp
+twice before the scheduler marks it active.
+
+A CTA's warp rank r runs on slice `(s0 + r) % ISSUE_WIDTH`, where s0, the slice
+of rank 0, is the first slice with a free warp in round-robin order from
+`slice_rr_r`. Any `ISSUE_WIDTH` consecutive ranks, so every WGMMA warpgroup, sit
+on distinct slices, as each warp of an NVIDIA warpgroup sits on its own SM
+sub-partition. A later rank waits for a free warp on its own slice instead of
+taking one on another slice. Ranks launch in order, at most one per lane per
+cycle, and `slice_rr_r` moves past the last rank launched. A single-warp CTA is
+placed as before: on the first slice with a free warp.
+
+A cluster's later members start exactly at `slice_rr_r` and wait for it, rather
+than take the first free slice, so a cluster's warps take consecutive slices from
+its first member's. A waiting rank is released by a warp of its slice retiring.
+Launched warps do not wait on a CTA still being launched, except cluster members
+at a cluster barrier. W consecutive warps hold at most `ceil(W / ISSUE_WIDTH)`
+warps of any slice, so a cluster that fits the core by warp count also fits it
+by slice, and the warps it waits for belong to earlier CTAs, which never wait on
+it. Were a later member to take the first free slice, a slice held for a moment
+by an earlier cluster's warp would shift it, and a cluster that fills the core
+could end with a rank waiting on a slice its own members hold.
+`sgemm_tcu_wg_dxa_mcast-iw4` runs that case.
+
+When a CTA's warp count is not a multiple of `ISSUE_WIDTH`, the next CTA starts
+on the slice after its last warp, so slices fill evenly and occupancy by warp
+count is kept.
 
 `NUM_THREADS` is a power of two, so every divide is a bit slice
 ([`:226-244`](../../hw/rtl/core/VX_cta_dispatch.sv#L226)):

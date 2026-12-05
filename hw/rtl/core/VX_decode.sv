@@ -619,6 +619,9 @@ module VX_decode import
                     op_args.csr.use_imm = funct3[2];
                     op_args.csr.imm5 = rs1;
                     rd_xregs[XREG_0] = is_csr_fcsr || is_csr_fflags;
+                    // A frm write waits for the older FP ops, which read frm at
+                    // the FPU input, not at issue.
+                    rd_xregs[XREG_FFLAGS_ACC] = is_csr_fcsr || is_csr_fflags || (csr_write && is_csr_frm);
                     rd_xregs[XREG_1]    = is_csr_fcsr || is_csr_frm;
                     wr_xregs[XREG_0] = csr_write && (is_csr_fcsr || is_csr_fflags);
                     wr_xregs[XREG_1]    = csr_write && (is_csr_fcsr || is_csr_frm);
@@ -714,28 +717,28 @@ module VX_decode import
                     end
                 `endif
                 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
-                    // vx_flw.d/.q and vx_fsw.d/.q: 2 or 4 words of an aligned FP register
-                    // group, expanded into flw/fsw uops; the bytesel offset carries the
-                    // group size.
+                    // vx_flw.d/.q: 2 or 4 words into an aligned FP register
+                    // group, one LSU instruction. Each of its words is a slot of
+                    // XLEN bits, which the LSU serves in phases; the bytesel
+                    // group field carries the log2 register count.
                     3'h3, 3'h4: begin
                         ex_type = EX_LSU;
+                    `ifdef VX_CFG_XLEN_64
+                        op_type = INST_OP_BITS'(INST_LSU_LD);
+                    `else
                         op_type = INST_OP_BITS'(INST_LSU_LW);
+                    `endif
                         op_args.lsu.is_store = 0;
                         op_args.lsu.is_float = 1;
-                        op_args.lsu.offset   = u_12;
-                    `ifdef LSU_WIDE_ENABLE
-                        // with 64-bit FP registers a wide load is one LSU
-                        // instruction: the bytesel group field carries its log2
-                        // register count, and the LSU reads its 8 or 16 bytes at once
                         op_args.lsu.pack     = 2'b00;
-                        bytesel = {WB_GRP_BITS'(funct3[2] ? 2 : 1), XLENB_W'(XLENB-1), XLENB_W'(0)};
-                    `else
-                        op_args.lsu.pack     = 2'b11;
-                        bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])});
-                    `endif
+                        op_args.lsu.offset   = u_12;
+                        bytesel = {WB_PHASE_BITS'(0), WB_CNT_BITS'(funct3[2] ? 2 : 1), XLENB_W'(XLENB-1), XLENB_W'(0)};
                         `USED_IREG (rs1);
                         `USED_FREG (rd);
                     end
+                    // vx_fsw.d/.q: 2 or 4 words of an aligned FP register group,
+                    // expanded into fsw uops; the bytesel offset carries the
+                    // group size.
                     3'h5, 3'h6: begin
                         ex_type = EX_LSU;
                         op_type = INST_OP_BITS'(INST_LSU_SW);
@@ -771,8 +774,9 @@ module VX_decode import
                     op_args.fpu.op_mod = opcode[3] ^ opcode[2]; // MSUB, NMSUB
 
                     // track FCSR dependencies
+                    rd_xregs[XREG_0] = 1'b1;
                     rd_xregs[XREG_1] = frm_is_dyn;
-                    wr_xregs[XREG_0] = 1'b1;
+                    wr_xregs[XREG_FFLAGS_ACC] = 1'b1;
 
                     `USED_FREG (rd);
                     `USED_FREG (rs1);
@@ -780,7 +784,8 @@ module VX_decode import
                     `USED_FREG (rs3);
                 end else begin
                     // Most FP operations may set exception flags
-                    wr_xregs[XREG_0] = 1'b1;
+                    rd_xregs[XREG_0] = 1'b1;
+                    wr_xregs[XREG_FFLAGS_ACC] = 1'b1;
                     case (funct5)
                         5'b00000, // FADD
                         5'b00001, // FSUB
@@ -797,7 +802,8 @@ module VX_decode import
                             // NCP: FSGNJ=0, FSGNJN=1, FSGNJX=2
                             op_type = INST_OP_BITS'(INST_FPU_MISC);
                             op_args.fpu.frm = INST_FRM_BITS'(funct3[1:0]);
-                            wr_xregs[XREG_0] = 1'b0;
+                            rd_xregs[XREG_0] = 1'b0;
+                            wr_xregs[XREG_FFLAGS_ACC] = 1'b0;
                             `USED_FREG (rd);
                             `USED_FREG (rs1);
                             `USED_FREG (rs2);
@@ -860,7 +866,8 @@ module VX_decode import
                             // NCP: FCLASS=3, FMV.X.W=4
                             op_type = INST_OP_BITS'(INST_FPU_MISC);
                             op_args.fpu.frm = funct3[0] ? INST_FRM_BITS'(3) : INST_FRM_BITS'(4);
-                            wr_xregs[XREG_0] = 1'b0;
+                            rd_xregs[XREG_0] = 1'b0;
+                            wr_xregs[XREG_FFLAGS_ACC] = 1'b0;
                             `USED_IREG (rd);
                             `USED_FREG (rs1);
                         end
@@ -868,7 +875,8 @@ module VX_decode import
                             // NCP: FMV.W.X=5
                             op_type = INST_OP_BITS'(INST_FPU_MISC);
                             op_args.fpu.frm = INST_FRM_BITS'(5);
-                            wr_xregs[XREG_0] = 1'b0;
+                            rd_xregs[XREG_0] = 1'b0;
+                            wr_xregs[XREG_FFLAGS_ACC] = 1'b0;
                             `USED_FREG (rd);
                             `USED_IREG (rs1);
                         end

@@ -99,7 +99,9 @@ tests:
   shape:
     threads: 32
     warps: 8
-# Fewer LSU lanes than SIMD lanes: each uop's request goes out in four packets.
+# Fewer LSU lanes than SIMD lanes: a warp goes out in four packets, each wide
+# load pass naming its packet and its phase; the 64-bit core's slots split
+# them differently.
 - id: ldst-wide-3
   via: blackbox
   drivers:
@@ -109,9 +111,11 @@ tests:
   configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_LSU_LANES=4
   xlen:
   - 32
+  - 64
   shape:
     threads: 16
-# One SIMD lane: the dispatcher splits every warp into single-lane packets.
+# One SIMD lane: the dispatcher splits every warp into single-lane packets,
+# so a wide load's slot changes with its pass, at either XLEN.
 - id: ldst-wide-4
   via: blackbox
   drivers:
@@ -121,6 +125,7 @@ tests:
   configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_SIMD_WIDTH=1
   xlen:
   - 32
+  - 64
   shape:
     threads: 4
 # Half-width ALU, FPU and LSU: each lane gather commits an instruction's two
