@@ -592,17 +592,13 @@ VX_CFG_TCU_ASYNC_ENABLE = false
 VX_CFG_TCU_SWIZZLE_ENABLE = false
 # Streaming tile buffers (needs TCU_ASYNC and TCU_SWIZZLE): an async WGMMA
 # operand in the 128-byte swizzle with a 128-byte row stride is read into
-# slots that keep all their gather reads in flight: per block, ASLOTS A
-# k-stripes; shared, a ring of BSLOTS units of 8 K-major B rows. While a uop
+# slots that keep all their gather reads in flight: per block, two A
+# k-stripes; shared, a ring of two units of 8 K-major B rows. While a uop
 # is served, the WGMMA's next units are read, and then the next WGMMA's first
 # units (its descriptors guessed from the last stride within a batch, or the
 # next turn's WG_ARRIVE descriptors). Sync WGMMA and other operands keep the
 # abuf/bbuf, which stay beside them.
 VX_CFG_TCU_STREAM_ENABLE = false
-# Streaming tile buffers: A k-stripe slots per TCU block (TCU_STREAM).
-VX_CFG_TCU_STREAM_ASLOTS = 2
-# Streaming tile buffers: units of 8 K-major B rows in the shared B ring (TCU_STREAM).
-VX_CFG_TCU_STREAM_BSLOTS = 2
 
 [dxa]
 # Cluster-level DXA engine count, decoupled from cores/socket size.

@@ -645,8 +645,8 @@ the streaming buffers in `VX_tcu_tbuf`. Sync WGMMA, sparse WGMMA, register A
 and every other layout keep the buffers of §6.2–§6.3, which stay beside them.
 
 - **Slots.** `VX_tcu_abuf_stream`, one per block, has
-  `VX_CFG_TCU_STREAM_ASLOTS` slots of one k-stripe. `VX_tcu_bbuf_stream`, one
-  ring for the unit, has `VX_CFG_TCU_STREAM_BSLOTS` slots of one **unit**:
+  `TCU_STREAM_ASLOTS` (2) slots of one k-stripe. `VX_tcu_bbuf_stream`, one
+  ring for the unit, has `TCU_STREAM_BSLOTS` (2) slots of one **unit**:
   8 K-major rows, the `8 / tcN` consecutive `(k, n)` blocks from block
   `u · 8 / tcN`, where block `(k, n)` is `k · N_STEPS + n`. Each block reads
   the ring through its own port, so blocks may be at different units; a
@@ -800,8 +800,6 @@ waited on tile-buffer data), `TCU_TBUF_CACHE_HITS` (0xB04, B rows reused),
 | `VX_CFG_TCU_ASYNC_ENABLE` | false | async WGMMA, `WG_COMMIT`, `WG_WAIT`, `WG_ARRIVE` (§6.6); needs `TCU_WGMMA_ENABLE` |
 | `VX_CFG_TCU_SWIZZLE_ENABLE` | false | the 128-byte shared-memory swizzle: descriptor mode field, DXA swizzled writes, gather reads (§6.1); 1 KB CTA slots; needs `TCU_WGMMA_ENABLE` and a 128-byte LMEM bank row |
 | `VX_CFG_TCU_STREAM_ENABLE` | false | streaming tile buffers for async WGMMA, with prefetch across WGMMAs and turns (§6.7); needs `TCU_ASYNC_ENABLE` and `TCU_SWIZZLE_ENABLE` |
-| `VX_CFG_TCU_STREAM_ASLOTS` | 2 | k-stripe slots per block's streaming A buffer |
-| `VX_CFG_TCU_STREAM_BSLOTS` | 2 | unit slots of the streaming B ring |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op; the grid holds `TC_M × TC_N / R` FEDPs (§5.3). A power of two dividing `NUM_THREADS` |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
 | `VX_CFG_TCU_DSM_ENABLE` | false | dynamic sparsity mask |

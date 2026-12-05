@@ -71,7 +71,7 @@ module VX_tcu_bbuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
-    localparam NSLOTS          = `VX_CFG_TCU_STREAM_BSLOTS;
+    localparam NSLOTS          = TCU_STREAM_BSLOTS;
     localparam SLOT_W          = `UP($clog2(NSLOTS));
     localparam TE_W            = TCU_STREAM_TE_W;
     localparam OFF_W           = TCU_SMEM_DESC_OFF_BITS;

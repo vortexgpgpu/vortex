@@ -536,6 +536,10 @@ package VX_tcu_pkg;
     // fetched in. A block's epoch counts the batch closes it has accepted, and
     // the turn gate's grants; live slots are at most one epoch apart.
     localparam TCU_STREAM_TE_W = 4;
+    // Slots: A k-stripes per block, and units of 8 K-major B rows in the
+    // shared B ring (more B slots measured no faster, X-EV-8).
+    localparam TCU_STREAM_ASLOTS = 2;
+    localparam TCU_STREAM_BSLOTS = 2;
 
     // An operand the streaming tile buffers serve: a slab in the 128-byte
     // swizzle with a 128-byte (32-word) row stride.

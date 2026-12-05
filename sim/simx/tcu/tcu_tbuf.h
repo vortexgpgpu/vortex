@@ -83,8 +83,9 @@ public:
   void invalidate_b();
 
 #ifdef VX_CFG_TCU_STREAM_ENABLE
-  static constexpr uint32_t STREAM_A_SLOTS = VX_CFG_TCU_STREAM_ASLOTS;
-  static constexpr uint32_t STREAM_B_SLOTS = VX_CFG_TCU_STREAM_BSLOTS;
+  // A k-stripe slots per block and B unit slots in the ring (VX_tcu_pkg)
+  static constexpr uint32_t STREAM_A_SLOTS = 2;
+  static constexpr uint32_t STREAM_B_SLOTS = 2;
 
   // Drop a streaming slot's contents and fetch `reads`; `prio` orders the
   // buffer's slots for issue, lowest first.
