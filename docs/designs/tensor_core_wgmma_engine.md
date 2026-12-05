@@ -265,7 +265,7 @@ d[i,j] = c[i,j] + Σ_k a[i,k] · b[k,j]
 ```
 
 over the FEDP width — `TC_K` words, or `2 × TC_K` for a dense WGMMA with
-`VX_CFG_TCU_FEDP2K`.
+`VX_CFG_TCU_FEDP2K_ENABLE`.
 
 `VX_CFG_TCU_PE_RATIO` (`R`, default 1) divides the grid, as the FPU's
 `*_PE_RATIO` knobs divide its lanes: it holds `TC_M × TC_N / R` elements, and
@@ -803,7 +803,7 @@ waited on tile-buffer data), `TCU_TBUF_CACHE_HITS` (0xB04, B rows reused),
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |
 | `VX_CFG_TCU_LATENCY` | from the backend | FEDP pipeline depth |
 | `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, the tile buffers, the lockstep gate |
-| `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K`, one K step |
+| `VX_CFG_TCU_FEDP2K_ENABLE` | false | dense WGMMA dot product of `2 × TC_K`, one K step |
 | `VX_CFG_TCU_ASYNC_ENABLE` | false | async WGMMA, `WG_COMMIT`, `WG_WAIT`, `WG_ARRIVE` (§6.6); needs `TCU_WGMMA_ENABLE` |
 | `VX_CFG_TCU_ASYNC_IQDEPTH` | 2 | entries of each block's async input FIFO (§6.6), a power of two |
 | `VX_CFG_TCU_SWIZZLE_ENABLE` | false | the 128-byte shared-memory swizzle: descriptor mode field, DXA swizzled writes, gather reads (§6.1); 1 KB CTA slots; needs `TCU_WGMMA_ENABLE` and a 128-byte LMEM bank row |

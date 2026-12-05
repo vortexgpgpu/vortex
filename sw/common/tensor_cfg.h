@@ -447,7 +447,7 @@ public:
   static constexpr uint32_t tcN = 1u << (lg_NT / 2);
   static constexpr uint32_t tcK = tcN;
   static constexpr uint32_t fedpK =
-#ifdef VX_CFG_TCU_FEDP2K
+#ifdef VX_CFG_TCU_FEDP2K_ENABLE
       2 * tcK;
 #else
       tcK;

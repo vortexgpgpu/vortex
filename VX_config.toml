@@ -434,7 +434,7 @@ VX_CFG_TCU_NVFP4_ENABLE = false
 VX_CFG_TCU_SPARSE_ENABLE = false
 VX_CFG_TCU_DSM_ENABLE = false
 VX_CFG_TCU_WGMMA_ENABLE = false
-VX_CFG_TCU_FEDP2K = false
+VX_CFG_TCU_FEDP2K_ENABLE = false
 # Asynchronous WGMMA (needs TCU_WGMMA): WG_ARRIVE, async WGMMA with its group
 # commit bit, WG_COMMIT and WG_WAIT N, as wgmma.fence / mma_async /
 # commit_group / wait_group. The TCU releases WG_ARRIVE and WG_WAIT through the
