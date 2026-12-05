@@ -548,10 +548,6 @@ public:
   uint32_t turn_wg_ = 0;
   uint32_t turn_ended_ = 0; // blocks past the turn's commit WGMMA
   uint32_t grant_rr_ = 0;
-  // ping-pong: the owner CTA slot, and whether the last grant went past it
-  bool owner_valid_ = false;
-  uint32_t owner_ = 0;
-  bool owner_miss_ = false;
   int32_t grant_q_ = -1;   // granted last cycle
   uint64_t rd_done_q_ = 0; // warpgroups read at every block last cycle
   uint32_t pf_valid_ = 0;  // blocks prefetching the turn's first tiles
@@ -563,9 +559,6 @@ public:
     turn_wg_ = 0;
     turn_ended_ = 0;
     grant_rr_ = 0;
-    owner_valid_ = false;
-    owner_ = 0;
-    owner_miss_ = false;
     grant_q_ = -1;
     rd_done_q_ = 0;
     pf_valid_ = 0;
@@ -672,25 +665,10 @@ public:
       }
     }
     if (!turn_valid_) {
-      // Ping-pong: the owner CTA's fully arrived warpgroups first,
-      // round-robin, else any CTA's; a CTA granted 2 turns in a row while the
-      // owner had none ready becomes the owner (the first grant sets it).
-      bool owner_hit = false;
-      for (uint32_t g = 0; g < kWgs; ++g) {
-        owner_hit |= owner_valid_ && awg_.at(g).arrived == kAllBlocks && awg_.at(g).cta == owner_;
-      }
+      // the fully arrived warpgroups, round-robin
       for (uint32_t i = 0; i < kWgs; ++i) {
         uint32_t g = (grant_rr_ + i) % kWgs;
-        if (awg_.at(g).arrived == kAllBlocks && (!owner_hit || awg_.at(g).cta == owner_)) {
-          if (owner_hit) {
-            owner_miss_ = false;
-          } else if (!owner_valid_ || owner_miss_) {
-            owner_valid_ = true;
-            owner_ = awg_.at(g).cta;
-            owner_miss_ = false;
-          } else {
-            owner_miss_ = true;
-          }
+        if (awg_.at(g).arrived == kAllBlocks) {
           awg_.at(g).arrived = 0;
           grant_rr_ = (g + 1) % kWgs;
           turn_valid_ = true;

@@ -544,14 +544,9 @@ first micro-op, so the next warpgroup's front end runs in that WGMMA's shadow.
 
 **Turn gate** (`VX_tcu_turn`, in `VX_tcu_shared`). It observes every block's
 input. A warpgroup (the warps with the same `wid_to_wis`, one per block) whose
-warps have all had their `WG_ARRIVE` accepted is granted the turn by a
-ping-pong policy: the owner CTA's fully arrived warpgroups go first,
-round-robin, and any other CTA's fill the turns the owner has none ready for;
-a CTA granted two turns in a row while the owner had none ready becomes the
-owner (the first grant sets it). The CTA is the `cta_id` its warps carry at
-`WG_ARRIVE`. As in CUTLASS's ping-pong GEMM, one CTA's two warpgroups thus
-alternate on the tensor core, each running its epilogue and next batch's front
-end while the other computes, and other CTAs fill the gaps.
+warps have all had their `WG_ARRIVE` accepted is granted the turn,
+round-robin over the fully arrived warpgroups. The warps of a warpgroup run
+one CTA (the `cta_id` they carry at `WG_ARRIVE`, asserted).
 The grant releases the four warps and starts each block's tile-buffer fetch of
 the batch's first A and B tiles from the `WG_ARRIVE` descriptors; a block stops
 prefetching when it accepts the turn's first async uop. The turn ends once
@@ -635,7 +630,7 @@ Forward progress (V-FP-1):
 
 | hold | released by | why the releaser does not wait on the holder | stress |
 |---|---|---|---|
-| `WG_ARRIVE` park | the turn grant | a grant waits only on other warps' arrivals and on the current turn's commit WGMMA, whose warps are already released; ping-pong passes a fully arrived warpgroup over only for the owner CTA's fully arrived warpgroups, whose turns end without it, so it is granted once the owner CTA has none ready at a grant (no turn-count bound: an owner CTA that always has a warpgroup ready keeps the unit until it stalls or ends) | `-wgs2-persist` (2 CTAs × 2 warpgroups) |
+| `WG_ARRIVE` park | the turn grant | a grant waits only on other warps' arrivals and on the current turn's commit WGMMA, whose warps are already released; the round-robin grant reaches every fully arrived warpgroup within one round of turns | `-wgs2-persist` (2 CTAs × 2 warpgroups) |
 | `WG_WAIT` park | the warp's groups completing | completion needs only the blocks' inputs and result paths | `-refill`, `-sync` (`WG_WAIT 0`) |
 | closing op at the block input | its warp's oldest group returning its results | results drain to commit without the input | `-sfu2-dq2` |
 | gang hold (a block's async compute uop at its head) | every block presenting the turn's same uop with its core and tile buffers ready | each block's head advances without the gang: a control op retires beside it, an empty head fills from its own warp's issue (whose credits are free while the input is not full), and a held core drains its results without taking input; every block takes the turn's uops in the same order, so the next uops at the heads are the same uop | `-1`, `model_parity-wgmma-async`, `-sfu2-dq2` |
