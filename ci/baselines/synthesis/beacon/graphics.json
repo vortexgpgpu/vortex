@@ -21,21 +21,21 @@
         "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[31]"
       ],
       "dsp": 1140,
-      "endpoints": 280475,
+      "endpoints": 280483,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 355856,
+      "ff": 355864,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 305719,
+      "lut": 305708,
       "lutram": 18012,
       "max_levels": 19,
       "pred_fmax_mhz": 275.4,
-      "risk_endpoints": 267,
+      "risk_endpoints": 214,
       "tied_bits": 1071,
       "tied_ports": [
         {
@@ -120,7 +120,6 @@
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
-        "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
@@ -140,20 +139,18 @@
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/reg_dat": 9,
+        "l2cache/g_cache_cache/g_banks_*_bank/reg_dat_hazard": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/reg_s1": 9,
-        "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 9,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
-        "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8
       },
       "uram": 0,
-      "watch_endpoints": 15964,
+      "watch_endpoints": 15838,
       "watch_levels": 8
     }
   },
@@ -164,7 +161,7 @@
     "dut": "gfxvm",
     "result": {
       "bram": 183.5,
-      "build_time_s": 145,
+      "build_time_s": 140,
       "deep_endpoints": 1453,
       "deepest_paths": [
         "19  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/g1_idx.d[4]",
@@ -179,21 +176,21 @@
         "18  g_rtu_core_0.rtu_core/scheduler/g_recip_pe.recip_tags/g_shift.g_partial_reset.pipe_free[219] -> g_rtu_core_0.rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask.d[31]"
       ],
       "dsp": 1140,
-      "endpoints": 295141,
+      "endpoints": 295149,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 370728,
+      "ff": 370736,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 317060,
+      "lut": 317049,
       "lutram": 18451,
       "max_levels": 19,
       "pred_fmax_mhz": 254.1,
-      "risk_endpoints": 267,
+      "risk_endpoints": 214,
       "tied_bits": 1073,
       "tied_ports": [
         {
@@ -294,7 +291,6 @@
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
         "graphics/ocache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
-        "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "graphics/rcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
@@ -316,15 +312,13 @@
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/g_depth_n_dp_ram": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 10,
         "l2cache/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
-        "l2cache/g_cache_cache/g_banks_*_bank/reg_dat": 9,
+        "l2cache/g_cache_cache/g_banks_*_bank/reg_dat_hazard": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/reg_s1": 9,
-        "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 9,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_tags/g_way_decode_*___buffer_ex235": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
         "rtcache/g_cache_wrap_*_cache_wrap/g_cache_cache/mem_req_xbar/g_fallback_xbar_switch/g_passthru_out_buf/g_eb2_stream_buffer": 8,
-        "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_data/g_data_slice_*_data_store": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 10,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/mshr_pending_size": 8,
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8,
@@ -336,7 +330,7 @@
         "ummu/tlb/mshr/reqpool": 11
       },
       "uram": 0,
-      "watch_endpoints": 17836,
+      "watch_endpoints": 17710,
       "watch_levels": 8
     }
   },
