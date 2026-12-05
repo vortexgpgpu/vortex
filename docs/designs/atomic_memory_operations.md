@@ -445,9 +445,8 @@ reservation.
 **Wide atomics (AMO64).** The two words of a 64-bit atomic on a 32-bit hart sit
 in adjacent banks on one row, and arrive as one warp request whose two lanes
 (the low word on the even lane) are marked `amo_wide`. The engine serves a
-request whole and in order, after the issuing block's older requests, and a
-store or atomic only once the read engine has drained, so the atomic is
-already behind every older access to its words; its one pass gives the two
+request whole and in order, after every request it took before, so the
+atomic is already behind every older access to its words; its one pass gives the two
 lanes their two banks. The banks do their atomics word by word, so the pair's
 read-modify-write is done apart, in `VX_lmem_unit`:
 

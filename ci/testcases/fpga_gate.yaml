@@ -88,8 +88,8 @@ builds:
   lut_budget: 171712
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
 
-# Warp-wide local memory with two LSU blocks: both pass engines, the
-# dual-port banks the read engine reads through, and the atomic logic.
+# Warp-wide local memory with two LSU blocks: the one pass engine's block
+# arbitration, the single-ported banks, and the atomic logic.
 - id: lmem
   group: core
   dut: lmem

@@ -265,36 +265,36 @@
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE",
     "dut": "lmem",
     "result": {
-      "bram": 16.0,
-      "build_time_s": 15,
+      "bram": 8.0,
+      "build_time_s": 10,
       "deep_endpoints": 0,
       "deepest_paths": [
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[0]",
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[1]",
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[2]",
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[3]",
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[4]",
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[5]",
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[6]",
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[7]",
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[8]",
-        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/g_dual_port.lmem_store/g_bram.g_wren.ram.wd[9]"
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[0]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[1]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[2]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[3]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[4]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[5]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[6]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[7]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[8]",
+        "9  lmem_unit/g_data_store_0.bank/g_amo.amo_old_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[9]"
       ],
       "dsp": 0,
-      "endpoints": 17390,
+      "endpoints": 14566,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 14407,
+      "ff": 12187,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 18761,
-      "lutram": 726,
+      "lut": 14207,
+      "lutram": 422,
       "max_levels": 9,
-      "pred_fmax_mhz": 326.2,
+      "pred_fmax_mhz": 333.2,
       "risk_endpoints": 0,
       "tied_bits": 17,
       "tied_ports": [
@@ -305,7 +305,7 @@
         }
       ],
       "units": {
-        "lmem_unit/g_data_store_*_bank/g_dual_port_lmem_store": 9
+        "lmem_unit/g_data_store_*_bank/lmem_store": 9
       },
       "uram": 0,
       "watch_endpoints": 512,

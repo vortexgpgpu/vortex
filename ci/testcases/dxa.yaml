@@ -737,9 +737,9 @@ tests:
     warps: 8
 # 128-byte shared-memory swizzle (VX_CFG_TCU_SWIZZLE_ENABLE): DXA writes the A
 # and K-major B stages swizzled and the tile buffers gather 8 rows (A) or a B
-# block's rows per LMEM read. Async on one LSU block (the row read shares the
-# banks' single port with the DXA writes), and sync at NT32 / XLEN 32 on two
-# (the row read takes port B through its register).
+# block's rows per LMEM read, sharing the banks' single port with the DXA
+# writes. Async on one LSU block, and sync at NT32 / XLEN 32 on two (one
+# engine serves both blocks).
 - id: sgemm_tcu_wg_async-swz
   touches: [hw/rtl/tcu, hw/rtl/dxa, hw/rtl/mem/VX_lmem_unit.sv, sim/simx/tcu, sim/simx/dxa, sim/simx/mem/local_mem.cpp,
             sw/kernel/include/vx_tensor.h, sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/runtime/include/dxa.h]

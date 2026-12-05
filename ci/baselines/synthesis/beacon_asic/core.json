@@ -69,20 +69,20 @@
     "dut": "lmem",
     "result": {
       "build_time_s": 15,
-      "cells": 121837,
-      "endpoints": 18158,
+      "cells": 91937,
+      "endpoints": 14438,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 23767,
-      "fmax_mhz": 1692.0,
-      "macros": 32,
-      "max_stages": 15,
+      "ff": 17283,
+      "fmax_mhz": 1763.7,
+      "macros": 16,
+      "max_stages": 14,
       "overhead_ps": 231,
-      "period_ps": 591,
+      "period_ps": 567,
       "stage_ps": 24,
       "tied_bits": 17,
       "tied_ports": [

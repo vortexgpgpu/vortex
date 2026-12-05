@@ -155,8 +155,8 @@
   <text x="532" y="714" class="ts">whole warp requests → VX_lmem_unit</text>
   <text x="532" y="738" class="ts">a pass per cycle: each bank to its lowest lane,</text>
   <text x="532" y="754" class="ts">same-word reads broadcast, conflicts replay</text>
-  <text x="532" y="778" class="ts">several LSU blocks: a read engine on the second</text>
-  <text x="532" y="794" class="ts">bank port; DXA and tensor DMA take whole rows</text>
+  <text x="532" y="778" class="ts">single-ported banks, one engine for all blocks;</text>
+  <text x="532" y="794" class="ts">DXA and tensor DMA take whole rows in turn</text>
   <text x="532" y="862" class="tt">per-core shared memory</text>
   <rect x="940" y="670" width="596" height="204" rx="6" class="unit"/>
   <text x="952" y="692" class="tb">global path</text>

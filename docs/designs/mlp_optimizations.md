@@ -50,7 +50,7 @@ Every MLP feature of Phase 1 and Phase 2, plus the earlier features this design 
 | P2 | [Acquire/release fences](#acquire-and-release-fences) | Fence pred/succ picks invalidate, drain or both; .aq/.rl AMOs ordered | `03e8304a2`, `a010af42d` | none | on | N | correctness (seq-cst AMOs pay +95%) | n/m |
 | P2 | [Icache same-line merge](#icache-same-line-merge) | Same-line fetches of different slices share one bank access | `c9b78161c` | `VX_CFG_ICACHE_READ_MERGE` | on (no effect at FW 1) | N | IW4 sgemm −12.1%; rtx5080 sgemm −25.8% | n/m |
 | P2 | [Write-through ordering](#write-through-ordering) | A draining write-through store stays a hazard for same-word loads | `1babe84fb` | none | on | N | correctness | n/m |
-| P2 | [Warp-wide local-memory unit](#warp-wide-local-memory-unit) | Whole-warp LMEM requests served in bank passes, same-word reads ride along; a second read engine on the banks' second port | `b95dd2b4d` (read merge), `0b0d7ca4d` (unit) | none | on | N | read merge: SimX rtx5080 sgemm2 1.93×; unit: SimX sgemm2 16×16 −0.4% / −0.5% (mainly timing) | LMEM deepest path 18 → 9 levels; lmem DUT 26,822 LUT |
+| P2 | [Warp-wide local-memory unit](#warp-wide-local-memory-unit) | Whole-warp LMEM requests served in bank passes, same-word reads ride along; single-ported banks | `b95dd2b4d` (read merge), `0b0d7ca4d` (unit) | none | on | N | read merge: SimX rtx5080 sgemm2 1.93×; unit: SimX sgemm2 16×16 −0.4% / −0.5% (mainly timing) | LMEM deepest path 18 → 9 levels; lmem DUT 26,822 LUT |
 | P2 | [Lane-gather writeback merge](#lane-gather-writeback-merge) | An instruction's partial lane passes write back as one beat | `c69145562` | none | on | N | sgemm −9.7% (16T) / −20.6% (32T); mixfu −8.7% / −9.1% | −2,428 LUT per gather |
 | P2 | [Miss tracking from bandwidth × latency](#miss-tracking-sized-by-littles-law) | MSHRs and the LSU pending pool sized by Little's law from the platform | `7d2883ca0` | `VX_CFG_{DCACHE,L2,L3}_MSHR_SIZE` (derived), `VX_CFG_LSU_PENDING_LIMIT` | derived (stock shapes unchanged) | N | not measured (a100 L2 MSHR 16 → 64) | grows only where the platform needs it |
 | P2 | [Victim advance on a new line only](#victim-advance-on-a-new-line-only) | FIFO and random replacement step only when a line is new | `3032f6471` | none | on | N | 8 same-set lines: memory reads 25 → 9 | 0 LUT |
@@ -447,10 +447,10 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 **How it works:**
 - `VX_lmem_unit` takes a whole warp request per cycle and serves it in passes (`VX_lmem_engine`). In each pass every bank goes to the lowest pending lane that maps to it, and every pending read lane of the same word rides along. Lanes left over replay in the next pass.
 - A request retires before the next one starts, so the banks see every lane in program order.
-- With several LSU blocks, a second, read-only engine uses the banks' second port (`VX_1rw1r_ram`), so two warps' reads go through each cycle. Stores and atomics use the first engine alone and are ordered against every read.
+- The banks are single-ported (`VX_sp_ram`), for area and power, and one engine serves every LSU block.
 - Each block's response leaves from its own register; the response queue is bypassed when it is empty, so no latency is added.
-- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. With several LSU blocks a row read uses the banks' second port, so a DXA write and a TCU read go through in the same cycle; with one LSU block the banks are single-ported and the two alternate. A read of the row written in the same cycle returns undefined data: the kernel's barrier keeps a stage from being read while the DXA fills it.
-- SimX (`LocalMem`) models the same passes, engines and response registers.
+- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. The two share the banks' one port and alternate.
+- SimX (`LocalMem`) models the same passes, engine and response registers.
 
 **Gain:**
 - Same-word ride-along, SimX, rtx5080 profile (4 cores × 32 warps × 32 threads), on vs off: sgemm2 -t16 -n128 352,650 → 182,847 cycles (1.93×); geomean over 8 local-memory kernels 2.72×; a kernel without local memory is unchanged.
@@ -492,7 +492,7 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 
 **Problem.** Two clients share the local-memory banks: the DXA engine, which writes tiles into shared memory, and the tensor core, which reads WGMMA operands from it. The DXA had fixed priority. One tiled-scatter transfer held the port for about 540 cycles, and a tensor-core batch caught behind it stalled for about 510. That stall delayed the warpgroup barrier, and the barrier delayed the next DXA request.
 
-**How it works.** Where the two share a bank port (one LSU block), it grants round-robin, so a tensor-core read waits at most one DXA write. It costs one bit of state, and a single-client configuration is unchanged. With several LSU blocks the TCU reads on the banks' second port and never waits for the DXA.
+**How it works.** The two share the banks' one port, which grants round-robin, so a tensor-core read waits at most one DXA write. It costs one bit of state, and a single-client configuration is unchanged.
 
 **Gain (rtlsim):** WGMMA with DXA −10.2%, sparse WGMMA with DXA −11.6%.
 

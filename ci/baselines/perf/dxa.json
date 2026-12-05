@@ -89,7 +89,7 @@
   },
   "dxa:perf_gate-wgmma-dxa-lsu2:rtlsim": {
     "32": {
-      "cycles": 39426,
+      "cycles": 40269,
       "instrs": 6840
     },
     "app": "sgemm_tcu_wg_dxa",
