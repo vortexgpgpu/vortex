@@ -952,13 +952,19 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
             // Whether the slot's packet ends with its next eop response: its
             // eop request is sent and one response is left. A register that
             // follows eop_r and ctr_r, so the release reads one bit of the
-            // slot instead of comparing its counter.
-            wire eop_clr = dec && eop_r && (ctr_r == PKT_CTR_BITS'(1));
+            // slot instead of comparing its counter. Whether the next count is
+            // one is picked from compares of the current count, so the late
+            // inc and dec only select.
+            `STATIC_ASSERT (PKT_CTR_BITS >= 2, ("a wide load's packet count needs 2 bits"))
+            wire ctr_0 = (ctr_r == PKT_CTR_BITS'(0));
+            wire ctr_1 = (ctr_r == PKT_CTR_BITS'(1));
+            wire ctr_2 = (ctr_r == PKT_CTR_BITS'(2));
+            wire eop_clr = dec && eop_r && ctr_1;
             wire eop_n = ~eop_clr && (eop_r || (mem_req_rd_eop_fire && is_w));
-            wire [PKT_CTR_BITS-1:0] ctr_n = ctr_r + PKT_CTR_BITS'(inc && ~dec) - PKT_CTR_BITS'(dec && ~inc);
+            wire one_n = (inc && ~dec) ? ctr_0 : ((dec && ~inc) ? ctr_2 : ctr_1);
             reg fin_r;
             always @(posedge clk) begin
-                fin_r <= ~reset && eop_n && (ctr_n == PKT_CTR_BITS'(1));
+                fin_r <= ~reset && eop_n && one_n;
             end
             assign pkt_fin[k] = fin_r;
         `endif
