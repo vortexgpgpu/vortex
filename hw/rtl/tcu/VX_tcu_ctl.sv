@@ -20,11 +20,13 @@
 // WG_COMMIT, WG_WAIT and WG_ARRIVE retire here, through a one-entry result
 // register ahead of the block's results; every other op passes to the block,
 // an async WGMMA uop as INST_TCU_WGMMA:
-//   - a pair uop (MPAIR, VX_tcu_uops) enters the block twice: first fragment
-//     m1 with C(r+1) from rs1, writing r+1 with sop = eop = 0, which the
-//     scoreboard and the commit count ignore, then fragment m0 with C(r) from
-//     rs3, writing r with the uop's eop. r+1 thus commits before r, whose
-//     scoreboard entry orders every later reader of either;
+//   - a group uop (VX_tcu_uops) of fragments r to rd = r + s - 1 (s up to 3)
+//     enters the block once per fragment, in order: fragment r with C(r) from
+//     rs1, then r+1 with C(r+1) from rs2, writing r and r+1 with
+//     sop = eop = 0, which the scoreboard and the commit count ignore, then
+//     rd with C(rd) from rs3 and the uop's eop. The group's other fragments
+//     thus commit before rd, whose scoreboard entry orders every later reader
+//     of any of them (every reader's group is the same fragments);
 //   - a ZC uop of step k0 reads C as zero.
 // WG_WAIT and WG_ARRIVE hold their warp
 // in a per-warp register here, never at the block input (V-FP-3), and release
@@ -96,13 +98,17 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire is_async     = tcu_op_is_async(op_type);
     wire [ISSUE_WIS_W-1:0] in_l = wid_to_wis(execute_in_if.data.header.wid);
 
-    // MPAIR and ZC
-    wire is_pair = is_async && ~execute_in_if.data.op_args.tcu.is_first_uop
-                && (execute_in_if.data.op_args.tcu.step_m == '0);
+    // Groups (tcu_async_group_size) and ZC. A group uop's steps are its first
+    // fragment's; fragment first + phase_r goes to the block next.
+    wire [5:0] grp_first = 6'({execute_in_if.data.op_args.tcu.step_n, execute_in_if.data.op_args.tcu.step_m[0]});
+    wire [1:0] grp_size  = is_async ? tcu_async_group_size(grp_first, tcu_async_nrc(execute_in_if.data.op_args.tcu.cd_nregs))
+                                    : 2'd1;
+    reg  [1:0] phase_r;  // the group's fragments that have entered the block
+    wire [5:0] grp_frag  = grp_first + 6'(phase_r);
+    wire [1:0] grp_left  = grp_size - phase_r - 2'd1; // fragments after this one
+    wire       grp_part  = is_async && (grp_left != 2'd0);
     wire zero_c  = is_async && op_type[INST_TCU_ASYNC_ZC_BIT]
                 && (execute_in_if.data.op_args.tcu.step_k == '0);
-    reg  pair_hi_sent_r; // the pair's m1 fragment has entered the block
-    wire pair_hi = is_pair && ~pair_hi_sent_r;
 
     // the op closes its warp's open group
     wire closes = is_commit_op
@@ -134,12 +140,13 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         execute_out_if.data = execute_in_if.data;
         if (is_async) begin
             execute_out_if.data.op_type = INST_OP_BITS'(INST_TCU_WGMMA);
+            execute_out_if.data.op_args.tcu.step_m = 4'(grp_frag[0]);
+            execute_out_if.data.op_args.tcu.step_n = 4'(grp_frag[5:1]);
         end
-        if (pair_hi) begin
-            execute_out_if.data.op_args.tcu.step_m      = 4'd1;
+        if (grp_part) begin
             execute_out_if.data.op_args.tcu.is_last_uop = 1'b0;
-            execute_out_if.data.rs3_data   = execute_in_if.data.rs1_data;
-            execute_out_if.data.header.rd  = execute_in_if.data.header.rd + NUM_REGS_BITS'(1);
+            execute_out_if.data.rs3_data   = (phase_r == 2'd0) ? execute_in_if.data.rs1_data : execute_in_if.data.rs2_data;
+            execute_out_if.data.header.rd  = execute_in_if.data.header.rd - NUM_REGS_BITS'(grp_left);
             execute_out_if.data.header.sop = 1'b0;
             execute_out_if.data.header.eop = 1'b0;
         end
@@ -147,7 +154,7 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             execute_out_if.data.rs3_data = '0;
         end
     end
-    assign execute_in_if.ready = ~close_hold && (is_ctl ? ctl_ready : (execute_out_if.ready && ~pair_hi));
+    assign execute_in_if.ready = ~close_hold && (is_ctl ? ctl_ready : (execute_out_if.ready && ~grp_part));
     assign ctl_in_ready = ~close_hold && ctl_ready;
 
     wire in_fire    = execute_in_if.valid && execute_in_if.ready;
@@ -206,12 +213,12 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             rel_r          <= '0;
             ctl_valid_r    <= 1'b0;
             unlock_valid_r <= 1'b0;
-            pair_hi_sent_r <= 1'b0;
+            phase_r        <= '0;
         end else begin
             if (in_fire) begin
-                pair_hi_sent_r <= 1'b0;
-            end else if (execute_out_if.valid && execute_out_if.ready && pair_hi) begin
-                pair_hi_sent_r <= 1'b1;
+                phase_r <= '0;
+            end else if (execute_out_if.valid && execute_out_if.ready && grp_part) begin
+                phase_r <= phase_r + 2'd1;
             end
             for (int l = 0; l < L; ++l) begin
                 if (op_fire && (in_l == ISSUE_WIS_W'(l))) begin
@@ -291,6 +298,13 @@ module VX_tcu_ctl import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             execute_in_if.data.header.wid, execute_in_if.data.header.uuid))
     `RUNTIME_ASSERT (~(turn.grant && ~arrive_r[turn.grant_wg]),
         ("%t: *** %s: turn granted to warpgroup %0d with no WG_ARRIVE parked here", $time, INSTANCE_ID, turn.grant_wg))
+    `RUNTIME_ASSERT (~(execute_in_if.valid && is_async && (grp_size == 2'd0)),
+        ("%t: *** %s: async WGMMA uop with no fragment (#%0d)", $time, INSTANCE_ID, execute_in_if.data.header.uuid))
+    `RUNTIME_ASSERT (~(execute_in_if.valid && is_async && execute_in_if.data.header.wb
+                     && (execute_in_if.data.header.rd != make_reg_num(REG_TYPE_F, RV_REGS_BITS'(TCU_WG_RC) + RV_REGS_BITS'(grp_first) + RV_REGS_BITS'(grp_size) - RV_REGS_BITS'(1)))),
+        ("%t: *** %s: an async WGMMA uop's rd is not its group's last fragment (#%0d)", $time, INSTANCE_ID, execute_in_if.data.header.uuid))
+    `RUNTIME_ASSERT (~(execute_in_if.valid && (grp_size != 2'd1) && execute_in_if.data.op_args.tcu.is_first_uop),
+        ("%t: *** %s: a WGMMA's first uop in a group (#%0d)", $time, INSTANCE_ID, execute_in_if.data.header.uuid))
     `RUNTIME_ASSERT (~(res_fire && (acc_r[res_l] == res_r[res_l])),
         ("%t: *** %s: result committed for wid=%0d with no op in flight", $time, INSTANCE_ID, commit_wid))
     for (genvar l = 0; l < L; ++l) begin : g_asserts

@@ -475,7 +475,7 @@ ctx::wgmma_wait<1>(fragC);                     // WG_WAIT 1, then fence fragC
 ```
 
 An async WGMMA is dense, SS and non-MX; its micro-ops are those of a sync
-WGMMA (§3) with the m-fragments paired (below). `WG_COMMIT`, `WG_WAIT` and
+WGMMA (§3) in groups of up to three fragments (below). `WG_COMMIT`, `WG_WAIT` and
 `WG_ARRIVE` are not expanded:
 they go to the TCU block of their warp, where `VX_tcu_ctl` retires them
 through a one-entry result register ahead of the block's results (they write
@@ -513,22 +513,26 @@ bits {ZC, commit}). The `UOP_TCU` selector of `VX_uop_sequencer` expands it in
 `INST_TCU_WGMMA` toward the block, so the block's datapath is the sync one.
 
 **Expansion.** Fragment order is that of §3.2 (m inner, then n, then k).
+Each k-step's NRC fragments run as G micro-op groups (G = 4, 6, 12 for
+`cd_nregs` 0, 1, 2), the same in every k-step:
 
-| micro-op | fragments | reads | writes |
+| group | fragments of the k-step | reads | writes |
 |---|---|---|---|
-| 0 | (m0, n0, k0) | the A and B descriptors (`x10`, `x11`), C(0) | 0 |
-| 1 | (m1, n0, k0) | C(1) | 1 |
-| u ≥ 2 (MPAIR) | m0 and m1 of fragment index r = 2(u − 1) | C(r) on rs3, C(r+1) on rs1 | r, and r+1 unreserved |
+| 0 | 0 | the A and B descriptors (`x10`, `x11`) on k0, C(0) | 0 |
+| g ≥ 1 | r = 3g − 2 up to rd = min(r + 2, NRC − 1) | C(r) on rs1, C(r+1) on rs2 (three fragments), C(rd) on rs3 | rd, and the others unreserved |
 
-A pair halves the micro-ops through issue and the register-file reads: 9
-instead of 16 for `cd_nregs` 0. `VX_tcu_ctl` feeds it to the block twice:
-first m1 with C(r+1), writing r+1 with `sop = eop = 0`, which the scoreboard
-and the commit count ignore; then m0 with C(r), writing r with the micro-op's
-`eop`. r+1 thus commits before r, and every later reader of r+1 (the next
-k-step's pair, or the epilogue after `WG_WAIT`) is ordered behind r's
-scoreboard entry or behind the group's completion. The first micro-op stays
-unpaired because rs1 carries the A descriptor. ZC: the k0 micro-ops read no C
-(`used_rs` clears it) and `VX_tcu_ctl` feeds the block a zero C.
+A group cuts the micro-ops through issue and the register-file reads: 8
+instead of 16 for `cd_nregs` 0 and 24 instead of 64 for `cd_nregs` 2 (FEDP1K).
+`VX_tcu_ctl` feeds a group to the block once per fragment, in ascending order,
+holding the micro-op at its input: each fragment but the last writes its
+register with `sop = eop = 0`, which the scoreboard and the commit count
+ignore, and the last writes rd with the micro-op's `eop`. The group's other
+fragments thus commit before rd. Every reader of a fragment (the next k-step,
+the next WGMMA, both grouped the same way, or the epilogue after `WG_WAIT`)
+reads rd too or waits for the group's completion, so rd's scoreboard entry
+orders it. Group 0 is a single fragment because on k0 rs1 and rs2 carry the
+descriptors, and every k-step is grouped alike. ZC: the k0 micro-ops read no C (`used_rs` clears it) and
+`VX_tcu_ctl` feeds the block a zero C.
 
 **Issue hints.** The batch's commit WGMMA is a locked sequence (`10 … 01`,
 `fu_lock` then `fu_unlock`): no other warp's micro-op enters its slot until it
@@ -561,8 +565,8 @@ so a prefetch for one warpgroup is never consumed by another.
 uops together or not at all: a block presenting one holds it until every block
 presents one with its core ready (the tap's ready, which with async WGMMA
 leaves out the tile buffers' ready; `VX_tcu_core.admit_ok`) and its tile
-buffers ready, and then all of them take it in the same cycle. Each pair half
-is ganged on its own. Because every block takes a turn's uops in the same
+buffers ready, and then all of them take it in the same cycle. Each fragment of
+a group is ganged on its own. Because every block takes a turn's uops in the same
 order, the gang's uops are the same uop of the turn (asserted: warpgroup, op,
 `rd` and steps match). Control ops retire beside the check, in `VX_tcu_ctl`.
 The four warps' uops therefore stay in step even when one warp's front end

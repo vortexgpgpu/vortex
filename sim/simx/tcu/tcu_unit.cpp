@@ -42,6 +42,25 @@ static constexpr bool kFedp2K = true;
 static constexpr bool kFedp2K = false;
 #endif
 
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+// Async WGMMA fragment groups (VX_tcu_uops): every k-step's fragments go in
+// groups of consecutive fragments, fragment 0 alone (a WGMMA's first uop
+// carries the descriptors on rs1/rs2), then three at a time, the last group
+// one or two. A group reads C on rs1, rs2 and rs3 and writes its last
+// fragment as the uop's rd.
+static constexpr uint32_t kAsyncGroup = 3;
+static uint32_t async_nrc(uint32_t cd_nregs) {
+  return (cd_nregs == 0) ? 8 : (cd_nregs == 1) ? 16
+                                               : 32;
+}
+static uint32_t async_groups(uint32_t nrc) {
+  return 1 + (nrc - 1 + kAsyncGroup - 1) / kAsyncGroup;
+}
+static uint32_t async_group_size(uint32_t first, uint32_t nrc) {
+  return (first == 0) ? 1 : std::min(kAsyncGroup, nrc - first);
+}
+#endif
+
 // Dot-product pipeline depth of the configured tensor-PE type.
 static constexpr uint32_t kFedpLatency = VX_CFG_TCU_LATENCY;
 // End-to-end MMA uop cost: dispatch plus the dot-product pipeline (an
@@ -509,9 +528,22 @@ public:
 
   std::array<async_warp_t, VX_CFG_NUM_WARPS> aw_;
   std::array<async_wg_t, kWgs> awg_;
-  std::array<bool, kBlocks> pair_hi_done_{};     // the head pair's m1 fragment is out
-  std::array<RegDataVec, kBlocks> pair_hi_data_; // its result
+  std::array<uint32_t, kBlocks> phase_{};     // the head group's fragments out
+  std::array<RegDataVec, kBlocks> part_data_; // the current one's result
   const RegDataVec zero_c_ = RegDataVec(VX_CFG_NUM_THREADS);
+
+  // The fragment block b's head uop fires next: fragment phase_[b] of its
+  // group, which starts at the uop's (step_m, step_n).
+  struct frag_t {
+    uint32_t m, n, phase, group;
+  };
+  frag_t head_frag(uint32_t b, const IntrTcuArgs &a) const {
+    uint32_t first = a.step_n * wg_cfg::m_steps + a.step_m;
+    uint32_t group = a.is_async ? async_group_size(first, async_nrc(a.cd_nregs)) : 1;
+    uint32_t f = first + phase_.at(b);
+    return {f % wg_cfg::m_steps, f / wg_cfg::m_steps, phase_.at(b), group};
+  }
+
   bool turn_valid_ = false;
   uint32_t turn_wg_ = 0;
   uint32_t turn_ended_ = 0; // blocks past the turn's commit WGMMA
@@ -537,7 +569,7 @@ public:
     grant_q_ = -1;
     rd_done_q_ = 0;
     pf_valid_ = 0;
-    pair_hi_done_.fill(false);
+    phase_.fill(0);
   }
 
   [[noreturn]] void async_error(const char *what, uint32_t wid) {
@@ -1016,12 +1048,13 @@ public:
 #endif
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-      // MPAIR (VX_tcu_ctl): a pair uop runs fragment m1 first, with C(r+1)
-      // from rs1, writing r+1 straight to the register file (no scoreboard
-      // entry), then fragment m0 as the uop itself.
-      bool pair_hi = tpuArgs.is_async && !tpuArgs.is_first_uop && (tpuArgs.step_m == 0) && !pair_hi_done_.at(b);
+      // A group uop (VX_tcu_ctl) runs its fragments in order. Each but the
+      // last writes the register file straight away (no scoreboard entry);
+      // the last is the uop itself.
+      frag_t fr = tcu_is_wgmma(tcu_type) ? this->head_frag(b, tpuArgs) : frag_t{tpuArgs.step_m, tpuArgs.step_n, 0, 1};
+      bool part = (fr.phase + 1 < fr.group);
 #else
-      bool pair_hi = false;
+      bool part = false;
 #endif
 
       // Execute once per trace; results persist across backpressure retries
@@ -1073,14 +1106,15 @@ public:
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
           // ZC: the k0 uops read C as zero
           bool zero_c = tpuArgs.is_async && tpuArgs.zc && (tpuArgs.step_k == 0);
-          const RegDataVec &c_data = zero_c ? zero_c_ : (pair_hi ? rs1_data : rs3_data);
-          if (pair_hi) {
-            pair_hi_data_.at(b).assign(num_threads, reg_data_t{});
+          // C: rs1 and rs2 for a group's leading fragments, rs3 for its last
+          const RegDataVec &c_data = zero_c ? zero_c_ : (!part ? rs3_data : (fr.phase == 0 ? rs1_data : rs2_data));
+          if (part) {
+            part_data_.at(b).assign(num_threads, reg_data_t{});
           }
           this->wgmma(wid, tpuArgs.fmt_s, tpuArgs.fmt_d,
-                      pair_hi ? 1 : tpuArgs.step_m, tpuArgs.step_n, tpuArgs.step_k,
+                      fr.m, fr.n, tpuArgs.step_k,
                       a_desc, b_desc, rs1_data, rs2_data, c_data,
-                      pair_hi ? pair_hi_data_.at(b) : rd_data,
+                      part ? part_data_.at(b) : rd_data,
                       tcu_is_sparse(tcu_type),
                       tpuArgs.cd_nregs, tpuArgs.is_a_smem, tpuArgs.is_setup_uop);
 #else
@@ -1098,7 +1132,7 @@ public:
               in_wgmma_.at(b) = true;
               cta_owner_a_.at(b) = this_cta;
             }
-            if (tpuArgs.is_last_uop && !pair_hi) {
+            if (tpuArgs.is_last_uop && !part) {
               in_wgmma_.at(b) = false;
               cta_owner_a_.at(b) = -1;
             }
@@ -1127,17 +1161,17 @@ public:
       }
 
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-      if (pair_hi) {
+      if (part) {
         if (!simobject_->Outputs.at(b).full()) {
-          instr_trace_t hi_trace(*trace);
-          hi_trace.dst_reg.idx += 1;
-          hi_trace.dst_data = pair_hi_data_.at(b);
-          core_->tcu_writeback(&hi_trace);
+          instr_trace_t part_trace(*trace);
+          part_trace.dst_reg.idx -= fr.group - 1 - fr.phase;
+          part_trace.dst_data = part_data_.at(b);
+          core_->tcu_writeback(&part_trace);
           due.push_back(now + kMmaLatency);
-          pair_hi_done_.at(b) = true;
+          phase_.at(b) += 1;
           exec_done_.at(b) = false;
           slices_.at(b) = 0;
-          DT(3, simobject_->name() << " execute: op=" << tcu_type << " (m1 of a pair), " << *trace);
+          DT(3, simobject_->name() << " execute: op=" << tcu_type << " (fragment " << fr.phase << " of " << fr.group << "), " << *trace);
         }
         continue;
       }
@@ -1146,7 +1180,7 @@ public:
       if (simobject_->Outputs.at(b).try_send(trace, kMmaLatency)) {
         due.push_back(now + kMmaLatency);
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-        pair_hi_done_.at(b) = false;
+        phase_.at(b) = 0;
         aw_.at(trace->wid).last_due = now + kMmaLatency;
         if (tpuArgs.is_async) {
 #ifdef VX_CFG_TCU_STREAM_ENABLE
@@ -1794,6 +1828,15 @@ public:
       req.step_m       = tpuArgs.step_m;
       req.step_n       = tpuArgs.step_n;
       req.step_k       = tpuArgs.step_k;
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      {
+        // a group uop requests the tiles of the fragment it fires next
+        frag_t fr = this->head_frag(b, tpuArgs);
+        req.step_m = fr.m;
+        req.step_n = fr.n;
+        req.is_last_uop = tpuArgs.is_last_uop && (fr.phase + 1 == fr.group);
+      }
+#endif
       req.cd_nregs     = tpuArgs.cd_nregs;
       req.fmt_s        = tpuArgs.fmt_s;
       req.desc_b       = wgmma_desc_[wid][1];
@@ -2804,9 +2847,8 @@ uint32_t TcuUopGen::uop_count(const Instr& instr) {
     uint32_t k_count = is_sparse ? std::max(1u, wg_cfg::k_steps / 2) : wg_cfg::k_steps;
     uint32_t mma_uops = k_count * nrc;
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // MPAIR: the first two fragments alone, then one uop per m-pair
     if (args.is_async) {
-      return mma_uops / wg_cfg::m_steps + 1;
+      return k_count * async_groups(nrc);
     }
 #endif
     return mma_uops + needs_setup;
@@ -2936,14 +2978,16 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       // consecutive uops.
       uint32_t compute_total = total - needs_setup;
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-      // Async (MPAIR, VX_tcu_uops): uop 0 is fragment 0 with the descriptors,
-      // uop 1 fragment 1, and uop u >= 2 the m-pair at fragment 2(u - 1).
-      bool pair = args.is_async && (uop_index >= 2);
+      // Async: uop u is group u % G of k-step u / G (async_groups)
+      uint32_t group = 1;
       if (args.is_async) {
-        compute_total = (total - 1) * m_steps;
-        if (pair) {
-          mma_idx = (uop_index - 1) * m_steps;
-        }
+        uint32_t nrc = async_nrc(cd_nregs);
+        uint32_t ng = async_groups(nrc);
+        uint32_t g = uop_index % ng;
+        uint32_t first_frag = (g == 0) ? 0 : 1 + (g - 1) * kAsyncGroup;
+        group = async_group_size(first_frag, nrc);
+        compute_total = k_count * nrc;
+        mma_idx = (uop_index / ng) * nrc + first_frag;
       }
 #endif
       uint32_t mn = compute_total / k_count;
@@ -2958,7 +3002,11 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       uop_instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs,
                                       fmt_s, fmt_d, m, n, k, first ? 1u : 0u, last ? 1u : 0u, 0,
                                       args.is_async, args.commit, args.zc});
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+      uop_instr->set_dest_reg(r + group - 1, RegType::Float);
+#else
       uop_instr->set_dest_reg(r, RegType::Float);
+#endif
       if (!is_a_smem) {
         uint32_t rs1_off = is_sparse ? m : (m * a_reg_k_steps + k);
         uop_instr->set_src_reg(0, ra_base + rs1_off, RegType::Float);
@@ -2970,12 +3018,16 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       if (first && !needs_setup)
         uop_instr->set_src_reg(1, a1, RegType::Integer);
 #ifdef VX_CFG_TCU_ASYNC_ENABLE
-      // a pair reads C(r+1) on rs1; ZC: the k0 uops read no C
+      // a group reads C(r) on rs1 and C(r+1) on rs2 ahead of its last
+      // fragment's on rs3; ZC: the k0 uops read no C
       bool zero_c = args.is_async && args.zc && (k == 0);
-      if (pair && !zero_c)
-        uop_instr->set_src_reg(0, r + 1, RegType::Float);
-      if (!zero_c)
-        uop_instr->set_src_reg(2, r, RegType::Float);
+      if (!zero_c) {
+        if (group >= 2)
+          uop_instr->set_src_reg(0, r, RegType::Float);
+        if (group == 3)
+          uop_instr->set_src_reg(1, r + 1, RegType::Float);
+        uop_instr->set_src_reg(2, r + group - 1, RegType::Float);
+      }
 #else
       uop_instr->set_src_reg(2, r, RegType::Float);
 #endif

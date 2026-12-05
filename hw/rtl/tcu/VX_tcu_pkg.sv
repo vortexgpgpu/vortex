@@ -376,6 +376,25 @@ package VX_tcu_pkg;
         return (TCU_TC_M * rowb + 31) / 32;
     endfunction
 
+`ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // Async WGMMA micro-op groups (VX_tcu_uops, VX_tcu_ctl). A k-step's NRC
+    // fragments run as fragment 0 alone (it carries the descriptors), then
+    // groups of up to three consecutive fragments.
+    function automatic logic [5:0] tcu_async_nrc(input logic [1:0] cd_nregs);
+        return (cd_nregs == 2'd0) ? 6'd8 : (cd_nregs == 2'd1) ? 6'd16 : 6'd32;
+    endfunction
+
+    // groups per k-step: 1 + ceil((NRC - 1) / 3)
+    function automatic logic [3:0] tcu_async_groups(input logic [1:0] cd_nregs);
+        return (cd_nregs == 2'd0) ? 4'd4 : (cd_nregs == 2'd1) ? 4'd6 : 4'd12;
+    endfunction
+
+    // fragments in the group that starts at fragment first
+    function automatic logic [1:0] tcu_async_group_size(input logic [5:0] first, input logic [5:0] nrc);
+        return (first == 6'd0) ? 2'd1 : ((nrc - first) >= 6'd3) ? 2'd3 : 2'(nrc - first);
+    endfunction
+`endif
+
     // Tracing info
 `ifdef SIMULATION
     task trace_fmt(input int level, input [TCU_FMT_WIDTH-1:0] fmt);

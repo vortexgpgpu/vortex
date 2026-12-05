@@ -95,19 +95,29 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     wire wg_is_sparse = (ibuf_in.op_type == INST_TCU_WGMMA_SP);
 `endif
 `ifdef VX_CFG_TCU_ASYNC_ENABLE
-    // Async WGMMA (SS, dense): uop 0 is fragment (m0, n0, k0) with the
-    // descriptors, uop 1 fragment (m1, n0, k0), and every later uop u a pair
-    // (MPAIR): fragments m0 and m1 of fragment index 2(u - 1), C(r) on rs3 and
-    // C(r+1) on rs1, writing r (VX_tcu_ctl splits it). ZC: the k0 uops read no
-    // C. The commit WGMMA's uops are locked in their slot (10 ... 01), so the
-    // turn's uops all reach every block before the next turn's; the others are
-    // unlocked (00) and interleave with other warps' instructions.
+    // Async WGMMA (SS, dense): each k-step's NRC fragments run as G groups
+    // (tcu_async_groups): group 0 is fragment 0, carrying the descriptors on
+    // k-step 0, and group g > 0 runs fragments 3g-2 up to 3g (at most NRC-1).
+    // A group uop reads C of its first two fragments on rs1 and rs2 and of
+    // its last on rs3, and writes the last (rd); VX_tcu_ctl splits it. ZC: the
+    // k0 uops read no C. The commit WGMMA's uops are locked in their slot
+    // (10 ... 01), so the turn's uops all reach every block before the next
+    // turn's; the others are unlocked (00) and interleave with other warps'
+    // instructions.
     wire is_async     = tcu_op_is_async(ibuf_in.op_type);
     wire async_commit = ibuf_in.op_type[INST_TCU_ASYNC_COMMIT_BIT];
     wire async_zc     = ibuf_in.op_type[INST_TCU_ASYNC_ZC_BIT];
-    wire is_mpair     = is_async && (ctr >= `UP(CTR_W)'(2));
-    wire [`UP(CTR_W)-1:0] wg_ctr = is_mpair ? ((ctr - `UP(CTR_W)'(1)) << 1) : ctr;
-    `STATIC_ASSERT (TCU_WG_M_STEPS == 2, ("a pair is the two m-fragments"))
+    wire [5:0] async_nrc = tcu_async_nrc(ibuf_in.op_args.tcu.cd_nregs);
+    wire [3:0] async_ng  = tcu_async_groups(ibuf_in.op_args.tcu.cd_nregs);
+    `STATIC_ASSERT (TCU_WG_K_STEPS <= 2, ("an async uop's k-step is ctr >= G"))
+    `STATIC_ASSERT (TCU_WG_M_STEPS == 2, ("a fragment index is n * 2 + m"))
+    wire       async_k1    = (TCU_WG_K_STEPS == 2) && (`UP(CTR_W)'(ctr) >= `UP(CTR_W)'(async_ng));
+    wire [3:0] async_g     = 4'(ctr) - (async_k1 ? async_ng : 4'd0);
+    wire [5:0] async_first = (async_g == 4'd0) ? 6'd0 : (6'(async_g) * 6'd3 - 6'd2);
+    wire [1:0] async_size  = tcu_async_group_size(async_first, async_nrc);
+    wire [`UP(CTR_W)-1:0] wg_ctr = is_async
+        ? (`UP(CTR_W)'(async_first) + (async_k1 ? `UP(CTR_W)'(async_nrc) : '0))
+        : ctr;
 `else
     wire [`UP(CTR_W)-1:0] wg_ctr = ctr;
 `endif
@@ -175,7 +185,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             wg_uop_cnt = wg_compute_uop_cnt + UOP_CTR_W'(wg_needs_setup);
     `ifdef VX_CFG_TCU_ASYNC_ENABLE
         if (is_async) begin
-            wg_uop_cnt = (wg_compute_uop_cnt >> 1) + UOP_CTR_W'(1);
+            wg_uop_cnt = UOP_CTR_W'(async_ng) * UOP_CTR_W'(TCU_WG_K_STEPS);
         end
     `endif
     end
@@ -398,14 +408,23 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
                 ibuf_r.used_rs[1] = 1'b0;
             end
         `ifdef VX_CFG_TCU_ASYNC_ENABLE
-            if (is_mpair) begin
-                ibuf_r.rs1 = make_reg_num(REG_TYPE_F, TCU_WG_RC + wg_rs3_off + 5'd1);
-                ibuf_r.used_rs[0] = 1'b1;
-            end
-            if (is_async && async_zc && (wg_k_index == '0)) begin
-                ibuf_r.used_rs[2] = 1'b0;
-                if (is_mpair) begin
-                    ibuf_r.used_rs[0] = 1'b0;
+            if (is_async) begin
+                ibuf_r.rd  = make_reg_num(REG_TYPE_F, TCU_WG_RC + wg_rs3_off + 5'(async_size) - 5'd1);
+                ibuf_r.rs3 = ibuf_r.rd;
+                if (async_size >= 2'd2) begin
+                    ibuf_r.rs1 = make_reg_num(REG_TYPE_F, TCU_WG_RC + wg_rs3_off);
+                    ibuf_r.used_rs[0] = 1'b1;
+                end
+                if (async_size == 2'd3) begin
+                    ibuf_r.rs2 = make_reg_num(REG_TYPE_F, TCU_WG_RC + wg_rs3_off + 5'd1);
+                    ibuf_r.used_rs[1] = 1'b1;
+                end
+                if (async_zc && (wg_k_index == '0)) begin
+                    ibuf_r.used_rs[2] = 1'b0;
+                    if (async_size >= 2'd2) begin
+                        ibuf_r.used_rs[0] = 1'b0;
+                        ibuf_r.used_rs[1] = 1'b0;
+                    end
                 end
             end
         `endif
