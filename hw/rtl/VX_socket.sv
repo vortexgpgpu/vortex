@@ -1128,14 +1128,97 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     end
 `endif
 
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // A core is gated only when this socket sees every port it has: the scope
+    // bus and the extension buses are not watched, so a core with one runs free.
+    localparam CORE_CG_ENABLE = 1
+    `ifdef SCOPE
+        && 0
+    `endif
+    `ifdef VX_CFG_EXT_DXA_ENABLE
+        && 0
+    `endif
+    `ifdef VX_CFG_EXT_TEX_ENABLE
+        && 0
+    `endif
+    `ifdef VX_CFG_EXT_RTU_ENABLE
+        && 0
+    `endif
+    `ifdef EXT_GFX_ANY_ENABLE
+        && 0
+    `endif
+        ;
+    wire [`VX_CFG_SOCKET_SIZE-1:0] per_core_cg_busy;
+`endif
+
     // Generate all cores
     for (genvar core_id = 0; core_id < `VX_CFG_SOCKET_SIZE; ++core_id) begin : g_cores
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        // The core's clock runs while it is busy, while a valid is on any of its
+        // ports in either direction (so a waiting handshake completes on both
+        // sides), and for the gate's linger after that.
+        wire core_clk;
+        if (CORE_CG_ENABLE) begin : g_cg
+            localparam NUM_WAKE = 2 * DCACHE_NUM_REQS + 2 * ICACHE_NUM_REQS + 5;
+            wire [NUM_WAKE-1:0] wake;
+            for (genvar j = 0; j < DCACHE_NUM_REQS; ++j) begin : g_dcache
+                assign wake[2*j+0] = per_core_dcache_bus_if[core_id * DCACHE_NUM_REQS + j].req_valid;
+                assign wake[2*j+1] = per_core_dcache_bus_if[core_id * DCACHE_NUM_REQS + j].rsp_valid;
+            end
+            for (genvar j = 0; j < ICACHE_NUM_REQS; ++j) begin : g_icache
+                assign wake[2*DCACHE_NUM_REQS+2*j+0] = per_core_icache_bus_if[core_id * ICACHE_NUM_REQS + j].req_valid;
+                assign wake[2*DCACHE_NUM_REQS+2*j+1] = per_core_icache_bus_if[core_id * ICACHE_NUM_REQS + j].rsp_valid;
+            end
+            assign wake[NUM_WAKE-5] = per_core_dcr_bus_if[core_id].req_valid;
+            assign wake[NUM_WAKE-4] = per_core_dcr_bus_if[core_id].rsp_valid;
+            assign wake[NUM_WAKE-3] = per_core_kmu_bus_if[core_id].valid;
+            assign wake[NUM_WAKE-2] = per_core_gbar_bus_if[core_id].req_valid;
+            assign wake[NUM_WAKE-1] = per_core_gbar_bus_if[core_id].rsp_valid;
+
+            wire clk_en;
+            VX_idle_clockgate core_cg (
+                .clk_in  (clk),
+                .reset   (reset),
+                .active  (per_core_cg_busy[core_id] || (| wake)),
+                .clk_en  (clk_en),
+                .clk_out (core_clk)
+            );
+
+            // Each port is checked on its own, so a port missing from wake fires.
+            for (genvar j = 0; j < DCACHE_NUM_REQS; ++j) begin : g_dcache_check
+                `RUNTIME_ASSERT(clk_en || ~per_core_dcache_bus_if[core_id * DCACHE_NUM_REQS + j].req_valid,
+                    ("%t: %s core%0d clock gated with a dcache request", $time, INSTANCE_ID, core_id))
+                `RUNTIME_ASSERT(clk_en || ~per_core_dcache_bus_if[core_id * DCACHE_NUM_REQS + j].rsp_valid,
+                    ("%t: %s core%0d clock gated with a dcache response", $time, INSTANCE_ID, core_id))
+            end
+            for (genvar j = 0; j < ICACHE_NUM_REQS; ++j) begin : g_icache_check
+                `RUNTIME_ASSERT(clk_en || ~per_core_icache_bus_if[core_id * ICACHE_NUM_REQS + j].req_valid,
+                    ("%t: %s core%0d clock gated with an icache request", $time, INSTANCE_ID, core_id))
+                `RUNTIME_ASSERT(clk_en || ~per_core_icache_bus_if[core_id * ICACHE_NUM_REQS + j].rsp_valid,
+                    ("%t: %s core%0d clock gated with an icache response", $time, INSTANCE_ID, core_id))
+            end
+            `RUNTIME_ASSERT(clk_en || ~per_core_dcr_bus_if[core_id].req_valid,
+                ("%t: %s core%0d clock gated with a DCR request", $time, INSTANCE_ID, core_id))
+            `RUNTIME_ASSERT(clk_en || ~per_core_dcr_bus_if[core_id].rsp_valid,
+                ("%t: %s core%0d clock gated with a DCR response", $time, INSTANCE_ID, core_id))
+            `RUNTIME_ASSERT(clk_en || ~per_core_kmu_bus_if[core_id].valid,
+                ("%t: %s core%0d clock gated with a KMU beat", $time, INSTANCE_ID, core_id))
+            `RUNTIME_ASSERT(clk_en || ~per_core_gbar_bus_if[core_id].req_valid,
+                ("%t: %s core%0d clock gated with a barrier request", $time, INSTANCE_ID, core_id))
+            `RUNTIME_ASSERT(clk_en || ~per_core_gbar_bus_if[core_id].rsp_valid,
+                ("%t: %s core%0d clock gated with a barrier response", $time, INSTANCE_ID, core_id))
+        end else begin : g_no_cg
+            assign core_clk = clk;
+            `UNUSED_VAR (per_core_cg_busy[core_id])
+        end
+    `endif
+
         VX_core #(
             .INSTANCE_ID (`SFORMATF(("%s-core%0d", INSTANCE_ID, core_id)))
         ) core (
             `SCOPE_IO_BIND  (scope_core + core_id)
 
-            .clk            (clk),
+            .clk            (`GATED_CLK(clk, core_clk)),
             .reset          (reset),
             .core_id        (CORE_ID_WIDTH'(socket_id * `VX_CFG_SOCKET_SIZE) + CORE_ID_WIDTH'(core_id)),
 
@@ -1181,6 +1264,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
             .gbar_bus_if    (per_core_gbar_bus_if[core_id]),
 
+        `ifdef VX_CFG_CLOCK_GATING_ENABLE
+            .cg_busy        (per_core_cg_busy[core_id]),
+        `endif
             .lsu_busy       (per_core_lsu_busy[core_id]),
             .busy           (per_core_busy[core_id])
         );
