@@ -68,7 +68,7 @@
     "dut": "tensor",
     "result": {
       "bram": 114.5,
-      "build_time_s": 120,
+      "build_time_s": 115,
       "deep_endpoints": 3283,
       "deepest_paths": [
         "24  g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[0]",
@@ -83,21 +83,21 @@
         "24  g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe[39] -> g_cores_0.tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_norm_round/g_pipe.g_no_reset.pipe.d[9]"
       ],
       "dsp": 267,
-      "endpoints": 170255,
+      "endpoints": 170377,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 161725,
+      "ff": 161835,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 259713,
-      "lutram": 12675,
+      "lut": 251085,
+      "lutram": 12677,
       "max_levels": 24,
       "pred_fmax_mhz": 261.3,
-      "risk_endpoints": 201,
+      "risk_endpoints": 233,
       "tied_bits": 4,
       "tied_ports": [
         {
@@ -140,7 +140,7 @@
         "g_cores_*_g_lsu_mem_path_*_mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue": 9,
         "g_cores_*_g_lsu_mem_path_*_mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 10,
         "g_cores_*_mem_unit/dxa_completion_detect/compl_fifo/pending_size": 8,
-        "g_cores_*_mem_unit/lmem_unit/g_data_store_*_bank/g_single_port_lmem_store": 9,
+        "g_cores_*_mem_unit/lmem_unit/g_data_store_*_bank/lmem_store": 9,
         "g_cores_*_tcu_shared/wgmma": 9,
         "g_cores_*_tcu_shared/wgmma/tbuf/bbuf": 16,
         "g_cores_*_tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 11,
@@ -178,13 +178,13 @@
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue": 8,
         "l2cache/g_cache_cache/g_banks_*_bank/mem_req_queue/pending_size": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/mshr_pending_size": 11,
-        "l2cache/g_cache_cache/g_banks_*_bank/reg_dat": 9,
+        "l2cache/g_cache_cache/g_banks_*_bank/reg_dat_hazard": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/reg_s0": 9,
         "l2cache/g_cache_cache/g_banks_*_bank/reg_s1": 9,
         "l2cache/g_cache_cache/g_core_req_skid_*_req_skid": 9
       },
       "uram": 0,
-      "watch_endpoints": 24498,
+      "watch_endpoints": 24437,
       "watch_levels": 8
     }
   }
