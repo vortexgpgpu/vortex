@@ -3012,6 +3012,13 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     // fu_lock on first uop, fu_unlock on last uop
     uop_instr->set_fu_lock(uop_index == 0);
     uop_instr->set_fu_unlock(uop_index == (total - 1));
+#ifdef VX_CFG_TCU_ASYNC_ENABLE
+    // only the commit WGMMA is locked in its slot (VX_tcu_uops)
+    if (args.is_async && !args.commit) {
+      uop_instr->set_fu_lock(false);
+      uop_instr->set_fu_unlock(false);
+    }
+#endif
   }
 #endif
 
