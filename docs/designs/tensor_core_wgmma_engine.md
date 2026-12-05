@@ -91,7 +91,7 @@ micro-op arguments do not carry a sparse bit.
 | class | formats | id |
 |---|---|---|
 | float | fp32, tf32, fp16, bf16, fp8 (e4m3), bf8 (e5m2) | 0–5 |
-| block-scaled (MX) | mxfp8, mxbf8, mxfp4, nvfp4 | 8–11 |
+| block-scaled (MX) | mxfp8, mxbf8, mxfp4, nvfp4, lnsf4 | 8–12 |
 | integer | i32, i8, u8, i4, u4 | 16–20 |
 
 An MX format has bit 3 of the id set, which is how decode recognizes that
@@ -104,6 +104,13 @@ Scales follow the OCP MX and NVFP4 definitions:
 - **nvfp4** takes a UE4M3 scale per 16 elements: unsigned, so bit 7 is
   padding, and 0x7F is NaN (PTX `.ue4m3`). A zero exponent field is read as a
   normal; subnormal scales are an open question.
+- **lnsf4** takes E2M1 elements with an LNS8 scale per 16 elements: bits 6:0
+  hold log2(scale) as signed Q4.3 fixed point, worth 2^(e/8) for e in
+  -64..63; bit 7 is padding. There is no NaN. The native datapath adds the two
+  scales as fixed point, sends the integer octave to the exponent, and
+  approximates 2^(k/8) of the 3-bit fraction with a table of
+  `VX_CFG_TCU_LNSF4_ANTILOG_BITS` fraction bits; `TfrFedp` models the same
+  table.
 - **Out-of-range products.** A NaN scale makes its block NaN. A product scaled
   below the datapath's exponent range only reaches the sticky bit.
 
@@ -528,7 +535,8 @@ waited on tile-buffer data), `TCU_TBUF_CACHE_HITS` (0xB04, B rows reused),
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
 | `VX_CFG_TCU_DSM_ENABLE` | false | dynamic sparsity mask |
 | `VX_CFG_TCU_MX_ENABLE` | false | block-scaled formats |
-| `VX_CFG_TCU_{FP16,TF32,FP8,FP4,INT8,INT4,MXFP4,NVFP4}_ENABLE` | fp16 only | per-format datapaths |
+| `VX_CFG_TCU_{FP16,TF32,FP8,FP4,INT8,INT4,MXFP4,NVFP4,LNSF4}_ENABLE` | fp16 only | per-format datapaths |
+| `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | 5 | fraction bits of the LNSF4 antilog table (2..8) |
 
 The metadata path — `TCU_LD`, the address generator, the metadata RAM and
 the second LSU-scheduler client — exists when either sparsity or MX is

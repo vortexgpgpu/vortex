@@ -197,12 +197,33 @@ static float dequantize_mx_value(const itype_t *data,
       uint8_t q = read_nibble(reinterpret_cast<const uint8_t*>(data), offset);
       return bit_cast<float>(rv_nvfp4tof_s(q, sf, 0, nullptr)) * tensor_scale;
     }
+  case vt::lnsf4::id:
+    {
+      uint8_t q = read_nibble(reinterpret_cast<const uint8_t*>(data), offset);
+      return bit_cast<float>(rv_lnsf4tof_s(q, sf, 0, nullptr)) * tensor_scale;
+    }
   default:
     std::abort();
   }
 }
 
+// Largest relative error of the LNS8 antilog table, round(2^(k/8) * 2^AL) /
+// 2^AL, over every supported fraction width AL (2..8). It scales each block
+// sum once, so an LNSF4 output may differ from the exact product by this
+// fraction of the sum of its terms' magnitudes.
+static double lns8_antilog_error() {
+  double worst = 0.0;
+  for (int al = 2; al <= 8; ++al) {
+    for (int k = 0; k < 8; ++k) {
+      double exact = std::exp2(k / 8.0) * (1 << al);
+      worst = std::max(worst, std::abs(std::round(exact) / exact - 1.0));
+    }
+  }
+  return worst;
+}
+
 static void matmul_cpu(otype_t *C,
+                       float *C_abs,
                        const itype_t *A,
                        const itype_t *B,
                        const std::vector<uint8_t> &scale_a,
@@ -216,6 +237,7 @@ static void matmul_cpu(otype_t *C,
   for (uint32_t m = 0; m < M; ++m) {
     for (uint32_t n = 0; n < N; ++n) {
       float sum = 0.0f;
+      float abs_sum = 0.0f;
         for (uint32_t k = 0; k < K_logical; ++k) {
           uint32_t scale_k = k / vt::ITYPE::ele_block;
           auto a = dequantize_mx_value(A, scale_a, m * K_logical + k,
@@ -223,8 +245,10 @@ static void matmul_cpu(otype_t *C,
           auto b = dequantize_mx_value(B, scale_b, n * K_logical + k,
                                        scale_k * N + n, tensor_scale_b);
           sum += a * b;
+          abs_sum += std::abs(a * b);
         }
       C[m * N + n] = sum;
+      C_abs[m * N + n] = abs_sum;
     }
   }
 }
@@ -241,7 +265,7 @@ static bool quantize_inputs(typename FormatT::dtype *A,
                             uint32_t M,
                             uint32_t N,
                             uint32_t K_logical) {
-  if constexpr (std::is_same<FormatT, vt::nvfp4>::value) {
+  if constexpr (std::is_same<FormatT, vt::nvfp4>::value || std::is_same<FormatT, vt::lnsf4>::value) {
     return vt::quantize_mx_a_rowmajor<FormatT>(
              reinterpret_cast<uint8_t*>(A), scale_a, A_tensor_scale,
              A_dense, M, K_logical)
@@ -435,7 +459,7 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_mem_alloc(device, h_meta_sp.size() * sizeof(uint32_t), VX_MEM_READ, &meta_sp_buffer));
   RT_CHECK(vx_mem_address(meta_sp_buffer, &kernel_arg.meta_sp_addr));
 #ifdef TCU_MX_TLS
-  if constexpr (std::is_same<vt::ITYPE, vt::nvfp4>::value) {
+  if constexpr (std::is_same<vt::ITYPE, vt::nvfp4>::value || std::is_same<vt::ITYPE, vt::lnsf4>::value) {
     RT_CHECK(vx_mem_alloc(device, sizeof(float), VX_MEM_READ, &A_tensor_scale_buffer));
     RT_CHECK(vx_mem_address(A_tensor_scale_buffer, &kernel_arg.A_tensor_scale_addr));
     RT_CHECK(vx_mem_alloc(device, sizeof(float), VX_MEM_READ, &B_tensor_scale_buffer));
@@ -449,7 +473,7 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_copy_to_dev(MX_B_buffer, h_mx_b.data(), 0, h_mx_b.size() * sizeof(uint32_t)));
   RT_CHECK(vx_copy_to_dev(meta_sp_buffer, h_meta_sp.data(), 0, h_meta_sp.size() * sizeof(uint32_t)));
 #ifdef TCU_MX_TLS
-  if constexpr (std::is_same<vt::ITYPE, vt::nvfp4>::value) {
+  if constexpr (std::is_same<vt::ITYPE, vt::nvfp4>::value || std::is_same<vt::ITYPE, vt::lnsf4>::value) {
     RT_CHECK(vx_copy_to_dev(A_tensor_scale_buffer, &A_tensor_scale, 0, sizeof(float)));
     RT_CHECK(vx_copy_to_dev(B_tensor_scale_buffer, &B_tensor_scale, 0, sizeof(float)));
   }
@@ -481,16 +505,21 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_copy_from_dev(h_C.data(), C_buffer, 0, sizeC * sizeof(otype_t)));
 
   std::vector<otype_t> h_ref(sizeC);
-  matmul_cpu(h_ref.data(), h_A_full.data(), h_B.data(), scale_a, scale_b,
+  std::vector<float> h_ref_abs(sizeC);
+  matmul_cpu(h_ref.data(), h_ref_abs.data(), h_A_full.data(), h_B.data(), scale_a, scale_b,
              A_tensor_scale, B_tensor_scale, M, N, K_logical);
 
   int errors = 0;
-  float rel_tol = (std::is_same<vt::ITYPE, vt::nvfp4>::value || std::is_same<vt::ITYPE, vt::mxfp4>::value) ? 0.25f : 0.05f;
+  float rel_tol = (std::is_same<vt::ITYPE, vt::nvfp4>::value || std::is_same<vt::ITYPE, vt::lnsf4>::value
+                   || std::is_same<vt::ITYPE, vt::mxfp4>::value) ? 0.25f : 0.05f;
   for (uint32_t i = 0; i < h_ref.size(); ++i) {
     float actual = static_cast<float>(h_C[i]);
     float expected = static_cast<float>(h_ref[i]);
     float diff = std::abs(actual - expected);
     float tol = std::max(1.0e-3f, std::abs(expected) * rel_tol);
+    if constexpr (std::is_same<vt::ITYPE, vt::lnsf4>::value) {
+      tol += float(lns8_antilog_error()) * h_ref_abs[i];
+    }
     if (!std::isfinite(actual) || !std::isfinite(expected) || !std::isfinite(diff) || diff > tol) {
       if (errors < MAX_ERRORS) {
         printf("*** error: [%d] expected=%f, actual=%f, diff=%f, tol=%f\n",
