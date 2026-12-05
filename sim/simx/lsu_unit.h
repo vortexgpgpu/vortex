@@ -289,6 +289,9 @@ private:
     // last active one, one pass a cycle, as the RTL forms them ahead of the
     // address sum: the passes still to take, and which of them are empty
     // (bit 0 the next; an empty pass takes its cycle without the stage).
+    // The address stage's room is counted in packets, not passes: under
+    // back-pressure a quad at XLEN 32 can free the input up to two cycles
+    // before the RTL, whose stage holds two passes.
     uint32_t hold_passes = 0;
     uint32_t hold_empty = 0;
     // The scheduler's request queue takes one request a cycle: a wide load's
