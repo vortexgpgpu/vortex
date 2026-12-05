@@ -343,8 +343,7 @@ module VX_decode import
 `endif
 
     // A load, store or AMO encoding the decoder refuses. It is decided from the
-    // raw fields beside the opcode case, whose arms decode unconditionally, so
-    // the width checks stay off the arms' data path.
+    // raw fields beside the opcode case, for the trap flag to the scheduler.
 `ifdef VX_CFG_EXT_F_ENABLE
     wire is_load  = (opcode == INST_L) || (opcode == INST_FL);
     wire is_store = (opcode == INST_S) || (opcode == INST_FS);
@@ -358,6 +357,28 @@ module VX_decode import
     wire amo_illegal = 1'b0;
 `endif
     wire lsa_illegal = (is_load && ~ld_ok) || (is_store && ~st_ok) || amo_illegal;
+
+    // The trap uop's fields. The load, store and AMO arms apply them on their
+    // own width check (ld_ok, st_ok, amo_ok): the check then enters the opcode
+    // case as arm data and stays off the trap select after the case, which
+    // every decoded field goes through.
+`define DECODE_TRAP_UOP \
+    ex_type = EX_ALU; \
+    op_type = INST_OP_BITS'(INST_BR_ILLEGAL); \
+    op_args = '0; \
+    op_args.br.xtype   = ALU_TYPE_BRANCH; \
+    op_args.br.use_PC  = 1; \
+    op_args.br.use_imm = 1; \
+    op_args.br.imm_hi  = 0; \
+    op_args.br.imm_x2  = 0; \
+    op_args.br.imm20   = 20'd4; \
+    op_args.br.is_rvc  = decode_is_rvc; \
+    use_regs  = '0; \
+    rd_xregs  = '0; \
+    rd_xregs[XREG_2] = 1'b1; \
+    wr_xregs  = '0; \
+    bytesel   = BYTESEL_DEFAULT; \
+    is_wstall = 1
 
     fence_op_t fence_op;
 
@@ -609,6 +630,9 @@ module VX_decode import
                     use_regs[RV_RS3] = 1'b1;
                 end
             `endif
+                if (~amo_ok) begin
+                    `DECODE_TRAP_UOP;
+                end
             end
         `endif
             INST_SYS : begin
@@ -664,6 +688,9 @@ module VX_decode import
             `else
                 `USED_IREG (rd);
             `endif
+                if (~ld_ok) begin
+                    `DECODE_TRAP_UOP;
+                end
             end
         `ifdef VX_CFG_EXT_F_ENABLE
             INST_FS,
@@ -681,6 +708,9 @@ module VX_decode import
             `else
                 `USED_IREG (rs2);
             `endif
+                if (~st_ok) begin
+                    `DECODE_TRAP_UOP;
+                end
             end
         `ifdef EXT_LDST_ANY_ENABLE
             INST_EXT4: begin
@@ -1209,27 +1239,14 @@ module VX_decode import
         fs_write_fcsr = is_fp_inst && (| wr_xregs);
 
         // An illegal instruction, or an F/D instruction while mstatus.FS is
-        // Off, becomes a trap uop: no operands, no writeback.
+        // Off, becomes a trap uop: no operands, no writeback. A load, store or
+        // AMO of an illegal width already is one (its arm).
         trap_uop = illegal || lsa_illegal || (is_fp_inst && fs_off_w);
-        if (trap_uop) begin
-            ex_type = EX_ALU;
-            op_type = INST_OP_BITS'(INST_BR_ILLEGAL);
-            op_args = '0;
-            op_args.br.xtype   = ALU_TYPE_BRANCH;
-            op_args.br.use_PC  = 1;
-            op_args.br.use_imm = 1;
-            op_args.br.imm_hi  = 0;
-            op_args.br.imm_x2  = 0;
-            op_args.br.imm20   = 20'd4;
-            op_args.br.is_rvc  = decode_is_rvc;
-            use_regs  = '0;
-            rd_xregs  = '0;
-            rd_xregs[XREG_2] = 1'b1;
-            wr_xregs  = '0;
-            bytesel   = BYTESEL_DEFAULT;
-            is_wstall = 1;
+        if (illegal || (is_fp_inst && fs_off_w)) begin
+            `DECODE_TRAP_UOP;
         end
     end
+`undef DECODE_TRAP_UOP
 
     // Without its extension a TCU, DXA, wide or matrix load/store instruction
     // decodes to no unit, and its undefined ex/op fields would dispatch an
