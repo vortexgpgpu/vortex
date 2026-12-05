@@ -602,6 +602,28 @@ public:
         return false;
       }
     }
+    // A result in a unit's output or a commit queue is a pending instruction:
+    // schedule() and micro-op issue count it, and only commit() uncounts it.
+    // So pending_total_ == 0 covers both.
+    assert(this->results_empty());
+    return true;
+  }
+
+  // No unit output and no commit queue holds a result.
+  bool results_empty() const {
+    for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
+      auto &func_unit = func_units_.at(fu);
+      for (uint32_t b = 0; b < func_unit->num_blocks(); ++b) {
+        if (func_unit->output(b).size() != 0) {
+          return false;
+        }
+      }
+      for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
+        if (commit_queues_.at(iw).at(fu)->size() != 0) {
+          return false;
+        }
+      }
+    }
     return true;
   }
 
