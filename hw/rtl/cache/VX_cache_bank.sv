@@ -102,11 +102,12 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     input wire                          flush_begin,
     input wire                          flush_skip,
     input wire [`UP(UUID_WIDTH)-1:0]    flush_uuid,
-    output wire                         flush_end,
-
-    // Work in progress that shows on no input: the cache keeps its clock on
-    // while any bank is busy.
-    output wire                         busy
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // Work in progress that shows on no input: the cache's clock gate stays
+    // open while any bank is busy.
+    output wire                         busy,
+`endif
+    output wire                         flush_end
 );
     localparam PIPELINE_STAGES = LATENCY;
     localparam PIPE_EX = LATENCY - 2;       // extra data-deferral stages (0 = classic 2-stage)
@@ -318,7 +319,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     end
     // Queued AMO results are still writes to land in the array.
     wire no_pending_req = ~pipe_inflight && mreq_queue_empty && lazyq_empty && ~amo_commit_busy;
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
     wire flush_busy;
+`endif
 
     VX_cache_flush #(
         .CACHE_SIZE (CACHE_SIZE),
@@ -346,8 +349,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         // accepted at the input is still in the pipeline, so pipe_inflight holds
         // bank_empty low until allocation completes at st0.
         .mshr_empty  (mshr_valid_empty),
-        .bank_empty  (no_pending_req),
-        .busy        (flush_busy)
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        .busy        (flush_busy),
+    `endif
+        .bank_empty  (no_pending_req)
     );
 
     // wb_hold pauses the commit while a multi-beat per-sector writeback drains
@@ -2177,8 +2182,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     end
 `endif
 
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
     assign busy = ~no_pending_req || flush_busy || replay_valid || fwd_pending
                || amo_wb_pending || refetch_inflight || wb_hold || amo_chain_stall
                || core_rsp_valid || mem_req_valid;
+`endif
 
 endmodule

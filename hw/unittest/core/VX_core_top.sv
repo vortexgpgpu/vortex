@@ -261,6 +261,9 @@ module VX_core_top import VX_gpu_pkg::*;
     `endif
 
         .kmu_bus_if     (kmu_bus_if),
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        `UNUSED_PIN     (cg_busy),
+    `endif
         .lsu_busy       (core_lsu_busy),
         .busy           (core_busy)
     );

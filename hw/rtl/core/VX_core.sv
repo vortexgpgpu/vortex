@@ -74,6 +74,12 @@ import VX_tcu_pkg::*;
     // Global barrier
     VX_gbar_bus_if.master   gbar_bus_if,
 
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // Registered: the core has work that none of its ports shows (busy, an
+    // LSU block's memory path, a DCR flush); the parent's clock gate stays open.
+    output wire             cg_busy,
+`endif
+
     // Status: the core's own busy, and each LSU block's memory path busy
     output wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_busy,
     output wire             busy
@@ -143,11 +149,6 @@ import VX_tcu_pkg::*;
     // One DCR flush request invalidates both L1s: a kernel re-loaded at the same
     // address must not execute stale icache lines.
     VX_dcr_flush_if dcr_flush_if();
-
-`ifdef VX_CFG_CLOCK_GATING_ENABLE
-    // the whole core runs on core_clk, gated off while it is idle
-    wire core_clk;
-`endif
     VX_dcr_flush_if dcr_flush_dcache_if();
     VX_dcr_flush_if dcr_flush_icache_if();
     fence_op_t dcr_flush_op;
@@ -178,7 +179,7 @@ import VX_tcu_pkg::*;
     // the start is latched until the flush request drops.
     if ((`VX_CFG_VM_ENABLED != 0) || (`VX_CFG_L1_LINK_LATENCY != 0)) begin : g_flush_path
         reg dcache_flush_go_r;
-        always @(posedge `GATED_CLK(clk, core_clk)) begin
+        always @(posedge clk) begin
             if (reset || ~dcr_flush_if.req) begin
                 dcache_flush_go_r <= 1'b0;
             end else if (store_drained && dcache_path_drained) begin
@@ -206,7 +207,7 @@ import VX_tcu_pkg::*;
     VX_dcr_data #(
         .INSTANCE_ID (`SFORMATF(("%s-dcr_data", INSTANCE_ID)))
     ) dcr_data (
-        .clk        (`GATED_CLK(clk, core_clk)),
+        .clk        (clk),
         .reset      (reset),
         .core_id    (core_id),
         .dcr_bus_if (dcr_bus_if),
@@ -264,7 +265,7 @@ import VX_tcu_pkg::*;
         .TAG_WIDTH   (ICACHE_FETCH_TAG_WIDTH),
         .REQ_OUT_BUF (3)
     ) icache_dcr_flush (
-        .clk          (`GATED_CLK(clk, core_clk)),
+        .clk          (clk),
         .reset        (reset),
         .dcr_flush_if (dcr_flush_icache_if),
         .flush_op     (dcr_flush_op),
@@ -309,7 +310,7 @@ import VX_tcu_pkg::*;
     VX_scheduler #(
         .INSTANCE_ID (`SFORMATF(("%s-scheduler", INSTANCE_ID)))
     ) scheduler (
-        .clk            (`GATED_CLK(clk, core_clk)),
+        .clk            (clk),
         .reset          (reset),
         .core_id        (core_id),
     `ifdef PERF_ENABLE
@@ -384,7 +385,7 @@ import VX_tcu_pkg::*;
         .block_rtu_bus_if     (block_rtu_bus_if),
         .rtu_bus_if           (rtu_bus_if),
     `endif
-        .clk                  (`GATED_CLK(clk, core_clk)),
+        .clk                  (clk),
         .reset                (reset)
     );
 
@@ -403,7 +404,7 @@ import VX_tcu_pkg::*;
         .tbuf_ready_eff   (tcu_tbuf_ready),
         .tcu_lmem_if      (tcu_lmem_if),
     `endif
-        .clk              (`GATED_CLK(clk, core_clk)),
+        .clk              (clk),
         .reset            (reset)
     );
 `endif
@@ -428,7 +429,7 @@ import VX_tcu_pkg::*;
         VX_scope_switch #(
             .N (`VX_CFG_ISSUE_WIDTH)
         ) slice_scope_switch (
-            .clk     (`GATED_CLK(clk, core_clk)),
+            .clk     (clk),
             .reset   (scope_reset_w[1]),
             .req_in  (scope_bus_in_w[1]),
             .rsp_out (scope_bus_out_w[1]),
@@ -451,7 +452,7 @@ import VX_tcu_pkg::*;
                 .scope_bus_in         (slice_scope_bus_in[i]),
                 .scope_bus_out        (slice_scope_bus_out[i]),
             `endif
-                .clk                  (`GATED_CLK(clk, core_clk)),
+                .clk                  (clk),
                 .reset                (reset),
                 .core_id              (core_id),
                 .slice_id             (ISSUE_ISW_W'(i)),
@@ -594,7 +595,7 @@ import VX_tcu_pkg::*;
         VX_scope_switch #(
             .N (FW)
         ) frontend_scope_switch (
-            .clk     (`GATED_CLK(clk, core_clk)),
+            .clk     (clk),
             .reset   (scope_reset_w[0]),
             .req_in  (scope_bus_in_w[0]),
             .rsp_out (scope_bus_out_w[0]),
@@ -613,7 +614,7 @@ import VX_tcu_pkg::*;
                 .scope_bus_in      (frontend_scope_bus_in[f]),
                 .scope_bus_out     (frontend_scope_bus_out[f]),
             `endif
-                .clk               (`GATED_CLK(clk, core_clk)),
+                .clk               (clk),
                 .reset             (reset),
                 .core_id           (core_id),
                 .slice_id          (FETCH_FSW_W'(f)),
@@ -659,7 +660,7 @@ import VX_tcu_pkg::*;
             VX_scope_switch #(
                 .N (`VX_CFG_ISSUE_WIDTH)
             ) slice_scope_switch (
-                .clk     (`GATED_CLK(clk, core_clk)),
+                .clk     (clk),
                 .reset   (scope_reset_w[1]),
                 .req_in  (scope_bus_in_w[1]),
                 .rsp_out (scope_bus_out_w[1]),
@@ -681,7 +682,7 @@ import VX_tcu_pkg::*;
                     .scope_bus_in         (slice_scope_bus_in[i]),
                     .scope_bus_out        (slice_scope_bus_out[i]),
                 `endif
-                    .clk                  (`GATED_CLK(clk, core_clk)),
+                    .clk                  (clk),
                     .reset                (reset),
                     .core_id              (core_id),
                     .slice_id             (ISSUE_ISW_W'(i)),
@@ -750,7 +751,7 @@ import VX_tcu_pkg::*;
             ) issue (
                 `SCOPE_IO_BIND  (1)
 
-                .clk            (`GATED_CLK(clk, core_clk)),
+                .clk            (clk),
                 .reset          (reset),
 
             `ifdef PERF_ENABLE
@@ -773,7 +774,7 @@ import VX_tcu_pkg::*;
             ) execute (
                 `SCOPE_IO_BIND  (2)
 
-                .clk                  (`GATED_CLK(clk, core_clk)),
+                .clk                  (clk),
                 .reset                (reset),
                 .core_id              (core_id),
 
@@ -825,7 +826,7 @@ import VX_tcu_pkg::*;
             VX_commit #(
                 .INSTANCE_ID (`SFORMATF(("%s-commit", INSTANCE_ID)))
             ) commit (
-                .clk            (`GATED_CLK(clk, core_clk)),
+                .clk            (clk),
                 .reset          (reset),
 
                 .commit_if      (commit_if),
@@ -843,7 +844,7 @@ import VX_tcu_pkg::*;
     VX_mem_unit #(
         .INSTANCE_ID (INSTANCE_ID)
     ) mem_unit (
-        .clk             (`GATED_CLK(clk, core_clk)),
+        .clk             (clk),
         .reset           (reset),
     `ifdef PERF_ENABLE
         .lmem_perf       (lmem_perf),
@@ -875,54 +876,15 @@ import VX_tcu_pkg::*;
     assign busy = sched_busy || mem_unit_busy;
 
 `ifdef VX_CFG_CLOCK_GATING_ENABLE
-    // Whole-core clock gate. The core is clocked while it is busy or has a store
-    // in flight, while a request or response is on any of its interfaces (in
-    // either direction, so a waiting handshake completes), during a cache flush,
-    // and for CORE_CG_LINGER cycles after the last of these, which covers the
-    // short internal tails that show on no interface.
-    localparam CORE_CG_LINGER = 16;
-    // The extension buses are not watched, so a core with one is never gated.
-    localparam CORE_CG_EXT = 0
-    `ifdef VX_CFG_EXT_DXA_ENABLE
-        + 1
-    `endif
-    `ifdef VX_CFG_EXT_TEX_ENABLE
-        + 1
-    `endif
-    `ifdef VX_CFG_EXT_RTU_ENABLE
-        + 1
-    `endif
-    `ifdef EXT_GFX_ANY_ENABLE
-        + 1
-    `endif
-        ;
-    wire [ICACHE_NUM_REQS-1:0] icache_act;
-    wire [DCACHE_NUM_REQS-1:0] dcache_act;
-    for (genvar i = 0; i < ICACHE_NUM_REQS; ++i) begin : g_icache_act
-        assign icache_act[i] = icache_bus_if[i].req_valid || icache_bus_if[i].rsp_valid;
-    end
-    for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_act
-        assign dcache_act[i] = dcache_bus_if[i].req_valid || dcache_bus_if[i].rsp_valid;
-    end
-    wire core_act = busy || (| lsu_busy)
-                 || dcr_bus_if.req_valid || dcr_bus_if.rsp_valid || dcr_flush_if.req
-                 || (| icache_act) || (| dcache_act)
-                 || kmu_bus_if.valid
-                 || gbar_bus_if.req_valid || gbar_bus_if.rsp_valid
-                 || (CORE_CG_EXT != 0);
-    reg [`CLOG2(CORE_CG_LINGER+1)-1:0] core_linger_r;
+    reg cg_busy_r;
     always @(posedge clk) begin
-        if (reset || core_act) begin
-            core_linger_r <= CORE_CG_LINGER;
-        end else if (core_linger_r != 0) begin
-            core_linger_r <= core_linger_r - 1;
+        if (reset) begin
+            cg_busy_r <= 1'b0;
+        end else begin
+            cg_busy_r <= busy || (| lsu_busy) || dcr_flush_if.req;
         end
     end
-    VX_clockgate core_cg (
-        .clk_in  (clk),
-        .en      (reset || core_act || (core_linger_r != 0)),
-        .clk_out (core_clk)
-    );
+    assign cg_busy = cg_busy_r;
 `endif
 
 `ifdef PERF_ENABLE
@@ -981,7 +943,7 @@ import VX_tcu_pkg::*;
     assign perf_icache_pending_read_cycle = perf_icache_req_per_cycle - perf_icache_rsp_per_cycle;
     assign perf_dcache_pending_read_cycle = perf_dcache_rd_req_per_cycle - perf_dcache_rsp_per_cycle;
 
-    always @(posedge `GATED_CLK(clk, core_clk)) begin
+    always @(posedge clk) begin
         if (reset) begin
             perf_icache_pending_reads <= '0;
             perf_dcache_pending_reads <= '0;
@@ -994,7 +956,7 @@ import VX_tcu_pkg::*;
     reg [PERF_CTR_BITS-1:0] perf_icache_lat;
     reg [PERF_CTR_BITS-1:0] perf_dcache_lat;
 
-    always @(posedge `GATED_CLK(clk, core_clk)) begin
+    always @(posedge clk) begin
         if (reset) begin
             perf_ifetches   <= '0;
             perf_loads      <= '0;

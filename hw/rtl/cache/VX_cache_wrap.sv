@@ -156,6 +156,46 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
         end
     end
     if (PASSTHRU == 0) begin : g_cache
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        // The cache's clock runs while it is busy, while a valid is on any of its
+        // ports in either direction (so a waiting handshake completes on both
+        // sides), and for the gate's linger after that.
+        wire cache_clk;
+        wire cache_cg_busy;
+        wire [2*NUM_REQS+2*MEM_PORTS-1:0] wake;
+        for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_wake
+            assign wake[2*i+0] = core_bus_cache_if[i].req_valid;
+            assign wake[2*i+1] = core_bus_cache_if[i].rsp_valid;
+        end
+        for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_mem_wake
+            assign wake[2*NUM_REQS+2*i+0] = mem_bus_cache_if[i].req_valid;
+            assign wake[2*NUM_REQS+2*i+1] = mem_bus_cache_if[i].rsp_valid;
+        end
+
+        wire clk_en;
+        VX_idle_clockgate cache_cg (
+            .clk_in  (clk),
+            .reset   (reset),
+            .active  (cache_cg_busy || (| wake)),
+            .clk_en  (clk_en),
+            .clk_out (cache_clk)
+        );
+
+        // Each port is checked on its own, so a port missing from wake fires.
+        for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_check
+            `RUNTIME_ASSERT(clk_en || ~core_bus_cache_if[i].req_valid,
+                ("%t: %s clock gated with a core request on port %0d", $time, INSTANCE_ID, i))
+            `RUNTIME_ASSERT(clk_en || ~core_bus_cache_if[i].rsp_valid,
+                ("%t: %s clock gated with a core response on port %0d", $time, INSTANCE_ID, i))
+        end
+        for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_mem_check
+            `RUNTIME_ASSERT(clk_en || ~mem_bus_cache_if[i].req_valid,
+                ("%t: %s clock gated with a memory request on port %0d", $time, INSTANCE_ID, i))
+            `RUNTIME_ASSERT(clk_en || ~mem_bus_cache_if[i].rsp_valid,
+                ("%t: %s clock gated with a memory response on port %0d", $time, INSTANCE_ID, i))
+        end
+    `endif
+
         VX_cache #(
             .INSTANCE_ID  (INSTANCE_ID),
             .CACHE_SIZE   (CACHE_SIZE),
@@ -191,13 +231,16 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
             .READ_MERGE_LINE (READ_MERGE_LINE),
             .AMO_ENABLE   (AMO_ENABLE)
         ) cache (
-            .clk            (clk),
+            .clk            (`GATED_CLK(clk, cache_clk)),
             .reset          (reset),
         `ifdef PERF_ENABLE
             .cache_perf     (cache_perf),
         `endif
             .core_bus_if    (core_bus_cache_if),
             .mem_bus_if     (mem_bus_cache_if),
+        `ifdef VX_CFG_CLOCK_GATING_ENABLE
+            .cg_busy        (cache_cg_busy),
+        `endif
             .nc_req_empty   (req_empty)
         );
     end else begin : g_passthru

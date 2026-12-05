@@ -74,6 +74,12 @@ module VX_cache import VX_gpu_pkg::*; #(
     input wire reset,
     VX_mem_bus_if.slave     core_bus_if [NUM_REQS],
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // Registered: the cache has work that none of its ports shows (a bank, the
+    // flush unit, a queued memory response or a request between its stages);
+    // the parent's clock gate stays open.
+    output wire             cg_busy,
+`endif
     // nothing held between this level's inputs and its memory side, on either path
     input wire              nc_req_empty
 );
@@ -153,9 +159,10 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire                 flush_skip;
     wire [`UP(UUID_WIDTH)-1:0] flush_uuid;
     wire [NUM_BANKS-1:0] per_bank_flush_end;
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
     wire [NUM_BANKS-1:0] per_bank_busy;
     wire                 init_busy;
-    wire                 cache_clk;   // the cache body's clock, gated on ASIC (see cache_cg)
+`endif
     wire [NUM_REQS-1:0]  core_req_xbar_fire;
     wire [NUM_BANKS-1:0] per_bank_core_req_fire;
     wire [NUM_BANKS-1:0] per_bank_core_req_held;
@@ -181,7 +188,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         .XBAR_SIZE        (REQ_XBAR_SIZE),
         .REQ_SEL_WIDTH    (REQ_SEL_WIDTH)
     ) cache_init (
-        .clk                 (cache_clk),
+        .clk                 (clk),
         .reset               (reset),
         .core_bus_in_if      (core_bus_if),
         .core_bus_out_if     (core_bus2_if),
@@ -202,8 +209,10 @@ module VX_cache import VX_gpu_pkg::*; #(
         .flush_rsp_valid     (flush_rsp_valid),
         .flush_rsp_idx       (flush_rsp_idx),
         .flush_rsp_tag       (flush_rsp_tag),
-        .flush_rsp_ready     (flush_rsp_ready),
-        .busy                (init_busy)
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        .busy                (init_busy),
+    `endif
+        .flush_rsp_ready     (flush_rsp_ready)
     );
     VX_mem_bus_if #(
         .DATA_SIZE (SECTOR_SIZE),
@@ -218,7 +227,7 @@ module VX_cache import VX_gpu_pkg::*; #(
             .SIZE    (MRSQ_SIZE),
             .OUT_REG (MRSQ_SIZE > 2)
         ) mem_rsp_queue (
-            .clk        (cache_clk),
+            .clk        (clk),
             .reset      (reset),
             .valid_in   (mem_bus_tmp_if[i].rsp_valid),
             .data_in    (mem_bus_tmp_if[i].rsp_data),
@@ -274,7 +283,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         // load on the bank's late ready.
         .OUT_BUF     (2)
     ) mem_rsp_xbar (
-        .clk       (cache_clk),
+        .clk       (clk),
         .reset     (reset),
         .valid_in  (mem_rsp_xbar_valid),
         .data_in   (mem_rsp_queue_data_s),
@@ -423,7 +432,7 @@ module VX_cache import VX_gpu_pkg::*; #(
                                && (core_req_line_addr[PARTNER] == ahead_line_r) && (core_req_bid[PARTNER] == ahead_bid_r);
                 assign waits[i] = (start && owes_head) || (ahead_r && owes_ahead);
                 assign core_req_realign[i] = waits[i] && ~mutual_r;
-                always @(posedge cache_clk) begin
+                always @(posedge clk) begin
                     if (reset) begin
                         head_valid_r <= 1'b0;
                         ahead_r      <= 1'b0;
@@ -434,7 +443,7 @@ module VX_cache import VX_gpu_pkg::*; #(
                         mutual_r     <= waits[i] && waits[PARTNER];
                     end
                 end
-                always @(posedge cache_clk) begin
+                always @(posedge clk) begin
                     head_tag_r  <= core_req_tag[i];
                     head_line_r <= core_req_line_addr[i];
                     head_bid_r  <= core_req_bid[i];
@@ -530,7 +539,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         .ARBITER     ("R"),
         .OUT_BUF     (REQ_XBAR_BUF)
     ) core_req_xbar (
-        .clk       (cache_clk),
+        .clk       (clk),
         .reset     (reset),
     `ifdef PERF_ENABLE
         .collisions(perf_collisions),
@@ -555,7 +564,7 @@ module VX_cache import VX_gpu_pkg::*; #(
             .DATAW    (REQ_SEL_WIDTH + CORE_REQ_DATAW),
             .PASSTHRU (!CORE_REQ_SKID_ON)
         ) req_skid (
-            .clk       (cache_clk),
+            .clk       (clk),
             .reset     (reset),
             .valid_in  (xbar_bank_valid[i]),
             .ready_in  (xbar_bank_ready[i]),
@@ -612,7 +621,7 @@ module VX_cache import VX_gpu_pkg::*; #(
             .IS_LLC       (IS_LLC),
             .AMO_ENABLE   (AMO_ENABLE)
         ) bank (
-            .clk                (cache_clk),
+            .clk                (clk),
             .reset              (reset),
         `ifdef PERF_ENABLE
             .perf_read_miss     (perf_read_miss_per_bank[bank_id]),
@@ -651,8 +660,10 @@ module VX_cache import VX_gpu_pkg::*; #(
             .flush_begin        (per_bank_flush_begin[bank_id]),
             .flush_skip         (flush_skip),
             .flush_uuid         (flush_uuid),
-            .flush_end          (per_bank_flush_end[bank_id]),
-            .busy               (per_bank_busy[bank_id])
+        `ifdef VX_CFG_CLOCK_GATING_ENABLE
+            .busy               (per_bank_busy[bank_id]),
+        `endif
+            .flush_end          (per_bank_flush_end[bank_id])
         );
     end
     wire [NUM_REQS-1:0]                  core_rsp_valid;
@@ -725,7 +736,7 @@ module VX_cache import VX_gpu_pkg::*; #(
                 assign lane_taken[i][j] = lane_pending[i][j] && per_output_ready[j][i];
             end
             assign core_rsp_xbar_ready[i] = core_rsp_xbar_valid[i] && ((lane_pending[i] & ~lane_taken[i]) == '0);
-            always @(posedge cache_clk) begin
+            always @(posedge clk) begin
                 if (reset) begin
                     sent_r <= '0;
                 end else if (core_rsp_xbar_valid[i]) begin
@@ -741,7 +752,7 @@ module VX_cache import VX_gpu_pkg::*; #(
                 .ARBITER     ("R"),
                 .OUT_BUF     (CORE_OUT_BUF)
             ) core_rsp_arb (
-                .clk       (cache_clk),
+                .clk       (clk),
                 .reset     (reset),
                 .valid_in  (per_output_valid[j]),
                 .data_in   (per_output_pdata[j]),
@@ -761,7 +772,7 @@ module VX_cache import VX_gpu_pkg::*; #(
             .ARBITER     ("R"),
             .OUT_BUF     (CORE_OUT_BUF)
         ) core_rsp_xbar (
-            .clk       (cache_clk),
+            .clk       (clk),
             .reset     (reset),
             .valid_in  (core_rsp_xbar_valid),
             .data_in   (core_rsp_xbar_pdata),
@@ -838,7 +849,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         localparam DBG_WDELAY = 2048;
         reg [`CLOG2(DBG_WDELAY+1)-1:0] dbg_wdelay_cnt;
         wire dbg_wait = per_bank_mem_req_valid[0] && per_bank_mem_req_rw[0];
-        always @(posedge cache_clk) begin
+        always @(posedge clk) begin
             if (reset || ~dbg_wait || (mem_req_xbar_valid[0] && mem_req_xbar_ready[0])) begin
                 dbg_wdelay_cnt <= '0;
             end else if (dbg_wdelay_cnt != DBG_WDELAY) begin
@@ -885,7 +896,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         .ARBITER     ("R"),
         .OUT_BUF     (MEM_OUT_BUF)
     ) mem_req_xbar (
-        .clk       (cache_clk),
+        .clk       (clk),
         .reset     (reset),
         .valid_in  (mem_req_xbar_valid),
         .data_in   (mem_req_xbar_pdata),
@@ -1001,7 +1012,7 @@ module VX_cache import VX_gpu_pkg::*; #(
     reg [PERF_CTR_BITS-1:0] perf_mshr_stalls;
     reg [PERF_CTR_BITS-1:0] perf_mem_stalls;
     reg [PERF_CTR_BITS-1:0] perf_crsp_stalls;
-    always @(posedge cache_clk) begin
+    always @(posedge clk) begin
         if (reset) begin
             perf_core_reads   <= '0;
             perf_core_writes  <= '0;
@@ -1033,48 +1044,26 @@ module VX_cache import VX_gpu_pkg::*; #(
     assign cache_perf.crsp_stalls  = perf_crsp_stalls;
 `endif
 
-    // Whole-cache clock gate. The cache is clocked while a request or response
-    // is on any of its ports or on any bank's ports (in either direction, so a
-    // waiting handshake completes), while a bank or the flush/fence unit is
-    // busy, and for CACHE_CG_LINGER cycles after the last of these, which
-    // covers the short pipeline tails that show on no port.
 `ifdef VX_CFG_CLOCK_GATING_ENABLE
-    localparam CACHE_CG_LINGER = 16;
-    wire [NUM_REQS-1:0]  core_port_act;
-    wire [MEM_PORTS-1:0] mem_port_act;
-    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_port_act
-        assign core_port_act[i] = core_bus_if[i].req_valid || core_bus_if[i].rsp_valid;
-    end
-    for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_mem_port_act
-        assign mem_port_act[i] = mem_bus_if[i].req_valid || mem_bus_if[i].rsp_valid;
-    end
-    wire cache_act = (| core_port_act) || (| mem_port_act) || (| mem_rsp_queue_valid)
+`ifdef DBG_FLUSH_STALL
+    // the flush stress mode's backpressure pattern runs free
+    wire cg_busy_n = 1'b1;
+    `UNUSED_VAR ({per_bank_busy, init_busy})
+`else
+    wire cg_busy_n = (| mem_rsp_queue_valid)
                   || (| per_bank_core_req_valid) || (| per_bank_core_rsp_valid)
                   || (| per_bank_mem_req_valid) || (| per_bank_mem_rsp_valid)
                   || (| per_bank_busy) || init_busy;
-    reg [`CLOG2(CACHE_CG_LINGER+1)-1:0] cache_linger_r;
+`endif
+    reg cg_busy_r;
     always @(posedge clk) begin
-        if (reset || cache_act) begin
-            cache_linger_r <= CACHE_CG_LINGER;
-        end else if (cache_linger_r != 0) begin
-            cache_linger_r <= cache_linger_r - 1;
+        if (reset) begin
+            cg_busy_r <= 1'b0;
+        end else begin
+            cg_busy_r <= cg_busy_n;
         end
     end
-`ifdef DBG_FLUSH_STALL
-    // the flush stress mode's backpressure pattern runs free
-    wire cache_cg_en = 1'b1;
-    `UNUSED_VAR (cache_act)
-`else
-    wire cache_cg_en = reset || cache_act || (cache_linger_r != 0);
-`endif
-    VX_clockgate cache_cg (
-        .clk_in  (clk),
-        .en      (cache_cg_en),
-        .clk_out (cache_clk)
-    );
-`else
-    assign cache_clk = clk;
-    `UNUSED_VAR ({per_bank_busy, init_busy})
+    assign cg_busy = cg_busy_r;
 `endif
 
 endmodule
