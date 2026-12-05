@@ -797,12 +797,28 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // for the data array (victim way for fill/flush, hit way otherwise).
     // A tags-hit demoted to a chained miss must not touch the array: its store
     // would land ahead of the older chained requests it is ordered behind, and
-    // it writes on its in-order replay instead.
+    // it writes on its in-order replay instead. The demotion gates the array's
+    // write enable, not the tag matches: the matches also form the array
+    // address, and a demoted load's read is discarded at either way, so the
+    // MSHR pending cone stays off the tag-compare -> data-address path.
     always @(*) begin
         dat_in = st0;
         dat_in.req.way_idx = evict_way_st0;
-        dat_in.tag_matches = tag_matches_st0 & {NUM_WAYS{~creq_hit_order_hazard_st0}};
+        dat_in.tag_matches = tag_matches_st0;
     end
+
+    wire hit_hazard_std;
+    VX_pipe_register #(
+        .DATAW  (1),
+        .RESETW (0),
+        .DEPTH  (PIPE_EX)
+    ) reg_dat_hazard (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (~pipe_stall),
+        .data_in  (creq_hit_order_hazard_st0),
+        .data_out (hit_hazard_std)
+    );
 
     // commit path: the request (with the resolved hit/victim way and MSHR id)
     // plus the lookup delta. The word payload is dropped here.
@@ -1040,7 +1056,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .merge_write  (do_merge_stc && ~pipe_stall),
         .flush        (do_flush_std && ~pipe_stall),
         .read         (do_read_std && ~pipe_stall),
-        .write        (do_write_std && ~pipe_stall),
+        .write        (do_write_std && ~hit_hazard_std && ~pipe_stall),
         .evict_way    (stD.req.way_idx),
         .tag_matches  (stD.tag_matches),
         .line_idx     (stD.req.addr[`CS_LINE_SEL_BITS-1:0]),
