@@ -323,17 +323,43 @@ module VX_raster_geom_core import VX_gpu_pkg::*; #(
     wire issue = (state == S_JOB) && cur_valid && setup_in_ready && ~job_fifo_full && ~ctx_fifo_full;
     wire first_issue = issue && ~(|(q_job_valid & ((3'b1 << job_idx) - 3'b1)));   // no valid job before this one
 
-    // The primitive's values load whenever S_IDLE takes one, start or not: start
-    // returns the sequencer to S_IDLE, whose next take overwrites them before
-    // S_STIP/S_JOB read them, so the pass start stays off their clock enables.
+    // The primitive's values load in every S_IDLE cycle, a take or not: S_STIP
+    // and S_JOB read them only after S_IDLE's last cycle, which is the take, and
+    // start returns the sequencer to S_IDLE, whose take overwrites them again.
+    // Their clock enable is the S_IDLE bit alone, in preserved copies, one per
+    // group of at most ~400 registers, each loaded with the sequencer's next
+    // state: no LUT and no single flop drives all ~2.3k of them.
+    localparam NUM_LD = 6;
+    wire next_idle = reset || start
+                  || ((state == S_IDLE) && ~prep_out_valid)
+                  || ((state == S_JOB) && (~cur_valid || issue) && ((job_idx == 2'd2) || ~later_valid));
+    `PRESERVE_NET logic [NUM_LD-1:0] ld_r;
     always_ff @(posedge clk) begin
-        if ((state == S_IDLE) && prep_out_valid) begin
-            q_job <= p_job;
+        ld_r <= {NUM_LD{next_idle}};
+    end
+    `RUNTIME_ASSERT(reset || (ld_r == {NUM_LD{state == S_IDLE}}),
+        ("%t: geometry sequencer load enable copy differs from S_IDLE", $time))
+
+    always_ff @(posedge clk) begin
+        if (ld_r[0]) begin
+            q_job[0] <= p_job[0];
+        end
+        if (ld_r[1]) begin
+            q_job[1] <= p_job[1];
+        end
+        if (ld_r[2]) begin
+            q_job[2] <= p_job[2];
+        end
+        if (ld_r[3]) begin
+            q_vrec <= p_vrec; q_bary <= p_bary;
+        end
+        if (ld_r[4]) begin
+            q_point <= p_point; q_across <= p_across; q_along <= p_along; q_smooth <= p_smooth;
+        end
+        if (ld_r[5]) begin
             q_quad <= p_quad; q_facing <= p_facing; q_as_line <= p_as_line; q_zbias <= p_zbias;
             q_stipple_x <= p_stipple_x; q_stipple_y <= p_stipple_y; q_stipple_t <= p_stipple_t;
             q_stipple_poly <= p_stipple_poly; q_stipple_poly_start <= p_stipple_poly_start;
-            q_point <= p_point; q_across <= p_across; q_along <= p_along; q_smooth <= p_smooth;
-            q_vrec <= p_vrec; q_bary <= p_bary;
             q_vp_en <= s_vp_en; q_vp_halfz <= s_vp_halfz; q_vp <= s_vp;
             q_scx <= s_scx; q_scy <= s_scy; q_vp_layer <= s_vp_layer; q_prim_id <= s_prim_id;
         end
