@@ -1708,10 +1708,57 @@ Modules for clock management, reset distribution, and edge detection.
 | `clk_out` | output | 1 | Gated clock |
 
 **Features:**
-- Glitch-free output using a transparent latch
-- Latch is transparent while clock is low, capturing enable
-- Gated clock output is AND of latched enable and input clock
-- Use only under the clock-gating rules ([clocks_resets_power.md](guidelines/verilog/clocks_resets_power.md), V-CRP-7 and V-CRP-8): on FPGA it needs the flow's gated-clock conversion
+- Instantiates `VX_clockgate_asic`, the PDK's integrated clock-gating cell: a latch transparent while the clock is low captures `en`, so the gated clock is glitch-free
+- The cell's behavioural model is `hw/syn/libs/no_mem/VX_clockgate_asic.v`; the Yosys flow maps it to the PDK cell with `hw/syn/libs/icg/<pdk>.v`
+- Built only with `VX_CFG_CLOCK_GATING_ENABLE` on an ASIC flow: elaboration fails without the knob and on any other flow, which is how the FPGA flows refuse the knob; the Synopsys flow refuses it in its Makefile
+- Use only under the clock-gating rules ([clocks_resets_power.md](guidelines/verilog/clocks_resets_power.md), V-CRP-7 and V-CRP-8), through the wrappers below
+
+---
+
+### VX_idle_clockgate
+
+**File:** `VX_idle_clockgate.sv`  
+**Purpose:** Clock gate of a whole unit, instantiated by the unit's parent (V-CRP-7.2).
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `LINGER` | 16 | Cycles the gate stays open after `active` falls |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `clk_in` | input | 1 | Free-running source clock |
+| `reset` | input | 1 | Reset; the gate is open while it is high |
+| `active` | input | 1 | The unit's registered busy OR the valid of every port, in either direction |
+| `clk_en` | output | 1 | The gate's enable, for the parent's assertions |
+| `clk_out` | output | 1 | Gated clock for the unit's `clk` port |
+
+**Features:**
+- Wake latency 0: a valid opens the gate in the cycle it arrives
+- The parent asserts every port on its own (`clk_en || ~valid`), so a port missing from `active` fails in simulation
+- Used by `VX_socket` (each core) and `VX_cache_wrap` (each cache)
+
+---
+
+### VX_pipe_clockgate
+
+**File:** `VX_pipe_clockgate.sv`  
+**Purpose:** Clock gate of a fixed-latency pipeline whose stages have no load enable.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `DEPTH` | 1 | Pipeline latency in enabled cycles |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `clk_in` | input | 1 | Free-running source clock |
+| `reset` | input | 1 | Reset; the gate is open while it is high |
+| `enable` | input | 1 | The pipeline's advance (stall when low) |
+| `valid_in` | input | 1 | A request enters the pipeline |
+| `clk_out` | output | 1 | Gated clock for the pipeline |
+
+**Features:**
+- Open while a request enters and for the DEPTH enabled cycles it is in flight
+- Used by the STD FPU sub-cores and the TCU FEDP array
 
 ---
 
@@ -1915,52 +1962,54 @@ Infrastructure for runtime debug observation and serial trace extraction.
 | 25 | VX_fold_mul | Arithmetic | Medium | Configurable |
 | 26 | VX_generic_arbiter | Arbiter | Varies | 0 cycles |
 | 27 | VX_gto_arbiter | Arbiter | Medium | 0 cycles |
-| 28 | VX_index_buffer | Memory | Medium | 0-1 cycles |
-| 29 | VX_index_queue | Memory | Medium | 0-1 cycles |
-| 30 | VX_ks_adder | Arithmetic | Medium | O(log N) |
-| 31 | VX_lzc | Encoder | Small | O(log N) |
-| 32 | VX_matrix_arbiter | Arbiter | Medium | 0 cycles |
-| 33 | VX_mem_bank_adapter | Memory Adapter | Large | Multi-cycle |
-| 34 | VX_mem_coalescer | Memory Adapter | Large | Multi-cycle |
-| 35 | VX_mem_data_adapter | Memory Adapter | Medium | Multi-cycle |
-| 36 | VX_mem_scheduler | Scheduler | Large | Multi-cycle |
-| 37 | VX_multiplier | Arithmetic | Varies | Configurable |
-| 38 | VX_mux | Mux/Demux | Small | 0 cycles |
-| 39 | VX_nz_iterator | Stream Util | Small | 0-1 cycles |
-| 40 | VX_onehot_encoder | Encoder | Small | O(log N) |
-| 41 | VX_onehot_mux | Mux/Demux | Small | 0 cycles |
-| 42 | VX_onehot_shift | Bit Manip | Small | 0 cycles |
-| 43 | VX_pe_serializer | Stream Util | Medium | Multi-cycle |
-| 44 | VX_pending_size | Counter | Small | 0-1 cycles |
-| 45 | VX_pipe_buffer | Buffer | Varies | N cycles |
-| 46 | VX_pipe_register | Buffer | Varies | N cycles |
-| 47 | VX_popcount | Arithmetic | Small | O(log N) |
-| 48 | VX_priority_arbiter | Arbiter | Small | 0 cycles |
-| 49 | VX_priority_encoder | Encoder | Small | O(log N) |
-| 50 | VX_reduce_tree | Arithmetic | Small | O(log N) |
-| 51 | VX_reset_relay | Sync | Small | 1 cycle |
-| 52 | VX_rom | Memory | Varies | 0-1 cycles |
-| 53 | VX_rr_arbiter | Arbiter | Medium | 0 cycles |
-| 54 | VX_scan | Encoder | Medium | O(log N) |
-| 55 | VX_scope_switch | Debug | Small | 0 cycles |
-| 56 | VX_scope_tap | Debug | Large | Multi-cycle |
-| 57 | VX_serial_div | Arithmetic | Small | Multi-cycle |
-| 58 | VX_serial_mul | Arithmetic | Small | Multi-cycle |
-| 59 | VX_shift_register | Buffer | Varies | N cycles |
-| 60 | VX_skid_buffer | Buffer | Small | 0-1 cycles |
-| 61 | VX_sp_ram | Memory | Varies | 0-1 cycles |
-| 62 | VX_stream_arb | Interconnect | Medium | 0-1 cycles |
-| 63 | VX_stream_buffer | Buffer | Small | 0-1 cycles |
-| 64 | VX_stream_dispatch | Stream Util | Medium | 0-1 cycles |
-| 65 | VX_stream_fork | Stream Util | Small | 0 cycles |
-| 66 | VX_stream_join | Stream Util | Small | 0 cycles |
-| 67 | VX_stream_omega | Interconnect | Large | O(log N) |
-| 68 | VX_stream_pack | Stream Util | Medium | 0-1 cycles |
-| 69 | VX_stream_switch | Interconnect | Medium | 0-1 cycles |
-| 70 | VX_stream_unpack | Stream Util | Medium | Multi-cycle |
-| 71 | VX_stream_xbar | Interconnect | Large | 0-1 cycles |
-| 72 | VX_stream_xpoint | Interconnect | Medium | 0-1 cycles |
-| 73 | VX_ticket_lock | Allocator | Small | 0-1 cycles |
-| 74 | VX_toggle_buffer | Buffer | Small | 1 cycle |
-| 75 | VX_transpose | Bit Manip | Zero | 0 cycles |
-| 76 | VX_wallace_mul | Arithmetic | Large | O(log N) |
+| 28 | VX_idle_clockgate | Sync | Small | 0 cycles |
+| 29 | VX_index_buffer | Memory | Medium | 0-1 cycles |
+| 30 | VX_index_queue | Memory | Medium | 0-1 cycles |
+| 31 | VX_ks_adder | Arithmetic | Medium | O(log N) |
+| 32 | VX_lzc | Encoder | Small | O(log N) |
+| 33 | VX_matrix_arbiter | Arbiter | Medium | 0 cycles |
+| 34 | VX_mem_bank_adapter | Memory Adapter | Large | Multi-cycle |
+| 35 | VX_mem_coalescer | Memory Adapter | Large | Multi-cycle |
+| 36 | VX_mem_data_adapter | Memory Adapter | Medium | Multi-cycle |
+| 37 | VX_mem_scheduler | Scheduler | Large | Multi-cycle |
+| 38 | VX_multiplier | Arithmetic | Varies | Configurable |
+| 39 | VX_mux | Mux/Demux | Small | 0 cycles |
+| 40 | VX_nz_iterator | Stream Util | Small | 0-1 cycles |
+| 41 | VX_onehot_encoder | Encoder | Small | O(log N) |
+| 42 | VX_onehot_mux | Mux/Demux | Small | 0 cycles |
+| 43 | VX_onehot_shift | Bit Manip | Small | 0 cycles |
+| 44 | VX_pe_serializer | Stream Util | Medium | Multi-cycle |
+| 45 | VX_pending_size | Counter | Small | 0-1 cycles |
+| 46 | VX_pipe_buffer | Buffer | Varies | N cycles |
+| 47 | VX_pipe_clockgate | Sync | Small | 0 cycles |
+| 48 | VX_pipe_register | Buffer | Varies | N cycles |
+| 49 | VX_popcount | Arithmetic | Small | O(log N) |
+| 50 | VX_priority_arbiter | Arbiter | Small | 0 cycles |
+| 51 | VX_priority_encoder | Encoder | Small | O(log N) |
+| 52 | VX_reduce_tree | Arithmetic | Small | O(log N) |
+| 53 | VX_reset_relay | Sync | Small | 1 cycle |
+| 54 | VX_rom | Memory | Varies | 0-1 cycles |
+| 55 | VX_rr_arbiter | Arbiter | Medium | 0 cycles |
+| 56 | VX_scan | Encoder | Medium | O(log N) |
+| 57 | VX_scope_switch | Debug | Small | 0 cycles |
+| 58 | VX_scope_tap | Debug | Large | Multi-cycle |
+| 59 | VX_serial_div | Arithmetic | Small | Multi-cycle |
+| 60 | VX_serial_mul | Arithmetic | Small | Multi-cycle |
+| 61 | VX_shift_register | Buffer | Varies | N cycles |
+| 62 | VX_skid_buffer | Buffer | Small | 0-1 cycles |
+| 63 | VX_sp_ram | Memory | Varies | 0-1 cycles |
+| 64 | VX_stream_arb | Interconnect | Medium | 0-1 cycles |
+| 65 | VX_stream_buffer | Buffer | Small | 0-1 cycles |
+| 66 | VX_stream_dispatch | Stream Util | Medium | 0-1 cycles |
+| 67 | VX_stream_fork | Stream Util | Small | 0 cycles |
+| 68 | VX_stream_join | Stream Util | Small | 0 cycles |
+| 69 | VX_stream_omega | Interconnect | Large | O(log N) |
+| 70 | VX_stream_pack | Stream Util | Medium | 0-1 cycles |
+| 71 | VX_stream_switch | Interconnect | Medium | 0-1 cycles |
+| 72 | VX_stream_unpack | Stream Util | Medium | Multi-cycle |
+| 73 | VX_stream_xbar | Interconnect | Large | 0-1 cycles |
+| 74 | VX_stream_xpoint | Interconnect | Medium | 0-1 cycles |
+| 75 | VX_ticket_lock | Allocator | Small | 0-1 cycles |
+| 76 | VX_toggle_buffer | Buffer | Small | 1 cycle |
+| 77 | VX_transpose | Bit Manip | Zero | 0 cycles |
+| 78 | VX_wallace_mul | Arithmetic | Large | O(log N) |

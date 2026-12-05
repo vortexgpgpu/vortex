@@ -184,7 +184,7 @@ detectors:
     kind: code_tokens
     class: R3
     paths: ["hw/rtl/**"]
-    patterns: ['\b(negedge)\b', '\b(posedge\s+(?!(?:clk|ap_clk)\b)[A-Za-z_][\w.]*)', '\b(VX_clockgate)\b', '\b(always_latch)\b']
+    patterns: ['\b(negedge)\b', '\b(posedge\s+(?!(?:clk|ap_clk)\b)[A-Za-z_][\w.]*)', '\b(VX_\w*clockgate)\b', '(`GATED_CLK)\b', '\b(always_latch)\b']
     why: "A new clock, a gated clock, a latch, a negative edge or an asynchronous reset changes what every flow must time and verify (docs/guidelines/verilog/clocks_resets_power.md, V-CRP). Each one is rare and needs the clocking obligations (code-review-policy.md section 3)."
 
 # Evidence checks. They never raise above R2.
