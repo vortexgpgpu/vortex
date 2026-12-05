@@ -27,7 +27,9 @@
             end \
         end
 `else
-    `define RAM_INITIALIZATION
+    `define RAM_INITIALIZATION \
+        `UNUSED_PARAM (INIT_ENABLE) \
+        `UNUSED_SPARAM (INIT_FILE)
 `endif
 
 `ifdef SIMULATION
