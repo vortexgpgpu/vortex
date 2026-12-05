@@ -1054,7 +1054,7 @@ public:
       frag_t fr = tcu_is_wgmma(tcu_type) ? this->head_frag(b, tpuArgs) : frag_t{tpuArgs.step_m, tpuArgs.step_n, 0, 1};
       bool part = (fr.phase + 1 < fr.group);
 #else
-      bool part = false;
+      [[maybe_unused]] constexpr bool part = false;
 #endif
 
       // Execute once per trace; results persist across backpressure retries
