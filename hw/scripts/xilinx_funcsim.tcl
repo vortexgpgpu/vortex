@@ -1,0 +1,38 @@
+# Copyright © 2019-2023
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# -----------------------------------------------------------------------------
+# xilinx_funcsim.tcl — export the implemented design as a funcsim netlist
+#
+# The netlist is simulated (Verilator, hw/scripts/verilator_unisims) to produce a
+# SAIF whose net names match the implemented design, for xilinx_power_analysis.tcl.
+#
+# Environment variables:
+#   DCP_FILE      Post-implementation checkpoint (default: post_impl.dcp)
+#
+# Output: netlist_funcsim.v
+# -----------------------------------------------------------------------------
+
+set checkpoint "post_impl.dcp"
+if {[info exists ::env(DCP_FILE)] && $::env(DCP_FILE) ne ""} {
+  set checkpoint $::env(DCP_FILE)
+}
+set netlist "netlist_funcsim.v"
+if {![file exists $checkpoint]} {
+  puts "ERROR: Checkpoint not found: $checkpoint"
+  puts "       Run 'make build' first."
+  exit 1
+}
+open_checkpoint $checkpoint
+write_verilog -mode funcsim -force $netlist
+puts "INFO: funcsim netlist ([get_property TOP [current_design]]) -> $netlist"

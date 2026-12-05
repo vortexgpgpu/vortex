@@ -20,6 +20,14 @@ tests:
     needs: [beacon]
     run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ram_fold.py"
     touches: [hw/scripts/ram_fold.py, ci/test_ram_fold.py]
+  # The SAIF rewriters of the synthesis power flows: saif_filter.py (instance
+  # extraction and re-rooting) and saif_netlist.py (Vivado netlist names,
+  # rtlsim port-recording replay).
+  - id: ci-saif-tools
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_netlist.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_filter.py"
+    touches: [hw/scripts/saif_filter.py, hw/scripts/saif_netlist.py, ci/test_saif_netlist.py, ci/test_saif_filter.py]
   - id: hw-mmu-park
     via: script
     run: "make -C hw/unittest/mmu_park run"

@@ -148,6 +148,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Vivado SAIF power annotates the whole netlist.** `read_saif` matches by net name, and an RTL SAIF from `rtlsim` matches only the
+  nets that keep their RTL names through synthesis (about 1% on a TFR FEDP), so `power_saif.rpt` was mostly a vectorless estimate.
+  The documented flow is unchanged (`blackbox.sh --saif`, then `make <dut>-power SAIF_FILE=... SAIF_INST=...`): a SAIF build of
+  `rtlsim` now also records the processor's ports (`trace.ports`), and when `SAIF_INST` is the DUT's top, `power` replays the recording
+  into the post-route netlist under Verilator, checks the netlist reproduces the recorded outputs, and annotates that netlist SAIF.
+  The simulation is the Yosys flow's `gate-saif` (`hw/syn/gate_saif.mk`, shared), with Verilator models of the UNISIM primitives
+  (`hw/scripts/verilator_unisims`, checked against Vivado's in xsim by `equiv/run.sh`). `power` reports the matched-net coverage and
+  fails when the SAIF matches no design net. See [docs/synthesis_analysis.md](docs/synthesis_analysis.md#netlist-level-saif).
 - **Trap CSR writes before ECALL, EBREAK and MRET.** A `csrw mepc` in a trap handler could still be pending when the following `mret`
   read `mepc`, returning the warp to the trapping instruction. ECALL, EBREAK, an illegal-instruction trap and MRET now wait for pending
   writes to `mstatus`, `mtvec` and `mepc`, in SimX and RTL. New regression test `trap` and parity cases
