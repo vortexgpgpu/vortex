@@ -446,6 +446,8 @@ vx_result_t Device::cp_init() {
         if (vm_mgr_->install_identity_map(sys.stack_lo, sys.lmem_hi - sys.stack_lo) != 0) {
           return VX_ERR_DEVICE_LOST;
         }
+        // The pinned slab's PAs are VX_MEM_PHYS buffers' VAs too (identity
+        // mapped), so no minted VA may fall in it.
         if (pinned_size_ > 0 && vm_mgr_->reserve_identity_window(pinned_base_, pinned_size_) != 0) {
           return VX_ERR_DEVICE_LOST;
         }
@@ -1241,6 +1243,14 @@ vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
         if (!vm_mgr_) {
             return VX_ERR_NOT_SUPPORTED;
         }
+        // A sparse buffer's pages are minted VAs, bound read-write: a fixed
+        // physical address is a contradiction, other access is not supported.
+        if (flags & VX_MEM_PHYS) {
+          return VX_ERR_INVALID_VALUE;
+        }
+        if ((flags & VX_MEM_READ_WRITE) != VX_MEM_READ_WRITE) {
+          return VX_ERR_NOT_SUPPORTED;
+        }
         const uint64_t asize = (size + VX_VM_PAGE_SIZE - 1) & ~uint64_t(VX_VM_PAGE_SIZE - 1);
         {
             std::lock_guard<std::mutex> g(vm_mu_);
@@ -1270,6 +1280,35 @@ vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
         auto& alloc = from_pinned ? *pinned_mem_ : global_mem_;
         if (alloc.allocate(asize, out_addr) != 0)
             return VX_ERR_OUT_OF_DEVICE_MEMORY;
+    }
+    // Without the slab (size 0, or a runtime built without VM), a PHYS
+    // buffer's PA comes from global_mem_, whose addresses minted VAs take too:
+    // a PA whose identity VAs a minted buffer holds is kept aside and the next
+    // one tried; the ones kept aside go back once one fits.
+    if ((flags & VX_MEM_PHYS) && !from_pinned && vm_mgr_) {
+      std::vector<uint64_t> taken;
+      vx_result_t rc = VX_SUCCESS;
+      for (;;) {
+        {
+          std::lock_guard<std::mutex> g(vm_mu_);
+          if (vm_mgr_->identity_map_available(*out_addr, asize)) {
+            break;
+          }
+        }
+        taken.push_back(*out_addr);
+        std::lock_guard<std::mutex> g(mu_);
+        if (global_mem_.allocate(asize, out_addr) != 0) {
+          rc = VX_ERR_OUT_OF_DEVICE_MEMORY;
+          break;
+        }
+      }
+      std::lock_guard<std::mutex> g(mu_);
+      for (auto pa : taken) {
+        global_mem_.release(pa);
+      }
+      if (rc != VX_SUCCESS) {
+        return rc;
+      }
     }
     // VM: *out_addr is a PA. VX_MEM_PHYS keeps it (identity-mapped so the
     // kernel reaches it at VA==PA); otherwise mint a fresh VA + install
@@ -1301,6 +1340,11 @@ vx_result_t Device::mem_reserve(uint64_t addr, uint64_t size, uint32_t flags) {
     (void)flags;
     if (size == 0) {
         return VX_ERR_INVALID_VALUE;
+    }
+    // A sparse buffer has no memory at a caller-chosen address: only mem_alloc
+    // makes one.
+    if (flags & VX_MEM_SPARSE) {
+      return VX_ERR_INVALID_VALUE;
     }
     // Page-granular under VM for the same reason as mem_alloc: a reservation
     // that ends mid-page would put a later allocation in the same page and
@@ -1350,6 +1394,20 @@ vx_result_t Device::mem_bind(uint64_t addr, bool bound, uint64_t mem_addr,
     }
     if ((addr | mem_addr | size) & (page - 1)) {
         return VX_ERR_INVALID_VALUE;
+    }
+    // Only a sparse reservation's pages are rebound: any other mapped page
+    // belongs to memory of its own (a buffer the flag alone made sparse,
+    // vx_buffer_reserve's identity pages).
+    {
+      std::lock_guard<std::mutex> g(mu_);
+      auto it = sparse_.upper_bound(addr);
+      if (it == sparse_.begin()) {
+        return VX_ERR_INVALID_VALUE;
+      }
+      --it;
+      if (addr + size < addr || addr + size > it->first + it->second) {
+        return VX_ERR_INVALID_VALUE;
+      }
     }
     std::lock_guard<std::mutex> g(vm_mu_);
     // Every page is checked before any is rewritten, so a bind either applies

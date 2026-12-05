@@ -46,6 +46,7 @@ Check: the `logic_gate` CI cell, which runs whenever `perf_gate`'s rtlsim cells 
 
 ### X-EV-5 · MUST · A red `logic_gate` is fixed or justified
 - A unit that got deeper, or a design whose area grew past 5 %, is a regression: it is fixed or proven inherent per [B-3](../../bug_fixes.md#6-performance-and-area-regressions), and only then re-recorded per X-EV-1.
+- A new entry does not escape this. A rewritten or renamed unit is compared with the parent revision's build of the DUT that held its predecessor (`--against-rev`). A new unit's first baseline and gate budget (`lut_budget`, `area_budget_um2`) come with the X-EV-8 table of every mechanism it adds; a budget taken from the change's own build alone is not evidence that the design fits it.
 - `fpga_gate` and `logic_gate` measure the same `hw/unittest/*/VX_*_top.sv` wrappers through different flows, so a divergence between them is a finding, not noise.
 - Keep `hw/syn/{xilinx,yosys}/dut/catalog.mk` in step when adding or renaming a DUT.
 
@@ -58,6 +59,17 @@ Check: the `logic_gate` CI cell.
 
 Why: silent gaps in evidence are how regressions land.
 Check: review against the PR template.
+
+### X-EV-8 · MUST · An added mechanism shows its own gain and cost
+- A change that adds hardware structure for cycles, bandwidth or Fmax — a port, an engine, a replica, a buffer, a queue, a bank or a lane — measures that structure alone, built and not built: cycles on the `perf_gate` or `model_parity` cases it targets (or Fmax and depth, for a timing structure), and Beacon area and depth (`beacon` and `beacon_asic`).
+- Both sides run on a configuration that builds the structure. A gain measured where its generate branch is not built does not count.
+- A change that adds several mechanisms gives one row per mechanism. A shared delta is not split by argument.
+- The not-built side may be a temporary local edit; it need not stay in the tree.
+- A structure that does not pay for its cost in the configurations that build it (principle 1) is removed. Turning it off by default does not justify it.
+- Structure added for correctness (a bug fix, a forward-progress reservation) is exempt; B-2 and V-FP-1 cover it.
+
+Why: the gates see only a change's net delta, and a new unit has no baseline at all, so a mechanism bundled with a real gain, or measured where it is not built, lands on argument (principles 1 and 5).
+Check: review of the PR's evidence table; the `rtl-review` skill.
 
 ## What to run
 

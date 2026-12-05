@@ -17,6 +17,7 @@
 
 ## Development
 
+- [Configuration Reference](configuration_reference.md): every `VX_CFG_*` build knob with its default, generated from `VX_config.toml`
 - [Simulation](simulation.md): building and running each simulation driver
 - [Testing](testing.md): running applications and test suites with `blackbox.sh`
 - [Continuous Integration](continuous_integration.md): the CI catalog and how to run it locally

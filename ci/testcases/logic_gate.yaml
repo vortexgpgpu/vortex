@@ -143,8 +143,8 @@ builds:
     -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE
   interfaces: VX_core
 
-# Warp-wide local memory with two LSU blocks: both pass engines, the
-# dual-port banks the read engine reads through, and the atomic logic.
+# Warp-wide local memory with two LSU blocks: the one pass engine's block
+# arbitration, the single-ported banks, and the atomic logic.
 - id: lmem
   group: core
   dut: lmem
