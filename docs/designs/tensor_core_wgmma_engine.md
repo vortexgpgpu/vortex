@@ -534,12 +534,10 @@ orders it. Group 0 is a single fragment because on k0 rs1 and rs2 carry the
 descriptors, and every k-step is grouped alike. ZC: the k0 micro-ops read no C (`used_rs` clears it) and
 `VX_tcu_ctl` feeds the block a zero C.
 
-**Issue hints.** The batch's commit WGMMA is a locked sequence (`10 … 01`,
-`fu_lock` then `fu_unlock`): no other warp's micro-op enters its slot until it
-ends, so the turn's micro-ops all reach every block before any of the next
-turn's. Every other async WGMMA is unlocked (`00` on every micro-op): the
-issue arbiter interleaves it with the slot's other warps (`UOP_ISSUE_YIELD`).
-The next turn is granted once every block has accepted the commit WGMMA's
+**Issue hints.** Every async WGMMA is a locked sequence (`10 … 01`,
+`fu_lock` then `fu_unlock`), as a sync one is: no other warp's micro-op enters
+its slot until it ends, so the turn's micro-ops all reach every block before
+any of the next turn's. The next turn is granted once every block has accepted the commit WGMMA's
 first micro-op, so the next warpgroup's front end runs in that WGMMA's shadow.
 
 **Turn gate** (`VX_tcu_turn`, in `VX_tcu_shared`). It observes every block's

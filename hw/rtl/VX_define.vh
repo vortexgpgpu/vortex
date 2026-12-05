@@ -209,8 +209,6 @@
 // the issue arbiter interleaves them with other warps'. Internal derived macro.
 `ifdef EXT_LDST_ANY_ENABLE
     `define UOP_ISSUE_YIELD_ENABLE
-`elsif VX_CFG_TCU_ASYNC_ENABLE
-    `define UOP_ISSUE_YIELD_ENABLE
 `endif
 
 // A launch master supplies its warp's lane launch words: the raster engine's

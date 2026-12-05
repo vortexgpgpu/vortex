@@ -100,12 +100,10 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     // k-step 0, and group g > 0 runs fragments 3g-2 up to 3g (at most NRC-1).
     // A group uop reads C of its first two fragments on rs1 and rs2 and of
     // its last on rs3, and writes the last (rd); VX_tcu_ctl splits it. ZC: the
-    // k0 uops read no C. The commit WGMMA's uops are locked in their slot
+    // k0 uops read no C. Every WGMMA's uops are locked in their slot
     // (10 ... 01), so the turn's uops all reach every block before the next
-    // turn's; the others are unlocked (00) and interleave with other warps'
-    // instructions.
+    // turn's.
     wire is_async     = tcu_op_is_async(ibuf_in.op_type);
-    wire async_commit = ibuf_in.op_type[INST_TCU_ASYNC_COMMIT_BIT];
     wire async_zc     = ibuf_in.op_type[INST_TCU_ASYNC_ZC_BIT];
     wire [5:0] async_nrc = tcu_async_nrc(ibuf_in.op_args.tcu.cd_nregs);
     wire [3:0] async_ng  = tcu_async_groups(ibuf_in.op_args.tcu.cd_nregs);
@@ -469,12 +467,6 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         if (is_wgmma) begin
             ibuf_r.fu_lock   = (uop_idx == '0);
             ibuf_r.fu_unlock = (uop_idx == (uop_count - UOP_CTR_W'(1)));
-        `ifdef VX_CFG_TCU_ASYNC_ENABLE
-            if (is_async && !async_commit) begin
-                ibuf_r.fu_lock   = 1'b0;
-                ibuf_r.fu_unlock = 1'b0;
-            end
-        `endif
             // Expose first/last-uop predicates via op_args.tcu so downstream
             // consumers (bbuf, lockstep) read a single source of truth.
             ibuf_r.op_args.tcu.is_first_uop = is_wg_first_compute_uop;
