@@ -11,12 +11,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-`include "VX_platform.vh"
+`include "VX_define.vh"
 
 // Clock gate for a fixed-latency pipeline that advances on `enable`: open
 // while a request enters (valid_in, combinationally, so no wake-up cycle) or
 // one entered in the last DEPTH enabled cycles, i.e. is still in flight, and
-// during reset. ASIC only; elsewhere clk_out is clk_in.
+// during reset. Built only with clock gating (see VX_clockgate).
 `TRACING_OFF
 module VX_pipe_clockgate #(
     parameter DEPTH = 1
@@ -29,7 +29,6 @@ module VX_pipe_clockgate #(
 );
     `STATIC_ASSERT (DEPTH > 0, ("invalid parameter"))
 
-`ifdef ASIC
     localparam CNTW = `CLOG2(DEPTH + 1);
 
     reg [CNTW-1:0] in_flight;
@@ -50,12 +49,6 @@ module VX_pipe_clockgate #(
         .en      (reset || valid_in || (in_flight != 0)),
         .clk_out (clk_out)
     );
-`else
-    `UNUSED_VAR (reset)
-    `UNUSED_VAR (enable)
-    `UNUSED_VAR (valid_in)
-    assign clk_out = clk_in;
-`endif
 
 endmodule
 `TRACING_ON

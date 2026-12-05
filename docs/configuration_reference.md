@@ -38,6 +38,7 @@ Conventions:
 | `VX_CFG_LMEM_ENABLE` | `true` | Builds the per-core local (shared) memory that the LSU routes local-address accesses to; DXA requires it. |
 | `VX_CFG_L2_ENABLE` | `false` | Builds the per-cluster L2 cache shared by the cluster's sockets; when false the L2 is a passthrough. |
 | `VX_CFG_L3_ENABLE` | `false` | Builds the device-wide L3 cache shared by all clusters; when false the L3 is a passthrough. |
+| `VX_CFG_CLOCK_GATING_ENABLE` | `false` | Gates the clock of idle cores and caches through integrated clock-gating cells; ASIC flows only, every other flow refuses it. |
 
 ## `[isa]`
 

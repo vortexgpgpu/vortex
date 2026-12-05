@@ -144,7 +144,7 @@ import VX_tcu_pkg::*;
     // address must not execute stale icache lines.
     VX_dcr_flush_if dcr_flush_if();
 
-`ifdef ASIC
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
     // the whole core runs on core_clk, gated off while it is idle
     wire core_clk;
 `endif
@@ -874,7 +874,7 @@ import VX_tcu_pkg::*;
     // MMU's translations.
     assign busy = sched_busy || mem_unit_busy;
 
-`ifdef ASIC
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
     // Whole-core clock gate. The core is clocked while it is busy or has a store
     // in flight, while a request or response is on any of its interfaces (in
     // either direction, so a waiting handshake completes), during a cache flush,

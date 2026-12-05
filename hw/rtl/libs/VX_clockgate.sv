@@ -13,9 +13,10 @@
 
 `include "VX_define.vh"
 
-// Integrated clock gate, ASIC only: the PDK's ICG cell (VX_clockgate_asic,
-// mapped by hw/syn/libs/icg/<pdk>.v). clk_out follows clk_in while en is high
-// and stays low otherwise; en is latched while clk_in is low, so no glitch.
+// Integrated clock gate: the PDK's ICG cell (VX_clockgate_asic, mapped by
+// hw/syn/libs/icg/<pdk>.v). clk_out follows clk_in while en is high and stays
+// low otherwise; en is latched while clk_in is low, so no glitch. Built only
+// with VX_CFG_CLOCK_GATING_ENABLE on an ASIC flow; any other build fails here.
 
 `TRACING_OFF
 
@@ -25,6 +26,9 @@ module VX_clockgate (
     output wire clk_out
 );
 
+`ifndef VX_CFG_CLOCK_GATING_ENABLE
+    `STATIC_ASSERT(0, ("VX_clockgate needs VX_CFG_CLOCK_GATING_ENABLE"))
+`endif
 `ifdef ASIC
     VX_clockgate_asic icg (
         .clk_in  (clk_in),
@@ -32,7 +36,7 @@ module VX_clockgate (
         .clk_out (clk_out)
     );
 `else
-    `STATIC_ASSERT(0, ("VX_clockgate is ASIC-only"))
+    `STATIC_ASSERT(0, ("clock gating needs an ASIC flow"))
     `UNUSED_VAR (clk_in)
     `UNUSED_VAR (en)
     assign clk_out = clk_in;

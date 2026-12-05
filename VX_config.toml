@@ -25,6 +25,9 @@ VX_CFG_L2_ENABLE = false
 # Builds the device-wide L3 cache shared by all clusters; when false the L3 is a passthrough.
 VX_CFG_L3_ENABLE = false
 
+# Gates the clock of idle cores and caches through integrated clock-gating cells; ASIC flows only, every other flow refuses it.
+VX_CFG_CLOCK_GATING_ENABLE = false
+
 
 [isa]
 
