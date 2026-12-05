@@ -597,6 +597,14 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
                 case (fsm_state_r)
                     S_IDLE: begin
+                    `ifdef VX_CFG_TCU_ASYNC_ENABLE
+                        // The K-major offsets matter only in a fetch: load
+                        // them in every idle cycle, the alloc's included, as
+                        // km_thr_r, so the descriptor-key compare does not
+                        // gate them.
+                        km_word_off_req_r <= km_word_off_init;
+                        km_word_off_rsp_r <= km_word_off_init;
+                    `endif
                         if (alloc_en) begin
                             fsm_state_r         <= S_FETCH_A;
                             rd_epoch_r          <= ~rd_epoch_r;
@@ -626,8 +634,10 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                             slot_cta_id_r       <= req_cta_id;
                             km_req_ctr_r        <= '0;
                             km_rsp_ctr_r        <= '0;
+                        `ifndef VX_CFG_TCU_ASYNC_ENABLE
                             km_word_off_req_r   <= km_word_off_init;
                             km_word_off_rsp_r   <= km_word_off_init;
+                        `endif
                             req_inflight_r      <= 1'b0;
                         end
                     end
