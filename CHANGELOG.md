@@ -148,6 +148,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **64-bit signed division in FPGA and ASIC builds.** The serial divider corrected the signs of the quotient and remainder from
+  bit 31 of the operands instead of their sign bit, so on the 64-bit core signed `DIV`/`REM` returned wrong results whenever the
+  two differ (`0x80000000 / 2`, `-2^32 / 3`). rtlsim simulates a C model in the divider's place, so no system test ran it.
+  `hw-serial-div` checks the divider against RISC-V `DIV`/`REM` at 32 and 64 bits.
 - **rtlsim reports a divergence-stack overflow.** The first pop of an IPDOM entry only switches it to its else-path, but it
   cleared the stack's full flag, so the next divergent push overwrote a live entry and the overflow assertion (SimX aborts
   there) never fired. The flag now clears only when an entry leaves the stack. `hw-ipdom-stack` checks the occupancy
