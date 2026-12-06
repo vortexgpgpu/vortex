@@ -13,6 +13,8 @@
 
 `include "VX_define.vh"
 
+`ifdef VX_CFG_EXT_CPA_ENABLE
+
 // The copy engine of one LSU block (cp.async): the copies, commits and waits
 // the block's input takes, the global reads the copies issue, their
 // shared-memory fills and each warp's copy groups.
@@ -554,3 +556,5 @@ module VX_cpa_engine import VX_gpu_pkg::*; #(
 `endif
 
 endmodule
+
+`endif // VX_CFG_EXT_CPA_ENABLE
