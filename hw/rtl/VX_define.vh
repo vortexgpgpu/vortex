@@ -206,11 +206,14 @@
 `endif
 
 // Integer mul/div via DPI: simulation only (not synthesis) with DPI enabled.
-// Internal derived macros — not VX_CFG_* knobs.
+// Internal derived macros — not VX_CFG_* knobs. A SAIF build keeps the
+// synthesized units: its activity and timing must be the synthesized core's.
 `ifndef SYNTHESIS
 `ifdef SV_DPI
+`ifndef SAIF_TRACE
     `define IMUL_DPI
     `define IDIV_DPI
+`endif
 `endif
 `endif
 

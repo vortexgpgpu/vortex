@@ -159,8 +159,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `hw/syn/gate_saif.mk`). `hw/scripts/verilator_unisims` models the UNISIM primitives the netlist uses (LUTs, flops, `CARRY8`,
   SRLs, LUTRAMs, `RAMB18E2`/`RAMB36E2`, `DSP48E2` with its A/B and P cascades), refuses the configurations it does not model, and
   is checked against Vivado's UNISIM models in xsim (`check_models.py`). `power` also reports the SAIF coverage and fails below
-  0.1% (90% on a replay). Vivado's `read_saif` now reads Verilator's SAIF, whose header it rejected, and a dotted `SAIF_INST` is
-  mapped to the SAIF's `/` divider (a dotted path matched one net). See
+  0.1% (90% on a replay). A SAIF build (`SAIF=1`) simulates the synthesized integer multiplier and divider, not their DPI models,
+  so its activity and timing are the synthesized core's. Vivado's `read_saif` now reads Verilator's SAIF, whose header it
+  rejected, and a dotted `SAIF_INST` is mapped to the SAIF's `/` divider (a dotted path matched one net). See
   [docs/synthesis_analysis.md](docs/synthesis_analysis.md#netlist-level-saif).
 - **Trap CSR writes before ECALL, EBREAK and MRET.** A `csrw mepc` in a trap handler could still be pending when the following `mret`
   read `mepc`, returning the warp to the trapping instruction. ECALL, EBREAK, an illegal-instruction trap and MRET now wait for pending
