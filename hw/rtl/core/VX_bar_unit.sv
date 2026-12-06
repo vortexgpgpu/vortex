@@ -60,6 +60,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
     logic [`VX_CFG_NUM_BARRIERS-1:0] gbar_pending_phase_r, gbar_pending_phase_n;
     logic [`VX_CFG_NUM_BARRIERS-1:0][`VX_CFG_NUM_WARPS-1:0] gbar_waiters_r, gbar_waiters_n;
 
+    logic gbar_complete;
     logic gbar_enqueue;
     logic [NB_WIDTH-1:0] gbar_enqueue_id;
     logic [CORE_ID_WIDTH-1:0] gbar_enqueue_size_m1;
@@ -83,6 +84,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
         gbar_pending_n = gbar_pending_r;
         gbar_pending_phase_n = gbar_pending_phase_r;
         gbar_waiters_n = gbar_waiters_r;
+        gbar_complete = 0;
         gbar_enqueue = 0;
         gbar_enqueue_id = 'x;
         gbar_enqueue_size_m1 = 'x;
@@ -154,16 +156,8 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
                 // unlock warps if decrementing event to 0 and all warps have arrived
                 if ((req_data.phase == 0) && (events_r == EVENT_WIDTH'(1)) && (mask_r == active_warps)) begin
                     mask_n = '0;
-                    if (USE_GBAR) begin
-                        gbar_enqueue = 1; // notify global barrier
-                        gbar_enqueue_id = req_data.id;
-                        gbar_enqueue_size_m1 = CORE_ID_WIDTH'(count_r); // was saved in barrier_arrive
-                    end else begin
-                        unlock_valid_n = (gbar_waiters_n[req_data.id] != '0);
-                        unlock_mask_n = gbar_waiters_n[req_data.id];
-                        gbar_waiters_n[req_data.id] = '0;
-                        phase_n = next_phase;
-                    end
+                    gbar_complete = 1;
+                    gbar_enqueue_size_m1 = CORE_ID_WIDTH'(count_r); // was saved in barrier_arrive
                 end
             end else if (req_data.is_arrive) begin
                 // barrier arrival
@@ -173,16 +167,8 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
                 end
                 if (wait_mask == active_warps && events_r == 0) begin
                     mask_n = '0;
-                    if (USE_GBAR) begin
-                        gbar_enqueue = 1; // notify global barrier
-                        gbar_enqueue_id = req_data.id;
-                        gbar_enqueue_size_m1 = CORE_ID_WIDTH'(req_data.size_m1);
-                    end else begin
-                        unlock_valid_n = (gbar_waiters_n[req_data.id] != '0);
-                        unlock_mask_n = gbar_waiters_n[req_data.id];
-                        gbar_waiters_n[req_data.id] = '0;
-                        phase_n = next_phase;
-                    end
+                    gbar_complete = 1;
+                    gbar_enqueue_size_m1 = CORE_ID_WIDTH'(req_data.size_m1);
                 end else begin
                     // Add arriving warp to arrival mask
                     mask_n = wait_mask;
@@ -195,6 +181,19 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
                 end else begin
                     // add warp to wait list
                     gbar_waiters_n[req_data.id][req_wid] = 1;
+                end
+            end
+            // this core is done with the barrier: the device unit completes it
+            // across cores, or on a single core this core's arrival does
+            if (gbar_complete) begin
+                if (USE_GBAR) begin
+                    gbar_enqueue = 1; // notify global barrier
+                    gbar_enqueue_id = req_data.id;
+                end else begin
+                    unlock_valid_n = (gbar_waiters_n[req_data.id] != '0);
+                    unlock_mask_n = gbar_waiters_n[req_data.id];
+                    gbar_waiters_n[req_data.id] = '0;
+                    phase_n = next_phase;
                 end
             end
         end
