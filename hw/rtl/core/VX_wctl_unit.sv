@@ -167,9 +167,10 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
 
     // wspawn
 
+    wire wspawn_clamp = (| rs1_data[`VX_CFG_XLEN-1:NW_BITS+1]);
     wire [`VX_CFG_NUM_WARPS-1:0] wspawn_wmask;
     for (genvar i = 0; i < `VX_CFG_NUM_WARPS; ++i) begin : g_wspawn_wmask
-        assign wspawn_wmask[i] = (i < rs1_data[NW_BITS:0]) && (i != execute_if.data.header.wid);
+        assign wspawn_wmask[i] = (wspawn_clamp || ((NW_BITS+1)'(i) < rs1_data[NW_BITS:0])) && (i != execute_if.data.header.wid);
     end
     assign wspawn.wmask = wspawn_wmask;
     assign wspawn.pc    = from_fullPC(rs2_data);
