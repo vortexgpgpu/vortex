@@ -380,7 +380,7 @@
       ],
       "units": {
         "dev_ptw/walk_cache": 8,
-        "g_clusters_*_cluster/__buffer_ex685": 8,
+        "g_clusters_*_cluster/__buffer_ex715": 8,
         "g_clusters_*_cluster/g_sockets_*_socket/dcache/g_cache_wrap_*_cache_wrap/g_bypass_cache_bypass/core_bus_nc_switch/rsp_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
         "g_clusters_*_cluster/g_sockets_*_socket/dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/core_req_xbar/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_arbiter_arbiter/g_round_robin_rr_arbiter": 9,
         "g_clusters_*_cluster/g_sockets_*_socket/dcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_flush": 8,
