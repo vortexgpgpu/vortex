@@ -297,8 +297,8 @@ run-kmu-bus-arb:
 	$(MAKE) -C kmu_bus_arb clean
 
 # The Foldsim shell's host endpoints, every bench that has a Makefile, in three
-# groups: the AXI memory endpoint and the control plane, the virtual-memory
-# controller, and its grouped instances.
+# groups: the AXI memory endpoint (its folded ports at 4 ports among them) and
+# the control plane, the virtual-memory controller, and its grouped instances.
 FOLDSIM_MEM_BENCHES   := $(patsubst %/Makefile,%,$(wildcard foldsim_mem*/Makefile foldsim_ctrl*/Makefile))
 FOLDSIM_GROUP_BENCHES := $(patsubst %/Makefile,%,$(wildcard foldsim_vmem_group*/Makefile))
 FOLDSIM_VMEM_BENCHES  := $(filter-out $(FOLDSIM_GROUP_BENCHES),$(patsubst %/Makefile,%,$(wildcard foldsim_vmem*/Makefile)))

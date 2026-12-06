@@ -367,15 +367,24 @@ tests:
     run: "make -C hw/unittest run-kmu-bus-arb"
     touches: [hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/unittest/kmu_bus_arb]
   # The Foldsim shell's host endpoints (the toolchain's FOLDSIM_SHELL RTL, so
-  # one XLEN), each against its reference: the AXI memory endpoint and the
-  # control plane (~5 min), the virtual-memory controller over its row widths,
-  # cache sizes and instance counts (~28 min), and its grouped instances (~5 min).
+  # one XLEN), each against its reference: the AXI memory endpoint, its folded
+  # ports at 4 ports (one endpoint threaded by the Foldsim flow) and the control
+  # plane (~7 min), the folded ports at the image's 32 ports (~15 min, nightly),
+  # the virtual-memory controller over its row widths, cache sizes and instance
+  # counts (~28 min), and its grouped instances (~5 min).
   - id: hw-foldsim-mem
     via: script
     xlen: [32]
     needs: [foldsim]
     run: "make -C hw/unittest run-foldsim-mem"
     touches: [hw/unittest/foldsim_mem, hw/unittest/foldsim_ctrl, hw/unittest/common, VERSION]
+  - id: hw-foldsim-mem-fold32
+    via: script
+    xlen: [32]
+    tier: nightly
+    needs: [foldsim]
+    run: "make -C hw/unittest/foldsim_mem_fold run PORTS=32"
+    touches: [hw/unittest/foldsim_mem_fold, VERSION]
   - id: hw-foldsim-vmem
     via: script
     xlen: [32]

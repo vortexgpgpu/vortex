@@ -2,8 +2,11 @@
 // (foldsim_mem_par: PORTS unfolded endpoints, a master each), on the same REQ records: every port's RSP records must be
 // identical, record by record (the same target behaviour; host timing may differ). Each port's requests are its own
 // (reads and single-beat writes in the port's interleaved blocks: CH_SHIFT 5), drawn from a hash of (port, record),
-// so both see the same sequence whatever order they take them in. Device memory: an AXI model per master, answering in
-// order after 1 to +lat host cycles. Plusargs: +n=<records a port> +lat=<n> +mode=random|one|all|rows
+// so both see the same sequence whatever order they take them in. Each side sends a port's record only after the port's
+// RSP record before it came back, as a simulator does (its next cycle starts when the cycle has every input): the
+// folded endpoint holds two records a port and takes every one offered, so a sender running ahead overflows it.
+// Device memory: an AXI model per master, answering in order after 1 to +lat host cycles.
+// Plusargs: +n=<records a port> +lat=<n> +mode=random|one|all|rows
 // (one: port 3 alone, back to back; all: every port every cycle; rows: few rows, many row hits; random: mixed).
 // Prints PASS or the first difference.
 `include "foldsim_mem_rec.vh"
@@ -137,18 +140,23 @@ module tb;
 `define SIDE(S) \
   logic S``_req_valid, S``_req_ready, S``_req_treset, S``_rsp_valid, S``_rsp_ready; \
   logic [CW-1:0] S``_req_chan, S``_rsp_chan; logic [REQ_W-1:0] S``_req_bits; logic [RSP_W-1:0] S``_rsp_bits; \
-  int S``_k [PORTS]; int S``_turn = 0; \
+  int S``_k [PORTS]; int S``_rk [PORTS]; int S``_turn = 0; \
   always_comb begin \
     S``_req_valid = 0; S``_req_chan = '0; S``_req_bits = '0; S``_req_treset = 0; \
     for (int j = 0; j < PORTS; j++) begin \
       automatic int p = (S``_turn + j) % PORTS; \
-      if (!S``_req_valid && S``_k[p] < n) begin \
+      if (!S``_req_valid && S``_k[p] < n && S``_k[p] <= S``_rk[p]) begin \
         S``_req_valid = 1; S``_req_chan = CW'(p); S``_req_bits = rec(p, S``_k[p]); S``_req_treset = (S``_k[p] < 2); \
       end \
     end \
   end \
-  always @(posedge clk) if (reset) begin for (int p = 0; p < PORTS; p++) S``_k[p] <= 0; end \
-    else if (S``_req_valid && S``_req_ready) begin S``_k[S``_req_chan] <= S``_k[S``_req_chan] + 1; S``_turn <= (int'(S``_req_chan) + 1) % PORTS; end \
+  always @(posedge clk) if (reset) begin for (int p = 0; p < PORTS; p++) begin S``_k[p] <= 0; S``_rk[p] <= 0; end end \
+    else begin \
+      if (S``_req_valid && S``_req_ready) begin \
+        S``_k[S``_req_chan] <= S``_k[S``_req_chan] + 1; S``_turn <= (int'(S``_req_chan) + 1) % PORTS; \
+      end \
+      if (S``_rsp_valid && S``_rsp_ready) S``_rk[S``_rsp_chan] <= S``_rk[S``_rsp_chan] + 1; \
+    end \
   assign S``_rsp_ready = 1'b1;
   `SIDE(p)
 `ifndef SER
@@ -156,10 +164,12 @@ module tb;
 `else
   // SER: the folded side through foldsim_mem_ser, as a simulator's per-port channels: each REQ field (and the reset
   // token) a channel of its own, offered record after record with random gaps; each RSP field taken with random
-  // gaps, the records reassembled per port.
+  // gaps, the records reassembled per port. The fold pushes its RSP records with no ready into foldsim_mem_xrsp,
+  // whose two slots a port hold RSP (p, t) and (p, t+1) while the simulator takes the first.
   localparam QF = `FMR_REQ_FIELDS + 1, SF = `FMR_RSP_FIELDS;
-  logic f_req_valid, f_req_ready, f_req_treset, f_rsp_valid, f_rsp_ready;
+  logic f_req_valid, f_req_ready, f_req_treset, f_rsp_valid;
   logic [CW-1:0] f_req_chan, f_rsp_chan; logic [REQ_W-1:0] f_req_bits; logic [RSP_W-1:0] f_rsp_bits;
+  logic x_rsp_valid, x_rsp_ready, x_error; logic [CW-1:0] x_rsp_chan; logic [RSP_W-1:0] x_rsp_bits;
   logic [PORTS*QF-1:0] sq_valid, sq_ready; logic [PORTS*REQ_W-1:0] sq_bits; logic [PORTS-1:0] sq_treset;
   logic [PORTS*SF-1:0] ss_valid, ss_ready; logic [PORTS*RSP_W-1:0] ss_bits;
   int f_k [PORTS];                       // records whose every field was taken (for the TIMEOUT line)
@@ -180,10 +190,15 @@ module tb;
     end
     return o;
   endfunction
+  // A port's REQ field of record k is offered once every RSP field of record k - 1 was taken.
   always_comb begin
     for (int p = 0; p < PORTS; p++) begin
+      automatic int rdone = n;
+      for (int f = 0; f < SF; f++) begin
+        rdone = (ks[p][f] < rdone) ? ks[p][f] : rdone;
+      end
       for (int f = 0; f < QF; f++) begin
-        sq_valid[p * QF + f] = gq[p][f] && kq[p][f] < n;
+        sq_valid[p * QF + f] = gq[p][f] && kq[p][f] < n && kq[p][f] <= rdone;
         if (f < QF - 1) begin
           automatic logic [REQ_W-1:0] r = rec(p, kq[p][f]);
           for (int b = qlo(f); b < qlo(f + 1); b++) begin
@@ -246,8 +261,12 @@ module tb;
     .clk, .reset, .q_valid(sq_valid), .q_ready(sq_ready), .q_bits(sq_bits), .q_treset(sq_treset),
     .s_valid(ss_valid), .s_ready(ss_ready), .s_bits(ss_bits),
     .req_valid(f_req_valid), .req_ready(f_req_ready), .req_chan(f_req_chan), .req_treset(f_req_treset),
-    .req_bits(f_req_bits), .rsp_valid(f_rsp_valid), .rsp_ready(f_rsp_ready), .rsp_chan(f_rsp_chan),
-    .rsp_bits(f_rsp_bits));
+    .req_bits(f_req_bits), .rsp_valid(x_rsp_valid), .rsp_ready(x_rsp_ready), .rsp_chan(x_rsp_chan),
+    .rsp_bits(x_rsp_bits));
+  foldsim_mem_xrsp #(.PORTS(PORTS), .RSP_W(RSP_W)) xrsp (
+    .clk, .reset, .in_valid(f_rsp_valid), .in_chan(f_rsp_chan), .in_bits(f_rsp_bits),
+    .rsp_valid(x_rsp_valid), .rsp_ready(x_rsp_ready), .rsp_chan(x_rsp_chan), .rsp_bits(x_rsp_bits),
+    .error(x_error));
 `endif
 
   // The reference: PORTS endpoints, a master and memory each.
@@ -375,6 +394,18 @@ module tb;
           done_p++;
         end
       end
+      // The records have no bursts, so neither side may raise its error (the folded one also on a REQ slot
+      // overflow or a thread out of turn; with SER, xrsp on an RSP slot overflow).
+      if (!bad && (p_error || f_error)) begin
+        $display("ERROR at host cycle %0d: reference %b folded %b", cyc, p_error, f_error);
+        bad = 1;
+      end
+`ifdef SER
+      if (!bad && x_error) begin
+        $display("ERROR at host cycle %0d: xrsp slot overflow", cyc);
+        bad = 1;
+      end
+`endif
       if (bad) begin $display("FAIL"); $finish; end
       if (done_p == PORTS) begin
         // Both sides have taken every record and wait for the next: the same target cycle per port, so the same
