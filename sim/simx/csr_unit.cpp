@@ -431,39 +431,42 @@ void CsrUnit::process(instr_trace_t* trace) {
   trace->dst_data.assign(num_threads, reg_data_t{});
   auto& rd_data = trace->dst_data;
 
-  // The warp is processed one SFU-width packet at a time: a packet's active
-  // lanes read the CSR, then its first active lane supplies the write.
-  constexpr uint32_t kPacketLanes = VX_CFG_NUM_SFU_LANES;
-  for (uint32_t base = 0; base < num_threads; base += kPacketLanes) {
-    uint32_t first = num_threads;
-    for (uint32_t t = base; t < base + kPacketLanes; ++t) {
-      if (tmask.test(t)) {
+  // Multi-packet CSR instructions read the pre-write CSR across all packets
+  // (using the first packet's first active lane as the write source) and commit
+  // the write once at end-of-packet.
+  uint32_t first = num_threads;
+  for (uint32_t t = 0; t < num_threads; ++t) {
+    if (tmask.test(t)) {
+      if (first == num_threads) {
         first = t;
-        break;
       }
+      rd_data[t].i = this->get_csr(csr_addr, wid, t);
     }
-    if (first == num_threads) {
-      continue;
-    }
-    for (uint32_t t = first; t < base + kPacketLanes; ++t) {
-      if (tmask.test(t)) {
-        rd_data[t].i = this->get_csr(csr_addr, wid, t);
-      }
-    }
-    Word csr_value = rd_data[first].i;
-    Word src_v = csrArgs.is_imm ? csrArgs.imm : rs1_data[first].i;
+  }
+  if (first == num_threads) {
+    return;
+  }
+  if (trace->sop) {
+    sop_first_.at(wid) = first;
+    sop_rdata_.at(wid) = rd_data[first].i;
+    sop_src_.at(wid)   = csrArgs.is_imm ? csrArgs.imm : rs1_data[first].i;
+  }
+  if (trace->eop) {
+    uint32_t wr_tid = sop_first_.at(wid);
+    Word csr_value  = sop_rdata_.at(wid);
+    Word src_v      = sop_src_.at(wid);
     switch (csr_type) {
     case CsrType::CSRRW:
-      this->set_csr(csr_addr, src_v, wid, first);
+      this->set_csr(csr_addr, src_v, wid, wr_tid);
       break;
     case CsrType::CSRRS:
       if (src_v != 0) {
-        this->set_csr(csr_addr, csr_value | src_v, wid, first);
+        this->set_csr(csr_addr, csr_value | src_v, wid, wr_tid);
       }
       break;
     case CsrType::CSRRC:
       if (src_v != 0) {
-        this->set_csr(csr_addr, csr_value & ~src_v, wid, first);
+        this->set_csr(csr_addr, csr_value & ~src_v, wid, wr_tid);
       }
       break;
     default:

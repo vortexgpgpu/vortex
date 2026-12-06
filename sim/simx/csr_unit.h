@@ -72,6 +72,9 @@ private:
   const Core::PerfStats &core_perf_;
   SimPortOut<SchedCsrWrite> &sched_csr_wr_out_;
   std::array<Byte, VX_CFG_NUM_WARPS> fcsr_{};
+  std::array<uint32_t, VX_CFG_NUM_WARPS> sop_first_{};
+  std::array<Word, VX_CFG_NUM_WARPS> sop_src_{};
+  std::array<Word, VX_CFG_NUM_WARPS> sop_rdata_{};
   Word mtvec_ = 0;
 #ifdef VX_CFG_VM_ENABLE
   // Readback mirror of the kernel-visible SATP CSR. Not a translation source:
