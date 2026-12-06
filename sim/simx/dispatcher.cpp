@@ -70,7 +70,8 @@ void Dispatcher::on_tick() {
       continue;
     auto& input = Inputs.at(held);
     if (!release_on_accept_) {
-      ReleaseOut.send(input.peek(), 0);
+      // the credit comes back registered, a cycle after the pop
+      ReleaseOut.send(input.peek(), 1);
     }
     input.pop();
     held = -1;
@@ -147,17 +148,21 @@ void Dispatcher::on_tick() {
         block_pids_.at(b) = start + 1;
       } else {
         block_pids_.at(b) = -1; // mark block as processed
-        if (iter_out_reg_) {
-          // The iterator's output register holds the last packet a cycle
-          // more: the op leaves its slot queue then, and the register is
-          // cleared as it does, so the next op's first packet comes a cycle
-          // after that.
+        // The iterator's output register holds the op's header with its
+        // packet, and whether a take is the op's last is known from the take
+        // before: an op of several packets leaves its slot queue as its last
+        // packet enters the register, and the next op's first packet follows
+        // it. A single-packet op leaves the cycle after its take, and the
+        // next op's first packet comes a cycle after that.
+        if (iter_out_reg_ && (block_pid == 0)) {
           block_free_.at(b) = now + 2;
           held_input_.at(b) = i;
         } else {
           input.pop();
           if (!release_on_accept_) {
-            ReleaseOut.send(trace, 0);
+            // with the output register, the credit comes back registered as
+            // the last packet leaves it
+            ReleaseOut.send(trace, iter_out_reg_ ? 1 : 0);
           }
         }
         ++block_sent;
