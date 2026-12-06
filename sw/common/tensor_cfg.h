@@ -19,6 +19,10 @@
 #include <cassert>
 #include <array>
 
+#ifdef VX_CFG_TCU_FEDP2K
+#error "VX_CFG_TCU_FEDP2K was renamed VX_CFG_TCU_FEDP2K_ENABLE"
+#endif
+
 namespace vortex {
 namespace tensor {
 

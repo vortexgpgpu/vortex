@@ -725,8 +725,10 @@ and every other layout keep the buffers of §6.2–§6.3, which stay beside them
   WGMMA's is dropped with its unsent reads, and is free once its reads in
   flight return. Reads go out lowest (not current, unit) first.
 - **Port.** The streaming buffers are `Q + 1` more masters of the LMEM read
-  port, after the A and B buffers: stream B, then stream A by block, at fixed
-  priority.
+  port, after the A and B buffers, at fixed priority: stream B, then stream A.
+  The `Q` stream A buffers compete on their next read's (not current, unit)
+  key, ties to the lower block: the blocks fire a turn together, so every
+  block's first unit of the next turn is read before any block's second.
 - **SimX** models the same slots, keys, prefetch and policy
   (`TcuUnit::sa_step`, `sb_step`; `TcuTbuf::stream_*`).
 

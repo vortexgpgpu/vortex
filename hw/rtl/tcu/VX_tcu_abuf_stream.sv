@@ -34,7 +34,11 @@
 // the target's is dropped, with its unsent reads; it is free once its reads
 // in flight have returned. Reads issue from the slot of lowest (not current,
 // stripe), all of a slot's reads may be in flight, and they carry {read,
-// slot} in their tag. A read gathers 8 rows' 16 B segments, or with FEDP2K's
+// slot} in their tag. The blocks' buffers compete on that key: each slot
+// with reads left shows it (sk_pend, sk_key, from registered state, with the
+// position before this cycle's uop), and VX_tcu_tbuf holds a slot
+// (sk_hold) while another block's slot has a lower key, or the same key in a
+// lower block. A read gathers 8 rows' 16 B segments, or with FEDP2K's
 // 32 B segments the 4 rows of one parity in an 8-row group.
 module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID     = "",
@@ -61,6 +65,11 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input  wire                              tg_valid,
     input  wire [TCU_STREAM_TE_W-1:0]        tg_te,
     input  wire [TCU_SMEM_DESC_OFF_BITS-1:0] tg_off,
+
+    // Port competition between the blocks' buffers.
+    output wire [TCU_STREAM_ASLOTS-1:0]      sk_pend,
+    output wire [TCU_STREAM_ASLOTS-1:0][4:0] sk_key,
+    input  wire [TCU_STREAM_ASLOTS-1:0]      sk_hold,
 
     VX_mem_bus_if.master                     tcu_lmem_if,
 
@@ -258,13 +267,27 @@ module VX_tcu_abuf_stream import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Read issue
     // -----------------------------------------------------------------------
 
+    // Reads left, from registered state only, and not held for another block.
+    logic [NSLOTS-1:0]      left_ok, sk_pend_w;
+    logic [NSLOTS-1:0][4:0] sk_key_w;
+    always_comb begin
+        for (int i = 0; i < NSLOTS; ++i) begin
+            automatic logic cur_q = pos_valid_r && (te_r[i] == pos_te_r) && (off_r[i] == pos_off_r);
+            sk_pend_w[i] = live_r[i] && (sent_r[i] != CNT_W'(NREADS));
+            sk_key_w[i]  = {!cur_q, 4'(unit_r[i])};
+            left_ok[i]   = (sent_r[i] != CNT_W'(NREADS)) && !sk_hold[i];
+        end
+    end
+    assign sk_pend = sk_pend_w;
+    assign sk_key  = sk_key_w;
+
     logic              iss_valid;
     logic [SLOT_W-1:0] iss_slot;
     always_comb begin
         iss_valid = 1'b0;
         iss_slot  = '0;
         for (int i = 0; i < NSLOTS; ++i) begin
-            if (alive[i] && (sent_r[i] != CNT_W'(NREADS))
+            if (alive[i] && left_ok[i]
              && !(alloc_valid && (alloc_slot == SLOT_W'(i)))
              && (!iss_valid || ({!cur[i], unit_r[i]} < {!cur[iss_slot], unit_r[iss_slot]}))) begin
                 iss_valid = 1'b1;
