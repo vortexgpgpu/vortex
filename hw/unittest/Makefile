@@ -35,6 +35,7 @@ all:
 	$(MAKE) -C tfu_unit
 	$(MAKE) -C mem_req_pending
 	$(MAKE) -C cache_init_eq
+	$(MAKE) -C ipdom_stack
 
 run:
 	$(MAKE) -C generic_queue run
@@ -73,6 +74,7 @@ run:
 	$(MAKE) -C tfu_unit run
 	$(MAKE) -C mem_req_pending run
 	$(MAKE) -C cache_init_eq run
+	$(MAKE) -C ipdom_stack run
 
 # Command processor blocks only — executed (not just built) so CI gates the CP.
 run-cp:
@@ -301,3 +303,4 @@ clean:
 	$(MAKE) -C tfu_unit clean
 	$(MAKE) -C mem_req_pending clean
 	$(MAKE) -C cache_init_eq clean
+	$(MAKE) -C ipdom_stack clean

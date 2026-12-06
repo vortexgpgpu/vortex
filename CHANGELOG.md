@@ -148,6 +148,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **rtlsim reports a divergence-stack overflow.** The first pop of an IPDOM entry only switches it to its else-path, but it
+  cleared the stack's full flag, so the next divergent push overwrote a live entry and the overflow assertion (SimX aborts
+  there) never fired. The flag now clears only when an entry leaves the stack. `hw-ipdom-stack` checks the occupancy
+  through a fill and unwind.
 - **Yosys SAIF power reads the SAIF the flow writes.** `gate-saif` and `normalize-saif` root their SAIF at the top module, but
   `run_sta.tcl` called `read_saif` without a scope unless `SAIF_INST` was set, so the documented commands annotated no pin and
   stopped. The scope now defaults to the top module, as the variable table states. Both targets also restore the declared bit
