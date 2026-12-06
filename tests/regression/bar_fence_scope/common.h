@@ -3,6 +3,10 @@
 
 #include <stdint.h>
 
+// Each spinning block's store window, in 4 KiB pages: more pages than the
+// second-level TLB holds, so every store's translation walks the page table.
+#define SINK_PAGES 4096
+
 typedef struct {
   uint64_t flag_addr;
   uint64_t progress_addr;

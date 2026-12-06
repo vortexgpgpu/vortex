@@ -1,8 +1,10 @@
 // A barrier on one core completes while another core's warps keep their own
 // memory traffic going: block 0 waits until the other blocks, one per core,
 // have spun on a flag for a while, passes a barrier and then raises the flag.
-// A barrier that also waited for the other cores' traffic would only complete
-// once they gave up spinning.
+// Beside each spinning warp, the block's other warps store across pages without
+// pause until the flag is seen, so the socket's data MMU never drains. A barrier
+// that also waited for the other cores' traffic would only complete once they
+// gave up spinning.
 #include "common.h"
 #include <iostream>
 #include <string.h>
@@ -105,23 +107,30 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
+  if (num_warps < 2) {
+    std::cout << "needs two warps or more per core" << std::endl;
+    cleanup();
+    return -1;
+  }
+
   // One block per core: each block fills its core, so block 0 is alone on its own.
   uint32_t num_blocks = num_cores;
-  uint32_t spins_size = num_blocks * sizeof(uint32_t);
+  // per block, its flag or progress reads, then its last warp's store rounds
+  uint32_t spins_size = 2 * num_blocks * sizeof(uint32_t);
   RT_CHECK(vx_buffer_create(device, sizeof(uint32_t), VX_MEM_READ_WRITE, &flag_buffer));
   RT_CHECK(vx_buffer_address(flag_buffer, &kernel_arg.flag_addr));
   RT_CHECK(vx_buffer_create(device, num_blocks * sizeof(uint32_t), VX_MEM_READ_WRITE, &progress_buffer));
   RT_CHECK(vx_buffer_address(progress_buffer, &kernel_arg.progress_addr));
   RT_CHECK(vx_buffer_create(device, spins_size, VX_MEM_READ_WRITE, &spins_buffer));
   RT_CHECK(vx_buffer_address(spins_buffer, &kernel_arg.spins_addr));
-  // one 64-page store window per block (4 KiB pages)
-  RT_CHECK(vx_buffer_create(device, uint64_t(num_blocks) * 64 * 4096, VX_MEM_WRITE, &sink_buffer));
+  // one store window per block (4 KiB pages)
+  RT_CHECK(vx_buffer_create(device, uint64_t(num_blocks) * SINK_PAGES * 4096, VX_MEM_WRITE, &sink_buffer));
   RT_CHECK(vx_buffer_address(sink_buffer, &kernel_arg.sink_addr));
   kernel_arg.spin_limit = spin_limit;
   kernel_arg.num_blocks = num_blocks;
 
   uint32_t zero = 0;
-  std::vector<uint32_t> h_spins(num_blocks, 0);
+  std::vector<uint32_t> h_spins(2 * num_blocks, 0);
   RT_CHECK(vx_enqueue_write(queue, flag_buffer, 0, &zero, sizeof(zero), 0, nullptr, nullptr));
   std::vector<uint32_t> h_progress(num_blocks, 0);
   RT_CHECK(vx_enqueue_write(queue, progress_buffer, 0, h_progress.data(), num_blocks * sizeof(uint32_t), 0, nullptr, nullptr));
@@ -139,6 +148,7 @@ int main(int argc, char *argv[]) {
   li.ndim = 1;
   li.grid_dim[0] = num_blocks;
   li.block_dim[0] = num_warps * num_threads;
+  li.lmem_size = sizeof(uint32_t); // the spinning blocks' stop word
   RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &launch_ev));
   RT_CHECK(vx_enqueue_read(queue, h_spins.data(), spins_buffer, 0, spins_size, 1, &launch_ev, &read_ev));
   RT_CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
@@ -160,6 +170,12 @@ int main(int argc, char *argv[]) {
     if (h_spins[b] >= spin_limit) {
       std::cout << "error: block " << b << " gave up after " << spin_limit
                 << " reads: block 0's barrier waited on the other cores' traffic" << std::endl;
+      ++errors;
+    }
+    uint32_t rounds = h_spins[num_blocks + b];
+    std::cout << "block " << b << ": " << rounds << " store rounds" << std::endl;
+    if (rounds == 0) {
+      std::cout << "error: block " << b << "'s storing warps never stored beside the barrier" << std::endl;
       ++errors;
     }
   }
