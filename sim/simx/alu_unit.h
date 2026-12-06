@@ -15,6 +15,7 @@
 
 #include "func_unit.h"
 #include <array>
+#include <deque>
 
 namespace vortex {
 
@@ -68,9 +69,13 @@ public:
   // Full bandwidth: the dispatch queue feeds the unit directly, so an op
   // returns its issue credit as the unit accepts it.
   SimPortOut<instr_trace_t*> ReleaseOut;
+  // Partial bandwidth: per block, the cycles in which the result queue
+  // behind the switch is full.
+  SimPortInArray<uint64_t> result_stall_in;
 
   void on_reset();
-  bool issue(uint32_t b, instr_trace_t*& trace);
+  void on_tick();
+  bool busy() const;
 
   // Branches resolved, for the core's perf counters; kept across resets.
   uint64_t branches() const { return branches_; }
@@ -93,16 +98,26 @@ private:
   // Per block, the first cycle the iterative divider takes a new operation.
   std::array<uint64_t, VX_CFG_NUM_ALU_BLOCKS> div_free_{};
 
-  // Cycles a result entering the block's output on `ready` waits there behind
-  // the results already headed to it, one leaving per cycle.
-  uint32_t output_wait(uint32_t b, uint64_t ready);
+  // Takes the block's input op, or holds it (false).
+  bool issue(uint32_t b, instr_trace_t *trace);
 
-  // Per block: the cycles on which results already sent reach the output, in
-  // the order they reach it.
-  std::array<std::vector<uint64_t>, VX_CFG_NUM_ALU_BLOCKS> out_ready_;
-  // Per block: the first cycle the output is free after the results already
-  // gone from out_ready_.
-  std::array<uint64_t, VX_CFG_NUM_ALU_BLOCKS> out_free_{};
+  // The result switch: per block, a round-robin arbiter over the integer and
+  // multiply/divide units' results that passes one a cycle to the output.
+  void respond(uint32_t b);
+
+  static constexpr uint32_t kPeInt = 0;
+  static constexpr uint32_t kPeMdv = 1;
+
+  struct Result {
+    uint64_t ready; // the cycle it reaches the result switch
+    instr_trace_t *trace;
+    bool branch; // releases its stalled warp with ctl as it leaves
+    BranchCtl ctl;
+  };
+  // [block][unit] results on their way to the switch, in arrival order.
+  std::array<std::array<std::deque<Result>, 2>, VX_CFG_NUM_ALU_BLOCKS> pe_results_;
+  // [block] the unit the switch granted last.
+  std::array<uint32_t, VX_CFG_NUM_ALU_BLOCKS> rsp_grant_{};
 
   // Per block: an atomic's alignment check found a misaligned lane in an
   // earlier packet of the instruction; its packets reach the block back to

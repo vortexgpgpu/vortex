@@ -38,7 +38,15 @@ AluUnit::AluUnit(const SimContext &ctx, const char *name, Core *core)
     : FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kInputSlots,
                                                kMulLatency + (kGather ? 1 : 0) + 2 + ((kVotePackets > 1) ? kVotePackets : 0))
     , branch_ctl_out(this)
-    , ReleaseOut(this) {}
+    , ReleaseOut(this)
+    , result_stall_in(this, VX_CFG_NUM_ALU_BLOCKS, 2) {
+  if (kGather) {
+    // the lane-dispatch skid buffer's ready is registered
+    for (auto &input : Inputs) {
+      input.set_registered_ready(true);
+    }
+  }
+}
 
 // Cycles from this unit's execute to its output, beyond the commit-queue hop.
 // Execute stands for the integer ALU's registered result (the branch_ctl
@@ -685,10 +693,13 @@ uint32_t AluUnit::mul_passes(const instr_trace_t *trace) {
 void AluUnit::on_reset() {
   mul_pass_.fill(0);
   div_free_.fill(0);
-  for (auto& pending : out_ready_) {
-    pending.clear();
+  for (auto &pes : pe_results_) {
+    for (auto &results : pes) {
+      results.clear();
+    }
   }
-  out_free_.fill(0);
+  // From reset the switch favors the integer unit.
+  rsp_grant_.fill(kPeMdv);
   chk_mis_.fill(false);
   for (auto &vc : vote_) {
     vc = VoteCollector{};
@@ -696,50 +707,93 @@ void AluUnit::on_reset() {
   chk_acc_.fill(false);
 }
 
-uint32_t AluUnit::output_wait(uint32_t b, uint64_t ready) {
-  auto& pending = out_ready_.at(b);
-  auto& free = out_free_.at(b);
-  uint64_t now = SimPlatform::instance().cycles();
-  // Same-cycle arrivals leave in send order, behind every earlier arrival.
-  pending.insert(std::upper_bound(pending.begin(), pending.end(), ready), ready);
-  uint64_t next = free;
-  uint64_t gone_free = free;
-  uint32_t wait = 0;
-  size_t gone = 0;
-  for (size_t i = 0; i < pending.size(); ++i) {
-    uint64_t leave = std::max(pending[i], next);
-    next = leave + 1;
-    if (leave < now) {
-      gone = i + 1;
-      gone_free = next;
+void AluUnit::on_tick() {
+  for (uint32_t b = 0; b < VX_CFG_NUM_ALU_BLOCKS; ++b) {
+    // The integer unit's result register frees as the switch takes its
+    // result, in time for the next op in the same cycle. Behind the lane
+    // gather every result is a cycle away from the switch, so the switch
+    // goes first; without it an op's result competes in its own cycle.
+    if (kGather) {
+      this->respond(b);
     }
-    if (pending[i] == ready) {
-      wait = leave - ready;
+    auto &input = Inputs.at(b);
+    if (!input.empty() && this->issue(b, input.peek())) {
+      input.pop();
+    }
+    if (!kGather) {
+      this->respond(b);
     }
   }
-  pending.erase(pending.begin(), pending.begin() + gone);
-  free = gone_free;
-  return wait;
 }
 
-bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
+bool AluUnit::busy() const {
+  for (auto &pes : pe_results_) {
+    for (auto &results : pes) {
+      if (!results.empty()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void AluUnit::respond(uint32_t b) {
+  auto &pes = pe_results_.at(b);
+  uint64_t now = SimPlatform::instance().cycles();
+  // A full result queue closes the switch for the cycle.
+  bool stalled = false;
+  auto &stall_in = result_stall_in.at(b);
+  while (!stall_in.empty()) {
+    stalled |= (stall_in.peek() == now);
+    stall_in.pop();
+  }
+  if (stalled) {
+    return;
+  }
+  for (uint32_t i = 1; i <= 2; ++i) {
+    uint32_t pe = (rsp_grant_.at(b) + i) % 2;
+    auto &results = pes.at(pe);
+    if (results.empty() || results.front().ready > now) {
+      continue;
+    }
+    auto &result = results.front();
+    if (!Outputs.at(b).try_send(result.trace, 0)) {
+      return;
+    }
+    // A branch releases its warp as its result leaves the switch: the result
+    // register, then the branch register (behind the lane gather's register,
+    // the result is a cycle further on already).
+    if (result.branch) {
+      branch_ctl_out.send(result.ctl, kGather ? 1 : 2);
+    }
+    results.pop_front();
+    rsp_grant_.at(b) = pe;
+    return;
+  }
+}
+
+bool AluUnit::issue(uint32_t b, instr_trace_t *trace) {
+  // The output counts the results still on their way to the switch.
   auto& output = Outputs.at(b);
+  uint32_t pending = pe_results_.at(b).at(kPeInt).size() + pe_results_.at(b).at(kPeMdv).size();
+  const uint64_t now = SimPlatform::instance().cycles();
   if constexpr (kVotePackets > 1) {
     auto &vc = vote_.at(b);
-    uint64_t now = SimPlatform::instance().cycles();
     if (now < vc.busy_until) {
       return false;
     }
     if (std::get_if<VoteType>(&trace->op_type) && !(trace->sop && trace->eop)) {
-      // The last packet needs the output's room for the whole vote.
-      if (trace->eop && (output.size() + vc.held.size() + 1 > output.capacity())) {
+      // The last packet needs the output's room for the whole vote, and the
+      // integer unit's result buffer, which replays the held packets.
+      if (trace->eop && ((output.size() + pending + vc.held.size() + 1 > output.capacity())
+                         || !pe_results_.at(b).at(kPeInt).empty())) {
         return false;
       }
       this->execute(b, trace);
       vc.held.push_back(trace);
       if (trace->eop) {
-        // The held packets leave in order, one per cycle from the next, each
-        // with the warp's result in every lane.
+        // The held packets leave the integer unit in order, one per cycle
+        // from the next, each with the warp's result in every lane.
         Word result = vc.result;
         uint32_t base = this->latency_of(trace) + (kGather ? 1 : 0);
         for (uint32_t i = 0; i < vc.held.size(); ++i) {
@@ -747,9 +801,7 @@ bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
           for (auto &d : held->dst_data) {
             d.i = result;
           }
-          uint32_t latency = base + 1 + i;
-          this->output_wait(b, now + latency);
-          output.send(held, latency);
+          pe_results_.at(b).at(kPeInt).push_back(Result{now + base + 1 + i, held, false, {}});
         }
         vc.busy_until = now + vc.held.size() + 1;
         vc.held.clear();
@@ -760,7 +812,13 @@ bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
       return true;
     }
   }
-  if (output.full()) {
+  if (output.full() || output.size() + pending >= output.capacity()) {
+    return false;
+  }
+  // The integer unit holds one result: an op waits while the switch has not
+  // taken the previous one.
+  uint32_t pe = std::get_if<MdvType>(&trace->op_type) ? kPeMdv : kPeInt;
+  if (pe == kPeInt && !pe_results_.at(b).at(kPeInt).empty()) {
     return false;
   }
   // A multi-pass multiply holds the block's input, one pass a cycle while the
@@ -772,7 +830,6 @@ bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
   // An operation for the busy iterative divider holds the block's input.
   auto mdv = std::get_if<MdvType>(&trace->op_type);
   bool is_div = kSerialDiv && mdv && (*mdv == MdvType::DIV || *mdv == MdvType::DIVU || *mdv == MdvType::REM || *mdv == MdvType::REMU);
-  const uint64_t now = SimPlatform::instance().cycles();
   if (is_div && now < div_free_.at(b)) {
     return false;
   }
@@ -781,20 +838,22 @@ bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
   }
   mul_pass_.at(b) = 0;
   this->execute(b, trace);
+  // The result reaches the switch, which the commit side reads in the same
+  // cycle, `latency` cycles on.
   uint32_t latency = this->latency_of(trace) + (kGather ? 1 : 0);
-  uint32_t wait = this->output_wait(b, now + latency);
-  // A branch releases its warp as it resolves, not when its result
-  // retires: the result register, then the branch register. It resolves
-  // as its result leaves the integer unit, behind a multiply or divide
-  // result that the unit's result switch takes first.
-  // The scheduler applies the branch's redirect or trap as it releases the
-  // warp, which stays stalled until then.
+  Result result{now + latency, trace, false, {}};
+  // A branch releases its warp as it resolves, not when its result retires,
+  // and it resolves as its result leaves the switch, behind any multiply or
+  // divide result the switch takes first. The scheduler applies the
+  // branch's redirect or trap as it releases the warp, which stays stalled
+  // until then.
   if (std::get_if<BrType>(&trace->op_type) && trace->eop) {
     assert(trace->resume_warp);
-    branch_ctl_out.send(branch_ctl_, 2 + wait);
+    result.branch = true;
+    result.ctl = branch_ctl_;
     trace->resume_warp = false;
   }
-  output.send(trace, latency);
+  pe_results_.at(b).at(pe).push_back(result);
   if (!kGather && trace->eop) {
     ReleaseOut.send(trace, 0);
   }

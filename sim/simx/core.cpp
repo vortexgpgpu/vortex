@@ -68,9 +68,12 @@ static constexpr FUType kCommitInputs[] = {
 static constexpr uint32_t kNumCommitInputs = sizeof(kCommitInputs) / sizeof(kCommitInputs[0]);
 
 // Units whose output channel already holds every register ahead of the commit
-// arbiter except the lane gather's.
+// arbiter except the lane gather's. Ahead of a lane gather, the ALU's result
+// queue is the core's (alu_rsp_queues_).
 static bool commit_single_hop(uint32_t fu) {
   switch ((FUType)fu) {
+  case FUType::ALU:
+    return AluUnit::kGather;
   case FUType::LSU:
   case FUType::SFU:
   case FUType::FPU:
@@ -479,14 +482,14 @@ public:
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       auto& queues = commit_queues_.emplace_back();
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
-        // A unit's lane gather holds two results. The LSU's, the SFU's, the
-        // FPU's and the TCU's cross one register into it; the ALU's crosses
-        // two and takes a third slot so that it still retires one result per
-        // cycle.
+        // A unit's lane gather holds two results, which the LSU's, the SFU's,
+        // the FPU's, the TCU's and the ALU's cross one register into. A
+        // full-bandwidth ALU's two registers have no lane gather behind them
+        // and take a third slot so that it still retires one result per cycle.
         uint32_t capacity = commit_single_hop(fu) ? 2 : 3;
         queues.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, capacity));
-        if (fu == (uint32_t)FUType::LSU) {
-          // the LSU's gather buffer registers its ready, as its result path's
+        if (fu == (uint32_t)FUType::LSU || (fu == (uint32_t)FUType::ALU && AluUnit::kGather)) {
+          // the gather buffer registers its ready, as the LSU's result path's
           // buffers do
           queues.back()->set_registered_ready(true);
         }
@@ -500,6 +503,17 @@ public:
       tcu_stall_out_.back()->bind(&tcu_unit_->result_stall_in.at(b));
     }
   #endif
+    if (AluUnit::kGather) {
+      auto alu = std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU));
+      for (uint32_t b = 0; b < VX_CFG_NUM_ALU_BLOCKS; ++b) {
+        // its full flag is a register: a result leaving frees its slot for
+        // the next cycle
+        alu_rsp_queues_.emplace_back(std::make_unique<SimPortIn<instr_trace_t *>>(simobject_, kAluRspQueueSize));
+        alu_rsp_queues_.back()->set_registered_ready(true);
+        alu_stall_out_.emplace_back(std::make_unique<SimPortOut<uint64_t>>(simobject_));
+        alu_stall_out_.back()->bind(&alu->result_stall_in.at(b));
+      }
+    }
     gather_holds_.resize(VX_CFG_ISSUE_WIDTH, std::vector<GatherHold>((uint32_t)FUType::Count));
 
     if (PcProf::enabled()) {
@@ -624,6 +638,11 @@ public:
 
   // No unit output and no commit queue holds a result.
   bool results_empty() const {
+    for (auto &queue : alu_rsp_queues_) {
+      if (queue->size() != 0) {
+        return false;
+      }
+    }
     for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
       auto &func_unit = func_units_.at(fu);
       for (uint32_t b = 0; b < func_unit->num_blocks(); ++b) {
@@ -1223,20 +1242,41 @@ public:
         continue; // commit reads the FPU response ports directly
       auto& func_unit = func_units_.at(fu);
       uint32_t nb = func_unit->num_blocks();
+      bool alu_switch = (fu == (uint32_t)FUType::ALU) && AluUnit::kGather;
       for (uint32_t b = 0; b < nb; ++b) {
+        // The ALU's result queue serves every issue slot of its block, in
+        // order: its head leaves as the slot's lane gather takes it.
+        if (alu_switch) {
+          auto &queue = *alu_rsp_queues_.at(b);
+          if (!queue.empty()) {
+            auto head = queue.peek();
+            if (try_stage(*commit_queues_.at(head->wid % VX_CFG_ISSUE_WIDTH).at(fu), head, 1)) {
+              queue.pop();
+            }
+          }
+          if (queue.full()) {
+            continue;
+          }
+        }
         auto& fu_out = func_unit->output(b);
         if (fu_out.empty())
           continue;
         auto trace = fu_out.peek();
         uint32_t iw = trace->wid % VX_CFG_ISSUE_WIDTH;
-        auto& arb_in = *commit_queues_.at(iw).at(fu);
         // The unit's output registers ahead of the commit arbiter that its
         // output channel does not already carry: the LSU's response buffer and
         // result arbiter, the SFU's result buffer and response switch, the
         // FPU's output register and the TCU's result landing queue are in
-        // their channels, leaving each its lane gather.
+        // their channels, and the ALU's result queue is above, leaving each its
+        // lane gather.
         uint32_t commit_delay = commit_single_hop(fu) ? 1 : 2;
-        if (try_stage(arb_in, trace, commit_delay)) {
+        bool staged = true;
+        if (alu_switch) {
+          alu_rsp_queues_.at(b)->push(trace, 1);
+        } else {
+          staged = try_stage(*commit_queues_.at(iw).at(fu), trace, commit_delay);
+        }
+        if (staged) {
           // Release the warp as soon as its stalling instruction's result leaves
           // the functional unit — the branch target / fence / warp-control is
           // resolved at that point. The release lands in stalled_warps so the
@@ -1349,6 +1389,14 @@ public:
       }
     }
   #endif
+    // An ALU result queue that ends the cycle full closes the result switch
+    // for the next one.
+    for (uint32_t b = 0; b < alu_rsp_queues_.size(); ++b) {
+      auto &queue = *alu_rsp_queues_.at(b);
+      if (queue.size() >= queue.capacity()) {
+        alu_stall_out_.at(b)->send(SimPlatform::instance().cycles() + 1, 1);
+      }
+    }
   }
 
   // A pass completes its commit beat when it is the last pass of its SIMD
@@ -1642,6 +1690,13 @@ private:
   // [block] the TCU lane-gather buffer's ready, to the block's admission
   std::vector<std::unique_ptr<SimPortOut<uint64_t>>> tcu_stall_out_;
 #endif
+
+  // Partial-bandwidth ALU, per block: the result queue behind the result
+  // switch, shared by the issue slots the block serves, and its ready, to the
+  // switch.
+  static constexpr uint32_t kAluRspQueueSize = 4;
+  std::vector<std::unique_ptr<SimPortIn<instr_trace_t *>>> alu_rsp_queues_;
+  std::vector<std::unique_ptr<SimPortOut<uint64_t>>> alu_stall_out_;
 
   // A lane gather's hold: the SIMD slice of an instruction whose passes wait
   // for the beat of the pass that completes it. Micro-ops of one instruction

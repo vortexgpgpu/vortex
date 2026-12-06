@@ -1943,6 +1943,10 @@ TcuUnit::TcuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
 #endif
     , result_stall_in(this, VX_CFG_NUM_TCU_BLOCKS, 2)
     , impl_(new Impl(this, core, sched)) {
+  // the lane-dispatch skid buffer's ready is registered
+  for (auto &input : Inputs) {
+    input.set_registered_ready(true);
+  }
 }
 
 TcuUnit::~TcuUnit() {

@@ -50,7 +50,14 @@ FpuUnit::FpuUnit(const SimContext &ctx, const char *name, Core *core)
     // holds only the queue's head.
     : FuncUnit<FpuUnit, VX_CFG_NUM_FPU_BLOCKS>(ctx, name, core, core, kGather ? 2 : 1, VX_CFG_FPU_QUEUE_SIZE)
     , ReleaseOut(this)
-    , fflags_out(this) {}
+    , fflags_out(this) {
+  if (kGather) {
+    // the lane-dispatch skid buffer's ready is registered
+    for (auto &input : Inputs) {
+      input.set_registered_ready(true);
+    }
+  }
+}
 
 bool FpuUnit::is_fp64(const instr_trace_t *trace) {
   auto fpuArgs = std::get<IntrFpuArgs>(trace->instr_ptr->get_args());
