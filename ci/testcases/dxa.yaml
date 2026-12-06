@@ -110,6 +110,16 @@ tests:
     cores: 2
     l2cache: true
   args: -d3
+# A copy whose completion event drains before any warp arrives at its barrier:
+# the event alone must not complete a generation (async_barrier's barrier-3).
+- id: async_barrier-dxa
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: async_barrier
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/core/VX_bar_unit.sv, sim/simx/barrier_unit.cpp]
 - id: dxa_copy_mcast-1
   via: blackbox
   drivers:
