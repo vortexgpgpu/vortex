@@ -20,8 +20,10 @@
 //
 // Turn: a warpgroup whose warps have all accepted their WG_ARRIVE at their
 // blocks is granted the turn, ping-pong: the owner CTA's warpgroups first,
-// round-robin, else any CTA's; a CTA granted 2 turns in a row while the owner
-// had none ready becomes the owner (the first grant sets it). The grant
+// round-robin, else any CTA's, round-robin on their own arbiter (the owner's
+// grants do not move it, so every warpgroup of the other CTAs gets its fill
+// turns); a CTA granted 2 turns in a row while the owner had none ready
+// becomes the owner (the first grant sets it). The grant
 // releases its warps (VX_tcu_ctl) and, with streaming tile buffers, starts
 // their fetch of the batch's first A and B tiles from the WG_ARRIVE
 // descriptors. The turn ends once every block has
@@ -145,18 +147,44 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     end
     wire owner_hit = (| owner_wg);
 
+    // The owner CTA's grants and the other CTAs' fills each go round-robin
+    // on their own arbiter.
+    wire [ISSUE_WIS_W-1:0] own_idx,    fill_idx;
+    wire [G-1:0]           own_onehot, fill_onehot;
+    wire                   own_valid,  fill_valid;
+
     VX_generic_arbiter #(
         .NUM_REQS (G),
         .TYPE     ("R")
-    ) grant_arb (
+    ) own_arb (
         .clk          (clk),
         .reset        (reset),
-        .requests     (owner_hit ? owner_wg : ready_wg),
-        .grant_index  (grant_idx),
-        .grant_onehot (grant_onehot),
-        .grant_valid  (grant_valid),
+        .requests     (owner_wg),
+        .grant_index  (own_idx),
+        .grant_onehot (own_onehot),
+        .grant_valid  (own_valid),
         .grant_ready  (1'b1)
     );
+
+    VX_generic_arbiter #(
+        .NUM_REQS (G),
+        .TYPE     ("R")
+    ) fill_arb (
+        .clk          (clk),
+        .reset        (reset),
+        .requests     (ready_wg),
+        .grant_index  (fill_idx),
+        .grant_onehot (fill_onehot),
+        .grant_valid  (fill_valid),
+        .grant_ready  (~owner_hit)
+    );
+
+    assign grant_idx    = owner_hit ? own_idx : fill_idx;
+    assign grant_onehot = owner_hit ? own_onehot : fill_onehot;
+    // a turn is granted whenever a warpgroup is ready; the owner's are among
+    // the ready ones
+    assign grant_valid  = fill_valid;
+    `UNUSED_VAR (own_valid)
 
     wire [BLOCK_SIZE-1:0] ended_n = ended_r | turn_end_b;
 

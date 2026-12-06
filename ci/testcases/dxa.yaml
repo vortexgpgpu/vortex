@@ -1015,6 +1015,20 @@ tests:
   args: -m 64 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 16, warps: 16}
+# The same over several output tiles: two persistent CTAs of two warpgroups
+# each run four tiles, and every tile's epilogue and next WG_ARRIVE race the
+# other warpgroups' turns, so the turn order across tiles (the owner CTA's
+# ping-pong and the other CTA's fill turns) is modelled alike. NOLOAD keeps
+# the one stage in shared memory: with DXA loads this shape waits on DXA and
+# hides the turn order.
+- id: model_parity-wgmma-async-persist
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_async
+  args: -m 128 -n 128 -k 512
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DPERSIST=2 -DNOLOAD=1 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  shape: {threads: 16, warps: 16}
 # Async WGMMA with the 128-byte swizzle and the streaming tile buffers on the
 # 32-bit core the perf baselines measure: two CTAs of one warpgroup share the
 # turn gate, and each stage arrives through the DXA ring.

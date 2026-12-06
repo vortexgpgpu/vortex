@@ -556,7 +556,9 @@ public:
   bool turn_valid_ = false;
   uint32_t turn_wg_ = 0;
   uint32_t turn_ended_ = 0; // blocks past the turn's commit WGMMA
-  uint32_t grant_rr_ = 0;
+  // round-robin start of the owner CTA's grants and of the other CTAs' fills
+  uint32_t grant_rr_own_ = 0;
+  uint32_t grant_rr_fill_ = 0;
   // ping-pong: the owner CTA slot, and whether the last grant went past it
   bool owner_valid_ = false;
   uint32_t owner_ = 0;
@@ -573,7 +575,8 @@ public:
     turn_valid_ = false;
     turn_wg_ = 0;
     turn_ended_ = 0;
-    grant_rr_ = 0;
+    grant_rr_own_ = 0;
+    grant_rr_fill_ = 0;
     owner_valid_ = false;
     owner_ = 0;
     owner_miss_ = false;
@@ -688,14 +691,17 @@ public:
     }
     if (!turn_valid_) {
       // Ping-pong: the owner CTA's fully arrived warpgroups first,
-      // round-robin, else any CTA's; a CTA granted 2 turns in a row while the
-      // owner had none ready becomes the owner (the first grant sets it).
+      // round-robin, else any CTA's, round-robin on their own pointer (the
+      // owner's grants do not move it, so every warpgroup of the other CTAs
+      // gets its fill turns); a CTA granted 2 turns in a row while the owner
+      // had none ready becomes the owner (the first grant sets it).
       bool owner_hit = false;
       for (uint32_t g = 0; g < kWgs; ++g) {
         owner_hit |= owner_valid_ && awg_.at(g).arrived == kAllBlocks && awg_.at(g).cta == owner_;
       }
+      auto &grant_rr = owner_hit ? grant_rr_own_ : grant_rr_fill_;
       for (uint32_t i = 0; i < kWgs; ++i) {
-        uint32_t g = (grant_rr_ + i) % kWgs;
+        uint32_t g = (grant_rr + i) % kWgs;
         if (awg_.at(g).arrived == kAllBlocks && (!owner_hit || awg_.at(g).cta == owner_)) {
           if (owner_hit) {
             owner_miss_ = false;
@@ -707,7 +713,7 @@ public:
             owner_miss_ = true;
           }
           awg_.at(g).arrived = 0;
-          grant_rr_ = (g + 1) % kWgs;
+          grant_rr = (g + 1) % kWgs;
           turn_valid_ = true;
           turn_wg_ = g;
           turn_ended_ = 0;

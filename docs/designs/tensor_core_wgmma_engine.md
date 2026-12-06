@@ -572,8 +572,14 @@ first micro-op, so the next warpgroup's front end runs in that WGMMA's shadow.
 input. A warpgroup (the warps with the same `wid_to_wis`, one per block) whose
 warps have all had their `WG_ARRIVE` accepted is granted the turn by a
 ping-pong policy: the owner CTA's fully arrived warpgroups go first,
-round-robin, and any other CTA's fill the turns the owner has none ready for;
-a CTA granted two turns in a row while the owner had none ready becomes the
+round-robin, and any other CTA's fill the turns the owner has none ready for,
+round-robin on an arbiter of their own. The owner's grants do not move the
+fill arbiter, so each of the other CTAs' warpgroups gets its fill turns: on
+one shared arbiter every fill after an owner grant would search from just past
+the owner's warpgroup and take the same warpgroup each time, which can starve
+another of a CTA's warpgroups for a whole tile and leave it a solo tail at the
+end of the kernel.
+A CTA granted two turns in a row while the owner had none ready becomes the
 owner (the first grant sets it). The CTA is the `cta_id` its warps carry at
 `WG_ARRIVE` (a warpgroup's warps run one CTA, asserted). As in CUTLASS's
 ping-pong GEMM, one CTA's two warpgroups thus alternate on the tensor core,
