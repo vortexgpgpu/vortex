@@ -235,6 +235,7 @@ the table in the same change.
 | | | `0x02` | tensor core: `funct3` 0 WMMA, 1 WGMMA (`rs2[4]` async, with `rs2[0]` closing the group and `rs2[3]` ZC), 2 `TCU_LD`, 3 `WG_COMMIT`, 4 `WG_WAIT`, 5 `WG_ARRIVE`, 6 async WGMMA step form (the previous async WGMMA's descriptors one K step on) | R |
 | | | `0x03` | DXA async copy | R |
 | | | `0x04` | packed loads (`vx_packl*`) | R |
+| | | `0x07` | cp.async (`VX_CFG_EXT_CPA_ENABLE`): `funct3` 1 `vx.cp.commit`, 2 `vx.cp.wait` (N in the `rs2` field, fault bits to `rd`), 3 `vx.cp.async.ca`, 4 `vx.cp.async.cg` (`rs1` global source, `rs2` shared destination, log2 bytes per thread 2..4 in the `rd` field) | R |
 | custom-1 `0x2B` | `funct3` | `0` | `vx_wgather` | R4 |
 | | | `3` | `vx_om_export` | R4 |
 | | | `5` | `vx_tex` | R4 |

@@ -17,6 +17,7 @@ TESTS := \
     sgemm_tcu_wg_async                                                \
     sgemm2_dxa_mcast sgemm_tcu_wg_dxa_mcast                           \
     dxa_copy dxa_copy_mcast dxa_kmajor_check dxa_lane                 \
+    cpa_probe sgemm_simt                                              \
     async_barrier async_gbarrier gbar_phase bar_slot_phase bar_vis packld wgather wsync quad_lod issue_probe \
     occupancy multikernel reopen module_reload module_reloc single_cta            \
     flush_coherence lazy_fetch sector_merge raw_order cache_ways chase \

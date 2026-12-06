@@ -84,6 +84,10 @@ VX_CFG_EXT_LDST_WIDE_ENABLE = false
 # flw/fsw uop per register, in the fragment register layout the TCU reads.
 # Requires F; does not require the TCU.
 VX_CFG_EXT_LDST_MATRIX_ENABLE = false
+# Asynchronous global-to-shared copy (vx.cp.async.{ca,cg}, commit, wait): a
+# copy engine in each LSU block reads global memory through the block's dcache
+# port and writes shared memory without a register. Requires LMEM.
+VX_CFG_EXT_CPA_ENABLE = false
 # Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet.
 VX_CFG_VLEN = "expr: $VX_CFG_XLEN * 4"
 
@@ -600,6 +604,14 @@ VX_CFG_TCU_SWIZZLE_ENABLE = false
 # next turn's WG_ARRIVE descriptors). Sync WGMMA and other operands keep the
 # abuf/bbuf, which stay beside them.
 VX_CFG_TCU_STREAM_ENABLE = false
+
+[cpa]
+# Per LSU block copy engine: copy packets accepted and waiting to issue, beats
+# in flight (each holds its lanes' destination and data until its fill), and
+# copy groups each warp tracks (a commit waits while all but one are in flight).
+VX_CFG_CPA_QUEUE_SIZE = 4
+VX_CFG_CPA_PENDING_SIZE = 32
+VX_CFG_CPA_NUM_GROUPS = 8
 
 [dxa]
 # Cluster-level DXA engine count, decoupled from cores/socket size.

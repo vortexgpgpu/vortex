@@ -438,6 +438,41 @@ inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {
   return os;
 }
 
+#ifdef VX_CFG_EXT_CPA_ENABLE
+
+// Asynchronous global-to-shared copy (vx.cp.async), its group commit and its
+// group wait.
+enum class CpaType {
+  COPY,
+  COMMIT,
+  WAIT
+};
+
+struct IntrCpaArgs {
+  uint32_t size_log2 : 3; // a copy's bytes per lane: 4, 8 or 16
+  uint32_t cg : 1;        // .cg (L2 only) rather than .ca
+  uint32_t groups : 5;    // a wait's N: committed groups it lets stay in flight
+};
+
+inline std::ostream &operator<<(std::ostream &os, const CpaType &type) {
+  switch (type) {
+  case CpaType::COPY:
+    os << "CP.ASYNC";
+    break;
+  case CpaType::COMMIT:
+    os << "CP.COMMIT";
+    break;
+  case CpaType::WAIT:
+    os << "CP.WAIT";
+    break;
+  default:
+    assert(false);
+  }
+  return os;
+}
+
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 
 // Memory-op tag. Always-present ops (LD/ST/FLUSH) at the low values,
@@ -945,6 +980,9 @@ using OpType = std::variant<
 #ifdef VX_CFG_EXT_DXA_ENABLE
 , DxaType
 #endif
+#ifdef VX_CFG_EXT_CPA_ENABLE
+, CpaType
+#endif
 #ifdef VX_CFG_EXT_TCU_ENABLE
 , TcuType
 #endif
@@ -974,6 +1012,9 @@ using IntrArgs = std::variant<
 , IntrWctlArgs
 #ifdef VX_CFG_EXT_DXA_ENABLE
 , IntrDxaArgs
+#endif
+#ifdef VX_CFG_EXT_CPA_ENABLE
+, IntrCpaArgs
 #endif
 #ifdef VX_CFG_EXT_TCU_ENABLE
 , IntrTcuArgs
