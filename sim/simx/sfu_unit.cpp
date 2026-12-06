@@ -442,14 +442,14 @@ void SfuUnit::on_tick() {
 				if (*wctl_p == WctlType::WSYNC) {
 					if (!pending_alm_empty_.at(trace->wid))
 						continue; // wait for the warp's prior instrs to retire
-				} else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
-					if (!this->mem_drained(trace->wid))
-						continue;
-				}
-			}
-		}
+        } else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
+          if (!this->mem_drained(trace->wid))
+            continue;
+        }
+      }
+    }
 
-		bool release_warp = trace->fetch_stall;
+    bool release_warp = trace->fetch_stall;
     WarpCtl ctl(trace->wid, WarpCtl::RELEASE);
     if (bar_arrive) {
       release_warp = bar_arrive_.at(b).release_warp;

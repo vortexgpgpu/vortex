@@ -169,7 +169,7 @@ public:
     context_->randSeed(50);
 #endif
 
-  #ifdef SAIF_OUTPUT
+#ifdef SAIF_OUTPUT
     // The port recorders (hw/scripts/saif_ports.py) write <SAIF file without
     // .saif>.<instance>.ports next to the SAIF.
     {
@@ -182,7 +182,7 @@ public:
       const char* argv[] = {arg.c_str()};
       context_->commandArgsAdd(1, argv);
     }
-  #endif
+#endif
 
     // turn off assertion before reset
     context_->assertOn(false);

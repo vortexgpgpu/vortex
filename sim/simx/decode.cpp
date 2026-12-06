@@ -313,11 +313,11 @@ static op_string_t op_string(const Instr &instr) {
         if (lsuArgs.matrix) {
           return {"VX_LDM", to_hex_str(lsuArgs.offset)};
         }
-      #ifdef LSU_WIDE_ENABLE
+#ifdef LSU_WIDE_ENABLE
         if (lsuArgs.wide) {
           return {(lsuArgs.wide == 4) ? "VX_FLW.Q" : "VX_FLW.D", to_hex_str(lsuArgs.offset)};
         }
-      #endif
+#endif
         if (instr.is_macro_op() && dst_float && lsuArgs.width == 0) {
           return {"PACKLB.F", ""};
         }
