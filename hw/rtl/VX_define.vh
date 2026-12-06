@@ -180,6 +180,9 @@
         `error "VX_CFG_TCU_STREAM_ENABLE requires VX_CFG_TCU_SWIZZLE_ENABLE"
     `endif
 `endif
+`ifdef VX_CFG_TCU_FEDP2K
+    `error "VX_CFG_TCU_FEDP2K was renamed VX_CFG_TCU_FEDP2K_ENABLE"
+`endif
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
     `ifndef VX_CFG_LMEM_ENABLE
