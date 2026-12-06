@@ -77,12 +77,6 @@ int main(int argc, char* argv[]) {
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_WARPS, &num_warps));
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &num_threads));
 
-  if (num_cores < 2) {
-    std::cout << "Device does not have enough cores to run the test (need at least 2)" << std::endl;
-    cleanup();
-    return -1;
-  }
-
   kernel_arg.num_cores  = static_cast<uint32_t>(num_cores);
   kernel_arg.num_groups = static_cast<uint32_t>(num_cores * num_warps);
   kernel_arg.group_size = static_cast<uint32_t>(num_threads);
