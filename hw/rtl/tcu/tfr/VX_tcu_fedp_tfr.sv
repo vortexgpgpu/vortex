@@ -67,14 +67,15 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
     // format banks register their raw products (DSP48 PREG with USE_DSP),
     // splitting the classify/multiply and reduce/join cones across two cycles;
     // pipe_mul stays DEPTH 1 — the lane-masked pipe register only aligns
-    // correctly at DEPTH 1. Further cycles cut the accumulate (carry-save sum |
-    // carry-propagate adders), then the align (max exponent and shift distances
-    // | shifters), then the normalize stage (normalized sum | rounding).
+    // correctly at DEPTH 1. Further cycles go to the deepest stage first: the
+    // normalize stage (normalized sum | rounding), then the accumulate
+    // (carry-save sum | carry-propagate adders), then the align (max exponent
+    // and shift distances | shifters).
     localparam MUL_LATENCY = (`VX_CFG_TCU_LATENCY >= 5) ? 2 : 1;
     localparam EXTRA_LATENCY = `VX_CFG_TCU_LATENCY - MUL_LATENCY - 3;
-    localparam ACC_LATENCY = 1 + ((EXTRA_LATENCY >= 1) ? 1 : 0);
-    localparam ALN_LATENCY = 1 + ((EXTRA_LATENCY >= 2) ? 1 : 0);
-    localparam NRM_LATENCY = 1 + ((EXTRA_LATENCY >= 3) ? 1 : 0);
+    localparam NRM_LATENCY = 1 + ((EXTRA_LATENCY >= 1) ? 1 : 0);
+    localparam ACC_LATENCY = 1 + ((EXTRA_LATENCY >= 2) ? 1 : 0);
+    localparam ALN_LATENCY = 1 + ((EXTRA_LATENCY >= 3) ? 1 : 0);
     localparam PROD_REG    = MUL_LATENCY - 1;
     localparam TOTAL_LATENCY = MUL_LATENCY + ALN_LATENCY + ACC_LATENCY + NRM_LATENCY;
 

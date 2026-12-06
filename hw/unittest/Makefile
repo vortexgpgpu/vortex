@@ -332,8 +332,9 @@ define tcu_int_all
 endef
 # Native-TFR float + integer formats; USE_DSP comes from the caller.
 # The testbench latency derives from the configured VX_CFG_TCU_LATENCY; the
-# last case pins the 2-stage multiply used for FPGA synthesis
-# (VX_CFG_TCU_LATENCY=5).
+# last float cases pin the 2-stage multiply used for synthesis
+# (VX_CFG_TCU_LATENCY=5) and each second stage cycle of the FPGA wide dot
+# product (6: normalize, 7: + accumulate, 8: + align).
 define tcu_tfr_suite
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --W=25)
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP,--fmt=2 --W=25)
@@ -341,6 +342,9 @@ define tcu_tfr_suite
 	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --W=25)
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --W=25)
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=5,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=6,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=7,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=8,--fmt=2 --W=25)
 	$(call tcu_int_pair,TFR,INT8,17,18)
 	$(call tcu_int_pair,TFR,INT4,19,20)
 	$(call tcu_int_all)

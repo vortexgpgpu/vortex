@@ -626,10 +626,10 @@ tcu_latency_dpi   = 4
 # TFR = mul stages + align + accumulate + round: 5 = 2-stage multiply, the
 # hardware build (DSP48 PREG on FPGA, a product register on ASIC);
 # 4 = single-cycle multiply used in simulation. On FPGA a wide dot product
-# (K >= 4) deepens the max-exponent and reduction trees past a single cycle
-# per stage, so the accumulate, align and normalize stages each take a second
-# cycle there (8).
-tcu_latency_tfr   = "expr: (5 + 3 * int($tcu_tc_k >= 4)) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
+# (K >= 4) deepens the normalize stage's sum and rounding past a single cycle,
+# so it takes a second cycle there (6); the align and accumulate stages stay
+# under it in one.
+tcu_latency_tfr   = "expr: (5 + int($tcu_tc_k >= 4)) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
 # Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_TYPE; each backend checks it at elaboration.
 VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_TYPE_DPI else $tcu_latency_tfr)))"
 # Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot
