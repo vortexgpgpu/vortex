@@ -643,10 +643,11 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 }
 
 // An atomic with an active lane whose address (rs1) is not aligned to the
-// access size performs no access from that lane's packet on: its warp traps
-// through the atomic's alignment check, and the instruction's later packets
-// fault too. Its earlier packets go to memory. The faulted lanes leave the
-// mask, so they write nothing.
+// access size, or a register-pair atomic with one in the stack window
+// (StackInterleave::splits), performs no access from that lane's packet on:
+// its warp traps through the atomic's check, and the instruction's later
+// packets fault too. Its earlier packets go to memory. The faulted lanes leave
+// the mask, so they write nothing.
 void LsuUnit::check_amo(uint32_t b, instr_trace_t* trace) {
 	auto& state = states_.at(b);
 	state.amo_checked = trace;
@@ -661,7 +662,7 @@ void LsuUnit::check_amo(uint32_t b, instr_trace_t* trace) {
 		from = 0;
 	} else {
 		for (uint32_t t = 0; t < num_threads; ++t) {
-			if (trace->tmask.test(t) && (rs1_data[t].u % size) != 0) {
+			if (trace->tmask.test(t) && ((rs1_data[t].u % size) != 0 || StackInterleave::splits(rs1_data[t].u, size))) {
 				from = t - (t % VX_CFG_NUM_LSU_LANES);
 				break;
 			}

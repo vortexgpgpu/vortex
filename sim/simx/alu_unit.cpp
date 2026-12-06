@@ -21,6 +21,7 @@
 #include "debug.h"
 #include "core.h"
 #include "scheduler.h"
+#include "stack_interleave.h"
 #include "constants.h"
 
 using namespace vortex;
@@ -496,18 +497,26 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 			break;
 		case BrType::AMOCHK: {
 			// The atomic traps when an active lane's address is not aligned to
-			// its size; the LSU drops the atomic itself.
+			// its size (address misaligned), or else when a register-pair
+			// atomic has one in the stack window (access fault); the LSU drops
+			// the atomic itself.
 			bool mis = chk_mis_.at(b);
+			bool acc = chk_acc_.at(b);
 			for (uint32_t t = thread_start; t < num_threads; ++t) {
-				if (tmask.test(t) && (rs1_data[t].u % brArgs.offset) != 0) {
-					mis = true;
-				}
+				if (!tmask.test(t))
+					continue;
+				mis |= (rs1_data[t].u % brArgs.offset) != 0;
+				acc |= StackInterleave::splits(rs1_data[t].u, brArgs.offset);
 			}
 			chk_mis_.at(b) = mis && !trace->eop;
+			chk_acc_.at(b) = acc && !trace->eop;
 			if (trace->eop) {
+				// LR traps as a load, every other atomic as a store/AMO; LR is
+				// never a pair (LR.D is illegal on a 32-bit hart).
 				if (mis) {
-					// LR traps as a load, every other atomic as a store/AMO.
 					branch_ctl_.op = brArgs.cmp ? BranchCtl::LOAD_MISALIGNED : BranchCtl::AMO_MISALIGNED;
+				} else if (acc) {
+					branch_ctl_.op = BranchCtl::AMO_ACCESS_FAULT;
 				}
 				++branches_;
 			}
@@ -684,6 +693,7 @@ void AluUnit::on_reset() {
   for (auto &vc : vote_) {
     vc = VoteCollector{};
   }
+  chk_acc_.fill(false);
 }
 
 uint32_t AluUnit::output_wait(uint32_t b, uint64_t ready) {

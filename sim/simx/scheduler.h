@@ -185,7 +185,7 @@ public:
   // A fault taken while the warp has no handler (mtvec=0) aborts the
   // simulation and reports the instruction (`code`).
   void trigger_illegal(uint32_t wid, Word trap_pc, uint32_t code);
-  void trigger_misaligned_amo(uint32_t wid, Word trap_pc, Word cause);
+  void trigger_amo_check(uint32_t wid, Word trap_pc, Word cause);
   // A taken jump or branch to `target`, which is not instruction-aligned.
   void trigger_misaligned_fetch(uint32_t wid, Word trap_pc, uint32_t code, Word target);
 

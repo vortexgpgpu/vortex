@@ -229,6 +229,15 @@
     `define LSU_WIDE_ENABLE
 `endif
 
+// Convenience flag: a register-pair atomic (AMO64) faults in the interleaved
+// stack window, which keeps a pair's two words a row of threads apart; the
+// AMO check and the LSU test the window. Internal derived macro.
+`ifdef VX_CFG_EXT_AMO64_ENABLE
+`ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
+    `define LSU_PAIR_STACK_FAULT
+`endif
+`endif
+
 // Convenience flag: the TCU metadata SRAM is present when the tensor core is and
 // any metadata-consuming mode (MX or sparse) is enabled. Internal derived macro —
 // not a VX_CFG_* knob. Without the tensor core nothing drives the LSU

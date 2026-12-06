@@ -1087,7 +1087,9 @@ public:
 
 #if VX_CFG_XLEN == 32 && VX_CFG_EXT_AMO64_ENABLED
 // Misaligned register-pair atomics trap and change nothing; the lanes ahead of
-// the misaligned packet or slice, and the aligned warps, perform.
+// the misaligned packet or slice, and the aligned warps, perform. An aligned
+// pair on the thread's stack faults where the stack window interleaves the
+// stacks (the kernel checks its rd pair and stack word).
 class Test_AMO64_MISALIGNED : public ITestCase {
 public:
   Test_AMO64_MISALIGNED(TestSuite* s, uint32_t num_threads_per_warp)
@@ -1110,7 +1112,8 @@ public:
       const uint32_t lane = h % num_threads_;
       const bool odd = ((h / num_threads_) & 1u) != 0;
       const uint32_t expected = st | ((packets ? st : 0u) << 4) | ((slices ? st : 0u) << 8)
-                              | ((odd ? 0u : st) << 12);
+                              | ((odd ? 0u : st) << 12)
+                              | ((AMO64_STACK_FAULTS ? AMO_ACC_CAUSE_AMO : 0u) << 16);
       if (per_hart[h] != expected && errors++ < 4) {
         std::cout << "  hart " << h << " causes=0x" << std::hex << per_hart[h]
                   << " expected=0x" << expected << std::dec << std::endl;
@@ -1121,7 +1124,7 @@ public:
         const bool add = (k == 6 && lane < VX_CFG_NUM_LSU_LANES)
                       || (k == 10 && lane < VX_CFG_SIMD_WIDTH)
                       || (k == 12 && odd);
-        const uint32_t want = (k == last) ? 0x1fu : amo_mis_word(h, k) + (add ? 1u : 0u);
+        const uint32_t want = (k == last) ? 0x3fu : amo_mis_word(h, k) + (add ? 1u : 0u);
         if (shared[h * (AMO_MIS_BYTES / 4) + k] != want && errors++ < 4) {
           std::cout << "  hart " << h << " word " << k << "=0x" << std::hex
                     << shared[h * (AMO_MIS_BYTES / 4) + k] << " expected=0x" << want

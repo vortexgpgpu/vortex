@@ -58,6 +58,13 @@ public:
     return ENABLED && addr >= BOTTOM && addr < TOP;
   }
 
+  // An access wider than a word in the window, a register-pair atomic of a
+  // 32-bit hart, would take its words a row of NUM_THREADS words apart, which
+  // no one access holds: it faults (the atomic's check) instead.
+  static bool splits(uint64_t addr, uint64_t size) {
+    return size > WORD_SIZE && contains(addr);
+  }
+
   static uint64_t map(uint64_t addr) {
     if (!contains(addr)) {
       return addr;

@@ -1273,7 +1273,8 @@ struct BranchCtl {
                       MRET,
                       ILLEGAL,
                       LOAD_MISALIGNED,
-                      AMO_MISALIGNED };
+                      AMO_MISALIGNED,
+                      AMO_ACCESS_FAULT };
   uint32_t wid = 0;
   Op op = RELEASE;
   // JUMP and MISALIGNED: the target.

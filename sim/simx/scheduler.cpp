@@ -327,6 +327,7 @@ namespace {
   constexpr Word TRAP_CAUSE_BREAKPOINT       = 3;
   constexpr Word TRAP_CAUSE_LOAD_MISALIGNED  = 4;
   constexpr Word TRAP_CAUSE_AMO_MISALIGNED   = 6;
+  constexpr Word TRAP_CAUSE_AMO_ACCESS       = 7;
   constexpr Word TRAP_CAUSE_ECALL_MMODE      = 11;
 }
 
@@ -353,10 +354,13 @@ void Scheduler::branch_ctl(const BranchCtl &ctl) {
     this->trigger_illegal(ctl.wid, ctl.trap_pc, ctl.code);
     break;
   case BranchCtl::LOAD_MISALIGNED:
-    this->trigger_misaligned_amo(ctl.wid, ctl.trap_pc, TRAP_CAUSE_LOAD_MISALIGNED);
+    this->trigger_amo_check(ctl.wid, ctl.trap_pc, TRAP_CAUSE_LOAD_MISALIGNED);
     break;
   case BranchCtl::AMO_MISALIGNED:
-    this->trigger_misaligned_amo(ctl.wid, ctl.trap_pc, TRAP_CAUSE_AMO_MISALIGNED);
+    this->trigger_amo_check(ctl.wid, ctl.trap_pc, TRAP_CAUSE_AMO_MISALIGNED);
+    break;
+  case BranchCtl::AMO_ACCESS_FAULT:
+    this->trigger_amo_check(ctl.wid, ctl.trap_pc, TRAP_CAUSE_AMO_ACCESS);
     break;
   }
   this->resume(ctl.wid);
@@ -463,9 +467,9 @@ void Scheduler::trigger_illegal(uint32_t wid, Word trap_pc, uint32_t code) {
   this->raise_trap(wid, TRAP_CAUSE_ILLEGAL_INSTR, trap_pc);
 }
 
-void Scheduler::trigger_misaligned_amo(uint32_t wid, Word trap_pc, Word cause) {
+void Scheduler::trigger_amo_check(uint32_t wid, Word trap_pc, Word cause) {
   if (csr_unit_->mtvec() == 0) {
-    std::cerr << "Error: misaligned atomic (mcause=" << cause
+    std::cerr << "Error: atomic check trap (mcause=" << cause
               << ") with no trap handler (mtvec=0): " << core_->name() << ", wid=" << wid
               << ", PC=0x" << std::hex << trap_pc << std::dec << std::endl;
     std::abort();

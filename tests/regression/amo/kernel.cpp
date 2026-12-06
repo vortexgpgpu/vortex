@@ -1277,11 +1277,25 @@ void kernel_amo64_misaligned(kernel_arg_t* __UNIFORM__ arg) {
     flags |= (ok && lo == (odd ? amo_mis_word(hid, 12) : AMO_MIS_RD)
                  && hi == (odd ? amo_mis_word(hid, 13) : AMO_MIS_RD + 1)) ? 8u : 0u;
   }
+  // An aligned pair on the thread's stack: where the stack window interleaves
+  // the threads' stacks word by word, its words are a row apart, so amoadd.d
+  // faults (access fault) and changes nothing; elsewhere it performs.
+  uint32_t ce = 0;
+  {
+    volatile uint64_t slot __attribute__((aligned(8))) = amo64_stack_value(hid);
+    const uint64_t init = amo64_stack_value(hid);
+    AMO64_MIS_TRY((uintptr_t)&slot, ce, ok, precise, lo, hi);
+    const uint64_t v = slot;
+    flags |= (ok && (AMO64_STACK_FAULTS ? (lo == AMO_MIS_RD && hi == AMO_MIS_RD + 1 && v == init)
+                                        : (lo == (uint32_t)init && hi == (uint32_t)(init >> 32) && v == init + 1)))
+           ? 32u : 0u;
+  }
   flags |= precise ? 16u : 0u;
   __syncthreads();
   asm volatile ("csrw mtvec, %0" :: "r"(saved_mtvec));
-  // causes in 4-bit fields: all lanes, packet, slice, even/odd warps
-  per_hart[hid] = (ca & 15) | ((cb & 15) << 4) | ((cc & 15) << 8) | ((cd & 15) << 12);
+  // causes in 4-bit fields: all lanes, packet, slice, even/odd warps, stack
+  per_hart[hid] = (ca & 15) | ((cb & 15) << 4) | ((cc & 15) << 8) | ((cd & 15) << 12)
+                | ((ce & 15) << 16);
   ((volatile uint32_t*)base)[AMO_MIS_BYTES / 4 - 1] = flags;
 }
 #endif

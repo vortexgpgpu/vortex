@@ -122,6 +122,7 @@ private:
     uint64_t busy_until = 0;
   };
   std::array<VoteCollector, VX_CFG_NUM_ALU_BLOCKS> vote_;
+  std::array<bool, VX_CFG_NUM_ALU_BLOCKS> chk_acc_{};
 };
 
 }

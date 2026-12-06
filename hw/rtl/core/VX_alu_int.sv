@@ -352,16 +352,41 @@ module VX_alu_int import VX_gpu_pkg::*; #(
         assign chk_lane_mis[i] = execute_if.data.header.tmask[i]
                               && ((alu_in1[i][1:0] != 2'b00) || (chk_is_d && alu_in1[i][2]));
     end
-    reg chk_mis_r;
+    // A register-pair atomic (no LR: LR.D is illegal on a 32-bit hart) with
+    // an active lane in the stack window faults (access fault) unless one is
+    // misaligned: the window interleaves the threads' stacks word by word, so
+    // the pair's two words are a row of NUM_THREADS words apart and no one
+    // access holds both.
+    wire [NUM_LANES-1:0] chk_lane_acc;
+`ifdef LSU_PAIR_STACK_FAULT
+    if (`VX_CFG_NUM_THREADS > 1) begin : g_chk_lane_acc
+        localparam WIN_BITS = `VX_CFG_XLEN - `VX_MEM_STACK_LOG2_SIZE;
+        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lanes
+            wire [WIN_BITS-1:0] win = alu_in1[i][`VX_CFG_XLEN-1:`VX_MEM_STACK_LOG2_SIZE];
+            assign chk_lane_acc[i] = execute_if.data.header.tmask[i] && chk_is_d
+                                  && (win >= WIN_BITS'(STACK_WINDOW_BOTTOM >> `VX_MEM_STACK_LOG2_SIZE))
+                                  && (win <  WIN_BITS'(STACK_WINDOW_TOP >> `VX_MEM_STACK_LOG2_SIZE));
+        end
+    end else begin : g_no_chk_lane_acc
+        assign chk_lane_acc = '0;
+    end
+`else
+    assign chk_lane_acc = '0;
+`endif
+    reg chk_mis_r, chk_acc_r;
     wire chk_mis = chk_mis_r || (| chk_lane_mis);
+    wire chk_acc = chk_acc_r || (| chk_lane_acc);
     always @(posedge clk) begin
         if (reset) begin
             chk_mis_r <= 1'b0;
+            chk_acc_r <= 1'b0;
         end else if (execute_if.valid && execute_if.ready && is_chk) begin
             chk_mis_r <= chk_mis && ~execute_if.data.header.eop;
+            chk_acc_r <= chk_acc && ~execute_if.data.header.eop;
         end
     end
-    wire chk_trap = is_chk && chk_mis;
+    wire chk_trap  = is_chk && (chk_mis || chk_acc);
+    wire chk_fault = is_chk && chk_acc && ~chk_mis;
 `endif
     wire [NUM_LANES-1:0] alu_tmask = is_jmp_misaligned ? NUM_LANES'(0)
                                    : is_wgather ? ~wg_src_mask
@@ -379,9 +404,9 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire is_rvc_r;
 `endif
     wire br_misaligned_r;
-    wire chk_trap_r;
+    wire chk_trap_r, chk_fault_r;
 
-    localparam RSP_DATAW = $bits(header_t) + (NUM_LANES * `VX_CFG_XLEN) + PC_BITS + 1 + INST_BR_BITS + LANE_WIDTH + 1 + `VX_CFG_EXT_C_ENABLED + `VX_CFG_EXT_A_ENABLED;
+    localparam RSP_DATAW = $bits(header_t) + (NUM_LANES * `VX_CFG_XLEN) + PC_BITS + 1 + INST_BR_BITS + LANE_WIDTH + 1 + `VX_CFG_EXT_C_ENABLED + 2 * `VX_CFG_EXT_A_ENABLED;
 
     wire                 rsp_valid_in;
     wire [RSP_DATAW-1:0] rsp_data_in;
@@ -389,7 +414,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
 
     wire [RSP_DATAW-1:0] alu_rsp_data = {alu_hdr_in, alu_result, cbr_dest, is_br_op, br_op, last_tid, br_misaligned
             `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_in `endif
-            `ifdef VX_CFG_EXT_A_ENABLE , chk_trap `endif };
+            `ifdef VX_CFG_EXT_A_ENABLE , chk_trap, chk_fault `endif };
 
     if (VOTE_PACKETS > 1) begin : g_vote_collector
         // A vote spanning several packets: each packet is accepted and held
@@ -465,7 +490,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
         assign replay_hdr = q_hdr;
         wire [RSP_DATAW-1:0] replay_data = {replay_hdr, {NUM_LANES{vote_final_r}}, PC_BITS'(0), 1'b0, INST_BR_BITS'(0), LANE_WIDTH'(0), 1'b0
             `ifdef VX_CFG_EXT_C_ENABLE , 1'b0 `endif
-            `ifdef VX_CFG_EXT_A_ENABLE , 1'b0 `endif };
+            `ifdef VX_CFG_EXT_A_ENABLE , 2'b00 `endif };
 
         assign rsp_valid_in     = replay_r || (execute_if.valid && ~vote_multi);
         assign rsp_data_in      = replay_r ? replay_data : alu_rsp_data;
@@ -490,12 +515,14 @@ module VX_alu_int import VX_gpu_pkg::*; #(
         .data_in  (rsp_data_in),
         .data_out ({result_if.data.header, alu_result_r, cbr_dest_r, is_br_op_r, br_op_r, last_tid_r, br_misaligned_r
             `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_r `endif
-            `ifdef VX_CFG_EXT_A_ENABLE , chk_trap_r `endif }),
+            `ifdef VX_CFG_EXT_A_ENABLE , chk_trap_r, chk_fault_r `endif }),
         .valid_out (result_if.valid),
         .ready_out (result_if.ready)
     );
 `ifndef VX_CFG_EXT_A_ENABLE
-    assign chk_trap_r = 1'b0;
+    assign chk_trap_r  = 1'b0;
+    assign chk_fault_r = 1'b0;
+    `UNUSED_VAR (chk_fault_r)
 `endif
 
     `UNUSED_VAR (br_op_r)
@@ -512,7 +539,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire br_taken = ((is_br_less ? is_less : is_equal) ^ is_br_neg) | is_br_static;
 
     // Synchronous traps: ECALL/EBREAK, an illegal instruction, a taken
-    // transfer to a misaligned target and a misaligned atomic's check enter a
+    // transfer to a misaligned target and an atomic's failed check enter a
     // trap (redirect to mtvec);
     // MRET/SRET/URET return (restore PC from mepc). The scheduler acts on
     // these via branch_ctl_if.{is_trap,is_mret,trap_cause}.
@@ -535,7 +562,8 @@ module VX_alu_int import VX_gpu_pkg::*; #(
                 INST_BR_ILLEGAL: br_trap_cause = TRAP_CAUSE_BITS'(2);  // illegal instruction
             `ifdef VX_CFG_EXT_A_ENABLE
                 INST_BR_LRCHK:   br_trap_cause = TRAP_CAUSE_BITS'(4);  // load address misaligned
-                INST_BR_AMOCHK:  br_trap_cause = TRAP_CAUSE_BITS'(6);  // store/AMO address misaligned
+                // store/AMO address misaligned, or store/AMO access fault
+                INST_BR_AMOCHK:  br_trap_cause = TRAP_CAUSE_BITS'(chk_fault_r ? 7 : 6);
             `endif
                 default:         br_trap_cause = TRAP_CAUSE_BITS'(11); // ECALL from M-mode
             endcase
