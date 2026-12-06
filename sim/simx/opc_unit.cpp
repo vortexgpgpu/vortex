@@ -58,12 +58,31 @@ static uint32_t compute_bank_conflicts(const instr_trace_t* trace) {
   return most ? (most - 1) : 0;
 }
 
+// The collector reads one SIMD slice per pass and skips the slices with no
+// active thread; an instruction with none still takes one pass.
+static uint32_t count_active_slices(const instr_trace_t* trace) {
+  constexpr uint32_t kSimdCount = VX_CFG_NUM_THREADS / VX_CFG_SIMD_WIDTH;
+  uint32_t count = 0;
+  for (uint32_t s = 0; s < kSimdCount; ++s) {
+    for (uint32_t t = s * VX_CFG_SIMD_WIDTH, n = t + VX_CFG_SIMD_WIDTH; t < n; ++t) {
+      if (trace->tmask.test(t)) {
+        ++count;
+        break;
+      }
+    }
+  }
+  return std::max(count, 1u);
+}
+
 void OpcUnit::accept(instr_trace_t* trace, uint64_t cur_cycle) {
-  uint32_t stalls = compute_bank_conflicts(trace);
-  total_stalls_ += stalls;
+  // Each slice repeats the bank-conflict passes of its operand reads.
+  uint32_t conflicts = compute_bank_conflicts(trace);
+  uint32_t slices = count_active_slices(trace);
+  uint32_t passes = slices * (1 + conflicts);
+  total_stalls_ += slices * conflicts;
   cur_trace_ = trace;
-  consume_cycle_ = cur_cycle + stalls;
-  release_cycle_ = cur_cycle + 1 + stalls;
+  consume_cycle_ = cur_cycle + passes - 1;
+  release_cycle_ = cur_cycle + passes;
   consumed_ = false;
 }
 
