@@ -74,6 +74,27 @@ tests:
   configs+: "-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FMA64_PE_RATIO=2"
   xlen:
   - 64
+# The F32 and F64 ISA suites on the pure-RTL FPU with its FMA, divide and
+# square root split by precision, as the vendor flows build them: F32
+# operations on FLEN 32 units at the F32 latencies, F64 ones on F64-only units.
+- id: isa-64f-dsp-split
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-64f
+  configs+: "-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FPU_FMA64_SPLIT=1 -DVX_CFG_FPU_FDIVSQRT64_SPLIT=1"
+  xlen:
+  - 64
+- id: isa-64d-dsp-split
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-64d
+  configs+: "-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FPU_FMA64_SPLIT=1 -DVX_CFG_FPU_FDIVSQRT64_SPLIT=1"
+  xlen:
+  - 64
 # The F32 and F64 ISA suites on VX_fpu_std, the FPU the ASIC flow builds: its
 # merged VX_fdivsqrt_unit and VX_fma_unit_rtl are not reached by the DSP lanes.
 - id: isa-32f-std

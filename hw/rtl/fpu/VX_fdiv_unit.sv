@@ -17,6 +17,7 @@
 // core VX_fdiv_unit_rtl. The vendor IP is flush-to-zero and round-to-nearest-even
 // only (gated on SUBNORM_ENABLE=0). At FLEN 64 the vendor unit holds an F32 and an
 // F64 core and fmt[0] selects the result; each core's output is delayed to LATENCY.
+// An F64_ONLY unit holds the F64 core alone.
 
 `include "VX_fpu_define.vh"
 
@@ -30,7 +31,10 @@ module VX_fdiv_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // 1: produce IEEE special results + fflags. 0: assume finite, tie 0.
     parameter EXCEPT_ENABLE = 1,
     // soft core only: 1 = one NR step per stage (Fmax), see VX_fdiv_unit_rtl
-    parameter SPLIT = 0
+    parameter SPLIT = 0,
+    // vendor unit at FLEN 64 only: 1 = F64 operands only, so the F32 core is
+    // not built and the unit runs at the F64 core's latency
+    parameter F64_ONLY = 0
 ) (
     input  wire clk,
     input  wire reset,
@@ -73,6 +77,7 @@ module VX_fdiv_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam USE_VENDOR_IP = (USE_DSP != 0) && (SUBNORM_ENABLE == 0) && (VENDOR_OK != 0)
                             && (IS_F32 || (IS_F64 && (VENDOR_F64 != 0)));
 
+    `STATIC_ASSERT(!F64_ONLY || IS_F64, ("an F64_ONLY unit needs FLEN 64"))
     `STATIC_ASSERT(!USE_VENDOR_IP || (LATENCY >= VENDOR_LATENCY),
         ("vendor FDIV core latency is %0d; VX_CFG_FDIV_LATENCY=%0d is below it", VENDOR_LATENCY, LATENCY))
 
@@ -84,54 +89,59 @@ module VX_fdiv_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         wire [31:0] res_s;
         wire [`FP_FLAGS_BITS-1:0] fflags_s;
-    `ifdef QUARTUS
-        wire [31:0] q_s;
-        acl_fdiv fdiv (
-            .clk    (clk),
-            .areset (1'b0),
-            .en     (enable),
-            .a      (dataa[31:0]),
-            .b      (datab[31:0]),
-            .q      (q_s)
-        );
-        VX_shift_register #(
-            .DATAW (32),
-            .DEPTH (LATENCY - ACL_FDIV_LATENCY)
-        ) pad_s (
-            .clk      (clk),
-            .reset    (reset),
-            .enable   (enable),
-            .data_in  (q_s),
-            .data_out (res_s)
-        );
-        assign fflags_s = '0; // acl_fdiv does not expose exception flags
-    `else // VIVADO
-        wire [31:0] q_s;
-        wire [3:0] tuser_s;
-        xil_fdiv fdiv (
-            .aclk                (clk),
-            .aclken              (enable),
-            .s_axis_a_tvalid     (1'b1),
-            .s_axis_a_tdata      (dataa[31:0]),
-            .s_axis_b_tvalid     (1'b1),
-            .s_axis_b_tdata      (datab[31:0]),
-            `UNUSED_PIN (m_axis_result_tvalid),
-            .m_axis_result_tdata (q_s),
-            .m_axis_result_tuser (tuser_s)
-        );
-        // tuser = {div0, invalid, overflow, underflow} -> fflags {NV, DZ, OF, UF, NX}.
-        wire [`FP_FLAGS_BITS-1:0] qf_s = EXCEPT_ENABLE ? {tuser_s[2], tuser_s[3], tuser_s[1], tuser_s[0], 1'b0} : '0;
-        VX_shift_register #(
-            .DATAW (`FP_FLAGS_BITS + 32),
-            .DEPTH (LATENCY - XIL_FDIV_LATENCY)
-        ) pad_s (
-            .clk      (clk),
-            .reset    (reset),
-            .enable   (enable),
-            .data_in  ({qf_s, q_s}),
-            .data_out ({fflags_s, res_s})
-        );
-    `endif
+        if (!F64_ONLY) begin : g_s
+        `ifdef QUARTUS
+            wire [31:0] q_s;
+            acl_fdiv fdiv (
+                .clk    (clk),
+                .areset (1'b0),
+                .en     (enable),
+                .a      (dataa[31:0]),
+                .b      (datab[31:0]),
+                .q      (q_s)
+            );
+            VX_shift_register #(
+                .DATAW (32),
+                .DEPTH (LATENCY - ACL_FDIV_LATENCY)
+            ) pad_s (
+                .clk      (clk),
+                .reset    (reset),
+                .enable   (enable),
+                .data_in  (q_s),
+                .data_out (res_s)
+            );
+            assign fflags_s = '0; // acl_fdiv does not expose exception flags
+        `else // VIVADO
+            wire [31:0] q_s;
+            wire [3:0] tuser_s;
+            xil_fdiv fdiv (
+                .aclk                (clk),
+                .aclken              (enable),
+                .s_axis_a_tvalid     (1'b1),
+                .s_axis_a_tdata      (dataa[31:0]),
+                .s_axis_b_tvalid     (1'b1),
+                .s_axis_b_tdata      (datab[31:0]),
+                `UNUSED_PIN (m_axis_result_tvalid),
+                .m_axis_result_tdata (q_s),
+                .m_axis_result_tuser (tuser_s)
+            );
+            // tuser = {div0, invalid, overflow, underflow} -> fflags {NV, DZ, OF, UF, NX}.
+            wire [`FP_FLAGS_BITS-1:0] qf_s = EXCEPT_ENABLE ? {tuser_s[2], tuser_s[3], tuser_s[1], tuser_s[0], 1'b0} : '0;
+            VX_shift_register #(
+                .DATAW (`FP_FLAGS_BITS + 32),
+                .DEPTH (LATENCY - XIL_FDIV_LATENCY)
+            ) pad_s (
+                .clk      (clk),
+                .reset    (reset),
+                .enable   (enable),
+                .data_in  ({qf_s, q_s}),
+                .data_out ({fflags_s, res_s})
+            );
+        `endif
+        end else begin : g_s_none
+            assign res_s    = '0;
+            assign fflags_s = '0;
+        end
 
         if (IS_F64) begin : g_f64
         `ifndef QUARTUS
@@ -172,8 +182,8 @@ module VX_fdiv_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .data_out (is_d)
             );
             // F32 results are NaN-boxed into the F64 register.
-            assign result = is_d ? res_d : {32'hffffffff, res_s};
-            assign fflags = is_d ? fflags_d : fflags_s;
+            assign result = (F64_ONLY || is_d) ? res_d : {32'hffffffff, res_s};
+            assign fflags = (F64_ONLY || is_d) ? fflags_d : fflags_s;
         `endif
         end else begin : g_f32
             assign result = FLEN'(res_s);

@@ -98,10 +98,13 @@ private:
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> batch_idx_{};
 
   // Result pipelines, in the order of the block's response arbiter inputs;
-  // the divider and the square root share one input, the divider first.
-  enum : uint32_t { kPipeFma, kPipeDiv, kPipeCvt, kPipeNcp, kPipeFma64, kPipeSqrt, kNumPipes };
-  // respond() indexes arbiter inputs 0..4 directly as pipes; sqrt shares div's input.
-  static_assert(kPipeFma64 == 4 && kPipeSqrt == kNumPipes - 1, "arbiter input order");
+  // the divide and square-root paths share one input, in priority order:
+  // divide, square root, then the F64 divide and square root of a split
+  // divide/square-root core.
+  enum : uint32_t { kPipeFma, kPipeDiv, kPipeCvt, kPipeNcp, kPipeFma64, kPipeSqrt, kPipeDiv64, kPipeSqrt64, kNumPipes };
+  // respond() indexes arbiter inputs 0..4 directly as pipes; the paths from
+  // kPipeSqrt on share div's input.
+  static_assert(kPipeFma64 == 4 && kPipeSqrt == 5 && kPipeSqrt64 == kNumPipes - 1, "arbiter input order");
   uint32_t pipe_of(const instr_trace_t* trace) const;
 
   // Hands the block one result per cycle, round-robin over the classes whose

@@ -22,7 +22,10 @@ module VX_fpu_datapath import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     parameter FLEN          = `VX_CFG_FLEN,
     parameter FMA_LATENCY   = `VX_CFG_FMA_LATENCY,
     parameter FDIV_LATENCY  = `VX_CFG_FDIV_LATENCY,
-    parameter FSQRT_LATENCY = `VX_CFG_FSQRT_LATENCY
+    parameter FSQRT_LATENCY = `VX_CFG_FSQRT_LATENCY,
+    // DSP only: F64-only cores beside F32-only ones (see VX_fpu_dsp)
+    parameter FMA64_SPLIT_EN     = `VX_CFG_FPU_FMA64_SPLIT,
+    parameter DIVSQRT64_SPLIT_EN = `VX_CFG_FPU_FDIVSQRT64_SPLIT
 ) (
     input wire clk,
     input wire reset,
@@ -53,6 +56,9 @@ module VX_fpu_datapath import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     input wire  ready_out,
     output wire valid_out
 );
+`ifndef VX_CFG_FPU_TYPE_DSP
+    `STATIC_ASSERT ((FMA64_SPLIT_EN == 0) && (DIVSQRT64_SPLIT_EN == 0), ("the F64 core split is a DSP backend option"))
+`endif
 `ifdef VX_CFG_FPU_TYPE_DPI
 
     VX_fpu_dpi #(
@@ -130,7 +136,9 @@ module VX_fpu_datapath import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         .FLEN          (FLEN),
         .FMA_LATENCY   (FMA_LATENCY),
         .FDIV_LATENCY  (FDIV_LATENCY),
-        .FSQRT_LATENCY (FSQRT_LATENCY)
+        .FSQRT_LATENCY (FSQRT_LATENCY),
+        .FMA64_SPLIT_EN     (FMA64_SPLIT_EN),
+        .DIVSQRT64_SPLIT_EN (DIVSQRT64_SPLIT_EN)
     ) fpu_dsp (
         .clk        (clk),
         .reset      (reset),

@@ -437,6 +437,41 @@ Area and timing gates: the FPU is measured inside the `core` entries of
 `ci/baselines/synthesis/{xilinx,yosys,beacon_asic}/tfu.json`, and is part of
 the Beacon all-features configuration.
 
+### 4.13 A narrow FP64 datapath (`VX_CFG_NUM_FP64_LANES`)
+
+- **Problem:** a GPU builds far fewer FP64 units than FP32 ones per SM; one
+  FP64-capable unit per lane pays for F64 operators the target does not have.
+- **Mechanism:** below the default (`NUM_FPU_LANES`), on a `FLEN = 64` build,
+  [`VX_fpu_block`](../../hw/rtl/fpu/VX_fpu_block.sv) holds two datapaths
+  ([`VX_fpu_datapath`](../../hw/rtl/fpu/VX_fpu_datapath.sv)): an FP32 one of
+  `NUM_FPU_LANES` lanes at `FLEN = 32` and the FP32 latencies
+  (`VX_CFG_F{MA,DIV,SQRT}_F32_LATENCY`), and an FP64 one of `NUM_FP64_LANES`
+  lanes for every operation with a double operand or result. An FP64
+  operation enters in `NUM_FPU_LANES / NUM_FP64_LANES` batches through a
+  registered two-entry batch select; every batch but the last is parked by
+  tag, and a two-input arbiter merges the two datapaths' results.
+- **Gain:** F64 operator area in proportion to `NUM_FP64_LANES`; the default
+  builds one datapath and is unchanged.
+- **Cost:** an FP64 operation holds the block's input for its batches, and
+  the parked lanes take a `QUEUE_SIZE`-deep distributed RAM.
+
+### 4.14 F32 and F64 on separate vendor operators (`*_SPLIT`)
+
+- **Problem:** at `FLEN = 64` a merged DSP-backend unit runs an F32 operation
+  at its deeper F64 operator's latency.
+- **Mechanism:** `VX_CFG_FPU_FMA64_SPLIT` puts the F64 FMAs on a pool of their
+  own and runs the F32 pool at `VX_CFG_FMA_F32_LATENCY`;
+  `VX_CFG_FPU_FDIVSQRT64_SPLIT` splits divide and square root the same way
+  (four paths behind the core's priority arbiter, the F32 ones at
+  `VX_CFG_F{DIV,SQRT}_F32_LATENCY`). Both are on by default where the F32
+  operator is a fixed-latency vendor operator: FMA on Vivado and Quartus,
+  divide and square root on Vivado. The narrow FP64 datapath (§4.13) never
+  splits.
+- **Gain:** an F32 operation leaves at its own operator's latency; no
+  operator is added (the merged unit already holds both).
+- **Cost:** the split divide and square-root paths share one arbiter input in
+  the RTL's priority order.
+
 ## 5. What are its limits
 
 - **Vendor operators are not IEEE-conformant** (§3.4): an FPGA `FLEN = 32`
@@ -465,6 +500,9 @@ the Beacon all-features configuration.
 | `VX_CFG_FPU_QUEUE_SIZE` | `FMA_LATENCY + 2` | tag-store depth |
 | `VX_CFG_F{MA,DIV,SQRT,CVT,NCP}_PE_RATIO` | 1 | lanes per PE |
 | `VX_CFG_FMA64_PE_RATIO` | 1 | lanes per F64 FMA PE |
+| `VX_CFG_NUM_FP64_LANES` | `NUM_FPU_LANES` | FP64 lanes per FPU block (§4.13) |
+| `VX_CFG_FPU_FMA64_SPLIT` | 1 on DSP at FLEN 64 on Vivado or Quartus | F64 FMAs on their own pool (§4.14) |
+| `VX_CFG_FPU_FDIVSQRT64_SPLIT` | 1 on DSP at FLEN 64 on Vivado | the same for divide and square root (§4.14) |
 | `VX_CFG_F{MA,DIV,SQRT}_LATENCY` | §4 | per backend and flow |
 | `VX_CFG_FNCP_LATENCY`, `VX_CFG_FCVT_LATENCY` | 2, 5 | |
 | `VX_CFG_EXT_TFU_ENABLE` | false | TFU |

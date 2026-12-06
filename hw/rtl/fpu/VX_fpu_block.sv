@@ -224,10 +224,13 @@ module VX_fpu_block import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         fflags_t f64_rsp_fflags;
         wire [F64_TAG_WIDTH-1:0] f64_rsp_tag;
 
+        // F64 operations only: no F32 cores to split from the F64 ones
         VX_fpu_datapath #(
-            .NUM_LANES  (FP64_LANES),
-            .TAG_WIDTH  (F64_TAG_WIDTH),
-            .OUT_BUF    (0)
+            .NUM_LANES          (FP64_LANES),
+            .TAG_WIDTH          (F64_TAG_WIDTH),
+            .OUT_BUF            (0),
+            .FMA64_SPLIT_EN     (0),
+            .DIVSQRT64_SPLIT_EN (0)
         ) fp64_datapath (
             .clk        (clk),
             .reset      (reset),

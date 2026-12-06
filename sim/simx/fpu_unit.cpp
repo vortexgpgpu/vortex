@@ -66,10 +66,20 @@ bool FpuUnit::is_fp64(const instr_trace_t *trace) {
   return fpuArgs.is_f64;
 }
 
+namespace {
+// F64-only cores beside F32-only ones in the datapath that serves both (the
+// DSP backend at FLEN 64): F32 operations of the class run at the F32 cores'
+// own depth. A narrow FP64 datapath (kFp64Split) sees no F32 operation.
+constexpr bool kFma64Class     = (VX_CFG_FLEN >= 64) && !FpuUnit::kFp64Split && (VX_CFG_FPU_FMA64_SPLIT != 0);
+constexpr bool kDivSqrt64Split = (VX_CFG_FLEN >= 64) && !FpuUnit::kFp64Split && (VX_CFG_FPU_FDIVSQRT64_SPLIT != 0);
+}
+
 uint32_t FpuUnit::latency_of(const instr_trace_t* trace) const {
   // Split datapaths: the FP32-only one runs at FP32's own depth, the narrow
-  // FP64 one at the shared depth.
-  bool split_f32 = kFp64Split && !is_fp64(trace);
+  // FP64 one at the shared depth; so do split F32 and F64 cores.
+  bool f32 = !is_fp64(trace);
+  bool fma_f32 = (kFp64Split || kFma64Class) && f32;
+  bool divsqrt_f32 = (kFp64Split || kDivSqrt64Split) && f32;
   auto fpu_type = std::get<FpuType>(trace->op_type);
   switch (fpu_type) {
   case FpuType::FCMP:
@@ -86,11 +96,11 @@ uint32_t FpuUnit::latency_of(const instr_trace_t* trace) const {
   case FpuType::FMSUB:
   case FpuType::FNMADD:
   case FpuType::FNMSUB:
-    return split_f32 ? VX_CFG_FMA_F32_LATENCY : VX_CFG_FMA_LATENCY;
+    return fma_f32 ? VX_CFG_FMA_F32_LATENCY : VX_CFG_FMA_LATENCY;
   case FpuType::FDIV:
-    return split_f32 ? VX_CFG_FDIV_F32_LATENCY : VX_CFG_FDIV_LATENCY;
+    return divsqrt_f32 ? VX_CFG_FDIV_F32_LATENCY : VX_CFG_FDIV_LATENCY;
   case FpuType::FSQRT:
-    return split_f32 ? VX_CFG_FSQRT_F32_LATENCY : VX_CFG_FSQRT_LATENCY;
+    return divsqrt_f32 ? VX_CFG_FSQRT_F32_LATENCY : VX_CFG_FSQRT_LATENCY;
   case FpuType::F2I:
   case FpuType::I2F:
   case FpuType::F2F:
@@ -105,9 +115,11 @@ namespace {
 constexpr uint32_t pe_batches(uint32_t lanes, uint32_t pe_ratio) {
   return lanes / std::max<uint32_t>(lanes / pe_ratio, 1);
 }
-// A 64-bit FMA on fewer processing elements than the 32-bit one has its own
-// pipeline and response arbiter input.
-constexpr bool kFma64Split = (VX_CFG_FLEN >= 64) && (pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA64_PE_RATIO) != pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA_PE_RATIO));
+// A 64-bit FMA on fewer processing elements than the 32-bit one, or on split
+// F64 cores, has its own pipeline and response arbiter input.
+constexpr bool kFma64Split = (VX_CFG_FLEN >= 64)
+                          && ((pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA64_PE_RATIO) != pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA_PE_RATIO))
+                           || kFma64Class);
 constexpr uint32_t kRspInputs = kFma64Split ? 5 : 4;
 }
 
@@ -124,9 +136,9 @@ uint32_t FpuUnit::pipe_of(const instr_trace_t* trace) const {
     return (kFma64Split && fpu_args.is_f64) ? kPipeFma64 : kPipeFma;
   }
   case FpuType::FDIV:
-    return kPipeDiv;
+    return (kDivSqrt64Split && is_fp64(trace)) ? kPipeDiv64 : kPipeDiv;
   case FpuType::FSQRT:
-    return kPipeSqrt;
+    return (kDivSqrt64Split && is_fp64(trace)) ? kPipeSqrt64 : kPipeSqrt;
   case FpuType::F2I:
   case FpuType::I2F:
   case FpuType::F2F:
@@ -515,8 +527,14 @@ void FpuUnit::respond(uint32_t b) {
   for (uint32_t i = 1; i <= kRspInputs; ++i) {
     uint32_t input = (rsp_grant_.at(b) + i) % kRspInputs;
     uint32_t p = input;
-    if (input == kPipeDiv && !ready(kPipeDiv)) {
-      p = kPipeSqrt;
+    if (input == kPipeDiv) {
+      // the divide/square-root paths' priority arbiter
+      for (uint32_t q : {kPipeDiv, kPipeSqrt, kPipeDiv64, kPipeSqrt64}) {
+        if (ready(q)) {
+          p = q;
+          break;
+        }
+      }
     }
     if (!ready(p)) {
       continue;
