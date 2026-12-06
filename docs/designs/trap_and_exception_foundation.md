@@ -86,6 +86,13 @@ Decode turns into a trap uop (`INST_BR_ILLEGAL`, stalling its warp like
   `fflags`/`frm`/`fcsr`, and the Vortex extensions on FP registers (packed,
   wide and matrix FP loads and stores, TCU MMA, TFU, RTU `GETWF`/`CB_RET`).
 
+`minstret` lags commit by one cycle in the RTL: the scheduler registers
+each cycle's commit count before it adds it to the 44-bit counter, so the
+population count and the wide add are not in series. A `csrr minstret`
+issued the cycle after an instruction commits can miss it. Commits from
+other functional units are unordered with respect to the CSR read anyway.
+The final count is exact, and `model_parity` asserts it.
+
 An instruction that writes an FP register or `fflags`/`frm` sets `FS` to
 Dirty at decode, whether or not it raises a flag. Both the `FS` check and the
 Dirty update happen at decode, so any CSR access to `mstatus` stalls its warp

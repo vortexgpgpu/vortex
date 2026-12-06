@@ -57,8 +57,8 @@ tests:
     via: script
     run: "make -C hw/unittest/ipdom_stack run"
     touches: [hw/rtl/core/VX_ipdom_stack.sv, hw/unittest/ipdom_stack]
-  # The integer divider the FPGA and ASIC builds use (rtlsim simulates a C
-  # model in its place) against RISC-V DIV/REM, at both operand widths.
+  # The integer divider the FPGA and ASIC builds use against RISC-V DIV/REM,
+  # at both operand widths.
   - id: hw-serial-div
     via: script
     xlen: [32]
