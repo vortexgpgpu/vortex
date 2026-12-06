@@ -43,7 +43,7 @@ module VX_cpa_engine import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter NUM_LANES = `VX_CFG_NUM_LSU_LANES,
     parameter HDR_WIDTH = 1,
-    parameter PIDX_W    = `LOG2UP(`VX_CFG_CPA_PENDING_SIZE)
+    parameter PIDX_W    = `LOG2UP(CPA_PENDING_SIZE)
 ) (
     input wire              clk,
     input wire              reset,
@@ -105,9 +105,9 @@ module VX_cpa_engine import VX_gpu_pkg::*; #(
     localparam WPL_MAX = 1 << MAX_LW;
     localparam LWW     = `UP(`CLOG2(MAX_LW + 1));
     localparam BEATW   = `UP(MAX_LW);
-    localparam QSIZE   = `VX_CFG_CPA_QUEUE_SIZE;
-    localparam PSIZE   = `VX_CFG_CPA_PENDING_SIZE;
-    localparam G       = `VX_CFG_CPA_NUM_GROUPS;
+    localparam QSIZE   = CPA_QUEUE_SIZE;
+    localparam PSIZE   = CPA_PENDING_SIZE;
+    localparam G       = CPA_NUM_GROUPS;
     localparam GW      = `LOG2UP(G);
     localparam NW      = `VX_CFG_NUM_WARPS;
     localparam LMEM_W  = `VX_CFG_LMEM_LOG_SIZE;

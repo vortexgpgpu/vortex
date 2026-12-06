@@ -43,7 +43,12 @@ class CpaEngine {
 public:
   static constexpr uint32_t kLanes = VX_CFG_NUM_LSU_LANES;
   static constexpr uint32_t kWordSize = VX_CFG_XLEN / 8;
-  static constexpr uint32_t kGroups = VX_CFG_CPA_NUM_GROUPS;
+  // Copy packets accepted and waiting to issue, beats in flight, and copy
+  // groups each warp tracks. Constants, as CPA_* in VX_gpu_pkg.sv, so a build
+  // with the extension off generates master's VX_config headers.
+  static constexpr uint32_t kQueueSize = 4;
+  static constexpr uint32_t kPendingSize = 32;
+  static constexpr uint32_t kGroups = 8;
 
   // A wait's result bits: the warp's copies since its last wait had a lane
   // whose source was misaligned or not global, or whose destination was

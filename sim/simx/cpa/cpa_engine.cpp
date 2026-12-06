@@ -26,7 +26,7 @@ static_assert((CpaEngine::kGroups & (CpaEngine::kGroups - 1)) == 0, "CPA_NUM_GRO
 CpaEngine::CpaEngine(const std::string &name, uint32_t tag_base)
     : name_(name)
     , tag_base_(tag_base)
-    , pending_(VX_CFG_CPA_PENDING_SIZE)
+    , pending_(kPendingSize)
     , warps_(VX_CFG_NUM_WARPS) {}
 
 void CpaEngine::reset() {
@@ -59,7 +59,7 @@ bool CpaEngine::can_admit(const instr_trace_t *trace) const {
   auto &w = warps_.at(trace->wid);
   switch (type) {
   case CpaType::COPY:
-    return queue_.size() < VX_CFG_CPA_QUEUE_SIZE;
+    return queue_.size() < kQueueSize;
   case CpaType::COMMIT:
     // the next group's counter must be free: at most kGroups - 1 committed
     // groups in flight

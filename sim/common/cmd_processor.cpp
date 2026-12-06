@@ -57,7 +57,14 @@ uint32_t gpu_dev_caps_ext() {
     return uint32_t(VX_CFG_SOCKET_SIZE);
 }
 uint64_t gpu_isa_caps() {
-    return  (uint64_t(VX_CFG_MISA_EXT) << 32)
+    // VX_CFG_EXT_CPA_ENABLE is a [[no_mirror]] knob (VX_config.toml), so its
+    // MISA_EXT bit (16) is set here rather than in VX_CFG_MISA_EXT.
+#ifdef VX_CFG_EXT_CPA_ENABLE
+    constexpr uint64_t misa_ext = uint64_t(VX_CFG_MISA_EXT) | (1ull << 16);
+#else
+    constexpr uint64_t misa_ext = uint64_t(VX_CFG_MISA_EXT);
+#endif
+    return  (misa_ext << 32)
          | ((uint64_t(cp_clog2(VX_CFG_XLEN) - 4) & 0x3) << 30)
          |  uint64_t(VX_CFG_MISA_STD);
 }

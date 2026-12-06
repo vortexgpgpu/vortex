@@ -1010,7 +1010,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     // and the beat's pending-table entry in the header's low bits, under its
     // uuid; its response goes to the engine, never to the result path.
     localparam HDR_W      = $bits(header_t);
-    localparam CPA_PIDX_W = `LOG2UP(`VX_CFG_CPA_PENDING_SIZE);
+    localparam CPA_PIDX_W = `LOG2UP(CPA_PENDING_SIZE);
     `STATIC_ASSERT (HDR_W >= UUID_WIDTH + CPA_PIDX_W, ("LSU header too narrow for a copy tag"))
 
     wire                            cpa_rd_valid;

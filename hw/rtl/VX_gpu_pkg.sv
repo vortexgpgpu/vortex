@@ -709,6 +709,15 @@ package VX_gpu_pkg;
     // stack, or whose destination was misaligned or outside shared memory.
     localparam CPA_FAULT_SRC =   0;
     localparam CPA_FAULT_DST =   1;
+
+    // Per LSU block copy engine: copy packets accepted and waiting to issue,
+    // beats in flight (each holds its lanes' destination and data until its
+    // fill), and copy groups each warp tracks (a commit waits while all but
+    // one are in flight). Package constants, not VX_config knobs, so a build
+    // with the extension off generates master's headers (sim/simx/cpa).
+    localparam CPA_QUEUE_SIZE   = 4;
+    localparam CPA_PENDING_SIZE = 32;
+    localparam CPA_NUM_GROUPS   = 8;
 `endif
 
     ///////////////////////////////////////////////////////////////////////////
