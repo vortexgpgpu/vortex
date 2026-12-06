@@ -152,6 +152,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   the count's low `log2(NUM_WARPS) + 1` bits, so a count of `2 * NUM_WARPS` or more wrapped and spawned fewer warps, or none.
   It now clamps to all warps, as SimX does; SimX's clamp no longer drops the upper half of a 64-bit count. The `conform`
   kernel test spawns 2^16 warps and checks that every warp ran.
+- **A CSR read-modify-write is one access for the whole warp.** When the SFU is narrower than the warp, a CSR instruction runs
+  as several packets, and each packet read the CSR after the previous one wrote it: `csrrwi frm, 3` returned the old value to
+  the first packet's lanes and the new one to the rest. The read now happens once, before the single write at the last packet,
+  in RTL and SimX. `trap-sfu-packets` runs the `trap` test, which checks every lane's old value, with 8 threads on a 4-lane SFU.
 - **64-bit signed division in FPGA and ASIC builds.** The serial divider corrected the signs of the quotient and remainder from
   bit 31 of the operands instead of their sign bit, so on the 64-bit core signed `DIV`/`REM` returned wrong results whenever the
   two differ (`0x80000000 / 2`, `-2^32 / 3`). rtlsim simulates a C model in the divider's place, so no system test ran it.

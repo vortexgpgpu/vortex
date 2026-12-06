@@ -449,12 +449,12 @@ void CsrUnit::process(instr_trace_t* trace) {
   if (trace->sop) {
     sop_first_.at(wid) = first;
     sop_rdata_.at(wid) = rd_data[first].i;
-    sop_src_.at(wid)   = csrArgs.is_imm ? csrArgs.imm : rs1_data[first].i;
+    sop_src_.at(wid) = csrArgs.is_imm ? csrArgs.imm : rs1_data[first].i;
   }
   if (trace->eop) {
     uint32_t wr_tid = sop_first_.at(wid);
-    Word csr_value  = sop_rdata_.at(wid);
-    Word src_v      = sop_src_.at(wid);
+    Word csr_value = sop_rdata_.at(wid);
+    Word src_v = sop_src_.at(wid);
     switch (csr_type) {
     case CsrType::CSRRW:
       this->set_csr(csr_addr, src_v, wid, wr_tid);

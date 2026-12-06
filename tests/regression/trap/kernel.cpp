@@ -42,6 +42,17 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   __syncthreads();
   uint32_t bad = (csr_read(VX_CSR_MTVEC) != handler) ? TRAP_BAD_TVEC : 0;
 
+#ifdef __riscv_flen
+  // A CSR read-modify-write is one access for the whole warp: every lane reads
+  // the value from before it, however many SFU packets the warp takes.
+  {
+    unsigned long frm_old, frm_set;
+    __asm__ volatile("csrwi frm, 0\n\tcsrrwi %0, frm, 3\n\tcsrrci %1, frm, 1\n\tcsrwi frm, 0"
+                     : "=&r"(frm_old), "=&r"(frm_set));
+    bad |= (frm_old != 0 || frm_set != 3) ? TRAP_BAD_RMW : 0;
+  }
+#endif
+
   bool odd = (vx_warp_id() & 1) != 0;
   for (uint32_t i = 0; bad == 0 && i < arg->iters; ++i) {
     uintptr_t site, epc;
