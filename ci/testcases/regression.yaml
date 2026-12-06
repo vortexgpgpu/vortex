@@ -29,6 +29,17 @@ tests:
   configs: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
   shape:
     threads: 8
+# The trap kernel's CSR read-modify-write on a warp that takes two SFU packets:
+# every lane reads the value from before the write.
+- id: trap-sfu-packets
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap
+  configs: "-DVX_CFG_SIMD_WIDTH=4"
+  shape:
+    threads: 8
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own
