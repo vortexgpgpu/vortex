@@ -149,12 +149,19 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Fixed
 
 - **Vivado SAIF power annotates the whole netlist.** `read_saif` matches by net name, and an RTL SAIF from `rtlsim` matches only the
-  nets that keep their RTL names through synthesis (about 1% on a TFR FEDP), so `power_saif.rpt` was mostly a vectorless estimate.
-  The Xilinx DUT flow's new `netlist-power` (`make <dut>-netlist-power NETLIST_TB=... NETLIST_TB_TOP=...`) exports the post-route
-  funcsim netlist, simulates it with Verilator and a user testbench, rewrites Verilator's SAIF for Vivado
-  (`hw/scripts/saif_netlist.py`) and annotates it: 100% of design nets match. `hw/scripts/verilator_unisims` adds Verilator models
-  of the UNISIM primitives, checked against Vivado's in xsim. A 20,000-cycle FEDP run takes about 15 s, against about 6 min in xsim.
-  See [docs/synthesis_analysis.md](docs/synthesis_analysis.md#netlist-level-saif).
+  nets that keep their RTL names through synthesis (1.8% on the `vortex` DUT), so `power_saif.rpt` was mostly a vectorless estimate.
+  `ci/blackbox.sh --driver=rtlsim --saif` now also records every `Vortex` port at every clock edge (`hw/scripts/saif_ports.py`), and
+  the Xilinx DUT flow's `make vortex-power SAIF_FILE=... SAIF_INST=TOP.rtlsim_shim.vortex` replays that recording into the post-route
+  funcsim netlist under Verilator, checks the netlist's outputs against the recorded ones every cycle (and fails on a difference),
+  and annotates the netlist's own SAIF: 96.7% of the design nets match on `demo`, dynamic power 0.92 W against 3.24 W from the RTL
+  SAIF. A DUT that rtlsim does not instantiate keeps the RTL SAIF, with a note. `make <dut>-gate-saif` runs the netlist with a user
+  testbench through the variables the Yosys flow uses (`TB_FILELIST`, `TB_TOP`, `GATE_DUT_INSTANCE`, `SIM_ARGS`;
+  `hw/syn/gate_saif.mk`). `hw/scripts/verilator_unisims` models the UNISIM primitives the netlist uses (LUTs, flops, `CARRY8`,
+  SRLs, LUTRAMs, `RAMB18E2`/`RAMB36E2`, `DSP48E2` with its A/B and P cascades), refuses the configurations it does not model, and
+  is checked against Vivado's UNISIM models in xsim (`check_models.py`). `power` also reports the SAIF coverage and fails below
+  0.1% (90% on a replay). Vivado's `read_saif` now reads Verilator's SAIF, whose header it rejected, and a dotted `SAIF_INST` is
+  mapped to the SAIF's `/` divider (a dotted path matched one net). See
+  [docs/synthesis_analysis.md](docs/synthesis_analysis.md#netlist-level-saif).
 - **Trap CSR writes before ECALL, EBREAK and MRET.** A `csrw mepc` in a trap handler could still be pending when the following `mret`
   read `mepc`, returning the warp to the trapping instruction. ECALL, EBREAK, an illegal-instruction trap and MRET now wait for pending
   writes to `mstatus`, `mtvec` and `mepc`, in SimX and RTL. New regression test `trap` and parity cases

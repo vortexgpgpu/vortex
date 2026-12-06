@@ -76,14 +76,6 @@ PREFIX ?= build
 SDC_FILE ?= $(SRC_DIR)/project.sdc
 DUT_FILELIST ?=
 
-TB_TOP ?= tb
-TB_FILELIST ?=
-SIM_ARGS ?=
-GATE_SIM_FLAGS ?=
-GATE_DUT_INSTANCE ?= dut
-GATE_SAIF_RAW ?= gate_raw.saif
-GATE_SAIF ?= $(abspath $(BUILD_DIR)/gate.saif)
-
 ifneq ($(strip $(DUT_FILELIST)),)
 BB_MODULES ?=
 else
@@ -188,7 +180,7 @@ CFLAGS += $(RTL_INCLUDE)
 # Build targets
 all: timing
 
-.PHONY: all synthesis techmap timing beacon gate-sim gate-saif normalize-saif asap7 asap7-models clean
+.PHONY: all synthesis techmap timing beacon gate-pdk normalize-saif asap7 asap7-models clean
 
 asap7:
 	$(ASAP7_INSTALL) --install-dir=$(ASAP7_DIR) --vt=$(ASAP7_VT)
@@ -282,24 +274,17 @@ beacon: $(BUILD_DIR)/sources.txt
 	@grep "^deepest path" $(BUILD_DIR)/beacon/report.txt
 	@head -1 $(BUILD_DIR)/beacon/area.txt
 
-gate-sim: techmap asap7-models
-	@if [ "$(PDK)" != "asap7" ]; then echo "ERROR: gate-sim requires PDK=asap7 functional models" >&2; exit 1; fi
-	@if [ -z "$(TB_FILELIST)" ]; then echo "ERROR: TB_FILELIST is required for gate-sim" >&2; exit 1; fi
-	mkdir -p $(BUILD_DIR)/gate_obj
-	$(VERILATOR) --binary --timing --trace-saif --trace-underscore --trace-depth 99 \
-		-Wno-fatal -Wno-SPECIFYIGN \
-		--top-module $(TB_TOP) --Mdir $(abspath $(BUILD_DIR)/gate_obj) \
-		$(GATE_SIM_FLAGS) $(ASAP7_CELL_MODELS) \
-		$(abspath $(BUILD_DIR)/out/$(TOP_LEVEL_ENTITY)_mapped.v) -f $(abspath $(TB_FILELIST))
-	cd $(BUILD_DIR); ./gate_obj/V$(TB_TOP) $(SIM_ARGS)
-	@test -s $(BUILD_DIR)/$(GATE_SAIF_RAW) || { \
-		echo "ERROR: $(BUILD_DIR)/$(GATE_SAIF_RAW) was not produced; the testbench must call \$$dumpfile(\"$(GATE_SAIF_RAW)\") and \$$dumpvars" >&2; exit 1; }
+# Gate-level SAIF (hw/syn/gate_saif.mk) of the mapped netlist, with the ASAP7
+# functional cell models.
+GATE_DIR          = $(BUILD_DIR)
+GATE_NETLIST      = $(BUILD_DIR)/out/$(TOP_LEVEL_ENTITY)_mapped.v
+GATE_VL_FLAGS     = $(ASAP7_CELL_MODELS)
+GATE_FILTER_FLAGS =
+include $(VORTEX_HOME)/hw/syn/gate_saif.mk
 
-gate-saif: gate-sim
-	$(SCRIPT_DIR)/saif_filter.py --instance $(GATE_DUT_INSTANCE) \
-		--top $(TOP_LEVEL_ENTITY) --rename-root \
-		-o $(GATE_SAIF) $(BUILD_DIR)/$(GATE_SAIF_RAW)
-	@echo "Gate-level SAIF: $(GATE_SAIF)"
+gate-sim: techmap asap7-models gate-pdk
+gate-pdk:
+	@if [ "$(PDK)" != "asap7" ]; then echo "ERROR: gate-sim requires PDK=asap7 functional models" >&2; exit 1; fi
 
 normalize-saif:
 	@if [ -z "$(SAIF_RAW)" ] || [ -z "$(SAIF_INSTANCE)" ] || [ -z "$(SAIF_FILE)" ]; then \

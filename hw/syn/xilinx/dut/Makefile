@@ -6,13 +6,6 @@ PREFIX ?= build
 SAIF_FILE ?=
 SAIF_INST ?=
 
-# Netlist-level SAIF power (see common.mk / docs/synthesis_analysis.md).
-NETLIST_TB ?=
-NETLIST_TB_TOP ?=
-NETLIST_DUT ?= dut
-NETLIST_SAIF_START ?= 0
-NETLIST_SIM_ARGS ?=
-
 # Synthesis optimization level (standardized across hw/syn):
 #   0 -- fastest compile (no opt), 3 -- default. Forwarded to each sub-build.
 OPT_LEVEL ?= 3
@@ -42,18 +35,18 @@ $(DUTS):
 	@if [ ! -d $(PREFIX)_$* ]; then \
 	  echo "ERROR: $(PREFIX)_$* not found. Run 'make $*' first."; exit 1; \
 	fi
-	$(MAKE) -C $(PREFIX)_$* DUT=$* power SAIF_FILE=$(SAIF_FILE) SAIF_INST=$(SAIF_INST)
+	$(MAKE) -C $(PREFIX)_$* DUT=$* power $(if $(SAIF_FILE),SAIF_FILE=$(abspath $(SAIF_FILE))) SAIF_INST=$(SAIF_INST)
 
-# Netlist-level SAIF power on an existing build: simulate the post-route netlist
-# with a testbench, then annotate. Usage:
-#   make <target>-netlist-power NETLIST_TB=<tb.sv> NETLIST_TB_TOP=<module> [NETLIST_DUT=dut]
-%-netlist-power:
+# Gate-level SAIF of an existing build's post-route netlist with your own
+# testbench (common.mk, hw/syn/gate_saif.mk). Usage:
+#   make <target>-gate-saif TB_FILELIST=<tb.f> [TB_TOP=tb] [GATE_DUT_INSTANCE=dut] [SIM_ARGS=...]
+%-gate-saif:
 	@if [ ! -d $(PREFIX)_$* ]; then \
 	  echo "ERROR: $(PREFIX)_$* not found. Run 'make $*' first."; exit 1; \
 	fi
-	$(MAKE) -C $(PREFIX)_$* DUT=$* netlist-power NETLIST_TB=$(abspath $(NETLIST_TB)) \
-	  NETLIST_TB_TOP=$(NETLIST_TB_TOP) NETLIST_DUT=$(NETLIST_DUT) \
-	  NETLIST_SAIF_START=$(NETLIST_SAIF_START) NETLIST_SIM_ARGS="$(NETLIST_SIM_ARGS)"
+	$(MAKE) -C $(PREFIX)_$* DUT=$* gate-saif $(if $(TB_FILELIST),TB_FILELIST=$(abspath $(TB_FILELIST))) \
+	  $(if $(TB_TOP),TB_TOP=$(TB_TOP)) $(if $(GATE_DUT_INSTANCE),GATE_DUT_INSTANCE=$(GATE_DUT_INSTANCE)) \
+	  $(if $(SIM_ARGS),SIM_ARGS="$(SIM_ARGS)") $(if $(GATE_SIM_FLAGS),GATE_SIM_FLAGS="$(GATE_SIM_FLAGS)")
 
 .PHONY: list
 list:
