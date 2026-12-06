@@ -208,10 +208,18 @@ ifdef VCD
 	CXXFLAGS += -DVCD_OUTPUT
 endif
 
-# Enable SAIF tracing
+# Enable SAIF tracing. The run also records the ports of every instance of
+# SAIF_PORT_MODULES cycle by cycle (hw/scripts/saif_ports.py), next to the SAIF,
+# so the Xilinx DUT flow's `power` can replay the workload into that module's
+# post-route netlist. Vortex is the one Xilinx catalog DUT top (hw/syn/xilinx/dut)
+# that rtlsim instantiates; the others are hw/unittest wrappers or Vivado-only
+# FPU configurations.
+SAIF_PORT_MODULES := Vortex
+SAIF_PORTS_SV := $(DESTDIR)/saif_ports.sv
 ifdef SAIF
 	VL_FLAGS += --trace-saif
 	CXXFLAGS += -DSAIF_OUTPUT
+	VL_FLAGS += $(SAIF_PORTS_SV)
 endif
 
 PROJECT := rtlsim
@@ -222,11 +230,20 @@ all: $(DESTDIR)/$(PROJECT)
 
 # verilator --build runs its own make (parallelized by -j in VL_FLAGS) that
 # cannot reach this make's jobserver, so it gets a clean MAKEFLAGS.
-$(DESTDIR)/$(PROJECT): $(SRCS) $(SRC_DIR)/main.cpp $(CONFIG_FILE) $(RTL_SRCS)
+$(DESTDIR)/$(PROJECT): $(SRCS) $(SRC_DIR)/main.cpp $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
 	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) $(SRC_DIR)/main.cpp -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
 
-$(DESTDIR)/lib$(PROJECT).so: $(SRCS) $(CONFIG_FILE) $(RTL_SRCS)
+$(DESTDIR)/lib$(PROJECT).so: $(SRCS) $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
 	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '-shared $(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+
+# The port recorders, generated from each module's preprocessed header.
+saif_port_src = $(firstword $(foreach d,$(RTL_DIRS),$(wildcard $(d)/$(1).sv)))
+$(SAIF_PORTS_SV): $(CONFIG_FILE) $(SCRIPT_DIR)/saif_ports.py $(RTL_SRCS)
+	@mkdir -p $(@D)
+	$(foreach m,$(SAIF_PORT_MODULES),$(VERILATOR_PATH)/bin/verilator -E -P $(filter -D% -I%,$(VL_FLAGS)) $(call saif_port_src,$(m)) > $@.$(m).e.sv && \
+	  python3 $(SCRIPT_DIR)/saif_ports.py recorder $(m) $@.$(m).e.sv -o $@.$(m) && rm $@.$(m).e.sv &&) true
+	cat $(foreach m,$(SAIF_PORT_MODULES),$@.$(m)) > $@
+	rm -f $(foreach m,$(SAIF_PORT_MODULES),$@.$(m))
 
 # updates the timestamp when flags changed.
 $(CONFIG_FILE): force
@@ -248,3 +265,4 @@ clean-exe:
 	rm -f $(DESTDIR)/$(PROJECT)
 
 clean: clean-lib clean-exe
+	rm -f $(SAIF_PORTS_SV)

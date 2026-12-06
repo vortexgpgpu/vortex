@@ -21,10 +21,19 @@
 #   --rename-root rename the extracted root instance to --top instead of wrapping it.
 #   --all        extract every match instead of requiring a unique match.
 #   --list       print the instance hierarchy (for discovering paths) and exit.
+#   --netlist    the simulated design is a Vivado funcsim netlist: write the SAIF as
+#                Vivado read_saif expects it (see vivado_names), with the declared
+#                ranges read from this (original, unshortened) netlist. Needs
+#                --rename-root with --top set to the netlist's top module.
+#   --idmap      the identifier map of saif_netlist.py shorten, to restore the
+#                netlist's original names.
 
 import argparse
+import io
+import json
 import re
 import sys
+import time
 
 INSTANCE_RE = re.compile(r'^(\s*)\(INSTANCE\s+(\S+)\s*$')
 HEADER_KEYS = ('DIVIDER', 'TIMESCALE', 'DURATION', 'DIRECTION', 'SAIFVERSION')
@@ -114,7 +123,108 @@ def grab_header(lines):
     return hdr
 
 
-def emit(out, header, top, subtrees, rename_root=False):
+NETLIST_DECL = re.compile(r'^\s*(?:input|output|inout|wire|reg)\s*(?:\[(\d+):(\d+)\])?\s*'
+                          r'(\\\S+\s|[A-Za-z_][\w$]*)\s*;')
+NETLIST_INST = re.compile(r'^\s*([A-Za-z_][\w$]*)\s+(\\\S+\s|[A-Za-z_][\w$]*)\s*(?:\(|$)')
+NETLIST_NOT_INST = {'module', 'wire', 'assign', 'input', 'output', 'reg', 'inout'}
+SHORT_PREFIX = 'vlid_'
+
+
+def parse_netlist(netlist):
+    """Per module of a funcsim netlist: declared vector ranges and child instance -> module."""
+    mods, cur = {}, None
+    for line in open(netlist):
+        m = re.match(r'^module\s+([\w$]+)', line)
+        if m:
+            cur = mods.setdefault(m.group(1), {'rng': {}, 'inst': {}})
+            continue
+        if line.startswith('endmodule'):
+            cur = None
+            continue
+        if cur is None:
+            continue
+        m = NETLIST_DECL.match(line)
+        if m:
+            if m.group(1) is not None:
+                name = m.group(3).strip().lstrip('\\')
+                cur['rng'][name] = (int(m.group(1)), int(m.group(2)))
+            continue
+        m = NETLIST_INST.match(line)
+        if m and m.group(1) not in NETLIST_NOT_INST:
+            cur['inst'][m.group(2).strip().lstrip('\\')] = m.group(1)
+    return mods
+
+
+def vivado_escape(name):
+    return re.sub(r'([^A-Za-z0-9_])', r'\\\1', name)
+
+
+def vivado_names(lines, out, netlist, top, idmap=None):
+    """Rewrite a Verilator SAIF of a funcsim netlist, rooted at `top`, for Vivado read_saif.
+
+    - header fields in the order Vivado's parser requires;
+    - original names restored from the saif_netlist.py shorten map;
+    - every non-word character in a name escaped, as Vivado expects;
+    - declared bit indices restored: Verilator renumbers vector bits from 0
+      ([24:16] is written as [8:0]) and writes 1-bit vectors as scalars.
+    """
+    mods = parse_netlist(netlist)
+    ids = json.load(open(idmap)) if idmap else {}
+
+    def original(name):
+        name = name.replace('\\', '')
+        m = re.match(r'^(' + SHORT_PREFIX + r'\d+)(.*)$', name)
+        return ids[m.group(1)] + m.group(2) if m and m.group(1) in ids else name
+
+    inst_re = re.compile(r'^(\s*\(INSTANCE\s+)(\S+)(.*)$')
+    net_re = re.compile(r'^(\s*\()(\S+)( \(T0 .*)$')
+    stack, depth, hdr, in_header = [], 0, {}, True
+    for line in lines:
+        if in_header:
+            m = re.match(r'^\s*\((TIMESCALE|DURATION)\s+(.*?)\s*\)\s*$', line)
+            if m:
+                hdr[m.group(1)] = m.group(2)
+            if 'INSTANCE' not in line:
+                continue
+            if 'TIMESCALE' not in hdr or 'DURATION' not in hdr:
+                raise ValueError('no TIMESCALE/DURATION in the SAIF header')
+            ts = re.sub(r'^(\d+)\s*(\w+)$', r'\1 \2', hdr['TIMESCALE'])
+            out.write('(SAIFILE\n(SAIFVERSION "2.0")\n(DIRECTION "backward")\n(DESIGN )\n'
+                      f'(DATE "{time.ctime()}")\n(VENDOR "Verilator")\n(PROGRAM_NAME "Verilator")\n'
+                      f'(VERSION "5")\n(DIVIDER / )\n(TIMESCALE {ts})\n(DURATION {hdr["DURATION"]})\n')
+            in_header = False
+            depth = 1  # inside (SAIFILE
+        mi = inst_re.match(line)
+        mn = None if mi else net_re.match(line)
+        if mi:
+            raw = original(mi.group(2))
+            if not stack:
+                mod = top
+            elif stack[-1][2] in mods:
+                mod = mods[stack[-1][2]]['inst'].get(raw)
+            else:
+                mod = None
+            stack.append((raw, depth, mod))
+            line = mi.group(1) + vivado_escape(raw) + mi.group(3) + '\n'
+        elif mn:
+            raw = original(mn.group(2))
+            mod = stack[-1][2] if stack else None
+            rng = mods[mod]['rng'] if mod in mods else {}
+            b = re.match(r'^(.*)\[(\d+)\]$', raw)
+            if b and b.group(1) in rng:
+                msb, lsb = rng[b.group(1)]
+                i = int(b.group(2))
+                raw = f'{b.group(1)}[{lsb + i if msb >= lsb else lsb - i}]'
+            elif raw in rng and rng[raw][0] == rng[raw][1]:
+                raw = f'{raw}[{rng[raw][0]}]'
+            line = mn.group(1) + vivado_escape(raw) + mn.group(3) + '\n'
+        out.write(line)
+        depth += paren_delta(line)
+        while stack and stack[-1][1] >= depth:
+            stack.pop()
+
+
+def emit(out, header, top, subtrees, rename_root=False, escape=True):
     w = out.write
     w('(SAIFILE\n')
     w(header.get('SAIFVERSION', '(SAIFVERSION "2.0")') + '\n')
@@ -137,7 +247,8 @@ def emit(out, header, top, subtrees, rename_root=False):
             block[0] = re.sub(r'^(\s*)\(INSTANCE\s+\S+',
                               r'\1(INSTANCE ' + top, block[0])
         for line in dedent(block, pad):
-            line = escape_activity_name(line)
+            if escape:
+                line = escape_activity_name(line)
             w(line if line.endswith('\n') else line + '\n')
     if top and not rename_root:
         w(' )\n')
@@ -156,6 +267,8 @@ def main():
     ap.add_argument('-o', '--output', help='output SAIF path (default: stdout)')
     ap.add_argument('--list', action='store_true', help='print the instance hierarchy and exit')
     ap.add_argument('--list-depth', type=int, default=6, help='max depth for --list (default 6)')
+    ap.add_argument('--netlist', help='write for Vivado read_saif; ranges from this funcsim netlist')
+    ap.add_argument('--idmap', help='identifier map of saif_netlist.py shorten (with --netlist)')
     args = ap.parse_args()
 
     with open(args.saif) as f:
@@ -173,6 +286,10 @@ def main():
         ap.error('--rename-root requires --top')
     if args.rename_root and args.all:
         ap.error('--rename-root cannot be combined with --all')
+    if args.netlist and not args.rename_root:
+        ap.error('--netlist requires --rename-root and --top (the netlist top module)')
+    if args.idmap and not args.netlist:
+        ap.error('--idmap requires --netlist')
 
     target = [p for p in args.instance.strip('/').split('/') if p]
     n = len(target)
@@ -191,7 +308,12 @@ def main():
 
     out = open(args.output, 'w') if args.output else sys.stdout
     try:
-        emit(out, header, args.top, subtrees, args.rename_root)
+        if args.netlist:
+            buf = io.StringIO()
+            emit(buf, header, args.top, subtrees, args.rename_root, escape=False)
+            vivado_names(buf.getvalue().splitlines(keepends=True), out, args.netlist, args.top, args.idmap)
+        else:
+            emit(out, header, args.top, subtrees, args.rename_root)
     finally:
         if args.output:
             out.close()

@@ -112,14 +112,16 @@ tests:
     xlen: [32]
     run: TOOLDIR="$(sed -n 's/^TOOLDIR ?= //p' config.mk)" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_blackbox.py"
     touches: [hw/syn/yosys, ci/test_yosys_blackbox.py]
-  # The gate-level SAIF scripts: saif_filter.py (instance slice, re-root) and
-  # saif_netlist.py (Verilator netlist SAIF rewritten for Vivado read_saif,
-  # refusal of DSP48E2 pins the Verilator models do not implement).
+  # The gate-level SAIF scripts: saif_filter.py (instance slice, re-root, the
+  # Vivado read_saif rewrite of a netlist SAIF), saif_netlist.py (netlist
+  # preparation, refusal of encrypted IP and of DSP48E2 pins the Verilator
+  # models do not implement) and saif_ports.py (rtlsim port recorder, netlist
+  # replay testbench).
   - id: ci-saif-tools
     via: script
     xlen: [32]
-    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_filter.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_netlist.py"
-    touches: [hw/scripts/saif_filter.py, hw/scripts/saif_netlist.py, ci/test_saif_filter.py, ci/test_saif_netlist.py]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_filter.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_netlist.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_ports.py"
+    touches: [hw/scripts/saif_filter.py, hw/scripts/saif_netlist.py, hw/scripts/saif_ports.py, ci/test_saif_filter.py, ci/test_saif_netlist.py, ci/test_saif_ports.py]
   # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
   # against each datapath's reference: native TFR against the TfrFedp reference
   # model, DPI against its discrete mul/add. Then the native FEDP's

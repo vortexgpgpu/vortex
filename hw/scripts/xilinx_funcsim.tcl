@@ -16,6 +16,8 @@
 #
 # The netlist is simulated (Verilator, hw/scripts/verilator_unisims) to produce a
 # SAIF whose net names match the implemented design, for xilinx_power_analysis.tcl.
+# The clock period goes to netlist_clock.txt (ps), so a testbench can run the
+# netlist at the frequency the power analysis assumes.
 #
 # Environment variables:
 #   DCP_FILE      Post-implementation checkpoint (default: post_impl.dcp)
@@ -37,4 +39,12 @@ if {![file exists $checkpoint]} {
 }
 open_checkpoint $checkpoint
 write_verilog -mode funcsim -force $netlist
+set clocks [get_clocks]
+if {[llength $clocks] == 0} {
+  puts "ERROR: the design has no clock"
+  exit 1
+}
+set fh [open [file join [file dirname $netlist] netlist_clock.txt] w]
+puts $fh [expr {[get_property PERIOD [lindex $clocks 0]] * 1000.0}]
+close $fh
 puts "INFO: funcsim netlist ([get_property TOP [current_design]]) -> $netlist"

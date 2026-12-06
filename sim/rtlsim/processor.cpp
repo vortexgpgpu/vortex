@@ -164,6 +164,21 @@ public:
     context_->randReset(VERILATOR_RESET_VALUE);
     context_->randSeed(50);
 
+  #ifdef SAIF_OUTPUT
+    // The port recorders (hw/scripts/saif_ports.py) write <SAIF file without
+    // .saif>.<instance>.ports next to the SAIF.
+    {
+      const char* saif_file = std::getenv("SAIF_FILE");
+      std::string prefix(saif_file ? saif_file : "trace.saif");
+      if (prefix.size() > 5 && prefix.compare(prefix.size() - 5, 5, ".saif") == 0) {
+        prefix.resize(prefix.size() - 5);
+      }
+      std::string arg = "+SAIF_PORTS=" + prefix;
+      const char* argv[] = {arg.c_str()};
+      context_->commandArgsAdd(1, argv);
+    }
+  #endif
+
     // turn off assertion before reset
     context_->assertOn(false);
 
@@ -205,6 +220,8 @@ public:
   #ifdef SAIF_OUTPUT
     sfp_->close();
     delete sfp_;
+    // Runs the port recorders' final blocks, which close their files.
+    device_->final();
   #endif
 
     // Model before context: the model holds a reference to the context it was
