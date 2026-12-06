@@ -5,7 +5,7 @@
     "configs": "",
     "dut": "geom",
     "result": {
-      "build_time_s": 281,
+      "build_time_s": 261,
       "cells": 753949,
       "endpoints": 77408,
       "env": {
@@ -27,28 +27,16 @@
   },
   "gfx": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
         {
-          "after": 37,
-          "before": 20,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/done_q.d"
-        },
-        {
-          "after": 28,
-          "before": 15,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/hit_q.d"
-        },
-        {
-          "after": 2832860.0,
+          "after": 2830992.0,
           "before": 1844040.0,
           "kind": "area",
           "name": "cells"
         },
         {
-          "after": 547700.0,
+          "after": 547668.0,
           "before": 412392.0,
           "kind": "area",
           "name": "ff"
@@ -66,8 +54,8 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfx",
     "result": {
-      "build_time_s": 336,
-      "cells": 2832860,
+      "build_time_s": 356,
+      "cells": 2830992,
       "endpoints": 340363,
       "env": {
         "beacon": "beacon 134d03b9e",
@@ -75,12 +63,12 @@
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 547700,
-      "fmax_mhz": 893.7,
+      "ff": 547668,
+      "fmax_mhz": 1001.0,
       "macros": 67,
-      "max_stages": 37,
+      "max_stages": 32,
       "overhead_ps": 231,
-      "period_ps": 1119,
+      "period_ps": 999,
       "stage_ps": 24,
       "tied_bits": 1068,
       "tied_ports": [
@@ -139,28 +127,16 @@
   },
   "gfxvm": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
         {
-          "after": 37,
-          "before": 20,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/done_q.d"
-        },
-        {
-          "after": 28,
-          "before": 15,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/hit_q.d"
-        },
-        {
-          "after": 3285306.0,
+          "after": 3283438.0,
           "before": 1915675.0,
           "kind": "area",
           "name": "cells"
         },
         {
-          "after": 718842.0,
+          "after": 718810.0,
           "before": 432838.0,
           "kind": "area",
           "name": "ff"
@@ -178,8 +154,8 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfxvm",
     "result": {
-      "build_time_s": 391,
-      "cells": 3285306,
+      "build_time_s": 396,
+      "cells": 3283438,
       "endpoints": 416877,
       "env": {
         "beacon": "beacon 134d03b9e",
@@ -187,12 +163,12 @@
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 718842,
-      "fmax_mhz": 893.7,
+      "ff": 718810,
+      "fmax_mhz": 1001.0,
       "macros": 83,
-      "max_stages": 37,
+      "max_stages": 32,
       "overhead_ps": 231,
-      "period_ps": 1119,
+      "period_ps": 999,
       "stage_ps": 24,
       "tied_bits": 1070,
       "tied_ports": [
@@ -251,7 +227,7 @@
   },
   "om": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
         {
           "after": 57819.0,
@@ -343,20 +319,8 @@
   },
   "rtu": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
-        {
-          "after": 54,
-          "before": 22,
-          "kind": "deeper",
-          "name": "rtu_core/scheduler/done_q.d"
-        },
-        {
-          "after": 38,
-          "before": 25,
-          "kind": "deeper",
-          "name": "rtu_core/scheduler/hit_q.d"
-        },
         {
           "after": 1,
           "before": 0,
@@ -371,7 +335,7 @@
     "dut": "rtu",
     "result": {
       "build_time_s": 50,
-      "cells": 1107367,
+      "cells": 1100063,
       "endpoints": 109921,
       "env": {
         "beacon": "beacon 134d03b9e",
@@ -379,12 +343,12 @@
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 156436,
-      "fmax_mhz": 654.9,
+      "ff": 156404,
+      "fmax_mhz": 1001.0,
       "macros": 6,
-      "max_stages": 54,
+      "max_stages": 32,
       "overhead_ps": 231,
-      "period_ps": 1527,
+      "period_ps": 999,
       "stage_ps": 24,
       "tied_bits": 1,
       "tied_ports": [
@@ -398,7 +362,7 @@
   },
   "tex": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
         {
           "after": 403606.0,

@@ -5,7 +5,7 @@
     "configs": "",
     "dut": "geom",
     "result": {
-      "build_time_s": 1130,
+      "build_time_s": 1085,
       "cell_area_um2": 72649.02,
       "cell_count": 682672,
       "env": {
@@ -30,9 +30,9 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfx",
     "result": {
-      "build_time_s": 4368,
-      "cell_area_um2": 338936.536,
-      "cell_count": 3111746,
+      "build_time_s": 6062,
+      "cell_area_um2": 338936.172,
+      "cell_count": 3112183,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -41,12 +41,12 @@
         "xlen": 32,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1000.1,
-      "power_mw": 1960.0,
+      "fmax_mhz": 1023.018,
+      "power_mw": 1950.0,
       "seq_area_um2": 139990.453,
       "sram_area_um2": 337925.6,
       "tns_ns": 0.0,
-      "wns_ns": 0.0
+      "wns_ns": 0.022
     }
   },
   "gfxvm": {
@@ -55,9 +55,9 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfxvm",
     "result": {
-      "build_time_s": 4775,
-      "cell_area_um2": 427227.942,
-      "cell_count": 3908477,
+      "build_time_s": 6901,
+      "cell_area_um2": 427236.078,
+      "cell_count": 3907242,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -66,12 +66,12 @@
         "xlen": 32,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1006.036,
-      "power_mw": 2230.0,
+      "fmax_mhz": 1000.6,
+      "power_mw": 2220.0,
       "seq_area_um2": 183286.93,
       "sram_area_um2": 339525.6,
       "tns_ns": 0.0,
-      "wns_ns": 0.006
+      "wns_ns": 0.001
     }
   },
   "om": {
@@ -80,7 +80,7 @@
     "configs": "",
     "dut": "om",
     "result": {
-      "build_time_s": 50,
+      "build_time_s": 55,
       "cell_area_um2": 6893.045,
       "cell_count": 61886,
       "env": {
@@ -105,7 +105,7 @@
     "configs": "",
     "dut": "raster",
     "result": {
-      "build_time_s": 105,
+      "build_time_s": 125,
       "cell_area_um2": 19052.532,
       "cell_count": 173171,
       "env": {
@@ -130,9 +130,9 @@
     "configs": "",
     "dut": "rtu",
     "result": {
-      "build_time_s": 1104,
-      "cell_area_um2": 100183.86,
-      "cell_count": 929748,
+      "build_time_s": 1105,
+      "cell_area_um2": 100187.097,
+      "cell_count": 929601,
       "env": {
         "corner": "tt",
         "pdk": "asap7",
@@ -141,12 +141,12 @@
         "xlen": 32,
         "yosys": "Yosys 0.69"
       },
-      "fmax_mhz": 1097.454,
-      "power_mw": 732.0,
+      "fmax_mhz": 1104.85,
+      "power_mw": 731.0,
       "seq_area_um2": 39431.318,
       "sram_area_um2": 39249.6,
       "tns_ns": 0.0,
-      "wns_ns": 0.089
+      "wns_ns": 0.095
     }
   },
   "tex": {
@@ -155,7 +155,7 @@
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tex",
     "result": {
-      "build_time_s": 326,
+      "build_time_s": 316,
       "cell_area_um2": 52431.561,
       "cell_count": 493796,
       "env": {

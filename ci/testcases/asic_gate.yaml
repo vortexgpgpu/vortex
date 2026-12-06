@@ -239,7 +239,9 @@ builds:
   group: graphics
   dut: gfx
   clock_mhz: 1000
-  area_budget_um2: 242203
+  # measured 338936 um2 with all of #8's graphics units (raster, om, tex,
+  # rtu, dxa); the old budget predates them.
+  area_budget_um2: 338937
   # 14.6 GB Yosys peak at NT=NW=4 (8/8: 19.5 GB).
   configs: "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4"
 

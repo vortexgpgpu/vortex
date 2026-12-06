@@ -6,7 +6,7 @@
     "dut": "geom",
     "result": {
       "bram": 0.0,
-      "build_time_s": 251,
+      "build_time_s": 241,
       "deep_endpoints": 2016,
       "deepest_paths": [
         "16  fetch/lb_age[56] -> fetch/victim_r.d[0]",
@@ -176,26 +176,8 @@
   },
   "gfx": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
-        {
-          "after": 46,
-          "before": 14,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/done_q.d"
-        },
-        {
-          "after": 38,
-          "before": 11,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/hit_q.d"
-        },
-        {
-          "after": 15,
-          "before": 11,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/seed_v_q.d"
-        },
         {
           "after": 13,
           "before": 9,
@@ -779,13 +761,13 @@
           "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma4/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
         },
         {
-          "after": 460501.0,
+          "after": 454880.0,
           "before": 305719.0,
           "kind": "area",
           "name": "lut"
         },
         {
-          "after": 456665.0,
+          "after": 456633.0,
           "before": 355856.0,
           "kind": "area",
           "name": "ff"
@@ -810,19 +792,19 @@
     "dut": "gfx",
     "result": {
       "bram": 161.5,
-      "build_time_s": 406,
-      "deep_endpoints": 3775,
+      "build_time_s": 381,
+      "deep_endpoints": 3679,
       "deepest_paths": [
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[0]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[1]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[2]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[3]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[4]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[5]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[6]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[7]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[8]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[9]"
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[47]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[52] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[82]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[52] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[83]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[148] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[264]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[148] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[265]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[184] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[300]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[184] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[301]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[42]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[43]"
       ],
       "dsp": 546,
       "endpoints": 387046,
@@ -832,14 +814,14 @@
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 456665,
+      "ff": 456633,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 460501,
+      "lut": 454880,
       "lutram": 21714,
-      "max_levels": 46,
+      "max_levels": 16,
       "pred_fmax_mhz": 247.1,
-      "risk_endpoints": 267,
+      "risk_endpoints": 265,
       "tied_bits": 1076,
       "tied_ports": [
         {
@@ -898,7 +880,7 @@
         "g_rtu_core_*_rtu_core": 12,
         "g_rtu_core_*_rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 9,
         "g_rtu_core_*_rtu_core/rtu_bus_reg/win_buf/g_eb2_stream_buffer": 8,
-        "g_rtu_core_*_rtu_core/scheduler": 46,
+        "g_rtu_core_*_rtu_core/scheduler": 14,
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 8,
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo/pending_size": 8,
         "g_rtu_core_*_rtu_core/scheduler/ctx_store": 13,
@@ -1148,32 +1130,14 @@
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/reg_s1": 8
       },
       "uram": 0,
-      "watch_endpoints": 31269,
+      "watch_endpoints": 31205,
       "watch_levels": 8
     }
   },
   "gfxvm": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
-        {
-          "after": 46,
-          "before": 14,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/done_q.d"
-        },
-        {
-          "after": 38,
-          "before": 11,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/hit_q.d"
-        },
-        {
-          "after": 15,
-          "before": 11,
-          "kind": "deeper",
-          "name": "g_rtu_core_0.rtu_core/scheduler/seed_v_q.d"
-        },
         {
           "after": 13,
           "before": 9,
@@ -1751,13 +1715,13 @@
           "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fma4/pipe_rnd1/g_pipe.g_no_reset.pipe.d"
         },
         {
-          "after": 527202.0,
+          "after": 521581.0,
           "before": 317060.0,
           "kind": "area",
           "name": "lut"
         },
         {
-          "after": 537675.0,
+          "after": 537643.0,
           "before": 370728.0,
           "kind": "area",
           "name": "ff"
@@ -1788,19 +1752,19 @@
     "dut": "gfxvm",
     "result": {
       "bram": 237.5,
-      "build_time_s": 442,
-      "deep_endpoints": 3797,
+      "build_time_s": 411,
+      "deep_endpoints": 3701,
       "deepest_paths": [
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[0]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[1]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[2]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[3]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[4]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[5]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[6]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[7]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[8]",
-        "46  rtu_socket_arb/g_group_0.req_arb/g_input_select.g_arbiter.g_out_buf_0.out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[572] -> g_rtu_core_0.rtu_core/scheduler/done_q.d[9]"
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[47]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[52] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[82]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[52] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[83]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[148] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[264]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[148] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[265]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[184] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[300]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[184] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[301]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[42]",
+        "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[43]"
       ],
       "dsp": 546,
       "endpoints": 464245,
@@ -1810,14 +1774,14 @@
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 537675,
+      "ff": 537643,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 527202,
+      "lut": 521581,
       "lutram": 26246,
-      "max_levels": 46,
+      "max_levels": 16,
       "pred_fmax_mhz": 247.5,
-      "risk_endpoints": 470,
+      "risk_endpoints": 468,
       "tied_bits": 1078,
       "tied_ports": [
         {
@@ -1882,7 +1846,7 @@
         "g_rtu_core_*_rtu_core": 12,
         "g_rtu_core_*_rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 9,
         "g_rtu_core_*_rtu_core/rtu_bus_reg/win_buf/g_eb2_stream_buffer": 8,
-        "g_rtu_core_*_rtu_core/scheduler": 46,
+        "g_rtu_core_*_rtu_core/scheduler": 14,
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 8,
         "g_rtu_core_*_rtu_core/scheduler/commit_fifo/pending_size": 8,
         "g_rtu_core_*_rtu_core/scheduler/ctx_store": 13,
@@ -2137,13 +2101,13 @@
         "ummu/tlb/mshr/reqpool": 11
       },
       "uram": 0,
-      "watch_endpoints": 41085,
+      "watch_endpoints": 41021,
       "watch_levels": 8
     }
   },
   "om": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
         {
           "after": 13,
@@ -2320,20 +2284,8 @@
   },
   "rtu": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
-        {
-          "after": 25,
-          "before": 10,
-          "kind": "deeper",
-          "name": "rtu_core/scheduler/done_q.d"
-        },
-        {
-          "after": 20,
-          "before": 10,
-          "kind": "deeper",
-          "name": "rtu_core/scheduler/hit_q.d"
-        },
         {
           "after": 14,
           "before": null,
@@ -2384,19 +2336,19 @@
     "dut": "rtu",
     "result": {
       "bram": 23.5,
-      "build_time_s": 45,
-      "deep_endpoints": 799,
+      "build_time_s": 40,
+      "deep_endpoints": 767,
       "deepest_paths": [
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[0]",
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[1]",
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[2]",
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[3]",
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[4]",
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[5]",
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[6]",
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[7]",
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[8]",
-        "25  rtu_core/scheduler/wordx_q[1110] -> rtu_core/scheduler/done_q.d[9]"
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[32]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[33]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[34]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[35]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[36]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[37]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[38]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[39]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[40]",
+        "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[41]"
       ],
       "dsp": 156,
       "endpoints": 81444,
@@ -2406,14 +2358,14 @@
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 173578,
+      "ff": 173546,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 133099,
+      "lut": 131787,
       "lutram": 2043,
-      "max_levels": 25,
-      "pred_fmax_mhz": 290.6,
-      "risk_endpoints": 1,
+      "max_levels": 15,
+      "pred_fmax_mhz": 293.7,
+      "risk_endpoints": 0,
       "tied_bits": 1,
       "tied_ports": [
         {
@@ -2425,7 +2377,7 @@
       "units": {
         "rtu_core": 9,
         "rtu_core/cache_bus_reg/req_buf/g_eb2_stream_buffer": 9,
-        "rtu_core/scheduler": 25,
+        "rtu_core/scheduler": 14,
         "rtu_core/scheduler/commit_fifo/g_depth_n_dp_ram": 9,
         "rtu_core/scheduler/commit_fifo/pending_size": 8,
         "rtu_core/scheduler/ctx_store": 13,
@@ -2438,13 +2390,13 @@
         "rtu_core/scheduler/window_store": 9
       },
       "uram": 0,
-      "watch_endpoints": 2503,
+      "watch_endpoints": 2439,
       "watch_levels": 8
     }
   },
   "tex": {
     "accepted": {
-      "against": "e0c5438924b144a25218d99ea4e635d9381c5fea",
+      "against": "c547516f61c0f29995c3dafa607e6540f3a139e5",
       "regressions": [
         {
           "after": 9,
