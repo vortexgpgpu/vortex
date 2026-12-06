@@ -213,11 +213,13 @@ endif
 # so the Xilinx DUT flow's `power` can replay the workload into that module's
 # post-route netlist. Vortex is the one Xilinx catalog DUT top (hw/syn/xilinx/dut)
 # that rtlsim instantiates; the others are hw/unittest wrappers or Vivado-only
-# FPU configurations.
+# FPU configurations. SAIF_TRACE builds the synthesized datapaths in place of
+# their DPI models (VX_define.vh), so the activity, and the recorded timing the
+# netlist replay compares against, are the synthesized core's.
 SAIF_PORT_MODULES := Vortex
 SAIF_PORTS_SV := $(DESTDIR)/saif_ports.sv
 ifdef SAIF
-	VL_FLAGS += --trace-saif
+	VL_FLAGS += --trace-saif -DSAIF_TRACE
 	CXXFLAGS += -DSAIF_OUTPUT
 	VL_FLAGS += $(SAIF_PORTS_SV)
 endif

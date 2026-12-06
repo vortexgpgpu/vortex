@@ -146,6 +146,11 @@ When `--saif` is passed, blackbox.sh:
 2. Runs the application
 3. Copies the resulting `trace.saif` to the current directory
 
+A SAIF build (`SAIF=1`, which defines `SAIF_TRACE`) simulates the integer multiplier and divider
+that synthesis builds, not the DPI models other simulator builds use, so its activity and timing
+are the synthesized core's. The FPU is a configuration knob: build both with the same
+`VX_CFG_FPU_TYPE` (below).
+
 An `rtlsim` SAIF build also records the ports of `Vortex` at every clock edge, in
 `trace.TOP.rtlsim_shim.vortex.ports` next to the SAIF; the Xilinx `vortex` DUT replays it into its
 post-route netlist (see [Netlist-Level SAIF](#netlist-level-saif)).
@@ -277,7 +282,8 @@ The vectorless baseline of the same checkpoint is 5.794 W total, 2.469 W dynamic
 matched, the RTL SAIF leaves almost the whole design at default activity; the replayed SAIF gives
 each net its own, and `demo` keeps most of the core idle. On a shared 64-core machine with
 `JOBS=4`, Verilator took 39 min to build the netlist and 49 s to simulate it; the whole `power`
-run took 46 min.
+run took 46 min. A kernel that divides, `dogfood --args="-tidiv"`, replays into the same netlist with
+all 9,645 cycles out of reset equal: 96.7% of the nets matched, 4.048 W total, 0.759 W dynamic.
 
 Limits:
 

@@ -202,9 +202,10 @@ ifdef VCD
 	CXXFLAGS += -DVCD_OUTPUT
 endif
 
-# Enable SAIF tracing
+# Enable SAIF tracing. SAIF_TRACE builds the synthesized datapaths in place of
+# their DPI models (VX_define.vh), so the activity is the synthesized core's.
 ifdef SAIF
-	VL_FLAGS += --trace-saif
+	VL_FLAGS += --trace-saif -DSAIF_TRACE
 	CXXFLAGS += -DSAIF_OUTPUT
 endif
 
