@@ -102,13 +102,21 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     prm.npairs = (K / BK) / GEN_TILES_PER_ITER;
     prm.cs = sm + ((warp_m * WTM + lrow * 4) * GEN_CP + warp_n * WTN + lcol * 4) * 4;
     gen_mainloop(prm);
-    vx_barrier(bar_id, bar_n);
+    // The main loop's block holds most registers, so a value live across it is
+    // spilled to the stack. The epilogue therefore takes the barrier id from the
+    // block's operand, reads the CTA's constant CSRs again and its arguments from
+    // memory, and keeps only the argument pointer live across the block.
+    vx_barrier(prm.bar_id, bar_n);
+    const uint32_t e_tid = csr_read(VX_CSR_CTA_THREAD_ID_X);
+    const uint32_t e_bx  = csr_read(VX_CSR_CTA_BLOCK_ID_X);
+    const uint32_t e_by  = csr_read(VX_CSR_CTA_BLOCK_ID_Y);
+    const uint32_t e_N   = arg->N;
     const float alpha = arg->alpha;
     auto C = reinterpret_cast<float*>(arg->C_addr);
-    auto cs = reinterpret_cast<const float*>(sm);
-    for (uint32_t idx = tid; idx < BM * BN; idx += kThreads) {
+    auto cs = reinterpret_cast<const float*>(csr_read(VX_CSR_CTA_LMEM_ADDR));
+    for (uint32_t idx = e_tid; idx < BM * BN; idx += kThreads) {
       uint32_t r = idx / BN, c = idx % BN;
-      C[size_t(blockIdx.y * BM + r) * N + blockIdx.x * BN + c] = alpha * cs[r * GEN_CP + c];
+      C[size_t(e_by * BM + r) * e_N + e_bx * BN + c] = alpha * cs[r * GEN_CP + c];
     }
     return;
   }
