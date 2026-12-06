@@ -113,8 +113,9 @@ private:
     instr_trace_t *trace;
     bool branch; // releases its stalled warp with ctl as it leaves
     BranchCtl ctl;
+    bool divide; // from the divider, which yields to the multiplier
   };
-  // [block][unit] results on their way to the switch, in arrival order.
+  // [block][unit] results on their way to the switch, in completion order.
   std::array<std::array<std::deque<Result>, 2>, VX_CFG_NUM_ALU_BLOCKS> pe_results_;
   // [block] the unit the switch granted last.
   std::array<uint32_t, VX_CFG_NUM_ALU_BLOCKS> rsp_grant_{};

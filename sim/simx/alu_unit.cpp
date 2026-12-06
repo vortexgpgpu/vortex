@@ -801,7 +801,7 @@ bool AluUnit::issue(uint32_t b, instr_trace_t *trace) {
           for (auto &d : held->dst_data) {
             d.i = result;
           }
-          pe_results_.at(b).at(kPeInt).push_back(Result{now + base + 1 + i, held, false, {}});
+          pe_results_.at(b).at(kPeInt).push_back(Result{now + base + 1 + i, held, false, {}, false});
         }
         vc.busy_until = now + vc.held.size() + 1;
         vc.held.clear();
@@ -841,7 +841,7 @@ bool AluUnit::issue(uint32_t b, instr_trace_t *trace) {
   // The result reaches the switch, which the commit side reads in the same
   // cycle, `latency` cycles on.
   uint32_t latency = this->latency_of(trace) + (kGather ? 1 : 0);
-  Result result{now + latency, trace, false, {}};
+  Result result{now + latency, trace, false, {}, false};
   // A branch releases its warp as it resolves, not when its result retires,
   // and it resolves as its result leaves the switch, behind any multiply or
   // divide result the switch takes first. The scheduler applies the
@@ -853,7 +853,15 @@ bool AluUnit::issue(uint32_t b, instr_trace_t *trace) {
     result.ctl = branch_ctl_;
     trace->resume_warp = false;
   }
-  pe_results_.at(b).at(pe).push_back(result);
+  // The multiply/divide unit's multiplier passes a result of its divider:
+  // results leave in the order they complete, a multiply ahead of a divide
+  // completing in the same cycle.
+  result.divide = mdv && (*mdv == MdvType::DIV || *mdv == MdvType::DIVU || *mdv == MdvType::REM || *mdv == MdvType::REMU);
+  auto &results = pe_results_.at(b).at(pe);
+  auto pos = std::upper_bound(results.begin(), results.end(), result, [](const Result &x, const Result &y) {
+    return (x.ready != y.ready) ? (x.ready < y.ready) : (!x.divide && y.divide);
+  });
+  results.insert(pos, result);
   if (!kGather && trace->eop) {
     ReleaseOut.send(trace, 0);
   }
