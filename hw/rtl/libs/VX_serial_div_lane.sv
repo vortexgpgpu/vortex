@@ -51,8 +51,8 @@ module VX_serial_div_lane #(
         if (strobe) begin
             working  <= {{WIDTHD{1'b0}}, numer_qual, 1'b0};
             denom_r  <= denom_qual;
-            inv_quot <= (denom != 0) && is_signed && (numer[31] ^ denom[31]);
-            inv_rem  <= is_signed && numer[31];
+            inv_quot <= (denom != 0) && (negate_numer ^ negate_denom);
+            inv_rem  <= negate_numer;
         end else if (busy) begin
             working  <= sub_result[WIDTHD] ? {working[WIDTHN+MIN_ND-1:0], 1'b0} :
                                              {sub_result[WIDTHD-1:0], working[WIDTHN-1:0], 1'b1};
