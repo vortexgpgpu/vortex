@@ -238,6 +238,19 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     logic                       req_inflight_r;
     logic [BANK_ADDR_WIDTH-1:0] fetch_base_r;
 
+    // Shared-memory swizzle (128 B mode): 16 B chunk c of LMEM row r sits at
+    // chunk c ^ r[2:0]. With 16 B row segments and a one-row stride, 8
+    // consecutive rows' segments occupy 8 distinct chunks, so one gather read
+    // (a per-bank row address) returns all of them.
+    localparam GATHER_ROWS = 8;
+    localparam CHUNK_WORDS = 4;
+    localparam BANKS_PER_CHUNK = 16 / (`VX_CFG_XLEN / 8);
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    `STATIC_ASSERT(BANK_ROW_WORDS * 4 == 128, ("VX_CFG_TCU_SWIZZLE_ENABLE needs a 128-byte LMEM bank row"))
+    localparam bit GATHER_OK = (TCU_WG_FEDP_K == CHUNK_WORDS) && (A_TOTAL_ROWS % GATHER_ROWS == 0);
+`endif
+    localparam ROW_STEP_GATHER = BANK_ROW_WORDS * GATHER_ROWS;
+
     // Total fetches differs by mode:
     //   block-major: A_STRIPE_LMEM_ROWS adjacent bank-row reads
     //   row-major:   A_TOTAL_ROWS per-row reads (one per logical row)
@@ -260,18 +273,6 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // multiplier off the LMEM request-address and response-lane paths.
     localparam ROW_OFF_W = LDM_W + FETCH_CTR_W + 4;
 
-    // Shared-memory swizzle (128 B mode): 16 B chunk c of LMEM row r sits at
-    // chunk c ^ r[2:0]. With 16 B row segments and a one-row stride, 8
-    // consecutive rows' segments occupy 8 distinct chunks, so one gather read
-    // (a per-bank row address) returns all of them.
-    localparam GATHER_ROWS = 8;
-    localparam CHUNK_WORDS = 4;
-    localparam BANKS_PER_CHUNK = 16 / (`VX_CFG_XLEN / 8);
-`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-    `STATIC_ASSERT(BANK_ROW_WORDS * 4 == 128, ("VX_CFG_TCU_SWIZZLE_ENABLE needs a 128-byte LMEM bank row"))
-    localparam bit GATHER_OK = (TCU_WG_FEDP_K == CHUNK_WORDS) && (A_TOTAL_ROWS % GATHER_ROWS == 0);
-`endif
-    localparam ROW_STEP_GATHER = BANK_ROW_WORDS * GATHER_ROWS;
     wire [3:0] row_k_words_alloc = req_is_sparse ? 4'(TCU_TC_K) : 4'(TCU_WG_FEDP_K);
 
     wire [ROW_OFF_W-1:0] row_word_off_init =
