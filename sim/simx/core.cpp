@@ -504,7 +504,9 @@ public:
   PcProfTable* pc_prof() const { return pc_prof_.get(); }
 
   void reset() {
+#ifdef VX_CFG_ICACHE_L0_ENABLE
     l0_tick_base_ = SimPlatform::instance().cycles();
+#endif
     for (auto& arb : ibuffer_arbs_) {
       arb.reset();
     }
