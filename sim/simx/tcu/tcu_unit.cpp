@@ -1567,6 +1567,14 @@ public:
     uint32_t nd = r ? vt::smem_desc_offset(r->desc_a) : 0;
     uint32_t nk = r ? r->step_k : 0;
 
+    // The slots' keys against the other blocks', from the state at the
+    // cycle's start and the position before this cycle's uop (RTL sk_key).
+    for (uint32_t i = 0; i < kSASlots; ++i) {
+      auto &sl = S[i];
+      bool cur = pos.valid && sl.te == pos.te && sl.desc == pos.desc;
+      tbuf->stream_key_a(b, i, sl.live, (cur ? 0 : kSTargetPrio) + sl.unit);
+    }
+
     bool ready = false;
     src_a_.at(b) = -1;
     for (uint32_t i = 0; r && i < kSASlots; ++i) {

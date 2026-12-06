@@ -93,6 +93,9 @@ public:
   void stream_fill_b(uint32_t slot, std::vector<LmemRead> reads, uint32_t prio);
   void stream_prio_a(uint32_t b, uint32_t slot, uint32_t prio);
   void stream_prio_b(uint32_t slot, uint32_t prio);
+  // Block b's stream A slot against the other blocks' this cycle: its key,
+  // and whether it is live with reads left (called at the cycle's start).
+  void stream_key_a(uint32_t b, uint32_t slot, bool live, uint32_t key);
   // Drop a slot's unsent reads; reads in flight still return.
   void stream_drop_a(uint32_t b, uint32_t slot);
   void stream_drop_b(uint32_t slot);
