@@ -122,17 +122,22 @@ void BarrierUnit::arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_
     }
     // local barrier handling
     auto barrier_count_p1 = barrier.count + 1;
-    if (barrier_count_p1 == count && barrier.events == 0) {
-      // resume waiting warps
-      for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
-        if (barrier.wait_mask.test(i)) {
-          DP(3, "*** Resume core #" << core_->id() << ", warp #" << i << " at barrier #" << bar_id);
-          this->release(i, kOpApplyLag);
+    if (barrier_count_p1 == count) {
+      if (barrier.events == 0) {
+        // resume waiting warps
+        for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
+          if (barrier.wait_mask.test(i)) {
+            DP(3, "*** Resume core #" << core_->id() << ", warp #" << i << " at barrier #" << bar_id);
+            this->release(i, kOpApplyLag);
+          }
         }
+        // reset barrier and advance phase
+        barrier.wait_mask.reset();
+        barrier.phase ^= 1u;
+        barrier.arrived = false;
+      } else {
+        barrier.arrived = true;
       }
-      // reset barrier and advance phase
-      barrier.wait_mask.reset();
-      barrier.phase ^= 1u;
     }
     // update count and wrap around
     if (count == 0) {
@@ -207,7 +212,7 @@ void BarrierUnit::event_release(uint32_t bar_id) {
         barrier.events = 0;
       }
     } else {
-      if (barrier.count == 0) {
+      if (barrier.arrived) {
         // resume waiting warps
         for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
           if (barrier.wait_mask.test(i)) {
@@ -218,6 +223,7 @@ void BarrierUnit::event_release(uint32_t bar_id) {
         // reset barrier and advance phase
         barrier.wait_mask.reset();
         barrier.phase ^= 1u;
+        barrier.arrived = false;
       }
     }
   }

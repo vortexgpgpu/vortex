@@ -132,6 +132,7 @@ struct warp_barrier_t {
   uint32_t count  = 0;
   uint32_t events = 0;
   uint32_t phase  = 0;
+  bool     arrived = false;
 
   void reset() {
     wait_mask.reset();
@@ -139,6 +140,7 @@ struct warp_barrier_t {
     count  = 0;
     events = 0;
     phase  = 0;
+    arrived = false;
   }
 };
 
