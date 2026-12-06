@@ -351,6 +351,36 @@ tests:
     via: script
     run: "make -C hw/unittest/kmu run"
     touches: [hw/rtl/VX_kmu.sv, hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/rtl/raster/VX_raster_launch_if.sv, hw/unittest/kmu]
+  # The launch bus's distribute side against its reference, cycle by cycle:
+  # messages held to their end, compute round-robin over the ready outputs,
+  # fragments to their own digit of dest, at eight outputs and at six.
+  - id: hw-kmu-bus-arb
+    via: script
+    run: "make -C hw/unittest run-kmu-bus-arb"
+    touches: [hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/unittest/kmu_bus_arb]
+  # The Foldsim shell's host endpoints (the toolchain's FOLDSIM_SHELL RTL, so
+  # one XLEN), each against its reference: the AXI memory endpoint and the
+  # control plane (~5 min), the virtual-memory controller over its row widths,
+  # cache sizes and instance counts (~28 min), and its grouped instances (~5 min).
+  - id: hw-foldsim-mem
+    via: script
+    xlen: [32]
+    needs: [foldsim]
+    run: "make -C hw/unittest run-foldsim-mem"
+    touches: [hw/unittest/foldsim_mem, hw/unittest/foldsim_ctrl, hw/unittest/common, VERSION]
+  - id: hw-foldsim-vmem
+    via: script
+    xlen: [32]
+    tier: nightly
+    needs: [foldsim]
+    run: "make -C hw/unittest run-foldsim-vmem"
+    touches: [hw/unittest/foldsim_vmem, hw/unittest/common, VERSION]
+  - id: hw-foldsim-vmem-group
+    via: script
+    xlen: [32]
+    needs: [foldsim]
+    run: "make -C hw/unittest run-foldsim-vmem-group"
+    touches: [hw/unittest/foldsim_vmem, hw/rtl/libs, hw/unittest/common, VERSION]
   # CTA dispatch, every warp's lane record checked: compute launches, then
   # compute and lane-payload launches (header and payload beat) interleaved back
   # to back at 16 threads, so a record written 15 cycles after its warp fires

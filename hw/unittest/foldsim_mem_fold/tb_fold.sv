@@ -411,8 +411,8 @@ module tb;
                  cyc, n, got.min()[0], p_k.sum(), f_k.sum(), pq[0].size(), fq[0].size());
         $display("  folded: ar %0d aw %0d w %0d rtags %0d btags %0d", fold.ar_n, fold.aw_n, fold.w_n, fold.rt_n, fold.bt_n);
         for (int p = 0; p < PORTS; p++) begin
-          $display("  port %0d: k %0d got %0d q_full %b q_taken %b s_got %b r_full %b b_cnt %0d", p, f_k[p], got[p],
-                   fold.q_full[p], fold.q_taken[p], fold.s_got[p], fold.r_full[p], fold.b_cnt[p]);
+          $display("  port %0d: k %0d got %0d q_v %b q_taken %b s_got %b r_full %b b_cnt %0d", p, f_k[p], got[p],
+                   fold.q_v[p], fold.q_taken[p], fold.s_got[p], fold.r_full[p], fold.b_cnt[p]);
         end
         $finish;
       end

@@ -17,6 +17,7 @@
 // output field and the input ready compared each cycle (mismatch).
 module VX_kmu_bus_arb_top import VX_gpu_pkg::*; #(
     parameter NUM_OUTPUTS = `ifdef KBA_N `KBA_N `else 8 `endif,
+    parameter DEST_DIV    = `ifdef KBA_DIV `KBA_DIV `else 1 `endif,
     parameter OUT_BUF     = `ifdef KBA_OUT_BUF `KBA_OUT_BUF `else 3 `endif
 ) (
     input  wire                    clk,
@@ -45,13 +46,13 @@ module VX_kmu_bus_arb_top import VX_gpu_pkg::*; #(
     assign in_if[0].data  = data;          assign in_ref_if[0].data  = data;
 
     VX_kmu_bus_arb #(
-        .NUM_INPUTS (1), .NUM_OUTPUTS (NUM_OUTPUTS), .DEST_LSB (0), .OUT_BUF (OUT_BUF)
+        .NUM_INPUTS (1), .NUM_OUTPUTS (NUM_OUTPUTS), .DEST_DIV (DEST_DIV), .OUT_BUF (OUT_BUF)
     ) dut (
         .clk (clk), .reset (reset), .bus_in_if (in_if), .bus_out_if (out_if)
     );
 
     VX_kmu_bus_arb_ref #(
-        .NUM_INPUTS (1), .NUM_OUTPUTS (NUM_OUTPUTS), .DEST_LSB (0), .OUT_BUF (OUT_BUF)
+        .NUM_INPUTS (1), .NUM_OUTPUTS (NUM_OUTPUTS), .DEST_DIV (DEST_DIV), .OUT_BUF (OUT_BUF)
     ) ref_arb (
         .clk (clk), .reset (reset), .bus_in_if (in_ref_if), .bus_out_if (out_ref_if)
     );

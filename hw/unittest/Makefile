@@ -285,6 +285,31 @@ run-tcu-agu:
 	$(MAKE) -C tcu_agu run LSU_LANES=8
 	$(MAKE) -C tcu_agu clean
 
+# The launch bus's 1 -> N distribute against its reference: eight outputs, and
+# six whose fragment digit is dest / 3 (a level of non-power-of-two width).
+run-kmu-bus-arb:
+	$(MAKE) -C kmu_bus_arb clean
+	$(MAKE) -C kmu_bus_arb run
+	$(MAKE) -C kmu_bus_arb clean
+	$(MAKE) -C kmu_bus_arb run CONFIGS="-DKBA_N=6 -DKBA_DIV=3"
+	$(MAKE) -C kmu_bus_arb clean
+
+# The Foldsim shell's host endpoints, every bench that has a Makefile, in three
+# groups: the AXI memory endpoint and the control plane, the virtual-memory
+# controller, and its grouped instances.
+FOLDSIM_MEM_BENCHES   := $(patsubst %/Makefile,%,$(wildcard foldsim_mem*/Makefile foldsim_ctrl*/Makefile))
+FOLDSIM_GROUP_BENCHES := $(patsubst %/Makefile,%,$(wildcard foldsim_vmem_group*/Makefile))
+FOLDSIM_VMEM_BENCHES  := $(filter-out $(FOLDSIM_GROUP_BENCHES),$(patsubst %/Makefile,%,$(wildcard foldsim_vmem*/Makefile)))
+
+run-foldsim-mem:
+	set -e; for d in $(FOLDSIM_MEM_BENCHES); do $(MAKE) -C $$d run; done
+
+run-foldsim-vmem:
+	set -e; for d in $(FOLDSIM_VMEM_BENCHES); do $(MAKE) -C $$d run; done
+
+run-foldsim-vmem-group:
+	set -e; for d in $(FOLDSIM_GROUP_BENCHES); do $(MAKE) -C $$d run; done
+
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:
 	$(MAKE) -C tfu_unit run
