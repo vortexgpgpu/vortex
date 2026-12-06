@@ -101,7 +101,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     prm.bar_n = bar_n;
     prm.npairs = (K / BK) / GEN_TILES_PER_ITER;
     prm.cs = sm + ((warp_m * WTM + lrow * 4) * GEN_CP + warp_n * WTN + lcol * 4) * 4;
-    gen_mainloop(&prm);
+    gen_mainloop(prm);
     vx_barrier(bar_id, bar_n);
     const float alpha = arg->alpha;
     auto C = reinterpret_cast<float*>(arg->C_addr);
