@@ -30,6 +30,12 @@ tests:
     via: script
     run: "make -C hw/unittest run-mem-req-pending"
     touches: [hw/rtl/mem/VX_mem_req_pending.sv, hw/rtl/libs/VX_popcount.sv, hw/rtl/libs/VX_pending_size.sv, hw/unittest/mem_req_pending]
+  # The divergence stack's occupancy: the first pop of an entry only switches
+  # it to its else-path, so a full stack stays full until the entry is popped.
+  - id: hw-ipdom-stack
+    via: script
+    run: "make -C hw/unittest/ipdom_stack run"
+    touches: [hw/rtl/core/VX_ipdom_stack.sv, hw/unittest/ipdom_stack]
   # The flush sequencer against its reference (the answers' end and tag
   # behind the priority encoder), every output every cycle, up to 54 inputs.
   - id: hw-cache-init
