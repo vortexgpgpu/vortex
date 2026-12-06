@@ -50,20 +50,45 @@ module VX_alu_block import VX_gpu_pkg::*; #(
         end
     end
 
+    VX_result_if #(
+        .NUM_LANES (`VX_CFG_NUM_ALU_LANES)
+    ) switch_result_if();
+
     VX_pe_switch #(
         .PE_COUNT    (PE_COUNT),
         .ARBITER     ("R"),
         .REQ_OUT_BUF (0),
-        .RSP_OUT_BUF (PARTIAL_BW ? 1 : 3)
+        .RSP_OUT_BUF (PARTIAL_BW ? 0 : 3)
     ) pe_switch (
         .clk            (clk),
         .reset          (reset),
         .pe_sel         (pe_select),
         .execute_in_if  (execute_if),
-        .result_out_if  (result_if),
+        .result_out_if  (switch_result_if),
         .execute_out_if (pe_execute_if),
         .result_in_if   (pe_result_if)
     );
+
+    if (PARTIAL_BW) begin : g_rsp_queue
+        // A partial-bandwidth block commits through its lane gather, which
+        // waits behind the FPU's beats at commit: four results keep the PEs
+        // accepting through such a burst, at the latency of one register.
+        VX_elastic_buffer #(
+            .DATAW (result_data_bits(`VX_CFG_NUM_ALU_LANES)),
+            .SIZE  (4)
+        ) rsp_queue (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (switch_result_if.valid),
+            .ready_in  (switch_result_if.ready),
+            .data_in   (switch_result_if.data),
+            .data_out  (result_if.data),
+            .valid_out (result_if.valid),
+            .ready_out (result_if.ready)
+        );
+    end else begin : g_rsp_pass
+        `ASSIGN_VX_IF(result_if, switch_result_if);
+    end
 
     VX_alu_int #(
         .INSTANCE_ID (`SFORMATF(("%s-int%s", INSTANCE_ID, BLOCK_STR))),
