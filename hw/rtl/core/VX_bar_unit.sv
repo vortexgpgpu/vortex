@@ -42,7 +42,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
     localparam EVENT_WIDTH = `CLOG2(`VX_CFG_MAX_BAR_EVENTS + 1);
     // the count holds warps for a local barrier, cores for a global one
     localparam COUNT_W = `MAX(NW_WIDTH, CORE_ID_WIDTH);
-    localparam BAR_STATEW = `VX_CFG_NUM_WARPS + COUNT_W + EVENT_WIDTH;
+    localparam BAR_STATEW = 1 + `VX_CFG_NUM_WARPS + COUNT_W + EVENT_WIDTH;
     localparam GBAR_REQW = NB_WIDTH + CORE_ID_WIDTH;
     localparam USE_GBAR = ((`VX_CFG_NUM_CORES * `VX_CFG_NUM_CLUSTERS) > 1);
 
@@ -50,6 +50,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
     logic [COUNT_W-1:0]    count_r, count_n;
     logic [EVENT_WIDTH-1:0] events_r, events_n;
     logic                  phase_r, phase_n;
+    logic                  arrived_r, arrived_n;
 
     logic                  unlock_valid_n;
     logic [`VX_CFG_NUM_WARPS-1:0] unlock_mask_n;
@@ -76,6 +77,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
         count_n = count_r;
         events_n = events_r;
         phase_n = phase_r;
+        arrived_n = arrived_r;
         unlock_valid_n = 0;
         unlock_mask_n = 'x;
         gbar_pending_n = gbar_pending_r;
@@ -97,8 +99,9 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
                 end else begin
                     events_n = events_r - EVENT_WIDTH'(1);
                 end
-                // unlock warps if decrementing event to 0 and all all warps have arrived
-                if ((req_data.phase == 0) && (events_r == EVENT_WIDTH'(1)) && (count_r == 0)) begin
+                // unlock warps if decrementing event to 0 and all warps have arrived
+                if ((req_data.phase == 0) && (events_r == EVENT_WIDTH'(1)) && arrived_r) begin
+                    arrived_n = 0;
                     mask_n = '0;
                     unlock_valid_n = 1; // release waiting warps
                     unlock_mask_n = mask_r;
@@ -109,13 +112,17 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
                 if (count_r == COUNT_W'(NW_WIDTH'(req_data.size_m1))) begin
                     count_n = '0;
                     if (events_r == 0) begin
+                        arrived_n = 0;
                         mask_n = '0;
                         unlock_valid_n = 1; // release waiting warps
                         unlock_mask_n = req_data.is_sync ? wait_mask : mask_r;
                         phase_n = next_phase; // advance phase
-                    end else if (req_data.is_sync) begin
-                        // Add arriving warp to wait mask
-                        mask_n = wait_mask;
+                    end else begin
+                        arrived_n = 1;
+                        if (req_data.is_sync) begin
+                            // Add arriving warp to wait mask
+                            mask_n = wait_mask;
+                        end
                     end
                 end else begin
                     count_n = next_count;
@@ -145,7 +152,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
                     events_n = events_r - EVENT_WIDTH'(1);
                 end
                 // unlock warps if decrementing event to 0 and all warps have arrived
-                if ((req_data.phase == 0) && (events_r == EVENT_WIDTH'(1)) && (wait_mask == active_warps)) begin
+                if ((req_data.phase == 0) && (events_r == EVENT_WIDTH'(1)) && (mask_r == active_warps)) begin
                     mask_n = '0;
                     if (USE_GBAR) begin
                         gbar_enqueue = 1; // notify global barrier
@@ -213,7 +220,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
     wire                  store_phase_rdata;
     wire [BAR_ADDR_W-1:0] store_raddr = read_addr;
     reg [BAR_ADDR_W-1:0]  store_waddr;
-    wire [BAR_STATEW-1:0] store_state_wdata = {mask_n, count_n, events_n};
+    wire [BAR_STATEW-1:0] store_state_wdata = {arrived_n, mask_n, count_n, events_n};
     wire                  store_state_write = req_valid;
     wire [BAR_ADDR_W-1:0] store_phase_waddr = gbar_rsp_apply ? BAR_ADDR_W'(gbar_bus_if.rsp_data.id) : store_waddr;
     wire                  store_phase_wdata = gbar_rsp_apply ? ~gbar_pending_phase_r[gbar_bus_if.rsp_data.id] : phase_n;
@@ -282,7 +289,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
         store_waddr <= store_raddr;
     end
 
-    assign {mask_r, count_r, events_r} = store_state_valid ? store_state_rdata : '0;
+    assign {arrived_r, mask_r, count_r, events_r} = store_state_valid ? store_state_rdata : '0;
 
     wire phase_async = is_phase_rdw_hazard ? store_phase_wdata : store_phase_rdata_v;
 
