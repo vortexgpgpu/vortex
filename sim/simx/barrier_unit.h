@@ -56,6 +56,8 @@ private:
 
   // lag: cycles until the triggering request applies in the barrier store
   void gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag);
+  // sends the barrier to the device unit, or completes it on a single core
+  void gbar_complete(uint32_t bar_id, uint32_t count, uint32_t lag);
   void release(uint32_t wid, uint32_t lag);
   void on_gbar_resume(const GbarResume& msg);
   void event_release(uint32_t bar_id);

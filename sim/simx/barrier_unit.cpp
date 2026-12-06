@@ -30,6 +30,10 @@ using namespace vortex;
 static constexpr uint32_t kOpApplyLag    = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
 static constexpr uint32_t kEventApplyLag = 2;
 
+// With one core no other core takes part in a global barrier: the core
+// completes it itself, as it does a local barrier, and the device unit is unused.
+static constexpr bool kSingleCore = (VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS) == 1;
+
 BarrierUnit::BarrierUnit(const SimContext& ctx, const char* name, Core* core, Scheduler* scheduler)
   : SimObject<BarrierUnit>(ctx, name)
   , req_in(this, 2)
@@ -64,6 +68,23 @@ void BarrierUnit::gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag) {
 
 void BarrierUnit::release(uint32_t wid, uint32_t lag) {
   unlock_out.send(wid, lag + 1);
+}
+
+// This core's warps and events are done with a global barrier.
+void BarrierUnit::gbar_complete(uint32_t bar_id, uint32_t count, uint32_t lag) {
+  if (!kSingleCore) {
+    this->gbar_send(bar_id, count, lag);
+    return;
+  }
+  auto& barrier = barriers_.at(bar_id & 0x7fffffff);
+  for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
+    if (barrier.wait_mask.test(i)) {
+      DP(3, "*** Resume core #" << core_->id() << ", warp #" << i << " at barrier #" << bar_id);
+      this->release(i, lag);
+    }
+  }
+  barrier.wait_mask.reset();
+  barrier.phase ^= 1u;
 }
 
 void BarrierUnit::on_tick() {
@@ -109,9 +130,11 @@ void BarrierUnit::arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_
       barrier.wait_mask.set(wid);
     }
     if (barrier.arrival_mask.count() == active_warps.count() && barrier.events == 0) {
-      // wait_mask is preserved across the async hop (holds warps resumed by
-      // global_resume) and cleared there. arrival_mask is local-only and reset here.
-      this->gbar_send(bar_id, count, kOpApplyLag);
+      // On several cores wait_mask is preserved across the async hop (holds
+      // warps resumed by global_resume) and cleared there; on one core
+      // gbar_complete releases and clears it. arrival_mask is local-only and
+      // reset here.
+      this->gbar_complete(bar_id, count, kOpApplyLag);
       barrier.arrival_mask.reset();
       barrier.count  = 0;
       barrier.events = 0;
@@ -206,7 +229,7 @@ void BarrierUnit::event_release(uint32_t bar_id) {
     if (is_global) {
       if (barrier.arrival_mask.count() == active_warps.count()) {
         uint32_t num_cores = barrier.count;
-        this->gbar_send(bar_id, num_cores, kEventApplyLag);
+        this->gbar_complete(bar_id, num_cores, kEventApplyLag);
         barrier.arrival_mask.reset();
         barrier.count  = 0;
         barrier.events = 0;
