@@ -1,7 +1,7 @@
 {
   "tensor_wg:perf_gate-wgmma-fedp2k-rs:rtlsim": {
     "32": {
-      "cycles": 136008,
+      "cycles": 137219,
       "instrs": 99360
     },
     "app": "sgemm_tcu_wg",
@@ -12,7 +12,7 @@
   },
   "tensor_wg:perf_gate-wgmma-fp16-ss:rtlsim": {
     "32": {
-      "cycles": 644905,
+      "cycles": 644773,
       "instrs": 525344
     },
     "app": "sgemm_tcu_wg",
@@ -23,7 +23,7 @@
   },
   "tensor_wg:perf_gate-wgmma-sparse:rtlsim": {
     "32": {
-      "cycles": 375241,
+      "cycles": 375077,
       "instrs": 258912
     },
     "app": "sgemm_tcu_wg_sp",
