@@ -95,6 +95,14 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     localparam NC_TAG_WIDTH = `MAX(CACHE_MEM_TAG_WIDTH, BYPASS_TAG_WIDTH) + 1;
     localparam MEM_TAG_WIDTH = PASSTHRU ? BYPASS_TAG_WIDTH : (NC_ENABLE ? NC_TAG_WIDTH : CACHE_MEM_TAG_WIDTH);
     localparam BYPASS_ENABLE = (NC_ENABLE || PASSTHRU);
+    // Under the bypass, its arbiters sit behind the cache's outputs, so the
+    // crossbars feeding them need a registered ready. An omega crossbar (more
+    // than two inputs or outputs) already has one at its inner stages; a single
+    // switch, and the merged response arbiters, take a 2-entry output instead.
+    localparam MEM_XBAR_OMEGA = (NUM_BANKS > 2) || (MEM_PORTS > 2);
+    localparam RSP_XBAR_OMEGA = !(READ_MERGE > 1 && NUM_REQS > 1) && ((NUM_BANKS > 2) || (NUM_REQS > 2));
+    localparam BYPASS_MEM_OUT_BUF  = (NUM_BANKS > 1 && !MEM_XBAR_OMEGA) ? 2 : 1;
+    localparam BYPASS_CORE_OUT_BUF = RSP_XBAR_OMEGA ? 1 : 2;
 
     // the core requests, is_wrsp kept only on the WRSP_PORTS
     VX_mem_bus_if #(
@@ -246,14 +254,8 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
             .MREQ_SIZE    (MREQ_SIZE),
             .LATENCY      (LATENCY),
             .TAG_WIDTH    (TAG_WIDTH),
-            // the bypass's response arbitration sits behind the cache's
-            // response outputs, so they take a registered ready (same latency,
-            // one more slot)
-            .CORE_OUT_BUF (BYPASS_ENABLE ? 2 : CORE_OUT_BUF),
-            // with several banks the memory-request crossbar's arbitration
-            // sits between the bypass arbiter and the bank queues, so its
-            // output takes a registered ready (same latency, one more slot)
-            .MEM_OUT_BUF  (BYPASS_ENABLE ? ((NUM_BANKS > 1) ? 2 : 1) : MEM_OUT_BUF),
+            .CORE_OUT_BUF (BYPASS_ENABLE ? BYPASS_CORE_OUT_BUF : CORE_OUT_BUF),
+            .MEM_OUT_BUF  (BYPASS_ENABLE ? BYPASS_MEM_OUT_BUF : MEM_OUT_BUF),
             .CORE_REQ_SKID (CORE_REQ_SKID),
             .IS_LLC       (IS_LLC),
             .SHARED_LLC   (SHARED_LLC),
