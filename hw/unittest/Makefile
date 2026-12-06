@@ -105,6 +105,7 @@ endif
 	$(MAKE) -C alu_muldiv
 	$(MAKE) -C mem_req_pending
 	$(MAKE) -C cache_init_eq
+	$(MAKE) -C cache_req_flush
 	$(MAKE) -C ipdom_stack
 	$(MAKE) -C serial_div
 
@@ -205,6 +206,7 @@ endif
 	$(MAKE) -C alu_muldiv run
 	$(MAKE) -C mem_req_pending run
 	$(MAKE) -C cache_init_eq run
+	$(MAKE) -C cache_req_flush run
 	$(MAKE) -C ipdom_stack run
 	$(MAKE) -C serial_div run
 
@@ -579,5 +581,6 @@ clean:
 	$(MAKE) -C alu_muldiv clean
 	$(MAKE) -C mem_req_pending clean
 	$(MAKE) -C cache_init_eq clean
+	$(MAKE) -C cache_req_flush clean
 	$(MAKE) -C ipdom_stack clean
 	$(MAKE) -C serial_div clean

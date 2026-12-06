@@ -72,6 +72,14 @@ tests:
     via: script
     run: "make -C hw/unittest run-cache-init"
     touches: [hw/rtl/cache/VX_cache_init.sv, hw/rtl/libs/VX_find_first.sv, hw/rtl/libs/VX_priority_encoder.sv, hw/unittest/cache_init_eq]
+  # What a flush token owes each cache role, against the design rule, for every
+  # fence operation: among them the system-scope release without an acquire that
+  # a write-through level forwards when it skipped its walk, which must walk a
+  # write-back shared LLC and which no system case tells apart.
+  - id: hw-cache-req-flush
+    via: script
+    run: "make -C hw/unittest/cache_req_flush run"
+    touches: [hw/rtl/cache/VX_cache_req_port.sv, hw/rtl/VX_gpu_pkg.sv, hw/unittest/cache_req_flush]
   # synth_gate --against-rev builds its reference from REV's design generators
   # (configure, gen_config.py, profiles) under this checkout's flow scripts. The
   # self-test runs from the source tree this build was configured from.
