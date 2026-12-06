@@ -964,24 +964,47 @@ public:
   void issue() {
     // dispatch operands
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
-      auto& operand = operand_ports_.at(iw);
-      if (operand->empty())
-        continue;
-      auto trace = operand->peek();
-      // The collector's output register adds a cycle before the slot queue.
-      if (dispatch_out_.at((int)trace->fu_type)->at(iw).try_send(trace, 2)) {
-        operand->pop();
-      } else {
-        switch (trace->fu_type) {
-        case FUType::ALU: ++perf_stats_.alu_stalls; break;
-        case FUType::FPU: ++perf_stats_.fpu_stalls; break;
-        case FUType::LSU: ++perf_stats_.lsu_stalls; break;
-        case FUType::SFU: ++perf_stats_.sfu_stalls; break;
-      #ifdef VX_CFG_EXT_TCU_ENABLE
-        case FUType::TCU: ++perf_stats_.tcu_stalls; break;
-      #endif
-        default: assert(false);
+      // The slice has one collector output register: an op waiting there for
+      // its unit's full queue holds the slice's ops for every other unit too.
+      auto stalled = FUType::Count;
+      for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
+        if (dispatch_out_.at(fu)->at(iw).full()) {
+          stalled = (FUType)fu;
+          break;
         }
+      }
+      auto& operand = operand_ports_.at(iw);
+      if (stalled == FUType::Count) {
+        if (operand->empty())
+          continue;
+        auto trace = operand->peek();
+        // The collector's output register adds a cycle before the slot queue.
+        if (dispatch_out_.at((int)trace->fu_type)->at(iw).try_send(trace, 2)) {
+          operand->pop();
+          continue;
+        }
+        stalled = trace->fu_type;
+      }
+      switch (stalled) {
+      case FUType::ALU:
+        ++perf_stats_.alu_stalls;
+        break;
+      case FUType::FPU:
+        ++perf_stats_.fpu_stalls;
+        break;
+      case FUType::LSU:
+        ++perf_stats_.lsu_stalls;
+        break;
+      case FUType::SFU:
+        ++perf_stats_.sfu_stalls;
+        break;
+#ifdef VX_CFG_EXT_TCU_ENABLE
+      case FUType::TCU:
+        ++perf_stats_.tcu_stalls;
+        break;
+#endif
+      default:
+        assert(false);
       }
     }
 
