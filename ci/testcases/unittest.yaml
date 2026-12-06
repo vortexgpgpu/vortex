@@ -36,6 +36,15 @@ tests:
     via: script
     run: "make -C hw/unittest/ipdom_stack run"
     touches: [hw/rtl/core/VX_ipdom_stack.sv, hw/unittest/ipdom_stack]
+  # The integer divider the FPGA and ASIC builds use (rtlsim simulates a C
+  # model in its place) against RISC-V DIV/REM, at both operand widths.
+  - id: hw-serial-div
+    via: script
+    xlen: [32]
+    run: >-
+      make -C hw/unittest/serial_div clean && make -C hw/unittest/serial_div run WIDTH=32 &&
+      make -C hw/unittest/serial_div clean && make -C hw/unittest/serial_div run WIDTH=64
+    touches: [hw/rtl/libs/VX_serial_div.sv, hw/rtl/libs/VX_serial_div_lane.sv, hw/unittest/serial_div]
   # The flush sequencer against its reference (the answers' end and tag
   # behind the priority encoder), every output every cycle, up to 54 inputs.
   - id: hw-cache-init
