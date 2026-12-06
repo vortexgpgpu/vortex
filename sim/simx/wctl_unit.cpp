@@ -98,7 +98,7 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
     if (trace->eop) {
       // the scheduler releases the warp once the spawned warps launch
       ctl->op = WarpCtl::WSPAWN;
-      ctl->num_warps = std::min<uint32_t>(rs1_data.at(thread_last).u, VX_CFG_NUM_WARPS);
+      ctl->num_warps = uint32_t(std::min<Word>(rs1_data.at(thread_last).u, VX_CFG_NUM_WARPS));
       ctl->pc = rs2_data.at(thread_last).u;
       release_warp = false;
     }

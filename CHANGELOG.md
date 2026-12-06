@@ -148,6 +148,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **`vx_wspawn` with a count above the warp count spawns every warp in RTL.** The warp mask compared the warp index against
+  the count's low `log2(NUM_WARPS) + 1` bits, so a count of `2 * NUM_WARPS` or more wrapped and spawned fewer warps, or none.
+  It now clamps to all warps, as SimX does; SimX's clamp no longer drops the upper half of a 64-bit count. The `conform`
+  kernel test spawns 2^16 warps and checks that every warp ran.
 - **64-bit signed division in FPGA and ASIC builds.** The serial divider corrected the signs of the quotient and remainder from
   bit 31 of the operands instead of their sign bit, so on the 64-bit core signed `DIV`/`REM` returned wrong results whenever the
   two differ (`0x80000000 / 2`, `-2^32 / 3`). rtlsim simulates a C model in the divider's place, so no system test ran it.
