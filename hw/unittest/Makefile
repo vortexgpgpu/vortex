@@ -276,6 +276,15 @@ run-geom:
 	$(MAKE) -C raster_geom run
 	! $(MAKE) -C raster_geom run OPTS=-e
 
+# TCU_LD's address unit, its 32 metadata lanes through an LSU port as wide as
+# the TCU (one batch) and a quarter as wide (four batches).
+run-tcu-agu:
+	$(MAKE) -C tcu_agu clean
+	$(MAKE) -C tcu_agu run LSU_LANES=32
+	$(MAKE) -C tcu_agu clean
+	$(MAKE) -C tcu_agu run LSU_LANES=8
+	$(MAKE) -C tcu_agu clean
+
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:
 	$(MAKE) -C tfu_unit run

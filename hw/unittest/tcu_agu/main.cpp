@@ -19,6 +19,7 @@
 
 #include "VVX_tcu_agu_top.h"
 #include "verilated.h"
+#include <VX_config.h>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -33,9 +34,10 @@
 #error "LSU_LANES"
 #endif
 #define BATCHES (TCU_LANES / LSU_LANES)
-#define WORD_BITS 64 // LSU word (XLEN 64)
-#define ADDR_BITS 45 // LSU word address: 48-bit memory, 8-byte words
-#define RATIO (WORD_BITS / 32)
+#define WORD_BITS VX_CFG_XLEN // LSU word
+#define WORD_BYTES (WORD_BITS / 8)
+#define ADDR_BITS (VX_CFG_MEM_ADDR_WIDTH - __builtin_ctz(WORD_BYTES)) // LSU word address
+#define RATIO (WORD_BITS / 32) // metadata words per LSU word
 
 double sc_time_stamp() { return 0; }
 
@@ -172,8 +174,10 @@ static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
             f.data.push_back(0);
           }
           for (int i = 0; i < LSU_LANES; ++i) {
-            uint64_t a = q.addr[i] * 8;
-            f.data[i] = uint64_t(mem_word(a)) | (uint64_t(mem_word(a + 4)) << 32);
+            uint64_t a = q.addr[i] * WORD_BYTES;
+            for (int r = 0; r < RATIO; ++r) {
+              f.data[i] |= uint64_t(mem_word(a + 4 * r)) << (32 * r);
+            }
           }
           if (mode == SPLIT) {
             uint32_t lo = (1u << (LSU_LANES / 2)) - 1;
@@ -229,7 +233,7 @@ static void run(int mode, uint32_t wid, uint32_t slot, uint64_t base) {
     CHECK(reqs[b].mask == ((LSU_LANES == 32) ? ~0u : ((1u << LSU_LANES) - 1)), "mode %d: request %zu mask 0x%x", mode, b, reqs[b].mask);
     for (int i = 0; i < LSU_LANES; ++i) {
       uint64_t t = b * LSU_LANES + i;
-      CHECK(reqs[b].addr[i] == (base / 8) + t / RATIO, "mode %d: batch %zu lane %d addr 0x%llx", mode, b, i,
+      CHECK(reqs[b].addr[i] == (base / WORD_BYTES) + t / RATIO, "mode %d: batch %zu lane %d addr 0x%llx", mode, b, i,
             (unsigned long long)reqs[b].addr[i]);
     }
   }

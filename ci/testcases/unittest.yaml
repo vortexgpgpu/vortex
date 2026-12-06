@@ -181,6 +181,12 @@ tests:
     via: script
     run: "make -C hw/unittest run-tcu-dsp"
     touches: [hw/rtl/tcu, hw/unittest/tcu_fedp, sw/common/fedp.h]
+  # TCU_LD's metadata load: every lane written once with its own word before
+  # the result releases, through responses in order, split and reversed.
+  - id: hw-tcu-agu
+    via: script
+    run: "make -C hw/unittest run-tcu-agu"
+    touches: [hw/rtl/tcu/VX_tcu_agu.sv, hw/unittest/tcu_agu]
   # VX_alu_muldiv as synthesized (no DPI models): every M opcode against the
   # RISC-V definitions under random input bubbles and output stalls, and the
   # multiplier's passes and latency (multi-pass 64-bit multiply at XLEN 64).
