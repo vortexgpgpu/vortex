@@ -210,6 +210,17 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
     end
 
+    // A block's WG_ARRIVE sets its bit in its warpgroup's row; the grant clears
+    // the granted row. Set wins over clear.
+    wire [G-1:0][BLOCK_SIZE-1:0] arrive_set;
+    wire [G-1:0][BLOCK_SIZE-1:0] arrive_clr;
+    for (genvar g = 0; g < G; ++g) begin : g_arrive
+        for (genvar b = 0; b < BLOCK_SIZE; ++b) begin : g_blk
+            assign arrive_set[g][b] = arrive_b[b] && (wg_b[b] == ISSUE_WIS_W'(g));
+        end
+        assign arrive_clr[g] = {BLOCK_SIZE{grant_valid && grant_onehot[g]}};
+    end
+
     always @(posedge clk) begin
         if (reset) begin
             arrived_r    <= '0;
@@ -217,15 +228,7 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             ended_r      <= '0;
             grant_r      <= 1'b0;
         end else begin
-            for (int g = 0; g < G; ++g) begin
-                for (int b = 0; b < BLOCK_SIZE; ++b) begin
-                    if (arrive_b[b] && (wg_b[b] == ISSUE_WIS_W'(g))) begin
-                        arrived_r[g][b] <= 1'b1;
-                    end else if (grant_valid && grant_onehot[g]) begin
-                        arrived_r[g][b] <= 1'b0;
-                    end
-                end
-            end
+            arrived_r <= arrive_set | (arrived_r & ~arrive_clr);
             if (grant_valid) begin
                 turn_valid_r <= 1'b1;
                 ended_r      <= '0;
@@ -262,13 +265,7 @@ module VX_tcu_turn import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         if (reset) begin
             pf_valid_r <= '0;
         end else begin
-            for (int b = 0; b < BLOCK_SIZE; ++b) begin
-                if (grant_valid) begin
-                    pf_valid_r[b] <= 1'b1;
-                end else if (first_b[b] || turn_end_b[b]) begin
-                    pf_valid_r[b] <= 1'b0;
-                end
-            end
+            pf_valid_r <= grant_valid ? '1 : (pf_valid_r & ~(first_b | turn_end_b));
         end
     end
     // The turn epoch of the streaming tile buffers: grants so far.
