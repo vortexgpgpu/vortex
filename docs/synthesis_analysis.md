@@ -632,7 +632,7 @@ make -C build/hw/syn/yosys timing TOP_LEVEL_ENTITY=my_dut \
   SAIF_FILE=$PWD/build_my_dut/gate.saif
 ```
 
-The gate simulation traces Yosys-generated underscore nets and retains the complete mapped-cell hierarchy before re-rooting the DUT SAIF scope. OpenSTA writes annotated and unannotated pin reports and treats a requested SAIF with zero coverage as an error.
+The gate simulation traces Yosys-generated underscore nets and retains the complete mapped-cell hierarchy before re-rooting the DUT SAIF scope. `gate-saif` and `normalize-saif` both root the SAIF at `TOP_LEVEL_ENTITY` and give vectors back the mapped netlist's declared bit indices (Verilator writes every vector from bit 0), so `timing` reads it with no `SAIF_INST`: the scope defaults to the top module. `normalize-saif` therefore needs the mapped netlist and runs `techmap` first. OpenSTA writes annotated and unannotated pin reports and treats a requested SAIF with zero coverage as an error.
 
 ### SRAM Area Estimation
 

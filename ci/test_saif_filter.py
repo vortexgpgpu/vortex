@@ -161,6 +161,57 @@ class SaifFilterTest(unittest.TestCase):
             self.assertIn(r'(INSTANCE g_sub\[0\]\.u', out)
             self.assertIn(r'(g_lane\[1\]\.add_raw\[5\] ', out)      # child module's [7:4]: 1 -> 5
 
+    def test_ranges_mode_restores_declared_bits_for_opensta(self):
+        # A Yosys mapped netlist declares its ports with their RTL ranges; the
+        # Verilator SAIF numbers every vector from bit 0.
+        netlist = ('module mac (clk, a, f, acc);\n'
+                   '  input [15:8] a;\n  wire [15:8] a;\n'
+                   '  input [0:0] f;\n  wire [0:0] f;\n'
+                   '  output [23:4] acc;\n  wire [23:4] acc;\n'
+                   '  input clk;\n  wire clk;\n  wire _000_;\n'
+                   'endmodule\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / 'n.v').write_text(netlist)
+            (tmp / 'in.saif').write_text(HEADER + (
+                ' (INSTANCE tb\n'
+                '  (INSTANCE dut\n'
+                '   (NET\n'
+                '    (a[0] (T0 1) (T1 1) (TX 0) (TC 2) (IG 0))\n'
+                '    (a[7] (T0 1) (T1 1) (TX 0) (TC 3) (IG 0))\n'
+                '    (acc[19] (T0 1) (T1 1) (TX 0) (TC 4) (IG 0))\n'
+                '    (f (T0 1) (T1 1) (TX 0) (TC 5) (IG 0))\n'
+                '    (_000_ (T0 1) (T1 1) (TX 0) (TC 6) (IG 0))\n'
+                '   )\n'
+                '   (INSTANCE _261_\n'
+                '    (NET\n'
+                '     (Y (T0 1) (T1 1) (TX 0) (TC 7) (IG 0))\n'
+                '    )\n'
+                '   )\n'
+                '  )\n'
+                ' )\n') + ')\n')
+            result = subprocess.run([str(FILTER), '--instance', 'dut', '--top', 'mac', '--rename-root',
+                                     '--ranges', str(tmp / 'n.v'), '-o', str(tmp / 'out.saif'),
+                                     str(tmp / 'in.saif')],
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            out = (tmp / 'out.saif').read_text()
+            self.assertIn('(DESIGN "mac")', out)                   # header as OpenSTA reads it
+            self.assertIn('(INSTANCE mac', out)
+            self.assertIn('(a[8] (T0 1) (T1 1) (TX 0) (TC 2)', out)    # [15:8]: 0 -> 8
+            self.assertIn('(a[15] (T0 1) (T1 1) (TX 0) (TC 3)', out)   # 7 -> 15
+            self.assertIn('(acc[23] (T0 1) (T1 1) (TX 0) (TC 4)', out) # [23:4]: 19 -> 23
+            self.assertIn('(f[0] (T0 1)', out)                         # 1-bit vector
+            self.assertIn('(_000_ (T0 1)', out)                        # scalar: unchanged
+            self.assertIn('(Y (T0 1)', out)                            # cell pin: unchanged
+            self.assertNotIn('(a[0] ', out)
+
+    def test_ranges_and_netlist_are_exclusive(self):
+        result = self.run_filter(' (INSTANCE TOP\n )\n', '--instance', 'TOP', '--top', 'TOP',
+                                 '--rename-root', '--ranges', 'n.v', '--netlist', 'n.v')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('exclusive', result.stderr)
+
     def test_netlist_mode_requires_rename_root(self):
         result = self.run_filter(' (INSTANCE TOP\n )\n', '--instance', 'TOP', '--netlist', 'n.v')
         self.assertNotEqual(result.returncode, 0)

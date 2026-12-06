@@ -148,6 +148,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **Yosys SAIF power reads the SAIF the flow writes.** `gate-saif` and `normalize-saif` root their SAIF at the top module, but
+  `run_sta.tcl` called `read_saif` without a scope unless `SAIF_INST` was set, so the documented commands annotated no pin and
+  stopped. The scope now defaults to the top module, as the variable table states. Both targets also restore the declared bit
+  indices of the mapped netlist (`saif_filter.py --ranges`): Verilator writes every vector from bit 0, so a `[15:8]` port matched
+  no pin and a `[23:4]` one took the activity of other bits without an error. On a test MAC the gate SAIF went from 0 to
+  1,610/1,610 annotated pins, and the RTL SAIF from 27 (16 of them on the wrong bit) to all 39 port pins.
 - **Vivado SAIF power annotates the whole netlist.** `read_saif` matches by net name, and an RTL SAIF from `rtlsim` matches only the
   nets that keep their RTL names through synthesis (1.8% on the `vortex` DUT), so `power_saif.rpt` was mostly a vectorless estimate.
   `ci/blackbox.sh --driver=rtlsim --saif` now also records every `Vortex` port at every clock edge (`hw/scripts/saif_ports.py`), and

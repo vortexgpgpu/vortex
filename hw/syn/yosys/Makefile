@@ -279,18 +279,20 @@ beacon: $(BUILD_DIR)/sources.txt
 GATE_DIR          = $(BUILD_DIR)
 GATE_NETLIST      = $(BUILD_DIR)/out/$(TOP_LEVEL_ENTITY)_mapped.v
 GATE_VL_FLAGS     = $(ASAP7_CELL_MODELS)
-GATE_FILTER_FLAGS =
+GATE_FILTER_FLAGS = --ranges $(GATE_NETLIST)
 include $(VORTEX_HOME)/hw/syn/gate_saif.mk
 
 gate-sim: techmap asap7-models gate-pdk
 gate-pdk:
 	@if [ "$(PDK)" != "asap7" ]; then echo "ERROR: gate-sim requires PDK=asap7 functional models" >&2; exit 1; fi
 
-normalize-saif:
+# The SAIF is written for this build's mapped netlist: its top ports get their
+# declared bit indices back (Verilator writes every vector from bit 0).
+normalize-saif: techmap
 	@if [ -z "$(SAIF_RAW)" ] || [ -z "$(SAIF_INSTANCE)" ] || [ -z "$(SAIF_FILE)" ]; then \
 		echo "ERROR: SAIF_RAW, SAIF_INSTANCE, and SAIF_FILE are required" >&2; exit 1; fi
 	$(SCRIPT_DIR)/saif_filter.py --instance $(SAIF_INSTANCE) \
-		--top $(TOP_LEVEL_ENTITY) --rename-root -o $(SAIF_FILE) $(SAIF_RAW)
+		--top $(TOP_LEVEL_ENTITY) --rename-root --ranges $(GATE_NETLIST) -o $(SAIF_FILE) $(SAIF_RAW)
 
 clean:
 	$(RMDIR) $(BUILD_DIR)

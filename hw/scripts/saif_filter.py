@@ -22,11 +22,16 @@
 #   --all        extract every match instead of requiring a unique match.
 #   --list       print the instance hierarchy (for discovering paths) and exit.
 #   --netlist    the simulated design is a Vivado funcsim netlist: write the SAIF as
-#                Vivado read_saif expects it (see vivado_names), with the declared
+#                Vivado read_saif expects it (see netlist_names), with the declared
 #                ranges read from this (original, unshortened) netlist. Needs
 #                --rename-root with --top set to the netlist's top module.
 #   --idmap      the identifier map of saif_netlist.py shorten, to restore the
 #                netlist's original names.
+#   --ranges     the simulated design is a structural netlist (the Yosys mapped
+#                netlist): restore its declared bit indices only, names otherwise as
+#                OpenSTA reads them. Verilator writes vector bits from 0 ([15:8] as
+#                [7:0]), so without it those nets match the wrong bits or none. Needs
+#                --rename-root with --top set to the netlist's top module.
 
 import argparse
 import io
@@ -159,26 +164,46 @@ def vivado_escape(name):
     return re.sub(r'([^A-Za-z0-9_])', r'\\\1', name)
 
 
-def vivado_names(lines, out, netlist, top, idmap=None):
-    """Rewrite a Verilator SAIF of a funcsim netlist, rooted at `top`, for Vivado read_saif.
+def declared_bit(name, rng):
+    """`name` with Verilator's bit index mapped back to the declared one.
 
+    Verilator renumbers vector bits from 0 ([24:16] is written as [8:0]) and
+    writes 1-bit vectors as scalars; rng holds the module's declared ranges.
+    """
+    b = re.match(r'^(.*)\[(\d+)\]$', name)
+    if b and b.group(1) in rng:
+        msb, lsb = rng[b.group(1)]
+        i = int(b.group(2))
+        return f'{b.group(1)}[{lsb + i if msb >= lsb else lsb - i}]'
+    if name in rng and rng[name][0] == rng[name][1]:
+        return f'{name}[{rng[name][0]}]'
+    return name
+
+
+def netlist_names(lines, out, netlist, top, idmap=None, vivado=True):
+    """Rewrite a Verilator SAIF of a structural netlist, rooted at `top`.
+
+    Always: declared bit indices restored (declared_bit). With vivado, for
+    Vivado read_saif on a funcsim netlist, also:
     - header fields in the order Vivado's parser requires;
     - original names restored from the saif_netlist.py shorten map;
-    - every non-word character in a name escaped, as Vivado expects;
-    - declared bit indices restored: Verilator renumbers vector bits from 0
-      ([24:16] is written as [8:0]) and writes 1-bit vectors as scalars.
+    - every non-word character in a name escaped, as Vivado expects.
+    Without it (OpenSTA on the Yosys netlist) names are otherwise left as given.
     """
     mods = parse_netlist(netlist)
     ids = json.load(open(idmap)) if idmap else {}
 
     def original(name):
+        if not vivado:
+            return name
         name = name.replace('\\', '')
         m = re.match(r'^(' + SHORT_PREFIX + r'\d+)(.*)$', name)
         return ids[m.group(1)] + m.group(2) if m and m.group(1) in ids else name
 
+    escape = vivado_escape if vivado else (lambda name: name)
     inst_re = re.compile(r'^(\s*\(INSTANCE\s+)(\S+)(.*)$')
     net_re = re.compile(r'^(\s*\()(\S+)( \(T0 .*)$')
-    stack, depth, hdr, in_header = [], 0, {}, True
+    stack, depth, hdr, in_header = [], 0, {}, vivado
     for line in lines:
         if in_header:
             m = re.match(r'^\s*\((TIMESCALE|DURATION)\s+(.*?)\s*\)\s*$', line)
@@ -205,19 +230,12 @@ def vivado_names(lines, out, netlist, top, idmap=None):
             else:
                 mod = None
             stack.append((raw, depth, mod))
-            line = mi.group(1) + vivado_escape(raw) + mi.group(3) + '\n'
+            line = mi.group(1) + escape(raw) + mi.group(3) + '\n'
         elif mn:
             raw = original(mn.group(2))
             mod = stack[-1][2] if stack else None
             rng = mods[mod]['rng'] if mod in mods else {}
-            b = re.match(r'^(.*)\[(\d+)\]$', raw)
-            if b and b.group(1) in rng:
-                msb, lsb = rng[b.group(1)]
-                i = int(b.group(2))
-                raw = f'{b.group(1)}[{lsb + i if msb >= lsb else lsb - i}]'
-            elif raw in rng and rng[raw][0] == rng[raw][1]:
-                raw = f'{raw}[{rng[raw][0]}]'
-            line = mn.group(1) + vivado_escape(raw) + mn.group(3) + '\n'
+            line = mn.group(1) + escape(declared_bit(raw, rng)) + mn.group(3) + '\n'
         out.write(line)
         depth += paren_delta(line)
         while stack and stack[-1][1] >= depth:
@@ -269,6 +287,7 @@ def main():
     ap.add_argument('--list-depth', type=int, default=6, help='max depth for --list (default 6)')
     ap.add_argument('--netlist', help='write for Vivado read_saif; ranges from this funcsim netlist')
     ap.add_argument('--idmap', help='identifier map of saif_netlist.py shorten (with --netlist)')
+    ap.add_argument('--ranges', help='restore the declared bit indices of this structural netlist')
     args = ap.parse_args()
 
     with open(args.saif) as f:
@@ -290,6 +309,10 @@ def main():
         ap.error('--netlist requires --rename-root and --top (the netlist top module)')
     if args.idmap and not args.netlist:
         ap.error('--idmap requires --netlist')
+    if args.ranges and not args.rename_root:
+        ap.error('--ranges requires --rename-root and --top (the netlist top module)')
+    if args.ranges and args.netlist:
+        ap.error('--ranges and --netlist are exclusive (--netlist restores the ranges too)')
 
     target = [p for p in args.instance.strip('/').split('/') if p]
     n = len(target)
@@ -311,7 +334,12 @@ def main():
         if args.netlist:
             buf = io.StringIO()
             emit(buf, header, args.top, subtrees, args.rename_root, escape=False)
-            vivado_names(buf.getvalue().splitlines(keepends=True), out, args.netlist, args.top, args.idmap)
+            netlist_names(buf.getvalue().splitlines(keepends=True), out, args.netlist, args.top, args.idmap)
+        elif args.ranges:
+            buf = io.StringIO()
+            emit(buf, header, args.top, subtrees, args.rename_root)
+            netlist_names(buf.getvalue().splitlines(keepends=True), out, args.ranges, args.top,
+                         vivado=False)
         else:
             emit(out, header, args.top, subtrees, args.rename_root)
     finally:
