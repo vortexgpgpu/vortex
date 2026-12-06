@@ -634,6 +634,8 @@ make -C build/hw/syn/yosys timing TOP_LEVEL_ENTITY=my_dut \
 
 The gate simulation traces Yosys-generated underscore nets and retains the complete mapped-cell hierarchy before re-rooting the DUT SAIF scope. `gate-saif` and `normalize-saif` both root the SAIF at `TOP_LEVEL_ENTITY` and give vectors back the mapped netlist's declared bit indices (Verilator writes every vector from bit 0), so `timing` reads it with no `SAIF_INST`: the scope defaults to the top module. `normalize-saif` therefore needs the mapped netlist and runs `techmap` first. OpenSTA writes annotated and unannotated pin reports and treats a requested SAIF with zero coverage as an error.
 
+Use the gate-level SAIF for power. An RTL SAIF through `normalize-saif` matches only the nets that keep their RTL names in the mapped netlist, essentially the ports. OpenSTA then derives every internal net's activity by propagating input probabilities through the logic, which assumes independent inputs and can be far off on reconvergent logic. On an 8x8 multiply-accumulate, the same workload gave 0.94 mW from the RTL SAIF and 0.10 mW from the gate-level SAIF. The annotated-pin report shows how much of the design the SAIF covers.
+
 ### SRAM Area Estimation
 
 Yosys uses blackbox modules (`VX_dp_ram_asic`, `VX_sp_ram_asic`) for SRAM. The `sram_cost.py` script estimates SRAM area from the Yosys JSON netlist by inferring width and depth from port connectivity:
