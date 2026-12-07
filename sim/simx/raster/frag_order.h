@@ -25,7 +25,7 @@ namespace vortex {
 // those have released, FRAG_RELEASE (or exit) clears the warp from every
 // younger warp's conflicts. Two fragments of one pixel are always on one core
 // and launch in primitive order, so overlapping merges stay in order and
-// disjoint ones skip the wait (VX_CFG_FRAG_ORDER_MODE).
+// disjoint ones skip the wait (VX_DBG_FRAG_ORDER_MODE: the known-bad controls).
 //
 // A grant is registered at the unit's output and then releases its warps the
 // way a barrier release does (the barrier-unlock mask).

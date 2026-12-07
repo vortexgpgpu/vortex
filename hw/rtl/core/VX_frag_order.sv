@@ -19,7 +19,7 @@
 // released. Vulkan orders fragment operations per sample location only, and the
 // fragments of one pixel all shade on one core and launch in primitive order,
 // so that orders every pair of overlapping merges while warps that share no
-// pixel skip the wait (VX_CFG_FRAG_ORDER_MODE = 1).
+// pixel skip the wait.
 //
 // "May cover": the footprints overlap (frag_fp_t: quad bounding box and a
 // periodic occupancy signature; any shared pixel is a shared quad, so a miss
@@ -28,9 +28,11 @@
 // warp; a release clears its column from every row, and a waiting warp whose row
 // empties is granted. Rows only point at older warps, so no cycle can form.
 //
-// MODE 0 conflicts with every older ticket (strict launch order: the FIFO this
-// unit replaces, as long as releases come in ticket order). MODE 2 conflicts
-// with none -- no ordering at all, a known-bad control for the ordering tests.
+// Known-bad controls for the ordering tests (VX_DBG_FRAG_ORDER_MODE, never
+// synthesized; 1 when undefined): MODE 0 conflicts with every older ticket
+// (strict launch order: the FIFO this unit replaces, as long as releases come
+// in ticket order), so it never skips; MODE 2 conflicts with none -- no
+// ordering at all.
 //
 // A warp releases at most once and before it exits (a warp that never waits
 // releases at exit). A release at exit orders but does not drain the warp's
@@ -63,8 +65,12 @@ module VX_frag_order import VX_gpu_pkg::*; (
     output wire [`VX_CFG_NUM_WARPS-1:0] grant_mask
 );
     localparam NW   = `VX_CFG_NUM_WARPS;
-    localparam MODE = `VX_CFG_FRAG_ORDER_MODE;
-    `STATIC_ASSERT((MODE >= 0) && (MODE <= 2), ("invalid parameter: VX_CFG_FRAG_ORDER_MODE=%0d", MODE))
+`ifdef VX_DBG_FRAG_ORDER_MODE
+    localparam MODE = `VX_DBG_FRAG_ORDER_MODE;
+`else
+    localparam MODE = 1;
+`endif
+    `STATIC_ASSERT((MODE >= 0) && (MODE <= 2), ("invalid parameter: VX_DBG_FRAG_ORDER_MODE=%0d", MODE))
 
     reg [NW-1:0]           held_r, waiting_r;
     reg [NW-1:0][NW-1:0]   conflict_r;     // [w][j]: w waits for older ticket j

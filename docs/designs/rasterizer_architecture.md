@@ -499,9 +499,10 @@ design numbers unless a gate entry is named.
   older warp on its core, sharing a pixel or not.
 - **Mechanism:** ⑪ compares footprints (quad bounding box and a 64-bit
   occupancy signature) at launch; a warp waits only for older warps it may
-  overlap (`VX_CFG_FRAG_ORDER_MODE` = 1).
+  overlap.
 - **Gain:** disjoint warps run their merge without waiting. `FRAG_SKIPS`
-  counts them; no gate compares mode 1 with mode 0.
+  counts them; no gate compares it with strict launch order (the known-bad
+  control `VX_DBG_FRAG_ORDER_MODE=0`).
 - **Cost:** a `NUM_WARPS` × `NUM_WARPS` conflict matrix and one footprint per
   warp per core.
 
@@ -630,7 +631,6 @@ with one core, and on one cluster whenever `bin_cols mod cores` = 1.
 | `VX_CFG_RASTER_QUAD_FIFO_DEPTH` | 32 | block-engine stamp buffer |
 | `VX_CFG_RASTER_MEM_QUEUE_SIZE` | 4 | memory-scheduler queue |
 | `VX_CFG_RASTER_EARLYZ_ENABLE` | `EXT_RASTER and EXT_OM` | early-Z (reads depth through the OM's ocache) |
-| `VX_CFG_FRAG_ORDER_MODE` | 1 | merge: 1 footprint skip, 0 strict launch order, 2 none (test control) |
 | `VX_CFG_EXT_GEOM_ENABLE` | false | geometry front end; its knobs are in the [geometry doc](geometry_pipeline_architecture.md#6-how-is-it-checked-and-configured) |
 
 Sizing: raising `BIN_LOG_SIZE` gives fewer, larger bins (a smaller tile buffer,

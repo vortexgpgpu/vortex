@@ -1888,7 +1888,7 @@ tests:
   - rtlsim
   xlen: [32]
   app: gfx_frag_order
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_FRAG_ORDER_MODE=2
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_DBG_FRAG_ORDER_MODE=2
   args: -S
   flags: --perf=1
   expect_fail: true
@@ -1899,7 +1899,7 @@ tests:
   - rtlsim
   xlen: [32]
   app: gfx_frag_order
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_FRAG_ORDER_MODE=0
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_DBG_FRAG_ORDER_MODE=0
   args: -S
   flags: --perf=1
   expect_fail: true

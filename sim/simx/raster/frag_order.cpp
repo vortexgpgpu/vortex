@@ -65,11 +65,11 @@ FragOrder::Footprint FragOrder::footprint(const WarpStart &start) {
 // shared quad, which lies in both boxes and sets the same signature bit, so a
 // false here proves the warps disjoint.
 bool FragOrder::overlap(const Footprint &a, const Footprint &b) {
-#if VX_CFG_FRAG_ORDER_MODE == 0
+#if defined(VX_DBG_FRAG_ORDER_MODE) && VX_DBG_FRAG_ORDER_MODE == 0
   (void)a;
   (void)b;
-  return true; // strict launch order
-#elif VX_CFG_FRAG_ORDER_MODE == 2
+  return true; // known-bad test control: strict launch order
+#elif defined(VX_DBG_FRAG_ORDER_MODE) && VX_DBG_FRAG_ORDER_MODE == 2
   (void)a;
   (void)b;
   return false; // known-bad test control: no ordering at all

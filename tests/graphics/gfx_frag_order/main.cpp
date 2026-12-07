@@ -15,7 +15,7 @@
 // (the core MPM counter VX_CSR_MPM_FRAG_SKIPS, summed over cores; an rtlsim
 // build needs PERF_ENABLE, i.e. blackbox --perf=1).
 //
-// Known-bad controls (both must FAIL): a build with VX_CFG_FRAG_ORDER_MODE=2
+// Known-bad controls (both must FAIL): a build with VX_DBG_FRAG_ORDER_MODE=2
 // (no ordering) gives wrong words; MODE=0 (strict launch order, never skips)
 // fails -S.
 
