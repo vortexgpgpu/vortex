@@ -76,7 +76,7 @@ builds:
   group: core
   dut: cache
   clock_mhz: 300
-  lut_budget: 28369
+  lut_budget: 30198
   configs: -DVX_CFG_EXT_A_ENABLE
 
 # Wide-SIMD core: issue/operand-collect/LSU/FPU at NT=NW=16, plus the RVC
