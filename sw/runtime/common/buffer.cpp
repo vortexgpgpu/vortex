@@ -189,6 +189,22 @@ extern "C" vx_result_t vx_buffer_create(vx_device_h dev, uint64_t size,
     VX_C_ENTRY_CATCH
 }
 
+extern "C" vx_result_t vx_buffer_import(vx_device_h dev, void *host_ptr,
+                                        uint64_t size, uint32_t flags,
+                                        vx_buffer_h *out) {
+  VX_C_ENTRY_TRY
+  if (!dev || !out || !host_ptr)
+    return VX_ERR_INVALID_VALUE;
+  Buffer *b = nullptr;
+  auto r = Buffer::create(to_device(dev), size, flags | VX_MEM_IMPORT_HOST,
+                          host_ptr, &b);
+  if (r != VX_SUCCESS)
+    return r;
+  *out = to_handle(b);
+  return VX_SUCCESS;
+  VX_C_ENTRY_CATCH
+}
+
 extern "C" vx_result_t vx_buffer_reserve(vx_device_h dev, uint64_t address,
                                          uint64_t size, uint32_t flags,
                                          vx_buffer_h* out) {

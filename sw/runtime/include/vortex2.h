@@ -159,6 +159,8 @@ typedef struct vx_kernel* vx_kernel_h;
 // *out holds the host address, aligned to a 4 KiB page; size is rounded up to
 // whole pages, which must stay mapped until the buffer is released. Backends
 // whose device cannot reach host memory return VX_ERR_NOT_SUPPORTED.
+// Deprecated as a vx_buffer_create flag, use vx_buffer_import(), which takes
+// the host address as an input parameter. The flag path keeps working.
 #define VX_MEM_IMPORT_HOST 0x20
 // A sparse reservation: device virtual addresses with no memory behind them.
 // Every page reads 0 and discards writes until vx_buffer_bind maps memory
@@ -367,6 +369,16 @@ vx_result_t vx_buffer_create  (vx_device_h dev, uint64_t size, uint32_t flags,
 vx_result_t vx_buffer_reserve (vx_device_h dev, uint64_t address,
                                uint64_t size, uint32_t flags,
                                vx_buffer_h* out);
+
+// Create a buffer whose storage is the caller's host memory at host_ptr, so
+// the device reads and writes those bytes in place (VX_MEM_IMPORT_HOST is
+// implied). host_ptr is aligned to a 4 KiB page; size is rounded up to whole
+// pages, which must stay mapped until the buffer is released. flags are the
+// vx_buffer_create access flags. Returns VX_ERR_INVALID_VALUE for a null or
+// unaligned host_ptr or a zero size, and VX_ERR_NOT_SUPPORTED on backends whose
+// device cannot reach host memory.
+vx_result_t vx_buffer_import(vx_device_h dev, void *host_ptr, uint64_t size,
+                             uint32_t flags, vx_buffer_h *out);
 
 // Map the pages [offset, offset + size) of a VX_MEM_SPARSE buffer onto the
 // pages of `mem` from mem_offset, or back to unbound when mem is NULL. Offsets
