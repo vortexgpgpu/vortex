@@ -2782,7 +2782,6 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   shape:
     threads: [16]
-  parity_known_issue: "SimX retires 2 fewer instructions than rtlsim at NT=16 (50939 vs 50941)"
 
 # Core scaling. The same NT=4 pipeline across 2 cores over a shared L2 (a
 # multi-core config needs one). One TEX / RASTER / OM unit serves both cores, so
