@@ -205,7 +205,10 @@ module VX_lsu_scheduler import VX_gpu_pkg::*; #(
     end
 
     // -----------------------------------------------------------------------
-    // VX_mem_scheduler — single instance, shared across clients.
+    // VX_mem_scheduler — single instance, shared across clients. A request
+    // answers once, with all its lanes: the commit port writes a SIMD slice
+    // per beat, and the instruction's dependents wait for its last lane, so a
+    // beat per returning fragment would only spend commit bandwidth.
     // -----------------------------------------------------------------------
     wire                                       lsu_mem_req_valid;
     wire                                       lsu_mem_req_rw;
@@ -238,7 +241,7 @@ module VX_lsu_scheduler import VX_gpu_pkg::*; #(
         .MEM_QUEUE_SIZE (MEM_QUEUE_SIZE),
         .PENDING_SIZE   (PENDING_SIZE),
         .UUID_WIDTH  (UUID_WIDTH),
-        .RSP_PARTIAL (1),
+        .RSP_PARTIAL (0),
         .MEM_OUT_BUF (0),
         .CORE_OUT_BUF(0),
         .LUTRAM      (1)

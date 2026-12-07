@@ -297,17 +297,23 @@ block can also slice a request whose lanes outnumber its channels into
 sequential batches, tagging each with a batch index; the LSU does not use
 that mode.
 
-### 4.5 Partial responses
+### 4.5 Whole responses
 
-The scheduler runs with `RSP_PARTIAL = 1`. Each memory response beat is
-forwarded upstream at once, carrying the lanes it answers, with
+The scheduler runs with `RSP_PARTIAL = 0`. A request whose lanes hit
+different cache banks, or partly miss, returns in several fragments; the
+scheduler keeps each fragment's lanes in its response store and answers once,
+with `sop` and `eop` set, when the slot's remaining-lane mask empties. A
+fragment that completes nothing waits for room in the response buffer like the
+last one.
 
-- `sop` on the first beat of a slot, and
-- `eop` on the beat that leaves the slot's remaining-lane mask empty.
-
-So a request whose lanes hit different cache banks, or partly miss, commits
-its lanes as they arrive. The alternative mode, used by clients that need the
-whole vector at once, buffers the lanes and answers once.
+One answer per request is one commit beat. The commit port writes a whole
+SIMD slice per beat, and the instruction's dependents wait for its last lane,
+so forwarding each fragment (`RSP_PARTIAL = 1`) bought no latency and spent a
+beat per fragment. On a commit-bound kernel those beats were the cycles:
+`sgemm_tcu` fp16, 2 cores x 8 warps x 16 threads, 128^3, spent 44k of its 77k
+commit beats on 14k LSU instructions, and its cycle count followed the fragment count,
+which moved with the issue order by 20 %. The store costs `LSU_PENDING_SIZE`
+words per lane in LUT RAM.
 
 The one hazard is a slot acquired in the same cycle a response for it is
 consumed. Both events write the slot's mask and the retiring update lands
@@ -402,7 +408,7 @@ What each mechanism contributes, in rough order:
 | mechanism | effect |
 |---|---|
 | outstanding pool | up to `LSU_PENDING_SIZE` loads in flight per block, answered in any order |
-| partial responses | a request's lanes commit as they return, not all-or-nothing |
+| whole responses | a request commits once, in one beat, when its last lane returns |
 | store decoupling | stores take no pool slot and do not wait behind loads |
 | coalescing | lanes to one cache word cost one request, freeing channels |
 | per-block independence | `ISSUE_WIDTH` slices issue independently; one stalled on a miss does not block the others |

@@ -728,9 +728,8 @@ void LsuUnit::process_response_step(uint32_t b) {
 
 	auto trace = entry.trace;
 	auto& output = rsp_bufs_.at(b);
-	// Every response fragment retires through its own writeback slot, one
-	// per cycle, so a full response buffer backpressures the whole response
-	// stream, not just the final fragment.
+	// The response ready is the response buffer's room, so a full buffer
+	// holds every fragment, also one that completes nothing.
 	if (output.full())
 		return; // stall
 	DT(3, this->name() << " mem-rsp: " << lsu_rsp);
@@ -853,11 +852,9 @@ void LsuUnit::process_response_step(uint32_t b) {
     }
 #endif
 		output.push(trace, 1);
-	} else {
-		// A non-final fragment still spends a commit-port slot: it drains
-		// as a writeback-less beat that carries no retirement, so a
-		// multi-fragment load holds the commit port for one cycle per
-		// fragment instead of retiring in a single beat.
+	} else if (is_final) {
+		// A request that is not the instruction's last answers in a
+		// writeback-less beat that carries no retirement.
 		auto beat_alloc = core_->trace_pool().allocate(1);
 		auto beat = new (beat_alloc) instr_trace_t(*trace);
 		beat->wb = false;
@@ -872,6 +869,8 @@ void LsuUnit::process_response_step(uint32_t b) {
 #endif
 		output.push(beat, 1);
 	}
+	// A fragment that leaves lanes of its request outstanding takes no beat:
+	// the request answers once, with all its lanes, when its last one returns.
 	pending_loads_ -= lsu_rsp.mask.count();
 	lsu_rsp_in.pop();
 }
