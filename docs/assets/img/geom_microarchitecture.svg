@@ -104,27 +104,27 @@
   <text x="1206" y="205" class="lbl">kept job</text>
 
   <!-- ⑤ assembly -->
-  <rect x="1010" y="400" width="290" height="160" rx="6" class="unit"/>
-  <text x="1022" y="424" class="num">⑤</text>
-  <text x="1048" y="423" class="tb">Record assembly</text>
-  <text x="1022" y="446" class="ts">rast_prim_t: head (14 words)</text>
-  <text x="1022" y="462" class="ts">+ read set (25 words)</text>
-  <text x="1022" y="482" class="ts">rast_vary_t (14 words): bary</text>
-  <text x="1022" y="498" class="ts">planes, VS record ids, viewport</text>
-  <text x="1022" y="514" class="ts">and layer, primitive id</text>
-  <text x="1022" y="540" class="tt">+ bbox</text>
+  <rect x="1040" y="400" width="280" height="160" rx="6" class="unit"/>
+  <text x="1052" y="424" class="num">⑤</text>
+  <text x="1078" y="423" class="tb">Record assembly</text>
+  <text x="1052" y="446" class="ts">rast_prim_t: head (14 words)</text>
+  <text x="1052" y="462" class="ts">+ read set (25 words)</text>
+  <text x="1052" y="482" class="ts">rast_vary_t (14 words): bary</text>
+  <text x="1052" y="498" class="ts">planes, VS record ids, viewport</text>
+  <text x="1052" y="514" class="ts">and layer, primitive id</text>
+  <text x="1052" y="540" class="tt">+ bbox</text>
 
   <!-- ⑥ cull -->
-  <rect x="780" y="400" width="170" height="160" rx="6" class="unit"/>
+  <rect x="780" y="400" width="210" height="160" rx="6" class="unit"/>
   <text x="792" y="424" class="num">⑥</text>
-  <text x="818" y="423" class="tb">Small cull</text>
+  <text x="818" y="423" class="tb">Small-primitive cull</text>
   <text x="792" y="446" class="ts">rect ≤ 4 pixels and</text>
   <text x="792" y="462" class="ts">no sample covered</text>
   <text x="792" y="478" class="ts">⇒ drop (exact)</text>
   <text x="792" y="504" class="tt">≤ 12 cycles</text>
   <text x="792" y="520" class="tt">per record</text>
-  <path d="M 1010 480 L 950 480" class="flow"/>
-  <text x="956" y="470" class="lbl">record</text>
+  <path d="M 1040 480 L 990 480" class="flow"/>
+  <text x="994" y="470" class="lbl">record</text>
 
   <!-- ⑦ writer -->
   <rect x="400" y="400" width="330" height="160" rx="6" class="unit"/>

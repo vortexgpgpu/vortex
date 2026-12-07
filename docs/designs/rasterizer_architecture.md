@@ -44,18 +44,19 @@ Key concepts:
 
 Steps of the architecture diagram, for one bin ([§3](#3-how-does-it-work)):
 
-1. **Bin header fetch** reads the bin's header from the tile buffer.
-2. **Pid stream** reads the bin's primitive list.
-3. **Record fetch and reorder** reads each primitive's head, in list order.
-4. **Edge evaluation** moves the edges to the bin origin and picks a slice.
-5. **Tile engine** descends from the bin to the covered blocks.
-6. **Block engine** tests every sample of the block's quads.
-7. **Early-Z** drops pixels behind committed depth.
-8. **Packing** compacts covered quads into full warps.
-9. **Launch and dispatch** start a one-warp CTA on the owner core.
-10. **Primitive-order merge** orders the shader's export per pixel.
+1. **① Bin header fetch** reads the bin's header from the tile buffer.
+2. **② Pid stream** reads the bin's primitive list.
+3. **③ Record fetch and reorder** reads each primitive's head, in list order.
+4. **④ Edge evaluation** moves the edges to the bin origin and picks a slice.
+5. **⑤ Tile engine** descends from the bin to the covered blocks.
+6. **⑥ Block engine and quad evaluator** tests every sample of the block's quads.
+7. **⑦ Early-Z** drops pixels behind committed depth.
+8. **⑧ Packing** compacts covered quads into full warps.
+9. **⑨ Launch** sends each warp, with its stamps, to the owner core.
+10. **⑩ Dispatch** starts the warp as a one-warp CTA, stamps in its launch registers.
+11. **⑪ Primitive-order merge** orders the shader's export per pixel.
 
-In GEOM mode, steps 1–3 are the geometry front end's: records arrive in
+In GEOM mode the geometry front end replaces steps ①–③: records arrive in
 primitive order, already set up.
 
 ---
@@ -79,7 +80,7 @@ the early-Z gate reset to one sample and off.
 | 0x064 / 0x065 | `RASTER_SCISSOR_X` / `_Y` | draw rectangle `{max[31:16], min[15:0]}`, max exclusive |
 | 0x066 / 0x067 | `RASTER_FRAG_ENTRY_LO/HI` | fragment-shader entry (the launch's `entry`) |
 | 0x068 / 0x069 | `RASTER_FRAG_PARAM_LO/HI` | fragment-shader argument pointer (the launch's `param`) |
-| 0x06A | `RASTER_SAMPLES` | 1, or 4 at the standard positions ([§3.6](#36-block-engine-and-quad-evaluator)); others reserved |
+| 0x06A | `RASTER_SAMPLES` | 1, or 4 at the standard positions ([§3.6](#3-how-does-it-work)); others reserved |
 | 0x0B0 / 0x0B1 | `GEOM_ARG_LO/HI` | non-zero at the kick: records come from GEOM, not TBUF/PBUF ([geometry §2](geometry_pipeline_architecture.md#2-how-do-you-use-it)) |
 
 Snooped from the same bus: `KMU_STARTUP_ADDR0/1` (the `__vx_cta_entry` PC a
@@ -135,7 +136,7 @@ planes hold per-primitive values.
   primitive with no register table. The walk intersects it with the
   `RASTER_SCISSOR` rectangle.
 - A pixel is inside when `E_k(x, y) = A_k·x + B_k·y + C_k` ≥ 0 for k = 0..2,
-  with the top-left rule on ties ([§3.6](#36-block-engine-and-quad-evaluator)).
+  with the top-left rule on ties ([§3.6](#3-how-does-it-work)).
 - Native varying planes are perspective-premultiplied (`a·(1/w)`) and `rhw`
   holds the max-normalized 1/w plane; `gl_FragCoord.w` = `interp(rhw) /
   rhw_scale`. The `rast_attribs_t` comment in `vx_gfx_abi.h` gives the
@@ -180,7 +181,7 @@ Two dense blocks, back to back (figure above). The header grid is first:
 - **An empty bin** (`pids_count = 0`) is skipped in one step, with no pid fetch:
   the buffers persist across draws, so a fetch would return a stale pid.
 - **Per-bin pid order is submission order.** The sort is stable, which is what
-  orders same-pixel blending ([§3.10](#310-primitive-order-merge)).
+  orders same-pixel blending ([§3.11](#3-how-does-it-work)).
 
 ### 2.6 Producers
 
@@ -202,7 +203,7 @@ Every producer bins at `VX_CFG_RASTER_BIN_LOG_SIZE`; the engine scales
   | `BSCATTER` | stable scatter of pids into `sorted_pids` | bin-striped blocks |
 
   Binning is conservative (bbox overlap); the tile engine rejects the extra
-  bins at one evaluation each ([§3.5](#35-tile-engine)).
+  bins at one evaluation each ([§3.5](#3-how-does-it-work)).
 - **GEOM** builds no tile buffer: it hands records to step 4 directly
   ([geometry doc](geometry_pipeline_architecture.md)).
 - **Host oracle** `graphics::Binning()`
@@ -237,7 +238,7 @@ macros in [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h).
   loads only the read set ([§2.3](#23-primitive-record-rast_prim_t)) and its
   `rast_vary_t`.
 - **Export order:** the shader brackets its export with `vx_frag_order_wait()`
-  and `vx_frag_order_release()` ([§3.10](#310-primitive-order-merge)).
+  and `vx_frag_order_release()` ([§3.11](#3-how-does-it-work)).
 
 ---
 
@@ -256,7 +257,7 @@ attached; the shader has its pixel at its first instruction and never fetches
 it. This is the mainstream GPU shape: pixel waves carry their payload. A
 shader-issued fetch would need a raster instruction and polling.
 
-### 3.1 Bin header fetch
+### 3.1 ① Bin header fetch
 
 [`VX_raster_mem`](../../hw/rtl/raster/VX_raster_mem.sv), state `TILE`. Engine i
 starts at header i and strides by N headers. It walks
@@ -266,14 +267,14 @@ bin goes to the next header (or idle). Requests go through a
 `VX_mem_scheduler` into the cluster's **rcache** (raster cache) via a
 `VX_lsu_adapter`.
 
-### 3.2 Pid stream
+### 3.2 ② Pid stream
 
 State `PRIM`: the bin's pids, one word per request, pipelined. Each pid takes a
 sequence number. A credit counter caps pids in flight at `QUEUE_SIZE − 1`
 (`QUEUE_SIZE` = `VX_CFG_RASTER_MEM_FIFO_DEPTH` = 8), so every returning record
 finds a slot.
 
-### 3.3 Record fetch and reorder
+### 3.3 ③ Record fetch and reorder
 
 Each returned pid enters a pipelined multiplier (`pid × PBUF_STRIDE`); the
 product addresses one 11-word request (14 with early-Z). The pid and sequence
@@ -283,7 +284,7 @@ rectangle, edges[, depth plane], pid}` into slot `seq` of an 8-entry
 rcache hit can overtake an earlier miss, so this keeps the output in the bin's
 pid order. After the bin's last response the FSM returns to `TILE`.
 
-### 3.4 Edge evaluation and slice selection
+### 3.4 ④ Edge evaluation
 
 [`VX_raster_edge`](../../hw/rtl/raster/VX_raster_edge.sv) evaluates the three
 edges at the bin origin on an `LATENCY_IMUL` multiplier pipeline and replaces
@@ -295,7 +296,7 @@ evaluation plus a shift. A `VX_stream_switch` sends the record to slice
 `(bx + by) mod NUM_SLICES`. Every primitive of a bin goes to one slice, so a
 pixel's fragments stay in primitive order at any slice count.
 
-### 3.5 Tile engine
+### 3.5 ⑤ Tile engine
 
 [`VX_raster_te`](../../hw/rtl/raster/VX_raster_te.sv), the first stage of a
 [`VX_raster_slice`](../../hw/rtl/raster/VX_raster_slice.sv), walks a 4-ary
@@ -311,7 +312,7 @@ subdivision from the bin down to blocks.
 - Each FIFO holds `4^(BIN_LOG_SIZE − BLOCK_LOG_SIZE)` = 1,024 entries at the
   defaults: the area cost of coarse bins.
 
-### 3.6 Block engine and quad evaluator
+### 3.6 ⑥ Block engine and quad evaluator
 
 [`VX_raster_be`](../../hw/rtl/raster/VX_raster_be.sv) splits a block into its
 `(2^(BLOCK_LOG_SIZE−1))²` = 4 quads and
@@ -336,7 +337,7 @@ of them in parallel against the three edges and the rectangle.
 | `mask` | 4 × 4 | per-pixel sample coverage |
 | `pid` | 16 | primitive index |
 
-### 3.7 Early-Z
+### 3.7 ⑦ Early-Z
 
 [`VX_raster_earlyz`](../../hw/rtl/raster/VX_raster_earlyz.sv), per slice, when
 `OM_EARLYZ_SAFE` is set: evaluates each covered pixel's plane depth
@@ -351,7 +352,7 @@ Slice outputs merge round-robin
 ([`VX_raster_bus_arb`](../../hw/rtl/raster/VX_raster_bus_arb.sv)) into one stamp
 stream per engine.
 
-### 3.8 Packing
+### 3.8 ⑧ Packing
 
 [`VX_raster_packer`](../../hw/rtl/raster/VX_raster_packer.sv) compacts waves
 into full warps of `NUM_THREADS / 4` quads. A quad takes 4 lanes even when
@@ -367,7 +368,7 @@ and after 32 idle cycles (the stamp stream has no end-of-frame token).
 i.e. `(bx + by) mod NUM_CORES` within the cluster. A pixel always lands on one
 core; a wave comes from one block, so one owner, and a warp never mixes owners.
 
-### 3.9 Launch and dispatch
+### 3.9 ⑨ Launch
 
 [`VX_raster_launch`](../../hw/rtl/raster/VX_raster_launch.sv) turns a packed
 warp into one launch on the KMU launch bus, merged with compute launches by
@@ -383,6 +384,8 @@ warp into one launch on the KMU launch bus, merged with compute launches by
 `valid` holds from header to payload, so the arbiters keep the two together.
 The builder launches at most one warp every 3 cycles.
 
+### 3.10 ⑩ Dispatch
+
 [`VX_cta_dispatch`](../../hw/rtl/core/VX_cta_dispatch.sv) admits the header like
 any CTA. A header with a lane payload waits for the payload beat, whose words
 replace the computed thread indices in the warp's lane records. The record is
@@ -390,7 +393,7 @@ in the warp's launch-register RAM before the warp starts, so its stamp is
 readable at the first instruction with no memory traffic; the `FRAG_*` CSRs
 gather a quad's four slices. A core takes at most one launch every 3 cycles.
 
-### 3.10 Primitive-order merge
+### 3.11 ⑪ Primitive-order merge
 
 Fragment warps of one core may run out of order; their output merge must not,
 where they share a pixel. [`VX_frag_order`](../../hw/rtl/core/VX_frag_order.sv)
@@ -413,7 +416,7 @@ has released.
 
 The full order chain: per-bin pid order (§2.5) → in-order fetch (§3.3) → one
 slice per bin (§3.4) → packer flushes (§3.8) → one owner core per pixel, in-order
-launch (§3.9) → this merge → the OM's same-pixel interlock.
+launch (§3.9, §3.10) → this merge → the OM's same-pixel interlock.
 
 ---
 
@@ -428,7 +431,7 @@ launch (§3.9) → this merge → the OM's same-pixel interlock.
 | tile engine (§3.5) | one square per cycle per slice; a fully covered bin is 1,365 squares for 1,024 blocks |
 | block engine (§3.6) | one block (4 quads, 16 pixels) per cycle per slice |
 | packer (§3.8) | one wave slot per cycle, covered or not: a block costs `NUM_THREADS` cycles |
-| launch (§3.9) | one warp (`NUM_THREADS / 4` quads) per 3 cycles; one launch per 3 cycles per core |
+| launch, dispatch (§3.9, §3.10) | one warp (`NUM_THREADS / 4` quads) per 3 cycles; one launch per 3 cycles per core |
 
 So an engine emits at most min(4 / `NUM_THREADS`, `NUM_THREADS` / 12) quads per
 cycle: 1 quad per 3 cycles at NT = 4, 0.5 at NT = 8, 0.25 at NT = 16, whatever

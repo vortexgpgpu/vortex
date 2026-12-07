@@ -47,8 +47,7 @@
   <text x="46" y="316" class="tt">descriptor address (TEX_DESC)</text>
 
   <rect x="34" y="384" width="240" height="126" rx="6" class="core"/>
-  <text x="46" y="410" class="num">⑧</text>
-  <text x="70" y="409" class="tb">Write back</text>
+  <text x="46" y="409" class="tb">Retire at the core</text>
   <text x="46" y="432" class="ts">tag → parked header + texel</text>
   <text x="46" y="450" class="ts">→ result_if → scoreboard → rd</text>
   <text x="46" y="474" class="tt">responses may return out of</text>

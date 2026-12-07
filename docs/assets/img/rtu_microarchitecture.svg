@@ -107,7 +107,7 @@
   <!-- ② staging -->
   <rect x="676" y="150" width="224" height="110" rx="6" class="box"/>
   <text x="686" y="174" class="num">②</text>
-  <text x="712" y="173" class="tb">Staging RAM</text>
+  <text x="712" y="173" class="tb">Staging</text>
   <text x="688" y="196" class="ts">1 entry per {core, handle}</text>
   <text x="688" y="214" class="ts">16 rows: 8 ray + PL config</text>
   <text x="688" y="232" class="ts">arm and beats in any order</text>
@@ -119,7 +119,7 @@
   <!-- ③ slot pool -->
   <rect x="676" y="300" width="224" height="124" rx="6" class="box"/>
   <text x="686" y="324" class="num">③</text>
-  <text x="712" y="323" class="tb">Slot pool + fill</text>
+  <text x="712" y="323" class="tb">Slot pool and fill engine</text>
   <text x="688" y="346" class="ts">P slots/core × NUM_LANES ctx</text>
   <text x="688" y="364" class="ts">claim if min(D,P) − k free</text>
   <text x="688" y="382" class="ts">lazy eviction → spill record</text>
@@ -132,7 +132,7 @@
   <!-- ④ scheduler -->
   <rect x="948" y="150" width="272" height="274" rx="6" class="box"/>
   <text x="958" y="174" class="num">④</text>
-  <text x="984" y="173" class="tb">VX_rtu_scheduler</text>
+  <text x="984" y="173" class="tb">Context-pool scheduler</text>
   <text x="960" y="196" class="ts">context store: one RAM row per ctx</text>
   <text x="960" y="216" class="ts">SELECT → ALIGN → EXEC</text>
   <text x="960" y="234" class="ts">↻ one walk step per cycle</text>

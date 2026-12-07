@@ -74,8 +74,7 @@
   <text x="352" y="546" class="tt">texel returns in rd, scoreboarded</text>
 
   <rect x="24" y="438" width="250" height="104" rx="6" class="unit"/>
-  <text x="36" y="464" class="num">⑤</text>
-  <text x="60" y="463" class="tb">TEX</text>
+  <text x="36" y="463" class="tb">TEX</text>
   <text x="36" y="486" class="ts">socket sampler: wrap, fetch,</text>
   <text x="36" y="504" class="ts">decode, filter</text>
   <text x="36" y="526" class="tt">texture sampler doc</text>

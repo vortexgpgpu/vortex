@@ -103,7 +103,7 @@
 
   <rect x="660" y="494" width="398" height="62" rx="6" class="unit"/>
   <text x="670" y="518" class="num">⑥</text>
-  <text x="696" y="518" class="tb">Command processor</text>
+  <text x="696" y="518" class="tb">Submit — command processor</text>
   <text x="672" y="540" class="ts">runs the batch in order, draining each launch</text>
 
   <rect x="660" y="580" width="398" height="62" rx="6" class="core"/>
@@ -116,7 +116,7 @@
 
   <rect x="660" y="746" width="398" height="114" rx="6" class="core"/>
   <text x="670" y="770" class="num">⑦</text>
-  <text x="696" y="770" class="tb">Fragment wrapper (one warp)</text>
+  <text x="696" y="770" class="tb">Fragment stage — one warp</text>
   <text x="672" y="792" class="ts">FRAG_POS / PID / MASK → interpolate → fs_main</text>
   <text x="672" y="810" class="ts">vx_tex (or gfx_tex_sample_sw)</text>
   <text x="672" y="828" class="ts">vx_frag_order bracket; vx_om_export per</text>

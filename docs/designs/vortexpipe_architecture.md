@@ -347,7 +347,7 @@ the pass's planes are written back when the pass ends. llvmpipe runs
 asynchronously, so any call that hands it work sets `lp_pending`, and the next
 device operation first waits for llvmpipe (`vp_cpu_sync`).
 
-### 3.9 A dispatch
+### A dispatch (not in the figure)
 
 A `vkCmdDispatch` takes the same steps without ④, ⑤ and ⑦. `vp_launch_grid`
 checks eligibility (one CTA per workgroup, no open host-counted query, a

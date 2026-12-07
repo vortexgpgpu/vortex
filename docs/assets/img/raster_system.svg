@@ -69,11 +69,11 @@
   <rect x="370" y="190" width="420" height="200" rx="6" class="unit"/>
   <text x="382" y="212" class="tb">Raster engine ×N (cluster-shared)</text>
   <text x="382" y="232" class="ts">N = NUM_CLUSTERS × NUM_RASTER_CORES</text>
-  <text x="382" y="254" class="ts">①–③ fetch its bins' records (or GEOM)</text>
-  <text x="382" y="272" class="ts">④–⑥ walk bin → block → quad coverage</text>
-  <text x="382" y="290" class="ts">⑦ early-Z against committed depth</text>
-  <text x="382" y="308" class="ts">⑧ pack covered quads into warps</text>
-  <text x="382" y="326" class="ts">⑨ launch each warp on its owner core</text>
+  <text x="382" y="254" class="ts">fetch its bins' records (or take them from GEOM)</text>
+  <text x="382" y="272" class="ts">walk coverage: bin → block → quad</text>
+  <text x="382" y="290" class="ts">early-Z against committed depth</text>
+  <text x="382" y="308" class="ts">pack covered quads into warps</text>
+  <text x="382" y="326" class="ts">launch each warp on its owner core</text>
   <text x="382" y="352" class="tt">busy from the kick until drained</text>
   <text x="382" y="370" class="tt">→ cluster gfx_busy → device busy</text>
   <path d="M 520 148 L 520 190" class="flow"/>
@@ -109,7 +109,7 @@
   <text x="888" y="222" class="t">Fragment shader warp</text>
   <text x="888" y="242" class="ts">reads its pixel, pid and samples from FRAG_* CSRs</text>
   <text x="888" y="258" class="ts">loads its records by pid; samples through TEX</text>
-  <text x="888" y="274" class="ts">⑩ vx_frag_order_wait / release around the export</text>
+  <text x="888" y="274" class="ts">vx_frag_order_wait / release around the export</text>
   <text x="888" y="300" class="tt">helper lanes run for derivatives, never export</text>
   <rect x="876" y="346" width="210" height="70" rx="6" class="box"/>
   <text x="888" y="368" class="t">TEX</text>
