@@ -196,6 +196,8 @@ jobs:
         run: bash ci/check_pipeline_isolation.sh
       - name: The configuration reference matches VX_config.toml
         run: python3 ci/gen_config_doc.py --check
+      - name: The checked-in geometry setup engine matches its generator
+        run: bash ci/check_geom_setup_gen.sh
 
   # ---------------------------------------------------------------------------
   # style — the mechanical style rules (docs/guidelines/verilog/style.md,
