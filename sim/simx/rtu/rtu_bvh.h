@@ -37,9 +37,10 @@
 #ifndef _VX_RTU_BVH_H_
 #define _VX_RTU_BVH_H_
 
-#include <cstddef>   // offsetof (layout guards)
+#include <VX_config.h> // VX_CFG_RTU_BVH_WIDTH — the generator is its only source
+#include <cstddef>     // offsetof (layout guards)
 #include <cstdint>
-#include <VX_config.h>   // VX_CFG_RTU_BVH_WIDTH — the generator is its only source
+#include <rtu_cfg.h> // shared host/device scene format constants
 
 namespace vortex { namespace rtu {
 
@@ -252,30 +253,23 @@ static_assert(sizeof(VxBvhTri) == 40,
 constexpr uint32_t kVxBvhTriStride = 40;
 
 // ---------------------------------------------------------------------
-// 64-byte instance. Same layout as the flat-list TLAS instance, with
-// an absolute BLAS root pointer in `blas_root_byte_offset` (offset
-// from the SCENE root, not from a private BLAS base — gives us a
-// single base address for the whole TLAS+BLAS bundle).
+// 64-byte instance. Same prefix as the flat-list TLAS instance, but the
+// BLAS is named by device address (rtu_cfg.h): a scene of its own, header at
+// the address, root at RTU_BVH_BLAS_ROOT_OFF.
 //
 //   floats 0..11           : 48 B world→object affine (3x4, row-major),
 //                            the inverse of the instance transform
-//   uint32 blas_root_off   : 4 B byte offset to this instance's BLAS
-//                            root node from the scene-buffer base
+//   uint32 blas_addr_lo    : 4 B BLAS address bits 31..0
 //   uint32 custom_id       : 4 B VK_INSTANCE_CUSTOM_INDEX_KHR
 //   uint32 instance_id     : 4 B HW-assigned instance ID
-//   uint32 cull_mask       : 4 B Vulkan instanceCustomIndexAndMask
-//                            low byte (high 24 bits reserved). Walker
-//                            skips this instance if
-//                            (cull_mask & ray.cull_mask) == 0; a 0
-//                            value means "match nothing" per
-//                            VK_KHR_acceleration_structure spec, so
-//                            scene generators must explicitly set
-//                            0xff (the lavapipe / lvp_nir default)
-//                            when culling is not in use.
+//   uint32 cull_mask       : 4 B instance mask in the low byte (the walker
+//                            skips the instance if (cull_mask & ray.cull_mask)
+//                            == 0, so 0 matches nothing), instance flags in
+//                            bits 15..8, BLAS address bits 47..32 in 31..16
 // ---------------------------------------------------------------------
 struct VxBvhInstance {
   float    xform[12];
-  uint32_t blas_root_byte_offset;
+  uint32_t blas_addr_lo;
   uint32_t custom_id;
   uint32_t instance_id;
   uint32_t cull_mask;
@@ -283,23 +277,32 @@ struct VxBvhInstance {
 static_assert(sizeof(VxBvhInstance) == 64,
               "BVH instance must match flat-list 64 B stride");
 
+// The record carries 48 bits; the device address is VX_CFG_MEM_ADDR_WIDTH
+// wide (32 on RV32), and the RTL keeps that many, so bits above it are ignored here too.
+inline uint64_t blas_address(const VxBvhInstance &inst) {
+  const uint64_t addr = uint64_t(inst.blas_addr_lo) | (uint64_t(inst.cull_mask >> RTU_INST_BLAS_HI_SHIFT) << 32);
+  return (VX_CFG_MEM_ADDR_WIDTH >= 64) ? addr
+                                       : (addr & ((uint64_t(1) << VX_CFG_MEM_ADDR_WIDTH) - 1));
+}
+
 // Layout guard: pin the BVH instance field offsets so this struct cannot
 // silently drift from the raw byte offsets the flat-list TLAS walker uses
 // (rtu_types.h kRtuInstance*Off). The two 64 B layouts share the prefix
-// [0..56) — xform, blas-offset@48, custom-id@52 — but INTENTIONALLY diverge in
+// [0..56) — xform, blas word@48, custom-id@52 — but INTENTIONALLY diverge in
 // the tail: the flat layout puts cull_mask@56 (no instance_id field), while the
-// BVH layout carries instance_id@56 + cull_mask@60. The flat<->BVH cross-check
+// BVH layout carries instance_id@56 + cull_mask@60. The flat word@48 is a
+// scene offset, the BVH one an address. The flat<->BVH cross-check
 // that binds these two lives in rtu_types.h, where both the flat constants and
 // this struct are in scope. Named offsets below are re-used there so the two
 // headers agree by construction.
-constexpr uint32_t kVxBvhInstanceBlasOff  = offsetof(VxBvhInstance, blas_root_byte_offset);
+constexpr uint32_t kVxBvhInstanceBlasOff = offsetof(VxBvhInstance, blas_addr_lo);
 constexpr uint32_t kVxBvhInstanceCustomOff = offsetof(VxBvhInstance, custom_id);
 constexpr uint32_t kVxBvhInstanceIdOff     = offsetof(VxBvhInstance, instance_id);
 constexpr uint32_t kVxBvhInstanceCullOff   = offsetof(VxBvhInstance, cull_mask);
-static_assert(kVxBvhInstanceBlasOff  == 48, "BVH instance blas-offset drifted");
-static_assert(kVxBvhInstanceCustomOff == 52, "BVH instance custom-id drifted");
-static_assert(kVxBvhInstanceIdOff     == 56, "BVH instance instance-id drifted");
-static_assert(kVxBvhInstanceCullOff   == 60, "BVH instance cull-mask drifted");
+static_assert(kVxBvhInstanceBlasOff == RTU_BVH_INSTANCE_BLAS_OFF, "BVH instance blas word drifted");
+static_assert(kVxBvhInstanceCustomOff == RTU_BVH_INSTANCE_CUSTOM_OFF, "BVH instance custom-id drifted");
+static_assert(kVxBvhInstanceIdOff == RTU_BVH_INSTANCE_ID_OFF, "BVH instance instance-id drifted");
+static_assert(kVxBvhInstanceCullOff == RTU_BVH_INSTANCE_CULL_OFF, "BVH instance cull-mask drifted");
 
 constexpr uint32_t kVxBvhInstanceStride = 64;
 

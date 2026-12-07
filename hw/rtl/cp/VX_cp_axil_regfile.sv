@@ -19,6 +19,7 @@
 //                            [26]SUPPORTS_QMD | [28]SUPPORTS_INDIRECT
 //                            [29]DMA_LLC_CLIENT
 //     0x00C GPU_DEV_CAPS_EXT RO  device-config caps extension: [7:0]SOCKET_SIZE
+//                            [11:8]RTU_TRACE_DEPTH (0 without an RTU)
 //     0x010 CP_CYCLE_LO RO   free-running cycle counter low 32 bits
 //     0x014 CP_CYCLE_HI RO   high 32 bits
 //     0x018 GPU_DEV_CAPS_LO RO  device-config caps, low 32 bits
@@ -144,6 +145,13 @@ module VX_cp_axil_regfile
   `STATIC_ASSERT((`VX_CFG_LMEM_SIZE % 4096) == 0 && (`VX_CFG_LMEM_SIZE / 4096) < 256,
                  ("GPU_DEV_CAPS carries LMEM_SIZE in 4 KB units: %0d does not fit", `VX_CFG_LMEM_SIZE))
 
+`ifdef VX_CFG_EXT_RTU_ENABLE
+  localparam int GPU_RTU_TRACE_DEPTH = `VX_CFG_RTU_TRACE_DEPTH;
+`else
+  localparam int GPU_RTU_TRACE_DEPTH = 0;
+`endif
+  `STATIC_ASSERT((GPU_RTU_TRACE_DEPTH < 16), ("GPU_DEV_CAPS_EXT holds the trace depth in 4 bits"))
+
   wire [63:0] gpu_dev_caps = {
     7'(`VX_CFG_NUM_CLUSTERS),
     8'(GPU_CLUSTER_SIZE),
@@ -161,7 +169,8 @@ module VX_cp_axil_regfile
   };
 
   wire [31:0] gpu_dev_caps_ext = {
-    24'd0,
+    20'd0,
+    4'(GPU_RTU_TRACE_DEPTH),
     8'(`VX_CFG_SOCKET_SIZE)
   };
 

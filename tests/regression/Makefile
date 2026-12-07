@@ -17,9 +17,9 @@ TESTS := \
     sgemm2_dxa_mcast sgemm_tcu_wg_dxa_mcast                           \
     dxa_copy dxa_copy_mcast dxa_kmajor_check dxa_lane                 \
     async_barrier async_gbarrier gbar_phase bar_slot_phase bar_vis packld wgather wsync quad_lod \
-    occupancy multikernel reopen module_reload module_reloc single_cta            \
+    occupancy multikernel indirect reopen module_reload module_reloc single_cta \
     flush_coherence lazy_fetch sector_merge raw_order cache_ways chase \
-    vm_test vm_fault vm_stress trap_illegal cp_host_alias wb_drain
+    vm_test vm_fault vm_stress vm_sparse trap_illegal cp_host_alias wb_drain
 
 # --- common exclude list ---------------------------------------------
 EXCLUDE :=

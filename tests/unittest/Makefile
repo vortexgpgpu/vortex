@@ -1,7 +1,7 @@
 ROOT_DIR := $(realpath ../..)
 include $(ROOT_DIR)/config.mk
 
-PROJECTS := vx_malloc fpcvt fp8_cvt linked_list dram_sim dram_bank_model dxa_ooo rvc_decompress gfx_binsort gfx_tex_sw gfx_rast_sw gfx_msaa gfx_om_mrt cp_launch
+PROJECTS := vx_malloc fpcvt fp8_cvt linked_list dram_sim dram_bank_model dxa_ooo rvc_decompress gfx_binsort gfx_tex_sw gfx_rast_sw gfx_msaa gfx_om_mrt cp_launch om_srgb_rom gfx_depth_plane cp_model gfx_tex_fmt
 
 all:
 	$(foreach p,$(PROJECTS),$(MAKE) -C $(p) &&) true

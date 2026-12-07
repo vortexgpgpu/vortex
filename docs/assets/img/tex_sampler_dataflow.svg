@@ -17,11 +17,11 @@
   </style>
 
   <rect x="0" y="0" width="1320" height="420" fill="#ffffff"/>
-  <text x="20" y="30" class="t" font-size="17">Sampling dataflow — one lane, per cycle-slice</text>
+  <text x="20" y="30" class="t" font-size="17">Sampling dataflow — one lane of the 8-bit path (narrow formats)</text>
 
   <!-- per-level group -->
   <rect x="12" y="46" width="1000" height="264" rx="6" class="grp"/>
-  <text x="24" y="304" class="tt">per mip level — ×2 under mip-linear (taps level-major; level 1 fetched only on a mip blend)</text>
+  <text x="24" y="304" class="tt">one pass = one level — a mip-linear sample is two passes sharing a pair id (the upper level only for lanes with a level fraction)</text>
 
   <!-- taps -->
   <rect x="24" y="80" width="150" height="40" rx="6" class="tex"/>
@@ -32,14 +32,14 @@
   <text x="36" y="215" class="mono">tap2 (u_lo, v_hi)</text>
   <rect x="24" y="240" width="150" height="40" rx="6" class="tex"/>
   <text x="36" y="265" class="mono">tap3 (u_hi, v_hi)</text>
-  <text x="24" y="72" class="ts">4 texels from tcache</text>
+  <text x="24" y="72" class="ts">4 tap words (tcache / decoder)</text>
 
   <!-- format -->
   <rect x="220" y="140" width="130" height="90" rx="6" class="op"/>
-  <text x="232" y="164" class="t">format</text>
-  <text x="232" y="184" class="ts">7 formats →</text>
+  <text x="232" y="164" class="t">decode</text>
+  <text x="232" y="184" class="ts">texel →</text>
   <text x="232" y="200" class="ts">A8R8G8B8</text>
-  <text x="232" y="218" class="tt">bit replication</text>
+  <text x="232" y="218" class="tt">TEX_FMT: at tcache</text>
   <path d="M 174 100 L 197 100 L 197 165 L 220 165"  class="flow"/>
   <path d="M 174 150 L 197 150 L 197 180 L 220 180" class="flow"/>
   <path d="M 174 210 L 197 210 L 197 195 L 220 195" class="flow"/>
@@ -47,10 +47,10 @@
 
   <!-- border select -->
   <rect x="386" y="140" width="150" height="90" rx="6" class="op"/>
-  <text x="398" y="164" class="t">border select</text>
-  <text x="398" y="184" class="ts">tap flagged out of</text>
-  <text x="398" y="200" class="ts">[0,1) → TEX_BORDER</text>
-  <text x="398" y="218" class="tt">per tap, per level</text>
+  <text x="398" y="164" class="t">select (stage A+)</text>
+  <text x="398" y="184" class="ts">border tap → BORDER</text>
+  <text x="398" y="200" class="ts">cmp · gather · min/max</text>
+  <text x="398" y="218" class="tt">(0-weight bypass)</text>
   <path d="M 350 185 L 386 185" class="flow"/>
 
   <!-- u lerps -->
@@ -75,22 +75,22 @@
 
   <!-- level lerp -->
   <rect x="1060" y="140" width="180" height="90" rx="6" class="op"/>
-  <text x="1072" y="164" class="t">level lerp</text>
-  <text x="1072" y="184" class="ts">lerp(level0, level1,</text>
-  <text x="1072" y="200" class="ts">lod_frac) — ÷256</text>
-  <text x="1072" y="218" class="tt">3 cycles, ×4 channels</text>
+  <text x="1072" y="164" class="t">level stage</text>
+  <text x="1072" y="184" class="ts">2nd pass: lerp(held,</text>
+  <text x="1072" y="200" class="ts">this, lod_frac) ÷256</text>
+  <text x="1072" y="218" class="tt">1st pass → hold RAM</text>
   <path d="M 980 175 L 1020 175 L 1020 165 L 1060 165" class="flow"/>
   <path d="M 1012 310 L 1030 310 L 1030 205 L 1060 205" class="flow"/>
-  <text x="1024" y="242" class="ts" transform="rotate(-90 1034 242)">level 1</text>
+  <text x="1046" y="296" class="ts" style="font-size:11px">held</text>
 
   <!-- out -->
   <rect x="1256" y="155" width="52" height="60" rx="6" class="out"/>
-  <text x="1264" y="180" class="t">texel</text>
+  <text x="1260" y="180" class="t">texel</text>
   <text x="1264" y="198" class="ts">→ rd</text>
   <path d="M 1240 185 L 1256 185" class="flow"/>
 
   <!-- notes -->
-  <text x="20" y="352" class="ts">frac_u / frac_v = low 8 sub-texel bits of the scaled coordinate (TEX_BLEND_FRAC), per level; lod_frac = low 8 bits of the lod operand under mip-linear, else 0.</text>
-  <text x="20" y="372" class="ts">tap lerp(a, b, f) = (s + (s ≫ 8)) ≫ 8 with s = a·(255−f) + b·f + 0x80 (exact ÷255 rounding), per 8-bit channel; the level lerp weighs by f/256, truncating —</text>
-  <text x="20" y="390" class="ts">the form the software sampler blends levels in. Point sampling rides the same path with f = 0; a single-level sample passes level 0 through the level lerp.</text>
+  <text x="20" y="352" class="ts">frac_u / frac_v = low 8 sub-texel bits of the scaled coordinate (TEX_BLEND_FRAC); lod_frac = low 8 bits of the lod operand under mip-linear, else 0.</text>
+  <text x="20" y="372" class="ts">tap lerp(a, b, f) = (a·(256−f) + b·f + 0x80) ≫ 8 (weight f/256, rounded), per 8-bit channel, 3 registers; the level lerp drops the 0x80 (truncates) —</text>
+  <text x="20" y="390" class="ts">the form the software sampler blends levels in. Point sampling rides the same path with f = 0. Wide (half-float) formats take VX_tex_wide instead.</text>
 </svg>

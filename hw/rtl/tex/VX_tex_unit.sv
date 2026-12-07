@@ -40,6 +40,17 @@ module VX_tex_unit import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     VX_execute_if.slave     execute_if,
     VX_result_if.master     result_if,
 
+`ifdef EXT_TEX_DESC_ENABLE
+    // the requesting warp's VX_CSR_TEX_DESC (read at execute_if's wid)
+    input wire [31:0]       tex_desc,
+`ifdef VX_DBG_TEX_DESC_LATE_LATCH
+    // known-bad control: the handle is read at the request buffer's output,
+    // for its wid, every cycle the request waits there -- not latched at fire
+    output wire [NW_WIDTH-1:0] late_wid,
+    input wire [31:0]       tex_desc_late,
+`endif
+`endif
+
     // Cluster-side texture bus (master)
     VX_tex_bus_if.master    tex_bus_if
 );
@@ -52,13 +63,15 @@ module VX_tex_unit import VX_gpu_pkg::*, VX_tex_pkg::*; #(
 
     // ── coords + lod (all from registers) ─────────────────────────────────
     wire [1:0][NUM_LANES-1:0][31:0]        sfu_exe_coords;
-    wire [NUM_LANES-1:0][TEX_LODF_BITS-1:0] sfu_exe_lod;
+    wire [NUM_LANES-1:0][TEX_ARG_BITS-1:0] sfu_exe_lod;
+    // vx_tex_cmp's f32 reference rides in the lod operand, whole.
+    `STATIC_ASSERT(TEX_ARG_BITS == 32, ("the lod operand must carry a 32-bit reference"))
     wire [TEX_STAGE_BITS-1:0]              sfu_exe_stage;
     assign sfu_exe_stage = execute_if.data.op_args.tex.stage;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_sfu_exe_coords
         assign sfu_exe_coords[0][i] = execute_if.data.rs1_data[i][31:0];              // u
         assign sfu_exe_coords[1][i] = execute_if.data.rs2_data[i][31:0];              // v
-        assign sfu_exe_lod[i]       = execute_if.data.rs3_data[i][0 +: TEX_LODF_BITS]; // lod
+        assign sfu_exe_lod[i]       = execute_if.data.rs3_data[i][0 +: TEX_ARG_BITS]; // lod operand, or vx_tex_cmp's reference
     end
 
     // ── tag-store echo (round-trips the header past the texel round-trip) ──
@@ -120,8 +133,29 @@ module VX_tex_unit import VX_gpu_pkg::*, VX_tex_pkg::*; #(
 
     wire [TEX_REQ_TAG_WIDTH-1:0] req_tag = {execute_if.data.header.uuid, mdata_waddr};
 
+    // descriptor mode: the handle is the warp's VX_CSR_TEX_DESC in the cycle the
+    // request fires, after its own trip's csrw and before the next one's
+`ifdef EXT_TEX_DESC_ENABLE
+    localparam DESC_W = 1 + 32;
+    wire exe_desc = execute_if.data.op_args.tex.desc;
+    wire [DESC_W-1:0] desc_in = {exe_desc, exe_desc ? tex_desc : 32'd0};
+`ifdef VX_DBG_TEX_DESC_LATE_LATCH
+    localparam LATE_W = NW_WIDTH;
+    wire [31:0] sbuf_handle;
+    wire sbuf_desc;
+    assign tex_bus_if.req_data.desc   = sbuf_desc;
+    assign tex_bus_if.req_data.handle = sbuf_desc ? tex_desc_late : 32'd0;
+    `UNUSED_VAR (sbuf_handle)
+`else
+    localparam LATE_W = 0;
+`endif
+`else
+    localparam DESC_W = 0;
+    localparam LATE_W = 0;
+`endif
+
     VX_elastic_buffer #(
-        .DATAW   (NUM_LANES * (1 + 2 * 32 + TEX_LODF_BITS) + TEX_STAGE_BITS + TEX_REQ_TAG_WIDTH),
+        .DATAW   (NUM_LANES * (1 + 2 * 32 + TEX_ARG_BITS) + 1 + DESC_W + LATE_W + TEX_STAGE_BITS + TEX_REQ_TAG_WIDTH),
         .SIZE    (2),
         .OUT_REG (2) // external bus should be registered
     ) req_sbuf (
@@ -129,8 +163,23 @@ module VX_tex_unit import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         .reset     (reset),
         .valid_in  (valid_in),
         .ready_in  (ready_in),
-        .data_in   ({execute_if.data.header.tmask, sfu_exe_coords, sfu_exe_lod, sfu_exe_stage, req_tag}),
-        .data_out  ({tex_bus_if.req_data.mask, tex_bus_if.req_data.coords, tex_bus_if.req_data.lod, tex_bus_if.req_data.stage, tex_bus_if.req_data.tag}),
+        .data_in   ({execute_if.data.header.tmask, sfu_exe_coords, sfu_exe_lod, execute_if.data.op_args.tex.cmp,
+                 `ifdef EXT_TEX_DESC_ENABLE
+                     desc_in,
+                 `ifdef VX_DBG_TEX_DESC_LATE_LATCH
+                     execute_if.data.header.wid,
+                 `endif
+                 `endif
+                     sfu_exe_stage, req_tag}),
+        .data_out  ({tex_bus_if.req_data.mask, tex_bus_if.req_data.coords, tex_bus_if.req_data.lod, tex_bus_if.req_data.cmp,
+                 `ifdef EXT_TEX_DESC_ENABLE
+                 `ifdef VX_DBG_TEX_DESC_LATE_LATCH
+                     sbuf_desc, sbuf_handle, late_wid,
+                 `else
+                     tex_bus_if.req_data.desc, tex_bus_if.req_data.handle,
+                 `endif
+                 `endif
+                     tex_bus_if.req_data.stage, tex_bus_if.req_data.tag}),
         .valid_out (tex_bus_if.req_valid),
         .ready_out (tex_bus_if.req_ready)
     );

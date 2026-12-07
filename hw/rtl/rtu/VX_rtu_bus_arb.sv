@@ -67,11 +67,12 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // is always instanced SRC_WIDTH=1 and an output bus SRC_WIDTH=SEL_W.
     localparam SRC_IN_W = 1;
 
-    localparam ARM_DATAW = NW_WIDTH + NUM_LANES
+    localparam ARM_DATAW = RTU_HND_BITS + 2 + NUM_LANES
                          + `VX_CFG_MEM_ADDR_WIDTH + 16 + 16 + `VX_CFG_XLEN + TAG_WIDTH;
-    localparam REQ_DATAW = 1 + NW_WIDTH + NUM_LANES * 32 + NUM_LANES * RTU_CB_ACTION_BITS;
+    localparam REQ_DATAW = RTU_REQ_KIND_BITS + RTU_HND_BITS + RTU_REQ_AUX_BITS
+                         + NUM_LANES + NUM_LANES * 32 + NUM_LANES * RTU_CB_ACTION_BITS;
     // the win payload carries the sel-stripped tag on the core side
-    localparam WIN_DATAW = 1 + NW_WIDTH + RTU_SLOT_BITS
+    localparam WIN_DATAW = RTU_WIN_NOTICE_BITS + 1 + RTU_HND_BITS + NW_WIDTH + RTU_SLOT_BITS
                          + NUM_LANES + NUM_LANES * 32 + TAG_WIDTH;
 
     // Pin the hand-mirrored widths to the structs they mirror (see VX_rtu_bus_slice).
@@ -82,6 +83,9 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         ("VX_rtu_bus_if arm_data_t width changed: fix ARM_DATAW"))
     `STATIC_ASSERT((REQ_DATAW + SRC_IN_W == $bits(bus_req_data_t)),
         ("VX_rtu_bus_if req_data_t width changed: fix REQ_DATAW"))
+    // VX_rtu_core writes a notice's core index straight into the tag's low bits
+    `STATIC_ASSERT((TAG_SEL_IDX == 0),
+        ("RTU notices route by the tag's low bits: TAG_SEL_IDX must be 0"))
     `STATIC_ASSERT((WIN_DATAW == $bits(bus_win_data_t)),
         ("VX_rtu_bus_if win_data_t width changed: fix WIN_DATAW"))
     `STATIC_ASSERT((SEL_W == bus_out_if[0].SRC_WIDTH),
@@ -99,7 +103,9 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
             assign arm_valid_in[j] = bus_in_if[o * CORES_PER_RTU + j].arm_valid;
             `UNUSED_VAR (bus_in_if[o * CORES_PER_RTU + j].arm_data.src)
             assign arm_data_in[j]  = {bus_in_if[o * CORES_PER_RTU + j].arm_data.tag,
-                                      bus_in_if[o * CORES_PER_RTU + j].arm_data.wid,
+                                      bus_in_if[o * CORES_PER_RTU + j].arm_data.hnd,
+                                      bus_in_if[o * CORES_PER_RTU + j].arm_data.gen,
+                                      bus_in_if[o * CORES_PER_RTU + j].arm_data.pl,
                                       bus_in_if[o * CORES_PER_RTU + j].arm_data.mask,
                                       bus_in_if[o * CORES_PER_RTU + j].arm_data.scene_base,
                                       bus_in_if[o * CORES_PER_RTU + j].arm_data.flags,
@@ -148,7 +154,9 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         assign bus_out_if[o].arm_valid = arm_valid_out[0];
         assign bus_out_if[o].arm_data.src = arm_sel_out[0];
         assign {arm_tag_out,
-                bus_out_if[o].arm_data.wid,
+                bus_out_if[o].arm_data.hnd,
+                bus_out_if[o].arm_data.gen,
+                bus_out_if[o].arm_data.pl,
                 bus_out_if[o].arm_data.mask,
                 bus_out_if[o].arm_data.scene_base,
                 bus_out_if[o].arm_data.flags,
@@ -167,7 +175,9 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
             assign req_valid_in[j] = bus_in_if[o * CORES_PER_RTU + j].req_valid;
             `UNUSED_VAR (bus_in_if[o * CORES_PER_RTU + j].req_data.src)
             assign req_data_in[j]  = {bus_in_if[o * CORES_PER_RTU + j].req_data.kind,
-                                      bus_in_if[o * CORES_PER_RTU + j].req_data.wid,
+                                      bus_in_if[o * CORES_PER_RTU + j].req_data.hnd,
+                                      bus_in_if[o * CORES_PER_RTU + j].req_data.aux,
+                                      bus_in_if[o * CORES_PER_RTU + j].req_data.lanes,
                                       bus_in_if[o * CORES_PER_RTU + j].req_data.data,
                                       bus_in_if[o * CORES_PER_RTU + j].req_data.cb_action};
             assign bus_in_if[o * CORES_PER_RTU + j].req_ready = req_ready_in[j];
@@ -201,7 +211,9 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         // aliases two cores' identically numbered warps onto one staging entry.
         assign bus_out_if[o].req_data.src = req_sel_out[0];
         assign {bus_out_if[o].req_data.kind,
-                bus_out_if[o].req_data.wid,
+                bus_out_if[o].req_data.hnd,
+                bus_out_if[o].req_data.aux,
+                bus_out_if[o].req_data.lanes,
                 bus_out_if[o].req_data.data,
                 bus_out_if[o].req_data.cb_action} = req_data_out[0];
         assign req_ready_out[0] = bus_out_if[o].req_ready;
@@ -225,7 +237,9 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 
         assign win_valid_in[0] = bus_out_if[o].win_valid;
         assign win_data_in[0]  = {win_tag_out,
+                                  bus_out_if[o].win_data.notice,
                                   bus_out_if[o].win_data.is_cand,
+                                  bus_out_if[o].win_data.hnd,
                                   bus_out_if[o].win_data.wid,
                                   bus_out_if[o].win_data.slot,
                                   bus_out_if[o].win_data.mask,
@@ -262,7 +276,9 @@ module VX_rtu_bus_arb import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         for (genvar j = 0; j < CORES_PER_RTU; ++j) begin : g_win_out
             assign bus_in_if[o * CORES_PER_RTU + j].win_valid = win_valid_out[j];
             assign {bus_in_if[o * CORES_PER_RTU + j].win_data.tag,
+                    bus_in_if[o * CORES_PER_RTU + j].win_data.notice,
                     bus_in_if[o * CORES_PER_RTU + j].win_data.is_cand,
+                    bus_in_if[o * CORES_PER_RTU + j].win_data.hnd,
                     bus_in_if[o * CORES_PER_RTU + j].win_data.wid,
                     bus_in_if[o * CORES_PER_RTU + j].win_data.slot,
                     bus_in_if[o * CORES_PER_RTU + j].win_data.mask,

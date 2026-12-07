@@ -97,6 +97,11 @@ module VX_csr_mpm import VX_gpu_pkg::*; #(
                         `CSR_READ_64(`VX_CSR_MPM_STORES, dcr_data_w, pipeline_perf.stores);
                         `CSR_READ_64(`VX_CSR_MPM_IFETCH_LT, dcr_data_w, pipeline_perf.ifetch_latency);
                         `CSR_READ_64(`VX_CSR_MPM_LOAD_LT, dcr_data_w, pipeline_perf.load_latency);
+                    `ifdef VX_CFG_EXT_RASTER_ENABLE
+                        // PERF: primitive-order merge
+                        `CSR_READ_64(`VX_CSR_MPM_FRAG_WAITS, dcr_data_w, pipeline_perf.frag.waits);
+                        `CSR_READ_64(`VX_CSR_MPM_FRAG_SKIPS, dcr_data_w, pipeline_perf.frag.skips);
+                    `endif
                         default:;
                         endcase
                     end
@@ -247,6 +252,10 @@ module VX_csr_mpm import VX_gpu_pkg::*; #(
                         `CSR_READ_64(`VX_CSR_MPM_RTU_BUSY,       dcr_data_w, sysmem_perf.rtu.busy);
                         `CSR_READ_64(`VX_CSR_MPM_RTCACHE_READS,  dcr_data_w, sysmem_perf.rtcache.reads);
                         `CSR_READ_64(`VX_CSR_MPM_RTCACHE_MISS_R, dcr_data_w, sysmem_perf.rtcache.read_misses);
+                        `CSR_READ_64(`VX_CSR_MPM_RTU_EVICTS,     dcr_data_w, sysmem_perf.rtu.evictions);
+                        `CSR_READ_64(`VX_CSR_MPM_RTU_RESTORES,   dcr_data_w, sysmem_perf.rtu.restores);
+                        `CSR_READ_64(`VX_CSR_MPM_RTU_REFETCHES,  dcr_data_w, sysmem_perf.rtu.refetches);
+                        `CSR_READ_64(`VX_CSR_MPM_RTU_LEAKS,      dcr_data_w, sysmem_perf.rtu.leaks);
                         default:;
                         endcase
                     end

@@ -19,7 +19,21 @@
 // Functionality:
 //  1. Send memory request to fetch tile header.
 //  2. Send memory request to fetch all primitives overlapping the tile.
-//  3. Return the primitives with associated tile.
+//  3. Return the primitives with associated tile, in the order their pids were
+//     requested (the bin's API order).
+//
+// Primitive order: the pid and record fetches go through VX_mem_scheduler and
+// the rcache, so a record that hits can complete before an earlier one that
+// missed. Each pid request takes a sequence number (seq, CLOG2(QUEUE_SIZE)
+// bits) carried in the request tag through the pid fetch, the record address
+// multiply and the record (PDATA) fetch; the record is written into slot seq of
+// an 8-entry reorder buffer (buf_out, QUEUE_SIZE entries) and the output reads
+// the slot at the head, which advances only when that record is present.
+// pending_reads reserves a slot per pid in flight (at most QUEUE_SIZE-1, from
+// the pid request to the output handshake), so the sequence numbers in flight
+// never span more than QUEUE_SIZE slots and a returning record always finds its
+// slot free. -DVX_DBG_RASTER_OOO restores the arrival-order elastic FIFO: the
+// known-bad control.
 
 module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
@@ -48,6 +62,8 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     output wire [`VX_RASTER_DIM_BITS-1:0] xloc_out,
     output wire [`VX_RASTER_DIM_BITS-1:0] yloc_out,
     output wire [2:0][2:0][`RASTER_DATA_BITS-1:0] edges_out,
+    // The primitive's scissor rectangle, intersected with the draw's.
+    output raster_rect_t                scissor_out,
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     // Screen-space depth plane {A',B',C'} (Q7.24), fetched alongside the edges
     // for early-Z. Constant per primitive.
@@ -62,7 +78,10 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     localparam NUM_REQS         = RASTER_MEM_REQS;
     localparam FSM_BITS         = 2;
     localparam FETCH_FLAG_BITS  = 2;
-    localparam TAG_WIDTH        = `VX_RASTER_PID_BITS + FETCH_FLAG_BITS;
+    localparam SEQ_BITS         = `CLOG2(QUEUE_SIZE);
+    localparam TAG_WIDTH        = SEQ_BITS + `VX_RASTER_PID_BITS + FETCH_FLAG_BITS;
+    localparam TAG_PID_LSB      = FETCH_FLAG_BITS;
+    localparam TAG_SEQ_LSB      = FETCH_FLAG_BITS + `VX_RASTER_PID_BITS;
     localparam W_ADDR_BITS      = (`RASTER_ADDR_BITS + 6) - 2;
 
     localparam STATE_IDLE       = 2'b00;
@@ -80,9 +99,12 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     // 12 B = 3 words.
     localparam TILE_HEADER_SIZEW = 12 / 4;
 
-    // A primitive data contains (xloc, yloc, pid, edges[, zplane]). The fetch is
-    // 9 words (edges) without early-Z, 12 words (edges + depth plane) with it.
-    localparam PRIM_DATA_WIDTH = 2 * `VX_RASTER_DIM_BITS + NUM_REQS * `RASTER_DATA_BITS + `VX_RASTER_PID_BITS;
+    // A primitive data contains (xloc, yloc, pid, scissor, edges[, zplane]). The
+    // fetch is the record's leading words: the scissor rectangle (2), the edges
+    // (9) and, with early-Z, the depth plane (3).
+    localparam PRIM_SCISSOR_WORDS = 2;
+    localparam PRIM_DATA_WIDTH = 2 * `VX_RASTER_DIM_BITS + RASTER_RECT_BITS
+                               + (NUM_REQS - PRIM_SCISSOR_WORDS) * `RASTER_DATA_BITS + `VX_RASTER_PID_BITS;
 
     // Storage to cycle through all primitives and tiles
     reg [W_ADDR_BITS-1:0]       next_tbuf_addr;
@@ -118,6 +140,7 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     wire prim_addr_rsp_ready;
     wire [NUM_REQS-1:0][W_ADDR_BITS-1:0] prim_mem_addr;
     wire [`VX_RASTER_PID_BITS-1:0] primitive_id;
+    wire [SEQ_BITS-1:0] primitive_seq;
 
     // Memory fetch FSM
 
@@ -219,7 +242,8 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
                         mem_req_addr[0] <= pids_addr;
                         mem_req_mask    <= NUM_REQS'('b1);
                         mem_req_tag     <= TAG_WIDTH'(FETCH_FLAG_PID);
-                        // set primitive counters
+                        // set primitive counters; a full bin of 2^PID_BITS
+                        // primitives loads as 0 and counts down through the wrap
                         curr_pbuf_addr  <= pids_addr;
                         curr_pid_reqs   <= `VX_RASTER_PID_BITS'(th_pids_count);
                         curr_pid_rsps   <= `VX_RASTER_PID_BITS'(th_pids_count);
@@ -250,7 +274,7 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
                     mem_req_valid <= 1;
                     mem_req_mask  <= {NUM_REQS{1'b1}};
                     mem_req_addr  <= prim_mem_addr;
-                    mem_req_tag   <= TAG_WIDTH'({primitive_id, FETCH_FLAG_PDATA});
+                    mem_req_tag   <= TAG_WIDTH'({primitive_seq, primitive_id, FETCH_FLAG_PDATA});
                 end
 
                 // handle primitive data response
@@ -284,7 +308,10 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
     // Memory scheduler
 
-    // ensure that we have space in the output buffer to prevent memory deadlock
+    // The reservation: a pid request issues only while the output buffer has a
+    // slot for its record (at most QUEUE_SIZE-1 pids from request to output), so
+    // a record response is never refused (no memory deadlock) and, in the
+    // reorder buffer, never lands on a slot still in use.
     wire pending_output_full;
     VX_pending_size #(
         .SIZE (QUEUE_SIZE-1)
@@ -336,11 +363,24 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         .TAG_WIDTH (RCACHE_FETCH_TAG_WIDTH)
     ) lsu_mem_if();
 
+    // Sequence numbers: a pid request takes the next one as it issues (pid
+    // requests issue in pid-list order, one at a time); the record request
+    // carries it on from the pid response (mem_req_tag, set above).
+    reg [SEQ_BITS-1:0] pid_seq;
+    always @(posedge clk) begin
+        if (reset) begin
+            pid_seq <= '0;
+        end else if (mem_req_fire && is_prim_id_req) begin
+            pid_seq <= (pid_seq == SEQ_BITS'(QUEUE_SIZE-1)) ? '0 : (pid_seq + SEQ_BITS'(1));
+        end
+    end
+    wire [SEQ_BITS-1:0] mem_req_seq = is_prim_id_req ? pid_seq : mem_req_tag[TAG_SEQ_LSB +: SEQ_BITS];
+
     // Pad the raster tag with leading UUID zeros so the scheduler can
     // slice off the upper UUID_WIDTH bits unconditionally (matches the
     // tex/om pattern). Raster has no instruction UUID — those bits stay '0.
     localparam SCHED_TAG_WIDTH = UUID_WIDTH + TAG_WIDTH;
-    wire [SCHED_TAG_WIDTH-1:0] sched_req_tag = {UUID_WIDTH'(0), mem_req_tag};
+    wire [SCHED_TAG_WIDTH-1:0] sched_req_tag = {UUID_WIDTH'(0), mem_req_seq, mem_req_tag[TAG_SEQ_LSB-1:0]};
     wire [SCHED_TAG_WIDTH-1:0] sched_rsp_tag;
     assign mem_rsp_tag = sched_rsp_tag[TAG_WIDTH-1:0];
     `UNUSED_VAR (sched_rsp_tag)
@@ -439,32 +479,60 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         .result (prim_mem_offset)
     );
 
-    // Words 0..8 = edge coefficients, 9..11 = depth plane {A',B',C'} (contiguous
-    // in the primitive record right after the edges).
+    // Words 0..1 = scissor rectangle, 2..10 = edge coefficients, 11..13 = depth
+    // plane {A',B',C'} (contiguous at the head of the primitive record).
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_prim_mem_addr
         wire [W_ADDR_BITS-1:0] offset = W_ADDR_BITS'(prim_mem_offset[31:2]) + W_ADDR_BITS'(1 * i);
         assign prim_mem_addr[i] = {dcrs.pbuf_addr, 4'b0} + offset;
     end
 
     VX_shift_register #(
-        .DATAW  (1 + `VX_RASTER_PID_BITS),
+        .DATAW  (1 + SEQ_BITS + `VX_RASTER_PID_BITS),
         .DEPTH  (`LATENCY_IMUL),
         .RESETW (1)
     ) mul_shift_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (prim_addr_rsp_ready),
-        .data_in  ({prim_id_rsp_valid,   mem_rsp_data[0][`VX_RASTER_PID_BITS-1:0]}),
-        .data_out ({prim_addr_rsp_valid, primitive_id})
+        .data_in  ({prim_id_rsp_valid,   mem_rsp_tag[TAG_SEQ_LSB +: SEQ_BITS], mem_rsp_data[0][`VX_RASTER_PID_BITS-1:0]}),
+        .data_out ({prim_addr_rsp_valid, primitive_seq, primitive_id})
     );
 
-`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
-    // Split the 12-word primitive response into edges (words 0..8) and the
-    // depth plane (words 9..11) for the output buffer.
-    wire [8:0][`RASTER_DATA_BITS-1:0] rsp_edges  = mem_rsp_data[0 +: 9];
-    wire [2:0][`RASTER_DATA_BITS-1:0] rsp_zplane = mem_rsp_data[9 +: 3];
+    // The record's rectangle ({max[31:16], min[15:0]} per axis) narrowed to the
+    // draw's, once per primitive, so every quad test downstream compares against
+    // a single rectangle.
+    wire [`VX_RASTER_DIM_BITS-1:0] prim_xmin = mem_rsp_data[0][0 +: `VX_RASTER_DIM_BITS];
+    wire [`VX_RASTER_DIM_BITS-1:0] prim_xmax = mem_rsp_data[0][16 +: `VX_RASTER_DIM_BITS];
+    wire [`VX_RASTER_DIM_BITS-1:0] prim_ymin = mem_rsp_data[1][0 +: `VX_RASTER_DIM_BITS];
+    wire [`VX_RASTER_DIM_BITS-1:0] prim_ymax = mem_rsp_data[1][16 +: `VX_RASTER_DIM_BITS];
+    `UNUSED_VAR ({mem_rsp_data[0][15], mem_rsp_data[0][31], mem_rsp_data[1][15], mem_rsp_data[1][31]})
 
-    // Output buffer
+    raster_rect_t rsp_scissor;
+    assign rsp_scissor.xmin = (prim_xmin > dcrs.dst_xmin) ? prim_xmin : dcrs.dst_xmin;
+    assign rsp_scissor.xmax = (prim_xmax < dcrs.dst_xmax) ? prim_xmax : dcrs.dst_xmax;
+    assign rsp_scissor.ymin = (prim_ymin > dcrs.dst_ymin) ? prim_ymin : dcrs.dst_ymin;
+    assign rsp_scissor.ymax = (prim_ymax < dcrs.dst_ymax) ? prim_ymax : dcrs.dst_ymax;
+
+    wire [8:0][`RASTER_DATA_BITS-1:0] rsp_edges = mem_rsp_data[PRIM_SCISSOR_WORDS +: 9];
+
+    wire [`VX_RASTER_PID_BITS-1:0] rsp_pid = mem_rsp_tag[TAG_PID_LSB +: `VX_RASTER_PID_BITS];
+    wire [SEQ_BITS-1:0] rsp_seq = mem_rsp_tag[TAG_SEQ_LSB +: SEQ_BITS];
+
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    wire [2:0][`RASTER_DATA_BITS-1:0] rsp_zplane = mem_rsp_data[PRIM_SCISSOR_WORDS + 9 +: 3];
+    wire [PRIM_DATA_WIDTH-1:0] buf_data_in = {curr_xloc, curr_yloc, rsp_scissor, rsp_edges, rsp_zplane, rsp_pid};
+    wire [PRIM_DATA_WIDTH-1:0] buf_data_out;
+    assign {xloc_out, yloc_out, scissor_out, edges_out, zplane_out, pid_out} = buf_data_out;
+`else
+    // edges only; no depth plane without early-Z
+    wire [PRIM_DATA_WIDTH-1:0] buf_data_in = {curr_xloc, curr_yloc, rsp_scissor, rsp_edges, rsp_pid};
+    wire [PRIM_DATA_WIDTH-1:0] buf_data_out;
+    assign {xloc_out, yloc_out, scissor_out, edges_out, pid_out} = buf_data_out;
+`endif
+
+`ifdef VX_DBG_RASTER_OOO
+    // Known-bad control: records leave in memory-completion order.
+    `UNUSED_VAR (rsp_seq)
     VX_elastic_buffer #(
         .DATAW   (PRIM_DATA_WIDTH),
         .SIZE    (QUEUE_SIZE),
@@ -474,30 +542,86 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         .reset      (reset),
         .valid_in   (buf_in_valid),
         .ready_in   (buf_in_ready),
-        .data_in    ({curr_xloc, curr_yloc, rsp_edges, rsp_zplane, mem_rsp_tag[FETCH_FLAG_BITS +: `VX_RASTER_PID_BITS]}),
-        .data_out   ({xloc_out,  yloc_out,  edges_out,  zplane_out, pid_out}),
+        .data_in    (buf_data_in),
+        .data_out   (buf_data_out),
         .valid_out  (valid_out),
         .ready_out  (ready_out)
     );
 `else
-    // Output buffer (edges only; no depth plane without early-Z).
-    VX_elastic_buffer #(
-        .DATAW   (PRIM_DATA_WIDTH),
-        .SIZE    (QUEUE_SIZE),
-        .OUT_REG (1)
+    // Output reorder buffer: a record is written into slot seq as it returns;
+    // the output is the slot at the head once that record has landed (one cycle
+    // after its write, as the FIFO's registered output was), and the head
+    // advances on the output handshake. pending_reads guarantees the slot is
+    // free, so a record response never waits on the buffer.
+    // The output is registered: each cycle it loads the slot the head will point
+    // at, taking a record written there on the same edge, so the wide slot
+    // multiplexer ends at a register instead of feeding the edge multipliers.
+    reg [QUEUE_SIZE-1:0] buf_valid;
+    reg [SEQ_BITS-1:0]   buf_head;
+    reg [PRIM_DATA_WIDTH-1:0] buf_data_r;
+
+    wire buf_push = buf_in_valid;
+    wire buf_pop  = valid_out && ready_out;
+    wire [SEQ_BITS-1:0] buf_head_n = buf_pop ? ((buf_head == SEQ_BITS'(QUEUE_SIZE-1)) ? '0 : (buf_head + SEQ_BITS'(1)))
+                                             : buf_head;
+    wire [PRIM_DATA_WIDTH-1:0] buf_rdata;
+
+    always @(posedge clk) begin
+        if (reset) begin
+            buf_valid <= '0;
+            buf_head  <= '0;
+        end else begin
+            if (buf_push) begin
+                buf_valid[rsp_seq] <= 1'b1;
+            end
+            if (buf_pop) begin
+                buf_valid[buf_head] <= 1'b0;
+            end
+            buf_head <= buf_head_n;
+        end
+    end
+
+    always @(posedge clk) begin
+        buf_data_r <= (buf_push && rsp_seq == buf_head_n) ? buf_data_in : buf_rdata;
+    end
+
+    VX_dp_ram #(
+        .DATAW    (PRIM_DATA_WIDTH),
+        .SIZE     (QUEUE_SIZE),
+        .OUT_REG  (0),
+        .LUTRAM   (1)
     ) buf_out (
-        .clk        (clk),
-        .reset      (reset),
-        .valid_in   (buf_in_valid),
-        .ready_in   (buf_in_ready),
-        .data_in    ({curr_xloc, curr_yloc, mem_rsp_data, mem_rsp_tag[FETCH_FLAG_BITS +: `VX_RASTER_PID_BITS]}),
-        .data_out   ({xloc_out,  yloc_out,  edges_out,   pid_out}),
-        .valid_out  (valid_out),
-        .ready_out  (ready_out)
+        .clk   (clk),
+        .reset (reset),
+        .read  (1'b1),
+        .write (buf_push),
+        .wren  (1'b1),
+        .waddr (rsp_seq),
+        .wdata (buf_data_in),
+        .raddr (buf_head_n),
+        .rdata (buf_rdata)
     );
+
+    assign buf_data_out = buf_data_r;
+
+    assign buf_in_ready = 1'b1;
+    assign valid_out    = buf_valid[buf_head];
+
+    // A pop and a push in one cycle never meet in a slot: the popped slot is
+    // valid, the pushed one is not.
+    `RUNTIME_ASSERT(~(buf_push && buf_valid[rsp_seq]),
+        ("%t: *** %s: record of pid %0d returned into occupied reorder slot %0d (head %0d)", $time, INSTANCE_ID, rsp_pid, rsp_seq, buf_head))
 `endif
 
     assign busy = (state != STATE_IDLE);
+
+    // A bin lists at most 2^VX_RASTER_PID_BITS primitives and every pid fits
+    // VX_RASTER_PID_BITS.
+    `RUNTIME_ASSERT(~(state == STATE_TILE && mem_rsp_valid
+                   && th_pids_count > 32'(1 << `VX_RASTER_PID_BITS)),
+        ("%t: *** %s: a bin lists %0d primitives, more than a pass holds", $time, INSTANCE_ID, th_pids_count))
+    `RUNTIME_ASSERT(~(prim_id_rsp_valid && mem_rsp_data[0][`RASTER_DATA_BITS-1:`VX_RASTER_PID_BITS] != '0),
+        ("%t: *** %s: pid %0d is outside the pass", $time, INSTANCE_ID, mem_rsp_data[0]))
 
 `ifdef DBG_TRACE_RASTER
     always @(posedge clk) begin

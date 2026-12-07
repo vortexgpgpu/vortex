@@ -113,6 +113,15 @@ module VX_amo_alu import VX_gpu_pkg::*; #(
                                                   : (max_old_s ? a_s : b_s);
             default:      arith_res = a_u;
         endcase
+    `ifdef VX_DBG_AMO_FAULT
+        // Known-bad control for CI negative cases (never synthesized): MIN and
+        // MAX trade places.
+        if (op == AMO_OP_MIN) begin
+            arith_res = is_unsigned ? ((a_u > b_u) ? a_u : b_u) : ((a_s > b_s) ? a_s : b_s);
+        end else if (op == AMO_OP_MAX) begin
+            arith_res = is_unsigned ? ((a_u < b_u) ? a_u : b_u) : ((a_s < b_s) ? a_s : b_s);
+        end
+    `endif
         if (arith_w) arith_res = {{(ARW-32){1'b0}}, arith_res[31:0]};
     end
 

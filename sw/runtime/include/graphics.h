@@ -189,7 +189,10 @@ public:
 
   // Append the nine front-end launches for `num_tris` triangles sourced from
   // `verts_addr` (a device setup_vertex_t[3*num_tris]) into `dc`. num_tris must
-  // not exceed the max_tris the pool was sized for.
+  // not exceed the max_tris the pool was sized for, nor PIPE_PASS_MAX_PRIMS
+  // (GFX_RASTER_MAX_PRIMS / SETUP_MAX_SUB = 21845): one append feeds one RASTER
+  // pass of at most GFX_RASTER_MAX_PRIMS records, and the near/far clip emits up
+  // to SETUP_MAX_SUB (3) records per triangle.
   vx_result_t append(DrawCommands& dc, uint64_t verts_addr, uint32_t num_tris) const;
 
   uint64_t primbuf_addr() const;   // dense rast_prim_t output (pinned)
@@ -248,6 +251,10 @@ struct om_state_t {
   // depth (defaults disable: ALWAYS-pass, no writes)
   uint32_t depth_func      = VX_OM_DEPTH_FUNC_ALWAYS;
   uint32_t depth_writemask = 0;
+  // D24S8, D16, S8, D32F or D32FS8 (a float z-buffer holds the floats, which
+  // the merger compares as ordered keys, and a colour+depth pair carries the
+  // face and attachment in its address)
+  uint32_t depth_format = VX_OM_DEPTH_FORMAT_D24S8;
   // Early-Z gate: caller sets 1 only when the FS has no depth-export, the
   // depth func is monotonic (LESS/LEQUAL), stencil is off, and blending is
   // off, letting the raster unit cull occluded fragments before shading.
@@ -290,8 +297,8 @@ struct om_state_t {
 struct tex_state_t {
   uint32_t        stage       = 0;
   uint64_t        addr        = 0;    // texture byte address
-  uint32_t        logwidth    = 0;
-  uint32_t        logheight   = 0;
+  uint32_t width = 1;                 // mip-0 texels
+  uint32_t height = 1;
   uint32_t        format      = 0;    // VX_TEX_FORMAT_*
   uint32_t        filter      = VX_TEX_FILTER_POINT;
   uint32_t        wrap_u      = 0;
@@ -304,8 +311,7 @@ struct tex_state_t {
 // non-VX_SUCCESS status, or VX_SUCCESS.
 vx_result_t program_raster(vx_queue_h q, const raster_state_t& s);
 
-// Bits the fragment-export aperture window spans, and the bits the colour
-// attachment index takes out of it.
+// Bits the fragment-export aperture window spans.
 constexpr uint32_t om_aperture_bits() {
   uint64_t span = uint64_t(VX_MEM_OM_END_ADDR) - uint64_t(VX_MEM_OM_BASE_ADDR);
   uint32_t b = 0;
@@ -313,16 +319,29 @@ constexpr uint32_t om_aperture_bits() {
   return b;
 }
 
-constexpr uint32_t om_rt_index_bits() {
-  uint32_t b = 0;
-  while ((1u << b) < VX_OM_MAX_RT) { ++b; }
-  return b;
+// Whether a width x height framebuffer fits the aperture for a record shape: a
+// colour+depth pair addresses the pixel only (its attachment, face and sample
+// ride the depth word); a one-word record also carries the face above y, and
+// under 4x multisampling (`msaa`) the two-bit sample index between y and the
+// face; a pair on a float depth target, whose depth fills the word, carries the
+// sample, the face and `rt_bits` of attachment index there. The same fields the
+// OM ingress decodes (VX_om_ingress: sb, face_addr, rt_addr).
+constexpr bool om_aperture_fits(uint32_t xbits, uint32_t ybits, bool pair,
+                                bool float_depth = false, uint32_t rt_bits = 0,
+                                bool msaa = false) {
+  const bool addr_meta = !pair || float_depth;
+  const uint32_t sample_bits = msaa ? 2u : 0u; // log2 of the 4 samples
+  return xbits + ybits + (addr_meta ? sample_bits + 1u + (pair ? rt_bits : 0u) : 0u) + (pair ? 3u : 2u) <= om_aperture_bits();
 }
 
 // Derive the aperture encoding from the framebuffer and the shader's output
 // signature. `has_colour`/`has_depth` must match the funct7 mask the shader
-// passes to vx_om_export, or the ingress will misread the record.
-inline void set_aperture(om_state_t& s, uint32_t width, uint32_t height,
+// passes to vx_om_export, or the ingress will misread the record. Set
+// s.depth_format first: a float depth target moves the face into the address.
+// Returns false, leaving the aperture fields set, when the framebuffer does
+// not fit the window (om_aperture_fits); the caller then draws the target
+// another way (vortexpipe routes it to the software merger).
+inline bool set_aperture(om_state_t &s, uint32_t width, uint32_t height,
                          bool has_colour, bool has_depth) {
   auto ceil_log2 = [](uint32_t v) {
     uint32_t b = 0;
@@ -336,10 +355,12 @@ inline void set_aperture(om_state_t& s, uint32_t width, uint32_t height,
   // The aperture is a fixed window and the encoding pads each field to a power
   // of two, so a large enough framebuffer runs the record index off the top and
   // wraps two pixels onto one. Nothing downstream can detect that, so it is
-  // caught here where the width and height are still in hand.
-  assert(s.aperture_xbits + s.aperture_ybits + 1
-       + om_rt_index_bits() + s.aperture_record_shift <= om_aperture_bits()
-       && "framebuffer too large for the fragment-export aperture");
+  // caught here where the width and height are still in hand. om_state_t
+  // programs no multisampling (VX_DCR_OM_SAMPLES), so the record has no sample
+  // field here.
+  return om_aperture_fits(s.aperture_xbits, s.aperture_ybits,
+                          s.aperture_record_shift == 3,
+                          s.depth_format == VX_OM_DEPTH_FORMAT_D32F || s.depth_format == VX_OM_DEPTH_FORMAT_D32FS8);
 }
 
 vx_result_t program_om    (vx_queue_h q, const om_state_t& s);

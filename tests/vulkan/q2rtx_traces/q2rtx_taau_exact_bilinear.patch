@@ -1,0 +1,41 @@
+Evidence patch (q2rtx lane), NOT in the recorded traces: asvgf_taau resamples its history with sample_texture_catmull_rom,
+9 bilinear textureLod taps at motion-reprojected positions. Here the bilinear filtering is done in the shader (texelFetch,
+fp32, REPEAT wrap as the TAA images' sampler), so lavapipe and Vortex filter identically. Replay both drivers with
+--replace-shaders <dir> where <dir>/sh46 is asvgf_taau.comp rebuilt with this patch (build_shader.sh); see README.md.
+--- a/src/refresh/vkpt/shader/utils.glsl
++++ b/src/refresh/vkpt/shader/utils.glsl
+@@ -139,6 +139,25 @@
+     Sample[2] *= invTexSize;
+ }
+ 
++/* q2rtx lane (lo): exact fp32 bilinear, REPEAT wrap, level 0 -- the filtering of textureLod(tex, uv, 0) done in the
++   shader with texelFetch, so both drivers filter identically (Class-F evidence for the TAAU history resample). */
++vec4
++lane_xbilin_repeat(sampler2D tex, vec2 uv)
++{
++    ivec2 sz = textureSize(tex, 0);
++    vec2 p = uv * vec2(sz) - 0.5;
++    vec2 fl = floor(p);
++    vec2 f = p - fl;
++    ivec2 i0 = ivec2(fl);
++    ivec2 a = ((i0 % sz) + sz) % sz;
++    ivec2 b = (((i0 + 1) % sz) + sz) % sz;
++    vec4 c00 = texelFetch(tex, ivec2(a.x, a.y), 0);
++    vec4 c10 = texelFetch(tex, ivec2(b.x, a.y), 0);
++    vec4 c01 = texelFetch(tex, ivec2(a.x, b.y), 0);
++    vec4 c11 = texelFetch(tex, ivec2(b.x, b.y), 0);
++    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
++}
++
+ /* uv is in pixel coordinates */
+ vec4
+ sample_texture_catmull_rom(sampler2D tex, vec2 uv)
+@@ -149,7 +168,7 @@
+     for(int i = 0; i < 3; i++) {
+         for(int j = 0; j < 3; j++) {
+             vec2 uv = vec2(sampleLoc[j].x, sampleLoc[i].y);
+-            vec4 c = textureLod(tex, uv, 0);
++            vec4 c = lane_xbilin_repeat(tex, uv);
+             sum += c * vec4(sampleWeight[j].x * sampleWeight[i].y);        
+         }
+     }

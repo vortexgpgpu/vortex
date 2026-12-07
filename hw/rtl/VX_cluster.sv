@@ -216,6 +216,14 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     ) ocache_l2_bus_if();
 `endif
 
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    // the geometry front end's line port (loads, and record writes the L2 acknowledges)
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (L2_TAG_WIDTH)
+    ) geom_l2_bus_if();
+`endif
+
     VX_mem_bus_if #(
         .DATA_SIZE (L2_SECTOR_SIZE),
         .TAG_WIDTH (L2_MEM_TAG_WIDTH)
@@ -252,7 +260,9 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .IS_LLC         (L2_IS_LLC),
         .SHARED_LLC     (L2_SHARED_LLC),
         .BANK_HASH      (`VX_CFG_L2_BANK_HASH),
-        .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED)
+        .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED),
+        // the geometry front end's record writes ask the L2 for a response
+        .WRSP_PORTS     (L2_CACHE_REQS'(`VX_CFG_EXT_GEOM_ENABLED) << L2_GFX_GEOM_IDX)
     ) l2cache (
         .clk            (clk),
         .reset          (reset),
@@ -525,6 +535,9 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .raster_kmu_bus_if (raster_kmu_bus_if),
         .rcache_mem_bus_if        (rcache_l2_bus_if),
         .raster_launch_if         (raster_launch_if),
+    `ifdef VX_CFG_EXT_GEOM_ENABLE
+        .geom_mem_bus_if          (geom_l2_bus_if),
+    `endif
     `endif
     `ifdef VX_CFG_EXT_OM_ENABLE
         .socket_mem_bus_if        (socket_mem_bus_if),
@@ -576,6 +589,16 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .bus_out_if (per_socket_mem_bus_if[L2_GFX_OM_IDX])
     );
 `endif
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    VX_mem_bus_connect gfx_mem_bus_cmmu_geom_idx_connect (
+        .bus_in_if  (geom_l2_bus_if),
+        .bus_out_if (gfx_mem_bus_if[CMMU_GEOM_IDX])
+    );
+    VX_mem_bus_connect per_socket_mem_bus_l2_gfx_geom_idx_connect (
+        .bus_in_if  (gfx_phys_bus_if[CMMU_GEOM_IDX]),
+        .bus_out_if (per_socket_mem_bus_if[L2_GFX_GEOM_IDX])
+    );
+`endif
 
     // Its miss bus enters the cluster TLB arbiter after the sockets' buses,
     // its slot id zero-extended to their width.
@@ -613,9 +636,10 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .NUM_REQS     (CMMU_NUM_REQS),
         .TLB_SIZE     (`VX_CFG_CTLB_SIZE),
         .EXEC_SIDE    (0),
-        .WRITE_ENABLE (`VX_CFG_EXT_OM_ENABLED),
+        .WRITE_ENABLE (`VX_CFG_EXT_OM_ENABLED || `VX_CFG_EXT_GEOM_ENABLED),
         .RSP_OUT_BUF  (2),
         .PARK_REG     (1),
+        .REQ_SKID     (1),
         .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH    (L2_TAG_WIDTH)
     ) cmmu (
@@ -645,6 +669,12 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_mem_bus_connect per_socket_mem_bus_l2_gfx_om_idx_connect (
         .bus_in_if  (ocache_l2_bus_if),
         .bus_out_if (per_socket_mem_bus_if[L2_GFX_OM_IDX])
+    );
+`endif
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    VX_mem_bus_connect per_socket_mem_bus_l2_gfx_geom_idx_connect (
+        .bus_in_if  (geom_l2_bus_if),
+        .bus_out_if (per_socket_mem_bus_if[L2_GFX_GEOM_IDX])
     );
 `endif
 `endif // CLUSTER_UNIT_MMU_ENABLE

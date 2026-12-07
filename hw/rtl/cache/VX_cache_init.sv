@@ -55,8 +55,13 @@ module VX_cache_init import VX_gpu_pkg::*; #(
 ) (
     input wire                        clk,
     input wire                        reset,
-    VX_mem_bus_if.slave               core_bus_in_if [NUM_REQS],
-    VX_mem_bus_if.master              core_bus_out_if [NUM_REQS],
+    // the core requests, before and after this level's gate
+    input wire [NUM_REQS-1:0]         core_req_in_valid,
+    input wire [NUM_REQS-1:0][`UP(MEM_ATTR_WIDTH)-1:0] core_req_in_attr,
+    input wire [NUM_REQS-1:0][TAG_WIDTH-1:0] core_req_in_tag,
+    output wire [NUM_REQS-1:0]        core_req_in_ready,
+    output wire [NUM_REQS-1:0]        core_req_out_valid,
+    input wire [NUM_REQS-1:0]         core_req_out_ready,
     input wire [NUM_REQS-1:0]         xbar_req_fire,
     input wire [NUM_BANKS-1:0]        bank_req_fire,
     input wire [NUM_BANKS-1:0]        bank_req_held, // a request sits in a bank's skid register
@@ -164,8 +169,8 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     fence_op_t [NUM_REQS-1:0] flush_req_op;
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_flush_req_mask
         mem_bus_attr_t req_attr;
-        assign req_attr = mem_bus_attr_t'(core_bus_in_if[i].req_data.attr);
-        assign flush_req_mask[i] = core_bus_in_if[i].req_valid && req_attr.is_flush;
+        assign req_attr = mem_bus_attr_t'(core_req_in_attr[i]);
+        assign flush_req_mask[i] = core_req_in_valid[i] && req_attr.is_flush;
         assign flush_req_op[i]   = mem_attr_fence_op(req_attr);
         wire above_poc = (SHARED_LLC == 0) || flush_req_op[i].sys;
         assign flush_walk_mask[i] = flush_req_mask[i] && above_poc
@@ -229,10 +234,6 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     // The lowest pending input's tag by a tree of selects over the pending
     // bits rather than a one-hot mux behind the encoder's carry chain; zero
     // when none is pending, as the one-hot mux gives.
-    wire [NUM_REQS-1:0][TAG_WIDTH-1:0] core_bus_in_tag;
-    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_in_tag
-        assign core_bus_in_tag[i] = core_bus_in_if[i].req_data.tag;
-    end
     if (NUM_REQS > 1) begin : g_rsp_tag_sel
         wire [TAG_WIDTH-1:0] rsp_tag_first;
         wire                 rsp_tag_valid;
@@ -240,14 +241,14 @@ module VX_cache_init import VX_gpu_pkg::*; #(
             .N     (NUM_REQS),
             .DATAW (TAG_WIDTH)
         ) rsp_tag_sel (
-            .data_in   (core_bus_in_tag),
+            .data_in   (core_req_in_tag),
             .valid_in  (rsp_pending),
             .data_out  (rsp_tag_first),
             .valid_out (rsp_tag_valid)
         );
         assign flush_rsp_tag = rsp_tag_valid ? rsp_tag_first : '0;
     end else begin : g_rsp_tag_one
-        assign flush_rsp_tag = core_bus_in_tag[0];
+        assign flush_rsp_tag = core_req_in_tag[0];
     end
 
     wire [NUM_REQS-1:0] dbg_stall;
@@ -280,21 +281,14 @@ module VX_cache_init import VX_gpu_pkg::*; #(
         // consumed here when its answer is sent and never reaches the banks.
         wire take_token = flush_rsp_fire && rsp_sel_onehot[i];
         wire input_enable = ~flush_req_enable && ~dbg_stall[i];
-        assign core_bus_out_if[i].req_valid = core_bus_in_if[i].req_valid && input_enable;
-        assign core_bus_out_if[i].req_data  = core_bus_in_if[i].req_data;
-        assign core_bus_in_if[i].req_ready  = take_token || (core_bus_out_if[i].req_ready && input_enable);
-    end
-
-    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_in_rsp
-        assign core_bus_in_if[i].rsp_valid = core_bus_out_if[i].rsp_valid;
-        assign core_bus_in_if[i].rsp_data  = core_bus_out_if[i].rsp_data;
-        assign core_bus_out_if[i].rsp_ready = core_bus_in_if[i].rsp_ready;
+        assign core_req_out_valid[i] = core_req_in_valid[i] && input_enable;
+        assign core_req_in_ready[i]  = take_token || (core_req_out_ready[i] && input_enable);
     end
 
     reg [NUM_REQS-1:0][`UP(UUID_WIDTH)-1:0] core_bus_in_uuid;
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_in_uuid
         if (UUID_WIDTH != 0) begin : g_uuid
-            assign core_bus_in_uuid[i] = core_bus_in_if[i].req_data.tag.uuid;
+            assign core_bus_in_uuid[i] = core_req_in_tag[i][TAG_WIDTH-1 -: `UP(UUID_WIDTH)];
         end else begin : g_no_uuid
             assign core_bus_in_uuid[i] = 0;
         end

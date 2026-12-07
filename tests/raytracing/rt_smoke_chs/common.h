@@ -15,12 +15,11 @@
 //
 // Single lane fires one ray at a single opaque triangle with the
 // VX_RT_FLAG_ENABLE_CHS bit set. RtuCore commits the hit, then queues
-// a CHS yield through the existing CB_YIELD/CB_ACTION path. The
-// kernel-registered dispatcher (mtvec) reads VX_RT_HIT_T and the
-// kernel-published payload pointer (VX_RT_PAYLOAD_PTR_LO), writes a
-// shading result into the payload, then exits via
-// vx_rt_cb_ret(VX_RT_CB_DONE) + mret. After mret the kernel observes
-// (a) status=HIT from vx_rt_wait and (b) the magic value the CHS wrote
+// a CHS yield through the existing CB_YIELD/CB_ACTION path. The kernel's
+// proceed loop reads VX_RT_HIT_T and the kernel-published payload pointer
+// (VX_RT_PAYLOAD_PTR_LO), writes a shading result into the payload, then
+// resumes with vx_rt_continue(VX_RT_CB_DONE). The kernel then observes
+// (a) status=HIT from the loop and (b) the magic value the CHS wrote
 // into the payload.
 
 #ifndef _RTU_SMOKE_CHS_COMMON_H_

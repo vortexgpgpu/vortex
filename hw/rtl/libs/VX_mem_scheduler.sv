@@ -43,6 +43,9 @@ module VX_mem_scheduler #(
     // all feeding the one output register -- which then cannot be placed near
     // its own data. Distributed RAM lands in the slices that hold that register.
     parameter REQQ_LUTRAM   = 0,
+    // the pending table's allocator takes its next slot from registers only
+    // (VX_allocator FREE_REG): the response handshake leaves its encoder
+    parameter IBUF_FREE_REG = 0,
 
     parameter WORD_WIDTH    = WORD_SIZE * 8,
     parameter LINE_WIDTH    = LINE_SIZE * 8,
@@ -249,7 +252,8 @@ module VX_mem_scheduler #(
     VX_index_buffer #(
         .DATAW (TAG_ID_WIDTH),
         .SIZE  (PENDING_SIZE),
-        .LUTRAM(LUTRAM)
+        .LUTRAM(LUTRAM),
+        .FREE_REG (IBUF_FREE_REG)
     ) req_ibuf (
         .clk          (clk),
         .reset        (reset),

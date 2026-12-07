@@ -53,11 +53,11 @@ module VX_rtu_bus_slice import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // Packed widths of the channel payload structs (mirror VX_rtu_bus_if). A
     // parameter cannot read $bits of a hierarchical interface member, so size
     // the elastic buffers from the field formula instead.
-    localparam ARM_DATAW = SRC_WIDTH + NW_WIDTH + NUM_LANES
+    localparam ARM_DATAW = SRC_WIDTH + RTU_HND_BITS + 2 + NUM_LANES
                          + `VX_CFG_MEM_ADDR_WIDTH + 16 + 16 + `VX_CFG_XLEN + TAG_WIDTH;
-    localparam REQ_DATAW = 1 + SRC_WIDTH + NW_WIDTH
-                         + NUM_LANES * 32 + NUM_LANES * RTU_CB_ACTION_BITS;
-    localparam WIN_DATAW = 1 + NW_WIDTH + RTU_SLOT_BITS
+    localparam REQ_DATAW = RTU_REQ_KIND_BITS + SRC_WIDTH + RTU_HND_BITS + RTU_REQ_AUX_BITS
+                         + NUM_LANES + NUM_LANES * 32 + NUM_LANES * RTU_CB_ACTION_BITS;
+    localparam WIN_DATAW = RTU_WIN_NOTICE_BITS + 1 + RTU_HND_BITS + NW_WIDTH + RTU_SLOT_BITS
                          + NUM_LANES + NUM_LANES * 32 + TAG_WIDTH;
 
     // The formulas above are hand-mirrored from VX_rtu_bus_if, and a stale one
@@ -75,8 +75,8 @@ module VX_rtu_bus_slice import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         ("VX_rtu_bus_if win_data_t width changed: fix WIN_DATAW"))
 
     // The arm may be buffered: it is plain flow control, not an acknowledgement. Every
-    // req beat names its owner ({src, wid}) and the RTU stages a ray per owner, so a
-    // beat lands in its own owner's entry wherever it arrives and whatever else is
+    // req beat names its trace ({src, hnd}) and the RTU stages a ray per trace, so a
+    // beat lands in its own trace's entry wherever it arrives and whatever else is
     // traversing. Registering it keeps the core->socket seam off a combinational round
     // trip through the arbiter.
     //

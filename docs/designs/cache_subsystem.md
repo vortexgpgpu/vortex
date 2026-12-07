@@ -472,6 +472,20 @@ when a fill displaces a dirty line, so the queue must have room for it whenever 
 fill arrives. A write-back bank therefore reserves that room in the queue
 (`g_mreq_resv`, section 4.8) rather than counting on free slots.
 
+**Write responses.** Under `VX_MEM_WRSP_ENABLE` a write may ask for a
+response (`mem_bus_attr_t::is_wrsp`). VX_define.vh defines the macro when a
+client needs it; today that is the geometry front end
+(`VX_CFG_EXT_GEOM_ENABLE`) and its record writes. Without it the attribute has
+no such bit (`MEM_ATTR_WRSP` is 0) and the caches build no response logic.
+The bank answers it, with no data, as the write commits its first pass: from
+then on every access to its line at that bank is ordered after it. Only a cache
+built with a response-asking port (`WRSP_PORTS`, so `WRSP_ENABLE`: the L2 or
+L3 on the geometry front end's path) builds that response; every other cache
+leaves it out rather than tying the bit off, because a tie that crosses the
+pipeline registers would leave the logic in. Without an L2 or L3,
+`VX_mem_wrsp` at each device memory port answers such writes; with either, the
+ports pass straight through.
+
 A dirty eviction writes back each dirty sector as its own sector-sized beat: the
 sequencer drains one per cycle, lowest first, holding stC via `wb_hold` until the
 last beat is accepted. With one sector per line this is a single beat and
@@ -953,7 +967,7 @@ closely enough to be a parity oracle:
 
 | Feature | RTL | SimX |
 |---|---|---|
-| Bank pipeline | `PIPELINE_STAGES = LATENCY` register stages | `TFifo` of depth `config.latency`; one request processed per tick |
+| Bank pipeline | `PIPELINE_STAGES = LATENCY` register stages | the bank's own `SimPortIn` pipeline port (`pipe_req_`), each request pushed with latency `config.latency`; one request processed per tick |
 | Input priority | `init > replay > fill > flush > creq` | `replay > fill > flush > core_req` |
 | MSHR | linked chain, keyed `{line, sector}` | `class MSHR`, linear scan, keyed `(set_id, addr_tag, sector_id)` |
 | Sectors | per-sector valid/dirty | `sector_t` with per-byte `dirty_mask` |
@@ -971,7 +985,7 @@ of coherence walks, and the shared last-level cache, the point of coherence of
 a device-scope flush, no-ops and keeps its lines. The real work is
 `processFlush()`, called every tick, which:
 
-1. refuses to start while `pending_fill_reqs_ != 0 || !pipe_req_->empty() ||
+1. refuses to start while `pending_fill_reqs_ != 0 || !pipe_req_.empty() ||
    !mshr_.empty()` — the same drain barrier as the RTL's `STATE_WAIT1`, and for the
    same reason;
 2. emits one writeback per dirty **sector** with `byteen = sec.dirty_mask`,

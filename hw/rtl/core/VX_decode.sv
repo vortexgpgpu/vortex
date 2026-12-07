@@ -1113,15 +1113,37 @@ module VX_decode import
                     op_type = INST_OP_BITS'(INST_WGATHER);
                 end
             `ifdef VX_CFG_EXT_TEX_ENABLE
+                3'h1,       // vx_tex_cmp: rs1=u, rs2=v (fields above the coordinates),
+                            // rs3=f32 depth reference, rd=f32 compare result.
                 3'h5: begin // vx_tex: R4-type. rs1=u, rs2=v, rs3=lod, rd=texel, funct2=stage.
                             // TEX takes its operands in registers.
                     ex_type = EX_SFU;
                     op_type = INST_OP_BITS'(INST_SFU_TEX);
                     op_args.tex.stage = funct2[0 +: TEX_STAGE_BITS];
+                    op_args.tex.cmp = (funct3 == 3'h1);
+                `ifdef EXT_TEX_DESC_ENABLE
+                    // descriptor mode: vx_tex only (vx_tex_cmp ignores funct2[1])
+                    op_args.tex.desc = (funct3 == 3'h5) && funct2[1];
+                `endif
                     `USED_IREG (rd);    // texel
                     `USED_IREG (rs1);   // u
                     `USED_IREG (rs2);   // v
                     `USED_IREG (rs3);   // explicit LOD
+                end
+            `endif
+            `ifdef VX_CFG_EXT_RASTER_ENABLE
+                3'h4: begin // vx_frag_order_{wait,release}: R4-type, no operands.
+                            // funct2 0 = wait, 1 = release. Warp control: the warp
+                            // stalls until the scheduler admits it to the merge, or
+                            // until its release has drained the merge before it.
+                    if (funct2[1] == 1'b0) begin
+                        ex_type = EX_SFU;
+                        op_type = INST_OP_BITS'(INST_SFU_RASTER);
+                        op_args.wctl.is_cond_neg   = funct2[0];
+                        op_args.wctl.is_sync_bar   = 1'b0;
+                        op_args.wctl.is_bar_arrive = 1'b0;
+                        is_wstall = 1;
+                    end
                 end
             `endif
             `ifdef VX_CFG_EXT_OM_ENABLE
@@ -1156,6 +1178,7 @@ module VX_decode import
                     op_args.rtuw.slot      = funct7[6:2];
                     op_args.rtuw.count     = rs2[3:0];
                     op_args.rtuw.uop       = '0;
+                    op_args.rtuw.pl        = 1'b0;
                     if (funct2 != 2'd0) begin
                         // GETWF/GETW windowed read: start slot rides funct7[6:2],
                         // count rides the rs2 instruction field (e.g. x3 -> 3).
@@ -1182,7 +1205,7 @@ module VX_decode import
                 end
             `endif
             `ifdef VX_CFG_EXT_RTU_ENABLE
-                3'h7: begin // vx_rt_* trace/wait. funct2: 0=TRACE, 1=WAIT.
+                3'h7: begin // vx_rt_* trace/wait. funct2: 0=TRACE, 1=WAIT, 2=TRACE.PL.
                     ex_type = EX_SFU;
                     op_type = INST_OP_BITS'(INST_SFU_RTUW);
                     // Both suspend the warp, and the RTU releases each through
@@ -1200,11 +1223,20 @@ module VX_decode import
                     op_args.rtuw.slot      = '0;
                     op_args.rtuw.count     = '0;
                     op_args.rtuw.uop       = '0;
+                    op_args.rtuw.pl        = 1'b0;
                     case (funct2)
                         2'd1: begin // WAIT — single-op terminal block
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_WAIT);
                             `USED_IREG (rd);   // status
                             `USED_IREG (rs1);  // handle
+                        end
+                        2'd2: begin // TRACE.PL — per-lane scene/flags/cull (R4-type)
+                            op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_TRACE);
+                            op_args.rtuw.pl = 1'b1;
+                            `USED_IREG (rd);   // handle
+                            `USED_IREG (rs1);  // lane-packed config (payload)
+                            `USED_IREG (rs2);  // per-lane flags|cull
+                            `USED_IREG (rs3);  // per-lane scene
                         end
                         default: begin // TRACE — warp-uniform (funct2=0)
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_TRACE);

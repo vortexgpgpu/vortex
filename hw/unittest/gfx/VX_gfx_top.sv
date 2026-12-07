@@ -93,8 +93,12 @@ module VX_gfx_top import VX_gpu_pkg::*
     input  wire [NC-1:0]                                    tex_req_valid,
     input  wire [NC-1:0][SFU_LANES-1:0]                     tex_req_mask,
     input  wire [NC-1:0][1:0][SFU_LANES-1:0][31:0]          tex_req_coords,
-    input  wire [NC-1:0][SFU_LANES-1:0][TEX_LODF_BITS-1:0]  tex_req_lod,
+    input  wire [NC-1:0][SFU_LANES-1:0][TEX_ARG_BITS-1:0]  tex_req_lod,
     input  wire [NC-1:0][TEX_STAGE_BITS-1:0]                tex_req_stage,
+`ifdef EXT_TEX_DESC_ENABLE
+    input  wire [NC-1:0]                                    tex_req_desc,
+    input  wire [NC-1:0][31:0]                              tex_req_handle,
+`endif
     input  wire [NC-1:0][TEX_REQ_TAG_WIDTH-1:0]             tex_req_tag,
     output wire [NC-1:0]                                    tex_req_ready,
 
@@ -109,7 +113,9 @@ module VX_gfx_top import VX_gpu_pkg::*
     // RTU arm/req/win channels, per core
     // -----------------------------------------------------------------------
     input  wire [NC-1:0]                                    rtu_arm_valid,
-    input  wire [NC-1:0][NW_WIDTH-1:0]                      rtu_arm_wid,
+    input  wire [NC-1:0][RTU_HND_BITS-1:0]                  rtu_arm_hnd,
+    input  wire [NC-1:0]                                    rtu_arm_gen,
+    input  wire [NC-1:0]                                    rtu_arm_pl,
     input  wire [NC-1:0][SFU_LANES-1:0]                     rtu_arm_mask,
     input  wire [NC-1:0][`VX_CFG_MEM_ADDR_WIDTH-1:0]        rtu_arm_scene_base,
     input  wire [NC-1:0][15:0]                              rtu_arm_flags,
@@ -119,14 +125,18 @@ module VX_gfx_top import VX_gpu_pkg::*
     output wire [NC-1:0]                                    rtu_arm_ready,
 
     input  wire [NC-1:0]                                    rtu_req_valid,
-    input  wire [NC-1:0]                                    rtu_req_kind,
-    input  wire [NC-1:0][NW_WIDTH-1:0]                      rtu_req_wid,
+    input  wire [NC-1:0][RTU_REQ_KIND_BITS-1:0]             rtu_req_kind,
+    input  wire [NC-1:0][RTU_HND_BITS-1:0]                  rtu_req_hnd,
+    input  wire [NC-1:0][RTU_REQ_AUX_BITS-1:0]              rtu_req_aux,
+    input  wire [NC-1:0][SFU_LANES-1:0]                     rtu_req_lanes,
     input  wire [NC-1:0][SFU_LANES-1:0][31:0]               rtu_req_data,
     input  wire [NC-1:0][SFU_LANES-1:0][RTU_CB_ACTION_BITS-1:0] rtu_req_cb_action,
     output wire [NC-1:0]                                    rtu_req_ready,
 
     output wire [NC-1:0]                                    rtu_win_valid,
+    output wire [NC-1:0][RTU_WIN_NOTICE_BITS-1:0]           rtu_win_notice,
     output wire [NC-1:0]                                    rtu_win_is_cand,
+    output wire [NC-1:0][RTU_HND_BITS-1:0]                  rtu_win_hnd,
     output wire [NC-1:0][NW_WIDTH-1:0]                      rtu_win_wid,
     output wire [NC-1:0][RTU_SLOT_BITS-1:0]                 rtu_win_slot,
     output wire [NC-1:0][SFU_LANES-1:0]                     rtu_win_mask,
@@ -226,6 +236,23 @@ module VX_gfx_top import VX_gpu_pkg::*
 `endif
 
     // -----------------------------------------------------------------------
+    // Command-processor DMA: the L2's last client slot when the L2 is the LLC
+    // (CP_ON_L2), as in VX_cluster; idle otherwise
+    // -----------------------------------------------------------------------
+    input  wire                                 cp_mem_req_valid,
+    input  wire                                 cp_mem_req_rw,
+    input  wire [`VX_CFG_L1_LINE_SIZE-1:0]      cp_mem_req_byteen,
+    input  wire [EXT_ADDR_W-1:0]                cp_mem_req_addr,
+    input  wire [`VX_CFG_L1_LINE_SIZE*8-1:0]    cp_mem_req_data,
+    input  wire [`UP(MEM_ATTR_WIDTH)-1:0]       cp_mem_req_attr,
+    input  wire [L2_TAG_WIDTH-1:0]              cp_mem_req_tag,
+    output wire                                 cp_mem_req_ready,
+    output wire                                 cp_mem_rsp_valid,
+    output wire [`VX_CFG_L1_LINE_SIZE*8-1:0]    cp_mem_rsp_data,
+    output wire [L2_TAG_WIDTH-1:0]              cp_mem_rsp_tag,
+    input  wire                                 cp_mem_rsp_ready,
+
+    // -----------------------------------------------------------------------
     // L2 memory side (master)
     // -----------------------------------------------------------------------
     output wire [L2_MEM_PORTS-1:0]                       l2_mem_req_valid,
@@ -264,7 +291,12 @@ module VX_gfx_top import VX_gpu_pkg::*
         assign per_core_tex_bus_if[c].req_data.mask   = tex_req_mask[c];
         assign per_core_tex_bus_if[c].req_data.coords = tex_req_coords[c];
         assign per_core_tex_bus_if[c].req_data.lod    = tex_req_lod[c];
+        assign per_core_tex_bus_if[c].req_data.cmp    = 1'b0;
         assign per_core_tex_bus_if[c].req_data.stage  = tex_req_stage[c];
+    `ifdef EXT_TEX_DESC_ENABLE
+        assign per_core_tex_bus_if[c].req_data.desc   = tex_req_desc[c];
+        assign per_core_tex_bus_if[c].req_data.handle = tex_req_handle[c];
+    `endif
         assign per_core_tex_bus_if[c].req_data.tag    = tex_req_tag[c];
         assign tex_req_ready[c]  = per_core_tex_bus_if[c].req_ready;
         assign tex_rsp_valid[c]  = per_core_tex_bus_if[c].rsp_valid;
@@ -313,6 +345,9 @@ module VX_gfx_top import VX_gpu_pkg::*
             .clk          (clk),
             .reset        (reset),
             .dcr_bus_if   (tex_dcr_bus_if),
+        `ifdef EXT_TEX_DESC_ENABLE
+            .desc_flush   (flush_req),
+        `endif
             .tex_bus_if   (tex_bus_if[i]),
             .cache_bus_if (tcache_bus_if[i * TCACHE_NUM_REQS +: TCACHE_NUM_REQS])
         );
@@ -406,7 +441,9 @@ module VX_gfx_top import VX_gpu_pkg::*
     for (genvar c = 0; c < NC; ++c) begin : g_rtu_bind
         assign per_core_rtu_bus_if[c].arm_valid            = rtu_arm_valid[c];
         assign per_core_rtu_bus_if[c].arm_data.src         = '0;
-        assign per_core_rtu_bus_if[c].arm_data.wid         = rtu_arm_wid[c];
+        assign per_core_rtu_bus_if[c].arm_data.hnd         = rtu_arm_hnd[c];
+        assign per_core_rtu_bus_if[c].arm_data.gen         = rtu_arm_gen[c];
+        assign per_core_rtu_bus_if[c].arm_data.pl          = rtu_arm_pl[c];
         assign per_core_rtu_bus_if[c].arm_data.mask        = rtu_arm_mask[c];
         assign per_core_rtu_bus_if[c].arm_data.scene_base  = rtu_arm_scene_base[c];
         assign per_core_rtu_bus_if[c].arm_data.flags       = rtu_arm_flags[c];
@@ -418,13 +455,17 @@ module VX_gfx_top import VX_gpu_pkg::*
         assign per_core_rtu_bus_if[c].req_valid          = rtu_req_valid[c];
         assign per_core_rtu_bus_if[c].req_data.kind      = rtu_req_kind[c];
         assign per_core_rtu_bus_if[c].req_data.src       = '0;
-        assign per_core_rtu_bus_if[c].req_data.wid       = rtu_req_wid[c];
+        assign per_core_rtu_bus_if[c].req_data.hnd       = rtu_req_hnd[c];
+        assign per_core_rtu_bus_if[c].req_data.aux       = rtu_req_aux[c];
+        assign per_core_rtu_bus_if[c].req_data.lanes     = rtu_req_lanes[c];
         assign per_core_rtu_bus_if[c].req_data.data      = rtu_req_data[c];
         assign per_core_rtu_bus_if[c].req_data.cb_action = rtu_req_cb_action[c];
         assign rtu_req_ready[c] = per_core_rtu_bus_if[c].req_ready;
 
         assign rtu_win_valid[c]   = per_core_rtu_bus_if[c].win_valid;
+        assign rtu_win_notice[c]  = per_core_rtu_bus_if[c].win_data.notice;
         assign rtu_win_is_cand[c] = per_core_rtu_bus_if[c].win_data.is_cand;
+        assign rtu_win_hnd[c]     = per_core_rtu_bus_if[c].win_data.hnd;
         assign rtu_win_wid[c]     = per_core_rtu_bus_if[c].win_data.wid;
         assign rtu_win_slot[c]    = per_core_rtu_bus_if[c].win_data.slot;
         assign rtu_win_mask[c]    = per_core_rtu_bus_if[c].win_data.mask;
@@ -461,6 +502,12 @@ module VX_gfx_top import VX_gpu_pkg::*
     ) rtcache_bus_if [`VX_CFG_NUM_RTU_CORES * RTCACHE_NUM_REQS] ();
 
     for (genvar i = 0; i < `VX_CFG_NUM_RTU_CORES; ++i) begin : g_rtu_core
+        VX_dcr_bus_if rtu_dcr_bus_if();
+        assign rtu_dcr_bus_if.req_valid = dcr_req_valid;
+        assign rtu_dcr_bus_if.req_data  = dcr_req_data;
+        `UNUSED_VAR (rtu_dcr_bus_if.rsp_valid)
+        `UNUSED_VAR (rtu_dcr_bus_if.rsp_data)
+
         VX_rtu_core #(
             .INSTANCE_ID     (`SFORMATF(("%s-rtu%0d", INSTANCE_ID, i))),
             .NUM_LANES       (SFU_LANES),
@@ -471,6 +518,11 @@ module VX_gfx_top import VX_gpu_pkg::*
         ) rtu_core (
             .clk          (clk),
             .reset        (reset),
+            .core_base    (CORE_ID_WIDTH'(i * RTU_CORES_PER_RTU)),
+            .dcr_bus_if   (rtu_dcr_bus_if),
+        `ifdef PERF_ENABLE
+            `UNUSED_PIN (perf_rtu),
+        `endif
             .rtu_bus_if   (rtu_bus_if[i]),
             .cache_bus_if (rtcache_bus_if[i * RTCACHE_NUM_REQS])
         );
@@ -529,7 +581,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .MRSQ_SIZE      (`VX_CFG_RTCACHE_MRSQ_SIZE),
         .MREQ_SIZE      (`VX_CFG_RTCACHE_MREQ_SIZE),
         .TAG_WIDTH      (RTCACHE_BUS_TAG_WIDTH),
-        .WRITE_ENABLE   (0),
+        .WRITE_ENABLE   (1),   // a trace's spill record goes out through it
         .WRITEBACK      (0),
         .DIRTY_BYTES    (0),
         .NC_ENABLE      (0),
@@ -620,7 +672,8 @@ module VX_gfx_top import VX_gpu_pkg::*
         .NUM_REQS     (UMMU_NUM_REQS),
         .TLB_SIZE     (`VX_CFG_UTLB_SIZE),
         .EXEC_SIDE    (0),
-        .WRITE_ENABLE (0),
+        .WRITE_ENABLE (`VX_CFG_EXT_RTU_ENABLED), // the rtcache writes a trace's spill record
+        .FLUSH_ORDER  (0),  // the tcache and rtcache forward no flush, the DXA sends none
         .RSP_OUT_BUF  (2),
         .PARK_REG     (1),
         .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
@@ -805,7 +858,35 @@ module VX_gfx_top import VX_gpu_pkg::*
     VX_mem_bus_if #(
         .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
-    ) l2_core_if [L2_NUM_REQS] ();
+    ) l2_core_if [L2_CACHE_REQS] ();
+
+    if (CP_ON_L2 != 0) begin : g_cp_l2_client
+        assign l2_core_if[L2_CP_IDX].req_valid       = cp_mem_req_valid;
+        assign l2_core_if[L2_CP_IDX].req_data.rw     = cp_mem_req_rw;
+        assign l2_core_if[L2_CP_IDX].req_data.byteen = cp_mem_req_byteen;
+        assign l2_core_if[L2_CP_IDX].req_data.addr   = cp_mem_req_addr;
+        assign l2_core_if[L2_CP_IDX].req_data.data   = cp_mem_req_data;
+        assign l2_core_if[L2_CP_IDX].req_data.attr   = cp_mem_req_attr;
+        assign l2_core_if[L2_CP_IDX].req_data.tag    = cp_mem_req_tag;
+        assign cp_mem_req_ready = l2_core_if[L2_CP_IDX].req_ready;
+        assign cp_mem_rsp_valid = l2_core_if[L2_CP_IDX].rsp_valid;
+        assign cp_mem_rsp_data  = l2_core_if[L2_CP_IDX].rsp_data.data;
+        assign cp_mem_rsp_tag   = l2_core_if[L2_CP_IDX].rsp_data.tag;
+        assign l2_core_if[L2_CP_IDX].rsp_ready = cp_mem_rsp_ready;
+    end else begin : g_no_cp_l2_client
+        `UNUSED_VAR (cp_mem_req_valid)
+        `UNUSED_VAR (cp_mem_req_rw)
+        `UNUSED_VAR (cp_mem_req_byteen)
+        `UNUSED_VAR (cp_mem_req_addr)
+        `UNUSED_VAR (cp_mem_req_data)
+        `UNUSED_VAR (cp_mem_req_attr)
+        `UNUSED_VAR (cp_mem_req_tag)
+        `UNUSED_VAR (cp_mem_rsp_ready)
+        assign cp_mem_req_ready = 1'b0;
+        assign cp_mem_rsp_valid = 1'b0;
+        assign cp_mem_rsp_data  = '0;
+        assign cp_mem_rsp_tag   = '0;
+    end
 
 `ifdef EXT_GFX_CLUSTER_ENABLE
     VX_dcr_bus_if gfx_dcr_bus_if();
@@ -836,6 +917,14 @@ module VX_gfx_top import VX_gpu_pkg::*
         .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH (L2_TAG_WIDTH)
     ) rcache_l2_bus_if();
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    // the geometry front end's line port (loads, and record writes the L2
+    // acknowledges), as VX_cluster wires it
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (L2_TAG_WIDTH)
+    ) geom_l2_bus_if();
+`endif
 `endif
 
 `ifdef VX_CFG_EXT_OM_ENABLE
@@ -868,6 +957,9 @@ module VX_gfx_top import VX_gpu_pkg::*
         .raster_kmu_bus_if (raster_kmu_bus_if),
         .rcache_mem_bus_if (rcache_l2_bus_if),
         .raster_launch_if  (raster_launch_if),
+    `ifdef VX_CFG_EXT_GEOM_ENABLE
+        .geom_mem_bus_if   (geom_l2_bus_if),
+    `endif
     `endif
     `ifdef VX_CFG_EXT_OM_ENABLE
         .socket_mem_bus_if (socket_mem_bus_if),
@@ -930,6 +1022,16 @@ module VX_gfx_top import VX_gpu_pkg::*
         .bus_out_if (l2_core_if[L2_GFX_OM_IDX])
     );
 `endif
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    VX_mem_bus_connect gfx_mem_bus_cmmu_geom_idx_connect (
+        .bus_in_if  (geom_l2_bus_if),
+        .bus_out_if (gfx_mem_bus_if[CMMU_GEOM_IDX])
+    );
+    VX_mem_bus_connect l2_core_l2_gfx_geom_idx_connect (
+        .bus_in_if  (gfx_phys_bus_if[CMMU_GEOM_IDX]),
+        .bus_out_if (l2_core_if[L2_GFX_GEOM_IDX])
+    );
+`endif
 
     VX_tlb_bus_if #(
         .ID_WIDTH (L1_TLB_ID_WIDTH)
@@ -957,9 +1059,10 @@ module VX_gfx_top import VX_gpu_pkg::*
         .NUM_REQS     (CMMU_NUM_REQS),
         .TLB_SIZE     (`VX_CFG_CTLB_SIZE),
         .EXEC_SIDE    (0),
-        .WRITE_ENABLE (`VX_CFG_EXT_OM_ENABLED),
+        .WRITE_ENABLE (`VX_CFG_EXT_OM_ENABLED || `VX_CFG_EXT_GEOM_ENABLED),
         .RSP_OUT_BUF  (2),
         .PARK_REG     (1),
+        .REQ_SKID     (1),
         .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH    (L2_TAG_WIDTH)
     ) cmmu (
@@ -988,6 +1091,12 @@ module VX_gfx_top import VX_gpu_pkg::*
     VX_mem_bus_connect l2_core_l2_gfx_om_idx_connect (
         .bus_in_if  (ocache_l2_bus_if),
         .bus_out_if (l2_core_if[L2_GFX_OM_IDX])
+    );
+`endif
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    VX_mem_bus_connect l2_core_l2_gfx_geom_idx_connect (
+        .bus_in_if  (geom_l2_bus_if),
+        .bus_out_if (l2_core_if[L2_GFX_GEOM_IDX])
     );
 `endif
 `endif // CLUSTER_UNIT_MMU_ENABLE
@@ -1052,7 +1161,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .NUM_BANKS      (L2_NUM_BANKS),
         .NUM_WAYS       (`VX_CFG_L2_NUM_WAYS),
         .WORD_SIZE      (L2_WORD_SIZE),
-        .NUM_REQS       (L2_NUM_REQS),
+        .NUM_REQS       (L2_CACHE_REQS),
         .MEM_PORTS      (L2_MEM_PORTS),
         .CRSQ_SIZE      (`VX_CFG_L2_CRSQ_SIZE),
         .MSHR_SIZE      (`VX_CFG_L2_MSHR_SIZE),
@@ -1064,6 +1173,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .WRITEBACK      (`VX_CFG_L2_WRITEBACK),
         .DIRTY_BYTES    (`VX_CFG_L2_DIRTYBYTES),
         .LAZY_FETCH     (`VX_CFG_L2_LAZY_FETCH),
+        .WRITE_AROUND   (CP_ON_L2),
         .REPL_POLICY    (`VX_CFG_L2_REPL_POLICY),
         .CORE_OUT_BUF   (3),
         .MEM_OUT_BUF    (3),
@@ -1071,7 +1181,11 @@ module VX_gfx_top import VX_gpu_pkg::*
         .NC_ENABLE      (1),
         .PASSTHRU       (!`VX_CFG_L2_ENABLED),
         .IS_LLC         (L2_IS_LLC),
-        .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED)
+        .SHARED_LLC     (L2_SHARED_LLC),
+        .BANK_HASH      (`VX_CFG_L2_BANK_HASH),
+        .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED),
+        // the geometry front end's record writes ask the L2 for a response
+        .WRSP_PORTS     (L2_CACHE_REQS'(`VX_CFG_EXT_GEOM_ENABLED) << L2_GFX_GEOM_IDX)
     ) l2cache (
         .clk            (clk),
         .reset          (reset),

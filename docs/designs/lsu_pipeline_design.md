@@ -96,7 +96,7 @@ Load-bearing properties:
   (`NUM_THREADS` stacks), so groups start on absolute group boundaries and
   the map needs no subtract or add of the window base: it rewires the
   thread and word fields and XORs the word field with the low bits of the
-  group index shifted left by log2(`S`). The base is aligned to the larger of 256 KB and a group, so
+  group index shifted left by log2(`S`). The base is aligned to the larger of 512 KB and a group, so
   any thread count keeps it a group multiple; above 32 threads it moves down,
   and the local memory window, which starts there, moves with it.
 - **Window membership is a narrow compare.** Both window bounds are asserted

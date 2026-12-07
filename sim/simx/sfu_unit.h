@@ -27,8 +27,8 @@
 #ifdef VX_CFG_EXT_TEX_ENABLE
 #include "tex/tex_unit.h"
 #endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-#include "om/om_unit.h"
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+#include "raster/frag_order.h"
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 #include "rtu/rtu_unit.h"
@@ -78,6 +78,11 @@ public:
 
   CsrUnit &csr_unit() { return *csr_unit_; }
   const WctlUnit &wctl_unit() const { return *wctl_unit_; }
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // Fragment launches, from the core's launch path as it passes their payload
+  // beat on to the CTA dispatcher; each belongs to the next warp that starts.
+  SimEventLink<FragLaunch> frag_launch_in;
+#endif
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	// Outbound DXA request channel — bound by Cluster to
@@ -91,13 +96,6 @@ public:
 	// these to the cluster-level TexBus arbiter (which fans into TexCore).
 	SimPortOut<TexReq> tex_req_out;
 	SimPortIn<TexRsp> tex_rsp_in;
-#endif
-
-#ifdef VX_CFG_EXT_OM_ENABLE
-	// Outbound OM request channel. Cluster binds to OmCore::om_req_in[cid].
-	// vx_om has no return value — there is no rsp channel; OmCore drives
-	// the R-M-W asynchronously through the ocache.
-	SimPortOut<OmReq> om_req_out;
 #endif
 
 #ifdef VX_CFG_EXT_RTU_ENABLE
@@ -126,6 +124,10 @@ private:
 	SharedRes shared_res(uint32_t block);
 	uint32_t res_rr_[RES_COUNT] = {};
 
+#ifdef WARP_START_ENABLE
+  // Read for its active warps, whose rising bits are warp starts.
+  const Scheduler &sched_;
+#endif
 	std::unique_ptr<WctlUnit> wctl_unit_;
 	std::unique_ptr<CsrUnit>  csr_unit_;
 	// The unit a result in the output channel came from: the warp-control and
@@ -146,10 +148,33 @@ private:
 	void send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass pe);
 	// A barrier's memory drain: see SfuUnit::mem_drained in sfu_unit.cpp.
 	bool mem_drained(uint32_t wid) const;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  std::unique_ptr<FragOrder> frag_order_;
+  // The fragment warps started in the last cycle, in launch order.
+  std::vector<FragStart> frag_starts_;
+  // Fragment launches whose warp has not started yet, oldest first.
+  std::deque<FragLaunch> frag_launches_;
+  void on_frag_launch(const FragLaunch &launch);
+#endif
+#ifdef VX_SIMX_TEX_DESC
+  // VX_CSR_TEX_DESC, the warp's texture descriptor address, undefined until
+  // written: no reset clears it.
+  std::array<Word, VX_CFG_NUM_WARPS> tex_desc_{};
+#endif
+#ifdef WARP_START_ENABLE
+  // A warp starts a program as its active bit rises (see
+  // SfuUnit::sample_starts): the scheduler's active bits as of the last tick.
+  WarpMask active_r_;
+  void sample_starts();
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  // The warps started in the last cycle.
+  WarpMask starts_;
+#endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
   // A WAIT that returns its status releases its warp through sched_unlock_out,
   // not at commit.
-  void release_wait(instr_trace_t *trace);
+  void release_wait(instr_trace_t *trace, uint32_t delay);
   // An op that streams its registers to the RTU, one per beat, holds its block
   // until the last beat: true while it still has an earlier beat to send.
   bool rtu_beats_pending(uint32_t b, const instr_trace_t *trace, uint32_t beats);
@@ -189,9 +214,6 @@ private:
 #endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
 	std::unique_ptr<TexUnit>  tex_unit_;
-#endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-	std::unique_ptr<OmUnit>   om_unit_;
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 	std::unique_ptr<RtuUnit>    rtu_unit_;

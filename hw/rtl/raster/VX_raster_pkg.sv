@@ -34,25 +34,108 @@ typedef struct packed {
     logic [`VX_RASTER_DIM_BITS-1:0] dst_xmax;      // Destination window xmax
     logic [`VX_RASTER_DIM_BITS-1:0] dst_ymin;      // Destination window ymin
     logic [`VX_RASTER_DIM_BITS-1:0] dst_ymax;      // Destination window ymax
+    logic                           msaa;          // 4 samples per pixel
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     // Early-Z: shared depth-buffer config snooped from the OM depth DCRs. The
     // raster unit reads committed depth and culls occluded fragments before the
     // packer when earlyz_safe is set (monotonic func, no FS depth-export).
     logic [`RASTER_ADDR_BITS-1:0]   zbuf_addr;     // Depth buffer base address (block)
     logic [OM_PITCH_BITS-1:0]   zbuf_pitch;    // Depth buffer row pitch (bytes)
+    logic [OM_SAMPLE_STRIDE_BITS-1:0] zbuf_sample_stride; // words between its sample images
     logic [OM_DEPTH_FUNC_BITS-1:0] depth_func; // Depth compare function
     logic                           earlyz_safe;   // 1 = early-Z cull permitted
+    logic                           depth_d24;     // D24S8 target: the only plane early-Z tests
 `endif
 } raster_dcrs_t;
+
+// A primitive's pixel rectangle, [xmin, xmax) x [ymin, ymax).
+typedef struct packed {
+    logic [`VX_RASTER_DIM_BITS-1:0] xmin;
+    logic [`VX_RASTER_DIM_BITS-1:0] xmax;
+    logic [`VX_RASTER_DIM_BITS-1:0] ymin;
+    logic [`VX_RASTER_DIM_BITS-1:0] ymax;
+} raster_rect_t;
+
+localparam RASTER_RECT_BITS = $bits(raster_rect_t);
+
+// Samples a pixel's coverage is kept for: 4 under multisampling, bit 0 alone at
+// one sample. The sample positions below are the 4x pattern's.
+localparam RASTER_SAMPLES = 4;
 
 typedef struct packed {
     logic [`VX_RASTER_DIM_BITS-2:0] pos_x;     // quad x position
     logic [`VX_RASTER_DIM_BITS-2:0] pos_y;     // quad y position
-    logic [3:0]                     mask;      // quad coverage mask
+    logic [3:0][RASTER_SAMPLES-1:0] mask;      // pixel p's sample coverage
     logic [`VX_RASTER_PID_BITS-1:0] pid;       // primitive index
 } raster_stamp_t;
 // Per-corner edge values (bcoords) are not carried: the fragment shader
-// recomputes them from the primitive edges and its own pixel.
+// recomputes them from the primitive edges and its own pixel. A pixel is covered
+// when any of its samples is.
+
+// The standard 4x positions as offsets from the pixel centre in 1/16 px:
+// (-2,-6), (6,-2), (-6,2), (2,6). Sample k moves a plane with gradients (a, b)
+// by (a*DX16[k] + b*DY16[k]) >>> 4; samples 2 and 3 mirror 1 and 0. The sum is
+// formed RASTER_SAMPLE_SUM_BITS wide, so it cannot wrap before the shift, and
+// the shifted offset fits the data width.
+localparam RASTER_SAMPLE_SUM_BITS = `RASTER_DATA_BITS + 4;
+
+function automatic [`RASTER_DATA_BITS-1:0] raster_sample_offset (
+    input logic [`RASTER_DATA_BITS-1:0] a,
+    input logic [`RASTER_DATA_BITS-1:0] b,
+    input logic [1:0]                   k
+);
+    logic signed [RASTER_SAMPLE_SUM_BITS-1:0] sa, sb, v, d;
+    begin
+        sa = RASTER_SAMPLE_SUM_BITS'($signed(a));
+        sb = RASTER_SAMPLE_SUM_BITS'($signed(b));
+        v  = (k[0] ^ k[1]) ? ((sa <<< 2) + (sa <<< 1) - (sb <<< 1))   //  6a - 2b
+                           : ((sa <<< 1) + (sb <<< 2) + (sb <<< 1));  //  2a + 6b
+        d  = k[0] ? v : -v;
+        raster_sample_offset = `RASTER_DATA_BITS'(d >>> 4);
+    end
+endfunction
+
+// c + raster_sample_offset(a, b, k) as one sum: c + (d >>> 4) == (16c + d) >>> 4
+// (16c has no low bits), and d = +-(t1 + t2 + t3) is folded into the operands'
+// signs: t1 = 4a or 2a, t2 = 2a or 4b (both negated when k[0] = 0), t3 = 2b
+// (negated when k[1] = 0); each negation is ~x + 1, the ones gathered in one
+// constant. Four operands and a constant: one carry-propagate add behind a
+// compressor tree instead of three adds in series (the block evaluator's MSAA
+// origin term). Bit-exact with the two-step form.
+localparam RASTER_CORG_BITS = RASTER_SAMPLE_SUM_BITS + 5;
+// (the sum's low 4 bits and its top bits are dropped by design)
+`IGNORE_UNUSED_BEGIN
+function automatic [`RASTER_DATA_BITS-1:0] raster_sample_corg (
+    input logic [`RASTER_DATA_BITS-1:0] c,
+    input logic [`RASTER_DATA_BITS-1:0] a,
+    input logic [`RASTER_DATA_BITS-1:0] b,
+    input logic [1:0]                   k
+);
+    logic [RASTER_CORG_BITS-1:0] sa, sb, t1, t2, t3, c16, s1, y1, s2, y2, sum;
+    logic sel;
+    begin
+        sa  = RASTER_CORG_BITS'($signed(a));
+        sb  = RASTER_CORG_BITS'($signed(b));
+        // 16c + the constant 2 * ~k[0] + ~k[1] (< 16: it fills 16c's low bits)
+        c16 = (RASTER_CORG_BITS'($signed(c)) << 4) | RASTER_CORG_BITS'({~k[0], ~k[1]});
+        sel = k[0] ^ k[1];
+        t1  = sel ? (sa << 2) : (sa << 1);
+        t2  = sel ? (sa << 1) : (sb << 2);
+        t3  = sb << 1;
+        t1  = k[0] ? t1 : ~t1;
+        t2  = k[0] ? t2 : ~t2;
+        t3  = k[1] ? t3 : ~t3;
+        // two 3:2 compressor levels, then one carry-propagate add (written out:
+        // a synthesis front end may otherwise chain the four adds)
+        s1  = c16 ^ t1 ^ t2;
+        y1  = ((c16 & t1) | (c16 & t2) | (t1 & t2)) << 1;
+        s2  = s1 ^ y1 ^ t3;
+        y2  = ((s1 & y1) | (s1 & t3) | (y1 & t3)) << 1;
+        sum = s2 + y2;
+        raster_sample_corg = sum[4 +: `RASTER_DATA_BITS];
+    end
+endfunction
+`IGNORE_UNUSED_END
 
 // ── stamp delivery on the KMU launch bus ─────────────────────────────────
 // A fragment launch's payload beat carries the wave's stamps as lane launch words. A

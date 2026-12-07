@@ -203,6 +203,26 @@ module VX_cache_init_eq_top import VX_gpu_pkg::*; #(
         assign out1_if[i].rsp_data.tag   = out_rsp_tag_r[i];
     end
 
+    // The DUT takes the core requests as flat vectors and gates only their
+    // valid and ready; the request data and the responses pass around it, as
+    // in VX_cache.
+    wire [NUM_REQS-1:0]                          dut_in_valid, dut_in_ready;
+    wire [NUM_REQS-1:0][`UP(MEM_ATTR_WIDTH)-1:0] dut_in_attr;
+    wire [NUM_REQS-1:0][TAG_WIDTH-1:0]           dut_in_tag;
+    wire [NUM_REQS-1:0]                          dut_out_valid, dut_out_ready;
+    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_dut_bus
+        assign dut_in_valid[i]        = in0_if[i].req_valid;
+        assign dut_in_attr[i]         = `UP(MEM_ATTR_WIDTH)'(in0_if[i].req_data.attr);
+        assign dut_in_tag[i]          = in0_if[i].req_data.tag;
+        assign in0_if[i].req_ready    = dut_in_ready[i];
+        assign out0_if[i].req_valid   = dut_out_valid[i];
+        assign out0_if[i].req_data    = in0_if[i].req_data;
+        assign dut_out_ready[i]       = out0_if[i].req_ready;
+        assign in0_if[i].rsp_valid    = out0_if[i].rsp_valid;
+        assign in0_if[i].rsp_data     = out0_if[i].rsp_data;
+        assign out0_if[i].rsp_ready   = in0_if[i].rsp_ready;
+    end
+
     VX_cache_init #(
         .NUM_REQS      (NUM_REQS),
         .NUM_BANKS     (NUM_BANKS),
@@ -217,8 +237,12 @@ module VX_cache_init_eq_top import VX_gpu_pkg::*; #(
     ) dut (
         .clk                 (clk),
         .reset               (reset),
-        .core_bus_in_if      (in0_if),
-        .core_bus_out_if     (out0_if),
+        .core_req_in_valid   (dut_in_valid),
+        .core_req_in_attr    (dut_in_attr),
+        .core_req_in_tag     (dut_in_tag),
+        .core_req_in_ready   (dut_in_ready),
+        .core_req_out_valid  (dut_out_valid),
+        .core_req_out_ready  (dut_out_ready),
         .xbar_req_fire       (xbar_req_fire),
         .bank_req_fire       (bank_req_fire),
         .bank_req_held       (bank_held_r),

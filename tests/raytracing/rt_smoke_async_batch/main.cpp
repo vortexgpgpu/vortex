@@ -24,6 +24,7 @@
 #include <cstring>
 
 #include <vortex2.h>
+#include <raytrace.h>   // wrap_flat_scene
 #include <VX_types.h>
 #include "common.h"
 
@@ -38,6 +39,7 @@
 
 const char* kernel_file = "kernel.vxbin";
 uint32_t num_lanes = 1;
+bool     per_lane  = false;
 
 vx_device_h device       = nullptr;
 vx_buffer_h scene_bufs[RTU_ASYNC_NUM_BATCH] = {nullptr};
@@ -49,14 +51,16 @@ kernel_arg_t kernel_arg  = {};
 
 static void show_usage() {
   std::cout << "PRISM RTU async batch smoke test." << std::endl;
-  std::cout << "Usage: [-k kernel] [-n lanes] [-h]" << std::endl;
+  std::cout << "Usage: [-k kernel] [-n lanes] [-p] [-h]" << std::endl;
+  std::cout << "  -p    trace in the per-lane form (TRACE.PL)" << std::endl;
 }
 
 static void parse_args(int argc, char** argv) {
   int c;
-  while ((c = getopt(argc, argv, "n:k:h")) != -1) {
+  while ((c = getopt(argc, argv, "n:k:ph")) != -1) {
     switch (c) {
     case 'n': num_lanes = atoi(optarg); break;
+    case 'p': per_lane = true; break;
     case 'k': kernel_file = optarg; break;
     case 'h': show_usage(); exit(0);
     default:  show_usage(); exit(-1);
@@ -88,24 +92,26 @@ int main(int argc, char* argv[]) {
   // Build NUM_BATCH single-triangle scenes. Triangle i at z = (i+1)
   // so hit_t = (i+1) for each ray (ray origin is at z=0 shooting
   // +z, so t = triangle_z - 0 = triangle_z).
-  uint8_t scene_bytes[RTU_ASYNC_NUM_BATCH][64] = {};
+  std::vector<uint8_t> scene_bytes[RTU_ASYNC_NUM_BATCH];
   for (int i = 0; i < RTU_ASYNC_NUM_BATCH; ++i) {
-    uint32_t* hdr = reinterpret_cast<uint32_t*>(scene_bytes[i]);
+    scene_bytes[i].assign(64, 0);
+    uint32_t* hdr = reinterpret_cast<uint32_t*>(scene_bytes[i].data());
     hdr[0] = 1;  // triangle_count
-    float* tris = reinterpret_cast<float*>(scene_bytes[i] + RTU_SCENE_HDR_BYTES);
+    float* tris = reinterpret_cast<float*>(scene_bytes[i].data() + RTU_SCENE_HDR_BYTES);
     float z = float(i + 1);
     tris[0] = 0.f; tris[1] = 0.f; tris[2] = z;  // v0
     tris[3] = 1.f; tris[4] = 0.f; tris[5] = z;  // v1
     tris[6] = 0.f; tris[7] = 1.f; tris[8] = z;  // v2
     uint32_t* tri_flags = reinterpret_cast<uint32_t*>(
-        scene_bytes[i] + RTU_SCENE_HDR_BYTES + RTU_TRI_FLAGS_OFFSET);
+        scene_bytes[i].data() + RTU_SCENE_HDR_BYTES + RTU_TRI_FLAGS_OFFSET);
     *tri_flags = RTU_TRI_FLAG_OPAQUE;
+    vortex::raytrace::wrap_flat_scene(scene_bytes[i]);
 
-    RT_CHECK(vx_buffer_create(device, sizeof(scene_bytes[i]),
+    RT_CHECK(vx_buffer_create(device, scene_bytes[i].size(),
                               VX_MEM_READ, &scene_bufs[i]));
     RT_CHECK(vx_buffer_address(scene_bufs[i], &kernel_arg.scene_addr[i]));
-    RT_CHECK(vx_enqueue_write(queue, scene_bufs[i], 0, scene_bytes[i],
-                              sizeof(scene_bytes[i]), 0, nullptr, nullptr));
+    RT_CHECK(vx_enqueue_write(queue, scene_bufs[i], 0, scene_bytes[i].data(),
+                              scene_bytes[i].size(), 0, nullptr, nullptr));
   }
 
   // Result buffer.
@@ -114,6 +120,7 @@ int main(int argc, char* argv[]) {
   RT_CHECK(vx_buffer_address(res_buffer, &kernel_arg.results_addr));
 
   kernel_arg.num_lanes        = num_lanes;
+  kernel_arg.per_lane         = per_lane;
   kernel_arg.ray_origin[0]    = 0.25f;
   kernel_arg.ray_origin[1]    = 0.25f;
   kernel_arg.ray_origin[2]    = 0.0f;
@@ -170,6 +177,8 @@ int main(int argc, char* argv[]) {
     }
   }
 
+  // model_parity compares this summary across simx and rtlsim
+  vx_device_dump_perf(device, stdout);
   cleanup();
 
   if (errors != 0) {

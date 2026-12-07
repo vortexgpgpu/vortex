@@ -162,7 +162,12 @@ public:
 
     // force random values for uninitialized signals
     context_->randReset(VERILATOR_RESET_VALUE);
+#ifdef VX_DBG_RTLSIM_SEED
+    // another random-init draw (CI: random power-up values of every register)
+    context_->randSeed(VX_DBG_RTLSIM_SEED);
+#else
     context_->randSeed(50);
+#endif
 
   #ifdef SAIF_OUTPUT
     // The port recorders (hw/scripts/saif_ports.py) write <SAIF file without

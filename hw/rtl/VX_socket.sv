@@ -453,12 +453,17 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // DCR fan-out — cores first, then socket-resident unit consumers
     // (TEX units, DXA). Declared before its consumers below.
     localparam SOCKET_NUM_DCR_TEX  = `VX_CFG_EXT_TEX_ENABLED * `VX_CFG_NUM_TEX_CORES;
-    localparam SOCKET_NUM_DCR_REQS = `VX_CFG_SOCKET_SIZE + SOCKET_NUM_DCR_TEX + `VX_CFG_EXT_DXA_ENABLED;
+    localparam SOCKET_NUM_DCR_RTU  = `VX_CFG_EXT_RTU_ENABLED * `VX_CFG_NUM_RTU_CORES;
+    localparam SOCKET_NUM_DCR_REQS = `VX_CFG_SOCKET_SIZE + SOCKET_NUM_DCR_TEX + `VX_CFG_EXT_DXA_ENABLED
+                                   + SOCKET_NUM_DCR_RTU;
 `ifdef VX_CFG_EXT_TEX_ENABLE
     localparam SOCKET_DCR_TEX_BASE = `VX_CFG_SOCKET_SIZE;
 `endif
 `ifdef VX_CFG_EXT_DXA_ENABLE
     localparam SOCKET_DCR_DXA_IDX  = `VX_CFG_SOCKET_SIZE + SOCKET_NUM_DCR_TEX;
+`endif
+`ifdef VX_CFG_EXT_RTU_ENABLE
+    localparam SOCKET_DCR_RTU_BASE = `VX_CFG_SOCKET_SIZE + SOCKET_NUM_DCR_TEX + `VX_CFG_EXT_DXA_ENABLED;
 `endif
 
     VX_dcr_bus_if per_core_dcr_bus_if[SOCKET_NUM_DCR_REQS]();
@@ -516,6 +521,12 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_tex_perf_if per_core_tex_perf_if [`VX_CFG_NUM_TEX_CORES] ();
 `endif
 
+`ifdef EXT_TEX_DESC_ENABLE
+    // the tcache flush also empties the TEX cores' descriptor slots (assigned
+    // with the flush below)
+    wire tex_desc_flush;
+`endif
+
     for (genvar i = 0; i < `VX_CFG_NUM_TEX_CORES; ++i) begin : g_tex_core
         VX_tex_core #(
             .INSTANCE_ID (`SFORMATF(("%s-tex%0d", INSTANCE_ID, i))),
@@ -529,6 +540,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             .perf_tex_if  (per_core_tex_perf_if[i]),
         `endif
             .dcr_bus_if   (per_core_dcr_bus_if[SOCKET_DCR_TEX_BASE + i]),
+        `ifdef EXT_TEX_DESC_ENABLE
+            .desc_flush   (tex_desc_flush),
+        `endif
             .tex_bus_if   (tex_bus_if[i]),
             .cache_bus_if (tcache_bus_if[i * TCACHE_NUM_REQS +: TCACHE_NUM_REQS])
         );
@@ -681,6 +695,13 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `endif
 
     for (genvar i = 0; i < `VX_CFG_NUM_RTU_CORES; ++i) begin : g_rtu_core
+        // Alias the DCR array element onto a scalar interface (see the DXA's).
+        VX_dcr_bus_if rtu_dcr_bus_if();
+        assign rtu_dcr_bus_if.req_valid = per_core_dcr_bus_if[SOCKET_DCR_RTU_BASE + i].req_valid;
+        assign rtu_dcr_bus_if.req_data  = per_core_dcr_bus_if[SOCKET_DCR_RTU_BASE + i].req_data;
+        assign per_core_dcr_bus_if[SOCKET_DCR_RTU_BASE + i].rsp_valid = rtu_dcr_bus_if.rsp_valid;
+        assign per_core_dcr_bus_if[SOCKET_DCR_RTU_BASE + i].rsp_data  = rtu_dcr_bus_if.rsp_data;
+
         VX_rtu_core #(
             .INSTANCE_ID     (`SFORMATF(("%s-rtu%0d", INSTANCE_ID, i))),
             .NUM_LANES       (`VX_CFG_NUM_SFU_LANES),
@@ -691,6 +712,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         ) rtu_core (
             .clk          (clk),
             .reset        (reset),
+            .core_base    (CORE_ID_WIDTH'(socket_id * `VX_CFG_SOCKET_SIZE) + CORE_ID_WIDTH'(i * RTU_CORES_PER_RTU)),
+            .dcr_bus_if   (rtu_dcr_bus_if),
         `ifdef PERF_ENABLE
             .perf_rtu     (per_core_rtu_perf[i]),
         `endif
@@ -766,7 +789,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .MRSQ_SIZE      (`VX_CFG_RTCACHE_MRSQ_SIZE),
         .MREQ_SIZE      (`VX_CFG_RTCACHE_MREQ_SIZE),
         .TAG_WIDTH      (RTCACHE_BUS_TAG_WIDTH),
-        .WRITE_ENABLE   (0),
+        .WRITE_ENABLE   (1),   // a trace's spill record goes out through it
         .WRITEBACK      (0),
         .DIRTY_BYTES    (0),
         .NC_ENABLE      (0),
@@ -918,7 +941,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .NUM_REQS     (UMMU_NUM_REQS),
         .TLB_SIZE     (`VX_CFG_UTLB_SIZE),
         .EXEC_SIDE    (0),
-        .WRITE_ENABLE (0),
+        .WRITE_ENABLE (`VX_CFG_EXT_RTU_ENABLED), // the rtcache writes a trace's spill record
+        .FLUSH_ORDER  (0),  // the tcache and rtcache forward no flush, the DXA sends none
         .RSP_OUT_BUF  (2),
         .PARK_REG     (1),
         .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
@@ -1112,6 +1136,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `ifdef VX_CFG_EXT_TEX_ENABLE
     assign tcache_flush_if.req = socket_flush_req || unit_cache_flush_req;
     assign tcache_flush_done_w = tcache_flush_if.done;
+`ifdef EXT_TEX_DESC_ENABLE
+    assign tex_desc_flush = tcache_flush_if.req;
+`endif
 `else
     assign tcache_flush_done_w = 1'b1;
 `endif

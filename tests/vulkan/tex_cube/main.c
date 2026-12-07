@@ -8,6 +8,18 @@
  * full-screen quad on a 32x32 target. The fragment shader samples every
  * face through a direction vector and checks all six colours in-shader,
  * writing green on match / red on mismatch.
+ *
+ *   cube_faces     -- NEAREST, each face's centre
+ *   cube_seamless  -- LINEAR on face edges and a corner: a cube filters
+ *                     seamlessly, so an edge blends its two faces half and half
+ *                     and a corner averages the three that meet there
+ *   cube_lod_seam  -- the implicit LOD (textureQueryLod) of a 128x128 cube
+ *                     where every 2x2 quad straddles two faces: it must carry
+ *                     the direction's derivatives onto each lane's face, not
+ *                     difference the lanes' face projections (two or more
+ *                     levels too coarse here). TEX_CUBE_BITE=1 shifts
+ *                     the shader's expectation by a level (specialization
+ *                     constant 0): the known-bad control.
  */
 
 #include <vulkan/vulkan.h>
@@ -83,10 +95,14 @@ struct texcase {
    const void *data;
    VkDeviceSize bytes;
    VkImageCreateFlags flags;
+   VkFilter    filter;
+   float       max_lod;         /* sampler maxLod (0 for a single-level case) */
 };
 
 /* Six solid faces, mirrored by the fragment shader. */
 static uint8_t face_texels[6][4 * 4][4];
+/* cube_lod_seam queries the LOD only: the size matters, not the texels. */
+static uint8_t seam_texels[6][128 * 128][4];
 
 static void
 fill_patterns(void)
@@ -109,8 +125,18 @@ main(int argc, char **argv)
    struct texcase cases[] = {
       { "cube_faces", "cube_faces.frag.spv", VK_FORMAT_R8G8B8A8_UNORM,
         4, 4, 6, VK_IMAGE_VIEW_TYPE_CUBE, face_texels, sizeof(face_texels),
-        VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT },
+        VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, VK_FILTER_NEAREST, 0.0f },
+      { "cube_seamless", "cube_seamless.frag.spv", VK_FORMAT_R8G8B8A8_UNORM,
+        4, 4, 6, VK_IMAGE_VIEW_TYPE_CUBE, face_texels, sizeof(face_texels),
+        VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, VK_FILTER_LINEAR, 0.0f },
+      { "cube_lod_seam", "cube_lod_seam.frag.spv", VK_FORMAT_R8G8B8A8_UNORM,
+        128, 128, 6, VK_IMAGE_VIEW_TYPE_CUBE, seam_texels, sizeof(seam_texels),
+        VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT, VK_FILTER_LINEAR, 1000.0f },
    };
+   const char *bite_env = getenv("TEX_CUBE_BITE");
+   const float bite = (bite_env && atoi(bite_env)) ? 1.0f : 0.0f;
+   const VkSpecializationMapEntry bite_entry = { 0, 0, sizeof(float) };
+   const VkSpecializationInfo bite_spec = { 1, &bite_entry, sizeof(float), &bite };
    const uint32_t ncases = (uint32_t)(sizeof(cases) / sizeof(cases[0]));
 
    const char *vs_path = (argc > 1) ? argv[1] : "tex_cube.vert.spv";
@@ -254,7 +280,7 @@ main(int argc, char **argv)
    CHECK(vkAllocateMemory(dev, &bmai, NULL, &bmem));
    CHECK(vkBindBufferMemory(dev, rb, bmem, 0));
 
-   /* --- shared vertex module, layout, sampler, command pool -------- */
+   /* --- shared vertex module, layout, command pool ------------------- */
    VkShaderModule vs = load_module(dev, vs_path);
    if (!vs) return 1;
 
@@ -278,17 +304,6 @@ main(int argc, char **argv)
    VkPipelineLayout pl;
    CHECK(vkCreatePipelineLayout(dev, &plci, NULL, &pl));
 
-   VkSamplerCreateInfo sci = {
-      .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-      .magFilter = VK_FILTER_NEAREST, .minFilter = VK_FILTER_NEAREST,
-      .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
-      .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-      .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-      .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-   };
-   VkSampler sampler;
-   CHECK(vkCreateSampler(dev, &sci, NULL, &sampler));
-
    VkCommandPoolCreateInfo cmpci = {
       .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
       .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
@@ -308,6 +323,18 @@ main(int argc, char **argv)
    unsigned failed = 0;
    for (uint32_t ci = 0; ci < ncases; ci++) {
       const struct texcase *c = &cases[ci];
+
+      VkSamplerCreateInfo sci = {
+         .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+         .magFilter = c->filter, .minFilter = c->filter,
+         .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+         .maxLod = c->max_lod,
+         .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+         .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+         .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+      };
+      VkSampler sampler;
+      CHECK(vkCreateSampler(dev, &sci, NULL, &sampler));
 
       VkImageCreateInfo tci = {
          .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -400,7 +427,8 @@ main(int argc, char **argv)
          { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
            .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main" },
          { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-           .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main" },
+           .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = fs, .pName = "main",
+           .pSpecializationInfo = &bite_spec },
       };
       VkPipelineVertexInputStateCreateInfo vi = {
          .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
@@ -542,11 +570,11 @@ main(int argc, char **argv)
       vkDestroyImageView(dev, texview, NULL);
       vkFreeMemory(dev, tmem, NULL);
       vkDestroyImage(dev, tex, NULL);
+      vkDestroySampler(dev, sampler, NULL);
    }
 
    /* cleanup (best-effort; a smoke test exits anyway) */
    vkDestroyCommandPool(dev, cp, NULL);
-   vkDestroySampler(dev, sampler, NULL);
    vkDestroyPipelineLayout(dev, pl, NULL);
    vkDestroyDescriptorSetLayout(dev, dsl, NULL);
    vkDestroyShaderModule(dev, vs, NULL);

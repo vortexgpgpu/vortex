@@ -39,13 +39,20 @@ backend that only moves bytes and registers.
 | Handle | Created by | Used for |
 |---|---|---|
 | `vx_device_h` | `vx_device_open` | capabilities (`vx_device_query`, `VX_CAPS_*`), memory info, performance counters |
-| `vx_buffer_h` | `vx_buffer_create`, `vx_buffer_reserve` | device memory; `vx_buffer_address` gives the device address passed in arguments |
+| `vx_buffer_h` | `vx_buffer_create`, `vx_buffer_reserve`, `vx_buffer_import` | device memory; `vx_buffer_address` gives the device address passed in arguments |
 | `vx_module_h`, `vx_kernel_h` | `vx_module_load_file/bytes`, `vx_module_get_kernel` | a loaded image and a kernel in it |
 | `vx_queue_h` | `vx_queue_create` | every `vx_enqueue_*` call |
 | `vx_event_h` | an enqueue's `out_event`, or `vx_event_create` | completion, timeline values, profiling |
 
 Every handle has `_retain` and `_release`. Every enqueue takes a wait list
 and may return an event.
+
+`vx_buffer_import(dev, host_ptr, size, flags, out)` makes a buffer whose
+storage is the caller's page-aligned host range, so the device reads and
+writes it in place. The older form, `vx_buffer_create` with
+`VX_MEM_IMPORT_HOST` and the host address passed in through `*out`, still
+works and is deprecated. Both go through `Device::mem_import`; backends that
+cannot reach host memory return `VX_ERR_NOT_SUPPORTED`.
 
 | Enqueue | Does |
 |---|---|

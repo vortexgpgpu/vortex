@@ -65,7 +65,8 @@ module VX_cache import VX_gpu_pkg::*; #(
     parameter READ_MERGE            = 0,      // merge same-word reads within groups of this many adjacent ports (0: off)
     parameter READ_MERGE_LINE       = 0,      // merge any reads of the same line instead, each port keeping its own tag and word
 
-    parameter AMO_ENABLE            = 0       // synthesize atomic-op logic in the banks
+    parameter AMO_ENABLE            = 0,      // synthesize atomic-op logic in the banks
+    parameter WRSP_ENABLE           = 0       // some core port's writes may ask for a response
  ) (
 `ifdef PERF_ENABLE
     output cache_perf_t     cache_perf,
@@ -151,10 +152,18 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [NUM_BANKS-1:0] perf_evictions_per_bank;
     wire [NUM_BANKS-1:0] perf_mshr_stall_per_bank;
 `endif
-    VX_mem_bus_if #(
-        .DATA_SIZE (WORD_SIZE),
-        .TAG_WIDTH (TAG_WIDTH)
-    ) core_bus2_if[NUM_REQS]();
+    wire [NUM_REQS-1:0]                          core_req_in_valid;
+    wire [NUM_REQS-1:0][`UP(MEM_ATTR_WIDTH)-1:0] core_req_in_attr;
+    wire [NUM_REQS-1:0][TAG_WIDTH-1:0]           core_req_in_tag;
+    wire [NUM_REQS-1:0]                          core_req_in_ready;
+    wire [NUM_REQS-1:0]                          core_req_valid;
+    wire [NUM_REQS-1:0]                          core_req_ready;
+    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_req_in
+        assign core_req_in_valid[i] = core_bus_if[i].req_valid;
+        assign core_req_in_attr[i]  = `UP(MEM_ATTR_WIDTH)'(core_bus_if[i].req_data.attr);
+        assign core_req_in_tag[i]   = core_bus_if[i].req_data.tag;
+        assign core_bus_if[i].req_ready = core_req_in_ready[i];
+    end
     wire [NUM_BANKS-1:0] per_bank_flush_begin;
     wire                 flush_skip;
     wire [`UP(UUID_WIDTH)-1:0] flush_uuid;
@@ -190,8 +199,12 @@ module VX_cache import VX_gpu_pkg::*; #(
     ) cache_init (
         .clk                 (clk),
         .reset               (reset),
-        .core_bus_in_if      (core_bus_if),
-        .core_bus_out_if     (core_bus2_if),
+        .core_req_in_valid   (core_req_in_valid),
+        .core_req_in_attr    (core_req_in_attr),
+        .core_req_in_tag     (core_req_in_tag),
+        .core_req_in_ready   (core_req_in_ready),
+        .core_req_out_valid  (core_req_valid),
+        .core_req_out_ready  (core_req_ready),
         .xbar_req_fire       (core_req_xbar_fire),
         .bank_req_fire       (per_bank_core_req_fire),
         .bank_req_held       (per_bank_core_req_held),
@@ -328,28 +341,24 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [NUM_BANKS-1:0][BANK_MEM_TAG_WIDTH-1:0] per_bank_mem_req_tag;
     wire [NUM_BANKS-1:0][`UP(MEM_ATTR_WIDTH)-1:0]  per_bank_mem_req_attr;
     wire [NUM_BANKS-1:0]                        per_bank_mem_req_ready;
-    wire [NUM_REQS-1:0]                      core_req_valid;
     wire [NUM_REQS-1:0][`CS_WORD_ADDR_WIDTH-1:0] core_req_addr;
     wire [NUM_REQS-1:0]                      core_req_rw;
     wire [NUM_REQS-1:0][WORD_SIZE-1:0]       core_req_byteen;
     wire [NUM_REQS-1:0][`CS_WORD_WIDTH-1:0]  core_req_data;
     wire [NUM_REQS-1:0][TAG_WIDTH-1:0]       core_req_tag;
     wire [NUM_REQS-1:0][`UP(MEM_ATTR_WIDTH)-1:0] core_req_attr;
-    wire [NUM_REQS-1:0]                      core_req_ready;
     wire [NUM_REQS-1:0][LINE_ADDR_WIDTH-1:0] core_req_line_addr;
     wire [NUM_REQS-1:0][BANK_SEL_WIDTH-1:0]  core_req_bid;
     wire [NUM_REQS-1:0][WORD_SEL_WIDTH-1:0]  core_req_wsel;
     wire [NUM_REQS-1:0][CORE_REQ_DATAW-1:0]  core_req_data_in;
     wire [NUM_BANKS-1:0][CORE_REQ_DATAW-1:0] core_req_data_out;
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_req
-        assign core_req_valid[i]  = core_bus2_if[i].req_valid;
-        assign core_req_rw[i]     = core_bus2_if[i].req_data.rw;
-        assign core_req_byteen[i] = core_bus2_if[i].req_data.byteen;
-        assign core_req_addr[i]   = core_bus2_if[i].req_data.addr;
-        assign core_req_data[i]   = core_bus2_if[i].req_data.data;
-        assign core_req_tag[i]    = core_bus2_if[i].req_data.tag;
-        assign core_req_attr[i]  = `UP(MEM_ATTR_WIDTH)'(core_bus2_if[i].req_data.attr);
-        assign core_bus2_if[i].req_ready = core_req_ready[i];
+        assign core_req_rw[i]     = core_bus_if[i].req_data.rw;
+        assign core_req_byteen[i] = core_bus_if[i].req_data.byteen;
+        assign core_req_addr[i]   = core_bus_if[i].req_data.addr;
+        assign core_req_data[i]   = core_bus_if[i].req_data.data;
+        assign core_req_tag[i]    = core_req_in_tag[i];
+        assign core_req_attr[i]   = core_req_in_attr[i];
     end
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_req_wsel
         if (WORDS_PER_LINE > 1) begin : g_wsel
@@ -619,7 +628,8 @@ module VX_cache import VX_gpu_pkg::*; #(
             .CORE_OUT_BUF (CORE_RSP_BUF_ENABLE ? 3 : 0),
             .MEM_OUT_BUF  (MEM_REQ_BUF_ENABLE ? 3 : 0),
             .IS_LLC       (IS_LLC),
-            .AMO_ENABLE   (AMO_ENABLE)
+            .AMO_ENABLE   (AMO_ENABLE),
+            .WRSP_ENABLE  (WRSP_ENABLE)
         ) bank (
             .clk                (clk),
             .reset              (reset),
@@ -787,9 +797,9 @@ module VX_cache import VX_gpu_pkg::*; #(
         );
     end
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_rsp
-        assign core_bus2_if[i].rsp_valid = core_rsp_valid[i];
-        assign {core_bus2_if[i].rsp_data.data, core_bus2_if[i].rsp_data.tag} = core_rsp_pdata[i];
-        assign core_rsp_ready[i] = core_bus2_if[i].rsp_ready;
+        assign core_bus_if[i].rsp_valid = core_rsp_valid[i];
+        assign {core_bus_if[i].rsp_data.data, core_bus_if[i].rsp_data.tag} = core_rsp_pdata[i];
+        assign core_rsp_ready[i] = core_bus_if[i].rsp_ready;
     end
     wire [NUM_BANKS-1:0][MEM_REQ_DATAW-1:0] per_bank_mem_req_pdata;
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_per_bank_mem_req_pdata

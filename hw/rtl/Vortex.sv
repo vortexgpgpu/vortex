@@ -176,7 +176,10 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
         .PASSTHRU       (!`VX_CFG_L3_ENABLED),
         .IS_LLC         (L3_IS_LLC),
         .SHARED_LLC     (L3_SHARED_LLC),
-        .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED)
+        .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED),
+        // the clusters' ports carry the geometry front end's response-asking writes
+        // (cleared everywhere else at the L2)
+        .WRSP_PORTS     (`VX_CFG_EXT_GEOM_ENABLED ? ((L3_CACHE_REQS'(1) << (`VX_CFG_NUM_CLUSTERS * L2_MEM_PORTS)) - L3_CACHE_REQS'(1)) : '0)
     ) l3cache (
         .clk            (clk),
         .reset          (reset),
@@ -190,21 +193,53 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
         .req_empty      (l3_req_empty)
     );
 
-    for (genvar i = 0; i < L3_MEM_PORTS; ++i) begin : g_mem_bus_if
-        assign mem_req_valid[i]  = mem_bus_if[i].req_valid;
-        assign mem_req_rw[i]     = mem_bus_if[i].req_data.rw;
-        assign mem_req_byteen[i] = mem_bus_if[i].req_data.byteen;
-        assign mem_req_addr[i]   = mem_bus_if[i].req_data.addr;
-        assign mem_req_data[i]   = mem_bus_if[i].req_data.data;
-        assign mem_req_tag[i]    = mem_bus_if[i].req_data.tag;
-        `UNUSED_VAR (mem_bus_if[i].req_data.attr)
-        assign mem_bus_if[i].req_ready = mem_req_ready[i];
-
-        assign mem_bus_if[i].rsp_valid     = mem_rsp_valid[i];
-        assign mem_bus_if[i].rsp_data.data = mem_rsp_data[i];
-        assign mem_bus_if[i].rsp_data.tag  = mem_rsp_tag[i];
-        assign mem_rsp_ready[i] = mem_bus_if[i].rsp_ready;
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    // A write asking for a response that no cache level answered (no L2, no L3)
+    // is answered as memory takes it (VX_mem_wrsp).
+    VX_mem_bus_if #(
+        .DATA_SIZE (L3_SECTOR_SIZE),
+        .TAG_WIDTH (L3_MEM_TAG_WIDTH)
+    ) mem_port_if[L3_MEM_PORTS]();
+    for (genvar i = 0; i < L3_MEM_PORTS; ++i) begin : g_mem_wrsp
+        if (`VX_CFG_L2_ENABLED || `VX_CFG_L3_ENABLED) begin : g_cached
+            // the cache level answers it, and clears the bit on what it sends below
+            VX_mem_bus_connect mem_port_connect (
+                .bus_in_if  (mem_bus_if[i]),
+                .bus_out_if (mem_port_if[i])
+            );
+        end else begin : g_uncached
+            VX_mem_wrsp #(
+                .DATA_SIZE (L3_SECTOR_SIZE),
+                .TAG_WIDTH (L3_MEM_TAG_WIDTH)
+            ) mem_wrsp (
+                .clk        (clk),
+                .reset      (reset),
+                .bus_in_if  (mem_bus_if[i]),
+                .bus_out_if (mem_port_if[i])
+            );
+        end
     end
+`define VX_MEM_PORT_IF mem_port_if
+`else
+`define VX_MEM_PORT_IF mem_bus_if
+`endif
+
+    for (genvar i = 0; i < L3_MEM_PORTS; ++i) begin : g_mem_bus_if
+        assign mem_req_valid[i]  = `VX_MEM_PORT_IF[i].req_valid;
+        assign mem_req_rw[i]     = `VX_MEM_PORT_IF[i].req_data.rw;
+        assign mem_req_byteen[i] = `VX_MEM_PORT_IF[i].req_data.byteen;
+        assign mem_req_addr[i]   = `VX_MEM_PORT_IF[i].req_data.addr;
+        assign mem_req_data[i]   = `VX_MEM_PORT_IF[i].req_data.data;
+        assign mem_req_tag[i]    = `VX_MEM_PORT_IF[i].req_data.tag;
+        `UNUSED_VAR (`VX_MEM_PORT_IF[i].req_data.attr)
+        assign `VX_MEM_PORT_IF[i].req_ready = mem_req_ready[i];
+
+        assign `VX_MEM_PORT_IF[i].rsp_valid     = mem_rsp_valid[i];
+        assign `VX_MEM_PORT_IF[i].rsp_data.data = mem_rsp_data[i];
+        assign `VX_MEM_PORT_IF[i].rsp_data.tag  = mem_rsp_tag[i];
+        assign mem_rsp_ready[i] = `VX_MEM_PORT_IF[i].rsp_ready;
+    end
+`undef VX_MEM_PORT_IF
 
     // Command-processor DMA: one leg per cluster so every instance owns its
     // port's drivers; only cluster 0's leg carries traffic, and only under

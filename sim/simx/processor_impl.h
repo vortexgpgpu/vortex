@@ -69,6 +69,9 @@ public:
 
   bool any_running() const;
 
+  // Instructions every core has retired since the device reset.
+  uint64_t retired_instrs() const;
+
   class Core* get_first_core() const;
 
   // Drain dirty data from caches (write-back path) all the way to DRAM.

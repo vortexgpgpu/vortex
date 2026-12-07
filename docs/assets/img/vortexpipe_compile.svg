@@ -1,83 +1,121 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 430" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 470" font-family="Helvetica, Arial, sans-serif">
   <defs>
-    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
     </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
   </defs>
+
   <style>
-    .in   { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
-    .tr   { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
-    .ir   { fill:#eef2f6; stroke:#5a7184; stroke-width:1.4; }
-    .out  { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
-    .t    { fill:#1b2733; font-size:15px; font-weight:bold; }
-    .th   { fill:#1b2733; font-size:13px; font-weight:bold; }
-    .ts   { fill:#44525f; font-size:11.5px; }
-    .tt   { fill:#5a6772; font-size:11px; font-style:italic; }
-    .flow { stroke:#444; stroke-width:1.9; fill:none; marker-end:url(#arr); }
-    .lbl  { fill:#33404c; font-size:11px; }
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .stp     { fill:#5a7184; font-size:17px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1180" height="430" fill="#ffffff"/>
-  <text x="24" y="32" class="t" font-size="18">vortexpipe compile pipeline — NIR to .vxbin, one module per shader</text>
+  <rect x="0" y="0" width="1400" height="470" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">vortexpipe compile — one shader variant, NIR to a loaded module</text>
 
-  <!-- NIR -->
-  <rect x="24" y="70" width="196" height="96" rx="6" class="in"/>
-  <text x="36" y="92" class="th">NIR shader</text>
-  <text x="36" y="112" class="ts">from lavapipe, post</text>
-  <text x="36" y="128" class="ts">SPIR-V → NIR → opt</text>
-  <text x="36" y="144" class="ts">+ lowering</text>
-  <text x="36" y="162" class="tt">stage: cs / vs / fs</text>
-  <path d="M 220 118 L 258 118" class="flow"/>
+  <!-- input -->
+  <rect x="20" y="80" width="150" height="100" rx="6" class="box"/>
+  <text x="32" y="104" class="tb">lavapipe</text>
+  <text x="32" y="126" class="ts">NIR shader</text>
+  <text x="32" y="144" class="ts">+ fallback_nir</text>
+  <text x="32" y="162" class="ts">(software RT form)</text>
 
-  <!-- translator -->
-  <rect x="258" y="70" width="220" height="96" rx="6" class="tr"/>
-  <text x="270" y="92" class="th">vp_nir_to_llvm</text>
-  <text x="270" y="112" class="ts">scalar walker (no PassMgr,</text>
-  <text x="270" y="128" class="ts">no SLP/vector reflow)</text>
-  <text x="270" y="144" class="ts">→ one LLVM-IR module</text>
-  <text x="270" y="162" class="tt">fs wrapped run-once (§2.3.1)</text>
-  <path d="M 478 118 L 516 118" class="flow"/>
+  <!-- 1. finalize -->
+  <rect x="220" y="80" width="220" height="130" rx="6" class="sw"/>
+  <text x="230" y="104" class="stp">1.</text>
+  <text x="256" y="104" class="tb">Finalize</text>
+  <text x="232" y="126" class="ts">inline all functions</text>
+  <text x="232" y="144" class="ts">ray queries → RTU</text>
+  <text x="232" y="162" class="ts">subgroups at warp width</text>
+  <text x="232" y="190" class="tt">vp_finalize_nir</text>
 
-  <!-- LLVM IR -->
-  <rect x="516" y="70" width="212" height="96" rx="6" class="ir"/>
-  <text x="528" y="92" class="th">LLVM IR text</text>
-  <text x="528" y="112" class="ts">riscv32/64-unknown-elf</text>
-  <text x="528" y="128" class="ts">rv32imaf ilp32f  or</text>
-  <text x="528" y="144" class="ts">rv64imafd lp64d</text>
-  <text x="528" y="162" class="tt">$MESA_VORTEX_XLEN</text>
-  <path d="M 728 118 L 766 118" class="flow"/>
+  <!-- 2. translate -->
+  <rect x="490" y="80" width="220" height="130" rx="6" class="sw"/>
+  <text x="500" y="104" class="stp">2.</text>
+  <text x="526" y="104" class="tb">Translate</text>
+  <text x="502" y="126" class="ts">scalar NIR walk</text>
+  <text x="502" y="144" class="ts">Vortex ops as inline asm</text>
+  <text x="502" y="162" class="ts">fragment: run-once wrapper</text>
+  <text x="502" y="190" class="tt">vp_nir_to_llvm</text>
 
-  <!-- vp_compile -->
-  <rect x="766" y="70" width="230" height="96" rx="6" class="tr"/>
-  <text x="778" y="92" class="th">vp_compile_vxbin</text>
-  <text x="778" y="112" class="ts">fork/exec clang:</text>
-  <text x="778" y="128" class="ts">+xvortex +zicond,</text>
-  <text x="778" y="144" class="ts">link libvortex2.a</text>
-  <text x="778" y="162" class="tt">ELF → vxbin.py</text>
-  <path d="M 996 118 L 1034 118" class="flow"/>
+  <!-- 3. compile + link -->
+  <rect x="760" y="80" width="220" height="130" rx="6" class="unit"/>
+  <text x="770" y="104" class="stp">3.</text>
+  <text x="796" y="104" class="tb">Compile + link</text>
+  <text x="772" y="126" class="ts">clang +xvortex +zicond -O3</text>
+  <text x="772" y="144" class="ts">rv32imaf / rv64imafd</text>
+  <text x="772" y="162" class="ts">libvortex2.a [+ gfx_sw_abi]</text>
+  <text x="772" y="190" class="tt">vp_compile_vxbin</text>
 
-  <!-- vxbin -->
-  <rect x="1034" y="70" width="122" height="96" rx="6" class="out"/>
-  <text x="1046" y="92" class="th">.vxbin</text>
-  <text x="1046" y="112" class="ts">kernel</text>
-  <text x="1046" y="128" class="ts">image</text>
+  <!-- 4. package -->
+  <rect x="1030" y="80" width="160" height="130" rx="6" class="unit"/>
+  <text x="1040" y="104" class="stp">4.</text>
+  <text x="1066" y="104" class="tb">Package</text>
+  <text x="1042" y="126" class="ts">vxbin.py</text>
+  <text x="1042" y="144" class="ts">ELF → .vxbin</text>
 
-  <!-- launch row -->
-  <path d="M 1095 166 L 1095 214" class="flow"/>
-  <rect x="516" y="214" width="640" height="86" rx="6" class="tr"/>
-  <text x="528" y="236" class="th">launch — vp_launch · vp_launch_vs · vp_raster_draw</text>
-  <text x="528" y="258" class="ts">vx_module_load_bytes + vx_module_get_kernel("main"), once — the module stays resident</text>
-  <text x="528" y="276" class="ts">→ build the i64[9] arg block → upload/relocate descriptors → vx_enqueue_launch / vx_enqueue_draw</text>
-  <text x="528" y="294" class="tt">the arg block is the contract between the translator and the launcher (§2.5)</text>
+  <!-- 5. load -->
+  <rect x="1230" y="80" width="150" height="130" rx="6" class="core"/>
+  <text x="1240" y="104" class="stp">5.</text>
+  <text x="1266" y="104" class="tb">Load</text>
+  <text x="1242" y="126" class="ts">vx_module_load</text>
+  <text x="1242" y="144" class="ts">_bytes, once;</text>
+  <text x="1242" y="162" class="ts">kept on the</text>
+  <text x="1242" y="180" class="ts">shader object</text>
 
-  <text x="24" y="234" class="th" fill="#2e5e82">+xvortex</text>
-  <text x="24" y="254" class="tt">is what makes</text>
-  <text x="24" y="270" class="tt">Clang's RISC-V</text>
-  <text x="24" y="286" class="tt">backend emit</text>
-  <text x="24" y="302" class="tt">Vortex intrinsics</text>
-  <text x="24" y="318" class="tt">+ the SIMT branch-</text>
-  <text x="24" y="334" class="tt">divergence pass.</text>
+  <!-- main chain -->
+  <path d="M 170 130 L 218 130" class="flow"/>
+  <text x="176" y="122" class="lbl">NIR</text>
+  <path d="M 440 130 L 488 130" class="flow"/>
+  <text x="446" y="122" class="lbl">NIR</text>
+  <path d="M 710 130 L 758 130" class="flow"/>
+  <text x="716" y="122" class="lbl">IR</text>
+  <path d="M 980 130 L 1028 130" class="flow"/>
+  <text x="986" y="122" class="lbl">ELF</text>
+  <path d="M 1190 130 L 1228 130" class="flow"/>
+  <text x="1192" y="122" class="lbl">.vxbin</text>
 
-  <text x="24" y="382" class="tt">The front-end kernels (expand_k / setup_k / binning_k / msaa_resolve_k) are compiled once from sw/gfx and embedded as a prebuilt blob (vp_gfx_frontend.c),</text>
-  <text x="24" y="400" class="tt">not recompiled here — only app VS/FS/compute shaders take this NIR→.vxbin path (fragment shaders per variant: routing · samples · bgra_mask).</text>
+  <!-- llvmpipe copy -->
+  <rect x="220" y="290" width="220" height="74" rx="6" class="box"/>
+  <text x="232" y="314" class="tb">llvmpipe</text>
+  <text x="232" y="334" class="ts">its own copy (fallback_nir</text>
+  <text x="232" y="352" class="ts">when given)</text>
+  <path d="M 330 210 L 330 288" class="flowb"/>
+  <text x="338" y="254" class="lbl">CPU copy</text>
+
+  <!-- translation failure -->
+  <path d="M 600 210 L 600 288" class="flowb"/>
+  <text x="608" y="254" class="lbl">no mapping</text>
+  <rect x="490" y="290" width="220" height="74" rx="6" class="box"/>
+  <text x="502" y="314" class="tb">variant fails</text>
+  <text x="502" y="334" class="ts">draw / dispatch on llvmpipe</text>
+  <text x="502" y="352" class="ts">(reason no-kernel)</text>
+
+  <!-- cache -->
+  <rect x="760" y="290" width="430" height="74" rx="6" class="mem"/>
+  <text x="772" y="314" class="tb">Disk cache</text>
+  <text x="772" y="334" class="ts">key: IR + toolchain paths + flags (VP_CACHE_VERSION 4)</text>
+  <text x="772" y="352" class="ts">a hit skips 3 and 4</text>
+  <path d="M 870 288 L 870 212" class="flow"/>
+  <text x="878" y="254" class="lbl">lookup</text>
+  <path d="M 1110 210 L 1110 288" class="flow"/>
+  <text x="1118" y="254" class="lbl">store</text>
+
+  <text x="20" y="410" class="tt">Link bases: fragment and compute 0x80000000 · front-end blob 0x80200000 · vertex 0x80400000 · geometry 0x80600000 · TCS 0x80800000 · TES 0x80a00000.</text>
+  <text x="20" y="432" class="tt">The front-end blob (setup, binning, transfers, ...) is built from sw/gfx with the driver, not by this path.</text>
 </svg>

@@ -35,6 +35,8 @@ for check in ci/check_config_boundary.sh ci/check_sw_sim_boundary.sh ci/check_si
 done
 python3 ci/gen_config_doc.py --check > /dev/null 2>&1
 record "ci/gen_config_doc.py --check (X-CFG-1)" $? fail
+bash ci/check_geom_setup_gen.sh > /dev/null 2>&1
+record ci/check_geom_setup_gen.sh $? fail
 
 section "Verilog style on added lines (V-STY-*)"
 python3 ci/check_rtl_style.py --base "$BASE" --strict

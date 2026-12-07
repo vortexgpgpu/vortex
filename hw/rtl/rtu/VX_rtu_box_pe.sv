@@ -69,7 +69,7 @@ module VX_rtu_box_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
 );
     localparam F       = LATENCY_FMA;
     localparam LAT_FMA = 3 * F;                 // origin - ro, + corner, * inv_d
-    localparam LATENCY = LAT_FMA + 4;           // + per-axis, 2 reduce, verdict
+    localparam LATENCY = 1 + LAT_FMA + 4;       // operands, the FMAs, per-axis, 2 reduce, verdict
 
     localparam MOD_ADD = 1'b0;                        // a*b + c
     localparam MOD_SUB = 1'b1;                        // a*b - c
@@ -142,12 +142,35 @@ module VX_rtu_box_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         end
     endfunction
 
+    // ── stage 0: the box operands, decoded and registered ────────────
+    // The raw select (a procedural box's float corners, or the node's
+    // quantized corners and origin) and the corner scaling are taken here and
+    // registered with the ray terms, so the FMAs start from registers: the
+    // operand select sat between the scheduler's fetch register and the first
+    // FMA's input register (ASAP7: 34 levels, the RTU's last path over 32).
+    // One cycle more for every box; the tag, valid and t_min/t_max ride along.
+    wire [2:0][31:0] mn_d, mx_d, base_d;
+    for (genvar a = 0; a < 3; ++a) begin : g_dec
+        assign mn_d[a]   = raw ? raw_min[a] : q_scale(qmin[a], exp[a]);
+        assign mx_d[a]   = raw ? raw_max[a] : q_scale(qmax[a], exp[a]);
+        assign base_d[a] = raw ? 32'd0      : origin[a];
+    end
+    wire [2:0][31:0] mn_a, mx_a, base_a, c_b, ro_a, inv_d_a;
+    wire [31:0] t_min_a, t_max_a;
+    wire [TAG_WIDTH-1:0] tag_a;
+    VX_pipe_register #(
+        .DATAW  (TAG_WIDTH + 15 * 32 + 64),
+        .RESETW (0)
+    ) opd_reg (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (enable),
+        .data_in  ({tag_in, mn_d, mx_d, base_d, ro,   inv_d,   t_min,   t_max}),
+        .data_out ({tag_a,  mn_a, mx_a, base_a, ro_a, inv_d_a, t_min_a, t_max_a})
+    );
+
     // ── stage 1: the box base relative to the ray origin ─────────────
-    wire [2:0][31:0] mn_a, mx_a, base_a, c_b;
     for (genvar a = 0; a < 3; ++a) begin : g_base
-        assign mn_a[a]   = raw ? raw_min[a] : q_scale(qmin[a], exp[a]);
-        assign mx_a[a]   = raw ? raw_max[a] : q_scale(qmax[a], exp[a]);
-        assign base_a[a] = raw ? 32'd0      : origin[a];
         VX_fma_unit #(
             .USE_DSP        (`VX_CFG_RTU_USE_DSP),
             .LATENCY        (F),
@@ -162,7 +185,7 @@ module VX_rtu_box_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             .op_mod  (MOD_SUB),
             .frm     (INST_FRM_RNE),
             .dataa   (base_a[a]),
-            .datab   (ro[a]),
+            .datab   (ro_a[a]),
             .datac   ('0),
             .result  (c_b[a]),
             `UNUSED_PIN (fflags)
@@ -232,7 +255,7 @@ module VX_rtu_box_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  (inv_d),
+        .data_in  (inv_d_a),
         .data_out (inv_d_q)
     );
 
@@ -289,7 +312,7 @@ module VX_rtu_box_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({t_min,  t_max}),
+        .data_in  ({t_min_a, t_max_a}),
         .data_out ({tmin_r, tmax_r})
     );
 
@@ -348,12 +371,12 @@ module VX_rtu_box_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     wire [TAG_WIDTH-1:0] tag_out_w;
     VX_shift_register #(
         .DATAW (TAG_WIDTH),
-        .DEPTH (LATENCY - 1)
+        .DEPTH (LATENCY - 2)
     ) sr_tag (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  (tag_in),
+        .data_in  (tag_a),
         .data_out (tag_out_pre_w)
     );
     VX_shift_register #(
@@ -371,7 +394,12 @@ module VX_rtu_box_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     assign tag_out     = tag_out_w;
     assign tag_out_pre = tag_out_pre_w;
     assign hit         = hit_r;
+`ifdef VX_DBG_RTU_PE_FAULT
+    // Known-bad control (see VX_rtu_tri_pe): the entry distance is one ulp off.
+    assign t_near      = t_near_r ^ 32'd1;
+`else
     assign t_near      = t_near_r;
+`endif
     assign t_near_pre  = t_near_w;
 
 endmodule

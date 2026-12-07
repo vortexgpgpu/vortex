@@ -125,7 +125,7 @@ detectors:
     kind: c_surface
     class: R3
     # The sw/common entries are Makefile.in's SW_COMMON_PUBLIC: they install to kernel/include.
-    paths: ["sw/runtime/include/*.h", "sw/kernel/include/*.h", "sw/common/tensor_cfg.h", "sw/common/vx_gfx_abi.h", "sw/common/gfx_frontend_abi.h", "sw/common/gfx_dcr.h", "sw/common/rtu_cfg.h", "sw/common/gfx_sw_abi.h", "sw/common/vx_tex_lod.h"]
+    paths: ["sw/runtime/include/*.h", "sw/kernel/include/*.h", "sw/common/tensor_cfg.h", "sw/common/vx_gfx_abi.h", "sw/common/gfx_frontend_abi.h", "sw/common/gfx_dcr.h", "sw/common/rtu_cfg.h", "sw/common/gfx_sw_abi.h", "sw/common/vx_tex_lod.h", "sw/common/gfx_sparse.h"]
     body_paths: ["sw/kernel/include/vx_intrinsics.h"]
     why: "Installed headers are the SDK surface PoCL, Mesa, chipStar and applications build against; the intrinsics also encode the ISA the LLVM toolchain must match."
 

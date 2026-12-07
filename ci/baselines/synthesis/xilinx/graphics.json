@@ -1,179 +1,533 @@
 {
-  "gfx": {
-    "clock_mhz": 250,
-    "config_hash": "103693ba2bb97438",
-    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
-    "dut": "gfx",
+  "geom": {
+    "clock_mhz": 300,
+    "config_hash": "6b533f3a74505645",
+    "configs": "",
+    "dut": "geom",
     "result": {
-      "bram": 173,
-      "build_time_s": 9851,
+      "bram": 0,
+      "build_time_s": 3289,
       "critical_paths": [
         {
-          "endpoint": "g_rtu_core[0].rtu_core/scheduler/f_aligned_q_reg[165]/D",
+          "endpoint": "fetch/vpt/g_no_asic.g_async.g_read_first.g_wren.ram_reg_0_15_9_9/DP/I",
           "group": "core_clock",
-          "levels": 9,
-          "logic_ns": 1.386,
-          "route_ns": 2.521,
-          "route_pct": 64.522,
+          "levels": 0,
+          "logic_ns": 0.079,
+          "route_ns": 3.15,
+          "route_pct": 97.553,
           "slack_ns": 0.027,
-          "startpoint": "g_rtu_core[0].rtu_core/scheduler/ctx_store/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram_reg_10/CLKARDCLK"
+          "startpoint": "fetch/wd_q_reg[9]/C"
         },
         {
-          "endpoint": "g_rtu_core[0].rtu_core/scheduler/g_stack.node_stack_ram/g_no_asic.g_sync.g_bram.g_write_first.g_no_wren.ram_reg/ENARDEN",
+          "endpoint": "fetch/vpt/g_no_asic.g_async.g_read_first.g_wren.ram_reg_0_15_9_9/SP/I",
           "group": "core_clock",
-          "levels": 8,
-          "logic_ns": 0.759,
-          "route_ns": 2.843,
-          "route_pct": 78.926,
-          "slack_ns": 0.03,
-          "startpoint": "g_rtu_core[0].rtu_core/scheduler/g1_idx_reg[2]/C"
+          "levels": 0,
+          "logic_ns": 0.079,
+          "route_ns": 3.146,
+          "route_pct": 97.55,
+          "slack_ns": 0.031,
+          "startpoint": "fetch/wd_q_reg[9]/C"
         },
         {
-          "endpoint": "g_rtu_core[0].rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask_reg[6]/CE",
+          "endpoint": "core/q_vp_reg[3][20]/CE",
           "group": "core_clock",
-          "levels": 14,
-          "logic_ns": 1.084,
-          "route_ns": 2.78,
-          "route_pct": 71.946,
-          "slack_ns": 0.032,
-          "startpoint": "rtcache/g_cache_wrap[0].cache_wrap/g_cache.cache/g_core_rsp_xbar.core_rsp_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.valid_out_r_reg/C"
+          "levels": 0,
+          "logic_ns": 0.079,
+          "route_ns": 3.107,
+          "route_pct": 97.52,
+          "slack_ns": 0.042,
+          "startpoint": "core/ld_r_reg[2]/C"
         },
         {
-          "endpoint": "g_rtu_core[0].rtu_core/scheduler/f_aligned_q_reg[213]/D",
+          "endpoint": "core/q_vp_reg[3][30]/CE",
           "group": "core_clock",
-          "levels": 9,
-          "logic_ns": 1.376,
-          "route_ns": 2.523,
-          "route_pct": 64.708,
-          "slack_ns": 0.035,
-          "startpoint": "g_rtu_core[0].rtu_core/scheduler/ctx_store/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram_reg_10/CLKARDCLK"
+          "levels": 0,
+          "logic_ns": 0.079,
+          "route_ns": 3.107,
+          "route_pct": 97.52,
+          "slack_ns": 0.042,
+          "startpoint": "core/ld_r_reg[2]/C"
         },
         {
-          "endpoint": "g_tex_core[0].tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free_reg[0][2023]/D",
+          "endpoint": "core/q_scx_reg[13]/CE",
           "group": "core_clock",
-          "levels": 1,
-          "logic_ns": 0.202,
-          "route_ns": 3.744,
-          "route_pct": 94.881,
-          "slack_ns": 0.036,
-          "startpoint": "g_tex_core[0].tex_core/pipe_reg/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][2342]/C"
+          "levels": 0,
+          "logic_ns": 0.078,
+          "route_ns": 3.097,
+          "route_pct": 97.543,
+          "slack_ns": 0.053,
+          "startpoint": "core/ld_r_reg[0]/C"
         },
         {
-          "endpoint": "g_rtu_core[0].rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask_reg[6]/CE",
+          "endpoint": "core/q_scx_reg[15]/CE",
           "group": "core_clock",
-          "levels": 14,
-          "logic_ns": 1.111,
-          "route_ns": 2.748,
-          "route_pct": 71.211,
-          "slack_ns": 0.037,
-          "startpoint": "rtcache/g_cache_wrap[0].cache_wrap/g_cache.cache/g_core_rsp_xbar.core_rsp_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.valid_out_r_reg/C"
+          "levels": 0,
+          "logic_ns": 0.078,
+          "route_ns": 3.097,
+          "route_pct": 97.543,
+          "slack_ns": 0.053,
+          "startpoint": "core/ld_r_reg[0]/C"
         },
         {
-          "endpoint": "g_rtu_core[0].rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask_reg[6]/CE",
+          "endpoint": "core/q_scx_reg[18]/CE",
           "group": "core_clock",
-          "levels": 13,
-          "logic_ns": 1.021,
-          "route_ns": 2.837,
-          "route_pct": 73.536,
-          "slack_ns": 0.039,
-          "startpoint": "rtcache/g_cache_wrap[0].cache_wrap/g_cache.cache/g_core_rsp_xbar.core_rsp_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[5]/C"
+          "levels": 0,
+          "logic_ns": 0.078,
+          "route_ns": 3.097,
+          "route_pct": 97.543,
+          "slack_ns": 0.053,
+          "startpoint": "core/ld_r_reg[0]/C"
         },
         {
-          "endpoint": "g_rtu_core[0].rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask_reg[10]/CE",
+          "endpoint": "core/q_scx_reg[21]/CE",
           "group": "core_clock",
-          "levels": 14,
-          "logic_ns": 1.084,
-          "route_ns": 2.772,
-          "route_pct": 71.885,
-          "slack_ns": 0.04,
-          "startpoint": "rtcache/g_cache_wrap[0].cache_wrap/g_cache.cache/g_core_rsp_xbar.core_rsp_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.valid_out_r_reg/C"
+          "levels": 0,
+          "logic_ns": 0.078,
+          "route_ns": 3.097,
+          "route_pct": 97.543,
+          "slack_ns": 0.053,
+          "startpoint": "core/ld_r_reg[0]/C"
         },
         {
-          "endpoint": "g_rtu_core[0].rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask_reg[14]/CE",
+          "endpoint": "core/prep/rg499_reg[9]/D",
           "group": "core_clock",
-          "levels": 14,
-          "logic_ns": 1.084,
-          "route_ns": 2.772,
-          "route_pct": 71.885,
-          "slack_ns": 0.04,
-          "startpoint": "rtcache/g_cache_wrap[0].cache_wrap/g_cache.cache/g_core_rsp_xbar.core_rsp_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.valid_out_r_reg/C"
+          "levels": 3,
+          "logic_ns": 0.291,
+          "route_ns": 2.957,
+          "route_pct": 91.04,
+          "slack_ns": 0.067,
+          "startpoint": "core/prep/fma7/pipe_rnd/g_pipe.g_no_reset.pipe_reg[0][14]/C"
         },
         {
-          "endpoint": "g_rtu_core[0].rtu_core/scheduler/ctx_arbiter/g_model1.reqs_mask_reg[1]/CE",
+          "endpoint": "fetch/a_vp_reg[3][9]/D",
           "group": "core_clock",
-          "levels": 14,
-          "logic_ns": 1.084,
-          "route_ns": 2.772,
-          "route_pct": 71.885,
-          "slack_ns": 0.04,
-          "startpoint": "rtcache/g_cache_wrap[0].cache_wrap/g_cache.cache/g_core_rsp_xbar.core_rsp_xbar/g_fallback.xbar_switch/g_passthru.out_buf/g_eb2.stream_buffer/g_buffer.valid_out_r_reg/C"
+          "levels": 0,
+          "logic_ns": 0.079,
+          "route_ns": 3.162,
+          "route_pct": 97.562,
+          "slack_ns": 0.073,
+          "startpoint": "fetch/wd_q_reg[9]/C"
         }
       ],
-      "dsp": 992,
+      "dsp": 54,
       "env": {
         "device": "xcu55c-fsvh2892-2L-e",
         "opt_level": 3,
         "vivado": "2024.2",
         "xlen": 32
       },
-      "ff": 236645,
-      "fmax_mhz": 251.7,
+      "ff": 74619,
+      "fmax_mhz": 302.5,
       "high_fanout_nets": [
         {
-          "driver": "BUFGCE",
-          "fanout": 13647,
-          "net": "g_tex_core[0].tex_core/rsp_buf/g_eb2.stream_buffer/mem_rsp_ready_416"
-        },
-        {
-          "driver": "BUFGCE",
-          "fanout": 10168,
-          "net": "g_tex_core[0].tex_core/tex_mem/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/pending_size/g_size_gt1.g_single_step.g_size_gt2.full_r_reg_0"
-        },
-        {
-          "driver": "BUFGCE",
-          "fanout": 5248,
-          "net": "g_tex_core[0].tex_core/rsp_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_1"
-        },
-        {
-          "driver": "LUT5",
-          "fanout": 3697,
-          "net": "l2cache/g_cache.cache/g_banks[0].bank/reg_cmt/enable0"
-        },
-        {
-          "driver": "LUT5",
-          "fanout": 3697,
-          "net": "l2cache/g_cache.cache/g_banks[1].bank/reg_cmt/enable0"
-        },
-        {
-          "driver": "LUT5",
-          "fanout": 3696,
-          "net": "l2cache/g_cache.cache/g_banks[3].bank/reg_cmt/enable0"
+          "driver": "LUT3",
+          "fanout": 1967,
+          "net": "cull/c_w[1]_i_1_n_0"
         },
         {
           "driver": "PORT",
-          "fanout": 3599,
+          "fanout": 1781,
           "net": "reset"
         },
         {
-          "driver": "LUT5",
-          "fanout": 2992,
-          "net": "l2cache/g_cache.cache/g_banks[2].bank/reg_cmt/pipe_stall"
-        },
-        {
-          "driver": "BUFGCE",
-          "fanout": 2423,
-          "net": "g_rtu_core[0].rtu_core/scheduler/ray_store/word_q"
+          "driver": "LUT6",
+          "fanout": 1694,
+          "net": "writer/pk_prim[53][0]_i_1_n_0"
         },
         {
           "driver": "LUT2",
-          "fanout": 2422,
-          "net": "g_tex_core[0].tex_core/rsp_buf/g_eb2.stream_buffer/lsu_mem_if\\\\.rsp_ready_bufg_place"
+          "fanout": 1071,
+          "net": "core/ctx_fifo/pending_size/first_issue"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 1067,
+          "net": "core/ctx_fifo/g_depth_n.wr_ptr_r[0]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 1066,
+          "net": "core/ctx_fifo/g_depth_n.wr_ptr_r[1]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 1065,
+          "net": "core/ctx_fifo/g_depth_n.wr_ptr_r[2]"
+        },
+        {
+          "driver": "LUT6",
+          "fanout": 840,
+          "net": "fetch/la_pos"
+        },
+        {
+          "driver": "LUT2",
+          "fanout": 803,
+          "net": "core/prep/fma6/pipe_side/FSM_onehot_state_reg[1]_rep__6"
+        },
+        {
+          "driver": "LUT2",
+          "fanout": 784,
+          "net": "core/prep/fma9/pipe_side/FSM_onehot_state_reg[1]_rep__6"
         }
       ],
-      "lut": 229638,
-      "lutram": 17799,
+      "lut": 118157,
+      "lutram": 1676,
       "uram": 0,
       "wns_ns": 0.027
+    }
+  },
+  "gfx": {
+    "clock_mhz": 250,
+    "config_hash": "5c623c5c0ae06492",
+    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "dut": "gfx",
+    "result": {
+      "bram": 174,
+      "build_time_s": 8821,
+      "critical_paths": [
+        {
+          "endpoint": "graphics/g_raster_core[0].raster_core/geom/fetch/pos_reg[0][2][8]/D",
+          "group": "core_clock",
+          "levels": 0,
+          "logic_ns": 0.079,
+          "route_ns": 3.879,
+          "route_pct": 98.004,
+          "slack_ns": 0.022,
+          "startpoint": "graphics/g_raster_core[0].raster_core/geom/fetch/wd_q_reg[8]/C"
+        },
+        {
+          "endpoint": "g_tex_core[0].tex_core/tex_sampler/wide_in_reg/g_pipe.g_partial_reset.pipe_free_reg[0][35]/D",
+          "group": "core_clock",
+          "levels": 1,
+          "logic_ns": 0.225,
+          "route_ns": 3.732,
+          "route_pct": 94.314,
+          "slack_ns": 0.022,
+          "startpoint": "g_tex_core[0].tex_core/tex_sampler/wgrp_reg[2]_rep__0/C"
+        },
+        {
+          "endpoint": "g_rtu_core[0].rtu_core/stg_ntc_reg[52]/D",
+          "group": "core_clock",
+          "levels": 9,
+          "logic_ns": 0.915,
+          "route_ns": 3.039,
+          "route_pct": 76.858,
+          "slack_ns": 0.027,
+          "startpoint": "rtu_socket_arb/g_group[0].req_arb/g_input_select.g_arbiter.g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[565]_rep/C"
+        },
+        {
+          "endpoint": "g_tex_core[0].tex_core/tex_sampler/wide_in_reg/g_pipe.g_partial_reset.pipe_free_reg[0][38]/D",
+          "group": "core_clock",
+          "levels": 1,
+          "logic_ns": 0.129,
+          "route_ns": 3.821,
+          "route_pct": 96.734,
+          "slack_ns": 0.03,
+          "startpoint": "g_tex_core[0].tex_core/tex_sampler/wgrp_reg[2]_rep__0/C"
+        },
+        {
+          "endpoint": "g_tex_core[0].tex_core/tex_sampler/wide_in_reg/g_pipe.g_partial_reset.pipe_free_reg[0][37]/D",
+          "group": "core_clock",
+          "levels": 1,
+          "logic_ns": 0.129,
+          "route_ns": 3.819,
+          "route_pct": 96.732,
+          "slack_ns": 0.032,
+          "startpoint": "g_tex_core[0].tex_core/tex_sampler/wgrp_reg[2]_rep__0/C"
+        },
+        {
+          "endpoint": "graphics/g_raster_core[0].raster_core/geom/core/prep/rg560_reg[23]/D",
+          "group": "core_clock",
+          "levels": 2,
+          "logic_ns": 0.151,
+          "route_ns": 3.792,
+          "route_pct": 96.171,
+          "slack_ns": 0.037,
+          "startpoint": "graphics/g_raster_core[0].raster_core/geom/core/prep/rg1003_reg[0]/C"
+        },
+        {
+          "endpoint": "g_tex_core[0].tex_core/tex_sampler/wide_in_reg/g_pipe.g_partial_reset.pipe_free_reg[0][40]/D",
+          "group": "core_clock",
+          "levels": 1,
+          "logic_ns": 0.129,
+          "route_ns": 3.813,
+          "route_pct": 96.727,
+          "slack_ns": 0.038,
+          "startpoint": "g_tex_core[0].tex_core/tex_sampler/wgrp_reg[2]_rep__0/C"
+        },
+        {
+          "endpoint": "g_tex_core[0].tex_core/tex_sampler/wide_in_reg/g_pipe.g_partial_reset.pipe_free_reg[0][47]/D",
+          "group": "core_clock",
+          "levels": 1,
+          "logic_ns": 0.203,
+          "route_ns": 3.733,
+          "route_pct": 94.843,
+          "slack_ns": 0.043,
+          "startpoint": "g_tex_core[0].tex_core/tex_sampler/wgrp_reg[2]_rep__0/C"
+        },
+        {
+          "endpoint": "g_tex_core[0].tex_core/tex_sampler/wide_in_reg/g_pipe.g_partial_reset.pipe_free_reg[0][49]/D",
+          "group": "core_clock",
+          "levels": 1,
+          "logic_ns": 0.203,
+          "route_ns": 3.732,
+          "route_pct": 94.841,
+          "slack_ns": 0.044,
+          "startpoint": "g_tex_core[0].tex_core/tex_sampler/wgrp_reg[2]_rep__0/C"
+        },
+        {
+          "endpoint": "g_tex_core[0].tex_core/tex_sampler/wide_in_reg/g_pipe.g_partial_reset.pipe_free_reg[0][46]/D",
+          "group": "core_clock",
+          "levels": 1,
+          "logic_ns": 0.202,
+          "route_ns": 3.732,
+          "route_pct": 94.865,
+          "slack_ns": 0.046,
+          "startpoint": "g_tex_core[0].tex_core/tex_sampler/wgrp_reg[2]_rep__0/C"
+        }
+      ],
+      "dsp": 487,
+      "env": {
+        "device": "xcu55c-fsvh2892-2L-e",
+        "opt_level": 3,
+        "vivado": "2024.2",
+        "xlen": 32
+      },
+      "ff": 346552,
+      "fmax_mhz": 251.4,
+      "high_fanout_nets": [
+        {
+          "driver": "LUT2",
+          "fanout": 11535,
+          "net": "g_tex_core[0].tex_core/tex_mem/mem_scheduler/req_ibuf/allocator/CEA2"
+        },
+        {
+          "driver": "PORT",
+          "fanout": 8246,
+          "net": "reset"
+        },
+        {
+          "driver": "LUT2",
+          "fanout": 4669,
+          "net": "g_tex_core[0].tex_core/rsp_buf/g_eb2.stream_buffer/h_byp_en"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4355,
+          "net": "g_tex_core[0].tex_core/tex_mem/tex_fetch/tex_decode/out_reg/g_pipe.g_partial_reset.pipe_rst_reg[0][0]_1"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4297,
+          "net": "l2cache/g_cache.cache/g_banks[1].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4244,
+          "net": "l2cache/g_cache.cache/g_banks[0].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4244,
+          "net": "l2cache/g_cache.cache/g_banks[3].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4243,
+          "net": "l2cache/g_cache.cache/g_banks[2].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 3902,
+          "net": "g_tex_core[0].tex_core/tex_addr/pipe_reg2/CEP"
+        },
+        {
+          "driver": "LUT2",
+          "fanout": 3207,
+          "net": "g_rtu_core[0].rtu_core/scheduler/xfres_ram/word_q"
+        }
+      ],
+      "lut": 367642,
+      "lutram": 21565,
+      "uram": 0,
+      "wns_ns": 0.022
+    }
+  },
+  "gfxvm": {
+    "clock_mhz": 250,
+    "config_hash": "1ebd3227c1171435",
+    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
+    "dut": "gfxvm",
+    "result": {
+      "bram": 262,
+      "build_time_s": 11294,
+      "critical_paths": [
+        {
+          "endpoint": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs[2].xbar_arb/g_input_select.g_arbiter.g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[609]/D",
+          "group": "core_clock",
+          "levels": 8,
+          "logic_ns": 0.618,
+          "route_ns": 3.361,
+          "route_pct": 84.469,
+          "slack_ns": 0.004,
+          "startpoint": "graphics/g_om_steer[0].om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[622]/C"
+        },
+        {
+          "endpoint": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs[2].xbar_arb/g_input_select.g_arbiter.g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[609]/D",
+          "group": "core_clock",
+          "levels": 8,
+          "logic_ns": 0.649,
+          "route_ns": 3.329,
+          "route_pct": 83.684,
+          "slack_ns": 0.005,
+          "startpoint": "graphics/g_om_steer[0].om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[629]/C"
+        },
+        {
+          "endpoint": "g_tex_core[0].tex_core/tex_addr/row0_a[6][0]/DSP_A_B_DATA_INST/B[1]",
+          "group": "core_clock",
+          "levels": 10,
+          "logic_ns": 1.105,
+          "route_ns": 2.573,
+          "route_pct": 69.96,
+          "slack_ns": 0.005,
+          "startpoint": "g_tex_core[0].tex_core/tex_addr/g_xpos[6].g_k[0].g_j[1].prod/DSP_OUTPUT_INST/CLK"
+        },
+        {
+          "endpoint": "l2cache/g_cache.cache/g_banks[1].bank/cache_tags/tag_store/g_no_asic.g_sync.g_auto.g_read_first.g_wren.ram_reg_2_bram_0/DINBDIN[7]",
+          "group": "core_clock",
+          "levels": 6,
+          "logic_ns": 1.604,
+          "route_ns": 2.05,
+          "route_pct": 56.105,
+          "slack_ns": 0.005,
+          "startpoint": "l2cache/g_cache.cache/g_banks[1].bank/cache_tags/tag_store/g_no_asic.g_sync.g_auto.g_read_first.g_wren.ram_reg_0_bram_0/CLKARDCLK"
+        },
+        {
+          "endpoint": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs[2].xbar_arb/g_input_select.g_arbiter.g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[555]/D",
+          "group": "core_clock",
+          "levels": 8,
+          "logic_ns": 0.679,
+          "route_ns": 3.297,
+          "route_pct": 82.922,
+          "slack_ns": 0.007,
+          "startpoint": "graphics/g_om_steer[0].om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[622]/C"
+        },
+        {
+          "endpoint": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs[2].xbar_arb/g_input_select.g_arbiter.g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[555]/D",
+          "group": "core_clock",
+          "levels": 8,
+          "logic_ns": 0.71,
+          "route_ns": 3.265,
+          "route_pct": 82.137,
+          "slack_ns": 0.008,
+          "startpoint": "graphics/g_om_steer[0].om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[629]/C"
+        },
+        {
+          "endpoint": "rtcache/g_cache_wrap[0].cache_wrap/g_cache.cache/g_banks[0].bank/cache_data/g_data_slice[0].data_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram_reg_0/ENBWREN",
+          "group": "core_clock",
+          "levels": 4,
+          "logic_ns": 1.196,
+          "route_ns": 2.382,
+          "route_pct": 66.575,
+          "slack_ns": 0.009,
+          "startpoint": "rtcache/g_cache_wrap[0].cache_wrap/g_cache.cache/g_banks[0].bank/cache_tags/tag_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram_reg_0/CLKARDCLK"
+        },
+        {
+          "endpoint": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs[2].xbar_arb/g_input_select.g_arbiter.g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[550]/D",
+          "group": "core_clock",
+          "levels": 8,
+          "logic_ns": 0.678,
+          "route_ns": 3.296,
+          "route_pct": 82.939,
+          "slack_ns": 0.009,
+          "startpoint": "graphics/g_om_steer[0].om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[622]/C"
+        },
+        {
+          "endpoint": "l2cache/g_cache.cache/core_req_xbar/g_multi_inputs.g_multiple_outputs.g_xbar_arbs[2].xbar_arb/g_input_select.g_arbiter.g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[550]/D",
+          "group": "core_clock",
+          "levels": 8,
+          "logic_ns": 0.709,
+          "route_ns": 3.264,
+          "route_pct": 82.154,
+          "slack_ns": 0.01,
+          "startpoint": "graphics/g_om_steer[0].om_steer/l2_req_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[629]/C"
+        },
+        {
+          "endpoint": "g_tex_core[0].tex_core/tex_addr/row0_a[6][0]/DSP_A_B_DATA_INST/B[1]",
+          "group": "core_clock",
+          "levels": 10,
+          "logic_ns": 1.138,
+          "route_ns": 2.535,
+          "route_pct": 69.018,
+          "slack_ns": 0.011,
+          "startpoint": "g_tex_core[0].tex_core/tex_addr/g_xpos[6].g_k[0].g_j[1].prod/DSP_OUTPUT_INST/CLK"
+        }
+      ],
+      "dsp": 487,
+      "env": {
+        "device": "xcu55c-fsvh2892-2L-e",
+        "opt_level": 3,
+        "vivado": "2024.2",
+        "xlen": 32
+      },
+      "ff": 407534,
+      "fmax_mhz": 250.3,
+      "high_fanout_nets": [
+        {
+          "driver": "BUFGCE",
+          "fanout": 11552,
+          "net": "g_tex_core[0].tex_core/tex_mem/mem_scheduler/req_ibuf/allocator/CEB2"
+        },
+        {
+          "driver": "PORT",
+          "fanout": 9921,
+          "net": "reset"
+        },
+        {
+          "driver": "LUT2",
+          "fanout": 4652,
+          "net": "g_tex_core[0].tex_core/rsp_buf/g_eb2.stream_buffer/h_byp_en"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4292,
+          "net": "l2cache/g_cache.cache/g_banks[0].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4250,
+          "net": "l2cache/g_cache.cache/g_banks[2].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4250,
+          "net": "l2cache/g_cache.cache/g_banks[3].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4250,
+          "net": "l2cache/g_cache.cache/g_banks[5].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4250,
+          "net": "l2cache/g_cache.cache/g_banks[6].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4250,
+          "net": "l2cache/g_cache.cache/g_banks[7].bank/reg_cmt/enable0"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 4247,
+          "net": "l2cache/g_cache.cache/g_banks[1].bank/reg_cmt/enable0"
+        }
+      ],
+      "lut": 422859,
+      "lutram": 25505,
+      "uram": 0,
+      "wns_ns": 0.004
     }
   },
   "om": {
@@ -183,107 +537,107 @@
     "dut": "om",
     "result": {
       "bram": 0,
-      "build_time_s": 2384,
+      "build_time_s": 718,
       "critical_paths": [
         {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[7]/D",
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__0/DSP_A_B_DATA_INST/B[2]",
           "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.302,
-          "route_ns": 2.619,
-          "route_pct": 89.66,
-          "slack_ns": 0.394,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
+          "levels": 4,
+          "logic_ns": 0.481,
+          "route_ns": 2.117,
+          "route_pct": 81.483,
+          "slack_ns": 0.451,
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[105]/C"
         },
         {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[1]/D",
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__0/DSP_A_B_DATA_INST/B[0]",
           "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.252,
-          "route_ns": 2.575,
-          "route_pct": 91.087,
-          "slack_ns": 0.487,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
+          "levels": 4,
+          "logic_ns": 0.453,
+          "route_ns": 2.131,
+          "route_pct": 82.471,
+          "slack_ns": 0.453,
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[105]/C"
         },
         {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[82]/D",
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__2/DSP_A_B_DATA_INST/B[3]",
           "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.323,
-          "route_ns": 2.501,
-          "route_pct": 88.563,
-          "slack_ns": 0.49,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
-        },
-        {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[12]/D",
-          "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.252,
-          "route_ns": 2.568,
-          "route_pct": 91.064,
+          "levels": 4,
+          "logic_ns": 0.375,
+          "route_ns": 2.167,
+          "route_pct": 85.25,
           "slack_ns": 0.495,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[105]/C"
         },
         {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[8]/D",
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__2/DSP_A_B_DATA_INST/B[2]",
           "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.289,
-          "route_ns": 2.529,
-          "route_pct": 89.746,
-          "slack_ns": 0.496,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
+          "levels": 3,
+          "logic_ns": 0.339,
+          "route_ns": 2.206,
+          "route_pct": 86.681,
+          "slack_ns": 0.503,
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[105]/C"
         },
         {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[5]/D",
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__0/DSP_A_B_DATA_INST/B[3]",
           "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.252,
-          "route_ns": 2.563,
-          "route_pct": 91.048,
-          "slack_ns": 0.5,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
+          "levels": 4,
+          "logic_ns": 0.503,
+          "route_ns": 2.024,
+          "route_pct": 80.094,
+          "slack_ns": 0.511,
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[105]/C"
         },
         {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[9]/D",
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__0/DSP_A_B_DATA_INST/B[2]",
           "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.289,
-          "route_ns": 2.523,
-          "route_pct": 89.724,
-          "slack_ns": 0.502,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
+          "levels": 5,
+          "logic_ns": 0.571,
+          "route_ns": 1.968,
+          "route_pct": 77.512,
+          "slack_ns": 0.511,
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[104]/C"
         },
         {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[13]/D",
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__0/DSP_A_B_DATA_INST/B[0]",
           "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.346,
-          "route_ns": 2.465,
-          "route_pct": 87.69,
-          "slack_ns": 0.504,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
+          "levels": 5,
+          "logic_ns": 0.543,
+          "route_ns": 1.983,
+          "route_pct": 78.503,
+          "slack_ns": 0.514,
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[104]/C"
         },
         {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[36]/D",
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__0/DSP_A_B_DATA_INST/B[2]",
           "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.346,
-          "route_ns": 2.449,
-          "route_pct": 87.621,
-          "slack_ns": 0.52,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
+          "levels": 5,
+          "logic_ns": 0.62,
+          "route_ns": 1.913,
+          "route_pct": 75.522,
+          "slack_ns": 0.517,
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[103]/C"
         },
         {
-          "endpoint": "om_core/mem_req_buf/g_ebN.fifo_queue/g_depth_n.g_out_reg.data_out_r_reg[75]/D",
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__0/DSP_A_B_DATA_INST/B[0]",
           "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.3,
-          "route_ns": 2.482,
-          "route_pct": 89.215,
-          "slack_ns": 0.532,
-          "startpoint": "om_core/om_blend/pipe_reg3/g_pipe.g_partial_reset.pipe_rst_reg[0][0]/C"
+          "levels": 5,
+          "logic_ns": 0.592,
+          "route_ns": 1.928,
+          "route_pct": 76.504,
+          "slack_ns": 0.519,
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[103]/C"
+        },
+        {
+          "endpoint": "om_core/om_blend/g_blend_multadd[0].blend_multadd/sum_g0__3/DSP_A_B_DATA_INST/B[3]",
+          "group": "core_clock",
+          "levels": 4,
+          "logic_ns": 0.375,
+          "route_ns": 2.139,
+          "route_pct": 85.086,
+          "slack_ns": 0.523,
+          "startpoint": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[105]/C"
         }
       ],
       "dsp": 22,
@@ -293,64 +647,64 @@
         "vivado": "2024.2",
         "xlen": 32
       },
-      "ff": 3496,
-      "fmax_mhz": 340.3,
+      "ff": 5170,
+      "fmax_mhz": 347.0,
       "high_fanout_nets": [
         {
+          "driver": "PORT",
+          "fanout": 489,
+          "net": "reset"
+        },
+        {
           "driver": "LUT4",
-          "fanout": 358,
+          "fanout": 405,
           "net": "om_core/om_ds/pipe_reg2/E[0]"
         },
         {
           "driver": "FDSE",
-          "fanout": 331,
+          "fanout": 388,
           "net": "om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_0"
         },
         {
-          "driver": "LUT4",
-          "fanout": 317,
-          "net": "om_core/om_mem/landing_buf/g_ebN.fifo_queue/pending_size/g_size_gt1.g_single_step.g_size_gt2.empty_r_reg_1"
-        },
-        {
-          "driver": "PORT",
-          "fanout": 311,
-          "net": "reset"
-        },
-        {
-          "driver": "LUT6",
-          "fanout": 309,
-          "net": "om_core/om_ds/pipe_reg2/ds_color_writeen_r_reg[0]_5"
-        },
-        {
           "driver": "FDRE",
-          "fanout": 262,
+          "fanout": 339,
           "net": "om_core/om_mem/landing_buf/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[0]"
         },
         {
           "driver": "FDRE",
-          "fanout": 261,
+          "fanout": 338,
           "net": "om_core/om_mem/landing_buf/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[1]"
         },
         {
           "driver": "LUT2",
-          "fanout": 260,
-          "net": "om_core/om_mem/shift_reg/g_ebN.push"
+          "fanout": 338,
+          "net": "om_core/om_mem/shift_reg/incr[0]"
         },
         {
           "driver": "FDRE",
-          "fanout": 260,
+          "fanout": 337,
           "net": "om_core/om_mem/landing_buf/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[2]"
         },
         {
-          "driver": "LUT6",
-          "fanout": 233,
-          "net": "om_core/admit_buf/g_eb2.stream_buffer/write_bypass_r_reg[0]"
+          "driver": "LUT2",
+          "fanout": 329,
+          "net": "om_core/om_mem/landing_buf/g_ebN.fifo_queue/pending_size/g_size_gt1.g_single_step.g_size_gt2.full_r_reg_2"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 294,
+          "net": "om_core/om_mem/landing_buf/g_ebN.fifo_queue/g_depth_n.dp_ram/g_no_asic.g_sync.g_lutram.g_write_first.g_no_wren.raddr_r[1]"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 294,
+          "net": "om_core/om_mem/landing_buf/g_ebN.fifo_queue/g_depth_n.dp_ram/g_no_asic.g_sync.g_lutram.g_write_first.g_no_wren.raddr_r[0]"
         }
       ],
-      "lut": 2726,
-      "lutram": 426,
+      "lut": 4102,
+      "lutram": 515,
       "uram": 0,
-      "wns_ns": 0.394
+      "wns_ns": 0.451
     }
   },
   "raster": {
@@ -360,143 +714,153 @@
     "dut": "raster",
     "result": {
       "bram": 8,
-      "build_time_s": 2559,
+      "build_time_s": 1461,
       "critical_paths": [
         {
-          "endpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/quad_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][153]/D",
-          "group": "core_clock",
-          "levels": 8,
-          "logic_ns": 0.802,
-          "route_ns": 2.181,
-          "route_pct": 73.11,
-          "slack_ns": 0.33,
-          "startpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][527]/C"
-        },
-        {
-          "endpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/quad_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][153]/D",
-          "group": "core_clock",
-          "levels": 8,
-          "logic_ns": 0.707,
-          "route_ns": 2.274,
-          "route_pct": 76.281,
-          "slack_ns": 0.332,
-          "startpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][564]/C"
-        },
-        {
-          "endpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/quad_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][153]/D",
-          "group": "core_clock",
-          "levels": 7,
-          "logic_ns": 0.721,
-          "route_ns": 2.238,
-          "route_pct": 75.636,
-          "slack_ns": 0.353,
-          "startpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][567]/C"
-        },
-        {
-          "endpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/quad_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][153]/D",
-          "group": "core_clock",
-          "levels": 8,
-          "logic_ns": 0.742,
-          "route_ns": 2.211,
-          "route_pct": 74.873,
-          "slack_ns": 0.36,
-          "startpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][559]/C"
-        },
-        {
-          "endpoint": "raster_core/raster_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.buffer_r_reg[236]/D",
-          "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.263,
-          "route_ns": 2.686,
-          "route_pct": 91.082,
-          "slack_ns": 0.364,
-          "startpoint": "raster_core/raster_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg/C"
-        },
-        {
-          "endpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/quad_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][153]/D",
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][10]_bret__0/R",
           "group": "core_clock",
           "levels": 10,
-          "logic_ns": 0.732,
-          "route_ns": 2.215,
-          "route_pct": 75.161,
-          "slack_ns": 0.366,
-          "startpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][515]/C"
+          "logic_ns": 0.976,
+          "route_ns": 2.168,
+          "route_pct": 68.955,
+          "slack_ns": 0.07,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/cand_k_reg[1]/C"
         },
         {
-          "endpoint": "raster_core/raster_slices[0].raster_slice/tile_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][421]/D",
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][11]_bret__0/R",
           "group": "core_clock",
-          "levels": 7,
-          "logic_ns": 0.815,
-          "route_ns": 2.13,
-          "route_pct": 72.325,
-          "slack_ns": 0.37,
-          "startpoint": "raster_core/raster_slices[0].raster_slice/tile_evaluator/tile_level_reg[0]_rep/C"
+          "levels": 10,
+          "logic_ns": 0.976,
+          "route_ns": 2.168,
+          "route_pct": 68.955,
+          "slack_ns": 0.07,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/cand_k_reg[1]/C"
         },
         {
-          "endpoint": "raster_core/raster_slices[0].raster_slice/tile_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][419]/D",
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][8]_bret__0/R",
           "group": "core_clock",
-          "levels": 7,
-          "logic_ns": 0.815,
-          "route_ns": 2.129,
-          "route_pct": 72.316,
-          "slack_ns": 0.371,
-          "startpoint": "raster_core/raster_slices[0].raster_slice/tile_evaluator/tile_level_reg[0]_rep/C"
+          "levels": 10,
+          "logic_ns": 0.976,
+          "route_ns": 2.168,
+          "route_pct": 68.955,
+          "slack_ns": 0.07,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/cand_k_reg[1]/C"
         },
         {
-          "endpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/quad_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][153]/D",
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][9]_bret__0/R",
           "group": "core_clock",
-          "levels": 9,
-          "logic_ns": 0.82,
-          "route_ns": 2.121,
-          "route_pct": 72.122,
-          "slack_ns": 0.371,
-          "startpoint": "raster_core/raster_slices[0].raster_slice/block_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][519]/C"
+          "levels": 10,
+          "logic_ns": 0.976,
+          "route_ns": 2.168,
+          "route_pct": 68.955,
+          "slack_ns": 0.07,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/cand_k_reg[1]/C"
         },
         {
-          "endpoint": "raster_core/raster_slices[0].raster_slice/tile_evaluator/pipe_reg/g_pipe.g_partial_reset.pipe_free_reg[0][517]/D",
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][10]_bret__0/R",
           "group": "core_clock",
-          "levels": 7,
-          "logic_ns": 0.854,
-          "route_ns": 2.079,
-          "route_pct": 70.887,
-          "slack_ns": 0.381,
-          "startpoint": "raster_core/raster_slices[0].raster_slice/tile_evaluator/tile_level_reg[0]_rep/C"
+          "levels": 11,
+          "logic_ns": 1.004,
+          "route_ns": 2.141,
+          "route_pct": 68.077,
+          "slack_ns": 0.071,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[1]/C"
+        },
+        {
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][11]_bret__0/R",
+          "group": "core_clock",
+          "levels": 11,
+          "logic_ns": 1.004,
+          "route_ns": 2.141,
+          "route_pct": 68.077,
+          "slack_ns": 0.071,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[1]/C"
+        },
+        {
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][8]_bret__0/R",
+          "group": "core_clock",
+          "levels": 11,
+          "logic_ns": 1.004,
+          "route_ns": 2.141,
+          "route_pct": 68.077,
+          "slack_ns": 0.071,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[1]/C"
+        },
+        {
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][9]_bret__0/R",
+          "group": "core_clock",
+          "levels": 11,
+          "logic_ns": 1.004,
+          "route_ns": 2.141,
+          "route_pct": 68.077,
+          "slack_ns": 0.071,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.g_no_out_reg.data_out_r_reg[1]/C"
+        },
+        {
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][12]_bret__0/R",
+          "group": "core_clock",
+          "levels": 10,
+          "logic_ns": 0.976,
+          "route_ns": 2.167,
+          "route_pct": 68.945,
+          "slack_ns": 0.071,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/cand_k_reg[1]/C"
+        },
+        {
+          "endpoint": "raster_core/raster_slices[0].raster_earlyz/wave_cand_reg[15][13]_bret__0/R",
+          "group": "core_clock",
+          "levels": 10,
+          "logic_ns": 0.976,
+          "route_ns": 2.167,
+          "route_pct": 68.945,
+          "slack_ns": 0.071,
+          "startpoint": "raster_core/raster_slices[0].raster_earlyz/cand_k_reg[1]/C"
         }
       ],
-      "dsp": 14,
+      "dsp": 38,
       "env": {
         "device": "xcu55c-fsvh2892-2L-e",
         "opt_level": 3,
         "vivado": "2024.2",
         "xlen": 32
       },
-      "ff": 8974,
-      "fmax_mhz": 333.0,
+      "ff": 15082,
+      "fmax_mhz": 306.5,
       "high_fanout_nets": [
         {
-          "driver": "LUT2",
-          "fanout": 1716,
-          "net": "raster_core/slice_req_arb/g_passthru.g_out_buf[0].out_buf/g_eb2.stream_buffer/mem_unit_ready"
-        },
-        {
-          "driver": "LUT6",
-          "fanout": 1448,
-          "net": "raster_core/raster_slices[0].raster_slice/block_evaluator/quad_evaluator/pipe_reg/E[0]"
+          "driver": "BUFGCE",
+          "fanout": 1842,
+          "net": "raster_core/slice_req_arb/g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_1"
         },
         {
           "driver": "LUT2",
-          "fanout": 814,
+          "fanout": 1692,
+          "net": "raster_core/raster_slices[0].raster_slice/block_evaluator/fifo_queue/g_ebN.fifo_queue/pending_size/E[0]"
+        },
+        {
+          "driver": "LUT2",
+          "fanout": 1126,
           "net": "raster_core/edge_func_shift_reg/E[0]"
         },
         {
           "driver": "FDSE",
-          "fanout": 671,
-          "net": "raster_core/raster_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_0"
+          "fanout": 993,
+          "net": "raster_core/raster_slices[0].raster_slice/block_req_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_0"
         },
         {
           "driver": "LUT3",
-          "fanout": 668,
-          "net": "raster_core/raster_slices[0].raster_slice/tile_evaluator/pipe_reg/g_buffer.valid_in_r_reg[0]"
+          "fanout": 772,
+          "net": "raster_core/g_earlyz_merge[0].earlyz_arb/g_rsp_arb.req_arb/g_passthru.g_out_buf[0].out_buf/g_eb2.stream_buffer/E[0]"
+        },
+        {
+          "driver": "FDSE",
+          "fanout": 756,
+          "net": "raster_core/slice_req_arb/g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_0"
+        },
+        {
+          "driver": "FDRE",
+          "fanout": 719,
+          "net": "raster_core/raster_slices[0].raster_slice/tile_evaluator/tile_level_reg[3]_0[0]"
         },
         {
           "driver": "LUT3",
@@ -504,30 +868,20 @@
           "net": "raster_core/raster_slices[0].raster_slice/tile_evaluator/pipe_reg/g_fifo_queue[3].fifo_ready_out0"
         },
         {
-          "driver": "LUT4",
-          "fanout": 437,
-          "net": "raster_core/raster_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.valid_out_r_reg_2"
-        },
-        {
-          "driver": "FDSE",
-          "fanout": 411,
-          "net": "raster_core/slice_req_arb/g_passthru.g_out_buf[0].out_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_0"
+          "driver": "LUT3",
+          "fanout": 609,
+          "net": "raster_core/raster_slices[0].raster_earlyz/mem_scheduler/req_ibuf/allocator/full_r_reg_1"
         },
         {
           "driver": "FDRE",
-          "fanout": 387,
-          "net": "raster_core/raster_mem/buf_out/g_ebN.fifo_queue/g_depth_n.wr_ptr_r_reg[0]_0[0]"
-        },
-        {
-          "driver": "FDRE",
-          "fanout": 386,
-          "net": "raster_core/raster_mem/buf_out/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[1]"
+          "fanout": 586,
+          "net": "raster_core/raster_slices[0].raster_earlyz/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[0]"
         }
       ],
-      "lut": 8587,
-      "lutram": 606,
+      "lut": 16226,
+      "lutram": 1438,
       "uram": 0,
-      "wns_ns": 0.33
+      "wns_ns": 0.07
     }
   },
   "rtu": {
@@ -536,352 +890,352 @@
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "rtu",
     "result": {
-      "bram": 18,
-      "build_time_s": 4571,
+      "bram": 24,
+      "build_time_s": 2390,
       "critical_paths": [
         {
-          "endpoint": "<hidden>",
-          "group": "core_clock",
-          "levels": 2,
-          "logic_ns": 0.298,
-          "route_ns": 2.903,
-          "route_pct": 90.691,
-          "slack_ns": 0.113,
-          "startpoint": "rtu_core/scheduler/f_aligned_q_reg[0]/C"
-        },
-        {
-          "endpoint": "rtu_core/scheduler/t0_before_q_reg/D",
+          "endpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_3/ENARDEN",
           "group": "core_clock",
           "levels": 6,
-          "logic_ns": 0.744,
-          "route_ns": 2.401,
-          "route_pct": 76.342,
-          "slack_ns": 0.169,
-          "startpoint": "rtu_core/scheduler/ctx_store/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.raddr_r_reg[1]_rep__2/C"
+          "logic_ns": 0.582,
+          "route_ns": 2.383,
+          "route_pct": 80.369,
+          "slack_ns": 0.001,
+          "startpoint": "cache_rsp_tag_r_reg[3]/C"
         },
         {
-          "endpoint": "rtu_core/scheduler/FSM_onehot_bw_state_reg[7]/D",
+          "endpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_1/ENARDEN",
+          "group": "core_clock",
+          "levels": 6,
+          "logic_ns": 0.582,
+          "route_ns": 2.381,
+          "route_pct": 80.356,
+          "slack_ns": 0.003,
+          "startpoint": "cache_rsp_tag_r_reg[3]/C"
+        },
+        {
+          "endpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_3/ENARDEN",
           "group": "core_clock",
           "levels": 8,
-          "logic_ns": 1.398,
-          "route_ns": 1.684,
-          "route_pct": 54.637,
-          "slack_ns": 0.186,
-          "startpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_5/CLKARDCLK"
+          "logic_ns": 0.633,
+          "route_ns": 2.325,
+          "route_pct": 78.598,
+          "slack_ns": 0.008,
+          "startpoint": "cache_rsp_tag_r_reg[3]/C"
         },
         {
-          "endpoint": "rtu_core/scheduler/bw_job_done_reg/D",
+          "endpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_1/ENARDEN",
           "group": "core_clock",
           "levels": 8,
-          "logic_ns": 1.4,
-          "route_ns": 1.669,
-          "route_pct": 54.385,
-          "slack_ns": 0.198,
-          "startpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_5/CLKARDCLK"
+          "logic_ns": 0.633,
+          "route_ns": 2.323,
+          "route_pct": 78.584,
+          "slack_ns": 0.01,
+          "startpoint": "cache_rsp_tag_r_reg[3]/C"
         },
         {
-          "endpoint": "rtu_core/scheduler/tri_pe/q_a_reg[1][0][29]/D",
+          "endpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_5/ENARDEN",
+          "group": "core_clock",
+          "levels": 6,
+          "logic_ns": 0.582,
+          "route_ns": 2.358,
+          "route_pct": 80.205,
+          "slack_ns": 0.025,
+          "startpoint": "cache_rsp_tag_r_reg[3]/C"
+        },
+        {
+          "endpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_5/ENARDEN",
           "group": "core_clock",
           "levels": 8,
-          "logic_ns": 0.851,
-          "route_ns": 2.264,
-          "route_pct": 72.678,
-          "slack_ns": 0.2,
-          "startpoint": "rtu_core/scheduler/word_q_reg[in_blas]_rep/C"
+          "logic_ns": 0.633,
+          "route_ns": 2.3,
+          "route_pct": 78.42,
+          "slack_ns": 0.032,
+          "startpoint": "cache_rsp_tag_r_reg[3]/C"
         },
         {
-          "endpoint": "rtu_core/scheduler/bw_job_done_reg/D",
+          "endpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_3/ENARDEN",
+          "group": "core_clock",
+          "levels": 7,
+          "logic_ns": 0.633,
+          "route_ns": 2.298,
+          "route_pct": 78.4,
+          "slack_ns": 0.035,
+          "startpoint": "cache_rsp_tag_r_reg[3]/C"
+        },
+        {
+          "endpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_1/ENARDEN",
+          "group": "core_clock",
+          "levels": 7,
+          "logic_ns": 0.633,
+          "route_ns": 2.296,
+          "route_pct": 78.385,
+          "slack_ns": 0.037,
+          "startpoint": "cache_rsp_tag_r_reg[3]/C"
+        },
+        {
+          "endpoint": "rtu_core/stg_armed_reg[47]/D",
           "group": "core_clock",
           "levels": 8,
-          "logic_ns": 1.568,
-          "route_ns": 1.496,
-          "route_pct": 48.825,
-          "slack_ns": 0.204,
-          "startpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_0/CLKARDCLK"
+          "logic_ns": 0.729,
+          "route_ns": 2.547,
+          "route_pct": 77.748,
+          "slack_ns": 0.037,
+          "startpoint": "req_data_r_reg[565]_rep/C"
         },
         {
-          "endpoint": "rtu_core/rtu_bus_reg/win_buf/g_eb2.stream_buffer/g_buffer.g_out_reg.data_out_r_reg[105]/D",
+          "endpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_6/ENARDEN",
           "group": "core_clock",
-          "levels": 1,
-          "logic_ns": 0.231,
-          "route_ns": 2.876,
-          "route_pct": 92.566,
-          "slack_ns": 0.206,
-          "startpoint": "rtu_core/rtu_bus_reg/win_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_replica/C"
-        },
-        {
-          "endpoint": "rtu_core/scheduler/FSM_onehot_bw_state_reg[7]/D",
-          "group": "core_clock",
-          "levels": 8,
-          "logic_ns": 1.44,
-          "route_ns": 1.621,
-          "route_pct": 52.958,
-          "slack_ns": 0.207,
-          "startpoint": "rtu_core/scheduler/window_store/g_no_asic.g_sync.g_bram.g_write_first.g_wren.ram_reg_5/CLKARDCLK"
-        },
-        {
-          "endpoint": "rtu_core/scheduler/tri_pe/q_a_reg[1][0][6]/D",
-          "group": "core_clock",
-          "levels": 8,
-          "logic_ns": 0.889,
-          "route_ns": 2.214,
-          "route_pct": 71.347,
-          "slack_ns": 0.211,
-          "startpoint": "rtu_core/scheduler/word_q_reg[in_blas]_rep/C"
-        },
-        {
-          "endpoint": "rtu_core/scheduler/tri_pe/q_a_reg[1][0][13]/D",
-          "group": "core_clock",
-          "levels": 8,
-          "logic_ns": 0.914,
-          "route_ns": 2.189,
-          "route_pct": 70.546,
-          "slack_ns": 0.211,
-          "startpoint": "rtu_core/scheduler/word_q_reg[in_blas]_rep/C"
+          "levels": 6,
+          "logic_ns": 0.582,
+          "route_ns": 2.344,
+          "route_pct": 80.11,
+          "slack_ns": 0.04,
+          "startpoint": "cache_rsp_tag_r_reg[3]/C"
         }
       ],
-      "dsp": 140,
+      "dsp": 159,
       "env": {
         "device": "xcu55c-fsvh2892-2L-e",
         "opt_level": 3,
         "vivado": "2024.2",
         "xlen": 32
       },
-      "ff": 94885,
-      "fmax_mhz": 310.6,
+      "ff": 97693,
+      "fmax_mhz": 300.1,
       "high_fanout_nets": [
         {
-          "driver": "BUFGCE",
-          "fanout": 2449,
-          "net": "rtu_core/scheduler/ray_store/word_q"
+          "driver": "LUT2",
+          "fanout": 3187,
+          "net": "rtu_core/scheduler/xfres_ram/word_q"
+        },
+        {
+          "driver": "PORT",
+          "fanout": 1792,
+          "net": "reset"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 1273,
+          "net": "rtu_core/scheduler/ctx_store/cs_wr"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 1273,
+          "net": "rtu_core/scheduler/ctx_store/sel_q_reg[3][0]"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 1273,
+          "net": "rtu_core/scheduler/ctx_store/sel_q_reg[3][1]"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 1273,
+          "net": "rtu_core/scheduler/ctx_store/sel_q_reg[3][2]"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 1273,
+          "net": "rtu_core/scheduler/ctx_store/sel_q_reg[3][3]"
         },
         {
           "driver": "FDRE",
-          "fanout": 1196,
-          "net": "rtu_core/scheduler/sel_q_reg[0]_rep__1_n_0"
-        },
-        {
-          "driver": "FDRE",
-          "fanout": 1179,
-          "net": "rtu_core/scheduler/sel_q_reg[1]_rep__1_n_0"
-        },
-        {
-          "driver": "FDRE",
-          "fanout": 1174,
+          "fanout": 1184,
           "net": "cache_rsp_tag_r_reg_n_0_[0]"
         },
         {
           "driver": "FDRE",
-          "fanout": 1174,
+          "fanout": 1183,
           "net": "cache_rsp_tag_r_reg_n_0_[1]"
         },
         {
           "driver": "FDRE",
-          "fanout": 1159,
+          "fanout": 1167,
           "net": "cache_rsp_tag_r_reg_n_0_[2]"
-        },
-        {
-          "driver": "FDRE",
-          "fanout": 1158,
-          "net": "cache_rsp_tag_r_reg_n_0_[3]"
-        },
-        {
-          "driver": "LUT2",
-          "fanout": 1024,
-          "net": "rtu_core/wb_d1[511]_i_1_n_0"
-        },
-        {
-          "driver": "FDRE",
-          "fanout": 930,
-          "net": "rtu_core/scheduler/x_valid_reg_rep_0"
-        },
-        {
-          "driver": "FDRE",
-          "fanout": 897,
-          "net": "rtu_core/scheduler/sel_q_reg[3]_rep__0_n_0"
         }
       ],
-      "lut": 70474,
-      "lutram": 6753,
+      "lut": 78118,
+      "lutram": 6971,
       "uram": 0,
-      "wns_ns": 0.113
+      "wns_ns": 0.001
     }
   },
   "tex": {
     "clock_mhz": 300,
-    "config_hash": "4b08581cb8ca6fd2",
-    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
+    "config_hash": "aae83641499af570",
+    "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "tex",
     "result": {
-      "bram": 0,
-      "build_time_s": 5968,
+      "bram": 3,
+      "build_time_s": 3243,
       "critical_paths": [
         {
-          "endpoint": "tex_core/tex_sampler/g_tex_lerp_V[4].g_k[0].g_j[2].tex_lerp_v/res_reg[3]/CE",
+          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/out_reg/g_pipe.g_partial_reset.pipe_free_reg[0][7]/D",
           "group": "core_clock",
-          "levels": 1,
-          "logic_ns": 0.116,
-          "route_ns": 3.133,
-          "route_pct": 96.43,
-          "slack_ns": -0.02,
-          "startpoint": "tex_core/tex_sampler/shift_reg3/g_shift.g_partial_reset.pipe_rst_reg[2][0]/C"
+          "levels": 5,
+          "logic_ns": 0.589,
+          "route_ns": 2.79,
+          "route_pct": 82.568,
+          "slack_ns": -0.065,
+          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_d1/g_pipe.g_no_reset.pipe_reg[0][8]/C"
         },
         {
-          "endpoint": "tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free_reg[0][1809]/D",
-          "group": "core_clock",
-          "levels": 13,
-          "logic_ns": 1.438,
-          "route_ns": 1.895,
-          "route_pct": 56.858,
-          "slack_ns": -0.019,
-          "startpoint": "tex_core/pipe_reg/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][2339]/C"
-        },
-        {
-          "endpoint": "tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free_reg[0][3000]/D",
-          "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 1.351,
-          "route_ns": 1.98,
-          "route_pct": 59.44,
-          "slack_ns": -0.016,
-          "startpoint": "tex_core/pipe_reg/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][2339]/C"
-        },
-        {
-          "endpoint": "tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free_reg[0][132]/D",
-          "group": "core_clock",
-          "levels": 13,
-          "logic_ns": 1.352,
-          "route_ns": 1.977,
-          "route_pct": 59.391,
-          "slack_ns": -0.016,
-          "startpoint": "tex_core/pipe_reg/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][2339]/C"
-        },
-        {
-          "endpoint": "tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free_reg[0][3000]/D",
-          "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 1.351,
-          "route_ns": 1.979,
-          "route_pct": 59.428,
-          "slack_ns": -0.015,
-          "startpoint": "tex_core/pipe_reg/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][2339]/C"
-        },
-        {
-          "endpoint": "tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free_reg[0][2695]/D",
-          "group": "core_clock",
-          "levels": 12,
-          "logic_ns": 1.171,
-          "route_ns": 2.158,
-          "route_pct": 64.822,
-          "slack_ns": -0.015,
-          "startpoint": "tex_core/pipe_reg/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][2335]_rep/C"
-        },
-        {
-          "endpoint": "tex_core/tex_mem/mem_scheduler/g_rsp_N.rsp_rem_mask_reg[2][110]/D",
+          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c2a/g_pipe.g_no_reset.pipe_reg[0][82]/D",
           "group": "core_clock",
           "levels": 7,
-          "logic_ns": 0.665,
-          "route_ns": 2.661,
-          "route_pct": 80.005,
-          "slack_ns": -0.013,
-          "startpoint": "tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free_reg[0][4941]/C"
+          "logic_ns": 0.62,
+          "route_ns": 2.75,
+          "route_pct": 81.605,
+          "slack_ns": -0.055,
+          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_c1/g_pipe.g_no_reset.pipe_reg[0][77]/C"
         },
         {
-          "endpoint": "tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free_reg[0][1817]/D",
-          "group": "core_clock",
-          "levels": 13,
-          "logic_ns": 1.438,
-          "route_ns": 1.888,
-          "route_pct": 56.767,
-          "slack_ns": -0.012,
-          "startpoint": "tex_core/pipe_reg/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][2339]/C"
-        },
-        {
-          "endpoint": "tex_core/tex_mem/mem_scheduler/g_rsp_N.rsp_rem_mask_reg[2][110]/D",
+          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/cut2/g_pipe.g_partial_reset.pipe_free_reg[0][100]_srl4/D",
           "group": "core_clock",
           "levels": 7,
-          "logic_ns": 0.701,
-          "route_ns": 2.622,
-          "route_pct": 78.905,
-          "slack_ns": -0.01,
-          "startpoint": "tex_core/tex_addr/pipe_reg1/g_pipe.g_partial_reset.pipe_free_reg[0][4940]/C"
+          "logic_ns": 0.666,
+          "route_ns": 2.643,
+          "route_pct": 79.874,
+          "slack_ns": -0.055,
+          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/cut_a/g_pipe.g_partial_reset.pipe_free_reg[0][230]/C"
         },
         {
-          "endpoint": "tex_core/tex_addr/pipe_reg0/g_pipe.g_partial_reset.pipe_free_reg[0][3000]/D",
+          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/cut2/g_pipe.g_partial_reset.pipe_free_reg[0][100]_srl4/D",
           "group": "core_clock",
-          "levels": 11,
-          "logic_ns": 1.343,
-          "route_ns": 1.981,
-          "route_pct": 59.596,
-          "slack_ns": -0.01,
-          "startpoint": "tex_core/pipe_reg/g_eb1.pipe_buffer/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_free_reg[0][2338]_rep/C"
+          "levels": 7,
+          "logic_ns": 0.711,
+          "route_ns": 2.593,
+          "route_pct": 78.482,
+          "slack_ns": -0.051,
+          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/cut_a/g_pipe.g_partial_reset.pipe_free_reg[0][232]/C"
+        },
+        {
+          "endpoint": "tex_core/tex_mem/tex_fetch/tex_decode/out_reg/g_pipe.g_partial_reset.pipe_free_reg[0][7]/D",
+          "group": "core_clock",
+          "levels": 5,
+          "logic_ns": 0.543,
+          "route_ns": 2.821,
+          "route_pct": 83.857,
+          "slack_ns": -0.05,
+          "startpoint": "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_d1/g_pipe.g_no_reset.pipe_reg[0][4]/C"
+        },
+        {
+          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "group": "core_clock",
+          "levels": 12,
+          "logic_ns": 2.014,
+          "route_ns": 1.316,
+          "route_pct": 39.515,
+          "slack_ns": -0.046,
+          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
+        },
+        {
+          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "group": "core_clock",
+          "levels": 12,
+          "logic_ns": 2.014,
+          "route_ns": 1.316,
+          "route_pct": 39.515,
+          "slack_ns": -0.046,
+          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
+        },
+        {
+          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "group": "core_clock",
+          "levels": 12,
+          "logic_ns": 2.014,
+          "route_ns": 1.316,
+          "route_pct": 39.515,
+          "slack_ns": -0.046,
+          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
+        },
+        {
+          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "group": "core_clock",
+          "levels": 12,
+          "logic_ns": 2.014,
+          "route_ns": 1.316,
+          "route_pct": 39.515,
+          "slack_ns": -0.046,
+          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
+        },
+        {
+          "endpoint": "tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free_reg[0][317]_bret__1/D",
+          "group": "core_clock",
+          "levels": 12,
+          "logic_ns": 2.014,
+          "route_ns": 1.316,
+          "route_pct": 39.515,
+          "slack_ns": -0.046,
+          "startpoint": "tex_core/tex_sampler/tex_wide/step4a0[q][0][0]_return0/DSP_M_DATA_INST/CLK"
         }
       ],
-      "dsp": 768,
+      "dsp": 190,
       "env": {
         "device": "xcu55c-fsvh2892-2L-e",
         "opt_level": 3,
         "vivado": "2024.2",
         "xlen": 32
       },
-      "ff": 36336,
-      "fmax_mhz": 298.2,
+      "ff": 53257,
+      "fmax_mhz": 294.3,
       "high_fanout_nets": [
         {
-          "driver": "LUT3",
-          "fanout": 10170,
-          "net": "tex_core/tex_mem/mem_scheduler/req_ibuf/allocator/req_ready"
+          "driver": "LUT2",
+          "fanout": 6998,
+          "net": "tex_core/tex_mem/mem_scheduler/req_ibuf/allocator/CEP"
         },
         {
           "driver": "BUFGCE",
-          "fanout": 6828,
-          "net": "tex_core/rsp_buf/g_eb2.stream_buffer/mem_rsp_ready"
-        },
-        {
-          "driver": "PORT",
-          "fanout": 5450,
-          "net": "cache_rsp_tag[0][7]"
-        },
-        {
-          "driver": "PORT",
-          "fanout": 5450,
-          "net": "cache_rsp_tag[0][8]"
-        },
-        {
-          "driver": "PORT",
-          "fanout": 5318,
-          "net": "cache_rsp_tag[0][9]"
-        },
-        {
-          "driver": "BUFGCE",
-          "fanout": 4565,
-          "net": "tex_core/tex_mem/rsp_pipe_reg/g_register.g_pipe_regs[0].pipe_register/E[0]"
+          "fanout": 5241,
+          "net": "tex_core/rsp_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg_1"
         },
         {
           "driver": "LUT2",
-          "fanout": 3972,
-          "net": "tex_core/tex_mem/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/pending_size/E[0]"
+          "fanout": 2893,
+          "net": "tex_core/tex_mem/rsp_pipe_reg/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_rst_reg[0][0]_3"
+        },
+        {
+          "driver": "LUT3",
+          "fanout": 2727,
+          "net": "tex_core/tex_mem/rsp_pipe_reg/g_register.g_pipe_regs[0].pipe_register/g_pipe.g_partial_reset.pipe_rst_reg[0][0]_1"
+        },
+        {
+          "driver": "LUT2",
+          "fanout": 2708,
+          "net": "tex_core/tex_sampler/mem_rsp_ready_0"
         },
         {
           "driver": "FDRE",
-          "fanout": 2903,
+          "fanout": 2515,
           "net": "tex_core/tex_mem/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[0]"
         },
         {
-          "driver": "LUT2",
-          "fanout": 2767,
-          "net": "tex_core/rsp_buf/g_eb2.stream_buffer/mem_rsp_ready_0_bufg_place"
+          "driver": "FDRE",
+          "fanout": 2514,
+          "net": "tex_core/tex_mem/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[1]"
         },
         {
-          "driver": "BUFGCE",
-          "fanout": 2482,
-          "net": "tex_core/rsp_buf/g_eb2.stream_buffer/mem_rsp_ready_0"
+          "driver": "FDRE",
+          "fanout": 2513,
+          "net": "tex_core/tex_mem/mem_scheduler/g_req_queue_ro.req_queue/g_ebN.fifo_queue/g_depth_n.wr_ptr_r[2]"
+        },
+        {
+          "driver": "LUT5",
+          "fanout": 2311,
+          "net": "tex_core/tex_desc/slot_ram/ADDRA[0]"
+        },
+        {
+          "driver": "LUT5",
+          "fanout": 2306,
+          "net": "tex_core/tex_desc/slot_ram/ADDRA[1]"
         }
       ],
-      "lut": 78155,
-      "lutram": 5004,
+      "lut": 68434,
+      "lutram": 5211,
       "uram": 0,
-      "wns_ns": -0.02
+      "wns_ns": -0.065
     }
   }
 }

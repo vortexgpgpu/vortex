@@ -1,346 +1,551 @@
-# Texture Sampler (TEX) Microarchitecture — Design
+# Texture Sampler (TEX)
 
-**Scope:** the complete texture-sampler subsystem — the `vx_tex` ISA surface
-and its SIMT-pipeline integration, the texture memory ABI (coordinates,
-formats, mip chain, DCR state), the sampler pipeline microarchitecture
-(address generation → texel fetch → filtering), the tcache memory interface,
-and the parallelism/scaling model. Covers the RTL
-([`hw/rtl/tex/`](../../hw/rtl/tex/)), the SIMT-side hookup
-([`VX_sfu_unit.sv`](../../hw/rtl/core/VX_sfu_unit.sv),
-[`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv)), the socket integration
-([`VX_socket.sv`](../../hw/rtl/VX_socket.sv)), the SimX model
-([`sim/simx/tex/`](../../sim/simx/tex/)), and the software contract
-([`vx_graphics.h`](../../sw/kernel/include/vx_graphics.h),
-[`sw/common/vx_tex_lod.h`](../../sw/common/vx_tex_lod.h)).
+**Scope:** the fixed-function texture sampler: the `vx_tex` and `vx_tex_cmp`
+instructions, the texture state (DCRs or in-memory descriptors), the sampler
+pipeline, its texture cache (tcache), the format extension (TEX_FMT, TEX_BPTC)
+and its descriptor mode (TEX_FMT at XLEN 32). Sources: RTL
+[`hw/rtl/tex/`](../../hw/rtl/tex/) and its hookup in [`VX_sfu_unit.sv`](../../hw/rtl/core/VX_sfu_unit.sv),
+[`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv) and
+[`VX_socket.sv`](../../hw/rtl/VX_socket.sv); SimX
+[`sim/simx/tex/`](../../sim/simx/tex/); software contract
+[`vx_graphics.h`](../../sw/kernel/include/vx_graphics.h),
+[`vx_tex_lod.h`](../../sw/common/vx_tex_lod.h),
+[`gfx_tex_fmt.h`](../../sw/common/gfx_tex_fmt.h),
+[`gfx_tex_desc.h`](../../sw/common/gfx_tex_desc.h).
+Hub: [`graphics_hardware_stack.md`](graphics_hardware_stack.md). Siblings:
+[geometry](geometry_pipeline_architecture.md),
+[rasterizer](rasterizer_architecture.md),
+[output merger](output_merger_architecture.md),
+[ray tracing](ray_tracing_architecture.md). Software:
+[`graphics_software_stack.md`](graphics_software_stack.md).
 
-The wider graphics stack is in
-[`graphics_hardware_stack.md`](graphics_hardware_stack.md); the companion
-deep-dives are [`rasterizer_architecture.md`](rasterizer_architecture.md) and
-[`output_merger_architecture.md`](output_merger_architecture.md).
-
-![Texture sampler microarchitecture](../assets/img/tex_microarchitecture.svg)
-
----
-
-## 1. Overview
-
-TEX is a **socket-resident fixed-function sampler**: each SIMT core carries a
-thin per-core front end (`VX_tex_unit`, an SFU processing element), and the
-socket hosts the shared sampler back ends (`VX_tex_core`) plus a private,
-read-only texture cache (**tcache**). A texture sample is a scoreboarded
-register-to-register operation:
-
-1. The shader issues `vx_tex` with `(u, v, lod)` in registers; the texel
-   returns in `rd`.
-2. The per-core unit tags the request and forwards it over the socket's
-   texture bus; a round-robin arbiter funnels the socket's cores onto the
-   sampler cores.
-3. The sampler selects the stage's DCR bank, generates the 2×2 tap addresses
-   per mip level (a mip-linear sample carries two tap sets in one request),
-   fetches texels through the tcache, expands the format, substitutes the
-   border colour on taps that left the texture, and blends — bilinear within
-   a level, linear between levels — all fixed-point, fully pipelined,
-   out-of-order-completion-safe via tags.
-
-Everything per-texture (base address, dimensions, format, filter, wrap, mip
-offsets) is **DCR state**, programmed per draw; the only per-request operands
-are the coordinates, the integer mip level, and the stage index.
+![TEX in its socket: one vx_tex request](../assets/img/tex_microarchitecture.svg)
 
 ---
 
-## 2. ISA surface and SIMT integration
+## 1. What does it do, and why does it exist?
 
-### 2.1 `vx_tex`
+TEX turns a texture coordinate into a filtered texel. A shader thread issues
+`vx_tex` with `(u, v, lod)` in registers; the texel returns in `rd` through the
+scoreboard, like any other SFU result. The wrap, the 2×2 tap fetch, the format
+decode and the bilinear and mip blends run in fixed-function hardware instead of
+as SIMT instructions; the software sampler (`gfx_tex_sample_sw`) remains for
+what the unit cannot do (§5).
 
-`custom1` (0x2B) funct3=5, R4-type, decoded to `EX_SFU` / `INST_SFU_TEX`
-([`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv)):
+TEX sits in the **socket** (a group of `SOCKET_SIZE` cores): each core has a
+thin front end in its SFU, and the socket holds
+`NUM_TEX_CORES` sampler pipelines and their **tcache**, a read-only cache.
 
-| field | meaning |
+Terms used below:
+
+- **Stage**: one of `VX_TEX_STAGE_COUNT` = 2 sets of texture state; a `vx_tex`
+  names one in `funct2[0]`.
+- **Descriptor mode** (TEX_FMT at XLEN 32): the request names a texture by the address of
+  its in-memory descriptor instead of a stage.
+- **Tap**: one texel the filter reads; bilinear reads 4 per lane.
+- **Pass**: one trip of a request through the pipeline that reads one mip level.
+  A mip-linear sample is 2 passes.
+- **Narrow / wide format**: a narrow format filters as 8-bit channels and returns
+  A8R8G8B8; a wide format (TEX_FMT) filters as half floats and returns two IEEE
+  halves per op.
+
+---
+
+## 2. How do you use it?
+
+### 2.1 Instructions
+
+Both are `custom1` (opcode 0x2B), R4-type, decoded to the SFU
+([`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv)). Intrinsics:
+`vx_tex`, `vx_tex_cmp`, `vx_tex_cmp_uv`
+([`vx_graphics.h`](../../sw/kernel/include/vx_graphics.h)).
+
+| op | funct3 | `rs1` | `rs2` | `rs3` | `rd` |
+|---|---|---|---|---|---|
+| `vx_tex` | 5 | `u`, Q9.23 | `v`, Q9.23 | lod operand (§2.2) | A8R8G8B8 texel; or two IEEE halves (wide format); or four 8-bit gather taps |
+| `vx_tex_cmp` | 1 | `u` S.23 in `[25:0]`, layer `[31:26]` | `v` S.23 in `[25:0]`, level `[29:26]`, `BILINEAR` `[30]`, `LANE_FILTER` `[31]` | f32 depth reference | filtered compare result (percentage-closer), f32 |
+
+`funct2[0]` is the stage. With descriptor mode built, `funct2[1]`
+(`VX_TEX_FUNCT2_DESC`) on a `vx_tex` selects it: the texture is the one whose descriptor
+address the warp last wrote to `VX_CSR_TEX_DESC` (0x800). The core captures
+that address with the operands when the request issues, so a following `csrw`
+cannot change an issued sample. `vx_tex_cmp` ignores `funct2[1]`.
+
+Coordinates are normalized: 1.0 is `1 << 23` (23 = `VX_TEX_DIM_BITS` 15 +
+`VX_TEX_SUBPIXEL_BITS` 8). The low 8 fraction bits below the texel become the
+bilinear weights.
+
+### 2.2 The lod operand (`rs3` of `vx_tex`)
+
+Fields from [`VX_types.toml`](../../VX_types.toml) `VX_TEX_ARG_*`:
+
+| bits | field | meaning |
+|---|---|---|
+| `[3:0]` | level | integer mip level, without mip-linear |
+| `[11:8]`, `[7:0]` | level, weight | with mip-linear: the lower level, and the blend weight to the next (`VX_TEX_LOD_FRAC_BITS` = 8) |
+| `[13:12]` | `GATHER_COMP` | channel (R, G, B, A) a gather returns |
+| `[14]` | `GATHER` | return the 2×2 footprint's 4 taps of one channel, 8 bits each, GL gather order |
+| `[16]` | `LANE_FILTER` | this lane's `[17]`/`[18]` replace the stage's filter |
+| `[17]`, `[18]` | `BILINEAR`, `MIP_LINEAR` | the lane's filter under `LANE_FILTER` |
+| `[19]` | `PAIR` | TEX_FMT, four-channel wide format: return (B, A) instead of (R, G) |
+| `[31:20]` | layer | array layer; a cube face is `6·cube + face` |
+
+There is no hardware level-of-detail (LOD) computation: the operand names the
+level. A fragment shader computes it with `vx_tex_auto_lod()`
+([`vx_tex_lod.h`](../../sw/common/vx_tex_lod.h)) from the gradients of its 2×2
+quad, which needs every lane of the quad active (the rasterizer launches helper
+lanes for this).
+
+### 2.3 Texture state (DCRs 0x040–0x058)
+
+Written by the command processor, latched per stage in
+[`VX_tex_dcr.sv`](../../hw/rtl/tex/VX_tex_dcr.sv). `TEX_STAGE` picks the stage
+later writes go to; the request's `funct2[0]` picks the stage it reads.
+
+| addr | name | contents |
+|---|---|---|
+| 0x040 | `TEX_STAGE` | stage that subsequent writes program |
+| 0x041 | `TEX_ADDR` | base address in 64-byte blocks |
+| 0x042 | `TEX_DIM` | `{height[31:16], width[15:0]}` of level 0 |
+| 0x043 | `TEX_FORMAT` | `VX_TEX_FORMAT_*` (§2.4); a format this build cannot read is stored as A8R8G8B8 |
+| 0x044 | `TEX_FILTER` | `[0]` bilinear, `[1]` mip-linear, `[9:8]` reduction (`AVG`, `MIN`, `MAX`), `[12:10]` compare function (`VX_OM_DEPTH_FUNC_*`) |
+| 0x045 | `TEX_WRAP` | `{v_wrap[31:16], u_wrap[15:0]}`: `CLAMP` 0, `REPEAT` 1, `MIRROR` 2, `BORDER` 3, `MIRROR_CLAMP` 4 |
+| 0x046–0x055 | `TEX_MIPOFF(l)` | byte offset of level `l` from the base, `l` ≤ `VX_TEX_LOD_MAX` = 15 |
+| 0x056 | `TEX_BORDER` | ARGB8888 colour of a `BORDER` tap; for `vx_tex_cmp`, the border depth as f32 |
+| 0x057 | `TEX_LAYER_STRIDE` | bytes between array layers (packed chain) |
+| 0x058 | `TEX_LAYOUT` | TEX_FMT: `ROW_ALIGN[3:0]` (log2 bytes), `ALIGN_X` (16), `ALIGN_Y` (32), `CANONICAL` (256); resets to 0 |
+
+**Memory layout.** Level `l` is `max(1, w >> l)` × `max(1, h >> l)` texels.
+
+- *Packed chain* (`TEX_LAYOUT` = 0, the only layout without TEX_FMT): a texel is
+  at `(TEX_ADDR << 6) + layer·LAYER_STRIDE + MIPOFF[l] + y·(w_l << log2stride) + (x << log2stride)`.
+- *Canonical layout* (TEX_FMT, `CANONICAL` set): the level-major layout the
+  driver already holds (llvmpipe's), sampled in place. Rows pad to
+  `2^ROW_ALIGN` bytes, `ALIGN_X`/`ALIGN_Y` round a level's width/height up to 4
+  (a block format counts 4×4 blocks), and layer `L` of level `l` starts
+  `L · rows_l · pitch_l` bytes into the level.
+
+**Descriptor mode** reads the same state from the first 100 bytes of the
+texture's `gfx_sw_texstate_t` descriptor (defined in
+[`gfx_sw_abi.h`](../../sw/common/gfx_sw_abi.h); the fields the unit reads and
+how they map to the DCR values are in
+[`gfx_tex_desc.h`](../../sw/common/gfx_tex_desc.h)). The driver marks a
+descriptor the unit may read with `GFX_SW_TEX_FILTER_HW_DESC`.
+
+### 2.4 Formats
+
+The base unit reads 7 formats, expanded to A8R8G8B8 by replicating each
+channel's high bits into its low bits, plus 3 depth formats that only
+`vx_tex_cmp` compares:
+
+| format | bytes | |
+|---|---|---|
+| `A8R8G8B8` | 4 | |
+| `R5G6B5`, `A1R5G5B5`, `A4R4G4B4`, `A8L8` | 2 | |
+| `L8`, `A8` | 1 | |
+| `D16`, `D24`, `D32F` | 2, 4, 4 | `vx_tex_cmp` only |
+
+TEX_FMT widens the format field to 7 bits and adds a decoder. Its formats fall
+in three classes (`TexFmtClass` in [`gfx_tex_fmt.h`](../../sw/common/gfx_tex_fmt.h)):
+
+| class | formats | result per op |
+|---|---|---|
+| narrow | 8-bit R, RG, RGBA, BGRA, RGBX, BGRX; the packed 16-bit 565, 5551, 1555, 4444 orders; `A8_UNORM`; BC1, BC1A, BC2, BC3, BC7 | A8R8G8B8; 1 op |
+| wide, 2 channels | `R16F`, `RG16F`, BC4, BC4SN, BC5, BC5SN, `R8SN`, `RG8SN` | R in `[15:0]`, G in `[31:16]`, IEEE half; 1 op |
+| wide, 4 channels | `RGBA16F`, `R11G11B10F`, `RGB9E5`, BC6UF, BC6SF, `RGBA8SN`, every sRGB format (`SRGB8`, `SRGB8A8`, `SRGBA8`, `SBGRA8`, `SRGBX8`, `SBGRX8`, BC1/BC1A/BC2/BC3/BC7 sRGB) | (R, G), then (B, A) with `PAIR`; 2 ops |
+
+BC6H and BC7 also need TEX_BPTC. sRGB formats are wide because the decoder
+linearizes them before filtering, and linear values need more than 8 bits.
+
+---
+
+## 3. How does it work?
+
+The figure at the top shows TEX in its socket; the steps below walk one
+`vx_tex` request through it. Every stage is valid/ready elastic, so
+back-pressure from the tcache or the filter stalls the stages behind it. Completion is matched by tag end to end,
+so nothing depends on response order.
+
+### 3.1 ① Issue
+
+[`VX_tex_unit.sv`](../../hw/rtl/tex/VX_tex_unit.sv) is a processing element of
+the core's SFU, `NUM_SFU_LANES` lanes wide. Each request takes an entry of a
+tag store (`VX_CFG_TEX_REQ_QUEUE_SIZE` entries) that holds its write-back header
+(warp, thread mask, PC, `rd`); only `{uuid, tag}` travels with the operands.
+The tag store depth is the number of texture ops a core can have in flight; a
+full tag store stalls issue. Requests and responses pass 2-entry elastic
+buffers.
+
+*Decision:* park the header in the core and send a tag, rather than carry the
+header through the sampler. The sampler's queues then scale with the operands
+only, and out-of-order completion needs no reorder buffer.
+
+### 3.2 ② Arbitrate
+
+[`VX_tex_bus_arb`](../../hw/rtl/tex/VX_tex_bus_arb.sv) routes the
+`SOCKET_SIZE` cores' requests round-robin onto the `NUM_TEX_CORES` sampler
+pipelines, with registered request and response paths when the two counts
+differ. There is no ordering contract between requests: a sample has no side
+effect.
+
+### 3.3 ③ Select state · replay
+
+At the input of [`VX_tex_core.sv`](../../hw/rtl/tex/VX_tex_core.sv):
+
+- **Descriptor lookup** (descriptor mode,
+  [`VX_tex_desc.sv`](../../hw/rtl/tex/VX_tex_desc.sv)): a descriptor request
+  compares its address against `VX_TEX_DESC_SLOTS` = 8 fully associative tags
+  (1 cycle). A hit enters the next cycle with the slot's state, so descriptor
+  requests enter at most every 2 cycles. A miss holds the head of the input while
+  the victim slot (an invalid one, else the least recently used) is filled: 7
+  reads of 16 bytes from the tcache, ahead of tap reads on the same port, then 1
+  cycle to convert them as a DCR write would. A request carries its state from
+  entry on, so a slot may be refilled while its samples are in flight. Only reset
+  and the tcache flush empty the slots.
+- **Stage select**: the stage's DCR bank, or the slot, supplies the texture
+  state. Each lane's lod operand gives its filter, its layer and the two levels a
+  sample can read (at `VX_TEX_LOD_MAX` both are that level).
+- **Pass replay**: the request register replays the request once per level:
+  level 0, then, under mip-linear, the next level for the lanes with a nonzero
+  weight. The two passes share a **pair id** (`VX_CFG_TEX_TRI_PAIRS` in flight),
+  freed once the filter has blended them.
+- A `vx_tex_cmp`'s references wait in a slot (`VX_CFG_TEX_REQ_QUEUE_SIZE` slots)
+  until its taps reach the filter; a compare stalls while all slots are taken.
+
+*Decision:* one single-level datapath run twice per mip-linear sample, rather
+than a two-level datapath. A two-level datapath doubles the address, fetch and
+decode hardware for the minority of samples that blend levels.
+
+### 3.4 ④ Address
+
+[`VX_tex_addr.sv`](../../hw/rtl/tex/VX_tex_addr.sv), 6 registers, works in
+texel space for any texture size. The software sampler and SimX run the same
+computation (`tex_axis_taps` in
+[`gfx_frag_tex.h`](../../sw/common/gfx_frag_tex.h)).
+
+| stage | work |
 |---|---|
-| `rs1` | `u` coordinate (Q9.23 fixed-point, normalized) |
-| `rs2` | `v` coordinate |
-| `rs3` | mip level — integer, or fixed-point `level.weight` under mip-linear (§2.3) |
-| `funct2` | `stage` — which of the `VX_TEX_STAGE_COUNT` (2) texture stages to sample |
-| `rd` | texel, A8R8G8B8, via scoreboarded writeback |
+| F | fold the coordinate by its wrap mode in normalized space (repeat keeps the fraction, mirror reflects into `[0, 1)`, the clamping modes clamp to `[-1, 2)`); the level's dimensions, stride, base and pitch |
+| 0 | coordinate × level dimension, one multiplier per lane and axis |
+| 1 | subtract half a texel under bilinear; taps `floor(x)` and `floor(x) + 1`, each wrapped back into `[0, dim)`: repeat adds or subtracts the dimension, mirror-clamp reflects, the others clamp; `BORDER` flags a tap outside the texture; the fraction is the blend weight |
+| 2 (3 registers) | first row's offset `y0 · pitch` (one multiplier per lane); the second row reuses it; add each tap's column → 4 byte offsets per lane |
 
-### 2.2 The per-core SFU PE — `VX_tex_unit`
+A `BORDER` tap still reads a clamped address inside the texture; the filter
+replaces its value (§3.7). Under the canonical layout, 4 lanes (a quad) share
+one layer-offset multiplier; a group whose lanes differ in layer or level holds
+stage 1 one extra cycle per extra pair.
 
-[`VX_tex_unit.sv`](../../hw/rtl/tex/VX_tex_unit.sv) occupies the
-`PE_IDX_TEX` slot of [`VX_sfu_unit`](../../hw/rtl/core/VX_sfu_unit.sv)
-(`NUM_LANES = VX_CFG_NUM_SFU_LANES` wide, one request per SIMD block):
+### 3.5 ⑤ Fetch
 
-- **Tag store** (`VX_index_buffer`, `VX_CFG_TEX_REQ_QUEUE_SIZE` entries):
-  each issued request acquires an index and parks its writeback header (wid,
-  tmask, PC, rd, …) locally; only `{uuid, index}` travels on the bus. The
-  queue size is therefore the core's **texture memory-level parallelism** —
-  how many `vx_tex` ops the core can have in flight — and is deliberately
-  sized by latency-to-hide (`max(8, 2·NT/SFU_LANES)`), not by SIMD group
-  count.
-- Requests and responses pass through small registered elastic buffers (the
-  socket bus is registered at both ends). Responses reassemble the
-  result payload from the tag store and retire straight to `result_if` — the
-  texel goes to `rd`; there is no window op and no memory side effect.
-- Because completion is tag-matched, the unit tolerates out-of-order
-  responses, and the scoreboard pipelines back-to-back `vx_tex` ops from the
-  same or different warps up to the tag-store depth.
+[`VX_tex_mem.sv`](../../hw/rtl/tex/VX_tex_mem.sv) issues up to
+`4 × NUM_SFU_LANES` word reads per pass through a `VX_mem_scheduler` with one
+entry per pass (`VX_CFG_TEX_MEM_QUEUE_SIZE`). It drops reads that cannot change
+the result:
 
-### 2.3 LOD is software, derivatives are the quad's
+- point sampling reads tap 0 only;
+- a tap whose blend weight is 0 is not read (a gather reads all 4);
+- a lane with no level fraction skips the upper-level pass;
+- when every lane that needs a tap reads the same texel of the same level as
+  lane 0, the tap is read once and the response is broadcast.
 
-There is no hardware LOD calculation: the lod operand names the level. A
-fragment shader derives it with
-`vx_tex_auto_lod()` ([`sw/common/vx_tex_lod.h`](../../sw/common/vx_tex_lod.h)):
-cross-lane `vx_quad_ddx/ddy` shuffles produce the four gradients, and
-`floor(log2(max_gradient))` selects the level — bit-identical to the
-host/SimX `vx_tex_quad_lod()` form by construction. This is why helper lanes
-run in the fragment model: every lane of the quad must be active or the
-derivative collapses.
+The scheduler gathers each lane's 4 tap words before the pass moves on.
 
-The mip-linear filter bit changes how the lod operand reads. Without it the
-operand is an integer level and one level is sampled. With it the unit samples
-**both** bracketing levels in a single request — one tap set per level, so no
-stage has to pair two responses — and lerps them by a weight the operand carries
-in its low `VX_TEX_LOD_FRAC_BITS`. A caller that never asks for a blend
-therefore never has to know about the fractional form.
+### 3.6 ⑥ Decode
 
-The earlier `vx_tex4` windowed quad form (one thread holding a whole 2×2
-quad, hardware LOD tree, four serialized samples per op) is **retired**;
-`VX_tex_csr` survives only as an uninstantiated stub.
+Without TEX_FMT the tcache word is 4 bytes, and a texel narrower than 4 bytes is
+selected by byte rotation. With TEX_FMT the word is 16 bytes:
+[`VX_tex_fetch.sv`](../../hw/rtl/tex/VX_tex_fetch.sv) turns each tap read into
+a read of the 16-byte word holding the texel or its 4×4 block, and
+[`VX_tex_decode.sv`](../../hw/rtl/tex/VX_tex_decode.sv) decodes one tap per
+cycle into a 32-bit word: A8R8G8B8 for narrow formats, the raw value for depth,
+two halves of the requested channel pair for wide formats. It matches the
+software decoder (`TexFmtDecodeNarrow`, `TexFmtDecodeWide`) bit for bit. The BC6H
+and BC7 decoders run beside it and are delayed to the same output register. The
+decoder has `VX_CFG_TEX_DEC_STAGES` registers plus an input register.
+
+### 3.7 ⑦ Filter
+
+![8-bit filter, one lane](../assets/img/tex_sampler_dataflow.svg)
+
+**⑦a 8-bit path**
+([`VX_tex_sampler.sv`](../../hw/rtl/tex/VX_tex_sampler.sv)): narrow formats,
+compare, gather and min/max. It filters `W = min(VX_CFG_TEX_FILTER_LANES, NUM_SFU_LANES)`
+lanes per cycle (default 4, one quad), so a pass occupies it
+`NUM_SFU_LANES / W` cycles.
+
+1. Select the lane group; read the compare reference.
+2. Replace a `BORDER` tap with `TEX_BORDER`. Compare taps for `vx_tex_cmp`
+   (`ref <func> texel`, exact: a unorm texel against the reference as a 0.48
+   fraction, a float texel as an ordered f32 key).
+3. U lerps, then V lerps, 4 channels each, 3 cycles each:
+   `(a·(256−f) + b·f + 0x80) >> 8`, with `f` the 8-bit sub-texel fraction (Vulkan
+   `subTexelPrecisionBits` = 8). Min/max and compare results join here with zero
+   weights.
+4. Level stage: the first pass of a mip-linear pair writes its result to the
+   **hold RAM** and sends no response; the second reads it back and blends the
+   two levels by the lod weight (truncated, as the software sampler does), or
+   takes their min/max.
+
+SimX times this path at 14 cycles (`kNarrowSamplerLatency`,
+[`tex_core.cpp`](../../sim/simx/tex/tex_core.cpp)).
+
+**⑦b Wide path** ([`VX_tex_wide.sv`](../../hw/rtl/tex/VX_tex_wide.sv), TEX_FMT):
+one unit shared by all lanes with `max(1, NUM_SFU_LANES / 8)` lane slots,
+one lane per slot per cycle. Each tap with a nonzero weight contributes its
+11-bit significand times its 17-bit weight, aligned to the largest exponent and
+summed; one level rounds to a half (nearest even), two levels round each to a
+16-bit significand and blend by the lod weight. It matches
+`gfx_tex::tex_wide_apply` bit for bit, NaN and infinity included. It has
+`VX_CFG_TEX_WIDE_STAGES` registers; a wide pass holds one of 2 output slots
+until it leaves.
+
+*Decision:* no floating-point unit in the sampler. The wide filter is integer
+arithmetic on half-float fields, which costs less area than an FP datapath and
+is exact against the software model.
+
+### 3.8 ⑧ Write back
+
+The filter's lane groups assemble into one response, registered onto the
+socket bus. At the core, `VX_tex_unit` looks up the header by tag and retires
+the texel to `rd` through the scoreboard.
 
 ---
 
-## 3. ABI — coordinates, formats, memory layout
+## 4. How is it made fast and efficient?
 
-### 3.1 Coordinates
+NT is `NUM_THREADS`; `NUM_SFU_LANES` = NT by default. No gate toggles these
+optimizations, so their gains are design numbers unless a gate entry is named.
+The single-level datapath run twice per mip-linear sample is a decision of
+[§3.3](#3-how-does-it-work).
 
-32-bit two's-complement fixed-point with
-`TEX_FXD_FRAC = VX_TEX_DIM_BITS + VX_TEX_SUBPIXEL_BITS = 15 + 8 = 23`
-fractional bits — i.e. **Q9.23 normalized** (1.0 = `1 << 23`). The integer
-bits carry wrap repetitions; the 8 sub-texel bits (`TEX_BLEND_FRAC`) become
-the bilinear blend weights. Addressing modes per axis: `CLAMP`, `REPEAT`
-(default), `MIRROR` and `BORDER`.
+### 4.1 Read dropping and broadcast
 
-Under `BORDER` a tap whose coordinate leaves `[0, 1)` returns `TEX_BORDER`
-instead of a texel. The out-of-range test costs no comparator — a coordinate is
-outside exactly when anything above its fractional field is set, an integer part
-or the sign bits of a negative one, so `VX_tex_wrap` OR-reduces those bits on the
-coordinate it receives *before* wrapping. The address itself still clamps: the
-tap is fetched and then discarded, so it only has to be one the texture owns.
-`VX_tex_addr` already forms the low and high coordinate of each axis per mip
-level, so the four per-tap flags fall out of those — per level too, since the
-half-texel offset scales with the level and a trilinear sample can be inside the
-texture at one level and outside at the next. The substitution happens in
-`VX_tex_sampler` after the format decode and before the blend, because the
-border colour is already in the sampler's working format while a fetched texel
-is still in the texture's.
+- **Problem:** a bilinear pass reads 4 tap words per lane, `4 × NUM_SFU_LANES`
+  per pass, and a tcache bank returns one word per cycle.
+- **Mechanism:** ⑤ masks reads that cannot change the result: taps 1–3 under
+  point sampling, a tap whose weight is 0, the upper-level pass of a lane with
+  no level fraction, and, when every lane that needs a tap reads lane 0's
+  texel, every copy but lane 0's (§3.5).
+- **Gain:** point sampling reads 1 word per lane instead of 4 (−75 %); a warp
+  whose lanes all read one texel per tap (magnified or constant coordinates)
+  reads 4 words instead of `4 × NUM_SFU_LANES`. Hit rates not measured.
+- **Cost:** per tap, `NUM_SFU_LANES − 1` address comparators against lane 0;
+  lanes that share a texel with each other but not with lane 0 still read it
+  each.
 
-### 3.2 Texel formats
+### 4.2 Texture cache
 
-Seven fixed-function formats, expanded to A8R8G8B8 at the sampler's format
-stage (low-bit replication for the narrow channels):
+- **Problem:** neighbouring lanes' 2×2 footprints share texels, and a draw reads
+  the same texture again and again.
+- **Mechanism:** ⑤ reads through the socket's read-only tcache (8 KB, 2 ways,
+  16 MSHRs by default), shared by the socket's sampler pipelines.
+- **Gain:** not measured by a gate; `TEX_READS` and `TEX_LAT` count its reads
+  and latency.
+- **Cost:** 8 KB per tcache; no coherence, so software flushes it after a
+  texture changes (§5).
 
-| format | stride | expansion |
+### 4.3 Descriptor slots
+
+- **Problem:** descriptor mode reads 100 bytes of state per texture.
+- **Mechanism:** ③ keeps 8 decoded descriptors in fully associative slots
+  (`VX_TEX_DESC_SLOTS`); a request carries its slot's state from entry, so a
+  slot can be refilled under in-flight samples.
+- **Gain:** a hit costs 1 cycle; a miss costs 7 tcache reads and 1 convert
+  cycle.
+- **Cost:** 8 slots of state; a descriptor request enters at most every
+  2 cycles.
+
+### 4.4 Narrow filter at quad width
+
+- **Problem:** a filter as wide as the SFU (`NUM_SFU_LANES` = 16 at NT = 16)
+  idles most cycles, since the tcache supplies 0.25 bilinear lane-samples per
+  cycle per bank ([§4.9](#49-performance-model)).
+- **Mechanism:** ⑦a filters `W = min(VX_CFG_TEX_FILTER_LANES, NUM_SFU_LANES)`
+  = 4 lanes per cycle and takes a pass in `NUM_SFU_LANES / W` cycles.
+- **Gain:** 4 lanes of lerps instead of 16 at NT = 16 (−75 %).
+- **Cost:** 4 cycles per pass at NT = 16; set `FILTER_LANES` = 8 for a
+  4-bank tcache.
+
+### 4.5 Lerp in pre-adder form
+
+- **Problem:** `a·(256 − f) + b·f` takes two products. A lane's filter has 16
+  lerps (8 in U, 4 in V, 4 between levels): 128 products at W = 4.
+- **Mechanism:** ⑦a computes `a·256 + (b − a)·f`, one product; on FPGA the
+  difference, product and sum fit one DSP48E2 (pre-adder, M and P registers).
+- **Gain:** 64 products instead of 128 at W = 4 (one DSP48E2 each on FPGA);
+  bit-identical results.
+- **Cost:** none in cycles (3-cycle lerp either way).
+
+### 4.6 Shared units
+
+| unit | shared by | gain | cost |
+|---|---|---|---|
+| ④ canonical layer-offset multiplier | 4 lanes (a quad) | `NUM_SFU_LANES / 4` multipliers instead of `NUM_SFU_LANES` | one extra address cycle per extra (layer, level) pair in a group |
+| ⑦b wide filter | all lanes, `max(1, NUM_SFU_LANES / 8)` lane slots | 2 slots at NT = 16 instead of 16 lanes | one lane per slot per cycle: 8 cycles per wide pass at NT = 16 |
+| sampler pipelines | the socket's cores, round-robin (②) | `max(1, ⌈NUM_CORES / 8⌉)` pipelines per socket | cores contend for a pipeline |
+
+### 4.7 Storage and arithmetic mapping
+
+| structure | FPGA | why |
 |---|---|---|
-| `A8R8G8B8` | 4 B | identity |
-| `R5G6B5`, `A1R5G5B5`, `A4R4G4B4`, `A8L8` | 2 B | replicate high bits into low |
-| `L8`, `A8` | 1 B | luminance/alpha splat |
+| ③ mip-offset table (16 levels) | LUTRAM, two copies per lane; the upper copy holds each entry's next level | both levels a lane reads come from one read each, with no 16:1 multiplexer per bit |
+| ③ descriptor slots' level offsets | per-lane LUTRAM banks (level mod 4) | one read port per lane |
+| ⑤ scheduler queue | LUTRAM, no write payload | the queue is control only |
+| ⑦a lerps | DSP48E2, one per lerp | §4.5 |
+| ⑦a hold RAM | BRAM, or LUTRAM with `TEX_XCUTS` bit 16 | 64 × 128 b at NT = 16 |
 
-### 3.3 Texture memory layout
+**Gain:** at c4a8d1956 (key `tex`, NT = 16): Vivado 3 BRAM, 5,211 LUTRAM,
+190 DSP; Yosys ASAP7 (NT = 8) 471 µm² of SRAM in 52,432 µm².
+**Cost:** on ASIC the tables are flops.
 
-Row-major, power-of-two dimensions (`LOGDIM` holds `log2(w)`, `log2(h)`;
-`VX_TEX_DIM_BITS = 15` caps a dimension at 32K). The mip chain is a table of
-byte offsets: texel address =
-`(baseaddr << 6) + mipoff[lod] + (y << (log2(w) − lod) + log2stride) + (x << log2stride)`
-— `baseaddr` is a 64-byte-block address, and all scaling is shifts (the
-power-of-two constraint is what keeps the address path multiplier-free). Up
-to `VX_TEX_LOD_MAX = 15` mip levels per stage.
+### 4.8 Timing closure
 
-### 3.4 DCR state (0x040–0x05F)
-
-Latched in [`VX_tex_dcr.sv`](../../hw/rtl/tex/VX_tex_dcr.sv), broadcast; the
-unit keeps `VX_TEX_STAGE_COUNT = 2` independent register banks
-(multi-texturing):
-
-| addr | name | semantics |
+| where | technique | cost |
 |---|---|---|
-| 0x040 | `TEX_STAGE` | selects which stage bank subsequent DCR writes program |
-| 0x041 | `TEX_ADDR` | texture base, 64-byte-block address |
-| 0x042 | `TEX_LOGDIM` | `{log2(h)[16+], log2(w)[0+]}` |
-| 0x043 | `TEX_FORMAT` | one of the 7 formats (§3.2) |
-| 0x044 | `TEX_FILTER` | point / bilinear (bit 0); mip-linear above it (§2) |
-| 0x045 | `TEX_WRAP` | `{v_wrap[16+], u_wrap[0+]}` |
-| 0x046+lod | `TEX_MIPOFF(lod)` | byte offset of mip level *lod* from base, `lod <= VX_TEX_LOD_MAX` — the table is `VX_TEX_LOD_MAX + 1` entries and ends at 0x055, because a sampler's lod clamp is independent of the chain length and the top level is a reachable request |
-| 0x056 | `TEX_BORDER` | colour a `BORDER` tap returns, ARGB8888 (§3.1) |
+| ⑥ decoder, ⑦b wide filter | `VX_CFG_TEX_DEC_STAGES` = 7 and `VX_CFG_TEX_WIDE_STAGES` = 10 registers: every path at most 32 Beacon levels for ASAP7 at 1 GHz; at 3 and 7 stages the BC6H and BC7 decoders and the wide filter's steps are 44–61 levels deep | latency: decode `1 + DEC_STAGES`, wide filter `3 + WIDE_STAGES` cycles |
+| ⑤ duplicate test | compares the pre-adder operands (offset and level base), not the full address | none |
+| ⑦a hold RAM | read address issued a cycle ahead; a bypass register covers a read right behind its write | none |
+| FPGA only | `VX_CFG_TEX_XCUTS` register cuts for U55C 300 MHz (table below) | up to 1 cycle per cut |
 
-At request time the **instruction's** `stage` field muxes the bank
-combinationally — programming-time and sample-time stage selection are
-independent.
+`VX_CFG_TEX_XCUTS` is a mask of register groups
+([`VX_tex_define.vh`](../../hw/rtl/tex/VX_tex_define.vh)); the toml sets 43
+(bits 1, 2, 8, 32) on every Vivado build and 0 elsewhere. SimX times whichever
+mask it is built with.
 
----
+| bit | cut |
+|---|---|
+| 1 | a registered stage-1 hold in `VX_tex_addr`; the deduplicated request registered before the tcache scheduler; the BC6H product registered in the DSP |
+| 2 | a register after the compare stage (1 more cycle on the 8-bit path) |
+| 4 | the compare reference's 0.48 fraction stored with the reference |
+| 8 | a request buffer before the layer multiply (1 cycle on every request) |
+| 16 | the 8-bit hold RAM in distributed RAM |
+| 32 | with 8: that buffer 1 entry deep instead of 2 |
 
-## 4. The sampler pipeline — `VX_tex_core`
+**Gain:** Vivado 294.3 MHz (NT = 16), Yosys ASAP7 1,198 MHz (NT = 8) at
+c4a8d1956 (key `tex`); the gain of each cut is not measured.
 
-One `VX_tex_core` instance per socket sampler
-([`VX_tex_core.sv`](../../hw/rtl/tex/VX_tex_core.sv)), `NUM_SFU_LANES` wide,
-every stage valid/ready-elastic and able to accept one request per cycle:
+### 4.9 Performance model
 
-### 4.1 Stage select + setup
+**Throughput.** A bilinear pass reads 4 tap words per lane, and a tcache bank
+returns 1 word per cycle, so 1 bank sustains 0.25 bilinear lane-samples per
+cycle; a mip-linear sample is 2 passes. Read dropping
+([§4.1](#41-read-dropping-and-broadcast)) raises the rate. The filter accepts
+`FILTER_LANES` = 4 lanes per cycle, so the tcache, not the filter, bounds a
+bilinear pass at 1 or 2 banks.
 
-The request's `stage` selects the DCR bank; the per-lane mip level indexes
-`mipoff[]`. Under mip-linear the lod operand's high bits name the lower
-level of the pair and the upper is the next entry, except at
-`VX_TEX_LOD_MAX`, where the pair repeats the same level (the weight then
-blends a value with itself rather than wrapping to entry zero); the
-operand's low `VX_TEX_LOD_FRAC_BITS` become the level weight (0 otherwise).
-A registered elastic buffer decouples the socket bus.
+**Latency** (design values, SimX timing model): decode `1 + TEX_DEC_STAGES`
+cycles (TEX_FMT), 8-bit filter 14 cycles, wide filter `3 + TEX_WIDE_STAGES`,
+plus the tcache. Descriptor mode adds 1 cycle per request and a fill per miss.
 
-### 4.2 Address generation — `VX_tex_addr` (2 pipeline stages)
+| scaling axis | knob |
+|---|---|
+| texture ops in flight per core | `VX_CFG_TEX_REQ_QUEUE_SIZE` |
+| sampler pipelines per socket | `VX_CFG_NUM_TEX_CORES` |
+| passes in flight per pipeline | `VX_CFG_TEX_MEM_QUEUE_SIZE` |
+| mip-linear pairs in flight | `VX_CFG_TEX_TRI_PAIRS` |
+| lanes filtered per cycle | `VX_CFG_TEX_FILTER_LANES` |
+| tap bandwidth | `VX_CFG_TCACHE_NUM_BANKS`, `VX_CFG_NUM_TCACHES` |
 
-[`VX_tex_addr.sv`](../../hw/rtl/tex/VX_tex_addr.sv), shift/add only. Every
-quantity that depends on the mip level is computed once per level
-(`TEX_NUM_LEVELS = 2`), so one request carries both levels' tap sets — the
-levels differ only in that dependence (same coordinates, same wrap, same
-format):
+**Counters:** MPM class `TEX` (13): `TEX_READS` (tcache reads), `TEX_LAT`
+(summed read latency), `TEX_ST` (request stall cycles), summed over the socket's
+pipelines.
 
-- **Stage 0**: for bilinear, offset the coordinate by ±half-texel of the
-  level (`half >> (logdim − miplevel)` in normalized space, floored so a
-  level past the end of the chain keeps the 1×1 level's half-texel);
-  apply the wrap mode per axis (`VX_tex_wrap`: clamp-saturate / mirror-XOR /
-  repeat-truncate; `BORDER` clamps like `CLAMP` and additionally flags the
-  coordinate — §3.1); derive the per-format `log2(stride)`
-  (`VX_tex_stride`), the mip-adjusted row pitch, and the mip base
-  `(baseaddr ≪ 6) + mipoff[lod]`. The four per-tap border flags per level
-  fall out of the per-axis low/high coordinate flags.
-- **Stage 1**: scale the wrapped coordinates to texel space
-  (`coord >> (FRAC − BLEND − (logdim − lod))`), split integer/fraction —
-  the low 8 fraction bits become the **blend weights** — and form each
-  level's four tap byte-offsets `{v_lo, v_hi} × {u_lo, u_hi}` with shifts
-  and adds. Point sampling emits one tap and zero blends.
+**Gate entries** (measured numbers live there):
 
-### 4.3 Texel fetch — `VX_tex_mem`
-
-[`VX_tex_mem.sv`](../../hw/rtl/tex/VX_tex_mem.sv) issues
-`TEX_MEM_REQS = 4 × TEX_NUM_LEVELS × NUM_SFU_LANES` word reads per request
-through a `VX_mem_scheduler` (`CORE_QUEUE_SIZE = VX_CFG_TEX_MEM_QUEUE_SIZE`,
-full gather, registered SLR-skid request output) into the tcache banks. Taps
-run **level-major** — tap `k·4 + j` is bilinear corner `j` of level `k` — so
-a mip-linear request carries its own second tap set. Three demand reducers:
-
-- **Point-sample masking**: only tap 0 is fetched when filtering is off.
-- **Level masking**: the second level's taps are fetched only when the
-  filter asks for a mip blend.
-- **Duplicate elimination**: per tap, if every active lane addresses the
-  same texel (common under magnification or flat-shaded UV), one lane
-  fetches and the response broadcasts. The level base is compared alongside
-  the offset — lanes carry their own lod, so two lanes reading the same
-  corner of different levels can share an offset without sharing a texel.
-
-The staging is sized by its width, not its depth: one scheduler entry holds a
-whole core request, drains one memory word per cycle, and never writes. The
-queue therefore lives in **distributed RAM** in the slices that consume it
-rather than spread across block-RAM tiles (`LUTRAM` + `REQQ_LUTRAM`), carries
-**no write payload** (`RW_ENABLE = 0` — the read side regenerates the write
-fields as constants), and the response bus, which never leaves the unit, gets
-one registered stage rather than a skid buffer (`CORE_OUT_BUF = 1`).
-
-Sub-word formats are handled on the response: the word is byte-rotated by
-the address alignment and truncated by the format stride, so the cache side
-stays a plain 4-byte-word interface.
-
-### 4.4 Filtering — `VX_tex_sampler`
-
-[`VX_tex_sampler.sv`](../../hw/rtl/tex/VX_tex_sampler.sv):
-
-1. **Format expand + border select** (combinational + register): the taps ×
-   levels × lanes through `VX_tex_format` to A8R8G8B8; a tap the address
-   stage flagged as having left the texture takes the request's border
-   colour here instead (§3.1).
-2. **U lerps**: per lane and level, 8 `VX_tex_lerp` instances (4 channels ×
-   {low, high} texel pairs), each a 3-cycle fixed-point datapath computing
-   `(a·(256−f) + b·f + 0x80) >> 8` — the weight is `f/256`, the 8-bit
-   subtexel fraction Vulkan's texel filtering defines
-   (`subTexelPrecisionBits = 8`), rounded to nearest.
-3. **V lerp**: 4 more lerps per level blend the two U results, another 3
-   cycles.
-4. **Level lerp**: 4 final lerps blend the two levels' texels by the
-   request's lod fraction — also a fraction of 256, but truncated rather
-   than rounded, the form the software sampler blends levels in (§2.3). A
-   single-level sample carries weight 0 and passes level 0 through.
-
-The whole sampler is ~10 cycles fixed latency, one request per cycle
-throughput, per-channel 8-bit arithmetic — no floating-point anywhere (the
-FF invariant). Point samples ride the same path with zero blend weights (the
-lerps collapse to pass-through).
-
-![Texture sampling dataflow](../assets/img/tex_sampler_dataflow.svg)
+- area, depth, Fmax: key `tex` in
+  `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`; the
+  whole graphics cluster in keys `gfx` and `gfxvm`;
+- cycles: `graphics:perf_gate-tex-nt4:rtlsim` and
+  `graphics:perf_gate-tex-nt16:rtlsim` in `ci/baselines/perf/graphics.json`.
 
 ---
 
-## 5. Memory interface — the tcache
+## 5. What are its limits?
 
-Per socket, a **read-only** `VX_cache_cluster`
-(`WRITE_ENABLE = 0`, no writeback — textures are immutable within a draw):
-8 KB, 1 bank, 2 ways, 16 MSHRs by default;
-`VX_CFG_NUM_TCACHES = max(1, ⌈NUM_TEX_CORES/4⌉)` instances. Port 0 carries
-the DCR-triggered **flush** path (`VX_dcr_flush`) so the host can invalidate
-after texture uploads. tcache miss traffic merges into the socket's memory
-port 0 arbiter alongside icache/dcache/rtcache/DXA traffic — TEX has no
-dedicated path to L2, which is fine because the tcache's job is precisely to
-keep tap traffic on-socket.
-
-Demand arithmetic: a bilinear sample is 4 word taps (a mip-linear one 8) and
-a bank serves one word per cycle, so one bank sustains **0.25 bilinear
-samples per cycle** (independent of lane width — an N-lane request just
-occupies the bank for 4N cycles). Duplicate elimination and point sampling
-raise it, a mip blend halves it; bank count is the structural lever (same
-shape as the OM's ocache argument).
+- **Formats.** Integer, 32-bit float, 16-bit unorm/snorm, 10-bit and 4:2:2
+  formats are not decoded, nor any TEX_FMT format in a build without it. The DCR
+  stores such a format as A8R8G8B8, so the unit returns wrong texels rather than
+  an error; the driver samples these textures in software
+  (`gfx_tex_sample_sw`).
+- **Filtering.** Point, bilinear and mip-linear only: no anisotropic filtering, no
+  3D textures, no hardware LOD or bias.
+- **Capacity.** Dimensions ≤ 2^15 texels; 16 mip levels; 2 DCR stages;
+  layers ≤ 4096 for `vx_tex` and ≤ 64 for `vx_tex_cmp`; `vx_tex_cmp` reads one
+  level (the shader blends two).
+- **Descriptor mode.** XLEN 32 only; no depth compare; only the canonical
+  layouts (`HW_LAYOUT` index 1–3). `VX_CSR_TEX_DESC` is undefined until written.
+- **State.** In DCR mode texture state is per device, not per warp: draws with
+  different textures do not overlap in the unit. Descriptor mode lifts this.
+- **Coherence.** The tcache and descriptor slots never see writes; software must
+  flush the tcache (the DCR flush; a `satp` change also flushes it) after
+  changing a texture or descriptor.
 
 ---
 
-## 6. Parallelism and scaling
+## 6. How is it checked and configured?
 
-| axis | mechanism | knob |
-|---|---|---|
-| per-core MLP | tag store: outstanding `vx_tex` ops per core | `VX_CFG_TEX_REQ_QUEUE_SIZE` (≥8) |
-| cores per socket | RR `VX_tex_bus_arb` fan-in (registered when fan-in ≠ 1:1) | `VX_CFG_SOCKET_SIZE` |
-| sampler cores | independent `VX_tex_core` pipelines per socket | `VX_CFG_NUM_TEX_CORES` |
-| lanes | `NUM_SFU_LANES`-wide datapath end to end | `VX_CFG_NUM_SFU_LANES` |
-| tap bandwidth | tcache banks × instances | `VX_CFG_TCACHE_NUM_BANKS`, `NUM_TCACHES` |
+**SimX model** ([`sim/simx/tex/`](../../sim/simx/tex/)): `TexUnit` models the
+SFU front end and `TexCore` the sampler, with the same address arithmetic, read
+dropping, decode and filter as the RTL (shared fixed-point helpers from
+`sw/common/`), real tcache `MemReq`/`MemRsp` traffic, and the descriptor cache
+([`tex_desc.h`](../../sim/simx/tex/tex_desc.h)). Its timing is per pass, not
+per register: a pass enters the filter when its taps are in, holds it
+`NUM_THREADS / FILTER_LANES` cycles, and leaves after the fixed latencies of [§4.9](#49-performance-model).
 
-Structural properties worth naming: the pipeline is **stateless per
-request** (all texture state is DCR-resident, all request state rides the
-tag), so sampler cores scale with zero cross-unit coupling; completion is
-tag-matched end to end, so nothing anywhere depends on response order; and
-requests from different cores interleave freely at the socket arb — there is
-no inter-request ordering contract at all, because sampling has no side
-effects. TEX is the *easiest* of the three FF units to scale for exactly
-that reason: every serialization point is a knob, none is a protocol.
+**Checks:**
 
-Texture state is **draw-global, not per-warp**: two draws with different
-textures cannot overlap in the engine (DCR reprogramming is the fence),
-which is the standard mobile-class FF trade.
-
-## 7. SimX model and performance counters
-
-[`sim/simx/tex/`](../../sim/simx/tex/): `TexUnit` mirrors the per-core PE
-(operand decode, stage select, tag round-trip) and `TexCore` the socket
-sampler — same address math, same dup-elimination, same lerp arithmetic,
-including the two-level mip blend and the border-colour substitution (shared
-fixed-point helpers with the host reference), driving real
-`MemReq`/`MemRsp` tcache traffic for cycle parity on the `graphics_parity`
-matrix.
-
-Perf: MPM class `TEX` (13) — memory reads, accumulated outstanding-read
-latency, and request stall cycles per sampler core, summed per socket.
-
-## 8. Configuration
+- results: `gfx_tex-*` cases of
+  [`ci/testcases/graphics.yaml`](../../ci/testcases/graphics.yaml) on
+  [`tests/graphics/gfx_tex`](../../tests/graphics/gfx_tex) (formats, filters,
+  gather, compare, layouts, descriptor mode, FPGA cuts), against reference
+  images;
+- SimX/RTL timing: `model_parity-tex` and `perf_gate-tex` (cycle tolerance), and
+  the cross-unit [`graphics_parity.yaml`](../../ci/testcases/graphics_parity.yaml)
+  matrix (image match on both drivers).
 
 | knob | default | meaning |
 |---|---|---|
-| `VX_CFG_NUM_TEX_CORES` | `max(1, ⌈cores/8⌉)` | sampler cores per socket |
-| `VX_CFG_TEX_REQ_QUEUE_SIZE` | `max(8, 2·NT/SFU_LANES)` | per-core outstanding ops (MLP) |
-| `VX_CFG_TEX_MEM_QUEUE_SIZE` | = REQ_QUEUE_SIZE | sampler mem-scheduler queue |
-| `VX_CFG_TCACHE_SIZE / NUM_BANKS / NUM_WAYS / MSHR_SIZE` | 8 KB / 1 / 2 / 16 | tcache geometry (banks = tap-rate lever) |
-| `VX_CFG_NUM_TCACHES` | `max(1, ⌈NUM_TEX_CORES/4⌉)` | tcache instances per socket |
-| `VX_TEX_STAGE_COUNT` | 2 | texture stages (DCR banks) |
+| `VX_CFG_EXT_TEX_ENABLE` | false | the unit (misa extension bit 6) |
+| `VX_CFG_EXT_TEX_FMT_ENABLE` | TEX | format extension, on with TEX (bit 19); at XLEN 32 also descriptor mode (bit 22) |
+| `VX_CFG_TEX_FMT_BPTC_ENABLE` | true | BC6H/BC7 decoders under TEX_FMT (bit 20) |
+| `VX_CFG_NUM_TEX_CORES` | `max(1, ⌈NUM_CORES/8⌉)` | sampler pipelines per socket |
+| `VX_CFG_TEX_REQ_QUEUE_SIZE` | `max(8, 2·⌈NUM_THREADS/NUM_SFU_LANES⌉)` | ops in flight per core; compare reference slots |
+| `VX_CFG_TEX_MEM_QUEUE_SIZE` | `TEX_REQ_QUEUE_SIZE` | passes in flight per pipeline |
+| `VX_CFG_TEX_TRI_PAIRS` | `TEX_MEM_QUEUE_SIZE` | mip-linear pairs in flight |
+| `VX_CFG_TEX_FILTER_LANES` | 4 | lanes filtered per cycle |
+| `VX_CFG_TEX_DEC_STAGES` | 7 | decoder registers (TEX_FMT) |
+| `VX_CFG_TEX_WIDE_STAGES` | 10 | wide-filter registers, 5..10 (TEX_FMT) |
+| `VX_CFG_TEX_XCUTS` | 43 on Vivado, else 0 | FPGA register cuts ([§4.8](#48-timing-closure)) |
+| `VX_CFG_TCACHE_SIZE`, `_NUM_BANKS`, `_NUM_WAYS`, `_MSHR_SIZE` | 8 KB, 1, 2, 16 | tcache geometry |
+| `VX_CFG_NUM_TCACHES` | `max(1, ⌈NUM_TEX_CORES/4⌉)` | tcaches per socket |
+| `VX_TEX_STAGE_COUNT`, `VX_TEX_DESC_SLOTS` | 2, 8 | stages; descriptor slots (`VX_types.toml`) |
 
-The RTL is XLEN-clean (`TEX_ADDR_BITS` = 25/32 for 32/64-bit builds).
+The base address is 25 bits of 64-byte blocks on XLEN 32, 26 under Sv32 VM, 32
+on XLEN 64.
+
+---
+
+## Appendix
+
+### A.1 Implementation detail
+
+- A descriptor slot stores `base >> 6` as the base and adds `base & 63` through
+  the layer-offset path, so the level offsets stay raw.
+- `VX_tex_fetch` tracks reads in a table sized by the reads the tcache can
+  hold, with a registered free list.
+
+### A.2 Rejected alternatives
+
+- **Hardware LOD on a quad op** (one thread holds a 2×2 quad, the unit computes
+  the LOD and samples 4 times): rejected for software LOD from quad shuffles,
+  which keeps the request per-lane, costs no LOD tree, and is bit-identical to
+  the host model.
+- **Per-request texture state**: every request would carry ~100 bytes of state.
+  DCR stages plus a small descriptor cache keep the request to its operands.
+- **Pair buffer** (formerly `VX_CFG_TEX_PAIR_BUF`, removed): kept a
+  four-channel wide sample's (B, A), filtered by an extra pass of its first
+  op, for its `PAIR` op. The single-level datapath refetches every tap for that
+  pass anyway, and a `PAIR` op waits behind its first op's passes: +3.2 %
+  cycles (geomean) with it on (rtlsim `gfx_tex -F`, 32 threads, 25 cases;
+  snapshot taken before its removal on 2026-12-06). It was off by default and no
+  target built it, so it was removed with its knobs and its debug controls.
