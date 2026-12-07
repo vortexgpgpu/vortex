@@ -1180,6 +1180,17 @@ packets on the links. The LSU's pending pool sizes from
 dcache MSHRs, which a miss holds only below the dcache, do not count the L1
 link.
 
+**Icache prefetch.** `VX_CFG_ICACHE_PREFETCH=<degree>` (default 0, off) puts
+`VX_icache_prefetch` between the icache's memory port and the socket arbiter.
+A read miss starts a stream over the next `degree` lines of its 4 KB page.
+The prefetches go out on the icache's own arbiter port in the cycles no miss
+uses it, so they keep the icache's priority and add no arbiter input. They
+carry one extra tag bit (`ICACHE_PF_MEM_TAG_WIDTH`), and their lines land in a
+LUTRAM buffer of `2 × degree` lines. A later miss on a buffered or in-flight
+line is answered from the buffer (its response goes ahead of the memory's)
+and moves the stream on. An icache flush drops the buffer. SimX models it in
+`sim/simx/mem/icache_prefetch.cpp`.
+
 **Icache exceptions.** The icache has no `NUM_BANKS`, `WRITEBACK`, `DIRTYBYTES`,
 `LINE_SIZE`, `WORD_SIZE`, or `SECTOR_SIZE` knob. Its geometry beyond size and ways
 is fixed in `VX_gpu_pkg.sv` and at its instantiation (`NUM_BANKS=1`, `NUM_REQS=1`,

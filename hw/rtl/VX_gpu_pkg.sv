@@ -2468,7 +2468,11 @@ package VX_gpu_pkg;
 
     /////////////////////////////// L1 Parameters /////////////////////////////
 
-    localparam L1_MEM_TAG_WIDTH     = `MAX(ICACHE_MEM_TAG_WIDTH, DCACHE_MEM_TAG_WIDTH);
+    // The icache prefetcher shares the icache's memory port; its tag has one
+    // more bit, set on a prefetch.
+    localparam ICACHE_PF_MEM_TAG_WIDTH = ICACHE_MEM_TAG_WIDTH + ((`VX_CFG_ICACHE_PREFETCH != 0) ? 1 : 0);
+
+    localparam L1_MEM_TAG_WIDTH     = `MAX(ICACHE_PF_MEM_TAG_WIDTH, DCACHE_MEM_TAG_WIDTH);
 
     // Socket L2-facing arb (mem port 0): icache and dcache arbitrate with the
     // socket-resident units' memory ports (tcache, rtcache, DXA gmem) as peers.

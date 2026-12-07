@@ -17,6 +17,9 @@
 #include "cluster.h"
 #include "constants.h"
 #include "types.h"
+#if VX_CFG_ICACHE_PREFETCH != 0
+#include "mem/icache_prefetch.h"
+#endif
 #ifdef SIMX_SOCKET_UNIT_MMU
 #include "mem/mmu.h"
 #endif
@@ -55,6 +58,13 @@ public:
     const std::string& name = simobject->name();
     char sname[100];
 
+#if VX_CFG_ICACHE_PREFETCH != 0
+    // ahead of the icache in the tick order: a miss's response reaches it in
+    // the cycle it arrives
+    snprintf(sname, 100, "%s-icache_pf_split", name.c_str());
+    auto icache_pf_split = IcachePrefetchSplit::Create(sname);
+#endif
+
     snprintf(sname, 100, "%s-icache", name.c_str());
     icaches_ = CacheCluster::Create(sname, cores_per_socket, VX_CFG_NUM_ICACHES, Cache::Config{
       !VX_CFG_ICACHE_ENABLED,
@@ -85,6 +95,23 @@ public:
       true,                   // next_is_poc
       true,                   // merge_line: slices fetch different words of a line
     });
+
+#if VX_CFG_ICACHE_PREFETCH != 0
+    // between the icache and the arbiter its port feeds, in the tick order
+    static_assert(VX_CFG_ICACHE_ENABLED && VX_CFG_ICACHE_MEM_PORTS == 1,
+                  "icache prefetch needs the icache, with one memory port");
+    snprintf(sname, 100, "%s-icache_pf", name.c_str());
+    icache_pf_ = IcachePrefetch::Create(sname, VX_CFG_ICACHE_PREFETCH, VX_CFG_L1_LINE_SIZE);
+    icaches_->mem_req_out.at(0)->bind(&icache_pf_->ReqIn);
+    icache_pf_->RspOut.bind(icaches_->mem_rsp_in.at(0));
+    icache_pf_split->RspOut.bind(icaches_->mem_rsp_in.at(0));
+    icache_pf_split->PfRspOut.bind(&icache_pf_->PfRspIn);
+    SimPortOut<MemReq> *icache_mem_req = &icache_pf_->ReqOut;
+    SimPortIn<MemRsp> *icache_mem_rsp = &icache_pf_split->RspIn;
+#else
+    SimPortOut<MemReq> *icache_mem_req = icaches_->mem_req_out.at(0);
+    SimPortIn<MemRsp> *icache_mem_rsp = icaches_->mem_rsp_in.at(0);
+#endif
 
     snprintf(sname, 100, "%s-dcache", name.c_str());
     // L1 dcache is the LLC iff neither L2 nor L3 is enabled.
@@ -257,8 +284,8 @@ public:
         + VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED + VX_CFG_EXT_DXA_ENABLED;
     snprintf(sname, 100, "%s-mem_arb0", name.c_str());
     auto sock_arb = MemArbiter::Create(sname, ArbiterType::Priority, kSocketArbIns, 1);
-    icaches_->mem_req_out.at(0)->bind(&sock_arb->ReqIn.at(0));
-    sock_arb->RspOut.at(0).bind(icaches_->mem_rsp_in.at(0));
+    icache_mem_req->bind(&sock_arb->ReqIn.at(0));
+    sock_arb->RspOut.at(0).bind(icache_mem_rsp);
     dcaches_->mem_req_out.at(0)->bind(&sock_arb->ReqIn.at(1));
     sock_arb->RspOut.at(1).bind(dcaches_->mem_rsp_in.at(0));
     // A unit port reaches the arbiter through the unit MMU under VM.
@@ -302,8 +329,8 @@ public:
       auto l1_arb = MemArbiter::Create(sname, ArbiterType::Priority, 2 * overlap, overlap, 1, 1);
 
       if (i < overlap) {
-        icaches_->mem_req_out.at(i)->bind(&l1_arb->ReqIn.at(i));
-        l1_arb->RspOut.at(i).bind(icaches_->mem_rsp_in.at(i));
+        (i == 0 ? icache_mem_req : icaches_->mem_req_out.at(i))->bind(&l1_arb->ReqIn.at(i));
+        l1_arb->RspOut.at(i).bind(i == 0 ? icache_mem_rsp : icaches_->mem_rsp_in.at(i));
 
         dcaches_->mem_req_out.at(i)->bind(&l1_arb->ReqIn.at(overlap + i));
         l1_arb->RspOut.at(overlap + i).bind(dcaches_->mem_rsp_in.at(i));
@@ -493,7 +520,12 @@ public:
 
   void dcache_flush_begin(uint32_t fence_op) { dcaches_->flush_begin(fence_op); }
   bool dcache_flush_done() const { return dcaches_->flush_done(); }
-  void icache_flush_begin() { icaches_->flush_begin(); }
+  void icache_flush_begin() {
+    icaches_->flush_begin();
+#if VX_CFG_ICACHE_PREFETCH != 0
+    icache_pf_->invalidate();
+#endif
+  }
   bool icache_flush_done() const { return icaches_->flush_done(); }
 #ifdef VX_CFG_EXT_TEX_ENABLE
   void tcache_flush_begin() { tcache_->flush_begin(); }
@@ -533,6 +565,9 @@ private:
   std::vector<Core::Ptr>  cores_;
   uint32_t                domain_id_;
   CacheCluster::Ptr       icaches_;
+#if VX_CFG_ICACHE_PREFETCH != 0
+  IcachePrefetch::Ptr icache_pf_;
+#endif
   CacheCluster::Ptr       dcaches_;
 #ifdef VX_CFG_EXT_DXA_ENABLE
   DxaCore::Ptr            dxa_core_;

@@ -973,10 +973,42 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
                 .TAG_WIDTH (SOCKET_MEM_ARB_TAG_WIDTH)
             ) socket_arb_out_if[1]();
 
-            VX_mem_bus_connect socket_arb_in_icache_mem_arb_idx_connect (
-                .bus_in_if  (icache_mem_bus_if[0]),
-                .bus_out_if (socket_arb_in_if[ICACHE_MEM_ARB_IDX])
-            );
+            if (`VX_CFG_ICACHE_PREFETCH != 0) begin : g_icache_pf
+                VX_mem_bus_if #(
+                    .DATA_SIZE (ICACHE_LINE_SIZE),
+                    .TAG_WIDTH (ICACHE_PF_MEM_TAG_WIDTH)
+                ) icache_pf_mem_bus_if();
+
+                // the icache takes a flush on its core ports
+                wire [`VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS-1:0] icache_flush_fire;
+                for (genvar j = 0; j < `VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS; ++j) begin : g_icache_flush_fire
+                    assign icache_flush_fire[j] = icache_phys_bus_if[j].req_valid
+                                               && icache_phys_bus_if[j].req_ready
+                                               && icache_phys_bus_if[j].req_data.attr[MEM_ATTR_FLUSH_OFFS];
+                end
+
+                VX_icache_prefetch #(
+                    .INSTANCE_ID (`SFORMATF(("%s-icache_pf", INSTANCE_ID))),
+                    .LINE_SIZE   (ICACHE_LINE_SIZE),
+                    .DEGREE      (`VX_CFG_ICACHE_PREFETCH)
+                ) icache_pf (
+                    .clk          (clk),
+                    .reset        (reset),
+                    .flush        (| icache_flush_fire),
+                    .cache_bus_if (icache_mem_bus_if[0]),
+                    .mem_bus_if   (icache_pf_mem_bus_if)
+                );
+
+                VX_mem_bus_connect socket_arb_in_icache_mem_arb_idx_connect (
+                    .bus_in_if  (icache_pf_mem_bus_if),
+                    .bus_out_if (socket_arb_in_if[ICACHE_MEM_ARB_IDX])
+                );
+            end else begin : g_no_icache_pf
+                VX_mem_bus_connect socket_arb_in_icache_mem_arb_idx_connect (
+                    .bus_in_if  (icache_mem_bus_if[0]),
+                    .bus_out_if (socket_arb_in_if[ICACHE_MEM_ARB_IDX])
+                );
+            end
             VX_mem_bus_connect socket_arb_in_dcache_mem_arb_idx_connect (
                 .bus_in_if  (dcache_mem_bus_if[0]),
                 .bus_out_if (socket_arb_in_if[DCACHE_MEM_ARB_IDX])

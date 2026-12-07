@@ -234,6 +234,16 @@ tests:
   args: -n64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_L2_LINK_LATENCY=20
   shape: {cores: 2, l2cache: true}
+# The same shape with the icache's next-line prefetch: each core's code misses
+# start a stream of prefetches on the socket arbiter's own port, through the
+# link, and the following misses are answered from the prefetch buffer.
+- id: parity-sgemm-mc64-icache-pf
+  check: model_parity
+  via: blackbox
+  app: sgemm
+  args: -n64
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_L2_LINK_LATENCY=20 -DVX_CFG_ICACHE_PREFETCH=4
+  shape: {cores: 2, l2cache: true}
 # L2-hit load-to-use latency through the link: a pointer chase that misses the
 # dcache and hits the L2, one dependent load at a time.
 - id: parity-chase-l2link
