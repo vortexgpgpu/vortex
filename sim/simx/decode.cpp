@@ -94,7 +94,9 @@ static uint8_t tcu_meta_reads(uint32_t fmt_s, bool is_sparse) {
 static op_string_t op_string(const Instr &instr) {
   auto op_type = instr.get_op_type();
   auto instrArgs = instr.get_args();
-  return visit_var(op_type, [&](AluType alu_type) -> op_string_t {
+  // clang-format off
+  return visit_var(op_type,
+    [&](AluType alu_type)-> op_string_t {
       auto aluArgs = std::get<IntrAluArgs>(instrArgs);
       switch (alu_type) {
       case AluType::LUI:   return {"LUI", to_hex_str(aluArgs.imm)};
@@ -172,7 +174,9 @@ static op_string_t op_string(const Instr &instr) {
       case AluType::CZERO: return {aluArgs.imm ? "CZERO.NEZ":"CZERO.EQZ", ""};
       default:
         std::abort();
-      } }, [&](VoteType vote_type) -> op_string_t {
+      }
+    },
+    [&](VoteType vote_type)-> op_string_t {
       switch (vote_type) {
       case VoteType::ALL: return {"VOTE.ALL", ""};
       case VoteType::ANY: return {"VOTE.ANY", ""};
@@ -180,7 +184,9 @@ static op_string_t op_string(const Instr &instr) {
       case VoteType::BAL: return {"VOTE.BAL", ""};
       default:
         std::abort();
-      } }, [&](ShflType shfl_type) -> op_string_t {
+      }
+    },
+    [&](ShflType shfl_type)-> op_string_t {
       switch (shfl_type) {
       case ShflType::UP:   return {"SHFL.UP", ""};
       case ShflType::DOWN: return {"SHFL.DOWN", ""};
@@ -188,7 +194,12 @@ static op_string_t op_string(const Instr &instr) {
       case ShflType::IDX:  return {"SHFL.IDX", ""};
       default:
         std::abort();
-      } }, [&](WgatherType) -> op_string_t { return {"WGATHER", ""}; }, [&](BrType br_type) -> op_string_t {
+      }
+    },
+    [&](WgatherType)-> op_string_t {
+      return {"WGATHER", ""};
+    },
+    [&](BrType br_type)-> op_string_t {
       auto brArgs = std::get<IntrBrArgs>(instrArgs);
       switch (br_type) {
       case BrType::BR: {
@@ -220,7 +231,9 @@ static op_string_t op_string(const Instr &instr) {
       case BrType::AMOCHK: return {brArgs.cmp ? "LRCHK" : "AMOCHK", ""};
       default:
         std::abort();
-      } }, [&](MdvType mdv_type) -> op_string_t {
+      }
+    },
+    [&](MdvType mdv_type)-> op_string_t {
       auto mdvArgs = std::get<IntrMdvArgs>(instrArgs);
       switch (mdv_type) {
       case MdvType::MUL:    return {mdvArgs.is_w ? "MULW":"MUL", ""};
@@ -233,7 +246,9 @@ static op_string_t op_string(const Instr &instr) {
       case MdvType::REMU:   return {mdvArgs.is_w ? "REMUW":"REMU", ""};
       default:
         std::abort();
-      } }, [&](FpuType fpu_type) -> op_string_t {
+      }
+    },
+    [&](FpuType fpu_type)-> op_string_t {
       auto fpuArgs = std::get<IntrFpuArgs>(instrArgs);
       switch (fpu_type) {
       case FpuType::FADD:   return {fpuArgs.is_f64 ? "FADD.D":"FADD.S", ""};
@@ -305,7 +320,9 @@ static op_string_t op_string(const Instr &instr) {
       }
       default:
         std::abort();
-      } }, [&](LsuType lsu_type) -> op_string_t {
+      }
+    },
+    [&](LsuType lsu_type)-> op_string_t {
       switch (lsu_type) {
       case LsuType::LOAD: {
         auto lsuArgs = std::get<IntrLsuArgs>(instrArgs);
@@ -383,7 +400,9 @@ static op_string_t op_string(const Instr &instr) {
       case LsuType::AMO_HI: return {"AMO_HI.D", ""};
       default:
         std::abort();
-      } }, [&](AmoType amo_type) -> op_string_t {
+      }
+    },
+    [&](AmoType amo_type)-> op_string_t {
       auto amoArgs = std::get<IntrAmoArgs>(instrArgs);
       switch (amoArgs.width) {
       case 2: {
@@ -424,7 +443,9 @@ static op_string_t op_string(const Instr &instr) {
       }
       default:
         std::abort();
-      } }, [&](CsrType csr_type) -> op_string_t {
+      }
+    },
+    [&](CsrType csr_type)-> op_string_t {
       auto csrArgs = std::get<IntrCsrArgs>(instrArgs);
       if (csrArgs.is_imm) {
         switch (csr_type) {
@@ -442,7 +463,9 @@ static op_string_t op_string(const Instr &instr) {
         default:
           std::abort();
         }
-      } }, [&](WctlType wctl_type) -> op_string_t {
+      }
+    },
+    [&](WctlType wctl_type)-> op_string_t {
       auto wctlArgs = std::get<IntrWctlArgs>(instrArgs);
       switch (wctl_type) {
       case WctlType::TMC:    return {"TMC", ""};
@@ -459,37 +482,37 @@ static op_string_t op_string(const Instr &instr) {
       }
       case WctlType::PRED:   return {wctlArgs.is_cond_neg ? "PRED.N":"PRED", ""};
       case WctlType::WSYNC:  return {"WSYNC", ""};
-      case WctlType::FRAG_WAIT:
-        return {"FRAG.WAIT", ""};
-      case WctlType::FRAG_RELEASE:
-        return {"FRAG.RELEASE", ""};
+      case WctlType::FRAG_WAIT:    return {"FRAG.WAIT", ""};
+      case WctlType::FRAG_RELEASE: return {"FRAG.RELEASE", ""};
       default:
         std::abort();
-      } }
+      }
+    }
 #ifdef VX_CFG_EXT_DXA_ENABLE
-                   ,
-                   [&](DxaType /*dxa_type*/) -> op_string_t { return {"DXA.ISSUE", ""}; }
+    ,[&](DxaType /*dxa_type*/)-> op_string_t {
+      return {"DXA.ISSUE", ""};
+    }
 #endif
   #ifdef VX_CFG_EXT_TCU_ENABLE
-                   ,
-                   [&](TcuType tcu_type) -> op_string_t {
+    ,[&](TcuType tcu_type)-> op_string_t {
       auto tpuArgs = std::get<IntrTcuArgs>(instrArgs);
-      return TcuUnit::op_string(tcu_type, tpuArgs); }
+      return TcuUnit::op_string(tcu_type, tpuArgs);
+    }
   #endif // VX_CFG_EXT_TCU_ENABLE
   #ifdef VX_CFG_EXT_TFU_ENABLE
-                   ,
-                   [&](TfuType tfu_type) -> op_string_t {
+    ,[&](TfuType tfu_type)-> op_string_t {
       std::ostringstream os;
       os << tfu_type;
-      return {os.str(), ""}; }
+      return {os.str(), ""};
+    }
   #endif
   #ifdef VX_CFG_EXT_TEX_ENABLE
-                   ,
-                   [&](TexType tex_type) -> op_string_t { return {tex_type == TexType::SAMPLE_CMP ? "TEX_CMP" : "TEX", ""}; }
+    ,[&](TexType tex_type)-> op_string_t {
+      return {tex_type == TexType::SAMPLE_CMP ? "TEX_CMP" : "TEX", ""};
+    }
   #endif
   #ifdef VX_CFG_EXT_RTU_ENABLE
-                   ,
-                   [&](GfxwType rtu_type) -> op_string_t {
+    ,[&](GfxwType rtu_type)-> op_string_t {
       switch (rtu_type) {
       case GfxwType::CB_RET: return {"GFXW.CB_RET", ""};
       case GfxwType::TRACE: return {"GFXW.TRACE", ""};
@@ -497,10 +520,12 @@ static op_string_t op_string(const Instr &instr) {
       case GfxwType::GETWF:  return {"GFXW.GETWF",  ""};
       case GfxwType::GETW:   return {"GFXW.GETW",   ""};
       }
-      return {"GFXW.?", ""}; }
+      return {"GFXW.?", ""};
+    }
   #endif
  );
  return {"", ""};
+ // clang-format on
 }
 
 namespace vortex {
