@@ -165,6 +165,22 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
                      : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
     res = (unsigned long)r;
   } break;
+  case FF_OP_FMADD:
+  case FF_OP_FMSUB:
+  case FF_OP_FNMSUB:
+  case FF_OP_FNMADD: {
+    float fc = mv_w_x(src[i].c);
+    long rm = src[i].rm;
+    __asm__ volatile("csrw frm, %0" :: "r"(rm));
+    switch (op) {
+    case FF_OP_FMADD:  __asm__ volatile("fmadd.s %0, %1, %2, %3, dyn"  : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
+    case FF_OP_FMSUB:  __asm__ volatile("fmsub.s %0, %1, %2, %3, dyn"  : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
+    case FF_OP_FNMSUB: __asm__ volatile("fnmsub.s %0, %1, %2, %3, dyn" : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
+    default:           __asm__ volatile("fnmadd.s %0, %1, %2, %3, dyn" : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
+    }
+    res = mv_x_w(fr);
+    __asm__ volatile("csrwi frm, 0");
+  } break;
 #if __riscv_xlen == 64
   case FF_OP_FCVT_L: {
     long r;
