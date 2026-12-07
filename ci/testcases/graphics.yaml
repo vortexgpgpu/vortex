@@ -271,7 +271,7 @@ tests:
   touches: [hw/rtl/tex/, sim/simx/tex/]
 # Per-quad layer offsets (TEX_LOFF_GROUP=4): a quad's lanes on different layers
 # and levels take the fallback passes; wide formats through the one-level wide
-# filter and its hold; the pair buffer's B,A as a second pass at 32 threads.
+# filter and its hold; BC6H at 32 threads.
 - id: gfx_tex-fmt-mix-t8
   via: blackbox
   drivers:
@@ -308,13 +308,13 @@ tests:
     threads: 8
   args: -F 13 -o null
   touches: [hw/rtl/tex/, sim/simx/tex/]
-- id: gfx_tex-fmt-bc6uf-pairpass-t32
+- id: gfx_tex-fmt-bc6uf-t32
   via: blackbox
   drivers:
   - simx
   - rtlsim
   app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   shape:
     warps: 8
     threads: 32
@@ -370,19 +370,6 @@ tests:
   shape:
     warps: 8
     threads: 8
-  args: -F 13 -o null
-  expect_fail: true
-  touches: [hw/rtl/tex/, sim/simx/tex/]
-# Known-bad control VX_DBG_TEX_OPT_BAD=4 (RTL): the B,A pass filtering R,G again.
-- id: ctl_gfx_tex_opt_bad4
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1 -DVX_DBG_TEX_OPT_BAD=4
-  shape:
-    warps: 8
-    threads: 32
   args: -F 13 -o null
   expect_fail: true
   touches: [hw/rtl/tex/, sim/simx/tex/]
@@ -1796,16 +1783,14 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_DBG_TEX_FMT_BAD=4
   args: -F 13 -o null
   expect_fail: true
-# The pair buffer (VX_CFG_TEX_PAIR_BUF=1; off by default): four-channel wide
-# formats at 32 threads, the first op's B,A pass into the buffer and the PAIR
-# op's B,A from it, bit for bit (gfx_tex -F).
+# Four-channel wide formats at 32 threads, both ops bit for bit (gfx_tex -F).
 - id: gfx_tex-fmt-rgba16f-t32
   via: blackbox
   drivers:
   - simx
   - rtlsim
   app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   shape:
     warps: 8
     threads: 32
@@ -1816,7 +1801,7 @@ tests:
   - simx
   - rtlsim
   app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   shape:
     warps: 8
     threads: 32
@@ -1827,7 +1812,7 @@ tests:
   - simx
   - rtlsim
   app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   shape:
     warps: 8
     threads: 32
@@ -1838,24 +1823,11 @@ tests:
   - simx
   - rtlsim
   app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   shape:
     warps: 8
     threads: 32
   args: -F 42 -o null
-# The level blend truncated (VX_DBG_TEX_FMT_BAD=4) must fail with the pair buffer too.
-- id: ctl_gfx_tex_fmt_pairbuf_blend
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1 -DVX_DBG_TEX_FMT_BAD=4
-  shape:
-    warps: 8
-    threads: 32
-  args: -F 13 -o null
-  expect_fail: true
 # TEX format extension, BPTC: BC6H (unsigned, signed) and BC7 (unorm, sRGB)
 # in place, bit for bit (gfx_tex -F), with VX_CFG_TEX_FMT_BPTC_ENABLE (default).
 - id: gfx_tex-fmt-bc6uf
@@ -2151,7 +2123,7 @@ tests:
   args: -i soccer.png -c 45x27 -a -m 1 -w 4 -s 0.5 -o null
 # TEX format extension at 32 and 64 threads: the TEX-bound benchmark (gfx_tex
 # -X, 16 trilinear samples a thread) on a four-channel wide format (RGBA16F:
-# both ops, the pair buffer on by default) and on BC1 (the block decoder).
+# both ops) and on BC1 (the block decoder).
 - id: model_parity-texfmt-x32
   check: model_parity
   via: blackbox
@@ -2190,17 +2162,6 @@ tests:
     warps: 4
     threads: 64
   args: -X 61
-# The pair buffer on (VX_CFG_TEX_PAIR_BUF=1; off by default), at parity too.
-- id: model_parity-texfmt-x32-pairbuf
-  check: model_parity
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1
-  shape:
-    warps: 8
-    threads: 32
-  args: -X 13
-  touches: [hw/rtl/tex/, sim/simx/tex/]
 # Wide-filter bound: at NT4 with every sample of a thread at one coordinate (-T)
 # and mip-linear pairs (-g 3), a pair's separation (6 cycles at the default 10
 # wide registers) exceeds a pass's hold on the shared wide filter (4), and the
@@ -2226,21 +2187,10 @@ tests:
     threads: 4
   args: -X 13 -T -g 3
   expect_fail: true
-# Negative controls, each in SimX's model alone, must break parity: the pair
-# buffer off in SimX only (RGBA16F, a pair-buffer build) and the tcache port at
-# half rate (BC1). The slot-order
+# Negative controls, each in SimX's model alone, must break parity: the tcache
+# port at half rate (BC1, at 32 and 64 threads). The slot-order
 # control (VX_DBG_TEX_FIXED_SLOT_ORDER) moves nothing since the tap issue follows
 # VX_tex_mem's in-order scheduler, so it is not a case here.
-- id: ctl_model_parity-texfmt-x32_pairbuf_off
-  check: model_parity
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1 -DVX_DBG_TEX_FMT_PAIRBUF=0
-  shape:
-    warps: 8
-    threads: 32
-  args: -X 13
-  expect_fail: true
 - id: ctl_model_parity-texfmt-bc1-x32_port_half
   check: model_parity
   via: blackbox
@@ -2250,22 +2200,6 @@ tests:
     warps: 8
     threads: 32
   args: -X 61
-  expect_fail: true
-# At 64 threads (4 warps, 4 entries) every PAIR op hits, so the pair buffer
-# only moves the B,A passes from the PAIR op to the first op: turning it off in
-# SimX moves cycles ~1% (TEX-opt), under the tolerance. This control instead
-# gives SimX alone 2 entries to the RTL's 4 (VX_DBG_TEX_PAIR_ENTRIES), a pair
-# buffer model that diverges from the RTL's: PAIR ops miss and rerun B,A.
-- id: ctl_model_parity-texfmt-x64_pairbuf_entries2
-  check: model_parity
-  xlen: [64]
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_PAIR_BUF=1 -DVX_DBG_TEX_PAIR_ENTRIES=2
-  shape:
-    warps: 4
-    threads: 64
-  args: -X 13
   expect_fail: true
 - id: ctl_model_parity-texfmt-bc1-x64_port_half
   check: model_parity

@@ -715,14 +715,12 @@ tests:
 # The same on the RTL (only SimX prints the descriptor counters, so there the
 # RTL controls show the unit took the samples): every case; the FPGA cut form
 # (TEX_XCUTS=43) on lvl, whose descriptor bases sit 16/32/48 bytes past a line
-# (the sub-line base rides the layer product); the pair buffer keyed by slot;
-# 48 warps; and the descriptor cache's controls, each on the case built for it.
+# (the sub-line base rides the layer product); 48 warps; and the descriptor
+# cache's controls, each on the case built for it.
 - {id: tex_desc-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
    tier: full, vars: {TEX_FMT: 1, TEX_DESC: 1}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
 - {id: tex_desc-x43-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
    configs: "-DVX_CFG_TEX_XCUTS=43", vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: lvl}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc]}
-- {id: tex_desc-pairbuf-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   tier: full, configs: "-DVX_CFG_TEX_PAIR_BUF=1", vars: {TEX_FMT: 1, TEX_DESC: 1}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc]}
 - {id: tex_desc-w48-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
    configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: h4}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
 - {id: ctl_tex_desc_tag4_alias-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],

@@ -69,22 +69,12 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     // each lane's channel pair (VX_TEX_ARG_PAIR) rides above the tag to the
     // decoder slot
     localparam PAIR_W = NUM_LANES;
-    // The pair buffer (TEX_PAIR_BUF): PB_E entries of a four-channel sample's
-    // operands and its filtered B,A. A first op runs one more pass for B,A
-    // (its lanes' PAIR bits set), which carries {first op, entry, generation}
-    // (PB_W) to the sampler and returns its result to the entry.
-    localparam PAIRBUF = `TEX_PAIR_BUF;
-    localparam PB_E    = `TEX_PAIR_ENTRIES;
-    localparam PB_IW   = `LOG2UP(PB_E);
-    localparam PB_GW   = 2;
-    localparam PB_W    = 1 + PB_IW + PB_GW;
 `else
     localparam LAYOUT_W = 0;
     localparam PAIR_W = 0;
-    localparam PB_W   = 0;
 `endif
     localparam TAPW   = 32;
-    localparam INFO_W = PAIR_W + PB_W + XT_W + TAG_WIDTH + CMP_W + RED_W + GATHER_W + TEX_FORMAT_BITS + 32;
+    localparam INFO_W = PAIR_W + XT_W + TAG_WIDTH + CMP_W + RED_W + GATHER_W + TEX_FORMAT_BITS + 32;
     // the part of it in the info field to the sampler; the pairs and each
     // lane's tap filter ride above it (WIDE_W), for the wide filter
     localparam INFO_S_W = INFO_W - PAIR_W;
@@ -124,10 +114,8 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     // compare cycle, or a fill), then enters with its slot's stage state in
     // place of a DCR stage's; a DCR-stage head enters as before.
 `ifdef EXT_TEX_DESC_ENABLE
-    localparam DSLOT_W = `LOG2UP(`TEX_DESC_SLOTS);
     wire req_desc = tex_bus_if.req_data.desc;
-    wire desc_resolved, desc_fin;
-    wire [DSLOT_W-1:0] desc_slot;
+    wire desc_resolved;
     tex_desc_slot_t desc_state;
     wire [NUM_LANES-1:0][1:0][`TEX_MIPOFF_BITS-1:0] desc_mipoff;
     // a descriptor head waits until it is resolved
@@ -139,7 +127,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     `UNUSED_VAR (desc_mipoff)
 `endif
 `else
-    // read only by the TEX_FMT layer select and the pair buffer's key
+    // read only by the TEX_FMT layer select
     wire req_desc = 1'b0;
     `UNUSED_VAR (req_desc)
     wire d_ok = 1'b1;
@@ -180,8 +168,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
     tex_layout_t                                req_layout;
     wire [NUM_LANES-1:0][`VX_TEX_ARG_LAYER_BITS-1:0] req_layer, sel_layer;
-    wire [NUM_LANES-1:0]                        req_pair, sel_pair, pipe_pair;
-    wire [PB_W-1:0]                             req_pb, sel_pb, pipe_pb;
+    wire [NUM_LANES-1:0]                        sel_pair, pipe_pair;
 `endif
 
     // vx_tex_cmp: the reference rides in the lod lane, so the lod fields come
@@ -296,16 +283,8 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     wire [NUM_LANES-1:0][31:0] ref_rdata;
     wire ref_full, ref_release;
     wire in_valid, in_ready;
-`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-    // the pair buffer: a PAIR op matching a finished first op is answered
-    // from it (pb_hit), one matching a first op still in flight waits (pb_wait)
-    wire pb_hit, pb_wait, pb_byp_ready;
-    assign in_valid = tex_bus_if.req_valid && d_ok && ~(req_cmp && ref_full) && ~pb_hit && ~pb_wait;
-    assign tex_bus_if.req_ready = d_ok && (pb_hit ? pb_byp_ready : (in_ready && ~(req_cmp && ref_full) && ~pb_wait));
-`else
     assign in_valid = tex_bus_if.req_valid && d_ok && ~(req_cmp && ref_full);
     assign tex_bus_if.req_ready = d_ok && in_ready && ~(req_cmp && ref_full);
-`endif
     wire ref_acquire = in_valid && in_ready && req_cmp;
 
     // TEX_XCUTS (FPGA only): each lane's reference is stored with its 0.48
@@ -370,11 +349,11 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
 
     // the pipe register's fields around the layer offset
     localparam PR_LO_W = 32 + NUM_LANES * (2 * 32 + `VX_TEX_LOD_FRAC_BITS + 2 * (TEX_LOD_BITS + `TEX_MIPOFF_BITS)) + TAG_WIDTH;
-    localparam PR_HI_W = 1 + LAYOUT_W + PAIR_W + PB_W + NUM_LANES  + CMP_W + RED_W + TEX_FORMAT_BITS + 2 * TEX_WRAP_BITS + 2 * TEX_DIM_W + `TEX_ADDR_BITS + GATHER_W + NUM_LANES * TEX_FILTER_BITS;
+    localparam PR_HI_W = 1 + LAYOUT_W + PAIR_W + NUM_LANES  + CMP_W + RED_W + TEX_FORMAT_BITS + 2 * TEX_WRAP_BITS + 2 * TEX_DIM_W + `TEX_ADDR_BITS + GATHER_W + NUM_LANES * TEX_FILTER_BITS;
     localparam LMUL_W  = NUM_LANES * `VX_TEX_ARG_LAYER_BITS + W_ADDR_BITS;
     wire [PR_HI_W-1:0] sel_hi = {sel_tri,
                 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-                     tex_dcrs.layout, sel_layer, sel_pair, sel_pb,
+                     tex_dcrs.layout, sel_layer, sel_pair,
                 `endif
                      tex_bus_if.req_data.mask, sel_filter, sel_gather, {req_cmp, tex_dcrs.compare, ref_waddr}, tex_dcrs.reduction, tex_dcrs.format, tex_dcrs.wraps, tex_dcrs.dims, tex_dcrs.baseaddr};
     wire [PR_LO_W-1:0] sel_lo = {tex_dcrs.border, sel_coords, sel_miplevel, sel_mipoff, sel_lodfrac, tex_bus_if.req_data.tag};
@@ -427,7 +406,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         .data_in   ({pr_hi, sel_baseaddr, pr_lo}),
         .data_out  ({pipe_tri,
                 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-                     req_layout, req_layer, pipe_pair, pipe_pb,
+                     req_layout, req_layer, pipe_pair,
                 `endif
                      pipe_mask, req_filter, req_gather, req_cmpinfo, req_reduction, req_format, req_wraps, req_dims, pipe_base, pipe_loff, req_bordercolor, req_coords, pipe_miplevel, pipe_mipoff, req_lodfrac, req_tag}),
         .valid_out (pipe_valid),
@@ -441,16 +420,10 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     // ---- the pass replay -----------------------------------------------------
     // The pipe register holds a request for each of its passes: level 0, then
     // under mip-linear level 1 (only the lanes with a level fraction: the
-    // others take level 0's value), then for a pair-buffer first op the same
-    // again with every lane's PAIR bit set (B,A). A level-0 pass of a
-    // mip-linear sample takes a free pair id, its level-1 pass the same one;
-    // the sampler frees it once it has blended the pair.
-`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-    wire pipe_ba = PAIRBUF && pipe_pb[PB_W-1];
-`else
-    wire pipe_ba = 1'b0;
-`endif
-    reg pass_lv, pass_ba;
+    // others take level 0's value). A level-0 pass of a mip-linear sample
+    // takes a free pair id, its level-1 pass the same one; the sampler frees
+    // it once it has blended the pair.
+    reg pass_lv;
     reg [PAIRW-1:0] pair_r;
     reg [PAIRS-1:0] pair_free;
     wire samp_rel_valid;
@@ -466,7 +439,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         .valid_out (free_any)
     );
     wire pass_alloc = pipe_tri && ~pass_lv;
-    wire pass_last  = (~pipe_tri || pass_lv) && (~pipe_ba || pass_ba);
+    wire pass_last  = ~pipe_tri || pass_lv;
     wire pair_ok    = ~pass_alloc || free_any;
     assign req_valid  = pipe_valid && pair_ok;
     assign pipe_ready = req_ready && pair_ok && pass_last;
@@ -476,19 +449,10 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     always @(posedge clk) begin
         if (reset) begin
             pass_lv   <= 1'b0;
-            pass_ba   <= 1'b0;
             pair_free <= '1;
         end else begin
             if (pass_fire) begin
-                if (pass_last) begin
-                    pass_lv <= 1'b0;
-                    pass_ba <= 1'b0;
-                end else if (pipe_tri && ~pass_lv) begin
-                    pass_lv <= 1'b1;
-                end else begin
-                    pass_lv <= 1'b0;
-                    pass_ba <= 1'b1;
-                end
+                pass_lv <= ~pass_last;
             end
             if (samp_rel_valid) begin
                 pair_free[samp_rel_id] <= 1'b1;
@@ -516,17 +480,6 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         assign req_mask[i] = pipe_mask[i] && (~emit_lv || (req_lodfrac[i] != '0));
     end
     assign req_xt = {pipe_tri, emit_lv, cur_pair};
-`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-`ifdef VX_DBG_TEX_OPT_BAD
-    // known-bad control VX_DBG_TEX_OPT_BAD=4: the B,A pass keeps the lanes'
-    // own pair (it filters R,G again)
-    wire ba_pair = pass_ba && (`VX_DBG_TEX_OPT_BAD != 4);
-`else
-    wire ba_pair = pass_ba;
-`endif
-    assign req_pair = ba_pair ? '1 : pipe_pair;
-    assign req_pb   = pass_ba ? pipe_pb : '0;
-`endif
 
     // address generation
 
@@ -575,7 +528,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         .req_lodfrac(req_lodfrac),
         .req_dims   (req_dims),
     `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-        .req_tag    ({req_pair, req_pb, req_xt, req_tag, req_cmpinfo, req_reduction, req_gather, req_format, req_bordercolor}),
+        .req_tag    ({pipe_pair, req_xt, req_tag, req_cmpinfo, req_reduction, req_gather, req_format, req_bordercolor}),
     `else
         .req_tag    ({req_xt, req_tag, req_cmpinfo, req_reduction, req_gather, req_format, req_bordercolor}),
     `endif
@@ -653,10 +606,10 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         .head_lod       (tex_bus_if.req_data.lod),
         .head_fire      (tex_bus_if.req_valid && tex_bus_if.req_ready && req_desc),
         .resolved       (desc_resolved),
-        .slot           (desc_slot),
+        `UNUSED_PIN (slot),
         .slot_state     (desc_state),
         .mip_off        (desc_mipoff),
-        .fin            (desc_fin),
+        `UNUSED_PIN (fin),
         .fill_req_valid (fill_req_valid),
         .fill_req_addr  (fill_req_addr),
         .fill_req_k     (fill_req_k),
@@ -765,9 +718,6 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     assign sampler_rsp_valid = samp_out_valid;
     assign samp_out_ready    = sampler_rsp_ready;
 `endif
-`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-    wire [PB_W-1:0] sampler_rsp_pb;
-`endif
 
     localparam XT_OFF = LODFRAC_W + BORDER_W + BLEND_FRAC_W + 32 + TEX_FORMAT_BITS + GATHER_W + RED_W + CMP_W + TAG_WIDTH;
     wire [LODFRAC_W-1:0] mem_rsp_lodfrac = mem_rsp_info[0 +: LODFRAC_W];
@@ -780,9 +730,6 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     wire [CMP_W-1:0] mem_rsp_cmpinfo = mem_rsp_info[(LODFRAC_W + BORDER_W + BLEND_FRAC_W + 32 + TEX_FORMAT_BITS + GATHER_W + RED_W) +: CMP_W];
     wire [TAG_WIDTH-1:0] mem_rsp_tag = mem_rsp_info[(LODFRAC_W + BORDER_W + BLEND_FRAC_W + 32 + TEX_FORMAT_BITS + GATHER_W + RED_W + CMP_W) +: TAG_WIDTH];
     wire [XT_W-1:0] mem_rsp_xt = mem_rsp_info[XT_OFF +: XT_W];
-`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-    wire [PB_W-1:0] mem_rsp_pb = mem_rsp_info[(XT_OFF + XT_W) +: PB_W];
-`endif
     wire [FLIP_W-1:0] mem_rsp_flip = mem_rsp_info[(LODFRAC_W + BORDER_W + BLEND_FRAC_W + INFO_S_W) +: FLIP_W];
 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
     wire [NUM_LANES-1:0] mem_rsp_bilinear = mem_rsp_info[(LODFRAC_W + BORDER_W + BLEND_FRAC_W + INFO_S_W + FLIP_W) +: NUM_LANES];
@@ -800,7 +747,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
 
     VX_tex_sampler #(
         .INSTANCE_ID  (`SFORMATF(("%s-sampler", INSTANCE_ID))),
-        .REQ_TAGW     (TAG_WIDTH + PB_W),
+        .REQ_TAGW     (TAG_WIDTH),
         .NUM_LANES    (NUM_LANES),
         .FILTER_LANES (`TEX_FILTER_LANES),
         .PAIRS        (PAIRS)
@@ -823,11 +770,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         .req_compare     (mem_rsp_compare),
         .req_ref         (ref_rdata),
         .req_reffx       (ref_rfx),
-    `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-        .req_tag         ({mem_rsp_pb, mem_rsp_tag}),
-    `else
         .req_tag         (mem_rsp_tag),
-    `endif
         .req_tri         (mem_rsp_xt[PAIRW + 1]),
         .req_level       (mem_rsp_xt[PAIRW]),
         .req_pair_id     (mem_rsp_xt[0 +: PAIRW]),
@@ -840,11 +783,7 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         // outputs
         .rsp_valid       (samp_out_valid),
         .rsp_data        (sampler_rsp_data),
-    `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-        .rsp_tag         ({sampler_rsp_pb, sampler_rsp_info}),
-    `else
         .rsp_tag         (sampler_rsp_info),
-    `endif
         .rsp_ready       (samp_out_ready),
         .rel_valid       (samp_rel_valid),
         .rel_id          (samp_rel_id)
@@ -854,169 +793,10 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     wire [NUM_LANES-1:0][31:0] rsp_buf_data;
     wire [TAG_WIDTH-1:0] rsp_buf_tag;
 
-`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-    // ---- the pair buffer ---------------------------------------------------
-    // PB_E entries, each a four-channel wide sample's first op: its stage, lane
-    // mask and operands (the lod with VX_TEX_ARG_PAIR clear), and once its B,A
-    // pass leaves the sampler, its filtered B,A. An entry is taken round robin
-    // when a first op enters; any DCR write empties them all. A PAIR op of the
-    // same operands (every active lane's PAIR bit set) is answered from a
-    // finished entry with no fetch, decode or filter, waits for one in flight,
-    // and otherwise runs as usual.
-    if (PAIRBUF) begin : g_pairbuf
-        reg [PB_E-1:0]                  pb_valid, pb_done;
-        reg [PB_E-1:0][PB_GW-1:0]       pb_gen;
-        // the entry's stage, or {1, slot} for a descriptor head (cleared when a
-        // slot is refilled, as by a DCR write)
-    `ifdef EXT_TEX_DESC_ENABLE
-        localparam PB_KEY_W = 1 + `MAX(TEX_STAGE_BITS, DSLOT_W);
-        wire [PB_KEY_W-1:0] pb_key_in = req_desc ? {1'b1, (PB_KEY_W-1)'(desc_slot)}
-                                                 : {1'b0, (PB_KEY_W-1)'(tex_bus_if.req_data.stage)};
-        wire pb_clear = desc_fin;
-    `else
-        localparam PB_KEY_W = TEX_STAGE_BITS;
-        wire [PB_KEY_W-1:0] pb_key_in = tex_bus_if.req_data.stage;
-        wire pb_clear = 1'b0;
-    `endif
-        reg [PB_E-1:0][PB_KEY_W-1:0] pb_stage;
-        wire req_valid_d = tex_bus_if.req_valid && d_ok;
-        reg [PB_E-1:0][NUM_LANES-1:0]   pb_mask;
-        // the operands are matched in every entry at once, so they stay in
-        // registers; the B,A values are read one entry at a time (LUTRAM)
-        reg [PB_E-1:0][NUM_LANES-1:0][2*32+TEX_ARG_BITS-1:0] pb_ops;
-        reg [PB_IW-1:0]                 pb_ptr;
-
-        wire [NUM_LANES-1:0] lanes = tex_bus_if.req_data.mask;
-        wire fmt4 = tex_fmt_wide4(tex_dcrs.format) && ~req_cmp;
-        wire is_first = fmt4 && ((sel_pair & lanes) == '0);
-        wire is_pair  = fmt4 && ((sel_pair & lanes) == lanes);
-
-        // the operands an entry is matched on
-        wire [NUM_LANES-1:0][2*32+TEX_ARG_BITS-1:0] ops;
-        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_ops
-            assign ops[i] = {tex_bus_if.req_data.coords[1][i], tex_bus_if.req_data.coords[0][i],
-                             tex_bus_if.req_data.lod[i] & ~(TEX_ARG_BITS'(1) << `VX_TEX_ARG_PAIR)};
-        end
-        wire [PB_E-1:0] match;
-        for (genvar e = 0; e < PB_E; ++e) begin : g_match
-            wire [NUM_LANES-1:0] lane_eq;
-            for (genvar i = 0; i < NUM_LANES; ++i) begin : g_i
-                assign lane_eq[i] = ~lanes[i] || (pb_ops[e][i] == ops[i]);
-            end
-            assign match[e] = pb_valid[e] && (pb_stage[e] == pb_key_in)
-                           && (pb_mask[e] == lanes) && (& lane_eq);
-        end
-        wire [PB_E-1:0] hits = match & pb_done;
-        assign pb_hit  = req_valid_d && is_pair && (| hits);
-        assign pb_wait = req_valid_d && is_pair && (| (match & ~pb_done)) && ~(| hits);
-
-        wire [PB_IW-1:0] hit_idx;
-        VX_onehot_encoder #(
-            .N (PB_E)
-        ) hit_enc (
-            .data_in  (hits),
-            .data_out (hit_idx),
-            `UNUSED_PIN (valid_out)
-        );
-
-        assign sel_pb = {is_first, pb_ptr, pb_gen[pb_ptr] + PB_GW'(1)};
-
-        // the bypass response
-        reg byp_valid;
-        wire [NUM_LANES-1:0][31:0] byp_data;
-        reg [TAG_WIDTH-1:0] byp_tag;
-        assign pb_byp_ready = ~byp_valid;
-        // a B,A pass's result goes to its entry, never to the response
-        wire samp_ba = sampler_rsp_pb[PB_W-1];
-        wire samp_out = sampler_rsp_valid && ~samp_ba;
-        wire byp_fire = byp_valid && ~samp_out && rsp_buf_ready;
-
-        wire first_in = in_valid && in_ready && is_first;
-        wire dcr_write = dcr_bus_if.req_valid && dcr_bus_if.req_data.rw;
-        wire done_in = sampler_rsp_valid && samp_ba;
-        wire [PB_IW-1:0] done_idx = sampler_rsp_pb[PB_GW +: PB_IW];
-        wire [PB_GW-1:0] done_gen = sampler_rsp_pb[0 +: PB_GW];
-
-        always @(posedge clk) begin
-            if (reset) begin
-                pb_valid  <= '0;
-                pb_done   <= '0;
-                pb_gen    <= '0;
-                pb_ptr    <= '0;
-                byp_valid <= 1'b0;
-            end else begin
-                if (done_in && (pb_gen[done_idx] == done_gen)) begin
-                    pb_done[done_idx] <= 1'b1;
-                end
-                if (first_in) begin
-                    pb_valid[pb_ptr] <= 1'b1;
-                    pb_done[pb_ptr]  <= 1'b0;
-                    pb_gen[pb_ptr]   <= pb_gen[pb_ptr] + PB_GW'(1);
-                    pb_ptr <= (pb_ptr == PB_IW'(PB_E - 1)) ? '0 : (pb_ptr + PB_IW'(1));
-                end
-                if (dcr_write || pb_clear) begin
-                    pb_valid <= '0;
-                end
-                if (pb_hit && ~byp_valid) begin
-                    byp_valid <= 1'b1;
-                end else if (byp_fire) begin
-                    byp_valid <= 1'b0;
-                end
-            end
-            if (first_in) begin
-                pb_stage[pb_ptr] <= pb_key_in;
-                pb_mask[pb_ptr]  <= lanes;
-                pb_ops[pb_ptr]   <= ops;
-            end
-            if (pb_hit && ~byp_valid) begin
-                byp_tag  <= tex_bus_if.req_data.tag;
-            end
-        end
-
-        // the entries' B,A: written when the first op's B,A pass leaves the
-        // sampler, read (registered, read-first) into the bypass response on a hit
-        VX_dp_ram #(
-            .DATAW    (NUM_LANES * 32),
-            .SIZE     (PB_E),
-            .OUT_REG  (1),
-            .LUTRAM   (1),
-            .RDW_MODE ("R")
-        ) pb_ba_ram (
-            .clk   (clk),
-            .reset (reset),
-            .read  (pb_hit && ~byp_valid),
-            .write (done_in && (pb_gen[done_idx] == done_gen)),
-            .wren  (1'b1),
-            .waddr (done_idx),
-            .wdata (sampler_rsp_data),
-            .raddr (hit_idx),
-            .rdata (byp_data)
-        );
-
-        assign rsp_buf_valid     = samp_out || byp_valid;
-        assign rsp_buf_data      = samp_out ? sampler_rsp_data : byp_data;
-        assign rsp_buf_tag       = samp_out ? sampler_rsp_info : byp_tag;
-        assign sampler_rsp_ready = samp_ba || rsp_buf_ready;
-    end else begin : g_no_pairbuf
-    `ifdef EXT_TEX_DESC_ENABLE
-        `UNUSED_VAR ({desc_fin, desc_slot})
-    `endif
-        assign pb_hit  = 1'b0;
-        assign pb_wait = 1'b0;
-        assign pb_byp_ready = 1'b0;
-        assign sel_pb  = '0;
-        `UNUSED_VAR (sampler_rsp_pb)
-        assign rsp_buf_valid     = sampler_rsp_valid;
-        assign rsp_buf_data      = sampler_rsp_data;
-        assign rsp_buf_tag       = sampler_rsp_info;
-        assign sampler_rsp_ready = rsp_buf_ready;
-    end
-`else
     assign rsp_buf_valid     = sampler_rsp_valid;
     assign rsp_buf_data      = sampler_rsp_data;
     assign rsp_buf_tag       = sampler_rsp_info;
     assign sampler_rsp_ready = rsp_buf_ready;
-`endif
 
     VX_elastic_buffer #(
         .DATAW   (NUM_LANES * 32 + TAG_WIDTH),

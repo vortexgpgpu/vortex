@@ -18,8 +18,8 @@
 // pairs (TexFmtDecodeWide), BC6H and BC7 included (VX_CFG_TEX_FMT_BPTC_ENABLE) -- on random 16-byte words at every texel offset,
 // block texel and block half, plus specials: half NaNs/infinities/subnormals
 // and both zeros, the packed floats' NaN/infinity codes, -128 snorm, every
-// byte value of the 8-bit formats. The one-pair (32-bit) and the pair-buffer
-// (64-bit, both pairs) forms are checked on every tap.
+// byte value of the 8-bit formats. The one-pair (32-bit) and the both-pairs
+// (64-bit) forms are checked on every tap.
 
 #include "VVX_tex_decode_top.h"
 #include "verilated.h"

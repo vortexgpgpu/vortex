@@ -519,7 +519,6 @@ per register: a pass enters the filter when its taps are in, holds it
 | `VX_CFG_TEX_LOFF_GROUP` | 4 | lanes per canonical layer-offset multiplier |
 | `VX_CFG_TEX_DEC_STAGES` | 7 | decoder registers (TEX_FMT) |
 | `VX_CFG_TEX_WIDE_STAGES` | 10 | wide-filter registers, 5..10 (TEX_FMT) |
-| `VX_CFG_TEX_PAIR_BUF`, `_ENTRIES` | 0, 4 | pair buffer ([A.2](#a2-rejected-alternatives)) |
 | `VX_CFG_TEX_XCUTS` | 43 on Vivado, else 0 | FPGA register cuts ([§4.8](#48-timing-closure)) |
 | `VX_CFG_TCACHE_SIZE`, `_NUM_BANKS`, `_NUM_WAYS`, `_MSHR_SIZE` | 8 KB, 1, 2, 16 | tcache geometry |
 | `VX_CFG_NUM_TCACHES` | `max(1, ⌈NUM_TEX_CORES/4⌉)` | tcaches per socket |
@@ -547,8 +546,10 @@ on XLEN 64.
   the host model.
 - **Per-request texture state**: every request would carry ~100 bytes of state.
   DCR stages plus a small descriptor cache keep the request to its operands.
-- **Pair buffer** (`VX_CFG_TEX_PAIR_BUF`, off): keeps a four-channel wide
-  sample's (B, A) for its `PAIR` op. The single-level datapath refetches every
-  tap for that pass anyway, and a `PAIR` op waits behind its first op's passes:
-  +3.2 % cycles (geomean) with it on, in the measurement recorded with the knob
-  in `VX_config.toml` (rtlsim `gfx_tex -F`, 32 threads, 25 cases).
+- **Pair buffer** (formerly `VX_CFG_TEX_PAIR_BUF`, removed): kept a
+  four-channel wide sample's (B, A), filtered by an extra pass of its first
+  op, for its `PAIR` op. The single-level datapath refetches every tap for that
+  pass anyway, and a `PAIR` op waits behind its first op's passes: +3.2 %
+  cycles (geomean) with it on (rtlsim `gfx_tex -F`, 32 threads, 25 cases;
+  snapshot taken before its removal on 2026-12-06). It was off by default and no
+  target built it, so it was removed with its knobs and its debug controls.

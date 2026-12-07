@@ -75,7 +75,7 @@ PARITY_DRIVERS = VALID_DRIVERS | {"foldsim"}
 # flags in hw/syn/{yosys,xilinx}/dut/catalog.mk; lint holds the two equal, so a
 # feature added to the DUT cannot be missing from the parity gate.
 ALLFEAT_CONFIGS = ("-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE "
-                   "-DVX_CFG_TEX_FMT_BPTC_ENABLE -DVX_CFG_TEX_PAIR_BUF=0 "
+                   "-DVX_CFG_TEX_FMT_BPTC_ENABLE "
                    "-DVX_CFG_EXT_TEX_DESC_ENABLE "
                    "-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE "
                    "-DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE "
@@ -366,9 +366,9 @@ def allfeat_configs(configs, app_flags=()):
 
     Every flag of ALLFEAT_CONFIGS is set, in its order, so every variant of the
     same shape shares one sim build. A value the case gives a flag of the set
-    itself (-DVX_CFG_TEX_PAIR_BUF=1: the subject of that case) is kept. A
-    `<X>_DISABLE` that switches a feature of the set off is dropped. The case's
-    other flags (its debug controls, slot counts) follow unchanged.
+    itself is kept. A `<X>_DISABLE` that switches a feature of the set off is
+    dropped. The case's other flags (its debug controls, slot counts) follow
+    unchanged.
 
     RTU_TLAS is the exception: it selects the scene format of a flat-walker
     RTU (RTU_BVH_WIDTH=0: instances over triangle lists instead of one list)

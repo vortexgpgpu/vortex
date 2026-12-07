@@ -37,7 +37,7 @@ module VX_tex_fetch import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     parameter STAG_W     = TEX_FORMAT_BITS + TEX_MEM_CACHE_TAG_WIDTH,  // scheduler memory tag
     parameter NUM_IDS    = 2 * `VX_CFG_TCACHE_MSHR_SIZE,
     parameter DEC_STAGES = 2,     // decode registers (VX_tex_decode STAGES)
-    parameter OUT_W      = 32     // the tap word (64: both channel pairs, the pair buffer)
+    parameter OUT_W      = 32     // the tap word (64: both channel pairs)
 ) (
     input wire                  clk,
     input wire                  reset,

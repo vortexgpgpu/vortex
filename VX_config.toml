@@ -724,15 +724,6 @@ VX_CFG_TEX_WIDE_STAGES = 10
 # entry deep); 16 the narrow hold RAM in distributed RAM. 0 on ASIC, Yosys and
 # simulation leaves the netlist without them.
 VX_CFG_TEX_XCUTS = "expr: 43 if $VIVADO else 0"
-# The pair buffer (filtered B,A of a four-channel wide sample's first op, for
-# its PAIR op; the first op runs a second pass for B,A): off by default. On the
-# one-level datapath the B,A pass refetches every tap, so the buffer saves no
-# tcache port work and a PAIR op behind its first op waits for the B,A passes
-# (rtlsim gfx_tex -F, NT32, 25 cases: +3.2% cycles geomean with it on); its
-# entries (operands and B,A of a first op each).
-VX_CFG_TEX_PAIR_BUF = 0
-# Pair buffer entries when TEX_PAIR_BUF is on (operands and B,A of a first op each).
-VX_CFG_TEX_PAIR_ENTRIES = 4
 
 [raster]
 # Rasterizer engines per cluster.

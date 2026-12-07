@@ -67,13 +67,7 @@
 `define TEX_XCUT_IN         ((`TEX_XCUTS & 8) != 0)
 `define TEX_XCUT_HL         ((`TEX_XCUTS & 16) != 0)
 `define TEX_XCUT_IN1        ((`TEX_XCUTS & 32) != 0)
-`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-// The pair buffer (filtered-B,A form): a four-channel wide sample's first op
-// fetches and filters all four channels and keeps B,A; its PAIR op takes them
-// with no fetch (VX_config.toml: VX_CFG_TEX_PAIR_BUF, VX_CFG_TEX_PAIR_ENTRIES).
-`define TEX_PAIR_BUF        `VX_CFG_TEX_PAIR_BUF
-`define TEX_PAIR_ENTRIES    `VX_CFG_TEX_PAIR_ENTRIES
-`else
+`ifndef VX_CFG_EXT_TEX_FMT_ENABLE
 `define TEX_LGSTRIDE_MAX    2
 `define TEX_LGSTRIDE_BITS   2
 `endif

@@ -17,7 +17,7 @@
 // levels as two passes (the first pass's level words held, the second pass
 // blending with them, as the sampler does), in either order (`swap`: the upper
 // level first). result2: the two-channel form at five registers; result4: the
-// four channels as two channel pairs (the pair buffer's B,A pass), at
+// four channels as two channel pairs, at
 // TEX_WIDE4_STAGES registers. A form of S registers answers after 2S - 1.
 `ifndef TEX_WIDE4_STAGES
 `define TEX_WIDE4_STAGES 10

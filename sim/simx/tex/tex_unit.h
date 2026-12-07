@@ -43,7 +43,6 @@ struct TexReq {
   // SimX-only: routing back to the per-core SfuUnit writeback.
   instr_trace_t* trace    = nullptr;
   uint32_t       block_id = 0;
-  uint32_t wid = 0; // issuing warp (the timing model's pair buffer)
   // Descriptor-mode TEX: the texture is the descriptor at `handle` (the warp's
   // VX_CSR_TEX_DESC); the TEX core resolves it to a descriptor slot (`stage`).
   bool desc = false;

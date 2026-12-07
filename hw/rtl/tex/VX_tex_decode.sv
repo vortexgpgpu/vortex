@@ -24,7 +24,7 @@
 //    BC3: A8R8G8B8 (the sampler's 8-bit lerps take it as is);
 //  - the depth formats: the raw texel, zero-extended (vx_tex_cmp compares it);
 //  - the wide formats: halves {hi, lo} of the channel pair (R,G), or (B,A)
-//    under the pair bit -- or, OUT_W = 64 (the pair buffer), all four
+//    under the pair bit -- or, OUT_W = 64, all four
 //    {A, B, G, R}. Halves pass through with their NaNs made quiet; the
 //    packed floats unpack exactly; sRGB bytes linearise by table, unorm8
 //    alpha by table, snorm8 and BC4/BC5 ramps by the exact ratio unit.

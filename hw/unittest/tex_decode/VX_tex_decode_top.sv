@@ -14,7 +14,7 @@
 `include "VX_tex_define.vh"
 
 // Unit-test wrapper: the decoder at the tcache response, in its one-pair form
-// (32-bit tap word, one register), its pair-buffer form (64-bit, the
+// (32-bit tap word, one register), its both-pairs form (64-bit, the
 // three-register pipeline) and a deep form (64-bit, TEX_DEC_DEEP registers,
 // every cut a deep target takes), fed the same tap.
 `ifndef TEX_DEC_DEEP

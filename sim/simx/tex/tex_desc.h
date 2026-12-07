@@ -46,8 +46,7 @@
 //  - The stage state is read once, as the request enters the core: it rides
 //    with the request after that, so the slot may be refilled while the
 //    request is still in flight.
-//  - A fill clears the pair buffer (as a DCR write does). Every slot is
-//    invalidated by a device reset and by the tcache flush,
+//  - Every slot is invalidated by a device reset and by the tcache flush,
 //    and by nothing else -- the RTL's rule. A launch reset keeps the slots, as
 //    it keeps the tcache's lines: the command processor flushes the L1s, the
 //    tcache included, between any two launches (Device::cp_ring_append_), so
@@ -93,7 +92,6 @@ public:
     uint64_t block_cycles = 0;                     // cycles the D stage held the input on a miss
     uint64_t lanes_layout = 0, lanes_explicit = 0; // active lanes per form (C5 weighting)
     uint64_t reqs_layout = 0, reqs_explicit = 0;
-    uint64_t pair_hits = 0; // descriptor-mode PAIR ops answered by the pair buffer
   };
 
   struct Entry {

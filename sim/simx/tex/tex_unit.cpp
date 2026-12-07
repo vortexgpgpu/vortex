@@ -38,7 +38,6 @@ instr_trace_t* TexUnit::process(instr_trace_t* trace, uint32_t block_id) {
   req.stage    = args.stage;
   req.trace    = trace;
   req.block_id = block_id;
-  req.wid = trace->wid;
 #ifdef VX_SIMX_TEX_DESC
   if (args.desc) {
     req.desc = true;

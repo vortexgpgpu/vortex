@@ -207,7 +207,7 @@ tests:
   # The decoder at the tcache response (VX_tex_decode, TEX format extension)
   # against the golden decode bit for bit: every FF, depth, narrow and wide
   # format, both channel pairs, every texel offset, block texel and half, every
-  # byte value and the half/packed-float specials, one-pair and pair-buffer forms.
+  # byte value and the half/packed-float specials, one-pair and both-pairs forms.
   - id: hw-tex-decode
     via: script
     run: "make -C hw/unittest/tex_decode run"
@@ -215,7 +215,7 @@ tests:
   # The wide filter (VX_tex_wide, TEX format extension) against the golden
   # model's tex_wide_apply bit for bit: one and two levels, point and bilinear,
   # zero U/V weights, subnormals, both zeros, infinities and NaNs (on zero-weight
-  # taps too), mixed signs; two- and four-channel (pair buffer) forms.
+  # taps too), mixed signs; two- and four-channel forms.
   - id: hw-tex-wide
     via: script
     run: "make -C hw/unittest/tex_wide run"
