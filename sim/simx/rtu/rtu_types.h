@@ -284,16 +284,11 @@ constexpr uint32_t kRtuSceneKindBvh4    = 2;
 constexpr uint32_t kRtuSceneKindBvh6    = 3;
 
 // True-hardware model: the RTU is built for ONE scene format, selected at
-// COMPILE time by VX_CFG_RTU_BVH_WIDTH (0 = flat triangle-list, 4 = CW-BVH4,
-// 6 = CW-BVH6). TLAS instancing is an orthogonal compile-time capability
-// (VX_CFG_RTU_TLAS_ENABLE), only meaningful with a flat BLAS walker. There is
-// no runtime scene_kind dispatch — the configured kind below replaces it.
+// COMPILE time by VX_CFG_RTU_BVH_WIDTH (0 = flat: a TLAS of triangle-list
+// BLASes, 4 = CW-BVH4, 6 = CW-BVH6). There is no runtime scene_kind dispatch —
+// the configured kind below replaces it.
 #if VX_CFG_RTU_BVH_WIDTH == 0
-  #ifdef VX_CFG_RTU_TLAS_ENABLE
-    constexpr uint32_t kRtuConfiguredKind = kRtuSceneKindTlas;
-  #else
-    constexpr uint32_t kRtuConfiguredKind = kRtuSceneKindTriList;
-  #endif
+  constexpr uint32_t kRtuConfiguredKind = kRtuSceneKindTlas;
 #elif VX_CFG_RTU_BVH_WIDTH == 6
   constexpr uint32_t kRtuConfiguredKind = kRtuSceneKindBvh6;
 #else

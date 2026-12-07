@@ -12,8 +12,8 @@
 // limitations under the License.
 
 // VX_rtu_scheduler — context-pool ray-traversal control, one walker for both
-// scene formats: the CW-BVH walk (RTU_BVH_WIDTH > 0) and the flat triangle-list
-// walk (RTU_BVH_WIDTH == 0), which runs as a degenerate one-leaf scene through
+// scene formats: the CW-BVH walk (RTU_BVH_WIDTH > 0) and the flat walk
+// (RTU_BVH_WIDTH == 0) over a TLAS of triangle-list BLASes, which runs through
 // the same triangle loop and instance loop.
 //
 // Per-context state lives in a context-indexed RAM (the context store), not in
@@ -169,12 +169,6 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         ("RTU_NUM_CTX must be a whole multiple of RTU_NUM_SLOTS"))
     `STATIC_ASSERT(((1 << LANE_IDX_W) == NUM_LANES),
         ("a context index is {slot, lane}: the lane count must be a power of two"))
-
-`ifdef VX_CFG_RTU_TLAS_ENABLE
-    localparam FLAT_TLAS = FLAT ? 1 : 0;
-`else
-    localparam FLAT_TLAS = 0;
-`endif
 
     // the DSP-seed reciprocal: 9 stages (the seed ROM read, then two Newton-Raphson
     // steps of four: a * y | 2 - p | y * t | its DSP output register; the pack is
@@ -1972,33 +1966,17 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         end
         CS_HDR_WAIT: begin
             if (FLAT) begin
-                if (FLAT_TLAS != 0) begin
-                    // flat TLAS scene: header word0 = instance count
-                    if (hdr_count == 32'd0) begin
-                        word_n.cstate = CS_DONE;
-                        exec_done     = 1'b1;
-                    end else begin
-                        word_n.inst_cnt  = hdr_count;
-                        word_n.inst_idx  = '0;
-                        word_n.inst_base = 32'(RTU_SCENE_HDR_BYTES);
-                        word_n.cur_off   = 32'(RTU_SCENE_HDR_BYTES);
-                        word_n.cstate    = CS_INST_REQ;
-                        wake_self        = 1'b1;
-                    end
+                // flat (TLAS) scene: header word0 = instance count
+                if (hdr_count == 32'd0) begin
+                    word_n.cstate = CS_DONE;
+                    exec_done     = 1'b1;
                 end else begin
-                    // flat scene: header word0 = triangle count
-                    if (hdr_count == 32'd0 || skip_tris) begin
-                        word_n.cstate = CS_DONE;
-                        exec_done     = 1'b1;
-                    end else begin
-                        word_n.tri_n     = hdr_count;
-                        word_n.tri_i     = '0;
-                        word_n.prim_base = '0;
-                        word_n.geom_r    = '0;
-                        word_n.cur_off   = 32'(RTU_SCENE_HDR_BYTES);
-                        word_n.cstate    = CS_LTRI_REQ0;
-                        wake_self        = 1'b1;
-                    end
+                    word_n.inst_cnt  = hdr_count;
+                    word_n.inst_idx  = '0;
+                    word_n.inst_base = 32'(RTU_SCENE_HDR_BYTES);
+                    word_n.cur_off   = 32'(RTU_SCENE_HDR_BYTES);
+                    word_n.cstate    = CS_INST_REQ;
+                    wake_self        = 1'b1;
                 end
             end else begin
                 word_n.cur_off  = f_aligned[RTU_SCENE_OFF_ROOT*8 +: 32];

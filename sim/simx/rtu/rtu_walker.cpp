@@ -776,23 +776,13 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
   const float rd[3] = { req.dir_x[t],    req.dir_y[t],    req.dir_z[t]   };
   WalkCtx ctx = init_ctx(req, t, ro, rd, l);
 
-  // TLAS scenes walk one or more instances; each instance points at a BLAS (a
-  // triangle list) through its world→object affine transform.
-  uint32_t num_instances  = 1;
-  uint32_t triangle_count = 0;
-#ifdef VX_CFG_RTU_TLAS_ENABLE
-  num_instances = std::min(primary_count, kRtuMaxInstancesPerTlas);
+  // The flat scene is a TLAS: one or more instances, each pointing at a BLAS
+  // (a triangle list) through its world→object affine transform.
+  const uint32_t num_instances = std::min(primary_count, kRtuMaxInstancesPerTlas);
   if (num_instances == 0) {
     l.hit = false;
     return {false, false};
   }
-#else
-  triangle_count = std::min(primary_count, kRtuMaxTrisPerScene);
-  if (triangle_count == 0) {
-    l.hit = false;
-    return {false, false};
-  }
-#endif
 
   uint8_t tri_buf[kPhase2TriStride];
 
@@ -806,13 +796,12 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
   // different reported hit.
   for (uint32_t inst_idx = 0; inst_idx < num_instances && !ctx.terminated;
        ++inst_idx) {
-    uint32_t blas_tri_off   = kRtuSceneHeaderBytes;
-    uint32_t blas_tri_count = triangle_count;
+    uint32_t blas_tri_off   = 0;
+    uint32_t blas_tri_count = 0;
     uint32_t cur_custom     = 0;
     uint32_t cur_inst_flags = 0;
     float ray_o[3] = { ro[0], ro[1], ro[2] };
     float ray_d[3] = { rd[0], rd[1], rd[2] };
-#ifdef VX_CFG_RTU_TLAS_ENABLE
     {
       uint32_t inst_off = kRtuSceneHeaderBytes
                         + inst_idx * kRtuInstanceStride;
@@ -856,7 +845,6 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       blas_tri_count = std::min(bcount, kRtuMaxTrisPerScene);
       blas_tri_off   = blas_byte_off + kRtuSceneHeaderBytes;
     }
-#endif
 
     // Walk the *full* triangle list. Track the best opaque hit and the closest
     // non-opaque candidate separately. If a non-opaque candidate ends up closer

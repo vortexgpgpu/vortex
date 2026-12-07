@@ -103,7 +103,7 @@ package VX_rtu_pkg;
     // ─────────────────────────────────────────────────────────────────
     // Traversal / PE configuration (from VX_CFG_RTU_*)
     // ─────────────────────────────────────────────────────────────────
-    // node fan-out: 0 = flat triangle-list walker (no BVH), 4 = CW-BVH4,
+    // node fan-out: 0 = flat walker (instances over triangle lists), 4 = CW-BVH4,
     // 6 = CW-BVH6. The BVH walker/box-PE/node-decode are only instantiated when
     // RTU_BVH_WIDTH > 0; RTU_NODE_W clamps the BVH-node array dimensions to >=1
     // so the (unused) BVH node type still elaborates in a flat (WIDTH=0) build.
@@ -121,7 +121,7 @@ package VX_rtu_pkg;
 
     // TLAS (top-level acceleration structure / instancing): the CW-BVH walker
     // descends LEAF_INST nodes natively; the flat walker (WIDTH=0) iterates
-    // instances over inline BLAS triangle lists under VX_CFG_RTU_TLAS_ENABLE.
+    // instances over inline BLAS triangle lists.
     // Both transform the world ray into each instance's object space through
     // VX_rtu_xform.
     localparam RTU_CHILD_BITS  = `CLOG2(RTU_NODE_W + 1);
@@ -206,10 +206,11 @@ package VX_rtu_pkg;
     localparam RTU_LEAF_DEC_BYTES  = RTU_TRI_OFF_FLAGS + 4;    // 56 (through flags)
 
     // ─────────────────────────────────────────────────────────────────
-    // Flat triangle-list scene (RTU_BVH_WIDTH=0). 16 B header: word0 =
-    // triangle_count. Triangles packed contiguously at stride 40 B with NO
-    // per-triangle leaf header: v0 @0, v1 @12, v2 @24, flags @36 within the
-    // record.
+    // Flat scene (RTU_BVH_WIDTH=0): a TLAS whose 16 B header's word0 is the
+    // instance count; each instance's BLAS is a triangle list, its 16 B header's
+    // word0 the triangle count. Triangles packed contiguously at stride 40 B
+    // with NO per-triangle leaf header: v0 @0, v1 @12, v2 @24, flags @36 within
+    // the record.
     // ─────────────────────────────────────────────────────────────────
     localparam RTU_SCENE_HDR_BYTES = 16;
     localparam RTU_FLAT_OFF_V0     = 0;
