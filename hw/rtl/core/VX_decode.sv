@@ -819,6 +819,12 @@ module VX_decode import
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
                             op_args.lsu.offset   = u_12;
+                        `ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
+                            // marks the uops for local memory's matrix port
+                            // (mem_attr_is_mtx): a load has no atomic
+                            // signedness of its own
+                            op_args.lsu.amo_unsigned = 1'b1;
+                        `endif
                             bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[2:0])})});
                             `USED_IREG (rs1);
                             `USED_FREG (rd);

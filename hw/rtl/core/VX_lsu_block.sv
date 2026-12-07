@@ -382,7 +382,14 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         assign lane_amo.amo_op       = execute_if.data.op_args.lsu.amo_op;
         // amo_unsigned distinguishes signed/unsigned AMOMIN/MAX variants
         // (decoder collapses MINU/MAXU into MIN/MAX + this bit).
+    `ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
+        // Without an atomic it marks a fragment load (mem_attr_is_mtx), on
+        // its local lanes only: only local memory has a matrix port.
+        assign lane_amo.amo_unsigned = execute_if.data.op_args.lsu.amo_unsigned
+                                    && (execute_if.data.op_args.lsu.amo_valid || mem_req_attr_struct[i].is_addr_local);
+    `else
         assign lane_amo.amo_unsigned = execute_if.data.op_args.lsu.amo_unsigned;
+    `endif
     `ifdef VX_CFG_EXT_ZACAS_ENABLE
         // Compare-and-swap comparand. The decoder routes rd into the third
         // operand slot for it; every other atomic leaves the slot unread.
@@ -406,7 +413,17 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `else
         // EXT_A disabled: tie the AMO sideband to zero so the bits don't
         // propagate as 'x under --x-assign unique.
+    `ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
+        // but for a fragment load's mark on its local lanes (mem_attr_is_mtx)
+        amo_req_t lane_amo;
+        always @(*) begin
+            lane_amo = '0;
+            lane_amo.amo_unsigned = execute_if.data.op_args.lsu.amo_unsigned && mem_req_attr_struct[i].is_addr_local;
+        end
+        assign mem_req_attr_struct[i].amo = lane_amo;
+    `else
         assign mem_req_attr_struct[i].amo = '0;
+    `endif
     `endif
         assign mem_req_attr[i] = mem_req_attr_struct[i];
     end

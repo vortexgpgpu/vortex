@@ -184,7 +184,11 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     } else {
       uop_instr->set_src_reg(1, (macro_instr.get_src_reg(1).idx + u.reg_off) & 0x1f, RegType::Float);
     }
-    uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, int32_t((args.offset & ~int32_t(frag::kLdmMask)) | u.col)});
+    IntrLsuArgs uop_args{/*LW*/ 2, /*stride*/ 0, int32_t((args.offset & ~int32_t(frag::kLdmMask)) | u.col)};
+#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
+    uop_args.ldm_uop = is_load;
+#endif
+    uop_instr->set_args(uop_args);
     // every uop but the last continues the sequence unlocked, so several
     // warps' fragment accesses interleave at issue as their scalar loads would
     bool last = (uop_index + 1 == uop_count(macro_instr));
@@ -1002,6 +1006,10 @@ void LsuUnit::send_req(uint32_t b, const LsuReq &req) {
     part.byteen.at(i) = req.byteen.at(i);
     part.amo_cmp.at(i) = req.amo_cmp.at(i);
   }
+#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
+  // only local memory has a matrix port
+  dc_req.flags.matrix = 0;
+#endif
   if (dc_req.mask.any()) {
     dc_req_out[b].send(dc_req);
     DT(4, this->name() << " dc-req: " << dc_req);
@@ -1319,6 +1327,11 @@ void LsuUnit::process_request_step(uint32_t b) {
 		if (is_amo) {
 			lsu_req.flags.amo_unsigned = amo_is_unsigned(*amo_tag);
 		}
+#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
+		if (!is_amo && !is_write) {
+			lsu_req.flags.matrix = std::get<IntrLsuArgs>(trace->instr_ptr->get_args()).ldm_uop;
+		}
+#endif
 		uint32_t t0 = state.addr_list.size() - state.remain_addrs;
 		uint32_t beat_n = std::min<uint32_t>(beat_lanes, state.remain_addrs);
 		std::vector<mem_addr_size_t> lane_entries(VX_CFG_NUM_LSU_LANES);

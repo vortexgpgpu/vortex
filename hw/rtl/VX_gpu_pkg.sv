@@ -368,6 +368,20 @@ package VX_gpu_pkg;
         return fence_op_t'(attr.amo.amo_op);
     endfunction
 
+    // A fragment load's local lane, for local memory's matrix port: it never
+    // carries an atomic, so its mark rides in the atomic's signedness bit,
+    // with amo_valid clear.
+    function automatic logic mem_attr_is_mtx(input mem_bus_attr_t attr);
+        return attr.amo.amo_unsigned && ~attr.amo.amo_valid;
+    endfunction
+
+    function automatic mem_bus_attr_t mem_mtx_attr();
+        mem_bus_attr_t attr;
+        attr = '0;
+        attr.amo.amo_unsigned = 1'b1;
+        return attr;
+    endfunction
+
     // Cache bank-select hash: XORed into the raw bank bits, a function of the
     // line address above them, so XORing it again restores the raw bits. IPOLY
     // for 16 and 32 banks (Rau, ISCA 1991: conflict-free for power-of-two
@@ -2139,6 +2153,12 @@ package VX_gpu_pkg;
     localparam LSU_QUEUE_OUT_SIZE   = `MAX(`VX_CFG_LSU_PENDING_SIZE, `VX_CFG_LSU_LINE_SIZE / LSU_WORD_SIZE);
     localparam LMEM_TAG_WIDTH_BASE  = LSU_TAG_WIDTH + `CLOG2(`VX_CFG_NUM_LSU_BLOCKS);
     localparam LMEM_TAG_WIDTH       = LMEM_TAG_WIDTH_BASE;
+
+    // A block's local-memory request. With the matrix port it is a pair of
+    // LSU packets: lanes and tag of the first in the low half, of the second
+    // in the high half (VX_lmem_pair).
+    localparam LMEM_REQ_LANES       = (`VX_CFG_LMEM_MATRIX_PORT_ENABLED + 1) * `VX_CFG_NUM_LSU_LANES;
+    localparam LMEM_REQ_TAG_WIDTH   = (`VX_CFG_LMEM_MATRIX_PORT_ENABLED + 1) * LSU_TAG_WIDTH;
 
     // Width of the tag carried over VX_lsu_sched_if: lsu_header + op_type
     // + per-lane align + packet allocator addr + fence flag (matches the

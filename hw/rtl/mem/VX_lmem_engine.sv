@@ -49,6 +49,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     parameter ATTR_WIDTH      = 1,
     parameter NUM_BLOCKS      = 1,
     parameter RSP_QUEUE_SIZE  = 8,
+    // drive pass_last (a second engine shares the banks; see VX_lmem_unit)
+    parameter LAST_OUT        = 0,
 
     parameter WORD_WIDTH      = WORD_SIZE * 8,
     parameter BLOCK_WIDTH     = `UP(`CLOG2(NUM_BLOCKS)),
@@ -79,8 +81,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
 
     // the banks are free for a pass this cycle
     input wire                                       pass_en,
-    // an atomic pass went out
+    // an atomic pass went out; a request's last pass went out
     output wire                                      pass_amo,
+    output wire                                      pass_last,
 
     // bank requests, registered
     output wire [NUM_BANKS-1:0]                      bank_valid,
@@ -279,7 +282,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
 
     assign busy = s0_valid || s1_valid;
     assign holds_write = (num_writes != '0);
-    assign pass_amo = pass_fire && s1_amo;
+    assign pass_amo  = pass_fire && s1_amo;
+    assign pass_last = (LAST_OUT != 0) && s1_release;
 
     // bank registers: each bank takes its first lane's row and payload
 

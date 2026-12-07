@@ -423,6 +423,9 @@ struct IntrLsuArgs {
 #ifdef LSU_WIDE_ENABLE
   uint8_t wide = 0; // a wide load's words per thread (2, 4); width is the slot's (LW, LD)
 #endif
+#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
+  bool ldm_uop = false; // a vx_ldm fragment-load uop: local memory serves it on its matrix port
+#endif
 };
 
 inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {
@@ -539,6 +542,10 @@ struct MemFlags {
       // A TCU gather row read (LocalMem::gather_read): the request carries
       // its 16-byte segment addresses, the response their data.
       uint32_t gather : 1;
+#endif
+#ifdef VX_CFG_LMEM_MATRIX_PORT_ENABLE
+      // a fragment load's local packet, for local memory's matrix port
+      uint32_t matrix : 1;
 #endif
     };
   };

@@ -352,3 +352,15 @@ tests:
   # several times the size, and a hosted CI runner cannot build it in a job.
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_EXT_LDST_MATRIX_ENABLE
   touches: [hw/rtl/tcu, hw/rtl/core/VX_uop_packld.sv, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, hw/rtl/VX_gpu_pkg.sv, sw/kernel/include/vx_tensor.h, sw/kernel/include/vx_intrinsics.h]
+# Local memory's matrix port: a fragment load's two 16-lane packets of a
+# 32-thread warp go through the banks as one request of 32 lanes, whose 4-byte
+# words fill a 128-byte bank row (16 banks of the 64-bit ISA's 8-byte words);
+# two LSU blocks share the banks with the plain stores that fill the tiles.
+- id: model_parity-sgemm2-ldm-mtx-port
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm2_tcu
+  args: -m 128 -n 128 -k 64
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_LANES=16 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_LMEM_MATRIX_PORT_ENABLE
+  touches: [hw/rtl/mem/VX_lmem_pair.sv, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_engine.sv, hw/rtl/core/VX_lsu_mem_path.sv, hw/rtl/core/VX_lsu_block.sv, hw/rtl/core/VX_uop_packld.sv, sim/simx/mem/local_mem.cpp, sim/simx/lsu_unit.cpp, hw/rtl/VX_gpu_pkg.sv]

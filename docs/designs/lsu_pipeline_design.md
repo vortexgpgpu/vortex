@@ -349,6 +349,52 @@ The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows on the first port: a DMA request seen in one cycle stops the
 passes and gets the banks the next.
 
+**Matrix port** (`VX_CFG_LMEM_MATRIX_PORT_ENABLE`, needs
+`VX_CFG_EXT_LDST_MATRIX_ENABLE`). A fragment load's uops are plain 4-byte
+loads, so a 16-lane packet fills half of a 128-byte bank row, while the
+A100's matrix load fills a whole row per pass. With the port, two packets go
+through the banks together:
+
+```
+ LSU block k                                          VX_lmem_unit
+ switch local out ─▶ [1] VX_lmem_pair ─▶ lmem_if[k] ─▶ [2] block arbiter ─┬▶ [3] engine A (N lanes) ─┐
+   (N lanes)          hold one packet    (2N lanes,    (one take a cycle)  └▶ [4] engine M (2N lanes,┤
+                                          two tags)                              read-only)          │
+                                                        [5] order queue: only the oldest request's   │
+                                                            engine passes ───────────────────────────┤
+                                                                                       banks ◀───────┘
+ lmem_if[k] rsp ◀── [7] response register ◀── hold ◀── [6] engine M's 2N-lane response
+```
+
+1. [`VX_lmem_pair`](../../hw/rtl/mem/VX_lmem_pair.sv), behind the switch
+   (and the copy-fill mux): a packet whose local lanes carry the fragment
+   mark (`mem_attr_is_mtx`: `amo_unsigned` with no atomic, set by
+   `VX_decode` on a `vx_ldm`, so on each of its uops, and kept on local
+   lanes only by `VX_lsu_block`) is held; the next cycle it goes out with the packet then
+   at the input, if that one is marked too, as one request of twice the lanes
+   and two tags, or alone. The choice holds until local memory takes it; any
+   other request passes through combinationally while nothing is held. The
+   held packet counts in `local_empty`, so a barrier waits for it.
+2. The block arbiter takes one request a cycle, for the engine of its kind.
+3. Engine A serves every other request, as before.
+4. Engine M is a second `VX_lmem_engine` of twice the lanes, read only: a
+   pair's 32 words of 4 bytes take one pass when they need no more than one
+   word per bank, as a matrix load's rows do.
+5. The banks are single-ported, so a queue of the engines of the requests
+   taken and not yet retired lets only the oldest one's engine issue passes:
+   the banks see the requests in the order taken, as with one engine.
+6. A pair's response goes to its block a packet at a time: its first packet
+   with lanes to the block's response register, its second to a hold beside
+   it, which the register takes the next time it is free, before either
+   engine's next response. Each engine keeps its own response slots.
+
+Every other request keeps its path and timing: the pair stage passes it
+through, and engine A, its response queue and its slots are unchanged. SimX
+models the stage and the engine in `LocalMem` (`mtx_arbitrate`,
+`mtx_issue_pass`). Measured on the A100-matched sgemm twins (SimX, sgemm2_tcu
+fragment loads): −27 to −29% cycles on one SM, −23 to −24% on 16; the SIMT
+sgemm (`sgemm_simtq`) is cycle-identical.
+
 ### 5.3 Global path
 
 | stage | role |
@@ -428,6 +474,7 @@ pool does.
 | `VX_CFG_LSU_QUEUE_IN_SIZE` | §4.3 | staging depth |
 | `VX_CFG_LSU_PENDING_SIZE` | §4.3 | outstanding-pool depth |
 | `VX_CFG_LSU_PENDING_LIMIT` | §4.3 | bound on the outstanding pool |
+| `VX_CFG_LMEM_MATRIX_PORT_ENABLE` | false | §5.2 matrix port (`[lmem]`) |
 
 `NUM_THREADS` must be a power of two for the stack interleave, the stack
 window top must be a multiple of `NUM_THREADS` stacks, and a stack access
