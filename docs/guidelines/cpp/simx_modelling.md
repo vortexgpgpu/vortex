@@ -63,10 +63,8 @@ Check: review; `model_parity`.
 A counter SimX reports counts the same event as the RTL counter of the same name.
 
 Why: `model_parity` counter checks would otherwise compare different things.
-Check: review.
 
 ### C-SIM-8 · SHOULD · One datapath for the timed and the functional modes
 The timed and the functional (emulation) modes share one implementation of what an instruction or a unit computes. Specialise only the framework or library layer per mode, never the model's datapath.
 
 Why: two datapaths drift, and the functional mode stops being the reference the timed mode is checked against.
-Check: review.

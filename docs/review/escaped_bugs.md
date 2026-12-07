@@ -1,6 +1,6 @@
 # Escaped bugs
 
-A bug found after the change that introduced it merged. One line each, newest first. Policy [§8](code-review-policy.md#8-feedback) explains how this log feeds the rules.
+A bug found after the change that introduced it merged. One line each, newest first. [maintaining_the_policy.md §3](maintaining_the_policy.md#3-feedback) explains how this log feeds the rules.
 
 - **introduced:** the commit or PR that introduced the bug.
 - **found by:** a CI gate, a test, a user report or a later review.

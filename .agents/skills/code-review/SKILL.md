@@ -10,13 +10,16 @@ This skill is how to apply it.
 
 ## 1. Load the rules
 
-Read these in full before reading the diff. They are not auto-loaded.
+They are not auto-loaded. Read, before the diff:
 
-- `AGENTS.md`
-- `docs/guidelines/principles.md` and `docs/guidelines/hard_rules.md`
-- the `docs/guidelines/` modules for the areas the diff touches (`shared/` always)
-- `docs/bug_fixes.md`
-- `docs/review/code-review-policy.md`
+- `docs/guidelines/principles.md` and `docs/guidelines/hard_rules.md`;
+- `shared/` (except `design_docs.md`), and the `verilog/` or `cpp/` modules for
+  the areas the diff touches;
+- `docs/review/code-review-policy.md`.
+
+Open on demand: `docs/bug_fixes.md` §1–5 for a bug fix, §6 when a gate is red;
+`shared/design_docs.md` when `docs/designs/` or `CHANGELOG.md` changes, or a
+change needs a changelog entry.
 
 For RTL hunks also follow the `rtl-review` skill; for `sim/simx/` hunks, the
 `simx-review` skill.
@@ -50,6 +53,7 @@ For each hunk ask:
 - Can it move cycles? Then where is the SimX side, and which `model_parity`
   case shows it?
 - Does it fix a root cause, or move a symptom (`docs/bug_fixes.md` §2)?
+- Does a user see it? Then where is its `CHANGELOG.md` entry (X-DOC-6)?
 
 Layout is not reviewed by hand: the CI `style` job (`ci/check_rtl_style.py`,
 `ci/check_cpp_format.sh`) reports it on the added lines. Report a style rule
@@ -58,28 +62,17 @@ only where no tool checks it.
 For a range or a branch, also review the final state of every file that
 several commits touched: the end state matters more than each step.
 
-For each finding, investigate the better alternative before writing it down
-(policy §1). Look first for what the code already has: a mechanism that does
-the job, an extension point ([pipeline_isolation.md](../../../docs/guidelines/verilog/pipeline_isolation.md#extension-points)), or the same
-fix at the layer that owns the bug. Size the alternative: what it reuses, what
-it costs in logic, cycles and depth, and what risk it removes. If no better
-alternative exists, say so and rate the finding at most 2, unless it is a
-correctness bug or a hard rule (§4).
+For each finding, investigate the better alternative first (policy §1): what
+the code already has, an extension point, or the same fix at the owning layer.
 
 A large or cross-subsystem diff goes to a fresh reviewer that did not write
 it, with the diff and the rule documents; an R3 change always does.
 
 ## 4. Hard rules: always rated 5
 
-The MUST rules are listed in
-[docs/guidelines/hard_rules.md](../../../docs/guidelines/hard_rules.md), each
-linked to its module. A finding against one cites its ID and is rated 5. A
-SHOULD rule the author departed from with a stated reason is not a finding;
-question the reason only if it does not hold.
-
-Do not report style preferences, naming taste or anything the documents do not
-require. Every finding cites a rule ID, or the principle it rests on when no
-rule covers the case.
+A finding against a rule in [hard_rules.md](../../../docs/guidelines/hard_rules.md)
+cites its ID and is rated 5. Do not report taste: every finding cites a rule ID,
+or the principle it rests on when no rule covers the case.
 
 ## 5. Report
 
@@ -97,13 +90,11 @@ Why better: <logic cost, cycles, depth, isolation or risk, against the change>
   followed by the rule ID it breaks (or `P<n>` for a principle), the
   confidence and the evidence type (`static-proof`, `reasoned-risk` or
   `missing-test`). Order the findings by rating, highest first.
-- "No better alternative found" is a valid `Alternative:` line, and it caps
-  the rating at 2 (correctness bugs, broken contracts and MUST rules excepted).
-- A SHOULD rule the author departed from with a stated reason is not a
-  finding unless the reason does not hold.
+- "No better alternative found" is a valid `Alternative:` line (policy §1 caps
+  such a finding at 2).
 - If the review finds a bug that a rule or check should have caught and did
   not, say so in one line: it goes to `docs/review/escaped_bugs.md` if the
-  change has already merged (policy §8).
+  change has already merged.
 - Verify every finding against the code at the head of the range before
   reporting it. If it no longer holds there, drop it or say it was fixed later.
 - State what you did not review and what evidence you could not see. A test you

@@ -30,7 +30,6 @@ Check: `ci/check_sw_sim_boundary.sh` (CI `boundaries` job). It scans `sim/` sour
 | Generated build configuration | `build/sw/VX_types.h` (also shared) |
 
 Why: one shared home keeps X-LAY-1 possible without duplicating definitions.
-Check: review.
 
 ### X-LAY-3 · MUST · Installed headers stay self-contained
 The installed include directories (`sw/kernel/include/` and `sw/runtime/include/`) do not pull anything, directly or transitively, from `sw/common/`, `hw/*` or `sim/*`: only the standard library, the generated `VX_types.h` and sibling Vortex public headers. The `sw/common` headers that `Makefile.in` installs (`SW_COMMON_PUBLIC`) are part of the installed surface.
@@ -42,4 +41,3 @@ Check: `ci/check_sw_sim_boundary.sh`; the `installed-api` detector.
 Verilog interfaces are illegal in `RTL_PKGS`. If an interface is not being discovered, fix the include path or the file naming.
 
 Why: packages and interfaces elaborate differently; an interface in `RTL_PKGS` breaks some flows silently.
-Check: review.

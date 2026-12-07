@@ -12,7 +12,6 @@ Check: review; the `config-knobs` detector of the change-impact classifier; `ci/
 A condition several units test (for example "any wide or matrix load/store extension is built") is derived once in `VX_define.vh` (RTL) or the matching C++ header from the user-facing knobs, with a feature-neutral name when the users are not one feature, and every unit tests the derived flag.
 
 Why: one derivation keeps the units consistent and the knob list small.
-Check: review.
 
 ### X-CFG-3 · SHOULD · `ifdef` layout
 Preserve the indentation of the nested code and shift the preprocessor directive left by one level. In the `` `else `` branch, mark the inputs it leaves unused (`` `UNUSED_VAR `` in RTL, `__unused` in C++).
@@ -46,7 +45,6 @@ if (has_type) {
 ```
 
 Why: the nesting stays readable with the directives in place.
-Check: review.
 
 ### X-CFG-4 · MUST · Knob-off identity
 An extension behind a `VX_CFG_*` knob, or a parameter that defaults off, leaves the design identical when it is off: the same Beacon logic depth, LUTs and flip-flops for every gate entry that builds the affected units, and the same instructions and cycles in `perf_gate` and `model_parity`.

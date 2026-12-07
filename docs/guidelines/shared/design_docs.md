@@ -15,13 +15,11 @@ Existing docs adopt X-DOC-3 when they are next substantially edited, and X-DOC-4
 - Create a new doc only if none fits and the change adds a new hardware unit (its own `VX_CFG_EXT_*` knob), an ISA extension no unit executes, a software layer, or a class of features. Link it from its hub doc.
 
 Why: one topic, one doc. Two docs on one topic drift apart.
-Check: review.
 
 ### X-DOC-2 · MUST · Update the doc with the design
 A change that affects a component's design updates every doc that describes it, not only the component's own, in the same pull request. Measured numbers (cycles, area, Fmax) are not maintained: the doc names the gate entry, or quotes a dated snapshot.
 
 Why: a wrong doc costs more than a missing one, because readers trust it.
-Check: review.
 
 ### X-DOC-3 · SHOULD · Skeleton
 **Header:** title; a Scope paragraph (what it is, the source paths it covers, links to the hub and sibling docs); the architecture figure (X-DOC-4).
@@ -55,7 +53,6 @@ A feature-class doc gives each feature the same four parts as an optimization in
 A small doc may merge sections. A section with nothing to say holds one line.
 
 Why: every reader asks these six questions; a fixed place shows a missing answer.
-Check: review.
 
 ### X-DOC-4 · MUST · Figures
 Each design doc has:
@@ -69,7 +66,6 @@ Each design doc has:
 Figures are SVG text files in `docs/assets/img/<component>_<topic>.svg`, in the existing style. A PNG only if a tool generates it, with the tool's source committed next to it. A text-only flowchart does not replace a figure.
 
 Why: the numbered diagram lets the reader follow the picture and the text side by side.
-Check: review.
 
 ### X-DOC-5 · SHOULD · Writing
 - Describe the design, not the code: module and function names are pointers, not explanations. Link to files, not line numbers.
@@ -80,7 +76,14 @@ Check: review.
 - Give each fact one home; link to it elsewhere.
 
 Why: a reader must understand the component without reading the code.
-Check: review.
+
+### X-DOC-6 · MUST · A user-visible change adds a CHANGELOG entry
+- A new, changed or removed feature, `VX_CFG_*` knob, API or CI gate, or a fix a user can hit, adds one entry under `## [Unreleased]` in `CHANGELOG.md`, in the same pull request.
+- An entry is at most 3 lines of 130 columns: what changed, its knob or API, and a *Why:* with the measured gain. Detail goes in the design doc it links.
+- A removed or renamed knob or API says what replaces it.
+
+Why: the changelog is how users learn what moved between releases.
+Check: review; the PR template.
 
 ## Review
 
