@@ -151,6 +151,27 @@ tests:
   configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_ALU_LANES=8 -DVX_CFG_NUM_FPU_LANES=8 -DVX_CFG_NUM_LSU_LANES=8
   shape:
     threads: 16
+# Warp votes on a warp wider than the ALU: the threads reach the ALU in two
+# packets that disagree, and every lane gets the warp's result.
+- id: vote-alu8
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: vote
+  configs: -DVX_CFG_NUM_ALU_LANES=8
+  shape:
+    threads: 16
+# The same in four packets: the middle ones are neither first nor last.
+- id: vote-alu4
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: vote
+  configs: -DVX_CFG_NUM_ALU_LANES=4
+  shape:
+    threads: 16
 # Matrix fragment loads and stores (vx_ldm, vx_stm): every shape of the
 # geometry, local and global memory, row strides that are not powers of two,
 # zero/positive/negative offsets, aligned and unaligned register bases.

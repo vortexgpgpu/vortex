@@ -25,16 +25,17 @@
 
 using namespace vortex;
 
-AluUnit::AluUnit(const SimContext& ctx, const char* name, Core* core)
-	// The output channel also counts results still in flight: it covers the
-	// deepest path plus the result waiting for the commit side, so the
-	// multiplier keeps one result per cycle.
-	// No buffer between the dispatch queue and the unit (!kGather): the input
-	// holds only the queue's head.
-	: FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kGather ? 2 : 1, kMulDivLatency + (kGather ? 1 : 0) + 2)
-	, branch_ctl_out(this)
-	, ReleaseOut(this)
-{}
+AluUnit::AluUnit(const SimContext &ctx, const char *name, Core *core)
+    // The output channel also counts results still in flight: it covers the
+    // deepest path plus the result waiting for the commit side, so the
+    // multiplier keeps one result per cycle.
+    // No buffer between the dispatch queue and the unit (!kGather): the input
+    // holds only the queue's head.
+    // A multi-packet vote's held packets add up to kVotePackets results.
+    : FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kGather ? 2 : 1,
+                                               kMulDivLatency + (kGather ? 1 : 0) + 2 + ((kVotePackets > 1) ? kVotePackets : 0))
+    , branch_ctl_out(this)
+    , ReleaseOut(this) {}
 
 // Cycles from this unit's execute to its output, beyond the commit-queue hop.
 // Execute stands for the integer ALU's registered result (the branch_ctl
@@ -260,29 +261,54 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 		}
 		DT(3, this->name() << " execute: op=" << alu_type << ", " << *trace);
 	} else if (std::get_if<VoteType>(&trace->op_type)) {
-		auto vote_type = std::get<VoteType>(trace->op_type);
-		bool has_vote_true = false;
-		bool has_vote_false = false;
-		Word ballot = 0;
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			if (!tmask.test(t)) continue;
-			auto is_pred = rs1_data[t].i & 0x1;
-			if (is_pred) {
-				has_vote_true = true;
-				ballot |= (Word(1) << t);
-			} else {
-				has_vote_false = true;
-			}
-		}
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			switch (vote_type) {
-			case VoteType::ALL: rd_data[t].i = !has_vote_false; break;
-			case VoteType::ANY: rd_data[t].i = has_vote_true; break;
-			case VoteType::UNI: rd_data[t].i = !has_vote_true || !has_vote_false; break;
-			case VoteType::BAL: rd_data[t].i = ballot; break;
-			default: std::abort();
-			}
-		}
+    // A vote reduces over the warp: a packet of a multi-packet vote adds
+    // to the earlier packets' votes, and a lane's ballot bit is its thread
+    // index (bits past XLEN drop out).
+    auto vote_type = std::get<VoteType>(trace->op_type);
+    auto &vc = vote_.at(b);
+    bool multi = (kVotePackets > 1) && !(trace->sop && trace->eop);
+    bool has_vote_true = multi && vc.any_true;
+    bool has_vote_false = multi && vc.any_false;
+    Word ballot = multi ? vc.ballot : 0;
+    for (uint32_t t = thread_start; t < num_threads; ++t) {
+      if (!tmask.test(t))
+        continue;
+      auto is_pred = rs1_data[t].i & 0x1;
+      if (is_pred) {
+        has_vote_true = true;
+        if (t < VX_CFG_XLEN) {
+          ballot |= (Word(1) << t);
+        }
+      } else {
+        has_vote_false = true;
+      }
+    }
+    Word result;
+    switch (vote_type) {
+    case VoteType::ALL:
+      result = !has_vote_false;
+      break;
+    case VoteType::ANY:
+      result = has_vote_true;
+      break;
+    case VoteType::UNI:
+      result = !has_vote_true || !has_vote_false;
+      break;
+    case VoteType::BAL:
+      result = ballot;
+      break;
+    default:
+      std::abort();
+    }
+    if (multi) {
+      vc.any_true = !trace->eop && has_vote_true;
+      vc.any_false = !trace->eop && has_vote_false;
+      vc.ballot = trace->eop ? 0 : ballot;
+      vc.result = result;
+    }
+    for (uint32_t t = thread_start; t < num_threads; ++t) {
+      rd_data[t].i = result;
+    }
 	} else if (std::get_if<ShflType>(&trace->op_type)) {
 		// The permute network spans one SIMD group, not the warp: a warp wider than
 		// the datapath executes as NUM_THREADS/NUM_ALU_LANES back-to-back groups,
@@ -628,6 +654,9 @@ void AluUnit::on_reset() {
   }
   out_free_.fill(0);
   chk_mis_.fill(false);
+  for (auto &vc : vote_) {
+    vc = VoteCollector{};
+  }
 }
 
 uint32_t AluUnit::output_wait(uint32_t b, uint64_t ready) {
@@ -658,6 +687,42 @@ uint32_t AluUnit::output_wait(uint32_t b, uint64_t ready) {
 
 bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
   auto& output = Outputs.at(b);
+  if constexpr (kVotePackets > 1) {
+    auto &vc = vote_.at(b);
+    uint64_t now = SimPlatform::instance().cycles();
+    if (now < vc.busy_until) {
+      return false;
+    }
+    if (std::get_if<VoteType>(&trace->op_type) && !(trace->sop && trace->eop)) {
+      // The last packet needs the output's room for the whole vote.
+      if (trace->eop && (output.size() + vc.held.size() + 1 > output.capacity())) {
+        return false;
+      }
+      this->execute(b, trace);
+      vc.held.push_back(trace);
+      if (trace->eop) {
+        // The held packets leave in order, one per cycle from the next, each
+        // with the warp's result in every lane.
+        Word result = vc.result;
+        uint32_t base = this->latency_of(trace) + (kGather ? 1 : 0);
+        for (uint32_t i = 0; i < vc.held.size(); ++i) {
+          auto held = vc.held[i];
+          for (auto &d : held->dst_data) {
+            d.i = result;
+          }
+          uint32_t latency = base + 1 + i;
+          this->output_wait(b, now + latency);
+          output.send(held, latency);
+        }
+        vc.busy_until = now + vc.held.size() + 1;
+        vc.held.clear();
+        if (!kGather) {
+          ReleaseOut.send(trace, 0);
+        }
+      }
+      return true;
+    }
+  }
   if (output.full()) {
     return false;
   }

@@ -22,6 +22,10 @@ public:
   // Cycles the multiply/divide pipeline adds over the integer result stage.
   static constexpr uint32_t kMulDivLatency = 3;
 
+  // Packets a warp's instruction reaches a block in: a vote spanning several
+  // is held until its last packet completes the warp's result.
+  static constexpr uint32_t kVotePackets = VX_CFG_NUM_THREADS / VX_CFG_NUM_ALU_LANES;
+
   // Partial bandwidth: a lane-gather stage registers the results once more.
   static constexpr bool kGather = (VX_CFG_NUM_ALU_BLOCKS != VX_CFG_ISSUE_WIDTH)
                                || (VX_CFG_NUM_ALU_LANES != VX_CFG_SIMD_WIDTH);
@@ -67,6 +71,20 @@ private:
   // earlier packet of the instruction; its packets reach the block back to
   // back, and the last one resolves the check.
   std::array<bool, VX_CFG_NUM_ALU_BLOCKS> chk_mis_{};
+
+  // Per block: a vote spanning several packets (back to back on the block).
+  // The earlier packets' votes accumulate and the packets are held; the last
+  // packet completes the result, and the held packets then leave one per
+  // cycle while the block takes no input (until busy_until).
+  struct VoteCollector {
+    bool any_true = false;
+    bool any_false = false;
+    Word ballot = 0;
+    Word result = 0; // the warp's result, set by the last packet
+    std::vector<instr_trace_t *> held;
+    uint64_t busy_until = 0;
+  };
+  std::array<VoteCollector, VX_CFG_NUM_ALU_BLOCKS> vote_;
 };
 
 }
