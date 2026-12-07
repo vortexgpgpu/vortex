@@ -594,8 +594,8 @@ BVH unit has; slot occupancy, restarts and front-end steps stay in SimX
 | File | Models |
 |---|---|
 | `rtu_unit.cpp` | the front end: uop generation, handles, the WAIT protocol against a one-record-per-warp window |
-| `rtu_core.cpp` | staging, slots and the reservation rule, lazy eviction, fill, held and delivered records, slot-major selection, all four candidate types, RTCache traffic |
-| `rtu_walker.cpp`, `rtu_isect.cpp`, `rtu_classifier.cpp` | the walk as demand-fetch replay (each miss is the hardware's next node fetch), box/triangle math shared with the host reference, the hit-policy classifier |
+| `rtu_core.cpp` | staging, slots and the reservation rule, lazy eviction, fill, held and delivered records, the commit engine and finalise walk ahead of each record, slot-major selection, all four candidate types, RTCache traffic |
+| `rtu_walker.cpp`, `rtu_isect.cpp`, `rtu_classifier.cpp` | the walk as demand-fetch replay (each miss is the hardware's next node fetch), the front-end passes and PE waits of each step as the ④ scheduler's FSM takes them, box/triangle math shared with the host reference, the hit-policy classifier |
 | `rtu_memory.cpp` | node fetch: one MSHR entry and one load per fetch, no merging |
 
 SimX keeps a ray's fetched lines where the RTL refetches per structure access,
