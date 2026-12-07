@@ -16,8 +16,7 @@
 // Record writer and release window of the geometry front end.
 //
 // Each record the setup keeps gets the next primitive index (pid). Its
-// rast_prim_t words the fragment stage reads (GFX_FS_PRIM_READ_MASK; every
-// word with FULL_RECORD) and, when the pass has a varying buffer, its whole
+// rast_prim_t words the fragment stage reads (GFX_FS_PRIM_READ_MASK) and, when the pass has a varying buffer, its whole
 // rast_vary_t are packed into line writes, one line per cycle, each carrying
 // its byte enables, into a STORE_QUEUE-deep queue. Every write asks for an
 // acknowledgement from where it is performed (the L2, or memory without one).
@@ -60,7 +59,6 @@ module VX_raster_geom_writer import VX_gpu_pkg::*; #(
     input  wire [ADDR_WIDTH-1:0]    meta_addr,      // the pass's counters: P, and word 3 the stipple run
     input  wire                     stipple_strip,  // write the stipple run for the next pass
     input  wire [31:0]              stipple_run,
-    input  wire                     full_record,    // debug: every rast_prim_t word
     input  wire                     producer_done,  // no more records this pass
     output wire                     pass_done,      // every record taken, every write acknowledged
 
@@ -171,7 +169,7 @@ module VX_raster_geom_writer import VX_gpu_pkg::*; #(
                 logic [IDX_W-1:0] k;
                 k = {pk_line, LW_BITS'(p)} - IDX_W'(p_off);
                 if ({pk_line, LW_BITS'(p)} >= IDX_W'(p_off) && k < IDX_W'(PRIM_WORDS)
-                 && (full_record || READ_MASK[k[5:0]])) begin
+                 && READ_MASK[k[5:0]]) begin
                     ln_data[p*32 +: 32] = pk_prim[k[5:0]];
                     ln_byteen[p*4 +: 4] = 4'hf;
                 end

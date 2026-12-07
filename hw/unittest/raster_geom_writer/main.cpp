@@ -21,7 +21,7 @@
 //    pass makes to that line has been performed (the release rule);
 //  - order and content: records come out in order, pid 0, 1, ..., with their
 //    head and bbox; at the end memory holds exactly the read-set words of every
-//    rast_prim_t (all words with full_record), every rast_vary_t word, and the
+//    rast_prim_t, every rast_vary_t word, and the
 //    pass's counters; no other byte is written.
 // Known-bad controls, which must fail the coherence check: a build with
 // RELEASE_AHEAD below a line's span (make CONTROL=1), and a memory that
@@ -66,10 +66,10 @@ struct Write {
 };
 
 // The words a record's write covers: (byte address, value).
-void record_words(const Rec &r, uint32_t pid, uint64_t pa, uint64_t va, bool full,
+void record_words(const Rec &r, uint32_t pid, uint64_t pa, uint64_t va,
                   std::vector<std::pair<uint64_t, uint32_t>> &out) {
   for (int k = 0; k < PRIM_WORDS; ++k) {
-    if (full || ((READ_MASK >> k) & 1)) {
+    if ((READ_MASK >> k) & 1) {
       out.push_back({pa + (uint64_t)pid * PRIM_WORDS * 4 + 4 * k, r.prim[k]});
     }
   }
@@ -116,7 +116,6 @@ int main(int argc, char **argv) {
   uint64_t errors = 0, coherence_violations = 0, total_records = 0, total_writes = 0, cycles = 0;
   for (int pass = 0; pass < passes; ++pass) {
     const int N = 1 + (int)rnd(pass % 4 == 0 ? 3 : 60);
-    const bool full = rnd(5) == 0;
     const uint64_t pa = 0x100000 + 4 * rnd(4096);
     const uint64_t va = rnd(4) == 0 ? 0 : 0x400000 + 4 * rnd(4096);
     const uint64_t ma = 0x800000 + 4 * rnd(64);
@@ -138,7 +137,7 @@ int main(int argc, char **argv) {
     std::map<uint64_t, uint32_t> expect;
     for (int i = 0; i < N; ++i) {
       std::vector<std::pair<uint64_t, uint32_t>> ws;
-      record_words(recs[i], i, pa, va, full, ws);
+      record_words(recs[i], i, pa, va, ws);
       for (auto &w : ws) {
         line_writers[w.first / LINE].insert(i);
         rec_lines[i].insert(w.first / LINE);
@@ -155,7 +154,6 @@ int main(int argc, char **argv) {
     sim->meta_addr = (uint32_t)ma;
     sim->stipple_strip = stipple;
     sim->stipple_run = srun;
-    sim->full_record = full;
     sim->start = 1;
     sim->eval();
     ticks = sim.step(ticks, 2);

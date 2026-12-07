@@ -91,7 +91,6 @@ constexpr uint32_t kLineBuf = VX_CFG_GEOM_LINE_BUF;
 constexpr bool kSmallCull = VX_CFG_GEOM_SMALL_CULL != 0;
 constexpr uint32_t kOutFifo = VX_CFG_GEOM_OUT_FIFO;
 constexpr uint32_t kStoreQueue = VX_CFG_GEOM_STORE_QUEUE;
-constexpr bool kFullRecord = VX_CFG_GEOM_FULL_RECORD != 0;
 // Primitives in the engine: in prep's pipeline, between the sequencer and
 // setup, in setup's pipeline, waiting for the record writer.
 constexpr uint32_t kResultQueue = (kPrepLat + kPrepII - 1) / kPrepII + (kLatency + kII - 1) / kII + 4;
@@ -1014,8 +1013,8 @@ private:
     const uint32_t rec = uint32_t(wpend_.size());
     wpend_.push_back(0);
     // Only the words the fragment stage reads (the walk takes the head from
-    // here); the whole record under VX_CFG_GEOM_FULL_RECORD.
-    const uint64_t pmask = kFullRecord ? ~uint64_t(0) : uint64_t(GFX_FS_PRIM_READ_MASK);
+    // here).
+    const uint64_t pmask = uint64_t(GFX_FS_PRIM_READ_MASK);
     const size_t n0 = wbuf_.size();
     pack_writes(arg_.prim_addr + uint64_t(pid) * sizeof(rast_prim_t), &r.pr[s],
                 sizeof(rast_prim_t) / 4, pmask, rec, wbuf_);

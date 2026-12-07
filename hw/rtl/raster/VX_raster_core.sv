@@ -250,7 +250,6 @@ module VX_raster_core import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         .arg_addr (`VX_CFG_MEM_ADDR_WIDTH'(geom_arg)),
         .msaa        (raster_dcrs.msaa),
         .small_cull  (`VX_CFG_GEOM_SMALL_CULL != 0),
-        .full_record (`VX_CFG_GEOM_FULL_RECORD != 0),
         .sc_left  (16'(raster_dcrs.dst_xmin)),
         .sc_right (16'(raster_dcrs.dst_xmax)),
         .sc_top    (16'(raster_dcrs.dst_ymin)),

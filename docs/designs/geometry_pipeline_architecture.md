@@ -94,7 +94,7 @@ its words, once per pass. The SIMT-only scratch addresses are ignored.
 
 | structure | written | layout |
 |---|---|---|
-| `rast_prim_t[P]` at `prim_addr` | the fragment read set only (`GFX_FS_PRIM_READ_MASK`, 25 of 55 words); every word with `VX_CFG_GEOM_FULL_RECORD` | [rasterizer §2.3](rasterizer_architecture.md#23-primitive-record-rast_prim_t) |
+| `rast_prim_t[P]` at `prim_addr` | the fragment read set only (`GFX_FS_PRIM_READ_MASK`, 25 of 55 words) | [rasterizer §2.3](rasterizer_architecture.md#23-primitive-record-rast_prim_t) |
 | `rast_vary_t[P]` at `vary_addr` | every word (14) | [rasterizer §2.4](rasterizer_architecture.md#24-varying-record-rast_vary_t) |
 | meta at `meta_addr` | word 0: P, the pass's record count; word 3: the stipple run for the next pass (stippled strips) | `PIPE_META_WORDS` |
 
@@ -341,8 +341,7 @@ Gains marked "generator" come from `geom_setup_gen.py --stats` with the flags
   `rast_vary_t`. The head goes to ⑧ by wire, so the walk never reads it back.
 - **Gain:** 156 bytes per record instead of 276 (−43 %), at most 6 line
   writes; from the mask.
-- **Cost:** the other 30 words in memory are not written. Debug and model
-  parity set `VX_CFG_GEOM_FULL_RECORD`.
+- **Cost:** the other 30 words in memory are not written.
 
 ### 4.7 Small-primitive cull
 
@@ -528,7 +527,6 @@ the RTL takes 2–12) and the writer's line packing; neither bounds the rate.
 |---|---|---|
 | `VX_CFG_EXT_GEOM_ENABLE` | false | build the unit (requires RASTER) |
 | `VX_CFG_GEOM_SMALL_CULL` | 1 | small-primitive cull ([§3.6](#3-how-does-it-work)) |
-| `VX_CFG_GEOM_FULL_RECORD` | 0 | write whole `rast_prim_t` records (parity, debug) |
 | `VX_CFG_GEOM_LINE_BUF` | 8 | line-buffer entries |
 | `VX_CFG_GEOM_OUT_FIFO` | 4 | released-or-waiting records (≥ 3) |
 | `VX_CFG_GEOM_STORE_QUEUE` | 4 | queued line writes |

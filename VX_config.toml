@@ -749,8 +749,7 @@ VX_CFG_RASTER_EARLYZ_ENABLE   = "expr: $VX_CFG_EXT_RASTER_ENABLE and $VX_CFG_EXT
 # cull (a primitive whose rectangle holds at most 4 pixels is dropped when it
 # covers no sample of them -- exact, the walk would emit nothing for it);
 # records written and not yet walked (at least the release window, three); line
-# writes queued for the unit's L2 port; FULL_RECORD writes whole records (a
-# parity/debug mode) instead of the words the fragment stage reads.
+# writes queued for the unit's L2 port.
 
 # Derived: prep engine initiation interval in cycles; the generated prep engine asserts it (VX_raster_geom_prep), so change the generator instead.
 VX_CFG_GEOM_PREP_II           = 64
@@ -768,8 +767,6 @@ VX_CFG_GEOM_SMALL_CULL        = 1
 VX_CFG_GEOM_OUT_FIFO          = 4
 # Line writes queued for the unit's L2 port.
 VX_CFG_GEOM_STORE_QUEUE       = 4
-# Write whole records (a parity/debug mode) instead of only the words the fragment stage reads.
-VX_CFG_GEOM_FULL_RECORD       = 0
 
 [om]
 # Output-merger units per cluster.

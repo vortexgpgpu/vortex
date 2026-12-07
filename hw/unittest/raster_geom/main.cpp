@@ -258,7 +258,7 @@ int main(int argc, char **argv) {
       std::memcpy(ptr(A_VS + 32ull * r), p, 32);
     }
     std::memcpy(ptr(A_ARG), &arg, sizeof(arg));
-    const bool msaa = rnd(2), small_cull = rnd(4) != 0, full = rnd(5) == 0;
+    const bool msaa = rnd(2), small_cull = rnd(4) != 0;
     const uint32_t sl = 0, sr = rnd(3) ? arg.width : arg.width / 2, st = 0, sb = arg.height;
 
     // the reference: records in order, and the memory they write
@@ -317,7 +317,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < recs.size(); ++i) {
       const uint32_t *w = reinterpret_cast<const uint32_t *>(&recs[i].pr);
       for (int k = 0; k < (int)(sizeof(rast_prim_t) / 4); ++k) {
-        if (full || ((READ_MASK >> k) & 1)) {
+        if ((READ_MASK >> k) & 1) {
           const uint64_t a = A_PRIM + i * sizeof(rast_prim_t) + 4 * k;
           expect[a] = w[k];
           line_writers[a / LINE].insert(i);
@@ -342,7 +342,6 @@ int main(int argc, char **argv) {
     sim->arg_addr = (uint32_t)A_ARG;
     sim->msaa = msaa;
     sim->small_cull = small_cull;
-    sim->full_record = full;
     sim->sc_left = sl;
     sim->sc_right = sr;
     sim->sc_top = st;
