@@ -751,6 +751,7 @@ public:
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
       if constexpr (VX_CFG_FETCH_BLOCK > 1) {
         uint32_t used = ibuf_inflight_.at(w);
+        ibuf_room_rr_.at(w) = ibuf_room_r_.at(w);
         ibuf_room_r_.at(w) = (used >= VX_CFG_IBUF_SIZE) ? 0 : std::min<uint32_t>(VX_CFG_IBUF_SIZE - used, VX_CFG_FETCH_BLOCK - 1);
       }
     }
@@ -800,7 +801,11 @@ public:
     #else
       bool emit = true;
       bool progressed = false;
-      if (ibuf_room && try_stage(decode_latch, trace, 1)) {
+      // FETCH_BLOCK: decode's input is the icache response itself (its ready
+      // is decode's), so while decode holds a group, or its response for the
+      // cycle after an early end, the next response waits in the icache.
+      bool dec_held = (VX_CFG_FETCH_BLOCK > 1) && (fetch_blocks_.at(f).valid || fetch_blocks_.at(f).end);
+      if (!dec_held && ibuf_room && try_stage(decode_latch, trace, 1)) {
         uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
         std::memcpy(&trace->code, mem_rsp.data->data() + offset, sizeof(uint32_t));
         if constexpr (VX_CFG_FETCH_BLOCK > 1) {
@@ -948,7 +953,10 @@ public:
     if constexpr (VX_CFG_FETCH_BLOCK > 1) {
       auto &blk = fetch_blocks_.at(f);
       blk.wid = trace->wid;
-      blk.room = ibuf_room_r_.at(trace->wid);
+      // The RTL takes the room at the first word from the count registered
+      // the cycle before; its decode cycle is the icache response's, one
+      // before this tick (the response reaches decode through its latch).
+      blk.room = ibuf_room_rr_.at(trace->wid);
       blk.group = fetch_groups_.at(f).front();
       fetch_groups_.at(f).pop();
     }
@@ -1807,6 +1815,7 @@ private:
   // FETCH_BLOCK: [wid] the following words of a fetched group its buffer has
   // room for (from ibuf_inflight_, at most FETCH_BLOCK - 1), registered
   std::vector<uint32_t> ibuf_room_r_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
+  std::vector<uint32_t> ibuf_room_rr_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0); // ibuf_room_r_ a cycle earlier
   std::vector<uint64_t> last_issue_;   // [wid] cycle of the warp's last issue
   std::vector<uint64_t> staged_since_; // [wid] cycle the last issued candidate was staged
   std::vector<bool>     head_staged_;  // [wid] the buffer head has left for staging
