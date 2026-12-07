@@ -78,6 +78,10 @@ public:
 
   bool fetch_stall;
 
+  // The fetch L0 delivers the warp's next instruction behind this one (a run):
+  // decode keeps the warp locked.
+  bool run_more = false;
+
   // Set by a func-unit when a fetch_stall instruction has resolved; the warp
   // is released when the trace drains from the FU output (commit fan-in).
   // Branches and warp-control ops release their warp as they resolve instead

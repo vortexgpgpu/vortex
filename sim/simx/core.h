@@ -112,6 +112,9 @@ public:
 
   void resume(uint32_t wid);
 
+  // The icache is being invalidated: so is the fetch L0.
+  void icache_l0_flush();
+
   // Every request has left the LSU blocks' paths to the data cache and the
   // local memory's block inputs (a barrier's memory drain).
   bool mem_req_drained() const;
