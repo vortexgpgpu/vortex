@@ -50,8 +50,8 @@ public:
   SimPortOut<TlbReq> TlbMissOut;
   SimPortIn<TlbRsp> TlbFillIn;
 
-  Mmu(const SimContext &ctx,
-      const char *name,
+  Mmu(const SimContext& ctx,
+      const char* name,
       uint32_t num_ports,
       uint32_t tlb_size,
       uint32_t client_id,

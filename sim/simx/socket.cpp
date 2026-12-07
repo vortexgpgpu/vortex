@@ -535,10 +535,10 @@ public:
     tcache_->invalidate();
     // a satp commit flushes the tcache, which empties the descriptor slots too
     tex_core_->desc_flush();
-#endif
-#ifdef VX_CFG_EXT_RTU_ENABLE
+  #endif
+  #ifdef VX_CFG_EXT_RTU_ENABLE
     rtcache_->invalidate();
-#endif
+  #endif
   }
 #endif
 

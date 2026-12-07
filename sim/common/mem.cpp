@@ -452,7 +452,7 @@ void RAM::clear() {
     for (int i = 0; i < CHUNK_SIZE; ++i) {
       const uint64_t page_index = (entry.first << CHUNK_BITS) | i;
       if (aliased_.count(page_index) == 0) {
-        delete[] entry.second[i];
+      delete[] entry.second[i];
       }
     }
     delete[] entry.second;

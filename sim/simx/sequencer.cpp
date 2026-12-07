@@ -21,15 +21,15 @@
 
 using namespace vortex;
 
-Sequencer::Sequencer(const SimContext &ctx, const char *name, Core *core, PoolAllocator<Instr, 64> &instr_pool)
-    : SimObject<Sequencer>(ctx, name)
-    , core_(core)
-    , lsu_uop_gen_(instr_pool)
+Sequencer::Sequencer(const SimContext& ctx, const char* name, Core* core, PoolAllocator<Instr, 64>& instr_pool)
+  : SimObject<Sequencer>(ctx, name)
+  , core_(core)
+  , lsu_uop_gen_(instr_pool)
 #ifdef VX_CFG_EXT_TCU_ENABLE
-    , tcu_uop_gen_(instr_pool)
+  , tcu_uop_gen_(instr_pool)
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
-    , rtu_uop_gen_(instr_pool)
+  , rtu_uop_gen_(instr_pool)
 #endif
 {
 }
@@ -64,14 +64,14 @@ instr_trace_t* Sequencer::get(instr_trace_t* trace) {
       };
       break;
   #endif
-#ifdef VX_CFG_EXT_RTU_ENABLE
+    #ifdef VX_CFG_EXT_RTU_ENABLE
     case FUType::SFU:
       state_.uop_count = RtuUopGen::uop_count(*trace->instr_ptr);
       state_.gen_fn = [this](const Instr& m, uint32_t i) {
         return rtu_uop_gen_.get(m, i);
       };
       break;
-#endif
+  #endif
     // Future generators:
     // case FUType::VEC: ...
     default:

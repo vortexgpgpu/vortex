@@ -198,9 +198,9 @@ int main(int argc, char** argv) {
         ++errs;
       }
     }
-    printf("  %-16s tol=%d : %s (%d mismatches)\n", modes[m].name, modes[m].tol,
-           errs ? "FAIL" : "ok", errs);
-    total_errors += errs;
+      printf("  %-16s tol=%d : %s (%d mismatches)\n", modes[m].name, modes[m].tol,
+             errs ? "FAIL" : "ok", errs);
+      total_errors += errs;
   }
 
   cleanup();

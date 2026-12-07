@@ -313,11 +313,11 @@ static op_string_t op_string(const Instr &instr) {
         if (lsuArgs.matrix) {
           return {"VX_LDM", to_hex_str(lsuArgs.offset)};
         }
-#ifdef LSU_WIDE_ENABLE
+      #ifdef LSU_WIDE_ENABLE
         if (lsuArgs.wide) {
           return {(lsuArgs.wide == 4) ? "VX_FLW.Q" : "VX_FLW.D", to_hex_str(lsuArgs.offset)};
         }
-#endif
+      #endif
         if (instr.is_macro_op() && dst_float && lsuArgs.width == 0) {
           return {"PACKLB.F", ""};
         }
@@ -475,19 +475,19 @@ static op_string_t op_string(const Instr &instr) {
                    [&](TcuType tcu_type) -> op_string_t {
       auto tpuArgs = std::get<IntrTcuArgs>(instrArgs);
       return TcuUnit::op_string(tcu_type, tpuArgs); }
-#endif // VX_CFG_EXT_TCU_ENABLE
-#ifdef VX_CFG_EXT_TFU_ENABLE
+  #endif // VX_CFG_EXT_TCU_ENABLE
+  #ifdef VX_CFG_EXT_TFU_ENABLE
                    ,
                    [&](TfuType tfu_type) -> op_string_t {
       std::ostringstream os;
       os << tfu_type;
       return {os.str(), ""}; }
-#endif
-#ifdef VX_CFG_EXT_TEX_ENABLE
+  #endif
+  #ifdef VX_CFG_EXT_TEX_ENABLE
                    ,
                    [&](TexType tex_type) -> op_string_t { return {tex_type == TexType::SAMPLE_CMP ? "TEX_CMP" : "TEX", ""}; }
-#endif
-#ifdef VX_CFG_EXT_RTU_ENABLE
+  #endif
+  #ifdef VX_CFG_EXT_RTU_ENABLE
                    ,
                    [&](GfxwType rtu_type) -> op_string_t {
       switch (rtu_type) {
@@ -498,9 +498,9 @@ static op_string_t op_string(const Instr &instr) {
       case GfxwType::GETW:   return {"GFXW.GETW",   ""};
       }
       return {"GFXW.?", ""}; }
-#endif
-  );
-  return {"", ""};
+  #endif
+ );
+ return {"", ""};
 }
 
 namespace vortex {
@@ -1356,7 +1356,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       IntrLsuArgs lsuArgs{2, 0, 0};
       lsuArgs.export_mask = funct7 & 0x3;
       instr->set_args(lsuArgs);
-      instr->set_macro_op();
+        instr->set_macro_op();
     } break;
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
@@ -1423,8 +1423,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
               // expands them into the micro-ops that stream the f0..f7 ray
               // window into the pool slot (TRACE) or retire the hit window
               // (WAIT). funct2 selects:
-              //   sub_op=0  TRACE     rd=handle, rs1=lane-packed config
-              //   sub_op=1  WAIT      rd=status, rs1=handle
+              //   sub_op=0  TRACE  rd=handle, rs1=lane-packed config
+              //   sub_op=1  WAIT   rd=status, rs1=handle
               //   sub_op=2  TRACE.PL  as TRACE, rs2=per-lane flags|cull,
               //                       rs3=per-lane scene
               // The f0..f7 ray window / f0..f2 + t3..t5 hit window are read

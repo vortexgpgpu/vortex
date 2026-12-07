@@ -737,7 +737,7 @@ vx_result_t Device::cp_ring_append_(const void* cl, bool llc_clean) {
         if (full) {
           full_flushed();
         } else {
-          l1_dirty_ = false;
+        l1_dirty_ = false;
         }
     }
     assert(!(dma && (l1_dirty_ || llc_dirty_)));
@@ -787,12 +787,12 @@ vx_result_t Device::cp_ring_append_(const void* cl, bool llc_clean) {
       }
       full_flushed();
     } else if (b[0] == CP_OPCODE_CACHE_FLUSH) {
-      const bool sys = ((b[1] >> VX_CP_FLUSH_OP_SHIFT) & VX_FENCE_SYS) != 0;
+        const bool sys = ((b[1] >> VX_CP_FLUSH_OP_SHIFT) & VX_FENCE_SYS) != 0;
       if (sys) {
         full_flushed();
       } else {
         l1_dirty_ = false;
-      }
+        }
     }
     return VX_SUCCESS;
 }
@@ -1659,15 +1659,15 @@ vx_result_t Device::mem_place(uint64_t hint, uint64_t size, uint32_t flags,
 vx_result_t Device::mem_free(uint64_t addr) {
   bool is_import = false;
   std::pair<uint64_t, uint64_t> import;
-  uint64_t sparse_size = 0;
-  {
-    std::lock_guard<std::mutex> g(mu_);
-    auto it = sparse_.find(addr);
-    if (it != sparse_.end()) {
-      sparse_size = it->second;
-      sparse_.erase(it);
+    uint64_t sparse_size = 0;
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        auto it = sparse_.find(addr);
+        if (it != sparse_.end()) {
+            sparse_size = it->second;
+            sparse_.erase(it);
+        }
     }
-  }
     if (sparse_size != 0) {
         std::lock_guard<std::mutex> g(vm_mu_);
         if (vm_mgr_->release_sparse(addr, sparse_size) != 0) {

@@ -178,12 +178,12 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     wire is_cta_y_w   = (csr_addr == `VX_CSR_CTA_THREAD_ID_Y);
     wire is_cta_z_w   = (csr_addr == `VX_CSR_CTA_THREAD_ID_Z);
 `ifdef VX_CFG_EXT_RASTER_ENABLE
-    wire is_frag_pos_w  = (csr_addr == `VX_CSR_FRAG_POS);
-    wire is_frag_pid_w  = (csr_addr == `VX_CSR_FRAG_PID);
+    wire is_frag_pos_w = (csr_addr == `VX_CSR_FRAG_POS);
+    wire is_frag_pid_w = (csr_addr == `VX_CSR_FRAG_PID);
     wire is_frag_mask_w = (csr_addr == `VX_CSR_FRAG_MASK);
 `else
-    wire is_frag_pos_w  = 1'b0;
-    wire is_frag_pid_w  = 1'b0;
+    wire is_frag_pos_w = 1'b0;
+    wire is_frag_pid_w = 1'b0;
     wire is_frag_mask_w = 1'b0;
 `endif
     wire [`VX_CFG_XLEN-1:0] tid_base_w = is_gtid_w ? gtid_base : wtid_base;
@@ -299,8 +299,8 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
         // coverage bit is what tells the shader not to export it.
         wire covered = (| s_mask[sub]);
 
-        assign frag_pos[i]  = `VX_CFG_XLEN'({covered, 15'(py), 16'(px)});
-        assign frag_pid[i]  = `VX_CFG_XLEN'(s_pid);
+        assign frag_pos[i] = `VX_CFG_XLEN'({covered, 15'(py), 16'(px)});
+        assign frag_pid[i] = `VX_CFG_XLEN'(s_pid);
         assign frag_mask[i] = `VX_CFG_XLEN'(s_mask[sub]);
     end
 `endif
@@ -308,7 +308,7 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] lane_frag;
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lane_frag
-        assign lane_frag[i] = (is_frag_pos_r  ? frag_pos[i]  : '0)
+        assign lane_frag[i] = (is_frag_pos_r ? frag_pos[i] : '0)
                             | (is_frag_pid_r  ? frag_pid[i]  : '0)
                             | (is_frag_mask_r ? frag_mask[i] : '0);
     end

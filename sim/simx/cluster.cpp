@@ -187,16 +187,16 @@ public:
     auto bind_gfx_port = [&](uint32_t arb_idx, uint32_t cmmu_idx,
                              SimPortOut<MemReq>& req_src,
                              SimPortIn<MemRsp>& rsp_dst) {
-#ifdef SIMX_CLUSTER_UNIT_MMU
+    #ifdef SIMX_CLUSTER_UNIT_MMU
       req_src.bind(&gfx_mmu_->ReqIn.at(cmmu_idx));
       gfx_mmu_->RspOut.at(cmmu_idx).bind(&rsp_dst);
       gfx_mmu_->ReqOut.at(cmmu_idx).bind(&l2arb->ReqIn.at(arb_idx));
       l2arb->RspOut.at(arb_idx).bind(&gfx_mmu_->RspIn.at(cmmu_idx));
-#else
+    #else
       __unused(cmmu_idx);
       req_src.bind(&l2arb->ReqIn.at(arb_idx));
       l2arb->RspOut.at(arb_idx).bind(&rsp_dst);
-#endif
+    #endif
     };
     // L2 arb outputs → l2cache (after all rows are bound).
     for (uint32_t i = 0; i < VX_CFG_L2_DEMAND_REQS; ++i) {
@@ -421,7 +421,7 @@ public:
         geom_wcache_->core_rsp_out.at(0)->bind(&raster_core_->geom_rsp_in.at(0));
         bind_gfx_port(kGeomIn, CMMU_GEOM_IDX, *geom_wcache_->mem_req_out.at(0), *geom_wcache_->mem_rsp_in.at(0));
         continue;
-      }
+    }
 #endif
       bind_gfx_port(kGeomIn, CMMU_GEOM_IDX + i, raster_core_->geom_req_out.at(i), raster_core_->geom_rsp_in.at(i));
     }
@@ -449,7 +449,7 @@ public:
     if (om_core_->holds_work()) {
       return true;
     }
-#endif
+  #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
     // A draw's fragment warps not yet launched are no channel packet either.
     if (raster_core_->running()) {

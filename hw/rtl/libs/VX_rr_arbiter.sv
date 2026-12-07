@@ -453,10 +453,10 @@ module VX_rr_arbiter #(
                 end
             end
         end else begin : g_carry
-            wire [NUM_REQS-1:0] masked_lsb   = masked_reqs & (~masked_reqs + NUM_REQS'(1));
-            wire [NUM_REQS-1:0] unmasked_lsb = requests    & (~requests    + NUM_REQS'(1));
-            assign masked_pri_reqs   = ~(masked_lsb   | (masked_lsb   - NUM_REQS'(1)));
-            assign unmasked_pri_reqs = ~(unmasked_lsb | (unmasked_lsb - NUM_REQS'(1)));
+        wire [NUM_REQS-1:0] masked_lsb   = masked_reqs & (~masked_reqs + NUM_REQS'(1));
+        wire [NUM_REQS-1:0] unmasked_lsb = requests    & (~requests    + NUM_REQS'(1));
+        assign masked_pri_reqs   = ~(masked_lsb   | (masked_lsb   - NUM_REQS'(1)));
+        assign unmasked_pri_reqs = ~(unmasked_lsb | (unmasked_lsb - NUM_REQS'(1)));
         end
 
         wire [NUM_REQS-1:0] grant_masked = masked_reqs & ~masked_pri_reqs;

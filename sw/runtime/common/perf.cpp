@@ -201,18 +201,18 @@ static vx_result_t query_rtu_counters(vx_device_h hdevice, uint32_t mpm_class,
     uint32_t addr;
     uint64_t* value;
   } fields[] = {
-      {VX_CSR_MPM_RTU_RAYS, &c->rays},
-      {VX_CSR_MPM_RTU_HITS, &c->hits},
-      {VX_CSR_MPM_RTU_BOX_TESTS, &c->box_tests},
-      {VX_CSR_MPM_RTU_TRI_TESTS, &c->tri_tests},
-      {VX_CSR_MPM_RTU_CALLBACKS, &c->callbacks},
-      {VX_CSR_MPM_RTU_BUSY, &c->busy},
+    {VX_CSR_MPM_RTU_RAYS,       &c->rays},
+    {VX_CSR_MPM_RTU_HITS,       &c->hits},
+    {VX_CSR_MPM_RTU_BOX_TESTS,  &c->box_tests},
+    {VX_CSR_MPM_RTU_TRI_TESTS,  &c->tri_tests},
+    {VX_CSR_MPM_RTU_CALLBACKS,  &c->callbacks},
+    {VX_CSR_MPM_RTU_BUSY,       &c->busy},
       {VX_CSR_MPM_RTU_EVICTS, &c->evictions},
       {VX_CSR_MPM_RTU_RESTORES, &c->restores},
       {VX_CSR_MPM_RTU_REFETCHES, &c->refetches},
       {VX_CSR_MPM_RTU_LEAKS, &c->leaks},
-      {VX_CSR_MPM_RTCACHE_READS, &c->rtcache.reads},
-      {VX_CSR_MPM_RTCACHE_MISS_R, &c->rtcache.miss_r},
+    {VX_CSR_MPM_RTCACHE_READS,  &c->rtcache.reads},
+    {VX_CSR_MPM_RTCACHE_MISS_R, &c->rtcache.miss_r},
   };
   for (const auto& f : fields) {
     CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, f.addr, core_id, f.value), { return err; });
@@ -229,18 +229,18 @@ static void print_rtu_counters(FILE* stream, int core_id, const RtuCounters& c,
   const double unit_cycles = (double)cycles * (double)units;
   char buf[768];
   std::snprintf(buf, sizeof(buf),
-                "rtu: rays=%" PRIu64 ", hits=%" PRIu64 " (rate=%d%%), box_tests=%" PRIu64 " (%.1f/ray)"
-                ", tri_tests=%" PRIu64 " (%.1f/ray), callbacks=%" PRIu64 ", busy=%" PRIu64 " (util=%d%%)"
+    "rtu: rays=%" PRIu64 ", hits=%" PRIu64 " (rate=%d%%), box_tests=%" PRIu64 " (%.1f/ray)"
+    ", tri_tests=%" PRIu64 " (%.1f/ray), callbacks=%" PRIu64 ", busy=%" PRIu64 " (util=%d%%)"
                 ", evictions=%" PRIu64 ", restores=%" PRIu64 ", refetches=%" PRIu64 ", leaks=%" PRIu64
-                "; rtcache: reqs=%" PRIu64 " (%.1f/ray), miss=%" PRIu64 " (hit=%d%%)",
-                c.rays, c.hits, calc_percent(c.hits, c.rays),
-                c.box_tests, safe_div((double)c.box_tests, rays),
-                c.tri_tests, safe_div((double)c.tri_tests, rays),
-                c.callbacks,
-                c.busy, (int)std::lround(safe_div((double)c.busy, unit_cycles) * 100.0),
+    "; rtcache: reqs=%" PRIu64 " (%.1f/ray), miss=%" PRIu64 " (hit=%d%%)",
+    c.rays, c.hits, calc_percent(c.hits, c.rays),
+    c.box_tests, safe_div((double)c.box_tests, rays),
+    c.tri_tests, safe_div((double)c.tri_tests, rays),
+    c.callbacks,
+    c.busy, (int)std::lround(safe_div((double)c.busy, unit_cycles) * 100.0),
                 c.evictions, c.restores, c.refetches, c.leaks,
-                c.rtcache.reads, safe_div((double)c.rtcache.reads, rays),
-                c.rtcache.miss_r, calc_ratio(c.rtcache.miss_r, c.rtcache.reads));
+    c.rtcache.reads, safe_div((double)c.rtcache.reads, rays),
+    c.rtcache.miss_r, calc_ratio(c.rtcache.miss_r, c.rtcache.reads));
   if (core_id >= 0) {
     perf_print_core(stream, core_id, "%s", buf);
   } else {
