@@ -522,7 +522,9 @@ module VX_fdiv_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // sets the hidden bit -> smallest normal (biased exp 1).
     // The increment's carries are round_up AND an all-ones run of r_sub_man, so the
     // exponent, the overflow test and the pack select do not wait for its carry chain.
-    wire sub_carry = r_sub_man[SUPER_MAN] ^ (round_up & (&r_sub_man[SUPER_MAN-1:0]));
+    // The carry leaves the active format's subnormal significand (bit 23 for F32).
+    wire sub_carry = r_act_d ? (r_sub_man[SUPER_MAN] ^ (round_up & (&r_sub_man[SUPER_MAN-1:0])))
+                             : (r_sub_man[23] ^ (round_up & (&r_sub_man[22:0])));
     wire norm_carry;
     if (HAS_D) begin : g_rcarry_d
         wire rc_d = round_up & (&r_sub_man);                 // 53-bit wrap (F64)

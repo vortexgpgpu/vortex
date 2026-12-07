@@ -376,7 +376,7 @@ tests:
   check: model_parity
   xlen: [32, 64]
   # Retired instructions match exactly, the image is bit-exact, and the cycle gap
-  # is ~2.4%: the SimX RTU traversal-memory, beat-serial bus and record
+  # is ~0.2%: the SimX RTU traversal-memory, beat-serial bus and record
   # write-back timing closed the former ~2.8x gap.
   via: blackbox
   app: rt_raycast
@@ -416,7 +416,6 @@ tests:
   configs: -DVX_CFG_EXT_RTU_ENABLE
   shape:
     threads: [16]
-  parity_known_issue: "SimX RTU timing 19.6% slow at NT=16 (60959 vs 50976 cycles)"
 
 # Core scaling. The same NT=4 workload across 2 cores over a shared L2 (a
 # multi-core config needs one). One RTU serves both cores, so this is the gate's

@@ -588,7 +588,9 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         `UNUSED_PIN             (round_up_o)
     );
 
-    wire sub_carry = abs_rounded[SUPER_MAN];
+    // A subnormal that rounds up into the hidden bit becomes the smallest
+    // normal: the carry leaves the active format's significand (bit 23 for F32).
+    wire sub_carry = act_d ? abs_rounded[SUPER_MAN] : abs_rounded[23];
     wire norm_carry;
     if (HAS_D) begin : g_rcarry_d
         wire rc_d = (abs_rounded == '0) & (sub_man != '0); // 53-bit wrap (F64)
@@ -600,7 +602,6 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [EXP_W-1:0] fin_exp = result_sub ? (sub_carry ? EXP_W'(1) : '0)
                                           : (norm_carry ? s_exp_p1 : s_exp_bits);
     `UNUSED_VAR (fin_exp)
-    `UNUSED_VAR (act_d)
 
     wire [SUPER_MAN-1:0] fin_man_d = abs_rounded[SUPER_MAN-1:0];
     wire [22:0]          fin_man_s = abs_rounded[22:0];
