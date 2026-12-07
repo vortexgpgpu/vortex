@@ -1323,13 +1323,14 @@ package VX_gpu_pkg;
 
     // Primitive-order merge footprint of a fragment warp (VX_frag_order): the
     // bounding box of its packed quads and an S x S-quad periodic occupancy
-    // signature, S = 2^VX_CFG_FRAG_ORDER_SIG_LOG. Two warps that share a pixel
+    // signature, S = 2^FRAG_SIG_LOG = 8. Two warps that share a pixel
     // share a quad, which lies in both boxes and sets the same signature bit, so
     // their footprints always overlap; disjoint footprints prove disjoint warps.
     // Defined in every build so VX_frag_order
     // elaborates on its own; only a RASTER build instantiates it.
     localparam FRAG_QPOS_BITS = `VX_RASTER_DIM_BITS - 1;
-    localparam FRAG_SIG_DIM   = 1 << `VX_CFG_FRAG_ORDER_SIG_LOG;
+    localparam FRAG_SIG_LOG   = 3;
+    localparam FRAG_SIG_DIM   = 1 << FRAG_SIG_LOG;
     localparam FRAG_SIG_BITS  = FRAG_SIG_DIM * FRAG_SIG_DIM;
     `PACKAGE_ASSERT(FRAG_SIG_BITS <= 64)
 

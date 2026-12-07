@@ -740,12 +740,10 @@ VX_CFG_RASTER_MEM_QUEUE_SIZE  = 4
 # Primitive-order merge (FRAG_WAIT/FRAG_RELEASE). A fragment warp's wait is
 # granted once no warp launched before it on the core, still holding its ticket,
 # overlaps its footprint: a quad bounding box plus an S x S-quad periodic
-# occupancy signature, S = 2^SIG_LOG (S*S <= 64 bits).
+# occupancy signature, S = 8 (64 bits).
 # MODE 1 = that footprint skip; 0 = strict launch order (every older ticket);
 # 2 = no ordering at all -- a known-bad control for the ordering tests only.
 VX_CFG_FRAG_ORDER_MODE        = 1
-# log2 of S, the side of the S x S-quad occupancy signature of FRAG_ORDER_MODE 1 (S*S <= 64 bits).
-VX_CFG_FRAG_ORDER_SIG_LOG     = 3
 # Early-Z occlusion cull: on wherever it is legal. It reads committed depth
 # through the OM's ocache, so it needs both units (VX_define.vh enforces it).
 VX_CFG_RASTER_EARLYZ_ENABLE   = "expr: $VX_CFG_EXT_RASTER_ENABLE and $VX_CFG_EXT_OM_ENABLE"

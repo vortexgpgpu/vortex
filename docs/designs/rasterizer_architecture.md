@@ -392,7 +392,7 @@ granted once every older warp on the core that **may cover one of its pixels**
 has released.
 
 - "May cover" is a footprint overlap: the warp's quad bounding box and an
-  `S × S`-quad periodic occupancy signature, `S = 2^VX_CFG_FRAG_ORDER_SIG_LOG`,
+  `S × S`-quad periodic occupancy signature, `S` = 8 (64 bits),
   captured against the tickets held at launch. A release clears its column from
   every waiting warp's row.
 - Vulkan orders fragment operations per sample, and a pixel always shades on
@@ -631,7 +631,6 @@ with one core, and on one cluster whenever `bin_cols mod cores` = 1.
 | `VX_CFG_RASTER_MEM_QUEUE_SIZE` | 4 | memory-scheduler queue |
 | `VX_CFG_RASTER_EARLYZ_ENABLE` | `EXT_RASTER and EXT_OM` | early-Z (reads depth through the OM's ocache) |
 | `VX_CFG_FRAG_ORDER_MODE` | 1 | merge: 1 footprint skip, 0 strict launch order, 2 none (test control) |
-| `VX_CFG_FRAG_ORDER_SIG_LOG` | 3 | signature side `S = 2^SIG_LOG` quads, `S·S ≤ 64` |
 | `VX_CFG_EXT_GEOM_ENABLE` | false | geometry front end; its knobs are in the [geometry doc](geometry_pipeline_architecture.md#6-how-is-it-checked-and-configured) |
 
 Sizing: raising `BIN_LOG_SIZE` gives fewer, larger bins (a smaller tile buffer,

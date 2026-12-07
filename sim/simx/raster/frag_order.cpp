@@ -37,7 +37,7 @@ void FragOrder::reset() {
 // count, four per quad).
 FragOrder::Footprint FragOrder::footprint(const WarpStart &start) {
   constexpr uint32_t kQuadLanes = VX_FRAG_QUAD_LANES;
-  constexpr uint32_t kSigLog = VX_CFG_FRAG_ORDER_SIG_LOG;
+  constexpr uint32_t kSigLog = 3;
   constexpr uint32_t kSigDim = 1u << kSigLog;
   constexpr uint32_t kPosMask = (1u << frag_stamp::kPosBits) - 1u;
   static_assert(kSigDim * kSigDim <= 64, "the footprint signature is at most 64 bits");
