@@ -39,7 +39,7 @@
 // (VX_config.toml: misa bit 32+22): its handle, VX_CSR_TEX_DESC and the
 // descriptor-cache tags are 32-bit device addresses. Elsewhere the CSR is
 // absent and funct2 bit 1 of vx_tex decodes as on a unit without it.
-#if defined(VX_CFG_EXT_TEX_ENABLE) && defined(VX_CFG_EXT_TEX_FMT_ENABLE) && !defined(VX_CFG_XLEN_64)
+#if defined(VX_CFG_EXT_TEX_FMT_ENABLE) && !defined(VX_CFG_XLEN_64)
 #define VX_SIMX_TEX_DESC 1
 #endif
 
@@ -108,11 +108,6 @@ inline constexpr uint32_t UMMU_TCACHE_IDX  = 0;
 inline constexpr uint32_t UMMU_RTCACHE_IDX = UMMU_TCACHE_IDX + VX_CFG_EXT_TEX_ENABLED;
 inline constexpr uint32_t UMMU_DXA_IDX     = UMMU_RTCACHE_IDX + VX_CFG_EXT_RTU_ENABLED;
 inline constexpr uint32_t UMMU_NUM_REQS    = VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED + VX_CFG_EXT_DXA_ENABLED;
-
-// The geometry front end lives inside the rasterizer.
-#if defined(VX_CFG_EXT_GEOM_ENABLE) && !defined(VX_CFG_EXT_RASTER_ENABLE)
-#error "VX_CFG_EXT_GEOM_ENABLE requires VX_CFG_EXT_RASTER_ENABLE"
-#endif
 
 // Under VM, the cluster unit MMU translates the rcache and ocache memory ports.
 #if defined(VX_CFG_VM_ENABLE) && (defined(VX_CFG_EXT_RASTER_ENABLE) || defined(VX_CFG_EXT_OM_ENABLE))

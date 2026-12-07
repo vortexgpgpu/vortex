@@ -56,13 +56,11 @@
 `endif
 
 // Descriptor-mode TEX: part of the format extension (its FORMAT/LAYOUT
-// encodings) at 32-bit device addresses -- TEX, TEX_FMT and XLEN 32 (misa
-// bit 32+22's condition in VX_config.toml).
-`ifdef VX_CFG_EXT_TEX_ENABLE
+// encodings) at 32-bit device addresses -- TEX_FMT (which requires TEX,
+// VX_config.toml [[require]]) at XLEN 32, misa bit 32+22's condition.
 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
 `ifndef VX_CFG_XLEN_64
     `define EXT_TEX_DESC_ENABLE
-`endif
 `endif
 `endif
 
@@ -136,14 +134,6 @@
     `endif
     `ifndef VX_CFG_EXT_OM_ENABLE
         `error "VX_CFG_RASTER_EARLYZ_ENABLE requires VX_CFG_EXT_OM_ENABLE"
-    `endif
-`endif
-
-// The geometry front end lives inside the rasterizer: a build with GEOM and no
-// RASTER is an error (not cleared silently).
-`ifdef VX_CFG_EXT_GEOM_ENABLE
-    `ifndef VX_CFG_EXT_RASTER_ENABLE
-        `error "VX_CFG_EXT_GEOM_ENABLE requires VX_CFG_EXT_RASTER_ENABLE"
     `endif
 `endif
 

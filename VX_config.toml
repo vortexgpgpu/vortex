@@ -94,8 +94,8 @@ VX_CFG_EXT_RASTER_ENABLE = false
 # draw's pipe_arg_t (VX_DCR_GEOM_ARG), assembles, clips, culls and sets up its
 # primitives itself and walks them in API order, in place of the SIMT setup and
 # binning launches. A build option independent of RASTER being on (RASTER
-# without it keeps the SIMT setup path), but it requires RASTER: GEOM without
-# RASTER is a build error (hw/rtl/VX_define.vh, sim/simx/constants.h). The
+# without it keeps the SIMT setup path), but it requires RASTER (a [[require]]
+# rule: GEOM without RASTER stops at the generated config header). The
 # driver uses it only when the device reports VX_ISA_EXT_GEOM (misa 32+21)
 # and RASTER. Off by default.
 VX_CFG_EXT_GEOM_ENABLE = false
@@ -127,6 +127,10 @@ VX_CFG_VLEN = "expr: $VX_CFG_XLEN * 4"
 VX_CFG_EXT_ZACAS_ENABLE = "VX_CFG_EXT_A_ENABLE"
 # The sRGB conversion lives in the merger's colour port.
 VX_CFG_EXT_OM_SRGB_ENABLE = "VX_CFG_EXT_OM_ENABLE"
+# The format extension decodes inside the TEX unit's fetch and filter.
+VX_CFG_EXT_TEX_FMT_ENABLE = "VX_CFG_EXT_TEX_ENABLE"
+# The geometry front end lives inside the rasterizer.
+VX_CFG_EXT_GEOM_ENABLE = "VX_CFG_EXT_RASTER_ENABLE"
 
 [pipeline]
 # Warps per core; also bounds the CTAs a core holds at once.
@@ -842,7 +846,7 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | ($VX_CFG_EXT_F_ENABLED << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
 # Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs.
-VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_EXT_TEX_ENABLED) << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_EXT_TEX_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_EXT_TEX_ENABLED & bool($VX_CFG_XLEN == 32)) << 22)"
+VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | (($VX_CFG_EXT_TEX_FMT_ENABLED & bool($VX_CFG_XLEN == 32)) << 22)"
 
 [toolchain]
 ASIC = false

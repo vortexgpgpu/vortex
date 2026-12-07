@@ -57,8 +57,8 @@ Key concepts:
 ## 2. How do you use it?
 
 **Build:** `VX_CFG_EXT_GEOM_ENABLE` (default off) requires
-`VX_CFG_EXT_RASTER_ENABLE`; GEOM without RASTER is a build error
-([`VX_define.vh`](../../hw/rtl/VX_define.vh), SimX `constants.h`). The device
+`VX_CFG_EXT_RASTER_ENABLE`; GEOM without RASTER is a build error (a
+`[[require]]` rule in [`VX_config.toml`](../../VX_config.toml)). The device
 reports it as misa bit 21, `VX_ISA_EXT_GEOM` = bit 32 + 21 of
 `VX_CAPS_ISA_FLAGS` ([`vortex2.h`](../../sw/runtime/include/vortex2.h)).
 
