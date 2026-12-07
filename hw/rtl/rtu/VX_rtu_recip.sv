@@ -103,7 +103,7 @@ module VX_rtu_recip import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire [31:0] s1_p  = 32'(s1_ay >> 31);            // a*y  (Q2.30)
         // Each NR step's product is registered before its 2 - p, so the
         // multiply and the subtract are not one cycle's path. It costs two
-        // cycles on each reciprocal (the scheduler's RECIP_LAT is 7), inside
+        // cycles on each reciprocal (the scheduler's RECIP_LAT is 9), inside
         // the ray set-up's divide latency.
         reg        s1b_sign, s1b_inf, s1b_zero, s1b_nan;
         reg [7:0]  s1b_exp;

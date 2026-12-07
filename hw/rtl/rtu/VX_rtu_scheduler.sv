@@ -176,7 +176,9 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     localparam FLAT_TLAS = 0;
 `endif
 
-    // the DSP-seed reciprocal: 7 stages (seed ROM, two NR steps of product | 2 - p | y * t, pack)
+    // the DSP-seed reciprocal: 9 stages (the seed ROM read, then two Newton-Raphson
+    // steps of four: a * y | 2 - p | y * t | its DSP output register; the pack is
+    // combinational after the last)
     localparam RECIP_LAT = (`VX_CFG_RTU_RECIP_DSP_SEED != 0) ? 9 : RTU_FDIV_LAT;
 
     localparam STK_IDXW        = `CLOG2(RTU_STACK_DEPTH);

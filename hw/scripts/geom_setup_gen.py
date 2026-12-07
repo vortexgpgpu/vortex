@@ -1281,8 +1281,9 @@ def emit_timing(base, module, knob, ii, latency):
 # unit's first stage in separate cycles); the schedule counts the register in the unit's
 # latency, so every value is the same and only the times move.
 OREG = [0]
-# --fp-split: the divider and square root take one NR step per pipeline stage and round in a
-# stage of their own (VX_fdiv/fsqrt_unit_rtl SPLIT, latency 31 instead of 17).
+# --fp-split: the divider and square root take one radix-2 recurrence step (one quotient or
+# root bit) per pipeline stage instead of two, and round in a stage of their own
+# (VX_fdiv/fsqrt_unit_rtl SPLIT, latency 31 instead of 17).
 FP_SPLIT = [0]
 # --en-regs: no clock enable decodes the phase. Each shared value register's write enable is
 # a flop of its own, loaded one cycle ahead with the decode of the next phase, and every
@@ -1512,7 +1513,7 @@ def main():
     ap.add_argument('--push-late', action='store_true', help='lifetime-aware placement pass (fewer value bits)')
     ap.add_argument('--share', action='store_true', help='share value registers between values whose lifetimes do not overlap')
     ap.add_argument('--fast-int', action='store_true', help='prefix adders for wide integer ops, a balanced bit length (Fmax)')
-    ap.add_argument('--fp-split', action='store_true', help='one NR step per divider/square-root stage (Fmax; latency 31)')
+    ap.add_argument('--fp-split', action='store_true', help='one radix-2 recurrence step (one quotient or root bit) per divider/square-root stage, the rounding in a stage of its own (Fmax; latency 31)')
     ap.add_argument('--oreg', action='store_true', help='register every shared unit\'s operands (Fmax; +1 cycle of unit latency)')
     ap.add_argument('--en-regs', action='store_true', help='registered per-register write enables and total operand multiplexers: no clock enable decodes the phase (Fmax; no cycle)')
     ap.add_argument('--ce-split', action='store_true', help='the clock enable in preserved copies, one per unit and per group of value registers, each from a flop copy of the output slot (Fmax; no cycle; needs --share)')
