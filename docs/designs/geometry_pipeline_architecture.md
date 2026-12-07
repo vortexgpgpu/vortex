@@ -533,9 +533,8 @@ the RTL takes 2–12) and the writer's line packing; neither bounds the rate.
 
 Known-bad controls, for tests only: `VX_DBG_GEOM_RELEASE_AHEAD`,
 `VX_DBG_GEOM_SWAP_PAIRS`, `VX_DBG_GEOM_SMALL_CULL_1X`,
-`VX_DBG_GEOM_NO_EDGE_FALLBACK` (SimX), `VX_DBG_GEOM_SIMX_II` (SimX),
-`VX_DBG_GEOM_FETCH_STALE_HIT` (unit test). `VX_GEOM_TRACE=1` prints SimX's
-per-primitive setup.
+`VX_DBG_GEOM_NO_EDGE_FALLBACK` (SimX), `VX_DBG_GEOM_SIMX_II` (SimX).
+`VX_GEOM_TRACE=1` prints SimX's per-primitive setup.
 
 ---
 

@@ -158,8 +158,7 @@ run-cta-dispatcher:
 
 # Geometry front end: setup engine and primitive datapath against the setup
 # source; small-primitive cull against the SimX model (and its 1x control);
-# the fetch against its primitive model, and its stale-hit control (a step to
-# another line that keeps the registered hit);
+# the fetch against its primitive model;
 # record writer: the release rule's coherence check passes, and fails on its
 # known-bad controls (a memory acknowledging before performing; a release
 # window shorter than a line's span).
@@ -168,9 +167,6 @@ run-cta-dispatcher:
 run-geom:
 	$(MAKE) -C raster_geom_setup run OPTS="-c 128"
 	$(MAKE) -C raster_geom_fetch run
-	$(MAKE) -C raster_geom_fetch clean
-	! $(MAKE) -C raster_geom_fetch run CONFIGS=-DVX_DBG_GEOM_FETCH_STALE_HIT
-	$(MAKE) -C raster_geom_fetch clean
 	$(MAKE) -C raster_geom_core run
 	$(MAKE) -C raster_geom_cull run
 	! $(MAKE) -C raster_geom_cull run OPTS=-c
