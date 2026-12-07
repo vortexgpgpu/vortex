@@ -174,10 +174,12 @@ static inline const SampleOff* rast_msaa_offsets() {
 // base_i + a_i*dx + b_i*dy = f_i(x+dx, y+dy).
 //
 // The offsets are whole sixteenths, so a*dx + b*dy is (a*DX16 + b*DY16) / 16:
-// a 32-bit multiply by a small constant and one flooring shift. The
-// fixed_t*fixed_t form widens to a 64-bit multiply, which llvm-vortex's RISC-V
-// SelectionDAG miscompiles here (it drops the -2/16 terms on rv32 at -O1 and
-// above). Setup normalizes |a|,|b| <= 1.0, so the sum stays below 2^20.
+// a 32-bit multiply by a small constant and one flooring shift. Setup
+// normalizes |a|,|b| <= 1.0, so the sum stays below 2^20.
+// WORKAROUND: the fixed_t*fixed_t form widens to a 64-bit multiply that
+// llvm-vortex's RISC-V SelectionDAG miscompiles on rv32 at -O1 and above (the
+// -2/16 terms are dropped).
+// Proper fix: correct the rv32 lowering of that 64-bit multiply in llvm-vortex.
 static inline uint32_t rast_sample_mask(const vec3e_t edges[3], const vec3e_t& base) {
   FloatE z = fx_zero();
   static constexpr int dx16[RAST_MSAA_SAMPLES] = GFX_MSAA4_SAMPLE_DX16;
