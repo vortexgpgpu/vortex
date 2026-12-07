@@ -31,7 +31,7 @@ constexpr uint64_t D_QNAN = 0x7ff8000000000000, D_SNAN = 0x7ff4000000000000, D_N
 constexpr uint64_t D_ONE = 0x3ff0000000000000, D_NONE = 0xbff0000000000000, D_TWO = 0x4000000000000000;
 
 const char* op_names[] = {"fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax", "feq", "flt", "fle", "overlap_fma", "frm_war",
-                          "fcvt_wu", "fcvt_w", "fcvt_l"};
+                          "fcvt_wu", "fcvt_w", "fcvt_l", "fmadd", "fmsub", "fnmsub", "fnmadd"};
 
 struct Case {
   uint32_t op;
@@ -40,6 +40,7 @@ struct Case {
   uint32_t fflags;
   uint32_t raw = 0;
   uint32_t rm = 0;
+  uint64_t c = 0;
 };
 
 // One table per precision: sign injection never raises flags; fmin/fmax
@@ -91,8 +92,8 @@ std::vector<Case> raw_cases() {
   };
 }
 
-constexpr uint32_t RNE = 0, RTZ = 1;
-constexpr uint32_t NX = 0x01;
+constexpr uint32_t RNE = 0, RTZ = 1, RDN = 2, RUP = 3;
+constexpr uint32_t NX = 0x01, UF = 0x02;
 
 // FCVT.WU: a positive input at or above 2^32 saturates to 2^32-1 and raises NV.
 // The result is a W value, so RV64 sign-extends it, the saturated one included,
@@ -137,6 +138,29 @@ std::vector<Case> fcvt_bound_cases(uint32_t xlen) {
   return t;
 }
 
+// FMA results that are tiny and inexact: RISC-V detects tininess after
+// rounding, so each raises UF with NX, and the value is the rounding of the
+// exact result. The exact results lie far below the smallest subnormal
+// (2^-149): the product of two of them is 2^-298; a subnormal addend that
+// shares the product's kept bits leaves 2^-185; or they lie just above a
+// multiple, or half of one, of the smallest subnormal.
+std::vector<Case> fma_tiny_cases() {
+  return {
+    // 2^-149 * 2^-149 + 0: +-2^-298
+    {FF_OP_FMADD,  0x00000001, 0x00000001, 0x00000000, UF | NX, 0, RNE, 0x00000000},
+    {FF_OP_FMADD,  0x00000001, 0x00000001, 0x00000001, UF | NX, 0, RUP, 0x00000000},
+    {FF_OP_FMSUB,  0x00000001, 0x00000001, 0x00000000, UF | NX, 0, RNE, 0x00000000},
+    {FF_OP_FNMSUB, 0x00000001, 0x00000001, 0x80000000, UF | NX, 0, RNE, 0x00000000},
+    {FF_OP_FNMADD, 0x00000001, 0x00000001, 0x80000000, UF | NX, 0, RNE, 0x00000000},
+    // -2^-181: below every kept bit of the sum; RDN rounds it to -2^-149
+    {FF_OP_FNMSUB, 0x39000002, 0x817ffffc, 0x80000001, UF | NX, 0, RDN, 0x80001000},
+    // a subnormal addend with the larger exponent and the smaller magnitude
+    {FF_OP_FMADD,  0x1a800800, 0x19fff001, 0x00000000, UF | NX, 0, RNE, 0x80000001},
+    {FF_OP_FMADD,  0x8092963e, 0xb704ba0c, 0x00000002, UF | NX, 0, RTZ, 0x8000004a},
+    {FF_OP_FMADD,  0x1af6e9d4, 0x9c7ae7e2, 0x80000002, UF | NX, 0, RNE, 0x0000003b},
+  };
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -165,6 +189,8 @@ int main(int argc, char** argv) {
   tests.insert(tests.end(), ct.begin(), ct.end());
   auto bt = fcvt_bound_cases(xlen);
   tests.insert(tests.end(), bt.begin(), bt.end());
+  auto ft = fma_tiny_cases();
+  tests.insert(tests.end(), ft.begin(), ft.end());
   if (xlen == 64) {
     auto cd = fcvt_wu_cases(xlen, FF_NUM_OPS);
     tests.insert(tests.end(), cd.begin(), cd.end());
@@ -177,7 +203,7 @@ int main(int argc, char** argv) {
 
   std::vector<ff_case_t> in(count);
   for (uint32_t i = 0; i < count; ++i) {
-    in[i] = {tests[i].op, tests[i].raw, tests[i].a, tests[i].b, tests[i].rm, 0};
+    in[i] = {tests[i].op, tests[i].raw, tests[i].a, tests[i].b, tests[i].rm, 0, tests[i].c};
   }
   std::vector<ff_out_t> out(count);
 

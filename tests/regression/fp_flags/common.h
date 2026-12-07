@@ -19,6 +19,10 @@ enum {
   FF_OP_FCVT_WU,
   FF_OP_FCVT_W,
   FF_OP_FCVT_L,
+  FF_OP_FMADD,
+  FF_OP_FMSUB,
+  FF_OP_FNMSUB,
+  FF_OP_FNMADD,
   FF_NUM_OPS,
 };
 
@@ -27,7 +31,8 @@ enum {
 // raw: 64-bit FP registers only; a single-precision op reads its operands as
 // the raw 64-bit register values, which may be improperly NaN-boxed, and the
 // result is checked in full, boxing included.
-// rm: the rounding mode a conversion runs with (written to frm, op uses dyn).
+// rm: the rounding mode a conversion or FMA runs with (written to frm, op uses
+// dyn). c: the FMA addend.
 typedef struct {
   uint32_t op;
   uint32_t raw;
@@ -35,6 +40,7 @@ typedef struct {
   uint64_t b;
   uint32_t rm;
   uint32_t pad;
+  uint64_t c;
 } ff_case_t;
 
 typedef struct {
