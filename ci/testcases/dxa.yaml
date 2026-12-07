@@ -1015,6 +1015,18 @@ tests:
   args: -m 64 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 16, warps: 16}
+# The h100 tensor core's combination: FEDP2K (a dense uop spans 2 x TC_K)
+# with async WGMMA and the streaming tile buffers, on the h100 shape (64-bit,
+# 32-thread warps, a 128-byte LMEM bank row of 16 banks): each streamed slot
+# read is a 32-byte slice.
+- id: model_parity-wgmma-async-stream-fedp2k
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_async
+  args: -m 128 -n 64 -k 256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16
+  shape: {threads: 32, warps: 8}
 # The same over several output tiles: two persistent CTAs of two warpgroups
 # each run four tiles, and every tile's epilogue and next WG_ARRIVE race the
 # other warpgroups' turns, so the turn order across tiles (the owner CTA's
