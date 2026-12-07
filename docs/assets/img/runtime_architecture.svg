@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 560" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1300" height="560" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Vortex runtime — one launch through the runtime</text>
+
+  <!-- caller thread -->
+  <rect x="24" y="56" width="380" height="480" class="grp"/>
+  <text x="36" y="78" class="tt">caller thread</text>
+
+  <rect x="40" y="92" width="348" height="110" rx="6" class="sw"/>
+  <text x="52" y="142" class="ts">vx_enqueue_launch(q, info, waits, &amp;ev)</text>
+  <text x="52" y="160" class="ts">copies the argument blob, retains the kernel</text>
+  <text x="52" y="178" class="ts">creates the completion event (value 0)</text>
+
+  <rect x="40" y="380" width="348" height="130" rx="6" class="sw"/>
+  <text x="52" y="430" class="ts">vx_event_wait_value(ev, 1, timeout)</text>
+  <text x="52" y="448" class="ts">vx_queue_finish(q, timeout)</text>
+  <text x="52" y="466" class="ts">wakes when the counter reaches the value</text>
+  <text x="52" y="484" class="ts">or the command failed</text>
+
+  <!-- queue worker -->
+  <rect x="430" y="56" width="420" height="480" class="grp"/>
+  <text x="442" y="78" class="tt">queue worker thread (one per queue)</text>
+
+  <rect x="446" y="92" width="388" height="70" rx="6" class="mem"/>
+  <text x="458" y="116" class="tb">command FIFO</text>
+  <text x="458" y="138" class="ts">in enqueue order</text>
+
+  <rect x="446" y="192" width="388" height="80" rx="6" class="sw"/>
+  <text x="458" y="242" class="ts">each event of the wait list (host counters)</text>
+  <text x="458" y="258" class="ts">and the previous command of this queue</text>
+
+  <rect x="446" y="300" width="388" height="100" rx="6" class="sw"/>
+  <text x="458" y="350" class="ts">blob ≤ 4096 B: a pooled slot, clean in the LLC</text>
+  <text x="458" y="368" class="ts">larger: a one-off allocation</text>
+  <text x="458" y="386" class="ts">write through the CP's DMA</text>
+
+  <rect x="446" y="428" width="388" height="90" rx="6" class="sw"/>
+  <text x="458" y="478" class="ts">DCR writes (entry, args, grid, block, LMEM)</text>
+  <text x="458" y="496" class="ts">+ launch command into the CP ring; doorbell</text>
+
+  <!-- device -->
+  <rect x="876" y="56" width="400" height="480" class="grp"/>
+  <text x="888" y="78" class="tt">command processor (device)</text>
+
+  <rect x="892" y="300" width="368" height="100" rx="6" class="unit"/>
+  <text x="904" y="350" class="ts">runs the ring in order, one launch</text>
+  <text x="904" y="368" class="ts">drained before the next command;</text>
+  <text x="904" y="386" class="ts">retired sequence number → Q_SEQNUM</text>
+
+  <rect x="892" y="428" width="368" height="90" rx="6" class="mem"/>
+  <text x="904" y="452" class="tb">CP-visible host memory</text>
+  <text x="904" y="474" class="ts">command ring, DMA staging</text>
+
+  <line x1="388" y1="135" x2="442" y2="128" class="flow"/>
+  <text x="415" y="120" class="lbl" text-anchor="middle">cmd</text>
+  <line x1="640" y1="162" x2="640" y2="188" class="flow"/>
+  <line x1="640" y1="272" x2="640" y2="296" class="flow"/>
+  <line x1="640" y1="400" x2="640" y2="424" class="flow"/>
+  <line x1="834" y1="473" x2="888" y2="473" class="flow"/>
+  <text x="840" y="464" class="lbl">ring</text>
+  <line x1="1076" y1="428" x2="1076" y2="404" class="flow"/>
+  <text x="1084" y="420" class="lbl">fetch</text>
+  <path d="M 892 350 L 862 350 L 862 286 L 400 286 L 400 440 L 392 440" class="flowb"/>
+  <text x="200" y="300" class="lbl">sequence number polled:</text>
+  <text x="200" y="316" class="lbl">event counter 0 → 1</text>
+  <text x="52" y="118" class="num">①</text><text x="78" y="117" class="tb">enqueue</text>
+  <text x="458" y="218" class="num">②</text><text x="484" y="217" class="tb">wait for dependencies</text>
+  <text x="458" y="326" class="num">③</text><text x="484" y="325" class="tb">stage the arguments</text>
+  <text x="458" y="454" class="num">④</text><text x="484" y="453" class="tb">submit</text>
+  <text x="904" y="326" class="num">⑤</text><text x="930" y="325" class="tb">execute and complete</text>
+  <text x="52" y="406" class="num">⑥</text><text x="78" y="405" class="tb">wait</text>
+</svg>

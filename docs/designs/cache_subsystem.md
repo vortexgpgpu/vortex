@@ -141,7 +141,9 @@ that the MSHR, the trace output, and every `RUNTIME_ASSERT` key on.
 
 There is no `flags` field and no `MEM_REQ_FLAG_*` constant anywhere in the RTL or
 SimX. Operations that are not plain read/write are selected by `attr`, typed
-`mem_bus_attr_t` ([VX_gpu_pkg.sv:204](../../hw/rtl/VX_gpu_pkg.sv#L204)):
+`mem_bus_attr_t` in [VX_gpu_pkg.sv](../../hw/rtl/VX_gpu_pkg.sv), one type for
+every memory bus (`MEM_ATTR_WIDTH` bits; per lane as `user` on
+`VX_lsu_mem_if`, scalar as `attr` on `VX_mem_bus_if`):
 
 | Field | Offset | Meaning |
 |---|---|---|
@@ -150,13 +152,23 @@ SimX. Operations that are not plain read/write are selected by `attr`, typed
 | `is_addr_local` | `MEM_ATTR_LOCAL_OFFS = 2` | local (scratchpad) aperture |
 | `is_addr_om` | `MEM_ATTR_OM_OFFS = 3` | OM aperture |
 | `amo` | `MEM_ATTR_AMO_OFFS = 4` | AMO sideband, `amo_req_t` |
+| `is_noalloc` | `MEM_ATTR_NOALLOC_OFFS = 4 + AMO_REQ_BITS` | a write that misses goes to memory without allocating a line; set by the command processor's LLC writes (`VX_cp_llc_port`) and by a release fence (`VX_lsu_block`) |
 
 Two placement decisions are load-bearing and documented as such in the source:
 
 - `is_flush` sits at the LSB so `VX_dcr_flush` can drive it deterministically.
-- `is_addr_om` was appended **above** `amo`, not below. `VX_cache_bank` casts the
+- `is_addr_om` and `is_noalloc` sit **above** `amo`. `VX_cache_bank` casts the
   AMO sideband **by offset**, so a bit inserted below it would silently shift
   `MEM_ATTR_AMO_OFFS` and reinterpret the atomic. Do not reorder these fields.
+
+**The library IP never sees a feature.** `VX_mem_scheduler` and
+`VX_mem_coalescer` in [`hw/rtl/libs/`](../../hw/rtl/libs/) carry `attr` as
+opaque `USER_WIDTH` bits through their queues and include only
+`VX_platform.vh`; graphics caches (TEX, RASTER, OM) instantiate them with
+`USER_WIDTH = 0`. The cache tree has no `EXT_A` ifdef: `AMO_ENABLE` is a
+parameter that gates generate blocks, the bank casts the sideband by offset,
+and `VX_CFG_EXT_AMO64_ENABLE` only widens the ALU in `VX_cache_amo`. So atomics, flushes, I/O and local routing, and write-around share
+one set of memory IP without per-feature edits.
 
 ### 2.3 The AMO operation set
 

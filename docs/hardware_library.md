@@ -1540,19 +1540,23 @@ Complex adapter modules for interfacing between different memory bus protocols a
 
 ---
 
-### VX_axi_adapter
+### VX_mem_to_axi
 
-**File:** `VX_axi_adapter.sv`  
-**Purpose:** Full AXI4 bus protocol adapter.
+**File:** `VX_mem_to_axi.sv`  
+**Purpose:** Vortex memory bus to AXI4 adapter.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `DATA_WIDTH` | - | AXI data width |
-| `ADDR_WIDTH_IN` | - | Internal address width (word) |
-| `ADDR_WIDTH_OUT` | - | AXI address width (byte) |
-| `TAG_WIDTH_IN` | - | Internal tag width |
-| `TAG_WIDTH_OUT` | - | AXI tag width |
-| `NUM_CHANNELS` | - | Number of AXI channels |
+| `DATA_WIDTH` | 512 | AXI data width |
+| `ADDR_WIDTH_IN` | 26 | Internal address width (word) |
+| `ADDR_WIDTH_OUT` | 32 | AXI address width (byte) |
+| `TAG_WIDTH_IN` | 8 | Internal tag width |
+| `TAG_WIDTH_OUT` | 8 | AXI ID width |
+| `NUM_PORTS_IN` | 1 | Input memory ports |
+| `NUM_BANKS_OUT` | 1 | AXI ports |
+| `INTERLEAVE` | 0 | Interleave lines across ports |
+| `TAG_BUFFER_SIZE` | 16 | Outstanding transactions per port |
+| `WRITE_TRACK_DEPTH` | 8 | Outstanding writes tracked per port |
 
 **Features:**
 - Full AXI4 protocol support:
@@ -1592,22 +1596,25 @@ Complex adapter modules for interfacing between different memory bus protocols a
 
 ---
 
-### VX_avs_adapter
+### VX_mem_to_avs
 
-**File:** `VX_avs_adapter.sv`  
-**Purpose:** Avalon-ST (Intel/Altera) bus adapter.
+**File:** `VX_mem_to_avs.sv`  
+**Purpose:** Vortex memory bus to Avalon-MM (Intel/Altera) adapter.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `DATA_WIDTH` | - | Avalon data width |
-| `ADDR_WIDTH_IN` | - | Internal address width |
-| `ADDR_WIDTH_OUT` | - | Avalon address width |
-| `BURST_WIDTH` | - | Burst count width |
-| `NUM_BANKS` | - | Number of memory banks |
-| `TAG_WIDTH` | - | Tag width |
+| `DATA_WIDTH` | 1 | Avalon data width |
+| `ADDR_WIDTH_IN` | 1 | Internal address width |
+| `ADDR_WIDTH_OUT` | 32 | Avalon address width |
+| `BURST_WIDTH` | 1 | Burst count width |
+| `NUM_PORTS_IN` | 1 | Input memory ports |
+| `NUM_BANKS_OUT` | 1 | Avalon banks |
+| `TAG_WIDTH` | 1 | Tag width |
+| `RD_QUEUE_SIZE` | 1 | Outstanding reads per bank |
+| `INTERLEAVE` | 0 | Interleave lines across banks |
 
 **Features:**
-- Avalon-ST address and burst count translation
+- Avalon-MM address and burst count translation
 - Single-cycle transaction support
 - Multi-bank routing
 - Tag buffer for response routing
@@ -1937,8 +1944,8 @@ Infrastructure for runtime debug observation and serial trace extraction.
 |---|--------|----------|------|---------|
 | 1 | VX_1rw1r_ram | Memory | Varies | 1 cycle |
 | 2 | VX_allocator | Allocator | Small | 0 cycles |
-| 3 | VX_avs_adapter | Memory Adapter | Large | Multi-cycle |
-| 4 | VX_axi_adapter | Memory Adapter | Large | Multi-cycle |
+| 3 | VX_mem_to_avs | Memory Adapter | Large | Multi-cycle |
+| 4 | VX_mem_to_axi | Memory Adapter | Large | Multi-cycle |
 | 5 | VX_axi_write_ack | Memory Adapter | Small | 0-1 cycles |
 | 6 | VX_bits_concat | Bit Manip | Zero | 0 cycles |
 | 7 | VX_bits_insert | Bit Manip | Zero | 0 cycles |

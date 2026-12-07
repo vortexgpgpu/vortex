@@ -200,16 +200,10 @@ descriptor programming `vortex::dxa::program_{1..5}d`,
    replace the flat `work_list` engine with Setup/AddrGen/GmemReq/RspBuf/
    SmemWr sub-objects for true RTL module-correspondence and on-demand
    address generation.
-4. **Dead-code cleanup**: remove the uninstantiated
-   [`VX_dxa_rsp_buf.sv`](../../hw/rtl/dxa/VX_dxa_rsp_buf.sv), the dead pkg
-   types (`dxa_issue_dec_t`, `dxa_worker_cmd_t`, `dxa_completion_info_t`,
-   `dxa_smem_done_t`), and correct the stale
-   [`VX_dxa_worker.sv:16`](../../hw/rtl/dxa/VX_dxa_worker.sv#L16) header
-   that still names 5 submodules including rsp_buf.
-5. **Reserved META extension fields** `SWIZZLE`/`INTERLEAVE`/`L2PROMO`
+4. **Reserved META extension fields** `SWIZZLE`/`INTERLEAVE`/`L2PROMO`
    ([`VX_types.toml:282-291`](../../VX_types.toml#L282)) — allocated but
    wired nowhere; placeholders for SMEM swizzling / L2 prefetch promotion.
-6. **Cross-issuer multicast** (`dxa_multicast_from(rank)`) and the
+5. **Cross-issuer multicast** (`dxa_multicast_from(rank)`) and the
    Hopper-style cross-core DSMEM path, plus a
    zero-arg `dxa_multicast` overload now feasible against the
    `get_cluster_size()` CSR.

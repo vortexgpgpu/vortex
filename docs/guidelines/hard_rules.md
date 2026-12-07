@@ -61,6 +61,14 @@ The MUST rules, in one place. Breaking one is a rating-5 review finding ([code-r
 | [C-COR-4](cpp/correctness.md) | A broken invariant fails loudly; it is never skipped or clamped. |
 | [C-API-3](cpp/runtime_api.md) | A recoverable runtime error is a return code, never an abort. |
 
+## Design documents
+
+| ID | Rule |
+|---|---|
+| [X-DOC-1](shared/design_docs.md) | Extend an existing design doc before creating one; a new doc only for a new unit, an ISA extension no unit executes, a software layer or a class of features. |
+| [X-DOC-2](shared/design_docs.md) | A change that affects a design updates every doc that describes it, in the same pull request; measured numbers name their gate entry or are dated. |
+| [X-DOC-4](shared/design_docs.md) | A design doc's first figure is its architecture with numbered steps, walked step by step by section 3. |
+
 ## Code hygiene
 
 | ID | Rule |

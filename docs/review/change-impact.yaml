@@ -16,7 +16,7 @@
 # drift apart.
 
 schema: 1
-policy_version: 8
+policy_version: 9
 
 classes:
   R0: "No effect on what is built, run or enforced: prose, comments, whitespace."

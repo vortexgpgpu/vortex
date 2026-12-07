@@ -6,7 +6,7 @@
 
 ### Cycle-Approximate Simulation
 
-SimX is a C++ cycle-level in-house simulator developed for Vortex. The relevant files are located in the `simx` folder. The [readme](README.md) has the most detailed instructions for building and running simX.
+SimX is a C++ cycle-level in-house simulator developed for Vortex. Its sources are in [`sim/simx`](../sim/simx/); the [top-level README](../README.md) shows how to build and run it, and [simx_simulator_architecture.md](designs/simx_simulator_architecture.md) describes the model.
 
 - To install on your own system, [follow this document](install_vortex.md).
 - For the different Georgia Tech environments Vortex supports, [read this document](environment_setup.md).

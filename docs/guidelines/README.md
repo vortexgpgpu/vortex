@@ -13,6 +13,7 @@ Then read the modules for what you touch:
 | | [shared/configuration.md](shared/configuration.md) | `VX_CFG_*` knobs, `ifdef` use, knob-off identity, configuration coverage |
 | | [shared/layering.md](shared/layering.md) | `sw/` and `hw/`/`sim/` isolation, `sw/common`, installed headers |
 | | [shared/evidence.md](shared/evidence.md) | golden data, Beacon, perf and parity evidence, silenced tests |
+| | [shared/design_docs.md](shared/design_docs.md) | when a design doc is created or updated, its skeleton, figures and writing |
 | | [../bug_fixes.md](../bug_fixes.md) | root cause, patches, perf/area/timing regressions |
 | Verilog | [verilog/style.md](verilog/style.md) | layout, lint, `ifdef` and trace style |
 | | [verilog/interfaces.md](verilog/interfaces.md) | interface ownership, handshakes, assertions |

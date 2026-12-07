@@ -10,7 +10,7 @@ This guide explains how to run synthesis, timing analysis, area analysis, and po
 
 - [Design Configuration](#design-configuration)
 - [Generating SAIF Files](#generating-saif-files)
-- [Specifying SAIF_INST](#specifying-saif_inst)
+- [Specifying the SAIF instance](#specifying-the-saif-instance)
 - [DUT Sub-Component Evaluation](#dut-sub-component-evaluation)
 - [Xilinx (Vivado)](#xilinx-vivado)
 - [Altera (Quartus)](#altera-quartus)
@@ -169,7 +169,7 @@ Available drivers for SAIF generation:
 
 ---
 
-## Specifying SAIF_INST
+## Specifying the SAIF instance
 
 When reading a SAIF file, the tool must strip the testbench hierarchy prefix from signal names so they align with the synthesized netlist. `SAIF_INST` specifies this prefix.
 

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 880" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 960" font-family="Helvetica, Arial, sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
@@ -24,24 +24,42 @@
     .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
     .lbl     { fill:#1c6ca8; font-size:12px; }
     .lbk     { fill:#44525f; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1400" height="880" fill="#ffffff"/>
-  <text x="24" y="34" class="tb" font-size="20">Vortex FPU — front end, native backend, and per-operation cores</text>
+  <rect x="0" y="0" width="1400" height="960" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Vortex FPU — between issue and commit: front end, native backend, and per-operation cores</text>
+  <rect x="40" y="50" width="400" height="62" rx="6" class="core"/>
+  <text x="52" y="72" class="tb">issue</text>
+  <text x="52" y="92" class="ts">F, D and Zfhmin instructions; mstatus.FS gates them;</text>
+  <text x="52" y="106" class="ts">operands read from the register files</text>
+  <rect x="500" y="50" width="400" height="62" rx="6" class="unit"/>
+  <text x="512" y="72" class="tb">SFU → TFU</text>
+  <text x="512" y="92" class="ts">special functions (custom-2) run beside the FPU,</text>
+  <text x="512" y="106" class="ts">through the SFU; their pipeline is in §7</text>
+  <rect x="960" y="50" width="400" height="62" rx="6" class="core"/>
+  <text x="972" y="72" class="tb">commit</text>
+  <text x="972" y="92" class="ts">result to the FP or integer register file;</text>
+  <text x="972" y="106" class="ts">fflags OR-ed into the warp's fcsr</text>
+  <path d="M110,112 L110,162" class="flow"/>
+  <text x="118" y="128" class="lbl">FPU instructions</text>
+  <path d="M1195,166 L1195,116" class="flow"/>
+  <text x="1203" y="128" class="lbl">result, fflags</text>
+  <g transform="translate(0,80)">
+
 
   <!-- ══════════ front end ══════════ -->
   <rect x="24" y="56" width="1352" height="180" class="grp"/>
-  <text x="36" y="80" class="tb">VX_fpu_unit — one request path per FPU block (VX_CFG_NUM_FPU_BLOCKS = issue width)</text>
+  <text x="140" y="80" class="tb">VX_fpu_unit — one request path per FPU block (VX_CFG_NUM_FPU_BLOCKS = issue width)</text>
 
   <rect x="40" y="96" width="250" height="124" rx="6" class="core"/>
-  <text x="52" y="118" class="tb">VX_lane_dispatch</text>
-  <text x="52" y="140" class="ts">issue slots → FPU blocks</text>
+  <text x="52" y="140" class="ts">VX_lane_dispatch: issue slots → blocks</text>
   <text x="52" y="156" class="ts">SIMD width → FPU lanes</text>
   <text x="52" y="180" class="ts">operands: rs1, rs2, rs3,</text>
   <text x="52" y="196" class="ts">XLEN wide per lane</text>
 
   <rect x="330" y="96" width="300" height="124" rx="6" class="unit"/>
-  <text x="342" y="118" class="tb">request</text>
   <text x="342" y="140" class="ts">tag store (VX_index_buffer): the instruction</text>
   <text x="342" y="156" class="ts">header waits here; only a small tag travels</text>
   <text x="342" y="180" class="ts">rounding mode: frm = DYN is replaced</text>
@@ -56,7 +74,6 @@
   <text x="682" y="210" class="tt">all four share one port list</text>
 
   <rect x="1030" y="96" width="330" height="124" rx="6" class="core"/>
-  <text x="1042" y="118" class="tb">response</text>
   <text x="1042" y="140" class="ts">tag → header; VX_lane_gather → commit</text>
   <text x="1042" y="160" class="ts">each packet's fflags OR-ed into the</text>
   <text x="1042" y="176" class="ts">warp's fcsr as the packet returns</text>
@@ -71,7 +88,6 @@
   <text x="36" y="288" class="tb">Native backend — VX_fpu_std / VX_fpu_dsp</text>
 
   <rect x="40" y="304" width="1320" height="56" rx="6" class="unit"/>
-  <text x="52" y="326" class="tb">request switch</text>
   <text x="200" y="326" class="ts">core = op_type[3:2] — 00 FMA · 01 DIV / SQRT · 10 CVT · 11 NCP;   F2F (1101) is steered to CVT</text>
   <text x="200" y="346" class="tt">one request is in exactly one core; the four cores run independently and in parallel</text>
 
@@ -110,7 +126,7 @@
   <text x="398" y="522" class="t">STD: VX_fdivsqrt_unit</text>
   <text x="398" y="542" class="ts">one iterator for both operations</text>
   <text x="398" y="562" class="t">DSP: VX_fdiv_unit + VX_fsqrt_unit</text>
-  <text x="398" y="582" class="ts">F32 vendor IP, else the soft iterator</text>
+  <text x="398" y="582" class="ts">vendor IP in FLEN-32 FPGA builds, else soft</text>
   <rect x="388" y="606" width="292" height="56" rx="4" class="box"/>
   <text x="398" y="626" class="ts">the unit packs and NaN-boxes at the</text>
   <text x="398" y="642" class="ts">active format; no result mux</text>
@@ -159,9 +175,8 @@
   <path d="M 1204 360 L 1204 396" class="flow"/>
 
   <rect x="40" y="756" width="1320" height="52" rx="6" class="unit"/>
-  <text x="52" y="778" class="tb">response arbiter</text>
-  <text x="200" y="778" class="ts">VX_stream_arb over the four cores → {per-lane result, fflags, has_fflags, tag}</text>
-  <text x="200" y="796" class="tt">each core merges fflags over its active lanes; responses leave in completion order, the tag restores the instruction</text>
+  <text x="236" y="778" class="ts">VX_stream_arb over the four cores → {per-lane result, fflags, has_fflags, tag}</text>
+  <text x="236" y="796" class="tt">each core merges fflags over its active lanes; responses leave in completion order, the tag restores the instruction</text>
 
   <path d="M 198 726 L 198 756" class="flow"/>
   <path d="M 534 726 L 534 756" class="flow"/>
@@ -171,4 +186,11 @@
   <path d="M 1360 782 L 1388 782 L 1388 250 L 1196 250 L 1196 236" class="flowb"/>
 
   <text x="24" y="856" class="tt">Purple = pipeline glue · blue = FPU logic · white = one processing element (PE), instantiated once per serialized lane group.</text>
+  <text x="52" y="118" class="tb"><tspan class="num">①</tspan> dispatch</text>
+  <text x="342" y="118" class="tb"><tspan class="num">②</tspan> request</text>
+  <text x="52" y="326" class="tb"><tspan class="num">③</tspan> request switch</text>
+  <text x="214" y="386" class="tb"><tspan class="num">④</tspan> per-class cores</text>
+  <text x="52" y="778" class="tb"><tspan class="num">⑤</tspan> response arbiter</text>
+  <text x="1042" y="118" class="tb"><tspan class="num">⑥</tspan> response</text>
+  </g>
 </svg>

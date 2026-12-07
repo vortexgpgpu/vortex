@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 545" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:20px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1060" height="545" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Port timing forms: when a packet sent at cycle c becomes visible</text>
+  <text x="426.0" y="70" class="tb" text-anchor="middle">c</text>
+  <line x1="340" y1="80" x2="340" y2="515" stroke="#c9d1d9" stroke-dasharray="2 4"/>
+  <text x="598.0" y="70" class="tb" text-anchor="middle">c+1</text>
+  <line x1="512" y1="80" x2="512" y2="515" stroke="#c9d1d9" stroke-dasharray="2 4"/>
+  <text x="770.0" y="70" class="tb" text-anchor="middle">c+2</text>
+  <line x1="684" y1="80" x2="684" y2="515" stroke="#c9d1d9" stroke-dasharray="2 4"/>
+  <text x="942.0" y="70" class="tb" text-anchor="middle">c+3</text>
+  <line x1="856" y1="80" x2="856" y2="515" stroke="#c9d1d9" stroke-dasharray="2 4"/>
+  <line x1="1028" y1="80" x2="1028" y2="515" stroke="#c9d1d9" stroke-dasharray="2 4"/>
+  <rect x="24" y="100" width="300" height="70" rx="6" class="unit"/>
+  <text x="36" y="126" class="tb">register</text>
+  <text x="36" y="148" class="ts">bind(&amp;in, 1): an RTL register</text>
+  <rect x="348" y="108" width="156" height="54" rx="5" class="box"/>
+  <text x="356" y="130" class="t">send</text>
+  <rect x="520" y="108" width="156" height="54" rx="5" class="mem"/>
+  <text x="528" y="130" class="t">visible</text>
+  <text x="528" y="150" class="ts">reader woken</text>
+  <rect x="24" y="180" width="300" height="70" rx="6" class="unit"/>
+  <text x="36" y="206" class="tb">pipeline</text>
+  <text x="36" y="228" class="ts">bind(&amp;in, 3); a 2-entry port</text>
+  <text x="36" y="244" class="tt">capacity counts packets in flight</text>
+  <rect x="348" y="188" width="156" height="54" rx="5" class="box"/>
+  <text x="356" y="210" class="t">send A</text>
+  <rect x="520" y="188" width="156" height="54" rx="5" class="box"/>
+  <text x="528" y="210" class="t">send B</text>
+  <text x="528" y="230" class="ts">now full: 2 in flight</text>
+  <rect x="864" y="188" width="156" height="54" rx="5" class="mem"/>
+  <text x="872" y="210" class="t">A visible</text>
+  <text x="872" y="230" class="ts">B visible at c+4</text>
+  <rect x="24" y="260" width="300" height="70" rx="6" class="unit"/>
+  <text x="36" y="286" class="tb">wire</text>
+  <text x="36" y="308" class="ts">latency 0 or bypass_to(out)</text>
+  <rect x="348" y="268" width="156" height="54" rx="5" class="mem"/>
+  <text x="356" y="290" class="t">visible</text>
+  <text x="356" y="310" class="ts">readers after the sender</text>
+  <rect x="520" y="268" width="156" height="54" rx="5" class="mem"/>
+  <text x="528" y="290" class="t">visible</text>
+  <text x="528" y="310" class="ts">readers before it</text>
+  <rect x="24" y="340" width="300" height="70" rx="6" class="unit"/>
+  <text x="36" y="366" class="tb">credit</text>
+  <text x="36" y="388" class="ts">RegSlice across domains</text>
+  <rect x="348" y="348" width="156" height="54" rx="5" class="box"/>
+  <text x="356" y="370" class="ts">send, credit −1</text>
+  <rect x="520" y="348" width="156" height="54" rx="5" class="mem"/>
+  <text x="528" y="370" class="t">visible; pop</text>
+  <rect x="692" y="348" width="156" height="54" rx="5" class="mem"/>
+  <text x="700" y="370" class="t">credit +1</text>
+  <text x="700" y="390" class="ts">via pop_callback</text>
+  <rect x="24" y="420" width="300" height="70" rx="6" class="unit"/>
+  <text x="36" y="446" class="tb">registered ready</text>
+  <text x="36" y="468" class="ts">set_registered_ready(true)</text>
+  <rect x="348" y="428" width="156" height="54" rx="5" class="box"/>
+  <text x="356" y="450" class="ts">pop frees a slot</text>
+  <rect x="520" y="428" width="156" height="54" rx="5" class="mem"/>
+  <text x="528" y="450" class="t">slot offered</text>
+  <text x="528" y="470" class="ts">to producers</text>
+  <text x="24" y="531" class="tt">A visible packet wakes its reader that cycle; a send never wakes the reader early (timed kernel).</text>
+</svg>

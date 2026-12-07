@@ -331,7 +331,7 @@ application that uses `LR`/`SC` cannot host a `model_parity` case
 ## 9. Verification
 
 The multi-core cases in
-[`ci/testcases/amo.yaml`](../../ci/testcases/amo.yaml) run
+[`ci/testcases/isa/amo.yaml`](../../ci/testcases/isa/amo.yaml) run
 `tests/regression/amo` over both hierarchies:
 
 | case | hierarchy | drivers | tier |

@@ -66,7 +66,7 @@ scale serves both: there is no separate severity.
 | 5 | must fix: a correctness bug on a supported configuration; a broken contract (one side changed without the other); a MUST rule ([hard_rules.md](../guidelines/hard_rules.md)) broken; a missing obligation of the change's class; an opened trust boundary; a gate that would pass a regression | fix |
 | 4 | should fix: a likely bug with a concrete failure scenario, or a design or SHOULD-rule issue for which a clearly better alternative exists | fix, or a waiver the maintainer grants (§6) |
 | 3 | recommended: a real concern without a clearly better alternative, or a SHOULD rule departed from without a stated reason | the author decides, and says why |
-| 2 | follow-up: a latent risk with a narrow trigger, a document that now disagrees with the code, or a concern for which no better alternative was found | tracked |
+| 2 | follow-up: a latent risk with a narrow trigger, a document that already disagreed with the code before the change (one the change makes wrong breaks X-DOC-2), or a concern for which no better alternative was found | tracked |
 | 1 | a nit | none |
 
 Every finding states:

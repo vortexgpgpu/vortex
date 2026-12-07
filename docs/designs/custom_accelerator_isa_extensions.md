@@ -486,8 +486,9 @@ Each of these was built or drafted, and each is wrong.
 | a bounded in-flight pool with real back-pressure | an unbounded queue hides exactly the stalls the design must survive |
 | deterministic ordering: insertion-order containers, stable arbitration | runs reproduce bit for bit |
 
-A unit may touch another only through its ports and event links — see
-[`simobject.md`](../simobject.md).
+A unit may touch another only through its ports and event links: see
+[the cardinal rule](../simobject.md#the-cardinal-rule) and C-SIM-1 in
+[simx_modelling.md](../guidelines/cpp/simx_modelling.md).
 
 ---
 

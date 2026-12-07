@@ -372,7 +372,7 @@ When the core has an LMEM DMA agent (`VX_CFG_EXT_DXA_ENABLE` or
 (`LMEM_NUM_BANKS × XLEN/8` bytes) instead, when that is larger: the agents
 move whole bank rows, so DXA multicast steps receivers by whole rows and a
 block-major WGMMA operand at `__local_mem()` must start one
-([tensor_core_wgmma_engine.md §6.1](tensor_core_wgmma_engine.md)). This is
+([tensor_core_wgmma_engine.md §2.4](tensor_core_wgmma_engine.md#24-shared-memory-descriptors)). This is
 `LMEM_SLOT_ALIGN` in `VX_gpu_pkg`, mirrored for SimX and the runtime by
 [`lmem_slot.h`](../../sw/common/lmem_slot.h). The bank row exceeds
 `MEM_BLOCK_SIZE` only when `LMEM_NUM_BANKS` x XLEN/8 does: with the default

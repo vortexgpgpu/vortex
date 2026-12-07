@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 330" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1240" height="330" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">FPU and TFU — where each sits in a core</text>
+
+  <rect x="24" y="60" width="200" height="100" rx="6" class="core"/>
+  <text x="36" y="106" class="ts">F, D, Zfhmin; custom-2</text>
+  <text x="36" y="122" class="ts">for TFU; illegal FP →</text>
+  <text x="36" y="138" class="ts">no-op SGNJ + assert</text>
+
+  <rect x="260" y="60" width="200" height="100" rx="6" class="core"/>
+  <text x="272" y="106" class="ts">operands rs1, rs2, rs3,</text>
+  <text x="272" y="122" class="ts">XLEN wide per lane;</text>
+  <text x="272" y="138" class="ts">FS gates FP instructions</text>
+
+  <rect x="500" y="56" width="360" height="110" rx="6" class="unit"/>
+  <text x="512" y="102" class="ts">one request path per issue slot;</text>
+  <text x="512" y="118" class="ts">FMA, DIV/SQRT, CVT, NCP cores;</text>
+  <text x="512" y="134" class="ts">IEEE results and fflags</text>
+
+  <rect x="500" y="190" width="360" height="110" rx="6" class="unit"/>
+  <text x="512" y="236" class="ts">rcp, rsqrt, ex2, lg2, sinpi, cospi, tanh;</text>
+  <text x="512" y="252" class="ts">approximate, no fflags, no rounding mode;</text>
+  <text x="512" y="268" class="ts">runs beside the FPU</text>
+
+  <rect x="900" y="56" width="316" height="110" rx="6" class="core"/>
+  <text x="912" y="102" class="ts">FP or integer register file;</text>
+  <text x="912" y="118" class="ts">fflags OR-ed into the warp's fcsr</text>
+
+  <rect x="900" y="190" width="316" height="110" rx="6" class="box"/>
+  <text x="912" y="214" class="tb">other users of FPU leaf units</text>
+  <text x="912" y="236" class="ts">RTU geometry: VX_fma_unit, VX_fdiv_unit</text>
+  <text x="912" y="252" class="ts">flush-to-zero (SUBNORM_ENABLE = 0)</text>
+
+  <line x1="224" y1="110" x2="256" y2="110" class="flow"/>
+  <line x1="460" y1="110" x2="496" y2="110" class="flow"/>
+  <path d="M480 110 L480 245 L496 245" class="flow"/>
+  <line x1="860" y1="110" x2="896" y2="110" class="flow"/>
+  <path d="M860 245 L880 245 L880 140 L896 140" class="flow"/>
+  <text x="36" y="84" class="tb">decode</text>
+  <text x="272" y="84" class="tb">issue and dispatch</text>
+  <text x="512" y="80" class="tb">FPU — VX_fpu_unit</text>
+  <text x="512" y="214" class="tb">TFU — VX_tfu_unit, behind the SFU</text>
+  <text x="912" y="80" class="tb">commit and writeback</text>
+</svg>

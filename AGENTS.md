@@ -146,6 +146,8 @@ python3 ci/roofline.py --app=sgemm --driver=simx --args="-n128" --flops=4194304 
 
 - **Pipeline isolation** ([V-ISO-1…6](docs/guidelines/verilog/pipeline_isolation.md)): extensions attach at the extension points (an execution unit behind dispatch, decode, the uop sequencer, the existing scheduler hooks, memory), never inside the shared pipeline; anything else needs the V-ISO-6 justification and the maintainer's approval. The change-impact classifier raises such a change to R3.
 
+- **Design docs** ([X-DOC-1…5](docs/guidelines/shared/design_docs.md)): extend the component's doc before creating one; update every doc the change affects in the same PR; the first figure is the numbered architecture that section 3 walks, and section 4 lists the optimizations with their gain and cost.
+
 - **SimX Cardinal Rule** ([C-SIM-1](docs/guidelines/cpp/simx_modelling.md)): units communicate only through their ports and event links; never reach across the ownership hierarchy.
 
 ---

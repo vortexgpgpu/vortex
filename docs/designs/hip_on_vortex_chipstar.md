@@ -36,7 +36,7 @@ lowering, the runtime) is external, installed by CI into `$TOOLDIR`.
 | [`ci/toolchain_prebuilt.sh.in`](../../ci/toolchain_prebuilt.sh.in) | `chipstar()` packages `$TOOLDIR/chipstar` into a tarball. |
 | [`tests/hip/common.mk`](../../tests/hip/common.mk) | The real build/run engine: chipStar hipcc → SPIR-V, POCL JITs to Vortex, runs on simx/rtlsim/opae/xrt. Passes `--offload-pointer-width=$(XLEN)` and `POCL_VORTEX_XLEN=$(XLEN)`. |
 | [`tests/hip/`](../../tests/hip/) | Four real HIP tests (`__global__` kernels, `hipMalloc`/`hipMemcpy`/`<<<>>>`/`hipDeviceSynchronize`): [`vecadd`](../../tests/hip/vecadd/), [`sgemm`](../../tests/hip/sgemm/), and the atomics pair [`histogram`](../../tests/hip/histogram/) + [`atomicreduce`](../../tests/hip/atomicreduce/). `TESTS` and the per-backend sweep live in [`tests/hip/Makefile`](../../tests/hip/Makefile). |
-| [`ci/testcases/hip.yaml`](../../ci/testcases/hip.yaml) | The `hip` catalog category — one case per driver, each `make -C tests/hip run-{driver}`, over `xlen: [32, 64]` at `tier: smoke`. Selected with `pytest ci -m hip` (the `regression.sh --test hip` wrapper routes through the same catalog). |
+| [`ci/testcases/sw/hip.yaml`](../../ci/testcases/sw/hip.yaml) | The `hip` catalog category — one case per driver, each `make -C tests/hip run-{driver}`, over `xlen: [32, 64]` at `tier: smoke`. Selected with `pytest ci -m hip` (the `regression.sh --test hip` wrapper routes through the same catalog). |
 
 There is **no in-tree HIP runtime shim** — the references to chipStar/hipcc
 in [`sw/runtime/common/device.cpp`](../../sw/runtime/common/device.cpp),
