@@ -115,6 +115,17 @@ tests:
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -r soccer_ref_g2.png -g 2
+# The TEX unit without its format extension (on with TEX by default), so its
+# pipeline without the decode and descriptor stages stays covered: trilinear.
+- id: gfx_tex-fmt_off
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE
+  args: -i soccer.png -r soccer_ref_g2.png -g 2
+  allfeat: false
 # A banked tcache: the TEX core needs one request port per bank (the socket
 # binds that many), each tap on its line's bank.
 - id: gfx_tex-tcache4

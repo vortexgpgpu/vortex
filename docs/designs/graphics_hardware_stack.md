@@ -355,7 +355,7 @@ says what its model approximates.
 | `VX_CFG_EXT_OM_ENABLE` | 8 | OM | |
 | `VX_CFG_EXT_RTU_ENABLE` | 11 | RTU | |
 | `VX_CFG_EXT_OM_SRGB_ENABLE` | 18 | OM sRGB conversion (on with OM) | OM |
-| `VX_CFG_EXT_TEX_FMT_ENABLE` | 19 | TEX format extension | TEX |
+| `VX_CFG_EXT_TEX_FMT_ENABLE` | 19 | TEX format extension (on with TEX) | TEX |
 | `VX_CFG_TEX_FMT_BPTC_ENABLE` | 20 | BC6H/BC7 decoders (default on) | TEX_FMT |
 | `VX_CFG_EXT_GEOM_ENABLE` | 21 | GEOM | RASTER |
 | `VX_CFG_EXT_TEX_FMT_ENABLE` (XLEN 32) | 22 | TEX descriptor mode | TEX_FMT, XLEN 32 |

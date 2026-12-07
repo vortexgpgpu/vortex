@@ -506,7 +506,7 @@ per register: a pass enters the filter when its taps are in, holds it
 | knob | default | meaning |
 |---|---|---|
 | `VX_CFG_EXT_TEX_ENABLE` | false | the unit (misa extension bit 6) |
-| `VX_CFG_EXT_TEX_FMT_ENABLE` | false | format extension, requires TEX (bit 19); at XLEN 32 also descriptor mode (bit 22) |
+| `VX_CFG_EXT_TEX_FMT_ENABLE` | TEX | format extension, on with TEX (bit 19); at XLEN 32 also descriptor mode (bit 22) |
 | `VX_CFG_TEX_FMT_BPTC_ENABLE` | true | BC6H/BC7 decoders under TEX_FMT (bit 20) |
 | `VX_CFG_NUM_TEX_CORES` | `max(1, ⌈NUM_CORES/8⌉)` | sampler pipelines per socket |
 | `VX_CFG_TEX_REQ_QUEUE_SIZE` | `max(8, 2·⌈NUM_THREADS/NUM_SFU_LANES⌉)` | ops in flight per core; compare reference slots |

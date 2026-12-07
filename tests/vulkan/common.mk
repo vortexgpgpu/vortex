@@ -64,12 +64,16 @@ ifneq ($(NO_OM),1)
 CONFIGS += -DVX_CFG_EXT_OM_ENABLE
 endif
 # TEX_FMT := 1 -> the TEX format extension (BC1-7, half and packed float, sRGB,
-# snorm and packed 16-bit formats decoded by the unit, canonical layout); with
-# it vortexpipe samples those formats on the TEX unit instead of in software.
+# snorm and packed 16-bit formats decoded by the unit, canonical layout; on
+# with TEX by default); with it vortexpipe samples those formats on the TEX
+# unit instead of in software. TEX_FMT := 0 -> the unit without it.
 ifeq ($(TEX_FMT),1)
 ifneq ($(NO_TEX),1)
 CONFIGS += -DVX_CFG_EXT_TEX_FMT_ENABLE
 endif
+endif
+ifeq ($(TEX_FMT),0)
+CONFIGS += -DVX_CFG_EXT_TEX_FMT_DISABLE
 endif
 # TEX_FMT_BPTC := 0 -> the format extension without its BC6H/BC7 decoders
 # (misa bit 32+20 clear: vortexpipe samples BPTC in software).

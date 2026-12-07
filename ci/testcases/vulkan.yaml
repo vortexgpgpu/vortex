@@ -643,9 +643,9 @@ tests:
 # bit-clear run passes; its control makes vortexpipe ignore the clear bit
 # (VORTEXPIPE_IGNORE_TEX_FMT / _TEX_BPTC) and must fail.
 - {id: tex_fmt-smoke-fmt_off, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
-   vars: {OPTS: smoke}, timeout: 5400, touches: [sim/simx/tex/, tests/vulkan/tex_fmt]}
+   vars: {TEX_FMT: 0, OPTS: smoke}, timeout: 5400, touches: [sim/simx/tex/, tests/vulkan/tex_fmt]}
 - {id: ctl_tex_fmt_smoke_fmt_off_ignored, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
-   vars: {OPTS: smoke}, env: {VORTEXPIPE_IGNORE_TEX_FMT: 1}, timeout: 5400, touches: [sim/simx/tex/, tests/vulkan/tex_fmt], expect_fail: true}
+   vars: {TEX_FMT: 0, OPTS: smoke}, env: {VORTEXPIPE_IGNORE_TEX_FMT: 1}, timeout: 5400, touches: [sim/simx/tex/, tests/vulkan/tex_fmt], expect_fail: true}
 - {id: tex_fmt-bptc-bptc_off, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",
    vars: {TEX_FMT: 1, TEX_FMT_BPTC: 0, OPTS: bptc}, timeout: 5400, touches: [sim/simx/tex/, tests/vulkan/tex_fmt]}
 - {id: ctl_tex_fmt_bptc_off_ignored, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/tex_fmt, target: "run-{driver}",

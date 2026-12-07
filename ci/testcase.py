@@ -86,7 +86,7 @@ _DUT_SHAPE_FLAGS = ("VX_CFG_NUM_THREADS", "VX_CFG_NUM_WARPS", "VX_CFG_NUM_CORES"
                     "VX_CFG_L2_ENABLE", "VX_CFG_L2_SIZE")
 # make-run variables that switch a feature of the set off.
 _ALLFEAT_OFF_VARS = {"NO_TEX": "1", "NO_RASTER": "1", "NO_OM": "1",
-                     "TEX_FMT_BPTC": "0"}
+                     "TEX_FMT": "0", "TEX_FMT_BPTC": "0"}
 _ALLFEAT_TIER = "full"
 
 # Per-case wall times (seconds, per xlen) measured by a CI run, recorded by

@@ -36,8 +36,8 @@ SHADERS := $(SRC_DIR)/tex_desc.comp
 LDLIBS += -lm
 
 # Descriptor mode comes with TEX_FMT at XLEN 32 (misa bit 32+22).
-ifeq ($(TEX_FMT)$(XLEN),132)
-ifeq ($(filter 1,$(NO_TEX) $(NO_TEX_DESC)),)
+ifeq ($(XLEN),32)
+ifeq ($(filter 1,$(NO_TEX) $(NO_TEX_DESC))$(filter 0,$(TEX_FMT)),)
 EXPECT_TEX_DESC := 1
 endif
 endif
