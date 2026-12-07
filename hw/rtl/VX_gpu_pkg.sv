@@ -2394,7 +2394,7 @@ package VX_gpu_pkg;
     localparam TCACHE_BATCH_SEL_BITS = arb_sel_bits(TEX_MEM_REQS, TCACHE_NUM_REQS);
     // VX_tex_mem's request ids; descriptor mode adds a top id bit that marks
     // a descriptor fill's word read (its word index in the low bits)
-    localparam TEX_MEM_ID_BITS    = (`CLOG2(`VX_CFG_TEX_MEM_QUEUE_SIZE) + TCACHE_BATCH_SEL_BITS);
+    localparam TEX_MEM_ID_BITS    = (`LOG2UP(`VX_CFG_TEX_MEM_QUEUE_SIZE) + TCACHE_BATCH_SEL_BITS);
 `ifdef EXT_TEX_DESC_ENABLE
     localparam TCACHE_TAG_ID_BITS    = (TEX_MEM_ID_BITS + 1);
 `else
@@ -2437,14 +2437,14 @@ package VX_gpu_pkg;
 `endif
 
     localparam RCACHE_BATCH_SEL_BITS = arb_sel_bits(RASTER_MEM_REQS, RCACHE_NUM_REQS);
-    localparam RCACHE_TAG_ID_BITS    = (`CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + RCACHE_BATCH_SEL_BITS);
+    localparam RCACHE_TAG_ID_BITS    = (`LOG2UP(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + RCACHE_BATCH_SEL_BITS);
 
     // The primitive/tile fetch unit owns a VX_mem_scheduler whose memory-side tag
     // width is UUID + CLOG2(queue_size) + batch-select bits. The scheduler runs
     // un-coalesced (LINE_SIZE defaults to WORD_SIZE), so each request is its own
     // batch: mem-tag width = UUID + CLOG2(queue_size) + arb_sel_bits(reqs,
     // channels). This matches the scheduler's internal MEM_TAG_WIDTH.
-    localparam RCACHE_FETCH_TAG_WIDTH  = (UUID_WIDTH + `CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(RASTER_MEM_REQS, RCACHE_NUM_REQS));
+    localparam RCACHE_FETCH_TAG_WIDTH  = (UUID_WIDTH + `LOG2UP(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(RASTER_MEM_REQS, RCACHE_NUM_REQS));
     // The rcache carries only the fetch requester (early-Z reads the ocache).
     localparam RCACHE_TAG_WIDTH      = RCACHE_FETCH_TAG_WIDTH;
     // Cache-side bus width (raster_core → flush wrapper → rcache).
@@ -2472,7 +2472,7 @@ package VX_gpu_pkg;
     localparam OM_MEM_REQS           = (3 * OM_CORE_LANES);
 
     localparam OCACHE_BATCH_SEL_BITS = arb_sel_bits(OM_MEM_REQS, OCACHE_NUM_REQS);
-    localparam OCACHE_TAG_ID_BITS    = (`CLOG2(`VX_CFG_OM_MEM_QUEUE_SIZE) + OCACHE_BATCH_SEL_BITS);
+    localparam OCACHE_TAG_ID_BITS    = (`LOG2UP(`VX_CFG_OM_MEM_QUEUE_SIZE) + OCACHE_BATCH_SEL_BITS);
     localparam OCACHE_TAG_WIDTH      = (UUID_WIDTH + OCACHE_TAG_ID_BITS);
 
     // Early-Z committed-depth read shares the ocache so it is coherent with the
@@ -2486,7 +2486,7 @@ package VX_gpu_pkg;
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     localparam OCACHE_EARLYZ_REQS      = (4 * `VX_CFG_NUM_THREADS);
     // Per-slice reader scheduler tag (one committed-depth word per covered pixel).
-    localparam OCACHE_EARLYZ_REQ_TAG_WIDTH = (UUID_WIDTH + `CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(OCACHE_EARLYZ_REQS, OCACHE_NUM_REQS));
+    localparam OCACHE_EARLYZ_REQ_TAG_WIDTH = (UUID_WIDTH + `LOG2UP(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(OCACHE_EARLYZ_REQS, OCACHE_NUM_REQS));
     // A raster engine merges its NUM_SLICES readers onto its single ocache input
     // group; the intra-core arbiter adds slice-select bits above the reader tag.
     localparam OCACHE_EARLYZ_SLICE_SEL = `CLOG2(`VX_CFG_RASTER_NUM_SLICES);

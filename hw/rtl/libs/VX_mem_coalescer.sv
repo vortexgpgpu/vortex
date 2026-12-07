@@ -32,7 +32,7 @@ module VX_mem_coalescer #(
     parameter DATA_RATIO_W  = `LOG2UP(DATA_RATIO),
     parameter OUT_REQS      = NUM_REQS / DATA_RATIO,
     parameter OUT_ADDR_WIDTH= ADDR_WIDTH - DATA_RATIO_W,
-    parameter QUEUE_ADDRW   = `CLOG2(QUEUE_SIZE),
+    parameter QUEUE_ADDRW   = `LOG2UP(QUEUE_SIZE),
     parameter OUT_TAG_WIDTH = UUID_WIDTH + QUEUE_ADDRW
 ) (
     input wire clk,
