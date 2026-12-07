@@ -291,11 +291,14 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
     localparam SIG_SHIFT_NVFP4_GRP = SIG_SHIFT_NVFP4 - NV_LPG_W;
 
     // UE4M3 scale factors (unsigned: bit 7 is padding); 0x7F is NaN.
+    // An exponent field of 0 is subnormal: no hidden bit, exponent 1.
     `UNUSED_VAR ({sf_a[7], sf_b[7]})
-    wire [3:0] sf_man_a = {1'b1, sf_a[2:0]};
-    wire [3:0] sf_man_b = {1'b1, sf_b[2:0]};
-    wire [3:0] sf_exp_a = sf_a[6:3];
-    wire [3:0] sf_exp_b = sf_b[6:3];
+    wire sf_norm_a = (sf_a[6:3] != 4'd0);
+    wire sf_norm_b = (sf_b[6:3] != 4'd0);
+    wire [3:0] sf_man_a = {sf_norm_a, sf_a[2:0]};
+    wire [3:0] sf_man_b = {sf_norm_b, sf_b[2:0]};
+    wire [3:0] sf_exp_a = sf_norm_a ? sf_a[6:3] : 4'd1;
+    wire [3:0] sf_exp_b = sf_norm_b ? sf_b[6:3] : 4'd1;
     wire sf_nan = (sf_a[6:0] == 7'h7F) || (sf_b[6:0] == 7'h7F);
 
     wire [7:0] sf_man_prod;
