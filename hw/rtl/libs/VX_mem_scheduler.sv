@@ -550,9 +550,12 @@ module VX_mem_scheduler #(
             for (genvar i = 0; i < CORE_CHANNELS; ++i) begin : g_rsp_store
                 for (genvar j = 0; j < CORE_BATCHES; ++j) begin : g_j
                     wire [WORD_WIDTH-1:0] rsp_store_rdata;
-                    wire rsp_wren = mem_rsp_fire_s
-                                && (BATCH_SEL_WIDTH'(j) == rsp_batch_idx)
-                                && ((CORE_CHANNELS == 1) || mem_rsp_mask_s[i]);
+                    // A lane of the fragment at the input reads its own word
+                    // whether or not the fragment fires, so the response
+                    // holds its data while the caller stalls it.
+                    wire rsp_cur  = (BATCH_SEL_WIDTH'(j) == rsp_batch_idx)
+                                 && ((CORE_CHANNELS == 1) || mem_rsp_mask_s[i]);
+                    wire rsp_wren = mem_rsp_fire_s && rsp_cur;
                     VX_dp_ram #(
                         .DATAW  (WORD_WIDTH),
                         .SIZE   (PENDING_SIZE),
@@ -568,7 +571,7 @@ module VX_mem_scheduler #(
                         .raddr (ibuf_raddr),
                         .rdata (rsp_store_rdata)
                     );
-                    assign rsp_store_n[i][j] = rsp_wren ? mem_rsp_data_s[i] : rsp_store_rdata;
+                    assign rsp_store_n[i][j] = rsp_cur ? mem_rsp_data_s[i] : rsp_store_rdata;
                 end
             end
 

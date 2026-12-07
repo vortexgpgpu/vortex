@@ -45,6 +45,13 @@ tests:
     via: script
     run: "make -C hw/unittest/mem_wrsp run"
     touches: [hw/rtl/mem/VX_mem_wrsp.sv, hw/unittest/mem_wrsp]
+  # The scheduler's whole response (RSP_PARTIAL=0) over a request split into
+  # batches answered out of order: one response per request with each lane's
+  # word, held unchanged while the caller stalls it.
+  - id: hw-mem-scheduler
+    via: script
+    run: "make -C hw/unittest/mem_scheduler run"
+    touches: [hw/rtl/libs/VX_mem_scheduler.sv, hw/unittest/mem_scheduler]
   # The request-pending counter against its definition (empty exactly when no
   # request is held), over the input/output counts the system builds and wider.
   - id: hw-mem-req-pending

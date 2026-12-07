@@ -4,19 +4,17 @@ include $(ROOT_DIR)/config.mk
 PROJECT := mem_scheduler
 
 RTL_DIR := $(VORTEX_HOME)/hw/rtl
-DPI_DIR := $(VORTEX_HOME)/hw/dpi
-
 SRC_DIR := $(VORTEX_HOME)/hw/unittest/$(PROJECT)
 
-CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR)
+CXXFLAGS := -I$(VORTEX_HOME)/hw/unittest/common
 
-SRCS += $(SRC_DIR)/memsim.cpp $(SRC_DIR)/ram.cpp
+SRCS := $(SRC_DIR)/main.cpp
 
-DBG_TRACE_FLAGS :=
+RTL_INCLUDE := -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs
 
-RTL_PKGS :=
-
-RTL_INCLUDE := -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(DPI_DIR) -I$(RTL_DIR)/libs
+# four lanes over two channels, whole responses: a request splits into two
+# batches that the response must rejoin
+PARAMS += -GCORE_REQS=4 -GMEM_CHANNELS=2 -GWORD_SIZE=4 -GTAG_WIDTH=8 -GRSP_PARTIAL=0
 
 TOP := VX_mem_scheduler
 
