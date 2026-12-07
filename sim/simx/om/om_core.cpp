@@ -434,7 +434,7 @@ private:
       return;
     }
     auto &beat = ch.peek();
-    assert(beat.is_write() && "OM: read of the aperture -- nothing answers it");
+    VX_ASSERT(beat.is_write(), "OM: read of the aperture -- nothing answers it");
     if (!in.draining) {
       in.word_rem = 0;
       for (uint32_t w = 0; w < kApertureWords; ++w) {
@@ -442,7 +442,7 @@ private:
           in.word_rem |= uint64_t(1) << w;
         }
       }
-      assert(in.word_rem != 0);
+      VX_ASSERT(in.word_rem != 0, "OM: an aperture beat with no word enabled");
     }
     uint32_t w = __builtin_ctzll(in.word_rem);
     in.word_rem &= in.word_rem - 1;
@@ -465,15 +465,14 @@ private:
       uint64_t rec = off >> 3;
       if ((off & 0x4) == 0) {
         bool fresh = in.open.emplace(rec, word).second;
-        assert(fresh && "OM: a colour word reopened an open record");
-        __unused(fresh);
+        VX_ASSERT(fresh, "OM: a colour word reopened an open record");
         // the ingress hold table cannot fill: every thread of the socket's
         // issue slots holds at most one open record
-        assert(in.open.size() <= kMaxOpen && "OM: more open records than the ingress table holds");
+        VX_ASSERT(in.open.size() <= kMaxOpen, "OM: more open records than the ingress table holds");
         return;
       }
       auto it = in.open.find(rec);
-      assert(it != in.open.end() && "OM: a depth word without its colour word");
+      VX_ASSERT(it != in.open.end(), "OM: a depth word without its colour word");
       frag.addr[0] = uint64_t(VX_MEM_OM_BASE_ADDR) + (rec << 3);
       frag.color[0] = it->second;
       frag.depth[0] = word;
