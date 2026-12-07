@@ -517,6 +517,9 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     // re-muxing the 16-entry collector file through word_q.coll_id (the 300 MHz
     // critical path). The entry is frozen before its context is woken, so the
     // one-cycle-earlier sample is the same value the live read would see.
+    // coll_t0_q takes the head ALIGN already holds (s1_coll_t0), so the file
+    // has one 32-bit head selector, not two; EXEC reads it only in
+    // CS_PROC_WAIT, where the assert at ALIGN checks the two agree.
     reg                      coll_hit_q;
     reg [31:0]               coll_t0_q;
     reg [RTU_CHILD_BITS-1:0] coll_cnt_q;
@@ -1002,7 +1005,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
             `else
                 pb_a_q       <= prune_a(cs_word.cstate != CS_FEED, cs_word.yld_t, cs_word.best_t, cs_word.box_s);
             `endif
-                coll_t0_q    <= coll_ordt   [cs_word.coll_id][0];
+                coll_t0_q    <= s1_coll_t0;
                 coll_cnt_q   <= coll_ordcnt [cs_word.coll_id];
             end
         end
