@@ -12,9 +12,9 @@
 // limitations under the License.
 
 // Functional test for VX_serial_mul and VX_serial_div as VX_alu_muldiv uses
-// them at XLEN 64: the multiplier on 65-bit operands extended the way MUL,
-// MULH, MULHSU and MULHU extend rs1/rs2 (the 128 low product bits and the
-// sign), the divider against the RISC-V DIV/DIVU/REM/REMU definitions,
+// them: the multiplier on 65-bit operands extended the way MUL, MULH, MULHSU
+// and MULHU extend rs1/rs2 (the 128 low product bits and the sign), the
+// 64-bit and 32-bit dividers against the RISC-V DIV/DIVU/REM/REMU definitions,
 // including division by zero, the signed overflow and operands whose bit 31
 // differs from their sign bit. Random and edge operands; one operation at a
 // time through strobe/busy, both lanes at once; the step count is reported.
@@ -75,9 +75,11 @@ int main(int argc, char **argv) {
   sim->mul_strobe = 0;
   sim->div_strobe = 0;
   sim->div_signed = 0;
+  sim->div32_strobe = 0;
+  sim->div32_signed = 0;
   uint64_t ticks = sim.reset(0);
 
-  size_t errors = 0, muls = 0, divs = 0, mul_steps = 0, div_steps = 0;
+  size_t errors = 0, muls = 0, divs = 0, mul_steps = 0, div_steps = 0, div32_steps = 0;
   for (size_t i = 0; i < n; ++i) {
     // ---- multiply: 0 MUL/MULH (signed x signed), 1 MULHSU, 2 MULHU
     {
@@ -181,9 +183,66 @@ int main(int argc, char **argv) {
       }
       ++divs;
     }
+    // ---- 32-bit divide
+    {
+      bool sgn = rng() & 1;
+      uint32_t nn[2], dd[2];
+      for (int l = 0; l < 2; ++l) {
+        nn[l] = uint32_t(operand(i + 2 + l) >> ((rng() & 1) * 32));
+        dd[l] = (i % 7 == 2) ? 0 : (i % 11 == 4 ? ~0u : uint32_t(operand(i + 4 + l) >> ((rng() & 1) * 32)));
+        if (i % 13 == 7) {
+          nn[l] = 0x80000000u;
+          dd[l] = ~0u;
+        } // signed overflow
+      }
+      // two 32-bit lanes fit one 64-bit Verilator port
+      sim->div32_n = (uint64_t(nn[1]) << 32) | nn[0];
+      sim->div32_d = (uint64_t(dd[1]) << 32) | dd[0];
+      sim->div32_signed = sgn;
+      sim->div32_strobe = 1;
+      ticks = sim.step(ticks, 2);
+      sim->div32_strobe = 0;
+      size_t steps = 0;
+      while (sim->div32_busy) {
+        ticks = sim.step(ticks, 2);
+        ++steps;
+        if (steps > 200) {
+          break;
+        }
+      }
+      div32_steps = steps;
+      for (int l = 0; l < 2; ++l) {
+        uint32_t q, r;
+        if (dd[l] == 0) {
+          q = ~0u;
+          r = nn[l];
+        } else if (sgn) {
+          int32_t a = int32_t(nn[l]), b = int32_t(dd[l]);
+          if (a == INT32_MIN && b == -1) {
+            q = uint32_t(a);
+            r = 0;
+          } else {
+            q = uint32_t(a / b);
+            r = uint32_t(a % b);
+          }
+        } else {
+          q = nn[l] / dd[l];
+          r = nn[l] % dd[l];
+        }
+        uint32_t gq = uint32_t(sim->div32_q >> (32 * l));
+        uint32_t gr = uint32_t(sim->div32_r >> (32 * l));
+        if (gq != q || gr != r) {
+          if (errors < 16) {
+            printf("MISMATCH div32 s=%d lane=%d n=%08x d=%08x: got q=%08x r=%08x exp q=%08x r=%08x\n",
+                   int(sgn), l, nn[l], dd[l], gq, gr, q, r);
+          }
+          ++errors;
+        }
+      }
+    }
   }
-  printf("checked=%zu muls, %zu divs (x2 lanes); mul busy %zu cycles, div busy %zu cycles; errors=%zu\n",
-         muls, divs, mul_steps, div_steps, errors);
+  printf("checked=%zu muls, %zu divs, %zu div32s (x2 lanes); mul busy %zu cycles, div busy %zu cycles, div32 busy %zu cycles; errors=%zu\n",
+         muls, divs, divs, mul_steps, div_steps, div32_steps, errors);
   printf("%s\n", errors ? "FAILED" : "PASSED");
   return errors ? 1 : 0;
 }

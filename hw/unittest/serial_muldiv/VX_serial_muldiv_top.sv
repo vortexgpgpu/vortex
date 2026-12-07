@@ -13,8 +13,9 @@
 
 `include "VX_platform.vh"
 
-// The iterative multiplier and divider as VX_alu_muldiv builds them at
-// XLEN 64: a 65 x 65 signed multiply and a 64-bit divide, two lanes each.
+// The iterative multiplier and divider as VX_alu_muldiv builds them: at
+// XLEN 64 a 65 x 65 signed multiply and a 64-bit divide, at XLEN 32 a 32-bit
+// divide, two lanes each.
 module VX_serial_muldiv_top (
     input wire              clk,
     input wire              reset,
@@ -31,7 +32,15 @@ module VX_serial_muldiv_top (
     input wire [1:0][63:0]  div_n,
     input wire [1:0][63:0]  div_d,
     output wire [1:0][63:0] div_q,
-    output wire [1:0][63:0] div_r
+    output wire [1:0][63:0] div_r,
+
+    input wire              div32_strobe,
+    output wire             div32_busy,
+    input wire              div32_signed,
+    input wire [1:0][31:0]  div32_n,
+    input wire [1:0][31:0]  div32_d,
+    output wire [1:0][31:0] div32_q,
+    output wire [1:0][31:0] div32_r
 );
     VX_serial_mul #(
         .A_WIDTH (65),
@@ -63,5 +72,23 @@ module VX_serial_muldiv_top (
         .denom     (div_d),
         .quotient  (div_q),
         .remainder (div_r)
+    );
+
+    VX_serial_div #(
+        .WIDTHN (32),
+        .WIDTHD (32),
+        .WIDTHQ (32),
+        .WIDTHR (32),
+        .LANES  (2)
+    ) serial_div32 (
+        .clk       (clk),
+        .reset     (reset),
+        .strobe    (div32_strobe),
+        .busy      (div32_busy),
+        .is_signed (div32_signed),
+        .numer     (div32_n),
+        .denom     (div32_d),
+        .quotient  (div32_q),
+        .remainder (div32_r)
     );
 endmodule
