@@ -83,11 +83,7 @@ constexpr uint32_t kTapWords = 4;
 // VX_CFG_TEX_DEC_STAGES decode registers -- whatever its format (a block
 // decode and a plain texel decode alike); pipelined, it adds its latency once
 // to a request.
-#if defined(VX_CFG_TEX_DEC_STAGES)
 constexpr uint32_t kDecodeLatency = 1 + VX_CFG_TEX_DEC_STAGES;
-#else
-constexpr uint32_t kDecodeLatency = 4;
-#endif
 // RTL: a wide request holds the sampler's input from the cycle
 // its taps arrive until it leaves: one cycle to start, one per lane group
 // through the wide filter's input register, its kWideLanes slots, its
@@ -97,10 +93,8 @@ constexpr uint32_t kDecodeLatency = 4;
 // wide filter at that many registers instead (a model_parity known-bad control).
 #if defined(VX_DBG_TEX_FMT_WIDE_STAGES)
 constexpr uint32_t kWideFixedLatency = 3 + VX_DBG_TEX_FMT_WIDE_STAGES;
-#elif defined(VX_CFG_TEX_WIDE_STAGES)
-constexpr uint32_t kWideFixedLatency = 3 + VX_CFG_TEX_WIDE_STAGES;
 #else
-constexpr uint32_t kWideFixedLatency = 9;
+constexpr uint32_t kWideFixedLatency = 3 + VX_CFG_TEX_WIDE_STAGES;
 #endif
 constexpr uint32_t kNarrowSamplerLatency = 14;
 // The FPGA cuts (VX_CFG_TEX_XCUTS bits) and their cycles: 1 adds the BC6H
@@ -118,10 +112,8 @@ constexpr bool kXcutIn = (VX_CFG_TEX_XCUTS & 8) != 0;
 // starts at least kWideMinSep cycles after its pair's first.
 #if defined(VX_DBG_TEX_FMT_WIDE_STAGES)
 constexpr uint32_t kWideStages = VX_DBG_TEX_FMT_WIDE_STAGES;
-#elif defined(VX_CFG_TEX_WIDE_STAGES)
-constexpr uint32_t kWideStages = VX_CFG_TEX_WIDE_STAGES;
 #else
-constexpr uint32_t kWideStages = 7;
+constexpr uint32_t kWideStages = VX_CFG_TEX_WIDE_STAGES;
 #endif
 constexpr uint32_t kWideCuts = (kWideStages == 5) ? 0x055 : (kWideStages == 6) ? 0x057
                                                         : (kWideStages == 7)   ? 0x077
