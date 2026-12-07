@@ -63,6 +63,7 @@
 // that slot; TexCore::Impl::desc_stage).
 
 #include "gfx_tex_desc.h"
+#include <VX_config.h>
 #include <array>
 #include <cstdint>
 #include <cstring>
