@@ -796,12 +796,12 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
   // different reported hit.
   for (uint32_t inst_idx = 0; inst_idx < num_instances && !ctx.terminated;
        ++inst_idx) {
-    uint32_t blas_tri_off   = 0;
+    uint32_t blas_tri_off = 0;
     uint32_t blas_tri_count = 0;
     uint32_t cur_custom     = 0;
     uint32_t cur_inst_flags = 0;
     float ray_o[3] = { ro[0], ro[1], ro[2] };
-    float ray_d[3] = { rd[0], rd[1], rd[2] };
+    float ray_d[3] = {rd[0], rd[1], rd[2]};
     {
       uint32_t inst_off = kRtuSceneHeaderBytes
                         + inst_idx * kRtuInstanceStride;

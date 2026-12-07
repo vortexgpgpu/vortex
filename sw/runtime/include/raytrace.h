@@ -526,7 +526,7 @@ inline void wrap_flat_scene(std::vector<uint8_t> &scene) {
                            0.f, 1.f, 0.f, 0.f,
                            0.f, 0.f, 1.f, 0.f};
   std::memcpy(out.data() + kHdrBytes, xform, sizeof(xform));
-  const uint32_t tail[3] = {kBlasOff, 0u, 0xffu};  // BLAS offset, custom, cull
+  const uint32_t tail[3] = {kBlasOff, 0u, 0xffu}; // BLAS offset, custom, cull
   std::memcpy(out.data() + kHdrBytes + kInstBlasOff, tail, sizeof(tail));
   std::memcpy(out.data() + kBlasOff, scene.data(), scene.size());
   scene.swap(out);
