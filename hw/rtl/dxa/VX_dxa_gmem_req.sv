@@ -21,6 +21,13 @@
 //
 // Tag reuse is per-slot via a busy[] bitvector and outstanding counter;
 // release order is independent of issue order (OOO drain in smem_wr).
+//
+// With CTXS = 2 each tag also records its transfer context, and each context
+// counts its lines in flight; a context's last write is the one that leaves
+// it none once its last line is issued (ctx_last).
+//
+// RELEASE2: a second release port, for the line the row merge writes beside
+// the drained one (VX_dxa_smem_wr).
 
 `include "VX_define.vh"
 
@@ -30,6 +37,8 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter GMEM_TAG_WIDTH  = SOCKET_MEM_TAG_WIDTH,
     parameter CL_OFF_BITS     = `CLOG2(`VX_CFG_L1_LINE_SIZE),
     parameter SMEM_ADDR_W     = DXA_SMEM_ADDR_W,
+    parameter CTXS            = 1,
+    parameter RELEASE2        = 0,
     localparam TAG_W          = `CLOG2(MAX_OUTSTANDING),
     localparam SEQ_W          = `CLOG2(MAX_OUTSTANDING + 1),
     localparam GMEM_BYTES     = 2**CL_OFF_BITS,
@@ -54,6 +63,7 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     input  wire                        ag_last,
     input  wire [15:0]                 ag_k_row,    // tiled scatter: K-row of this CL
     input  wire [15:0]                 ag_n_base,   // tiled scatter: N index of CL element 0
+    input  wire                        ag_ctx,      // transfer context of the line
 
     // GMEM bus interface (reads only).
     VX_mem_bus_if.master               gmem_bus_if,
@@ -71,10 +81,18 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [15:0]                 sw_k_row,
     output wire [15:0]                 sw_n_base,
     output wire [SEQ_W-1:0]            sw_outstanding,  // # slots busy (incl. presented-to-smem_wr).
+    output wire                        sw_ctx,
+    // Per context: every line is issued and one (two) left in flight.
+    output wire [CTXS-1:0]             ctx_last,
+    output wire [CTXS-1:0]             ctx_last_pair,
 
     // Resource release (from smem_wr) — per-tag, OOO.
     input  wire                        release_en,
     input  wire [TAG_W-1:0]            release_tag,
+    input  wire                        release_ctx,
+    input  wire                        release2_en,
+    input  wire [TAG_W-1:0]            release2_tag,
+    input  wire                        release2_ctx,
 
     // Progress events.
     output wire                        gmem_req_fire,
@@ -210,7 +228,8 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
     wire oob_present_fire = present_oob && sw_ready;
     wire [MAX_OUTSTANDING-1:0] busy_set        = accept ? (MAX_OUTSTANDING'(1) << alloc_tag) : '0;
-    wire [MAX_OUTSTANDING-1:0] busy_clr        = release_en ? (MAX_OUTSTANDING'(1) << release_tag) : '0;
+    wire [MAX_OUTSTANDING-1:0] busy_clr2;
+    wire [MAX_OUTSTANDING-1:0] busy_clr        = (release_en ? (MAX_OUTSTANDING'(1) << release_tag) : '0) | busy_clr2;
     wire [MAX_OUTSTANDING-1:0] oob_pending_set = oob_fire   ? (MAX_OUTSTANDING'(1) << alloc_tag) : '0;
     wire [MAX_OUTSTANDING-1:0] oob_pending_clr = oob_present_fire ? (MAX_OUTSTANDING'(1) << oob_tag) : '0;
 
@@ -234,12 +253,70 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             oob_pending_r <= (oob_pending_r | oob_pending_set) & ~oob_pending_clr;
 
             // Outstanding count: increments on accept, decrements on release.
-            case ({accept, release_en})
-                2'b10: outstanding_count_r <= outstanding_count_r + SEQ_W'(1);
-                2'b01: outstanding_count_r <= outstanding_count_r - SEQ_W'(1);
-                default: ;
-            endcase
+            if (RELEASE2 != 0) begin
+                outstanding_count_r <= outstanding_count_r + SEQ_W'(accept)
+                                     - SEQ_W'(release_en) - SEQ_W'(release2_en);
+            end else begin
+                case ({accept, release_en})
+                    2'b10: outstanding_count_r <= outstanding_count_r + SEQ_W'(1);
+                    2'b01: outstanding_count_r <= outstanding_count_r - SEQ_W'(1);
+                    default: ;
+                endcase
+            end
         end
+    end
+
+    // ════════════════════════════════════════════════════════════════════
+    // Transfer contexts
+    // ════════════════════════════════════════════════════════════════════
+    if (RELEASE2 != 0) begin : g_release2
+        assign busy_clr2 = release2_en ? (MAX_OUTSTANDING'(1) << release2_tag) : '0;
+    end else begin : g_release1
+        assign busy_clr2 = '0;
+        `UNUSED_VAR (release2_en)
+        `UNUSED_VAR (release2_tag)
+    end
+
+    if (CTXS == 1) begin : g_ctx1
+        assign sw_ctx   = 1'b0;
+        assign ctx_last = 1'b0;
+        assign ctx_last_pair = 1'b0;
+        `UNUSED_VAR (ag_ctx)
+        `UNUSED_VAR (release_ctx)
+        `UNUSED_VAR (release2_ctx)
+    end else begin : g_ctx2
+        reg              slot_ctx_r [MAX_OUTSTANDING];
+        reg [1:0][SEQ_W-1:0] ctx_count_r;
+        reg [1:0]        ctx_issued_r;
+        always @(posedge clk) begin
+            if (accept) begin
+                slot_ctx_r[alloc_tag] <= ag_ctx;
+            end
+        end
+        for (genvar c = 0; c < 2; ++c) begin : g_count
+            wire inc = accept && (ag_ctx == 1'(c));
+            wire dec  = release_en && (release_ctx == 1'(c));
+            wire dec2 = release2_en && (release2_ctx == 1'(c));
+            always @(posedge clk) begin
+                if (reset) begin
+                    ctx_count_r[c]  <= '0;
+                    ctx_issued_r[c] <= 1'b0;
+                end else begin
+                    ctx_count_r[c] <= ctx_count_r[c] + SEQ_W'(inc) - SEQ_W'(dec) - SEQ_W'(dec2);
+                    // the start pulse carries the new context in ag_ctx
+                    if (transfer_start && (ag_ctx == 1'(c))) begin
+                        ctx_issued_r[c] <= 1'b0;
+                    end else if (inc && ag_last) begin
+                        ctx_issued_r[c] <= 1'b1;
+                    end
+                end
+            end
+            assign ctx_last[c]      = ctx_issued_r[c] && (ctx_count_r[c] == SEQ_W'(1));
+            assign ctx_last_pair[c] = ctx_issued_r[c] && (ctx_count_r[c] == SEQ_W'(2));
+        end
+        assign sw_ctx = slot_ctx_r[present_tag];
+        `RUNTIME_ASSERT(~(release_en && (ctx_count_r[release_ctx] == '0)),
+            ("%t: *** DXA gmem_req: release with no line of the context in flight", $time))
     end
 
     VX_mem_bus_slice #(

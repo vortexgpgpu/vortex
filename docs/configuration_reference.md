@@ -324,6 +324,8 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DXA_MEM_PORTS` | `min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)` | DXA: memory ports of the cluster's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |
 | `VX_CFG_DXA_IDLE_FIRST` | `0` | DXA: 1 = a copy goes to an idle worker before it is staged behind a busy one; 0 = to the first worker whose set-up stage is free. |
+| `VX_CFG_DXA_CONTEXTS` | `1` | DXA: transfers a worker keeps in flight, 1 or 2; with 2 a row-major unicast copy issues its reads while the previous one's lines drain, and the drain stages two captured lines. |
+| `VX_CFG_DXA_ROW_MERGE` | `0` | DXA: 1 = a half-row line that finds the drain busy is held, then written beside its row partner in one LMEM beat; needs an LMEM row of two cache lines. |
 | `VX_CFG_DXA_MAX_INFLIGHT` | `8` | DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2. |
 
 ## `[rtu]`

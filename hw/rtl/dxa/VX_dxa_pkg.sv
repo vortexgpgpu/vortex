@@ -81,6 +81,17 @@ package VX_dxa_pkg;
         logic [31:0] estride2;    // WGMMA tile geometry (tcN) for Flat/BlockMajor
     } dxa_desc_t;
 
+    // A transfer's state its line writes read, kept per transfer context of
+    // a worker (VX_dxa_setup) so two transfers can drain side by side.
+    typedef struct packed {
+        logic [NC_WIDTH-1:0]   core_id;
+        logic [UUID_WIDTH-1:0] uuid;
+        logic [BAR_ADDR_W-1:0] bar_addr;
+        logic                  notify;
+        logic [1:0]            swizzle;
+        logic [31:0]           cfill;
+    } dxa_ctx_meta_t;
+
     // Destination SMEM layout (2-bit LAYOUT meta field). Mirrors dxa.h::Layout
     // and sim/simx/dxa/dxa_core.cpp::DestLayout.
     localparam DXA_DEST_ROWMAJOR   = 2'd0;

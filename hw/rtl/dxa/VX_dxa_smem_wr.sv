@@ -22,6 +22,17 @@
 //
 // Drain: pend → barrel-shift → fb_data_r → SMEM_WORD beats.
 // 1 SMEM-word/cycle steady state.
+//
+// CTXS = 2: lines of two transfer contexts drain side by side. No line is
+// deferred; a context's last write is the one gmem_req flags as leaving it
+// no line in flight (ctx_last), and each write takes its context's state.
+// The deferred register is then a second line register beside pend: a line
+// is captured while the other waits for fb, and the older loads fb first.
+//
+// ROW_MERGE: with pend taken, a line that fills one half of an LMEM row is
+// captured into a row-half hold, and the drained line of the row's other
+// half is written beside it in one full-row beat: two lines leave in one
+// beat instead of two.
 
 `include "VX_define.vh"
 
@@ -31,6 +42,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter SMEM_WORD_SIZE  = DXA_LMEM_WORD_SIZE,
     parameter SMEM_ADDR_WIDTH = DXA_LMEM_ADDR_W,
     parameter GMEM_DATAW      = CL_SIZE * 8,
+    parameter CTXS            = 1,
+    parameter ROW_MERGE       = 0,
     localparam CL_OFF_BITS    = `CLOG2(CL_SIZE),
     localparam TAG_W          = `CLOG2(MAX_OUTSTANDING),
     localparam SEQ_W          = `CLOG2(MAX_OUTSTANDING + 1)
@@ -62,16 +75,28 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     input  wire [15:0]                 sw_k_row,    // tiled scatter
     input  wire [15:0]                 sw_n_base,   // tiled scatter
     input  wire [SEQ_W-1:0]            sw_outstanding,
+    input  wire                        sw_ctx,      // transfer context of the line
+
+    // Per transfer context: the line in flight is its last, and its state.
+    input  wire [CTXS-1:0]             ctx_last,
+    input  wire [CTXS-1:0]             ctx_last_pair,
+    input  dxa_ctx_meta_t [CTXS-1:0]   ctx_meta,
 
     // Resource release to gmem_req (per-tag, OOO).
     output wire                        release_en,
     output wire [TAG_W-1:0]            release_tag,
+    output wire                        release_ctx,
+    // second release: the held line written by the row merge
+    output wire                        release2_en,
+    output wire [TAG_W-1:0]            release2_tag,
+    output wire                        release2_ctx,
 
     // SMEM bus interface (writes only).
     VX_mem_bus_if.master               smem_bus_if,
 
     // Completion.
     output wire                        transfer_done,
+    output wire                        done_ctx,
     output wire [31:0]                 wr_done_count,
     output wire                        smem_req_fire,
 
@@ -202,11 +227,27 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
 
     // ════════════════════════════════════════════════════════════════════
+    // Transfer-context state: one context reads the live per-transfer
+    // inputs; two take each line's context from the tag and read its state.
+    // ════════════════════════════════════════════════════════════════════
+    wire                     fb_ctx;        // context of the line in fb
+    wire                     wr_ctx;        // context of this cycle's write
+    wire                     fb_last;       // the line in fb is its transfer's last
+    wire [31:0]              cap_cfill;     // fill value of the captured line
+    wire [NC_WIDTH-1:0]      wr_core_id;
+    wire [UUID_WIDTH-1:0]    wr_uuid;
+    wire [BAR_ADDR_W-1:0]    wr_bar_addr;
+    wire                     wr_notify;
+    wire [1:0]               wr_swizzle;
+    // the reset of the line registers when a transfer starts
+    wire                     xfer_reset = (CTXS == 1) && transfer_start;
+
+    // ════════════════════════════════════════════════════════════════════
     // Cfill replication (for OOB CLs)
     // ════════════════════════════════════════════════════════════════════
     wire [GMEM_DATAW-1:0] cfill_replicated;
     for (genvar i = 0; i < CL_SIZE / 4; ++i) begin : g_cfill
-        assign cfill_replicated[i*32 +: 32] = cfill;
+        assign cfill_replicated[i*32 +: 32] = cap_cfill;
     end
 
     // ════════════════════════════════════════════════════════════════════
@@ -295,7 +336,10 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire drain_will_empty = (fb_level_r <= drain_q_bytes);
 
     wire smem_wr_ready_internal;
-    wire drain_fire = drain_valid && smem_wr_ready_internal;
+    // Row merge (g_row_merge): the beat takes the held line beside it, or the
+    // held line is written alone; the fb beat waits while it is.
+    wire rm_merge, rm_flush;
+    wire drain_fire = drain_valid && smem_wr_ready_internal && ~rm_flush;
     wire drain_emptying_now = drain_fire && drain_will_empty;
     wire fb_will_be_empty   = drain_emptying_now || ~fb_active_r;
 
@@ -339,6 +383,13 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
     wire [SMEM_WORD_SIZE-1:0] fb_word_byteen_raw = scatter ? km_byteen : rm_byteen;
 
+    // The written row: the fb beat, or with the row merge the held line
+    // beside it or alone (g_row_merge).
+    wire [SMEM_DATAW-1:0]      wr_data_raw;
+    wire [SMEM_WORD_SIZE-1:0]  wr_byteen_raw;
+    wire [SMEM_ADDR_WIDTH-1:0] wr_word_addr;
+    wire                       hold_ctx;      // context of the held line
+
     // Shared-memory swizzle: a row-major beat is one 128 B LMEM row, and its
     // 16 B chunk c lands at chunk c ^ row[2:0] (address bits [9:7]), the
     // layout the TCU's gather reads see conflict-free. CTA slots are 1 KB
@@ -346,25 +397,25 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
     localparam SWZ_CHUNKS = SMEM_WORD_SIZE / 16;
     `STATIC_ASSERT(SMEM_WORD_SIZE == 128, ("the shared-memory swizzle needs a 128 B LMEM row"))
-    wire swz_on = (swizzle_q == 2'd3) && ~scatter;
-    wire [2:0] swz_key = swz_on ? 3'(fb_word_addr_r) : 3'd0;
+    wire swz_on = (wr_swizzle == 2'd3) && ~scatter;
+    wire [2:0] swz_key = swz_on ? 3'(wr_word_addr) : 3'd0;
     // Chunk c takes source chunk c ^ key (the XOR is its own inverse): each
     // output chunk is written once, at a fixed position.
     wire [SMEM_DATAW-1:0]     fb_word_data;
     wire [SMEM_WORD_SIZE-1:0] fb_word_byteen;
     for (genvar c = 0; c < SWZ_CHUNKS; ++c) begin : g_swz
         wire [2:0] src = 3'(c) ^ swz_key;
-        assign fb_word_data[c * 128 +: 128] = fb_word_data_raw[src * 128 +: 128];
-        assign fb_word_byteen[c * 16 +: 16] = fb_word_byteen_raw[src * 16 +: 16];
+        assign fb_word_data[c * 128 +: 128] = wr_data_raw[src * 128 +: 128];
+        assign fb_word_byteen[c * 16 +: 16] = wr_byteen_raw[src * 16 +: 16];
     end
-    `RUNTIME_ASSERT(~(transfer_active && (swizzle_q != 2'd0) && (swizzle_q != 2'd3)),
+    `RUNTIME_ASSERT(~(transfer_active && (wr_swizzle != 2'd0) && (wr_swizzle != 2'd3)),
         ("%t: *** DXA smem_wr: only the 128 B swizzle is supported", $time))
-    `RUNTIME_ASSERT(~(transfer_active && (swizzle_q != 2'd0) && scatter),
+    `RUNTIME_ASSERT(~(transfer_active && (wr_swizzle != 2'd0) && scatter),
         ("%t: *** DXA smem_wr: the swizzle applies to row-major transfers only", $time))
 `else
-    `UNUSED_VAR (swizzle_q)
-    wire [SMEM_DATAW-1:0]     fb_word_data   = fb_word_data_raw;
-    wire [SMEM_WORD_SIZE-1:0] fb_word_byteen = fb_word_byteen_raw;
+    `UNUSED_VAR (wr_swizzle)
+    wire [SMEM_DATAW-1:0]     fb_word_data   = wr_data_raw;
+    wire [SMEM_WORD_SIZE-1:0] fb_word_byteen = wr_byteen_raw;
 `endif
 
     // ════════════════════════════════════════════════════════════════════
@@ -378,24 +429,33 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     //       other CLs outstanding to drain first).
     //
     // Promotion from defer_*_r to fb fires when the last drain leaves only the
-    // deferred CL outstanding.
+    // deferred CL outstanding. With two contexts the defer register takes any
+    // CL arriving while pend is taken (and the row-half hold is not taking it).
 
-    wire sw_is_last_defer = sw_valid && sw_last && (sw_outstanding > SEQ_W'(1));
+    wire sw_is_last_defer = (CTXS == 1) && sw_valid && sw_last && (sw_outstanding > SEQ_W'(1));
     wire can_defer        = sw_is_last_defer && ~defer_valid_r;
 
     wire can_capture_pend = ~pend_valid_r;
+    // Row merge: with pend taken, a half line goes to the row-half hold.
+    wire hold_take;
+    // Two contexts: the defer register is a second line register.
+    wire defer_take = (CTXS > 1) && ~defer_valid_r;
+    // ... and the older of pend and defer loads fb first
+    wire defer_older;
 
     // sw_ready conditions:
     //   - If sw is the last-to-defer: defer is empty → accept.
-    //   - Else: pend can capture → accept.
-    assign sw_ready = sw_is_last_defer ? can_defer : can_capture_pend;
+    //   - Else: pend (or the row-half hold) can capture → accept.
+    assign sw_ready = sw_is_last_defer ? can_defer : (can_capture_pend || hold_take || defer_take);
 
     wire sw_accept     = sw_valid && sw_ready;
-    wire sw_defer_path = sw_accept && sw_is_last_defer;
+    wire sw_defer_path = (CTXS == 1) ? (sw_accept && sw_is_last_defer)
+                                     : (sw_accept && ~can_capture_pend && ~hold_take);
     // Every non-deferred CL is captured into pend (no combinational sw→fb bypass),
     // so the fb-load source is always a register; only the shallow coarse shift is
     // on the load path. The extra cycle is at fill-empty boundaries only.
-    wire sw_pend_path  = sw_accept && ~sw_is_last_defer;
+    wire sw_pend_path  = sw_accept && ~sw_is_last_defer
+                      && (((ROW_MERGE == 0) && (CTXS == 1)) || can_capture_pend);
 
     // Deferred-CL promotion to fb: fires when fb is emptying and we are
     // about to be down to 1 outstanding (= just the deferred).
@@ -406,12 +466,16 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire pend_addr_ok  = pend_addr_rdy_r;
     wire defer_addr_ok = defer_addr_rdy_r;
 
-    wire promote_defer = defer_valid_r && defer_addr_ok && fb_will_be_empty && ~pend_valid_r
-                      && ((sw_outstanding == SEQ_W'(1))
-                          || (sw_outstanding == SEQ_W'(2) && drain_emptying_now));
+    wire promote_defer = (CTXS == 1)
+        ? (defer_valid_r && defer_addr_ok && fb_will_be_empty && ~pend_valid_r
+           && ((sw_outstanding == SEQ_W'(1))
+               || (sw_outstanding == SEQ_W'(2) && drain_emptying_now)))
+        : (defer_valid_r && defer_addr_ok && fb_will_be_empty);
 
-    // pend → fb load (existing pend has data ready, fb emptying).
-    wire load_pend_to_fb = pend_valid_r && pend_addr_ok && fb_will_be_empty;
+    // pend → fb load (existing pend has data ready, fb emptying), after an
+    // older ready line in the defer register.
+    wire load_pend_to_fb = pend_valid_r && pend_addr_ok && fb_will_be_empty
+                        && ~((CTXS > 1) && defer_valid_r && defer_addr_ok && defer_older);
 
     // ════════════════════════════════════════════════════════════════════
     // fb-load source select (pend preferred over a promoted defer) + metadata.
@@ -500,7 +564,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Sequential update
     // ════════════════════════════════════════════════════════════════════
     always @(posedge clk) begin
-        if (reset || transfer_start) begin
+        if (reset || xfer_reset) begin
             pend_valid_r     <= 1'b0;
             defer_valid_r    <= 1'b0;
             pend_calc_r      <= 1'b0;
@@ -631,6 +695,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     assign release_en  = drain_complete;
     assign release_tag = fb_tag_r;
+    assign release_ctx = fb_ctx;
 
     // ════════════════════════════════════════════════════════════════════
     // SMEM write output (with optional multicast replay)
@@ -745,12 +810,17 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         `UNUSED_VAR (per_lane_stride_bytes[15:DXA_SMEM_ADDR_W])
     end
 
-    assign smem_wr_valid   = mc_write_valid;
-    assign smem_wr_addr    = is_multicast ? replay_addr : base_word_addr;
-    assign smem_req_fire   = mc_write_fire;
+    assign smem_wr_valid   = mc_write_valid || rm_flush;
+    // a row-merge flush writes the held line's row (never multicast)
+    assign smem_wr_addr    = rm_flush ? wr_word_addr
+                           : (is_multicast ? replay_addr : base_word_addr);
+    assign smem_req_fire   = smem_wr_valid && smem_bus_if.req_ready;
 
-    wire is_last_drain = fb_last_r && drain_will_empty;
-    assign smem_wr_last_pkt = is_last_drain && (!is_multicast || replay_is_last);
+    // a flushed held line completes its transfer when it is the last line
+    wire rm_flush_last;
+    wire is_last_drain = fb_last && drain_will_empty;
+    assign smem_wr_last_pkt = rm_flush ? rm_flush_last
+                            : (is_last_drain && (!is_multicast || replay_is_last));
 
     // Completion attr: bar_stride hardcoded to 1.
     // Use mc_write_valid (not mc_write_fire) to break a UNOPTFLAT loop:
@@ -758,11 +828,11 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // it on the request side closes a comb cycle through the downstream
     // LMEM arbiter. Attr is sampled by the receiver only when req_valid
     // && req_ready, so qualifying with req_ready here is redundant.
-    wire smem_wr_attr_last = active_notify_smem_done && (
+    wire smem_wr_attr_last = wr_notify && (
         is_multicast ? (mc_write_valid && is_last_drain) : smem_wr_last_pkt);
     wire [BAR_ADDR_W-1:0] smem_wr_attr_bar = is_multicast
-        ? BAR_ADDR_W'(active_bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS))
-        : active_bar_addr;
+        ? BAR_ADDR_W'(wr_bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS))
+        : wr_bar_addr;
 
     // ════════════════════════════════════════════════════════════════════
     // SMEM bus wiring
@@ -773,8 +843,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign smem_bus_if.req_data.data   = fb_word_data;
     assign smem_bus_if.req_data.byteen = fb_word_byteen;
     assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_bar};
-    assign smem_bus_if.req_data.tag.uuid  = active_uuid;   // tag DXA write with its issuing uuid
-    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(active_core_id) << ENGINE_VALUE_W;
+    assign smem_bus_if.req_data.tag.uuid  = wr_uuid;   // tag DXA write with its issuing uuid
+    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(wr_core_id) << ENGINE_VALUE_W;
     assign smem_bus_if.rsp_ready       = 1'b0;
 
     `UNUSED_VAR (smem_bus_if.rsp_valid)
@@ -795,6 +865,189 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     assign wr_done_count = wr_count_r;
     assign transfer_done = transfer_active && smem_req_fire && smem_wr_last_pkt;
+    assign done_ctx      = wr_ctx;
+
+    // ════════════════════════════════════════════════════════════════════
+    // Transfer contexts
+    // ════════════════════════════════════════════════════════════════════
+    if (CTXS == 1) begin : g_ctx1
+        assign fb_ctx      = 1'b0;
+        assign wr_ctx      = 1'b0;
+        assign fb_last     = fb_last_r;
+        assign cap_cfill   = cfill;
+        assign wr_core_id  = active_core_id;
+        assign wr_uuid     = active_uuid;
+        assign wr_bar_addr = active_bar_addr;
+        assign wr_notify   = active_notify_smem_done;
+        assign wr_swizzle  = swizzle_q;
+        `UNUSED_VAR (sw_ctx)
+        `UNUSED_VAR (ctx_last)
+        `UNUSED_VAR (ctx_last_pair)
+        `UNUSED_VAR (ctx_meta)
+        `UNUSED_VAR (wr_ctx)
+        `UNUSED_VAR (hold_ctx)
+        assign defer_older = 1'b0;
+        `UNUSED_VAR (defer_older)
+    end else begin : g_ctx2
+        `STATIC_ASSERT(CTXS == 2, ("invalid parameter"))
+        reg pend_ctx_r, defer_ctx_r, fb_ctx_r;
+        reg defer_older_r;
+        always @(posedge clk) begin
+            if (sw_pend_path) begin
+                pend_ctx_r <= sw_ctx;
+            end
+            if (sw_defer_path) begin
+                defer_ctx_r <= sw_ctx;
+            end
+            if (fb_load_now) begin
+                fb_ctx_r <= use_pend_for_fb ? pend_ctx_r : defer_ctx_r;
+            end
+            // a line captured beside a waiting one is the younger
+            if (sw_pend_path) begin
+                defer_older_r <= 1'b1;
+            end else if (sw_defer_path) begin
+                defer_older_r <= 1'b0;
+            end
+        end
+        assign defer_older = defer_older_r;
+        assign fb_ctx      = fb_ctx_r;
+        // a flushed held line writes with its own context's state
+        assign wr_ctx      = rm_flush ? hold_ctx : fb_ctx_r;
+        // a merged beat completes the transfer when its two lines are the last
+        assign fb_last     = rm_merge ? ctx_last_pair[fb_ctx_r] : ctx_last[fb_ctx_r];
+        assign cap_cfill   = ctx_meta[sw_ctx].cfill;
+        assign wr_core_id  = ctx_meta[wr_ctx].core_id;
+        assign wr_uuid     = ctx_meta[wr_ctx].uuid;
+        assign wr_bar_addr = ctx_meta[wr_ctx].bar_addr;
+        assign wr_notify   = ctx_meta[wr_ctx].notify;
+        assign wr_swizzle  = ctx_meta[wr_ctx].swizzle;
+        // no line is deferred: the last line is known by the count
+        `UNUSED_VAR (fb_last_r)
+        `UNUSED_VAR (cfill)
+        `UNUSED_VAR (active_core_id)
+        `UNUSED_VAR (active_uuid)
+        `UNUSED_VAR (active_bar_addr)
+        `UNUSED_VAR (active_notify_smem_done)
+        `UNUSED_VAR (swizzle_q)
+    end
+
+    // ════════════════════════════════════════════════════════════════════
+    // Row merge
+    // ════════════════════════════════════════════════════════════════════
+    // A half line is a whole unicast row-major line on one aligned half of
+    // an LMEM row (byte offset 0, CL_SIZE bytes). With pend taken, a half
+    // line that does not complete its transfer is captured into the hold
+    // instead of waiting on the response path. When the fb line is a half
+    // line of the held row's other half, in the same context, the beat
+    // writes the whole row and releases both lines (release and release2).
+    // The held line keeps its tag until written, so it is counted in flight:
+    // no other line of its transfer completes it meanwhile.
+    //
+    // Hold release (V-FP-1): with no fb beat, the hold is written alone once
+    // only it and its transfer's last line are left in flight (one context:
+    // the last line waits in defer, which needs the hold out of the count to
+    // be promoted), or, with two contexts, once it is its context's last
+    // line (written with the completion, ahead of an fb beat of the other
+    // context). Its releaser never waits on it: the deferred last line or
+    // the count of its context depends only on lines already drained, and
+    // the hold writes through the same port as the fb beat. A held line whose
+    // partner never comes (written alone before it, absent from the
+    // transfer, or a partial last row) waits only until that point. Stress:
+    // a single-line row, a partial last row, OOB lines, a held line whose
+    // partner drained first, and two contexts' lines interleaved.
+    if (ROW_MERGE != 0) begin : g_row_merge
+        `STATIC_ASSERT(SMEM_WORD_SIZE == 2 * CL_SIZE, ("the row merge needs an LMEM row of two lines"))
+        localparam HALF_W = CL_SIZE * 8;
+        reg                       fb_half_line_r;
+        reg                       hold_valid_r;
+        reg [HALF_W-1:0]          hold_data_r;
+        reg [SMEM_ADDR_WIDTH-1:0] hold_word_r;
+        reg                       hold_half_r;
+        reg                       hold_ctx_r;
+        reg [TAG_W-1:0]           hold_tag_r;
+
+        // capture: a half line that is not its transfer's last
+        wire sw_half = ~scatter && ~is_multicast
+                    && (sw_valid_length == (CL_OFF_BITS+1)'(CL_SIZE))
+                    && (sw_smem_off[SMEM_OFF_W-2:0] == '0);
+        wire sw_ends = (CTXS == 1) ? sw_last : ctx_last[sw_ctx];
+        assign hold_take = pend_valid_r && ~hold_valid_r && sw_half && ~sw_ends;
+        wire sw_hold_path = sw_accept && ~sw_is_last_defer && ~can_capture_pend && hold_take;
+
+        // drain: merge with the fb line, or flush with no fb beat. A held
+        // line means a row-major transfer, where an active fill buffer
+        // always has a beat: fb_active_r stands for drain_valid.
+        wire fb_half = fb_byte_offset_r[SMEM_OFF_W-1];
+        assign rm_merge = hold_valid_r && fb_active_r && fb_half_line_r
+                       && (fb_word_addr_r == hold_word_r)
+                       && (fb_half != hold_half_r) && (fb_ctx == hold_ctx_r);
+        if (CTXS == 1) begin : g_flush1
+            assign rm_flush      = hold_valid_r && ~fb_active_r && defer_valid_r;
+            assign rm_flush_last = 1'b0;
+        end else begin : g_flush2
+            assign rm_flush      = hold_valid_r && ctx_last[hold_ctx_r];
+            assign rm_flush_last = 1'b1;
+        end
+
+        wire hold_out = rm_merge || rm_flush;
+        wire [SMEM_WORD_SIZE-1:0] hold_byteen = hold_half_r
+            ? {{CL_SIZE{1'b1}}, {CL_SIZE{1'b0}}} : {{CL_SIZE{1'b0}}, {CL_SIZE{1'b1}}};
+        assign wr_data_raw = ~hold_out ? fb_word_data_raw
+                           : hold_half_r ? {hold_data_r, fb_word_data_raw[HALF_W-1:0]}
+                                         : {fb_word_data_raw[SMEM_DATAW-1:HALF_W], hold_data_r};
+        assign wr_byteen_raw = ~hold_out ? fb_word_byteen_raw
+                             : (hold_byteen | (rm_merge ? fb_word_byteen_raw : '0));
+        assign wr_word_addr = rm_flush ? hold_word_r : fb_word_addr_r;
+        assign hold_ctx     = hold_ctx_r;
+
+        assign release2_en  = hold_out && smem_req_fire;
+        assign release2_tag = hold_tag_r;
+        assign release2_ctx = hold_ctx_r;
+
+        always @(posedge clk) begin
+            if (reset) begin
+                hold_valid_r <= 1'b0;
+            end else if (sw_hold_path) begin
+                hold_valid_r <= 1'b1;
+            end else if (release2_en) begin
+                hold_valid_r <= 1'b0;
+            end
+            if (sw_hold_path) begin
+                hold_data_r <= sw_payload;
+                hold_word_r <= SMEM_ADDR_WIDTH'(sw_smem_byte_addr >> SMEM_OFF_W);
+                hold_half_r <= sw_smem_off[SMEM_OFF_W-1];
+                hold_ctx_r  <= sw_ctx;
+                hold_tag_r  <= sw_tag;
+            end
+            if (fb_load_now) begin
+                fb_half_line_r <= ~scatter && ~is_multicast
+                               && (fb_load_valid_length == (CL_OFF_BITS+1)'(CL_SIZE))
+                               && (new_smem_byte_off[SMEM_OFF_W-2:0] == '0);
+            end
+        end
+        `RUNTIME_ASSERT(~(transfer_done && hold_valid_r && ~hold_out && (hold_ctx_r == done_ctx)),
+            ("%t: *** DXA smem_wr: transfer done with its line held", $time))
+        `RUNTIME_ASSERT(~((CTXS == 1) && transfer_start && hold_valid_r),
+            ("%t: *** DXA smem_wr: transfer start with a line held", $time))
+        `RUNTIME_ASSERT(~(hold_valid_r && fb_active_r && ~drain_valid),
+            ("%t: *** DXA smem_wr: line held beside a fill buffer with no beat", $time))
+        `RUNTIME_ASSERT(~(hold_valid_r && transfer_active && is_multicast),
+            ("%t: *** DXA smem_wr: line held during a multicast transfer", $time))
+    end else begin : g_no_row_merge
+        assign hold_take     = 1'b0;
+        assign rm_merge      = 1'b0;
+        assign rm_flush      = 1'b0;
+        assign rm_flush_last = 1'b0;
+        assign wr_data_raw   = fb_word_data_raw;
+        assign wr_byteen_raw = fb_word_byteen_raw;
+        assign wr_word_addr  = fb_word_addr_r;
+        assign hold_ctx      = 1'b0;
+        assign release2_en   = 1'b0;
+        assign release2_tag  = '0;
+        assign release2_ctx  = 1'b0;
+        `UNUSED_VAR (rm_merge)
+        `UNUSED_VAR (rm_flush_last)
+    end
 
 `ifdef PERF_ENABLE
     reg [31:0] wrp_total_lmem_writes_r;

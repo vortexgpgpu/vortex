@@ -14,6 +14,8 @@
 // DXA worker: purely structural — wire declarations and module
 // instantiations. All logic lives in the submodules:
 //   setup → addr_gen → gmem_req → smem_wr + watchdog
+// With DXA_CONTEXTS = 2 two transfers share the pipeline: each line carries
+// its transfer context from gmem_req to smem_wr (VX_dxa_setup).
 
 `include "VX_define.vh"
 
@@ -47,6 +49,8 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam MAX_OUTSTANDING = `VX_CFG_DXA_MAX_INFLIGHT;
     localparam TAG_W = `CLOG2(MAX_OUTSTANDING);
     localparam SEQ_W = `CLOG2(MAX_OUTSTANDING + 1);
+    localparam CTXS  = `VX_CFG_DXA_CONTEXTS;
+    localparam ROW_MERGE = `VX_CFG_DXA_ROW_MERGE;
     // the outstanding-request queue and its tags need a power of two of at least 2
     `STATIC_ASSERT (`IS_POW2(MAX_OUTSTANDING) && (MAX_OUTSTANDING >= 2), ("invalid parameter"))
 
@@ -67,6 +71,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire                        active_is_multicast;
     wire [`VX_CFG_NUM_WARPS-1:0]       active_cta_mask;
     wire [31:0]                 active_smem_stride;
+    wire                        agu_ctx;
+    wire [CTXS-1:0]             ctx_active;
+    dxa_ctx_meta_t [CTXS-1:0]   ctx_meta;
 
     // addr_gen → gmem_req
     wire                        ag_valid;
@@ -104,13 +111,21 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [15:0]                 sw_k_row;
     wire [15:0]                 sw_n_base;
     wire [SEQ_W-1:0]            sw_outstanding;
+    wire                        sw_ctx;
+    wire [CTXS-1:0]             ctx_last;
+    wire [CTXS-1:0]             ctx_last_pair;
 
     // smem_wr → gmem_req (release)
     wire                        sw_release_en;
     wire [TAG_W-1:0]            sw_release_tag;
+    wire                        sw_release_ctx;
+    wire                        sw_release2_en;
+    wire [TAG_W-1:0]            sw_release2_tag;
+    wire                        sw_release2_ctx;
 
     // smem_wr → setup (completion)
     wire                        transfer_done;
+    wire                        done_ctx;
     wire [31:0]                 wr_done_count;
     wire                        smem_req_fire;
 
@@ -128,7 +143,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Stage 1: Setup
     // ════════════════════════════════════════════════════════════════════
 
-    VX_dxa_setup setup (
+    VX_dxa_setup #(
+        .CTXS (CTXS)
+    ) setup (
         .clk                  (clk),
         .reset                (reset),
         .req_valid            (req_if.valid),
@@ -136,6 +153,8 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .req_data             (req_if.req_data),
         .desc_data            (req_if.desc_data),
         .transfer_done        (transfer_done),
+        .done_ctx             (done_ctx),
+        .agu_busy             (ag_valid),
         .transfer_active      (transfer_active),
         .pipeline_start       (pipeline_start),
         .setup_params         (setup_params),
@@ -146,7 +165,10 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .active_notify_smem_done (active_notify_smem_done),
         .active_is_multicast  (active_is_multicast),
         .active_cta_mask      (active_cta_mask),
-        .active_smem_stride   (active_smem_stride)
+        .active_smem_stride   (active_smem_stride),
+        .agu_ctx              (agu_ctx),
+        .ctx_active           (ctx_active),
+        .ctx_meta             (ctx_meta)
     );
 
     // ════════════════════════════════════════════════════════════════════
@@ -195,7 +217,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .GMEM_ADDR_WIDTH (GMEM_ADDR_WIDTH),
         .GMEM_TAG_WIDTH  (GMEM_TAG_WIDTH),
         .CL_OFF_BITS     (GMEM_OFF_BITS),
-        .SMEM_ADDR_W     (DXA_SMEM_ADDR_W)
+        .SMEM_ADDR_W     (DXA_SMEM_ADDR_W),
+        .CTXS            (CTXS),
+        .RELEASE2        (ROW_MERGE)
     ) gmem_req (
         .clk                (clk),
         .reset              (reset),
@@ -216,6 +240,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .ag_last            (ag_last),
         .ag_k_row           (ag_k_row),
         .ag_n_base          (ag_n_base),
+        .ag_ctx             (agu_ctx),
         .gmem_bus_if        (gmem_bus_if),
         .sw_valid           (sw_valid),
         .sw_ready           (sw_ready),
@@ -229,8 +254,15 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .sw_k_row           (sw_k_row),
         .sw_n_base          (sw_n_base),
         .sw_outstanding     (sw_outstanding),
+        .sw_ctx             (sw_ctx),
+        .ctx_last           (ctx_last),
+        .ctx_last_pair      (ctx_last_pair),
         .release_en         (sw_release_en),
         .release_tag        (sw_release_tag),
+        .release_ctx        (sw_release_ctx),
+        .release2_en        (sw_release2_en),
+        .release2_tag       (sw_release2_tag),
+        .release2_ctx       (sw_release2_ctx),
         .gmem_req_fire      (gmem_req_fire),
         .stall_no_slot      (stall_no_slot)
     );
@@ -246,7 +278,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .CL_SIZE         (GMEM_BYTES),
         .SMEM_WORD_SIZE  (SMEM_BYTES),
         .SMEM_ADDR_WIDTH (SMEM_ADDR_WIDTH),
-        .GMEM_DATAW      (GMEM_DATAW)
+        .GMEM_DATAW      (GMEM_DATAW),
+        .CTXS            (CTXS),
+        .ROW_MERGE       (ROW_MERGE)
     ) smem_wr (
         .clk                   (clk),
         .reset                 (reset),
@@ -272,10 +306,19 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .sw_k_row              (sw_k_row),
         .sw_n_base             (sw_n_base),
         .sw_outstanding        (sw_outstanding),
+        .sw_ctx                (sw_ctx),
+        .ctx_last              (ctx_last),
+        .ctx_last_pair         (ctx_last_pair),
+        .ctx_meta              (ctx_meta),
         .release_en            (sw_release_en),
         .release_tag           (sw_release_tag),
+        .release_ctx           (sw_release_ctx),
+        .release2_en           (sw_release2_en),
+        .release2_tag          (sw_release2_tag),
+        .release2_ctx          (sw_release2_ctx),
         .smem_bus_if           (smem_bus_if),
         .transfer_done         (transfer_done),
+        .done_ctx              (done_ctx),
         .wr_done_count         (wr_done_count),
         .smem_req_fire         (smem_req_fire),
         .is_multicast          (active_is_multicast),
@@ -334,11 +377,20 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             if (stall_no_slot) begin
                 perf_noslot_r <= perf_noslot_r + PERF_CTR_BITS'(1);
             end
-            if (transfer_active && transfer_done) begin
-                perf_transfers_r   <= perf_transfers_r + PERF_CTR_BITS'(1);
-                perf_gmem_reads_r  <= perf_gmem_reads_r + PERF_CTR_BITS'(perf_gmem_reqs);
-                perf_lmem_writes_r <= perf_lmem_writes_r + PERF_CTR_BITS'(perf_lmem_writes);
-                perf_gmem_lt_r     <= perf_gmem_lt_r + PERF_CTR_BITS'(perf_gmem_span_cycles);
+            if (CTXS == 1) begin
+                if (transfer_active && transfer_done) begin
+                    perf_transfers_r   <= perf_transfers_r + PERF_CTR_BITS'(1);
+                    perf_gmem_reads_r  <= perf_gmem_reads_r + PERF_CTR_BITS'(perf_gmem_reqs);
+                    perf_lmem_writes_r <= perf_lmem_writes_r + PERF_CTR_BITS'(perf_lmem_writes);
+                    perf_gmem_lt_r     <= perf_gmem_lt_r + PERF_CTR_BITS'(perf_gmem_span_cycles);
+                end
+            end else begin
+                // Overlapping transfers: count each event as it happens, and
+                // the latency as the transfers in flight each cycle.
+                perf_transfers_r   <= perf_transfers_r + PERF_CTR_BITS'(transfer_done);
+                perf_gmem_reads_r  <= perf_gmem_reads_r + PERF_CTR_BITS'(gmem_req_fire);
+                perf_lmem_writes_r <= perf_lmem_writes_r + PERF_CTR_BITS'(smem_req_fire);
+                perf_gmem_lt_r     <= perf_gmem_lt_r + PERF_CTR_BITS'($countones(ctx_active));
             end
         end
     end
@@ -350,6 +402,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_perf.noslot_stalls = perf_noslot_r;
 `else
     `UNUSED_VAR (stall_no_slot)
+    `UNUSED_VAR (ctx_active)
 `endif
 `ifndef DBG_TRACE_DXA
     `UNUSED_VAR (wr_done_count)

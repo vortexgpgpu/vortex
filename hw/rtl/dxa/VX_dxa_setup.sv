@@ -19,6 +19,14 @@
 // completes. Setup latency overlaps with drain, eliminating the
 // pipeline bubble for streamed transfers.
 //
+// With CTXS = 2 a worker keeps two transfers in flight: the address
+// generator serves the newest (agu_ctx), and a staged row-major unicast
+// transfer is promoted once every line of the running one is issued, while
+// that one's last lines still drain. Each context keeps the state its line
+// writes read (ctx_meta); a transfer that is not row-major unicast promotes
+// only into an idle worker, so the shared multicast/scatter state is never
+// read by two transfers.
+//
 // Rank-dependent setup latency (cycles from launch_accept to staged):
 //   rank 1-2: 4, rank 3: 6, rank 4: 8, rank 5: 10.
 // DSP operands are registered for timing closure; this overlaps drain
@@ -26,7 +34,9 @@
 
 `include "VX_define.vh"
 
-module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
+module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
+    parameter CTXS = 1
+) (
     input  wire                        clk,
     input  wire                        reset,
 
@@ -36,8 +46,11 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     input  wire dxa_req_data_t         req_data,
     input  wire dxa_desc_t             desc_data,
 
-    // Transfer done (from smem_wr).
+    // Transfer done (from smem_wr), and the context it completes.
     input  wire                        transfer_done,
+    input  wire                        done_ctx,
+    // The address generator still has lines of its transfer to issue.
+    input  wire                        agu_busy,
 
     // State outputs.
     output wire                        transfer_active,
@@ -56,8 +69,16 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     // Multicast (always available; active when cta_mask has >1 bit set).
     output wire                        active_is_multicast,
     output wire [`VX_CFG_NUM_WARPS-1:0]       active_cta_mask,
-    output wire [31:0]                 active_smem_stride
+    output wire [31:0]                 active_smem_stride,
+
+    // The context the address generator serves, the contexts with a
+    // transfer, and each context's state.
+    output wire                        agu_ctx,
+    output wire [CTXS-1:0]             ctx_active,
+    output dxa_ctx_meta_t [CTXS-1:0]   ctx_meta
 );
+    `STATIC_ASSERT((CTXS == 1) || (CTXS == 2), ("invalid parameter"))
+
     localparam MUL_LATENCY = 2;
 
     // ════════════════════════════════════════════════════════════════════
@@ -68,7 +89,6 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     localparam TS_ACTIVE = 1'b1;
 
     reg state_r;
-    assign transfer_active = (state_r == TS_ACTIVE);
 
     // ════════════════════════════════════════════════════════════════════
     // Setup engine state: SS_IDLE / SS_RUNNING / SS_STAGED.
@@ -382,8 +402,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     // (either idle, or completing this cycle via transfer_done).
     // ════════════════════════════════════════════════════════════════════
 
-    wire promote_now = (setup_state_r == SS_STAGED)
-                    && (state_r == TS_IDLE || transfer_done);
+    wire promote_now;
 
     reg pipeline_start_r;
     assign pipeline_start = pipeline_start_r;
@@ -603,6 +622,63 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
     assign setup_params.lg_tcN             = r_lg_tcN;
     assign setup_params.lg_nsteps          = r_lg_nsteps;
     assign setup_params.lg_bkK             = r_lg_bkK;
+
+    // ════════════════════════════════════════════════════════════════════
+    // Transfer contexts
+    // ════════════════════════════════════════════════════════════════════
+    if (CTXS == 1) begin : g_ctx1
+        assign transfer_active = (state_r == TS_ACTIVE);
+        assign promote_now = (setup_state_r == SS_STAGED)
+                          && (state_r == TS_IDLE || transfer_done);
+        assign agu_ctx = 1'b0;
+        assign ctx_active = transfer_active;
+        assign ctx_meta[0] = '{core_id: r_core_id, uuid: r_uuid, bar_addr: r_bar_addr,
+                               notify: r_notify_smem_done, swizzle: r_swizzle, cfill: r_cfill};
+        `UNUSED_VAR (done_ctx)
+        `UNUSED_VAR (agu_busy)
+    end else begin : g_ctx2
+        reg [1:0]      ctx_active_r;
+        reg            agu_ctx_r;
+        dxa_ctx_meta_t ctx_meta_r [2];
+
+        // A context is free next cycle when idle or completing now.
+        wire [1:0] done_mask = transfer_done ? (2'b01 << done_ctx) : 2'b00;
+        wire [1:0] free_next = ~ctx_active_r | done_mask;
+        wire       new_ctx   = ~free_next[0];
+        // Two transfers overlap only when both write row-major unicast
+        // lines; the running one is the newest, the one the r_* registers hold.
+        wire r_plain = (r_dest_mode == DXA_DEST_ROWMAJOR) && ~r_is_multicast;
+        wire s_plain = (s_dest_mode == DXA_DEST_ROWMAJOR) && ~s_is_multicast;
+        assign promote_now = (setup_state_r == SS_STAGED)
+                          && ((& free_next) || ((| free_next) && ~agu_busy && r_plain && s_plain));
+        assign transfer_active = (| ctx_active_r);
+
+        always @(posedge clk) begin
+            if (reset) begin
+                ctx_active_r <= '0;
+                agu_ctx_r    <= 1'b0;
+            end else begin
+                ctx_active_r <= (ctx_active_r & ~done_mask)
+                              | (promote_now ? (2'b01 << new_ctx) : 2'b00);
+                if (promote_now) begin
+                    agu_ctx_r <= new_ctx;
+                end
+            end
+            if (promote_now) begin
+                ctx_meta_r[new_ctx] <= '{core_id: s_core_id, uuid: s_uuid, bar_addr: s_bar_addr,
+                                         notify: s_notify_smem_done, swizzle: s_swizzle, cfill: s_cfill};
+            end
+        end
+        assign agu_ctx = agu_ctx_r;
+        assign ctx_active = ctx_active_r;
+        for (genvar c = 0; c < 2; ++c) begin : g_meta
+            assign ctx_meta[c] = ctx_meta_r[c];
+        end
+        // the contexts replace the single transfer state
+        `UNUSED_VAR (state_r)
+        `RUNTIME_ASSERT(~transfer_done || ctx_active_r[done_ctx],
+            ("%t: *** DXA setup: completion of an idle transfer context", $time))
+    end
 
     `UNUSED_VAR (desc_data.size0)
     `UNUSED_VAR (req_data.meta)

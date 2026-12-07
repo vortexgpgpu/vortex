@@ -152,6 +152,41 @@ layout `smem[i0·tile1 + i1]` that the WGMMA B-tile path consumes directly
 from LMEM (on the LMEM's DMA row-read port). K-major drains ~8×
 slower (1 element/beat) but is amortized over many WGMMA micro-ops.
 
+**Drain throughput: transfer contexts and row merge.** A worker's line
+capture is one line register (`pend`) feeding the drain buffer, and `pend`
+frees one cycle after its hand-off, so a worker takes at most one line
+every two cycles. Two knobs, both off by default, raise that bound; each
+off value builds the logic above unchanged.
+
+- `VX_CFG_DXA_CONTEXTS=2`: a worker keeps two transfers in flight. The
+  set-up stage promotes a staged transfer into a free context; while the
+  other context still drains, it promotes only when the address generator
+  is idle and both transfers are row-major unicast copies, so the AGU,
+  the slot pool and the drain stay shared and serve one transfer's lines
+  at a time in issue order. Each line carries its context bit through the
+  slot table; `VX_dxa_gmem_req` counts each context's outstanding lines,
+  and a transfer completes on the write that leaves its context with none
+  issued-but-unwritten, so no last line is deferred. The deferred register
+  becomes a second line register: a response arriving while `pend` is
+  taken is captured into it, and the older of the two loads the drain
+  buffer first. Each context keeps its own core, barrier, swizzle and
+  fill metadata (`dxa_ctx_meta_t`), and the write's metadata follows the
+  drained line's context.
+- `VX_CFG_DXA_ROW_MERGE=1` (needs an LMEM row of two cache lines): a
+  half-row line that finds `pend` taken and does not complete its
+  transfer is captured into a row-half hold. When the drain buffer holds
+  the same row's other half from the same context, both halves go out as
+  one full-row beat (swizzled across the row) and both slots are released.
+  The hold keeps its slot, so the transfer cannot complete while a line is
+  held. It is released by its partner, or flushed alone: with one context
+  when no line can drain and the transfer's last line waits deferred, with
+  two when the held line is its context's last (the flush takes the beat
+  ahead of the drain and carries the completion flag). Multicast and
+  K-major scatter lines are never held.
+
+With both on, the hold takes a busy-`pend` line before the second line
+register does.
+
 ---
 
 ## 5. SimX model
@@ -166,7 +201,9 @@ with K-major and serial multicast replay modeled. The SimX worker is a
 **flat two-step** engine over a pre-enumerated `work_list`
 ([`enumerate_work_list`, `dxa_core.cpp:332`](../../sim/simx/dxa/dxa_core.cpp#L332)),
 not the RTL's per-stage objects — it matches RTL behavior and the three
-SimX design rules, but not module-by-module structure (see §7).
+SimX design rules, but not module-by-module structure (see §7). The
+worker's `xfer[]` array holds the transfer contexts, and the row-half
+hold is the `hold_slot` slot index; both follow the RTL rules in §4.
 
 ---
 
