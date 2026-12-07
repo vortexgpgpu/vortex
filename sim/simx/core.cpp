@@ -98,7 +98,6 @@ static uint32_t gather_merge_lanes(uint32_t fu) {
   return (lanes < VX_CFG_SIMD_WIDTH) ? lanes : 0;
 }
 
-
 class Core::Impl {
 public:
   explicit Impl(Core *simobject)
@@ -1154,8 +1153,6 @@ public:
   }
 #endif
 
-
-
   // Frontend slice f: its icache response into its decode latch, then its next
   // fetch request out of its fetch latch, on icache port f.
   void fetch_slice(uint32_t f) {
@@ -1284,7 +1281,6 @@ public:
     }
 
     auto trace = decode_latch.peek();
-
 
     // the icache response took the buffer slot this instruction lands in
     auto& ibuffer = ibuffers_.at(trace->wid);
@@ -2095,7 +2091,6 @@ private:
 
   PoolAllocator<instr_trace_t, 64> trace_pool_;
 
-
 #ifdef VX_CFG_ICACHE_L0_ENABLE
   static_assert(!VX_CFG_EXT_C_ENABLED, "the L0 serves the fixed-length fetch path");
   static_assert(ICACHE_L0_LINES >= 4 && (ICACHE_L0_LINES & (ICACHE_L0_LINES - 1)) == 0,
@@ -2111,8 +2106,8 @@ private:
     struct Line {
       bool valid = false;
       Word tag = 0;
-      uint32_t beats = 0;  // the beats of the line received
-      uint32_t pend = 0;   // the beats of the line requested, not yet received
+      uint32_t beats = 0; // the beats of the line received
+      uint32_t pend = 0;  // the beats of the line requested, not yet received
       std::array<uint8_t, VX_CFG_MEM_BLOCK_SIZE> data;
     };
     std::array<Line, ICACHE_L0_LINES> lines;

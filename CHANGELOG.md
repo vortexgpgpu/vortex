@@ -41,6 +41,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   stay core-wide. The core takes one of three structures from the fetch width, issue width and per-unit block counts; with one block
   of every unit per issue slice and FETCH_WIDTH equal to ISSUE_WIDTH, each slice is a self-contained compute slice (the NVIDIA
   processing-block organization). *Why:* sgemm at 16 warps x 16 threads, ISSUE_WIDTH 4: -31.6% cycles at FETCH_WIDTH 2.
+- **Fetch L0 instruction cache (`VX_CFG_ICACHE_L0_ENABLE`, off by default).** Each fetch slice keeps 32 icache lines,
+  direct-mapped in an SRAM and filled one quarter-line beat at a time, behind a two-entry registered output buffer; a warp keeps
+  receiving its next instructions (a run, up to 16) without going back through the scheduler, and each slice prefetches the next
+  line. The slices share one icache port, and with the L0 the icache has one bank and the ibuffer two entries per warp. SimX
+  models it in `fetch_l0()`; `parity-l0-*` cases in `ci/testcases/core.yaml`. *Why:* SimX at 32 threads, 1 core, geomean cycles −27.1% at 4 warps and −12.5% at 8 (issue width 1), −0.3% at 16 warps without softmax; Beacon
+  ASIC at 64 warps and issue width 4, cells −6.3% and SRAM macros 302 → 192. See
+  [docs/designs/mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-l0).
 - **Hashed cache bank select (`VX_CFG_{DCACHE,L2}_BANK_HASH`).** The bank index is the raw bank bits XORed with a hash of the line
   address above them (IPOLY(5) for 16 banks, IPOLY(37) for 32, an XOR fold otherwise), so power-of-two strides spread over the banks.
   On by default for the L2 and for a dcache with 4 or more banks. *Why:* rtlsim sgemv 512x512 at 16 threads -32.8%, fp16 TCU SGEMM

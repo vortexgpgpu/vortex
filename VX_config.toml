@@ -375,13 +375,15 @@ VX_CFG_ICACHE_READ_MERGE = 1
 # Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that.
 VX_CFG_ICACHE_LATENCY = "expr: 2 + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
 # Fetch L0: each fetch slice keeps icache lines, and a fetch that hits there
-# reaches decode the next cycle instead of after the icache's round trip. A warp
-# fetches again only after its instruction is decoded, so with few warps per
-# slice that round trip bounds issue. Fixed-length fetch only (no C).
+# reaches decode without the icache's round trip. A warp fetches again only
+# after its instruction is decoded, so with few warps per slice that round trip
+# bounds issue. The slices then share one icache bank, and two ibuffer entries
+# per warp suffice. Fixed-length fetch only (no C).
 VX_CFG_ICACHE_L0_ENABLE = false
-# Direct-mapped. A line fills one icache word (beat) at a time, so the icache
-# word is the line over the beats.
+# Fetch L0 lines per fetch slice, direct-mapped: a power of two, at least 4.
 VX_CFG_ICACHE_L0_LINES = 32
+# Fetch L0 line fill beats: a line fills one icache word at a time, so the
+# icache word is the line over the beats.
 VX_CFG_ICACHE_L0_FILL_BEATS = 4
 
 # Data cache: total capacity in bytes.
