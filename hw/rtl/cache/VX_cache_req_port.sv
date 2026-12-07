@@ -219,9 +219,12 @@ module VX_cache_req_port import VX_gpu_pkg::*; #(
     );
     // A bank arbiter may be ready to an input that does not request it (a
     // single-input fan-in slice passes its buffer's ready through), so the
-    // selected bank's ready answers.
+    // selected bank's ready answers. The readies arrive late and the select
+    // early, so each ready meets its decoded select alone; an indexed mux
+    // would put the select and the readies in one LUT tree.
     if (NUM_BANKS > 1) begin : g_sel_ready
-        assign sel_ready = bank_ready[sel_bid];
+        wire [NUM_BANKS-1:0] sel_onehot = NUM_BANKS'(1) << sel_bid;
+        assign sel_ready = (| (bank_ready & sel_onehot));
     end else begin : g_one_bank
         assign sel_ready = bank_ready;
     end
