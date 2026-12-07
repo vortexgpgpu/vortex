@@ -109,10 +109,11 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
 `endif
 
 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
-    // TEX_LOFF_GROUP (tex_share): lanes per canonical layer-offset product; a
-    // group's lanes that differ in layer (or, off layer 0, in level) take one
-    // extra stage-1 cycle per further (layer, level) pair.
-    localparam LOFF_G = (`TEX_LOFF_GROUP > NUM_LANES) ? NUM_LANES : `TEX_LOFF_GROUP;
+    // Lanes per canonical layer-offset product: a quad (LOFF_GROUP), at most
+    // the request's lanes; a group's lanes that differ in layer (or, off layer
+    // 0, in level) take one extra stage-1 cycle per further (layer, level) pair.
+    localparam LOFF_GROUP = 4;
+    localparam LOFF_G = (LOFF_GROUP > NUM_LANES) ? NUM_LANES : LOFF_GROUP;
     localparam LOFF_NG = NUM_LANES / LOFF_G;
     `STATIC_ASSERT ((NUM_LANES % LOFF_G) == 0, ("invalid parameter"))
 `endif

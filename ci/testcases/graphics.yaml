@@ -269,7 +269,7 @@ tests:
     threads: 8
   args: -i soccer.png -G 1 -s 0.5 -o null
   touches: [hw/rtl/tex/, sim/simx/tex/]
-# Per-quad layer offsets (TEX_LOFF_GROUP=4): a quad's lanes on different layers
+# Per-quad layer offsets (one product per quad): a quad's lanes on different layers
 # and levels take the fallback passes; wide formats through the one-level wide
 # filter and its hold; BC6H at 32 threads.
 - id: gfx_tex-fmt-mix-t8

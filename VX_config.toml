@@ -696,10 +696,6 @@ VX_CFG_TEX_FILTER_LANES = 4
 # Mip-linear pairs in flight: each holds its first pass's filtered lanes in the
 # sampler's hold RAM until the second pass arrives.
 VX_CFG_TEX_TRI_PAIRS = "expr: $VX_CFG_TEX_MEM_QUEUE_SIZE"
-# Lanes sharing one canonical layer-offset product in VX_tex_addr (1 = per
-# lane; 4 = a quad, whose lanes differing in layer or level take extra address
-# cycles).
-VX_CFG_TEX_LOFF_GROUP = 4
 # TEX format extension, per target: the registers of the texel decoder at the
 # tcache response (VX_tex_decode, 1..; the block decoders take the cuts among
 # them) and of the shared wide filter (VX_tex_wide, 5..10). SimX's timing model

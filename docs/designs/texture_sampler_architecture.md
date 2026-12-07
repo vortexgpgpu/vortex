@@ -231,9 +231,9 @@ computation (`tex_axis_taps` in
 | 2 (3 registers) | first row's offset `y0 · pitch` (one multiplier per lane); the second row reuses it; add each tap's column → 4 byte offsets per lane |
 
 A `BORDER` tap still reads a clamped address inside the texture; the filter
-replaces its value (§3.7). Under the canonical layout, `VX_CFG_TEX_LOFF_GROUP`
-(4) lanes share one layer-offset multiplier; a group whose lanes differ in layer
-or level holds stage 1 one extra cycle per extra pair.
+replaces its value (§3.7). Under the canonical layout, 4 lanes (a quad) share
+one layer-offset multiplier; a group whose lanes differ in layer or level holds
+stage 1 one extra cycle per extra pair.
 
 ### 3.5 ⑤ Fetch
 
@@ -380,7 +380,7 @@ The single-level datapath run twice per mip-linear sample is a decision of
 
 | unit | shared by | gain | cost |
 |---|---|---|---|
-| ④ canonical layer-offset multiplier | `VX_CFG_TEX_LOFF_GROUP` = 4 lanes | `NUM_SFU_LANES / 4` multipliers instead of `NUM_SFU_LANES` | one extra address cycle per extra (layer, level) pair in a group |
+| ④ canonical layer-offset multiplier | 4 lanes (a quad) | `NUM_SFU_LANES / 4` multipliers instead of `NUM_SFU_LANES` | one extra address cycle per extra (layer, level) pair in a group |
 | ⑦b wide filter | all lanes, `max(1, NUM_SFU_LANES / 8)` lane slots | 2 slots at NT = 16 instead of 16 lanes | one lane per slot per cycle: 8 cycles per wide pass at NT = 16 |
 | sampler pipelines | the socket's cores, round-robin (②) | `max(1, ⌈NUM_CORES / 8⌉)` pipelines per socket | cores contend for a pipeline |
 
@@ -514,7 +514,6 @@ per register: a pass enters the filter when its taps are in, holds it
 | `VX_CFG_TEX_MEM_QUEUE_SIZE` | `TEX_REQ_QUEUE_SIZE` | passes in flight per pipeline |
 | `VX_CFG_TEX_TRI_PAIRS` | `TEX_MEM_QUEUE_SIZE` | mip-linear pairs in flight |
 | `VX_CFG_TEX_FILTER_LANES` | 4 | lanes filtered per cycle |
-| `VX_CFG_TEX_LOFF_GROUP` | 4 | lanes per canonical layer-offset multiplier |
 | `VX_CFG_TEX_DEC_STAGES` | 7 | decoder registers (TEX_FMT) |
 | `VX_CFG_TEX_WIDE_STAGES` | 10 | wide-filter registers, 5..10 (TEX_FMT) |
 | `VX_CFG_TEX_XCUTS` | 43 on Vivado, else 0 | FPGA register cuts ([§4.8](#48-timing-closure)) |

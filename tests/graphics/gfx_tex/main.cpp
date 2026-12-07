@@ -127,7 +127,7 @@ int         bench_format   = -1;
 int         fmt_format     = -1;
 // -M (with -F): neighbouring pixels -- the lanes of a quad -- take different
 // layers and levels, so a unit that shares a quad's layer offset runs its
-// fallback (tex_share TEX_LOFF_GROUP).
+// fallback.
 bool        fmt_mix        = false;
 // -T (with -X): every sample of a thread at the same coordinates, so the shader
 // issues little besides the tex ops and the TEX unit, not the core, bounds it.

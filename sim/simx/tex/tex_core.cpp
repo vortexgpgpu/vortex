@@ -134,15 +134,15 @@ constexpr uint32_t kWideMinSep = kWideStages - kWideL3 + 2;
 // kWideLanes lane slots serves every request in turn, one lane per slot per
 // cycle (both channels of the op).
 constexpr uint32_t kWideLanes = (VX_CFG_NUM_SFU_LANES / 8) ? (VX_CFG_NUM_SFU_LANES / 8) : 1;
-// TEX_LOFF_GROUP (tex_share): lanes sharing one canonical
-// layer-offset product. A group whose active lanes span several (layer, level)
+// Lanes sharing one canonical layer-offset product: a quad, at most the
+// request's lanes. A group whose active lanes span several (layer, level)
 // pairs -- lanes of layer 0 all count as one, their offset is 0 at any level --
 // holds the address stage one extra cycle per further pair (the groups iterate
 // in parallel), and nothing enters the stage behind it meanwhile. The level is
 // the pass's.
 #if defined(VX_CFG_EXT_TEX_FMT_ENABLE)
-constexpr uint32_t kLoffGroup = (VX_CFG_TEX_LOFF_GROUP > VX_CFG_NUM_THREADS) ? VX_CFG_NUM_THREADS
-                                                                             : VX_CFG_TEX_LOFF_GROUP;
+constexpr uint32_t kLoffGroupSize = 4;
+constexpr uint32_t kLoffGroup = (kLoffGroupSize > VX_CFG_NUM_THREADS) ? VX_CFG_NUM_THREADS : kLoffGroupSize;
 #else
 constexpr uint32_t kLoffGroup = 1;
 #endif
@@ -244,7 +244,7 @@ public:
     uint32_t pending_lines = 0;                          // outstanding MemReqs
     std::array<uint8_t, VX_CFG_NUM_THREADS> filled = {}; // per lane, its 4 corners
     uint64_t free_at = 0;                                // leaves the scheduler (SAMP)
-    // TEX_LOFF_GROUP: the address stage's extra passes left, once computed
+    // kLoffGroup: the address stage's extra passes left, once computed
     bool addr_started = false;
     uint32_t addr_wait = 0;
   };
@@ -770,7 +770,7 @@ private:
     issue_q_.push_back((uint32_t)(&s - &slots_[0]));
   }
 
-  // TEX_LOFF_GROUP: the address stage's passes for one pass of a request -- the
+  // kLoffGroup: the address stage's passes for one pass of a request -- the
   // largest count, over the lane groups, of distinct (layer, level) pairs among
   // the pass's lanes, where layer 0 is one pair whatever the level. The layer is
   // the canonical layout's (0 otherwise), the level the pass's.
@@ -1425,7 +1425,7 @@ private:
   uint64_t sampler_free_ = 0;                   // the sampler's input
   std::array<uint64_t, 2> wide_slot_free_ = {}; // the wide output slots
   uint32_t wide_alloc_ = 0;
-  uint64_t addr_free_ = 0;       // TEX_LOFF_GROUP passes
+  uint64_t addr_free_ = 0;       // kLoffGroup passes
   uint64_t port_next_ = 0;       // VX_DBG_TEX_PORT_HALF
   std::deque<uint32_t> issue_q_; // passes waiting for the scheduler
   int32_t issue_cur_ = -1;       // the pass it walks
