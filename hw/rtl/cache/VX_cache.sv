@@ -64,7 +64,7 @@ module VX_cache import VX_gpu_pkg::*; #(
 
     parameter READ_MERGE            = 0,      // merge same-word reads within groups of this many adjacent ports (0: off)
     parameter READ_MERGE_LINE       = 0,      // merge any reads of the same line instead, each port keeping its own tag and word
-    parameter PORT_STAGES           = 1,      // over more than four ports, a request stage (and, with read merging, a response stage) at the ports
+    parameter PORT_STAGES           = 1,      // a request stage at the ports over more than four, and with read merging a response stage over more than two
 
     parameter AMO_ENABLE            = 0,      // synthesize atomic-op logic in the banks
     parameter WRSP_ENABLE           = 0       // some core port's writes may ask for a response
@@ -131,11 +131,11 @@ module VX_cache import VX_gpu_pkg::*; #(
     // one through both. A cache whose port loop is short without it (the
     // I-cache) leaves it out (PORT_STAGES 0) and keeps that cycle.
     localparam CORE_REQ_STAGE  = (PORT_STAGES != 0) && (NUM_REQS > 4);
-    // The response side mirrors it: with read merging, a response is released
-    // only once every port it targets has taken it, so a stage with its own
+    // With read merging, a response is released only once every port it
+    // targets has taken it, so over more than two ports a stage with its own
     // registered ready sits between the bank response queues and the merged
     // response arbiters, keeping that release off the queues' registers.
-    localparam CORE_RSP_STAGE  = (PORT_STAGES != 0) && DO_READ_MERGE && (NUM_REQS > 4);
+    localparam CORE_RSP_STAGE  = (PORT_STAGES != 0) && DO_READ_MERGE && (NUM_REQS > 2);
     // The bank arbiters (VX_stream_arb per bank): over more than 12 ports they
     // are a tree anyway; slices of four instead of eight keep its depth and
     // shorten the round-robin each stage entry's pop waits on.
