@@ -120,6 +120,29 @@ features with "—" in the summary are always on. The derived defaults:
 
 **Cost.** A warp scheduler, fetch and decode path and icache port per slice, and one icache bank per slice; area not measured. At issue width 1 the split structure moves rtlsim by at most +132 cycles (printf).
 
+### Fetch L0
+
+**Problem.** A warp fetches again only after its instruction is decoded, so each warp waits out the icache round trip (request buffer, icache, response) between two instructions. With few warps per fetch slice nothing hides it, and the round trip, not the operands, bounds issue. Kernels that use many registers per thread leave few warps resident, so they are hit hardest.
+
+**How it works:**
+- Each fetch slice keeps `VX_CFG_ICACHE_L0_LINES` whole icache lines, fully associative and replaced round-robin. A fetch that hits reaches decode the next cycle; a miss asks the icache for the whole line and keeps it.
+- Decode reads only a two-entry registered output buffer, so every handshake into it is registered.
+- Once an instruction is delivered, the L0 delivers the warp's next instruction behind it (a run), into the next line too when the L0 holds it, up to 16. The warp stays locked until the run's last instruction is decoded. Decode drops the instruction behind a stalling one, and the run gives its ibuffer slot back.
+- One prefetch of the next line per slice is in flight at a time, sent in a cycle no fetch misses.
+- The slices share one icache port, round-robin, and the icache has one bank.
+- The icache flush invalidates the L0.
+- SimX models the same structure in `fetch_l0()`.
+
+**Gain** (rtlsim, 1 core, 4 threads):
+
+| app | 4 warps off → on | 2 warps off → on |
+|---|---|---|
+| sgemm -n64 | 787,625 → 540,413 (−31.4%) | 1,569,734 → 923,326 (−41.2%) |
+| sgemv -m512 -n512 | 746,326 → 642,652 (−13.9%) | 1,480,487 → 1,127,469 (−23.8%) |
+| softmax -n64 | 4,850,762 → 3,640,724 (−24.9%) | 9,621,362 → 5,706,496 (−40.7%) |
+| vecadd -n16384 | 348,467 → 267,246 (−23.3%) | 663,834 → 486,621 (−26.7%) |
+| geomean | −23.6% | −33.6% |
+
 ---
 
 ## Cache organization
