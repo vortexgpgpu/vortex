@@ -18,7 +18,7 @@ kernel ABI [`vx_graphics.h`](../../sw/kernel/include/vx_graphics.h) and
 [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h), and the FF↔SIMT check
 [`gfx_doctrine.h`](../../sim/simx/gfx_doctrine.h).
 
-![Graphics hardware in the GPU](../assets/img/gfx_hw_system.svg)
+![One draw through the graphics hardware](../assets/img/gfx_hw_pipeline.svg)
 
 ---
 
@@ -36,6 +36,8 @@ live in `VX_graphics`; TEX and the RTU are shared by a **socket** (a group of
 `SOCKET_SIZE` cores). Each unit has its own cache: rcache (RASTER buffers),
 ocache (framebuffer), tcache (textures), rtcache (BVH).
 
+![Where each graphics unit sits](../assets/img/gfx_hw_system.svg)
+
 Terms used below:
 
 - **DCR**: a device configuration register, written by the command processor
@@ -47,16 +49,6 @@ Terms used below:
 - **Aperture**: the virtual address range a fragment is exported to.
 - **Early-Z**: a depth test before the fragment shader that removes hidden
   quads.
-
-One draw, as numbered in the [§3 diagram](#3-how-does-it-work):
-
-1. **Program and kick**: write the units' DCRs; start the raster engines.
-2. **Set up and bin**: turn vertices into primitive records sorted into tiles.
-3. **Rasterize**: find covered 2×2 quads, cull hidden ones, pack waves.
-4. **Launch fragments**: start one fragment warp per wave on a core.
-5. **Shade and sample**: run the fragment shader; TEX filters its textures.
-6. **Order and export**: export each fragment in primitive order.
-7. **Merge**: OM tests and blends into the framebuffer.
 
 ---
 
@@ -138,7 +130,8 @@ declared class, or a scoreboarded one without a destination, aborts.
 
 ## 3. How does it work?
 
-![One draw through the graphics hardware](../assets/img/gfx_hw_pipeline.svg)
+The figure at the top shows one draw across the command processor, the KMU,
+the FF units and the SIMT cores; the steps below walk it.
 
 ### 3.1 ① Program and kick
 

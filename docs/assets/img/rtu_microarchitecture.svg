@@ -59,16 +59,6 @@
   <text x="52" y="344" class="ts">RTU writes · shader reads (GETW/GETWF)</text>
   <text x="52" y="366" class="tt">32 slots; STATUS = slot 26</text>
 
-  <rect x="40" y="402" width="298" height="190" rx="6" class="core"/>
-  <text x="50" y="426" class="num">⑦</text>
-  <text x="76" y="425" class="tb">Wait and continue</text>
-  <text x="52" y="448" class="ts">WAIT retires at once, parks (1 per warp)</text>
-  <text x="52" y="466" class="ts">and sends FETCH / REFETCH / CONSUME</text>
-  <text x="52" y="484" class="ts">STATUS lands → rd ← status, warp freed</text>
-  <text x="52" y="506" class="ts">YIELD_*: the shader decides, then</text>
-  <text x="52" y="524" class="ts">CONTINUE {action, t, attr} → walk ④</text>
-  <text x="52" y="548" class="tt">DONE_*: the lane leaves the loop</text>
-  <text x="52" y="566" class="tt">lanes may answer in separate CONTINUEs</text>
 
   <!-- ═════════ Socket ═════════ -->
   <rect x="372" y="50" width="1104" height="800" class="grp"/>
@@ -157,14 +147,6 @@
 
   <path d="M 1220 205 L 1252 205" class="flow"/>
 
-  <!-- ⑥ write-back -->
-  <rect x="1252" y="300" width="192" height="124" rx="6" class="box"/>
-  <text x="1262" y="324" class="num">⑥</text>
-  <text x="1288" y="323" class="tb">Record write-back</text>
-  <text x="1264" y="346" class="ts">held until a WAIT asks,</text>
-  <text x="1264" y="364" class="ts">or written at once if alone</text>
-  <text x="1264" y="382" class="ts">1 masked word per step</text>
-  <text x="1264" y="406" class="tt">STATUS last</text>
 
   <path d="M 1348 260 L 1348 300" class="flow"/>
   <text x="1356" y="285" class="lbl">record rows</text>
@@ -211,8 +193,44 @@
   <text x="688" y="694" class="ts">8 KB · 1 bank · 2 ways · 16 MSHRs · one line read per fetch, no merging</text>
   <text x="688" y="712" class="ts">max(1, ⌈NUM_RTU_CORES/4⌉) instances · its only writes are spill rows</text>
 
+  <!-- ⑥ write-back -->
+  <rect x="1252" y="300" width="192" height="124" rx="6" class="box"/>
+  <text x="1262" y="324" class="num">⑥</text>
+  <text x="1288" y="323" class="tb">Record write-back</text>
+  <text x="1264" y="346" class="ts">held until a WAIT asks,</text>
+  <text x="1264" y="364" class="ts">or written at once if alone</text>
+  <text x="1264" y="382" class="ts">1 masked word per step</text>
+  <text x="1264" y="406" class="tt">STATUS last</text>
+
+  <!-- ⑦ wait and continue -->
+  <rect x="40" y="402" width="298" height="190" rx="6" class="core"/>
+  <text x="50" y="426" class="num">⑦</text>
+  <text x="76" y="425" class="tb">Wait and continue</text>
+  <text x="52" y="448" class="ts">WAIT retires at once, parks (1 per warp)</text>
+  <text x="52" y="466" class="ts">and sends FETCH / REFETCH / CONSUME</text>
+  <text x="52" y="484" class="ts">STATUS lands → rd ← status, warp freed</text>
+  <text x="52" y="506" class="ts">YIELD_*: the shader decides, then</text>
+  <text x="52" y="524" class="ts">CONTINUE {action, t, attr} → walk ④</text>
+  <text x="52" y="548" class="tt">DONE_*: the lane leaves the loop</text>
+  <text x="52" y="566" class="tt">lanes may answer in separate CONTINUEs</text>
+
   <rect x="676" y="776" width="544" height="50" rx="6" class="mem"/>
-  <text x="688" y="806" class="t">L2 / device memory (socket memory arbiter)</text>
+  <text x="688" y="798" class="t">L2 / device memory (socket memory arbiter)</text>
+  <text x="688" y="816" class="ts">CW-BVH scenes (read-only) · spill region (per-context rows)</text>
+
+  <!-- ═════════ Host context ═════════ -->
+  <rect x="24" y="632" width="330" height="200" rx="6" class="sw"/>
+  <text x="36" y="656" class="tb">Host and scene build</text>
+  <text x="36" y="678" class="ts">vortexpipe encodes each acceleration</text>
+  <text x="36" y="695" class="ts">structure on the device (as_k) at build time,</text>
+  <text x="36" y="712" class="ts">or the raytrace.h host builder uploads one</text>
+  <text x="36" y="734" class="ts">libvortex allocates the spill region at</text>
+  <text x="36" y="751" class="ts">device open (RTU_SPILL_BASE DCRs)</text>
+  <text x="36" y="773" class="ts">vortexpipe lowers ray queries to vx_rt_*</text>
+  <text x="36" y="790" class="ts">instructions (issued at ①)</text>
+  <text x="36" y="818" class="tt">outside the device; runs before any trace</text>
+  <path d="M 354 806 L 676 806" class="flow"/>
+  <text x="380" y="798" class="lbl">scene upload, spill allocation</text>
   <path d="M 948 724 L 948 776" class="flowg"/>
   <text x="958" y="756" class="lblg">misses, spill rows</text>
 

@@ -44,7 +44,7 @@
 
   <!-- ══════════ host column: vortexpipe ══════════ -->
   <rect x="214" y="54" width="392" height="826" class="grp"/>
-  <text x="226" y="72" class="tt">vortexpipe (host)</text>
+  <text x="226" y="72" class="tt">host: vortexpipe, then libvortex</text>
 
   <rect x="230" y="80" width="360" height="74" rx="6" class="sw"/>
   <text x="240" y="104" class="num">①</text>
@@ -77,11 +77,18 @@
   <text x="242" y="526" class="ts">RASTER · OM · TEX DCR writes</text>
   <text x="242" y="544" class="ts">FRAG_ENTRY + FRAG_PARAM (fragment launch)</text>
 
-  <rect x="230" y="786" width="360" height="74" rx="6" class="sw"/>
-  <text x="240" y="810" class="num">⑧</text>
-  <text x="266" y="810" class="tb">Completion</text>
-  <text x="242" y="830" class="ts">vx_queue_finish · mirror write-back at pass end</text>
-  <text x="242" y="848" class="ts">the Gallium call returns</text>
+
+  <!-- ⑥ submit: the call into libvortex, then the batch to the device -->
+  <rect x="230" y="600" width="360" height="74" rx="6" class="box"/>
+  <text x="242" y="624" class="tb">libvortex (sw/runtime)</text>
+  <text x="242" y="644" class="ts">vx_enqueue_draw: queue the batch, ring the doorbell</text>
+  <text x="242" y="662" class="ts">vx_queue_finish: wait for the draw</text>
+  <path d="M 410 556 L 410 598" class="flow"/>
+  <text x="420" y="584" class="lbl"><tspan class="num" font-size="17">⑥</tspan> Submit — vx_enqueue_draw</text>
+  <path d="M 590 637 L 612 637 L 612 516 L 658 516" class="flow"/>
+  <text x="618" y="508" class="lbl">batch</text>
+  <path d="M 658 548 L 636 548 L 636 822 L 592 822" class="flowb"/>
+  <text x="598" y="814" class="lbl">done</text>
 
   <!-- side arrows -->
   <path d="M 170 98 L 228 98" class="flow"/>
@@ -102,8 +109,7 @@
   <text x="656" y="484" class="tt">Vortex device</text>
 
   <rect x="660" y="494" width="398" height="62" rx="6" class="unit"/>
-  <text x="670" y="518" class="num">⑥</text>
-  <text x="696" y="518" class="tb">Submit — command processor</text>
+  <text x="672" y="518" class="tb">Command processor</text>
   <text x="672" y="540" class="ts">runs the batch in order, draining each launch</text>
 
   <rect x="660" y="580" width="398" height="62" rx="6" class="core"/>
@@ -129,11 +135,6 @@
   <text x="868" y="658" class="lbl">frame kick</text>
   <text x="868" y="738" class="lbl">FRAG_POS/PID</text>
 
-  <!-- ⑥ submit + completion -->
-  <path d="M 590 516 L 658 516" class="flow"/>
-  <text x="600" y="508" class="lbl">batch</text>
-  <path d="M 658 548 L 626 548 L 626 822 L 592 822" class="flowb"/>
-  <text x="598" y="814" class="lbl">done</text>
 
   <!-- ══════════ memory column ══════════ -->
   <rect x="1110" y="272" width="270" height="74" rx="6" class="mem"/>
@@ -161,4 +162,11 @@
   <path d="M 1058 774 L 1108 774" class="flow"/>
   <text x="1062" y="766" class="lbl">req</text>
   <path d="M 1245 802 L 1245 820" class="flow"/>
+
+  <!-- ⑧ completion (host) -->
+  <rect x="230" y="786" width="360" height="74" rx="6" class="sw"/>
+  <text x="240" y="810" class="num">⑧</text>
+  <text x="266" y="810" class="tb">Completion</text>
+  <text x="242" y="830" class="ts">vx_queue_finish · mirror write-back at pass end</text>
+  <text x="242" y="848" class="ts">the Gallium call returns</text>
 </svg>

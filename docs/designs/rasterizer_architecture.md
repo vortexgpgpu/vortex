@@ -15,7 +15,7 @@ correctness). The fixed-function producer that replaces the SIMT setup and
 binning is [`geometry_pipeline_architecture.md`](geometry_pipeline_architecture.md);
 the driver side is [`graphics_software_stack.md`](graphics_software_stack.md).
 
-![RASTER in the device](../assets/img/raster_system.svg)
+![Rasterizer microarchitecture in the device](../assets/img/raster_microarchitecture.svg)
 
 ---
 
@@ -41,23 +41,6 @@ Key concepts:
   `NUM_SLICES` coverage walkers in an engine.
 - **Stamp:** a covered quad with its sample masks and pid. **Wave:** the stamps
   of one block. **Owner core:** the core that shades a bin's pixels.
-
-Steps of the architecture diagram, for one bin ([§3](#3-how-does-it-work)):
-
-1. **① Bin header fetch** reads the bin's header from the tile buffer.
-2. **② Pid stream** reads the bin's primitive list.
-3. **③ Record fetch and reorder** reads each primitive's head, in list order.
-4. **④ Edge evaluation** moves the edges to the bin origin and picks a slice.
-5. **⑤ Tile engine** descends from the bin to the covered blocks.
-6. **⑥ Block engine and quad evaluator** tests every sample of the block's quads.
-7. **⑦ Early-Z** drops pixels behind committed depth.
-8. **⑧ Packing** compacts covered quads into full warps.
-9. **⑨ Launch** sends each warp, with its stamps, to the owner core.
-10. **⑩ Dispatch** starts the warp as a one-warp CTA, stamps in its launch registers.
-11. **⑪ Primitive-order merge** orders the shader's export per pixel.
-
-In GEOM mode the geometry front end replaces steps ①–③: records arrive in
-primitive order, already set up.
 
 ---
 
@@ -244,7 +227,11 @@ macros in [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h).
 
 ## 3. How does it work?
 
-![Rasterizer microarchitecture](../assets/img/raster_microarchitecture.svg)
+The figure at the top shows the rasterizer in the device: the tile buffer and
+records in memory, the DCRs and the KMU's frame kick, one engine's stages, and
+the owner core that runs the fragment warps. The steps below walk one bin
+through it. In GEOM mode the geometry front end replaces steps ①–③: records
+arrive in primitive order, already set up.
 
 **Decision: sort-middle with static bin ownership.** Primitives are sorted by
 bin in memory (or streamed in order by GEOM), and each bin has one engine, one

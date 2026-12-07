@@ -26,7 +26,7 @@
   </style>
 
   <rect x="0" y="0" width="1300" height="560" fill="#ffffff"/>
-  <text x="24" y="34" class="tb" font-size="20">vortexpipe in the system — a decorator on llvmpipe that drives the Vortex device</text>
+  <text x="24" y="34" class="tb" font-size="20">vortexpipe layering — a decorator on llvmpipe that drives the Vortex device</text>
 
   <!-- host process -->
   <rect x="20" y="54" width="660" height="490" class="grp"/>
@@ -40,11 +40,11 @@
   <text x="52" y="216" class="ts">Vulkan → Gallium calls + NIR shaders</text>
 
   <rect x="40" y="268" width="300" height="140" rx="6" class="sw"/>
-  <text x="52" y="292" class="tb">vortexpipe</text>
-  <text x="52" y="314" class="ts">replaces the hooks it serves:</text>
-  <text x="52" y="332" class="ts">compute · shader states · draw_vbo</text>
-  <text x="52" y="350" class="ts">state CSOs · framebuffer · queries</text>
-  <text x="52" y="368" class="ts">transfers · clears · AS encode</text>
+  <text x="52" y="292" class="tb">vortexpipe (decorator)</text>
+  <text x="52" y="314" class="ts">per draw: eligibility (else llvmpipe),</text>
+  <text x="52" y="332" class="ts">shader variants, device addresses,</text>
+  <text x="52" y="350" class="ts">one command list (the draw batch)</text>
+  <text x="52" y="368" class="ts">hooks: draw_vbo · compute · state · transfers</text>
   <text x="52" y="392" class="tt">residency table · variants · fallback</text>
 
   <rect x="40" y="452" width="300" height="72" rx="6" class="box"/>
@@ -54,7 +54,7 @@
 
   <rect x="400" y="268" width="260" height="70" rx="6" class="box"/>
   <text x="412" y="292" class="tb">Vortex toolchain</text>
-  <text x="412" y="314" class="ts">clang (llvm-vortex) · vxbin.py</text>
+  <text x="412" y="314" class="ts">LLVM IR → .vxbin: clang · vxbin.py</text>
 
   <rect x="400" y="372" width="260" height="70" rx="6" class="mem"/>
   <text x="412" y="396" class="tb">Front-end blob</text>
@@ -62,7 +62,7 @@
 
   <rect x="400" y="466" width="260" height="58" rx="6" class="unit"/>
   <text x="412" y="490" class="tb">libvortex</text>
-  <text x="412" y="510" class="ts">vortex2.h runtime API</text>
+  <text x="412" y="510" class="ts">vx_enqueue_draw (vortex2.h)</text>
 
   <path d="M 190 136 L 190 168" class="flow"/>
   <text x="198" y="157" class="lbl">vkCmd*</text>
@@ -83,12 +83,12 @@
 
   <rect x="760" y="86" width="500" height="70" rx="6" class="unit"/>
   <text x="772" y="110" class="tb">Command processor</text>
-  <text x="772" y="132" class="ts">draw batches, launches, DCR writes, copies</text>
+  <text x="772" y="132" class="ts">runs the batch in order: launches, DCR writes</text>
 
   <rect x="760" y="190" width="500" height="90" rx="6" class="core"/>
-  <text x="772" y="214" class="tb">SIMT cores</text>
-  <text x="772" y="236" class="ts">shaders, front-end kernels, software units (libgfx_sw)</text>
-  <text x="772" y="254" class="ts">vx_tex · vx_om_export · vx_rt_* to the units</text>
+  <text x="772" y="214" class="tb">SIMT cores and units</text>
+  <text x="772" y="236" class="ts">vertex and front-end kernels; RASTER launches</text>
+  <text x="772" y="254" class="ts">fragment warps; vx_tex → TEX, vx_om_export → OM</text>
 
   <rect x="760" y="314" width="160" height="70" rx="6" class="unit"/>
   <text x="772" y="338" class="tb">RASTER</text>

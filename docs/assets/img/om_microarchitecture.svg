@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 910" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 910" font-family="Helvetica, Arial, sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
@@ -25,8 +25,8 @@
     .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1360" height="910" fill="#ffffff"/>
-  <text x="24" y="34" class="tb" font-size="20">Vortex OM — one fragment export, store to framebuffer</text>
+  <rect x="0" y="0" width="1400" height="910" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Vortex OM in its cluster — one fragment export, store to framebuffer</text>
 
   <!-- ══════════ SIMT core ══════════ -->
   <rect x="24" y="56" width="340" height="278" class="grp"/>
@@ -138,7 +138,7 @@
   <text x="468" y="766" class="tt">a write with every byte masked off retires without a request</text>
 
   <!-- ══════════ Memory side ══════════ -->
-  <rect x="1024" y="56" width="316" height="782" class="grp"/>
+  <rect x="1024" y="56" width="316" height="604" class="grp"/>
   <text x="1036" y="80" class="tb">Cluster memory side</text>
 
   <rect x="1040" y="94" width="284" height="118" rx="6" class="box"/>
@@ -166,6 +166,11 @@
   <text x="1052" y="624" class="ts">device memory behind it</text>
 
   <!-- ══════════ arrows ══════════ -->
+  <rect x="1130" y="700" width="210" height="86" rx="6" class="sw"/>
+  <text x="1142" y="724" class="tb">Command processor</text>
+  <text x="1142" y="746" class="ts">writes draw state and reads</text>
+  <text x="1142" y="764" class="ts">OCC_COUNT over the DCR bus</text>
+
   <path d="M 194 226 L 194 244" class="flow"/>
   <path d="M 300 320 L 300 418" class="flow"/>
   <text x="292" y="348" class="lbl" text-anchor="end">store beats</text>
@@ -177,7 +182,7 @@
   <path d="M 348 762 L 396 762 L 396 210 L 456 210" class="flow"/>
   <text x="390" y="500" class="lbl" transform="rotate(-90 390 500)">fragment {rt, x, y, face, colour, depth}</text>
 
-  <path d="M 40 472 L 30 472 L 30 870 L 1182 870 L 1182 636" class="flow"/>
+  <path d="M 40 472 L 30 472 L 30 870 L 1090 870 L 1090 636" class="flow"/>
   <text x="440" y="862" class="lbl">other traffic → L2</text>
 
   <path d="M 722 330 L 722 352" class="flow"/>
@@ -204,4 +209,6 @@
   <text x="1190" y="546" class="lbl">misses ⇄ fills</text>
   <path d="M 1040 150 L 988 150" class="flowb"/>
   <text x="1014" y="142" class="lbl" text-anchor="middle">state</text>
+  <path d="M 1340 743 L 1376 743 L 1376 130 L 1324 130" class="flowb"/>
+  <text x="1370" y="440" class="lbl" text-anchor="middle" transform="rotate(-90 1370 440)">DCR writes</text>
 </svg>

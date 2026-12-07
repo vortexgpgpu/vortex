@@ -16,7 +16,7 @@ the C source both are built from
 the record layouts are in [`rasterizer_architecture.md`](rasterizer_architecture.md);
 the driver that selects it is [`vortexpipe_architecture.md`](vortexpipe_architecture.md).
 
-![GEOM in the device](../assets/img/geom_system.svg)
+![GEOM microarchitecture in the device](../assets/img/geom_microarchitecture.svg)
 
 ---
 
@@ -48,17 +48,6 @@ Key concepts:
   engine. A **round** is one II; a **phase** is one cycle of a round.
 - **Release window:** a record goes to the walk only once its own writes and
   those of the next `RELEASE_AHEAD` = 2 records are acknowledged.
-
-Steps of the architecture diagram ([§3](#3-how-does-it-work)):
-
-1. **① Fetch** reads the descriptor once, then each primitive's vertex records.
-2. **② Preparation** clips the primitive and makes its setup jobs.
-3. **③ Sequencer** computes the stipple start and issues the jobs in order.
-4. **④ Setup** turns one job into edges, depth planes and a bounding box.
-5. **⑤ Record assembly** builds the `rast_prim_t` and `rast_vary_t` words.
-6. **⑥ Small-primitive cull** drops a record that covers no sample.
-7. **⑦ Writer and release** numbers the record, writes it and releases it.
-8. **⑧ Bin expander** hands the record to the walk once per bin this engine owns.
 
 ![Modulo-scheduled engines](../assets/img/geom_modulo_schedule.svg)
 
@@ -116,7 +105,9 @@ stippled line strip; a pass with `prim_base` ≠ 0 reads it back from meta word 
 
 ## 3. How does it work?
 
-![GEOM microarchitecture](../assets/img/geom_microarchitecture.svg)
+The figure at the top shows the front end in the device: the driver's kick,
+the memory it reads and writes, one engine's eight stages, and the walk and
+fragment shaders it feeds. The steps below walk one primitive through it.
 
 | interface | signals | protocol |
 |---|---|---|

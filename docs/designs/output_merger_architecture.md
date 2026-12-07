@@ -19,7 +19,7 @@ Hub: [`graphics_hardware_stack.md`](graphics_hardware_stack.md). Siblings:
 [ray tracing](ray_tracing_architecture.md). Software:
 [`graphics_software_stack.md`](graphics_software_stack.md).
 
-![OM in the system](../assets/img/om_export_pipeline.svg)
+![OM in its cluster: one fragment export](../assets/img/om_microarchitecture.svg)
 
 ---
 
@@ -45,18 +45,6 @@ Terms used below:
 - **ocache**: the OM's cluster cache for colour and depth/stencil words.
 - **Write bypass**: a draw with depth, stencil and blend all off; the OM writes
   without reading.
-
-One export, as numbered in the [§3 diagram](#3-how-does-it-work):
-
-1. **Expand**: the decoder turns the export into 1–2 store uops.
-2. **Tag**: the LSU marks aperture stores; they bypass the L1.
-3. **Steer**: the trunk's steer moves them to the OM.
-4. **Ingress**: store words become a fragment `{rt, x, y, face, sample, colour, depth}`.
-5. **Route**: the fragment goes to the one OM core that owns its pixel.
-6. **Admit**: the OM core picks write bypass or RMW and holds the pixel.
-7. **Read**: read the stored depth/stencil and colour words.
-8. **Depth/stencil** (8a) and **blend** (8b), in parallel.
-9. **Write**: write the merged words; release the pixel.
 
 ---
 
@@ -187,7 +175,8 @@ the difference of two `OCC_COUNT` reads, modulo 2^32.
 
 ## 3. How does it work?
 
-![OM export walk](../assets/img/om_microarchitecture.svg)
+The figure at the top shows the OM in its cluster; the steps below walk one
+fragment export through it.
 
 ### 3.1 ① Expand
 

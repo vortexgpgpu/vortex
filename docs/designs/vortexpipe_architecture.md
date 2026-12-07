@@ -20,7 +20,7 @@ inventory, cross-layer boundaries). Hardware it drives:
 [ray tracing](ray_tracing_architecture.md); the batch runs on the
 [command processor](command_processor.md).
 
-![vortexpipe in the system](../assets/img/vortexpipe_layering.svg)
+![vortexpipe: one vkCmdDraw, from draw_vbo to completion](../assets/img/vortexpipe_draw_sequence.svg)
 
 ---
 
@@ -32,6 +32,8 @@ replaces the hooks it can serve on the device. Every other hook, and every call
 the device cannot serve, stays on llvmpipe. The application therefore sees
 lavapipe's full Vulkan surface, the device runs what it can, and llvmpipe is
 both the fallback and the reference the tests compare against.
+
+![vortexpipe layering: a decorator on llvmpipe](../assets/img/vortexpipe_layering.svg)
 
 | Term | Meaning |
 |---|---|
@@ -45,17 +47,6 @@ both the fallback and the reference the tests compare against.
 | Arg block | The `i64` array of device addresses a kernel receives; the contract between translator and launcher (§2.3). |
 | Draw batch | One command-processor command list holding every launch and DCR write of a draw, submitted with `vx_enqueue_draw`. |
 | Front-end blob | `gfx_frontend{32,64}.vxbin`: the driver's own device kernels (setup, binning, input assembly, scans, tessellation stitch, mesh post-pass, clear, copy, blit, resolve, texture pack, acceleration-structure encode), built from `sw/gfx` and embedded in the driver (`vp_gfx_frontend.c`). |
-
-One `vkCmdDraw` passes eight steps (§3):
-
-1. **Eligibility:** `draw_vbo` decides whether the draw runs on the device, or on llvmpipe with a reason.
-2. **Shader variants:** the vertex and fragment variants for this draw's key are found, or compiled on first use.
-3. **Residency:** every buffer, image and attachment the draw reads or writes gets a device address.
-4. **Geometry batch:** input assembly, the vertex stage, optional tessellation and geometry stages (or task and mesh), and the front end that builds the rasterizer's buffers are recorded into the batch.
-5. **Unit state:** RASTER, OM and TEX DCR writes, and the fragment launch descriptor, are added to the batch.
-6. **Submit:** the batch goes to the command processor as one `vx_enqueue_draw`.
-7. **Fragment stage:** RASTER launches fragment warps; the fragment wrapper shades, samples and merges.
-8. **Completion:** the host waits for the batch, writes mirrored outputs back and returns.
 
 ---
 
@@ -142,7 +133,10 @@ wrapper emits, so none can be a draw-time argument.
 
 ## 3. How does it work?
 
-![One vkCmdDraw through vortexpipe](../assets/img/vortexpipe_draw_sequence.svg)
+The figure at the top shows one `vkCmdDraw` from lavapipe's `draw_vbo` to
+completion: steps ① to ⑤ and ⑧ run in vortexpipe on the host, ⑥ is the call
+into libvortex that hands the batch to the device, and ⑦ runs on the device;
+the steps below walk it.
 
 ### 3.1 ① Eligibility
 
@@ -187,7 +181,7 @@ the OM aperture cannot address. A texture op the unit has no form for compiles
 
 ![vortexpipe compile pipeline](../assets/img/vortexpipe_compile.svg)
 
-**Compile** (`vp_compile.c`), numbered as in the figure:
+**Compile** (`vp_compile.c`), in the five numbered stages of the figure above:
 
 1. **Finalize** (`vp_finalize_nir`, `vp_screen.c`): inline every function,
    lower ray queries to RTU intrinsics when the device has an RTU, lower
@@ -314,8 +308,9 @@ DCR values are sticky, so every draw writes every register its units read.
 
 ### 3.6 ⑥ Submit
 
-`vx_enqueue_draw` hands the batch to the command processor: one doorbell, one
-completion. Under `sw_raster` the fragment stage is instead an ordinary launch
+`vx_enqueue_draw` (libvortex) hands the batch to the command processor: one
+doorbell, one completion. The command processor runs the batch's launches and
+DCR writes in order, draining each launch before the next. Under `sw_raster` the fragment stage is instead an ordinary launch
 in the same batch, one warp per 8×8-pixel tile, walking the primitives of the
 tile in order.
 

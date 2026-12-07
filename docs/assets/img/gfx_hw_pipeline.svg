@@ -74,7 +74,7 @@
   <text x="352" y="546" class="tt">texel returns in rd, scoreboarded</text>
 
   <rect x="24" y="438" width="250" height="104" rx="6" class="unit"/>
-  <text x="36" y="463" class="tb">TEX</text>
+  <text x="36" y="463" class="tb">TEX + tcache</text>
   <text x="36" y="486" class="ts">socket sampler: wrap, fetch,</text>
   <text x="36" y="504" class="ts">decode, filter</text>
   <text x="36" y="526" class="tt">texture sampler doc</text>
@@ -100,7 +100,7 @@
   <text x="1012" y="546" class="tt">output merger doc</text>
 
   <rect x="1000" y="590" width="276" height="44" rx="6" class="mem"/>
-  <text x="1012" y="618" class="tb">ocache → framebuffer</text>
+  <text x="1012" y="618" class="tb">ocache → L2 → framebuffer</text>
 
   <!-- arrows -->
   <path d="M 150 78 L 150 56 L 860 56 L 860 78" class="flowb"/>

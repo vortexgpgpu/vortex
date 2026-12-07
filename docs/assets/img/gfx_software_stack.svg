@@ -22,6 +22,7 @@
     .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
     .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
     .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
     .bnd     { stroke:#c0392b; stroke-width:1.4; stroke-dasharray:10 5; }
     .bl      { fill:#c0392b; font-size:12.5px; font-style:italic; }
   </style>
@@ -31,7 +32,8 @@
 
   <!-- app -->
   <rect x="40" y="56" width="560" height="46" rx="6" class="box"/>
-  <text x="52" y="85" class="tb">Vulkan application</text>
+  <text x="52" y="86" class="tb">Vulkan application</text>
+  <text x="330" y="86" class="ts">records vkCmdDraw, submits</text>
 
   <!-- mesa -->
   <rect x="20" y="124" width="1260" height="170" class="grp"/>
@@ -75,13 +77,13 @@
   <text x="32" y="314" class="bl">SDK boundary — one way: Mesa reads $VORTEX_PATH (install) and $VORTEX_HOME (sources)</text>
 
   <!-- this tree sw -->
-  <rect x="20" y="334" width="1260" height="160" class="grp"/>
+  <rect x="20" y="334" width="1260" height="152" class="grp"/>
   <text x="32" y="354" class="tt">this tree — software</text>
 
   <rect x="40" y="366" width="290" height="110" rx="6" class="unit"/>
-  <text x="52" y="390" class="tb">sw/runtime — libvortex</text>
-  <text x="52" y="412" class="ts">vortex2.h: devices, memory,</text>
-  <text x="52" y="430" class="ts">queues, vx_enqueue_draw</text>
+  <text x="52" y="390" class="tb">libvortex</text>
+  <text x="52" y="412" class="ts">sw/runtime · vortex2.h: devices,</text>
+  <text x="52" y="430" class="ts">memory, queues, vx_enqueue_draw</text>
   <text x="52" y="448" class="ts">graphics.h · raytrace.h</text>
 
   <rect x="350" y="366" width="290" height="110" rx="6" class="core"/>
@@ -108,10 +110,10 @@
 
   <!-- backend boundary -->
   <line x1="20" y1="520" x2="1280" y2="520" class="bnd"/>
-  <text x="32" y="514" class="bl">backend boundary — VORTEX_DRIVER selects one at run time; kernels and command lists are the same</text>
+  <text x="760" y="514" class="bl">backend boundary — same kernels and command lists</text>
 
-  <rect x="20" y="534" width="1260" height="146" class="grp"/>
-  <text x="32" y="554" class="tt">device backends</text>
+  <rect x="20" y="534" width="1260" height="146" rx="6" class="box"/>
+  <text x="32" y="556" class="tb">Backends — one of three, by VORTEX_DRIVER</text>
 
   <rect x="40" y="566" width="380" height="96" rx="6" class="unit"/>
   <text x="52" y="590" class="tb">SimX (sim/simx)</text>
@@ -127,6 +129,6 @@
   <text x="872" y="590" class="tb">FPGA</text>
   <text x="872" y="612" class="ts">the same RTL as a bitstream</text>
 
-  <path d="M 185 476 L 185 564" class="flow"/>
-  <text x="193" y="546" class="lbl">command lists, memory</text>
+  <path d="M 300 476 L 300 532" class="flow"/>
+  <text x="308" y="512" class="lbl">command lists, memory</text>
 </svg>

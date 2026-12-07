@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 850" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 1016" font-family="Helvetica, Arial, sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
@@ -25,8 +25,8 @@
     .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1400" height="850" fill="#ffffff"/>
-  <text x="24" y="34" class="tb" font-size="20">Vortex TEX — one vx_tex request, issue to write-back</text>
+  <rect x="0" y="0" width="1400" height="1016" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Vortex TEX in its socket — one vx_tex request, issue to write-back</text>
 
   <!-- ══════════ SIMT core ══════════ -->
   <rect x="20" y="56" width="262" height="470" class="grp"/>
@@ -57,7 +57,7 @@
   <text x="307" y="438" class="lbl" text-anchor="middle" style="font-size:11px">response</text>
 
   <!-- ══════════ Socket ══════════ -->
-  <rect x="332" y="56" width="1054" height="784" class="grp"/>
+  <rect x="332" y="56" width="1054" height="864" class="grp"/>
   <text x="344" y="80" class="tb">Socket</text>
 
   <rect x="344" y="150" width="128" height="380" rx="6" class="unit"/>
@@ -195,10 +195,25 @@
   <text x="912" y="726" class="ts">8 KB · 1 bank · 2 ways · 16 MSHRs (defaults)</text>
   <text x="912" y="744" class="ts">NUM_TCACHES = max(1, ⌈NUM_TEX_CORES / 4⌉)</text>
   <text x="912" y="762" class="ts">emptied by the DCR flush (texture upload)</text>
-  <text x="912" y="788" class="tt">misses → socket memory arbiter (socket MMU</text>
-  <text x="912" y="804" class="tt">under VM) → L2</text>
+  <text x="912" y="788" class="tt">icache, dcache and rtcache share its</text>
+  <text x="912" y="804" class="tt">memory arbiter</text>
 
   <!-- arrows, drawn over the boxes -->
+  <!-- ══════════ system neighbours ══════════ -->
+  <rect x="20" y="680" width="262" height="110" rx="6" class="sw"/>
+  <text x="32" y="704" class="tb">Command processor</text>
+  <text x="32" y="726" class="ts">writes texture state per draw</text>
+  <text x="32" y="744" class="ts">and flushes the tcache on a</text>
+  <text x="32" y="762" class="ts">texture upload (DCR bus)</text>
+
+  <rect x="900" y="852" width="442" height="52" rx="6" class="box"/>
+  <text x="912" y="875" class="tb">Socket memory arbiter</text>
+  <text x="912" y="894" class="ts">socket MMU translates under VM</text>
+
+  <rect x="900" y="944" width="442" height="52" rx="6" class="mem"/>
+  <text x="912" y="967" class="tb">L2 → device memory</text>
+  <text x="912" y="986" class="ts">textures and descriptors</text>
+
   <path d="M 274 236 L 344 236" class="flow"/>
   <path d="M 344 446 L 274 446" class="flow"/>
   <path d="M 472 250 L 508 250" class="flow"/>
@@ -213,4 +228,9 @@
   <path d="M 808 580 L 740 580" class="flow"/>
   <path d="M 508 505 L 472 505" class="flow"/>
   <path d="M 482 680 L 482 396 L 560 396 L 560 368" class="flowb"/>
+  <path d="M 282 735 L 330 735" class="flowb"/>
+  <path d="M 1120 822 L 1120 852" class="flow" marker-start="url(#arr)"/>
+  <text x="1130" y="842" class="lbl">misses ⇄ fills</text>
+  <path d="M 1120 904 L 1120 944" class="flow" marker-start="url(#arr)"/>
+  <text x="1130" y="937" class="lbl">line reads ⇄ lines</text>
 </svg>

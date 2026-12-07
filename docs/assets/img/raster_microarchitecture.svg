@@ -60,14 +60,14 @@
 
   <!-- ══════════ DCRs + KMU (top right) ══════════ -->
   <rect x="444" y="56" width="404" height="112" rx="6" class="box"/>
-  <text x="456" y="78" class="tb">DCRs (broadcast to every engine)</text>
+  <text x="456" y="78" class="tb">DCRs — written by the driver (CP)</text>
   <text x="456" y="98" class="ts">0x060 TBUF_ADDR · 0x061 TILE_COUNT · 0x062 PBUF_ADDR</text>
   <text x="456" y="114" class="ts">0x063 PBUF_STRIDE · 0x064/65 SCISSOR_X/Y · 0x06A SAMPLES</text>
   <text x="456" y="130" class="ts">0x066–69 FRAG_ENTRY/PARAM · 0x0B0/B1 GEOM_ARG</text>
   <text x="456" y="146" class="ts">snooped: KMU_STARTUP_ADDR · OM depth state, EARLYZ_SAFE</text>
 
   <rect x="888" y="56" width="448" height="96" rx="6" class="core"/>
-  <text x="900" y="78" class="tb">KMU</text>
+  <text x="900" y="78" class="tb">KMU — the draw's frame kick</text>
   <text x="900" y="98" class="ts">grid-less launch (grid dimension 0): no CTA walk;</text>
   <text x="900" y="114" class="ts">frame kick, forked to every raster engine</text>
   <text x="900" y="134" class="tt">busy until every engine drains (device busy tree)</text>

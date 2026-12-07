@@ -20,7 +20,7 @@ Vulkan ray-query and ray-tracing-pipeline lowering onto these instructions is in
 [`texture_sampler_architecture.md`](texture_sampler_architecture.md),
 [`output_merger_architecture.md`](output_merger_architecture.md).
 
-![RTU in the system](../assets/img/rtu_system.svg)
+![Vortex RTU: one trace, issue to wait](../assets/img/rtu_microarchitecture.svg)
 
 ---
 
@@ -51,22 +51,6 @@ It is a RISC-V extension under `custom1` (opcode `0x2B`), built with
 | context | one lane's walk state, an address in context-indexed RAMs |
 | CW-BVH | compressed-wide BVH, 4 or 6 children per node, child boxes quantized to 8 bits |
 | RTCache | the socket's private cache for BVH reads and spill writes |
-
-**One trace, step by step** (numbers match the architecture diagram, §3):
-
-1. **Trace issue** — `vx_rt_wtrace` claims a handle and streams the ray out of
-   `f0..f7` as a 4-uop burst.
-2. **Staging** — the RTU core stores the ray in the handle's staging entry.
-3. **Slot pool and fill engine** — a free slot is claimed and each lane's ray
-   is launched as a context.
-4. **Context-pool scheduler** — a 3-stage pipeline advances one context per
-   cycle through the walk.
-5. **Geometry PEs and RTCache** — box, triangle, transform and reciprocal
-   units (5a) and node fetches (5b) answer the scheduler.
-6. **Record write-back** — the finished or yielding trace's record is written
-   into the hit window, STATUS last.
-7. **Wait and continue** — `vx_rt_wait` returns the status; a candidate is
-   decided by `vx_rt_continue`, which resumes the walk at step 4.
 
 ---
 
@@ -206,7 +190,11 @@ Two producers emit it, both one primitive per leaf (so
 
 ## 3. How does it work?
 
-![RTU microarchitecture](../assets/img/rtu_microarchitecture.svg)
+The figure at the top shows one trace from issue to wait, with the host that
+builds the scene and the L2 that holds it; the steps below walk it. Before any
+trace, vortexpipe encodes each acceleration structure on the device (`as_k`)
+when it is built, or the `raytrace.h` host builder uploads one, and libvortex
+allocates the spill region at device open.
 
 Each SIMT core has a front end, [`VX_rtu_unit`](../../hw/rtl/rtu/VX_rtu_unit.sv)
 (the `PE_IDX_RTUW` slot of the SFU), which owns the core's hit window and trace

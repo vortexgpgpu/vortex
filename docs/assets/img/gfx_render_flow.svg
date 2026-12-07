@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 640" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 720" font-family="Helvetica, Arial, sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
@@ -22,11 +22,27 @@
     .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
     .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
     .lbl     { fill:#1c6ca8; font-size:12px; }
+    .bnd     { stroke:#7a3b8f; stroke-width:1.4; stroke-dasharray:3 4; fill:none; }
+    .bndt    { fill:#7a3b8f; font-size:12px; font-weight:bold; }
+    .repo    { stroke:#5a6772; stroke-width:1.4; fill:none; }
     .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1400" height="640" fill="#ffffff"/>
+  <rect x="0" y="0" width="1400" height="720" fill="#ffffff"/>
   <text x="24" y="34" class="tb" font-size="20">One draw through the stack — vkCmdDraw to completion</text>
+
+  <!-- layer and repository boundaries -->
+  <path d="M 265 80 L 265 630" class="bnd"/>
+  <path d="M 585 80 L 585 630" class="bnd"/>
+  <path d="M 838 80 L 838 630" class="bnd"/>
+  <text x="265" y="648" class="bndt" text-anchor="middle">Gallium interface</text>
+  <text x="585" y="648" class="bndt" text-anchor="middle">SDK boundary (one way)</text>
+  <text x="838" y="648" class="bndt" text-anchor="middle">backend boundary (VORTEX_DRIVER)</text>
+  <path d="M 20 668 L 20 676 L 575 676 L 575 668" class="repo"/>
+  <text x="297" y="696" class="tt" text-anchor="middle">Mesa fork: lavapipe + src/gallium/drivers/vortexpipe</text>
+  <path d="M 595 668 L 595 676 L 1390 676 L 1390 668" class="repo"/>
+  <text x="992" y="696" class="tt" text-anchor="middle">this tree: sw/runtime (libvortex), sw/gfx kernels, sim/ and hw/ backends</text>
+
 
   <!-- layer headers -->
   <text x="30" y="70" class="tt">Mesa: app + lavapipe</text>
@@ -59,21 +75,15 @@
   <text x="302" y="300" class="ts">front-end launches, unit DCRs,</text>
   <text x="302" y="318" class="ts">fragment launch descriptor</text>
 
-  <!-- ⑦ complete -->
-  <rect x="290" y="500" width="270" height="104" rx="6" class="sw"/>
-  <text x="300" y="524" class="num">⑦</text>
-  <text x="326" y="524" class="tb">Complete</text>
-  <text x="302" y="546" class="ts">wait; mirrored attachments</text>
-  <text x="302" y="564" class="ts">copied back at pass end;</text>
-  <text x="302" y="582" class="ts">return to lavapipe</text>
 
   <!-- ④ submit -->
-  <rect x="610" y="236" width="220" height="104" rx="6" class="unit"/>
-  <text x="620" y="260" class="num">④</text>
-  <text x="646" y="260" class="tb">Submit</text>
-  <text x="622" y="282" class="ts">libvortex</text>
-  <text x="622" y="300" class="ts">vx_enqueue_draw:</text>
-  <text x="622" y="318" class="ts">one doorbell</text>
+  <path d="M 560 300 L 720 300 L 720 370" class="flow"/>
+  <text x="592" y="292" class="lbl"><tspan class="num" font-size="17">④</tspan> Submit — vx_enqueue_draw</text>
+  <rect x="610" y="372" width="220" height="104" rx="6" class="unit"/>
+  <text x="622" y="396" class="tb">libvortex</text>
+  <text x="622" y="418" class="ts">vortex2.h (sw/runtime)</text>
+  <text x="622" y="436" class="ts">queues the command list,</text>
+  <text x="622" y="454" class="ts">rings one doorbell</text>
 
   <!-- device -->
   <rect x="870" y="84" width="270" height="72" rx="6" class="unit"/>
@@ -96,6 +106,14 @@
   <text x="882" y="422" class="ts">vx_om_export → OM</text>
   <text x="882" y="444" class="tt">or libgfx_sw for a routed unit</text>
 
+  <!-- ⑦ complete -->
+  <rect x="290" y="500" width="270" height="104" rx="6" class="sw"/>
+  <text x="300" y="524" class="num">⑦</text>
+  <text x="326" y="524" class="tb">Complete</text>
+  <text x="302" y="546" class="ts">wait; mirrored attachments</text>
+  <text x="302" y="564" class="ts">copied back at pass end;</text>
+  <text x="302" y="582" class="ts">return to lavapipe</text>
+
   <!-- memory -->
   <rect x="1180" y="84" width="200" height="72" rx="6" class="mem"/>
   <text x="1192" y="108" class="tb">Resources</text>
@@ -116,10 +134,8 @@
   <text x="244" y="128" class="lbl">call</text>
   <path d="M 425 188 L 425 234" class="flow"/>
   <text x="433" y="216" class="lbl">variants, addresses</text>
-  <path d="M 560 288 L 608 288" class="flow"/>
-  <text x="566" y="280" class="lbl">list</text>
-  <path d="M 830 270 L 846 270 L 846 110 L 868 110" class="flow"/>
-  <text x="790" y="226" class="lbl">doorbell</text>
+  <path d="M 830 424 L 846 424 L 846 110 L 868 110" class="flow"/>
+  <text x="830" y="362" class="lbl" text-anchor="end">doorbell</text>
   <path d="M 1005 156 L 1005 194" class="flow"/>
   <text x="1013" y="180" class="lbl">launches</text>
   <path d="M 1140 239 L 1178 239" class="flow"/>
@@ -136,4 +152,5 @@
   <text x="650" y="544" class="lbl">completion</text>
   <path d="M 290 580 L 130 580 L 130 190" class="flow"/>
   <text x="138" y="572" class="lbl">return</text>
+
 </svg>

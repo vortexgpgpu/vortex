@@ -19,7 +19,7 @@ Hub: [`graphics_hardware_stack.md`](graphics_hardware_stack.md). Siblings:
 [ray tracing](ray_tracing_architecture.md). Software:
 [`graphics_software_stack.md`](graphics_software_stack.md).
 
-![TEX in the system](../assets/img/tex_system.svg)
+![TEX in its socket: one vx_tex request](../assets/img/tex_microarchitecture.svg)
 
 ---
 
@@ -48,19 +48,6 @@ Terms used below:
 - **Narrow / wide format**: a narrow format filters as 8-bit channels and returns
   A8R8G8B8; a wide format (TEX_FMT) filters as half floats and returns two IEEE
   halves per op.
-
-One request, as numbered in the [§3 diagram](#3-how-does-it-work):
-
-1. **Issue**: the core's SFU front end parks the request's header and sends the
-   operands with a tag.
-2. **Arbitrate**: the socket arbiter routes the request to a sampler pipeline.
-3. **Select state · replay**: the pipeline picks the texture state and replays
-   the request once per level it reads.
-4. **Address**: wrap the coordinates and form 4 tap addresses per lane.
-5. **Fetch**: read the taps from the tcache, once per distinct texel.
-6. **Decode**: convert each tap to a 32-bit word in the filter's format.
-7. **Filter**: blend the taps (7a: 8-bit path; 7b: wide path).
-8. **Write back**: return the texel by tag; the core writes `rd`.
 
 ---
 
@@ -174,10 +161,9 @@ linearizes them before filtering, and linear values need more than 8 bits.
 
 ## 3. How does it work?
 
-![TEX request walk](../assets/img/tex_microarchitecture.svg)
-
-Every stage is valid/ready elastic, so back-pressure from the tcache or the
-filter stalls the stages behind it. Completion is matched by tag end to end,
+The figure at the top shows TEX in its socket; the steps below walk one
+`vx_tex` request through it. Every stage is valid/ready elastic, so
+back-pressure from the tcache or the filter stalls the stages behind it. Completion is matched by tag end to end,
 so nothing depends on response order.
 
 ### 3.1 ① Issue

@@ -22,7 +22,7 @@
     .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
     .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
     .lbl     { fill:#1c6ca8; font-size:12px; }
-    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .stp     { fill:#5a7184; font-size:17px; font-weight:bold; }
   </style>
 
   <rect x="0" y="0" width="1400" height="470" fill="#ffffff"/>
@@ -35,43 +35,43 @@
   <text x="32" y="144" class="ts">+ fallback_nir</text>
   <text x="32" y="162" class="ts">(software RT form)</text>
 
-  <!-- ① finalize -->
+  <!-- 1. finalize -->
   <rect x="220" y="80" width="220" height="130" rx="6" class="sw"/>
-  <text x="230" y="104" class="num">①</text>
+  <text x="230" y="104" class="stp">1.</text>
   <text x="256" y="104" class="tb">Finalize</text>
   <text x="232" y="126" class="ts">inline all functions</text>
   <text x="232" y="144" class="ts">ray queries → RTU</text>
   <text x="232" y="162" class="ts">subgroups at warp width</text>
   <text x="232" y="190" class="tt">vp_finalize_nir</text>
 
-  <!-- ② translate -->
+  <!-- 2. translate -->
   <rect x="490" y="80" width="220" height="130" rx="6" class="sw"/>
-  <text x="500" y="104" class="num">②</text>
+  <text x="500" y="104" class="stp">2.</text>
   <text x="526" y="104" class="tb">Translate</text>
   <text x="502" y="126" class="ts">scalar NIR walk</text>
   <text x="502" y="144" class="ts">Vortex ops as inline asm</text>
   <text x="502" y="162" class="ts">fragment: run-once wrapper</text>
   <text x="502" y="190" class="tt">vp_nir_to_llvm</text>
 
-  <!-- ③ compile + link -->
+  <!-- 3. compile + link -->
   <rect x="760" y="80" width="220" height="130" rx="6" class="unit"/>
-  <text x="770" y="104" class="num">③</text>
+  <text x="770" y="104" class="stp">3.</text>
   <text x="796" y="104" class="tb">Compile + link</text>
   <text x="772" y="126" class="ts">clang +xvortex +zicond -O3</text>
   <text x="772" y="144" class="ts">rv32imaf / rv64imafd</text>
   <text x="772" y="162" class="ts">libvortex2.a [+ gfx_sw_abi]</text>
   <text x="772" y="190" class="tt">vp_compile_vxbin</text>
 
-  <!-- ④ package -->
+  <!-- 4. package -->
   <rect x="1030" y="80" width="160" height="130" rx="6" class="unit"/>
-  <text x="1040" y="104" class="num">④</text>
+  <text x="1040" y="104" class="stp">4.</text>
   <text x="1066" y="104" class="tb">Package</text>
   <text x="1042" y="126" class="ts">vxbin.py</text>
   <text x="1042" y="144" class="ts">ELF → .vxbin</text>
 
-  <!-- ⑤ load -->
+  <!-- 5. load -->
   <rect x="1230" y="80" width="150" height="130" rx="6" class="core"/>
-  <text x="1240" y="104" class="num">⑤</text>
+  <text x="1240" y="104" class="stp">5.</text>
   <text x="1266" y="104" class="tb">Load</text>
   <text x="1242" y="126" class="ts">vx_module_load</text>
   <text x="1242" y="144" class="ts">_bytes, once;</text>
@@ -110,7 +110,7 @@
   <rect x="760" y="290" width="430" height="74" rx="6" class="mem"/>
   <text x="772" y="314" class="tb">Disk cache</text>
   <text x="772" y="334" class="ts">key: IR + toolchain paths + flags (VP_CACHE_VERSION 4)</text>
-  <text x="772" y="352" class="ts">a hit skips ③ and ④</text>
+  <text x="772" y="352" class="ts">a hit skips 3 and 4</text>
   <path d="M 870 288 L 870 212" class="flow"/>
   <text x="878" y="254" class="lbl">lookup</text>
   <path d="M 1110 210 L 1110 288" class="flow"/>

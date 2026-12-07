@@ -22,7 +22,7 @@ layer's internals belong to its own document:
 | [command_processor.md](command_processor.md) | the command processor that runs a draw batch |
 | [cta_dispatch_architecture.md](cta_dispatch_architecture.md) | CTA launch, including fragment launches |
 
-![Graphics software stack](../assets/img/gfx_software_stack.svg)
+![One draw through the stack, vkCmdDraw to completion](../assets/img/gfx_render_flow.svg)
 
 ---
 
@@ -41,16 +41,6 @@ memory.
 | Front-end kernels | The driver's own device kernels in [`sw/gfx/`](../../sw/gfx/): setup, binning, input assembly, scans, tessellation stitch, mesh post-pass, clear, copy, blit, resolve, texture pack, acceleration-structure encode. Mesa builds them into an embedded blob from these sources; tests in this tree compile the same files. |
 | Software units | `libgfx_sw` ([`gfx_sw_abi.cpp`](../../sw/gfx/gfx_sw_abi.cpp), [`gfx_sw.h`](../../sw/common/gfx_sw.h)): SIMT forms of RASTER, TEX and OM that a fragment shader links when a unit is absent or cannot take the draw's state. |
 | Oracles | llvmpipe for the driver (a fallback draw computes the same image on the CPU); the reference model [`gfx_ff_model.cpp`](../../sw/common/gfx_ff_model.cpp) and the host binner `graphics::Binning` for the units and kernels. |
-
-One draw crosses the layers in seven steps (§3):
-
-1. **Record:** the application records `vkCmdDraw`; lavapipe replays it as a Gallium `draw_vbo` call with NIR shaders.
-2. **Drive:** vortexpipe checks the draw, compiles shader variants with the Vortex toolchain and gives every resource a device address.
-3. **Build:** vortexpipe records the draw as one command list of kernel launches and DCR writes.
-4. **Submit:** `libvortex` hands the command list to the backend's command processor.
-5. **Geometry:** the command processor runs the vertex stages and the front-end kernels (or the GEOM unit) on the device.
-6. **Fragments:** RASTER launches fragment warps; the shader samples TEX and exports to OM, or calls the software units.
-7. **Complete:** the batch completes; vortexpipe returns to lavapipe, and the application reads or presents the image.
 
 ---
 
@@ -107,6 +97,8 @@ Each structure has one home; every layer includes it from there.
 
 ### 2.3 Boundaries
 
+![Graphics software stack: layers, repositories and boundaries](../assets/img/gfx_software_stack.svg)
+
 - **SDK, one way.** Mesa reads this tree; this tree never reads Mesa. The
   front-end kernel sources stay here so SimX tests and the driver compile the
   same files. A change to an ABI header above changes both sides together.
@@ -124,7 +116,9 @@ Each structure has one home; every layer includes it from there.
 
 ## 3. How does it work?
 
-![One draw through the stack](../assets/img/gfx_render_flow.svg)
+The figure at the top shows one draw from `vkCmdDraw` to completion across the
+Mesa fork, the runtime and the device, with the Gallium, SDK and backend
+boundaries it crosses; the steps below walk it.
 
 ### 3.1 ① Record
 
