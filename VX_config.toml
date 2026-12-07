@@ -740,25 +740,14 @@ VX_CFG_RASTER_MEM_QUEUE_SIZE  = 4
 # Early-Z occlusion cull: on wherever it is legal. It reads committed depth
 # through the OM's ocache, so it needs both units (VX_define.vh enforces it).
 VX_CFG_RASTER_EARLYZ_ENABLE   = "expr: $VX_CFG_EXT_RASTER_ENABLE and $VX_CFG_EXT_OM_ENABLE"
-# Geometry front end (VX_CFG_EXT_GEOM_ENABLE). The generated engines' timing
-# (each generated module asserts that its knobs equal what it is built with):
-# prep takes a primitive every PREP_II cycles and hands it on PREP_LATENCY
-# later; setup takes a job (1-3 triangles of a clipped triangle, 2 for a line's
-# or point's quad) every SETUP_II cycles and its record leaves SETUP_LATENCY
-# cycles after its issue. LINE_BUF: vertex line buffer entries; small-primitive
-# cull (a primitive whose rectangle holds at most 4 pixels is dropped when it
-# covers no sample of them -- exact, the walk would emit nothing for it);
-# records written and not yet walked (at least the release window, three); line
-# writes queued for the unit's L2 port.
+# Geometry front end (VX_CFG_EXT_GEOM_ENABLE). The generated engines' timing is
+# the generator's (hw/scripts/geom_setup_gen.py writes it beside each module).
+# LINE_BUF: vertex line buffer entries; small-primitive cull (a primitive whose
+# rectangle holds at most 4 pixels is dropped when it covers no sample of them
+# -- exact, the walk would emit nothing for it); records written and not yet
+# walked (at least the release window, three); line writes queued for the
+# unit's L2 port.
 
-# Derived: prep engine initiation interval in cycles; the generated prep engine asserts it (VX_raster_geom_prep), so change the generator instead.
-VX_CFG_GEOM_PREP_II           = 64
-# Derived: cycles from a primitive entering the generated prep engine to its hand-off; the engine asserts it.
-VX_CFG_GEOM_PREP_LATENCY      = 507
-# Derived: setup engine initiation interval, a job (1-3 triangles, or a line or point quad) every SETUP_II cycles; VX_raster_geom_setup asserts it.
-VX_CFG_GEOM_SETUP_II          = 64
-# Derived: cycles from a setup job's issue to its record leaving the setup engine; VX_raster_geom_setup asserts it.
-VX_CFG_GEOM_SETUP_LATENCY     = 383
 # Vertex line buffer entries.
 VX_CFG_GEOM_LINE_BUF          = 8
 # Small-primitive cull: drop a primitive whose rectangle holds at most 4 pixels and covers no sample of them (exact).

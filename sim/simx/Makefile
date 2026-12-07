@@ -105,6 +105,9 @@ ifneq ($(filter -DVX_CFG_EXT_GEOM_ENABLE, $(XCONFIGS)),)
 	SRCS += $(SRC_DIR)/raster/raster_geom.cpp
 endif
 $(OBJ_DIR)/raster/raster_geom.o: CXXFLAGS += -ffp-contract=off
+# the generated geometry engines' timing: setup's beside its checked-in RTL,
+# prep's beside the RTL configure generates
+$(OBJ_DIR)/raster/raster_geom.o: CXXFLAGS += -I$(VORTEX_HOME)/hw/rtl/raster -I$(ROOT_DIR)/hw/raster
 
 # Add RTU extension sources
 ifneq ($(filter -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS)),)

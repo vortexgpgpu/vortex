@@ -275,8 +275,9 @@ done
 # generated RTL: <build>/hw/raster (every flow that reads hw/rtl/raster also
 # reads this directory). The geometry front end's prep engine (~0.5 MB) is
 # generated here rather than kept in git, with the design point's recorded
-# options; it is regenerated when its generator changes. The generator also
-# writes the engine's timing beside it (VX_raster_geom_prep_timing.vh/.h).
+# options; it is regenerated when its generator changes. The generator writes
+# the engine's timing beside it (VX_raster_geom_prep_timing.vh/.h): the module
+# asserts it, SimX reads it.
 GEOM_GEN_DIR="$CURRENT_DIR/hw/raster"
 GEOM_PREP_SV="$GEOM_GEN_DIR/VX_raster_geom_prep.sv"
 mkdir -p "$GEOM_GEN_DIR"

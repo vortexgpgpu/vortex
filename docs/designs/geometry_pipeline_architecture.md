@@ -530,8 +530,6 @@ the RTL takes 2–12) and the writer's line packing; neither bounds the rate.
 | `VX_CFG_GEOM_LINE_BUF` | 8 | line-buffer entries |
 | `VX_CFG_GEOM_OUT_FIFO` | 4 | released-or-waiting records (≥ 3) |
 | `VX_CFG_GEOM_STORE_QUEUE` | 4 | queued line writes |
-| `VX_CFG_GEOM_PREP_II` / `_PREP_LATENCY` | 64 / 507 | derived from the generated prep; asserted |
-| `VX_CFG_GEOM_SETUP_II` / `_SETUP_LATENCY` | 64 / 383 | derived from the generated setup; asserted |
 
 Known-bad controls, for tests only: `VX_DBG_GEOM_RELEASE_AHEAD`,
 `VX_DBG_GEOM_SWAP_PAIRS`, `VX_DBG_GEOM_SMALL_CULL_1X`,
@@ -551,6 +549,11 @@ per-primitive setup.
   same command with `--kernel setup`. What each flag buys is in
   [§4.2](#42-value-registers-shared-by-lifetime) and
   [§4.10](#410-timing-closure).
+- **Timing headers.** With each engine the generator writes
+  `<module>_timing.vh` and `_timing.h` beside it: its II and latency
+  (`VX_GEOM_{PREP,SETUP}_{II,LATENCY}`). The module asserts the first, SimX's
+  `raster_geom.cpp` times the engine by the second. Setup's are checked in with
+  it (`hw/rtl/raster/`); prep's are generated with it (`<build>/hw/raster/`).
 - **Unit latencies** (generated headers): FCVT 7, FDIV 32, FMA 9, FSQRT 32,
   IMUL 3, each including its operand register. Adds and multiplies use
   `VX_fma_unit_rtl` without fusion.

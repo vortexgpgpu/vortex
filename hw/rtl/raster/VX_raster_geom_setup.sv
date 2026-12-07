@@ -9,6 +9,7 @@
 // of a flop copy of the output slot (--ce-split).
 
 `include "VX_fpu_define.vh"
+`include "VX_raster_geom_setup_timing.vh"
 
 module VX_raster_geom_setup import VX_gpu_pkg::*; #(
     parameter USE_DSP = 0
@@ -80,9 +81,9 @@ module VX_raster_geom_setup import VX_gpu_pkg::*; #(
 );
     localparam II = 64;
     localparam LATENCY = 383;
-    // SimX times the engine by VX_CFG_GEOM_SETUP_II and _LATENCY: they must be what is built
-    `STATIC_ASSERT(II == `VX_CFG_GEOM_SETUP_II, ("VX_CFG_GEOM_SETUP_II=%0d, the engine is built with II %0d", `VX_CFG_GEOM_SETUP_II, II))
-    `STATIC_ASSERT(LATENCY == `VX_CFG_GEOM_SETUP_LATENCY, ("VX_CFG_GEOM_SETUP_LATENCY=%0d, the engine is built with LATENCY %0d", `VX_CFG_GEOM_SETUP_LATENCY, LATENCY))
+    // SimX times the engine by VX_raster_geom_setup_timing.h, written with this file: it must be what is built
+    `STATIC_ASSERT(II == `VX_GEOM_SETUP_II, ("VX_GEOM_SETUP_II=%0d, the engine is built with II %0d", `VX_GEOM_SETUP_II, II))
+    `STATIC_ASSERT(LATENCY == `VX_GEOM_SETUP_LATENCY, ("VX_GEOM_SETUP_LATENCY=%0d, the engine is built with LATENCY %0d", `VX_GEOM_SETUP_LATENCY, LATENCY))
 
     // IEEE binary32 compares (quiet: false on NaN; -0 == +0)
     function automatic logic f_nan(input logic [30:0] a);

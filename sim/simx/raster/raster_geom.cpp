@@ -32,6 +32,8 @@
 #include "debug.h"
 #include "mem/mem_block_pool.h"
 #include "raster_geom.h"
+#include <VX_raster_geom_prep_timing.h>
+#include <VX_raster_geom_setup_timing.h>
 #include <VX_types.h>
 #include <algorithm>
 #include <array>
@@ -58,19 +60,20 @@ constexpr uint64_t kLineMask = ~uint64_t(kLineSize - 1);
 // point's quad, none for a culled one) to setup, one every kII cycles on
 // setup's round boundary; a job's record leaves setup kLatency cycles later.
 // Prep stalls, round counter and all, while the sequencer cannot take its
-// output. The engines' II and latency are the generated RTL's (its modules
-// assert that VX_CFG_GEOM_{PREP,SETUP}_{II,LATENCY} equal them).
+// output. The engines' II and latency are the generated RTL's: the generator
+// writes them with each module (VX_raster_geom_{prep,setup}_timing.h), and the
+// module asserts them.
 // VX_DBG_GEOM_SIMX_II: a known-bad control, SimX alone takes a primitive every
 // that many cycles in prep and setup.
 #ifdef VX_DBG_GEOM_SIMX_II
 constexpr uint32_t kII = VX_DBG_GEOM_SIMX_II;
 constexpr uint32_t kPrepII = VX_DBG_GEOM_SIMX_II;
 #else
-constexpr uint32_t kII = VX_CFG_GEOM_SETUP_II;
-constexpr uint32_t kPrepII = VX_CFG_GEOM_PREP_II;
+constexpr uint32_t kII = VX_GEOM_SETUP_II;
+constexpr uint32_t kPrepII = VX_GEOM_PREP_II;
 #endif
-constexpr uint32_t kLatency = VX_CFG_GEOM_SETUP_LATENCY;
-constexpr uint32_t kPrepLat = VX_CFG_GEOM_PREP_LATENCY;
+constexpr uint32_t kLatency = VX_GEOM_SETUP_LATENCY;
+constexpr uint32_t kPrepLat = VX_GEOM_PREP_LATENCY;
 // The sequencer's cycles per primitive (VX_raster_geom_core: the take and the
 // stipple constant's FCVT and FMA).
 constexpr uint32_t kSeqCycles = 17;

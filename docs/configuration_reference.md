@@ -353,7 +353,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 
 ## `[raster]`
 
-Geometry front end (VX_CFG_EXT_GEOM_ENABLE). The generated engines' timing (each generated module asserts that its knobs equal what it is built with): prep takes a primitive every PREP_II cycles and hands it on PREP_LATENCY later; setup takes a job (1-3 triangles of a clipped triangle, 2 for a line's or point's quad) every SETUP_II cycles and its record leaves SETUP_LATENCY cycles after its issue. LINE_BUF: vertex line buffer entries; small-primitive cull (a primitive whose rectangle holds at most 4 pixels is dropped when it covers no sample of them -- exact, the walk would emit nothing for it); records written and not yet walked (at least the release window, three); line writes queued for the unit's L2 port.
+Geometry front end (VX_CFG_EXT_GEOM_ENABLE). The generated engines' timing is the generator's (hw/scripts/geom_setup_gen.py writes it beside each module). LINE_BUF: vertex line buffer entries; small-primitive cull (a primitive whose rectangle holds at most 4 pixels is dropped when it covers no sample of them -- exact, the walk would emit nothing for it); records written and not yet walked (at least the release window, three); line writes queued for the unit's L2 port.
 
 | knob | default | description |
 |---|---|---|

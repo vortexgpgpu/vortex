@@ -830,8 +830,11 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
     if CE_SPLIT[0] and share is not None:
         w('// Clock enable in preserved copies, one per unit and per group of value registers, each a LUT')
         w('// of a flop copy of the output slot (--ce-split).')
+    knob = {'VX_raster_geom_setup': 'SETUP', 'VX_raster_geom_prep': 'PREP'}.get(module)
     w('')
     w('`include "VX_fpu_define.vh"')
+    if knob:
+        w(f'`include "{module}_timing.vh"')
     w('')
     w(f'module {module} import VX_gpu_pkg::*; #(')
     w('    parameter USE_DSP = 0')
@@ -855,11 +858,10 @@ def emit(g, s, path, lat, trace=False, module='VX_raster_geom_setup', title=None
     w(');')
     w(f'    localparam II = {ii};')
     w(f'    localparam LATENCY = {s.tout};')
-    knob = {'VX_raster_geom_setup': 'SETUP', 'VX_raster_geom_prep': 'PREP'}.get(module)
     if knob:
-        w(f'    // SimX times the engine by VX_CFG_GEOM_{knob}_II and _LATENCY: they must be what is built')
+        w(f'    // SimX times the engine by {module}_timing.h, written with this file: it must be what is built')
         for p, k in (('II', 'II'), ('LATENCY', 'LATENCY')):
-            w(f'    `STATIC_ASSERT({p} == `VX_CFG_GEOM_{knob}_{k}, ("VX_CFG_GEOM_{knob}_{k}=%0d, the engine is built with {p} %0d", `VX_CFG_GEOM_{knob}_{k}, {p}))')
+            w(f'    `STATIC_ASSERT({p} == `VX_GEOM_{knob}_{k}, ("VX_GEOM_{knob}_{k}=%0d, the engine is built with {p} %0d", `VX_GEOM_{knob}_{k}, {p}))')
     else:
         w('    `UNUSED_PARAM (II)')
         w('    `UNUSED_PARAM (LATENCY)')
