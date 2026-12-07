@@ -521,21 +521,15 @@ vx_result_t Device::cp_init() {
       stack_resv_ = sys.stack_lo;
     }
 
-    // With an OM unit, its aperture steers stores to the OM: no buffer may
-    // be placed there.
+    // The fragment-export aperture is not memory a buffer may occupy: with an
+    // OM unit its stores are taken as fragments, and the address map is the
+    // same in every configuration.
     {
-      uint64_t isa = 0;
-      auto rc = this->query_caps(VX_CAPS_ISA_FLAGS, &isa);
-      if (rc != VX_SUCCESS) {
-        return rc;
+      std::lock_guard<std::mutex> g(mu_);
+      if (global_mem_.reserve(VX_MEM_OM_BASE_ADDR, VX_MEM_OM_END_ADDR - VX_MEM_OM_BASE_ADDR) != 0) {
+        return VX_ERR_DEVICE_LOST;
       }
-      if (isa & VX_ISA_EXT_OM) {
-        std::lock_guard<std::mutex> g(mu_);
-        if (global_mem_.reserve(VX_MEM_OM_BASE_ADDR, VX_MEM_OM_END_ADDR - VX_MEM_OM_BASE_ADDR) != 0) {
-          return VX_ERR_DEVICE_LOST;
-        }
-        om_resv_ = true;
-      }
+      om_resv_ = true;
     }
 
     // Zero the COUT stream-ring metadata (wr[]/rd[]/lost[]) so the first
