@@ -1347,7 +1347,6 @@ package VX_gpu_pkg;
     // is the packed lane count, so its covered-quad count fits this field.
     localparam FRAG_QUADS          = `VX_CFG_NUM_THREADS / FRAG_QUAD_LANES;
     localparam KMU_FRAG_COUNT_BITS = `UP(`CLOG2(FRAG_QUADS + 1));
-    `PACKAGE_ASSERT(KMU_LANE_PAYLOAD_BITS == FRAG_LANE_BITS)
 
     // The footprint of a fragment launch: quad q's stamp is the four lane words
     // of lanes 4q..4q+3 (raster_stamp_t: {pos_x, pos_y, mask, pid}); only the
@@ -1430,6 +1429,10 @@ package VX_gpu_pkg;
     localparam KMU_LANE_PAYLOAD_BITS = `KMU_LANE_PAYLOAD_BITS;
 `else
     localparam KMU_LANE_PAYLOAD_BITS = 0;
+`endif
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    // A fragment launch's lane words are raster stamps.
+    `PACKAGE_ASSERT(KMU_LANE_PAYLOAD_BITS == FRAG_LANE_BITS)
 `endif
 
     typedef struct packed {
