@@ -123,6 +123,16 @@ channel. Vortex's AXI adapter puts the GPU memory-port index above its tag
 buffer's 4 index bits, so the flow sets the AXI id width
 (`PLATFORM_MEMORY_ID_WIDTH`) to 4 + log2(ports), and passes the port count
 and the shift to a port's channel.
+A simulator whose memory ports are folded (`foldsim --fold-ports`,
+`FOLDSIM_PORTS` in `foldsim_sim.vh`) has one memory endpoint for all of
+them, `foldsim_mem_fold` around the threaded endpoint (`FOLDSIM_THREADED`, a
+snapshot of the flow's `portfold_gen.sh`), and so one master, `m_axi_mem_0`:
+a master per port would leave all but one idle and still take the linker's
+SmartConnect inputs. The kernel header lists the masters, whose names carry
+their index, 8 to a line (`FOLDSIM_MEM_REPEAT0` to `3`): spelled out, as
+Vivado's IP packager does not paste an expanded macro argument into a macro
+name, and on lines of their own, as Verilator takes at most 40,000 tokens on
+a line.
 
 ### 3.4 ④ Image or emulation
 
