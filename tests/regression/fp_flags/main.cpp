@@ -31,7 +31,8 @@ constexpr uint64_t D_QNAN = 0x7ff8000000000000, D_SNAN = 0x7ff4000000000000, D_N
 constexpr uint64_t D_ONE = 0x3ff0000000000000, D_NONE = 0xbff0000000000000, D_TWO = 0x4000000000000000;
 
 const char* op_names[] = {"fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax", "feq", "flt", "fle", "overlap_fma", "frm_war",
-                          "fcvt_wu", "fcvt_w", "fcvt_l", "fmadd", "fmsub", "fnmsub", "fnmadd"};
+                          "fcvt_wu", "fcvt_w", "fcvt_l", "fmadd", "fmsub", "fnmsub", "fnmadd",
+                          "fmul", "fdiv"};
 
 struct Case {
   uint32_t op;
@@ -92,7 +93,7 @@ std::vector<Case> raw_cases() {
   };
 }
 
-constexpr uint32_t RNE = 0, RTZ = 1, RDN = 2, RUP = 3;
+constexpr uint32_t RNE = 0, RTZ = 1, RDN = 2, RUP = 3, RMM = 4;
 constexpr uint32_t NX = 0x01, UF = 0x02;
 
 // FCVT.WU: a positive input at or above 2^32 saturates to 2^32-1 and raises NV.
@@ -161,6 +162,26 @@ std::vector<Case> fma_tiny_cases() {
   };
 }
 
+// Results at the subnormal/normal boundary, where RISC-V's tininess after
+// rounding decides UF:
+// - (2^-124 - 2^-148) / 4 = 2^-126 - 2^-150 is exact at full precision and
+//   below 2^-126, so tiny (UF); as a subnormal it lies half a unit of 2^-149
+//   off the grid (NX), and RNE, RUP and RMM round it up into the hidden bit:
+//   the smallest normal, 0x00800000.
+// - (1 + 2^-23) * -(2^-126 - 2^-149) = -(2^-126 - 2^-172): rounded at full
+//   precision it is -2^-126 in RNE, RDN and RMM, a normal number, so not
+//   tiny: NX only.
+std::vector<Case> fp_boundary_cases() {
+  std::vector<Case> t;
+  for (uint32_t rm : {RNE, RUP, RMM}) {
+    t.push_back({FF_OP_FDIV, 0x017fffff, 0x40800000, 0x00800000, UF | NX, 0, rm});
+  }
+  for (uint32_t rm : {RNE, RDN, RMM}) {
+    t.push_back({FF_OP_FMUL, 0x3f800001, 0x807fffff, 0x80800000, NX, 0, rm});
+  }
+  return t;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -191,6 +212,8 @@ int main(int argc, char** argv) {
   tests.insert(tests.end(), bt.begin(), bt.end());
   auto ft = fma_tiny_cases();
   tests.insert(tests.end(), ft.begin(), ft.end());
+  auto pt = fp_boundary_cases();
+  tests.insert(tests.end(), pt.begin(), pt.end());
   if (xlen == 64) {
     auto cd = fcvt_wu_cases(xlen, FF_NUM_OPS);
     tests.insert(tests.end(), cd.begin(), cd.end());

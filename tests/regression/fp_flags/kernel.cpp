@@ -181,6 +181,18 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     res = mv_x_w(fr);
     __asm__ volatile("csrwi frm, 0");
   } break;
+  case FF_OP_FMUL:
+  case FF_OP_FDIV: {
+    long rm = src[i].rm;
+    __asm__ volatile("csrw frm, %0" :: "r"(rm));
+    if (op == FF_OP_FMUL) {
+      __asm__ volatile("fmul.s %0, %1, %2, dyn" : "=f"(fr) : "f"(fa), "f"(fb));
+    } else {
+      __asm__ volatile("fdiv.s %0, %1, %2, dyn" : "=f"(fr) : "f"(fa), "f"(fb));
+    }
+    res = mv_x_w(fr);
+    __asm__ volatile("csrwi frm, 0");
+  } break;
 #if __riscv_xlen == 64
   case FF_OP_FCVT_L: {
     long r;
