@@ -17,6 +17,8 @@ enum {
   FF_OP_OVERLAP_FMA,
   FF_OP_FRM_WAR,
   FF_OP_FCVT_WU,
+  FF_OP_FCVT_W,
+  FF_OP_FCVT_L,
   FF_NUM_OPS,
 };
 

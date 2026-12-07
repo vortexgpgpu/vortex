@@ -159,7 +159,19 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
                      : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
     res = (unsigned long)r;
   } break;
+  case FF_OP_FCVT_W: {
+    long r;
+    __asm__ volatile("csrw frm, %2\n\tfcvt.w.s %0, %1, dyn\n\tcsrwi frm, 0"
+                     : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
+    res = (unsigned long)r;
+  } break;
 #if __riscv_xlen == 64
+  case FF_OP_FCVT_L: {
+    long r;
+    __asm__ volatile("csrw frm, %2\n\tfcvt.l.s %0, %1, dyn\n\tcsrwi frm, 0"
+                     : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
+    res = (unsigned long)r;
+  } break;
   default: {
     double da = mv_d_x(src[i].a);
     double db = mv_d_x(src[i].b);
@@ -176,6 +188,18 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     case FF_OP_FCVT_WU: {
       long r;
       __asm__ volatile("csrw frm, %2\n\tfcvt.wu.d %0, %1, dyn\n\tcsrwi frm, 0"
+                       : "=r"(r) : "f"(da), "r"((long)src[i].rm));
+      res = (unsigned long)r;
+    } break;
+    case FF_OP_FCVT_W: {
+      long r;
+      __asm__ volatile("csrw frm, %2\n\tfcvt.w.d %0, %1, dyn\n\tcsrwi frm, 0"
+                       : "=r"(r) : "f"(da), "r"((long)src[i].rm));
+      res = (unsigned long)r;
+    } break;
+    case FF_OP_FCVT_L: {
+      long r;
+      __asm__ volatile("csrw frm, %2\n\tfcvt.l.d %0, %1, dyn\n\tcsrwi frm, 0"
                        : "=r"(r) : "f"(da), "r"((long)src[i].rm));
       res = (unsigned long)r;
     } break;

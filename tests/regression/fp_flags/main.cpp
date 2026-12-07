@@ -31,7 +31,7 @@ constexpr uint64_t D_QNAN = 0x7ff8000000000000, D_SNAN = 0x7ff4000000000000, D_N
 constexpr uint64_t D_ONE = 0x3ff0000000000000, D_NONE = 0xbff0000000000000, D_TWO = 0x4000000000000000;
 
 const char* op_names[] = {"fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax", "feq", "flt", "fle", "overlap_fma", "frm_war",
-                          "fcvt_wu"};
+                          "fcvt_wu", "fcvt_w", "fcvt_l"};
 
 struct Case {
   uint32_t op;
@@ -91,7 +91,8 @@ std::vector<Case> raw_cases() {
   };
 }
 
-constexpr uint32_t RNE = 0;
+constexpr uint32_t RNE = 0, RTZ = 1;
+constexpr uint32_t NX = 0x01;
 
 // FCVT.WU: a positive input at or above 2^32 saturates to 2^32-1 and raises NV.
 // The result is a W value, so RV64 sign-extends it, the saturated one included,
@@ -105,6 +106,35 @@ std::vector<Case> fcvt_wu_cases(uint32_t xlen, uint32_t d) {
     {FF_OP_FCVT_WU + d, a_two32, 0, ones,  NV, 0, RNE},
     {FF_OP_FCVT_WU + d, a_two31, 0, two31, 0,  0, RNE},
   };
+}
+
+// The overflow bounds a conversion only reaches through rounding or through a
+// magnitude wider than the datapath: 2^32 - 0.5 rounds to 2^32 under RNE
+// (out of range, NV) and to 2^32 - 1 under RTZ (in range, NX); -2^32 and
+// -2^64 are one power of two past the signed minimum (NV), which itself is
+// exact.
+std::vector<Case> fcvt_bound_cases(uint32_t xlen) {
+  const uint64_t ones = (xlen == 64) ? 0xffffffffffffffffull : 0xffffffffull;
+  const uint64_t wmin = (xlen == 64) ? 0xffffffff80000000ull : 0x80000000ull;
+  std::vector<Case> t = {
+    {FF_OP_FCVT_W, 0xcf800000, 0, wmin, NV, 0, RNE},  // -2^32
+    {FF_OP_FCVT_W, 0xcf000000, 0, wmin, 0,  0, RNE},  // -2^31
+  };
+  if (xlen == 64) {
+    const uint32_t d = FF_NUM_OPS;
+    const uint64_t lmin = 0x8000000000000000ull;
+    std::vector<Case> t64 = {
+      {FF_OP_FCVT_WU + d, 0x41effffffff00000, 0, ones, NV, 0, RNE},  // 2^32 - 0.5
+      {FF_OP_FCVT_WU + d, 0x41effffffff00000, 0, ones, NX, 0, RTZ},
+      {FF_OP_FCVT_W  + d, 0xc1f0000000000000, 0, wmin, NV, 0, RNE},  // -2^32
+      {FF_OP_FCVT_L,      0xdf800000,         0, lmin, NV, 0, RNE},  // -2^64
+      {FF_OP_FCVT_L,      0xdf000000,         0, lmin, 0,  0, RNE},  // -2^63
+      {FF_OP_FCVT_L  + d, 0xc3f0000000000000, 0, lmin, NV, 0, RNE},  // -2^64
+      {FF_OP_FCVT_L  + d, 0xc3e0000000000000, 0, lmin, 0,  0, RNE},  // -2^63
+    };
+    t.insert(t.end(), t64.begin(), t64.end());
+  }
+  return t;
 }
 
 } // namespace
@@ -133,6 +163,8 @@ int main(int argc, char** argv) {
   tests.push_back({FF_OP_FRM_WAR, 0, 0, 0x3f800001, 0x01});
   auto ct = fcvt_wu_cases(xlen, 0);
   tests.insert(tests.end(), ct.begin(), ct.end());
+  auto bt = fcvt_bound_cases(xlen);
+  tests.insert(tests.end(), bt.begin(), bt.end());
   if (xlen == 64) {
     auto cd = fcvt_wu_cases(xlen, FF_NUM_OPS);
     tests.insert(tests.end(), cd.begin(), cd.end());
