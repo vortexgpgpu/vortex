@@ -377,10 +377,12 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     logic [IBUF_CW-1:0] ibuf_size_r, ibuf_size_n;
     logic ibuf_full_r;
     wire ibuf_incr = sched_fire && sched_sel;
-    assign ibuf_size_n = ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop);
-    // The next full is chosen by the late push/pop from compares of the
-    // registered size (equal, one below, one above the capacity), rather than
-    // compared after the size's add and subtract.
+    // The next size and full are chosen by the late push/pop: the size from
+    // the registered size and its two neighbours, the full from compares of
+    // the registered size (equal, one below, one above the capacity).
+    wire [IBUF_CW-1:0] ibuf_size_p1 = ibuf_size_r + IBUF_CW'(1);
+    wire [IBUF_CW-1:0] ibuf_size_m1 = ibuf_size_r - IBUF_CW'(1);
+    assign ibuf_size_n = (ibuf_incr == ibuf_pop) ? ibuf_size_r : (ibuf_incr ? ibuf_size_p1 : ibuf_size_m1);
     wire size_eq  = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE));
     wire size_eqm = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE - 1));
     wire size_eqp = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE + 1));
