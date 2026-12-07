@@ -245,8 +245,8 @@ the result:
 - point sampling reads tap 0 only;
 - a tap whose blend weight is 0 is not read (a gather reads all 4);
 - a lane with no level fraction skips the upper-level pass;
-- lanes that read the same texel of the same level read it once; the response
-  is broadcast.
+- when every lane that needs a tap reads the same texel of the same level as
+  lane 0, the tap is read once and the response is broadcast.
 
 The scheduler gathers each lane's 4 tap words before the pass moves on.
 
@@ -311,13 +311,128 @@ the texel to `rd` through the scoreboard.
 
 ---
 
-## 4. How fast and how big is it?
+## 4. How is it made fast and efficient?
+
+NT is `NUM_THREADS`; `NUM_SFU_LANES` = NT by default. No gate toggles these
+optimizations, so their gains are design numbers unless a gate entry is named.
+The single-level datapath run twice per mip-linear sample is a decision of
+[§3.3](#3-how-does-it-work).
+
+### 4.1 Read dropping and broadcast
+
+- **Problem:** a bilinear pass reads 4 tap words per lane, `4 × NUM_SFU_LANES`
+  per pass, and a tcache bank returns one word per cycle.
+- **Mechanism:** ⑤ masks reads that cannot change the result: taps 1–3 under
+  point sampling, a tap whose weight is 0, the upper-level pass of a lane with
+  no level fraction, and, when every lane that needs a tap reads lane 0's
+  texel, every copy but lane 0's (§3.5).
+- **Gain:** point sampling reads 1 word per lane instead of 4 (−75 %); a warp
+  whose lanes all read one texel per tap (magnified or constant coordinates)
+  reads 4 words instead of `4 × NUM_SFU_LANES`. Hit rates not measured.
+- **Cost:** per tap, `NUM_SFU_LANES − 1` address comparators against lane 0;
+  lanes that share a texel with each other but not with lane 0 still read it
+  each.
+
+### 4.2 Texture cache
+
+- **Problem:** neighbouring lanes' 2×2 footprints share texels, and a draw reads
+  the same texture again and again.
+- **Mechanism:** ⑤ reads through the socket's read-only tcache (8 KB, 2 ways,
+  16 MSHRs by default), shared by the socket's sampler pipelines.
+- **Gain:** not measured by a gate; `TEX_READS` and `TEX_LAT` count its reads
+  and latency.
+- **Cost:** 8 KB per tcache; no coherence, so software flushes it after a
+  texture changes (§5).
+
+### 4.3 Descriptor slots
+
+- **Problem:** descriptor mode reads 100 bytes of state per texture.
+- **Mechanism:** ③ keeps 8 decoded descriptors in fully associative slots
+  (`VX_TEX_DESC_SLOTS`); a request carries its slot's state from entry, so a
+  slot can be refilled under in-flight samples.
+- **Gain:** a hit costs 1 cycle; a miss costs 7 tcache reads and 1 convert
+  cycle.
+- **Cost:** 8 slots of state; a descriptor request enters at most every
+  2 cycles.
+
+### 4.4 Narrow filter at quad width
+
+- **Problem:** a filter as wide as the SFU (`NUM_SFU_LANES` = 16 at NT = 16)
+  idles most cycles, since the tcache supplies 0.25 bilinear lane-samples per
+  cycle per bank ([§4.9](#49-performance-model)).
+- **Mechanism:** ⑦a filters `W = min(VX_CFG_TEX_FILTER_LANES, NUM_SFU_LANES)`
+  = 4 lanes per cycle and takes a pass in `NUM_SFU_LANES / W` cycles.
+- **Gain:** 4 lanes of lerps instead of 16 at NT = 16 (−75 %).
+- **Cost:** 4 cycles per pass at NT = 16; set `FILTER_LANES` = 8 for a
+  4-bank tcache.
+
+### 4.5 Lerp in pre-adder form
+
+- **Problem:** `a·(256 − f) + b·f` takes two products. A lane's filter has 16
+  lerps (8 in U, 4 in V, 4 between levels): 128 products at W = 4.
+- **Mechanism:** ⑦a computes `a·256 + (b − a)·f`, one product; on FPGA the
+  difference, product and sum fit one DSP48E2 (pre-adder, M and P registers)
+  (`VX_CFG_TEX_LERP_PREADD` = 1).
+- **Gain:** 64 products instead of 128 at W = 4 (one DSP48E2 each on FPGA);
+  bit-identical results.
+- **Cost:** none in cycles (3-cycle lerp either way).
+
+### 4.6 Shared units
+
+| unit | shared by | gain | cost |
+|---|---|---|---|
+| ④ canonical layer-offset multiplier | `VX_CFG_TEX_LOFF_GROUP` = 4 lanes | `NUM_SFU_LANES / 4` multipliers instead of `NUM_SFU_LANES` | one extra address cycle per extra (layer, level) pair in a group |
+| ⑦b wide filter | all lanes, `max(1, NUM_SFU_LANES / 8)` lane slots | 2 slots at NT = 16 instead of 16 lanes | one lane per slot per cycle: 8 cycles per wide pass at NT = 16 |
+| sampler pipelines | the socket's cores, round-robin (②) | `max(1, ⌈NUM_CORES / 8⌉)` pipelines per socket | cores contend for a pipeline |
+
+### 4.7 Storage and arithmetic mapping
+
+| structure | FPGA | why |
+|---|---|---|
+| ③ mip-offset table (16 levels) | LUTRAM, two copies per lane; the upper copy holds each entry's next level | both levels a lane reads come from one read each, with no 16:1 multiplexer per bit |
+| ③ descriptor slots' level offsets | per-lane LUTRAM banks (level mod 4) | one read port per lane |
+| ⑤ scheduler queue | LUTRAM, no write payload | the queue is control only |
+| ⑦a lerps | DSP48E2, one per lerp | §4.5 |
+| ⑦a hold RAM | BRAM, or LUTRAM with `TEX_XCUTS` bit 16 | 64 × 128 b at NT = 16 |
+
+**Gain:** at c4a8d1956 (key `tex`, NT = 16): Vivado 3 BRAM, 5,211 LUTRAM,
+190 DSP; Yosys ASAP7 (NT = 8) 471 µm² of SRAM in 52,432 µm².
+**Cost:** on ASIC the tables are flops.
+
+### 4.8 Timing closure
+
+| where | technique | cost |
+|---|---|---|
+| ⑥ decoder, ⑦b wide filter | `VX_CFG_TEX_DEC_STAGES` = 7 and `VX_CFG_TEX_WIDE_STAGES` = 10 registers: every path at most 32 Beacon levels for ASAP7 at 1 GHz; at 3 and 7 stages the BC6H and BC7 decoders and the wide filter's steps are 44–61 levels deep | latency: decode `1 + DEC_STAGES`, wide filter `3 + WIDE_STAGES` cycles |
+| ⑤ duplicate test | compares the pre-adder operands (offset and level base), not the full address | none |
+| ⑦a hold RAM | read address issued a cycle ahead; a bypass register covers a read right behind its write | none |
+| FPGA only | `VX_CFG_TEX_XCUTS` register cuts for U55C 300 MHz (table below) | up to 1 cycle per cut |
+
+`VX_CFG_TEX_XCUTS` is a mask of register groups
+([`VX_tex_define.vh`](../../hw/rtl/tex/VX_tex_define.vh)); the toml sets 43
+(bits 1, 2, 8, 32) on every Vivado build and 0 elsewhere. SimX times whichever
+mask it is built with.
+
+| bit | cut |
+|---|---|
+| 1 | a registered stage-1 hold in `VX_tex_addr`; the deduplicated request registered before the tcache scheduler; the BC6H product registered in the DSP |
+| 2 | a register after the compare stage (1 more cycle on the 8-bit path) |
+| 4 | the compare reference's 0.48 fraction stored with the reference |
+| 8 | a request buffer before the layer multiply (1 cycle on every request) |
+| 16 | the 8-bit hold RAM in distributed RAM |
+| 32 | with 8: that buffer 1 entry deep instead of 2 |
+
+**Gain:** Vivado 294.3 MHz (NT = 16), Yosys ASAP7 1,198 MHz (NT = 8) at
+c4a8d1956 (key `tex`); the gain of each cut is not measured.
+
+### 4.9 Performance model
 
 **Throughput.** A bilinear pass reads 4 tap words per lane, and a tcache bank
 returns 1 word per cycle, so 1 bank sustains 0.25 bilinear lane-samples per
-cycle; a mip-linear sample is 2 passes. Read dropping (§3.5) raises the rate. The
-filter accepts `FILTER_LANES` lanes per cycle; the default 4 matches a 1- or
-2-bank tcache.
+cycle; a mip-linear sample is 2 passes. Read dropping
+([§4.1](#41-read-dropping-and-broadcast)) raises the rate. The filter accepts
+`FILTER_LANES` = 4 lanes per cycle, so the tcache, not the filter, bounds a
+bilinear pass at 1 or 2 banks.
 
 **Latency** (design values, SimX timing model): decode `1 + TEX_DEC_STAGES`
 cycles (TEX_FMT), 8-bit filter 14 cycles, wide filter `3 + TEX_WIDE_STAGES`,
@@ -376,7 +491,7 @@ dropping, decode and filter as the RTL (shared fixed-point helpers from
 `sw/common/`), real tcache `MemReq`/`MemRsp` traffic, and the descriptor cache
 ([`tex_desc.h`](../../sim/simx/tex/tex_desc.h)). Its timing is per pass, not
 per register: a pass enters the filter when its taps are in, holds it
-`NUM_THREADS / FILTER_LANES` cycles, and leaves after the fixed latencies of §4.
+`NUM_THREADS / FILTER_LANES` cycles, and leaves after the fixed latencies of [§4.9](#49-performance-model).
 
 **Checks:**
 
@@ -404,8 +519,8 @@ per register: a pass enters the filter when its taps are in, holds it
 | `VX_CFG_TEX_LOFF_GROUP` | 4 | lanes per canonical layer-offset multiplier |
 | `VX_CFG_TEX_DEC_STAGES` | 7 | decoder registers (TEX_FMT) |
 | `VX_CFG_TEX_WIDE_STAGES` | 10 | wide-filter registers, 5..10 (TEX_FMT) |
-| `VX_CFG_TEX_PAIR_BUF`, `_ENTRIES` | 0, 4 | pair buffer (appendix A.2) |
-| `VX_CFG_TEX_XCUTS` | 43 on Vivado, else 0 | FPGA register cuts (appendix A.1) |
+| `VX_CFG_TEX_PAIR_BUF`, `_ENTRIES` | 0, 4 | pair buffer ([A.2](#a2-rejected-alternatives)) |
+| `VX_CFG_TEX_XCUTS` | 43 on Vivado, else 0 | FPGA register cuts ([§4.8](#48-timing-closure)) |
 | `VX_CFG_TCACHE_SIZE`, `_NUM_BANKS`, `_NUM_WAYS`, `_MSHR_SIZE` | 8 KB, 1, 2, 16 | tcache geometry |
 | `VX_CFG_NUM_TCACHES` | `max(1, ⌈NUM_TEX_CORES/4⌉)` | tcaches per socket |
 | `VX_TEX_STAGE_COUNT`, `VX_TEX_DESC_SLOTS` | 2, 8 | stages; descriptor slots (`VX_types.toml`) |
@@ -417,39 +532,14 @@ on XLEN 64.
 
 ## Appendix
 
-### A.1 FPGA cuts — `VX_CFG_TEX_XCUTS`
+### A.1 Implementation detail
 
-A mask of register groups ([`VX_tex_define.vh`](../../hw/rtl/tex/VX_tex_define.vh))
-that the U55C needs for 300 MHz and an ASIC does not. The toml sets 43 on every
-Vivado build and 0 elsewhere; SimX times whichever mask it is built with.
-
-| bit | cut |
-|---|---|
-| 1 | a registered stage-1 hold in `VX_tex_addr`; the deduplicated request registered before the tcache scheduler; the BC6H product registered in the DSP |
-| 2 | a register after the compare stage (1 more cycle on the 8-bit path) |
-| 4 | the compare reference's 0.48 fraction stored with the reference |
-| 8 | a request buffer before the layer multiply (1 cycle on every request) |
-| 16 | the 8-bit hold RAM in distributed RAM |
-| 32 | with 8: that buffer 1 entry deep instead of 2 |
-
-### A.2 Implementation detail
-
-- On FPGA, `VX_tex_dcr` keeps the mip-offset table in distributed RAM, two
-  copies per lane (the upper copy holds each entry's next level), which removes
-  a 16:1 multiplexer per bit. Descriptor slots keep their offsets in per-lane
-  LUTRAM banks (level mod 4) on FPGA and in the slot row on ASIC.
 - A descriptor slot stores `base >> 6` as the base and adds `base & 63` through
   the layer-offset path, so the level offsets stay raw.
-- `VX_tex_mem`'s scheduler queue is LUTRAM with no write payload; `VX_tex_fetch`
-  tracks reads in a table sized by the reads the tcache can hold, with a
-  registered free list.
-- **Pair buffer** (`VX_CFG_TEX_PAIR_BUF`): keeps a four-channel wide sample's
-  (B, A) for its `PAIR` op. Off by default: the single-level datapath refetches
-  every tap for that pass anyway; the measurement recorded with the knob in
-  `VX_config.toml` (rtlsim `gfx_tex -F`, 32 threads, 25 cases) shows +3.2%
-  cycles (geomean) with it on.
+- `VX_tex_fetch` tracks reads in a table sized by the reads the tcache can
+  hold, with a registered free list.
 
-### A.3 Rejected alternatives
+### A.2 Rejected alternatives
 
 - **Hardware LOD on a quad op** (one thread holds a 2×2 quad, the unit computes
   the LOD and samples 4 times): rejected for software LOD from quad shuffles,
@@ -457,3 +547,8 @@ Vivado build and 0 elsewhere; SimX times whichever mask it is built with.
   the host model.
 - **Per-request texture state**: every request would carry ~100 bytes of state.
   DCR stages plus a small descriptor cache keep the request to its operands.
+- **Pair buffer** (`VX_CFG_TEX_PAIR_BUF`, off): keeps a four-channel wide
+  sample's (B, A) for its `PAIR` op. The single-level datapath refetches every
+  tap for that pass anyway, and a `PAIR` op waits behind its first op's passes:
+  +3.2 % cycles (geomean) with it on, in the measurement recorded with the knob
+  in `VX_config.toml` (rtlsim `gfx_tex -F`, 32 threads, 25 cases).

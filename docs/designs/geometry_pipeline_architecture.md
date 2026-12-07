@@ -44,12 +44,13 @@ Key concepts:
   culled.
 - **Record:** what one kept job produces: a `rast_prim_t` and a `rast_vary_t`,
   indexed by **pid**, the record's number within the pass.
-- **II (initiation interval):** cycles between two inputs of a modulo-scheduled
-  engine. A **round** is one II; a **phase** is one cycle of a round.
+- **Modulo-scheduled engine:** a pipeline whose arithmetic units each run a
+  fixed operation of a fixed input in every cycle of a repeating schedule
+  ([§4.1](#41-time-multiplexed-binary32-units)). **II** (initiation interval)
+  is the cycles between two inputs; a **round** is one II; a **phase** is one
+  cycle of a round.
 - **Release window:** a record goes to the walk only once its own writes and
   those of the next `RELEASE_AHEAD` = 2 records are acknowledged.
-
-![Modulo-scheduled engines](../assets/img/geom_modulo_schedule.svg)
 
 ---
 
@@ -125,9 +126,8 @@ generated from the C source the SIMT kernel and SimX run
 operation in C order, built with `-ffp-contract=off`: every add, multiply,
 divide and conversion is one binary32 operation, round to nearest even, with
 subnormals; branches become selects. So GEOM's records are bit-identical to the
-SIMT front end's, and one C source is the oracle for all three. Each operation
-class gets ⌈operations / II⌉ units, each running one operation per phase; a
-value read k rounds after it is made sits in a k-deep register chain. The
+SIMT front end's, and one C source is the oracle for all three. How the
+operations share units is in [§4.1](#41-time-multiplexed-binary32-units). The
 alternative, a fixed-point setup like the walk's, would give different records
 from the SIMT path and SimX.
 
@@ -143,8 +143,8 @@ positions, the point size, the viewport and layer, and the cull distances.
 - Words come through an 8-entry LRU **line buffer**: one word per cycle within
   the line of the previous word, one extra cycle after a jump or a line edge,
   one line miss in flight.
-- The divisions by the instance's primitive count and by 3 run once per pass on
-  a 32-bit serial divider; per primitive the quotients step.
+- The divisions by the instance's primitive count and by 3 run once per pass
+  ([§4.4](#44-divisions-once-per-pass)).
 - A record address (`index × vstride`) takes a 3-cycle multiplier.
 - Cost: 10 cycles per primitive plus one per word, plus the misses.
 - A fetched primitive waits in the **look-ahead register** (the fetch's output
@@ -244,7 +244,7 @@ sets up and writes every primitive of the pass, and walks only its own bins.
   the one its fragment cores miss to, so the release rule holds in every
   cluster.
 - *Cost:* N copies of the work and the area; the device's setup rate is one
-  engine's, whatever N is ([§4](#4-how-fast-and-how-big-is-it)).
+  engine's, whatever N is ([§4.11](#411-performance-model)).
 - *Alternatives:* one shared front end broadcasting records would need a
   cross-cluster network and writes into every cluster's L2. Splitting
   primitives across engines would need records exchanged between engines and a
@@ -252,7 +252,176 @@ sets up and writes every primitive of the pass, and walks only its own bins.
 
 ---
 
-## 4. How fast and how big is it?
+## 4. How is it made fast and efficient?
+
+Gains marked "generator" come from `geom_setup_gen.py --stats` with the flags
+`configure` uses ([A.1](#a1-implementation-detail)), at c4a8d1956.
+
+### 4.1 Time-multiplexed binary32 units
+
+![Modulo-scheduled engines](../assets/img/geom_modulo_schedule.svg)
+
+- **Problem:** per primitive, ② Preparation runs 600 binary32 adds, subtracts
+  and multiplies, 55 divides and 3 square roots; ④ Setup runs 300, 11 and 0. A
+  spatial pipeline needs one unit per operation: 900 FMA units.
+- **Mechanism:** both engines are modulo-scheduled at II 64. Each operation
+  class gets ⌈operations / 64⌉ units, and each unit runs one operation per
+  phase, in a slot fixed when the engine is generated. Operands of commutative
+  operations are put in a canonical order, so equal operations run once.
+  Compares, selects and integer logic stay spatial, one cycle each.
+- **Gain** (generator): 10 FMA units for prep, 5 for setup, each busy in 94 %
+  of its phases; one FDIV, one FCVT per engine, one FSQRT (prep) and one 64-bit
+  IMUL (setup).
+- **Cost:** one primitive per 64 cycles per engine ([§4.11](#411-performance-model)).
+  Each unit input is a multiplexer over the values it reads in a round. The
+  rate/area trade at another II is in [A.2](#a2-rejected-alternatives).
+
+### 4.2 Value registers shared by lifetime
+
+- **Problem:** a value made in round r and read in round r + k needs a k-deep
+  register chain. One chain per value costs 28,317 flop bits in setup and
+  61,935 in prep.
+- **Mechanism:** the generator puts values whose lifetimes do not overlap into
+  the same register (② and ④).
+- **Gain** (generator): setup 343 registers, 8,521 bits (−70 %); prep 1,107
+  registers, 24,212 bits (−61 %).
+- **Cost:** a write multiplexer on each shared register: 20,228 extra
+  multiplexer input bits in setup, 37,856 in prep.
+
+### 4.3 Overlapped stages
+
+- **Problem:** one primitive takes about 25 (①) + 507 (②) + 17 (③) + 383 (④)
+  + 12 (⑥) + 6 (⑦) ≈ 950 cycles from fetch to record. One primitive at a time
+  gives one record per ≈ 950 cycles.
+- **Mechanism:** every step holds a different primitive. ① fetches the next
+  primitive into the look-ahead register while ② works; ② holds up to 8
+  primitives (507 / 64) and ④ up to 6 jobs (383 / 64); ③ issues one job per
+  setup round. Both engines run at II 64, so neither waits on the other for an
+  unclipped triangle. What a primitive needs later waits in 8-deep side FIFOs;
+  the planes shared by a primitive's jobs are stored once per primitive, not
+  per job.
+- **Gain:** one unclipped triangle per 64 cycles instead of ≈ 950 (14.8×),
+  from the design latencies.
+- **Cost:** the side and context FIFOs (the context FIFO is 930 bits × 8) and
+  the look-ahead register.
+
+### 4.4 Divisions once per pass
+
+- **Problem:** the implicit vertex records of instanced draws and polygons need
+  the primitive index divided by the instance's primitive count and by 3. A
+  32-bit serial divide takes 32 cycles; two per primitive would raise ①'s ≈ 25
+  cycles per triangle above the 64-cycle round.
+- **Mechanism:** ① divides once per pass and steps the quotients and
+  remainders per primitive (an increment with wrap).
+- **Gain:** fetch stays at ≈ 25 cycles per triangle; estimate from the
+  divider's 32 cycles.
+- **Cost:** 110 cycles at pass start (three divisions and set-up states).
+
+### 4.5 Line buffer
+
+- **Problem:** a triangle reads about 12 words from up to 4 lines (its index
+  entries and three vertex records). Each read through the memory port is an
+  L2 round trip, one in flight.
+- **Mechanism:** ① reads through an 8-line LRU buffer: one word per cycle
+  within a line, one extra cycle after a jump. Neighbouring primitives share
+  vertices and index lines, so they hit.
+- **Gain:** ≈ 25 cycles per triangle on hits, under the 64-cycle round. The
+  hit rate is not measured.
+- **Cost:** 8 × 64-byte lines plus a 16-bit sign flag per line (4.2 Kbit,
+  LUTRAM); one miss in flight, so k misses add k L2 round trips
+  ([§4.11](#411-performance-model)).
+
+### 4.6 Read-set-only record writes
+
+- **Problem:** a whole `rast_prim_t` is 55 words; with its `rast_vary_t`, a
+  record is 276 bytes of writes.
+- **Mechanism:** ⑦ writes only the words the fragment shader reads
+  (`GFX_FS_PRIM_READ_MASK` in
+  [`gfx_frontend_abi.h`](../../sw/common/gfx_frontend_abi.h), 25 words) and the
+  `rast_vary_t`. The head goes to ⑧ by wire, so the walk never reads it back.
+- **Gain:** 156 bytes per record instead of 276 (−43 %), at most 6 line
+  writes; from the mask.
+- **Cost:** the other 30 words in memory are not written. Debug and model
+  parity set `VX_CFG_GEOM_FULL_RECORD`.
+
+### 4.7 Small-primitive cull
+
+- **Problem:** a record that covers no sample still costs its 156 bytes of
+  writes, a pid, its bins in ⑧ and the walk's visit.
+- **Mechanism:** ⑥ drops a record whose rectangle is empty, or which has at
+  most 4 pixels and no covered sample, with the walk's own test.
+- **Gain:** not measured (no `perf_gate` entry runs GEOM). Per culled record:
+  the costs above.
+- **Cost:** 2–12 cycles per record, under the round; a two-cycle edge
+  evaluator.
+
+### 4.8 Release window
+
+- **Problem:** a record goes to the walk only once its writes are final
+  ([§3.7](#3-how-does-it-work)). Waiting for the whole pass would start the
+  walk P × 64 cycles after the first record.
+- **Mechanism:** ⑦ releases record r once the writes of r, r+1 and r+2 are
+  acknowledged.
+- **Gain:** the walk starts 2 records (≈ 128 cycles) after the first record is
+  set up, whatever P; for P = 21,845 the wait would be 1.4 M cycles.
+- **Cost:** an out FIFO of at least 3 records; the pass's last 2 records wait
+  for the pass end.
+
+### 4.9 Storage and arithmetic mapping
+
+**Problem:** a BRAM18 holds 18 Kbit behind a registered read; GEOM's storage is
+small and read in the cycle it is addressed. Multipliers built from LUTs cost
+area and logic levels.
+
+**Mechanism:**
+
+| structure | size | FPGA | ASIC |
+|---|---|---|---|
+| ① line buffer, sign flags | 8 × (512 + 16) b | LUTRAM, asynchronous read | flops |
+| ① viewport table | 16 × 288 b | LUTRAM | flops |
+| side and context FIFOs, out FIFO, store queue | 8, 8, 4, 4 entries | LUTRAM or flops | flops |
+| ② ④ value registers | 24,212 + 8,521 b, read every phase | flops | flops |
+| 15 FMA mantissa products, 24 × 24 | one per unit | DSP48E2 | Wallace tree |
+| ④ IMUL 24 × 34; ① four 32 × 32 address multipliers | 3 cycles with the operand register | DSP48E2 (A/B, M, P registers) | Wallace tree of 3:2 compressors, Kogge-Stone add |
+| FDIV, FSQRT | SRT recurrence | no multiplier | no multiplier |
+
+Every RAM and FIFO has at most 16 entries; the library maps a FIFO to BRAM only
+from 64 entries and 2 Kbit (`FORCE_BRAM` in [`VX_platform.vh`](../../hw/rtl/VX_platform.vh)).
+`VX_CFG_FPU_USE_DSP` selects the DSP mapping (on for FPGA synthesis).
+
+**Gain:** 0 BRAM, 1,676 LUTRAM and 54 DSP at c4a8d1956 (`fpga_gate` key
+`geom`). The FMAs take about 30 of the DSPs: a 24 × 24 product needs two
+27 × 18 slices. The per-instance split is not in the gate report.
+
+**Cost:** LUTRAM and flops are the storage; on ASIC the sequential area is
+26,222 of 72,649 µm² (`asic_gate` `geom`). The multipliers' 3-cycle latency is set by the
+DSP's register stages.
+
+### 4.10 Timing closure
+
+**Problem:** one phase decode and one stall clock enable drive every unit and
+value register of an engine (setup: 8 units, 343 registers); each unit's
+operand multiplexer selects among the values it reads in a round. The fetch FSM
+reads a word and branches on it in the same cycle.
+
+**Mechanism:**
+
+| step | technique |
+|---|---|
+| ② ④ | operands of every shared unit registered (`--oreg`, +1 cycle of unit latency); one SRT step per divider and square-root stage (`--fp-split`, latency 31); prefix adders for wide integer operations (`--fast-int`) |
+| ② ④ | write enables registered a cycle ahead, so no clock enable decodes the phase (`--en-regs`); the stall clock enable copied per unit and per group of value registers, each from its own flop copy of the output slot (`--ce-split`); the round's last phase a flop loaded from the decode of the phase before |
+| ① | the word address and the line buffer's read address come from registers; a compared word is captured raw and settled a cycle later; the FSM's word-selection tests are registered flags; the LRU victim is picked a cycle ahead; each word's sign is computed at the line fill; address multiplier operands are registered |
+| ⑥ | the corner edges come from a Wallace tree over `a·l + b·t + c`, registered as sum and carry; every decision is registered and `in_ready` is the idle state |
+
+**Gain:** Vivado 302.5 MHz at a 300 MHz target, Yosys ASAP7 1,130 MHz, at
+c4a8d1956 (`fpga_gate`, `asic_gate` key `geom`). The gain of each technique is
+not measured.
+
+**Cost:** latency, not rate (generator): `--oreg` and `--fp-split` take prep
+from 393 to 507 cycles and setup from 359 to 383, so the first record comes
+138 cycles later. The enable copies add flops.
+
+### 4.11 Performance model
 
 **Throughput, per engine, from design numbers.** For J setup jobs per
 primitive, cycles per primitive ≈ max(64, 64·J, fetch). A culled primitive
@@ -320,7 +489,7 @@ c4a8d1956, Vivado: 118,157 LUT, 74,619 FF, 54 DSP, 0 BRAM at 302.5 MHz (the
   enough only for 64-byte lines; with `VX_CFG_L1_LINE_SIZE` = 128 a line spans
   4 `rast_vary_t` and 2 is too small (SimX derives 3). No configuration in the
   tree uses another line size.
-- **Throughput:** does not scale with the engine count ([§4](#4-how-fast-and-how-big-is-it)).
+- **Throughput:** does not scale with the engine count ([§4.11](#411-performance-model)).
 
 ---
 
@@ -380,24 +549,16 @@ per-primitive setup.
 
 - **Generator flags.** `configure` builds prep with
   `geom_setup_gen.py --kernel prep --ii 64 --share --fast-int --oreg --fp-split --en-regs --ce-split`
-  and regenerates it when the generator changes. `--share` shares value
-  registers by lifetime (setup: 343 registers, 8,521 bits instead of 28,317).
-  `--en-regs` registers write enables one cycle ahead, so no clock enable
-  decodes the phase. `--ce-split` copies the stall clock enable, one per unit
-  and per group of value registers, each driven by its own flop copy of the
-  output slot, so no net carries the whole engine's enable.
-- **Round end.** The round's last phase is a flop loaded with the decode of
-  the phase before it. `in_ready` is that flop alone when the output slot falls
-  on another phase, and ANDed with the clock enable when it does not (the
-  checked-in setup).
+  and regenerates it when the generator changes. The checked-in setup is the
+  same command with `--kernel setup`. What each flag buys is in
+  [§4.2](#42-value-registers-shared-by-lifetime) and
+  [§4.10](#410-timing-closure).
 - **Unit latencies** (generated headers): FCVT 7, FDIV 32, FMA 9, FSQRT 32,
-  IMUL 3. Adds and multiplies use `VX_fma_unit_rtl` without fusion. Multipliers
-  map to DSP48E2 under `VX_CFG_FPU_USE_DSP`, to Wallace trees otherwise.
-- **Fetch timing.** A word that feeds a register or a comparison is captured
-  raw and settled a cycle later; the FSM's word-selection tests are registered
-  flags; the line-buffer victim is picked from registered ages a cycle ahead.
-- **Cull datapath.** The edges at the rectangle's corner come from a Wallace
-  tree over `a·l + b·t + c` (two cycles); each pixel is then tested in 2 cycles.
+  IMUL 3, each including its operand register. Adds and multiplies use
+  `VX_fma_unit_rtl` without fusion.
+- **Round end.** `in_ready` is the round-end flop alone when the output slot
+  falls on another phase, and ANDed with the clock enable when it does not (the
+  checked-in setup).
 - **Memory tags.** Stores carry `{slot, sequence}` so acknowledgements return
   to their record's slot in the out FIFO.
 
@@ -409,8 +570,9 @@ per-primitive setup.
   II, so its rate is lower at any unit count the pipelined engine uses. It is
   kept as a tool; the build does not use it. No measured comparison at
   c4a8d1956.
-- **Lower II.** Units scale as ⌈operations / II⌉, so II 32 roughly doubles
-  prep's 10 FMAs and setup's 5 for twice the primitive rate. Rejected for area
+- **Lower II.** Units scale as ⌈operations / II⌉: at II 32 setup needs 10 FMA
+  units and 2 FCVT instead of 5 and 1, prep 19 FMA units and 2 FDIV (generator), for
+  twice the primitive rate. Rejected for area
   (area first, [principles](../guidelines/principles.md)); at II 64 prep and
   setup match, so neither waits on the other for an unclipped triangle.
 - **Fixed-point setup, shared front end, primitive split across engines, no

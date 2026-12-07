@@ -186,8 +186,8 @@ launched too, so every quad has the neighbours its derivatives need. Message
 layout and owner affinity: [rasterizer](rasterizer_architecture.md).
 
 *Decision:* push instead of a shader polling the raster unit for work. Polling
-needed a per-lane CSR latch shared across warps, which broke under several cores
-and several draws; a launch carries its own data.
+needs a per-lane CSR latch shared across warps, cores and draws; a launch
+carries its own data.
 
 ### 3.5 ⑤ Shade and sample
 
@@ -237,9 +237,62 @@ after the draw orders every export before it.
 
 ---
 
-## 4. How fast and how big is it?
+## 4. How is it made fast and efficient?
 
-Each unit's throughput model is in its doc, §4. The limiting resources:
+### 4.1 Optimizations inside the units
+
+Each unit's doc, §4, holds its own optimizations with problem, mechanism, gain
+and cost:
+
+| unit | optimizations |
+|---|---|
+| [GEOM](geometry_pipeline_architecture.md#4-how-is-it-made-fast-and-efficient) | time-multiplexed binary32 units, lifetime-shared registers, overlapped stages, divisions once per pass, line buffer, read-set-only writes, small-primitive cull, release window, storage and DSP mapping, timing closure |
+| [RASTER](rasterizer_architecture.md#4-how-is-it-made-fast-and-efficient) | head-only record fetch, pipelined fetch, edges at the bin origin, hierarchical walk, early-Z, warp packing, stamps in the launch, footprint skip, storage mapping, timing closure |
+| [TEX](texture_sampler_architecture.md#4-how-is-it-made-fast-and-efficient) | read dropping and broadcast, tcache, descriptor slots, quad-width filter, pre-adder lerp, shared units, storage mapping, timing closure |
+| [OM](output_merger_architecture.md#4-how-is-it-made-fast-and-efficient) | write bypass, dropping no-op work, reads in flight, ocache, sRGB tables, timing closure |
+| [RTU](ray_tracing_architecture.md#4-how-is-it-made-fast-and-efficient) | interleaved walks, shared PEs, compressed-wide nodes, nearest-first descent, short stack, precomputed ray setup, storage mapping, timing closure |
+
+The sections below are the ones that span units.
+
+### 4.2 Order by static routes
+
+- **Problem:** blending needs per-pixel primitive order, but fragments reach the
+  OM from several engines, cores and trunks. A global reorder buffer would hold
+  every in-flight fragment and a network would route them to it.
+- **Mechanism:** every link of the chain in §3.6 is a fixed route or a
+  hold-until-done: a bin has one raster engine (bin mod N), a pixel one owner
+  core and one OM core, and the per-core merge orders only warps whose
+  footprints overlap.
+- **Gain:** no reorder buffer and no cross-unit ordering network; disjoint
+  fragments never wait for each other.
+- **Cost:** work follows the screen: a draw whose fragments fall in few bins
+  loads few engines and cores (not measured).
+
+### 4.3 Decoupled handoffs
+
+- **Problem:** a shader that waited for each unit's result would stall for the
+  unit's whole latency.
+- **Mechanism:** every FF↔SIMT crossing (§2.4) lets the warp run on: a texture
+  sample retires under the scoreboard, so the warp stalls only at the first use
+  of the texel; an export is a posted store; a trace is non-blocking until its
+  wait; fragment launches carry their stamps, so a shader never fetches its
+  work.
+- **Gain:** a warp stalls only on a data dependency; export and launch add no
+  round trip.
+- **Cost:** completion by `busy` and flush order (§3.7) instead of per-request
+  acknowledgements.
+
+### 4.4 Early-Z on the merger's cache
+
+- **Problem:** an early depth test needs depth the OM is writing; a private
+  copy would need snooping or flushing.
+- **Mechanism:** RASTER's early-Z reads committed depth through the OM's ocache
+  (§3.3).
+- **Gain:** no snoop, no copy and no extra depth storage; a culled quad costs
+  no shader lanes ([rasterizer §4.5](rasterizer_architecture.md#45-early-z)).
+- **Cost:** a second ocache read port; culls only strictly-behind pixels.
+
+### 4.5 Performance model
 
 | step | rate set by | doc |
 |---|---|---|
@@ -326,12 +379,14 @@ Bits 23 and up are unassigned. Unit sizing knobs are in each unit's doc, §6.
 ### A.2 Rejected alternatives
 
 - **Pull dispatch** (`vx_rast` polled by the shader, a per-(warp, primitive,
-  lane) CSR latch, a sticky cross-core arbiter): dropped draws under several
-  cores and draws; replaced by the push launch (§3.4).
+  lane) CSR latch, a sticky cross-core arbiter): state shared across warps,
+  cores and draws can be read by the wrong one; the push launch carries its own
+  data (§3.4).
 - **A graphics register window** (`SETW`/`GETW`) for FF operands and results:
-  replaced by registers (TEX), the aperture (OM) and the launch (RASTER); only
-  the RTU keeps a hit window.
+  registers (TEX), the aperture (OM) and the launch (RASTER) carry the same
+  data without one; only the RTU keeps a hit window.
 - **Reset-clean DCRs** (every register reset): rejected for the block-RAM cost;
   a draw programs what it uses.
-- **An external graphics model library** (cocogfx): replaced by
-  [`gfx_ff_model.cpp`](../../sw/common/gfx_ff_model.cpp) in-tree.
+- **An external graphics model library** (cocogfx): the in-tree
+  [`gfx_ff_model.cpp`](../../sw/common/gfx_ff_model.cpp) is the one reference
+  model SimX and the tests share.

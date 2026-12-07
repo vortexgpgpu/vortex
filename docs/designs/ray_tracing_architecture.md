@@ -288,7 +288,7 @@ flight, writes no record, and answers FLUSHED.
 [`VX_rtu_scheduler.sv`](../../hw/rtl/rtu/VX_rtu_scheduler.sv) walks both
 scene formats (CW-BVH for `RTU_BVH_WIDTH > 0`, a flat triangle list as a
 one-leaf scene for 0). All per-context state is a row of context-indexed RAMs
-(LUTRAM below 64 contexts, block RAM above), walked by three stages:
+(LUTRAM below 64 contexts, block RAM from 64), walked by three stages:
 
 | Stage | Work |
 |---|---|
@@ -409,7 +409,106 @@ traversal core and a stack switch per candidate; the inline loop is the
 
 ---
 
-## 4. How fast and how big is it?
+## 4. How is it made fast and efficient?
+
+No gate toggles these optimizations; gains are design numbers unless a gate
+entry is named. At the defaults (`SOCKET_SIZE` = 1) a socket has one RTU core
+with 1 slot; at NT = 16 that is 16 contexts.
+
+### 4.1 Interleaved walks on one pipeline
+
+- **Problem:** a walk is a pointer chase: each step waits for a node fetch or a
+  PE result before it knows the next step. One walk at a time leaves the
+  pipeline idle for the whole memory or PE latency.
+- **Mechanism:** ④ keeps every lane's walk as a row of context-indexed RAMs and
+  picks a ready context each cycle; an event sets the waiting context's wake bit
+  (§3.4). A busy port re-arms the wake bit: there is no stall network.
+- **Gain:** one walk step per cycle while at least one of the `NUM_CTX`
+  contexts is ready; the PE and memory latency is hidden by the others.
+- **Cost:** context RAMs sized by `NUM_CTX` ([§4.7](#47-storage-and-arithmetic-mapping)).
+
+### 4.2 Shared geometry PEs
+
+- **Problem:** a PE per lane would build `NUM_CTX` box and triangle units.
+- **Mechanism:** ⑤a has one box PE, one triangle PE, one transform and one
+  reciprocal unit per RTU core, fully pipelined, shared by all contexts;
+  results return tagged with the context id.
+- **Gain:** 1 box PE and 1 triangle PE per RTU core instead of `NUM_CTX`
+  (16 at NT = 16).
+- **Cost:** one box test and one triangle test per cycle per RTU core
+  ([§4.9](#49-performance-model)).
+
+### 4.3 Compressed-wide nodes
+
+- **Problem:** a 4-wide node with f32 child boxes is 116 bytes (header,
+  4 offsets, 24 floats): two 64-byte lines per node.
+- **Mechanism:** child boxes are quantized to 8 bits against a per-node origin
+  and per-axis exponent, rounded outward (§2.5); ⑤a dequantizes each box
+  relative to the ray origin before its slab test.
+- **Gain:** a 4-wide node is 60 bytes, one line: one RTCache read per node
+  instead of two.
+- **Cost:** outward rounding makes some boxes larger, so a ray may enter a
+  child the exact box would reject (not measured); the dequantize in the box
+  PE.
+
+### 4.4 Nearest-first descent
+
+- **Problem:** visiting children in node order finds the nearest hit late, so
+  the walk tests boxes and triangles behind it.
+- **Mechanism:** ④'s box collector insertion-sorts each node's hit children by
+  entry `t` (16 nodes in flight); the walk descends nearest first and culls
+  every box beyond the committed `best_t`.
+- **Gain:** not measured; `RTU_BOX_TESTS` and `RTU_TRI_TESTS` per ray show it.
+- **Cost:** a 16-node collector.
+
+### 4.5 Short stack with restart
+
+- **Problem:** a full traversal stack per context needs an entry per level and
+  pending sibling: up to 63 levels × 3 siblings at width 4, times `NUM_CTX`.
+- **Mechanism:** ④ keeps 16 entries per context; a child that does not fit is
+  dropped and the walk later restarts from the root along its rank path
+  (§3.4).
+- **Gain:** 16 stack entries per context; exact for trees up to 63 levels.
+- **Cost:** a restart for each overflow, counted in SimX `PerfStats`; restarts
+  add box tests (`RTU_BOX_TESTS` counts them).
+
+### 4.6 Precomputed ray setup
+
+- **Problem:** a slab test needs `(b − o) / d` per box face: 6 divides per box.
+- **Mechanism:** ④ computes `inv_d` once per ray (and once per instance
+  transform) on the reciprocal unit; box tests multiply by it. A trace
+  reloaded after a spill skips the setup when the world ray is unchanged.
+- **Gain:** 3 reciprocals per ray instead of 6 divides per box test.
+- **Cost:** a setup step of `RTU_FDIV_LATENCY` cycles (9 with the DSP seed)
+  per ray before its first box.
+
+### 4.7 Storage and arithmetic mapping
+
+| structure | mapping |
+|---|---|
+| ④ context RAMs | LUTRAM below 64 contexts, block RAM from 64; every address from a register |
+| ② staging | ray and config beats in two RAMs on ASIC, and on FPGA from 1,024 ray words: 10 rows per entry instead of 16 at XLEN 32 (12 at XLEN 64) |
+| ⑤a box, triangle, transform PEs | FMA and divide on vendor FP IP on FPGA (`VX_CFG_RTU_USE_DSP`) |
+| ⑤a reciprocal | Vivado: block-RAM seed (about 10 bits) and two Newton-Raphson steps on DSP48E2, 9 stages, about 2K LUT per unit moved onto BRAM and DSP; elsewhere `VX_fdiv_unit` in LUTs (`VX_CFG_RTU_RECIP_DSP_SEED`) |
+
+**Gain:** at c4a8d1956 (key `rtu`, NT = 16): Vivado 24 BRAM, 6,971 LUTRAM,
+159 DSP; Yosys ASAP7 39,250 µm² of SRAM in 100,187 µm².
+
+### 4.8 Timing closure
+
+| where | technique |
+|---|---|
+| ④ SELECT | the round-robin arbiter works on the next-cycle wake vector and its grant is registered, so every context-RAM address comes from flops; the EXEC self-wake and box-collection completion are registered first, so a context woken in another slot is seen one cycle later |
+| ④ collector | the insertion slot is the first zero of a thermometer ("entries with `t` ≤ incoming" is a prefix of ones): a neighbouring-bit decode, no popcount; the box PE presents its tag one stage early (`tag_out_pre`), so the collector row is selected a cycle ahead |
+| ④ ALIGN | the pruning bound `Y` is formed on the bit pattern (`box_tmax_q`), bit for bit as SimX `box_cull_t` |
+| ① ⑦ front end | the handle of a WAIT or CONTINUE and each lane's handle lookups go through one priority tree over the lanes, with no lane index decoded |
+| ③ fill, notices | the fill pick takes the lowest ready staging entry chosen the cycle before beside each core's lowest free slot; the SPILLED / FLUSHED pick is registered the same way; owed side beats (spill acknowledgement, a held CONTINUE's replay) are registered off the next state of their terms |
+
+**Gain:** Vivado 300.1 MHz, Yosys ASAP7 1,105 MHz at c4a8d1956 (key `rtu`);
+the gain of each technique is not measured. **Cost:** one cycle of wake
+latency across slots.
+
+### 4.9 Performance model
 
 **Throughput model.** Per RTU core: one walk step per cycle, one box test and
 one triangle test per cycle. A context waiting on memory or a PE yields the
@@ -431,7 +530,7 @@ lanes are resident. The serial points are knobs:
 key `rtu` of `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`
 (DUT `rtu`, `ci/testcases/logic_gate.yaml`).
 
-### 4.1 Performance counters (MPM class 15)
+**Performance counters (MPM class 15).**
 
 `--perf=15` (`VORTEX_PROFILING=15`, or `vx_device_mpm_query` with
 `VX_DCR_MPM_CLASS_RTU`) reads them. They are per socket: every core of a socket
@@ -537,37 +636,13 @@ The RTL is XLEN-clean and builds at any warp count.
 
 ---
 
-## Appendix A. Implementation detail
-
-- **SELECT runs a cycle ahead.** The round-robin arbiter works on the
-  next-cycle wake vector and its grant is registered, so every context-RAM
-  address comes from flops. Long-latency wake sources join that vector
-  directly; the EXEC self-wake and box-collection completion are registered
-  first. A context woken in another slot is seen one cycle later.
-- **Admit thermometer.** The collector list is sorted and its count mask is a
-  prefix, so the bits "entries with `t` ≤ incoming" form a prefix of ones; the
-  insertion slot is the first zero, a neighbouring-bit decode with no popcount.
-- **Early collector row.** The box PE presents its tag one stage before its
-  result (`tag_out_pre`), so the collector row is selected a cycle early.
-- **Pruning bound in ALIGN.** `Y` is formed on the bit pattern (`box_tmax_q`),
-  bit for bit as SimX `box_cull_t`.
-- **Lane priority tree.** The handle of a WAIT or CONTINUE, and each lane's
-  handle lookups, are read through one priority tree over the lanes, so no
-  lane index is decoded.
-- **Registered picks.** The fill pick takes the lowest ready staging entry
-  chosen the cycle before (if still ready) beside each core's lowest free slot;
-  the SPILLED / FLUSHED notice pick is registered the same way. Owed side beats
-  (spill acknowledgement, a held CONTINUE's replay) are registered off the next
-  state of their terms.
-
-## Appendix B. Rejected alternatives
+## Appendix. Rejected alternatives
 
 | Alternative | Reason |
 |---|---|
 | A shader-writable window (`SETW`) and slot-indexed reads (`GETWS`) | a second writer needs an arbiter and a read port facing the RTU; operands on CONTINUE carry the same data with a read-only 1W1R window |
 | Trap-style callback dispatch for any-hit and intersection | needs trap machinery in the traversal core; the inline proceed loop matches `rayQueryProceedEXT` directly |
 | Traversal in SIMT software on the cores | divergent lanes serialize the walk; the RTU interleaves them on one pipeline |
-| A full per-context traversal stack | stack RAM grows with tree depth × contexts; the 16-entry short stack with rank-path restart is exact at 63 levels |
 | `NUM_SLOTS` and `NUM_CTX` as independent knobs | extra contexts without a slot never traverse; a slot owns its contexts |
 | Dynamic core→RTU-core binding | a CONTINUE could reach another RTU core than its trace |
 | A core-wide staging pool | two warps can deadlock on the last entry (§3.1) |

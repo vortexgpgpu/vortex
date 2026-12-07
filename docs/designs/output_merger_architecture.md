@@ -311,7 +311,90 @@ bucket.
 
 ---
 
-## 4. How fast and how big is it?
+## 4. How is it made fast and efficient?
+
+An ocache bank serves 1 word per cycle, so fragment cost below is counted in
+bank words. No gate toggles these optimizations; gains are design numbers
+unless a gate entry is named. The pixel interlock's bucket counters are a
+decision of [§3.6](#3-how-does-it-work).
+
+### 4.1 Write bypass
+
+- **Problem:** the read-modify-write path reads before it writes and holds the
+  pixel's bucket from read to write.
+- **Mechanism:** ⑥ sends a fragment of a draw with depth, stencil and blend off
+  and colour writes on straight to ⑨: no read, no bucket.
+- **Gain:** 1 bank word per fragment instead of 2 (colour read and write), and
+  no interlock stall: twice the fill rate of a 1-bank ocache for plain writes.
+- **Cost:** a per-attachment mode bit; the mode is decoded from the DCRs, not
+  per fragment.
+
+### 4.2 Dropping work that changes nothing
+
+- **Problem:** a fragment whose draw writes nothing, or whose writes are all
+  masked off, would still cost bank words.
+- **Mechanism:** ⑥ drops a fragment of a draw that neither reads nor writes
+  (no occlusion count either). ⑨ retires a write whose byte enables are all
+  off without a memory request: an occluded fragment with stencil writes off
+  writes nothing.
+- **Gain:** an occluded fragment with stencil writes off costs its reads and
+  no write: a blended, depth-tested one 2 bank words instead of 4.
+- **Cost:** none in cycles.
+
+### 4.3 Reads in flight
+
+- **Problem:** a read is an ocache round trip; one at a time, the OM core
+  merges one fragment per round trip.
+- **Mechanism:** ⑥ admits a read while a credit is free:
+  `VX_CFG_OM_MEM_QUEUE_SIZE` = 4 reads in flight per OM core, each with a
+  reserved slot for its write.
+- **Gain:** up to 4 fragments' reads overlap one round trip.
+- **Cost:** a request buffer of 2 × 4 entries, so read responses always drain.
+
+### 4.4 Framebuffer cache
+
+- **Problem:** neighbouring fragments read and write neighbouring pixels; a
+  64-byte line holds 16 A8R8G8B8 or D24S8 pixels.
+- **Mechanism:** ⑦ and ⑨ go through the cluster's ocache (16 KB, 2 ways,
+  16 MSHRs by default), coherent with early-Z's depth reads
+  ([rasterizer §3.7](rasterizer_architecture.md#3-how-does-it-work)).
+- **Gain:** not measured by a gate; `OM_READS`, `OM_WRITES` and `OM_LAT` count
+  its traffic.
+- **Cost:** 16 KB per ocache; a flush at every kernel boundary or fence (§3.3).
+
+### 4.5 sRGB by table
+
+- **Problem:** sRGB decode and encode are power curves, three channels each way
+  per pixel.
+- **Mechanism:** ⑦ and ⑨ read two 256-entry ROMs generated offline
+  ([`VX_om_srgb.vh`](../../hw/rtl/om/VX_om_srgb.vh)), synthesized to LUTs and
+  read combinationally.
+- **Gain:** no cycle added to the unpack and pack; no BRAM, whose registered
+  read would add a cycle and a port per read.
+- **Cost:** about 8 LUT6 per output bit per table copy (6 copies per lane:
+  3 channels × 2 directions); OM_SRGB builds only.
+
+### 4.6 Storage and arithmetic mapping
+
+Every OM table maps to LUTRAM or flops. Its multiplies are the blend's
+eight 8 × 8 factor products and the two `y·pitch` address multipliers per lane.
+At c4a8d1956 (key `om`): Vivado 0 BRAM, 515 LUTRAM, 22 DSP; Yosys ASAP7 0 µm²
+of SRAM in 6,893 µm².
+
+### 4.7 Timing closure
+
+| where | technique |
+|---|---|
+| ④ | the ingress handshake does not wait for the record match: an opening word leaves when valid (its table write is its valid), a closing word fires on its own; the match (an AND-OR over the hold entries) only selects the colour and the entry to clear |
+| ⑥ | the draw mode is derived from the DCRs one cycle after a write, off every admission path; the bucket test is "held AND set-mask, reduce, gate", with the decrement registered off the write |
+| ⑦ | a request enters the address pipe only with a reserved landing slot, so the multiplier pipe has no stall; on the colour side, attachment select and texel size take their own register and the address add waits one stage less of the multiplier's latency; `MEM_OUT_BUF` = 3 registers the request for an SLR crossing |
+| ⑧b | each blend stage carries the blend mode of the fragment it holds, so consecutive fragments of different attachments need no drain |
+
+**Gain:** Vivado 347.0 MHz, Yosys ASAP7 1,164 MHz at c4a8d1956 (key `om`);
+the gain of each technique is not measured. **Cost:** the landing queue
+(`2^⌈log2(LATENCY_IMUL + 2)⌉` entries).
+
+### 4.8 Performance model
 
 **Fill rate.** An ocache bank serves 1 word per cycle. A depth-tested, blended
 fragment needs 2 reads and 2 writes, so one OM core on a 1-bank ocache merges at
@@ -408,15 +491,8 @@ on XLEN 64.
 
 ### A.1 Implementation detail
 
-- The ingress handshake does not wait for the record match: an opening word
-  leaves when valid (its table write is its valid), and a closing word fires on
-  its own; the match (an AND-OR over the hold entries) only selects the colour
-  and the entry to clear.
 - `OCACHE_TAG` carries `{uuid, queue index, batch select}`; the batch select lets
   a request of more words than banks drain over several cycles.
-- On the colour side of `VX_om_mem`, attachment select and texel size take their
-  own register, and the address add waits one stage less of the multiplier's
-  latency. `MEM_OUT_BUF` = 3 registers the request for an SLR crossing.
 
 ### A.2 Rejected alternatives
 
@@ -425,5 +501,3 @@ on XLEN 64.
   LSU and the trunk.
 - **A wider OM core** (several fragments per cycle): the ocache drains at bank
   rate, so it buys no fill rate.
-- **An address CAM for the interlock**: comparators per in-flight fragment; the
-  bucket counters are cheaper and only lose throughput on aliases.

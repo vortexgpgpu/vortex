@@ -407,7 +407,132 @@ launch (§3.9, §3.10) → this merge → the OM's same-pixel interlock.
 
 ---
 
-## 4. How fast and how big is it?
+## 4. How is it made fast and efficient?
+
+No gate toggles these optimizations, so their gains are estimates from the
+design numbers unless a gate entry is named.
+
+### 4.1 Head-only record fetch
+
+- **Problem:** a `rast_prim_t` is 220 bytes, and the walk fetches a record once
+  per (bin, primitive) pair.
+- **Mechanism:** the walk's words (rectangle, edges, depth plane) are words
+  0–13 of the record; ③ reads them as one 11-word request (14 with early-Z).
+- **Gain:** 44 or 56 bytes per pair instead of 220 (−80 % or −75 %).
+- **Cost:** the record layout is fixed by the walk: the head must stay first.
+
+### 4.2 Pipelined fetch with a reorder buffer
+
+- **Problem:** each record read is an rcache round trip; one at a time, a bin
+  of k primitives costs k round trips.
+- **Mechanism:** ② streams pids while ③ fetches records, up to 7 in flight
+  (credit `QUEUE_SIZE` − 1). Hits may overtake misses; the 8-entry reorder
+  buffer restores the bin's pid order.
+- **Gain:** up to 7 round trips overlap, so a bin of k primitives costs about
+  k / 7 round trips when the rcache latency dominates.
+- **Cost:** the 8-entry reorder buffer and a sequence number in each tag.
+
+### 4.3 Edges at the bin origin, extents precomputed
+
+- **Problem:** testing a square against an edge needs `A·x + B·y + C`, two
+  multiplies per edge per square or pixel.
+- **Mechanism:** ④ evaluates the three edges once per record at the bin origin
+  on six 3-cycle multipliers and computes each edge's extent across a bin. From
+  there ⑤ and ⑥ use bin-local coordinates, adds and shifts only: a child square
+  is its parent plus shifted `A` and `B`, and a square-vs-edge test is one
+  corner value plus the extent shifted by the level.
+- **Gain:** 6 multipliers per engine; the walk's up to 1,365 square tests and
+  16 pixels × 4 samples per block need none.
+- **Cost:** 3 cycles of latency per record in ④.
+
+### 4.4 Hierarchical tile walk
+
+- **Problem:** a bin holds 1,024 blocks. Testing every block of every
+  (bin, primitive) pair costs 1,024 cycles per pair, most of them on empty
+  blocks for a small primitive.
+- **Mechanism:** ⑤ descends a 4-ary tree from the bin to blocks and drops every
+  square the primitive misses (§3.5).
+- **Gain:** a primitive inside one block costs 1 + 4 × 5 = 21 square tests;
+  a fully covered bin costs 1,365 for its 1,024 blocks.
+- **Cost:** 4 quadrant FIFOs of 1,024 entries per slice ([§4.9](#49-storage-and-arithmetic-mapping));
+  33 % more cycles than a flat scan on a fully covered bin.
+
+### 4.5 Early-Z
+
+- **Problem:** a fragment that fails the depth test still costs its lanes in a
+  fragment warp, the shader's texture reads and the OM's depth
+  read-modify-write.
+- **Mechanism:** ⑦ tests each covered pixel against committed depth before
+  packing (§3.7). ⑧ drops a quad left with no covered pixel. Under 4× MSAA the
+  four sample reads are issued back to back, so their latencies overlap.
+- **Gain:** not measured (no `perf_gate` entry compares it). Per culled quad:
+  4 lanes, and a whole warp when every quad of it is culled.
+- **Cost:** one depth read per covered pixel (four under 4× MSAA) through the
+  ocache, before shading; the early-Z pipeline per slice. Only when
+  `OM_EARLYZ_SAFE` is set.
+
+### 4.6 Warp packing
+
+- **Problem:** a wave holds one block's quads (at most 4). Launched as is, a
+  warp of `NUM_THREADS / 4` quads is partly empty: at NT = 32 a full block
+  fills 4 of 8 quad slots; an edge block with 1 covered quad fills 1.
+- **Mechanism:** ⑧ appends the covered quads of successive waves into one warp
+  until it is full or a flush rule applies (§3.8).
+- **Gain:** up to `NUM_THREADS / 4` quads per launch: at NT = 32, half the
+  launches for full blocks. NT = 4 (one quad per warp) gains nothing.
+- **Cost:** one wave slot per cycle (`NUM_THREADS` cycles per block); a flush
+  after 32 idle cycles.
+
+### 4.7 Stamps in the launch
+
+- **Problem:** a fragment warp needs each lane's pixel, coverage and pid. In
+  memory, that is a write by the engine and a read by every warp.
+- **Mechanism:** ⑨ sends each quad's 60-bit stamp in the launch's payload beat,
+  and ⑩ writes it into the warp's launch registers (§3, push launch).
+- **Gain:** no memory traffic for stamps; the shader reads its stamp with two
+  CSR reads.
+- **Cost:** the launch bus is `max($bits(kmu_req_t), NT × 15)` bits wide.
+
+### 4.8 Footprint skip in the primitive-order merge
+
+- **Problem:** strict launch order makes every fragment warp wait for every
+  older warp on its core, sharing a pixel or not.
+- **Mechanism:** ⑪ compares footprints (quad bounding box and a 64-bit
+  occupancy signature) at launch; a warp waits only for older warps it may
+  overlap (`VX_CFG_FRAG_ORDER_MODE` = 1).
+- **Gain:** disjoint warps run their merge without waiting. `FRAG_SKIPS`
+  counts them; no gate compares mode 1 with mode 0.
+- **Cost:** a `NUM_WARPS` × `NUM_WARPS` conflict matrix and one footprint per
+  warp per core.
+
+### 4.9 Storage and arithmetic mapping
+
+| structure | size | FPGA | ASIC |
+|---|---|---|---|
+| ⑤ quadrant FIFOs | 4 × 1,024 × 132 b per slice | BRAM (`FORCE_BRAM` from 64 entries) | SRAM macro |
+| ③ reorder buffer, quad FIFO | 8, 32 entries | LUTRAM or flops | flops |
+| ④ edge multipliers, ③ `pid × PBUF_STRIDE`, ⑦ plane products | 3-cycle pipelines | DSP48E2 | multiplier cells |
+
+**Gain:** at c4a8d1956 (key `raster`): Vivado 8 BRAM, 1,438 LUTRAM, 38 DSP;
+Yosys ASAP7 3,728 µm² of SRAM in 19,053 µm².
+
+**Cost:** the quadrant FIFOs are the area that grows with `BIN_LOG_SIZE`
+(4× per step).
+
+### 4.10 Timing closure
+
+| step | technique |
+|---|---|
+| ③ | the reorder buffer's output register loads the slot the head will point at next, so the slot multiplexer ends at a flop instead of feeding ④'s multipliers |
+| ⑤ | the overlap test, `E + (extent ≫ level) − bias`, is one 3:2 compressor and one add |
+| ⑥ | each sample offset is folded with the origin term into one compressor and one add (`raster_sample_corg`) |
+| ⑦ | each pixel's plane sum without the sample offset is made before the depth reads; a sample adds its offset when its read returns |
+
+**Gain:** Vivado 306.5 MHz, Yosys ASAP7 1,067 MHz at c4a8d1956 (key
+`raster`); the gain of each technique is not measured.
+**Cost:** none in cycles.
+
+### 4.11 Performance model
 
 **Throughput, per engine, from design numbers** (defaults: 128-pixel bins,
 4-pixel blocks):
@@ -520,18 +645,9 @@ dominates at small thread counts, the payload at NT = 32.
 
 ### A.1 Implementation detail
 
-- **Reorder-buffer output register.** Each cycle the output register loads the
-  slot the head will point at next, taking a record written there on the same
-  edge, so the slot multiplexer ends at a flop rather than feeding the edge
-  multipliers.
 - **Scheduler.** `CORE_REQS` = 11/14 words, `MEM_CHANNELS` = `RCACHE_NUM_REQS`,
   `RSP_PARTIAL` = 0: a multi-word request returns as one response. Raster reads
   have no instruction UUID; the tag is zero-padded.
-- **Sample offsets** are folded with the origin term into one compressor and
-  one add (`raster_sample_corg`).
-- **Early-Z** sums each pixel's plane value without a sample offset
-  (`zc + i0·za + i1·zb`) before the depth reads (state `EVAL1B`); a sample adds
-  its offset when its read returns.
 - **Drain.** The drain test waits until the fetch has started, so `busy` cannot
   drop between the kick and the fetch.
 
@@ -540,8 +656,9 @@ dominates at small thread counts, the payload at NT = 32.
 - **One-beat launch** (header and payload together): the dispatcher takes one
   launch per 3 cycles either way, so it gained no cycles on one core or two.
   The two-beat launch halves how many launches the 2-entry buffers before the
-  dispatcher hold, which back-pressures the engine earlier: draw3d at NT = 4
-  took 54 cycles more (0.01 %), and buffers twice as deep give them back.
+  dispatcher hold, which back-pressures the engine earlier; buffers twice as
+  deep remove that back-pressure. The cycle cost is not measured on the
+  current design.
 - **Per-bin pointers in headers:** absolute `pids_offset` into one shared array
   needs no per-engine layout and no divide.
 - **Primitive-by-primitive slice split:** slices would then need a merge to

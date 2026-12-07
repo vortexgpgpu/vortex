@@ -93,7 +93,7 @@ caps:
 
 ### 2.3 Arg block
 
-Defined in `vp_nir_to_llvm.h`. `VP_ARG_SLOTS` = 16 slots of 8 bytes, passed
+Defined in `vp_nir_to_llvm.h`. `VP_ARG_SLOTS` = 15 slots of 8 bytes, passed
 inline with the launch.
 
 | Slot | Compute | Vertex stage |
@@ -202,7 +202,7 @@ the OM aperture cannot address. A texture op the unit has no form for compiles
    image helpers from [`gfx_image_abi.cpp`](../../sw/gfx/gfx_image_abi.cpp)
    are linked in as IR when used.
 4. **Package**: `vxbin.py` turns the ELF into a `.vxbin`; the result is cached
-   on disk (§4).
+   on disk ([§4.1](#41-shader-caches)).
 5. **Load**: `vx_module_load_bytes` once; the module stays resident on the
    shader object.
 
@@ -295,7 +295,7 @@ Before the first fragment launch the batch writes, from the captured state:
   `FRAG_ENTRY` (the fragment variant's entry PC) and `FRAG_PARAM` (its arg
   block's device address). `OM_EARLYZ_SAFE` is set only for a draw the merger
   takes with a depth state that permits early-Z
-  ([rasterizer §7.5](rasterizer_architecture.md)).
+  ([rasterizer §3.7](rasterizer_architecture.md#3-how-does-it-work)).
 - **OM** (skipped under `sw_om`): per attachment, under `RT_SELECT`, address,
   pitch, format, write mask and blend; then depth, two-sided stencil, logic op,
   occlusion counting and the aperture geometry
@@ -317,7 +317,7 @@ tile in order.
 ### 3.7 ⑦ Fragment stage
 
 RASTER launches a one-warp fragment CTA per wave of covered quads
-([rasterizer §9](rasterizer_architecture.md)). The wrapper the translator
+([rasterizer §3.9](rasterizer_architecture.md#3-how-does-it-work)). The wrapper the translator
 emits (`emit_fs_wrapper`, `vp_nir_to_llvm.c`) runs once per launch:
 
 1. Read `FRAG_POS`, `FRAG_PID` and `FRAG_MASK` (CSRs) and load the primitive
@@ -368,27 +368,117 @@ host.
 - *Software unit before llvmpipe.* A missing or unfit unit routes to its SIMT
   form, so the draw and its data stay on the device; llvmpipe is the last
   resort.
-- *One batch per draw.* Every stage hands off in device memory under the
-  command processor's barrier; the host is idle between stages.
+- *One batch per draw* ([§4.3](#43-one-batch-per-draw)).
 
 ---
 
-## 4. How fast and how big is it?
+## 4. How is it made fast and efficient?
 
 No gate entry measures vortexpipe. The graphics performance entries
 (`ci/baselines/perf/graphics.json`, e.g. `graphics:perf_gate-draw3d-nt4:rtlsim`)
-run [`tests/graphics/gfx_draw3d`](../../tests/graphics/gfx_draw3d), which
-drives the same units without the driver.
+run [`tests/graphics/gfx_draw3d`](../../tests/graphics/gfx_draw3d), which drives
+the same units without the driver. Gains below are counts from the design;
+`VORTEXPIPE_ATTRIB=1` measures them per context ([§4.9](#49-cost-model)).
 
-Host-side costs, by design:
+### 4.1 Shader caches
+
+- **Problem:** a first compile forks clang and `vxbin.py`, the largest host
+  cost of a short run.
+- **Mechanism:** ② keeps compiled variants on the shader object (8 vertex
+  variants recycled round-robin; a fragment table of 8, 4 of them used without
+  TEX_FMT) and a disk cache of `.vxbin` files. The disk key is a 64-bit FNV-1a
+  hash of the whole toolchain command, the LLVM IR and the size and mtime of
+  every link input (`vp_compile.c`), so a toolchain or library change never
+  serves a stale binary.
+- **Gain:** a variant hit costs no compile; a disk hit skips both processes,
+  across processes.
+- **Cost:** disk space; `VORTEXPIPE_NO_CACHE` bypasses it.
+
+### 4.2 Import residency and dirty pages
+
+- **Problem:** copying every host allocation to the device on every operation
+  moves bytes the device does not need.
+- **Mechanism:** ③ imports host memory into the device address space (no
+  copy) when the device supports it. Otherwise a mirror tracks one dirty bit per
+  4 KiB page and uploads only dirty pages; only descriptors the shader may write
+  are read back. Render targets in imported memory are rendered in place; a
+  mirror pass loads its planes once and writes them back at the pass end.
+- **Gain:** import: no bytes copied; mirror: dirty pages up, written resources
+  back, once per pass for attachments.
+- **Cost:** mirror marks every range dirty after an llvmpipe fallback and at
+  every submit for mapped memory.
+
+### 4.3 One batch per draw
+
+- **Problem:** a draw is several launches (input assembly, vertex, front end,
+  fragment state); a host round trip per launch would serialize host and
+  device at every stage.
+- **Mechanism:** ④–⑥ record the draw as one command-processor list; stages hand
+  off in device memory under the command processor's launch barrier
+  ([command_processor.md](command_processor.md)).
+- **Gain:** one doorbell and one wait per draw instead of one per launch
+  (at least 11 with the nine-stage SIMT front end).
+- **Cost:** the host waits for the batch; no host/device overlap across calls
+  (§5).
+
+### 4.4 Fewer front-end launches
+
+- **Problem:** the SIMT front end is nine stages; a launch per stage drains the
+  device between stages.
+- **Mechanism:** ④ picks the cheapest front end: the
+  [geometry unit](geometry_pipeline_architecture.md) when `has_geom` (one DCR
+  write, no SIMT launch); else one `frontend_k` launch with barriers between
+  stages when the pass fits one CTA, using a power-of-two thread count of at
+  most one warp for small passes; else nine launches.
+- **Gain:** 0 or 1 front-end launch instead of 9.
+- **Cost:** the fused kernel's stages share one CTA's threads.
+
+### 4.5 Fast paths in the geometry stages
+
+| case | shortcut | saved |
+|---|---|---|
+| no restart index | the host's closed-form primitive count; no `ia_k` | the 1–3 input-assembly launches |
+| restart index, ≤ `VP_IA_ONE_CTA` = 32 positions per thread | COUNT, SCAN and EMIT as one launch | 2 launches |
+| geometry shader with static counts | primitive `k` of thread `g` at list entry `g·S + k` | the three-launch scan and `gs_post` |
+| tessellation with constant levels | the host processes the levels once and sizes batches from the known counts | the per-patch level epilogue |
+| `cp_indirect` | the command processor reads predicates, indirect dispatch records and scan totals | a host read-back and wait (12 bytes for a tessellation batch) |
+
+### 4.6 Bind-time state encoding
+
+- **Problem:** translating Gallium state into DCR values on every draw repeats
+  the same work.
+- **Mechanism:** the context encodes depth/stencil, blend, sampler and
+  rasterizer state into Vortex DCR values when the state object is created
+  (`vp_create_dsa_state`, `vp_create_blend_state`); ⑤ copies them into the
+  batch.
+- **Gain:** no per-draw encoding; not measured.
+- **Cost:** every draw still writes every register its units read, since DCRs
+  are sticky.
+
+### 4.7 Cached texture packs
+
+- **Problem:** the TEX unit reads a packed chain, not the application's layout;
+  packing per draw would repeat a device pass for every texture.
+- **Mechanism:** a pack, built on the device by `tex_pack_k`, is cached under
+  the resource and its formats and rebuilt only once a host or device write
+  marks it stale (`vp_dirty_resource`).
+- **Gain:** one pack per texture change, not per draw.
+- **Cost:** the pack's device memory beside the texture.
+
+### 4.8 Unit routing before fallback
+
+A missing or unfit unit compiles its SIMT form into the variant, so the draw
+and its data stay on the device (§3, decisions). The alternative moves every
+attachment and buffer back to the host ([Appendix B](#b-rejected-alternatives)).
+
+### 4.9 Cost model
 
 | Cost | Size |
 |---|---|
-| First use of a variant | one clang and one `vxbin.py` process; a disk-cache hit (`VORTEXPIPE_CACHE_DIR`, else `$XDG_CACHE_HOME/vortexpipe`, else `~/.cache/vortexpipe`) skips both |
-| Per draw | one batch, one doorbell, one wait; no host/device overlap across calls |
-| Residency, import | no copy |
-| Residency, mirror | dirty 4 KiB pages up; written pages back |
-| Variant storage | ≤ 8 vertex variants (round-robin replacement), ≤ 4 fragment variants (8 with `has_tex_fmt`) per shader |
+| First use of a variant | one clang and one `vxbin.py` process, or a disk-cache hit (`VORTEXPIPE_CACHE_DIR`, else `$XDG_CACHE_HOME/vortexpipe`, else `~/.cache/vortexpipe`) |
+| Per draw | one batch, one doorbell, one wait |
+| Residency | import: none; mirror: dirty 4 KiB pages up, written pages back |
+| Variant storage | §4.1 |
 
 `VORTEXPIPE_ATTRIB=1` prints, per context: device/total launches and draws,
 bytes uploaded, read back and converted on the host, queue finishes, plane
@@ -482,7 +572,7 @@ the same result on the CPU.
 | `VORTEXPIPE_TEX_ANISO` | `a_lazy` | anisotropic filter form: `sw`, `a`, `a_lazy` |
 | `VORTEXPIPE_CAPS_MASK`, `VORTEXPIPE_CAPS_FORCE` | — | clear or set caps (`tex`, `raster`, `om`, `rtu`, `zacas`, `amo64`, `om_srgb`, `cp_indirect`) |
 | `VORTEXPIPE_TS_BATCH_BYTES`, `VORTEXPIPE_BYTECOUNT_BOUND` | 32 MiB, 3072 | smaller tessellation batches; smaller byte-count bound (tests) |
-| `VORTEXPIPE_ATTRIB` | off | placement and traffic counters (§4) |
+| `VORTEXPIPE_ATTRIB` | off | placement and traffic counters ([§4.9](#49-cost-model)) |
 | `VORTEXPIPE_IA_REUSE` | off | print vertex-reuse statistics |
 | `VORTEXPIPE_DEBUG`, `_DEBUG_NIR`, `_DEBUG_IR` | off | log; dump NIR; dump LLVM IR |
 

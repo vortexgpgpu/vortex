@@ -170,7 +170,7 @@ written in place (imported memory) or copied back when the pass ends
 (mirrored). The application then reads or presents the image.
 
 A dispatch takes ①, ②, ④ and ⑦ with a single launch in place of ③, ⑤
-and ⑥ ([vortexpipe §3.9](vortexpipe_architecture.md)).
+and ⑥ ([vortexpipe §3, a dispatch](vortexpipe_architecture.md#3-how-does-it-work)).
 
 **Decisions.**
 
@@ -184,7 +184,32 @@ and ⑥ ([vortexpipe §3.9](vortexpipe_architecture.md)).
 
 ---
 
-## 4. How fast and how big is it?
+## 4. How is it made fast and efficient?
+
+### 4.1 Optimizations inside the layers
+
+The driver's host-side optimizations (shader caches, import residency and
+dirty pages, one batch per draw, fewer front-end launches, geometry fast paths,
+bind-time state, cached texture packs) are in
+[vortexpipe §4](vortexpipe_architecture.md#4-how-is-it-made-fast-and-efficient);
+each unit's are in its hardware doc, §4, indexed in
+[graphics_hardware_stack.md §4.1](graphics_hardware_stack.md#41-optimizations-inside-the-units).
+
+### 4.2 A draw stays on the device
+
+- **Problem:** a host step in the middle of a draw (setup, binning, a missing
+  unit) means a device-to-host read, host work and a host-to-device write per
+  draw.
+- **Mechanism:** setup and binning run as device kernels or on GEOM, and a
+  missing or unfit unit runs as `libgfx_sw` code in the same shader (the §3
+  decisions). Between submit and completion the draw touches no host code.
+- **Gain:** no host read of transformed vertices and no host write of bins per
+  draw; a software unit costs SIMT cycles, not a host trip. Not measured: no
+  gate runs the driver.
+- **Cost:** front-end kernels and software units run on the SIMT cores the
+  shaders need.
+
+### 4.3 Performance model
 
 Measured numbers are kept in gate baselines, not here:
 
@@ -195,8 +220,7 @@ Measured numbers are kept in gate baselines, not here:
 | Synthesis (`ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`) | `geom`, `gfx`, `gfxvm`, `om`, `raster`, `rtu`, `tex` |
 
 These entries run native test apps; no gate measures the Vulkan driver. Its
-host costs are in [vortexpipe §4](vortexpipe_architecture.md); each unit's
-throughput model is in its document's §4.
+host costs are in [vortexpipe §4.9](vortexpipe_architecture.md#49-cost-model).
 
 ---
 
