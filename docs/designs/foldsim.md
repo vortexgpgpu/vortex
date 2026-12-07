@@ -117,8 +117,8 @@ simulator. Each option is defined in Foldsim's
 shell's top with the control endpoint bound to the target), the kernel header
 `gen/foldsim_kernel.vh` and `kernel_srcs.f`, which the image and the
 in-process kernel both build from. The target has one memory port per
-platform memory bank (`VX_CFG_PLATFORM_MEMORY_NUM_BANKS`: 1, 2, 4 or 8;
-default 2), each an HBM master `m_axi_mem_<p>` timed by its own bank-model
+platform memory bank (`VX_CFG_PLATFORM_MEMORY_NUM_BANKS`: a power of two up
+to the shell's 32, so the a100 and h100 profiles' 32 banks; default 2), each an HBM master `m_axi_mem_<p>` timed by its own bank-model
 channel. Vortex's AXI adapter puts the GPU memory-port index above its tag
 buffer's 4 index bits, so the flow sets the AXI id width
 (`PLATFORM_MEMORY_ID_WIDTH`) to 4 + log2(ports), and passes the port count
@@ -272,8 +272,10 @@ write stream differently from Ramulator's per-clock scheduler.
 - **Single-beat AXI only**, as Vortex issues: a burst sets the memory error
   and stops the endpoint until reset. No two reads of one id may be
   outstanding (Vortex's adapter never has them).
-- **Memory ports:** 1, 2, 4 or 8, each with its own bank-model engine
-  (about 11k LUTs each).
+- **Memory ports:** a power of two up to 32, each with its own bank-model
+  engine (about 11k LUTs each; 32 take about 350k of the V80's). The shell's
+  register map, device-memory masters and in-process host hold 32, in the
+  image as in Verilator.
 - **Refresh** (opt-in) makes cycles depend on host timing before the launch,
   so such runs match another simulator only from a common reset. A refresh
   longer than the model's horizon (per-bank at HBM3: tRFCsb 524 DRAM clocks

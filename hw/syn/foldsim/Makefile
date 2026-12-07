@@ -92,10 +92,12 @@ cfg_value = $(lastword $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(XCONFIGS))))
 # endpoint and DRAM channel. AXI ids are what Vortex drives with its tag
 # buffer engaged: the buffer's 4 index bits, and above them the index of the
 # GPU's memory port the read came from, of which there are at most as many as
-# memory ports.
+# memory ports. The shell holds up to 32: its register map, its device-memory
+# masters and its in-process host's AXI binding.
+FOLDSIM_MAX_MEM_PORTS := 32
 MEM_PORTS := $(call cfg_value,VX_CFG_PLATFORM_MEMORY_NUM_BANKS)
-ifeq ($(filter 1 2 4 8,$(MEM_PORTS)),)
-$(error the foldsim kernel has 1, 2, 4 or 8 memory ports (VX_CFG_PLATFORM_MEMORY_NUM_BANKS=$(MEM_PORTS)))
+ifneq ($(shell python3 -c 'p = int("0$(MEM_PORTS)"); print(int(0 < p <= $(FOLDSIM_MAX_MEM_PORTS) and p & (p - 1) == 0))'),1)
+$(error the foldsim kernel has a power of two up to $(FOLDSIM_MAX_MEM_PORTS) memory ports (VX_CFG_PLATFORM_MEMORY_NUM_BANKS=$(MEM_PORTS)))
 endif
 MEM_ID_W := $(shell python3 -c 'print(4 + ($(MEM_PORTS) - 1).bit_length())')
 PLATFORM_DEFINES += -DPLATFORM_MEMORY_ID_WIDTH=$(MEM_ID_W)
