@@ -93,12 +93,15 @@ page-table base, 0xF0000000): 2^28 bytes. Nothing is stored there.
 
 Under 4× MSAA an address that carries the face carries the sample `k` just
 below it (`face` becomes `face << 2 | k`). The encoding must fit the window:
-`XBITS + YBITS + (pair ? 0 : 1) + RECORD_SHIFT ≤ 28`, so a pair reaches
-8192×4096. The shader forms addresses with the `VX_OM_APERTURE_ADDR*` macros
-and depth words with `VX_OM_DEPTH_WORD*`
+`XBITS + YBITS + META + RECORD_SHIFT ≤ 28`, where `META` counts the fields
+above y in the address -- 0 for a colour + depth pair; otherwise 1 for the
+face, 2 more for the sample under 4× MSAA, and for a float-depth pair the
+attachment bits. A pair reaches 8192×4096. The shader forms addresses with
+the `VX_OM_APERTURE_ADDR*` macros and depth words with `VX_OM_DEPTH_WORD*`
 ([`vx_graphics.h`](../../sw/kernel/include/vx_graphics.h)); the runtime
-programs the same parameters with `om_state_t::set_aperture()`
-([`graphics.h`](../../sw/runtime/include/graphics.h)) and checks the bound.
+programs the same parameters with `om_state_t::set_aperture()`, which returns
+false when the bound fails (`om_aperture_fits()`,
+[`graphics.h`](../../sw/runtime/include/graphics.h)).
 
 ### 2.3 Attachments and samples
 

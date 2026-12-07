@@ -692,10 +692,12 @@ VX_DCR_OM_EARLYZ_SAFE       = 0x092
 #
 # The window is bounded by VX_MEM_OM_END_ADDR and cannot grow -- the page table
 # starts immediately above it -- so the encoding must satisfy
-#     XBITS + YBITS + (pair ? 0 : 1) + RECORD_SHIFT <= log2(window)
-# which a pair meets up to 8192x4096 (a float pair adds the face and, with more
-# than one attachment, the attachment bits). The runtime and the driver check it
-# when they program the aperture.
+#     XBITS + YBITS + META + RECORD_SHIFT <= log2(window)
+# where META counts the fields above y in the address: 0 for a colour+depth
+# pair; otherwise 1 for the face, plus 2 for the sample under 4x multisampling,
+# plus, in a float pair, the attachment bits. A pair meets it up to 8192x4096.
+# The runtime (om_aperture_fits) and the driver check it when they program the
+# aperture.
 VX_DCR_OM_APERTURE_XBITS    = 0x093
 VX_DCR_OM_APERTURE_YBITS    = 0x094
 # Record shape. A shader emits colour only (2 -- early-Z owns the depth test AND

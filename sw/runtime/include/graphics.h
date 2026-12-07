@@ -32,9 +32,6 @@
 #include <vortex2.h>
 #include <gfx_dcr.h>
 
-#include <cstdio>
-#include <cstdlib>
-
 namespace vortex {
 namespace graphics {
 
@@ -322,19 +319,28 @@ constexpr uint32_t om_aperture_bits() {
 }
 
 // Whether a width x height framebuffer fits the aperture for a record shape: a
-// colour+depth pair addresses the pixel only (its attachment and face ride the
-// depth word), a one-word record also carries the face above y, and a pair on a
-// float depth target, whose depth fills the word, carries the face and
-// `rt_bits` of attachment index there.
+// colour+depth pair addresses the pixel only (its attachment, face and sample
+// ride the depth word); a one-word record also carries the face above y, and
+// under 4x multisampling (`msaa`) the two-bit sample index between y and the
+// face; a pair on a float depth target, whose depth fills the word, carries the
+// sample, the face and `rt_bits` of attachment index there. The same fields the
+// OM ingress decodes (VX_om_ingress: sb, face_addr, rt_addr).
 constexpr bool om_aperture_fits(uint32_t xbits, uint32_t ybits, bool pair,
-                                bool float_depth = false, uint32_t rt_bits = 0) {
-  return xbits + ybits + ((pair && !float_depth) ? 0u : 1u + (pair ? rt_bits : 0u)) + (pair ? 3u : 2u) <= om_aperture_bits();
+                                bool float_depth = false, uint32_t rt_bits = 0,
+                                bool msaa = false) {
+  const bool addr_meta = !pair || float_depth;
+  const uint32_t sample_bits = msaa ? 2u : 0u; // log2 of the 4 samples
+  return xbits + ybits + (addr_meta ? sample_bits + 1u + (pair ? rt_bits : 0u) : 0u) + (pair ? 3u : 2u) <= om_aperture_bits();
 }
 
 // Derive the aperture encoding from the framebuffer and the shader's output
 // signature. `has_colour`/`has_depth` must match the funct7 mask the shader
-// passes to vx_om_export, or the ingress will misread the record.
-inline void set_aperture(om_state_t& s, uint32_t width, uint32_t height,
+// passes to vx_om_export, or the ingress will misread the record. Set
+// s.depth_format first: a float depth target moves the face into the address.
+// Returns false, leaving the aperture fields set, when the framebuffer does
+// not fit the window (om_aperture_fits); the caller then draws the target
+// another way (vortexpipe routes it to the software merger).
+inline bool set_aperture(om_state_t &s, uint32_t width, uint32_t height,
                          bool has_colour, bool has_depth) {
   auto ceil_log2 = [](uint32_t v) {
     uint32_t b = 0;
@@ -348,17 +354,12 @@ inline void set_aperture(om_state_t& s, uint32_t width, uint32_t height,
   // The aperture is a fixed window and the encoding pads each field to a power
   // of two, so a large enough framebuffer runs the record index off the top and
   // wraps two pixels onto one. Nothing downstream can detect that, so it is
-  // caught here where the width and height are still in hand, in every build.
-  // A caller checks om_aperture_fits() first and draws a target that does not
-  // fit another way (vortexpipe routes it to the software merger), so this is
-  // an invariant, not an error a caller is expected to see.
-  if (!om_aperture_fits(s.aperture_xbits, s.aperture_ybits,
-                        s.aperture_record_shift == 3,
-                        s.depth_format == VX_OM_DEPTH_FORMAT_D32F || s.depth_format == VX_OM_DEPTH_FORMAT_D32FS8)) {
-    std::fprintf(stderr, "error: set_aperture: a %ux%u framebuffer does not fit the fragment-export aperture\n",
-                 width, height);
-    std::abort();
-  }
+  // caught here where the width and height are still in hand. om_state_t
+  // programs no multisampling (VX_DCR_OM_SAMPLES), so the record has no sample
+  // field here.
+  return om_aperture_fits(s.aperture_xbits, s.aperture_ybits,
+                          s.aperture_record_shift == 3,
+                          s.depth_format == VX_OM_DEPTH_FORMAT_D32F || s.depth_format == VX_OM_DEPTH_FORMAT_D32FS8);
 }
 
 vx_result_t program_om    (vx_queue_h q, const om_state_t& s);
