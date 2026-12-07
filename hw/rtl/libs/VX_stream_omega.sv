@@ -51,10 +51,6 @@ module VX_stream_omega #(
     localparam VALID_HOLDS  = (BUF_KIND >= 1 && BUF_KIND <= 3)
                            && (MAX_FANOUT == 0 || RADIX <= (MAX_FANOUT + MAX_FANOUT / 2));
 
-    // An inner stage of pipe buffers would pass ready combinationally through
-    // every stage: it registers its ready instead, at the same latency.
-    localparam INNER_BUF    = (BUF_KIND == 1) ? ((OUT_BUF & 8) | 2) : OUT_BUF;
-
     wire buf_any_valid;
 
     // If network size smaller than radix, simply use a crossbar.
@@ -88,6 +84,10 @@ module VX_stream_omega #(
         localparam N_INPUTS     = RADIX ** N_INPUTS_LG;
         localparam NUM_STAGES   = `LOG2UP(N_INPUTS) / RADIX_LG;
         localparam NUM_SWITCHES = N_INPUTS / RADIX;
+
+        // Three or more stages of pipe buffers would chain ready combinationally
+        // through every stage: their inner stages register it, at the same latency.
+        localparam INNER_BUF    = (BUF_KIND == 1 && NUM_STAGES >= 3) ? ((OUT_BUF & 8) | 2) : OUT_BUF;
 
         typedef struct packed {
             logic [N_INPUTS_LG-1:0] sel_in;
