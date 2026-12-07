@@ -61,7 +61,7 @@
   <text x="310" y="266" class="ts">YBITS = ceil(log2(height))</text>
   <text x="510" y="266" class="ts">XBITS = ceil(log2(width))</text>
   <text x="130" y="266" class="ts">log2(MAX_RT) · 1 · 2</text>
-  <text x="20" y="290" class="tt">pitch padded to a power of two ⇒ the ingress decodes by bit-slicing (no divider); XBITS + YBITS + (pair ? 0 : 1) + RECORD_SHIFT ≤ 28</text>
+  <text x="20" y="290" class="tt">pitch padded to a power of two ⇒ the ingress decodes by bit-slicing (no divider); XBITS + YBITS + META + RECORD_SHIFT ≤ 28 (META: §2.2)</text>
 
   <!-- depth word of a pair -->
   <text x="20" y="330" class="ts">depth word of a pair (rs3)</text>

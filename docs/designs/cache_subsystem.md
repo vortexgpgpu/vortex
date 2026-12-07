@@ -472,8 +472,11 @@ when a fill displaces a dirty line, so the queue must have room for it whenever 
 fill arrives. A write-back bank therefore reserves that room in the queue
 (`g_mreq_resv`, section 4.8) rather than counting on free slots.
 
-**Write responses.** Under `VX_CFG_EXT_GEOM_ENABLE` a write may ask for a
-response (`mem_bus_attr_t::is_wrsp`: the geometry front end's record writes).
+**Write responses.** Under `VX_MEM_WRSP_ENABLE` a write may ask for a
+response (`mem_bus_attr_t::is_wrsp`). VX_define.vh defines the macro when a
+client needs it; today that is the geometry front end
+(`VX_CFG_EXT_GEOM_ENABLE`) and its record writes. Without it the attribute has
+no such bit (`MEM_ATTR_WRSP` is 0) and the caches build no response logic.
 The bank answers it, with no data, as the write commits its first pass: from
 then on every access to its line at that bank is ordered after it. Only a cache
 built with a response-asking port (`WRSP_PORTS`, so `WRSP_ENABLE`: the L2 or

@@ -14,8 +14,9 @@
 // RtuCore.
 //
 // Cluster-scope SimObject that consumes RtuReq packets from per-core RtuUnits
-// and produces RtuRsp packets on completion. The walker (flat triangle list
-// when VX_CFG_RTU_BVH_WIDTH == 0, BVH4 traversal otherwise) issues dcache
+// and produces RtuRsp packets on completion. The walker (a flat TLAS over
+// triangle-list BLASes when VX_CFG_RTU_BVH_WIDTH == 0, BVH4 traversal
+// otherwise) issues dcache
 // loads for the scene, runs ray intersection, picks the closest accepted
 // hit, and emits an RtuRsp with VX_RT_STS_DONE_HIT (with hit_t /
 // barycentrics / primitive_id) or VX_RT_STS_DONE_MISS.
