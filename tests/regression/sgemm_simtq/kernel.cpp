@@ -37,8 +37,13 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto smem_u = reinterpret_cast<uint32_t*>(__local_mem());
   auto smem_f = reinterpret_cast<const float*>(smem_u);
 
-  // global-to-shared: element (row gr + i*kRows, k gk) of the K tile
-  const uint32_t gk = tid % BK, gr = tid / BK;
+  // global-to-shared: element (row gr + i*kRows, k gk) of the K tile. Rows
+  // 1 and 2 of each 4-row group trade places, so a 16-thread copy beat takes
+  // rows 4p, 4p+2 (or 4p+1, 4p+3): at BK 8 its stores fall in 16 distinct
+  // 8-byte bank words, where rows 2j, 2j+1 would share each word.
+  static_assert(kRows % 4 == 0, "copy rows come in groups of 4");
+  const uint32_t gk = tid % BK, grow = tid / BK;
+  const uint32_t gr = (grow & ~3u) | ((grow & 1) << 1) | ((grow >> 1) & 1);
   auto gA = reinterpret_cast<const uint32_t*>(arg->A_addr) + size_t(blockIdx.y * BM + gr) * K + gk;
   auto gB = reinterpret_cast<const uint32_t*>(arg->B_addr) + size_t(blockIdx.x * BN + gr) * K + gk;
   const size_t gstep = size_t(kRows) * K;

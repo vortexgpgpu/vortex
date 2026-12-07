@@ -340,7 +340,8 @@ if not CPA:
                 else:
                     others += lds((kk + 1) % 2, st, kk + 1)
             if kk == 0:
-                others = ldg((half + 1) * BK * 4) + others  # the next K tile, stored at kk = BK - 1
+                # the next K tile, stored at kk = BK - 1, after the next fragments' loads
+                others = others + ldg((half + 1) * BK * 4)
             for x in pre:
                 barrier() if x == 'BAR' else emit(x)
             for x in interleave(mma((kk % 2) if FDB else 0), others):
@@ -464,7 +465,8 @@ else:
                 bind(nsid, nst)
                 others += lds((kk + 1) % 2, nst, 0)
             else:
-                others += lds((kk + 1) % 2, st, kk + 1)
+                # the next fragments' loads ahead of the step's copy ops
+                others = lds((kk + 1) % 2, st, kk + 1) + others
             for x in interleave(mma(kk % 2), others):
                 emit(x)
     if not PAIR:
