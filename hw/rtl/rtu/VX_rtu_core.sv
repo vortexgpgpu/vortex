@@ -473,19 +473,31 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire [RTU_LINE_SIZE-1:0] sp_req_byteen = RTU_LINE_SIZE'({PART_BYTES{1'b1}}) << sp_req_off;
     wire [PART_BITS-1:0] sp_req_part_data = sp_req_row_data[32'(sp_req_part) * PART_BITS +: PART_BITS];
 
+    // the spill/restore port first; a node fetch the port has shown and not
+    // yet sent stays selected until it fires, so a spill arriving meanwhile
+    // cannot replace it under valid
+    reg  m_hold_q;
+    wire sel_sp = sp_req_valid && ~m_hold_q;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            m_hold_q <= 1'b0;
+        end else begin
+            m_hold_q <= m_req_valid && ~sel_sp && ~cache_bus_w.req_ready;
+        end
+    end
     assign cache_bus_w.req_valid        = sp_req_valid || m_req_valid;
-    assign cache_bus_w.req_data.rw      = sp_req_valid && sp_req_rw;
-    assign cache_bus_w.req_data.addr    = sp_req_valid ? sp_req_baddr[AW-1 -: RTU_LINE_ADDRW]
-                                                       : m_req_addr[AW-1 -: RTU_LINE_ADDRW];
+    assign cache_bus_w.req_data.rw      = sel_sp && sp_req_rw;
+    assign cache_bus_w.req_data.addr    = sel_sp ? sp_req_baddr[AW-1 -: RTU_LINE_ADDRW]
+                                                 : m_req_addr[AW-1 -: RTU_LINE_ADDRW];
     assign cache_bus_w.req_data.data    = {(RTU_LINE_SIZE / PART_BYTES){sp_req_part_data}};
-    assign cache_bus_w.req_data.byteen  = sp_req_valid ? sp_req_byteen : {RTU_LINE_SIZE{1'b1}};
+    assign cache_bus_w.req_data.byteen  = sel_sp ? sp_req_byteen : {RTU_LINE_SIZE{1'b1}};
     assign cache_bus_w.req_data.tag.uuid  = '0;
     assign cache_bus_w.req_data.tag.value = CACHE_TAG_VALUE_W'(
-        sp_req_valid ? {1'b1, CTAG_VW'((32'(sp_req_row) << PART_TW) | 32'(sp_req_part))}
-                     : {1'b0, CTAG_VW'(m_req_tag)});
+        sel_sp ? {1'b1, CTAG_VW'((32'(sp_req_row) << PART_TW) | 32'(sp_req_part))}
+               : {1'b0, CTAG_VW'(m_req_tag)});
     assign cache_bus_w.req_data.attr    = '0;
-    assign m_req_ready  = cache_bus_w.req_ready && ~sp_req_valid;
-    assign sp_req_ready = cache_bus_w.req_ready;
+    assign m_req_ready  = cache_bus_w.req_ready && ~sel_sp;
+    assign sp_req_ready = cache_bus_w.req_ready && sel_sp;
 
     wire [CTAG_W-1:0] rsp_tag = CTAG_W'(cache_bus_w.rsp_data.tag.value);
     wire rsp_is_sp = rsp_tag[CTAG_W-1];

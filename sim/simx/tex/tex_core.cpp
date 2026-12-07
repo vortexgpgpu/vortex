@@ -302,6 +302,8 @@ public:
     d_slot_ = -1;
     d_refilled_ = false;
     fill_port_cycle_ = ~uint64_t(0);
+    fill_wants_ = false;
+    tmem_hold_ = false;
   }
 
   int dcr_write(uint32_t addr, uint32_t value) {
@@ -606,8 +608,10 @@ private:
 
   // The fill's word reads: one a cycle, on the request port of the word's
   // tcache bank, ahead of the memory scheduler's word walk (issue_tick), which
-  // loses that port for the cycle.
+  // loses that port for the cycle -- except over a texel word the port has
+  // shown and not sent (tmem_hold_): that one keeps the port until it leaves.
   void desc_issue_tick() {
+    fill_wants_ = false;
     if (!kDescMode) {
       return;
     }
@@ -628,6 +632,10 @@ private:
     }
 #endif
     if (f.issued >= f.words) {
+      return;
+    }
+    fill_wants_ = true;
+    if (tmem_hold_) {
       return;
     }
     const uint64_t addr = desc_.word_addr(f.issued) & kTcacheLineMask;
@@ -860,6 +868,10 @@ private:
   // while that port is busy or already took a word this cycle. Then the next
   // pass starts.
   void issue_tick() {
+    // a texel word stalled on a full port while no fill word took it holds
+    // the port for the next cycle (see desc_issue_tick)
+    const bool held = tmem_hold_;
+    tmem_hold_ = false;
     if (issue_cur_ < 0) {
       while (!issue_q_.empty() && issue_cur_ < 0) {
         const uint32_t i = issue_q_.front();
@@ -906,6 +918,9 @@ private:
       const uint32_t port = (uint32_t)((cl / kTcacheLineSize) % kTcacheNumReqs);
       auto &req_ch = simobject_->tcache_req_out.at(port);
       if (req_ch.full() || ((used >> port) & 1u)) {
+        if (kDescMode && req_ch.full() && (held || !fill_wants_)) {
+          tmem_hold_ = true;
+        }
         done = false;
         continue;
       }
@@ -1405,6 +1420,8 @@ private:
   int32_t d_slot_ = -1;
   bool d_refilled_ = false;                 // the head's compare after its fill
   uint64_t fill_port_cycle_ = ~uint64_t(0); // a fill took a port
+  bool fill_wants_ = false;                 // a fill word wanted the port this cycle
+  bool tmem_hold_ = false;                  // a texel word was shown and stalled
   uint32_t fill_port_ = 0;
   TexCore*                                  simobject_;
   TexDCRS                         sampler_dcrs_;

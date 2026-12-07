@@ -36,6 +36,7 @@ void MemoryEngine::reset() {
   spill_left_.clear();
   next_tag_ = 0;
   rr_ctx_   = 0;
+  fetch_hold_ = false;
 }
 
 void MemoryEngine::issue_memory() {
@@ -43,10 +44,21 @@ void MemoryEngine::issue_memory() {
   const uint32_t nctx = uint32_t(contexts_.size());
   bool issued_this_tick = false;
 
+  // Spill traffic goes first, except over a walk fetch the port has shown and
+  // not sent: that one keeps the port until it leaves.
+  const bool held = fetch_hold_;
+  fetch_hold_ = false;
   for (auto& port : dcache_req_) {
-    if (port.full()) continue;
+    if (port.full()) {
+      bool fetch_wants = false;
+      for (const auto &c : contexts_) {
+        fetch_wants = fetch_wants || (c.state == CtxState::REQ);
+      }
+      fetch_hold_ = fetch_wants && (held || spill_q_.empty());
+      continue;
+    }
 
-    if (!spill_q_.empty()) {
+    if (!spill_q_.empty() && !held) {
       const SpillOp op = spill_q_.front();
       spill_q_.erase(spill_q_.begin());
       MemReq m;

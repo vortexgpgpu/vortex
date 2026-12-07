@@ -371,7 +371,17 @@ module VX_raster_geom import VX_gpu_pkg::*; #(
 `endif
 
     // ── the memory port: a load first ─────────────────────────────────
-    wire sel_ld = f_rd_valid;
+    // A store the port has shown and not yet sent stays selected until it
+    // fires, so a load arriving meanwhile cannot replace it under valid.
+    reg st_hold_q;
+    wire sel_ld = f_rd_valid && ~st_hold_q;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            st_hold_q <= 1'b0;
+        end else begin
+            st_hold_q <= st_valid && ~sel_ld && ~mem_req_ready;
+        end
+    end
     assign mem_req_valid  = f_rd_valid || st_valid;
     assign mem_req_rw     = ~sel_ld;
     assign mem_req_addr   = sel_ld ? f_rd_addr : st_addr;
@@ -379,7 +389,7 @@ module VX_raster_geom import VX_gpu_pkg::*; #(
     assign mem_req_byteen = sel_ld ? '1 : st_byteen;
     assign mem_req_wrsp   = ~sel_ld;
     assign mem_req_tag    = sel_ld ? TAG_WIDTH'(0) : {1'b1, st_tag};
-    assign f_rd_ready     = mem_req_ready;
+    assign f_rd_ready     = mem_req_ready && sel_ld;
     assign st_ready       = mem_req_ready && ~sel_ld;
 
     wire rsp_st = mem_rsp_tag[TAG_WIDTH-1];

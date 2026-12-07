@@ -95,6 +95,7 @@ private:
   std::unordered_map<uint32_t, uint32_t> spill_left_; // owner -> rows outstanding
   uint32_t next_tag_ = 0;
   uint32_t rr_ctx_   = 0;   // SELECT rotation
+  bool fetch_hold_ = false; // a walk fetch was shown and stalled
 };
 
 }}  // namespace vortex::rtu

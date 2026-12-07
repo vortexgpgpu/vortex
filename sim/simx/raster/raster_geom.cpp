@@ -173,6 +173,7 @@ public:
     load_tags_.clear();
     store_q_.clear();
     store_tags_.clear();
+    st_hold_ = false;
     wbuf_.clear();
     wpend_.clear();
     ack_front_ = 0;
@@ -624,25 +625,30 @@ private:
   }
 
   // One line request per port per cycle; on the shared port a load goes first
-  // (setup waits on it, a store only delays a release).
+  // (setup waits on it, a store only delays a release), except over a store
+  // the port has shown and not sent: that one keeps the port until it leaves.
   void issue_memory() {
     auto &ch = req_out_.at(0);
-    if (!ch.full()) {
-      if (!load_q_.empty()) {
-        MemReq req;
-        req.op = MemOp::LD;
-        req.addr = load_q_.front();
-        req.tag = next_load_tag_;
-        req.hart_id = 0;
-        req.uuid = 0;
-        load_tags_[next_load_tag_] = load_q_.front();
-        next_load_tag_ = (next_load_tag_ + 1) & kTagMask;
-        load_q_.pop_front();
-        ch.send(req);
-        ++perf_.mem_reads;
-      } else if (!store_q_.empty()) {
-        this->send_store(0);
-      }
+    if (ch.full()) {
+      st_hold_ = st_hold_ || (load_q_.empty() && !store_q_.empty());
+      return;
+    }
+    const bool hold = st_hold_;
+    st_hold_ = false;
+    if (!load_q_.empty() && !hold) {
+      MemReq req;
+      req.op = MemOp::LD;
+      req.addr = load_q_.front();
+      req.tag = next_load_tag_;
+      req.hart_id = 0;
+      req.uuid = 0;
+      load_tags_[next_load_tag_] = load_q_.front();
+      next_load_tag_ = (next_load_tag_ + 1) & kTagMask;
+      load_q_.pop_front();
+      ch.send(req);
+      ++perf_.mem_reads;
+    } else if (!store_q_.empty()) {
+      this->send_store(0);
     }
   }
 
@@ -1071,6 +1077,7 @@ private:
   uint32_t next_load_tag_ = 0;
   std::deque<Store> wbuf_;    // the record being written, line by line
   std::deque<Store> store_q_; // at most kStoreQueue line writes
+  bool st_hold_ = false;      // the head store was shown and stalled
   std::unordered_map<uint32_t, int64_t> store_tags_;
   uint32_t next_store_tag_ = 0;
   std::vector<uint32_t> wpend_; // stores outstanding, per record

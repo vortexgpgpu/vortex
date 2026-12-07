@@ -620,18 +620,29 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     );
 
     // request: the fill word first (a registered output, so VX_tex_mem's
-    // ready is one AND on an early signal)
+    // ready is one AND on an early signal). A texel request the port has
+    // shown and not yet sent stays selected until it fires, so a fill word
+    // arriving meanwhile cannot replace it under valid.
+    reg tmem_hold_q;
+    wire sel_fill = fill_req_valid && ~tmem_hold_q;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            tmem_hold_q <= 1'b0;
+        end else begin
+            tmem_hold_q <= tmem_bus_if[0].req_valid && ~sel_fill && ~cache_bus_if[0].req_ready;
+        end
+    end
     assign cache_bus_if[0].req_valid        = fill_req_valid || tmem_bus_if[0].req_valid;
-    assign cache_bus_if[0].req_data.rw     = ~fill_req_valid && tmem_bus_if[0].req_data.rw;
-    assign cache_bus_if[0].req_data.addr   = fill_req_valid ? fill_req_addr : tmem_bus_if[0].req_data.addr;
+    assign cache_bus_if[0].req_data.rw     = ~sel_fill && tmem_bus_if[0].req_data.rw;
+    assign cache_bus_if[0].req_data.addr   = sel_fill ? fill_req_addr : tmem_bus_if[0].req_data.addr;
     assign cache_bus_if[0].req_data.data   = tmem_bus_if[0].req_data.data;
-    assign cache_bus_if[0].req_data.byteen = fill_req_valid ? '1 : tmem_bus_if[0].req_data.byteen;
-    assign cache_bus_if[0].req_data.attr   = fill_req_valid ? '0 : tmem_bus_if[0].req_data.attr;
-    assign cache_bus_if[0].req_data.tag.uuid  = fill_req_valid ? '0 : tmem_bus_if[0].req_data.tag.uuid;
-    assign cache_bus_if[0].req_data.tag.value = fill_req_valid ? {1'b1, TEX_MEM_ID_BITS'(fill_req_k)}
-                                                               : {1'b0, tmem_bus_if[0].req_data.tag.value};
-    assign tmem_bus_if[0].req_ready = cache_bus_if[0].req_ready && ~fill_req_valid;
-    assign fill_req_ready = cache_bus_if[0].req_ready;
+    assign cache_bus_if[0].req_data.byteen = sel_fill ? '1 : tmem_bus_if[0].req_data.byteen;
+    assign cache_bus_if[0].req_data.attr   = sel_fill ? '0 : tmem_bus_if[0].req_data.attr;
+    assign cache_bus_if[0].req_data.tag.uuid  = sel_fill ? '0 : tmem_bus_if[0].req_data.tag.uuid;
+    assign cache_bus_if[0].req_data.tag.value = sel_fill ? {1'b1, TEX_MEM_ID_BITS'(fill_req_k)}
+                                                         : {1'b0, tmem_bus_if[0].req_data.tag.value};
+    assign tmem_bus_if[0].req_ready = cache_bus_if[0].req_ready && ~sel_fill;
+    assign fill_req_ready = cache_bus_if[0].req_ready && sel_fill;
 
     // response: a fill word to the D stage's aligner (always ready)
     wire rsp_fill = cache_bus_if[0].rsp_data.tag.value[TCACHE_TAG_ID_BITS-1];
