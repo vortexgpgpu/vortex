@@ -1,6 +1,7 @@
 // Bit-exact results and fflags of sign-injection, min/max and compare on NaN
-// operands, checked against values taken from the RISC-V F/D specification
-// (not softfloat, which the simulators share).
+// operands, and of conversions at their saturation bounds, checked against
+// values taken from the RISC-V F/D specification (not softfloat, which the
+// simulators share).
 #include <vortex2.h>
 #include "common.h"
 #include <cstdint>
@@ -29,7 +30,8 @@ constexpr uint64_t S_ONE = 0x3f800000, S_NONE = 0xbf800000, S_TWO = 0x40000000;
 constexpr uint64_t D_QNAN = 0x7ff8000000000000, D_SNAN = 0x7ff4000000000000, D_NSNAN = 0xfff4000000000000;
 constexpr uint64_t D_ONE = 0x3ff0000000000000, D_NONE = 0xbff0000000000000, D_TWO = 0x4000000000000000;
 
-const char* op_names[] = {"fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax", "feq", "flt", "fle", "overlap_fma", "frm_war"};
+const char* op_names[] = {"fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax", "feq", "flt", "fle", "overlap_fma", "frm_war",
+                          "fcvt_wu"};
 
 struct Case {
   uint32_t op;
@@ -37,6 +39,7 @@ struct Case {
   uint64_t result;
   uint32_t fflags;
   uint32_t raw = 0;
+  uint32_t rm = 0;
 };
 
 // One table per precision: sign injection never raises flags; fmin/fmax
@@ -88,6 +91,22 @@ std::vector<Case> raw_cases() {
   };
 }
 
+constexpr uint32_t RNE = 0;
+
+// FCVT.WU: a positive input at or above 2^32 saturates to 2^32-1 and raises NV.
+// The result is a W value, so RV64 sign-extends it, the saturated one included,
+// as it does an in-range result with bit 31 set.
+std::vector<Case> fcvt_wu_cases(uint32_t xlen, uint32_t d) {
+  const uint64_t ones  = (xlen == 64) ? 0xffffffffffffffffull : 0xffffffffull;
+  const uint64_t two31 = (xlen == 64) ? 0xffffffff80000000ull : 0x80000000ull;
+  const uint64_t a_two32 = d ? 0x41f0000000000000ull : 0x4f800000ull;
+  const uint64_t a_two31 = d ? 0x41e0000000000000ull : 0x4f000000ull;
+  return {
+    {FF_OP_FCVT_WU + d, a_two32, 0, ones,  NV, 0, RNE},
+    {FF_OP_FCVT_WU + d, a_two31, 0, two31, 0,  0, RNE},
+  };
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -112,7 +131,11 @@ int main(int argc, char** argv) {
   tests.push_back({FF_OP_OVERLAP_FMA, 0, 0, 0x150109, 0x09});
   // RNE rounds 1.0 + 1.5*2^-24 up to 1.0+ulp; the younger csrw frm (RTZ) would round it down.
   tests.push_back({FF_OP_FRM_WAR, 0, 0, 0x3f800001, 0x01});
+  auto ct = fcvt_wu_cases(xlen, 0);
+  tests.insert(tests.end(), ct.begin(), ct.end());
   if (xlen == 64) {
+    auto cd = fcvt_wu_cases(xlen, FF_NUM_OPS);
+    tests.insert(tests.end(), cd.begin(), cd.end());
     auto dt = cases(D_QNAN, D_SNAN, D_NSNAN, D_ONE, D_NONE, D_TWO, FF_NUM_OPS);
     tests.insert(tests.end(), dt.begin(), dt.end());
     auto rt = raw_cases();
@@ -122,7 +145,7 @@ int main(int argc, char** argv) {
 
   std::vector<ff_case_t> in(count);
   for (uint32_t i = 0; i < count; ++i) {
-    in[i] = {tests[i].op, tests[i].raw, tests[i].a, tests[i].b};
+    in[i] = {tests[i].op, tests[i].raw, tests[i].a, tests[i].b, tests[i].rm, 0};
   }
   std::vector<ff_out_t> out(count);
 

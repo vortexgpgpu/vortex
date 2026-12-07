@@ -152,6 +152,13 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     (void)q0; (void)q1; (void)q2; (void)q3; (void)q4; (void)q5;
     res = (uint32_t)bits;
   } break;
+  case FF_OP_FCVT_WU: {
+    // The integer result is XLEN wide: on RV64 a W result is sign-extended.
+    long r;
+    __asm__ volatile("csrw frm, %2\n\tfcvt.wu.s %0, %1, dyn\n\tcsrwi frm, 0"
+                     : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
+    res = (unsigned long)r;
+  } break;
 #if __riscv_xlen == 64
   default: {
     double da = mv_d_x(src[i].a);
@@ -166,6 +173,12 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     case FF_OP_FEQ:    FCMP("feq.d", cmp, da, db);    res = cmp; break;
     case FF_OP_FLT:    FCMP("flt.d", cmp, da, db);    res = cmp; break;
     case FF_OP_FLE:    FCMP("fle.d", cmp, da, db);    res = cmp; break;
+    case FF_OP_FCVT_WU: {
+      long r;
+      __asm__ volatile("csrw frm, %2\n\tfcvt.wu.d %0, %1, dyn\n\tcsrwi frm, 0"
+                       : "=r"(r) : "f"(da), "r"((long)src[i].rm));
+      res = (unsigned long)r;
+    } break;
     default: break;
     }
   } break;

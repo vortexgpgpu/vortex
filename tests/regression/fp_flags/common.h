@@ -3,7 +3,8 @@
 
 #include <stdint.h>
 
-// Sign-injection, min/max and compare ops, single then double precision.
+// Sign-injection, min/max, compare and conversion ops, single then double
+// precision.
 enum {
   FF_OP_FSGNJ = 0,
   FF_OP_FSGNJN,
@@ -15,6 +16,7 @@ enum {
   FF_OP_FLE,
   FF_OP_OVERLAP_FMA,
   FF_OP_FRM_WAR,
+  FF_OP_FCVT_WU,
   FF_NUM_OPS,
 };
 
@@ -23,11 +25,14 @@ enum {
 // raw: 64-bit FP registers only; a single-precision op reads its operands as
 // the raw 64-bit register values, which may be improperly NaN-boxed, and the
 // result is checked in full, boxing included.
+// rm: the rounding mode a conversion runs with (written to frm, op uses dyn).
 typedef struct {
   uint32_t op;
   uint32_t raw;
   uint64_t a;
   uint64_t b;
+  uint32_t rm;
+  uint32_t pad;
 } ff_case_t;
 
 typedef struct {
