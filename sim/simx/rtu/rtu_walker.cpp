@@ -96,6 +96,20 @@ bool fetch_record(SceneView &sv, uint32_t off, uint32_t len, uint32_t visit = 0)
   return true;
 }
 
+// A record the fetch buffer takes in one line: its first fetched pass hands
+// straight on to the pass that reads it.
+bool one_line(const SceneView &sv, uint32_t off, uint32_t len) {
+  const uint64_t rec = sv.base_line + sv.byte_off + off;
+  return (rec & kRtuLineMask) == ((rec + len - 1) & kRtuLineMask);
+}
+
+// The pass that decides a hit or a candidate queues its rows for the commit
+// engine.
+void queue_commit(PerfStats &perf, uint32_t rows) {
+  perf.walk_commit_rows += rows;
+  perf.walk_commit_at = perf.walk_passes;
+}
+
 // What the walker decodes of a node it visits: an internal node through its
 // last quantized corner, a leaf through its header and first triangle record.
 #if VX_CFG_RTU_BVH_WIDTH == 6
@@ -326,6 +340,7 @@ void walk_bvh4_subtree(SceneView& sv,
       float t_hit = 0.f, u = 0.f, v = 0.f;
       bool back_facing = false;
       ++perf.bvh_tri_tests;
+      ++perf.walk_passes; // the result's pass
       // The interval shrinks to the committed hit: a hit is only reported
       // strictly nearer than it, so on equal t the first one found stays.
       if (!ray_triangle(ro, rd, &tri[0], &tri[3], &tri[6],
@@ -342,6 +357,7 @@ void walk_bvh4_subtree(SceneView& sv,
 
       if (cls.action == TriAction::Commit) {
         ctx.best_t = t_hit; ctx.best_u = u; ctx.best_v = v;
+        queue_commit(perf, kRtuCommitHitRows);
         ctx.best_prim = leaf_prim_base + i;
         ctx.best_instance = instance_id;
         ctx.best_custom = custom_id;
@@ -360,6 +376,7 @@ void walk_bvh4_subtree(SceneView& sv,
       } else {  // TriAction::Yield
         uint64_t key = cand_key(instance_id, tris_off + i * kVxBvhTriStride);
         if (cand_takes(ctx, t_hit, key)) {
+          queue_commit(perf, kRtuCommitCandRows + (root_lvl != 0 ? kRtuCommitObjRows : 0));
           ctx.yield_pending = true;
           ctx.yield_key = key;
           ctx.yield_t = t_hit; ctx.yield_u = u; ctx.yield_v = v;
@@ -405,6 +422,8 @@ void walk_bvh4_subtree(SceneView& sv,
       float rel_mn[3], rel_mx[3], t_near = 0.f;
       box_rel(kRawBase, rec->aabb_min, rec->aabb_max, ro, rel_mn, rel_mx);
       ++perf.bvh_box_tests;
+      ++perf.walk_box_parks;
+      ++perf.walk_passes; // the result's pass
       if (!ray_box(rel_mn, rel_mx, inv, ctx.tmin, ctx.best_t, t_near)) {
         continue;
       }
@@ -413,6 +432,7 @@ void walk_bvh4_subtree(SceneView& sv,
       uint64_t key = cand_key(instance_id,
                               aabbs_off + i * uint32_t(sizeof(VxBvhProcAabb)));
       if (cand_takes(ctx, t_near, key, true)) {
+        queue_commit(perf, kRtuCommitCandRows + (root_lvl != 0 ? kRtuCommitObjRows : 0));
         ctx.yield_pending = true;
         ctx.yield_key = key;
         ctx.yield_t = t_near; ctx.yield_u = 0.f; ctx.yield_v = 0.f;
@@ -446,6 +466,9 @@ void walk_bvh4_subtree(SceneView& sv,
       read_scene_bytes(sv, insts_off + i * kVxBvhInstanceStride,
                        kVxBvhInstanceStride, inst_buf);
       if (sv.miss) return;
+      if (one_line(sv, insts_off + i * kVxBvhInstanceStride, kVxBvhInstanceStride)) {
+        ++perf.walk_passes;
+      }
       const VxBvhInstance* inst =
           reinterpret_cast<const VxBvhInstance*>(inst_buf);
       // Vulkan instanceCullMask: skip the instance entirely if its mask byte
@@ -453,6 +476,7 @@ void walk_bvh4_subtree(SceneView& sv,
       // the no-culling path.
       if ((inst->cull_mask & ctx.ray_cull_mask & 0xffu) == 0) {
         ss.follow = false;
+        ++perf.walk_passes; // on to the next instance
         continue;
       }
       // VkGeometryInstanceFlagBits packed into cull_mask bits 15..8.
@@ -461,6 +485,9 @@ void walk_bvh4_subtree(SceneView& sv,
       float obj_ro[3], obj_rd[3];
       world_to_object_ray(inst->xform, ro, rd, obj_ro, obj_rd);
       ++perf.bvh_instance_descents;
+      // the object ray's pass, one reciprocal issue per axis, the last
+      // reciprocal's pass
+      perf.walk_passes += 5;
       // The BLAS is a scene of its own: its offsets are taken from its address.
       // Its root sits at the instance level, ranked by the instance's index.
       const uint64_t blas = blas_address(*inst);
@@ -486,6 +513,7 @@ void walk_bvh4_subtree(SceneView& sv,
         return;
       }
       ss.follow = false;
+      ++perf.walk_passes; // on to the next instance
     }
   };
 
@@ -523,6 +551,8 @@ void walk_bvh4_subtree(SceneView& sv,
       return;
     }
 
+    // the pass that dispatches the fetched node or leaf
+    ++perf.walk_passes;
     if (kind == kVxBvhKindLeafTri) {
       ++perf.bvh_leaves_fetched;
       if (!(ctx.ray_flags & VX_RT_FLAG_SKIP_TRIANGLES)) {
@@ -597,12 +627,24 @@ void walk_bvh4_subtree(SceneView& sv,
       // are done.
       uint32_t dsc = 0;
       bool descend = (hit_count != 0);
+      // one pass per sibling pushed and one that descends, or one that finds no
+      // child left
+      uint32_t push_passes = 1;
       if (ss.follow) {
         dsc = (lvl + 1 == ss.trl_lvl) ? ss.trl_rank : ss.get_path(lvl + 1);
         if (hit_count <= dsc) {
           ss.follow = false;
           descend = false;
+          push_passes = 0;
         }
+      }
+      if (descend) {
+        push_passes = hit_count - dsc;
+      }
+      // a FEED per child, the pass the box collection wakes, the pushes
+      if (nv.n_children != 0) {
+        perf.walk_passes += nv.n_children + 1 + push_passes;
+        ++perf.walk_box_parks;
       }
       if (descend) {
         // Farther children first, so the last one dropped is the nearest.
@@ -626,6 +668,7 @@ void walk_bvh4_subtree(SceneView& sv,
     }
 
     if (ctx.terminated) return;
+    ++perf.walk_passes; // the pop
     if (ss.ovf) {
       ++perf.bvh_stack_restarts;
       ss.restart = true;
@@ -811,6 +854,9 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       }
       read_scene_bytes(sv, inst_off, sizeof(inst_buf), inst_buf);
       if (sv.miss) return {true, false};
+      if (one_line(sv, inst_off, sizeof(inst_buf))) {
+        ++perf.walk_passes;
+      }
       // Vulkan instanceCullMask gate — skip the entire instance (transform +
       // BLAS scan) before doing the affine ray transform when masks don't
       // overlap. Same semantics as the BVH LeafInst gate.
@@ -818,7 +864,10 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       std::memcpy(&inst_cull_mask,
                   inst_buf + kRtuInstanceCullMaskOff,
                   sizeof(uint32_t));
-      if ((inst_cull_mask & req.cull_mask[t] & 0xffu) == 0) continue;
+      if ((inst_cull_mask & req.cull_mask[t] & 0xffu) == 0) {
+        ++perf.walk_passes; // on to the next instance
+        continue;
+      }
       // VkGeometryInstanceFlagBits packed into cull_mask bits 15..8.
       cur_inst_flags =
           (inst_cull_mask >> kRtuInstanceFlagsShift) & kRtuInstanceFlagsMask;
@@ -834,6 +883,7 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       // the BLAS-reported hit_t is also the world hit_t.
       world_to_object_ray(xform, ro, rd, ray_o, ray_d);
       ++perf.bvh_instance_descents;
+      ++perf.walk_passes; // the object ray's pass
       uint8_t blas_hdr[4];
       if (!fetch_record(sv, blas_byte_off, sizeof(blas_hdr), inst_idx + 1)) {
         return {true, false};
@@ -853,7 +903,10 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
     //
     // SKIP_TRIANGLES bails the whole leaf-tri scan. (Flat-list scenes only have
     // tri leaves, so SKIP_AABBS is a no-op here.)
-    if (ctx.ray_flags & VX_RT_FLAG_SKIP_TRIANGLES) continue;
+    if ((ctx.ray_flags & VX_RT_FLAG_SKIP_TRIANGLES) || blas_tri_count == 0) {
+      ++perf.walk_passes; // on to the next instance
+      continue;
+    }
 
     for (uint32_t i = 0; i < blas_tri_count; ++i) {
       uint32_t tri_off = blas_tri_off + i * kPhase2TriStride;
@@ -870,6 +923,7 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       float t_hit = 0.f, u = 0.f, v = 0.f;
       bool back_facing = false;
       ++perf.bvh_tri_tests;
+      ++perf.walk_passes; // the result's pass
       if (!ray_triangle(ray_o, ray_d, &tri[0], &tri[3], &tri[6],
                         ctx.tmin, ctx.best_t,
                         t_hit, u, v, back_facing)) {
@@ -883,6 +937,7 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
 
       if (cls.action == TriAction::Commit) {
         ctx.best_t = t_hit; ctx.best_u = u; ctx.best_v = v;
+        queue_commit(perf, kRtuCommitHitRows);
         ctx.best_prim = i;
         ctx.best_instance = inst_idx;
         ctx.best_custom = cur_custom;
@@ -903,6 +958,8 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
       } else {  // TriAction::Yield
         uint64_t key = cand_key(inst_idx, blas_tri_off + i * kPhase2TriStride);
         if (cand_takes(ctx, t_hit, key)) {
+          // a flat scene's triangles all sit inside an instance
+          queue_commit(perf, kRtuCommitCandRows + kRtuCommitObjRows);
           ctx.yield_pending = true;
           ctx.yield_key = key;
           ctx.yield_t = t_hit; ctx.yield_u = u; ctx.yield_v = v;
@@ -916,6 +973,9 @@ WalkResult FlatWalker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
           vcopy3(ctx.yield_obj_d, ray_d);
         }
       }
+    }
+    if (!ctx.terminated) {
+      perf.walk_passes += 2; // the pop out of the BLAS, on to the next instance
     }
   }
 
