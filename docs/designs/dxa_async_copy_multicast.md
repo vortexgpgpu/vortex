@@ -99,7 +99,7 @@ queue out to `NUM_DXA_UNITS` workers.
 | [`VX_dxa_pkg.sv`](../../hw/rtl/dxa/VX_dxa_pkg.sv) | Types/params: `dxa_req_data_t`, `dxa_launch_t`, `dxa_desc_t`, `dxa_setup_params_t` (incl. `dest_kmajor`, `per_lane_stride_bytes`, `elem_bytes`). |
 | [`VX_dxa_core.sv`](../../hw/rtl/dxa/VX_dxa_core.sv) | Cluster engine top: `req_arb` (N:1) → `req_queue` (16) → desc-table read → `dispatch` (1:N) → workers → `gmem_arb` + `lmem_arb`. |
 | [`VX_dxa_unit.sv`](../../hw/rtl/dxa/VX_dxa_unit.sv) | Per-core SFU front end: decodes the 4-lane wgather, strips `VX_MEM_LMEM_BASE_ADDR`, builds `dxa_req_data_t`, frees the warp via SFU result. `expect_tx` is software (no HW txbar attach). |
-| [`VX_dxa_dispatch.sv`](../../hw/rtl/dxa/VX_dxa_dispatch.sv) | `VX_stream_dispatch` routing req+desc to the first idle worker. |
+| [`VX_dxa_dispatch.sv`](../../hw/rtl/dxa/VX_dxa_dispatch.sv) | `VX_stream_dispatch` routing req+desc to the first worker whose set-up stage is free; with `VX_CFG_DXA_IDLE_FIRST`, to one with no transfer running first. |
 | [`VX_dxa_desc_table.sv`](../../hw/rtl/dxa/VX_dxa_desc_table.sv) | DCR-written descriptor RAM, single read port. |
 | [`VX_dxa_worker.sv`](../../hw/rtl/dxa/VX_dxa_worker.sv) | Structural wiring of the active pipeline + watchdog. |
 | [`VX_dxa_setup.sv`](../../hw/rtl/dxa/VX_dxa_setup.sv) | Transfer-lifecycle FSM + decoupled setup engine (overlaps setup with prior drain); 3 DSP multipliers compute rolling-cursor deltas, OOB limits, K-major params. |
@@ -120,7 +120,10 @@ queue out to `NUM_DXA_UNITS` workers.
    warp. `expect_tx` is software (`vx_barrier.h`).
 3. **Cluster engine.** `VX_dxa_core`: `req_arb` (N cores:1) → `req_queue`
    (16) → desc-table read by `meta[desc_slot]` → `dispatch` to the first
-   idle worker.
+   worker whose set-up stage is free. With `VX_CFG_DXA_IDLE_FIRST=1` it
+   prefers a worker with no transfer running, so a stage's A and B copies
+   run on two workers side by side instead of one queuing its set-up behind
+   the other's transfer.
 4. **Setup.** `VX_dxa_setup` latches metadata, decodes rank/elem/LAYOUT,
    computes the initial GMEM base, row length, rolling-cursor deltas, OOB
    limits, and (LAYOUT=1, rank ≤ 2) `dest_kmajor` + `per_lane_stride_bytes`.

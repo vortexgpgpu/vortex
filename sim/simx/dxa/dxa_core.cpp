@@ -149,6 +149,7 @@ public:
     , workers_(VX_CFG_NUM_DXA_CORES)
     , cycle_(0)
   {
+    static_assert(VX_CFG_NUM_DXA_CORES <= 64, "one bit per worker in a 64-bit mask");
     for (uint32_t i = 0; i < VX_CFG_NUM_DXA_CORES; ++i)
       workers_[i].worker_id = i;
   }
@@ -243,16 +244,28 @@ public:
     }
 
     // 3) Start a set-up transfer on an idle worker; otherwise let the
-    //    worker's setup engine take the next request.
-    for (auto& w : workers_) {
+    //    worker's setup engine take the next request. With IDLE_FIRST, a
+    //    worker with no transfer running takes it ahead of one with a
+    //    transfer running.
+    uint64_t started = 0; // one bit per worker
+    for (uint32_t i = 0; i < workers_.size(); ++i) {
+      auto &w = workers_[i];
       if (w.staged && w.state == WState::IDLE && cycle_ >= w.staged_ready) {
         w.staged = false;
         start_worker(w, w.staged_req);
-      } else if (!w.staged && !queue_.empty()) {
-        w.staged_req   = queue_.front();
-        w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
-        w.staged       = true;
-        queue_.pop_front();
+        started |= (uint64_t(1) << i);
+      } else if (!VX_CFG_DXA_IDLE_FIRST && !w.staged && !queue_.empty()) {
+        this->stage(w);
+      }
+    }
+    if (VX_CFG_DXA_IDLE_FIRST) {
+      for (uint32_t pass = 0; pass < 2; ++pass) {
+        for (uint32_t i = 0; i < workers_.size() && !queue_.empty(); ++i) {
+          auto &w = workers_[i];
+          if (!((started >> i) & 1) && !w.staged && (pass != 0 || w.state == WState::IDLE)) {
+            this->stage(w);
+          }
+        }
       }
     }
 
@@ -350,6 +363,14 @@ private:
     uint32_t rank = (req.desc_slot < VX_DCR_DXA_DESC_COUNT)
                   ? desc_rank(descriptors_.at(req.desc_slot).meta) : 1;
     return 2 * std::max<uint32_t>(rank, 2) + 2;
+  }
+
+  // The worker's setup engine takes the queue head.
+  void stage(Worker &w) {
+    w.staged_req = queue_.front();
+    w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
+    w.staged = true;
+    queue_.pop_front();
   }
 
   // ── Pull from per-core dxa_req_in[] into queue_ (round-robin) ────────

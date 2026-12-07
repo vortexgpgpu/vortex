@@ -127,13 +127,16 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dispatch_in_if[0].desc_data = desc_read_data;
 
     VX_dxa_worker_req_if worker_req_if[`VX_CFG_NUM_DXA_CORES]();
+    wire [`VX_CFG_NUM_DXA_CORES-1:0] worker_active;
 
     VX_dxa_dispatch #(
         .NUM_INPUTS  (1),
-        .NUM_OUTPUTS (`VX_CFG_NUM_DXA_CORES)
+        .NUM_OUTPUTS (`VX_CFG_NUM_DXA_CORES),
+        .IDLE_FIRST  (`VX_CFG_DXA_IDLE_FIRST)
     ) issue_dispatch (
         .clk       (clk),
         .reset     (reset),
+        .out_active(worker_active),
         .req_in    (dispatch_in_if),
         .req_out   (worker_req_if)
     );
@@ -172,6 +175,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             .dxa_perf       (worker_dxa_perf[i]),
         `endif
             .req_if         (worker_req_if[i]),
+            .active         (worker_active[i]),
             .gmem_bus_if    (worker_gmem_bus_if[i]),
             .smem_bus_if    (worker_smem_bus_if[i])
         );

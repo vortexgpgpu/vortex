@@ -28,6 +28,8 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output dxa_perf_t dxa_perf,
 `endif
     VX_dxa_worker_req_if.slave req_if,
+    // a transfer is running
+    output wire active,
     VX_mem_bus_if.master gmem_bus_if,
     VX_mem_bus_if.master smem_bus_if
 );
@@ -54,6 +56,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // setup → downstream
     wire                        transfer_active;
+    assign active = transfer_active;
     wire                        pipeline_start;
     dxa_setup_params_t          setup_params;
     wire [NC_WIDTH-1:0]         active_core_id;

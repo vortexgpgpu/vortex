@@ -1041,6 +1041,17 @@ tests:
   args: -m 128 -n 128 -k 512
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DWGS=2 -DPERSIST=2 -DNOLOAD=1 -DWGMMA_NRC=16 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 16, warps: 16}
+# The FEDP2K streaming case with two DXA workers that take a copy idle first
+# (VX_CFG_DXA_IDLE_FIRST): a stage's A and B copies set up and run on the two
+# workers side by side, ahead of one staged behind a running transfer.
+- id: model_parity-wgmma-async-stream-fedp2k-idle-first
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: sgemm_tcu_wg_async
+  args: -m 128 -n 64 -k 256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1
+  shape: {threads: 32, warps: 8}
 # Async WGMMA with the 128-byte swizzle and the streaming tile buffers on the
 # 32-bit core the perf baselines measure: two CTAs of one warpgroup share the
 # turn gate, and each stage arrives through the DXA ring.

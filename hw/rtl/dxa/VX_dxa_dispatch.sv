@@ -13,15 +13,19 @@
 
 `include "VX_define.vh"
 
-// DXA dispatch: route request+descriptor to first idle worker.
+// DXA dispatch: route request+descriptor to the first worker whose set-up
+// stage is free; with IDLE_FIRST, to the first such worker with no transfer
+// running, if there is one.
 
 module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter NUM_INPUTS  = 1,
     parameter NUM_OUTPUTS = 1,
-    parameter BUFFERED    = 0
+    parameter BUFFERED    = 0,
+    parameter IDLE_FIRST  = 0
 ) (
     input wire clk,
     input wire reset,
+    input wire [NUM_OUTPUTS-1:0] out_active,
     VX_dxa_worker_req_if.slave  req_in  [NUM_INPUTS],
     VX_dxa_worker_req_if.master req_out [NUM_OUTPUTS]
 );
@@ -44,7 +48,20 @@ module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     for (genvar i = 0; i < NUM_OUTPUTS; ++i) begin : g_outputs
         assign req_out[i].valid = valid_out[i];
         assign {req_out[i].req_data, req_out[i].desc_data} = data_out[i];
-        assign ready_out[i] = req_out[i].ready;
+    end
+
+    if (IDLE_FIRST != 0) begin : g_idle_first
+        wire [NUM_OUTPUTS-1:0] ready_w, idle_w;
+        for (genvar i = 0; i < NUM_OUTPUTS; ++i) begin : g_ready
+            assign ready_w[i] = req_out[i].ready;
+        end
+        assign idle_w = ready_w & ~out_active;
+        assign ready_out = (| idle_w) ? idle_w : ready_w;
+    end else begin : g_first_ready
+        for (genvar i = 0; i < NUM_OUTPUTS; ++i) begin : g_ready
+            assign ready_out[i] = req_out[i].ready;
+        end
+        `UNUSED_VAR (out_active)
     end
 
     VX_stream_dispatch #(
