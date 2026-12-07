@@ -866,7 +866,7 @@ VX_RT_HIT_COMMITTED_CB             = 0x40000000
 VX_RT_HIT_BACK_FACING              = 0x80000000
 
 [rtu_cb_actions]
-# vx_rt_cb_ret action codes. TERMINATE accepts the candidate and ends the ray.
+# vx_rt_continue action codes. TERMINATE accepts the candidate and ends the ray.
 # DONE ends the ray without committing anything more: a closest-hit or miss
 # yield has finished shading, and an any-hit or intersection candidate is
 # dropped with traversal stopped (rayQueryTerminateEXT) -- ABORT names that use.

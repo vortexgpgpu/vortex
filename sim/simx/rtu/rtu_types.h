@@ -129,8 +129,8 @@ struct RtuReq {
   // Per-lane cb_ret action codes (CB_ACTION only). One of VX_RT_CB_*.
   std::array<uint32_t, VX_CFG_NUM_THREADS> cb_action  = {};
 
-  // CB_ACTION only: the IS-computed hit distance, read back from the
-  // kernel's VX_RT_HIT_T slot at vx_rt_cb_ret time. On ACCEPT of a
+  // CB_ACTION only: the IS-computed hit distance, the t operand of the
+  // shader's vx_rt_continue verdict. On ACCEPT of a
   // procedural (IS) candidate the RtuCore commits this t instead of the
   // pre-IS AABB-entry candidate t.
   std::array<float,    VX_CFG_NUM_THREADS> cb_hit_t   = {};

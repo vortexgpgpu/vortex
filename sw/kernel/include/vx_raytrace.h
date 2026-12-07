@@ -61,17 +61,10 @@ uintptr_t vx_rt_get_payload(uint32_t tok) {
   return ptr;
 }
 
-// Mark a function as the RTU callback dispatcher. The compiler should emit it
-// as a normal extern-"C" function; the dispatcher is responsible for exiting
-// via `mret` (e.g. by tail-calling a small `mret` stub or finishing with
-// `vx_rt_cb_ret` + an inline `mret` asm). A no-op attribute today; a future
-// Mesa codegen pass can lower it into a real attribute (preserve `mret`
-// epilogue, no caller-save spill).
+// Mark a function as an RTU callback dispatcher. No hardware dispatches to one:
+// candidates return to the issuing warp through the vx_rt_continue proceed
+// loop. A no-op attribute, kept so existing sources still compile.
 #define VX_RT_CALLBACK_ENTRY __attribute__((used))
-
-// `vx_mret()` (in vx_intrinsics.h) is the trap-return primitive an RTU
-// callback dispatcher uses at its bottom to resume the post-vx_rt_wait PC
-// and restore the pre-yield tmask.
 
 // ===========================================================================
 // Warp-scoped single-issue trace: the per-slot marshalling collapses to one

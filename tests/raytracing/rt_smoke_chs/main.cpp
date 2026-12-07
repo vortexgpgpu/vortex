@@ -18,8 +18,9 @@
 // publishes a per-ray payload buffer pointer through
 // VX_RT_PAYLOAD_PTR_LO/HI. RtuCore commits the hit, then queues a
 // CHS yield through the existing reformation/CB_YIELD path. The
-// dispatcher reads hit_t + payload pointer, writes MAGIC ^ hit_t_bits
-// to the payload, and exits via vx_rt_cb_ret(VX_RT_CB_DONE) + mret.
+// kernel's proceed loop reads hit_t + payload pointer, writes
+// MAGIC ^ hit_t_bits to the payload, and resumes with
+// vx_rt_continue(VX_RT_CB_DONE).
 // Oracle: status=HIT, payload[0] = MAGIC ^ bits(5.0f).
 // On a 64-bit device the scene and the payload sit above 4 GiB, so the trace
 // and the payload read-back must carry full-width pointers.
