@@ -2684,11 +2684,11 @@ public:
       , merge_group_(merge_group)
       , merge_line_(merge_line)
       , skid_(skid)
-      // With more than two ports a request stage sits ahead of the bank
+      // With more than four ports a request stage sits ahead of the bank
       // arbiters: the flush hold, read merging and the non-cacheable split act on
       // the port heads, the arbiters on the stage. A cache without port stages
       // leaves it out.
-      , stage_(this, (port_stages && num_inputs > 2) ? num_inputs : 0, 2) {
+      , stage_(this, (port_stages && num_inputs > 4) ? num_inputs : 0, 2) {
     for (auto &stage : stage_) {
       stage.set_registered_ready(true);
     }
@@ -3418,9 +3418,9 @@ public:
       , last_grant_(num_outputs * slices_, num_banks - 1)
       , join_rr_(num_outputs, slices_ - 1)
       , tree_stage_(this, (slices_ > 1) ? num_outputs * slices_ : 0, 2)
-      // Over more than two ports a response stage with a registered ready sits
+      // Over more than four ports a response stage with a registered ready sits
       // between each bank and the merged response arbiters.
-      , stage_(this, (port_stages && num_outputs > 2) ? num_banks : 0, 2) {
+      , stage_(this, (port_stages && num_outputs > 4) ? num_banks : 0, 2) {
     VX_ASSERT(num_outputs <= 64 && merge_group < 64, "the read-merge response network takes at most 64 ports");
     VX_ASSERT(arb_tree_levels(num_banks).size() <= 1, "the read-merge response network takes one tree level");
     // A bank's response queue and each tree slice are skid buffers: a slot

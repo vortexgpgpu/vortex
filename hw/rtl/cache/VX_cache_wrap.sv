@@ -68,7 +68,7 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     parameter SET_HASH              = 0,      // Hashed set index (cache_set_hash).
     parameter READ_MERGE            = 0,      // Merge same-word reads within groups of this many adjacent ports (0: off).
     parameter READ_MERGE_LINE       = 0,      // Merge any reads of the same line instead, each port keeping its own tag and word.
-    parameter PORT_STAGES           = 1,      // Over more than two ports, a request stage (and, with read merging, a response stage) at the ports.
+    parameter PORT_STAGES           = 1,      // Over more than four ports, a request stage (and, with read merging, a response stage) at the ports.
 
     parameter AMO_ENABLE            = 0,      // Enable atomic operations in cache banks.
 
