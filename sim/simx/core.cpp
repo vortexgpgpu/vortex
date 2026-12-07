@@ -937,24 +937,36 @@ public:
   void issue() {
     // dispatch operands
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
-      auto& operand = operand_ports_.at(iw);
-      if (operand->empty())
-        continue;
-      auto trace = operand->peek();
-      // The collector's output register adds a cycle before the slot queue.
-      if (dispatch_out_.at((int)trace->fu_type)->at(iw).try_send(trace, 2)) {
-        operand->pop();
-      } else {
-        switch (trace->fu_type) {
-        case FUType::ALU: ++perf_stats_.alu_stalls; break;
-        case FUType::FPU: ++perf_stats_.fpu_stalls; break;
-        case FUType::LSU: ++perf_stats_.lsu_stalls; break;
-        case FUType::SFU: ++perf_stats_.sfu_stalls; break;
-      #ifdef VX_CFG_EXT_TCU_ENABLE
-        case FUType::TCU: ++perf_stats_.tcu_stalls; break;
-      #endif
-        default: assert(false);
+      // The slice has one collector output register: an op waiting there for
+      // its unit's full queue holds the slice's ops for every other unit too.
+      auto stalled = FUType::Count;
+      for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
+        if (dispatch_out_.at(fu)->at(iw).full()) {
+          stalled = (FUType)fu;
+          break;
         }
+      }
+      auto& operand = operand_ports_.at(iw);
+      if (stalled == FUType::Count) {
+        if (operand->empty())
+          continue;
+        auto trace = operand->peek();
+        // The collector's output register adds a cycle before the slot queue.
+        if (dispatch_out_.at((int)trace->fu_type)->at(iw).try_send(trace, 2)) {
+          operand->pop();
+          continue;
+        }
+        stalled = trace->fu_type;
+      }
+      switch (stalled) {
+      case FUType::ALU: ++perf_stats_.alu_stalls; break;
+      case FUType::FPU: ++perf_stats_.fpu_stalls; break;
+      case FUType::LSU: ++perf_stats_.lsu_stalls; break;
+      case FUType::SFU: ++perf_stats_.sfu_stalls; break;
+    #ifdef VX_CFG_EXT_TCU_ENABLE
+      case FUType::TCU: ++perf_stats_.tcu_stalls; break;
+    #endif
+      default: assert(false);
       }
     }
 
@@ -1033,8 +1045,11 @@ public:
           auto fu = (int)uop_trace->fu_type;
           // FU dispatch queue near full: the warp does not request. Credits also
           // count ops still in operand collection. The flag reaches issue through
-          // two registers, so a warp sees the count as of two cycles back.
-          if (fu_full_seen_.at(iw).test(fu)) {
+          // two registers, so a warp sees the count as of two cycles back; an
+          // exact unit's full flag, through one.
+          bool fu_full = dispatch_exact((FUType)fu) ? fu_full_.at(iw).test(fu)
+                                                    : fu_full_seen_.at(iw).test(fu);
+          if (fu_full) {
             continue;
           }
           ready_set.set(w); // mark instruction as ready
@@ -1146,11 +1161,26 @@ public:
     --ibuf_queued_.at(wid);
   }
 
+  // The ALU and the FPU may hold more credits than queue entries, to cover the
+  // operand read; every other unit holds one per entry.
+  static uint32_t dispatch_credits(FUType fu) {
+    static_assert(VX_CFG_DISPATCH_CREDITS >= 2, "dispatch credits must be at least 2");
+    bool more = (fu == FUType::ALU) || (fu == FUType::FPU);
+    return more ? VX_CFG_DISPATCH_CREDITS : VX_CFG_DISPATCH_QUEUE_SIZE;
+  }
+
+  // With extra credits on, the LSU stops at its exact count, as the RTL does.
+  static bool dispatch_exact(FUType fu) {
+    return (VX_CFG_DISPATCH_CREDITS > VX_CFG_DISPATCH_QUEUE_SIZE) && (fu == FUType::LSU);
+  }
+
   void update_queue_full() {
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       fu_full_seen_.at(iw) = fu_full_.at(iw);
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
-        bool full = (fu_credits_.at(iw).at(fu) >= VX_CFG_DISPATCH_QUEUE_SIZE - 1);
+        uint32_t credits = dispatch_credits((FUType)fu);
+        uint32_t limit = dispatch_exact((FUType)fu) ? credits : (credits - 1);
+        bool full = (fu_credits_.at(iw).at(fu) >= limit);
         if (full) {
           fu_full_.at(iw).set(fu);
         } else {
