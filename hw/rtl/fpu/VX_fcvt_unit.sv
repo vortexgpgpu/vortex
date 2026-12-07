@@ -683,7 +683,8 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
                 res_val_32 = '0;
             end else if (f2i_u32_pos_ovf) begin
                 final_fflags_s5.NV = 1'b1;
-                res_val_64 = {32'h00000000, 32'hFFFFFFFF};
+                // A W result is sign-extended to XLEN, the unsigned one too.
+                res_val_64 = {{32{1'b1}}, 32'hFFFFFFFF};
                 res_val_32 = 32'hFFFFFFFF;
             end else if (f2i_u64_pos_ovf) begin
                 final_fflags_s5.NV = 1'b1;
