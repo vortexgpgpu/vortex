@@ -327,7 +327,7 @@ namespace {
   constexpr Word TRAP_CAUSE_BREAKPOINT       = 3;
   constexpr Word TRAP_CAUSE_LOAD_MISALIGNED  = 4;
   constexpr Word TRAP_CAUSE_AMO_MISALIGNED   = 6;
-  constexpr Word TRAP_CAUSE_AMO_ACCESS       = 7;
+  constexpr Word TRAP_CAUSE_AMO_ACCESS = 7;
   constexpr Word TRAP_CAUSE_ECALL_MMODE      = 11;
 }
 

@@ -662,14 +662,14 @@ void LsuUnit::check_amo(uint32_t b, instr_trace_t* trace) {
 		from = 0;
 	} else {
 		for (uint32_t t = 0; t < num_threads; ++t) {
-			if (trace->tmask.test(t) && ((rs1_data[t].u % size) != 0 || StackInterleave::splits(rs1_data[t].u, size))) {
-				from = t - (t % VX_CFG_NUM_LSU_LANES);
-				break;
-			}
-		}
-	}
-	bool faulted = (from < num_threads);
-	state.amo_fault_open = faulted && !trace->eop;
+      if (trace->tmask.test(t) && ((rs1_data[t].u % size) != 0 || StackInterleave::splits(rs1_data[t].u, size))) {
+        from = t - (t % VX_CFG_NUM_LSU_LANES);
+        break;
+      }
+    }
+  }
+  bool faulted = (from < num_threads);
+  state.amo_fault_open = faulted && !trace->eop;
 	if (!faulted)
 		return;
 	for (uint32_t t = from; t < num_threads; ++t) {
@@ -728,12 +728,12 @@ void LsuUnit::process_response_step(uint32_t b) {
 
 	auto trace = entry.trace;
 	auto& output = rsp_bufs_.at(b);
-	// The response ready is the response buffer's room, so a full buffer
-	// holds every fragment, also one that completes nothing.
-	if (output.full())
-		return; // stall
-	DT(3, this->name() << " mem-rsp: " << lsu_rsp);
-	assert(entry.count != 0);
+  // The response ready is the response buffer's room, so a full buffer
+  // holds every fragment, also one that completes nothing.
+  if (output.full())
+    return; // stall
+  DT(3, this->name() << " mem-rsp: " << lsu_rsp);
+  assert(entry.count != 0);
 
 #ifdef LSU_WIDE_ENABLE
   // a wide load's slots are placed raw; writeback NaN-boxes each word
@@ -852,13 +852,13 @@ void LsuUnit::process_response_step(uint32_t b) {
     }
 #endif
 		output.push(trace, 1);
-	} else if (is_final) {
-		// A request that is not the instruction's last answers in a
-		// writeback-less beat that carries no retirement.
-		auto beat_alloc = core_->trace_pool().allocate(1);
-		auto beat = new (beat_alloc) instr_trace_t(*trace);
-		beat->wb = false;
-		beat->eop = false;
+  } else if (is_final) {
+    // A request that is not the instruction's last answers in a
+    // writeback-less beat that carries no retirement.
+    auto beat_alloc = core_->trace_pool().allocate(1);
+    auto beat = new (beat_alloc) instr_trace_t(*trace);
+    beat->wb = false;
+    beat->eop = false;
 		beat->rsp_tracked = true;
 		beat->rsp_last = rsp_last;
 #ifdef LSU_WIDE_ENABLE
@@ -868,11 +868,11 @@ void LsuUnit::process_response_step(uint32_t b) {
     }
 #endif
 		output.push(beat, 1);
-	}
-	// A fragment that leaves lanes of its request outstanding takes no beat:
-	// the request answers once, with all its lanes, when its last one returns.
-	pending_loads_ -= lsu_rsp.mask.count();
-	lsu_rsp_in.pop();
+  }
+  // A fragment that leaves lanes of its request outstanding takes no beat:
+  // the request answers once, with all its lanes, when its last one returns.
+  pending_loads_ -= lsu_rsp.mask.count();
+  lsu_rsp_in.pop();
 }
 
 // Move ONE trace from the address stages into the dispatch-side req_queue per

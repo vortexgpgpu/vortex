@@ -101,7 +101,15 @@ private:
   // the divide and square-root paths share one input, in priority order:
   // divide, square root, then the F64 divide and square root of a split
   // divide/square-root core.
-  enum : uint32_t { kPipeFma, kPipeDiv, kPipeCvt, kPipeNcp, kPipeFma64, kPipeSqrt, kPipeDiv64, kPipeSqrt64, kNumPipes };
+  enum : uint32_t { kPipeFma,
+                    kPipeDiv,
+                    kPipeCvt,
+                    kPipeNcp,
+                    kPipeFma64,
+                    kPipeSqrt,
+                    kPipeDiv64,
+                    kPipeSqrt64,
+                    kNumPipes };
   // respond() indexes arbiter inputs 0..4 directly as pipes; the paths from
   // kPipeSqrt on share div's input.
   static_assert(kPipeFma64 == 4 && kPipeSqrt == 5 && kPipeSqrt64 == kNumPipes - 1, "arbiter input order");

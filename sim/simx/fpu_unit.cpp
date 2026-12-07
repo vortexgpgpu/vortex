@@ -77,9 +77,9 @@ namespace {
 // F64-only cores beside F32-only ones in the datapath that serves both (the
 // DSP backend at FLEN 64): F32 operations of the class run at the F32 cores'
 // own depth. A narrow FP64 datapath (kFp64Split) sees no F32 operation.
-constexpr bool kFma64Class     = (VX_CFG_FLEN >= 64) && !FpuUnit::kFp64Split && (VX_CFG_FPU_FMA64_SPLIT != 0);
+constexpr bool kFma64Class = (VX_CFG_FLEN >= 64) && !FpuUnit::kFp64Split && (VX_CFG_FPU_FMA64_SPLIT != 0);
 constexpr bool kDivSqrt64Split = (VX_CFG_FLEN >= 64) && !FpuUnit::kFp64Split && (VX_CFG_FPU_FDIVSQRT64_SPLIT != 0);
-}
+} // namespace
 
 uint32_t FpuUnit::latency_of(const instr_trace_t* trace) const {
   // Split datapaths: the FP32-only one runs at FP32's own depth, the narrow
@@ -124,9 +124,7 @@ constexpr uint32_t pe_batches(uint32_t lanes, uint32_t pe_ratio) {
 }
 // A 64-bit FMA on fewer processing elements than the 32-bit one, or on split
 // F64 cores, has its own pipeline and response arbiter input.
-constexpr bool kFma64Split = (VX_CFG_FLEN >= 64)
-                          && ((pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA64_PE_RATIO) != pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA_PE_RATIO))
-                           || kFma64Class);
+constexpr bool kFma64Split = (VX_CFG_FLEN >= 64) && ((pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA64_PE_RATIO) != pe_batches(VX_CFG_NUM_FPU_LANES, VX_CFG_FMA_PE_RATIO)) || kFma64Class);
 constexpr uint32_t kRspInputs = kFma64Split ? 5 : 4;
 }
 

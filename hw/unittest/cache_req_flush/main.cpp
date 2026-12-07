@@ -29,12 +29,16 @@
 #include <cstdint>
 #include <cstdio>
 
-enum { ACQ = 1, REL = 2, SYS = 4, IO = 8 };
+enum { ACQ = 1,
+       REL = 2,
+       SYS = 4,
+       IO = 8 };
 
 static int errors = 0;
 
-static void check(const char* what, int role, int valid, int is_flush, int op, int got, int want) {
-  if (got == want) return;
+static void check(const char *what, int role, int valid, int is_flush, int op, int got, int want) {
+  if (got == want)
+    return;
   if (errors < 32) {
     printf("MISMATCH %s: SHARED_LLC=%d WRITEBACK=%d valid=%d flush=%d op=%s%s%s%s got %d want %d\n", what,
            role / 2, role % 2, valid, is_flush, (op & ACQ) ? "acq " : "", (op & REL) ? "rel " : "",
@@ -43,7 +47,7 @@ static void check(const char* what, int role, int valid, int is_flush, int op, i
   ++errors;
 }
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   vl_simulator<VVX_cache_req_flush_top> sim;
   sim->in_valid = 0;

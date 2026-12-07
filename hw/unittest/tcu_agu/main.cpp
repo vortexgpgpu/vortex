@@ -37,7 +37,7 @@
 #define WORD_BITS VX_CFG_XLEN // LSU word
 #define WORD_BYTES (WORD_BITS / 8)
 #define ADDR_BITS (VX_CFG_MEM_ADDR_WIDTH - __builtin_ctz(WORD_BYTES)) // LSU word address
-#define RATIO (WORD_BITS / 32) // metadata words per LSU word
+#define RATIO (WORD_BITS / 32)                                        // metadata words per LSU word
 
 double sc_time_stamp() { return 0; }
 
