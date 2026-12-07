@@ -38,6 +38,7 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
 
     // instruction fetch, tagged with the core's flush select bit (the LSB)
     VX_mem_bus_if.master    icache_bus_if,
+    // the icache is being invalidated: so is the fetch L0
     input wire              icache_flush,
 
     // decoded instructions
@@ -73,8 +74,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     VX_fetch_if         fetch_if();
     VX_decode_if        fe_decode_if();
     VX_decode_sched_if  decode_sched_if();
-    wire                burst_kill;
-    wire [SW-1:0]       ibuf_free, burst_take, burst_refund;
+    wire                run_kill;
+    wire [SW-1:0]       ibuf_free, run_take, run_refund;
 
     // A response with the select bit set answers the core's cache flush on this
     // port, and the core takes it: it is dropped here, on the cache's registered
@@ -123,8 +124,8 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .committed        (committed),
         .ibuf_pop         (decode_if.ibuf_pop[SW-1:0]),
         .pending_alm_empty(pending_alm_empty),
-        .burst_take       (burst_take),
-        .burst_refund     (burst_refund),
+        .run_take         (run_take),
+        .run_refund       (run_refund),
         .ibuf_free        (ibuf_free),
         .schedule_if      (schedule_if)
     );
@@ -141,10 +142,10 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
     `endif
         .icache_bus_if  (fetch_bus_if),
         .icache_flush   (icache_flush),
-        .burst_kill     (burst_kill),
+        .run_kill       (run_kill),
         .ibuf_free      (ibuf_free),
-        .burst_take     (burst_take),
-        .burst_refund   (burst_refund),
+        .run_take       (run_take),
+        .run_refund     (run_refund),
         .schedule_if    (schedule_if),
         .fetch_if       (fetch_if)
     );
@@ -157,7 +158,7 @@ module VX_frontend_slice import VX_gpu_pkg::*; #(
         .fetch_if       (fetch_if),
         .decode_if      (fe_decode_if),
         .decode_sched_if(decode_sched_if),
-        .burst_kill     (burst_kill)
+        .run_kill       (run_kill)
     );
 
     // decoded instructions take their core-wide wid

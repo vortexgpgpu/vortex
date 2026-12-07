@@ -532,24 +532,21 @@ public:
     }
 
     std::fill(ibuf_inflight_.begin(), ibuf_inflight_.end(), 0);
-  #if VX_CFG_ICACHE_L0_LINES != 0
-    for (auto& l0 : l0_) {
-      assert(l0.out.empty());
-      l0.pf_want = false;
-      l0.pf_inflight = false;
-      l0.ipf_want = false;
-      l0.ipf_sent = {};
-      l0.ipf_conf = 0;
-      l0.hit_waited = false;
-      assert(l0.reqq.empty());
-    }
-    std::fill(burst_kill_.begin(), burst_kill_.end(), false);
-  #endif
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+    std::fill(ibuf_dropped_.begin(), ibuf_dropped_.end(), 0);
+#endif
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
     ibuf_any_full_ = false;
     queue_flags_idle_ = false;
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
     std::fill(ibuf_queue_full_r_.begin(), ibuf_queue_full_r_.end(), false);
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+    for (auto &l0 : l0_) {
+      l0 = L0();
+    }
+    l0_rr_ = 0;
+    std::fill(run_kill_.begin(), run_kill_.end(), false);
+#endif
 
     // perf_stats_ deliberately survives: these are the MPM counters, which
     // accumulate from device reset. A kernel launch re-enters reset() here but
@@ -621,6 +618,14 @@ public:
         return false;
       }
     }
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+    // an L0 prefetch may still be wanted, queued or in flight
+    for (auto &l0 : l0_) {
+      if (l0.pf_want || l0.seq || !l0.fills.empty() || !l0.reqq.empty() || !l0.out.empty()) {
+        return false;
+      }
+    }
+#endif
     return true;
   }
 
@@ -685,7 +690,7 @@ public:
     // ready warp may fetch, its instruction waiting at decode; not with the L0,
     // whose output buffer it would hold, and with it every slice's icache
     // responses.
-    bool all_full = (VX_CFG_ICACHE_ENABLED || VX_CFG_DCACHE_ENABLED) && (VX_CFG_ICACHE_L0_LINES == 0);
+    bool all_full = (VX_CFG_ICACHE_ENABLED || VX_CFG_DCACHE_ENABLED) && (ICACHE_L0_LINES == 0);
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS && all_full; ++w) {
       all_full = ibuf_full_r_.at(w);
     }
@@ -723,7 +728,7 @@ public:
     }
     ibuf_any_full_ = false;
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
-      ibuf_full_r_.at(w) = (ibuf_inflight_.at(w) >= VX_CFG_IBUF_SIZE);
+      ibuf_full_r_.at(w) = (ibuf_inflight_.at(w) == VX_CFG_IBUF_SIZE);
       ibuf_any_full_ |= ibuf_full_r_.at(w);
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
     }
@@ -733,31 +738,499 @@ public:
 
   void fetch() {
     perf_stats_.ifetch_latency += pending_ifetches_;
-  #if VX_CFG_ICACHE_L0_LINES != 0
+#ifdef VX_CFG_ICACHE_L0_ENABLE
     this->fetch_l0();
-  #else
+#else
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
       this->fetch_slice(f);
     }
-  #endif
+#endif
   }
+
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+  // ---------------------------------------------------------------------------
+  // Fetch with an L0 per slice: whole icache lines, filled through one icache
+  // port the slices share. Each slice's two-entry output buffer is decode's
+  // only source, so every handshake into it is a registered one. The front
+  // entry, once delivered, becomes the warp's next instruction (a run), into
+  // the next line too when the L0 holds it; decode keeps the warp locked until
+  // the run's last one, and drops the one behind a stalling instruction.
+  // ---------------------------------------------------------------------------
+
+  // an output-buffer entry: its instruction, the L0 way holding its line, the
+  // way holding the line after it as looked up when the entry was written (-1:
+  // none), how far into a run it is, the cycle it reaches decode, and whether
+  // it continues a run
+  struct L0Entry {
+    instr_trace_t *trace;
+    uint32_t way;
+    int nx;
+    uint32_t run;
+    uint64_t ready;
+    bool cont;
+  };
+  static constexpr uint32_t L0_PF_TAG = 0x80000000u;
+  static constexpr uint32_t L0_IPF_TAG = 0x40000000u;
+  // with windows a fill beat or prefetch carries the 16-cycle tick it was sent in
+  static constexpr uint32_t L0_STAMP_SHIFT = 24;
+  static constexpr uint32_t L0_STAMP_MASK = 0xf;
+  static uint32_t l0_tick(uint64_t now) { return (now >> 4) & L0_STAMP_MASK; }
+  static uint32_t l0_rsp_slice(uint32_t tag) { return (tag >> L0_SLICE_SHIFT) & 0xff; }
+  static constexpr uint32_t L0_SLICE_SHIFT = 16;
+
+  // beats: the line's beats in the L0 when it is read, which a vx_rwin at a
+  // beat's end may fuse into
+  void l0_fill_code(instr_trace_t *trace, const uint8_t *line, uint32_t beats) {
+    this->fill_code(trace, line, beats);
+  }
+
+  // the bytes an entry's delivery covers: a fused vx_rwin pair is two words
+  static uint32_t l0_step([[maybe_unused]] const instr_trace_t *trace) {
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+    return trace->code2 ? 8 : 4;
+#else
+    return 4;
+#endif
+  }
+
+  int l0_lookup(uint32_t f, Word pc) const {
+    Word tag = pc / VX_CFG_MEM_BLOCK_SIZE;
+    uint32_t w = tag % ICACHE_L0_LINES;
+    auto &l = l0_.at(f).lines[w];
+    return (l.valid && l.tag == tag) ? int(w) : -1;
+  }
+
+  static uint32_t l0_beat(Word pc) {
+    return (pc & (VX_CFG_MEM_BLOCK_SIZE - 1)) / L0_BEAT_SIZE;
+  }
+
+  // way w holds the beat of the line that pc falls in
+  bool l0_has(uint32_t f, int w, Word pc) const {
+    if (w < 0)
+      return false;
+    auto &l = l0_.at(f).lines.at(w);
+    return l.valid && l.tag == pc / VX_CFG_MEM_BLOCK_SIZE && ((l.beats >> l0_beat(pc)) & 1);
+  }
+
+  // the way a line's first beat goes to: its own set's
+  uint32_t l0_alloc(uint32_t f, Word pc) {
+    int found = this->l0_lookup(f, pc);
+    if (found >= 0)
+      return found;
+    auto &l0 = l0_.at(f);
+    uint32_t w = (pc / VX_CFG_MEM_BLOCK_SIZE) % ICACHE_L0_LINES;
+    // a line an entry continues into is gone once its way is replaced
+    for (auto &e : l0.out) {
+      if (e.nx == int(w))
+        e.nx = -1;
+    }
+    auto &l = l0.lines.at(w);
+    l.valid = true;
+    l.tag = pc / VX_CFG_MEM_BLOCK_SIZE;
+    l.beats = 0;
+    l.pend = 0;
+    return w;
+  }
+
+  void l0_install_beat(uint32_t f, uint32_t w, uint32_t b, const uint8_t *line) {
+    auto &l = l0_.at(f).lines.at(w);
+    std::memcpy(l.data.data() + b * L0_BEAT_SIZE, line + b * L0_BEAT_SIZE, L0_BEAT_SIZE);
+    l.beats |= 1u << b;
+    l.pend &= ~(1u << b);
+  }
+
+  bool l0_pending(uint32_t f, int w, Word pc) const {
+    if (w < 0)
+      return false;
+    auto &l = l0_.at(f).lines.at(w);
+    return l.valid && l.tag == pc / VX_CFG_MEM_BLOCK_SIZE && ((l.pend >> l0_beat(pc)) & 1);
+  }
+
+  // the slice's next beat request: the line being requested, else a prefetch
+  // of the line wanted next (its first beat first)
+  bool l0_next_beat(uint32_t f, bool pf_want, Word pf_want_line, MemReq &mem_req) {
+    auto &l0 = l0_.at(f);
+    if (!l0.seq && pf_want && this->l0_lookup(f, pf_want_line * VX_CFG_MEM_BLOCK_SIZE) < 0) {
+      l0.seq = true;
+      l0.seq_way = this->l0_alloc(f, pf_want_line * VX_CFG_MEM_BLOCK_SIZE);
+      l0.seq_line = pf_want_line;
+      l0.seq_left = L0_BEATS;
+      l0.seq_beat = 0;
+      DT(3, simobject_->name() << " l0-prefetch: addr=0x" << std::hex << pf_want_line * VX_CFG_MEM_BLOCK_SIZE << std::dec);
+    }
+    while (l0.seq) {
+      auto &l = l0.lines.at(l0.seq_way);
+      if (l0.seq_left == 0 || !(l.valid && l.tag == l0.seq_line)) {
+        l0.seq = false;
+        break;
+      }
+      uint32_t b = l0.seq_beat;
+      l0.seq_beat = (b + 1) % L0_BEATS;
+      --l0.seq_left;
+      if ((l.beats | l.pend) & (1u << b))
+        continue;
+      l.pend |= 1u << b;
+      uint32_t tag = (l0.fill_tag++) & 0xffff;
+      l0.fills[tag] = {l0.seq_way, l0.seq_line, b, l0.gen};
+      mem_req.addr = l0.seq_line * VX_CFG_MEM_BLOCK_SIZE + b * L0_BEAT_SIZE;
+      mem_req.tag = L0_PF_TAG | (f << L0_SLICE_SHIFT) | tag;
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+      mem_req.tag |= l0_tick(SimPlatform::instance().cycles()) << L0_STAMP_SHIFT;
+#endif
+      mem_req.hart_id = simobject_->id();
+      if (l0.seq_left == 0)
+        l0.seq = false;
+      return true;
+    }
+    return false;
+  }
+
+  // the icache prefetch: L0_IPF_DIST lines past a line a fetch or a run
+  // enters, unless it is one of the last two sent; only while the slice's
+  // recent fill beats and prefetches came back late, i.e. missed the icache
+  void ipf_note(uint32_t f, Word line, bool &noted) {
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+    auto &l0 = l0_.at(f);
+    if (l0.ipf_conf == 0)
+      return;
+    Word t = line + L0_IPF_DIST;
+    for (auto &e : l0.ipf_sent) {
+      if (e.first && e.second == t)
+        return;
+    }
+    l0.ipf_want = true;
+    l0.ipf_line = t;
+    noted = true;
+#else
+    __unused(f, line, noted);
+#endif
+  }
+
+  // the entry, once delivered, continues with the next instruction
+  bool l0_runs_on(uint32_t f, const L0Entry &e) const {
+    if (e.run + 1 >= L0_RUN_MAX)
+      return false;
+    // the warp's ibuffer has a free slot (registered); the run takes it as it
+    // is made, so its instruction never waits at decode holding the output
+    // buffer, and with it every slice's icache responses
+    if (ibuf_full_r_.at(e.trace->wid))
+      return false;
+    if (!this->l0_has(f, e.way, e.trace->PC))
+      return false;
+    Word npc = e.trace->PC + l0_step(e.trace);
+    if (npc / VX_CFG_MEM_BLOCK_SIZE == e.trace->PC / VX_CFG_MEM_BLOCK_SIZE)
+      return this->l0_has(f, e.way, npc);
+    return this->l0_has(f, e.nx, npc);
+  }
+
+  void fetch_l0() {
+    uint64_t now = SimPlatform::instance().cycles();
+    constexpr uint32_t FW = VX_CFG_FETCH_WIDTH;
+    static_assert(ICACHE_NUM_REQS == 1, "the slices share one icache port");
+
+    auto &icache_rsp = fetch_rsp_in_.at(0);
+    auto &icache_req = fetch_req_out_.at(0);
+
+    // what the registered handshakes see this cycle: each slice's output
+    // buffer, whether its front runs on, whether a fetch response for it
+    // waits, and its prefetch state
+    std::array<uint32_t, FW> occ;
+    std::array<bool, FW> running, rsp_waiting, pf_want, pf_present;
+    std::array<bool, FW> xwant{}, ipf_noted{}, ipf_fired{}, ipf_want;
+    std::array<Word, FW> pf_want_line, ipf_line;
+    std::array<uint32_t, FW> reqq_size;
+    for (uint32_t f = 0; f < FW; ++f) {
+      auto &l0 = l0_.at(f);
+      occ[f] = l0.out.size();
+      reqq_size[f] = l0.reqq.size();
+      // a run yields to a fetch that hit and waited last cycle
+      running[f] = !l0.out.empty() && this->l0_runs_on(f, l0.out.front()) && !l0.hit_waited;
+      rsp_waiting[f] = false;
+      pf_want[f] = l0.pf_want;
+      pf_want_line[f] = l0.pf_want_line;
+      pf_present[f] = l0.pf_want && this->l0_lookup(f, l0.pf_want_line * VX_CFG_MEM_BLOCK_SIZE) >= 0;
+      ipf_want[f] = l0.ipf_want;
+      ipf_line[f] = l0.ipf_line;
+    }
+    if (!icache_rsp.empty() && !(icache_rsp.peek().tag & L0_PF_TAG)) {
+      rsp_waiting[l0_rsp_slice(icache_rsp.peek().tag)] = true;
+    }
+
+    // 1. each slice delivers its front entry; once delivered it becomes the
+    // warp's next instruction while it runs on
+    for (uint32_t f = 0; f < FW; ++f) {
+      auto &l0 = l0_.at(f);
+      if (l0.out.empty() || l0.out.front().ready > now)
+        continue;
+      auto &e = l0.out.front();
+      auto trace = e.trace;
+      uint32_t wid = trace->wid;
+      if (e.cont && run_kill_.at(wid)) {
+        // the instruction ahead of it holds the warp until it resolves
+        run_kill_.at(wid) = false;
+        assert(ibuf_inflight_.at(wid) > 0);
+        --ibuf_inflight_.at(wid);
+        DT(3, simobject_->name() << " l0-run-drop: addr=0x" << std::hex << trace->PC << std::dec << ", " << *trace);
+        this->pending_remove(wid);
+        trace->~instr_trace_t();
+        trace_pool_.deallocate(trace, 1);
+        l0.out.pop_front();
+        continue;
+      }
+      if (ibuf_queue_full_r_.at(wid) || !try_stage(*decode_latch_.at(f), trace, 1)) {
+        ++perf_stats_.ibuf_stalls;
+        continue;
+      }
+      ++ibuf_queued_.at(wid);
+      DT(3, simobject_->name() << " l0-out: addr=0x" << std::hex << trace->PC << std::dec << ", " << *trace);
+      if (running[f]) {
+        auto nt = trace_pool_.allocate(1);
+        new (nt) instr_trace_t(trace->uuid + 1);
+        nt->cid = trace->cid;
+        nt->wid = wid;
+        nt->cta_id = trace->cta_id;
+        nt->tmask = trace->tmask;
+        nt->PC = trace->PC + l0_step(trace);
+        uint32_t nway = e.way;
+        int nnx = e.nx;
+        Word nline = nt->PC / VX_CFG_MEM_BLOCK_SIZE;
+        if (nline != trace->PC / VX_CFG_MEM_BLOCK_SIZE) {
+          // the run enters the next line: it asks for the one after, as a fetch would
+          nway = uint32_t(e.nx);
+          nnx = this->l0_lookup(f, (nline + 1) * VX_CFG_MEM_BLOCK_SIZE);
+          if (nnx < 0) {
+            xwant[f] = true;
+            l0.pf_want_line = nline + 1;
+          }
+          this->ipf_note(f, nline, ipf_noted[f]);
+        }
+        this->l0_fill_code(nt, l0.lines.at(nway).data.data(), l0.lines.at(nway).beats);
+        trace->run_more = true;
+        this->pending_add(wid);
+        ++ibuf_inflight_.at(wid);
+        e = {nt, nway, nnx, e.run + 1, now + 1, true};
+      } else {
+        l0.out.pop_front();
+      }
+    }
+
+    // 2. each slice looks up its scheduled fetch: a hit enters the output
+    // buffer when the registered state lets it; a miss asks the icache. The
+    // lookup also names the line to prefetch next.
+    std::array<instr_trace_t *, FW> miss{};
+    std::array<bool, FW> want_set{};
+    std::array<bool, FW> hit_waits{};
+    for (uint32_t f = 0; f < FW; ++f) {
+      auto &fetch_latch = *fetch_latch_.at(f);
+      if (fetch_latch.empty())
+        continue;
+      auto trace = fetch_latch.peek();
+      auto &l0 = l0_.at(f);
+      Word next_line = trace->PC / VX_CFG_MEM_BLOCK_SIZE + 1;
+      this->ipf_note(f, next_line - 1, ipf_noted[f]);
+      int next_way = this->l0_lookup(f, next_line * VX_CFG_MEM_BLOCK_SIZE);
+      if (next_way < 0) {
+        want_set[f] = true;
+        l0.pf_want_line = next_line;
+      }
+      int way = this->l0_lookup(f, trace->PC);
+      bool filling = this->l0_pending(f, way, trace->PC);
+      if (!this->l0_has(f, way, trace->PC) && !filling) {
+        miss[f] = trace;
+        continue;
+      }
+      // its beat is on its way: it waits for it rather than asking again
+      if (filling || occ[f] > 1 || rsp_waiting[f] || running[f]) {
+        hit_waits[f] = true;
+        continue;
+      }
+      this->l0_fill_code(trace, l0.lines.at(way).data.data(), l0.lines.at(way).beats);
+      l0.out.push_back({trace, uint32_t(way), next_way, 0, now + 1, false});
+      fetch_latch.pop();
+    }
+
+    // 3. the icache response, one beat: a fetch's beat enters its slice's
+    // output buffer while the buffer is not full; every beat installs into its
+    // way while the way still holds its line
+    if (!icache_rsp.empty()) {
+      auto &mem_rsp = icache_rsp.peek();
+      assert(mem_rsp.data && "icache response must carry line payload");
+      uint32_t f = l0_rsp_slice(mem_rsp.tag);
+      auto &l0 = l0_.at(f);
+      uint32_t tag = mem_rsp.tag & ((1u << L0_SLICE_SHIFT) - 1);
+      bool taken = false;
+      L0::Fill fill{};
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+      if (mem_rsp.tag & L0_PF_TAG) {
+        // back late (two or more ticks): the icache missed
+        uint32_t stamp = (mem_rsp.tag >> L0_STAMP_SHIFT) & L0_STAMP_MASK;
+        bool late = ((l0_tick(now) - stamp) & L0_STAMP_MASK) >= 2;
+        l0.ipf_conf = late ? 3 : (l0.ipf_conf ? l0.ipf_conf - 1 : 0);
+      }
+      if (mem_rsp.tag & L0_IPF_TAG) {
+        icache_rsp.pop();
+        --pending_ifetches_;
+      } else
+#endif
+          if (mem_rsp.tag & L0_PF_TAG) {
+        auto it = l0.fills.find(tag);
+        assert(it != l0.fills.end());
+        fill = it->second;
+        l0.fills.erase(it);
+        taken = true;
+      } else if (occ[f] < 2) {
+        auto trace = pending_icache_.at(f).at(tag);
+        auto it = l0.demands.find(tag);
+        assert(it != l0.demands.end());
+        fill = it->second;
+        l0.demands.erase(it);
+        this->l0_fill_code(trace, mem_rsp.data->data(), 0);
+        // a returned line's run stops at its end, as in the RTL
+        l0.out.push_back({trace, fill.way, -1, 0, now + 1, false});
+        DT(3, simobject_->name() << " icache-rsp: addr=0x" << std::hex << trace->PC << ", tag=0x" << mem_rsp.tag << std::dec << ", " << *trace);
+        pending_icache_.at(f).release(tag);
+        taken = true;
+      }
+      if (taken) {
+        auto &l = l0.lines.at(fill.way);
+        if (fill.gen == l0.gen && l.valid && l.tag == fill.line) {
+          this->l0_install_beat(f, fill.way, fill.beat, mem_rsp.data->data());
+        }
+        icache_rsp.pop();
+        --pending_ifetches_;
+      }
+    }
+
+    // 4. the shared port takes one request a cycle, round-robin over the
+    // slices' request buffers (two entries each, registered output); each
+    // slice then puts in one request, its fetch miss or else its prefetch
+    {
+      uint32_t ready = 0;
+      for (uint32_t f = 0; f < FW; ++f) {
+        auto &q = l0_.at(f).reqq;
+        ready += (!q.empty() && q.front().second <= now);
+      }
+    }
+    for (uint32_t i = 0; i < FW; ++i) {
+      uint32_t f = (l0_rr_ + i) % FW;
+      auto &reqq = l0_.at(f).reqq;
+      if (reqq.empty() || reqq.front().second > now)
+        continue;
+      if (icache_req.try_send(reqq.front().first, 0)) {
+        DT(3, simobject_->name() << " icache-req: addr=0x" << std::hex << reqq.front().first.addr << ", tag=0x" << reqq.front().first.tag << std::dec);
+        reqq.pop_front();
+        l0_rr_ = (f + 1) % FW;
+        ++perf_stats_.ifetches;
+        ++pending_ifetches_;
+      }
+      break;
+    }
+    for (uint32_t f = 0; f < FW; ++f) {
+      auto &l0 = l0_.at(f);
+      if (reqq_size[f] >= 2) {
+        // a request waits for room in the slice's request buffer
+        if (miss[f] != nullptr || l0.seq || (pf_want[f] && !pf_present[f])) {
+          ++perf_stats_.fetch_stalls;
+        }
+        continue;
+      }
+      MemReq mem_req;
+      if (miss[f] != nullptr) {
+        auto &pending_icache = pending_icache_.at(f);
+        if (pending_icache.full()) {
+          ++perf_stats_.fetch_stalls;
+          continue;
+        }
+        uint32_t tag = pending_icache.allocate(miss[f]);
+        Word pc = miss[f]->PC;
+        // the line takes its way now; its other beats follow, wrapping after this one
+        uint32_t way = this->l0_alloc(f, pc);
+        uint32_t b = l0_beat(pc);
+        l0.lines.at(way).pend |= 1u << b;
+        l0.demands[tag] = {way, pc / VX_CFG_MEM_BLOCK_SIZE, b, l0.gen};
+        l0.seq = true;
+        l0.seq_way = way;
+        l0.seq_line = pc / VX_CFG_MEM_BLOCK_SIZE;
+        l0.seq_left = L0_BEATS - 1;
+        l0.seq_beat = (b + 1) % L0_BEATS;
+        if (l0.seq_left == 0)
+          l0.seq = false;
+        mem_req.addr = pc;
+        mem_req.tag = (f << L0_SLICE_SHIFT) | tag;
+        mem_req.hart_id = miss[f]->cid;
+        mem_req.uuid = miss[f]->uuid;
+        fetch_latch_.at(f)->pop();
+      } else if (this->l0_next_beat(f, pf_want[f] && !pf_present[f], pf_want_line[f], mem_req)) {
+        pf_want[f] = pf_want[f] && this->l0_lookup(f, pf_want_line[f] * VX_CFG_MEM_BLOCK_SIZE) < 0;
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+      } else if (ipf_want[f]) {
+        mem_req.addr = ipf_line[f] * VX_CFG_MEM_BLOCK_SIZE;
+        mem_req.tag = L0_PF_TAG | L0_IPF_TAG | (l0_tick(now) << L0_STAMP_SHIFT) | (f << L0_SLICE_SHIFT);
+        mem_req.hart_id = simobject_->id();
+        DT(3, simobject_->name() << " icache-prefetch: addr=0x" << std::hex << mem_req.addr << std::dec);
+        l0.ipf_sent[1] = l0.ipf_sent[0];
+        l0.ipf_sent[0] = {true, ipf_line[f]};
+        ipf_fired[f] = true;
+#endif
+      } else {
+        continue;
+      }
+      l0.reqq.push_back({mem_req, now + 1});
+    }
+
+    // the prefetch wanted next: a new lookup's, else the old one until it is sent or present
+    for (uint32_t f = 0; f < FW; ++f) {
+      auto &l0 = l0_.at(f);
+      l0.hit_waited = hit_waits[f];
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+      if (ipf_fired[f] && !ipf_noted[f]) {
+        l0.ipf_want = false;
+      }
+#else
+      __unused(ipf_noted, ipf_fired, ipf_want, ipf_line);
+#endif
+      if (want_set[f] || xwant[f]) {
+        l0.pf_want = true;
+      } else {
+        l0.pf_want = pf_want[f] && !pf_present[f];
+        l0.pf_want_line = pf_want_line[f];
+      }
+    }
+  }
+
+  void icache_l0_flush() {
+    for (auto &l0 : l0_) {
+      for (auto &l : l0.lines) {
+        l.valid = false;
+      }
+      l0.pf_want = false;
+      l0.seq = false;
+      l0.ipf_want = false;
+      l0.ipf_sent = {};
+      ++l0.gen;
+      for (auto &e : l0.out) {
+        e.nx = -1;
+      }
+    }
+  }
+#endif
 
   // Frontend slice f: its icache response into its decode latch, then its next
   // fetch request out of its fetch latch, on icache port f.
   void fetch_slice(uint32_t f) {
-    auto& fetch_latch    = *fetch_latch_.at(f);
-    auto& decode_latch   = *decode_latch_.at(f);
-    auto& pending_icache = pending_icache_.at(f);
-  #ifdef VX_CFG_EXT_C_ENABLE
-    auto& decompressor   = decompressors_.at(f);
-  #endif
+    auto &fetch_latch = *fetch_latch_.at(f);
+    auto &decode_latch = *decode_latch_.at(f);
+    auto &pending_icache = pending_icache_.at(f);
+#ifdef VX_CFG_EXT_C_ENABLE
+    auto &decompressor = decompressors_.at(f);
+#endif
 
-    auto& icache_rsp = fetch_rsp_in_.at(f);
-    auto& icache_req = fetch_req_out_.at(f);
+    auto &icache_rsp = fetch_rsp_in_.at(f);
+    auto &icache_req = fetch_req_out_.at(f);
 
     // handle icache response — extract instruction word from the TLM line payload
-    if (!icache_rsp.empty()){
-      auto& mem_rsp = icache_rsp.peek();
+    if (!icache_rsp.empty()) {
+      auto &mem_rsp = icache_rsp.peek();
       auto trace = pending_icache.at(mem_rsp.tag);
       assert(mem_rsp.data && "icache response must carry line payload");
 
@@ -766,7 +1239,7 @@ public:
       // it. The buffer's full flag is registered: a slot it frees this cycle
       // takes an instruction from the next.
       bool ibuf_room = !ibuf_queue_full_r_.at(trace->wid);
-    #ifdef VX_CFG_EXT_C_ENABLE
+#ifdef VX_CFG_EXT_C_ENABLE
       // Decompressor classifies the rsp: emit-ready (sets trace->code) or
       // queues a refetch internally for cross-word 32-bit completion.
       bool emit = decompressor->on_icache_rsp(trace, *mem_rsp.data);
@@ -774,14 +1247,14 @@ public:
       if (emit && progressed) {
         decompressor->on_emit(trace);
       }
-    #else
+#else
       bool emit = true;
       bool progressed = false;
       if (ibuf_room && try_stage(decode_latch, trace, 1)) {
         this->fill_code(trace, mem_rsp.data->data());
         progressed = true;
       }
-    #endif
+#endif
       if (emit && !ibuf_room) {
         if (!trace->log_once(true)) {
           DT(4, simobject_->name() << " ibuffer-stall: " << *trace);
@@ -793,8 +1266,8 @@ public:
           trace->log_once(false);
           ++ibuf_queued_.at(trace->wid);
           DP(1, "Fetch: code=0x" << std::hex << trace->code << std::dec << ", cid=" << trace->cid
-                 << ", wid=" << trace->wid << ", tmask=" << trace->tmask
-                 << ", PC=0x" << std::hex << trace->PC << " (#" << std::dec << trace->uuid << ")");
+                                 << ", wid=" << trace->wid << ", tmask=" << trace->tmask
+                                 << ", PC=0x" << std::hex << trace->PC << " (#" << std::dec << trace->uuid << ")");
         }
         DT(3, simobject_->name() << " icache-rsp: addr=0x" << std::hex << trace->PC << ", tag=0x" << mem_rsp.tag << std::dec << ", " << *trace);
         pending_icache.release(mem_rsp.tag);
@@ -805,26 +1278,25 @@ public:
 
     // send icache request — under EXT_C the FSM drains pending refetches
     // (cross-word completions) before fresh schedule traces.
-    instr_trace_t* trace = nullptr;
-    Word           req_addr = 0;
-  #ifdef VX_CFG_EXT_C_ENABLE
-    bool           from_refetch = false;
+    instr_trace_t *trace = nullptr;
+    Word req_addr = 0;
+#ifdef VX_CFG_EXT_C_ENABLE
+    bool from_refetch = false;
     {
       auto pick = decompressor->pick_request(fetch_latch.empty() ? nullptr
-                                                              : fetch_latch.peek());
-      trace        = pick.trace;
-      req_addr     = pick.addr;
+                                                                 : fetch_latch.peek());
+      trace = pick.trace;
+      req_addr = pick.addr;
       from_refetch = pick.from_refetch;
     }
-  #else
+#else
     if (!fetch_latch.empty()) {
-      trace    = fetch_latch.peek();
+      trace = fetch_latch.peek();
       req_addr = trace->PC;
     }
-  #endif
+#endif
     if (trace == nullptr)
       return;
-
 
     // Avoid leaking icache tags when the request port back-pressures.
     if (pending_icache.full()) {
@@ -835,20 +1307,22 @@ public:
     MemReq mem_req;
     // Address goes downstream as VA. The icache MMU (under VX_CFG_VM_ENABLE)
     // substitutes PA before forwarding; with VM off, this is just the PA.
-    mem_req.addr  = req_addr;
+    mem_req.addr = req_addr;
     // op defaults to MemOp::LD — icache request is a load.
     uint32_t tag = pending_icache.allocate(trace);
-    mem_req.tag   = tag;
-    mem_req.hart_id   = trace->cid;
-    mem_req.uuid  = trace->uuid;
+    mem_req.tag = tag;
+    mem_req.hart_id = trace->cid;
+    mem_req.uuid = trace->uuid;
     if (icache_req.try_send(mem_req, 1)) {
       DT(3, simobject_->name() << " icache-req: addr=0x" << std::hex << mem_req.addr << ", tag=0x" << mem_req.tag << std::dec << ", " << *trace);
-    #ifdef VX_CFG_EXT_C_ENABLE
+#ifdef VX_CFG_EXT_C_ENABLE
       decompressor->commit_request(from_refetch);
-      if (!from_refetch) { fetch_latch.pop(); }
-    #else
+      if (!from_refetch) {
+        fetch_latch.pop();
+      }
+#else
       fetch_latch.pop();
-    #endif
+#endif
       ++perf_stats_.ifetches;
       ++pending_ifetches_;
     } else {
@@ -860,373 +1334,47 @@ public:
 #ifndef VX_CFG_EXT_C_ENABLE
   // The instruction word at trace->PC in its fetched line, and the word fused
   // with it.
-  void fill_code(instr_trace_t* trace, const uint8_t* line) {
+  void fill_code(instr_trace_t *trace, const uint8_t *line, [[maybe_unused]] uint32_t l0_beats = 0) {
     uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
     std::memcpy(&trace->code, line + offset, sizeof(uint32_t));
-  #ifdef VX_CFG_EXT_RWIN_ENABLE
-    // A vx_rwin or vx_rpfx fuses with the next word of its line when the L0
-    // holds the line, else with the next word of its 8-byte fetch word, as in
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+    // A vx_rwin or vx_rpfx fuses with the next word of its L0 line when that
+    // word's beat is in the L0 (always within its own beat), or without the L0
+    // with the next word of its 8-byte fetch word, as in
     // the RTL (RWIN_NO_FUSE: never). RWIN_PREFIX64_STUDY fuses every vx_rpfx,
     // to model 64-bit instructions.
     trace->code2 = 0;
     [[maybe_unused]] auto rw = Decoder::decode_rwin(trace->code);
-  #if defined(RWIN_PREFIX64_STUDY)
+#if defined(RWIN_PREFIX64_STUDY)
     bool fuse = rw.prefix;
-  #else
+#else
     bool fuse = false;
-  #endif
-  #if !defined(RWIN_NO_FUSE)
-  #if VX_CFG_ICACHE_L0_LINES != 0
-    fuse |= rw.valid;
-  #else
+#endif
+#if !defined(RWIN_NO_FUSE)
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+    fuse |= rw.valid && ((offset % L0_BEAT_SIZE) + 2 * sizeof(uint32_t) <= L0_BEAT_SIZE || ((l0_beats >> (offset / L0_BEAT_SIZE + 1)) & 1));
+#else
     fuse |= rw.valid && (offset & 4) == 0;
-  #endif
-  #endif
+#endif
+#endif
     if (fuse && offset + 2 * sizeof(uint32_t) <= VX_CFG_MEM_BLOCK_SIZE) {
       std::memcpy(&trace->code2, line + offset + 4, sizeof(uint32_t));
       if (Decoder::decode_rwin(trace->code2).valid) {
         trace->code2 = 0;
       }
     }
-  #endif
-  }
 #endif
-
-#if VX_CFG_ICACHE_L0_LINES != 0
-  // ---------------------------------------------------------------------------
-  // Fetch with an L0 per slice: whole icache lines, filled through one icache
-  // port per core (or one per slice). Each slice's two-entry output buffer is
-  // decode's only source, so every handshake into it is a registered one. The
-  // front entry, once delivered, becomes the next instruction (a burst), into
-  // the next line too when the L0 holds it; decode keeps the warp locked
-  // until the last one, and drops the one behind a stalling instruction.
-  // Besides the next line for the L0, a slice asks the icache for a line
-  // further ahead while its prefetches keep missing there, so straight-line
-  // code larger than the icache streams in.
-  // ---------------------------------------------------------------------------
-
-  // an output-buffer entry: its instruction, the L0 way holding its line, the
-  // way holding the line after it as looked up when the entry was written (-1:
-  // none), how far into a burst it is, the cycle it reaches decode, and whether
-  // it continues a burst
-  struct L0Entry {
-    instr_trace_t* trace;
-    uint32_t way;
-    int nx;
-    uint32_t burst;
-    uint64_t ready;
-    bool cont;
-  };
-  static constexpr uint32_t L0_PF_TAG     = 0x80000000u;
-  static constexpr uint32_t L0_IPF_TAG    = 0x40000000u;
-  static constexpr uint32_t L0_SLICE_SHIFT = 16;
-  static constexpr uint32_t L0_STAMP_MASK  = 0xf;
-
-  int l0_lookup(uint32_t f, Word pc) const {
-    Word tag = pc / VX_CFG_MEM_BLOCK_SIZE;
-    auto& lines = l0_.at(f).lines;
-    for (uint32_t w = 0; w < lines.size(); ++w) {
-      if (lines[w].valid && lines[w].tag == tag)
-        return w;
-    }
-    return -1;
-  }
-
-  // the way holding the line an icache response brings
-  uint32_t l0_install(uint32_t f, Word pc, const uint8_t* line) {
-    int found = this->l0_lookup(f, pc);
-    if (found >= 0)
-      return found;
-    auto& l0 = l0_.at(f);
-    uint32_t w = l0.victim;
-    // a line an entry continues into is gone once its way is replaced
-    for (auto& e : l0.out) {
-      if (e.nx == int(w))
-        e.nx = -1;
-    }
-    auto& l = l0.lines.at(w);
-    l.valid = true;
-    l.tag = pc / VX_CFG_MEM_BLOCK_SIZE;
-    std::memcpy(l.data.data(), line, VX_CFG_MEM_BLOCK_SIZE);
-    l0.victim = (w + 1) % VX_CFG_ICACHE_L0_LINES;
-    return w;
-  }
-
-  // the entry, once delivered, continues with the next instruction of its line
-  bool l0_burstable(uint32_t f, const L0Entry& e) const {
-    if (e.burst + 1 >= L0_BURST)
-      return false;
-    // the warp's ibuffer has a free slot (registered); the burst takes it as
-    // it is made, so its instruction never waits at decode holding the output
-    // buffer, and with it every slice's icache responses
-    if (ibuf_full_r_.at(e.trace->wid))
-      return false;
-    auto& l = l0_.at(f).lines.at(e.way);
-    Word line = e.trace->PC / VX_CFG_MEM_BLOCK_SIZE;
-    Word next = e.trace->PC + (e.trace->code2 ? 8 : 4);
-    if (!(l.valid && l.tag == line))
-      return false;
-    return next / VX_CFG_MEM_BLOCK_SIZE == line || e.nx >= 0;
-  }
-
-  // the icache prefetch: L0_IPF_DIST lines past a line a fetch or a burst
-  // enters, unless it is one of the last two sent; only while recent L0
-  // prefetches came back late, i.e. missed the icache
-  template <typename L> void ipf_note(L& l0, Word line, bool& noted) {
-    if (l0.ipf_conf == 0)
-      return;
-    Word t = line + L0_IPF_DIST;
-    for (auto& e : l0.ipf_sent) {
-      if (e.first && e.second == t)
-        return;
-    }
-    l0.ipf_want = true;
-    l0.ipf_line = t;
-    noted = true;
-  }
-
-  void fetch_l0() {
-    uint64_t now = SimPlatform::instance().cycles();
-    constexpr uint32_t FW = VX_CFG_FETCH_WIDTH;
-    static_assert(ICACHE_NUM_REQS == 1, "the slices share one icache port");
-
-  #ifdef VX_CFG_VM_ENABLE
-    auto& icache_rsp  = icache_mmu_->RspOut.at(0);
-  #else
-    auto& icache_rsp  = simobject_->icache_rsp_in.at(0);
-  #endif
-    auto& icache_req  = icache_flush_buf_->In;
-
-    // what the registered handshakes see this cycle: each slice's output
-    // buffer, whether its front bursts, whether a fetch response for it waits,
-    // and its prefetch state
-    std::array<uint32_t, FW> occ;
-    std::array<bool, FW> bursting, rsp_waiting, pf_want, pf_present, ipf_want;
-    std::array<Word, FW> ipf_line;
-    std::array<bool, FW> xwant{}, ipf_noted{}, ipf_fired{};
-    std::array<Word, FW> pf_want_line;
-    std::array<uint32_t, FW> reqq_size;
-    for (uint32_t f = 0; f < FW; ++f) {
-      auto& l0 = l0_.at(f);
-      occ[f] = l0.out.size();
-      reqq_size[f] = l0.reqq.size();
-      bursting[f] = !l0.out.empty() && this->l0_burstable(f, l0.out.front());
-      // a burst yields to a fetch that hit and waited last cycle
-      bursting[f] = bursting[f] && !l0.hit_waited;
-      rsp_waiting[f] = false;
-      pf_want[f] = l0.pf_want;
-      pf_want_line[f] = l0.pf_want_line;
-      ipf_want[f] = l0.ipf_want;
-      ipf_line[f] = l0.ipf_line;
-      pf_present[f] = l0.pf_want && this->l0_lookup(f, l0.pf_want_line * VX_CFG_MEM_BLOCK_SIZE) >= 0;
-    }
-    if (!icache_rsp.empty() && !(icache_rsp.peek().tag & L0_PF_TAG)) {
-      rsp_waiting[icache_rsp.peek().tag >> L0_SLICE_SHIFT] = true;
-    }
-
-    // 1. each slice delivers its front entry; once delivered it becomes the
-    // next instruction of its line while it bursts
-    for (uint32_t f = 0; f < FW; ++f) {
-      auto& l0 = l0_.at(f);
-      if (l0.out.empty() || l0.out.front().ready > now)
-        continue;
-      auto& e = l0.out.front();
-      auto trace = e.trace;
-      uint32_t wid = trace->wid;
-      if (e.cont && burst_kill_.at(wid)) {
-        // the instruction ahead of it holds the warp until it resolves
-        burst_kill_.at(wid) = false;
-        assert(ibuf_inflight_.at(wid) > 0);
-        --ibuf_inflight_.at(wid);
-        DT(3, simobject_->name() << " l0-burst-drop: addr=0x" << std::hex << trace->PC << std::dec << ", " << *trace);
-        this->pending_remove(wid);
-        trace->~instr_trace_t();
-        trace_pool_.deallocate(trace, 1);
-        l0.out.pop_front();
-        continue;
-      }
-      if (ibuf_queue_full_r_.at(wid) || !decode_latch_.at(f)->try_push(trace)) {
-        ++perf_stats_.ibuf_stalls;
-        continue;
-      }
-      ++ibuf_queued_.at(wid);
-      DT(3, simobject_->name() << " l0-out: addr=0x" << std::hex << trace->PC << std::dec << ", " << *trace);
-      if (bursting[f]) {
-        auto nt = trace_pool_.allocate(1);
-        new (nt) instr_trace_t(trace->uuid + 1);
-        nt->cid        = trace->cid;
-        nt->wid        = wid;
-        nt->cta_id     = trace->cta_id;
-        nt->tmask      = trace->tmask;
-        nt->PC         = trace->PC + (trace->code2 ? 8 : 4);
-        uint32_t nway = e.way;
-        int nnx = e.nx;
-        Word nline = nt->PC / VX_CFG_MEM_BLOCK_SIZE;
-        if (nline != trace->PC / VX_CFG_MEM_BLOCK_SIZE) {
-          // the burst enters the next line: it asks for the one after, as a fetch would
-          nway = uint32_t(e.nx);
-          nnx = this->l0_lookup(f, (nline + 1) * VX_CFG_MEM_BLOCK_SIZE);
-          if (nnx < 0
-           && !(l0.pf_inflight && l0.pf_line == nline + 1)) {
-            xwant[f] = true;
-            l0.pf_want_line = nline + 1;
-          }
-          this->ipf_note(l0, nline, ipf_noted[f]);
-        }
-        this->fill_code(nt, l0.lines.at(nway).data.data());
-        trace->burst_more = true;
-        this->pending_add(wid);
-        ++ibuf_inflight_.at(wid);
-        e = {nt, nway, nnx, e.burst + 1, now + 1, true};
-      } else {
-        l0.out.pop_front();
-      }
-    }
-
-    // 2. each slice looks up its scheduled fetch: a hit enters the output
-    // buffer when the registered state lets it; a miss asks for the icache.
-    // The lookup also names the line to prefetch next.
-    std::array<instr_trace_t*, FW> miss{};
-    std::array<bool, FW> want_set{};
-    std::array<bool, FW> hit_waits{};
-    for (uint32_t f = 0; f < FW; ++f) {
-      auto& fetch_latch = *fetch_latch_.at(f);
-      if (fetch_latch.empty())
-        continue;
-      auto trace = fetch_latch.peek();
-      auto& l0 = l0_.at(f);
-      Word next_line = trace->PC / VX_CFG_MEM_BLOCK_SIZE + 1;
-      this->ipf_note(l0, next_line - 1, ipf_noted[f]);
-      int next_way = this->l0_lookup(f, next_line * VX_CFG_MEM_BLOCK_SIZE);
-      if (next_way < 0
-       && !(l0.pf_inflight && l0.pf_line == next_line)) {
-        want_set[f] = true;
-        l0.pf_want_line = next_line;
-      }
-      int way = this->l0_lookup(f, trace->PC);
-      if (way < 0) {
-        miss[f] = trace;
-        continue;
-      }
-      if (occ[f] > 1 || rsp_waiting[f] || bursting[f]) {
-        ++perf_stats_.fetch_stalls;
-        hit_waits[f] = true;
-        continue;
-      }
-      this->fill_code(trace, l0.lines.at(way).data.data());
-      l0.out.push_back({trace, uint32_t(way), next_way, 0, now + 1, false});
-      fetch_latch.pop();
-    }
-
-    // 3. the icache response: a prefetch installs its line; a fetch enters its
-    // slice's output buffer while the buffer is not full
-    if (!icache_rsp.empty()) {
-      auto& mem_rsp = icache_rsp.peek();
-      uint32_t f = (mem_rsp.tag & ~(L0_PF_TAG | L0_IPF_TAG)) >> L0_SLICE_SHIFT;
-      auto& l0 = l0_.at(f);
-      if (mem_rsp.tag & L0_PF_TAG) {
-        // a prefetch back late (two or more 16-cycle ticks) missed the icache
-        bool late = ((this->l0_tick(now) - mem_rsp.tag) & L0_STAMP_MASK) >= 2;
-        l0.ipf_conf = late ? 3 : (l0.ipf_conf ? l0.ipf_conf - 1 : 0);
-      }
-      if (mem_rsp.tag & L0_IPF_TAG) {
-        icache_rsp.pop();
-      } else if (mem_rsp.tag & L0_PF_TAG) {
-        assert(l0.pf_inflight);
-        this->l0_install(f, l0.pf_line * VX_CFG_MEM_BLOCK_SIZE, mem_rsp.data->data());
-        DT(3, simobject_->name() << " l0-prefetch-rsp: addr=0x" << std::hex << l0.pf_line * VX_CFG_MEM_BLOCK_SIZE << std::dec);
-        l0.pf_inflight = false;
-        icache_rsp.pop();
-      } else if (occ[f] < 2) {
-        uint32_t tag = mem_rsp.tag & ((1u << L0_SLICE_SHIFT) - 1);
-        auto trace = pending_icache_.at(f).at(tag);
-        this->fill_code(trace, mem_rsp.data->data());
-        uint32_t way = this->l0_install(f, trace->PC, mem_rsp.data->data());
-        // a returned line's run stops at its end, as in the RTL
-        l0.out.push_back({trace, way, -1, 0, now + 1, false});
-        DT(3, simobject_->name() << " icache-rsp: addr=0x" << std::hex << trace->PC << ", tag=0x" << mem_rsp.tag << std::dec << ", " << *trace);
-        pending_icache_.at(f).release(tag);
-        icache_rsp.pop();
-        --pending_ifetches_;
-      }
-    }
-
-    // 4. the shared port takes one request a cycle, round-robin over the
-    // slices' request buffers (two entries each, registered output); each
-    // slice then puts in one request, its fetch miss or else its prefetch
-    for (uint32_t i = 0; i < FW; ++i) {
-      uint32_t f = (l0_rr_ + i) % FW;
-      auto& reqq = l0_.at(f).reqq;
-      if (reqq.empty() || reqq.front().second > now)
-        continue;
-      if (icache_req.try_send(reqq.front().first, 0)) {
-        DT(3, simobject_->name() << " icache-req: addr=0x" << std::hex << reqq.front().first.addr << ", tag=0x" << reqq.front().first.tag << std::dec);
-        reqq.pop_front();
-        l0_rr_ = (f + 1) % FW;
-      } else {
-        ++perf_stats_.fetch_stalls;
-      }
-      break;
-    }
-    for (uint32_t f = 0; f < FW; ++f) {
-      auto& l0 = l0_.at(f);
-      if (reqq_size[f] >= 2)
-        continue;
-      MemReq mem_req;
-      if (miss[f] != nullptr) {
-        auto& pending_icache = pending_icache_.at(f);
-        if (pending_icache.full()) {
-          ++perf_stats_.fetch_stalls;
-          continue;
-        }
-        uint32_t tag    = pending_icache.allocate(miss[f]);
-        mem_req.addr    = miss[f]->PC;
-        mem_req.tag     = (f << L0_SLICE_SHIFT) | tag;
-        mem_req.hart_id = miss[f]->cid;
-        mem_req.uuid    = miss[f]->uuid;
-        fetch_latch_.at(f)->pop();
-        ++perf_stats_.ifetches;
-        ++pending_ifetches_;
-      } else if (pf_want[f] && !l0.pf_inflight && !pf_present[f]) {
-        mem_req.addr    = pf_want_line[f] * VX_CFG_MEM_BLOCK_SIZE;
-        mem_req.tag     = L0_PF_TAG | (f << L0_SLICE_SHIFT) | this->l0_tick(now);
-        mem_req.hart_id = simobject_->id();
-        DT(3, simobject_->name() << " l0-prefetch: addr=0x" << std::hex << mem_req.addr << std::dec);
-        l0.pf_inflight = true;
-        l0.pf_line = pf_want_line[f];
-        pf_want[f] = false;
-      } else if (ipf_want[f]) {
-        mem_req.addr    = ipf_line[f] * VX_CFG_MEM_BLOCK_SIZE;
-        mem_req.tag     = L0_PF_TAG | L0_IPF_TAG | (f << L0_SLICE_SHIFT) | this->l0_tick(now);
-        mem_req.hart_id = simobject_->id();
-        DT(3, simobject_->name() << " icache-prefetch: addr=0x" << std::hex << mem_req.addr << std::dec);
-        l0.ipf_sent[1] = l0.ipf_sent[0];
-        l0.ipf_sent[0] = {true, ipf_line[f]};
-        ipf_fired[f] = true;
-      } else {
-        continue;
-      }
-      l0.reqq.push_back({mem_req, now + 1});
-    }
-
-    // the prefetch wanted next: a new lookup's, else the old one until it is sent or present
-    for (uint32_t f = 0; f < FW; ++f) {
-      auto& l0 = l0_.at(f);
-      l0.hit_waited = hit_waits[f];
-      if (ipf_fired[f] && !ipf_noted[f]) {
-        l0.ipf_want = false;
-      }
-      if (want_set[f] || xwant[f]) {
-        l0.pf_want = true;
-      } else {
-        l0.pf_want = pf_want[f] && !pf_present[f];
-        l0.pf_want_line = pf_want_line[f];
-      }
-    }
   }
 #endif
 
   void decode() {
+#ifdef VX_CFG_EXT_RWIN_ENABLE
+    for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
+      assert(ibuf_inflight_.at(w) >= ibuf_dropped_.at(w));
+      ibuf_inflight_.at(w) -= ibuf_dropped_.at(w);
+      ibuf_dropped_.at(w) = 0;
+    }
+#endif
     for (uint32_t f = 0; f < VX_CFG_FETCH_WIDTH; ++f) {
       this->decode_slice(*decode_latch_.at(f));
     }
@@ -1280,14 +1428,18 @@ public:
         scheduler_->set_reg_window(trace->wid, rwin_op.win);
       }
       scheduler_->advance_pc(trace, 4);
-    #if VX_CFG_ICACHE_L0_LINES != 0
-      if (!trace->burst_more)
-    #endif
-      scheduler_->resume(trace->wid);
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+      if (!trace->run_more)
+#endif
+        scheduler_->resume(trace->wid);
       rwin_stats_.rwins += !rwin_op.prefix;
       DT(3, simobject_->name() << "-pipeline decode: rwin=0x" << std::hex << rwin_op.win << std::dec << ", " << *trace);
       decode_latch.pop();
-      this->ibuf_release(trace->wid);
+      // its ibuffer slot frees the cycle after, through decode's registered
+      // handshake to the scheduler, as in the RTL
+      assert(ibuf_queued_.at(trace->wid) > 0);
+      --ibuf_queued_.at(trace->wid);
+      ++ibuf_dropped_.at(trace->wid);
       this->pending_remove(trace->wid);
       trace->~instr_trace_t();
       trace_pool_.deallocate(trace, 1);
@@ -1302,9 +1454,9 @@ public:
       }
       rwin_stats_.high_instrs += high;
     }
-  #else
+#else
     auto instr = decoder_->decode(trace->code, trace->uuid, fs_off);
-  #endif
+#endif
     if (instr->fs_dirty()) {
       warp.mstatus |= MSTATUS_FS;
     }
@@ -1343,18 +1495,17 @@ public:
     }
 
     // Resume warp for non-stalling instructions (ALU, FPU);
-    // stalling instructions (LSU, SFU, TCU, branches) stay suspended until commit
-  #if VX_CFG_ICACHE_L0_LINES != 0
-    if (trace->burst_more) {
-      burst_kill_.at(trace->wid) = trace->fetch_stall;
-    } else if (!trace->fetch_stall) {
+    // stalling instructions (LSU, SFU, TCU, branches) stay suspended until commit.
+    // An L0 run holds the warp until its last instruction; a stalling one
+    // inside the run drops the instruction behind it.
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+    if (trace->run_more) {
+      run_kill_.at(trace->wid) = trace->fetch_stall;
+    } else
+#endif
+        if (!trace->fetch_stall) {
       scheduler_->resume(trace->wid);
     }
-  #else
-    if (!trace->fetch_stall) {
-      scheduler_->resume(trace->wid);
-    }
-  #endif
 
     DT(3, simobject_->name() << "-pipeline decode: " << *trace);
 
@@ -1568,24 +1719,6 @@ public:
         ++perf_stats_.scrb_stalls;
       }
     }
-  }
-
-  // the icache is invalidated, and with it every slice's L0
-  void icache_l0_flush() {
-  #if VX_CFG_ICACHE_L0_LINES != 0
-    for (auto& l0 : l0_) {
-      for (auto& l : l0.lines) {
-        l.valid = false;
-      }
-      l0.victim = 0;
-      for (auto& e : l0.out) {
-        e.nx = -1;
-      }
-      l0.pf_want = false;
-      l0.ipf_want = false;
-      l0.ipf_sent = {};
-    }
-  #endif
   }
 
   void ibuf_release(uint32_t wid) {
@@ -2094,48 +2227,10 @@ private:
     uint64_t prefixes = 0;
     uint64_t fused = 0;
   } rwin_stats_;
-  // windows of an unfused vx_rpfx (it ended a line), per warp; -1 = none
+  // windows of an unfused vx_rpfx, per warp; -1 = none
   std::vector<int32_t> pending_pfx_ = std::vector<int32_t>(VX_CFG_NUM_WARPS, -1);
-#endif
-#if VX_CFG_ICACHE_L0_LINES != 0
-  static_assert(!VX_CFG_EXT_C_ENABLED, "the L0 serves the fixed-length fetch path");
-  // per fetch slice: whole icache lines, replaced round-robin, and the one hit
-  // on its way to decode
-  // instructions one burst can deliver before its slot serves another fetch
-  static constexpr uint32_t L0_BURST = 16;
-  // lines ahead of the fetch the icache prefetch asks for
-  static constexpr uint32_t L0_IPF_DIST = 4;
-  static uint32_t l0_tick(uint64_t now) { return (now >> 4) & L0_STAMP_MASK; }
-  struct L0 {
-    struct Line {
-      bool valid = false;
-      Word tag = 0;
-      std::array<uint8_t, VX_CFG_MEM_BLOCK_SIZE> data;
-    };
-    std::array<Line, VX_CFG_ICACHE_L0_LINES> lines;
-    uint32_t victim = 0;
-    std::deque<L0Entry> out;
-    // the next line to prefetch, and the one in flight
-    bool pf_want = false;
-    Word pf_want_line = 0;
-    bool pf_inflight = false;
-    Word pf_line = 0;
-    // the icache prefetch wanted next, the last two sent, and how recently a
-    // prefetch missed the icache
-    bool ipf_want = false;
-    Word ipf_line = 0;
-    std::array<std::pair<bool, Word>, 2> ipf_sent{};
-    uint32_t ipf_conf = 0;
-    // a fetch hit but could not enter the output buffer last cycle
-    bool hit_waited = false;
-    // the requests on their way to the shared icache port, and the cycle each
-    // can leave
-    std::deque<std::pair<MemReq, uint64_t>> reqq;
-  };
-  std::vector<L0> l0_ = std::vector<L0>(VX_CFG_FETCH_WIDTH);
-  uint32_t l0_rr_ = 0;
-  // per warp: decode found a stalling instruction that a burst ran past
-  std::vector<bool> burst_kill_ = std::vector<bool>(VX_CFG_NUM_WARPS, false);
+  // per warp: ibuffer slots of window writes decode consumed this cycle
+  std::vector<uint32_t> ibuf_dropped_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
 #endif
 
   // [iw][fu] commit staging: FU outputs land here one registered stage
@@ -2200,6 +2295,69 @@ private:
 
   PoolAllocator<instr_trace_t, 64> trace_pool_;
 
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+  static_assert(!VX_CFG_EXT_C_ENABLED, "the L0 serves the fixed-length fetch path");
+  static_assert(ICACHE_L0_LINES >= 4 && (ICACHE_L0_LINES & (ICACHE_L0_LINES - 1)) == 0,
+                "the L0 needs a power of two of at least four lines");
+  // instructions one run can deliver before its slot serves another fetch
+  static constexpr uint32_t L0_RUN_MAX = 16;
+  // the icache prefetch's distance in lines
+  static constexpr uint32_t L0_IPF_DIST = 4;
+  static constexpr uint32_t L0_BEATS = VX_CFG_ICACHE_L0_FILL_BEATS;
+  static constexpr uint32_t L0_BEAT_SIZE = VX_CFG_MEM_BLOCK_SIZE / L0_BEATS;
+  static_assert(L0_BEATS >= 2 && L0_BEAT_SIZE * L0_BEATS == VX_CFG_MEM_BLOCK_SIZE && L0_BEAT_SIZE >= 8,
+                "the L0 fills a line in beats of two or more instructions");
+  // per fetch slice: direct-mapped icache lines and its output buffer
+  struct L0 {
+    struct Line {
+      bool valid = false;
+      Word tag = 0;
+      uint32_t beats = 0; // the beats of the line received
+      uint32_t pend = 0;  // the beats of the line requested, not yet received
+      std::array<uint8_t, VX_CFG_MEM_BLOCK_SIZE> data;
+    };
+    std::array<Line, ICACHE_L0_LINES> lines;
+    std::deque<L0Entry> out;
+    // the next line to prefetch
+    bool pf_want = false;
+    Word pf_want_line = 0;
+    // the line whose beats are being requested, one a cycle: its way, the beats
+    // left, and the beat to ask for next
+    bool seq = false;
+    uint32_t seq_way = 0;
+    Word seq_line = 0;
+    uint32_t seq_left = 0;
+    uint32_t seq_beat = 0;
+    // the beat requests in flight, by tag: way, line, beat; and the flush count
+    // they were sent under (a flush drops them)
+    struct Fill {
+      uint32_t way;
+      Word line;
+      uint32_t beat;
+      uint32_t gen;
+    };
+    std::unordered_map<uint32_t, Fill> fills;
+    uint32_t fill_tag = 0;
+    std::unordered_map<uint32_t, Fill> demands;
+    uint32_t gen = 0;
+    // a fetch hit but could not enter the output buffer last cycle
+    bool hit_waited = false;
+    // the icache prefetch wanted next, the last two sent, and how recently a
+    // fill beat or prefetch came back late
+    bool ipf_want = false;
+    Word ipf_line = 0;
+    std::array<std::pair<bool, Word>, 2> ipf_sent{};
+    uint32_t ipf_conf = 0;
+    // the requests on their way to the shared icache port, and the cycle each
+    // can leave
+    std::deque<std::pair<MemReq, uint64_t>> reqq;
+  };
+  std::vector<L0> l0_ = std::vector<L0>(VX_CFG_FETCH_WIDTH);
+  uint32_t l0_rr_ = 0;
+  // per warp: decode found a stalling instruction that a run continued past
+  std::vector<bool> run_kill_ = std::vector<bool>(VX_CFG_NUM_WARPS, false);
+#endif
+
 #ifdef VX_CFG_EXT_C_ENABLE
   // RVC fetch SimObject per frontend slice (per-warp halfword buffer + refetch
   // queue + pick/commit_request helpers). See decompressor.h.
@@ -2260,12 +2418,14 @@ bool Core::running() const {
   return impl_->running();
 }
 
-bool Core::mem_req_drained() const {
-  return impl_->mem_req_drained();
+void Core::icache_l0_flush() {
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+  impl_->icache_l0_flush();
+#endif
 }
 
-void Core::icache_l0_flush() {
-  impl_->icache_l0_flush();
+bool Core::mem_req_drained() const {
+  return impl_->mem_req_drained();
 }
 
 void Core::resume(uint32_t wid) {

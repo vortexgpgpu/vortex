@@ -1686,8 +1686,10 @@ package VX_gpu_pkg;
         logic                   is_rvc;
     `elsif VX_CFG_EXT_RWIN_ENABLE
         logic [31:0]            instr2; // the next word when it shares the fetch word (else 0)
-        logic                   burst_more; // the L0 delivers the next instruction of the line behind it
-        logic                   burst_cont; // this instruction continues an L0 burst
+    `endif
+    `ifdef VX_CFG_ICACHE_L0_ENABLE
+        logic                   run_more; // the L0 delivers the next instruction of the run behind it
+        logic                   run_cont; // this instruction continues an L0 run
     `endif
     } fetch_t;
 
@@ -2137,33 +2139,45 @@ package VX_gpu_pkg;
     // Block size in bytes
     localparam ICACHE_LINE_SIZE	    = `VX_CFG_L1_LINE_SIZE;
 
-    // Lines in each fetch slice's L0, which needs whole lines from the icache
+    // Lines in each fetch slice's L0, and the beats it fills a line in, one
+    // icache word each
+`ifdef VX_CFG_ICACHE_L0_ENABLE
     localparam ICACHE_L0_LINES      = `VX_CFG_ICACHE_L0_LINES;
+    localparam ICACHE_L0_BEATS      = `VX_CFG_ICACHE_L0_FILL_BEATS;
+`else
+    localparam ICACHE_L0_LINES      = 0;
+    localparam ICACHE_L0_BEATS      = 1;
+`endif
 
-    // Word size in bytes
-    // Register windows fetch 8 bytes, so a vx_rwin and the instruction after it
-    // in the same aligned pair reach decode together.
+    // Word size in bytes. Without the L0, register windows fetch 8 bytes, so a
+    // vx_rwin and the instruction after it in the same aligned pair reach
+    // decode together.
     localparam RWIN_FUSED_FETCH     = `VX_CFG_EXT_RWIN_ENABLED && !`VX_CFG_EXT_C_ENABLED;
-    localparam ICACHE_WORD_SIZE	    = (ICACHE_L0_LINES != 0) ? ICACHE_LINE_SIZE : (RWIN_FUSED_FETCH ? 8 : 4);
-    localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
+    localparam ICACHE_WORD_SIZE     = (ICACHE_L0_LINES != 0) ? (ICACHE_LINE_SIZE / ICACHE_L0_BEATS) : (RWIN_FUSED_FETCH ? 8 : 4);
+    localparam ICACHE_ADDR_WIDTH    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
-    // Request ports per core: one per frontend slice, each fetching its own warps;
-    // with the L0, one the slices share for its fills
+    // Request ports per core: one per frontend slice, each fetching its own
+    // warps; with the L0, one that the slices share for its fills
     localparam ICACHE_NUM_REQS  = (ICACHE_L0_LINES != 0) ? 1 : `VX_CFG_FETCH_WIDTH;
     localparam ICACHE_NUM_BANKS = `VX_CFG_ICACHE_NUM_BANKS;
 
     // Core request tag Id bits: the warp id local to the requesting frontend slice
     localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
 
-    // An L0 prefetch is marked in its request tag, with whether it is an icache
-    // prefetch and the 4-bit tick it left on.
-    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? 6 : 0;
+    // With register windows the L0 also prefetches into the icache, a request
+    // whose response it drops.
+    localparam ICACHE_L0_IPF = (ICACHE_L0_LINES != 0) && `VX_CFG_EXT_RWIN_ENABLED;
 
-    // Core request tag bits as VX_fetch writes them (UUID + [L0 prefetch field] + warp id).
+    // An L0 fill beat that no fetch waits for is marked in its request tag,
+    // with the set and the beat it fills; with the icache prefetch, also a bit
+    // marking a prefetch and the 16-cycle tick (4 bits) the request was sent in.
+    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? (1 + (ICACHE_L0_IPF ? 5 : 0) + `CLOG2(ICACHE_L0_LINES) + `CLOG2(ICACHE_L0_BEATS)) : 0;
+
+    // Core request tag bits as VX_fetch writes them (UUID + [L0 prefetch] + warp id).
     localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_FETCH_PF_BITS + ICACHE_TAG_ID_BITS);
 
-    // A slice's request tag adds the core's flush select bit (the LSB); the
-    // arbiter that shares the icache port among the slices adds their index above it.
+    // A slice's tag with the flush arbiter's select bit; the arbiter that shares
+    // the icache port among the slices adds their index above it.
     localparam ICACHE_SLICE_TAG_WIDTH = (ICACHE_FETCH_TAG_WIDTH + 1);
     localparam ICACHE_ARB_SEL_BITS    = (ICACHE_NUM_REQS < `VX_CFG_FETCH_WIDTH) ? `CLOG2(`VX_CFG_FETCH_WIDTH) : 0;
 

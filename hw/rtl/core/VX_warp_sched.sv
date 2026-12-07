@@ -51,10 +51,10 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
     input wire [PER_FETCH_WARPS-1:0] committed,
     input wire [PER_FETCH_WARPS-1:0] ibuf_pop,
     output wire [PER_FETCH_WARPS-1:0] pending_alm_empty,
-    // per warp: an L0 burst took an ibuffer slot, or gave it back when decode
+    // per warp: an L0 run took an ibuffer slot, or gave it back when decode
     // dropped its instruction
-    input wire [PER_FETCH_WARPS-1:0] burst_take,
-    input wire [PER_FETCH_WARPS-1:0] burst_refund,
+    input wire [PER_FETCH_WARPS-1:0] run_take,
+    input wire [PER_FETCH_WARPS-1:0] run_refund,
     // per warp: the ibuffer has a free slot (registered)
     output wire [PER_FETCH_WARPS-1:0] ibuf_free,
 
@@ -180,12 +180,12 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .dec_unlock        (decode_sched_if.unlock),
             .dec_fs_dirty      (decode_sched_if.fs_dirty),
             .dec_fused         (decode_sched_if.fused),
-        `ifdef VX_CFG_EXT_RWIN_ENABLE
-            .dec_cont          (decode_sched_if.cont),
-        `endif
             .dec_drop          (decode_sched_if.drop),
         `ifdef VX_CFG_EXT_C_ENABLE
             .dec_is_rvc        (decode_sched_if.is_rvc),
+        `endif
+        `ifdef VX_CFG_ICACHE_L0_ENABLE
+            .dec_cont          (decode_sched_if.cont),
         `endif
             .branch            (branch[QA]),
             .br_hit            (branch[QA].valid && (br_lid[QA] == LID)),
@@ -204,8 +204,8 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .sched_fire        (sched_fire),
             .sched_sel         (cand_onehot[l]),
             .ibuf_pop          (ibuf_pop[l]),
-            .burst_take        (burst_take[l]),
-            .burst_refund      (burst_refund[l]),
+            .run_take          (run_take[l]),
+            .run_refund        (run_refund[l]),
             .issued            (issued[l]),
             .committed         (committed[l]),
             .active            (active_warps[l]),

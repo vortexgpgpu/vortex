@@ -73,7 +73,20 @@ VX_CFG_NUM_THREADS = 4
 VX_CFG_NUM_BARRIERS = 8
 VX_CFG_MAX_BAR_EVENTS = 32
 
-VX_CFG_IBUF_SIZE = 4
+# Fetch L0: each fetch slice keeps icache lines, and a fetch that hits there
+# reaches decode without the icache's round trip. A warp fetches again only
+# after its instruction is decoded, so with few warps per slice that round trip
+# bounds issue; register windows trade warps for registers, so the L0 is on
+# with them. The slices then share one icache bank, and two ibuffer entries per
+# warp suffice. Fixed-length fetch only (no C). It is derived here, ahead of
+# VX_CFG_IBUF_SIZE and VX_CFG_ICACHE_NUM_BANKS: the generated headers test it
+# in file order.
+VX_CFG_ICACHE_L0_ENABLE = "expr: $VX_CFG_EXT_RWIN_ENABLE and not $VX_CFG_EXT_C_ENABLE"
+# Instruction buffer entries per warp between decode and issue. They cover the
+# fetch round trip of a warp's next instruction: two cover an L0 hit, four the
+# icache's. Register windows leave few warps per slice, which an L0 run then
+# feeds alone, so they keep four.
+VX_CFG_IBUF_SIZE = "expr: 2 if $VX_CFG_ICACHE_L0_ENABLE and not $VX_CFG_EXT_RWIN_ENABLE else 4"
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
 # Dispatch credits per execution unit and issue slice: ops in flight from issue
 # until the unit takes them. They cover the operand read as well as the queue,
@@ -286,19 +299,17 @@ VX_CFG_ICACHE_MREQ_SIZE = 0
 VX_CFG_ICACHE_CRSQ_SIZE = 0
 VX_CFG_ICACHE_MEM_PORTS = 1
 # banks behind the fetch-slice request ports; with the fetch L0 the slices share
-# one port, which a bank serves. The test repeats VX_CFG_ICACHE_L0_LINES's own,
-# since a config test can only name flags: a study that sets the L0 to 0 with
-# windows sets this too.
-VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if ($VX_CFG_EXT_RWIN_ENABLE and not $VX_CFG_EXT_C_ENABLE) else pow(2, clog2($VX_CFG_FETCH_WIDTH))"
+# one port, which a bank serves
+VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))"
 # Merge same-line fetches from the core's slices in the same cycle into one
 # bank access; the response goes to every merged slice, each with its word.
 VX_CFG_ICACHE_READ_MERGE = 1
 VX_CFG_ICACHE_LATENCY = "expr: 2 + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
-# Lines in each fetch slice's L0, a buffer of whole icache lines that a fetch
-# hits in a cycle instead of the icache's ~6. A warp fetches again only after
-# its instruction is decoded, so with few warps per slice the icache latency
-# bounds issue; register windows trade warps for registers. 0 = no L0.
-VX_CFG_ICACHE_L0_LINES = "expr: 4 if ($VX_CFG_EXT_RWIN_ENABLE and not $VX_CFG_EXT_C_ENABLE) else 0"
+# Fetch L0 lines per fetch slice, direct-mapped: a power of two, at least 4.
+VX_CFG_ICACHE_L0_LINES = 32
+# Fetch L0 line fill beats: a line fills one icache word at a time, so the
+# icache word is the line over the beats.
+VX_CFG_ICACHE_L0_FILL_BEATS = 4
 
 VX_CFG_DCACHE_SIZE = 16384
 VX_CFG_DCACHE_NUM_WAYS = 4

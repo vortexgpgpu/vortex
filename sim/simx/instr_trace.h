@@ -34,11 +34,7 @@ public:
   Word        PC;
   uint32_t    code;
   // instruction after a fused vx_rpfx (64-bit encoding model)
-  uint32_t    code2;
-#if VX_CFG_ICACHE_L0_LINES != 0
-  // fetch delivers the next instruction of this one's L0 line behind it
-  bool        burst_more = false;
-#endif
+  uint32_t code2;
   bool        wb;
 
   RegOpd      dst_reg;
@@ -83,6 +79,10 @@ public:
 
   bool fetch_stall;
 
+  // The fetch L0 delivers the warp's next instruction behind this one (a run):
+  // decode keeps the warp locked.
+  bool run_more = false;
+
   // Set by a func-unit when a fetch_stall instruction has resolved; the warp
   // is released when the trace drains from the FU output (commit fan-in).
   // Branches and warp-control ops release their warp as they resolve instead
@@ -125,42 +125,39 @@ public:
     , log_once_(false)
   {}
 
-  instr_trace_t(const instr_trace_t& rhs)
-    : uuid(rhs.uuid)
-    , cid(rhs.cid)
-    , wid(rhs.wid)
-    , cta_id(rhs.cta_id)
-    , tmask(rhs.tmask)
-    , PC(rhs.PC)
-    , code(rhs.code)
-    , code2(rhs.code2)
-#if VX_CFG_ICACHE_L0_LINES != 0
-    , burst_more(rhs.burst_more)
-#endif
-    , wb(rhs.wb)
-    , dst_reg(rhs.dst_reg)
-    , src_regs(rhs.src_regs)
-    , fu_type(rhs.fu_type)
-    , op_type(rhs.op_type)
-    , src_data(rhs.src_data)
-    , dst_data(rhs.dst_data)
-    , dst_bytesel(rhs.dst_bytesel)
+  instr_trace_t(const instr_trace_t &rhs)
+      : uuid(rhs.uuid)
+      , cid(rhs.cid)
+      , wid(rhs.wid)
+      , cta_id(rhs.cta_id)
+      , tmask(rhs.tmask)
+      , PC(rhs.PC)
+      , code(rhs.code)
+      , code2(rhs.code2)
+      , wb(rhs.wb)
+      , dst_reg(rhs.dst_reg)
+      , src_regs(rhs.src_regs)
+      , fu_type(rhs.fu_type)
+      , op_type(rhs.op_type)
+      , src_data(rhs.src_data)
+      , dst_data(rhs.dst_data)
+      , dst_bytesel(rhs.dst_bytesel)
 #ifdef LSU_WIDE_ENABLE
-    , dst_cnt(rhs.dst_cnt)
-    , dst_data_hi(rhs.dst_data_hi)
+      , dst_cnt(rhs.dst_cnt)
+      , dst_data_hi(rhs.dst_data_hi)
 #endif
-    , instr_ptr(rhs.instr_ptr)
-    , pid(rhs.pid)
-    , sop(rhs.sop)
-    , eop(rhs.eop)
-    , num_pkts(rhs.num_pkts)
-    , rsp_tracked(rhs.rsp_tracked)
-    , rsp_last(rhs.rsp_last)
-    , fetch_stall(rhs.fetch_stall)
-    , resume_warp(rhs.resume_warp)
-    , ibuf_time(rhs.ibuf_time)
-    , log_once_(false)
-  {}
+      , instr_ptr(rhs.instr_ptr)
+      , pid(rhs.pid)
+      , sop(rhs.sop)
+      , eop(rhs.eop)
+      , num_pkts(rhs.num_pkts)
+      , rsp_tracked(rhs.rsp_tracked)
+      , rsp_last(rhs.rsp_last)
+      , fetch_stall(rhs.fetch_stall)
+      , resume_warp(rhs.resume_warp)
+      , ibuf_time(rhs.ibuf_time)
+      , log_once_(false) {
+  }
 
   ~instr_trace_t() {}
 

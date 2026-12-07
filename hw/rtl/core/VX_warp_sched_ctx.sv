@@ -56,10 +56,10 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
 `ifdef VX_CFG_EXT_C_ENABLE
     input wire              dec_is_rvc,
 `endif
-    // a fused vx_rwin pair (8 bytes); with windows, an instruction continuing
-    // an L0 burst, which was never scheduled
+    // a fused vx_rwin pair (8 bytes)
     input wire              dec_fused,
-`ifdef VX_CFG_EXT_RWIN_ENABLE
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    // the decoded instruction continued an L0 run, which was never scheduled
     input wire              dec_cont,
 `endif
     // decode consumed the warp's instruction (vx_rwin): its ibuffer slot is free
@@ -89,10 +89,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     input wire              sched_fire,
     input wire              sched_sel,
     input wire              ibuf_pop,
-    // an L0 burst took an ibuffer slot, or gave it back when decode dropped
-    // its instruction
-    input wire              burst_take,
-    input wire              burst_refund,
+    input wire              run_take,
+    input wire              run_refund,
     input wire              issued,
     input wire              committed,
 
@@ -265,9 +263,9 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         end
 
     `ifndef VX_CFG_EXT_C_ENABLE
-    `ifdef VX_CFG_EXT_RWIN_ENABLE
+    `ifdef VX_CFG_ICACHE_L0_ENABLE
         // A fused vx_rwin pair is 8 bytes and schedule advanced the PC by 4;
-        // an instruction continuing an L0 burst was never scheduled.
+        // an instruction continuing an L0 run was never scheduled.
         if (dec_hit && (dec_fused || dec_cont)) begin
             pc_n = pc_r + from_fullPC(`VX_CFG_XLEN'((dec_fused && dec_cont) ? 8 : 4));
         end
@@ -369,16 +367,21 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     logic ibuf_full_r;
 `ifdef VX_CFG_EXT_C_ENABLE
     `UNUSED_VAR (dec_fused)
-`ifdef VX_CFG_EXT_RWIN_ENABLE
-    `UNUSED_VAR (dec_cont)
 `endif
-`endif
-    // a scheduled fetch or an L0 burst takes its slot as it is made, so the
+    // a scheduled fetch or an L0 run takes its slot as it is made, so the
     // instruction never waits at decode for one
-    wire ibuf_incr = (sched_fire && sched_sel) || burst_take;
+    wire l0_run_take   = (ICACHE_L0_LINES != 0) && run_take;
+    wire l0_run_refund = (ICACHE_L0_LINES != 0) && run_refund;
+    if (ICACHE_L0_LINES == 0) begin : g_no_l0_run
+        `UNUSED_VAR (run_take)
+        `UNUSED_VAR (run_refund)
+    end
+    `RUNTIME_ASSERT(~(l0_run_take && ibuf_full_r), ("%t: an L0 run took a slot of a full ibuffer", $time))
+    `RUNTIME_ASSERT(~l0_run_refund || (ibuf_size_r != '0), ("%t: an L0 run refunded a slot of an empty ibuffer", $time))
+    wire ibuf_incr = (sched_fire && sched_sel) || l0_run_take;
     wire ibuf_drop = dec_hit && dec_drop;
     assign ibuf_size_n = ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop)
-                       - IBUF_CW'(ibuf_drop) - IBUF_CW'(burst_refund);
+                       - IBUF_CW'(ibuf_drop) - IBUF_CW'(l0_run_refund);
     wire ibuf_full_n = (ibuf_size_n == IBUF_CW'(`VX_CFG_IBUF_SIZE));
     always @(posedge clk) begin
         if (reset) begin
@@ -390,7 +393,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         end
     end
     assign ibuf_full = ibuf_full_r;
-    assign ibuf_free = ~ibuf_full_r;
+    assign ibuf_free = (ICACHE_L0_LINES != 0) && ~ibuf_full_r;
 
     VX_pending_size #(
         .SIZE      (256),

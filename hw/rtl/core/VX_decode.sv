@@ -29,8 +29,8 @@ module VX_decode import
     // outputs
     VX_decode_if.master     decode_if,
     VX_decode_sched_if.master decode_sched_if,
-    // a stalling instruction an L0 burst ran past: fetch drops the next one
-    output wire             burst_kill
+    // a stalling instruction an L0 run continued past: fetch drops the next one
+    output wire             run_kill
 );
 
     `UNUSED_SPARAM (INSTANCE_ID)
@@ -1334,22 +1334,28 @@ module VX_decode import
     reg                  decode_sched_fs_write_r;
     reg                  decode_sched_trap_r;
     reg [NW_WIDTH-1:0]   decode_sched_wid_r;
-`ifdef VX_CFG_EXT_RWIN_ENABLE
-    reg                  decode_sched_cont_r;
-    reg                  burst_kill_r;
-`endif
-`ifdef VX_CFG_EXT_C_ENABLE
-    wire burst_more = 1'b0;
-    wire burst_cont = 1'b0;
-`elsif VX_CFG_EXT_RWIN_ENABLE
-    // an instruction with more of its L0 line behind it keeps its warp locked
-    wire burst_more = fetch_if.data.burst_more;
-    wire burst_cont = fetch_if.data.burst_cont;
-`else
-    wire burst_more = 1'b0;
-`endif
 `ifdef VX_CFG_EXT_C_ENABLE
     reg                  decode_sched_is_rvc_r;
+`endif
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    // the warp stays locked while its L0 run continues; a stalling instruction
+    // the run continued past drops the run's next instruction
+    wire run_more = fetch_if.data.run_more;
+    reg  decode_sched_cont_r;
+    reg  run_kill_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            run_kill_r <= 1'b0;
+        end else begin
+            run_kill_r <= fetch_fire && run_more && is_wstall && ~is_rwin;
+        end
+        decode_sched_cont_r <= fetch_if.data.run_cont;
+    end
+    assign decode_sched_if.cont = decode_sched_cont_r;
+    assign run_kill = run_kill_r;
+`else
+    wire run_more = 1'b0;
+    assign run_kill = 1'b0;
 `endif
 
     always @(posedge clk) begin
@@ -1357,7 +1363,7 @@ module VX_decode import
             decode_sched_valid_r <= 1'b0;
         end else begin
             decode_sched_valid_r  <= fetch_fire;
-            decode_sched_unlock_r <= (~is_wstall || is_rwin) && ~burst_more;
+            decode_sched_unlock_r <= (~is_wstall || is_rwin) && ~run_more;
             decode_sched_drop_r   <= is_rwin;
             decode_sched_fused_r  <= rwin_fused;
             decode_sched_fs_write_r <= fs_write_fcsr;
@@ -1368,21 +1374,6 @@ module VX_decode import
         `endif
         end
     end
-
-`ifdef VX_CFG_EXT_RWIN_ENABLE
-    always @(posedge clk) begin
-        if (reset) begin
-            burst_kill_r <= 1'b0;
-        end else begin
-            burst_kill_r <= fetch_fire && burst_more && is_wstall && ~is_rwin;
-        end
-        decode_sched_cont_r <= burst_cont;
-    end
-    assign decode_sched_if.cont = decode_sched_cont_r;
-    assign burst_kill = burst_kill_r;
-`else
-    assign burst_kill = 1'b0;
-`endif
 
     assign decode_sched_if.valid  = decode_sched_valid_r;
     assign decode_sched_if.wid    = decode_sched_wid_r;

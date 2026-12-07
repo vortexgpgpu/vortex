@@ -112,7 +112,7 @@ public:
 
   void resume(uint32_t wid);
 
-  // the icache is invalidated: so is the fetch L0
+  // The icache is being invalidated: so is the fetch L0.
   void icache_l0_flush();
 
   // Every request has left the LSU blocks' paths to the data cache and the
