@@ -85,6 +85,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Per-partition fetch (`VX_CFG_FETCH_WIDTH`, default 1).** The front end splits into slices with their own scheduler, fetch,
   decode and icache port, serving `wid % FETCH_WIDTH`; with FETCH_WIDTH = ISSUE_WIDTH each slice is an NVIDIA-style processing
   block. *Why:* sgemm at 16 warps x 16 threads, ISSUE_WIDTH 4: -31.6% cycles at FETCH_WIDTH 2.
+- **Fetch L0 instruction cache (`VX_CFG_ICACHE_L0_ENABLE`, off by default).** Each fetch slice keeps 32 icache lines,
+  direct-mapped in an SRAM and filled one quarter-line beat at a time, behind a two-entry registered output buffer; a warp keeps
+  receiving its next instructions (a run, up to 16) without going back through the scheduler, and each slice prefetches the next
+  line. The slices share one icache port, and with the L0 the icache has one bank and the ibuffer two entries per warp. SimX
+  models it in `fetch_l0()`; `parity-l0-*` cases in `ci/testcases/core.yaml`. *Why:* SimX at 32 threads, 1 core, geomean cycles −27.1% at 4 warps and −12.5% at 8 (issue width 1), −0.3% at 16 warps without softmax; Beacon
+  ASIC at 64 warps and issue width 4, cells −6.3% and SRAM macros 302 → 192. See
+  [docs/designs/mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-l0).
 - **Hashed cache bank select (`VX_CFG_{DCACHE,L2}_BANK_HASH`; on for the L2 and dcaches of 4+ banks).** The bank index XORs a
   hash of the line address, so power-of-two strides spread over the banks. *Why:* rtlsim sgemv 512x512 -32.8%, fp16 TCU SGEMM
   -13.8%, WGMMA with DXA -13.5%.
