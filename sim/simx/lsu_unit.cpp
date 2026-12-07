@@ -810,7 +810,9 @@ void LsuUnit::process_response_step(uint32_t b) {
 		}
 	}
 	entry.count -= lsu_rsp.mask.count(); // track remaining
+	entry.returned += lsu_rsp.mask.count();
 	bool is_final = (entry.count == 0);
+	uint32_t returned = entry.returned;
 	uint32_t track_id = entry.track;
   bool final_eop = entry.eop;
 #ifdef LSU_WIDE_ENABLE
@@ -870,8 +872,12 @@ void LsuUnit::process_response_step(uint32_t b) {
 		output.push(beat, 1);
   }
   // A fragment that leaves lanes of its request outstanding takes no beat:
-  // the request answers once, with all its lanes, when its last one returns.
-  pending_loads_ -= lsu_rsp.mask.count();
+  // the request answers once, with all its lanes, when its last one returns,
+  // and its lanes stay outstanding loads until then (VX_CSR_MPM_LOAD_LT
+  // counts a lane until the scheduler's whole response fires).
+  if (is_final) {
+    pending_loads_ -= returned;
+  }
   lsu_rsp_in.pop();
 }
 

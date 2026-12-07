@@ -196,6 +196,9 @@ private:
 		std::vector<mem_addr_size_t> lanes;
 		IntrLsuArgs lsu_args;
 		bool        is_load;
+		// Lanes answered by the fragments returned so far: the request
+		// leaves the outstanding-load count whole, with its last fragment.
+		uint32_t    returned   = 0;
 		// The instruction's response-tracking slot.
 		uint32_t    track      = 0;
 		// TCU metadata client entry: response fragments are forwarded to
