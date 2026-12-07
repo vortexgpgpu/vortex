@@ -32,6 +32,7 @@
 #include <cstring>
 
 #include <vortex2.h>
+#include <raytrace.h>   // wrap_flat_scene
 #include <VX_types.h>
 #include "common.h"
 
@@ -101,6 +102,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
       scene_bytes.data() + RTU_SCENE_HDR_BYTES + RTU_TRI_FLAGS_OFFSET);
   *tri_flags = RTU_TRI_FLAG_OPAQUE;
 
+  vortex::raytrace::wrap_flat_scene(scene_bytes);
   uint32_t scene_bytes_sz = (uint32_t)scene_bytes.size();
   RT_CHECK(create_buffer(HIGH_SCENE_ADDR, scene_bytes_sz, VX_MEM_READ, &scene_buffer));
   RT_CHECK(vx_buffer_address(scene_buffer, &kernel_arg.scene_addr));

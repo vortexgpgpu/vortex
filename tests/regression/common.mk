@@ -23,7 +23,7 @@ endif
 
 # config.mk folded the profile in before this app appended its own flags; fold
 # again so an app flag replaces the profile's or the caller's setting of the
-# same knob (an app's TLAS_DISABLE over a caller's TLAS_ENABLE).
+# same knob (an app's X_DISABLE over a caller's X_ENABLE).
 CONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --profile=$(PROFILE) --xlen=$(XLEN) --merge-configs --cflags='$(CONFIGS)')
 
 XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')

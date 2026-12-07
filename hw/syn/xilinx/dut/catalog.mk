@@ -83,12 +83,11 @@ tfu_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
 gfx_PRJ := VX_gfx_top
 gfx_IP  := 1
 # Every graphics feature: TEX with the format extension (BC6H/BC7 decoders),
-# RTU with the TLAS level, RASTER with early-Z and the geometry
-# front end, OM with sRGB, DXA.
+# RTU, RASTER with early-Z and the geometry front end, OM with sRGB, DXA.
 gfx_CFG := -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_RASTER_ENABLE \
            -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE \
            -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE \
-           -DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_RTU_TLAS_ENABLE \
+           -DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_GEOM_ENABLE \
            -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2 \
            -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 \
            -DVX_CFG_L2_ENABLE -DVX_CFG_L2_SIZE=262144
@@ -153,7 +152,7 @@ raster_ez_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $
 
 rtu_PRJ := VX_rtu_core_top
 rtu_IP  := 1
-rtu_CFG := -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
+rtu_CFG := -DVX_CFG_EXT_RTU_ENABLE
 rtu_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/fpu -I$(RTL_DIR)/rtu -I$(UNITTEST_DIR)/rtu_core
 rtu_PKG  = $(RTL_DIR)/fpu/VX_fpu_pkg.sv $(RTL_DIR)/rtu/VX_rtu_pkg.sv
 

@@ -58,18 +58,15 @@ SHARD_5 := rt_smoke_leak rt_smoke_blas_addr rt_evict_race rt_prune
 # the same CONFIGS and no args on rtlsim, at XLEN 32 and 64, and asserts its
 # clean exit; rt_suite-x64 and the simx suite still run them.
 PARITY_RUN := rt_raycast rt_smoke_abort rt_smoke_proc_flags rt_smoke_leave rt_smoke_proc_inst_flags rt_perlane rt_nested rt_smoke_async_batch rt_smoke_deep_stack rt_smoke_deep_tlas rt_evict
-# SHARD=flat (rt_suite-tlas): the apps on the flat walker (RTU_BVH_WIDTH=0),
-# the only ones RTU_TLAS changes; it is inert on the CW-BVH walker.
-FLAT := rt_smoke rt_smoke_ahs rt_smoke_reform rt_smoke_reform_mw rt_smoke_reform_sbt rt_smoke_multitri rt_smoke_chs rt_smoke_miss rt_smoke_is rt_smoke_sbt rt_smoke_tlas rt_smoke_ahs_mixed rt_smoke_recursive rt_smoke_shadow rt_smoke_cull_back rt_smoke_async_batch rt_smoke_cull_mask rt_smoke_numctx rt_smoke_inst_flags rt_perlane rt_nested rt_smoke_leak rt_evict rt_evict_race
 SHARDED = $(foreach k,$(SHARD_IDS),$(SHARD_$(k))) $(PARITY_RUN)
 ifneq ($(words $(SHARDED)),$(words $(sort $(SHARDED))))
 $(error a test is in two SHARD_<k> lists)
 endif
-ifneq ($(filter-out $(TESTS),$(SHARDED) $(FLAT)),)
-$(error SHARD_<k>, PARITY_RUN or FLAT name tests not in TESTS: $(filter-out $(TESTS),$(SHARDED) $(FLAT)))
+ifneq ($(filter-out $(TESTS),$(SHARDED)),)
+$(error SHARD_<k> or PARITY_RUN name tests not in TESTS: $(filter-out $(TESTS),$(SHARDED)))
 endif
 SHARD ?=
-shard = $(if $(SHARD),$(if $(filter rest,$(SHARD)),$(filter-out $(SHARDED),$(1)),$(if $(filter flat,$(SHARD)),$(filter $(FLAT),$(1)),$(if $(filter $(SHARD),$(SHARD_IDS)),$(filter $(SHARD_$(SHARD)),$(1)),$(error SHARD=$(SHARD) is neither rest, flat nor one of $(SHARD_IDS))))),$(1))
+shard = $(if $(SHARD),$(if $(filter rest,$(SHARD)),$(filter-out $(SHARDED),$(1)),$(if $(filter $(SHARD),$(SHARD_IDS)),$(filter $(SHARD_$(SHARD)),$(1)),$(error SHARD=$(SHARD) is neither rest nor one of $(SHARD_IDS)))),$(1))
 
 ACTIVE_TESTS = $(filter-out $(EXCLUDE),$(TESTS))
 backend_tests = $(call shard,$(filter-out $(EXCLUDE) $(EXCLUDE_$(1)),$(TESTS)))

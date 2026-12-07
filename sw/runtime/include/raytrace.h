@@ -506,6 +506,32 @@ inline void relocate_tlas_scene(std::vector<uint8_t> &scene, uint64_t base) {
   }
 }
 
+// ── Flat-walker scene (RTU_BVH_WIDTH = 0) ───────────────────────────────
+//
+// The flat walker reads a TLAS: a 16 B header (word0 = instance count, word1 =
+// RTU_SCENE_KIND_TLAS), 64 B instance records (a 3x4 row-major world-to-object
+// transform, then the BLAS's scene offset @48, the custom index @52 and the
+// cull mask with the instance flags above it @56), and each instance's BLAS:
+// a triangle list (16 B header, word0 = triangle count, then 40 B triangle
+// records). wrap_flat_scene turns a plain triangle list into that scene: one
+// instance with the identity transform and cull mask 0xff, its BLAS on the
+// next 64 B boundary, so the triangles keep their offsets within a line.
+inline void wrap_flat_scene(std::vector<uint8_t> &scene) {
+  constexpr uint32_t kHdrBytes = 16, kBlasOff = 128;
+  constexpr uint32_t kInstBlasOff = 48;
+  std::vector<uint8_t> out(kBlasOff + scene.size(), 0);
+  const uint32_t hdr[4] = {1u, RTU_SCENE_KIND_TLAS, 0u, 0u};
+  std::memcpy(out.data(), hdr, sizeof(hdr));
+  const float xform[12] = {1.f, 0.f, 0.f, 0.f,
+                           0.f, 1.f, 0.f, 0.f,
+                           0.f, 0.f, 1.f, 0.f};
+  std::memcpy(out.data() + kHdrBytes, xform, sizeof(xform));
+  const uint32_t tail[3] = {kBlasOff, 0u, 0xffu};  // BLAS offset, custom, cull
+  std::memcpy(out.data() + kHdrBytes + kInstBlasOff, tail, sizeof(tail));
+  std::memcpy(out.data() + kBlasOff, scene.data(), scene.size());
+  scene.swap(out);
+}
+
 // ── Per-dispatch configuration (programs VX_DCR_RTU_* once per launch) ──
 
 struct config_t {

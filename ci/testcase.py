@@ -79,7 +79,7 @@ ALLFEAT_CONFIGS = ("-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE "
                    "-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE "
                    "-DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE "
                    "-DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_RTU_ENABLE "
-                   "-DVX_CFG_RTU_TLAS_ENABLE -DVX_CFG_EXT_DXA_ENABLE")
+                   "-DVX_CFG_EXT_DXA_ENABLE")
 # gfx_CFG flags that set the DUT's shape and memory system, not a feature.
 _DUT_SHAPE_FLAGS = ("VX_CFG_NUM_THREADS", "VX_CFG_NUM_WARPS", "VX_CFG_NUM_CORES",
                     "VX_CFG_SOCKET_SIZE", "VX_CFG_PLATFORM_MEMORY_NUM_BANKS",
@@ -344,23 +344,7 @@ def _macro(tok):
     return tok[2:].split("=", 1)[0] if tok.startswith("-D") else None
 
 
-def _app_make_flags(entry):
-    """-D flags a blackbox app's own Makefile adds to CONFIGS (tests/*/<app>)."""
-    app = entry.get("app")
-    if entry.get("via") != "blackbox" or not app:
-        return []
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    flags = []
-    for mk in glob.glob(os.path.join(root, "tests", "*", app, "Makefile")):
-        with open(mk) as fh:
-            for line in fh:
-                m = re.match(r"\s*CONFIGS\s*\+=(.*)", line)
-                if m:
-                    flags += [t for t in m.group(1).split() if t.startswith("-D")]
-    return flags
-
-
-def allfeat_configs(configs, app_flags=()):
+def allfeat_configs(configs):
     """(configs, note) of a case's all-features variant.
 
     Every flag of ALLFEAT_CONFIGS is set, in its order, so every variant of the
@@ -368,20 +352,8 @@ def allfeat_configs(configs, app_flags=()):
     itself is kept. A `<X>_DISABLE` that switches a feature of the set off is
     dropped. The case's other flags (its debug controls, slot counts) follow
     unchanged.
-
-    RTU_TLAS is the exception: it selects the scene format of a flat-walker
-    RTU (RTU_BVH_WIDTH=0: instances over triangle lists instead of one list)
-    and is inert on the BVH walker gfx_CFG builds (VX_rtu_scheduler FLAT_TLAS,
-    rtu_types.h kRtuConfiguredKind). A flat-walker case (its configs or its
-    app's Makefile set RTU_BVH_WIDTH=0) builds its scene for the format it
-    names, so there RTU_TLAS follows the case.
     """
     feats = ALLFEAT_CONFIGS.split()
-    flat = "-DVX_CFG_RTU_BVH_WIDTH=0" in configs.split() + list(app_flags)
-    flat_note = []
-    if flat:
-        feats = [t for t in feats if _macro(t) != "VX_CFG_RTU_TLAS_ENABLE"]
-        flat_note = ["flat walker (RTU_BVH_WIDTH=0): RTU_TLAS follows the case"]
     names = {_macro(t) for t in feats}
     own = {_macro(t): t for t in configs.split() if _macro(t)}
     out, kept, dropped = [], [], []
@@ -398,7 +370,7 @@ def allfeat_configs(configs, app_flags=()):
             dropped.append(t)
             continue
         out.append(t)
-    note = flat_note
+    note = []
     if kept:
         note.append("case value kept: " + " ".join(kept))
     if dropped:
@@ -410,8 +382,7 @@ def _allfeat_variant(entry, defaults):
     """The `<id>-allfeat` entry of a model_parity entry (see ALLFEAT_CONFIGS)."""
     v = copy.deepcopy(entry)
     v.pop("allfeat_only", None)
-    configs, note = allfeat_configs(_merge_configs(defaults.get("configs", ""), entry),
-                                    _app_make_flags(entry))
+    configs, note = allfeat_configs(_merge_configs(defaults.get("configs", ""), entry))
     v.pop("configs+", None)
     v["configs"] = configs
     vars_ = dict(v.get("vars", {}))

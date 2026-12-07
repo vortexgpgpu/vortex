@@ -20,6 +20,7 @@
 #include <cstring>
 
 #include <vortex2.h>
+#include <raytrace.h>   // wrap_flat_scene
 #include <VX_types.h>
 #include "common.h"
 
@@ -113,14 +114,20 @@ int main(int argc, char* argv[]) {
     return -1;
   }
 
-  // four 128-B scenes: outer (two non-opaque candidates), inner (the opaque
+  // four 256-B scenes: outer (two non-opaque candidates), inner (the opaque
   // occluder), and the interleaved pair's targets
-  constexpr uint32_t kStride = 128;
+  constexpr uint32_t kStride = 256;
   std::vector<uint8_t> bytes(4 * kStride, 0);
-  put_scene(bytes.data() + 0 * kStride, {RT_NESTED_CAND0_Z, RT_NESTED_CAND1_Z}, 0);
-  put_scene(bytes.data() + 1 * kStride, {RT_NESTED_OCCL_Z}, RTU_TRI_FLAG_OPAQUE);
-  put_scene(bytes.data() + 2 * kStride, {RT_NESTED_A_Z}, RTU_TRI_FLAG_OPAQUE);
-  put_scene(bytes.data() + 3 * kStride, {RT_NESTED_B_Z}, RTU_TRI_FLAG_OPAQUE);
+  auto put = [&](uint32_t i, const std::vector<float>& zs, uint32_t flags) {
+    std::vector<uint8_t> scene(128, 0);
+    put_scene(scene.data(), zs, flags);
+    vortex::raytrace::wrap_flat_scene(scene);
+    std::memcpy(bytes.data() + i * kStride, scene.data(), scene.size());
+  };
+  put(0, {RT_NESTED_CAND0_Z, RT_NESTED_CAND1_Z}, 0);
+  put(1, {RT_NESTED_OCCL_Z}, RTU_TRI_FLAG_OPAQUE);
+  put(2, {RT_NESTED_A_Z}, RTU_TRI_FLAG_OPAQUE);
+  put(3, {RT_NESTED_B_Z}, RTU_TRI_FLAG_OPAQUE);
   RT_CHECK(vx_buffer_create(device, bytes.size(), VX_MEM_READ, &scene_buf));
   uint64_t base = 0;
   RT_CHECK(vx_buffer_address(scene_buf, &base));

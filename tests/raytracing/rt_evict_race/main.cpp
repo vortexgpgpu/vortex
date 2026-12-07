@@ -24,6 +24,7 @@
 #include <cstring>
 
 #include <vortex2.h>
+#include <raytrace.h>   // wrap_flat_scene
 #include <VX_types.h>
 #include "common.h"
 
@@ -119,6 +120,8 @@ int main(int argc, char* argv[]) {
     v[6] = 0.f; v[7] = 1.f; v[8] = z;
     *reinterpret_cast<uint32_t*>(tri + RTU_TRI_FLAGS_OFFSET) = 0;   // not opaque
   }
+  vortex::raytrace::wrap_flat_scene(scene_bytes);
+  scene_bytes_sz = (uint32_t)scene_bytes.size();
   RT_CHECK(vx_buffer_create(device, scene_bytes_sz, VX_MEM_READ, &scene_buffer));
   RT_CHECK(vx_buffer_address(scene_buffer, &kernel_arg.scene_addr));
 

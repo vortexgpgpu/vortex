@@ -68,23 +68,6 @@ tests:
   app: rt_smoke_partial_mask
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
 
-# The suite on an RTU built with RTU_TLAS on, as the rtx5080 profile and every
-# all-features gate entry build it. TLAS is inert on the CW-BVH walker (its apps
-# run here exactly as in rt_suite), so this runs the flat-walker apps only
-# (SHARD=flat, the FLAT list of tests/raytracing/Makefile): on a flat walker
-# (BVH_WIDTH=0) TLAS makes the scene an instance table, so each flat-scene test
-# pins TLAS to its scene's format (a triangle list: TLAS_DISABLE) and must
-# still pass here.
-- id: rt_suite-tlas
-  via: make-run
-  tier: full
-  drivers:
-  - simx
-  dir: tests/raytracing
-  target: run-{driver}
-  vars: {SHARD: flat}
-  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
-
 # The reciprocal's BRAM-seed + DSP Newton-Raphson backend, which every Vivado
 # build has: its rtlsim build lints clean under -Wall, rays trace, and SimX
 # times its 9 cycles as the RTL does. The reciprocal serves the CW-BVH walker

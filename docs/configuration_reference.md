@@ -327,7 +327,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 |---|---|---|
 | `VX_CFG_NUM_RTU_CORES` | `up($VX_CFG_SOCKET_SIZE / 4)` | RTU (Ray-Tracing Unit) |
 | `VX_CFG_RTU_BVH_WIDTH` | `4` | CW-BVH4 |
-| `VX_CFG_RTU_TLAS_ENABLE` | `false` | Flat-walker (BVH_WIDTH=0) TLAS/instancing path. Off by default: the CW-BVH4 walker descends LEAF_INST natively, so this is only needed in a flat (WIDTH=0) build. Made explicit so the ifdef has a defined producer instead of resolving to always-false. |
 | `VX_CFG_RTU_STACK_DEPTH` | `16` | short-stack depth per context |
 | `VX_CFG_RTU_RECIP_DSP_SEED` | `1 if $VIVADO else 0` | inv_d reciprocal backend: 0 = LUT Newton-Raphson, 1 = BRAM seed + DSP Newton-Raphson (9 cycles), set by the target like the FPU latencies: 1 on every Vivado build, 0 elsewhere; SimX times either. |
 | `VX_CFG_RTU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map the geometry-PE F32 FMAs/FDIVs onto the hardened vendor FP IP: on for FPGA synth, off for ASIC/sim (mirrors VX_CFG_FPU_USE_DSP). |

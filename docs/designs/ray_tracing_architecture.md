@@ -286,8 +286,10 @@ flight, writes no record, and answers FLUSHED.
 ### 3.4 ④ Context-pool scheduler
 
 [`VX_rtu_scheduler.sv`](../../hw/rtl/rtu/VX_rtu_scheduler.sv) walks both
-scene formats (CW-BVH for `RTU_BVH_WIDTH > 0`, a flat triangle list as a
-one-leaf scene for 0). All per-context state is a row of context-indexed RAMs
+scene formats (CW-BVH for `RTU_BVH_WIDTH > 0`; for 0 a flat TLAS whose
+instances each point at a triangle-list BLAS, which
+`vortex::raytrace::wrap_flat_scene` makes of a plain triangle list as one
+identity instance). All per-context state is a row of context-indexed RAMs
 (LUTRAM below 64 contexts, block RAM from 64), walked by three stages:
 
 | Stage | Work |
@@ -618,14 +620,13 @@ bound) and `VX_DBG_RTU_NO_PRUNE_RTL` (RTL only, so
 |---|---|---|
 | `VX_CFG_EXT_RTU_ENABLE` | false | build the RTU |
 | `VX_CFG_NUM_RTU_CORES` | ⌈`SOCKET_SIZE` / 4⌉ | traversal cores per socket |
-| `VX_CFG_RTU_BVH_WIDTH` | 4 | 0 = flat list, 4 = CW-BVH4, 6 = CW-BVH6 |
+| `VX_CFG_RTU_BVH_WIDTH` | 4 | 0 = flat (instances over triangle lists), 4 = CW-BVH4, 6 = CW-BVH6 |
 | `VX_CFG_RTU_NUM_SLOTS` | `SOCKET_SIZE / NUM_RTU_CORES` | traversal slots (one per core served) |
 | `VX_CFG_RTU_TRACE_DEPTH` | 4 | open traces per warp |
 | `VX_CFG_RTU_NUM_CTX` | `NUM_SLOTS × NUM_THREADS` | contexts (derived; a static assert checks it) |
 | `VX_CFG_RTU_STACK_DEPTH` | 16 | short-stack entries per context |
 | `VX_CFG_RTU_MERGE_DEPTH` | 0 | must be 0 (§5) |
 | `VX_CFG_NUM_RTU_BLOCKS` | 2 | SimX RTCache request ports per RTU core; the RTL drives one |
-| `VX_CFG_RTU_TLAS_ENABLE` | false | instancing in the flat walker; the CW-BVH walker descends `LEAF_INST` always |
 | `VX_CFG_RTU_USE_DSP` | 1 on FPGA synthesis, else 0 | geometry-PE FMA/divide on vendor FP IP |
 | `VX_CFG_RTU_RECIP_DSP_SEED` | 1 on Vivado, else 0 | `inv_d` by BRAM seed + DSP Newton-Raphson |
 | `VX_CFG_RTU_FDIV_LATENCY` | 28 Vivado, 15 Quartus, 17 otherwise | RTU divider depth |

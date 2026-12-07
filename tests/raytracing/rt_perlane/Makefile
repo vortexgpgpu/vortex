@@ -4,7 +4,7 @@ include $(ROOT_DIR)/config.mk
 CONFIGS := $(if $(findstring -DVX_CFG_EXT_RTU_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_RTU_ENABLE)
 # Two flat TLAS scenes over one inline BLAS: per-lane scene and cull mask are
 # both visible in which instance a lane hits.
-CONFIGS += -DVX_CFG_RTU_BVH_WIDTH=0 -DVX_CFG_RTU_TLAS_ENABLE
+CONFIGS += -DVX_CFG_RTU_BVH_WIDTH=0
 
 PROJECT := rt_perlane
 

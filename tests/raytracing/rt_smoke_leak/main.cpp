@@ -24,6 +24,7 @@
 
 #include <vortex.h>     // vx_dev_caps for VX_CAPS_NUM_THREADS query
 #include <vortex2.h>
+#include <raytrace.h>   // wrap_flat_scene
 #include <VX_types.h>
 #include "../rt_smoke/common.h"
 
@@ -130,7 +131,11 @@ int main(int argc, char* argv[]) {
   *tri_flags = RTU_TRI_FLAG_OPAQUE;
 
   // Allocate device scene buffer and upload.
-  uint32_t scene_bytes_sz = (uint32_t)scene_bytes.size();
+  // The device gets the scene wrapped for the flat walker; the oracle keeps
+  // reading the triangle list (tris).
+  std::vector<uint8_t> dev_scene = scene_bytes;
+  vortex::raytrace::wrap_flat_scene(dev_scene);
+  uint32_t scene_bytes_sz = (uint32_t)dev_scene.size();
   RT_CHECK(vx_buffer_create(device, scene_bytes_sz, VX_MEM_READ, &scene_buffer));
   RT_CHECK(vx_buffer_address(scene_buffer, &kernel_arg.scene_addr));
 
@@ -155,7 +160,7 @@ int main(int argc, char* argv[]) {
             << ", num_lanes=" << num_lanes << std::endl;
 
   // Upload scene.
-  RT_CHECK(vx_enqueue_write(queue, scene_buffer, 0, scene_bytes.data(),
+  RT_CHECK(vx_enqueue_write(queue, scene_buffer, 0, dev_scene.data(),
                             scene_bytes_sz, 0, nullptr, nullptr));
 
   // Load kernel.
