@@ -691,7 +691,11 @@ module VX_fma_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire sub_inexact = sub_g | sub_s;
     wire ftz_flush = result_sub & (SUBNORM_ENABLE == 0);          // FTZ when subnormals disabled
 
-    wire uf_flag = result_sub & sub_inexact & ~is_nan_result & ~is_inf_result;
+    // RISC-V detects tininess after rounding: the result is tiny only if its
+    // exponent, rounded at full precision, is still <= 0. FTZ builds
+    // (SUBNORM_ENABLE == 0) flush before rounding and keep the old rule.
+    wire tiny_after_rnd = (SUBNORM_ENABLE == 0) | (final_exp_s <= $signed(EXP_IWIDTH'(0)));
+    wire uf_flag = result_sub & sub_inexact & tiny_after_rnd & ~is_nan_result & ~is_inf_result;
     wire nx_flag = (gen_sub ? sub_inexact : (guard_bit | round_bit | sticky_sum)) & ~is_nan_result & ~is_inf_result;
 
     // On overflow, IEEE/RISC-V picks the magnitude-largest finite vs infinity per

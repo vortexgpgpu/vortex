@@ -23,6 +23,8 @@ enum {
   FF_OP_FMSUB,
   FF_OP_FNMSUB,
   FF_OP_FNMADD,
+  FF_OP_FMUL,
+  FF_OP_FDIV,
   FF_NUM_OPS,
 };
 
