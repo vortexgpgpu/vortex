@@ -2,7 +2,7 @@
 
 // gfx_v2 fused setup -> binning front end — device kernel stages.
 //
-// Defines the kernel entries that produce RASTER's gfx-v1 buffers: setup_k
+// Defines the kernel entries that produce the buffers RASTER reads: setup_k
 // (clip + triangle setup -> dense primbuf + bbox + P; setup_ia_k for a draw
 // with an input assembly) and binning_k (bin-sort over the dense tile grid ->
 // tilebuf). Include from a test's kernel.cpp; the

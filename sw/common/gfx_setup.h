@@ -172,8 +172,8 @@ static inline int   imax2(int a, int b)     { return a > b ? a : b; }
 // rasterization rules require: its facing, coverage edges, bbox and depth plane
 // all see the snapped vertex. Round half away from zero, like the reference
 // rasterizer (rr toSubpixelCoord). A coordinate too large to carry sub-pixel
-// bits in a float is left alone. Edges that also carry barycentrics (Binning,
-// the gfx-v1 path) keep the unsnapped vertices their references were made with.
+// bits in a float is left alone. Edges that also carry barycentrics (host
+// Binning()) keep the unsnapped vertices their references were made with.
 #define SETUP_SUBPIXEL_BITS 8
 
 // The RASTER unit's bin, the granularity it walks and evaluates edges over
@@ -866,8 +866,8 @@ static inline bool setup_triangle(const setup_vertex_t &v0,
     // The device front end (coverage_only) solves the plane from the snapped
     // homogeneous vertices (depth_plane_homogeneous), which keeps its precision
     // when the clip leaves a vertex far off screen; z0 is then the plane at the
-    // centre of the bbox's first pixel, the float plane's origin. The gfx-v1
-    // path keeps the plane through the screen vertices, relative to vertex 0.
+    // centre of the bbox's first pixel, the float plane's origin. Host
+    // Binning() keeps the plane through the screen vertices, relative to vertex 0.
     float kc = 0.0f;
     const bool hom = coverage_only && depth_plane_homogeneous(ph0, ph1, ph2, za, zb, kc);
     if (!hom) {

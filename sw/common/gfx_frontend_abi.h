@@ -53,7 +53,7 @@
 #define PIPE_PRIM_MASK ((1u << PIPE_PRIM_BITS) - 1)
 
 // Face-cull mode (applied in triangle setup). NONE keeps both windings
-// (two-sided — the gfx-v1 default); BACK culls the back-facing winding, FRONT the
+// (two-sided — the host Binning() path's default); BACK culls the back-facing winding, FRONT the
 // front-facing one, as SETUP_FRONT_* defines them. Kept triangles still have
 // their edge equations normalised so the RASTER interior test stays positive.
 #define SETUP_CULL_NONE  0

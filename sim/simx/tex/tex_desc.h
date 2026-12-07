@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Mirrors: VX_tex_desc
+
 #pragma once
 
 // Descriptor-mode TEX (VX_SIMX_TEX_DESC): the TEX core's descriptor cache, as
@@ -90,7 +92,7 @@ public:
     uint64_t lookups = 0, hits = 0, misses = 0, fill_words = 0;
     uint64_t cmp_free_cycles = 0;                  // compare cycles a hit spent while the front was free
     uint64_t block_cycles = 0;                     // cycles the D stage held the input on a miss
-    uint64_t lanes_layout = 0, lanes_explicit = 0; // active lanes per form (C5 weighting)
+    uint64_t lanes_layout = 0, lanes_explicit = 0; // active lanes per form, for the per-form lane share
     uint64_t reqs_layout = 0, reqs_explicit = 0;
   };
 

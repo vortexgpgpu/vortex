@@ -103,10 +103,10 @@ constexpr uint32_t kWideFixedLatency = 3 + VX_CFG_TEX_WIDE_STAGES;
 constexpr uint32_t kWideFixedLatency = 9;
 #endif
 constexpr uint32_t kNarrowSamplerLatency = 14;
-// The FPGA cuts (VX_CFG_TEX_XCUTS, VX_tex_define.vh) and their cycles: 1 adds
-// the BC6H product register to the decoder slot, the tcache request register
-// (a cycle on each fill) and the tex_addr hold (a cycle after the last
-// pass of a request whose group needs more than one); 2 the 8-bit path's
+// The FPGA cuts (VX_CFG_TEX_XCUTS bits) and their cycles: 1 adds the BC6H
+// product register to the decoder slot, the tcache request register (a cycle
+// on each fill) and the address stage's hold (a cycle after the last pass of a
+// request whose group needs more than one); 2 the 8-bit path's
 // stage after the compare; 8 the request register ahead of the layer multiply (a
 // cycle on every request, same throughput; 32 makes it one entry deep, which
 // the full-rate pipe buffer leaves as fast). 4 and 16 move no cycle.
@@ -1372,8 +1372,8 @@ private:
     for (uint32_t l = 0; l <= (uint32_t)VX_TEX_LOD_MAX; ++l) {
       set(VX_DCR_TEX_MIPOFF(l), d.mipoff[l]);
     }
-    // the RTL reads the LAYOUT form only: HW_LAYOUT index 0 loads LAYOUT 0
-    // (the packed chain) with LAYER_STRIDE 0, as its ROM entry 0 does
+    // the unit reads the LAYOUT form only: hardware layout 0 is the packed
+    // chain with a layer stride of 0
     const bool explicit_pitch = false;
     sampler_dcrs_.load_slot(VX_TEX_STAGE_COUNT + slot, dcr, explicit_pitch, d.row_pitch,
                             d.slice_pitch);

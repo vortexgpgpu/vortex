@@ -45,7 +45,8 @@ constexpr uint32_t kInflight = VX_CFG_OM_MEM_QUEUE_SIZE;
 
 // Socket->L2 trunk inputs per cluster: one OM steer and ingress each.
 constexpr uint32_t kTrunkPorts = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
-// The ingress hold table's entries (VX_om_ingress MAX_OPEN).
+// The ingress hold table's entries: one open record per thread of the
+// socket's issue slots.
 constexpr uint32_t kMaxOpen = VX_CFG_SOCKET_SIZE * VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_THREADS;
 
 // An aperture store arrives as an L1 line whose byteen selects its words.
@@ -53,7 +54,7 @@ constexpr uint32_t kApertureLine = VX_CFG_L1_LINE_SIZE;
 constexpr uint32_t kApertureWords = kApertureLine / 4;
 
 // The ingress's record stage (2 entries, registered) and its OM bus output
-// buffer (OUT_BUF 3): a fragment reaches the OM bus two cycles after its word.
+// buffer: a fragment reaches the OM bus two cycles after its word.
 constexpr uint32_t kIngressDepth = 4;
 constexpr uint32_t kIngressLatency = 2;
 
@@ -466,8 +467,8 @@ private:
         bool fresh = in.open.emplace(rec, word).second;
         assert(fresh && "OM: a colour word reopened an open record");
         __unused(fresh);
-        // the RTL's hold table (VX_om_ingress MAX_OPEN) cannot fill: every
-        // thread of the socket's issue slots holds at most one open record
+        // the ingress hold table cannot fill: every thread of the socket's
+        // issue slots holds at most one open record
         assert(in.open.size() <= kMaxOpen && "OM: more open records than the ingress table holds");
         return;
       }

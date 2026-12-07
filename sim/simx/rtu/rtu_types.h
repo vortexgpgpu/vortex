@@ -378,8 +378,8 @@ constexpr uint32_t kRtuSceneKindBvh6    = 3;
     // matched RV32 rtlsim (it covers the stage hand-offs the cost model does not
     // charge on their own).
     constexpr uint32_t kRtuFdivLat = VX_CFG_RTU_FDIV_LATENCY; // reciprocal pipe depth
-    // the per-ray reciprocal (VX_rtu_scheduler RECIP_LAT): the DSP seed's 9
-    // cycles or the divider's
+    // the per-ray reciprocal: the DSP seed's 9 cycles (the seed read, then two
+    // Newton-Raphson steps of four) or the divider's
     constexpr uint32_t kRtuSetupLatency = (VX_CFG_RTU_RECIP_DSP_SEED != 0) ? 9u : kRtuFdivLat;
     constexpr uint32_t kRtuLatencyFma = VX_CFG_FMA_LATENCY + 1; // FMA stage, as charged
     // Per-instance transform latency: three dependent FMAs.
@@ -389,8 +389,8 @@ constexpr uint32_t kRtuSceneKindBvh6    = 3;
     // The fill engine launches a trace's lanes one at a time: an
     // active lane reads its ray beats out of staging one per cycle and lands a
     // cycle after the last, a masked lane costs one cycle. A TRACE.PL lane reads its
-    // config beats as well: flags|cull and the scene's XLEN/32 words (RTL
-    // RTU_PL_CFG_BEATS). One trace fills at a time.
+    // config beats as well: flags|cull and the scene's XLEN/32 words. One trace
+    // fills at a time.
     constexpr uint32_t kRtuFillRayBeats = 8;
     constexpr uint32_t kRtuPlCfgBeats = 1 + VX_CFG_XLEN / 32;
     constexpr uint32_t kRtuFillLaneCycles = kRtuFillRayBeats + 1;

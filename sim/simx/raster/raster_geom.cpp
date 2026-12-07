@@ -11,6 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Mirrors: VX_raster_geom
+
 // The setup math runs the SIMT front end's own source (gfx_prim_setup.h) in
 // IEEE binary32 with no contraction (this file builds with -ffp-contract=off,
 // the device kernel likewise), and float-to-int conversions saturate as the
@@ -60,9 +62,8 @@ constexpr uint64_t kLineMask = ~uint64_t(kLineSize - 1);
 // point's quad, none for a culled one) to setup, one every kII cycles on
 // setup's round boundary; a job's record leaves setup kLatency cycles later.
 // Prep stalls, round counter and all, while the sequencer cannot take its
-// output. The engines' II and latency are the generated RTL's: the generator
-// writes them with each module (VX_raster_geom_{prep,setup}_timing.h), and the
-// module asserts them.
+// output. The engines' II and latency are the generated engines': the
+// generator writes them into the timing headers included above.
 // VX_DBG_GEOM_SIMX_II: a known-bad control, SimX alone takes a primitive every
 // that many cycles in prep and setup.
 #ifdef VX_DBG_GEOM_SIMX_II
@@ -74,13 +75,12 @@ constexpr uint32_t kPrepII = VX_GEOM_PREP_II;
 #endif
 constexpr uint32_t kLatency = VX_GEOM_SETUP_LATENCY;
 constexpr uint32_t kPrepLat = VX_GEOM_PREP_LATENCY;
-// The sequencer's cycles per primitive (VX_raster_geom_core: the take and the
-// stipple constant's FCVT and FMA).
+// The sequencer's cycles per primitive (the take and the stipple constant's
+// FCVT and FMA).
 constexpr uint32_t kSeqCycles = 17;
-// The fetch (VX_raster_geom_fetch): one primitive at a time, one word a cycle
-// on a line-buffer hit, one line miss outstanding, plus kFetchFixed cycles of
-// per-primitive steps (the stepping states and the three of the record-address
-// multiply). A fetched primitive waits in the look-ahead register for prep
+// The fetch: one primitive at a time, one word a cycle on a line-buffer hit,
+// one line miss outstanding, plus kFetchFixed cycles of per-primitive steps
+// (the stepping states and the three of the record-address multiply). A fetched primitive waits in the look-ahead register for prep
 // while the next one is fetched.
 constexpr uint32_t kFetchFixed = 10;
 // The fetch's per-pass steps after the descriptor words: the three serial
@@ -311,9 +311,9 @@ private:
 
   // An entry of the vertex line buffer: free, in flight (data pending) or held.
   // The primitives that asked for a line while in flight capture it as it
-  // arrives. `age` is the RTL's (VX_raster_geom_fetch): 8 bits, saturating,
-  // larger = older; a word read from the entry or its fill makes it 0 and ages
-  // every other entry by one.
+  // arrives. `age` is the hardware's: 8 bits, saturating, larger = older; a
+  // word read from the entry or its fill makes it 0 and ages every other entry
+  // by one.
   struct Line {
     bool valid = false;
     uint64_t tag = 0;
