@@ -321,8 +321,12 @@ VX_TEX_FORMAT_A8       = 6
 VX_TEX_FORMAT_FF_MAX   = 6
 VX_TEX_FORMAT_SRGB8     = 7    # R8G8B8(X8) sRGB, alpha forced 1.0
 VX_TEX_FORMAT_SRGB8A8   = 8    # R8G8B8A8 sRGB (RGB gamma-decoded, alpha linear)
-VX_TEX_FORMAT_R8        = 9    # single-channel  -> (r,0,0,1)
-VX_TEX_FORMAT_RG8       = 10   # two-channel     -> (r,g,0,1)
+# 9 and 10 are reserved. The single- and two-channel 8-bit formats are the
+# native layouts R8 (50, single-channel -> (r,0,0,1)) and RG8 (51, two-channel
+# -> (r,g,0,1)); they are defined here, ahead of the native group below, so the
+# generated headers keep their order.
+VX_TEX_FORMAT_R8        = 50
+VX_TEX_FORMAT_RG8       = 51
 VX_TEX_FORMAT_R16F      = 11   # half float      -> (r,0,0,1)
 VX_TEX_FORMAT_RG16F     = 12   # 2x half float   -> (r,g,0,1)
 VX_TEX_FORMAT_RGBA16F   = 13   # 4x half float
@@ -366,8 +370,7 @@ VX_TEX_FORMAT_RG16SN     = 48
 VX_TEX_FORMAT_RGBA16SN   = 49
 # Native colour/depth layouts an image or input-attachment descriptor points at
 # (stored verbatim, unlike the sampled path, which converts on upload).
-VX_TEX_FORMAT_R8         = 50
-VX_TEX_FORMAT_RG8        = 51
+# VX_TEX_FORMAT_R8 (50) and VX_TEX_FORMAT_RG8 (51) are defined above.
 VX_TEX_FORMAT_RGBA8      = 52
 VX_TEX_FORMAT_BGRA8      = 53
 VX_TEX_FORMAT_SRGBA8     = 54

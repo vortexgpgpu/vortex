@@ -68,7 +68,7 @@ class TinyTOML:
     root: Dict[str, Any] = {}
     cursor: Dict[str, Any] = root
 
-    for raw in content.splitlines():
+    for lineno, raw in enumerate(content.splitlines(), 1):
       # Strip comments (works for your configs; none have '#' inside strings)
       line = raw.split("#", 1)[0].strip()
       if not line:
@@ -102,6 +102,10 @@ class TinyTOML:
         k, v = line.split("=", 1)
         key = k.strip()
         val = v.strip()
+        # TOML forbids defining a key twice in a table; keeping the last value
+        # would leave the first definition as dead, misleading text.
+        if key in cursor:
+          raise ValueError(f"TOML line {lineno}: duplicate key {key!r}")
         cursor[key] = self._parse_value(val)
         continue
 
@@ -292,6 +296,8 @@ def _flatten_with_layout(toml_data: Dict[str, Any]) -> Tuple[Dict[str, Any], Lay
     if isinstance(top_v, dict):
       sec_keys: List[str] = []
       for k, v in top_v.items():
+        if k in flat:
+          raise ValueError(f"TOML key {k!r} is defined in [{k2s.get(k)}] and [{top_k}]")
         flat[k] = v
         sec_keys.append(k)
         ordered.append(k)
