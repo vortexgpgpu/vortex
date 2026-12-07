@@ -52,6 +52,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // decode
     input wire              dec_hit,
     input wire              dec_unlock,
+    input wire              dec_block_cont,
     input wire              dec_fs_dirty,
 `ifdef VX_CFG_EXT_C_ENABLE
     input wire              dec_is_rvc,
@@ -98,7 +99,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     output wire [`VX_CFG_XLEN-1:0] mstatus,
     output wire [`VX_CFG_XLEN-1:0] mepc,
     output wire [TRAP_CAUSE_BITS-1:0] mcause,
-    output wire             fs_off
+    output wire             fs_off,
+    output wire [IBUF_SIZE_W-1:0] ibuf_size
 );
     `UNUSED_SPARAM (INSTANCE_ID)
     `UNUSED_VAR ({branch.valid, branch.wid})
@@ -152,6 +154,16 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     reg [PC_BITS-1:0] pc_r, pc_n;
 
     assign mstatus = mstatus_value(mstatus_mie_r, mstatus_mpie_r, mstatus_fs_r);
+
+    // A following word of the warp's fetched group was decoded: the warp, held
+    // from its schedule to the group's end, steps its PC past it.
+    wire dec_block_adv;
+    if (FETCH_BLOCK > 1) begin : g_fetch_block
+        assign dec_block_adv = dec_hit && dec_block_cont;
+    end else begin : g_no_fetch_block
+        assign dec_block_adv = 1'b0;
+        `UNUSED_VAR (dec_block_cont)
+    end
     assign mepc    = {mepc_r, MEPC_LSB'(0)};
     assign fs_off  = (mstatus_fs_r == 2'b00);
 
@@ -251,6 +263,10 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         `endif
         end
 
+        if (dec_block_adv) begin
+            pc_n = pc_r + from_fullPC(`VX_CFG_XLEN'(4));
+        end
+
     `ifdef VX_CFG_EXT_C_ENABLE
         // Every redirect source stalls its warp from schedule until it resolves, so
         // no redirect writes a warp's PC on the cycle that warp decode-advances.
@@ -339,7 +355,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // ibuffer occupancy: registered full keeps arbitration off the critical path
     logic [IBUF_CW-1:0] ibuf_size_r, ibuf_size_n;
     logic ibuf_full_r;
-    wire ibuf_incr = sched_fire && sched_sel;
+    wire ibuf_incr = (sched_fire && sched_sel) || dec_block_adv;
     assign ibuf_size_n = ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop);
     wire ibuf_full_n = (ibuf_size_n == IBUF_CW'(`VX_CFG_IBUF_SIZE));
     always @(posedge clk) begin
@@ -352,6 +368,8 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         end
     end
     assign ibuf_full = ibuf_full_r;
+
+    assign ibuf_size = IBUF_SIZE_W'(ibuf_size_r);
 
     VX_pending_size #(
         .SIZE      (256),
