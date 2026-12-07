@@ -9,216 +9,131 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
-- **Clock gating for idle power on ASIC flows (`VX_CFG_CLOCK_GATING_ENABLE`, off by default).** Each core and each cache is
-  gated by its parent (the socket, the cache wrapper) through a PDK integrated clock-gating cell. The gate opens on the
-  unit's registered busy or any port valid, so it wakes the unit in the cycle a request arrives, and closes 16 quiet cycles
-  later. The STD FPU's sub-cores and the TCU FEDP array get pipeline gates. With the knob, the Yosys flow also turns every flip-flop
-  load enable into a clock-gating cell. Builds without `ASIC` (the FPGA flows, rtlsim's default view) and the Synopsys
-  flow refuse the knob; with it off, every flow builds master's logic. `ci/testcases/config2.yaml` (`clock-gating-*`) runs it on rtlsim's ASIC view.
-  See [docs/hardware_library.md](docs/hardware_library.md#vx_idle_clockgate).
+- **Fixed-function geometry front end (`VX_CFG_EXT_GEOM_ENABLE`, off by default).** Primitive assembly, clipping, culling and
+  triangle setup run in hardware in front of RASTER instead of in shader code. *Why:* 3.3x fewer cycles on 20 geometry tests,
+  6.3x on bigdraw (SimX, 2026-11-20). See [geometry_pipeline_architecture.md](docs/designs/geometry_pipeline_architecture.md).
+- **Texture formats and descriptors (`VX_CFG_EXT_TEX_FMT_ENABLE`, `VX_CFG_TEX_FMT_BPTC_ENABLE`).** TEX decodes 8-bit, packed
+  16-bit, sRGB and BC1-7 texels and reads Vulkan image descriptors, with cube, array and 3D images, LOD and anisotropic filtering.
+  *Why:* no texel decode in shader code. See [texture_sampler_architecture.md](docs/designs/texture_sampler_architecture.md).
+- **Output merger for Vulkan (`VX_CFG_EXT_OM_ENABLE`, `VX_CFG_EXT_OM_SRGB_ENABLE`).** Depth, stencil, blending including sRGB,
+  logic ops, multiple render targets and MSAA resolve in hardware.
+  See [output_merger_architecture.md](docs/designs/output_merger_architecture.md).
+- **Vulkan ray queries and ray-tracing pipelines on the RTU (`VX_CFG_EXT_RTU_ENABLE`).** A 4-wide compressed BVH walker
+  (`VX_CFG_RTU_BVH_WIDTH`, default 4) with TLAS instances, any-hit and procedural geometry.
+  See [ray_tracing_architecture.md](docs/designs/ray_tracing_architecture.md).
+- **Vulkan through `vortexpipe` (Mesa v3.0.4).** Mesh, task and tessellation shaders, transform feedback, multiview, sparse
+  resources and indirect draws, on the graphics units above.
+  See [vortexpipe_architecture.md](docs/designs/vortexpipe_architecture.md).
+- **`vx_buffer_import`.** Wraps host memory as a device buffer, for drivers that import client memory (Mesa).
+  See [vortex_runtime_api.md](docs/designs/vortex_runtime_api.md).
+- **Graphics CI.** The `graphics`, `graphics_parity`, `raytracing`, `vulkan` and `vulkan_long` categories, 12 graphics and
+  ray-tracing `perf_gate` baselines, and the TEX, RASTER, OM, GEOM and RTU entries of `logic_gate`, `fpga_gate` and `asic_gate`.
+- **Clock gating for idle power on ASIC flows (`VX_CFG_CLOCK_GATING_ENABLE`, off by default).** Each core and cache is gated by
+  its parent, opens on its busy or a port valid and closes after 16 quiet cycles; the FPU sub-cores and TCU FEDP get pipeline
+  gates. FPGA and Synopsys flows refuse the knob. See [hardware_library.md](docs/hardware_library.md#vx_idle_clockgate).
 - **Wide FP loads as one LSU instruction at every XLEN (`VX_CFG_EXT_LDST_WIDE_ENABLE`; on in the NVIDIA and AMD profiles).**
-  A `vx_flw.d/.q` is one LSU instruction on the 32-bit and the 64-bit core, as `LDS.64/.128` / `DS_READ_B64/B128`. The LSU reads
-  it as XLEN-bit slots of the warp's threads, thread-major, in 16 / XLENB (`.q`) or 8 / XLENB (`.d`) passes of its lanes, and each
-  pass writes back the 2 or 4 registers of the threads it completes, each word NaN-boxed on the 64-bit core; the scoreboard holds
-  the register group until the last pass. No datapath is widened: the LSU lanes, local memory, the D-cache, the lane gather and the
-  commit port keep their XLEN-bit words, replacing the 16-byte LSU lanes of #568. Each slot needs XLEN alignment (4 B on the
-  32-bit core, 8 B on the 64-bit core). `vx_fsw.d/.q` stay macro-ops of `fsw` uops. Knob off, the core is unchanged.
-  See [docs/designs/mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
+  `vx_flw.d/.q` is one LSU instruction (as `LDS.64/.128`), read in XLEN-bit slots over several passes; no datapath is widened.
+  Each slot needs XLEN alignment. See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
 - **Branch naming types.** Branches are named `<type>/<name>` with one of six types (`feature/`, `fix/`, `perf/`, `refactor/`,
   `ci/`, `docs/`), plus the maintainers' `release/` and `archive/`. See [CONTRIBUTING.md](CONTRIBUTING.md#submitting-changes).
-- **Hardware profiles.** `profiles/<name>.json` names a machine (`tinygpu`, `gtx1080`, `v100`, `a100`, `h100`, `rtx5080`) that every flow
-  builds through `configure --profile=<name>` or `blackbox.sh --profile=<name>`; explicit `CONFIGS` win over the profile.
-  The GPU profiles are 64-bit machines with VM, atomics, TFU, shared memory and the tensor, DXA, ray-tracing and graphics units of
-  the real part; a profile's `xlen` sets `configure`'s XLEN, and a build tree of the other width rejects it.
-  See [docs/simulation.md](docs/simulation.md#hardware-profiles).
-- **RHEL 9 toolchain (`rhel/9`).** EL9 hosts (RHEL, Rocky, AlmaLinux, CentOS Stream 9) get native prebuilt bundles: LLVM 20.1.8,
-  Verilator 5.050, Yosys 0.69 and OpenSTA rebuilt against glibc 2.34 / GCC 11 libstdc++, plus the focal riscv-gnu, POCL,
-  chipStar and Mesa bundles, which already ran there. Before this, EL9 mapped to `centos/7`, which has no LLVM, POCL, chipStar, Mesa,
-  Yosys or OpenSTA bundle and whose GCC 13 riscv toolchain no longer links the kernel library. gem5 is not provided for `rhel/9`.
-  See [docs/install_vortex.md](docs/install_vortex.md#rhel-9-rocky--almalinux--centos-stream-9).
-- **Per-partition fetch (`VX_CFG_FETCH_WIDTH`, default 1).** The front end splits into FETCH_WIDTH slices, each with its own warp
-  scheduler, fetch, decode and icache port, serving the warps with `wid % FETCH_WIDTH == f`; CTA dispatch, barriers and warp control
-  stay core-wide. The core takes one of three structures from the fetch width, issue width and per-unit block counts; with one block
-  of every unit per issue slice and FETCH_WIDTH equal to ISSUE_WIDTH, each slice is a self-contained compute slice (the NVIDIA
-  processing-block organization). *Why:* sgemm at 16 warps x 16 threads, ISSUE_WIDTH 4: -31.6% cycles at FETCH_WIDTH 2.
-- **Hashed cache bank select (`VX_CFG_{DCACHE,L2}_BANK_HASH`).** The bank index is the raw bank bits XORed with a hash of the line
-  address above them (IPOLY(5) for 16 banks, IPOLY(37) for 32, an XOR fold otherwise), so power-of-two strides spread over the banks.
-  On by default for the L2 and for a dcache with 4 or more banks. *Why:* rtlsim sgemv 512x512 at 16 threads -32.8%, fp16 TCU SGEMM
-  on 2 cores + L2 at 16 threads -13.8%, WGMMA with DXA -13.5%.
-- **Dcache read merge (`VX_CFG_DCACHE_READ_MERGE`, on by default).** Plain reads of the same word from the ports of one LSU block in
-  the same cycle are served by one bank access, and the response is multicast to every port; each port's order into the bank is
-  unchanged. *Why:* uniform loads (kernel arguments, SGEMM's shared operand) no longer serialize on one bank: rtlsim sgemm -n128 at
-  16 threads -6.5%, -17.2% with an 8-byte dcache word.
-- **Write-allocate without fetch (`VX_CFG_{DCACHE,L2,L3}_LAZY_FETCH`, on where the cache is a write-back LLC).** A store miss in a write-back cache installs
-  the sector with its dirty-byte mask and a partial bit instead of fetching the line; a later load or AMO merges memory data under the
-  unwritten bytes, and evictions write back only dirty bytes. *Why:* streaming writes no longer read every line first: 1-core vecadd
-  DRAM reads -33%.
-- **Command-processor DMA through the shared LLC (`VX_CFG_CP_LLC_CLIENT`, on by default).** When one LLC serves every core, the
-  CP's transfers enter it on their own client slot, so host transfers need only an L1 flush, not a walk of the whole LLC; transfers
-  of at least half the LLC write around it. A launch behind DMA writes waits for a device-scope flush token sent on the slot. The runtime
-  sees the new `DMA_LLC_CLIENT` CP capability. *Why:* rtlsim at 2 clusters + L2 + L3: dogfood -30%, multikernel -42.7%; dogfood
-  -64% with an 8 MB L3.
-- **Foldsim: threaded FPGA simulation of Vortex on the Alveo V80, built on CIRCT.** Every class of identical units (sockets, issue slices, ALUs, FPUs, load-store units) is time-multiplexed through one physical copy, cycle-exact against the RTL, with no Yosys or sv2v: `circt-verilog` imports Vortex, Foldsim's `foldsim-extract-models` / `foldsim-compose` cut it into threaded models joined by one token fabric (Foldsim is its own project on CIRCT, installed by `ci/toolchain_install.sh --foldsim`; [hw/syn/foldsim/](hw/syn/foldsim/)), and the V80's native flow packages it with a latency-bandwidth memory endpoint and a command-queue control block ([hw/rtl/afu/foldsim/](hw/rtl/afu/foldsim/)). `--driver=foldsim` runs it on the card (`TARGET=hw`, VRT + QDMA) or in-process in Verilator (`avedsim`, the default). Vortex's RTL is unchanged: units get plain-port boundaries and instance IDs as ports from a source-to-source pass on the flow's copy ([hw/syn/foldsim/lift_boundaries.py](hw/syn/foldsim/lift_boundaries.py)). See [docs/designs/foldsim.md](docs/designs/foldsim.md).
-  *Why:* the simulated GPU is no longer bounded by the card's size, and the shell around it is ~8k LUTs instead of FireSim's ~93k — s2w4i2 (2 cores, NW=NT=4, IW=2) routes in 138k LUTs vs 219k and runs sgemm n=128 in 196 ms on V80: 50× SimX on the same host, 1.7× the FireSim image, cycle counts identical to Verilator.
-  *Limits:* V80 only; one memory port, single-beat transactions; classes are named (`FOLDSIM_CLASSES`), not found; kernel register offsets 0x40–0xBF are unusable on the V80 shell (its PCIe MSI-X table answers them).
-- **Hashed dcache set index (`VX_CFG_DCACHE_SET_HASH`, on by default).** The set index is the raw set bits XORed with an XOR fold
-  of the tag's low 32 bits, so power-of-two strides walk the sets instead of piling into a few; the tag is stored unchanged, so the
-  same XOR restores the raw set. The L2 and L3 have no set hash: no measured case gains from one. *Why:* rtlsim sgemv 512x512 -20.1%
-  at 4 threads and -23.9% at 16 (read hit rate 29% -> 85%), mxfp8 tensor -4.8%; perf_gate geomean -1.1%. Two TCU tile layouts pay
-  +1.1% and +1.8%.
-- **Logic-depth gate in CI (`logic_gate`).** Beacon maps every DUT of the catalog through CIRCT and foldsim and asserts each RTL
-  unit's deepest path and the design's area against golden baselines in `ci/baselines/synthesis/beacon/`, in minutes and without
-  synthesis. It runs in `ci.yml` together with `perf_gate` (every pull request, every push that touches the RTL or the config);
-  `.github/workflows/logic_gate.yml` is the manual entry point and runs the full-GPU builds. *Why:* a perf regression costs cycles,
-  a logic regression costs Fmax; both are now named on the change that causes them, not by the nightly FPGA gate.
+- **Hardware profiles.** `configure --profile=<name>` or `blackbox.sh --profile=<name>` builds a named machine (`tinygpu`,
+  `gtx1080`, `v100`, `a100`, `h100`, `rtx5080`); explicit `CONFIGS` win, and the profile's `xlen` sets the build's XLEN.
+  See [simulation.md](docs/simulation.md#hardware-profiles).
+- **RHEL 9 toolchain (`rhel/9`).** EL9 hosts get native prebuilt bundles (LLVM 20.1.8, Verilator 5.050, Yosys 0.69, OpenSTA)
+  instead of `centos/7`'s, whose riscv toolchain no longer links the kernel library; gem5 is not provided.
+  See [install_vortex.md](docs/install_vortex.md#rhel-9-rocky--almalinux--centos-stream-9).
+- **Per-partition fetch (`VX_CFG_FETCH_WIDTH`, default 1).** The front end splits into slices with their own scheduler, fetch,
+  decode and icache port, serving `wid % FETCH_WIDTH`; with FETCH_WIDTH = ISSUE_WIDTH each slice is an NVIDIA-style processing
+  block. *Why:* sgemm at 16 warps x 16 threads, ISSUE_WIDTH 4: -31.6% cycles at FETCH_WIDTH 2.
+- **Hashed cache bank select (`VX_CFG_{DCACHE,L2}_BANK_HASH`; on for the L2 and dcaches of 4+ banks).** The bank index XORs a
+  hash of the line address, so power-of-two strides spread over the banks. *Why:* rtlsim sgemv 512x512 -32.8%, fp16 TCU SGEMM
+  -13.8%, WGMMA with DXA -13.5%.
+- **Dcache read merge (`VX_CFG_DCACHE_READ_MERGE`, on by default).** Same-word reads from one LSU block's ports in one cycle take
+  one bank access, multicast back; split pairs realign. *Why:* rtlsim sgemm -n128 -6.5% (-17.2% with an 8-byte word), vecadd on
+  4 LSU blocks -11.3%.
+- **Write-allocate without fetch (`VX_CFG_{DCACHE,L2,L3}_LAZY_FETCH`; on for a write-back LLC).** A store miss installs the
+  sector with a dirty-byte mask instead of fetching the line; loads merge memory under unwritten bytes and evictions write only
+  dirty bytes. *Why:* 1-core vecadd DRAM reads -33%.
+- **Command-processor DMA through the shared LLC (`VX_CFG_CP_LLC_CLIENT`, on by default).** With one LLC for every core, CP
+  transfers use their own LLC client slot, so host transfers need only an L1 flush. *Why:* rtlsim at 2 clusters + L2 + L3:
+  dogfood -30%, multikernel -42.7%.
+- **Foldsim: threaded FPGA simulation of Vortex on the Alveo V80.** Identical units are time-multiplexed through one copy,
+  cycle-exact, from CIRCT; `--driver=foldsim`; the shell comes with the Foldsim install. *Why:* sgemm n=128 runs 50x SimX in
+  138k LUTs (FireSim: 219k). V80 only. See [foldsim.md](docs/designs/foldsim.md).
+- **Hashed dcache set index (`VX_CFG_DCACHE_SET_HASH`, on by default).** The set index XORs a fold of the tag, so power-of-two
+  strides walk the sets; the L2 and L3 keep raw sets. *Why:* rtlsim sgemv 512x512 -20.1% to -23.9% (hit rate 29% -> 85%),
+  perf_gate geomean -1.1%.
+- **Logic-depth gate in CI (`logic_gate`).** Beacon ([orcaslab/beacon](https://github.com/orcaslab/beacon);
+  `toolchain_install.sh --beacon`) checks every DUT's deepest path and area against baselines in minutes, beside `perf_gate`.
+  *Why:* a Fmax regression is named on the change that causes it, not by the nightly FPGA gate.
 
 ### Changed
 
-- **Shallower TFU datapath, same results and latency.** The ex2 and sin/cos range reduction share one shift whose amount is
-  bits of the exponent, the ex2 negation's +1 and the sin/cos ±1 test move to the stage after, and the lg2 result and its
-  negation are summed in parallel instead of a negate after the sum. Results stay bit-identical to `sw/common/tfu.cpp` and the
-  pipeline stays 7 stages. Beacon: the `tfu` DUT drops from 24 to 13 logic levels, and a 16-warp, 8-thread core with the TFU
-  from 23 to 15 (the TFU no longer sets its depth); the ASIC estimate of `tfu` rises from 913 to 1239 MHz with 7% fewer cells.
+- **`VX_CFG_RTU_TLAS_ENABLE` removed.** The flat walker (`VX_CFG_RTU_BVH_WIDTH=0`) always walks a TLAS; drop the define from
+  `CONFIGS`. The default walker (BVH4) is unchanged.
+- **Toolchain pinned to v3.0.4** (`TOOLCHAIN_REV`): LLVM f44a6bb2af4c (wide loads/stores and 64-bit atomics only behind
+  `+xvortexldstwide`, `+xvortexamod`), CIRCT, Foldsim, Beacon and SLASH from [orcaslab](https://github.com/orcaslab) `main`, and
+  Mesa `vortexpipe` for Vulkan graphics.
+- **Shallower TFU datapath, same results and latency.** Range reduction shares one shift and the lg2 negation is summed in
+  parallel; results stay bit-identical and the pipeline 7 stages. *Why:* Beacon `tfu` 24 -> 13 logic levels, ASIC estimate
+  913 -> 1239 MHz with 7% fewer cells.
 - **FPU tag store covers the FMA pipeline.** `VX_CFG_FPU_QUEUE_SIZE` defaults to `VX_CFG_FMA_LATENCY + 2` (10 in simulation
   and ASIC, 14 with D, 18 on Vivado) instead of `2 * SIMD_WIDTH / NUM_FPU_LANES`: a request holds its tag from issue until its
   result commits, `FMA_LATENCY + 2` cycles, so two tags let each FPU block keep only two operations in its 8-16 stage pipeline.
 - **Machine-mode trap CSRs.** `mtvec` is one per core, held by the core scheduler and shared by every warp; `mcause` holds the
   4-bit exception codes the core raises; `mtval` reads as zero. `mstatus` (its `MIE`, `MPIE` and `FS` fields), `mepc` and `mcause`
   stay per warp. Per-warp trap state drops from 160 to at most 39 bits at XLEN 32.
-- **One operand collector per issue slice (`VX_CFG_NUM_OPCS`, default 1).** It was one per 4 warps of a slice. The scoreboard
-  already issues only when the target unit's dispatch queue has room, so extra collectors only absorbed register bank conflicts.
-  *Why:* each collector holds three full-width operands and its own register-file banks. At 64 warps, 4 issue slices and 32
-  threads (rtlsim, 8 SIMT kernels), 1 collector per slice instead of 4 is 2.1% faster on geomean, worst +0.8% (sgemv), and
-  2 per slice matches 4 to the cycle. Beacon's `core` build (16 warps, 16 threads, 4 collectors to 1): LUTs -12.1%,
-  flip-flops -13.3%, block RAM -70%, same logic depth.
-- **V80 image reuse across runs.** A design the card already holds is no longer written again on every device open. SLASH now does
-  what XRT does for xclbins: `slashkit` stamps a UUID into the vbin, `vrtd` remembers the UUID it wrote and skips a write of the same
-  one, `VRT_FORCE_PROGRAM=1` overrides, `v80-smi forget-design` reports a design loaded over JTAG (`jtag_load_vortex.sh` now runs
-  it), and a design another client uses cannot be replaced. The `aved` driver is unchanged in this
-  respect and still opens with `program=true`. Needs a SLASH with design UUIDs ([orcaslab/slash](https://github.com/orcaslab/slash) `main`, from f23273d5); rebuild runtimes linked against an earlier SLASH, whose client-library ABI differs; a vbin linked earlier gets one with
-  `slashkit stamp-uuid`. See [docs/designs/aved_driver_architecture.md](docs/designs/aved_driver_architecture.md#31-opening-the-device).
-- **Beacon is its own project, [orcaslab/beacon](https://github.com/orcaslab/beacon).** The driver (`ci/beacon.py`), the gate
-  summary (`hw/scripts/beacon_summary.py`), the U55C calibration and `docs/designs/beacon.md` moved there with their history, and
-  the passes left Foldsim (`foldsim-beacon-map` etc. are `beacon-map`, `beacon-estimate-timing`, `beacon-estimate-area`). Vortex keeps
-  its DUT catalog, baselines and gate; the `<dut>-beacon` targets and `ci/logic_gate.py` run the installed `beacon`
-  (`BEACON_PATH`, default `$(TOOLDIR)/beacon`; `ci/toolchain_install.sh --beacon`, `ci/beacon_install.sh`). The CIRCT, Foldsim,
-  FireSim and SLASH forks moved to the [orcaslab](https://github.com/orcaslab) organization (`main` branches).
-- **Toolchain pinned to v3.0.2** (`TOOLCHAIN_REV`): LLVM f44a6bb2af4c, with PoCL rebuilt on it. Wide loads/stores and 64-bit
-  atomics stay behind `+xvortexldstwide` and `+xvortexamod`, so code built with plain `+xvortex` uses no new instructions.
-- **Toolchain pinned to v3.0.3** (`TOOLCHAIN_REV`): v3.0.2 plus CIRCT, Foldsim, Beacon (new) and SLASH from their
-  [orcaslab](https://github.com/orcaslab) `main` branches (CIRCT ab733d13d, Foldsim 50551085, Beacon 4060e3af4, SLASH
-  29eb84fb), built on Ubuntu 22.04 with GCC 11.4. The Beacon baselines are re-recorded with them: no build got deeper (top
-  and vm 23 to 21 levels), area moved by a few percent (CIRCT 892a65a01 to ab733d13d), and core's watch list (>= 8 levels)
-  grew 6% with its >= 12-level end points unchanged.
-- **Dcache read-merge pairs realign.** A pair of same-word merge ports whose parts a bank served a cycle apart waits for its partner,
-  so the pair's later uniform reads merge again; a pair that waited on each other is released. Groups of 4 ports do not realign.
-  *Why:* the drift was lost on every following uniform load: vecadd on 4 LSU blocks -11.3% in rtlsim, and its SimX/RTL gap over 7
-  sizes falls from 3.9% (-0.9% to 7.2%) to 1.8%.
-- **Small CI suites share a cell.** A test category can be a directory of files, each with its own defaults, that runs as one
-  cell per driver and XLEN: `isa` (tfu, zfhmin, rvc, riscv, amo), `sw` (opencl, hip, kernel, runtime), `integration` (gem5, sst,
-  dtm, cupbop, mpi) and `tensor_sp` (sparse, and sparse with MX). Every case keeps its command, configs, drivers and tier; each file
-  stays selectable by its own name (`-m tfu`). *Why:* each of these suites ran in 2-6 minutes, most of it the cell's setup; a pull
-  request now plans 82 cells instead of 108, a push 35 instead of 49.
-- **Foldsim's shell lives in the Foldsim repository.** The control and memory endpoints, the DRAM bank timing model, the register
-  map, the in-process host, the endpoint's unit tests and the boundary lifting (`foldsim-lift`) moved out of `hw/rtl/afu/foldsim`,
-  `sim/foldsim`, `sw/common`, `hw/unittest/foldsim_mem*` and `hw/syn/foldsim`; they come with the Foldsim installation
-  (`FOLDSIM_SHELL`, `$(FOLDSIM_PATH)/share/foldsim/shell`). Vortex keeps the target wrapper, the image flow, the runtime driver and
-  the parity case. *Why:* Foldsim is a general-purpose RTL simulator; nothing in the shell is specific to Vortex.
-
-- **RV64 portability.** Device index math, DXA/OM addresses, pack-load strides, RTU scene/payload pointers and the ray log carry full
-  width on RV64 (`size_t`/`uintptr_t`, identical RV32 code); RTU slot reads into FP registers are NaN-boxed.
-- **Zero warnings restored.** Every C/C++ build (simulators, runtime, kernel library, tests, OpenCL/HIP/Vulkan apps) is `-Werror` and
-  Verilator warnings are fatal again, with the RTL and host code fixed to build clean.
-- **DRAM model redesign.** simx, rtlsim, opaesim and xrtsim model one independent Ramulator controller and device per memory bank
-  (JEDEC HBM2/HBM3/GDDR6 organization and nanosecond timing, 32 B bursts, permuted open-page bank interleave, per-channel
-  responses), configured from data-sheet values: `VX_CFG_PLATFORM_MEMORY_{TYPE,DATA_RATE,LATENCY,QUEUE_SIZE}`. The default machine
-  keeps its idle read latency (14/26 cycles open-row/conflict, was 13/27) and one-block-per-cycle peak.
-- **Cache flush architecture.** The CP starts every core's flush with one broadcast `CACHE_FLUSH` DCR write, then reads each core's
-  completion, so the flushes overlap; a flush read without a preceding write no longer starts one. A cache walks its banks, sends one
-  flush token down every memory port and answers once all ports have; every independently buffered write path (each dcache lane, each
-  OM input of the ocache) carries its own token. Read-only caches (icache, tcache, rtcache, rcache) no longer forward flushes.
-  `DBG_FLUSH_STALL` adds random input backpressure to the flush path for stress tests.
-- **Device-scope flush between launches.** When a single LLC serves every memory client it is the point of coherence, so a launch
-  boundary cleans only the levels above it. One typed fence operation (`VX_FENCE_ACQ`/`REL`/`SYS`/`IO` in `VX_types.toml`) carries
-  the cache work from the `CMD_CACHE_FLUSH` header through the `CACHE_FLUSH` DCR write to every flush token, and a shared LLC
-  answers a device-scope (`ACQ|REL`) token without a walk. Replicated LLCs and LLCs with peer clients (TEX, RTU, RASTER, OM, DXA) still walk. The runtime posts flushes
-  lazily and flushes fully before any device-memory transfer, and device busy stays high until every core write, uncached IO stores
-  included, is visible in memory. *Why:* per-launch flush cost at 4 cores + L2 drops from 2,750 to 180 cycles.
-- **Targeted fences.** A memory fence sends its fence operation (acquire, release or both) in a flush token that the shared LLC
-  answers without a walk. A fence that orders only device (I/O) accesses sends an `IO` token, which makes each level drain to its
-  memory ports without walking.
-  *Why:* printf, which fences after each device write, runs 13.6x faster on rtlsim at 2 cores + L2.
-- **LMEM DMA arbitration.** DXA writes into shared memory and the TCU's WGMMA operand reads now share the local-memory DMA port
-  round-robin. DXA had fixed priority and starved the TCU for about 510 cycles per tiled-scatter transfer. *Why:* rtlsim WGMMA with
-  DXA -10.2%, sparse WGMMA with DXA -11.6%.
+- **One operand collector per issue slice (`VX_CFG_NUM_OPCS`, default 1),** not one per 4 warps. *Why:* at 64 warps x 32
+  threads, 2.1% faster on geomean (worst +0.8%); Beacon `core` LUTs -12.1%, flip-flops -13.3%, block RAM -70%, same depth.
+- **V80 image reuse across runs.** SLASH skips writing a design the card already holds (by UUID); `VRT_FORCE_PROGRAM=1`
+  overrides. Needs SLASH f23273d5 or later; rebuild runtimes linked against an earlier SLASH.
+  See [aved_driver_architecture.md](docs/designs/aved_driver_architecture.md#31-opening-the-device).
+- **Small CI suites share a cell.** A category can be a directory of files run as one cell per driver and XLEN (`isa`, `sw`,
+  `integration`, `tensor_sp`); each file stays selectable (`-m tfu`). *Why:* a pull request plans 82 cells instead of 108, a
+  push 35 instead of 49.
+- **RV64 portability.** Device index math, DXA/OM addresses, pack-load strides, RTU scene/payload pointers and the ray log carry
+  full width on RV64 (`size_t`/`uintptr_t`, identical RV32 code); RTU slot reads into FP registers are NaN-boxed.
+- **Zero warnings restored.** Every C/C++ build (simulators, runtime, kernel library, tests, OpenCL/HIP/Vulkan apps) is `-Werror`
+  and Verilator warnings are fatal again, with the RTL and host code fixed to build clean.
+- **DRAM model redesign.** Every simulator models one Ramulator controller per memory bank (HBM2/HBM3/GDDR6 timing from
+  data-sheet values, `VX_CFG_PLATFORM_MEMORY_{TYPE,DATA_RATE,LATENCY,QUEUE_SIZE}`); the default machine keeps its idle latency
+  and peak.
+- **Cache flushes and fences.** Core flushes overlap (one broadcast DCR); every write path carries a flush token; a shared LLC
+  answers device-scope (`ACQ|REL`) and `IO` fence tokens without a walk. *Why:* per-launch flush at 4 cores + L2 2,750 -> 180
+  cycles; printf 13.6x faster on rtlsim.
+- **LMEM DMA arbitration.** DXA writes into shared memory and the TCU's WGMMA operand reads share the local-memory DMA port
+  round-robin; DXA's fixed priority starved the TCU. *Why:* rtlsim WGMMA with DXA -10.2%, sparse WGMMA with DXA -11.6%.
 - **SimX timing model follows the RTL's structure.** Buffer capacities and registered ready at every pipeline boundary, per-slice
-  cache arbiter trees and network depths, registered cache core-response ports, flush and fence tokens end to end, and CTA launch onto
-  the nearest ready core with two launch credits per core. SimX's per-core cycle counter (`mcycle`) now advances only while the core
-  has work, as the RTL's does. rtlsim completes DRAM requests in per-bank arrival order, as the AXI platform does.
+  cache arbiters, flush and fence tokens, and CTA launch with two credits per core; `mcycle` advances only while a core has work.
 
 ### Fixed
 
-- **`vx_wspawn` with a count above the warp count spawns every warp in RTL.** The warp mask compared the warp index against
-  the count's low `log2(NUM_WARPS) + 1` bits, so a count of `2 * NUM_WARPS` or more wrapped and spawned fewer warps, or none.
-  It now clamps to all warps, as SimX does; SimX's clamp no longer drops the upper half of a 64-bit count. The `conform`
-  kernel test spawns 2^16 warps and checks that every warp ran.
-- **A CSR read-modify-write is one access for the whole warp.** When the SFU is narrower than the warp, a CSR instruction runs
-  as several packets, and each packet read the CSR after the previous one wrote it: `csrrwi frm, 3` returned the old value to
-  the first packet's lanes and the new one to the rest. The read now happens once, before the single write at the last packet,
-  in RTL and SimX. `trap-sfu-packets` runs the `trap` test, which checks every lane's old value, with 8 threads on a 4-lane SFU.
-- **64-bit signed division in FPGA and ASIC builds.** The serial divider corrected the signs of the quotient and remainder from
-  bit 31 of the operands instead of their sign bit, so on the 64-bit core signed `DIV`/`REM` returned wrong results whenever the
-  two differ (`0x80000000 / 2`, `-2^32 / 3`). rtlsim simulates a C model in the divider's place, so no system test ran it.
-  `hw-serial-div` checks the divider against RISC-V `DIV`/`REM` at 32 and 64 bits.
-- **rtlsim reports a divergence-stack overflow.** The first pop of an IPDOM entry only switches it to its else-path, but it
-  cleared the stack's full flag, so the next divergent push overwrote a live entry and the overflow assertion (SimX aborts
-  there) never fired. The flag now clears only when an entry leaves the stack. `hw-ipdom-stack` checks the occupancy
-  through a fill and unwind.
-- **Yosys SAIF power reads the SAIF the flow writes.** `gate-saif` and `normalize-saif` root their SAIF at the top module, but
-  `run_sta.tcl` called `read_saif` without a scope unless `SAIF_INST` was set, so the documented commands annotated no pin and
-  stopped. The scope now defaults to the top module, as the variable table states. Both targets also restore the declared bit
-  indices of the mapped netlist (`saif_filter.py --ranges`): Verilator writes every vector from bit 0, so a `[15:8]` port matched
-  no pin and a `[23:4]` one took the activity of other bits without an error. On a test MAC the gate SAIF went from 0 to
-  1,610/1,610 annotated pins, and the RTL SAIF from 27 (16 of them on the wrong bit) to all 39 port pins.
-- **Vivado SAIF power annotates the whole netlist.** `read_saif` matches by net name, and an RTL SAIF from `rtlsim` matches only the
-  nets that keep their RTL names through synthesis (1.8% on the `vortex` DUT), so `power_saif.rpt` was mostly a vectorless estimate.
-  `ci/blackbox.sh --driver=rtlsim --saif` now also records every `Vortex` port at every clock edge (`hw/scripts/saif_ports.py`), and
-  the Xilinx DUT flow's `make vortex-power SAIF_FILE=... SAIF_INST=TOP.rtlsim_shim.vortex` replays that recording into the post-route
-  funcsim netlist under Verilator, checks the netlist's outputs against the recorded ones every cycle (and fails on a difference),
-  and annotates the netlist's own SAIF: 96.7% of the design nets match on `demo`, dynamic power 0.92 W against 3.24 W from the RTL
-  SAIF. A DUT that rtlsim does not instantiate keeps the RTL SAIF, with a note. `make <dut>-gate-saif` runs the netlist with a user
-  testbench through the variables the Yosys flow uses (`TB_FILELIST`, `TB_TOP`, `GATE_DUT_INSTANCE`, `SIM_ARGS`;
-  `hw/syn/gate_saif.mk`). `hw/scripts/verilator_unisims` models the UNISIM primitives the netlist uses (LUTs, flops, `CARRY8`,
-  SRLs, LUTRAMs, `RAMB18E2`/`RAMB36E2`, `DSP48E2` with its A/B and P cascades), refuses the configurations it does not model, and
-  is checked against Vivado's UNISIM models in xsim (`check_models.py`). `power` also reports the SAIF coverage and fails below
-  0.1% (90% on a replay). A SAIF build (`SAIF=1`) simulates the synthesized integer multiplier and divider, not their DPI models,
-  so its activity and timing are the synthesized core's. Vivado's `read_saif` now reads Verilator's SAIF, whose header it
-  rejected, and a dotted `SAIF_INST` is mapped to the SAIF's `/` divider (a dotted path matched one net). See
-  [docs/synthesis_analysis.md](docs/synthesis_analysis.md#netlist-level-saif).
-- **Trap CSR writes before ECALL, EBREAK and MRET.** A `csrw mepc` in a trap handler could still be pending when the following `mret`
-  read `mepc`, returning the warp to the trapping instruction. ECALL, EBREAK, an illegal-instruction trap and MRET now wait for pending
-  writes to `mstatus`, `mtvec` and `mepc`, in SimX and RTL. New regression test `trap` and parity cases
-  `core:parity-trap-fw4`, `core:parity-trap-cs4` and `core:parity-trap-fw2-sfu4`.
-- **ASIC core and top at 800 MHz.** On ASAP7 the core reached 655 MHz and top 654 MHz against the 800 MHz catalog clock, held by
-  three datapaths: the FDIV/FSQRT result stage, the FMA's accumulate and rounding stages, and the integer multiplier. Each is
-  retimed with no change in latency, so SimX and every cycle count are unchanged. FDIV/FSQRT decides the subnormal shift and tests
-  overflow for both rounding carries one stage early. The FMA subtracts in both orders, with the borrow as the carry-in, in
-  parallel with the magnitude compare, and its NORM stage precomputes the subnormal shift for both candidate exponents. The
-  multiplier registers its operands in the first of its `LATENCY_IMUL` stages instead of the last, where the target has no
-  pipelined multiplier blocks (`IMUL_IN_REG` in `VX_platform.vh`); on FPGAs the DSP blocks pipeline the product themselves, and the
-  operand register cost the U55C core 3.6 MHz. The core now reaches 1020 MHz and top 1029 MHz, with cell area +0.1%.
+- **`vx_wspawn` with a count above the warp count spawns every warp in RTL.** The count's upper bits were dropped, so a count of
+  `2 * NUM_WARPS` or more spawned fewer warps, or none; it now clamps to all warps, as SimX does (whose 64-bit clamp is fixed
+  too).
+- **A CSR read-modify-write is one access for the whole warp.** On an SFU narrower than the warp, later packets read the CSR after
+  the first packet wrote it (`csrrwi frm, 3`); the read now happens once, in RTL and SimX. Test: `trap-sfu-packets`.
+- **64-bit signed division in FPGA and ASIC builds.** The serial divider took the operand signs from bit 31, so signed `DIV`/`REM`
+  on the 64-bit core were wrong when the two differed. Test: `hw-serial-div`.
+- **rtlsim reports a divergence-stack overflow.** An IPDOM pop to the else-path cleared the full flag, so the next push
+  overwrote a live entry with no assertion. Test: `hw-ipdom-stack`.
+- **Yosys SAIF power reads the SAIF the flow writes.** `read_saif` now defaults its scope to the top module and the declared bit
+  indices are restored (`saif_filter.py --ranges`): a test MAC went from 0 to 1,610/1,610 annotated gate pins.
+- **Vivado SAIF power annotates the whole netlist.** `--saif` also records the `Vortex` ports, and `make vortex-power` replays
+  them into the post-route netlist, checked each cycle: 96.7% of nets get activity, not 1.8% (`demo`: 0.92 W, not 3.24 W).
+  See [synthesis_analysis.md](docs/synthesis_analysis.md#netlist-level-saif).
+- **Trap CSR writes before ECALL, EBREAK and MRET.** A pending `csrw mepc` could be read by the next `mret`; traps and MRET now
+  wait for pending `mstatus`, `mtvec` and `mepc` writes, in SimX and RTL. Tests: `trap`, `core:parity-trap-*`.
+- **ASIC core and top at 800 MHz.** The FDIV/FSQRT result stage, the FMA's accumulate and rounding, and the integer multiplier are
+  retimed with no latency change: ASAP7 core 655 -> 1020 MHz, top 654 -> 1029 MHz, cell area +0.1%.
 - **FPU clock enable on the U55C core.** Each FPU core's skid register drove one clock-enable net to every unit of the core, and
   the FPGA core build reached 286 MHz against 300. `VX_pe_serializer` now computes the enable a cycle ahead and registers one copy
   per unit (`PE_ENABLES`), so each unit's enable starts at its own flop; the core reaches 296.6 MHz with no cycle change.
 - **ASIC cache area.** The 2-stage cache bank kept its dirty-byte mask in an asynchronously read RAM, which the ASIC flow builds
   from flops, and the cache was 16% over its area budget. Every bank now reads the mask one stage ahead from block RAM, and the
   lazy-fetch loopback reads a per-sector "every byte dirty" bit kept beside it instead of reducing a sector of the mask.
-- **Exact square roots on the FLEN-64 divide/sqrt unit.** `VX_fdivsqrt_unit` took the sign of the final square-root remainder
-  from bit 58, but at FLEN 64 the remainder needs the full 60-bit carry-save width: an exact square left −2^58 − 2, read as
-  positive, so the final correction was skipped. Exact squares of an unscaled radicand (sqrt(1.0), sqrt(4.0), sqrt(100), F32 or
-  F64) then raised NX and rounded up one ULP under RUP. The unit test now covers F64 operands and exact squares, and `run-fpu`
-  also runs the FLEN-64 unit. New ISA lanes (`isa-32f-std`, `isa-64f-std`, `isa-64d-std`) run the F and D suites on
-  `VX_fpu_std`, the FPU the ASIC flow builds; the existing RTL-FPU lanes use `VX_fpu_dsp`, which never reaches this unit.
+- **Exact square roots on the FLEN-64 divide/sqrt unit.** The remainder's sign came from bit 58, not the full 60-bit width, so
+  exact squares raised NX and rounded up under RUP. New lanes `isa-{32f,64f,64d}-std` run the F and D suites on `VX_fpu_std`.
 - **Stale softfloat archive.** `third_party/Makefile` rebuilds softfloat when `SOFTFLOAT_OPTS` changes. Before this, a tree built
   before `-DTHREAD_LOCAL=_Thread_local` was added kept its non-TLS archive, and the simx runtime failed to link with
   `TLS reference ... mismatches non-TLS definition` for `softfloat_exceptionFlags`.
@@ -229,33 +144,34 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   first request on.
 - **ASAP7 download in CI.** A transient HTTP 504 from GitHub on the Liberty files failed the whole synthesis cell. The synthesis
   cells now cache the checksummed downloads, keyed on the manifest, and the installer retries six times, 20 s apart.
-- **TCU B-buffer descriptor race.** The B buffer re-latched its descriptor on every first uop, even while a fetch was in flight, so
-  a back-to-back WGMMA could fetch with the next instruction's row base. It now latches at fetch allocation.
+- **TCU B-buffer descriptor race.** The B buffer re-latched its descriptor on every first uop, even while a fetch was in flight,
+  so a back-to-back WGMMA could fetch with the next instruction's row base. It now latches at fetch allocation.
 - **Pipe buffer combinational loop at `-O0`.** `VX_pipe_buffer` kept its input in the same vector as its stage registers, which an
   unoptimized Verilator build reads as a loop through any outer path (the `debug` CI cells).
-- **Global barriers across clusters.** Each cluster ran its own global-barrier unit that saw only its own cores, while
-  `vx_num_cores()`, and so `vortex::gbarrier`, counts the whole device. On SimX every global barrier hung with more than one
-  cluster; on the RTL, 2 clusters x 1 core timed out and 2 clusters x 2 cores released each cluster on its own arrivals, with no
-  ordering between clusters. One device-level unit now counts every core.
-- **Writes left dirty by a flush.** A cache forwarded its flush token on memory port 0 only, so writes queued on another port could
-  reach the next level after that level's walk and stay dirty there.
-- **Dirty sectors dropped on a sector refill.** With dirty-byte tracking and several sectors per line, installing a sector into a
-  resident line cleared the whole line's byte mask, so a dirty sibling sector wrote back with no bytes enabled and its data was lost
-  (mstress at 4 cores with a write-back, sectored L2).
-- **Local-memory LR/SC livelock at 16 threads.** One warp's per-lane LR burst used up a reservation's fixed hold budget of 7 refusals,
-  so contended LR/SC loops on shared memory stopped making progress. The budget now scales with the core's harts.
+- **Global barriers across clusters.** Each cluster's barrier unit saw only its own cores while `vortex::gbarrier` counts the
+  device, so multi-cluster global barriers hung (SimX) or released early (RTL). One device-level unit now counts every core.
+- **Dirty sectors dropped on a sector refill.** Installing a sector into a resident line cleared the whole line's byte mask, so a
+  dirty sibling sector lost its data (mstress, 4 cores, write-back sectored L2).
+- **Local-memory LR/SC livelock at 16 threads.** One warp's per-lane LR burst used up a reservation's fixed hold budget of 7
+  refusals, so contended LR/SC loops on shared memory stopped making progress. The budget now scales with the core's harts.
 - **`VX_stream_arb` trees with a partial last slice.** When the request count was not a whole number of slices, the last slice's
-  select was sized and placed as if it were full: the build failed lint, and with several outputs requests went to the wrong output.
+  select was sized and placed as if it were full: the build failed lint, and with several outputs requests went to the wrong
+  output.
 - **`-DSCOPE` builds.** The scope buses of fetch, issue, LSU, TCU, TEX, RASTER and OM were declared only under their `DBG_SCOPE_*`
   taps, left unbound, or did not parse, so debug-scope builds failed to elaborate.
-- **mstress checked no data.** Its host reference was always 0, so the test passed with corrupted loads; it now checks every loaded
-  value exactly.
-- **RTL that only lenient front ends accepted.** slang, now the Yosys front end, rejects what Vivado, Verilator and CIRCT let through: wires used before their declaration (`VX_socket`, `VX_decompressor`, `VX_cp_dma`, `VX_tcu_core`), a localparam used in a port width before its declaration (`VX_cp_unpack`), an interface member expanded through `SEXT` (`VX_alu_int`), a negative-width cast (`VX_uuid_gen`, checked uninstantiated when `UUID_WIDTH` is 1) and `$bits` of an interface member as a cast width (`VX_rtu_core`). Each is rewritten with no logic change; Beacon reports identical register depths on core, tcu, rtu and top.
-- **FPGA run instructions.** The docs exported `TARGET=hw`, which `blackbox.sh` ignores, so runs fell back to xrtsim; they now pass
-  `--target=hw`.
-- **Block RAM for asynchronous-read RAMs is a source patch, not a Vivado netlist patch.** `gen_sources.sh -F` runs the RAM fold (`hw/scripts/ram_fold.py`, pyslang): it elaborates the design only to decide which block-RAM-sized `VX_dp_ram` reads combinationally from registered addresses, then patches the preprocessed sources so that the RAM reads the next address. Every synthesis tool (Vivado, Quartus, Design Compiler, Yosys with its slang frontend, FireSim's image) reads those folded sources, never an elaborated netlist. `ASYNC_BRAM_PATCH`, `VX_async_ram_patch`, `VX_placeholder`, `xilinx_async_bram_patch.tcl` and its pre-opt hooks are gone.
-  *Why:* the patch rewired Vivado's synthesized netlist in Tcl, ran in Vivado flows only, failed late on large builds (`DRC INBB-3`), and produced a netlist nothing simulated. A CIRCT-elaborated netlist in its place cost Fmax (core 295 → 286 MHz, cache 300 → 276, TCU 291.5 → 276) and did not build `top`.
-- **CIRCT preprocesses the synthesis sources and Yosys reads them with its slang frontend; sv2v and Verilator's preprocessor are gone.** `gen_sources.sh -P` preprocesses with `circt-verilog -E` (identical code to `verilator -E` over the whole RTL tree; only comments differ). The Yosys flow reads the preprocessed, RAM-folded sources with Yosys's built-in `read_slang` (Yosys 0.67 or later), the SRAM macros (`BB_MODULES`) black-boxed with `--blackboxed-module`, and strips their parameter overrides from the mapped netlist, which OpenSTA's Verilog reader rejects; the SRAM estimate reads port widths from the JSON netlist, written before the strip. CIRCT installs under `$TOOLDIR/circt` (`toolchain_install.sh --circt`; `hw/syn/common.mk` exports `CIRCT_VERILOG`, `CIRCT_OPT`, `FIRTOOL`) and elaborates the design only for Beacon and Foldsim. Verilator remains the simulator (and `--xml-only` scope metadata).
+- **mstress checked no data.** Its host reference was always 0, so the test passed with corrupted loads; it now checks every
+  loaded value exactly.
+- **RTL that only lenient front ends accepted.** slang, now the Yosys front end, rejects use-before-declaration, `SEXT` of an
+  interface member, a negative-width cast and `$bits` of an interface member; each is rewritten with no logic change (Beacon
+  depths identical on core, tcu, rtu and top).
+- **FPGA run instructions.** The docs exported `TARGET=hw`, which `blackbox.sh` ignores, so runs fell back to xrtsim; they now
+  pass `--target=hw`.
+- **Block RAM for asynchronous-read RAMs is a source patch.** `gen_sources.sh -F` folds block-RAM-sized combinational-read
+  `VX_dp_ram`s in the sources every synthesis tool reads, replacing the Vivado-only netlist patch (`ASYNC_BRAM_PATCH` is gone),
+  which failed late on large builds.
+- **CIRCT preprocesses the synthesis sources; Yosys reads them with slang.** `gen_sources.sh -P` uses `circt-verilog -E`, and the
+  Yosys flow reads the RAM-folded sources with `read_slang` (Yosys 0.67+); sv2v is gone. CIRCT installs with
+  `toolchain_install.sh --circt`.
 
 ## [3.0] — 2026-10-07
 
