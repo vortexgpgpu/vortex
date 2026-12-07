@@ -564,12 +564,11 @@ Known-bad controls, for tests only: `VX_DBG_GEOM_RELEASE_AHEAD`,
 
 ### A.2 Rejected alternatives
 
-- **Microcoded scalar engine** ([`geom_useq_gen.py`](../../hw/scripts/geom_useq_gen.py)):
-  the same operation graph run one primitive at a time on a few shared units,
-  with the same ports. It takes a primitive per program length rather than per
-  II, so its rate is lower at any unit count the pipelined engine uses. It is
-  kept as a tool; the build does not use it. No measured comparison at
-  c4a8d1956.
+- **Microcoded scalar engine:** the same operation graph run one primitive at
+  a time on a few shared units, with the same ports. It takes a primitive per
+  program length rather than per II, so its rate is lower at any unit count
+  the pipelined engine uses. The repository keeps no generator for it; no
+  measured comparison was made.
 - **Lower II.** Units scale as ⌈operations / II⌉: at II 32 setup needs 10 FMA
   units and 2 FCVT instead of 5 and 1, prep 19 FMA units and 2 FDIV (generator), for
   twice the primitive rate. Rejected for area
