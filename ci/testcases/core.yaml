@@ -280,6 +280,18 @@ tests:
   app: sgemm
   args: -n128
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4
+# Grouped fetch: each icache response carries its warp's aligned 4-word group,
+# and decode takes the following words while the warp stays held. The groups
+# end at their last word, at a stalling instruction or branch, or at the room
+# the warp's 4-entry instruction buffer had at the first word (about 1.6
+# instructions per fetch, two thirds of the possible following words cut by an
+# early end), on two frontend slices of four warps. 32-thread warps and 8 warps,
+# as the kernel requires.
+- id: parity-sgemm-simtq-fb4
+  check: model_parity
+  via: blackbox
+  app: sgemm_simtq
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_ALU_LANES=8 -DVX_CFG_NUM_FPU_LANES=8 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_LOG_SIZE=15 -DVX_CFG_FETCH_BLOCK=4
 # Device printf: per-character IO ring stores, each published behind a fence
 # that drains, flushes and invalidates the data cache.
 - id: parity-printf
