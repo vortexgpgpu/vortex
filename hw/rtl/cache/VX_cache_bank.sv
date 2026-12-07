@@ -1374,21 +1374,22 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // not respond locally (its result returns via the passthru replay). Suppress
     // while a same-line AMO is chain-stalled so a held read enqueues once.
     // ========================================================================
-`ifdef VX_CFG_EXT_GEOM_ENABLE
-    // A write that asks for a response (mem_bus_attr_t::is_wrsp: the geometry front
-    // end's record writes) gets one as it commits its first pass: from then on every
-    // access to its line at this bank is ordered after it (a hit has written the
-    // line; a miss holds its place in the line's MSHR chain and its memory write is
-    // queued ahead of any later fill). The response carries no data.
+    // A write that asks for a response (mem_bus_attr_t::is_wrsp) gets one as it
+    // commits its first pass: from then on every access to its line at this bank
+    // is ordered after it (a hit has written the line; a miss holds its place in
+    // the line's MSHR chain and its memory write is queued ahead of any later
+    // fill). The response carries no data.
     // Only a cache with a response-asking port builds it: elsewhere the bit is
     // tied off at the wrapper, and a tie that crosses the pipeline registers
     // would leave the logic in.
-    wire wrsp_req_stc = (WRSP_ENABLE != 0) && do_write_stc && ~stC.req.is_replay
-                     && stC.req.attr[MEM_ATTR_WRSP_OFFS];
-`else
-    `UNUSED_PARAM (WRSP_ENABLE)
-    wire wrsp_req_stc = 1'b0;
-`endif
+    wire wrsp_req_stc;
+    if (MEM_ATTR_WRSP) begin : g_wrsp_req
+        assign wrsp_req_stc = (WRSP_ENABLE != 0) && do_write_stc && ~stC.req.is_replay
+                           && stC.req.attr[MEM_ATTR_WRSP_OFFS];
+    end else begin : g_no_wrsp_req
+        `UNUSED_PARAM (WRSP_ENABLE)
+        assign wrsp_req_stc = 1'b0;
+    end
     wire rd_rsp_stc   = do_read_stc && eff_hit_stc && ~is_amo_fwd_st1;
     // the request stC answers, before the stalls that hold it
     wire crsp_req_stc;
@@ -1554,16 +1555,15 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 
     wire is_fill_or_flush_stc = stC.req.is_fill || (stC.req.is_flush && WRITEBACK);
     // a write this bank acknowledged goes on without asking again
-`ifdef VX_CFG_EXT_GEOM_ENABLE
     logic [`UP(MEM_ATTR_WIDTH)-1:0] mreq_queue_attr;
-    always_comb begin
-        mreq_queue_attr = stC.req.attr;
-        mreq_queue_attr[MEM_ATTR_WRSP_OFFS] = 1'b0;
+    if (MEM_ATTR_WRSP) begin : g_mreq_attr_wrsp
+        always_comb begin
+            mreq_queue_attr = stC.req.attr;
+            mreq_queue_attr[MEM_ATTR_WRSP_OFFS] = 1'b0;
+        end
+    end else begin : g_mreq_attr
+        assign mreq_queue_attr = stC.req.attr;
     end
-`else
-    wire [`UP(MEM_ATTR_WIDTH)-1:0] mreq_queue_attr;
-    assign mreq_queue_attr = stC.req.attr;
-`endif
     // a no-allocate write miss with no fill pending on its line is sent to
     // memory as is: nothing is allocated or fetched.
     wire write_around_stc = (WRITE_AROUND != 0) && do_write_stc && stC.req.attr[MEM_ATTR_NOALLOC_OFFS]

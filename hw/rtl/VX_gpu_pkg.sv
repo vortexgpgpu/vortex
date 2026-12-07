@@ -319,9 +319,9 @@ package VX_gpu_pkg;
     // amo for the same reason: a write that misses a write-around cache goes to
     // memory instead of allocating.
     typedef struct packed {
-    `ifdef VX_CFG_EXT_GEOM_ENABLE
+    `ifdef VX_MEM_WRSP_ENABLE
         // a write that asks for a response once performed (the L2, or memory
-        // without one): the geometry front end's acknowledged record writes
+        // without one)
         logic                        is_wrsp;       // MEM_ATTR_WRSP_OFFS
     `endif
         logic                        is_noalloc;    // MEM_ATTR_NOALLOC_OFFS
@@ -338,14 +338,17 @@ package VX_gpu_pkg;
     localparam MEM_ATTR_OM_OFFS     = 3;
     localparam MEM_ATTR_AMO_OFFS    = 4;
     localparam MEM_ATTR_NOALLOC_OFFS = MEM_ATTR_AMO_OFFS + AMO_REQ_BITS;
-`ifdef VX_CFG_EXT_GEOM_ENABLE
     localparam MEM_ATTR_WRSP_OFFS   = MEM_ATTR_NOALLOC_OFFS + 1;
-`endif
 
     // Total width of the mem-bus attr field. Use this as the parameter
     // default for VX_mem_bus_if's ATTR_WIDTH parameter and as the
     // wire/reg sizing for any per-cache plumbing.
     localparam MEM_ATTR_WIDTH = $bits(mem_bus_attr_t);
+
+    // Whether the attr field has is_wrsp. A cache reads and clears the bit in
+    // generate branches on this, so every branch resolves its names in every
+    // build and a build without the bit has none of that logic.
+    localparam MEM_ATTR_WRSP = (MEM_ATTR_WIDTH > MEM_ATTR_WRSP_OFFS);
 
     // Fence operation (VX_FENCE_*): what a fence orders and how far.
     typedef struct packed {

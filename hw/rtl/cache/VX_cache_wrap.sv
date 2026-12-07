@@ -71,8 +71,8 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
 
     parameter AMO_ENABLE            = 0,      // Enable atomic operations in cache banks.
 
-    // Core ports whose writes may ask for a response (mem_bus_attr_t::is_wrsp, the
-    // geometry front end's record writes); the bit is cleared on every other port.
+    // Core ports whose writes may ask for a response (mem_bus_attr_t::is_wrsp);
+    // the bit is cleared on every other port.
     parameter [NUM_REQS-1:0] WRSP_PORTS = '0
  ) (
 
@@ -102,15 +102,15 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     ) core_bus_in_if[NUM_REQS]();
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_in
         assign core_bus_in_if[i].req_valid = core_bus_if[i].req_valid;
-    `ifdef VX_CFG_EXT_GEOM_ENABLE
-        always_comb begin
-            core_bus_in_if[i].req_data = core_bus_if[i].req_data;
-            core_bus_in_if[i].req_data.attr[MEM_ATTR_WRSP_OFFS] = core_bus_if[i].req_data.attr[MEM_ATTR_WRSP_OFFS] && WRSP_PORTS[i];
+        if (MEM_ATTR_WRSP) begin : g_wrsp
+            always_comb begin
+                core_bus_in_if[i].req_data = core_bus_if[i].req_data;
+                core_bus_in_if[i].req_data.attr[MEM_ATTR_WRSP_OFFS] = core_bus_if[i].req_data.attr[MEM_ATTR_WRSP_OFFS] && WRSP_PORTS[i];
+            end
+        end else begin : g_no_wrsp
+            `UNUSED_PARAM (WRSP_PORTS)
+            assign core_bus_in_if[i].req_data = core_bus_if[i].req_data;
         end
-    `else
-        `UNUSED_PARAM (WRSP_PORTS)
-        assign core_bus_in_if[i].req_data = core_bus_if[i].req_data;
-    `endif
         assign core_bus_if[i].req_ready = core_bus_in_if[i].req_ready;
         assign core_bus_if[i].rsp_valid = core_bus_in_if[i].rsp_valid;
         assign core_bus_if[i].rsp_data  = core_bus_in_if[i].rsp_data;

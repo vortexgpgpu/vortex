@@ -15,11 +15,11 @@
 
 // Write acknowledgement at the device's memory port, for a device with no cache
 // level to give it (no L2 and no L3): a write that asks for a response
-// (mem_bus_attr_t::is_wrsp, the geometry front end's record writes) is answered
-// once memory takes it, which orders it before every later access to its
-// address there. Read responses from memory pass first unless an
-// acknowledgement is already presented; an acknowledgement waits in a
-// QUEUE-deep FIFO, and such a write is held while the FIFO is full.
+// (mem_bus_attr_t::is_wrsp) is answered once memory takes it, which orders it
+// before every later access to its address there. Read responses from memory
+// pass first unless an acknowledgement is already presented; an
+// acknowledgement waits in a QUEUE-deep FIFO, and such a write is held while
+// the FIFO is full.
 // Every other request and response passes through unchanged.
 module VX_mem_wrsp import VX_gpu_pkg::*; #(
     parameter DATA_SIZE  = 1,
@@ -32,7 +32,7 @@ module VX_mem_wrsp import VX_gpu_pkg::*; #(
     VX_mem_bus_if.master bus_out_if
 );
     `UNUSED_PARAM (DATA_SIZE)
-`ifdef VX_CFG_EXT_GEOM_ENABLE
+`ifdef VX_MEM_WRSP_ENABLE
     wire is_wrsp = bus_in_if.req_data.rw && bus_in_if.req_data.attr[MEM_ATTR_WRSP_OFFS];
     wire ack_full, ack_empty;
     wire [TAG_WIDTH-1:0] ack_tag;

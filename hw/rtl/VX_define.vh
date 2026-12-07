@@ -147,6 +147,13 @@
     `endif
 `endif
 
+// Acknowledged writes: the memory bus carries a write-response request bit
+// (mem_bus_attr_t::is_wrsp) and VX_mem_wrsp answers it at memory. The
+// geometry front end's record writes are its only user.
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    `define VX_MEM_WRSP_ENABLE
+`endif
+
 `ifdef VX_CFG_EXT_TFU_ENABLE
     `ifndef VX_CFG_EXT_F_ENABLE
         `error "VX_CFG_EXT_TFU_ENABLE requires VX_CFG_EXT_F_ENABLE"
