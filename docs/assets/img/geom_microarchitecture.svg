@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 720" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1360" height="720" fill="#ffffff"/>
+  <text x="24" y="28" class="tb" font-size="20">GEOM — one primitive through the geometry front end</text>
+
+  <!-- L2 port -->
+  <rect x="80" y="44" width="1220" height="36" rx="6" class="mem"/>
+  <text x="96" y="67" class="t">cluster L2 — the front end's line port (a load goes before a store; through the cluster MMU under VM)</text>
+
+  <rect x="60" y="96" width="1270" height="494" class="grp"/>
+  <text x="900" y="116" class="tt">VX_raster_geom (one per raster engine) and its bin expander</text>
+
+  <!-- ① fetch -->
+  <rect x="80" y="130" width="250" height="170" rx="6" class="unit"/>
+  <text x="92" y="154" class="num">①</text>
+  <text x="118" y="153" class="tb">Fetch</text>
+  <text x="92" y="176" class="ts">once per pass: descriptor (62 words),</text>
+  <text x="92" y="192" class="ts">IA counts, viewport table</text>
+  <text x="92" y="212" class="ts">per primitive: record ids, positions,</text>
+  <text x="92" y="228" class="ts">point size, viewport, cull distances</text>
+  <text x="92" y="252" class="tt">8-line LRU buffer, 1 miss in flight</text>
+  <text x="92" y="270" class="tt">look-ahead register: 1 primitive</text>
+  <path d="M 160 130 L 160 80" class="flow"/>
+  <text x="104" y="112" class="lbl">line read</text>
+  <path d="M 250 80 L 250 130" class="flowb"/>
+  <text x="256" y="112" class="lbl">line</text>
+
+  <!-- ② prep -->
+  <rect x="390" y="130" width="230" height="170" rx="6" class="unit"/>
+  <text x="402" y="154" class="num">②</text>
+  <text x="428" y="153" class="tb">Preparation</text>
+  <text x="402" y="176" class="ts">near/far clip · line and point</text>
+  <text x="402" y="192" class="ts">quads · polygon modes</text>
+  <text x="402" y="212" class="ts">II 64 · latency 507 cycles</text>
+  <text x="402" y="228" class="ts">FMA×10, FDIV, FSQRT, FCVT</text>
+  <text x="402" y="252" class="tt">generated at configure time</text>
+  <text x="402" y="270" class="tt">out: 0–3 setup jobs + planes</text>
+  <path d="M 330 200 L 390 200" class="flow"/>
+  <text x="336" y="190" class="lbl">primitive</text>
+
+  <!-- side FIFO -->
+  <rect x="390" y="318" width="230" height="34" rx="6" class="box"/>
+  <text x="400" y="340" class="ts">side FIFO ×8: viewport, scissor, ids</text>
+  <path d="M 300 300 L 300 335 L 390 335" class="flow"/>
+  <path d="M 620 335 L 760 335 L 760 300" class="flow"/>
+
+  <!-- ③ sequencer -->
+  <rect x="740" y="130" width="160" height="170" rx="6" class="unit"/>
+  <text x="752" y="154" class="num">③</text>
+  <text x="778" y="153" class="tb">Sequencer</text>
+  <text x="752" y="176" class="ts">stipple start:</text>
+  <text x="752" y="192" class="ts">FCVT + FMA</text>
+  <text x="752" y="212" class="ts">issues the jobs</text>
+  <text x="752" y="228" class="ts">in order</text>
+  <text x="752" y="252" class="tt">17 cycles + 1</text>
+  <text x="752" y="270" class="tt">per job</text>
+  <path d="M 620 200 L 740 200" class="flow"/>
+  <text x="626" y="190" class="lbl">≤ 3 jobs</text>
+
+  <!-- ④ setup -->
+  <rect x="960" y="130" width="240" height="170" rx="6" class="unit"/>
+  <text x="972" y="154" class="num">④</text>
+  <text x="998" y="153" class="tb">Setup</text>
+  <text x="972" y="176" class="ts">one triangle per job: kept?,</text>
+  <text x="972" y="192" class="ts">edges, depth planes, bbox</text>
+  <text x="972" y="212" class="ts">II 64 · latency 383 cycles</text>
+  <text x="972" y="228" class="ts">FMA×5, FDIV, FCVT, IMUL</text>
+  <text x="972" y="252" class="tt">generated, checked in</text>
+  <text x="972" y="270" class="tt">IEEE binary32, bit-exact</text>
+  <path d="M 900 200 L 960 200" class="flow"/>
+  <text x="906" y="190" class="lbl">1 job</text>
+
+  <!-- job / ctx FIFOs -->
+  <rect x="960" y="318" width="240" height="34" rx="6" class="box"/>
+  <text x="972" y="340" class="ts">job + context FIFOs ×8</text>
+  <path d="M 880 300 L 880 335 L 960 335" class="flow"/>
+  <path d="M 1080 352 L 1080 400" class="flow"/>
+  <path d="M 1200 215 L 1260 215 L 1260 400" class="flow"/>
+  <text x="1206" y="205" class="lbl">kept job</text>
+
+  <!-- ⑤ assembly -->
+  <rect x="1010" y="400" width="290" height="160" rx="6" class="unit"/>
+  <text x="1022" y="424" class="num">⑤</text>
+  <text x="1048" y="423" class="tb">Record assembly</text>
+  <text x="1022" y="446" class="ts">rast_prim_t: head (14 words)</text>
+  <text x="1022" y="462" class="ts">+ read set (25 words)</text>
+  <text x="1022" y="482" class="ts">rast_vary_t (14 words): bary</text>
+  <text x="1022" y="498" class="ts">planes, VS record ids, viewport</text>
+  <text x="1022" y="514" class="ts">and layer, primitive id</text>
+  <text x="1022" y="540" class="tt">+ bbox</text>
+
+  <!-- ⑥ cull -->
+  <rect x="780" y="400" width="170" height="160" rx="6" class="unit"/>
+  <text x="792" y="424" class="num">⑥</text>
+  <text x="818" y="423" class="tb">Small cull</text>
+  <text x="792" y="446" class="ts">rect ≤ 4 pixels and</text>
+  <text x="792" y="462" class="ts">no sample covered</text>
+  <text x="792" y="478" class="ts">⇒ drop (exact)</text>
+  <text x="792" y="504" class="tt">≤ 12 cycles</text>
+  <text x="792" y="520" class="tt">per record</text>
+  <path d="M 1010 480 L 950 480" class="flow"/>
+  <text x="956" y="470" class="lbl">record</text>
+
+  <!-- ⑦ writer -->
+  <rect x="400" y="400" width="330" height="160" rx="6" class="unit"/>
+  <text x="412" y="424" class="num">⑦</text>
+  <text x="438" y="423" class="tb">Writer and release</text>
+  <text x="412" y="446" class="ts">pid = next record of the pass</text>
+  <text x="412" y="462" class="ts">read set + rast_vary_t → line writes</text>
+  <text x="412" y="482" class="ts">store queue ×4 lines</text>
+  <text x="412" y="498" class="ts">out FIFO ×4 records</text>
+  <text x="412" y="520" class="tt">release r once r, r+1, r+2 are</text>
+  <text x="412" y="536" class="tt">acknowledged (or the pass ended)</text>
+  <path d="M 780 480 L 730 480" class="flow"/>
+  <text x="738" y="470" class="lbl">kept</text>
+  <path d="M 696 400 L 696 80" class="flow"/>
+  <path d="M 714 80 L 714 400" class="flowb"/>
+  <text x="610" y="380" class="lbl">line writes ↑</text>
+  <text x="720" y="380" class="lbl">acks ↓</text>
+
+  <!-- ⑧ bins -->
+  <rect x="80" y="400" width="250" height="160" rx="6" class="unit"/>
+  <text x="92" y="424" class="num">⑧</text>
+  <text x="118" y="423" class="tb">Bin expander</text>
+  <text x="92" y="446" class="ts">walks the bins the bbox</text>
+  <text x="92" y="462" class="ts">touches, row by row,</text>
+  <text x="92" y="478" class="ts">one bin per cycle</text>
+  <text x="92" y="498" class="ts">passes on bin b only if</text>
+  <text x="92" y="514" class="ts">b mod N = this engine</text>
+  <text x="92" y="540" class="tt">VX_raster_geom_bins</text>
+  <path d="M 400 480 L 330 480" class="flow"/>
+  <text x="336" y="470" class="lbl">record</text>
+
+  <!-- walk -->
+  <rect x="80" y="630" width="250" height="60" rx="6" class="box"/>
+  <text x="92" y="654" class="t">rasterizer walk</text>
+  <text x="92" y="674" class="ts">edge stage onward (rasterizer ④)</text>
+  <path d="M 205 560 L 205 630" class="flow"/>
+  <text x="214" y="602" class="lbl">bin origin, rect, edges, z plane, pid</text>
+</svg>

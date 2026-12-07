@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 364" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+  </style>
+
+  <rect x="0" y="0" width="1180" height="364" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">TEX in the system — neighbours and interfaces</text>
+
+  <!-- command processor -->
+  <rect x="24" y="64" width="220" height="74" rx="6" class="sw"/>
+  <text x="36" y="88" class="tb">Command processor</text>
+  <text x="36" y="108" class="ts">runtime / driver state writes</text>
+  <text x="36" y="126" class="tt">per draw</text>
+
+  <!-- socket group -->
+  <rect x="270" y="52" width="620" height="296" class="grp"/>
+  <text x="282" y="74" class="tb">Socket</text>
+
+  <rect x="290" y="104" width="236" height="130" rx="6" class="core"/>
+  <text x="302" y="128" class="tb">SIMT cores × SOCKET_SIZE</text>
+  <text x="302" y="150" class="ts">shader issues vx_tex, vx_tex_cmp</text>
+  <text x="302" y="168" class="ts">through the SFU (VX_tex_unit)</text>
+  <text x="302" y="190" class="ts">VX_CSR_TEX_DESC per warp</text>
+  <text x="302" y="214" class="tt">texel lands in rd, scoreboarded</text>
+
+  <rect x="600" y="104" width="270" height="120" rx="6" class="unit"/>
+  <text x="612" y="128" class="tb">TEX</text>
+  <text x="612" y="150" class="ts">VX_tex_bus_arb → VX_tex_core</text>
+  <text x="612" y="168" class="ts">× NUM_TEX_CORES</text>
+  <text x="612" y="190" class="ts">texture state: 2 DCR stages,</text>
+  <text x="612" y="208" class="ts">or 8 descriptor slots (TEX_DESC)</text>
+
+  <rect x="600" y="260" width="270" height="76" rx="6" class="mem"/>
+  <text x="612" y="284" class="tb">tcache × NUM_TCACHES</text>
+  <text x="612" y="304" class="ts">read-only, socket-private</text>
+  <text x="612" y="322" class="tt">icache, dcache, rtcache share the arbiter</text>
+
+  <!-- memory side -->
+  <rect x="950" y="270" width="210" height="56" rx="6" class="box"/>
+  <text x="962" y="294" class="tb">Socket memory arbiter</text>
+  <text x="962" y="314" class="ts">(socket MMU under VM)</text>
+
+  <rect x="950" y="104" width="210" height="56" rx="6" class="mem"/>
+  <text x="962" y="128" class="tb">L2 → device memory</text>
+  <text x="962" y="148" class="ts">textures, descriptors</text>
+
+  <!-- arrows -->
+  <path d="M 244 88 L 735 88 L 735 104" class="flowb"/>
+  <text x="360" y="82" class="lbl">DCR writes: texture state, tcache flush</text>
+
+  <path d="M 526 150 L 600 150" class="flow"/>
+  <text x="563" y="142" class="lbl" text-anchor="middle">request</text>
+  <path d="M 600 196 L 526 196" class="flow"/>
+  <text x="563" y="188" class="lbl" text-anchor="middle">texel</text>
+
+  <path d="M 735 224 L 735 260" class="flow" marker-start="url(#arr)"/>
+  <text x="742" y="246" class="lbl">tap reads ⇄ words</text>
+
+  <path d="M 870 298 L 950 298" class="flow" marker-start="url(#arr)"/>
+  <text x="910" y="276" class="lbl" text-anchor="middle">misses</text>
+  <text x="910" y="290" class="lbl" text-anchor="middle">⇄ fills</text>
+
+  <path d="M 1055 270 L 1055 160" class="flow" marker-start="url(#arr)"/>
+  <text x="1062" y="220" class="lbl">line reads</text>
+</svg>

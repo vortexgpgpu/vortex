@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 560" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1360" height="560" fill="#ffffff"/>
+  <text x="24" y="30" class="tb" font-size="20">RASTER in the device — producers, the engine, and the fragment cores</text>
+
+  <!-- host / CP -->
+  <rect x="24" y="52" width="290" height="96" rx="6" class="sw"/>
+  <text x="36" y="74" class="tb">Driver / CP</text>
+  <text x="36" y="94" class="ts">writes the RASTER DCRs (and GEOM_ARG)</text>
+  <text x="36" y="110" class="ts">issues a grid-less KMU launch</text>
+  <text x="36" y="132" class="tt">frames serialize: drain, then next kick</text>
+
+  <!-- producers -->
+  <rect x="24" y="172" width="290" height="132" rx="6" class="sw"/>
+  <text x="36" y="194" class="tb">Record producers (one per draw)</text>
+  <text x="36" y="216" class="ts">SIMT front end: setup_k + binning_k</text>
+  <text x="36" y="232" class="ts">(9 launches on the cores)</text>
+  <text x="36" y="254" class="ts">GEOM: inside the engine (geometry doc)</text>
+  <text x="36" y="276" class="ts">host oracle graphics::Binning (tests)</text>
+
+  <!-- memory -->
+  <rect x="24" y="330" width="290" height="206" rx="6" class="mem"/>
+  <text x="36" y="352" class="tb">Device memory</text>
+  <text x="36" y="374" class="ts">tile buffer: bin headers + pid lists</text>
+  <text x="36" y="390" class="ts">rast_prim_t[P]: primitive records</text>
+  <text x="36" y="406" class="ts">rast_vary_t[P]: varying records</text>
+  <text x="36" y="422" class="ts">VS output records</text>
+  <text x="36" y="444" class="ts">depth buffer (early-Z, OM)</text>
+  <text x="36" y="460" class="ts">colour / depth targets (OM)</text>
+  <text x="36" y="490" class="tt">§2 holds every layout</text>
+  <path d="M 169 304 L 169 330" class="flow"/>
+  <text x="176" y="322" class="lbl">writes</text>
+
+  <!-- KMU -->
+  <rect x="370" y="52" width="300" height="96" rx="6" class="core"/>
+  <text x="382" y="74" class="tb">KMU</text>
+  <text x="382" y="94" class="ts">grid-less launch ⇒ no CTA walk:</text>
+  <text x="382" y="110" class="ts">a frame kick, forked to every engine</text>
+  <text x="382" y="132" class="tt">merges fragment launches with CTAs</text>
+  <path d="M 314 100 L 370 100" class="flow"/>
+  <text x="318" y="92" class="lbl">launch</text>
+
+  <!-- engine -->
+  <rect x="370" y="190" width="420" height="200" rx="6" class="unit"/>
+  <text x="382" y="212" class="tb">Raster engine ×N (cluster-shared)</text>
+  <text x="382" y="232" class="ts">N = NUM_CLUSTERS × NUM_RASTER_CORES</text>
+  <text x="382" y="254" class="ts">①–③ fetch its bins' records (or GEOM)</text>
+  <text x="382" y="272" class="ts">④–⑥ walk bin → block → quad coverage</text>
+  <text x="382" y="290" class="ts">⑦ early-Z against committed depth</text>
+  <text x="382" y="308" class="ts">⑧ pack covered quads into warps</text>
+  <text x="382" y="326" class="ts">⑨ launch each warp on its owner core</text>
+  <text x="382" y="352" class="tt">busy from the kick until drained</text>
+  <text x="382" y="370" class="tt">→ cluster gfx_busy → device busy</text>
+  <path d="M 520 148 L 520 190" class="flow"/>
+  <text x="528" y="174" class="lbl">frame kick</text>
+  <path d="M 314 120 L 340 120 L 340 230 L 370 230" class="flowb"/>
+  <text x="318" y="170" class="lbl">DCR</text>
+  <text x="318" y="184" class="lbl">bus</text>
+
+  <!-- caches -->
+  <rect x="370" y="430" width="200" height="84" rx="6" class="mem"/>
+  <text x="382" y="452" class="tb">rcache → L2</text>
+  <text x="382" y="472" class="ts">bin headers, pids,</text>
+  <text x="382" y="488" class="ts">record heads</text>
+  <text x="382" y="506" class="tt">(GEOM: own L2 port)</text>
+  <rect x="590" y="430" width="200" height="84" rx="6" class="mem"/>
+  <text x="602" y="452" class="tb">ocache (OM)</text>
+  <text x="602" y="472" class="ts">committed depth,</text>
+  <text x="602" y="488" class="ts">coherent with the OM</text>
+  <path d="M 470 390 L 470 430" class="flow" marker-start="url(#arr)"/>
+  <text x="478" y="414" class="lbl">word reads</text>
+  <path d="M 690 390 L 690 430" class="flow" marker-start="url(#arr)"/>
+  <text x="698" y="414" class="lbl">depth reads</text>
+  <path d="M 370 480 L 314 480" class="flow" marker-start="url(#arr)"/>
+
+  <!-- cores -->
+  <rect x="860" y="52" width="476" height="484" class="grp"/>
+  <text x="872" y="74" class="tb">Owner SIMT core (one per quad)</text>
+  <rect x="876" y="90" width="444" height="84" rx="6" class="core"/>
+  <text x="888" y="112" class="t">VX_cta_dispatch</text>
+  <text x="888" y="132" class="ts">a launch = one 1-warp CTA; its payload (the quads'</text>
+  <text x="888" y="148" class="ts">stamps) is written into the warp's launch registers</text>
+  <rect x="876" y="200" width="444" height="120" rx="6" class="core"/>
+  <text x="888" y="222" class="t">Fragment shader warp</text>
+  <text x="888" y="242" class="ts">reads its pixel, pid and samples from FRAG_* CSRs</text>
+  <text x="888" y="258" class="ts">loads its records by pid; samples through TEX</text>
+  <text x="888" y="274" class="ts">⑩ vx_frag_order_wait / release around the export</text>
+  <text x="888" y="300" class="tt">helper lanes run for derivatives, never export</text>
+  <rect x="876" y="346" width="210" height="70" rx="6" class="box"/>
+  <text x="888" y="368" class="t">TEX</text>
+  <text x="888" y="388" class="ts">texture samples</text>
+  <rect x="1110" y="346" width="210" height="70" rx="6" class="box"/>
+  <text x="1122" y="368" class="t">OM</text>
+  <text x="1122" y="388" class="ts">depth, stencil, blend</text>
+  <path d="M 1098 174 L 1098 200" class="flow"/>
+  <path d="M 980 320 L 980 346" class="flow" marker-start="url(#arr)"/>
+  <path d="M 1214 320 L 1214 346" class="flow"/>
+  <text x="1222" y="338" class="lbl">export</text>
+  <path d="M 790 260 L 830 260 L 830 120 L 876 120" class="flow"/>
+  <text x="796" y="250" class="lbl">fragment</text>
+  <text x="796" y="282" class="lbl">launch</text>
+  <text x="796" y="296" class="lbl">(KMU bus)</text>
+  <path d="M 876 300 L 846 300 L 846 528 L 314 528" class="flow"/>
+  <text x="854" y="470" class="lbl">record loads</text>
+  <text x="854" y="486" class="lbl">by pid (L1 → L2)</text>
+</svg>

@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 560" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1360" height="560" fill="#ffffff"/>
+  <text x="24" y="30" class="tb" font-size="20">GEOM in the device — every engine runs the pass, each walks its own bins</text>
+
+  <!-- driver -->
+  <rect x="24" y="52" width="270" height="104" rx="6" class="sw"/>
+  <text x="36" y="74" class="tb">Driver (vortexpipe) + CP</text>
+  <text x="36" y="94" class="ts">writes pipe_arg_t per pass</text>
+  <text x="36" y="110" class="ts">DCR GEOM_ARG_LO/HI (0x0B0/0x0B1)</text>
+  <text x="36" y="126" class="ts">grid-less KMU launch = frame kick</text>
+  <text x="36" y="144" class="tt">after the VS launch wrote the records</text>
+
+  <!-- memory -->
+  <rect x="24" y="186" width="270" height="350" rx="6" class="mem"/>
+  <text x="36" y="208" class="tb">Device memory</text>
+  <text x="36" y="230" class="t">read by GEOM</text>
+  <text x="36" y="250" class="ts">pipe_arg_t (the pass descriptor)</text>
+  <text x="36" y="266" class="ts">VS output records (vsrec_addr)</text>
+  <text x="36" y="282" class="ts">gfx_ia_t, restart map, primitive list</text>
+  <text x="36" y="298" class="ts">viewport table (setup_vp_slot_t[])</text>
+  <line x1="24" y1="316" x2="294" y2="316" stroke="#b58900"/>
+  <text x="36" y="340" class="t">written by GEOM</text>
+  <text x="36" y="360" class="ts">rast_prim_t[P]: read-set words only</text>
+  <text x="36" y="376" class="ts">rast_vary_t[P]: every word</text>
+  <text x="36" y="392" class="ts">meta: P (word 0), stipple run (word 3)</text>
+  <line x1="24" y1="410" x2="294" y2="410" stroke="#b58900"/>
+  <text x="36" y="434" class="t">read by the fragment shader</text>
+  <text x="36" y="454" class="ts">its record pair, by pid</text>
+  <text x="36" y="470" class="ts">(through its L1 and the cluster L2)</text>
+  <text x="36" y="500" class="tt">the walk never reads records:</text>
+  <text x="36" y="516" class="tt">the head goes to it directly</text>
+
+  <!-- cluster 0 -->
+  <rect x="340" y="52" width="996" height="300" class="grp"/>
+  <text x="352" y="74" class="tb">Cluster c (of NUM_CLUSTERS)</text>
+
+  <rect x="360" y="96" width="560" height="160" rx="6" class="unit"/>
+  <rect x="376" y="108" width="250" height="100" rx="6" class="sw"/>
+  <text x="388" y="130" class="t">GEOM front end</text>
+  <text x="388" y="150" class="ts">the pass's whole primitive</text>
+  <text x="388" y="166" class="ts">stream, in primitive order</text>
+  <text x="388" y="188" class="tt">records 0 … P−1</text>
+  <rect x="672" y="108" width="232" height="100" rx="6" class="box"/>
+  <text x="684" y="130" class="t">walk</text>
+  <text x="684" y="150" class="ts">only bins b with</text>
+  <text x="684" y="166" class="ts">b mod N = i</text>
+  <text x="684" y="188" class="tt">rasterizer doc</text>
+  <path d="M 626 158 L 672 158" class="flow"/>
+  <text x="630" y="148" class="lbl">head</text>
+  <text x="372" y="236" class="tb">Raster engine i (of N = NUM_CLUSTERS × NUM_RASTER_CORES)</text>
+
+  <rect x="960" y="90" width="356" height="70" rx="6" class="mem"/>
+  <text x="972" y="112" class="tb">Cluster L2</text>
+  <text x="972" y="132" class="ts">GEOM port: engines merged round-robin</text>
+  <text x="972" y="148" class="ts">write acknowledged once performed here</text>
+
+  <rect x="960" y="200" width="356" height="132" rx="6" class="core"/>
+  <text x="972" y="222" class="tb">SIMT cores</text>
+  <text x="972" y="242" class="ts">fragment shader warps (owner core of each</text>
+  <text x="972" y="258" class="ts">quad); load their records by pid</text>
+  <text x="972" y="282" class="tt">a record is released to the walk only</text>
+  <text x="972" y="298" class="tt">after its writes are acknowledged, so</text>
+  <text x="972" y="314" class="tt">an L1 miss finds final bytes in the L2</text>
+
+  <path d="M 600 108 L 600 86 L 940 86 L 940 110 L 960 110" class="flow" marker-start="url(#arr)"/>
+  <text x="640" y="80" class="lbl">line reads, record writes ⇄ lines, write acks</text>
+  <text x="822" y="282" class="lbl">fragment waves</text>
+  <path d="M 1138 200 L 1138 160" class="flow"/>
+  <path d="M 1158 160 L 1158 200" class="flowb"/>
+  <text x="1166" y="186" class="lbl">record loads</text>
+  <path d="M 788 208 L 788 290 L 960 290" class="flow"/>
+  <path d="M 1138 200 L 1138 160" class="flow"/>
+  <path d="M 1158 160 L 1158 200" class="flowb"/>
+  <text x="1166" y="186" class="lbl">record loads</text>
+
+  <text x="372" y="290" class="ts">Every engine of the device runs the same pass:</text>
+  <text x="372" y="306" class="ts">same reads, same setup, same record writes;</text>
+  <text x="372" y="322" class="ts">only the bins it walks differ.</text>
+
+  <!-- other clusters -->
+  <rect x="340" y="376" width="996" height="88" class="grp"/>
+  <text x="352" y="398" class="tb">Every other cluster: the same engines, front ends and L2</text>
+  <text x="352" y="420" class="ts">each front end reads the same descriptor and records and writes the same bytes through its own L2,</text>
+  <text x="352" y="438" class="ts">so the records are final in the L2 its own cores miss to</text>
+
+  <!-- memory links -->
+  <path d="M 1316 125 L 1340 125 L 1340 500 L 294 500" class="flow"/>
+  <path d="M 294 520 L 1350 520 L 1350 115 L 1316 115" class="flowb"/>
+  <text x="820" y="494" class="lbl">each cluster L2 ↔ device memory</text>
+
+  <!-- driver to engines -->
+  <path d="M 294 104 L 340 104 L 340 140 L 360 140" class="flow"/>
+  <text x="298" y="96" class="lbl">kick</text>
+</svg>
