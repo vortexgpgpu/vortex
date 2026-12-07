@@ -78,9 +78,10 @@ public:
 
   CsrUnit &csr_unit() { return *csr_unit_; }
   const WctlUnit &wctl_unit() const { return *wctl_unit_; }
-#ifdef WARP_START_ENABLE
-  // Warps the scheduler starts on a program, a cycle after it starts them.
-  SimEventLink<WarpStart> warp_start_in;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // Fragment launches, from the core's launch path as it passes their payload
+  // beat on to the CTA dispatcher; each belongs to the next warp that starts.
+  SimEventLink<FragLaunch> frag_launch_in;
 #endif
 
 #ifdef VX_CFG_EXT_DXA_ENABLE
@@ -123,6 +124,10 @@ private:
 	SharedRes shared_res(uint32_t block);
 	uint32_t res_rr_[RES_COUNT] = {};
 
+#ifdef WARP_START_ENABLE
+  // Read for its active warps, whose rising bits are warp starts.
+  const Scheduler &sched_;
+#endif
 	std::unique_ptr<WctlUnit> wctl_unit_;
 	std::unique_ptr<CsrUnit>  csr_unit_;
 	// The unit a result in the output channel came from: the warp-control and
@@ -145,8 +150,11 @@ private:
 	bool mem_drained(uint32_t wid) const;
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   std::unique_ptr<FragOrder> frag_order_;
-  // The fragment warps started since the last tick, in launch order.
-  std::vector<WarpStart> frag_starts_;
+  // The fragment warps started in the last cycle, in launch order.
+  std::vector<FragStart> frag_starts_;
+  // Fragment launches whose warp has not started yet, oldest first.
+  std::deque<FragLaunch> frag_launches_;
+  void on_frag_launch(const FragLaunch &launch);
 #endif
 #ifdef VX_SIMX_TEX_DESC
   // VX_CSR_TEX_DESC, the warp's texture descriptor address, undefined until
@@ -154,10 +162,13 @@ private:
   std::array<Word, VX_CFG_NUM_WARPS> tex_desc_{};
 #endif
 #ifdef WARP_START_ENABLE
-  void on_warp_start(const WarpStart &msg);
+  // A warp starts a program as its active bit rises (see
+  // SfuUnit::sample_starts): the scheduler's active bits as of the last tick.
+  WarpMask active_r_;
+  void sample_starts();
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
-  // The warps started since the last tick.
+  // The warps started in the last cycle.
   WarpMask starts_;
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE

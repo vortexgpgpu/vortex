@@ -46,8 +46,8 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , sched_unlock_out(this)
     , sched_csr_wr_out(this)
     , lsu_drained_in(this, 2)
-#ifdef WARP_START_ENABLE
-    , warp_start_in(this)
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    , frag_launch_in(this)
 #endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
     , dxa_req_out(this)
@@ -59,6 +59,9 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
 #ifdef VX_CFG_EXT_RTU_ENABLE
     , rtu_req_out(this)
     , rtu_rsp_in(this)
+#endif
+#ifdef WARP_START_ENABLE
+    , sched_(sched)
 #endif
     , wctl_unit_(new WctlUnit(sched, bar_req_out))
     , csr_unit_(new CsrUnit(core, sched, core_perf, sched_csr_wr_out))
@@ -79,10 +82,8 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
 	for (auto& input : Inputs) {
 		input.set_registered_ready(true);
 	}
-#ifdef WARP_START_ENABLE
-  warp_start_in.bind(this, &SfuUnit::on_warp_start);
-#endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
+  frag_launch_in.bind(this, &SfuUnit::on_frag_launch);
   wctl_unit_->set_frag_order(frag_order_.get());
   csr_unit_->set_frag_order(frag_order_.get());
 #endif
@@ -189,6 +190,12 @@ void SfuUnit::on_tick() {
 #ifdef VX_CFG_EXT_RTU_ENABLE
   rtu_unit_->tick(starts_);
   starts_.reset();
+#endif
+#ifdef WARP_START_ENABLE
+  this->sample_starts();
+#endif
+
+#ifdef VX_CFG_EXT_RTU_ENABLE
   // Drain RTU records. Each lands in the hit window as it arrives: a TERMINAL
   // with the trace's final hits, a CB_YIELD with a candidate the warp decides
   // and answers with vx_rt_continue. A parked WAIT that names the record's
@@ -531,6 +538,10 @@ void SfuUnit::on_reset() {
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   frag_order_->reset();
   frag_starts_.clear();
+  frag_launches_.clear();
+#endif
+#ifdef WARP_START_ENABLE
+  active_r_.reset();
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
   starts_.reset();
@@ -541,17 +552,36 @@ void SfuUnit::on_reset() {
 }
 
 #ifdef WARP_START_ENABLE
-void SfuUnit::on_warp_start(const WarpStart &msg) {
+// A warp starts a program as its active bit rises: a CTA fire or a wspawn.
+// The SFU ticks after the core, so it sees a bit the cycle the scheduler
+// raises it, and the start takes effect the next cycle, through a register.
+// Mirrors: VX_rtu_unit's w_start and VX_frag_order_unit's launch.
+void SfuUnit::sample_starts() {
+  const WarpMask &active = sched_.active_warps();
+  WarpMask rising = active & ~active_r_;
+  active_r_ = active;
 #ifdef VX_CFG_EXT_RTU_ENABLE
-  starts_.set(msg.wid);
+  starts_ |= rising;
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
-  if (msg.frag) {
-    frag_starts_.push_back(msg);
+  // The dispatcher takes one launch at a time and fires a fragment launch's
+  // single warp before it takes the next, so that warp is the next to start.
+  if (rising.any() && !frag_launches_.empty()) {
+    VX_ASSERT(rising.count() == 1, "several warps started with a fragment launch pending");
+    uint32_t wid = 0;
+    while (!rising.test(wid)) {
+      ++wid;
+    }
+    frag_starts_.push_back(FragStart{wid, frag_launches_.front()});
+    frag_launches_.pop_front();
   }
-#else
-  __unused(msg.frag);
 #endif
+}
+#endif
+
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+void SfuUnit::on_frag_launch(const FragLaunch &launch) {
+  frag_launches_.push_back(launch);
 }
 #endif
 

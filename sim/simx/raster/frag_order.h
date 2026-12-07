@@ -50,7 +50,7 @@ public:
   // the last cycle (`frag_starts`, in launch order, each with its launch words
   // and active-lane count), lands the registered release and returns the warps
   // resumed this cycle.
-  std::vector<uint32_t> tick(const std::vector<WarpStart> &frag_starts);
+  std::vector<uint32_t> tick(const std::vector<FragStart> &frag_starts);
 
   // MPM counters (VX_CSR_MPM_FRAG_*): they survive reset, as the device's do.
   uint64_t perf_waits() const { return perf_waits_; } // FRAG_WAITs
@@ -61,7 +61,7 @@ private:
     uint64_t sig = 0;
     uint32_t x0 = 0, x1 = 0, y0 = 0, y1 = 0; // quad bounding box, inclusive
   };
-  static Footprint footprint(const WarpStart &start);
+  static Footprint footprint(const FragLaunch &launch);
   static bool overlap(const Footprint &a, const Footprint &b);
   void launch(uint32_t wid, const Footprint &fp);
   void release(uint32_t wid);

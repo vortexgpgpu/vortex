@@ -35,16 +35,16 @@ void FragOrder::reset() {
 // The footprint of a fragment warp: quad q's stamp is the lane words of
 // lanes 4q..4q+3, and only the quads its launch packed count (its active-lane
 // count, four per quad).
-FragOrder::Footprint FragOrder::footprint(const WarpStart &start) {
+FragOrder::Footprint FragOrder::footprint(const FragLaunch &launch) {
   constexpr uint32_t kQuadLanes = VX_FRAG_QUAD_LANES;
   constexpr uint32_t kSigLog = 3;
   constexpr uint32_t kSigDim = 1u << kSigLog;
   constexpr uint32_t kPosMask = (1u << frag_stamp::kPosBits) - 1u;
   static_assert(kSigDim * kSigDim <= 64, "the footprint signature is at most 64 bits");
-  const uint32_t quads = start.lanes / kQuadLanes;
+  const uint32_t quads = launch.lanes / kQuadLanes;
   Footprint fp;
   for (uint32_t q = 0; q < quads && q < VX_CFG_NUM_THREADS / kQuadLanes; ++q) {
-    uint64_t stamp = frag_stamp::gather(start.lane_words, q * kQuadLanes);
+    uint64_t stamp = frag_stamp::gather(launch.lane_words, q * kQuadLanes);
     uint32_t qy = uint32_t(stamp >> (frag_stamp::kPidBits + frag_stamp::kMaskBits)) & kPosMask;
     uint32_t qx = uint32_t(stamp >> (frag_stamp::kPidBits + frag_stamp::kMaskBits + frag_stamp::kPosBits)) & kPosMask;
     fp.sig |= uint64_t(1) << ((qy & (kSigDim - 1)) * kSigDim + (qx & (kSigDim - 1)));
@@ -151,10 +151,10 @@ void FragOrder::release(uint32_t wid) {
   }
 }
 
-std::vector<uint32_t> FragOrder::tick(const std::vector<WarpStart> &frag_starts) {
+std::vector<uint32_t> FragOrder::tick(const std::vector<FragStart> &frag_starts) {
   // the launches, in the order the dispatcher fired them
-  for (const WarpStart &start : frag_starts) {
-    this->launch(start.wid, footprint(start));
+  for (const FragStart &start : frag_starts) {
+    this->launch(start.wid, footprint(start.launch));
   }
   if (release_reg_.valid) {
     release_reg_.valid = false;

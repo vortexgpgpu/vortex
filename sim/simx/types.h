@@ -1364,19 +1364,23 @@ struct FrameKick {
   uint64_t startup_pc;
 };
 
-// The RTU and the primitive-order merge observe warp starts.
+// The RTU and the primitive-order merge observe warp starts: a warp's active
+// bit rising (a CTA fire or a wspawn), watched outside the scheduler.
 #if defined(VX_CFG_EXT_RASTER_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE)
 #define WARP_START_ENABLE
 #endif
 
-// A warp the scheduler starts on a program (its active bit rises): from the
-// CTA dispatcher or a wspawn; `frag` when its launch supplied the lanes' words
-// (a fragment wave), which it then carries with its active-lane count.
-struct WarpStart {
-  uint32_t wid;
-  bool frag;
+// A launch that supplied its lanes' words (a fragment wave), as the launch
+// path passes its payload beat on: its active-lane count and the words.
+struct FragLaunch {
   uint32_t lanes;
   std::array<uint32_t, VX_CFG_NUM_THREADS> lane_words;
+};
+
+// A fragment wave's start: the warp its launch started.
+struct FragStart {
+  uint32_t wid;
+  FragLaunch launch;
 };
 
 ///////////////////////////////////////////////////////////////////////////////

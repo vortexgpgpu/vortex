@@ -19,6 +19,7 @@
 #ifdef VX_CFG_EXT_RASTER_ENABLE
 #include "launch_merge.h"
 #include "raster_core.h"
+#include "sfu_unit.h"
 #endif
 #include <VX_types.h>
 #ifdef VX_CFG_EXT_RTU_ENABLE
@@ -127,6 +128,7 @@ ProcessorImpl::ProcessorImpl()
     slice->Out.bind(&merge->kmu_in);
     rslice->Out.bind(&merge->master_in);
     merge->launch_out.bind(&dispatcher->bus_in);
+    merge->frag_launch_out.bind(&core->sfu_unit()->frag_launch_in);
     // latency 0: the merge is created after the core that sends the credit
     dispatcher->credit_out.bind(&merge->credit_in);
 #endif
