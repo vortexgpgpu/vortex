@@ -44,51 +44,33 @@ Check: the `clocking` detector; review.
 Write a register that loads only under a condition as `if (en) q <= d;`, not as `q <= en ? d : q;` spread across logic. ASIC flows turn such enables into clock-gating cells automatically, and FPGA flows map them to clock-enable pins.
 
 Why: this is fine-grain clock gating for free, with no clock in the RTL.
-Check: review.
 
 ### V-CRP-7 · MUST · Coarse clock gating is functionally invisible and off by default
-A whole unit, core or cluster gated through `VX_clockgate` follows all of these:
-1. **Behind a knob that defaults off.** With the knob off, `VX_clockgate` is not instantiated, and the design is identical ([X-CFG-4](../shared/configuration.md)).
-2. **The parent owns the enable.** The enable is computed in the parent, from the unit's registered `busy` output and the registered `valid`s of its input interfaces, never from the unit's internals. Reset forces the enable on.
-3. **Nothing is lost while the clock is off.** Every interface into the gated unit backpressures, or its owner holds, until the clock is back; no request is dropped or duplicated.
-4. **The wake latency is stated.** If it is more than zero cycles, SimX models it ([X-EV-3](../shared/evidence.md)).
-5. **It is tested under traffic.** One case gates and wakes the unit while requests arrive. An assertion checks that no `valid` enters the unit's interfaces while its enable is low.
+A unit, core or cluster gated through `VX_clockgate`:
+1. sits behind a knob that defaults off; with it off, `VX_clockgate` is not instantiated ([X-CFG-4](../shared/configuration.md));
+2. gets its enable from the parent, built from the unit's registered `busy` and its inputs' registered `valid`s; reset forces it on;
+3. loses nothing while gated: every input backpressures or holds;
+4. states its wake latency, which SimX models ([X-EV-3](../shared/evidence.md));
+5. has a case that gates and wakes it under traffic, and an assertion that no `valid` enters while the enable is low.
 
-Why: a gated unit that misses a request hangs or corrupts only under the idle timing that tests rarely produce.
-Check: review; the gating test case; Beacon with the knob off (identity) and on (the enable path's depth).
+Why: a gated unit that misses a request fails only under idle timing that tests rarely produce.
+Check: the gating case; Beacon with the knob off (identity) and on.
 
 ### V-CRP-8 · MUST · Every flow converts gated clocks, or refuses them
-- An FPGA flow that builds a design with clock gating enables gated-clock conversion, so the enable moves onto the clock-enable pins of the registers, RAMs and DSPs it drives. It also runs a pre-opt check that fails the build if any clock is still driven by logic. The FireSim flow (`FireSimFabricClockGate`, [firesim_integration.md](../../designs/firesim_integration.md)) is the reference.
-- An ASIC flow declares clock-gating checks in its constraints.
-- A flow that can do neither rejects the clock-gating knob.
+An FPGA flow converts gated clocks onto clock-enable pins and fails if a logic-driven clock remains (reference: `FireSimFabricClockGate`, [firesim_integration.md](../../designs/firesim_integration.md)); an ASIC flow declares clock-gating checks; any other flow rejects the knob.
 
-Why: without conversion, the latch and AND of `VX_clockgate` become a logic-driven clock on FPGA (V-CRP-5).
-Check: the pre-opt check in each flow; review of the flow scripts.
+Why: unconverted, `VX_clockgate` is a logic-driven clock on FPGA (V-CRP-5).
+Check: each flow's pre-opt check.
 
 ### V-CRP-9 · MUST · One clock below the AFU; a second clock only through a library CDC primitive
-- Everything below the AFU runs on `clk`.
-- A second clock is added only at a platform boundary, through a clock-domain-crossing primitive in `hw/rtl/libs/`:
-  - a two-flop synchronizer for one control bit;
-  - an asynchronous FIFO or a handshake for a bus.
-- No logic sits between the source domain and the first synchronizer flop.
-- The primitive ships with its constraints (`ASYNC_REG`, `set_max_delay -datapath_only`, clock groups).
-- No such primitive exists yet. It is added to the library, with its constraints and a test, before its first use.
+Everything below the AFU runs on `clk`. A second clock enters only at a platform boundary, through a `hw/rtl/libs/` crossing primitive (two-flop synchronizer for a bit, asynchronous FIFO or handshake for a bus) that ships with its constraints and a test; no logic sits before its first flop. None exists yet; it is added before its first use.
 
-Why: an unsynchronized crossing fails rarely and only in silicon or on the board; the library primitive is the one place it is done right.
-Check: the `clocking` detector; review.
+Why: an unsynchronized crossing fails rarely, and only on the board or in silicon.
+Check: the `clocking` detector.
 
 ## Power domains
 
 ### V-CRP-10 · SHOULD · Units that may be power-gated stay power-gating ready
-There is no power-domain intent today (no UPF, no isolation cells). A unit that is a candidate for power gating keeps these properties so that one can be added without a redesign:
-- **Candidates:** an extension unit (TCU, RTU, DXA, raster, OM, TEX) or a whole core.
-- **Registered outputs:** every output is registered at the unit's boundary ([V-IF-2](interfaces.md), [V-ISO-4](pipeline_isolation.md)), so an isolation clamp never sits on a combinational path.
-- **Quiesce handshake:** a registered `busy`/idle output, and a drain sequence the parent can drive (the same handshake V-CRP-7 needs).
-- **Private state:** no other unit reads its state combinationally.
-- **Its own reset:** the unit can be re-initialised alone.
-- **Reloadable configuration:** its DCR/CSR state is re-programmable after power-up, or held outside the domain.
-
-UPF, isolation and retention belong in the ASIC flow (`hw/syn/synopsys`), never in RTL, when a tapeout target needs them.
+An extension unit (TCU, RTU, DXA, raster, OM, TEX) or a core keeps: registered outputs ([V-IF-2](interfaces.md)), a registered `busy` with a parent-driven drain (as V-CRP-7), no combinational reads of its state by other units, its own reset, and re-programmable DCR/CSR state. UPF, isolation and retention go in the ASIC flow, never in RTL.
 
 Why: retrofitting a quiesce handshake or removing a combinational read across a unit boundary is expensive once other units depend on it.
-Check: review.

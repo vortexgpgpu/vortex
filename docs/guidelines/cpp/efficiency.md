@@ -16,7 +16,6 @@ Check: review; host instruction counts (C-EFF-3) when in doubt.
 - Keep hot-path functions in the header when they are small and called per cycle.
 
 Why: cache misses and indirect calls are the next cost after allocation.
-Check: review.
 
 ### C-EFF-3 · MUST · A speed claim comes with host measurements
 A change that claims to make SimX or the runtime faster shows host instruction counts (`valgrind --tool=callgrind` Ir) or wall time, before and after, on the reference kernels it targets. A framework-only SimX change is worth taking at about 5 % or more on some kernel; below that, its added complexity has to pay for itself otherwise.

@@ -536,8 +536,10 @@ private:
       }
       if (dot == 0) continue;
       const int exp_comp = -(2 + 2 * (7 + 3));
-      const uint32_t sf_man_prod = (8u | (sfa & 7)) * (8u | (sfb & 7));
-      const int exp6 = (32 + exp_comp + 4 + int((sfa >> 3) & 15) + int((sfb >> 3) & 15)) & 63;
+      // An exponent field of 0 is subnormal: no hidden bit, exponent 1.
+      const uint32_t sfa_e = (sfa >> 3) & 15, sfb_e = (sfb >> 3) & 15;
+      const uint32_t sf_man_prod = ((sfa_e ? 8u : 0u) | (sfa & 7)) * ((sfb_e ? 8u : 0u) | (sfb & 7));
+      const int exp6 = (32 + exp_comp + 4 + int(sfa_e ? sfa_e : 1) + int(sfb_e ? sfb_e : 1)) & 63;
       const uint32_t mag = (uint32_t(std::abs(dot)) * sf_man_prod) << (7 - lpg_w);
       const int lane_exp = (exp6 + bias_base + exp_comp + lpg_w) & 1023;
       out[lead] = {dot < 0, int(mag & 0xffffff)};

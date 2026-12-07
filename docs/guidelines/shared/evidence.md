@@ -3,18 +3,10 @@
 What a change must show, and how the measurements are kept honest. Recipes live in [testing.md](../../testing.md) and [continuous_integration.md](../../designs/continuous_integration.md).
 
 ### X-EV-1 · MUST · Golden data is regenerated only by its update command
-- Perf baselines (`ci/baselines/perf/*.json`), synthesis and Beacon baselines (`ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/*.json`) and reference images are golden data.
-- They are never hand-edited, and a red gate is never "fixed" by bumping a number.
-- They are regenerated only by the gate's update command, run by a human or by an agent the maintainer has delegated that re-record to:
-  - `pytest ci -m perf_gate --update-baselines`;
-  - `ci/fpga_gate.py`, `ci/asic_gate.py` or `ci/logic_gate.py --update-baseline`.
-
-  CI never passes those flags.
-- A delegation is given per pull request and dated; it is never standing. Without one, an agent measures and reports the delta and does not re-record.
-- The re-record runs with the CI toolchain pinned in `VERSION` (`TOOLCHAIN_REV`), never a local build of a component.
-- The commit message names the command and who ran it: `Re-recorded by: <name>`, or `Re-recorded by: agent, delegated by the maintainer YYYY-MM-DD`.
-- A re-record on a pull request runs with `--against-rev $(git merge-base HEAD origin/master)`, so the baseline diff shows the accepted regressions. The PR gives the per-entry delta table, and the maintainer's approval of the PR covers the re-record.
-- Every value that moved toward a looser bar (more cycles, lower Fmax, more area) is attributed to a commit and fixed or justified ([B-3](../../bug_fixes.md#6-performance-and-area-regressions)).
+- Golden data: perf baselines (`ci/baselines/perf/`), synthesis and Beacon baselines (`ci/baselines/synthesis/`), reference images. It is never hand-edited, and a red gate is never "fixed" by bumping a number.
+- Only the update command writes it (`pytest ci -m perf_gate --update-baselines`; `ci/{fpga,asic,logic}_gate.py --update-baseline`), with the CI toolchain pinned in `VERSION`, run by a human or by an agent under a dated, per-PR maintainer delegation. CI never passes those flags.
+- The commit names the command and who ran it (`Re-recorded by: <name>` or `Re-recorded by: agent, delegated by the maintainer YYYY-MM-DD`).
+- On a PR the re-record runs with `--against-rev $(git merge-base HEAD origin/master)`; the PR gives the per-entry delta, which the maintainer's approval of the PR covers, and every value that moved toward a looser bar is attributed to a commit and fixed or justified ([B-3](../../bug_fixes.md#6-performance-and-area-regressions)).
 
 Why: a re-record absorbs whatever regression the recorded tree carries; review of the baseline diff is the only guard.
 Check: the `golden-values` detector and the `golden-provenance` evidence check.

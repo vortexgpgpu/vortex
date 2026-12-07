@@ -186,4 +186,4 @@ arbitration between their issue slices.
 SimX models the timing, not the structure: its core has one pipeline
 parameterized by the same widths, and `model_parity` holds it to the RTL in
 every structure. A change that moves cycles in one structure moves the SimX
-model with it (see [`AGENTS.md`](../../AGENTS.md)).
+model with it ([X-EV-3](../guidelines/shared/evidence.md)).

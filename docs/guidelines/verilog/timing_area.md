@@ -8,6 +8,13 @@
 Why: the deepest path anyone adds sets Fmax for every configuration.
 Check: Beacon ([X-EV-4](../shared/evidence.md)); `fpga_gate` nightly.
 
+### V-TA-2 · SHOULD · FPU IP latency moves as one
+- On `FPU_TYPE_DSP`, a Vivado floating-point IP's `C_Latency` (`hw/scripts/xilinx_ip_gen.tcl`), the matching `VX_CFG_*_LATENCY` and the SimX timing change together; the `STATIC_ASSERT`s in `hw/rtl/fpu/VX_f*_unit.sv` check the first two.
+- Every IP is already at Vivado's maximum latency (FMA 16, div 28, sqrt 28, mul 8, add 11); only FMA with `Full_Usage` (19, more DSPs) has headroom.
+
+Why: a latency moved on one side only is a cycle mismatch or an elaboration failure.
+Check: the `STATIC_ASSERT`s; `model_parity`.
+
 ### V-LIB-1 · SHOULD · Reuse the hardware IP library
 - Before writing new RTL, consult [hw/rtl/libs/](../../../hw/rtl/libs/) and its reference [hardware_library.md](../../hardware_library.md):
   - elastic buffers and flow control;
@@ -24,7 +31,6 @@ Check: Beacon ([X-EV-4](../shared/evidence.md)); `fpga_gate` nightly.
 - If a primitive is genuinely missing, add it to the library rather than embedding a one-off in a block.
 
 Why: the library carries consistent valid/ready semantics and FPGA/ASIC support and is already verified; re-implementation invites subtle handshake and timing bugs.
-Check: review.
 
 ### V-LIB-2 · MUST · Memories go through `VX_dp_ram` / `VX_sp_ram`
 - Never hand-write a RAM array.

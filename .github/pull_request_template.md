@@ -36,3 +36,4 @@ A `not run` is not a pass. Say why it was not run. The minimum per kind of chang
 - [ ] Cycle-moving RTL changes carry the matching SimX change, or the parity case that shows none moved.
 - [ ] A toolchain pin moves only after the prebuilt tag exists.
 - [ ] A `VX_CFG_*` knob added, renamed, removed or redescribed: `docs/configuration_reference.md` regenerated (`python3 ci/gen_config_doc.py`).
+- [ ] A user-visible change: a `CHANGELOG.md` `[Unreleased]` entry of at most 3 lines (X-DOC-6).

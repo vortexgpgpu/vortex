@@ -201,6 +201,7 @@ struct TestConfig {
   int sparsity = 0; // % of zero inputs
   int32_t test_id = -1; // Specific test ID to run (for debugging)
   int sf_a = -1, sf_b = -1; // fixed block scales (debugging), random when negative
+  bool scale_sweep = false; // NVFP4: every block scale against its exact value
 };
 
 std::ostream &operator<<(std::ostream &os, const TestConfig &config) {
@@ -847,47 +848,18 @@ public:
       pack_elements(a_value_hex, element_bits, NUM_REGS, a_packed.data());
       pack_elements(b_value_hex, element_bits, NUM_REGS, b_packed.data());
 
-    #ifdef VX_CFG_TCU_MX_ENABLE
-      std::memcpy(&dut_->sf_a, sf_slot_a, SF);
-      std::memcpy(&dut_->sf_b, sf_slot_b, SF);
-    #endif
+      float dut_result = run_dut(a_packed.data(), b_packed.data(), c_value_hex,
+                                 sf_slot_a, sf_slot_b, current_vld_mask);
 
-      // Apply to DUT
-      for (int i = 0; i < NUM_REGS; i++) {
-        WRITE_WDATA(dut_->a_row, i, a_packed[i]);
-        WRITE_WDATA(dut_->b_col, i, b_packed[i]);
-      }
-      dut_->c_val = c_value_hex;
-      dut_->fmt_s = config_.fmt_s;
-      dut_->enable = 1;
-    #ifdef VX_CFG_TCU_TYPE_TFR
-      dut_->vld_mask = current_vld_mask;
-    #endif
-
-      // Run for latency cycles
-      for (int i = 0; i < LATENCY; i++) {
-        tick();
-      #ifdef VX_CFG_TCU_TYPE_TFR
-        dut_->vld_mask = 0;
-      #endif
-      }
-      // Add one idle cycles between tests
-      dut_->enable = 0;
-      tick();
-
-      uint32_t dut_result_bits = dut_->d_val;
-      float dut_result;
-      std::memcpy(&dut_result, &dut_result_bits, sizeof(float));
-
-    #ifdef USE_FEDP
+#ifdef USE_FEDP
       float expected = mx ? fedp(a_packed.data(), b_packed.data(), c_value_float, NUM_REGS,
                                  sf_lane_a.data(), sf_lane_b.data(),
                                  config_.fmt_s == 11 ? TfrFedp::Scale::UE4M3 : TfrFedp::Scale::E8M0, SF)
                           : fedp(a_packed.data(), b_packed.data(), c_value_float, NUM_REGS);
-    #else
+#else
       float expected = dot_product(a_value_hex.data(), b_value_hex.data(),
         c_value_hex, total_elements, config_.exp_bits, config_.sig_bits, config_.fused);
-    #endif
+#endif
 
       int delta = approximately_equal(dut_result, expected);
       if (abs(delta) > config_.ulp) {
@@ -931,8 +903,120 @@ public:
     return true;
   }
 
+  // One dot product through the datapath: drive the operands, wait LATENCY
+  // cycles plus one idle cycle, and return d.
+  float run_dut(const uint32_t *a_packed, const uint32_t *b_packed, uint32_t c_bits,
+                const uint8_t *sf_slot_a, const uint8_t *sf_slot_b, uint32_t vld_mask) {
+#ifdef VX_CFG_TCU_MX_ENABLE
+    std::memcpy(&dut_->sf_a, sf_slot_a, SF);
+    std::memcpy(&dut_->sf_b, sf_slot_b, SF);
+#else
+    (void)sf_slot_a;
+    (void)sf_slot_b;
+#endif
+    for (int i = 0; i < NUM_REGS; i++) {
+      WRITE_WDATA(dut_->a_row, i, a_packed[i]);
+      WRITE_WDATA(dut_->b_col, i, b_packed[i]);
+    }
+    dut_->c_val = c_bits;
+    dut_->fmt_s = config_.fmt_s;
+    dut_->enable = 1;
+#ifdef VX_CFG_TCU_TYPE_TFR
+    dut_->vld_mask = vld_mask;
+#else
+    (void)vld_mask;
+#endif
+    for (int i = 0; i < LATENCY; i++) {
+      tick();
+#ifdef VX_CFG_TCU_TYPE_TFR
+      dut_->vld_mask = 0;
+#endif
+    }
+    dut_->enable = 0;
+    tick();
+    uint32_t bits = dut_->d_val;
+    float result;
+    std::memcpy(&result, &bits, sizeof(float));
+    return result;
+  }
+
+  // NVFP4 block scales against the UE4M3 definition rather than TfrFedp,
+  // which shares the datapath's decode: an exponent field of 0 is subnormal
+  // (no hidden bit, exponent 1). With every element 1.0 and c = 0, d is
+  // exactly total_elements * scale_a * scale_b. Each non-NaN scale is swept on
+  // A with B at 1.0 (0x38), then on B; the datapath and TfrFedp must both give
+  // the exact value.
+  bool test_nvfp4_scales() {
+    if (config_.fmt_s != 11) {
+      std::cout << "--scale-sweep needs --fmt=11 (nvfp4)" << std::endl;
+      return false;
+    }
+    const int element_bits = float_fmt_width(config_.exp_bits, config_.sig_bits);
+    const int elements_per_word = 32 / element_bits;
+    const int total_elements = NUM_REGS * elements_per_word;
+    const int lanes = 2 * NUM_REGS;
+    const int vld_bits_per_elem = 32 / elements_per_word / 4;
+    uint32_t vld_mask = 0;
+    for (int i = 0; i < total_elements; i++)
+      vld_mask |= ((1u << vld_bits_per_elem) - 1) << (i * vld_bits_per_elem);
+
+    std::vector<uint32_t> ones(total_elements, 0x2); // E2M1 1.0
+    std::vector<uint32_t> a_packed(NUM_REGS), b_packed(NUM_REGS);
+    pack_elements(ones, element_bits, NUM_REGS, a_packed.data());
+    pack_elements(ones, element_bits, NUM_REGS, b_packed.data());
+#ifdef USE_FEDP
+    TfrFedp fedp(config_.exp_bits, config_.sig_bits, (int)config_.frm, config_.W, config_.renorm);
+#endif
+    auto ue4m3 = [](int sf) {
+      int e = (sf >> 3) & 0xf, m = sf & 0x7;
+      return e ? std::ldexp(double(8 + m), e - 10) : std::ldexp(double(m), -9);
+    };
+
+    int checked = 0;
+    for (int side = 0; side < 2; ++side) {
+      for (int sf = 0; sf < 0x7f; ++sf) { // 0x7f is NaN
+        const uint8_t sfa = side ? 0x38 : uint8_t(sf);
+        const uint8_t sfb = side ? uint8_t(sf) : 0x38;
+        const float expected = float(total_elements * ue4m3(sfa) * ue4m3(sfb));
+        uint8_t sf_slot_a[SF], sf_slot_b[SF];
+        for (int k = 0; k < SF; ++k) {
+          sf_slot_a[k] = sfa;
+          sf_slot_b[k] = sfb;
+        }
+        std::vector<uint8_t> sf_lane_a(lanes, sfa), sf_lane_b(lanes, sfb);
+
+        const float dut_result = run_dut(a_packed.data(), b_packed.data(), 0,
+                                         sf_slot_a, sf_slot_b, vld_mask);
+#ifdef USE_FEDP
+        const float model = fedp(a_packed.data(), b_packed.data(), 0.0f, NUM_REGS,
+                                 sf_lane_a.data(), sf_lane_b.data(), TfrFedp::Scale::UE4M3, SF);
+#else
+        const float model = expected;
+#endif
+        if (dut_result != expected || model != expected) {
+          std::cout << "NVFP4 scale sweep failed: sf_a=0x" << std::hex << int(sfa)
+                    << ", sf_b=0x" << int(sfb) << std::dec << std::endl;
+          print_float("  expected=", expected, true);
+          print_float("  actual=", dut_result, true);
+          print_float("  TfrFedp=", model, true);
+          return false;
+        }
+        ++checked;
+      }
+    }
+    std::cout << "NVFP4 scale sweep: " << checked << " scale(s) exact" << std::endl;
+    return true;
+  }
+
   bool run_tests() {
     this->reset();
+
+    if (config_.scale_sweep) {
+      if (!test_nvfp4_scales())
+        return false;
+      std::cout << "Simulation completed in " << cycle_count_ << " cycles" << std::endl;
+      return true;
+    }
 
     if (config_.fmt_s >= 16) {
       if (!test_integers()) {
@@ -1000,6 +1084,8 @@ TestConfig parse_args(int argc, char **argv) {
       config_.sf_a = std::stoi(arg.substr(6), nullptr, 0);
     } else if (arg.substr(0, 6) == "--sfb=") {
       config_.sf_b = std::stoi(arg.substr(6), nullptr, 0);
+    } else if (arg == "--scale-sweep") {
+      config_.scale_sweep = true;
     } else if (arg.substr(0, 7) == "--seed=") {
       config_.random_seed = std::stoi(arg.substr(7));
     } else {
@@ -1017,6 +1103,7 @@ TestConfig parse_args(int argc, char **argv) {
       std::cout << "  --ulp=<value>    Adjust floats precision error bits" << std::endl;
       std::cout << "  --sparsity=<%>   Percentage of zero inputs (0-100)" << std::endl;
       std::cout << "  --seed <value>   Set random seed" << std::endl;
+      std::cout << "  --scale-sweep    NVFP4: check every block scale against its exact value" << std::endl;
       std::cout << "  --tests <count>  Number of tests to run (default: 100000)" << std::endl;
       std::cout << "  --test <id>      Run the specified test only" << std::endl;
       std::cout << "  --help           Show this help message" << std::endl;

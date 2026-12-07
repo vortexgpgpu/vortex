@@ -15,7 +15,7 @@ The MUST rules, in one place. Breaking one is a rating-5 review finding ([code-r
 | [C-EFF-3](cpp/efficiency.md), [C-EFF-4](cpp/efficiency.md) | A speed claim comes with host measurements; a SimX framework or speed change is cycle-identical. |
 | [B-1](../bug_fixes.md) | Fix the root cause. A genuinely unavoidable patch is labelled `PATCH:`/`WORKAROUND:` in the commit message, with a follow-up. |
 | [B-3](../bug_fixes.md) | A perf, area or timing regression is fixed in the commit that caused it, or proven inherent there; whole-design congestion follows bug_fixes.md §6 step 6. |
-| H-1 | A toolchain pin in `VERSION` moves only after the prebuilt tag exists with matching binaries ([AGENTS.md §2](../../AGENTS.md)). |
+| H-1 | A toolchain pin in `VERSION` moves only after the `vortex-toolchain-prebuilt` tag exists with matching binaries. A coupled change lands the component repos first, then the prebuilt tag, then Vortex. |
 | H-2 | A workflow never exposes a self-hosted runner or secrets to a fork. |
 | H-3 | No switch, option or flag that is parsed and then ignored. |
 
@@ -68,6 +68,7 @@ The MUST rules, in one place. Breaking one is a rating-5 review finding ([code-r
 | [X-DOC-1](shared/design_docs.md) | Extend an existing design doc before creating one; a new doc only for a new unit, an ISA extension no unit executes, a software layer or a class of features. |
 | [X-DOC-2](shared/design_docs.md) | A change that affects a design updates every doc that describes it, in the same pull request; measured numbers name their gate entry or are dated. |
 | [X-DOC-4](shared/design_docs.md) | A design doc's first figure is its architecture with numbered steps, walked step by step by section 3. |
+| [X-DOC-6](shared/design_docs.md) | A user-visible change adds a `CHANGELOG.md` entry of at most 3 lines. |
 
 ## Code hygiene
 
