@@ -13,6 +13,8 @@ LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+# No errno from libm on the device: fmaf, sqrtf and the like compile inline
+LLVM_CFLAGS += -fno-math-errno
 
 CC  = $(LLVM_PATH)/bin/clang $(LLVM_CFLAGS)
 CXX = $(LLVM_PATH)/bin/clang++ $(LLVM_CFLAGS)

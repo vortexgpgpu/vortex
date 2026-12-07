@@ -172,6 +172,14 @@ tests:
   configs: -DVX_CFG_NUM_ALU_LANES=4
   shape:
     threads: 16
+# fmaf and __builtin_fmaf compile to an inline fmadd.s (the build fails on a
+# call to libm's fmaf), and the result is rounded once.
+- id: fmaf-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fmaf
 # Matrix fragment loads and stores (vx_ldm, vx_stm): every shape of the
 # geometry, local and global memory, row strides that are not powers of two,
 # zero/positive/negative offsets, aligned and unaligned register bases.
