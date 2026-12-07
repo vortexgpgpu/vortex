@@ -357,13 +357,12 @@ through the banks together:
 
 ```
  LSU block k                                          VX_lmem_unit
- switch local out ─▶ [1] VX_lmem_pair ─▶ lmem_if[k] ─▶ [2] block arbiter ─┬▶ [3] engine A (N lanes) ─┐
-   (N lanes)          hold one packet    (2N lanes,    (one take a cycle)  └▶ [4] engine M (2N lanes,┤
-                                          two tags)                              read-only)          │
-                                                        [5] order queue: only the oldest request's   │
-                                                            engine passes ───────────────────────────┤
-                                                                                       banks ◀───────┘
- lmem_if[k] rsp ◀── [7] response register ◀── hold ◀── [6] engine M's 2N-lane response
+ switch local out ─▶ [1] VX_lmem_pair ─▶ lmem_if[k] ─▶ [2] block arbiter ─▶ [3] engine (2N lanes) ─▶ banks
+   (N lanes)          hold one packet    (2N lanes,                            │
+                                          two tags)                            ▼
+ lmem_if[k] rsp ◀── [5] response register ◀──┬── [4] response queue (both packets)
+                         ▲                   │
+                         └── shared hold ◀───┘ (second packet)
 ```
 
 1. [`VX_lmem_pair`](../../hw/rtl/mem/VX_lmem_pair.sv), behind the switch
@@ -375,25 +374,27 @@ through the banks together:
    and two tags, or alone. The choice holds until local memory takes it; any
    other request passes through combinationally while nothing is held. The
    held packet counts in `local_empty`, so a barrier waits for it.
-2. The block arbiter takes one request a cycle, for the engine of its kind.
-3. Engine A serves every other request, as before.
-4. Engine M is a second `VX_lmem_engine` of twice the lanes, read only: a
-   pair's 32 words of 4 bytes take one pass when they need no more than one
-   word per bank, as a matrix load's rows do.
-5. The banks are single-ported, so a queue of the engines of the requests
-   taken and not yet retired lets only the oldest one's engine issue passes:
-   the banks see the requests in the order taken, as with one engine.
-6. A pair's response goes to its block a packet at a time: its first packet
-   with lanes to the block's response register, its second to a hold beside
-   it, which the register takes the next time it is free, before either
-   engine's next response. Each engine keeps its own response slots.
+2. The block arbiter takes one request a cycle, as before.
+3. The one engine has twice the lanes. The upper N are a pair's second
+   packet: read only, with no payload, each returning the 4-byte word its
+   byte enables pick (a 32-bit crossbar beside the 64-bit one of the first
+   N). A pair's 32 words of 4 bytes take one pass when they need no more
+   than one word per bank, as a matrix load's rows do; a lane shares a
+   word's access with lanes of its own packet only.
+4. A response queue entry holds both packets, and its slot is returned once
+   the last of them has gone to its block.
+5. A pair's first packet goes to the block's response register, its second
+   to one hold shared by all blocks, which the register takes the next time
+   it is free, before the engine's next response; a block owed the hold
+   waits for it.
 
-Every other request keeps its path and timing: the pair stage passes it
-through, and engine A, its response queue and its slots are unchanged. SimX
-models the stage and the engine in `LocalMem` (`mtx_arbitrate`,
-`mtx_issue_pass`). Measured on the A100-matched sgemm twins (SimX, sgemm2_tcu
-fragment loads): −27 to −29% cycles on one SM, −23 to −24% on 16; the SIMT
-sgemm (`sgemm_simtq`) is cycle-identical.
+Every other request keeps its timing: the pair stage passes it through in
+the low lanes, and a request with no upper lanes takes the engine's passes
+and response path as before. SimX models the stage, the engine and the hold
+in `LocalMem` (`pair_arbitrate`, `issue_pass`, `pair_tick_rsp`). Measured on
+the A100-matched sgemm twins (SimX, sgemm2_tcu fragment loads): −27 to −29%
+cycles on one SM, −22 to −24% on 16; the SIMT sgemm (`sgemm_simtq`) is
+cycle-identical.
 
 ### 5.3 Global path
 

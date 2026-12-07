@@ -19,7 +19,9 @@
 // blocks' local-path buffers and the DMA agents; out-of-context synthesis leaves
 // paths from the ports untimed, so this is what puts the unit's request
 // decoding on the timing report. With the matrix port a request port has the
-// lanes and tags of a pair of LSU packets, as from the blocks' pair stages.
+// lanes and tags of a pair of LSU packets, as from the blocks' pair stages; of
+// the second packet's lanes only the fields the unit reads go through the
+// register (a pair stage forwards the rest as zeros).
 module VX_lmem_unit_top import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter SIZE         = `VX_CFG_LMEM_SIZE,
@@ -115,19 +117,53 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
             assign lsu_addr[i] = LSU_ADDR_WIDTH'(req_addr[k][i]);
         end
 
-        VX_elastic_buffer #(
-            .DATAW   (REQ_DATAW),
-            .SIZE    (1)
-        ) req_buf (
-            .clk       (clk),
-            .reset     (reset),
-            .valid_in  (req_valid[k]),
-            .ready_in  (req_ready[k]),
-            .data_in   ({req_mask[k], req_rw[k], lsu_addr, req_data[k], req_byteen[k], req_attr[k], req_tag[k]}),
-            .data_out  (lsu_mem_if[k].req_data),
-            .valid_out (lsu_mem_if[k].req_valid),
-            .ready_out (lsu_mem_if[k].req_ready)
-        );
+        if (MTX_ENABLE != 0) begin : g_pair
+            localparam PAIR_DATAW = REQ_LANES + 1 + REQ_LANES * (LSU_ADDR_WIDTH + WORD_SIZE)
+                                  + NUM_LANES * (WORD_WIDTH + MEM_ATTR_WIDTH) + REQ_TAG_WIDTH;
+            wire [NUM_LANES-1:0][WORD_WIDTH-1:0]     lo_data;
+            wire [NUM_LANES-1:0][MEM_ATTR_WIDTH-1:0] lo_attr;
+            for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lo
+                assign lo_data[i] = req_data[k][i];
+                assign lo_attr[i] = req_attr[k][i];
+            end
+            wire [NUM_LANES-1:0][WORD_WIDTH-1:0]     buf_data;
+            wire [NUM_LANES-1:0][MEM_ATTR_WIDTH-1:0] buf_attr;
+
+            VX_elastic_buffer #(
+                .DATAW   (PAIR_DATAW),
+                .SIZE    (1)
+            ) req_buf (
+                .clk       (clk),
+                .reset     (reset),
+                .valid_in  (req_valid[k]),
+                .ready_in  (req_ready[k]),
+                .data_in   ({req_mask[k], req_rw[k], lsu_addr, req_byteen[k], lo_data, lo_attr, req_tag[k]}),
+                .data_out  ({lsu_mem_if[k].req_data.mask, lsu_mem_if[k].req_data.rw, lsu_mem_if[k].req_data.addr,
+                             lsu_mem_if[k].req_data.byteen, buf_data, buf_attr, lsu_mem_if[k].req_data.tag}),
+                .valid_out (lsu_mem_if[k].req_valid),
+                .ready_out (lsu_mem_if[k].req_ready)
+            );
+            for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lanes
+                assign lsu_mem_if[k].req_data.data[i]             = buf_data[i];
+                assign lsu_mem_if[k].req_data.user[i]             = buf_attr[i];
+                assign lsu_mem_if[k].req_data.data[NUM_LANES + i] = req_data[k][NUM_LANES + i];
+                assign lsu_mem_if[k].req_data.user[NUM_LANES + i] = req_attr[k][NUM_LANES + i];
+            end
+        end else begin : g_packet
+            VX_elastic_buffer #(
+                .DATAW   (REQ_DATAW),
+                .SIZE    (1)
+            ) req_buf (
+                .clk       (clk),
+                .reset     (reset),
+                .valid_in  (req_valid[k]),
+                .ready_in  (req_ready[k]),
+                .data_in   ({req_mask[k], req_rw[k], lsu_addr, req_data[k], req_byteen[k], req_attr[k], req_tag[k]}),
+                .data_out  (lsu_mem_if[k].req_data),
+                .valid_out (lsu_mem_if[k].req_valid),
+                .ready_out (lsu_mem_if[k].req_ready)
+            );
+        end
 
         assign rsp_valid[k] = lsu_mem_if[k].rsp_valid;
         assign rsp_mask[k]  = lsu_mem_if[k].rsp_data.mask[NUM_LANES-1:0];

@@ -544,7 +544,7 @@ VX_CFG_LMEM_LOG_SIZE = "expr: clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS 
 # Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a
 # capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)).
 VX_CFG_LMEM_SIZE = "expr: pow(2, $VX_CFG_LMEM_LOG_SIZE)"
-# Local (shared) memory: a matrix port; true = two fragment-load (vx_ldm) packets of an LSU block go as one request, served together in one bank pass by an engine of their own; needs VX_CFG_EXT_LDST_MATRIX_ENABLE and a bank row of two packets' 4-byte words.
+# Local (shared) memory: a matrix port; true = two fragment-load (vx_ldm) packets of an LSU block go as one request, served together in one bank pass, the second packet read only, returning 4-byte words; needs VX_CFG_EXT_LDST_MATRIX_ENABLE and a bank row of two packets' 4-byte words.
 VX_CFG_LMEM_MATRIX_PORT_ENABLE = false
 
 [tcu]

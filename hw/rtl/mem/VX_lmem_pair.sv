@@ -20,14 +20,14 @@
 // request of twice the lanes, or alone. The choice holds until the request is
 // taken. Any other request passes through, in the low lanes, while nothing is
 // held. A pair's first packet has the low lanes and tag, its second the high
-// ones; lane 0 of a pair or a lone held packet carries the mark, which steers
-// it to the matrix port. Responses come back a packet at a time in the low
-// lanes.
+// ones, with the byte enables that pick each lane's 4-byte word; lane 0 of a
+// pair or a lone held packet carries the mark, a plain read's attributes.
+// Responses come back a packet at a time in the low lanes.
 //
 // Only a read's lane rows are held, and of their addresses the bits local
 // memory decodes: a fragment load writes nothing.
 //
-// Modelled by: sim/simx/mem/local_mem.cpp (LocalMem::Impl::mtx_arbitrate)
+// Modelled by: sim/simx/mem/local_mem.cpp (LocalMem::Impl::pair_arbitrate)
 module VX_lmem_pair import VX_gpu_pkg::*; #(
     parameter NUM_LANES  = 1,
     parameter TAG_WIDTH  = 1,
@@ -88,8 +88,9 @@ module VX_lmem_pair import VX_gpu_pkg::*; #(
         end
     end
 
-    // a held request's rw is a read's; its data and byte enables, and the user
-    // fields but lane 0's, are don't-cares the matrix port does not read
+    // a held request's rw is a read's; its first packet's data and byte
+    // enables, and its user fields but lane 0's, are don't-cares a read does
+    // not use
     assign out_if.req_data.rw = idle && in_if.req_data.rw;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lo
         assign out_if.req_data.mask[i]   = idle ? in_if.req_data.mask[i] : hold_mask[i];
@@ -104,7 +105,7 @@ module VX_lmem_pair import VX_gpu_pkg::*; #(
         assign out_if.req_data.mask[NUM_LANES + i]   = pair && in_if.req_data.mask[i];
         assign out_if.req_data.addr[NUM_LANES + i]   = in_if.req_data.addr[i];
         assign out_if.req_data.data[NUM_LANES + i]   = '0;
-        assign out_if.req_data.byteen[NUM_LANES + i] = '0;
+        assign out_if.req_data.byteen[NUM_LANES + i] = in_if.req_data.byteen[i];
         assign out_if.req_data.user[NUM_LANES + i]   = '0;
     end
     assign out_if.req_data.tag = {in_if.req_data.tag, (idle ? TAG_WIDTH'(in_if.req_data.tag) : hold_tag)};
