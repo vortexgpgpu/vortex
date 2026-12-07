@@ -2099,13 +2099,13 @@ tests:
   args: -f 17 -z 3 -o null
 # A compare issued with funct2 bit 1 set in a descriptor-mode build: bit 1
 # selects the descriptor for vx_tex only, so the compare still samples stage 0
-# on both models (decode of vx_tex_cmp against VX_CFG_EXT_TEX_DESC_ENABLE).
+# on both models (decode of vx_tex_cmp in descriptor mode).
 - id: model_parity-tex-cmp-desc
   check: model_parity
   via: blackbox
   app: gfx_tex
   xlen: [32]
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_EXT_TEX_DESC_ENABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   allfeat: false
   args: -f 17 -z 3 -Z -o null
   touches: [sim/simx/decode.cpp, hw/rtl/core/VX_decode.sv, tests/graphics/gfx_tex]

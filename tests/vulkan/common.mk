@@ -81,16 +81,6 @@ endif
 ifneq ($(TEX_FMT_BAD),)
 CONFIGS += -DVX_DBG_TEX_FMT_BAD=$(TEX_FMT_BAD)
 endif
-# TEX_DESC := 1 -> descriptor-mode TEX (with TEX_FMT, whose formats and layout
-# it uses): a vx_tex may name its texture by descriptor address, so vortexpipe
-# samples compute, ray-tracing and bindless textures on the unit.
-ifeq ($(TEX_DESC),1)
-ifeq ($(TEX_FMT),1)
-ifneq ($(NO_TEX),1)
-CONFIGS += -DVX_CFG_EXT_TEX_DESC_ENABLE
-endif
-endif
-endif
 # TEX_DESC_SLOTS := <n> -> a descriptor cache of <n> slots (VX_DBG_TEX_DESC_SLOTS);
 # TEX_DESC_BAD := <n> -> a known-bad control of the descriptor cache
 # (VX_DBG_TEX_DESC_BAD, sim/simx/tex/tex_desc.h; CI negative controls).
@@ -260,6 +250,12 @@ EXPECT_LINES ?=
 ALLOW_UNSUPPORTED ?= 1
 ifneq ($(EXPECT_ATTRIB)$(EXPECT_CPU)$(filter 1,$(EXPECT_NO_HOSTREAD))$(EXPECT_LINES),)
 RUN_ENV += VORTEXPIPE_ATTRIB=1
+endif
+# NO_TEX_DESC := 1 -> vortexpipe ignores descriptor-mode TEX (VORTEXPIPE_NO_TEX_DESC,
+# misa bit 32+22): bindless and compute textures fall back to the software
+# sampler on a device that has the mode.
+ifeq ($(NO_TEX_DESC),1)
+RUN_ENV += VORTEXPIPE_NO_TEX_DESC=1
 endif
 # TEX_DESC_BAD_CSRW := 1 -> vortexpipe's known-bad descriptor-mode control: the
 # warp's VX_CSR_TEX_DESC written once ahead of the handle loop, not per trip.

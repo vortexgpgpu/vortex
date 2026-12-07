@@ -55,15 +55,13 @@
     `define VX_DCR_TEX_MIPOFF(lod) (`VX_DCR_TEX_MIPOFF_BASE + (lod))
 `endif
 
-// Descriptor-mode TEX: the config bit with what it requires -- TEX, the format
-// extension (its FORMAT/LAYOUT encodings) and 32-bit device addresses (misa
+// Descriptor-mode TEX: part of the format extension (its FORMAT/LAYOUT
+// encodings) at 32-bit device addresses -- TEX, TEX_FMT and XLEN 32 (misa
 // bit 32+22's condition in VX_config.toml).
-`ifdef VX_CFG_EXT_TEX_DESC_ENABLE
 `ifdef VX_CFG_EXT_TEX_ENABLE
 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
 `ifndef VX_CFG_XLEN_64
     `define EXT_TEX_DESC_ENABLE
-`endif
 `endif
 `endif
 `endif

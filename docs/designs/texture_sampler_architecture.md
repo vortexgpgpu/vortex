@@ -3,8 +3,8 @@
 **Scope:** the fixed-function texture sampler: the `vx_tex` and `vx_tex_cmp`
 instructions, the texture state (DCRs or in-memory descriptors), the sampler
 pipeline, its texture cache (tcache), the format extension (TEX_FMT, TEX_BPTC)
-and descriptor mode (TEX_DESC). Sources: RTL [`hw/rtl/tex/`](../../hw/rtl/tex/)
-and its hookup in [`VX_sfu_unit.sv`](../../hw/rtl/core/VX_sfu_unit.sv),
+and its descriptor mode (TEX_FMT at XLEN 32). Sources: RTL
+[`hw/rtl/tex/`](../../hw/rtl/tex/) and its hookup in [`VX_sfu_unit.sv`](../../hw/rtl/core/VX_sfu_unit.sv),
 [`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv) and
 [`VX_socket.sv`](../../hw/rtl/VX_socket.sv); SimX
 [`sim/simx/tex/`](../../sim/simx/tex/); software contract
@@ -40,7 +40,7 @@ Terms used below:
 
 - **Stage**: one of `VX_TEX_STAGE_COUNT` = 2 sets of texture state; a `vx_tex`
   names one in `funct2[0]`.
-- **Descriptor mode** (TEX_DESC): the request names a texture by the address of
+- **Descriptor mode** (TEX_FMT at XLEN 32): the request names a texture by the address of
   its in-memory descriptor instead of a stage.
 - **Tap**: one texel the filter reads; bilinear reads 4 per lane.
 - **Pass**: one trip of a request through the pipeline that reads one mip level.
@@ -65,8 +65,8 @@ Both are `custom1` (opcode 0x2B), R4-type, decoded to the SFU
 | `vx_tex` | 5 | `u`, Q9.23 | `v`, Q9.23 | lod operand (§2.2) | A8R8G8B8 texel; or two IEEE halves (wide format); or four 8-bit gather taps |
 | `vx_tex_cmp` | 1 | `u` S.23 in `[25:0]`, layer `[31:26]` | `v` S.23 in `[25:0]`, level `[29:26]`, `BILINEAR` `[30]`, `LANE_FILTER` `[31]` | f32 depth reference | filtered compare result (percentage-closer), f32 |
 
-`funct2[0]` is the stage. With TEX_DESC, `funct2[1]` (`VX_TEX_FUNCT2_DESC`) on a
-`vx_tex` selects descriptor mode: the texture is the one whose descriptor
+`funct2[0]` is the stage. With descriptor mode built, `funct2[1]`
+(`VX_TEX_FUNCT2_DESC`) on a `vx_tex` selects it: the texture is the one whose descriptor
 address the warp last wrote to `VX_CSR_TEX_DESC` (0x800). The core captures
 that address with the operands when the request issues, so a following `csrw`
 cannot change an issued sample. `vx_tex_cmp` ignores `funct2[1]`.
@@ -192,7 +192,7 @@ effect.
 
 At the input of [`VX_tex_core.sv`](../../hw/rtl/tex/VX_tex_core.sv):
 
-- **Descriptor lookup** (TEX_DESC,
+- **Descriptor lookup** (descriptor mode,
   [`VX_tex_desc.sv`](../../hw/rtl/tex/VX_tex_desc.sv)): a descriptor request
   compares its address against `VX_TEX_DESC_SLOTS` = 8 fully associative tags
   (1 cycle). A hit enters the next cycle with the slot's state, so descriptor
@@ -506,9 +506,8 @@ per register: a pass enters the filter when its taps are in, holds it
 | knob | default | meaning |
 |---|---|---|
 | `VX_CFG_EXT_TEX_ENABLE` | false | the unit (misa extension bit 6) |
-| `VX_CFG_EXT_TEX_FMT_ENABLE` | false | format extension, requires TEX (bit 19) |
+| `VX_CFG_EXT_TEX_FMT_ENABLE` | false | format extension, requires TEX (bit 19); at XLEN 32 also descriptor mode (bit 22) |
 | `VX_CFG_TEX_FMT_BPTC_ENABLE` | true | BC6H/BC7 decoders under TEX_FMT (bit 20) |
-| `VX_CFG_EXT_TEX_DESC_ENABLE` | false | descriptor mode, requires TEX_FMT and XLEN 32 (bit 22) |
 | `VX_CFG_NUM_TEX_CORES` | `max(1, ⌈NUM_CORES/8⌉)` | sampler pipelines per socket |
 | `VX_CFG_TEX_REQ_QUEUE_SIZE` | `max(8, 2·⌈NUM_THREADS/NUM_SFU_LANES⌉)` | ops in flight per core; compare reference slots |
 | `VX_CFG_TEX_MEM_QUEUE_SIZE` | `TEX_REQ_QUEUE_SIZE` | passes in flight per pipeline |

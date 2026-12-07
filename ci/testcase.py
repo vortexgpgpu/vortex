@@ -76,7 +76,6 @@ PARITY_DRIVERS = VALID_DRIVERS | {"foldsim"}
 # feature added to the DUT cannot be missing from the parity gate.
 ALLFEAT_CONFIGS = ("-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE "
                    "-DVX_CFG_TEX_FMT_BPTC_ENABLE "
-                   "-DVX_CFG_EXT_TEX_DESC_ENABLE "
                    "-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE "
                    "-DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE "
                    "-DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_RTU_ENABLE "

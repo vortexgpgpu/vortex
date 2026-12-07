@@ -278,7 +278,7 @@ VX_TEX_CMP_V_LANE_FILTER   = 31
 VX_TEX_ARG_GATHER_COMP = 12
 VX_TEX_ARG_GATHER      = 14
 
-# Descriptor-mode TEX (VX_CFG_EXT_TEX_DESC_ENABLE): a vx_tex with funct2 bit
+# Descriptor-mode TEX (TEX_FMT at XLEN=32): a vx_tex with funct2 bit
 # TEX_FUNCT2_DESC set samples the texture whose descriptor -- the resident
 # texture state gfx_sw_texstate_t, read as sw/common/gfx_tex_desc.h says -- sits
 # at the warp's VX_CSR_TEX_DESC address, instead of DCR stage funct2[0]. The
@@ -969,7 +969,7 @@ VX_CSR_FRAG_MASK    = 0xCE4  # this lane's sample coverage: bit k = sample k (bi
 # with funct2 bit VX_TEX_FUNCT2_DESC. A custom read/write CSR (0x800-0x8FF:
 # bits [11:10] = 10, user level): the 0xCxx block above is read-only, so a write
 # there would trap. 32 bits wide: descriptor mode exists only at XLEN=32, where
-# every device address fits (VX_CFG_EXT_TEX_DESC_ENABLE).
+# every device address fits (VX_CFG_EXT_TEX_FMT_ENABLE there).
 VX_CSR_TEX_DESC     = 0x800
 
 [dcr_mpm_class]

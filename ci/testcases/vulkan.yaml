@@ -677,7 +677,7 @@ tests:
 # (TEX_CUBE_BITE=1) must fail on a correct driver.
 - {id: ctl-tex-cube-lod-bite, via: make-run, drivers: [simx], dir: tests/vulkan/tex_cube, target: "run-{driver}",
    xlen: [32], expect_fail: true, env: {TEX_CUBE_BITE: 1}, touches: [tests/vulkan/tex_cube]}
-# Descriptor-mode TEX (VX_CFG_EXT_TEX_DESC_ENABLE): tests/vulkan/tex_desc's
+# Descriptor-mode TEX (part of TEX_FMT at XLEN 32): tests/vulkan/tex_desc's
 # bindless compute samples on the unit -- 1/2/4 handles per warp on the suite
 # device, 32 on the wide device, a 1-slot cache (every handle change refills
 # it), descriptors rewritten between submissions -- each run must also report
@@ -689,46 +689,50 @@ tests:
 # sampling the slot of the one before without a compare (=3); the warp's
 # VX_CSR_TEX_DESC written once instead of per trip (TEX_DESC_BAD_CSRW).
 - {id: tex_desc, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1}, touches: [sim/simx/tex/, sw/common/gfx_tex_desc.h, tests/vulkan/tex_desc]}
+   vars: {TEX_FMT: 1}, touches: [sim/simx/tex/, sw/common/gfx_tex_desc.h, tests/vulkan/tex_desc]}
 - {id: tex_desc-wide, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, WIDE: 1}, touches: [sim/simx/tex/, sw/common/gfx_tex_desc.h, tests/vulkan/tex_desc]}
+   vars: {TEX_FMT: 1, WIDE: 1}, touches: [sim/simx/tex/, sw/common/gfx_tex_desc.h, tests/vulkan/tex_desc]}
 - {id: tex_desc-slots1, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_SLOTS: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
+   vars: {TEX_FMT: 1, TEX_DESC_SLOTS: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
 - {id: tex_desc-wide-slots1, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_SLOTS: 1, WIDE: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
+   vars: {TEX_FMT: 1, TEX_DESC_SLOTS: 1, WIDE: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
 - {id: ctl_tex_desc_ref_shift, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: "-k"}, touches: [tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, OPTS: "-k"}, touches: [tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_tag4, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, TEX_DESC_BAD: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_no_inval, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 2, OPTS: rewrite4}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, TEX_DESC_BAD: 2, OPTS: rewrite4}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_stale_resolve, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 3}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, TEX_DESC_BAD: 3}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_csrw_once, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD_CSRW: 1}, touches: [tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, TEX_DESC_BAD_CSRW: 1}, touches: [tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_tag4_alias, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 1, OPTS: alias}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, TEX_DESC_BAD: 1, OPTS: alias}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_ref_shift_lvl, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: "lvl -k"}, touches: [tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, OPTS: "lvl -k"}, touches: [tests/vulkan/tex_desc], expect_fail: true}
 - {id: tex_desc-w48, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1, TEX_DESC: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
+   configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
+# The driver's fallback on the same device: VORTEXPIPE_NO_TEX_DESC (NO_TEX_DESC=1)
+# sends the bindless samples to the software sampler.
+- {id: tex_desc-nodesc, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, NO_TEX_DESC: 1}, touches: [tests/vulkan/tex_desc, tests/vulkan/common.mk]}
 # The same on the RTL (only SimX prints the descriptor counters, so there the
 # RTL controls show the unit took the samples): every case; the FPGA cut form
 # (TEX_XCUTS=43) on lvl, whose descriptor bases sit 16/32/48 bytes past a line
 # (the sub-line base rides the layer product); 48 warps; and the descriptor
 # cache's controls, each on the case built for it.
 - {id: tex_desc-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   tier: full, vars: {TEX_FMT: 1, TEX_DESC: 1}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
+   tier: full, vars: {TEX_FMT: 1}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
 - {id: tex_desc-x43-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   configs: "-DVX_CFG_TEX_XCUTS=43", vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: lvl}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc]}
+   configs: "-DVX_CFG_TEX_XCUTS=43", vars: {TEX_FMT: 1, OPTS: lvl}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc]}
 - {id: tex_desc-w48-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: h4}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
+   configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1, OPTS: h4}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
 - {id: ctl_tex_desc_tag4_alias-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 1, OPTS: alias}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, TEX_DESC_BAD: 1, OPTS: alias}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_no_inval-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 2, OPTS: rewrite4}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, TEX_DESC_BAD: 2, OPTS: rewrite4}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_stale_resolve-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_BAD: 3, OPTS: h32}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
+   vars: {TEX_FMT: 1, TEX_DESC_BAD: 3, OPTS: h32}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
 # Model parity of descriptor-mode TEX (the D stage, the fill, the slot select):
 # SimX and rtlsim retire the same instructions and agree on cycles. h4 and
 # rewrite4 on the suite device, and h32 on a 1-slot cache, where every handle
@@ -736,17 +740,17 @@ tests:
 # cycles in SimX only (VX_DBG_TEX_DESC_FILL_REPEAT=32; the RTL ignores it), on
 # the miss-heavy case, so its cycles must disagree.
 - {id: model_parity-tex-desc-h4, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: h4},
+   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, OPTS: h4},
    touches: [sim/simx/tex/, hw/rtl/tex/, tests/vulkan/tex_desc]}
 - {id: model_parity-tex-desc-rewrite4, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, TEX_DESC: 1, OPTS: rewrite4},
+   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, OPTS: rewrite4},
    touches: [sim/simx/tex/, hw/rtl/tex/, tests/vulkan/tex_desc]}
 - {id: model_parity-tex-desc-h32s1, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_SLOTS: 1, OPTS: h32},
+   check: model_parity, needs: [vulkan], vars: {TEX_FMT: 1, TEX_DESC_SLOTS: 1, OPTS: h32},
    touches: [sim/simx/tex/, hw/rtl/tex/, tests/vulkan/tex_desc]}
 - {id: ctl_model_parity-tex-desc-fill-repeat, via: make-run, dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
    check: model_parity, needs: [vulkan], expect_fail: true, configs: "-DVX_DBG_TEX_DESC_FILL_REPEAT=32",
-   vars: {TEX_FMT: 1, TEX_DESC: 1, TEX_DESC_SLOTS: 1, OPTS: h32}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
+   vars: {TEX_FMT: 1, TEX_DESC_SLOTS: 1, OPTS: h32}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
 
 # FF/SW-mix matrix — the full 3D pipeline (draw3d) with fixed-function units
 # selectively dropped to SIMT software. Combos that need SW-TEX or SW-RASTER

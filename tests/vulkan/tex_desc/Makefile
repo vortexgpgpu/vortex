@@ -10,8 +10,9 @@
 # sampler serves the same samples.
 #
 #   make run-simx                          -- all cases
-#   make run-simx TEX_FMT=1 TEX_DESC=1     -- on descriptor-mode TEX; the run
-#                                             must report descriptor lookups
+#   make run-simx TEX_FMT=1                -- on descriptor-mode TEX (XLEN 32); the
+#                                             run must report descriptor lookups
+#   NO_TEX_DESC=1                          -- the driver's software fallback
 #   OPTS="<case>"                          -- one case (h1 h2 h4 h32 nest array
 #                                             uni rewrite rewrite4 alias lvl)
 #   OPTS="-k"                              -- known-bad control: the reference
@@ -34,8 +35,9 @@ SHADERS := $(SRC_DIR)/tex_desc.comp
 
 LDLIBS += -lm
 
-ifeq ($(TEX_DESC),1)
-ifeq ($(TEX_FMT),1)
+# Descriptor mode comes with TEX_FMT at XLEN 32 (misa bit 32+22).
+ifeq ($(TEX_FMT)$(XLEN),132)
+ifeq ($(filter 1,$(NO_TEX) $(NO_TEX_DESC)),)
 EXPECT_TEX_DESC := 1
 endif
 endif

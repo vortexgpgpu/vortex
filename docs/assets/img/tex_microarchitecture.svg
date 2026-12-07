@@ -44,7 +44,7 @@
   <text x="46" y="258" class="ts">only {uuid, tag} travels</text>
   <text x="46" y="282" class="tt">full tag store = issue stall</text>
   <text x="46" y="300" class="tt">VX_CSR_TEX_DESC: per-warp</text>
-  <text x="46" y="316" class="tt">descriptor address (TEX_DESC)</text>
+  <text x="46" y="316" class="tt">descriptor address (desc mode)</text>
 
   <rect x="34" y="384" width="240" height="126" rx="6" class="core"/>
   <text x="46" y="409" class="tb">Retire at the core</text>
@@ -84,7 +84,7 @@
   <text x="520" y="176" class="num">③</text>
   <text x="544" y="175" class="tb">Select state · replay</text>
   <text x="520" y="198" class="ts">stage → its DCR bank (2 stages),</text>
-  <text x="520" y="216" class="ts">or a descriptor slot (TEX_DESC:</text>
+  <text x="520" y="216" class="ts">or a descriptor slot (desc mode:</text>
   <text x="520" y="234" class="ts">8 slots; a miss reads 7 × 16 B)</text>
   <text x="520" y="256" class="ts">per lane: filter, layer, 2 levels</text>
   <text x="520" y="278" class="ts">one pass per level read:</text>

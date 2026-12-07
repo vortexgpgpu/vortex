@@ -12,7 +12,7 @@ CXXFLAGS += -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(VORTEX_HOME)/sim/simx/tex
 SRCS := $(SRC_DIR)/main.cpp
 
 RTL_INCLUDE := -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/tex -I$(SRC_DIR)
-VL_FLAGS += -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_EXT_TEX_DESC_ENABLE
+VL_FLAGS += -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
 # the packages' parameters the stage alone does not read (and VX_dp_ram's INIT_*
 # outside synthesis under ASIC)
 PARAMS += -Wno-UNUSEDPARAM

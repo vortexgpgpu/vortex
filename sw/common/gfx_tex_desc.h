@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Descriptor-mode TEX (VX_CFG_EXT_TEX_DESC_ENABLE, VX_ISA_EXT_TEX_DESC): what
+// Descriptor-mode TEX (TEX_FMT at XLEN=32, VX_ISA_EXT_TEX_DESC): what
 // the unit reads from a texture's in-memory descriptor when a `vx_tex` names a
 // descriptor (VX_CSR_TEX_DESC) instead of a DCR stage.
 //
