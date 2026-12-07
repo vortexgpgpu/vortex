@@ -344,46 +344,25 @@ static_assert(kRtuHandles <= (1u << VX_RT_CB_HANDLE_BITS),
 // (SELECT, ALIGN, EXEC, the registered wake). A lone context walks at that pace;
 // four or more interleave and the front end retires a state every cycle.
 constexpr uint32_t kRtuStateTurnCycles = 4;
-// One context goes through the select-align-execute pipeline one state at a
-// time: a fetched line that unlocks no work still costs its context the wake,
-// the state that takes the response and the one that requests the next line
-// before that request goes out.
-constexpr uint32_t kRtuCtxTurnCycles = 3;
-constexpr uint32_t kRtuFetchTurnCycles = 1 + 2 * kRtuCtxTurnCycles;
 
-// FSM states one traversal step costs, counted off the scheduler's own state
-// list. An internal node runs REQ / RSP / DISPATCH / WAIT / PUSH / POP plus one
-// FEED per child streamed to the box PE; a triangle leaf runs REQ / RSP /
-// DISPATCH / POP plus a FEED and a WAIT per triangle; an instance descent runs
-// the record fetch, the transform and the object-space reciprocal.
-constexpr uint32_t kRtuStatesPerNode = 6;
-constexpr uint32_t kRtuStatesPerBox = 1; // CS_FEED, one child per state
-constexpr uint32_t kRtuStatesPerLeaf = 4;
-constexpr uint32_t kRtuStatesPerTri = 2; // CS_TRI_FEED + CS_TRI_WAIT
-constexpr uint32_t kRtuStatesPerInst = 6;
-constexpr uint32_t kRtuStatesPerRay = 3; // CS_SETUP, CS_HDR_REQ, CS_HDR_WAIT
-// A re-walk after a CONTINUE keeps its reciprocals and opens on the header
-// fetch, unless its context was reloaded from a spill record (CW-BVH only).
-constexpr uint32_t kRtuStatesPerRewalk = 2; // CS_HDR_REQ, CS_HDR_WAIT
+// Every FSM state a context runs is one pass through the front end, so a step
+// costs the front end exactly the states the scheduler's own state list takes
+// for it; the walker counts them (PerfStats::walk_passes) beside the pass that
+// takes each fetched line and the one that requests the next. A fresh CW-BVH
+// ray, or one reloaded from its spill record, opens on one reciprocal issue
+// per axis and the pass that takes the last result.
+constexpr uint32_t kRtuSetupPasses = 4;
 
-// Per-ray setup span waited before traversal: the reciprocal (1/dir) pipeline
-// depth. Charged once per ray so the per-ray setup latency is accounted for
-// alongside the box/tri PE cycles.
-//
-// The PE pipes are sized from the same config knobs as the RTL's
-// (the device's FMA and divide latencies): the FMA depth follows the ISA
-// FPU's VX_CFG_FMA_LATENCY, which is deeper with the D extension (12 on RV64
-// against 8 on RV32), so the box, tri and transform pipes all deepen with it.
-// SimX charges each FMA stage one cycle over the knob: the calibration that
-// matched RV32 rtlsim (it covers the stage hand-offs the cost model does not
-// charge on their own).
+// The PE pipes are sized from the same config knobs as the device's FMA and
+// divide latencies: the FMA depth follows the ISA FPU's VX_CFG_FMA_LATENCY,
+// which is deeper with the D extension (12 on RV64 against 8 on RV32), so the
+// box, tri and transform pipes all deepen with it.
 constexpr uint32_t kRtuFdivLat = VX_CFG_RTU_FDIV_LATENCY; // reciprocal pipe depth
 // the per-ray reciprocal: the DSP seed's 9 cycles (the seed read, then two
 // Newton-Raphson steps of four) or the divider's
 constexpr uint32_t kRtuSetupLatency = (VX_CFG_RTU_RECIP_DSP_SEED != 0) ? 9u : kRtuFdivLat;
-constexpr uint32_t kRtuLatencyFma = VX_CFG_FMA_LATENCY + 1; // FMA stage, as charged
+constexpr uint32_t kRtuLatencyFma = VX_CFG_FMA_LATENCY;
 // Per-instance transform latency: three dependent FMAs.
-// Charged per TLAS instance descent in the SimX cost model.
 constexpr uint32_t kRtuXformLatency = 3 * kRtuLatencyFma;
 
 // The fill engine launches a trace's lanes one at a time: an
@@ -431,6 +410,10 @@ static_assert((kRtuSpillRowBytes <= VX_CFG_MEM_BLOCK_SIZE && VX_CFG_MEM_BLOCK_SI
 static_assert((kRtuSpillParts & (kRtuSpillParts - 1)) == 0,
               "a spill row must split into a power-of-two number of parts");
 constexpr uint32_t kRtuSpillWalkCycles = 1 + (2 + kRtuSpillParts) * VX_RT_SPILL_ROWS;
+// A trace brought back with candidates parked reloads their walk state once its
+// rows are in: a cycle to ask for the record port and one to claim it, a read
+// and a capture for each of three rows, then a cycle per lane to load it.
+constexpr uint32_t kRtuRestoreCxCycles = 2 + 2 * 3 + VX_CFG_NUM_THREADS;
 // A freed slot is seen by the launch rule through a register, and the launch
 // it admits is taken the cycle after.
 constexpr uint32_t kRtuSlotReuseCycles = 2;
@@ -442,6 +425,24 @@ constexpr uint32_t kRtuSlotReuseCycles = 2;
 constexpr uint32_t kRtuContinueBeats = 2;
 constexpr uint32_t kRtuResumeAcceptCycles = kRtuContinueBeats + 1 + 7 * 3 + 5 + 3;
 constexpr uint32_t kRtuResumeIgnoreCycles = kRtuContinueBeats + 1;
+// The commit engine stages what a walk step decides into the hit windows, one
+// row per cycle behind a queue of the steps' results: a committed opaque hit
+// writes its 7 hit rows, a staged candidate its 7 attribute rows, its SBT index
+// and its key, and a candidate inside a BLAS its object ray as well. A trace's
+// record waits for the engine to go idle.
+constexpr uint32_t kRtuCommitHitRows = 7;
+constexpr uint32_t kRtuCommitCandRows = 7 + 2;
+constexpr uint32_t kRtuCommitObjRows = 6;
+// Once a round's walks are over and the commit engine is idle, the barrier
+// walker finalises it: the lanes that ended this round on a hit with a
+// closest-hit shader have their 7 hit rows copied to the callback rows (read,
+// capture, write), and those that missed with a miss shader have 3 attribute
+// rows zeroed. Its last write ends the job a cycle later. The walker runs the
+// job twice: the round reads as finalised only the cycle after the job ends,
+// and the walker, idle by then, takes it again.
+constexpr uint32_t kRtuFinChsCycles = 7 * 3;
+constexpr uint32_t kRtuFinMissCycles = 3;
+constexpr uint32_t kRtuFinRuns = 2;
 
 // TLAS instance record (64 B). Lives inline after the scene header for
 // "TLAS + inline BLAS" layout.
@@ -608,6 +609,10 @@ struct TraceEntry {
   // reaches zero, and each context releases itself the moment its own ray
   // retires rather than waiting for the slowest sibling.
   uint32_t  ctx_pending = 0;
+  // The lanes walking this round, and when the round's finalise walk is over.
+  uint64_t round_lanes = 0;
+  bool fin_started = false;
+  uint64_t fin_done_at = 0;
   // Coherency gather: 3-bit octant signature.
   uint8_t   coh_signature = 0;
   // The RTU tick at which the trace's resume walk has finished; until then a
@@ -627,6 +632,7 @@ struct TraceEntry {
   bool restore_has_wait = false;
   RtuReq restore_wait;
   uint64_t restore_fill_done = 0;
+  uint64_t restore_cx_done = 0; // ... then its candidates' walk state loading
   // Brought back and not yet served: not evictable until it is.
   bool pinned = false;
   // Its contexts were reloaded from the spill record without their
@@ -688,6 +694,16 @@ struct Context {
   // root, so the work of the newest step is the difference against these.
   uint64_t chg_box = 0, chg_tri = 0, chg_inst = 0, chg_restart = 0;
   uint64_t chg_nodes = 0, chg_leaves = 0;
+  uint64_t chg_passes = 0, chg_box_parks = 0;
+  // The ray has not fetched yet: its first step is the ray setup and the
+  // scene-header request, not a fetched line.
+  bool launch = false;
+  bool setup = false; // ... and it opens on the reciprocals
+  uint64_t chg_commit_rows = 0;
+  // The step's rows for the commit engine, and the passes it runs after
+  // queueing them.
+  uint32_t commit_rows = 0;
+  uint32_t commit_after = 0;
 };
 
 // ════════════════════════════════════════════════════════════════════
@@ -711,6 +727,15 @@ struct PerfStats {
   // entry is one the HW must re-descend for via trail-based restart, charged
   // in the cost model.
   uint64_t bvh_stack_restarts    = 0;
+  // Front-end passes the walk's steps take, past the one that takes each
+  // fetched line and short of the one that requests the next, and the box
+  // collections it parks on.
+  uint64_t walk_passes = 0;
+  uint64_t walk_box_parks = 0;
+  // Rows the walk queued for the commit engine, and its pass count when it
+  // last queued some (a position in one walk, not summed).
+  uint64_t walk_commit_rows = 0;
+  uint64_t walk_commit_at = 0;
   // Callback-pipeline counters.
   uint64_t ahs_callbacks       = 0;
   uint64_t chs_callbacks       = 0;
@@ -765,6 +790,9 @@ struct PerfStats {
     bvh_box_tests          += rhs.bvh_box_tests;
     bvh_stack_restarts     += rhs.bvh_stack_restarts;
     bvh_tri_tests          += rhs.bvh_tri_tests;
+    walk_passes += rhs.walk_passes;
+    walk_box_parks += rhs.walk_box_parks;
+    walk_commit_rows += rhs.walk_commit_rows;
     ahs_callbacks          += rhs.ahs_callbacks;
     chs_callbacks          += rhs.chs_callbacks;
     miss_callbacks         += rhs.miss_callbacks;

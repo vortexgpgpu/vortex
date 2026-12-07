@@ -173,6 +173,7 @@ public:
     last_signature_ = 0;
     fe_rr_ = 0;
     fe_slot_ = 0;
+    commit_last_ = 0;
     fill_busy_until_ = 0;
     fill_pick_ = -1;
     flush_seen_ = false;
@@ -1095,12 +1096,24 @@ public:
       if (te.restore_fill_done > now_ || mem_engine_.spill_pending(i) != 0) {
         continue;
       }
+      if (te.restore_cx_done == 0) {
+        bool cand = false;
+        for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+          const LaneState &l = te.lanes[t];
+          cand |= l.active && l.cb_pending && (l.cb_type == VX_RT_CB_TYPE_ANYHIT || l.cb_type == VX_RT_CB_TYPE_PROC);
+        }
+        te.restore_cx_done = cand ? now_ + kRtuRestoreCxCycles : now_;
+      }
+      if (te.restore_cx_done > now_) {
+        continue;
+      }
       te.restoring = false;
       te.spilled = false;
       te.pinned = true;
       te.reloaded = true;
       te.parked_at = now_; // it parks again from here
       te.restore_fill_done = 0;
+      te.restore_cx_done = 0;
       ++perf_stats_.restores;
       notify_unit(i, RtuRspKind::RESTORED);
       if (te.restore_has_wait) {
@@ -1119,6 +1132,7 @@ public:
     const bool setup = (VX_CFG_RTU_BVH_WIDTH != 0) && (!rewalk || te.reloaded);
     te.reloaded = false;
     uint32_t need = 0;
+    te.round_lanes = 0;
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       LaneState &l = te.lanes[t];
       if (!l.active || !l.walk_needed) {
@@ -1127,6 +1141,7 @@ public:
       l.walk_needed = false;
       bind_context(uint32_t(te.tslot) * VX_CFG_NUM_THREADS + t, idx, t, te.req.scene_root[t],
                    setup);
+      te.round_lanes |= uint64_t(1) << t;
       ++need;
     }
     if (need == 0) {
@@ -1149,14 +1164,12 @@ public:
     cx.lane  = lane;
     cx.base_line = scene_root & kRtuLineMask;
     cx.byte_off  = uint32_t(scene_root - cx.base_line);
-    // The ray opens on the reciprocal (1/dir) setup and the scene-header fetch,
-    // which cost front-end states like any other step, then drain the reciprocal
-    // pipeline before the first node can be tested. A re-walk that kept its
-    // reciprocals, and every flat ray, opens on the header fetch.
-    cx.state      = CtxState::PE;
-    cx.next_state = CtxState::PROBE;
-    cx.fsm_states = setup ? kRtuStatesPerRay : kRtuStatesPerRewalk;
-    cx.pe_lat = setup ? kRtuSetupLatency : 0;
+    // The ray opens on the reciprocal (1/dir) setup, then requests the scene
+    // header. A re-walk that kept its reciprocals, and every flat ray, opens on
+    // the header request.
+    cx.state = CtxState::PROBE;
+    cx.launch = true;
+    cx.setup = setup;
   }
 
   // One tick of the traversal engine: step every context whose line has landed,
@@ -1190,6 +1203,9 @@ public:
     WalkResult r = bvh4_walker_.walk_lane(s.req, cx.lane, sv, result, walk);
 #endif
 
+    uint32_t passes = uint32_t(walk.walk_passes - cx.chg_passes);
+    uint32_t parks = uint32_t(walk.walk_box_parks - cx.chg_box_parks);
+    uint32_t rows = uint32_t(walk.walk_commit_rows - cx.chg_commit_rows);
     uint32_t box     = uint32_t(walk.bvh_box_tests         - cx.chg_box);
     uint32_t tri     = uint32_t(walk.bvh_tri_tests         - cx.chg_tri);
     uint32_t inst    = uint32_t(walk.bvh_instance_descents - cx.chg_inst);
@@ -1202,6 +1218,11 @@ public:
     perf_stats_.bvh_stack_restarts    += restart;
     perf_stats_.bvh_nodes_fetched     += nodes;
     perf_stats_.bvh_leaves_fetched    += leaves;
+    perf_stats_.walk_passes += passes;
+    perf_stats_.walk_box_parks += parks;
+    cx.chg_passes = walk.walk_passes;
+    cx.chg_box_parks = walk.walk_box_parks;
+    cx.chg_commit_rows = walk.walk_commit_rows;
     cx.chg_box     = walk.bvh_box_tests;
     cx.chg_tri     = walk.bvh_tri_tests;
     cx.chg_inst    = walk.bvh_instance_descents;
@@ -1209,32 +1230,42 @@ public:
     cx.chg_nodes   = walk.bvh_nodes_fetched;
     cx.chg_leaves  = walk.bvh_leaves_fetched;
 
-    // What this step costs the shared front end: one FSM state per node, leaf,
-    // triangle, child box and instance descent that the newly-arrived line
-    // unlocked — and the front end retires those one at a time, for the whole RTU.
-    cx.fsm_states = nodes * kRtuStatesPerNode + box * kRtuStatesPerBox + leaves * kRtuStatesPerLeaf + tri * kRtuStatesPerTri + inst * kRtuStatesPerInst;
-    // Behind the last test fed, the PE pipeline drains while the context is
-    // PARKED — box and tri results both carry their context id, so waiting for
-    // one costs the shared front end nothing. A trail restart's re-descent is
-    // already in the node and box counts above.
-    uint32_t lat = 0;
-    if (box) lat = std::max(lat, BoxPe::pipe_depth());
-    if (tri) lat = std::max(lat, TriPe::pipe_depth());
-    lat += kRtuXformLatency * inst;
-#if VX_CFG_RTU_BVH_WIDTH != 0
-    // A CW-BVH descent then waits out the object direction's reciprocal before
-    // its BLAS root's boxes can be tested; the flat walker tests no boxes.
-    lat += kRtuSetupLatency * inst;
-#endif
-    if (cx.fsm_states == 0) {
-      lat = std::max(lat, kRtuFetchTurnCycles);
+    // What this step costs the shared front end: the pass that takes the line,
+    // the walk's own passes, and the pass that requests the next line. A ray's
+    // first step takes no line: it is the reciprocal setup, if any, and the
+    // header request.
+    uint32_t recips = inst;
+    if (cx.launch) {
+      cx.launch = false;
+      passes = cx.setup ? kRtuSetupPasses : 0;
+      recips = cx.setup ? 1 : 0;
+    } else {
+      ++passes;
     }
-    cx.pe_lat = lat;
+    if (r.stalled) {
+      ++passes;
+    }
+    cx.fsm_states = passes;
+    cx.commit_rows = rows;
+    cx.commit_after = rows ? uint32_t(walk.walk_passes - walk.walk_commit_at) + (r.stalled ? 1 : 0) : 0;
+    // While it waits on a PE the context is parked: its result carries the
+    // context id, so the wait costs the shared front end nothing. A park
+    // stretches the turn from the pass that feeds the PE to the pass its result
+    // wakes by the PE's depth less one cycle; a box collection wakes its
+    // context a cycle later, off a register. The parks add up behind the
+    // step's passes.
+    uint32_t lat = parks * BoxPe::pipe_depth() + tri * (TriPe::pipe_depth() - 1) + inst * (kRtuXformLatency - 1);
+#if VX_CFG_RTU_BVH_WIDTH == 0
+    recips = 0; // the flat walk tests no boxes: no object reciprocal
+#endif
+    lat += recips * (kRtuSetupLatency - 1);
+    // a drain of n moves the context on n - 1 cycles after its last pass's turn
+    cx.pe_lat = lat ? lat + 1 : 0;
     DT(3, "rtu-probe: trace=" << cx.trace << ", lane=" << cx.lane << ", nodes=" << nodes
                               << ", box=" << box << ", leaves=" << leaves << ", tri=" << tri << ", inst=" << inst
                               << ", states=" << cx.fsm_states << ", lat=" << lat
                               << ", stalled=" << r.stalled);
-    perf_stats_.walker_cycles_total += cx.fsm_states * kRtuStateTurnCycles + lat;
+    perf_stats_.walker_cycles_total += cx.fsm_states * kRtuStateTurnCycles + cx.pe_lat;
 
     if (r.stalled) {
       cx.req_addr   = sv.miss_line;
@@ -1247,6 +1278,18 @@ public:
       cx.next_state = CtxState::DONE;
     }
     cx.state = (cx.fsm_states || lat) ? CtxState::PE : cx.next_state;
+    if (cx.state != CtxState::PE)
+      end_step(cx);
+  }
+
+  // A step is over: the rows it decided went to the commit engine at the pass
+  // that decided them, the step's last passes before its end.
+  void end_step(Context &cx) {
+    if (cx.commit_rows != 0) {
+      const uint64_t queued = now_ - std::min<uint64_t>(now_, uint64_t(cx.commit_after) * kRtuStateTurnCycles);
+      commit_last_ = std::max(commit_last_, queued) + cx.commit_rows;
+      cx.commit_rows = 0;
+    }
     if (cx.state == CtxState::DONE) retire_context(cx);
   }
 
@@ -1319,7 +1362,7 @@ public:
       if (cx.pe_lat > 0) --cx.pe_lat;
       if (cx.pe_lat == 0) {
         cx.state = cx.next_state;
-        if (cx.state == CtxState::DONE) retire_context(cx);
+        end_step(cx);
       }
     }
     if (busy) ++perf_stats_.walker_busy_ticks;
@@ -1334,7 +1377,26 @@ public:
     --bound_contexts_;
   }
 
-  // A trace whose every ray has retired has its next record ready.
+  // The finalise walk of a round: the lanes that walked it to a closest-hit or
+  // miss shader stage its rows.
+  static uint32_t finalise_cycles(const TraceEntry &s) {
+    bool chs = false, miss = false;
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      const LaneState &l = s.lanes[t];
+      if (((s.round_lanes >> t) & 1) == 0 || !l.active || !l.cb_pending) {
+        continue;
+      }
+      chs |= (l.cb_type == VX_RT_CB_TYPE_CHS);
+      miss |= (l.cb_type == VX_RT_CB_TYPE_MISS);
+    }
+    if (!chs && !miss) {
+      return 0;
+    }
+    return kRtuFinRuns * ((chs ? kRtuFinChsCycles : 0) + (miss ? kRtuFinMissCycles : 0) + 1);
+  }
+
+  // A trace whose every ray has retired has its next record ready once the
+  // commit engine has staged every row and the round is finalised.
   void complete_traces() {
     for (uint32_t i = 0; i < traces_.size(); ++i) {
       TraceEntry &s = traces_.at(i);
@@ -1344,6 +1406,17 @@ public:
       if (s.ctx_pending != 0) {
         continue;
       }
+      if (commit_last_ > now_) {
+        continue; // the commit engine still stages its rows
+      }
+      if (!s.fin_started) {
+        s.fin_started = true;
+        s.fin_done_at = now_ + finalise_cycles(s);
+      }
+      if (s.fin_done_at > now_) {
+        continue;
+      }
+      s.fin_started = false;
       decide_record(i);
     }
   }
@@ -1420,6 +1493,7 @@ private:
   uint32_t rr_req_ = 0;          // request-channel rotation
   uint32_t fe_slot_ = 0;         // slot the front end selects from
   uint32_t fe_rr_ = 0;           // front-end lane rotation
+  uint64_t commit_last_ = 0;     // the commit engine's last queued row
   uint64_t fill_busy_until_ = 0; // the fill engine streams one trace at a time
   int32_t fill_pick_ = -1;       // the registered entry pick
   bool flush_seen_ = false;
