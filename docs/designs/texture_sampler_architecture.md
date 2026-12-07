@@ -371,8 +371,7 @@ The single-level datapath run twice per mip-linear sample is a decision of
 - **Problem:** `a·(256 − f) + b·f` takes two products. A lane's filter has 16
   lerps (8 in U, 4 in V, 4 between levels): 128 products at W = 4.
 - **Mechanism:** ⑦a computes `a·256 + (b − a)·f`, one product; on FPGA the
-  difference, product and sum fit one DSP48E2 (pre-adder, M and P registers)
-  (`VX_CFG_TEX_LERP_PREADD` = 1).
+  difference, product and sum fit one DSP48E2 (pre-adder, M and P registers).
 - **Gain:** 64 products instead of 128 at W = 4 (one DSP48E2 each on FPGA);
   bit-identical results.
 - **Cost:** none in cycles (3-cycle lerp either way).
@@ -515,7 +514,6 @@ per register: a pass enters the filter when its taps are in, holds it
 | `VX_CFG_TEX_MEM_QUEUE_SIZE` | `TEX_REQ_QUEUE_SIZE` | passes in flight per pipeline |
 | `VX_CFG_TEX_TRI_PAIRS` | `TEX_MEM_QUEUE_SIZE` | mip-linear pairs in flight |
 | `VX_CFG_TEX_FILTER_LANES` | 4 | lanes filtered per cycle |
-| `VX_CFG_TEX_LERP_PREADD` | 1 | lerp as `a·256 + (b−a)·f`, one product (one DSP48E2) |
 | `VX_CFG_TEX_LOFF_GROUP` | 4 | lanes per canonical layer-offset multiplier |
 | `VX_CFG_TEX_DEC_STAGES` | 7 | decoder registers (TEX_FMT) |
 | `VX_CFG_TEX_WIDE_STAGES` | 10 | wide-filter registers, 5..10 (TEX_FMT) |

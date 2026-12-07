@@ -347,7 +347,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TEX_MEM_QUEUE_SIZE` | `$VX_CFG_TEX_REQ_QUEUE_SIZE` | Texture unit: memory scheduler queue depth, the texture-cache requests each unit keeps outstanding; defaults to TEX_REQ_QUEUE_SIZE. |
 | `VX_CFG_TEX_FILTER_LANES` | `4` | The sampler's width: lanes it filters per cycle (a pass takes NUM_THREADS / FILTER_LANES cycles). 4 (one quad) while the tcache has one or two banks; 8 suits four banks. |
 | `VX_CFG_TEX_TRI_PAIRS` | `$VX_CFG_TEX_MEM_QUEUE_SIZE` | Mip-linear pairs in flight: each holds its first pass's filtered lanes in the sampler's hold RAM until the second pass arrives. |
-| `VX_CFG_TEX_LERP_PREADD` | `1` | The 8-bit lerp in pre-adder form, a + (b - a) * f: one product (one DSP48E2); 0 the two-product form. |
 | `VX_CFG_TEX_LOFF_GROUP` | `4` | Lanes sharing one canonical layer-offset product in VX_tex_addr (1 = per lane; 4 = a quad, whose lanes differing in layer or level take extra address cycles). |
 | `VX_CFG_TEX_DEC_STAGES` | `7` | TEX format extension, per target: the registers of the texel decoder at the tcache response (VX_tex_decode, 1..; the block decoders take the cuts among them) and of the shared wide filter (VX_tex_wide, 5..10). SimX's timing model reads the same values. The defaults close the ASAP7 1 GHz gate (every path at most 32 Beacon levels); at 3 / 7 the BC6H / BC7 decoders and the wide filter's steps were 44-61 levels deep. |
 | `VX_CFG_TEX_WIDE_STAGES` | `10` | Register stages of the shared wide filter (VX_tex_wide, 5..10). |

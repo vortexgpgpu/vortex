@@ -74,8 +74,7 @@
 
 // The sampler's width (VX_CFG_TEX_FILTER_LANES, at most the request's lanes)
 // and the mip-linear pairs in flight (VX_CFG_TEX_TRI_PAIRS); VX_tex_addr's
-// lanes per canonical layer-offset product (VX_CFG_TEX_LOFF_GROUP). The 8-bit
-// lerp reads VX_CFG_TEX_LERP_PREADD itself.
+// lanes per canonical layer-offset product (VX_CFG_TEX_LOFF_GROUP).
 `define TEX_FILTER_LANES    `VX_CFG_TEX_FILTER_LANES
 `define TEX_TRI_PAIRS       `VX_CFG_TEX_TRI_PAIRS
 `define TEX_LOFF_GROUP      `VX_CFG_TEX_LOFF_GROUP
