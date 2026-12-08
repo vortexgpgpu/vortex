@@ -50,7 +50,6 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam TAG_W = `CLOG2(MAX_OUTSTANDING);
     localparam SEQ_W = `CLOG2(MAX_OUTSTANDING + 1);
     localparam CTXS  = `VX_CFG_DXA_CONTEXTS;
-    localparam ROW_MERGE = `VX_CFG_DXA_ROW_MERGE;
     // the outstanding-request queue and its tags need a power of two of at least 2
     `STATIC_ASSERT (`IS_POW2(MAX_OUTSTANDING) && (MAX_OUTSTANDING >= 2), ("invalid parameter"))
 
@@ -113,15 +112,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [SEQ_W-1:0]            sw_outstanding;
     wire                        sw_ctx;
     wire [CTXS-1:0]             ctx_last;
-    wire [CTXS-1:0]             ctx_last_pair;
 
     // smem_wr → gmem_req (release)
     wire                        sw_release_en;
     wire [TAG_W-1:0]            sw_release_tag;
     wire                        sw_release_ctx;
-    wire                        sw_release2_en;
-    wire [TAG_W-1:0]            sw_release2_tag;
-    wire                        sw_release2_ctx;
 
     // smem_wr → setup (completion)
     wire                        transfer_done;
@@ -218,8 +213,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .GMEM_TAG_WIDTH  (GMEM_TAG_WIDTH),
         .CL_OFF_BITS     (GMEM_OFF_BITS),
         .SMEM_ADDR_W     (DXA_SMEM_ADDR_W),
-        .CTXS            (CTXS),
-        .RELEASE2        (ROW_MERGE)
+        .CTXS            (CTXS)
     ) gmem_req (
         .clk                (clk),
         .reset              (reset),
@@ -256,13 +250,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .sw_outstanding     (sw_outstanding),
         .sw_ctx             (sw_ctx),
         .ctx_last           (ctx_last),
-        .ctx_last_pair      (ctx_last_pair),
         .release_en         (sw_release_en),
         .release_tag        (sw_release_tag),
         .release_ctx        (sw_release_ctx),
-        .release2_en        (sw_release2_en),
-        .release2_tag       (sw_release2_tag),
-        .release2_ctx       (sw_release2_ctx),
         .gmem_req_fire      (gmem_req_fire),
         .stall_no_slot      (stall_no_slot)
     );
@@ -279,8 +269,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .SMEM_WORD_SIZE  (SMEM_BYTES),
         .SMEM_ADDR_WIDTH (SMEM_ADDR_WIDTH),
         .GMEM_DATAW      (GMEM_DATAW),
-        .CTXS            (CTXS),
-        .ROW_MERGE       (ROW_MERGE)
+        .CTXS            (CTXS)
     ) smem_wr (
         .clk                   (clk),
         .reset                 (reset),
@@ -308,14 +297,10 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .sw_outstanding        (sw_outstanding),
         .sw_ctx                (sw_ctx),
         .ctx_last              (ctx_last),
-        .ctx_last_pair         (ctx_last_pair),
         .ctx_meta              (ctx_meta),
         .release_en            (sw_release_en),
         .release_tag           (sw_release_tag),
         .release_ctx           (sw_release_ctx),
-        .release2_en           (sw_release2_en),
-        .release2_tag          (sw_release2_tag),
-        .release2_ctx          (sw_release2_ctx),
         .smem_bus_if           (smem_bus_if),
         .transfer_done         (transfer_done),
         .done_ctx              (done_ctx),

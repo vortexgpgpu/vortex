@@ -1064,28 +1064,6 @@ tests:
   args: -m 128 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2
   shape: {threads: 32, warps: 8}
-# The same with the row merge (VX_CFG_DXA_ROW_MERGE): the swizzled stage
-# rows' line halves are held and written in pairs, and a half without its
-# partner is flushed before the copy's last line.
-- id: model_parity-wgmma-async-stream-fedp2k-rowmerge
-  check: model_parity
-  via: blackbox
-  xlen: [64]
-  app: sgemm_tcu_wg_async
-  args: -m 128 -n 64 -k 256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_ROW_MERGE=1
-  shape: {threads: 32, warps: 8}
-# Both: the hold takes priority over the second line register, and a held
-# line that is its context's last is flushed ahead of the other context's
-# drain.
-- id: model_parity-wgmma-async-stream-fedp2k-ctx2-rowmerge
-  check: model_parity
-  via: blackbox
-  xlen: [64]
-  app: sgemm_tcu_wg_async
-  args: -m 128 -n 64 -k 256
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2 -DVX_CFG_DXA_ROW_MERGE=1
-  shape: {threads: 32, warps: 8}
 # Async WGMMA with the 128-byte swizzle and the streaming tile buffers on the
 # 32-bit core the perf baselines measure: two CTAs of one warpgroup share the
 # turn gate, and each stage arrives through the DXA ring.

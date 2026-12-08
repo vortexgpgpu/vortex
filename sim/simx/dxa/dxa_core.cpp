@@ -62,11 +62,6 @@ static_assert(kXferCtxs == 1 || kXferCtxs == 2, "DXA_CONTEXTS is 1 or 2");
 
 } // namespace
 
-#if VX_CFG_DXA_ROW_MERGE
-static_assert(DxaCore::LMEM_ROW_SIZE == 2 * kLmemWordSize && kGmemLineSize == kLmemWordSize,
-              "the row merge pairs the two line-sized halves of an LMEM row");
-#endif
-
 // ════════════════════════════════════════════════════════════════════
 // DxaCore::Impl
 // ════════════════════════════════════════════════════════════════════
@@ -164,9 +159,6 @@ public:
     // smem_wr multicast replay state.
     uint32_t                mc_cta_idx = 0;      // 0..cta_indices.size()
     uint32_t                km_elem_idx = 0;     // 0..km_num_elems (K-major scatter)
-
-    // row merge: the slot of the line in the row-half hold
-    uint32_t                hold_slot = UINT32_MAX;
   };
 
   // ── Constructor ──────────────────────────────────────────────────────
@@ -196,7 +188,6 @@ public:
       w.ag_idx = 0;
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
-      w.hold_slot = UINT32_MAX;
     }
   }
 
@@ -454,13 +445,6 @@ private:
     }
   }
 
-  // A half line is a whole unicast line landing on one aligned half of an
-  // LMEM row (row merge).
-  bool half_line(const Xfer& x, const LineWork& lw) const {
-    return !lw.scatter && !x.is_multicast && lw.valid_length == kLmemWordSize
-        && ((lw.smem_word_addr + lw.smem_byte_offset) & (kLmemWordSize - 1)) == 0;
-  }
-
   // ── Pull from per-core dxa_req_in[] into queue_ (round-robin) ────────
   void drain_req_in() {
     auto& chs = simobject_->dxa_req_in;
@@ -705,7 +689,7 @@ private:
     uint32_t oob_slot = UINT32_MAX;
     for (uint32_t i = 0; i < w.inflight.size(); ++i) {
       const auto& s = w.inflight[i];
-      if (s.rsp_arrived && i != w.drain_slot && i != w.hold_slot) {
+      if (s.rsp_arrived && i != w.drain_slot) {
         (s.deferred ? defer_busy : pend_busy) = true;
       }
       if (s.oob_pending && oob_slot == UINT32_MAX) {
@@ -727,15 +711,8 @@ private:
 
     auto& s = w.inflight[slot];
     bool defer = (kXferCtxs == 1) && s.work.last && (w.issued_order.size() > 1);
-    bool hold = false;
     if (defer ? defer_busy : pend_busy) {
-      // with pend taken, a half line that does not complete its transfer
-      // goes to the row-half hold
-      hold = VX_CFG_DXA_ROW_MERGE && !defer && (w.hold_slot == UINT32_MAX)
-          && this->half_line(w.xfer.at(s.work.ctx), s.work) && !this->line_last(w, s.work);
-      if (hold) {
-        w.hold_slot = slot;
-      } else if (kXferCtxs > 1 && !defer_busy) {
+      if (kXferCtxs > 1 && !defer_busy) {
         defer = true;
       } else {
         return;
@@ -749,7 +726,7 @@ private:
     s.rsp_arrived = true;
     s.deferred    = defer;
     s.capture_cycle = cycle_;
-    s.ready_cycle = cycle_ + (hold ? 1 : kSmemWrLatency);
+    s.ready_cycle = cycle_ + kSmemWrLatency;
   }
 
   // ── gmem_req: issue MemReqs with available inflight slots ────────────
@@ -831,12 +808,6 @@ private:
       if (w.state == WState::IDLE || w.issued_order.empty()) {
         return;
       }
-#if VX_CFG_DXA_ROW_MERGE
-      // a held line that is its context's last is written ahead of the drain
-      if (this->row_merge_flush(w)) {
-        return;
-      }
-#endif
     } else if (w.issued_order.empty()) {
       // Nothing in flight — if all addr_gen done, transfer is finished.
       if (w.ag_idx == w.work_list.size()) this->finish_xfer(w, 0);
@@ -854,7 +825,7 @@ private:
     if (slot == UINT32_MAX) {
       for (uint32_t i = 0; i < w.inflight.size(); ++i) {
         const auto& candidate = w.inflight[i];
-        if (candidate.allocated && candidate.rsp_arrived && i != w.hold_slot
+        if (candidate.allocated && candidate.rsp_arrived
          && (kXferCtxs > 1 || !candidate.work.last)
          && cycle_ >= candidate.ready_cycle) {
           // with two line registers ready, the older one drains first
@@ -868,21 +839,14 @@ private:
         }
       }
 
-      if (slot == UINT32_MAX && w.issued_order.size() == 1 && w.issued_order.front() != w.hold_slot) {
+      if (slot == UINT32_MAX && w.issued_order.size() == 1) {
         uint32_t last_slot = w.issued_order.front();
         const auto& candidate = w.inflight[last_slot];
         if (candidate.allocated && candidate.rsp_arrived && cycle_ >= candidate.ready_cycle)
           slot = last_slot;
       }
 
-      if (slot == UINT32_MAX) {
-#if VX_CFG_DXA_ROW_MERGE
-        if (kXferCtxs == 1) {
-          this->row_merge_flush(w);
-        }
-#endif
-        return;
-      }
+      if (slot == UINT32_MAX) return;
       w.drain_slot = slot;
     }
 
@@ -906,12 +870,6 @@ private:
       if (simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full())
         return;
     }
-
-#if VX_CFG_DXA_ROW_MERGE
-    if (this->row_merge_pair(w, socket_local_cid)) {
-      return;
-    }
-#endif
 
     constexpr uint64_t kRowMask = ~uint64_t(DxaCore::LMEM_ROW_SIZE - 1);
     uint64_t beat_row = UINT64_MAX;
@@ -1138,156 +1096,6 @@ private:
 #endif
   }
 
-#if VX_CFG_DXA_ROW_MERGE
-  // ── Row merge: pair the two line-sized halves of an LMEM row ─────────
-  // With pend taken, a half line that does not complete its transfer is
-  // captured into the row-half hold instead of waiting; the drained line of
-  // the row's other half is then written beside it in one row beat. The
-  // held line keeps its slot until written, so it counts as outstanding:
-  // no other line completes its transfer while it is held. With no line to
-  // drain, the hold is written alone once only it and the transfer's last
-  // line are left (one context: the last line waits in the deferred
-  // register; two contexts: the held line is its context's last).
-  static uint64_t line_dest(const LineWork& lw) {
-    return lw.smem_word_addr + lw.smem_byte_offset;
-  }
-
-  void line_bytes(const InflightSlot& s, uint8_t* out) const {
-    for (uint32_t b = 0; b < kLmemWordSize; ++b) {
-      out[b] = s.rsp_data ? (*s.rsp_data)[s.work.cl_byte_offset + b]
-                          : uint8_t((s.work.cfill >> ((b & 3) * 8)) & 0xff);
-    }
-  }
-
-  bool lmem_ports_free(uint32_t cid) const {
-    for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
-      if (simobject_->lmem_req_out.at(cid * DxaCore::LMEM_PORTS_PER_CORE + p).full())
-        return false;
-    }
-    return true;
-  }
-
-  // The drained line is the held line's row partner: one full-row beat.
-  bool row_merge_pair(Worker& w, uint32_t cid) {
-    if (w.hold_slot == UINT32_MAX) {
-      return false;
-    }
-    auto& h = w.inflight[w.hold_slot];
-    const uint32_t slot = w.drain_slot;
-    auto& s = w.inflight[slot];
-    const LineWork& lw = s.work;
-    const LineWork& hw = h.work;
-    auto& x = w.xfer.at(lw.ctx);
-    if (cycle_ < h.ready_cycle || lw.ctx != hw.ctx || !this->half_line(x, lw)
-     || (line_dest(lw) ^ line_dest(hw)) != kLmemWordSize) {
-      return false;
-    }
-    std::array<uint8_t, 2 * kLmemWordSize> bytes{};
-    this->line_bytes(h, bytes.data() + (line_dest(hw) & kLmemWordSize));
-    this->line_bytes(s, bytes.data() + (line_dest(lw) & kLmemWordSize));
-    // the beat completes the transfer when its two lines are all that is left
-    const bool notify = (kXferCtxs == 1) ? lw.last : (x.issue_done && x.outstanding == 2);
-    this->write_row(cid, x, line_dest(hw) & ~uint64_t(2 * kLmemWordSize - 1), bytes, 3, notify);
-    x.writes_emitted += 2;
-    const uint32_t hold_slot = w.hold_slot;
-    w.hold_slot = UINT32_MAX;
-    this->release_slot(w, hold_slot);
-    this->release_slot(w, slot);
-    return true;
-  }
-
-  // Write the held line alone once only it and its transfer's last line
-  // remain: with one context when no line drains and the last line waits
-  // deferred, with two when the held line is its context's last (ahead of
-  // the drain). Returns whether the hold takes this cycle's beat.
-  bool row_merge_flush(Worker& w) {
-    if (w.hold_slot == UINT32_MAX) {
-      return false;
-    }
-    auto& h = w.inflight[w.hold_slot];
-    auto& x = w.xfer.at(h.work.ctx);
-    bool flush = false;
-    bool notify = false;
-    if (kXferCtxs == 1) {
-      for (const auto& o : w.inflight) {
-        flush |= o.allocated && o.rsp_arrived && o.deferred;
-      }
-    } else {
-      flush = notify = x.issue_done && (x.outstanding == 1);
-    }
-    const uint32_t cid = x.req.core->id() % kCoresPerSocket;
-    if (!flush || cycle_ < h.ready_cycle) {
-      return false;
-    }
-    if (!this->lmem_ports_free(cid)) {
-      return true;
-    }
-    std::array<uint8_t, 2 * kLmemWordSize> bytes{};
-    const uint32_t half = (line_dest(h.work) & kLmemWordSize) ? 1 : 0;
-    this->line_bytes(h, bytes.data() + half * kLmemWordSize);
-    this->write_row(cid, x, line_dest(h.work) & ~uint64_t(2 * kLmemWordSize - 1), bytes,
-                    uint64_t(1) << half, notify);
-    ++x.writes_emitted;
-    const uint32_t hold_slot = w.hold_slot;
-    w.hold_slot = UINT32_MAX;
-    this->release_slot(w, hold_slot);
-    return true;
-  }
-
-  // One LMEM row beat: line-sized halves `row_ben` of the row at `row`, the
-  // row-major swizzle applied across the whole row.
-  void write_row(uint32_t cid, const Xfer& x, uint64_t row,
-                 const std::array<uint8_t, 2 * kLmemWordSize>& bytes,
-                 uint64_t row_ben, bool notify) {
-    std::array<std::shared_ptr<mem_block_t>, 2> blk{};
-    std::array<uint64_t, 2> ben{};
-#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-    const uint32_t swz = desc_swizzle(x.desc.meta);
-#endif
-    for (uint32_t src = 0; src < 2 * kLmemWordSize; ++src) {
-      if (!((row_ben >> (src / kLmemWordSize)) & 1)) {
-        continue;
-      }
-      uint64_t d = row + src;
-#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
-      if (swz != 0) {
-        d = vortex::tensor::smem_swizzle(d, swz);
-      }
-#endif
-      const uint32_t h = uint32_t((d / kLmemWordSize) & 1);
-      const uint32_t off = uint32_t(d & (kLmemWordSize - 1));
-      if (!blk[h]) {
-        blk[h] = make_mem_block();
-      }
-      ben[h] |= uint64_t(1) << off;
-      (*blk[h])[off] = bytes[src];
-    }
-    const uint32_t last_h = ben[1] ? 1 : 0;
-    for (uint32_t h = 0; h < 2; ++h) {
-      if (!ben[h]) {
-        continue;
-      }
-      MemReq req;
-      req.addr = row + uint64_t(h) * kLmemWordSize;
-      req.op = MemOp::ST;
-      req.tag = x.req.core->id();
-      req.hart_id = x.req.core->id();
-      req.uuid = x.req.uuid;
-      req.byteen = ben[h];
-      req.data = blk[h];
-      if (notify && h == last_h) {
-        req.flags.dxa_notify_done = 1;
-        req.flags.dxa_notify_bar_id = x.req.bar_id;
-      }
-      simobject_->lmem_req_out.at(cid * 2 + h).send(req);
-    }
-    if (notify) {
-      simobject_->bar_release_out.at(cid).send(x.req.bar_id, DxaCore::LMEM_WRITE_DELAY);
-    }
-    ++perf_stats_.lmem_writes;
-  }
-#endif
-
   // The context's transfer is complete: its last write is done.
   void finish_xfer(Worker& w, uint32_t c) {
     auto& x = w.xfer[c];
@@ -1297,7 +1105,6 @@ private:
     DT(3, simobject_->name() << "[" << w.worker_id << "." << c << "] complete: core="
        << x.req.core->id() << ", bar=" << x.req.bar_id
        << ", writes=" << x.writes_emitted << ", latency=" << latency);
-    assert(w.hold_slot == UINT32_MAX || w.inflight[w.hold_slot].work.ctx != c);
     x.active = false;
     x.cta_indices.clear();
     x.writes_emitted = 0;
