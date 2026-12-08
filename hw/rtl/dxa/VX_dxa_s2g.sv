@@ -29,7 +29,8 @@
 //
 // Columns past the tensor's dim 0 are clipped: room_r counts the tile row's
 // bytes still inside the tensor (col_limit at the row's start), so a line
-// keeps at most room_r bytes.
+// keeps at most room_r bytes; it goes negative after the line that reaches
+// the tensor's edge, and the row's later lines keep none.
 
 `include "VX_define.vh"
 
@@ -107,7 +108,9 @@ module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     } s2g_line_t;
 
     // ── accept ──────────────────────────────────────────────────────────
-    reg  [31:0] room_r;                 // the tile row's bytes left inside the tensor
+    // the tile row's bytes left inside the tensor; negative (the top bit) past
+    // its edge: a row spans less than 2^32 bytes, so 33 bits do not wrap
+    reg  [32:0] room_r;
     reg  [`CLOG2(ROWS+1)-1:0] rows_r;   // rows read or held
 
     // A row's last line ends at the row's end: the line reaches its own end
@@ -127,13 +130,14 @@ module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // at the register); room_r < valid_length when the high part is zero
     // and the low part borrows
     localparam LO_BITS = OFF_BITS + 1;
+    wire                room_out     = room_r[32];
     wire [LO_BITS:0]    room_lo_diff = {1'b0, room_r[LO_BITS-1:0]} - {1'b0, ag_valid_length};
     wire                room_borrow  = room_lo_diff[LO_BITS];
-    wire [31-LO_BITS:0] room_hi      = room_r[31:LO_BITS];
-    wire [31-LO_BITS:0] room_hi_dec  = room_hi - (32-LO_BITS)'(1);
+    wire [32-LO_BITS:0] room_hi      = room_r[32:LO_BITS];
+    wire [32-LO_BITS:0] room_hi_dec  = room_hi - (33-LO_BITS)'(1);
     wire room_short = ~(|room_hi) && room_borrow;
-    wire [31:0] room_less = {(room_borrow ? room_hi_dec : room_hi), room_lo_diff[LO_BITS-1:0]};
-    wire [OFF_BITS:0] ag_len = ag_oob ? '0
+    wire [32:0] room_less = {(room_borrow ? room_hi_dec : room_hi), room_lo_diff[LO_BITS-1:0]};
+    wire [OFF_BITS:0] ag_len = (ag_oob || room_out) ? '0
                              : (room_short ? room_r[OFF_BITS:0] : ag_valid_length);
 
     wire lq_full, lq_empty;
@@ -237,9 +241,9 @@ module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         end else begin
             // a tile row starts with col_limit bytes inside the tensor
             if (start || (ag_fire && ag_row_cl_last)) begin
-                room_r <= col_limit_bytes;
+                room_r <= {1'b0, col_limit_bytes};
             end else if (ag_fire) begin
-                room_r <= room_short ? 32'd0 : room_less;
+                room_r <= room_less;
             end
             rows_r <= rows_r + `CLOG2(ROWS+1)'(rd_fire) - `CLOG2(ROWS+1)'(row_pop);
         end
@@ -259,7 +263,7 @@ module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
     `RUNTIME_ASSERT(~ag_valid || (ag_row_cl_last == (pos_end >= row_len_bytes)),
         ("%t: *** DXA tensor store: a tile row's last line differs from its byte count", $time))
-    `RUNTIME_ASSERT(~ag_valid || (room_r == ((pos_r < col_limit_bytes) ? (col_limit_bytes - pos_r) : 32'd0)),
+    `RUNTIME_ASSERT(~ag_valid || ((room_out ? 32'd0 : room_r[31:0]) == ((pos_r < col_limit_bytes) ? (col_limit_bytes - pos_r) : 32'd0)),
         ("%t: *** DXA tensor store: the row's room differs from its byte count", $time))
 `else
     `UNUSED_VAR (row_len_bytes)
