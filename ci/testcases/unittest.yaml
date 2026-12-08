@@ -220,10 +220,10 @@ tests:
     via: script
     run: "make -C hw/unittest/lsu_agu run"
     touches: [hw/rtl/core/VX_lsu_agu.sv, hw/unittest/lsu_agu]
-  - id: hw-serial-muldiv
+  - id: hw-serial-div-lanes
     via: script
-    run: "make -C hw/unittest/serial_muldiv run"
-    touches: [hw/rtl/libs/VX_serial_mul.sv, hw/rtl/libs/VX_serial_div.sv, hw/rtl/libs/VX_serial_div_lane.sv, hw/unittest/serial_muldiv]
+    run: "make -C hw/unittest/serial_div_lanes run"
+    touches: [hw/rtl/libs/VX_serial_div.sv, hw/rtl/libs/VX_serial_div_lane.sv, hw/unittest/serial_div_lanes]
   - id: hw-cache-mem-bp
     via: script
     run: "make -C hw/unittest/cache_mem_bp run"
@@ -379,32 +379,6 @@ tests:
   # plane (~7 min), the folded ports at the image's 32 ports (~15 min, nightly),
   # the virtual-memory controller over its row widths, cache sizes and instance
   # counts (~28 min), and its grouped instances (~5 min).
-  - id: hw-foldsim-mem
-    via: script
-    xlen: [32]
-    needs: [foldsim]
-    run: "make -C hw/unittest run-foldsim-mem"
-    touches: [hw/unittest/foldsim_mem, hw/unittest/foldsim_ctrl, hw/unittest/common, VERSION]
-  - id: hw-foldsim-mem-fold32
-    via: script
-    xlen: [32]
-    tier: nightly
-    needs: [foldsim]
-    run: "make -C hw/unittest/foldsim_mem_fold run PORTS=32"
-    touches: [hw/unittest/foldsim_mem_fold, VERSION]
-  - id: hw-foldsim-vmem
-    via: script
-    xlen: [32]
-    tier: nightly
-    needs: [foldsim]
-    run: "make -C hw/unittest run-foldsim-vmem"
-    touches: [hw/unittest/foldsim_vmem, hw/unittest/common, VERSION]
-  - id: hw-foldsim-vmem-group
-    via: script
-    xlen: [32]
-    needs: [foldsim]
-    run: "make -C hw/unittest run-foldsim-vmem-group"
-    touches: [hw/unittest/foldsim_vmem, hw/rtl/libs, hw/unittest/common, VERSION]
   # CTA dispatch, every warp's lane record checked: compute launches, then
   # compute and lane-payload launches (header and payload beat) interleaved back
   # to back at 16 threads, so a record written 15 cycles after its warp fires

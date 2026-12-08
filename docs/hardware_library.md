@@ -958,27 +958,6 @@ Parameterized arithmetic units supporting various area/performance trade-offs.
 
 ---
 
-### VX_serial_mul
-
-**File:** `VX_serial_mul.sv`  
-**Purpose:** Iterative shift-and-add multiplier (ZipCPU algorithm).
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `A_WIDTH` | - | Operand A width |
-| `B_WIDTH` | - | Operand B width |
-| `R_WIDTH` | - | Result width |
-| `SIGNED` | 0 | Signed multiplication |
-| `LANES` | 1 | Number of parallel lanes |
-
-**Features:**
-- Iterative implementation -- minimal area, multi-cycle latency
-- Multi-lane support for throughput scaling
-- Signed and unsigned modes
-- Useful when DSP blocks are unavailable or area-constrained
-
----
-
 ### VX_mul_multipass
 
 **File:** `VX_mul_multipass.sv`  
@@ -2020,22 +1999,21 @@ Infrastructure for runtime debug observation and serial trace extraction.
 | 57 | VX_scope_switch | Debug | Small | 0 cycles |
 | 58 | VX_scope_tap | Debug | Large | Multi-cycle |
 | 59 | VX_serial_div | Arithmetic | Small | Multi-cycle |
-| 60 | VX_serial_mul | Arithmetic | Small | Multi-cycle |
-| 61 | VX_shift_register | Buffer | Varies | N cycles |
-| 62 | VX_skid_buffer | Buffer | Small | 0-1 cycles |
-| 63 | VX_sp_ram | Memory | Varies | 0-1 cycles |
-| 64 | VX_stream_arb | Interconnect | Medium | 0-1 cycles |
-| 65 | VX_stream_buffer | Buffer | Small | 0-1 cycles |
-| 66 | VX_stream_dispatch | Stream Util | Medium | 0-1 cycles |
-| 67 | VX_stream_fork | Stream Util | Small | 0 cycles |
-| 68 | VX_stream_join | Stream Util | Small | 0 cycles |
-| 69 | VX_stream_omega | Interconnect | Large | O(log N) |
-| 70 | VX_stream_pack | Stream Util | Medium | 0-1 cycles |
-| 71 | VX_stream_switch | Interconnect | Medium | 0-1 cycles |
-| 72 | VX_stream_unpack | Stream Util | Medium | Multi-cycle |
-| 73 | VX_stream_xbar | Interconnect | Large | 0-1 cycles |
-| 74 | VX_stream_xpoint | Interconnect | Medium | 0-1 cycles |
-| 75 | VX_ticket_lock | Allocator | Small | 0-1 cycles |
-| 76 | VX_toggle_buffer | Buffer | Small | 1 cycle |
-| 77 | VX_transpose | Bit Manip | Zero | 0 cycles |
-| 78 | VX_wallace_mul | Arithmetic | Large | O(log N) |
+| 60 | VX_shift_register | Buffer | Varies | N cycles |
+| 61 | VX_skid_buffer | Buffer | Small | 0-1 cycles |
+| 62 | VX_sp_ram | Memory | Varies | 0-1 cycles |
+| 63 | VX_stream_arb | Interconnect | Medium | 0-1 cycles |
+| 64 | VX_stream_buffer | Buffer | Small | 0-1 cycles |
+| 65 | VX_stream_dispatch | Stream Util | Medium | 0-1 cycles |
+| 66 | VX_stream_fork | Stream Util | Small | 0 cycles |
+| 67 | VX_stream_join | Stream Util | Small | 0 cycles |
+| 68 | VX_stream_omega | Interconnect | Large | O(log N) |
+| 69 | VX_stream_pack | Stream Util | Medium | 0-1 cycles |
+| 70 | VX_stream_switch | Interconnect | Medium | 0-1 cycles |
+| 71 | VX_stream_unpack | Stream Util | Medium | Multi-cycle |
+| 72 | VX_stream_xbar | Interconnect | Large | 0-1 cycles |
+| 73 | VX_stream_xpoint | Interconnect | Medium | 0-1 cycles |
+| 74 | VX_ticket_lock | Allocator | Small | 0-1 cycles |
+| 75 | VX_toggle_buffer | Buffer | Small | 1 cycle |
+| 76 | VX_transpose | Bit Manip | Zero | 0 cycles |
+| 77 | VX_wallace_mul | Arithmetic | Large | O(log N) |

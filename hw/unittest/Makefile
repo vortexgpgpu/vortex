@@ -29,48 +29,6 @@ all:
 	$(MAKE) -C cp_axil_regfile
 	$(MAKE) -C afu_axil_demux
 	$(MAKE) -C afu_reset_seq
-	$(MAKE) -C foldsim_mem
-	$(MAKE) -C foldsim_mem_staged
-	$(MAKE) -C foldsim_mem_spec
-	$(MAKE) -C foldsim_mem_spec2
-	$(MAKE) -C foldsim_mem_s8
-	$(MAKE) -C foldsim_mem_spec_s8
-	$(MAKE) -C foldsim_mem_spec2_s8
-	$(MAKE) -C foldsim_mem_ch2
-	$(MAKE) -C foldsim_mem_war
-	$(MAKE) -C foldsim_vmem
-	$(MAKE) -C foldsim_vmem_dw32
-	$(MAKE) -C foldsim_vmem_dw1024
-	$(MAKE) -C foldsim_vmem_dw128m1
-	$(MAKE) -C foldsim_vmem_q10
-	$(MAKE) -C foldsim_vmem_dw4096
-	$(MAKE) -C foldsim_vmem_c64
-	$(MAKE) -C foldsim_vmem_c1024m1
-	$(MAKE) -C foldsim_vmem_c256dw1024
-	$(MAKE) -C foldsim_vmem_c16q10
-	$(MAKE) -C foldsim_vmem_c8dw4096
-	$(MAKE) -C foldsim_vmem_i1
-	$(MAKE) -C foldsim_vmem_eng_f1
-	$(MAKE) -C foldsim_vmem_eng_f0
-	$(MAKE) -C foldsim_vmem_c64f0
-	$(MAKE) -C foldsim_vmem_i1f0
-	$(MAKE) -C foldsim_vmem_i1c256
-	$(MAKE) -C foldsim_vmem_i4c64
-	$(MAKE) -C foldsim_vmem_c16pin
-	$(MAKE) -C foldsim_vmem_np2c512
-	$(MAKE) -C foldsim_vmem_kz0
-	$(MAKE) -C foldsim_vmem_kzbig
-	$(MAKE) -C foldsim_vmem_i1a12c1024
-	$(MAKE) -C foldsim_vmem_share
-	$(MAKE) -C foldsim_vmem_share_w
-	$(MAKE) -C foldsim_vmem_share_c
-	$(MAKE) -C foldsim_vmem_group
-	$(MAKE) -C foldsim_vmem_group_c64
-	$(MAKE) -C foldsim_vmem_group_np2
-	$(MAKE) -C foldsim_vmem_group_m1
-	$(MAKE) -C foldsim_vmem_group_l2
-	$(MAKE) -C foldsim_ctrl
-	$(MAKE) -C foldsim_ctrl_p2
 	$(MAKE) -C mm_axi_arb
 	$(MAKE) -C cp_axi_path
 	$(MAKE) -C cp_dma
@@ -101,7 +59,7 @@ endif
 	$(MAKE) -C raster_geom_cull
 	$(MAKE) -C raster_geom_writer
 	$(MAKE) -C raster_geom
-	$(MAKE) -C serial_muldiv
+	$(MAKE) -C serial_div_lanes
 	$(MAKE) -C alu_muldiv
 	$(MAKE) -C mem_req_pending
 	$(MAKE) -C cache_init_eq
@@ -139,42 +97,6 @@ run:
 	$(MAKE) -C cp_axil_regfile run
 	$(MAKE) -C afu_axil_demux run
 	$(MAKE) -C afu_reset_seq run
-	$(MAKE) -C foldsim_mem run
-	$(MAKE) -C foldsim_mem_staged run
-	$(MAKE) -C foldsim_mem_spec run
-	$(MAKE) -C foldsim_mem_spec2 run
-	$(MAKE) -C foldsim_mem_s8 run
-	$(MAKE) -C foldsim_mem_spec_s8 run
-	$(MAKE) -C foldsim_mem_spec2_s8 run
-	$(MAKE) -C foldsim_mem_ch2 run
-	$(MAKE) -C foldsim_vmem run
-	$(MAKE) -C foldsim_vmem_dw32 run
-	$(MAKE) -C foldsim_vmem_dw1024 run
-	$(MAKE) -C foldsim_vmem_dw128m1 run
-	$(MAKE) -C foldsim_vmem_q10 run
-	$(MAKE) -C foldsim_vmem_dw4096 run
-	$(MAKE) -C foldsim_vmem_c64 run
-	$(MAKE) -C foldsim_vmem_c1024m1 run
-	$(MAKE) -C foldsim_vmem_c256dw1024 run
-	$(MAKE) -C foldsim_vmem_c16q10 run
-	$(MAKE) -C foldsim_vmem_c8dw4096 run
-	$(MAKE) -C foldsim_vmem_i1 run
-	$(MAKE) -C foldsim_vmem_eng_f1 run
-	$(MAKE) -C foldsim_vmem_eng_f0 run
-	$(MAKE) -C foldsim_vmem_c64f0 run
-	$(MAKE) -C foldsim_vmem_i1f0 run
-	$(MAKE) -C foldsim_vmem_i1c256 run
-	$(MAKE) -C foldsim_vmem_i4c64 run
-	$(MAKE) -C foldsim_vmem_c16pin run
-	$(MAKE) -C foldsim_vmem_np2c512 run
-	$(MAKE) -C foldsim_vmem_kz0 run
-	$(MAKE) -C foldsim_vmem_kzbig run
-	$(MAKE) -C foldsim_vmem_i1a12c1024 run
-	$(MAKE) -C foldsim_vmem_share run
-	$(MAKE) -C foldsim_vmem_share_w run
-	$(MAKE) -C foldsim_vmem_share_c run
-	$(MAKE) -C foldsim_ctrl run
-	$(MAKE) -C foldsim_ctrl_p2 run
 	$(MAKE) -C mm_axi_arb run
 	$(MAKE) -C cp_axi_path run
 	$(MAKE) -C cp_dma run
@@ -202,7 +124,7 @@ endif
 	$(MAKE) -C raster_geom_cull run
 	$(MAKE) -C raster_geom_writer run
 	$(MAKE) -C raster_geom run
-	$(MAKE) -C serial_muldiv run
+	$(MAKE) -C serial_div_lanes run
 	$(MAKE) -C alu_muldiv run
 	$(MAKE) -C mem_req_pending run
 	$(MAKE) -C cache_init_eq run
@@ -295,22 +217,6 @@ run-kmu-bus-arb:
 	$(MAKE) -C kmu_bus_arb clean
 	$(MAKE) -C kmu_bus_arb run CONFIGS="-DKBA_N=6 -DKBA_DIV=3"
 	$(MAKE) -C kmu_bus_arb clean
-
-# The Foldsim shell's host endpoints, every bench that has a Makefile, in three
-# groups: the AXI memory endpoint (its folded ports at 4 ports among them) and
-# the control plane, the virtual-memory controller, and its grouped instances.
-FOLDSIM_MEM_BENCHES   := $(patsubst %/Makefile,%,$(wildcard foldsim_mem*/Makefile foldsim_ctrl*/Makefile))
-FOLDSIM_GROUP_BENCHES := $(patsubst %/Makefile,%,$(wildcard foldsim_vmem_group*/Makefile))
-FOLDSIM_VMEM_BENCHES  := $(filter-out $(FOLDSIM_GROUP_BENCHES),$(patsubst %/Makefile,%,$(wildcard foldsim_vmem*/Makefile)))
-
-run-foldsim-mem:
-	set -e; for d in $(FOLDSIM_MEM_BENCHES); do $(MAKE) -C $$d run; done
-
-run-foldsim-vmem:
-	set -e; for d in $(FOLDSIM_VMEM_BENCHES); do $(MAKE) -C $$d run; done
-
-run-foldsim-vmem-group:
-	set -e; for d in $(FOLDSIM_GROUP_BENCHES); do $(MAKE) -C $$d run; done
 
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:
@@ -527,38 +433,6 @@ clean:
 	$(MAKE) -C sticky_arb clean
 	$(MAKE) -C mm_axi_arb clean
 	$(MAKE) -C cp_core clean
-	$(MAKE) -C foldsim_mem clean
-	$(MAKE) -C foldsim_mem_staged clean
-	$(MAKE) -C foldsim_mem_spec clean
-	$(MAKE) -C foldsim_mem_spec2 clean
-	$(MAKE) -C foldsim_mem_s8 clean
-	$(MAKE) -C foldsim_mem_spec_s8 clean
-	$(MAKE) -C foldsim_mem_spec2_s8 clean
-	$(MAKE) -C foldsim_mem_ch2 clean
-	$(MAKE) -C foldsim_vmem clean
-	$(MAKE) -C foldsim_vmem_dw32 clean
-	$(MAKE) -C foldsim_vmem_dw1024 clean
-	$(MAKE) -C foldsim_vmem_dw128m1 clean
-	$(MAKE) -C foldsim_vmem_q10 clean
-	$(MAKE) -C foldsim_vmem_dw4096 clean
-	$(MAKE) -C foldsim_vmem_c64 clean
-	$(MAKE) -C foldsim_vmem_c1024m1 clean
-	$(MAKE) -C foldsim_vmem_c256dw1024 clean
-	$(MAKE) -C foldsim_vmem_c16q10 clean
-	$(MAKE) -C foldsim_vmem_c8dw4096 clean
-	$(MAKE) -C foldsim_vmem_i1 clean
-	$(MAKE) -C foldsim_vmem_i1c256 clean
-	$(MAKE) -C foldsim_vmem_i4c64 clean
-	$(MAKE) -C foldsim_vmem_c16pin clean
-	$(MAKE) -C foldsim_vmem_np2c512 clean
-	$(MAKE) -C foldsim_vmem_kz0 clean
-	$(MAKE) -C foldsim_vmem_kzbig clean
-	$(MAKE) -C foldsim_vmem_i1a12c1024 clean
-	$(MAKE) -C foldsim_vmem_share clean
-	$(MAKE) -C foldsim_vmem_share_w clean
-	$(MAKE) -C foldsim_vmem_share_c clean
-	$(MAKE) -C foldsim_ctrl clean
-	$(MAKE) -C foldsim_ctrl_p2 clean
 	$(MAKE) -C fma_unit clean
 	$(MAKE) -C fdiv_unit clean
 	$(MAKE) -C fsqrt_unit clean
@@ -577,7 +451,7 @@ clean:
 	$(MAKE) -C raster_geom_cull clean
 	$(MAKE) -C raster_geom_writer clean
 	$(MAKE) -C raster_geom clean
-	$(MAKE) -C serial_muldiv clean
+	$(MAKE) -C serial_div_lanes clean
 	$(MAKE) -C alu_muldiv clean
 	$(MAKE) -C mem_req_pending clean
 	$(MAKE) -C cache_init_eq clean

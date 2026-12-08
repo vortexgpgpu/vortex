@@ -11,15 +11,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Functional test for VX_serial_mul and VX_serial_div as VX_alu_muldiv uses
-// them: the multiplier on 65-bit operands extended the way MUL, MULH, MULHSU
-// and MULHU extend rs1/rs2 (the 128 low product bits and the sign), the
-// 64-bit and 32-bit dividers against the RISC-V DIV/DIVU/REM/REMU definitions,
+// Functional test for VX_serial_div as VX_alu_muldiv builds it, two lanes at
+// once: the 64-bit and 32-bit dividers against the RISC-V DIV/DIVU/REM/REMU
+// definitions,
 // including division by zero, the signed overflow and operands whose bit 31
 // differs from their sign bit. Random and edge operands; one operation at a
 // time through strobe/busy, both lanes at once; the step count is reported.
 
-#include "VVX_serial_muldiv_top.h"
+#include "VVX_serial_div_lanes_top.h"
 #include "vl_simulator.h"
 
 #include <cstdint>
@@ -54,7 +53,7 @@ int main(int argc, char **argv) {
     n = std::strtoull(argv[1], nullptr, 0);
   }
 
-  vl_simulator<VVX_serial_muldiv_top> sim;
+  vl_simulator<VVX_serial_div_lanes_top> sim;
   std::mt19937_64 rng(0x5E41A1u);
   const uint64_t edges[] = {0, 1, 2, 3, 0x7fffffffull, 0x80000000ull, 0xffffffffull, 0x100000000ull,
                             0x7fffffffffffffffull, 0x8000000000000000ull, ~0ull, ~1ull,
@@ -72,57 +71,14 @@ int main(int argc, char **argv) {
     }
   };
 
-  sim->mul_strobe = 0;
   sim->div_strobe = 0;
   sim->div_signed = 0;
   sim->div32_strobe = 0;
   sim->div32_signed = 0;
   uint64_t ticks = sim.reset(0);
 
-  size_t errors = 0, muls = 0, divs = 0, mul_steps = 0, div_steps = 0, div32_steps = 0;
+  size_t errors = 0, divs = 0, div_steps = 0, div32_steps = 0;
   for (size_t i = 0; i < n; ++i) {
-    // ---- multiply: 0 MUL/MULH (signed x signed), 1 MULHSU, 2 MULHU
-    {
-      int kind = int(rng() % 3);
-      uint64_t a[2], b[2];
-      s128 ax[2], bx[2];
-      for (int l = 0; l < 2; ++l) {
-        a[l] = operand(i + l);
-        b[l] = operand(i + 2 + l);
-        ax[l] = (kind == 2) ? s128(a[l]) : s128(int64_t(a[l]));
-        bx[l] = (kind != 0) ? s128(b[l]) : s128(int64_t(b[l]));
-        set_bits(sim->mul_a, 65 * l, 65, u128(ax[l]));
-        set_bits(sim->mul_b, 65 * l, 65, u128(bx[l]));
-      }
-      sim->mul_strobe = 1;
-      ticks = sim.step(ticks, 2);
-      sim->mul_strobe = 0;
-      size_t steps = 0;
-      while (sim->mul_busy) {
-        ticks = sim.step(ticks, 2);
-        ++steps;
-        if (steps > 200) {
-          break;
-        }
-      }
-      mul_steps = steps;
-      for (int l = 0; l < 2; ++l) {
-        u128 p = u128(ax[l]) * u128(bx[l]); // the product mod 2^128
-        bool neg = (ax[l] < 0) != (bx[l] < 0) && ax[l] != 0 && bx[l] != 0;
-        u128 got = get_bits(sim->mul_r, 130 * l, 128);
-        int sign = int(get_bits(sim->mul_r, 130 * l + 129, 1));
-        if (got != p || sign != int(neg)) {
-          if (errors < 16) {
-            printf("MISMATCH mul kind=%d lane=%d a=%016llx b=%016llx: got %016llx%016llx s%d exp %016llx%016llx s%d\n",
-                   kind, l, (unsigned long long)a[l], (unsigned long long)b[l],
-                   (unsigned long long)(got >> 64), (unsigned long long)got, sign,
-                   (unsigned long long)(p >> 64), (unsigned long long)p, int(neg));
-          }
-          ++errors;
-        }
-      }
-      ++muls;
-    }
     // ---- divide
     {
       bool sgn = rng() & 1;
@@ -241,8 +197,8 @@ int main(int argc, char **argv) {
       }
     }
   }
-  printf("checked=%zu muls, %zu divs, %zu div32s (x2 lanes); mul busy %zu cycles, div busy %zu cycles, div32 busy %zu cycles; errors=%zu\n",
-         muls, divs, divs, mul_steps, div_steps, div32_steps, errors);
+  printf("checked=%zu divs, %zu div32s (x2 lanes); div busy %zu cycles, div32 busy %zu cycles; errors=%zu\n",
+         divs, divs, div_steps, div32_steps, errors);
   printf("%s\n", errors ? "FAILED" : "PASSED");
   return errors ? 1 : 0;
 }

@@ -1,7 +1,7 @@
 ROOT_DIR := $(realpath ../../..)
 include $(ROOT_DIR)/config.mk
 
-PROJECT := serial_muldiv
+PROJECT := serial_div_lanes
 
 RTL_DIR := $(VORTEX_HOME)/hw/rtl
 
@@ -15,7 +15,7 @@ RTL_PKGS :=
 
 RTL_INCLUDE := -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(SRC_DIR)
 
-TOP := VX_serial_muldiv_top
+TOP := VX_serial_div_lanes_top
 
 CONFIGS += -DSIMULATION
 
