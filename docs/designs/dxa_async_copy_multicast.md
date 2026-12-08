@@ -150,6 +150,14 @@ queue out to `NUM_DXA_UNITS` workers.
    `+(r−q)·smem_stride` (r = the bit index, so a sparse mask writes the CTA
    it signals) — **serial**, `popcount(mask)` beats/word — and the last write
    per receiver sets `attr = {notify, bar_addr + ((r−q)<<NB_BITS)}`.
+   With `VX_CFG_DXA_MCAST_XSM=1` the receivers are cores instead: rank `r`
+   is the socket core `issuer core + r − q`, written at the issuer's LMEM
+   offset with the issuer's barrier id. The socket's DXA already owns one
+   LMEM DMA port per core, routed by the core id in the write's tag, and each
+   core's `VX_dxa_completion` snoops its own LMEM, so the replay only names a
+   different core per receiver; a beat writes one core. The cluster must be
+   spread one CTA per core over `K` consecutive cores of one socket, so
+   every CTA is in slot 0 of its core.
 9. **LMEM + completion.** Writes go to the LMEM's DMA row-write port; the
    TCU reads on the row-read port. `VX_dxa_completion` snoops
    the bank fire, reads the attr, and releases barriers via `txbar_bus_if`;
@@ -263,10 +271,14 @@ row-major `swizzle` mode,
    ([`VX_types.toml:282-291`](../../VX_types.toml#L282)) — allocated but
    wired nowhere; placeholders for L2 prefetch promotion. `SWIZZLE` is wired
    for the 128-byte mode only (`VX_CFG_TCU_SWIZZLE_ENABLE`).
-6. **Cross-issuer multicast** (`dxa_multicast_from(rank)`) and the
-   Hopper-style cross-core DSMEM path, plus a
-   zero-arg `dxa_multicast` overload now feasible against the
-   `get_cluster_size()` CSR.
+6. **Cluster-scope cross-SM multicast** (receivers in other sockets),
+   through the L2 crossbar: an L2 response delivered to several sockets
+   (fork) or a socket-to-socket push turned around in the crossbar. Both
+   edit the L2 / cluster memory interconnect (a shared unit, V-ISO-6), and
+   the receiver needs the LMEM row, barrier and completion flag, which the
+   response tag does not carry. Socket scope (`VX_CFG_DXA_MCAST_XSM`) and
+   any-rank issue (absolute `cta_mask`) are built. The Hopper-style DSMEM
+   path is not.
 
 **Superseded directions** (recorded to avoid revival): the original
 5-stage `setup→addr_gen→gmem_req→rsp_buf→smem_wr` worker with separate

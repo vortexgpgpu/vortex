@@ -791,33 +791,40 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam MC_STEPS  = MC_NW_BITS + MC_W;
     localparam MC_STEP_W = `CLOG2(MC_STEPS+1);
     wire [SMEM_ADDR_WIDTH-1:0] beat_offset_next;
-    reg [MC_W-1:0][SMEM_ADDR_WIDTH-1:0] off_tab_r;
-    reg [SMEM_ADDR_WIDTH-1:0]           off_acc_r;
-    reg [MC_STEP_W-1:0]                 off_step_r;
-    reg                                 off_done_r;
-    always @(posedge clk) begin
-        if (reset || transfer_start) begin
-            off_acc_r  <= '0;
-            off_step_r <= '0;
-            off_done_r <= 1'b0;
-        end else if (!off_done_r) begin
-            off_step_r <= off_step_r + 1'b1;
-            off_done_r <= (off_step_r == MC_STEP_W'(MC_STEPS - 1));
-            if (off_step_r < MC_STEP_W'(MC_NW_BITS)) begin
-                if (((mc_rank_nw >> off_step_r) & MC_NW_BITS'(1)) != '0) begin
-                    off_acc_r <= off_acc_r - (stride_words << off_step_r);
+    if (`VX_CFG_DXA_MCAST_XSM) begin : g_mc_off_none
+        // receivers are cores, at the issuer's offset
+        assign mc_ready         = 1'b1;
+        assign beat_offset_next = '0;
+        `UNUSED_VAR (stride_words)
+    end else begin : g_mc_off_tab
+        reg [MC_W-1:0][SMEM_ADDR_WIDTH-1:0] off_tab_r;
+        reg [SMEM_ADDR_WIDTH-1:0]           off_acc_r;
+        reg [MC_STEP_W-1:0]                 off_step_r;
+        reg                                 off_done_r;
+        always @(posedge clk) begin
+            if (reset || transfer_start) begin
+                off_acc_r  <= '0;
+                off_step_r <= '0;
+                off_done_r <= 1'b0;
+            end else if (!off_done_r) begin
+                off_step_r <= off_step_r + 1'b1;
+                off_done_r <= (off_step_r == MC_STEP_W'(MC_STEPS - 1));
+                if (off_step_r < MC_STEP_W'(MC_NW_BITS)) begin
+                    if (((mc_rank_nw >> off_step_r) & MC_NW_BITS'(1)) != '0) begin
+                        off_acc_r <= off_acc_r - (stride_words << off_step_r);
+                    end
+                end else begin
+                    off_tab_r[MC_W_BITS'(off_step_r - MC_STEP_W'(MC_NW_BITS))] <= off_acc_r;
+                    off_acc_r <= off_acc_r + stride_words;
                 end
-            end else begin
-                off_tab_r[MC_W_BITS'(off_step_r - MC_STEP_W'(MC_NW_BITS))] <= off_acc_r;
-                off_acc_r <= off_acc_r + stride_words;
             end
         end
-    end
-    assign mc_ready         = off_done_r;
-    assign beat_offset_next = off_tab_r[MC_W_BITS'(replay_idx_next)];
-    if (MC_NW_BITS > MC_W_BITS) begin : g_idx_hi_unused
-        // the mask names ranks below 32 only
-        `UNUSED_VAR (replay_idx_next[MC_NW_BITS-1:MC_W_BITS])
+        assign mc_ready         = off_done_r;
+        assign beat_offset_next = off_tab_r[MC_W_BITS'(replay_idx_next)];
+        if (MC_NW_BITS > MC_W_BITS) begin : g_idx_hi_unused
+            // the mask names ranks below 32 only
+            `UNUSED_VAR (replay_idx_next[MC_NW_BITS-1:MC_W_BITS])
+        end
     end
 
     always @(posedge clk) begin
@@ -855,10 +862,34 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         `UNUSED_VAR (per_lane_stride_bytes[15:DXA_SMEM_ADDR_W])
     end
 
+    // Multicast receiver r: with XSM the socket core (issuer core + r - q) at
+    // the issuer's LMEM offset and barrier, else the CTA slot (issuer slot +
+    // r - q) of the issuer's core.
+    wire [SMEM_ADDR_WIDTH-1:0] mc_word_addr;
+    wire [BAR_ADDR_W-1:0]      mc_bar_addr;
+    wire [NC_WIDTH-1:0]        tag_core_id;
+    if (`VX_CFG_DXA_MCAST_XSM) begin : g_mc_xsm
+        assign mc_word_addr = base_word_addr;
+        assign mc_bar_addr  = wr_bar_addr;
+        assign tag_core_id  = is_multicast
+            ? NC_WIDTH'(wr_core_id + NC_WIDTH'(replay_next_idx) - NC_WIDTH'(mc_rank_nw))
+            : wr_core_id;
+        `UNUSED_VAR (replay_addr)
+        // a cluster spans the cores of one socket: the low rank bits
+        `UNUSED_VAR (replay_next_idx)
+        `UNUSED_VAR (mc_rank_nw)
+    end else begin : g_mc_slot
+        assign mc_word_addr = replay_addr;
+        // the slot field is the top of the barrier address, so the sum wraps within it
+        assign mc_bar_addr  = BAR_ADDR_W'(wr_bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS)
+                                                      - (BAR_ADDR_W'(mc_rank_nw) << NB_BITS));
+        assign tag_core_id  = wr_core_id;
+    end
+
     assign smem_wr_valid   = mc_write_valid || rm_flush;
     // a row-merge flush writes the held line's row (never multicast)
     assign smem_wr_addr    = rm_flush ? wr_word_addr
-                           : (is_multicast ? replay_addr : base_word_addr);
+                           : (is_multicast ? mc_word_addr : base_word_addr);
     assign smem_req_fire   = smem_wr_valid && smem_bus_if.req_ready;
 
     // a flushed held line completes its transfer when it is the last line
@@ -875,12 +906,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // && req_ready, so qualifying with req_ready here is redundant.
     wire smem_wr_attr_last = wr_notify && (
         is_multicast ? (mc_write_valid && is_last_drain) : smem_wr_last_pkt);
-    // Receiver barrier = the issuer's barrier in CTA slot (issuer + r - q);
-    // the slot field is the top of the address, so the sum wraps within it.
-    wire [BAR_ADDR_W-1:0] smem_wr_attr_bar = is_multicast
-        ? BAR_ADDR_W'(wr_bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS)
-                                  - (BAR_ADDR_W'(mc_rank_nw) << NB_BITS))
-        : wr_bar_addr;
+    wire [BAR_ADDR_W-1:0] smem_wr_attr_bar = is_multicast ? mc_bar_addr : wr_bar_addr;
 
     // ════════════════════════════════════════════════════════════════════
     // SMEM bus wiring
@@ -892,7 +918,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign smem_bus_if.req_data.byteen = fb_word_byteen;
     assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_bar};
     assign smem_bus_if.req_data.tag.uuid  = wr_uuid;   // tag DXA write with its issuing uuid
-    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(wr_core_id) << ENGINE_VALUE_W;
+    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(tag_core_id) << ENGINE_VALUE_W;
     assign smem_bus_if.rsp_ready       = 1'b0;
 
     `UNUSED_VAR (smem_bus_if.rsp_valid)
