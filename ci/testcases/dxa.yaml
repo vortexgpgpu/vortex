@@ -154,6 +154,33 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   shape:
     warps: 48
+# Absolute-rank multicast masks (NVIDIA ctaMask): a sparse mask, a last-rank
+# issuer, and an issuer that is not a receiver. Ranks outside the mask must keep
+# their sentinel, so a write to the wrong CTA slot fails as well as a missing one.
+- id: dxa_copy_mcast-abs-sparse
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy_mcast
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  args: -m1
+- id: dxa_copy_mcast-abs-last-issuer
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy_mcast
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  args: -m2
+- id: dxa_copy_mcast-abs-not-self
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy_mcast
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  args: -m3
 # Multicast resolves peers as issuer_base + rank*stride, which only holds while a
 # cluster's CTAs stay co-resident. At a 1-wide fan-out that is free, so these are
 # the cells that actually exercise it: a split cluster deadlocks on its rendezvous.

@@ -503,8 +503,9 @@ private:
     x.writes_emitted = 0;
     x.plain = this->req_plain(req);
 
-    // Multicast setup.
-    x.is_multicast = (__builtin_popcount(req.cta_mask) > 1);
+    // Multicast setup: the mask names absolute cluster ranks; any receiver
+    // other than the issuer (rank mc_rank) takes the replay path.
+    x.is_multicast = (req.cta_mask & ~(1u << req.mc_rank)) != 0;
     x.cta_indices.clear();
     if (x.is_multicast) {
       for (uint32_t i = 0; i < 32; ++i) {
@@ -951,8 +952,9 @@ private:
       uint32_t cta_warp_idx = 0;
       uint64_t cta_off = 0;
       if (x.is_multicast) {
+        // Receiver rank r lives in CTA slot (issuer slot + r - q).
         cta_warp_idx = x.cta_indices.at(w.mc_cta_idx);
-        cta_off = uint64_t(cta_warp_idx) * x.smem_stride;
+        cta_off = uint64_t(int64_t(cta_warp_idx) - int64_t(x.req.mc_rank)) * x.smem_stride;
       }
 
       // Per-element SMEM byte destination. K-major: uniform lane stride from a
@@ -1003,7 +1005,7 @@ private:
         bool is_last_replay = !x.is_multicast || (w.mc_cta_idx + 1 == x.cta_indices.size());
         if (lw_last && (x.is_multicast || is_last_replay)) {
           swz_notify = true;
-          swz_bar = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
+          swz_bar = x.req.bar_id + (x.is_multicast ? (cta_warp_idx - x.req.mc_rank) : 0u);
         }
         ++x.writes_emitted;
         // the span is written: next multicast receiver, or release the slot
@@ -1070,7 +1072,7 @@ private:
       bool is_last_replay = !x.is_multicast || (w.mc_cta_idx + 1 == x.cta_indices.size());
       if (lw_last && is_last_elem && (x.is_multicast || is_last_replay)) {
         req.flags.dxa_notify_done   = 1;
-        req.flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
+        req.flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? (cta_warp_idx - x.req.mc_rank) : 0u);
       }
 
       lmem_ch.send(req);

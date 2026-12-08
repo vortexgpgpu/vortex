@@ -26,8 +26,8 @@ extern "C" {
 
 // Packed launch metadata:
 // meta[3:0]   = descriptor slot (up to 16 descriptors)
-// meta[30:4]  = raw barrier id payload
-// meta[31]    = packed marker
+// meta[26:4]  = raw barrier id payload
+// meta[31:27] = multicast issuer's cluster rank (see vx_dxa_mc_bar)
 
 // R type: .insn r opcode7, funct3, funct7, rd, rs1, rs2
 // +--------+-----+-----+--------+----+---------+
@@ -170,6 +170,17 @@ inline void vx_dxa_issue_5d_wg(uint32_t desc_slot,
 
 // Multicast DXA issues read GMEM once and replay SMEM writes to multiple
 // CTAs within the same SM core.
+//
+// cta_mask (NVIDIA ctaMask semantics): bit r names ABSOLUTE cluster rank r.
+// The issuer's own rank q rides in meta[31:27]: pass the barrier id through
+// vx_dxa_mc_bar(). smem_addr and barrier_id are the issuer's own; receiver r
+// gets the data at the same CTA-relative offset of its shared memory and the
+// release on its own copy of the barrier. Any rank may issue to any subset,
+// the issuer included or not. A plain barrier id is rank 0 issuing, so
+// `(1 << n) - 1` sends to ranks 0..n-1.
+inline uint32_t vx_dxa_mc_bar(uint32_t barrier_id, uint32_t issuer_rank) {
+  return (barrier_id & 0x007fffffu) | ((issuer_rank & 0x1fu) << 23);
+}
 
 // 1D multicast: rs2 = wgather(0, 0, 0, cta_mask)
 inline void vx_dxa_issue_1d_multicast_wg(uint32_t desc_slot,

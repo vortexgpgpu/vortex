@@ -66,9 +66,12 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [BAR_ADDR_W-1:0]       active_bar_addr,
     output wire                        active_notify_smem_done,
 
-    // Multicast (always available; active when cta_mask has >1 bit set).
+    // Multicast (always available; active when cta_mask names any CTA other
+    // than the issuer). The mask holds absolute cluster ranks; mc_rank is the
+    // issuer's rank, so receiver r is CTA slot (issuer slot + r - mc_rank).
     output wire                        active_is_multicast,
     output wire [`VX_CFG_NUM_WARPS-1:0]       active_cta_mask,
+    output wire [DXA_MC_RANK_W-1:0]    active_mc_rank,
     output wire [31:0]                 active_smem_stride,
 
     // The context the address generator serves, the contexts with a
@@ -205,6 +208,8 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
 
     wire [BAR_ADDR_W-1:0] launch_bar_addr;
+    `STATIC_ASSERT((4 + BAR_ID_SHIFT + NB_BITS) <= DXA_MC_RANK_LSB,
+                   ("the barrier field of meta overlaps the issuer rank"))
     if (`VX_CFG_NUM_WARPS > 1) begin : g_bar_w
         assign launch_bar_addr = {req_data.meta[4 +: NW_BITS], req_data.meta[(4 + BAR_ID_SHIFT) +: NB_BITS]};
     end else begin : g_bar_wo
@@ -222,6 +227,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg                                    r_notify_smem_done;
     reg                                    r_is_multicast;
     reg [`VX_CFG_NUM_WARPS-1:0]            r_cta_mask;
+    reg [DXA_MC_RANK_W-1:0]                r_mc_rank;
     reg [31:0]                             r_smem_stride;
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0]       r_initial_gmem_base;
     reg [DXA_SMEM_ADDR_W-1:0]              r_initial_smem_base;
@@ -252,6 +258,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg                                    s_notify_smem_done;
     reg                                    s_is_multicast;
     reg [`VX_CFG_NUM_WARPS-1:0]            s_cta_mask;
+    reg [DXA_MC_RANK_W-1:0]                s_mc_rank;
     reg [31:0]                             s_smem_stride;
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0]       s_initial_gmem_base;
     reg [DXA_SMEM_ADDR_W-1:0]              s_initial_smem_base;
@@ -277,6 +284,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign active_notify_smem_done = r_notify_smem_done;
     assign active_is_multicast     = r_is_multicast;
     assign active_cta_mask         = r_cta_mask;
+    assign active_mc_rank          = r_mc_rank;
     assign active_smem_stride      = r_smem_stride;
 
     // ════════════════════════════════════════════════════════════════════
@@ -461,6 +469,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 r_notify_smem_done  <= s_notify_smem_done;
                 r_is_multicast      <= s_is_multicast;
                 r_cta_mask          <= s_cta_mask;
+                r_mc_rank           <= s_mc_rank;
                 r_smem_stride       <= s_smem_stride;
                 r_initial_gmem_base <= s_initial_gmem_base;
                 r_initial_smem_base <= s_initial_smem_base;
@@ -500,8 +509,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 `else
                     s_notify_smem_done  <= 1'b0;
                 `endif
-                    s_is_multicast      <= ($countones(req_data.cta_mask) > 1);
+                    s_is_multicast      <= ((req_data.cta_mask
+                                            & ~(`VX_CFG_NUM_WARPS'(1) << req_data.mc_rank)) != '0);
                     s_cta_mask          <= req_data.cta_mask;
+                    s_mc_rank           <= req_data.mc_rank;
                     s_smem_stride       <= desc_smem_pitch;
                     s_initial_smem_base <= req_data.smem_addr;
                     s_cfill             <= desc_data.cfill;

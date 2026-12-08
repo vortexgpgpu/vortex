@@ -68,8 +68,11 @@ instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
   constexpr uint32_t kMaskBits = std::min<uint32_t>(VX_CFG_NUM_WARPS, 32);
   uint32_t cta_mask = static_cast<uint32_t>(rs2.at(b + 3).u) & static_cast<uint32_t>((uint64_t(1) << kMaskBits) - 1);
   static_assert(VX_DCR_DXA_DESC_COUNT == 16, "the 4-bit slot field addresses every descriptor slot");
+  // The issuer's cluster rank rides in meta[31:27] (VX_dxa_pkg DXA_MC_RANK_LSB);
+  // the barrier payload keeps meta[26:4].
+  uint32_t mc_rank = meta >> 27;
   uint32_t desc_slot = meta & 0x0fu;
-  uint32_t raw_bar   = (meta >> 4) & 0x07ffffffu;
+  uint32_t raw_bar = (meta >> 4) & 0x007fffffu;
 
   DxaReq req;
   req.core      = core_;
@@ -81,6 +84,7 @@ instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
   // Release call site decodes via bar_decode_id().
   req.bar_id    = raw_bar;
   req.cta_mask  = cta_mask;
+  req.mc_rank = mc_rank;
   req.smem_addr = smem_addr;
   for (int i = 0; i < 5; ++i) req.coords[i] = coords[i];
 

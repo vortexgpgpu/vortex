@@ -23,10 +23,13 @@ when the copy lands. Operations:
 
 - **Async tiled copy** GMEM→LMEM, ranks 1–5, with out-of-bounds clamp and
   constant fill (`cfill`).
-- **Multicast** (`cta_mask` with >1 bit): read GMEM once, replay the LMEM
-  writes to multiple co-resident CTAs
-  (`dest[r] = issuer_smem + r·smem_stride`), releasing each receiver's
-  barrier.
+- **Multicast** (`cta_mask` naming any CTA but the issuer): read GMEM once,
+  replay the LMEM writes to multiple co-resident CTAs, releasing each
+  receiver's barrier. The mask names **absolute cluster ranks** (NVIDIA
+  `ctaMask`): bit `r` is rank `r`, and the issuer's own rank `q` rides in the
+  operand, so `dest[r] = issuer_smem + (r − q)·smem_stride` and the release
+  goes to the issuer's barrier id in slot `issuer + r − q`. Any rank may issue
+  to any subset, with or without itself.
 - **K-major transpose** (`dest_kmajor`, rank ≤ 2): scatter one element per
   beat, producing the K-major SMEM layout the tensor core (WGMMA)
   consumes directly — the primary DXA↔TCU tie-in (see `tensor_core_wgmma_engine.md`).
@@ -42,7 +45,7 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   RISC-V `custom0` / `funct7=0x3`, decoded at
   [`VX_decode.sv:694-698`](../../hw/rtl/core/VX_decode.sv#L694). The issue
   intrinsic packs 4 lanes via `vx_wgather` (lane0 = smem addr, lane1 =
-  `meta = (bar<<4)|desc_slot`, coords, lane3 = `cta_mask`). Lane 0 is the
+  `meta = (rank<<27)|(bar<<4)|desc_slot`, coords, lane3 = `cta_mask`). Lane 0 is the
   gather's source lane, which keeps its own value, so `vx_dxa.h` first writes
   it with a gather sourced from lane 1: any one lane may issue, lane 0 masked
   or not (`tests/regression/dxa_lane`).
@@ -50,8 +53,12 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   requires `NUM_SFU_LANES == NUM_THREADS` (hence `SIMD_WIDTH == NUM_THREADS`), as
   the RTU does: a narrower SFU or SIMD slice would issue one copy per packet.
 - **Multicast group limit.** `cta_mask` is the low 32 bits of rs2 lane 3 at
-  every XLEN, as `meta` and the coordinates are 32-bit fields: bit `r` names
-  the CTA `r` slots above the issuer, so a group spans at most
+  every XLEN, as `meta` and the coordinates are 32-bit fields. It holds
+  absolute cluster ranks (NVIDIA `ctaMask`): bit `r` names rank `r`, and
+  `meta[31:27]` holds the issuer's own rank `q` (`vx_dxa_mc_bar()`), so receiver
+  `r` is the CTA `r−q` slots from the issuer and any rank may issue to any
+  subset, itself included or not. A plain `(1<<n)−1` with `q = 0` is rank 0
+  issuing to ranks 0..n−1. A group spans at most
   32 co-resident CTAs (`VX_DXA_MCAST_MAX_CTAS` in `vx_dxa.h`; CUDA's cluster limit is 16).
   The RTL reads `min(NUM_WARPS, 32)` bits and zero-extends them to its
   `NUM_WARPS`-wide receiver vector, so DXA builds and runs at any warp count,
@@ -138,10 +145,11 @@ queue out to `NUM_DXA_UNITS` workers.
    LMEM word/beat; the last cache line is deferred so it drains last
    carrying the completion flag. K-major mode scatters one element/beat at
    `+per_lane_stride_bytes`.
-8. **Multicast fan-out.** If `popcount(cta_mask) > 1`: a priority-encoder
-   walk replays each receiver's writes at `+r·smem_stride` — **serial**,
-   `popcount(mask)` beats/word — and the last write per receiver sets
-   `attr = {notify, bar_addr + (idx<<NB_BITS)}`.
+8. **Multicast fan-out.** If `cta_mask & ~(1<<q)` is non-zero: a
+   priority-encoder walk replays each receiver's writes at
+   `+(r−q)·smem_stride` (r = the bit index, so a sparse mask writes the CTA
+   it signals) — **serial**, `popcount(mask)` beats/word — and the last write
+   per receiver sets `attr = {notify, bar_addr + ((r−q)<<NB_BITS)}`.
 9. **LMEM + completion.** Writes go to the LMEM's DMA row-write port; the
    TCU reads on the row-read port. `VX_dxa_completion` snoops
    the bank fire, reads the attr, and releases barriers via `txbar_bus_if`;

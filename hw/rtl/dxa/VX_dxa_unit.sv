@@ -132,6 +132,7 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_req_data_in.meta      = meta;
     assign dxa_req_data_in.coords    = coords;
     assign dxa_req_data_in.cta_mask  = `VX_CFG_NUM_WARPS'(cta_bits);
+    assign dxa_req_data_in.mc_rank   = meta[DXA_MC_RANK_LSB +: DXA_MC_RANK_W];
 
     // Output elastic buffer breaks the combinatorial path between
     // dxa_req_arb and this unit. Barrier transaction registration is

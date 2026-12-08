@@ -32,7 +32,8 @@ struct DxaReq {
                           // multicast offset arithmetic (bar_id + cta_idx)
                           // increments cta_no in the encoded low byte.
                           // Decoded only at the release call site.
-  uint32_t cta_mask;      // multicast warp mask (>1 bit ⇒ multicast)
+  uint32_t cta_mask;      // multicast mask: bit r = absolute cluster rank r
+  uint32_t mc_rank;       // issuer's cluster rank q (receiver r = slot + r - q)
   uint64_t smem_addr;
   uint32_t coords[5];
 };

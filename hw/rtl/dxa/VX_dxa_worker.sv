@@ -70,6 +70,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire                        active_notify_smem_done;
     wire                        active_is_multicast;
     wire [`VX_CFG_NUM_WARPS-1:0]       active_cta_mask;
+    wire [DXA_MC_RANK_W-1:0]           active_mc_rank;
     wire [31:0]                 active_smem_stride;
     wire                        agu_ctx;
     wire [CTXS-1:0]             ctx_active;
@@ -165,6 +166,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .active_notify_smem_done (active_notify_smem_done),
         .active_is_multicast  (active_is_multicast),
         .active_cta_mask      (active_cta_mask),
+        .active_mc_rank       (active_mc_rank),
         .active_smem_stride   (active_smem_stride),
         .agu_ctx              (agu_ctx),
         .ctx_active           (ctx_active),
@@ -323,6 +325,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .smem_req_fire         (smem_req_fire),
         .is_multicast          (active_is_multicast),
         .cta_mask              (active_cta_mask),
+        .mc_rank               (active_mc_rank),
         .smem_stride           (active_smem_stride),
         .dest_kmajor           (ag_dest_kmajor),
         .per_lane_stride_bytes (ag_per_lane_stride_bytes),
