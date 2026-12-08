@@ -156,8 +156,8 @@ queue out to `NUM_DXA_UNITS` workers.
    LMEM DMA port per core, routed by the core id in the write's tag, and each
    core's `VX_dxa_completion` snoops its own LMEM, so the replay only names a
    different core per receiver; a beat writes one core. The cluster must be
-   spread one CTA per core over `K` consecutive cores of one socket, so
-   every CTA is in slot 0 of its core.
+   spread one CTA per core over `K` consecutive cores of one socket
+   (`vx_cluster.h`), so every CTA is in slot 0 of its core.
 9. **LMEM + completion.** Writes go to the LMEM's DMA row-write port; the
    TCU reads on the row-read port. `VX_dxa_completion` snoops
    the bank fire, reads the attr, and releases barriers via `txbar_bus_if`;
@@ -231,6 +231,15 @@ intrinsics `vx_dxa_issue_{1..5}d_wg` and `..._multicast_wg`, plus the C++
 ([`:321-468`](../../sw/kernel/include/vx_dxa.h#L321)) that bundle
 `expect_tx` + mask + `group_barrier` rendezvous and issue from
 `get_cluster_rank()==0`.
+[`sw/kernel/include/vx_cluster.h`](../../sw/kernel/include/vx_cluster.h):
+spread clusters (one CTA per core, rank = core index in the group), the
+cluster multicast `multicast_2d` (NVIDIA `ctaMask` semantics), and
+`arrive_remote`, a transaction event on a peer CTA's barrier carried by a
+multicast of a wholly out-of-bounds box (no memory read, the fill value is
+written to a scratch word). `tests/regression/sgemm_tcu_wg_cluster` is the
+CUTLASS-style user: each CTA of a `CLUSTER_M`×1 cluster multicasts its part
+of the shared B tile, and a stage is refilled once the local consumers
+(`empty`) and every peer's (`rempty`, remote arrives) have released it.
 [`sw/runtime/include/dxa.h`](../../sw/runtime/include/dxa.h): host
 descriptor programming `vortex::dxa::program_{1..5}d`,
 `vortex::dxa::set_multicast`, and

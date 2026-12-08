@@ -14,7 +14,7 @@ TESTS := \
     flash_attn flash_attn_tcu_wg                                      \
     sgemm_tcu sgemm_tcu_mx sgemm_tcu_sp_mx sgemm_tcu_wg sgemm_tcu_wg_mx sgemm_tcu_sp sgemm_tcu_wg_sp  \
     sgemm2_dxa sgemm2_tcu sgemm_tcu_wg_dxa sgemm_tcu_wg_sp_dxa        \
-    sgemm_tcu_wg_async sgemm_tcu_wg_pp                                \
+    sgemm_tcu_wg_async sgemm_tcu_wg_pp sgemm_tcu_wg_cluster           \
     sgemm2_dxa_mcast sgemm_tcu_wg_dxa_mcast                           \
     dxa_copy dxa_copy_mcast dxa_kmajor_check dxa_lane                 \
     cpa_probe sgemm_simt sgemm_simtq                                  \

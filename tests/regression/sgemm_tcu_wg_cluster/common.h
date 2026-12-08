@@ -1,0 +1,83 @@
+#ifndef _SGEMM_TCU_WG_CLUSTER_COMMON_H_
+#define _SGEMM_TCU_WG_CLUSTER_COMMON_H_
+
+#include <stdint.h>
+
+// Warp-specialized ping-pong GEMM (the shape of CUTLASS's
+// KernelTmaWarpSpecializedPingpong): the CTA is three warpgroups. Warpgroup 0
+// is the producer: its first warp issues every stage's DXA loads, waiting on
+// the stage's empty barrier only; its other warps exit. Warpgroups 1 and 2 are
+// consumers, each on its own output tile, taking the CTA's tiles in turn with
+// async WGMMA; their k loops alternate through the math order barriers. The
+// stage ring runs in tile order across both consumers.
+
+// The ping-pong GEMM of sgemm_tcu_wg_pp in thread-block clusters of
+// CLUSTER_M CTAs along M, spread one CTA per core (vx_cluster.h): the
+// cluster's CTAs compute CLUSTER_M output tiles stacked along M that share one
+// B tile, and each CTA's producer multicasts its 1 / CLUSTER_M of that B tile
+// to all of them (CUTLASS's multicast TMA load of B over a cluster's M mode).
+// CLUSTER_M = 1 is the same kernel without clusters.
+#ifndef CLUSTER_M
+#define CLUSTER_M 1
+#endif
+#ifndef WGMMA_NRC
+#define WGMMA_NRC 32
+#endif
+
+#ifndef ITYPE
+#define ITYPE fp16
+#endif
+
+#ifndef OTYPE
+#define OTYPE fp32
+#endif
+
+// Shared-memory ring depth (stages of A and B in flight).
+#ifndef STAGES
+#define STAGES 4
+#endif
+
+// WGMMAs per stage: a stage holds KSUB x tileK of K.
+#ifndef KSUB
+#define KSUB 4
+#endif
+
+// Persistent CTAs: 0 = one CTA per output tile; N = N CTAs per core, each
+// looping over tiles with the stage ring running on across tiles.
+#ifndef PERSIST
+#define PERSIST 1
+#endif
+
+// B staged K-major: each of the tile's xtileN columns is a row of BK elements
+// in shared memory, loaded from a B^T [N][K] global matrix (a TN GEMM). 0
+// stages B block-major from B [K][N].
+#ifndef B_KMAJOR
+#define B_KMAJOR 1
+#endif
+
+// 128-byte shared-memory swizzle of the A and B stages (needs B_KMAJOR, a
+// 128-byte stage row, BK = 64 fp16, and VX_CFG_TCU_SWIZZLE_ENABLE): DXA writes
+// the stages swizzled and the WGMMA descriptors name the swizzle.
+#ifndef SWZ
+#define SWZ 0
+#endif
+
+// 1: strength-reduced loops with no stack traffic. One stage induction
+// x = stage * 256 gives the barrier ids (+x) and the stage's shared-memory
+// descriptors (+x * stage_bytes / 256); the role values are warp-uniform; the
+// producer walks tiles and k with no division; a tile's first k-step is peeled;
+// the epilogue re-reads the CTA identity and the argument block instead of
+// keeping them live across the tile loop. Needs B_KMAJOR, a power-of-two
+// STAGES and K / BK a multiple of STAGES. 0: the plain ring loops.
+#ifndef PPK
+#define PPK 1
+#endif
+
+typedef struct {
+  uint32_t M, N, K;
+  uint64_t A_addr;
+  uint64_t B_addr;
+  uint64_t C_addr;
+} kernel_arg_t;
+
+#endif
