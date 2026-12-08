@@ -49,15 +49,24 @@ package VX_dxa_pkg;
     // encoder packs it into the 32-bit meta ABI word, checked in VX_dxa_setup.
     localparam DXA_DESC_META_TOTAL_BITS     = DXA_DESC_META_L2PROMO_LSB + DXA_DESC_META_L2PROMO_BITS;
 
+    // Multicast, NVIDIA ctaMask semantics: the mask (rs2 lane 3, low
+    // min(NUM_WARPS, 32) bits) names ABSOLUTE cluster ranks (bit r = rank r);
+    // meta[DXA_MC_RANK_LSB +: DXA_MC_RANK_W] carries the issuer's own cluster
+    // rank q. smem_addr and the barrier id are the issuer's; receiver r is the
+    // CTA slot (issuer slot + r - q), so any rank may issue to any subset.
+    localparam DXA_MC_RANK_LSB = 27;
+    localparam DXA_MC_RANK_W   = 5;
+
     // DXA request data — core → DXA control path.
     typedef struct packed {
         logic [NC_WIDTH-1:0]      core_id;
         logic [UUID_WIDTH-1:0]    uuid;
         logic [NW_WIDTH-1:0]      wid;
         logic [DXA_SMEM_ADDR_W-1:0]      smem_addr;   // from lane 0 rs1; LMEM byte address
-        logic [31:0]                     meta;        // from lane 1 rs1 (desc[3:0], bar[30:4], 1[31]); 32-bit ABI word
+        logic [31:0]                     meta;        // from lane 1 rs1 (desc[3:0], bar[26:4], issuer rank[31:27]); 32-bit ABI word
         logic [4:0][31:0]                coords;      // [0]=lane2.rs1,[1]=lane3.rs1,[2]=lane0.rs2,[3]=lane1.rs2,[4]=lane2.rs2; element indices, 32-bit ABI
         logic [`VX_CFG_NUM_WARPS-1:0]    cta_mask;     // from rs2 lane 3
+        logic [DXA_MC_RANK_W-1:0]        mc_rank;      // from lane 1 rs1 (meta) [DXA_MC_RANK_LSB +: DXA_MC_RANK_W]
     `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
         logic                            is_s2g;       // a tensor store: LMEM tile to GMEM
     `endif

@@ -683,8 +683,9 @@ private:
     x.writes_emitted = 0;
     x.plain = this->req_plain(req);
 
-    // Multicast setup.
-    x.is_multicast = (__builtin_popcount(req.cta_mask) > 1);
+    // Multicast setup: the mask names absolute cluster ranks; any receiver
+    // other than the issuer (rank mc_rank) takes the replay path.
+    x.is_multicast = (req.cta_mask & ~(1u << req.mc_rank)) != 0;
     x.cta_indices.clear();
     if (x.is_multicast) {
       for (uint32_t i = 0; i < 32; ++i) {
@@ -1074,8 +1075,11 @@ private:
 
     auto& x = w.xfer.at(w.inflight[slot].work.ctx);
 
-    // Determine destination core's LMEM port group.
-    uint32_t socket_local_cid = x.req.core->id() % kCoresPerSocket;
+    // Determine destination core's LMEM port group: the issuer's, or with
+    // XSM the current multicast receiver's (one beat writes one core).
+    const uint32_t socket_local_cid = x.req.core->id() % kCoresPerSocket;
+    const uint32_t dst_cid = this->mc_dst_cid(x, w.mc_cta_idx, socket_local_cid);
+    const uint32_t dst_core_id = x.req.core->id() - socket_local_cid + dst_cid;
 
     // One drain beat per cycle covers one aligned LMEM row
     // (DxaCore::LMEM_ROW_SIZE bytes — the full banked row the RTL writes in
@@ -1089,7 +1093,7 @@ private:
     // independently, so gate the beat on the whole group being ready instead of
     // stranding the half already sent.
     for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
-      if (simobject_->lmem_req_out.at(socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full())
+      if (simobject_->lmem_req_out.at(dst_cid * DxaCore::LMEM_PORTS_PER_CORE + p).full())
         return;
     }
 
@@ -1132,7 +1136,16 @@ private:
       uint64_t cta_off = 0;
       if (x.is_multicast) {
         cta_warp_idx = x.cta_indices.at(w.mc_cta_idx);
-        cta_off = uint64_t(cta_warp_idx) * x.smem_stride;
+#if VX_CFG_DXA_MCAST_XSM
+        // Receiver rank r is socket core (issuer core + r - q), at the
+        // issuer's offset; the next receiver starts the next beat.
+        if (this->mc_dst_cid(x, w.mc_cta_idx, socket_local_cid) != dst_cid) {
+          break;
+        }
+#else
+        // Receiver rank r lives in CTA slot (issuer slot + r - q).
+        cta_off = uint64_t(int64_t(cta_warp_idx) - int64_t(x.req.mc_rank)) * x.smem_stride;
+#endif
       }
 
       // Per-element SMEM byte destination. K-major: uniform lane stride from a
@@ -1183,7 +1196,7 @@ private:
         bool is_last_replay = !x.is_multicast || (w.mc_cta_idx + 1 == x.cta_indices.size());
         if (lw_last && (x.is_multicast || is_last_replay)) {
           swz_notify = true;
-          swz_bar = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
+          swz_bar = x.req.bar_id + this->mc_bar_off(x, cta_warp_idx);
         }
         ++x.writes_emitted;
         // the span is written: next multicast receiver, or release the slot
@@ -1202,8 +1215,8 @@ private:
       uint32_t half = (DxaCore::LMEM_PORTS_PER_CORE > 1)
           ? uint32_t((dword / kLmemWordSize) & (DxaCore::LMEM_PORTS_PER_CORE - 1))
           : 0u;
-      auto& lmem_ch = simobject_->lmem_req_out.at(
-          socket_local_cid * DxaCore::LMEM_PORTS_PER_CORE + half);
+      auto &lmem_ch = simobject_->lmem_req_out.at(
+          dst_cid * DxaCore::LMEM_PORTS_PER_CORE + half);
       if (lmem_ch.full()) {
         break; // backpressure
       }
@@ -1212,8 +1225,8 @@ private:
       MemReq req;
       req.addr   = dword;
       req.op = MemOp::ST;
-      req.tag    = x.req.core->id();           // routing tag
-      req.hart_id = x.req.core->id();
+      req.tag = dst_core_id; // routing tag
+      req.hart_id = dst_core_id;
       req.uuid   = x.req.uuid;
       uint64_t byteen = 0;
       auto blk = make_mem_block();
@@ -1250,13 +1263,13 @@ private:
       bool is_last_replay = !x.is_multicast || (w.mc_cta_idx + 1 == x.cta_indices.size());
       if (lw_last && is_last_elem && (x.is_multicast || is_last_replay)) {
         req.flags.dxa_notify_done   = 1;
-        req.flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
+        req.flags.dxa_notify_bar_id = x.req.bar_id + this->mc_bar_off(x, cta_warp_idx);
       }
 
       lmem_ch.send(req);
       if (req.flags.dxa_notify_done) {
-        simobject_->bar_release_out.at(socket_local_cid).send(req.flags.dxa_notify_bar_id,
-                                                              DxaCore::LMEM_WRITE_DELAY);
+        simobject_->bar_release_out.at(dst_cid).send(req.flags.dxa_notify_bar_id,
+                                                     DxaCore::LMEM_WRITE_DELAY);
       }
       ++x.writes_emitted;
       // Count write transactions, not port requests: one per banked-row beat.
@@ -1299,8 +1312,8 @@ private:
         MemReq req;
         req.addr = beat_row + uint64_t(h) * kLmemWordSize;
         req.op = MemOp::ST;
-        req.tag = x.req.core->id();
-        req.hart_id = x.req.core->id();
+        req.tag = dst_core_id;
+        req.hart_id = dst_core_id;
         req.uuid = x.req.uuid;
         req.byteen = swz_ben[h];
         req.data = swz_blk[h];
@@ -1308,13 +1321,43 @@ private:
           req.flags.dxa_notify_done = 1;
           req.flags.dxa_notify_bar_id = swz_bar;
         }
-        simobject_->lmem_req_out.at(socket_local_cid * kHalves + h).send(req);
+        simobject_->lmem_req_out.at(dst_cid * kHalves + h).send(req);
       }
       if (swz_notify) {
-        simobject_->bar_release_out.at(socket_local_cid).send(swz_bar, DxaCore::LMEM_WRITE_DELAY);
+        simobject_->bar_release_out.at(dst_cid).send(swz_bar, DxaCore::LMEM_WRITE_DELAY);
       }
       ++perf_stats_.lmem_writes;
     }
+#endif
+  }
+
+  // The socket core a multicast beat writes: the issuer's, or with XSM
+  // receiver rank r's, the core (issuer core + r - q) of the issuer's socket.
+  uint32_t mc_dst_cid(const Xfer &x, uint32_t mc_cta_idx, uint32_t issuer_cid) const {
+#if VX_CFG_DXA_MCAST_XSM
+    if (x.is_multicast) {
+      int32_t cid = int32_t(issuer_cid) + int32_t(x.cta_indices.at(mc_cta_idx)) - int32_t(x.req.mc_rank);
+      VX_ASSERT(cid >= 0 && cid < int32_t(kCoresPerSocket),
+                "multicast rank " << x.cta_indices.at(mc_cta_idx) << " of issuer rank " << x.req.mc_rank
+                                  << " on socket core " << issuer_cid << " is outside the socket");
+      return uint32_t(cid);
+    }
+#else
+    (void)x;
+    (void)mc_cta_idx;
+#endif
+    return issuer_cid;
+  }
+
+  // The offset of a multicast receiver's barrier id from the issuer's: the
+  // CTA slot of rank r, or with XSM the issuer's own id.
+  uint32_t mc_bar_off(const Xfer &x, uint32_t cta_idx) const {
+#if VX_CFG_DXA_MCAST_XSM
+    (void)x;
+    (void)cta_idx;
+    return 0;
+#else
+    return x.is_multicast ? (cta_idx - x.req.mc_rank) : 0u;
 #endif
   }
 

@@ -326,6 +326,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DXA_IDLE_FIRST` | `0` | DXA: 1 = a copy goes to an idle worker before it is staged behind a busy one; 0 = to the first worker whose set-up stage is free. |
 | `VX_CFG_DXA_CONTEXTS` | `1` | DXA: transfers a worker keeps in flight, 1 or 2; with 2 a row-major unicast copy issues its reads while the previous one's lines drain, and the drain stages two captured lines. |
 | `VX_CFG_EXT_DXA_S2G_ENABLE` | `false` | DXA: builds the tensor store (funct3 1): a worker reads a tile from local memory by rows and writes it to global memory as masked cache-line writes, read completion on the issuer's barrier; requires EXT_DXA_ENABLE. No `_ENABLED` mirror. |
+| `VX_CFG_DXA_MCAST_XSM` | `0` | DXA: 1 = a multicast's receivers are the cores of the issuer's socket (rank r on core issuer + r - q, one CTA per core), at the issuer's LMEM offset and barrier; 0 = CTA slots of the issuer's core. |
 | `VX_CFG_DXA_MAX_INFLIGHT` | `8` | DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2. |
 
 ## `[rtu]`

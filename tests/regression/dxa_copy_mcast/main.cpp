@@ -32,6 +32,7 @@ static uint32_t    tile_rows   = 16;
 static uint32_t    tile_cols   = 4;
 static uint32_t    src_rows    = 16;
 static uint32_t    src_cols    = 16;
+static uint32_t    mode        = 0;
 
 static vx_device_h device     = nullptr;
 static vx_buffer_h src_buffer = nullptr;
@@ -43,18 +44,19 @@ static kernel_arg_t kernel_arg = {};
 
 static void show_usage() {
   std::cout << "Usage: [-k kernel] [-r src_rows] [-c src_cols] "
-               "[-R tile_rows] [-C tile_cols] [-h]\n";
+               "[-R tile_rows] [-C tile_cols] [-m mode 0..3] [-h]\n";
 }
 
 static void parse_args(int argc, char** argv) {
   int c;
-  while ((c = getopt(argc, argv, "r:c:R:C:k:h")) != -1) {
+  while ((c = getopt(argc, argv, "r:c:R:C:k:m:h")) != -1) {
     switch (c) {
       case 'r': src_rows  = atoi(optarg); break;
       case 'c': src_cols  = atoi(optarg); break;
       case 'R': tile_rows = atoi(optarg); break;
       case 'C': tile_cols = atoi(optarg); break;
       case 'k': kernel_file = optarg; break;
+      case 'm': mode = atoi(optarg); break;
       case 'h': show_usage(); exit(0);
       default:  show_usage(); exit(-1);
     }
@@ -115,6 +117,12 @@ int main(int argc, char* argv[]) {
   std::cout << "dxa_copy_mcast (intra-core multicast)\n";
   std::cout << "  source: " << src_rows << " x " << src_cols
             << ", tile: " << tile_rows << " x " << tile_cols << "\n";
+  if (mode > 3 || (mode != 0 && num_recv < 3)) {
+    std::cout << "Error: mode " << mode << " needs mode<=3 and >=3 receivers\n";
+    return -1;
+  }
+  std::cout << "  mode=" << mode << ", issuer=" << mc_issuer(mode, num_recv)
+            << ", mask=0x" << std::hex << mc_mask(mode, num_recv) << std::dec << "\n";
   std::cout << "  block=" << tile_cols << "x1 (single warp), grid="
             << num_recv << "x1, num_recv=" << num_recv << "\n";
   std::cout << "  local_mem=" << local_mem << " bytes\n";
@@ -147,6 +155,7 @@ int main(int argc, char* argv[]) {
   kernel_arg.tile_cols      = tile_cols;
   kernel_arg.src_row_stride = src_cols;
   kernel_arg.num_recv       = num_recv;
+  kernel_arg.mode           = mode;
 
   uint32_t grid_dim[2]  = { num_recv, 1 };
   uint32_t block_dim[2] = { tile_cols, 1 };
@@ -193,7 +202,8 @@ int main(int argc, char* argv[]) {
   for (uint32_t rcv = 0; rcv < num_recv; ++rcv) {
     for (uint32_t r = 0; r < tile_rows; ++r) {
       for (uint32_t c = 0; c < tile_cols; ++c) {
-        TYPE expected = h_src[r * src_cols + c];
+        bool receives = (mc_mask(mode, num_recv) >> rcv) & 1u;
+        TYPE expected = receives ? h_src[r * src_cols + c] : MC_SENTINEL;
         TYPE actual   = h_dst[rcv * tile_elems + r * tile_cols + c];
         if (expected != actual) {
           if (errors < 20)

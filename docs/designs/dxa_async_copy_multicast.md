@@ -23,10 +23,13 @@ when the copy lands. Operations:
 
 - **Async tiled copy** GMEM→LMEM, ranks 1–5, with out-of-bounds clamp and
   constant fill (`cfill`).
-- **Multicast** (`cta_mask` with >1 bit): read GMEM once, replay the LMEM
-  writes to multiple co-resident CTAs
-  (`dest[r] = issuer_smem + r·smem_stride`), releasing each receiver's
-  barrier.
+- **Multicast** (`cta_mask` naming any CTA but the issuer): read GMEM once,
+  replay the LMEM writes to multiple co-resident CTAs, releasing each
+  receiver's barrier. The mask names **absolute cluster ranks** (NVIDIA
+  `ctaMask`): bit `r` is rank `r`, and the issuer's own rank `q` rides in the
+  operand, so `dest[r] = issuer_smem + (r − q)·smem_stride` and the release
+  goes to the issuer's barrier id in slot `issuer + r − q`. Any rank may issue
+  to any subset, with or without itself.
 - **K-major transpose** (`dest_kmajor`, rank ≤ 2): scatter one element per
   beat, producing the K-major SMEM layout the tensor core (WGMMA)
   consumes directly — the primary DXA↔TCU tie-in (see `tensor_core_wgmma_engine.md`).
@@ -42,7 +45,7 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   RISC-V `custom0` / `funct7=0x3`, decoded at
   [`VX_decode.sv:694-698`](../../hw/rtl/core/VX_decode.sv#L694). The issue
   intrinsic packs 4 lanes via `vx_wgather` (lane0 = smem addr, lane1 =
-  `meta = (bar<<4)|desc_slot`, coords, lane3 = `cta_mask`). Lane 0 is the
+  `meta = (rank<<27)|(bar<<4)|desc_slot`, coords, lane3 = `cta_mask`). Lane 0 is the
   gather's source lane, which keeps its own value, so `vx_dxa.h` first writes
   it with a gather sourced from lane 1: any one lane may issue, lane 0 masked
   or not (`tests/regression/dxa_lane`).
@@ -50,8 +53,12 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   requires `NUM_SFU_LANES == NUM_THREADS` (hence `SIMD_WIDTH == NUM_THREADS`), as
   the RTU does: a narrower SFU or SIMD slice would issue one copy per packet.
 - **Multicast group limit.** `cta_mask` is the low 32 bits of rs2 lane 3 at
-  every XLEN, as `meta` and the coordinates are 32-bit fields: bit `r` names
-  the CTA `r` slots above the issuer, so a group spans at most
+  every XLEN, as `meta` and the coordinates are 32-bit fields. It holds
+  absolute cluster ranks (NVIDIA `ctaMask`): bit `r` names rank `r`, and
+  `meta[31:27]` holds the issuer's own rank `q` (`vx_dxa_mc_bar()`), so receiver
+  `r` is the CTA `r−q` slots from the issuer and any rank may issue to any
+  subset, itself included or not. A plain `(1<<n)−1` with `q = 0` is rank 0
+  issuing to ranks 0..n−1. A group spans at most
   32 co-resident CTAs (`VX_DXA_MCAST_MAX_CTAS` in `vx_dxa.h`; CUDA's cluster limit is 16).
   The RTL reads `min(NUM_WARPS, 32)` bits and zero-extends them to its
   `NUM_WARPS`-wide receiver vector, so DXA builds and runs at any warp count,
@@ -138,10 +145,19 @@ queue out to `NUM_DXA_UNITS` workers.
    LMEM word/beat; the last cache line is deferred so it drains last
    carrying the completion flag. K-major mode scatters one element/beat at
    `+per_lane_stride_bytes`.
-8. **Multicast fan-out.** If `popcount(cta_mask) > 1`: a priority-encoder
-   walk replays each receiver's writes at `+r·smem_stride` — **serial**,
-   `popcount(mask)` beats/word — and the last write per receiver sets
-   `attr = {notify, bar_addr + (idx<<NB_BITS)}`.
+8. **Multicast fan-out.** If `cta_mask & ~(1<<q)` is non-zero: a
+   priority-encoder walk replays each receiver's writes at
+   `+(r−q)·smem_stride` (r = the bit index, so a sparse mask writes the CTA
+   it signals) — **serial**, `popcount(mask)` beats/word — and the last write
+   per receiver sets `attr = {notify, bar_addr + ((r−q)<<NB_BITS)}`.
+   With `VX_CFG_DXA_MCAST_XSM=1` the receivers are cores instead: rank `r`
+   is the socket core `issuer core + r − q`, written at the issuer's LMEM
+   offset with the issuer's barrier id. The socket's DXA already owns one
+   LMEM DMA port per core, routed by the core id in the write's tag, and each
+   core's `VX_dxa_completion` snoops its own LMEM, so the replay only names a
+   different core per receiver; a beat writes one core. The cluster must be
+   spread one CTA per core over `K` consecutive cores of one socket
+   (`vx_cluster.h`), so every CTA is in slot 0 of its core.
 9. **LMEM + completion.** Writes go to the LMEM's DMA row-write port; the
    TCU reads on the row-read port. `VX_dxa_completion` snoops
    the bank fire, reads the attr, and releases barriers via `txbar_bus_if`;
@@ -199,6 +215,15 @@ intrinsics `vx_dxa_issue_{1..5}d_wg` and `..._multicast_wg`, plus the C++
 ([`:321-468`](../../sw/kernel/include/vx_dxa.h#L321)) that bundle
 `expect_tx` + mask + `group_barrier` rendezvous and issue from
 `get_cluster_rank()==0`.
+[`sw/kernel/include/vx_cluster.h`](../../sw/kernel/include/vx_cluster.h):
+spread clusters (one CTA per core, rank = core index in the group), the
+cluster multicast `multicast_2d` (NVIDIA `ctaMask` semantics), and
+`arrive_remote`, a transaction event on a peer CTA's barrier carried by a
+multicast of a wholly out-of-bounds box (no memory read, the fill value is
+written to a scratch word). `tests/regression/sgemm_tcu_wg_cluster` is the
+CUTLASS-style user: each CTA of a `CLUSTER_M`×1 cluster multicasts its part
+of the shared B tile, and a stage is refilled once the local consumers
+(`empty`) and every peer's (`rempty`, remote arrives) have released it.
 [`sw/runtime/include/dxa.h`](../../sw/runtime/include/dxa.h): host
 descriptor programming `vortex::dxa::program_{1..5}d`,
 `vortex::dxa::set_multicast`, and
@@ -239,10 +264,14 @@ row-major `swizzle` mode,
    ([`VX_types.toml:282-291`](../../VX_types.toml#L282)) — allocated but
    wired nowhere; placeholders for L2 prefetch promotion. `SWIZZLE` is wired
    for the 128-byte mode only (`VX_CFG_TCU_SWIZZLE_ENABLE`).
-6. **Cross-issuer multicast** (`dxa_multicast_from(rank)`) and the
-   Hopper-style cross-core DSMEM path, plus a
-   zero-arg `dxa_multicast` overload now feasible against the
-   `get_cluster_size()` CSR.
+6. **Cluster-scope cross-SM multicast** (receivers in other sockets),
+   through the L2 crossbar: an L2 response delivered to several sockets
+   (fork) or a socket-to-socket push turned around in the crossbar. Both
+   edit the L2 / cluster memory interconnect (a shared unit, V-ISO-6), and
+   the receiver needs the LMEM row, barrier and completion flag, which the
+   response tag does not carry. Socket scope (`VX_CFG_DXA_MCAST_XSM`) and
+   any-rank issue (absolute `cta_mask`) are built. The Hopper-style DSMEM
+   path is not.
 
 **Superseded directions** (recorded to avoid revival): the original
 5-stage `setup→addr_gen→gmem_req→rsp_buf→smem_wr` worker with separate

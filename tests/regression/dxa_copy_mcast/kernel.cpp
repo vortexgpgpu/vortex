@@ -30,14 +30,35 @@ __kernel void kernel_main(kernel_arg_t* arg) {
   vortex::group_barrier  group_bar(1, num_recv);
   const bool is_loader_warp = (get_sub_group_id() == 0);
 
-  if (is_loader_warp) {
-    // Helper bundles expect_tx + sync_and_issue so the mask <-> expect_tx
-    // invariant cannot be violated by hand. Mask = (1<<num_recv) - 1.
-    vortex::dxa_multicast_2d mc(kDescSrc, num_recv, local_bar, group_bar);
-    mc.sync_and_issue(shmem, /*coord0=*/0, /*coord1=*/0);
+  if (arg->mode == 0) {
+    if (is_loader_warp) {
+      // Helper bundles expect_tx + sync_and_issue so the mask <-> expect_tx
+      // invariant cannot be violated by hand. Mask = (1<<num_recv) - 1.
+      vortex::dxa_multicast_2d mc(kDescSrc, num_recv, local_bar, group_bar);
+      mc.sync_and_issue(shmem, /*coord0=*/0, /*coord1=*/0);
+    }
+    // ALL warps of THIS CTA wait for the multicast release to land in LMEM.
+    local_bar.arrive_and_wait();
+  } else {
+    // Absolute-rank masks: any issuer, any subset (single-warp CTAs).
+    const uint32_t rank     = get_cluster_rank();
+    const uint32_t issuer   = mc_issuer(arg->mode, num_recv);
+    const uint32_t mask     = mc_mask(arg->mode, num_recv);
+    const bool     receives = (mask >> rank) & 1u;
+    const size_t   col      = threadIdx.x;
+    for (size_t r = 0; r < tile_rows; ++r) {
+      if (col < tile_cols) shmem[r * tile_cols + col] = MC_SENTINEL;
+    }
+    vx_fence();
+    if (receives) local_bar.expect_tx(1);
+    group_bar.arrive_and_wait();      // every receiver has armed its barrier
+    if (rank == issuer) {
+      vx_dxa_issue_2d_multicast_wg(kDescSrc, vx_dxa_mc_bar(local_bar.id(), issuer),
+                                   shmem, 0, 0, mask);
+    }
+    if (receives) local_bar.arrive_and_wait();
+    group_bar.arrive_and_wait();      // all receivers landed: no write in flight
   }
-  // ALL warps of THIS CTA wait for the multicast release to land in LMEM.
-  local_bar.arrive_and_wait();
 
   // Store the received tile to dst region for host verification.
   // Layout: dst[cta_id * tile_elems + r * tile_cols + c]

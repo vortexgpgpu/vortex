@@ -92,6 +92,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Multicast (always available; active when is_multicast is set).
     input  wire                        is_multicast,
     input  wire [`VX_CFG_NUM_WARPS-1:0]       cta_mask,
+    input  wire [DXA_MC_RANK_W-1:0]    mc_rank,       // issuer's cluster rank q
     input  wire [31:0]                 smem_stride,
 
     // K-major scatter mode (stable per transfer):
@@ -698,21 +699,24 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg  [`VX_CFG_NUM_WARPS-1:0] replay_onehot_r;    // PE onehot of replay_vec_r
     reg                          replay_has_rem_r;   // PE valid of replay_vec_r
     reg                          replay_is_last_r;   // replay_vec_r is one bit
-    // Per-receiver SMEM word offset = stride_words × (receivers serviced so far
-    // in this word). Maintained as a running accumulator instead of a multiply:
-    // +stride_words per serviced receiver, reset at each word boundary. Removes
-    // both the popcount and the address-path multiply.
+    // Per-receiver SMEM word offset = stride_words × (r - q), r = the receiver's
+    // absolute cluster rank (its bit index in cta_mask) and q = the issuer's
+    // rank. It follows the bit index, not the count of receivers served, so a
+    // sparse mask writes the same CTA whose barrier it signals. Registered
+    // alongside replay_next_idx_r (computed from replay_idx_next).
     reg  [SMEM_ADDR_WIDTH-1:0]   beat_offset_r;
 
     wire [MC_NW_BITS-1:0]  replay_next_idx      = replay_next_idx_r;
     wire                   replay_has_remaining = replay_has_rem_r;
     wire                   replay_is_last       = replay_is_last_r;
 
+    // the receiver offsets are built (below)
+    wire mc_ready;
     wire mc_write_valid = transfer_active && drain_valid
-                       && (!is_multicast || replay_has_remaining);
+                       && (!is_multicast || (replay_has_remaining && mc_ready));
     wire mc_write_fire = mc_write_valid && smem_bus_if.req_ready;
     assign smem_wr_ready_internal = is_multicast
-        ? (smem_bus_if.req_ready && (!replay_has_remaining || replay_is_last))
+        ? (smem_bus_if.req_ready && mc_ready && (!replay_has_remaining || replay_is_last))
         : smem_bus_if.req_ready;
 
     // Next-cycle replay mask: clear the bit that fires this beat, reload
@@ -727,15 +731,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         :                     (replay_vec_r & ~replay_onehot_r); // advance in word
 
     // stride_words: smem_stride is byte units on the bus; convert to word units
-    // (SMEM_OFF_W = log2(SMEM_WORD_SIZE)). The accumulator mirrors the
-    // replay_vec_next state machine: 0 when idle/word-boundary, hold on stall,
-    // +stride_words per serviced receiver.
+    // (SMEM_OFF_W = log2(SMEM_WORD_SIZE)).
     wire [SMEM_ADDR_WIDTH-1:0] stride_words = SMEM_ADDR_WIDTH'(smem_stride >> SMEM_OFF_W);
-    wire [SMEM_ADDR_WIDTH-1:0] beat_offset_next =
-          ~drain_valid      ? '0                              // idle: prime to 0
-        : ~replay_beat_fire ? beat_offset_r                   // stalled mid-word
-        : replay_is_last    ? '0                              // word done: reset
-        :                     (beat_offset_r + stride_words); // advance one receiver
 
     // Pre-decode the next mask for the registered control.
     wire [MC_NW_BITS-1:0]        replay_idx_next;
@@ -751,6 +748,61 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     );
     wire replay_islast_next = replay_hasrem_next
                            && (replay_vec_next == replay_onehot_next);
+
+    wire [MC_NW_BITS-1:0] mc_rank_nw = MC_NW_BITS'(mc_rank);
+    // a rank at or above NUM_WARPS names no CTA slot
+    if (MC_NW_BITS < DXA_MC_RANK_W) begin : g_mc_rank_hi_unused
+        `UNUSED_VAR (mc_rank[DXA_MC_RANK_W-1:MC_NW_BITS])
+    end
+
+    // Receiver offsets (r - q) x stride_words, one per rank the mask can
+    // name, built at the start of each transfer: q x stride by MC_NW_BITS
+    // shifted subtracts, then one entry per cycle by adding stride_words. The
+    // replay then reads the next receiver's offset from the table, with no
+    // multiply in the per-beat path. A transfer's first line arrives after
+    // its global read, well after the MC_NW_BITS + MC_W build cycles; a
+    // multicast waits for the table otherwise. Offsets wrap modulo
+    // 2^SMEM_ADDR_WIDTH, the signed offset in two's complement.
+    localparam MC_W      = `MIN(`VX_CFG_NUM_WARPS, 32);
+    localparam MC_W_BITS = `LOG2UP(MC_W);
+    localparam MC_STEPS  = MC_NW_BITS + MC_W;
+    localparam MC_STEP_W = `CLOG2(MC_STEPS+1);
+    wire [SMEM_ADDR_WIDTH-1:0] beat_offset_next;
+    if (`VX_CFG_DXA_MCAST_XSM) begin : g_mc_off_none
+        // receivers are cores, at the issuer's offset
+        assign mc_ready         = 1'b1;
+        assign beat_offset_next = '0;
+        `UNUSED_VAR (stride_words)
+    end else begin : g_mc_off_tab
+        reg [MC_W-1:0][SMEM_ADDR_WIDTH-1:0] off_tab_r;
+        reg [SMEM_ADDR_WIDTH-1:0]           off_acc_r;
+        reg [MC_STEP_W-1:0]                 off_step_r;
+        reg                                 off_done_r;
+        always @(posedge clk) begin
+            if (reset || transfer_start) begin
+                off_acc_r  <= '0;
+                off_step_r <= '0;
+                off_done_r <= 1'b0;
+            end else if (!off_done_r) begin
+                off_step_r <= off_step_r + 1'b1;
+                off_done_r <= (off_step_r == MC_STEP_W'(MC_STEPS - 1));
+                if (off_step_r < MC_STEP_W'(MC_NW_BITS)) begin
+                    if (((mc_rank_nw >> off_step_r) & MC_NW_BITS'(1)) != '0) begin
+                        off_acc_r <= off_acc_r - (stride_words << off_step_r);
+                    end
+                end else begin
+                    off_tab_r[MC_W_BITS'(off_step_r - MC_STEP_W'(MC_NW_BITS))] <= off_acc_r;
+                    off_acc_r <= off_acc_r + stride_words;
+                end
+            end
+        end
+        assign mc_ready         = off_done_r;
+        assign beat_offset_next = off_tab_r[MC_W_BITS'(replay_idx_next)];
+        if (MC_NW_BITS > MC_W_BITS) begin : g_idx_hi_unused
+            // the mask names ranks below 32 only
+            `UNUSED_VAR (replay_idx_next[MC_NW_BITS-1:MC_W_BITS])
+        end
+    end
 
     always @(posedge clk) begin
         if (reset || transfer_start) begin
@@ -772,7 +824,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // Base word addr per beat: km_word_addr in K-major (per-elem scatter),
     // fb_word_addr_r in row-major (streamed). Replay adds the per-receiver
-    // offset accumulated in beat_offset_r (VX_dxa_setup rounds smem_stride to
+    // offset held in beat_offset_r (VX_dxa_setup rounds smem_stride to
     // the CTA slot pitch, a multiple of LMEM_SLOT_ALIGN, itself a multiple of
     // SMEM_WORD_SIZE, so the byte→word shift in stride_words is lossless).
     `STATIC_ASSERT((LMEM_SLOT_ALIGN % SMEM_WORD_SIZE) == 0,
@@ -787,8 +839,32 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         `UNUSED_VAR (per_lane_stride_bytes[15:DXA_SMEM_ADDR_W])
     end
 
+    // Multicast receiver r: with XSM the socket core (issuer core + r - q) at
+    // the issuer's LMEM offset and barrier, else the CTA slot (issuer slot +
+    // r - q) of the issuer's core.
+    wire [SMEM_ADDR_WIDTH-1:0] mc_word_addr;
+    wire [BAR_ADDR_W-1:0]      mc_bar_addr;
+    wire [NC_WIDTH-1:0]        tag_core_id;
+    if (`VX_CFG_DXA_MCAST_XSM) begin : g_mc_xsm
+        assign mc_word_addr = base_word_addr;
+        assign mc_bar_addr  = wr_bar_addr;
+        assign tag_core_id  = is_multicast
+            ? NC_WIDTH'(wr_core_id + NC_WIDTH'(replay_next_idx) - NC_WIDTH'(mc_rank_nw))
+            : wr_core_id;
+        `UNUSED_VAR (replay_addr)
+        // a cluster spans the cores of one socket: the low rank bits
+        `UNUSED_VAR (replay_next_idx)
+        `UNUSED_VAR (mc_rank_nw)
+    end else begin : g_mc_slot
+        assign mc_word_addr = replay_addr;
+        // the slot field is the top of the barrier address, so the sum wraps within it
+        assign mc_bar_addr  = BAR_ADDR_W'(wr_bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS)
+                                                      - (BAR_ADDR_W'(mc_rank_nw) << NB_BITS));
+        assign tag_core_id  = wr_core_id;
+    end
+
     assign smem_wr_valid   = mc_write_valid;
-    assign smem_wr_addr    = is_multicast ? replay_addr : base_word_addr;
+    assign smem_wr_addr    = is_multicast ? mc_word_addr : base_word_addr;
     assign smem_req_fire   = smem_wr_valid && smem_bus_if.req_ready;
 
     wire is_last_drain = fb_last && drain_will_empty;
@@ -802,9 +878,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // && req_ready, so qualifying with req_ready here is redundant.
     wire smem_wr_attr_last = wr_notify && (
         is_multicast ? (mc_write_valid && is_last_drain) : smem_wr_last_pkt);
-    wire [BAR_ADDR_W-1:0] smem_wr_attr_bar = is_multicast
-        ? BAR_ADDR_W'(wr_bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS))
-        : wr_bar_addr;
+    wire [BAR_ADDR_W-1:0] smem_wr_attr_bar = is_multicast ? mc_bar_addr : wr_bar_addr;
 
     // ════════════════════════════════════════════════════════════════════
     // SMEM bus wiring
@@ -816,7 +890,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign smem_bus_if.req_data.byteen = fb_word_byteen;
     assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_bar};
     assign smem_bus_if.req_data.tag.uuid  = wr_uuid;   // tag DXA write with its issuing uuid
-    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(wr_core_id) << ENGINE_VALUE_W;
+    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(tag_core_id) << ENGINE_VALUE_W;
     assign smem_bus_if.rsp_ready       = 1'b0;
 
     `UNUSED_VAR (smem_bus_if.rsp_valid)

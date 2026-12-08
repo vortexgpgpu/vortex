@@ -132,6 +132,7 @@ module VX_dxa_unit import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_req_data_in.meta      = meta;
     assign dxa_req_data_in.coords    = coords;
     assign dxa_req_data_in.cta_mask  = `VX_CFG_NUM_WARPS'(cta_bits);
+    assign dxa_req_data_in.mc_rank   = meta[DXA_MC_RANK_LSB +: DXA_MC_RANK_W];
 `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     assign dxa_req_data_in.is_s2g    = execute_if.data.op_args.dxa.is_s2g;
 `endif
