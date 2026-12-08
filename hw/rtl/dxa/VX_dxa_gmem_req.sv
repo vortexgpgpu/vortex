@@ -277,7 +277,12 @@ module VX_dxa_gmem_req import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                     ctx_count_r[c]  <= '0;
                     ctx_issued_r[c] <= 1'b0;
                 end else begin
-                    ctx_count_r[c] <= ctx_count_r[c] + SEQ_W'(inc) - SEQ_W'(dec);
+                    // +1 / -1 from the register, selected by inc and dec
+                    if (inc && ~dec) begin
+                        ctx_count_r[c] <= ctx_count_r[c] + SEQ_W'(1);
+                    end else if (dec && ~inc) begin
+                        ctx_count_r[c] <= ctx_count_r[c] - SEQ_W'(1);
+                    end
                     // the start pulse carries the new context in ag_ctx
                     if (transfer_start && (ag_ctx == 1'(c))) begin
                         ctx_issued_r[c] <= 1'b0;
