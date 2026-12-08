@@ -146,6 +146,12 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
     `UNUSED_VAR (lmem_dma_rd_if.rsp_data)
 `endif
 
+    // the DXA's tensor stores read rows on its port
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    localparam LMEM_DXA_READS = 1;
+`else
+    localparam LMEM_DXA_READS = 0;
+`endif
     VX_lmem_unit #(
         .INSTANCE_ID   (`SFORMATF(("%s-lmem", INSTANCE_ID))),
         .SIZE          (`VX_CFG_LMEM_SIZE),
@@ -158,6 +164,7 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
         .DMA_WR_ENABLE (`VX_CFG_EXT_DXA_ENABLED),
         .DMA_RD_ENABLE (`VX_CFG_TCU_WGMMA_ENABLED),
         .DMA_TAG_WIDTH (LMEM_DMA_RD_TAG_W),
+        .DMA_WR_READS  (LMEM_DXA_READS),
         .AMO_ENABLE    (`VX_CFG_EXT_A_ENABLED),
         .MTX_ENABLE    (`VX_CFG_LMEM_MATRIX_PORT_ENABLED)
     ) lmem_unit (
