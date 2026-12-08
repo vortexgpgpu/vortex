@@ -12,6 +12,7 @@ using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, W
 // DXA descriptor slots (programmed by the host).
 constexpr uint32_t kDescA = 0;
 constexpr uint32_t kDescB = 1;
+constexpr uint32_t kDescC = 2;
 
 constexpr uint32_t BK = KSUB * ctx::tileK; // K per stage
 
@@ -29,7 +30,13 @@ constexpr uint32_t kWaitN = 1;
 constexpr uint32_t kBarFull = 1;
 constexpr uint32_t kBarEmpty = 1 + STAGES;
 constexpr uint32_t kBarOrder = 1 + 2 * STAGES;
-static_assert(STAGES > kWaitN && kBarOrder + 2 <= VX_CFG_NUM_BARRIERS, "STAGES exceeds the barrier count");
+// Tensor-store epilogue: staged[c] = consumer c's warps wrote its staging
+// tile, read[c] = consumer c's tensor store has read it.
+constexpr uint32_t kBarStaged = kBarOrder + 2;
+constexpr uint32_t kBarRead = kBarStaged + 2;
+static_assert(STAGES > kWaitN && (S2G ? kBarRead + 2 : kBarOrder + 2) <= VX_CFG_NUM_BARRIERS,
+              "STAGES exceeds the barrier count");
+static_assert(!S2G || PPK, "S2G needs PPK");
 static_assert(!SWZ || (B_KMAJOR && BK * sizeof(ctx::input_t) == 128),
               "SWZ needs B_KMAJOR and 128-byte stage rows (BK = 64 fp16)");
 static_assert(!PPK || (B_KMAJOR && (STAGES & (STAGES - 1)) == 0), "PPK needs B_KMAJOR and a power-of-two STAGES");
@@ -146,7 +153,8 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     const uint32_t da0 = vt::vx_make_smem_desc(L.A(0) + wm * ctx::xtileM * BK, BK * sizeof(ctx::input_t), kSwz).value;
     const uint32_t db0 = vt::vx_make_smem_desc(L.B(0), kLdB, kSwz).value;
     ctx::fragment_acc fragC;
-    for (uint32_t j = c, i = 0; j < my_tiles; j += 2, ++i) {
+    uint32_t j = c, i = 0;
+    for (; j < my_tiles; j += 2, ++i) {
       if (c == 1) {
         vx_barrier_wait(order_id(1), i & 1);
       } else if (i >= 1) {
@@ -197,10 +205,39 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         const uint32_t t = cta_lin;
 #endif
         const uint32_t wmr = ((uint32_t)csr_read(VX_CSR_CTA_THREAD_ID_X) / VX_CFG_NUM_THREADS) % VX_CFG_ISSUE_WIDTH;
+#if S2G
+        // the consumer's staging tile, behind the stage ring
+        constexpr uint32_t kStageBytes = (cta_M * BK + BK * cta_N) * sizeof(ctx::input_t);
+        constexpr uint32_t kStgBytes = cta_M * cta_N * sizeof(ctx::output_t);
+        auto *stg = reinterpret_cast<char *>(__local_mem()) + STAGES * kStageBytes + c * kStgBytes;
+        const uint32_t slot_id = (uint32_t)get_local_group_id();
+        const uint32_t staged_id = ((kBarStaged + c) << 8) | slot_id;
+        const uint32_t read_id = ((kBarRead + c) << 8) | slot_id;
+        if (i != 0) {
+          vx_barrier_wait(read_id, (i - 1) & 1);
+        }
+        ctx::store_matrix_sync(reinterpret_cast<ctx::output_t *>(stg) + wmr * ctx::xtileM * cta_N, fragC, cta_N);
+        // every warp's rows are in the local memory's engine
+        vx_barrier(staged_id, VX_CFG_ISSUE_WIDTH);
+        if (wmr == 0) {
+          const void *src = vx_dxa_fence_smem(stg);
+          vx_barrier_expect_tx(read_id, 1);
+          vx_dxa_store_2d_wg(kDescC, read_id, src, (t % txs) * cta_N, (t / txs) * cta_M);
+        }
+        vx_barrier_arrive(read_id, VX_CFG_ISSUE_WIDTH);
+#else
         auto pT = reinterpret_cast<ctx::output_t *>(a->C_addr) + ((t / txs) * cta_M + wmr * ctx::xtileM) * Nn + (t % txs) * cta_N;
         ctx::store_matrix_sync(pT, fragC, Nn);
+#endif
       }
     }
+#if S2G
+    // the last tensor store has read the staging tile before the CTA's
+    // shared memory is released
+    if (i != 0) {
+      vx_barrier_wait(((kBarRead + c) << 8) | get_local_group_id(), (i - 1) & 1);
+    }
+#endif
     return;
   }
 #else

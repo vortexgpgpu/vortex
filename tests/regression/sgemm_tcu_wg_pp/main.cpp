@@ -232,6 +232,7 @@ vx_kernel_h kernel = nullptr;
 kernel_arg_t kernel_arg = {};
 constexpr uint32_t kDescA = 0;
 constexpr uint32_t kDescB = 1;
+constexpr uint32_t kDescC = 2;
 
 static void show_usage() {
   std::cout << "Vortex SGEMM TCU warp-specialized ping-pong WGMMA+DXA Test." << std::endl;
@@ -379,6 +380,10 @@ int main(int argc, char *argv[]) {
 
   // SMEM: STAGES x {A [cta_M x BK], B [BK x cta_N]}.
   uint32_t smem_size = STAGES * (cta_M * BK + BK * cta_N) * sizeof(itype_t);
+#if S2G
+  // and the two consumers' staging tiles of C
+  smem_size += 2 * cta_M * cta_N * sizeof(otype_t);
+#endif
 
   // The CTA dispatcher puts a CTA's warp ranks on consecutive issue slices,
   // each on its slice's lowest free warp. A CTA launched while another CTA
@@ -493,6 +498,15 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vortex::dxa::set_layout(device, kDescB,
                                    vortex::dxa::Layout::BlockMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t)));
   RT_CHECK(vortex::dxa::set_tile_geometry(device, kDescB, /*tcN=*/cfg::tcN, /*blk_k=*/cfg::b_blk_k));
+#endif
+
+#if S2G
+  // Descriptor C: the tensor stores write cta_N columns x cta_M rows of C.
+  RT_CHECK(vortex::dxa::program_2d(device, kDescC, kernel_arg.C_addr,
+                                   /*size0=*/N, /*size1=*/M,
+                                   /*stride0_bytes=*/N * sizeof(otype_t),
+                                   /*tile0=*/cta_N, /*tile1=*/cta_M,
+                                   /*elem_bytes=*/sizeof(otype_t)));
 #endif
 
   std::cout << "load kernel module" << std::endl;
