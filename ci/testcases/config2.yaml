@@ -62,6 +62,15 @@ tests:
     cores: 2
     l2cache: true
   args: -n1 -tiadd -tgbar -q
+# The multiply and divide DPI models are opt-in (VX_config.toml): dogfood's
+# integer cases with both models in, on the simulator and on the RTL.
+- id: dogfood-muldiv-dpi
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dogfood
+  configs: -DVX_CFG_IMUL_DPI_ENABLE -DVX_CFG_IDIV_DPI_ENABLE
 - id: isa-32i-1
   via: make-run
   drivers:

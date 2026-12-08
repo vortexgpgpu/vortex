@@ -18,18 +18,14 @@
 // entry drains one token per cycle when the fill lands.
 //
 // NUM_REQS lanes probe the table in parallel for hit-under-miss; the allocate
-// path reuses the probing lane's result (alloc_vpn == probe_vpn[alloc_lane]) so
-// the wide dedup compare stays off the enqueue path. A lane flagged probe_order
-// joins a same-VPN entry through the fill (probe_join): queuing behind the
-// entry's parked requests keeps per-lane program order for same-page accesses.
-// A lane without it takes its translation from the array once the fill lands.
+// path reuses the result of the lane alloc_sel picks (alloc_vpn is that lane's
+// probe_vpn) so the wide dedup compare stays off the enqueue path. A lane
+// flagged probe_order joins a same-VPN entry through the fill (probe_join):
+// queuing behind the entry's parked requests keeps per-lane program order for
+// same-page accesses. A lane without it takes its translation from the array
+// once the fill lands.
 // DEDUP_LIVE_EXCLUDES_FAULT drops faulted entries from dedup (a new same-VPN
 // request re-walks); with it clear the request joins and shares the fault.
-// ALLOC_PROBE dedups the allocate against its own VPN instead: for a requester
-// that registers its park, whose lane probe is a cycle stale by then. An entry
-// that filled and freed while the park was registered still matches (retired_r):
-// the allocate re-arms it as filled, replaying from its kept translation rather
-// than walking the page again.
 //
 // The associative state (valid/vpn/control) is held in flip-flops — an all-entry
 // parallel compare cannot come from an addressable RAM. The wide single-read
@@ -45,7 +41,6 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     parameter QDATA_W    = 1,
     parameter QDEPTH     = 2,
     parameter DEDUP_LIVE_EXCLUDES_FAULT = 0,
-    parameter ALLOC_PROBE = 0,
     parameter ID_WIDTH   = `CLOG2(MSHR_SIZE)
 ) (
     input wire clk,
@@ -61,11 +56,9 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     input  wire [TLB_VPN_WIDTH-1:0]         alloc_vpn,
     input  tlb_access_e                     alloc_access,
     input  wire                             alloc_amo,
-    input  wire [`UP(`CLOG2(NUM_REQS))-1:0] alloc_lane,
+    input  wire [NUM_REQS-1:0]              alloc_sel,   // one-hot: the allocating lane
     input  wire [QDATA_W-1:0]               alloc_qdata,
     output wire                             alloc_ready,
-    // Occupied slots (registered); an allocation takes a free one at its edge.
-    output wire [MSHR_SIZE-1:0]             slot_valid,
 
     // Walk issue.
     output wire                       issue_valid,
@@ -113,13 +106,14 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     `STATIC_ASSERT(((MSHR_SIZE & (MSHR_SIZE-1)) == 0), ("VX_tlb_mshr requires MSHR_SIZE power-of-two"))
     `STATIC_ASSERT((ID_WIDTH >= IDX_W), ("VX_tlb_mshr requires ID_WIDTH >= CLOG2(MSHR_SIZE)"))
 
-    reg [MSHR_SIZE-1:0]        valid_r;
-    reg [MSHR_SIZE-1:0]        issued_r;
-    reg [MSHR_SIZE-1:0]        filled_r;
-    reg [MSHR_SIZE-1:0]        fault_r;
-    reg [TLB_VPN_WIDTH-1:0]    vpn_r    [MSHR_SIZE];
-    tlb_access_e               access_r [MSHR_SIZE];
-    reg [MSHR_SIZE-1:0]        amo_r;
+    // Entry state, one register set per entry (see the state update below).
+    wire [MSHR_SIZE-1:0]                    valid_r;
+    wire [MSHR_SIZE-1:0]                    issued_r;
+    wire [MSHR_SIZE-1:0]                    filled_r;
+    wire [MSHR_SIZE-1:0]                    fault_r;
+    wire [MSHR_SIZE-1:0][TLB_VPN_WIDTH-1:0] vpn_r;
+    wire [MSHR_SIZE-1:0][1:0]               access_r;
+    wire [MSHR_SIZE-1:0]                    amo_r;
 
     // ---------------------------------------------------------------------
     // VPN probes and allocate target
@@ -131,69 +125,55 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     // are killed rather than replayed: a new request re-walks.
     wire [MSHR_SIZE-1:0] live = DEDUP_LIVE_EXCLUDES_FAULT ? (valid_r & ~fault_r) : valid_r;
 
-    wire [NUM_REQS-1:0]            probe_match;
-    wire [NUM_REQS-1:0][IDX_W-1:0] probe_slot;
+    // Live entries hold distinct VPNs, so a lane's match vector is one-hot
+    // (or empty) and selects the entry directly, with no index encode.
+    wire [NUM_REQS-1:0][MSHR_SIZE-1:0] probe_m;
+    wire [NUM_REQS-1:0]                probe_match;
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_probe
-        wire [MSHR_SIZE-1:0] m;
         wire [MSHR_SIZE-1:0] j;
         for (genvar e = 0; e < MSHR_SIZE; ++e) begin : g_m
             wire vpn_eq = (vpn_r[e] == probe_vpn[l]);
-            assign m[e] = live[e] && vpn_eq;
+            assign probe_m[l][e] = live[e] && vpn_eq;
             // The order bit gates each entry's compare rather than the reduced
             // match, so it folds into the compare tree, not the requester's.
             assign j[e] = live[e] && probe_order[l] && vpn_eq;
         end
-        assign probe_join[l] = (| j);
-        VX_priority_encoder #(
-            .N (MSHR_SIZE)
-        ) probe_enc (
-            .data_in    (m),
-            `UNUSED_PIN (onehot_out),
-            .index_out  (probe_slot[l]),
-            .valid_out  (probe_match[l])
-        );
+        assign probe_match[l] = (| probe_m[l]);
+        assign probe_join[l]  = (| j);
     end
 
-    wire             has_match;
-    wire [IDX_W-1:0] match_slot;
-    wire                 rearm;       // the allocate re-arms a retired entry
-    wire [MSHR_SIZE-1:0] retired;     // freed after a good fill, translation kept
-    if (ALLOC_PROBE != 0) begin : g_alloc_probe
-        wire [MSHR_SIZE-1:0] m;
-        for (genvar e = 0; e < MSHR_SIZE; ++e) begin : g_m
-            assign m[e] = (live[e] || retired[e]) && (vpn_r[e] == alloc_vpn);
-        end
-        VX_priority_encoder #(
-            .N (MSHR_SIZE)
-        ) alloc_enc (
-            .data_in    (m),
-            `UNUSED_PIN (onehot_out),
-            .index_out  (match_slot),
-            .valid_out  (has_match)
-        );
-        assign rearm = has_match && retired[match_slot];
-        `UNUSED_VAR (alloc_lane)
-        `UNUSED_VAR (probe_match)
-        `UNUSED_VAR (probe_slot)
-    end else begin : g_lane_probe
-        // Allocate reuses the probing lane's dedup result.
-        assign has_match  = probe_match[alloc_lane];
-        assign match_slot = probe_slot[alloc_lane];
-        assign rearm      = 1'b0;
-    end
+    // Allocate reuses the probing lane's dedup result.
+    wire                 has_match = (| (probe_match & alloc_sel));
+    wire [MSHR_SIZE-1:0] match_oh;
+    VX_onehot_mux #(
+        .DATAW (MSHR_SIZE),
+        .N     (NUM_REQS)
+    ) match_mux (
+        .data_in  (probe_m),
+        .sel_in   (alloc_sel),
+        .data_out (match_oh)
+    );
 
-    wire             has_free;
-    wire [IDX_W-1:0] free_slot;
+    wire                 has_free;
+    wire [MSHR_SIZE-1:0] free_oh;
     VX_priority_encoder #(
         .N (MSHR_SIZE)
     ) free_enc (
         .data_in    (~valid_r),
-        `UNUSED_PIN (onehot_out),
-        .index_out  (free_slot),
+        .onehot_out (free_oh),
+        `UNUSED_PIN (index_out),
         .valid_out  (has_free)
     );
 
-    wire [IDX_W-1:0] alloc_target = has_match ? match_slot : free_slot;
+    wire [MSHR_SIZE-1:0] alloc_oh = has_match ? match_oh : free_oh;
+    wire [IDX_W-1:0]     alloc_target;
+    VX_onehot_encoder #(
+        .N (MSHR_SIZE)
+    ) alloc_enc (
+        .data_in   (alloc_oh),
+        .data_out  (alloc_target),
+        `UNUSED_PIN (valid_out)
+    );
 
     // ---------------------------------------------------------------------
     // Per-entry requester queues, pooled into one shared payload RAM. Entry e
@@ -229,34 +209,43 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     // so an accepted request would be dropped with no replay or kill; the
     // requester retries against the flushed TLB instead.
     // ---------------------------------------------------------------------
-    assign alloc_ready = !flush && (has_match ? !q_full[match_slot] : has_free);
+    assign alloc_ready = !flush && (has_match ? ~(| (match_oh & q_full)) : has_free);
     wire alloc_fire = alloc_valid && alloc_ready;
-    assign slot_valid = valid_r;
+    wire [MSHR_SIZE-1:0] alloc_new_oh = (alloc_fire && !has_match) ? free_oh : '0;
 
     // ---------------------------------------------------------------------
     // Issue
     // ---------------------------------------------------------------------
-    // Round-robin from the entry after the last issued one: with the walker
-    // saturated, a fixed priority would keep handing low slots, refilled by
-    // new misses, ahead of a pending high slot forever.
+    // Round-robin from a pointer that rotates past each issued entry: the first
+    // pending entry at or above it, else the first pending entry. A freed entry
+    // is re-allocated lowest-first, so a lowest-first issue would let the low
+    // entries recycle ahead of a waiting high entry for as long as the walker
+    // stays saturated; with the rotation a pending entry issues within
+    // MSHR_SIZE issues.
     wire [MSHR_SIZE-1:0] issue_pend = valid_r & ~issued_r;
     reg  [IDX_W-1:0]     issue_rr_r;
-
-    wire [2*MSHR_SIZE-1:0] issue_dup = {issue_pend, issue_pend} >> issue_rr_r;
-    wire [MSHR_SIZE-1:0]   issue_rot = issue_dup[MSHR_SIZE-1:0];
-    `UNUSED_VAR (issue_dup)
-
-    wire             has_issue;
-    wire [IDX_W-1:0] issue_sel_rot;
+    wire [MSHR_SIZE-1:0] issue_pend_upper = issue_pend & ({MSHR_SIZE{1'b1}} << issue_rr_r);
+    wire                 has_issue, has_issue_upper;
+    wire [IDX_W-1:0]     issue_sel, issue_sel_upper, issue_sel_lower;
+    wire [MSHR_SIZE-1:0] issue_oh, issue_oh_upper, issue_oh_lower;
+    VX_priority_encoder #(
+        .N (MSHR_SIZE)
+    ) issue_upper_enc (
+        .data_in    (issue_pend_upper),
+        .onehot_out (issue_oh_upper),
+        .index_out  (issue_sel_upper),
+        .valid_out  (has_issue_upper)
+    );
     VX_priority_encoder #(
         .N (MSHR_SIZE)
     ) issue_enc (
-        .data_in    (issue_rot),
-        `UNUSED_PIN (onehot_out),
-        .index_out  (issue_sel_rot),
+        .data_in    (issue_pend),
+        .onehot_out (issue_oh_lower),
+        .index_out  (issue_sel_lower),
         .valid_out  (has_issue)
     );
-    wire [IDX_W-1:0] issue_sel = issue_sel_rot + issue_rr_r;
+    assign issue_oh  = has_issue_upper ? issue_oh_upper  : issue_oh_lower;
+    assign issue_sel = has_issue_upper ? issue_sel_upper : issue_sel_lower;
 
     // Register the outgoing issue interface; the entry selection above is combinational.
     localparam ISSUE_W = `UP(ID_WIDTH) + $bits(tlb_access_e) + 1 + TLB_VPN_WIDTH;
@@ -282,6 +271,14 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     assign issue_vpn    = issue_dout[TLB_VPN_WIDTH-1:0];
     wire issue_fire = has_issue && issue_accept;
 
+    always @(posedge clk) begin
+        if (reset || flush) begin
+            issue_rr_r <= '0;
+        end else if (issue_fire) begin
+            issue_rr_r <= issue_sel + IDX_W'(1);
+        end
+    end
+
     // ---------------------------------------------------------------------
     // Fill
     // ---------------------------------------------------------------------
@@ -300,7 +297,7 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
 
     assign fault_valid  = fill_fire && fill_fault;
     assign fault_vpn    = vpn_r[fill_idx];
-    assign fault_access = access_r[fill_idx];
+    assign fault_access = tlb_access_e'(access_r[fill_idx]);
 
     // ---------------------------------------------------------------------
     // Drain slot selection, computed one cycle ahead so both payload reads
@@ -317,9 +314,10 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     wire                 drain_pop;
     wire [MSHR_SIZE-1:0] fill_mask;
 
-    reg [IDX_W-1:0] drain_sel_r;
-    reg             has_drain_r;
-    reg [IDX_W-1:0] drain_rr_r;
+    reg [IDX_W-1:0]     drain_sel_r;
+    reg [MSHR_SIZE-1:0] drain_oh_r;
+    reg                 has_drain_r;
+    reg [IDX_W-1:0]     drain_rr_r;
 
     for (genvar e = 0; e < MSHR_SIZE; ++e) begin : g_fill_mask
         assign fill_mask[e] = fill_fire && (fill_idx == IDX_W'(e));
@@ -327,34 +325,51 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
 
     wire [MSHR_SIZE-1:0] drain_pend_n = (valid_r & filled_r) | fill_mask;
 
-    // Rotate the pending vector to the registered pointer: the pointer lags
-    // its pop by one cycle, keeping the ready path out of the read-address
-    // cone. An entry can win at most two consecutive pops, so the wait bound
-    // doubles but stays bounded. Power-of-two MSHR_SIZE makes the index
-    // addition below wrap for free.
-    wire [2*MSHR_SIZE-1:0] pend_dup = {drain_pend_n, drain_pend_n} >> drain_rr_r;
-    wire [MSHR_SIZE-1:0]   pend_rot = pend_dup[MSHR_SIZE-1:0];
-    `UNUSED_VAR (pend_dup)
+    // Round-robin from the registered pointer: the first pending entry at or
+    // above it, else the first pending entry. The pointer lags its pop by one
+    // cycle, keeping the ready path out of the read-address cone. An entry can
+    // win at most two consecutive pops, so the wait bound doubles but stays
+    // bounded.
+    wire [MSHR_SIZE-1:0] rr_upper = {MSHR_SIZE{1'b1}} << drain_rr_r;
+    wire [MSHR_SIZE-1:0] pend_upper = drain_pend_n & rr_upper;
 
-    wire             has_drain_n;
-    wire [IDX_W-1:0] sel_rot;
+    wire                 has_upper, has_drain_n;
+    wire [MSHR_SIZE-1:0] upper_oh, lower_oh;
+    VX_priority_encoder #(
+        .N (MSHR_SIZE)
+    ) drain_upper_enc (
+        .data_in    (pend_upper),
+        .onehot_out (upper_oh),
+        `UNUSED_PIN (index_out),
+        .valid_out  (has_upper)
+    );
     VX_priority_encoder #(
         .N (MSHR_SIZE)
     ) drain_enc (
-        .data_in    (pend_rot),
-        `UNUSED_PIN (onehot_out),
-        .index_out  (sel_rot),
+        .data_in    (drain_pend_n),
+        .onehot_out (lower_oh),
+        `UNUSED_PIN (index_out),
         .valid_out  (has_drain_n)
     );
-    wire [IDX_W-1:0] drain_sel_n = sel_rot + drain_rr_r;
+    wire [MSHR_SIZE-1:0] drain_oh_n = has_upper ? upper_oh : lower_oh;
+    wire [IDX_W-1:0]     drain_sel_n;
+    VX_onehot_encoder #(
+        .N (MSHR_SIZE)
+    ) drain_sel_enc (
+        .data_in   (drain_oh_n),
+        .data_out  (drain_sel_n),
+        `UNUSED_PIN (valid_out)
+    );
 
     always @(posedge clk) begin
         if (reset || flush) begin
             drain_sel_r <= '0;
+            drain_oh_r  <= '0;
             has_drain_r <= 1'b0;
             drain_rr_r  <= '0;
         end else begin
             drain_sel_r <= drain_sel_n;
+            drain_oh_r  <= drain_oh_n;
             has_drain_r <= has_drain_n;
             if (drain_pop) begin
                 drain_rr_r <= drain_sel_r + IDX_W'(1);
@@ -362,7 +377,7 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
         end
     end
 
-    wire drain_ne = !q_empty[drain_sel_r];
+    wire drain_ne = (| (drain_oh_r & ~q_empty));
 
     // ---------------------------------------------------------------------
     // Requester payload pool: one VX_dp_ram shared by all entries, addressed
@@ -371,8 +386,36 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     // registered read streams one token per cycle. The count==1 pop+push case
     // reads the slot written this cycle; the write-first read covers it.
     // ---------------------------------------------------------------------
-    wire [POOL_AW-1:0] pool_waddr = {alloc_target, tail_r[alloc_target]};
-    wire [PW-1:0] pool_rptr_n = head_r[drain_sel_n] + (q_pop[drain_sel_n] ? PW'(1) : PW'(0));
+    // Pointers selected one-hot. Each entry's head is formed both as is and
+    // past a pop of the registered drain entry, from registers only, and the
+    // two are selected in parallel: the pop, late behind the client's
+    // response ready, picks between them after the select.
+    wire [MSHR_SIZE-1:0][PW-1:0]   tail_vec;
+    wire [MSHR_SIZE-1:0][2*PW-1:0] head_vec;
+    for (genvar e = 0; e < MSHR_SIZE; ++e) begin : g_ptrs
+        assign tail_vec[e] = tail_r[e];
+        assign head_vec[e] = {head_r[e] + (drain_oh_r[e] ? PW'(1) : PW'(0)), head_r[e]};
+    end
+    wire [PW-1:0]   pool_wptr, pool_rptr_n;
+    wire [2*PW-1:0] head_sel_n;
+    VX_onehot_mux #(
+        .DATAW (PW),
+        .N     (MSHR_SIZE)
+    ) wptr_mux (
+        .data_in  (tail_vec),
+        .sel_in   (alloc_oh),
+        .data_out (pool_wptr)
+    );
+    VX_onehot_mux #(
+        .DATAW (2*PW),
+        .N     (MSHR_SIZE)
+    ) rptr_mux (
+        .data_in  (head_vec),
+        .sel_in   (drain_oh_n),
+        .data_out (head_sel_n)
+    );
+    assign pool_rptr_n = drain_pop ? head_sel_n[2*PW-1:PW] : head_sel_n[PW-1:0];
+    wire [POOL_AW-1:0] pool_waddr = {alloc_target, pool_wptr};
     wire [POOL_AW-1:0] pool_raddr = {drain_sel_n, pool_rptr_n};
     wire [QDATA_W-1:0] pool_rdata;
 
@@ -424,68 +467,77 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
     // Drain
     // ---------------------------------------------------------------------
     assign drain_valid = has_drain_r && drain_ne;
-    assign drain_fault = fault_r[drain_sel_r];
+    assign drain_fault = (| (drain_oh_r & fault_r));
     assign drain_qdata = pool_rdata;
     assign drain_pop   = drain_valid && drain_ready;
 
     // ---------------------------------------------------------------------
     // Queue push / pop wiring
     // ---------------------------------------------------------------------
+    wire [MSHR_SIZE-1:0] q_one;
     for (genvar e = 0; e < MSHR_SIZE; ++e) begin : g_qctrl
-        assign q_push[e] = alloc_fire && (alloc_target == IDX_W'(e));
-        assign q_pop[e]  = drain_pop && (drain_sel_r == IDX_W'(e));
+        assign q_push[e] = alloc_fire && alloc_oh[e];
+        assign q_pop[e]  = drain_pop && drain_oh_r[e];
+        assign q_one[e]  = (q_size[e] == SIZE_W'(1));
     end
 
     // Free the drained entry once its queue empties with no concurrent push.
-    wire drain_push = alloc_fire && (alloc_target == drain_sel_r);
+    wire drain_push = alloc_fire && (| (alloc_oh & drain_oh_r));
     assign drain_free = has_drain_r
-        && ((drain_ne && drain_pop && (q_size[drain_sel_r] == SIZE_W'(1)) && !drain_push)
+        && ((drain_ne && drain_pop && (| (drain_oh_r & q_one)) && !drain_push)
          || (!drain_ne && !drain_push));
 
     // ---------------------------------------------------------------------
     // State update
     // ---------------------------------------------------------------------
-    always @(posedge clk) begin
-        if (reset || flush) begin
-            issue_rr_r <= '0;
-        end else if (issue_fire) begin
-            issue_rr_r <= issue_sel + IDX_W'(1);
-        end
-    end
-
-    always @(posedge clk) begin
-        if (reset || flush) begin
-            valid_r  <= '0;
-            issued_r <= '0;
-            filled_r <= '0;
-            fault_r  <= '0;
-            amo_r    <= '0;
-        end else begin
-            if (alloc_fire && rearm) begin
-                valid_r[match_slot]  <= 1'b1;
-                filled_r[match_slot] <= 1'b1;
-            end
-            if (alloc_fire && !has_match) begin
-                valid_r[free_slot]  <= 1'b1;
-                issued_r[free_slot] <= 1'b0;
-                filled_r[free_slot] <= 1'b0;
-                fault_r[free_slot]  <= 1'b0;
-                vpn_r[free_slot]    <= alloc_vpn;
-                access_r[free_slot] <= alloc_access;
-                amo_r[free_slot]    <= alloc_amo;
-            end
-            if (issue_fire) begin
-                issued_r[issue_sel] <= 1'b1;
-            end
-            if (fill_fire) begin
-                filled_r[fill_idx] <= 1'b1;
-                fault_r[fill_idx]  <= fill_fault;
-            end
-            if (drain_free) begin
-                valid_r[drain_sel_r]  <= 1'b0;
-                filled_r[drain_sel_r] <= 1'b0;
+    // Per entry, each decoding its own events; later events take precedence.
+    // A free entry's request fields follow the allocate input every cycle, so
+    // they hold the request the cycle the entry is taken: their enable is the
+    // entry's own valid bit rather than the allocate decision.
+    for (genvar e = 0; e < MSHR_SIZE; ++e) begin : g_entries
+        reg                     e_valid, e_issued, e_filled, e_fault, e_amo;
+        reg [TLB_VPN_WIDTH-1:0] e_vpn;
+        reg [1:0]               e_access;
+        always @(posedge clk) begin
+            if (reset || flush) begin
+                e_valid  <= 1'b0;
+                e_issued <= 1'b0;
+                e_filled <= 1'b0;
+                e_fault  <= 1'b0;
+            end else begin
+                if (alloc_new_oh[e]) begin
+                    e_valid  <= 1'b1;
+                    e_issued <= 1'b0;
+                    e_filled <= 1'b0;
+                    e_fault  <= 1'b0;
+                end
+                if (issue_fire && issue_oh[e]) begin
+                    e_issued <= 1'b1;
+                end
+                if (fill_mask[e]) begin
+                    e_filled <= 1'b1;
+                    e_fault  <= fill_fault;
+                end
+                if (drain_free && drain_oh_r[e]) begin
+                    e_valid  <= 1'b0;
+                    e_filled <= 1'b0;
+                end
             end
         end
+        always @(posedge clk) begin
+            if (!e_valid) begin
+                e_vpn    <= alloc_vpn;
+                e_access <= alloc_access;
+                e_amo    <= alloc_amo;
+            end
+        end
+        assign valid_r[e]  = e_valid;
+        assign issued_r[e] = e_issued;
+        assign filled_r[e] = e_filled;
+        assign fault_r[e]  = e_fault;
+        assign amo_r[e]    = e_amo;
+        assign vpn_r[e]    = e_vpn;
+        assign access_r[e] = e_access;
     end
 
     // Pool ring pointers. QDEPTH is a power of two, so tail/head wrap for free.
@@ -512,29 +564,6 @@ module VX_tlb_mshr import VX_tlb_pkg::*; #(
                 end
             end
         end
-    end
-
-    // Retired entries: only a registered park can find its entry freed between
-    // its lane's probe and its allocate. The entry keeps issued_r set when it
-    // frees, so a re-arm restores valid and filled only.
-    if (ALLOC_PROBE != 0) begin : g_retired
-        reg [MSHR_SIZE-1:0] retired_r;
-        always @(posedge clk) begin
-            if (reset || flush) begin
-                retired_r <= '0;
-            end else begin
-                if (drain_free && !fault_r[drain_sel_r]) begin
-                    retired_r[drain_sel_r] <= 1'b1;
-                end
-                if (alloc_fire) begin
-                    retired_r[alloc_target] <= 1'b0;
-                end
-            end
-        end
-        assign retired = retired_r;
-    end else begin : g_no_retired
-        assign retired = '0;
-        `UNUSED_VAR (retired)
     end
 
     assign empty = ~(| valid_r);

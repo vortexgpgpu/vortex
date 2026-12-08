@@ -212,7 +212,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire mshr_pending_ovl_raw;
 
     // MSHR replay (dequeue) sideband
-    wire                           replay_valid, replay_ready, replay_rw;
+    wire                           replay_valid, replay_ready, replay_rw, replay_ready_ns;
     wire [`CS_LINE_ADDR_WIDTH-1:0] replay_addr;
     wire [WORD_SEL_WIDTH-1:0]      replay_wsel;
     wire [WORD_SIZE-1:0]           replay_byteen;
@@ -465,6 +465,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire flush_grant_ns  = fill_grant_ns && ~fill_mux_ns;
     wire creq_grant_ns   = flush_grant_ns && ~flush_valid;
 
+    // the replay's dequeue as the MSHR's stage-0 lookups see it: the stall left
+    // out, since a stall also holds stage 0 and its lookups count for nothing
+    assign replay_ready_ns = replay_grant && ~fwd_head_ns && ~replay_link_hold_ns && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full);
     assign replay_ready   = replay_grant && ~fwd_head_g && ~replay_link_hold_g && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
     assign mem_rsp_ready  = fill_grant_ns && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full && ~refetch_inflight
                          && ~replay_block && ~pipe_stall;
@@ -1150,6 +1153,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `UNUSED_PIN (size)
     );
 
+    // The core response queue's ready (driven at the queue below): the MSHR's
+    // forwarding lookup reads it.
+    wire crsp_queue_ready;
+
     VX_cache_mshr #(
         .INSTANCE_ID (`SFORMATF(("%s-mshr", INSTANCE_ID))),
         .BANK_ID     (BANK_ID),
@@ -1192,7 +1199,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .dequeue_data        ({replay_wsel, replay_byteen, replay_data, replay_tag, replay_idx, replay_amo}),
         .dequeue_id          (replay_id),
         .dequeue_ready       (replay_ready || fwd_fire),
-        .dequeue_fwd         (fwd_fire),
+        .dequeue_lookup      (replay_ready_ns || (fwd_head_ns && crsp_queue_ready)),
+        .dequeue_fwd_lookup  (fwd_head_ns && crsp_queue_ready),
         .dequeue_park        (park_sel),
         .dequeue_park_retry  (chain_retry),
         .dequeue_block       (replay_block),
@@ -1216,6 +1224,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .allocate_previd     (mshr_previd),
         `UNUSED_PIN (allocate_ready),
         .finalize_valid      (mshr_finalize_st1 && ~pipe_stall),
+        .finalize_lookup     (mshr_finalize_st1),
         .finalize_is_release (mshr_release_st1),
         // Only link an entry into the pending chain if it is KEPT (a miss). A
         // released (hit) entry must never become a chain member: otherwise the
@@ -1402,7 +1411,6 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         assign crsp_queue_valid = rd_rsp_stc && ~amo_chain_stall;
         assign crsp_req_stc     = crsp_queue_valid;
     end
-    wire crsp_queue_ready;
     // Plain-read responses byte-merge the AMO engine's in-flight writeback
     // bytes over the array word (stale until the writeback lands).
     if (AMO_ENABLE && IS_LLC) begin : g_read_word_fwd
@@ -2031,10 +2039,15 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         // Room for twice the pipe, so a few queued entries leave the
         // reservation (and the refetch loopback, which needs it) open.
         localparam LAZYQ_SIZE = 1 << `CLOG2(2 * PIPELINE_STAGES);
+        // The head is registered (OUT_REG; same cycles as the asynchronous
+        // read): it indexes the MSHR's address table, whose line address
+        // selects the tag and dirty sets, so the queue's LUTRAM read must not
+        // sit in front of them.
         VX_fifo_queue #(
             .DATAW    (MSHR_ADDR_WIDTH),
             .DEPTH    (LAZYQ_SIZE),
-            .ALM_FULL (LAZYQ_SIZE - PIPELINE_STAGES)
+            .ALM_FULL (LAZYQ_SIZE - PIPELINE_STAGES),
+            .OUT_REG  (1)
         ) lazy_queue (
             .clk      (clk),
             .reset    (reset),

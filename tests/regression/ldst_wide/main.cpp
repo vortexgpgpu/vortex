@@ -1,6 +1,7 @@
 // ldst_wide — the wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q) move what
-// the scalar accesses would, in local and global memory, across lane patterns,
-// register groups, word alignments and the limits of their offset.
+// the scalar accesses would, in local and global memory and on the thread's
+// stack, across lane patterns, register groups, word alignments and the limits
+// of their offset.
 
 #include <vortex2.h>
 #include "common.h"

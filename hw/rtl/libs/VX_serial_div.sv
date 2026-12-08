@@ -34,10 +34,20 @@ module VX_serial_div #(
     output wire [LANES-1:0][WIDTHQ-1:0] quotient,
     output wire [LANES-1:0][WIDTHR-1:0] remainder
 );
-    localparam CNTRW = `CLOG2(WIDTHN);
+    // Past 32 bits the operands' negation and the results' are each a step
+    // of their own (a first step takes the magnitudes, WIDTHN division steps
+    // follow, a last step applies the signs), so neither wide negate sits in
+    // series with the operand select or the response. Up to 32 bits they stay
+    // at the strobe and the output, and the divider takes WIDTHN steps.
+    localparam SIGN_STEPS = (WIDTHN > 32) || (WIDTHD > 32) || (WIDTHQ > 32) || (WIDTHR > 32);
+    localparam STEPS      = SIGN_STEPS ? (WIDTHN + 2) : WIDTHN;
+    localparam CNTRW      = `CLOG2(STEPS);
 
     reg [CNTRW-1:0] cntr;
     reg busy_r;
+    reg abs_r;  // the step in progress takes the magnitudes
+    reg fix_r;  // the step in progress applies the signs
+    wire last_step = SIGN_STEPS ? fix_r : (cntr == 0);
 
     always @(posedge clk) begin
         if (reset) begin
@@ -46,26 +56,33 @@ module VX_serial_div #(
             if (strobe) begin
                 busy_r <= 1;
             end
-            if (busy && cntr == 0) begin
+            if (busy_r && last_step) begin
                 busy_r <= 0;
             end
         end
-        cntr <= cntr - CNTRW'(1);
+        cntr  <= cntr - CNTRW'(1);
+        abs_r <= 0;
+        fix_r <= SIGN_STEPS && (cntr == CNTRW'(1));
         if (strobe) begin
-            cntr <= CNTRW'(WIDTHN-1);
+            cntr  <= CNTRW'(STEPS-1);
+            abs_r <= SIGN_STEPS;
+            fix_r <= 0;
         end
     end
 
     for (genvar i = 0; i < LANES; ++i) begin : g_lanes
         VX_serial_div_lane #(
-            .WIDTHN (WIDTHN),
-            .WIDTHD (WIDTHD),
-            .WIDTHQ (WIDTHQ),
-            .WIDTHR (WIDTHR)
+            .WIDTHN     (WIDTHN),
+            .WIDTHD     (WIDTHD),
+            .WIDTHQ     (WIDTHQ),
+            .WIDTHR     (WIDTHR),
+            .SIGN_STEPS (SIGN_STEPS)
         ) div_lane (
             .clk       (clk),
             .strobe    (strobe),
             .busy      (busy_r),
+            .abs_step  (abs_r),
+            .fix_step  (fix_r),
             .is_signed (is_signed),
             .numer     (numer[i]),
             .denom     (denom[i]),

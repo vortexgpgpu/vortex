@@ -24,10 +24,10 @@
 
 #include <unordered_map>
 
-// The TCU metadata SRAM is present when any metadata-consuming mode (MX or
-// sparse) is enabled. Internal derived macro — not a VX_CFG_* knob; same
-// derivation as tcu_unit.h.
-#if defined(VX_CFG_TCU_MX_ENABLE) || defined(VX_CFG_TCU_SPARSE_ENABLE)
+// The TCU metadata SRAM is present when the tensor core is and any
+// metadata-consuming mode (MX or sparse) is enabled. Internal derived macro —
+// not a VX_CFG_* knob; same derivation as tcu_unit.h.
+#if defined(VX_CFG_EXT_TCU_ENABLE) && (defined(VX_CFG_TCU_MX_ENABLE) || defined(VX_CFG_TCU_SPARSE_ENABLE))
 #define TCU_META_ENABLE
 #endif
 
@@ -147,6 +147,10 @@ private:
 
   // Drain Inputs[b] into req_queue.
 	void ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held);
+  void ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held);
+#ifdef LSU_WIDE_ENABLE
+  static bool wide_input_hold(const instr_trace_t *trace, uint32_t *passes, uint32_t *empty);
+#endif
 
   struct mem_addr_size_t {
 		uint64_t addr;
@@ -214,55 +218,64 @@ private:
 	static constexpr uint32_t kNoTrack = -1u;
 
 	// Per-block LSU state. Each member is a named hardware sub-block.
-	struct lsu_state_t {
-		RingQueue<instr_trace_t*> req_queue{VX_CFG_LSU_QUEUE_IN_SIZE};
-		// the cycle each req_queue entry entered it (where the load latency counts from)
-		RingQueue<uint64_t>       req_cycle{VX_CFG_LSU_QUEUE_IN_SIZE};
-		// In-flight LSU requests, keyed by the tag the LSU allocates on
-		// issue. Stores the originating trace + per-lane (tid, addr, size)
-		// info needed to write the response back to the right registers.
-		// (Not a miss-status table — the cache has its own MSHR for that.)
-		// Sized by the outstanding pool (MLP depth), decoupled from the
-		// input staging queue above.
-		HashTable<pending_req_t>  pending_reqs{VX_CFG_LSU_PENDING_SIZE};
-		// Reads waiting in req_queue hold a pending_reqs slot from the moment
-		// they enter it, so staged and outstanding reads share the pool.
-		uint32_t                  staged_reads = 0;
-		// TCU metadata requests granted a req_queue slot (a null entry there),
-		// and whether the TCU client took the last queue entry.
-		std::deque<LsuReq>        meta_reqs;
-		bool                      meta_last = false;
-		bool                      head_staged = false;
-		// A load or AMO's requests still awaiting their last response, and
-		// whether its final request has issued, in a slot the instruction
-		// takes with its first request and keeps until its last.
-		struct rsp_track_t {
-			uint32_t outstanding = 0;
-			bool     last_issued = false;
-		};
-		HashTable<rsp_track_t>    rsp_tracks{VX_CFG_LSU_PENDING_SIZE};
-		uint32_t                  open_track = kNoTrack;
-		FenceController           fence;
-		// the engaged fence's flush token is still to be sent
-		bool                      fence_token = false;
-		std::vector<mem_addr_size_t> addr_list;
-		uint32_t                  remain_addrs = 0;
-		// Misaligned atomics (check_amo): the atomic last checked, whether a
-		// packet of the open instruction faulted (its later packets fault
-		// too), and whether the checked one faulted from a later packet on or
-		// in all of them.
-		instr_trace_t*            amo_checked = nullptr;
-		bool                      amo_fault_open = false;
-		bool                      amo_partial = false;
-		bool                      amo_full = false;
-		// A partially faulted atomic whose requests are all sent: nothing
-		// passes it until they are answered, as its faulted end waits for them.
-		instr_trace_t*            fault_hold = nullptr;
-		std::list<pair_state_t>   pairs;
-		// A pair response retires in two beats, low half then high half; the
-		// response stays at the head of the stream between them.
-		bool                      rsp_hi_phase = false;
-		pair_state_t*             rsp_pair = nullptr;
+  struct lsu_state_t {
+    RingQueue<instr_trace_t *> req_queue{VX_CFG_LSU_QUEUE_IN_SIZE};
+    // the cycle each req_queue entry entered it (where the load latency counts from)
+    RingQueue<uint64_t> req_cycle{VX_CFG_LSU_QUEUE_IN_SIZE};
+    // In-flight LSU requests, keyed by the tag the LSU allocates on
+    // issue. Stores the originating trace + per-lane (tid, addr, size)
+    // info needed to write the response back to the right registers.
+    // (Not a miss-status table — the cache has its own MSHR for that.)
+    // Sized by the outstanding pool (MLP depth), decoupled from the
+    // input staging queue above.
+    HashTable<pending_req_t> pending_reqs{VX_CFG_LSU_PENDING_SIZE};
+    // Reads waiting in req_queue hold a pending_reqs slot from the moment
+    // they enter it, so staged and outstanding reads share the pool.
+    uint32_t staged_reads = 0;
+    // TCU metadata requests granted a req_queue slot (a null entry there),
+    // and whether the TCU client took the last queue entry.
+    std::deque<LsuReq> meta_reqs;
+    bool meta_last = false;
+    bool head_staged = false;
+    // The address stages between the issue port and req_queue: the AGU's
+    // sum, and past 32 bits its stack interleave, are each registered with
+    // the request in a two-entry skid buffer whose ready is a register.
+    // [0] is the younger.
+    static constexpr uint32_t kAguStages = (VX_CFG_XLEN > 32 && VX_CFG_LSU_STACK_INTERLEAVE_ENABLED) ? 2 : 1;
+    RingQueue<instr_trace_t *> agu_stage[2]{RingQueue<instr_trace_t *>(2), RingQueue<instr_trace_t *>(2)};
+    // the stage requests leave from: past 32 bits with the stack interleave
+    // the interleave's, else the sum's
+    RingQueue<instr_trace_t *> &agu_out() { return agu_stage[kAguStages - 1]; }
+    // A load or AMO's requests still awaiting their last response, and
+    // whether its final request has issued, in a slot the instruction
+    // takes with its first request and keeps until its last.
+    struct rsp_track_t {
+      uint32_t outstanding = 0;
+      bool last_issued = false;
+    };
+    HashTable<rsp_track_t> rsp_tracks{VX_CFG_LSU_PENDING_SIZE};
+    uint32_t open_track = kNoTrack;
+    FenceController fence;
+    // the engaged fence's flush token is still to be sent
+    bool fence_token = false;
+    std::vector<mem_addr_size_t> addr_list;
+    uint32_t remain_addrs = 0;
+    // Misaligned atomics (check_amo): the atomic last checked, whether a
+    // packet of the open instruction faulted (its later packets fault
+    // too), and whether the checked one faulted from a later packet on or
+    // in all of them.
+    instr_trace_t *amo_checked = nullptr;
+    bool amo_fault_open = false;
+    bool amo_partial = false;
+    bool amo_full = false;
+    // A partially faulted atomic whose requests are all sent: nothing
+    // passes it until they are answered, as its faulted end waits for them.
+    instr_trace_t *fault_hold = nullptr;
+    std::list<pair_state_t> pairs;
+    // A pair response retires in two beats, low half then high half; the
+    // response stays at the head of the stream between them.
+    bool rsp_hi_phase = false;
+    pair_state_t *rsp_pair = nullptr;
 #ifdef LSU_WIDE_ENABLE
     // A wide load's packet in flight: its passes' requests not yet answered
     // in full, and whether its last pass has issued. It retires with the
@@ -272,6 +285,15 @@ private:
       bool last_issued = false;
     };
     std::unordered_map<instr_trace_t *, wide_track_t> wide_tracks;
+    // A wide load's packet holds the block's input for its passes up to its
+    // last active one, one pass a cycle, as the RTL forms them ahead of the
+    // address sum: the passes still to take, and which of them are empty
+    // (bit 0 the next; an empty pass takes its cycle without the stage).
+    // The address stage's room is counted in packets, not passes: under
+    // back-pressure a quad at XLEN 32 can free the input up to two cycles
+    // before the RTL, whose stage holds two passes.
+    uint32_t hold_passes = 0;
+    uint32_t hold_empty = 0;
     // The scheduler's request queue takes one request a cycle: a wide load's
     // pass enters it on its own, a cycle after the request before it (an
     // empty pass takes that cycle too, a packet's first pass follows the
@@ -297,65 +319,69 @@ private:
       }
     }
 #endif
-		// the pair state of the trace at the head of req_queue
-		pair_state_t*             head_pair = nullptr;
-		instr_trace_t*            rsp_hi_beat = nullptr;
+    // the pair state of the trace at the head of req_queue
+    pair_state_t *head_pair = nullptr;
+    instr_trace_t *rsp_hi_beat = nullptr;
 
-		void push_req(instr_trace_t* trace) {
-			this->req_queue.push(trace);
-			this->req_cycle.push(SimPlatform::instance().cycles());
-		}
+    void push_req(instr_trace_t *trace) {
+      this->req_queue.push(trace);
+      this->req_cycle.push(SimPlatform::instance().cycles());
+    }
 
-		void pop_req() {
-			this->req_queue.pop();
-			this->req_cycle.pop();
-		}
+    void pop_req() {
+      this->req_queue.pop();
+      this->req_cycle.pop();
+    }
 
-		void reset() {
-			this->req_queue.clear();
-			this->req_cycle.clear();
-			this->pending_reqs.clear();
-			this->staged_reads = 0;
-			this->meta_reqs.clear();
-			this->meta_last = false;
-			this->head_staged = false;
-			this->fence.reset();
-			this->fence_token = false;
-			this->addr_list.clear();
-			this->remain_addrs = 0;
-			this->amo_checked = nullptr;
-			this->amo_fault_open = false;
-			this->amo_partial = false;
-			this->amo_full = false;
-			this->fault_hold = nullptr;
-			this->pairs.clear();
-			this->rsp_hi_phase = false;
-			this->rsp_hi_beat = nullptr;
-			this->rsp_pair = nullptr;
-			this->head_pair = nullptr;
-			this->rsp_tracks.clear();
-			this->open_track = kNoTrack;
+    void reset() {
+      this->req_queue.clear();
+      this->req_cycle.clear();
+      this->pending_reqs.clear();
+      this->staged_reads = 0;
+      this->meta_reqs.clear();
+      this->meta_last = false;
+      this->head_staged = false;
+      this->agu_stage[0].clear();
+      this->agu_stage[1].clear();
+      this->fence.reset();
+      this->fence_token = false;
+      this->addr_list.clear();
+      this->remain_addrs = 0;
+      this->amo_checked = nullptr;
+      this->amo_fault_open = false;
+      this->amo_partial = false;
+      this->amo_full = false;
+      this->fault_hold = nullptr;
+      this->pairs.clear();
+      this->rsp_hi_phase = false;
+      this->rsp_hi_beat = nullptr;
+      this->rsp_pair = nullptr;
+      this->head_pair = nullptr;
+      this->rsp_tracks.clear();
+      this->open_track = kNoTrack;
 #ifdef LSU_WIDE_ENABLE
       this->wide_tracks.clear();
       this->pass_enter = 0;
       this->issue_cycles.clear();
+      this->hold_passes = 0;
+      this->hold_empty = 0;
 #endif
-		}
-	};
+    }
+  };
 
-	std::array<lsu_state_t, VX_CFG_NUM_LSU_BLOCKS> states_;
+  std::array<lsu_state_t, VX_CFG_NUM_LSU_BLOCKS> states_;
 
-	// The result path's two input buffers, two entries each, ahead of the
-	// result arbiter, whose own two-entry buffer is Outputs: responses, and the
-	// instructions that commit without one (stores, skipped requests, fences).
-	// Each registers its ready.
-	SimPortInArray<instr_trace_t*> rsp_bufs_;
-	SimPortInArray<instr_trace_t*> no_rsp_bufs_;
+  // The result path's two input buffers, two entries each, ahead of the
+  // result arbiter, whose own two-entry buffer is Outputs: responses, and the
+  // instructions that commit without one (stores, skipped requests, fences).
+  // Each registers its ready.
+  SimPortInArray<instr_trace_t *> rsp_bufs_;
+  SimPortInArray<instr_trace_t *> no_rsp_bufs_;
 
-	// Moves one result into the arbiter's buffer, a response first.
-	void arbitrate_results(uint32_t b);
+  // Moves one result into the arbiter's buffer, a response first.
+  void arbitrate_results(uint32_t b);
 
-	uint64_t pending_loads_;
+  uint64_t pending_loads_;
 
   // The level last sent on drained_out.
   bool drained_sent_;

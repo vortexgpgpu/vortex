@@ -16,10 +16,6 @@
 `TRACING_OFF
 module VX_allocator #(
     parameter SIZE  = 1,
-    // 1: the next slot comes from the free slots' registers, the slot released
-    // this cycle only when no other is free (the release stays off the
-    // encoder; same full/empty timing, another slot choice)
-    parameter FREE_REG = 0,
     parameter ADDRW = `LOG2UP(SIZE)
 ) (
     input  wire             clk,
@@ -37,8 +33,46 @@ module VX_allocator #(
     reg [SIZE-1:0] free_slots, free_slots_n;
     reg [ADDRW-1:0] acquire_addr_r;
     reg empty_r, full_r;
-    wire [ADDRW-1:0] enc_index;
-    wire enc_valid;
+    wire [ADDRW-1:0] free_index;
+    wire free_valid;
+
+    // The next slot is the lowest registered free one, other than this
+    // cycle's acquire; this cycle's release is taken only when no other slot
+    // is free. Both candidates (with and without the acquire) are encoded
+    // from the registered state alone, so the late enables reach the next
+    // slot through one select, not through the priority encoder.
+    wire [SIZE-1:0] acquire_mask = SIZE'(1) << acquire_addr_r;
+    wire [SIZE-1:0] free_hold    = free_slots;
+    wire [SIZE-1:0] free_acq     = free_slots & ~acquire_mask;
+
+    wire [ADDRW-1:0] hold_index, acq_index;
+    wire hold_valid, acq_valid;
+
+    VX_priority_encoder #(
+        .N (SIZE)
+    ) free_slots_sel (
+        .data_in   (free_hold),
+        .index_out (hold_index),
+        .valid_out (hold_valid),
+        `UNUSED_PIN (onehot_out)
+    );
+
+    VX_priority_encoder #(
+        .N (SIZE)
+    ) free_slots_acq_sel (
+        .data_in   (free_acq),
+        .index_out (acq_index),
+        .valid_out (acq_valid),
+        `UNUSED_PIN (onehot_out)
+    );
+
+    assign free_index = acquire_en ? (acq_valid  ? acq_index  : release_addr)
+                                   : (hold_valid ? hold_index : release_addr);
+    assign free_valid = (acquire_en ? acq_valid : hold_valid) || release_en;
+
+    // An acquire takes a free slot, so the set is then never all free.
+    wire [SIZE-1:0] free_rel = free_slots | (release_en ? (SIZE'(1) << release_addr) : '0);
+    wire empty_n = (& free_rel) && ~acquire_en;
 
     always @(*) begin
         free_slots_n = free_slots;
@@ -49,21 +83,6 @@ module VX_allocator #(
             free_slots_n[acquire_addr_r] = 0;
         end
     end
-
-    // FREE_REG: a free slot other than the one held for the next acquire,
-    // else the one released this cycle.
-    wire [SIZE-1:0] free_sel = FREE_REG ? (free_slots & ~(SIZE'(1) << acquire_addr_r)) : free_slots_n;
-
-    VX_priority_encoder #(
-        .N (SIZE)
-    ) free_slots_sel (
-        .data_in   (free_sel),
-        .index_out (enc_index),
-        .valid_out (enc_valid),
-        `UNUSED_PIN (onehot_out)
-    );
-
-    wire [ADDRW-1:0] free_index = (FREE_REG && ~enc_valid) ? release_addr : enc_index;
 
     always @(posedge clk) begin
         if (reset) begin
@@ -84,8 +103,8 @@ module VX_allocator #(
             end
 
             free_slots <= free_slots_n;
-            empty_r    <= (& free_slots_n);
-            full_r     <= FREE_REG ? ~(| free_slots_n) : ~enc_valid;
+            empty_r    <= empty_n;
+            full_r     <= ~free_valid;
         end
     end
 

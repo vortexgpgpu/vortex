@@ -99,7 +99,7 @@ module VX_uop_amo import VX_gpu_pkg::*; (
             ibuf_r.op_args.br.xtype   = ALU_TYPE_BRANCH;
             ibuf_r.op_args.br.use_PC  = 1'b1;
             ibuf_r.op_args.br.use_imm = 1'b1;
-            ibuf_r.op_args.br.imm20   = 20'd4;
+            ibuf_r.op_args.br.imm20   = 20'd2; // PC + 4: a PC-relative offset is in halfwords
             ibuf_r.op_args.br.is_rvc  = is_d;
             ibuf_r.wb       = 1'b0;
             ibuf_r.rd_xregs = '0;

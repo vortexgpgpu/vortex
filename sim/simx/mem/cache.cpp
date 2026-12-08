@@ -34,6 +34,12 @@ namespace {
 
 constexpr uint32_t kMaxFanout = 8;
 
+// The cache's port and response arbiters slice by four over more than 12
+// requesters, keeping the tree's depth with shallower slices.
+uint32_t arb_fanout(uint32_t requesters) {
+  return (requesters > 12) ? 4 : kMaxFanout;
+}
+
 // An arbiter over more than 1.5x the fan-out limit is split into a buffered
 // tree: slices of up to the fan-out limit each grant into their own buffer,
 // and those buffers are arbitrated the same way, one level per cycle, until
@@ -41,8 +47,9 @@ constexpr uint32_t kMaxFanout = 8;
 // slice count, none for a single arbiter.
 std::vector<uint32_t> arb_tree_levels(uint32_t requesters) {
   std::vector<uint32_t> levels;
-  for (uint32_t n = requesters; n > kMaxFanout + kMaxFanout / 2;) {
-    n = (n + kMaxFanout - 1) / kMaxFanout;
+  uint32_t f = arb_fanout(requesters);
+  for (uint32_t n = requesters; n > f + f / 2;) {
+    n = (n + f - 1) / f;
     levels.push_back(n);
   }
   return levels;
@@ -2661,22 +2668,30 @@ public:
   SimPortOutArray<MemReq> ReqOut; // banks
   SimPortOutArray<MemReq> IoOut;  // non-cacheable requests, per port
 
-  CachePortArb(const SimContext& ctx, const char* name, const params_t& params,
+  CachePortArb(const SimContext &ctx, const char *name, const params_t &params,
                uint32_t num_inputs, uint32_t num_banks, uint32_t merge_group,
-               bool merge_line, bool skid)
-    : SimObject<CachePortArb>(ctx, name)
-    , ReqIn(this, num_inputs, 2)
-    , ReqOut(this, num_banks)
-    , IoOut(this, num_inputs)
-    , params_(params)
-    , lg2_inputs_(log2ceil(num_inputs))
-    // the request crossbar registers its output when it has more than two inputs
-    , delay_((num_inputs > 2) ? 1 : 0)
-    , levels_(arb_tree_levels(num_inputs))
-    , merge_group_(merge_group)
-    , merge_line_(merge_line)
-    , skid_(skid)
-  {
+               bool merge_line, bool skid, bool port_stages)
+      : SimObject<CachePortArb>(ctx, name)
+      , ReqIn(this, num_inputs, 2)
+      , ReqOut(this, num_banks)
+      , IoOut(this, num_inputs)
+      , params_(params)
+      , lg2_inputs_(log2ceil(num_inputs))
+      // the request crossbar registers its output when it has more than two inputs
+      , delay_((num_inputs > 2) ? 1 : 0)
+      , fanout_(arb_fanout(num_inputs))
+      , levels_(arb_tree_levels(num_inputs))
+      , merge_group_(merge_group)
+      , merge_line_(merge_line)
+      , skid_(skid)
+      // With more than two ports a request stage sits ahead of the bank
+      // arbiters: the flush hold, read merging and the non-cacheable split act on
+      // the port heads, the arbiters on the stage. A cache without port stages
+      // leaves it out.
+      , stage_(this, (port_stages && num_inputs > 2) ? num_inputs : 0, 2) {
+    for (auto &stage : stage_) {
+      stage.set_registered_ready(true);
+    }
     VX_ASSERT(merge_group_ <= 1 || (merge_group_ <= 64 && ispow2(merge_group_) && (num_inputs % merge_group_) == 0),
              "a read-merge group must be a power of two of at most 64 dividing the ports");
     tree_stage_.reserve(levels_.size());
@@ -2750,6 +2765,11 @@ public:
 
   // No cacheable request is left between the ports and the banks.
   bool drained() const {
+    for (auto &stage : stage_) {
+      if (stage.size() != 0) {
+        return false;
+      }
+    }
     for (auto &level : tree_stage_) {
       for (auto &stage : level) {
         if (stage.size() != 0) {
@@ -2797,6 +2817,7 @@ protected:
       offer.held = false;
     }
     held_ = false;
+    hold_r_ = false;
     std::fill(realign_.begin(), realign_.end(), realign_t());
   }
 
@@ -2812,7 +2833,7 @@ protected:
     if (s == levels_.size()) {
       return inputs;
     }
-    return std::min(kMaxFanout, inputs - sl * kMaxFanout);
+    return std::min(fanout_, inputs - sl * fanout_);
   }
 
   void on_tick() {
@@ -2851,7 +2872,7 @@ protected:
           if (!this->can_put(s, b * slices + sl, b)) {
             continue;
           }
-          uint32_t lo = (s < nl) ? sl * kMaxFanout : 0;
+          uint32_t lo = (s < nl) ? sl * fanout_ : 0;
           uint32_t size = this->arb_slice_size(s, sl);
           auto& rr = rr_.at(s).at(b * slices + sl);
           for (uint32_t k = 0; k < size; ++k) {
@@ -2867,18 +2888,29 @@ protected:
       }
     }
     uint32_t n = ReqIn.size();
+    if (!stage_.empty()) {
+      this->arbitrate_stage();
+    }
     if (this->ports_idle()) {
       // Nothing at any port: the port stage below would do nothing, and with
-      // the tree, the offers and the IO outputs empty too no later tick does
-      // anything until a request is sent toward a port or a stage, which
-      // re-arms the tick. Asleep, it holds no token and no IO request, which
-      // the cache's own tick relies on (Cache::Impl::tick).
+      // the stage, the tree, the offers and the IO outputs empty too no later
+      // tick does anything until a request is sent toward a port or a stage,
+      // which re-arms the tick. Asleep, it holds no token and no IO request,
+      // which the cache's own tick relies on (Cache::Impl::tick). The
+      // registered hold and the realign registers take this cycle's empty
+      // heads, which they then keep while it sleeps.
+      hold_r_ = false;
+      this->update_realign();
       if (this->tree_idle() && this->io_idle()) {
         asleep_ = true;
       }
       return;
     }
-    const bool hold = this->any_token();
+    // Over more than four ports the RTL registers the hold: the other ports
+    // close a cycle after a token shows (a token itself never passes).
+    const bool token_now = this->any_token();
+    const bool hold = (n > 4) ? hold_r_ : token_now;
+    hold_r_ = token_now;
     this->update_realign();
     // merged ports riding each leader's bank access, by offset in its group
     auto& followers = followers_;
@@ -2912,7 +2944,7 @@ protected:
     // requesting ports per bank and first-level slice; non-cacheable requests
     // leave on their own port
     uint32_t slices = this->arb_slices(0);
-    uint32_t slice_ports = (nl != 0) ? kMaxFanout : n;
+    uint32_t slice_ports = (nl != 0) ? fanout_ : n;
     auto& want = want_;
     auto& wants = wants_;
     want.assign(nb * slices, 0);
@@ -2933,6 +2965,14 @@ protected:
         continue;
       }
       if (!hold && !this->realign_hold(i)) {
+        if (!stage_.empty()) {
+          auto &stage = stage_.at(i);
+          if (!stage.full()) {
+            stage.push(this->tagged(i, merged), 1);
+            in.pop();
+          }
+          continue;
+        }
         uint32_t b = params_.addr_bank_id(req.addr);
         want.at(b * slices + i / slice_ports) |= 1u << (i % slice_ports);
         ++wants.at(b);
@@ -3076,9 +3116,14 @@ protected:
     return true;
   }
 
-  // No request in the tree's buffers, delivered or on its way, and no offer
-  // standing at a bank.
+  // No request in the port stage or the tree's buffers, delivered or on its
+  // way, and no offer standing at a bank.
   bool tree_idle() const {
+    for (auto &stage : stage_) {
+      if (stage.size() != 0) {
+        return false;
+      }
+    }
     for (auto& level : tree_stage_) {
       for (auto& stage : level) {
         if (stage.size() != 0) {
@@ -3126,9 +3171,9 @@ protected:
     }
   }
 
-  // Send port i's request to its bank (output k of the first level), with the
-  // ports merged into it.
-  void grant(uint32_t k, uint32_t b, uint32_t i, const std::vector<uint64_t>& merged) {
+  // Port i's request with the ports merged into it, those popped, and the
+  // bank tag that carries them and the port.
+  MemReq tagged(uint32_t i, const std::vector<uint64_t> &merged) {
     auto req = ReqIn.at(i).peek();
     uint64_t mask = 0;
     if (merge_group_ > 1) {
@@ -3144,8 +3189,61 @@ protected:
     uint64_t tag = (((uint64_t(req.tag) << this->merge_bits()) | mask) << lg2_inputs_) | i;
     VX_ASSERT((tag >> 32) == 0, "cache bank tag overflow");
     req.tag = uint32_t(tag);
-    this->put(0, k, b, req, delay_);
+    return req;
+  }
+
+  // Send port i's request to its bank (output k of the first level), with the
+  // ports merged into it.
+  void grant(uint32_t k, uint32_t b, uint32_t i, const std::vector<uint64_t> &merged) {
+    this->put(0, k, b, this->tagged(i, merged), delay_);
     ReqIn.at(i).pop();
+  }
+
+  // Each bank's arbiter, or each slice of its tree, grants one stage entry
+  // per cycle.
+  void arbitrate_stage() {
+    uint32_t n = stage_.size();
+    uint32_t nb = ReqOut.size();
+    uint32_t nl = levels_.size();
+    uint32_t slices = this->arb_slices(0);
+    uint32_t slice_ports = (nl != 0) ? fanout_ : n;
+    auto &want = want_;
+    auto &wants = wants_;
+    want.assign(nb * slices, 0);
+    wants.assign(nb, 0);
+    for (uint32_t i = 0; i < n; ++i) {
+      if (stage_.at(i).empty()) {
+        continue;
+      }
+      uint32_t b = params_.addr_bank_id(stage_.at(i).peek().addr);
+      want.at(b * slices + i / slice_ports) |= 1u << (i % slice_ports);
+      ++wants.at(b);
+    }
+    for (uint32_t b = 0; b < nb; ++b) {
+      if (wants.at(b) == 0) {
+        continue;
+      }
+      uint64_t granted = 0;
+      for (uint32_t sl = 0; sl < slices; ++sl) {
+        uint32_t slice_want = want.at(b * slices + sl);
+        if (slice_want == 0 || !this->can_put(0, b * slices + sl, b)) {
+          continue;
+        }
+        uint32_t size = this->arb_slice_size(0, sl);
+        auto &rr = rr_.at(0).at(b * slices + sl);
+        uint32_t j = rr;
+        while (!(slice_want & (1u << j))) {
+          j = (j + 1) % size;
+        }
+        uint32_t port = sl * slice_ports + j;
+        this->put(0, b * slices + sl, b, stage_.at(port).pop(), delay_);
+        rr = (j + 1) % size;
+        granted |= 1ull << port;
+      }
+      if (granted != 0) {
+        collisions_ += this->count_collisions(b, slices, slice_ports, granted);
+      }
+    }
   }
 
   // A load or store with no flush, IO or local attribute.
@@ -3238,14 +3336,15 @@ private:
   uint32_t lg2_inputs_;
   uint32_t delay_;
   uint32_t init_cycles_ = 0;
+  uint32_t fanout_;                                         // ports per first-level slice
   std::vector<uint32_t> levels_;                            // [level] slices per bank
   std::vector<SimPortInArray<MemReq>> tree_stage_; // [level][bank][slice]
   std::vector<std::vector<uint32_t>> rr_;                   // [arbiter level][bank][slice] next to grant
   uint32_t merge_group_;
   bool merge_line_;
   bool skid_;
-  bool held_ = false; // some bank's skid register is occupied this cycle
-  uint64_t collisions_ = 0;
+  SimPortInArray<MemReq> stage_; // [port] request stage, bank tag applied
+  bool hold_r_ = false;          // a token showed last cycle
   // pair realignment, per port
   struct realign_t {
     bool     head_valid = false; // registered copy of the last cycle's head
@@ -3260,6 +3359,8 @@ private:
     bool     hold       = false;
   };
   std::vector<realign_t> realign_;
+  bool held_ = false; // some bank's skid register is occupied this cycle
+  uint64_t collisions_ = 0;
   // per-tick scratch, kept to avoid an allocation per cycle
   std::vector<uint8_t>  followers_;
   std::vector<uint64_t> merged_;
@@ -3301,22 +3402,25 @@ public:
   SimPortInArray<MemRsp> RspIn;   // banks
   SimPortOutArray<MemRsp> RspOut; // core ports
 
-  CacheRspMcast(const SimContext& ctx, const char* name, uint32_t num_banks,
+  CacheRspMcast(const SimContext &ctx, const char *name, uint32_t num_banks,
                 uint32_t num_outputs, uint32_t merge_group, bool merge_line,
-                uint32_t out_delay)
-    : SimObject<CacheRspMcast>(ctx, name)
-    , RspIn(this, num_banks, 2)
-    , RspOut(this, num_outputs)
-    , lg2_outputs_(log2ceil(num_outputs))
-    , merge_group_(merge_group)
-    , merge_line_(merge_line)
-    , out_delay_(out_delay)
-    , slices_(arb_tree_slices(num_banks))
-    , sent_(num_banks, 0)
-    , last_grant_(num_outputs * slices_, num_banks - 1)
-    , join_rr_(num_outputs, slices_ - 1)
-    , tree_stage_(this, (slices_ > 1) ? num_outputs * slices_ : 0, 2)
-  {
+                uint32_t out_delay, bool port_stages)
+      : SimObject<CacheRspMcast>(ctx, name)
+      , RspIn(this, num_banks, 2)
+      , RspOut(this, num_outputs)
+      , lg2_outputs_(log2ceil(num_outputs))
+      , merge_group_(merge_group)
+      , fanout_(arb_fanout(num_banks))
+      , merge_line_(merge_line)
+      , out_delay_(out_delay)
+      , slices_(arb_tree_slices(num_banks))
+      , sent_(num_banks, 0)
+      , last_grant_(num_outputs * slices_, num_banks - 1)
+      , join_rr_(num_outputs, slices_ - 1)
+      , tree_stage_(this, (slices_ > 1) ? num_outputs * slices_ : 0, 2)
+      // Over more than two ports a response stage with a registered ready sits
+      // between each bank and the merged response arbiters.
+      , stage_(this, (port_stages && num_outputs > 2) ? num_banks : 0, 2) {
     VX_ASSERT(num_outputs <= 64 && merge_group < 64, "the read-merge response network takes at most 64 ports");
     VX_ASSERT(arb_tree_levels(num_banks).size() <= 1, "the read-merge response network takes one tree level");
     // A bank's response queue and each tree slice are skid buffers: a slot
@@ -3325,6 +3429,9 @@ public:
       in.set_registered_ready(true);
     }
     for (auto& stage : tree_stage_) {
+      stage.set_registered_ready(true);
+    }
+    for (auto &stage : stage_) {
       stage.set_registered_ready(true);
     }
   }
@@ -3359,10 +3466,11 @@ protected:
     }
     std::vector<uint64_t> pending(nb, 0);
     for (uint32_t b = 0; b < nb; ++b) {
-      if (RspIn.at(b).empty()) {
+      auto &head = this->head(b);
+      if (head.empty()) {
         continue;
       }
-      auto tag = RspIn.at(b).peek().tag;
+      auto tag = head.peek().tag;
       uint32_t port = tag & ((1u << lg2_outputs_) - 1);
       uint64_t mask = (tag >> lg2_outputs_) & ((1ull << merge_group_) - 1);
       uint64_t targets = (1ull << port) | (mask << ((port / merge_group_) * merge_group_));
@@ -3383,15 +3491,15 @@ protected:
     };
     for (uint32_t o = 0; o < no; ++o) {
       for (uint32_t sl = 0; sl < slices_; ++sl) {
-        uint32_t lo = (slices_ > 1) ? sl * kMaxFanout : 0;
-        uint32_t hi = (slices_ > 1) ? std::min(lo + kMaxFanout, nb) : nb;
+        uint32_t lo = (slices_ > 1) ? sl * fanout_ : 0;
+        uint32_t hi = (slices_ > 1) ? std::min(lo + fanout_, nb) : nb;
         auto& rr = last_grant_.at(o * slices_ + sl);
         for (uint32_t k = 1; k <= nb; ++k) {
           uint32_t b = (rr + k) % nb;
           if (b < lo || b >= hi || !(pending.at(b) & (1ull << o))) {
             continue;
           }
-          auto rsp = RspIn.at(b).peek();
+          auto rsp = this->head(b).peek();
           uint32_t lane_tag = rsp.tag;
           rsp.tag >>= (lg2_outputs_ + merge_group_);
           if (merge_line_ && o != (lane_tag & ((1u << lg2_outputs_) - 1))) {
@@ -3412,15 +3520,28 @@ protected:
     }
     for (uint32_t b = 0; b < nb; ++b) {
       if (pending.at(b) != 0 && (pending.at(b) & ~sent_.at(b)) == 0) {
-        RspIn.at(b).pop();
+        this->head(b).pop();
         sent_.at(b) = 0;
       }
     }
+    // the stage takes each bank's next response, visible a cycle later
+    for (uint32_t b = 0; b < nb && !stage_.empty(); ++b) {
+      auto &stage = stage_.at(b);
+      if (!RspIn.at(b).empty() && !stage.full()) {
+        stage.push(RspIn.at(b).pop(), 1);
+      }
+    }
+  }
+
+  // a bank's response at the arbiters: its stage, or the bank itself
+  SimPortIn<MemRsp> &head(uint32_t b) {
+    return stage_.empty() ? RspIn.at(b) : stage_.at(b);
   }
 
 private:
   uint32_t lg2_outputs_;
   uint32_t merge_group_;
+  uint32_t fanout_;
   bool merge_line_;
   uint32_t out_delay_;
   uint32_t slices_;
@@ -3428,6 +3549,7 @@ private:
   std::vector<uint32_t> last_grant_; // [port][slice] round-robin pointer
   std::vector<uint32_t> join_rr_;    // [port]
   SimPortInArray<MemRsp> tree_stage_; // [port][slice]
+  SimPortInArray<MemRsp> stage_;      // [bank] response stage
 
   friend class SimObject<CacheRspMcast>;
 };
@@ -3585,7 +3707,7 @@ public:
     uint32_t merge_group = std::min<uint32_t>(config_.read_merge, config_.num_inputs);
     const bool merge_line = config_.merge_line && merge_group > 1;
     port_arb_ = CachePortArb::Create(sname, params_, config_.num_inputs, num_banks, merge_group, merge_line,
-                                     config_.core_req_skid);
+                                     config_.core_req_skid, config_.port_stages);
     port_arb_->set_token_waiter(simobject);
     for (uint32_t i = 0; i < config_.num_inputs; ++i) {
       simobject->core_req_in.at(i) = &port_arb_->ReqIn.at(i);
@@ -3620,7 +3742,7 @@ public:
     }
     if (port_arb_->merge_bits() != 0) {
       rsp_mcast_ = CacheRspMcast::Create(sname, num_banks, config_.num_inputs, port_arb_->merge_bits(), merge_line,
-                                         core_rsp_delay_);
+                                         core_rsp_delay_, config_.port_stages);
       mcast_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 2);
       for (uint32_t i = 0; i < config_.num_inputs; ++i) {
         mcast_rsp_in_.at(i).bypass_to(core_rsp_out_.at(i));
@@ -3856,7 +3978,9 @@ public:
       uint32_t i = std::distance(rsp_pending_.begin(), next);
       auto &token = port_arb_->ReqIn.at(i).peek();
       MemRsp rsp{token.tag, token.hart_id, token.uuid};
-      if (simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_)) {
+      // the answer reaches the response path through a registered buffer, a
+      // cycle after the token is taken
+      if (simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_ + 1)) {
         DT(3, simobject_->name() << " flush-rsp: " << rsp);
         if (std::find(next + 1, rsp_pending_.end(), true) == rsp_pending_.end()) {
           flush_state_ = FlushState::Idle;

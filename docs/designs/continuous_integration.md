@@ -253,6 +253,10 @@ compares the runtime's final `PERF: instrs=…, cycles=…` line.
 Every case prints a `PARITY:` line with both counts and the gap, so a green
 run still leaves a trend in the log.
 
+Parity cases run at xlen 32, whatever their category file's default. A case
+whose feature exists only on the 64-bit machine, such as the FP64 datapath
+(FLEN 64), names its own `xlen` on its entry and runs in that width's cell.
+
 The pipeline cases live in `ci/testcases/core.yaml`. Each extension carries
 its own parity case with only that extension enabled, so a regression is
 attributable. Workloads are sized so that steady state dominates — a tiny

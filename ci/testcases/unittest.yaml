@@ -11,6 +11,20 @@ tests:
   - id: hw
     via: script
     run: "make -C hw/unittest"
+  # Every identifier in hw/rtl declared before its first use (IEEE 1800 6.10).
+  # Vivado makes an undeclared assignment or connection target a new implicit
+  # net in the using scope and leaves the real one undriven, while Verilator,
+  # Yosys, sv2v and slang bind the later declaration, so no simulation or lint
+  # sees it: a valid assigned in generate blocks before its wire froze an
+  # FPGA image. ci/decl_before_use.py scans every .sv syntactically (all
+  # generate branches) under three define sets, in a few seconds.
+  - id: rtl-decl-before-use
+    via: script
+    run: "python3 ci/decl_before_use.py --selftest"
+    xlen: [32]
+    needs: [pyslang]
+    touches: [hw/rtl, ci/decl_before_use.py, VX_config.toml]
+
   # hw/scripts/ram_fold.py on a design that crosses every construct the pass
   # handles, simulated in lockstep against the unfolded design (Verilator and
   # circt-verilog from the toolchain, pyslang).
@@ -167,6 +181,69 @@ tests:
     via: script
     run: "make -C hw/unittest run-tcu-dsp"
     touches: [hw/rtl/tcu, hw/unittest/tcu_fedp, sw/common/fedp.h]
+  # VX_alu_muldiv as synthesized (no DPI models): every M opcode against the
+  # RISC-V definitions under random input bubbles and output stalls, and the
+  # multiplier's passes and latency (multi-pass 64-bit multiply at XLEN 64).
+  - id: hw-alu-muldiv
+    via: script
+    run: "make -C hw/unittest/alu_muldiv run"
+    touches: [hw/rtl/core/VX_alu_muldiv.sv, hw/rtl/libs/VX_mul_multipass.sv, hw/rtl/libs/VX_multiplier.sv, hw/rtl/libs/VX_serial_div.sv, hw/unittest/alu_muldiv]
+  # Equivalence and stress benches of units the system tests reach only
+  # indirectly: the LSU's two address stages against a single-cycle oracle,
+  # the serial multiplier and divider against the RISC-V definitions, a
+  # write-back cache against a memory that holds back requests until its
+  # responses are taken (the fill-room deadlock), the AXI adapter against an
+  # adversarial slave, and the allocator, AMO ALU and cache MSHR each against
+  # its reference.
+  - id: hw-lsu-agu
+    via: script
+    run: "make -C hw/unittest/lsu_agu run"
+    touches: [hw/rtl/core/VX_lsu_agu.sv, hw/unittest/lsu_agu]
+  - id: hw-serial-muldiv
+    via: script
+    run: "make -C hw/unittest/serial_muldiv run"
+    touches: [hw/rtl/libs/VX_serial_mul.sv, hw/rtl/libs/VX_serial_div.sv, hw/rtl/libs/VX_serial_div_lane.sv, hw/unittest/serial_muldiv]
+  - id: hw-cache-mem-bp
+    via: script
+    run: "make -C hw/unittest/cache_mem_bp run"
+    touches: [hw/rtl/cache, hw/unittest/cache_mem_bp]
+  - id: hw-mem-to-axi
+    via: script
+    run: "make -C hw/unittest/mem_to_axi run"
+    touches: [hw/rtl/libs/VX_mem_to_axi.sv, hw/unittest/mem_to_axi]
+  - id: hw-allocator
+    via: script
+    run: "make -C hw/unittest/allocator run"
+    touches: [hw/rtl/libs/VX_allocator.sv, hw/unittest/allocator]
+  - id: hw-amo-alu
+    via: script
+    run: "make -C hw/unittest/amo_alu run"
+    touches: [hw/rtl/cache/VX_amo_alu.sv, hw/unittest/amo_alu]
+  - id: hw-cache-mshr
+    via: script
+    run: "make -C hw/unittest/cache_mshr run"
+    touches: [hw/rtl/cache/VX_cache_mshr.sv, hw/unittest/cache_mshr]
+  # TLB miss stations under a saturated walker: the L2 TLB's (and the dMMU's)
+  # VX_tlb_mshr must issue every pending miss within a bounded number of walks.
+  # A lowest-entry-first issue let the low entries recycle ahead of a waiting
+  # high entry forever; --fair fails on that. The bench's page table is
+  # Sv39's.
+  - id: hw-tlb-l2-fair
+    via: script
+    run: "make -C hw/unittest/tlb_l2 run OPTS=--fair"
+    xlen: [64]
+    touches: [hw/rtl/vm, hw/unittest/tlb_l2]
+  # The dMMU under one hot page: once the page's walk lands and the requests
+  # parked on it drain, every lane's access must take the hit path. A hit that
+  # joined the page's live miss-station entry whether or not its lane had
+  # requests parked funnelled every lane through the one-per-cycle drain and
+  # kept the entry live for good; --hot fails on that. The bench's page table
+  # is Sv39's.
+  - id: hw-mmu-hot
+    via: script
+    run: "make -C hw/unittest/mmu run OPTS=--hot"
+    xlen: [64]
+    touches: [hw/rtl/vm, hw/unittest/mmu]
   # The command processor's DMA port into the last-level cache: a launch behind
   # DMA writes must wait for them to reach the cache. No runtime path launches
   # right behind a DMA write, so no system test observes this ordering.
@@ -174,6 +251,15 @@ tests:
     via: script
     run: "make -C hw/unittest/cp_llc_port run"
     touches: [hw/rtl/mem/VX_cp_llc_port.sv, hw/unittest/cp_llc_port]
+  # The command processor's DCR reads through its GPU register slice with the
+  # device MMU's responder on the bus: after the post-launch MMU fault read,
+  # every perf-counter read and every core's flush answer must be its own. A
+  # response outliving its one-cycle pulse answers the next read; whether a
+  # system run sees it depends on host timing.
+  - id: hw-cp-dcr-mmu
+    via: script
+    run: "make -C hw/unittest/cp_dcr_mmu run"
+    touches: [hw/rtl/vm/VX_mmu_dcr.sv, hw/rtl/cp/VX_cp_dcr_proxy.sv, hw/rtl/cp/VX_cp_gpu_slice.sv, hw/rtl/core/VX_dcr_data.sv, hw/unittest/cp_dcr_mmu]
   # Stream arbiters over more than 1.5x MAX_FANOUT requests become trees of
   # slices; a last slice narrower than the arbiter's other side must keep every
   # request on its own output and select. The system shapes reach only a few of
@@ -182,6 +268,14 @@ tests:
     via: script
     run: "make -C hw/unittest/stream_arb run"
     touches: [hw/rtl/libs/VX_stream_arb.sv, hw/unittest/stream_arb]
+  # Sticky (greedy) arbitration of every VX_generic_arbiter policy: the hold
+  # ends when the grantee's request drops, and requests that appear together
+  # only in short windows (the scoreboard's LSU-credit pattern) are all served
+  # within NUM_REQS windows.
+  - id: hw-sticky-arb
+    via: script
+    run: "make -C hw/unittest/sticky_arb run"
+    touches: [hw/rtl/libs/VX_generic_arbiter.sv, hw/rtl/libs/VX_priority_arbiter.sv, hw/rtl/libs/VX_rr_arbiter.sv, hw/rtl/libs/VX_matrix_arbiter.sv, hw/rtl/libs/VX_cyclic_arbiter.sv, hw/rtl/libs/VX_gto_arbiter.sv, hw/unittest/sticky_arb]
   # The ID-routed AXI arbiter shared by the AFU and the command processor:
   # write data must reach the slave in address order whichever channel a
   # master offers first, and a slave that takes data before the address must

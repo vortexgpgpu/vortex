@@ -48,9 +48,10 @@ public:
 
   static_assert(ispow2(NUM_THREADS), "stack interleave needs a power-of-two thread count");
   static_assert(SPAN <= TOP, "stack window underflows the address space");
-  // The stacks must stay above the page tables (and the OM aperture below them).
-  static_assert(BOTTOM >= uint64_t(VX_MEM_PAGE_TABLE_BASE_ADDR) + VX_VM_PT_SIZE_LIMIT,
-                "stack window reaches into the page-table region");
+  // The stacks stay clear of the fixed regions: below the OM aperture (XLEN
+  // 32), or above the page tables (XLEN 64).
+  static_assert(TOP <= uint64_t(VX_MEM_OM_BASE_ADDR) || BOTTOM >= uint64_t(VX_MEM_PAGE_TABLE_BASE_ADDR) + VX_VM_PT_SIZE_LIMIT,
+                "stack window reaches into the OM aperture or the page-table region");
   static_assert(!ENABLED || TOP % GROUP_SIZE == 0, "stack window top is not aligned to a group of stacks");
 
   static bool contains(uint64_t addr) {

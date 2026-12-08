@@ -786,6 +786,20 @@ package VX_gpu_pkg;
     localparam INST_TFU_BITS =  3;
 `endif
 
+    // The value a CSR instruction writes: CSRRW replaces, CSRRS sets and
+    // CSRRC clears the source bits of the current value.
+    function automatic logic [`VX_CFG_XLEN-1:0] csr_rmw(
+        input logic [INST_SFU_BITS-1:0] op,
+        input logic [`VX_CFG_XLEN-1:0]  value,
+        input logic [`VX_CFG_XLEN-1:0]  src
+    );
+        case (op)
+            INST_SFU_CSRRW: csr_rmw = src;
+            INST_SFU_CSRRS: csr_rmw = value | src;
+            default:        csr_rmw = value & ~src; // INST_SFU_CSRRC
+        endcase
+    endfunction
+
     /////////////////////////////// Issue parameters //////////////////////////
 
     localparam ISSUE_ISW_BITS = `CLOG2(`VX_CFG_ISSUE_WIDTH);
@@ -901,6 +915,11 @@ package VX_gpu_pkg;
     localparam SFU_BLOCK_WARPS = `VX_CFG_NUM_WARPS / `VX_CFG_NUM_SFU_BLOCKS;
     localparam SFU_BLOCK_NW_BITS = `CLOG2(SFU_BLOCK_WARPS);
     localparam SFU_BLOCK_NW_W  = `UP(SFU_BLOCK_NW_BITS);
+
+    // Translation drain status bits a core hands its warp-control units: the
+    // socket MMUs hold no request, and none of the core's own requests waits
+    // at their inputs.
+    localparam MMU_EMPTY_W = 2;
 
     function automatic logic [SFU_BLOCK_W-1:0] wid_to_sfu_block(
         input logic [NW_WIDTH-1:0] wid
@@ -1603,11 +1622,9 @@ package VX_gpu_pkg;
     // tcu_args_t at 27 bits = 1+1+1+2+5+5+4+4+4. Sparse variants are distinct opcodes.
     localparam INST_ARGS_BITS = 3 + ALU_TYPE_BITS + 20 + 2;
 
-    // imm_hi: imm20 is bits [31:12] of the immediate (LUI, AUIPC).
-    // imm_x2: imm20 counts halfwords (JAL, conditional branches).
     typedef struct packed {
-        logic imm_hi;
-        logic imm_x2;
+        logic __padding;
+        logic is_sub;       // the ALU adder subtracts (SUB*, SLT*); set by the decoder
         logic use_PC;
         logic use_imm;
         logic is_w;
@@ -1618,13 +1635,13 @@ package VX_gpu_pkg;
 
     // Branch instructions (JAL/JALR/B/SYS) execute on the ALU pipeline.
     typedef struct packed {
-        logic imm_hi;
-        logic imm_x2;
+        logic __padding;
+        logic is_sub;       // the ALU adder subtracts (conditional branch compare); set by the decoder
         logic use_PC;
         logic use_imm;
         logic is_rvc;
         logic [ALU_TYPE_BITS-1:0] xtype;
-        logic [19:0] imm20;
+        logic [19:0] imm20;   // with use_PC, in halfwords: the ALU appends a zero bit
     } br_args_t;
     `PACKAGE_ASSERT($bits(br_args_t) == $bits(alu_args_t))
     `PACKAGE_ASSERT($bits(br_args_t) == INST_ARGS_BITS)
@@ -2025,7 +2042,7 @@ package VX_gpu_pkg;
 
 // Declared unconditionally, because its references do not agree on a guard:
 // the ports of VX_mmu and VX_tlb_l1 and the signals in VX_socket are gated on
-// PERF_ENABLE, while the field in pipeline_perf_t is gated on VM. Gating the
+// PERF_ENABLE, while the field in sysmem_perf_t is gated on VM. Gating the
 // declaration on either one alone breaks the other combination -- VM without
 // PERF, or PERF without VM. The latter is what failed here: Vivado elaborates
 // every file in the source list whether or not the module is ever instantiated,
@@ -2146,6 +2163,9 @@ package VX_gpu_pkg;
         lmem_perf_t  lmem;
         coalescer_perf_t coalescer;
         mem_perf_t   mem;
+    `ifdef VX_CFG_VM_ENABLE
+        mmu_perf_t   mmu;   // TLB counters per socket, walker counters per device
+    `endif
     `ifdef VX_CFG_EXT_DXA_ENABLE
         dxa_perf_t   dxa;
     `endif
@@ -2173,9 +2193,6 @@ package VX_gpu_pkg;
         issue_perf_t              issue;
     `ifdef VX_CFG_EXT_TCU_ENABLE
         tcu_perf_t                tcu;
-    `endif
-    `ifdef VX_CFG_VM_ENABLE
-        mmu_perf_t                mmu;
     `endif
     `ifdef VX_CFG_EXT_RASTER_ENABLE
         frag_perf_t               frag;

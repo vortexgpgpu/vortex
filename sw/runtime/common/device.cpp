@@ -177,6 +177,14 @@ Device::~Device() {
     std::lock_guard<std::mutex> g(mu_);
     queues_.clear();
     buffers_.clear();
+    if (stack_resv_ != 0) {
+      global_mem_.release(stack_resv_);
+      stack_resv_ = 0;
+    }
+    if (om_resv_) {
+      global_mem_.release(VX_MEM_OM_BASE_ADDR);
+      om_resv_ = false;
+    }
 }
 
 // ============================================================================
@@ -437,34 +445,30 @@ vx_result_t Device::cp_init() {
         if (rc != VX_SUCCESS) return rc;
     }
 
-    // Two windows of the device address space are not memory a buffer may
-    // occupy: stores into the fragment-export aperture are taken by the output
-    // merger, and the per-thread stacks fill the space below
-    // VX_MEM_STACK_BASE_ADDR, with the local-memory window above it. Carve both
-    // out before any mem_alloc is reachable.
-    uint64_t stack_low = 0;
+    // The stack and local-memory windows, sized from the configuration the
+    // device reports (vortex::plan_sys_layout). A configuration whose stacks
+    // reach a fixed aperture is refused here with the limit it hit, instead
+    // of faulting or corrupting the aperture at run time.
+    vortex::SysLayout sys;
     {
-        uint64_t num_warps = 0, num_threads = 0;
-        auto rc = this->query_caps(VX_CAPS_NUM_WARPS, &num_warps);
-        if (rc != VX_SUCCESS) {
-            return rc;
-        }
-        rc = this->query_caps(VX_CAPS_NUM_THREADS, &num_threads);
-        if (rc != VX_SUCCESS) {
-            return rc;
-        }
-        const uint64_t harts = cp_num_cores_ * num_warps * num_threads;
-        stack_low = VX_MEM_STACK_BASE_ADDR - (harts << VX_MEM_STACK_LOG2_SIZE);
-        std::lock_guard<std::mutex> g(mu_);
-        if (global_mem_.reserve(VX_MEM_OM_BASE_ADDR,
-                                VX_MEM_OM_END_ADDR - VX_MEM_OM_BASE_ADDR) != 0) {
-          return VX_ERR_DEVICE_LOST;
-        }
-        static_assert(VX_MEM_STACK_BASE_ADDR < STACK_WINDOW_END,
-                      "the stack and local-memory window must end at STACK_WINDOW_END");
-        if (global_mem_.reserve(stack_low, STACK_WINDOW_END - stack_low) != 0) {
-            return VX_ERR_DEVICE_LOST;
-        }
+      uint64_t nw = 0, nt = 0, lmem = 0;
+      auto rc = this->query_caps(VX_CAPS_NUM_WARPS, &nw);
+      if (rc == VX_SUCCESS) {
+        rc = this->query_caps(VX_CAPS_NUM_THREADS, &nt);
+      }
+      if (rc == VX_SUCCESS) {
+        rc = this->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem);
+      }
+      if (rc != VX_SUCCESS) {
+        return rc;
+      }
+      std::string why;
+      if (vortex::plan_sys_layout(cp_num_cores_ * nw * nt, lmem, vm_enabled_, &sys, &why) != 0) {
+        fprintf(stderr, "[VXDRV] Error: %llu cores x %llu warps x %llu threads: %s\n",
+                (unsigned long long)cp_num_cores_, (unsigned long long)nw,
+                (unsigned long long)nt, why.c_str());
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
+      }
     }
 
     if (vm_enabled_) {
@@ -486,9 +490,12 @@ vx_result_t Device::cp_init() {
                       new vortex::VMManager(vm_io_.get()));
         if (vm_mgr_->init() != 0)
             return VX_ERR_DEVICE_LOST;
+        if (vm_mgr_->install_identity_map(sys.stack_lo, sys.lmem_hi - sys.stack_lo) != 0) {
+          return VX_ERR_DEVICE_LOST;
+        }
         // The pinned slab's PAs are VX_MEM_PHYS buffers' VAs too (identity
         // mapped), so no minted VA may fall in it.
-        if (pinned_size_ > 0 && vm_mgr_->virtual_mem_reserve(pinned_base_, pinned_size_, 0) != 0) {
+        if (pinned_size_ > 0 && vm_mgr_->reserve_identity_window(pinned_base_, pinned_size_) != 0) {
           return VX_ERR_DEVICE_LOST;
         }
         // A kernel reaches the aperture by virtual address, so it may not be
@@ -503,6 +510,33 @@ vx_result_t Device::cp_init() {
         CP_WR(CP_SATP_HI, uint32_t(satp >> 32));
     }
     #undef CP_WR
+
+    // The stacks and the local-memory window are device memory too: keep
+    // every buffer out of them.
+    {
+      std::lock_guard<std::mutex> g(mu_);
+      if (global_mem_.reserve(sys.stack_lo, sys.lmem_hi - sys.stack_lo) != 0) {
+        return VX_ERR_DEVICE_LOST;
+      }
+      stack_resv_ = sys.stack_lo;
+    }
+
+    // With an OM unit, its aperture steers stores to the OM: no buffer may
+    // be placed there.
+    {
+      uint64_t isa = 0;
+      auto rc = this->query_caps(VX_CAPS_ISA_FLAGS, &isa);
+      if (rc != VX_SUCCESS) {
+        return rc;
+      }
+      if (isa & VX_ISA_EXT_OM) {
+        std::lock_guard<std::mutex> g(mu_);
+        if (global_mem_.reserve(VX_MEM_OM_BASE_ADDR, VX_MEM_OM_END_ADDR - VX_MEM_OM_BASE_ADDR) != 0) {
+          return VX_ERR_DEVICE_LOST;
+        }
+        om_resv_ = true;
+      }
+    }
 
     // Zero the COUT stream-ring metadata (wr[]/rd[]/lost[]) so the first
     // drain sees empty rings and a zero overflow baseline. data[] is

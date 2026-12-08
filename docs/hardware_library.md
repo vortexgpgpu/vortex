@@ -979,6 +979,25 @@ Parameterized arithmetic units supporting various area/performance trade-offs.
 
 ---
 
+### VX_mul_multipass
+
+**File:** `VX_mul_multipass.sv`  
+**Purpose:** 64-bit integer multiply in passes through a pipelined 33 x 33 signed multiplier (the XLEN 64 ALU's multiplier).
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `LANES` | 1 | Number of parallel lanes |
+| `TAG_WIDTH` | 1 | Width of the tag carried with each operation |
+| `LATENCY` | 3 | The multiplier's pipeline depth |
+
+**Features:**
+- 1 pass (MULW), 3 passes (MUL, low 64 bits) or 4 passes (MULH, MULHSU, MULHU)
+- Operands' high halves enter with their sign, so the high products need no correction step
+- An operation holds the input until its last pass issues; the result leaves `LATENCY + 1` cycles after it
+- Same DSP mapping as the 32-bit multiplier
+
+---
+
 ### VX_fold_mul
 
 **File:** `VX_fold_mul.sv`  

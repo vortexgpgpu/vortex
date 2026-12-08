@@ -42,11 +42,6 @@ import VX_tcu_pkg::*;
 
     VX_mem_bus_if.master    icache_bus_if [ICACHE_NUM_REQS],
 
-`ifdef VX_CFG_VM_ENABLE
-    // Translation happens at the socket (one MMU per L1 cache): the core emits
-    // virtual addresses, and busy/barrier logic waits on the socket MMU draining.
-    input wire              mmu_drained,
-`endif
     // None of this core's requests is held on its way to the dcache, in its
     // dMMU lanes or on the link.
     input wire              dcache_path_drained,
@@ -158,14 +153,36 @@ import VX_tcu_pkg::*;
     wire mem_unit_busy;
 
 `ifdef VX_CFG_VM_ENABLE
-`ifdef PERF_ENABLE
-    // the MMU perf counters are kept at the socket
-    assign pipeline_perf.mmu = '0;
-`endif
-    // Translation drains at the socket MMU; the socket returns its empty status.
-    wire mmu_empty = mmu_drained;
+    // A barrier fences this core's data requests on their way to the dcache:
+    // none waits at the dMMU input, none is in this core's dMMU lanes or on the
+    // link. Fetches order no data and other cores' requests belong to their own
+    // barriers. Release: the path drains; the dMMU and the link drain without
+    // this core, and the barrier's warp issues nothing while it waits; a lane
+    // counts only its own requests in the shared miss station. Other warps of
+    // this core, and other cores' walks through the shared walker and miss
+    // station, can delay the release but never hold it.
+    // Stress: vm:* with 2 cores per socket (barrier kernels beside traffic).
+    // The path status is registered, set only for a cycle in which the path
+    // was idle and accepted none of this core's requests, so it never reports
+    // a request-holding path as drained. The two bits go to the slices
+    // uncombined, as the LSU blocks' do.
+    wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
+    wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
+    for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting
+        assign dcache_req_waiting[i] = dcache_bus_if[i].req_valid;
+        assign dcache_req_fire[i]    = dcache_bus_if[i].req_valid && dcache_bus_if[i].req_ready;
+    end
+    reg dcache_path_fenced;
+    always @(posedge clk) begin
+        if (reset) begin
+            dcache_path_fenced <= 1'b1;
+        end else begin
+            dcache_path_fenced <= dcache_path_drained && ~(| dcache_req_fire);
+        end
+    end
+    wire [MMU_EMPTY_W-1:0] mmu_empty = {~(| dcache_req_waiting), dcache_path_fenced};
 `else
-    wire mmu_empty = 1'b1;
+    wire [MMU_EMPTY_W-1:0] mmu_empty = '1;
 `endif
 
 
@@ -303,7 +320,8 @@ import VX_tcu_pkg::*;
 `ifdef VX_CFG_VM_ENABLE
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_satp;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid;
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_data;
+    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][INST_SFU_BITS-1:0] satp_wr_op;
+    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_src;
 `endif
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_mtvec;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] mtvec_wr_valid;
@@ -339,7 +357,8 @@ import VX_tcu_pkg::*;
     `ifdef VX_CFG_VM_ENABLE
         .satp           (sched_satp),
         .satp_wr_valid  (satp_wr_valid),
-        .satp_wr_data   (satp_wr_data),
+        .satp_wr_op     (satp_wr_op),
+        .satp_wr_src    (satp_wr_src),
     `endif
         .mtvec          (sched_mtvec),
         .mtvec_wr_valid (mtvec_wr_valid),
@@ -564,7 +583,8 @@ import VX_tcu_pkg::*;
             `ifdef VX_CFG_VM_ENABLE
                 .satp                 (sched_satp[i]),
                 .satp_wr_valid        (satp_wr_valid[i]),
-                .satp_wr_data         (satp_wr_data[i]),
+                .satp_wr_op           (satp_wr_op[i]),
+                .satp_wr_src          (satp_wr_src[i]),
             `endif
                 .mtvec                (sched_mtvec[i]),
                 .mtvec_wr_valid       (mtvec_wr_valid[i]),
@@ -662,7 +682,8 @@ import VX_tcu_pkg::*;
         `ifdef VX_CFG_VM_ENABLE
             .satp                 (sched_satp),
             .satp_wr_valid        (satp_wr_valid),
-            .satp_wr_data         (satp_wr_data),
+            .satp_wr_op           (satp_wr_op),
+            .satp_wr_src          (satp_wr_src),
         `endif
             .mtvec                (sched_mtvec),
             .mtvec_wr_valid       (mtvec_wr_valid),

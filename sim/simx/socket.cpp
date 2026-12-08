@@ -57,34 +57,37 @@ public:
 
     snprintf(sname, 100, "%s-icache", name.c_str());
     icaches_ = CacheCluster::Create(sname, cores_per_socket, VX_CFG_NUM_ICACHES, Cache::Config{
-      !VX_CFG_ICACHE_ENABLED,
-      VX_CFG_ICACHE_SIZE,            // size
-      log2ceil(VX_CFG_L1_LINE_SIZE), // L
-      log2ceil(VX_CFG_L1_LINE_SIZE), // S (no sectoring)
-      log2ceil(sizeof(uint32_t)), // W
-      VX_CFG_ICACHE_NUM_WAYS,          // ways
-      log2ceil(VX_CFG_ICACHE_NUM_BANKS), // B
-      VX_CFG_XLEN,                   // address bits
-      ICACHE_NUM_REQS,        // number of inputs (one per frontend slice)
-      VX_CFG_ICACHE_MEM_PORTS,       // memory ports
-      false,                  // write-back
-      false,                  // write response
-      VX_CFG_ICACHE_MSHR_SIZE,       // mshr size
-      VX_CFG_ICACHE_LATENCY,         // pipeline latency (capacity-scaled, matches hardware)
-      VX_CFG_ICACHE_REPL_POLICY,     // replacement policy
-      false,                  // is_llc (icache never carries AMO state)
-      false,                  // non-cacheable bypass
-      false,                  // bank_hash
-      false,                  // shared_llc
-      false,                  // lazy_fetch
-      true,                   // core-response register
-      (VX_CFG_ICACHE_READ_MERGE != 0) ? ICACHE_NUM_REQS : 0, // read_merge: the core's fetch slices
-      false,                  // write_around
-      VX_CFG_ICACHE_MRSQ_SIZE != 0, // memory-response queue
-      true,                   // the socket's registered memory port
-      true,                   // next_is_poc
-      true,                   // merge_line: slices fetch different words of a line
-    });
+                                                                                     !VX_CFG_ICACHE_ENABLED,
+                                                                                     VX_CFG_ICACHE_SIZE,                                    // size
+                                                                                     log2ceil(VX_CFG_L1_LINE_SIZE),                         // L
+                                                                                     log2ceil(VX_CFG_L1_LINE_SIZE),                         // S (no sectoring)
+                                                                                     log2ceil(sizeof(uint32_t)),                            // W
+                                                                                     VX_CFG_ICACHE_NUM_WAYS,                                // ways
+                                                                                     log2ceil(VX_CFG_ICACHE_NUM_BANKS),                     // B
+                                                                                     VX_CFG_XLEN,                                           // address bits
+                                                                                     ICACHE_NUM_REQS,                                       // number of inputs (one per frontend slice)
+                                                                                     VX_CFG_ICACHE_MEM_PORTS,                               // memory ports
+                                                                                     false,                                                 // write-back
+                                                                                     false,                                                 // write response
+                                                                                     VX_CFG_ICACHE_MSHR_SIZE,                               // mshr size
+                                                                                     VX_CFG_ICACHE_LATENCY,                                 // pipeline latency (capacity-scaled, matches hardware)
+                                                                                     VX_CFG_ICACHE_REPL_POLICY,                             // replacement policy
+                                                                                     false,                                                 // is_llc (icache never carries AMO state)
+                                                                                     false,                                                 // non-cacheable bypass
+                                                                                     false,                                                 // bank_hash
+                                                                                     false,                                                 // shared_llc
+                                                                                     false,                                                 // lazy_fetch
+                                                                                     true,                                                  // core-response register
+                                                                                     (VX_CFG_ICACHE_READ_MERGE != 0) ? ICACHE_NUM_REQS : 0, // read_merge: the core's fetch slices
+                                                                                     false,                                                 // write_around
+                                                                                     VX_CFG_ICACHE_MRSQ_SIZE != 0,                          // memory-response queue
+                                                                                     true,                                                  // the socket's registered memory port
+                                                                                     true,                                                  // next_is_poc
+                                                                                     true,                                                  // merge_line: slices fetch different words of a line
+                                                                                     false,                                                 // core_req_skid
+                                                                                     false,                                                 // set_hash
+                                                                                     false,                                                 // port_stages: the I-cache's port loop is short without them
+                                                                                 });
 
     snprintf(sname, 100, "%s-dcache", name.c_str());
     // L1 dcache is the LLC iff neither L2 nor L3 is enabled.
@@ -221,7 +224,7 @@ public:
     snprintf(sname, 100, "%s-unit_mmu", name.c_str());
     unit_mmu_ = Mmu::Create(sname, UMMU_NUM_REQS, VX_CFG_UTLB_SIZE,
                             simobject_->unit_tlb_client(), false, true,
-                            VX_CFG_EXT_RTU_ENABLED != 0, true, false, false);
+                            VX_CFG_EXT_RTU_ENABLED != 0, true, false);
 #endif
 
     // find overlap
@@ -454,6 +457,15 @@ public:
 #ifdef VX_CFG_EXT_RTU_ENABLE
     perf_stats.rtu     = rtu_core_->perf_stats();
     perf_stats.rtcache = rtcache_->perf_stats();
+#endif
+#ifdef VX_CFG_VM_ENABLE
+    for (auto &core : cores_) {
+      auto m = core->mmu_perf_stats();
+      perf_stats.mmu.tlb_reads += m.tlb_reads;
+      perf_stats.mmu.tlb_hits += m.tlb_hits;
+      perf_stats.mmu.tlb_misses += m.tlb_misses;
+      perf_stats.mmu.tlb_evictions += m.tlb_evictions;
+    }
 #endif
     return perf_stats;
   }

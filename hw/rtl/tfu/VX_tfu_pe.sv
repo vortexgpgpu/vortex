@@ -8,7 +8,7 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     input wire [31:0]   dataa,
     output wire [31:0]  result
 );
-    `STATIC_ASSERT (`VX_TFU_LATENCY == 7, ("VX_tfu_pe: the datapath is 7 stages, VX_TFU_LATENCY=%0d", `VX_TFU_LATENCY))
+    `STATIC_ASSERT (`VX_TFU_LATENCY == 9, ("VX_tfu_pe: the datapath is 9 stages, VX_TFU_LATENCY=%0d", `VX_TFU_LATENCY))
 
     localparam TBL_RCP   = 3'd0;
     localparam TBL_RSQRT = 3'd1;
@@ -22,10 +22,40 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     localparam F32_NEG_INF = 32'hff800000;
     localparam F32_ONE     = 32'h3f800000;
 
-    wire        x_s = dataa[31];
-    wire [7:0]  x_e = dataa[30:23];
-    wire [22:0] x_m = dataa[22:0];
-    wire [23:0] x_sig = {1'b1, x_m};
+    // Stage 0: unpack and the shared argument shift of EX2 and SINPI/COSPI.
+    wire [7:0]  in_e   = dataa[30:23];
+    wire [23:0] in_sig = {1'b1, dataa[22:0]};
+
+    // Both take in_sig * 2^(in_e - 96) over in_e in [96, 159], where the
+    // shift amount is {in_e[7], in_e[4:0]}: no subtract, no compare. Below 96
+    // both arguments are zero; above 159 the sine's is zero and EX2's
+    // (in_e >= 134) is a special.
+    wire        in_e_mid = (in_e[7:5] == 3'b011) || (in_e[7:5] == 3'b100);
+    wire [61:0] in_sig_sh = in_e_mid ? (62'(in_sig) << {in_e[7], in_e[4:0]}) : 62'd0;
+
+    wire [37:0] ex2_mag_in = in_sig_sh[61:24];
+    wire [31:0] trig_u0_in = in_sig_sh[54:23];
+    `UNUSED_VAR (in_sig_sh[22:0])
+
+    wire [2:0]  s0_fn;
+    wire [31:0] s0_data;
+    wire [37:0] ex2_mag;
+    wire [31:0] trig_u0;
+
+    VX_pipe_register #(
+        .DATAW (3 + 32 + 38 + 32)
+    ) s0_reg (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (enable),
+        .data_in  ({fn,    dataa,   ex2_mag_in, trig_u0_in}),
+        .data_out ({s0_fn, s0_data, ex2_mag,    trig_u0})
+    );
+
+    // Stage 1: specials, table select and reduced argument.
+    wire        x_s = s0_data[31];
+    wire [7:0]  x_e = s0_data[30:23];
+    wire [22:0] x_m = s0_data[22:0];
 
     wire x_zero = (x_e == 8'd0);
     wire x_inf  = (x_e == 8'hff) && (x_m == 23'd0);
@@ -33,28 +63,16 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
 
     wire signed [9:0] x_k = 10'($signed({2'b00, x_e})) - 10'sd127;
 
-    // ex2 and sin/cos both take x_sig * 2^(x_e - 96) over x_e in [96, 159],
-    // where the shift amount is just {x_e[7], x_e[4:0]}: no subtract, no compare.
-    wire        x_e_mid = (x_e[7:5] == 3'b011) || (x_e[7:5] == 3'b100);
-    wire [61:0] x_sig_sh = x_e_mid ? (62'(x_sig) << {x_e[7], x_e[4:0]}) : 62'd0;
+    wire [38:0] ex2_x = x_s ? -{1'b0, ex2_mag} : {1'b0, ex2_mag};
 
-    wire [37:0] ex2_mag = x_sig_sh[61:24];
-    // A negative ex2 argument is negated as ~mag + 1. The +1 is deferred to
-    // stage 2 as carries: c0 into the fraction, cz past it into the table index.
-    wire [38:0] ex2_x = x_s ? ~{1'b0, ex2_mag} : {1'b0, ex2_mag};
-    wire        ex2_c0 = x_s && (ex2_mag[5:0] == 6'd0);
-    wire        ex2_cz = x_s && (ex2_mag[23:0] == 24'd0);
-
-    wire is_sin = (fn == 3'(INST_TFU_SINPI));
-    wire [31:0] trig_u0 = x_sig_sh[54:23];
-    wire [31:0] trig_u = {trig_u0[31] ^ (~is_sin && trig_u0[30]), trig_u0[30] ^ ~is_sin, trig_u0[29:0]};
+    wire is_sin = (s0_fn == 3'(INST_TFU_SINPI));
+    // COSPI adds a quarter period: only the two top bits take the carry.
+    wire [31:0] trig_u = is_sin ? trig_u0 : {trig_u0[31:30] + 2'b01, trig_u0[29:0]};
     wire        trig_odd = trig_u[30];
     wire [29:0] trig_t = trig_odd ? ~trig_u[29:0] : trig_u[29:0];
     wire        trig_neg = trig_u[31] ^ (is_sin && x_s);
-    // sin/cos of an odd multiple of 1/2 is exactly +-1: u[29:0] == 0. Bits
-    // [29:6] are the registered ~idx and ~xl, so only u[5:0] is tested here.
-    wire        trig_one_lo = trig_odd && (trig_u[5:0] == 6'd0);
-    `UNUSED_VAR ({x_sig_sh[22:0], ex2_x[5:0], trig_t[5:0]})
+    wire        trig_one = trig_odd && (trig_u[29:0] == 30'd0);
+    `UNUSED_VAR ({ex2_x[5:0], trig_t[5:0]})
 
     reg         r_special;
     reg [31:0]  r_sval;
@@ -65,9 +83,6 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     reg         r_neg;
     reg         r_zsign;
     reg         r_lg2;
-    reg         r_c0;
-    reg         r_cz;
-    reg         r_one;
 
     always @(*) begin
         r_special = 1'b0;
@@ -79,10 +94,7 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
         r_neg     = 1'b0;
         r_zsign   = 1'b0;
         r_lg2     = 1'b0;
-        r_c0      = 1'b0;
-        r_cz      = 1'b0;
-        r_one     = 1'b0;
-        case (fn)
+        case (s0_fn)
         3'(INST_TFU_RCP): begin
             r_neg = x_s;
             r_exp = 10'sd127 - 10'($signed({2'b00, x_e}));
@@ -115,8 +127,6 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
             r_idx = {1'b0, ex2_x[29:24]};
             r_xl  = ex2_x[23:6];
             r_exp = 10'($signed(ex2_x[38:30]));
-            r_c0  = ex2_c0;
-            r_cz  = ex2_cz;
             if (x_inf) begin
                 r_special = 1'b1;
                 r_sval = x_s ? 32'd0 : F32_POS_INF;
@@ -151,13 +161,15 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
             r_xl    = trig_t[23:6];
             r_neg   = trig_neg;
             r_zsign = is_sin && x_s;
-            r_one   = trig_one_lo;
             if (x_inf) begin
                 r_special = 1'b1;
                 r_sval = F32_QNAN;
             end else if (x_zero) begin
                 r_special = 1'b1;
                 r_sval = is_sin ? {x_s, 31'd0} : F32_ONE;
+            end else if (trig_one) begin
+                r_special = 1'b1;
+                r_sval = {trig_neg, F32_ONE[30:0]};
             end
         end
         3'(INST_TFU_TANH): begin
@@ -174,7 +186,7 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
                 r_sval = {x_s, 31'd0};
             end else if (x_e < 8'd122) begin
                 r_special = 1'b1;
-                r_sval = dataa;
+                r_sval = s0_data;
             end
         end
         default: begin
@@ -190,37 +202,20 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
 
     localparam MISC_W = 1 + 32 + 10 + 1 + 1 + 1 + 10;
 
-    wire [MISC_W-1:0] s1_misc_r, s1_misc, s2_misc, s3_misc, s4_misc;
+    wire [MISC_W-1:0] s1_misc, s2_misc, s3_misc, s4_misc;
     wire [2:0]  s1_tbl;
     wire [6:0]  s1_idx;
     wire [17:0] s1_xl, s2_xl, s3_xl;
-    wire        s1_c0, s1_cz, s1_one;
 
     VX_pipe_register #(
-        .DATAW (MISC_W + 3 + 3 + 7 + 18)
+        .DATAW (MISC_W + 3 + 7 + 18)
     ) s1_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({r_special, r_sval, r_exp, r_neg, r_zsign, r_lg2, x_k, r_c0,  r_cz,  r_one,  r_tbl,  r_idx,  r_xl}),
-        .data_out ({s1_misc_r,                                        s1_c0, s1_cz, s1_one, s1_tbl, s1_idx, s1_xl})
+        .data_in  ({r_special, r_sval, r_exp, r_neg, r_zsign, r_lg2, x_k, r_tbl,  r_idx,  r_xl}),
+        .data_out ({s1_misc,                                          s1_tbl, s1_idx, s1_xl})
     );
-
-    wire        s1_special;
-    wire [31:0] s1_sval;
-    wire signed [9:0] s1_exp;
-    wire        s1_neg;
-    wire [11:0] s1_rest;
-    assign {s1_special, s1_sval, s1_exp, s1_neg, s1_rest} = s1_misc_r;
-
-    // What stage 1 deferred: the ex2 negation's carries and the sin/cos +-1 case.
-
-    wire [6:0]  s1_idx_c = {s1_idx[6], s1_idx[5:0] + 6'(s1_cz)};
-    wire [17:0] s1_xl_c  = s1_xl + 18'(s1_c0);
-    wire signed [9:0] s1_exp_c = s1_exp + 10'(s1_cz && (s1_idx[5:0] == 6'h3f));
-    wire        s1_trig_one = s1_one && ~s1_special && (s1_idx[5:0] == 6'h3f) && (s1_xl == 18'h3ffff);
-    wire [31:0] s1_sval_c = s1_trig_one ? {s1_neg, F32_ONE[30:0]} : s1_sval;
-    assign s1_misc = {s1_special || s1_trig_one, s1_sval_c, s1_exp_c, s1_neg, s1_rest};
 
     wire [31:0]        rom_a0;
     wire signed [26:0] rom_a1;
@@ -230,7 +225,7 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
         .clk    (clk),
         .enable (enable),
         .tbl    (s1_tbl),
-        .idx    (s1_idx_c),
+        .idx    (s1_idx),
         .a0     (rom_a0),
         .a1     (rom_a1),
         .a2     (rom_a2)
@@ -242,7 +237,7 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({s1_misc, s1_xl_c}),
+        .data_in  ({s1_misc, s1_xl}),
         .data_out ({s2_misc, s2_xl})
     );
 
@@ -304,31 +299,42 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
         .data_out ({s4_misc, s4_a0})
     );
 
-    wire        s4_special, s4_neg, s4_zsign, s4_lg2;
-    wire [31:0] s4_sval;
-    wire signed [9:0] s4_exp, s4_k;
-    assign {s4_special, s4_sval, s4_exp, s4_neg, s4_zsign, s4_lg2, s4_k} = s4_misc;
-
     wire signed [27:0] t1 = 28'(s4_p1 >>> 18);
     wire signed [20:0] t2 = 21'(s4_p2 >>> 18);
     wire signed [34:0] p_sum = $signed({3'b000, s4_a0}) + 35'(t1) + 35'(t2);
-    wire        p_neg = p_sum[34];
-    wire [33:0] p_pos = p_neg ? 34'd0 : p_sum[33:0];
+    wire [33:0] p_pos_in = p_sum[34] ? 34'd0 : p_sum[33:0];
 
-    // lg2 = k * 2^30 + p_pos. Its value and its negation are each one sum of
-    // the polynomial terms, in parallel, so no negate follows the sum.
-    wire signed [40:0] lg2_k = 41'($signed({s4_k, 30'd0}));
-    wire signed [40:0] lg2_a = 41'($signed({3'b000, s4_a0}));
-    wire signed [40:0] lg2_p = lg2_k + lg2_a + 41'(t1) + 41'(t2);
-    wire [39:0] lg2_n = 40'(~lg2_k + ~lg2_a + ~41'(t1) + ~41'(t2) + 41'sd4);
-    wire [9:0]  lg2_kabs = s4_k[9] ? 10'(-s4_k) : 10'(s4_k);
-    wire lg2_neg = p_neg ? s4_k[9] : lg2_p[40];
-    wire [39:0] lg2_mag = p_neg ? {lg2_kabs, 30'd0} : (lg2_p[40] ? lg2_n : lg2_p[39:0]);
+    wire [MISC_W-1:0] s4b_misc;
+    wire [33:0] p_pos;
 
-    wire [39:0] mag = s4_lg2 ? lg2_mag : 40'(p_pos);
-    wire        neg = s4_lg2 ? lg2_neg : s4_neg;
-    wire signed [9:0] exp_adj = s4_lg2 ? 10'sd0 : s4_exp;
-    wire zsign = s4_lg2 ? 1'b0 : s4_zsign;
+    VX_pipe_register #(
+        .DATAW (MISC_W + 34)
+    ) s4b_reg (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (enable),
+        .data_in  ({s4_misc,  p_pos_in}),
+        .data_out ({s4b_misc, p_pos})
+    );
+
+    wire        s4b_special, s4b_neg, s4b_zsign, s4b_lg2;
+    wire [31:0] s4b_sval;
+    wire signed [9:0] s4b_exp, s4b_k;
+    assign {s4b_special, s4b_sval, s4b_exp, s4b_neg, s4b_zsign, s4b_lg2, s4b_k} = s4b_misc;
+
+    // LG2: k * 2^30 + p_pos. The low 30 bits are p_pos's, so only the top
+    // takes the add; its magnitude negates the two parts side by side.
+    wire signed [10:0] lg2_hi = 11'(s4b_k) + 11'(p_pos[33:30]);
+    wire [29:0] p_lo = p_pos[29:0];
+    wire        lg2_neg = lg2_hi[10];
+    wire [29:0] lg2_lo_neg = -p_lo;
+    wire [9:0]  lg2_hi_neg = ~lg2_hi[9:0] + 10'(p_lo == 30'd0);
+    wire [39:0] lg2_mag = lg2_neg ? {lg2_hi_neg, lg2_lo_neg} : {lg2_hi[9:0], p_lo};
+
+    wire [39:0] mag = s4b_lg2 ? lg2_mag : 40'(p_pos);
+    wire        neg = s4b_lg2 ? lg2_neg : s4b_neg;
+    wire signed [9:0] exp_adj = s4b_lg2 ? 10'sd0 : s4b_exp;
+    wire zsign = s4b_lg2 ? 1'b0 : s4b_zsign;
 
     wire        s5_special, s5_neg, s5_zsign;
     wire [31:0] s5_sval;
@@ -341,7 +347,7 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable),
-        .data_in  ({s4_special, s4_sval, exp_adj, neg,    zsign,    mag}),
+        .data_in  ({s4b_special, s4b_sval, exp_adj, neg,  zsign,    mag}),
         .data_out ({s5_special, s5_sval, s5_exp,  s5_neg, s5_zsign, s5_mag})
     );
 
@@ -376,7 +382,11 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
     );
 
     wire [24:0] sig_r = {1'b0, s6_sig[24:1]} + 25'(s6_sig[0]);
-    wire signed [11:0] bexp = s6_bexp + 12'(sig_r[24]);
+    // The rounding carry bumps the exponent by one: both range checks are
+    // taken on the unrounded exponent and the carry selects.
+    wire [7:0]  bexp = s6_bexp[7:0] + 8'(sig_r[24]);
+    wire bexp_ovf = sig_r[24] ? (s6_bexp >= 12'sd254) : (s6_bexp >= 12'sd255);
+    wire bexp_unf = sig_r[24] ? (s6_bexp <= -12'sd1)  : (s6_bexp <= 12'sd0);
     wire [22:0] mant = sig_r[24] ? sig_r[23:1] : sig_r[22:0];
 
     reg [31:0] packed_res;
@@ -385,12 +395,12 @@ module VX_tfu_pe import VX_gpu_pkg::*; (
             packed_res = s6_sval;
         end else if (~s6_nz) begin
             packed_res = {s6_zsign, 31'd0};
-        end else if (bexp >= 12'sd255) begin
+        end else if (bexp_ovf) begin
             packed_res = {s6_neg, F32_POS_INF[30:0]};
-        end else if (bexp <= 12'sd0) begin
+        end else if (bexp_unf) begin
             packed_res = {s6_neg, 31'd0};
         end else begin
-            packed_res = {s6_neg, bexp[7:0], mant};
+            packed_res = {s6_neg, bexp, mant};
         end
     end
 

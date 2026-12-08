@@ -14,6 +14,7 @@
 #pragma once
 
 #include "instr_trace.h"
+#include <functional>
 #include <queue>
 #include <vector>
 

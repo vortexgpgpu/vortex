@@ -675,7 +675,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .WRITE_ENABLE (`VX_CFG_EXT_RTU_ENABLED), // the rtcache writes a trace's spill record
         .FLUSH_ORDER  (0),  // the tcache and rtcache forward no flush, the DXA sends none
         .RSP_OUT_BUF  (2),
-        .PARK_REG     (1),
+        .ALWAYS_JOIN  (1),
         .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH    (SOCKET_MEM_TAG_WIDTH)
     ) ummu (
@@ -1061,8 +1061,7 @@ module VX_gfx_top import VX_gpu_pkg::*
         .EXEC_SIDE    (0),
         .WRITE_ENABLE (`VX_CFG_EXT_OM_ENABLED || `VX_CFG_EXT_GEOM_ENABLED),
         .RSP_OUT_BUF  (2),
-        .PARK_REG     (1),
-        .REQ_SKID     (1),
+        .ALWAYS_JOIN  (1),
         .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH    (L2_TAG_WIDTH)
     ) cmmu (

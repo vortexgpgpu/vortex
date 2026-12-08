@@ -26,14 +26,16 @@
 using namespace vortex;
 
 AluUnit::AluUnit(const SimContext &ctx, const char *name, Core *core)
+    // The input holds the op on its way in: without the lane-gather stage the
+    // dispatch queue feeds the block directly, so an op the block holds waits
+    // at the queue's head; with it, the stage's 2-entry buffer sits in
+    // between.
     // The output channel also counts results still in flight: it covers the
     // deepest path plus the result waiting for the commit side, so the
     // multiplier keeps one result per cycle.
-    // No buffer between the dispatch queue and the unit (!kGather): the input
-    // holds only the queue's head.
     // A multi-packet vote's held packets add up to kVotePackets results.
-    : FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kGather ? 2 : 1,
-                                               kMulDivLatency + (kGather ? 1 : 0) + 2 + ((kVotePackets > 1) ? kVotePackets : 0))
+    : FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kInputSlots,
+                                               kMulLatency + (kGather ? 1 : 0) + 2 + ((kVotePackets > 1) ? kVotePackets : 0))
     , branch_ctl_out(this)
     , ReleaseOut(this) {}
 
@@ -83,23 +85,25 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 	} else if (std::get_if<MdvType>(&trace->op_type)) {
 		auto mdv_type = std::get<MdvType>(trace->op_type);
 		switch (mdv_type) {
-		// Three multiplier stages plus the multiply/divide response register,
-		// against the integer ALU's single response stage; simulation divides
-		// run in that same pipeline rather than iteratively.
-		case MdvType::MUL:
-		case MdvType::MULHU:
-		case MdvType::MULH:
-		case MdvType::MULHSU:
-		case MdvType::DIV:
-		case MdvType::DIVU:
-		case MdvType::REM:
-		case MdvType::REMU:
-			return kMulDivLatency;
-		default:
-			std::abort();
-		}
-	}
-	std::abort();
+    // Three multiplier stages plus the multiply/divide response register,
+    // against the integer ALU's single response stage (from the last pass,
+    // plus the accumulate stage of the multi-pass multiplier at XLEN 64),
+    // or the iterative divider's steps (see kSerialDiv).
+    case MdvType::MUL:
+    case MdvType::MULHU:
+    case MdvType::MULH:
+    case MdvType::MULHSU:
+      return kMulLatency;
+    case MdvType::DIV:
+    case MdvType::DIVU:
+    case MdvType::REM:
+    case MdvType::REMU:
+      return kSerialDiv ? kSerialDivLatency : kMulDivLatency;
+    default:
+      std::abort();
+    }
+  }
+  std::abort();
 }
 
 void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
@@ -648,7 +652,30 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 	}
 }
 
+uint32_t AluUnit::mul_passes(const instr_trace_t *trace) {
+  if (!kMultiPassMul) {
+    return 1;
+  }
+  auto mdv = std::get_if<MdvType>(&trace->op_type);
+  if (!mdv) {
+    return 1;
+  }
+  auto args = trace->instr_ptr->get_args();
+  switch (*mdv) {
+  case MdvType::MUL:
+    return std::get<IntrMdvArgs>(args).is_w ? 1 : 3;
+  case MdvType::MULH:
+  case MdvType::MULHSU:
+  case MdvType::MULHU:
+    return 4;
+  default:
+    return 1;
+  }
+}
+
 void AluUnit::on_reset() {
+  mul_pass_.fill(0);
+  div_free_.fill(0);
   for (auto& pending : out_ready_) {
     pending.clear();
   }
@@ -726,9 +753,26 @@ bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
   if (output.full()) {
     return false;
   }
+  // A multi-pass multiply holds the block's input, one pass a cycle while the
+  // multiplier advances, and leaves on its last pass.
+  if (mul_pass_.at(b) + 1 < mul_passes(trace)) {
+    ++mul_pass_.at(b);
+    return false;
+  }
+  // An operation for the busy iterative divider holds the block's input.
+  auto mdv = std::get_if<MdvType>(&trace->op_type);
+  bool is_div = kSerialDiv && mdv && (*mdv == MdvType::DIV || *mdv == MdvType::DIVU || *mdv == MdvType::REM || *mdv == MdvType::REMU);
+  const uint64_t now = SimPlatform::instance().cycles();
+  if (is_div && now < div_free_.at(b)) {
+    return false;
+  }
+  if (is_div) {
+    div_free_.at(b) = now + kSerialDivLatency + 1;
+  }
+  mul_pass_.at(b) = 0;
   this->execute(b, trace);
   uint32_t latency = this->latency_of(trace) + (kGather ? 1 : 0);
-  uint32_t wait = this->output_wait(b, SimPlatform::instance().cycles() + latency);
+  uint32_t wait = this->output_wait(b, now + latency);
   // A branch releases its warp as it resolves, not when its result
   // retires: the result register, then the branch register. It resolves
   // as its result leaves the integer unit, behind a multiply or divide

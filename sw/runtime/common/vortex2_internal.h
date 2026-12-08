@@ -504,6 +504,11 @@ private:
     std::map<uint64_t, std::pair<uint64_t, uint64_t>> imports_;
     // Size of imports_, read under cp_mu_ without taking mu_.
     std::atomic<uint32_t> num_imports_{0};
+    // The per-thread stacks' reservation in global_mem_ (0: none), released
+    // at teardown like any allocation.
+    uint64_t stack_resv_ = 0;
+    // Whether the OM aperture is reserved in global_mem_.
+    bool om_resv_ = false;
     // Sparse reservations (VX_MEM_SPARSE), keyed by device address: their
     // page-rounded size.
     std::map<uint64_t, uint64_t> sparse_;

@@ -202,7 +202,7 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     wire mem_drained = pending_alm_empty
                     && (& warp_ctl_if.lsu_sched_empty)
                     && (& warp_ctl_if.lsu_store_empty)
-                    && warp_ctl_if.mmu_empty;
+                    && (& warp_ctl_if.mmu_empty);
     wire bar_drain = execute_if.valid && (is_bar || forder_release) && !mem_drained;
 
     // Barriers, wspawn, warp retirement and the merge-order ops are core-wide

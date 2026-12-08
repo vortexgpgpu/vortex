@@ -340,8 +340,8 @@ tests:
   app: uniform_ld
   configs: -DVX_CFG_NUM_THREADS=16
 # Warp-wide local memory: broadcast reads, bank-conflict replays, sub-word and
-# same-word stores, with one LSU block and with two, where the read engine
-# works the banks' second port.
+# same-word stores, with one LSU block and with two, whose requests the one
+# engine on the single-ported banks takes in turn.
 - id: parity-lmem-access
   check: model_parity
   via: blackbox

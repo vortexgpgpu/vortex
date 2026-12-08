@@ -15,6 +15,17 @@
 # The runtime's avedsim target simulates the same generated design in-process.
 
 ROOT_DIR := $(realpath ../../..)
+# A foldsim target manifest (manifests/*.toml) holds the whole recipe of a
+# fold: the configuration (its [flow] configs and xlen), the units lifted, the
+# classes and every option of the driver. Given one, the settings below that it
+# covers default to it; given on the command line, they override it.
+FOLDSIM_MANIFEST ?=
+ifneq ($(FOLDSIM_MANIFEST),)
+FOLDSIM_MANIFEST := $(abspath $(FOLDSIM_MANIFEST))
+manifest_get = $(shell python3 $(dir $(FOLDSIM))foldsim_manifest.py get $(FOLDSIM_MANIFEST) $(1))
+CONFIGS ?= $(call manifest_get,flow.configs)
+XLEN ?= $(call manifest_get,flow.xlen)
+endif
 include $(ROOT_DIR)/config.mk
 include $(VORTEX_HOME)/hw/syn/common.mk
 
@@ -49,12 +60,23 @@ GEN_DIR := $(BUILD_DIR)/gen
 
 # The classes threaded by FAME-5, and the units given plain-port boundaries
 # first so they can be classes (Foldsim's foldsim-lift; <unit>[:drop=P,...][;port=P,...]).
+ifneq ($(FOLDSIM_MANIFEST),)
+FOLDSIM_CLASSES ?=
+FOLDSIM_LIFT ?= $(call manifest_get,lift.units)
+FOLDSIM_FLAGS ?=
+FOLDSIM_MAX_GENERATE_STEPS ?= $(call manifest_get,rtl.max_generate_steps)
+FOLDSIM_FREQ ?= $(call manifest_get,platform.clock_mhz)
+endif
 FOLDSIM_CLASSES ?= VX_socket__lift
 FOLDSIM_LIFT ?= VX_socket:drop=INSTANCE_ID
 # Where circt-verilog, circt-opt and firtool are (hw/syn/common.mk's CIRCT);
 # the foldsim driver is hw/syn/common.mk's FOLDSIM.
 CIRCT_BIN ?= $(CIRCT_PATH)/bin
 LIFT_PYTHON ?= python3
+# slang's generate-loop step limit for the lift and the import (empty: slang's
+# default, 131072); configurations of 64 or more cores need more (their L2
+# response network's VX_popcount trees).
+FOLDSIM_MAX_GENERATE_STEPS ?=
 # The kernel clock (MHz): the image is timed at it and the shell programs it.
 FOLDSIM_FREQ ?= 250
 # Options of the foldsim driver: by default the set that times s2w4i2 at
@@ -104,8 +126,8 @@ PLATFORM_DEFINES += -DPLATFORM_MEMORY_ID_WIDTH=$(MEM_ID_W)
 # The shift that takes an address to its memory port's channel: the ports
 # interleave by block, or (INTERLEAVE=0) split the space, where every port's
 # channel holds the address as it is.
-MEM_CH_SHIFT := $(if $(filter 1,$(call cfg_value,VX_CFG_PLATFORM_MEMORY_INTERLEAVE)), \
-                $(shell python3 -c 'print(($(MEM_PORTS) - 1).bit_length())'),0)
+MEM_CH_SHIFT := $(strip $(if $(filter 1,$(call cfg_value,VX_CFG_PLATFORM_MEMORY_INTERLEAVE)), \
+                $(shell python3 -c 'print(($(MEM_PORTS) - 1).bit_length())'),0))
 # The extensions' packages and include paths, as every synthesis flow finds
 # them.
 include $(VORTEX_HOME)/hw/syn/extensions.mk
@@ -120,7 +142,7 @@ endef
 CONFIG_STAMP := $(BUILD_DIR)/cflags.stamp
 CLASSES_STAMP := $(BUILD_DIR)/classes.stamp
 $(call stamp,$(CONFIG_STAMP),$(GEN_CFLAGS))
-$(call stamp,$(CLASSES_STAMP),$(FOLDSIM_CLASSES) | $(FOLDSIM_LIFT)$(if $(FOLDSIM_FLAGS), | $(FOLDSIM_FLAGS)))
+$(call stamp,$(CLASSES_STAMP),$(FOLDSIM_CLASSES) | $(FOLDSIM_LIFT)$(if $(FOLDSIM_FLAGS), | $(FOLDSIM_FLAGS))$(if $(FOLDSIM_MAX_GENERATE_STEPS), | steps $(FOLDSIM_MAX_GENERATE_STEPS))$(if $(FOLDSIM_MANIFEST), | manifest $(FOLDSIM_MANIFEST) $(firstword $(shell md5sum $(FOLDSIM_MANIFEST)))))
 
 SRCS_NAME := vortex_srcs
 SRCS_DIR := $(BUILD_DIR)/$(SRCS_NAME)
@@ -129,7 +151,6 @@ LIFT_LIST := $(BUILD_DIR)/lift/srcs.f
 TARGET_SRCS := $(if $(strip $(FOLDSIM_LIFT)),$(LIFT_LIST),$(SRCS_LIST))
 GEN_SV := $(GEN_DIR)/foldsim_sim.sv
 KERNEL_VH := $(GEN_DIR)/foldsim_kernel.vh
-KERNEL_AFU := $(GEN_DIR)/foldsim_afu.sv
 KERNEL_SRCS := $(BUILD_DIR)/kernel_srcs.f
 IP_DIR := $(BUILD_DIR)/foldsim_afu_ip
 CFG := $(BUILD_DIR)/config.cfg
@@ -141,7 +162,8 @@ RTL_SRCS := $(shell find $(RTL_DIR) -name '*.sv' -o -name '*.v' -o -name '*.vh')
 # The AFU shells of the native flows are second tops.
 SHELL_MODULES := $(notdir $(wildcard $(RTL_DIR)/afu/common/*.sv))
 
-.PHONY: all sources generate package-ip ooc clean FORCE
+.PHONY: all sources generate kernel-srcs package-ip ooc clean FORCE
+kernel-srcs: $(KERNEL_SRCS)
 
 all: $(VBIN)
 
@@ -172,42 +194,48 @@ $(SRCS_LIST): $(RTL_SRCS) $(IP_STUBS) $(SCRIPT_DIR)/xilinx_ip_gen.tcl
 $(LIFT_LIST): $(SRCS_LIST) $(FOLDSIM_LIFT_TOOL) $(CLASSES_STAMP)
 	rm -rf $(BUILD_DIR)/lift
 	$(LIFT_PYTHON) $(FOLDSIM_LIFT_TOOL) --srcs $(SRCS_LIST) --top $(TARGET_TOP) \
-		--out $(BUILD_DIR)/lift $(foreach u,$(FOLDSIM_LIFT),--unit '$(u)')
+		--out $(BUILD_DIR)/lift $(foreach u,$(FOLDSIM_LIFT),--unit '$(u)') \
+		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS))
 
-generate: $(GEN_SV) $(KERNEL_VH) $(KERNEL_AFU) $(KERNEL_SRCS)
+generate: $(GEN_SV) $(KERNEL_VH)
 # The compiler is the driver and the tools it runs: foldsim-opt beside it and
 # CIRCT's, so a rebuilt tool regenerates the simulator.
 FOLDSIM_TOOLS := $(FOLDSIM) $(wildcard $(dir $(FOLDSIM))foldsim-opt \
                  $(addprefix $(CIRCT_BIN)/,circt-verilog circt-opt firtool))
 $(GEN_SV): $(TARGET_SRCS) $(FOLDSIM_TOOLS) $(CLASSES_STAMP)
-	$(FOLDSIM) --srcs $(TARGET_SRCS) --top $(TARGET_TOP) --out $(GEN_DIR) \
-		$(if $(CIRCT_BIN),--circt-bin $(CIRCT_BIN)) $(FOLDSIM_FLAGS) $(FOLDSIM_CLASSES)
+	$(FOLDSIM) $(if $(FOLDSIM_MANIFEST),--manifest $(FOLDSIM_MANIFEST) --manifest-var FOLDSIM_WORK_DIR=$(BUILD_DIR)) \
+		--srcs $(TARGET_SRCS) --top $(TARGET_TOP) --out $(GEN_DIR) \
+		$(if $(CIRCT_BIN),--circt-bin $(CIRCT_BIN)) \
+		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS)) $(FOLDSIM_FLAGS) $(FOLDSIM_CLASSES)
 
-# The kernel around the simulator, by Foldsim's own flow (foldsim_flow.py,
-# beside the driver) from this configuration: its header (the memory ports,
-# their id width and channel shift, the masters' repeat macros), its top (the
-# shell's foldsim_afu.sv.in with the control endpoint bound to the target's
-# ports, which carry the endpoint's own names) and its source list.
-FOLDSIM_FLOW := python3 $(dir $(FOLDSIM))foldsim_flow.py
-AXI_SPEC := $(if $(findstring --axi-spec,$(FOLDSIM_FLAGS)),$(if $(findstring --axi-spec=2,$(FOLDSIM_FLAGS)),2,1),0)
-KERNEL_CONTROL := {"reset": "reset", "start": "start", "busy": "busy", \
-                   "csr_req": {"valid": "dcr_req_valid", "rw": "dcr_req_rw", "addr": "dcr_req_addr", "data": "dcr_req_data"}, \
-                   "csr_rsp": {"valid": "dcr_rsp_valid", "data": "dcr_rsp_data"}}
-KERNEL_SET := --set platform.mem_ports=$(MEM_PORTS) --set platform.mem_id_width=$(MEM_ID_W) \
-              --set platform.mem_channel_shift=$(strip $(MEM_CH_SHIFT)) --set platform.axi_spec=$(AXI_SPEC) \
-              --set 'platform.control=$(KERNEL_CONTROL)' --rtl-dir $(FOLDSIM_RTL_DIR)
-# Each is rewritten only when it changes, so an unchanged kernel stays current.
+# The kernel around the simulator comes from Foldsim's design-independent
+# flow (foldsim_flow.py, in the Foldsim installation) and FOLDSIM_MANIFEST: the
+# kernel header (memory ports, their masters, the virtual memories' masters:
+# FOLDSIM_VMEM_MASTERS fewer, shared; FOLDSIM_VMEM_CACHE_ROWS the rows of each
+# controller's host cache), the kernel's top (the control endpoint bound by the
+# manifest's [platform.control]), its source list (the shell, FOLDSIM_RTL_DIR;
+# the threaded endpoint of folded memory ports from FOLDSIM_THREADED, a
+# snapshot of the flow's flow/v80/portfold_gen.sh) and the linker config. Vortex keeps its sources,
+# its manifests and its target wrapper (target/foldsim_target.sv).
+# The memory ports' count, AXI id width and channel shift are this build's
+# (its CONFIGS), whatever the manifest says; the control binding is the
+# manifest's, else vortex_kernel.toml's (Vortex's target, the endpoint's names).
+# --axi-spec in FOLDSIM_FLAGS sets the endpoint's AXI4 speculation depth.
+KERNEL_MANIFEST := $(or $(FOLDSIM_MANIFEST),$(SRC_DIR)/manifests/vortex_kernel.toml)
+AXI_SPEC := $(if $(findstring --axi-spec,$(FOLDSIM_FLAGS)),$(if $(findstring --axi-spec=2,$(FOLDSIM_FLAGS)),2,1))
+FOLDSIM_FLOW = python3 $(FOLDSIM_PATH)/bin/foldsim_flow.py --manifest $(KERNEL_MANIFEST) \
+               --var FOLDSIM_WORK_DIR=$(BUILD_DIR) --rtl-dir $(FOLDSIM_RTL_DIR) \
+               --set platform.mem_ports=$(MEM_PORTS) --set platform.mem_id_width=$(MEM_ID_W) \
+               --set platform.mem_channel_shift=$(MEM_CH_SHIFT) $(if $(AXI_SPEC),--set platform.axi_spec=$(AXI_SPEC))
 $(KERNEL_VH): $(GEN_SV) FORCE
-	@$(FOLDSIM_FLOW) kernel-vh $(KERNEL_SET) --gen $(GEN_DIR) \
-		--banner '// Generated by hw/syn/foldsim (foldsim_flow.py kernel-vh). Do not edit.' -o $@.tmp
+	@mkdir -p $(@D)
+	@$(FOLDSIM_FLOW) kernel-vh --gen $(GEN_DIR) $(if $(FOLDSIM_VMEM_CACHE_ROWS),--cache-rows $(FOLDSIM_VMEM_CACHE_ROWS)) \
+		$(if $(FOLDSIM_VMEM_MASTERS),--vmem-masters $(FOLDSIM_VMEM_MASTERS)) -o $@.tmp
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
 
-$(KERNEL_AFU): $(GEN_SV) FORCE
-	@$(FOLDSIM_FLOW) afu $(KERNEL_SET) --gen $(GEN_DIR) -o $@.tmp
-	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
-
-$(KERNEL_SRCS): $(GEN_SV) $(KERNEL_VH) $(KERNEL_AFU)
-	@$(FOLDSIM_FLOW) kernel-srcs --rtl-dir $(FOLDSIM_RTL_DIR) --gen $(GEN_DIR) --afu $(KERNEL_AFU) -o $@
+$(KERNEL_SRCS): $(GEN_SV) $(KERNEL_VH)
+	@$(FOLDSIM_FLOW) afu --gen $(GEN_DIR) -o $(GEN_DIR)/foldsim_afu.sv
+	@$(FOLDSIM_FLOW) kernel-srcs --gen $(GEN_DIR) $(if $(FOLDSIM_THREADED),--threaded $(FOLDSIM_THREADED)) -o $@
 
 # The kernel's clock at FOLDSIM_FREQ, for its out-of-context synthesis.
 OOC_XDC := $(BUILD_DIR)/foldsim_afu_ooc.xdc
@@ -224,11 +252,13 @@ $(IP_DIR)/component.xml: $(KERNEL_SRCS) $(KERNEL_VH) $(OOC_XDC) $(wildcard $(FOL
 	cd $(BUILD_DIR) && TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -nojournal -nolog \
 		-source $(VORTEX_HOME)/hw/syn/xilinx/aved/package_ip.tcl \
 		-tclargs foldsim_afu $(KERNEL_SRCS) . $(DEVICE) ooc-xdc=$(OOC_XDC) \
-		$$(grep -qE '^ *xil_f(ma|div|sqrt|mul|add) ' $(GEN_SV) || echo no-vendor-ip)
+		$$(grep -qE '^ *xil_f(ma|div|sqrt|mul|add)(64)? ' $(GEN_SV) || echo no-vendor-ip)
 
 # foldsim --slr-groups writes a floorplan that keeps each threaded copy whole
 # in one SLR; the implementation applies it before opt_design (floorplan.tcl).
-FLOORPLAN_ENV := $(if $(findstring --slr-groups,$(FOLDSIM_FLAGS)),FOLDSIM_FLOORPLAN=$(GEN_DIR)/foldsim_floorplan.tcl)
+# The option may be the flags' or the manifest's: the generated floorplan
+# says it was given.
+FLOORPLAN_ENV = $(if $(or $(findstring --slr-groups,$(FOLDSIM_FLAGS)),$(wildcard $(GEN_DIR)/foldsim_floorplan.tcl)),FOLDSIM_FLOORPLAN=$(GEN_DIR)/foldsim_floorplan.tcl)
 
 # The kernel alone, out of context at FOLDSIM_FREQ: synthesis with global
 # retiming, placement and routing, without the shell, its reports in
@@ -240,12 +270,11 @@ ooc: $(KERNEL_SRCS)
 	cd $(OOC_DIR) && TOOL_DIR=$(SCRIPT_DIR) $(FLOORPLAN_ENV) $(VIVADO) -mode batch -nojournal -log vivado.log \
 		-source $(SRC_DIR)/ooc.tcl -tclargs $(KERNEL_SRCS) $(DEVICE) \
 		$$(python3 -c 'print(round(1000 / $(FOLDSIM_FREQ), 3))') \
-		$$(grep -qE '^ *xil_f(ma|div|sqrt|mul|add) ' $(GEN_SV) || echo no-vendor-ip)
+		$$(grep -qE '^ *xil_f(ma|div|sqrt|mul|add)(64)? ' $(GEN_SV) || echo no-vendor-ip)
 	@grep -A2 'WNS(ns)' $(OOC_DIR)/routed_timing_summary.rpt | tail -1
 
-$(CFG): FORCE
-	@python3 $(SCRIPT_DIR)/gen_platform.py --flow=aved --device=$(DEVICE) --emit=cfg --kernel=foldsim_afu \
-		--no-host --mem-ports=$(MEM_PORTS) --kernel-mhz=$(FOLDSIM_FREQ) -o $@.tmp
+$(CFG): $(GEN_SV) FORCE
+	@$(FOLDSIM_FLOW) cfg --gen $(GEN_DIR) --freq $(FOLDSIM_FREQ) $(if $(FOLDSIM_VMEM_MASTERS),--vmem-masters $(FOLDSIM_VMEM_MASTERS)) -o $@.tmp
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
 
 FORCE:

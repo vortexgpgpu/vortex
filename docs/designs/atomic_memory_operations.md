@@ -212,7 +212,11 @@ byte enables make the commit point a `.D`), and splits the old value back onto
 the two lanes. The LSU retires each response twice, the low word into `rd`,
 then the high word into `rd+1`. One thread per request keeps two threads'
 atomics to one word from ever being fused; the alignment field of the request
-tag, unused by an 8-byte-aligned pair, names the thread. Wider issue (several
+tag, unused by an 8-byte-aligned pair, names the thread. A pair atomic
+addresses global or local memory, not the stack window: with
+`VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` the window interleaves the threads'
+stacks word by word, so the high word would be another thread's (SimX stops
+on it; the RTL asserts it in simulation). Wider issue (several
 pairs per request) is not implemented, and the local memory relies on it: its
 wide path serves exactly one pair per pass (a runtime assertion in
 `VX_lmem_unit`).

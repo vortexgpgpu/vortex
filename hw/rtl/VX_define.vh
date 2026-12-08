@@ -229,22 +229,32 @@
     `define LSU_WIDE_ENABLE
 `endif
 
-// Convenience flag: the TCU metadata SRAM is present when any metadata-consuming
-// mode (MX or sparse) is enabled. Internal derived macro — not a VX_CFG_* knob.
+// Convenience flag: the TCU metadata SRAM is present when the tensor core is and
+// any metadata-consuming mode (MX or sparse) is enabled. Internal derived macro —
+// not a VX_CFG_* knob. Without the tensor core nothing drives the LSU
+// scheduler's metadata client, so the format knobs alone must not add it.
+`ifdef VX_CFG_EXT_TCU_ENABLE
 `ifdef VX_CFG_TCU_MX_ENABLE
     `define TCU_META_ENABLE
 `elsif VX_CFG_TCU_SPARSE_ENABLE
     `define TCU_META_ENABLE
 `endif
+`endif
 
-// Integer mul/div via DPI: simulation only (not synthesis) with DPI enabled.
-// Internal derived macros — not VX_CFG_* knobs. A SAIF build keeps the
-// synthesized units: its activity and timing must be the synthesized core's.
+// Integer mul/div via DPI: simulation only (not synthesis) with DPI enabled,
+// and only when asked for (VX_CFG_IMUL_DPI_ENABLE / VX_CFG_IDIV_DPI_ENABLE,
+// off by default): the DPI models are not timed as the hardware's units.
+// A SAIF build always keeps the synthesized units: its activity and timing
+// must be the synthesized core's. Internal derived macros.
 `ifndef SYNTHESIS
 `ifdef SV_DPI
 `ifndef SAIF_TRACE
+`ifdef VX_CFG_IMUL_DPI_ENABLE
     `define IMUL_DPI
+`endif
+`ifdef VX_CFG_IDIV_DPI_ENABLE
     `define IDIV_DPI
+`endif
 `endif
 `endif
 `endif

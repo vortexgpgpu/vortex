@@ -158,30 +158,32 @@ def _geom_failures(case, model, ref, model_out, ref_out):
     return fails
 
 
-def _counter_failures(case, simx_out, rtl_out, simx_cycles, rtl_cycles):
-    """The parity_counters mismatches of a case (empty when they agree)."""
+def _counter_failures(case, model_leg, ref_leg):
+    """The parity_counters mismatches of a case (empty when they agree); each
+    leg is given as (driver, output, cycles)."""
     pc = case.parity_counters
     prefix = pc["prefix"]
-    sc = parse_counters(simx_out, prefix)
-    rc = parse_counters(rtl_out, prefix)
-    if not (sc and rc):
-        return ["no 'PERF: {}: ...' counter line (simx={}, rtlsim={})".format(
-            prefix, sc is not None, rc is not None)]
+    (m, m_out, m_cycles), (r, r_out, r_cycles) = model_leg, ref_leg
+    mc = parse_counters(m_out, prefix)
+    rc = parse_counters(r_out, prefix)
+    if not (mc and rc):
+        return ["no 'PERF: {}: ...' counter line ({}={}, {}={})".format(
+            prefix, m, mc is not None, r, rc is not None)]
     fails = []
     if prefix == "rtu":
-        for drv, c, cyc in (("simx", sc, simx_cycles), ("rtlsim", rc, rtl_cycles)):
+        for drv, c, cyc in ((m, mc, m_cycles), (r, rc, r_cycles)):
             fails += ["[{}] RTU counter invariant: {}".format(drv, e)
                       for e in rtu_invariants(c, cyc)]
     for name in pc.get("exact", []):
-        print("PARITY: {}: {} simx={} rtlsim={}".format(case.id, name, sc.get(name), rc.get(name)))
-        if name not in sc or sc[name] != rc.get(name):
-            fails.append("{} simx={} rtlsim={}".format(name, sc.get(name), rc.get(name)))
+        print("PARITY: {}: {} {}={} {}={}".format(case.id, name, m, mc.get(name), r, rc.get(name)))
+        if name not in mc or mc[name] != rc.get(name):
+            fails.append("{} {}={} {}={}".format(name, m, mc.get(name), r, rc.get(name)))
     for name in pc.get("tolerance", []):
-        s, r = sc.get(name), rc.get(name)
-        gap = abs(r - s) / float(max(r, 1)) if (s is not None and r is not None) else 1.0
-        print("PARITY: {}: {} simx={} rtlsim={} gap={:.2%}".format(case.id, name, s, r, gap))
+        s, t = mc.get(name), rc.get(name)
+        gap = abs(t - s) / float(max(t, 1)) if (s is not None and t is not None) else 1.0
+        print("PARITY: {}: {} {}={} {}={} gap={:.2%}".format(case.id, name, m, s, r, t, gap))
         if gap > case.tolerance:
-            fails.append("{} simx={} rtlsim={} gap={:.2%}".format(name, s, r, gap))
+            fails.append("{} {}={} {}={} gap={:.2%}".format(name, m, s, r, t, gap))
     return fails
 
 
@@ -245,7 +247,8 @@ def _parity_checks(case, legs, results, v):
                 model_cycles, ref_cycles, gap, case.tolerance, m=model, r=ref),
             known)
     if case.parity_counters:
-        fails = _counter_failures(case, model_out, ref_out, model_cycles, ref_cycles)
+        fails = _counter_failures(case, (model, model_out, model_cycles),
+                                  (ref, ref_out, ref_cycles))
         v.check("parity counters", not fails,
                 "; ".join(fails) or "{} agree".format(case.parity_counters["prefix"]),
                 known)

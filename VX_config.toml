@@ -225,6 +225,14 @@ lsu_mem_bytes_in_flight = "expr: ($VX_CFG_PLATFORM_MEMORY_PEAK_BW // $VX_CFG_PLA
 VX_CFG_NUM_ALU_LANES = "expr: $VX_CFG_SIMD_WIDTH"
 # ALU blocks per core; warp wid uses block wid mod NUM_ALU_BLOCKS. Defaults to ISSUE_WIDTH.
 VX_CFG_NUM_ALU_BLOCKS = "expr: $VX_CFG_ISSUE_WIDTH"
+# Simulation only (SV_DPI, not SYNTHESIS; ignored by synthesis): integer multiply
+# computed by a DPI C model behind a LATENCY_IMUL pipeline, instead of the hardware's
+# 32-bit multiplier (in passes at XLEN 64). Faster to simulate, but its cycles are not the
+# hardware's, so off by default: rtlsim simulates the RTL that ships, and SimX times what each setting builds.
+VX_CFG_IMUL_DPI_ENABLE = false
+# Simulation only, as IMUL_DPI: integer divide computed by a DPI C model behind a
+# LATENCY_IMUL pipeline, instead of the hardware's iterative divider; off by default.
+VX_CFG_IDIV_DPI_ENABLE = false
 
 [sfu]
 # Lanes per SFU block; must divide SIMD_WIDTH, and a narrower SFU runs each SIMD slice in several passes.
@@ -263,6 +271,11 @@ VX_CFG_FPU_TYPE = "expr: ('STD' if $ASIC else 'DSP') if $SYNTHESIS else ('DPI' i
 
 # Lanes per FPU block; must divide SIMD_WIDTH, and a narrower FPU runs each SIMD slice in several passes.
 VX_CFG_NUM_FPU_LANES = "expr: $VX_CFG_SIMD_WIDTH"
+# FP64 lanes per FPU block. A GPU builds few FP64 units per SM, so FP64 runs at a
+# fraction of the FP32 rate. Below NUM_FPU_LANES (FLEN 64 only), FP64 operations
+# serialize onto a narrow FP64 datapath of this many lanes beside an FP32-only
+# datapath of NUM_FPU_LANES lanes; equal keeps one shared FP32/FP64 datapath.
+VX_CFG_NUM_FP64_LANES = "expr: $VX_CFG_NUM_FPU_LANES"
 # FPU blocks per core; warp wid uses block wid mod NUM_FPU_BLOCKS. Defaults to ISSUE_WIDTH.
 VX_CFG_NUM_FPU_BLOCKS = "expr: $VX_CFG_ISSUE_WIDTH"
 # FPU requests each FPU block keeps in flight: the depth of its tag store. A request holds its
@@ -276,14 +289,23 @@ VX_CFG_FPU_USE_DSP = "expr: 1 if ($SYNTHESIS and not $ASIC) else 0"
 fpu_dsp_quartus = "expr: $VX_CFG_FPU_TYPE_DSP and $QUARTUS"
 fpu_dsp_vivado  = "expr: $VX_CFG_FPU_TYPE_DSP and $VIVADO"
 
-# STD: FDIV_LATENCY must equal FSQRT_LATENCY (shared serializer in VX_fpu_std)
-VX_CFG_FMA_LATENCY  = "expr: 16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else (12 if $VX_CFG_EXT_D_ENABLE else 8))"
+# The Xilinx floating-point cores at their maximum latency, per precision
+# (hw/scripts/xilinx_ip_gen.tcl): FMA 16 / 26, divide and square root 28 / 57.
+# At FLEN 64 a unit holds both cores and runs at the deeper one's latency.
+fma_latency_xil   = "expr: 26 if $VX_CFG_EXT_D_ENABLE else 16"
+fdiv_latency_xil  = "expr: 57 if $VX_CFG_EXT_D_ENABLE else 28"
+fsqrt_latency_xil = "expr: 57 if $VX_CFG_EXT_D_ENABLE else 28"
+# The Altera cores are F32-only: at FLEN 64 the soft cores set the latency.
+fpu_acl_f32 = "expr: $QUARTUS and not $VX_CFG_EXT_D_ENABLE"
+
+# FP fused multiply-add pipeline latency in cycles, derived per FPU backend: the vendor core's on DSP builds
+# (the Altera core is F32 only), the soft unit's otherwise.
+VX_CFG_FMA_LATENCY  = "expr: $fma_latency_xil if $fpu_dsp_vivado else (4 if ($fpu_dsp_quartus and $fpu_acl_f32) else (12 if $VX_CFG_EXT_D_ENABLE else 8))"
 # STD timing; DPI is a fast STD and takes the same values.
 fdiv_latency_std  = "expr: 32 if $VX_CFG_EXT_D_ENABLE else 17"
 fsqrt_latency_std = "expr: $fdiv_latency_std"
-# The vendor divide and square-root IP is F32 only; with D they are the RTL cores.
-fdiv_latency_dsp  = "expr: 32 if $VX_CFG_EXT_D_ENABLE else (15 if $QUARTUS else (28 if $VIVADO else 17))"
-fsqrt_latency_dsp = "expr: 32 if $VX_CFG_EXT_D_ENABLE else (10 if $QUARTUS else (28 if $VIVADO else 17))"
+fdiv_latency_dsp  = "expr: $fdiv_latency_xil if $VIVADO else (15 if $fpu_acl_f32 else $fdiv_latency_std)"
+fsqrt_latency_dsp = "expr: $fsqrt_latency_xil if $VIVADO else (10 if $fpu_acl_f32 else $fsqrt_latency_std)"
 
 # FP divide pipeline latency in cycles, derived per FPU backend; the STD backend's shared divide/square-root unit also uses it for square root.
 VX_CFG_FDIV_LATENCY = "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else ($fdiv_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fdiv_latency_std)"
@@ -293,6 +315,15 @@ VX_CFG_FSQRT_LATENCY= "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else ($fsqrt_latency_d
 VX_CFG_FNCP_LATENCY = 2
 # Latency in cycles of FP conversions, plus one cycle at XLEN 64.
 VX_CFG_FCVT_LATENCY = 5
+
+# FMA latency in cycles of the FP32-only datapath beside a narrow FP64 one
+# (NUM_FP64_LANES < NUM_FPU_LANES): it has no FP64 hardware, so it runs at FP32's
+# own depth, FMA_LATENCY at FLEN 32. FPNEW stays one multi-format core, at FMA_LATENCY.
+VX_CFG_FMA_F32_LATENCY  = "expr: $VX_CFG_FMA_LATENCY if $VX_CFG_FPU_TYPE_FPNEW else (16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else 8))"
+# Divide latency in cycles of that FP32-only datapath: FDIV_LATENCY at FLEN 32.
+VX_CFG_FDIV_F32_LATENCY = "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else ((15 if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)"
+# Square-root latency in cycles of that FP32-only datapath: FSQRT_LATENCY at FLEN 32.
+VX_CFG_FSQRT_F32_LATENCY= "expr: 16 if $VX_CFG_FPU_TYPE_FPNEW else ((10 if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)"
 
 # Lanes per processing element of each FPU class: a class serves its lanes on
 # NUM_FPU_LANES / ratio PEs (at least one), so an instruction holds the FPU's
@@ -411,8 +442,10 @@ VX_CFG_ICACHE_NUM_BANKS = "expr: pow(2, clog2($VX_CFG_FETCH_WIDTH))"
 # Merge same-line fetches from the core's slices in the same cycle into one
 # bank access; the response goes to every merged slice, each with its word.
 VX_CFG_ICACHE_READ_MERGE = 1
-# Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that.
-VX_CFG_ICACHE_LATENCY = "expr: 2 + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
+# Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that,
+# plus one with more than eight banks, whose data-array enables and address spread too far to follow the tag
+# compare in one cycle, so a third stage defers the array (as the D-cache's).
+VX_CFG_ICACHE_LATENCY = "expr: 2 + int($VX_CFG_ICACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
 
 # Data cache: total capacity in bytes.
 VX_CFG_DCACHE_SIZE = 16384
@@ -448,8 +481,9 @@ dcache_inflight_bytes = "expr: $VX_CFG_NUM_CLUSTERS * up($VX_CFG_NUM_CORES // $V
 VX_CFG_DCACHE_LINE_SIZE = "expr: $VX_CFG_L1_LINE_SIZE"
 # Data cache: sector size in bytes, the fill and memory-request granule; defaults to the L1 line size, so the dcache is unsectored.
 VX_CFG_DCACHE_SECTOR_SIZE = "expr: $VX_CFG_L1_LINE_SIZE"
-# Data cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that.
-VX_CFG_DCACHE_LATENCY = "expr: 2 + max(0, clog2($VX_CFG_DCACHE_SIZE) - clog2(16384))"
+# Data cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that,
+# plus one with more than eight banks (as the instruction cache's).
+VX_CFG_DCACHE_LATENCY = "expr: 2 + int($VX_CFG_DCACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_DCACHE_SIZE) - clog2(16384))"
 # The link between a core's memory port and the dcache, in cycles each way: a
 # request reaches the dcache, and its response the core, this many cycles
 # later, at full throughput, so every global access (an L1 hit, and every
@@ -591,8 +625,11 @@ tcu_latency_fpnew = "expr: 14 + clog2(2 * $tcu_tc_k) * 7"
 tcu_latency_dpi   = 4
 # TFR = mul stages + align + accumulate + round: 5 = 2-stage multiply, the
 # hardware build (DSP48 PREG on FPGA, a product register on ASIC);
-# 4 = single-cycle multiply used in simulation.
-tcu_latency_tfr   = "expr: 5 if ($VIVADO or $QUARTUS or $ASIC) else 4"
+# 4 = single-cycle multiply used in simulation. On FPGA a wide dot product
+# (K >= 4) deepens the max-exponent and reduction trees past a single cycle
+# per stage, so the accumulate, align and normalize stages each take a second
+# cycle there (8).
+tcu_latency_tfr   = "expr: (5 + 3 * int($tcu_tc_k >= 4)) if ($VIVADO or $QUARTUS) else (5 if $ASIC else 4)"
 # Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_TYPE; each backend checks it at elaboration.
 VX_CFG_TCU_LATENCY = "expr: $tcu_latency_dsp if $VX_CFG_TCU_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_TYPE_DPI else $tcu_latency_tfr)))"
 # Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot

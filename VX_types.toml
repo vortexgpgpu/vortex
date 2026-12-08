@@ -27,7 +27,13 @@ VX_MEM_STACK_LOG2_SIZE      = 14
 # window then lies on whole groups and the stack interleave is a pure bit
 # permutation. The local memory window starts at the same address and runs to
 # the next such boundary, which bounds its capacity.
-stack_window_top            = "expr: 0x00000001FFF80000 if ($XLEN == 64) else 0xFFF80000"
+# The stacks grow down, one per hardware thread, so their window's size follows
+# the machine while the apertures above it stay fixed: at XLEN 64 the window
+# sits above 4 GB, clear of the OM aperture and the page tables; at XLEN 32 it
+# sits below the OM aperture, its local memory window (up to 512 KB) ending at
+# or below the aperture's base, so it grows into the user range and never into
+# an aperture. The top is aligned to 512 KB (16 KB stacks).
+stack_window_top            = "expr: 0x00000001FFF80000 if ($XLEN == 64) else 0xDFF80000"
 VX_MEM_STACK_BASE_ADDR      = "expr: $stack_window_top - ($stack_window_top % ($VX_CFG_NUM_THREADS << $VX_MEM_STACK_LOG2_SIZE))"
 VX_MEM_LMEM_BASE_ADDR       = "expr: $VX_MEM_STACK_BASE_ADDR"
 VX_MEM_IO_BASE_ADDR         = "expr: 0x0000000000000040 if ($XLEN == 64) else 0x00000040"
@@ -66,7 +72,7 @@ VX_MEM_OM_BASE_ADDR         = "expr: 0x00000000E0000000 if ($XLEN == 64) else 0x
 VX_MEM_OM_END_ADDR          = "expr: $VX_MEM_PAGE_TABLE_BASE_ADDR"
 
 [tfu]
-VX_TFU_LATENCY = 7
+VX_TFU_LATENCY = 9
 
 # VM page-table format — RISC-V architectural constants fixed by the SATP mode
 # (SV32 vs SV39, selected by XLEN). Relocated from VX_config.toml.

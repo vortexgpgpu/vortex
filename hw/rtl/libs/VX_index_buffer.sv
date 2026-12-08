@@ -18,7 +18,6 @@ module VX_index_buffer #(
     parameter DATAW = 1,
     parameter SIZE  = 1,
     parameter LUTRAM = 0,
-    parameter FREE_REG = 0,   // VX_allocator
     parameter ADDRW = `LOG2UP(SIZE)
 ) (
     input  wire             clk,
@@ -37,8 +36,7 @@ module VX_index_buffer #(
 );
 
     VX_allocator #(
-        .SIZE     (SIZE),
-        .FREE_REG (FREE_REG)
+        .SIZE (SIZE)
     ) allocator (
         .clk        (clk),
         .reset      (reset),

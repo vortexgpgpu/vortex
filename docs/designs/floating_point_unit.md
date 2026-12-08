@@ -582,9 +582,12 @@ batch. The response port has one slot per tag and an operation keeps its tag
 until its result leaves that port, so tags bound operations in flight as in
 the RTL. At full bandwidth (`NUM_FPU_BLOCKS = ISSUE_WIDTH`, `NUM_FPU_LANES =
 SIMD_WIDTH`) the commit arbiter reads the port directly; the FPU has the
-highest fixed priority (then ALU, LSU, SFU, TCU), so an FMA commits
-`FMA_LATENCY + 1` cycles after it enters. At partial bandwidth the
-lane-gather stage frees the tag.
+highest priority, so an FMA commits `FMA_LATENCY + 1` cycles after it
+enters. At partial bandwidth the lane-gather stage frees the tag. The ALU,
+LSU, SFU and TCU take turns behind the FPU: in-order issue bounds the FPU's
+results to the slice's issue rate, the other units have no such bound, and
+under a fixed order a slice whose ALU and LSU results fill every beat would
+starve its SFU and TCU.
 
 **TFU.** [`TfuUnit`](../../sim/simx/tfu_unit.cpp) holds the SFU input for
 `NUM_SFU_LANES / NUM_TFU_LANES` cycles per packet with an active thread,

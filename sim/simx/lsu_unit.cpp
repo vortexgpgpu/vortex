@@ -311,9 +311,13 @@ bool LsuUnit::drained() const {
 #endif
 	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
 		if (!states_.at(b).req_queue.empty()) return false;
-		if (!states_.at(b).pending_reqs.empty()) return false;
-	}
-	return true;
+    if (!states_.at(b).agu_stage[0].empty() || !states_.at(b).agu_stage[1].empty()) {
+      return false;
+    }
+    if (!states_.at(b).pending_reqs.empty())
+      return false;
+  }
+  return true;
 }
 
 void LsuUnit::on_reset() {
@@ -501,9 +505,9 @@ bool LsuUnit::process_pair_response(uint32_t b) {
 // awaiting a response, a fence engaged, or a load outstanding (a tick
 // accumulates their latency).
 bool LsuUnit::busy() const {
-	if (pending_loads_ != 0) {
-		return true;
-	}
+  if (pending_loads_ != 0) {
+    return true;
+  }
 #ifdef TCU_META_ENABLE
   // a response still on its way to the TCU holds the drained level low until
   // the TCU takes it
@@ -514,15 +518,12 @@ bool LsuUnit::busy() const {
   }
 #endif
   for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-		auto& state = states_.at(b);
-		if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0
-		 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token
-		 || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty()
-		 || !state.pairs.empty() || state.rsp_hi_phase) {
-			return true;
-		}
-	}
-	return false;
+    auto &state = states_.at(b);
+    if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty() || !state.agu_stage[0].empty() || !state.agu_stage[1].empty() || !state.pairs.empty() || state.rsp_hi_phase) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
@@ -874,65 +875,140 @@ void LsuUnit::process_response_step(uint32_t b) {
 	lsu_rsp_in.pop();
 }
 
-// Move ONE trace from Inputs[b] into the dispatch-side req_queue per cycle.
-// At most one transaction/cycle: the trace is not dispatchable until the next
-// cycle, so req_queue adds a real cycle of latency. A while-loop here would
+// Move ONE trace from the address stages into the dispatch-side req_queue per
+// cycle, then advance the stages and refill them from Inputs[b]. At most one
+// transaction/cycle: the trace is not dispatchable until the next cycle, so
+// req_queue adds a real cycle of latency, and the address stages one more each
+// (the address sum, and past 32 bits its stack interleave, each registered
+// with the request). Each stage is a two-entry skid buffer: it passes one request per
+// cycle and, while the next stage refuses, holds a second, so a stalled LSU
+// keeps four requests in the stages, not two. A while-loop here would
 // fabricate write bandwidth and collapse that latency to zero.
 void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 	auto& state = states_.at(b);
 	auto& input = Inputs.at(b);
-	if (!queue_room)
-		return;
+  auto &stage0 = state.agu_stage[0];
+  auto &stage1 = state.agu_stage[1];
+  // a stage's ready is its skid slot being empty as the cycle begins
+  bool stage0_ready = (stage0.size() < 2);
+  bool stage1_ready = (stage1.size() < 2);
+  this->ingest_staged(b, queue_room, reads_held);
+  if (state.kAguStages > 1 && stage1_ready && !stage0.empty()) {
+    stage1.push(stage0.front());
+    stage0.pop();
+  }
+#ifdef LSU_WIDE_ENABLE
+  if (state.hold_passes != 0) {
+    // the packet's later passes: an active one waits for the stage, an empty
+    // one only takes the cycle; the input is free after the last
+    if ((state.hold_empty & 1) || stage0_ready) {
+      state.hold_empty >>= 1;
+      if (--state.hold_passes == 0) {
+        input.pop();
+      }
+    }
+    return;
+  }
+#endif
+  if (stage0_ready && !input.empty()) {
+    auto trace = input.peek();
+    stage0.push(trace);
+#ifdef LSU_WIDE_ENABLE
+    if (wide_input_hold(trace, &state.hold_passes, &state.hold_empty)) {
+      return;
+    }
+#endif
+    input.pop();
+  }
+}
+
+#ifdef LSU_WIDE_ENABLE
+// A wide load packet's passes after its first, up to its last active pass:
+// lane l of pass j reads slot j * L + l of the packet's thread-major slots
+// (S per thread), so thread t's slots fall in passes (t * S) / L through
+// (t * S + S - 1) / L.
+bool LsuUnit::wide_input_hold(const instr_trace_t *trace, uint32_t *passes, uint32_t *empty) {
+  auto lsu_tag = std::get_if<LsuType>(&trace->op_type);
+  if (!lsu_tag || *lsu_tag != LsuType::LOAD)
+    return false;
+  auto la = std::get<IntrLsuArgs>(trace->instr_ptr->get_args());
+  if (!la.wide)
+    return false;
+  const uint32_t L = VX_CFG_NUM_LSU_LANES;
+  const uint32_t S = (4 * la.wide) / (1u << (la.width & 0x3));
+  const uint32_t t0 = (trace->pid < 0) ? 0 : uint32_t(trace->pid) * L;
+  uint32_t active = 0;
+  for (uint32_t t = 0; t < L; ++t) {
+    if (trace->tmask.test(t0 + t)) {
+      for (uint32_t s = 0; s < S; ++s) {
+        active |= 1u << ((t * S + s) / L);
+      }
+    }
+  }
+  if (active <= 1)
+    return false;
+  uint32_t span = 32 - __builtin_clz(active);
+  *passes = span - 1;
+  *empty = ~(active >> 1) & ((1u << (span - 1)) - 1);
+  return true;
+}
+#endif
+
+void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
+  auto &state = states_.at(b);
+  if (!queue_room)
+    return;
 #ifdef TCU_META_ENABLE
 	// The TCU metadata client and the block's own requests share the request
 	// queue, one entry per cycle, granted round-robin.
 	bool meta_req = (b < TCU_AGU_PORTS)
 	             && !TcuReqIn.at(b).empty()
 	             && (reads_held < VX_CFG_LSU_PENDING_SIZE);
-	if (meta_req && (input.empty() || !state.meta_last)) {
-		state.meta_reqs.push_back(TcuReqIn.at(b).peek());
-		TcuReqIn.at(b).pop();
-		state.push_req(nullptr);
-		++state.staged_reads;
-		state.meta_last = true;
-		return;
-	}
+  if (meta_req && (state.agu_out().empty() || !state.meta_last)) {
+    state.meta_reqs.push_back(TcuReqIn.at(b).peek());
+    TcuReqIn.at(b).pop();
+    state.push_req(nullptr);
+    ++state.staged_reads;
+    state.meta_last = true;
+    return;
+  }
 #endif
-	if (input.empty())
-		return;
-	// While a fence is out, nothing else of the block enters the request
-	// queue: the block's input is held from the fence's request until its
-	// response, so a later store does not commit, and its warp does not move
-	// on, before the fence is answered.
-	if (state.fence.locked())
-		return;
-	auto trace = input.peek();
-	// Hold a fence at the input head until req_queue is empty so the
-	// fence becomes the next dispatched item — preserves total
-	// barrier semantics on a per-block basis.
-	auto lsu_type_tag = std::get_if<LsuType>(&trace->op_type);
-	if (lsu_type_tag && *lsu_type_tag == LsuType::FENCE && !state.req_queue.empty())
-		return;
-	const bool is_read = !lsu_type_tag || *lsu_type_tag == LsuType::LOAD;
-	if (is_read) {
-		if (reads_held >= VX_CFG_LSU_PENDING_SIZE) {
-			return;
-		}
-		++state.staged_reads;
-	}
-	if (lsu_type_tag && *lsu_type_tag == LsuType::STORE) {
-		// A store commits as the request queue accepts it, through the
-		// no-response path, and is sent to memory later. The commit stage
-		// retires the trace, so the queue keeps a copy of its own.
-		if (no_rsp_bufs_.at(b).full()) {
-			return;
-		}
-		auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
-		no_rsp_bufs_.at(b).push(trace, 1);
-		trace = copy;
-	}
-	state.push_req(trace);
-	input.pop();
+  if (state.agu_out().empty()) {
+    return;
+  }
+  // While a fence is out, nothing else of the block enters the request
+  // queue: the block's input is held from the fence's request until its
+  // response, so a later store does not commit, and its warp does not move
+  // on, before the fence is answered.
+  if (state.fence.locked())
+    return;
+  auto trace = state.agu_out().front();
+  // Hold a fence at the input head until req_queue is empty so the
+  // fence becomes the next dispatched item — preserves total
+  // barrier semantics on a per-block basis.
+  auto lsu_type_tag = std::get_if<LsuType>(&trace->op_type);
+  if (lsu_type_tag && *lsu_type_tag == LsuType::FENCE && !state.req_queue.empty())
+    return;
+  const bool is_read = !lsu_type_tag || *lsu_type_tag == LsuType::LOAD;
+  if (is_read) {
+    if (reads_held >= VX_CFG_LSU_PENDING_SIZE) {
+      return;
+    }
+    ++state.staged_reads;
+  }
+  if (lsu_type_tag && *lsu_type_tag == LsuType::STORE) {
+    // A store commits as the request queue accepts it, through the
+    // no-response path, and is sent to memory later. The commit stage
+    // retires the trace, so the queue keeps a copy of its own.
+    if (no_rsp_bufs_.at(b).full()) {
+      return;
+    }
+    auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
+    no_rsp_bufs_.at(b).push(trace, 1);
+    trace = copy;
+  }
+  state.push_req(trace);
+  state.agu_out().pop();
 #ifdef TCU_META_ENABLE
 	state.meta_last = false;
 #endif

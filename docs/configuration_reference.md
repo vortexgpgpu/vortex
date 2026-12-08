@@ -120,6 +120,8 @@ Conventions:
 |---|---|---|
 | `VX_CFG_NUM_ALU_LANES` | `$VX_CFG_SIMD_WIDTH` | Lanes per ALU block; must divide SIMD_WIDTH, and a narrower ALU runs each SIMD slice in several passes. |
 | `VX_CFG_NUM_ALU_BLOCKS` | `$VX_CFG_ISSUE_WIDTH` | ALU blocks per core; warp wid uses block wid mod NUM_ALU_BLOCKS. Defaults to ISSUE_WIDTH. |
+| `VX_CFG_IMUL_DPI_ENABLE` | `false` | Simulation only (SV_DPI, not SYNTHESIS; ignored by synthesis): integer multiply computed by a DPI C model behind a LATENCY_IMUL pipeline, instead of the hardware's 32-bit multiplier (in passes at XLEN 64). Faster to simulate, but its cycles are not the hardware's, so off by default: rtlsim simulates the RTL that ships, and SimX times what each setting builds. |
+| `VX_CFG_IDIV_DPI_ENABLE` | `false` | Simulation only, as IMUL_DPI: integer divide computed by a DPI C model behind a LATENCY_IMUL pipeline, instead of the hardware's iterative divider; off by default. |
 
 ## `[sfu]`
 
@@ -147,14 +149,18 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 |---|---|---|
 | `VX_CFG_FPU_TYPE` | `('STD' if $ASIC else 'DSP') if $SYNTHESIS else ('DPI' if $dpi_is_enabled else 'STD')` | string enum: 'DPI'\|'DSP'\|'FPNEW'\|'STD'; synth ASIC=>STD FPGA=>DSP, sim DPI/STD Values: `"DPI", "DSP", "FPNEW", "STD"`. |
 | `VX_CFG_NUM_FPU_LANES` | `$VX_CFG_SIMD_WIDTH` | Lanes per FPU block; must divide SIMD_WIDTH, and a narrower FPU runs each SIMD slice in several passes. |
+| `VX_CFG_NUM_FP64_LANES` | `$VX_CFG_NUM_FPU_LANES` | FP64 lanes per FPU block. A GPU builds few FP64 units per SM, so FP64 runs at a fraction of the FP32 rate. Below NUM_FPU_LANES (FLEN 64 only), FP64 operations serialize onto a narrow FP64 datapath of this many lanes beside an FP32-only datapath of NUM_FPU_LANES lanes; equal keeps one shared FP32/FP64 datapath. |
 | `VX_CFG_NUM_FPU_BLOCKS` | `$VX_CFG_ISSUE_WIDTH` | FPU blocks per core; warp wid uses block wid mod NUM_FPU_BLOCKS. Defaults to ISSUE_WIDTH. |
 | `VX_CFG_FPU_QUEUE_SIZE` | `$VX_CFG_FMA_LATENCY + 2` | FPU requests each FPU block keeps in flight: the depth of its tag store. A request holds its tag for FMA_LATENCY + 2 cycles, from issue until its result commits, so this keeps the FMA pipeline full at one request per cycle. |
 | `VX_CFG_FPU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map the soft FPU (STD) mantissa multipliers onto DSP48: on for FPGA synth, off for ASIC/sim (mirrors VX_CFG_TCU_USE_DSP). Single source of truth. |
-| `VX_CFG_FMA_LATENCY` | `16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else (12 if $VX_CFG_EXT_D_ENABLE else 8))` | STD: FDIV_LATENCY must equal FSQRT_LATENCY (shared serializer in VX_fpu_std) |
+| `VX_CFG_FMA_LATENCY` | `$fma_latency_xil if $fpu_dsp_vivado else (4 if ($fpu_dsp_quartus and $fpu_acl_f32) else (12 if $VX_CFG_EXT_D_ENABLE else 8))` | FP fused multiply-add pipeline latency in cycles, derived per FPU backend: the vendor core's on DSP builds (the Altera core is F32 only), the soft unit's otherwise. |
 | `VX_CFG_FDIV_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ($fdiv_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fdiv_latency_std)` | FP divide pipeline latency in cycles, derived per FPU backend; the STD backend's shared divide/square-root unit also uses it for square root. |
 | `VX_CFG_FSQRT_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ($fsqrt_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fsqrt_latency_std)` | FP square-root pipeline latency in cycles, derived per FPU backend; read by the DSP, DPI and FPNEW backends and SimX. |
 | `VX_CFG_FNCP_LATENCY` | `2` | Latency in cycles of the FP non-computational unit: sign injection, min/max, compare, classify and moves. |
 | `VX_CFG_FCVT_LATENCY` | `5` | Latency in cycles of FP conversions, plus one cycle at XLEN 64. |
+| `VX_CFG_FMA_F32_LATENCY` | `$VX_CFG_FMA_LATENCY if $VX_CFG_FPU_TYPE_FPNEW else (16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else 8))` | FMA latency in cycles of the FP32-only datapath beside a narrow FP64 one (NUM_FP64_LANES < NUM_FPU_LANES): it has no FP64 hardware, so it runs at FP32's own depth, FMA_LATENCY at FLEN 32. FPNEW stays one multi-format core, at FMA_LATENCY. |
+| `VX_CFG_FDIV_F32_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ((15 if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)` | Divide latency in cycles of that FP32-only datapath: FDIV_LATENCY at FLEN 32. |
+| `VX_CFG_FSQRT_F32_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ((10 if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)` | Square-root latency in cycles of that FP32-only datapath: FSQRT_LATENCY at FLEN 32. |
 | `VX_CFG_FMA_PE_RATIO` | `1` | Lanes per processing element of each FPU class: a class serves its lanes on NUM_FPU_LANES / ratio PEs (at least one), so an instruction holds the FPU's input for that many cycles. FMA64 sets the F64 FMA rate on its own; when it differs from FMA, the F64 FMAs get a separate pool of F64-only PEs. |
 | `VX_CFG_FMA64_PE_RATIO` | `1` | FPU lanes per F64 FMA processing element; when its element count differs from FMA_PE_RATIO's, F64 FMAs get a separate pool. |
 | `VX_CFG_FDIV_PE_RATIO` | `1` | FPU lanes per FP divide processing element; a request holds the FPU input for that many cycles. The STD backend requires FSQRT_PE_RATIO equal. |
@@ -220,7 +226,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_ICACHE_MEM_PORTS` | `1` | Instruction cache: memory-side ports in the SimX model; the RTL icache always has one. |
 | `VX_CFG_ICACHE_NUM_BANKS` | `pow(2, clog2($VX_CFG_FETCH_WIDTH))` | banks behind the fetch-slice request ports |
 | `VX_CFG_ICACHE_READ_MERGE` | `1` | Merge same-line fetches from the core's slices in the same cycle into one bank access; the response goes to every merged slice, each with its word. |
-| `VX_CFG_ICACHE_LATENCY` | `2 + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))` | Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that. |
+| `VX_CFG_ICACHE_LATENCY` | `2 + int($VX_CFG_ICACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))` | Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that, plus one with more than eight banks, whose data-array enables and address spread too far to follow the tag compare in one cycle, so a third stage defers the array (as the D-cache's). |
 | `VX_CFG_DCACHE_SIZE` | `16384` | Data cache: total capacity in bytes. |
 | `VX_CFG_DCACHE_NUM_WAYS` | `4` | Data cache: set associativity, in ways. |
 | `VX_CFG_DCACHE_WORD_SIZE` | `min($VX_CFG_L1_LINE_SIZE, min($VX_CFG_MEM_BLOCK_SIZE, ($VX_CFG_XLEN / 8) * pow(2, (clog2($VX_CFG_NUM_LSU_LANES) + 1) / 2)))` | Coalescer/bank granule (banks = footprint/word, NUM_BANKS = NUM_REQS). Word is reduced ~sqrt(lanes) below the block so banks scale for MLP while the word/bus stays moderate: NT 1/2/4/8/16/32/64 -> word 4/8/8/16/16/32/32, banks 1/1/2/2/4/4/8. |
@@ -230,7 +236,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DCACHE_REPL_POLICY` | `$__cache_repl_fifo` | Data cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU. |
 | `VX_CFG_DCACHE_MSHR_SIZE` | `clamp(pow(2, clog2(($l1_mem_bytes_in_flight + $dcache_inflight_bytes - 1) // $dcache_inflight_bytes)), 16, 64) if $VX_CFG_DCACHE_ENABLE else 16` | Misses per bank: the bank's share of the memory bytes in flight, in sectors, rounded up to a power of two, here and at the L2 and L3. The floor is the depth a platform without a memory latency, or a disabled level, gets. |
 | `VX_CFG_DCACHE_SECTOR_SIZE` | `$VX_CFG_L1_LINE_SIZE` | Data cache: sector size in bytes, the fill and memory-request granule; defaults to the L1 line size, so the dcache is unsectored. |
-| `VX_CFG_DCACHE_LATENCY` | `2 + max(0, clog2($VX_CFG_DCACHE_SIZE) - clog2(16384))` | Data cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that. |
+| `VX_CFG_DCACHE_LATENCY` | `2 + int($VX_CFG_DCACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_DCACHE_SIZE) - clog2(16384))` | Data cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that, plus one with more than eight banks (as the instruction cache's). |
 | `VX_CFG_L1_LINK_LATENCY` | `0` | The link between a core's memory port and the dcache, in cycles each way: a request reaches the dcache, and its response the core, this many cycles later, at full throughput, so every global access (an L1 hit, and every miss) grows by twice it, and shared memory, inside the core, does not. It stands for a GPU whose global loads go through its L1/texture pipeline, which DCACHE_LATENCY (the bank pipeline) is not. The dcache MSHRs do not wait on it; the LSU's pending pool does. |
 | `VX_CFG_DCACHE_MRSQ_SIZE` | `4` | Data cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue. |
 | `VX_CFG_DCACHE_MREQ_SIZE` | `0` | Data cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only. |

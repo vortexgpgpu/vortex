@@ -23,11 +23,11 @@
 // the cache's own response path, and the inputs reopen.
 // A token that arrives during the walk is visible only after all of its
 // input's earlier requests were accepted, so the walk covered them.
-// A request crossbar that can hold requests apart from their input order
-// (XBAR_SIZE != 0) drains into the banks first, while the inputs are held,
-// so no earlier request of a token's input is passed by a later one. A
-// request held in a bank's skid register has left its input but not reached
-// the bank, so the walk also waits for every skid to empty.
+// Bank arbiters that can hold requests apart from their input order
+// (XBAR_SIZE != 0: fan-in slices) drain into the banks first, while the
+// inputs are held, so no earlier request of a token's input is passed by a
+// later one. A request held in a bank's skid register has left its input but
+// not reached the bank, so the walk also waits for every skid to empty.
 // Each token carries a fence operation (fence_op_t). A last-level cache that
 // alone serves every memory client (SHARED_LLC) is the device's point of
 // coherence: once a device-scope token is visible, its input's earlier
@@ -46,25 +46,30 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     parameter NUM_BANKS        = 1,              // Number of banks
     parameter MEM_PORTS        = 1,              // Number of memory ports
     parameter FLUSH_FORWARD    = 1,              // Forward the flush to the next level
-    parameter SHARED_LLC       = 0,              // The LLC serving every memory client alone: the device's point of coherence
     parameter NEXT_IS_POC      = 1,              // The next level is the point of coherence: an acquire alone stops here
-    parameter WRITEBACK        = 0,              // Write-back cache: a release walks to write its dirty lines back
     parameter TAG_WIDTH        = UUID_WIDTH + 1, // core request tag size
-    parameter XBAR_SIZE        = 0,              // Requests the request crossbar can hold apart from input order
+    parameter REQ_STAGE        = 0,              // A request stage between the inputs and the banks
+    parameter XBAR_SIZE        = 0,              // Requests the bank arbiters can hold apart from input order
     parameter REQ_SEL_WIDTH    = `UP(`CLOG2(NUM_REQS))
 ) (
     input wire                        clk,
     input wire                        reset,
-    // the core requests, before and after this level's gate
-    input wire [NUM_REQS-1:0]         core_req_in_valid,
-    input wire [NUM_REQS-1:0][`UP(MEM_ATTR_WIDTH)-1:0] core_req_in_attr,
-    input wire [NUM_REQS-1:0][TAG_WIDTH-1:0] core_req_in_tag,
-    output wire [NUM_REQS-1:0]        core_req_in_ready,
-    output wire [NUM_REQS-1:0]        core_req_out_valid,
-    input wire [NUM_REQS-1:0]         core_req_out_ready,
-    input wire [NUM_REQS-1:0]         xbar_req_fire,
-    input wire [NUM_BANKS-1:0]        bank_req_fire,
-    input wire [NUM_BANKS-1:0]        bank_req_held, // a request sits in a bank's skid register
+    // the inputs (VX_cache_req_port): their tokens, and the inputs' gating
+    input wire [NUM_REQS-1:0]         flush_req_mask,  // a token is visible at the input
+    input wire [NUM_REQS-1:0]         flush_walk_mask, // the token owes this level a walk
+    input wire [NUM_REQS-1:0]         flush_work_mask, // the token owes this level a walk or a drain
+    input fence_op_t [NUM_REQS-1:0]   flush_req_op,    // the token's fence operation
+    input wire [NUM_REQS-1:0][TAG_WIDTH-1:0] req_tag,
+    input wire [NUM_REQS-1:0]         rsp_pending,     // the input's token is still to be answered
+    output wire                       flush_hold,      // every input closed for a token
+    output wire [NUM_REQS-1:0]        dbg_stall,
+    output wire                       pending_load,    // the visible tokens become pending
+    output wire                       pending_owed,    // only those a quiesce without a walk serves
+    output wire [NUM_REQS-1:0]        rsp_take,        // the input's token is answered now
+    input wire                        req_stage_empty, // nothing accepted at the outputs short of the banks
+    input wire [NUM_REQS-1:0]         xbar_req_fire,   // a request enters the bank arbiters
+    input wire [NUM_BANKS-1:0]        bank_req_fire,   // a request enters a bank
+    input wire [NUM_BANKS-1:0]        bank_req_held,   // a request sits in a bank's skid register
     output wire [NUM_BANKS-1:0]       flush_begin,
     output wire                       flush_skip,    // the banks only quiesce: no walk is owed
     output wire [`UP(UUID_WIDTH)-1:0] flush_uuid,
@@ -80,6 +85,7 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     // answers to the requesters' tokens
     output wire                       flush_rsp_valid,
     output wire [REQ_SEL_WIDTH-1:0]   flush_rsp_idx,
+    output wire [NUM_REQS-1:0]        flush_rsp_onehot,
     output wire [TAG_WIDTH-1:0]       flush_rsp_tag,
 `ifdef VX_CFG_CLOCK_GATING_ENABLE
     output wire                       busy,          // a flush or fence is in progress
@@ -99,10 +105,18 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     assign busy = (state != STATE_IDLE);
 `endif
 
-    // track requests inside the request crossbar
+    // track requests accepted at the inputs that have not reached a bank: the
+    // request stages, the bank arbiters' slices and the banks' skid registers
 
-    wire no_inflight_reqs;
+    wire stage_empty;
+    if (REQ_STAGE != 0) begin : g_req_stage
+        assign stage_empty = req_stage_empty;
+    end else begin : g_no_req_stage
+        assign stage_empty = 1'b1;
+        `UNUSED_VAR (req_stage_empty)
+    end
 
+    wire xbar_drained;
     if (XBAR_SIZE != 0) begin : g_xbar_inflight
 
         localparam REQS_W  = `CLOG2(NUM_REQS+1);
@@ -110,10 +124,10 @@ module VX_cache_init import VX_gpu_pkg::*; #(
         localparam BANKS_W = `CLOG2(NUM_BANKS+1);
 
         // The fires and their counts are registered ahead of the counter, so
-        // the crossbar's arbitration, the popcounts and the counter's add are
-        // three cycles apart. A request is in flight from the cycle after it
-        // fires: until the counter holds it, the registered fire or count
-        // does. Decrements arrive as late, so the counter only overstates.
+        // the arbitration, the popcounts and the counter's add are three
+        // cycles apart. A request is in flight from the cycle after it fires:
+        // until the counter holds it, the registered fire or count does.
+        // Decrements arrive as late, so the counter only overstates.
         reg [NUM_REQS-1:0]  xbar_req_fire_r;
         reg [NUM_BANKS-1:0] bank_req_fire_r;
         reg [REQS_W-1:0]    xbar_req_cnt_r;
@@ -156,30 +170,37 @@ module VX_cache_init import VX_gpu_pkg::*; #(
             `UNUSED_PIN (size)
         );
 
-        assign no_inflight_reqs = xbar_empty && ~(| xbar_req_fire_r) && (xbar_req_cnt_r == '0);
+        assign xbar_drained = xbar_empty && ~(| xbar_req_fire_r) && (xbar_req_cnt_r == '0);
 
     end else begin : g_no_xbar_inflight
-        assign no_inflight_reqs = 1;
+        assign xbar_drained = 1'b1;
         `UNUSED_VAR ({xbar_req_fire, bank_req_fire})
     end
 
-    wire [NUM_REQS-1:0] flush_req_mask;
-    wire [NUM_REQS-1:0] flush_walk_mask; // the token owes this level a walk
-    wire [NUM_REQS-1:0] flush_work_mask; // the token owes this level a walk or a drain
-    fence_op_t [NUM_REQS-1:0] flush_req_op;
-    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_flush_req_mask
-        mem_bus_attr_t req_attr;
-        assign req_attr = mem_bus_attr_t'(core_req_in_attr[i]);
-        assign flush_req_mask[i] = core_req_in_valid[i] && req_attr.is_flush;
-        assign flush_req_op[i]   = mem_attr_fence_op(req_attr);
-        wire above_poc = (SHARED_LLC == 0) || flush_req_op[i].sys;
-        assign flush_walk_mask[i] = flush_req_mask[i] && above_poc
-                                 && (flush_req_op[i].acq || ((WRITEBACK != 0) && flush_req_op[i].rel));
-        assign flush_work_mask[i] = flush_req_mask[i] && ((above_poc && (flush_req_op[i].acq || flush_req_op[i].rel))
-                                                       || flush_req_op[i].io);
-        `RUNTIME_ASSERT (~flush_req_mask[i] || ~req_attr.amo.amo_valid, ("%t: flush token with an atomic on input %0d", $time, i))
-    end
+    // a token waits for that drain where any of it exists
+    wire drain_wait = (REQ_STAGE != 0) || (XBAR_SIZE != 0) || (| bank_req_held);
+    wire no_inflight_reqs = stage_empty && xbar_drained && ~(| bank_req_held);
+
     wire flush_req_enable = (| flush_req_mask);
+    // Over many inputs the hold of every input on any input's token is
+    // registered: the other inputs close a cycle after a token shows (they are
+    // not ordered against it, and the walk waits for what they sent), while a
+    // token's own input never passes it.
+    localparam HOLD_REG = (NUM_REQS > 4);
+    if (HOLD_REG) begin : g_hold_reg
+        reg flush_hold_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                flush_hold_r <= 1'b0;
+            end else begin
+                flush_hold_r <= flush_req_enable;
+            end
+        end
+        assign flush_hold = flush_hold_r;
+    end else begin : g_hold_now
+        assign flush_hold = flush_req_enable;
+    end
+
     wire flush_walk = (| flush_walk_mask);
     wire flush_work = (| flush_work_mask);
 
@@ -187,7 +208,7 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     reg                 fwd_go, fwd_go_n;   // the crossbar drained; only tokens enter it now
     reg [MEM_PORTS-1:0] fwd_sent, fwd_sent_n;
     reg [MEM_PORTS-1:0] fwd_done, fwd_done_n;
-    reg [NUM_REQS-1:0]  rsp_pending, rsp_pending_n; // token still to be answered
+    reg                 pending_load_n, pending_owed_n;
     reg [`UP(UUID_WIDTH)-1:0] flush_uuid_r, flush_uuid_n;
     reg                 skip_r, skip_n;
 
@@ -205,6 +226,7 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     );
     assign flush_rsp_valid = (state == STATE_RESPOND) && rsp_sel_valid;
     assign flush_rsp_idx   = rsp_sel_idx;
+    assign flush_rsp_onehot = rsp_sel_onehot;
     wire flush_rsp_fire = flush_rsp_valid && flush_rsp_ready;
 
     // The answers end when no token is left after this cycle's: none is
@@ -233,7 +255,8 @@ module VX_cache_init import VX_gpu_pkg::*; #(
 
     // The lowest pending input's tag by a tree of selects over the pending
     // bits rather than a one-hot mux behind the encoder's carry chain; zero
-    // when none is pending, as the one-hot mux gives.
+    // when none is pending, as the one-hot mux gives (one input: its tag, as
+    // it passes it).
     if (NUM_REQS > 1) begin : g_rsp_tag_sel
         wire [TAG_WIDTH-1:0] rsp_tag_first;
         wire                 rsp_tag_valid;
@@ -241,17 +264,16 @@ module VX_cache_init import VX_gpu_pkg::*; #(
             .N     (NUM_REQS),
             .DATAW (TAG_WIDTH)
         ) rsp_tag_sel (
-            .data_in   (core_req_in_tag),
+            .data_in   (req_tag),
             .valid_in  (rsp_pending),
             .data_out  (rsp_tag_first),
             .valid_out (rsp_tag_valid)
         );
         assign flush_rsp_tag = rsp_tag_valid ? rsp_tag_first : '0;
     end else begin : g_rsp_tag_one
-        assign flush_rsp_tag = core_req_in_tag[0];
+        assign flush_rsp_tag = req_tag[0];
     end
 
-    wire [NUM_REQS-1:0] dbg_stall;
 `ifdef DBG_FLUSH_STALL
     // Random input backpressure, a new mask every 128 cycles (each input
     // stalled half the time), to widen ordering windows under test.
@@ -276,26 +298,21 @@ module VX_cache_init import VX_gpu_pkg::*; #(
     assign dbg_stall = '0;
 `endif
 
-    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_out_req
-        // Normal requests stay blocked while any token is visible. A token is
-        // consumed here when its answer is sent and never reaches the banks.
-        wire take_token = flush_rsp_fire && rsp_sel_onehot[i];
-        wire input_enable = ~flush_req_enable && ~dbg_stall[i];
-        assign core_req_out_valid[i] = core_req_in_valid[i] && input_enable;
-        assign core_req_in_ready[i]  = take_token || (core_req_out_ready[i] && input_enable);
-    end
+    // the token answered now: its input consumes it (VX_cache_req_port)
+    assign rsp_take = rsp_sel_onehot & {NUM_REQS{flush_rsp_fire}};
 
-    reg [NUM_REQS-1:0][`UP(UUID_WIDTH)-1:0] core_bus_in_uuid;
+    wire [NUM_REQS-1:0][`UP(UUID_WIDTH)-1:0] core_bus_in_uuid;
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_in_uuid
         if (UUID_WIDTH != 0) begin : g_uuid
-            assign core_bus_in_uuid[i] = core_req_in_tag[i][TAG_WIDTH-1 -: `UP(UUID_WIDTH)];
+            assign core_bus_in_uuid[i] = req_tag[i][TAG_WIDTH-1 -: UUID_WIDTH];
         end else begin : g_no_uuid
             assign core_bus_in_uuid[i] = 0;
         end
     end
 
     // A round serves every visible token after a walk, and after a quiesce
-    // only those owing no walk.
+    // only those owing no walk (VX_cache_req_port loads its pending bit the
+    // same way).
     wire [NUM_REQS-1:0] flush_rsp_mask = skip_r ? (flush_req_mask & ~flush_walk_mask) : flush_req_mask;
     fence_op_t rsp_op;
     always @(*) begin
@@ -340,17 +357,18 @@ module VX_cache_init import VX_gpu_pkg::*; #(
         fwd_go_n      = fwd_go;
         fwd_sent_n    = fwd_sent;
         fwd_done_n    = fwd_done;
-        rsp_pending_n = rsp_pending & ~(rsp_sel_onehot & {NUM_REQS{flush_rsp_fire}});
+        pending_load_n = 1'b0;
+        pending_owed_n = 1'b0;
         flush_uuid_n  = flush_uuid_r;
         skip_n        = skip_r;
         case (state)
             // STATE_IDLE:
             default: begin
-                if (flush_req_enable) begin
-                    if ((XBAR_SIZE != 0) || (| bank_req_held)) begin
+                if (flush_hold && flush_req_enable) begin
+                    if (drain_wait) begin
                         state_n = STATE_WAIT1;
                     end else if (~flush_work) begin
-                        rsp_pending_n = flush_req_mask;
+                        pending_load_n = 1'b1;
                         state_n = STATE_RESPOND;
                     end else begin
                         skip_n = ~flush_walk;
@@ -364,9 +382,9 @@ module VX_cache_init import VX_gpu_pkg::*; #(
                 end
             end
             STATE_WAIT1: begin
-                if (no_inflight_reqs && ~(| bank_req_held)) begin
+                if (no_inflight_reqs) begin
                     if (~flush_work) begin
-                        rsp_pending_n = flush_req_mask;
+                        pending_load_n = 1'b1;
                         state_n = STATE_RESPOND;
                     end else begin
                         skip_n = ~flush_walk;
@@ -384,7 +402,8 @@ module VX_cache_init import VX_gpu_pkg::*; #(
                 if (flush_done_n == {NUM_BANKS{1'b1}}) begin
                     flush_done_n = '0;
                     // answer the tokens visible now; later ones start a new round
-                    rsp_pending_n = flush_rsp_mask;
+                    pending_load_n = 1'b1;
+                    pending_owed_n = skip_r;
                     state_n = rsp_fwd ? STATE_FORWARD : STATE_RESPOND;
                 end
             end
@@ -414,18 +433,19 @@ module VX_cache_init import VX_gpu_pkg::*; #(
             fwd_go      <= 1'b0;
             fwd_sent    <= '0;
             fwd_done    <= '0;
-            rsp_pending <= '0;
         end else begin
             state       <= state_n;
             flush_done  <= flush_done_n;
             fwd_go      <= fwd_go_n;
             fwd_sent    <= fwd_sent_n;
             fwd_done    <= fwd_done_n;
-            rsp_pending <= rsp_pending_n;
         end
         flush_uuid_r <= flush_uuid_n;
         skip_r       <= skip_n;
     end
+
+    assign pending_load = pending_load_n;
+    assign pending_owed = pending_owed_n;
 
     assign flush_begin = {NUM_BANKS{state == STATE_FLUSH}};
     assign flush_skip  = skip_r;

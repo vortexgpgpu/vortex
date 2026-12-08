@@ -32,8 +32,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   its parent, opens on its busy or a port valid and closes after 16 quiet cycles; the FPU sub-cores and TCU FEDP get pipeline
   gates. FPGA and Synopsys flows refuse the knob. See [hardware_library.md](docs/hardware_library.md#vx_idle_clockgate).
 - **Wide FP loads as one LSU instruction at every XLEN (`VX_CFG_EXT_LDST_WIDE_ENABLE`; on in the NVIDIA and AMD profiles).**
-  `vx_flw.d/.q` is one LSU instruction (as `LDS.64/.128`), read in XLEN-bit slots over several passes; no datapath is widened.
-  Each slot needs XLEN alignment. See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
+  `vx_flw.d/.q` is one LSU instruction on the 32- and 64-bit core (as `LDS.64/.128`), read in XLEN-bit slots over several
+  passes; no datapath is widened. Each slot needs XLEN alignment.
+  See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
 - **Branch naming types.** Branches are named `<type>/<name>` with one of six types (`feature/`, `fix/`, `perf/`, `refactor/`,
   `ci/`, `docs/`), plus the maintainers' `release/` and `archive/`. See [CONTRIBUTING.md](CONTRIBUTING.md#submitting-changes).
 - **Hardware profiles.** `configure --profile=<name>` or `blackbox.sh --profile=<name>` builds a named machine (`tinygpu`,
@@ -74,9 +75,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Toolchain pinned to v3.0.4** (`TOOLCHAIN_REV`): LLVM f44a6bb2af4c (wide loads/stores and 64-bit atomics only behind
   `+xvortexldstwide`, `+xvortexamod`), CIRCT, Foldsim, Beacon and SLASH from [orcaslab](https://github.com/orcaslab) `main`, and
   Mesa `vortexpipe` for Vulkan graphics.
-- **Shallower TFU datapath, same results and latency.** Range reduction shares one shift and the lg2 negation is summed in
-  parallel; results stay bit-identical and the pipeline 7 stages. *Why:* Beacon `tfu` 24 -> 13 logic levels, ASIC estimate
-  913 -> 1239 MHz with 7% fewer cells.
+- **Shallower TFU datapath: 9 stages.** EX2/SINPI/COSPI range reduction shares one shift in its own stage and the LG2 sum gets its
+  own stage; results stay bit-identical, `VX_TFU_LATENCY` 7 -> 9 (SimX reads it). *Why:* the TFU's deepest register 14 -> 11
+  levels on a 16-warp, 8-thread core; ASIC `tfu` +349 FF.
 - **FPU tag store covers the FMA pipeline.** `VX_CFG_FPU_QUEUE_SIZE` defaults to `VX_CFG_FMA_LATENCY + 2` (10 in simulation
   and ASIC, 14 with D, 18 on Vivado) instead of `2 * SIMD_WIDTH / NUM_FPU_LANES`: a request holds its tag from issue until its
   result commits, `FMA_LATENCY + 2` cycles, so two tags let each FPU block keep only two operations in its 8-16 stage pipeline.
@@ -88,6 +89,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **V80 image reuse across runs.** SLASH skips writing a design the card already holds (by UUID); `VRT_FORCE_PROGRAM=1`
   overrides. Needs SLASH f23273d5 or later; rebuild runtimes linked against an earlier SLASH.
   See [aved_driver_architecture.md](docs/designs/aved_driver_architecture.md#31-opening-the-device).
+- **Beacon is its own project, [orcaslab/beacon](https://github.com/orcaslab/beacon).** Its driver, summary, U55C calibration and
+  design doc moved there; Vortex keeps the DUT catalog, baselines and gate, which run the installed `beacon` (`BEACON_PATH`).
+  The CIRCT, Foldsim, FireSim and SLASH forks moved to [orcaslab](https://github.com/orcaslab).
+- **Toolchain pinned to v3.0.5** (`TOOLCHAIN_REV`): v3.0.4 with the Foldsim 6505fb20e bundle (shell drain-then-reset registers),
+  Beacon f28fec7c9 and SLASH 7362fa0d.
+- **Dcache read-merge pairs realign.** A same-word merge pair whose parts a bank served a cycle apart waits for its partner, so its
+  later uniform reads merge again. *Why:* vecadd on 4 LSU blocks -11.3% in rtlsim; SimX/RTL gap over 7 sizes 3.9% -> 1.8%.
+- **Foldsim's shell lives in the Foldsim repository** (`FOLDSIM_SHELL`): endpoints, DRAM bank model, register map, in-process host
+  and `foldsim-lift` moved out; Vortex keeps the target wrapper, image flow, runtime driver and parity case.
 - **Small CI suites share a cell.** A category can be a directory of files run as one cell per driver and XLEN (`isa`, `sw`,
   `integration`, `tensor_sp`); each file stays selectable (`-m tfu`). *Why:* a pull request plans 82 cells instead of 108, a
   push 35 instead of 49.

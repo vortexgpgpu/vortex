@@ -219,7 +219,7 @@ private:
 	std::unique_ptr<RtuUnit>    rtu_unit_;
 #endif
 #ifdef VX_CFG_EXT_TFU_ENABLE
-	TfuUnit tfu_unit_;
+  std::array<TfuUnit, VX_CFG_NUM_SFU_BLOCKS> tfu_units_;
 #endif
 };
 

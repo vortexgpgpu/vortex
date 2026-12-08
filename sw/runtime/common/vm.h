@@ -13,15 +13,17 @@
 // HW-private VX_config.h dependency: VM config comes from VX_types.h.
 #include <VX_types.h>
 
-#include <cstdint>
 #include <cstddef>
+#include <cstdint>
+#include <map>
+#include <mem_alloc.h>
 #include <memory>
 #include <random>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <mem_alloc.h>
 #include <vm_types.h>
 
 namespace vortex {
@@ -74,6 +76,20 @@ public:
 // SATP is maintained locally so need_trans / page_table_walk can use
 // it; the hardware MMU separately receives SATP via the kernel's
 // csrw at boot (no push from host needed).
+// The device's stack window, sized from the configuration the device reports:
+// one VX_MEM_STACK_LOG2_SIZE stack per hardware thread (cores x warps x
+// threads) in [stack_lo, stack_hi), growing down from VX_MEM_STACK_BASE_ADDR
+// (vx_start.S: sp = base - (hartid << VX_MEM_STACK_LOG2_SIZE)), with the local
+// memory window [stack_hi, lmem_hi) above it. Both are device-addressed: the
+// runtime keeps buffers out of them and, under VM, maps them to themselves.
+// plan_sys_layout() refuses (returns non-zero, *why says which limit) a window
+// that runs below the heap base or reaches a fixed aperture: the OM aperture,
+// or under VM the page-table pool at VX_MEM_PAGE_TABLE_BASE_ADDR.
+struct SysLayout {
+  uint64_t stack_lo = 0, stack_hi = 0, lmem_hi = 0;
+};
+int plan_sys_layout(uint64_t num_stacks, uint64_t lmem_size, bool vm, SysLayout *out, std::string *why);
+
 class VMManager {
 public:
   explicit VMManager(DeviceMemIO* dev_io);
@@ -93,8 +109,13 @@ public:
   // Uses megapage PTEs where alignment + size permit, leaf PTEs otherwise.
   int install_identity_map(uint64_t addr, uint64_t size);
 
+  // Keep [addr, addr + size) out of the VA heap so identity maps installed
+  // in it later (VX_MEM_PHYS buffers in the pinned slab) cannot collide
+  // with a heap VA. Installs no PTEs.
+  int reserve_identity_window(uint64_t addr, uint64_t size);
+
   // Whether install_identity_map(addr, size) can take those VAs: they are
-  // unallocated, or inside a range already identity-mapped.
+  // already identity-mapped, inside a reserved window, or unallocated.
   bool identity_map_available(uint64_t addr, uint64_t size);
 
   // Undo phy_to_virt_map for a freed buffer: clear its PTEs, forget its pages'
@@ -129,6 +150,8 @@ private:
   // The PA of the base-page PTE that maps `va`, whose interior tables exist;
   // 0 when the walk does not reach a base-page entry.
   uint64_t leaf_pte_addr(uint64_t va);
+  // The parts of [addr, end) no identity range covers yet, in address order.
+  std::vector<std::pair<uint64_t, uint64_t>> identity_gaps(uint64_t addr, uint64_t end) const;
 
   uint64_t read_pte(uint64_t addr);
   void write_pte(uint64_t addr, uint64_t value = 0xbaadf00d);
@@ -147,6 +170,10 @@ private:
   MemoryAllocator* page_table_mem_;
   MemoryAllocator* virtual_mem_;
   std::unordered_map<uint64_t, uint64_t> addr_mapping;
+  // Identity-mapped VA ranges, start -> end, disjoint and merged.
+  std::map<uint64_t, uint64_t> identity_ranges_;
+  // VA ranges withheld from the heap for later identity maps.
+  std::map<uint64_t, uint64_t> identity_windows_;
   // Bound sparse pages: reservation VPN -> PPN, and each PPN's reservation
   // VPNs, so freeing the memory behind them unbinds them.
   std::unordered_map<uint64_t, uint64_t> sparse_bound_;
@@ -164,9 +191,7 @@ private:
 
   // Heap mapped once with superpages (VORTEX_VM_MEGAPAGE_HEAP).
   bool megapage_heap_;
-
-  // Identity-mapped ranges [start, end) whose VAs are reserved.
-  std::vector<std::pair<uint64_t, uint64_t>> identity_ranges_;
+  bool trace_; // VORTEX_VM_TRACE: print SATP and every PA->VA mapping
 };
 
 } // namespace vortex

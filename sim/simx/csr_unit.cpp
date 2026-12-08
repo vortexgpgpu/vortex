@@ -259,7 +259,7 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
       coalescer_misses += core_->mem_coalescer(i)->perf_stats().misses;
     }
 #ifdef VX_CFG_VM_ENABLE
-    auto mmu_perf = core_->mmu_perf_stats();
+    auto mmu_perf = core_->socket()->perf_stats().mmu;
 #endif
     switch (addr) {
       CSR_READ_64(VX_CSR_MPM_MEM_READS, proc_perf.mem_reads);

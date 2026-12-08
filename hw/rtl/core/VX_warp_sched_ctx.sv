@@ -149,25 +149,83 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     reg active_r, active_n;
     reg stalled_r, stalled_n;
     reg [`VX_CFG_NUM_THREADS-1:0] tmask_r, tmask_n;
-    reg [PC_BITS-1:0] pc_r, pc_n;
+    reg [PC_BITS-1:0] pc_r;
+    wire [PC_BITS-1:0] pc_n;
 
     assign mstatus = mstatus_value(mstatus_mie_r, mstatus_mpie_r, mstatus_fs_r);
     assign mepc    = {mepc_r, MEPC_LSB'(0)};
     assign fs_off  = (mstatus_fs_r == 2'b00);
 
+    // Next PC: every source is formed in parallel and the last writer in the
+    // update order below wins, through a one-hot select, so no source (the
+    // increments in particular) feeds a chain of muxes. The increments are
+    // carry-select: the upper bits' +1/-1 is formed beside the lower add.
+    localparam PC_LO = (PC_BITS > 32) ? 32 : PC_BITS;
+    localparam PC_HI = PC_BITS - PC_LO;
+    wire [PC_BITS-1:0] pc_inc, pc_rewind;
+    // Reusing a warp for the next CTA skips the one-time prologue and rewinds to the
+    // kernel's per-CTA dispatch window: a fixed 20-byte (5-instruction) sequence that
+    // reloads the entry pointer and kargs before re-calling.
+    wire [PC_LO:0] rewind_lo = {1'b0, pc_r[PC_LO-1:0]} - (PC_LO+1)'(from_fullPC(`VX_CFG_XLEN'(20)));
+`ifdef VX_CFG_EXT_C_ENABLE
+    wire [PC_LO:0] inc_lo = {1'b0, pc_r[PC_LO-1:0]}
+                          + (PC_LO+1)'(from_fullPC(dec_is_rvc ? `VX_CFG_XLEN'(2) : `VX_CFG_XLEN'(4)));
+`else
+    wire [PC_LO:0] inc_lo = {1'b0, pc_r[PC_LO-1:0]} + (PC_LO+1)'(from_fullPC(`VX_CFG_XLEN'(4)));
+`endif
+    if (PC_HI != 0) begin : g_pc_hi
+        wire [PC_HI-1:0] pc_hi = pc_r[PC_BITS-1:PC_LO];
+        wire [PC_HI-1:0] pc_hi_p1 = pc_hi + PC_HI'(1);
+        wire [PC_HI-1:0] pc_hi_m1 = pc_hi - PC_HI'(1);
+        assign pc_inc    = {(inc_lo[PC_LO] ? pc_hi_p1 : pc_hi), inc_lo[PC_LO-1:0]};
+        assign pc_rewind = {(rewind_lo[PC_LO] ? pc_hi_m1 : pc_hi), rewind_lo[PC_LO-1:0]};
+    end else begin : g_pc_lo
+        `UNUSED_VAR (inc_lo[PC_LO])
+        `UNUSED_VAR (rewind_lo[PC_LO])
+        assign pc_inc    = inc_lo[PC_LO-1:0];
+        assign pc_rewind = rewind_lo[PC_LO-1:0];
+    end
+
+    wire pc_from_cta  = cta_hit;
+    wire pc_from_wsp  = wspawn_apply && wspawn_sel && !wspawn_src_hit;
+    wire pc_from_join = join_hit && join_is_dvg && join_is_else;
+    wire pc_from_br   = br_hit && (branch.is_trap || branch.is_mret || branch.taken);
+`ifdef VX_CFG_EXT_C_ENABLE
+    // Every redirect source stalls its warp from schedule until it resolves, so
+    // no redirect writes a warp's PC on the cycle that warp decode-advances.
+    wire pc_from_inc  = dec_hit;
+`else
+    wire pc_from_inc  = sched_fire && sched_sel;
+`endif
+    // a trap enters at mtvec, MRET/SRET/URET restores the saved PC from mepc
+    wire [PC_BITS-1:0] br_pc = branch.is_trap ? from_fullPC(mtvec)
+                             : branch.is_mret ? from_fullPC(mepc)
+                             : branch.dest;
+    wire [5:0] pc_win;
+    assign pc_win[5] = pc_from_inc;
+    assign pc_win[4] = pc_from_br   && !pc_from_inc;
+    assign pc_win[3] = pc_from_join && !pc_from_br && !pc_from_inc;
+    assign pc_win[2] = pc_from_wsp  && !pc_from_join && !pc_from_br && !pc_from_inc;
+    assign pc_win[1] = pc_from_cta  && !pc_from_wsp && !pc_from_join && !pc_from_br && !pc_from_inc;
+    assign pc_win[0] = !(pc_from_cta || pc_from_wsp || pc_from_join || pc_from_br || pc_from_inc);
+    VX_onehot_mux #(
+        .DATAW (PC_BITS),
+        .N     (6)
+    ) pc_mux (
+        .data_in  ({pc_inc, br_pc, join_pc, wspawn_pc,
+                    (cta_init ? cta_PC : pc_rewind), pc_r}),
+        .sel_in   (pc_win),
+        .data_out (pc_n)
+    );
+
     always @(*) begin
         active_n  = active_r;
         stalled_n = stalled_r;
         tmask_n   = tmask_r;
-        pc_n      = pc_r;
 
         if (cta_hit) begin
             active_n = 1;
-            // Reusing a warp for the next CTA skips the one-time prologue and rewinds to the
-            // kernel's per-CTA dispatch window: a fixed 20-byte (5-instruction) sequence that
-            // reloads the entry pointer and kargs before re-calling.
-            pc_n    = cta_init ? cta_PC : (pc_r - from_fullPC(`VX_CFG_XLEN'(20)));
-            tmask_n = cta_tmask;
+            tmask_n  = cta_tmask;
         end
 
         if (dec_hit && dec_unlock) begin
@@ -183,7 +241,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
                 active_n = 1;
                 if (!wspawn_src_hit) begin
                     tmask_n[0] = 1;
-                    pc_n = wspawn_pc;
                 end
             end
             if (wspawn_src_hit) begin
@@ -206,9 +263,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
 
         if (join_hit) begin
             if (join_is_dvg) begin
-                if (join_is_else) begin
-                    pc_n = join_pc;
-                end
                 tmask_n = join_tmask;
             end
             stalled_n = 0;
@@ -231,33 +285,16 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             stalled_n = 0;
         end
 
+        // a branch redirects (br_pc above) and resumes the warp
         if (br_hit) begin
-            if (branch.is_trap) begin
-                pc_n = from_fullPC(mtvec);
-            end else if (branch.is_mret) begin
-                // MRET/SRET/URET: restore the saved PC from mepc.
-                pc_n = from_fullPC(mepc);
-            end else if (branch.taken) begin
-                pc_n = branch.dest;
-            end
             stalled_n = 0;
         end
 
-        // stall the warp until decode stage
+        // stall the warp until decode stage (without C, the PC advances here;
+        // with C it advances at decode)
         if (sched_fire && sched_sel) begin
             stalled_n = 1;
-        `ifndef VX_CFG_EXT_C_ENABLE
-            pc_n = pc_r + from_fullPC(`VX_CFG_XLEN'(4));
-        `endif
         end
-
-    `ifdef VX_CFG_EXT_C_ENABLE
-        // Every redirect source stalls its warp from schedule until it resolves, so
-        // no redirect writes a warp's PC on the cycle that warp decode-advances.
-        if (dec_hit) begin
-            pc_n = pc_r + from_fullPC(dec_is_rvc ? `VX_CFG_XLEN'(2) : `VX_CFG_XLEN'(4));
-        end
-    `endif
 
     `ifdef VX_SCHED_UNLOCK_ENABLE
         // An execution unit releases a warp it wstall'd at decode.
@@ -341,7 +378,13 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     logic ibuf_full_r;
     wire ibuf_incr = sched_fire && sched_sel;
     assign ibuf_size_n = ibuf_size_r + IBUF_CW'(ibuf_incr) - IBUF_CW'(ibuf_pop);
-    wire ibuf_full_n = (ibuf_size_n == IBUF_CW'(`VX_CFG_IBUF_SIZE));
+    // The next full is chosen by the late push/pop from compares of the
+    // registered size (equal, one below, one above the capacity), rather than
+    // compared after the size's add and subtract.
+    wire size_eq  = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE));
+    wire size_eqm = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE - 1));
+    wire size_eqp = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE + 1));
+    wire ibuf_full_n = (ibuf_incr == ibuf_pop) ? size_eq : (ibuf_incr ? size_eqm : size_eqp);
     always @(posedge clk) begin
         if (reset) begin
             ibuf_size_r <= '0;

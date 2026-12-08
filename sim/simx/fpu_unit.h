@@ -13,8 +13,9 @@
 
 #pragma once
 
-#include <deque>
 #include "func_unit.h"
+#include <deque>
+#include <optional>
 
 namespace vortex {
 
@@ -28,6 +29,18 @@ public:
   // port. Otherwise the commit arbiter reads the response port directly.
   static constexpr bool kGather = (VX_CFG_NUM_FPU_BLOCKS != VX_CFG_ISSUE_WIDTH)
                                || (VX_CFG_NUM_FPU_LANES != VX_CFG_SIMD_WIDTH);
+
+  // FP64 lanes (VX_CFG_NUM_FP64_LANES). Below the FPU lanes (FLEN 64), an
+  // operation on FP64 values runs on a narrow FP64 datapath beside an FP32-only
+  // one, issued in kFp64Batches batches of kFp64Lanes, at most one per cycle.
+  // The narrow datapath serves each batch at its class's PE ratio over its own
+  // kFp64Lanes lanes.
+  static constexpr uint32_t kFp64Lanes = (VX_CFG_NUM_FP64_LANES < VX_CFG_NUM_FPU_LANES)
+                                             ? VX_CFG_NUM_FP64_LANES
+                                             : VX_CFG_NUM_FPU_LANES;
+  static constexpr bool kFp64Split = (VX_CFG_FLEN >= 64) && (kFp64Lanes < VX_CFG_NUM_FPU_LANES);
+  static constexpr uint32_t kFp64Batches = VX_CFG_NUM_FPU_LANES / kFp64Lanes;
+  static_assert(VX_CFG_NUM_FPU_LANES % kFp64Lanes == 0, "FP64 lanes must divide the FPU lanes");
 
   // Full bandwidth: the dispatch queue feeds the unit directly, so an op
   // returns its issue credit as the unit accepts it.
@@ -51,9 +64,36 @@ private:
 
   uint32_t latency_of(const instr_trace_t* trace) const;
 
-  // Cycles an operation holds its block's input: its class serves the block's
-  // lanes on fewer processing elements, one batch of lanes per cycle.
-  uint32_t batches_of(const instr_trace_t* trace) const;
+  // The operation reads or writes an FP64 value.
+  static bool is_fp64(const instr_trace_t *trace);
+
+  // Per block: batches of the FP64 operation at the input head still to issue.
+  std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> fp64_batches_{};
+  // the flags of the FP64 operation whose batches are issuing
+  std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> fp64_fflags_{};
+
+  // Per block: the narrow FP64 datapath's two-entry input buffer, an output
+  // register the datapath reads and a skid slot that fills while the head
+  // batch is being served, and the cycles the head batch has been served.
+  struct Fp64Batch {
+    instr_trace_t *trace;
+    bool last;
+    uint32_t fflags; // the operation's exception flags, reported with its result
+  };
+  struct Fp64Input {
+    std::optional<Fp64Batch> head;
+    std::optional<Fp64Batch> skid;
+    uint32_t served = 0;
+  };
+  std::array<Fp64Input, VX_CFG_NUM_FPU_BLOCKS> fp64_in_{};
+
+  // Serves the head batch of the narrow FP64 datapath for one cycle and
+  // returns whether its output register takes a new batch this cycle.
+  bool serve_fp64(uint32_t b);
+
+  // Cycles an operation holds a datapath of `lanes` lanes: its class serves
+  // them on fewer processing elements, one batch of lanes per cycle.
+  uint32_t batches_of(const instr_trace_t *trace, uint32_t lanes) const;
 
   std::array<uint32_t, VX_CFG_NUM_FPU_BLOCKS> batch_idx_{};
 

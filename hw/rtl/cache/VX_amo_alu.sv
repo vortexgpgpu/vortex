@@ -59,71 +59,88 @@ module VX_amo_alu import VX_gpu_pkg::*; #(
     wire [AW-1:0] a = old_word[AW-1:0];
     wire [AW-1:0] b = rhs[AW-1:0];
 
-    // Mask to width-sized values; sign-extend at the 32-bit boundary for MIN/MAX.
     wire [ARW-1:0] a_v = a[ARW-1:0];
     wire [ARW-1:0] b_v = b[ARW-1:0];
-    wire [ARW-1:0] a_u = arith_w ? {{(ARW-32){1'b0}},  a_v[31:0]} : a_v;
-    wire [ARW-1:0] b_u = arith_w ? {{(ARW-32){1'b0}},  b_v[31:0]} : b_v;
-    wire signed [ARW-1:0] a_s = arith_w ? {{(ARW-32){a_v[31]}}, a_v[31:0]} : a_v;
-    wire signed [ARW-1:0] b_s = arith_w ? {{(ARW-32){b_v[31]}}, b_v[31:0]} : b_v;
 
-    // A 64-bit sum and comparison are built from two 32-bit halves side by
-    // side, so neither waits on a 64-bit carry chain: the high half's sum is
-    // selected by the low half's carry, and the high half's comparison decides
-    // unless its halves are equal.
-    wire [ARW-1:0] sum;
-    wire lt_u, lt_s;
-    // MAX keeps the old value (else rhs); where the two are equal it returns either
-    wire max_old_u, max_old_s;
-    if (ARW > 32) begin : g_split
-        wire [32:0]     lo_sum  = {1'b0, a_u[31:0]} + {1'b0, b_u[31:0]};
-        wire [ARW-33:0] hi_sum0 = a_u[ARW-1:32] + b_u[ARW-1:32];
-        wire [ARW-33:0] hi_sum1 = a_u[ARW-1:32] + b_u[ARW-1:32] + (ARW-32)'(1);
-        assign sum = {(lo_sum[32] ? hi_sum1 : hi_sum0), lo_sum[31:0]};
-        wire lo_lt = (a_u[31:0] < b_u[31:0]);
-        wire [ARW-33:0] a_hu = a_u[ARW-1:32];
-        wire [ARW-33:0] b_hu = b_u[ARW-1:32];
-        wire signed [ARW-33:0] a_hs = a_s[ARW-1:32];
-        wire signed [ARW-33:0] b_hs = b_s[ARW-1:32];
-        assign lt_u = (a_hu < b_hu) || ((a_hu == b_hu) && lo_lt);
-        assign lt_s = (a_hs < b_hs) || ((a_hs == b_hs) && lo_lt);
-        assign max_old_u = ~lt_u;
-        assign max_old_s = ~lt_s;
-    end else begin : g_whole
-        assign sum  = a_u + b_u;
-        assign lt_u = (a_u < b_u);
-        assign lt_s = (a_s < b_s);
-        assign max_old_u = (a_u > b_u);
-        assign max_old_s = (a_s > b_s);
+    // a < b, signed or unsigned, at .W or .D. The compare is split at bit 32:
+    // two 32-bit compares side by side instead of one full-width one. A
+    // signed compare is the unsigned compare of the operands with their sign
+    // bits flipped, so each compare's output is the order itself; the low
+    // half is signed only as a .W operand (the extension of a .W operand
+    // only decides the sign, taken from bit 31).
+    wire sgn_lo = ~is_unsigned && arith_w;
+    wire lo_lt  = ({a_v[31] ^ sgn_lo, a_v[30:0]} < {b_v[31] ^ sgn_lo, b_v[30:0]});
+    wire lt;
+    if (ARW > 32) begin : g_lt_d
+        wire [ARW-33:0] a_hi = a_v[ARW-1:32];
+        wire [ARW-33:0] b_hi = b_v[ARW-1:32];
+        wire hi_lt  = ({a_hi[ARW-33] ^ ~is_unsigned, a_hi[ARW-34:0]} < {b_hi[ARW-33] ^ ~is_unsigned, b_hi[ARW-34:0]});
+        wire hi_eq  = (a_hi == b_hi);
+        assign lt = (arith_w || hi_eq) ? lo_lt : hi_lt;
+    end else begin : g_lt_w
+        assign lt = lo_lt;
     end
 
-    reg [ARW-1:0] arith_res;
+    // a + b: the upper half is added both ways beside the lower half's
+    // carry, which then selects.
+    wire [ARW-1:0] sum;
+    if (ARW > 32) begin : g_add_d
+        wire [32:0]     lo_sum  = {1'b0, a_v[31:0]} + {1'b0, b_v[31:0]};
+        wire [ARW-33:0] hi_sum0 = a_v[ARW-1:32] + b_v[ARW-1:32];
+        // a + b + 1 as one adder: the carry-in rides in a forced low bit
+        wire [ARW-32:0] hi_sum1_c = {a_v[ARW-1:32], 1'b1} + {b_v[ARW-1:32], 1'b1};
+        wire [ARW-33:0] hi_sum1 = hi_sum1_c[ARW-32:1];
+        `UNUSED_VAR (hi_sum1_c[0])
+        assign sum = {(lo_sum[32] ? hi_sum1 : hi_sum0), lo_sum[31:0]};
+    end else begin : g_add_w
+        assign sum = a_v + b_v;
+    end
+
+    // A .W result is the low word, zero-extended; the extension is applied to
+    // each candidate rather than after the op select.
+    function automatic [ARW-1:0] wext(input [ARW-1:0] x, input w);
+        wext = w ? {{(ARW-32){1'b0}}, x[31:0]} : x;
+    endfunction
+
+    // MIN keeps a when a < b, MAX keeps b; equal operands give the same value.
+    // Both orderings are formed beside the compare, which then selects.
+`ifdef VX_DBG_AMO_FAULT
+    // Known-bad control for CI negative cases (never synthesized): MIN and
+    // MAX trade places.
+    wire           is_min    = (op == AMO_OP_MAX);
+`else
+    wire           is_min    = (op == AMO_OP_MIN);
+`endif
+    wire           is_minmax = (op == AMO_OP_MIN) || (op == AMO_OP_MAX);
+    wire           is_add    = (op == AMO_OP_ADD);
+    wire [ARW-1:0] minmax_lt = wext(is_min ? a_v : b_v, arith_w);
+    wire [ARW-1:0] minmax_ge = wext(is_min ? b_v : a_v, arith_w);
+
+    // Every other op settles from the operands; it is zero for ADD and
+    // MIN/MAX, whose results (the latest) are ORed in, one level after them.
+    reg [ARW-1:0] early_res;
     always @(*) begin
         case (op)
-            AMO_OP_LR:    arith_res = a_u;
-            AMO_OP_SC:    arith_res = b_u;
-            AMO_OP_SWAP:  arith_res = b_u;
-            AMO_OP_ADD:   arith_res = sum;
-            AMO_OP_AND:   arith_res = a_u & b_u;
-            AMO_OP_OR:    arith_res = a_u | b_u;
-            AMO_OP_XOR:   arith_res = a_u ^ b_u;
-            AMO_OP_MIN:   arith_res = is_unsigned ? (lt_u ? a_u : b_u)
-                                                  : (lt_s ? a_s : b_s);
-            AMO_OP_MAX:   arith_res = is_unsigned ? (max_old_u ? a_u : b_u)
-                                                  : (max_old_s ? a_s : b_s);
-            default:      arith_res = a_u;
+            AMO_OP_LR:    early_res = a_v;
+            AMO_OP_SC:    early_res = b_v;
+            AMO_OP_SWAP:  early_res = b_v;
+            AMO_OP_AND:   early_res = a_v & b_v;
+            AMO_OP_OR:    early_res = a_v | b_v;
+            AMO_OP_XOR:   early_res = a_v ^ b_v;
+            AMO_OP_ADD,
+            AMO_OP_MIN,
+            AMO_OP_MAX:   early_res = '0;
+        `ifdef VX_CFG_EXT_ZACAS_ENABLE
+            AMO_OP_CAS:   early_res = '0;   // ORed in below
+        `endif
+            default:      early_res = a_v;
         endcase
-    `ifdef VX_DBG_AMO_FAULT
-        // Known-bad control for CI negative cases (never synthesized): MIN and
-        // MAX trade places.
-        if (op == AMO_OP_MIN) begin
-            arith_res = is_unsigned ? ((a_u > b_u) ? a_u : b_u) : ((a_s > b_s) ? a_s : b_s);
-        end else if (op == AMO_OP_MAX) begin
-            arith_res = is_unsigned ? ((a_u < b_u) ? a_u : b_u) : ((a_s < b_s) ? a_s : b_s);
-        end
-    `endif
-        if (arith_w) arith_res = {{(ARW-32){1'b0}}, arith_res[31:0]};
+        early_res = wext(early_res, arith_w);
     end
+
+    wire [ARW-1:0] arith_res = early_res
+                             | ({ARW{is_add}}    & wext(sum, arith_w))
+                             | ({ARW{is_minmax}} & (lt ? minmax_lt : minmax_ge));
 
 `ifdef VX_CFG_EXT_ZACAS_ENABLE
     wire [AW-1:0] c = cmp[AW-1:0];
@@ -138,7 +155,7 @@ module VX_amo_alu import VX_gpu_pkg::*; #(
     // reservations on the word, which is the required behaviour and the
     // reason it is not treated as a no-op.
     wire [AW-1:0] cas_res = (a_cu == c_cu) ? b_cu : a_cu;
-    wire [AW-1:0] res = (op == AMO_OP_CAS) ? cas_res : AW'(arith_res);
+    wire [AW-1:0] res = ({AW{op == AMO_OP_CAS}} & cas_res) | AW'(arith_res);
 `else
     `UNUSED_VAR (cmp)
     if (ARW < AW) begin : g_arith_hi_unused

@@ -127,7 +127,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
     wire exe_ready_extra; // additional ready gating (tbuf_ready)
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
-    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] wmma_sp_meta;
+    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] wmma_sp_meta; // the sparse metadata SRAM's block (VX_tcu_sp_meta below)
 `endif
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE

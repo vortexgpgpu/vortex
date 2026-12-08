@@ -867,6 +867,30 @@ private:
 
   std::unordered_map<int, std::stringstream> print_bufs_;
 
+#ifndef AXI_BUS
+  typedef struct {
+    std::array<uint8_t, CP_MEM_DATA_SIZE> data;
+    uint64_t addr;
+    uint64_t byteen;
+    uint32_t tag;
+    bool rw;
+    bool noalloc;
+  } cp_req_t;
+
+  typedef struct {
+    uint8_t *dst;
+    uint32_t offset;
+    uint32_t size;
+  } cp_rd_t;
+
+  std::deque<cp_req_t> cp_reqs_;
+  std::array<cp_rd_t, CP_MEM_RD_SLOTS> cp_rd_slots_;
+  std::vector<uint32_t> cp_free_slots_;
+  uint32_t cp_rd_completed_;
+  bool cp_req_fire_;
+
+#endif
+
 #if defined(AXI_BUS) && defined(AXI_MEM_BANK)
   std::array<std::unique_ptr<DramBankAxi>, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_mem_;
   std::array<DramBankAxi::Inputs, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_in_;
@@ -889,27 +913,6 @@ private:
     bool ready;
     uint64_t done_seq;
   } mem_req_t;
-
-  typedef struct {
-    std::array<uint8_t, CP_MEM_DATA_SIZE> data;
-    uint64_t addr;
-    uint64_t byteen;
-    uint32_t tag;
-    bool rw;
-    bool noalloc;
-  } cp_req_t;
-
-  typedef struct {
-    uint8_t* dst;
-    uint32_t offset;
-    uint32_t size;
-  } cp_rd_t;
-
-  std::deque<cp_req_t> cp_reqs_;
-  std::array<cp_rd_t, CP_MEM_RD_SLOTS> cp_rd_slots_;
-  std::vector<uint32_t> cp_free_slots_;
-  uint32_t cp_rd_completed_;
-  bool cp_req_fire_;
 
   std::list<mem_req_t*> pending_mem_reqs_[VX_CFG_PLATFORM_MEMORY_NUM_BANKS];
 
