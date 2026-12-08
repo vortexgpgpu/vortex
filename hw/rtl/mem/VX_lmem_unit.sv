@@ -563,7 +563,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_a;
 
     if (DMA_WR_ENABLE && (DMA_WR_READS != 0)) begin : g_dma_wr_rd
-        // the response is the shared read path's (g_dma_rd_shared)
+        // the response is the shared read path's (g_dma_rd)
         `UNUSED_VAR (dma_wr_if.req_data.attr)
         assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant && (~dma_wr_is_rd || dma_rsp_buf_ready);
     end else if (DMA_WR_ENABLE) begin : g_dma_wr
@@ -584,7 +584,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_wr_if.rsp_ready)
     end
 
-    if (DMA_WR_READS != 0) begin : g_dma_rd_shared
+    if (DMA_WR_READS != 0) begin : g_dma_rd
         // Row reads of both ports share one response path: the pipe buffer
         // carries the port with the tag, and the row hold serves either.
         localparam WR_TAG_W  = $bits(dma_wr_if.rsp_data.tag);
