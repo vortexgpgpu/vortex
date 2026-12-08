@@ -321,14 +321,17 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     //   K-major:    one element at a time, no partials (valid_length is a
     //               multiple of elem_bytes by descriptor invariant).
     wire has_full_word    = (fb_level_r >= drain_q_bytes);
-    wire has_last_partial = !scatter && !has_full_word && (fb_level_r > 0);
-    wire drain_valid      = fb_active_r && (has_full_word || has_last_partial);
+    // a row-major tail shorter than a word drains as a partial word
+    wire has_word         = has_full_word || (!scatter && (fb_level_r != '0));
+    wire drain_valid      = fb_active_r && has_word;
     wire drain_will_empty = (fb_level_r <= drain_q_bytes);
 
     wire smem_wr_ready_internal;
     wire drain_fire = drain_valid && smem_wr_ready_internal;
     wire drain_emptying_now = drain_fire && drain_will_empty;
-    wire fb_will_be_empty   = drain_emptying_now || ~fb_active_r;
+    // the registered terms first, the level compares last
+    wire drain_ready_on     = fb_active_r && smem_wr_ready_internal;
+    wire fb_will_be_empty   = ~fb_active_r || (drain_ready_on && has_word && drain_will_empty);
 
     // SMEM word data and byteen from fill buffer.
     //

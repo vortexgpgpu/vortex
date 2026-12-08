@@ -297,6 +297,9 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 oob_limit_r[d] <= setup_params.oob_limit[d];
             end
         end else if (advance) begin
+            // the next CL is a row's first after the row's last; after the
+            // transfer's last CL nothing reads it until the next start
+            is_first_r <= is_last_line;
             // SMEM byte address advance:
             //   Row-major: linear += valid_length.
             //   K-major:   per-CL += km_step (scatter each element to its column
@@ -318,7 +321,6 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 gmem_cursor_r <= next_cursor;
                 cl_addr_r     <= next_cursor[`VX_CFG_MEM_ADDR_WIDTH-1:CL_OFF_BITS];
                 lines_left_r  <= wrap_lines;
-                is_first_r    <= 1'b1;
                 last_vend_r   <= calc_last_vend(wrap_end_off);
                 // K-major: SMEM jumps back to the next row base (initial +
                 // (i1+1) * esize). Maintained via km_row_base_r which we bump
@@ -358,7 +360,6 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 // Next CL of the same row.
                 cl_addr_r    <= cl_addr_r + 1;
                 lines_left_r <= lines_left_r - 1;
-                is_first_r   <= 1'b0;
                 // Tiled scatter: advance N by the elements drained from this CL.
                 n_base_r     <= n_base_r + 16'(cur_valid_length >> km_esize_r);
             end
