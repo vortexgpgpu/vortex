@@ -58,6 +58,9 @@ package VX_dxa_pkg;
         logic [31:0]                     meta;        // from lane 1 rs1 (desc[3:0], bar[30:4], 1[31]); 32-bit ABI word
         logic [4:0][31:0]                coords;      // [0]=lane2.rs1,[1]=lane3.rs1,[2]=lane0.rs2,[3]=lane1.rs2,[4]=lane2.rs2; element indices, 32-bit ABI
         logic [`VX_CFG_NUM_WARPS-1:0]    cta_mask;     // from rs2 lane 3
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        logic                            is_s2g;       // a tensor store: LMEM tile to GMEM
+    `endif
     } dxa_req_data_t;
 
     // Descriptor table read output — all fields for one slot.
@@ -134,6 +137,10 @@ package VX_dxa_pkg;
         logic [3:0]                 lg_tcN;      // log2(tcN)  (= log2(tcK))
         logic [3:0]                 lg_nsteps;   // log2(xtileN / tcN)
         logic [3:0]                 lg_bkK;      // log2(dense B block K extent, in elements)
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        // tensor store: a tile row's bytes inside the tensor (dim 0 clip)
+        logic [31:0]                col_limit_bytes;
+    `endif
     } dxa_setup_params_t;
 
     // SMEM byte destination for B element (k = K-row, n = N-col) under the

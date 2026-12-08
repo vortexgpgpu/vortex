@@ -68,6 +68,10 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [15:0]                 out_n_base,   // N index of this CL's element 0
     output wire [DXA_SMEM_ADDR_W-1:0]  out_smem_base // tile SMEM byte base (for tiled dest)
 );
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    // the store's column limit is VX_dxa_s2g's
+    `UNUSED_VAR (setup_params.col_limit_bytes)
+`endif
     localparam VLEN_W      = CL_OFF_BITS + 1;
 
     `STATIC_ASSERT(`IS_POW2(GMEM_LINE_SIZE), ("GMEM_LINE_SIZE must be power of 2"))
