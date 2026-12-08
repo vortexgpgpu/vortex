@@ -9,6 +9,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **Asynchronous WGMMA (`VX_CFG_TCU_{ASYNC,SWIZZLE,STREAM}_ENABLE`, off by default).** `vx_tensor.h` adds `wgmma_arrive`,
+  `wgmma_async`, `wgmma_async_step`, `wgmma_commit`, `wgmma_wait<N>(frag)`; 128 B swizzled operands; streamed tile buffers. *Why:*
+  rtlsim 64x64x256: swizzle 1.73x, async 1.16x. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md).
+- **DXA idle-first placement and transfer contexts (`VX_CFG_DXA_IDLE_FIRST`, `VX_CFG_DXA_CONTEXTS`, off by default).** A copy
+  goes to an idle worker first; with 2 contexts a worker reads a row-major copy while the previous one drains. *Why:* SimX h100
+  pingpong sgemm, 1 SM: -2.7%, -23.8%. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
 - **Wide FP loads as one LSU instruction at every XLEN (`VX_CFG_EXT_LDST_WIDE_ENABLE`; on in the NVIDIA and AMD profiles).**
   A `vx_flw.d/.q` is one LSU instruction on the 32-bit and the 64-bit core, as `LDS.64/.128` / `DS_READ_B64/B128`. The LSU reads
   it as XLEN-bit slots of the warp's threads, thread-major, in 16 / XLENB (`.q`) or 8 / XLENB (`.d`) passes of its lanes, and each
