@@ -6,7 +6,7 @@
     "dut": "vm",
     "result": {
       "bram": 159.0,
-      "build_time_s": 245,
+      "build_time_s": 125,
       "deep_endpoints": 0,
       "deepest_paths": [
         "10  l2tlb/mshr/drain_rr_r[0] -> l2tlb/mshr/reqpool/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram.ra[0]",

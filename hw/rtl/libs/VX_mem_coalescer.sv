@@ -24,6 +24,9 @@ module VX_mem_coalescer #(
     parameter TAG_WIDTH     = 8,
     parameter UUID_WIDTH    = 0, // upper section of the request tag contains the UUID
     parameter QUEUE_SIZE    = 8,
+    // the pending table's allocator takes its next slot from registers only
+    // (VX_allocator FREE_REG): the response handshake leaves its encoder
+    parameter IBUF_FREE_REG = 0,
     parameter PERF_CTR_BITS = `CLOG2(NUM_REQS+1),
 
     parameter DATA_IN_WIDTH = DATA_IN_SIZE * 8,
@@ -261,8 +264,9 @@ module VX_mem_coalescer #(
     assign ibuf_din = {ibuf_din_tag, ibuf_din_pmask, ibuf_din_offset};
 
     VX_index_buffer #(
-        .DATAW (IBUF_DATA_WIDTH),
-        .SIZE  (QUEUE_SIZE)
+        .DATAW    (IBUF_DATA_WIDTH),
+        .SIZE     (QUEUE_SIZE),
+        .FREE_REG (IBUF_FREE_REG)
     ) req_ibuf (
         .clk          (clk),
         .reset        (reset),

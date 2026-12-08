@@ -5,7 +5,7 @@
     "configs": "",
     "dut": "tcu",
     "result": {
-      "build_time_s": 45,
+      "build_time_s": 20,
       "cells": 1269679,
       "endpoints": 43947,
       "env": {
@@ -42,8 +42,8 @@
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tensor",
     "result": {
-      "build_time_s": 170,
-      "cells": 842777,
+      "build_time_s": 80,
+      "cells": 842009,
       "endpoints": 91633,
       "env": {
         "beacon": "beacon f28fec7c9",

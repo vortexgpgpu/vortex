@@ -17,7 +17,7 @@
     "dut": "tcu",
     "result": {
       "bram": 0.0,
-      "build_time_s": 40,
+      "build_time_s": 20,
       "deep_endpoints": 1293,
       "deepest_paths": [
         "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
@@ -79,7 +79,7 @@
     "dut": "tensor",
     "result": {
       "bram": 114.5,
-      "build_time_s": 170,
+      "build_time_s": 105,
       "deep_endpoints": 2051,
       "deepest_paths": [
         "16  g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
@@ -104,11 +104,11 @@
       "ff": 167273,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 255428,
+      "lut": 255202,
       "lutram": 13279,
       "max_levels": 16,
       "pred_fmax_mhz": 261.3,
-      "risk_endpoints": 195,
+      "risk_endpoints": 193,
       "tied_bits": 4,
       "tied_ports": [
         {
@@ -145,7 +145,7 @@
         "dxa_core/g_workers_*_worker/smem_wr": 15,
         "g_cores_*_g_lsu_mem_path_*_mem_path/g_coalescing_mem_coalescer/req_ibuf/allocator": 10,
         "g_cores_*_g_lsu_mem_path_*_mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue": 9,
-        "g_cores_*_g_lsu_mem_path_*_mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 9,
+        "g_cores_*_g_lsu_mem_path_*_mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 10,
         "g_cores_*_mem_unit/lmem_unit/g_data_store_*_bank/lmem_store": 9,
         "g_cores_*_tcu_shared/wgmma": 9,
         "g_cores_*_tcu_shared/wgmma/tbuf/bbuf": 16,
@@ -188,7 +188,7 @@
         "l2cache/g_cache_cache/g_core_req_skid_*_req_skid": 8
       },
       "uram": 0,
-      "watch_endpoints": 24292,
+      "watch_endpoints": 24218,
       "watch_levels": 8
     }
   }

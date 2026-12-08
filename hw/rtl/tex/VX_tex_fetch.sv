@@ -82,7 +82,8 @@ module VX_tex_fetch import VX_gpu_pkg::*, VX_tex_pkg::*; #(
 
     VX_index_buffer #(
         .DATAW    (ENTRY_W),
-        .SIZE     (NUM_IDS)
+        .SIZE     (NUM_IDS),
+        .FREE_REG (1)
     ) id_table (
         .clk        (clk),
         .reset      (reset),

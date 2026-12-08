@@ -32,9 +32,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   its parent, opens on its busy or a port valid and closes after 16 quiet cycles; the FPU sub-cores and TCU FEDP get pipeline
   gates. FPGA and Synopsys flows refuse the knob. See [hardware_library.md](docs/hardware_library.md#vx_idle_clockgate).
 - **Wide FP loads as one LSU instruction at every XLEN (`VX_CFG_EXT_LDST_WIDE_ENABLE`; on in the NVIDIA and AMD profiles).**
-  `vx_flw.d/.q` is one LSU instruction on the 32- and 64-bit core (as `LDS.64/.128`), read in XLEN-bit slots over several
-  passes; no datapath is widened. Each slot needs XLEN alignment.
-  See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
+  `vx_flw.d/.q` is one LSU instruction (as `LDS.64/.128`), read in XLEN-bit slots over several passes; no datapath is widened.
+  Each slot needs XLEN alignment. See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
 - **Branch naming types.** Branches are named `<type>/<name>` with one of six types (`feature/`, `fix/`, `perf/`, `refactor/`,
   `ci/`, `docs/`), plus the maintainers' `release/` and `archive/`. See [CONTRIBUTING.md](CONTRIBUTING.md#submitting-changes).
 - **Hardware profiles.** `configure --profile=<name>` or `blackbox.sh --profile=<name>` builds a named machine (`tinygpu`,

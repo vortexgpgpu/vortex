@@ -27,13 +27,11 @@
 using namespace vortex;
 
 AluUnit::AluUnit(const SimContext &ctx, const char *name, Core *core)
-    // The input holds the op on its way in: without the lane-gather stage the
-    // dispatch queue feeds the block directly, so an op the block holds waits
-    // at the queue's head; with it, the stage's 2-entry buffer sits in
-    // between.
     // The output channel also counts results still in flight: it covers the
     // deepest path plus the result waiting for the commit side, so the
     // multiplier keeps one result per cycle.
+    // No buffer between the dispatch queue and the unit (!kGather): the input
+    // holds only the queue's head.
     // A multi-packet vote's held packets add up to kVotePackets results.
     : FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kInputSlots,
                                                kMulLatency + (kGather ? 1 : 0) + 2 + ((kVotePackets > 1) ? kVotePackets : 0))

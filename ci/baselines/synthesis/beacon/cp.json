@@ -6,7 +6,7 @@
     "dut": "cp_dma",
     "result": {
       "bram": 7.5,
-      "build_time_s": 15,
+      "build_time_s": 10,
       "deep_endpoints": 61,
       "deepest_paths": [
         "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[0]",
@@ -54,7 +54,7 @@
     "dut": "cp_dma",
     "result": {
       "bram": 7.5,
-      "build_time_s": 15,
+      "build_time_s": 11,
       "deep_endpoints": 61,
       "deepest_paths": [
         "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[0]",

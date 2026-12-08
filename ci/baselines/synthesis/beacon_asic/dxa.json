@@ -5,7 +5,7 @@
     "configs": "",
     "dut": "dxa",
     "result": {
-      "build_time_s": 30,
+      "build_time_s": 15,
       "cells": 85210,
       "endpoints": 11408,
       "env": {

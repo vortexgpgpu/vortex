@@ -246,6 +246,9 @@ module VX_tex_mem import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         .RW_ENABLE   (0),
         .LUTRAM      (1),
         .REQQ_LUTRAM (1),
+        // the decoder's response valid drives the release: the doubled pending
+        // table's free-slot encoder stays off it
+        .IBUF_FREE_REG (1),
         .MEM_OUT_BUF (3), // fully register cache-request output (SLR-crossing skid)
         // A second skid entry on the 128-word response bus costs more logic
         // than the whole address path, and the bus does not leave the unit.

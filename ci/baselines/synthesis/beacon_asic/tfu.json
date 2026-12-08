@@ -16,7 +16,7 @@
     "configs": "",
     "dut": "tfu",
     "result": {
-      "build_time_s": 15,
+      "build_time_s": 10,
       "cells": 14129,
       "endpoints": 2691,
       "env": {

@@ -918,8 +918,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         wire mem_rsp_eop_pkt_fire= mem_rsp_fire && mem_rsp_eop_pkt;
         wire full;
 
+        // The release (slot read out of the scheduler's index table) arrives
+        // late: keep it off the free-slot encoder.
         VX_allocator #(
-            .SIZE (`VX_CFG_LSU_PENDING_SIZE)
+            .SIZE     (`VX_CFG_LSU_PENDING_SIZE),
+            .FREE_REG (1)
         ) pkt_allocator (
             .clk        (clk),
             .reset      (reset),

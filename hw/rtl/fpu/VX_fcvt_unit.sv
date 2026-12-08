@@ -555,7 +555,8 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
     // Unsigned positive overflow: magnitude >= 2^TW (TW=32/64). When S_MAN_WIDTH
     // equals the target width the high bits aren't representable in rounded_abs,
     // so detect from the true exponent; also catch a round-up carry out of the
-    // all-ones magnitude (e.g. 2^32-1 rounding up to 2^32).
+    // all-ones magnitude, and a round-up into bit 32 of a wider magnitude
+    // (e.g. 2^32-1 rounding up to 2^32).
     wire round_carry_out_s4 = round_up_s4 && pre_all1_s4;
     wire f2i_u32_pos_ovf_s4 = !is_signed_s4 && !dst_l_s4 && !input_sign_s4
                            && (exp_ge32_s4 || round_carry_out_s4 || rnd_ge_pow2(pre_round_abs_s4, round_up_s4, pre_all1_s4, 32));

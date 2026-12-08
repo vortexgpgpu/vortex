@@ -5,7 +5,7 @@
     "configs": "",
     "dut": "geom",
     "result": {
-      "build_time_s": 515,
+      "build_time_s": 245,
       "cells": 748635,
       "endpoints": 77340,
       "env": {
@@ -31,8 +31,8 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfx",
     "result": {
-      "build_time_s": 660,
-      "cells": 2898028,
+      "build_time_s": 330,
+      "cells": 2897232,
       "endpoints": 354188,
       "env": {
         "beacon": "beacon f28fec7c9",
@@ -108,8 +108,8 @@
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "gfxvm",
     "result": {
-      "build_time_s": 745,
-      "cells": 3437123,
+      "build_time_s": 365,
+      "cells": 3436327,
       "endpoints": 439007,
       "env": {
         "beacon": "beacon f28fec7c9",
@@ -185,8 +185,8 @@
     "configs": "",
     "dut": "om",
     "result": {
-      "build_time_s": 25,
-      "cells": 57943,
+      "build_time_s": 15,
+      "cells": 57906,
       "endpoints": 6464,
       "env": {
         "beacon": "beacon f28fec7c9",
@@ -217,8 +217,8 @@
     "configs": "",
     "dut": "raster",
     "result": {
-      "build_time_s": 30,
-      "cells": 144063,
+      "build_time_s": 15,
+      "cells": 143989,
       "endpoints": 20126,
       "env": {
         "beacon": "beacon f28fec7c9",
@@ -254,7 +254,7 @@
     "configs": "",
     "dut": "rtu",
     "result": {
-      "build_time_s": 80,
+      "build_time_s": 45,
       "cells": 1092821,
       "endpoints": 109992,
       "env": {
@@ -286,8 +286,8 @@
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tex",
     "result": {
-      "build_time_s": 60,
-      "cells": 406256,
+      "build_time_s": 35,
+      "cells": 405571,
       "endpoints": 35825,
       "env": {
         "beacon": "beacon f28fec7c9",

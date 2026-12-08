@@ -181,6 +181,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
             .TAG_WIDTH      (LSU_TAG_WIDTH),
             .UUID_WIDTH     (UUID_WIDTH),
             .QUEUE_SIZE     (LSU_QUEUE_OUT_SIZE),
+            .IBUF_FREE_REG  (1),
             .PERF_CTR_BITS  (PERF_CTR_BITS)
         ) mem_coalescer (
             .clk            (clk),

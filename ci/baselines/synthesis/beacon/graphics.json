@@ -17,7 +17,7 @@
     "dut": "geom",
     "result": {
       "bram": 0.0,
-      "build_time_s": 370,
+      "build_time_s": 235,
       "deep_endpoints": 2576,
       "deepest_paths": [
         "16  fetch/lb_age[56] -> fetch/victim_r.d[0]",
@@ -200,7 +200,7 @@
     "dut": "gfx",
     "result": {
       "bram": 161.5,
-      "build_time_s": 680,
+      "build_time_s": 380,
       "deep_endpoints": 4239,
       "deepest_paths": [
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
@@ -225,7 +225,7 @@
       "ff": 471412,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 464097,
+      "lut": 464003,
       "lutram": 21708,
       "max_levels": 16,
       "pred_fmax_mhz": 256.6,
@@ -305,6 +305,8 @@
         "g_tex_core_*_tex_core/tex_addr/pipe_regf": 9,
         "g_tex_core_*_tex_core/tex_dcr": 9,
         "g_tex_core_*_tex_core/tex_desc": 11,
+        "g_tex_core_*_tex_core/tex_mem/mem_scheduler/req_ibuf/allocator": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/id_table/allocator": 8,
         "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/align_reg": 8,
         "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_a": 9,
         "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_b": 8,
@@ -510,7 +512,7 @@
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 8
       },
       "uram": 0,
-      "watch_endpoints": 26185,
+      "watch_endpoints": 26187,
       "watch_levels": 8
     }
   },
@@ -538,7 +540,7 @@
     "dut": "gfxvm",
     "result": {
       "bram": 237.5,
-      "build_time_s": 745,
+      "build_time_s": 395,
       "deep_endpoints": 4243,
       "deepest_paths": [
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
@@ -563,7 +565,7 @@
       "ff": 568685,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 544408,
+      "lut": 544314,
       "lutram": 26235,
       "max_levels": 16,
       "pred_fmax_mhz": 236.0,
@@ -646,6 +648,8 @@
         "g_tex_core_*_tex_core/tex_addr/pipe_regf": 9,
         "g_tex_core_*_tex_core/tex_dcr": 9,
         "g_tex_core_*_tex_core/tex_desc": 11,
+        "g_tex_core_*_tex_core/tex_mem/mem_scheduler/req_ibuf/allocator": 8,
+        "g_tex_core_*_tex_core/tex_mem/tex_fetch/id_table/allocator": 8,
         "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/align_reg": 8,
         "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_a": 9,
         "g_tex_core_*_tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_b": 8,
@@ -856,7 +860,7 @@
         "ummu/tlb/mshr": 8
       },
       "uram": 0,
-      "watch_endpoints": 33303,
+      "watch_endpoints": 33305,
       "watch_levels": 8
     }
   },
@@ -867,7 +871,7 @@
     "dut": "om",
     "result": {
       "bram": 0.0,
-      "build_time_s": 20,
+      "build_time_s": 10,
       "deep_endpoints": 37,
       "deepest_paths": [
         "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[138] -> om_core/om_ds/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[141]",
@@ -892,7 +896,7 @@
       "ff": 5608,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 11274,
+      "lut": 11268,
       "lutram": 531,
       "max_levels": 13,
       "pred_fmax_mhz": 325.2,
@@ -927,7 +931,7 @@
     "dut": "raster",
     "result": {
       "bram": 8.0,
-      "build_time_s": 20,
+      "build_time_s": 10,
       "deep_endpoints": 45,
       "deepest_paths": [
         "14  raster_core/raster_dcr/dcrs[0] -> raster_core/raster_mem/mem_req_addr.d[24]",
@@ -952,7 +956,7 @@
       "ff": 18108,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 14835,
+      "lut": 14823,
       "lutram": 1667,
       "max_levels": 14,
       "pred_fmax_mhz": 324.9,
@@ -995,7 +999,7 @@
     "dut": "rtu",
     "result": {
       "bram": 23.5,
-      "build_time_s": 85,
+      "build_time_s": 40,
       "deep_endpoints": 767,
       "deepest_paths": [
         "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[32]",
@@ -1059,7 +1063,7 @@
     "dut": "tex",
     "result": {
       "bram": 4.0,
-      "build_time_s": 85,
+      "build_time_s": 45,
       "deep_endpoints": 636,
       "deepest_paths": [
         "16  tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
@@ -1084,7 +1088,7 @@
       "ff": 61211,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 75133,
+      "lut": 75057,
       "lutram": 5227,
       "max_levels": 16,
       "pred_fmax_mhz": 294.0,
@@ -1105,6 +1109,7 @@
         "tex_core/tex_addr/pipe_regf": 9,
         "tex_core/tex_dcr": 9,
         "tex_core/tex_desc": 11,
+        "tex_core/tex_mem/mem_scheduler/req_ibuf/allocator": 8,
         "tex_core/tex_mem/tex_fetch/tex_decode/align_reg": 8,
         "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_a": 9,
         "tex_core/tex_mem/tex_fetch/tex_decode/bc6_dec/cut_b": 8,
@@ -1135,7 +1140,7 @@
         "tex_core/tex_sampler/wide_in_reg": 8
       },
       "uram": 0,
-      "watch_endpoints": 6944,
+      "watch_endpoints": 6945,
       "watch_levels": 8
     }
   }

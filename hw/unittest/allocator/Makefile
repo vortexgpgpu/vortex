@@ -19,7 +19,8 @@ RTL_INCLUDE := -I$(RTL_DIR) -I$(RTL_DIR)/libs
 
 TOP := VX_allocator
 
-PARAMS := -GSIZE=$(SIZE)
+# main.cpp models the registered-slot rule (FREE_REG)
+PARAMS := -GSIZE=$(SIZE) -GFREE_REG=1
 
 CONFIGS += -DSIMULATION
 
