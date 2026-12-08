@@ -430,13 +430,24 @@ protected:
       is_write |= (uint32_t(w) << c);
     }
     if (can != 0) {
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+      // the DXA port also reads rows: the port served last yields to the other
+      if ((can & (can - 1)) != 0) {
+        can &= dma_rd_first_ ? ~1u : 1u;
+      }
+#else
       // the side served last yields to the other
       if ((can & (can - 1)) != 0) {
         can &= dma_rd_first_ ? ~is_write : is_write;
       }
+#endif
       for (uint32_t c = 0; c < n; ++c) {
         if (can & (1u << c)) {
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+          dma_rd_first_ = (c == 0);
+#else
           dma_rd_first_ = (is_write >> c) & 1;
+#endif
         }
       }
     }
