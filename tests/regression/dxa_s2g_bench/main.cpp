@@ -68,13 +68,14 @@ int main(int argc, char* argv[]) {
   uint64_t nt = 0;
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &nt));
 
-  const uint32_t W = X * C, H = Y * T * R;
+  // T = 0 times the launch and the loads alone: one row keeps the buffer non-empty
+  const uint32_t W = X * C, H = Y * T * R, Hb = H ? H : 1;
   const uint32_t size0 = W - edge;
   std::cout << "dxa_s2g_bench: tile " << R << "x" << C << " fp32, " << T << " stores + " << L
             << " loads per CTA, grid " << X << "x" << Y << ", mode=" << mode
             << ", swizzle=" << swizzle << ", size0=" << size0 << std::endl;
 
-  RT_CHECK(vx_buffer_create(device, uint64_t(W) * H * sizeof(float), VX_MEM_READ_WRITE, &out_buffer));
+  RT_CHECK(vx_buffer_create(device, uint64_t(W) * Hb * sizeof(float), VX_MEM_READ_WRITE, &out_buffer));
   kernel_arg_t ka = {};
   RT_CHECK(vx_buffer_address(out_buffer, &ka.out_addr));
   if (L != 0) {
@@ -84,7 +85,7 @@ int main(int argc, char* argv[]) {
   ka.R = R; ka.C = C; ka.T = T; ka.L = L; ka.width = W; ka.mode = mode; ka.swizzle = swizzle;
 
   const uint32_t swz = swizzle ? 3 : 0;
-  RT_CHECK(vortex::dxa::program_2d(device, S2G_DESC_OUT, ka.out_addr, size0, H, W * sizeof(float), C, R, sizeof(float)));
+  RT_CHECK(vortex::dxa::program_2d(device, S2G_DESC_OUT, ka.out_addr, size0, Hb, W * sizeof(float), C, R, sizeof(float)));
   if (swz) {
     RT_CHECK(vortex::dxa::set_layout(device, S2G_DESC_OUT, vortex::dxa::Layout::RowMajor, 2, sizeof(float), swz));
   }
@@ -93,7 +94,7 @@ int main(int argc, char* argv[]) {
   }
 
   // every element starts as a sentinel: clipped columns must keep it
-  std::vector<float> h(uint64_t(W) * H, -1.0f);
+  std::vector<float> h(uint64_t(W) * Hb, -1.0f);
   vx_event_h wev = nullptr;
   RT_CHECK(vx_enqueue_write(queue, out_buffer, 0, h.data(), h.size() * sizeof(float), 0, nullptr, &wev));
 
