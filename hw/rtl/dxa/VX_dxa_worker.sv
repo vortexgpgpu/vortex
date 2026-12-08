@@ -290,7 +290,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign gmem_bus_if.req_data.byteen = active_is_s2g ? st_gmem_req_byteen : ld_gmem_bus_if.req_data.byteen;
     assign gmem_bus_if.req_data.attr   = active_is_s2g ? '0 : ld_gmem_bus_if.req_data.attr;
     assign gmem_bus_if.req_data.tag    = active_is_s2g ? '0 : ld_gmem_bus_if.req_data.tag;
-    assign ld_gmem_bus_if.req_ready = gmem_bus_if.req_ready && ~active_is_s2g;
+    // A store is promoted only once both contexts are free, so the load
+    // path is idle while it runs: its readies need no gating.
+    `RUNTIME_ASSERT(~active_is_s2g || ~(ld_gmem_bus_if.req_valid || ld_smem_bus_if.req_valid),
+                    ("%t: *** %s load path request during a tensor store", $time, INSTANCE_ID))
+    assign ld_gmem_bus_if.req_ready = gmem_bus_if.req_ready;
     assign ld_gmem_bus_if.rsp_valid = gmem_bus_if.rsp_valid;
     assign ld_gmem_bus_if.rsp_data  = gmem_bus_if.rsp_data;
     assign gmem_bus_if.rsp_ready    = ld_gmem_bus_if.rsp_ready;
@@ -308,7 +312,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign smem_bus_if.req_data.tag.value = active_is_s2g ? (ST_TAG_VALUE_W'(active_core_id) << ST_ENGINE_VALUE_W)
                                                           : ld_smem_bus_if.req_data.tag.value;
     assign st_lmem_req_ready = smem_bus_if.req_ready && active_is_s2g;
-    assign ld_smem_bus_if.req_ready = smem_bus_if.req_ready && ~active_is_s2g;
+    assign ld_smem_bus_if.req_ready = smem_bus_if.req_ready;
     assign ld_smem_bus_if.rsp_valid = 1'b0;
     assign ld_smem_bus_if.rsp_data  = '0;
     assign smem_bus_if.rsp_ready    = 1'b1;
