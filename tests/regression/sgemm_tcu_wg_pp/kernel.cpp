@@ -45,7 +45,8 @@ constexpr uint32_t kPanelCols = 128 / sizeof(ctx::output_t);
 constexpr uint32_t kPanels = ctx::xtileN / kPanelCols;
 constexpr uint32_t kPanelBytes = VX_CFG_ISSUE_WIDTH * ctx::xtileM * 128;
 static_assert(S2G && ctx::xtileN % kPanelCols == 0 && ctx::tcN * sizeof(ctx::output_t) <= 16 && ctx::tcM % 8 == 0 &&
-              sizeof(ctx::output_t) == sizeof(float), "S2G_SWZ needs 128-byte panels and 8-row lane blocks");
+                  sizeof(ctx::output_t) == sizeof(float),
+              "S2G_SWZ needs 128-byte panels and 8-row lane blocks");
 #endif
 static_assert(!SWZ || (B_KMAJOR && BK * sizeof(ctx::input_t) == 128),
               "SWZ needs B_KMAJOR and 128-byte stage rows (BK = 64 fp16)");

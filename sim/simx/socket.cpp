@@ -436,10 +436,10 @@ public:
       for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
         auto& ch = dxa_core_->lmem_req_out.at(c * DxaCore::LMEM_PORTS_PER_CORE + p);
         ch.bind(&core->local_mem()->DmaInputs.at(p), DxaCore::LMEM_WRITE_DELAY);
-      #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
         core->local_mem()->DmaOutputs.at(p).bind(
             &dxa_core_->lmem_rsp_in.at(c * DxaCore::LMEM_PORTS_PER_CORE + p));
-      #endif
+#endif
       }
       dxa_core_->bar_release_out.at(c).bind(&core->dxa_bar_release_in);
     }
@@ -457,12 +457,12 @@ public:
       return true;
     }
   #endif
-  #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     // a tensor store's lines are still owed to memory
     if (dxa_core_->busy()) {
       return true;
     }
-  #endif
+#endif
     return false;
   }
 

@@ -1,13 +1,20 @@
+#include "common.h"
+#include <dxa.h>
 #include <iostream>
-#include <vector>
 #include <unistd.h>
+#include <vector>
 #include <vortex.h>
 #include <vortex2.h>
-#include <dxa.h>
-#include "common.h"
 
-#define RT_CHECK(_expr) do { int _r = _expr; if (_r == 0) break; \
-  printf("Error: '%s' returned %d!\n", #_expr, _r); cleanup(); exit(-1); } while (0)
+#define RT_CHECK(_expr)                               \
+  do {                                                \
+    int _r = _expr;                                   \
+    if (_r == 0)                                      \
+      break;                                          \
+    printf("Error: '%s' returned %d!\n", #_expr, _r); \
+    cleanup();                                        \
+    exit(-1);                                         \
+  } while (0)
 
 static vx_device_h device = nullptr;
 static vx_queue_h queue = nullptr;
@@ -20,11 +27,16 @@ static uint32_t swizzle = 0, edge = 0;
 
 static void cleanup() {
   if (device) {
-    if (out_buffer) vx_buffer_release(out_buffer);
-    if (in_buffer) vx_buffer_release(in_buffer);
-    if (kernel) vx_kernel_release(kernel);
-    if (module_) vx_module_release(module_);
-    if (queue) vx_queue_release(queue);
+    if (out_buffer)
+      vx_buffer_release(out_buffer);
+    if (in_buffer)
+      vx_buffer_release(in_buffer);
+    if (kernel)
+      vx_kernel_release(kernel);
+    if (module_)
+      vx_module_release(module_);
+    if (queue)
+      vx_queue_release(queue);
     vx_device_dump_perf(device, stdout);
     vx_device_release(device);
   }
@@ -36,21 +48,43 @@ static void show_usage() {
                " [-s (128B swizzle)] [-e clipped columns]\n";
 }
 
-int main(int argc, char* argv[]) {
+int main(int argc, char *argv[]) {
   int c;
   while ((c = getopt(argc, argv, "r:c:t:l:x:y:m:w:se:h")) != -1) {
     switch (c) {
-    case 'r': R = atoi(optarg); break;
-    case 'c': C = atoi(optarg); break;
-    case 't': T = atoi(optarg); break;
-    case 'l': L = atoi(optarg); break;
-    case 'x': X = atoi(optarg); break;
-    case 'y': Y = atoi(optarg); break;
-    case 'm': mode = atoi(optarg); break;
-    case 'w': warps = atoi(optarg); break;
-    case 's': swizzle = 1; break;
-    case 'e': edge = atoi(optarg); break;
-    default: show_usage(); return 0;
+    case 'r':
+      R = atoi(optarg);
+      break;
+    case 'c':
+      C = atoi(optarg);
+      break;
+    case 't':
+      T = atoi(optarg);
+      break;
+    case 'l':
+      L = atoi(optarg);
+      break;
+    case 'x':
+      X = atoi(optarg);
+      break;
+    case 'y':
+      Y = atoi(optarg);
+      break;
+    case 'm':
+      mode = atoi(optarg);
+      break;
+    case 'w':
+      warps = atoi(optarg);
+      break;
+    case 's':
+      swizzle = 1;
+      break;
+    case 'e':
+      edge = atoi(optarg);
+      break;
+    default:
+      show_usage();
+      return 0;
     }
   }
   if (swizzle && C * sizeof(float) != 128) {
@@ -63,7 +97,7 @@ int main(int argc, char* argv[]) {
   }
 
   RT_CHECK(vx_device_open(0, &device));
-  vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 };
+  vx_queue_info_t qi = {sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0};
   RT_CHECK(vx_queue_create(device, &qi, &queue));
   uint64_t nt = 0;
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &nt));
@@ -82,7 +116,13 @@ int main(int argc, char* argv[]) {
     RT_CHECK(vx_buffer_create(device, uint64_t(W) * Y * L * R * sizeof(float), VX_MEM_READ, &in_buffer));
     RT_CHECK(vx_buffer_address(in_buffer, &ka.in_addr));
   }
-  ka.R = R; ka.C = C; ka.T = T; ka.L = L; ka.width = W; ka.mode = mode; ka.swizzle = swizzle;
+  ka.R = R;
+  ka.C = C;
+  ka.T = T;
+  ka.L = L;
+  ka.width = W;
+  ka.mode = mode;
+  ka.swizzle = swizzle;
 
   const uint32_t swz = swizzle ? 3 : 0;
   RT_CHECK(vortex::dxa::program_2d(device, S2G_DESC_OUT, ka.out_addr, size0, Hb, W * sizeof(float), C, R, sizeof(float)));

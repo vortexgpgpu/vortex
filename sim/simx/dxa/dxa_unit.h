@@ -36,7 +36,7 @@ struct DxaReq {
   uint64_t smem_addr;
   uint32_t coords[5];
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
-  bool     is_s2g = false; // a tensor store: the tile is read from LMEM, written to GMEM
+  bool is_s2g = false; // a tensor store: the tile is read from LMEM, written to GMEM
 #endif
 };
 

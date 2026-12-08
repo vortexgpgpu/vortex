@@ -114,7 +114,7 @@ public:
     uint32_t tile_n_base;      // tiled scatter: N (dim0) index where the span starts
     uint32_t ctx;              // the worker's transfer context the line belongs to
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
-    uint32_t s2g_len;          // tensor store: bytes inside the tensor (0: none)
+    uint32_t s2g_len; // tensor store: bytes inside the tensor (0: none)
 #endif
   };
 
@@ -180,11 +180,14 @@ public:
 
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
     // tensor store: the worker reads the source rows and writes the lines
-    bool                    s2g = false;
-    uint32_t                s2g_acc_idx = 0;   // next line the line queue accepts
-    uint32_t                s2g_reads = 0;     // row reads in flight
-    struct Row { std::array<std::shared_ptr<mem_block_t>, DxaCore::LMEM_PORTS_PER_CORE> blk; uint32_t got = 0; };
-    std::deque<Row>         s2g_rows;          // rows returned, oldest first
+    bool s2g = false;
+    uint32_t s2g_acc_idx = 0; // next line the line queue accepts
+    uint32_t s2g_reads = 0;   // row reads in flight
+    struct Row {
+      std::array<std::shared_ptr<mem_block_t>, DxaCore::LMEM_PORTS_PER_CORE> blk;
+      uint32_t got = 0;
+    };
+    std::deque<Row> s2g_rows; // rows returned, oldest first
 #endif
   };
 
@@ -343,7 +346,7 @@ public:
     if (!queue_.empty()) {
       return true;
     }
-    for (const auto& w : workers_) {
+    for (const auto &w : workers_) {
       if (w.state != WState::IDLE || w.staged) {
         return true;
       }
@@ -364,13 +367,13 @@ private:
   // dropped after its last line. The last row read carries the completion:
   // the source may be overwritten once it is served
   // (cp.async.bulk.wait_group.read).
-  static uint64_t s2g_src(const LineWork& lw) {
+  static uint64_t s2g_src(const LineWork &lw) {
     return lw.smem_word_addr + lw.smem_byte_offset;
   }
-  static uint64_t s2g_row(const LineWork& lw) {
+  static uint64_t s2g_row(const LineWork &lw) {
     return s2g_src(lw) & ~uint64_t(DxaCore::LMEM_ROW_SIZE - 1);
   }
-  bool s2g_row_last(const Worker& w, uint32_t i) const {
+  bool s2g_row_last(const Worker &w, uint32_t i) const {
     return i + 1 == w.work_list.size() || s2g_row(w.work_list[i]) != s2g_row(w.work_list[i + 1]);
   }
 
@@ -378,16 +381,16 @@ private:
   void s2g_take_rows() {
     for (uint32_t c = 0; c < kCoresPerSocket; ++c) {
       for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
-        auto& ch = simobject_->lmem_rsp_in.at(c * DxaCore::LMEM_PORTS_PER_CORE + p);
+        auto &ch = simobject_->lmem_rsp_in.at(c * DxaCore::LMEM_PORTS_PER_CORE + p);
         if (ch.empty()) {
           continue;
         }
-        auto& w = workers_.at(ch.peek().tag);
+        auto &w = workers_.at(ch.peek().tag);
         assert(w.s2g && w.s2g_reads != 0);
         if (w.s2g_rows.empty() || w.s2g_rows.back().got == DxaCore::LMEM_PORTS_PER_CORE) {
           w.s2g_rows.emplace_back();
         }
-        auto& row = w.s2g_rows.back();
+        auto &row = w.s2g_rows.back();
         row.blk.at(p) = ch.peek().data;
         if (++row.got == DxaCore::LMEM_PORTS_PER_CORE) {
           --w.s2g_reads;
@@ -409,27 +412,26 @@ private:
     return true;
   }
 
-  void tick_s2g(Worker& w) {
-    auto& x = w.xfer[0];
+  void tick_s2g(Worker &w) {
+    auto &x = w.xfer[0];
     const uint32_t cid = x.req.core->id() % kCoresPerSocket;
 
     // write: the oldest line, once its row is back
-    if (w.ag_idx < w.s2g_acc_idx && !w.s2g_rows.empty()
-     && w.s2g_rows.front().got == DxaCore::LMEM_PORTS_PER_CORE) {
-      const LineWork& lw = w.work_list[w.ag_idx];
+    if (w.ag_idx < w.s2g_acc_idx && !w.s2g_rows.empty() && w.s2g_rows.front().got == DxaCore::LMEM_PORTS_PER_CORE) {
+      const LineWork &lw = w.work_list[w.ag_idx];
       bool sent = true;
       if (lw.s2g_len != 0) {
-        const auto& row = w.s2g_rows.front();
+        const auto &row = w.s2g_rows.front();
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
         const uint32_t swz = desc_swizzle(x.desc.meta);
 #endif
         MemReq wr;
-        wr.addr  = lw.gmem_cl_addr;
-        wr.op    = MemOp::ST;
-        wr.data  = make_mem_block();
-        wr.tag   = 0;
+        wr.addr = lw.gmem_cl_addr;
+        wr.op = MemOp::ST;
+        wr.data = make_mem_block();
+        wr.tag = 0;
         wr.hart_id = x.req.core->id();
-        wr.uuid  = x.req.uuid;
+        wr.uuid = x.req.uuid;
         for (uint32_t b = 0; b < lw.s2g_len; ++b) {
           uint64_t a = s2g_src(lw) + b;
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
@@ -471,8 +473,8 @@ private:
           for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
             MemReq rd;
             rd.addr = row + uint64_t(p) * VX_CFG_MEM_BLOCK_SIZE;
-            rd.op   = MemOp::LD;
-            rd.tag  = w.worker_id;
+            rd.op = MemOp::LD;
+            rd.tag = w.worker_id;
             rd.hart_id = x.req.core->id();
             rd.uuid = x.req.uuid;
             simobject_->lmem_req_out.at(cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(rd);
@@ -728,8 +730,8 @@ private:
       w.work_list.back().last = true;
       w.state = WState::RUNNING;
       DT(3, simobject_->name() << "[" << w.worker_id << "] store: core="
-         << req.core->id() << ", wid=" << req.wid << ", slot=" << req.desc_slot
-         << ", lines=" << w.work_list.size());
+                               << req.core->id() << ", wid=" << req.wid << ", slot=" << req.desc_slot
+                               << ", lines=" << w.work_list.size());
       return;
     }
 #endif

@@ -291,37 +291,39 @@ inline void vx_dxa_issue_5d_multicast_wg(uint32_t desc_slot,
 //  barrier and the issuing thread then fences with vx_dxa_fence_smem().
 // ════════════════════════════════════════════════════════════════════════
 
-#define __VX_DXA_STORE1(a0v) do {                                         \
-    register size_t __rs1 __asm__("x31") = (a0v);                         \
-    __asm__ volatile (".insn r %0, 1, %1, x0, %2, x0\n\t"                \
-        : : "i"(VX_DXA_EXT_OPCODE), "i"(VX_DXA_FUNCT7), "r"(__rs1)        \
-        : "memory");                                                      \
+#define __VX_DXA_STORE1(a0v)                                                    \
+  do {                                                                          \
+    register size_t __rs1 __asm__("x31") = (a0v);                               \
+    __asm__ volatile(".insn r %0, 1, %1, x0, %2, x0\n\t"                        \
+                     : : "i"(VX_DXA_EXT_OPCODE), "i"(VX_DXA_FUNCT7), "r"(__rs1) \
+                     : "memory");                                               \
   } while (0)
 
-#define __VX_DXA_STORE2(a0v, a1v) do {                                    \
-    register size_t __rs1 __asm__("x31") = (a0v);                         \
-    register size_t __rs2 __asm__("x30") = (a1v);                         \
-    __asm__ volatile (".insn r %0, 1, %1, x0, %2, %3\n\t"                \
-        : : "i"(VX_DXA_EXT_OPCODE), "i"(VX_DXA_FUNCT7), "r"(__rs1),       \
-            "r"(__rs2)                                                    \
-        : "memory");                                                      \
+#define __VX_DXA_STORE2(a0v, a1v)                                                \
+  do {                                                                           \
+    register size_t __rs1 __asm__("x31") = (a0v);                                \
+    register size_t __rs2 __asm__("x30") = (a1v);                                \
+    __asm__ volatile(".insn r %0, 1, %1, x0, %2, %3\n\t"                         \
+                     : : "i"(VX_DXA_EXT_OPCODE), "i"(VX_DXA_FUNCT7), "r"(__rs1), \
+                         "r"(__rs2)                                              \
+                     : "memory");                                                \
   } while (0)
 
 // Local memory retires requests in order: once a load issued after the
 // barrier returns, every store the barrier drained is in the banks. The
 // returned pointer (smem_addr itself) carries the load as a dependence, so a
 // tensor store issued with it waits for the load.
-inline void* vx_dxa_fence_smem(const void* smem_addr) {
+inline void *vx_dxa_fence_smem(const void *smem_addr) {
   size_t p;
-  __asm__ volatile ("lw %0, 0(%1)\n\t"
-                    "and %0, %0, x0\n\t"
-                    "add %0, %0, %1"
-      : "=&r"(p) : "r"(smem_addr) : "memory");
-  return (void*)p;
+  __asm__ volatile("lw %0, 0(%1)\n\t"
+                   "and %0, %0, x0\n\t"
+                   "add %0, %0, %1"
+                   : "=&r"(p) : "r"(smem_addr) : "memory");
+  return (void *)p;
 }
 
 inline void vx_dxa_store_1d_wg(uint32_t desc_slot, uint32_t barrier_id,
-                               const void* smem_addr, uint32_t coord0) {
+                               const void *smem_addr, uint32_t coord0) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
   const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                     (size_t)meta, (size_t)coord0, (size_t)0u);
@@ -329,7 +331,7 @@ inline void vx_dxa_store_1d_wg(uint32_t desc_slot, uint32_t barrier_id,
 }
 
 inline void vx_dxa_store_2d_wg(uint32_t desc_slot, uint32_t barrier_id,
-                               const void* smem_addr,
+                               const void *smem_addr,
                                uint32_t coord0, uint32_t coord1) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
   const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
@@ -338,7 +340,7 @@ inline void vx_dxa_store_2d_wg(uint32_t desc_slot, uint32_t barrier_id,
 }
 
 inline void vx_dxa_store_3d_wg(uint32_t desc_slot, uint32_t barrier_id,
-                               const void* smem_addr,
+                               const void *smem_addr,
                                uint32_t coord0, uint32_t coord1, uint32_t coord2) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
   const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
@@ -349,7 +351,7 @@ inline void vx_dxa_store_3d_wg(uint32_t desc_slot, uint32_t barrier_id,
 }
 
 inline void vx_dxa_store_4d_wg(uint32_t desc_slot, uint32_t barrier_id,
-                               const void* smem_addr,
+                               const void *smem_addr,
                                uint32_t coord0, uint32_t coord1,
                                uint32_t coord2, uint32_t coord3) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
@@ -361,7 +363,7 @@ inline void vx_dxa_store_4d_wg(uint32_t desc_slot, uint32_t barrier_id,
 }
 
 inline void vx_dxa_store_5d_wg(uint32_t desc_slot, uint32_t barrier_id,
-                               const void* smem_addr,
+                               const void *smem_addr,
                                uint32_t coord0, uint32_t coord1,
                                uint32_t coord2, uint32_t coord3, uint32_t coord4) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
@@ -565,12 +567,16 @@ template <uint32_t G>
 class dxa_store_groups {
 public:
   explicit dxa_store_groups(uint32_t first_bar)
-    : first_bar_(first_bar), open_(0), oldest_(0), pending_(0), stores_(0) {}
+      : first_bar_(first_bar)
+      , open_(0)
+      , oldest_(0)
+      , pending_(0)
+      , stores_(0) {}
 
-  void store_2d(uint32_t desc_slot, const void* smem_addr,
+  void store_2d(uint32_t desc_slot, const void *smem_addr,
                 uint32_t coord0, uint32_t coord1) {
     if (stores_ == 0) {
-      this->wait_read(G - 1);  // the group's barrier is free again
+      this->wait_read(G - 1); // the group's barrier is free again
     }
     vortex::barrier bar(first_bar_ + open_, 1);
     bar.expect_tx(1);
@@ -580,7 +586,7 @@ public:
 
   void commit() {
     if (stores_ == 0) {
-      return;  // an empty group completes at once
+      return; // an empty group completes at once
     }
     vortex::barrier bar(first_bar_ + open_, 1);
     phase_[open_] = bar.arrive();
