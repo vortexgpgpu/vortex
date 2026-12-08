@@ -27,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <queue>
+#include <set>
 #include <unordered_map>
 #include <util.h>
 #include <utility>
@@ -76,6 +77,9 @@ constexpr uint32_t kFetchQueueSize = VX_CFG_RASTER_MEM_QUEUE_SIZE;
 // buffer holds one more, so a returning record always has room.
 constexpr uint32_t kRecordBufSize = VX_CFG_RASTER_MEM_FIFO_DEPTH;
 constexpr uint32_t kMaxPendingPrims = kRecordBufSize - 1;
+// Arrival-order control (VX_DBG_RASTER_OOO): cycles the oldest pending
+// record is held while later ones pass it.
+constexpr uint32_t kOooHoldCycles = 64;
 // Integer-multiplier pipeline depth: the pid -> record address product, and
 // the edge functions evaluated at the bin origin.
 constexpr uint32_t kMulLatency = 3;
@@ -240,13 +244,20 @@ private:
 // A producer that hands over records already in order (the geometry front end)
 // calls push(value, cycle), which reserves and fills the next slot at once.
 // VX_DBG_RASTER_OOO=1 (environment) or -DVX_DBG_RASTER_OOO (build) restores
-// arrival-order delivery: the known-bad control, a plain FIFO in arrival order.
+// arrival-order delivery: the known-bad control. Records leave in arrival
+// order, except that the oldest pending one (the lowest sequence number not yet
+// delivered) is held kOooHoldCycles, from when it lands or reaches the front of
+// the arrival order as the oldest, while later arrivals pass it. Whether a hit overtakes a miss on its own depends on the DRAM row state
+// the miss meets, a few cycles either way; the hold makes the overtake
+// deterministic, so the control fails whatever that state is. The hold ends on
+// its own count, which waits on nothing; stress case: ctl-gfx-rastorder-ooo.
 template <typename T>
 class InOrderBuffer {
 public:
-  InOrderBuffer(uint32_t capacity, uint32_t latency, bool arrival_order)
+  InOrderBuffer(uint32_t capacity, uint32_t latency, bool arrival_order, uint32_t hold = 0)
       : slots_(capacity)
       , latency_(latency)
+      , hold_(hold)
       , arrival_order_(arrival_order) {}
 
   void begin_cycle() {}
@@ -257,24 +268,45 @@ public:
 
   // The next sequence number, in request order.
   uint32_t reserve() {
+    if (arrival_order_) {
+      pending_.insert(tail_);
+    }
     return tail_++;
   }
 
-  bool valid(uint64_t cycle) const {
+  bool valid(uint64_t cycle) {
     if (arrival_order_) {
-      return !arrival_.empty() && arrival_.front().ready_cycle <= cycle;
+      bool front_ready = !arrival_.empty() && arrival_.front().ready_cycle <= cycle;
+      if (!held_ && front_ready && arrival_.front().seq == *pending_.begin()) {
+        // The front became the oldest: hold it; nothing leaves this cycle.
+        held_ = std::move(arrival_.front());
+        held_->ready_cycle = cycle + hold_;
+        arrival_.pop_front();
+        held_out_ = false;
+        return false;
+      }
+      held_out_ = held_ && held_->ready_cycle <= cycle;
+      return held_out_ || front_ready;
     }
     const auto &e = slot(head_);
     return e.valid && e.seq == head_ && e.ready_cycle <= cycle;
   }
 
   const T &front() const {
-    return arrival_order_ ? arrival_.front().value : slot(head_).value;
+    if (arrival_order_) {
+      return held_out_ ? held_->value : arrival_.front().value;
+    }
+    return slot(head_).value;
   }
 
   void push(uint32_t seq, T value, uint64_t cycle) {
     if (arrival_order_) {
-      arrival_.push_back(Entry{true, seq, std::move(value), cycle + latency_});
+      if (!pending_.empty() && seq == *pending_.begin()) {
+        VX_ASSERT(!held_, "raster record buffer: seq " << seq << " held while seq " << held_->seq << " is");
+        held_ = Entry{true, seq, std::move(value), cycle + latency_ + hold_};
+      } else {
+        arrival_.push_back(Entry{true, seq, std::move(value), cycle + latency_});
+      }
       ++count_;
       return;
     }
@@ -298,7 +330,14 @@ public:
 
   void pop() {
     if (arrival_order_) {
-      arrival_.pop_front();
+      if (held_out_) {
+        pending_.erase(held_->seq);
+        held_.reset();
+        held_out_ = false;
+      } else {
+        pending_.erase(arrival_.front().seq);
+        arrival_.pop_front();
+      }
     } else {
       auto &e = slot(head_);
       e.valid = false;
@@ -317,6 +356,9 @@ public:
       e = Entry();
     }
     arrival_.clear();
+    pending_.clear();
+    held_.reset();
+    held_out_ = false;
     head_ = 0;
     tail_ = 0;
     count_ = 0;
@@ -333,8 +375,15 @@ private:
   const Entry &slot(uint32_t seq) const { return slots_.at(seq % slots_.size()); }
 
   std::vector<Entry> slots_;
-  std::deque<Entry> arrival_; // arrival-order control only
+  // Arrival-order control only: the records in arrival order, the sequence
+  // numbers reserved and not yet delivered, and the held oldest record, which
+  // valid() found ready this cycle when held_out_ is set.
+  std::deque<Entry> arrival_;
+  std::set<uint32_t> pending_;
+  std::optional<Entry> held_;
+  bool held_out_ = false;
   uint32_t latency_;
+  uint32_t hold_;
   bool arrival_order_;
   uint32_t head_ = 0; // next sequence number to leave
   uint32_t tail_ = 0; // next sequence number to reserve
@@ -378,7 +427,7 @@ public:
       , total_cores_(VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE)
       , fetch_queue_(kFetchQueueSize, 1)
       , fetch_rsp_buf_(2, 1)
-      , record_buf_(kRecordBufSize, 1, raster_arrival_order())
+      , record_buf_(kRecordBufSize, 1, raster_arrival_order(), kOooHoldCycles)
       , out_buf_(2, 1)
       , cycle_(0) {
     for (uint32_t s = 0; s < kNumSlices; ++s) {

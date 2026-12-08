@@ -315,17 +315,19 @@ tests:
 # one's miss (gfx-rastorder's draw, as an indexed restart strip).
 - {id: gfx-iaasm, via: make-run, drivers: [rtlsim], dir: tests/vulkan/iaasm, target: "run-{driver}",
    touches: [sw/common/gfx_frontend_abi.h, sw/gfx/, sim/simx/raster/, hw/rtl/raster/, tests/vulkan/iaasm]}
-# Negative control: with records delivered in arrival order (VX_DBG_RASTER_OOO)
-# iaasm fails on SimX in "record order": 1364 of 16384 px (bins 0-2: 576, 480,
-# 308), first (108,2). Its one-bin cases complete no record out of order on
-# either model. SimX only: gfx-rastorder below is
-# the RTL's guard of the same buffer.
+# Negative control: with records delivered in arrival order and the oldest
+# pending one held (VX_DBG_RASTER_OOO, see gfx-rastorder below) iaasm fails on
+# SimX in "record order". SimX only: gfx-rastorder below is the RTL's guard of
+# the same buffer.
 - {id: ctl-gfx-iaasm-ooo, via: make-run, drivers: [simx], dir: tests/vulkan/iaasm, target: "run-{driver}",
    configs: "-DVX_DBG_RASTER_OOO", expect_fail: true, xlen: [32],
    touches: [sim/simx/raster/, tests/vulkan/iaasm]}
 # Directed raster record order: in each bin after the first, a later primitive's
 # records hit in the rcache while an earlier one's miss. Passes in order on both
-# models; under VX_DBG_RASTER_OOO both fail with the same 788 px (bins 1 and 2).
+# models. VX_DBG_RASTER_OOO delivers records in arrival order and holds the
+# oldest pending one 64 cycles while later ones pass it, so the overtake does
+# not depend on the DRAM row state a miss meets: SimX fails 1140 px (bins 0, 1
+# and 4), RTL 1056 px (bins 0 and 1), first (16,2) on both.
 - {id: gfx-rastorder, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rastorder, target: "run-{driver}",
    touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/rastorder]}
 - {id: ctl-gfx-rastorder-ooo, via: make-run, drivers: [simx, rtlsim], dir: tests/vulkan/rastorder, target: "run-{driver}",

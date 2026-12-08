@@ -33,7 +33,8 @@
 // the pid request to the output handshake), so the sequence numbers in flight
 // never span more than QUEUE_SIZE slots and a returning record always finds its
 // slot free. -DVX_DBG_RASTER_OOO restores the arrival-order elastic FIFO: the
-// known-bad control.
+// known-bad control, in which the oldest pending record is held OOO_HOLD_CYCLES
+// while later arrivals pass it.
 
 module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
@@ -531,22 +532,102 @@ module VX_raster_mem import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 `endif
 
 `ifdef VX_DBG_RASTER_OOO
-    // Known-bad control: records leave in memory-completion order.
-    `UNUSED_VAR (rsp_seq)
+    // Known-bad control: records leave in memory-completion order, except that
+    // the oldest pending one (the lowest sequence number not yet delivered) is
+    // held OOO_HOLD_CYCLES, from when it lands or reaches the front of the FIFO
+    // as the oldest, while later arrivals pass it. Whether a hit overtakes a
+    // miss on its own depends on the DRAM row state the miss meets, a few
+    // cycles either way; the hold makes the overtake deterministic, so the
+    // control fails whatever that state is. The hold ends on its own count,
+    // which waits on nothing; stress case: ctl-gfx-rastorder-ooo.
+    localparam OOO_HOLD_CYCLES = 64;
+    localparam OOO_HOLD_BITS   = `CLOG2(OOO_HOLD_CYCLES + 1);
+
+    // ooo_head: the oldest sequence number not yet delivered. ooo_done marks
+    // the ones delivered past it; the head skips them as they complete.
+    reg [QUEUE_SIZE-1:0] ooo_done, ooo_done_n;
+    reg [SEQ_BITS-1:0]   ooo_head, ooo_head_n;
+
+    reg                       hold_valid;
+    reg [SEQ_BITS-1:0]        hold_seq;
+    reg [PRIM_DATA_WIDTH-1:0] hold_data;
+    reg [OOO_HOLD_BITS-1:0]   hold_cnt;
+
+    wire fifo_valid_out;
+    wire [SEQ_BITS-1:0] fifo_seq_out;
+    wire [PRIM_DATA_WIDTH-1:0] fifo_data_out;
+    wire fifo_ready_in;
+
+    // A record is held as it lands if it is the oldest, or taken from the FIFO
+    // front once it becomes the oldest there; nothing leaves in that cycle.
+    wire hold_rsp  = buf_in_valid && (rsp_seq == ooo_head);
+    wire hold_fifo = ~hold_valid && fifo_valid_out && (fifo_seq_out == ooo_head);
+    wire hold_in   = hold_rsp || hold_fifo;
+    wire hold_out  = hold_valid && (hold_cnt == '0);
+
     VX_elastic_buffer #(
-        .DATAW   (PRIM_DATA_WIDTH),
+        .DATAW   (SEQ_BITS + PRIM_DATA_WIDTH),
         .SIZE    (QUEUE_SIZE),
         .OUT_REG (1)
     ) buf_out (
         .clk        (clk),
         .reset      (reset),
-        .valid_in   (buf_in_valid),
-        .ready_in   (buf_in_ready),
-        .data_in    (buf_data_in),
-        .data_out   (buf_data_out),
-        .valid_out  (valid_out),
-        .ready_out  (ready_out)
+        .valid_in   (buf_in_valid && ~hold_rsp),
+        .ready_in   (fifo_ready_in),
+        .data_in    ({rsp_seq, buf_data_in}),
+        .data_out   ({fifo_seq_out, fifo_data_out}),
+        .valid_out  (fifo_valid_out),
+        .ready_out  (hold_fifo || (ready_out && ~hold_out))
     );
+
+    assign buf_in_ready = hold_rsp || fifo_ready_in;
+    assign valid_out    = hold_out || (fifo_valid_out && ~hold_fifo);
+    assign buf_data_out = hold_out ? hold_data : fifo_data_out;
+
+    wire out_fire = valid_out && ready_out;
+    wire [SEQ_BITS-1:0] out_seq = hold_out ? hold_seq : fifo_seq_out;
+
+    always @(*) begin
+        ooo_done_n = ooo_done;
+        ooo_head_n = ooo_head;
+        if (out_fire) begin
+            ooo_done_n[out_seq] = 1'b1;
+        end
+        for (integer i = 0; i < QUEUE_SIZE; ++i) begin
+            if (ooo_done_n[ooo_head_n]) begin
+                ooo_done_n[ooo_head_n] = 1'b0;
+                ooo_head_n = (ooo_head_n == SEQ_BITS'(QUEUE_SIZE-1)) ? '0 : (ooo_head_n + SEQ_BITS'(1));
+            end
+        end
+    end
+
+    always @(posedge clk) begin
+        if (reset) begin
+            ooo_done   <= '0;
+            ooo_head   <= '0;
+            hold_valid <= 1'b0;
+        end else begin
+            ooo_done <= ooo_done_n;
+            ooo_head <= ooo_head_n;
+            if (hold_in) begin
+                hold_valid <= 1'b1;
+            end else if (hold_out && ready_out) begin
+                hold_valid <= 1'b0;
+            end
+        end
+        if (hold_in) begin
+            hold_seq  <= hold_rsp ? rsp_seq : fifo_seq_out;
+            hold_data <= hold_rsp ? buf_data_in : fifo_data_out;
+            hold_cnt  <= OOO_HOLD_BITS'(OOO_HOLD_CYCLES);
+        end else if (hold_valid && hold_cnt != '0) begin
+            hold_cnt <= hold_cnt - OOO_HOLD_BITS'(1);
+        end
+    end
+
+    // The held record is the oldest pending one, so no other record can reach
+    // the head while it is held.
+    `RUNTIME_ASSERT(~(hold_rsp && hold_valid),
+        ("%t: *** %s: record of seq %0d reached the head while seq %0d is held", $time, INSTANCE_ID, rsp_seq, hold_seq))
 `else
     // Output reorder buffer: a record is written into slot seq as it returns;
     // the output is the slot at the head once that record has landed (one cycle
