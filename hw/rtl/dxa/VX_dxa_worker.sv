@@ -84,6 +84,10 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [GMEM_OFF_BITS:0]      ag_valid_length;
     wire                        ag_oob;
     wire                        ag_last;
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    wire                        ag_line_end;
+    wire                        ag_row_cl_last;
+`endif
     wire [31:0]                 ag_cfill;
     wire                        ag_dest_kmajor;
     wire [15:0]                 ag_per_lane_stride_bytes;
@@ -191,6 +195,10 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .out_valid_length     (ag_valid_length),
         .out_oob              (ag_oob),
         .out_last             (ag_last),
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        .out_line_end         (ag_line_end),
+        .out_row_cl_last      (ag_row_cl_last),
+    `endif
         .out_cfill            (ag_cfill),
         .out_dest_kmajor      (ag_dest_kmajor),
         .out_per_lane_stride_bytes (ag_per_lane_stride_bytes),
@@ -264,6 +272,8 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .ag_valid_length (ag_valid_length),
         .ag_oob          (ag_oob),
         .ag_last         (ag_last),
+        .ag_line_end     (ag_line_end),
+        .ag_row_cl_last  (ag_row_cl_last),
         .lmem_req_valid  (st_lmem_req_valid),
         .lmem_req_ready  (st_lmem_req_ready),
         .lmem_req_addr   (st_lmem_req_addr),

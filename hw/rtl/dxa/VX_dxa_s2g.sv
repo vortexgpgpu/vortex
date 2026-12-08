@@ -27,8 +27,9 @@
 //            worker's GMEM port; its row is dropped after the row's last line.
 //            A line outside the tensor writes nothing.
 //
-// Columns past the tensor's dim 0 are clipped: pos_r counts a tile row's
-// bytes up to the line, col_limit the row's bytes inside the tensor.
+// Columns past the tensor's dim 0 are clipped: room_r counts the tile row's
+// bytes still inside the tensor (col_limit at the row's start), so a line
+// keeps at most room_r bytes.
 
 `include "VX_define.vh"
 
@@ -60,6 +61,8 @@ module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     input  wire [OFF_BITS:0]            ag_valid_length,
     input  wire                         ag_oob,
     input  wire                         ag_last,
+    input  wire                         ag_line_end,
+    input  wire                         ag_row_cl_last,
 
     // LMEM row reads
     output wire                         lmem_req_valid,
@@ -104,16 +107,34 @@ module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     } s2g_line_t;
 
     // ── accept ──────────────────────────────────────────────────────────
-    reg  [31:0] pos_r;
+    reg  [31:0] room_r;                 // the tile row's bytes left inside the tensor
     reg  [`CLOG2(ROWS+1)-1:0] rows_r;   // rows read or held
 
-    wire [ROW_OFF-1:0] ag_end = ag_smem_byte_addr[ROW_OFF-1:0] + ROW_OFF'(ag_valid_length);
-    wire ag_row_last = (ag_end == '0) || ag_last;
+    // A row's last line ends at the row's end: the line reaches its own end
+    // and is the row's last line slot. The source agrees with the destination
+    // modulo the line, so this is (smem_byte_addr + valid_length) % ROW_BYTES
+    // == 0 without the add on the LMEM read request.
+    wire ag_row_end;
+    if (PART_BITS != 0) begin : g_row_end
+        assign ag_row_end = ag_line_end && (&ag_smem_byte_addr[OFF_BITS +: PART_BITS]);
+    end else begin : g_row_end_line
+        assign ag_row_end = ag_line_end;
+    end
+    wire ag_row_last = ag_row_end || ag_last;
 
-    wire [31:0] pos_end = pos_r + 32'(ag_valid_length);
-    wire [31:0] col_room = (pos_r < col_limit_bytes) ? (col_limit_bytes - pos_r) : 32'd0;
+    // room_r - valid_length, valid_length at most one line: the low part
+    // subtracts, the high part only takes the borrow (its decrement starts
+    // at the register); room_r < valid_length when the high part is zero
+    // and the low part borrows
+    localparam LO_BITS = OFF_BITS + 1;
+    wire [LO_BITS:0]    room_lo_diff = {1'b0, room_r[LO_BITS-1:0]} - {1'b0, ag_valid_length};
+    wire                room_borrow  = room_lo_diff[LO_BITS];
+    wire [31-LO_BITS:0] room_hi      = room_r[31:LO_BITS];
+    wire [31-LO_BITS:0] room_hi_dec  = room_hi - (32-LO_BITS)'(1);
+    wire room_short = ~(|room_hi) && room_borrow;
+    wire [31:0] room_less = {(room_borrow ? room_hi_dec : room_hi), room_lo_diff[LO_BITS-1:0]};
     wire [OFF_BITS:0] ag_len = ag_oob ? '0
-                             : ((col_room < 32'(ag_valid_length)) ? (OFF_BITS+1)'(col_room) : ag_valid_length);
+                             : (room_short ? room_r[OFF_BITS:0] : ag_valid_length);
 
     wire lq_full, lq_empty;
     wire rd_credit = (rows_r != ROWS);
@@ -211,19 +232,43 @@ module VX_dxa_s2g import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ── state ───────────────────────────────────────────────────────────
     always @(posedge clk) begin
         if (reset) begin
-            pos_r  <= '0;
+            room_r <= '0;
             rows_r <= '0;
         end else begin
-            if (start) begin
-                pos_r <= '0;
+            // a tile row starts with col_limit bytes inside the tensor
+            if (start || (ag_fire && ag_row_cl_last)) begin
+                room_r <= col_limit_bytes;
             end else if (ag_fire) begin
-                pos_r <= (pos_end >= row_len_bytes) ? 32'd0 : pos_end;
+                room_r <= room_short ? 32'd0 : room_less;
             end
             rows_r <= rows_r + `CLOG2(ROWS+1)'(rd_fire) - `CLOG2(ROWS+1)'(row_pop);
         end
     end
 
     `RUNTIME_ASSERT(~lmem_rsp_valid || (rows_r != 0), ("%t: *** DXA tensor store: an unrequested row", $time))
+`ifdef SIMULATION
+    // the tile row's bytes up to the line: its last line reaches row_len
+    reg  [31:0] pos_r;
+    wire [31:0] pos_end = pos_r + 32'(ag_valid_length);
+    always @(posedge clk) begin
+        if (reset || start) begin
+            pos_r <= '0;
+        end else if (ag_fire) begin
+            pos_r <= ag_row_cl_last ? 32'd0 : pos_end;
+        end
+    end
+    `RUNTIME_ASSERT(~ag_valid || (ag_row_cl_last == (pos_end >= row_len_bytes)),
+        ("%t: *** DXA tensor store: a tile row's last line differs from its byte count", $time))
+    `RUNTIME_ASSERT(~ag_valid || (room_r == ((pos_r < col_limit_bytes) ? (col_limit_bytes - pos_r) : 32'd0)),
+        ("%t: *** DXA tensor store: the row's room differs from its byte count", $time))
+`else
+    `UNUSED_VAR (row_len_bytes)
+`endif
+`ifdef SIMULATION
+    wire [ROW_OFF-1:0] ag_end = ag_smem_byte_addr[ROW_OFF-1:0] + ROW_OFF'(ag_valid_length);
+    `RUNTIME_ASSERT(~ag_valid || (ag_row_end == (ag_end == '0)),
+        ("%t: *** DXA tensor store: a line's row end differs from its byte span", $time))
+`endif
     `RUNTIME_ASSERT(~(ag_fire && ~ag_oob) || (ag_byte_offset[OFF_BITS-1:0] == ag_smem_byte_addr[OFF_BITS-1:0]),
         ("%t: *** DXA tensor store: source and destination differ modulo the cache line", $time))
 

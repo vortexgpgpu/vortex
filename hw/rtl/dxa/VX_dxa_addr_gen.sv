@@ -51,6 +51,12 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [CL_OFF_BITS:0]        out_valid_length,
     output wire                        out_oob,
     output wire                        out_last,
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    // the line reaches its end (valid_end == GMEM_LINE_SIZE)
+    output wire                        out_line_end,
+    // the line is its tile row's last
+    output wire                        out_row_cl_last,
+`endif
 
     // Pass-through params for downstream (stable during transfer).
     output wire [31:0]                 out_cfill,
@@ -176,6 +182,10 @@ module VX_dxa_addr_gen import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign out_valid_length   = cur_valid_length;
     assign out_oob            = is_oob;
     assign out_last           = is_last_line && is_last_outer;
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    assign out_line_end       = valid_end[VLEN_W-1];
+    assign out_row_cl_last    = is_last_line;
+`endif
 
     // ---- Advance logic ----
     wire advance = out_valid && out_ready;
