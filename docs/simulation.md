@@ -96,6 +96,7 @@ it like the native V80 driver does (AXI4-Lite registers, QDMA for memory).
 |---|---|---|
 | `avedsim` (default) | the same kernel in Verilator, in-process | the run itself: the Foldsim compiler, then a Verilator build of the kernel, for the app's `CONFIGS` |
 | `hw` | the image on the V80 | `make -C hw/syn/foldsim` |
+| `cpu` | Vortex compiled by Foldsim's CPU backend, in-process: each class compiled once, every instance its own state | the run itself: the Foldsim front end, then `foldsim_cpu.py`, for the app's `CONFIGS` (`make -C hw/syn/foldsim TARGET=cpu cpu`) |
 
 ```bash
 # the classes to thread, and the units to give plain-port boundaries first
@@ -111,6 +112,32 @@ make -C hw/syn/foldsim CONFIGS="$CONFIGS"
 FPGA_BIN_DIR=$PWD/hw/syn/foldsim/build32_foldsim_hw/bin \
   CONFIGS="$CONFIGS" ./ci/blackbox.sh --driver=foldsim --target=hw --app=sgemm
 ```
+
+`--target=cpu` folds by the classes of
+`hw/syn/foldsim/manifests/vortex_cpu.toml` (the stage-sliced core with the TCU
+and the TFU, as the `h100` profile builds it; `FOLDSIM_MANIFEST` names another,
+and a configuration without one of its units stops at the lift, which names
+the unit) and needs no image. `h100` is an XLEN 64 profile, so this runs from a
+`--xlen=64` build tree:
+
+```bash
+./ci/blackbox.sh --driver=foldsim --target=cpu --profile=h100 --cores=1 --app=sgemm_tcu
+```
+
+It needs only the Foldsim installation: `foldsim_cpu.py`, `shell/cpu`, and
+the `circt-opt`, `arcilator`, `opt` and `llc` of the CIRCT Foldsim is built on
+(`libexec/foldsim_cpu`; `FOLDSIM_CPU_CIRCT_BIN` names others). It writes no
+waveform (`--vcd` and `--saif` are refused). It simulates the synthesizable
+RTL without vendor cores (`SYNTHESIS`, no `VIVADO`): the portable
+floating-point cores, so the toml's `FPU_TYPE=DSP`, `TCU_USE_DSP=1` and their
+latencies, not rtlsim's DPI cores. To compare with rtlsim, give rtlsim the same
+configuration, and the AXI id width the flow derives (4 + log2 of the memory
+banks: 9 for `h100`), with `AXI_BUS=1 AXI_MEM_MODEL=bank`:
+`CONFIGS="-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FPU_USE_DSP=1 -DVX_CFG_TCU_USE_DSP=1 -DVX_CFG_RTU_USE_DSP=1 -DPLATFORM_MEMORY_ID_WIDTH=9"`.
+Retired instructions match; cycles do not yet, and they move with
+`FOLDSIM_CPU_MMIO_CYCLES`, the target cycles each register access runs (16),
+which the in-process target's cycles do not: the cause is open. `FOLDSIM_CPU_STATS=1`
+prints the simulator's speed at exit.
 
 The flow needs CIRCT (`circt-verilog`, `circt-opt`, `firtool`) and Foldsim
 (the `foldsim` driver and `foldsim-opt`) from the toolchain

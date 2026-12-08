@@ -1,0 +1,65 @@
+# Vortex for Foldsim-CPU (hw/syn/foldsim TARGET=cpu): its classes, each one
+# compiled copy whatever its count of instances, and the units lifted first so
+# they can be. Module-level classes only: on a CPU every instance costs an
+# evaluation and its links, so a small class gains nothing. The configuration
+# is the build's (CONFIGS, the profile): this manifest sets none. The units
+# are those of the stage-sliced core (FETCH_WIDTH > 1 without backend slices:
+# VX_issue's slices and VX_execute's blocks), as the h100 profile builds it.
+[design]
+format = 1
+name = "vortex-cpu"
+top = "foldsim_target"
+
+[rtl]
+srcs = "${FOLDSIM_WORK_DIR}/lift/srcs.f"
+max_unroll_trip_count = 8192
+max_generate_steps = 4194304
+
+[classes]
+nest = true
+modules = [
+  "VX_socket__lift",
+  "VX_core__lift",
+  "VX_frontend_slice__lift",
+  "VX_issue_slice__lift",
+  "VX_alu_block__lift",
+  "VX_fpu_block__lift",
+  "VX_lsu_block__lift",
+  "VX_sfu_block__lift",
+  "VX_tcu_block__lift",
+  "VX_fdiv_unit",
+  "VX_fsqrt_unit",
+  "VX_fcvt_unit",
+  "VX_fncp_unit",
+  "VX_tfu_pe",
+  "VX_tcu_fedp_tfr",
+  "VX_cache_bank__lift_l2cache",
+  "VX_cache_bank__lift_icache",
+  "VX_cache_bank__lift_dcache",
+  "VX_lmem_unit",
+  "VX_opc_unit",
+]
+
+[env]
+sinks = [
+  "busy",
+  "dcr_rsp_valid",
+  "dcr_rsp_data",
+]
+
+[options]
+static = true
+
+[lift]
+units = [
+  "VX_socket:drop=INSTANCE_ID",
+  "VX_core:drop=INSTANCE_ID",
+  "VX_frontend_slice:drop=INSTANCE_ID,SLICE_STR",
+  "VX_issue_slice:drop=INSTANCE_ID",
+  "VX_alu_block:drop=INSTANCE_ID,BLOCK_STR",
+  "VX_fpu_block:drop=INSTANCE_ID",
+  "VX_lsu_block:drop=INSTANCE_ID",
+  "VX_sfu_block:drop=INSTANCE_ID",
+  "VX_tcu_block:drop=INSTANCE_ID,BLOCK_STR",
+  "VX_cache_bank:drop=INSTANCE_ID,BANK_ID;sets",
+]
