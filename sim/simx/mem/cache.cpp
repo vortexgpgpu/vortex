@@ -2909,10 +2909,11 @@ protected:
       }
       return;
     }
-    // Over more than four ports the RTL registers the hold: the other ports
-    // close a cycle after a token shows (a token itself never passes).
+    // With the request stage (over more than four ports) the RTL registers
+    // the hold: the other ports close a cycle after a token shows (a token
+    // itself never passes), and the flush drain waits for the stage.
     const bool token_now = this->any_token();
-    const bool hold = (n > 4) ? hold_r_ : token_now;
+    const bool hold = this->has_stage() ? hold_r_ : token_now;
     hold_r_ = token_now;
     this->update_realign();
     // merged ports riding each leader's bank access, by offset in its group
