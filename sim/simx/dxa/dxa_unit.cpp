@@ -83,6 +83,9 @@ instr_trace_t* DxaUnit::process(instr_trace_t* trace) {
   req.cta_mask  = cta_mask;
   req.smem_addr = smem_addr;
   for (int i = 0; i < 5; ++i) req.coords[i] = coords[i];
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+  req.is_s2g = std::get<IntrDxaArgs>(trace->instr_ptr->get_args()).s2g;
+#endif
 
   // Barrier pre-registration is the kernel's responsibility via
   // vx_barrier_expect_tx(). The DXA pipeline only emits release events on

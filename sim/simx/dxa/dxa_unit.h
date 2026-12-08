@@ -35,6 +35,9 @@ struct DxaReq {
   uint32_t cta_mask;      // multicast warp mask (>1 bit ⇒ multicast)
   uint64_t smem_addr;
   uint32_t coords[5];
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+  bool     is_s2g = false; // a tensor store: the tile is read from LMEM, written to GMEM
+#endif
 };
 
 // DXA sub-unit of the SFU. Plain (non-SimObject) class owned by SfuUnit;

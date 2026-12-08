@@ -60,6 +60,13 @@ constexpr uint32_t kSmemWrLatency = 2;
 constexpr uint32_t kXferCtxs = VX_CFG_DXA_CONTEXTS;
 static_assert(kXferCtxs == 1 || kXferCtxs == 2, "DXA_CONTEXTS is 1 or 2");
 
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+// Tensor store: LMEM rows a worker holds read or in flight, and lines it
+// holds accepted from the address generator and not yet written.
+constexpr uint32_t kS2gRows = 2;
+constexpr uint32_t kS2gLines = 4;
+#endif
+
 } // namespace
 
 #if VX_CFG_DXA_ROW_MERGE
@@ -106,6 +113,9 @@ public:
     uint32_t tile_k_row;       // tiled scatter: K-row (dim1 index) for this span
     uint32_t tile_n_base;      // tiled scatter: N (dim0) index where the span starts
     uint32_t ctx;              // the worker's transfer context the line belongs to
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    uint32_t s2g_len;          // tensor store: bytes inside the tensor (0: none)
+#endif
   };
 
   // ── Inflight slot for a GMEM read ──────────────────────────────────
@@ -167,6 +177,15 @@ public:
 
     // row merge: the slot of the line in the row-half hold
     uint32_t                hold_slot = UINT32_MAX;
+
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    // tensor store: the worker reads the source rows and writes the lines
+    bool                    s2g = false;
+    uint32_t                s2g_acc_idx = 0;   // next line the line queue accepts
+    uint32_t                s2g_reads = 0;     // row reads in flight
+    struct Row { std::array<std::shared_ptr<mem_block_t>, DxaCore::LMEM_PORTS_PER_CORE> blk; uint32_t got = 0; };
+    std::deque<Row>         s2g_rows;          // rows returned, oldest first
+#endif
   };
 
   // ── Constructor ──────────────────────────────────────────────────────
@@ -197,6 +216,12 @@ public:
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
       w.hold_slot = UINT32_MAX;
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+      w.s2g = false;
+      w.s2g_acc_idx = 0;
+      w.s2g_reads = 0;
+      w.s2g_rows.clear();
+#endif
     }
   }
 
@@ -259,8 +284,17 @@ public:
     // for a capture in the same cycle. gmem_arb_ already routes responses
     // back to RspOut[worker_id] (its input index) and restores the user's tag
     // (the per-worker slot id).
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    this->s2g_take_rows();
+#endif
     for (uint32_t worker_id = 0; worker_id < workers_.size(); ++worker_id) {
       auto& w = workers_[worker_id];
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+      if (w.s2g) {
+        this->tick_s2g(w);
+        continue;
+      }
+#endif
       if (w.state == WState::RUNNING) {
         tick_worker_smem_wr(w);
       }
@@ -302,7 +336,162 @@ public:
 
   const DxaCore::PerfStats& perf_stats() const { return perf_stats_; }
 
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+  // A copy queued, being set up or running: a tensor store's lines may
+  // still be owed to memory.
+  bool busy() const {
+    if (!queue_.empty()) {
+      return true;
+    }
+    for (const auto& w : workers_) {
+      if (w.state != WState::IDLE || w.staged) {
+        return true;
+      }
+    }
+    return false;
+  }
+#endif
+
 private:
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+  // ── Tensor store (shared -> global) ─────────────────────────────────
+  // The address generator's lines walk the source tile in row-major order.
+  // Source and destination agree modulo the cache line, so a line's source
+  // bytes lie in one LMEM row. The worker queues up to kS2gLines lines and
+  // reads each row once, when the row's last line is queued, holding at most
+  // kS2gRows rows read or in flight. Each cycle the oldest line takes its
+  // bytes from the head row and leaves as one masked GMEM write; the row is
+  // dropped after its last line. The last row read carries the completion:
+  // the source may be overwritten once it is served
+  // (cp.async.bulk.wait_group.read).
+  static uint64_t s2g_src(const LineWork& lw) {
+    return lw.smem_word_addr + lw.smem_byte_offset;
+  }
+  static uint64_t s2g_row(const LineWork& lw) {
+    return s2g_src(lw) & ~uint64_t(DxaCore::LMEM_ROW_SIZE - 1);
+  }
+  bool s2g_row_last(const Worker& w, uint32_t i) const {
+    return i + 1 == w.work_list.size() || s2g_row(w.work_list[i]) != s2g_row(w.work_list[i + 1]);
+  }
+
+  // Row read responses, routed to their worker by tag.
+  void s2g_take_rows() {
+    for (uint32_t c = 0; c < kCoresPerSocket; ++c) {
+      for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+        auto& ch = simobject_->lmem_rsp_in.at(c * DxaCore::LMEM_PORTS_PER_CORE + p);
+        if (ch.empty()) {
+          continue;
+        }
+        auto& w = workers_.at(ch.peek().tag);
+        assert(w.s2g && w.s2g_reads != 0);
+        if (w.s2g_rows.empty() || w.s2g_rows.back().got == DxaCore::LMEM_PORTS_PER_CORE) {
+          w.s2g_rows.emplace_back();
+        }
+        auto& row = w.s2g_rows.back();
+        row.blk.at(p) = ch.peek().data;
+        if (++row.got == DxaCore::LMEM_PORTS_PER_CORE) {
+          --w.s2g_reads;
+        }
+        ch.pop();
+      }
+    }
+  }
+
+  // A row read goes out on every port of the row, behind no earlier beat:
+  // a port's queue never holds a read and a write of different beats at
+  // its head together.
+  bool s2g_ports_empty(uint32_t cid) const {
+    for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+      if (simobject_->lmem_req_out.at(cid * DxaCore::LMEM_PORTS_PER_CORE + p).size() != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void tick_s2g(Worker& w) {
+    auto& x = w.xfer[0];
+    const uint32_t cid = x.req.core->id() % kCoresPerSocket;
+
+    // write: the oldest line, once its row is back
+    if (w.ag_idx < w.s2g_acc_idx && !w.s2g_rows.empty()
+     && w.s2g_rows.front().got == DxaCore::LMEM_PORTS_PER_CORE) {
+      const LineWork& lw = w.work_list[w.ag_idx];
+      bool sent = true;
+      if (lw.s2g_len != 0) {
+        const auto& row = w.s2g_rows.front();
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+        const uint32_t swz = desc_swizzle(x.desc.meta);
+#endif
+        MemReq wr;
+        wr.addr  = lw.gmem_cl_addr;
+        wr.op    = MemOp::ST;
+        wr.data  = make_mem_block();
+        wr.tag   = 0;
+        wr.hart_id = x.req.core->id();
+        wr.uuid  = x.req.uuid;
+        for (uint32_t b = 0; b < lw.s2g_len; ++b) {
+          uint64_t a = s2g_src(lw) + b;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+          if (swz != 0) {
+            a = vortex::tensor::smem_swizzle(a, swz);
+          }
+#endif
+          const uint32_t ra = uint32_t(a & (DxaCore::LMEM_ROW_SIZE - 1));
+          const uint32_t off = lw.cl_byte_offset + b;
+          (*wr.data)[off] = (*row.blk.at(ra / VX_CFG_MEM_BLOCK_SIZE))[ra % VX_CFG_MEM_BLOCK_SIZE];
+          wr.byteen |= uint64_t(1) << off;
+        }
+        sent = simobject_->worker_req_out.at(w.worker_id).try_send(wr);
+        if (sent) {
+          ++x.writes_emitted;
+        }
+      }
+      if (sent) {
+        if (this->s2g_row_last(w, w.ag_idx)) {
+          w.s2g_rows.pop_front();
+        }
+        if (++w.ag_idx == w.work_list.size()) {
+          w.s2g = false;
+          this->finish_xfer(w, 0);
+          return;
+        }
+      }
+    }
+
+    // accept: the address generator's next line into the line queue; a
+    // row's last line sends the row's read, with a row buffer free for it
+    if (w.s2g_acc_idx < w.work_list.size() && w.s2g_acc_idx - w.ag_idx < kS2gLines) {
+      const uint32_t i = w.s2g_acc_idx;
+      bool take = true;
+      if (this->s2g_row_last(w, i)) {
+        take = (w.s2g_reads + w.s2g_rows.size() < kS2gRows) && this->s2g_ports_empty(cid);
+        if (take) {
+          const uint64_t row = s2g_row(w.work_list[i]);
+          for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+            MemReq rd;
+            rd.addr = row + uint64_t(p) * VX_CFG_MEM_BLOCK_SIZE;
+            rd.op   = MemOp::LD;
+            rd.tag  = w.worker_id;
+            rd.hart_id = x.req.core->id();
+            rd.uuid = x.req.uuid;
+            simobject_->lmem_req_out.at(cid * DxaCore::LMEM_PORTS_PER_CORE + p).send(rd);
+          }
+          // the transfer's last row read completes it
+          if (i + 1 == w.work_list.size()) {
+            simobject_->bar_release_out.at(cid).send(x.req.bar_id, DxaCore::LMEM_WRITE_DELAY);
+          }
+          ++w.s2g_reads;
+          ++perf_stats_.lmem_writes;
+        }
+      }
+      if (take) {
+        ++w.s2g_acc_idx;
+      }
+    }
+  }
+#endif
+
   // ── Descriptor helpers ───────────────────────────────────────────────
   static uint32_t desc_rank(uint32_t meta) {
     uint32_t r = (meta >> DXA_DESC_META_DIM_LSB)
@@ -413,6 +602,11 @@ private:
     if (w.state == WState::IDLE) {
       return true;
     }
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    if (w.s2g || w.staged_req.is_s2g) {
+      return false;
+    }
+#endif
     if (kXferCtxs == 1 || w.ag_idx < w.work_list.size()) {
       return false;
     }
@@ -522,6 +716,23 @@ private:
 
     enumerate_work_list(w);
     assert(!w.work_list.empty());
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    if (req.is_s2g) {
+      VX_ASSERT(desc_layout(x.desc.meta) == DestLayout::RowMajor && !x.is_multicast,
+                "a DXA tensor store reads a row-major tile of the issuing CTA");
+      w.s2g = true;
+      w.s2g_acc_idx = 0;
+      w.s2g_reads = 0;
+      w.s2g_rows.clear();
+      x.plain = false;
+      w.work_list.back().last = true;
+      w.state = WState::RUNNING;
+      DT(3, simobject_->name() << "[" << w.worker_id << "] store: core="
+         << req.core->id() << ", wid=" << req.wid << ", slot=" << req.desc_slot
+         << ", lines=" << w.work_list.size());
+      return;
+    }
+#endif
 
     // Mark the *last* work item — its multicast replay's last write carries
     // notify_done.
@@ -678,6 +889,15 @@ private:
         lw.tile_k_row       = outer[0];   // tiled scatter: K-row (dim1)
         lw.tile_n_base      = e0;          // tiled scatter: N (dim0) span start
         lw.ctx              = w.agu_ctx;
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        // a store writes only the elements inside the tensor
+        lw.s2g_len = 0;
+        if (req.is_s2g && row_in_bounds && req.coords[0] + e0 < desc.sizes[0]) {
+          lw.s2g_len = std::min(num_elems, desc.sizes[0] - (req.coords[0] + e0)) * elem_bytes;
+          VX_ASSERT(((saddr_e ^ gaddr_e) & (kGmemLineSize - 1)) == 0,
+                    "a DXA tensor store needs source and destination congruent modulo the cache line");
+        }
+#endif
 
         // Dedup consecutive same-CL (non-OOB only).
         if (!elem_oob && cl_addr == global_prev_cl) {
@@ -1337,6 +1557,9 @@ DxaCore::DxaCore(const SimContext& ctx, const char* name, Socket* socket)
   , worker_req_out(this, VX_CFG_NUM_DXA_CORES)
   , worker_rsp_in(this, VX_CFG_NUM_DXA_CORES, 2)
   , lmem_req_out(this, kCoresPerSocket * LMEM_PORTS_PER_CORE)
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+  , lmem_rsp_in(this, kCoresPerSocket * LMEM_PORTS_PER_CORE, 2)
+#endif
   , bar_release_out(kCoresPerSocket, this)
 {
   __unused(socket);
@@ -1375,6 +1598,9 @@ DxaCore::~DxaCore() {
 
 void DxaCore::on_reset() { impl_->reset(); }
 void DxaCore::on_tick()  { impl_->tick(); }
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+bool DxaCore::busy() const { return impl_->busy(); }
+#endif
 
 int DxaCore::dcr_write(uint32_t addr, uint32_t value) {
   return impl_->dcr_write(addr, value);

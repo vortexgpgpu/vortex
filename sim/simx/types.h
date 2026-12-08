@@ -753,7 +753,11 @@ enum class DxaType {
   ISSUE
 };
 
-struct IntrDxaArgs {};
+struct IntrDxaArgs {
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+  bool s2g = false;  // funct3 1: a tensor store, shared to global
+#endif
+};
 
 inline std::ostream &operator<<(std::ostream &os, const DxaType& type) {
   switch (type) {
