@@ -322,10 +322,17 @@ holder that never issues its `SC` would otherwise own the station forever.
 Each refused `LR` spends one **hold credit**; when the credit reaches zero the
 next foreign `LR` takes the station.
 
-| deployment | stations | `HOLD_CREDIT_BITS` | budget | sized for |
-|---|---|---|---|---|
-| cache LLC bank | `VX_CFG_AMO_RS_SIZE` | 6 | 63 refusals | an `LR`→`SC` spanning an L1-miss round trip |
-| local-memory bank | `min(VX_CFG_AMO_RS_SIZE, 4)` | 3 | 7 refusals | a round trip of a few cycles |
+The budget is counted in harts, not cycles. Between a holder's `LR` and its
+`SC`, every other hart that can reach the bank can be refused, and a refused
+hart can retry once more, so each deployment covers at least two refusals per
+such hart. A fixed budget lapses the holder before its `SC` lands once enough
+harts contend, and the retry loop livelocks. `isa:lrsc-simd32` (256 harts of
+one core on one word) is the stress case.
+
+| deployment | stations | `HOLD_CREDIT_BITS` | budget |
+|---|---|---|---|
+| cache LLC bank | `VX_CFG_AMO_RS_SIZE` | `max(6, HART_ID_BITS + 1)` | two per hart of the device, never below 63 |
+| local-memory bank | `min(VX_CFG_AMO_RS_SIZE, 4)` | `clog2(NUM_WARPS × NUM_THREADS) + 1` | two per hart of the core |
 
 ### 5.4 Why this is legal
 

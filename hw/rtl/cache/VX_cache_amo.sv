@@ -579,11 +579,22 @@ module VX_cache_amo import VX_gpu_pkg::*; #(
         // comes straight from S1 (no ALU).
         wire [63:0] new_word;
         wire [63:0] ret_word_unused;
+        // A credit is spent per refused LR: between a holder's LR and its SC
+        // every other hart that reaches this bank can be refused, and a
+        // refused hart can retry once more. The budget covers at least two
+        // refusals per hart of the device (HART_ID_BITS counts every core of
+        // every cluster), and never drops below the 63 that small configs
+        // already rely on; a fixed one lapses the holder before its SC lands
+        // once enough harts contend, and the retry loop livelocks. A refused
+        // LR does not wait: it returns and its SC fails, so the holder's SC
+        // never queues behind the harts it refuses. Stress case:
+        // isa:lrsc-simd32 (256 harts on one word).
         VX_amo_unit #(
-            .NUM_RES_ENTRIES (NUM_RES_ENTRIES),
-            .LINE_ADDR_BITS  (LINE_ADDR_BITS),
-            .DATA_WIDTH      (AMO_OLD_BITS),  // 32-bit word cache -> 32-bit RMW datapath
-            .ARITH_WIDTH     (AMO_ARITH_BITS)
+            .NUM_RES_ENTRIES  (NUM_RES_ENTRIES),
+            .HOLD_CREDIT_BITS (`MAX(6, HART_ID_BITS + 1)),
+            .LINE_ADDR_BITS   (LINE_ADDR_BITS),
+            .DATA_WIDTH       (AMO_OLD_BITS),  // 32-bit word cache -> 32-bit RMW datapath
+            .ARITH_WIDTH      (AMO_ARITH_BITS)
         ) amo_unit (
             .clk           (clk),
             .reset         (reset),

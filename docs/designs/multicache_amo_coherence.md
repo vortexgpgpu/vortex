@@ -194,9 +194,9 @@ overwrote the station, the holder's reservation would be gone before its
 
 The station therefore **refuses an `LR` from a different hart for a line it
 already holds**, for a bounded number of refusals. The holder's `SC` lands
-first and one hart wins each round. The bound — 63 refusals at a cache LLC —
-is sized for the miss round trip and frees a station whose holder abandoned
-its attempt. Mechanism and sizing are in
+first and one hart wins each round. The bound — two refusals per hart of the
+device, never below 63 at a cache LLC — outlasts the holder's window and frees
+a station whose holder abandoned its attempt. Mechanism and sizing are in
 [`atomic_memory_operations.md`](atomic_memory_operations.md) §5.3.
 
 Any committed store to the line breaks the reservation, whichever hart made
