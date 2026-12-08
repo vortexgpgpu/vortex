@@ -2734,6 +2734,9 @@ public:
   // Tree levels register requests ahead of the banks.
   bool has_tree() const { return !levels_.empty(); }
 
+  // The request stage registers each port's request ahead of the banks.
+  bool has_stage() const { return !stage_.empty(); }
+
   bool is_token(uint32_t i) const {
     return !ReqIn.at(i).empty() && ReqIn.at(i).peek().flags.flush;
   }
@@ -3864,10 +3867,11 @@ public:
       if (!port_arb_->any_token()) {
         break;
       }
-      // a request tree can hold requests apart from their port order, and a
-      // bank's skid register one its port already released, so both drain
-      // first; without either the tokens are served at once
-      if (port_arb_->has_tree() || port_arb_->any_held()) {
+      // a request stage or tree can hold requests apart from their port order,
+      // and a bank's skid register one its port already released, so all drain
+      // first; without any the tokens are served at once. The stage also holds
+      // what the ports admitted in the cycle a registered hold leaves open.
+      if (port_arb_->has_stage() || port_arb_->has_tree() || port_arb_->any_held()) {
         flush_state_ = FlushState::Drain;
         break;
       }
