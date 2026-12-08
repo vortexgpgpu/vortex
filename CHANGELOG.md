@@ -10,8 +10,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Added
 
 - **Asynchronous WGMMA (`VX_CFG_TCU_{ASYNC,SWIZZLE,STREAM}_ENABLE`, off by default).** `vx_tensor.h` adds `wgmma_arrive`,
-  `wgmma_async`, `wgmma_async_step`, `wgmma_commit`, `wgmma_wait<N>(frag)`; 128 B swizzled operands; streamed tile buffers. *Why:*
-  rtlsim 64x64x256: swizzle 1.73x, async 1.16x. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md).
+  `wgmma_async`, `wgmma_async_step`, `wgmma_commit`, `wgmma_wait<N>(frag)`; 128 B swizzle; streamed tile buffers. *Why:* rtlsim
+  64x64x256: swizzle 1.73x, async + streaming 1.16x. See [tensor_core_wgmma_engine.md](docs/designs/tensor_core_wgmma_engine.md).
 - **DXA idle-first placement and transfer contexts (`VX_CFG_DXA_IDLE_FIRST`, `VX_CFG_DXA_CONTEXTS`, off by default).** A copy
   goes to an idle worker first; with 2 contexts a worker reads a row-major copy while the previous one drains. *Why:* SimX h100
   pingpong sgemm, 1 SM: -2.7%, -23.8%. See [dxa_async_copy_multicast.md](docs/designs/dxa_async_copy_multicast.md).
