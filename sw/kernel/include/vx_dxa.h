@@ -271,6 +271,107 @@ inline void vx_dxa_issue_5d_multicast_wg(uint32_t desc_slot,
   __VX_DXA_ISSUE2(a0, a1);
 }
 
+// ════════════════════════════════════════════════════════════════════════
+//  Tensor store (VX_CFG_EXT_DXA_S2G_ENABLE): a tile of LMEM written to a
+//  global tensor, as cp.async.bulk.tensor.Nd.global.shared::cta.
+//
+//  Same descriptor and operands as a load (funct3 1): smem_addr is the tile
+//  source, laid out row-major (dim 0 fastest), in the descriptor's swizzle.
+//  Elements outside the tensor are not written. Each tile row's source and
+//  global addresses agree modulo the cache line (VX_CFG_L1_LINE_SIZE).
+//
+//  Completion: one transaction event on barrier_id once the source tile has
+//  been read (cp.async.bulk.wait_group.read): expect_tx(1) on it before the
+//  store, then wait its phase before writing the source again. The global
+//  writes are posted: they are visible to the host at kernel end, not to
+//  later reads of the same kernel.
+//
+//  Ordering (fence.proxy.async.shared::cta): the CTA's stores to the source
+//  reach local memory before the tile is read when every writer passed a
+//  barrier and the issuing thread then fences with vx_dxa_fence_smem().
+// ════════════════════════════════════════════════════════════════════════
+
+#define __VX_DXA_STORE1(a0v) do {                                         \
+    register size_t __rs1 __asm__("x31") = (a0v);                         \
+    __asm__ volatile (".insn r %0, 1, %1, x0, %2, x0\n\t"                \
+        : : "i"(VX_DXA_EXT_OPCODE), "i"(VX_DXA_FUNCT7), "r"(__rs1)        \
+        : "memory");                                                      \
+  } while (0)
+
+#define __VX_DXA_STORE2(a0v, a1v) do {                                    \
+    register size_t __rs1 __asm__("x31") = (a0v);                         \
+    register size_t __rs2 __asm__("x30") = (a1v);                         \
+    __asm__ volatile (".insn r %0, 1, %1, x0, %2, %3\n\t"                \
+        : : "i"(VX_DXA_EXT_OPCODE), "i"(VX_DXA_FUNCT7), "r"(__rs1),       \
+            "r"(__rs2)                                                    \
+        : "memory");                                                      \
+  } while (0)
+
+// Local memory retires requests in order: once a load issued after the
+// barrier returns, every store the barrier drained is in the banks. The
+// returned pointer (smem_addr itself) carries the load as a dependence, so a
+// tensor store issued with it waits for the load.
+inline void* vx_dxa_fence_smem(const void* smem_addr) {
+  size_t p;
+  __asm__ volatile ("lw %0, 0(%1)\n\t"
+                    "and %0, %0, x0\n\t"
+                    "add %0, %0, %1"
+      : "=&r"(p) : "r"(smem_addr) : "memory");
+  return (void*)p;
+}
+
+inline void vx_dxa_store_1d_wg(uint32_t desc_slot, uint32_t barrier_id,
+                               const void* smem_addr, uint32_t coord0) {
+  const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
+                                    (size_t)meta, (size_t)coord0, (size_t)0u);
+  __VX_DXA_STORE1(a0);
+}
+
+inline void vx_dxa_store_2d_wg(uint32_t desc_slot, uint32_t barrier_id,
+                               const void* smem_addr,
+                               uint32_t coord0, uint32_t coord1) {
+  const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
+                                    (size_t)meta, (size_t)coord0, (size_t)coord1);
+  __VX_DXA_STORE1(a0);
+}
+
+inline void vx_dxa_store_3d_wg(uint32_t desc_slot, uint32_t barrier_id,
+                               const void* smem_addr,
+                               uint32_t coord0, uint32_t coord1, uint32_t coord2) {
+  const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
+                                    (size_t)meta, (size_t)coord0, (size_t)coord1);
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)coord2,
+                                    (size_t)0u, (size_t)0u, (size_t)0u);
+  __VX_DXA_STORE2(a0, a1);
+}
+
+inline void vx_dxa_store_4d_wg(uint32_t desc_slot, uint32_t barrier_id,
+                               const void* smem_addr,
+                               uint32_t coord0, uint32_t coord1,
+                               uint32_t coord2, uint32_t coord3) {
+  const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
+                                    (size_t)meta, (size_t)coord0, (size_t)coord1);
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)coord2,
+                                    (size_t)coord3, (size_t)0u, (size_t)0u);
+  __VX_DXA_STORE2(a0, a1);
+}
+
+inline void vx_dxa_store_5d_wg(uint32_t desc_slot, uint32_t barrier_id,
+                               const void* smem_addr,
+                               uint32_t coord0, uint32_t coord1,
+                               uint32_t coord2, uint32_t coord3, uint32_t coord4) {
+  const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
+                                    (size_t)meta, (size_t)coord0, (size_t)coord1);
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)coord2,
+                                    (size_t)coord3, (size_t)coord4, (size_t)0u);
+  __VX_DXA_STORE2(a0, a1);
+}
+
 #ifdef __cplusplus
 }
 #endif
@@ -453,6 +554,57 @@ private:
   uint32_t                mask_;
   vortex::barrier&        local_bar_;
   vortex::group_barrier&  group_bar_;
+};
+
+// Bulk groups of tensor stores, for the issuing warp alone
+// (cp.async.bulk.commit_group / cp.async.bulk.wait_group.read<N>). Group g
+// completes on barrier first_bar + g % G of the CTA: store() adds one
+// transaction to the open group, commit() closes it, wait_read<N>() returns
+// once at most N committed groups have not finished reading their source.
+template <uint32_t G>
+class dxa_store_groups {
+public:
+  explicit dxa_store_groups(uint32_t first_bar)
+    : first_bar_(first_bar), open_(0), oldest_(0), pending_(0), stores_(0) {}
+
+  void store_2d(uint32_t desc_slot, const void* smem_addr,
+                uint32_t coord0, uint32_t coord1) {
+    if (stores_ == 0) {
+      this->wait_read(G - 1);  // the group's barrier is free again
+    }
+    vortex::barrier bar(first_bar_ + open_, 1);
+    bar.expect_tx(1);
+    vx_dxa_store_2d_wg(desc_slot, bar.id(), smem_addr, coord0, coord1);
+    ++stores_;
+  }
+
+  void commit() {
+    if (stores_ == 0) {
+      return;  // an empty group completes at once
+    }
+    vortex::barrier bar(first_bar_ + open_, 1);
+    phase_[open_] = bar.arrive();
+    open_ = (open_ + 1) % G;
+    ++pending_;
+    stores_ = 0;
+  }
+
+  void wait_read(uint32_t n) {
+    while (pending_ > n) {
+      vortex::barrier bar(first_bar_ + oldest_, 1);
+      bar.wait(phase_[oldest_]);
+      oldest_ = (oldest_ + 1) % G;
+      --pending_;
+    }
+  }
+
+private:
+  uint32_t first_bar_;
+  uint32_t open_;
+  uint32_t oldest_;
+  uint32_t pending_;
+  uint32_t stores_;
+  uint32_t phase_[G];
 };
 
 } // namespace vortex
