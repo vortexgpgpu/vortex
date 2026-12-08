@@ -702,22 +702,33 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Per-receiver SMEM word offset = stride_words × (r - q), r = the receiver's
     // absolute cluster rank (its bit index in cta_mask) and q = the issuer's
     // rank. It follows the bit index, not the count of receivers served, so a
-    // sparse mask writes the same CTA whose barrier it signals. Registered
-    // alongside replay_next_idx_r (computed from replay_idx_next).
-    reg  [SMEM_ADDR_WIDTH-1:0]   beat_offset_r;
+    // sparse mask writes the same CTA whose barrier it signals. Read from the
+    // offset table at replay_next_idx_r, so the table read starts at a
+    // register rather than behind the next-mask priority encoder.
+    wire [SMEM_ADDR_WIDTH-1:0]   beat_offset;
 
     wire [MC_NW_BITS-1:0]  replay_next_idx      = replay_next_idx_r;
     wire                   replay_has_remaining = replay_has_rem_r;
     wire                   replay_is_last       = replay_is_last_r;
 
-    // the receiver offsets are built (below)
-    wire mc_ready;
+    // the receiver offsets are built (below); mc_ok = !is_multicast || mc_ready
+    // while a beat drains, one register, so the drain ready takes as many
+    // terms as without the table
+    wire mc_ready, mc_ok;
     wire mc_write_valid = transfer_active && drain_valid
                        && (!is_multicast || (replay_has_remaining && mc_ready));
     wire mc_write_fire = mc_write_valid && smem_bus_if.req_ready;
-    assign smem_wr_ready_internal = is_multicast
-        ? (smem_bus_if.req_ready && mc_ready && (!replay_has_remaining || replay_is_last))
-        : smem_bus_if.req_ready;
+    // While a beat drains, the replay state is 0 outside a multicast (reset at
+    // the transfer's start, updated only by a multicast; a unicast after a
+    // multicast starts with the buffer drained), so the drain ready needs no
+    // is_multicast term
+    assign smem_wr_ready_internal = smem_bus_if.req_ready && mc_ok
+                                 && (!replay_has_remaining || replay_is_last);
+    `RUNTIME_ASSERT(~(transfer_active && drain_valid)
+        || (smem_wr_ready_internal == (is_multicast
+            ? (smem_bus_if.req_ready && mc_ready && (!replay_has_remaining || replay_is_last))
+            : smem_bus_if.req_ready)),
+        ("%t: *** DXA smem_wr: the drain ready differs from its multicast select", $time))
 
     // Next-cycle replay mask: clear the bit that fires this beat, reload
     // cta_mask at word boundaries (after the last receiver) and whenever the
@@ -767,25 +778,28 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam MC_W_BITS = `LOG2UP(MC_W);
     localparam MC_STEPS  = MC_NW_BITS + MC_W;
     localparam MC_STEP_W = `CLOG2(MC_STEPS+1);
-    wire [SMEM_ADDR_WIDTH-1:0] beat_offset_next;
     if (`VX_CFG_DXA_MCAST_XSM) begin : g_mc_off_none
         // receivers are cores, at the issuer's offset
-        assign mc_ready         = 1'b1;
-        assign beat_offset_next = '0;
+        assign mc_ready    = 1'b1;
+        assign mc_ok       = 1'b1;
+        assign beat_offset = '0;
         `UNUSED_VAR (stride_words)
     end else begin : g_mc_off_tab
         reg [MC_W-1:0][SMEM_ADDR_WIDTH-1:0] off_tab_r;
         reg [SMEM_ADDR_WIDTH-1:0]           off_acc_r;
         reg [MC_STEP_W-1:0]                 off_step_r;
         reg                                 off_done_r;
+        reg                                 mc_ok_r;
         always @(posedge clk) begin
             if (reset || transfer_start) begin
                 off_acc_r  <= '0;
                 off_step_r <= '0;
                 off_done_r <= 1'b0;
+                mc_ok_r    <= ~is_multicast;
             end else if (!off_done_r) begin
                 off_step_r <= off_step_r + 1'b1;
                 off_done_r <= (off_step_r == MC_STEP_W'(MC_STEPS - 1));
+                mc_ok_r    <= ~is_multicast || (off_step_r == MC_STEP_W'(MC_STEPS - 1));
                 if (off_step_r < MC_STEP_W'(MC_NW_BITS)) begin
                     if (((mc_rank_nw >> off_step_r) & MC_NW_BITS'(1)) != '0) begin
                         off_acc_r <= off_acc_r - (stride_words << off_step_r);
@@ -796,12 +810,10 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 end
             end
         end
-        assign mc_ready         = off_done_r;
-        assign beat_offset_next = off_tab_r[MC_W_BITS'(replay_idx_next)];
-        if (MC_NW_BITS > MC_W_BITS) begin : g_idx_hi_unused
-            // the mask names ranks below 32 only
-            `UNUSED_VAR (replay_idx_next[MC_NW_BITS-1:MC_W_BITS])
-        end
+        assign mc_ready    = off_done_r;
+        assign mc_ok       = mc_ok_r;
+        // the mask names ranks below 32 only
+        assign beat_offset = off_tab_r[MC_W_BITS'(replay_next_idx_r)];
     end
 
     always @(posedge clk) begin
@@ -811,26 +823,24 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             replay_onehot_r   <= '0;
             replay_has_rem_r  <= 1'b0;
             replay_is_last_r  <= 1'b0;
-            beat_offset_r     <= '0;
         end else if (transfer_active && is_multicast) begin
             replay_vec_r      <= replay_vec_next;
             replay_next_idx_r <= replay_idx_next;
             replay_onehot_r   <= replay_onehot_next;
             replay_has_rem_r  <= replay_hasrem_next;
             replay_is_last_r  <= replay_islast_next;
-            beat_offset_r     <= beat_offset_next;
         end
     end
 
     // Base word addr per beat: km_word_addr in K-major (per-elem scatter),
     // fb_word_addr_r in row-major (streamed). Replay adds the per-receiver
-    // offset held in beat_offset_r (VX_dxa_setup rounds smem_stride to
+    // offset in beat_offset (VX_dxa_setup rounds smem_stride to
     // the CTA slot pitch, a multiple of LMEM_SLOT_ALIGN, itself a multiple of
     // SMEM_WORD_SIZE, so the byte→word shift in stride_words is lossless).
     `STATIC_ASSERT((LMEM_SLOT_ALIGN % SMEM_WORD_SIZE) == 0,
                    ("the CTA slot pitch must be a whole number of SMEM words"))
     wire [SMEM_ADDR_WIDTH-1:0] base_word_addr = scatter ? km_word_addr : fb_word_addr_r;
-    wire [SMEM_ADDR_WIDTH-1:0] replay_addr  = base_word_addr + beat_offset_r;
+    wire [SMEM_ADDR_WIDTH-1:0] replay_addr  = base_word_addr + beat_offset;
     // Only the low SMEM_ADDR_WIDTH+SMEM_OFF_W bits of smem_stride are used.
     `UNUSED_VAR (smem_stride)
     // per_lane_stride_bytes is LMEM-bounded; only the low DXA_SMEM_ADDR_W bits feed fb_byte_addr_r.
