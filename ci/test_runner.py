@@ -52,12 +52,15 @@ import gate_report as gr  # noqa: E402
 _PERF_RE = re.compile(r"^PERF: instrs=(\d+), cycles=(\d+), IPC=", re.M)
 
 # Output of a run that stopped before the program ran: the app or driver did not
-# build (compiler, linker, make or Verilator) or the app is missing. A negative
-# control that fails there proves nothing about the check it guards.
+# build (compiler, linker, make or Verilator), the app is missing, or the Vulkan
+# driver could not build its device code and refused to fall back to the host.
+# A negative control that fails there proves nothing about the check it guards.
 _BUILD_FAIL_RE = re.compile(
     r"Error building driver|Application folder not found|"
     r"^\S+:\d+:(?:\d+:)? (?:fatal )?error: |collect2: error|undefined reference to|"
-    r"No rule to make target|%Error: Exiting due to", re.M)
+    r"No rule to make target|%Error: Exiting due to|"
+    r"vortexpipe: (?:device clang/link|vxbin\.py) failed|"
+    r"STRICT mode refuses llvmpipe fallback", re.M)
 
 
 class LegFailed(Exception):
