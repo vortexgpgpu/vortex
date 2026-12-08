@@ -1,12 +1,12 @@
 {
   "dxa": {
     "clock_mhz": 300,
-    "config_hash": "1ca4d9fc1b19210a",
+    "config_hash": "cb172c17f0421a91",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "dxa",
     "result": {
       "bram": 0.0,
-      "build_time_s": 10,
+      "build_time_s": 25,
       "deep_endpoints": 2017,
       "deepest_paths": [
         "15  dxa_core/g_workers_0.worker/addr_gen/gmem_cursor_r[0] -> dxa_core/g_workers_0.worker/addr_gen/smem_byte_addr_r.d[8]",
@@ -23,7 +23,7 @@
       "dsp": 9,
       "endpoints": 11408,
       "env": {
-        "beacon": "beacon 134d03b9e",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
@@ -31,7 +31,7 @@
       "ff": 9328,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 10685,
+      "lut": 10686,
       "lutram": 568,
       "max_levels": 15,
       "pred_fmax_mhz": 302.8,

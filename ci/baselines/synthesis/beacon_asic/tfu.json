@@ -1,25 +1,36 @@
 {
   "tfu": {
+    "accepted": {
+      "against": "e4f2f12c0d8c57d34a7b3a0867686ffbc6ba0f77",
+      "regressions": [
+        {
+          "after": 2165.0,
+          "before": 1823.0,
+          "kind": "area",
+          "name": "ff"
+        }
+      ]
+    },
     "clock_mhz": 1000,
-    "config_hash": "78da2f08ea047411",
+    "config_hash": "25e08e0dc4697f7b",
     "configs": "",
     "dut": "tfu",
     "result": {
-      "build_time_s": 10,
-      "cells": 14074,
-      "endpoints": 2343,
+      "build_time_s": 15,
+      "cells": 14129,
+      "endpoints": 2691,
       "env": {
-        "beacon": "beacon 134d03b9e",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 1816,
-      "fmax_mhz": 1239.2,
+      "ff": 2165,
+      "fmax_mhz": 1277.1,
       "macros": 0,
-      "max_stages": 24,
+      "max_stages": 23,
       "overhead_ps": 231,
-      "period_ps": 807,
+      "period_ps": 783,
       "stage_ps": 24,
       "tied_bits": 0,
       "tied_ports": []
