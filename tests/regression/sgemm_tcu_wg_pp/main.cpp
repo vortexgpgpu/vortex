@@ -232,7 +232,9 @@ vx_kernel_h kernel = nullptr;
 kernel_arg_t kernel_arg = {};
 constexpr uint32_t kDescA = 0;
 constexpr uint32_t kDescB = 1;
-constexpr uint32_t kDescC = 2;
+#if S2G
+constexpr uint32_t kDescC = 2; // the tensor stores' C
+#endif
 
 static void show_usage() {
   std::cout << "Vortex SGEMM TCU warp-specialized ping-pong WGMMA+DXA Test." << std::endl;
@@ -501,12 +503,24 @@ int main(int argc, char *argv[]) {
 #endif
 
 #if S2G
+#if S2G_SWZ
+  // Descriptor C: each tensor store writes one 128-byte panel (32 fp32
+  // columns) x cta_M rows of C, from 128-byte swizzled shared memory.
+  RT_CHECK(vortex::dxa::program_2d(device, kDescC, kernel_arg.C_addr,
+                                   /*size0=*/N, /*size1=*/M,
+                                   /*stride0_bytes=*/N * sizeof(otype_t),
+                                   /*tile0=*/128 / sizeof(otype_t), /*tile1=*/cta_M,
+                                   /*elem_bytes=*/sizeof(otype_t)));
+  RT_CHECK(vortex::dxa::set_layout(device, kDescC, vortex::dxa::Layout::RowMajor, /*rank=*/2,
+                                   sizeof(otype_t), /*swizzle=*/3));
+#else
   // Descriptor C: the tensor stores write cta_N columns x cta_M rows of C.
   RT_CHECK(vortex::dxa::program_2d(device, kDescC, kernel_arg.C_addr,
                                    /*size0=*/N, /*size1=*/M,
                                    /*stride0_bytes=*/N * sizeof(otype_t),
                                    /*tile0=*/cta_N, /*tile1=*/cta_M,
                                    /*elem_bytes=*/sizeof(otype_t)));
+#endif
 #endif
 
   std::cout << "load kernel module" << std::endl;

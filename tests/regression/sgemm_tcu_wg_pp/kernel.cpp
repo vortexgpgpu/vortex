@@ -12,7 +12,9 @@ using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, W
 // DXA descriptor slots (programmed by the host).
 constexpr uint32_t kDescA = 0;
 constexpr uint32_t kDescB = 1;
-constexpr uint32_t kDescC = 2;
+#if S2G
+constexpr uint32_t kDescC = 2; // the tensor stores' C
+#endif
 
 constexpr uint32_t BK = KSUB * ctx::tileK; // K per stage
 
@@ -37,6 +39,14 @@ constexpr uint32_t kBarRead = kBarStaged + 2;
 static_assert(STAGES > kWaitN && (S2G ? kBarRead + 2 : kBarOrder + 2) <= VX_CFG_NUM_BARRIERS,
               "STAGES exceeds the barrier count");
 static_assert(!S2G || PPK, "S2G needs PPK");
+#if S2G_SWZ
+// the staging tile as 128-byte-wide swizzled panels, one tensor store each
+constexpr uint32_t kPanelCols = 128 / sizeof(ctx::output_t);
+constexpr uint32_t kPanels = ctx::xtileN / kPanelCols;
+constexpr uint32_t kPanelBytes = VX_CFG_ISSUE_WIDTH * ctx::xtileM * 128;
+static_assert(S2G && ctx::xtileN % kPanelCols == 0 && ctx::tcN * sizeof(ctx::output_t) <= 16 && ctx::tcM % 8 == 0 &&
+              sizeof(ctx::output_t) == sizeof(float), "S2G_SWZ needs 128-byte panels and 8-row lane blocks");
+#endif
 static_assert(!SWZ || (B_KMAJOR && BK * sizeof(ctx::input_t) == 128),
               "SWZ needs B_KMAJOR and 128-byte stage rows (BK = 64 fp16)");
 static_assert(!PPK || (B_KMAJOR && (STAGES & (STAGES - 1)) == 0), "PPK needs B_KMAJOR and a power-of-two STAGES");
@@ -216,13 +226,42 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         if (i != 0) {
           vx_barrier_wait(read_id, (i - 1) & 1);
         }
+#if S2G_SWZ
+        // 128-byte swizzled panels of kPanelCols columns: lane rows land in
+        // distinct 16-byte chunks of the bank row, so a store packet is
+        // conflict-free; the tensor stores name the same swizzle
+        {
+          const uint32_t lane = vx_thread_id();
+          const uint32_t lrow = wmr * ctx::xtileM + lane / ctx::tcN;
+          char *row0 = stg + lrow * 128 + (lane % ctx::tcN) * sizeof(ctx::output_t);
+          vt::detail::unroll_for<ctx::fragment_acc::NR>([&](auto r_v) __attribute__((always_inline)) {
+            constexpr uint32_t r = decltype(r_v)::value;
+            constexpr uint32_t bm = r % ctx::m_steps, bn = r / ctx::m_steps;
+            constexpr uint32_t col = bn * ctx::tcN;
+            constexpr uint32_t panel = col / kPanelCols;
+            constexpr uint32_t chunk = (col % kPanelCols) * sizeof(ctx::output_t) / 16;
+            const uint32_t key = (lrow + bm * ctx::tcM) & 7;
+            *reinterpret_cast<float *>(row0 + panel * kPanelBytes + bm * ctx::tcM * 128 + ((chunk ^ key) << 4)) = fragC.data[r];
+          });
+        }
+#else
         ctx::store_matrix_sync(reinterpret_cast<ctx::output_t *>(stg) + wmr * ctx::xtileM * cta_N, fragC, cta_N);
+#endif
         // every warp's rows are in the local memory's engine
         vx_barrier(staged_id, VX_CFG_ISSUE_WIDTH);
         if (wmr == 0) {
           const void *src = vx_dxa_fence_smem(stg);
+#if S2G_SWZ
+          vx_barrier_expect_tx(read_id, kPanels);
+          vt::detail::unroll_for<kPanels>([&](auto p_v) __attribute__((always_inline)) {
+            constexpr uint32_t p = decltype(p_v)::value;
+            vx_dxa_store_2d_wg(kDescC, read_id, (const char *)src + p * kPanelBytes,
+                               (t % txs) * cta_N + p * kPanelCols, (t / txs) * cta_M);
+          });
+#else
           vx_barrier_expect_tx(read_id, 1);
           vx_dxa_store_2d_wg(kDescC, read_id, src, (t % txs) * cta_N, (t / txs) * cta_M);
+#endif
         }
         vx_barrier_arrive(read_id, VX_CFG_ISSUE_WIDTH);
 #else

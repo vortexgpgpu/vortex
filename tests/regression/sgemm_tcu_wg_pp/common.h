@@ -74,6 +74,13 @@
 #define S2G 0
 #endif
 
+// With S2G, 1 (the default): the staging tile is 128-byte-wide panels in the
+// 128-byte swizzle, one tensor store per panel, so a store packet's rows hit
+// distinct local-memory banks. 0: one row-major staging tile, one store.
+#ifndef S2G_SWZ
+#define S2G_SWZ S2G
+#endif
+
 typedef struct {
   uint32_t M, N, K;
   uint64_t A_addr;
