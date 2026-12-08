@@ -1259,6 +1259,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     case 3: { // DXA issue
       instr->set_fu_type(FUType::SFU);
       IntrDxaArgs dxaArgs{};
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+      dxaArgs.s2g = (funct3 == 1);
+#endif
       instr->set_args(dxaArgs);
       instr->set_op_type(DxaType::ISSUE);
       instr->set_src_reg(0, rs1, RegType::Integer);

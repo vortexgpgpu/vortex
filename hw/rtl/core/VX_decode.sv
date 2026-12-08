@@ -1228,6 +1228,10 @@ module VX_decode import
                         // Expanded into micro-ops by VX_dxa_uops.
                         ex_type = EX_SFU;
                         op_type = INST_OP_BITS'(INST_SFU_DXA);
+                    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+                        op_args.dxa = '0;
+                        op_args.dxa.is_s2g = (funct3 == 3'd1);
+                    `endif
                         `USED_IREG (rs1);
                         `USED_IREG (rs2);
                     end

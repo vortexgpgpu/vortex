@@ -1657,9 +1657,16 @@ package VX_gpu_pkg;
     `PACKAGE_ASSERT($bits(wctl_args_t) == INST_ARGS_BITS)
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    typedef struct packed {
+        logic [INST_ARGS_BITS-2:0] __padding;
+        logic is_s2g;   // funct3 1: a tensor store, shared to global
+    } dxa_args_t;
+`else
     typedef struct packed {
         logic [INST_ARGS_BITS-1:0] __padding;
     } dxa_args_t;
+`endif
     `PACKAGE_ASSERT($bits(dxa_args_t) == INST_ARGS_BITS)
 `endif
 

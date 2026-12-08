@@ -246,7 +246,18 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         else
             dxa_busy_r <= dcr_bus_if.req_valid | (|req_bus_valid) | ~(&worker_idle);
     end
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    // A tensor store's line writes are posted: the DXA stays busy until a
+    // running transfer completes and its last write has left the arbiter.
+    wire [GMEM_OUT_PORTS-1:0] gmem_out_valid;
+    for (genvar i = 0; i < GMEM_OUT_PORTS; ++i) begin : g_gmem_out_valid
+        assign gmem_out_valid[i] = gmem_bus_if[i].req_valid;
+    end
+    assign busy = dxa_busy_r | dcr_bus_if.req_valid | (|req_bus_valid)
+                | (|worker_active) | (|gmem_out_valid);
+`else
     assign busy = dxa_busy_r | dcr_bus_if.req_valid | (|req_bus_valid);
+`endif
 
 `ifdef PERF_ENABLE
     always_comb begin

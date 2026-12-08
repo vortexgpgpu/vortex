@@ -66,6 +66,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter DMA_RD_ENABLE = 0,
     // Row-read tag size
     parameter DMA_TAG_WIDTH = 1,
+    // The row-write port also reads rows (rw = 0), answered on that port
+    parameter DMA_WR_READS  = 0,
 
     // Synthesize atomic-op + LR/SC logic in the banks
     parameter AMO_ENABLE    = 0,
@@ -530,12 +532,15 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // response pipe-buffer has space.
 
     wire dma_rsp_buf_ready;
-    wire dma_wr_can = dma_slot_r && dma_wr_valid;
+    // a row read on the row-write port takes the response path too
+    wire dma_wr_is_rd = (DMA_WR_READS != 0) && ~dma_wr_if.req_data.rw;
+    wire dma_wr_can = dma_slot_r && dma_wr_valid && (~dma_wr_is_rd || dma_rsp_buf_ready);
     wire dma_rd_can = dma_slot_r && dma_rd_req_valid && dma_rsp_buf_ready;
     wire dma_wr_grant;
     wire dma_rd_grant;
     wire dma_wr_fire = dma_wr_can && dma_wr_grant;
     wire dma_rd_fire = dma_rd_can && dma_rd_grant;
+    wire dma_wr_rd_fire = dma_wr_fire && dma_wr_is_rd;
     if (DMA_SHARED) begin : g_dma_rr
         // round-robin between row writes and row reads, the side served last
         // yielding to the other
@@ -557,7 +562,11 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] per_bank_rdata_a;
 
-    if (DMA_WR_ENABLE) begin : g_dma_wr
+    if (DMA_WR_ENABLE && (DMA_WR_READS != 0)) begin : g_dma_wr_rd
+        // the response is the shared read path's (g_dma_rd_shared)
+        `UNUSED_VAR (dma_wr_if.req_data.attr)
+        assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant && (~dma_wr_is_rd || dma_rsp_buf_ready);
+    end else if (DMA_WR_ENABLE) begin : g_dma_wr
         `UNUSED_VAR (dma_wr_if.req_data.attr)
         `UNUSED_VAR (dma_wr_if.req_data.tag)
         `UNUSED_VAR (dma_wr_if.req_data.rw)
@@ -575,7 +584,91 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_wr_if.rsp_ready)
     end
 
-    if (DMA_RD_ENABLE) begin : g_dma_rd
+    if (DMA_WR_READS != 0) begin : g_dma_rd_shared
+        // Row reads of both ports share one response path: the pipe buffer
+        // carries the port with the tag, and the row hold serves either.
+        localparam WR_TAG_W  = $bits(dma_wr_if.rsp_data.tag);
+        localparam RSP_TAG_W = `MAX(DMA_TAG_WIDTH, WR_TAG_W);
+        `STATIC_ASSERT(DMA_WR_ENABLE, ("row reads on the row-write port need the port"))
+        if (DMA_RD_ENABLE) begin : g_rd_port
+            `UNUSED_VAR (dma_rd_if.req_data.attr)
+            `UNUSED_VAR (dma_rd_if.req_data.rw)
+            `RUNTIME_ASSERT(~dma_rd_if.req_valid || ~dma_rd_if.req_data.rw, ("%t: *** %s DMA row-read port given a write", $time, INSTANCE_ID))
+        `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+            wire port_gather = (| dma_rd_if.req_data.byteen);
+            for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_port_addr
+                assign dma_rd_bank_addr[i] = port_gather ? dma_rd_if.req_data.data[i*WORD_WIDTH +: BANK_ADDR_WIDTH]
+                                                         : BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr);
+            end
+            if (WORD_WIDTH > BANK_ADDR_WIDTH) begin : g_gather_hi_unused
+                for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_lane
+                    `UNUSED_VAR (dma_rd_if.req_data.data[i*WORD_WIDTH + BANK_ADDR_WIDTH +: (WORD_WIDTH - BANK_ADDR_WIDTH)])
+                end
+            end
+        `else
+            `UNUSED_VAR (dma_rd_if.req_data.data)
+            `UNUSED_VAR (dma_rd_if.req_data.byteen)
+            assign dma_rd_bank_addr = {NUM_BANKS{BANK_ADDR_WIDTH'(dma_rd_if.req_data.addr)}};
+        `endif
+            assign dma_rd_req_valid    = dma_rd_if.req_valid;
+            assign dma_rd_tag          = dma_rd_if.req_data.tag;
+            assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant;
+        end else begin : g_no_rd_port
+            assign dma_rd_req_valid    = 1'b0;
+            assign dma_rd_bank_addr    = '0;
+            assign dma_rd_tag          = '0;
+            assign dma_rd_if.req_ready = 1'b0;
+            `UNUSED_VAR (dma_rd_tag)
+            `UNUSED_VAR (dma_rd_if.req_valid)
+            `UNUSED_VAR (dma_rd_if.req_data)
+        end
+
+        wire                 rsp_valid;
+        wire                 rsp_port;   // 1: the row-write port
+        wire [RSP_TAG_W-1:0] rsp_tag;
+        wire                 rsp_ready = rsp_port ? dma_wr_if.rsp_ready : (DMA_RD_ENABLE && dma_rd_if.rsp_ready);
+        VX_pipe_buffer #(
+            .DATAW (1 + RSP_TAG_W)
+        ) dma_rsp_buf (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (dma_rd_fire || dma_wr_rd_fire),
+            .ready_in  (dma_rsp_buf_ready),
+            .data_in   ({dma_wr_rd_fire, (dma_wr_rd_fire ? RSP_TAG_W'(dma_wr_if.req_data.tag) : RSP_TAG_W'(dma_rd_tag))}),
+            .valid_out (rsp_valid),
+            .data_out  ({rsp_port, rsp_tag}),
+            .ready_out (rsp_ready)
+        );
+
+        // the live SRAM output, or the row latched while the response waits
+        reg [NUM_BANKS-1:0][WORD_WIDTH-1:0] dma_rsp_hold_data_r;
+        reg                                 dma_rsp_hold_valid_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                dma_rsp_hold_valid_r <= 1'b0;
+            end else if (rsp_valid && rsp_ready) begin
+                dma_rsp_hold_valid_r <= 1'b0;
+            end else if (rsp_valid && ~dma_rsp_hold_valid_r) begin
+                dma_rsp_hold_data_r  <= per_bank_rdata_a;
+                dma_rsp_hold_valid_r <= 1'b1;
+            end
+        end
+        wire [NUM_BANKS*WORD_WIDTH-1:0] rsp_row = dma_rsp_hold_valid_r ? dma_rsp_hold_data_r : per_bank_rdata_a;
+
+        assign dma_wr_if.rsp_valid = rsp_valid && rsp_port;
+        assign dma_wr_if.rsp_data.data = rsp_row;
+        assign dma_wr_if.rsp_data.tag  = $bits(dma_wr_if.rsp_data.tag)'(rsp_tag);
+        if (DMA_RD_ENABLE) begin : g_rd_rsp
+            assign dma_rd_if.rsp_valid = rsp_valid && ~rsp_port;
+            assign dma_rd_if.rsp_data.data = rsp_row;
+            assign dma_rd_if.rsp_data.tag  = DMA_TAG_WIDTH'(rsp_tag);
+        end else begin : g_no_rd_rsp
+            assign dma_rd_if.rsp_valid = 1'b0;
+            assign dma_rd_if.rsp_data  = '0;
+            `UNUSED_VAR (dma_rd_if.rsp_ready)
+        end
+
+    end else if (DMA_RD_ENABLE) begin : g_dma_rd
         `UNUSED_VAR (dma_rd_if.req_data.attr)
         `UNUSED_VAR (dma_rd_if.req_data.rw)
         `RUNTIME_ASSERT(~dma_rd_if.req_valid || ~dma_rd_if.req_data.rw, ("%t: *** %s DMA row-read port given a write", $time, INSTANCE_ID))
@@ -803,8 +896,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .clk          (clk),
             .reset        (reset),
             .dma_fire     (dma_acc),
-            .dma_rd_fire  (dma_rd_fire),
-            .dma_rw       (dma_wr_fire),
+            .dma_rd_fire  (dma_rd_fire || dma_wr_rd_fire),
+            .dma_rw       (dma_wr_fire && ~dma_wr_is_rd),
             .dma_addr     (dma_wr_fire ? dma_wr_addr : dma_rd_bank_addr[i]),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),

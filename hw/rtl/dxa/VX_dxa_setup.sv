@@ -70,6 +70,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire                        active_is_multicast,
     output wire [`VX_CFG_NUM_WARPS-1:0]       active_cta_mask,
     output wire [31:0]                 active_smem_stride,
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    // The running transfer is a tensor store; it runs alone.
+    output wire                        active_is_s2g,
+`endif
 
     // The context the address generator serves, the contexts with a
     // transfer, and each context's state.
@@ -269,6 +273,15 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [3:0]                              s_lg_tcN;
     reg [3:0]                              s_lg_nsteps;
     reg [3:0]                              s_lg_bkK;
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    reg                                    r_is_s2g, s_is_s2g;
+    reg [31:0]                             r_col_limit, s_col_limit;
+    // a store's tile row bytes inside the tensor: (size0 - coord0) elements
+    wire [31:0] dec_col_limit = (desc_data.size0 > req_data.coords[0])
+                              ? ((desc_data.size0 - req_data.coords[0]) << esize_enc) : 32'd0;
+    assign active_is_s2g = r_is_s2g;
+    assign setup_params.col_limit_bytes = r_col_limit;
+`endif
 
     assign active_core_id          = r_core_id;
     assign active_uuid             = r_uuid;
@@ -447,6 +460,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             s_lg_tcN           <= '0;
             s_lg_nsteps        <= '0;
             s_lg_bkK           <= '0;
+        `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+            r_is_s2g           <= 1'b0;
+            s_is_s2g           <= 1'b0;
+        `endif
         end else begin
             // Default: pipeline_start is a 1-cycle pulse.
             pipeline_start_r <= 1'b0;
@@ -478,6 +495,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 r_lg_tcN            <= s_lg_tcN;
                 r_lg_nsteps         <= s_lg_nsteps;
                 r_lg_bkK            <= s_lg_bkK;
+            `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+                r_is_s2g            <= s_is_s2g;
+                r_col_limit         <= s_col_limit;
+            `endif
                 state_r             <= TS_ACTIVE;
                 pipeline_start_r    <= 1'b1;
                 setup_state_r       <= SS_IDLE;
@@ -514,6 +535,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                     s_lg_tcN            <= dec_lg_tcN;
                     s_lg_nsteps         <= dec_lg_nsteps;
                     s_lg_bkK            <= dec_lg_bkK;
+                `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+                    s_is_s2g            <= req_data.is_s2g;
+                    s_col_limit         <= dec_col_limit;
+                `endif
                     // Rolling-cursor deltas: delta[0] is the inner-dim step.
                     // Higher deltas are precomputed below (Phase 1-3 captures).
                     s_delta[0]          <= dec_stride0;
@@ -647,8 +672,14 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         wire       new_ctx   = ~free_next[0];
         // Two transfers overlap only when both write row-major unicast
         // lines; the running one is the newest, the one the r_* registers hold.
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        // a tensor store holds the worker alone
+        wire r_plain = (r_dest_mode == DXA_DEST_ROWMAJOR) && ~r_is_multicast && ~r_is_s2g;
+        wire s_plain = (s_dest_mode == DXA_DEST_ROWMAJOR) && ~s_is_multicast && ~s_is_s2g;
+    `else
         wire r_plain = (r_dest_mode == DXA_DEST_ROWMAJOR) && ~r_is_multicast;
         wire s_plain = (s_dest_mode == DXA_DEST_ROWMAJOR) && ~s_is_multicast;
+    `endif
         assign promote_now = (setup_state_r == SS_STAGED)
                           && ((& free_next) || ((| free_next) && ~agu_busy && r_plain && s_plain));
         assign transfer_active = (| ctx_active_r);
@@ -680,7 +711,9 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             ("%t: *** DXA setup: completion of an idle transfer context", $time))
     end
 
+`ifndef VX_CFG_EXT_DXA_S2G_ENABLE
     `UNUSED_VAR (desc_data.size0)
+`endif
     `UNUSED_VAR (req_data.meta)
 
 endmodule

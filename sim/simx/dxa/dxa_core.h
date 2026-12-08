@@ -81,6 +81,15 @@ public:
   SimPortOutArray<MemReq>  lmem_req_out;
   static constexpr uint32_t LMEM_WRITE_DELAY = 1;
 
+#ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+  // A tensor store's row reads come back here, on the port they went out on
+  // (same indexing as lmem_req_out); the tag names the worker.
+  SimPortInArray<MemRsp> lmem_rsp_in;
+
+  // A copy is queued or running: a tensor store may still owe memory writes.
+  bool busy() const;
+#endif
+
   // Per-core barrier release (size = VX_CFG_SOCKET_SIZE): the raw barrier id
   // of a transfer's notify_done write, delivered as LMEM receives the write.
   std::vector<SimEventLink<uint32_t>> bar_release_out;

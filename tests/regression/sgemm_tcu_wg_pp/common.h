@@ -64,6 +64,23 @@
 #define PPK 1
 #endif
 
+// 1: the epilogue writes C with DXA tensor stores (VX_CFG_EXT_DXA_S2G_ENABLE):
+// each consumer warp stores its accumulators to the consumer's staging tile in
+// shared memory, and the warpgroup's first warp writes the cta_M x cta_N tile
+// out with one tensor store, overlapped with the consumer's next tile; the
+// staging tile is rewritten once the store has read it (wait_group.read).
+// Needs PPK. 0: each warp stores its fragment with thread stores.
+#ifndef S2G
+#define S2G 0
+#endif
+
+// With S2G, 1 (the default): the staging tile is 128-byte-wide panels in the
+// 128-byte swizzle, one tensor store per panel, so a store packet's rows hit
+// distinct local-memory banks. 0: one row-major staging tile, one store.
+#ifndef S2G_SWZ
+#define S2G_SWZ S2G
+#endif
+
 typedef struct {
   uint32_t M, N, K;
   uint64_t A_addr;

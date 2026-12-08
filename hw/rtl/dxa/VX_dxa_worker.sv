@@ -161,6 +161,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .active_is_multicast  (active_is_multicast),
         .active_cta_mask      (active_cta_mask),
         .active_smem_stride   (active_smem_stride),
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        .active_is_s2g        (active_is_s2g),
+    `endif
         .agu_ctx              (agu_ctx),
         .ctx_active           (ctx_active),
         .ctx_meta             (ctx_meta)
@@ -201,6 +204,119 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .out_smem_base        (ag_smem_base)
     );
 
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    // ════════════════════════════════════════════════════════════════════
+    // Tensor store: the address generator's lines go to VX_dxa_s2g, which
+    // reads the source rows on the LMEM port and writes the lines on the
+    // GMEM port; the load path is idle while a store runs.
+    // ════════════════════════════════════════════════════════════════════
+    VX_mem_bus_if #(
+        .DATA_SIZE (GMEM_BYTES),
+        .TAG_WIDTH (GMEM_TAG_WIDTH)
+    ) ld_gmem_bus_if();
+
+    VX_mem_bus_if #(
+        .DATA_SIZE  (SMEM_BYTES),
+        .TAG_WIDTH  (DXA_LMEM_TAG_W),
+        .ATTR_WIDTH (DXA_LMEM_ATTR_W),
+        .ADDR_WIDTH (SMEM_ADDR_WIDTH)
+    ) ld_smem_bus_if();
+
+    wire active_is_s2g;
+    wire ld_ag_ready, st_ag_ready;
+    wire ld_transfer_done, st_done;
+    wire ld_done_ctx;
+    wire ld_gmem_req_fire, ld_smem_req_fire;
+    wire st_lmem_req_valid, st_lmem_req_ready;
+    wire [DXA_LMEM_ADDR_W-1:0] st_lmem_req_addr;
+    wire [DXA_LMEM_ATTR_W-1:0] st_lmem_req_attr;
+    wire st_gmem_req_valid;
+    wire [GMEM_ADDR_WIDTH-1:0] st_gmem_req_addr;
+    wire [GMEM_DATAW-1:0] st_gmem_req_data;
+    wire [GMEM_BYTES-1:0] st_gmem_req_byteen;
+
+    assign ag_ready = active_is_s2g ? st_ag_ready : ld_ag_ready;
+    assign transfer_done = ld_transfer_done || st_done;
+    // a store runs alone, in the context the address generator serves
+    assign done_ctx = active_is_s2g ? agu_ctx : ld_done_ctx;
+    `RUNTIME_ASSERT(~(st_done && ld_transfer_done), ("%t: *** DXA worker: a store and a load complete together", $time))
+
+    VX_dxa_s2g #(
+        .GMEM_BYTES      (GMEM_BYTES),
+        .GMEM_ADDR_WIDTH (GMEM_ADDR_WIDTH),
+        .ROW_BYTES       (SMEM_BYTES)
+    ) s2g (
+        .clk             (clk),
+        .reset           (reset),
+        .start           (pipeline_start && active_is_s2g),
+        .row_len_bytes   (setup_params.row_len_bytes),
+        .col_limit_bytes (setup_params.col_limit_bytes),
+        .swizzle         (ag_swizzle),
+        .bar_addr        (active_bar_addr),
+        .notify          (active_notify_smem_done),
+        .ag_valid        (ag_valid && active_is_s2g),
+        .ag_ready        (st_ag_ready),
+        .ag_cl_addr      (ag_cl_addr),
+        .ag_smem_byte_addr (ag_smem_byte_addr),
+        .ag_byte_offset  (ag_byte_offset),
+        .ag_valid_length (ag_valid_length),
+        .ag_oob          (ag_oob),
+        .ag_last         (ag_last),
+        .lmem_req_valid  (st_lmem_req_valid),
+        .lmem_req_ready  (st_lmem_req_ready),
+        .lmem_req_addr   (st_lmem_req_addr),
+        .lmem_req_attr   (st_lmem_req_attr),
+        .lmem_rsp_valid  (smem_bus_if.rsp_valid),
+        .lmem_rsp_data   (smem_bus_if.rsp_data.data),
+        .gmem_req_valid  (st_gmem_req_valid),
+        .gmem_req_ready  (gmem_bus_if.req_ready),
+        .gmem_req_addr   (st_gmem_req_addr),
+        .gmem_req_data   (st_gmem_req_data),
+        .gmem_req_byteen (st_gmem_req_byteen),
+        .done            (st_done)
+    );
+    `UNUSED_VAR (smem_bus_if.rsp_data.tag)
+
+    // GMEM: the load path's reads, or the store's line writes (no response)
+    assign gmem_bus_if.req_valid = active_is_s2g ? st_gmem_req_valid : ld_gmem_bus_if.req_valid;
+    assign gmem_bus_if.req_data.rw     = active_is_s2g || ld_gmem_bus_if.req_data.rw;
+    assign gmem_bus_if.req_data.addr   = active_is_s2g ? st_gmem_req_addr : ld_gmem_bus_if.req_data.addr;
+    assign gmem_bus_if.req_data.data   = active_is_s2g ? st_gmem_req_data : ld_gmem_bus_if.req_data.data;
+    assign gmem_bus_if.req_data.byteen = active_is_s2g ? st_gmem_req_byteen : ld_gmem_bus_if.req_data.byteen;
+    assign gmem_bus_if.req_data.attr   = active_is_s2g ? '0 : ld_gmem_bus_if.req_data.attr;
+    assign gmem_bus_if.req_data.tag    = active_is_s2g ? '0 : ld_gmem_bus_if.req_data.tag;
+    // A store is promoted only once both contexts are free, so the load
+    // path is idle while it runs: its readies need no gating.
+    `RUNTIME_ASSERT(~active_is_s2g || ~(ld_gmem_bus_if.req_valid || ld_smem_bus_if.req_valid),
+                    ("%t: *** %s load path request during a tensor store", $time, INSTANCE_ID))
+    assign ld_gmem_bus_if.req_ready = gmem_bus_if.req_ready;
+    assign ld_gmem_bus_if.rsp_valid = gmem_bus_if.rsp_valid;
+    assign ld_gmem_bus_if.rsp_data  = gmem_bus_if.rsp_data;
+    assign gmem_bus_if.rsp_ready    = ld_gmem_bus_if.rsp_ready;
+
+    // LMEM: the load path's row writes, or the store's row reads
+    localparam ST_ENGINE_VALUE_W = DXA_LMEM_ENGINE_TAG_W - UUID_WIDTH;
+    localparam ST_TAG_VALUE_W    = DXA_LMEM_TAG_W - UUID_WIDTH;
+    assign smem_bus_if.req_valid = active_is_s2g ? st_lmem_req_valid : ld_smem_bus_if.req_valid;
+    assign smem_bus_if.req_data.rw     = ~active_is_s2g && ld_smem_bus_if.req_data.rw;
+    assign smem_bus_if.req_data.addr   = active_is_s2g ? st_lmem_req_addr : ld_smem_bus_if.req_data.addr;
+    assign smem_bus_if.req_data.data   = active_is_s2g ? '0 : ld_smem_bus_if.req_data.data;
+    assign smem_bus_if.req_data.byteen = active_is_s2g ? '1 : ld_smem_bus_if.req_data.byteen;
+    assign smem_bus_if.req_data.attr   = active_is_s2g ? st_lmem_req_attr : ld_smem_bus_if.req_data.attr;
+    assign smem_bus_if.req_data.tag.uuid  = active_is_s2g ? active_uuid : ld_smem_bus_if.req_data.tag.uuid;
+    assign smem_bus_if.req_data.tag.value = active_is_s2g ? (ST_TAG_VALUE_W'(active_core_id) << ST_ENGINE_VALUE_W)
+                                                          : ld_smem_bus_if.req_data.tag.value;
+    assign st_lmem_req_ready = smem_bus_if.req_ready && active_is_s2g;
+    assign ld_smem_bus_if.req_ready = smem_bus_if.req_ready;
+    assign ld_smem_bus_if.rsp_valid = 1'b0;
+    assign ld_smem_bus_if.rsp_data  = '0;
+    assign smem_bus_if.rsp_ready    = 1'b1;
+    `UNUSED_VAR (ld_smem_bus_if.rsp_ready)
+
+    assign gmem_req_fire = ld_gmem_req_fire || (st_gmem_req_valid && gmem_bus_if.req_ready && active_is_s2g);
+    assign smem_req_fire = ld_smem_req_fire || (st_lmem_req_valid && st_lmem_req_ready);
+`endif
+
     // ════════════════════════════════════════════════════════════════════
     // Stage 3: GMEM Request Issuer
     // ════════════════════════════════════════════════════════════════════
@@ -224,8 +340,13 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .transfer_active    (transfer_active),
         .transfer_start     (pipeline_start),
         .active_uuid        (active_uuid),
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        .ag_valid           (ag_valid && ~active_is_s2g),
+        .ag_ready           (ld_ag_ready),
+    `else
         .ag_valid           (ag_valid),
         .ag_ready           (ag_ready),
+    `endif
         .ag_cl_addr         (ag_cl_addr),
         .ag_smem_byte_addr  (ag_smem_byte_addr),
         .ag_byte_offset     (ag_byte_offset),
@@ -235,7 +356,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .ag_k_row           (ag_k_row),
         .ag_n_base          (ag_n_base),
         .ag_ctx             (agu_ctx),
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        .gmem_bus_if        (ld_gmem_bus_if),
+    `else
         .gmem_bus_if        (gmem_bus_if),
+    `endif
         .sw_valid           (sw_valid),
         .sw_ready           (sw_ready),
         .sw_tag             (sw_tag),
@@ -253,7 +378,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .release_en         (sw_release_en),
         .release_tag        (sw_release_tag),
         .release_ctx        (sw_release_ctx),
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        .gmem_req_fire      (ld_gmem_req_fire),
+    `else
         .gmem_req_fire      (gmem_req_fire),
+    `endif
         .stall_no_slot      (stall_no_slot)
     );
 
@@ -301,11 +430,19 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .release_en            (sw_release_en),
         .release_tag           (sw_release_tag),
         .release_ctx           (sw_release_ctx),
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        .smem_bus_if           (ld_smem_bus_if),
+        .transfer_done         (ld_transfer_done),
+        .done_ctx              (ld_done_ctx),
+        .wr_done_count         (wr_done_count),
+        .smem_req_fire         (ld_smem_req_fire),
+    `else
         .smem_bus_if           (smem_bus_if),
         .transfer_done         (transfer_done),
         .done_ctx              (done_ctx),
         .wr_done_count         (wr_done_count),
         .smem_req_fire         (smem_req_fire),
+    `endif
         .is_multicast          (active_is_multicast),
         .cta_mask              (active_cta_mask),
         .smem_stride           (active_smem_stride),

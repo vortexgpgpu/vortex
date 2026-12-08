@@ -797,6 +797,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH (SOCKET_MEM_TAG_WIDTH)
     ) dxa_gmem_bus_if[1]();
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    wire dxa_busy;
+`endif
 
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
@@ -828,7 +831,11 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .req_bus_if       (per_core_dxa_req_bus_if),
         .smem_bus_if      (dxa_lmem_bus_if),
         .gmem_bus_if      (dxa_gmem_bus_if),
+    `ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+        .busy             (dxa_busy)
+    `else
         `UNUSED_PIN (busy)
+    `endif
     );
 
     // Route DXA lmem requests to per-core buses by the core named in the tag.
@@ -1249,7 +1256,12 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     wire issued_busy = BUSY_REG ? (dcr_bus_if.req_valid | (| per_core_kmu_fire)) : 1'b0;
     wire skid_busy   = BUSY_REG ? (| per_core_kmu_valid) : 1'b0;
     wire busy_r;
+`ifdef VX_CFG_EXT_DXA_S2G_ENABLE
+    // a DXA tensor store's posted writes still owed to memory
+    `BUFFER_EX(busy_r, (|per_core_busy) | (|per_core_lsu_busy) | dcache_link_busy | ~mem_req_empty | mmu_busy | issued_busy | dxa_busy, 1'b1, 1, BUSY_REG);
+`else
     `BUFFER_EX(busy_r, (|per_core_busy) | (|per_core_lsu_busy) | dcache_link_busy | ~mem_req_empty | mmu_busy | issued_busy, 1'b1, 1, BUSY_REG);
+`endif
     assign busy = busy_r | skid_busy;
 
 endmodule

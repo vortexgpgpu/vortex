@@ -1064,6 +1064,42 @@ tests:
   args: -m 128 -n 64 -k 256
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DVX_CFG_TCU_FEDP2K_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=2 -DWGMMA_NRC=8 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2
   shape: {threads: 32, warps: 8}
+# DXA tensor store (VX_CFG_EXT_DXA_S2G_ENABLE) on a 128-byte LMEM row: one
+# group of stores from a 128-byte swizzled tile, columns clipped at the
+# tensor's dim 0, and tile loads issued between the stores on the same
+# worker and LMEM port.
+- id: dxa_s2g_bench-1
+  via: blackbox
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_s2g_bench
+  args: -m0 -s -e16 -l2 -x2 -y2 -t4
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16
+  shape: {threads: 32, warps: 8}
+# The tensor-store epilogue of the ping-pong GEMM: the stores' row reads share
+# the LMEM DMA response path with the TCU's operand reads while the other
+# consumer's stages land through the same DXA port.
+- id: sgemm_tcu_wg_pp-s2g
+  via: blackbox
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_pp
+  args: -m128 -n128 -k256
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_ASYNC_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_STREAM_ENABLE -DB_KMAJOR=1 -DSWZ=1 -DKSUB=4 -DPERSIST=1 -DSTAGES=2 -DS2G=1 -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_IDLE_FIRST=1 -DVX_CFG_DXA_CONTEXTS=2
+  shape: {threads: 32, warps: 16}
+# Its cycles in SimX and RTL: the row reads, line writes and read completion.
+- id: model_parity-dxa-s2g
+  check: model_parity
+  via: blackbox
+  xlen: [64]
+  app: dxa_s2g_bench
+  args: -m0 -s -l2 -x2 -y2 -t4
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_DXA_S2G_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_LMEM_NUM_BANKS=16
+  shape: {threads: 32, warps: 8}
 # Async WGMMA with the 128-byte swizzle and the streaming tile buffers on the
 # 32-bit core the perf baselines measure: two CTAs of one warpgroup share the
 # turn gate, and each stage arrives through the DXA ring.
