@@ -637,6 +637,8 @@ VX_CFG_DXA_IDLE_FIRST = 0
 VX_CFG_DXA_CONTEXTS = 1
 # DXA: 1 = a half-row line that finds the drain busy is held, then written beside its row partner in one LMEM beat; needs an LMEM row of two cache lines.
 VX_CFG_DXA_ROW_MERGE = 0
+# DXA: builds the tensor store (funct3 1): a worker reads a tile from local memory by rows and writes it to global memory as masked cache-line writes, read completion on the issuer's barrier; requires EXT_DXA_ENABLE.
+VX_CFG_EXT_DXA_S2G_ENABLE = false
 # DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2.
 VX_CFG_DXA_MAX_INFLIGHT = 8
 
@@ -849,3 +851,4 @@ VX_CFG_TCU_ASYNC_ENABLE = true
 VX_CFG_TCU_SWIZZLE_ENABLE = true
 VX_CFG_TCU_STREAM_ENABLE = true
 VX_CFG_EXT_CPA_ENABLE = true
+VX_CFG_EXT_DXA_S2G_ENABLE = true
