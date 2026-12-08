@@ -217,7 +217,7 @@ const char *kernel_file = "kernel.vxbin";
 
 uint32_t xm = 64;
 uint32_t xn = 64;
-uint32_t xk = 64;
+uint32_t xk = 128; // K / BK must be a multiple of STAGES with PPK
 // `warps` (= warps per CTA = three warpgroups of ISSUE_WIDTH warps) is
 // derived at runtime from VX_CAPS_ISSUE_WIDTH after the device opens.
 uint32_t warps = 0;
