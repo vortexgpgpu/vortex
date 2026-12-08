@@ -1267,8 +1267,9 @@ Build CIRCT first (§14), then:
 ```
 
 which configures Foldsim against `$TOOLDIR/circt`, builds it, runs its lit
-tests (`check-foldsim`) and installs `bin/foldsim` and `bin/foldsim-opt` into
-`$TOOLDIR/foldsim`:
+tests (`check-foldsim`) and installs `bin/foldsim`, `bin/foldsim-opt` and the
+CPU backend (`bin/foldsim_cpu.py`, and `libexec/foldsim_cpu`: the `circt-opt`,
+`arcilator`, `opt` and `llc` of that CIRCT) into `$TOOLDIR/foldsim`:
 
 ```bash
 cmake -G Ninja -S $FOLDSIM_SRC -B $FOLDSIM_SRC/build \
@@ -1352,7 +1353,8 @@ $TOOLDIR/
 │   └── include/CL/*.h          (REQUIRED — see §6; absence breaks tests/opencl)
 ├── chipstar/                   (bin/hipcc, lib/libCHIP.so, include/hip/)
 ├── circt/bin/                  (circt-verilog, circt-opt, firtool)
-├── foldsim/bin/                (foldsim, foldsim-opt; optional)
+├── foldsim/bin/                (foldsim, foldsim-opt, foldsim_cpu.py; optional)
+├── foldsim/libexec/foldsim_cpu/ (the cpu target's circt-opt, arcilator, opt, llc)
 ├── sta/                        (OpenSTA, optional)
 ├── mesa-vortex/                (lavapipe Vulkan ICD; share/vulkan/icd.d/, optional)
 ├── gem5/                       (slim runtime — build/{X86,ARM}/gem5.opt + configs/)

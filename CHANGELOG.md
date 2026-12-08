@@ -60,6 +60,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Foldsim: threaded FPGA simulation of Vortex on the Alveo V80.** Identical units are time-multiplexed through one copy,
   cycle-exact, from CIRCT; `--driver=foldsim`; the shell comes with the Foldsim install. *Why:* sgemm n=128 runs 50x SimX in
   138k LUTs (FireSim: 219k). V80 only. See [foldsim.md](docs/designs/foldsim.md).
+- **Foldsim on the CPU (`--driver=foldsim --target=cpu`).** Vortex compiled by Foldsim's CPU backend and run in-process behind
+  the `avedsim` emulator interface: each class compiled once by arcilator, every instance its own state, Foldsim's CPU host
+  timing every memory port with the bank model; `hw/syn/foldsim` `TARGET=cpu` builds it from the synthesizable RTL by the
+  classes of `manifests/vortex_cpu.toml`. *Why:* `h100` with 1 core runs `sgemm_tcu` at ~730 cycles/s vs rtlsim's 56.
+  *Limits:* one thread, one clock domain, no waveform; cycles not yet exact against rtlsim.
+  See [simulation.md](docs/simulation.md#threaded-fpga-simulation-foldsim).
 - **Hashed dcache set index (`VX_CFG_DCACHE_SET_HASH`, on by default).** The set index XORs a fold of the tag, so power-of-two
   strides walk the sets; the L2 and L3 keep raw sets. *Why:* rtlsim sgemv 512x512 -20.1% to -23.9% (hit rate 29% -> 85%),
   perf_gate geomean -1.1%.
@@ -93,6 +99,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   The CIRCT, Foldsim, FireSim and SLASH forks moved to [orcaslab](https://github.com/orcaslab).
 - **Toolchain pinned to v3.0.5** (`TOOLCHAIN_REV`): v3.0.4 with the Foldsim 6505fb20e bundle (shell drain-then-reset registers),
   Beacon f28fec7c9 and SLASH 7362fa0d.
+- **Toolchain pinned to v3.0.6** (`TOOLCHAIN_REV`): v3.0.5 with the Foldsim ee63782b bundles (ubuntu/focal, rhel/9) in 50 MB
+  parts: the CPU backend and, in `libexec/foldsim_cpu`, the CIRCT and LLVM tools it runs; `foldsim-lift` is the flow's lift.
 - **Dcache read-merge pairs realign.** A same-word merge pair whose parts a bank served a cycle apart waits for its partner, so its
   later uniform reads merge again. *Why:* vecadd on 4 LSU blocks -11.3% in rtlsim; SimX/RTL gap over 7 sizes 3.9% -> 1.8%.
 - **Foldsim's shell lives in the Foldsim repository** (`FOLDSIM_SHELL`): endpoints, DRAM bank model, register map, in-process host

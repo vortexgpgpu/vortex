@@ -13,6 +13,12 @@
 # $(BUILD_DIR)/bin/foldsim.vbin; run it with
 #   FPGA_BIN_DIR=<that bin> ./ci/blackbox.sh --driver=foldsim --target=hw ...
 # The runtime's avedsim target simulates the same generated design in-process.
+#
+#   make TARGET=cpu [CONFIGS=...] [FOLDSIM_MANIFEST=<toml>]
+#
+# builds Vortex for Foldsim's CPU backend instead: the classes' models
+# compiled by foldsim_cpu.py into $(BUILD_DIR)/cpu, which sim/foldsim_cpu links
+# into the runtime's cpu target (--driver=foldsim --target=cpu).
 
 ROOT_DIR := $(realpath ../../..)
 # A foldsim target manifest (manifests/*.toml) holds the whole recipe of a
@@ -20,14 +26,23 @@ ROOT_DIR := $(realpath ../../..)
 # classes and every option of the driver. Given one, the settings below that it
 # covers default to it; given on the command line, they override it.
 FOLDSIM_MANIFEST ?=
+manifest_get = $(shell python3 $(dir $(FOLDSIM))foldsim_manifest.py get $(FOLDSIM_MANIFEST) $(1))
 ifneq ($(FOLDSIM_MANIFEST),)
 FOLDSIM_MANIFEST := $(abspath $(FOLDSIM_MANIFEST))
-manifest_get = $(shell python3 $(dir $(FOLDSIM))foldsim_manifest.py get $(FOLDSIM_MANIFEST) $(1))
 CONFIGS ?= $(call manifest_get,flow.configs)
 XLEN ?= $(call manifest_get,flow.xlen)
 endif
 include $(ROOT_DIR)/config.mk
 include $(VORTEX_HOME)/hw/syn/common.mk
+# TARGET=cpu (Foldsim-CPU) folds by the classes of manifests/vortex_cpu.toml
+# unless told otherwise (it sets no configuration: CONFIGS stays the build's).
+# Those classes are the stage-sliced core's, with the TCU and the TFU, as the
+# h100 profile builds it: a configuration without one of its units stops at
+# the lift, which names the unit; FOLDSIM_MANIFEST then names a manifest of
+# that configuration's units.
+ifeq ($(TARGET)$(FOLDSIM_MANIFEST),cpu)
+FOLDSIM_MANIFEST := $(VORTEX_HOME)/hw/syn/foldsim/manifests/vortex_cpu.toml
+endif
 
 SRC_DIR := $(VORTEX_HOME)/hw/syn/foldsim
 RTL_DIR := $(VORTEX_HOME)/hw/rtl
@@ -45,8 +60,11 @@ PREFIX ?= build$(XLEN)
 TARGET ?= hw
 DEVICE ?= xcv80-lsva4737-2MHP-e-S
 
-ifneq ($(TARGET), hw)
-$(error TARGET must be hw: the runtime's avedsim target simulates the generated design itself)
+# hw: the V80 image (the runtime's avedsim target simulates the same design).
+# cpu: Foldsim-CPU, the same front end compiled into a CPU simulator (foldsim_cpu.py):
+#      each class one compiled copy, every instance its own state (make cpu).
+ifeq ($(filter hw cpu,$(TARGET)),)
+$(error TARGET must be hw or cpu)
 endif
 
 BUILD_DIR := $(abspath $(PREFIX)_foldsim_$(TARGET))
@@ -97,6 +115,11 @@ RTL_INCLUDE := -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs 
                -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm \
                -I$(RTL_DIR)/cache -I$(RTL_DIR)/fpu -I$(RTL_DIR)/afu/common -I$(FOLDSIM_TARGET_DIR)
 SYNTH_DEFINES := -DSYNTHESIS -DVIVADO -DNDEBUG
+# A CPU simulator holds no vendor cores: the synthesizable RTL without VIVADO,
+# whose floating-point cores are the portable ones (VX_fma_unit and the rest).
+ifeq ($(TARGET),cpu)
+SYNTH_DEFINES := -DSYNTHESIS -DNDEBUG
+endif
 ifdef PERF
 PLATFORM_DEFINES := -DPERF_ENABLE
 endif
@@ -163,6 +186,15 @@ RTL_SRCS := $(shell find $(RTL_DIR) -name '*.sv' -o -name '*.v' -o -name '*.vh')
 SHELL_MODULES := $(notdir $(wildcard $(RTL_DIR)/afu/common/*.sv))
 
 .PHONY: all sources generate kernel-srcs package-ip ooc clean FORCE
+# TARGET=cpu builds the engine (make cpu) and nothing of the image.
+ifeq ($(TARGET),cpu)
+.DEFAULT_GOAL := cpu
+ifneq ($(filter all kernel-srcs generate package-ip ooc $(VBIN),$(MAKECMDGOALS)),)
+$(error TARGET=cpu builds the CPU engine (make cpu, models or sources), not the image goals $(filter all kernel-srcs generate package-ip ooc $(VBIN),$(MAKECMDGOALS)))
+endif
+else ifneq ($(filter cpu models,$(MAKECMDGOALS)),)
+$(error make $(filter cpu models,$(MAKECMDGOALS)) builds the CPU engine: it needs TARGET=cpu)
+endif
 kernel-srcs: $(KERNEL_SRCS)
 
 all: $(VBIN)
@@ -175,17 +207,24 @@ IP_STUBS := $(SCRIPT_DIR)/xilinx_ip_stubs.sv
 sources: $(SRCS_LIST)
 $(SRCS_LIST): $(RTL_SRCS) $(IP_STUBS) $(SCRIPT_DIR)/xilinx_ip_gen.tcl
 	rm -rf $(SRCS_DIR) $@ $@.tmp
+ifeq ($(TARGET),hw)
 	python3 $(SCRIPT_DIR)/check_ip_contracts.py --cflags '$(GEN_CFLAGS)'
+endif
 	cd $(BUILD_DIR) && $(SCRIPT_DIR)/gen_sources.sh -P $(GEN_CFLAGS) -T$(TARGET_TOP) -C$(SRCS_NAME) \
 		-O$(SRCS_NAME).f.tmp $(RTL_PKGS)
+ifeq ($(TARGET),hw)
 	cp $(IP_STUBS) $(SRCS_DIR)/ && echo "$(SRCS_DIR)/$(notdir $(IP_STUBS))" >> $@.tmp
+endif
 	@for f in $(SHELL_MODULES); do \
 		rm -f $(SRCS_DIR)/$$f; \
 		grep -v "/$$f$$" $@.tmp > $@.tmp2 && mv $@.tmp2 $@.tmp; \
 	done
+ifeq ($(TARGET),hw)
 	@# the RAM fold runs here, not in gen_sources.sh (-F), so it patches the sources as read
+	@# (block RAM reads synchronously; a CPU simulator needs no fold)
 	$(RAM_FOLD_PYTHON) $(SCRIPT_DIR)/ram_fold.py --top $(TARGET_TOP) --report $(SRCS_DIR)/ram_fold.rpt \
 		--diff $(SRCS_DIR)/ram_fold.diff $$(grep -E '\.s?v$$' $@.tmp)
+endif
 	@if grep -qE 'localparam +VX_MEM_PORTS *= *0 *;' $(SRCS_DIR)/VX_gpu_pkg.sv; then \
 		echo "ERROR: generated sources resolve VX_MEM_PORTS to 0 (no memory interface)"; exit 1; \
 	fi
@@ -198,6 +237,7 @@ $(LIFT_LIST): $(SRCS_LIST) $(FOLDSIM_LIFT_TOOL) $(CLASSES_STAMP)
 		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS))
 
 generate: $(GEN_SV) $(KERNEL_VH)
+
 # The compiler is the driver and the tools it runs: foldsim-opt beside it and
 # CIRCT's, so a rebuilt tool regenerates the simulator.
 FOLDSIM_TOOLS := $(FOLDSIM) $(wildcard $(dir $(FOLDSIM))foldsim-opt \
@@ -207,6 +247,32 @@ $(GEN_SV): $(TARGET_SRCS) $(FOLDSIM_TOOLS) $(CLASSES_STAMP)
 		--srcs $(TARGET_SRCS) --top $(TARGET_TOP) --out $(GEN_DIR) \
 		$(if $(CIRCT_BIN),--circt-bin $(CIRCT_BIN)) \
 		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS)) $(FOLDSIM_FLAGS) $(FOLDSIM_CLASSES)
+
+# Foldsim-CPU: the classes' models as foldsim extracts them (--models-only:
+# no schedule, no simulator), compiled by foldsim_cpu.py into the engine
+# sim/foldsim_cpu links with Foldsim's CPU host. circt-opt, arcilator, opt and
+# llc are the Foldsim installation's (libexec/foldsim_cpu: the CIRCT it is
+# built on, whose IR the models are); FOLDSIM_CPU_CIRCT_BIN names others. A
+# rebuilt tool regenerates the models or the engine, as it does the simulator.
+MODELS := $(GEN_DIR)/models.mlir
+CPU_DIR := $(BUILD_DIR)/cpu
+FOLDSIM_CPU ?= $(FOLDSIM_PATH)/bin/foldsim_cpu.py
+FOLDSIM_CPU_CIRCT_BIN ?=
+FOLDSIM_CPU_JOBS ?= $(shell nproc)
+.PHONY: models cpu
+models: $(MODELS)
+cpu: $(CPU_DIR)/engine.cpp
+$(MODELS): $(TARGET_SRCS) $(FOLDSIM_TOOLS) $(CLASSES_STAMP)
+	$(FOLDSIM) $(if $(FOLDSIM_MANIFEST),--manifest $(FOLDSIM_MANIFEST) --manifest-var FOLDSIM_WORK_DIR=$(BUILD_DIR)) \
+		--srcs $(TARGET_SRCS) --top $(TARGET_TOP) --out $(GEN_DIR) \
+		$(if $(CIRCT_BIN),--circt-bin $(CIRCT_BIN)) \
+		$(if $(FOLDSIM_MAX_GENERATE_STEPS),--max-generate-steps $(FOLDSIM_MAX_GENERATE_STEPS)) \
+		--static --models-only $(FOLDSIM_FLAGS) $(FOLDSIM_CLASSES)
+FOLDSIM_CPU_TOOLS := $(FOLDSIM_CPU) $(wildcard $(addprefix $(or $(FOLDSIM_CPU_CIRCT_BIN),$(FOLDSIM_PATH)/libexec/foldsim_cpu)/,circt-opt arcilator opt llc))
+$(CPU_DIR)/engine.cpp: $(MODELS) $(FOLDSIM_CPU_TOOLS)
+	python3 $(FOLDSIM_CPU) --models $(MODELS) --top $(TARGET_TOP) --out $(CPU_DIR) \
+		$(if $(FOLDSIM_CPU_CIRCT_BIN),--circt-bin $(FOLDSIM_CPU_CIRCT_BIN)) --jobs $(FOLDSIM_CPU_JOBS) \
+		--define FSCPU_MEM_CHANNEL_SHIFT=$(MEM_CH_SHIFT)
 
 # The kernel around the simulator comes from Foldsim's design-independent
 # flow (foldsim_flow.py, in the Foldsim installation) and FOLDSIM_MANIFEST: the
