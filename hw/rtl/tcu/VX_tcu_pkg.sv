@@ -20,6 +20,12 @@
 
 package VX_tcu_pkg;
 
+`ifdef SIMULATION
+`ifdef SV_DPI
+    `include "dpi_trace.vh"
+`endif
+`endif
+
     import VX_gpu_pkg::*;
 
     // WARNING: Changing this list requires updating format utility functions below

@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <math.h>
 #include <unordered_map>
@@ -19,7 +20,6 @@
 #include <iostream>
 
 #include "svdpi.h"
-#include "verilated_vpi.h"
 
 #ifndef VX_DBG_DEBUG_LEVEL
 #define VX_DBG_DEBUG_LEVEL 3

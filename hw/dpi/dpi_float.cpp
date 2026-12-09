@@ -18,7 +18,6 @@
 #include <util.h>
 #include <nan_box.h>
 #include "svdpi.h"
-#include "verilated_vpi.h"
 
 using namespace vortex;
 
