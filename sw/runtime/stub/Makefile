@@ -14,6 +14,10 @@ CXXFLAGS += -std=c++17 -Wall -Wextra -Wfatal-errors -Werror
 CXXFLAGS += -I$(INC_DIR) -I$(VORTEX_HOME)/sw/kernel/include -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(SW_COMMON_DIR) -I$(RT_COMMON_DIR)
 CXXFLAGS += -fPIC
 CXXFLAGS += $(CONFIGS)
+# The graphics setup math (Binning, sw/common) unfused, as the kernels and tests
+# compile it: GCC contracts a*b+c into FMA by default on aarch64 (not on x86-64),
+# so an ARM host (Kria) would bin with different edge equations than an x86 one.
+CXXFLAGS += -ffp-contract=off
 
 LDFLAGS += -shared -pthread -ldl -Wl,-soname,libvortex.so
 # Look for libvortex-<NAME>.so siblings in the same directory libvortex.so
