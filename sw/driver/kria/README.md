@@ -13,7 +13,7 @@ domain the driver owns, where the IOVA is the device address:
 | `VXK_IOC_INFO` | version, `VXK_INFO_IOMMU`, size of the register window |
 | `mmap` offset 0 | the AFU register window, uncached (AFU control at 0x0000, CP regfile at 0x1000) |
 | `VXK_IOC_MAP` / `UNMAP` | backs a page-aligned device range in [0, 4 GiB) with zeroed pages (2 MiB chunks where possible, cleaned from the CPU caches), mapped read/write; unmap by the base a map used |
-| `VXK_IOC_HOST_ALLOC` / `FREE` | host memory at IOVAs in [4 GiB, 5 GiB), mapped cacheable for the I/O-coherent HPC0 port, mmap'able at the returned offset (the IOVA) |
+| `VXK_IOC_HOST_ALLOC` / `FREE` | host memory at IOVAs in [4 GiB, 5 GiB), non-cacheable for the CPU and the device, mmap'able at the returned offset (the IOVA) |
 | `VXK_IOC_WAIT_IRQ` | waits until the AFU interrupt count passes `seen` or the timeout ends |
 
 The domain's IOVA map: [0, 4 GiB) device addresses (the runtime's), [4 GiB,
@@ -225,7 +225,7 @@ are the AXI ID at the PS port.
 
 | PS port | AFU master | TBU | master ID | stream ID |
 |---|---|---|---|---|
-| S_AXI_HPC0_FPD | CP host port (I/O-coherent) | 0 | 0x200 | 0x0200 |
+| S_AXI_HPC0_FPD | CP host port | 0 | 0x200 | 0x0200 |
 | S_AXI_HP0_FPD | `m_axi_mem_0` | 3 | 0x280 | 0x0E80 |
 | S_AXI_HP1_FPD | `m_axi_mem_1` | 4 | 0x2C0 | 0x12C0 |
 | S_AXI_HP2_FPD | `m_axi_disp` | 4 | 0x300 | 0x1300 |
@@ -262,18 +262,23 @@ from Linux.
 
 ### Coherency
 
-Host memory (the command ring, DMA staging) is mapped cacheable through
-HPC0, so it needs no cache maintenance. For that to hold, the block design
-must enable HPC0 coherency. The Kria top drives the CP host master's AxCACHE
-write-back cacheable (0b1111) and the device and display masters normal
-non-cacheable (0b0011), all non-secure data. The port side is not in this
-driver's hands: the design's `PSU__AFI0_COHERENCY` setting emits no register
-write in `psu_init`, so whether the CCI snoops the HPC0 master depends on
-what the boot firmware has set. Check it on the board before trusting the
-host-memory path. A coherency failure looks like a CP that reads stale ring
-entries or writes completions the CPU never sees. Device memory goes through the non-coherent HP
-ports. The CPU never touches it, and the driver cleans it from the CPU
-caches when it is mapped and invalidates it when it is freed.
+No AFU port snoops the CPU caches on the Kria boot firmware, HPC0 included.
+The Kria top drives the CP host master's AxCACHE write-back cacheable
+(0b1111), but whether the CCI snoops the HPC0 master is set by the boot
+firmware (the design's `PSU__AFI0_COHERENCY` emits no register write in
+`psu_init`), and on the KV260 it does not: with host memory mapped cacheable,
+the CP fetched its first ring entry from DRAM while the CPU's copy was still
+in its cache, read a line of zeros (pure padding to the fetcher), and went
+idle without retiring a command.
+
+So the driver treats every page the same way. It cleans the pages from the
+CPU caches when it maps them, maps them non-cacheable in the SMMU (no
+`IOMMU_CACHE`), and invalidates them when it frees them, since the CP writes
+host memory (completions, DMA downloads) and the AFU writes device memory
+without snooping. The CPU maps host memory write-combining (Normal
+non-cacheable), so the ring, the completion slot and the staging buffers need
+no cache maintenance; the backend's `dmb oshst` before each register write
+orders the ring writes ahead of the tail. The CPU never maps device memory.
 
 ## Load order on the board
 
@@ -353,10 +358,6 @@ Nothing here has run on a KV260. In particular:
 - **Probe and the SMMU.** `arm_smmu.ko` binding the ZynqMP SMMU, the
   boot-device-tree changes, the four stream IDs and their masks, and the
   driver's probe, domain attach and map paths.
-- **HPC0 coherency.** Host memory mapped cacheable through HPC0 needs the CCI
-  to snoop the HPC0 master. That depends on the boot firmware, since
-  `PSU__AFI0_COHERENCY` writes no register, and it must be checked on the
-  board.
 - **Port QoS.** That the direct writes to the AFIFM4 QoS registers take
   effect from Linux (no firmware protection on that space), and that
   FabricQoSEn is 0 on the port.

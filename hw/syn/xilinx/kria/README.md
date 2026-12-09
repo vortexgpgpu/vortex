@@ -38,7 +38,8 @@ carries reach the board, namely the PL clocks and the AFI port widths
   writes in `psu_init`. Snooping also needs the CCI-400 to accept snoops from
   the HPC slave interface and the transactions to be broadcast as outer
   shareable (UG1085, "Cache Coherency"). Both are PS-side settings of the boot
-  firmware, so check them on the board before relying on coherent host memory.
+  firmware, and the KV260's firmware does not make them: the driver therefore
+  maps host memory non-cacheable (`sw/driver/kria/README.md`, "Coherency").
 
 ## Address map
 

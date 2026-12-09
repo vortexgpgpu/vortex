@@ -42,7 +42,7 @@ Terminology used throughout this document:
 
 The GPU is in the PL; its memory and its display are the PS's. Every AFU master
 is a PS slave port: the two memory banks on `S_AXI_HP0/HP1_FPD`, the display
-engine's scanout master on `HP2`, and the CP's host master on the I/O-coherent
+engine's scanout master on `HP2`, and the CP's host master on
 `HPC0`. The A53s reach the AFU's registers through `M_AXI_HPM0_FPD`.
 
 The board fixes two design decisions:
@@ -107,7 +107,7 @@ top, like the XRT and AVED ones, around the shared
 | `ap_clk`, `ap_rst_n` | 1 | Clocking Wizard output, its `proc_sys_reset` |
 | `s_axi_ctrl_*` | 16-bit AXI-Lite | `M_AXI_HPM0_FPD` at `0xA000_0000`, 64 KB |
 | `m_axi_mem_0_*`, `m_axi_mem_1_*` | 64-bit address, 512-bit data | `S_AXI_HP0_FPD`, `S_AXI_HP1_FPD` |
-| `m_axi_host_*` | 64-bit address, 512-bit data | `S_AXI_HPC0_FPD` (coherent) |
+| `m_axi_host_*` | 64-bit address, 512-bit data | `S_AXI_HPC0_FPD` |
 | `m_axi_disp_*` | 64-bit address, 512-bit data | `S_AXI_HP2_FPD` |
 | `vid_clk`, `vid_rst_n` | 1 | `dp_video_ref_clk`, its `proc_sys_reset` |
 | `vid_pixel[35:0]`, `vid_hsync`, `vid_vsync`, `vid_de` | 36 + 3 | `dp_live_video_in_*` |
@@ -120,11 +120,13 @@ block, `0x1000` the CP regfile. Each reset is registered once in its own clock
 domain. The video port packs each 8-bit component into the upper bits of a
 12-bit field, `{R,4'b0,G,4'b0,B,4'b0}`, as the live input takes it.
 
-**AXI attributes.** HPC0 snoops the CPU caches only for cacheable transactions,
-so the CP's host master drives `AxCACHE = 0b1111` (write-back, allocate): the
-ring, the completion slot and DMA staging are coherent with the CPU without cache
-maintenance. The memory banks and scanout drive `0b0011` (normal non-cacheable)
-on the non-snooping HP ports. Every master drives `AxPROT = 0b010` (non-secure
+**AXI attributes.** The CP's host master drives `AxCACHE = 0b1111` (write-back,
+allocate), the attribute HPC0 needs to snoop the CPU caches; the memory banks and
+scanout drive `0b0011` (normal non-cacheable) on the non-snooping HP ports. The
+SMMU's page tables set the attributes that reach the PS, though, and the Kria
+boot firmware does not make the CCI snoop HPC0 (measured on a KV260: a CP with
+cacheable host memory fetched zeros), so the driver maps all AFU memory
+non-cacheable (§4.3). Every master drives `AxPROT = 0b010` (non-secure
 data), as Linux's own masters do.
 
 **Interrupt.** The CP pulses its interrupt for one cycle per retired command.
@@ -452,9 +454,12 @@ IOMMU domain attached to the device and implements the UAPI of
 | `VXK_IOC_WAIT_IRQ {timeout_ns, seen} → {count}` | sleep until the AFU interrupt has fired more than `seen` times |
 | `mmap` offset 0 | the AFU register window, uncached |
 
-Every range of a file is released when it closes. Host memory sits on `HPC0`,
-which is I/O-coherent through the CCI, so the backend's `host_mem_push/pull` stay
-no-ops as on XRT.
+Every range of a file is released when it closes. No AFU port snoops the CPU
+caches on the Kria boot firmware, so the driver cleans every page when it maps it,
+maps it non-cacheable in the SMMU, invalidates it when it frees it, and maps host
+memory write-combining into the process. The backend's `host_mem_push/pull` stay
+no-ops as on XRT, and its `dmb oshst` before each register write orders the ring
+writes ahead of the tail.
 
 The ZynqMP SMMU is an MMU-500, an SMMUv2. The Kria Ubuntu 24.04 kernel
 (`6.8.0-*-xilinx`) builds only `ARM_SMMU_V3`, and the stock device tree leaves the
@@ -545,7 +550,7 @@ transport HAL like the others:
 | `init` | open `/dev/vortex-kria0` (`VORTEX_KRIA_DEV` overrides), `VXK_IOC_INFO`, mmap the registers | open the in-process model |
 | `cp_reg_read/write` | register window + `0x1000` | the model's AXI-Lite |
 | `host_mem_alloc/free` | `VXK_IOC_HOST_ALLOC` + mmap | process memory, as xrtsim |
-| `host_mem_push/pull` | no-op (HPC0 is coherent) | no-op |
+| `host_mem_push/pull` | no-op (host memory is non-cacheable) | no-op |
 | `dev_mem_map/unmap` | `VXK_IOC_MAP/UNMAP` | no-op |
 
 The two targets differ only below the C surface

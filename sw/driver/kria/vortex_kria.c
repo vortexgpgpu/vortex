@@ -127,13 +127,14 @@ static void vxk_free_chunks(struct vxk_dev *vdev, struct list_head *chunks, bool
 	}
 }
 
-// Allocates zeroed pages for `size` bytes and maps them at `iova`. Device
-// memory sits behind non-coherent ports, so its pages are cleaned to memory
-// before the device can read them; host memory sits behind the I/O-coherent
-// port and is mapped cacheable.
-static int vxk_back_range(struct vxk_dev *vdev, struct vxk_range *r, bool coherent)
+// Allocates zeroed pages for `size` bytes and maps them at `iova`. No AFU
+// port snoops the CPU caches (HPC0 would only with boot-firmware CCI and
+// broadcast settings the Kria firmware does not make), so the pages are
+// cleaned to memory once, here, and mapped non-cacheable for the device; the
+// CPU maps host memory non-cacheable too (vxk_mmap_host).
+static int vxk_back_range(struct vxk_dev *vdev, struct vxk_range *r)
 {
-	const int prot = IOMMU_READ | IOMMU_WRITE | (coherent ? IOMMU_CACHE : 0);
+	const int prot = IOMMU_READ | IOMMU_WRITE;
 	u64 off = 0;
 	int ret;
 
@@ -142,6 +143,7 @@ static int vxk_back_range(struct vxk_dev *vdev, struct vxk_range *r, bool cohere
 		unsigned int order = min_t(unsigned int, VXK_CHUNK_ORDER, ilog2(left));
 		struct vxk_chunk *c;
 		struct page *page = NULL;
+		dma_addr_t h;
 
 		// Keep the chunk aligned in IOVA as in memory, so it can map as a block.
 		while (order > 0 && ((r->iova + off) & ((PAGE_SIZE << order) - 1)) != 0) {
@@ -178,16 +180,13 @@ static int vxk_back_range(struct vxk_dev *vdev, struct vxk_range *r, bool cohere
 		c->order = order;
 		list_add_tail(&c->node, &r->chunks);
 
-		if (!coherent) {
-			dma_addr_t h = dma_map_page(vdev->dev, page, 0, PAGE_SIZE << order,
-						    DMA_TO_DEVICE);
-			if (dma_mapping_error(vdev->dev, h)) {
-				ret = -ENOMEM;
-				goto fail;
-			}
-			dma_unmap_page_attrs(vdev->dev, h, PAGE_SIZE << order, DMA_TO_DEVICE,
-					     DMA_ATTR_SKIP_CPU_SYNC);
+		h = dma_map_page(vdev->dev, page, 0, PAGE_SIZE << order, DMA_TO_DEVICE);
+		if (dma_mapping_error(vdev->dev, h)) {
+			ret = -ENOMEM;
+			goto fail;
 		}
+		dma_unmap_page_attrs(vdev->dev, h, PAGE_SIZE << order, DMA_TO_DEVICE,
+				     DMA_ATTR_SKIP_CPU_SYNC);
 
 		ret = iommu_map(vdev->domain, r->iova + off, page_to_phys(page),
 				PAGE_SIZE << order, prot, GFP_KERNEL);
@@ -258,7 +257,7 @@ static long vxk_ioctl_map(struct vxk_file *f, void __user *arg)
 	r->iova = req.dev_addr;
 	r->size = req.size;
 	INIT_LIST_HEAD(&r->chunks);
-	ret = vxk_back_range(vdev, r, false);
+	ret = vxk_back_range(vdev, r);
 	if (ret) {
 		kfree(r);
 	} else {
@@ -313,7 +312,7 @@ static long vxk_ioctl_host_alloc(struct vxk_file *f, void __user *arg)
 	r->iova = iova;
 	r->size = req.size;
 	INIT_LIST_HEAD(&r->chunks);
-	ret = vxk_back_range(vdev, r, true);
+	ret = vxk_back_range(vdev, r);
 	if (ret) {
 		gen_pool_free(vdev->host_iova, iova, req.size);
 		kfree(r);
@@ -341,8 +340,10 @@ static void vxk_release_host_buf(struct vxk_dev *vdev, struct vxk_range *r)
 	u64 size = r->size;
 
 	// User mappings hold their own page references, so pages still mapped
-	// into the process stay valid until it unmaps them.
-	vxk_release_range(vdev, r, false);
+	// into the process stay valid until it unmaps them. The CP writes host
+	// memory (completions, DMA downloads) without snooping, so the pages are
+	// invalidated like device memory.
+	vxk_release_range(vdev, r, true);
 	gen_pool_free(vdev->host_iova, iova, size);
 }
 
@@ -443,6 +444,9 @@ static int vxk_mmap_host(struct vxk_file *f, struct vm_area_struct *vma, u64 off
 			pages[n++] = c->page + i;
 		}
 	}
+	// Normal non-cacheable, like the device's view of these pages: the AFU
+	// does not snoop, so a cached CPU view would go stale both ways.
+	vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
 	vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
 	ret = vm_insert_pages(vma, vma->vm_start, pages, &n);
 	mutex_unlock(&f->lock);

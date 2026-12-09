@@ -183,7 +183,7 @@ block design:
 | `s_axi_ctrl` | `M_AXI_HPM0_FPD` | AFU and CP registers at `0xA000_0000` (64 KB) |
 | `m_axi_mem_0`, `m_axi_mem_1` | `S_AXI_HP0_FPD`, `S_AXI_HP1_FPD` | device memory, translated by the PS SMMU |
 | `m_axi_disp` | `S_AXI_HP2_FPD` | display scanout (its AFI QoS is raised by the driver, see `hw/syn/xilinx/kria/README.md`) |
-| `m_axi_host` | `S_AXI_HPC0_FPD` | host memory (CP ring, DMA), I/O-coherent |
+| `m_axi_host` | `S_AXI_HPC0_FPD` | host memory (CP ring, DMA), non-cacheable (see `sw/driver/kria/README.md`) |
 | `vid_*` | `dp_live_video_in_*` | video to the DisplayPort controller's live input |
 | `interrupt`, `disp_interrupt` | `pl_ps_irq0[0]`, `pl_ps_irq0[1]` | CP (GIC SPI 89, held pulse), display (SPI 90, level) |
 

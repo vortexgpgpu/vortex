@@ -13,7 +13,7 @@
 // bits are the AXI ID of the transaction at the PS port; the second iommus
 // cell is the stream-match mask, 0x3f, so every AXI ID of a port matches.
 //   port             TBU   master ID   SID
-//   S_AXI_HPC0_FPD    0     0x200      0x0200   CP host port (I/O-coherent)
+//   S_AXI_HPC0_FPD    0     0x200      0x0200   CP host port
 //   S_AXI_HP0_FPD     3     0x280      0x0e80   m_axi_mem_0
 //   S_AXI_HP1_FPD     4     0x2c0      0x12c0   m_axi_mem_1
 //   S_AXI_HP2_FPD     4     0x300      0x1300   m_axi_disp
@@ -36,9 +36,10 @@
 		// rising edge. SPI 90: the display's vblank, a level, high.
 		interrupt-parent = <&gic>;
 		interrupts = <0 89 1>, <0 90 4>;
-		// No dma-coherent: the device-memory ports (HP0-HP2) do not snoop;
-		// the driver keeps those pages clean and maps host memory, behind
-		// the coherent HPC0, cacheable.
+		// No dma-coherent: no AFU port snoops the CPU caches (HPC0 would
+		// only with CCI settings the Kria boot firmware does not make), so
+		// the driver keeps every page clean and maps host memory
+		// non-cacheable.
 		iommus = <&smmu 0x0200 0x3f>,
 			 <&smmu 0x0e80 0x3f>,
 			 <&smmu 0x12c0 0x3f>,

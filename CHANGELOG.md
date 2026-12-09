@@ -36,7 +36,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   Each slot needs XLEN alignment. See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#wide-loads-and-stores).
 - **AMD Kria KV260 platform (`--driver=kria`).** Vortex runs as a graphics GPU on the Zynq UltraScale+ K26 SOM and drives the
   board's HDMI/DisplayPort output. The Kria AFU top ([hw/rtl/afu/kria/](hw/rtl/afu/kria/)) puts every master on a PS port (two
-  memory banks on HP0/HP1, scanout on HP2, the CP's host master on the coherent HPC0) and feeds the PS DisplayPort controller's
+  memory banks on HP0/HP1, scanout on HP2, the CP's host master on HPC0) and feeds the PS DisplayPort controller's
   live-video input. The `kv260` card descriptor and a `kria` flow in `gen_platform.py` give the Vivado block-design flow
   ([hw/syn/xilinx/kria/](hw/syn/xilinx/kria/)) and kriasim the same CONFIGS; the flow packages a Kria app
   (`.bit.bin`, device-tree overlay, `shell.json`) for `xmutil loadapp`. Device addresses are IOVAs translated by the PS SMMU:
