@@ -44,12 +44,28 @@
 #ifndef SMEM_PAD_BYTES
 #define SMEM_PAD_BYTES 0
 #endif
+// B_RELAUNCH: the host runs the GEMM a second time in the same device session,
+// with new A and B and the B tile one B row short of a B tile further on, so
+// the first B row the second launch reads is the one the first launch's last
+// B fetch was keyed on (one CTA).
+#ifndef B_RELAUNCH
+#define B_RELAUNCH 0
+#endif
+// B_RELAYOUT: even K tiles stage B K-major, odd K tiles block-major at a base
+// one LMEM bank row short of a B tile further on, so the first bank row an odd
+// tile reads is the one the previous WGMMA's last B fetch was keyed on.
+#ifndef B_RELAYOUT
+#define B_RELAYOUT 0
+#endif
 
 typedef struct {
   uint32_t M, N, K;
   uint64_t A_addr;
   uint64_t B_addr;
   uint64_t C_addr;
+#if B_RELAUNCH
+  uint32_t b_shift;  // B tile offset in LMEM, in elements
+#endif
 } kernel_arg_t;
 
 #endif

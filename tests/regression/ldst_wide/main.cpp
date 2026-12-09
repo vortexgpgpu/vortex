@@ -1,6 +1,7 @@
 // ldst_wide — the wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q) move what
-// the scalar accesses would, in local and global memory, across lane patterns,
-// register groups, word alignments and the limits of their offset.
+// the scalar accesses would, in local and global memory and on the thread's
+// stack, across lane patterns, register groups, word alignments and the limits
+// of their offset.
 
 #include <vortex2.h>
 #include "common.h"
@@ -43,7 +44,7 @@ int main(int argc, char** argv) {
   vx_device_h dev = nullptr;
   CHECK(vx_device_open(0, &dev));
 
-  // One block per core holding all its warps, two waves of blocks.
+  // Two waves of blocks per core.
   uint64_t nt = 0;
   uint64_t nw = 0;
   uint64_t nc = 0;
@@ -56,7 +57,11 @@ int main(int argc, char** argv) {
   CHECK(vx_device_query(dev, VX_CAPS_ISA_FLAGS,      &isa));
   // without the wide forms the kernel moves the same words with generic accesses
   const bool wide = (isa & VX_ISA_EXT_LDST_WIDE) != 0;
-  const uint32_t block = static_cast<uint32_t>(nt * nw);
+  // a block holds all of a core's warps, or as many as fit its slots in local memory
+  uint32_t block = static_cast<uint32_t>(nt * nw);
+  while (block > nt && (RO_WORDS + block * SLOT_WORDS) * sizeof(uint32_t) > lmem_size) {
+    block /= 2;
+  }
   const uint32_t grid = static_cast<uint32_t>(nc * 2);
   const uint32_t num_threads = block * grid;
   const uint32_t words = RO_WORDS + block * SLOT_WORDS;

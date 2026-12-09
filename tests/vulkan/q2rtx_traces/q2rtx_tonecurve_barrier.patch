@@ -1,0 +1,13 @@
+Q2RTX app bug (found by the q2rtx lane, not applied to the 6 recorded traces): tone_mapping_curve.comp blurs the
+per-bin slopes by reading neighbours from s_Shared and then calls computePrefixSum(), whose first statement writes
+s_Shared[linear_idx] -- with no barrier in between, a workgroup shared-memory race. The result depends on how the
+implementation schedules the 128 invocations (llvmpipe runs them one after another between barriers and reads
+already-overwritten neighbours; Vortex's lockstep warps read first). In the traces it decides whether the brightest
+pixels overflow exp2() in tone_mapping_apply (NaN -> black). To compare drivers on equal terms, replay both with
+--replace-shaders <dir> where <dir>/sh51 is this shader rebuilt (glslang -S comp --target-env vulkan1.2 -DVKPT_SHADER -V).
+--- a/src/refresh/vkpt/shader/tone_mapping_curve.comp
++++ b/src/refresh/vkpt/shader/tone_mapping_curve.comp
+@@ -284,2 +284,3 @@
+     // Turn slopes into an inclusive prefix sum:
++    barrier(); // every invocation has read its neighbours' slopes before s_Shared is reused
+     float my_tonecurve = computePrefixSum(my_slope, linear_idx);

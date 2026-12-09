@@ -88,6 +88,17 @@ tests:
     threads: 4
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
 
+# --- 48 warps (rtx5080's shape): 4 issue slices, each holding its own -------- #
+# --- fu_lock, keep export bursts open at once (the OM ingress hold table) ----- #
+- id: box-w48
+  app: gfx_draw3d
+  drivers: [simx, rtlsim]
+  shape:
+    cores: 1
+    warps: 48
+    threads: 4
+  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
+
 # --- multi-cluster (static tile ownership must hold across clusters) --------- #
 - id: box-2clu-2core
   app: gfx_draw3d

@@ -21,6 +21,13 @@
 #define LMEM_PAD 0
 #endif
 
+// B_KMAJOR: elements of padding after each staged B^T row, so a B row's
+// stride in shared memory is tileK + B_LDM_PAD. It must keep the stride a
+// multiple of the TCU's B K-slice (vx_make_smem_desc).
+#ifndef B_LDM_PAD
+#define B_LDM_PAD 0
+#endif
+
 // K tiles per iteration of the K loop
 #ifndef KUNROLL
 #define KUNROLL 1

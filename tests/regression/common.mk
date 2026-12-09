@@ -22,10 +22,9 @@ CONFIGS := $(if $(findstring -DWGMMA_RS,$(CONFIGS))$(findstring -DWGMMA_SS,$(CON
 endif
 
 # config.mk folded the profile in before this app appended its own flags; fold
-# again so an app flag replaces the profile's setting of the same knob.
-ifneq ($(strip $(PROFILE)),)
+# again so an app flag replaces the profile's or the caller's setting of the
+# same knob (an app's X_DISABLE over a caller's X_ENABLE).
 CONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --profile=$(PROFILE) --xlen=$(XLEN) --merge-configs --cflags='$(CONFIGS)')
-endif
 
 XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
 
@@ -69,6 +68,8 @@ LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+# No errno from libm on the device: fmaf, sqrtf and the like compile inline
+LLVM_CFLAGS += -fno-math-errno
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond
 LLVM_CFLAGS += -mllvm -disable-loop-idiom-all # disable memset/memcpy loop idiom
 LLVM_CFLAGS += -Wno-unused-command-line-argument
@@ -103,7 +104,8 @@ VX_LIBS += -L$(LIBC_PATH)/lib -lm -lc
 VX_LIBS += $(LIBCRT_PATH)/lib/baremetal/libclang_rt.builtins-riscv$(XLEN).a
 #VX_LIBS += -lgcc
 
-VX_LDFLAGS += -Wl,-Bstatic,--gc-sections,-T,$(VORTEX_HOME)/sw/kernel/scripts/link$(XLEN).ld,--defsym=STARTUP_ADDR=$(STARTUP_ADDR) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(VX_LIBS)
+include $(VORTEX_HOME)/sw/kernel/scripts/kernel_link.mk
+VX_LDFLAGS += $(VX_KERNEL_LDFLAGS) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(VX_LIBS)
 
 VX_STARTUP_SRC := $(VORTEX_HOME)/sw/kernel/src/vx_start.S
 VX_KMU_FLAG := $(if $(filter vortex2,$(KERNEL_LIB)),-DKMU_ENABLE)
@@ -195,7 +197,9 @@ kernel.dump: kernel.elf
 kernel.vxbin: kernel.elf
 	OBJCOPY=$(VX_CP) $(VORTEX_HOME)/sw/kernel/scripts/vxbin.py $< $@
 
-$(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a:
+# FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
+# config stamp); a bare rule would link the first build's library forever.
+$(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a: FORCE
 	$(MAKE) -C $(VORTEX_KN_PATH)
 
 RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE)) $(if $(SAIF),SAIF=$(SAIF))
@@ -290,9 +294,10 @@ else
 endif
 
 # foldsim: TARGET=hw runs FPGA_BIN_DIR's foldsim.vbin (hw/syn/foldsim) on the V80;
+# TARGET=cpu runs it compiled by Foldsim-CPU (sim/foldsim_cpu), in-process;
 # TARGET=avedsim, the default, simulates the same kernel in-process.
 run-foldsim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,avedsim)
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
 ifeq ($(TARGET), hw)
 	$(VORTEX_HOME)/ci/v80_preflight.sh
 	VRT_DEVICE_BDF=$(VRT_DEVICE_BDF) VRT_VBIN_PATH=$(FPGA_BIN_DIR)/foldsim.vbin LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)

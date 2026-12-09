@@ -14,6 +14,7 @@
 #pragma once
 
 #include "instr_trace.h"
+#include <functional>
 #include <queue>
 #include <vector>
 
@@ -59,9 +60,9 @@ private:
 	// A SIMD slice wider than the fanout limit (8 lanes, plus half) splits
 	// into packets through a registered iterator.
 	bool iter_out_reg_;
-	bool release_on_accept_ = false;
+  bool release_on_accept_ = false;
 
-	friend class SimObject<Dispatcher>;
+  friend class SimObject<Dispatcher>;
 };
 
 }

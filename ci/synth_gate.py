@@ -2,7 +2,7 @@
 """synth_gate — synthesis-regression gate over a checked-in golden baseline.
 
 Same shape as the perf_gate (ci/perf_baseline.py): a golden baseline per build,
-a hard threshold around it, and baselines that only a human updates. The
+a hard threshold around it, and baselines that only the update command writes (X-EV-1). The
 assertion differs: instead of rtlsim cycles it compares THIS commit's
 post-synthesis timing and area against the recorded numbers, so an RTL change
 that quietly costs timing closure or area cannot land green.
@@ -242,13 +242,32 @@ def dut_names(dut_root):
 
 # --- Beacon, both targets ----------------------------------------------------
 
+def toolchain_dir():
+    """The prebuilt toolchain, resolved the way make resolves it: $TOOLDIR,
+    else the TOOLDIR the build tree in the working directory was configured
+    with (config.mk's `TOOLDIR ?=`), else configure's default. A merge-base
+    reference build configured from anything else could use another toolchain
+    than the build it is compared with."""
+    if os.environ.get("TOOLDIR"):
+        return os.environ["TOOLDIR"]
+    try:
+        with open("config.mk") as fh:
+            for line in fh:
+                m = re.match(r"\s*TOOLDIR\s*[?:]?=\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return os.path.expanduser("~/tools")
+
+
 def beacon_tool():
     """The Beacon driver (orcaslab/beacon's `beacon`), resolved the way
     hw/syn/common.mk resolves it: $BEACON, else $BEACON_PATH/bin/beacon, else
     the toolchain's $TOOLDIR/beacon/bin/beacon, else `beacon` on the PATH."""
     if os.environ.get("BEACON"):
         return os.environ["BEACON"]
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     root = os.environ.get("BEACON_PATH") or os.path.join(tooldir, "beacon")
     binary = os.path.join(root, "bin", "beacon")
     if os.path.exists(binary):
@@ -581,7 +600,7 @@ class Beacon(Tool):
 
     Depth is deterministic -- the same RTL and tools give the same levels -- so
     the gate has no tolerance: a unit that gets deeper fails, by name, until it
-    is fixed or a human re-records it. Area is as deterministic, but a feature
+    is fixed or re-recorded per X-EV-1. Area is as deterministic, but a feature
     adds some by design, so a resource of the design fails past its baseline
     by more than fpga_gate's LUT tolerance (metric_tolerance), and a memory
     that moves between distributed and block RAM shows as both columns
@@ -969,7 +988,7 @@ def tool_version(name, flag, package=None, line_prefix=None):
     the prebuilt toolchain is not on PATH, and a version recorded from some other
     copy of yosys would make the baseline's tool env a lie.
     """
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     package = package or name
     # <PACKAGE>_PATH overrides the toolchain copy, as in hw/syn/common.mk.
     root = os.environ.get(package.upper() + "_PATH") or \
@@ -1065,12 +1084,15 @@ def load_catalog(root, tool, xlen=32, baselines_from=None):
         if bid in builds:
             sys.exit("ERROR: duplicate build id '%s' in %s"
                      % (bid, spec_path(root, tool.spec or tool.gate)))
-        required = {"dut", "clock_mhz", "configs"} | ({tool.budget_key} if tool.budget_key else set())
-        missing = required - set(entry)
+        missing = {"dut", "clock_mhz", "configs"} - set(entry)
         if missing:
             sys.exit("ERROR: %s: missing %s" % (bid, ", ".join(sorted(missing))))
         group = entry.get("group", "default")
         build = dict(entry)
+        # The budget is checked only for the builds a run selects (see
+        # check_budgets()): an entry another group has not budgeted yet must
+        # not stop `-b graphics`, and a selected build never runs without one.
+        build["no_budget"] = bool(tool.budget_key) and tool.budget_key not in entry
         build["group"] = group
         build["configs"] = entry["configs"] or ""
         # A build may pin its own ISA width and hardware profile
@@ -1115,6 +1137,13 @@ def select(builds, selectors):
         for b in hits:
             picked[b["id"]] = b
     return [picked[b] for b in sorted(picked)]
+
+
+def check_budgets(selected, tool):
+    """Every build a run gates needs its catalog budget (area is held to it)."""
+    unbudgeted = [b["id"] for b in selected if b.get("no_budget")]
+    if unbudgeted:
+        sys.exit("ERROR: %s: missing %s" % (", ".join(unbudgeted), tool.budget_key))
 
 
 def config_hash(build, env, tool):
@@ -1189,7 +1218,7 @@ def prepare_build_tree(root, build_dir, xlen):
     """Configure the gate's own out-of-tree build if it is not there yet."""
     if os.path.exists(os.path.join(build_dir, "config.mk")):
         return
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     os.makedirs(build_dir, exist_ok=True)
     print("configuring build tree %s (xlen=%d, tooldir=%s)"
           % (build_dir, xlen, tooldir))
@@ -1637,6 +1666,10 @@ def gate(result, env, args, gated, tool):
                                % (tool.area, cur, budget, 100 * excess, 100 * tol))
 
     base = build.get("baseline") or {}
+    if vs_base and build.get("ungated"):
+        # --configs: the catalog baseline was recorded without these flags, so
+        # there is nothing to compare with (the --against diff gates instead).
+        vs_base = []
     if vs_base and not any(base.get(m) is not None for m in vs_base):
         return verdict("NO-BASELINE",
                        ["no recorded baseline (run --update-baseline)"])
@@ -1653,7 +1686,12 @@ def gate(result, env, args, gated, tool):
             reasons.append("%s: not measured by this run" % m)
             continue
         tol = threshold(build, m, args)
-        delta = (cur - ref) / ref if ref else 0.0
+        if ref:
+            delta = (cur - ref) / ref
+        else:
+            # A zero baseline has no relative tolerance: any amount is a change
+            # (20 block RAMs where there were none must not read as 0 %).
+            delta = 0.0 if cur == ref else (float("inf") if cur > ref else float("-inf"))
         if abs(delta) <= tol:
             continue
         better = (delta > 0) == (m in HIGHER_IS_BETTER)
@@ -1790,13 +1828,22 @@ def report(results, env, args, gated, tool, mode="gate"):
 # reference runs (--against, --against-rev)
 # ---------------------------------------------------------------------------
 
+# The design's generators: configure, which runs them with the options the
+# design point records, ci/gen_config.py, which folds the TOMLs and a build's
+# hardware profile into the headers, the profiles, and the generators of the
+# RTL configure writes into the build tree. Their output is design, so with
+# this checkout's copies a generator-only change would be measured on both
+# sides and never show in the diff.
+DESIGN_GEN = ("configure", "ci/gen_config.py", "profiles",
+              "hw/scripts/geom_setup_gen.py", "hw/scripts/geom_prep_prog.py",
+              "hw/scripts/geom_setup_vectors.py")
 # Where --against-rev's reference takes REV's files: the RTL, the harnesses,
-# the RTL the flows add (DPI headers, the ASIC RAM stubs) and the
-# configuration; submodules are taken at the commit REV pins. Every other
-# file is this checkout's, so both sides are measured by the same flow and
-# the same tools.
+# the RTL the flows add (DPI headers, the ASIC RAM stubs), the configuration
+# and DESIGN_GEN; submodules are taken at the commit REV pins. Every other
+# file is this checkout's (hw/scripts' flow scripts among them), so both
+# sides are measured by the same flow and the same tools.
 REF_PATHS = ("hw/rtl", "hw/unittest", "hw/dpi", "hw/syn/libs/no_mem",
-             "VX_config.toml", "VX_types.toml")
+             "VX_config.toml", "VX_types.toml") + DESIGN_GEN
 # Tracked paths no Beacon run reads: the reference stays valid across them.
 FLOW_EXCLUDE = ("docs", "sim", "tests", "**/*.md")
 # The default of --against-rev: how CI passes a pull request's merge base.
@@ -2425,10 +2472,12 @@ def main(argv=None, default_tool="xilinx"):
     env = tool.env(args)
 
     selected = select(builds, args.build)
+    check_budgets(selected, tool)
     if args.configs:
         for b in selected:
             b["configs"] = (b["configs"] + " " + args.configs).strip()
             b["baseline"] = {}
+            b["ungated"] = True
     for b in selected:
         warning = tool.env_warning(b, env)
         if warning:

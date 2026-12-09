@@ -40,6 +40,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter MEM_OUT_BUF       = 0,
     parameter IS_LLC            = 0,        // last-level cache: AMOs commit locally here
     parameter AMO_ENABLE        = 0,        // synthesize atomic-op logic
+    parameter WRSP_ENABLE       = 0,        // some port's writes may ask for a response (mem_bus_attr_t::is_wrsp)
     parameter LATENCY           = 2,        // pipeline depth; >2 defers the data array to break the tag->data path
     // Words per core response. Above 1, response word k is the line's word
     // whose select rides in the request tag at RSP_WSEL_OFFS + k * RSP_WSEL_STRIDE.
@@ -102,14 +103,19 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     input wire                          flush_begin,
     input wire                          flush_skip,
     input wire [`UP(UUID_WIDTH)-1:0]    flush_uuid,
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // Work in progress that shows on no input: the cache's clock gate stays
+    // open while any bank is busy.
+    output wire                         busy,
+`endif
     output wire                         flush_end
 );
     localparam PIPELINE_STAGES = LATENCY;
     localparam PIPE_EX = LATENCY - 2;       // extra data-deferral stages (0 = classic 2-stage)
-    // mem-req queue depth (pow2): max of pipeline floor (2*PIPELINE) and writeback reservation (MSHR), plus MREQ_SIZE extra slots.
-    // A writeback cache emits an eviction request alongside the fill on a dirty miss, so up to MSHR_SIZE writebacks can
-    // enqueue at once (one per outstanding miss); reserving MSHR_SIZE slots keeps the queue from stalling the fill drain that frees them.
-    localparam MREQ_QUEUE_SIZE = 1 << `CLOG2(`MAX(2 * PIPELINE_STAGES, WRITEBACK ? MSHR_SIZE : 0) + MREQ_SIZE);
+    // mem-req queue depth (pow2): max of pipeline floor (2*PIPELINE) and, for a writeback cache, room for MSHR_SIZE
+    // misses and for a pipeline of sector writebacks, plus MREQ_SIZE extra slots. A writeback cache reserves each
+    // pending fill's writeback room in this queue (g_mreq_resv), so the fills that free it are never refused.
+    localparam MREQ_QUEUE_SIZE = 1 << `CLOG2(`MAX(2 * PIPELINE_STAGES, WRITEBACK ? `MAX(MSHR_SIZE, (PIPELINE_STAGES + 2) * `CS_SECTORS_PER_LINE) : 0) + MREQ_SIZE);
     // core-rsp queue depth (pow2): registered-skid minimum (2) plus CRSQ_SIZE extra slots
     localparam CRSQ_QUEUE_SIZE = 1 << `CLOG2(2 + CRSQ_SIZE);
     `STATIC_ASSERT(LATENCY >= 2, ("invalid parameter: cache bank LATENCY must be >= 2"))
@@ -193,7 +199,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire mshr_valid_empty;
     wire mshr_probe_pending_ld, mshr_probe_pending_amo;
     wire mshr_any_ld, mshr_any_amo, mshr_persist_ld, mshr_persist_amo;
-    wire mreq_queue_empty, mreq_queue_alm_full;
+    wire mreq_queue_empty, mreq_queue_alm_full, mreq_queue_full;
+    // admission limit for work that queues memory requests (see g_mreq_resv)
+    wire mreq_resv_alm_full;
     wire [`CS_LINE_ADDR_WIDTH-1:0] mem_rsp_addr;
     wire [`UP(`CS_SECTOR_SEL_BITS)-1:0] mem_rsp_sector; // sector this fill installs
     wire [MSHR_ADDR_WIDTH-1:0] mshr_alloc_id, mshr_previd;
@@ -204,7 +212,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire mshr_pending_ovl_raw;
 
     // MSHR replay (dequeue) sideband
-    wire                           replay_valid, replay_ready, replay_rw;
+    wire                           replay_valid, replay_ready, replay_rw, replay_ready_ns;
     wire [`CS_LINE_ADDR_WIDTH-1:0] replay_addr;
     wire [WORD_SEL_WIDTH-1:0]      replay_wsel;
     wire [WORD_SIZE-1:0]           replay_byteen;
@@ -240,6 +248,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // fwd_fire: it completes at the forward-response port; fwd_pending: a
     // forward drain is in progress (blocks the next fill from re-staging).
     wire fwd_head, fwd_fire, fwd_pending;
+    // fwd_head before its ~pipe_stall gate (see STALL_FREE_GRANTS)
+    wire fwd_head_ns;
     wire [`CS_WORD_WIDTH-1:0] fwd_word;
 
     // Fill buffer: the sector staged at fill accept; it feeds the forward-
@@ -310,6 +320,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     end
     // Queued AMO results are still writes to land in the array.
     wire no_pending_req = ~pipe_inflight && mreq_queue_empty && lazyq_empty && ~amo_commit_busy;
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    wire flush_busy;
+`endif
 
     VX_cache_flush #(
         .CACHE_SIZE (CACHE_SIZE),
@@ -337,6 +350,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         // accepted at the input is still in the pipeline, so pipe_inflight holds
         // bank_empty low until allocation completes at st0.
         .mshr_empty  (mshr_valid_empty),
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        .busy        (flush_busy),
+    `endif
         .bank_empty  (no_pending_req)
     );
 
@@ -372,10 +388,11 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // disjoint words carry no order constraint, so the entry may hide and the
     // prober proceed as a fresh hit — which keeps a streaming drain from being
     // stalled one cycle per incoming same-line beat.
-    wire replay_link_hold = replay_valid && mshr_allocate_st0 && ~pipe_stall
-                         && (st0.req.addr == replay_addr)
-                         && (replay_rw || st0.req.rw)
-                         && (replay_wsel == st0.req.word_idx);
+    wire replay_link_hold_ns = replay_valid && mshr_allocate_st0
+                            && (st0.req.addr == replay_addr)
+                            && (replay_rw || st0.req.rw)
+                            && (replay_wsel == st0.req.word_idx);
+    wire replay_link_hold = replay_link_hold_ns && ~pipe_stall;
 
     // Lazy fetch: a write-miss root's fill loops back (lazyq) as a data-less
     // fill below memory fills. A load/AMO head of a partial chain parks and
@@ -400,10 +417,11 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     `UNUSED_VAR ({lz_st1, lz_stc.is_lazy})
     wire park_sel     = (LAZY_FETCH != 0) && chain_partial && mshr_dequeue_reads;
     wire refetch_hold = st0.req.valid && st0.req.is_fill && refetch_st0;
-    // The chain's head waits out a refetch at S0, and a head that would park
-    // waits for memory-request room; nothing else is selected meanwhile. Built
-    // from registers only and applied at the MSHR output, off the dequeue cone.
-    wire replay_block = refetch_hold || (park_sel && mreq_queue_alm_full);
+    // The chain's head waits out a refetch at S0; nothing else is selected
+    // meanwhile. A head that parks needs no room: its refetch is on its chain's
+    // reservation (g_mreq_resv). Built from registers only and applied at the
+    // MSHR output, off the dequeue cone.
+    wire replay_block = refetch_hold;
 
     // A fill starts a replay chain, and a chain carries at most one AMO (no
     // request enters behind a pending AMO), so a fill waits until the AMO
@@ -428,34 +446,63 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire amo_wb_path   = amo_wb_pending && ~amo_hit_st1;
     wire creq_enable   = creq_grant && (amo_creq_path || amo_wb_path);
 
-    assign replay_ready   = replay_grant && ~fwd_head && ~replay_link_hold && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
-    assign mem_rsp_ready  = fill_grant && ~fwd_pending && ~replay_link_hold && ~amo_wbq_full && ~refetch_inflight
-                         && ~replay_block && ~(WRITEBACK && mreq_queue_alm_full) && ~pipe_stall;
-    assign flush_ready    = flush_grant && ~(WRITEBACK && mreq_queue_alm_full) && ~pipe_stall;
+    // The grants again with the ~pipe_stall terms of fwd_head and
+    // replay_link_hold left out. Every ready and fire below ANDs ~pipe_stall
+    // itself, and without a stall these grants equal the ones above, so they
+    // are the same signals; pipe_stall, a late commit-stage term, then enters
+    // each ready and fire once, at its last gate, and not again through the
+    // grant chain. The selects above keep the gated grants. Only an LLC with
+    // atomics takes them: there the AMO writeback fire feeds the writeback
+    // queue's count and key matches, while in an L1 bank the split costs depth
+    // on the core-request ready instead.
+    localparam STALL_FREE_GRANTS = (IS_LLC != 0) && (AMO_ENABLE != 0);
+    wire fwd_head_g         = STALL_FREE_GRANTS ? fwd_head_ns : fwd_head;
+    wire replay_link_hold_g = STALL_FREE_GRANTS ? replay_link_hold_ns : replay_link_hold;
+    wire replay_mux_ns   = replay_valid && ~fwd_head_g && ~replay_link_hold_g;
+    wire fill_mux_ns     = (mem_rsp_valid || lazyq_valid) && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full
+                        && ~refetch_inflight && ~replay_block;
+    wire fill_grant_ns   = replay_grant && ~replay_mux_ns;
+    wire flush_grant_ns  = fill_grant_ns && ~fill_mux_ns;
+    wire creq_grant_ns   = flush_grant_ns && ~flush_valid;
+
+    // the replay's dequeue as the MSHR's stage-0 lookups see it: the stall left
+    // out, since a stall also holds stage 0 and its lookups count for nothing
+    assign replay_ready_ns = replay_grant && ~fwd_head_ns && ~replay_link_hold_ns && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full);
+    assign replay_ready   = replay_grant && ~fwd_head_g && ~replay_link_hold_g && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
+    assign mem_rsp_ready  = fill_grant_ns && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full && ~refetch_inflight
+                         && ~replay_block && ~pipe_stall;
+    assign flush_ready    = flush_grant_ns && ~(WRITEBACK && mreq_resv_alm_full) && ~pipe_stall;
     // a core request may become a write-miss root, which pushes to lazyq.
-    wire   creq_alm_full  = mreq_queue_alm_full || lazyq_alm_full || replay_block;
+    wire   creq_alm_full  = mreq_resv_alm_full || lazyq_alm_full || replay_block;
     // A queued AMO result drains through the core-request slot, while a full
     // AMO writeback queue holds off the fills that drain the lazy queue. So
     // the writeback is not held to the lazy queue's pipeline reservation when
     // the pipe is empty: then only the writeback itself can push, and a free
     // slot is room enough.
     wire   lazyq_wb_block = lazyq_alm_full && (pipe_inflight || lazyq_full);
-    wire   amo_wb_alm_full = mreq_queue_alm_full || lazyq_wb_block || replay_block;
-    assign core_req_ready = creq_grant && ~creq_alm_full && ~mshr_alm_full && ~pipe_stall
+    wire   amo_wb_alm_full = mreq_resv_alm_full || lazyq_wb_block || replay_block;
+    assign core_req_ready = creq_grant_ns && ~creq_alm_full && ~mshr_alm_full && ~pipe_stall
                          && ~amo_commit_busy && ~req_input_defer;
 
     wire init_fire    = init_valid;
     wire replay_fire  = replay_valid && replay_ready;
     wire mem_rsp_fire = mem_rsp_valid && mem_rsp_ready;
-    wire lazy_fire    = lazy_sel && mem_rsp_ready;
-    wire fill_fire    = mem_rsp_fire || lazy_fire;
+    // The lazy queue's pop in an LLC without atomics: its fill ready from the
+    // stall-free grant (the STALL_FREE_GRANTS form, equal without a stall), so
+    // pipe_stall enters the pop once, at its last gate. An LLC with atomics
+    // already has that form in mem_rsp_ready.
+    wire replay_mux_sf    = replay_valid && ~fwd_head_ns && ~replay_link_hold_ns;
+    wire mem_rsp_ready_sf = replay_grant && ~replay_mux_sf && ~fwd_pending && ~replay_link_hold_ns && ~amo_wbq_full
+                         && ~refetch_inflight && ~replay_block;
+    wire lazy_fire    = lazy_sel && (STALL_FREE_GRANTS ? mem_rsp_ready : (mem_rsp_ready_sf && ~pipe_stall));
+    wire fill_fire    = (mem_rsp_valid || lazyq_valid) && mem_rsp_ready;
     wire park_fire    = replay_fire && park_sel;
     wire flush_fire   = flush_valid && flush_ready;
     // amo_wb_path already excludes the cycle a fresh AMO commits at S1, so the
     // writeback never races the chain update.
-    wire amo_wb_fire   = amo_wb_path && creq_grant && ~amo_wb_alm_full && ~mshr_alm_full && ~pipe_stall;
+    wire amo_wb_fire   = amo_wb_path && creq_grant_ns && ~amo_wb_alm_full && ~mshr_alm_full && ~pipe_stall;
     wire core_req_fire = ((amo_creq_path && ~creq_alm_full) || (amo_wb_path && ~amo_wb_alm_full))
-                       && creq_grant && ~mshr_alm_full && ~pipe_stall;
+                       && creq_grant_ns && ~mshr_alm_full && ~pipe_stall;
 
     wire [MSHR_ADDR_WIDTH-1:0] mem_rsp_id = mem_rsp_tag[MSHR_ADDR_WIDTH-1:0];
     wire [MSHR_ADDR_WIDTH-1:0] fill_id    = lazy_sel ? lazyq_id : mem_rsp_id;
@@ -591,6 +638,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     `UNUSED_VAR (evict_valid_st0)
     wire [`CS_SECTORS_PER_LINE-1:0] evict_dirty_mask_st0;
     wire [`CS_TAG_SEL_BITS-1:0] evict_tag_st0;
+    wire [NUM_WAYS*`CS_SECTORS_PER_LINE-1:0] dirty_set_st1, dirty_clr_wb_st1, dirty_clr_nwb_st1;
 
     // A fill into a line that is already resident (a sector refill) must target
     // the resident way, not a fresh victim, so the new sector lands in the same
@@ -702,6 +750,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .evict_valid (evict_valid_st0),
         .evict_dirty_mask (evict_dirty_mask_st0),
         .evict_tag   (evict_tag_st0),
+        .dirty_set   (dirty_set_st1),
+        .dirty_clr_wb (dirty_clr_wb_st1),
+        .dirty_clr_nwb (dirty_clr_nwb_st1),
         .partial_match (partial_match_st0)
     );
 
@@ -761,12 +812,28 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // for the data array (victim way for fill/flush, hit way otherwise).
     // A tags-hit demoted to a chained miss must not touch the array: its store
     // would land ahead of the older chained requests it is ordered behind, and
-    // it writes on its in-order replay instead.
+    // it writes on its in-order replay instead. The demotion gates the array's
+    // write enable, not the tag matches: the matches also form the array
+    // address, and a demoted load's read is discarded at either way, so the
+    // MSHR pending cone stays off the tag-compare -> data-address path.
     always @(*) begin
         dat_in = st0;
         dat_in.req.way_idx = evict_way_st0;
-        dat_in.tag_matches = tag_matches_st0 & {NUM_WAYS{~creq_hit_order_hazard_st0}};
+        dat_in.tag_matches = tag_matches_st0;
     end
+
+    wire hit_hazard_std;
+    VX_pipe_register #(
+        .DATAW  (1),
+        .RESETW (0),
+        .DEPTH  (PIPE_EX)
+    ) reg_dat_hazard (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (~pipe_stall),
+        .data_in  (creq_hit_order_hazard_st0),
+        .data_out (hit_hazard_std)
+    );
 
     // commit path: the request (with the resolved hit/victim way and MSHR id)
     // plus the lookup delta. The word payload is dropped here.
@@ -1004,7 +1071,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .merge_write  (do_merge_stc && ~pipe_stall),
         .flush        (do_flush_std && ~pipe_stall),
         .read         (do_read_std && ~pipe_stall),
-        .write        (do_write_std && ~pipe_stall),
+        .write        (do_write_std && ~hit_hazard_std && ~pipe_stall),
         .evict_way    (stD.req.way_idx),
         .tag_matches  (stD.tag_matches),
         .line_idx     (stD.req.addr[`CS_LINE_SEL_BITS-1:0]),
@@ -1086,6 +1153,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `UNUSED_PIN (size)
     );
 
+    // The core response queue's ready (driven at the queue below): the MSHR's
+    // forwarding lookup reads it.
+    wire crsp_queue_ready;
+
     VX_cache_mshr #(
         .INSTANCE_ID (`SFORMATF(("%s-mshr", INSTANCE_ID))),
         .BANK_ID     (BANK_ID),
@@ -1128,7 +1199,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .dequeue_data        ({replay_wsel, replay_byteen, replay_data, replay_tag, replay_idx, replay_amo}),
         .dequeue_id          (replay_id),
         .dequeue_ready       (replay_ready || fwd_fire),
-        .dequeue_fwd         (fwd_fire),
+        .dequeue_lookup      (replay_ready_ns || (fwd_head_ns && crsp_queue_ready)),
+        .dequeue_fwd_lookup  (fwd_head_ns && crsp_queue_ready),
         .dequeue_park        (park_sel),
         .dequeue_park_retry  (chain_retry),
         .dequeue_block       (replay_block),
@@ -1152,6 +1224,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .allocate_previd     (mshr_previd),
         `UNUSED_PIN (allocate_ready),
         .finalize_valid      (mshr_finalize_st1 && ~pipe_stall),
+        .finalize_lookup     (mshr_finalize_st1),
         .finalize_is_release (mshr_release_st1),
         // Only link an entry into the pending chain if it is KEPT (a miss). A
         // released (hit) entry must never become a chain member: otherwise the
@@ -1259,6 +1332,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             .core_req_is_amo        (core_req_amo.amo_valid),
             .core_req_rw            (core_req_rw),
             .core_req_fire          (core_req_fire),
+            .core_req_idx           (core_req_idx),
+            .core_req_addr          (core_req_addr),
             .rw_st0                 (st0.req.rw),
             .mshr_probe_pending_ld  (mshr_probe_pending_ld),
             .mshr_probe_pending_amo (mshr_probe_pending_amo),
@@ -1308,8 +1383,34 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // not respond locally (its result returns via the passthru replay). Suppress
     // while a same-line AMO is chain-stalled so a held read enqueues once.
     // ========================================================================
-    wire crsp_queue_valid = do_read_stc && eff_hit_stc && ~is_amo_fwd_st1 && ~amo_chain_stall;
-    wire crsp_queue_ready;
+    // A write that asks for a response (mem_bus_attr_t::is_wrsp) gets one as it
+    // commits its first pass: from then on every access to its line at this bank
+    // is ordered after it (a hit has written the line; a miss holds its place in
+    // the line's MSHR chain and its memory write is queued ahead of any later
+    // fill). The response carries no data.
+    // Only a cache with a response-asking port builds it: elsewhere the bit is
+    // tied off at the wrapper, and a tie that crosses the pipeline registers
+    // would leave the logic in.
+    wire wrsp_req_stc;
+    if (MEM_ATTR_WRSP) begin : g_wrsp_req
+        assign wrsp_req_stc = (WRSP_ENABLE != 0) && do_write_stc && ~stC.req.is_replay
+                           && stC.req.attr[MEM_ATTR_WRSP_OFFS];
+    end else begin : g_no_wrsp_req
+        `UNUSED_PARAM (WRSP_ENABLE)
+        assign wrsp_req_stc = 1'b0;
+    end
+    wire rd_rsp_stc   = do_read_stc && eff_hit_stc && ~is_amo_fwd_st1;
+    // the request stC answers, before the stalls that hold it
+    wire crsp_req_stc;
+    wire crsp_queue_valid;
+    if (WRSP_ENABLE != 0) begin : g_wrsp
+        assign crsp_req_stc     = rd_rsp_stc || wrsp_req_stc;
+        assign crsp_queue_valid = (rd_rsp_stc || (wrsp_req_stc && ~wb_hold)) && ~amo_chain_stall;
+    end else begin : g_no_wrsp
+        `UNUSED_VAR (wrsp_req_stc)
+        assign crsp_queue_valid = rd_rsp_stc && ~amo_chain_stall;
+        assign crsp_req_stc     = crsp_queue_valid;
+    end
     // Plain-read responses byte-merge the AMO engine's in-flight writeback
     // bytes over the array word (stale until the writeback lands).
     if (AMO_ENABLE && IS_LLC) begin : g_read_word_fwd
@@ -1353,9 +1454,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // stream must not starve the chain. The ~pipe_stall gate keeps the
     // dequeue aligned with S1 finalize so a stalled late joiner cannot be
     // orphaned mid-link.
-    assign fwd_head    = fwd_active_r && replay_valid
+    assign fwd_head_ns = fwd_active_r && replay_valid
                       && ~replay_rw && ~replay_amo.amo_valid
-                      && ~crsp_queue_valid && ~pipe_stall;
+                      && ~crsp_req_stc;
+    assign fwd_head    = fwd_head_ns && ~pipe_stall;
     assign fwd_pending = fwd_active_r && replay_valid;
     assign fwd_fire    = fwd_head && crsp_queue_ready;
 
@@ -1410,8 +1512,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // The ports a response goes to, decoded as it enters the queue so that
     // the response arbiters start from registers: its own port and, under
     // read merging, the merged ports of its group the tag's low bits mark.
-    wire [TAG_WIDTH-1:0]     crsp_in_tag = crsp_queue_valid ? stC.req.tag : replay_tag;
-    wire [REQ_SEL_WIDTH-1:0] crsp_in_idx = crsp_queue_valid ? stC.req.req_idx : replay_idx;
+    // The selects take the request before its stalls: a stall also stalls the
+    // pipe, which holds fwd_head, so the queue then takes nothing.
+    wire [TAG_WIDTH-1:0]     crsp_in_tag = crsp_req_stc ? stC.req.tag : replay_tag;
+    wire [REQ_SEL_WIDTH-1:0] crsp_in_idx = crsp_req_stc ? stC.req.req_idx : replay_idx;
     wire [NUM_REQS-1:0]      crsp_in_targets;
     if (MERGE_GROUP > 1) begin : g_merge_targets
         localparam GROUP_BITS = `CLOG2(MERGE_GROUP);
@@ -1431,12 +1535,14 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .reset     (reset),
         .valid_in  (crsp_queue_valid || fwd_head),
         .ready_in  (crsp_queue_ready),
-        .data_in   ({crsp_in_targets, crsp_in_tag, (crsp_queue_valid ? crsp_words : fwd_words), crsp_in_idx}),
+        .data_in   ({crsp_in_targets, crsp_in_tag, (crsp_req_stc ? crsp_words : fwd_words), crsp_in_idx}),
         .data_out  ({core_rsp_targets, core_rsp_tag, core_rsp_data, core_rsp_idx}),
         .valid_out (core_rsp_valid),
         .ready_out (core_rsp_ready)
     );
-    assign crsp_queue_stall = crsp_queue_valid && ~crsp_queue_ready;
+    // amo_chain_stall and wb_hold stall the pipe themselves (pipe_stall), so the
+    // response stall leaves them out.
+    assign crsp_queue_stall = crsp_req_stc && ~crsp_queue_ready;
 
     // ========================================================================
     // Memory request (stC) — sector-granular
@@ -1456,6 +1562,16 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire mreq_queue_rw;
 
     wire is_fill_or_flush_stc = stC.req.is_fill || (stC.req.is_flush && WRITEBACK);
+    // a write this bank acknowledged goes on without asking again
+    logic [`UP(MEM_ATTR_WIDTH)-1:0] mreq_queue_attr;
+    if (MEM_ATTR_WRSP) begin : g_mreq_attr_wrsp
+        always_comb begin
+            mreq_queue_attr = stC.req.attr;
+            mreq_queue_attr[MEM_ATTR_WRSP_OFFS] = 1'b0;
+        end
+    end else begin : g_mreq_attr
+        assign mreq_queue_attr = stC.req.attr;
+    end
     // a no-allocate write miss with no fill pending on its line is sent to
     // memory as is: nothing is allocated or fetched.
     wire write_around_stc = (WRITE_AROUND != 0) && do_write_stc && stC.req.attr[MEM_ATTR_NOALLOC_OFFS]
@@ -1505,7 +1621,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `UNUSED_PIN (onehot_out)
     );
     wire [SEC-1:0] wb_sec_oh = SEC'(1) << wb_sector;
-    wire wb_beat_accept = is_wb_beat && ~mreq_queue_alm_full;
+    // the beat's slot is reserved (g_mreq_resv): it needs only a free one
+    wire wb_beat_accept = is_wb_beat && ~mreq_queue_full;
     wire [SEC-1:0] wb_mask_nxt = wb_beat_accept ? (wb_mask_cur & ~wb_sec_oh) : wb_mask_cur;
     assign wb_hold = (| wb_mask_nxt); // beats remain after this cycle -> hold stC
     always @(posedge clk) begin
@@ -1576,12 +1693,260 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             // fill request on a read/write miss (one sector); multi-beat writeback
             // on a dirty eviction. The two are mutually exclusive (a writeback is a
             // fill/flush commit; a fill request is a creq commit).
-            wire fill_req_push = (do_read_stc || do_write_stc) && ~stC.lk.is_hit && ~stC.lk.mshr_pending
-                              && ~lazy_alloc_stc && ~refetch_loop_stc && ~write_around_stc && ~pipe_stall;
+            wire fill_req_push_ns = (do_read_stc || do_write_stc) && ~stC.lk.is_hit && ~stC.lk.mshr_pending
+                                 && ~lazy_alloc_stc && ~refetch_loop_stc && ~write_around_stc;
+            wire fill_req_push = fill_req_push_ns && ~pipe_stall;
             wire wa_req_push = write_around_stc && ~pipe_stall;
             assign mreq_queue_push   = fill_req_push || wa_req_push || wb_beat_accept;
             assign mreq_queue_addr   = is_wb_beat ? wb_mreq_addr : rd_mreq_addr;
             assign mreq_queue_rw     = is_wb_beat || write_around_stc;
+
+            // A fill must be taken whatever memory does with this queue: memory
+            // may hold back new requests until its responses are taken (a read
+            // waits for a tag, which only a delivered response frees), so a fill
+            // that waited for queue room could wait forever behind requests that
+            // cannot leave. A fill's writeback room (SEC beats) is therefore
+            // reserved when its request is queued or its root enters the lazy
+            // queue, and released when the fill commits; each queued write holds
+            // its own slot until it leaves. The reservation bounds the occupancy,
+            // and the work that queues requests is admitted against it.
+            //
+            // A chain that may park (one a data-less fill or an evicted refetch
+            // starts) keeps the reservation of the fill that started it, and its
+            // parked head's refetch takes it over: the head cannot wait for room,
+            // since it holds off the fills that free room.
+            if (1) begin : g_mreq_resv
+                // admitted against the exact bound too (below), the reservation may
+                // pass the queue: it covers every MSHR entry's fill and a held chain
+                localparam RESV_W     = `CLOG2(MREQ_QUEUE_SIZE + SEC * (MSHR_SIZE + 3)) + 1;
+                localparam RESV_LIMIT = MREQ_QUEUE_SIZE - (PIPELINE_STAGES + 1) * SEC;
+                `STATIC_ASSERT(RESV_LIMIT >= 0, ("invalid parameter: memory request queue below the writeback reservation"))
+                reg  held_r, hold_d, rel_d;
+                // The cycle's stC events without pipe_stall, which gates all of
+                // them but the writeback beat and only selects below.
+                // a parked head's refetch is on its chain's reservation
+                wire fill_resv_ns = (fill_req_push_ns || lazy_alloc_stc || refetch_loop_stc) && ~park_stc;
+                wire fill_done_ns = stC.req.valid && stC.req.is_fill && ~stC.req.is_passthru_fill;
+                wire wr_push_ns   = write_around_stc || wb_beat_accept;
+                wire wr_pop       = mreq_queue_pop && mem_req_rw;
+
+                // The chain's hold follows chain_partial (same update), less the
+                // park that takes it when it fires (a fill may start the next
+                // chain before the park reaches stC). Its count changes apply a
+                // cycle later: a hold moves the starting fill's reservation, which
+                // that fill releases at stC no earlier, and a late release only
+                // delays. A park never fires with a fill or a refetch hold.
+                wire part_we  = fill_fire || (refetch_hold && ~pipe_stall);
+                wire part_val = fill_fire ? (lazy_fire && ~mshr_fill_refetch) : fill_evicted_st0;
+                always @(posedge clk) begin
+                    if (reset) begin
+                        held_r <= 1'b0;
+                        hold_d <= 1'b0;
+                        rel_d  <= 1'b0;
+                    end else begin
+                        held_r <= part_we ? part_val : (held_r && ~park_fire);
+                        hold_d <= part_we && part_val && ~held_r;
+                        rel_d  <= part_we && ~part_val && held_r;
+                    end
+                end
+
+                // The count is kept as resv_r less the last cycle's write pop
+                // (pop_r), and its flag as the pair {with, without} that pop:
+                // memory's ready, which arrives last, then only loads pop_r, and
+                // the flag is selected by it from registers.
+                reg [RESV_W-1:0] resv_r;
+                reg pop_r, resv_af_r, resv_af_pop_r;
+                // registered terms first, so the late stC events only select
+                wire [RESV_W-1:0] resv_b = resv_r - RESV_W'(pop_r)
+                                         + (hold_d ? RESV_W'(SEC) : RESV_W'(0))
+                                         - (rel_d  ? RESV_W'(SEC) : RESV_W'(0));
+                // the next count and its flags for each of the cycle's stC events
+                wire [7:0][RESV_W+1:0] resv_by_ev;
+                for (genvar e = 0; e < 8; ++e) begin : g_resv_ev
+                    localparam integer DELTA = (((e & 4) != 0) ? SEC : 0) + (((e & 2) != 0) ? 1 : 0)
+                                             - (((e & 1) != 0) ? SEC : 0);
+                    localparam integer TH = RESV_LIMIT - DELTA;
+                    wire af, af_pop;
+                    if (TH < 0) begin : g_always
+                        assign af = 1'b1;
+                    end else begin : g_cmp
+                        assign af = (resv_b > RESV_W'(TH));
+                    end
+                    if (TH + 1 < 0) begin : g_always_pop
+                        assign af_pop = 1'b1;
+                    end else begin : g_cmp_pop
+                        assign af_pop = (resv_b > RESV_W'(TH + 1));
+                    end
+                    assign resv_by_ev[e] = {resv_b + RESV_W'(DELTA), af, af_pop};
+                end
+                // a stall leaves only the writeback beat
+                wire [2:0] resv_ev = pipe_stall ? {1'b0, wb_beat_accept, 1'b0}
+                                                : {fill_resv_ns, wr_push_ns, fill_done_ns};
+
+                // The reservation holds every pending fill's SEC beats, dirty victim
+                // or not. Only a dirty sector writes back, so the queue's pushes to
+                // come are also bounded by: its occupancy, the evicted dirty sectors
+                // not yet queued, the tag store's dirty sectors, and the writes not
+                // yet counted among them (each dirties at most one sector); plus INC
+                // per request in the pipe and a parked chain's refetch. Work is held
+                // only while both bounds are over their limits.
+                //
+                // Every term is kept in registers a short add or compare apart. The
+                // queue pushes and the writes come from this cycle's stC events and
+                // count at once (selected, as the reservation's); the rest only
+                // shrinks the bound and arrives late. A write counts from its first
+                // commit until its dirty set reaches the dirty count: its release
+                // waits as long as the set's path (RELEASE_DELAY), so no sector is
+                // ever out of both terms.
+                localparam INC           = (LAZY_FETCH != 0) ? 1 : 2;
+                localparam BOUND_LIMIT   = MREQ_QUEUE_SIZE - INC * (PIPELINE_STAGES + 2) - ((LAZY_FETCH != 0) ? 1 : 0);
+                localparam DS            = NUM_WAYS * SEC;
+                localparam DS_W          = `CLOG2(SEC + 1);
+                localparam DTAG_W        = `MAX(`CLOG2(`CS_LINES_PER_BANK * DS + 1) + 1, DS_W + 2);
+                localparam BND_W         = `CLOG2(2 * MREQ_QUEUE_SIZE + MSHR_SIZE + DS + 4) + 2;
+                localparam DSAT          = (BOUND_LIMIT < 0) ? 0 : (BOUND_LIMIT + 1);
+                localparam RELEASE_DELAY = 4;
+
+                // the tags' registered transitions -> counts -> net change -> count -> saturated.
+                // One way's dirty bits change per cycle (the hit, fill, flush or
+                // invalidate way), so the ways fold by sector before the count.
+                wire [SEC-1:0] dset_sec, dclr_wb_sec, dclr_nwb_sec;
+                for (genvar s = 0; s < SEC; ++s) begin : g_dsec
+                    wire [NUM_WAYS-1:0] set_w, clr_wb_w, clr_nwb_w;
+                    for (genvar w = 0; w < NUM_WAYS; ++w) begin : g_way
+                        assign set_w[w]     = dirty_set_st1[w * SEC + s];
+                        assign clr_wb_w[w]  = dirty_clr_wb_st1[w * SEC + s];
+                        assign clr_nwb_w[w] = dirty_clr_nwb_st1[w * SEC + s];
+                    end
+                    assign dset_sec[s]     = (| set_w);
+                    assign dclr_wb_sec[s]  = (| clr_wb_w);
+                    assign dclr_nwb_sec[s] = (| clr_nwb_w);
+                end
+                wire [DS_W-1:0] dset_n, dclr_wb_n, dclr_nwb_n;
+                VX_popcount #(.N (SEC)) dset_cnt     (.data_in (dset_sec),     .data_out (dset_n));
+                VX_popcount #(.N (SEC)) dclr_wb_cnt  (.data_in (dclr_wb_sec),  .data_out (dclr_wb_n));
+                VX_popcount #(.N (SEC)) dclr_nwb_cnt (.data_in (dclr_nwb_sec), .data_out (dclr_nwb_n));
+                reg  [DS_W-1:0] nset_r, nwb_r, nnwb_r;
+                reg  [DS_W+1:0] ddelta_r;   // signed: sets less clears
+                reg  [DTAG_W-1:0] dtag_r;
+                reg  [BND_W-1:0]  dsat_r;
+
+                // the rest of the bound: occupancy + unqueued evicted dirty sectors + uncounted writes
+                reg  any_pop_r, beat_r;
+                reg  [RELEASE_DELAY-1:0] wrel_r;
+                reg  [2:0][DS_W+1:0] bdelta_r; // signed, + 0/1/2: evicted dirty sectors less pops, beats, releases
+                reg  [BND_W-1:0] bnd_r;
+                reg  [2:0] bnd_af_r;        // bound + k over its limit, k = 0..2
+                reg  bnd_alm_full_r;        // this cycle's: the bound with its stC events, over its limit
+                // a write counts from its first commit; it is released by the commit that writes it
+                wire winc_ns     = do_write_stc && ~stC.req.is_replay && ~write_around_stc;
+                wire wrel_ns     = do_write_stc && stC.lk.is_hit;
+                wire bnd_push_ns = fill_req_push_ns || write_around_stc || wb_beat_accept;
+                // the next count for 0, 1 or 2 of this cycle's increments: one add each
+                wire [2:0][BND_W-1:0] bnd_k;
+                for (genvar k = 0; k < 3; ++k) begin : g_bnd_k
+                    assign bnd_k[k] = bnd_r + {{(BND_W-DS_W-2){bdelta_r[k][DS_W+1]}}, bdelta_r[k]};
+                end
+                // each count of this cycle's stC events (0..2) selects its precomputed next
+                // value and flag, the stall last
+                wire bnd_two_ns = bnd_push_ns && winc_ns;
+                wire bnd_one_ns = bnd_push_ns ^ winc_ns;
+                wire [BND_W-1:0] bnd_n_ns = bnd_two_ns ? bnd_k[2] : (bnd_one_ns ? bnd_k[1] : bnd_k[0]);
+                wire [BND_W-1:0] bnd_n_st = wb_beat_accept ? bnd_k[1] : bnd_k[0];
+                wire bnd_af_ns = bnd_two_ns ? bnd_af_r[2] : (bnd_one_ns ? bnd_af_r[1] : bnd_af_r[0]);
+                wire bnd_af_st = wb_beat_accept ? bnd_af_r[1] : bnd_af_r[0];
+
+                always @(posedge clk) begin
+                    if (reset) begin
+                        resv_r         <= '0;
+                        pop_r          <= 1'b0;
+                        resv_af_r      <= 1'b0;
+                        resv_af_pop_r  <= 1'b0;
+                        nset_r         <= '0;
+                        nwb_r          <= '0;
+                        nnwb_r         <= '0;
+                        ddelta_r       <= '0;
+                        dtag_r         <= '0;
+                        dsat_r         <= '0;
+                        any_pop_r      <= 1'b0;
+                        beat_r         <= 1'b0;
+                        wrel_r         <= '0;
+                        bdelta_r       <= '0;
+                        bnd_r          <= '0;
+                        bnd_af_r       <= '0;
+                        bnd_alm_full_r <= 1'b0;
+                    end else begin
+                        {resv_r, resv_af_r, resv_af_pop_r} <= resv_by_ev[resv_ev];
+                        pop_r          <= wr_pop;
+                        // dirty count
+                        nset_r         <= dset_n;
+                        nwb_r          <= dclr_wb_n;
+                        nnwb_r         <= dclr_nwb_n;
+                        ddelta_r       <= (DS_W+2)'(nset_r) - (DS_W+2)'(nwb_r) - (DS_W+2)'(nnwb_r);
+                        dtag_r         <= dtag_r + {{(DTAG_W-DS_W-2){ddelta_r[DS_W+1]}}, ddelta_r};
+                        dsat_r         <= (dtag_r > DTAG_W'(DSAT)) ? BND_W'(DSAT) : BND_W'(dtag_r);
+                        // the rest of the bound
+                        any_pop_r      <= mreq_queue_pop;
+                        beat_r         <= wb_beat_accept;
+                        wrel_r         <= {wrel_r[RELEASE_DELAY-2:0], wrel_ns && ~pipe_stall};
+                        for (integer k = 0; k < 3; ++k) begin
+                            bdelta_r[k] <= (DS_W+2)'(nwb_r) - (DS_W+2)'(any_pop_r) - (DS_W+2)'(beat_r) - (DS_W+2)'(wrel_r[RELEASE_DELAY-1]) + (DS_W+2)'(k);
+                        end
+                        bnd_r          <= pipe_stall ? bnd_n_st : bnd_n_ns;
+                        bnd_alm_full_r <= pipe_stall ? bnd_af_st : bnd_af_ns;
+                        for (integer k = 0; k < 3; ++k) begin
+                            bnd_af_r[k] <= (BOUND_LIMIT < 0) || ((bnd_r + dsat_r + BND_W'(k)) > BND_W'(BOUND_LIMIT < 0 ? 0 : BOUND_LIMIT));
+                        end
+                    end
+                end
+                // both bounds over their limits; the registers' select, as before
+                assign mreq_resv_alm_full = bnd_alm_full_r && (pop_r ? resv_af_pop_r : resv_af_r);
+
+            `ifndef SYNTHESIS
+                // Exact counts of the bound's terms: the queue's occupancy, the
+                // evicted dirty sectors not yet queued, the tag store's dirty sectors
+                // (the tags check that count against the store itself) and the
+                // writes still out of it.
+                integer q_cnt, wbp_cnt, dtag_cnt, wpend_cnt;
+                integer dtag_hist [2];
+                always @(posedge clk) begin
+                    if (reset) begin
+                        q_cnt     <= 0;
+                        wbp_cnt   <= 0;
+                        dtag_cnt  <= 0;
+                        wpend_cnt <= 0;
+                        for (integer i = 0; i < 2; ++i) dtag_hist[i] <= 0;
+                    end else begin
+                        q_cnt     <= q_cnt + (mreq_queue_push ? 1 : 0) - (mreq_queue_pop ? 1 : 0);
+                        wbp_cnt   <= wbp_cnt + $countones(dirty_clr_wb_st1) - (wb_beat_accept ? 1 : 0);
+                        dtag_cnt  <= dtag_cnt + $countones(dirty_set_st1) - $countones(dirty_clr_wb_st1) - $countones(dirty_clr_nwb_st1);
+                        wpend_cnt <= wpend_cnt + ((winc_ns && ~pipe_stall) ? 1 : 0) - ((wrel_ns && ~pipe_stall) ? 1 : 0);
+                        dtag_hist[0] <= dtag_cnt;
+                        dtag_hist[1] <= dtag_hist[0];
+                    end
+                end
+                // the queue holds every evicted dirty sector's beat: a fill's
+                // writeback never waits on memory
+                `RUNTIME_ASSERT ((q_cnt + wbp_cnt) <= MREQ_QUEUE_SIZE, ("%t: %s memory request queue cannot hold the pending writebacks: queued=%0d, unqueued beats=%0d", $time, INSTANCE_ID, q_cnt, wbp_cnt))
+                `RUNTIME_ASSERT (~(is_wb_beat && mreq_queue_full), ("%t: %s writeback beat waits for queue room", $time, INSTANCE_ID))
+                `RUNTIME_ASSERT ((wbp_cnt >= 0) && (wpend_cnt >= 0), ("%t: %s bound term below zero: unqueued beats=%0d, pending writes=%0d", $time, INSTANCE_ID, wbp_cnt, wpend_cnt))
+                // the counter is the tag store's count, two registers late
+                `RUNTIME_ASSERT (32'(dtag_r) == dtag_hist[1], ("%t: %s dirty-sector counter %0d disagrees with the tag store's %0d", $time, INSTANCE_ID, dtag_r, dtag_hist[1]))
+                `RUNTIME_ASSERT (32'(bnd_r) < (1 << (BND_W - 1)), ("%t: %s bound register out of range: %0d", $time, INSTANCE_ID, bnd_r))
+                `RUNTIME_ASSERT ((LAZY_FETCH == 0) || pipe_stall || ~(bnd_push_ns && winc_ns), ("%t: %s request pushes and pends a write", $time, INSTANCE_ID))
+                `RUNTIME_ASSERT (($countones(dirty_set_st1) == $countones(dset_sec)) && ($countones(dirty_clr_wb_st1) == $countones(dclr_wb_sec))
+                              && ($countones(dirty_clr_nwb_st1) == $countones(dclr_nwb_sec)), ("%t: %s dirty bits of two ways changed in one cycle", $time, INSTANCE_ID))
+            `endif
+
+                // a hold is counted before the fill it moves releases, so the
+                // count may lead the reservations by one chain's SEC
+                `RUNTIME_ASSERT ((resv_r - RESV_W'(pop_r)) <= RESV_W'(MREQ_QUEUE_SIZE + SEC * (MSHR_SIZE + 3) - 1), ("%t: %s memory request reservation out of range: %0d", $time, INSTANCE_ID, resv_r - RESV_W'(pop_r)))
+                `RUNTIME_ASSERT (~(mreq_queue_push && mreq_queue_full), ("%t: %s memory request queue overflow", $time, INSTANCE_ID))
+                `RUNTIME_ASSERT (~(park_fire && ~held_r), ("%t: %s parked head without its chain's reservation", $time, INSTANCE_ID))
+                `RUNTIME_ASSERT (~(park_fire && part_we), ("%t: %s park with a fill or a refetch hold", $time, INSTANCE_ID))
+                `UNUSED_VAR (mreq_queue_alm_full)
+            end
+
             if (WRITE_AROUND != 0) begin : g_wa_data
                 wire [LINE_SIZE-1:0] full_byteen;
                 VX_demux #(
@@ -1622,10 +1987,15 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             assign mreq_queue_rw = stC.req.rw;
             assign mreq_queue_data = {`CS_WORDS_PER_SECTOR{word_stc}};
             assign mreq_queue_byteen = (stC.req.rw || is_amo_fwd_st1) ? sec_byteen : {SECTOR_SIZE{1'b1}};
+            // no fill writes back: the occupancy alone bounds the queue
+            assign mreq_resv_alm_full = mreq_queue_alm_full;
+            `UNUSED_VAR ({dirty_set_st1, dirty_clr_wb_st1, dirty_clr_nwb_st1})
             `UNUSED_VAR ({is_wb_beat, wb_beat_accept, wb_mreq_addr, wb_data_sec, wb_byteen_sec, wb_sector, evict_addr_stc, stC.lk.evict_tag, stC.lk.is_dirty, stC.lk.evict_dirty_mask, write_around_stc})
         end
     end else begin : g_mreq_queue_ro
         assign mreq_queue_push = (do_read_stc && ~stC.lk.is_hit && ~stC.lk.mshr_pending) && ~pipe_stall;
+        assign mreq_resv_alm_full = mreq_queue_alm_full;
+        `UNUSED_VAR ({dirty_set_st1, dirty_clr_wb_st1, dirty_clr_nwb_st1})
         assign mreq_queue_addr = rd_mreq_addr;
         assign mreq_queue_rw = 0;
         assign mreq_queue_data = '0;
@@ -1651,11 +2021,11 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .reset    (reset),
         .push     (mreq_queue_push),
         .pop      (mreq_queue_pop),
-        .data_in  ({mreq_queue_rw, mreq_queue_addr, mreq_queue_byteen, mreq_queue_data, mreq_queue_tag, stC.req.attr}),
+        .data_in  ({mreq_queue_rw, mreq_queue_addr, mreq_queue_byteen, mreq_queue_data, mreq_queue_tag, mreq_queue_attr}),
         .data_out ({mem_req_rw, mem_req_addr, mem_req_byteen, mem_req_data, mem_req_tag, mem_req_attr}),
         .empty    (mreq_queue_empty),
         .alm_full (mreq_queue_alm_full),
-        `UNUSED_PIN (full),
+        .full     (mreq_queue_full),
         `UNUSED_PIN (alm_empty),
         `UNUSED_PIN (size)
     );
@@ -1669,10 +2039,15 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         // Room for twice the pipe, so a few queued entries leave the
         // reservation (and the refetch loopback, which needs it) open.
         localparam LAZYQ_SIZE = 1 << `CLOG2(2 * PIPELINE_STAGES);
+        // The head is registered (OUT_REG; same cycles as the asynchronous
+        // read): it indexes the MSHR's address table, whose line address
+        // selects the tag and dirty sets, so the queue's LUTRAM read must not
+        // sit in front of them.
         VX_fifo_queue #(
             .DATAW    (MSHR_ADDR_WIDTH),
             .DEPTH    (LAZYQ_SIZE),
-            .ALM_FULL (LAZYQ_SIZE - PIPELINE_STAGES)
+            .ALM_FULL (LAZYQ_SIZE - PIPELINE_STAGES),
+            .OUT_REG  (1)
         ) lazy_queue (
             .clk      (clk),
             .reset    (reset),
@@ -1860,6 +2235,12 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             end
         end
     end
+`endif
+
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    assign busy = ~no_pending_req || flush_busy || replay_valid || fwd_pending
+               || amo_wb_pending || refetch_inflight || wb_hold || amo_chain_stall
+               || core_rsp_valid || mem_req_valid;
 `endif
 
 endmodule

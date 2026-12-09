@@ -1,0 +1,77 @@
+/* Copyright © 2026  Vortex GPGPU
+ * SPDX-License-Identifier: MIT
+ *
+ * rqmulti_lazy.comp with q[2] proceeded first by the odd lanes only and then
+ * by every lane, and q[3], q[4] and q[5] proceeded after it, all four aimed at
+ * the scene so each holds its candidate: the queries trace at their first
+ * proceeds, so q[2] holds one trace for the odd lanes and another for the
+ * even ones, five in all, more than the RTU gives a warp. vortexpipe has to
+ * run the shader elsewhere. The pixels are rqmulti's. */
+#version 460
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x = 4, local_size_y = 4) in;
+
+layout(constant_id = 0) const uint WIDTH  = 64;
+layout(constant_id = 1) const uint HEIGHT = 64;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 1, std430) buffer Pixels { uint pixels[]; };
+
+void main()
+{
+   uvec2 gid = gl_GlobalInvocationID.xy;
+   if (gid.x >= WIDTH || gid.y >= HEIGHT)
+      return;
+
+   vec2 ndc = (vec2(gid) + 0.5) / vec2(WIDTH, HEIGHT) * 2.0 - 1.0;
+   vec3 dir = vec3(0.0, 0.0, -1.0);
+   vec3 o0 = vec3(ndc, 1.0);
+   vec3 o1 = vec3(ndc + vec2(-0.25, 0.1), 1.0);
+   vec3 away = vec3(0.0, 0.0, 1000.0);
+
+   /* 8 for the 64x64 image, known only at run time */
+   rayQueryEXT q[8];
+   uint n = uint(pixels.length()) >> 9;
+   for (uint i = 0u; i < n; i++) {
+      uint e = i & 7u;
+      rayQueryInitializeEXT(q[e], tlas, gl_RayFlagsNoneEXT, 0xFFu,
+                            e == 1u ? o1 : (e >= 6u ? o0 + away : o0), 0.0, dir, 2.0);
+   }
+   if ((gid.x & 1u) != 0u)
+      rayQueryProceedEXT(q[2]);
+   rayQueryProceedEXT(q[2]);
+   rayQueryProceedEXT(q[3]);
+   rayQueryProceedEXT(q[4]);
+   rayQueryProceedEXT(q[5]);
+   while (rayQueryProceedEXT(q[2]))
+      ;
+   while (rayQueryProceedEXT(q[3]))
+      ;
+   while (rayQueryProceedEXT(q[4]))
+      ;
+   while (rayQueryProceedEXT(q[5]))
+      ;
+   while (rayQueryProceedEXT(q[0])) {
+      if (rayQueryGetIntersectionTypeEXT(q[0], false) ==
+              gl_RayQueryCandidateIntersectionTriangleEXT &&
+          rayQueryGetIntersectionBarycentricsEXT(q[0], false).x > 0.5)
+         rayQueryConfirmIntersectionEXT(q[0]);
+   }
+   while (rayQueryProceedEXT(q[1])) {
+      if (rayQueryGetIntersectionTypeEXT(q[1], false) ==
+              gl_RayQueryCandidateIntersectionTriangleEXT &&
+          rayQueryGetIntersectionBarycentricsEXT(q[1], false).y > 0.3)
+         rayQueryConfirmIntersectionEXT(q[1]);
+   }
+
+   uint color = 0xff000000u;
+   if (rayQueryGetIntersectionTypeEXT(q[0], true) ==
+       gl_RayQueryCommittedIntersectionTriangleEXT)
+      color |= uint(rayQueryGetIntersectionBarycentricsEXT(q[0], true).x * 1000.0) + 1u;
+   if (rayQueryGetIntersectionTypeEXT(q[1], true) ==
+       gl_RayQueryCommittedIntersectionTriangleEXT)
+      color |= (uint(rayQueryGetIntersectionBarycentricsEXT(q[1], true).y * 1000.0) + 1u) << 12;
+
+   pixels[gid.y * WIDTH + gid.x] = color;
+}

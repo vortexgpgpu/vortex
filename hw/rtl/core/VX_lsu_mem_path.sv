@@ -107,10 +107,15 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
 
     // Two terms keep a store visible until it reaches the D-cache port: the
     // coalescer (or the adapter input without one), and the adapter's request
-    // buffer.
+    // buffer. A third keeps a local-memory request visible until the local
+    // memory takes it into an engine: an engine keeps every write in order
+    // against every read, but the requests waiting at its block inputs are
+    // arbitrated across blocks, so a read another block issues after a barrier
+    // could be taken ahead of a store still waiting there.
     wire path_empty;
     wire adapter_empty;
-    assign store_empty = path_empty && adapter_empty;
+    wire local_empty;
+    assign store_empty = path_empty && adapter_empty && local_empty;
     assign busy = ~sched_empty || ~store_empty;
 
     VX_lsu_mem_if #(
@@ -134,12 +139,15 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .local_out_if (lmem_if)
     );
 
+    assign local_empty = ~lmem_if.req_valid;
+
 `else
 
     VX_lsu_mem_connect lsu_dcache_connect (
         .bus_in_if  (lsu_mem_if),
         .bus_out_if (lsu_dcache_if)
     );
+    assign local_empty = 1'b1;
 
 `endif
 
@@ -151,6 +159,18 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
 
     if ((`VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE)) begin : g_coalescing
 
+        // An atomic lane is never merged with another, except that the two
+        // lanes of a 64-bit atomic on a 32-bit hart (AMO64) fuse into the
+        // one 8-byte operation they encode.
+        mem_bus_attr_t lane0_attr;
+        assign lane0_attr = mem_bus_attr_t'(lsu_dcache_if.req_data.user[0]);
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        wire req_no_merge = lane0_attr.amo.amo_valid && ~lane0_attr.amo.amo_wide;
+    `else
+        wire req_no_merge = lane0_attr.amo.amo_valid;
+    `endif
+        `UNUSED_VAR (lane0_attr)
+
         VX_mem_coalescer #(
             .INSTANCE_ID    (`SFORMATF(("%s-coalescer", INSTANCE_ID))),
             .NUM_REQS       (`VX_CFG_NUM_LSU_LANES),
@@ -161,6 +181,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
             .TAG_WIDTH      (LSU_TAG_WIDTH),
             .UUID_WIDTH     (UUID_WIDTH),
             .QUEUE_SIZE     (LSU_QUEUE_OUT_SIZE),
+            .IBUF_FREE_REG  (1),
             .PERF_CTR_BITS  (PERF_CTR_BITS)
         ) mem_coalescer (
             .clk            (clk),
@@ -181,7 +202,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
             .in_req_byteen  (lsu_dcache_if.req_data.byteen),
             .in_req_addr    (lsu_dcache_if.req_data.addr),
             .in_req_user    (lsu_dcache_if.req_data.user),
-            .in_req_no_merge(lsu_dcache_if.req_data.user[0][MEM_ATTR_AMO_OFFS]),
+            .in_req_no_merge(req_no_merge),
             .in_req_data    (lsu_dcache_if.req_data.data),
             .in_req_tag     (lsu_dcache_if.req_data.tag),
             .in_req_ready   (lsu_dcache_if.req_ready),

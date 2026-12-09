@@ -44,6 +44,8 @@ VX_CFLAGS  += -fno-rtti -fno-exceptions -nostartfiles -nostdlib -fdata-sections 
 VX_CFLAGS  += -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(VORTEX_HOME)/sw/kernel/include
 VX_CFLAGS  += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) -DNDEBUG -D__VORTEX__
 VX_CFLAGS  += -Xclang -target-feature -Xclang +xvortex
+# No errno from libm on the device: fmaf, sqrtf and the like compile inline
+VX_CFLAGS  += -fno-math-errno
 VX_CFLAGS  += -Xclang -target-feature -Xclang +zicond
 VX_CFLAGS  += -mllvm -disable-loop-idiom-all
 
@@ -93,8 +95,9 @@ HIPCC_FLAGS += --offload-pointer-width=$(XLEN)
 # Stock clang on Ubuntu 22.04 auto-selects the highest-numbered gcc
 # (currently 12), but the default Ubuntu package set only ships the
 # libstdc++ headers (cstddef, etc.) under gcc-11. Force the gcc-11 dir
-# when its headers are present.
-ifneq (,$(wildcard /usr/include/c++/11/cstddef))
+# when its headers are present and the dir is Ubuntu's: on other hosts
+# (EL9 keeps gcc-11 under x86_64-redhat-linux) clang finds it itself.
+ifneq (,$(and $(wildcard /usr/include/c++/11/cstddef),$(wildcard /usr/lib/gcc/x86_64-linux-gnu/11)))
 HIPCC_FLAGS += --gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/11
 endif
 
@@ -110,6 +113,9 @@ HIPCC_FLAGS += -L$(CHIPSTAR_PATH)/lib -Wl,-rpath,$(CHIPSTAR_PATH)/lib
 # libvortex.so to resolve at link time. Pass -rpath-link to the linker
 # so it can chase the transitive dep without us linking vortex directly.
 HIPCC_FLAGS += -Wl,-rpath-link,$(VORTEX_RT_LIB)
+# libCHIP.so needs libOpenCL.so.1, which a host without a system ocl-icd
+# (EL9) has only in OCL_ICD_LIB_DIR.
+HIPCC_FLAGS += -Wl,-rpath-link,$(OCL_ICD_LIB_DIR)
 HIPCC_FLAGS += -Wl,-rpath-link,$(POCL_PATH)/lib
 HIPCC_FLAGS += -Wl,-rpath-link,$(LLVM_PATH)/lib
 
@@ -126,7 +132,9 @@ all: $(PROJECT)
 
 RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF))
 
-$(VORTEX_KN_PATH)/libvortex2.a:
+# FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
+# config stamp); a bare rule would link the first build's library forever.
+$(VORTEX_KN_PATH)/libvortex2.a: FORCE
 	$(MAKE) -C $(VORTEX_KN_PATH)
 
 # FORCE, not a bare rule: a rule with no prerequisites runs only when its target
@@ -162,11 +170,11 @@ run-opae: $(PROJECT)
 run-xrt: $(PROJECT)
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/xrt DESTDIR=$(VORTEX_RT_LIB)
 ifeq ($(TARGET), hw)
-	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
+	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(OCL_ICD_LIB_DIR):$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
 else ifeq ($(TARGET), hw_emu)
-	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XCL_EMULATION_MODE=$(TARGET) XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
+	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XCL_EMULATION_MODE=$(TARGET) XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(OCL_ICD_LIB_DIR):$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
 else
-	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
+	$(HIP_OCL_ENV) SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(OCL_ICD_LIB_DIR):$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
 endif
 
 # FireSim takes the same targets as the card's native driver; the card and its
@@ -195,10 +203,11 @@ else
 endif
 
 # foldsim: TARGET=hw runs FPGA_BIN_DIR's foldsim.vbin (hw/syn/foldsim) on the V80;
-# any other TARGET, avedsim, simulates the same kernel in-process (convention
+# TARGET=cpu runs it compiled by Foldsim-CPU (sim/foldsim_cpu), in-process; any
+# other TARGET, avedsim, simulates the same kernel in-process (convention
 # established in tests/regression/common.mk).
 run-foldsim: $(PROJECT)
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,avedsim)
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
 ifeq ($(TARGET), hw)
 	$(VORTEX_HOME)/ci/v80_preflight.sh
 	$(HIP_OCL_ENV) VRT_DEVICE_BDF=$(VRT_DEVICE_BDF) VRT_VBIN_PATH=$(FPGA_BIN_DIR)/foldsim.vbin LD_LIBRARY_PATH=$(OCL_ICD_LIB_DIR):$(CHIPSTAR_PATH)/lib:$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) OCL_ICD_VENDORS=$(OCL_ICD_VENDORS) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)

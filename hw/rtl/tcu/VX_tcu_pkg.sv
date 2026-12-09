@@ -160,8 +160,6 @@ package VX_tcu_pkg;
 
     localparam TCU_UOPS = TCU_M_STEPS * TCU_N_STEPS * TCU_K_STEPS;
 
-    localparam TCU_MAX_INPUTS = TCU_WG_FEDP_K * TCU_MAX_ELT_RATIO;
-
     localparam TCU_LG_M    = MTX_LG_M;
     localparam TCU_LG_N    = MTX_LG_N;
     localparam TCU_LG_K    = MTX_LG_K;
@@ -319,6 +317,15 @@ package VX_tcu_pkg;
             TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID: return 32;
             TCU_NVFP4_ID:                                          return 16;
             default:                                               return 1;
+        endcase
+    endfunction
+
+    // Block sizes are powers of two, so scale-block indexing is a shift, not a divider.
+    function automatic logic [2:0] mx_scale_block_log2(input logic [TCU_FMT_WIDTH-1:0] fmt);
+        case (fmt)
+            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID: return 3'd5;
+            TCU_NVFP4_ID:                             return 3'd4;
+            default:                                  return 3'd0;
         endcase
     endfunction
 

@@ -48,6 +48,8 @@ VX_CFLAGS  += -O3 -mcmodel=medany --sysroot=$(RISCV_SYSROOT) --gcc-toolchain=$(R
 VX_CFLAGS  += -fno-rtti -fno-exceptions -nostartfiles -nostdlib -fdata-sections -ffunction-sections
 VX_CFLAGS  += -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(VORTEX_HOME)/sw/kernel/include -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) -DNDEBUG $(CONFIGS) -D__VORTEX__
 VX_CFLAGS  += -Xclang -target-feature -Xclang +xvortex
+# No errno from libm on the device: fmaf, sqrtf and the like compile inline
+VX_CFLAGS  += -fno-math-errno
 VX_CFLAGS  += -Xclang -target-feature -Xclang +zicond
 VX_LDFLAGS += -fuse-ld=lld
 VX_CFLAGS  += -mllvm -disable-loop-idiom-all	# disable memset/memcpy loop replacement
@@ -105,7 +107,9 @@ all: $(PROJECT)
 %.c.o: $(SRC_DIR)/%.c
 	$(CC) $(filter-out -std=c++%,$(CXXFLAGS)) -c $< -o $@
 
-$(VORTEX_KN_PATH)/libvortex.a:
+# FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
+# config stamp); a bare rule would link the first build's library forever.
+$(VORTEX_KN_PATH)/libvortex.a: FORCE
 	$(MAKE) -C $(VORTEX_KN_PATH)
 
 RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE))
@@ -178,10 +182,11 @@ else
 endif
 
 # foldsim: TARGET=hw runs FPGA_BIN_DIR's foldsim.vbin (hw/syn/foldsim) on the V80;
-# any other TARGET, avedsim, simulates the same kernel in-process (convention
+# TARGET=cpu runs it compiled by Foldsim-CPU (sim/foldsim_cpu), in-process; any
+# other TARGET, avedsim, simulates the same kernel in-process (convention
 # established in tests/regression/common.mk).
 run-foldsim: $(PROJECT) $(KERNEL_SRCS)
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,avedsim)
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
 ifeq ($(TARGET), hw)
 	$(VORTEX_HOME)/ci/v80_preflight.sh
 	VRT_DEVICE_BDF=$(VRT_DEVICE_BDF) VRT_VBIN_PATH=$(FPGA_BIN_DIR)/foldsim.vbin LD_LIBRARY_PATH=$(OCL_ICD_LIB_DIR):$(POCL_PATH)/lib:$(VORTEX_RT_LIB):$(LLVM_PATH)/lib:$(LD_LIBRARY_PATH) $(POCL_CC_FLAGS) OCL_ICD_VENDORS=$(OCL_ICD_VENDORS) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)

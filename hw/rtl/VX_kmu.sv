@@ -70,7 +70,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     // keeps the nested wrap chain narrow instead of a full 32-bit counter.
     reg [2:0][NW_WIDTH:0] intra_offset;
     reg running;
-    reg [7:0] ctx_id_r;
+    reg [KMU_CTX_ID_BITS-1:0] ctx_id_r;
 
     // block_idx and is_first_of_cluster are registered walk variables, updated
     // in lockstep with the grid walk, so the broadcast output is flop-driven:
@@ -87,23 +87,55 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     //   aligned_lmem_size : per-CTA LMEM footprint rounded up to LMEM_SLOT_ALIGN.
     //   lmem_slots        : the CTA slots that footprint fits (lmem_slots_fit).
     // Registered so the broadcast path is flop-driven. All three settle one
-    // cycle after their DCR write, the same cycle, and DCRs are written before
-    // `start`, so all are settled before the first CTA is dispatched.
+    // cycle after their DCR write, and DCRs are written before `start`, so all
+    // are settled before the first CTA is dispatched.
+    // The cluster size is maintained as the cluster dimensions are written: a
+    // write multiplies the new dimension by the registered product of the
+    // other two (each pairwise product kept the same way), so a single
+    // multiply separates the write from the registered size, which settles
+    // with the dimension itself. Products are taken modulo 2^(NW_WIDTH+1).
     `STATIC_ASSERT(`IS_POW2(LMEM_SLOT_ALIGN), ("LMEM_SLOT_ALIGN must be a power of two"))
     wire [`VX_CFG_LMEM_LOG_SIZE:0] aligned_lmem_size_w =
         ((`VX_CFG_LMEM_LOG_SIZE+1)'(dcr_lmem_size) + (`VX_CFG_LMEM_LOG_SIZE+1)'(LMEM_SLOT_ALIGN - 1))
         & ~((`VX_CFG_LMEM_LOG_SIZE+1)'(LMEM_SLOT_ALIGN - 1));
     reg [NW_WIDTH:0]                 cluster_size_r;
+    reg [NW_WIDTH:0]                 cluster_xy_r, cluster_xz_r, cluster_yz_r;
     reg [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size_r;
     reg [`VX_CFG_NUM_WARPS-1:0]      lmem_slots_r;
+    wire [NW_WIDTH:0] dcr_dim_in = dcr_req_data[NW_WIDTH:0];
+    wire dcr_dim_write = dcr_req_valid && dcr_req_rw;
     always_ff @(posedge clk) begin
         if (reset) begin
-            cluster_size_r      <= (NW_WIDTH+1)'(1);
+            cluster_size_r <= (NW_WIDTH+1)'(1);
+            cluster_xy_r   <= (NW_WIDTH+1)'(1);
+            cluster_xz_r   <= (NW_WIDTH+1)'(1);
+            cluster_yz_r   <= (NW_WIDTH+1)'(1);
+        end else if (dcr_dim_write) begin
+            case (dcr_req_addr)
+            `VX_DCR_KMU_CLUSTER_DIM_X: begin
+                cluster_size_r <= (NW_WIDTH+1)'(dcr_dim_in * cluster_yz_r);
+                cluster_xy_r   <= (NW_WIDTH+1)'(dcr_dim_in * dcr_cluster_dim[1]);
+                cluster_xz_r   <= (NW_WIDTH+1)'(dcr_dim_in * dcr_cluster_dim[2]);
+            end
+            `VX_DCR_KMU_CLUSTER_DIM_Y: begin
+                cluster_size_r <= (NW_WIDTH+1)'(dcr_dim_in * cluster_xz_r);
+                cluster_xy_r   <= (NW_WIDTH+1)'(dcr_cluster_dim[0] * dcr_dim_in);
+                cluster_yz_r   <= (NW_WIDTH+1)'(dcr_dim_in * dcr_cluster_dim[2]);
+            end
+            `VX_DCR_KMU_CLUSTER_DIM_Z: begin
+                cluster_size_r <= (NW_WIDTH+1)'(dcr_dim_in * cluster_xy_r);
+                cluster_xz_r   <= (NW_WIDTH+1)'(dcr_cluster_dim[0] * dcr_dim_in);
+                cluster_yz_r   <= (NW_WIDTH+1)'(dcr_cluster_dim[1] * dcr_dim_in);
+            end
+            default: ;
+            endcase
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (reset) begin
             aligned_lmem_size_r <= '0;
             lmem_slots_r        <= '1;
         end else begin
-            cluster_size_r <= (NW_WIDTH+1)'(dcr_cluster_dim[0] * dcr_cluster_dim[1]
-                                          * dcr_cluster_dim[2]);
             aligned_lmem_size_r <= aligned_lmem_size_w;
             lmem_slots_r        <= lmem_slots_fit(aligned_lmem_size_w);
         end
@@ -205,7 +237,9 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     end
 
 `ifdef VX_CFG_EXT_RASTER_ENABLE
-    assign raster_launch_if.valid = raster_start_r;
+    assign raster_launch_if.valid  = raster_start_r;
+    // Set by the same start as raster_start_r, so it holds for the whole kick.
+    assign raster_launch_if.ctx_id = ctx_id_r;
     `RUNTIME_ASSERT(~(start && raster_start_r),
         ("%t: %s: overlapping delegated draw launches", $time, INSTANCE_ID))
 `endif
@@ -259,7 +293,9 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             cta_id    <= 0;
             group_origin <= '0;
             intra_offset <= '0;
-            ctx_id_r  <= ctx_id_r + 8'(1);
+            // Every launch, compute or draw, takes the next context: VX_cta_dispatch
+            // keys a slot's startup record on it.
+            ctx_id_r  <= ctx_id_r + KMU_CTX_ID_BITS'(1);
             block_idx_r <= '0;        // CTA0 = (0,0,0)
             is_first_r  <= 1'b1;      // first CTA is the first of its cluster
         end else if (kmu_bus_if_fire) begin
@@ -328,13 +364,14 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
                     block_idx_r[2] <= group_origin[2];
                 end
             end else begin
-                // advance within the cluster: block_idx = group_origin + intra_n
-                block_idx_r[0] <= intra_x_wrap ? group_origin[0] : (group_origin[0] + 32'(intra_x_n));
+                // advance within the cluster: block_idx = group_origin + intra_n,
+                // which is the current block_idx plus one along the advancing axis
+                block_idx_r[0] <= intra_x_wrap ? group_origin[0] : (block_idx_r[0] + 32'd1);
                 if (intra_x_wrap) begin
-                    block_idx_r[1] <= intra_y_wrap ? group_origin[1] : (group_origin[1] + 32'(intra_y_n));
+                    block_idx_r[1] <= intra_y_wrap ? group_origin[1] : (block_idx_r[1] + 32'd1);
                 end
                 if (intra_y_wrap) begin
-                    block_idx_r[2] <= group_origin[2] + 32'(intra_z_n);
+                    block_idx_r[2] <= block_idx_r[2] + 32'd1;
                 end
             end
         end
@@ -346,7 +383,6 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     // on the source side and adds no latency.
     // Compute kernel arguments: the full CTA grid descriptor.
     kmu_compute_args_t kmu_comp;
-    assign kmu_comp.__padding  = '0;
     assign kmu_comp.grid_dim   = dcr_grid_dim;
     assign kmu_comp.block_idx  = block_idx_r;
     assign kmu_comp.block_dim  = dcr_block_dim;
@@ -356,23 +392,23 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     assign kmu_comp.is_first_of_cluster = is_first_r;
 
     kmu_req_t kmu_req;
-    assign kmu_req.kind      = KMU_KIND_COMPUTE;
     assign kmu_req.PC        = from_fullPC(dcr_PC);
     assign kmu_req.entry     = from_fullPC(dcr_entry);
     assign kmu_req.param     = `VX_CFG_MEM_ADDR_WIDTH'(dcr_param);
     assign kmu_req.ctx_id    = ctx_id_r;
     assign kmu_req.aligned_lmem_size = aligned_lmem_size_r;
     assign kmu_req.lmem_slots = lmem_slots_r;
-    assign kmu_req.args.compute = kmu_comp;
+    assign kmu_req.args      = kmu_comp;
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    assign kmu_req.has_lane_payload = 1'b0;
+`endif
 
     // A compute message is one CLUSTER and carries no placement hint: the fan-out
     // drops its first member on any ready core and the lock keeps the rest with
     // it, so clusters -- not CTAs -- are what round-robin across the machine.
-    // `kind` is a tap of the payload tag so the arbiter routes without unpacking
-    // `data`.
     assign kmu_bus_if.valid = running;
     assign kmu_bus_if.data  = KMU_DATAW'(kmu_req);
-    assign kmu_bus_if.kind  = kmu_req.kind;
+    assign kmu_bus_if.kind  = KMU_KIND_COMPUTE;
     assign kmu_bus_if.eop   = is_last_r;
     assign kmu_bus_if.dest  = '0;
 

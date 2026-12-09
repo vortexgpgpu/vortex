@@ -115,11 +115,21 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     rtu_perf_t   socket_rtu_perf;
     cache_perf_t socket_rtcache_perf;
 `endif
+`ifdef VX_CFG_VM_ENABLE
+    reg [PERF_CTR_BITS-1:0] mmu_tlb_reads, mmu_tlb_hits, mmu_tlb_misses, mmu_tlb_evicts;
+`endif
     sysmem_perf_t sysmem_perf_tmp;
     always @(*) begin
         sysmem_perf_tmp = sysmem_perf;
         sysmem_perf_tmp.icache = icache_perf;
         sysmem_perf_tmp.dcache = dcache_perf;
+    `ifdef VX_CFG_VM_ENABLE
+        // the walker fields come from the device walker
+        sysmem_perf_tmp.mmu.tlb_reads     = mmu_tlb_reads;
+        sysmem_perf_tmp.mmu.tlb_hits      = mmu_tlb_hits;
+        sysmem_perf_tmp.mmu.tlb_misses    = mmu_tlb_misses;
+        sysmem_perf_tmp.mmu.tlb_evictions = mmu_tlb_evicts;
+    `endif
     `ifdef VX_CFG_EXT_DXA_ENABLE
         sysmem_perf_tmp.dxa = dxa_core_perf;
     `endif
@@ -182,6 +192,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         // a core's fetch slices read different words of the same lines
         .READ_MERGE     (`VX_CFG_ICACHE_READ_MERGE ? ICACHE_NUM_REQS : 0),
         .READ_MERGE_LINE (1),
+        // its port loop is short without the port stages, which would only add a cycle to every fetch
+        .PORT_STAGES    (0),
         .CORE_OUT_BUF   (3),
         .MEM_OUT_BUF    (3)
     ) icache (
@@ -347,7 +359,6 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .NUM_REQS    (`VX_CFG_SOCKET_SIZE * DCACHE_NUM_REQS),
         .TLB_SIZE    (`VX_CFG_DTLB_SIZE),
         .EXEC_SIDE   (0),
-        .REQ_SKID    (1),
         .DATA_SIZE   (DCACHE_WORD_SIZE),
         .TAG_WIDTH   (DCACHE_TAG_WIDTH_BASE)
     ) dmmu (
@@ -371,7 +382,6 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .NUM_REQS    (`VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS),
         .TLB_SIZE    (`VX_CFG_ITLB_SIZE),
         .EXEC_SIDE   (1),
-        .REQ_SKID    (1),
         .DATA_SIZE   (ICACHE_WORD_SIZE),
         .TAG_WIDTH   (ICACHE_TAG_WIDTH)
     ) immu (
@@ -401,11 +411,38 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     `UNUSED_VAR (immu_fault_if.access)
     `UNUSED_VAR (immu_fault_if.amo)
 
-    // Socket MMU drain status, broadcast to every core so its busy/barrier logic
-    // waits for in-flight translations. Shared MMU: a core waits for the whole
-    // socket to drain (conservative, always correct). The unit MMU carries no
-    // core load or store, so it holds only the socket busy, not the barriers.
-    wire socket_mmu_drained = dmmu_empty && immu_empty;
+    // Socket MMU drain status, for the socket's busy: no request is held in
+    // either MMU (output stages and miss stations). A core's barrier fences
+    // only its own data path (dcache_path_idle), never this status.
+    //
+    // The status is registered: it is set only when both MMUs held nothing and
+    // accepted nothing in the cycle before, so it never reports an MMU empty
+    // that holds a request; it can report a drain one cycle late.
+    reg socket_mmu_drained;
+
+    // Requests still waiting at the MMU inputs, for the socket's own busy.
+    wire [`VX_CFG_SOCKET_SIZE * DCACHE_NUM_REQS-1:0] dmmu_in_valid, dmmu_in_fire;
+    wire [`VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS-1:0] immu_in_valid, immu_in_fire;
+    for (genvar i = 0; i < `VX_CFG_SOCKET_SIZE * DCACHE_NUM_REQS; ++i) begin : g_dmmu_in_valid
+        assign dmmu_in_valid[i] = per_core_dcache_bus_if[i].req_valid;
+        assign dmmu_in_fire[i]  = per_core_dcache_bus_if[i].req_valid && per_core_dcache_bus_if[i].req_ready;
+    end
+    for (genvar i = 0; i < `VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS; ++i) begin : g_immu_in_valid
+        assign immu_in_valid[i] = per_core_icache_bus_if[i].req_valid;
+        assign immu_in_fire[i]  = per_core_icache_bus_if[i].req_valid && per_core_icache_bus_if[i].req_ready;
+    end
+
+    always @(posedge clk) begin
+        if (reset) begin
+            socket_mmu_drained <= 1'b1;
+        end else begin
+            socket_mmu_drained <= dmmu_empty && immu_empty && ~(| dmmu_in_fire) && ~(| immu_in_fire);
+        end
+    end
+    `RUNTIME_ASSERT(reset || ~socket_mmu_drained || (dmmu_empty && immu_empty),
+        ("%t: *** %s socket MMU reported drained while it holds a request", $time, INSTANCE_ID))
+    // The unit MMU carries no core load or store, so it holds only the socket
+    // busy, not the barriers.
 `ifdef SOCKET_UNIT_MMU_ENABLE
     wire ummu_empty;
     wire unit_mmu_drained = ummu_empty;
@@ -414,10 +451,23 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `endif
 
 `ifdef PERF_ENABLE
-    // Surfacing these through sysmem_perf needs a dedicated mmu slot; until that
-    // exists the socket MMU counters are computed but not consumed.
-    `UNUSED_VAR (dmmu_perf)
-    `UNUSED_VAR (immu_perf)
+    // Socket TLB counters, data + instruction side. Walks and their latency are
+    // counted once, at the device walker, so the L1s' walk-request counts are
+    // not reported.
+    always @(posedge clk) begin
+        if (reset) begin
+            mmu_tlb_reads  <= '0;
+            mmu_tlb_hits   <= '0;
+            mmu_tlb_misses <= '0;
+            mmu_tlb_evicts <= '0;
+        end else begin
+            mmu_tlb_reads  <= dmmu_perf.tlb_reads     + immu_perf.tlb_reads;
+            mmu_tlb_hits   <= dmmu_perf.tlb_hits      + immu_perf.tlb_hits;
+            mmu_tlb_misses <= dmmu_perf.tlb_misses    + immu_perf.tlb_misses;
+            mmu_tlb_evicts <= dmmu_perf.tlb_evictions + immu_perf.tlb_evictions;
+        end
+    end
+    `UNUSED_VAR ({dmmu_perf.ptw_walks, dmmu_perf.ptw_latency, immu_perf.ptw_walks, immu_perf.ptw_latency})
 `endif
 
     // Merge the MMU tlb buses onto the one cluster-facing bus.
@@ -453,12 +503,17 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // DCR fan-out — cores first, then socket-resident unit consumers
     // (TEX units, DXA). Declared before its consumers below.
     localparam SOCKET_NUM_DCR_TEX  = `VX_CFG_EXT_TEX_ENABLED * `VX_CFG_NUM_TEX_CORES;
-    localparam SOCKET_NUM_DCR_REQS = `VX_CFG_SOCKET_SIZE + SOCKET_NUM_DCR_TEX + `VX_CFG_EXT_DXA_ENABLED;
+    localparam SOCKET_NUM_DCR_RTU  = `VX_CFG_EXT_RTU_ENABLED * `VX_CFG_NUM_RTU_CORES;
+    localparam SOCKET_NUM_DCR_REQS = `VX_CFG_SOCKET_SIZE + SOCKET_NUM_DCR_TEX + `VX_CFG_EXT_DXA_ENABLED
+                                   + SOCKET_NUM_DCR_RTU;
 `ifdef VX_CFG_EXT_TEX_ENABLE
     localparam SOCKET_DCR_TEX_BASE = `VX_CFG_SOCKET_SIZE;
 `endif
 `ifdef VX_CFG_EXT_DXA_ENABLE
     localparam SOCKET_DCR_DXA_IDX  = `VX_CFG_SOCKET_SIZE + SOCKET_NUM_DCR_TEX;
+`endif
+`ifdef VX_CFG_EXT_RTU_ENABLE
+    localparam SOCKET_DCR_RTU_BASE = `VX_CFG_SOCKET_SIZE + SOCKET_NUM_DCR_TEX + `VX_CFG_EXT_DXA_ENABLED;
 `endif
 
     VX_dcr_bus_if per_core_dcr_bus_if[SOCKET_NUM_DCR_REQS]();
@@ -516,6 +571,12 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_tex_perf_if per_core_tex_perf_if [`VX_CFG_NUM_TEX_CORES] ();
 `endif
 
+`ifdef EXT_TEX_DESC_ENABLE
+    // the tcache flush also empties the TEX cores' descriptor slots (assigned
+    // with the flush below)
+    wire tex_desc_flush;
+`endif
+
     for (genvar i = 0; i < `VX_CFG_NUM_TEX_CORES; ++i) begin : g_tex_core
         VX_tex_core #(
             .INSTANCE_ID (`SFORMATF(("%s-tex%0d", INSTANCE_ID, i))),
@@ -529,6 +590,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             .perf_tex_if  (per_core_tex_perf_if[i]),
         `endif
             .dcr_bus_if   (per_core_dcr_bus_if[SOCKET_DCR_TEX_BASE + i]),
+        `ifdef EXT_TEX_DESC_ENABLE
+            .desc_flush   (tex_desc_flush),
+        `endif
             .tex_bus_if   (tex_bus_if[i]),
             .cache_bus_if (tcache_bus_if[i * TCACHE_NUM_REQS +: TCACHE_NUM_REQS])
         );
@@ -681,6 +745,13 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `endif
 
     for (genvar i = 0; i < `VX_CFG_NUM_RTU_CORES; ++i) begin : g_rtu_core
+        // Alias the DCR array element onto a scalar interface (see the DXA's).
+        VX_dcr_bus_if rtu_dcr_bus_if();
+        assign rtu_dcr_bus_if.req_valid = per_core_dcr_bus_if[SOCKET_DCR_RTU_BASE + i].req_valid;
+        assign rtu_dcr_bus_if.req_data  = per_core_dcr_bus_if[SOCKET_DCR_RTU_BASE + i].req_data;
+        assign per_core_dcr_bus_if[SOCKET_DCR_RTU_BASE + i].rsp_valid = rtu_dcr_bus_if.rsp_valid;
+        assign per_core_dcr_bus_if[SOCKET_DCR_RTU_BASE + i].rsp_data  = rtu_dcr_bus_if.rsp_data;
+
         VX_rtu_core #(
             .INSTANCE_ID     (`SFORMATF(("%s-rtu%0d", INSTANCE_ID, i))),
             .NUM_LANES       (`VX_CFG_NUM_SFU_LANES),
@@ -691,6 +762,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         ) rtu_core (
             .clk          (clk),
             .reset        (reset),
+            .core_base    (CORE_ID_WIDTH'(socket_id * `VX_CFG_SOCKET_SIZE) + CORE_ID_WIDTH'(i * RTU_CORES_PER_RTU)),
+            .dcr_bus_if   (rtu_dcr_bus_if),
         `ifdef PERF_ENABLE
             .perf_rtu     (per_core_rtu_perf[i]),
         `endif
@@ -766,7 +839,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .MRSQ_SIZE      (`VX_CFG_RTCACHE_MRSQ_SIZE),
         .MREQ_SIZE      (`VX_CFG_RTCACHE_MREQ_SIZE),
         .TAG_WIDTH      (RTCACHE_BUS_TAG_WIDTH),
-        .WRITE_ENABLE   (0),
+        .WRITE_ENABLE   (1),   // a trace's spill record goes out through it
         .WRITEBACK      (0),
         .DIRTY_BYTES    (0),
         .NC_ENABLE      (0),
@@ -918,9 +991,10 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .NUM_REQS     (UMMU_NUM_REQS),
         .TLB_SIZE     (`VX_CFG_UTLB_SIZE),
         .EXEC_SIDE    (0),
-        .WRITE_ENABLE (0),
+        .WRITE_ENABLE (`VX_CFG_EXT_RTU_ENABLED), // the rtcache writes a trace's spill record
+        .FLUSH_ORDER  (0),  // the tcache and rtcache forward no flush, the DXA sends none
         .RSP_OUT_BUF  (2),
-        .PARK_REG     (1),
+        .ALWAYS_JOIN  (1),
         .DATA_SIZE    (`VX_CFG_L1_LINE_SIZE),
         .TAG_WIDTH    (SOCKET_MEM_TAG_WIDTH)
     ) ummu (
@@ -1112,6 +1186,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `ifdef VX_CFG_EXT_TEX_ENABLE
     assign tcache_flush_if.req = socket_flush_req || unit_cache_flush_req;
     assign tcache_flush_done_w = tcache_flush_if.done;
+`ifdef EXT_TEX_DESC_ENABLE
+    assign tex_desc_flush = tcache_flush_if.req;
+`endif
 `else
     assign tcache_flush_done_w = 1'b1;
 `endif
@@ -1128,26 +1205,97 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     end
 `endif
 
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // A core is gated only when this socket sees every port it has: the scope
+    // bus and the extension buses are not watched, so a core with one runs free.
+    localparam CORE_CG_ENABLE = 1
+    `ifdef SCOPE
+        && 0
+    `endif
+    `ifdef VX_CFG_EXT_DXA_ENABLE
+        && 0
+    `endif
+    `ifdef VX_CFG_EXT_TEX_ENABLE
+        && 0
+    `endif
+    `ifdef VX_CFG_EXT_RTU_ENABLE
+        && 0
+    `endif
+    `ifdef EXT_GFX_ANY_ENABLE
+        && 0
+    `endif
+        ;
+    wire [`VX_CFG_SOCKET_SIZE-1:0] per_core_cg_busy;
+`endif
+
     // Generate all cores
     for (genvar core_id = 0; core_id < `VX_CFG_SOCKET_SIZE; ++core_id) begin : g_cores
-        /*
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        // The core's clock runs while it is busy, while a valid is on any of its
+        // ports in either direction (so a waiting handshake completes on both
+        // sides), and for the gate's linger after that.
         wire core_clk;
-        wire core_clk_en = reset
-                        || per_core_kmu_bus_if[core_id].valid
-                        || per_core_dcr_bus_if[core_id].req_valid
-                        || per_core_busy[core_id];
-        VX_clockgate core_icg (
-            .clk_in (clk),
-            .en     (core_clk_en),
-            .clk_out(core_clk)
-        );*/
+        if (CORE_CG_ENABLE) begin : g_cg
+            localparam NUM_WAKE = 2 * DCACHE_NUM_REQS + 2 * ICACHE_NUM_REQS + 5;
+            wire [NUM_WAKE-1:0] wake;
+            for (genvar j = 0; j < DCACHE_NUM_REQS; ++j) begin : g_dcache
+                assign wake[2*j+0] = per_core_dcache_bus_if[core_id * DCACHE_NUM_REQS + j].req_valid;
+                assign wake[2*j+1] = per_core_dcache_bus_if[core_id * DCACHE_NUM_REQS + j].rsp_valid;
+            end
+            for (genvar j = 0; j < ICACHE_NUM_REQS; ++j) begin : g_icache
+                assign wake[2*DCACHE_NUM_REQS+2*j+0] = per_core_icache_bus_if[core_id * ICACHE_NUM_REQS + j].req_valid;
+                assign wake[2*DCACHE_NUM_REQS+2*j+1] = per_core_icache_bus_if[core_id * ICACHE_NUM_REQS + j].rsp_valid;
+            end
+            assign wake[NUM_WAKE-5] = per_core_dcr_bus_if[core_id].req_valid;
+            assign wake[NUM_WAKE-4] = per_core_dcr_bus_if[core_id].rsp_valid;
+            assign wake[NUM_WAKE-3] = per_core_kmu_bus_if[core_id].valid;
+            assign wake[NUM_WAKE-2] = per_core_gbar_bus_if[core_id].req_valid;
+            assign wake[NUM_WAKE-1] = per_core_gbar_bus_if[core_id].rsp_valid;
+
+            wire clk_en;
+            VX_idle_clockgate core_cg (
+                .clk_in  (clk),
+                .reset   (reset),
+                .active  (per_core_cg_busy[core_id] || (| wake)),
+                .clk_en  (clk_en),
+                .clk_out (core_clk)
+            );
+
+            // Each port is checked on its own, so a port missing from wake fires.
+            for (genvar j = 0; j < DCACHE_NUM_REQS; ++j) begin : g_dcache_check
+                `RUNTIME_ASSERT(clk_en || ~per_core_dcache_bus_if[core_id * DCACHE_NUM_REQS + j].req_valid,
+                    ("%t: %s core%0d clock gated with a dcache request", $time, INSTANCE_ID, core_id))
+                `RUNTIME_ASSERT(clk_en || ~per_core_dcache_bus_if[core_id * DCACHE_NUM_REQS + j].rsp_valid,
+                    ("%t: %s core%0d clock gated with a dcache response", $time, INSTANCE_ID, core_id))
+            end
+            for (genvar j = 0; j < ICACHE_NUM_REQS; ++j) begin : g_icache_check
+                `RUNTIME_ASSERT(clk_en || ~per_core_icache_bus_if[core_id * ICACHE_NUM_REQS + j].req_valid,
+                    ("%t: %s core%0d clock gated with an icache request", $time, INSTANCE_ID, core_id))
+                `RUNTIME_ASSERT(clk_en || ~per_core_icache_bus_if[core_id * ICACHE_NUM_REQS + j].rsp_valid,
+                    ("%t: %s core%0d clock gated with an icache response", $time, INSTANCE_ID, core_id))
+            end
+            `RUNTIME_ASSERT(clk_en || ~per_core_dcr_bus_if[core_id].req_valid,
+                ("%t: %s core%0d clock gated with a DCR request", $time, INSTANCE_ID, core_id))
+            `RUNTIME_ASSERT(clk_en || ~per_core_dcr_bus_if[core_id].rsp_valid,
+                ("%t: %s core%0d clock gated with a DCR response", $time, INSTANCE_ID, core_id))
+            `RUNTIME_ASSERT(clk_en || ~per_core_kmu_bus_if[core_id].valid,
+                ("%t: %s core%0d clock gated with a KMU beat", $time, INSTANCE_ID, core_id))
+            `RUNTIME_ASSERT(clk_en || ~per_core_gbar_bus_if[core_id].req_valid,
+                ("%t: %s core%0d clock gated with a barrier request", $time, INSTANCE_ID, core_id))
+            `RUNTIME_ASSERT(clk_en || ~per_core_gbar_bus_if[core_id].rsp_valid,
+                ("%t: %s core%0d clock gated with a barrier response", $time, INSTANCE_ID, core_id))
+        end else begin : g_no_cg
+            assign core_clk = clk;
+            `UNUSED_VAR (per_core_cg_busy[core_id])
+        end
+    `endif
 
         VX_core #(
             .INSTANCE_ID (`SFORMATF(("%s-core%0d", INSTANCE_ID, core_id)))
         ) core (
             `SCOPE_IO_BIND  (scope_core + core_id)
 
-            .clk            (clk),
+            .clk            (`GATED_CLK(clk, core_clk)),
             .reset          (reset),
             .core_id        (CORE_ID_WIDTH'(socket_id * `VX_CFG_SOCKET_SIZE) + CORE_ID_WIDTH'(core_id)),
 
@@ -1180,9 +1328,6 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             .rtu_bus_if     (per_core_rtu_bus_if[core_id]),
         `endif
 
-        `ifdef VX_CFG_VM_ENABLE
-            .mmu_drained    (socket_mmu_drained),
-        `endif
             .dcache_path_drained (& dcache_path_idle[core_id * DCACHE_NUM_REQS +: DCACHE_NUM_REQS]),
 
         `ifdef EXT_GFX_ANY_ENABLE
@@ -1193,6 +1338,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
             .gbar_bus_if    (per_core_gbar_bus_if[core_id]),
 
+        `ifdef VX_CFG_CLOCK_GATING_ENABLE
+            .cg_busy        (per_core_cg_busy[core_id]),
+        `endif
             .lsu_busy       (per_core_lsu_busy[core_id]),
             .busy           (per_core_busy[core_id])
         );
@@ -1211,7 +1359,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         assign per_core_kmu_fire[i]  = per_core_kmu_bus_if[i].valid && per_core_kmu_bus_if[i].ready;
     end
 `ifdef VX_CFG_VM_ENABLE
-    wire mmu_busy = ~(socket_mmu_drained && unit_mmu_drained);
+    wire mmu_busy = ~socket_mmu_drained || ~unit_mmu_drained || (| dmmu_in_valid) || (| immu_in_valid);
 `else
     wire mmu_busy = 1'b0;
 `endif

@@ -13,10 +13,11 @@
 
 #pragma once
 
+#include "VX_types.h"
+#include "types.h"
+#include <array>
 #include <cstdint>
 #include <vector>
-#include "types.h"
-#include "VX_types.h"
 
 namespace vortex {
 
@@ -36,6 +37,13 @@ struct kmu_req_t {
   // Launch identity: bumped on every start(), so consecutive launches of the
   // same kernel are still distinct contexts.
   uint8_t  ctx_id;
+  // A launch that supplies its lanes' launch words: each lane of its one warp
+  // starts with its word in place of a computed thread index. The header sets
+  // has_lane_payload and is followed by a payload beat, a message of its own
+  // with payload_beat set, which carries the words.
+  bool has_lane_payload;
+  bool payload_beat;
+  std::array<uint32_t, VX_CFG_NUM_THREADS> lane_payload;
 };
 
 // Kernel Management Unit. Holds the in-flight kernel descriptor, walks the
@@ -57,7 +65,13 @@ public:
   // core that frees a slot sooner.
   static constexpr uint32_t LAUNCH_CREDITS = 2;
 
-  Kmu(const SimContext& ctx, const char* name, uint32_t num_cores);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // Per-cluster draw kicks: a grid-less start sends its context to every
+  // raster engine.
+  std::vector<SimEventLink<FrameKick>> kick_out;
+#endif
+
+  Kmu(const SimContext& ctx, const char* name, uint32_t num_cores, uint32_t num_clusters);
 
   void dcr_write(uint32_t addr, uint32_t value);
 
@@ -69,15 +83,15 @@ public:
   bool running() const { return running_; }
 
   // A grid-less launch is a delegated draw launch: the KMU walks no CTAs and
-  // the processor forwards the frame kick to the raster engines.
+  // kicks the raster engines instead.
   bool launch_delegated() const {
     return !(grid_dim_[0] && grid_dim_[1] && grid_dim_[2]);
   }
 
-  // Program image base PC (KMU STARTUP_ADDR) — where every warp begins
-  // executing (__vx_cta_entry). Persists across reset; the Fragment Work
-  // Distributor reuses it as the launch PC for injected fragment warps.
-  uint64_t startup_pc() const { return PC_; }
+  // The armed launch's kernel entry and grid/block, for the per-launch log.
+  uint64_t entry() const { return entry_; }
+  uint32_t grid_dim(uint32_t i) const { return grid_dim_[i]; }
+  uint32_t block_dim(uint32_t i) const { return block_dim_[i]; }
 
 protected:
   void on_reset();

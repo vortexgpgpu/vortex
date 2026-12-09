@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 560" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1300" height="560" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Machine-mode traps — one trap and its return</text>
+
+  <rect x="40" y="70" width="280" height="150" rx="6" class="core"/>
+  <text x="52" y="96" class="num">①</text><text x="78" y="95" class="tb">decode</text>
+  <text x="52" y="120" class="ts">illegal encoding, or FP with FS=Off:</text>
+  <text x="52" y="136" class="ts">trap uop INST_BR_ILLEGAL, no operands</text>
+  <text x="52" y="156" class="ts">trap uops and MRET read XREG_2;</text>
+  <text x="52" y="172" class="ts">mstatus/mtvec/mepc CSR writes write it</text>
+  <text x="52" y="192" class="ts">CSR access to mstatus stalls the warp</text>
+
+  <rect x="360" y="70" width="260" height="150" rx="6" class="core"/>
+  <text x="372" y="96" class="num">②</text><text x="398" y="95" class="tb">issue</text>
+  <text x="372" y="120" class="ts">waits until earlier trap-CSR</text>
+  <text x="372" y="136" class="ts">writes of the warp retire</text>
+  <text x="372" y="160" class="ts">(not for a misaligned jump or</text>
+  <text x="372" y="176" class="ts">branch: an ordinary ALU op)</text>
+
+  <rect x="660" y="70" width="290" height="150" rx="6" class="unit"/>
+  <text x="672" y="96" class="num">③</text><text x="698" y="95" class="tb">branch unit raises</text>
+  <text x="672" y="120" class="ts">cause: 0 misaligned target, 2 illegal,</text>
+  <text x="672" y="136" class="ts">3 EBREAK, 4 LR align, 6 AMO align,</text>
+  <text x="672" y="152" class="ts">11 ECALL; or MRET</text>
+  <text x="672" y="172" class="ts">last lane packet only; a trapping</text>
+  <text x="672" y="188" class="ts">JAL/JALR writes no rd</text>
+
+  <rect x="660" y="290" width="290" height="190" rx="6" class="mem"/>
+  <text x="672" y="316" class="num">④</text><text x="698" y="315" class="tb">trap entry — warp scheduler</text>
+  <text x="672" y="340" class="ts">mepc ← PC of the instruction</text>
+  <text x="672" y="356" class="ts">mcause ← cause (4 bits)</text>
+  <text x="672" y="372" class="ts">MPIE ← MIE; MIE ← 0; MPP = 11</text>
+  <text x="672" y="388" class="ts">PC ← mtvec (core-wide, Direct)</text>
+  <text x="672" y="412" class="ts">same-cycle csrw: the hardware wins</text>
+  <text x="672" y="428" class="ts">on the fields it writes</text>
+
+  <rect x="360" y="290" width="260" height="190" rx="6" class="core"/>
+  <text x="372" y="316" class="num">⑤</text><text x="398" y="315" class="tb">handler</text>
+  <text x="372" y="340" class="ts">csrr/csrw through the SFU's CSR unit;</text>
+  <text x="372" y="356" class="ts">the schedulers keep legal values</text>
+  <text x="372" y="372" class="ts">e.g. csrw mepc, mepc + 4</text>
+
+  <rect x="40" y="290" width="280" height="190" rx="6" class="mem"/>
+  <text x="52" y="316" class="num">⑥</text><text x="78" y="315" class="tb">MRET</text>
+  <text x="52" y="340" class="ts">MIE ← MPIE; MPIE ← 1; MPP = 11</text>
+  <text x="52" y="356" class="ts">PC ← mepc of the warp</text>
+  <text x="52" y="380" class="ts">MRET is a branch uop that waits on</text>
+  <text x="52" y="396" class="ts">XREG_2 like a trap uop at issue</text>
+
+  <line x1="320" y1="145" x2="356" y2="145" class="flow"/>
+  <text x="322" y="137" class="lbl">uop</text>
+  <line x1="620" y1="145" x2="656" y2="145" class="flow"/>
+  <line x1="805" y1="220" x2="805" y2="286" class="flow"/>
+  <text x="813" y="256" class="lbl">trap, cause, PC (branch_ctl)</text>
+  <line x1="660" y1="385" x2="624" y2="385" class="flow"/>
+  <text x="622" y="376" class="lbl">PC</text>
+  <line x1="360" y1="385" x2="324" y2="385" class="flow"/>
+  <text x="326" y="376" class="lbl">mret</text>
+  <path d="M 180 480 L 180 520 L 1000 520 L 1000 160 L 954 160" class="flowb"/>
+  <text x="1010" y="380" class="lbl">MRET goes through</text>
+  <text x="1010" y="396" class="lbl">decode and issue like any uop;</text>
+  <text x="1010" y="412" class="lbl">the scheduler</text>
+  <text x="1010" y="428" class="lbl">applies the return</text>
+</svg>

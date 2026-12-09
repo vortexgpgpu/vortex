@@ -30,7 +30,7 @@ bool ray_triangle(const float ro[3], const float rd[3],
   // test the 2D edge functions. Each edge function is two rounded products and
   // a rounded difference of the sheared vertices alone, so an edge shared by
   // two triangles evaluates to exactly negated weights in both and no ray
-  // slips between them. Mirrors VX_rtu_tri_pe op for op.
+  // slips between them. The device's triangle test does the same, op for op.
   const float ad[3] = { std::fabs(rd[0]), std::fabs(rd[1]), std::fabs(rd[2]) };
   int kz = (ad[0] >= ad[1]) ? ((ad[0] >= ad[2]) ? 0 : 2)
                             : ((ad[1] >= ad[2]) ? 1 : 2);
@@ -137,13 +137,14 @@ void world_to_object_ray(const float wto[12],
 // the last test, which is the hardware pipeline depth expressed symbolically
 // from the FMA / FDIV latencies so it tracks the config.
 uint32_t BoxPe::pipe_depth() {
-  // 3 FMA stages (slab min/max) + 1 + 2 + 1 = 31.
-  return 3 * kRtuLatencyFma + 1 + 2 + 1;
+  // operand register + 3 FMA stages (origin - ro, + corner, * inv_d) +
+  // per-axis, 2 reduce, verdict.
+  return 1 + 3 * kRtuLatencyFma + 1 + 2 + 1;
 }
 
 uint32_t TriPe::pipe_depth() {
   // input select + 1/dir[kz] + shear scale + shear + 2 edge stages + det +
-  // 1/det + t/u/v scale + verdict (VX_rtu_tri_pe).
+  // 1/det + t/u/v scale + verdict.
   return 2 + 2 * kRtuFdivLat + 7 * kRtuLatencyFma;
 }
 

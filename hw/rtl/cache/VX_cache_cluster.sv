@@ -64,6 +64,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     parameter SET_HASH              = 0,      // Hashed set index (cache_set_hash).
     parameter READ_MERGE            = 0,      // Merge same-word reads within groups of this many adjacent ports (0: off).
     parameter READ_MERGE_LINE       = 0,      // Merge any reads of the same line instead, each port keeping its own tag and word.
+    parameter PORT_STAGES           = 1,      // A request stage at the ports over more than four, and with read merging a response stage over more than two.
 
     parameter AMO_ENABLE            = 0       // Enable atomic memory operations.
  ) (
@@ -197,6 +198,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .SET_HASH     (SET_HASH),
             .READ_MERGE   (READ_MERGE),
             .READ_MERGE_LINE (READ_MERGE_LINE),
+            .PORT_STAGES     (PORT_STAGES),
             .AMO_ENABLE   (AMO_ENABLE)
         ) cache_wrap (
         `ifdef PERF_ENABLE

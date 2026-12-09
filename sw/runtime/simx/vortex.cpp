@@ -18,9 +18,9 @@
 //   * CP-visible host memory — host_mem_alloc / host_mem_free
 //
 // Device-memory allocation and caps decoding live in the common core; the
-// Command Processor is the sole memory engine. simx has unified memory, so
-// host memory is a plain process allocation: the software CommandProcessor's
-// dram hooks dereference it directly (the sim runs in-process).
+// Command Processor is the sole memory engine. simx runs in-process, so
+// CP-visible host memory is a plain process allocation, which the software
+// CommandProcessor's host hooks dereference directly.
 // ============================================================================
 
 #include <VX_types.h>
@@ -32,10 +32,12 @@
 #include <util.h>
 #include <cmd_processor.h>
 #include <display_engine.h>
+#include <launch_ckpt.h>
 
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <cstdio>
 #include <future>
 #include <map>
 #include <memory>
@@ -96,8 +98,8 @@ public:
   }
 
   // ----- CP-visible host memory (command ring + DMA staging) -----
-  // Unified memory: a plain process allocation. cp_addr is the pointer
-  // value itself; the CP model's dram hooks route by registered region.
+  // A plain process allocation: cp_addr is the pointer value itself, which
+  // the CP model's host hooks dereference.
   int host_mem_alloc(uint64_t size, void** host_ptr, uint64_t* cp_addr) {
     uint64_t asize = aligned_size(size, CACHE_BLOCK_SIZE);
     void* ptr = aligned_alloc(CACHE_BLOCK_SIZE, asize);
@@ -131,21 +133,51 @@ public:
     return 0;
   }
 
+  // ----- Imported host memory -----
+  // Unified memory: the device pages of the range become the host's own. A
+  // kernel still running reads the page directory, so the remap waits for it;
+  // the caller holds the CP still, so no other one starts meanwhile.
+  int mem_import(uint64_t dev_addr, void *host_ptr, uint64_t size) {
+    if (future_.valid()) {
+      future_.wait();
+    }
+    // RAM aliases whole pages of its own size; a range the core placed on
+    // another granularity cannot be imported, and the caller mirrors it.
+    const uint64_t mask = ram_.page_size() - 1;
+    if ((dev_addr | size | reinterpret_cast<uintptr_t>(host_ptr)) & mask) {
+      return VX_ERR_NOT_SUPPORTED;
+    }
+    try {
+      ram_.alias(dev_addr, size, static_cast<uint8_t *>(host_ptr));
+    } catch (const std::exception &) {
+      return -1;
+    }
+    return 0;
+  }
+
+  int mem_unimport(uint64_t dev_addr, uint64_t size) {
+    if (future_.valid()) {
+      future_.wait();
+    }
+    ram_.unalias(dev_addr, size);
+    return 0;
+  }
 
 private:
-  // If `addr` falls in a registered host region, return it as a host
-  // pointer (cp_addr == the pointer); otherwise nullptr → device memory.
-  void* host_region_ptr(uint64_t addr) {
+  // The host pointer behind a cp_addr this backend handed out (cp_addr is the
+  // pointer). The CP reaches only those regions as host memory, so an access
+  // outside them is a runtime bug.
+  void* host_ptr(uint64_t addr, std::size_t bytes) {
     std::lock_guard<std::mutex> g(host_mu_);
-    if (host_regions_.empty())
-      return nullptr;
     auto it = host_regions_.upper_bound(addr);
-    if (it == host_regions_.begin())
-      return nullptr;
-    --it;
-    if (addr >= it->first && addr < it->first + it->second)
-      return reinterpret_cast<void*>(addr);
-    return nullptr;
+    if (it != host_regions_.begin()) {
+      --it;
+      if (addr >= it->first && addr + bytes <= it->first + it->second)
+        return reinterpret_cast<void*>(addr);
+    }
+    std::fprintf(stderr, "error: CP host access [0x%llx, +%zu) outside every CP-visible host region\n",
+                 (unsigned long long)addr, bytes);
+    std::abort();
   }
 
   // The CP's memory path: host regions directly, device memory through the
@@ -217,6 +249,12 @@ private:
 
   vortex::CommandProcessor::Hooks make_cp_hooks() {
     vortex::CommandProcessor::Hooks h;
+    h.host_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
+      std::memcpy(dst, this->host_ptr(addr, bytes), bytes);
+    };
+    h.host_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
+      std::memcpy(this->host_ptr(addr, bytes), src, bytes);
+    };
     h.dram_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
       this->dram_read(addr, dst, bytes);
     };
@@ -227,10 +265,6 @@ private:
       // The CP DMA is a client of the last-level cache: transfers stay
       // coherent with it, and those of at least half its size write around it.
       h.dma_write = [this](uint64_t addr, const void* src, std::size_t bytes, bool no_alloc) {
-        if (void* hp = host_region_ptr(addr)) {
-          std::memcpy(hp, src, bytes);
-          return;
-        }
         if (future_.valid()) {
           future_.wait();
         }
@@ -251,6 +285,7 @@ private:
       if (future_.valid()) {
         future_.wait();
       }
+      if (auto* ck = LaunchCkpt::saver()) ck->on_dcr_write(addr, value);   // SIMX_CKPT
       processor_.dcr_write(addr, value);
     };
     h.vortex_dcr_read = [this](uint32_t addr, uint32_t tag) -> uint32_t {
@@ -264,20 +299,28 @@ private:
       return v;
     };
     h.vortex_start = [this]() {
-      future_ = std::async(std::launch::async, [&] { processor_.run(); });
-      launch_unseen_ = true;
-    };
-    // The CP retires a launch once it has seen Vortex busy and then idle. A
-    // run that ends before the CP's first look still reads busy once, or the
-    // CP would wait for it to start forever.
-    h.vortex_busy = [this]() -> bool {
-      if (!future_.valid()) return false;
-      if (future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-        launch_unseen_ = false;
-        return true;
+      if (auto* ck = LaunchCkpt::saver()) {   // SIMX_CKPT
+        if (ck->next_saved()) {
+          // write every cache level back to RAM (a system-scope flush), so the
+          // saved pages hold what the launch will read
+          if (future_.valid()) future_.wait();
+          uint32_t v = 0;
+          processor_.dcr_write(VX_DCR_BASE_CACHE_FLUSH, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+          processor_.dcr_read(VX_DCR_BASE_CACHE_FLUSH, 0, &v);
+        }
+        ck->on_launch(ram_);
       }
-      return std::exchange(launch_unseen_, false);
+      future_ = std::async(std::launch::async, [&] { processor_.run(); });
     };
+    h.vortex_busy = [this]() -> bool {
+      if (!future_.valid()) {
+        return false;
+      }
+      return future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    };
+    // The future is pending from vortex_start until processor_.run()
+    // returns, which can be before the CP's next tick.
+    h.busy_from_start = true;
     h.display = (display_ != nullptr);
     // ProcessorImpl decodes the MMU fault-report DCRs.
     h.mmu_fault_report = true;
@@ -288,7 +331,6 @@ private:
   Processor processor_;
   std::future<void> future_;
   std::unique_ptr<DisplayEngine> display_;
-  bool launch_unseen_ = false;   // started, and not yet seen busy by the CP
   vortex::CommandProcessor cp_;
   std::mutex host_mu_;
   std::map<uint64_t, uint64_t> host_regions_;   // base -> size

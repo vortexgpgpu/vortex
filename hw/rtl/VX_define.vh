@@ -55,6 +55,15 @@
     `define VX_DCR_TEX_MIPOFF(lod) (`VX_DCR_TEX_MIPOFF_BASE + (lod))
 `endif
 
+// Descriptor-mode TEX: part of the format extension (its FORMAT/LAYOUT
+// encodings) at 32-bit device addresses -- TEX_FMT (which requires TEX,
+// VX_config.toml [[require]]) at XLEN 32, misa bit 32+22's condition.
+`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
+`ifndef VX_CFG_XLEN_64
+    `define EXT_TEX_DESC_ENABLE
+`endif
+`endif
+
 // Convenience flag: any graphics extension is enabled. Gates the shared
 // per-core RTU unit (VX_rtu_unit: hit-window slot RF + GETW/GETWF), used by
 // TEX/OM and consumed by the RTU traversal engine.
@@ -73,6 +82,20 @@
     `define EXT_GFX_ANY_ENABLED 1
 `else
     `define EXT_GFX_ANY_ENABLED 0
+`endif
+
+// Clock of a unit behind a VX_clockgate: the gated net with clock gating built,
+// and the free clock otherwise.
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+`define GATED_CLK(clk, gclk) gclk
+`else
+`define GATED_CLK(clk, gclk) clk
+`endif
+
+// The warp-release hook (VX_sched_unlock_if) exists when an execution unit that
+// wstalls a warp at decode is built.
+`ifdef VX_CFG_EXT_RTU_ENABLE
+    `define VX_SCHED_UNLOCK_ENABLE
 `endif
 
 // Cluster-resident graphics units: RASTER and OM (and their caches) live at
@@ -114,6 +137,13 @@
     `endif
 `endif
 
+// Acknowledged writes: the memory bus carries a write-response request bit
+// (mem_bus_attr_t::is_wrsp) and VX_mem_wrsp answers it at memory. The
+// geometry front end's record writes are its only user.
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    `define VX_MEM_WRSP_ENABLE
+`endif
+
 `ifdef VX_CFG_EXT_TFU_ENABLE
     `ifndef VX_CFG_EXT_F_ENABLE
         `error "VX_CFG_EXT_TFU_ENABLE requires VX_CFG_EXT_F_ENABLE"
@@ -129,9 +159,6 @@
 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
     `ifndef VX_CFG_EXT_F_ENABLE
         `error "VX_CFG_EXT_LDST_WIDE_ENABLE requires VX_CFG_EXT_F_ENABLE"
-    `endif
-    `ifdef VX_CFG_FLEN_64
-        `error "VX_CFG_EXT_LDST_WIDE_ENABLE requires FLEN 32"
     `endif
 `endif
 
@@ -172,20 +199,72 @@
     `define EXT_LDST_ANY_ENABLE
 `endif
 
-// Convenience flag: the TCU metadata SRAM is present when any metadata-consuming
-// mode (MX or sparse) is enabled. Internal derived macro — not a VX_CFG_* knob.
+// A uop generator emits unlocked continuing uops (see uop_hint_continue), so
+// the issue arbiter interleaves them with other warps'. Internal derived macro.
+`ifdef EXT_LDST_ANY_ENABLE
+    `define UOP_ISSUE_YIELD_ENABLE
+`endif
+
+// A launch master supplies its warp's lane launch words: the raster engine's
+// fragment launch, one slice of its quad's stamp per lane. Internal derived
+// macros.
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    `define KMU_LANE_PAYLOAD_ENABLE
+    `define KMU_LANE_PAYLOAD_BITS ((2 * (`VX_RASTER_DIM_BITS - 1) + 4 * 4 + `VX_RASTER_PID_BITS) / 4)
+`endif
+
+// The RTU and the primitive-order merge observe warp starts: a CTA fire or a
+// wspawn raising a warp's active bit. Internal derived macro.
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    `define WARP_START_ENABLE
+`elsif VX_CFG_EXT_RTU_ENABLE
+    `define WARP_START_ENABLE
+`endif
+
+// Convenience flag: a wide FP load (vx_flw.d/.q) is one LSU instruction, not a
+// macro-op. The LSU serves its XLEN-bit slots in phases, each phase a part of
+// the warp's threads completely, and each phase's writeback writes the 2 or 4
+// registers of those threads, one per GPR bank. Internal derived macro.
+`ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+    `define LSU_WIDE_ENABLE
+`endif
+
+// Convenience flag: a register-pair atomic (AMO64) faults in the interleaved
+// stack window, which keeps a pair's two words a row of threads apart; the
+// AMO check and the LSU test the window. Internal derived macro.
+`ifdef VX_CFG_EXT_AMO64_ENABLE
+`ifdef VX_CFG_LSU_STACK_INTERLEAVE_ENABLE
+    `define LSU_PAIR_STACK_FAULT
+`endif
+`endif
+
+// Convenience flag: the TCU metadata SRAM is present when the tensor core is and
+// any metadata-consuming mode (MX or sparse) is enabled. Internal derived macro —
+// not a VX_CFG_* knob. Without the tensor core nothing drives the LSU
+// scheduler's metadata client, so the format knobs alone must not add it.
+`ifdef VX_CFG_EXT_TCU_ENABLE
 `ifdef VX_CFG_TCU_MX_ENABLE
     `define TCU_META_ENABLE
 `elsif VX_CFG_TCU_SPARSE_ENABLE
     `define TCU_META_ENABLE
 `endif
+`endif
 
-// Integer mul/div via DPI: simulation only (not synthesis) with DPI enabled.
-// Internal derived macros — not VX_CFG_* knobs.
+// Integer mul/div via DPI: simulation only (not synthesis) with DPI enabled,
+// and only when asked for (VX_CFG_IMUL_DPI_ENABLE / VX_CFG_IDIV_DPI_ENABLE,
+// off by default): the DPI models are not timed as the hardware's units.
+// A SAIF build always keeps the synthesized units: its activity and timing
+// must be the synthesized core's. Internal derived macros.
 `ifndef SYNTHESIS
 `ifdef SV_DPI
+`ifndef SAIF_TRACE
+`ifdef VX_CFG_IMUL_DPI_ENABLE
     `define IMUL_DPI
+`endif
+`ifdef VX_CFG_IDIV_DPI_ENABLE
     `define IDIV_DPI
+`endif
+`endif
 `endif
 `endif
 

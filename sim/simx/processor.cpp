@@ -13,13 +13,20 @@
 
 #include "processor.h"
 #include "processor_impl.h"
+#include "pc_prof.h"
 #include "core.h"
 #include "scheduler.h"
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+#include "launch_merge.h"
+#include "raster_core.h"
+#include "sfu_unit.h"
+#endif
 #include <VX_types.h>
 #ifdef VX_CFG_EXT_RTU_ENABLE
 #include "rtu_raylog.h"
 #endif
 
+#include <cstdio>
 #include <cstdlib>
 #include <execinfo.h>
 
@@ -57,7 +64,7 @@ ProcessorImpl::ProcessorImpl()
 
   // create kernel management unit (SimObject)
   constexpr uint32_t total_cores = VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
-  kmu_ = Kmu::Create("kmu", total_cores);
+  kmu_ = Kmu::Create("kmu", total_cores, VX_CFG_NUM_CLUSTERS);
 
   // create memory simulator; with the CP writing into the last-level cache,
   // the memory side carries a transfer's fills across the launch reset
@@ -76,6 +83,13 @@ ProcessorImpl::ProcessorImpl()
     clusters_.at(i) = Cluster::Create(sname, i, this);
   }
 
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // Draw kicks: a grid-less start reaches every cluster's raster engine.
+  for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
+    kmu_->kick_out.at(i).bind(&clusters_.at(i)->raster_core()->kick_in);
+  }
+#endif
+
   if constexpr (VX_CFG_NUM_CLUSTERS > 1) {
     gbar_unit_ = GbarUnit::Create("gbar", VX_CFG_NUM_CLUSTERS);
     for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
@@ -86,14 +100,38 @@ ProcessorImpl::ProcessorImpl()
 
   // Launch bus: a registered, credit-gated lane from the KMU to each core's
   // dispatcher; CTAs cross into the core's domain through the slice, and
-  // admission credits return to the KMU through a slice of their own.
+  // admission credits return to the KMU through a slice of their own. With a
+  // rasterizer, the cluster's raster engine is a second launch master: its
+  // fragment launches merge with the KMU's ahead of the dispatcher.
   constexpr uint32_t cores_per_cluster = NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
   for (uint32_t i = 0; i < total_cores; ++i) {
     snprintf(sname, 100, "kmu-lane%d", i);
     auto slice = RegSlice<kmu_req_t>::Create(sname, 1);
     auto* core = clusters_.at(i / cores_per_cluster)->get_core(i % cores_per_cluster);
+    auto *dispatcher = core->scheduler().cta_dispatcher();
     kmu_->bus_out.at(i).bind(&slice->In);
-    slice->Out.bind(&core->scheduler().cta_dispatcher()->bus_in);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    auto *raster = clusters_.at(i / cores_per_cluster)->raster_core().get();
+    snprintf(sname, 100, "raster-lane%d", i);
+    RegSlice<kmu_req_t>::Ptr rslice;
+    {
+      SimPlatform::DomainScope raster_scope(raster);
+      rslice = RegSlice<kmu_req_t>::Create(sname, 1);
+    }
+    raster->launch_out.at(i % cores_per_cluster).bind(&rslice->In);
+    snprintf(sname, 100, "launch-merge%d", i);
+    LaunchMerge::Ptr merge;
+    {
+      SimPlatform::DomainScope core_scope(core);
+      merge = LaunchMerge::Create(sname);
+    }
+    slice->Out.bind(&merge->kmu_in);
+    rslice->Out.bind(&merge->master_in);
+    merge->launch_out.bind(&dispatcher->bus_in);
+    merge->frag_launch_out.bind(&core->sfu_unit()->frag_launch_in);
+    // latency 0: the merge is created after the core that sends the credit
+    dispatcher->credit_out.bind(&merge->credit_in);
+#endif
     snprintf(sname, 100, "kmu-credit%d", i);
     RegSlice<uint8_t>::Ptr cslice;
     {
@@ -102,8 +140,14 @@ ProcessorImpl::ProcessorImpl()
       SimPlatform::DomainScope core_scope(core);
       cslice = RegSlice<uint8_t>::Create(sname, 1);
     }
-    core->scheduler().cta_dispatcher()->credit_out.bind(&cslice->In);
     cslice->Out.bind(&kmu_->credit_in.at(i));
+    // latency 0: the credit slice is created after its sender
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    merge->credit_out.bind(&cslice->In);
+#else
+    slice->Out.bind(&dispatcher->bus_in);
+    dispatcher->credit_out.bind(&cslice->In);
+#endif
   }
 
   // create L3 cache; when L3 is enabled it is the LLC, otherwise it is a
@@ -224,6 +268,7 @@ ProcessorImpl::ProcessorImpl()
 }
 
 ProcessorImpl::~ProcessorImpl() {
+  this->pc_prof_end();
   SimPlatform::instance().finalize();
 }
 
@@ -297,11 +342,55 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
   tick_until([&]() { return l3cache_->flush_done() && SimPlatform::instance().idle(); });
 }
 
+// VX_SIMX_LAUNCH_LOG=1 prints one line per launch to stderr: the kernel entry,
+// the grid, whether it is a delegated (raster) launch, the device cycles it
+// took from its start pulse to its drain, the instructions it retired and the
+// raster engines' busy cycles. Instrumentation only; it changes no behaviour.
+static bool simx_launch_log() {
+  static const bool on = [] {
+    const char *v = std::getenv("VX_SIMX_LAUNCH_LOG");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }();
+  return on;
+}
+
+uint64_t ProcessorImpl::retired_instrs() const {
+  uint64_t n = 0;
+  for (auto &cluster : clusters_) {
+    for (uint32_t c = 0; c < NUM_SOCKETS * VX_CFG_SOCKET_SIZE; ++c) {
+      n += cluster->get_core(c)->perf_stats().instrs;
+    }
+  }
+  return n;
+}
+
 int ProcessorImpl::run() {
   this->launch_reset();
   kmu_->start();
-  this->forward_delegated_launch();
+  this->pc_prof_begin();
 
+  const bool log = simx_launch_log();
+  const uint64_t cycles0 = SimPlatform::instance().cycles();
+  uint64_t instrs0 = 0, raster0 = 0;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+  uint64_t geom_busy0 = 0, geom_recs0 = 0, geom_culled0 = 0, geom_prims0 = 0, geom_jobs0 = 0;
+#endif
+  if (log) {
+    instrs0 = this->retired_instrs();
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    for (auto &cluster : clusters_) {
+      raster0 += cluster->raster_core()->perf_stats().raster_cycles;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+      const auto &g = cluster->raster_core()->geom_perf_stats();
+      geom_busy0 += g.busy_cycles;
+      geom_recs0 += g.records;
+      geom_culled0 += g.small_culled;
+      geom_prims0 += g.prims;
+      geom_jobs0 += g.jobs;
+#endif
+    }
+#endif
+  }
   int exitcode = 0;
   // Evaluated after every cycle (see SimPlatform::run_until). busy: a core
   // still runs, so the launch cannot end.
@@ -355,7 +444,61 @@ int ProcessorImpl::run() {
     SimPlatform::instance().run_until([&]() { return stop(false); });
   }
 
+  this->pc_prof_end();
+
+  if (log) {
+    uint64_t raster1 = 0;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    for (auto &cluster : clusters_) {
+      raster1 += cluster->raster_core()->perf_stats().raster_cycles;
+    }
+#endif
+    std::fprintf(stderr, "[VXLAUNCH] entry=0x%llx grid=%u,%u,%u block=%u delegated=%d ticks=%llu instrs=%llu raster_busy=%llu",
+                 (unsigned long long)kmu_->entry(), kmu_->grid_dim(0), kmu_->grid_dim(1),
+                 kmu_->grid_dim(2), kmu_->block_dim(0), kmu_->launch_delegated() ? 1 : 0,
+                 (unsigned long long)(SimPlatform::instance().cycles() - cycles0), (unsigned long long)(this->retired_instrs() - instrs0),
+                 (unsigned long long)(raster1 - raster0));
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    uint64_t geom_busy1 = 0, geom_recs1 = 0, geom_culled1 = 0, geom_prims1 = 0, geom_jobs1 = 0;
+    for (auto &cluster : clusters_) {
+      const auto &g = cluster->raster_core()->geom_perf_stats();
+      geom_busy1 += g.busy_cycles;
+      geom_recs1 += g.records;
+      geom_culled1 += g.small_culled;
+      geom_prims1 += g.prims;
+      geom_jobs1 += g.jobs;
+    }
+    std::fprintf(stderr, " geom_busy=%llu geom_records=%llu geom_small_culled=%llu",
+                 (unsigned long long)(geom_busy1 - geom_busy0),
+                 (unsigned long long)(geom_recs1 - geom_recs0),
+                 (unsigned long long)(geom_culled1 - geom_culled0));
+    std::fprintf(stderr, " geom_prims=%llu geom_jobs=%llu",
+                 (unsigned long long)(geom_prims1 - geom_prims0),
+                 (unsigned long long)(geom_jobs1 - geom_jobs0));
+#endif
+    std::fprintf(stderr, "\n");
+  }
+
   return exitcode;
+}
+
+void ProcessorImpl::pc_prof_begin() {
+  pc_prof_c0_ = SimPlatform::instance().cycles();
+  pc_prof_open_ = PcProf::enabled();
+}
+
+void ProcessorImpl::pc_prof_end() {
+  if (!pc_prof_open_) {
+    return;
+  }
+  pc_prof_open_ = false;
+  std::vector<PcProfTable *> prof_tables;
+  for (auto &cluster : clusters_) {
+    for (uint32_t c = 0; c < NUM_SOCKETS * VX_CFG_SOCKET_SIZE; ++c) {
+      prof_tables.push_back(cluster->get_core(c)->pc_prof());
+    }
+  }
+  PcProf::dump(prof_tables, SimPlatform::instance().cycles() - pc_prof_c0_);
 }
 
 void ProcessorImpl::cp_mem_write(uint64_t addr, const void* src, uint64_t size, bool noalloc) {
@@ -367,7 +510,7 @@ void ProcessorImpl::cp_mem_read(uint64_t addr, void* dst, uint64_t size) {
 }
 
 void ProcessorImpl::cp_mem_transfer(uint64_t addr, const uint8_t* src, uint8_t* dst, uint64_t size, bool noalloc) {
-  __assert(cp_llc_port_, "no CP port on the last-level cache");
+  VX_ASSERT(cp_llc_port_, "no CP port on the last-level cache");
   if (!platform_reset_) {
     this->reset();
   }
@@ -415,16 +558,6 @@ bool ProcessorImpl::mmu_fault_pending() const {
 #endif
 }
 
-void ProcessorImpl::forward_delegated_launch() {
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-  if (kmu_->launch_delegated()) {
-    for (auto& cluster : clusters_) {
-      cluster->raster_core()->frame_kick();
-    }
-  }
-#endif
-}
-
 void ProcessorImpl::reset() {
   SimPlatform::instance().reset();
   platform_reset_ = true;
@@ -440,14 +573,18 @@ bool ProcessorImpl::cycle() {
     this->start_launch();
   }
   SimPlatform::instance().tick();
-  return this->any_running();
+  if (!this->any_running()) {
+    this->pc_prof_end();
+    return false;
+  }
+  return true;
 }
 
 void ProcessorImpl::start_launch() {
   this->launch_reset();
   kmu_->start();
-  this->forward_delegated_launch();
   is_cycle_initialized_ = true;
+  this->pc_prof_begin();
 }
 
 int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {

@@ -115,6 +115,16 @@ mesa()
     mv mesa-vortex.tar.bz2 ./mesa-vortex/$OSVERSION
 }
 
+# The Khronos Vulkan loader, a per-OS tarball unpacked into
+# $TOOLDIR/vulkan-loader (lib/libvulkan.so*). ~0.2 MB compressed.
+vulkan_loader()
+{
+    echo "prebuilt vulkan-loader..."
+    tar -C $TOOLDIR -cvjf vulkan-loader.tar.bz2 vulkan-loader
+    mkdir -p ./vulkan-loader/$OSVERSION
+    mv vulkan-loader.tar.bz2 ./vulkan-loader/$OSVERSION
+}
+
 verilator()
 {
     echo "prebuilt verilator..."
@@ -139,15 +149,20 @@ circt()
     rm circt.tar.bz2
 }
 
-# Foldsim's runtime (ci/foldsim_install.sh), one tarball: bin/ (the driver,
-# foldsim-opt, foldsim-lift, the --copies auto calibration) and share/foldsim
-# (the FPGA shell hw/syn/foldsim compiles in). lib/ only serves builds on Foldsim.
+# Foldsim's runtime (ci/foldsim_install.sh), in parts as circt: bin/ (the
+# driver, foldsim-opt, foldsim-lift, foldsim_cpu.py, the --copies auto
+# calibration), libexec/foldsim_cpu (the CPU backend's circt-opt, arcilator, opt
+# and llc, from the CIRCT Foldsim is built on) and share/foldsim (the FPGA shell
+# hw/syn/foldsim compiles in, the CPU host). lib/ only serves builds on Foldsim.
 foldsim()
 {
     echo "prebuilt foldsim..."
-    tar -C $TOOLDIR -cvjf foldsim.tar.bz2 foldsim/bin foldsim/share
+    tar -C $TOOLDIR -cvjf foldsim.tar.bz2 foldsim/bin foldsim/libexec foldsim/share
+    split -b 50M foldsim.tar.bz2 "foldsim.tar.bz2.part"
     mkdir -p ./foldsim/$OSVERSION
-    mv foldsim.tar.bz2 ./foldsim/$OSVERSION
+    rm -f ./foldsim/$OSVERSION/foldsim.tar.bz2*  # no stale part or whole tarball
+    mv foldsim.tar.bz2.part* ./foldsim/$OSVERSION
+    rm foldsim.tar.bz2
 }
 # Beacon's runtime (ci/beacon_install.sh), one tarball: bin/ (the `beacon`
 # driver, beacon-opt, the gate summary, the path database tools and the
@@ -201,7 +216,7 @@ gem5()
 show_usage()
 {
     echo "Setup Pre-built Vortex Toolchain"
-    echo "Usage: $0 [--pocl] [--chipstar] [--mesa] [--verilator] [--riscv32] [--riscv64] [--llvm] [--libcrt32] [--libcrt64] [--libc32] [--libc64] [--circt] [--foldsim] [--beacon] [--yosys] [--sta] [--gem5] [--all] [-h|--help]"
+    echo "Usage: $0 [--pocl] [--chipstar] [--mesa] [--vulkan-loader] [--verilator] [--riscv32] [--riscv64] [--llvm] [--libcrt32] [--libcrt64] [--libc32] [--libc64] [--circt] [--foldsim] [--beacon] [--yosys] [--sta] [--gem5] [--all] [-h|--help]"
 }
 
 while [ "$1" != "" ]; do
@@ -211,6 +226,8 @@ while [ "$1" != "" ]; do
         --chipstar ) chipstar
                 ;;
         --mesa ) mesa
+                ;;
+        --vulkan-loader ) vulkan_loader
                 ;;
         --verilator ) verilator
                 ;;
@@ -256,6 +273,7 @@ while [ "$1" != "" ]; do
                 yosys
                 sta
                 mesa
+                vulkan_loader
                 gem5
                 ;;
         -h | --help ) show_usage

@@ -18,6 +18,7 @@
 
 ## Development
 
+- [Configuration Reference](configuration_reference.md): every `VX_CFG_*` build knob with its default, generated from `VX_config.toml`
 - [Simulation](simulation.md): building and running each simulation driver
 - [Testing](testing.md): running applications and test suites with `blackbox.sh`
 - [Continuous Integration](continuous_integration.md): the CI catalog and how to run it locally
@@ -25,9 +26,9 @@
 - [Kernel Debugging](kernel_debugging.md): source-level kernel debugging with GDB and OpenOCD
 - [Perfetto Analysis](perfetto_analysis.md): performance analysis with Perfetto traces
 - [Synthesis and Power Analysis](synthesis_analysis.md): FPGA/ASIC synthesis flows and PPA reporting
-- [SimX Simulation Framework](simobject.md): the SimX simulator's units, ports and kernel
-- [Coding Guidelines — Verilog](coding_guidelines_verilog.md)
-- [Coding Guidelines — C++](coding_guidelines_cpp.md)
+- [SimObject: writing SimX models](simobject.md): units, ports, timing forms, event links, library units and containers, with examples
+- [Guidelines: principles, hard rules and modules](guidelines/README.md)
+- [Coding and review guidelines](guidelines/README.md)
 - [Bug-Fix Discipline](bug_fixes.md): root-cause-first rules for fixing defects
 - [References](references.md): foundational external resources on GPU architecture
 - [Contributing](../CONTRIBUTING.md): process for contributing your own features
@@ -42,7 +43,7 @@ Detailed architectural specifications for Vortex subsystems live under
   - [Kernel Entry and Dispatch](designs/kernel_entry_and_dispatch.md)
   - [CTA Dispatch Architecture](designs/cta_dispatch_architecture.md)
   - [LSU Pipeline](designs/lsu_pipeline_design.md)
-  - [Floating Point Unit](designs/floating_point_unit.md)
+  - [Floating-Point Unit and Transcendental Function Unit](designs/floating_point_unit.md)
   - [Compressed Instruction Support](designs/compressed_instruction_support.md)
   - [Trap and Exception Foundation](designs/trap_and_exception_foundation.md)
   - [Custom Accelerator ISA Extensions](designs/custom_accelerator_isa_extensions.md)
@@ -51,10 +52,9 @@ Detailed architectural specifications for Vortex subsystems live under
   - [Memory-Level Parallelism Optimizations](designs/mlp_optimizations.md)
   - [Atomic Memory Operations](designs/atomic_memory_operations.md)
   - [Multi-Cache AMO Coherence](designs/multicache_amo_coherence.md)
-  - [Memory Fabric Attributes](designs/memory_fabric_attributes.md)
   - [Virtual Memory](designs/virtual_memory_subsystem.md)
 - **Accelerators**
-  - [Tensor Core (WGMMA)](designs/tensor_core_wgmma_engine.md)
+  - [Tensor Core Unit (WMMA, WGMMA)](designs/tensor_core_wgmma_engine.md)
   - [DXA — Async Copy and Multicast (DMA)](designs/dxa_async_copy_multicast.md)
   - [Ray-Tracing Architecture (RTU)](designs/ray_tracing_architecture.md)
   - [Graphics — Hardware Stack (RASTER/TEX/OM)](designs/graphics_hardware_stack.md)
@@ -75,7 +75,8 @@ Detailed architectural specifications for Vortex subsystems live under
   - [HIP Support (chipStar)](designs/hip_on_vortex_chipstar.md)
 - **Simulation and CI**
   - [SimX Simulator Architecture](designs/simx_simulator_architecture.md)
+  - [SimObject Framework Architecture](designs/simobject_framework_architecture.md)
   - [gem5 Integration](designs/vortex_gem5_integration.md)
   - [FireSim Integration](designs/firesim_integration.md)
-  - [Foldsim: threaded FPGA simulation on CIRCT](designs/foldsim.md)
+  - [Foldsim Integration](designs/foldsim.md)
   - [Continuous Integration Design](designs/continuous_integration.md)

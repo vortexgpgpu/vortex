@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""--against-rev's reference tree (ci/synth_gate.py stage_reference): REV's
+design, generators included, under this checkout's flow.
+
+The RTL configure generates into the build tree is design: a change to its
+generator (hw/scripts/geom_setup_gen.py), to the options configure runs it
+with, to ci/gen_config.py or to a hardware profile must reach the reference
+as REV had it, or the change is measured on both sides and the diff is empty.
+The flow scripts (hw/scripts/ram_fold.py and the rest) stay this checkout's.
+
+  python3 -m pytest ci/test_synth_gate_ref.py
+"""
+
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ci"))
+import synth_gate  # noqa: E402
+
+CONFIGURE = r'''#!/bin/bash
+SOURCE_DIR="$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
+mkdir -p hw/raster
+python3 "$SOURCE_DIR/ci/gen_config.py" "$SOURCE_DIR/VX_config.toml" "$SOURCE_DIR/profiles/p.json" > hw/VX_config.vh
+python3 "$SOURCE_DIR/hw/scripts/geom_setup_gen.py" @OPTS@ > hw/raster/VX_raster_geom_prep.sv
+'''
+GEN = '''import sys
+print("module VX_raster_geom_prep; localparam STAGES = %d; // %s\\nendmodule"
+      % (@STAGES@, " ".join(sys.argv[1:])))
+'''
+GEN_CONFIG = '''import sys
+print("`define NUM_WARPS %s" % open(sys.argv[2]).read().strip())
+'''
+FLOW = "# ram_fold @V@\n"
+
+
+def write(root, rel, text):
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    if rel == "configure":
+        path.chmod(0o755)
+
+
+def git(root, *argv):
+    return subprocess.run(["git", "-C", str(root)] + list(argv), check=True,
+                          capture_output=True, text=True).stdout
+
+
+def commit(root, msg):
+    git(root, "add", "-A")
+    git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg)
+    return git(root, "rev-parse", "HEAD").strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q")
+    write(root, "configure", CONFIGURE.replace("@OPTS@", "--oreg"))
+    write(root, "hw/scripts/geom_setup_gen.py", GEN.replace("@STAGES@", "4"))
+    write(root, "hw/scripts/ram_fold.py", FLOW.replace("@V@", "1"))
+    write(root, "ci/gen_config.py", GEN_CONFIG)
+    write(root, "profiles/p.json", "16")
+    write(root, "VX_config.toml", "[config]\n")
+    write(root, "hw/rtl/VX_top.sv", "module VX_top; endmodule\n")
+    rev = commit(root, "reference")
+    return root, rev
+
+
+def configured(src, build):
+    """What `src`'s configure writes into a fresh build tree `build`."""
+    build.mkdir()
+    subprocess.run([str(src / "configure")], cwd=build, check=True)
+    return {rel: (build / rel).read_text()
+            for rel in ("hw/VX_config.vh", "hw/raster/VX_raster_geom_prep.sv")}
+
+
+@pytest.mark.parametrize("change", ["generator", "options", "profile", "gen_config"])
+def test_generator_change_reaches_the_diff(repo, tmp_path, change):
+    """A generator-only change: the reference configures REV's generated RTL,
+    so it differs from the checkout's; on the old flow both were equal."""
+    root, rev = repo
+    if change == "generator":
+        write(root, "hw/scripts/geom_setup_gen.py", GEN.replace("@STAGES@", "5"))
+    elif change == "options":
+        write(root, "configure", CONFIGURE.replace("@OPTS@", "--oreg --en-regs"))
+    elif change == "profile":
+        write(root, "profiles/p.json", "48")
+    else:
+        write(root, "ci/gen_config.py", GEN_CONFIG.replace("NUM_WARPS", "NW"))
+    commit(root, change)
+    src = tmp_path / "src"
+    synth_gate.stage_reference(str(root), rev, str(src))
+    ref = configured(src, tmp_path / "build_ref")
+    head = configured(root, tmp_path / "build_head")
+    assert ref != head, "the reference generated the checkout's RTL: " \
+        "a %s-only change is invisible to --against-rev" % change
+    reverted = tmp_path / "rev"
+    git(root, "worktree", "add", "-q", "--detach", str(reverted), rev)
+    assert ref == configured(reverted, tmp_path / "build_rev")
+
+
+def test_flow_scripts_stay_the_checkouts(repo, tmp_path):
+    """The flow is this checkout's on both sides, and the reference is reused
+    across generator edits (they do not change what it measured) but not
+    across flow edits."""
+    root, rev = repo
+    before = synth_gate.flow_fingerprint(str(root))
+    write(root, "hw/scripts/geom_setup_gen.py", GEN.replace("@STAGES@", "5"))
+    assert synth_gate.flow_fingerprint(str(root)) == before
+    write(root, "hw/scripts/ram_fold.py", FLOW.replace("@V@", "2"))
+    assert synth_gate.flow_fingerprint(str(root)) != before
+    src = tmp_path / "src"
+    synth_gate.stage_reference(str(root), rev, str(src))
+    assert (src / "hw/scripts/ram_fold.py").read_text() == FLOW.replace("@V@", "2")
+    assert (src / "hw/scripts/geom_setup_gen.py").read_text() == GEN.replace("@STAGES@", "4")
+
+
+def under_ref_paths(rel):
+    return any(rel == p or rel.startswith(p + "/") for p in synth_gate.REF_PATHS)
+
+
+def test_every_generator_configure_runs_is_a_ref_path():
+    """Each script this repo's configure runs, and each it names as a
+    generator dependency, is taken from REV."""
+    text = (ROOT / "configure").read_text()
+    scripts = set(re.findall(r"\$SOURCE_DIR/([\w./-]+\.py)", text))
+    # A dependency loop names its scripts from the source root, as configure
+    # tests them ("$SOURCE_DIR/$dep").
+    for loop in re.findall(r"for \w+ in ([^;]+); do", text):
+        for name in loop.split():
+            if name.endswith(".py"):
+                scripts.add(name)
+    assert "ci/gen_config.py" in scripts
+    assert "hw/scripts/geom_setup_gen.py" in scripts
+    for rel in sorted(scripts):
+        assert (ROOT / rel).is_file(), rel
+        assert under_ref_paths(rel), \
+            "%s feeds the design but the reference takes this checkout's copy" % rel
+    assert under_ref_paths("profiles/rtx5080.json")
+    assert not under_ref_paths("hw/scripts/ram_fold.py")

@@ -12,29 +12,39 @@
 // limitations under the License.
 
 #include "alu_unit.h"
-#include <iostream>
-#include <iomanip>
-#include <algorithm>
-#include <string.h>
-#include <assert.h>
-#include <util.h>
-#include "debug.h"
-#include "core.h"
-#include "scheduler.h"
 #include "constants.h"
+#include "core.h"
+#include "debug.h"
+#include "scheduler.h"
+#include "stack_interleave.h"
+#include <algorithm>
+#include <assert.h>
+#include <iomanip>
+#include <iostream>
+#include <string.h>
+#include <util.h>
 
 using namespace vortex;
 
-AluUnit::AluUnit(const SimContext& ctx, const char* name, Core* core)
-	// The output channel also counts results still in flight: it covers the
-	// deepest path plus the result waiting for the commit side, so the
-	// multiplier keeps one result per cycle.
-	// No buffer between the dispatch queue and the unit (!kGather): the input
-	// holds only the queue's head.
-	: FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kGather ? 2 : 1, kMulDivLatency + (kGather ? 1 : 0) + 2)
-	, branch_ctl_out(this)
-	, ReleaseOut(this)
-{}
+AluUnit::AluUnit(const SimContext &ctx, const char *name, Core *core)
+    // The output channel also counts results still in flight: it covers the
+    // deepest path plus the result waiting for the commit side, so the
+    // multiplier keeps one result per cycle.
+    // No buffer between the dispatch queue and the unit (!kGather): the input
+    // holds only the queue's head.
+    // A multi-packet vote's held packets add up to kVotePackets results.
+    : FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kInputSlots,
+                                               kMulLatency + (kGather ? 1 : 0) + 2 + ((kVotePackets > 1) ? kVotePackets : 0))
+    , branch_ctl_out(this)
+    , ReleaseOut(this)
+    , result_stall_in(this, VX_CFG_NUM_ALU_BLOCKS, 2) {
+  if (kGather) {
+    // the lane-dispatch skid buffer's ready is registered
+    for (auto &input : Inputs) {
+      input.set_registered_ready(true);
+    }
+  }
+}
 
 // Cycles from this unit's execute to its output, beyond the commit-queue hop.
 // Execute stands for the integer ALU's registered result (the branch_ctl
@@ -74,6 +84,7 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 		case BrType::JALR:
 		case BrType::SYS:
 		case BrType::ILLEGAL:
+		case BrType::AMOCHK:
 			return 0;
 		default:
 			std::abort();
@@ -81,34 +92,34 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 	} else if (std::get_if<MdvType>(&trace->op_type)) {
 		auto mdv_type = std::get<MdvType>(trace->op_type);
 		switch (mdv_type) {
-		// Three multiplier stages plus the multiply/divide response register,
-		// against the integer ALU's single response stage; simulation divides
-		// run in that same pipeline rather than iteratively.
-		case MdvType::MUL:
-		case MdvType::MULHU:
-		case MdvType::MULH:
-		case MdvType::MULHSU:
-		case MdvType::DIV:
-		case MdvType::DIVU:
-		case MdvType::REM:
-		case MdvType::REMU:
-			return kMulDivLatency;
-		default:
-			std::abort();
-		}
-	}
-	std::abort();
+    // Three multiplier stages plus the multiply/divide response register,
+    // against the integer ALU's single response stage (from the last pass,
+    // plus the accumulate stage of the multi-pass multiplier at XLEN 64),
+    // or the iterative divider's steps (see kSerialDiv).
+    case MdvType::MUL:
+    case MdvType::MULHU:
+    case MdvType::MULH:
+    case MdvType::MULHSU:
+      return kMulLatency;
+    case MdvType::DIV:
+    case MdvType::DIVU:
+    case MdvType::REM:
+    case MdvType::REMU:
+      return kSerialDiv ? kSerialDivLatency : kMulDivLatency;
+    default:
+      std::abort();
+    }
+  }
+  std::abort();
 }
 
-void AluUnit::execute(instr_trace_t* trace) {
-	auto& sched = core_->scheduler();
-	auto& warp = sched.warp(trace->wid);
-	// Use trace->tmask captured at issue for per-thread active checks.
-	// `warp.tmask` is the live warp state and may change due to divergent
-	// control flow before this trace executes; the rest of the pipeline
-	// (commit, writeback) keys off trace->tmask, so a mismatch leaves lanes
-	// with stale dst_data. See LsuUnit::execute for the same pattern.
-	auto& tmask = trace->tmask;
+void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
+  // Use trace->tmask captured at issue for per-thread active checks.
+  // The warp's live thread mask may change due to divergent
+  // control flow before this trace executes; the rest of the pipeline
+  // (commit, writeback) keys off trace->tmask, so a mismatch leaves lanes
+  // with stale dst_data. See LsuUnit::execute for the same pattern.
+  auto& tmask = trace->tmask;
 	auto& instr = *trace->instr_ptr;
 	auto instrArgs = instr.get_args();
 	uint32_t num_threads = VX_CFG_NUM_THREADS;
@@ -261,29 +272,54 @@ void AluUnit::execute(instr_trace_t* trace) {
 		}
 		DT(3, this->name() << " execute: op=" << alu_type << ", " << *trace);
 	} else if (std::get_if<VoteType>(&trace->op_type)) {
-		auto vote_type = std::get<VoteType>(trace->op_type);
-		bool has_vote_true = false;
-		bool has_vote_false = false;
-		Word ballot = 0;
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			if (!tmask.test(t)) continue;
-			auto is_pred = rs1_data[t].i & 0x1;
-			if (is_pred) {
-				has_vote_true = true;
-				ballot |= (Word(1) << t);
-			} else {
-				has_vote_false = true;
-			}
-		}
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			switch (vote_type) {
-			case VoteType::ALL: rd_data[t].i = !has_vote_false; break;
-			case VoteType::ANY: rd_data[t].i = has_vote_true; break;
-			case VoteType::UNI: rd_data[t].i = !has_vote_true || !has_vote_false; break;
-			case VoteType::BAL: rd_data[t].i = ballot; break;
-			default: std::abort();
-			}
-		}
+    // A vote reduces over the warp: a packet of a multi-packet vote adds
+    // to the earlier packets' votes, and a lane's ballot bit is its thread
+    // index (bits past XLEN drop out).
+    auto vote_type = std::get<VoteType>(trace->op_type);
+    auto &vc = vote_.at(b);
+    bool multi = (kVotePackets > 1) && !(trace->sop && trace->eop);
+    bool has_vote_true = multi && vc.any_true;
+    bool has_vote_false = multi && vc.any_false;
+    Word ballot = multi ? vc.ballot : 0;
+    for (uint32_t t = thread_start; t < num_threads; ++t) {
+      if (!tmask.test(t))
+        continue;
+      auto is_pred = rs1_data[t].i & 0x1;
+      if (is_pred) {
+        has_vote_true = true;
+        if (t < VX_CFG_XLEN) {
+          ballot |= (Word(1) << t);
+        }
+      } else {
+        has_vote_false = true;
+      }
+    }
+    Word result;
+    switch (vote_type) {
+    case VoteType::ALL:
+      result = !has_vote_false;
+      break;
+    case VoteType::ANY:
+      result = has_vote_true;
+      break;
+    case VoteType::UNI:
+      result = !has_vote_true || !has_vote_false;
+      break;
+    case VoteType::BAL:
+      result = ballot;
+      break;
+    default:
+      std::abort();
+    }
+    if (multi) {
+      vc.any_true = !trace->eop && has_vote_true;
+      vc.any_false = !trace->eop && has_vote_false;
+      vc.ballot = trace->eop ? 0 : ballot;
+      vc.result = result;
+    }
+    for (uint32_t t = thread_start; t < num_threads; ++t) {
+      rd_data[t].i = result;
+    }
 	} else if (std::get_if<ShflType>(&trace->op_type)) {
 		// The permute network spans one SIMD group, not the warp: a warp wider than
 		// the datapath executes as NUM_THREADS/NUM_ALU_LANES back-to-back groups,
@@ -339,44 +375,48 @@ void AluUnit::execute(instr_trace_t* trace) {
 			rd_data[t].i = tmask.test(src) ? rs1_data[src].i : rs1_data[t].i;
 		}
 	} else if (std::get_if<WgatherType>(&trace->op_type)) {
-		// Each group of 4 lanes operates independently; the nominal source lane
-		// (group_base + src_offset) is suppressed by clearing its tmask bit so
-		// the standard writeback path skips it (regfile keeps its prior value).
-		// When that nominal lane is masked (partial warp), the read falls back
-		// to the last active lane — mirrors VX_alu_int.sv's last_tid select.
-		auto wgArgs = std::get<IntrWgatherArgs>(instrArgs);
-		uint32_t src_offset = wgArgs.src_lane;
-		// Snapshot the issue-time active mask: the loop below mutates trace->tmask
-		// (which `tmask` aliases) to suppress source lanes, so source-lane liveness
-		// must be judged against the pre-suppression mask, not the live one.
-		auto active = tmask;
-		uint32_t last_tid = (thread_last >= 0) ? uint32_t(thread_last) : 0;
-		// WGATHER writes the FULL nibble (every non-source lane) regardless of
-		// the active mask, so the gathered value is materialised even in masked
-		// lanes; source lanes stay suppressed (keep their self value). Reads fall
-		// back to the last active lane when the nominal source is masked. Every
-		// lane of the warp is visited -- not just those from the first active
-		// one on: a warp whose low lanes are masked still gets its nibbles, which
-		// is what a consumer reading fixed lanes (the RTU's config in lanes 1-3)
-		// relies on.
-		for (uint32_t t = 0; t < num_threads; ++t) {
+    // Each group of 4 lanes operates independently; the nominal source lane
+    // (group_base + src_offset) is suppressed by clearing its tmask bit so
+    // the standard writeback path skips it (regfile keeps its prior value).
+    // When that nominal lane is masked (partial warp), the read falls back
+    // to the last active lane of the ALU packet.
+    // WGATHER writes every non-source lane of its packet regardless of the
+    // active mask; an all-masked packet is not executed, so its lanes keep
+    // their prior values.
+    auto wgArgs = std::get<IntrWgatherArgs>(instrArgs);
+    uint32_t src_offset = wgArgs.src_lane;
+    const uint32_t L = (trace->pid < 0) ? num_threads : VX_CFG_NUM_ALU_LANES;
+    const uint32_t dst_base = (trace->pid < 0) ? 0 : uint32_t(trace->pid) * L;
+    // Snapshot the issue-time active mask: the loop below mutates trace->tmask
+    // (which `tmask` aliases) to suppress source lanes, so source-lane liveness
+    // must be judged against the pre-suppression mask, not the live one.
+    auto active = tmask;
+    uint32_t last_tid = (thread_last >= 0) ? uint32_t(thread_last) : 0;
+    trace->tmask.reset();
+		for (uint32_t t = dst_base; t < dst_base + L; ++t) {
 			if ((t & 0x3u) == src_offset) {
-				trace->tmask.reset(t); // suppress writeback for source lane
-				continue;
+				continue;              // source lane: writeback suppressed
 			}
 			trace->tmask.set(t);       // force-write non-source lane
-			uint32_t nominal = (t & ~0x3u) + src_offset;
-			uint32_t sl      = active.test(nominal) ? nominal : last_tid;
-			uint32_t offset  = (t - nominal) & 0x3u;
-			if      (offset == 1) rd_data[t].i = rs1_data[sl].i;
-			else if (offset == 2) rd_data[t].i = rs2_data[sl].i;
+			// a group wider than the packet (NUM_ALU_LANES < 4) has no nominal lane in it
+      int64_t nominal = int64_t((t & ~0x3u) + src_offset);
+      bool in_packet = (nominal >= int64_t(dst_base)) && (nominal < int64_t(dst_base + L));
+      uint32_t sl = (in_packet && active.test(uint32_t(nominal))) ? uint32_t(nominal) : last_tid;
+      uint32_t offset = (t - src_offset) & 0x3u;
+      if (offset == 1)
+        rd_data[t].i = rs1_data[sl].i;
+      else if (offset == 2) rd_data[t].i = rs2_data[sl].i;
 			else if (offset == 3) rd_data[t].i = rs3_data[sl].i;
 		}
 	} else if (std::get_if<BrType>(&trace->op_type)) {
 		auto br_type = std::get<BrType>(trace->op_type);
 		auto brArgs = std::get<IntrBrArgs>(instrArgs);
 		Word offset = sext<Word>(brArgs.offset, 32);
-		// Without C, a target with bit 1 set is misaligned: the jump or taken
+    branch_ctl_ = BranchCtl();
+    branch_ctl_.wid = trace->wid;
+    branch_ctl_.trap_pc = trace->PC;
+    branch_ctl_.code = trace->code;
+    // Without C, a target with bit 1 set is misaligned: the jump or taken
 		// branch traps instead, and writes no lane.
 		auto misaligned = [](Word target) {
 		#ifdef VX_CFG_EXT_C_ENABLE
@@ -405,14 +445,11 @@ void AluUnit::execute(instr_trace_t* trace) {
 			if (trace->eop) {
 				if (curr_taken) {
 					Word target = trace->PC + offset;
-					if (misaligned(target)) {
-						sched.trigger_misaligned_fetch(trace->wid, trace->PC, trace->code, target);
-					} else {
-						warp.PC = target;
-					}
-				}
-				core_->perf_stats().branches += 1;
-			}
+          branch_ctl_.op = misaligned(target) ? BranchCtl::MISALIGNED : BranchCtl::JUMP;
+          branch_ctl_.target = target;
+        }
+        ++branches_;
+      }
 		} break;
 		case BrType::JAL:
 		case BrType::JALR: {
@@ -430,37 +467,68 @@ void AluUnit::execute(instr_trace_t* trace) {
 				}
 			}
 			if (trace->eop) {
-				if (misaligned(target)) {
-					sched.trigger_misaligned_fetch(trace->wid, trace->PC, trace->code, target);
-				} else {
-					warp.PC = target;
-				}
-				core_->perf_stats().branches += 1;
-			}
+        branch_ctl_.op = misaligned(target) ? BranchCtl::MISALIGNED : BranchCtl::JUMP;
+        branch_ctl_.target = target;
+        ++branches_;
+      }
 		} break;
 		case BrType::SYS:
 			if (trace->eop) {
 				switch (brArgs.offset) {
 				// ECALL / EBREAK: synchronous trap — redirect warp PC to mtvec.
-				case 0x000: sched.trigger_ecall(trace->wid, trace->PC);  break;
-				case 0x001: sched.trigger_ebreak(trace->wid, trace->PC); break;
-				// URET / SRET / MRET: trap return — restore warp PC from mepc.
-				case 0x002: case 0x102: case 0x302: sched.mret(trace->wid); break;
-				// WFI: no interrupt to wait for, so it falls through.
+        case 0x000:
+          branch_ctl_.op = BranchCtl::ECALL;
+          break;
+        case 0x001:
+          branch_ctl_.op = BranchCtl::EBREAK;
+          break;
+        // URET / SRET / MRET: trap return — restore warp PC from mepc.
+        case 0x002:
+        case 0x102:
+        case 0x302:
+          branch_ctl_.op = BranchCtl::MRET;
+          break;
+        // WFI: no interrupt to wait for, so it falls through.
 				case 0x105: break;
 				default: std::abort();
 				}
-				core_->perf_stats().branches += 1;
-			}
+        ++branches_;
+      }
 			break;
 		case BrType::ILLEGAL:
 			if (trace->eop) {
-				sched.trigger_illegal(trace->wid, trace->PC, trace->code);
-				core_->perf_stats().branches += 1;
-			}
+        branch_ctl_.op = BranchCtl::ILLEGAL;
+        ++branches_;
+      }
 			break;
-		default:
-			std::abort();
+		case BrType::AMOCHK: {
+      // The atomic traps when an active lane's address is not aligned to
+      // its size (address misaligned), or else when a register-pair
+      // atomic has one in the stack window (access fault); the LSU drops
+      // the atomic itself.
+      bool mis = chk_mis_.at(b);
+      bool acc = chk_acc_.at(b);
+      for (uint32_t t = thread_start; t < num_threads; ++t) {
+        if (!tmask.test(t))
+          continue;
+        mis |= (rs1_data[t].u % brArgs.offset) != 0;
+        acc |= StackInterleave::splits(rs1_data[t].u, brArgs.offset);
+      }
+      chk_mis_.at(b) = mis && !trace->eop;
+      chk_acc_.at(b) = acc && !trace->eop;
+      if (trace->eop) {
+        // LR traps as a load, every other atomic as a store/AMO; LR is
+        // never a pair (LR.D is illegal on a 32-bit hart).
+        if (mis) {
+          branch_ctl_.op = brArgs.cmp ? BranchCtl::LOAD_MISALIGNED : BranchCtl::AMO_MISALIGNED;
+        } else if (acc) {
+          branch_ctl_.op = BranchCtl::AMO_ACCESS_FAULT;
+        }
+        ++branches_;
+      }
+    } break;
+    default:
+      std::abort();
 		}
 		DT(3, this->name() << " execute: op=" << br_type << ", " << *trace);
 	} else if (std::get_if<MdvType>(&trace->op_type)) {
@@ -599,56 +667,199 @@ void AluUnit::execute(instr_trace_t* trace) {
 	}
 }
 
+uint32_t AluUnit::mul_passes(const instr_trace_t *trace) {
+  if (!kMultiPassMul) {
+    return 1;
+  }
+  auto mdv = std::get_if<MdvType>(&trace->op_type);
+  if (!mdv) {
+    return 1;
+  }
+  auto args = trace->instr_ptr->get_args();
+  switch (*mdv) {
+  case MdvType::MUL:
+    return std::get<IntrMdvArgs>(args).is_w ? 1 : 3;
+  case MdvType::MULH:
+  case MdvType::MULHSU:
+  case MdvType::MULHU:
+    return 4;
+  default:
+    return 1;
+  }
+}
+
 void AluUnit::on_reset() {
-  for (auto& pending : out_ready_) {
-    pending.clear();
+  mul_pass_.fill(0);
+  div_free_.fill(0);
+  for (auto &pes : pe_results_) {
+    for (auto &results : pes) {
+      results.clear();
+    }
   }
-  out_free_.fill(0);
+  // From reset the switch favors the integer unit.
+  rsp_grant_.fill(kPeMdv);
+  chk_mis_.fill(false);
+  for (auto &vc : vote_) {
+    vc = VoteCollector{};
+  }
+  chk_acc_.fill(false);
 }
 
-uint32_t AluUnit::output_wait(uint32_t b, uint64_t ready) {
-  auto& pending = out_ready_.at(b);
-  auto& free = out_free_.at(b);
+void AluUnit::on_tick() {
+  for (uint32_t b = 0; b < VX_CFG_NUM_ALU_BLOCKS; ++b) {
+    // The integer unit's result register frees as the switch takes its
+    // result, in time for the next op in the same cycle. Behind the lane
+    // gather every result is a cycle away from the switch, so the switch
+    // goes first; without it an op's result competes in its own cycle.
+    if (kGather) {
+      this->respond(b);
+    }
+    auto &input = Inputs.at(b);
+    if (!input.empty() && this->issue(b, input.peek())) {
+      input.pop();
+    }
+    if (!kGather) {
+      this->respond(b);
+    }
+  }
+}
+
+bool AluUnit::busy() const {
+  for (auto &pes : pe_results_) {
+    for (auto &results : pes) {
+      if (!results.empty()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void AluUnit::respond(uint32_t b) {
+  auto &pes = pe_results_.at(b);
   uint64_t now = SimPlatform::instance().cycles();
-  // Same-cycle arrivals leave in send order, behind every earlier arrival.
-  pending.insert(std::upper_bound(pending.begin(), pending.end(), ready), ready);
-  uint64_t next = free;
-  uint64_t gone_free = free;
-  uint32_t wait = 0;
-  size_t gone = 0;
-  for (size_t i = 0; i < pending.size(); ++i) {
-    uint64_t leave = std::max(pending[i], next);
-    next = leave + 1;
-    if (leave < now) {
-      gone = i + 1;
-      gone_free = next;
-    }
-    if (pending[i] == ready) {
-      wait = leave - ready;
-    }
+  // A full result queue closes the switch for the cycle.
+  bool stalled = false;
+  auto &stall_in = result_stall_in.at(b);
+  while (!stall_in.empty()) {
+    stalled |= (stall_in.peek() == now);
+    stall_in.pop();
   }
-  pending.erase(pending.begin(), pending.begin() + gone);
-  free = gone_free;
-  return wait;
+  if (stalled) {
+    return;
+  }
+  for (uint32_t i = 1; i <= 2; ++i) {
+    uint32_t pe = (rsp_grant_.at(b) + i) % 2;
+    auto &results = pes.at(pe);
+    if (results.empty() || results.front().ready > now) {
+      continue;
+    }
+    auto &result = results.front();
+    if (!Outputs.at(b).try_send(result.trace, 0)) {
+      return;
+    }
+    // A branch releases its warp as its result leaves the switch: the result
+    // register, then the branch register (behind the lane gather's register,
+    // the result is a cycle further on already).
+    if (result.branch) {
+      branch_ctl_out.send(result.ctl, kGather ? 1 : 2);
+    }
+    results.pop_front();
+    rsp_grant_.at(b) = pe;
+    return;
+  }
 }
 
-bool AluUnit::issue(uint32_t b, instr_trace_t*& trace) {
+bool AluUnit::issue(uint32_t b, instr_trace_t *trace) {
+  // The output counts the results still on their way to the switch.
   auto& output = Outputs.at(b);
-  if (output.full()) {
+  uint32_t pending = pe_results_.at(b).at(kPeInt).size() + pe_results_.at(b).at(kPeMdv).size();
+  const uint64_t now = SimPlatform::instance().cycles();
+  if constexpr (kVotePackets > 1) {
+    auto &vc = vote_.at(b);
+    if (now < vc.busy_until) {
+      return false;
+    }
+    if (std::get_if<VoteType>(&trace->op_type) && !(trace->sop && trace->eop)) {
+      // The last packet needs the output's room for the whole vote, and the
+      // integer unit's result buffer, which replays the held packets.
+      if (trace->eop && ((output.size() + pending + vc.held.size() + 1 > output.capacity())
+                         || !pe_results_.at(b).at(kPeInt).empty())) {
+        return false;
+      }
+      this->execute(b, trace);
+      vc.held.push_back(trace);
+      if (trace->eop) {
+        // The held packets leave the integer unit in order, one per cycle
+        // from the next, each with the warp's result in every lane.
+        Word result = vc.result;
+        uint32_t base = this->latency_of(trace) + (kGather ? 1 : 0);
+        for (uint32_t i = 0; i < vc.held.size(); ++i) {
+          auto held = vc.held[i];
+          for (auto &d : held->dst_data) {
+            d.i = result;
+          }
+          pe_results_.at(b).at(kPeInt).push_back(Result{now + base + 1 + i, held, false, {}, false});
+        }
+        vc.busy_until = now + vc.held.size() + 1;
+        vc.held.clear();
+        if (!kGather) {
+          ReleaseOut.send(trace, 0);
+        }
+      }
+      return true;
+    }
+  }
+  if (output.full() || output.size() + pending >= output.capacity()) {
     return false;
   }
-  this->execute(trace);
+  // The integer unit holds one result: an op waits while the switch has not
+  // taken the previous one.
+  uint32_t pe = std::get_if<MdvType>(&trace->op_type) ? kPeMdv : kPeInt;
+  if (pe == kPeInt && !pe_results_.at(b).at(kPeInt).empty()) {
+    return false;
+  }
+  // A multi-pass multiply holds the block's input, one pass a cycle while the
+  // multiplier advances, and leaves on its last pass.
+  if (mul_pass_.at(b) + 1 < mul_passes(trace)) {
+    ++mul_pass_.at(b);
+    return false;
+  }
+  // An operation for the busy iterative divider holds the block's input.
+  auto mdv = std::get_if<MdvType>(&trace->op_type);
+  bool is_div = kSerialDiv && mdv && (*mdv == MdvType::DIV || *mdv == MdvType::DIVU || *mdv == MdvType::REM || *mdv == MdvType::REMU);
+  if (is_div && now < div_free_.at(b)) {
+    return false;
+  }
+  if (is_div) {
+    div_free_.at(b) = now + kSerialDivLatency + 1;
+  }
+  mul_pass_.at(b) = 0;
+  this->execute(b, trace);
+  // The result reaches the switch, which the commit side reads in the same
+  // cycle, `latency` cycles on.
   uint32_t latency = this->latency_of(trace) + (kGather ? 1 : 0);
-  uint32_t wait = this->output_wait(b, SimPlatform::instance().cycles() + latency);
-  // A branch releases its warp as it resolves, not when its result
-  // retires: the result register, then the branch register. It resolves
-  // as its result leaves the integer unit, behind a multiply or divide
-  // result that the unit's result switch takes first.
-  if (std::get_if<BrType>(&trace->op_type) && trace->eop && trace->resume_warp) {
-    branch_ctl_out.send(trace->wid, 2 + wait);
+  Result result{now + latency, trace, false, {}, false};
+  // A branch releases its warp as it resolves, not when its result retires,
+  // and it resolves as its result leaves the switch, behind any multiply or
+  // divide result the switch takes first. The scheduler applies the
+  // branch's redirect or trap as it releases the warp, which stays stalled
+  // until then.
+  if (std::get_if<BrType>(&trace->op_type) && trace->eop) {
+    assert(trace->resume_warp);
+    result.branch = true;
+    result.ctl = branch_ctl_;
     trace->resume_warp = false;
   }
-  output.send(trace, latency);
+  // The multiply/divide unit's multiplier passes a result of its divider:
+  // results leave in the order they complete, a multiply ahead of a divide
+  // completing in the same cycle.
+  result.divide = mdv && (*mdv == MdvType::DIV || *mdv == MdvType::DIVU || *mdv == MdvType::REM || *mdv == MdvType::REMU);
+  auto &results = pe_results_.at(b).at(pe);
+  auto pos = std::upper_bound(results.begin(), results.end(), result, [](const Result &x, const Result &y) {
+    return (x.ready != y.ready) ? (x.ready < y.ready) : (!x.divide && y.divide);
+  });
+  results.insert(pos, result);
   if (!kGather && trace->eop) {
     ReleaseOut.send(trace, 0);
   }

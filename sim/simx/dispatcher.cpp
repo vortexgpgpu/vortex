@@ -105,34 +105,40 @@ void Dispatcher::on_tick() {
         ++block_sent;
         continue;
       }
+      // A packet is sent when it has an active lane.
+      const uint32_t L = num_lanes_;
+      auto has_lane = [&](uint32_t p) {
+        for (uint32_t k = 0; k < L; ++k) {
+          if (trace->tmask.test(p * L + k))
+            return true;
+        }
+        return false;
+      };
       // Compute the total number of packets we'll emit on the first call
-      // for this trace (block_pid==0). Each SIMD group with any active
-      // lane gets one packet; sparse divergent tmasks emit fewer than
-      // num_packets_. Commit uses num_pkts to defer the scoreboard
-      // release until every packet's writeback has applied — without it,
-      // an eop packet that completes ahead of its peers (cache responses
-      // arrive out of order) would release the destination while some
-      // lanes are still stale.
+      // for this trace (block_pid==0). Commit uses num_pkts to defer the
+      // scoreboard release until every packet's writeback has applied --
+      // without it, an eop packet that completes ahead of its peers (cache
+      // responses arrive out of order) would release the destination while
+      // some lanes are still stale.
       if (block_pid == 0) {
         uint32_t n_pkts = 0;
-        for (uint32_t j = 0; j < VX_CFG_NUM_THREADS; j += num_lanes_) {
-          for (uint32_t k = 0; k < num_lanes_; ++k) {
-            if (trace->tmask.test(j + k)) { ++n_pkts; break; }
-          }
+        for (uint32_t p = 0; p < num_packets_; ++p) {
+          n_pkts += has_lane(p);
         }
         trace->num_pkts = n_pkts == 0 ? 1 : n_pkts;
       }
       // calculate current packet start and end
       int start(-1), end(-1);
-      for (uint32_t j = block_pid * num_lanes_, n = VX_CFG_NUM_THREADS; j < n; ++j) {
-        if (!trace->tmask.test(j))
+      for (uint32_t p = block_pid; p < num_packets_; ++p) {
+        if (!has_lane(p))
           continue;
         if (start == -1)
-          start = j;
-        end = j;
+          start = p;
+        end = p;
       }
-      start /= num_lanes_;
-      end /= num_lanes_;
+      if (start == -1) { // no active lane: one empty packet
+        start = end = 0;
+      }
 
       // issue partial trace
       if (start != end) {
@@ -157,7 +163,7 @@ void Dispatcher::on_tick() {
         ++block_sent;
       }
       ThreadMask tmask(VX_CFG_NUM_THREADS);
-      for (int j = start * num_lanes_, n = j + num_lanes_; j < n; ++j) {
+      for (int j = start * L, n = j + L; j < n; ++j) {
         tmask[j] = trace->tmask[j];
       }
       new_trace->tmask = tmask;

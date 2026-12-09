@@ -35,6 +35,14 @@
 #define VX_DCR_DXA_DESC_WORD(addr) (((addr) - VX_DCR_DXA_DESC_BASE) % VX_DCR_DXA_DESC_STRIDE)
 #define VX_DCR_DXA_STATE_COUNT     (VX_DCR_DXA_STATE_END - VX_DCR_DXA_STATE_BEGIN)
 
+// Descriptor-mode TEX is part of TEX_FMT and exists at XLEN=32 only
+// (VX_config.toml: misa bit 32+22): its handle, VX_CSR_TEX_DESC and the
+// descriptor-cache tags are 32-bit device addresses. Elsewhere the CSR is
+// absent and funct2 bit 1 of vx_tex decodes as on a unit without it.
+#if defined(VX_CFG_EXT_TEX_FMT_ENABLE) && !defined(VX_CFG_XLEN_64)
+#define VX_SIMX_TEX_DESC 1
+#endif
+
 namespace vortex {
 
 inline constexpr uint32_t XLENB           = (VX_CFG_XLEN / 8);
@@ -105,9 +113,13 @@ inline constexpr uint32_t UMMU_NUM_REQS    = VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT
 #if defined(VX_CFG_VM_ENABLE) && (defined(VX_CFG_EXT_RASTER_ENABLE) || defined(VX_CFG_EXT_OM_ENABLE))
 #define SIMX_CLUSTER_UNIT_MMU
 #endif
+// The geometry front end's own L2 port (VX_CFG_EXT_GEOM_ENABLE): one line-wide
+// port.
+inline constexpr uint32_t GEOM_MEM_PORTS = 1;
 inline constexpr uint32_t CMMU_RCACHE_IDX  = 0;
 inline constexpr uint32_t CMMU_OCACHE_IDX  = CMMU_RCACHE_IDX + VX_CFG_EXT_RASTER_ENABLED;
-inline constexpr uint32_t CMMU_NUM_REQS    = VX_CFG_EXT_RASTER_ENABLED + VX_CFG_EXT_OM_ENABLED;
+inline constexpr uint32_t CMMU_GEOM_IDX = CMMU_OCACHE_IDX + VX_CFG_EXT_OM_ENABLED;
+inline constexpr uint32_t CMMU_NUM_REQS = VX_CFG_EXT_RASTER_ENABLED + VX_CFG_EXT_OM_ENABLED + VX_CFG_EXT_GEOM_ENABLED * GEOM_MEM_PORTS;
 
 // Demand clients of the cluster L2 (sockets and gfx caches), excluding the
 // walker's PTE-fetch slot.

@@ -1,14 +1,22 @@
+ROOT_DIR := $(realpath ../..)
+include $(ROOT_DIR)/config.mk
+
 all:
 	$(MAKE) -C generic_queue
 	$(MAKE) -C mem_scheduler
 	$(MAKE) -C mmu_park
+	$(MAKE) -C mem_wrsp
 	$(MAKE) -C cache
+	$(MAKE) -C cache_mem_bp
+	$(MAKE) -C mem_to_axi
 	$(MAKE) -C core
 	$(MAKE) -C issue
 	$(MAKE) -C lmem_unit
 	$(MAKE) -C mem_unit
 	$(MAKE) -C tcu_fedp
 	$(MAKE) -C cta_dispatcher
+	$(MAKE) -C mmu
+	$(MAKE) -C tlb_l2
 	$(MAKE) -C kmu
 	$(MAKE) -C dxa_core
 	$(MAKE) -C tcu_unit
@@ -16,6 +24,7 @@ all:
 	$(MAKE) -C cp_engine
 	$(MAKE) -C cp_launch
 	$(MAKE) -C cp_dcr_proxy
+	$(MAKE) -C cp_dcr_mmu
 	$(MAKE) -C cp_unpack
 	$(MAKE) -C cp_axil_regfile
 	$(MAKE) -C afu_axil_demux
@@ -27,6 +36,7 @@ all:
 	$(MAKE) -C display
 	$(MAKE) -C cp_llc_port
 	$(MAKE) -C stream_arb
+	$(MAKE) -C sticky_arb
 	$(MAKE) -C cp_core
 	$(MAKE) -C fma_unit
 	$(MAKE) -C fdiv_unit
@@ -34,19 +44,49 @@ all:
 	$(MAKE) -C fcvt_unit
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
+	$(MAKE) -C tex_bc15
+# Descriptor-mode TEX exists at XLEN=32 only (VX_define.vh's EXT_TEX_DESC_ENABLE
+# guard, misa bit 32+22's XLEN term in VX_config.toml): a 64-bit tree has no
+# VX_tex_desc to build.
+ifeq ($(XLEN),32)
+	$(MAKE) -C tex_desc
+endif
+	$(MAKE) -C tex_decode
+	$(MAKE) -C tex_wide
+	$(MAKE) -C tex_bptc
 	$(MAKE) -C tfu_unit
+	$(MAKE) -C raster_geom_setup
+	$(MAKE) -C raster_geom_fetch
+	$(MAKE) -C raster_geom_core
+	$(MAKE) -C raster_geom_cull
+	$(MAKE) -C raster_geom_writer
+	$(MAKE) -C raster_geom
+	$(MAKE) -C serial_div_lanes
+	$(MAKE) -C alu_muldiv
+	$(MAKE) -C mem_req_pending
+	$(MAKE) -C cache_init_eq
+	$(MAKE) -C cache_req_flush
+	$(MAKE) -C ipdom_stack
+	$(MAKE) -C serial_div
 
 run:
 	$(MAKE) -C generic_queue run
 	$(MAKE) -C mem_scheduler run
 	$(MAKE) -C mmu_park run
+	$(MAKE) -C mem_wrsp run
 	$(MAKE) -C cache run
+	$(MAKE) -C cache_mem_bp run
+	$(MAKE) -C mem_to_axi run
 	$(MAKE) -C core run
 	$(MAKE) -C issue run
 	$(MAKE) -C lmem_unit run
 	$(MAKE) -C mem_unit run
 	$(MAKE) -C tcu_fedp run
 	$(MAKE) -C cta_dispatcher run
+	$(MAKE) -C mmu run
+	$(MAKE) -C mmu run OPTS=--fair
+	$(MAKE) -C tlb_l2 run
+	$(MAKE) -C tlb_l2 run OPTS=--fair
 	$(MAKE) -C kmu run
 	$(MAKE) -C dxa_core run
 	$(MAKE) -C tcu_unit run
@@ -54,6 +94,7 @@ run:
 	$(MAKE) -C cp_engine run
 	$(MAKE) -C cp_launch run
 	$(MAKE) -C cp_dcr_proxy run
+	$(MAKE) -C cp_dcr_mmu run
 	$(MAKE) -C cp_unpack run
 	$(MAKE) -C cp_axil_regfile run
 	$(MAKE) -C afu_axil_demux run
@@ -65,6 +106,7 @@ run:
 	$(MAKE) -C display run
 	$(MAKE) -C cp_llc_port run
 	$(MAKE) -C stream_arb run
+	$(MAKE) -C sticky_arb run
 	$(MAKE) -C cp_core run
 	$(MAKE) -C fma_unit run
 	$(MAKE) -C fdiv_unit run
@@ -72,22 +114,135 @@ run:
 	$(MAKE) -C fcvt_unit run
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
+	$(MAKE) -C tex_bc15 run
+ifeq ($(XLEN),32)
+	$(MAKE) -C tex_desc run
+endif
+	$(MAKE) -C tex_decode run
+	$(MAKE) -C tex_wide run
+	$(MAKE) -C tex_bptc run
 	$(MAKE) -C tfu_unit run
+	$(MAKE) -C raster_geom_setup run
+	$(MAKE) -C raster_geom_fetch run
+	$(MAKE) -C raster_geom_core run
+	$(MAKE) -C raster_geom_cull run
+	$(MAKE) -C raster_geom_writer run
+	$(MAKE) -C raster_geom run
+	$(MAKE) -C serial_div_lanes run
+	$(MAKE) -C alu_muldiv run
+	$(MAKE) -C mem_req_pending run
+	$(MAKE) -C cache_init_eq run
+	$(MAKE) -C cache_req_flush run
+	$(MAKE) -C ipdom_stack run
+	$(MAKE) -C serial_div run
+
+# Command processor blocks only — executed (not just built) so CI gates the CP.
+run-cp:
+	$(MAKE) -C cp_arbiter run
+	$(MAKE) -C cp_engine run
+	$(MAKE) -C cp_launch run
+	$(MAKE) -C cp_dcr_proxy run
+	$(MAKE) -C cp_unpack run
+	$(MAKE) -C cp_axil_regfile run
+	$(MAKE) -C cp_axi_path run
+	$(MAKE) -C cp_dma run
+	$(MAKE) -C cp_core run
 
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
 	$(MAKE) -C fma_unit run
 	$(MAKE) -C fdiv_unit run
 	$(MAKE) -C fsqrt_unit run
+	$(MAKE) -C fdiv_unit clean
+	$(MAKE) -C fdiv_unit run LATENCY=31 SPLIT=1
+	$(MAKE) -C fdiv_unit clean
+	$(MAKE) -C fsqrt_unit clean
+	$(MAKE) -C fsqrt_unit run LATENCY=31 SPLIT=1
+	$(MAKE) -C fsqrt_unit clean
+	$(MAKE) -C fsqrt_unit run FLEN=64 LATENCY=32
+	$(MAKE) -C fsqrt_unit clean
 	$(MAKE) -C fcvt_unit run
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C fdivsqrt_unit run FLEN=64 LATENCY=32
 	$(MAKE) -C fdivsqrt_unit clean
 
+# CTA dispatch, its warp lane records checked: compute launches, then compute
+# and lane-payload launches interleaved and back to back at 16 threads (a
+# 15-stage thread-index pipeline), from a generic launch master, on one launch
+# lane and on two.
+run-cta-dispatcher:
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
+	$(MAKE) -C cta_dispatcher clean
+
+# Geometry front end: setup engine and primitive datapath against the setup
+# source; small-primitive cull against the SimX model (and its 1x control);
+# the fetch against its primitive model;
+# record writer: the release rule's coherence check passes, and fails on its
+# known-bad controls (a memory acknowledging before performing; a release
+# window shorter than a line's span).
+# (raster_geom_setup's watchdog allows -c cycles per vector: the a64s engine's
+# initiation interval is 64, the default, so it gets twice that)
+run-geom:
+	$(MAKE) -C raster_geom_setup run OPTS="-c 128"
+	$(MAKE) -C raster_geom_fetch run
+	$(MAKE) -C raster_geom_core run
+	$(MAKE) -C raster_geom_cull run
+	! $(MAKE) -C raster_geom_cull run OPTS=-c
+	$(MAKE) -C raster_geom_writer run
+	! $(MAKE) -C raster_geom_writer run OPTS=-e
+	$(MAKE) -C raster_geom_writer clean
+	! $(MAKE) -C raster_geom_writer run CONTROL=1
+	$(MAKE) -C raster_geom_writer clean
+	$(MAKE) -C raster_geom run
+	! $(MAKE) -C raster_geom run OPTS=-e
+
+# TCU_LD's address unit, its 32 metadata lanes through an LSU port as wide as
+# the TCU (one batch) and a quarter as wide (four batches).
+run-tcu-agu:
+	$(MAKE) -C tcu_agu clean
+	$(MAKE) -C tcu_agu run LSU_LANES=32
+	$(MAKE) -C tcu_agu clean
+	$(MAKE) -C tcu_agu run LSU_LANES=8
+	$(MAKE) -C tcu_agu clean
+
+# The launch bus's 1 -> N distribute against its reference: eight outputs, and
+# six whose fragment digit is dest / 3 (a level of non-power-of-two width).
+run-kmu-bus-arb:
+	$(MAKE) -C kmu_bus_arb clean
+	$(MAKE) -C kmu_bus_arb run
+	$(MAKE) -C kmu_bus_arb clean
+	$(MAKE) -C kmu_bus_arb run CONFIGS="-DKBA_N=6 -DKBA_DIV=3"
+	$(MAKE) -C kmu_bus_arb clean
+
 # TFU datapath, bit-exact against the sw/common golden model.
 run-tfu:
 	$(MAKE) -C tfu_unit run
+
+# VX_mem_req_pending against its definition, over input/output counts (NI:NO)
+# from one input to the widest arbiters, both of its forms (up to five inputs
+# and more).
+MEM_REQ_PENDING_SHAPES := 1:1 1:2 4:2 5:1 6:1 9:1 2:8 16:16 33:3 64:1
+run-mem-req-pending:
+	$(foreach s,$(MEM_REQ_PENDING_SHAPES),$(MAKE) -C mem_req_pending clean && \
+	  $(MAKE) -C mem_req_pending run NI=$(word 1,$(subst :, ,$(s))) NO=$(word 2,$(subst :, ,$(s))) &&) true
+	$(MAKE) -C mem_req_pending clean
+
+# VX_cache_init against its reference over input counts, with and without
+# bank arbiters that hold requests and a request stage.
+CACHE_INIT_CASES := NR=1 NR=3 NR=4 NR=16 NR=54 \
+                    NR=4+XBAR_SIZE=4 NR=54+XBAR_SIZE=4 NR=16+REQ_STAGE=1
+run-cache-init:
+	$(foreach c,$(CACHE_INIT_CASES),$(MAKE) -C cache_init_eq clean && \
+	  $(MAKE) -C cache_init_eq run $(subst +, ,$(c)) &&) true
+	$(MAKE) -C cache_init_eq clean
 
 # TCU FEDP datapath — executed per format so a tcu/tfr change is gated by CI.
 # Each format must enable its own RTL datapath (FP16-only is the default). Covers
@@ -123,8 +278,9 @@ define tcu_int_all
 endef
 # Native-TFR float + integer formats; USE_DSP comes from the caller.
 # The testbench latency derives from the configured VX_CFG_TCU_LATENCY; the
-# last case pins the 2-stage multiply used for FPGA synthesis
-# (VX_CFG_TCU_LATENCY=5).
+# last float cases pin the 2-stage multiply used for synthesis
+# (VX_CFG_TCU_LATENCY=5) and each second stage cycle of the FPGA wide dot
+# product (6: normalize, 7: + accumulate, 8: + align).
 define tcu_tfr_suite
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --W=25)
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP,--fmt=2 --W=25)
@@ -132,6 +288,9 @@ define tcu_tfr_suite
 	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --W=25)
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --W=25)
 	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=5,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=6,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=7,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=8,--fmt=2 --W=25)
 	$(call tcu_int_pair,TFR,INT8,17,18)
 	$(call tcu_int_pair,TFR,INT4,19,20)
 	$(call tcu_int_all)
@@ -190,10 +349,15 @@ run-tcu-unit:
 # so these run on the FEDP. Two shapes: 2 registers on one scale slot, 4 on two.
 # Directed legs pin zero products in an fp8 lane, MXFP4 scales far from one
 # (2^-34), MXFP8/MXBF8 scales so small the lane underflows, and NaN scales.
+# The NVFP4 scale sweep checks every UE4M3 scale, subnormals and zero included,
+# against its exact value instead of TfrFedp, which shares the decode.
 TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
           -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE
 # format:sf_a:sf_b
 TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38
+# NaN scales over all-zero A (--sparsity=100 clears every lane's valid bit, as
+# the dynamic sparsity mask does): the masked elements are still NaN.
+TCU_MX_MASKED := 8:0xff:127 10:0xff:127 11:0x7f:0x38
 tcu_mx_opts = --fmt=$(word 1,$(subst :, ,$(1))) --sfa=$(word 2,$(subst :, ,$(1))) --sfb=$(word 3,$(subst :, ,$(1)))
 # $(1)=NUM_REGS $(2)=SF
 define tcu_mx_suite
@@ -202,11 +366,42 @@ define tcu_mx_suite
 	$(foreach f,4 5 8 9 10 11,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --no-trace" &&) true
 	$(foreach f,4 8 9,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=$(f) --W=25 --ulp=0 --features=zeros --tests=20000 --no-trace" &&) true
 	$(foreach o,$(TCU_MX_DIRECTED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --W=25 --ulp=0 --tests=20000 --no-trace" &&) true
+	$(foreach o,$(TCU_MX_MASKED),$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="$(call tcu_mx_opts,$(o)) --sparsity=100 --W=25 --ulp=0 --tests=2000 --no-trace" &&) true
+	$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX)" OPTS="--fmt=11 --W=25 --scale-sweep --no-trace"
 endef
 
 # Same native-TFR formats as run-tcu, but with the multipliers mapped onto DSP48
 # (USE_DSP=1). USE_DSP is bit-identical to the LUT path by contract, so the same
 # references apply — a mismatch here is a DSP-packing bug.
+# Descriptor-mode TEX's descriptor cache (VX_tex_desc) against SimX's model:
+# the FPGA and ASIC forms, 1 and 16 slots, then the known-bad controls each
+# must fail (BAD 1 4-bit tag, 2 no invalidation, 3 stale resolve, 4 the aligner
+# ignores handle[3], in both forms).
+run-tex-desc:
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run SLOTS=1
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run SLOTS=16
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run ASIC=1
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run ASIC=1 SLOTS=1
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run BAD=1
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run BAD=2
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run BAD=3
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run BAD=4
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run ASIC=1 BAD=1
+	$(MAKE) -C tex_desc clean
+	! $(MAKE) -C tex_desc run ASIC=1 BAD=4
+	$(MAKE) -C tex_desc clean
+
 run-tcu-dsp: USE_DSP := 1
 run-tcu-dsp:
 	$(call tcu_tfr_suite)
@@ -215,6 +410,7 @@ clean:
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
 	$(MAKE) -C mmu_park clean
+	$(MAKE) -C mem_wrsp clean
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
 	$(MAKE) -C issue clean
@@ -222,6 +418,8 @@ clean:
 	$(MAKE) -C mem_unit clean
 	$(MAKE) -C tcu_fedp clean
 	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C mmu clean
+	$(MAKE) -C tlb_l2 clean
 	$(MAKE) -C kmu clean
 	$(MAKE) -C dxa_core clean
 	$(MAKE) -C tcu_unit clean
@@ -229,6 +427,7 @@ clean:
 	$(MAKE) -C cp_engine clean
 	$(MAKE) -C cp_launch clean
 	$(MAKE) -C cp_dcr_proxy clean
+	$(MAKE) -C cp_dcr_mmu clean
 	$(MAKE) -C cp_unpack clean
 	$(MAKE) -C cp_axil_regfile clean
 	$(MAKE) -C cp_axi_path clean
@@ -237,6 +436,7 @@ clean:
 	$(MAKE) -C display clean
 	$(MAKE) -C cp_llc_port clean
 	$(MAKE) -C stream_arb clean
+	$(MAKE) -C sticky_arb clean
 	$(MAKE) -C mm_axi_arb clean
 	$(MAKE) -C cp_core clean
 	$(MAKE) -C fma_unit clean
@@ -245,4 +445,22 @@ clean:
 	$(MAKE) -C fcvt_unit clean
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C tex_lerp clean
+	$(MAKE) -C tex_bc15 clean
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_decode clean
+	$(MAKE) -C tex_wide clean
+	$(MAKE) -C tex_bptc clean
 	$(MAKE) -C tfu_unit clean
+	$(MAKE) -C raster_geom_setup clean
+	$(MAKE) -C raster_geom_fetch clean
+	$(MAKE) -C raster_geom_core clean
+	$(MAKE) -C raster_geom_cull clean
+	$(MAKE) -C raster_geom_writer clean
+	$(MAKE) -C raster_geom clean
+	$(MAKE) -C serial_div_lanes clean
+	$(MAKE) -C alu_muldiv clean
+	$(MAKE) -C mem_req_pending clean
+	$(MAKE) -C cache_init_eq clean
+	$(MAKE) -C cache_req_flush clean
+	$(MAKE) -C ipdom_stack clean
+	$(MAKE) -C serial_div clean

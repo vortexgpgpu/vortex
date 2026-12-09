@@ -23,9 +23,17 @@ changed with it -->
 | synthesis (`fpga_gate` / `asic_gate`) | run / not run / n/a | |
 | XLEN 64 build | run / not run | |
 
-A `not run` is not a pass. Say why it was not run.
+A `not run` is not a pass. Say why it was not run. The minimum per kind of change is the evidence matrix in [docs/guidelines/shared/evidence.md](../docs/guidelines/shared/evidence.md#what-to-run).
+
+**Self-check:** `ci/precheck.sh` summary: <!-- paste its last line, e.g. "precheck: 7 pass, 0 with findings, 0 fail, 0 not run" -->
+
+**Departures from SHOULD rules:** none <!-- rule ID and the one-line reason, e.g. "V-STY-3: generated port list" -->
+
+**Design note:** n/a <!-- link, for a new unit, a shared-stage hook, a V-ISO-6 change, a new ISA extension or a cross-subsystem change -->
 
 - [ ] No test silenced (`known_issue:`, wider tolerance, smaller args, removed case) without a root-cause plan.
-- [ ] Golden data changed only through its update command, named in the commit message.
+- [ ] Golden data changed only through its update command; the commit names the command and who ran it (X-EV-1).
 - [ ] Cycle-moving RTL changes carry the matching SimX change, or the parity case that shows none moved.
 - [ ] A toolchain pin moves only after the prebuilt tag exists.
+- [ ] A `VX_CFG_*` knob added, renamed, removed or redescribed: `docs/configuration_reference.md` regenerated (`python3 ci/gen_config_doc.py`).
+- [ ] A user-visible change: a `CHANGELOG.md` `[Unreleased]` entry of at most 3 lines (X-DOC-6).

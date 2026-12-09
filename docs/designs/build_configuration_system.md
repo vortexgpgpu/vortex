@@ -47,8 +47,10 @@ consumer is a stale generated header, never a divergent definition.
 | [`VX_config.toml`](../../VX_config.toml) | hardware **build configuration** — platform shape, ISA extensions, pipeline, caches, FPU, accelerators | `VX_CFG_*`, `VX_DBG_*`, bare `[toolchain]` predicates | RTL and simulators only |
 | [`VX_types.toml`](../../VX_types.toml) | the **ISA/ABI contract** — CSR and DCR addresses, the device memory map, the page-table format, perf-counter classes | `VX_CSR_*`, `VX_DCR_*`, `VX_ISA_*`, `VX_MEM_*`, `VX_VM_*` | hardware and software |
 
-`VX_config.toml` holds about 230 `VX_CFG_*` knobs in per-subsystem sections
-(`[platform]`, `[isa]`, `[pipeline]`, `[l1cache]`, `[tcu]`, `[raster]`, …).
+`VX_config.toml` holds the `VX_CFG_*` knobs in per-subsystem sections
+(`[platform]`, `[isa]`, `[pipeline]`, `[l1cache]`, `[tcu]`, `[raster]`, …);
+[the configuration reference](../configuration_reference.md), generated from
+it by `ci/gen_config_doc.py`, lists every knob with its default.
 Keys carry their full prefix in the TOML itself — the generator has no naming
 logic, so the spelling in the file is the spelling of the macro.
 
@@ -314,7 +316,7 @@ that nobody would set directly, does not carry the prefix:
 | configuration knob | `VX_config.toml` | `VX_CFG_*`, `VX_DBG_*` | `VX_CFG_NUM_THREADS`, `VX_DBG_DEBUG_LEVEL` |
 | tool predicate | `VX_config.toml` `[toolchain]` | bare | `ASIC`, `SYNTHESIS`, `VIVADO`, `SV_DPI` |
 | contract constant | `VX_types.toml` | `VX_CSR_*`, `VX_DCR_*`, `VX_MEM_*`, … | `VX_MEM_IO_BASE_ADDR` |
-| internal flag read by RTL or C++ | [`hw/rtl/VX_define.vh`](../../hw/rtl/VX_define.vh), mirrored in a C++ header when a simulator gates on it | bare | `TCU_META_ENABLE`, `IMUL_DPI`, `IDIV_DPI` |
+| internal flag read by RTL or C++ | [`hw/rtl/VX_define.vh`](../../hw/rtl/VX_define.vh), mirrored in a C++ header when a simulator gates on it | bare | `TCU_META_ENABLE`, `IMUL_DPI` (from `VX_CFG_IMUL_DPI_ENABLE`), `IDIV_DPI` |
 | helper read only by other `expr:` keys | `VX_config.toml` | lowercase | `dpi_is_enabled`, `fpu_dsp_vivado` |
 
 This keeps `VX_CFG_*` an honest catalog of what is configurable rather than a

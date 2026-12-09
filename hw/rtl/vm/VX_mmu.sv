@@ -16,7 +16,9 @@
 // Per-client MMU: lookup (delegated to VX_tlb_l1) + address translation. Each
 // lane probes the TLB in parallel, and on a hit this module splices the PPN
 // with the page offset and checks permissions in place (N lanes translate
-// per cycle). Misses park in the TLB's miss station and the lane keeps going
+// per cycle). The lookup is pipelined over two cycles: a request's TLB tag
+// compare runs as it enters the lane's input stage, and the hit select,
+// translation and dispatch run from that stage's registers a cycle later. Misses park in the TLB's miss station and the lane keeps going
 // (hit-under-miss); the fill replays the parked requests, which this module
 // re-splices. A bypass request (BARE mode, flush/IO/OM attr) skips
 // translation entirely. The MMU owns the tlb_bus to the shared walker and the
@@ -28,20 +30,19 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter MSHR_SIZE    = `VX_CFG_L1_TLB_MSHR_SIZE,
     parameter REPLAY_DEPTH = 2,
     parameter EXEC_SIDE    = 0,
-    // 0: the clients only read, so a parked request keeps no write data or
-    // byte enables (don't-care on a read).
+    // 0: the clients only read (a parked request's write data and byte enables
+    // are don't-care).
     parameter WRITE_ENABLE = 1,
+    // 1: a flush token holds behind its lane's parked requests (see g_parked).
+    // 0: no client forwards a flush token, so none can overtake a parked write.
+    parameter FLUSH_ORDER  = WRITE_ENABLE,
     // Response stage per lane toward the client (TO_OUT_BUF encoding). Keeps
     // the injected-response select off the client's response cone.
     parameter RSP_OUT_BUF  = 0,
-    // 1: a parking lane is first registered, and allocates in the miss
-    // station the next cycle. Takes the lane arbitration off the miss
-    // station's update cone; a lane on the staged page holds meanwhile.
-    parameter PARK_REG     = 0,
-    // 1: each lane takes its requests through a skid register, so the accept,
-    // which follows the lookup of the offered request, reaches the client
-    // registered. No added latency.
-    parameter REQ_SKID     = 0,
+    // Strict same-page order (the unit MMUs): a request to a page with a live
+    // miss-station entry always joins it, rather than only while its lane has
+    // requests parked.
+    parameter ALWAYS_JOIN  = 0,
     parameter DATA_SIZE    = DCACHE_WORD_SIZE,
     parameter TAG_WIDTH    = DCACHE_TAG_WIDTH_BASE,
     parameter ADDR_WIDTH   = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DATA_SIZE),
@@ -63,8 +64,8 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     VX_tlb_flush_if.slave  flush_if,
 
     VX_mmu_fault_if.master fault_if,
-    // Per lane: nothing of the lane's is in the MMU (front stages, fault slot,
-    // and, where flushes are ordered, the miss station).
+    // Per lane: nothing of the lane's is in the MMU's stages or parked in the
+    // miss station (without lane order, any parked request holds every lane).
     output wire [NUM_REQS-1:0] lane_idle,
     output wire            empty
 );
@@ -72,16 +73,8 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
 
     localparam DATA_WIDTH    = DATA_SIZE * 8;
 
-    // The client's bus as the MMU drives it: requests reach the lookup through
-    // an optional skid register (REQ_SKID), responses through an optional
-    // MMU-owned stage.
-    VX_mem_bus_if #(
-        .DATA_SIZE  (DATA_SIZE),
-        .TAG_WIDTH  (TAG_WIDTH),
-        .ADDR_WIDTH (ADDR_WIDTH),
-        .ATTR_WIDTH (ATTR_WIDTH)
-    ) skid_if [NUM_REQS] ();
-
+    // The client's bus as the MMU drives it: responses through an optional
+    // MMU-owned stage (RSP_OUT_BUF); requests straight to the input stage.
     VX_mem_bus_if #(
         .DATA_SIZE  (DATA_SIZE),
         .TAG_WIDTH  (TAG_WIDTH),
@@ -89,31 +82,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .ATTR_WIDTH (ATTR_WIDTH)
     ) req_if [NUM_REQS] ();
 
-    localparam REQ_DATAW = 1 + ADDR_WIDTH + DATA_WIDTH + DATA_SIZE + `UP(ATTR_WIDTH) + TAG_WIDTH;
-
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_lane_bus
-        wire [REQ_DATAW-1:0] skid_data_in = core_bus_if[l].req_data;
-        wire [REQ_DATAW-1:0] skid_data_out;
-
-        VX_bypass_buffer #(
-            .DATAW    (REQ_DATAW),
-            .PASSTHRU (REQ_SKID == 0)
-        ) req_skid (
-            .clk       (clk),
-            .reset     (reset),
-            .valid_in  (core_bus_if[l].req_valid),
-            .ready_in  (core_bus_if[l].req_ready),
-            .data_in   (skid_data_in),
-            .data_out  (skid_data_out),
-            .valid_out (skid_if[l].req_valid),
-            .ready_out (skid_if[l].req_ready)
-        );
-        assign skid_if[l].req_data = skid_data_out;
-
-        assign core_bus_if[l].rsp_valid = skid_if[l].rsp_valid;
-        assign core_bus_if[l].rsp_data  = skid_if[l].rsp_data;
-        assign skid_if[l].rsp_ready     = core_bus_if[l].rsp_ready;
-
         VX_mem_bus_slice #(
             .DATA_SIZE   (DATA_SIZE),
             .TAG_WIDTH   (TAG_WIDTH),
@@ -124,11 +93,10 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         ) rsp_buf (
             .clk        (clk),
             .reset      (reset),
-            .bus_in_if  (skid_if[l]),
+            .bus_in_if  (core_bus_if[l]),
             .bus_out_if (req_if[l])
         );
     end
-
     localparam LANE_W        = `UP(`CLOG2(NUM_REQS));
     localparam PAGE_OFFSET_W = `VX_VM_PAGE_LOG2_SIZE - `CLOG2(DATA_SIZE);
 
@@ -140,10 +108,21 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     localparam F_ADDR_LO   = F_DATA_LO + DATA_WIDTH;
     localparam F_RW_LO     = F_ADDR_LO + ADDR_WIDTH;
     localparam FIELDS_W    = F_RW_LO + 1;
-    // Parked fields: a read-only client's drop {data, byteen}.
+    // Held fields (input stage, miss station): a read-only client's drop
+    // {data, byteen}, which are don't-care on a read below the L1; such a
+    // request leaves as a full-line read.
     localparam PFIELDS_W   = (WRITE_ENABLE != 0) ? FIELDS_W : (FIELDS_W - DATA_WIDTH - DATA_SIZE);
+    localparam P_ADDR_LO   = (WRITE_ENABLE != 0) ? F_ADDR_LO : F_BYTEEN_LO;
     localparam PAYLOAD_W   = LANE_W + PFIELDS_W;
 
+    function automatic logic [FIELDS_W-1:0] full_fields (input logic [PFIELDS_W-1:0] p);
+        if (WRITE_ENABLE != 0) begin
+            full_fields = FIELDS_W'(p);
+        end else begin
+            full_fields = FIELDS_W'({p[PFIELDS_W-1:F_BYTEEN_LO], DATA_WIDTH'(0), {DATA_SIZE{1'b1}},
+                                     p[F_BYTEEN_LO-1:0]});
+        end
+    endfunction
 
     function automatic tlb_access_e access_of (input logic rw);
         access_of = (EXEC_SIDE != 0) ? TLB_ACC_EX : (rw ? TLB_ACC_WR : TLB_ACC_RD);
@@ -152,6 +131,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // ---------------------------------------------------------------------
     // Per-lane request decode
     // ---------------------------------------------------------------------
+    wire [NUM_REQS-1:0][PFIELDS_W-1:0]     req_pfields;
     wire [NUM_REQS-1:0][FIELDS_W-1:0]      req_fields;
     wire [NUM_REQS-1:0][ADDR_WIDTH-1:0]    req_addr;
     wire [NUM_REQS-1:0][ATTR_WIDTH-1:0]    req_attr;
@@ -171,19 +151,103 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [NUM_REQS-1:0]                      mshr_order;
     wire [NUM_REQS-1:0]                      mshr_join;
 
+    // ---------------------------------------------------------------------
+    // Input stage: each lane's requests enter a 2-entry queue. Its ready is a
+    // register, so the client's accept does not wait on the TLB lookup, and
+    // the TLB tag compare runs on the way in: the lookup a cycle later starts
+    // from the registered match vector. An install or flush that lands while
+    // a request waits is applied to its vector (the replaced entry no longer
+    // matches, the new one may), so the vector always describes the current
+    // entries.
+    // ---------------------------------------------------------------------
+    localparam VICTIM_W = `UP(`CLOG2(TLB_SIZE));
+
+    wire [NUM_REQS-1:0][TLB_VPN_WIDTH-1:0] probe_vpn;
+    wire [NUM_REQS-1:0][TLB_SIZE-1:0]      probe_match;
+    wire [NUM_REQS-1:0][TLB_SIZE-1:0]      s1_match;
+    wire [NUM_REQS-1:0]                    s1_deq;
+    wire                                   install_fire;
+    wire [VICTIM_W-1:0]                    install_victim;
+    tlb_entry_t                            install_data;
+    wire                                   flush_clear;
+    wire [NUM_REQS-1:0]                    s1_busy;
+    `UNUSED_VAR ({install_data.ppn, install_data.flags})
+
+    for (genvar l = 0; l < NUM_REQS; ++l) begin : g_in
+        wire [PFIELDS_W-1:0] fields_in;
+        if (WRITE_ENABLE != 0) begin : g_wr
+            assign fields_in = {
+                req_if[l].req_data.rw,
+                req_if[l].req_data.addr,
+                req_if[l].req_data.data,
+                req_if[l].req_data.byteen,
+                req_if[l].req_data.attr[ATTR_WIDTH-1:0],
+                req_if[l].req_data.tag[TAG_WIDTH-1:0]
+            };
+        end else begin : g_ro
+            assign fields_in = {
+                req_if[l].req_data.rw,
+                req_if[l].req_data.addr,
+                req_if[l].req_data.attr[ATTR_WIDTH-1:0],
+                req_if[l].req_data.tag[TAG_WIDTH-1:0]
+            };
+            `UNUSED_VAR ({req_if[l].req_data.data, req_if[l].req_data.byteen})
+            `RUNTIME_ASSERT (reset || ~req_if[l].req_valid || ~req_if[l].req_data.rw,
+                             ("%t: *** %s read-only MMU got a write, lane=%0d addr=0x%0h", $time, INSTANCE_ID,
+                              l, req_if[l].req_data.addr))
+        end
+        assign probe_vpn[l] = req_if[l].req_data.addr[PAGE_OFFSET_W +: TLB_VPN_WIDTH];
+
+        reg [1:0]                v_r;
+        reg [1:0][PFIELDS_W-1:0] d_r;
+        reg [1:0][TLB_SIZE-1:0]  m_r;
+        reg                      rd_r, wr_r;
+
+        wire in_ready = ~(& v_r);
+        wire enq = req_if[l].req_valid && in_ready;
+        assign req_if[l].req_ready = in_ready;
+
+        always @(posedge clk) begin
+            for (integer e = 0; e < 2; ++e) begin
+                if (install_fire) begin
+                    m_r[e][install_victim] <= tlb_vpn_match(install_data.vpn, install_data.level,
+                                                            d_r[e][P_ADDR_LO + PAGE_OFFSET_W +: TLB_VPN_WIDTH]);
+                end
+                if (flush_clear) begin
+                    m_r[e] <= '0;
+                end
+            end
+            if (enq) begin
+                d_r[wr_r] <= fields_in;
+                m_r[wr_r] <= flush_clear ? '0 : probe_match[l];
+            end
+            if (reset) begin
+                v_r  <= '0;
+                rd_r <= 1'b0;
+                wr_r <= 1'b0;
+            end else begin
+                if (enq) begin
+                    v_r[wr_r] <= 1'b1;
+                    wr_r <= ~wr_r;
+                end
+                if (s1_deq[l]) begin
+                    v_r[rd_r] <= 1'b0;
+                    rd_r <= ~rd_r;
+                end
+            end
+        end
+
+        assign req_valid[l]  = v_r[rd_r];
+        assign req_pfields[l] = d_r[rd_r];
+        assign req_fields[l]  = full_fields(d_r[rd_r]);
+        assign s1_match[l]   = m_r[rd_r];
+        assign s1_busy[l]    = (| v_r);
+    end
+
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_decode
-        assign req_valid[l] = req_if[l].req_valid;
-        assign req_rw[l]    = req_if[l].req_data.rw;
-        assign req_addr[l]  = req_if[l].req_data.addr;
-        assign req_attr[l]  = req_if[l].req_data.attr[ATTR_WIDTH-1:0];
-        assign req_fields[l] = {
-            req_if[l].req_data.rw,
-            req_if[l].req_data.addr,
-            req_if[l].req_data.data,
-            req_if[l].req_data.byteen,
-            req_if[l].req_data.attr[ATTR_WIDTH-1:0],
-            req_if[l].req_data.tag[TAG_WIDTH-1:0]
-        };
+        assign req_rw[l]    = req_fields[l][F_RW_LO];
+        assign req_addr[l]  = req_fields[l][F_ADDR_LO +: ADDR_WIDTH];
+        assign req_attr[l]  = req_fields[l][F_ATTR_LO +: ATTR_WIDTH];
         assign req_bypass[l] = ~vm_active
                             || req_attr[l][MEM_ATTR_FLUSH_OFFS]
                             || req_attr[l][MEM_ATTR_IO_OFFS]
@@ -202,6 +266,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     tlb_access_e               park_access;
     wire                       park_amo;
     wire [LANE_W-1:0]          park_lane;
+    wire [NUM_REQS-1:0]        park_sel;
     wire [PAYLOAD_W-1:0]       park_payload;
     wire                       park_ready;
 
@@ -220,15 +285,12 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     tlb_access_e               mshr_fault_access;
     wire                       tlb_empty;
 
-    wire                       flush_clear;
-
     VX_tlb_l1 #(
         .NUM_REQS    (NUM_REQS),
         .TLB_SIZE     (TLB_SIZE),
         .MSHR_SIZE    (MSHR_SIZE),
         .REPLAY_DEPTH (REPLAY_DEPTH),
         .PAYLOAD_W    (PAYLOAD_W),
-        .ALLOC_PROBE  (PARK_REG),
         .ID_WIDTH     (ID_WIDTH)
     ) tlb (
         .clk           (clk),
@@ -236,6 +298,12 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     `ifdef PERF_ENABLE
         .mmu_perf      (mmu_perf),
     `endif
+        .probe_vpn     (probe_vpn),
+        .probe_match   (probe_match),
+        .lookup_match  (s1_match),
+        .install_fire  (install_fire),
+        .install_victim(install_victim),
+        .install_data  (install_data),
         .lookup_vpn    (cam_vpn),
         .lookup_hit    (cam_hit),
         .lookup_ppn    (cam_ppn),
@@ -249,7 +317,7 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .park_vpn      (park_vpn),
         .park_access   (park_access),
         .park_amo      (park_amo),
-        .park_lane     (park_lane),
+        .park_sel      (park_sel),
         .park_payload  (park_payload),
         .park_ready    (park_ready),
         .replay_valid  (replay_valid),
@@ -275,45 +343,43 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire [NUM_REQS-1:0] cat_park;
     wire [NUM_REQS-1:0] cat_hit;
     wire [NUM_REQS-1:0] cat_pfault;
-    wire [NUM_REQS-1:0] stage_hold;   // the lane's page is in the park stage
-    wire [NUM_REQS-1:0] pf_accept;     // permission fault taken this cycle
-    wire [NUM_REQS-1:0] pf_rsp_busy;   // a fault response is owed on the lane
+    wire [NUM_REQS-1:0] pfault_fire;
+    wire [NUM_REQS-1:0] pf_busy;       // a teardown's response is owed on the lane
     wire [NUM_REQS-1:0] lane_parked;   // the lane has requests in the miss station
-
-    // The join below reads the per-lane parked count, kept only for writing clients.
-    `STATIC_ASSERT ((EXEC_SIDE != 0) || (PARK_REG != 0) || (WRITE_ENABLE != 0),
-                    ("invalid parameter: a data-side MMU without a registered park must be WRITE_ENABLE"))
+    localparam LANE_ORDER = (EXEC_SIDE == 0) && (WRITE_ENABLE != 0)
+                         && ((FLUSH_ORDER != 0) || (ALWAYS_JOIN == 0));
 
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_cat
-        // A flush token holds behind its lane's parked requests (see g_parked).
-        wire flush_hold = req_attr[l][MEM_ATTR_FLUSH_OFFS] && lane_parked[l];
-        wire xlat = req_valid[l] && !req_bypass[l] && !stage_hold[l];
+        wire xlat = req_valid[l] && !req_bypass[l];
         // A hit joins its page's live entry only to stay behind the lane's own
-        // parked requests (per-lane program order). Joining otherwise would funnel
-        // every access to a hot page through the one-per-cycle miss station
-        // drain. A fetch needs no order (one request in flight
-        // per warp). A registered park joins always: its stage is a cycle stale.
-        assign mshr_order[l] = (EXEC_SIDE == 0) && ((PARK_REG != 0) || lane_parked[l]);
+        // parked requests (per-lane program order). Joining otherwise would
+        // funnel every access to a hot page through the one-per-cycle miss
+        // station drain, and a page whose entry is joined every cycle would
+        // never free. A fetch needs no order (one request in flight per warp).
+        assign mshr_order[l] = (EXEC_SIDE == 0) && ((ALWAYS_JOIN != 0) || lane_parked[l]);
         assign cam_acc[l]    = req_acc[l];
+        // A flush token holds behind its lane's parked requests (see g_parked).
+        wire flush_hold = (FLUSH_ORDER != 0) && req_attr[l][MEM_ATTR_FLUSH_OFFS] && lane_parked[l];
         assign cat_bypass[l] = req_valid[l] && req_bypass[l] && !flush_hold;
         assign cat_park[l]   = xlat && (mshr_join[l] || !cam_hit[l]);
         assign cat_hit[l]    = xlat && !mshr_join[l] && cam_hit[l] && cam_perm[l];
         assign cat_pfault[l] = xlat && !mshr_join[l] && cam_hit[l] && !cam_perm[l];
     end
 
-    // Rotate park priority so a stream of misses cannot starve another lane.
-    localparam PARK_W = TLB_VPN_WIDTH + $bits(tlb_access_e) + 1 + FIELDS_W;
+    // Park arbitration: at most one lane parks a miss per cycle, in rotating
+    // priority, so a stream of misses on some lanes cannot starve another.
+    // The parked fields are taken with a one-hot select straight off the lane
+    // categories; the encoded lane only rides in the payload.
+    localparam PARK_W = TLB_VPN_WIDTH + $bits(tlb_access_e) + 1 + PFIELDS_W;
 
-    wire [NUM_REQS-1:0] park_sel;
-    wire                sel_valid;
-    wire                sel_ready;
-    wire [LANE_W-1:0]   sel_lane;
     wire [NUM_REQS-1:0] park_requests;
     wire                grant_valid;
     wire                grant_ready;
-    if (NUM_REQS > 1 && PARK_REG == 0) begin : g_reserve
-        // Select from the preceding cycle's misses while their current probes run.
-        // A fill may turn the reserved miss into a hit before it reaches the station.
+    if (NUM_REQS > 1) begin : g_reserve
+        // The arbiter selects among the preceding cycle's misses, off the
+        // translation lookup; the winner parks once it still misses (a fill
+        // may have turned it into a hit), and holds its reservation across
+        // backpressure.
         reg [NUM_REQS-1:0] requests_r;
         always @(posedge clk) begin
             if (reset) begin
@@ -323,13 +389,13 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             end
         end
         assign park_requests = requests_r;
-        assign sel_valid = |(cat_park & park_sel);
-        assign grant_ready = !sel_valid || sel_ready;
+        assign park_valid  = (| (cat_park & park_sel));
+        assign grant_ready = !park_valid || park_ready;
         `UNUSED_VAR (grant_valid)
     end else begin : g_select
         assign park_requests = cat_park;
-        assign sel_valid = grant_valid;
-        assign grant_ready = sel_ready;
+        assign park_valid  = grant_valid;
+        assign grant_ready = park_ready;
     end
     VX_rr_arbiter #(
         .NUM_REQS (NUM_REQS)
@@ -338,14 +404,14 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .reset        (reset),
         .requests     (park_requests),
         .grant_onehot (park_sel),
-        .grant_index  (sel_lane),
+        .grant_index  (park_lane),
         .grant_valid  (grant_valid),
         .grant_ready  (grant_ready)
     );
 
     wire [NUM_REQS-1:0][PARK_W-1:0] park_src;
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_park_src
-        assign park_src[l] = {req_vpn[l], req_acc[l], req_amo[l], req_fields[l]};
+        assign park_src[l] = {req_vpn[l], req_acc[l], req_amo[l], req_pfields[l]};
     end
     wire [PARK_W-1:0] park_out;
     VX_onehot_mux #(
@@ -356,79 +422,16 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .sel_in   (park_sel),
         .data_out (park_out)
     );
-    wire [TLB_VPN_WIDTH-1:0] sel_vpn = park_out[PARK_W-1 -: TLB_VPN_WIDTH];
+    assign park_vpn     = park_out[PARK_W-1 -: TLB_VPN_WIDTH];
+    assign park_access  = tlb_access_e'(park_out[PFIELDS_W+1 +: $bits(tlb_access_e)]);
+    assign park_amo     = park_out[PFIELDS_W];
+    assign park_payload = {park_lane, park_out[PFIELDS_W-1:0]};
 
     // ---------------------------------------------------------------------
     // Replay decode + translation splice
     // ---------------------------------------------------------------------
-    wire [LANE_W-1:0]      replay_lane    = replay_payload[PFIELDS_W +: LANE_W];
-    wire [PFIELDS_W-1:0]   replay_pfields = replay_payload[PFIELDS_W-1:0];
-    wire [PFIELDS_W-1:0]   park_pfields;
-    wire [FIELDS_W-1:0]    replay_fields;
-
-    if (WRITE_ENABLE != 0) begin : g_park_wr
-        assign park_pfields  = park_out[FIELDS_W-1:0];
-        assign replay_fields = replay_pfields;
-    end else begin : g_park_ro
-        // A read's data and byte enables are don't-care below the L1; the
-        // replay presents it as a full-line read.
-        assign park_pfields  = {park_out[FIELDS_W-1:F_ADDR_LO], park_out[F_BYTEEN_LO-1:0]};
-        assign replay_fields = {replay_pfields[PFIELDS_W-1:F_BYTEEN_LO], DATA_WIDTH'(0), {DATA_SIZE{1'b1}},
-                                replay_pfields[F_BYTEEN_LO-1:0]};
-        `UNUSED_VAR (park_out[F_ADDR_LO-1:F_BYTEEN_LO])
-        `RUNTIME_ASSERT (~(sel_valid && sel_ready) || ~park_out[F_RW_LO],
-                         ("%t: *** %s read-only MMU parked a write, addr=0x%0h", $time, INSTANCE_ID,
-                          park_out[F_ADDR_LO +: ADDR_WIDTH]))
-    end
-
-    // The selected lane's park, straight into the miss station or through a
-    // one-entry stage. The stage accepts only while empty, so its ready is a
-    // flop; it allocates the next cycle against its own VPN (ALLOC_PROBE).
-    localparam STAGE_W = TLB_VPN_WIDTH + $bits(tlb_access_e) + 1 + LANE_W + PFIELDS_W;
-    wire [STAGE_W-1:0] sel_park = {sel_vpn, park_out[FIELDS_W+1 +: $bits(tlb_access_e)],
-                                   park_out[FIELDS_W], sel_lane, park_pfields};
-    wire [STAGE_W-1:0] stage_park;
-    wire stage_valid;
-
-    if (PARK_REG != 0) begin : g_park_reg
-        reg              stage_valid_r;
-        reg [STAGE_W-1:0] stage_r;
-        always @(posedge clk) begin
-            if (reset) begin
-                stage_valid_r <= 1'b0;
-            end else if (sel_valid && sel_ready) begin
-                stage_valid_r <= 1'b1;
-            end else if (park_ready) begin
-                stage_valid_r <= 1'b0;
-            end
-        end
-        always @(posedge clk) begin
-            if (sel_ready) begin
-                stage_r <= sel_park;
-            end
-        end
-        assign sel_ready   = ~stage_valid_r;
-        assign stage_valid = stage_valid_r;
-        assign stage_park  = stage_r;
-        // Until it allocates, a later request on the staged page holds: it would
-        // miss the miss-station probe and could overtake the staged request.
-        wire [TLB_VPN_WIDTH-1:0] stage_vpn = stage_r[STAGE_W-1 -: TLB_VPN_WIDTH];
-        for (genvar l = 0; l < NUM_REQS; ++l) begin : g_hold
-            assign stage_hold[l] = stage_valid_r && (req_vpn[l] == stage_vpn);
-        end
-    end else begin : g_park_direct
-        assign sel_ready   = park_ready;
-        assign stage_valid = sel_valid;
-        assign stage_park  = sel_park;
-        assign stage_hold  = '0;
-    end
-
-    assign park_valid   = stage_valid;
-    assign park_vpn     = stage_park[STAGE_W-1 -: TLB_VPN_WIDTH];
-    assign park_access  = tlb_access_e'(stage_park[LANE_W + PFIELDS_W + 1 +: $bits(tlb_access_e)]);
-    assign park_amo     = stage_park[LANE_W + PFIELDS_W];
-    assign park_lane    = stage_park[PFIELDS_W +: LANE_W];
-    assign park_payload = stage_park[LANE_W + PFIELDS_W - 1 : 0];
+    wire [LANE_W-1:0]      replay_lane   = replay_payload[PFIELDS_W +: LANE_W];
+    wire [FIELDS_W-1:0]    replay_fields = full_fields(replay_payload[PFIELDS_W-1:0]);
     wire                   replay_rw     = replay_fields[F_RW_LO];
     wire [ADDR_WIDTH-1:0]  replay_raddr  = replay_fields[F_ADDR_LO +: ADDR_WIDTH];
     wire [ATTR_WIDTH-1:0]  replay_rattr  = replay_fields[F_ATTR_LO +: ATTR_WIDTH];
@@ -448,23 +451,34 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire         replay_amo = replay_rattr[MEM_ATTR_AMO_OFFS];
     wire         replay_perm = tlb_perm_ok(replay_flags, replay_acc, replay_amo);
 
-    wire replay_push = replay_valid && replay_perm;   // forwards into a lane
+    // A null translation (an unbound sparse page) is never installed at this
+    // level, so it reaches the lanes only as a replay: it is torn down like a
+    // fault, without the report.
+    wire replay_null = replay_flags[TLB_FLAG_N];
+    wire replay_push = replay_valid && replay_perm && !replay_null; // forwards into a lane
     wire replay_drop = replay_valid && !replay_perm;  // permission fault
+    wire replay_void = replay_valid && replay_perm && replay_null;
 
     // Kill teardown: a faulting access — a structural fault drained from the
     // miss station (kill_valid) or a permission fault caught re-checking a
-    // replay (replay_drop) — still owes the pipeline a response. A data-side
-    // load or atomic is answered with zeroed data; a plain store and every
-    // fetch retire silently. `kill_*` reuse the replay decode.
-    wire                  kill_any     = kill_valid || replay_drop;
+    // replay (replay_drop) — or an access to an unbound page (replay_void)
+    // still owes the pipeline a response. A data-side load or atomic is
+    // answered with zeroed data; a plain store and every fetch retire
+    // silently. `kill_*` reuse the replay decode.
+    wire                  kill_any     = kill_valid || replay_drop || replay_void;
     wire [TAG_WIDTH-1:0]  kill_tag     = replay_fields[F_TAG_LO +: TAG_WIDTH];
+    if (EXEC_SIDE != 0) begin : g_no_kill_rsp
+        // A fetch teardown is answered by the fault report alone.
+        `UNUSED_VAR (kill_tag)
+    end
     wire                  kill_needs_rsp = (EXEC_SIDE == 0) && (!replay_rw || replay_amo);
     wire [NUM_REQS-1:0]  kill_to_lane;
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_kill_sel
         assign kill_to_lane[l] = kill_any && kill_needs_rsp && (replay_lane == LANE_W'(l));
     end
     wire [NUM_REQS-1:0]  core_rsp_ready;
-    assign kill_ready = kill_needs_rsp ? core_rsp_ready[replay_lane] : 1'b1;
+    wire [NUM_REQS-1:0]  kill_buf_ready;
+    assign kill_ready = kill_needs_rsp ? kill_buf_ready[replay_lane] : 1'b1;
 
     wire [FIELDS_W-1:0] replay_out_fields = {
         replay_rw, replay_taddr,
@@ -521,18 +535,40 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
 
         assign cam_access_hit[l] = cat_hit[l] && !replay_to_lane[l] && pipe_ready[l];
 
-        // A permission fault on a hit never reaches memory, but a data-side
-        // load or atomic still owes its requester a response, as a kill does:
-        // it waits in a per-lane slot and is answered with zeroed data.
+        // A permission fault caught on a hit is torn down like one caught on
+        // a replay: a load or atomic still owes the pipeline its (zeroed)
+        // response. The request leaves into a per-lane slot that answers from
+        // the next cycle, when no replay teardown holds the lane: the hit and
+        // permission decode stays off the client's response cone, which loops
+        // back through the client's response ready into the drain pop.
+        wire                 pf_accept;
         wire                 pf_rsp_valid;
         wire [TAG_WIDTH-1:0] pf_rsp_tag;
+        wire                 kill_rsp_valid;
+        wire [TAG_WIDTH-1:0] kill_rsp_tag;
         if (EXEC_SIDE == 0) begin : g_pf_rsp
+            // A teardown's response waits in a registered buffer and is
+            // answered from the next cycle, so the replay decode that picks
+            // its lane stays off the client's response path.
+            VX_elastic_buffer #(
+                .DATAW   (TAG_WIDTH),
+                .SIZE    (2),
+                .OUT_REG (1)
+            ) kill_buf (
+                .clk       (clk),
+                .reset     (reset),
+                .valid_in  (kill_to_lane[l]),
+                .ready_in  (kill_buf_ready[l]),
+                .data_in   (kill_tag),
+                .data_out  (kill_rsp_tag),
+                .valid_out (kill_rsp_valid),
+                .ready_out (core_rsp_ready[l])
+            );
+
             wire pf_needs_rsp = !req_rw[l] || req_amo[l];
             reg                 pf_rsp_valid_r;
             reg [TAG_WIDTH-1:0] pf_rsp_tag_r;
-            wire pf_rsp_fire = pf_rsp_valid_r && !kill_to_lane[l] && req_if[l].rsp_ready;
-            // An empty slot loads unconditionally so the tag's enable stays off
-            // the CAM lookup cone; only the valid bit depends on the fault.
+            wire pf_rsp_fire = pf_rsp_valid_r && !kill_rsp_valid && core_rsp_ready[l];
             always @(posedge clk) begin
                 if (reset) begin
                     pf_rsp_valid_r <= 1'b0;
@@ -542,78 +578,98 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                     pf_rsp_valid_r <= cat_pfault[l] && pf_needs_rsp;
                 end
             end
+            // An empty slot loads unconditionally so the tag's enable stays
+            // off the lookup cone; only the valid bit depends on the fault.
             always @(posedge clk) begin
                 if (~pf_rsp_valid_r) begin
                     pf_rsp_tag_r <= req_fields[l][F_TAG_LO +: TAG_WIDTH];
                 end
             end
-            assign pf_accept[l] = cat_pfault[l] && !(pf_needs_rsp && pf_rsp_valid_r);
+            assign pf_accept    = !(pf_needs_rsp && pf_rsp_valid_r);
             assign pf_rsp_valid = pf_rsp_valid_r;
             assign pf_rsp_tag   = pf_rsp_tag_r;
         end else begin : g_pf_no_rsp
             // A fetch is answered by the fault report alone.
-            assign pf_accept[l] = cat_pfault[l];
-            assign pf_rsp_valid = 1'b0;
-            assign pf_rsp_tag   = '0;
+            assign pf_accept         = 1'b1;
+            assign pf_rsp_valid      = 1'b0;
+            assign pf_rsp_tag        = '0;
+            assign kill_buf_ready[l] = 1'b1;
+            assign kill_rsp_valid    = 1'b0;
+            assign kill_rsp_tag      = '0;
+            `UNUSED_VAR (kill_to_lane[l])
+            `UNUSED_VAR (core_rsp_ready[l])
         end
-        assign pf_rsp_busy[l] = pf_rsp_valid;
+        assign pf_busy[l] = pf_rsp_valid || kill_rsp_valid;
 
-        // Request accept back to the client.
-        assign req_if[l].req_ready =
+        // The input stage's head leaves.
+        assign s1_deq[l] =
               cat_bypass[l] ? (!replay_to_lane[l] && pipe_ready[l])
             : cat_hit[l]    ? (!replay_to_lane[l] && pipe_ready[l])
-            : (cat_park[l] && park_sel[l] && sel_ready) || pf_accept[l];
+            : cat_park[l]   ? (park_sel[l] && park_ready)
+            : cat_pfault[l] ? pf_accept
+            : 1'b0;
+        assign pfault_fire[l] = cat_pfault[l] && s1_deq[l];
 
-        // Response path wires straight back, except a kill teardown or a
-        // permission fault injects a zeroed response ahead of the cache reply.
-        // The injected tag is chosen ahead of the one select on the reply.
-        wire                 inj_rsp = kill_to_lane[l] || pf_rsp_valid;
-        wire [TAG_WIDTH-1:0] inj_tag = kill_to_lane[l] ? kill_tag : pf_rsp_tag;
+        // Response path wires straight back, except a teardown injects a
+        // zeroed response ahead of the cache reply for its lane. The injected
+        // tag is chosen ahead of the one select on the reply.
+        wire                 inj_rsp = kill_rsp_valid || pf_rsp_valid;
+        wire [TAG_WIDTH-1:0] inj_tag = kill_rsp_valid ? kill_rsp_tag : pf_rsp_tag;
         assign core_rsp_ready[l] = req_if[l].rsp_ready;
-        assign req_if[l].rsp_valid     = inj_rsp ? 1'b1 : mem_bus_if[l].rsp_valid;
+        assign req_if[l].rsp_valid     = inj_rsp || mem_bus_if[l].rsp_valid;
         assign req_if[l].rsp_data.data = inj_rsp ? '0 : mem_bus_if[l].rsp_data.data;
         assign req_if[l].rsp_data.tag  = inj_rsp ? inj_tag : mem_bus_if[l].rsp_data.tag;
         assign mem_bus_if[l].rsp_ready = req_if[l].rsp_ready && ~inj_rsp;
     end
 
-    assign replay_ready = replay_valid && (replay_perm ? pipe_ready[replay_lane] : kill_ready);
+    assign replay_ready = replay_valid && (replay_push ? pipe_ready[replay_lane] : kill_ready);
 
     // ---------------------------------------------------------------------
-    // Per-lane parked count. A flush token bypasses translation, so it would
-    // overtake its lane's parked requests; it holds until they have left the
-    // miss station instead, reaching the cache behind them as a lane's
-    // requests always do (a FLUSH_FORWARD cache forwards it behind that
-    // port's writes). Only a data-side MMU with writing clients needs it: a
-    // read overtaken by a flush token is still answered correctly.
+    // Per-lane parked count, up on a park, down on the replay or kill that
+    // drains it. It orders the lane's same-page hits behind its parked
+    // requests (mshr_order, unless ALWAYS_JOIN), and under FLUSH_ORDER a flush
+    // token, which bypasses translation, behind all of them: the token reaches
+    // the cache behind every earlier request of its lane, which a
+    // FLUSH_FORWARD cache relies on to forward it behind that port's writes.
+    // Only a data-side MMU with writing clients counts, and only when one of
+    // those two needs it: a read or fetch overtaken by a hit or a token is
+    // still answered
+    // correctly.
     // ---------------------------------------------------------------------
     localparam PCNT_W = `CLOG2(MSHR_SIZE * REPLAY_DEPTH + 2);
-    // A park leaves its lane when the stage (or the miss station) takes it.
-    wire              park_take      = sel_valid && sel_ready;
-    wire [LANE_W-1:0] park_take_lane = sel_lane;
-    wire              drain_take     = replay_ready || (kill_valid && kill_ready);
+    wire park_take  = park_valid && park_ready;
+    wire drain_take = replay_ready || (kill_valid && kill_ready);
 
-    if ((WRITE_ENABLE != 0) && (EXEC_SIDE == 0)) begin : g_flush_order
+    if (LANE_ORDER) begin : g_lane_order
         for (genvar l = 0; l < NUM_REQS; ++l) begin : g_parked
+            // The park and drain events are registered and folded into the
+            // count a cycle later, keeping the count's adder off their cones
+            // (a kill's drain waits on its lane's response buffer). The lane
+            // is parked while the count with the pending events applied is
+            // non-zero: a token cannot drain in the cycle it parks, so with a
+            // pending park it is.
             reg [PCNT_W-1:0] parked_cnt_r;
-            wire inc = park_take && (park_take_lane == LANE_W'(l));
+            reg              inc_r, dec_r;
+            wire inc = park_take && (park_lane == LANE_W'(l));
             wire dec = drain_take && (replay_lane == LANE_W'(l));
             always @(posedge clk) begin
                 if (reset) begin
                     parked_cnt_r <= '0;
-                end else if (inc && !dec) begin
-                    parked_cnt_r <= parked_cnt_r + PCNT_W'(1);
-                end else if (dec && !inc) begin
-                    parked_cnt_r <= parked_cnt_r - PCNT_W'(1);
+                    inc_r <= 1'b0;
+                    dec_r <= 1'b0;
+                end else begin
+                    parked_cnt_r <= parked_cnt_r + PCNT_W'(inc_r) - PCNT_W'(dec_r);
+                    inc_r <= inc;
+                    dec_r <= dec;
                 end
             end
-            `RUNTIME_ASSERT (reset || ~(dec && !inc) || (parked_cnt_r != '0),
+            assign lane_parked[l] = inc_r || (parked_cnt_r != PCNT_W'(dec_r));
+            `RUNTIME_ASSERT (reset || ~dec || lane_parked[l],
                              ("%t: *** %s lane %0d drained more than it parked", $time, INSTANCE_ID, l))
-            assign lane_parked[l] = (parked_cnt_r != '0);
         end
-    end else begin : g_no_flush_order
+    end else begin : g_no_lane_order
         assign lane_parked = '0;
         `UNUSED_VAR (park_take)
-        `UNUSED_VAR (park_take_lane)
         `UNUSED_VAR (drain_take)
     end
 
@@ -622,14 +678,14 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // the walker via the MSHR; permission faults are detected here on hits
     // and replays.
     // ---------------------------------------------------------------------
-    wire perm_fault_any = (| pf_accept) || replay_drop;
+    wire perm_fault_any = (| pfault_fire) || replay_drop;
     reg [TLB_VPN_WIDTH-1:0] perm_fault_vpn;
     reg                     perm_fault_amo;
     always @(*) begin
         perm_fault_vpn = replay_vpn;
         perm_fault_amo = replay_amo;
         for (int l = NUM_REQS-1; l >= 0; --l) begin
-            if (pf_accept[l]) begin
+            if (pfault_fire[l]) begin
                 perm_fault_vpn = req_vpn[l];
                 perm_fault_amo = req_amo[l];
             end
@@ -655,17 +711,23 @@ module VX_mmu import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     // ---------------------------------------------------------------------
     // Drain status
     // ---------------------------------------------------------------------
-    // The MMU is drained only when no request is anywhere in its front pipeline
-    // (incoming, skid or output stage) and the TLB miss station is idle.
-    // Omitting the incoming stage would let `empty` assert a cycle early while
-    // a request is still in flight, releasing the socket drain gate prematurely.
+    // The MMU holds no request when its input and output stages are empty and
+    // the TLB miss station is idle. `empty` is state only: a request still
+    // waiting at the input belongs to its client, which covers it (each client
+    // waits for its own incoming request, so one client's drain does not wait
+    // on another's).
     wire [NUM_REQS-1:0] pipe_busy;
     for (genvar l = 0; l < NUM_REQS; ++l) begin : g_busy
-        assign pipe_busy[l] = req_if[l].req_valid        // incoming or skid
-                           || mem_bus_if[l].req_valid    // output stage
-                           || pf_rsp_busy[l];            // owed fault response
-        assign lane_idle[l] = ~pipe_busy[l] && ~lane_parked[l];
+        assign pipe_busy[l] = s1_busy[l] || mem_bus_if[l].req_valid || pf_busy[l];
     end
-    assign empty = ~(| pipe_busy) && tlb_empty && ~(PARK_REG != 0 && stage_valid);
+    assign empty = ~(| pipe_busy) && tlb_empty;
+    // A lane is idle when none of its own requests is held: with lane order
+    // the miss station's share is the lane's parked count, so another lane's
+    // walks never hold it; without it, the whole miss station counts.
+    if (LANE_ORDER) begin : g_lane_idle
+        assign lane_idle = ~pipe_busy & ~lane_parked;
+    end else begin : g_shared_idle
+        assign lane_idle = ~pipe_busy & {NUM_REQS{tlb_empty}};
+    end
 
 endmodule

@@ -112,6 +112,12 @@ CONFIGS += -DSYNTHESIS -DASIC -DSYNOPSYS
 
 XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
 
+# This flow has no integrated clock-gating cell mapping: VX_clockgate would
+# synthesize as a discrete latch and AND gate on the clock net.
+ifneq (,$(filter -DVX_CFG_CLOCK_GATING_ENABLE, $(XCONFIGS)))
+$(error VX_CFG_CLOCK_GATING_ENABLE is not supported by the Synopsys flow; use hw/syn/yosys)
+endif
+
 # include paths
 RTL_INCLUDE = -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache
 ifneq (,$(filter -DVX_CFG_EXT_F_ENABLE, $(XCONFIGS)))

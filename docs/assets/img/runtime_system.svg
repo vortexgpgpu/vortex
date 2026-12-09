@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 470" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1240" height="470" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Vortex runtime — layers: clients, common runtime, backends</text>
+
+  <rect x="24" y="56" width="1192" height="80" rx="6" class="sw"/>
+  <text x="36" y="102" class="ts">applications and tests · PoCL (OpenCL) · chipStar (HIP) · vortexpipe (Vulkan) · legacy vortex.h wrappers</text>
+  <text x="36" y="120" class="tt">all call vortex2.h; none reach a backend directly</text>
+
+  <rect x="24" y="166" width="560" height="130" rx="6" class="sw"/>
+  <text x="36" y="212" class="ts">handles: device · buffer · queue · event · module · kernel</text>
+  <text x="36" y="230" class="ts">one worker thread per queue, in-order commands</text>
+  <text x="36" y="248" class="ts">CP ring writer, argument slots, device allocator</text>
+  <text x="36" y="266" class="ts">timeline events resolved on the host</text>
+
+  <rect x="640" y="166" width="576" height="130" rx="6" class="sw"/>
+  <text x="652" y="212" class="ts">chosen by VORTEX_DRIVER at the first vx_device_open</text>
+  <text x="652" y="230" class="ts">simx · rtlsim · xrt · aved · opae · firesim · foldsim · gem5</text>
+  <text x="652" y="248" class="ts">dev_open/close · cp_reg_read/write ·</text>
+  <text x="652" y="266" class="ts">host_mem_alloc/free/pull/push (callbacks.h)</text>
+
+  <rect x="24" y="346" width="560" height="100" rx="6" class="unit"/>
+  <text x="36" y="392" class="ts">regfile (doorbell Q_TAIL, status Q_SEQNUM, caps)</text>
+  <text x="36" y="410" class="ts">reads the ring from host memory, runs DMA,</text>
+  <text x="36" y="428" class="ts">DCR writes and launches (command_processor.md)</text>
+
+  <rect x="640" y="346" width="576" height="100" rx="6" class="mem"/>
+  <text x="652" y="392" class="ts">CP-visible host memory: command ring, DMA staging</text>
+  <text x="652" y="410" class="ts">device memory: buffers, images, argument slots</text>
+
+  <line x1="300" y1="136" x2="300" y2="162" class="flow"/>
+  <text x="308" y="154" class="lbl">vx_* calls</text>
+  <line x1="584" y1="231" x2="636" y2="231" class="flow"/>
+  <text x="590" y="222" class="lbl">callbacks</text>
+  <line x1="800" y1="296" x2="440" y2="342" class="flow"/>
+  <text x="630" y="338" class="lbl">register reads/writes</text>
+  <line x1="1000" y1="296" x2="1000" y2="342" class="flow"/>
+  <text x="1008" y="322" class="lbl">ring, staging</text>
+  <line x1="584" y1="396" x2="636" y2="396" class="flow"/>
+  <text x="590" y="387" class="lbl">DMA</text>
+  <text x="36" y="80" class="tb">clients</text>
+  <text x="36" y="190" class="tb">libvortex.so — sw/runtime/common</text>
+  <text x="652" y="190" class="tb">backend — libvortex-&lt;driver&gt;.so, transport only</text>
+  <text x="36" y="370" class="tb">command processor</text>
+  <text x="652" y="370" class="tb">memory</text>
+</svg>

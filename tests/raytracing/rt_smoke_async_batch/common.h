@@ -57,6 +57,7 @@ typedef struct {
   uint64_t scene_addr[RTU_ASYNC_NUM_BATCH];
   uint64_t results_addr;
   uint32_t num_lanes;
+  uint32_t per_lane;     // trace in the per-lane form (TRACE.PL)
   float    ray_origin[3];
   float    ray_direction[3];
   float    tmin;

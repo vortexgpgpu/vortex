@@ -32,11 +32,16 @@
 #                   match the synthesized netlist hierarchy.  E.g.:
 #                     DUT flow: TOP.rtlsim_shim.vortex
 #                     XRT flow: TOP.vortex_afu_shim.vortex_afu
+#                   Dots are read as the SAIF's hierarchy divider ("/" in a
+#                   Verilator SAIF), which read_saif -strip_path requires.
 #                   Leave unset if the SAIF root scope already matches.
 #                   If left unset, the script will attempt to auto-detect this.
 #   OUT_DIR         Directory for output reports.
 #                   Defaults to <BUILD_DIR>/bin if BUILD_DIR is set,
 #                   otherwise the current working directory.
+#   SAIF_MIN_MATCH  Percentage of the design nets the SAIF must match
+#                   (default 0.1, which an RTL SAIF clears and a wrong
+#                   SAIF_INST does not). The script fails below it.
 #
 # Outputs:
 #   power_vectorless.rpt   Baseline vectorless estimate (12.5% toggle rate)
@@ -99,6 +104,46 @@ if {[info exists ::env(OUT_DIR)] && $::env(OUT_DIR) ne ""} {
   set out_dir "."
 }
 file mkdir $out_dir
+
+# ---- SAIF header ------------------------------------------------------------
+# read_saif requires the header entries DESIGN, DATE or VENDOR, and VERSION,
+# which Verilator's --trace-saif does not write ("unexpected PROGRAM_NAME,
+# expecting DESIGN"). Read a copy with the header saif_filter.py --netlist
+# writes; the body is copied unchanged.
+
+set fp [open $saif_file r]
+set header {}
+while {[gets $fp line] >= 0} {
+  lappend header $line
+  if {[regexp {^\s*\(INSTANCE\s} $line] || [llength $header] > 64} { break }
+}
+if {[lsearch -regexp $header {^\s*\(DESIGN\s}] < 0} {
+  set fixed $out_dir/[file rootname [file tail $saif_file]]_vivado.saif
+  set out [open $fixed w]
+  puts $out "(SAIFILE\n(SAIFVERSION \"2.0\")\n(DIRECTION \"backward\")\n(DESIGN )"
+  puts $out "(DATE \"[clock format [clock seconds]]\")\n(VENDOR \"Verilator\")"
+  puts $out "(PROGRAM_NAME \"Verilator\")\n(VERSION \"5\")"
+  foreach line $header {
+    if {![regexp {^\s*(//|\((SAIFILE|SAIFVERSION|DIRECTION|DATE|VENDOR|PROGRAM_NAME|VERSION)\M)} $line]} {
+      puts $out $line
+    }
+  }
+  fconfigure $fp -translation binary
+  fconfigure $out -translation binary
+  fcopy $fp $out
+  close $out
+  puts "INFO: $saif_file has no DESIGN entry; reading $fixed, a copy with the header read_saif expects"
+  set saif_file $fixed
+}
+close $fp
+
+# read_saif -strip_path takes the SAIF's own hierarchy divider.
+set divider [lsearch -inline -regexp $header {^\s*\(DIVIDER\s}]
+if {[regexp {\(DIVIDER\s+(\S)\s*\)} $divider -> div] && $div ne "." &&
+    [string first "." $strip_path] >= 0 && [string first $div $strip_path] < 0} {
+  set strip_path [string map [list . $div] $strip_path]
+  puts "INFO: SAIF_INST in the SAIF's divider: $strip_path"
+}
 
 # ---- Open the post-implementation checkpoint --------------------------------
 
@@ -168,7 +213,42 @@ set_switching_activity -deassert_resets
 
 puts "INFO: Generating SAIF-annotated power report..."
 report_power -file $out_dir/power_saif.rpt
+
+set fh [open $out_dir/power_saif.rpt r]
+set body [read $fh]
+close $fh
+
+# Coverage: the nets read_saif matched, as report_power counts them. A net it
+# did not match keeps vectorless activity.
+set nets_matched 0
+set nets_total 0
+if {[regexp {Design Nets Matched\s*\|[^|\n]*?(\d+)\s*/\s*(\d+)} $body -> nets_matched nets_total]} {
+} elseif {![regexp {Design Nets Matched} $body]} {
+  puts "ERROR: power_saif.rpt has no 'Design Nets Matched' line"
+  exit 1
+}
+set match_pct [expr {$nets_total > 0 ? 100.0 * $nets_matched / $nets_total : 0.0}]
+set coverage [format "SAIF coverage: %d of %d design nets matched (%.1f%%)" $nets_matched $nets_total $match_pct]
+
+# Both SAIF sources (rtlsim, the Verilator netlist simulation) are zero-delay:
+# they count settled per-cycle transitions, so glitch power is not included.
+set fh [open $out_dir/power_saif.rpt w]
+puts $fh "NOTE: activity from a zero-delay simulation (settled per-cycle toggles); glitch power is not included."
+puts $fh "NOTE: $coverage"
+puts -nonewline $fh $body
+close $fh
 puts "INFO: SAIF-annotated report written to: $out_dir/power_saif.rpt"
+puts "INFO: $coverage"
+
+set min_match 0.1
+if {[info exists ::env(SAIF_MIN_MATCH)] && $::env(SAIF_MIN_MATCH) ne ""} {
+  set min_match $::env(SAIF_MIN_MATCH)
+}
+if {$nets_matched == 0 || $match_pct < $min_match} {
+  puts "ERROR: the SAIF matches [format %.1f $match_pct]% of the design nets (at least $min_match% required);"
+  puts "       check SAIF_INST against the hierarchy in $saif_file and $out_dir/read_saif_mismatch.rpt"
+  exit 1
+}
 
 # ---- Summary ----------------------------------------------------------------
 

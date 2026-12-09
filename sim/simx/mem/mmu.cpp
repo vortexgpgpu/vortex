@@ -22,10 +22,10 @@ Mmu::Mmu(const SimContext& ctx,
          bool exec_side,
          bool rsp_reg,
          bool write_enable,
-         bool park_reg,
-         bool req_skid)
+         bool always_join,
+         bool flush_order)
   : SimObject(ctx, name)
-  , ReqIn(this, num_ports, REQ_IN_SIZE + (req_skid ? 1 : 0))
+  , ReqIn(this, num_ports, REQ_IN_SIZE)
   , RspOut(this, num_ports)
   , ReqOut(this, num_ports)
   , RspIn(this, num_ports, 2)
@@ -36,18 +36,16 @@ Mmu::Mmu(const SimContext& ctx,
   , exec_side_(exec_side)
   , rsp_reg_(rsp_reg)
   , write_enable_(write_enable)
-  , park_reg_(park_reg)
+  , always_join_(always_join)
+    , flush_order_(write_enable && flush_order)
   , reserved_port_(num_ports)
   , tlb_(tlb_size)
   , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
   , replay_(num_ports)
   , fault_rsp_(num_ports)
-  , pf_slot_(num_ports)
-{
-  if (req_skid) {
-    for (auto& in : ReqIn) {
-      in.set_registered_ready(true);
-    }
+    , pf_slot_(num_ports) {
+  for (auto& in : ReqIn) {
+    in.set_registered_ready(true);
   }
 }
 
@@ -66,8 +64,8 @@ void Mmu::on_reset() {
   for (auto& s : pf_slot_) {
     s.reset();
   }
-  stage_.reset();
   next_park_port_ = 0;
+  rr_miss_ = 0;
   reserved_port_ = num_ports_;
   reports_ = {};
   // Physical pages move under a virtual address between launches, so
@@ -83,10 +81,7 @@ void Mmu::set_satp(uint64_t satp) {
     return;
   }
   satp_ = std::make_unique<SATP_t>(satp);
-  tlb_.flush();  // sfence.vma
-  for (auto& e : mshr_) {
-    e.retired = false;
-  }
+  tlb_.flush(); // sfence.vma
 }
 
 bool Mmu::empty() const {
@@ -109,9 +104,6 @@ bool Mmu::empty() const {
     if (s) {
       return false;
     }
-  }
-  if (stage_) {
-    return false;
   }
   return reports_.empty();
 }
@@ -148,8 +140,6 @@ int Mmu::mshr_alloc(uint64_t vpn) {
     if (!mshr_[i].valid) {
       mshr_[i].valid = true;
       mshr_[i].issued = false;
-      mshr_[i].retired = false;
-      mshr_[i].rearmed = false;
       mshr_[i].vpn = vpn;
       mshr_[i].parked.clear();
       return (int)i;
@@ -186,9 +176,6 @@ bool Mmu::needs_kill_rsp(const MemReq& req) const {
 }
 
 bool Mmu::port_parked(uint32_t port) const {
-  if (stage_ && stage_->port == port) {
-    return true;
-  }
   for (auto& e : mshr_) {
     if (!e.valid) {
       continue;
@@ -200,29 +187,6 @@ bool Mmu::port_parked(uint32_t port) const {
     }
   }
   return false;
-}
-
-void Mmu::retire(int id, uint64_t ppn, uint32_t flags, uint32_t level) {
-  // A freed entry keeps its translation only behind a registered park, the
-  // one requester that can find its entry freed after probing it.
-  uint64_t vpn = mshr_[id].vpn;
-  mshr_[id] = MshrEntry();
-  if (park_reg_) {
-    mshr_[id].vpn = vpn;
-    mshr_[id].retired = true;
-    mshr_[id].r_ppn = ppn;
-    mshr_[id].r_flags = flags;
-    mshr_[id].r_level = level;
-  }
-}
-
-int Mmu::retired_find(uint64_t vpn) const {
-  for (size_t i = 0; i < mshr_.size(); ++i) {
-    if (!mshr_[i].valid && mshr_[i].retired && mshr_[i].vpn == vpn) {
-      return (int)i;
-    }
-  }
-  return -1;
 }
 
 void Mmu::replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
@@ -237,6 +201,12 @@ void Mmu::replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
                        << (req.addr >> VX_VM_PAGE_LOG2_SIZE) << std::dec);
     return;
   }
+  if (tlb_null(flags)) {
+    // Unbound sparse page: a load or an atomic reads 0, nothing is written,
+    // and nothing is reported.
+    kill_request(port, req);
+    return;
+  }
   uint64_t page_mask = (uint64_t(1) << VX_VM_PAGE_LOG2_SIZE) - 1;
   uint64_t low_mask = (uint64_t(1) << (level * TLB_VPN_LEVEL_BITS)) - 1;
   uint64_t vpn = req.addr >> VX_VM_PAGE_LOG2_SIZE;
@@ -244,38 +214,6 @@ void Mmu::replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
   translated.addr = ((((ppn & ~low_mask) | (vpn & low_mask))) << VX_VM_PAGE_LOG2_SIZE)
                   | (req.addr & page_mask);
   replay_.at(port).push(translated);
-}
-
-void Mmu::stage_drain() {
-  // The staged park allocates (or joins) a cycle after it was taken, against
-  // its own VPN; an entry that filled and freed meanwhile re-arms from its
-  // kept translation.
-  if (!stage_ || SimPlatform::instance().cycles() < stage_->cycle) {
-    return;
-  }
-  auto& st = *stage_;
-  int id = mshr_find(st.vpn);
-  if (id < 0) {
-    int r = retired_find(st.vpn);
-    if (r >= 0) {
-      // Re-armed: the entry is held again and drains as a filled one does,
-      // two cycles on, absorbing same-page joins meanwhile.
-      auto& e = mshr_[r];
-      e.valid = true;
-      e.issued = true;
-      e.rearmed = true;
-      e.rearm_cycle = SimPlatform::instance().cycles() + 2;
-      e.parked.clear();
-      e.parked.emplace_back(st.port, st.req);
-      stage_.reset();
-      return;
-    }
-    id = mshr_alloc(st.vpn);
-  }
-  if (id >= 0 && mshr_[id].parked.size() < MAX_PARKED_PER_ENTRY) {
-    mshr_[id].parked.emplace_back(st.port, st.req);
-    stage_.reset();
-  }
 }
 
 void Mmu::report_fault(const MemReq& req) {
@@ -326,9 +264,11 @@ void Mmu::on_tick() {
     const TlbRsp& rsp = TlbFillIn.peek();
     int id = (int)rsp.slot;
     // Dropping a fill would leave its parked requests waiting forever.
-    __assert(id >= 0 && id < (int)mshr_.size() && mshr_[id].valid,
+    VX_ASSERT(id >= 0 && id < (int)mshr_.size() && mshr_[id].valid,
              "TLB fill does not match an outstanding miss");
-    if (!rsp.fault) {
+    // A null translation is never cached here: its accesses are answered
+    // as kills, so keeping it would need a response path off the hit path.
+    if (!rsp.fault && !tlb_null(rsp.flags)) {
       tlb_.fill(mshr_[id].vpn, rsp.ppn, rsp.flags, rsp.level);
     }
     for (auto& [port, req] : mshr_[id].parked) {
@@ -338,28 +278,16 @@ void Mmu::on_tick() {
         replay_or_kill(port, req, rsp.ppn, rsp.flags, rsp.level);
       }
     }
-    if (rsp.fault) {
-      mshr_[id] = MshrEntry();
-    } else {
-      retire(id, rsp.ppn, rsp.flags, rsp.level);
-    }
+    mshr_[id] = MshrEntry();
     TlbFillIn.pop();
   }
 
-  // 2b) Drain re-armed entries once their fill-equivalent cycle comes.
-  for (size_t i = 0; i < mshr_.size(); ++i) {
-    auto& e = mshr_[i];
-    if (!e.valid || !e.rearmed || SimPlatform::instance().cycles() < e.rearm_cycle) {
-      continue;
-    }
-    for (auto& [port, req] : e.parked) {
-      replay_or_kill(port, req, e.r_ppn, e.r_flags, e.r_level);
-    }
-    retire((int)i, e.r_ppn, e.r_flags, e.r_level);
-  }
-
-  // 3) Issue pending miss requests (one per tick over the shared link).
-  for (size_t i = 0; i < mshr_.size(); ++i) {
+  // 3) Issue pending miss requests (one per tick over the shared link),
+  // round-robin from the entry after the last issued one: while the link
+  // backs up, a fixed lowest-first order would keep issuing refilled low
+  // entries ahead of a pending high one.
+  for (size_t n = 0; n < mshr_.size(); ++n) {
+    size_t i = (rr_miss_ + n) % mshr_.size();
     auto& e = mshr_[i];
     if (!e.valid || e.issued) {
       continue;
@@ -374,9 +302,10 @@ void Mmu::on_tick() {
     miss.amo = memop_is_amo(head.op);
     miss.client_id = client_id_;
     miss.slot = (uint32_t)i;
-    TlbMissOut.send(miss, 1);
+    TlbMissOut.send(miss, 1 + INPUT_STAGE_LATENCY);
     DT(4, this->name() << " tlb-miss: " << miss);
     e.issued = true;
+    rr_miss_ = uint32_t((i + 1) % mshr_.size());
     break;
   }
 
@@ -391,16 +320,9 @@ void Mmu::on_tick() {
   // while older requests are still parked, so only same-address order is
   // guaranteed — those share a VPN, hence one entry and its arrival-order
   // parked list. Replays take the outgoing port, but a new miss can still park.
-  // With a registered park, the stage's state at the start of the cycle
-  // decides both whether it takes a park and which page holds.
-  bool stage_free = !stage_.has_value();
-  std::optional<uint64_t> hold_vpn;
-  if (stage_) {
-    hold_vpn = stage_->vpn;
-  }
-  if (park_reg_) {
-    stage_drain();
-  }
+  // A new request spends one cycle in the RTL's input stage (the TLB tag
+  // compare) before its lookup: hits and bypasses leave a cycle later than
+  // replays, and a miss reaches the walker a cycle later.
   uint32_t selected = num_ports_;
   bool reserved_miss = false;
   for (uint32_t p = 0; p < num_ports_; ++p) {
@@ -416,27 +338,24 @@ void Mmu::on_tick() {
 
     if (!needs_translation(req)) {
       // A flush token reaches the cache behind its port's parked requests
-      // (writing data-side clients only: an overtaken read is still correct).
-      if (req.flags.flush && write_enable_ && !exec_side_ && port_parked(p)) {
+      // (data-side clients that write and forward flush tokens only: an
+      // overtaken read is still correct).
+      if (req.flags.flush && flush_order_ && !exec_side_ && port_parked(p)) {
         continue;
       }
-      if (!replaying && ReqOut.at(p).try_send(req)) {
+      if (!replaying && ReqOut.at(p).try_send(req, 1 + INPUT_STAGE_LATENCY)) {
         ReqIn.at(p).pop();
       }
       continue;
     }
 
     uint64_t vpn = req.addr >> VX_VM_PAGE_LOG2_SIZE;
-    if (hold_vpn && *hold_vpn == vpn) {
-      continue;  // its page is in the park stage
-    }
     auto res = tlb_.lookup(vpn);
-    // A hit on a page with a live miss-station entry (a re-armed one still
-    // holds its requests) parks behind it when the port has requests parked,
-    // so it cannot overtake an older same-page request: a superpage fill for
-    // another page can make the entry's page hit before its own fill lands.
-    // A registered park joins always, its stage being a cycle stale.
-    bool ordered = !exec_side_ && (park_reg_ || (write_enable_ && port_parked(p)));
+    // A hit on a page with a live miss-station entry parks behind it when the
+    // port has requests parked (or always, with always_join), so it cannot
+    // overtake an older same-page request: a superpage fill for another page
+    // can make the entry's page hit before its own fill lands.
+    bool ordered = !exec_side_ && (always_join_ || (write_enable_ && port_parked(p)));
     if (res.hit && !(ordered && mshr_find(vpn) >= 0)) {
       // A cached translation still has to satisfy the access: the entry
       // was installed for whichever intent first missed on this page.
@@ -458,7 +377,7 @@ void Mmu::on_tick() {
       MemReq translated = req;
       translated.addr = (res.ppn << VX_VM_PAGE_LOG2_SIZE) |
                         (req.addr & ((1ULL << VX_VM_PAGE_LOG2_SIZE) - 1));
-      if (!replaying && ReqOut.at(p).try_send(translated)) {
+      if (!replaying && ReqOut.at(p).try_send(translated, 1 + INPUT_STAGE_LATENCY)) {
         ReqIn.at(p).pop();
       }
     } else {
@@ -471,7 +390,7 @@ void Mmu::on_tick() {
     }
   }
 
-  const bool reserve = num_ports_ > 1 && !park_reg_;
+  const bool reserve = num_ports_ > 1;
   uint32_t port = selected;
   if (reserve) {
     port = reserved_miss ? reserved_port_ : num_ports_;
@@ -479,21 +398,17 @@ void Mmu::on_tick() {
   if (port != num_ports_) {
     const auto& req = ReqIn.at(port).peek();
     uint64_t vpn = req.addr >> VX_VM_PAGE_LOG2_SIZE;
-    if (park_reg_) {
-      if (!stage_free) {
-        return;
-      }
-      stage_ = Staged{port, req, vpn, SimPlatform::instance().cycles() + 1};
-    } else {
-      int id = mshr_find(vpn);
-      if (id < 0) {
-        id = mshr_alloc(vpn);
-      }
-      if (id < 0 || mshr_[id].parked.size() >= MAX_PARKED_PER_ENTRY) {
-        return;
-      }
-      mshr_[id].parked.emplace_back(port, req);
+    int id = mshr_find(vpn);
+    if (id < 0) {
+      id = mshr_alloc(vpn);
     }
+    if (id < 0 || mshr_[id].parked.size() >= MAX_PARKED_PER_ENTRY) {
+      return;
+    }
+    mshr_[id].parked.emplace_back(port, req);
+    // The RTL's read-only MMU parks no write data.
+    VX_ASSERT(write_enable_ || !req.is_write(),
+              this->name() << " read-only MMU parked a write, addr=0x" << std::hex << req.addr << std::dec);
     ReqIn.at(port).pop();
   }
   if (selected != num_ports_) {

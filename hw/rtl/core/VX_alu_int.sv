@@ -37,19 +37,16 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     localparam LANE_BITS      = `CLOG2(NUM_LANES);
     localparam LANE_WIDTH     = `UP(LANE_BITS);
 
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] add_result;
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN:0]   sub_result; // +1 bit for branch compare
+    wire [NUM_LANES-1:0][`VX_CFG_XLEN:0]   ln_sum;     // +1 bit for the compare
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] shr_zic_result;
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] msc_result;
 
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] add_result_w;
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] sub_result_w;
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] shr_result_w;
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] msc_result_w;
     reg  [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] vote_result;
     wire  [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] shfl_result;
 
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] alu_result;
+    logic [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] alu_result;
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] alu_result_r;
 
 `ifdef VX_CFG_XLEN_64
@@ -66,6 +63,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire [INST_ALU_BITS-1:0] alu_op = INST_ALU_BITS'(execute_if.data.op_type);
     wire [INST_BR_BITS-1:0]   br_op = INST_BR_BITS'(execute_if.data.op_type);
     wire                   is_br_op = (execute_if.data.op_args.alu.xtype == ALU_TYPE_BRANCH);
+    wire                  is_alu_op = (execute_if.data.op_args.alu.xtype == ALU_TYPE_ARITH);
     wire                  is_sub_op = inst_alu_is_sub(alu_op);
     wire                  is_signed = inst_alu_signed(alu_op);
     wire [1:0]             op_class = is_br_op ? inst_br_class(alu_op) : inst_alu_class(alu_op);
@@ -76,42 +74,88 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire [19:0] imm20 = execute_if.data.op_args.alu.imm20;
     wire [1:0] wg_src_offset = imm20[1:0]; // group-relative source index
 
+    wire is_lui_op = is_alu_op && (alu_op == INST_ALU_LUI || alu_op == INST_ALU_AUIPC);
+
     wire [31:0] lui_imm32 = {imm20, 12'd0};
     wire [20:0] br_imm21 = {imm20, 1'b0};
 
     wire [`VX_CFG_XLEN-1:0] alu_imm = `SEXT(`VX_CFG_XLEN, imm20);
     wire [`VX_CFG_XLEN-1:0] lui_imm = `SEXT(`VX_CFG_XLEN, lui_imm32);
     wire [`VX_CFG_XLEN-1:0] br_imm  = `SEXT(`VX_CFG_XLEN, br_imm21);
-    // The decoder pre-selects the immediate form, so only flops steer this mux.
-    wire [`VX_CFG_XLEN-1:0] add_imm = execute_if.data.op_args.alu.imm_hi ? lui_imm
-                                    : (execute_if.data.op_args.alu.imm_x2 ? br_imm : alu_imm);
 
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] add_in1_PC  = execute_if.data.op_args.alu.use_PC ? {NUM_LANES{to_fullPC(execute_if.data.header.PC)}} : alu_in1;
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] add_in2_imm = execute_if.data.op_args.alu.use_imm ? {NUM_LANES{add_imm}} : alu_in2;
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] sub_in2_imm = (execute_if.data.op_args.alu.use_imm && ~is_br_op) ? {NUM_LANES{alu_imm}} : alu_in2;
+    // The PC-relative adds (AUIPC, JAL and the conditional branch target)
+    // are the same for every lane: one adder of their own, straight off the
+    // PC, beside the lanes' rs1 + rs2/imm (ADD*, ADDI*, JALR). LUI is its
+    // immediate.
+    wire use_pc_add = execute_if.data.op_args.alu.use_PC;
+    wire is_lui_imm = is_lui_op && ~use_pc_add;
+    wire [`VX_CFG_XLEN-1:0] pc_base = to_fullPC(execute_if.data.header.PC);
+    wire [`VX_CFG_XLEN-1:0] pc_imm  = is_br_op ? br_imm : lui_imm;  // JAL, B*: offset; AUIPC: upper
+    wire [`VX_CFG_XLEN-1:0] pc_add;
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] alu_in2_imm = execute_if.data.op_args.alu.use_imm ? {NUM_LANES{alu_imm}} : alu_in2;
 
-    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_add_result
-        assign add_result[i] = add_in1_PC[i] + add_in2_imm[i];
-        assign add_result_w[i] = `VX_CFG_XLEN'($signed(alu_in1[i][31:0] + alu_in2_imm[i][31:0]));
+    // At XLEN 64 the adds are carry-select at bit 32: the upper half both
+    // ways beside the lower half's carry, which selects (a + b + 1 as one
+    // adder, its carry-in in a forced low bit).
+    if (`VX_CFG_XLEN > 32) begin : g_pc_csel
+        wire [32:0] lo = {1'b0, pc_base[31:0]} + {1'b0, pc_imm[31:0]};
+        wire [`VX_CFG_XLEN-33:0] hi0 = pc_base[`VX_CFG_XLEN-1:32] + pc_imm[`VX_CFG_XLEN-1:32];
+        wire [`VX_CFG_XLEN-32:0] hi1 = {pc_base[`VX_CFG_XLEN-1:32], 1'b1} + {pc_imm[`VX_CFG_XLEN-1:32], 1'b1};
+        assign pc_add = {(lo[32] ? hi1[`VX_CFG_XLEN-32:1] : hi0), lo[31:0]};
+        `UNUSED_VAR (hi1[0])
+    end else begin : g_pc_plain
+        assign pc_add = pc_base + pc_imm;
     end
 
-    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_sub_result
-        wire [`VX_CFG_XLEN:0] sub_in1 = {is_signed & alu_in1[i][`VX_CFG_XLEN-1], alu_in1[i]};
-        wire [`VX_CFG_XLEN:0] sub_in2 = {is_signed & sub_in2_imm[i][`VX_CFG_XLEN-1], sub_in2_imm[i]};
-        assign sub_result[i]   = sub_in1 - sub_in2;
-        assign sub_result_w[i] = `VX_CFG_XLEN'($signed(alu_in1[i][31:0] - alu_in2_imm[i][31:0]));
+    // One adder per lane: rs1 + rs2/imm (ADD*, ADDI*, JALR) or rs1 - rs2/imm
+    // (SUB*, SLT*, and the conditional branches' compare, against rs2),
+    // one bit wider for the compare's sign.
+    wire ln_sub = execute_if.data.op_args.alu.is_sub;   // op_class == 2'b01, from the decoder
+    wire ln_imm = execute_if.data.op_args.alu.use_imm && ~(is_br_op && ln_sub);
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_ln_add
+        wire [`VX_CFG_XLEN-1:0] b = ln_imm ? alu_imm : alu_in2[i];
+        wire [`VX_CFG_XLEN:0] in1 = {is_signed & alu_in1[i][`VX_CFG_XLEN-1], alu_in1[i]};
+        wire [`VX_CFG_XLEN:0] in2 = {is_signed & b[`VX_CFG_XLEN-1], b} ^ {(`VX_CFG_XLEN+1){ln_sub}};
+        if (`VX_CFG_XLEN > 32) begin : g_csel
+            wire [33:0] lo_c = {1'b0, in1[31:0], 1'b1} + {1'b0, in2[31:0], ln_sub};
+            wire [32:0] lo = lo_c[33:1];
+            `UNUSED_VAR (lo_c[0])
+            wire [`VX_CFG_XLEN-32:0] hi0 = in1[`VX_CFG_XLEN:32] + in2[`VX_CFG_XLEN:32];
+            wire [`VX_CFG_XLEN-31:0] hi1_c = {in1[`VX_CFG_XLEN:32], 1'b1} + {in2[`VX_CFG_XLEN:32], 1'b1};
+            wire [`VX_CFG_XLEN-32:0] hi1 = hi1_c[`VX_CFG_XLEN-31:1];
+            `UNUSED_VAR (hi1_c[0])
+            assign ln_sum[i] = {(lo[32] ? hi1 : hi0), lo[31:0]};
+        end else begin : g_plain
+            assign ln_sum[i] = in1 + in2 + (`VX_CFG_XLEN+1)'(ln_sub);
+        end
     end
 
-    // VOTE
+    // VOTE: a reduction over the warp's active lanes. With fewer lanes than
+    // threads the warp reaches this block as packets (sop..eop, back to back),
+    // so the reduction also takes the earlier packets' accumulated votes (see
+    // the vote collector below), and a lane's ballot bit is its thread index.
+    localparam VOTE_PACKETS = `VX_CFG_NUM_THREADS / NUM_LANES;
+    localparam VOTE_PID_W   = `LOG2UP(VOTE_PACKETS);
+    wire is_vote = (execute_if.data.op_args.alu.xtype == ALU_TYPE_OTHER) && (alu_op[3:2] == 2'b00);
     wire [NUM_LANES-1:0] vote_true, vote_false;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_vote_calc
         wire pred = alu_in1[i][0];
         assign vote_true[i]  = execute_if.data.header.tmask[i] && pred;
         assign vote_false[i] = execute_if.data.header.tmask[i] && ~pred;
     end
-    wire has_vote_true  = (| vote_true);
-    wire has_vote_false = (| vote_false);
+    wire vote_acc_true, vote_acc_false;
+    wire [`VX_CFG_NUM_THREADS-1:0] vote_acc_ballot;
+    wire [`VX_CFG_NUM_THREADS-1:0] vote_ballot;
+    if (VOTE_PACKETS > 1) begin : g_vote_ballot
+        for (genvar p = 0; p < VOTE_PACKETS; ++p) begin : g_p
+            assign vote_ballot[p * NUM_LANES +: NUM_LANES] = (execute_if.data.header.pid == VOTE_PID_W'(p)) ? vote_true : '0;
+        end
+    end else begin : g_vote_ballot_1
+        assign vote_ballot = vote_true;
+    end
+    wire has_vote_true  = vote_acc_true  || (| vote_true);
+    wire has_vote_false = vote_acc_false || (| vote_false);
+    wire [`VX_CFG_NUM_THREADS-1:0] vote_ballot_all = vote_acc_ballot | vote_ballot;
     wire vote_all  = ~has_vote_false;
     wire vote_any  = has_vote_true;
     wire vote_none = ~has_vote_true;
@@ -122,7 +166,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
                 INST_VOTE_ALL: vote_result[i] = `VX_CFG_XLEN'(vote_all);
                 INST_VOTE_ANY: vote_result[i] = `VX_CFG_XLEN'(vote_any);
                 INST_VOTE_UNI: vote_result[i] = `VX_CFG_XLEN'(vote_uni);
-                INST_VOTE_BAL: vote_result[i] = `VX_CFG_XLEN'(vote_true);
+                INST_VOTE_BAL: vote_result[i] = `VX_CFG_XLEN'(vote_ballot_all);
             endcase
         end
     end
@@ -190,39 +234,57 @@ module VX_alu_int import VX_gpu_pkg::*; #(
         assign shfl_result[0] = alu_in1[0];
     end
 
-    // The adder settles last, so its select is decoded from the op alone and
-    // it enters the result mux at the final level.
-    wire is_add_result = (execute_if.data.op_args.alu.xtype != ALU_TYPE_OTHER)
-                      && ({is_alu_w, op_class} == 3'b000);
-
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_alu_result
-        // the difference's low XLEN bits are zero exactly when the operands match
-        wire is_equal = (alu_in1[i] == sub_in2_imm[i]);
-        wire [`VX_CFG_XLEN-1:0] slt_br_result = `VX_CFG_XLEN'({is_br_op && is_equal, sub_result[i][`VX_CFG_XLEN]});
-        wire [`VX_CFG_XLEN-1:0] sub_slt_br_result = (is_sub_op && ~is_br_op) ? sub_result[i][`VX_CFG_XLEN-1:0] : slt_br_result;
-        reg [`VX_CFG_XLEN-1:0] other_result;
+        // the difference is zero exactly when the operands are equal, which
+        // a compare decides alongside the subtractor rather than after it
+        wire is_equal_i = (alu_in1[i] == g_ln_add[i].b);
+        wire [`VX_CFG_XLEN-1:0] slt_br_result = `VX_CFG_XLEN'({is_br_op && is_equal_i, ln_sum[i][`VX_CFG_XLEN]});
+        wire is_arith  = (execute_if.data.op_args.alu.xtype != ALU_TYPE_OTHER);
+        wire take_add  = is_arith && (op_class == 2'b00);                                   // ADD*, LUI, AUIPC, JAL*
+        wire take_sub  = is_arith && (op_class == 2'b01) && (is_alu_w || (is_sub_op && ~is_br_op)); // SUB, SUBW
+        wire take_slt  = is_arith && ({is_alu_w, op_class} == 3'b001) && ~(is_sub_op && ~is_br_op);
+        reg [`VX_CFG_XLEN-1:0] rest_result;
         always @(*) begin
-            if (execute_if.data.op_args.alu.xtype == ALU_TYPE_OTHER) begin
+            if (~is_arith) begin
                 case (alu_op[3:2])
-                    2'b00: other_result = vote_result[i];
-                    2'b01: other_result = shfl_result[i];
-                    2'b10: other_result = wgather_result[i];
-                    default: other_result = vote_result[i];
+                    2'b00: rest_result = vote_result[i];
+                    2'b01: rest_result = shfl_result[i];
+                    2'b10: rest_result = wgather_result[i];
+                    default: rest_result = vote_result[i];
                 endcase
             end else begin
                 case ({is_alu_w, op_class})
-                    3'b001: other_result = sub_slt_br_result;  // SUB, SLTU, SLTI, BR*
-                    3'b010: other_result = shr_zic_result[i];  // SRL, SRA, SRLI, SRAI, CZERO*
-                    3'b011: other_result = msc_result[i];      // AND, OR, XOR, SLL, SLLI
-                    3'b100: other_result = add_result_w[i];    // ADDIW, ADDW
-                    3'b101: other_result = sub_result_w[i];    // SUBW
-                    3'b110: other_result = shr_result_w[i];    // SRLW, SRAW, SRLIW, SRAIW
-                    3'b111: other_result = msc_result_w[i];    // SLLW
-                    default: other_result = 'x;                // ADD, LUI, AUIPC: is_add_result
+                    3'b010: rest_result = shr_zic_result[i];  // SRL, SRA, SRLI, SRAI, CZERO*
+                    3'b011: rest_result = msc_result[i];      // AND, OR, XOR, SLL, SLLI
+                    3'b110: rest_result = shr_result_w[i];    // SRLW, SRAW, SRLIW, SRAIW
+                    3'b111: rest_result = msc_result_w[i];    // SLLW
+                    default: rest_result = '0;                // ADD*, SUB*, SLT*, BR* below
                 endcase
             end
         end
-        assign alu_result[i] = is_add_result ? add_result[i] : other_result;
+        // rest_result is zero for SLT*/BR*, whose result is bits [1:0] only
+        wire [`VX_CFG_XLEN-1:0] rest_slt_result = rest_result | (take_slt ? slt_br_result : '0)
+                                                | (is_lui_imm ? lui_imm : '0);
+        wire take_pc_add = take_add && use_pc_add;                                 // AUIPC, JAL
+        wire take_arith  = (take_add && ~use_pc_add && ~is_lui_imm) || take_sub;    // the lane adder's sum
+        wire [`VX_CFG_XLEN-1:0] early_result = take_pc_add ? pc_add : rest_slt_result;
+    `ifdef VX_CFG_XLEN_64
+        // The lane adder settles last, so it selects last: its carry picks the
+        // upper half, and a word form (ADDW, ADDIW, SUBW) picks all ones or
+        // all zeros by its sign bit instead.
+        wire c_sel = is_alu_w ? g_ln_add[i].g_csel.lo[31] : g_ln_add[i].g_csel.lo[32];
+        for (genvar k = 0; k < `VX_CFG_XLEN; ++k) begin : g_bit
+            if (k < 32) begin : g_lo
+                assign alu_result[i][k] = take_arith ? g_ln_add[i].g_csel.lo[k] : early_result[k];
+            end else begin : g_hi
+                wire x0_k = ~is_alu_w & g_ln_add[i].g_csel.hi0[k-32];
+                wire x1_k =  is_alu_w | g_ln_add[i].g_csel.hi1[k-32];
+                assign alu_result[i][k] = take_arith ? (c_sel ? x1_k : x0_k) : early_result[k];
+            end
+        end
+    `else
+        assign alu_result[i] = take_arith ? ln_sum[i][`VX_CFG_XLEN-1:0] : early_result;
+    `endif
     end
 
     // branch
@@ -231,7 +293,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire [PC_BITS-1:0] cbr_dest, cbr_dest_r;
     wire is_br_op_r;
 
-    assign cbr_dest = from_fullPC(add_result[0]);
+    assign cbr_dest = from_fullPC(pc_add); // conditional branches: PC + offset
 
     if (LANE_BITS != 0) begin : g_last_tid
         VX_priority_encoder #(
@@ -254,7 +316,9 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire br_misaligned = 1'b0;
 `else
     wire is_jmp_cbr_op = ~br_op[3] || (br_op[2:1] == 2'b00);
-    wire br_misaligned = is_br_op && is_jmp_cbr_op && add_result[last_tid][1];
+    // the target: PC + offset (JAL, B*) or the lane's rs1 + offset (JALR)
+    wire br_tgt_bit1 = use_pc_add ? pc_add[1] : ln_sum[last_tid][1];
+    wire br_misaligned = is_br_op && is_jmp_cbr_op && br_tgt_bit1;
 `endif
 
     // For WGATHER, suppress write-back for every source lane (one per group of 4).
@@ -275,6 +339,55 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     // uuid).
     wire is_wgather = (execute_if.data.op_args.alu.xtype == ALU_TYPE_OTHER) && alu_op[3];
     wire is_jmp_misaligned = br_misaligned && inst_br_is_static(br_op);
+
+`ifdef VX_CFG_EXT_A_ENABLE
+    // An atomic's alignment check traps when an active lane's address is not
+    // aligned to the access size. Its SIMD slices and packets reach the block
+    // back to back, so a misaligned lane of an earlier one is held until the
+    // last, which resolves the check.
+    wire is_chk = is_br_op && (br_op[3:2] == 2'b00) && br_op[0];
+    wire chk_is_d = execute_if.data.op_args.br.is_rvc;
+    wire [NUM_LANES-1:0] chk_lane_mis;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_chk_lane_mis
+        assign chk_lane_mis[i] = execute_if.data.header.tmask[i]
+                              && ((alu_in1[i][1:0] != 2'b00) || (chk_is_d && alu_in1[i][2]));
+    end
+    // A register-pair atomic (no LR: LR.D is illegal on a 32-bit hart) with
+    // an active lane in the stack window faults (access fault) unless one is
+    // misaligned: the window interleaves the threads' stacks word by word, so
+    // the pair's two words are a row of NUM_THREADS words apart and no one
+    // access holds both.
+    wire [NUM_LANES-1:0] chk_lane_acc;
+`ifdef LSU_PAIR_STACK_FAULT
+    if (`VX_CFG_NUM_THREADS > 1) begin : g_chk_lane_acc
+        localparam WIN_BITS = `VX_CFG_XLEN - `VX_MEM_STACK_LOG2_SIZE;
+        for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lanes
+            wire [WIN_BITS-1:0] win = alu_in1[i][`VX_CFG_XLEN-1:`VX_MEM_STACK_LOG2_SIZE];
+            assign chk_lane_acc[i] = execute_if.data.header.tmask[i] && chk_is_d
+                                  && (win >= WIN_BITS'(STACK_WINDOW_BOTTOM >> `VX_MEM_STACK_LOG2_SIZE))
+                                  && (win <  WIN_BITS'(STACK_WINDOW_TOP >> `VX_MEM_STACK_LOG2_SIZE));
+        end
+    end else begin : g_no_chk_lane_acc
+        assign chk_lane_acc = '0;
+    end
+`else
+    assign chk_lane_acc = '0;
+`endif
+    reg chk_mis_r, chk_acc_r;
+    wire chk_mis = chk_mis_r || (| chk_lane_mis);
+    wire chk_acc = chk_acc_r || (| chk_lane_acc);
+    always @(posedge clk) begin
+        if (reset) begin
+            chk_mis_r <= 1'b0;
+            chk_acc_r <= 1'b0;
+        end else if (execute_if.valid && execute_if.ready && is_chk) begin
+            chk_mis_r <= chk_mis && ~execute_if.data.header.eop;
+            chk_acc_r <= chk_acc && ~execute_if.data.header.eop;
+        end
+    end
+    wire chk_trap  = is_chk && (chk_mis || chk_acc);
+    wire chk_fault = is_chk && chk_acc && ~chk_mis;
+`endif
     wire [NUM_LANES-1:0] alu_tmask = is_jmp_misaligned ? NUM_LANES'(0)
                                    : is_wgather ? ~wg_src_mask
                                    : execute_if.data.header.tmask;
@@ -291,21 +404,126 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire is_rvc_r;
 `endif
     wire br_misaligned_r;
+    wire chk_trap_r, chk_fault_r;
+
+    localparam RSP_DATAW = $bits(header_t) + (NUM_LANES * `VX_CFG_XLEN) + PC_BITS + 1 + INST_BR_BITS + LANE_WIDTH + 1 + `VX_CFG_EXT_C_ENABLED + 2 * `VX_CFG_EXT_A_ENABLED;
+
+    wire                 rsp_valid_in;
+    wire [RSP_DATAW-1:0] rsp_data_in;
+    wire                 rsp_ready_in;
+
+    wire [RSP_DATAW-1:0] alu_rsp_data = {alu_hdr_in, alu_result, cbr_dest, is_br_op, br_op, last_tid, br_misaligned
+            `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_in `endif
+            `ifdef VX_CFG_EXT_A_ENABLE , chk_trap, chk_fault `endif };
+
+    if (VOTE_PACKETS > 1) begin : g_vote_collector
+        // A vote spanning several packets: each packet is accepted and held
+        // (its header queued) while the votes accumulate; the last packet
+        // (eop) completes the warp's result, and the held packets then leave
+        // in order with it, the input stalled meanwhile.
+        // Hold releaser: the vote's eop packet, which dispatch sends right
+        // behind the held ones, independent of this unit's output. The queue
+        // holds at most one vote's packets.
+        wire vote_multi = is_vote && ~(execute_if.data.header.sop && execute_if.data.header.eop);
+        wire vote_fire  = execute_if.valid && execute_if.ready && vote_multi;
+
+        reg                            acc_true_r, acc_false_r;
+        reg [`VX_CFG_NUM_THREADS-1:0]  acc_ballot_r;
+        reg                            replay_r;
+        reg [`VX_CFG_XLEN-1:0]         vote_final_r;
+
+        wire [$bits(header_t)-1:0] q_hdr;
+        wire [`CLOG2(VOTE_PACKETS+1)-1:0] q_size;
+        wire q_pop = replay_r && rsp_ready_in;
+
+        VX_fifo_queue #(
+            .DATAW  ($bits(header_t)),
+            .DEPTH  (VOTE_PACKETS),
+            .LUTRAM (1)
+        ) vote_queue (
+            .clk      (clk),
+            .reset    (reset),
+            .push     (vote_fire),
+            .pop      (q_pop),
+            .data_in  (alu_hdr_in),
+            .data_out (q_hdr),
+            `UNUSED_PIN (empty),
+            `UNUSED_PIN (alm_empty),
+            `UNUSED_PIN (full),
+            `UNUSED_PIN (alm_full),
+            .size     (q_size)
+        );
+
+        always @(posedge clk) begin
+            if (reset) begin
+                acc_true_r   <= 1'b0;
+                acc_false_r  <= 1'b0;
+                acc_ballot_r <= '0;
+                replay_r     <= 1'b0;
+            end else begin
+                if (vote_fire) begin
+                    if (execute_if.data.header.eop) begin
+                        acc_true_r   <= 1'b0;
+                        acc_false_r  <= 1'b0;
+                        acc_ballot_r <= '0;
+                        replay_r     <= 1'b1;
+                    end else begin
+                        acc_true_r   <= has_vote_true;
+                        acc_false_r  <= has_vote_false;
+                        acc_ballot_r <= vote_ballot_all;
+                    end
+                end
+                if (q_pop && (q_size == 1)) begin
+                    replay_r <= 1'b0;
+                end
+            end
+            if (vote_fire && execute_if.data.header.eop) begin
+                vote_final_r <= vote_result[0];
+            end
+        end
+
+        assign vote_acc_true   = acc_true_r;
+        assign vote_acc_false  = acc_false_r;
+        assign vote_acc_ballot = acc_ballot_r;
+
+        header_t replay_hdr;
+        assign replay_hdr = q_hdr;
+        wire [RSP_DATAW-1:0] replay_data = {replay_hdr, {NUM_LANES{vote_final_r}}, PC_BITS'(0), 1'b0, INST_BR_BITS'(0), LANE_WIDTH'(0), 1'b0
+            `ifdef VX_CFG_EXT_C_ENABLE , 1'b0 `endif
+            `ifdef VX_CFG_EXT_A_ENABLE , 2'b00 `endif };
+
+        assign rsp_valid_in     = replay_r || (execute_if.valid && ~vote_multi);
+        assign rsp_data_in      = replay_r ? replay_data : alu_rsp_data;
+        assign execute_if.ready = ~replay_r && (vote_multi || rsp_ready_in);
+    end else begin : g_no_vote_collector
+        assign vote_acc_true    = 1'b0;
+        assign vote_acc_false   = 1'b0;
+        assign vote_acc_ballot  = '0;
+        assign rsp_valid_in     = execute_if.valid;
+        assign rsp_data_in      = alu_rsp_data;
+        assign execute_if.ready = rsp_ready_in;
+        `UNUSED_VAR (is_vote)
+    end
 
     VX_elastic_buffer #(
-        .DATAW ($bits(header_t) + (NUM_LANES * `VX_CFG_XLEN) + PC_BITS + 1 + INST_BR_BITS + LANE_WIDTH + 1 + `VX_CFG_EXT_C_ENABLED)
+        .DATAW (RSP_DATAW)
     ) rsp_buf (
         .clk      (clk),
         .reset    (reset),
-        .valid_in (execute_if.valid),
-        .ready_in (execute_if.ready),
-        .data_in  ({alu_hdr_in,           alu_result,   cbr_dest,   is_br_op,   br_op,   last_tid,   br_misaligned
-            `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_in `endif }),
+        .valid_in (rsp_valid_in),
+        .ready_in (rsp_ready_in),
+        .data_in  (rsp_data_in),
         .data_out ({result_if.data.header, alu_result_r, cbr_dest_r, is_br_op_r, br_op_r, last_tid_r, br_misaligned_r
-            `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_r `endif }),
+            `ifdef VX_CFG_EXT_C_ENABLE , is_rvc_r `endif
+            `ifdef VX_CFG_EXT_A_ENABLE , chk_trap_r, chk_fault_r `endif }),
         .valid_out (result_if.valid),
         .ready_out (result_if.ready)
     );
+`ifndef VX_CFG_EXT_A_ENABLE
+    assign chk_trap_r  = 1'b0;
+    assign chk_fault_r = 1'b0;
+    `UNUSED_VAR (chk_fault_r)
+`endif
 
     `UNUSED_VAR (br_op_r)
     wire is_br_neg  = inst_br_is_neg(br_op_r);
@@ -320,16 +538,17 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     wire br_enable = result_fire && is_br_op_r && result_if.data.header.eop;
     wire br_taken = ((is_br_less ? is_less : is_equal) ^ is_br_neg) | is_br_static;
 
-    // Synchronous traps: ECALL/EBREAK, an illegal instruction and a taken
-    // transfer to a misaligned target enter a trap (redirect to mtvec);
+    // Synchronous traps: ECALL/EBREAK, an illegal instruction, a taken
+    // transfer to a misaligned target and an atomic's failed check enter a
+    // trap (redirect to mtvec);
     // MRET/SRET/URET return (restore PC from mepc). The scheduler acts on
     // these via branch_ctl_if.{is_trap,is_mret,trap_cause}.
     wire is_trap_op    = is_br_op_r && (br_op_r == INST_BR_ECALL || br_op_r == INST_BR_EBREAK || br_op_r == INST_BR_ILLEGAL);
     wire is_misaligned = br_misaligned_r && br_taken;
-    wire is_trap_entry = is_trap_op || is_misaligned;
+    wire is_trap_entry = is_trap_op || is_misaligned || chk_trap_r;
     // A trap's `dest` is its own PC (saved into mepc). The select does not wait
     // for the compare: a not-taken branch with a misaligned target ignores dest.
-    wire [PC_BITS-1:0] br_dest = (is_trap_op || br_misaligned_r) ? result_if.data.header.PC
+    wire [PC_BITS-1:0] br_dest = (is_trap_op || br_misaligned_r || chk_trap_r) ? result_if.data.header.PC
                                : is_br_static ? from_fullPC({br_result[`VX_CFG_XLEN-1:1], 1'b0})
                                : cbr_dest_r;
     wire is_mret_op    = is_br_op_r && (br_op_r == INST_BR_MRET || br_op_r == INST_BR_SRET || br_op_r == INST_BR_URET);
@@ -341,6 +560,11 @@ module VX_alu_int import VX_gpu_pkg::*; #(
             case (br_op_r)
                 INST_BR_EBREAK:  br_trap_cause = TRAP_CAUSE_BITS'(3);  // breakpoint
                 INST_BR_ILLEGAL: br_trap_cause = TRAP_CAUSE_BITS'(2);  // illegal instruction
+            `ifdef VX_CFG_EXT_A_ENABLE
+                INST_BR_LRCHK:   br_trap_cause = TRAP_CAUSE_BITS'(4);  // load address misaligned
+                // store/AMO address misaligned, or store/AMO access fault
+                INST_BR_AMOCHK:  br_trap_cause = TRAP_CAUSE_BITS'(chk_fault_r ? 7 : 6);
+            `endif
                 default:         br_trap_cause = TRAP_CAUSE_BITS'(11); // ECALL from M-mode
             endcase
         end

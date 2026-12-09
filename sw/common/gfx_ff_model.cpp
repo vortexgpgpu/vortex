@@ -48,20 +48,42 @@ void TextureSampler::configure(const TexDCRS& dcrs) {
   dcrs_ = dcrs;
 }
 
-TexelRequest TextureSampler::compute_request(uint32_t stage, int32_t u, int32_t v, uint32_t lod) const {
+TexelRequest TextureSampler::compute_request(uint32_t stage, int32_t u, int32_t v, uint32_t lod,
+                                             uint32_t layer, uint32_t tap_filter) const {
   auto mip_off  = dcrs_.read(stage, VX_DCR_TEX_MIPOFF(lod));
-  auto mip_base = uint64_t(dcrs_.read(stage, VX_DCR_TEX_ADDR)) << 6;
-  auto logdim   = dcrs_.read(stage, VX_DCR_TEX_LOGDIM);
+  auto dim = dcrs_.read(stage, VX_DCR_TEX_DIM);
   auto format   = dcrs_.read(stage, VX_DCR_TEX_FORMAT);
+  // The canonical layout (TEX format extension) derives each level's pitch and
+  // layer size from its dims; the packed chain has rows of w_l texels and
+  // layers LAYER_STRIDE apart.
+  uint32_t layout = dcrs_.read(stage, VX_DCR_TEX_LAYOUT);
+#if defined(VX_DBG_TEX_FMT_BAD) && VX_DBG_TEX_FMT_BAD == 5
+  layout &= ~(uint32_t)VX_TEX_LAYOUT_ALIGN_Y; // known-bad control: ALIGN_Y ignored
+#endif
+  uint32_t pitch = 0;
+  uint64_t layer_off;
+  if (dcrs_.explicit_pitch(stage)) {
+    // A descriptor-mode TEX slot carries each level's pitches explicitly.
+    pitch = dcrs_.row_pitch(stage, lod);
+    layer_off = uint64_t(layer) * dcrs_.slice_pitch(stage, lod);
+  } else if (layout & VX_TEX_LAYOUT_CANONICAL) {
+    uint32_t rows;
+    gfx_tex::TexLayoutLevel(layout, format, dim & 0xffff, dim >> 16, lod, &pitch, &rows);
+    layer_off = uint64_t(layer) * rows * pitch;
+  } else {
+    layer_off = uint64_t(layer) * dcrs_.read(stage, VX_DCR_TEX_LAYER_STRIDE);
+  }
+  auto mip_base = (uint64_t(dcrs_.read(stage, VX_DCR_TEX_ADDR)) << 6) + layer_off;
   // mag/min filter is the low bit; the mip-filter bit (trilinear) lives above
   // it and is handled by the caller, so mask it off for per-LOD tap selection.
-  auto filter   = dcrs_.read(stage, VX_DCR_TEX_FILTER) & TEX_FILTER_MAGMIN_MASK;
+  auto filter = (tap_filter != ~0u) ? (tap_filter & TEX_FILTER_MAGMIN_MASK)
+                                    : (dcrs_.read(stage, VX_DCR_TEX_FILTER) & TEX_FILTER_MAGMIN_MASK);
   auto wrap     = dcrs_.read(stage, VX_DCR_TEX_WRAP);
   auto border   = dcrs_.read(stage, VX_DCR_TEX_BORDER);
 
   // The sampling math is shared with the on-device SW fallback (gfx_frag_tex.h).
-  return gfx_tex::tex_compute_request(mip_base + mip_off, logdim, format,
-                                      filter, wrap, u, v, lod, 0, 0, border);
+  return gfx_tex::tex_compute_request(mip_base + mip_off, 0, format, filter, wrap, u, v, lod,
+                                      dim & 0xffff, dim >> 16, border, pitch);
 }
 
 uint32_t TextureSampler::apply_filter(const TexelRequest& req, const uint32_t texels[4]) {
@@ -69,20 +91,23 @@ uint32_t TextureSampler::apply_filter(const TexelRequest& req, const uint32_t te
 }
 
 uint32_t TextureSampler::read(uint32_t stage, int32_t u, int32_t v, uint32_t lod) const {
+  const uint32_t mode = this->reduction(stage);
   auto sample_lod = [&](uint32_t l) -> uint32_t {
     auto req = this->compute_request(stage, u, v, l);
     uint32_t texels[4] = {0, 0, 0, 0};
     uint32_t count = (req.filter == VX_TEX_FILTER_BILINEAR) ? 4 : 1;
     mem_cb_(texels, req.addr, req.stride, count, cb_arg_);
-    return apply_filter(req, texels);
+    return mode ? gfx_tex::tex_apply_reduce(req, texels, mode) : apply_filter(req, texels);
   };
   // trilinear: `lod` is fixed-point — sample the two bracketing
-  // mips and blend by the fractional part (lod1 clamped to VX_TEX_LOD_MAX).
+  // mips and blend by the fractional part, or min/max them under a reduction
+  // (lod1 clamped to VX_TEX_LOD_MAX).
   if (this->mip_linear(stage)) {
     uint32_t li   = lod >> VX_TEX_LOD_FRAC_BITS;
     uint32_t lj   = (li + 1 < (uint32_t)VX_TEX_LOD_MAX) ? li + 1 : (uint32_t)VX_TEX_LOD_MAX;
     uint32_t frac = lod & ((1u << VX_TEX_LOD_FRAC_BITS) - 1);
-    return TexLodLerp(sample_lod(li), sample_lod(lj), frac);
+    return mode ? TexLodReduce(sample_lod(li), sample_lod(lj), frac, mode)
+                : TexLodLerp(sample_lod(li), sample_lod(lj), frac);
   }
   return sample_lod(lod);
 }
@@ -120,6 +145,11 @@ DepthTencil::~DepthTencil() {}
 void DepthTencil::configure(const OMDCRS& dcrs) {
   depth_func_          = dcrs.read(VX_DCR_OM_DEPTH_FUNC);
   bool depth_writemask = dcrs.read(VX_DCR_OM_DEPTH_WRITEMASK) & 0x1;
+  const uint32_t depth_format = dcrs.read(VX_DCR_OM_DEPTH_FORMAT) & 0x7;
+  depth_float_ = depth_format == VX_OM_DEPTH_FORMAT_D32F || depth_format == VX_OM_DEPTH_FORMAT_D32FS8;
+  depth_stencil_word_ = depth_format == VX_OM_DEPTH_FORMAT_D32FS8;
+  depth_d16_ = depth_format == VX_OM_DEPTH_FORMAT_D16;
+  depth_s8_ = depth_format == VX_OM_DEPTH_FORMAT_S8;
 
   stencil_front_func_ = dcrs.read(VX_DCR_OM_STENCIL_FUNC) & 0xffff;
   stencil_front_zpass_= dcrs.read(VX_DCR_OM_STENCIL_ZPASS) & 0xffff;
@@ -146,18 +176,30 @@ void DepthTencil::configure(const OMDCRS& dcrs) {
                           && (stencil_back_zfail_ == VX_OM_STENCIL_OP_KEEP));
 }
 
-bool DepthTencil::test(uint32_t is_backface, 
-                       uint32_t depth, 
-                       uint32_t depthstencil_val, 
-                       uint32_t* depthstencil_result) const {
-  auto depth_val   = depthstencil_val & OM_DEPTH_MASK;
-  auto stencil_val = depthstencil_val >> VX_OM_DEPTH_BITS;
-  auto depth_ref   = depth & OM_DEPTH_MASK;
-    
-  auto stencil_func = is_backface ? stencil_back_func_ : stencil_front_func_;    
-  auto stencil_ref  = is_backface ? stencil_back_ref_  : stencil_front_ref_;    
+bool DepthTencil::test(uint32_t is_backface,
+                       uint32_t depth,
+                       uint32_t depthstencil_val,
+                       uint32_t *depthstencil_result) const {
+  const uint32_t dmask = depth_float_ ? 0xffffffffu : OM_DEPTH_MASK;
+  const uint32_t depth_ref = depth & dmask;
+  uint32_t stencil_result = 0;
+  const bool passed = test_split(is_backface, depth_ref, depthstencil_val & dmask,
+                                 depth_float_ ? 0u : (depthstencil_val >> VX_OM_DEPTH_BITS),
+                                 &stencil_result);
+  *depthstencil_result = depth_float_ ? depth_ref
+                                      : ((stencil_result << VX_OM_DEPTH_BITS) | depth_ref);
+  return passed;
+}
+
+bool DepthTencil::test_split(uint32_t is_backface,
+                             uint32_t depth_ref,
+                             uint32_t depth_val,
+                             uint32_t stencil_val,
+                             uint32_t *stencil_result) const {
+  auto stencil_func = is_backface ? stencil_back_func_ : stencil_front_func_;
+  auto stencil_ref = is_backface ? stencil_back_ref_ : stencil_front_ref_;
   auto stencil_mask = is_backface ? stencil_back_mask_ : stencil_front_mask_;
-  
+
   auto stencil_ref_m = stencil_ref & stencil_mask;
   auto stencil_val_m = stencil_val & stencil_mask;
 
@@ -167,16 +209,15 @@ bool DepthTencil::test(uint32_t is_backface,
   if (passed) {
     passed = DoCompare(depth_func_, depth_ref, depth_val);
     if (passed) {
-      stencil_op = is_backface ? stencil_back_zpass_ : stencil_front_zpass_;              
+      stencil_op = is_backface ? stencil_back_zpass_ : stencil_front_zpass_;
     } else {
       stencil_op = is_backface ? stencil_back_zfail_ : stencil_front_zfail_;
-    } 
+    }
   } else {
     stencil_op = is_backface ? stencil_back_fail_ : stencil_front_fail_;
   }
-  
-  auto stencil_result = DoStencilOp(stencil_op, stencil_ref, stencil_val);
-  *depthstencil_result = (stencil_result << VX_OM_DEPTH_BITS) | depth_ref;
+
+  *stencil_result = DoStencilOp(stencil_op, stencil_ref, stencil_val);
   return passed;
 }
 
@@ -242,16 +283,15 @@ void Rasterizer::configure(const RasterDCRS& dcrs) {
 void Rasterizer::renderPrimitive(uint32_t x,
                                  uint32_t y,
                                  uint32_t pid,
-                                 vec3e_t edges[3]) const {
+                                 const graphics::rast_prim_t &prim) const {
   // The coverage walk is the single source of truth shared with the device SW
   // fallback (gfx_frag_rast.h); forward the FF model's ShaderCB as the emit sink.
-  gfx_rast::RastConfig cfg{
-    tile_logsize_,
-    scissor_left_, scissor_top_, scissor_right_, scissor_bottom_
-  };
-  gfx_rast::rast_walk_primitive(cfg, x, y, pid, edges,
-    [&](uint32_t pos_mask, vortex::graphics::vec3e_t* bcoords, uint32_t prim_id) {
-      shader_cb_(pos_mask, bcoords, prim_id, cb_arg_);
-    });
+  const gfx_rast::RastConfig cfg = gfx_rast::rast_prim_config(
+      {tile_logsize_, scissor_left_, scissor_top_, scissor_right_, scissor_bottom_},
+      prim.scissor_x, prim.scissor_y);
+  gfx_rast::rast_walk_primitive(cfg, x, y, pid, prim.edges,
+                                [&](uint32_t pos_mask, vortex::graphics::vec3e_t *bcoords, uint32_t prim_id) {
+                                  shader_cb_(pos_mask, bcoords, prim_id, cb_arg_);
+                                });
 }
 } // namespace vortex

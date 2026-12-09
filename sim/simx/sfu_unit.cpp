@@ -18,12 +18,6 @@
 #include "scheduler.h"
 #include "mem/local_mem.h"
 #include "debug.h"
-#ifdef VX_CFG_EXT_OM_ENABLE
-#include "om/om_core.h"
-#endif
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-#include "raster/raster_core.h"
-#endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 #include <VX_types.h>
 #endif
@@ -36,47 +30,69 @@ static constexpr uint32_t kBusMergeDelay = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
 // With several SFU blocks, warp-control requests are registered toward the
 // core-wide warp-control unit; a sole block reaches it directly.
 static constexpr bool kWctlBuffered = (VX_CFG_NUM_SFU_BLOCKS > 1);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+// A decode-stall release is registered at the unit's output, so the scheduler
+// clears the warp's stall one cycle after the op that releases it fires.
+static constexpr uint32_t kSchedUnlockDelay = 1;
+#endif
 
-SfuUnit::SfuUnit(const SimContext& ctx, const char* name, Core* core)
-	: FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
-	, warp_ctl_out(this)
-#ifdef VX_CFG_EXT_DXA_ENABLE
-	, dxa_req_out(this)
-#endif
-#ifdef VX_CFG_EXT_TEX_ENABLE
-	, tex_req_out(this)
-	, tex_rsp_in(this)
-#endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-	, om_req_out(this)
-#endif
+SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched,
+                 const Core::PerfStats &core_perf)
+    : FuncUnit<SfuUnit, VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, core, 2, 6)
+    , warp_ctl_out(this)
+    , bar_req_out(this)
+    , fflags_in(this, 2 * VX_CFG_NUM_FPU_BLOCKS)
+    , pending_alm_empty_in(this, 2 * VX_CFG_NUM_WARPS)
+    , sched_unlock_out(this)
+    , sched_csr_wr_out(this)
+    , lsu_drained_in(this, 2)
 #ifdef VX_CFG_EXT_RASTER_ENABLE
-	, raster_req_out(this)
-	, raster_rsp_in(this)
+    , frag_launch_in(this)
 #endif
-#ifdef VX_CFG_EXT_RTU_ENABLE
-	, rtu_req_out(this)
-	, rtu_rsp_in(this)
-#endif
-	, wctl_unit_(new WctlUnit(core))
-	, csr_unit_(new CsrUnit(core))
 #ifdef VX_CFG_EXT_DXA_ENABLE
-	, dxa_unit_(new DxaUnit(core, dxa_req_out, kBusMergeDelay))
+    , dxa_req_out(this)
 #endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
-	, tex_unit_(new TexUnit(core, tex_req_out, kBusMergeDelay))
-#endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-	, om_unit_(new OmUnit(core, om_req_out))
+    , tex_req_out(this)
+    , tex_rsp_in(this)
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
-	, rtu_unit_(new RtuUnit(core, rtu_req_out, rtu_window_, kBusMergeDelay))
+    , rtu_req_out(this)
+    , rtu_rsp_in(this)
+#endif
+#ifdef WARP_START_ENABLE
+    , sched_(sched)
+#endif
+    , wctl_unit_(new WctlUnit(sched, bar_req_out))
+    , csr_unit_(new CsrUnit(core, sched, core_perf, sched_csr_wr_out))
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    , frag_order_(new FragOrder())
+#endif
+#ifdef VX_CFG_EXT_DXA_ENABLE
+    , dxa_unit_(new DxaUnit(core, dxa_req_out, kBusMergeDelay))
+#endif
+#ifdef VX_CFG_EXT_TEX_ENABLE
+    , tex_unit_(new TexUnit(core, tex_req_out, kBusMergeDelay))
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    , rtu_unit_(new RtuUnit(core, rtu_req_out, rtu_window_, kBusMergeDelay))
 #endif
 {
 	// the dispatch skid buffer's ready is registered
 	for (auto& input : Inputs) {
 		input.set_registered_ready(true);
 	}
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  frag_launch_in.bind(this, &SfuUnit::on_frag_launch);
+  wctl_unit_->set_frag_order(frag_order_.get());
+  csr_unit_->set_frag_order(frag_order_.get());
+#endif
+#ifdef VX_SIMX_TEX_DESC
+  csr_unit_->set_tex_desc(&tex_desc_);
+#ifdef VX_CFG_EXT_TEX_ENABLE
+  tex_unit_->set_tex_desc(&tex_desc_);
+#endif
+#endif
 }
 
 // Cycles from processing to the output: the result buffer and the PE
@@ -86,15 +102,24 @@ uint32_t SfuUnit::latency_of(const instr_trace_t* /*trace*/) const {
 }
 
 #ifdef VX_CFG_EXT_RTU_ENABLE
-void SfuUnit::set_rtu_core(RtuCore* core) {
-	rtu_unit_->set_rtu_core(core);
+void SfuUnit::release_wait(instr_trace_t *trace, uint32_t delay) {
+  trace->resume_warp = false;
+  sched_unlock_out.send(trace->wid, delay);
 }
 
-bool SfuUnit::rtu_trace2_reserve_slot(uint32_t wid) {
-	return rtu_unit_->trace2_reserve_slot(wid);
+bool SfuUnit::rtu_beats_pending(uint32_t b, const instr_trace_t *trace, uint32_t beats) {
+  auto &bh = rtu_beats_.at(b);
+  if (bh.trace != trace) {
+    bh.trace = trace;
+    bh.left = beats;
+  }
+  if (bh.left > 1) {
+    --bh.left;
+    return true;
+  }
+  return false;
 }
 #endif
-
 
 // Results sent toward commit with the unit that produced them, in the order
 // they reach the output channel (arrival cycle, then send order), which is the
@@ -130,44 +155,66 @@ void SfuUnit::send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass
 	q.insert(it, OutPe{arrive, pe});
 }
 
+// BAR (vx_barrier and vx_barrier_arrive) is also a workgroup-scope memory
+// barrier (CUDA __syncthreads, OpenCL barrier(CLK_LOCAL_MEM_FENCE)): the
+// warp's earlier instructions must have reached the LSU and every request must
+// have left the LSU blocks for the data cache, or been taken in by the local
+// memory's engines.
+bool SfuUnit::mem_drained(uint32_t wid) const {
+	return pending_alm_empty_.at(wid) && lsu_drained_ && core_->mem_req_drained();
+}
+
 void SfuUnit::on_tick() {
+  while (!lsu_drained_in.empty()) {
+    lsu_drained_ = lsu_drained_in.peek();
+    lsu_drained_in.pop();
+  }
+  while (!pending_alm_empty_in.empty()) {
+    auto& level = pending_alm_empty_in.peek();
+    pending_alm_empty_.at(level.wid) = level.value;
+    pending_alm_empty_in.pop();
+  }
+  while (!fflags_in.empty()) {
+    auto &wr = fflags_in.peek();
+    csr_unit_->write_fflags(wr.wid, wr.fflags);
+    fflags_in.pop();
+  }
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // A primitive-order grant resumes its warp through a register.
+  for (uint32_t wid : frag_order_->tick(frag_starts_)) {
+    warp_ctl_out.send(WarpCtl(wid, WarpCtl::RELEASE), 1);
+  }
+  frag_starts_.clear();
+#endif
+
 #ifdef VX_CFG_EXT_RTU_ENABLE
-	// Drain RTU rsps. Two flavors, both completing the warp's parked WAIT
-	// through the same writeback path (candidate-return, no async trap):
-	//   TERMINAL — the ray finished; apply hit attrs into the RTU regfile,
-	//              write the terminal status into trace->dst_data, free the
-	//              slot, forward the parked WAIT trace to writeback.
-	//   CB_YIELD — a non-opaque candidate (AHS / procedural) is returned to
-	//              the issuing warp; stage candidate attrs into the yielded
-	//              lanes' RTU regs and complete the parked WAIT with a YIELD
-	//              status. The slot stays live; the warp reads the candidate,
-	//              decides, and issues vx_rt_continue (CB_ACTION) to resume.
-	while (!rtu_rsp_in.empty()) {
-		auto& rsp = rtu_rsp_in.peek();
-		const bool is_candidate = (rsp.kind == RtuRspKind::CB_YIELD);
-		// Both paths complete the parked WAIT: pre-check output.full() before
-		// the destructive on_*_rsp() (which erases the parked entry / frees
-		// the slot). If no WAIT is parked yet, the rsp is latched and picked
-		// up when WAIT issues.
-		uint32_t bid = 0;
-		const bool would_wb = is_candidate
-			? rtu_unit_->candidate_would_writeback(rsp, &bid)
-			: rtu_unit_->terminal_would_writeback(rsp, &bid);
-		if (would_wb && Outputs.at(bid).full()) {
-			break;  // backpressure: retry next tick
-		}
-		auto wb = is_candidate ? rtu_unit_->on_candidate_rsp(rsp)
-		                       : rtu_unit_->on_terminal_rsp(rsp);
-		if (wb.trace) {
-			this->send_out(wb.block_id, wb.trace, this->latency_of(wb.trace), PE_OTHER);
-			DT(3, "rtu-rsp deliver: core=" << core_->id()
-				 << ", wid=" << wb.trace->wid << ", cand=" << is_candidate);
-		} else {
-			DT(3, "rtu-rsp latch: core=" << core_->id()
-				 << ", wid=" << rsp.warp_id << ", cand=" << is_candidate);
-		}
-		rtu_rsp_in.pop();
-	}
+  rtu_unit_->tick(starts_);
+  starts_.reset();
+#endif
+#ifdef WARP_START_ENABLE
+  this->sample_starts();
+#endif
+
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  // Drain RTU records. Each lands in the hit window as it arrives: a TERMINAL
+  // with the trace's final hits, a CB_YIELD with a candidate the warp decides
+  // and answers with vx_rt_continue. A parked WAIT that names the record's
+  // trace completes with its status word. Pre-check output.full() before the
+  // destructive on_record().
+  while (!rtu_rsp_in.empty()) {
+    auto &rsp = rtu_rsp_in.peek();
+    uint32_t bid = 0;
+    if (rtu_unit_->record_would_writeback(rsp, &bid) && Outputs.at(bid).full()) {
+      break; // backpressure: retry next tick
+    }
+    auto wb = rtu_unit_->on_record(rsp);
+    if (wb.trace) {
+      this->release_wait(wb.trace, kSchedUnlockDelay);
+      this->send_out(wb.block_id, wb.trace, this->latency_of(wb.trace), PE_OTHER);
+      DT(3, "rtu-record deliver: core=" << core_->id() << ", wid=" << wb.trace->wid);
+    }
+    rtu_rsp_in.pop();
+  }
 #endif
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
@@ -194,117 +241,10 @@ void SfuUnit::on_tick() {
 	}
 #endif
 
-#ifdef VX_CFG_EXT_RASTER_ENABLE
-	{
-		// Fragment dispatch is PUSH. The per-core fragment work distributor pulls
-		// covered-quad waves from the cluster RasterCore autonomously (no kernel op):
-		// each tick post RasterReqs while the producer is armed and has request
-		// budget, then convert each RasterRsp into a FwdWave the scheduler launches as
-		// a fragment warp. An all-zero (pos_mask==0) rsp is the drained sentinel.
-		auto& sched = core_->scheduler();
-
-		// 1) Autonomous wave-pull: keep the producer fed while armed.
-		while (sched.fwd_armed() && sched.fwd_can_request()
-		    && !sched.fwd_wave_queue_full() && !raster_req_out.full()) {
-			RasterReq req;
-			req.uuid       = 0;
-			req.tag        = 0;
-			req.core_id    = core_->id();
-			req.trace      = nullptr;   // autonomous pull — no kernel trace
-			req.block_id   = 0;
-			req.tmask_bits = (VX_CFG_NUM_THREADS >= 32)
-			               ? 0xffffffffu : ((1u << VX_CFG_NUM_THREADS) - 1u);
-			raster_req_out.send(req);
-			sched.fwd_on_request();
-		}
-
-		// 2) Drain responses, compacting covered quads across responses into full
-		//    warps: launch one warp per full/flushed pack, not one per sparse
-		//    response. Image-neutral.
-		//
-		//    A quad owns four adjacent lanes, so the flush expands each buffered stamp
-		//    into four per-lane payloads. All four lanes are thread-active, including
-		//    those the primitive misses: they run as helper lanes so their covered
-		//    neighbours can shuffle a value out of them for a derivative. The `covered`
-		//    bit, not the thread mask, is what gates the export.
-		constexpr uint32_t kQuadLanes = VX_FRAG_QUAD_LANES;
-		constexpr uint32_t kPosBits   = VX_RASTER_DIM_BITS - 1;
-		constexpr uint32_t kPosMask   = (1u << kPosBits) - 1u;
-
-		auto fwd_flush_pack = [&]() {
-			if (fwd_pack_count_ == 0) {
-				return;
-			}
-			Scheduler::FwdWave wave;
-			for (uint32_t q = 0; q < fwd_pack_count_; ++q) {
-				const auto& s = fwd_pack_buf_[q];
-				uint32_t qx = (s.pos_mask >> 4) & kPosMask;
-				uint32_t qy = (s.pos_mask >> (4 + kPosBits)) & kPosMask;
-				for (uint32_t sub = 0; sub < kQuadLanes; ++sub) {
-					uint32_t l = q * kQuadLanes + sub;
-					uint32_t x = 2 * qx + (sub & 1);
-					uint32_t y = 2 * qy + (sub >> 1);
-					uint32_t covered = (s.pos_mask >> sub) & 1;
-					wave.tmask.set(l);
-					wave.payload[l].pos = x | (y << 16) | (covered << 31);
-					wave.payload[l].pid = s.pid;
-				}
-			}
-			sched.fwd_push_wave(wave);
-			fwd_pack_count_ = 0;
-		};
-		while (!raster_rsp_in.empty()) {
-			auto& rsp = raster_rsp_in.peek();
-			bool drained = true;
-			for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-				if (rsp.stamps[t].pos_mask != 0) {
-					drained = false;
-				}
-			}
-			if (drained) {
-				fwd_flush_pack();               // flush the tail partial warp
-				sched.fwd_mark_drained();
-			} else {
-				for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-					const auto& s = rsp.stamps[t];
-					// Skip uncovered quads (coverage nibble empty): block batches carry
-					// mask=0 fillers with valid positions that must not occupy a slot.
-					if ((s.pos_mask & 0xf) == 0) {
-						continue;
-					}
-					// Never co-pack two quads at the same (pos_x,pos_y): flush first so
-					// same-pixel fragments land in distinct, ordered warps.
-					bool collide = false;
-					for (uint32_t j = 0; j < fwd_pack_count_; ++j) {
-						if ((fwd_pack_buf_[j].pos_mask >> 4) == (s.pos_mask >> 4)) {
-							collide = true;
-						}
-					}
-					if (collide || fwd_pack_count_ == FWD_PACK_QUADS) {
-						fwd_flush_pack();
-					}
-					fwd_pack_buf_[fwd_pack_count_] = s;
-					if (++fwd_pack_count_ == FWD_PACK_QUADS) {
-						fwd_flush_pack();
-					}
-				}
-			}
-			sched.fwd_on_response();
-			raster_rsp_in.pop();
-		}
-
-		// 3) Epoch complete (producer drained AND every launched wave retired):
-		//    return the core to idle so run()/busy can settle.
-		if (sched.fwd_done()) {
-			sched.fwd_disarm();
-		}
-	}
-#endif
-
-	// Grant each shared resource to one requesting block this cycle.
-	SharedRes want[VX_CFG_NUM_SFU_BLOCKS];
-	int winner[RES_COUNT];
-	instr_trace_t* winner_head[RES_COUNT] = {};
+  // Grant each shared resource to one requesting block this cycle.
+  SharedRes want[VX_CFG_NUM_SFU_BLOCKS];
+  int winner[RES_COUNT];
+  instr_trace_t* winner_head[RES_COUNT] = {};
 	for (uint32_t r = 0; r < RES_COUNT; ++r) {
 		winner[r] = -1;
 	}
@@ -348,48 +288,19 @@ void SfuUnit::on_tick() {
 		}
 #endif
 
-#ifdef VX_CFG_EXT_OM_ENABLE
-		// vx_om_export: one packet for the whole warp. Each lane holds its aperture
-		// address, colour and depth in registers -- no window read, no sub-pixel
-		// loop. The address stays UNDECODED: recovering (x, y, face) needs the
-		// aperture DCRs, which are cluster state, so OmCore does it (the SimX
-		// counterpart of VX_om_ingress).
-		if (std::get_if<OmType>(&trace->op_type)) {
-			// Every stall check must come BEFORE the export: process_export SENDS the
-			// fragment, and a uop that cannot retire stays at the head of the input
-			// queue and is re-run next cycle. Testing `output` afterwards exported the
-			// same fragment twice — invisible for a plain colour or depth write, which
-			// is idempotent, but a blend reads the destination first, so the second
-			// fragment blended the pixel against itself.
-			if (output.full())
-				continue;
-			auto omArgs = std::get<IntrOmArgs>(trace->instr_ptr->get_args());
-			// A multi-beat record retires one uop per beat but completes once: the
-			// staging beat carries no mask and only occupies the issue slot.
-			if (omArgs.export_mask != 0) {
-				if (!om_unit_->process_export(trace, omArgs.export_mask)) {
-					continue;   // OM back-pressure — nothing was sent; retry
-				}
-			}
-			this->send_out(b, trace, 1, PE_OTHER);
-			input.pop();
-			continue;
-		}
-#endif
-
 #ifdef VX_CFG_EXT_RTU_ENABLE
-		// Graphics-window / RTU dispatch. SETW (write) and GETW/GETWF (windowed
-		// read) are pure register-window ops, available whenever any FF consumer
-		// is built. The RTU-specific ops (CB_RET / TRACE / WAIT) are gated on
-		// VX_CFG_EXT_RTU_ENABLE — they are only ever decoded with the RTU built,
-		// and they touch rtu_unit_ which does not exist otherwise.
-		//   SETW / GETW[F]      — synchronous graphics-window updates / reads.
-		//   TRACE              — synchronous writeback of the slot handle; the
-		//                          ray walks async in RtuCore.
-		//   WAIT               — fast path (short-circuit) when the TERMINAL
-		//                          already landed; otherwise parked in RtuUnit.
-		//   CB_RET              — async (TEX-shape): submit, drop input.
-		if (auto rtu_p = std::get_if<GfxwType>(&trace->op_type)) {
+    // Graphics-window / RTU dispatch. SETW (write) and GETW/GETWF (windowed
+    // read) are pure register-window ops, available whenever any FF consumer
+    // is built. The RTU-specific ops (CB_RET / TRACE / WAIT) are gated on
+    // VX_CFG_EXT_RTU_ENABLE — they are only ever decoded with the RTU built,
+    // and they touch rtu_unit_ which does not exist otherwise.
+    //   SETW / GETW[F]      — synchronous graphics-window updates / reads.
+    //   TRACE              — synchronous writeback of handle 0; the
+    //                          ray walks async in RtuCore.
+    //   WAIT               — fast path (short-circuit) when the TERMINAL
+    //                          already landed; otherwise parked in RtuUnit.
+    //   CB_RET              — async (TEX-shape): submit, drop input.
+    if (auto rtu_p = std::get_if<GfxwType>(&trace->op_type)) {
 #ifdef VX_CFG_EXT_RTU_ENABLE
 			if (*rtu_p == GfxwType::CB_RET) {
 				// Send the per-lane action to RtuCore via the bus and retire the
@@ -401,43 +312,59 @@ void SfuUnit::on_tick() {
 				// from the head of the input queue next cycle — which would resolve
 				// the same candidate twice.
 				if (output.full()) continue;
-				if (!rtu_unit_->process_cb_ret(trace, b))
-					continue; // bus backpressure — nothing was sent
-				this->send_out(b, trace, this->latency_of(trace), PE_OTHER);
-				input.pop();
-				continue;
-			}
+        // The shader's t, then its hitAttribute.
+        if (rtu_beats_pending(b, trace, 2))
+          continue;
+        if (!rtu_unit_->process_cb_ret(trace, b))
+          continue; // bus backpressure — nothing was sent
+        rtu_beats_.at(b).trace = nullptr;
+        this->send_out(b, trace, this->latency_of(trace), PE_OTHER);
+        input.pop();
+        continue;
+      }
 			// Each TRACE/WAIT macro-op
 			// arrives here already expanded by the per-warp sequencer into
 			// micro-ops; args.uop is the micro-op index.
 			if (*rtu_p == GfxwType::TRACE) {
-				// All 4 uops complete synchronously (the async traversal kicks
-				// off when uop 3 arms the slot). Backpressure: pool full at
-				// uop 0, bus full at uop 3 — retry the same uop next cycle.
-				auto args = std::get<IntrGfxwArgs>(trace->instr_ptr->get_args());
-				if (output.full()) continue;
-				if (!rtu_unit_->process_trace_uop(trace, b, args.uop))
-					continue;
-				this->send_out(b, trace, this->latency_of(trace), PE_OTHER);
-				input.pop();
-				continue;
-			}
+        // All 4 uops complete synchronously (the async traversal kicks
+        // off when uop 3 arms the trace). Backpressure: no free staging
+        // entry of the warp at uop 0, bus full at uop 3 — retry the same
+        // uop next cycle.
+        auto args = std::get<IntrGfxwArgs>(trace->instr_ptr->get_args());
+        if (output.full())
+          continue;
+        if (rtu_beats_pending(b, trace, RtuUopGen::beats(args.uop)))
+          continue;
+        if (!rtu_unit_->process_trace_uop(trace, b, args.uop))
+          continue;
+        rtu_beats_.at(b).trace = nullptr;
+        // The ARM uop hands the RTU the ray: the burst is done, and the
+        // warp runs on to its WAIT.
+        if (args.uop == RtuUopGen::kArmUop) {
+          sched_unlock_out.send(trace->wid, kSchedUnlockDelay);
+        }
+        this->send_out(b, trace, this->latency_of(trace), PE_OTHER);
+        input.pop();
+        continue;
+      }
 			if (*rtu_p == GfxwType::WAIT) {
-				// single-op block. Identical park / short-circuit to v1
-				// WAIT, so it survives an async callback trap (parked traces are
-				// revived by on_terminal_rsp; a macro-op could not be). The hit
-				// window is delivered by the separate WAIT_WB that follows.
-				uint32_t slot = rtu_unit_->wait_handle(trace);
-				if (rtu_unit_->wait_would_short_circuit(trace->wid, slot)
-				    && output.full()) {
-					continue;
-				}
-				instr_trace_t* wb = rtu_unit_->process_wait(trace, b);
-				if (wb) {
-					this->send_out(b, wb, this->latency_of(wb), PE_OTHER);
-				}
-				input.pop();
-				continue;
+        // Single-op block: it names its trace to the RTU and parks, or
+        // completes now when the window already holds the record. A WAIT on
+        // a record already in the window still wakes through the unit's
+        // result stage, a cycle later.
+        if (rtu_unit_->wait_would_complete(trace) && output.full()) {
+          continue;
+        }
+        instr_trace_t *wb = nullptr;
+        if (!rtu_unit_->process_wait(trace, b, &wb)) {
+          continue; // bus backpressure — nothing was sent
+        }
+        if (wb) {
+          this->release_wait(wb, kSchedUnlockDelay + 1);
+          this->send_out(b, wb, this->latency_of(wb) + 1, PE_OTHER);
+        }
+        input.pop();
+        continue;
 			}
 #endif // VX_CFG_EXT_RTU_ENABLE
 			// GETWF / GETW: FP / GP windowed read, expanded by the
@@ -452,23 +379,19 @@ void SfuUnit::on_tick() {
 				input.pop();
 				continue;
 			}
-		}
+    }
 #endif // VX_CFG_EXT_RTU_ENABLE
 
-		// Fragment dispatch is push, not pull: there is no kernel-side raster op.
-		// The fragment work distributor (above + scheduler) launches fragment
-		// warps directly from the autonomously-pulled covered-quad waves.
-
-		// A CSR op is held a cycle before it may fire: the CTA context RAMs are
-		// read and the CSR decode registered in it. The wait restarts per op, so
-		// the CSR path takes one op every two cycles.
-		const bool is_csr = std::get_if<CsrType>(&trace->op_type) != nullptr;
-		if (is_csr && csr_read_done_.at(b) != trace) {
-			csr_read_done_.at(b) = trace;
+    // A CSR op is held a cycle before it may fire: the CTA context RAMs are
+    // read and the CSR decode registered in it. The wait restarts per op, so
+    // the CSR path takes one op every two cycles.
+    const bool is_csr = std::get_if<CsrType>(&trace->op_type) != nullptr;
+    if (is_csr && csr_read_done_.at(b) != trace) {
+      csr_read_done_.at(b) = trace;
 			continue;
-		}
+    }
 
-		// A barrier arrive is the one shared request with a response. With
+    // A barrier arrive is the one shared request with a response. With
 		// several SFU blocks its request is registered toward the shared unit,
 		// which answers it two cycles after it is sent; it is sent once the LSU
 		// has drained, and the arrival takes effect as it is sent, as the
@@ -484,30 +407,32 @@ void SfuUnit::on_tick() {
 			auto& ba = bar_arrive_.at(b);
 			uint64_t now = SimPlatform::instance().cycles();
 			if (ba.trace != trace) {
-				if (!core_->lsu_drained()) {
-					continue; // drain LSU before the barrier
+				if (!this->mem_drained(trace->wid)) {
+					continue;
 				}
-				ba = BarArrive{trace, now, false, false};
-				ba.release_warp = wctl_unit_->process(trace, &ba.warp_exit);
+				ba = BarArrive{trace, now, false, WarpCtl()};
+				ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
 				continue;
 			}
 			if (now < ba.sent + 2 || output.full()) {
 				continue;
 			}
 		}
+
 #ifdef VX_CFG_EXT_TFU_ENABLE
-		if (std::get_if<TfuType>(&trace->op_type)) {
-			if (output.full()) {
-				continue;
-			}
-			if (!tfu_unit_.process(trace)) {
-				continue;
-			}
-			trace->resume_warp = trace->fetch_stall;
-			this->send_out(b, trace, this->latency_of(trace) + TfuUnit::kLatency, PE_OTHER);
-			input.pop();
-			continue;
-		}
+    // Each SFU block has its own TFU serializer, as in the RTL.
+    if (std::get_if<TfuType>(&trace->op_type)) {
+      if (output.full()) {
+        continue;
+      }
+      if (!tfu_units_.at(b).process(trace)) {
+        continue;
+      }
+      trace->resume_warp = trace->fetch_stall;
+      this->send_out(b, trace, this->latency_of(trace) + TfuUnit::kLatency, PE_OTHER);
+      input.pop();
+      continue;
+    }
 #endif
 
 		if (output.full())
@@ -521,37 +446,41 @@ void SfuUnit::on_tick() {
 			continue;
 
 		// WSYNC has a structural gate: cannot complete until prior insts retire.
-		// BAR (vx_barrier and vx_barrier_arrive) drains LSU before continuing —
-		// implements CUDA __syncthreads / OpenCL barrier(CLK_LOCAL_MEM_FENCE) semantic.
 		if (auto wctl_p = std::get_if<WctlType>(&trace->op_type)) {
 			if (trace->eop) {
 				if (*wctl_p == WctlType::WSYNC) {
-					if (core_->has_pending_instrs(trace->wid))
+					if (!pending_alm_empty_.at(trace->wid))
 						continue; // wait for the warp's prior instrs to retire
-				} else if (*wctl_p == WctlType::BAR && !bar_arrive) {
-					if (!core_->lsu_drained())
-						continue; // drain LSU before the barrier
+        } else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
+					if (!this->mem_drained(trace->wid))
+						continue;
 				}
 			}
 		}
 
 		bool release_warp = trace->fetch_stall;
-		bool warp_exit = false;
-		if (bar_arrive) {
-			release_warp = bar_arrive_.at(b).release_warp;
-			warp_exit = bar_arrive_.at(b).warp_exit;
-			bar_arrive_.at(b).trace = nullptr;
-		} else if (std::get_if<WctlType>(&trace->op_type)) {
-			release_warp = wctl_unit_->process(trace, &warp_exit);
-		} else if (is_csr) {
-			csr_unit_->process(trace);
-			csr_read_done_.at(b) = nullptr;
-			// An mstatus access holds its warp from decode; it is released as the
+    WarpCtl ctl(trace->wid, WarpCtl::RELEASE);
+    if (bar_arrive) {
+      release_warp = bar_arrive_.at(b).release_warp;
+      ctl = bar_arrive_.at(b).ctl;
+      bar_arrive_.at(b).trace = nullptr;
+    } else if (std::get_if<WctlType>(&trace->op_type)) {
+      release_warp = wctl_unit_->process(trace, &ctl);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+      // an exiting warp releases the primitive-order ticket it still holds
+      if (ctl.op == WarpCtl::EXIT) {
+        frag_order_->exit(trace->wid);
+      }
+#endif
+    } else if (is_csr) {
+      csr_unit_->process(trace);
+      csr_read_done_.at(b) = nullptr;
+      // An mstatus access holds its warp from decode; it is released as the
 			// request fires, not when its result retires.
 			if (trace->fetch_stall && trace->eop) {
-				warp_ctl_out.send(WarpCtl{trace->wid, false}, 1);
-				release_warp = false;
-			}
+        warp_ctl_out.send(WarpCtl(trace->wid, WarpCtl::RELEASE), 1);
+        release_warp = false;
+      }
 #ifdef VX_CFG_EXT_DXA_ENABLE
 		} else if (std::get_if<DxaType>(&trace->op_type)) {
 			// process() returns nullptr on backpressure (idempotent retry next
@@ -564,23 +493,23 @@ void SfuUnit::on_tick() {
 
 		uint32_t delay = this->latency_of(trace);
 		this->send_out(b, trace, delay, pe);
-		// Warp-control refines the default (fetch_stall) release decision: a
-		// sync-barrier, a not-yet-last barrier arrival, a deferred wspawn, or a
-		// warp that disabled itself (tmask=0) keeps the warp parked — it is
-		// released by the barrier/spawn machinery rather than at this commit.
-		// A warp-control op that does release its warp does so as it resolves;
-		// a join first pops the divergence stack, which takes one more cycle.
-		if (auto wctl_p = std::get_if<WctlType>(&trace->op_type); wctl_p && trace->eop
-		 && (release_warp || warp_exit)) {
-			warp_ctl_out.send(WarpCtl{trace->wid, warp_exit}, (*wctl_p == WctlType::JOIN) ? 2 : 1);
-			release_warp = false;
-		}
-		trace->resume_warp = release_warp;
+    // Warp-control refines the default (fetch_stall) release decision: a
+    // sync-barrier or a not-yet-last barrier arrival keeps the warp parked
+    // until the barrier unit releases it. Any other warp-control op sends its
+    // warp-state update to the scheduler as it resolves, which releases the
+    // warp, retires it, or, for a wspawn, releases it once the spawned warps
+    // launch; a join first pops the divergence stack, which takes one more
+    // cycle.
+    if (auto wctl_p = std::get_if<WctlType>(&trace->op_type); wctl_p && trace->eop && (release_warp || ctl.op != WarpCtl::RELEASE)) {
+      warp_ctl_out.send(ctl, (*wctl_p == WctlType::JOIN) ? 2 : 1);
+      release_warp = false;
+    }
+    trace->resume_warp = release_warp;
 
-		input.pop();
-	}
+    input.pop();
+  }
 
-	// A granted request that went through moves its resource's pointer past it.
+  // A granted request that went through moves its resource's pointer past it.
 	for (uint32_t r = RES_WCTL; r < RES_COUNT; ++r) {
 		if (winner[r] < 0) {
 			continue;
@@ -593,20 +522,70 @@ void SfuUnit::on_tick() {
 	}
 }
 
-// The fragment distributor pulls raster work on its own, so a raster build
-// runs every cycle.
+// The primitive-order merge and the RTU's warp-start watch step every cycle.
 bool SfuUnit::busy() const {
-	return VX_CFG_EXT_RASTER_ENABLED != 0;
+  return VX_CFG_EXT_RASTER_ENABLED != 0 || VX_CFG_EXT_RTU_ENABLED != 0;
 }
 
 void SfuUnit::on_reset() {
-	std::fill(std::begin(res_rr_), std::end(res_rr_), 0);
+  csr_unit_->reset(SimPlatform::instance().launch_resetting());
+  std::fill(std::begin(res_rr_), std::end(res_rr_), 0);
 	csr_read_done_.fill(nullptr);
-	bar_arrive_.fill(BarArrive{});
-	for (auto& q : out_pe_) {
-		q.clear();
-	}
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  rtu_beats_.fill(RtuBeats{});
+#endif
+  bar_arrive_.fill(BarArrive{});
+  lsu_drained_ = true;
+  pending_alm_empty_.fill(true);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  frag_order_->reset();
+  frag_starts_.clear();
+  frag_launches_.clear();
+#endif
+#ifdef WARP_START_ENABLE
+  active_r_.reset();
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  starts_.reset();
+#endif
+  for (auto &q : out_pe_) {
+    q.clear();
+  }
 }
+
+#ifdef WARP_START_ENABLE
+// A warp starts a program as its active bit rises: a CTA fire or a wspawn.
+// The SFU ticks after the core, so it sees a bit the cycle the scheduler
+// raises it, and the start takes effect the next cycle, through a register.
+// Mirrors: VX_rtu_unit's w_start and VX_frag_order_unit's launch.
+void SfuUnit::sample_starts() {
+  const WarpMask &active = sched_.active_warps();
+  WarpMask rising = active & ~active_r_;
+  active_r_ = active;
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  starts_ |= rising;
+#endif
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // The dispatcher takes one launch at a time and fires a fragment launch's
+  // single warp before it takes the next, so that warp is the next to start.
+  if (rising.any() && !frag_launches_.empty()) {
+    VX_ASSERT(rising.count() == 1, "several warps started with a fragment launch pending");
+    uint32_t wid = 0;
+    while (!rising.test(wid)) {
+      ++wid;
+    }
+    frag_starts_.push_back(FragStart{wid, frag_launches_.front()});
+    frag_launches_.pop_front();
+  }
+#endif
+}
+#endif
+
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+void SfuUnit::on_frag_launch(const FragLaunch &launch) {
+  frag_launches_.push_back(launch);
+}
+#endif
 
 SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 	auto& input = Inputs.at(block);
@@ -645,10 +624,10 @@ SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 		if (!bar_arrive && Outputs.at(block).full()) {
 			return RES_NONE;
 		}
-		if (*wctl_p == WctlType::BAR && trace->eop && !core_->lsu_drained()) {
-			return RES_NONE;
-		}
-		if (wctl_unit_->is_shared(trace)) {
+    if ((*wctl_p == WctlType::BAR || *wctl_p == WctlType::FRAG_RELEASE) && trace->eop && !lsu_drained_) {
+      return RES_NONE;
+    }
+    if (wctl_unit_->is_shared(trace)) {
 			return RES_WCTL;
 		}
 	}

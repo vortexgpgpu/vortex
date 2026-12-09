@@ -1,37 +1,68 @@
 {
-  "gfx": {
+  "geom": {
     "clock_mhz": 1000,
-    "config_hash": "a98abbce66009b49",
-    "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
-    "dut": "gfx",
+    "config_hash": "bd9cffeb3dd8ad2e",
+    "configs": "",
+    "dut": "geom",
     "result": {
-      "build_time_s": 140,
-      "cells": 1843923,
-      "endpoints": 229778,
+      "build_time_s": 245,
+      "cells": 748635,
+      "endpoints": 77340,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 420764,
-      "fmax_mhz": 874.9,
-      "macros": 76,
-      "max_stages": 38,
+      "ff": 98680,
+      "fmax_mhz": 1137.7,
+      "macros": 0,
+      "max_stages": 27,
       "overhead_ps": 231,
-      "period_ps": 1143,
+      "period_ps": 879,
       "stage_ps": 24,
-      "tied_bits": 1063,
+      "tied_bits": 0,
+      "tied_ports": []
+    }
+  },
+  "gfx": {
+    "clock_mhz": 1000,
+    "config_hash": "aa4e912d0346a957",
+    "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
+    "dut": "gfx",
+    "result": {
+      "build_time_s": 330,
+      "cells": 2897232,
+      "endpoints": 354188,
+      "env": {
+        "beacon": "beacon f28fec7c9",
+        "circt": "CIRCT 90c5fd313",
+        "pdk": "asap7",
+        "xlen": 32
+      },
+      "ff": 562378,
+      "fmax_mhz": 1001.0,
+      "macros": 67,
+      "max_stages": 32,
+      "overhead_ps": 231,
+      "period_ps": 999,
+      "stage_ps": 24,
+      "tied_bits": 1068,
       "tied_ports": [
         {
-          "bits": 529,
+          "bits": 530,
           "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_req_data",
-          "width": 630
+          "width": 631
         },
         {
-          "bits": 529,
+          "bits": 530,
           "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_4_req_data",
-          "width": 630
+          "width": 631
+        },
+        {
+          "bits": 1,
+          "port": "g_rtu_core_0.rtu_core.core_base",
+          "width": 1
         },
         {
           "bits": 1,
@@ -41,55 +72,137 @@
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_0_arm_data",
-          "width": 106
+          "width": 110
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_0_req_data",
-          "width": 140
+          "width": 151
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_1_arm_data",
-          "width": 106
+          "width": 110
         },
         {
           "bits": 1,
           "port": "rtu_socket_arb.bus_in_if_1_req_data",
-          "width": 140
+          "width": 151
+        },
+        {
+          "bits": 1,
+          "port": "tex_socket_arb.bus_in_if_0_req_data",
+          "width": 171
+        },
+        {
+          "bits": 1,
+          "port": "tex_socket_arb.bus_in_if_1_req_data",
+          "width": 171
+        }
+      ]
+    }
+  },
+  "gfxvm": {
+    "clock_mhz": 1000,
+    "config_hash": "99db5cfc34afabdc",
+    "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
+    "dut": "gfxvm",
+    "result": {
+      "build_time_s": 365,
+      "cells": 3436327,
+      "endpoints": 439007,
+      "env": {
+        "beacon": "beacon f28fec7c9",
+        "circt": "CIRCT 90c5fd313",
+        "pdk": "asap7",
+        "xlen": 32
+      },
+      "ff": 749625,
+      "fmax_mhz": 1001.0,
+      "macros": 83,
+      "max_stages": 32,
+      "overhead_ps": 231,
+      "period_ps": 999,
+      "stage_ps": 24,
+      "tied_bits": 1070,
+      "tied_ports": [
+        {
+          "bits": 530,
+          "port": "g_mem_bus_if_0.g_i0.mem_arb.bus_in_if_0_req_data",
+          "width": 631
+        },
+        {
+          "bits": 530,
+          "port": "ummu.core_bus_if_2_req_data",
+          "width": 631
+        },
+        {
+          "bits": 1,
+          "port": "g_rtu_core_0.rtu_core.core_base",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "graphics.cluster_id",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "l2cache.core_bus_if_4_req_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "l2cache.core_bus_if_4_rsp_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_0_arm_data",
+          "width": 110
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_0_req_data",
+          "width": 151
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_1_arm_data",
+          "width": 110
+        },
+        {
+          "bits": 1,
+          "port": "rtu_socket_arb.bus_in_if_1_req_data",
+          "width": 151
         }
       ]
     }
   },
   "om": {
     "clock_mhz": 1000,
-    "config_hash": "ec9534de36e41b2b",
+    "config_hash": "159464a2057085e4",
     "configs": "",
     "dut": "om",
     "result": {
       "build_time_s": 15,
-      "cells": 33679,
-      "endpoints": 4946,
+      "cells": 57906,
+      "endpoints": 6464,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 8692,
-      "fmax_mhz": 1169.6,
+      "ff": 11404,
+      "fmax_mhz": 1203.4,
       "macros": 0,
-      "max_stages": 26,
+      "max_stages": 25,
       "overhead_ps": 231,
-      "period_ps": 855,
+      "period_ps": 831,
       "stage_ps": 24,
-      "tied_bits": 3,
+      "tied_bits": 1,
       "tied_ports": [
-        {
-          "bits": 2,
-          "port": "om_core.om_bus_if_req_data",
-          "width": 59
-        },
         {
           "bits": 1,
           "port": "om_core.dcr_bus_if_req_data",
@@ -100,20 +213,20 @@
   },
   "raster": {
     "clock_mhz": 1000,
-    "config_hash": "e171d76bee6f851a",
+    "config_hash": "a18d78df65c3f15f",
     "configs": "",
     "dut": "raster",
     "result": {
       "build_time_s": 15,
-      "cells": 73003,
-      "endpoints": 11955,
+      "cells": 143989,
+      "endpoints": 20126,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 18195,
+      "ff": 33636,
       "fmax_mhz": 1277.1,
       "macros": 4,
       "max_stages": 23,
@@ -137,51 +250,57 @@
   },
   "rtu": {
     "clock_mhz": 1000,
-    "config_hash": "307dd89a1e31265c",
+    "config_hash": "fe6601747fc79324",
     "configs": "",
     "dut": "rtu",
     "result": {
-      "build_time_s": 95,
-      "cells": 1059897,
-      "endpoints": 105629,
+      "build_time_s": 45,
+      "cells": 1092821,
+      "endpoints": 109992,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 152166,
-      "fmax_mhz": 874.9,
-      "macros": 4,
-      "max_stages": 38,
+      "ff": 156475,
+      "fmax_mhz": 1001.0,
+      "macros": 6,
+      "max_stages": 32,
       "overhead_ps": 231,
-      "period_ps": 1143,
+      "period_ps": 999,
       "stage_ps": 24,
-      "tied_bits": 0,
-      "tied_ports": []
+      "tied_bits": 1,
+      "tied_ports": [
+        {
+          "bits": 1,
+          "port": "rtu_core.core_base",
+          "width": 1
+        }
+      ]
     }
   },
   "tex": {
     "clock_mhz": 1000,
-    "config_hash": "00d5fb8605a32c61",
+    "config_hash": "5b56ead167281c93",
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tex",
     "result": {
       "build_time_s": 35,
-      "cells": 373964,
-      "endpoints": 35365,
+      "cells": 405571,
+      "endpoints": 35825,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 72266,
-      "fmax_mhz": 1239.2,
-      "macros": 0,
-      "max_stages": 24,
+      "ff": 64431,
+      "fmax_mhz": 1001.0,
+      "macros": 1,
+      "max_stages": 32,
       "overhead_ps": 231,
-      "period_ps": 807,
+      "period_ps": 999,
       "stage_ps": 24,
       "tied_bits": 1,
       "tied_ports": [

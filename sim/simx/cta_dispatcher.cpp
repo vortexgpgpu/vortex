@@ -21,33 +21,39 @@
 
 using namespace vortex;
 
-CtaDispatcher::CtaDispatcher(const SimContext& ctx, const char* name, Core* core)
-  : SimObject<CtaDispatcher>(ctx, name)
-  , bus_in(core, 1)
-  , credit_out(core)
-  , core_(core)
-  , num_threads_(VX_CFG_NUM_THREADS)
-  , num_warps_(VX_CFG_NUM_WARPS)
-  , lmem_base_(VX_MEM_LMEM_BASE_ADDR)
-  , lmem_capacity_(VX_CFG_LMEM_SIZE)
-  , lmem_overrun_reported_(false)
-  , slot_rem_warps_(num_warps_, 0)
-  , wid_to_slot_(num_warps_, num_warps_)  // num_warps_ = invalid/unassigned
-  , tail_slot_(0)
-  , win_k_(0)
-  , has_cta_(false)
-  , cta_done_(false)
-  , cur_slot_(0)
-  , cta_size_(0)
-  , rank_(0)
-  , block_size_rem_(0)
-  , lmem_addr_(0)
-  , lane_rr_(0)
-  , init_wait_(0)
-  , cur_kernel_pc_(0)
-  , cur_ctx_id_(0)
-  , warp_init_lanes_(num_warps_)
-{
+// The thread-index pipeline's depth: a warp's lane record is written this many
+// cycles after the warp fires.
+static constexpr uint32_t kTidStep = (VX_CFG_NUM_THREADS > 8) ? 1 : 2;
+static constexpr uint32_t kTidStages = (VX_CFG_NUM_THREADS - 1 + kTidStep - 1) / kTidStep;
+
+CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core)
+    : SimObject<CtaDispatcher>(ctx, name)
+    , bus_in(core, 1)
+    , credit_out(core)
+    , core_(core)
+    , num_threads_(VX_CFG_NUM_THREADS)
+    , num_warps_(VX_CFG_NUM_WARPS)
+    , lmem_base_(VX_MEM_LMEM_BASE_ADDR)
+    , lmem_capacity_(VX_CFG_LMEM_SIZE)
+    , lmem_overrun_reported_(false)
+    , slot_rem_warps_(num_warps_, 0)
+    , wid_to_slot_(num_warps_, num_warps_) // num_warps_ = invalid/unassigned
+    , tail_slot_(0)
+    , win_k_(0)
+    , has_cta_(false)
+    , cta_done_(false)
+    , cur_slot_(0)
+    , cta_size_(0)
+    , rank_(0)
+    , block_size_rem_(0)
+    , lmem_addr_(0)
+    , slice_rr_(0)
+    , cta_slice_(0)
+    , init_wait_(0)
+    , payload_wait_(false)
+    , payload_free_at_(0)
+    , cur_ctx_id_(0)
+    , warp_init_lanes_(num_warps_) {
   thread_idx_[0] = thread_idx_[1] = thread_idx_[2] = 0;
   for (uint32_t i = 0; i < 3; ++i) {
     shape_step_[i] = 0;
@@ -70,14 +76,15 @@ void CtaDispatcher::on_reset() {
     slot_rem_warps_[i] = 0;
     wid_to_slot_[i]    = num_warps_;  // invalid
   }
-  cur_kernel_pc_ = 0;
-  // lane_rr_ and the cluster window pointer are device state: a device reset
+  payload_wait_ = false;
+  payload_free_at_ = 0;
+  // slice_rr_ and the cluster window pointer are device state: a device reset
   // clears them, as the RTL reset clears its tail and window registers, and a
   // launch keeps them.
   if (!SimPlatform::instance().launch_resetting()) {
     tail_slot_ = 0;
     win_k_     = 0;
-    lane_rr_   = 0;
+    slice_rr_  = 0;
   }
   // The cached block shape is device state, like warp_init_lanes_.
   // warp_init_lanes_ and cur_ctx_id_ are excluded:
@@ -139,9 +146,12 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     // endpoint holds the one CTA committed to this core. It is popped only on
     // admission — an unadmitted CTA keeps the lane's credit, so the KMU
     // cannot over-commit work to a busy core.
-    if (bus_in.empty() || retire_write)
+    // No header is taken while a payload warp's words are still on their way
+    // to its record (every header: the RTL does not decode its kind for this).
+    if (bus_in.empty() || retire_write || now < payload_free_at_)
       return 0;
     const kmu_req_t& next = bus_in.peek();
+    assert(!next.payload_beat);
 
     // Fixed-stride admission. Round the per-CTA LMEM size up to the slot
     // alignment — this uniform stride is the slot pitch. Multicast resolves
@@ -199,23 +209,17 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     }
     // A member's cluster rank is its slot modulo the cluster size, and slot 0
     // is the only one granted beyond the kernel's capacity.
-    __assert(is_single || !next.is_first_of_cluster || (base % k) == 0,
+    VX_ASSERT(is_single || !next.is_first_of_cluster || (base % k) == 0,
              "cluster window at slot " << base << " is not aligned to its size " << k);
-    __assert(base == 0 || stride == 0 || (uint64_t(base) + 1) * stride <= lmem_capacity_,
+    VX_ASSERT(base == 0 || stride == 0 || (uint64_t(base) + 1) * stride <= lmem_capacity_,
              "slot " << base << " is outside the capacity for a " << stride << "-byte CTA");
 
     // A new launch is a new context: every slot owes the startup again. Keyed on
     // the launch id, not the PC, so relaunching the same kernel still re-inits.
-    cur_kernel_pc_ = next.PC;
-    if (next.ctx_id != cur_ctx_id_) {
-      cur_ctx_id_ = next.ctx_id;
-      for (uint32_t i = 0; i < num_warps_; ++i) {
-        warp_init_lanes_[i].reset();
-      }
-    }
+    enter_ctx(next.ctx_id);
 
-    // Accept the CTA into its slot; the pop returns the lane's credit and
-    // the admission is reported back to the KMU's launch accounting.
+    // Accept the CTA into its slot; the pop frees the lane and the admission
+    // is reported back to the launch source's accounting.
     cta_ = next;
     bus_in.pop();
     // the lane's buffer offers the freed entry to the KMU next cycle
@@ -239,10 +243,13 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
 
     has_cta_ = true;
 
-    // The accept moves the dispatcher to its launch state.
+    // The accept moves the dispatcher to its launch state; a launch with lane
+    // words first waits for its payload beat.
     init_wait_ = 1;
+    payload_wait_ = cta_.has_lane_payload;
 
-    if (VX_CFG_FETCH_WIDTH > 1) {
+    // A launch that supplies its lane words needs no thread-index window.
+    if (VX_CFG_FETCH_WIDTH > 1 && !cta_.has_lane_payload) {
       bool same_shape = true;
       for (uint32_t d = 0; d < 3; ++d) {
         same_shape = same_shape && (shape_step_[d] == cta_.warp_step[d])
@@ -258,25 +265,63 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     }
   }
 
+  // The payload beat, the next message on the lane, is taken as it arrives,
+  // and the warp is selected in the same cycle: it launches in the next, as a
+  // launch without lane words launches the cycle after its header.
+  if (payload_wait_) {
+    if (bus_in.empty()) {
+      if (init_wait_ != 0) {
+        --init_wait_;
+      }
+      return 0;
+    }
+    const kmu_req_t &beat = bus_in.peek();
+    assert(beat.payload_beat);
+    cta_.lane_payload = beat.lane_payload;
+    bus_in.pop();
+    payload_wait_ = false;
+  }
+
   if (init_wait_ != 0) {
     --init_wait_;
     return 0;
   }
 
-  // Lanes with a free slot, round-robin from lane_rr_, up to the warps left;
-  // each launches its lowest free slot.
-  uint32_t count = 0;
-  for (uint32_t o = 0; o < VX_CFG_FETCH_WIDTH && !cta_done_; ++o) {
-    uint32_t lane = (lane_rr_ + o) % VX_CFG_FETCH_WIDTH;
-    int free_wid = -1;
-    for (uint32_t wid = lane; wid < num_warps_; wid += VX_CFG_FETCH_WIDTH) {
+  // Warp rank r of a CTA runs on issue slice (s0 + r) % ISSUE_WIDTH, s0 the
+  // slice of its rank 0, so a WGMMA warpgroup's warps sit on distinct slices.
+  // Rank 0 takes the first slice with a free warp, round-robin from
+  // slice_rr_, or waits for slice_rr_ itself in a cluster's later member, so
+  // a cluster's warps take consecutive slices; each later rank waits for its
+  // own slice. Ranks launch in order, at most one per lane per cycle, each on
+  // its slice's lowest free warp.
+  auto slice_free_wid = [&](uint32_t slice) -> int {
+    for (uint32_t wid = slice; wid < num_warps_; wid += VX_CFG_ISSUE_WIDTH) {
       if (!active_warps.test(wid) && !cta_wids_.test(wid)) {
-        free_wid = int(wid);
+        return int(wid);
+      }
+    }
+    return -1;
+  };
+  bool first_launch = cta_wids_.none();
+  bool cluster_follower = !cta_.is_first_of_cluster
+                       && (cta_.cluster_dim[0] * cta_.cluster_dim[1] * cta_.cluster_dim[2]) > 1;
+  uint32_t run_slice = (cta_slice_ + rank_) % VX_CFG_ISSUE_WIDTH;
+  if (first_launch && cluster_follower) {
+    run_slice = slice_rr_;
+  } else if (first_launch) {
+    for (uint32_t o = 0; o < VX_CFG_ISSUE_WIDTH; ++o) {
+      uint32_t slice = (slice_rr_ + o) % VX_CFG_ISSUE_WIDTH;
+      if (slice_free_wid(slice) >= 0) {
+        run_slice = slice;
         break;
       }
     }
+  }
+  uint32_t count = 0;
+  for (uint32_t o = 0; o < VX_CFG_FETCH_WIDTH && !cta_done_; ++o) {
+    int free_wid = slice_free_wid((run_slice + o) % VX_CFG_ISSUE_WIDTH);
     if (free_wid < 0) {
-      continue;
+      break;
     }
     // Skip the startup only if every lane this launch activates has already run it.
     uint32_t active = (block_size_rem_ >= num_threads_) ? num_threads_ : block_size_rem_;
@@ -299,7 +344,14 @@ uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_w
     wids[count] = uint32_t(free_wid);
     ++count;
   }
-  lane_rr_ = (lane_rr_ + count) % VX_CFG_FETCH_WIDTH;
+  // The next CTA's rank 0 looks first past this CTA's last rank.
+  if (first_launch && count != 0) {
+    cta_slice_ = run_slice;
+    slice_rr_  = (run_slice + cta_size_) % VX_CFG_ISSUE_WIDTH;
+  }
+  if (count != 0 && cta_.has_lane_payload) {
+    payload_free_at_ = now + kTidStages + 1;
+  }
   return count;
 }
 
@@ -312,20 +364,14 @@ void CtaDispatcher::warp_done(uint32_t wid) {
   retiring_.emplace_back(slot, SimPlatform::instance().cycles() + 3);
 }
 
-bool CtaDispatcher::slot_needs_init(uint32_t wid, const ThreadMask& tmask) const {
-  const auto& inited = warp_init_lanes_[wid];
-  for (uint32_t t = 0; t < num_threads_; ++t) {
-    if (tmask.test(t) && !inited.test(t))
-      return true;
-  }
-  return false;
-}
-
-void CtaDispatcher::mark_slot_inited(uint32_t wid, const ThreadMask& tmask) {
-  auto& inited = warp_init_lanes_[wid];
-  for (uint32_t t = 0; t < num_threads_; ++t) {
-    if (tmask.test(t))
-      inited.set(t);
+void CtaDispatcher::enter_ctx(uint8_t ctx_id) {
+  // Each accepted launch's context is compared with the last one; a change
+  // clears every slot's startup record.
+  if (ctx_id != cur_ctx_id_) {
+    cur_ctx_id_ = ctx_id;
+    for (uint32_t i = 0; i < num_warps_; ++i) {
+      warp_init_lanes_[i].reset();
+    }
   }
 }
 
@@ -359,6 +405,11 @@ bool CtaDispatcher::next_warp(bool do_init, cta_warp_record_t* out) {
 
   out->lmem_addr = lmem_addr_;
   out->cluster_size = cta_.cluster_dim[0] * cta_.cluster_dim[1] * cta_.cluster_dim[2];
+
+  out->has_lane_payload = cta_.has_lane_payload;
+  if (cta_.has_lane_payload) {
+    out->lane_launch = cta_.lane_payload;
+  }
 
   // Thread mask: full warp or partial last warp.
   // The record is reused across launches, so clear the lanes of the last one.

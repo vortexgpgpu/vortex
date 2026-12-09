@@ -48,10 +48,21 @@ public:
 
   static_assert(ispow2(NUM_THREADS), "stack interleave needs a power-of-two thread count");
   static_assert(SPAN <= TOP, "stack window underflows the address space");
+  // The stacks stay clear of the fixed regions: below the OM aperture (XLEN
+  // 32), or above the page tables (XLEN 64).
+  static_assert(TOP <= uint64_t(VX_MEM_OM_BASE_ADDR) || BOTTOM >= uint64_t(VX_MEM_PAGE_TABLE_BASE_ADDR) + VX_VM_PT_SIZE_LIMIT,
+                "stack window reaches into the OM aperture or the page-table region");
   static_assert(!ENABLED || TOP % GROUP_SIZE == 0, "stack window top is not aligned to a group of stacks");
 
   static bool contains(uint64_t addr) {
     return ENABLED && addr >= BOTTOM && addr < TOP;
+  }
+
+  // An access wider than a word in the window, a register-pair atomic of a
+  // 32-bit hart, would take its words a row of NUM_THREADS words apart, which
+  // no one access holds: it faults (the atomic's check) instead.
+  static bool splits(uint64_t addr, uint64_t size) {
+    return size > WORD_SIZE && contains(addr);
   }
 
   static uint64_t map(uint64_t addr) {

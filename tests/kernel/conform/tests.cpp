@@ -131,13 +131,29 @@ void wspawn_kernel() {
 	vx_tmc(0 == wid);
 }
 
+int wspawn_all_buffer[8];
+
+void wspawn_all_kernel() {
+	unsigned wid = vx_warp_id();
+	if (wid < 8) {
+		wspawn_all_buffer[wid] = 65 + wid;
+	}
+	vx_tmc(0 == wid);
+}
+
 int test_wsapwn() {
 	PRINTF("Wspawn Test\n");
 	int num_warps = std::min(vx_num_warps(), 8);
 	vx_wspawn(num_warps, wspawn_kernel);
 	wspawn_kernel();
+	int errors = check_error(wspawn_buffer, 0, num_warps);
 
-	return check_error(wspawn_buffer, 0, num_warps);
+	// A count above the warp count spawns every warp.
+	vx_wspawn(1 << 16, wspawn_all_kernel);
+	wspawn_all_kernel();
+	errors += check_error(wspawn_all_buffer, 0, num_warps);
+
+	return errors;
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -543,6 +559,25 @@ int test_reserved_funct7() {
 	             : "r"(a), "r"(b));
 	if (r != a + b) {
 		PRINTF("*** error: reserved funct7 decode: r=%d, expected=%d\n", r, a + b);
+		return 1;
+	}
+	return 0;
+}
+
+///////////////////////////////////////////////////////////////////////////////
+
+int test_mpm_csr() {
+	PRINTF("MPM CSR Test\n");
+	// The MPM counters are reachable only from the host: a kernel read of
+	// any of them returns zero, while every unit keeps running.
+	int num_threads = std::min(vx_num_threads(), 4);
+	vx_tmc(make_full_tmask(num_threads));
+	size_t lo = csr_read(VX_CSR_MPM_BASE + 3);
+	size_t hi = csr_read(VX_CSR_MPM_BASE_H + 3);
+	size_t last = csr_read(VX_CSR_MPM_BASE + 31);
+	vx_tmc_one();
+	if (lo != 0 || hi != 0 || last != 0) {
+		PRINTF("*** error: MPM CSR read: lo=0x%x, hi=0x%x, last=0x%x, expected 0\n", (int)lo, (int)hi, (int)last);
 		return 1;
 	}
 	return 0;

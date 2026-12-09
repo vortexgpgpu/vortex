@@ -6,7 +6,7 @@
 
 ### Cycle-Approximate Simulation
 
-SimX is a C++ cycle-level in-house simulator developed for Vortex. The relevant files are located in the `simx` folder. The [readme](README.md) has the most detailed instructions for building and running simX.
+SimX is a C++ cycle-level in-house simulator developed for Vortex. Its sources are in [`sim/simx`](../sim/simx/); the [top-level README](../README.md) shows how to build and run it, and [simx_simulator_architecture.md](designs/simx_simulator_architecture.md) describes the model.
 
 - To install on your own system, [follow this document](install_vortex.md).
 - For the different Georgia Tech environments Vortex supports, [read this document](environment_setup.md).
@@ -96,6 +96,7 @@ it like the native V80 driver does (AXI4-Lite registers, QDMA for memory).
 |---|---|---|
 | `avedsim` (default) | the same kernel in Verilator, in-process | the run itself: the Foldsim compiler, then a Verilator build of the kernel, for the app's `CONFIGS` |
 | `hw` | the image on the V80 | `make -C hw/syn/foldsim` |
+| `cpu` | Vortex compiled by Foldsim's CPU backend, in-process: each class compiled once, every instance its own state | the run itself: the Foldsim front end, then `foldsim_cpu.py`, for the app's `CONFIGS` (`make -C hw/syn/foldsim TARGET=cpu cpu`) |
 
 ```bash
 # the classes to thread, and the units to give plain-port boundaries first
@@ -111,6 +112,32 @@ make -C hw/syn/foldsim CONFIGS="$CONFIGS"
 FPGA_BIN_DIR=$PWD/hw/syn/foldsim/build32_foldsim_hw/bin \
   CONFIGS="$CONFIGS" ./ci/blackbox.sh --driver=foldsim --target=hw --app=sgemm
 ```
+
+`--target=cpu` folds by the classes of
+`hw/syn/foldsim/manifests/vortex_cpu.toml` (the stage-sliced core with the TCU
+and the TFU, as the `h100` profile builds it; `FOLDSIM_MANIFEST` names another,
+and a configuration without one of its units stops at the lift, which names
+the unit) and needs no image. `h100` is an XLEN 64 profile, so this runs from a
+`--xlen=64` build tree:
+
+```bash
+./ci/blackbox.sh --driver=foldsim --target=cpu --profile=h100 --cores=1 --app=sgemm_tcu
+```
+
+It needs only the Foldsim installation: `foldsim_cpu.py`, `shell/cpu`, and
+the `circt-opt`, `arcilator`, `opt` and `llc` of the CIRCT Foldsim is built on
+(`libexec/foldsim_cpu`; `FOLDSIM_CPU_CIRCT_BIN` names others). It writes no
+waveform (`--vcd` and `--saif` are refused). It simulates the synthesizable
+RTL without vendor cores (`SYNTHESIS`, no `VIVADO`): the portable
+floating-point cores, so the toml's `FPU_TYPE=DSP`, `TCU_USE_DSP=1` and their
+latencies, not rtlsim's DPI cores. To compare with rtlsim, give rtlsim the same
+configuration, and the AXI id width the flow derives (4 + log2 of the memory
+banks: 9 for `h100`), with `AXI_BUS=1 AXI_MEM_MODEL=bank`:
+`CONFIGS="-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FPU_USE_DSP=1 -DVX_CFG_TCU_USE_DSP=1 -DVX_CFG_RTU_USE_DSP=1 -DPLATFORM_MEMORY_ID_WIDTH=9"`.
+Retired instructions match; cycles do not yet, and they move with
+`FOLDSIM_CPU_MMIO_CYCLES`, the target cycles each register access runs (16),
+which the in-process target's cycles do not: the cause is open. `FOLDSIM_CPU_STATS=1`
+prints the simulator's speed at exit.
 
 The flow needs CIRCT (`circt-verilog`, `circt-opt`, `firtool`) and Foldsim
 (the `foldsim` driver and `foldsim-opt`) from the toolchain
@@ -277,7 +304,7 @@ machine from it: SimX, rtlsim, the FPGA and ASIC flows, and the kernels.
 | `rtx5080` | GeForce RTX 5080 (Blackwell): 84 cores x 48 warps, 100 KB shared memory, 64 MB L2, GDDR7 bandwidth on the GDDR6 model; FP16/TF32/FP8/FP4/MX/INT8 tensor cores with sparsity, TMA as DXA, RT cores as RTU |
 | `titanv` | TITAN V (Volta), on `v100`: 4.5 MB L2, HBM2 at 653 GB/s |
 | `qv100` | Quadro GV100 (Volta), on `v100`: HBM2 at 870 GB/s, 1132 MHz |
-| `rtx2060` | GeForce RTX 2060 (Turing TU106): 30 cores x 32 warps, 64 KB shared memory, 96 KB L1, 3 MB L2, GDDR6 at 336 GB/s; FP16/INT8/INT4 tensor cores |
+| `rtx2060` | GeForce RTX 2060 (Turing TU106): 30 cores x 32 warps, 64 KB shared memory, 96 KB L1, 3 MB L2, GDDR6 at 336 GB/s; FP16/INT8/INT4 tensor cores, RT cores as RTU |
 | `rtx2060s` | GeForce RTX 2060 SUPER (Turing), on `rtx2060`: 34 cores, 4 MB L2, GDDR6 at 448 GB/s |
 | `t4` | Tesla T4 (Turing TU104), on `rtx2060`: 40 cores, 4 MB L2, GDDR6 at 320 GB/s |
 | `h200` | H200 SXM5 (Hopper), on `h100`: HBM3e at 4.8 TB/s |

@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 440" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+<rect x="0" y="0" width="1240" height="440" fill="#ffffff"/>
+<text x="24" y="34" class="tb" font-size="20">The .vxbin image — file layout and device layout after loading</text>
+<text x="24" y="70" class="tt">file (little-endian); the loader reads the trailers from the end backwards</text>
+<rect x="24" y="82" width="200" height="92" class="box"/>
+<text x="32" y="104" class="t" font-weight="bold">header</text>
+<text x="32" y="126" class="ts">VXBIN\0, version u16,</text>
+<text x="32" y="143" class="ts">min_vma u64, max_vma u64</text>
+<text x="32" y="160" class="ts">24 bytes</text>
+<rect x="224" y="82" width="290" height="92" class="sw"/>
+<text x="232" y="104" class="t" font-weight="bold">image bytes</text>
+<text x="232" y="126" class="ts">initialized code and data,</text>
+<text x="232" y="143" class="ts">loaded at min_vma; address</text>
+<text x="232" y="160" class="ts">words are the relocations</text>
+<rect x="514" y="82" width="360" height="92" class="unit"/>
+<text x="522" y="104" class="t" font-weight="bold">VXLAYOUT (optional)</text>
+<text x="522" y="126" class="ts">N × u32 offsets of address words</text>
+<text x="522" y="143" class="ts">N, tls_size, align, flags (u32 each)</text>
+<text x="522" y="160" class="ts">magic "VXLAYOUT"</text>
+<rect x="874" y="82" width="342" height="92" class="core"/>
+<text x="882" y="104" class="t" font-weight="bold">VXSYMTAB (optional)</text>
+<text x="882" y="126" class="ts">names; N × {name_off u32, name_len u16,</text>
+<text x="882" y="143" class="ts">pad u16, pc u64}; N u32</text>
+<text x="882" y="160" class="ts">magic "VXSYMTAB"</text>
+<path d="M370,174 C370,220 370,236 370,262" class="flowb"/>
+<text x="380" y="222" class="lbl">rebased copy: each address word + (base − min_vma)</text>
+<text x="24" y="256" class="tt">device memory: one allocation, aligned to align</text>
+<rect x="224" y="266" width="290" height="76" class="sw"/>
+<text x="232" y="288" class="t" font-weight="bold">image</text>
+<text x="232" y="310" class="ts">at base (= min_vma when that</text>
+<text x="232" y="327" class="ts">range is free)</text>
+<rect x="514" y="266" width="240" height="76" class="mem"/>
+<text x="522" y="288" class="t" font-weight="bold">bss</text>
+<text x="522" y="310" class="ts">zeroed, up to max_vma (= _end)</text>
+<rect x="754" y="266" width="462" height="76" class="mem"/>
+<text x="762" y="288" class="t" font-weight="bold">TLS blocks</text>
+<text x="762" y="310" class="ts">one per hart: cores × warps × threads × tls_size</text>
+<text x="762" y="327" class="ts">tp = _end + mhartid × tls_size</text>
+<text x="224" y="362" class="lbl">↑ base: every warp starts here (STARTUP_ADDR); the prologue __vx_cta_entry is linked first</text>
+<text x="24" y="398" class="ts">The runtime keeps VXSYMTAB on the host: vx_module_get_kernel returns pc + (base − min_vma) for the KERNEL_ENTRY DCRs.</text>
+<text x="24" y="418" class="ts">An image without VXLAYOUT, or with flags bit 0 clear, loads only at min_vma; flags bit 1 marks 8-byte address words.</text>
+</svg>

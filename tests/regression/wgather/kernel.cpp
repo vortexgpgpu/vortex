@@ -65,4 +65,53 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     lane_out[1] = (uint32_t)t1;
     lane_out[2] = (uint32_t)t2;
     lane_out[3] = (uint32_t)t3;
+
+    // ---- Masked lanes ----
+    // Only the upper half of each SIMD slice is active (on a 16-lane ALU at 32
+    // threads the first packet is all masked). The operands are written under
+    // that mask, so the masked lanes hold poison; WGATHER must still write
+    // every non-source lane from the active lanes' operands. Source lanes keep
+    // the per-lane sentinel written under the full mask. Lanes 0 and 3 are the
+    // sources of the two gathers.
+    auto pm_ptr = reinterpret_cast<uint32_t *>(arg->pm_addr) + (wid * threads_per_warp + tid) * 3;
+    size_t full_mask  = vx_active_threads();
+    size_t upper_mask = 0;
+    for (uint32_t base = 0; base < threads_per_warp; base += VX_CFG_SIMD_WIDTH) {
+        uint32_t end = (base + VX_CFG_SIMD_WIDTH < threads_per_warp) ? (base + VX_CFG_SIMD_WIDTH) : threads_per_warp;
+        for (uint32_t l = base + (end - base) / 2; l < end; ++l)
+            upper_mask |= size_t(1) << l;
+    }
+    size_t sentinel   = 0xdead0000u + tid;
+    size_t u1 = 0x5000u + wid * 16 + 1, u2 = u1 + 1, u3 = u1 + 2;
+    size_t r0, r3;
+    __asm__ volatile (
+        "li   t0, 0xbad1\n\t"
+        "li   t1, 0xbad2\n\t"
+        "li   t2, 0xbad3\n\t"
+        "mv   x31, %[sent]\n\t"
+        "mv   x30, %[sent]\n\t"
+        ".insn r %[c0], 0, 0, x0, %[upper], x0\n\t"
+        "mv   t0, %[u1]\n\t"
+        "mv   t1, %[u2]\n\t"
+        "mv   t2, %[u3]\n\t"
+        ".insn r4 %[c1], 0, 0, x31, t0, t1, t2\n\t"
+        ".insn r4 %[c1], 0, 3, x30, t0, t1, t2\n\t"
+        ".insn r %[c0], 0, 0, x0, %[full], x0\n\t"
+        "mv   %[r0], x31\n\t"
+        "mv   %[r3], x30\n\t"
+        : [r0] "=r"(r0), [r3] "=r"(r3)
+        : [c0] "i"(RISCV_CUSTOM0), [c1] "i"(RISCV_CUSTOM1),
+          [sent] "r"(sentinel), [upper] "r"(upper_mask), [full] "r"(full_mask),
+          [u1] "r"(u1), [u2] "r"(u2), [u3] "r"(u3)
+        : "t0", "t1", "t2", "x30", "x31", "memory");
+    pm_ptr[0] = (uint32_t)r0;
+    pm_ptr[1] = (uint32_t)r3;
+    // Whether this lane's ALU packet held an active lane: the lanes of an
+    // all-masked packet are unspecified.
+    const uint32_t alu_lanes = (VX_CFG_NUM_ALU_LANES < threads_per_warp) ? VX_CFG_NUM_ALU_LANES : threads_per_warp;
+    const uint32_t pkt_base = (tid / alu_lanes) * alu_lanes;
+    uint64_t pkt_mask = 0;
+    for (uint32_t l = pkt_base; l < pkt_base + alu_lanes; ++l)
+      pkt_mask |= uint64_t(1) << l;
+    pm_ptr[2] = ((uint64_t(upper_mask) & pkt_mask) != 0);
 }

@@ -52,6 +52,9 @@ public:
 
   const PerfStats& perf_stats() const;
 
+  // No request waits to be coalesced or sent on.
+  bool drained() const { return ReqIn.empty() && !out_round_.valid; }
+
 protected:
   void on_reset();
   void on_tick();

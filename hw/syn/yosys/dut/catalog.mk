@@ -12,7 +12,7 @@
 # Optional: <dut>_CLOCKS, the DUT's clock ports besides clk as <port>=<MHz>,
 # each constrained asynchronous to clk (project.sdc), as in the Xilinx catalog.
 
-DUTS := cache core lmem tcu gfx gfxvm tex raster om rtu dxa tfu vm tensor top vortex display
+DUTS := cache core cp_dma lmem tcu gfx gfxvm tex raster om rtu geom dxa tfu vm tensor top vortex display
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -24,6 +24,10 @@ cache_CFG := -DVX_CFG_EXT_A_ENABLE
 core_TOP := VX_core_top
 core_INC := -I$(UNITTEST_DIR)/core
 core_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
+
+cp_dma_TOP := VX_cp_dma_top
+cp_dma_INC := -I$(VORTEX_HOME)/hw/rtl/cp -I$(UNITTEST_DIR)/cp_dma
+cp_dma_CFG :=
 
 # Warp-wide local memory at the configured core shape; its gate builds set the
 # shape, as the Xilinx lmem DUT's do.
@@ -43,8 +47,12 @@ tcu_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TCU_ENABLE
 
 gfx_TOP := VX_gfx_top
 gfx_INC := -I$(UNITTEST_DIR)/gfx
+# Every graphics feature: TEX with the format extension (BC6H/BC7 decoders),
+# RTU, RASTER with early-Z and the geometry front end, OM with sRGB, DXA.
 gfx_CFG := -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_RASTER_ENABLE \
            -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE \
+           -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE \
+           -DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_GEOM_ENABLE \
            -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2 \
            -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 \
            -DVX_CFG_L2_ENABLE -DVX_CFG_L2_SIZE=262144
@@ -56,11 +64,12 @@ gfxvm_CFG := $(gfx_CFG) -DVX_CFG_VM_ENABLE
 
 tex_TOP := VX_tex_core_top
 tex_INC := -I$(UNITTEST_DIR)/tex_core
-tex_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TEX_ENABLE
+tex_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
 raster_TOP := VX_raster_core_top
 raster_INC := -I$(UNITTEST_DIR)/raster_core
-raster_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_RASTER_ENABLE
+raster_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE \
+              -DVX_CFG_RASTER_EARLYZ_ENABLE
 
 display_TOP := VX_display_top
 display_INC := -I$(UNITTEST_DIR)/display -I$(VORTEX_HOME)/hw/rtl/display -I$(VORTEX_HOME)/hw/rtl/mem
@@ -70,7 +79,13 @@ display_CLOCKS := vid_clk=148.5
 
 om_TOP := VX_om_core_top
 om_INC := -I$(UNITTEST_DIR)/om_core
-om_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_OM_ENABLE
+om_CFG := -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
+
+# The geometry front end (VX_raster_geom, the a64s point) alone; RASTER's
+# package and defines, the unit needs no GEOM define of its own.
+geom_TOP := VX_raster_geom
+geom_INC :=
+geom_CFG := -DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_EXT_RASTER_ENABLE
 
 rtu_TOP := VX_rtu_core_top
 rtu_INC := -I$(UNITTEST_DIR)/rtu_core

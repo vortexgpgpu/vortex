@@ -21,23 +21,38 @@
 
 using namespace vortex;
 
-// Cycles from an SFU barrier op to its effect in the barrier store: the store
-// is read a cycle before an arrival applies, and with several SFU blocks the
-// request is also registered out of its block. A transaction-barrier
-// completion crosses the completion queue and a register before it applies; a
-// global-barrier release applies as it arrives. A release then reaches the
-// warp scheduler registered.
-static constexpr uint32_t kOpApplyLag    = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 2 : 1;
+// Cycles from a barrier op's arrival on req_in to its effect in the barrier
+// store: req_in registers the op a cycle after it read the store, and with
+// several SFU blocks the request is also registered out of its block. A
+// transaction-barrier completion crosses the completion queue and a register
+// before it applies; a global-barrier release applies as it arrives. A release
+// then reaches the warp scheduler registered.
+static constexpr uint32_t kOpApplyLag    = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
 static constexpr uint32_t kEventApplyLag = 2;
+
+// With one core no other core takes part in a global barrier: the core
+// completes it itself, as it does a local barrier, and the device unit is unused.
+static constexpr bool kSingleCore = (VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS) == 1;
 
 BarrierUnit::BarrierUnit(const SimContext& ctx, const char* name, Core* core, Scheduler* scheduler)
   : SimObject<BarrierUnit>(ctx, name)
+  , req_in(this, 2)
   , unlock_out(this)
+  , gbar_arrive_out(this)
+  , gbar_resume_in(this)
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  , dxa_release_in(this)
+#endif
   , gbar_send_next_(0)
   , core_(core)
   , scheduler_(scheduler)
   , barriers_(VX_CFG_NUM_WARPS * VX_CFG_NUM_BARRIERS)
-{}
+{
+  gbar_resume_in.bind(this, &BarrierUnit::on_gbar_resume);
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  dxa_release_in.bind(this, &BarrierUnit::on_dxa_release);
+#endif
+}
 
 BarrierUnit::~BarrierUnit() {}
 
@@ -48,11 +63,40 @@ void BarrierUnit::gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag) {
   uint64_t now = SimPlatform::instance().cycles();
   uint64_t due = std::max(now + lag + 1, gbar_send_next_);
   gbar_send_next_ = due + 1;
-  core_->gbar_arrive_out.send({bar_id, count, core_->id()}, due - now);
+  gbar_arrive_out.send({bar_id, count, core_->id()}, due - now);
 }
 
 void BarrierUnit::release(uint32_t wid, uint32_t lag) {
   unlock_out.send(wid, lag + 1);
+}
+
+// This core's warps and events are done with a global barrier.
+void BarrierUnit::gbar_complete(uint32_t bar_id, uint32_t count, uint32_t lag) {
+  if (!kSingleCore) {
+    this->gbar_send(bar_id, count, lag);
+    return;
+  }
+  auto& barrier = barriers_.at(bar_id & 0x7fffffff);
+  for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
+    if (barrier.wait_mask.test(i)) {
+      DP(3, "*** Resume core #" << core_->id() << ", warp #" << i << " at barrier #" << bar_id);
+      this->release(i, lag);
+    }
+  }
+  barrier.wait_mask.reset();
+  barrier.phase ^= 1u;
+}
+
+void BarrierUnit::on_tick() {
+  while (!req_in.empty()) {
+    auto& req = req_in.peek();
+    switch (req.op) {
+    case BarReq::ARRIVE: this->arrive(req.bar_id, req.arg, req.wid, req.is_sync); break;
+    case BarReq::WAIT:   this->wait(req.bar_id, req.arg, req.wid); break;
+    case BarReq::ATTACH: this->event_attach(req.bar_id, req.arg); break;
+    }
+    req_in.pop();
+  }
 }
 
 void BarrierUnit::on_reset() {
@@ -86,9 +130,11 @@ void BarrierUnit::arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_
       barrier.wait_mask.set(wid);
     }
     if (barrier.arrival_mask.count() == active_warps.count() && barrier.events == 0) {
-      // wait_mask is preserved across the async hop (holds warps resumed by
-      // global_resume) and cleared there. arrival_mask is local-only and reset here.
-      this->gbar_send(bar_id, count, kOpApplyLag);
+      // On several cores wait_mask is preserved across the async hop (holds
+      // warps resumed by global_resume) and cleared there; on one core
+      // gbar_complete releases and clears it. arrival_mask is local-only and
+      // reset here.
+      this->gbar_complete(bar_id, count, kOpApplyLag);
       barrier.arrival_mask.reset();
       barrier.count  = 0;
       barrier.events = 0;
@@ -99,17 +145,22 @@ void BarrierUnit::arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_
     }
     // local barrier handling
     auto barrier_count_p1 = barrier.count + 1;
-    if (barrier_count_p1 == count && barrier.events == 0) {
-      // resume waiting warps
-      for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
-        if (barrier.wait_mask.test(i)) {
-          DP(3, "*** Resume core #" << core_->id() << ", warp #" << i << " at barrier #" << bar_id);
-          this->release(i, kOpApplyLag);
+    if (barrier_count_p1 == count) {
+      if (barrier.events == 0) {
+        // resume waiting warps
+        for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
+          if (barrier.wait_mask.test(i)) {
+            DP(3, "*** Resume core #" << core_->id() << ", warp #" << i << " at barrier #" << bar_id);
+            this->release(i, kOpApplyLag);
+          }
         }
+        // reset barrier and advance phase
+        barrier.wait_mask.reset();
+        barrier.phase ^= 1u;
+        barrier.arrived = false;
+      } else {
+        barrier.arrived = true;
       }
-      // reset barrier and advance phase
-      barrier.wait_mask.reset();
-      barrier.phase ^= 1u;
     }
     // update count and wrap around
     if (count == 0) {
@@ -137,7 +188,8 @@ void BarrierUnit::wait(uint32_t bar_id, uint32_t phase, uint32_t wid) {
   }
 }
 
-void BarrierUnit::global_resume(uint32_t bar_id) {
+void BarrierUnit::on_gbar_resume(const GbarResume& msg) {
+  auto bar_id = msg.bar_id;
   auto bar_index = bar_id & 0x7fffffff;
   auto& barrier = barriers_.at(bar_index);
   // Only resume warps that actually suspended on this barrier (sync_bar or
@@ -159,6 +211,13 @@ void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
   barrier.events += count;
 }
 
+#ifdef VX_CFG_EXT_DXA_ENABLE
+// The raw id carries the CTA in its low byte and the barrier above it.
+void BarrierUnit::on_dxa_release(const uint32_t& raw_bar_id) {
+  this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
+}
+#endif
+
 void BarrierUnit::event_release(uint32_t bar_id) {
   bool is_global = (bar_id >> 31);
   auto bar_index = bar_id & 0x7fffffff;
@@ -170,13 +229,13 @@ void BarrierUnit::event_release(uint32_t bar_id) {
     if (is_global) {
       if (barrier.arrival_mask.count() == active_warps.count()) {
         uint32_t num_cores = barrier.count;
-        this->gbar_send(bar_id, num_cores, kEventApplyLag);
+        this->gbar_complete(bar_id, num_cores, kEventApplyLag);
         barrier.arrival_mask.reset();
         barrier.count  = 0;
         barrier.events = 0;
       }
     } else {
-      if (barrier.count == 0) {
+      if (barrier.arrived) {
         // resume waiting warps
         for (uint32_t i = 0; i < VX_CFG_NUM_WARPS; ++i) {
           if (barrier.wait_mask.test(i)) {
@@ -187,6 +246,7 @@ void BarrierUnit::event_release(uint32_t bar_id) {
         // reset barrier and advance phase
         barrier.wait_mask.reset();
         barrier.phase ^= 1u;
+        barrier.arrived = false;
       }
     }
   }

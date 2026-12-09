@@ -4,25 +4,22 @@ A bug is a symptom. The *fix* is whatever change makes the underlying cause go a
 
 ## 1. Root cause before patch
 
+**B-1 · MUST.** Fix the root cause. A patch is allowed only as §3 describes: labelled `PATCH:`/`WORKAROUND:` in the commit message, with a tracked follow-up.
+
 - **Diagnose first.** Before changing any code, understand *why* the bug happens. "The test passes now" is not a diagnosis.
 - **Reproduce reliably.** A bug you can't reproduce is a bug you can't verify a fix for. Get to a deterministic repro before touching the code — even if that means crafting a smaller test, lowering simulator parallelism, or adding instrumentation first.
 - **Fix the cause, not the symptom.** If a NaN propagates through a pipeline, the fix is in whatever produced the NaN — not in a downstream clamp. If a stall hangs the issue stage, the fix is in the unit that's not asserting `ready` — not in a watchdog that masks the hang.
 
-## 2. What "papering over" looks like — and why we don't
+## 2. What "papering over" looks like
 
-These are the disguises a not-really-a-fix tends to wear. Each one is forbidden unless explicitly labeled as a temporary patch (see §3).
-
-| Anti-pattern | Why it's bad |
-|---|---|
-| Suppressing or `-Wno-`'ing a warning | Warnings exist because the compiler/tool found something real. Silencing them hides future regressions in the same area. |
-| Adding a fallback path that "handles the case" | Fallbacks accumulate. Each one becomes a permanent maintenance burden and a place where future bugs can hide. |
-| Catching and ignoring an exception or assertion | Now the failure is silent. The next time the underlying condition occurs, no one will notice. |
-| Hard-coding a value to "make the test pass" | The test passing was a goal, not a result. The code now lies about what it computes. |
-| Bumping a timeout / retry count | If timing is *the* bug, this is a fix. If timing is *a symptom*, this just makes the bug intermittent. |
-| Skipping the failing test | Acceptable only as a labeled patch (§3) with a tracked re-enable. Otherwise, the test bitrots into "always skipped." |
-| Pinning to an older dependency version | Same as above — labeled patch, tracked unpinning, or it becomes permanent debt. |
-| Adding `try ... catch (...) {}` around the problem area | The exception is now invisible. Future failures will not page anyone. |
-| Reverting a clean commit because it "broke" something | Sometimes warranted, but only after understanding *why* it broke. Otherwise the same change has to be re-done later. |
+Each of these is forbidden unless it is a labelled patch (§3):
+- silencing a warning (`-Wno-…`, a pragma);
+- a fallback path, or legacy compatibility code no named consumer requires;
+- catching and ignoring an exception or assertion;
+- hard-coding a value so a test passes;
+- raising a timeout or retry count, unless timing itself is the bug;
+- skipping a failing test, or pinning an older dependency;
+- reverting a clean commit before understanding why it broke something.
 
 ## 3. When a patch is genuinely unavoidable
 
@@ -45,28 +42,25 @@ When a workaround is in code and needs an inline note, use this shape:
 
 ```cpp
 // WORKAROUND: <one-line description of what's being worked around>
-// Proper fix: <pointer to the issue / proposal / location of the real fix>
+// Proper fix: <what the real fix changes, in code terms>
 ```
 
-Keep it terse. The deep explanation lives in the linked issue, not in the comment.
+Keep it terse. The pointer to the tracked issue goes in the commit message, not the comment ([X-CMT-1](guidelines/shared/comments_naming.md)).
 
 ## 4. After the fix
 
-- **Add a regression test** that fails before the fix and passes after. If the bug was in RTL, add an rtlsim or xrt path that exercises it. If it was in the runtime, add a unit or smoke test.
-- **Don't leave debug scaffolding behind.** Remove the prints, the extra logging, the temporary asserts — unless they're genuinely useful as long-term diagnostics, in which case gate them behind `--debug=` levels.
-- **Audit nearby code.** A bug rarely lives alone. If you found a missing `ready` assertion in one unit, check siblings. If a kernel had a bad bounds check, check kernels that use the same template.
+**B-2 · SHOULD.** Every fix adds the case that failed before it and passes after: an rtlsim or xrt path for an RTL bug, a unit or smoke test for a runtime bug. Remove debug scaffolding (keep long-term diagnostics behind `--debug=`), and check sibling units and kernels for the same bug.
 
 ## 5. Anti-patterns specific to Vortex
 
-A few footguns we've hit more than once:
-
-- **"Fixing" a SimX-vs-RTL divergence by editing SimX.** SimX is the *reference*. If RTL diverges, the bug is almost always in RTL. Verify which side is wrong before touching the model.
-- **Adding a `wait` or pipeline bubble to make a hang go away.** Stalls are flow-control bugs; they need the missing `ready`/`valid` handshake fixed, not a delay slot.
-- **Disabling cache or memory features to dodge a hazard.** If a bug only repros with L2 enabled, the bug is in L2 — not a reason to ship with L2 off.
-- **Changing default `CONFIGS` to mask a regression.** Defaults are a contract. If the regression test fails at the documented defaults, that's the regression — don't move the defaults.
-- **Patching `ccache` symptoms.** `fmt::v8` link errors and similar stale-object symptoms are not bugs in the code — retry with `CCACHE_DISABLE=1` before changing anything.
+- **Fixing a SimX-vs-RTL divergence on whichever side is easier.** Neither side is right by default. Find the wrong side first with the SimX-as-oracle method: make SimX mirror the new RTL and pass, dump the same trace (cycle, unit events, SRAM addresses and data) from both sides, and diff; the first divergence is the bug ([debugging.md](debugging.md#simx-as-oracle-for-rtl-debug)).
+- **Adding a `wait` or pipeline bubble to make a hang go away.** Stalls are flow-control bugs; fix the missing `ready`/`valid` handshake.
+- **Disabling cache or memory features to dodge a hazard.** A bug that repros only with L2 on is an L2 bug.
+- **Changing default `CONFIGS` to mask a regression.** Defaults are a contract.
 
 ## 6. Performance and area regressions
+
+**B-3 · MUST.** A perf, area or timing regression is fixed in the commit that caused it, or proven inherent there, following the steps below.
 
 A gated metric that got worse is a bug report against the commit that moved it. The metrics are cycles and instruction counts (`perf_gate`), area (LUT, FF, BRAM, DSP), timing (Fmax, WNS, Beacon register depth), and power where a gate measures it. Find that commit first; the loss is recovered inside that commit's own change, or it is justified on that commit's terms. Improving another part of the system until the number returns is not a fix: it hides the regression, usually adds new ones, and leaves a baseline that mixes the regression with unrelated gains, so the next bisect cannot separate them.
 
@@ -90,12 +84,14 @@ A gated metric that got worse is a bug report against the commit that moved it. 
    - **Measurement correction.** Show the silicon already had the cost: the commit's diff leaves the synthesized logic unchanged, and the model now matches the hardware cycle for cycle on a bench.
    - **Evidence by experiment.** Attribute by building or simulating with only the suspect change present or absent, never by reading code alone.
 6. **A fix touches only the culprit:** its code, its parameter or default, or a revert of it.
+
+   **Whole-design timing.** When every unit meets timing in its own synthesis run and the top misses with routing as the dominant delay, the culprit is the set of nets that drive the congestion, not one commit, and steps 3 and 6 apply to those nets:
+   - Run the stability check of step 2 first: a top that passes on another placement seed is bistable, and nothing is attributed to it.
+   - List the top failing nets by fanout, with the module that owns each net's driver.
+   - The change under test fixes the nets its own modules drive (register duplication, fanout splitting, restructuring that leaves the floorplan alone), with no added latency; the V-ISO rules apply unchanged.
+   - It does not edit a net owned by code outside the change (the base or another PR). If its own nets are fixed and the top still misses, the residual goes to the maintainer with the area or utilization the change adds, the residual WNS and the fix the owning code needs. The maintainer decides which change carries that fix and in what order they land.
+   - The top meets its timing target before the change merges. Assigning the fix to other code is not a waiver of the target.
+
 7. **Stop rule.** If a fix fails parity or worsens other cases or metrics, and making it pass needs a change in another subsystem, stop and reclassify that culprit. Do not follow the fix into the rest of the design.
 8. **Problems found on the way are separate changes.** A defect that already exists on the base (for example an arbiter that starves a unit) gets its own proposal, commit and measurement against the refreshed baseline. It is never folded into the regression fix or the re-record.
 9. **Keep the window small.** Re-record baselines when a feature lands, and treat a gate that is masked or stale as a CI bug. Attribution over hundreds of commits is the failure this rule exists to prevent.
-
-## 7. Related rules
-
-- AGENTS.md §3 — short-form bug-fix rules
-- AGENTS.md §6 — comment rules (no `// fix for #123`-style breadcrumbs in code)
-- [CONTRIBUTING.md](../CONTRIBUTING.md) — public PR flow, including how reviewers gate on regression coverage

@@ -22,14 +22,15 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
     parameter WA    = 28,
     parameter EXP_W = 10,
     parameter USE_DSP = 0,  // map mantissa multipliers onto DSP48 slices
-    parameter PROD_REG = 0  // product/flag register stages (multiply-stage seam)
+    parameter PROD_REG = 0, // product/flag register stages (multiply-stage seam)
+    parameter SF    = 1     // scale slots; lanes [s*TCK/SF, (s+1)*TCK/SF) share sf_a/sf_b
 ) (
     input wire                      clk,
     input wire                      enable,
     input wire                      valid_in,
     input wire [31:0]               req_id,
 
-    input wire [TCU_MAX_INPUTS-1:0] vld_mask,
+    input wire [N * TCU_MAX_ELT_RATIO-1:0] vld_mask,
     input wire [3:0]                fmt_f,
 
     input wire [N-1:0][31:0]        a_row,
@@ -50,6 +51,7 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
 );
     `UNUSED_SPARAM (INSTANCE_ID)
     `UNUSED_SPARAM (W)
+    `UNUSED_PARAM (SF)
     `UNUSED_VAR ({clk, enable, req_id, valid_in, fmt_f})
 
 `ifdef VX_CFG_TCU_MX_ENABLE
@@ -68,6 +70,44 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
         .data_out (fmt_f_r)
     );
 
+    function automatic [3:0] e2m1_mag_x2(input logic [3:0] raw);
+        case (raw)
+            4'h1,
+            4'h9:   return 4'd1;
+            4'h2,
+            4'ha:   return 4'd2;
+            4'h3,
+            4'hb:   return 4'd3;
+            4'h4,
+            4'hc:   return 4'd4;
+            4'h5,
+            4'hd:   return 4'd6;
+            4'h6,
+            4'he:   return 4'd8;
+            4'h7,
+            4'hf:   return 4'd12;
+            default:return 4'd0;
+        endcase
+    endfunction
+
+`ifdef VX_CFG_TCU_NVFP4_ENABLE
+`define VX_TCU_TFR_MUL_F4_TERM_ROM
+`endif
+
+`ifdef VX_TCU_TFR_MUL_F4_TERM_ROM
+    // Signed e2m1 x e2m1 element product in units of 1/4, indexed by
+    // {sign, code_a, code_b}: a 7-input lookup per bit replaces the DSP
+    // multiply and the negate carry chain ahead of the group reduction.
+    function automatic [127:0][8:0] e2m1_term_rom();
+        logic [7:0] p;
+        for (int i = 0; i < 128; ++i) begin
+            p = 8'(e2m1_mag_x2({1'b0, 3'(i >> 3)}) * e2m1_mag_x2({1'b0, 3'(i)}));
+            e2m1_term_rom[i] = (i >= 64) ? (9'd0 - 9'(p)) : 9'(p);
+        end
+    endfunction
+    localparam [127:0][8:0] E2M1_TERM = e2m1_term_rom();
+`endif
+
 `ifdef VX_CFG_TCU_MXFP4_ENABLE
     wire [TCK-1:0][24:0]      result_sig_mxfp4;
     wire [TCK-1:0][EXP_W-1:0] result_exp_mxfp4;
@@ -79,187 +119,140 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
     localparam S_SUPER_MXFP4   = 22;
     localparam BIAS_BASE_MXFP4 = F32_BIAS_MXFP4 + 2*(S_FP32_MXFP4 - S_SUPER_MXFP4) - W + WA - 1 + 128;
 
-    localparam SIG_SHIFT_MXFP4 = 11;
-
-    localparam F4_EXP_BIAS_MXFP4   = 1;
     localparam EXP_TERM_W_MXFP4    = 6;
     localparam EXP_TERM_BIAS_MXFP4 = 1 << (EXP_TERM_W_MXFP4 - 1);
-    localparam EXP_COMP_MXFP4      = -(2 * F4_EXP_BIAS_MXFP4 + 10);
-    localparam [EXP_TERM_W_MXFP4-1:0] EXP_ADJ_MXFP4 = EXP_TERM_W_MXFP4'(EXP_TERM_BIAS_MXFP4 + EXP_COMP_MXFP4);
+    localparam EXP_COMP_MXFP4      = -(2 + 10);
+    localparam [EXP_TERM_W_MXFP4-1:0] EXP_ADJ_MXFP4 =
+        EXP_TERM_W_MXFP4'(EXP_TERM_BIAS_MXFP4 + EXP_COMP_MXFP4 + 4);
     localparam [EXP_W-1:0] EXP_BASE_BIASED_MXFP4 = EXP_W'(BIAS_BASE_MXFP4 + EXP_COMP_MXFP4);
+    localparam SIG_SHIFT_MXFP4 = 7;
 
     for (genvar i = 0; i < TCK; ++i) begin : g_lane_mxfp4
         localparam K_WORD = i / 2;
 
-        wire [3:0][23:0] term_mag_shifted;
-        wire [3:0][EXP_TERM_W_MXFP4-1:0] term_exp_biased;
-        wire [3:0] term_valid;
-        wire [3:0] term_on;
-        wire [3:0] term_sign;
-        wire [3:0][1:0] a_man, b_man;
-        wire [3:0][3:0] f4_man_prod;
-
-        for (genvar j = 0; j < 4; ++j) begin : g_term
-            localparam OFF = (i % 2) * 16 + j * 4;
-
-            wire lane_valid = vld_mask[i * 4 + j];
-            assign term_on[j] = lane_valid;
-            wire [3:0] raw_a = a_row[K_WORD][OFF +: 4];
-            wire [3:0] raw_b = b_col[K_WORD][OFF +: 4];
-
-            wire a_zero = ~|raw_a[2:0];
-            wire b_zero = ~|raw_b[2:0];
-            assign term_valid[j] = lane_valid && !a_zero && !b_zero;
-            assign term_sign[j]  = raw_a[3] ^ raw_b[3];
-
-            assign a_man[j] = ~|raw_a[2:1] ? 2'b01 : {1'b1, raw_a[0]};
-            assign b_man[j] = ~|raw_b[2:1] ? 2'b01 : {1'b1, raw_b[0]};
-
-            wire [1:0] a_exp, b_exp;
-            assign a_exp[0] = raw_a[2] & ~raw_a[1];
-            assign a_exp[1] = raw_a[2] & raw_a[1];
-            assign b_exp[0] = raw_b[2] & ~raw_b[1];
-            assign b_exp[1] = raw_b[2] & raw_b[1];
-
-            // the block scales are common to the lane's terms: they join its
-            // exponent, not this alignment field
-            wire [EXP_TERM_W_MXFP4-1:0] exp_biased_raw = EXP_ADJ_MXFP4
-                                                + EXP_TERM_W_MXFP4'(a_exp)
-                                                + EXP_TERM_W_MXFP4'(b_exp);
-
-            assign term_exp_biased[j] = term_valid[j] ? exp_biased_raw : '0;
-        end
-
-        // Pack the four 2x2 mantissa products into two DSP48s (two per DSP);
-        // PROD_REG lands the products in the DSP48 PREG.
-        VX_tcu_tfr_wmul #(
-            .N       (2),
-            .LANES   (2),
-            .USE_DSP (USE_DSP),
-            .OUT_REG (PROD_REG)
-        ) f4m01 (
-            .clk    (clk),
-            .enable (enable),
-            .a (a_man[1:0]),
-            .b (b_man[1:0]),
-            .p (f4_man_prod[1:0])
-        );
-        VX_tcu_tfr_wmul #(
-            .N       (2),
-            .LANES   (2),
-            .USE_DSP (USE_DSP),
-            .OUT_REG (PROD_REG)
-        ) f4m23 (
-            .clk    (clk),
-            .enable (enable),
-            .a (a_man[3:2]),
-            .b (b_man[3:2]),
-            .p (f4_man_prod[3:2])
-        );
-
-        wire [EXP_TERM_W_MXFP4-1:0] max_exp_01 = (term_exp_biased[0] >= term_exp_biased[1]) ? term_exp_biased[0] : term_exp_biased[1];
-        wire [EXP_TERM_W_MXFP4-1:0] max_exp_23 = (term_exp_biased[2] >= term_exp_biased[3]) ? term_exp_biased[2] : term_exp_biased[3];
-        wire [EXP_TERM_W_MXFP4-1:0] max_exp_biased = (max_exp_01 >= max_exp_23) ? max_exp_01 : max_exp_23;
-
-        // Term alignment controls depend only on exponents and signs:
-        // pre-seam compute, post-seam use.
-        wire [3:0] term_valid_r, term_sign_r;
-        wire [3:0][EXP_TERM_W_MXFP4-1:0] shift_amt_r;
-        wire [3:0][EXP_TERM_W_MXFP4-1:0] shift_amt_w;
+        wire [3:0][3:0] elem_mag_a, elem_mag_b;
+        wire [3:0][7:0] elem_mag_prod;
+        wire [3:0] elem_sign;
+        wire [3:0] elem_valid;
+        wire [3:0] elem_sign_r, elem_valid_r;
         VX_pipe_register #(
-            .DATAW (4 + 4 + 4 * EXP_TERM_W_MXFP4),
+            .DATAW (8),
             .DEPTH (PROD_REG)
         ) pipe_ctrl (
             .clk      (clk),
             .reset    (1'b0),
             .enable   (enable),
-            .data_in  ({term_valid,   term_sign,   shift_amt_w}),
-            .data_out ({term_valid_r, term_sign_r, shift_amt_r})
+            .data_in  ({elem_sign, elem_valid}),
+            .data_out ({elem_sign_r, elem_valid_r})
         );
+        wire [3:0][10:0] elem_signed;
 
-        wire [3:0][26:0] term_signed;
-        for (genvar j = 0; j < 4; ++j) begin : g_align
+        for (genvar j = 0; j < 4; ++j) begin : g_term
+            localparam OFF = (i % 2) * 16 + j * 4;
+
+            wire lane_valid = vld_mask[i * 4 + j];
+            wire [3:0] raw_a = a_row[K_WORD][OFF +: 4];
+            wire [3:0] raw_b = b_col[K_WORD][OFF +: 4];
+
+            assign elem_mag_a[j] = e2m1_mag_x2(raw_a);
+            assign elem_mag_b[j] = e2m1_mag_x2(raw_b);
+            assign elem_sign[j] = raw_a[3] ^ raw_b[3];
+            assign elem_valid[j] = lane_valid && (raw_a[2:0] != 3'd0)
+                                         && (raw_b[2:0] != 3'd0);
+
+            wire [10:0] elem_mag_ext = elem_valid_r[j] ? {3'b0, elem_mag_prod[j]} : 11'd0;
+            wire [10:0] elem_neg;
             VX_ks_adder #(
-                .N(EXP_TERM_W_MXFP4),
-                .BYPASS(`FORCE_BUILTIN_ADDER(EXP_TERM_W_MXFP4))
-            ) shift_ksa (
-                .dataa(max_exp_biased),
-                .datab(~term_exp_biased[j]),
+                .N(11),
+                .BYPASS(`FORCE_BUILTIN_ADDER(11))
+            ) elem_neg_ksa (
+                .dataa(~elem_mag_ext),
+                .datab(11'd0),
                 .cin(1'b1),
-                .sum(shift_amt_w[j]),
+                .sum(elem_neg),
                 `UNUSED_PIN(cout)
             );
-
-            assign term_mag_shifted[j] = term_valid_r[j] ? (24'(f4_man_prod[j]) << SIG_SHIFT_MXFP4) : 24'd0;
-            wire [23:0] aligned_mag = (shift_amt_r[j] >= EXP_TERM_W_MXFP4'(24)) ? 24'd0 : (term_mag_shifted[j] >> shift_amt_r[j][4:0]);
-            wire [26:0] aligned_ext = {3'b0, aligned_mag};
-
-            wire [26:0] neg_term;
-            VX_ks_adder #(
-                .N(27),
-                .BYPASS(`FORCE_BUILTIN_ADDER(27))
-            ) term_neg_ksa (
-                .dataa(~aligned_ext),
-                .datab(27'd0),
-                .cin(1'b1),
-                .sum(neg_term),
-                `UNUSED_PIN(cout)
-            );
-
-            assign term_signed[j] = term_sign_r[j] ? neg_term : aligned_ext;
+            assign elem_signed[j] = elem_sign_r[j] ? elem_neg : elem_mag_ext;
         end
 
-        wire [26:0] sum_vec, carry_vec;
+        VX_tcu_tfr_wmul #(
+            .N(4),
+            .LANES(2),
+            .OUT_REG(PROD_REG),
+            .USE_DSP(USE_DSP)
+        ) elem_m01 (
+            .clk    (clk),
+            .enable (enable),
+            .a(elem_mag_a[1:0]),
+            .b(elem_mag_b[1:0]),
+            .p(elem_mag_prod[1:0])
+        );
+        VX_tcu_tfr_wmul #(
+            .N(4),
+            .LANES(2),
+            .OUT_REG(PROD_REG),
+            .USE_DSP(USE_DSP)
+        ) elem_m23 (
+            .clk    (clk),
+            .enable (enable),
+            .a(elem_mag_a[3:2]),
+            .b(elem_mag_b[3:2]),
+            .p(elem_mag_prod[3:2])
+        );
+
+        wire [10:0] dot_sum_vec, dot_carry_vec;
         VX_csa_tree #(
             .N(4),
-            .W(27),
-            .S(27)
-        ) term_csa (
-            .operands (term_signed),
-            .sum      (sum_vec),
-            .carry    (carry_vec)
+            .W(11),
+            .S(11)
+        ) dot_csa (
+            .operands(elem_signed),
+            .sum(dot_sum_vec),
+            .carry(dot_carry_vec)
         );
 
-        wire [26:0] signed_sum;
+        wire [10:0] signed_dot;
         VX_ks_adder #(
-            .N(27),
-            .BYPASS(`FORCE_BUILTIN_ADDER(27))
-        ) sum_ksa (
-            .dataa(sum_vec),
-            .datab(carry_vec),
+            .N(11),
+            .BYPASS(`FORCE_BUILTIN_ADDER(11))
+        ) dot_ksa (
+            .dataa(dot_sum_vec),
+            .datab(dot_carry_vec),
             .cin(1'b0),
-            .sum(signed_sum),
+            .sum(signed_dot),
             `UNUSED_PIN(cout)
         );
 
-        wire sum_sign = signed_sum[26];
-        wire [25:0] neg_sum_raw;
+        wire dot_sign = signed_dot[10];
+        wire [9:0] neg_dot;
         VX_ks_adder #(
-            .N(26),
-            .BYPASS(`FORCE_BUILTIN_ADDER(26))
-        ) sum_neg_ksa (
-            .dataa(~signed_sum[25:0]),
-            .datab(26'd0),
+            .N(10),
+            .BYPASS(`FORCE_BUILTIN_ADDER(10))
+        ) dot_neg_ksa (
+            .dataa(~signed_dot[9:0]),
+            .datab(10'd0),
             .cin(1'b1),
-            .sum(neg_sum_raw),
+            .sum(neg_dot),
             `UNUSED_PIN(cout)
         );
 
-        wire [25:0] abs_sum = sum_sign ? neg_sum_raw : signed_sum[25:0];
-        wire is_zero_out = ~|abs_sum;
+        wire [9:0] abs_dot = dot_sign ? neg_dot : signed_dot[9:0];
+        wire is_zero_out = ~|abs_dot;
+        wire [23:0] result_mag = 24'(abs_dot) << SIG_SHIFT_MXFP4;
 
-        assign result_sig_mxfp4[i] = {sum_sign & ~is_zero_out, abs_sum[23:0]};
-        assign sig_zero_mxfp4[i]   = is_zero_out;
+        assign result_sig_mxfp4[i] = {dot_sign & ~is_zero_out, result_mag};
+        assign sig_zero_mxfp4[i] = is_zero_out;
 
         // The E8M0 scales (2^-254 .. 2^256 together) join the lane exponent.
-        // A lane with a term stays within [15, 529]; an empty one wraps, but
-        // its exponent is cleared with its zero significand.
-        assign result_exp_mxfp4[i] = EXP_W'(max_exp_biased) + EXP_BASE_BIASED_MXFP4
+        // A lane with a term stays in range; an empty one wraps, but its
+        // exponent is cleared with its zero significand.
+        assign result_exp_mxfp4[i] = EXP_W'(EXP_ADJ_MXFP4) + EXP_BASE_BIASED_MXFP4
                                    + EXP_W'(sf_a) + EXP_W'(sf_b) - EXP_W'(254);
 
         // The sign field is only consumed for infinity lanes downstream.
-        // An E8M0 scale of 0xFF is NaN, and so is every element it scales.
-        assign exceptions_mxfp4[i].is_nan = ((sf_a == 8'hFF) || (sf_b == 8'hFF)) && (|term_on);
+        // An E8M0 scale of 0xFF is NaN, and so is every element it scales,
+        // masked lanes included.
+        assign exceptions_mxfp4[i].is_nan = (sf_a == 8'hFF) || (sf_b == 8'hFF);
         assign exceptions_mxfp4[i].is_inf = 1'b0;
         assign exceptions_mxfp4[i].sign   = 1'b0;
     end
@@ -276,253 +269,155 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
     localparam S_SUPER   = 22;
     localparam BIAS_BASE = F32_BIAS + 2*(S_FP32 - S_SUPER) - W + WA - 1 + 128;
 
-    localparam SIG_SHIFT = 11;
-
-    localparam F4_EXP_BIAS     = 1;
     localparam SF_EXP_BIAS     = 7;
     localparam SF_MAN_BITS     = 3;
     localparam EXP_TERM_W      = 6;
     localparam EXP_TERM_BIAS   = 1 << (EXP_TERM_W - 1);
-    // fp4 = man * 2^(exp - 1), e4m3 scale = man * 2^(exp - 7 - 3).
-    localparam EXP_COMP_NVFP4  = -(2 * F4_EXP_BIAS + 2 * (SF_EXP_BIAS + SF_MAN_BITS));
-    localparam [5:0] EXP_ADJ_NVFP4 = 6'(EXP_TERM_BIAS + EXP_COMP_NVFP4);
+    localparam EXP_COMP_NVFP4  = -(2 + 2 * (SF_EXP_BIAS + SF_MAN_BITS));
+    localparam [EXP_TERM_W-1:0] EXP_ADJ_NVFP4 =
+        EXP_TERM_W'(EXP_TERM_BIAS + EXP_COMP_NVFP4 + 4);
     localparam [EXP_W-1:0] EXP_BASE_BIASED = EXP_W'(BIAS_BASE + EXP_COMP_NVFP4);
+    localparam SIG_SHIFT_NVFP4 = 7;
+
+    // Every lane of a scale slot (lanes [g*LPG, (g+1)*LPG), matching
+    // VX_tcu_tfr_shared_mul's SF_SLOT map) shares one block scale, so the
+    // slot's element products are reduced exactly in the integer domain and
+    // scaled once. The slot's sum is emitted on its first lane; the others
+    // report sig_zero so the downstream max-exponent search skips them.
+    `STATIC_ASSERT ((TCK % SF) == 0, ("VX_tcu_tfr_mul_f4: TCK must be a multiple of SF"))
+    localparam NV_LPG   = TCK / SF;
+    localparam NV_LPG_W = $clog2(NV_LPG);
+    localparam NV_DOT_W = 11 + NV_LPG_W;
+    localparam SIG_SHIFT_NVFP4_GRP = SIG_SHIFT_NVFP4 - NV_LPG_W;
+
+    // UE4M3 scale factors (unsigned: bit 7 is padding); 0x7F is NaN.
+    // An exponent field of 0 is subnormal: no hidden bit, exponent 1.
+    `UNUSED_VAR ({sf_a[7], sf_b[7]})
+    wire sf_norm_a = (sf_a[6:3] != 4'd0);
+    wire sf_norm_b = (sf_b[6:3] != 4'd0);
+    wire [3:0] sf_man_a = {sf_norm_a, sf_a[2:0]};
+    wire [3:0] sf_man_b = {sf_norm_b, sf_b[2:0]};
+    wire [3:0] sf_exp_a = sf_norm_a ? sf_a[6:3] : 4'd1;
+    wire [3:0] sf_exp_b = sf_norm_b ? sf_b[6:3] : 4'd1;
+    wire sf_nan = (sf_a[6:0] == 7'h7F) || (sf_b[6:0] == 7'h7F);
+
+    wire [7:0] sf_man_prod;
+    VX_tcu_tfr_wmul #(
+        .N(4),
+        .OUT_REG(PROD_REG),
+        .USE_DSP(USE_DSP)
+    ) sf_wtmul (
+        .clk    (clk),
+        .enable (enable),
+        .a(sf_man_a),
+        .b(sf_man_b),
+        .p(sf_man_prod)
+    );
+
+    wire [EXP_TERM_W-1:0] nv_exp_biased =
+        EXP_ADJ_NVFP4 + EXP_TERM_W'(sf_exp_a) + EXP_TERM_W'(sf_exp_b);
+    wire [EXP_W-1:0] nv_result_exp =
+        EXP_W'(nv_exp_biased) + EXP_W'(EXP_BASE_BIASED) + EXP_W'(NV_LPG_W);
+
+    wire [TCK-1:0][3:0][NV_DOT_W-1:0] nv_elem_signed;
 
     for (genvar i = 0; i < TCK; ++i) begin : g_lane_nvfp4
         localparam K_WORD = i / 2;
-
-        // UE4M3 scale factors (unsigned: bit 7 is padding); 0x7F is NaN.
-        `UNUSED_VAR ({sf_a[7], sf_b[7]})
-        wire [3:0] sf_man_a = {1'b1, sf_a[2:0]};
-        wire [3:0] sf_man_b = {1'b1, sf_b[2:0]};
-        wire [3:0] sf_exp_a = sf_a[6:3];
-        wire [3:0] sf_exp_b = sf_b[6:3];
-        wire sf_nan = (sf_a[6:0] == 7'h7F) || (sf_b[6:0] == 7'h7F);
-
-        wire [7:0] sf_man_prod;
-        VX_tcu_tfr_wmul #(
-            .N(4),
-            .USE_DSP(USE_DSP)
-        ) sf_wtmul (
-            .clk    (clk),
-            .enable (enable),
-            .a(sf_man_a),
-            .b(sf_man_b),
-            .p(sf_man_prod)
-        );
-
-        wire [3:0][23:0] term_mag_shifted;
-        wire [3:0][5:0]  term_exp_biased;
-        wire [3:0]       term_valid;
-        wire [3:0]       term_on;
-        wire [3:0]       term_sign;
-        wire [3:0][1:0]  a_man, b_man;
-        wire [3:0][3:0]  f4_man_prod;
-        wire [3:0][11:0] term_man_prod;
-
         for (genvar j = 0; j < 4; ++j) begin : g_term
             localparam OFF = (i % 2) * 16 + j * 4;
-
-            wire lane_valid = vld_mask[i * 4 + j];
-            assign term_on[j] = lane_valid;
             wire [3:0] raw_a = a_row[K_WORD][OFF +: 4];
             wire [3:0] raw_b = b_col[K_WORD][OFF +: 4];
+            wire [8:0] term = vld_mask[i * 4 + j] ? E2M1_TERM[{raw_a[3] ^ raw_b[3], raw_a[2:0], raw_b[2:0]}] : 9'd0;
+            assign nv_elem_signed[i][j] = {{(NV_DOT_W-9){term[8]}}, term};
+        end
+    end
 
-            wire a_zero = ~|raw_a[2:0];
-            wire b_zero = ~|raw_b[2:0];
-            assign term_valid[j] = lane_valid && !a_zero && !b_zero;
-            assign term_sign[j]  = raw_a[3] ^ raw_b[3];
-
-            assign a_man[j] = ~|raw_a[2:1] ? 2'b01 : {1'b1, raw_a[0]};
-            assign b_man[j] = ~|raw_b[2:1] ? 2'b01 : {1'b1, raw_b[0]};
-
-            wire [1:0] a_exp, b_exp;
-            assign a_exp[0] = raw_a[2] & ~raw_a[1];
-            assign a_exp[1] = raw_a[2] & raw_a[1];
-            assign b_exp[0] = raw_b[2] & ~raw_b[1];
-            assign b_exp[1] = raw_b[2] & raw_b[1];
-
-            wire [5:0] exp_sum_vec, exp_carry_vec;
-            VX_csa_tree #(
-                .N(5),
-                .W(6),
-                .S(6)
-            ) exp_csa (
-                .operands ({EXP_ADJ_NVFP4, 6'(sf_exp_a), 6'(sf_exp_b), 6'(a_exp), 6'(b_exp)}),
-                .sum      (exp_sum_vec),
-                .carry    (exp_carry_vec)
-            );
-
-            wire [5:0] exp_biased_raw;
-            VX_ks_adder #(
-                .N(6),
-                .BYPASS(`FORCE_BUILTIN_ADDER(6))
-            ) exp_ksa (
-                .dataa(exp_sum_vec),
-                .datab(exp_carry_vec),
-                .cin(1'b0),
-                .sum(exp_biased_raw),
-                `UNUSED_PIN(cout)
-            );
-
-            assign term_exp_biased[j] = term_valid[j] ? exp_biased_raw : 6'd0;
+    // The group reduction runs pre-seam; past it only the scale multiply is
+    // left. |dot| * k is formed as (dot ^ s) * k + (s ? k : 0), so the
+    // seam register feeds the DSP's A input and the sign fold rides its
+    // post-adder instead of a negate carry chain.
+    for (genvar g = 0; g < SF; ++g) begin : g_grp_nvfp4
+        wire [NV_LPG*4-1:0][NV_DOT_W-1:0] grp_terms;
+        for (genvar l = 0; l < NV_LPG; ++l) begin : g_terms
+            for (genvar j = 0; j < 4; ++j) begin : g_term
+                assign grp_terms[l * 4 + j] = nv_elem_signed[g * NV_LPG + l][j];
+            end
         end
 
-        // Pack the four 2x2 mantissa products into two DSP48s.
-        VX_tcu_tfr_wmul #(
-            .N       (2),
-            .LANES   (2),
-            .USE_DSP (USE_DSP)
-        ) f4m01 (
-            .clk    (clk),
-            .enable (enable),
-            .a (a_man[1:0]),
-            .b (b_man[1:0]),
-            .p (f4_man_prod[1:0])
-        );
-        VX_tcu_tfr_wmul #(
-            .N       (2),
-            .LANES   (2),
-            .USE_DSP (USE_DSP)
-        ) f4m23 (
-            .clk    (clk),
-            .enable (enable),
-            .a (a_man[3:2]),
-            .b (b_man[3:2]),
-            .p (f4_man_prod[3:2])
+        wire [NV_DOT_W-1:0] dot_sum_vec, dot_carry_vec;
+        VX_csa_tree #(
+            .N(NV_LPG * 4),
+            .W(NV_DOT_W),
+            .S(NV_DOT_W)
+        ) dot_csa (
+            .operands(grp_terms),
+            .sum(dot_sum_vec),
+            .carry(dot_carry_vec)
         );
 
-        // Each term scales its 2x2 product by the SHARED per-lane scale-factor
-        // mantissa (sf_man_prod) -> shared-operand packing, two terms per DSP48.
-        // PROD_REG lands the scaled products in the DSP48 PREG.
-        VX_tcu_tfr_wmul #(
-            .N        (4),
-            .M        (8),
-            .LANES    (2),
-            .SHARED_B (1),
-            .USE_DSP  (USE_DSP),
-            .OUT_REG  (PROD_REG)
-        ) tm01 (
-            .clk    (clk),
-            .enable (enable),
-            .a (f4_man_prod[1:0]),
-            .b ({8'b0, sf_man_prod}),
-            .p (term_man_prod[1:0])
-        );
-        VX_tcu_tfr_wmul #(
-            .N        (4),
-            .M        (8),
-            .LANES    (2),
-            .SHARED_B (1),
-            .USE_DSP  (USE_DSP),
-            .OUT_REG  (PROD_REG)
-        ) tm23 (
-            .clk    (clk),
-            .enable (enable),
-            .a (f4_man_prod[3:2]),
-            .b ({8'b0, sf_man_prod}),
-            .p (term_man_prod[3:2])
+        wire [NV_DOT_W-1:0] signed_dot;
+        VX_ks_adder #(
+            .N(NV_DOT_W),
+            .BYPASS(`FORCE_BUILTIN_ADDER(NV_DOT_W))
+        ) dot_ksa (
+            .dataa(dot_sum_vec),
+            .datab(dot_carry_vec),
+            .cin(1'b0),
+            .sum(signed_dot),
+            `UNUSED_PIN(cout)
         );
 
-        wire [5:0] max_exp_01 = (term_exp_biased[0] >= term_exp_biased[1]) ? term_exp_biased[0] : term_exp_biased[1];
-        wire [5:0] max_exp_23 = (term_exp_biased[2] >= term_exp_biased[3]) ? term_exp_biased[2] : term_exp_biased[3];
-        wire [5:0] max_exp_biased = (max_exp_01 >= max_exp_23) ? max_exp_01 : max_exp_23;
+        wire dot_sign_w = signed_dot[NV_DOT_W-1];
+        wire [NV_DOT_W-2:0] dot_ones_w = signed_dot[NV_DOT_W-2:0] ^ {(NV_DOT_W-1){dot_sign_w}};
+        wire dot_zero_w = ~|signed_dot;
 
-        // Term alignment controls depend only on exponents and signs:
-        // pre-seam compute, post-seam use.
-        wire [3:0] term_valid_r, term_sign_r;
-        wire [3:0][5:0] shift_amt_r;
-        wire [3:0][5:0] shift_amt_w;
+        wire dot_sign, dot_zero;
+        wire [NV_DOT_W-2:0] dot_ones;
         VX_pipe_register #(
-            .DATAW (4 + 4 + 4 * 6),
+            .DATAW (NV_DOT_W + 1),
             .DEPTH (PROD_REG)
-        ) pipe_ctrl (
+        ) pipe_dot (
             .clk      (clk),
             .reset    (1'b0),
             .enable   (enable),
-            .data_in  ({term_valid,   term_sign,   shift_amt_w}),
-            .data_out ({term_valid_r, term_sign_r, shift_amt_r})
+            .data_in  ({dot_sign_w, dot_ones_w, dot_zero_w}),
+            .data_out ({dot_sign,   dot_ones,   dot_zero})
         );
 
-        wire [3:0][26:0] term_signed;
-        for (genvar j = 0; j < 4; ++j) begin : g_align
-            VX_ks_adder #(
-                .N(6),
-                .BYPASS(`FORCE_BUILTIN_ADDER(6))
-            ) shift_ksa (
-                .dataa(max_exp_biased),
-                .datab(~term_exp_biased[j]),
-                .cin(1'b1),
-                .sum(shift_amt_w[j]),
-                `UNUSED_PIN(cout)
-            );
+        wire [NV_DOT_W+6:0] ones_prod;
+        VX_tcu_tfr_wmul #(
+            .N(NV_DOT_W-1),
+            .M(8),
+            .P(NV_DOT_W+7),
+            .USE_DSP(USE_DSP)
+        ) scale_mul (
+            .clk    (clk),
+            .enable (enable),
+            .a(dot_ones),
+            .b(sf_man_prod),
+            .p(ones_prod)
+        );
+        wire [NV_DOT_W+6:0] scaled_mag = ones_prod + (dot_sign ? (NV_DOT_W+7)'(sf_man_prod) : '0);
 
-            assign term_mag_shifted[j] = term_valid_r[j] ? (24'(term_man_prod[j][10:0]) << SIG_SHIFT) : 24'd0;
-            wire [23:0] aligned_mag = (shift_amt_r[j] >= 6'd24) ? 24'd0 : (term_mag_shifted[j] >> shift_amt_r[j][4:0]);
-            wire [26:0] aligned_ext = {3'b0, aligned_mag};
+        wire [23:0] result_mag = 24'(scaled_mag) << SIG_SHIFT_NVFP4_GRP;
 
-            wire [26:0] neg_term;
-            VX_ks_adder #(
-                .N(27),
-                .BYPASS(`FORCE_BUILTIN_ADDER(27))
-            ) term_neg_ksa (
-                .dataa(~aligned_ext),
-                .datab(27'd0),
-                .cin(1'b1),
-                .sum(neg_term),
-                `UNUSED_PIN(cout)
-            );
+        for (genvar l = 0; l < NV_LPG; ++l) begin : g_out
+            localparam I = g * NV_LPG + l;
+            if (l == 0) begin : g_lead
+                assign result_sig_nvfp4[I] = {dot_sign & ~dot_zero, result_mag};
+                assign sig_zero_nvfp4[I]   = dot_zero;
+                assign result_exp_nvfp4[I] = nv_result_exp;
+            end else begin : g_idle
+                assign result_sig_nvfp4[I] = '0;
+                assign sig_zero_nvfp4[I]   = 1'b1;
+                assign result_exp_nvfp4[I] = '0;
+            end
 
-            assign term_signed[j] = term_sign_r[j] ? neg_term : aligned_ext;
+            // The sign field is only consumed for infinity lanes downstream.
+            assign exceptions_nvfp4[I].is_nan = sf_nan;
+            assign exceptions_nvfp4[I].is_inf = 1'b0;
+            assign exceptions_nvfp4[I].sign   = 1'b0;
         end
-
-        wire [26:0] sum_vec, carry_vec;
-        VX_csa_tree #(
-            .N(4),
-            .W(27),
-            .S(27)
-        ) term_csa (
-            .operands (term_signed),
-            .sum      (sum_vec),
-            .carry    (carry_vec)
-        );
-
-        wire [26:0] signed_sum;
-        VX_ks_adder #(
-            .N(27),
-            .BYPASS(`FORCE_BUILTIN_ADDER(27))
-        ) sum_ksa (
-            .dataa(sum_vec),
-            .datab(carry_vec),
-            .cin(1'b0),
-            .sum(signed_sum),
-            `UNUSED_PIN(cout)
-        );
-
-        wire sum_sign = signed_sum[26];
-        wire [25:0] neg_sum_raw;
-        VX_ks_adder #(
-            .N(26),
-            .BYPASS(`FORCE_BUILTIN_ADDER(26))
-        ) sum_neg_ksa (
-            .dataa(~signed_sum[25:0]),
-            .datab(26'd0),
-            .cin(1'b1),
-            .sum(neg_sum_raw),
-            `UNUSED_PIN(cout)
-        );
-
-        wire [25:0] abs_sum = sum_sign ? neg_sum_raw : signed_sum[25:0];
-        wire is_zero_out = ~|abs_sum;
-
-        assign result_sig_nvfp4[i] = {sum_sign & ~is_zero_out, abs_sum[23:0]};
-        assign sig_zero_nvfp4[i]   = is_zero_out;
-        assign result_exp_nvfp4[i] = EXP_W'(max_exp_biased) + EXP_W'(EXP_BASE_BIASED);
-
-        // The sign field is only consumed for infinity lanes downstream.
-        assign exceptions_nvfp4[i].is_nan = sf_nan && (|term_on);
-        assign exceptions_nvfp4[i].is_inf = 1'b0;
-        assign exceptions_nvfp4[i].sign   = 1'b0;
     end
 `endif  // VX_CFG_TCU_NVFP4_ENABLE
 
@@ -577,3 +472,5 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
 `endif  // VX_CFG_TCU_FP4_ENABLE
 `endif  // VX_CFG_TCU_MX_ENABLE
 endmodule
+
+`undef VX_TCU_TFR_MUL_F4_TERM_ROM

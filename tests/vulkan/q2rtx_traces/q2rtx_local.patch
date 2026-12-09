@@ -1,0 +1,194 @@
+diff --git a/src/refresh/vkpt/physical_sky.c b/src/refresh/vkpt/physical_sky.c
+index 260bde2a..d80245bf 100644
+--- a/src/refresh/vkpt/physical_sky.c
++++ b/src/refresh/vkpt/physical_sky.c
+@@ -35,8 +35,8 @@ static VkPipelineLayout pipeline_layout_physical_sky;
+ static VkPipeline       pipeline_resolve;
+ static VkPipelineLayout pipeline_layout_resolve;
+ 
+-static int width  = 1024, 
+-           height = 1024;
++static int width  = 256,  /* q2rtx lane: was 1024 x 1024 per face (SimX workload) */
++           height = 256;
+ 
+ static int skyNeedsUpdate = VK_TRUE;
+ 
+diff --git a/src/refresh/vkpt/precomputed_sky.c b/src/refresh/vkpt/precomputed_sky.c
+index 0f8b5f7b..238e2abf 100644
+--- a/src/refresh/vkpt/precomputed_sky.c
++++ b/src/refresh/vkpt/precomputed_sky.c
+@@ -102,6 +102,23 @@ float terrain_shadowmap_viewproj[16] = { 0.f };
+ 
+ VkResult UploadImage(void* FirstPixel, size_t total_size, unsigned int Width, unsigned int Height, unsigned int Depth, unsigned int ArraySize, unsigned char Cube, VkFormat PixelFormat, uint32_t Binding, struct ImageGPUInfo* Info, const char* DebugName)
+ {
++	/* q2rtx lane: clamp 2D / cube images to Q2RTX_LANE_MAX_DIM per side (see vkpt_lane_clamp_layers). */
++	void *lane_small = NULL;
++	if (Depth <= 1 && (Width > Q2RTX_LANE_MAX_DIM || Height > Q2RTX_LANE_MAX_DIM)) {
++		int ch = PixelFormat == VK_FORMAT_R8G8B8A8_UNORM ? 4 : PixelFormat == VK_FORMAT_R32_SFLOAT ? 1
++		       : PixelFormat == VK_FORMAT_R32G32B32A32_SFLOAT ? 4 : 0;
++		int kind = PixelFormat == VK_FORMAT_R8G8B8A8_UNORM ? 0 : 2;
++		int w = Width, h = Height;
++		if (ch && (lane_small = vkpt_lane_clamp_layers(FirstPixel, &w, &h, ArraySize, ch, kind, Q2RTX_LANE_MAX_DIM))) {
++			Com_Printf("q2rtx-lane clamp: %s %ux%u x%u -> %dx%d\n", DebugName, Width, Height, ArraySize, w, h);
++			FirstPixel = lane_small;
++			Width = w;
++			Height = h;
++			total_size = (size_t)w * h * ArraySize * (kind == 0 ? 4 : 4 * ch);
++		} else if (!ch) {
++			Com_EPrintf("q2rtx-lane clamp: %s format %d not handled\n", DebugName, PixelFormat);
++		}
++	}
+ 	BufferResource_t buf_img_upload;
+ 	buffer_create(&buf_img_upload, total_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+ 		VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+@@ -112,6 +129,8 @@ VkResult UploadImage(void* FirstPixel, size_t total_size, unsigned int Width, un
+ 
+ 	buffer_unmap(&buf_img_upload);
+ 	bn_tex = NULL;
++	if (lane_small)
++		Z_Free(lane_small);
+ 
+ 	enum VkImageType ImageType = VK_IMAGE_TYPE_2D;
+ 	if (Depth == 0)
+diff --git a/src/refresh/vkpt/precomputed_sky.h b/src/refresh/vkpt/precomputed_sky.h
+index deaccf5f..24b67a51 100644
+--- a/src/refresh/vkpt/precomputed_sky.h
++++ b/src/refresh/vkpt/precomputed_sky.h
+@@ -19,7 +19,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ #ifndef  __PRECOMPUTED_SKY_H__
+ #define  __PRECOMPUTED_SKY_H__
+ 
+-static const uint32_t	ShadowmapSize = 2048;		// Heightmap dimension vertical and horizontal
++static const uint32_t	ShadowmapSize = 256;	/* q2rtx lane: was 2048 (SimX workload) */		// Heightmap dimension vertical and horizontal
+ static const uint32_t	ShadowmapHeightmapSize = 4096;		// Heightmap dimension vertical and horizontal
+ static const uint32_t	ShadowmapGridSize = 1024;	// Size of the polygonal grid, in squares. Squares made of two triangles
+ static const float		ShadowmapWorldSize = 30.0f;	// World size of the grid
+diff --git a/src/refresh/vkpt/shader/constants.h b/src/refresh/vkpt/shader/constants.h
+index e8c13b6c..2649ab8a 100644
+--- a/src/refresh/vkpt/shader/constants.h
++++ b/src/refresh/vkpt/shader/constants.h
+@@ -21,7 +21,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ 
+ #define GRAD_DWN (3)
+ 
+-#define SHADOWMAP_SIZE 4096
++#define SHADOWMAP_SIZE 256 /* q2rtx lane: was 4096 (SimX workload) */
+ 
+ #define HISTOGRAM_BINS 128
+ 
+diff --git a/src/refresh/vkpt/textures.c b/src/refresh/vkpt/textures.c
+index b81aade4..8147927d 100644
+--- a/src/refresh/vkpt/textures.c
++++ b/src/refresh/vkpt/textures.c
+@@ -949,9 +949,73 @@ vkpt_extract_emissive_texture_info(image_t *image)
+ 	image->processing_complete = true;
+ }
+ 
++/* q2rtx lane (SimX workload): every image Q2RTX creates is clamped to Q2RTX_LANE_MAX_DIM texels per side.
++ * vkpt_lane_clamp_layers halves a tightly packed stack of `layers` w x h images (2x2 box, the odd last row/column
++ * clamped) until both sides fit: the image's own smaller mip level, not a resample to an arbitrary size.
++ * kind: 0 = 8-bit unorm channels, 1 = 16-bit unorm, 2 = 32-bit float. Returns NULL when nothing needs clamping,
++ * else a Z_Malloc'd buffer and the new *w / *h. */
++void *
++vkpt_lane_clamp_layers(const void *src, int *w, int *h, int layers, int channels, int kind, int max_dim)
++{
++	if (*w <= max_dim && *h <= max_dim)
++		return NULL;
++	const int csize = kind == 0 ? 1 : kind == 1 ? 2 : 4;
++	const void *cur = src;
++	void *owned = NULL;
++	int cw = *w, ch = *h;
++	while (cw > max_dim || ch > max_dim) {
++		int nw = cw > 1 ? cw / 2 : 1, nh = ch > 1 ? ch / 2 : 1;
++		void *out = Z_Malloc((size_t)nw * nh * channels * csize * layers);
++		for (int l = 0; l < layers; l++)
++		for (int y = 0; y < nh; y++)
++		for (int x = 0; x < nw; x++) {
++			int x0 = x * 2 < cw ? x * 2 : cw - 1, x1 = x * 2 + 1 < cw ? x * 2 + 1 : cw - 1;
++			int y0 = y * 2 < ch ? y * 2 : ch - 1, y1 = y * 2 + 1 < ch ? y * 2 + 1 : ch - 1;
++			size_t base = (size_t)l * cw * ch;
++			size_t i00 = (base + (size_t)y0 * cw + x0) * channels, i01 = (base + (size_t)y0 * cw + x1) * channels;
++			size_t i10 = (base + (size_t)y1 * cw + x0) * channels, i11 = (base + (size_t)y1 * cw + x1) * channels;
++			size_t o = ((size_t)l * nw * nh + (size_t)y * nw + x) * channels;
++			for (int c = 0; c < channels; c++) {
++				if (kind == 0) {
++					const uint8_t *s = cur;
++					((uint8_t *)out)[o + c] = (uint8_t)((s[i00 + c] + s[i01 + c] + s[i10 + c] + s[i11 + c] + 2) >> 2);
++				} else if (kind == 1) {
++					const uint16_t *s = cur;
++					((uint16_t *)out)[o + c] = (uint16_t)((s[i00 + c] + s[i01 + c] + s[i10 + c] + s[i11 + c] + 2) >> 2);
++				} else {
++					const float *s = cur;
++					((float *)out)[o + c] = (s[i00 + c] + s[i01 + c] + s[i10 + c] + s[i11 + c]) * 0.25f;
++				}
++			}
++		}
++		if (owned)
++			Z_Free(owned);
++		owned = out;
++		cur = out;
++		cw = nw;
++		ch = nh;
++	}
++	*w = cw;
++	*h = ch;
++	return owned;
++}
++
+ void
+ IMG_Load_RTX(image_t *image, byte *pic)
+ {
++	if (pic) {
++		int w = image->upload_width, h = image->upload_height;
++		const bool r16 = image->pixel_format == PF_R16_UNORM;
++		byte *small = vkpt_lane_clamp_layers(pic, &w, &h, 1, r16 ? 1 : 4, r16 ? 1 : 0, Q2RTX_LANE_MAX_DIM);
++		if (small) {
++			Com_Printf("q2rtx-lane clamp: texture %s %dx%d -> %dx%d\n", image->name,
++			           image->upload_width, image->upload_height, w, h);
++			Z_Free(pic);
++			pic = small;
++			image->upload_width = w;
++			image->upload_height = h;
++		}
++	}
+ 	image->pix_data = pic;
+ 	image_loading_dirty_flag = 1;
+ }
+@@ -2364,6 +2428,22 @@ LIST_IMAGES_A_B
+ 
+ 	}
+ 
++	/* q2rtx lane-local fix: VKPT_IMG_CLEAR is bound as the "no debug lines" overlay in final_blit.frag and must read
++	 * as zero, but it only went UNDEFINED -> GENERAL and was never written, so its contents are undefined (zero on
++	 * drivers that hand out zeroed memory; garbage on lavapipe, which tinted every frame pink). Clear it explicitly. */
++	{
++		const VkClearColorValue zero = { .float32 = { 0.f, 0.f, 0.f, 0.f } };
++		vkCmdClearColorImage(cmd_buf, qvk.images[VKPT_IMG_CLEAR], VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &subresource_range);
++		IMAGE_BARRIER(cmd_buf,
++			.image = qvk.images[VKPT_IMG_CLEAR],
++			.subresourceRange = subresource_range,
++			.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++			.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
++			.oldLayout = VK_IMAGE_LAYOUT_GENERAL,
++			.newLayout = VK_IMAGE_LAYOUT_GENERAL,
++		);
++	}
++
+ 	IMAGE_BARRIER_STAGES(cmd_buf,
+ 		VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+ 		VK_PIPELINE_STAGE_HOST_BIT,
+diff --git a/src/refresh/vkpt/vkpt.h b/src/refresh/vkpt/vkpt.h
+index f43508c8..86db0977 100644
+--- a/src/refresh/vkpt/vkpt.h
++++ b/src/refresh/vkpt/vkpt.h
+@@ -48,6 +48,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
+ #include "shader/global_textures.h"
+ #include "shader/vertex_buffer.h"
+ 
++/* q2rtx lane (SimX workload): the largest side of any image Q2RTX creates, screen-sized targets aside. */
++#define Q2RTX_LANE_MAX_DIM 256
++void *vkpt_lane_clamp_layers(const void *src, int *w, int *h, int layers, int channels, int kind, int max_dim);
++
+ #define LENGTH(a) ((sizeof (a)) / (sizeof(*(a))))
+ 
+ #define LOG_FUNC_(f) do {} while(0)

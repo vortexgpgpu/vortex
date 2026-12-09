@@ -1,0 +1,21 @@
+#version 450
+/*
+ * Copyright © 2026  Vortex GPGPU
+ * SPDX-License-Identifier: MIT
+ *
+ * One store per texel of two 80x60 storage images through format qualifiers
+ * other than their views' (same numeric type): r32f over an R16_SFLOAT view,
+ * rgba16f over an R8G8B8A8_UNORM view.
+ */
+
+layout(local_size_x = 4, local_size_y = 4) in;
+
+layout(binding = 0, r32f)    uniform writeonly image2D a;
+layout(binding = 1, rgba16f) uniform writeonly image2D c;
+
+void main()
+{
+   ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+   imageStore(a, p, vec4(0.5));
+   imageStore(c, p, vec4(0.5, 0.25, 1.0, 0.0));
+}

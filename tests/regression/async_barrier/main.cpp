@@ -5,6 +5,10 @@
 #include <vortex.h>
 #include "common.h"
 
+#ifdef VX_CFG_EXT_DXA_ENABLE
+#include <dxa.h>
+#endif
+
 #define FLOAT_ULP 6
 
 #define RT_CHECK(_expr)                                         \
@@ -170,6 +174,16 @@ int main(int argc, char *argv[]) {
   kernel_arg.size = size;
   kernel_arg.tile_size = tile_size;
 
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  uint64_t isa_flags = 0;
+  RT_CHECK(vx_device_query(device, VX_CAPS_ISA_FLAGS, &isa_flags));
+  if ((isa_flags & VX_ISA_EXT_DXA) == 0) {
+    std::cerr << "Error: DXA ISA extension is disabled." << std::endl;
+    cleanup();
+    return -1;
+  }
+#endif
+
   // check work group occupancy
   RT_CHECK(vx_check_occupancy(device, group_size, local_mem));
 
@@ -181,6 +195,13 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_buffer_address(B_buffer, &kernel_arg.B_addr));
   RT_CHECK(vx_buffer_create(device, buf_size, VX_MEM_WRITE, &C_buffer));
   RT_CHECK(vx_buffer_address(C_buffer, &kernel_arg.C_addr));
+
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  // each block copies its group_size slice of A with the DXA (barrier-3)
+  constexpr uint32_t kDescSrc = 0;
+  RT_CHECK(vortex::dxa::program_1d(device, kDescSrc, kernel_arg.A_addr,
+    size_sq, group_size, sizeof(TYPE)));
+#endif
 
   std::cout << "A_addr=0x" << std::hex << kernel_arg.A_addr << std::endl;
   std::cout << "B_addr=0x" << std::hex << kernel_arg.B_addr << std::endl;

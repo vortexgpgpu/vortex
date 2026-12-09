@@ -146,7 +146,7 @@ void MemCoalescer::on_tick() {
     return;
   }
 
-  auto& in_req = ReqIn.peek();
+  auto &in_req = ReqIn.peek();
   assert(in_req.mask.size() == input_size_);
   assert(!in_req.mask.none());
 

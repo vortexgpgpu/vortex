@@ -105,8 +105,25 @@ package VX_gpu_pkg;
 
     localparam XLENB    = `VX_CFG_XLEN / 8;
     localparam XLENB_W  = `CLOG2(XLENB);
-    localparam BYTESEL_BITS = (XLENB_W + XLENB_W);
-    localparam [BYTESEL_BITS-1:0] BYTESEL_DEFAULT = {XLENB_W'(XLENB-1), XLENB_W'(0)};
+    // A result's byte select: {byte count - 1, byte offset} within its
+    // register. With wide loads it also carries, above them, the wide load's
+    // group: its log2 register count (0, 1 or 2) and the phase of the result,
+    // the part of the warp's threads it completes.
+`ifdef LSU_WIDE_ENABLE
+    localparam WB_CNT_BITS   = 2;
+    localparam WB_PHASE_BITS = `CLOG2(16 / XLENB);
+    localparam WB_GRP_BITS   = WB_CNT_BITS + WB_PHASE_BITS;
+`else
+    localparam WB_GRP_BITS   = 0;
+`endif
+    localparam BYTESEL_BITS = (XLENB_W + XLENB_W + WB_GRP_BITS);
+    localparam [BYTESEL_BITS-1:0] BYTESEL_DEFAULT = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(0)});
+`ifdef LSU_WIDE_ENABLE
+    // the group's log2 register count
+    function automatic logic [WB_CNT_BITS-1:0] bytesel_grp(input logic [BYTESEL_BITS-1:0] bytesel);
+        return bytesel[2 * XLENB_W +: WB_CNT_BITS];
+    endfunction
+`endif
 
     localparam RV_REGS = 32;
     localparam RV_REGS_BITS = 5;
@@ -135,7 +152,11 @@ package VX_gpu_pkg;
     localparam XREG_0      = 0;
     localparam XREG_1      = 1;
     localparam XREG_2      = 2;
-    localparam NUM_XREGS   = 3;
+    // The last slot is a count, not an exclusive bit: FP ops that OR into
+    // fflags write it without ordering among themselves, and a reader waits
+    // until the warp has none in flight.
+    localparam XREG_FFLAGS_ACC = 3;
+    localparam NUM_XREGS   = 4;
 
     localparam DV_STACK_SIZE = `UP(`VX_CFG_NUM_THREADS-1);
     localparam DV_STACK_SIZEW = `LOG2UP(DV_STACK_SIZE);
@@ -261,10 +282,27 @@ package VX_gpu_pkg;
     // word already carries the swap value, so the comparand travels here. It
     // must reach wherever the read-modify-write commits, which is the local
     // bank for shared memory and the last-level bank for global memory.
+    // A 64-bit atomic on a 32-bit hart (AMO64) carries its operand on two
+    // adjacent lanes, low word first, that the dcache coalescer fuses into one
+    // 8-byte request and the local memory serves as one; amo_wide marks both
+    // lanes. Its comparand is 64 bits, so the sideband widens with it.
+`ifdef VX_CFG_EXT_AMO64_ENABLE
+    localparam AMO_CMP_BITS = 64;
+    `PACKAGE_ASSERT(`VX_CFG_XLEN == 32)
+    `PACKAGE_ASSERT(`VX_CFG_EXT_A_ENABLED != 0)
+    // The LSU tells a pair atomic by its 8-byte operation type, which on a
+    // 32-bit hart an FLD would otherwise share.
+    `PACKAGE_ASSERT(`VX_CFG_FLEN == 32)
+`else
+    localparam AMO_CMP_BITS = `VX_CFG_XLEN;
+`endif
     typedef struct packed {
         logic [HART_ID_WIDTH-1:0]   hart_id;
     `ifdef VX_CFG_EXT_ZACAS_ENABLE
-        logic [`VX_CFG_XLEN-1:0]     amo_cmp;
+        logic [AMO_CMP_BITS-1:0]     amo_cmp;
+    `endif
+    `ifdef VX_CFG_EXT_AMO64_ENABLE
+        logic                        amo_wide;
     `endif
         logic                        amo_unsigned;
         amo_op_e                     amo_op;
@@ -281,6 +319,11 @@ package VX_gpu_pkg;
     // amo for the same reason: a write that misses a write-around cache goes to
     // memory instead of allocating.
     typedef struct packed {
+    `ifdef VX_MEM_WRSP_ENABLE
+        // a write that asks for a response once performed (the L2, or memory
+        // without one)
+        logic                        is_wrsp;       // MEM_ATTR_WRSP_OFFS
+    `endif
         logic                        is_noalloc;    // MEM_ATTR_NOALLOC_OFFS
         amo_req_t                    amo;           // MEM_ATTR_AMO_OFFS   = 4
         logic                        is_addr_om;    // MEM_ATTR_OM_OFFS    = 3
@@ -295,11 +338,17 @@ package VX_gpu_pkg;
     localparam MEM_ATTR_OM_OFFS     = 3;
     localparam MEM_ATTR_AMO_OFFS    = 4;
     localparam MEM_ATTR_NOALLOC_OFFS = MEM_ATTR_AMO_OFFS + AMO_REQ_BITS;
+    localparam MEM_ATTR_WRSP_OFFS   = MEM_ATTR_NOALLOC_OFFS + 1;
 
     // Total width of the mem-bus attr field. Use this as the parameter
     // default for VX_mem_bus_if's ATTR_WIDTH parameter and as the
     // wire/reg sizing for any per-cache plumbing.
     localparam MEM_ATTR_WIDTH = $bits(mem_bus_attr_t);
+
+    // Whether the attr field has is_wrsp. A cache reads and clears the bit in
+    // generate branches on this, so every branch resolves its names in every
+    // build and a build without the bit has none of that logic.
+    localparam MEM_ATTR_WRSP = (MEM_ATTR_WIDTH > MEM_ATTR_WRSP_OFFS);
 
     // Fence operation (VX_FENCE_*): what a fence orders and how far.
     typedef struct packed {
@@ -518,6 +567,12 @@ package VX_gpu_pkg;
     ///////////////////////////////////////////////////////////////////////////
 
     localparam INST_BR_BEQ =     4'b0000;
+    // An atomic's alignment check (VX_uop_amo): a store/AMO (AMOCHK) or load
+    // (LRCHK) address-misaligned trap when an active lane's rs1 is not aligned
+    // to the access size. It targets PC + 4, and its br_args.is_rvc bit says
+    // the access is 8 bytes (an atomic is never compressed).
+    localparam INST_BR_AMOCHK =  4'b0001;
+    localparam INST_BR_LRCHK =   4'b0011;
     localparam INST_BR_BNE =     4'b0010;
     localparam INST_BR_BLTU =    4'b0100;
     localparam INST_BR_BGEU =    4'b0110;
@@ -709,7 +764,11 @@ package VX_gpu_pkg;
             || (op == INST_SFU_JOIN)
             || (op == INST_SFU_BAR)
             || (op == INST_SFU_PRED)
-            || (op == INST_SFU_WSYNC);
+            || (op == INST_SFU_WSYNC)
+        `ifdef VX_CFG_EXT_RASTER_ENABLE
+            || (op == INST_SFU_RASTER)
+        `endif
+            ;
     endfunction
 
     function automatic logic inst_sfu_is_csr(input logic [INST_SFU_BITS-1:0] op);
@@ -726,6 +785,20 @@ package VX_gpu_pkg;
     localparam INST_TFU_TANH =  3'h6;
     localparam INST_TFU_BITS =  3;
 `endif
+
+    // The value a CSR instruction writes: CSRRW replaces, CSRRS sets and
+    // CSRRC clears the source bits of the current value.
+    function automatic logic [`VX_CFG_XLEN-1:0] csr_rmw(
+        input logic [INST_SFU_BITS-1:0] op,
+        input logic [`VX_CFG_XLEN-1:0]  value,
+        input logic [`VX_CFG_XLEN-1:0]  src
+    );
+        case (op)
+            INST_SFU_CSRRW: csr_rmw = src;
+            INST_SFU_CSRRS: csr_rmw = value | src;
+            default:        csr_rmw = value & ~src; // INST_SFU_CSRRC
+        endcase
+    endfunction
 
     /////////////////////////////// Issue parameters //////////////////////////
 
@@ -842,6 +915,11 @@ package VX_gpu_pkg;
     localparam SFU_BLOCK_WARPS = `VX_CFG_NUM_WARPS / `VX_CFG_NUM_SFU_BLOCKS;
     localparam SFU_BLOCK_NW_BITS = `CLOG2(SFU_BLOCK_WARPS);
     localparam SFU_BLOCK_NW_W  = `UP(SFU_BLOCK_NW_BITS);
+
+    // Translation drain status bits a core hands its warp-control units: the
+    // socket MMUs hold no request, and none of the core's own requests waits
+    // at their inputs.
+    localparam MMU_EMPTY_W = 2;
 
     function automatic logic [SFU_BLOCK_W-1:0] wid_to_sfu_block(
         input logic [NW_WIDTH-1:0] wid
@@ -1176,14 +1254,25 @@ package VX_gpu_pkg;
         logic [BAR_SIZE_W-1:0]  size_m1;
     } barrier_t;
 
-    // Core-wide warp-control requests (barrier, wspawn, warp exit), one per
-    // SFU block, served by VX_warp_shared_unit.
-    localparam WSH_BAR    = 2'd0;
-    localparam WSH_WSPAWN = 2'd1;
-    localparam WSH_EXIT   = 2'd2;
+    // Core-wide warp-control requests (barrier, wspawn, warp exit, primitive
+    // order wait/release), one per SFU block, served by VX_warp_shared_unit;
+    // the primitive-order kinds are posted for VX_frag_order_unit, which
+    // watches the requests the shared unit accepts.
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    localparam WSH_KIND_BITS = 3;
+`else
+    localparam WSH_KIND_BITS = 2;
+`endif
+    localparam WSH_BAR      = WSH_KIND_BITS'(0);
+    localparam WSH_WSPAWN   = WSH_KIND_BITS'(1);
+    localparam WSH_EXIT     = WSH_KIND_BITS'(2);
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    localparam WSH_FWAIT    = WSH_KIND_BITS'(3);
+    localparam WSH_FRELEASE = WSH_KIND_BITS'(4);
+`endif
 
     typedef struct packed {
-        logic [1:0]             kind;
+        logic [WSH_KIND_BITS-1:0] kind;
         logic                   has_rsp;    // the requester waits for its completion
         logic [NW_WIDTH-1:0]    wid;
         barrier_t               bar;
@@ -1220,7 +1309,8 @@ package VX_gpu_pkg;
     // Per-quad fragment stamp, delivered inside the launch (see VX_raster_launch)
     // and read back as the FRAG_* CSRs. Same layout as raster_stamp_t; spelled
     // from the VX_types macros because VX_raster_pkg is compiled after this one.
-    localparam FRAG_STAMP_BITS = 2 * (`VX_RASTER_DIM_BITS - 1) + 4 + `VX_RASTER_PID_BITS;
+    // Each pixel of the quad carries its 4-bit sample coverage.
+    localparam FRAG_STAMP_BITS = 2 * (`VX_RASTER_DIM_BITS - 1) + 4 * 4 + `VX_RASTER_PID_BITS;
 
     // A pixel quad occupies four adjacent lanes, so its four lanes share ONE
     // stamp: lane l holds slice (l & 3) of its quad's stamp and the CSR read
@@ -1229,34 +1319,8 @@ package VX_gpu_pkg;
     localparam FRAG_QUAD_LANES = 4;
     localparam FRAG_LANE_BITS  = FRAG_STAMP_BITS / FRAG_QUAD_LANES;
 
-    // A launch is EITHER a COMPUTE launch (a CTA grid: a GPGPU kernel, or a graphics
-    // frame's own geometry stages -- vertex shading, binning -- which run as compute
-    // grids too) or a FRAGMENT launch (a pixel wave a rasterizer pushes), selected by
-    // `kind`. The two carry different argument records, so kmu_req_t is a common
-    // envelope (every launch: PC/entry/param/ctx_id/lmem) plus a tagged `args` union of
-    // the two argument sets. A fragment is not a CTA -- no grid, no cluster, no
-    // thread-index stride -- so those fields live only in the compute variant and a
-    // fragment reuses their bits for its stamps.
-`ifdef VX_CFG_EXT_RASTER_ENABLE
-    // A fragment stamp: lane l holds slice (l & 3) of quad (l >> 2)'s stamp. Four
-    // lanes share a stamp, so this is a quarter of a naive per-lane copy.
-    localparam KMU_FRAG_BITS = `VX_CFG_NUM_THREADS * FRAG_LANE_BITS;
-    // A fragment carries its covered-quad count instead of borrowing a CTA's block_size;
-    // active lanes = count * FRAG_QUAD_LANES.
-    localparam FRAG_QUADS          = `VX_CFG_NUM_THREADS / FRAG_QUAD_LANES;
-    // UP() guards the degenerate NT < FRAG_QUAD_LANES case (FRAG_QUADS == 0), where
-    // CLOG2(1) is 0 and the count field would be a zero-width [-1:0] range.
-    localparam KMU_FRAG_COUNT_BITS = `UP(`CLOG2(FRAG_QUADS + 1));
-    localparam KMU_FRAG_PAYLOAD_BITS = KMU_FRAG_BITS + KMU_FRAG_COUNT_BITS;
-`else
-    localparam KMU_FRAG_BITS = 0;
-    localparam KMU_FRAG_PAYLOAD_BITS = 0;
-`endif
-
-    // Width of the compute variant's fields, computed arithmetically because the union
-    // envelope has to be sized before the type exists. The assertion under the typedef
-    // pins the two together: add or resize a field without updating this sum and
-    // elaboration fails, rather than the envelope silently mis-sizing.
+    // Width of the CTA descriptor's fields, computed arithmetically so the
+    // assertion under the typedef pins the two together.
     localparam KMU_COMPUTE_BITS = 3*32                    // grid_dim
                                 + 3*32                    // block_idx
                                 + 3*(CTA_TID_WIDTH+1)     // block_dim
@@ -1265,16 +1329,10 @@ package VX_gpu_pkg;
                                 + (NW_WIDTH+1)            // cluster_size
                                 + 1;                      // is_first_of_cluster
 
-    // The envelope takes whichever variant is wider. Compute dominates up to NT=16;
-    // the fragment's per-thread stamps grow with NT and overtake it by NT=32. The
-    // trailing +1 keeps both paddings non-zero: a zero-width packed field is illegal,
-    // and without it whichever variant is the wider one would have exactly zero.
-    localparam KMU_ARGS_BITS = `MAX(KMU_COMPUTE_BITS, KMU_FRAG_PAYLOAD_BITS) + 1;
-
-    // Compute arguments: the full CTA grid descriptor (a GPGPU kernel or a graphics
-    // geometry stage).
+    // Every launch is a CTA: a GPGPU kernel's, a graphics frame's geometry stage,
+    // or a degenerate one-warp CTA a launch master encodes itself (grid 1, block 0,
+    // block_dim {n,1,1}, cluster 1).
     typedef struct packed {
-        logic [KMU_ARGS_BITS-KMU_COMPUTE_BITS-1:0] __padding;
         logic [2:0][31:0]              grid_dim;
         logic [2:0][31:0]              block_idx;
         logic [2:0][CTA_TID_WIDTH:0]   block_dim;
@@ -1283,35 +1341,130 @@ package VX_gpu_pkg;
         logic [NW_WIDTH:0]             cluster_size;
         logic                          is_first_of_cluster;
     } kmu_compute_args_t;
-    `PACKAGE_ASSERT($bits(kmu_compute_args_t) == KMU_ARGS_BITS)
+    `PACKAGE_ASSERT($bits(kmu_compute_args_t) == KMU_COMPUTE_BITS)
+
+    // Primitive-order merge footprint of a fragment warp (VX_frag_order): the
+    // bounding box of its packed quads and an S x S-quad periodic occupancy
+    // signature, S = 2^FRAG_SIG_LOG = 8. Two warps that share a pixel
+    // share a quad, which lies in both boxes and sets the same signature bit, so
+    // their footprints always overlap; disjoint footprints prove disjoint warps.
+    // Defined in every build so VX_frag_order
+    // elaborates on its own; only a RASTER build instantiates it.
+    localparam FRAG_QPOS_BITS = `VX_RASTER_DIM_BITS - 1;
+    localparam FRAG_SIG_LOG   = 3;
+    localparam FRAG_SIG_DIM   = 1 << FRAG_SIG_LOG;
+    localparam FRAG_SIG_BITS  = FRAG_SIG_DIM * FRAG_SIG_DIM;
+    `PACKAGE_ASSERT(FRAG_SIG_BITS <= 64)
+
+    typedef struct packed {
+        logic [FRAG_SIG_BITS-1:0]  sig;
+        logic [FRAG_QPOS_BITS-1:0] x0, x1, y0, y1;   // quad bounding box, inclusive
+    } frag_fp_t;
 
 `ifdef VX_CFG_EXT_RASTER_ENABLE
-    // Fragment arguments: the wave's stamps and its active-lane count. Self-describing --
-    // a fragment does not borrow a CTA's block_size.
-    typedef struct packed {
-        logic [KMU_ARGS_BITS-KMU_FRAG_PAYLOAD_BITS-1:0]     __padding;
-        logic [`VX_CFG_NUM_THREADS-1:0][FRAG_LANE_BITS-1:0] stamps;
-        logic [KMU_FRAG_COUNT_BITS-1:0]                     count;     // valid quads
-    } kmu_fragment_args_t;
-    `PACKAGE_ASSERT($bits(kmu_fragment_args_t) == KMU_ARGS_BITS)
+    // A fragment launch carries one quad per four lanes; its header's block_dim.x
+    // is the packed lane count, so its covered-quad count fits this field.
+    localparam FRAG_QUADS          = `VX_CFG_NUM_THREADS / FRAG_QUAD_LANES;
+    localparam KMU_FRAG_COUNT_BITS = `UP(`CLOG2(FRAG_QUADS + 1));
+
+    // The footprint of a fragment launch: quad q's stamp is the four lane words
+    // of lanes 4q..4q+3 (raster_stamp_t: {pos_x, pos_y, mask, pid}); only the
+    // first `count` quads are packed -- the slots past them are padding whose
+    // positions are stale.
+    // The bounding box is one compare per pair of quads, all in parallel: a
+    // packed quad is the minimum (maximum) when no other packed quad lies below
+    // (above) it, ties going to the lower (higher) index so exactly one quad
+    // wins, and a one-hot select takes its coordinate. One compare deep, not
+    // log2 FRAG_QUADS compares in a row; no packed quad leaves the box zero.
+    localparam FRAG_FP_N = `UP(FRAG_QUADS);
+    function automatic frag_fp_t frag_footprint(
+        input logic [`VX_CFG_NUM_THREADS-1:0][FRAG_LANE_BITS-1:0] stamps,
+        input logic [KMU_FRAG_COUNT_BITS-1:0] count
+    );
+        frag_fp_t fp;
+        logic [FRAG_STAMP_BITS-1:0] st;
+        logic [FRAG_FP_N-1:0] qv;
+        logic [FRAG_FP_N-1:0][FRAG_QPOS_BITS-1:0] qx, qy;
+        logic [FRAG_FP_N-1:0][FRAG_FP_N-1:0] x_le, y_le;   // [i][j], i < j: quad i <= quad j
+        logic [FRAG_FP_N-1:0] w_x0, w_x1, w_y0, w_y1;
+        integer bit_idx;
+        fp = '0;
+        qv = '0; qx = '0; qy = '0; x_le = '0; y_le = '0;
+        w_x0 = '0; w_x1 = '0; w_y0 = '0; w_y1 = '0;
+        for (integer q = 0; q < FRAG_QUADS; ++q) begin
+            for (integer k = 0; k < FRAG_QUAD_LANES; ++k) begin
+                st[k * FRAG_LANE_BITS +: FRAG_LANE_BITS] = stamps[q * FRAG_QUAD_LANES + k];
+            end
+            qy[q] = st[`VX_RASTER_PID_BITS + 16 +: FRAG_QPOS_BITS];
+            qx[q] = st[`VX_RASTER_PID_BITS + 16 + FRAG_QPOS_BITS +: FRAG_QPOS_BITS];
+            qv[q] = (32'(q) < 32'(count));
+            bit_idx = (32'(qy[q]) % FRAG_SIG_DIM) * FRAG_SIG_DIM + (32'(qx[q]) % FRAG_SIG_DIM);
+            if (qv[q]) begin
+                fp.sig[bit_idx] = 1'b1;
+            end
+        end
+        for (integer i = 0; i < FRAG_QUADS; ++i) begin
+            for (integer j = i + 1; j < FRAG_QUADS; ++j) begin
+                x_le[i][j] = (qx[i] <= qx[j]);
+                y_le[i][j] = (qy[i] <= qy[j]);
+            end
+        end
+        for (integer i = 0; i < FRAG_QUADS; ++i) begin
+            w_x0[i] = qv[i]; w_x1[i] = qv[i]; w_y0[i] = qv[i]; w_y1[i] = qv[i];
+            for (integer j = 0; j < FRAG_QUADS; ++j) begin
+                if (j > i) begin
+                    w_x0[i] = w_x0[i] && (~qv[j] || x_le[i][j]);
+                    w_x1[i] = w_x1[i] && (~qv[j] || ~x_le[i][j]);
+                    w_y0[i] = w_y0[i] && (~qv[j] || y_le[i][j]);
+                    w_y1[i] = w_y1[i] && (~qv[j] || ~y_le[i][j]);
+                end else if (j < i) begin
+                    w_x0[i] = w_x0[i] && (~qv[j] || ~x_le[j][i]);
+                    w_x1[i] = w_x1[i] && (~qv[j] || x_le[j][i]);
+                    w_y0[i] = w_y0[i] && (~qv[j] || ~y_le[j][i]);
+                    w_y1[i] = w_y1[i] && (~qv[j] || y_le[j][i]);
+                end
+            end
+        end
+        for (integer i = 0; i < FRAG_QUADS; ++i) begin
+            fp.x0 = fp.x0 | (qx[i] & {FRAG_QPOS_BITS{w_x0[i]}});
+            fp.x1 = fp.x1 | (qx[i] & {FRAG_QPOS_BITS{w_x1[i]}});
+            fp.y0 = fp.y0 | (qy[i] & {FRAG_QPOS_BITS{w_y0[i]}});
+            fp.y1 = fp.y1 | (qy[i] & {FRAG_QPOS_BITS{w_y1[i]}});
+        end
+        return fp;
+    endfunction
 `endif
 
-    typedef union packed {
-        kmu_compute_args_t  compute;
-    `ifdef VX_CFG_EXT_RASTER_ENABLE
-        kmu_fragment_args_t fragment;
-    `endif
-    } kmu_args_t;
+    // Launch context: the KMU numbers every launch, compute or draw, and a core's
+    // CTA dispatcher reruns the startup stub on a lane when the number changes.
+    localparam KMU_CTX_ID_BITS = 8;
+
+    // A launch that supplies its lanes' launch words (KMU_LANE_PAYLOAD_ENABLE):
+    // its one warp's lanes start with these words in place of computed thread
+    // indices. Its header sets has_lane_payload and is followed, inside the same
+    // message, by one payload beat holding the words, KMU_LANE_PAYLOAD_BITS per
+    // lane.
+`ifdef KMU_LANE_PAYLOAD_ENABLE
+    localparam KMU_LANE_PAYLOAD_BITS = `KMU_LANE_PAYLOAD_BITS;
+`else
+    localparam KMU_LANE_PAYLOAD_BITS = 0;
+`endif
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    // A fragment launch's lane words are raster stamps.
+    `PACKAGE_ASSERT(KMU_LANE_PAYLOAD_BITS == FRAG_LANE_BITS)
+`endif
 
     typedef struct packed {
-        logic                              kind;   // KMU_KIND_* -- the args discriminant
         logic [PC_BITS-1:0]                PC;
         logic [PC_BITS-1:0]                entry;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] param;
-        logic [7:0]                        ctx_id;
+        logic [KMU_CTX_ID_BITS-1:0]        ctx_id;
         logic [`VX_CFG_LMEM_LOG_SIZE:0]    aligned_lmem_size;
         logic [`VX_CFG_NUM_WARPS-1:0]      lmem_slots; // see lmem_slots_fit
-        kmu_args_t                         args;   // .compute | .fragment
+        kmu_compute_args_t                 args;
+    `ifdef KMU_LANE_PAYLOAD_ENABLE
+        logic                              has_lane_payload;
+    `endif
     } kmu_req_t;
 
     // The CTA slots whose LMEM partition fits, as a thermometer: bit m-1 is set
@@ -1327,11 +1480,12 @@ package VX_gpu_pkg;
     endfunction
 
     // ── KMU launch messages ──────────────────────────────────────────────
-    // Every beat is a self-contained kmu_req_t -- a fragment carries its stamps in
-    // the header, so nothing on this bus has a follow-on payload. A COMPUTE message
-    // still spans one beat per cluster member (see VX_kmu_bus_if); `eop` delimits
-    // it, not the beat count.
-    localparam KMU_DATAW = $bits(kmu_req_t);
+    // A header beat is a kmu_req_t. A COMPUTE message spans one header per
+    // cluster member (see VX_kmu_bus_if), and a header with a lane payload is
+    // followed by its payload beat; `eop` delimits the message, not the beat
+    // count. The bus is as wide as the wider of the two beats.
+    localparam KMU_LANE_PAYLOAD_DATAW = `VX_CFG_NUM_THREADS * KMU_LANE_PAYLOAD_BITS;
+    localparam KMU_DATAW = `MAX($bits(kmu_req_t), KMU_LANE_PAYLOAD_DATAW);
 
     localparam KMU_KIND_COMPUTE  = 1'b0;   // a cluster; its first member picks any ready core
     localparam KMU_KIND_FRAGMENT = 1'b1;   // one wave, routed by `dest`
@@ -1377,35 +1531,20 @@ package VX_gpu_pkg;
     } cta_ctx_t;
 
     // ── the per-lane launch record ─────────────────────────────────────────
-    // A warp is launched EITHER as a CTA warp (compute: the lane carries its
-    // expanded {x,y,z} thread index, read as the CTA_THREAD_ID_* CSRs) OR as a
-    // fragment warp (raster push: the lane carries one slice of its quad's
-    // stamp, read as the FRAG_* CSRs). The two are alternatives, not companions:
-    //
-    //   - a raster-pushed fragment warp is not a CTA. It has no block_dim, so a
-    //     thread index is not merely unused but undefined -- exactly as a real
-    //     GPU's fragment shader has gl_FragCoord and no threadIdx;
-    //   - a compute warp never reads FRAG_*.
-    //
-    // So they are one resource, and the lane payload is their OVERLAY, not their
-    // concatenation. This RAM is only 32 entries deep, so it is entirely
-    // width-bound in BRAM and the lane width is what costs area.
+    // A lane starts with EITHER its expanded {x,y,z} thread index (read as the
+    // CTA_THREAD_ID_* CSRs) OR the launch word its launch supplied (a launch with
+    // a lane payload computes no thread index). The two are alternatives, so the
+    // record is their overlay, not their concatenation: this RAM is only 32
+    // entries deep, so it is width-bound in BRAM and the lane width is what
+    // costs area.
     localparam CTA_TID_LANE_BITS = 3 * CTA_TID_WIDTH;
-`ifdef VX_CFG_EXT_RASTER_ENABLE
-    localparam LANE_LAUNCH_BITS = (FRAG_LANE_BITS > CTA_TID_LANE_BITS)
-                                ? FRAG_LANE_BITS : CTA_TID_LANE_BITS;
-`else
-    localparam LANE_LAUNCH_BITS = CTA_TID_LANE_BITS;
-`endif
+    localparam LANE_LAUNCH_BITS = (KMU_LANE_PAYLOAD_BITS > CTA_TID_LANE_BITS)
+                                ? KMU_LANE_PAYLOAD_BITS : CTA_TID_LANE_BITS;
 
-    // The per-lane record, holding whichever view the warp's launch kind selected
-    // (`is_frag_warp`, riding the pipeline): a compute warp's expanded thread index
-    // (CTA_THREAD_ID_* CSRs, low CTA_TID_LANE_BITS) or a fragment warp's stamp
-    // slice (FRAG_* CSRs, low FRAG_LANE_BITS). Both views sit in the low bits and
-    // the narrower one leaves the high bits unused. A packed union cannot express
-    // the overlay -- its members must be equal-width, and either view may be the
-    // wider one depending on NW/NT vs the raster dimensions -- so the record is
-    // the raw vector and each accessor takes its own slice.
+    // Both views sit in the low bits and the narrower one leaves the high bits
+    // unused. A packed union cannot express the overlay (its members must be
+    // equal-width, and either view may be the wider one), so the record is the
+    // raw vector and each reader takes its own slice.
     typedef logic [LANE_LAUNCH_BITS-1:0] cta_lane_t;
 
     typedef struct packed {
@@ -1483,11 +1622,9 @@ package VX_gpu_pkg;
     // tcu_args_t at 27 bits = 1+1+1+2+5+5+4+4+4. Sparse variants are distinct opcodes.
     localparam INST_ARGS_BITS = 3 + ALU_TYPE_BITS + 20 + 2;
 
-    // imm_hi: imm20 is bits [31:12] of the immediate (LUI, AUIPC).
-    // imm_x2: imm20 counts halfwords (JAL, conditional branches).
     typedef struct packed {
-        logic imm_hi;
-        logic imm_x2;
+        logic __padding;
+        logic is_sub;       // the ALU adder subtracts (SUB*, SLT*); set by the decoder
         logic use_PC;
         logic use_imm;
         logic is_w;
@@ -1498,13 +1635,13 @@ package VX_gpu_pkg;
 
     // Branch instructions (JAL/JALR/B/SYS) execute on the ALU pipeline.
     typedef struct packed {
-        logic imm_hi;
-        logic imm_x2;
+        logic __padding;
+        logic is_sub;       // the ALU adder subtracts (conditional branch compare); set by the decoder
         logic use_PC;
         logic use_imm;
         logic is_rvc;
         logic [ALU_TYPE_BITS-1:0] xtype;
-        logic [19:0] imm20;
+        logic [19:0] imm20;   // with use_PC, in halfwords: the ALU appends a zero bit
     } br_args_t;
     `PACKAGE_ASSERT($bits(br_args_t) == $bits(alu_args_t))
     `PACKAGE_ASSERT($bits(br_args_t) == INST_ARGS_BITS)
@@ -1537,8 +1674,13 @@ package VX_gpu_pkg;
     // (the expander clears it), so the LSU stays a general-purpose unit.
     // Spends two of the struct's spare padding bits -- INST_ARGS_BITS is
     // unchanged (the PACKAGE_ASSERT below proves it).
+    // amo_pair marks the companion uops of a register-pair atomic (AMO64,
+    // VX_uop_amo): with is_store, the comparand stage (rd/rd+1 ride rs2/rs3
+    // and are held for the atomic); without, the high-half uop that reserves
+    // rd+1 and retires with the atomic's response. Neither sends a memory
+    // request. It spends the struct's last spare bit.
     typedef struct packed {
-        logic [(INST_ARGS_BITS-1-1-12-2-1-1-$bits(amo_op_e)-2-2)-1:0] __padding;
+        logic                       amo_pair;
         logic [1:0]                 export_mask;
         logic                       amo_valid;
         logic                       amo_unsigned;
@@ -1606,8 +1748,14 @@ package VX_gpu_pkg;
     // TEX stage-select width — used here in the core op-args encoding, so it is
     // owned by the core package (not VX_tex_pkg, which the core cannot import).
     localparam TEX_STAGE_BITS = `CLOG2(`VX_TEX_STAGE_COUNT);
+    // `cmp` is vx_tex_cmp (funct3=1): rs3 carries an f32 depth reference
+    // instead of the lod operand, whose fields ride above u and v.
+    // `desc` (descriptor mode, funct2[1] of vx_tex): the texture is the warp's
+    // VX_CSR_TEX_DESC descriptor, not DCR stage `stage`.
     typedef struct packed {
-        logic [INST_ARGS_BITS-TEX_STAGE_BITS-1:0] __padding;
+        logic [INST_ARGS_BITS-TEX_STAGE_BITS-3:0] __padding;
+        logic                                     desc;
+        logic                                     cmp;
         logic [TEX_STAGE_BITS-1:0]                stage;
     } tex_args_t;
     `PACKAGE_ASSERT($bits(tex_args_t) == INST_ARGS_BITS)
@@ -1633,9 +1781,11 @@ package VX_gpu_pkg;
     // getwf/getw) or the per-uop target slot stamped by the macro-op expander
     // (trace). `count` is the GETWF/GETW window length. `uop` carries the
     // per-uop role/index filled by the sequencer's VX_gfx_uops expander (0 for
-    // non-macro ops). Literal widths here avoid a VX_rtu_pkg dependency.
+    // non-macro ops). `pl` marks a TRACE whose scene/flags/cull are per lane.
+    // Literal widths here avoid a VX_rtu_pkg dependency.
     typedef struct packed {
-        logic [INST_ARGS_BITS-16-1:0] __padding;
+        logic [INST_ARGS_BITS-17-1:0] __padding;
+        logic                        pl;
         logic [2:0]                  uop;
         logic [3:0]                  count;
         logic [4:0]                  slot;
@@ -1729,11 +1879,16 @@ package VX_gpu_pkg;
         logic [NUM_REGS_BITS-1:0]   rs3;
         logic                       fu_lock;
         logic                       fu_unlock;
-    `ifdef EXT_LDST_ANY_ENABLE
-        // hand the next issue cycle to another ready warp
-        logic                       issue_yield;
-    `endif
     } ibuffer_t;
+
+    // The uop sequencer's issue hint: fu_lock on a sequence's first uop,
+    // fu_unlock on its last, both on a lone instruction. A uop with neither
+    // continues a sequence: while its warp holds the issue lock it keeps it,
+    // and while the lock is open it hands the next issue cycle to another warp
+    // that also continues one (UOP_ISSUE_YIELD_ENABLE).
+    function automatic logic uop_hint_continue(input logic fu_lock, input logic fu_unlock);
+        return ~fu_lock && ~fu_unlock;
+    endfunction
 
     typedef struct packed {
         logic [UUID_WIDTH-1:0]      uuid;
@@ -1825,6 +1980,11 @@ package VX_gpu_pkg;
         logic [NUM_REGS_BITS-1:0]           rd;
         logic [`VX_CFG_SIMD_WIDTH-1:0][XLENB-1:0]  byteen;
         logic [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0]  data;
+    `ifdef LSU_WIDE_ENABLE
+        // a wide load's group: registers rd .. rd + 2^count - 1 of the
+        // phase's threads (see VX_opc_unit)
+        logic [WB_GRP_BITS-1:0]             grp;
+    `endif
         logic                               sop;
         logic                               eop;
     } writeback_t;
@@ -1882,7 +2042,7 @@ package VX_gpu_pkg;
 
 // Declared unconditionally, because its references do not agree on a guard:
 // the ports of VX_mmu and VX_tlb_l1 and the signals in VX_socket are gated on
-// PERF_ENABLE, while the field in pipeline_perf_t is gated on VM. Gating the
+// PERF_ENABLE, while the field in sysmem_perf_t is gated on VM. Gating the
 // declaration on either one alone breaks the other combination -- VM without
 // PERF, or PERF without VM. The latter is what failed here: Vivado elaborates
 // every file in the source list whether or not the module is ever instantiated,
@@ -1958,6 +2118,10 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] tri_tests;
         logic [PERF_CTR_BITS-1:0] callbacks;
         logic [PERF_CTR_BITS-1:0] busy;
+        logic [PERF_CTR_BITS-1:0] evictions;  // parked traces spilled to make room
+        logic [PERF_CTR_BITS-1:0] restores;   // spilled traces brought back
+        logic [PERF_CTR_BITS-1:0] refetches;  // records written again for a later WAIT
+        logic [PERF_CTR_BITS-1:0] leaks;      // open traces flushed when their warp started over
     } rtu_perf_t;
 `endif
 
@@ -1970,6 +2134,14 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] branches;
         logic [PERF_CTR_BITS-1:0] divergence;
     } sched_perf_t;
+
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    // primitive-order merge (VX_frag_order_unit)
+    typedef struct packed {
+        logic [PERF_CTR_BITS-1:0] waits;   // FRAG_WAITs
+        logic [PERF_CTR_BITS-1:0] skips;   //   granted while an older ticket was held
+    } frag_perf_t;
+`endif
 
     typedef struct packed {
         logic [PERF_CTR_BITS-1:0] stalls;
@@ -1991,6 +2163,9 @@ package VX_gpu_pkg;
         lmem_perf_t  lmem;
         coalescer_perf_t coalescer;
         mem_perf_t   mem;
+    `ifdef VX_CFG_VM_ENABLE
+        mmu_perf_t   mmu;   // TLB counters per socket, walker counters per device
+    `endif
     `ifdef VX_CFG_EXT_DXA_ENABLE
         dxa_perf_t   dxa;
     `endif
@@ -2019,8 +2194,8 @@ package VX_gpu_pkg;
     `ifdef VX_CFG_EXT_TCU_ENABLE
         tcu_perf_t                tcu;
     `endif
-    `ifdef VX_CFG_VM_ENABLE
-        mmu_perf_t                mmu;
+    `ifdef VX_CFG_EXT_RASTER_ENABLE
+        frag_perf_t               frag;
     `endif
         logic [PERF_CTR_BITS-1:0] ifetches;
         logic [PERF_CTR_BITS-1:0] loads;
@@ -2032,7 +2207,7 @@ package VX_gpu_pkg;
     ///////////////////////// LSU memory Parameters ///////////////////////////
 
     localparam LSU_WORD_SIZE        = XLENB;
-    localparam LSU_ADDR_WIDTH	    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(LSU_WORD_SIZE));
+    localparam LSU_ADDR_WIDTH       = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(LSU_WORD_SIZE));
     localparam LSU_MEM_BATCHES      = 1;
     localparam LSU_TAG_ID_BITS      = (`CLOG2(`VX_CFG_LSU_PENDING_SIZE) + `CLOG2(LSU_MEM_BATCHES));
     localparam LSU_TAG_WIDTH        = (UUID_WIDTH + LSU_TAG_ID_BITS);
@@ -2074,13 +2249,13 @@ package VX_gpu_pkg;
         logic                                                       eop;
     } lsu_rsp_data_t;
 
-    // DXA lmem tag and attr widths for DMA arb.
+    // DXA lmem tag and attr widths on the LMEM DMA row-write port.
     localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + 1);
     localparam DXA_LMEM_ENGINE_TAG_W = UUID_WIDTH + 1;
     localparam DXA_LMEM_TAG_W = DXA_LMEM_ENGINE_TAG_W + NC_BITS;
     localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + arb_sel_bits(`VX_CFG_NUM_DXA_CORES, 1);
 
-    // TCU lmem tag and attr widths for DMA arb.
+    // TCU lmem tag and attr widths on the LMEM DMA row-read port.
     // Masters into the TCU LMEM port: BLOCK_SIZE abufs + 1 shared bbuf.
     // (Sparse metadata does not fetch from LMEM — it preloads into the
     // VX_tcu_sp_meta SRAM via TCU_LD ahead of the MMA dispatch.)
@@ -2095,11 +2270,8 @@ package VX_gpu_pkg;
     localparam LMEM_DMA_DATA_SIZE  = `VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE;
     localparam LMEM_DMA_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(`VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE);
     localparam LMEM_DMA_ATTR_W     = `MAX(DXA_LMEM_ATTR_W, TCU_LMEM_ATTR_W);
-    localparam LMEM_DMA_DXA_IDX    = 0;
-    localparam LMEM_DMA_TCU_IDX    = LMEM_DMA_DXA_IDX + `VX_CFG_EXT_DXA_ENABLED;
-    localparam LMEM_DMA_INPUTS     = `VX_CFG_EXT_DXA_ENABLED + `VX_CFG_TCU_WGMMA_ENABLED;
-    localparam LMEM_DMA_IN_TAG_MAX = `MAX(DXA_LMEM_OUT_TAG_W, TCU_LMEM_TAG_W);
-    localparam LMEM_DMA_TAG_WIDTH  = LMEM_DMA_IN_TAG_MAX + arb_sel_bits(LMEM_DMA_INPUTS, 1);
+    localparam LMEM_DMA_WR_TAG_W   = DXA_LMEM_OUT_TAG_W;  // DXA row writes
+    localparam LMEM_DMA_RD_TAG_W   = TCU_LMEM_TAG_W;      // TCU row reads
 
     // Alignment of every CTA's LMEM slot, and so of its LMEM base. A DMA agent
     // moves whole bank rows: a block-major WGMMA operand must start one, and
@@ -2163,7 +2335,7 @@ package VX_gpu_pkg;
     localparam DCACHE_SECTOR_SIZE   = `VX_CFG_DCACHE_SECTOR_SIZE;
 
     // Input request size (using coalesced memory blocks)
-    localparam DCACHE_CHANNELS	    = `UP((`VX_CFG_NUM_LSU_LANES * LSU_WORD_SIZE) / DCACHE_WORD_SIZE);
+    localparam DCACHE_CHANNELS      = `UP((`VX_CFG_NUM_LSU_LANES * LSU_WORD_SIZE) / DCACHE_WORD_SIZE);
     localparam DCACHE_NUM_REQS	    = `VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS;
     localparam DCACHE_NUM_BANKS     = `VX_CFG_DCACHE_NUM_BANKS;
     localparam L1_MEM_PORTS         = `VX_CFG_L1_MEM_PORTS;
@@ -2214,28 +2386,44 @@ package VX_gpu_pkg;
     ////////////////////////// Tex / Tcache Parameters ////////////////////////
 `ifdef VX_CFG_EXT_TEX_ENABLE
     // tex unit: per-request queue + per-request tag
-    localparam TEX_REQ_TAG_WIDTH      = (UUID_WIDTH + `CLOG2(`VX_CFG_TEX_REQ_QUEUE_SIZE));
+    localparam TEX_REQ_TAG_WIDTH      = (UUID_WIDTH + `LOG2UP(`VX_CFG_TEX_REQ_QUEUE_SIZE));
     // core-level arb: SFU blocks -> the core's texture bus
     localparam TEX_CORE_TAG_WIDTH     = (TEX_REQ_TAG_WIDTH + arb_sel_bits(`VX_CFG_NUM_SFU_BLOCKS, 1));
     // Single socket-level arb: socket cores -> per-socket TEX units
     localparam TEX_REQ_ARB1_TAG_WIDTH = (TEX_CORE_TAG_WIDTH + arb_sel_bits(`VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_TEX_CORES));
 
+`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
+    // TEX format extension: a tap reads the 16-byte word holding its texel or
+    // 4x4 block; the decoder at the tcache response turns it into a tap word.
+    localparam TCACHE_WORD_SIZE     = 16;
+`else
     localparam TCACHE_WORD_SIZE     = 4;
+`endif
     localparam TCACHE_ADDR_WIDTH    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(TCACHE_WORD_SIZE));
     localparam TCACHE_LINE_SIZE     = `VX_CFG_L1_LINE_SIZE;
     localparam TCACHE_NUM_REQS      = `VX_CFG_TCACHE_NUM_BANKS;
 
-    // Mip levels a sample reads at once: two, so a mip-linear sample carries
-    // both levels in one request and no stage has to pair two responses.
-    localparam TEX_NUM_LEVELS       = 2;
+    // Mip levels a pass reads: one. A mip-linear sample runs as two passes of
+    // the one bilinear datapath (VX_tex_core's pass replay), and the sampler
+    // blends the second with the first, which waits in its hold RAM.
+    localparam TEX_NUM_LEVELS       = 1;
 
     // Per-tex-unit memory port count (4 bilinear taps × levels × NUM_SFU_LANES)
     localparam TEX_MEM_REQS         = (4 * TEX_NUM_LEVELS * `VX_CFG_NUM_SFU_LANES);
 
     localparam TCACHE_BATCH_SEL_BITS = arb_sel_bits(TEX_MEM_REQS, TCACHE_NUM_REQS);
-    localparam TCACHE_TAG_ID_BITS    = (`CLOG2(`VX_CFG_TEX_MEM_QUEUE_SIZE) + TCACHE_BATCH_SEL_BITS);
+    // VX_tex_mem's request ids; descriptor mode adds a top id bit that marks
+    // a descriptor fill's word read (its word index in the low bits)
+    localparam TEX_MEM_ID_BITS    = (`LOG2UP(`VX_CFG_TEX_MEM_QUEUE_SIZE) + TCACHE_BATCH_SEL_BITS);
+`ifdef EXT_TEX_DESC_ENABLE
+    localparam TCACHE_TAG_ID_BITS    = (TEX_MEM_ID_BITS + 1);
+`else
+    localparam TCACHE_TAG_ID_BITS    = TEX_MEM_ID_BITS;
+`endif
     // Core-side (tex_core's cache_bus_if) tag width.
     localparam TCACHE_TAG_WIDTH      = (UUID_WIDTH + TCACHE_TAG_ID_BITS);
+    // VX_tex_mem's side of the TEX core's tcache port
+    localparam TEX_MEM_CACHE_TAG_WIDTH = (UUID_WIDTH + TEX_MEM_ID_BITS);
     // Cache-side tag width = core-side + 1 bit reserved by VX_dcr_flush, so
     // a flush token can be injected without aliasing real requests.
     localparam TCACHE_BUS_TAG_WIDTH  = (TCACHE_TAG_WIDTH + 1);
@@ -2254,28 +2442,29 @@ package VX_gpu_pkg;
     localparam RCACHE_LINE_SIZE      = `VX_CFG_L1_LINE_SIZE;
     localparam RCACHE_NUM_REQS       = `VX_CFG_RCACHE_NUM_BANKS;
 
-    // Per-raster-unit primitive-fetch port count. 9 = 3 vertices × 3 attributes
-    // (edge coefficients). With early-Z the record also carries the screen-space
-    // depth plane {A',B',C'} that follows the 9 edge words, so the fetch is
-    // widened to 12 words; without early-Z the fetch stays 9 words (byte-identical
-    // to the no-early-Z pipeline). The early-Z committed-depth read is coherent
-    // with the ROP and thus goes through the OM's ocache, never the rcache — so
-    // the rcache carries a single requester (the fetch unit) in either build.
+    // Per-raster-unit primitive-fetch port count: the primitive's scissor
+    // rectangle (2 words) then 9 = 3 vertices × 3 attributes (edge coefficients).
+    // With early-Z the record also carries the screen-space depth plane
+    // {A',B',C'} that follows the 9 edge words, so the fetch is widened to 14
+    // words; without early-Z it stays 11. The early-Z committed-depth read is
+    // coherent with the ROP and thus goes through the OM's ocache, never the
+    // rcache — so the rcache carries a single requester (the fetch unit) in
+    // either build.
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
-    localparam RASTER_MEM_REQS       = 12;
+    localparam RASTER_MEM_REQS       = 14;
 `else
-    localparam RASTER_MEM_REQS       = 9;
+    localparam RASTER_MEM_REQS       = 11;
 `endif
 
     localparam RCACHE_BATCH_SEL_BITS = arb_sel_bits(RASTER_MEM_REQS, RCACHE_NUM_REQS);
-    localparam RCACHE_TAG_ID_BITS    = (`CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + RCACHE_BATCH_SEL_BITS);
+    localparam RCACHE_TAG_ID_BITS    = (`LOG2UP(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + RCACHE_BATCH_SEL_BITS);
 
     // The primitive/tile fetch unit owns a VX_mem_scheduler whose memory-side tag
     // width is UUID + CLOG2(queue_size) + batch-select bits. The scheduler runs
     // un-coalesced (LINE_SIZE defaults to WORD_SIZE), so each request is its own
     // batch: mem-tag width = UUID + CLOG2(queue_size) + arb_sel_bits(reqs,
     // channels). This matches the scheduler's internal MEM_TAG_WIDTH.
-    localparam RCACHE_FETCH_TAG_WIDTH  = (UUID_WIDTH + `CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(RASTER_MEM_REQS, RCACHE_NUM_REQS));
+    localparam RCACHE_FETCH_TAG_WIDTH  = (UUID_WIDTH + `LOG2UP(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(RASTER_MEM_REQS, RCACHE_NUM_REQS));
     // The rcache carries only the fetch requester (early-Z reads the ocache).
     localparam RCACHE_TAG_WIDTH      = RCACHE_FETCH_TAG_WIDTH;
     // Cache-side bus width (raster_core → flush wrapper → rcache).
@@ -2298,11 +2487,12 @@ package VX_gpu_pkg;
     // rate. Fill rate scales with NUM_OM_CORES x OCACHE_NUM_BANKS instead.
     localparam OM_CORE_LANES         = 1;
 
-    // Per-OM-unit memory port count (2 ports × OM_CORE_LANES: color + depth)
-    localparam OM_MEM_REQS           = (2 * OM_CORE_LANES);
+    // Per-OM-unit memory port count (3 ports × OM_CORE_LANES: depth, colour,
+    // and the stencil word of a D32F_S8 texel)
+    localparam OM_MEM_REQS           = (3 * OM_CORE_LANES);
 
     localparam OCACHE_BATCH_SEL_BITS = arb_sel_bits(OM_MEM_REQS, OCACHE_NUM_REQS);
-    localparam OCACHE_TAG_ID_BITS    = (`CLOG2(`VX_CFG_OM_MEM_QUEUE_SIZE) + OCACHE_BATCH_SEL_BITS);
+    localparam OCACHE_TAG_ID_BITS    = (`LOG2UP(`VX_CFG_OM_MEM_QUEUE_SIZE) + OCACHE_BATCH_SEL_BITS);
     localparam OCACHE_TAG_WIDTH      = (UUID_WIDTH + OCACHE_TAG_ID_BITS);
 
     // Early-Z committed-depth read shares the ocache so it is coherent with the
@@ -2316,7 +2506,7 @@ package VX_gpu_pkg;
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     localparam OCACHE_EARLYZ_REQS      = (4 * `VX_CFG_NUM_THREADS);
     // Per-slice reader scheduler tag (one committed-depth word per covered pixel).
-    localparam OCACHE_EARLYZ_REQ_TAG_WIDTH = (UUID_WIDTH + `CLOG2(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(OCACHE_EARLYZ_REQS, OCACHE_NUM_REQS));
+    localparam OCACHE_EARLYZ_REQ_TAG_WIDTH = (UUID_WIDTH + `LOG2UP(`VX_CFG_RASTER_MEM_QUEUE_SIZE) + arb_sel_bits(OCACHE_EARLYZ_REQS, OCACHE_NUM_REQS));
     // A raster engine merges its NUM_SLICES readers onto its single ocache input
     // group; the intra-core arbiter adds slice-select bits above the reader tag.
     localparam OCACHE_EARLYZ_SLICE_SEL = `CLOG2(`VX_CFG_RASTER_NUM_SLICES);
@@ -2351,8 +2541,11 @@ package VX_gpu_pkg;
     localparam RTCACHE_ADDR_WIDTH    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(RTCACHE_WORD_SIZE));
     localparam RTCACHE_LINE_SIZE     = `VX_CFG_L1_LINE_SIZE;
     localparam RTCACHE_NUM_REQS      = 1;
-    // The core-side tag carries the RTU context index.
-    localparam RTCACHE_TAG_ID_BITS   = `CLOG2(`VX_CFG_RTU_NUM_CTX);
+    // the RTU core tags each node fetch with its context, and each spill-record
+    // access with its row and, for a row wider than a line, its part (above them)
+    localparam RTCACHE_SPILL_PART_BITS = `CLOG2(`MAX(1, (`VX_CFG_NUM_THREADS * 4) / RTCACHE_LINE_SIZE));
+    localparam RTCACHE_TAG_ID_BITS   = 1 + `MAX(`UP(`CLOG2(`VX_CFG_RTU_NUM_CTX)),
+                                            `CLOG2(`VX_RT_SPILL_ROWS) + RTCACHE_SPILL_PART_BITS);
     localparam RTCACHE_TAG_WIDTH     = (UUID_WIDTH + RTCACHE_TAG_ID_BITS);
     localparam RTCACHE_BUS_TAG_WIDTH = (RTCACHE_TAG_WIDTH + 1);
     localparam RTCACHE_MEM_DATA_WIDTH= (RTCACHE_LINE_SIZE * 8);
@@ -2405,14 +2598,17 @@ package VX_gpu_pkg;
     localparam L2_SOCKET_REQS       = NUM_SOCKETS * L1_MEM_PORTS;
 
     // Cluster-resident graphics caches add dedicated L2 input slots
-    localparam L2_GFX_REQS          = `VX_CFG_EXT_RASTER_ENABLED + `VX_CFG_EXT_OM_ENABLED;
+    // (and the geometry front end's line port, VX_CFG_EXT_GEOM_ENABLE)
+    localparam L2_GFX_REQS          = `VX_CFG_EXT_RASTER_ENABLED + `VX_CFG_EXT_OM_ENABLED + `VX_CFG_EXT_GEOM_ENABLED;
     localparam L2_GFX_RASTER_IDX    = L2_SOCKET_REQS;
     localparam L2_GFX_OM_IDX        = L2_GFX_RASTER_IDX + `VX_CFG_EXT_RASTER_ENABLED;
+    localparam L2_GFX_GEOM_IDX      = L2_GFX_OM_IDX + `VX_CFG_EXT_OM_ENABLED;
 
     // Cluster unit MMU ports (CLUSTER_UNIT_MMU_ENABLE), in L2 client order.
     localparam CMMU_RCACHE_IDX      = 0;
     localparam CMMU_OCACHE_IDX      = CMMU_RCACHE_IDX + `VX_CFG_EXT_RASTER_ENABLED;
-    localparam CMMU_NUM_REQS        = `VX_CFG_EXT_RASTER_ENABLED + `VX_CFG_EXT_OM_ENABLED;
+    localparam CMMU_GEOM_IDX        = CMMU_OCACHE_IDX + `VX_CFG_EXT_OM_ENABLED;
+    localparam CMMU_NUM_REQS        = `VX_CFG_EXT_RASTER_ENABLED + `VX_CFG_EXT_OM_ENABLED + `VX_CFG_EXT_GEOM_ENABLED;
 
     // With one cluster, an L2 and no L3, that L2 is the LLC: the device
     // walker's PTE fetches ride it through a dedicated client slot, so a

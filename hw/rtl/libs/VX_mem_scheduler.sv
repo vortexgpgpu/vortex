@@ -43,6 +43,9 @@ module VX_mem_scheduler #(
     // all feeding the one output register -- which then cannot be placed near
     // its own data. Distributed RAM lands in the slices that hold that register.
     parameter REQQ_LUTRAM   = 0,
+    // the pending table's allocator takes its next slot from registers only
+    // (VX_allocator FREE_REG): the response handshake leaves its encoder
+    parameter IBUF_FREE_REG = 0,
 
     parameter WORD_WIDTH    = WORD_SIZE * 8,
     parameter LINE_WIDTH    = LINE_SIZE * 8,
@@ -51,10 +54,10 @@ module VX_mem_scheduler #(
     parameter MERGED_REQS   = CORE_REQS / PER_LINE_REQS,
     parameter MEM_BATCHES   = `CDIV(MERGED_REQS, MEM_CHANNELS),
     parameter MEM_BATCH_BITS= `CLOG2(MEM_BATCHES),
-    parameter MEM_QUEUE_ADDRW= `CLOG2(COALESCE_ENABLE ? MEM_QUEUE_SIZE : PENDING_SIZE),
+    parameter MEM_QUEUE_ADDRW= `LOG2UP(COALESCE_ENABLE ? MEM_QUEUE_SIZE : PENDING_SIZE),
     parameter MEM_ADDR_WIDTH= ADDR_WIDTH - `CLOG2(PER_LINE_REQS),
     parameter MEM_TAG_WIDTH = UUID_WIDTH + MEM_QUEUE_ADDRW + MEM_BATCH_BITS,
-    parameter PENDING_ADDRW = `CLOG2(PENDING_SIZE)
+    parameter PENDING_ADDRW = `LOG2UP(PENDING_SIZE)
 ) (
     input wire clk,
     input wire reset,
@@ -249,7 +252,8 @@ module VX_mem_scheduler #(
     VX_index_buffer #(
         .DATAW (TAG_ID_WIDTH),
         .SIZE  (PENDING_SIZE),
-        .LUTRAM(LUTRAM)
+        .LUTRAM(LUTRAM),
+        .FREE_REG (IBUF_FREE_REG)
     ) req_ibuf (
         .clk          (clk),
         .reset        (reset),
@@ -550,9 +554,12 @@ module VX_mem_scheduler #(
             for (genvar i = 0; i < CORE_CHANNELS; ++i) begin : g_rsp_store
                 for (genvar j = 0; j < CORE_BATCHES; ++j) begin : g_j
                     wire [WORD_WIDTH-1:0] rsp_store_rdata;
-                    wire rsp_wren = mem_rsp_fire_s
-                                && (BATCH_SEL_WIDTH'(j) == rsp_batch_idx)
-                                && ((CORE_CHANNELS == 1) || mem_rsp_mask_s[i]);
+                    // A lane of the fragment at the input reads its own word
+                    // whether or not the fragment fires, so the response
+                    // holds its data while the caller stalls it.
+                    wire rsp_cur  = (BATCH_SEL_WIDTH'(j) == rsp_batch_idx)
+                                 && ((CORE_CHANNELS == 1) || mem_rsp_mask_s[i]);
+                    wire rsp_wren = mem_rsp_fire_s && rsp_cur;
                     VX_dp_ram #(
                         .DATAW  (WORD_WIDTH),
                         .SIZE   (PENDING_SIZE),
@@ -568,7 +575,7 @@ module VX_mem_scheduler #(
                         .raddr (ibuf_raddr),
                         .rdata (rsp_store_rdata)
                     );
-                    assign rsp_store_n[i][j] = rsp_wren ? mem_rsp_data_s[i] : rsp_store_rdata;
+                    assign rsp_store_n[i][j] = rsp_cur ? mem_rsp_data_s[i] : rsp_store_rdata;
                 end
             end
 

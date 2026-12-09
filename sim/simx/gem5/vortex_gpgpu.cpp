@@ -216,6 +216,10 @@ private:
             if (start_fn_) start_fn_(start_ctx_);
         };
         h.vortex_busy = [this]() -> bool { return vortex_running_; };
+        // vortex_running_ is set in vortex_start and cleared by the Vortex tick
+        // event, which can run before the CP's next tick at the same edge: a
+        // kernel over in its first cycle (an empty grid) is never seen busy.
+        h.busy_from_start = true;
         h.display = (display_ != nullptr);
         return h;
     }

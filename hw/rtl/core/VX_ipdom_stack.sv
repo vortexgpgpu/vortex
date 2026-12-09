@@ -65,7 +65,7 @@ module VX_ipdom_stack import VX_gpu_pkg::*; #(
                 end else if (pop_s) begin
                     wr_ptr_r <= wr_ptr_r - ADDRW'(q_idx);
                     empty_r  <= (rd_ptr == 0) && q_idx;
-                    full_r   <= 0;
+                    full_r   <= full_r && ~q_idx;
                 end
             end
         end

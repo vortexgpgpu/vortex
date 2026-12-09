@@ -86,6 +86,18 @@ tests:
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
   args: -d5
+# A 16-lane ALU under a 32-thread warp (the h100 and rtx2060 profiles): the
+# masked-issue section issues the copy from the warp's last thread alone, so the
+# descriptor's WGATHER leaves the first ALU packet unwritten and the DXA must
+# read the packet that holds the active lane.
+- id: dxa_copy-alu16
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
+  args: -d2 -t0 8 -t1 4 -m
 - id: dxa_copy-2c2s
   via: blackbox
   drivers:
@@ -98,6 +110,16 @@ tests:
     cores: 2
     l2cache: true
   args: -d3
+# A copy whose completion event drains before any warp arrives at its barrier:
+# the event alone must not complete a generation (async_barrier's barrier-3).
+- id: async_barrier-dxa
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: async_barrier
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/core/VX_bar_unit.sv, sim/simx/barrier_unit.cpp]
 - id: dxa_copy_mcast-1
   via: blackbox
   drivers:
@@ -131,6 +153,17 @@ tests:
   shape:
     threads: 8
   args: -r16 -c16 -R16 -C8
+# More warps than XLEN bits (48 > 32): the receiver mask is the low
+# 32 bits of rs2 lane 3, not NUM_WARPS bits of it.
+- id: dxa_copy_mcast-w48
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_copy_mcast
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  shape:
+    warps: 48
 # Multicast resolves peers as issuer_base + rank*stride, which only holds while a
 # cluster's CTAs stay co-resident. At a 1-wide fan-out that is free, so these are
 # the cells that actually exercise it: a split cluster deadlocks on its rendezvous.
@@ -306,6 +339,19 @@ tests:
   app: sgemm_tcu_wg_dxa_mcast
   configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE=DPI
   args: -m 128 -n 64 -k 32
+# Four-warp CTAs in clusters that fill the core, at four issue slices on two
+# fetch lanes: a later member starts at the dispatcher's rotation pointer and
+# each rank waits for its own slice.
+- id: sgemm_tcu_wg_dxa_mcast-iw4
+  touches: [hw/rtl/core/VX_cta_dispatch.sv, sim/simx/cta_dispatcher.cpp]
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa_mcast
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  args: -m 128 -n 128 -k 32
 # A per-CTA LMEM size that is not a slot-pitch multiple, passed as the multicast
 # stride: the device rounds it to the pitch the receivers sit at.
 - id: sgemm_tcu_wg_dxa_mcast-pad
@@ -473,6 +519,44 @@ tests:
   shape:
     threads: 32
     warps: 8
+# K-major B (B^T staged row-major by DXA): the B buffer reads the rows of a
+# block whose words lie in one bank row at once and keeps the reads in flight.
+- id: sgemm_tcu_wg_dxa-kmajor
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DB_KMAJOR
+# Guards the K-major B fetch's cycles, and its SimX parity in the same run.
+- id: perf_gate-wg-dxa-kmajor
+  check: perf_gate
+  via: blackbox
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k128
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DB_KMAJOR
+# K-major B with padded rows at 32 threads: a block has 4 rows of a 4-word
+# K-slice. A 24-element (12-word) row stride starts the blocks at bank-row lanes
+# 0, 4, 16 and 20 (by step_n, step_k), so at XLEN 32 (32-word bank row) their
+# rows split into reads of 3+1, 3+1, 2+2 and 1+3.
+- id: sgemm_tcu_wg_dxa-kmajor-pad
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg_dxa
+  args: -m128 -n128 -k64
+  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DB_KMAJOR -DB_LDM_PAD=8
+  shape:
+    threads: 32
+    warps: 8
 # Doubled-K FEDP: the DXA block-major producer must follow the consumer's
 # block K extent, which the descriptor conveys explicitly.
 - id: sgemm_tcu_wg_dxa-fedp2k
@@ -530,35 +614,38 @@ tests:
   - rtlsim
   app: dxa_kmajor_check
   configs: -DVX_CFG_EXT_DXA_ENABLE
-
-# SimX<->rtlsim cycle parity on the DXA engine: same config on both drivers,
-# cycles must agree within tolerance (see core.yaml).
-- id: model_parity-copy
-  check: model_parity
-  # Retired instructions match exactly and the cycle gap is now within tolerance
-  # (~4.8%): the SimX LSU decoupled-pending-pool timing closed the former ~9% gap.
+# One lane issues the copy, so the descriptor's lane 0 (the WGATHER source lane:
+# LMEM address, coordinate 2) is masked; at 8 threads the first group's lanes
+# are all masked and the gathers fall back to the issuing lane.
+- id: dxa_lane-1
   via: blackbox
-  app: dxa_copy
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_lane
   configs: -DVX_CFG_EXT_DXA_ENABLE
-  args: -d1
+  args: -l1
+- id: dxa_lane-2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_lane
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=8
+  args: -l5
 
-# Perf-regression twin of the model_parity-copy benchmark (same run, cycles-vs-baseline).
+# DXA gate cases: each runs once, rtlsim against its perf baseline and SimX
+# against that same run (see core.yaml).
 - id: perf_gate-copy
   check: perf_gate
   via: blackbox
   app: dxa_copy
   args: -d1
   configs: -DVX_CFG_EXT_DXA_ENABLE
-# Multicast DXA copy: intra-core multicast handshake microbench (work is
-# num_recv x tile by design; rtlsim determinism makes the small run gateable).
-# Parity twin precedes each perf_gate case (same app/config on both drivers).
   shape:
     threads: [4, 16]
-- id: model_parity-copy-mcast
-  check: model_parity
-  via: blackbox
-  app: dxa_copy_mcast
-  configs: -DVX_CFG_EXT_DXA_ENABLE
+# Multicast DXA copy: intra-core multicast handshake microbench (work is
+# num_recv x tile by design; rtlsim determinism makes the small run gateable).
 - id: perf_gate-copy-mcast
   check: perf_gate
   via: blackbox
@@ -568,48 +655,26 @@ tests:
   # width (it asserts tile_cols == NUM_THREADS for a single-warp CTA).
 # DXA-staged shared-memory SGEMM (sgemm2 kernel with DXA operand producer).
 # tile 4 fits one 16-thread block on the default NT4/NW4 core.
-- id: model_parity-sgemm2-dxa
-  check: model_parity
-  via: blackbox
-  app: sgemm2_dxa
-  args: -n128 -t4 -m1
-  configs: -DVX_CFG_EXT_DXA_ENABLE
 - id: perf_gate-sgemm2-dxa
   check: perf_gate
   via: blackbox
   app: sgemm2_dxa
   args: -n128 -t4 -m1
   configs: -DVX_CFG_EXT_DXA_ENABLE
-# DXA-staged SGEMM with multicast fetch of the shared operand.
   shape:
     threads: [4, 16]
-- id: model_parity-sgemm2-dxa-mcast
-  check: model_parity
-  via: blackbox
-  app: sgemm2_dxa_mcast
-  args: -n128
-  configs: -DVX_CFG_EXT_DXA_ENABLE
+# DXA-staged SGEMM with multicast fetch of the shared operand.
 - id: perf_gate-sgemm2-dxa-mcast
   check: perf_gate
   via: blackbox
   app: sgemm2_dxa_mcast
   args: -n128
   configs: -DVX_CFG_EXT_DXA_ENABLE
+  shape:
+    threads: [4, 16]
 # WGMMA consumer fed by a DXA producer pipeline. K stays at 64: the test's
 # CPU reference does not replicate the TCU fp32 accumulation order, so K=128
 # drifts past the 10-ULP gate.
-  shape:
-    threads: [4, 16]
-- id: model_parity-wgmma-dxa
-  check: model_parity
-  via: blackbox
-  app: sgemm_tcu_wg_dxa
-  args: -m 128 -n 128 -k 64
-  # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
-  # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-  # Not warp-width swept: a warp-group MMA is defined over a 32-lane warp.
-  shape: {threads: 32, warps: 8}
 - id: perf_gate-wgmma-dxa
   check: perf_gate
   via: blackbox
@@ -620,15 +685,22 @@ tests:
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   # Not warp-width swept: a warp-group MMA is defined over a 32-lane warp.
   shape: {threads: 32, warps: 8}
+# Two LSU blocks: the TCU's operand reads use the local memory's second bank
+# port and run beside the DXA's writes.
+- id: perf_gate-wgmma-dxa-lsu2
+  check: perf_gate
+  via: blackbox
+  app: sgemm_tcu_wg_dxa
+  args: -m 128 -n 128 -k 64
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
+  shape: {threads: 32, warps: 8}
 # Sparse WGMMA consumer fed by a DXA producer pipeline.
-- id: model_parity-wgmma-sp-dxa
+- id: model_parity-wgmma-sp-dxa-lsu2
   check: model_parity
   via: blackbox
   app: sgemm_tcu_wg_sp_dxa
   args: -m 128 -n 128 -k 128
-  # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
-  # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=32 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape: {threads: 32, warps: 8}
 - id: perf_gate-wgmma-sp-dxa
   check: perf_gate
@@ -641,14 +713,6 @@ tests:
   shape: {threads: 32, warps: 8}
 # WGMMA + multicast DXA: the large shared operand is broadcast once. K=64 for
 # the same reference-tolerance reason as perf_gate-wgmma-dxa.
-- id: model_parity-wgmma-dxa-mcast
-  check: model_parity
-  via: blackbox
-  app: sgemm_tcu_wg_dxa_mcast
-  args: -m 128 -n 128 -k 64
-  # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
-  # several times the size, and a hosted CI runner cannot build it in a job.
-  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: perf_gate-wgmma-dxa-mcast
   check: perf_gate
   via: blackbox
@@ -657,9 +721,18 @@ tests:
   # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
   # several times the size, and a hosted CI runner cannot build it in a job.
   configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-
   shape:
-    threads: [4, 16]
+    threads: [4]
+- id: perf_gate-wgmma-dxa-mcast
+  check: perf_gate
+  via: blackbox
+  app: sgemm_tcu_wg_dxa_mcast
+  args: -m 128 -n 128 -k 64
+  # One execution block per unit: the four-block model ISSUE_WIDTH=4 implies is
+  # several times the size, and a hosted CI runner cannot build it in a job.
+  configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+  shape:
+    threads: [16]
 
 # The DXA-staged WGMMA accumulator stored with vx_stm
 # (VX_CFG_EXT_LDST_MATRIX_ENABLE).

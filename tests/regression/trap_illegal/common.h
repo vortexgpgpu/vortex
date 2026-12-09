@@ -15,6 +15,7 @@ enum {
   PROBE_SYSTEM_RESERVED,
   PROBE_SYSTEM_FUNCT3_4,
   PROBE_WFI,              // runs as a no-op
+  PROBE_ECALL_MCAUSE,     // an ecall behind a csrw mcause still queued in the SFU
   NUM_PROBES,
 };
 

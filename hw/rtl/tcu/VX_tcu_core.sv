@@ -109,7 +109,6 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // the output slice entering the array this cycle
     wire [SLICE_W-1:0] slice_idx;
     wire array_issue;
-    `UNUSED_VAR (array_issue)
     wire [SLICE_M_W-1:0] slice_m = SLICE_M_W'(32'(slice_idx) / PE_RATIO_N);
     wire [SLICE_N_W-1:0] slice_n = SLICE_N_W'(32'(slice_idx) % PE_RATIO_N);
 
@@ -128,7 +127,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `endif
     wire exe_ready_extra; // additional ready gating (tbuf_ready)
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
-    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] wmma_sp_meta;
+    wire [TCU_MAX_META_BLOCK_WIDTH-1:0] wmma_sp_meta; // the sparse metadata SRAM's block (VX_tcu_sp_meta below)
 `endif
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -157,7 +156,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     assign exe_ready_extra = ~is_wgmma || tbuf_ready;
 `else
-    assign rs1_data = execute_if.data.rs1_data;
+    // FEDP2K widens rs1_data past the RF operand; the upper half stays zero.
+    assign rs1_data = $bits(rs1_data)'(execute_if.data.rs1_data);
     assign rs2_data = execute_if.data.rs2_data;
   `ifdef VX_CFG_TCU_SPARSE_ENABLE
     wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block = wmma_sp_meta;
@@ -395,7 +395,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         logic [`LOG2UP(TCU_BLOCK_CAP)-1:0] word_idx;
         logic [1:0] byte_idx;
         begin
-            scale_k = MX_SCALE_IDX_W'(k_base_idx / mx_scale_block_size(fmt));
+            scale_k = MX_SCALE_IDX_W'(k_base_idx >> mx_scale_block_log2(fmt));
             scale_row = scale_blocks_k_nz ? (MX_SCALE_IDX_W'(mn_idx) << scale_blocks_k_lg2) : '0;
             scale_idx = scale_row + scale_k;
             word_idx = `LOG2UP(TCU_BLOCK_CAP)'(scale_idx >> 2);
@@ -456,6 +456,24 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     wire [TCU_TC_M-1:0][TCU_TC_N-1:0][31:0] d_val;
     wire [PE_M-1:0][PE_N-1:0][31:0] d_pe;
+
+    // The array free-runs, but only the PIPE_LATENCY cycles after a slice
+    // enters it carry a result anyone reads (fedp_done / slice_done), so with
+    // clock gating it is clocked only then and holds its state otherwise.
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    wire fedp_clk;
+    VX_pipe_clockgate #(
+        .DEPTH (PIPE_LATENCY)
+    ) fedp_cg (
+        .clk_in   (clk),
+        .reset    (reset),
+        .enable   (1'b1),
+        .valid_in (array_issue),
+        .clk_out  (fedp_clk)
+    );
+`else
+    `UNUSED_VAR (array_issue)
+`endif
 
     for (genvar i = 0; i < PE_M; ++i) begin : g_i
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
@@ -584,7 +602,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 .ROW_W        (ROW_W),
                 .COL_W        (COL_W)
             ) pe (
-                .clk         (clk),
+                .clk         (`GATED_CLK(clk, fedp_clk)),
                 .reset       (reset),
                 .fmt_s       (fmt_s),
                 .fmt_d       (fmt_d),

@@ -343,16 +343,16 @@ public:
     bool col_major = false;
   };
 
-  Impl(TcuUnit* simobject, Core* core)
-    : simobject_(simobject)
-    , core_(core)
-    , sparse_meta_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(kMetaBanks * kMaxMetaCols, 0))
-  #ifdef VX_CFG_TCU_MX_ENABLE
-    , mx_meta_a_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
-    , mx_meta_b_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
+  Impl(TcuUnit *simobject, Core *core, const Scheduler &sched)
+      : simobject_(simobject)
+      , core_(core)
+      , sched_(sched)
+      , sparse_meta_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(kMetaBanks * kMaxMetaCols, 0))
+#ifdef VX_CFG_TCU_MX_ENABLE
+      , mx_meta_a_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
+      , mx_meta_b_(VX_CFG_NUM_WARPS, std::vector<uint32_t>(VX_CFG_NUM_THREADS, 0))
   #endif
-    , perf_stats_()
-  {
+      , perf_stats_() {
     exec_done_.fill(false);
     slices_.fill(0);
     in_wgmma_.fill(false);
@@ -670,7 +670,7 @@ public:
           uint32_t a_desc = rs1_data.empty() ? 0 : rs1_data.at(0).u32;
           uint32_t b_desc = rs2_data.empty() ? 0 : rs2_data.at(0).u32;
           cur_block_ = b;
-          int32_t this_cta = (int32_t)core_->scheduler().warp(wid).cta_csrs.cta_id;
+          int32_t this_cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
           // CTA lockstep invariant: no block may execute a WGMMA uop for a
           // different cta_id while another block is mid-WGMMA.
           if (!tpuArgs.is_setup_uop) {
@@ -833,6 +833,7 @@ public:
     uint32_t wid = 0;
     int32_t  cta = -1;
     bool     is_first_uop = false;
+    bool is_last_uop = false;
     bool     is_sparse = false;
     bool     a_is_smem = false;
     uint32_t step_m = 0;
@@ -878,7 +879,7 @@ public:
         continue;
       }
       uint32_t wid = trace->wid;
-      int32_t cta = (int32_t)core_->scheduler().warp(wid).cta_csrs.cta_id;
+      int32_t cta = (int32_t)sched_.warp(wid).cta_csrs.cta_id;
       // CTA lockstep: wait while another block is mid-WGMMA for another CTA.
       bool cta_conflict = false;
       for (uint32_t k = 0; k < VX_CFG_NUM_TCU_BLOCKS; ++k) {
@@ -907,6 +908,7 @@ public:
       req.wid          = wid;
       req.cta          = cta;
       req.is_first_uop = tpuArgs.is_first_uop;
+      req.is_last_uop = tpuArgs.is_last_uop;
       req.is_sparse    = is_sparse;
       req.a_is_smem    = tpuArgs.is_a_smem;
       req.step_m       = tpuArgs.step_m;
@@ -925,8 +927,8 @@ public:
     if (rep >= 0) {
       auto& r = reqs.at(rep);
       bbuf_slot_t key = this->bbuf_key(r);
-      bool resident = bbuf_.valid && bbuf_.same_row(key)
-                   && (!key.kmajor || !r.is_first_uop || bbuf_.first_refetched);
+      // A WGMMA's first uops refetch its B row once, whatever the layout.
+      bool resident = bbuf_.valid && bbuf_.same_row(key) && (!r.is_first_uop || bbuf_.first_refetched);
       if (resident) {
         ++perf_stats_.tbuf_cache_hits;
       } else {
@@ -941,7 +943,9 @@ public:
                 << std::dec << ", sparse=" << r.is_sparse << ", step_k=" << r.step_k
                 << ", step_n=" << r.step_n << ", row=0x" << std::hex << key.row
                 << std::dec << ", wid=" << r.wid);
-          tbuf->fill_b(this->b_refill(r));
+          // A dense K-major block keeps its row reads in flight together.
+          bool b_pipelined = (lmem_desc_[r.wid][1].ldm != 0) && !r.is_sparse;
+          tbuf->fill_b(this->b_refill(r), b_pipelined ? cfg::tcN : 1);
         }
       }
     }
@@ -993,7 +997,7 @@ public:
       if (rep >= 0 && reqs.at(rep).is_first_uop) {
         bbuf_.first_refetched = true;
       }
-    } else if (rep >= 0 && bbuf_ready && !reqs.at(rep).is_first_uop) {
+    } else if (rep >= 0 && bbuf_ready && reqs.at(rep).is_last_uop) {
       bbuf_.first_refetched = false;
     }
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
@@ -1041,8 +1045,9 @@ public:
   }
 
   // LMEM reads that refill the B buffer for `req`: one bank row for a
-  // block-major row (two when a sparse block spans two rows) and one per
-  // N-row of the block in K-major layout.
+  // block-major row (two when a sparse block spans two rows); in K-major
+  // layout one per N-row of a sparse block and one per bank row the N-rows
+  // of a dense block span (consecutive rows sharing a bank row read at once).
   std::vector<TcuTbuf::LmemRead> b_refill(const tbuf_req_t& req) {
     const auto& sd_b = lmem_desc_[req.wid][1];
     uint32_t e_bits  = elem_bits(req.fmt_s);
@@ -1077,6 +1082,25 @@ public:
 
     uint32_t num_reads = kmajor ? cfg::tcN
                        : (req.is_sparse && kBSparseTwoFetch) ? 2 : 1;
+    if (kmajor && !req.is_sparse) {
+      // A row joins the current read when all its k_words lie in that read's
+      // bank row; otherwise it starts the next read.
+      constexpr uint64_t kBankRowBytes = uint64_t(kBankRowWords) * 4;
+      uint32_t k_elem = req.step_k * k_words * ratio;
+      uint64_t read_row = ~uint64_t(0);
+      num_reads = 0;
+      for (uint32_t j = 0; j < cfg::tcN; ++j) {
+        uint64_t off = elem_offset(sd_b, k_elem, req.step_n * cfg::tcN + j, e_bits, xtile_n,
+                                   true, false, false);
+        uint64_t first = sd_b.base + off * e_bits / 8;
+        uint64_t row = first / kBankRowBytes;
+        uint64_t last_row = (first + k_words * 4 - 1) / kBankRowBytes;
+        if (row != read_row || last_row != read_row) {
+          ++num_reads;
+          read_row = row;
+        }
+      }
+    }
     return split_reads(std::move(lines), num_reads);
   }
 
@@ -1415,7 +1439,7 @@ private:
       // a register) scales taken at its first element.
       {
         int eb = 0, sb = 0;
-        bool e4m3_scale = false;
+        auto scale = TfrFedp::Scale::E8M0;
         if (fmt_s == vt::mxfp8::id) {
           eb = 4; sb = 3;
         } else if (fmt_s == vt::mxbf8::id) {
@@ -1423,7 +1447,7 @@ private:
         } else if (fmt_s == vt::mxfp4::id) {
           eb = 2; sb = 1;
         } else if (fmt_s == vt::nvfp4::id) {
-          eb = 2; sb = 1; e4m3_scale = true;
+          eb = 2; sb = 1; scale = TfrFedp::Scale::UE4M3;
         } else {
           std::abort();
         }
@@ -1441,10 +1465,20 @@ private:
           sf_a[lane] = uint8_t(scale_a(elem_k));
           sf_b[lane] = uint8_t(scale_b(elem_k));
         }
+        // The datapath's scale slots split its lanes evenly. Sized for the
+        // build, not the uop: a 16-element block (8 compressed elements in
+        // a sparse-capable build) spans 4 / sp lanes of 4-bit elements.
+      #ifdef VX_CFG_TCU_SPARSE_ENABLE
+        constexpr uint32_t kSlotSparse = 2;
+      #else
+        constexpr uint32_t kSlotSparse = 1;
+      #endif
+        uint32_t slot_lanes = std::min<uint32_t>(4 / kSlotSparse, 2 * kFedpWords);
+        uint32_t sf_slots = std::max<uint32_t>(1, (2 * fedp_words) / slot_lanes);
         TfrFedp fedp(eb, sb);
         float c;
         std::memcpy(&c, &c_val, sizeof(c));
-        float d = fedp(a.data(), b.data(), c, fedp_words, sf_a.data(), sf_b.data(), e4m3_scale);
+        float d = fedp(a.data(), b.data(), c, fedp_words, sf_a.data(), sf_b.data(), scale, sf_slots);
         uint32_t d_bits;
         std::memcpy(&d_bits, &d, sizeof(d_bits));
         return d_bits;
@@ -1652,6 +1686,8 @@ private:
 
   TcuUnit*   simobject_;
   Core*         core_;
+  // Read for a warp's CTA id.
+  const Scheduler &sched_;
   std::vector<std::vector<uint32_t>> sparse_meta_;
 #ifdef VX_CFG_TCU_MX_ENABLE
   std::vector<std::vector<uint32_t>> mx_meta_a_;
@@ -1899,15 +1935,19 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
 ///////////////////////////////////////////////////////////////////////////////
 
-TcuUnit::TcuUnit(const SimContext &ctx, const char* name, Core* core)
-	: FuncUnit(ctx, name, core, core, 2, 1u << log2ceil(VX_CFG_TCU_LATENCY + 1)) // landing-queue depth bounds results awaiting the consumer
+TcuUnit::TcuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched)
+    : FuncUnit(ctx, name, core, core, 2, 1u << log2ceil(VX_CFG_TCU_LATENCY + 1)) // landing-queue depth bounds results awaiting the consumer
 #ifdef TCU_META_ENABLE
-	, agu_req_out(this, TCU_AGU_PORTS)
-	, agu_rsp_in(this, TCU_AGU_PORTS, 2)
+    , agu_req_out(this, TCU_AGU_PORTS)
+    , agu_rsp_in(this, TCU_AGU_PORTS, 2)
 #endif
-	, result_stall_in(this, VX_CFG_NUM_TCU_BLOCKS, 2)
-	, impl_(new Impl(this, core))
-{}
+    , result_stall_in(this, VX_CFG_NUM_TCU_BLOCKS, 2)
+    , impl_(new Impl(this, core, sched)) {
+  // the lane-dispatch skid buffer's ready is registered
+  for (auto &input : Inputs) {
+    input.set_registered_ready(true);
+  }
+}
 
 TcuUnit::~TcuUnit() {
   delete impl_;

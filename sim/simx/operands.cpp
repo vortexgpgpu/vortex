@@ -86,11 +86,11 @@ inline void log_src_operand(uint32_t src_index,
 
 } // namespace
 
-Operands::Operands(const SimContext &ctx, const char* name, Core* core)
+Operands::Operands(const SimContext &ctx, const char *name, const Scheduler &sched)
     : SimObject<Operands>(ctx, name)
     , Input(this)
     , Output(this)
-    , core_(core)
+    , sched_(sched)
     , opc_units_(VX_CFG_NUM_OPCS)
     , merge_in_(this, VX_CFG_NUM_OPCS, 2)
     , merge_arb_(ArbiterType::RoundRobin, VX_CFG_NUM_OPCS) {
@@ -198,7 +198,7 @@ void Operands::fetch_operands(instr_trace_t* trace) {
 
   // Read operands from the warp's current tmask; None-typed entries keep
   // default values (downstream units gate on src_regs[i].type).
-  auto& tmask = core_->scheduler().warp(trace->wid).tmask;
+  auto &tmask = sched_.warp(trace->wid).tmask;
   for (uint32_t i = 0; i < NUM_SRC_REGS; ++i) {
     if (trace->src_regs[i].type == RegType::None)
       continue;

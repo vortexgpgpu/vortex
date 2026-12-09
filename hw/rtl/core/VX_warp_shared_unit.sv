@@ -168,8 +168,10 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
 
     wire bar_read_phase;
 
+    // Registered completions take the phase from the store's output register.
     VX_bar_unit #(
-        .INSTANCE_ID (`SFORMATF(("%s-barrier", INSTANCE_ID)))
+        .INSTANCE_ID (`SFORMATF(("%s-barrier", INSTANCE_ID))),
+        .PHASE_REG   (DIRECT ? 0 : 1)
     ) bar_unit (
         .clk          (clk),
         .reset        (reset),
@@ -193,8 +195,26 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0] wspawn_mscratch_r;
     reg is_single_warp;
 
-    wire [`CLOG2(`VX_CFG_NUM_WARPS+1)-1:0] active_warps_cnt;
-    `POP_COUNT(active_warps_cnt, active_warps);
+    // Exactly one warp active, without counting them: pairs of (any, two or
+    // more) are combined in a tree, so the test is a few LUT levels rather
+    // than a population count's adder chain and a compare.
+    localparam AW_LEVELS = `CLOG2(`VX_CFG_NUM_WARPS);
+    localparam AW_SIZE   = 1 << AW_LEVELS;
+    // One vector per level, so no signal reads its own bits (Verilator UNOPTFLAT).
+    for (genvar l = 0; l <= AW_LEVELS; ++l) begin : g_aw
+        wire [(AW_SIZE >> l)-1:0] aw_any, aw_many;
+        if (l == 0) begin : g_leaf
+            assign aw_any  = AW_SIZE'(active_warps);
+            assign aw_many = '0;
+        end else begin : g_pair
+            for (genvar j = 0; j < (AW_SIZE >> l); ++j) begin : g_j
+                assign aw_any[j]  = g_aw[l-1].aw_any[2*j] || g_aw[l-1].aw_any[2*j+1];
+                assign aw_many[j] = g_aw[l-1].aw_many[2*j] || g_aw[l-1].aw_many[2*j+1]
+                                 || (g_aw[l-1].aw_any[2*j] && g_aw[l-1].aw_any[2*j+1]);
+            end
+        end
+    end
+    wire single_warp = g_aw[AW_LEVELS].aw_any[0] && ~g_aw[AW_LEVELS].aw_many[0];
 
     assign wspawn_apply = wspawn_valid_r && is_single_warp;
 
@@ -203,7 +223,7 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
             wspawn_valid_r <= 1'b0;
             is_single_warp <= 1'b0;
         end else begin
-            is_single_warp <= (active_warps_cnt == $bits(active_warps_cnt)'(1));
+            is_single_warp <= single_warp;
             if (act_wspawn) begin
                 wspawn_valid_r <= 1'b1;
             end
@@ -239,17 +259,15 @@ module VX_warp_shared_unit import VX_gpu_pkg::*; #(
         assign rsp_phase_out = bar_read_phase;
     end else begin : g_rsp_reg
         reg [NUM_REQS-1:0] rsp_valid_r;
-        reg                rsp_phase_r;
         always @(posedge clk) begin
             if (reset) begin
                 rsp_valid_r <= '0;
             end else begin
                 rsp_valid_r <= rsp_valid;
             end
-            rsp_phase_r <= bar_read_phase;
         end
         assign rsp_valid_out = rsp_valid_r;
-        assign rsp_phase_out = rsp_phase_r;
+        assign rsp_phase_out = bar_read_phase; // already a cycle late (PHASE_REG)
     end
 
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_rsp

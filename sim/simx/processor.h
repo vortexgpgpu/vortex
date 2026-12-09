@@ -44,7 +44,7 @@ public:
   bool cycle();
 
   // Start a launch for cycle() to run, as run() does at its top: the
-  // per-launch reset, the KMU, and a grid-less launch's frame kick.
+  // per-launch reset, the KMU, and the profiling window.
   void start_launch();
 
   void start_kmu();

@@ -16,10 +16,13 @@
 
 using namespace vortex;
 
-Kmu::Kmu(const SimContext& ctx, const char* name, uint32_t num_cores)
+Kmu::Kmu(const SimContext& ctx, const char* name, uint32_t num_cores, uint32_t num_clusters)
   : SimObject<Kmu>(ctx, name)
   , bus_out(this, num_cores)
   , credit_in(this, num_cores, 2)
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  , kick_out(num_clusters, SimEventLink<FrameKick>(this))
+#endif
   , PC_(0)
   , entry_(0)
   , param_(0)
@@ -39,6 +42,9 @@ Kmu::Kmu(const SimContext& ctx, const char* name, uint32_t num_cores)
   warp_step_[0]    = warp_step_[1]    = warp_step_[2]    = 1;
   group_origin_[0] = group_origin_[1] = group_origin_[2] = 0;
   intra_offset_[0] = intra_offset_[1] = intra_offset_[2] = 0;
+#ifndef VX_CFG_EXT_RASTER_ENABLE
+  __unused(num_clusters);
+#endif
 }
 
 void Kmu::on_reset() {
@@ -97,6 +103,13 @@ void Kmu::start() {
            && (cluster_dim_[2] > 0);
   ctx_id_ += 1;
   cluster_locked_ = false;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  if (this->launch_delegated()) {
+    for (auto& kick : kick_out) {
+      kick.send({ctx_id_, PC_});
+    }
+  }
+#endif
   if (running_) {
     cta_id_          = 0;
     group_origin_[0] = group_origin_[1] = group_origin_[2] = 0;

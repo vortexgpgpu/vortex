@@ -35,19 +35,34 @@ extern "C" {
 // +--------+-----+-----+--------+----+---------+
 // 31       25    20    15       12   7         0
 
-// Wgather-based DXA issue.  vx_wgather distributes args into per-lane register
+// Wgather-based DXA issue.  The gathers distribute args into per-lane register
 // slots before the DXA instruction reads them across all 4 lanes:
 //   Lane 0: rs1 = smem_addr,  rs2 = coord2
 //   Lane 1: rs1 = meta,       rs2 = coord3
 //   Lane 2: rs1 = coord0,     rs2 = coord4
 //   Lane 3: rs1 = coord1,     rs2 = 0
 //
-// 1D and 2D: all rs2 lanes are zero, so rs2 = x0 (no second vx_wgather).
-// 3D–5D: rs2 carries coord2..coord4, requiring a second vx_wgather.
+// 1D and 2D: all rs2 lanes are zero, so rs2 = x0 (no x30 gather).
+// 3D–5D: rs2 carries coord2..coord4, gathered into x30.
+
+// Lane 0 is the gather's source lane, which keeps its own register value,
+// so a warp issuing with lane 0 masked would hand the DXA a stale lane 0. A
+// first gather sourced from lane 1 writes lane 0 (and every lane 4k) with
+// self_val from an active lane; the second keeps it and fills lanes 1..3.
+#define __VX_DXA_GATHER(reg, self_val, v1, v2, v3) ({                     \
+    register size_t __g __asm__(reg);                                     \
+    __asm__ volatile (".insn r4 %1, 0, 1, %0, %2, %2, %2"                 \
+        : "=r"(__g)                                                       \
+        : "i"(RISCV_CUSTOM1), "r"(self_val));                             \
+    __asm__ volatile (".insn r4 %1, 0, 0, %0, %2, %3, %4"                 \
+        : "+r"(__g)                                                       \
+        : "i"(RISCV_CUSTOM1), "r"(v1), "r"(v2), "r"(v3));                 \
+    __g;                                                                  \
+  })
 
 // The DXA reads its packed operands across the warp regardless of the thread
 // mask, so it reads them from the warp-gather registers the gathers wrote
-// (x31, and x30 for rs2; see __VX_WGATHER_IN).
+// (x31, and x30 for rs2; see __VX_DXA_GATHER).
 #define __VX_DXA_ISSUE1(a0v) do {                                         \
     register size_t __rs1 __asm__("x31") = (a0v);                         \
     __asm__ volatile (".insn r %0, 0, %1, x0, %2, x0\n\t"                \
@@ -74,7 +89,7 @@ inline void vx_dxa_issue_1d_wg(uint32_t desc_slot,
                                 const void* smem_addr,
                                 uint32_t coord0) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)0u);
@@ -88,7 +103,7 @@ inline void vx_dxa_issue_2d_wg(uint32_t desc_slot,
                                 uint32_t coord0,
                                 uint32_t coord1) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)coord1);
@@ -103,11 +118,11 @@ inline void vx_dxa_issue_3d_wg(uint32_t desc_slot,
                                 uint32_t coord1,
                                 uint32_t coord2) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)coord1);
-  const size_t a1 = __VX_WGATHER_IN("x30", 0, (size_t)coord2,
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)coord2,
                                     (size_t)0u,
                                     (size_t)0u,
                                     (size_t)0u);
@@ -122,11 +137,11 @@ inline void vx_dxa_issue_4d_wg(uint32_t desc_slot,
                                 uint32_t coord2,
                                 uint32_t coord3) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)coord1);
-  const size_t a1 = __VX_WGATHER_IN("x30", 0, (size_t)coord2,
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)coord2,
                                     (size_t)coord3,
                                     (size_t)0u,
                                     (size_t)0u);
@@ -142,11 +157,11 @@ inline void vx_dxa_issue_5d_wg(uint32_t desc_slot,
                                 uint32_t coord3,
                                 uint32_t coord4) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)coord1);
-  const size_t a1 = __VX_WGATHER_IN("x30", 0, (size_t)coord2,
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)coord2,
                                     (size_t)coord3,
                                     (size_t)coord4,
                                     (size_t)0u);
@@ -163,11 +178,11 @@ inline void vx_dxa_issue_1d_multicast_wg(uint32_t desc_slot,
                                           uint32_t coord0,
                                           uint32_t cta_mask) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)0u);
-  const size_t a1 = __VX_WGATHER_IN("x30", 0, (size_t)0,
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)0,
                                     (size_t)0,
                                     (size_t)0,
                                     (size_t)cta_mask);
@@ -182,11 +197,11 @@ inline void vx_dxa_issue_2d_multicast_wg(uint32_t desc_slot,
                                           uint32_t coord1,
                                           uint32_t cta_mask) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)coord1);
-  const size_t a1 = __VX_WGATHER_IN("x30", 0, (size_t)0,
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)0,
                                     (size_t)0,
                                     (size_t)0,
                                     (size_t)cta_mask);
@@ -202,11 +217,11 @@ inline void vx_dxa_issue_3d_multicast_wg(uint32_t desc_slot,
                                           uint32_t coord2,
                                           uint32_t cta_mask) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)coord1);
-  const size_t a1 = __VX_WGATHER_IN("x30", 0, (size_t)coord2,
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)coord2,
                                     (size_t)0,
                                     (size_t)0,
                                     (size_t)cta_mask);
@@ -223,11 +238,11 @@ inline void vx_dxa_issue_4d_multicast_wg(uint32_t desc_slot,
                                           uint32_t coord3,
                                           uint32_t cta_mask) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)coord1);
-  const size_t a1 = __VX_WGATHER_IN("x30", 0, (size_t)coord2,
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)coord2,
                                     (size_t)coord3,
                                     (size_t)0,
                                     (size_t)cta_mask);
@@ -245,11 +260,11 @@ inline void vx_dxa_issue_5d_multicast_wg(uint32_t desc_slot,
                                           uint32_t coord4,
                                           uint32_t cta_mask) {
   const uint32_t meta = vx_dxa_pack_meta(desc_slot, barrier_id);
-  const size_t a0 = vx_wgather((size_t)(uintptr_t)smem_addr,
+  const size_t a0 = __VX_DXA_GATHER("x31", (size_t)(uintptr_t)smem_addr,
                                 (size_t)meta,
                                 (size_t)coord0,
                                 (size_t)coord1);
-  const size_t a1 = __VX_WGATHER_IN("x30", 0, (size_t)coord2,
+  const size_t a1 = __VX_DXA_GATHER("x30", (size_t)coord2,
                                     (size_t)coord3,
                                     (size_t)coord4,
                                     (size_t)cta_mask);
@@ -288,14 +303,25 @@ inline void vx_dxa_issue_5d_multicast_wg(uint32_t desc_slot,
 namespace vortex {
 
 // num_members (= K, the cluster size / multicast group size) must be
-// supplied explicitly by the caller.
+// supplied explicitly by the caller, 1..VX_DXA_MCAST_MAX_CTAS.
+
+// A multicast names its receivers in the low 32 bits of rs2 lane 3 at every
+// XLEN (bit r = the issuer's CTA + r), so a group spans at most 32 CTAs.
+#define VX_DXA_MCAST_MAX_CTAS 32
+
+// The receiver mask of a K-member group, 1 <= K <= 32. Shifting all-ones right
+// by 32 - K keeps every shift below the type's width, where (1u << K) - 1u
+// shifts by 32 at K = 32 (undefined in C++), and costs no compare.
+inline uint32_t vx_dxa_group_mask(uint32_t num_members) {
+  return ~0u >> (32 - num_members);
+}
 
 class dxa_multicast_1d {
 public:
   dxa_multicast_1d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }
@@ -321,7 +347,7 @@ public:
   dxa_multicast_2d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }
@@ -348,7 +374,7 @@ public:
   dxa_multicast_3d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }
@@ -376,7 +402,7 @@ public:
   dxa_multicast_4d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }
@@ -405,7 +431,7 @@ public:
   dxa_multicast_5d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
                    vortex::group_barrier& group_bar)
-    : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
+    : desc_slot_(desc_slot), mask_(vx_dxa_group_mask(num_members)),
       local_bar_(local_bar), group_bar_(group_bar) {
     local_bar_.expect_tx(1);
   }

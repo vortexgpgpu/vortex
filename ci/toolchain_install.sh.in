@@ -148,6 +148,18 @@ mesa()
     rm -rf mesa-vortex.tar.bz2
 }
 
+# The Khronos Vulkan loader (libvulkan.so.1) the Vulkan tests and the CTS run
+# with, ahead of the host's: hosts ship loaders without upstream fixes the
+# Vortex driver depends on (EL9 1.4.328.1 dlcloses an ICD twice on an
+# out-of-memory path of vkCreateInstance; fixed in Vulkan-Loader v1.4.333).
+vulkan_loader()
+{
+    wget $REPOSITORY/vulkan-loader/$OSVERSION/vulkan-loader.tar.bz2
+    tar -xvf vulkan-loader.tar.bz2
+    mkdir -p $TOOLDIR && rm -rf $TOOLDIR/vulkan-loader && mv vulkan-loader $TOOLDIR
+    rm -rf vulkan-loader.tar.bz2
+}
+
 verilator()
 {
     fetch_parts verilator verilator/$OSVERSION
@@ -165,11 +177,11 @@ circt()
     rm -rf circt circt.tar.bz2*
 }
 # Foldsim: the FAME-5 simulator compiler of hw/syn/foldsim (the Foldsim
-# driver and foldsim-opt), built on CIRCT.
+# driver and foldsim-opt) and its CPU backend, built on CIRCT, packaged in
+# parts as circt is.
 foldsim()
 {
-    rm -f foldsim.tar.bz2
-    wget $REPOSITORY/foldsim/$OSVERSION/foldsim.tar.bz2
+    fetch_parts foldsim foldsim/$OSVERSION
     tar -xvf foldsim.tar.bz2
     mkdir -p $TOOLDIR && rm -rf $TOOLDIR/foldsim && mv foldsim $TOOLDIR
     rm -rf foldsim foldsim.tar.bz2
@@ -240,6 +252,7 @@ install_base()
     yosys
     sta
     mesa
+    vulkan_loader
 }
 
 # SST is built from source by ci/sst_install.sh — see the matching
@@ -248,7 +261,7 @@ install_base()
 show_usage()
 {
     echo "Install Pre-built Vortex Toolchain"
-    echo "Usage: $0 [--pocl] [--chipstar] [--mesa] [--verilator] [--riscv32] [--riscv64] [--llvm] [--libcrt32] [--libcrt64] [--libc32] [--libc64] [--circt] [--foldsim] [--beacon] [--yosys] [--sta] [--gem5] [--all] [-h|--help]"
+    echo "Usage: $0 [--pocl] [--chipstar] [--mesa] [--vulkan-loader] [--verilator] [--riscv32] [--riscv64] [--llvm] [--libcrt32] [--libcrt64] [--libc32] [--libc64] [--circt] [--foldsim] [--beacon] [--yosys] [--sta] [--gem5] [--all] [-h|--help]"
     echo "  (no arguments: install all components except Foldsim, Beacon and gem5)"
     echo "  Foldsim, Beacon and gem5 are opt-in: Foldsim serves only the Foldsim flow,"
     echo "  Beacon only the logic gate, and gem5 is a large source build. --all"
@@ -268,6 +281,8 @@ while [ "$1" != "" ]; do
         --chipstar ) chipstar
                 ;;
         --mesa ) mesa
+                ;;
+        --vulkan-loader ) vulkan_loader
                 ;;
         --verilator ) verilator
                 ;;

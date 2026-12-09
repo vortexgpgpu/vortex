@@ -31,6 +31,8 @@ LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+# No errno from libm on the device: fmaf, sqrtf and the like compile inline
+LLVM_CFLAGS += -fno-math-errno
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond
 LLVM_CFLAGS += -mllvm -disable-loop-idiom-all # disable memset/memcpy loop idiom
 LLVM_CFLAGS += -Wno-unused-command-line-argument
@@ -65,7 +67,8 @@ VX_LIBS += -L$(LIBC_PATH)/lib -lm -lc
 VX_LIBS += $(LIBCRT_PATH)/lib/baremetal/libclang_rt.builtins-riscv$(XLEN).a
 #VX_LIBS += -lgcc
 
-VX_LDFLAGS += -Wl,-Bstatic,--gc-sections,-T,$(VORTEX_HOME)/sw/kernel/scripts/link$(XLEN).ld,--defsym=STARTUP_ADDR=$(STARTUP_ADDR) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(VX_LIBS)
+include $(VORTEX_HOME)/sw/kernel/scripts/kernel_link.mk
+VX_LDFLAGS += $(VX_KERNEL_LDFLAGS) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(VX_LIBS)
 
 VX_STARTUP_SRC := $(VORTEX_HOME)/sw/kernel/src/vx_start.S
 VX_KMU_FLAG := $(if $(filter vortex2,$(KERNEL_LIB)),-DKMU_ENABLE)
@@ -162,7 +165,9 @@ kernel.dump: kernel.elf
 kernel.vxbin: kernel.elf
 	OBJCOPY=$(VX_CP) $(VORTEX_HOME)/sw/kernel/scripts/vxbin.py $< $@
 
-$(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a:
+# FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
+# config stamp); a bare rule would link the first build's library forever.
+$(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a: FORCE
 	$(MAKE) -C $(VORTEX_KN_PATH)
 
 RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE))
@@ -175,7 +180,7 @@ $(VORTEX_RT_LIB)/libvortex.so: FORCE
 
 ifneq ($(filter %.S,$(VX_SRCS)),)
 kernel.elf: $(VX_SRCS) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(CONFIG_STAMP)
-	$(VX_CXX) $(VX_CFLAGS) $(filter-out $(CONFIG_STAMP),$^) $(VX_LDFLAGS) -o $@
+	$(VX_CXX) $(VX_CFLAGS) $(filter-out $(CONFIG_STAMP) %.h %.hpp,$^) $(VX_LDFLAGS) -o $@
 else
 vx_start.o: $(VX_SRCS) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(CONFIG_STAMP)
 	$(VX_CXX) $(VX_CFLAGS) -c $(VX_SRCS)
@@ -188,7 +193,7 @@ kernel.elf: vx_start.o $(VX_SRCS) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(CONFIG_
 endif
 
 $(APP): $(SRCS) $(RT_LIB_DIR)/libvortex.so $(CONFIG_STAMP)
-	$(CXX) $(CXXFLAGS) $(filter-out $(CONFIG_STAMP),$^) $(LDFLAGS) -o $@
+	$(CXX) $(CXXFLAGS) $(filter-out $(CONFIG_STAMP) %.h %.hpp,$^) $(LDFLAGS) -o $@
 
 # Cross-compiled stub for non-native HOST_ARCH.
 ifneq ($(HOST_ARCH),x86_64)
@@ -245,8 +250,13 @@ else
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
 endif
 
-.depend: $(SRCS)
-	$(CXX) $(CXXFLAGS) -MM $^ > .depend;
+# The host binary and the kernel are built straight from their sources, so their
+# header dependencies have to name those targets: an edit to a header the two
+# share (an argument-block ABI) must rebuild both, or a fresh host runs against a
+# kernel built for the old layout.
+.depend: $(SRCS) $(VX_SRCS) $(lastword $(MAKEFILE_LIST))
+	$(CXX) $(CXXFLAGS) -MM -MP -MT $(APP) $(filter %.c %.cpp,$(SRCS)) > $@
+	$(VX_CXX) $(VX_CFLAGS) -MM -MP -MT vx_start.o -MT kernel.elf $(filter %.c %.cpp,$(VX_SRCS)) >> $@
 
 clean-kernel:
 	rm -rf *.elf *.vxbin *.dump

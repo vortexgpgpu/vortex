@@ -75,7 +75,7 @@ The board fixes two design decisions:
 
 | Knob | Where | Meaning |
 |---|---|---|
-| `VX_CFG_DISPLAY_ENABLE` | `VX_config.toml` `[platform]`, default off | Instantiate the display engine in `VX_afu_wrap`; the CP reports it in `CP_DEV_CAPS[29]` |
+| `VX_CFG_DISPLAY_ENABLE` | `VX_config.toml` `[platform]`, default off | Instantiate the display engine in `VX_afu_wrap`; the CP reports it in `CP_DEV_CAPS[30]` |
 | `kv260` card | [`hw/syn/xilinx/platforms/kv260.toml`](../../hw/syn/xilinx/platforms/kv260.toml), flow `kria` | Two memory banks, 32-bit device addresses, no interleave, no memory offset, display on, 200 MHz |
 
 `gen_platform.py --flow=kria --card=kv260 --emit=mk` turns the card into the
@@ -431,10 +431,9 @@ check), so the other backends are unchanged. `vx::Device` calls them:
   releases the allocation if mapping fails;
 - before every `mem_free`;
 - at open, for the two windows the device uses without allocating them: the IO
-  window `[0, VX_MEM_IO_END_ADDR)` (console rings, exit code) and the stack window
-  `[stack_base − cores·warps·threads·8 KB, VX_MEM_STACK_WINDOW_TOP)`, sized from
-  the device's caps. (`VX_MEM_STACK_WINDOW_TOP` is now emitted by `VX_types.toml`
-  for this.)
+  window `[0, VX_MEM_IO_END_ADDR)` (console rings, exit code) and the stacks with
+  the local-memory window above them, `[stack_lo, lmem_hi)` of the layout
+  `plan_sys_layout` sizes from the device's caps.
 
 ### 4.3 The kernel side
 
@@ -495,7 +494,7 @@ vx_enqueue_present(q, fb[back], 0, pitch, 1, &render_done, &presented);
   puts the flip after the render and the flush: no frame is shown before it is
   complete.
 - **Status** is five queue-ordered `CMD_DCR_READ`s.
-- `VX_CAPS_DISPLAY` reads `CP_DEV_CAPS[29]`; every display call returns
+- `VX_CAPS_DISPLAY` reads `CP_DEV_CAPS[30]`; every display call returns
   `VX_ERR_NOT_SUPPORTED` on a device without the bit.
 
 ### 5.2 Swap chains

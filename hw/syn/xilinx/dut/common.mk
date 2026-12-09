@@ -46,13 +46,18 @@ CFLAGS += $(CONFIGS) $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS
 CFLAGS += $(RTL_INCLUDE)
 
 # Power analysis via SAIF switching-activity annotation.
-# SAIF_FILE : path to the SAIF file produced by rtlsim with SAIF=1 (required for 'power' target)
+# SAIF_FILE : path to the SAIF produced by rtlsim with SAIF=1 (required for 'power' target)
 # SAIF_INST : instance path of the DUT inside the simulation hierarchy, used to
 #             strip the testbench prefix from SAIF signal names so they align with
 #             the synthesized netlist (e.g. "TOP.rtlsim_shim.vortex").
 #             Leave empty when the SAIF root scope already matches the top module.
 SAIF_FILE ?=
 SAIF_INST ?=
+
+# The port recording rtlsim writes next to its SAIF for the instance SAIF_INST
+# (hw/scripts/saif_ports.py). When it exists, `power` replays it into the
+# post-route netlist and annotates the netlist's own activity.
+SAIF_PORTS = $(if $(and $(SAIF_FILE),$(SAIF_INST)),$(basename $(SAIF_FILE)).$(subst /,.,$(SAIF_INST)).ports)
 
 # Build targets
 all: $(PROJECT).xpr
@@ -73,6 +78,9 @@ endif
 # Re-run power analysis on an existing post-implementation checkpoint.
 # Requires SAIF_FILE=<path>.  Does not rebuild the design.
 # Example: make power SAIF_FILE=/path/to/trace.saif SAIF_INST=TOP.rtlsim_shim.vortex
+# With a port recording of SAIF_INST (SAIF_PORTS), the netlist is simulated with
+# the recorded workload and its SAIF annotated, which must match at least 90% of
+# the design nets; otherwise the given SAIF is annotated as it is.
 power:
 	@if [ ! -f post_impl.dcp ]; then \
 	  echo "ERROR: post_impl.dcp not found. Run 'make build' first."; exit 1; \
@@ -80,8 +88,47 @@ power:
 	@if [ -z "$(SAIF_FILE)" ]; then \
 	  echo "ERROR: SAIF_FILE not specified. Usage: make power SAIF_FILE=<path/to/trace.saif>"; exit 1; \
 	fi
+ifneq ($(wildcard $(SAIF_PORTS)),)
+	@echo "INFO: replaying $(SAIF_PORTS) into the post-route netlist"
+	rm -f gate_replay.f
+	$(MAKE) gate_replay.f SAIF_PORTS=$(abspath $(SAIF_PORTS))
+	$(MAKE) gate-saif TB_FILELIST=gate_replay.f TB_TOP=vx_saif_replay GATE_DUT_INSTANCE=dut \
+	  SIM_ARGS=+PORTS=$(abspath $(SAIF_PORTS))
+	TOOL_DIR=$(SCRIPT_DIR) SAIF_FILE=$(GATE_SAIF) SAIF_INST=$(TOP_LEVEL_ENTITY) SAIF_MIN_MATCH=90 \
+	  $(VIVADO) -mode batch -source $(SCRIPT_DIR)/xilinx_power_analysis.tcl
+else
+ifneq ($(SAIF_INST),)
+	@echo "NOTE: no port recording $(SAIF_PORTS). Driving the post-route netlist with the workload"
+	@echo "      needs a DUT whose top module is instantiated in the rtlsim run, which then records"
+	@echo "      its ports next to the SAIF (rtlsim records Vortex, the 'vortex' DUT). $(TOP_LEVEL_ENTITY)"
+	@echo "      has none, so the RTL SAIF is annotated: it matches only the nets that keep their RTL"
+	@echo "      names, and report_power uses vectorless activity for the rest."
+endif
 	TOOL_DIR=$(SCRIPT_DIR) SAIF_FILE=$(SAIF_FILE) SAIF_INST=$(SAIF_INST) \
 	  $(VIVADO) -mode batch -source $(SCRIPT_DIR)/xilinx_power_analysis.tcl
+endif
+
+# Gate-level SAIF of the post-route netlist (hw/syn/gate_saif.mk), simulated
+# with the Verilator models of hw/scripts/verilator_unisims. The testbench also
+# instantiates the netlist's `glbl` (glbl glbl ();), whose GSR the models use.
+netlist_funcsim.v: post_impl.dcp
+	$(VIVADO) -mode batch -source $(SCRIPT_DIR)/xilinx_funcsim.tcl
+
+gate_netlist.v: netlist_funcsim.v
+	python3 $(SCRIPT_DIR)/saif_netlist.py shorten $< $(TOP_LEVEL_ENTITY) $@ gate_idmap.json
+
+gate_replay.f: gate_netlist.v $(SAIF_PORTS)
+	python3 $(SCRIPT_DIR)/saif_ports.py replay $(SAIF_PORTS) gate_netlist.v $(TOP_LEVEL_ENTITY) \
+	  --period-ps $$(cat netlist_clock.txt) -o gate_replay.sv
+	echo $(abspath gate_replay.sv) > $@
+
+GATE_DIR          = .
+GATE_NETLIST      = gate_netlist.v
+GATE_VL_FLAGS     = -y $(SCRIPT_DIR)/verilator_unisims +libext+.v -Wno-lint -Wno-style -O2 -j $(JOBS)
+GATE_FILTER_FLAGS = --netlist netlist_funcsim.v --idmap gate_idmap.json
+include $(VORTEX_HOME)/hw/syn/gate_saif.mk
+
+gate-sim: gate_netlist.v
 
 # Beacon (orcaslab/beacon, $(BEACON)): the logic levels of every
 # register-to-register path of the design, counted as Vivado counts them on
@@ -122,7 +169,7 @@ beacon:
 
 clean:
 ifndef RESUME
-	rm -rf project_1 beacon beacon_summary.csv beacon_units.json beacon_paths.txt beacon_area.txt
+	rm -rf project_1 netlist_funcsim.v netlist_clock.txt gate_netlist.v gate_idmap.json gate_replay.sv gate_replay.f gate_obj gate_raw.saif gate.saif beacon beacon_summary.csv beacon_units.json beacon_paths.txt beacon_area.txt
 	rm -rf .Xil
 	rm -f *.rpt
 	rm -f *.log

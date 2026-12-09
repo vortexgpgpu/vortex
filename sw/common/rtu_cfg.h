@@ -68,15 +68,24 @@
 // CW-BVH TLAS instance record (64 B). Emitted under a LEAF_INST leaf.
 //   float  xform[12]     @0   3x4 row-major world->object affine (the inverse of
 //                             the instance transform; the walker applies it)
-//   uint32 blas_root     @48  byte offset (from scene base) of this instance's BLAS root
+//   uint32 blas_addr     @48  device address of this instance's BLAS, bits 31..0
 //   uint32 custom_id     @52  VK_INSTANCE_CUSTOM_INDEX_KHR
 //   uint32 instance_id   @56  HW-assigned instance ID
-//   uint32 cull_mask     @60  low byte = instance mask; bits 15..8 = flags
+//   uint32 cull_mask     @60  low byte = instance mask; bits 15..8 = flags;
+//                             bits 31..16 = BLAS address bits 47..32
+// A BLAS is named by address, so it can live in any allocation and be shared by
+// any number of TLASes. It is a scene of its own: its scene header at the
+// address, its root node at RTU_BVH_BLAS_ROOT_OFF, and every child offset inside
+// it taken from the address. The address is RTU_BVH_BLAS_ALIGN aligned, which
+// puts the root on a line of its own.
 #define RTU_BVH_INSTANCE_STRIDE     64
 #define RTU_BVH_INSTANCE_BLAS_OFF   48
 #define RTU_BVH_INSTANCE_CUSTOM_OFF 52
 #define RTU_BVH_INSTANCE_ID_OFF     56
 #define RTU_BVH_INSTANCE_CULL_OFF   60
+#define RTU_INST_BLAS_HI_SHIFT 16 /* within the cull_mask word */
+#define RTU_BVH_BLAS_ROOT_OFF 64
+#define RTU_BVH_BLAS_ALIGN 64
 
 // Per-triangle / per-leaf flags word (bit 0 OPAQUE, bit 1 PROCEDURAL,
 // bits 8..15 SBT index).

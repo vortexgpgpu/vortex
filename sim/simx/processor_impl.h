@@ -72,6 +72,9 @@ public:
 
   bool any_running() const;
 
+  // Instructions every core has retired since the device reset.
+  uint64_t retired_instrs() const;
+
   class Core* get_first_core() const;
 
   // Drain dirty data from caches (write-back path) all the way to DRAM.
@@ -89,7 +92,6 @@ private:
 
   // A grid-less launch is a delegated draw launch: the KMU walks no CTAs and
   // the frame kick is forwarded to every cluster's raster engine instead.
-  void forward_delegated_launch();
 
   // Queue a transfer on the CP port and tick until it has entered, or for a
   // read returned; the last-level cache keeps what it took into the next launch.
@@ -102,6 +104,13 @@ private:
 
   // True once the device walker has latched a page fault.
   bool mmu_fault_pending() const;
+
+  // SIMX_PCPROF: a launch's profile opens where it starts (run(), or cycle()'s
+  // first call) and is written once where it ends: run()'s return, the cycle()
+  // that finds the device idle, or, for a driver that stops stepping first,
+  // the processor's destruction.
+  void pc_prof_begin();
+  void pc_prof_end();
 
   Kmu::Ptr    kmu_;
   std::vector<Cluster::Ptr> clusters_;
@@ -122,6 +131,8 @@ private:
   // kmu_->start()). reset() clears it so a back-to-back kernel launch
   // via cycle() re-dispatches the KMU.
   bool is_cycle_initialized_;
+  uint64_t pc_prof_c0_ = 0;   // cycle the open launch's profile started at
+  bool pc_prof_open_ = false; // a launch's profile is open, not yet written
   uint32_t flush_op_ = 0;  // fence operation of the flush the last start write opened
 };
 

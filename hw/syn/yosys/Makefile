@@ -78,19 +78,15 @@ SDC_FILE ?= $(SRC_DIR)/project.sdc
 EXTRA_CLOCKS ?=
 DUT_FILELIST ?=
 
-TB_TOP ?= tb
-TB_FILELIST ?=
-SIM_ARGS ?=
-GATE_SIM_FLAGS ?=
-GATE_DUT_INSTANCE ?= dut
-GATE_SAIF_RAW ?= gate_raw.saif
-GATE_SAIF ?= $(abspath $(BUILD_DIR)/gate.saif)
-
 ifneq ($(strip $(DUT_FILELIST)),)
 BB_MODULES ?=
 else
 BB_MODULES ?= VX_dp_ram_asic,VX_sp_ram_asic
 endif
+
+# VX_clockgate_asic stays a black box through elaboration and is then mapped to
+# the PDK's integrated clock-gating cell, so STA checks the gates.
+ICG_MAP ?= $(LIB_DIR)/icg/$(PDK).v
 
 SCRIPT_DIR := $(VORTEX_HOME)/hw/scripts
 RTL_DIR := $(VORTEX_HOME)/hw/rtl
@@ -142,6 +138,14 @@ override CONFIGS += $(EXTRA_CONFIGS)
 
 XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
 
+# With clock gating built, synthesis also turns every flip-flop load enable into
+# the PDK's integrated clock-gating cell (run_synth.sh CLOCK_GATING).
+ifneq (,$(filter -DVX_CFG_CLOCK_GATING_ENABLE, $(XCONFIGS)))
+CLOCK_GATING := 1
+else
+CLOCK_GATING := 0
+endif
+
 # include paths
 RTL_INCLUDE = -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache
 ifneq (,$(filter -DVX_CFG_EXT_F_ENABLE, $(XCONFIGS)))
@@ -190,7 +194,7 @@ CFLAGS += $(RTL_INCLUDE)
 # Build targets
 all: timing
 
-.PHONY: all synthesis techmap timing beacon gate-sim gate-saif normalize-saif asap7 asap7-models clean
+.PHONY: all synthesis techmap timing beacon gate-pdk normalize-saif asap7 asap7-models clean
 
 asap7:
 	$(ASAP7_INSTALL) --install-dir=$(ASAP7_DIR) --vt=$(ASAP7_VT)
@@ -226,6 +230,8 @@ synthesis: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	SDC_FILE=$(SDC_FILE) \
 	EXTRA_CLOCKS="$(EXTRA_CLOCKS)" \
 	BB_MODULES="$(BB_MODULES)" \
+	ICG_MAP="$(ICG_MAP)" \
+	CLOCK_GATING=$(CLOCK_GATING) \
 	PDK=$(PDK) \
 	$(SYN_LIB_ENV) \
 	TOOL_DIR=$(SCRIPT_DIR) \
@@ -238,6 +244,8 @@ techmap: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	SDC_FILE=$(SDC_FILE) \
 	EXTRA_CLOCKS="$(EXTRA_CLOCKS)" \
 	BB_MODULES="$(BB_MODULES)" \
+	ICG_MAP="$(ICG_MAP)" \
+	CLOCK_GATING=$(CLOCK_GATING) \
 	CLOCK_FREQ=$(CLOCK_FREQ) \
 	DFF_DONT_USE="$(DFF_DONT_USE)" \
 	ABC_DRIVER_CELL=$(ABC_DRIVER_CELL) \
@@ -256,6 +264,8 @@ timing: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	SDC_FILE=$(SDC_FILE) \
 	EXTRA_CLOCKS="$(EXTRA_CLOCKS)" \
 	BB_MODULES="$(BB_MODULES)" \
+	ICG_MAP="$(ICG_MAP)" \
+	CLOCK_GATING=$(CLOCK_GATING) \
 	CLOCK_FREQ=$(CLOCK_FREQ) \
 	DELAY_UNC=$(DELAY_UNC) \
 	DELAY_IO=$(DELAY_IO) \
@@ -281,36 +291,31 @@ timing: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 # library's delays. https://github.com/orcaslab/beacon (docs/beacon.md).
 beacon: $(BUILD_DIR)/sources.txt
 	mkdir -p $(BUILD_DIR)/beacon
-	$(SCRIPT_DIR)/circt_elaborate.sh -t$(TOP_LEVEL_ENTITY) -I$(BUILD_DIR)/src -b'$(BB_MODULES)' \
+	$(SCRIPT_DIR)/circt_elaborate.sh -t$(TOP_LEVEL_ENTITY) -I$(BUILD_DIR)/src -b'$(BB_MODULES),VX_clockgate_asic' \
 		-o$(BUILD_DIR)/beacon/netlist.mlir
 	$(BEACON) run --no-paths $(BUILD_DIR)/beacon/netlist.mlir $(BUILD_DIR)/beacon top=$(TOP_LEVEL_ENTITY) target=$(PDK)
 	@grep "^deepest path" $(BUILD_DIR)/beacon/report.txt
 	@head -1 $(BUILD_DIR)/beacon/area.txt
 
-gate-sim: techmap asap7-models
+# Gate-level SAIF (hw/syn/gate_saif.mk) of the mapped netlist, with the ASAP7
+# functional cell models.
+GATE_DIR          = $(BUILD_DIR)
+GATE_NETLIST      = $(BUILD_DIR)/out/$(TOP_LEVEL_ENTITY)_mapped.v
+GATE_VL_FLAGS     = $(ASAP7_CELL_MODELS)
+GATE_FILTER_FLAGS = --ranges $(GATE_NETLIST)
+include $(VORTEX_HOME)/hw/syn/gate_saif.mk
+
+gate-sim: techmap asap7-models gate-pdk
+gate-pdk:
 	@if [ "$(PDK)" != "asap7" ]; then echo "ERROR: gate-sim requires PDK=asap7 functional models" >&2; exit 1; fi
-	@if [ -z "$(TB_FILELIST)" ]; then echo "ERROR: TB_FILELIST is required for gate-sim" >&2; exit 1; fi
-	mkdir -p $(BUILD_DIR)/gate_obj
-	$(VERILATOR) --binary --timing --trace-saif --trace-underscore --trace-depth 99 \
-		-Wno-fatal -Wno-SPECIFYIGN \
-		--top-module $(TB_TOP) --Mdir $(abspath $(BUILD_DIR)/gate_obj) \
-		$(GATE_SIM_FLAGS) $(ASAP7_CELL_MODELS) \
-		$(abspath $(BUILD_DIR)/out/$(TOP_LEVEL_ENTITY)_mapped.v) -f $(abspath $(TB_FILELIST))
-	cd $(BUILD_DIR); ./gate_obj/V$(TB_TOP) $(SIM_ARGS)
-	@test -s $(BUILD_DIR)/$(GATE_SAIF_RAW) || { \
-		echo "ERROR: $(BUILD_DIR)/$(GATE_SAIF_RAW) was not produced; the testbench must call \$$dumpfile(\"$(GATE_SAIF_RAW)\") and \$$dumpvars" >&2; exit 1; }
 
-gate-saif: gate-sim
-	$(SCRIPT_DIR)/saif_filter.py --instance $(GATE_DUT_INSTANCE) \
-		--top $(TOP_LEVEL_ENTITY) --rename-root \
-		-o $(GATE_SAIF) $(BUILD_DIR)/$(GATE_SAIF_RAW)
-	@echo "Gate-level SAIF: $(GATE_SAIF)"
-
-normalize-saif:
+# The SAIF is written for this build's mapped netlist: its top ports get their
+# declared bit indices back (Verilator writes every vector from bit 0).
+normalize-saif: techmap
 	@if [ -z "$(SAIF_RAW)" ] || [ -z "$(SAIF_INSTANCE)" ] || [ -z "$(SAIF_FILE)" ]; then \
 		echo "ERROR: SAIF_RAW, SAIF_INSTANCE, and SAIF_FILE are required" >&2; exit 1; fi
 	$(SCRIPT_DIR)/saif_filter.py --instance $(SAIF_INSTANCE) \
-		--top $(TOP_LEVEL_ENTITY) --rename-root -o $(SAIF_FILE) $(SAIF_RAW)
+		--top $(TOP_LEVEL_ENTITY) --rename-root --ranges $(GATE_NETLIST) -o $(SAIF_FILE) $(SAIF_RAW)
 
 clean:
 	$(RMDIR) $(BUILD_DIR)

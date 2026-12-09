@@ -1,51 +1,62 @@
 {
   "cache": {
     "clock_mhz": 1000,
-    "config_hash": "29d5b3f25ae608c6",
+    "config_hash": "334b12b835e798dc",
     "configs": "",
     "dut": "cache",
     "result": {
       "build_time_s": 25,
-      "cells": 282045,
-      "endpoints": 32477,
+      "cells": 291550,
+      "endpoints": 33525,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 93166,
-      "fmax_mhz": 1107.4,
+      "ff": 94230,
+      "fmax_mhz": 1564.9,
       "macros": 36,
-      "max_stages": 28,
+      "max_stages": 17,
       "overhead_ps": 231,
-      "period_ps": 903,
+      "period_ps": 639,
       "stage_ps": 24,
       "tied_bits": 0,
       "tied_ports": []
     }
   },
   "core": {
+    "accepted": {
+      "against": "e4f2f12c0d8c57d34a7b3a0867686ffbc6ba0f77",
+      "regressions": [
+        {
+          "after": 100997.0,
+          "before": 94657.0,
+          "kind": "area",
+          "name": "ff"
+        }
+      ]
+    },
     "clock_mhz": 1000,
-    "config_hash": "a67f8f50e6ef6b69",
+    "config_hash": "9b0ecd151e82596f",
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "core",
     "result": {
-      "build_time_s": 50,
-      "cells": 745488,
-      "endpoints": 66017,
+      "build_time_s": 55,
+      "cells": 748266,
+      "endpoints": 67737,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 95842,
-      "fmax_mhz": 1051.5,
-      "macros": 12,
-      "max_stages": 30,
+      "ff": 100997,
+      "fmax_mhz": 1078.7,
+      "macros": 13,
+      "max_stages": 29,
       "overhead_ps": 231,
-      "period_ps": 951,
+      "period_ps": 927,
       "stage_ps": 24,
       "tied_bits": 2,
       "tied_ports": [
@@ -64,54 +75,54 @@
   },
   "lmem": {
     "clock_mhz": 1000,
-    "config_hash": "eecee44477eae0fb",
+    "config_hash": "aa7dd51026d1c25c",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_A_ENABLE",
     "dut": "lmem",
     "result": {
-      "build_time_s": 25,
-      "cells": 120296,
-      "endpoints": 18134,
+      "build_time_s": 15,
+      "cells": 95478,
+      "endpoints": 14438,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 23721,
-      "fmax_mhz": 1564.9,
-      "macros": 32,
-      "max_stages": 17,
+      "ff": 17283,
+      "fmax_mhz": 1841.6,
+      "macros": 16,
+      "max_stages": 13,
       "overhead_ps": 231,
-      "period_ps": 639,
+      "period_ps": 543,
       "stage_ps": 24,
       "tied_bits": 17,
       "tied_ports": [
         {
           "bits": 17,
-          "port": "dma_req_buf.data_in",
-          "width": 607
+          "port": "dma_rd_buf.data_in",
+          "width": 31
         }
       ]
     }
   },
   "top": {
     "clock_mhz": 1000,
-    "config_hash": "e9d0d44e605f9783",
+    "config_hash": "6f494bda4fb380eb",
     "configs": "-DVX_CFG_NUM_THREADS=4 -DVX_CFG_NUM_WARPS=4",
     "dut": "top",
     "result": {
-      "build_time_s": 75,
-      "cells": 1337054,
-      "endpoints": 168378,
+      "build_time_s": 100,
+      "cells": 1345887,
+      "endpoints": 176138,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 270442,
+      "ff": 251241,
       "fmax_mhz": 777.0,
-      "macros": 83,
+      "macros": 88,
       "max_stages": 44,
       "overhead_ps": 231,
       "period_ps": 1287,

@@ -162,6 +162,13 @@ struct rast_bin_header_t {
   uint32_t pids_count;       // prims overlapping this bin
 };
 
+// Primitives one RASTER pass can address. The unit carries a primitive's index
+// in VX_RASTER_PID_BITS bits from the bin's pid list to the fragment payload, so
+// a pass's pids lie in [0, GFX_RASTER_MAX_PRIMS) and no bin lists more than
+// GFX_RASTER_MAX_PRIMS of them. A draw with more primitives runs as consecutive
+// passes, each binned over its own primitive records.
+#define GFX_RASTER_MAX_PRIMS (1u << VX_RASTER_PID_BITS)
+
 struct rast_attrib_t {
   FloatA x, y, z;
 };
@@ -179,19 +186,28 @@ struct rast_attrib_t {
 // varying would exceed FloatA's Q7.24 range (large tiling/wrap UV), which
 // likewise cancels in the FS divide — so tiled UV well beyond 1.0 stays exact.
 //
-// The front end packs a draw's user varyings into these planes in declaration
-// order [u,v,r,g,b,a,w0..w5] (gfx_frontend_k.h expand_k); the FS reads them back
-// the same way. Twelve scalar planes let a fragment carry up to three vec4
-// varyings (e.g. samplerCube textureGrad's coord + dPdx + dPdy), past the six a
-// single colour+texcoord allowed. `z`/`rhw` stay fixed-function.
+// These planes carry the native (setup_vertex_t) path's varyings. A draw fed from
+// VS output records leaves them unset, except r.x, which holds the depth bias
+// (SETUP_PRIM_DEPTH_BIAS): its fragment stage interpolates the records directly
+// through rast_vary_t (gfx_frontend_abi.h). `z` is always set.
 struct rast_attribs_t {
   rast_attrib_t z, r, g, b, a, u, v, rhw, w0, w1, w2, w3, w4, w5;
 };
 
+// The rectangle the primitive's coverage is confined to, in pixels, packed as the
+// VX_DCR_RASTER_SCISSOR_X/Y registers are: {right[31:16], left[15:0]} and
+// {bottom[31:16], top[15:0]}, right and bottom exclusive. RASTER tests every pixel
+// against its intersection with the DCR rectangle, so per-primitive viewport and
+// scissor selection costs no register table.
+#define RAST_SCISSOR_PACK(lo, hi) ((((uint32_t)(hi) & 0xffffu) << 16) | ((uint32_t)(lo) & 0xffffu))
+#define RAST_SCISSOR_LO(w) ((w) & 0xffffu)
+#define RAST_SCISSOR_HI(w) ((w) >> 16)
+
 // Per-primitive scalars the fragment shader needs but the raster hardware does
 // not. They sit AFTER the attribute planes on purpose: RASTER fetches only words
-// 0..11 (the three edges plus the depth plane) and finds primitive N through the
-// VX_DCR_RASTER_PBUF_STRIDE DCR, so trailing fields cost stride and nothing else.
+// 0..13 (the scissor rectangle, the three edges and the depth plane) and finds
+// primitive N through the VX_DCR_RASTER_PBUF_STRIDE DCR, so trailing fields cost
+// stride and nothing else.
 //
 //   facing    1 = the source triangle wound backwards, 0 = forwards. EdgeEquation
 //             flips the edges so the interior is positive either way, which
@@ -204,6 +220,8 @@ struct rast_attribs_t {
 //             ALONE and must undo it: 1/w = interp(rhw) / rhw_scale. Zero when
 //             every vertex w was zero.
 struct rast_prim_t {
+  uint32_t scissor_x;
+  uint32_t scissor_y;
   vec3e_t        edges[3];
   rast_attribs_t attribs;
   uint32_t       facing;

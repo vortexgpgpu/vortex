@@ -273,6 +273,8 @@ BASE_TREE = {
     "hw/rtl/VX_gpu_pkg.sv": PKG,
     "hw/rtl/core/VX_unit.sv": UNIT,
     "sim/simx/unit.cpp": SIMX,
+    "hw/rtl/core/VX_warp_sched.sv": UNIT.replace("VX_unit", "VX_warp_sched"),
+    "sim/simx/scheduler.cpp": SIMX,
     "sw/runtime/include/vortex.h": HEADER,
     "sw/common/vx_gfx_abi.h": ABI,
     "sw/common/util.h": ABI.replace("rast_prim_t", "pair_t"),
@@ -460,6 +462,79 @@ def test_trace_only_rtl_change_does_not_warn(scratch):
 
 
 # --------------------------------------------------------------------------- #
+# Pipeline isolation
+# --------------------------------------------------------------------------- #
+
+STAGE = UNIT.replace("VX_unit", "VX_warp_sched")
+
+
+def test_shared_stage_logic_change_is_r3(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_warp_sched.sv": STAGE.replace("count_r + 1", "count_r + 2")})
+    assert r["class"] == "R3"
+    assert "pipeline-stage" in detectors(r)
+    assert "shared pipeline stage logic changed" in contract(r, "pipeline-stage")
+
+
+def test_shared_stage_comment_only_is_not_r3(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_warp_sched.sv": "// why this stage arbitrates by age\n" + STAGE})
+    assert "pipeline-stage" not in detectors(r)
+
+
+def test_shared_stage_trace_only_is_not_r3(scratch):
+    traced = STAGE.replace("            count_r <= count_r + 1;",
+                           "            count_r <= count_r + 1;\n"
+                           "            `TRACE(2, (\"%t: count=%0d (x)\\n\", $time, count_r))")
+    r = run(scratch, {"hw/rtl/core/VX_warp_sched.sv": traced})
+    assert "pipeline-stage" not in detectors(r)
+
+
+def test_simx_stage_model_change_is_r3(scratch):
+    r = run(scratch, {"sim/simx/scheduler.cpp": SIMX.replace("delay_ = 2", "delay_ = 3")})
+    assert r["class"] == "R3"
+    assert "pipeline-stage" in detectors(r)
+
+
+def test_simx_stage_assert_rename_is_not_r3(scratch):
+    repo, _ = scratch
+    before = SIMX.replace("  delay_ = 2;\n", "  __assert(delay_ < 8, \"delay\");\n  delay_ = 2;\n")
+    after = SIMX.replace("  delay_ = 2;\n", "  VX_ASSERT(delay_ < 8, \"delay\");\n  delay_ = 2;\n")
+    base = repo.commit({"sim/simx/scheduler.cpp": before}, "assert with the old macro")
+    head = repo.commit({"sim/simx/scheduler.cpp": after}, "rename the assert macro")
+    r = ci.Repo(repo.path)
+    try:
+        result = ci.classify(r, POLICY, base, head, "pull_request")
+    finally:
+        r.close()
+    assert "pipeline-stage" not in detectors(result)
+    assert "simx-rtl-lockstep" not in checks(result)
+
+
+def test_new_shared_stage_file_is_r3(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_ibuffer.sv": UNIT.replace("VX_unit", "VX_ibuffer")})
+    assert "shared pipeline stage added" in contract(r, "pipeline-stage")
+
+
+def test_shared_stage_declaration_reorder_is_not_r3(scratch):
+    repo, _ = scratch
+    two = STAGE.replace("    reg [3:0] count_r;\n", "    reg [3:0] count_r;\n    wire       idle_w;\n")
+    swapped = STAGE.replace("    reg [3:0] count_r;\n", "    wire       idle_w;\n    reg [3:0] count_r;\n")
+    base = repo.commit({"hw/rtl/core/VX_warp_sched.sv": two}, "two declarations")
+    head = repo.commit({"hw/rtl/core/VX_warp_sched.sv": swapped}, "declare before use")
+    r = ci.Repo(repo.path)
+    try:
+        result = ci.classify(r, POLICY, base, head, "pull_request")
+    finally:
+        r.close()
+    assert "pipeline-stage" not in detectors(result)
+
+
+def test_execution_unit_change_is_not_a_stage_change(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_unit.sv": UNIT.replace("count_r + 1", "count_r + 2")})
+    assert "pipeline-stage" not in detectors(r)
+    assert r["class"] == "R2"
+
+
+# --------------------------------------------------------------------------- #
 # Contract detectors
 # --------------------------------------------------------------------------- #
 
@@ -542,6 +617,51 @@ def test_rtl_decoder_new_op_is_r3(scratch):
 def test_rtl_decoder_restructure_is_r2(scratch):
     r = run(scratch, {"hw/rtl/core/VX_decode.sv": DECODE_SV.replace("case (funct3)", "unique case (funct3)")})
     assert r["class"] == "R2"
+
+
+def test_rtl_gated_clock_is_r3(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_gated.sv":
+                      "module VX_gated (input wire clk, input wire en);\n"
+                      "    wire core_clk;\n"
+                      "    VX_clockgate icg (.clk_in (clk), .en (en), .clk_out (core_clk));\n"
+                      "    always @(posedge core_clk) begin\n"
+                      "    end\n"
+                      "endmodule\n"})
+    assert "clocking" in detectors(r)
+    detail = [c for c in r["contracts"] if c["detector"] == "clocking"][0]["detail"]
+    assert "adds: VX_clockgate, posedge core_clk" in detail
+
+
+def test_rtl_gated_clk_macro_and_wrappers_are_clocking(scratch):
+    r = run(scratch, {"hw/rtl/fpu/VX_gated_fpu.sv":
+                      "module VX_gated_fpu (input wire clk, input wire reset, input wire v);\n"
+                      "    wire unit_clk;\n"
+                      "    VX_pipe_clockgate #(.DEPTH (4)) cg (.clk_in (clk), .reset (reset), .enable (1'b1),\n"
+                      "                                        .valid_in (v), .clk_out (unit_clk));\n"
+                      "    always @(posedge `GATED_CLK(clk, unit_clk)) begin\n"
+                      "    end\n"
+                      "endmodule\n"})
+    assert "clocking" in detectors(r)
+    detail = [c for c in r["contracts"] if c["detector"] == "clocking"][0]["detail"]
+    assert "VX_pipe_clockgate" in detail and "`GATED_CLK" in detail
+    r = run(scratch, {"hw/rtl/VX_parent.sv":
+                      "module VX_parent (input wire clk, input wire reset, input wire a);\n"
+                      "    wire core_clk, en;\n"
+                      "    VX_idle_clockgate cg (.clk_in (clk), .reset (reset), .active (a),\n"
+                      "                          .clk_en (en), .clk_out (core_clk));\n"
+                      "    VX_unit unit (.clk (`GATED_CLK(clk, core_clk)));\n"
+                      "endmodule\n"})
+    assert "clocking" in detectors(r)
+
+
+def test_rtl_clk_only_is_not_clocking(scratch):
+    r = run(scratch, {"hw/rtl/core/VX_plain.sv":
+                      "module VX_plain (input wire clk, input wire reset);\n"
+                      "    // a comment that names negedge and posedge x is ignored\n"
+                      "    always @(posedge clk) begin\n"
+                      "    end\n"
+                      "endmodule\n"})
+    assert "clocking" not in detectors(r)
 
 
 def test_simx_decoder_new_op_is_r3(scratch):

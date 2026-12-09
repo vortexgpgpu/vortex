@@ -58,8 +58,11 @@ output_file=out.mlir
 
 usage() { echo "$0 usage:" && grep " .)\ #" $0; exit 0; }
 [ $# -eq 0 ] && usage
-while getopts "t:l:o:I:D:b:x:m:r:h" arg; do
+while getopts "t:l:o:I:D:b:x:f:m:r:h" arg; do
     case $arg in
+    f) # output format: mlir, the only one (kept for older callers)
+        [ "${OPTARG}" = mlir ] || { echo "$0: -f ${OPTARG}: only mlir is written" >&2; exit 1; }
+        ;;
     t) # top module
         top=${OPTARG}
         ;;
@@ -154,3 +157,38 @@ import="${output_file%.*}.import.mlir"
 "$CIRCT_OPT" "$import" --hw-expand-array-writes \
     "--seq-retime-firmem-reads=$retime report=$report" \
     --canonicalize --topological-sort --cse --mlir-print-debuginfo -o "$output_file"
+
+# Beacon reads HW/Comb/Seq only. LLHD ops left behind (llhd.sig/drv/prb, or an
+# llhd.combinational with control flow) are constructs CIRCT could not lower,
+# and foldsim would stop on them with "Dialect `llhd' not found"; name each one
+# by its source line instead. The usual causes: a function's local variable
+# written piecewise (field by field, or element by element in a loop) with no
+# whole-variable value first; a variable written by several processes (one per
+# generate instance); a loop CIRCT cannot unroll (a step other than +/- a
+# constant, or a bound that is not `i < N`/`i >= N`); an array an initial
+# block fills.
+if grep -q 'llhd\.' "$output_file"; then
+    echo "ERROR: $top: CIRCT left LLHD ops in $output_file (constructs it could not lower):" >&2
+    python3 - "$output_file" >&2 <<'PYEOF'
+import collections, re, sys
+lines = open(sys.argv[1]).read().splitlines()
+locs = dict(m.groups() for m in (re.match(r"#(loc\d+) = loc\((.*)\)$", l) for l in lines) if m)
+def where(text, depth=0):
+    return re.sub(r"#(loc\d+)", lambda m: where(locs.get(m.group(1), m.group(1)), depth + 1)
+                  if depth < 6 else m.group(0), text)
+seen = collections.Counter()
+for i, l in enumerate(lines):
+    op = re.search(r"llhd\.(sig|combinational)\b", l)
+    if not op:
+        continue
+    # an llhd.combinational carries its location on the first located op inside
+    for j in range(i, min(i + 16, len(lines))):
+        m = re.findall(r"loc\(#(loc\d+)\)", lines[j])
+        if m:
+            seen["llhd.%s at %s" % (op.group(1), where("#" + m[-1])[:240])] += 1
+            break
+for k, n in sorted(seen.items()):
+    print("  %s%s" % (k, "  (x%d)" % n if n > 1 else ""))
+PYEOF
+    exit 1
+fi

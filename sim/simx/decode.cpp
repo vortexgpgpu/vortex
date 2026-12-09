@@ -36,8 +36,8 @@
 #include "fragment_layout.h"
 #endif
 
-#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && (!defined(VX_CFG_EXT_F_ENABLE) || defined(VX_CFG_FLEN_64))
-#error "VX_CFG_EXT_LDST_WIDE_ENABLE requires VX_CFG_EXT_F_ENABLE with FLEN 32"
+#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) && !defined(VX_CFG_EXT_F_ENABLE)
+#error "VX_CFG_EXT_LDST_WIDE_ENABLE requires VX_CFG_EXT_F_ENABLE"
 #endif
 #if defined(VX_CFG_EXT_LDST_MATRIX_ENABLE) && !defined(VX_CFG_EXT_F_ENABLE)
 #error "VX_CFG_EXT_LDST_MATRIX_ENABLE requires VX_CFG_EXT_F_ENABLE"
@@ -94,6 +94,7 @@ static uint8_t tcu_meta_reads(uint32_t fmt_s, bool is_sparse) {
 static op_string_t op_string(const Instr &instr) {
   auto op_type = instr.get_op_type();
   auto instrArgs = instr.get_args();
+  // clang-format off
   return visit_var(op_type,
     [&](AluType alu_type)-> op_string_t {
       auto aluArgs = std::get<IntrAluArgs>(instrArgs);
@@ -222,10 +223,12 @@ static op_string_t op_string(const Instr &instr) {
         case 0x002: return {"URET", ""};
         case 0x102: return {"SRET", ""};
         case 0x302: return {"MRET", ""};
+        case 0x105: return {"WFI", ""};
         default:
           std::abort();
         }
       case BrType::ILLEGAL: return {"ILLEGAL", ""};
+      case BrType::AMOCHK: return {brArgs.cmp ? "LRCHK" : "AMOCHK", ""};
       default:
         std::abort();
       }
@@ -327,6 +330,11 @@ static op_string_t op_string(const Instr &instr) {
         if (lsuArgs.matrix) {
           return {"VX_LDM", to_hex_str(lsuArgs.offset)};
         }
+      #ifdef LSU_WIDE_ENABLE
+        if (lsuArgs.wide) {
+          return {(lsuArgs.wide == 4) ? "VX_FLW.Q" : "VX_FLW.D", to_hex_str(lsuArgs.offset)};
+        }
+      #endif
         if (instr.is_macro_op() && dst_float && lsuArgs.width == 0) {
           return {"PACKLB.F", ""};
         }
@@ -388,6 +396,8 @@ static op_string_t op_string(const Instr &instr) {
         }
       }
       case LsuType::FENCE: return {"FENCE", ""};
+      case LsuType::AMO_CMP: return {"AMO_CMP.D", ""};
+      case LsuType::AMO_HI: return {"AMO_HI.D", ""};
       default:
         std::abort();
       }
@@ -472,6 +482,8 @@ static op_string_t op_string(const Instr &instr) {
       }
       case WctlType::PRED:   return {wctlArgs.is_cond_neg ? "PRED.N":"PRED", ""};
       case WctlType::WSYNC:  return {"WSYNC", ""};
+      case WctlType::FRAG_WAIT:    return {"FRAG.WAIT", ""};
+      case WctlType::FRAG_RELEASE: return {"FRAG.RELEASE", ""};
       default:
         std::abort();
       }
@@ -495,13 +507,8 @@ static op_string_t op_string(const Instr &instr) {
     }
   #endif
   #ifdef VX_CFG_EXT_TEX_ENABLE
-    ,[&](TexType /*tex_type*/)-> op_string_t {
-      return {"TEX", ""};
-    }
-  #endif
-  #ifdef VX_CFG_EXT_OM_ENABLE
-    ,[&](OmType /*om_type*/)-> op_string_t {
-      return {"OM", ""};
+    ,[&](TexType tex_type)-> op_string_t {
+      return {tex_type == TexType::SAMPLE_CMP ? "TEX_CMP" : "TEX", ""};
     }
   #endif
   #ifdef VX_CFG_EXT_RTU_ENABLE
@@ -518,6 +525,7 @@ static op_string_t op_string(const Instr &instr) {
   #endif
  );
  return {"", ""};
+ // clang-format on
 }
 
 namespace vortex {
@@ -794,9 +802,25 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
   case Opcode::FL:
   case Opcode::S:
   case Opcode::FS: {
-    instr->set_fu_type(FUType::LSU);
     bool is_float = (op == Opcode::FL || op == Opcode::FS);
     bool is_load = (op == Opcode::L || op == Opcode::FL);
+    // A 32-bit hart has no 64-bit integer access (ld, lwu, sd), and its
+    // floating-point loads and stores are FLEN wide, or half wide with Zfhmin.
+    if (VX_CFG_XLEN == 32) {
+      bool legal;
+      if (is_float) {
+        legal = (funct3 == 2) || (VX_CFG_FLEN == 64 && funct3 == 3)
+             || (VX_CFG_EXT_ZFHMIN_ENABLED && funct3 == 1);
+      } else if (is_load) {
+        legal = (funct3 <= 2) || (funct3 == 4) || (funct3 == 5);
+      } else {
+        legal = (funct3 <= 2);
+      }
+      if (!legal) {
+        return this->illegal(uuid, is_rvc);
+      }
+    }
+    instr->set_fu_type(FUType::LSU);
     {
       instr->set_src_reg(0, rs1, RegType::Integer);
       uint32_t imm12 = 0;
@@ -837,35 +861,49 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     instr->set_args(args);
   } break;
   case Opcode::AMO: {
-    instr->set_fu_type(FUType::LSU);
     uint32_t aq = (code >> shift_aq) & mask_aq;
     uint32_t rl = (code >> shift_rl) & mask_rl;
+    bool legal = true;
+    AmoType amo_type = AmoType::LR;
     switch (funct5) {
-    case 0x00: instr->set_op_type(AmoType::AMOADD); break;
-    case 0x01: instr->set_op_type(AmoType::AMOSWAP); break;
-    case 0x02: instr->set_op_type(AmoType::LR); break;
-    case 0x03: instr->set_op_type(AmoType::SC); break;
-    case 0x04: instr->set_op_type(AmoType::AMOXOR); break;
-    case 0x08: instr->set_op_type(AmoType::AMOOR); break;
-    case 0x0c: instr->set_op_type(AmoType::AMOAND); break;
-    case 0x10: instr->set_op_type(AmoType::AMOMIN); break;
-    case 0x14: instr->set_op_type(AmoType::AMOMAX); break;
-    case 0x18: instr->set_op_type(AmoType::AMOMINU); break;
-    case 0x1c: instr->set_op_type(AmoType::AMOMAXU); break;
-    case 0x05: instr->set_op_type(AmoType::AMOCAS); break;
-    default:
-      std::abort();
+    case 0x00: amo_type = AmoType::AMOADD; break;
+    case 0x01: amo_type = AmoType::AMOSWAP; break;
+    case 0x02: amo_type = AmoType::LR; break;
+    case 0x03: amo_type = AmoType::SC; break;
+    case 0x04: amo_type = AmoType::AMOXOR; break;
+    case 0x08: amo_type = AmoType::AMOOR; break;
+    case 0x0c: amo_type = AmoType::AMOAND; break;
+    case 0x10: amo_type = AmoType::AMOMIN; break;
+    case 0x14: amo_type = AmoType::AMOMAX; break;
+    case 0x18: amo_type = AmoType::AMOMINU; break;
+    case 0x1c: amo_type = AmoType::AMOMAXU; break;
+    case 0x05: amo_type = AmoType::AMOCAS; legal = VX_CFG_EXT_ZACAS_ENABLED; break;
+    default:   legal = false; break;
     }
+    const bool is_lrsc = (amo_type == AmoType::LR || amo_type == AmoType::SC);
+    // A 64-bit atomic on a 32-bit hart names even-aligned register pairs. LR.D
+    // and SC.D have no pair form.
+    const bool is_pair = (VX_CFG_XLEN == 32) && (funct3 == 3);
+    if (!VX_CFG_EXT_A_ENABLED || (funct3 != 2 && funct3 != 3)) {
+      legal = false;
+    }
+    if (is_pair && !(VX_CFG_EXT_AMO64_ENABLED && !is_lrsc && (rd % 2) == 0 && (rs2 % 2) == 0)) {
+      legal = false;
+    }
+    if (!legal) {
+      return this->illegal(uuid, is_rvc);
+    }
+    instr->set_fu_type(FUType::LSU);
+    instr->set_op_type(amo_type);
     instr->set_args(IntrAmoArgs{funct3, aq, rl});
-    // .aq/.rl order the atomic with fences around it (LsuUopGen), unless the
-    // dcache is itself the point of coherence
-    if ((aq || rl) && !DCACHE_SHARED_LLC) {
-      instr->set_macro_op();
-    }
+    // An atomic expands into its alignment check and, with .aq/.rl, the fences
+    // around it (LsuUopGen). The warp fetches on once the check resolves.
+    instr->set_macro_op();
+    instr->set_wstall(true);
     instr->set_dest_reg(rd, RegType::Integer);
     instr->set_src_reg(0, rs1, RegType::Integer);
     instr->set_src_reg(1, rs2, RegType::Integer);
-    if (funct5 == 0x05) {
+    if (amo_type == AmoType::AMOCAS) {
       // Compare-and-swap reads rd as well as writing it: rd carries the
       // comparand in, the loaded word out. It has to join the source set or
       // the operand collector supplies a stale comparand and the swap decides
@@ -893,17 +931,24 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         }
         // mstatus gates the decode of the warp's next instructions
         instr->set_wstall(imm12 == VX_CSR_MSTATUS);
-        uint8_t fcsr_regs = 0;
+        uint8_t fcsr_rd = 0;
+        uint8_t fcsr_wr = 0;
         if (imm12 == VX_CSR_FFLAGS || imm12 == VX_CSR_FCSR) {
-          fcsr_regs |= Instr::FCSR_FFLAGS;
+          fcsr_rd |= Instr::FCSR_FFLAGS | Instr::FCSR_FFLAGS_ACC;
+          fcsr_wr |= Instr::FCSR_FFLAGS;
         }
         if (imm12 == VX_CSR_FRM || imm12 == VX_CSR_FCSR) {
-          fcsr_regs |= Instr::FCSR_FRM;
+          // A frm write waits for the older FP ops, which read frm when the
+          // FPU takes them, not at issue.
+          fcsr_rd |= Instr::FCSR_FRM | (csr_write ? Instr::FCSR_FFLAGS_ACC : 0);
+          fcsr_wr |= Instr::FCSR_FRM;
         }
-        if (imm12 == VX_CSR_MSTATUS || imm12 == VX_CSR_MTVEC || imm12 == VX_CSR_MEPC) {
-          fcsr_regs |= Instr::TRAP_CSRS;
+        if (imm12 == VX_CSR_MSTATUS || imm12 == VX_CSR_MTVEC || imm12 == VX_CSR_MEPC
+         || imm12 == VX_CSR_MCAUSE) {
+          fcsr_rd |= Instr::TRAP_CSRS;
+          fcsr_wr |= Instr::TRAP_CSRS;
         }
-        instr->set_fcsr_use(fcsr_regs, csr_write ? fcsr_regs : 0);
+        instr->set_fcsr_use(fcsr_rd, csr_write ? fcsr_wr : 0);
       }
       if (funct3 < 5) {
         instr->set_src_reg(0, rs1, RegType::Integer);
@@ -927,8 +972,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
   case Opcode::FCI: {
     instr->set_fu_type(FUType::FPU);
     instr->set_args(IntrFpuArgs{funct3, rs2, (funct7 & 0x1), ((funct7 & 0x3) == 0x2)});
-    // Most FP ops raise exception flags; a dynamic rounding mode reads frm.
-    uint8_t frm_rd = (funct3 == 0x7) ? Instr::FCSR_FRM : 0;
+    // Most FP ops accumulate exception flags and wait for an in-flight
+    // fflags CSR write; a dynamic rounding mode also reads frm.
+    uint8_t frm_rd = ((funct3 == 0x7) ? Instr::FCSR_FRM : 0) | Instr::FCSR_FFLAGS;
     {
       uint32_t fmt = funct7 & 0x3;
       uint32_t group = funct7 >> 2;
@@ -945,7 +991,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x04: // RV32F: FSUB.S
     case 0x05: // RV32D: FSUB.D
@@ -953,7 +999,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x08: // RV32F: FMUL.S
     case 0x09: // RV32D: FMUL.D
@@ -961,7 +1007,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x10: // RV32F: FSGNJ.S, FSGNJN.S, FSGNJX.S
     case 0x11: // RV32D: FSGNJ.D, FSGNJN.D, FSGNJX.D
@@ -976,7 +1022,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(0, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(Instr::FCSR_FFLAGS, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x0c: // RV32F: FDIV.S
     case 0x0d: // RV32D: FDIV.D
@@ -984,7 +1030,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x20: // FCVT.S.D, FCVT.S.H
     case 0x21: // FCVT.D.S, FCVT.D.H
@@ -999,7 +1045,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_op_type(FpuType::F2F);
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
     } break;
 #ifdef VX_CFG_EXT_ZFHMIN_ENABLE
     case 0x72: // FMV.X.H
@@ -1024,7 +1070,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_op_type(FpuType::FSQRT);
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Float);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x50: // FLE.S, FLT.S, FEQ.S
     case 0x51: // FLE.D, FLT.D, FEQ.D
@@ -1032,7 +1078,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Integer);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::Float);
-      instr->set_fcsr_use(0, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(Instr::FCSR_FFLAGS, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x60: // FCVT.W.S, FCVT.WU.S, FCVT.L.S, FCVT.LU.S
     case 0x61: // FCVT.W.D, FCVT.WU.D, FCVT.L.D, FCVT.LU.D
@@ -1045,7 +1091,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Integer);
       instr->set_src_reg(0, rs1, RegType::Float);
       instr->set_src_reg(1, rs2, RegType::None);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x68: // FCVT.S.W, FCVT.S.WU, FCVT.S.L, FCVT.S.LU
     case 0x69: // FCVT.D.W, FCVT.D.WU, FCVT.D.L, FCVT.D.LU
@@ -1058,7 +1104,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
       instr->set_src_reg(0, rs1, RegType::Integer);
       instr->set_src_reg(1, rs2, RegType::None);
-      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS);
+      instr->set_fcsr_use(frm_rd, Instr::FCSR_FFLAGS_ACC);
       break;
     case 0x70: // FCLASS.S, FMV.X.S
     case 0x71: // FCLASS.D, FMV.X.D
@@ -1098,7 +1144,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     instr->set_src_reg(0, rs1, RegType::Float);
     instr->set_src_reg(1, rs2, RegType::Float);
     instr->set_src_reg(2, rs3, RegType::Float);
-    instr->set_fcsr_use((funct3 == 0x7) ? Instr::FCSR_FRM : 0, Instr::FCSR_FFLAGS);
+    instr->set_fcsr_use(((funct3 == 0x7) ? Instr::FCSR_FRM : 0) | Instr::FCSR_FFLAGS, Instr::FCSR_FFLAGS_ACC);
   } break;
   case Opcode::EXT1: {
     switch (funct7) {
@@ -1151,7 +1197,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_src_reg(1, rs2, RegType::Integer);
         wctlArgs.is_sync_bar = 0;
         wctlArgs.is_bar_arrive = (rd != 0);
-        instr->set_wstall(rd == 0); // stall on wait, not on arrive
+        instr->set_wstall(true);
         break;
       case 7: // WSYNC
         instr->set_op_type(WctlType::WSYNC);
@@ -1283,43 +1329,59 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_args(wgArgs);
     } break;
 #ifdef VX_CFG_EXT_TEX_ENABLE
+    case 1:   // vx_tex_cmp: R4-type. rs1=u, rs2=v (fields above the coordinates),
+              // rs3=f32 reference, rd=f32 compare result, funct2=stage.
     case 5: { // vx_tex: R4-type. rs1=u, rs2=v, rs3=lod, rd=texel, funct2=stage.
       instr->set_fu_type(FUType::SFU);
-      instr->set_op_type(TexType::SAMPLE);
+      instr->set_op_type(funct3 == 1 ? TexType::SAMPLE_CMP : TexType::SAMPLE);
       instr->set_dest_reg(rd, RegType::Integer);    // texel
       instr->set_src_reg(0, rs1, RegType::Integer); // u
       instr->set_src_reg(1, rs2, RegType::Integer); // v
       instr->set_src_reg(2, rs3, RegType::Integer); // lod
       IntrTexArgs texArgs{};
       texArgs.stage = funct2 & 0x1;
+#ifdef VX_SIMX_TEX_DESC
+      // Descriptor-mode TEX: funct2 bit 1 names the warp's VX_CSR_TEX_DESC
+      // descriptor instead of DCR stage funct2[0]; vx_tex only, a depth
+      // compare always samples its stage.
+      texArgs.desc = (funct3 == 5 && (funct2 & VX_TEX_FUNCT2_DESC)) ? 1 : 0;
+#endif
       instr->set_args(texArgs);
+    } break;
+#endif
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+    case 4: { // vx_frag_order_{wait,release}: R4-type, no operands; funct2 selects.
+              // Brackets a fragment warp's merge so overlapping fragments merge
+              // in the order the rasterizer launched them.
+      instr->set_fu_type(FUType::SFU);
+      switch (funct2) {
+      case 0:
+        instr->set_op_type(WctlType::FRAG_WAIT);
+        break;
+      case 1:
+        instr->set_op_type(WctlType::FRAG_RELEASE);
+        break;
+      default:
+        std::abort();
+      }
+      instr->set_args(IntrWctlArgs{});
+      instr->set_wstall(true);
     } break;
 #endif
 #ifdef VX_CFG_EXT_OM_ENABLE
     case 3: { // vx_om_export: R4-type, rd=x0. rs1=aperture address, rs2=colour,
-              // rs3=depth; funct7[1:0] = {has_depth, has_colour}.
-              //
-              // In hardware this expands into one or two ordinary stores that the
-              // cluster's OM steer peels off the L1->L2 trunk. SimX is
-              // transaction-level and does not model memory beats, so it submits
-              // the fragment directly -- functionally identical, and it keeps the
-              // model from carrying a beat protocol that exists only to fit a
-              // 4-byte bus.
-      instr->set_fu_type(FUType::SFU);
-      instr->set_op_type(OmType::EXPORT);
-      instr->set_src_reg(0, rs1, RegType::Integer);  // aperture address
-      instr->set_src_reg(1, rs2, RegType::Integer);  // colour
-      instr->set_src_reg(2, rs3, RegType::Integer);  // depth
-      IntrOmArgs omArgs{};
-      omArgs.export_mask = funct7 & 0x3;
-      instr->set_args(omArgs);
-      // A colour+depth record needs two 4-byte beats, and hardware retires one
-      // store uop per beat. Expand so the retired count tracks it; the OM still
-      // sees a single fragment, submitted on the last beat.
-      if ((omArgs.export_mask & 0x3) == 0x3) {
+              // rs3=depth; funct7[1:0] = {has_depth, has_colour}. One ordinary
+              // store per word of the aperture record; the
+              // cluster's OM steer peels them off the L1->L2 trunk.
+      instr->set_fu_type(FUType::LSU);
+      instr->set_op_type(LsuType::STORE);
+      instr->set_src_reg(0, rs1, RegType::Integer);
+      instr->set_src_reg(1, rs2, RegType::Integer);
+      instr->set_src_reg(2, rs3, RegType::Integer);
+      IntrLsuArgs lsuArgs{2, 0, 0};
+      lsuArgs.export_mask = funct7 & 0x3;
+      instr->set_args(lsuArgs);
         instr->set_macro_op();
-        instr->set_wstall(true);
-      }
     } break;
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
@@ -1361,7 +1423,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_args(args);
         if (args.count > 1) {                      // windowed (RTU) -> macro-op
           instr->set_macro_op();
-          instr->set_wstall(true);
         }
       } break;
       case 3: { // GETW — GP twin of GETWF: read `count` contiguous integer slots.
@@ -1374,7 +1435,6 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         instr->set_args(args);
         if (args.count > 1) {                      // windowed (RTU) -> macro-op
           instr->set_macro_op();
-          instr->set_wstall(true);
         }
       } break;
       default:
@@ -1390,17 +1450,26 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
               // (WAIT). funct2 selects:
               //   sub_op=0  TRACE  rd=handle, rs1=lane-packed config
               //   sub_op=1  WAIT   rd=status, rs1=handle
+              //   sub_op=2  TRACE.PL  as TRACE, rs2=per-lane flags|cull,
+              //                       rs3=per-lane scene
               // The f0..f7 ray window / f0..f2 + t3..t5 hit window are read
               // and written by HW convention (see RtuUopGen), so the
               // architectural encoding names only rd/rs1.
       instr->set_fu_type(FUType::SFU);
       uint32_t sub_op = funct2;
       switch (sub_op) {
-      case 0: { // TRACE — warp-uniform scene (lane-packed config in rs1)
+      case 0:   // TRACE — warp-uniform scene (lane-packed config in rs1)
+      case 2: { // TRACE.PL — per-lane scene/flags/cull in rs3/rs2
         instr->set_op_type(GfxwType::TRACE);
         instr->set_dest_reg(rd, RegType::Integer);   // handle
         instr->set_src_reg(0, rs1, RegType::Integer); // lane-packed config
-        instr->set_args(IntrGfxwArgs{});
+        IntrGfxwArgs args{};
+        if (sub_op == 2) {
+          args.pl = 1;
+          instr->set_src_reg(1, rs2, RegType::Integer); // per-lane flags|cull
+          instr->set_src_reg(2, rs3, RegType::Integer); // per-lane scene
+        }
+        instr->set_args(args);
         instr->set_macro_op();
         instr->set_wstall(true);
       } break;
@@ -1415,8 +1484,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
         // WAIT owns the block: it suspends its warp until a record lands and it
         // retires with the status. That is what keeps the warp from fetching past
         // a WAIT whose response has not arrived, so TRACE does not have to hold
-        // the warp until the traversal answers — it is released at burst end like
-        // any other macro-op.
+        // the warp until the traversal answers — the RTU releases it once the
+        // burst has handed over the ray.
         instr->set_wstall(true);
       } break;
       default:
@@ -1425,6 +1494,12 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
     } break;
 #endif
     default:
+      // A unit this build leaves out (TEX funct3 1/5, RASTER 4, OM 3, RTU 6/7;
+      // misa ext bits 6, 7, 8, 11) decodes nothing: software that emits its
+      // instruction ignored VX_CAPS_ISA_FLAGS.
+      std::cerr << "error: custom-1 instruction 0x" << std::hex << code << std::dec
+                << " (funct3=" << funct3 << ") is not decoded: its unit is not in this build"
+                << std::endl;
       std::abort();
     }
     // FF<->SIMT interface-law structural assertion: every FF
@@ -1463,9 +1538,10 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       std::abort();
     #endif
     }
-    // vx_flw.d/.q (funct3 3/4) and vx_fsw.d/.q (funct3 5/6): a macro-op of 2
-    // or 4 flw/fsw uops over an aligned FP register group. The width is the
-    // access's log2 bytes, as for fld/flq.
+    // vx_flw.d/.q (funct3 3/4) and vx_fsw.d/.q (funct3 5/6) over an aligned
+    // FP register group of 2 or 4: a wide load is one LSU instruction, a wide
+    // store a macro-op of 2 or 4 fsw uops. The width is the access's log2
+    // bytes, as for fld/flq.
     bool is_load = (funct3 == 3 || funct3 == 4);
     if (!is_load && funct3 != 5 && funct3 != 6) {
       std::abort();
@@ -1489,6 +1565,15 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_dest_reg(rd, RegType::Float);
     } else {
       instr->set_src_reg(1, rs2, RegType::Float);
+    }
+    if (is_load) {
+      // one LSU instruction: its words travel as XLEN-bit slots (LW at XLEN
+      // 32, LD at XLEN 64), served in phases, each writing the registers of
+      // the threads it completes
+      IntrLsuArgs la{(VX_CFG_XLEN == 64) ? 3u : 2u, /*stride*/ 0, offset};
+      la.wide = uint8_t(words);
+      instr->set_args(la);
+      break;
     }
     instr->set_args(IntrLsuArgs{width, /*stride*/ 0, offset});
     instr->set_macro_op();

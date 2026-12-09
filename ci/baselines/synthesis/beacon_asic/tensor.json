@@ -1,48 +1,59 @@
 {
   "tcu": {
     "clock_mhz": 1000,
-    "config_hash": "8c7019c964989df5",
+    "config_hash": "ef54fc0fa18fd086",
     "configs": "",
     "dut": "tcu",
     "result": {
-      "build_time_s": 105,
-      "cells": 1306990,
-      "endpoints": 43913,
+      "build_time_s": 20,
+      "cells": 1269679,
+      "endpoints": 43947,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 66554,
-      "fmax_mhz": 913.2,
+      "ff": 66617,
+      "fmax_mhz": 1025.6,
       "macros": 0,
-      "max_stages": 36,
+      "max_stages": 31,
       "overhead_ps": 231,
-      "period_ps": 1095,
+      "period_ps": 975,
       "stage_ps": 24,
       "tied_bits": 0,
       "tied_ports": []
     }
   },
   "tensor": {
+    "accepted": {
+      "against": "e4f2f12c0d8c57d34a7b3a0867686ffbc6ba0f77",
+      "regressions": [
+        {
+          "after": 176903.0,
+          "before": 167057.0,
+          "kind": "area",
+          "name": "ff"
+        }
+      ]
+    },
     "clock_mhz": 1000,
-    "config_hash": "01f9fdb6826efe3c",
+    "config_hash": "faa9ec3d1666fce7",
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "tensor",
     "result": {
       "build_time_s": 80,
-      "cells": 860566,
-      "endpoints": 89362,
+      "cells": 842009,
+      "endpoints": 91633,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 188305,
+      "ff": 176903,
       "fmax_mhz": 977.5,
-      "macros": 28,
+      "macros": 34,
       "max_stages": 33,
       "overhead_ps": 231,
       "period_ps": 1023,

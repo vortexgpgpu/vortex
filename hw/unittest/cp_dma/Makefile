@@ -26,3 +26,9 @@ RTL_INCLUDE += -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_
 TOP := VX_cp_dma_top
 
 include ../common.mk
+
+# Byte-exact scenarios, then the cycle sweep: every row equal to the engine
+# model, aligned rows not above the line-granular engine.
+run-ci: $(DESTDIR)/$(PROJECT)
+	$(DESTDIR)/$(PROJECT)
+	$(DESTDIR)/$(PROJECT) --perf > $(DESTDIR)/$(PROJECT)_perf.csv

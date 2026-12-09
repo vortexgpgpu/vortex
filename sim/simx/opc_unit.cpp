@@ -17,6 +17,7 @@
 #include <iostream>
 #include <iomanip>
 #include "types.h"
+#include <nan_box.h>
 
 using namespace vortex;
 
@@ -57,12 +58,31 @@ static uint32_t compute_bank_conflicts(const instr_trace_t* trace) {
   return most ? (most - 1) : 0;
 }
 
+// The collector reads one SIMD slice per pass and skips the slices with no
+// active thread; an instruction with none still takes one pass.
+static uint32_t count_active_slices(const instr_trace_t* trace) {
+  constexpr uint32_t kSimdCount = VX_CFG_NUM_THREADS / VX_CFG_SIMD_WIDTH;
+  uint32_t count = 0;
+  for (uint32_t s = 0; s < kSimdCount; ++s) {
+    for (uint32_t t = s * VX_CFG_SIMD_WIDTH, n = t + VX_CFG_SIMD_WIDTH; t < n; ++t) {
+      if (trace->tmask.test(t)) {
+        ++count;
+        break;
+      }
+    }
+  }
+  return std::max(count, 1u);
+}
+
 void OpcUnit::accept(instr_trace_t* trace, uint64_t cur_cycle) {
-  uint32_t stalls = compute_bank_conflicts(trace);
-  total_stalls_ += stalls;
+  // Each slice repeats the bank-conflict passes of its operand reads.
+  uint32_t conflicts = compute_bank_conflicts(trace);
+  uint32_t slices = count_active_slices(trace);
+  uint32_t passes = slices * (1 + conflicts);
+  total_stalls_ += slices * conflicts;
   cur_trace_ = trace;
-  consume_cycle_ = cur_cycle + stalls;
-  release_cycle_ = cur_cycle + 1 + stalls;
+  consume_cycle_ = cur_cycle + passes - 1;
+  release_cycle_ = cur_cycle + passes;
   consumed_ = false;
 }
 
@@ -110,7 +130,7 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
   constexpr uint32_t num_threads = VX_CFG_NUM_THREADS;
   // Bytesel: 0xFF (default) collapses to full overwrite. Partial-width writers
   // (packLD uops) supply a sub-mask so we OR-merge into the regfile slot.
-  uint64_t mask = expand_bytesel64(trace->dst_bytesel);
+  uint64_t mask = expand_bytesel64(uint8_t(trace->dst_bytesel));
   switch (rdest.type) {
   case RegType::None:
     break;
@@ -149,6 +169,24 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
       }
     }
     DPN(2, "} (#" << std::dec << trace->uuid << ")" << std::endl);
+  #ifdef LSU_WIDE_ENABLE
+    static_assert(VX_CFG_NUM_GPR_BANKS >= 4, "a wide load's 4 registers need 4 GPR banks");
+    if (trace->dst_cnt > 1) {
+      // A wide load writes its registers, one per GPR bank: word k of a
+      // thread, NaN-boxed, to register rd + k. (The phases' writebacks are
+      // modelled as beats; the last one carries the values.)
+      for (uint32_t k = 0; k < trace->dst_cnt; ++k) {
+        auto& wbank = regs_.at(warp_slot).freg_file.at(rdest.idx + k);
+        for (uint32_t t = 0; t < num_threads; ++t) {
+          if (!trace->tmask.test(t)) {
+            continue;
+          }
+          uint64_t pair = (k < 2) ? trace->dst_data[t].u64 : trace->dst_data_hi.at(t);
+          wbank.at(t) = nanbox::box(uint32_t(pair >> (32 * (k % 2))), 32);
+        }
+      }
+    }
+  #endif
   } break;
   default:
     std::cout << "Unrecognized register write back type: " << rdest.type << std::endl;

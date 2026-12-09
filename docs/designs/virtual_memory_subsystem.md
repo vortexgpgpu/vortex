@@ -145,7 +145,30 @@ The runtime sets `V|R|X|U|A|D` on every leaf and adds `W` for
 `VX_MEM_WRITE` buffers; `A`/`D` are pre-set because the device never writes
 them back.
 
-### 2.4 What is translated, and what is not
+### 2.4 Null translations (sparse residency)
+
+A leaf PTE whose RSW bit 8 is set (`VX_VM_PTE_SPARSE_BIT`, Sv32 and Sv39
+alike) is a **null translation**: the page belongs to a sparse reservation but
+nothing is bound behind it. Its PPN is ignored. The flags every TLB level keeps
+are therefore nine bits, `{N, D, A, G, U, X, W, R, V}` (`TLB_FLAGS_WIDTH`).
+
+- The walker returns a null leaf like any leaf; it is not a fault.
+- The cluster TLB caches it like any translation.
+- The L1 stage never installs it. The requests parked on the walk drain as
+  replays, and a replay of a null translation that passes its permission check
+  takes the kill teardown with no fault report: a load or an atomic is answered
+  with zeroed data, a store retires. The hit path is unchanged; each access to
+  an unbound page pays a cluster-TLB round trip instead.
+- The emulation CP's copies translate page by page; a null page reads 0 and
+  drops writes.
+
+The runtime builds sparse reservations from these
+(`VX_MEM_SPARSE`, `vx_buffer_bind`, §8.4). A bind rewrites base-page PTEs and
+commits `SATP_HI` behind them on the command processor, which flushes every TLB
+level before any later launch. Several reservation pages may map one physical
+page.
+
+### 2.5 What is translated, and what is not
 
 `VX_mmu` bypasses translation for a request when
 `¬vm_active ∨ attr[FLUSH] ∨ attr[IO] ∨ attr[OM]`: BARE mode (satp not yet
@@ -153,9 +176,12 @@ programmed), cache-flush injections, and the IO / OM apertures, which carry
 device registers or encoded coordinates rather than virtual addresses. There
 is **no address-range bypass**. Instead the runtime identity-maps at open
 every PA-addressed region the kernel touches — `[0, VX_MEM_USER_BASE_ADDR)`
-(IO) and `[VX_MEM_PAGE_TABLE_BASE_ADDR, end)` (page tables and the per-warp
-stacks), using superpages where alignment permits — and identity-maps the
-kernel image once the loader knows its extents. Buffers allocated with
+(IO), `[VX_MEM_PAGE_TABLE_BASE_ADDR, end)` (page tables) and the stack window
+with the local-memory window above it (sized from the device's cores, warps and
+threads; above 4 GB at XLEN 64, directly below the OM aperture at XLEN 32),
+using superpages where alignment permits — and identity-maps the kernel image
+once the loader knows its extents. A configuration whose stack window would
+reach the OM aperture or the page tables is refused at open. Buffers allocated with
 `VX_MEM_PHYS` come from a pinned, identity-mapped slab
 (`VX_CFG_VM_PINNED_REGION_SIZE`), so a kernel can hold PA-stable pointers
 while paged and identity translations contend in the same TLBs.
@@ -179,9 +205,10 @@ Translation sits **at the socket, between the cores and the L1 caches**
 `SOCKET_SIZE × DCACHE_NUM_REQS` lanes (every core's coalesced dcache
 ports) and feeds `dcache_phys_bus_if`; one iMMU serves `SOCKET_SIZE` fetch
 lanes and feeds `icache_phys_bus_if`. The core emits virtual addresses only:
-`VX_core` passes its dcache / icache buses straight through and takes its
-`mmu_drained` status from the socket, so barrier and busy logic waits for
-in-flight translations. Placing the MMU after the coalescer means it sees
+`VX_core` passes its dcache / icache buses straight through. A barrier waits
+for this core's own data path only (`dcache_path_drained`: none of its
+requests in its dMMU lanes, the miss-station entries it parked included, or
+on the link to the dcache); the socket's busy waits for both MMUs. Placing the MMU after the coalescer means it sees
 coalesced requests, which are fewer than lanes, and that a socket's cores
 share one set of entries.
 
@@ -202,11 +229,11 @@ storage be reused by the cluster TLB's megapage side array.
 
 ### 3.3 The hit path
 
-With `REQ_SKID` (the socket's dMMU and iMMU), each lane takes its requests
-through a zero-latency skid register (`VX_bypass_buffer`): the lane's accept
-follows the lookup of the offered request, and the skid keeps that cone out of
-the client's output register by presenting a registered ready. An empty skid
-passes the request straight to the lookup.
+Each lane takes its requests into a two-entry input stage whose ready is a
+register, so the client's accept never waits on the lookup. The CAM tag
+compare runs on the way in, and the lookup a cycle later starts from the held
+match vector; an install or flush that lands while a request waits is applied
+to its vector. Every request through the MMU pays that one cycle.
 
 Each lane packs its request once (`req_fields = {rw, addr, data, byteen,
 attr, tag}`), extracts `vpn`, `access` (`EX` on the instruction side, else
@@ -235,8 +262,8 @@ instruction-side
 lane never joins, since a warp has one fetch in flight. Any other lane takes a
 hit as soon as the fill lands: joining would funnel every access to a hot page
 through the one-token-per-cycle drain, lowest lane first, and starve the
-others. `ummu` and `cmmu` register their park (§3.8, §3.9), so their probe is
-a cycle stale and they always join. Bypass and hit
+others. `ummu` and `cmmu` (`ALWAYS_JOIN`) keep strict same-page order: their
+requests always join. Bypass and hit
 requests enter a per-lane `VX_elastic_buffer` (`SIZE=2, OUT_REG=1`) that
 registers the outgoing request and presents a registered `pipe_ready`
 back, so the accept cone stays shallow; a replay landing on the lane takes
@@ -320,10 +347,11 @@ the token's own trip through the MMU makes a lane busy again.
 
 `flush_clear = flush_if.req ∧ tlb_empty`: the CAM and the miss station clear
 together, only once no walk is outstanding, and `flush_if.done` reports the
-same condition. `empty` — no request in the incoming stage, the request skid
-or the output stage, and the miss station idle — feeds `socket_mmu_drained = dmmu.empty ∧ immu.empty`,
-which every core's busy logic waits on. Omitting the incoming stage would let
-`empty` assert a cycle early while a request is still in flight.
+same condition. `empty` — no request in the input stage or the output stage,
+no fault response owed, and the miss station idle — feeds `socket_mmu_drained = dmmu.empty ∧ immu.empty`,
+which the socket's busy waits on; a core's barrier and dcache flush wait on
+its own lanes' `lane_idle`. A request still offered to the input
+stage belongs to its client, which covers it.
 
 ### 3.7 The instruction side
 
@@ -360,20 +388,13 @@ differences:
   lookup therefore starts at a client flop and its accept ends at the
   client's registered ready, never deeper inside the unit. A unit access pays
   the reply stage plus the MMU's own output stage, under VM only.
-- **A registered park** (`PARK_REG = 1`). The lane that wins the park
-  arbitration is first registered in a one-entry stage and allocates in the
-  miss station the next cycle, deduplicating against the staged VPN itself
-  (`ALLOC_PROBE`) since the lane's probe is a cycle old by then. This keeps
-  the lane arbitration off the miss station's update cone. A later request
-  on the staged page holds until the stage drains, so it cannot overtake the
-  staged one. The stage takes a park only while empty, so the lanes park at
-  most every other cycle, and a park (new or joining) pays one more cycle. An
-  entry that filled and freed while the park was staged still matches: it is
-  re-armed as filled and replays from its kept translation (`retired_r`),
-  so the staged park neither walks the page again nor installs it twice.
-- **`WRITE_ENABLE = 0`.** Its clients only read, so a parked request keeps
-  `{rw, addr, attr, tag}` and the replay restores zero data and all byte
-  enables; the miss-station payload is a line's address, not a line.
+- **Strict same-page order** (`ALWAYS_JOIN = 1`). A request to a page with a
+  live miss-station entry always joins it (§3.3), so a unit's same-page
+  requests leave in arrival order.
+- **`WRITE_ENABLE = 0`.** Its clients only read, so a request is held (in
+  the input stage and the miss station) as `{rw, addr, attr, tag}` and leaves
+  with zero data and all byte enables; what the MMU stores per request is a
+  line's address, not a line.
 - **The unit caches are virtually indexed and tagged**, since translation
   happens after them. They are invalidated whenever translation changes: the
   socket snoop's `SATP_HI` flush (§8.2) also flushes the unit MMU's TLB and,
@@ -382,8 +403,8 @@ differences:
   graphics flush), held until both caches report done. The two legs are
   independent: a cache flush waits for its outstanding misses, which may need
   a unit-TLB park, and a TLB under flush refuses parks, so holding the TLB
-  flush for a cache's walk could deadlock. Both caches are read-only, so the
-  flush only invalidates.
+  flush for a cache's walk could deadlock. The tcache is read-only and the rtcache
+  write-through, so the flush only invalidates.
   A single address space has no synonyms, so a VIVT read-only cache flushed
   on every `satp` change is exact.
 
@@ -393,9 +414,9 @@ A unit's DCR base address is a virtual address, which on Sv32 spans the
 whole 32-bit space, so under VM the TEX base field (`TEX_ADDR_BITS`, a
 cache-block index) is 26 bits; without VM, 25 bits cover the physical range.
 
-The unit MMU's `empty` holds the socket `busy`, but not the per-core
-`mmu_drained` barrier gate: that gate orders a core's own loads and stores,
-none of which pass through the unit MMU.
+The unit MMU's `empty` holds the socket `busy`, but not a core's barrier
+fence: that fence orders a core's own loads and stores, none of which pass
+through the unit MMU.
 
 ### 3.9 The cluster unit MMU
 
@@ -404,13 +425,13 @@ through the rcache and the ocache, past every socket. Under VM a fourth
 `VX_mmu`, `cmmu` ([`VX_cluster.sv`](../../hw/rtl/VX_cluster.sv)), sits between
 those caches' memory ports and their L2 client slots (`L2_GFX_RASTER_IDX`,
 `L2_GFX_OM_IDX`), one lane each (`CMMU_RCACHE_IDX`, `CMMU_OCACHE_IDX`), with
-the same registered reply (`RSP_OUT_BUF = 2`) and registered park
-(`PARK_REG = 1`) as the socket unit MMU; the rcache and ocache register their
+the same registered reply (`RSP_OUT_BUF = 2`) and strict same-page order
+(`ALWAYS_JOIN = 1`) as the socket unit MMU; the rcache and ocache register their
 memory requests (`MEM_OUT_BUF`). Its TLB is
 `VX_CFG_CTLB_SIZE` (8) entries, and its misses enter the cluster TLB arbiter
 as one more client after the sockets (`CLUSTER_NUM_TLB_PORTS`), its slot id
 zero-extended to the socket buses' width. `WRITE_ENABLE` follows OM, since the
-ocache writes (write-through) through it, so its park stage holds a full
+ocache writes (write-through) through it, so its parked requests keep a full
 line. `vm_active` comes from the device's
 `satp` mode, fanned to the clusters from [`Vortex.sv`](../../hw/rtl/Vortex.sv).
 
@@ -484,6 +505,10 @@ one-request-per-cycle lookup engine in front of the walker:
   misses on one VPN from any sockets share one walk (`DEDUP_LIVE_EXCLUDES_FAULT
   = 0` here: joiners share a faulted result, since each requester kills its
   own accesses). The issue side is `ptw_if.req {id = slot, access, amo, vpn}`.
+  Each slot keeps a registered copy of its set's `{valid, mru}` row, updated
+  by the same fill and hit writes as the arrays (a free slot follows the pipe
+  head's set; asserted equal at every fill), so a fill picks its victim from
+  the copy its walk id selects, not through the id → VPN → set-row select.
 - **Response arbitration.** Pipe-head hits and miss-station drains share the
   single client response port through a `VX_stream_arb` (`OUT_BUF = 2`).
 - **Update order.** A fill and a same-set hit in one cycle resolve
@@ -638,10 +663,13 @@ The register block is `[dcr_mmu]` in [`VX_types.toml`](../../VX_types.toml):
 `l2_flush_if.done ∧ ptw_flush_if.done`. The first-fault latch takes
 `{va, access, amo}` from the lowest-indexed cluster raising `fault_valid`,
 ignores later faults until cleared, and is also cleared by the `SATP_HI`
-write so a report from before the address space was valid is discarded. DCR
-reads are pulse-then-poll — the host asserts the request for one cycle and
-samples later — so the MMU read response is latched when the read is seen and
-held until the next DCR access retires it, muxed ahead of the cluster reply.
+write so a report from before the address space was valid is discarded. A
+DCR read of the fault registers is answered like a core's DCR read: a
+one-cycle response pulse the cycle after the read, muxed ahead of the cluster
+reply. Every requester takes the first response after its read, so a response
+must not outlive its pulse (one held until the next DCR access answered the
+CP's next read: the CP's register slice delays its request past the start of
+its wait).
 
 ### 8.2 The socket tap — `VX_mmu_snoop`
 
@@ -679,7 +707,18 @@ DCRs. Then:
   ~1024 (Sv32) PTEs, the host-shadow / batched-update pattern of mainstream
   GPU drivers. `init()` reserves the PT region in the PA allocator so no later
   allocation can overlap it, allocates the root, and installs the identity
-  maps of §2.4.
+  maps of §2.5.
+- **Freeing** a buffer mapped at a minted VA clears its PTEs, forgets its
+  pages' VAs and returns the VA range, so a later buffer on the same physical
+  pages gets fresh VAs and no translation outlives its pages. The free then
+  commits satp again (`commit_mmu_satp()`), queued behind its PTE writes, which
+  flushes every TLB level before any later launch.
+- **Sparse reservations.** `vx_buffer_create(VX_MEM_SPARSE)` takes VAs only,
+  each page a null translation (§2.4). `vx_buffer_bind` checks every page,
+  then points reservation pages at another buffer's pages, or back to null,
+  and commits satp behind its PTE writes; it is ordered on the command
+  processor, not on a queue. Freeing the memory behind bound pages makes them
+  null again; releasing the reservation clears its PTEs.
 - **`vx_mem_alloc`** takes a PA from the global pool, mints a VA
   (identity by default; `VORTEX_RANDOMIZE_VA=1` picks a random page-aligned
   base seeded by `VORTEX_VA_SEED`, keeping multi-page buffers VA-contiguous
@@ -699,14 +738,17 @@ DCRs. Then:
 ### 8.5 The command processor
 
 Both command processors are MMU-aware: the emulation CP
-([`cmd_processor.cpp`](../../sim/common/cmd_processor.cpp), `cp_translate()`)
-and the RTL DMA ([`VX_cp_dma.sv`](../../hw/rtl/cp/VX_cp_dma.sv), the
-`S_XLATE_*` states) perform the same Sv32/Sv39 walk as
-`VMManager::page_table_walk` against device memory for every `CMD_MEM_*` VA
-operand, skipped by `F_MEM_PHYSICAL`. Their root is `CP_SATP_LO/HI` (regfile
-0x028/0x02C), programmed at open, and both advertise `DEV_CAPS.VM_ENABLED`
-in a VM build, so VM runs the same on simulators and FPGA
-([`command_processor.md`](command_processor.md) §8).
+([`cmd_processor.cpp`](../../sim/common/cmd_processor.cpp),
+`cp_translate_page()`) and the RTL DMA
+([`VX_cp_dma.sv`](../../hw/rtl/cp/VX_cp_dma.sv), the `S_XLATE_*` states)
+perform the same Sv32/Sv39 walk as `VMManager::page_table_walk` against device
+memory for every `CMD_MEM_*` VA operand, skipped by `F_MEM_PHYSICAL`. The
+emulation CP walks page by page, and also for the descriptors and arguments it
+reads itself (`cp_dev_read`: QMD, indirect-launch header, record and
+predicate, draw descriptor); a null translation reads 0 and drops writes.
+Their root is `CP_SATP_LO/HI` (regfile 0x028/0x02C), programmed at open, and
+both advertise `DEV_CAPS.VM_ENABLED` in a VM build, so VM runs the same on
+simulators and FPGA ([`command_processor.md`](command_processor.md) §8).
 
 ---
 
@@ -852,7 +894,8 @@ sizes must be powers of two ≥ 2 (static asserts).
 | `vm-stress` | `vm_stress` | paged and `VX_MEM_PHYS` identity translations contending |
 | `tlb-concurrent`, `mc-l2-amo`, `mc-l3` | 2–4 cores, L2 / L3 | shared cluster TLB and walker across cores and cache levels |
 | `vm-fault` | `vm_fault -t0` | unmapped page → device error and first-fault report |
-| `parity-vm-sgemm/vecadd` | `check: model_parity` | exact instret + cycles within tolerance, simx vs rtlsim |
+| `vm-sparse` | `vm_sparse`, `EXT_A` | null translations: unbound pages read 0 and drop stores and atomics, rebinds, two pages on one, CP copies |
+| `parity-vm-sgemm/vecadd/sparse` | `check: model_parity` | exact instret + cycles within tolerance, simx vs rtlsim |
 | `vm-rtu` | `rt_smoke`, `EXT_RTU`, randomized VA | rtcache misses through the socket unit MMU |
 | `vm-dxa` | `sgemm2_dxa`, `EXT_DXA`, randomized VA | DXA gmem reads through the socket unit MMU |
 | `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: model_parity`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
@@ -892,7 +935,8 @@ Grades: ✅ done · ⚠️ partial · ❌ pending.
 | Structural fault kill + first-fault DCR report | ✅ | walker faults only |
 | Single DCR translation root, flush done-tree, socket snoop | ✅ | `csrw satp` is a mirror |
 | Host-shadowed page tables, batched PT flush, randomized VA | ✅ | `VMManager` |
-| Emulation CP MMU-aware DMA | ✅ | `cp_translate` |
+| Emulation CP MMU-aware DMA | ✅ | `cp_translate_page`, per page |
+| Null translations for sparse reservations | ✅ | RTL + SimX + CP; `VX_MEM_SPARSE`, `vx_buffer_bind` |
 | **L1 permission-fault report** | ⚠️ | detected and killed in RTL, not surfaced to the host; SimX reports it. `vm_fault -t1` waits on this |
 | **RTL MMU perf counters** | ⚠️ | computed at the socket, not routed through `sysmem_perf`; MPM reads zero on rtlsim / FPGA |
 | **SimX L1 placement** | ⚠️ | per core, vs per socket in RTL — identical only at `SOCKET_SIZE = 1` |
