@@ -6,15 +6,15 @@
     "dut": "tfu",
     "result": {
       "build_time_s": 10,
-      "cells": 14074,
-      "endpoints": 2343,
+      "cells": 29560,
+      "endpoints": 3073,
       "env": {
         "beacon": "beacon 134d03b9e",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 1816,
+      "ff": 2588,
       "fmax_mhz": 1239.2,
       "macros": 0,
       "max_stages": 24,
