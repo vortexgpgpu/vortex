@@ -180,13 +180,9 @@ private:
     std::abort();
   }
 
-  // The CP's memory path: host regions directly, device memory through the
-  // last-level cache when the CP is its client.
+  // Device memory, through the last-level cache when the CP is its client.
+  // Host memory has its own path (host_read/host_write).
   void dram_read(uint64_t addr, void* dst, std::size_t bytes) {
-    if (void* hp = host_region_ptr(addr)) {
-      std::memcpy(dst, hp, bytes);
-      return;
-    }
     if (processor_.cp_llc_client()) {
       if (future_.valid()) {
         future_.wait();
@@ -198,10 +194,6 @@ private:
   }
 
   void dram_write(uint64_t addr, const void* src, std::size_t bytes) {
-    if (void* hp = host_region_ptr(addr)) {
-      std::memcpy(hp, src, bytes);
-      return;
-    }
     if (processor_.cp_llc_client()) {
       if (future_.valid()) {
         future_.wait();
