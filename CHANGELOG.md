@@ -60,12 +60,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Foldsim: threaded FPGA simulation of Vortex on the Alveo V80.** Identical units are time-multiplexed through one copy,
   cycle-exact, from CIRCT; `--driver=foldsim`; the shell comes with the Foldsim install. *Why:* sgemm n=128 runs 50x SimX in
   138k LUTs (FireSim: 219k). V80 only. See [foldsim.md](docs/designs/foldsim.md).
-- **Foldsim on the CPU (`--driver=foldsim --target=cpu`).** Vortex compiled by Foldsim's CPU backend and run in-process behind
-  the `avedsim` emulator interface: each class compiled once by arcilator, every instance its own state, Foldsim's CPU host
-  timing every memory port with the bank model; `hw/syn/foldsim` `TARGET=cpu` builds it from the synthesizable RTL by the
-  classes of `manifests/vortex_cpu.toml`. *Why:* `h100` with 1 core runs `sgemm_tcu` at ~730 cycles/s vs rtlsim's 56.
-  *Limits:* one thread, one clock domain, no waveform; cycles not yet exact against rtlsim.
-  See [simulation.md](docs/simulation.md#threaded-fpga-simulation-foldsim).
+- **Foldsim on the CPU (`--driver=foldsim --target=cpu`).** Vortex compiled by Foldsim's CPU backend (arcilator), run in-process
+  behind `avedsim`; `hw/syn/foldsim` `TARGET=cpu` builds it. *Why:* `h100` 1-core `sgemm_tcu` ~730 cycles/s vs rtlsim's 56.
+  *Limits:* one thread, not cycle-exact yet. See [simulation.md](docs/simulation.md#threaded-fpga-simulation-foldsim).
 - **Hashed dcache set index (`VX_CFG_DCACHE_SET_HASH`, on by default).** The set index XORs a fold of the tag, so power-of-two
   strides walk the sets; the L2 and L3 keep raw sets. *Why:* rtlsim sgemv 512x512 -20.1% to -23.9% (hit rate 29% -> 85%),
   perf_gate geomean -1.1%.
