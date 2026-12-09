@@ -39,6 +39,7 @@ Conventions:
 | `VX_CFG_LMEM_ENABLE` | `true` | Builds the per-core local (shared) memory that the LSU routes local-address accesses to; DXA requires it. |
 | `VX_CFG_L2_ENABLE` | `false` | Builds the per-cluster L2 cache shared by the cluster's sockets; when false the L2 is a passthrough. |
 | `VX_CFG_L3_ENABLE` | `false` | Builds the device-wide L3 cache shared by all clusters; when false the L3 is a passthrough. |
+| `VX_CFG_CLOCK_GATING_ENABLE` | `false` | Gates the clock of idle cores and caches through integrated clock-gating cells; ASIC flows only, every other flow refuses it. |
 
 ## `[isa]`
 
@@ -58,8 +59,12 @@ Conventions:
 | `VX_CFG_EXT_DMA_ENABLE` | `false` | Reserved for a DMA extension: no RTL, SimX or software source reads it yet. |
 | `VX_CFG_EXT_DXA_ENABLE` | `false` | Builds the DXA engine: asynchronous tiled global-to-shared memory copies with multicast, issued through the SFU; requires LMEM_ENABLE. |
 | `VX_CFG_EXT_TEX_ENABLE` | `false` | Builds the texture sampler units (vx_tex instructions) with their texture caches, attached to the cores through the SFU. |
+| `VX_CFG_EXT_TEX_FMT_ENABLE` | `$VX_CFG_EXT_TEX_ENABLE` | TEX format extension (ff_tex): the TEX unit decodes the block-compressed formats BC1-7, the half-float and packed-float formats (R16F, RG16F, RGBA16F, R11G11B10F, RGB9E5), sRGB and snorm 8-bit, and the 8-bit and 16-bit packed colour formats in the canonical (llvmpipe) layout, so they sample in place instead of through the software sampler or an A8R8G8B8 pack. On with TEX (-DVX_CFG_EXT_TEX_FMT_DISABLE builds the unit without it). At XLEN=32 it also brings descriptor-mode TEX (misa bit 32+22): a vx_tex may name a texture by the address of its in-memory descriptor (VX_CSR_TEX_DESC) instead of a DCR stage, so compute, ray-tracing and bindless shaders reach the unit; descriptors come through the tcache into a small descriptor cache. The descriptor uses this extension's FORMAT and LAYOUT encodings, and the handle, VX_CSR_TEX_DESC and the cache tags are 32-bit device addresses, so a 64-bit build has no descriptor mode. |
+| `VX_CFG_TEX_FMT_BPTC_ENABLE` | `true` | With TEX_FMT, the BC6H and BC7 (BPTC) decoders, the format extension's largest blocks; off, those formats sample in software (misa bit 20 clear). |
 | `VX_CFG_EXT_RASTER_ENABLE` | `false` | Builds the cluster-level rasterizer units that generate fragments and launch them on the cores, with their raster caches. |
+| `VX_CFG_EXT_GEOM_ENABLE` | `false` | Fixed-function geometry front end in the RASTER unit: the engine reads a draw's pipe_arg_t (VX_DCR_GEOM_ARG), assembles, clips, culls and sets up its primitives itself and walks them in API order, in place of the SIMT setup and binning launches. A build option independent of RASTER being on (RASTER without it keeps the SIMT setup path), but it requires RASTER (a [[require]] rule: GEOM without RASTER stops at the generated config header). The driver uses it only when the device reports VX_ISA_EXT_GEOM (misa 32+21) and RASTER. Off by default. |
 | `VX_CFG_EXT_OM_ENABLE` | `false` | Builds the cluster-level output merger units: depth, stencil and blend for exported fragments, with their framebuffer caches. |
+| `VX_CFG_EXT_OM_SRGB_ENABLE` | `$VX_CFG_EXT_OM_ENABLE` | OM_SRGB (misa ext bit 18): the output merger converts an SRGB8A8 attachment itself (decode before the blend, encode after). On with the OM by default; -DVX_CFG_EXT_OM_SRGB_DISABLE builds a merger without it. |
 | `VX_CFG_EXT_RTU_ENABLE` | `false` | Builds the ray-tracing units: asynchronous BVH traversal and ray-geometry tests (vx_rt instructions) with their BVH caches. |
 | `VX_CFG_EXT_TFU_ENABLE` | `false` | Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2; requires F. |
 | `VX_CFG_EXT_LDST_WIDE_ENABLE` | `false` | Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words to or from an aligned FP register group, one flw/fsw uop per word. Requires F with FLEN 32 (no D). |
@@ -119,6 +124,8 @@ Conventions:
 |---|---|---|
 | `VX_CFG_NUM_ALU_LANES` | `$VX_CFG_SIMD_WIDTH` | Lanes per ALU block; must divide SIMD_WIDTH, and a narrower ALU runs each SIMD slice in several passes. |
 | `VX_CFG_NUM_ALU_BLOCKS` | `$VX_CFG_ISSUE_WIDTH` | ALU blocks per core; warp wid uses block wid mod NUM_ALU_BLOCKS. Defaults to ISSUE_WIDTH. |
+| `VX_CFG_IMUL_DPI_ENABLE` | `false` | Simulation only (SV_DPI, not SYNTHESIS; ignored by synthesis): integer multiply computed by a DPI C model behind a LATENCY_IMUL pipeline, instead of the hardware's 32-bit multiplier (in passes at XLEN 64). Faster to simulate, but its cycles are not the hardware's, so off by default: rtlsim simulates the RTL that ships, and SimX times what each setting builds. |
+| `VX_CFG_IDIV_DPI_ENABLE` | `false` | Simulation only, as IMUL_DPI: integer divide computed by a DPI C model behind a LATENCY_IMUL pipeline, instead of the hardware's iterative divider; off by default. |
 
 ## `[sfu]`
 
@@ -146,14 +153,20 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 |---|---|---|
 | `VX_CFG_FPU_TYPE` | `('STD' if $ASIC else 'DSP') if $SYNTHESIS else ('DPI' if $dpi_is_enabled else 'STD')` | string enum: 'DPI'\|'DSP'\|'FPNEW'\|'STD'; synth ASIC=>STD FPGA=>DSP, sim DPI/STD Values: `"DPI", "DSP", "FPNEW", "STD"`. |
 | `VX_CFG_NUM_FPU_LANES` | `$VX_CFG_SIMD_WIDTH` | Lanes per FPU block; must divide SIMD_WIDTH, and a narrower FPU runs each SIMD slice in several passes. |
+| `VX_CFG_NUM_FP64_LANES` | `$VX_CFG_NUM_FPU_LANES` | FP64 lanes per FPU block. A GPU builds few FP64 units per SM, so FP64 runs at a fraction of the FP32 rate. Below NUM_FPU_LANES (FLEN 64 only), FP64 operations serialize onto a narrow FP64 datapath of this many lanes beside an FP32-only datapath of NUM_FPU_LANES lanes; equal keeps one shared FP32/FP64 datapath. |
 | `VX_CFG_NUM_FPU_BLOCKS` | `$VX_CFG_ISSUE_WIDTH` | FPU blocks per core; warp wid uses block wid mod NUM_FPU_BLOCKS. Defaults to ISSUE_WIDTH. |
-| `VX_CFG_FPU_QUEUE_SIZE` | `2 * ($VX_CFG_SIMD_WIDTH // $VX_CFG_NUM_FPU_LANES)` | FPU requests each FPU block keeps in flight: the depth of its tag store. |
+| `VX_CFG_FPU_QUEUE_SIZE` | `$VX_CFG_FMA_LATENCY + 2` | FPU requests each FPU block keeps in flight: the depth of its tag store. A request holds its tag for FMA_LATENCY + 2 cycles, from issue until its result commits, so this keeps the FMA pipeline full at one request per cycle. |
 | `VX_CFG_FPU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map the soft FPU (STD) mantissa multipliers onto DSP48: on for FPGA synth, off for ASIC/sim (mirrors VX_CFG_TCU_USE_DSP). Single source of truth. |
-| `VX_CFG_FMA_LATENCY` | `16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else (12 if $VX_CFG_EXT_D_ENABLE else 8))` | STD: FDIV_LATENCY must equal FSQRT_LATENCY (shared serializer in VX_fpu_std) |
+| `VX_CFG_FMA_LATENCY` | `$fma_latency_xil if $fpu_dsp_vivado else (4 if ($fpu_dsp_quartus and $fpu_acl_f32) else (12 if $VX_CFG_EXT_D_ENABLE else 8))` | FP fused multiply-add pipeline latency in cycles, derived per FPU backend: the vendor core's on DSP builds (the Altera core is F32 only), the soft unit's otherwise. |
 | `VX_CFG_FDIV_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ($fdiv_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fdiv_latency_std)` | FP divide pipeline latency in cycles, derived per FPU backend; the STD backend's shared divide/square-root unit also uses it for square root. |
 | `VX_CFG_FSQRT_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ($fsqrt_latency_dsp if $VX_CFG_FPU_TYPE_DSP else $fsqrt_latency_std)` | FP square-root pipeline latency in cycles, derived per FPU backend; read by the DSP, DPI and FPNEW backends and SimX. |
 | `VX_CFG_FNCP_LATENCY` | `2` | Latency in cycles of the FP non-computational unit: sign injection, min/max, compare, classify and moves. |
 | `VX_CFG_FCVT_LATENCY` | `5` | Latency in cycles of FP conversions, plus one cycle at XLEN 64. |
+| `VX_CFG_FMA_F32_LATENCY` | `$VX_CFG_FMA_LATENCY if $VX_CFG_FPU_TYPE_FPNEW else (16 if $fpu_dsp_vivado else (4 if $fpu_dsp_quartus else 8))` | FMA latency in cycles of the FP32-only datapath beside a narrow FP64 one (NUM_FP64_LANES < NUM_FPU_LANES): it has no FP64 hardware, so it runs at FP32's own depth, FMA_LATENCY at FLEN 32. FPNEW stays one multi-format core, at FMA_LATENCY. |
+| `VX_CFG_FDIV_F32_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ((15 if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)` | Divide latency in cycles of that FP32-only datapath: FDIV_LATENCY at FLEN 32. |
+| `VX_CFG_FSQRT_F32_LATENCY` | `16 if $VX_CFG_FPU_TYPE_FPNEW else ((10 if $QUARTUS else (28 if $VIVADO else 17)) if $VX_CFG_FPU_TYPE_DSP else 17)` | Square-root latency in cycles of that FP32-only datapath: FSQRT_LATENCY at FLEN 32. |
+| `VX_CFG_FPU_FMA64_SPLIT` | `1 if ($VX_CFG_EXT_D_ENABLE and ($fpu_dsp_vivado or $fpu_dsp_quartus)) else 0` | DSP backend at FLEN 64, 1 or 0: F64 FMAs run on a pool of F64-only cores at FMA_LATENCY beside F32-only cores at FMA_F32_LATENCY, instead of every FMA core holding both and padding F32 to the F64 depth. On by default where the F32 core is a fixed-latency vendor core, which the pad would otherwise waste: the split moves the same cores apart. |
+| `VX_CFG_FPU_FDIVSQRT64_SPLIT` | `1 if ($VX_CFG_EXT_D_ENABLE and $fpu_dsp_vivado) else 0` | DSP backend at FLEN 64, 1 or 0: the same for divide and square root, F32 at FDIV/FSQRT_F32_LATENCY and F64 at FDIV/FSQRT_LATENCY; on by default with the Xilinx cores, the only vendor F64 divide and square root. |
 | `VX_CFG_FMA_PE_RATIO` | `1` | Lanes per processing element of each FPU class: a class serves its lanes on NUM_FPU_LANES / ratio PEs (at least one), so an instruction holds the FPU's input for that many cycles. FMA64 sets the F64 FMA rate on its own; when it differs from FMA, the F64 FMAs get a separate pool of F64-only PEs. |
 | `VX_CFG_FMA64_PE_RATIO` | `1` | FPU lanes per F64 FMA processing element; when its element count differs from FMA_PE_RATIO's, F64 FMAs get a separate pool. |
 | `VX_CFG_FDIV_PE_RATIO` | `1` | FPU lanes per FP divide processing element; a request holds the FPU input for that many cycles. The STD backend requires FSQRT_PE_RATIO equal. |
@@ -219,7 +232,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_ICACHE_MEM_PORTS` | `1` | Instruction cache: memory-side ports in the SimX model; the RTL icache always has one. |
 | `VX_CFG_ICACHE_NUM_BANKS` | `pow(2, clog2($VX_CFG_FETCH_WIDTH))` | banks behind the fetch-slice request ports |
 | `VX_CFG_ICACHE_READ_MERGE` | `1` | Merge same-line fetches from the core's slices in the same cycle into one bank access; the response goes to every merged slice, each with its word. |
-| `VX_CFG_ICACHE_LATENCY` | `2 + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))` | Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that. |
+| `VX_CFG_ICACHE_LATENCY` | `2 + int($VX_CFG_ICACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))` | Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that, plus one with more than eight banks, whose data-array enables and address spread too far to follow the tag compare in one cycle, so a third stage defers the array (as the D-cache's). |
 | `VX_CFG_ICACHE_PREFETCH` | `0` | Instruction cache: lines prefetched past a miss, within its 4 KB page, into a buffer of twice as many lines on the cache's memory port; 0 = no prefetch. |
 | `VX_CFG_DCACHE_SIZE` | `16384` | Data cache: total capacity in bytes. |
 | `VX_CFG_DCACHE_NUM_WAYS` | `4` | Data cache: set associativity, in ways. |
@@ -230,7 +243,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_DCACHE_REPL_POLICY` | `$__cache_repl_fifo` | Data cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU. |
 | `VX_CFG_DCACHE_MSHR_SIZE` | `clamp(pow(2, clog2(($l1_mem_bytes_in_flight + $dcache_inflight_bytes - 1) // $dcache_inflight_bytes)), 16, 64) if $VX_CFG_DCACHE_ENABLE else 16` | Misses per bank: the bank's share of the memory bytes in flight, in sectors, rounded up to a power of two, here and at the L2 and L3. The floor is the depth a platform without a memory latency, or a disabled level, gets. |
 | `VX_CFG_DCACHE_SECTOR_SIZE` | `$VX_CFG_L1_LINE_SIZE` | Data cache: sector size in bytes, the fill and memory-request granule; defaults to the L1 line size, so the dcache is unsectored. |
-| `VX_CFG_DCACHE_LATENCY` | `2 + max(0, clog2($VX_CFG_DCACHE_SIZE) - clog2(16384))` | Data cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that. |
+| `VX_CFG_DCACHE_LATENCY` | `2 + int($VX_CFG_DCACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_DCACHE_SIZE) - clog2(16384))` | Data cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that, plus one with more than eight banks (as the instruction cache's). |
 | `VX_CFG_L1_LINK_LATENCY` | `0` | The link between a core's memory port and the dcache, in cycles each way: a request reaches the dcache, and its response the core, this many cycles later, at full throughput, so every global access (an L1 hit, and every miss) grows by twice it, and shared memory, inside the core, does not. It stands for a GPU whose global loads go through its L1/texture pipeline, which DCACHE_LATENCY (the bank pipeline) is not. The dcache MSHRs do not wait on it; the LSU's pending pool does. |
 | `VX_CFG_DCACHE_MRSQ_SIZE` | `4` | Data cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue. |
 | `VX_CFG_DCACHE_MREQ_SIZE` | `0` | Data cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only. |
@@ -335,12 +348,12 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 |---|---|---|
 | `VX_CFG_NUM_RTU_CORES` | `up($VX_CFG_SOCKET_SIZE / 4)` | RTU (Ray-Tracing Unit) |
 | `VX_CFG_RTU_BVH_WIDTH` | `4` | CW-BVH4 |
-| `VX_CFG_RTU_TLAS_ENABLE` | `false` | Flat-walker (BVH_WIDTH=0) TLAS/instancing path. Off by default: the CW-BVH4 walker descends LEAF_INST natively, so this is only needed in a flat (WIDTH=0) build. Made explicit so the ifdef has a defined producer instead of resolving to always-false. |
 | `VX_CFG_RTU_STACK_DEPTH` | `16` | short-stack depth per context |
-| `VX_CFG_RTU_RECIP_DSP_SEED` | `0` | inv_d reciprocal backend: 0=LUT-NR, 1=BRAM seed + DSP Newton-Raphson |
+| `VX_CFG_RTU_RECIP_DSP_SEED` | `1 if $VIVADO else 0` | inv_d reciprocal backend: 0 = LUT Newton-Raphson, 1 = BRAM seed + DSP Newton-Raphson (9 cycles), set by the target like the FPU latencies: 1 on every Vivado build, 0 elsewhere; SimX times either. |
 | `VX_CFG_RTU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map the geometry-PE F32 FMAs/FDIVs onto the hardened vendor FP IP: on for FPGA synth, off for ASIC/sim (mirrors VX_CFG_FPU_USE_DSP). |
 | `VX_CFG_RTU_FDIV_LATENCY` | `28 if $VIVADO else (15 if $QUARTUS else 17)` | RTU divide latency. Unlike the flexible-latency soft FMA, VX_fdiv_unit has a FIXED depth per backend, so this is BACKEND-keyed like VX_CFG_FMA_LATENCY — NOT FPU-type keyed like VX_CFG_FDIV_LATENCY (which would hand the RTL divider the DPI/FPNEW model's 15/16 that the RTU never uses). Vendor xil_fdiv=28 on Vivado, altera=15 on Quartus, soft VX_fdiv_unit_rtl F32=17 in sim/ASIC. Matches VX_fdiv_unit's own USE_VENDOR_IP = USE_DSP(=RTU_USE_DSP) && (VIVADO\|\|QUARTUS). |
 | `VX_CFG_RTU_NUM_SLOTS` | `$VX_CFG_SOCKET_SIZE / $VX_CFG_NUM_RTU_CORES` | Slot pool: traversals in flight. The fill engine claims a slot for a staged trace (staging holds one per warp of every core the RTU serves), and the slot frees when the trace's terminal record is written. Every core the RTU serves (CORES_PER_RTU = SOCKET_SIZE / NUM_RTU_CORES) shares the pool; the expression below is one slot per such core. |
+| `VX_CFG_RTU_TRACE_DEPTH` | `4` | Open traces a warp may hold at once, each in a staging entry of the warp's own. |
 | `VX_CFG_RTU_MERGE_DEPTH` | `0` | RTU MSHR file: distinct node fetches the traversal front end may keep in flight, and the table that merges duplicate ones. Near the BVH root every context wants the same node, so one entry can serve many. 0 disables merging (per-context tags — one request per context per fetch). |
 | `VX_CFG_NUM_RTU_BLOCKS` | `2` | parallel memory request ports per RtuCore |
 
@@ -351,8 +364,15 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_NUM_TEX_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | Texture sampler units per socket. |
 | `VX_CFG_TEX_REQ_QUEUE_SIZE` | `max(8, 2 * up($VX_CFG_NUM_THREADS / $VX_CFG_NUM_SFU_LANES))` | Texture memory-level parallelism: the request queue is the hard limit on how many texture instructions a core can have in flight, so it must be sized by the latency to hide, not by the SIMD-group count (which was 1 in every graphics config, capping the unit at 2 outstanding requests). |
 | `VX_CFG_TEX_MEM_QUEUE_SIZE` | `$VX_CFG_TEX_REQ_QUEUE_SIZE` | Texture unit: memory scheduler queue depth, the texture-cache requests each unit keeps outstanding; defaults to TEX_REQ_QUEUE_SIZE. |
+| `VX_CFG_TEX_FILTER_LANES` | `4` | The sampler's width: lanes it filters per cycle (a pass takes NUM_THREADS / FILTER_LANES cycles). 4 (one quad) while the tcache has one or two banks; 8 suits four banks. |
+| `VX_CFG_TEX_TRI_PAIRS` | `$VX_CFG_TEX_MEM_QUEUE_SIZE` | Mip-linear pairs in flight: each holds its first pass's filtered lanes in the sampler's hold RAM until the second pass arrives. |
+| `VX_CFG_TEX_DEC_STAGES` | `7` | TEX format extension, per target: the registers of the texel decoder at the tcache response (VX_tex_decode, 1..; the block decoders take the cuts among them) and of the shared wide filter (VX_tex_wide, 5..10). SimX's timing model reads the same values. The defaults close the ASAP7 1 GHz gate (every path at most 32 Beacon levels); at 3 / 7 the BC6H / BC7 decoders and the wide filter's steps were 44-61 levels deep. |
+| `VX_CFG_TEX_WIDE_STAGES` | `10` | Register stages of the shared wide filter (VX_tex_wide, 5..10). |
+| `VX_CFG_TEX_XCUTS` | `43 if $VIVADO else 0` | FPGA registers (U55C 300 MHz), a mask of cut groups (VX_tex_define.vh), set by the target like the FPU latencies: 43 on every Vivado build (hw/syn/xilinx defines VIVADO for the xrt and aved products and for the fpga_gate and logic_gate DUTs), and SimX times whichever mask it is built with: 1 the cuts an FPGA needs and an ASIC does not (a registered stage-1 hold in VX_tex_addr, the deduplicated request registered ahead of the tcache scheduler, the BC6H product registered in the DSP); 2 the sampler's stage after the compare; 4 the compare reference's fraction kept with the reference; 8 the tex_core request buffer ahead of the layer multiply (32: one entry deep); 16 the narrow hold RAM in distributed RAM. 0 on ASIC, Yosys and simulation leaves the netlist without them. |
 
 ## `[raster]`
+
+Geometry front end (VX_CFG_EXT_GEOM_ENABLE). The generated engines' timing is the generator's (hw/scripts/geom_setup_gen.py writes it beside each module). LINE_BUF: vertex line buffer entries; small-primitive cull (a primitive whose rectangle holds at most 4 pixels is dropped when it covers no sample of them -- exact, the walk would emit nothing for it); records written and not yet walked (at least the release window, three); line writes queued for the unit's L2 port.
 
 | knob | default | description |
 |---|---|---|
@@ -365,6 +385,10 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_RASTER_QUAD_FIFO_DEPTH` | `32` | Rasterizer: block evaluator's covered-quad FIFO depth, in quads. |
 | `VX_CFG_RASTER_MEM_QUEUE_SIZE` | `4` | Rasterizer: memory scheduler queue depth, the requests each engine keeps outstanding to the rcache and, for early-Z, the ocache. |
 | `VX_CFG_RASTER_EARLYZ_ENABLE` | `$VX_CFG_EXT_RASTER_ENABLE and $VX_CFG_EXT_OM_ENABLE` | Early-Z occlusion cull: on wherever it is legal. It reads committed depth through the OM's ocache, so it needs both units (VX_define.vh enforces it). |
+| `VX_CFG_GEOM_LINE_BUF` | `8` | Vertex line buffer entries. |
+| `VX_CFG_GEOM_SMALL_CULL` | `1` | Small-primitive cull: drop a primitive whose rectangle holds at most 4 pixels and covers no sample of them (exact). |
+| `VX_CFG_GEOM_OUT_FIFO` | `4` | Records written and not yet walked (at least the release window, three). |
+| `VX_CFG_GEOM_STORE_QUEUE` | `4` | Line writes queued for the unit's L2 port. |
 
 ## `[om]`
 

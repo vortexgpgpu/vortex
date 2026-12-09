@@ -563,8 +563,15 @@ module VX_rtu_tri_pe import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
     assign tag_out     = tag_out_w;
     assign hit         = hit_r;
     assign t           = t_r;
+`ifdef VX_DBG_RTU_PE_FAULT
+    // Known-bad control for CI negative cases (never synthesized): a hit
+    // reports its barycentrics swapped.
+    assign u           = v_r;
+    assign v           = u_r;
+`else
     assign u           = u_r;
     assign v           = v_r;
+`endif
     assign back_facing = bf_r;
 
 endmodule

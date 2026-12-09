@@ -113,6 +113,9 @@ void on_accept(const void* owner, uint32_t slot, const RtuReq& req);
 // A lane of `slot` yielded a callback of `cb_type`.
 void on_callback(const void* owner, uint32_t slot, uint32_t lane, uint32_t cb_type);
 
+// A walk descended into the BLAS at `addr`: snapshot it the first time.
+void on_blas(uint64_t addr);
+
 // A walk completed against `lines`.
 void on_walk_done(const std::unordered_map<uint64_t, LineBuf>& lines);
 

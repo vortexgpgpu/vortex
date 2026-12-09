@@ -13,8 +13,8 @@
 //
 // PRISM RTU — scene walkers.
 //
-// Two walker classes: FlatWalker traverses a flat triangle list (with optional
-// one-deep TLAS instance expansion), Bvh4Walker traverses a CW-BVH scene with
+// Two walker classes: FlatWalker traverses a flat TLAS whose instances each
+// point at a triangle-list BLAS, Bvh4Walker traverses a CW-BVH scene with
 // TLAS→BLAS recursion. Both expose the same one-method interface:
 //
 //   WalkResult walk_lane(const RtuReq&, lane, SceneView&, LaneState&, PerfStats&)

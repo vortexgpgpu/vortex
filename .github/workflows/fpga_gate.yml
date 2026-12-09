@@ -54,8 +54,12 @@ jobs:
           echo "gating $SHA"
 
       # The synthesis flows fold asynchronous RAM reads into block RAM with
-      # pyslang (hw/scripts/ram_fold.py); a no-op once installed.
+      # pyslang (hw/scripts/ram_fold.py); a no-op once installed. The runner's
+      # Python is externally managed (PEP 668) and has no venv module, so the
+      # package goes to the user site; system packages are not touched.
       - name: Install pyslang
+        env:
+          PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: python3 -m pip install --quiet --user "pyslang>=11,<13"
 
       # The command is the one the catalog declares (ci/testcases/fpga_gate.yaml's

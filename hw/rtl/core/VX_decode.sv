@@ -443,8 +443,7 @@ module VX_decode import
 `endif
 
     // A load, store or AMO encoding the decoder refuses. It is decided from the
-    // raw fields beside the opcode case, whose arms decode unconditionally, so
-    // the width checks stay off the arms' data path.
+    // raw fields beside the opcode case, for the trap flag to the scheduler.
 `ifdef VX_CFG_EXT_F_ENABLE
     wire is_load  = (opcode == INST_L) || (opcode == INST_FL);
     wire is_store = (opcode == INST_S) || (opcode == INST_FS);
@@ -458,6 +457,26 @@ module VX_decode import
     wire amo_illegal = 1'b0;
 `endif
     wire lsa_illegal = (is_load && ~ld_ok) || (is_store && ~st_ok) || amo_illegal;
+
+    // The trap uop's fields. The load, store and AMO arms apply them on their
+    // own width check (ld_ok, st_ok, amo_ok): the check then enters the opcode
+    // case as arm data and stays off the trap select after the case, which
+    // every decoded field goes through.
+`define DECODE_TRAP_UOP \
+    ex_type = EX_ALU; \
+    op_type = INST_OP_BITS'(INST_BR_ILLEGAL); \
+    op_args = '0; \
+    op_args.br.xtype   = ALU_TYPE_BRANCH; \
+    op_args.br.use_PC  = 1; \
+    op_args.br.use_imm = 1; \
+    op_args.br.imm20   = 20'd2; \
+    op_args.br.is_rvc  = decode_is_rvc; \
+    use_regs  = '0; \
+    rd_xregs  = '0; \
+    rd_xregs[XREG_2] = 1'b1; \
+    wr_xregs  = '0; \
+    bytesel   = BYTESEL_DEFAULT; \
+    is_wstall = 1
 
     fence_op_t fence_op;
 
@@ -522,8 +541,6 @@ module VX_decode import
                 op_args.alu.is_w = 0;
                 op_args.alu.use_PC = 0;
                 op_args.alu.use_imm = 1;
-                op_args.alu.imm_hi = 0;
-                op_args.alu.imm_x2 = 0;
                 op_args.alu.imm20 = `SEXT(20, i_imm);
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
@@ -537,8 +554,6 @@ module VX_decode import
                 op_args.alu.is_w = 0;
                 op_args.alu.use_PC = 0;
                 op_args.alu.use_imm = 0;
-                op_args.alu.imm_hi = 0;
-                op_args.alu.imm_x2 = 0;
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
                 `USED_IREG (rs2);
@@ -572,8 +587,6 @@ module VX_decode import
                 op_args.alu.is_w = 1;
                 op_args.alu.use_PC = 0;
                 op_args.alu.use_imm = 1;
-                op_args.alu.imm_hi = 0;
-                op_args.alu.imm_x2 = 0;
                 op_args.alu.imm20 = `SEXT(20, iw_imm);
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
@@ -585,8 +598,6 @@ module VX_decode import
                 op_args.alu.is_w = 1;
                 op_args.alu.use_PC = 0;
                 op_args.alu.use_imm = 0;
-                op_args.alu.imm_hi = 0;
-                op_args.alu.imm_x2 = 0;
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
                 `USED_IREG (rs2);
@@ -613,8 +624,6 @@ module VX_decode import
                 op_args.alu.is_w = 0;
                 op_args.alu.use_PC = 0;
                 op_args.alu.use_imm = 1;
-                op_args.alu.imm_hi = 1;
-                op_args.alu.imm_x2 = 0;
                 op_args.alu.imm20 = ui_imm;
                 `USED_IREG (rd);
             end
@@ -625,8 +634,6 @@ module VX_decode import
                 op_args.alu.is_w = 0;
                 op_args.alu.use_PC = 1;
                 op_args.alu.use_imm = 1;
-                op_args.alu.imm_hi = 1;
-                op_args.alu.imm_x2 = 0;
                 op_args.alu.imm20 = ui_imm;
                 `USED_IREG (rd);
             end
@@ -636,8 +643,6 @@ module VX_decode import
                 op_args.br.xtype  = ALU_TYPE_BRANCH;
                 op_args.br.use_PC = 1;
                 op_args.br.use_imm= 1;
-                op_args.br.imm_hi = 0;
-                op_args.br.imm_x2 = 1;
                 op_args.br.imm20  = jal_imm;
                 op_args.br.is_rvc = decode_is_rvc;
                 is_wstall = 1;
@@ -649,8 +654,6 @@ module VX_decode import
                 op_args.br.xtype  = ALU_TYPE_BRANCH;
                 op_args.br.use_PC = 0;
                 op_args.br.use_imm= 1;
-                op_args.br.imm_hi = 0;
-                op_args.br.imm_x2 = 0;
                 op_args.br.imm20  = `SEXT(20, u_12);
                 op_args.br.is_rvc = decode_is_rvc;
                 is_wstall = 1;
@@ -664,8 +667,6 @@ module VX_decode import
                 op_args.br.xtype  = ALU_TYPE_BRANCH;
                 op_args.br.use_PC = 1;
                 op_args.br.use_imm= 1;
-                op_args.br.imm_hi = 0;
-                op_args.br.imm_x2 = 1;
                 op_args.br.imm20  = `SEXT(20, b_imm);
                 op_args.br.is_rvc = decode_is_rvc;
                 is_wstall = 1;
@@ -731,6 +732,9 @@ module VX_decode import
                     use_regs[RV_RS3] = 1'b1;
                 end
             `endif
+                if (~amo_ok) begin
+                    `DECODE_TRAP_UOP;
+                end
             end
         `endif
             INST_SYS : begin
@@ -761,10 +765,9 @@ module VX_decode import
                     illegal = funct3[2] || ~s_legal;
                     op_args.br.xtype  = ALU_TYPE_BRANCH;
                     op_args.br.use_imm= 1;
-                    op_args.br.imm_hi = 0;
-                    op_args.br.imm_x2 = 0;
                     op_args.br.use_PC = 1;
-                    op_args.br.imm20  = 20'd4;
+                    // the ALU scales a branch offset by 2: PC + 4 (WFI falls through)
+                    op_args.br.imm20  = 20'd2;
                     op_args.br.is_rvc = decode_is_rvc;
                     is_wstall = 1;
                     rd_xregs[XREG_2] = 1'b1;
@@ -786,6 +789,9 @@ module VX_decode import
             `else
                 `USED_IREG (rd);
             `endif
+                if (~ld_ok) begin
+                    `DECODE_TRAP_UOP;
+                end
             end
         `ifdef VX_CFG_EXT_F_ENABLE
             INST_FS,
@@ -803,6 +809,9 @@ module VX_decode import
             `else
                 `USED_IREG (rs2);
             `endif
+                if (~st_ok) begin
+                    `DECODE_TRAP_UOP;
+                end
             end
         `ifdef EXT_LDST_ANY_ENABLE
             INST_EXT4: begin
@@ -1304,15 +1313,37 @@ module VX_decode import
                     op_type = INST_OP_BITS'(INST_WGATHER);
                 end
             `ifdef VX_CFG_EXT_TEX_ENABLE
+                3'h1,       // vx_tex_cmp: rs1=u, rs2=v (fields above the coordinates),
+                            // rs3=f32 depth reference, rd=f32 compare result.
                 3'h5: begin // vx_tex: R4-type. rs1=u, rs2=v, rs3=lod, rd=texel, funct2=stage.
                             // TEX takes its operands in registers.
                     ex_type = EX_SFU;
                     op_type = INST_OP_BITS'(INST_SFU_TEX);
                     op_args.tex.stage = funct2[0 +: TEX_STAGE_BITS];
+                    op_args.tex.cmp = (funct3 == 3'h1);
+                `ifdef EXT_TEX_DESC_ENABLE
+                    // descriptor mode: vx_tex only (vx_tex_cmp ignores funct2[1])
+                    op_args.tex.desc = (funct3 == 3'h5) && funct2[1];
+                `endif
                     `USED_IREG (rd);    // texel
                     `USED_IREG (rs1);   // u
                     `USED_IREG (rs2);   // v
                     `USED_IREG (rs3);   // explicit LOD
+                end
+            `endif
+            `ifdef VX_CFG_EXT_RASTER_ENABLE
+                3'h4: begin // vx_frag_order_{wait,release}: R4-type, no operands.
+                            // funct2 0 = wait, 1 = release. Warp control: the warp
+                            // stalls until the scheduler admits it to the merge, or
+                            // until its release has drained the merge before it.
+                    if (funct2[1] == 1'b0) begin
+                        ex_type = EX_SFU;
+                        op_type = INST_OP_BITS'(INST_SFU_RASTER);
+                        op_args.wctl.is_cond_neg   = funct2[0];
+                        op_args.wctl.is_sync_bar   = 1'b0;
+                        op_args.wctl.is_bar_arrive = 1'b0;
+                        is_wstall = 1;
+                    end
                 end
             `endif
             `ifdef VX_CFG_EXT_OM_ENABLE
@@ -1347,6 +1378,7 @@ module VX_decode import
                     op_args.rtuw.slot      = funct7[6:2];
                     op_args.rtuw.count     = rs2[3:0];
                     op_args.rtuw.uop       = '0;
+                    op_args.rtuw.pl        = 1'b0;
                     if (funct2 != 2'd0) begin
                         // GETWF/GETW windowed read: start slot rides funct7[6:2],
                         // count rides the rs2 instruction field (e.g. x3 -> 3).
@@ -1373,7 +1405,7 @@ module VX_decode import
                 end
             `endif
             `ifdef VX_CFG_EXT_RTU_ENABLE
-                3'h7: begin // vx_rt_* trace/wait. funct2: 0=TRACE, 1=WAIT.
+                3'h7: begin // vx_rt_* trace/wait. funct2: 0=TRACE, 1=WAIT, 2=TRACE.PL.
                     ex_type = EX_SFU;
                     op_type = INST_OP_BITS'(INST_SFU_RTUW);
                     // Both suspend the warp, and the RTU releases each through
@@ -1391,11 +1423,20 @@ module VX_decode import
                     op_args.rtuw.slot      = '0;
                     op_args.rtuw.count     = '0;
                     op_args.rtuw.uop       = '0;
+                    op_args.rtuw.pl        = 1'b0;
                     case (funct2)
                         2'd1: begin // WAIT — single-op terminal block
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_WAIT);
                             `USED_IREG (rd);   // status
                             `USED_IREG (rs1);  // handle
+                        end
+                        2'd2: begin // TRACE.PL — per-lane scene/flags/cull (R4-type)
+                            op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_TRACE);
+                            op_args.rtuw.pl = 1'b1;
+                            `USED_IREG (rd);   // handle
+                            `USED_IREG (rs1);  // lane-packed config (payload)
+                            `USED_IREG (rs2);  // per-lane flags|cull
+                            `USED_IREG (rs3);  // per-lane scene
                         end
                         default: begin // TRACE — warp-uniform (funct2=0)
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_TRACE);
@@ -1430,27 +1471,21 @@ module VX_decode import
         fs_write_fcsr = is_fp_inst && (| wr_xregs);
 
         // An illegal instruction, or an F/D instruction while mstatus.FS is
-        // Off, becomes a trap uop: no operands, no writeback.
+        // Off, becomes a trap uop: no operands, no writeback. A load, store or
+        // AMO of an illegal width already is one (its arm).
         trap_uop = illegal || lsa_illegal || (is_fp_inst && fs_off_w);
-        if (trap_uop) begin
-            ex_type = EX_ALU;
-            op_type = INST_OP_BITS'(INST_BR_ILLEGAL);
-            op_args = '0;
-            op_args.br.xtype   = ALU_TYPE_BRANCH;
-            op_args.br.use_PC  = 1;
-            op_args.br.use_imm = 1;
-            op_args.br.imm_hi  = 0;
-            op_args.br.imm_x2  = 0;
-            op_args.br.imm20   = 20'd4;
-            op_args.br.is_rvc  = decode_is_rvc;
-            use_regs  = '0;
-            rd_xregs  = '0;
-            rd_xregs[XREG_2] = 1'b1;
-            wr_xregs  = '0;
-            bytesel   = BYTESEL_DEFAULT;
-            is_wstall = 1;
+        if (illegal || (is_fp_inst && fs_off_w)) begin
+            `DECODE_TRAP_UOP;
+        end
+
+        // Decoded here so that the ALU's adder operand (rs2 or the immediate,
+        // inverted to subtract) is one LUT ahead of its carry chain.
+        if (ex_type == EX_ALU) begin
+            op_args.alu.is_sub = (op_args.alu.xtype == ALU_TYPE_BRANCH) ? ~op_type[3]
+                               : ((op_args.alu.xtype == ALU_TYPE_ARITH) && (op_type[3:2] == 2'b01));
         end
     end
+`undef DECODE_TRAP_UOP
 
     // Without its extension a TCU, DXA, wide or matrix load/store instruction
     // decodes to no unit, and its undefined ex/op fields would dispatch an

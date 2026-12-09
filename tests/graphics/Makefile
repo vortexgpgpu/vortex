@@ -7,8 +7,8 @@ include $(ROOT_DIR)/config.mk
 # flags. These are normally driven by ci/regression.sh's graphics() through
 # ci/blackbox.sh (per-image args + PNG refs); this aggregator covers the
 # build/clean sweep and manual use.
-TESTS := gfx_tex gfx_tex4 gfx_om gfx_raster gfx_draw3d \
-         gfx_pipeline_tex gfx_pipeline_om gfx_pipeline_raster
+TESTS := gfx_tex gfx_tex4 gfx_om gfx_raster gfx_draw3d gfx_frag_order \
+         gfx_pipeline_tex gfx_pipeline_om gfx_pipeline_raster gfx_om_fixed
 
 BACKENDS := simx rtlsim opae xrt
 

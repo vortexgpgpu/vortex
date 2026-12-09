@@ -2,15 +2,12 @@
  * Copyright © 2026  Vortex GPGPU
  * SPDX-License-Identifier: MIT
  *
- * Ray-query smoke test for the vortexpipe driver.
+ * Non-opaque ray query with a nested shadow query for the vortexpipe driver.
  *
- * Builds a one-triangle acceleration structure, then dispatches a
- * compute shader that casts one orthographic primary ray per pixel
- * via VK_KHR_ray_query and writes red on a hit, black on a miss.
- *
- * The compute kernel falls back to llvmpipe when vortexpipe cannot
- * translate rayQueryEXT; ray tracing runs on lavapipe's software path.
- * Output serves as the pixel-accurate reference for SIMT BVH traversal.
+ * Builds a non-opaque one-triangle acceleration structure and an opaque
+ * occluder above part of it, then dispatches a compute shader whose candidate
+ * decision opens a second ray query (see rtquery_anyhit.comp). Every pixel is
+ * checked against the host's own answer.
  */
 
 #include <vulkan/vulkan.h>
@@ -18,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #define WIDTH   64u
 #define HEIGHT  64u
@@ -30,8 +28,66 @@
    }                                                               \
 } while (0)
 
-#define HIT_COLOR   0xff0000ffu
 #define MISS_COLOR  0xff000000u
+
+static const float kVerts[3][3] = {
+   { -0.5f, -0.5f, 0.0f },
+   {  0.5f, -0.5f, 0.0f },
+   {  0.0f,  0.5f, 0.0f },
+};
+/* the occluder, above the left part of the triangle */
+static const float kOccl[3][3] = {
+   { -1.2f, -1.2f, 0.5f },
+   { -0.1f, -1.2f, 0.5f },
+   { -1.2f,  1.2f, 0.5f },
+};
+
+/* Barycentrics (u, v) of (px, py) on triangle v (hit = v0 + u(v1-v0) + v(v2-v0)),
+ * and the smallest distance to an edge. */
+static void
+bary(const float v[3][3], float px, float py, float *u, float *w, float *dmin)
+{
+   float e1x = v[1][0] - v[0][0], e1y = v[1][1] - v[0][1];
+   float e2x = v[2][0] - v[0][0], e2y = v[2][1] - v[0][1];
+   float qx = px - v[0][0], qy = py - v[0][1];
+   float det = e1x * e2y - e1y * e2x;
+   *u = (qx * e2y - qy * e2x) / det;
+   *w = (e1x * qy - e1y * qx) / det;
+   *dmin = 1e9f;
+   for (unsigned k = 0; k < 3; k++) {
+      const float *a = v[k], *b = v[(k + 1) % 3];
+      float len = sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]));
+      float d = fabsf((b[0] - a[0]) * (py - a[1]) - (b[1] - a[1]) * (px - a[0])) / len;
+      if (d < *dmin) *dmin = d;
+   }
+}
+
+/* The host's answer for pixel (x, y); false when the pixel lies too close to an
+ * edge or to the alpha threshold for the two implementations to agree. */
+static bool
+oracle(uint32_t x, uint32_t y, uint32_t *color, uint32_t *u_q)
+{
+   float px = ((float)x + 0.5f) / WIDTH * 2.0f - 1.0f;
+   float py = ((float)y + 0.5f) / HEIGHT * 2.0f - 1.0f;
+   float u, v, d, ou, ov, od;
+   bary(kVerts, px, py, &u, &v, &d);
+   bary(kOccl, px, py, &ou, &ov, &od);
+   if (d < 1e-3f || od < 1e-3f || fabsf(u - 0.5f) < 1e-3f)
+      return false;
+   bool inside = u > 0 && v > 0 && u + v < 1;
+   bool shadowed = ou > 0 && ov > 0 && ou + ov < 1;
+   *color = MISS_COLOR;
+   *u_q = 0;
+   if (inside && u > 0.5f && !shadowed) {
+      *u_q = (uint32_t)(u * 1000.0f) + 1u;
+      *color = 0xff000000u | *u_q;
+   }
+   return true;
+}
+
+/* A one-triangle BLAS over `verts` and a one-instance TLAS of it. */
+static VkAccelerationStructureKHR build_scene(VkCommandBuffer cmd, const float verts[3][3],
+                                              bool opaque, VkAccelerationStructureKHR *blas_out);
 
 static VkDevice dev = VK_NULL_HANDLE;
 static VkPhysicalDeviceMemoryProperties memprops;
@@ -272,23 +328,6 @@ main(int argc, char **argv)
       return 1;
    }
 
-   /* --- triangle geometry (one triangle in the z=0 plane) --------- */
-   const float verts[3][3] = {
-      { -0.5f, -0.5f, 0.0f },
-      {  0.5f, -0.5f, 0.0f },
-      {  0.0f,  0.5f, 0.0f },
-   };
-   const uint32_t indices[3] = { 0, 1, 2 };
-   VkBuffer vbuf, ibuf; VkDeviceMemory vmem, imem;
-   if (!make_buffer(sizeof(verts),
-          VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
-          verts, &vbuf, &vmem) ||
-       !make_buffer(sizeof(indices),
-          VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
-          indices, &ibuf, &imem)) {
-      fprintf(stderr, "FAILED: geometry buffers\n"); return 1;
-   }
-
    /* --- command buffer -------------------------------------------- */
    VkCommandPoolCreateInfo cpci = {
       .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -309,56 +348,11 @@ main(int argc, char **argv)
    };
    CHECK(vkBeginCommandBuffer(cmd, &cbbi));
 
-   /* --- bottom-level AS (the triangle) ---------------------------- */
-   VkAccelerationStructureGeometryKHR tri_geom = {
-      .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
-      .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
-      .flags = 0,   /* non-opaque: candidates go to the shader's any-hit test */
-      .geometry.triangles = {
-         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
-         .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
-         .vertexData.deviceAddress = buffer_addr(vbuf),
-         .vertexStride = 3 * sizeof(float),
-         .maxVertex = 2,
-         .indexType = VK_INDEX_TYPE_UINT32,
-         .indexData.deviceAddress = buffer_addr(ibuf),
-      },
-   };
-   VkAccelerationStructureKHR blas =
-      build_as(cmd, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
-               &tri_geom, 1);
-   if (!blas) { fprintf(stderr, "FAILED: BLAS\n"); return 1; }
-
-   /* --- top-level AS (one instance of the BLAS) ------------------- */
-   VkAccelerationStructureDeviceAddressInfoKHR adai = {
-      .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
-      .accelerationStructure = blas,
-   };
-   VkAccelerationStructureInstanceKHR instance = {
-      .transform = {{ {1,0,0,0}, {0,1,0,0}, {0,0,1,0} }},
-      .mask = 0xFF,
-      .flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR,
-      .accelerationStructureReference = p_GetAccelAddress(dev, &adai),
-   };
-   VkBuffer instbuf; VkDeviceMemory instmem;
-   if (!make_buffer(sizeof(instance),
-          VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
-          &instance, &instbuf, &instmem)) {
-      fprintf(stderr, "FAILED: instance buffer\n"); return 1;
-   }
-   VkAccelerationStructureGeometryKHR inst_geom = {
-      .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
-      .geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR,
-      .geometry.instances = {
-         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR,
-         .arrayOfPointers = VK_FALSE,
-         .data.deviceAddress = buffer_addr(instbuf),
-      },
-   };
-   VkAccelerationStructureKHR tlas =
-      build_as(cmd, VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
-               &inst_geom, 1);
-   if (!tlas) { fprintf(stderr, "FAILED: TLAS\n"); return 1; }
+   /* --- the non-opaque triangle and the opaque occluder ----------- */
+   VkAccelerationStructureKHR blas, occl_blas;
+   VkAccelerationStructureKHR tlas = build_scene(cmd, kVerts, false, &blas);
+   VkAccelerationStructureKHR occl = build_scene(cmd, kOccl, true, &occl_blas);
+   if (!tlas || !occl) { fprintf(stderr, "FAILED: acceleration structures\n"); return 1; }
 
    /* --- output storage buffer ------------------------------------- */
    const VkDeviceSize obytes = (VkDeviceSize)WIDTH * HEIGHT * sizeof(uint32_t);
@@ -380,16 +374,19 @@ main(int argc, char **argv)
    CHECK(vkCreateShaderModule(dev, &smci, NULL, &sm));
    free(spv);
 
-   VkDescriptorSetLayoutBinding dslb[2] = {
+   VkDescriptorSetLayoutBinding dslb[3] = {
       { .binding = 0,
         .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
         .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT },
-      { .binding = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+      { .binding = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+        .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT },
+      { .binding = 2, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT },
    };
    VkDescriptorSetLayoutCreateInfo dslci = {
       .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-      .bindingCount = 2, .pBindings = dslb,
+      .bindingCount = 3, .pBindings = dslb,
    };
    VkDescriptorSetLayout dsl;
    CHECK(vkCreateDescriptorSetLayout(dev, &dslci, NULL, &dsl));
@@ -422,7 +419,7 @@ main(int argc, char **argv)
 
    /* --- descriptor set (acceleration structure + output) ---------- */
    VkDescriptorPoolSize dps[2] = {
-      { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1 },
+      { VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 2 },
       { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1 },
    };
    VkDescriptorPoolCreateInfo dpci = {
@@ -438,20 +435,25 @@ main(int argc, char **argv)
    VkDescriptorSet ds;
    CHECK(vkAllocateDescriptorSets(dev, &dsai, &ds));
 
-   VkWriteDescriptorSetAccelerationStructureKHR was = {
-      .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
-      .accelerationStructureCount = 1, .pAccelerationStructures = &tlas,
+   VkWriteDescriptorSetAccelerationStructureKHR was[2] = {
+      { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
+        .accelerationStructureCount = 1, .pAccelerationStructures = &tlas },
+      { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR,
+        .accelerationStructureCount = 1, .pAccelerationStructures = &occl },
    };
    VkDescriptorBufferInfo dbi = { .buffer = obuf, .offset = 0, .range = obytes };
-   VkWriteDescriptorSet wds[2] = {
-      { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &was,
+   VkWriteDescriptorSet wds[3] = {
+      { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &was[0],
         .dstSet = ds, .dstBinding = 0, .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR },
-      { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+      { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .pNext = &was[1],
         .dstSet = ds, .dstBinding = 1, .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR },
+      { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+        .dstSet = ds, .dstBinding = 2, .descriptorCount = 1,
         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &dbi },
    };
-   vkUpdateDescriptorSets(dev, 2, wds, 0, NULL);
+   vkUpdateDescriptorSets(dev, 3, wds, 0, NULL);
 
    /* --- dispatch (after the AS builds, same command buffer) ------- */
    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
@@ -470,34 +472,99 @@ main(int argc, char **argv)
    /* --- read back + verify ---------------------------------------- */
    uint32_t *px;
    CHECK(vkMapMemory(dev, omem, 0, obytes, 0, (void **)&px));
-   unsigned hits = 0, misses = 0, bad = 0;
-   for (uint32_t i = 0; i < WIDTH * HEIGHT; i++) {
-      if      (px[i] == HIT_COLOR)  hits++;
-      else if (px[i] == MISS_COLOR) misses++;
-      else                          bad++;
+   unsigned checked = 0, hits = 0, bad = 0;
+   for (uint32_t y = 0; y < HEIGHT; y++) {
+      for (uint32_t x = 0; x < WIDTH; x++) {
+         uint32_t want, want_u;
+         if (!oracle(x, y, &want, &want_u))
+            continue;
+         uint32_t got = px[y * WIDTH + x];
+         checked++;
+         hits += (want != MISS_COLOR);
+         bool ok = (want == MISS_COLOR) ? (got == MISS_COLOR)
+                 : ((got & 0xff000000u) == 0xff000000u && got != MISS_COLOR &&
+                    abs((int)(got & 0x00ffffffu) - (int)want_u) <= 1);
+         if (!ok) {
+            if (bad < 8)
+               printf("pixel (%u, %u): got 0x%08x, expected 0x%08x\n", x, y, got, want);
+            bad++;
+         }
+      }
    }
-   uint32_t centre = px[(HEIGHT / 2) * WIDTH + WIDTH / 2];
-   uint32_t corner = px[1 * WIDTH + 1];
    vkUnmapMemory(dev, omem);
 
    p_DestroyAccelStruct(dev, tlas, NULL);
+   p_DestroyAccelStruct(dev, occl, NULL);
    p_DestroyAccelStruct(dev, blas, NULL);
+   p_DestroyAccelStruct(dev, occl_blas, NULL);
    vkDestroyDevice(dev, NULL);
    vkDestroyInstance(inst, NULL);
 
-   /* The any-hit alpha test (confirm only where candidate u > 0.5)
-    * accepts a strict subset of the ~512 pixels the opaque triangle
-    * would hit, and a corner is always outside. A correct candidate loop
-    * therefore confirms *some* but not *all* of the triangle. */
-   (void)centre;
-   bool ok = bad == 0 && corner == MISS_COLOR &&
-             hits > 30u && hits < 450u;
-   if (!ok) {
-      printf("FAILED (hits=%u misses=%u bad=%u corner=0x%08x)\n",
-             hits, misses, bad, corner);
+   if (bad != 0 || hits == 0) {
+      printf("FAILED (%u of %u pixels wrong, %u expected hits)\n", bad, checked, hits);
       return 1;
    }
-   printf("PASSED (non-opaque ray query: %u confirmed hits after the "
-          "any-hit alpha test)\n", hits);
+   printf("PASSED (non-opaque ray query with a nested shadow query: %u pixels, "
+          "%u lit alpha-test hits)\n", checked, hits);
    return 0;
+}
+
+static VkAccelerationStructureKHR
+build_scene(VkCommandBuffer cmd, const float verts[3][3], bool opaque,
+            VkAccelerationStructureKHR *blas_out)
+{
+   const uint32_t indices[3] = { 0, 1, 2 };
+   VkBuffer vbuf, ibuf; VkDeviceMemory vmem, imem;
+   if (!make_buffer(9 * sizeof(float),
+          VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+          verts, &vbuf, &vmem) ||
+       !make_buffer(sizeof(indices),
+          VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+          indices, &ibuf, &imem))
+      return VK_NULL_HANDLE;
+   VkAccelerationStructureGeometryKHR tri_geom = {
+      .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+      .geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR,
+      .flags = opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0,
+      .geometry.triangles = {
+         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR,
+         .vertexFormat = VK_FORMAT_R32G32B32_SFLOAT,
+         .vertexData.deviceAddress = buffer_addr(vbuf),
+         .vertexStride = 3 * sizeof(float),
+         .maxVertex = 2,
+         .indexType = VK_INDEX_TYPE_UINT32,
+         .indexData.deviceAddress = buffer_addr(ibuf),
+      },
+   };
+   VkAccelerationStructureKHR blas =
+      build_as(cmd, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, &tri_geom, 1);
+   if (!blas)
+      return VK_NULL_HANDLE;
+   *blas_out = blas;
+
+   VkAccelerationStructureDeviceAddressInfoKHR adai = {
+      .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR,
+      .accelerationStructure = blas,
+   };
+   VkAccelerationStructureInstanceKHR instance = {
+      .transform = {{ {1,0,0,0}, {0,1,0,0}, {0,0,1,0} }},
+      .mask = 0xFF,
+      .flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR,
+      .accelerationStructureReference = p_GetAccelAddress(dev, &adai),
+   };
+   VkBuffer instbuf; VkDeviceMemory instmem;
+   if (!make_buffer(sizeof(instance),
+          VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+          &instance, &instbuf, &instmem))
+      return VK_NULL_HANDLE;
+   VkAccelerationStructureGeometryKHR inst_geom = {
+      .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR,
+      .geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR,
+      .geometry.instances = {
+         .sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR,
+         .arrayOfPointers = VK_FALSE,
+         .data.deviceAddress = buffer_addr(instbuf),
+      },
+   };
+   return build_as(cmd, VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, &inst_geom, 1);
 }

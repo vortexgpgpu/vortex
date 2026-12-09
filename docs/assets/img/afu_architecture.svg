@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 640" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1300" height="640" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">AFU shell — one host command and its memory traffic</text>
+
+  <rect x="24" y="56" width="1252" height="560" class="grp"/>
+  <text x="36" y="78" class="tt">VX_afu_wrap (XRT, AVED); the OPAE shell differs where noted</text>
+
+  <rect x="40" y="96" width="300" height="150" rx="6" class="unit"/>
+  <text x="52" y="122" class="num">①</text><text x="78" y="121" class="tb">control demux</text>
+  <text x="52" y="146" class="ts">AXI-Lite addr[12]: 0 → VX_afu_ctrl</text>
+  <text x="52" y="162" class="ts">(ap_ctrl, SCOPE), 1 → CP regfile</text>
+  <text x="52" y="178" class="ts">one write and one read in flight;</text>
+  <text x="52" y="194" class="ts">W follows an AW accepted that cycle</text>
+  <text x="52" y="222" class="tt">OPAE: MMIO address bit 10 (byte 0x1000)</text>
+
+  <rect x="380" y="96" width="300" height="150" rx="6" class="unit"/>
+  <text x="392" y="122" class="num">②</text><text x="418" y="121" class="tb">CP host master</text>
+  <text x="392" y="146" class="ts">ring fetch and host DMA on a</text>
+  <text x="392" y="162" class="ts">dedicated m_axi_host, read and</text>
+  <text x="392" y="178" class="ts">write gates for soft reset</text>
+  <text x="392" y="206" class="tt">OPAE: CCI-P c0 reads / c1 writes,</text>
+  <text x="392" y="222" class="tt">one transaction at a time</text>
+
+  <rect x="380" y="290" width="300" height="200" rx="6" class="unit"/>
+  <text x="392" y="316" class="num">③</text><text x="418" y="315" class="tb">memory merge</text>
+  <text x="392" y="340" class="ts">1 port: Vortex_axi + CP axi_dev through</text>
+  <text x="392" y="356" class="ts">VX_mm_axi_arb (top ID bit = source,</text>
+  <text x="392" y="372" class="ts">many transactions per source)</text>
+  <text x="392" y="396" class="ts">N ports: Vortex's ports + axi_dev</text>
+  <text x="392" y="412" class="ts">(VX_membus_from_axi) into one bank</text>
+  <text x="392" y="428" class="ts">adapter, VX_mem_to_axi</text>
+  <text x="392" y="456" class="tt">OPAE: VX_mem_bus_arb on Vortex port 0</text>
+  <text x="392" y="472" class="tt">(Vortex first) → VX_mem_to_avs</text>
+
+  <rect x="40" y="290" width="300" height="200" rx="6" class="core"/>
+  <text x="52" y="316" class="tb">Vortex</text>
+  <text x="52" y="338" class="ts">Vortex_axi (XRT/AVED, 1 port)</text>
+  <text x="52" y="354" class="ts">Vortex (N ports, OPAE)</text>
+  <text x="52" y="378" class="ts">start, busy and DCRs from the CP</text>
+
+  <rect x="720" y="290" width="270" height="200" rx="6" class="unit"/>
+  <text x="732" y="316" class="num">④</text><text x="758" y="315" class="tb">memory ports</text>
+  <text x="732" y="340" class="ts">N = min(next pow2(VX_MEM_PORTS),</text>
+  <text x="732" y="356" class="ts">PLATFORM_MEMORY_NUM_BANKS)</text>
+  <text x="732" y="380" class="ts">port i owns the i-th 1/N of memory;</text>
+  <text x="732" y="396" class="ts">lines interleave across ports</text>
+  <text x="732" y="412" class="ts">PLATFORM_MEMORY_OFFSET once, here</text>
+  <text x="732" y="436" class="ts">read and write gates for soft reset</text>
+
+  <rect x="720" y="96" width="270" height="150" rx="6" class="unit"/>
+  <text x="732" y="122" class="num">⑤</text><text x="758" y="121" class="tb">interrupt</text>
+  <text x="732" y="146" class="ts">kernel interrupt pin ← CP irq</text>
+  <text x="732" y="170" class="tt">OPAE: none, the host polls</text>
+
+  <rect x="1030" y="96" width="230" height="394" rx="6" class="box"/>
+  <text x="1042" y="122" class="num">⑥</text><text x="1068" y="121" class="tb">soft reset</text>
+  <text x="1042" y="146" class="ts">ap_ctrl bit 4 → VX_afu_reset_seq</text>
+  <text x="1042" y="170" class="ts">QUIESCE: gates stop new AR, AW</text>
+  <text x="1042" y="186" class="ts">and whole new writes</text>
+  <text x="1042" y="202" class="ts">VX_afu_axi_drain: wait until</text>
+  <text x="1042" y="218" class="ts">no master owes a response</text>
+  <text x="1042" y="242" class="ts">ASSERT: reload the reset-delay</text>
+  <text x="1042" y="258" class="ts">shift register</text>
+  <text x="1042" y="282" class="ts">timeout: ERROR, no reset,</text>
+  <text x="1042" y="298" class="ts">ap_ctrl bit 5 set</text>
+  <text x="1042" y="330" class="tt">OPAE: platform reset only</text>
+
+  <rect x="40" y="530" width="950" height="64" rx="6" class="mem"/>
+  <text x="52" y="556" class="tb">platform: host memory (left) · device memory channels m_axi_mem_&lt;i&gt; (right)</text>
+  <text x="52" y="578" class="ts">each port reaches its own group of PLATFORM_MEMORY_CHANNELS / N channels</text>
+
+  <line x1="340" y1="170" x2="376" y2="170" class="flow"/>
+  <text x="344" y="162" class="lbl">CP</text>
+  <line x1="530" y1="246" x2="530" y2="286" class="flow"/>
+  <text x="538" y="272" class="lbl">axi_dev</text>
+  <line x1="340" y1="390" x2="376" y2="390" class="flow"/>
+  <text x="342" y="382" class="lbl">ports</text>
+  <line x1="680" y1="390" x2="716" y2="390" class="flow"/>
+  <line x1="855" y1="490" x2="855" y2="526" class="flow"/>
+  <text x="863" y="514" class="lbl">AXI4 × N</text>
+  <line x1="680" y1="170" x2="716" y2="170" class="flow"/>
+  <text x="684" y="162" class="lbl">irq</text>
+  <path d="M 380 140 L 360 140 L 360 260 L 190 260 L 190 286" class="flow"/>
+  <text x="200" y="254" class="lbl">DCRs, start</text>
+  <path d="M 530 96 L 530 86 L 20 86" class="flowb" style="display:none"/>
+  <line x1="1030" y1="400" x2="994" y2="400" class="flowb"/>
+  <text x="994" y="516" class="lbl" style="display:none">.</text>
+</svg>

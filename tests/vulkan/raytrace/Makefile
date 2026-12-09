@@ -39,11 +39,10 @@ SHADERS := $(SRC_DIR)/raytrace.comp
 # rayQueryEXT needs SPIR-V 1.4 -- compile against the Vulkan 1.2 env.
 GLSLC := glslc --target-env=vulkan1.2
 
-# The ray-query compute shader runs on the RTU; lavapipe's internal
-# acceleration-structure build shaders (subgroup/atomic ops) still run on
-# llvmpipe, so STRICT must stay 0 (a global refuse-fallback would trip on
-# those builders). The device check in common.mk validates vortexpipe is
-# the active driver.
-STRICT := 0
+# The acceleration-structure build kernels need a 1024-wide workgroup to run on
+# the device, so the test runs on the 32x32 core and STRICT holds every launch
+# -- the builds, the encode and the query -- to the device.
+WIDE := 1
+STRICT := 1
 
 include ../common.mk

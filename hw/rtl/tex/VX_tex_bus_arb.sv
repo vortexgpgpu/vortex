@@ -34,7 +34,12 @@ module VX_tex_bus_arb import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     localparam LOG_NUM_REQS = arb_sel_bits(NUM_INPUTS, NUM_OUTPUTS);
     localparam SEL_COUNT    = `MIN(NUM_INPUTS, NUM_OUTPUTS);
     localparam SEL_W        = `UP(`CLOG2(`CDIV(`MAX(NUM_INPUTS, NUM_OUTPUTS), SEL_COUNT)));
-    localparam REQ_DATAW    = TAG_WIDTH + NUM_LANES * (1 + 2 * 32 + TEX_LODF_BITS) + TEX_STAGE_BITS;
+`ifdef EXT_TEX_DESC_ENABLE
+    localparam DESC_W       = 1 + 32;
+`else
+    localparam DESC_W       = 0;
+`endif
+    localparam REQ_DATAW    = TAG_WIDTH + NUM_LANES * (1 + 2 * 32 + TEX_ARG_BITS) + 1 + DESC_W + TEX_STAGE_BITS;
     localparam RSP_DATAW    = TAG_WIDTH + NUM_LANES * 32;
 
     ///////////////////////////////////////////////////////////////////////
@@ -50,7 +55,11 @@ module VX_tex_bus_arb import VX_gpu_pkg::*, VX_tex_pkg::*; #(
 
     for (genvar i = 0; i < NUM_INPUTS; ++i) begin : g_req_data_in
         assign req_valid_in[i] = bus_in_if[i].req_valid;
-        assign req_data_in[i] = {bus_in_if[i].req_data.tag, bus_in_if[i].req_data.mask, bus_in_if[i].req_data.coords, bus_in_if[i].req_data.lod, bus_in_if[i].req_data.stage};
+        assign req_data_in[i] = {bus_in_if[i].req_data.tag, bus_in_if[i].req_data.mask, bus_in_if[i].req_data.coords, bus_in_if[i].req_data.lod, bus_in_if[i].req_data.cmp,
+                             `ifdef EXT_TEX_DESC_ENABLE
+                                 bus_in_if[i].req_data.desc, bus_in_if[i].req_data.handle,
+                             `endif
+                                 bus_in_if[i].req_data.stage};
         assign bus_in_if[i].req_ready = req_ready_in[i];
     end
 
@@ -89,7 +98,11 @@ module VX_tex_bus_arb import VX_gpu_pkg::*, VX_tex_pkg::*; #(
             assign bus_out_if[i].req_data.tag = req_tag_out;
         end
         assign bus_out_if[i].req_valid = req_valid_out[i];
-        assign {req_tag_out, bus_out_if[i].req_data.mask, bus_out_if[i].req_data.coords, bus_out_if[i].req_data.lod, bus_out_if[i].req_data.stage} = req_data_out[i];
+        assign {req_tag_out, bus_out_if[i].req_data.mask, bus_out_if[i].req_data.coords, bus_out_if[i].req_data.lod, bus_out_if[i].req_data.cmp,
+            `ifdef EXT_TEX_DESC_ENABLE
+                bus_out_if[i].req_data.desc, bus_out_if[i].req_data.handle,
+            `endif
+                bus_out_if[i].req_data.stage} = req_data_out[i];
         assign req_ready_out[i] = bus_out_if[i].req_ready;
     end
 

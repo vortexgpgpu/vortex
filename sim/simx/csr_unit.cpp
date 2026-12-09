@@ -30,6 +30,7 @@
 #include "constants.h"
 #include "VX_types.h"
 #ifdef VX_CFG_EXT_RASTER_ENABLE
+#include "raster/frag_order.h"
 #include "raster/raster_unit.h"
 #endif
 
@@ -124,6 +125,12 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
     return frag_stamp::frag_pos(frag_stamp::gather(warp.lane_launch, tid), tid);
   case VX_CSR_FRAG_PID:
     return frag_stamp::frag_pid(frag_stamp::gather(warp.lane_launch, tid));
+  case VX_CSR_FRAG_MASK:
+    return frag_stamp::frag_mask(frag_stamp::gather(warp.lane_launch, tid), tid);
+#endif
+#ifdef VX_SIMX_TEX_DESC
+  case VX_CSR_TEX_DESC:
+    return tex_desc_->at(wid);
 #endif
   case VX_CSR_CTA_BLOCK_ID_X:  return warp.cta_csrs.block_idx[0];
   case VX_CSR_CTA_BLOCK_ID_Y:  return warp.cta_csrs.block_idx[1];
@@ -196,6 +203,10 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
       CSR_READ_64(VX_CSR_MPM_LOADS, core_perf.loads);
       CSR_READ_64(VX_CSR_MPM_STORES, core_perf.stores);
       CSR_READ_64(VX_CSR_MPM_LOAD_LT, core_perf.load_latency);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+      CSR_READ_64(VX_CSR_MPM_FRAG_WAITS, frag_order_->perf_waits());
+      CSR_READ_64(VX_CSR_MPM_FRAG_SKIPS, frag_order_->perf_skips());
+#endif
     }
   } break;
   case VX_DCR_MPM_CLASS_ICACHE: {
@@ -248,7 +259,7 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
       coalescer_misses += core_->mem_coalescer(i)->perf_stats().misses;
     }
 #ifdef VX_CFG_VM_ENABLE
-    auto mmu_perf = core_->mmu_perf_stats();
+    auto mmu_perf = core_->socket()->perf_stats().mmu;
 #endif
     switch (addr) {
       CSR_READ_64(VX_CSR_MPM_MEM_READS, proc_perf.mem_reads);
@@ -349,6 +360,10 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
       CSR_READ_64(VX_CSR_MPM_RTU_BUSY, socket_perf.rtu.rtu_busy_ticks);
       CSR_READ_64(VX_CSR_MPM_RTCACHE_READS, socket_perf.rtcache.reads);
       CSR_READ_64(VX_CSR_MPM_RTCACHE_MISS_R, socket_perf.rtcache.read_misses);
+      CSR_READ_64(VX_CSR_MPM_RTU_EVICTS, socket_perf.rtu.evictions);
+      CSR_READ_64(VX_CSR_MPM_RTU_RESTORES, socket_perf.rtu.restores);
+      CSR_READ_64(VX_CSR_MPM_RTU_REFETCHES, socket_perf.rtu.refetches);
+      CSR_READ_64(VX_CSR_MPM_RTU_LEAKS, socket_perf.rtu.leaks);
     }
   } break;
 #endif
@@ -379,6 +394,16 @@ void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
   case VX_CSR_MCAUSE:
     sched_csr_wr_out_.send({wid, addr, value}, 1);
     break;
+#ifdef VX_SIMX_TEX_DESC
+  case VX_CSR_TEX_DESC: {
+    tex_desc_->at(wid) = value;
+    static const bool trace_desc = std::getenv("SIMX_TEXDESC_TRACE") != nullptr;
+    if (trace_desc) {
+      std::fprintf(stderr, "texdesc: csrw wid=%u tid=%u value=0x%llx\n", wid, tid,
+                   (unsigned long long)value);
+    }
+  } break;
+#endif
   case VX_CSR_SATP:
 #ifdef VX_CFG_VM_ENABLE
     // Readback mirror only. The translation satp is device-programmed through
@@ -431,39 +456,42 @@ void CsrUnit::process(instr_trace_t* trace) {
   trace->dst_data.assign(num_threads, reg_data_t{});
   auto& rd_data = trace->dst_data;
 
-  // The warp is processed one SFU-width packet at a time: a packet's active
-  // lanes read the CSR, then its first active lane supplies the write.
-  constexpr uint32_t kPacketLanes = VX_CFG_NUM_SFU_LANES;
-  for (uint32_t base = 0; base < num_threads; base += kPacketLanes) {
-    uint32_t first = num_threads;
-    for (uint32_t t = base; t < base + kPacketLanes; ++t) {
-      if (tmask.test(t)) {
+  // Multi-packet CSR instructions read the pre-write CSR across all packets
+  // (using the first packet's first active lane as the write source) and commit
+  // the write once at end-of-packet.
+  uint32_t first = num_threads;
+  for (uint32_t t = 0; t < num_threads; ++t) {
+    if (tmask.test(t)) {
+      if (first == num_threads) {
         first = t;
-        break;
       }
+      rd_data[t].i = this->get_csr(csr_addr, wid, t);
     }
-    if (first == num_threads) {
-      continue;
-    }
-    for (uint32_t t = first; t < base + kPacketLanes; ++t) {
-      if (tmask.test(t)) {
-        rd_data[t].i = this->get_csr(csr_addr, wid, t);
-      }
-    }
-    Word csr_value = rd_data[first].i;
-    Word src_v = csrArgs.is_imm ? csrArgs.imm : rs1_data[first].i;
+  }
+  if (first == num_threads) {
+    return;
+  }
+  if (trace->sop) {
+    sop_first_.at(wid) = first;
+    sop_rdata_.at(wid) = rd_data[first].i;
+    sop_src_.at(wid) = csrArgs.is_imm ? csrArgs.imm : rs1_data[first].i;
+  }
+  if (trace->eop) {
+    uint32_t wr_tid = sop_first_.at(wid);
+    Word csr_value = sop_rdata_.at(wid);
+    Word src_v = sop_src_.at(wid);
     switch (csr_type) {
     case CsrType::CSRRW:
-      this->set_csr(csr_addr, src_v, wid, first);
+      this->set_csr(csr_addr, src_v, wid, wr_tid);
       break;
     case CsrType::CSRRS:
       if (src_v != 0) {
-        this->set_csr(csr_addr, csr_value | src_v, wid, first);
+        this->set_csr(csr_addr, csr_value | src_v, wid, wr_tid);
       }
       break;
     case CsrType::CSRRC:
       if (src_v != 0) {
-        this->set_csr(csr_addr, csr_value & ~src_v, wid, first);
+        this->set_csr(csr_addr, csr_value & ~src_v, wid, wr_tid);
       }
       break;
     default:

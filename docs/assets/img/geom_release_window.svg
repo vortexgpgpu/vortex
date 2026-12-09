@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 360" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1160" height="360" fill="#ffffff"/>
+  <text x="24" y="30" class="tb" font-size="20">Release window — why record r waits for r+1 and r+2</text>
+  <text x="24" y="54" class="ts">rast_vary_t records are 56 B apart; the fragment shader's L1 caches 64 B lines. Worst case (4-byte-aligned array):</text>
+
+  <!-- records: 5 px per byte, x0 = 100 -->
+  <rect x="100" y="76" width="60" height="40" class="box"/>
+  <text x="108" y="101" class="ts">r−1</text>
+  <rect x="160" y="76" width="280" height="40" class="unit"/>
+  <text x="280" y="101" class="t">r</text>
+  <rect x="440" y="76" width="280" height="40" class="sw"/>
+  <text x="560" y="101" class="t">r+1</text>
+  <rect x="720" y="76" width="280" height="40" class="sw"/>
+  <text x="840" y="101" class="t">r+2</text>
+  <rect x="1000" y="76" width="60" height="40" class="box"/>
+  <text x="1008" y="101" class="ts">r+3</text>
+  <text x="1070" y="101" class="tt">records</text>
+
+  <!-- lines -->
+  <rect x="100" y="128" width="320" height="30" class="mem"/>
+  <text x="220" y="148" class="ts">line k−1</text>
+  <rect x="420" y="128" width="320" height="30" class="mem" stroke-width="3.5"/>
+  <text x="540" y="148" class="t">line k</text>
+  <rect x="740" y="128" width="320" height="30" class="mem"/>
+  <text x="860" y="148" class="ts">line k+1</text>
+  <text x="1070" y="148" class="tt">64 B lines</text>
+  <line x1="420" y1="70" x2="420" y2="164" stroke="#b58900" stroke-dasharray="4 3"/>
+  <line x1="740" y1="70" x2="740" y2="164" stroke="#b58900" stroke-dasharray="4 3"/>
+
+  <text x="100" y="190" class="ts">Line k holds r's last word, all of r+1 and r+2's first word. r's fragment shader loads line k; if r+1 or r+2</text>
+  <text x="100" y="208" class="ts">were not yet written, its L1 would keep their stale bytes and a later fragment of r+1 or r+2 could hit them.</text>
+  <text x="100" y="226" class="ts">A line spans at most (64 − 2) / 56 + 2 = 3 records, so RELEASE_AHEAD = 2. rast_prim_t (220 B) spans at most 2.</text>
+
+  <!-- timeline -->
+  <rect x="100" y="256" width="200" height="60" rx="6" class="unit"/>
+  <text x="112" y="280" class="ts">writes of r</text>
+  <text x="112" y="298" class="ts">acknowledged by the L2</text>
+  <rect x="350" y="256" width="200" height="60" rx="6" class="sw"/>
+  <text x="362" y="280" class="ts">writes of r+1</text>
+  <text x="362" y="298" class="ts">acknowledged</text>
+  <rect x="600" y="256" width="200" height="60" rx="6" class="sw"/>
+  <text x="612" y="280" class="ts">writes of r+2</text>
+  <text x="612" y="298" class="ts">acknowledged</text>
+  <rect x="850" y="256" width="210" height="60" rx="6" class="core"/>
+  <text x="862" y="280" class="t">release r to the walk</text>
+  <text x="862" y="298" class="tt">(or: pass ended, all acked)</text>
+  <path d="M 300 286 L 350 286" class="flow"/>
+  <path d="M 550 286 L 600 286" class="flow"/>
+  <path d="M 800 286 L 850 286" class="flow"/>
+  <text x="100" y="340" class="tt">Acknowledgements return in any order. Earlier records sharing a line with r are final already: records are released in pid order.</text>
+</svg>

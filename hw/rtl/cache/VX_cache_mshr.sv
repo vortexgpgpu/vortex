@@ -107,8 +107,12 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
     output wire [DATA_WIDTH-1:0]        dequeue_data,
     output wire [MSHR_ADDR_WIDTH-1:0]   dequeue_id,
     input wire                          dequeue_ready,
-    // the dequeue this cycle is the bank's fill-forward port, not a replay
-    input wire                          dequeue_fwd,
+    // dequeue_ready as the allocate lookups see it: the bank's stall left out
+    // (as finalize_lookup).
+    input wire                          dequeue_lookup,
+    // the dequeue this cycle is the bank's fill-forward port, not a replay,
+    // as the allocate lookups see it (the bank's stall left out)
+    input wire                          dequeue_fwd_lookup,
     // park the chain at its head instead of consuming it: the entry stays
     // allocated (it becomes the root of a refetch) and the walk stops.
     input wire                          dequeue_park,
@@ -138,6 +142,10 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
 
     // finalize
     input wire                          finalize_valid,
+    // The finalize as the allocate lookups see it: the bank's stall left out.
+    // A stall also holds the stage that consumes the lookups, so they only
+    // count in cycles where it equals finalize_valid.
+    input wire                          finalize_lookup,
     input wire                          finalize_is_release,
     input wire                          finalize_is_pending,
     input wire [MSHR_ADDR_WIDTH-1:0]    finalize_previd,
@@ -187,6 +195,7 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
     wire dequeue_fire = dequeue_valid && dequeue_ready;
     wire dequeue_park_fire = (LAZY_FETCH != 0) && dequeue_fire && dequeue_park;
     wire dequeue_free = dequeue_fire && ~dequeue_park_fire;
+    wire dequeue_free_lk = dequeue_valid && dequeue_lookup && ~((LAZY_FETCH != 0) && dequeue_park);
 
     // Entry holds the allocate request's {line, sector}.
     // Coalescing matches on {line, sector} so same-line different-sector misses
@@ -205,8 +214,8 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
         // it would wait forever. Exclude it too — the requester re-looks-up
         // and hits the line the releasing entry just installed.
         assign addr_matches[i] = valid_table[i] && entry_match[i] && ~amo_mask[i]
-                              && ~(dequeue_free && (dequeue_id == MSHR_ADDR_WIDTH'(i)))
-                              && ~(finalize_valid && finalize_is_release && (finalize_id == MSHR_ADDR_WIDTH'(i)));
+                              && ~(dequeue_free_lk && (dequeue_id == MSHR_ADDR_WIDTH'(i)))
+                              && ~(finalize_lookup && finalize_is_release && (finalize_id == MSHR_ADDR_WIDTH'(i)));
     end
 
     // Free-slot select input, retimed off the bank replay chain. Rather than
@@ -291,10 +300,15 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
             valid_table  <= '0;
             allocate_rdy <= 0;
             dequeue_val  <= 0;
+            // Indexes the tables and the store's read port every cycle, valid or
+            // not: with a non-power-of-two MSHR_SIZE a power-on value can name
+            // no entry, and it holds until the first fill.
+            dequeue_id_r <= '0;
         end else begin
             valid_table  <= valid_table_n;
             allocate_rdy <= allocate_rdy_n;
             dequeue_val  <= dequeue_val_n;
+            dequeue_id_r <= dequeue_id_n;
         end
 
         if (allocate_fire) begin
@@ -306,7 +320,6 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
             next_index[finalize_previd] <= finalize_id;
         end
 
-        dequeue_id_r  <= dequeue_id_n;
         allocate_id_r <= allocate_id_n;
         next_table    <= next_table_n;
     end
@@ -499,12 +512,38 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
     assign allocate_id = allocate_id_r;
     assign allocate_previd = prev_idx;
 
+    // The probes below exclude the entries a replay (or, for the order-hazard
+    // probes, the forward port) and a release free this cycle, but the dequeue
+    // and the release resolve late (they wait on the bank's input arbitration)
+    // and the probes' results gate the bank's data array. Each reduction is
+    // therefore formed from early terms, without those entries and with each
+    // alone, and the late frees select at the end. The frees are taken as the
+    // lookups see them (dequeue_lookup, dequeue_fwd_lookup, finalize_lookup:
+    // the bank's stall left out), since a stall also holds S0.
+    wire [MSHR_SIZE-1:0] probe_base;
+    wire [MSHR_SIZE-1:0] dequeue_oh;
+    wire [MSHR_SIZE-1:0] finalize_oh;
+    for (genvar i = 0; i < MSHR_SIZE; ++i) begin : g_probe_base
+        assign probe_base[i]  = valid_table[i] && entry_match[i] && ~amo_mask[i];
+        assign dequeue_oh[i]  = (dequeue_id == MSHR_ADDR_WIDTH'(i));
+        assign finalize_oh[i] = (finalize_id == MSHR_ADDR_WIDTH'(i));
+    end
+    wire fin_free   = finalize_lookup && finalize_is_release;
+    wire deq_is_fin = (dequeue_id == finalize_id);
+    wire fwd_free_lk = dequeue_valid && dequeue_fwd_lookup && ~((LAZY_FETCH != 0) && dequeue_park);
+    wire [MSHR_SIZE-1:0] probe_rest = probe_base & ~dequeue_oh & ~finalize_oh;
+    wire [MSHR_SIZE-1:0] probe_deq  = probe_base &  dequeue_oh & ~finalize_oh;
+    wire [MSHR_SIZE-1:0] probe_fin  = probe_base &  finalize_oh;
+    `define MSHR_PROBE(mask, dfree) ((| (probe_rest & (mask))) \
+                                  || ((| (probe_deq & (mask))) && ~(dfree)) \
+                                  || ((| (probe_fin & (mask))) && ~fin_free && ~(deq_is_fin && (dfree))))
+
     // Any undrained entry of the line is pending, writes included. On a
     // write-through cache a write entry only lives behind a read root, so once
     // the root has replayed the writes still waiting are a chain mid-drain: a
     // same-word access must link behind them, not overtake them through the
-    // array.
-    assign allocate_pending = |addr_matches;
+    // array. (= |addr_matches)
+    assign allocate_pending = `MSHR_PROBE({MSHR_SIZE{1'b1}}, dequeue_free_lk);
 
     // Word-granular order-hazard probes. A chained entry only constrains a
     // requester that touches the SAME word: the entry's replay reads or
@@ -520,22 +559,16 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
     // request) is held that cycle by the bank's link hold, so the exclusion
     // never alters them, and dropping it takes the S0 address compare behind
     // that hold out of the write-enable cone. The forward port is not held, so
-    // its dequeue stays excluded, as does a release.
-    wire [MSHR_SIZE-1:0] hazard_matches;
-    for (genvar i = 0; i < MSHR_SIZE; ++i) begin : g_hazard_matches
-        assign hazard_matches[i] = valid_table[i] && entry_match[i] && ~amo_mask[i]
-                                && ~(dequeue_fwd && ~((LAZY_FETCH != 0) && dequeue_park) && (dequeue_id == MSHR_ADDR_WIDTH'(i)))
-                                && ~(finalize_valid && finalize_is_release && (finalize_id == MSHR_ADDR_WIDTH'(i)));
-    end
-    wire hazard_pending = |hazard_matches;
+    // its dequeue stays excluded, as does a release (MSHR_PROBE above).
     // The probed word's chain holds a WRITE that has not reached the data array
     // yet. A same-word hit completing ahead of it would read pre-store data (or
     // a write-hit would be overwritten by the older store's replay), inverting
     // arrival order — the bank demotes such a hit to a chained miss.
-    assign allocate_pending_wr  = hazard_pending && |(hazard_matches & write_table & word_matches);
+    assign allocate_pending_wr  = `MSHR_PROBE(write_table & word_matches, fwd_free_lk);
     // Any undrained same-word entry: an incoming WRITE hit must not land ahead
     // of an older chained read of the same word.
-    assign allocate_pending_ovl = hazard_pending && |(hazard_matches & word_matches);
+    assign allocate_pending_ovl = `MSHR_PROBE(word_matches, fwd_free_lk);
+    `undef MSHR_PROBE
     // the order hazard the bank derives from the two probes is the one the full
     // exclusion gives
     `RUNTIME_ASSERT (~allocate_valid
@@ -554,13 +587,27 @@ module VX_cache_mshr import VX_gpu_pkg::*; #(
     // Withholding that slot from the free set instead deadlocks: the pointer
     // can park on a blocked replay, and if that slot is the last free one the
     // core stalls and the replay never drains.
+    // The pointer's next write flag, as the update above chooses the pointer:
+    // a fill opens a chain, a dequeue walks to the chained successor or to a
+    // late joiner spliced this cycle. The dequeue handshake and the fill grant
+    // arrive late, so every candidate's flag is looked up and the same choice
+    // selects among them, instead of the late pointer indexing write_table.
+    wire deq_to_next = ~dequeue_park_fire && dequeue_fire && next_table[dequeue_id];
+    wire deq_to_fin  = ~dequeue_park_fire && dequeue_fire && ~next_table[dequeue_id]
+                    && finalize_valid && finalize_is_pending && (finalize_previd == dequeue_id);
+    wire deq_rw_fill = write_table[fill_id];
+    wire deq_rw_cur  = write_table[dequeue_id];
+    wire deq_rw_base = fill_valid ? deq_rw_fill : deq_rw_cur;
+    wire dequeue_rw_n = deq_to_next ? write_table[next_index[dequeue_id]] : (deq_to_fin ? write_table[finalize_id] : deq_rw_base);
+    `RUNTIME_ASSERT(dequeue_rw_n == write_table[dequeue_id_n], ("%t: *** %s dequeue candidate select out of sync: id=%0d", $time, INSTANCE_ID, dequeue_id_n))
+
     reg [`CS_LINE_ADDR_WIDTH-1:0] dequeue_addr_r;
     reg dequeue_rw_r;
     always @(posedge clk) begin
         if (fill_valid) begin
             dequeue_addr_r <= fill_addr;
         end
-        dequeue_rw_r <= write_table[dequeue_id_n];
+        dequeue_rw_r <= dequeue_rw_n;
     end
     `RUNTIME_ASSERT(~(dequeue_val && ~fill_valid && (addr_table[dequeue_id] != dequeue_addr_r)), ("*** %s chain entry on foreign line: dequeue_id=%0d, entry=0x%0h, chain=0x%0h", INSTANCE_ID,
         dequeue_id, `CS_BANK_TO_FULL_ADDR(addr_table[dequeue_id], BANK_ID), `CS_BANK_TO_FULL_ADDR(dequeue_addr_r, BANK_ID)))

@@ -457,7 +457,7 @@ must end below the register window.
 ## 11. Verification and troubleshooting
 
 The `gem5` category in
-[`ci/testcases/gem5.yaml`](../../ci/testcases/gem5.yaml) runs the flow of
+[`ci/testcases/integration/gem5.yaml`](../../ci/testcases/integration/gem5.yaml) runs the flow of
 §8.3 at the `nightly` tier, on a runner provisioned with the `full` profile.
 The container workflow does not include gem5.
 
@@ -493,7 +493,7 @@ The container workflow does not include gem5.
 
 **Known discrepancies:**
 
-- [`gem5.yaml`](../../ci/testcases/gem5.yaml) declares both `xlen` values,
+- [`gem5.yaml`](../../ci/testcases/integration/gem5.yaml) declares both `xlen` values,
   while the memory window is sized for a 32-bit device address space.
 - The header comments of [`gem5_run_app.py`](../../ci/gem5_run_app.py)
   describe an earlier transport interface (`mem_upload`, `cp_mmio_write`)

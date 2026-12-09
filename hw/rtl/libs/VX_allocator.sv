@@ -16,6 +16,10 @@
 `TRACING_OFF
 module VX_allocator #(
     parameter SIZE  = 1,
+    // 1: the next slot comes from the free slots' registers, the slot released
+    // this cycle only when no other is free (the release stays off the
+    // encoder; same full/empty timing, another slot choice)
+    parameter FREE_REG = 0,
     parameter ADDRW = `LOG2UP(SIZE)
 ) (
     input  wire             clk,
@@ -33,8 +37,8 @@ module VX_allocator #(
     reg [SIZE-1:0] free_slots, free_slots_n;
     reg [ADDRW-1:0] acquire_addr_r;
     reg empty_r, full_r;
-    wire [ADDRW-1:0] free_index;
-    wire free_valid;
+    wire [ADDRW-1:0] enc_index;
+    wire enc_valid;
 
     always @(*) begin
         free_slots_n = free_slots;
@@ -46,14 +50,20 @@ module VX_allocator #(
         end
     end
 
+    // FREE_REG: a free slot other than the one held for the next acquire,
+    // else the one released this cycle.
+    wire [SIZE-1:0] free_sel = FREE_REG ? (free_slots & ~(SIZE'(1) << acquire_addr_r)) : free_slots_n;
+
     VX_priority_encoder #(
         .N (SIZE)
     ) free_slots_sel (
-        .data_in   (free_slots_n),
-        .index_out (free_index),
-        .valid_out (free_valid),
+        .data_in   (free_sel),
+        .index_out (enc_index),
+        .valid_out (enc_valid),
         `UNUSED_PIN (onehot_out)
     );
+
+    wire [ADDRW-1:0] free_index = (FREE_REG && ~enc_valid) ? release_addr : enc_index;
 
     always @(posedge clk) begin
         if (reset) begin
@@ -75,7 +85,7 @@ module VX_allocator #(
 
             free_slots <= free_slots_n;
             empty_r    <= (& free_slots_n);
-            full_r     <= ~free_valid;
+            full_r     <= FREE_REG ? ~(| free_slots_n) : ~enc_valid;
         end
     end
 

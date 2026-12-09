@@ -116,18 +116,11 @@ module VX_pe_serializer #(
         reg [BATCH_SIZEW-1:0] batch_in_idx, batch_out_idx;
         reg batch_in_done, batch_out_done;
 
-        // Each PE selects among its BATCH_SIZE lanes only, a BATCH_SIZE:1 mux
-        // rather than one over every lane.
-        for (genvar i = 0; i < NUM_PES; ++i) begin : g_pe_data_out_w
-            wire [BATCH_SIZE-1:0][DATA_IN_WIDTH-1:0] batch_data;
-            wire [BATCH_SIZE-1:0] batch_mask;
-            for (genvar b = 0; b < BATCH_SIZE; ++b) begin : g_batch
-                assign batch_data[b] = data_in[b * NUM_PES + i];
-                assign batch_mask[b] = mask_in[b * NUM_PES + i];
-            end
-            assign pe_data_out_w[i] = batch_data[batch_in_idx];
-            assign pe_mask_out_w[i] = batch_mask[batch_in_idx];
-        end
+        // The lanes viewed as batches of NUM_PES: a batch select, no index arithmetic.
+        wire [BATCH_SIZE-1:0][NUM_PES-1:0][DATA_IN_WIDTH-1:0] data_in_b = data_in;
+        wire [BATCH_SIZE-1:0][NUM_PES-1:0] mask_in_b = mask_in;
+        assign pe_data_out_w = data_in_b[batch_in_idx];
+        assign pe_mask_out_w = mask_in_b[batch_in_idx];
 
         always @(posedge clk) begin
             if (reset) begin

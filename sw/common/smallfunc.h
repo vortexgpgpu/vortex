@@ -114,6 +114,14 @@ private:
     void (*move)(SmallFunction* dst, SmallFunction* src);
   };
 
+  // Where an F lives is fixed by its type: assign() stores it inline exactly
+  // when this holds, and copy/move keep it there, so they branch on the type
+  // too and never compile an inline placement for an F that cannot fit.
+  template <typename F>
+  static constexpr bool fits_inline() {
+    return sizeof(F) <= InlineBytes && alignof(F) <= alignof(std::max_align_t);
+  }
+
   template <typename F>
   static R invoke_impl(const SmallFunction* self, Args&&... args) {
     if (self->heap_) {
@@ -137,7 +145,7 @@ private:
   template <typename F>
   static void copy_impl(SmallFunction* dst, const SmallFunction* src) {
     dst->vtbl_ = src->vtbl_;
-    if (src->heap_) {
+    if constexpr (!fits_inline<F>()) {
       dst->heap_ptr_ = new F(*static_cast<const F*>(src->heap_ptr_));
       dst->heap_ = true;
     } else {
@@ -150,7 +158,7 @@ private:
   template <typename F>
   static void move_impl(SmallFunction* dst, SmallFunction* src) {
     dst->vtbl_ = src->vtbl_;
-    if (src->heap_) {
+    if constexpr (!fits_inline<F>()) {
       dst->heap_ptr_ = src->heap_ptr_;
       dst->heap_ = true;
       src->heap_ptr_ = nullptr;
@@ -177,7 +185,7 @@ private:
     };
     vtbl_ = &vtbl;
 
-    if constexpr (sizeof(Fn) <= InlineBytes && alignof(Fn) <= alignof(std::max_align_t)) {
+    if constexpr (fits_inline<Fn>()) {
       heap_ = false;
       heap_ptr_ = nullptr;
       new (&inline_storage_) Fn(std::forward<F>(f));

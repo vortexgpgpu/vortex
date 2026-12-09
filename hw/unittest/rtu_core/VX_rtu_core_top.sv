@@ -30,15 +30,19 @@ module VX_rtu_core_top import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 
     // Channel widths (mirror VX_rtu_bus_slice / VX_rtu_bus_if).
     parameter SRC_WIDTH = `UP(`CLOG2(NUM_SRCS)),
-    parameter ARM_DATAW = SRC_WIDTH + NW_WIDTH + NUM_LANES
+    parameter ARM_DATAW = SRC_WIDTH + RTU_HND_BITS + 2 + NUM_LANES
                         + `VX_CFG_MEM_ADDR_WIDTH + 16 + 16 + `VX_CFG_XLEN + TAG_WIDTH,
-    parameter REQ_DATAW = 1 + SRC_WIDTH + NW_WIDTH
-                        + NUM_LANES * 32 + NUM_LANES * RTU_CB_ACTION_BITS,
-    parameter WIN_DATAW = 1 + NW_WIDTH + RTU_SLOT_BITS
+    parameter REQ_DATAW = RTU_REQ_KIND_BITS + SRC_WIDTH + RTU_HND_BITS + RTU_REQ_AUX_BITS
+                        + NUM_LANES + NUM_LANES * 32 + NUM_LANES * RTU_CB_ACTION_BITS,
+    parameter WIN_DATAW = RTU_WIN_NOTICE_BITS + 1 + RTU_HND_BITS + NW_WIDTH + RTU_SLOT_BITS
                         + NUM_LANES + NUM_LANES * 32 + TAG_WIDTH
 ) (
     input  wire clk,
     input  wire reset,
+
+    // DCR writes (the spill region's base)
+    input  wire                        dcr_req_valid,
+    input  dcr_req_t                   dcr_req_data,
 
     // arm (unit -> RTU): a warp armed a TRACE; its warp-uniform ray half
     input  wire                        arm_valid,
@@ -75,7 +79,11 @@ module VX_rtu_core_top import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     reg [REQ_DATAW-1:0]         req_data_r;
     reg [CACHE_WORD_SIZE*8-1:0] cache_rsp_data_r;
     reg [CACHE_TAG_WIDTH-1:0]   cache_rsp_tag_r;
+    reg       dcr_req_valid_r;
+    dcr_req_t dcr_req_data_r;
     always @(posedge clk) begin
+        dcr_req_valid_r   <= dcr_req_valid;
+        dcr_req_data_r    <= dcr_req_data;
         arm_valid_r       <= arm_valid;
         arm_data_r        <= arm_data;
         req_valid_r       <= req_valid;
@@ -111,6 +119,12 @@ module VX_rtu_core_top import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     assign cache_bus_if.rsp_data.data = cache_rsp_data_r;
     assign cache_bus_if.rsp_data.tag  = cache_rsp_tag_r;
 
+    VX_dcr_bus_if dcr_bus_if();
+    assign dcr_bus_if.req_valid = dcr_req_valid_r;
+    assign dcr_bus_if.req_data  = dcr_req_data_r;
+    `UNUSED_VAR (dcr_bus_if.rsp_valid)
+    `UNUSED_VAR (dcr_bus_if.rsp_data)
+
     // ── DUT ────────────────────────────────────────────────────────────────
     VX_rtu_core #(
         .INSTANCE_ID     (INSTANCE_ID),
@@ -123,6 +137,8 @@ module VX_rtu_core_top import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     ) rtu_core (
         .clk          (clk),
         .reset        (reset),
+        .core_base    ('0),
+        .dcr_bus_if   (dcr_bus_if),
     `ifdef PERF_ENABLE
         `UNUSED_PIN   (perf_rtu),
     `endif

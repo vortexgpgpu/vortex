@@ -98,8 +98,8 @@ module VX_dcr_flush import VX_gpu_pkg::*; #(
     // the LSU has any in-flight stores to push downstream. The flush waits
     // until upstream is quiescent — the host issues cache_flush only after
     // `busy` drops to 0, so once the LSU adapter buffers drain, the core
-    // input goes idle and the flush wins. STICKY=1 hardens against any
-    // 1-cycle gap in core valid during the drain phase.
+    // input goes idle and the flush wins. STICKY=1 keeps a winner's grant only
+    // while it keeps requesting.
     VX_mem_bus_connect dcache_arb_in_0_connect (
         .bus_in_if  (core_bus_if),
         .bus_out_if (dcache_arb_in_if[0])

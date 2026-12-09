@@ -35,7 +35,18 @@ $(DUTS):
 	@if [ ! -d $(PREFIX)_$* ]; then \
 	  echo "ERROR: $(PREFIX)_$* not found. Run 'make $*' first."; exit 1; \
 	fi
-	$(MAKE) -C $(PREFIX)_$* DUT=$* power SAIF_FILE=$(SAIF_FILE) SAIF_INST=$(SAIF_INST)
+	$(MAKE) -C $(PREFIX)_$* DUT=$* power $(if $(SAIF_FILE),SAIF_FILE=$(abspath $(SAIF_FILE))) SAIF_INST=$(SAIF_INST)
+
+# Gate-level SAIF of an existing build's post-route netlist with your own
+# testbench (common.mk, hw/syn/gate_saif.mk). Usage:
+#   make <target>-gate-saif TB_FILELIST=<tb.f> [TB_TOP=tb] [GATE_DUT_INSTANCE=dut] [SIM_ARGS=...]
+%-gate-saif:
+	@if [ ! -d $(PREFIX)_$* ]; then \
+	  echo "ERROR: $(PREFIX)_$* not found. Run 'make $*' first."; exit 1; \
+	fi
+	$(MAKE) -C $(PREFIX)_$* DUT=$* gate-saif $(if $(TB_FILELIST),TB_FILELIST=$(abspath $(TB_FILELIST))) \
+	  $(if $(TB_TOP),TB_TOP=$(TB_TOP)) $(if $(GATE_DUT_INSTANCE),GATE_DUT_INSTANCE=$(GATE_DUT_INSTANCE)) \
+	  $(if $(SIM_ARGS),SIM_ARGS="$(SIM_ARGS)") $(if $(GATE_SIM_FLAGS),GATE_SIM_FLAGS="$(GATE_SIM_FLAGS)")
 
 .PHONY: list
 list:

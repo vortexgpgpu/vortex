@@ -54,8 +54,11 @@ output_file=out.mlir
 
 usage() { echo "$0 usage:" && grep " .)\ #" $0; exit 0; }
 [ $# -eq 0 ] && usage
-while getopts "t:l:o:I:D:b:x:m:r:h" arg; do
+while getopts "t:l:o:I:D:b:x:f:m:r:h" arg; do
     case $arg in
+    f) # output format: mlir, the only one (kept for older callers)
+        [ "${OPTARG}" = mlir ] || { echo "$0: -f ${OPTARG}: only mlir is written" >&2; exit 1; }
+        ;;
     t) # top module
         top=${OPTARG}
         ;;

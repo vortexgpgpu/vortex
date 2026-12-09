@@ -40,6 +40,7 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     input  wire [CTA_TID_WIDTH-1:0]     in_warp_step_x,
     input  wire [CTA_TID_WIDTH-1:0]     in_warp_step_y,
     input  wire [CTA_TID_WIDTH-1:0]     in_warp_step_z,
+    input  wire [7:0]                   in_ctx_id,
 
 `ifdef KMU_LANE_PAYLOAD_ENABLE
     // a header with a lane payload, and the payload beat that follows it
@@ -52,17 +53,20 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     input  wire                         warp_done,
     input  wire [NW_WIDTH-1:0]          warp_done_wid,
 
-    // Outputs, one per launch lane
+    // Outputs: the warps launched, one per launch lane
     output wire [NUM_LANES-1:0]         cta_fire,
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] cta_wid,
+    output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0] cta_tmask,
+    output wire [NUM_LANES-1:0]         cta_init,
 
     // The warp lane records as they are written, per launch lane: the warp's
-    // CTA rank and each lane's launch word (thread index x in the low bits, or
-    // a lane payload word)
+    // CTA rank and each lane's launch word (its thread indices {z, y, x}, or a
+    // lane payload word)
     output wire [NUM_LANES-1:0]         rec_write,
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] rec_wid,
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] rec_rank,
-    output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0][LANE_LAUNCH_BITS-1:0] rec_lane
+    output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0][LANE_LAUNCH_BITS-1:0] rec_lane,
+    output wire                         busy
 );
 
     VX_kmu_bus_if kmu_bus();
@@ -85,7 +89,7 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
         kmu_req.PC                = in_PC;
         kmu_req.entry             = in_PC;
         kmu_req.param             = in_param;
-        kmu_req.ctx_id            = '0;
+        kmu_req.ctx_id            = in_ctx_id;
         kmu_req.aligned_lmem_size = aligned_lmem_size_w;
         kmu_req.lmem_slots        = lmem_slots_fit(aligned_lmem_size_w);
         kmu_req.args.grid_dim[0]  = in_grid_dim_x;
@@ -122,14 +126,16 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     `UNUSED_VAR (in_cta_id)
 
     wire [PC_BITS-1:0]      cta_PC;
-    wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0] cta_tmask;
     wire [`VX_CFG_MEM_ADDR_WIDTH-1:0] cta_param;
-    wire [NUM_LANES-1:0]    cta_init;
-    wire                    busy;
 
-    // The bench checks warp dispatch (cta_fire/cta_wid) and the lane records.
-    cta_bcast_t             cta_bcast;
-    cta_lane_bcast_t [NUM_LANES-1:0] cta_lane_bcast;
+    // The per-CTA context broadcast is unexercised by this bench; each lane's
+    // warp record is checked.
+    cta_bcast_t                       cta_bcast;
+    cta_lane_bcast_t [NUM_LANES-1:0]  cta_lane_bcast;
+
+    `UNUSED_VAR (cta_PC)
+    `UNUSED_VAR (cta_param)
+    `UNUSED_VAR (cta_bcast)
 
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_rec
         assign rec_write[l] = cta_lane_bcast[l].warp_write;
@@ -138,13 +144,6 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
         assign rec_lane[l]  = cta_lane_bcast[l].warp_wdata.lane_launch;
         `UNUSED_VAR ({cta_lane_bcast[l].id_write, cta_lane_bcast[l].id_wid, cta_lane_bcast[l].id_cta})
     end
-
-    `UNUSED_VAR (cta_PC)
-    `UNUSED_VAR (cta_tmask)
-    `UNUSED_VAR (cta_param)
-    `UNUSED_VAR (cta_init)
-    `UNUSED_VAR (busy)
-    `UNUSED_VAR (cta_bcast)
 
     VX_cta_dispatch #(
         .NUM_LANES (NUM_LANES)

@@ -105,7 +105,13 @@ module VX_rtu_xform import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 .result (acc2[i][k]), `UNUSED_PIN (fflags)
             );
         end
+    `ifdef VX_DBG_RTU_PE_FAULT
+        // Known-bad control (see VX_rtu_tri_pe): the object-space origin is one
+        // ulp off.
+        assign obj_ro[i] = acc2[i][0] ^ 32'd1;
+    `else
         assign obj_ro[i] = acc2[i][0];
+    `endif
         assign obj_rd[i] = acc2[i][1];
     end
 

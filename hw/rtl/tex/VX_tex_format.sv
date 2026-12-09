@@ -71,6 +71,17 @@ module VX_tex_format import VX_tex_pkg::*; (
         endcase
     end
 
+`ifdef VX_CFG_EXT_TEX_FMT_ENABLE
+    // TEX format extension: the narrow uncompressed formats.
+    wire [31:0] texel_narrow;
+    VX_tex_fmt_narrow tex_fmt_narrow (
+        .format    (format),
+        .texel_in  (texel_in),
+        .texel_out (texel_narrow)
+    );
+    assign texel_out = tex_fmt_narrow_raw(format) ? texel_narrow : texel_out_r;
+`else
     assign texel_out = texel_out_r;
+`endif
 
 endmodule

@@ -110,6 +110,16 @@ tests:
     cores: 2
     l2cache: true
   args: -d3
+# A copy whose completion event drains before any warp arrives at its barrier:
+# the event alone must not complete a generation (async_barrier's barrier-3).
+- id: async_barrier-dxa
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: async_barrier
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/core/VX_bar_unit.sv, sim/simx/barrier_unit.cpp]
 - id: dxa_copy_mcast-1
   via: blackbox
   drivers:
@@ -1184,7 +1194,6 @@ tests:
   configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   shape:
     threads: [16]
-  parity_known_issue: "SimX 5.2% fast at NT=16 (76803 vs 81041 cycles), over the 5% tolerance"
 
 # The DXA-staged WGMMA accumulator stored with vx_stm
 # (VX_CFG_EXT_LDST_MATRIX_ENABLE).

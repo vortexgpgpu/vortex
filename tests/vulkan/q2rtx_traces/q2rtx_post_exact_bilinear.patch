@@ -1,0 +1,114 @@
+Evidence patch (q2rtx lane), NOT in the recorded traces: the bilinear filtering of the post-processing passes done in
+the shader (texelFetch, fp32, with each image's sampler wrap mode), so lavapipe and Vortex filter identically.
+  bloom_blur.comp       (sh47) BLOOM_VBLUR / BLOOM_HBLUR, CLAMP_TO_EDGE
+  bloom_composite.comp  (sh48) BLOOM_VBLUR (CLAMP_TO_EDGE) and TAA_OUTPUT (REPEAT); also removes the order dependence of
+                               its in-place read of TAA_OUTPUT at texel centres (exact weight 0 for the neighbours)
+  final_blit.frag       (sh36) the TAA output at 1:1 (REPEAT; the Lanczos path is left as is)
+Build each with build_shader.sh and replay both drivers with --replace-shaders <dir>; see README.md.
+--- a/src/refresh/vkpt/shader/bloom_blur.comp
++++ b/src/refresh/vkpt/shader/bloom_blur.comp
+@@ -37,6 +37,22 @@
+ #define GLOBAL_TEXTURES_DESC_SET_IDX 1
+ #include "global_textures.h"
+ 
++/* q2rtx lane: exact fp32 bilinear, level 0 -- textureLod(tex, uv, 0) filtered in the shader with texelFetch, so both
++   drivers filter identically (Class-F evidence). REPEAT or CLAMP_TO_EDGE, as the image's sampler. */
++ivec2 lane_pwrap(ivec2 i, ivec2 sz, bool rep) { return rep ? ((i % sz) + sz) % sz : clamp(i, ivec2(0), sz - 1); }
++vec4 lane_pbilin(sampler2D tex, vec2 uv, bool rep)
++{
++    ivec2 sz = textureSize(tex, 0);
++    vec2 p = uv * vec2(sz) - 0.5;
++    vec2 fl = floor(p);
++    vec2 f = p - fl;
++    ivec2 i0 = ivec2(fl);
++    ivec2 a = lane_pwrap(i0, sz, rep), b = lane_pwrap(i0 + 1, sz, rep);
++    vec4 c00 = texelFetch(tex, ivec2(a.x, a.y), 0), c10 = texelFetch(tex, ivec2(b.x, a.y), 0);
++    vec4 c01 = texelFetch(tex, ivec2(a.x, b.y), 0), c11 = texelFetch(tex, ivec2(b.x, b.y), 0);
++    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
++}
++
+ vec2 img_to_uv(vec2 ipos)
+ {
+     vec2 uv = ipos / vec2(global_ubo.taa_image_width / 4, global_ubo.taa_image_height / 4);
+@@ -55,9 +71,9 @@
+ vec4 fetch_input(vec2 uv)
+ {
+     if (push.pass == 0)
+-        return textureLod(TEX_BLOOM_VBLUR, uv, 0);
++        return lane_pbilin(TEX_BLOOM_VBLUR, uv, false);
+     else
+-        return textureLod(TEX_BLOOM_HBLUR, uv, 0);
++        return lane_pbilin(TEX_BLOOM_HBLUR, uv, false);
+ }
+ 
+ void write_output(ivec2 ipos, vec4 o)
+--- a/src/refresh/vkpt/shader/bloom_composite.comp
++++ b/src/refresh/vkpt/shader/bloom_composite.comp
+@@ -35,6 +35,22 @@
+     return uv;
+ }
+ 
++/* q2rtx lane: exact fp32 bilinear, level 0 -- textureLod(tex, uv, 0) filtered in the shader with texelFetch, so both
++   drivers filter identically (Class-F evidence). REPEAT or CLAMP_TO_EDGE, as the image's sampler. */
++ivec2 lane_pwrap(ivec2 i, ivec2 sz, bool rep) { return rep ? ((i % sz) + sz) % sz : clamp(i, ivec2(0), sz - 1); }
++vec4 lane_pbilin(sampler2D tex, vec2 uv, bool rep)
++{
++    ivec2 sz = textureSize(tex, 0);
++    vec2 p = uv * vec2(sz) - 0.5;
++    vec2 fl = floor(p);
++    vec2 f = p - fl;
++    ivec2 i0 = ivec2(fl);
++    ivec2 a = lane_pwrap(i0, sz, rep), b = lane_pwrap(i0 + 1, sz, rep);
++    vec4 c00 = texelFetch(tex, ivec2(a.x, a.y), 0), c10 = texelFetch(tex, ivec2(b.x, a.y), 0);
++    vec4 c01 = texelFetch(tex, ivec2(a.x, b.y), 0), c11 = texelFetch(tex, ivec2(b.x, b.y), 0);
++    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
++}
++
+ // blend BLOOM_VBLUR (src, quarter res) + BLOOM_INPUT (dst, full res) -> TAA_OUTPUT
+ void main()
+ {
+@@ -44,8 +60,8 @@
+     
+     vec2 uv = img_to_uv(ipos);
+ 
+-    vec4 src = textureLod(TEX_BLOOM_VBLUR, uv, 0);
+-    vec4 dst = textureLod(TEX_TAA_OUTPUT, uv, 0);
++    vec4 src = lane_pbilin(TEX_BLOOM_VBLUR, uv, false);
++    vec4 dst = lane_pbilin(TEX_TAA_OUTPUT, uv, true);
+ 
+     if (any(isnan(dst)) || any(isinf(dst))) {
+         return;
+--- a/src/refresh/vkpt/shader/final_blit.frag
++++ b/src/refresh/vkpt/shader/final_blit.frag
+@@ -53,6 +53,22 @@
+     return result;
+ }
+ 
++/* q2rtx lane: exact fp32 bilinear, level 0 -- textureLod(tex, uv, 0) filtered in the shader with texelFetch, so both
++   drivers filter identically (Class-F evidence). REPEAT or CLAMP_TO_EDGE, as the image's sampler. */
++ivec2 lane_pwrap(ivec2 i, ivec2 sz, bool rep) { return rep ? ((i % sz) + sz) % sz : clamp(i, ivec2(0), sz - 1); }
++vec4 lane_pbilin(sampler2D tex, vec2 uv, bool rep)
++{
++    ivec2 sz = textureSize(tex, 0);
++    vec2 p = uv * vec2(sz) - 0.5;
++    vec2 fl = floor(p);
++    vec2 f = p - fl;
++    ivec2 i0 = ivec2(fl);
++    ivec2 a = lane_pwrap(i0, sz, rep), b = lane_pwrap(i0 + 1, sz, rep);
++    vec4 c00 = texelFetch(tex, ivec2(a.x, a.y), 0), c10 = texelFetch(tex, ivec2(b.x, a.y), 0);
++    vec4 c01 = texelFetch(tex, ivec2(a.x, b.y), 0), c11 = texelFetch(tex, ivec2(b.x, b.y), 0);
++    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
++}
++
+ vec3 filter_lanczos(sampler2D img, vec2 uv)
+ {
+ 	ivec2 size = textureSize(img, 0);
+@@ -128,7 +144,7 @@
+     if(spec_final_blit_filter_lanczos != 0)
+         color = filter_lanczos(final_blit_input_image, uv);
+     else
+-        color = textureLod(final_blit_input_image, uv, 0).rgb;
++        color = lane_pbilin(final_blit_input_image, uv, true).rgb;
+ 
+     vec4 lines_color = textureLod(debug_lines_input_image, tex_coord, 0);
+     color.rgb = color.rgb * (1 - lines_color.a) + lines_color.rgb * global_ubo.ui_color_scale;

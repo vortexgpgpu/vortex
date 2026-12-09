@@ -54,13 +54,19 @@ uint64_t gpu_dev_caps() {
 }
 uint32_t gpu_dev_caps_ext() {
     static_assert(VX_CFG_SOCKET_SIZE < 256, "GPU_DEV_CAPS_EXT socket size overflows");
-    return uint32_t(VX_CFG_SOCKET_SIZE);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    const unsigned rtu_trace_depth = VX_CFG_RTU_TRACE_DEPTH;
+#else
+    const unsigned rtu_trace_depth = 0;
+#endif
+    static_assert(VX_CFG_RTU_TRACE_DEPTH < 16, "GPU_DEV_CAPS_EXT holds the trace depth in 4 bits");
+    return uint32_t(VX_CFG_SOCKET_SIZE) | (uint32_t(rtu_trace_depth) << 8);
 }
 uint64_t gpu_isa_caps() {
     // VX_CFG_EXT_CPA_ENABLE is a [[no_mirror]] knob (VX_config.toml), so its
-    // MISA_EXT bit (16) is set here rather than in VX_CFG_MISA_EXT.
+    // MISA_EXT bit (23) is set here rather than in VX_CFG_MISA_EXT.
 #ifdef VX_CFG_EXT_CPA_ENABLE
-    constexpr uint64_t misa_ext = uint64_t(VX_CFG_MISA_EXT) | (1ull << 16);
+    constexpr uint64_t misa_ext = uint64_t(VX_CFG_MISA_EXT) | (1ull << 23);
 #else
     constexpr uint64_t misa_ext = uint64_t(VX_CFG_MISA_EXT);
 #endif

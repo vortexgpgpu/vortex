@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 640" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1300" height="640" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Kernel entry — one kernel from source to its CTAs</text>
+
+  <!-- build -->
+  <rect x="24" y="56" width="400" height="560" class="grp"/>
+  <text x="36" y="78" class="tt">build time</text>
+
+  <rect x="40" y="92" width="368" height="120" rx="6" class="sw"/>
+  <text x="52" y="118" class="num">①</text><text x="78" y="117" class="tb">compile and link</text>
+  <text x="52" y="142" class="ts">__kernel f → function f + alias __vx_kentry_f</text>
+  <text x="52" y="160" class="ts">lld -pie at STARTUP_ADDR, -T link32/64.ld</text>
+  <text x="52" y="178" class="ts">address words → R_RISCV_RELATIVE</text>
+  <text x="52" y="196" class="ts">vx_start.S: __vx_cta_entry = _start at the base</text>
+
+  <rect x="40" y="262" width="368" height="190" rx="6" class="sw"/>
+  <text x="52" y="288" class="num">②</text><text x="78" y="287" class="tb">pack — vxbin.py</text>
+  <rect x="52" y="300" width="344" height="24" class="mem"/>
+  <text x="60" y="317" class="ts">'VXBIN\0' · version · min_vma · max_vma</text>
+  <rect x="52" y="324" width="344" height="24" class="mem"/>
+  <text x="60" y="341" class="ts">image bytes (bss implied up to max_vma)</text>
+  <rect x="52" y="348" width="344" height="24" class="mem"/>
+  <text x="60" y="365" class="ts">VXLAYOUT: relocs · tls size · align · flags</text>
+  <rect x="52" y="372" width="344" height="24" class="mem"/>
+  <text x="60" y="389" class="ts">VXSYMTAB: names · {name, pc} · count</text>
+  <text x="52" y="420" class="ts">kernel_main is listed as "main"</text>
+  <text x="52" y="438" class="ts">an absolute address inside the image is an error</text>
+
+  <line x1="224" y1="212" x2="224" y2="258" class="flow"/>
+  <text x="232" y="240" class="lbl">ELF</text>
+
+  <!-- load -->
+  <rect x="450" y="56" width="380" height="560" class="grp"/>
+  <text x="462" y="78" class="tt">runtime (host)</text>
+
+  <rect x="466" y="92" width="348" height="160" rx="6" class="sw"/>
+  <text x="478" y="118" class="num">③</text><text x="504" y="117" class="tb">place and rebase</text>
+  <text x="478" y="142" class="ts">relocatable: at the link address if free,</text>
+  <text x="478" y="158" class="ts">else anywhere, aligned to align</text>
+  <text x="478" y="176" class="ts">fixed: at the link address only</text>
+  <text x="478" y="194" class="ts">each reloc word += base − link base</text>
+  <text x="478" y="212" class="ts">TLS: cores × warps × threads × tls size</text>
+  <text x="478" y="230" class="ts">after the image; upload, zero bss</text>
+
+  <rect x="466" y="292" width="348" height="110" rx="6" class="sw"/>
+  <text x="478" y="318" class="num">④</text><text x="504" y="317" class="tb">resolve the kernel</text>
+  <text x="478" y="342" class="ts">vx_module_get_kernel(name) → pc + delta</text>
+  <text x="478" y="360" class="ts">"main" added at the base when the table</text>
+  <text x="478" y="376" class="ts">is empty or holds one other name</text>
+
+  <rect x="466" y="442" width="348" height="150" rx="6" class="sw"/>
+  <text x="478" y="468" class="num">⑤</text><text x="504" y="467" class="tb">launch</text>
+  <text x="478" y="492" class="ts">STARTUP_ADDR0/1 (0x010/0x011) = base</text>
+  <text x="478" y="510" class="ts">KERNEL_ENTRY0/1 (0x012/0x013) = kernel pc</text>
+  <text x="478" y="528" class="ts">STARTUP_ARG0/1 (0x014/0x015) = args slot</text>
+  <text x="478" y="546" class="ts">plus grid, block and LMEM DCRs</text>
+  <text x="478" y="572" class="tt">through the command processor</text>
+
+  <line x1="408" y1="357" x2="440" y2="357" class="flow"/>
+  <line x1="440" y1="357" x2="440" y2="172" style="stroke:#444;stroke-width:1.8;fill:none"/>
+  <line x1="440" y1="172" x2="462" y2="172" class="flow"/>
+  <text x="434" y="300" class="lbl" transform="rotate(-90 434 300)">.vxbin</text>
+  <line x1="640" y1="252" x2="640" y2="288" class="flow"/>
+  <text x="648" y="275" class="lbl">symbols</text>
+  <line x1="640" y1="402" x2="640" y2="438" class="flow"/>
+  <text x="648" y="425" class="lbl">vx_kernel_h</text>
+
+  <!-- device -->
+  <rect x="860" y="56" width="416" height="560" class="grp"/>
+  <text x="872" y="78" class="tt">device: one warp</text>
+
+  <rect x="876" y="92" width="384" height="200" rx="6" class="core"/>
+  <text x="888" y="118" class="num">⑥</text><text x="914" y="117" class="tb">prologue — first CTA of the warp</text>
+  <text x="888" y="142" class="ts">satp (with virtual memory)</text>
+  <text x="888" y="160" class="ts">gp; sp = stack base − mhartid × stack size</text>
+  <text x="888" y="178" class="ts">tp = _end + mhartid × tls size; __init_tls</text>
+  <text x="888" y="196" class="ts">__libc_init_array</text>
+  <text x="888" y="214" class="tt">each skipped when the image has nothing for it</text>
+  <text x="888" y="250" class="ts">starts at STARTUP_ADDR, the KMU sets</text>
+  <text x="888" y="268" class="ts">the CTA CSRs (cta_dispatch_architecture.md)</text>
+
+  <rect x="876" y="332" width="384" height="200" rx="6" class="core"/>
+  <text x="888" y="358" class="num">⑦</text><text x="914" y="357" class="tb">dispatch window — every CTA</text>
+  <text x="888" y="384" class="ts" font-family="monospace">csrr s11, CTA_ENTRY</text>
+  <text x="888" y="402" class="ts" font-family="monospace">csrr a0, MSCRATCH</text>
+  <text x="888" y="420" class="ts" font-family="monospace">jalr ra, s11      # 4 bytes (norvc)</text>
+  <text x="888" y="438" class="ts" font-family="monospace">wsync</text>
+  <text x="888" y="456" class="ts" font-family="monospace">tmc x0</text>
+  <text x="888" y="484" class="ts">5 instructions, 20 bytes; a0 = kernel arguments</text>
+  <text x="888" y="502" class="ts">s11 is callee-saved</text>
+
+  <line x1="814" y1="517" x2="846" y2="517" class="flow"/>
+  <line x1="846" y1="517" x2="846" y2="192" style="stroke:#444;stroke-width:1.8;fill:none"/>
+  <line x1="846" y1="192" x2="872" y2="192" class="flow"/>
+  <text x="818" y="540" class="lbl">DCRs</text>
+  <line x1="1068" y1="292" x2="1068" y2="328" class="flow"/>
+  <text x="1076" y="315" class="lbl">falls through</text>
+
+  <path d="M 1260 500 C 1290 500, 1290 360, 1264 360" class="flowb"/>
+  <text x="1070" y="586" class="lbl">next CTA on this warp: PC − 20,</text>
+  <text x="1070" y="602" class="lbl">prologue skipped (loop arrow)</text>
+</svg>

@@ -81,7 +81,7 @@ lets any one become a filter or a matrix dimension.
 | `xlen` | 32, 64 | which build tree |
 | `configs` | `-DVX_CFG_…` | what must be rebuilt |
 | `shape` | cores, warps, threads, L2, L3; `args` | the hardware shape and the workload |
-| `tier` | `smoke`, `full`, `nightly`; `fpga`, `asic` | when it runs |
+| `tier` | `smoke`, `full`, `nightly`; opt-in `fpga`, `asic`, `timing_gpu`, `apps`, `long` | when it runs |
 | `needs` | `mpi`, `sst`, `gem5`, … | what the environment must provide |
 | `touches` | source paths | which changes it covers |
 
@@ -253,6 +253,10 @@ compares the runtime's final `PERF: instrs=…, cycles=…` line.
 Every case prints a `PARITY:` line with both counts and the gap, so a green
 run still leaves a trend in the log.
 
+Parity cases run at xlen 32, whatever their category file's default. A case
+whose feature exists only on the 64-bit machine, such as the FP64 datapath
+(FLEN 64), names its own `xlen` on its entry and runs in that width's cell.
+
 The pipeline cases live in `ci/testcases/core.yaml`. Each extension carries
 its own parity case with only that extension enabled, so a regression is
 attributable. Workloads are sized so that steady state dominates — a tiny
@@ -350,6 +354,18 @@ config). The cell installs foldsim and pyslang (`needs: foldsim`). Only its
 `gpu` case stays opt-in, in tier `timing_gpu`. Both cases set `stream`, so
 their output, the verdict table among it, is in the job log rather than in
 pytest's capture, which shows a passing case's output nowhere.
+
+The opt-in tier `long` holds pytest cases that no hosted job can hold: each
+outlives the tests job's 180 minutes, and most outlive a hosted runner's 6 h.
+They are the Vulkan scenarios on a device without the fixed-function units
+(`ci/testcases/vulkan_long.yaml`: tess and mesh on NO_RASTER and on
+NO_TEX/RASTER/OM, 2.6-10.2 h each on SimX), where the software rasterizer walks
+every primitive over each tile. They form their own category, so the `vulkan`
+cell's `-m vulkan` never collects them, and `.github/workflows/long_tier.yml`
+runs them one job per case on the self-hosted runner, bounded by each case's
+`timeout:` (1.5x its measured wall). Its weekly schedule runs only once the
+repository variable `LONG_TIER_RUNNER` is `true`, i.e. once a runner with the
+FPGA gate's labels is registered; a dispatch always runs.
 
 #### One implementation, two adapters
 
@@ -584,7 +600,7 @@ number into a location. They are never gated.
 | job | does |
 |---|---|
 | `plan` | applies the event policy and the escalations, runs `testcase.py matrix` and `lint`, emits the cells; on a push to master that touches a synthesis input, arms the ASIC gate (§4.5) |
-| `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, and the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
+| `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending, and `check_geom_setup_gen.sh`, which regenerates the checked-in geometry setup engine and fails on a difference) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |

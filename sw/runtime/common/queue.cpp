@@ -1258,10 +1258,14 @@ vx_result_t Queue::enqueue_write_rect(Buffer* dst, const void* host_src,
         {
             *s = now_ns();
             std::lock_guard<std::mutex> g(enqueue_mu_);
+            std::vector<Device::DevRow> rows;
             rc = rect_for_each(rr, [&](uint64_t bo, uint64_t ho, uint64_t len) {
-                return device_->dev_write(dst->dev_address() + bo,
-                                          (const uint8_t*)host_src + ho, len);
+              rows.push_back({dst->dev_address() + bo, ho, len});
+              return VX_SUCCESS;
             });
+            if (rc == VX_SUCCESS) {
+              rc = device_->dev_write_rows(rows.data(), rows.size(), host_src);
+            }
             *e = now_ns();
         }
         dst->release();
@@ -1298,10 +1302,14 @@ vx_result_t Queue::enqueue_copy_rect(Buffer* dst, Buffer* src,
         {
             *s = now_ns();
             std::lock_guard<std::mutex> g(enqueue_mu_);
+            std::vector<Device::DevRow> rows;
             rc = rect_for_each(rr, [&](uint64_t do_, uint64_t so, uint64_t len) {
-                return device_->dev_copy(dst->dev_address() + do_,
-                                         src->dev_address() + so, len);
+              rows.push_back({dst->dev_address() + do_, src->dev_address() + so, len});
+              return VX_SUCCESS;
             });
+            if (rc == VX_SUCCESS) {
+              rc = device_->dev_copy_rows(rows.data(), rows.size());
+            }
             *e = now_ns();
         }
         src->release();

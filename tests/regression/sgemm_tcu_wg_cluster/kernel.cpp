@@ -29,8 +29,9 @@ constexpr uint32_t BK = KSUB * ctx::tileK; // K per stage
 constexpr uint32_t kWaitN = 1;
 
 // Barrier numbers: full[s] = stage s landed, empty[s] = every consumer warp is
-// done reading it, order[c] = consumer c may start its next tile's k loop. No
-// warp arrives on full[s]: its phase completes when the stage's expected
+// done reading it, order[c] = consumer c may start its next tile's k loop.
+// Only the producer arrives on full[s], right after it registers the stage's
+// transfers (PTX mbarrier.arrive.expect_tx), so its phase completes when the
 // transfers complete. The consumers arrive on empty[s] without blocking and
 // only the producer waits on it. The order barriers are CUTLASS's
 // OrderedSequenceBarrier: a consumer starts its next tile once the other has
@@ -115,8 +116,10 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     // before any peer can send to this CTA.
     for (uint32_t s = 0; s < STAGES && s < total; ++s) {
       vx_barrier_expect_tx(full_id(s), kFullTx);
+      vx_barrier_arrive(full_id(s), 1); // the producer's arrival (arrive.expect_tx)
       if (CM > 1 && s + STAGES < total) {
         vx_barrier_expect_tx(rempty_id(s), CM - 1);
+        vx_barrier_arrive(rempty_id(s), 1); // the producer's arrival (arrive.expect_tx)
       }
     }
   }
@@ -144,11 +147,13 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           if (g >= STAGES) {
             vx_barrier_wait(empty0 + x, p ^ 1);
             vx_barrier_expect_tx(full0 + x, kFullTx);
+            vx_barrier_arrive(full0 + x, 1); // the producer's arrival (arrive.expect_tx)
             if (CM > 1) {
               vortex::cluster::arrive_remote(kDescN, rempty0 + x, scratch, peers, rank);
               vx_barrier_wait(rempty0 + x, p ^ 1);
               if (g + STAGES < total) {
                 vx_barrier_expect_tx(rempty0 + x, CM - 1);
+                vx_barrier_arrive(rempty0 + x, 1); // the producer's arrival (arrive.expect_tx)
               }
             }
           }

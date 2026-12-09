@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 730" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:20px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1240" height="730" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">SimObject framework — one packet through one cycle (sim/common/simobject.h)</text>
+  <rect x="40" y="52" width="500" height="70" rx="6" class="sw"/>
+  <text x="52" y="76" class="tb">SimX models and driver</text>
+  <text x="52" y="96" class="ts">units built with U::Create(), ports joined with bind();</text>
+  <text x="52" y="112" class="ts">Processor::run() calls run_until(stop[, voters, busy])</text>
+  <rect x="620" y="52" width="580" height="70" rx="6" class="box"/>
+  <text x="632" y="76" class="tb">SimPlatform (singleton)</text>
+  <text x="632" y="96" class="ts">owns units, output list (topology), domains, mailbox lanes,</text>
+  <text x="632" y="112" class="ts">worker threads; tick(), run_until(), reset(), idle()</text>
+  <path d="M540,87 L616,87" class="flow"/>
+  <text x="548" y="80" class="lbl">build, run</text>
+  <rect x="24" y="140" width="770" height="440" class="grp"/>
+  <text x="36" y="160" class="tt">execution domain d (a socket; 0 = uncore), ticked by worker thread t</text>
+  <rect x="44" y="172" width="230" height="84" rx="6" class="box"/>
+  <text x="56" y="196" class="tb"><tspan class="num">①</tspan> timed wake-ups</text>
+  <text x="56" y="216" class="ts">wake slots: masks for the</text>
+  <text x="56" y="232" class="ts">next 64 cycles; a heap beyond</text>
+  <rect x="814" y="140" width="402" height="440" class="grp"/>
+  <text x="826" y="160" class="tt">execution domain e, ticked by thread u</text>
+  <rect x="834" y="172" width="362" height="110" rx="6" class="mem"/>
+  <text x="846" y="196" class="tb"><tspan class="num">②</tspan> mailbox lanes</text>
+  <text x="846" y="216" class="ts">one lane per (target, source domain);</text>
+  <text x="846" y="232" class="ts">3 epoch buffers; drained at cycle start</text>
+  <text x="846" y="248" class="ts">by due cycle, source, host last</text>
+  <path d="M760,256 L760,292 L900,292 L900,286" class="flowb"/>
+  <text x="826" y="308" class="lbl">cross-domain send</text>
+  <rect x="834" y="330" width="362" height="100" rx="6" class="unit"/>
+  <text x="846" y="354" class="tb">units of domain e</text>
+  <text x="846" y="374" class="ts">the packet is re-issued into e's port</text>
+  <text x="846" y="390" class="ts">with one cycle less latency;</text>
+  <text x="846" y="406" class="ts">event-link handlers run here</text>
+  <path d="M1015,282 L1015,326" class="flow"/>
+  <text x="1022" y="306" class="lbl">calls due this cycle</text>
+  <rect x="834" y="470" width="362" height="90" rx="6" class="box"/>
+  <text x="846" y="494" class="tb">ready set and scan of e</text>
+  <text x="846" y="514" class="ts">the same steps on e's own</text>
+  <text x="846" y="530" class="ts">structures, never on d's</text>
+  <rect x="310" y="172" width="280" height="84" rx="6" class="box"/>
+  <text x="322" y="196" class="tb"><tspan class="num">③</tspan> ready set and scan</text>
+  <text x="322" y="216" class="ts">one bit per task, creation order;</text>
+  <text x="322" y="232" class="ts">word re-read after each task</text>
+  <path d="M274,214 L306,214" class="flow"/>
+  <rect x="620" y="172" width="160" height="84" rx="6" class="unit"/>
+  <text x="632" y="196" class="tb">RegSlice</text>
+  <text x="632" y="216" class="ts">credit-gated, latency ≥ 1;</text>
+  <text x="632" y="232" class="ts">sender's domain</text>
+  <rect x="44" y="300" width="210" height="110" rx="6" class="unit"/>
+  <text x="56" y="324" class="tb">producer unit</text>
+  <text x="56" y="344" class="ts">on_tick() or a handler;</text>
+  <text x="56" y="360" class="ts">SimPortOut follows wires</text>
+  <text x="56" y="376" class="ts">once; full() → wait for room</text>
+  <path d="M254,380 L356,380" class="flow"/>
+  <text x="262" y="346" class="lbl"><tspan class="numi">④</tspan> send</text>
+  <text x="262" y="362" class="lbl">(pkt, latency)</text>
+  <rect x="360" y="300" width="205" height="110" rx="6" class="mem"/>
+  <text x="372" y="324" class="tb"><tspan class="num">⑤</tspan> port delay ring</text>
+  <text x="372" y="344" class="ts">slots {packet, ready cycle}</text>
+  <text x="372" y="360" class="ts">in ready order; capacity</text>
+  <text x="372" y="376" class="ts">counts in flight + visible</text>
+  <rect x="612" y="300" width="170" height="110" rx="6" class="unit"/>
+  <text x="624" y="324" class="tb"><tspan class="num">⑥</tspan> reader unit</text>
+  <text x="624" y="344" class="ts">empty(): head ready > now;</text>
+  <text x="624" y="360" class="ts">pop(): wake waiters,</text>
+  <text x="624" y="376" class="ts">pop_callback (credit)</text>
+  <path d="M565,380 L608,380" class="flow"/>
+  <text x="567" y="372" class="lbl">visible</text>
+  <path d="M462,300 L462,256" class="flowb"/>
+  <text x="470" y="284" class="lbl">wake reader at ready cycle</text>
+  <path d="M380,256 L380,268 L160,268 L160,296" class="flow"/>
+  <text x="170" y="264" class="lbl">run()</text>
+  <path d="M520,256 L520,268 L690,268 L690,296" class="flow"/>
+  <text x="600" y="264" class="lbl">run()</text>
+  <path d="M690,410 L690,430 L160,430 L160,414" class="flowb"/>
+  <text x="300" y="445" class="lbl">slot freed: wake the producer that found it full</text>
+  <rect x="330" y="470" width="450" height="90" rx="6" class="box"/>
+  <text x="342" y="494" class="tb"><tspan class="num">⑦</tspan> sleep test</text>
+  <text x="342" y="514" class="ts">after run(): keep the bit while a plain port has a</text>
+  <text x="342" y="530" class="ts">visible packet or busy() is true; else sleep()</text>
+  <path d="M760,410 L760,466" class="flow"/>
+  <rect x="24" y="600" width="1192" height="76" rx="6" class="core"/>
+  <text x="36" y="624" class="tb"><tspan class="num">⑧</tspan> cycle-end barrier</text>
+  <text x="36" y="644" class="ts">every thread arrives; thread 0 adds the quantum to the cycle count and runs the stop check in the release step.</text>
+  <text x="36" y="660" class="ts">run_until with voters: neighbour sync instead — a domain starts cycle c once every domain sharing a port has finished c.</text>
+  <path d="M409,580 L409,596" class="flow"/>
+  <path d="M1015,580 L1015,596" class="flow"/>
+  <text x="24" y="700" class="tt">Functional build (-DSIMX_FUNCTIONAL): latencies above 1 become 1, rings grow instead of filling, domains may run Q cycles between barriers.</text>
+</svg>

@@ -106,9 +106,9 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     // Dual-side sparse lane mask
 `ifdef VX_CFG_TCU_TYPE_TFR
-    wire [TCU_MAX_INPUTS-1:0] vld_mask_r;
+    wire [FEDP_K * TCU_MAX_ELT_RATIO-1:0] vld_mask_r;
 `ifdef VX_CFG_TCU_DSM_ENABLE
-    wire [TCU_MAX_INPUTS-1:0] vld_mask;
+    wire [FEDP_K * TCU_MAX_ELT_RATIO-1:0] vld_mask;
     VX_tcu_dsm #(
         .N (FEDP_K)
     ) dual_sparse_mask (
@@ -121,7 +121,7 @@ module VX_tcu_pe import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .vld_mask (vld_mask)
     );
     VX_pipe_register #(
-        .DATAW (TCU_MAX_INPUTS)
+        .DATAW (FEDP_K * TCU_MAX_ELT_RATIO)
     ) pipe_vld_mask (
         .clk      (clk),
         .reset    (reset),

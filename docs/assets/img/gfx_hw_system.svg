@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 580" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+  </style>
+
+  <rect x="0" y="0" width="1300" height="580" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Graphics hardware in the GPU — where each unit sits</text>
+
+  <!-- device level -->
+  <rect x="20" y="70" width="196" height="74" rx="6" class="sw"/>
+  <text x="32" y="94" class="tb">Command processor</text>
+  <text x="32" y="114" class="ts">runtime commands →</text>
+  <text x="32" y="132" class="ts">DCR writes, launches</text>
+
+  <rect x="20" y="176" width="196" height="84" rx="6" class="box"/>
+  <text x="32" y="200" class="tb">KMU</text>
+  <text x="32" y="220" class="ts">grids; a draw is a</text>
+  <text x="32" y="238" class="ts">delegated launch: the</text>
+  <text x="32" y="256" class="ts">kick goes to RASTER</text>
+
+  <!-- cluster -->
+  <rect x="270" y="52" width="1010" height="510" class="grp"/>
+  <text x="282" y="74" class="tb">Cluster × NUM_CLUSTERS</text>
+
+  <rect x="290" y="86" width="530" height="210" class="grp"/>
+  <text x="302" y="106" class="tb">VX_graphics</text>
+  <text x="420" y="106" class="tt">(cluster MMU in front of its memory ports under VM)</text>
+
+  <rect x="306" y="118" width="230" height="100" rx="6" class="unit"/>
+  <text x="318" y="142" class="tb">RASTER engines</text>
+  <text x="318" y="162" class="ts">× NUM_RASTER_CORES: GEOM</text>
+  <text x="318" y="180" class="ts">set-up, walk, early-Z, launch</text>
+  <text x="318" y="204" class="tt">rasterizer, geometry docs</text>
+
+  <rect x="306" y="234" width="230" height="46" rx="6" class="mem"/>
+  <text x="318" y="262" class="tb">rcache</text>
+  <text x="380" y="262" class="ts">tile and primitive buffers</text>
+
+  <rect x="600" y="118" width="204" height="100" rx="6" class="unit"/>
+  <text x="612" y="142" class="tb">OM</text>
+  <text x="612" y="162" class="ts">steer + ingress per trunk,</text>
+  <text x="612" y="180" class="ts">OM cores × NUM_OM_CORES</text>
+  <text x="612" y="204" class="tt">output merger doc</text>
+
+  <rect x="600" y="234" width="204" height="46" rx="6" class="mem"/>
+  <text x="612" y="262" class="tb">ocache</text>
+  <text x="676" y="262" class="ts">framebuffer</text>
+
+  <rect x="860" y="118" width="400" height="60" rx="6" class="mem"/>
+  <text x="872" y="142" class="tb">L2</text>
+  <text x="872" y="162" class="ts">per cluster; then L3 (optional) and device memory</text>
+
+  <!-- socket -->
+  <rect x="290" y="330" width="970" height="214" class="grp"/>
+  <text x="302" y="350" class="tb">Socket × NUM_SOCKETS</text>
+
+  <rect x="306" y="362" width="300" height="160" rx="6" class="core"/>
+  <text x="318" y="386" class="tb">SIMT cores × SOCKET_SIZE</text>
+  <text x="318" y="408" class="ts">run the shaders; fragment warps</text>
+  <text x="318" y="426" class="ts">arrive as launches</text>
+  <text x="318" y="448" class="ts">SFU: TEX and RTU front ends</text>
+  <text x="318" y="466" class="ts">LSU: aperture stores to the OM</text>
+  <text x="318" y="490" class="tt">L1 caches; FRAG_* CSRs read the</text>
+  <text x="318" y="506" class="tt">launch registers</text>
+
+  <rect x="680" y="362" width="200" height="66" rx="6" class="unit"/>
+  <text x="692" y="386" class="tb">TEX + tcache</text>
+  <text x="692" y="406" class="ts">texture sampler doc</text>
+
+  <rect x="680" y="446" width="200" height="66" rx="6" class="unit"/>
+  <text x="692" y="470" class="tb">RTU + rtcache</text>
+  <text x="692" y="490" class="ts">ray tracing doc</text>
+
+  <rect x="940" y="400" width="300" height="70" rx="6" class="box"/>
+  <text x="952" y="424" class="tb">Socket memory arbiter</text>
+  <text x="952" y="444" class="ts">socket MMU under VM; one trunk</text>
+  <text x="952" y="462" class="ts">per L1 memory port → L2</text>
+
+  <!-- arrows -->
+  <path d="M 216 100 L 268 100" class="flowb"/>
+  <text x="242" y="92" class="lbl" text-anchor="middle">DCRs</text>
+
+  <path d="M 216 200 L 306 200" class="flow"/>
+  <text x="242" y="192" class="lbl" text-anchor="middle">kick</text>
+
+  <path d="M 118 260 L 118 470 L 306 470" class="flow"/>
+  <text x="126" y="462" class="lbl">grid launches</text>
+
+  <path d="M 420 218 L 420 226 L 298 226 L 298 380 L 306 380" class="flow"/>
+  <text x="304" y="318" class="lbl">fragment launches</text>
+
+  <path d="M 536 205 L 568 205 L 568 257 L 600 257" class="flow"/>
+  <text x="568" y="196" class="lbl" text-anchor="middle">early-Z</text>
+
+  <path d="M 606 395 L 680 395" class="flow" marker-start="url(#arr)"/>
+  <text x="643" y="388" class="lbl" text-anchor="middle">vx_tex</text>
+  <path d="M 606 479 L 680 479" class="flow" marker-start="url(#arr)"/>
+  <text x="643" y="472" class="lbl" text-anchor="middle">vx_rt_*</text>
+
+  <path d="M 880 395 L 940 420" class="flow"/>
+  <path d="M 880 479 L 940 450" class="flow"/>
+  <path d="M 456 522 L 456 534 L 1090 534 L 1090 470" class="flow"/>
+  <text x="900" y="528" class="lbl">L1 misses, aperture stores</text>
+
+  <path d="M 1160 400 L 1160 178" class="flow"/>
+  <text x="1168" y="300" class="lbl">trunks</text>
+  <path d="M 1000 400 L 1000 200 L 804 200" class="flow"/>
+  <text x="1008" y="300" class="lbl">aperture stores,</text>
+  <text x="1008" y="314" class="lbl">peeled by the steer</text>
+
+  <path d="M 804 257 L 836 257 L 836 160 L 860 160" class="flow"/>
+  <path d="M 421 280 L 421 290 L 836 290 L 836 257" class="flow" marker-end="none"/>
+  <text x="844" y="214" class="lbl">rcache, ocache,</text>
+  <text x="844" y="228" class="lbl">GEOM misses</text>
+</svg>

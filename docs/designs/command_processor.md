@@ -479,7 +479,8 @@ falls back to the log2 fields only when they read zero, as on devices built
 before they existed.
 
 **`GPU_DEV_CAPS_EXT`** (`0x00C`) carries the exact counts that no longer fit
-in `GPU_DEV_CAPS`: `[7:0]` socket_size (`VX_CAPS_SOCKET_SIZE`), the rest zero.
+in `GPU_DEV_CAPS`: `[7:0]` socket_size (`VX_CAPS_SOCKET_SIZE`), `[11:8]` the
+RTU trace depth (`VX_CAPS_RTU_TRACE_DEPTH`, 0 without an RTU), the rest zero.
 It reads zero on devices built before it existed, so the decoder falls back to
 the log2 socket_size field `[16:14]`.
 
@@ -630,16 +631,21 @@ a divergence — with one queue the RTL's arbiters are degenerate too.
 
 The Emulation CP's MMIO map matches the RTL regfile **plus**:
 
-- the `CP_DEV_CAPS` feature bits 25-26 (§6),
+- the `CP_DEV_CAPS` feature bits 25 and 27 (§6),
+- a page-by-page translation `cp_translate_page` (Sv32/Sv39, megapage-aware,
+  a null translation reading 0 and dropping writes,
+  [`:157-201`](../../sim/common/cmd_processor.cpp#L157)), so a sparse
+  reservation need not be physically contiguous,
 - byte-exact `CMD_MEM_*` copies, staged through a 64 KiB bounce buffer
   ([`:531-541`](../../sim/common/cmd_processor.cpp#L531)),
 - the extra opcode `CMD_DRAW` (§8.1).
 
 Both CPs are MMU-aware: with a root in `CP_SATP`, each `CMD_MEM_*` walks
-the Sv32/Sv39 table (megapage-aware) for its device operands, once per
-command, since an allocation is one contiguous physical range, and
-`F_MEM_PHYSICAL` skips the walk (`cp_translate` in the emulation CP; the
-`S_XLATE_*` states of `VX_cp_dma`, which read the PTEs on the device port).
+the Sv32/Sv39 table (megapage-aware) for its device operands, and
+`F_MEM_PHYSICAL` skips the walk. The RTL walks once per command, in the
+`S_XLATE_*` states of `VX_cp_dma`, which read the PTEs on the device port, so
+it takes the operand as one contiguous physical range; the emulation CP walks
+page by page (above).
 Two smaller divergences: `CP_STATUS` returns only the busy bit
 (no error bit), and unknown MMIO offsets are silently ignored on write
 rather than raising DECERR.

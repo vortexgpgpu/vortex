@@ -40,15 +40,20 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     output wire             busy,
 
     // decoded DCRs (broadcast; the OM ingress reads the aperture fields)
-    output om_dcrs_t        om_dcrs
+    output om_dcrs_t        om_dcrs,
+
+    // Free-running count of the fragments that passed the depth/stencil test
+    // while occlusion counting was enabled.
+    output wire [31:0]      occ_count
 );
-    localparam MEM_TAG_WIDTH   = UUID_WIDTH + OM_RT_IDX_BITS + NUM_LANES * (`VX_OM_DIM_BITS + `VX_OM_DIM_BITS + 32 + `VX_OM_DEPTH_BITS + 1);
+    localparam MEM_TAG_WIDTH   = UUID_WIDTH + OM_RT_IDX_BITS + NUM_LANES * (`VX_OM_DIM_BITS + `VX_OM_DIM_BITS + 32 + `VX_OM_DEPTH_BUS_BITS + 1);
     localparam DS_TAG_WIDTH    = UUID_WIDTH + OM_RT_IDX_BITS + NUM_LANES * (`VX_OM_DIM_BITS + `VX_OM_DIM_BITS + 1 + 1 + 32);
     localparam BLEND_TAG_WIDTH = UUID_WIDTH + OM_RT_IDX_BITS + NUM_LANES * (`VX_OM_DIM_BITS + `VX_OM_DIM_BITS + 1);
 
     // DCRs
 
     om_rt_dcrs_t om_rt_dcrs [`VX_OM_MAX_RT];
+    wire occ_enable;
 
     VX_om_dcr #(
         .INSTANCE_ID (`SFORMATF(("%s-dcr", INSTANCE_ID)))
@@ -57,19 +62,21 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         .reset      (reset),
         .dcr_bus_if (dcr_bus_if),
         .om_dcrs    (om_dcrs),
-        .om_rt_dcrs (om_rt_dcrs)
+        .om_rt_dcrs (om_rt_dcrs),
+        .occ_enable (occ_enable)
     );
 
     ///////////////////////////////////////////////////////////////////////////
 
     wire                                    mem_req_valid, mem_req_valid_r;
     wire [NUM_LANES-1:0]                    mem_req_ds_mask, mem_req_ds_mask_r;
+    wire [NUM_LANES-1:0]                    mem_req_z_mask, mem_req_z_mask_r;
     wire [NUM_LANES-1:0]                    mem_req_c_mask, mem_req_c_mask_r;
     wire                                    mem_req_rw, mem_req_rw_r;
     wire [NUM_LANES-1:0][`VX_OM_DIM_BITS-1:0] mem_req_pos_x, mem_req_pos_x_r;
     wire [NUM_LANES-1:0][`VX_OM_DIM_BITS-1:0] mem_req_pos_y, mem_req_pos_y_r;
     om_color_t [NUM_LANES-1:0]              mem_req_color, mem_req_color_r;
-    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BITS-1:0] mem_req_depth, mem_req_depth_r;
+    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BUS_BITS-1:0] mem_req_depth, mem_req_depth_r;
     wire [NUM_LANES-1:0][`VX_OM_STENCIL_BITS-1:0] mem_req_stencil, mem_req_stencil_r;
     wire [NUM_LANES-1:0]                    mem_req_face, mem_req_face_r;
     wire [OM_RT_IDX_BITS-1:0]               mem_req_rt, mem_req_rt_r;
@@ -79,7 +86,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     wire                                    mem_rsp_valid;
     wire [NUM_LANES-1:0]                    mem_rsp_mask;
     om_color_t [NUM_LANES-1:0]              mem_rsp_color;
-    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BITS-1:0] mem_rsp_depth;
+    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BUS_BITS-1:0] mem_rsp_depth;
     wire [NUM_LANES-1:0][`VX_OM_STENCIL_BITS-1:0] mem_rsp_stencil;
     wire [MEM_TAG_WIDTH-1:0]                mem_rsp_tag;
     wire                                    mem_rsp_ready;
@@ -102,6 +109,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
 
         .req_valid      (mem_req_valid_r),
         .req_ds_mask    (mem_req_ds_mask_r),
+        .req_z_mask     (mem_req_z_mask_r),
         .req_c_mask     (mem_req_c_mask_r),
         .req_rw         (mem_req_rw_r),
         .req_pos_x      (mem_req_pos_x_r),
@@ -135,11 +143,11 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
 
     wire [NUM_LANES-1:0]    ds_face;
 
-    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BITS-1:0]    ds_depth_ref;
-    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BITS-1:0]    ds_depth_val;
+    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BUS_BITS-1:0]    ds_depth_ref;
+    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BUS_BITS-1:0]    ds_depth_val;
     wire [NUM_LANES-1:0][`VX_OM_STENCIL_BITS-1:0]  ds_stencil_val;
 
-    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BITS-1:0]    ds_depth_out;
+    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BUS_BITS-1:0]    ds_depth_out;
     wire [NUM_LANES-1:0][`VX_OM_STENCIL_BITS-1:0]  ds_stencil_out;
     wire [NUM_LANES-1:0]                           ds_pass_out;
 
@@ -234,12 +242,14 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         assign color_writeen_w[i]    = (om_rt_dcrs[i].cbuf_writemask != 0);
         assign blend_enable_w[i]     = om_rt_dcrs[i].blend_enable;
         assign blend_writeen_w[i]    = om_rt_dcrs[i].blend_enable && color_writeen_w[i];
-        assign ds_color_writeen_w[i] = ds_writeen_w || (ds_enable_w && color_writeen_w[i]);
+        // An occlusion count needs the test result even of a draw that writes
+        // nothing, so counting keeps the depth/stencil read-back alive.
+        assign ds_color_writeen_w[i] = ds_writeen_w || (ds_enable_w && (color_writeen_w[i] || occ_enable));
         assign mem_readen_w[i]       = ds_color_writeen_w[i] || blend_writeen_w[i];
         assign write_bypass_w[i]     = ~ds_enable_w && ~blend_enable_w[i] && color_writeen_w[i];
     end
 
-    reg depth_writeen_r, stencil_writeen_r, ds_enable_r;
+    reg depth_writeen_r, stencil_writeen_r, ds_enable_r, occ_enable_r;
     reg [`VX_OM_MAX_RT-1:0] color_writeen_r, blend_enable_r, blend_writeen_r;
     reg [`VX_OM_MAX_RT-1:0] ds_color_writeen_r, mem_readen_r, write_bypass_r;
 
@@ -249,6 +259,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
             depth_writeen_r    <= 1'b0;
             stencil_writeen_r  <= 1'b0;
             ds_enable_r        <= 1'b0;
+            occ_enable_r       <= 1'b0;
             blend_enable_r     <= '0;
             blend_writeen_r    <= '0;
             ds_color_writeen_r <= '0;
@@ -259,6 +270,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
             depth_writeen_r    <= depth_writeen_w;
             stencil_writeen_r  <= stencil_writeen_w;
             ds_enable_r        <= ds_enable_w;
+            occ_enable_r       <= occ_enable;
             blend_enable_r     <= blend_enable_w;
             blend_writeen_r    <= blend_writeen_w;
             ds_color_writeen_r <= ds_color_writeen_w;
@@ -307,13 +319,13 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     wire [NUM_LANES-1:0]                        adm_mask;
     wire [NUM_LANES-1:0][`VX_OM_DIM_BITS-1:0]   adm_pos_x, adm_pos_y;
     om_color_t [NUM_LANES-1:0]                  adm_color;
-    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BITS-1:0] adm_depth;
+    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BUS_BITS-1:0] adm_depth;
     wire [NUM_LANES-1:0]                        adm_face;
     wire [OM_RT_IDX_BITS-1:0]                   adm_rt;
     wire                                        adm_ready;
 
     VX_elastic_buffer #(
-        .DATAW (UUID_WIDTH + OM_RT_IDX_BITS + NUM_LANES * (1 + 2 * `VX_OM_DIM_BITS + $bits(om_color_t) + `VX_OM_DEPTH_BITS + 1)),
+        .DATAW (UUID_WIDTH + OM_RT_IDX_BITS + NUM_LANES * (1 + 2 * `VX_OM_DIM_BITS + $bits(om_color_t) + `VX_OM_DEPTH_BUS_BITS + 1)),
         .SIZE  (2)
     ) admit_buf (
         .clk       (clk),
@@ -342,6 +354,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     // it; with both enabled they hold the same fragment, so either index serves.
     wire [OM_RT_IDX_BITS-1:0] wb_rt = ds_valid_out ? ds_write_rt : blend_write_rt;
     wire wb_ds_color_writeen = ds_color_writeen_r[wb_rt];
+    wire wb_color_writeen    = color_writeen_r[wb_rt];
     wire wb_blend_writeen    = blend_writeen_r[wb_rt];
     wire wb_blend_enable     = blend_enable_r[wb_rt];
 
@@ -361,7 +374,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
 
     wire ds_blend_write_sync = (wb_ds_color_writeen && wb_blend_writeen) ? (ds_valid_out && blend_valid_out) : ds_blend_write_any;
 
-    wire [NUM_LANES-1:0] ds_read_mask, ds_write_mask;
+    wire [NUM_LANES-1:0] ds_read_mask, ds_write_mask, ds_depth_write_mask;
     wire [NUM_LANES-1:0] blend_read_mask, blend_write_mask;
     wire [NUM_LANES-1:0] color_bypass_mask, ds_color_write_mask;
 
@@ -369,9 +382,10 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         assign ds_read_mask[i]        = adm_mask[i] && ds_enable_r;
         assign blend_read_mask[i]     = adm_mask[i] && adm_blend_writeen;
         assign ds_write_mask[i]       = ds_rsp_mask[i] && (stencil_writeen_r || (depth_writeen_r && ds_pass_out[i]));
+        assign ds_depth_write_mask[i] = ds_rsp_mask[i] && depth_writeen_r && ds_pass_out[i];
         assign blend_write_mask[i]    = blend_rsp_mask[i] && wb_blend_writeen && (~ds_enable_r || ds_pass_out[i]);
         assign color_bypass_mask[i]   = adm_mask[i] && adm_color_writeen;
-        assign ds_color_write_mask[i] = ds_rsp_mask[i] && ds_pass_out[i];
+        assign ds_color_write_mask[i] = ds_rsp_mask[i] && ds_pass_out[i] && wb_color_writeen;
     end
 
     // A read (or bypass write) may only issue when no ds/blend write is
@@ -382,6 +396,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     assign mem_req_valid    = ds_blend_write_sync
                            || (~ds_blend_write_any && (ds_blend_read || color_write));
     assign mem_req_ds_mask  = ds_valid_out ? ds_write_mask : ds_read_mask;
+    assign mem_req_z_mask   = ds_valid_out ? ds_depth_write_mask : '0;
     // A writeback wins the port, so the staged fragment's bypass mode must not
     // reach these muxes while one is issuing: with several attachments in flight
     // the two fragments no longer share a mode.
@@ -541,7 +556,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     wire mem_req_valid_unqual_r;
 
     VX_elastic_buffer #(
-        .DATAW   (1 + OM_RT_IDX_BITS + NUM_LANES * (1 + 1 + 2 * `VX_OM_DIM_BITS + $bits(om_color_t) + `VX_OM_DEPTH_BITS + `VX_OM_STENCIL_BITS + 1) + MEM_TAG_WIDTH),
+        .DATAW   (1 + OM_RT_IDX_BITS + NUM_LANES * (1 + 1 + 1 + 2 * `VX_OM_DIM_BITS + $bits(om_color_t) + `VX_OM_DEPTH_BUS_BITS + `VX_OM_STENCIL_BITS + 1) + MEM_TAG_WIDTH),
         .SIZE    (2 * `VX_CFG_OM_MEM_QUEUE_SIZE),
         .OUT_REG (1)
     ) mem_req_buf (
@@ -549,8 +564,8 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
         .reset     (reset),
         .valid_in  (mem_req_valid),
         .ready_in  (mem_req_ready),
-        .data_in   ({mem_req_rw, mem_req_ds_mask, mem_req_c_mask, mem_req_pos_x, mem_req_pos_y, mem_req_color, mem_req_depth, mem_req_stencil, mem_req_face, mem_req_rt, mem_req_tag}),
-        .data_out  ({mem_req_rw_r, mem_req_ds_mask_r, mem_req_c_mask_r, mem_req_pos_x_r, mem_req_pos_y_r, mem_req_color_r, mem_req_depth_r, mem_req_stencil_r, mem_req_face_r, mem_req_rt_r, mem_req_tag_r}),
+        .data_in   ({mem_req_rw, mem_req_ds_mask, mem_req_z_mask, mem_req_c_mask, mem_req_pos_x, mem_req_pos_y, mem_req_color, mem_req_depth, mem_req_stencil, mem_req_face, mem_req_rt, mem_req_tag}),
+        .data_out  ({mem_req_rw_r, mem_req_ds_mask_r, mem_req_z_mask_r, mem_req_c_mask_r, mem_req_pos_x_r, mem_req_pos_y_r, mem_req_color_r, mem_req_depth_r, mem_req_stencil_r, mem_req_face_r, mem_req_rt_r, mem_req_tag_r}),
         .valid_out (mem_req_valid_unqual_r),
         .ready_out (mem_req_ready_r)
     );
@@ -558,6 +573,36 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     wire is_degenerate_req = (mem_req_ds_mask_r | mem_req_c_mask_r) == 0;
 
     assign mem_req_valid_r = mem_req_valid_unqual_r && ~is_degenerate_req;
+
+    // ── occlusion counter ──────────────────────────────────────────────────
+    // A fragment is counted where its test resolves: leaving the depth/stencil
+    // stage, or at admission when the stage is off and every fragment passes. A
+    // fragment covering several colour attachments arrives once per attachment,
+    // each arrival with the same result, and attachment zero is always among
+    // them, so only that arrival counts.
+    wire occ_ds_fire  = ds_valid_out && ds_ready_out && (ds_write_rt == '0);
+    wire occ_adm_fire = adm_valid && adm_ready && ~ds_enable_r && (adm_rt == '0);
+
+    wire [NUM_LANES-1:0] occ_ds_lanes  = (occ_enable_r && occ_ds_fire) ? (ds_rsp_mask & ds_pass_out) : '0;
+    wire [NUM_LANES-1:0] occ_adm_lanes = (occ_enable_r && occ_adm_fire) ? adm_mask : '0;
+
+    reg [2*NUM_LANES-1:0] occ_lanes_r;
+    wire [`CLOG2(2*NUM_LANES+1)-1:0] occ_lanes_cnt;
+    reg [31:0] occ_count_r;
+
+    `POP_COUNT(occ_lanes_cnt, occ_lanes_r);
+
+    always @(posedge clk) begin
+        if (reset) begin
+            occ_lanes_r <= '0;
+            occ_count_r <= '0;
+        end else begin
+            occ_lanes_r <= {occ_ds_lanes, occ_adm_lanes};
+            occ_count_r <= occ_count_r + 32'(occ_lanes_cnt);
+        end
+    end
+
+    assign occ_count = occ_count_r;
 
     // Several colour attachments share one depth attachment, so a fragment
     // covering them arrives here once per attachment and each arrival runs the
@@ -589,7 +634,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
             OCACHE_ADDR_WIDTH + 1 + OCACHE_TAG_WIDTH +
             (OCACHE_WORD_SIZE * 8) + OCACHE_TAG_WIDTH +
             VX_DCR_ADDR_WIDTH + VX_DCR_DATA_WIDTH +
-            1 * (1 + `VX_OM_DIM_BITS + `VX_OM_DIM_BITS + $bits(om_color_t) + `VX_OM_DEPTH_BITS + 1) +
+            1 * (1 + `VX_OM_DIM_BITS + `VX_OM_DIM_BITS + $bits(om_color_t) + `VX_OM_DEPTH_BUS_BITS + 1) +
             `OM_ADDR_BITS + OM_PITCH_BITS + `OM_ADDR_BITS + OM_PITCH_BITS + UUID_WIDTH
         ), {
             cache_bus_if[0].req_valid,

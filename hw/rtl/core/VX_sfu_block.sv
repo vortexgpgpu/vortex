@@ -115,11 +115,6 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
             pe_select = PE_SEL_BITS'(PE_IDX_OM);
         end
     `endif
-    `ifdef VX_CFG_EXT_RASTER_ENABLE
-        if (execute_if.data.op_type == INST_SFU_RASTER) begin
-            pe_select = PE_SEL_BITS'(PE_IDX_RASTER);
-        end
-    `endif
     `ifdef VX_CFG_EXT_RTU_ENABLE
         if (execute_if.data.op_type == INST_SFU_RTUW) begin
             pe_select = PE_SEL_BITS'(PE_IDX_RTUW);
@@ -180,6 +175,70 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .rdata (cta_ctx)
     );
 
+`ifdef EXT_TEX_DESC_ENABLE
+    // VX_CSR_TEX_DESC, one entry per warp this block serves (wid mod
+    // NUM_SFU_BLOCKS == block_idx), at local index wid / NUM_SFU_BLOCKS: the
+    // ceiling of NUM_WARPS / NUM_SFU_BLOCKS entries, any warp count. One read
+    // port, at the block input's wid, serves the CSR unit and the TEX unit: the
+    // PE switch has no input buffer, so at most one of them holds the input.
+    // Undefined until written (no reset).
+    localparam TD_SIZE = `CDIV(`VX_CFG_NUM_WARPS, `VX_CFG_NUM_SFU_BLOCKS);
+    localparam TD_AW   = `LOG2UP(TD_SIZE);
+`ifdef VX_DBG_TEX_DESC_BAD_WIDX
+    // known-bad control: the local index one bit short (as SFU_BLOCK_NW_W is
+    // when the block count does not divide the warp count): warps alias
+    localparam TD_IW   = (TD_AW > 1) ? (TD_AW - 1) : 1;
+`else
+    localparam TD_IW   = TD_AW;
+`endif
+    wire [NW_WIDTH-1:0] td_wid = execute_if.data.header.wid;
+    wire [NW_WIDTH-1:0] td_lidx = td_wid >> SFU_BLOCK_BITS;
+    wire [TD_AW-1:0] td_addr = TD_AW'(td_lidx[TD_IW-1:0]);
+    `UNUSED_VAR (td_lidx)
+    wire [31:0] tex_desc_rd_data, tex_desc_wr_data;
+    wire tex_desc_wr_valid;
+    VX_dp_ram #(
+        .DATAW   (32),
+        .SIZE    (TD_SIZE),
+        .OUT_REG (0),
+        .LUTRAM  (1)
+    ) tex_desc_ram (
+        .clk   (clk),
+        .reset (reset),
+        .read  (1'b1),
+        .write (tex_desc_wr_valid),
+        .wren  (1'b1),
+        .waddr (td_addr),
+        .wdata (tex_desc_wr_data),
+        .raddr (td_addr),
+        .rdata (tex_desc_rd_data)
+    );
+`ifdef VX_DBG_TEX_DESC_LATE_LATCH
+    // known-bad control: a copy of the store read at the TEX request buffer's
+    // output (VX_tex_unit), so a request samples a later trip's handle
+    wire [NW_WIDTH-1:0] td_late_wid;
+    wire [NW_WIDTH-1:0] td_late_lidx = td_late_wid >> SFU_BLOCK_BITS;
+    wire [31:0] tex_desc_late;
+    `UNUSED_VAR (td_late_lidx)
+    VX_dp_ram #(
+        .DATAW   (32),
+        .SIZE    (TD_SIZE),
+        .OUT_REG (0),
+        .LUTRAM  (1)
+    ) tex_desc_late_ram (
+        .clk   (clk),
+        .reset (reset),
+        .read  (1'b1),
+        .write (tex_desc_wr_valid),
+        .wren  (1'b1),
+        .waddr (td_addr),
+        .wdata (tex_desc_wr_data),
+        .raddr (TD_AW'(td_late_lidx[TD_IW-1:0])),
+        .rdata (tex_desc_late)
+    );
+`endif
+`endif
+
     VX_csr_unit #(
         .INSTANCE_ID (`SFORMATF(("%s-csr", INSTANCE_ID))),
         .NUM_LANES (NUM_LANES)
@@ -195,6 +254,11 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .fcsr_wr_data   (fcsr_wr_data),
     `endif
         .sched_csr_if   (sched_csr_if),
+    `ifdef EXT_TEX_DESC_ENABLE
+        .tex_desc_rd_data  (tex_desc_rd_data),
+        .tex_desc_wr_valid (tex_desc_wr_valid),
+        .tex_desc_wr_data  (tex_desc_wr_data),
+    `endif
         .cta_ctx        (cta_ctx),
         .result_if      (pe_result_if[PE_IDX_CSRS])
     );
@@ -221,6 +285,13 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .reset      (reset),
         .execute_if (pe_execute_if[PE_IDX_TEX]),
         .result_if  (pe_result_if[PE_IDX_TEX]),
+    `ifdef EXT_TEX_DESC_ENABLE
+        .tex_desc   (tex_desc_rd_data),
+    `ifdef VX_DBG_TEX_DESC_LATE_LATCH
+        .late_wid      (td_late_wid),
+        .tex_desc_late (tex_desc_late),
+    `endif
+    `endif
         .tex_bus_if (tex_bus_if)
     );
 `endif
@@ -258,7 +329,8 @@ module VX_sfu_block import VX_gpu_pkg::*; #(
         .execute_if (pe_execute_if[PE_IDX_RTUW]),
         .result_if  (pe_result_if[PE_IDX_RTUW]),
         .rtu_bus_if (rtu_bus_if),
-        .sched_unlock_if (sched_unlock_if)
+        .sched_unlock_if (sched_unlock_if),
+        .active_warps (sched_csr_if.active_warps)
     );
 `endif
 

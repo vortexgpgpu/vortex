@@ -70,7 +70,7 @@ class TinyTOML:
     root: Dict[str, Any] = {}
     cursor: Dict[str, Any] = root
 
-    for raw in content.splitlines():
+    for lineno, raw in enumerate(content.splitlines(), 1):
       # Strip comments (works for your configs; none have '#' inside strings)
       line = raw.split("#", 1)[0].strip()
       if not line:
@@ -104,6 +104,10 @@ class TinyTOML:
         k, v = line.split("=", 1)
         key = k.strip()
         val = v.strip()
+        # TOML forbids defining a key twice in a table; keeping the last value
+        # would leave the first definition as dead, misleading text.
+        if key in cursor:
+          raise ValueError(f"TOML line {lineno}: duplicate key {key!r}")
         cursor[key] = self._parse_value(val)
         continue
 
@@ -289,11 +293,13 @@ def _flatten_with_layout(toml_data: Dict[str, Any]) -> Tuple[Dict[str, Any], Lay
 
   root_keys: List[str] = []
   for top_k, top_v in toml_data.items():
-    if top_k in ("enum", "builtin", "param", "extern", "no_mirror"):
+    if top_k in ("enum", "builtin", "param", "extern", "require", "no_mirror"):
       continue
     if isinstance(top_v, dict):
       sec_keys: List[str] = []
       for k, v in top_v.items():
+        if k in flat:
+          raise ValueError(f"TOML key {k!r} is defined in [{k2s.get(k)}] and [{top_k}]")
         flat[k] = v
         sec_keys.append(k)
         ordered.append(k)
@@ -415,6 +421,67 @@ def _load_var_table(toml_data: Dict[str, Any], key: str) -> Dict[str, VarSpec]:
         raise ValueError(f"Unsupported {key} type for {name}: {typ!r} (use \"bool\"|\"int\"|\"string\")")
       out[name] = VarSpec(typ=t)
   return out
+
+
+# -----------------------------
+# Requirements (declared in TOML with [[require]])
+# -----------------------------
+# [[require]] KEY = "DEP [DEP ...]": an enabled boolean KEY needs every DEP enabled.
+# A real dependency between knobs (the feature cannot work, or its build breaks,
+# without the other) is enforced rather than left to a comment: an unresolved
+# header stops the compile (#error in C, an undefined macro in Verilog) when the
+# -D overrides it is compiled with break one, and resolved mode raises.
+
+def _load_requires(toml_data: Dict[str, Any]) -> List[Tuple[str, List[str]]]:
+  arr = toml_data.get("require", None)
+  if arr is None:
+    return []
+  if not isinstance(arr, list):
+    raise ValueError("TOML 'require' must be an array of tables (use [[require]])")
+  out: List[Tuple[str, List[str]]] = []
+  for i, item in enumerate(arr):
+    if not isinstance(item, dict) or len(item) == 0:
+      raise ValueError(f"require[{i}] must be a non-empty table like: [[require]] FOO_ENABLE=\"BAR_ENABLE\"")
+    for name, deps in item.items():
+      if not isinstance(deps, str) or not deps.split():
+        raise ValueError(f"require[{i}].{name} must name its prerequisite knob(s) in a string")
+      out.append((name, deps.split()))
+  return out
+
+
+def _validate_requires(requires: List[Tuple[str, List[str]]], toml_defs: Dict[str, Any]) -> None:
+  for key, deps in requires:
+    for k in [key] + deps:
+      if k not in toml_defs or not k.endswith("_ENABLE"):
+        raise ValueError(f"[[require]] names {k!r}, which is not a boolean *_ENABLE knob of the config")
+
+
+def _check_requires_resolved(cfg: Dict[str, Any], requires: List[Tuple[str, List[str]]]) -> None:
+  for key, deps in requires:
+    if not _truthy(cfg.get(key, False)):
+      continue
+    missing = [dep for dep in deps if not _truthy(cfg.get(dep, False))]
+    if missing:
+      raise ValueError(f"{key} requires {' and '.join(missing)} (VX_config.toml [[require]])")
+
+
+def _emit_requires_unresolved(lines: List[str], d: "Dialect", requires: List[Tuple[str, List[str]]]) -> None:
+  if not requires:
+    return
+  lines.append("")
+  lines.append("// --- requirements ([[require]]) ---")
+  for key, deps in requires:
+    for dep in deps:
+      lines.append(f"{d.ifdef()} {key}")
+      lines.append(f"{d.ifndef()} {dep}")
+      if d.kind == "c":
+        lines.append(f'#error "{key} requires {dep} (VX_config.toml [[require]])"')
+      else:
+        # Verilog has no #error: an undefined macro stops the preprocessor, and
+        # its name is the message.
+        lines.append(f"`{key}__requires__{dep}")
+      lines.append(d.endif())
+      lines.append(d.endif())
 
 
 def _var_default(spec: VarSpec) -> Any:
@@ -1354,8 +1421,11 @@ def _emit_enabled_companion_unresolved(lines: List[str], d: Dialect, key: str) -
 
 def emit_unresolved_header(toml_defs: Dict[str, Any], layout: Layout, enums: Dict[str, EnumSpec],
                            fmt: str, output_path: Optional[str], hex_meta: Dict[str, HexMeta],
-                           params: Set[str], no_mirror: Set[str]) -> str:
+                           params: Set[str],
+                           requires: Optional[List[Tuple[str, List[str]]]] = None,
+                           no_mirror: Optional[Set[str]] = None) -> str:
   d = Dialect("c" if fmt == "cpp" else "sv")
+  no_mirror = no_mirror or set()
   tool = os.path.basename(sys.argv[0])
 
   locals_ast = _build_local_asts(toml_defs)
@@ -1403,6 +1473,8 @@ def emit_unresolved_header(toml_defs: Dict[str, Any], layout: Layout, enums: Dic
     if sec is not None:
       lines.append(f"// --- {sec} ---")
     lines.extend(sec_lines)
+
+  _emit_requires_unresolved(lines, d, requires or [])
 
   lines.append("")
   lines.append(f"{d.endif()}  // {guard}")
@@ -1752,6 +1824,8 @@ def main(argv: List[str]) -> int:
 
   toml_defs, layout = _flatten_with_layout(toml_data)
   no_mirror = _load_no_mirror(toml_data, toml_defs)
+  requires = _load_requires(toml_data)
+  _validate_requires(requires, toml_defs)
 
   prof: Optional[Profile] = None
   if args.profile and args.profile != "none":
@@ -1824,6 +1898,7 @@ def main(argv: List[str]) -> int:
       for k in deferred_keys:
         deferred[k] = _fold_deferred(toml_defs[k], r, symbolic, locals_ast)
 
+    _check_requires_resolved(cfg, requires)
     if args.format == "cflags":
       out = emit_cflags(cfg, layout, enums, hex_meta, no_mirror)
     elif args.format == "cpp":
@@ -1834,7 +1909,7 @@ def main(argv: List[str]) -> int:
     if args.format == "cflags":
       raise ValueError("Internal: cflags output is always resolved")
     out = emit_unresolved_header(toml_defs, layout, enums, args.format, args.output, hex_meta, params_set,
-                                 no_mirror)
+                                 requires, no_mirror)
 
   if args.output:
     with open(args.output, "w", encoding="utf-8") as f:

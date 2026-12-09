@@ -106,11 +106,12 @@ int main(int argc, char** argv) {
     for (uint32_t i = 0; i < num_points; ++i) {
         if (h_dst[i] != 0) {
             if (errors < 16) {
-                std::printf("*** [%u] result=0x%08x%s%s%s%s\n", i, h_dst[i],
+                std::printf("*** [%u] result=0x%08x%s%s%s%s%s\n", i, h_dst[i],
                             (h_dst[i] & TRAP_BAD_CAUSE) ? " cause" : "",
                             (h_dst[i] & TRAP_BAD_EPC)   ? " epc" : "",
                             (h_dst[i] & TRAP_BAD_TVEC)  ? " tvec" : "",
-                            (h_dst[i] & TRAP_BAD_TVAL)  ? " tval" : "");
+                            (h_dst[i] & TRAP_BAD_TVAL)  ? " tval" : "",
+                            (h_dst[i] & TRAP_BAD_RMW)   ? " rmw" : "");
             }
             ++errors;
         }

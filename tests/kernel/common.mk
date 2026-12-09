@@ -13,6 +13,8 @@ LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+# No errno from libm on the device: fmaf, sqrtf and the like compile inline
+LLVM_CFLAGS += -fno-math-errno
 
 CC  = $(LLVM_PATH)/bin/clang $(LLVM_CFLAGS)
 CXX = $(LLVM_PATH)/bin/clang++ $(LLVM_CFLAGS)
@@ -45,7 +47,9 @@ $(PROJECT).dump: $(PROJECT).elf
 $(PROJECT).vxbin: $(PROJECT).elf
 	OBJCOPY=$(CP) $(VORTEX_HOME)/sw/kernel/scripts/vxbin.py $< $@
 
-$(VORTEX_KN_PATH)/libvortex.a:
+# FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
+# config stamp); a bare rule would link the first build's library forever.
+$(VORTEX_KN_PATH)/libvortex.a: FORCE
 	$(MAKE) -C $(VORTEX_KN_PATH)
 
 vx_start.o: $(SRCS) $(VORTEX_KN_PATH)/libvortex.a
@@ -79,3 +83,5 @@ run-simx: $(PROJECT).vxbin $(SIMX_BIN)
 
 clean:
 	rm -rf *.elf *.bin *.dump *.o *.log .depend
+
+FORCE:

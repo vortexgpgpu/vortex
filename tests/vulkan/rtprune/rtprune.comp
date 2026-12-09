@@ -1,0 +1,32 @@
+#version 460
+#extension GL_EXT_ray_query : require
+// One ray per invocation up the dEQP-VK.ray_query.stress stack (see main.c).
+// The proceed loop skips the ray's own triangle (primitive == ray index) and
+// confirms every other candidate, so the ray must commit the next triangle
+// with its footprint, three units up.
+layout(local_size_x = 64) in;
+layout(constant_id = 0) const uint NRAYS = 1;
+struct Ray { vec3 pos; float tmin; vec3 dir; float tmax; };
+layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;
+layout(std430, set = 0, binding = 1) buffer Rays { Ray rays[]; };
+layout(std430, set = 0, binding = 2) buffer Results { vec4 results[]; };
+void main()
+{
+   uint index = gl_GlobalInvocationID.x;
+   if (index >= NRAYS) return;
+   Ray ray = rays[index];
+   float prim = -1.0, t = -1.0, candidates = 0.0;
+   rayQueryEXT rq;
+   rayQueryInitializeEXT(rq, scene, 0, 0xFF, ray.pos, ray.tmin, ray.dir, ray.tmax);
+   while (rayQueryProceedEXT(rq)) {
+      candidates += 1.0;
+      if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT
+       && uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)) != index)
+         rayQueryConfirmIntersectionEXT(rq);
+   }
+   if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+      prim = float(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
+      t = rayQueryGetIntersectionTEXT(rq, true);
+   }
+   results[index] = vec4(prim, t, candidates, 0.0);
+}

@@ -44,5 +44,5 @@ Load [docs/guidelines/](../../../docs/guidelines/README.md) (the principles, the
 ## Evidence
 
 - **X-EV-3:** a timing change names the parity case before and after, and the perf baseline diff if `perf_gate` moves.
-- **X-EV-1:** perf baselines are re-recorded only with `--update-baselines`, by a human or an agent the maintainer delegated that re-record to, never by CI; the commit names who ran it.
+- **X-EV-1** for any perf baseline change.
 - **B-2:** a functional change names the regression or ISA test that covers it.

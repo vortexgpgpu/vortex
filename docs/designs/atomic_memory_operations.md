@@ -91,7 +91,10 @@ on 8) is never split: it
 raises the RISC-V address-misaligned exception, load (`mcause` 4) for `LR`,
 store/AMO (6) for every other atomic, with `mepc` the atomic. `mtval` stays
 read-only zero. The trap is precise: no instruction after the atomic runs
-before the handler, and the handler may return to `mepc + 4`.
+before the handler, and the handler may return to `mepc + 4`. A register-pair
+atomic with an active lane in the interleaved stack window takes the same path
+with a store/AMO access fault (7) when no lane is misaligned (see **AMO64
+requests**).
 
 - **The check.** The uop sequencer (`VX_uop_amo`) puts an alignment check
   ahead of every atomic: a branch-port uop on `rs1` (`INST_BR_AMOCHK`,
@@ -212,7 +215,19 @@ byte enables make the commit point a `.D`), and splits the old value back onto
 the two lanes. The LSU retires each response twice, the low word into `rd`,
 then the high word into `rd+1`. One thread per request keeps two threads'
 atomics to one word from ever being fused; the alignment field of the request
-tag, unused by an 8-byte-aligned pair, names the thread. Wider issue (several
+tag, unused by an 8-byte-aligned pair, names the thread. A pair atomic
+addresses global or local memory, not the stack window: with
+`VX_CFG_LSU_STACK_INTERLEAVE_ENABLE` the window interleaves the threads'
+stacks word by word, so the pair's two words are a row of `NUM_THREADS` words
+apart, in two cache words (two lines from 16 threads), which no one request
+can update together. Splitting the pair into its two words would lose the
+carry of an add, and the compare of a compare-and-swap or a min/max, across
+them; interleaving the stack by 8 bytes would halve the coalescing of every
+32-bit spill. A pair atomic with an active lane in the window therefore traps
+precisely, as a misaligned one does, with a store/AMO access fault (`mcause` 7)
+when no lane is misaligned (`LR.D` is illegal on a 32-bit hart), and performs
+nothing: the check uop (`VX_alu_int`, SimX `AluUnit`) raises it and the LSU
+drops the atomic. OpenCL and CUDA define no atomics on private memory. Wider issue (several
 pairs per request) is not implemented, and the local memory relies on it: its
 wide path serves exactly one pair per pass (a runtime assertion in
 `VX_lmem_unit`).
@@ -307,10 +322,17 @@ holder that never issues its `SC` would otherwise own the station forever.
 Each refused `LR` spends one **hold credit**; when the credit reaches zero the
 next foreign `LR` takes the station.
 
-| deployment | stations | `HOLD_CREDIT_BITS` | budget | sized for |
-|---|---|---|---|---|
-| cache LLC bank | `VX_CFG_AMO_RS_SIZE` | 6 | 63 refusals | an `LR`→`SC` spanning an L1-miss round trip |
-| local-memory bank | `min(VX_CFG_AMO_RS_SIZE, 4)` | 3 | 7 refusals | a round trip of a few cycles |
+The budget is counted in harts, not cycles. Between a holder's `LR` and its
+`SC`, every other hart that can reach the bank can be refused, and a refused
+hart can retry once more, so each deployment covers at least two refusals per
+such hart. A fixed budget lapses the holder before its `SC` lands once enough
+harts contend, and the retry loop livelocks. `isa:lrsc-simd32` (256 harts of
+one core on one word) is the stress case.
+
+| deployment | stations | `HOLD_CREDIT_BITS` | budget |
+|---|---|---|---|
+| cache LLC bank | `VX_CFG_AMO_RS_SIZE` | `max(6, HART_ID_BITS + 1)` | two per hart of the device, never below 63 |
+| local-memory bank | `min(VX_CFG_AMO_RS_SIZE, 4)` | `clog2(NUM_WARPS × NUM_THREADS) + 1` | two per hart of the core |
 
 ### 5.4 Why this is legal
 
@@ -554,7 +576,7 @@ is the LLC.
 | `amo64_x0` | `x0` as a pair's destination | the old value is discarded and `x0` stays zero |
 | `amoadd_scatter`, `amo_line_burst` | atomics into more lines than the dcache holds; groups of harts adding into distinct words of cold lines | the counts, with missing atomics replaying back to back into the LLC |
 | last | `amo_misaligned` | `amoadd.w`, `lr.w`, `sc.w`, `amocas.w` at misaligned addresses; a warp whose lane 1 alone is misaligned; a misaligned lane opening the second LSU packet, and the second SIMD slice: `mcause`, `mepc` (and `mtval` 0), the instruction after the atomic running once and only after the handler, `rd` and every word of memory |
-| `amo64_misaligned` | `amoadd.d` word aligned but not doubleword aligned: every lane, a misaligned lane opening the second LSU packet, and the second SIMD slice; misaligned and aligned warps side by side | `mcause`, `mepc`, the instruction after the atomic running once, `rd` and `rd+1`, and every word of memory: only the lanes ahead of the misaligned packet or slice, and the aligned warps, perform; AMO64 only |
+| `amo64_misaligned` | `amoadd.d` word aligned but not doubleword aligned: every lane, a misaligned lane opening the second LSU packet, and the second SIMD slice; misaligned and aligned warps side by side; an aligned `amoadd.d` on the thread's stack | `mcause`, `mepc`, the instruction after the atomic running once, `rd` and `rd+1`, and every word of memory: only the lanes ahead of the misaligned packet or slice, and the aligned warps, perform; the stack pair faults (`mcause` 7) and changes nothing where the stack is interleaved, and performs elsewhere; AMO64 only |
 
 The `amo` suite in [`ci/testcases/isa/amo.yaml`](../../ci/testcases/isa/amo.yaml)
 runs them on both simulators at both `XLEN`s, with and without Zacas, on a

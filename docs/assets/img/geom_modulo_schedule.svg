@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 400" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .c0 { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .c1 { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .c2 { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .c3 { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .c4 { fill:#fbe9e7; stroke:#c0392b; stroke-width:1.5; }
+    .c5 { fill:#e0f2f1; stroke:#00796b; stroke-width:1.5; }
+    .idle { fill:#ffffff; stroke:#c5ccd3; stroke-width:1; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1160" height="400" fill="#ffffff"/>
+  <text x="24" y="30" class="tb" font-size="20">Modulo-scheduled engines — rounds, phases and the initiation interval (II)</text>
+  <text x="24" y="62" class="t">A. Rounds: setup takes a triangle every II = 64 cycles</text>
+  <text x="120" y="88" class="ts">r0</text>
+  <text x="166" y="88" class="ts">r1</text>
+  <text x="212" y="88" class="ts">r2</text>
+  <text x="258" y="88" class="ts">r3</text>
+  <text x="304" y="88" class="ts">r4</text>
+  <text x="350" y="88" class="ts">r5</text>
+  <text x="396" y="88" class="ts">r6</text>
+  <text x="442" y="88" class="ts">r7</text>
+  <text x="488" y="88" class="ts">r8</text>
+  <text x="534" y="88" class="ts">r9</text>
+  <text x="30" y="113" class="ts">triangle 0</text>
+  <rect x="110" y="98" width="276" height="20" rx="4" class="c0"/>
+  <text x="30" y="139" class="ts">triangle 1</text>
+  <rect x="156" y="124" width="276" height="20" rx="4" class="c1"/>
+  <text x="30" y="165" class="ts">triangle 2</text>
+  <rect x="202" y="150" width="276" height="20" rx="4" class="c2"/>
+  <text x="30" y="191" class="ts">triangle 3</text>
+  <rect x="248" y="176" width="276" height="20" rx="4" class="c3"/>
+  <text x="30" y="217" class="ts">triangle 4</text>
+  <rect x="294" y="202" width="276" height="20" rx="4" class="c4"/>
+  <text x="30" y="243" class="ts">triangle 5</text>
+  <rect x="340" y="228" width="276" height="20" rx="4" class="c5"/>
+  <line x1="363" y1="92" x2="363" y2="262" stroke="#c0392b" stroke-dasharray="4 3"/>
+  <text x="368" y="274" class="lbl">in round 5: 6 triangles in flight</text>
+  <text x="30" y="300" class="ts">Latency 383 cycles spans 6 rounds of 64 (the last partly used); a new</text>
+  <text x="30" y="316" class="ts">triangle enters at each round boundary. Prep: II 64, latency 507 (8 rounds).</text>
+  <text x="640" y="62" class="t">B. Round 5 of setup (illustrative): who uses each unit</text>
+  <text x="718" y="88" class="ts">0–7</text>
+  <text x="774" y="88" class="ts">8–15</text>
+  <text x="830" y="88" class="ts">16–23</text>
+  <text x="886" y="88" class="ts">24–31</text>
+  <text x="942" y="88" class="ts">32–39</text>
+  <text x="998" y="88" class="ts">40–47</text>
+  <text x="1054" y="88" class="ts">48–55</text>
+  <text x="1110" y="88" class="ts">56–63</text>
+  <text x="640" y="111" class="ts">FMA 0</text>
+  <rect x="710" y="96" width="52" height="18" rx="3" class="c4"/>
+  <rect x="766" y="96" width="52" height="18" rx="3" class="c2"/>
+  <rect x="822" y="96" width="52" height="18" rx="3" class="c5"/>
+  <rect x="878" y="96" width="52" height="18" rx="3" class="c2"/>
+  <rect x="934" y="96" width="52" height="18" rx="3" class="c5"/>
+  <rect x="990" y="96" width="52" height="18" rx="3" class="c5"/>
+  <rect x="1046" y="96" width="52" height="18" rx="3" class="c5"/>
+  <rect x="1102" y="96" width="52" height="18" rx="3" class="c4"/>
+  <text x="640" y="133" class="ts">FMA 1</text>
+  <rect x="710" y="118" width="52" height="18" rx="3" class="c0"/>
+  <rect x="766" y="118" width="52" height="18" rx="3" class="c3"/>
+  <rect x="822" y="118" width="52" height="18" rx="3" class="c1"/>
+  <rect x="878" y="118" width="52" height="18" rx="3" class="c5"/>
+  <rect x="934" y="118" width="52" height="18" rx="3" class="c0"/>
+  <rect x="990" y="118" width="52" height="18" rx="3" class="c1"/>
+  <rect x="1046" y="118" width="52" height="18" rx="3" class="c0"/>
+  <rect x="1102" y="118" width="52" height="18" rx="3" class="c2"/>
+  <text x="640" y="155" class="ts">FMA 2</text>
+  <rect x="710" y="140" width="52" height="18" rx="3" class="c3"/>
+  <rect x="766" y="140" width="52" height="18" rx="3" class="c1"/>
+  <rect x="822" y="140" width="52" height="18" rx="3" class="c3"/>
+  <rect x="878" y="140" width="52" height="18" rx="3" class="c4"/>
+  <rect x="934" y="140" width="52" height="18" rx="3" class="c0"/>
+  <rect x="990" y="140" width="52" height="18" rx="3" class="c4"/>
+  <rect x="1046" y="140" width="52" height="18" rx="3" class="c1"/>
+  <rect x="1102" y="140" width="52" height="18" rx="3" class="c0"/>
+  <text x="640" y="177" class="ts">FMA 3</text>
+  <rect x="710" y="162" width="52" height="18" rx="3" class="c5"/>
+  <rect x="766" y="162" width="52" height="18" rx="3" class="c1"/>
+  <rect x="822" y="162" width="52" height="18" rx="3" class="c3"/>
+  <rect x="878" y="162" width="52" height="18" rx="3" class="c2"/>
+  <rect x="934" y="162" width="52" height="18" rx="3" class="c1"/>
+  <rect x="990" y="162" width="52" height="18" rx="3" class="c3"/>
+  <rect x="1046" y="162" width="52" height="18" rx="3" class="c1"/>
+  <rect x="1102" y="162" width="52" height="18" rx="3" class="c0"/>
+  <text x="640" y="199" class="ts">FMA 4</text>
+  <rect x="710" y="184" width="52" height="18" rx="3" class="c1"/>
+  <rect x="766" y="184" width="52" height="18" rx="3" class="c4"/>
+  <rect x="822" y="184" width="52" height="18" rx="3" class="c4"/>
+  <rect x="878" y="184" width="52" height="18" rx="3" class="c3"/>
+  <rect x="934" y="184" width="52" height="18" rx="3" class="c1"/>
+  <rect x="990" y="184" width="52" height="18" rx="3" class="c1"/>
+  <rect x="1046" y="184" width="52" height="18" rx="3" class="c0"/>
+  <rect x="1102" y="184" width="52" height="18" rx="3" class="c0"/>
+  <text x="640" y="221" class="ts">FDIV</text>
+  <rect x="710" y="206" width="52" height="18" rx="3" class="c1"/>
+  <rect x="766" y="206" width="52" height="18" rx="3" class="idle"/>
+  <rect x="822" y="206" width="52" height="18" rx="3" class="c1"/>
+  <rect x="878" y="206" width="52" height="18" rx="3" class="c1"/>
+  <rect x="934" y="206" width="52" height="18" rx="3" class="idle"/>
+  <rect x="990" y="206" width="52" height="18" rx="3" class="idle"/>
+  <rect x="1046" y="206" width="52" height="18" rx="3" class="c5"/>
+  <rect x="1102" y="206" width="52" height="18" rx="3" class="c3"/>
+  <text x="640" y="243" class="ts">FCVT</text>
+  <rect x="710" y="228" width="52" height="18" rx="3" class="c2"/>
+  <rect x="766" y="228" width="52" height="18" rx="3" class="idle"/>
+  <rect x="822" y="228" width="52" height="18" rx="3" class="idle"/>
+  <rect x="878" y="228" width="52" height="18" rx="3" class="c2"/>
+  <rect x="934" y="228" width="52" height="18" rx="3" class="c4"/>
+  <rect x="990" y="228" width="52" height="18" rx="3" class="idle"/>
+  <rect x="1046" y="228" width="52" height="18" rx="3" class="idle"/>
+  <rect x="1102" y="228" width="52" height="18" rx="3" class="idle"/>
+  <text x="640" y="265" class="ts">IMUL</text>
+  <rect x="710" y="250" width="52" height="18" rx="3" class="c2"/>
+  <rect x="766" y="250" width="52" height="18" rx="3" class="idle"/>
+  <rect x="822" y="250" width="52" height="18" rx="3" class="idle"/>
+  <rect x="878" y="250" width="52" height="18" rx="3" class="c3"/>
+  <rect x="934" y="250" width="52" height="18" rx="3" class="idle"/>
+  <rect x="990" y="250" width="52" height="18" rx="3" class="c2"/>
+  <rect x="1046" y="250" width="52" height="18" rx="3" class="idle"/>
+  <rect x="1102" y="250" width="52" height="18" rx="3" class="c5"/>
+  <text x="640" y="292" class="ts">Columns group 8 of the round's 64 phases; a unit runs one operation per</text>
+  <text x="640" y="308" class="ts">phase, in a (unit, phase) slot fixed when the engine is generated. Colour =</text>
+  <text x="640" y="324" class="ts">triangle (panel A); white = idle. Units per class = ⌈operations / II⌉.</text>
+  <rect x="24" y="344" width="1112" height="44" rx="6" class="box"/>
+  <text x="36" y="362" class="ts">A value made in round r and read in round r + k sits in a k-deep register chain that shifts at each round end (chains are shared by lifetime).</text>
+  <text x="36" y="380" class="ts">One clock enable stalls the whole engine (output not taken): phase counter, chains and units stop together, so the schedule never breaks.</text>
+</svg>

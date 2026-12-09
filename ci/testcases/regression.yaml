@@ -29,6 +29,17 @@ tests:
   configs: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
   shape:
     threads: 8
+# The trap kernel's CSR read-modify-write on a warp that takes two SFU packets:
+# every lane reads the value from before the write.
+- id: trap-sfu-packets
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap
+  configs: "-DVX_CFG_SIMD_WIDTH=4"
+  shape:
+    threads: 8
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own
@@ -41,7 +52,7 @@ tests:
   app: lmem_access
   shape:
     threads: 16
-# Two LSU blocks: the read engine on the banks' second port.
+# Two LSU blocks sharing the one engine on the single-ported banks.
 - id: lmem-access-2
   via: blackbox
   drivers:
@@ -62,8 +73,7 @@ tests:
   configs: -DVX_CFG_EXT_A_ENABLE
   shape:
     threads: 16
-# Atomics with two LSU blocks: the read engine drains before an atomic enters
-# the first engine.
+# Atomics with two LSU blocks, both through the one engine.
 - id: lmem-access-amo-iw2
   via: blackbox
   drivers:
@@ -140,6 +150,35 @@ tests:
   configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_ALU_LANES=8 -DVX_CFG_NUM_FPU_LANES=8 -DVX_CFG_NUM_LSU_LANES=8
   shape:
     threads: 16
+# Warp votes on a warp wider than the ALU: the threads reach the ALU in two
+# packets that disagree, and every lane gets the warp's result.
+- id: vote-alu8
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: vote
+  configs: -DVX_CFG_NUM_ALU_LANES=8
+  shape:
+    threads: 16
+# The same in four packets: the middle ones are neither first nor last.
+- id: vote-alu4
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: vote
+  configs: -DVX_CFG_NUM_ALU_LANES=4
+  shape:
+    threads: 16
+# fmaf and __builtin_fmaf compile to an inline fmadd.s (the build fails on a
+# call to libm's fmaf), and the result is rounded once.
+- id: fmaf-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: fmaf
 # Matrix fragment loads and stores (vx_ldm, vx_stm): every shape of the
 # geometry, local and global memory, row strides that are not powers of two,
 # zero/positive/negative offsets, aligned and unaligned register bases.
@@ -455,6 +494,30 @@ tests:
   shape:
     cores: 2
     l2cache: true
+# One core: no device barrier unit is built (USE_GBAR is 0), so the core
+# completes each global barrier itself, as it does a local one.
+- id: gbar-phase-1c-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: gbar_phase
+  shape:
+    cores: 1
+- id: async-gbarrier-1c-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: async_gbarrier
+  shape:
+    cores: 1
+- id: model_parity-async-gbarrier-1c
+  check: model_parity
+  via: blackbox
+  app: async_gbarrier
+  shape:
+    cores: 1
 
 - id: bar-slot-phase-1
   via: blackbox
@@ -504,8 +567,8 @@ tests:
     threads: 4
   args: -m1 -r64 -j16
 # A barrier orders workgroup memory against the local memory's inputs: stores
-# of a pass per lane wait there for the write engine while the read engine is
-# busy, and a read issued after the barrier must not be taken ahead of them.
+# of a pass per lane wait there while the one engine's block arbitration serves
+# another block, and a read issued after the barrier must not be taken ahead of them.
 # The functional kernel's unbounded channels let them queue at the inputs.
 - id: bar-vis-lmem-input
   via: blackbox
@@ -941,3 +1004,39 @@ tests:
   - 64
   app: flash_attn
   args: -N16 -D8
+# Descriptor-mode TEX's latch contract: every trip's csrw VX_CSR_TEX_DESC and
+# vx_tex back to back, the TEX input back-pressured, the handles a function of
+# the warp; each trip must sample its own descriptor. 4 warps, then 48 warps on
+# 4 SFU blocks (a non-power-of-two count per block). Known-bad controls: the
+# per-warp CSR index one bit short (RTL only, must fail at 48 x 4), and the
+# handle read when the request reaches the TEX core instead of at issue.
+- id: tex_desc_csr
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1"
+  touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, hw/rtl/core/VX_csr_unit.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
+- id: tex_desc_csr-w48b4
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
+- id: ctl_tex_desc_csr-badwidx
+  via: blackbox
+  drivers: [rtlsim]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_DBG_TEX_DESC_BAD_WIDX"
+  touches: [hw/rtl/core/VX_sfu_block.sv, tests/regression/tex_desc_csr]
+  expect_fail: true
+- id: ctl_tex_desc_csr-late-latch
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_DBG_TEX_DESC_LATE_LATCH"
+  touches: [hw/rtl/tex/VX_tex_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
+  expect_fail: true

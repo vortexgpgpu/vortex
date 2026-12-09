@@ -21,7 +21,7 @@
 
 `include "VX_raster_define.vh"
 
-module VX_raster_te #(
+module VX_raster_te import VX_raster_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter TILE_LOGSIZE  = 5,
     parameter BLOCK_LOGSIZE = 2
@@ -29,11 +29,15 @@ module VX_raster_te #(
     input wire clk,
     input wire reset,
 
+    // 4 samples per pixel
+    input wire                          msaa,
+
     // Inputs
     input wire                          valid_in,
     input wire [`VX_RASTER_DIM_BITS-1:0] xloc_in,
     input wire [`VX_RASTER_DIM_BITS-1:0] yloc_in,
     input wire [`VX_RASTER_PID_BITS-1:0] pid_in,
+    input raster_rect_t                 scissor_in,
     input wire [2:0][2:0][`RASTER_DATA_BITS-1:0] edges_in,
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     input wire [2:0][`RASTER_DATA_BITS-1:0] zplane_in,
@@ -46,6 +50,7 @@ module VX_raster_te #(
     output wire [`VX_RASTER_DIM_BITS-1:0] xloc_out,
     output wire [`VX_RASTER_DIM_BITS-1:0] yloc_out,
     output wire [`VX_RASTER_PID_BITS-1:0] pid_out,
+    output raster_rect_t                scissor_out,
     output wire [2:0][2:0][`RASTER_DATA_BITS-1:0] edges_out,
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     // Depth plane is constant per primitive; held for the whole tile walk.
@@ -62,11 +67,16 @@ module VX_raster_te #(
     wire stall;
 
     reg [2:0][`RASTER_DATA_BITS-1:0] tile_extents;
+    // Edge value at a pixel's centre minus that at its top-left corner, per edge:
+    // the multisample footprint reaches half a pixel either side of the centre,
+    // so a 4x tile is bounded from its first pixel's corner.
+    reg [2:0][`RASTER_DATA_BITS-1:0] tile_cbias;
     reg [(3 * 3 * `RASTER_DATA_BITS)-1:0] tile_edges;
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     reg [2:0][`RASTER_DATA_BITS-1:0]    tile_zplane;
 `endif
     reg [`VX_RASTER_PID_BITS-1:0]       tile_pid;
+    raster_rect_t                       tile_scissor;
     reg [`VX_RASTER_DIM_BITS-1:0]       tile_xloc;
     reg [`VX_RASTER_DIM_BITS-1:0]       tile_yloc;
     reg [2:0][`RASTER_DATA_BITS-1:0]    tile_edge_eval;
@@ -124,11 +134,15 @@ module VX_raster_te #(
                     // select new tile input
                     tile_valid          <= 1;
                     tile_extents        <= extents_in;
+                    for (integer k = 0; k < 3; ++k) begin
+                        tile_cbias[k]   <= `RASTER_DATA_BITS'($signed(edges_in[k][0] + edges_in[k][1]) >>> 1);
+                    end
                     tile_edges          <= edges_in;
                 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
                     tile_zplane         <= zplane_in;
                 `endif
                     tile_pid            <= pid_in;
+                    tile_scissor        <= scissor_in;
                     tile_xloc           <= xloc_in;
                     tile_yloc           <= yloc_in;
                     tile_edge_eval[0]   <= edges_in[0][2];
@@ -160,7 +174,18 @@ module VX_raster_te #(
 
     wire [2:0][`RASTER_DATA_BITS-1:0] edge_eval;
     for (genvar i = 0; i < 3; ++i) begin : g_edge_eval
-        assign edge_eval[i] = tile_edge_eval[i] + (tile_extents[i] >> tile_level);
+        wire [`RASTER_DATA_BITS-1:0] cbias = msaa ? tile_cbias[i] : '0;
+        // = tile_edge_eval + (tile_extents >> tile_level) - cbias, as one 3:2
+        // compressor and one add: -cbias is ~cbias + 1, the 1 in the compressor
+        // carry's empty low bit (Beacon xilinx: 12 -> fewer levels into pipe_reg)
+        wire [`RASTER_DATA_BITS-1:0] te_a = tile_edge_eval[i];
+        wire [`RASTER_DATA_BITS-1:0] te_b = tile_extents[i] >> tile_level;
+        wire [`RASTER_DATA_BITS-1:0] te_c = ~cbias;
+        wire [`RASTER_DATA_BITS-1:0] te_s = te_a ^ te_b ^ te_c;
+        wire [`RASTER_DATA_BITS-1:0] te_m = (te_a & te_b) | (te_a & te_c) | (te_b & te_c);
+        wire [`RASTER_DATA_BITS-1:0] te_y = {te_m[`RASTER_DATA_BITS-2:0], 1'b1};
+        `UNUSED_VAR (te_m[`RASTER_DATA_BITS-1])
+        assign edge_eval[i] = te_s + te_y;
     end
 
     wire overlap = ~(edge_eval[0][`RASTER_DATA_BITS-1]
@@ -234,6 +259,7 @@ module VX_raster_te #(
     assign xloc_out  = tile_xloc_r;
     assign yloc_out  = tile_yloc_r;
     assign pid_out   = tile_pid;
+    assign scissor_out = tile_scissor;
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     assign zplane_out = tile_zplane;
 `endif

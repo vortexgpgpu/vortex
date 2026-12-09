@@ -17,6 +17,8 @@ SRC_DIR := $(VORTEX_HOME)/tests/vulkan/$(PROJECT)
 SRCS := $(SRC_DIR)/main.c
 
 SHADERS := $(SRC_DIR)/tex_cube.vert \
-           $(SRC_DIR)/cube_faces.frag
+           $(SRC_DIR)/cube_faces.frag \
+           $(SRC_DIR)/cube_seamless.frag \
+           $(SRC_DIR)/cube_lod_seam.frag
 
 include ../common.mk

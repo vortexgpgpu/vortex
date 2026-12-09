@@ -2527,7 +2527,7 @@ private:
       // a register) scales taken at its first element.
       {
         int eb = 0, sb = 0;
-        bool e4m3_scale = false;
+        auto scale = TfrFedp::Scale::E8M0;
         if (fmt_s == vt::mxfp8::id) {
           eb = 4; sb = 3;
         } else if (fmt_s == vt::mxbf8::id) {
@@ -2535,7 +2535,7 @@ private:
         } else if (fmt_s == vt::mxfp4::id) {
           eb = 2; sb = 1;
         } else if (fmt_s == vt::nvfp4::id) {
-          eb = 2; sb = 1; e4m3_scale = true;
+          eb = 2; sb = 1; scale = TfrFedp::Scale::UE4M3;
         } else {
           std::abort();
         }
@@ -2553,10 +2553,20 @@ private:
           sf_a[lane] = uint8_t(scale_a(elem_k));
           sf_b[lane] = uint8_t(scale_b(elem_k));
         }
+        // The datapath's scale slots split its lanes evenly. Sized for the
+        // build, not the uop: a 16-element block (8 compressed elements in
+        // a sparse-capable build) spans 4 / sp lanes of 4-bit elements.
+      #ifdef VX_CFG_TCU_SPARSE_ENABLE
+        constexpr uint32_t kSlotSparse = 2;
+      #else
+        constexpr uint32_t kSlotSparse = 1;
+      #endif
+        uint32_t slot_lanes = std::min<uint32_t>(4 / kSlotSparse, 2 * kFedpWords);
+        uint32_t sf_slots = std::max<uint32_t>(1, (2 * fedp_words) / slot_lanes);
         TfrFedp fedp(eb, sb);
         float c;
         std::memcpy(&c, &c_val, sizeof(c));
-        float d = fedp(a.data(), b.data(), c, fedp_words, sf_a.data(), sf_b.data(), e4m3_scale);
+        float d = fedp(a.data(), b.data(), c, fedp_words, sf_a.data(), sf_b.data(), scale, sf_slots);
         uint32_t d_bits;
         std::memcpy(&d_bits, &d, sizeof(d_bits));
         return d_bits;
@@ -3111,6 +3121,10 @@ TcuUnit::TcuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
 #endif
     , result_stall_in(this, VX_CFG_NUM_TCU_BLOCKS, 2)
     , impl_(new Impl(this, core, sched)) {
+  // the lane-dispatch skid buffer's ready is registered
+  for (auto &input : Inputs) {
+    input.set_registered_ready(true);
+  }
 }
 
 TcuUnit::~TcuUnit() {

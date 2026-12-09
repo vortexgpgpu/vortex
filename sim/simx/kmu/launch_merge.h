@@ -32,6 +32,9 @@ public:
   SimPortOut<kmu_req_t> launch_out;
   SimPortIn<uint8_t> credit_in;
   SimPortOut<uint8_t> credit_out;
+  // A launch with lane words, to the core's SFU as its payload beat goes out,
+  // for the primitive-order merge.
+  SimEventLink<FragLaunch> frag_launch_out;
 
   LaunchMerge(const SimContext &ctx, const char *name)
       : SimObject<LaunchMerge>(ctx, name)
@@ -40,6 +43,7 @@ public:
       , launch_out(this)
       , credit_in(this, 2)
       , credit_out(this)
+      , frag_launch_out(this)
       , arb_(ArbiterType::RoundRobin, 2) {}
 
 protected:
@@ -70,6 +74,7 @@ protected:
       auto req = master_in.pop();
       assert(req.payload_beat);
       launch_out.send(req, 1);
+      frag_launch_out.send(FragLaunch{lanes_, req.lane_payload}, 1);
       locked_ = false;
       return;
     }
@@ -78,6 +83,7 @@ protected:
       uint32_t g = arb_.select(requests);
       auto req = (g == 0) ? kmu_in.pop() : master_in.pop();
       locked_ = req.has_lane_payload;
+      lanes_ = req.block_dim[0];
       launch_out.send(req, 1);
       arb_.commit(g);
       from_kmu_.push(g == 0);
@@ -93,6 +99,8 @@ private:
   Arbiter arb_;
   // a header with lane words went out; its payload beat is next
   bool locked_ = false;
+  // that header's active-lane count
+  uint32_t lanes_ = 0;
 
   friend class SimObject<LaunchMerge>;
 };

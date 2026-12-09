@@ -1,0 +1,61 @@
+/* Copyright © 2026  Vortex GPGPU
+ * SPDX-License-Identifier: MIT
+ *
+ * rqmulti.comp with its two queries in an array, initialized by a loop whose
+ * trip count is known only at run time, and proceeded through an index that
+ * differs between lanes: each lane runs q[k] and then q[k ^ 1], k its own
+ * parity. The lanes of one proceed name different queries, so they wait on
+ * different traces. The pixels are rqmulti's. */
+#version 460
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x = 4, local_size_y = 4) in;
+
+layout(constant_id = 0) const uint WIDTH  = 64;
+layout(constant_id = 1) const uint HEIGHT = 64;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 1, std430) buffer Pixels { uint pixels[]; };
+
+void main()
+{
+   uvec2 gid = gl_GlobalInvocationID.xy;
+   if (gid.x >= WIDTH || gid.y >= HEIGHT)
+      return;
+
+   vec2 ndc = (vec2(gid) + 0.5) / vec2(WIDTH, HEIGHT) * 2.0 - 1.0;
+   vec3 dir = vec3(0.0, 0.0, -1.0);
+   vec3 o0 = vec3(ndc, 1.0);
+   vec3 o1 = vec3(ndc + vec2(-0.25, 0.1), 1.0);
+   vec3 away = vec3(0.0, 0.0, 1000.0);
+
+   /* 2 for the 64x64 image, known only at run time */
+   rayQueryEXT q[2];
+   uint n = uint(pixels.length()) >> 11;
+   for (uint i = 0u; i < n; i++) {
+      uint e = i & 1u;
+      rayQueryInitializeEXT(q[e], tlas, gl_RayFlagsNoneEXT, 0xFFu,
+                            e != 0u ? o1 : o0, 0.0, dir, 2.0);
+   }
+   uint k = gl_LocalInvocationIndex & 1u;
+   for (uint pass = 0u; pass < 2u; pass++) {
+      uint e = k ^ pass;
+      while (rayQueryProceedEXT(q[e])) {
+         if (rayQueryGetIntersectionTypeEXT(q[e], false) ==
+                 gl_RayQueryCandidateIntersectionTriangleEXT &&
+             (e == 0u ? rayQueryGetIntersectionBarycentricsEXT(q[e], false).x > 0.5
+                      : rayQueryGetIntersectionBarycentricsEXT(q[e], false).y > 0.3))
+            rayQueryConfirmIntersectionEXT(q[e]);
+      }
+   }
+
+   uint color = 0xff000000u;
+   if (rayQueryGetIntersectionTypeEXT(q[0], true) ==
+       gl_RayQueryCommittedIntersectionTriangleEXT)
+      color |= uint(rayQueryGetIntersectionBarycentricsEXT(q[0], true).x * 1000.0) + 1u;
+   if (rayQueryGetIntersectionTypeEXT(q[1], true) ==
+       gl_RayQueryCommittedIntersectionTriangleEXT)
+      color |= (uint(rayQueryGetIntersectionBarycentricsEXT(q[1], true).y * 1000.0) + 1u) << 12;
+
+   pixels[gid.y * WIDTH + gid.x] = color;
+}

@@ -13,6 +13,7 @@ Then read the modules for what you touch:
 | | [shared/configuration.md](shared/configuration.md) | `VX_CFG_*` knobs, `ifdef` use, knob-off identity, configuration coverage |
 | | [shared/layering.md](shared/layering.md) | `sw/` and `hw/`/`sim/` isolation, `sw/common`, installed headers |
 | | [shared/evidence.md](shared/evidence.md) | golden data, Beacon, perf and parity evidence, silenced tests |
+| | [shared/design_docs.md](shared/design_docs.md) | when a design doc is created or updated, its skeleton, figures and writing; the changelog |
 | | [../bug_fixes.md](../bug_fixes.md) | root cause, patches, perf/area/timing regressions |
 | Verilog | [verilog/style.md](verilog/style.md) | layout, lint, `ifdef` and trace style |
 | | [verilog/interfaces.md](verilog/interfaces.md) | interface ownership, handshakes, assertions |
@@ -47,7 +48,7 @@ Anything the rules do not cover is the author's call, guided by the principles.
 ### V-IF-2 · MUST · The owner registers its interface
 Rule text.
 Why: the failure the rule prevents.
-Check: the tool, gate or review step that enforces it.
+Check: the tool or gate that enforces it. A rule with no Check line is checked by review.
 ```
 
 The ID is stable: `<area>-<topic>-<n>`, where the area is X (shared), V (Verilog), C (C++), B (bug fixes) or H (process rules homed in `hard_rules.md`). Reviews, skills, `AGENTS.md` and the change-impact policy cite rules by ID; they do not restate them. Every rule lives in exactly one module.
@@ -59,5 +60,5 @@ The ID is stable: `<area>-<topic>-<n>`, where the area is X (shared), V (Verilog
 ## Changing a rule
 
 - Edit the rule in its module only.
-- A new MUST rule is added to `hard_rules.md` and gets the retro audit of [code-review-policy.md](../review/code-review-policy.md) §7.
+- A new MUST rule is added to `hard_rules.md` and gets the retro audit of [maintaining_the_policy.md](../review/maintaining_the_policy.md) §2.
 - A rule that has gone stale is removed. A stale rule is worse than none.

@@ -42,6 +42,28 @@ You can execute the default opncl suite by running the following commands at the
     $ make -C tests/opencl run-simx
     $ make -C tests/opencl run-rtlsim
 
+## Architecture Overrides
+
+`blackbox.sh` takes the common knobs as flags: `--clusters=`, `--cores=`, `--warps=`, `--threads=`, `--l2cache`, `--l3cache`, `--debug=`, `--vcd`, `--perf=`. Anything else goes through `CONFIGS="-D..."` with the `VX_CFG_*` prefix. Defaults live in `VX_config.toml`; edit it only for a change to every build, then re-`configure`.
+
+    $ ./ci/blackbox.sh --driver=simx --app=sgemm --clusters=1 --cores=2 --warps=4 --threads=4 --l2cache
+    $ CONFIGS="-DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_TFR -DITYPE=bf16 -DOTYPE=fp32" ./ci/blackbox.sh --driver=rtlsim --app=sgemm_tcu
+
+`blackbox.sh` rebuilds only the driver. An app built with other `CONFIGS` must be rebuilt with the same ones first:
+
+    $ make -C tests/regression/<app> clean
+    $ CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE" make -C tests/regression/<app>
+    $ CONFIGS="-DVX_CFG_EXT_TCU_ENABLE" ./ci/blackbox.sh --driver=simx --app=<app> --threads=8
+
+Keep smoke and regression runs lean: enable debug or perf collection only for a debug or measurement run.
+
+## Roofline Analysis
+
+`ci/roofline.py` runs a kernel through `blackbox.sh`, can sweep microarchitecture knobs for the best IPC (`--config=fast|random|best`, comma lists as search spaces), and plots a FLOP/cycle roofline. Run it from a configured build directory. `--perf=7` (the default) is needed for the memory-traffic counters; pass the kernel's total FLOPs with `--flops`. The default compute roof is the scalar FPU; for TCU kernels pass `--peak-flops`.
+
+    $ python3 ci/roofline.py --app=sgemm --driver=simx --args="-n128" --flops=4194304 \
+        --cores=1 --warps=4 --threads=8 --issue-width=2 --plot --output=sgemm_roofline.png
+
 ## Creating Your Own Regression Test
 
 Inside `tests/regression` you will find a series of folders which are named based on what they test.

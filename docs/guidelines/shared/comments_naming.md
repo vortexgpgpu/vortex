@@ -19,14 +19,12 @@ Check: `ci/check_comment_history.py` on added lines (`ci/precheck.sh`, CI `style
 - No multi-paragraph docstrings or multi-line block comments for trivial code.
 
 Why: over-detailed comments obscure the code and drift out of sync with later changes.
-Check: review.
 
 ### X-CMT-3 · SHOULD · Comment syntax
 - Use `//` for comments in both languages.
 - C++ may use `/* … */` for a genuine block comment, and Doxygen `///` for public API declarations in installed headers.
 
 Why: one syntax keeps comments greppable and diffs clean.
-Check: review.
 
 ### X-NAM-1 · SHOULD · Naming
 | | Verilog | C++ |
@@ -40,4 +38,3 @@ Check: review.
 Follow the conventions of the file you are editing when they differ.
 
 Why: a name that matches its neighbours reads without lookup.
-Check: review.

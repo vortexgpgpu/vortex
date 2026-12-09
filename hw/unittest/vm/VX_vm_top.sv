@@ -274,7 +274,6 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             .NUM_REQS    (D_LANES),
             .TLB_SIZE    (`VX_CFG_DTLB_SIZE),
             .EXEC_SIDE   (0),
-            .REQ_SKID    (1),
             .DATA_SIZE   (DCACHE_WORD_SIZE),
             .TAG_WIDTH   (DCACHE_TAG_WIDTH_BASE)
         ) dmmu (
@@ -401,7 +400,6 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                 .NUM_REQS    (I_LANES),
                 .TLB_SIZE    (`VX_CFG_ITLB_SIZE),
                 .EXEC_SIDE   (1),
-                .REQ_SKID    (1),
                 .DATA_SIZE   (ICACHE_WORD_SIZE),
                 .TAG_WIDTH   (ICACHE_TAG_WIDTH)
             ) immu (

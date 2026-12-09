@@ -487,3 +487,23 @@ tests:
   args: -n16384 -s64 -d2
   shape:
     l2cache: true
+# PowerVR SDK GaussianBlur, 64x64, frame 0, on the timed 4-core 32x32 device
+# with an L2. Its third launch drove a lazy-fetch refetch past an older fill's
+# eviction of its line in the pipe; the refetch's replays re-tracked their miss
+# outside the admission reservation, and an admitted request's miss then found
+# the L2 MSHR full (aborted before the refetch waited for that fill). Serial timed SimX: about 20 minutes on a host at load 370, where the
+# SIMX_MT=5 lockstep build ran past 2 hours. Opt-in tier `apps`: needs
+# PVR_SDK_BIN and an X11 Mesa in PVR_MESA_PATH (see ci/pvr_app.sh).
+- id: pvr-gaussianblur-4c
+  via: script
+  drivers:
+  - simx
+  tier: apps
+  needs:
+  - pvr_sdk
+  xlen:
+  - 32
+  configs: -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_CORES=4 -DVX_CFG_L2_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_BVH_WIDTH=4 -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_AMO64_ENABLE
+  run: ci/pvr_app.sh GaussianBlur 64 0
+  touches:
+  - sim/simx/mem/

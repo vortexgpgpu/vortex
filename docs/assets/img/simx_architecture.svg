@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 650" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1240" height="650" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">SimX — a launch and one instruction through the model (Core::Impl::tick runs the stages in reverse)</text>
+  <rect x="40" y="52" width="420" height="66" rx="6" class="sw"/>
+  <text x="52" y="76" class="tb">driver</text>
+  <text x="52" y="96" class="ts">runtime backend (libvortex-simx.so), standalone simx,</text>
+  <text x="52" y="111" class="ts">or the SST and gem5 wrappers (Appendix)</text>
+  <rect x="520" y="52" width="300" height="66" rx="6" class="unit"/>
+  <text x="532" y="76" class="tb">KMU</text>
+  <text x="532" y="96" class="ts">launch DCRs → CTAs on every core</text>
+  <text x="532" y="111" class="ts">Processor: clusters, L3, global barrier</text>
+  <path d="M460,85 L516,85" class="flow"/>
+  <text x="466" y="78" class="lbl">DCRs</text>
+  <path d="M670,118 L670,134 L125,134 L125,182" class="flow"/>
+  <text x="680" y="132" class="lbl">CTAs: warp start PC, CTA CSRs</text>
+  <g transform="translate(0,90)">
+
+
+  <rect x="24" y="56" width="1192" height="250" class="grp"/>
+  <text x="36" y="78" class="tt">core.cpp — per-core pipeline; each box is a SimObject or a stage of Core::Impl</text>
+
+  <rect x="40" y="96" width="170" height="90" rx="6" class="core"/>
+  <text x="52" y="120" class="tb"><tspan class="num">①</tspan> schedule</text>
+  <text x="52" y="140" class="ts">Scheduler: PC, tmask,</text>
+  <text x="52" y="156" class="ts">one warp per fetch slice</text>
+
+  <rect x="240" y="96" width="170" height="90" rx="6" class="core"/>
+  <text x="252" y="120" class="tb"><tspan class="num">②</tspan> fetch</text>
+  <text x="252" y="140" class="ts">icache request;</text>
+  <text x="252" y="156" class="ts">Decompressor (RVC)</text>
+
+  <rect x="440" y="96" width="170" height="90" rx="6" class="core"/>
+  <text x="452" y="120" class="tb"><tspan class="num">③</tspan> decode</text>
+  <text x="452" y="140" class="ts">Decoder → Instr;</text>
+  <text x="452" y="156" class="ts">per-warp ibuffer</text>
+
+  <rect x="640" y="96" width="170" height="90" rx="6" class="core"/>
+  <text x="652" y="120" class="tb"><tspan class="num">④</tspan> issue</text>
+  <text x="652" y="140" class="ts">Sequencer (uops),</text>
+  <text x="652" y="156" class="ts">Scoreboard gate</text>
+
+  <rect x="840" y="96" width="170" height="90" rx="6" class="core"/>
+  <text x="852" y="120" class="tb"><tspan class="num">⑤</tspan> operands</text>
+  <text x="852" y="140" class="ts">Operands → OpcUnit:</text>
+  <text x="852" y="156" class="ts">register-file read</text>
+
+  <rect x="1036" y="96" width="166" height="90" rx="6" class="core"/>
+  <text x="1048" y="120" class="tb"><tspan class="num">⑥</tspan> dispatch</text>
+  <text x="1048" y="140" class="ts">Dispatcher: issue</text>
+  <text x="1048" y="156" class="ts">slots → FU lanes</text>
+
+  <rect x="440" y="214" width="570" height="76" rx="6" class="unit"/>
+  <text x="452" y="238" class="tb"><tspan class="num">⑦</tspan> execute — FuncUnit: ISA semantics and timing</text>
+  <text x="452" y="258" class="ts">ALU, FPU, LSU, SFU {WCTL, CSR, TFU, DXA, TEX, RASTER, OM, RTU}, TCU</text>
+  <text x="452" y="276" class="ts">result after the unit's latency, on its output port</text>
+
+  <rect x="40" y="214" width="370" height="76" rx="6" class="core"/>
+  <text x="52" y="238" class="tb"><tspan class="num">⑧</tspan> commit</text>
+  <text x="52" y="258" class="ts">commit queues → arbiter → OpcUnit writeback;</text>
+  <text x="52" y="276" class="ts">scoreboard release; branch/warp control</text>
+
+  <line x1="210" y1="141" x2="236" y2="141" class="flow"/>
+  <line x1="410" y1="141" x2="436" y2="141" class="flow"/>
+  <line x1="610" y1="141" x2="636" y2="141" class="flow"/>
+  <line x1="810" y1="141" x2="836" y2="141" class="flow"/>
+  <line x1="1010" y1="141" x2="1032" y2="141" class="flow"/>
+  <path d="M1119 186 L1119 252 L1014 252" class="flow"/>
+  <line x1="440" y1="252" x2="414" y2="252" class="flow"/>
+  <path d="M125 214 L125 190" class="flow"/>
+  <text x="132" y="206" class="lbl">warp release</text>
+
+  <rect x="24" y="330" width="1192" height="210" class="grp"/>
+  <text x="250" y="352" class="tt">memory leg of execute (sim/simx/mem, amo) — requests carry line data and byte enables</text>
+
+  <rect x="40" y="370" width="200" height="80" rx="6" class="unit"/>
+  <text x="52" y="394" class="tb"><tspan class="num">⑦a</tspan> LSU</text>
+  <text x="52" y="414" class="ts">loads, stores, AMOs;</text>
+  <text x="52" y="430" class="ts">one request per uop</text>
+
+  <rect x="270" y="370" width="200" height="80" rx="6" class="unit"/>
+  <text x="282" y="394" class="tb">MemCoalescer</text>
+  <text x="282" y="414" class="ts">per LSU block;</text>
+  <text x="282" y="430" class="ts">LocalMem switch</text>
+
+  <rect x="500" y="370" width="200" height="80" rx="6" class="mem"/>
+  <text x="512" y="394" class="tb">L1 Cache</text>
+  <text x="512" y="414" class="ts">tags, MSHRs, line data,</text>
+  <text x="512" y="430" class="ts">AMO unit; MMU (VM)</text>
+
+  <rect x="730" y="370" width="200" height="80" rx="6" class="mem"/>
+  <text x="742" y="394" class="tb">L2 / L3</text>
+  <text x="742" y="414" class="ts">CacheCluster (shared)</text>
+  <text x="742" y="430" class="ts">+ CP LLC port at the LLC</text>
+
+  <rect x="960" y="370" width="240" height="80" rx="6" class="mem"/>
+  <text x="972" y="394" class="tb">Memory</text>
+  <text x="972" y="414" class="ts">dram_sim channels;</text>
+  <text x="972" y="430" class="ts">RAM holds the data</text>
+
+  <line x1="240" y1="410" x2="266" y2="410" class="flow"/>
+  <line x1="470" y1="410" x2="496" y2="410" class="flow"/>
+  <line x1="700" y1="410" x2="726" y2="410" class="flow"/>
+  <line x1="930" y1="410" x2="956" y2="410" class="flow"/>
+  <text x="1002" y="478" class="ts">pre-send hook → SST mirror</text>
+  <path d="M990 450 L990 500 L140 500 L140 454" class="flowb"/>
+  <text x="520" y="520" class="lbl">MemRsp: load data returns up the hierarchy to the LSU result port</text>
+  <path d="M700 290 L700 316 L200 316 L200 366" class="flow"/>
+  </g>
+</svg>

@@ -24,8 +24,10 @@ constexpr uint32_t kRefillLag = 512;
 #endif
 
 // Barrier numbers: full[s] = stage s landed, empty[s] = every warp is done
-// reading it. Async: no warp arrives on full[s]; its phase completes when the
-// stage's expected transfers complete, and the warps only wait on it. Every
+// reading it. Async: only the producer arrives on full[s], right after it
+// registers the stage's transfers (PTX mbarrier.arrive.expect_tx), so its
+// phase completes when the transfers complete; the other warps only wait on
+// it. Every
 // warp arrives on empty[s] without blocking and only the producer waits on
 // it. Sync: both are CTA-wide barriers.
 constexpr uint32_t kBarFull = 1;
@@ -158,6 +160,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     const uint32_t tcol = (t % tiles_x) * cta_N;
     const uint32_t k = (g % psteps) * BK;
     vx_barrier_expect_tx(full_id(s), 2);
+#if ASYNC
+    vx_barrier_arrive(full_id(s), 1); // the producer's arrival (arrive.expect_tx)
+#endif
     vx_dxa_issue_2d_wg(kDescA, full_id(s), L.A(s), k, trow);
 #if B_KMAJOR
     vx_dxa_issue_2d_wg(kDescB, full_id(s), L.B(s), k, tcol);

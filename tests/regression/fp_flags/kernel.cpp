@@ -152,7 +152,54 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     (void)q0; (void)q1; (void)q2; (void)q3; (void)q4; (void)q5;
     res = (uint32_t)bits;
   } break;
+  case FF_OP_FCVT_WU: {
+    // The integer result is XLEN wide: on RV64 a W result is sign-extended.
+    long r;
+    __asm__ volatile("csrw frm, %2\n\tfcvt.wu.s %0, %1, dyn\n\tcsrwi frm, 0"
+                     : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
+    res = (unsigned long)r;
+  } break;
+  case FF_OP_FCVT_W: {
+    long r;
+    __asm__ volatile("csrw frm, %2\n\tfcvt.w.s %0, %1, dyn\n\tcsrwi frm, 0"
+                     : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
+    res = (unsigned long)r;
+  } break;
+  case FF_OP_FMADD:
+  case FF_OP_FMSUB:
+  case FF_OP_FNMSUB:
+  case FF_OP_FNMADD: {
+    float fc = mv_w_x(src[i].c);
+    long rm = src[i].rm;
+    __asm__ volatile("csrw frm, %0" :: "r"(rm));
+    switch (op) {
+    case FF_OP_FMADD:  __asm__ volatile("fmadd.s %0, %1, %2, %3, dyn"  : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
+    case FF_OP_FMSUB:  __asm__ volatile("fmsub.s %0, %1, %2, %3, dyn"  : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
+    case FF_OP_FNMSUB: __asm__ volatile("fnmsub.s %0, %1, %2, %3, dyn" : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
+    default:           __asm__ volatile("fnmadd.s %0, %1, %2, %3, dyn" : "=f"(fr) : "f"(fa), "f"(fb), "f"(fc)); break;
+    }
+    res = mv_x_w(fr);
+    __asm__ volatile("csrwi frm, 0");
+  } break;
+  case FF_OP_FMUL:
+  case FF_OP_FDIV: {
+    long rm = src[i].rm;
+    __asm__ volatile("csrw frm, %0" :: "r"(rm));
+    if (op == FF_OP_FMUL) {
+      __asm__ volatile("fmul.s %0, %1, %2, dyn" : "=f"(fr) : "f"(fa), "f"(fb));
+    } else {
+      __asm__ volatile("fdiv.s %0, %1, %2, dyn" : "=f"(fr) : "f"(fa), "f"(fb));
+    }
+    res = mv_x_w(fr);
+    __asm__ volatile("csrwi frm, 0");
+  } break;
 #if __riscv_xlen == 64
+  case FF_OP_FCVT_L: {
+    long r;
+    __asm__ volatile("csrw frm, %2\n\tfcvt.l.s %0, %1, dyn\n\tcsrwi frm, 0"
+                     : "=r"(r) : "f"(fa), "r"((long)src[i].rm));
+    res = (unsigned long)r;
+  } break;
   default: {
     double da = mv_d_x(src[i].a);
     double db = mv_d_x(src[i].b);
@@ -166,6 +213,24 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
     case FF_OP_FEQ:    FCMP("feq.d", cmp, da, db);    res = cmp; break;
     case FF_OP_FLT:    FCMP("flt.d", cmp, da, db);    res = cmp; break;
     case FF_OP_FLE:    FCMP("fle.d", cmp, da, db);    res = cmp; break;
+    case FF_OP_FCVT_WU: {
+      long r;
+      __asm__ volatile("csrw frm, %2\n\tfcvt.wu.d %0, %1, dyn\n\tcsrwi frm, 0"
+                       : "=r"(r) : "f"(da), "r"((long)src[i].rm));
+      res = (unsigned long)r;
+    } break;
+    case FF_OP_FCVT_W: {
+      long r;
+      __asm__ volatile("csrw frm, %2\n\tfcvt.w.d %0, %1, dyn\n\tcsrwi frm, 0"
+                       : "=r"(r) : "f"(da), "r"((long)src[i].rm));
+      res = (unsigned long)r;
+    } break;
+    case FF_OP_FCVT_L: {
+      long r;
+      __asm__ volatile("csrw frm, %2\n\tfcvt.l.d %0, %1, dyn\n\tcsrwi frm, 0"
+                       : "=r"(r) : "f"(da), "r"((long)src[i].rm));
+      res = (unsigned long)r;
+    } break;
     default: break;
     }
   } break;

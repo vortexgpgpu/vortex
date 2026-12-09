@@ -32,13 +32,14 @@
 namespace vortex {
 namespace graphics {
 
-
 // The bin-sort key packs the pid into its low PIPE_PRIM_BITS; the RASTER unit
 // then addresses that pid with a VX_RASTER_PID_BITS-wide field. The key field
-// must be at least as wide as the consumer pid, and the real visible-prim cap is
-// the tighter VX_RASTER_PID_BITS (enforced at runtime in Binning / append).
+// must be at least as wide as the consumer pid, and a pass's records are bounded
+// by the tighter GFX_RASTER_MAX_PRIMS (enforced in Binning / append).
 static_assert(PIPE_PRIM_BITS >= VX_RASTER_PID_BITS,
               "bin-sort key pid field (PIPE_PRIM_BITS) must hold a RASTER pid");
+static_assert(PIPE_PASS_MAX_PRIMS * SETUP_MAX_SUB <= GFX_RASTER_MAX_PRIMS,
+              "a front-end pass must fit one RASTER pass");
 
 ///////////////////////////////////////////////////////////////////////////////
 // Binning: scan primitives, build per-tile primitive-ID lists, emit the
@@ -121,15 +122,12 @@ uint32_t Binning(std::vector<uint8_t>& tilebuf,
     }
   }
 
-  // pid aliasing guard: the RASTER unit addresses primitives with a
-  // VX_RASTER_PID_BITS-wide pid (the rast_prim index). A scene with more visible
-  // primitives than that field can hold would silently alias on the device, so
-  // reject it loudly here rather than corrupt the frame. (PIPE_PRIM_BITS — the
-  // bin-sort key's pid field — is >= this; see the static_assert above.)
-  if (rast_prims.size() > (size_t(1) << VX_RASTER_PID_BITS)) {
-    printf("error: Binning: %zu visible primitives exceed the %u-bit RASTER pid "
-           "field (max %u)\n", rast_prims.size(), (unsigned)VX_RASTER_PID_BITS,
-           (1u << VX_RASTER_PID_BITS));
+  // The records are one RASTER pass, which addresses at most
+  // GFX_RASTER_MAX_PRIMS primitives; the caller splits a larger draw into passes.
+  if (rast_prims.size() > GFX_RASTER_MAX_PRIMS) {
+    printf("error: Binning: %zu visible primitives exceed the %u-primitive RASTER "
+           "pass\n",
+           rast_prims.size(), GFX_RASTER_MAX_PRIMS);
     return 0;
   }
 
@@ -327,18 +325,18 @@ vx_result_t FrontEndPool::init(vx_device_h dev, vx_kernel_h setup_k,
 
   struct Region { uint64_t* addr; uint64_t bytes; };
   const Region scratch[] = {
-    { &impl_->keep,     NT * 4 },
-    { &impl_->offset,   (NT + 1) * 4 },
-    { &impl_->tsum,     T * 4 },
-    { &impl_->bbox,     NT * MS * BBOX_SZ },
-    { &impl_->bcount,   NT * MS * 4 },
-    { &impl_->boffset,  (NT * MS + 1) * 4 },
-    { &impl_->keys,     (uint64_t)keys_cap * 4 },
-    { &impl_->btsum,    T * 4 },
-    { &impl_->thist,    T * B * 4 },
-    { &impl_->bincount, B * 4 },
-    { &impl_->binbase,  B * 4 },
-    { &impl_->meta,     3 * 4 },
+      {&impl_->keep, NT * 4},
+      {&impl_->offset, (NT + 1) * 4},
+      {&impl_->tsum, T * 4},
+      {&impl_->bbox, NT * MS * BBOX_SZ},
+      {&impl_->bcount, NT * MS * 4},
+      {&impl_->boffset, (NT * MS + 1) * 4},
+      {&impl_->keys, (uint64_t)keys_cap * 4},
+      {&impl_->btsum, T * 4},
+      {&impl_->thist, T * B * 4},
+      {&impl_->bincount, B * 4},
+      {&impl_->binbase, B * 4},
+      {&impl_->meta, PIPE_META_WORDS * 4},
   };
   uint64_t slab_bytes = 0;
   for (const auto& rg : scratch) slab_bytes = align_up(slab_bytes, SLAB_ALIGN) + rg.bytes;
@@ -363,9 +361,10 @@ vx_result_t FrontEndPool::init(vx_device_h dev, vx_kernel_h setup_k,
 vx_result_t FrontEndPool::append(DrawCommands& dc, uint64_t verts_addr,
                                  uint32_t num_tris) const {
   if (!impl_ || num_tris > impl_->max_tris) return VX_ERR_INVALID_VALUE;
-  // pid aliasing guard (see Binning): the RASTER pid field is VX_RASTER_PID_BITS
-  // wide, so more primitives than it can address would silently alias.
-  if (num_tris > (uint32_t(1) << VX_RASTER_PID_BITS)) return VX_ERR_INVALID_VALUE;
+  // One front-end pass feeds one RASTER pass (see Binning).
+  if (num_tris > PIPE_PASS_MAX_PRIMS) {
+    return VX_ERR_INVALID_VALUE;
+  }
 
   // One pipe_arg_t, mutated per stage. DrawCommands::launch copies the blob on
   // each call, so the nine launches each capture their own stage value.
@@ -456,6 +455,7 @@ void emit_om(const om_state_t& s, W&& w) {
   }
   w(VX_DCR_OM_DEPTH_FUNC,        s.depth_func);
   w(VX_DCR_OM_DEPTH_WRITEMASK,   s.depth_writemask);
+  w(VX_DCR_OM_DEPTH_FORMAT, s.depth_format);
   w(VX_DCR_OM_EARLYZ_SAFE,       s.earlyz_safe);
   w(VX_DCR_OM_APERTURE_XBITS,        s.aperture_xbits);
   w(VX_DCR_OM_APERTURE_YBITS,        s.aperture_ybits);
@@ -477,7 +477,7 @@ void emit_om(const om_state_t& s, W&& w) {
 template <class W>
 void emit_tex(const tex_state_t& s, W&& w) {
   w(VX_DCR_TEX_STAGE,  s.stage);
-  w(VX_DCR_TEX_LOGDIM, (s.logheight << 16) | s.logwidth);
+  w(VX_DCR_TEX_DIM, (s.height << 16) | s.width);
   w(VX_DCR_TEX_FORMAT, s.format);
   w(VX_DCR_TEX_FILTER, s.filter);
   w(VX_DCR_TEX_WRAP,   (s.wrap_v << 16) | s.wrap_u);

@@ -50,6 +50,17 @@ const char* program = nullptr;
 const char* ckpt_dir = nullptr;  // -C: launch checkpoint directory
 long long ckpt_launch = -1;      // -L: the launch to replay
 
+// -L's launch index: decimal digits only, the whole argument (18 digits at
+// most, so it fits a long long)
+static long long parse_launch_index(const char *arg) {
+  const std::string s(arg);
+  if (s.empty() || s.size() > 18 || s.find_first_not_of("0123456789") != std::string::npos) {
+    std::cerr << "Error: -L takes a launch index, not '" << s << "'" << std::endl;
+    exit(-1);
+  }
+  return std::stoll(s);
+}
+
 static void parse_args(int argc, char **argv) {
   	int c;
         while ((c = getopt(argc, argv, "shdp:VC:L:")) != -1) {
@@ -70,7 +81,7 @@ static void parse_args(int argc, char **argv) {
         ckpt_dir = optarg;
         break;
       case 'L':
-        ckpt_launch = atoll(optarg);
+        ckpt_launch = parse_launch_index(optarg);
         break;
     	case 'h':
       	show_usage();
@@ -98,6 +109,11 @@ static void parse_args(int argc, char **argv) {
 		show_usage();
     exit(-1);
 	}
+  // -L names a launch of the checkpoint -C gives, so it needs one
+  if (ckpt_launch >= 0) {
+    std::cerr << "Error: -L needs -C <dir>" << std::endl;
+    exit(-1);
+  }
 }
 
 int main(int argc, char **argv) {

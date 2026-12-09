@@ -64,72 +64,7 @@ module VX_pending_size #(
         reg empty_r, alm_empty_r;
         reg full_r, alm_full_r;
 
-        localparam MAX_INCR = (1 << INCRW) - 1;
-        localparam MAX_DECR = (1 << DECRW) - 1;
-        localparam NUM_STEPS = MAX_INCR + MAX_DECR + 1;
-
-        if ((INCRW != 1 || DECRW != 1) && (NUM_STEPS <= 8)) begin : g_select_step
-
-            // incr/decr typically arrive late, so every next size and its flags
-            // are computed from size_r alone and they only select one.
-            localparam DELTAW = `MIN(SIZEW, `MAX(INCRW, DECRW)+1);
-
-            logic [SIZEW-1:0] size_r;
-            wire [NUM_STEPS-1:0][SIZEW+3:0] step_data;
-
-            for (genvar s = 0; s < NUM_STEPS; ++s) begin : g_steps
-                wire [SIZEW-1:0] step_size = size_r + SIZEW'(s - MAX_DECR);
-                assign step_data[s] = {step_size,
-                                       (step_size == SIZEW'(0)),
-                                       (step_size == SIZEW'(SIZE)),
-                                       (step_size <= SIZEW'(ALM_EMPTY)),
-                                       (step_size >= SIZEW'(ALM_FULL))};
-            end
-
-            // each (incr, decr) pair is decoded directly, so no adder sits on them
-            wire [NUM_STEPS-1:0] step_hot;
-            for (genvar s = 0; s < NUM_STEPS; ++s) begin : g_hot
-                wire [MAX_INCR:0][MAX_DECR:0] pair_hit;
-                for (genvar i = 0; i <= MAX_INCR; ++i) begin : g_i
-                    for (genvar j = 0; j <= MAX_DECR; ++j) begin : g_j
-                        assign pair_hit[i][j] = (i - j + MAX_DECR == s) && (incr == INCRW'(i)) && (decr == DECRW'(j));
-                    end
-                end
-                assign step_hot[s] = (| pair_hit);
-            end
-
-            wire [SIZEW-1:0] size_n;
-            wire empty_n, full_n, alm_empty_n, alm_full_n;
-            VX_onehot_mux #(
-                .DATAW (SIZEW + 4),
-                .N     (NUM_STEPS)
-            ) step_mux (
-                .data_in  (step_data),
-                .sel_in   (step_hot),
-                .data_out ({size_n, empty_n, full_n, alm_empty_n, alm_full_n})
-            );
-
-            always @(posedge clk) begin
-                if (reset) begin
-                    empty_r     <= 1;
-                    full_r      <= 0;
-                    alm_empty_r <= 1;
-                    alm_full_r  <= 0;
-                    size_r      <= '0;
-                end else begin
-                    `ASSERT((DELTAW'(incr) <= DELTAW'(decr)) || (size_n >= size_r), ("runtime error: counter overflow"));
-                    `ASSERT((DELTAW'(incr) >= DELTAW'(decr)) || (size_n <= size_r), ("runtime error: counter underflow"));
-                    empty_r     <= empty_n;
-                    full_r      <= full_n;
-                    alm_empty_r <= alm_empty_n;
-                    alm_full_r  <= alm_full_n;
-                    size_r      <= size_n;
-                end
-            end
-
-            assign size = size_r;
-
-        end else if (INCRW != 1 || DECRW != 1) begin : g_wide_step
+        if (INCRW != 1 || DECRW != 1) begin : g_wide_step
 
             localparam DELTAW = `MIN(SIZEW, `MAX(INCRW, DECRW)+1);
 
@@ -139,6 +74,27 @@ module VX_pending_size #(
 
             assign size_n = $signed(size_r) + SIZEW'($signed(delta));
 
+            // The step usually arrives late (a grant, a handshake). With few
+            // step values the next size and its flags are formed for each
+            // {incr, decr} from the registered size, and the step selects them.
+            localparam NI = 1 << INCRW;
+            localparam ND = 1 << DECRW;
+            wire [SIZEW+3:0] next_sf;   // {empty, full, alm_empty, alm_full, size}
+            if (NI * ND <= 16) begin : g_cand
+                wire [NI*ND-1:0][SIZEW+3:0] cand;
+                for (genvar i = 0; i < NI; ++i) begin : g_i
+                    for (genvar j = 0; j < ND; ++j) begin : g_j
+                        wire [SIZEW-1:0] sz = size_r + SIZEW'(i) - SIZEW'(j);
+                        assign cand[i * ND + j] = {(sz == SIZEW'(0)), (sz == SIZEW'(SIZE)),
+                                                   (sz <= SIZEW'(ALM_EMPTY)), (sz >= SIZEW'(ALM_FULL)), sz};
+                    end
+                end
+                assign next_sf = cand[{incr, decr}];
+            end else begin : g_direct
+                assign next_sf = {(size_n == SIZEW'(0)), (size_n == SIZEW'(SIZE)),
+                                  (size_n <= SIZEW'(ALM_EMPTY)), (size_n >= SIZEW'(ALM_FULL)), size_n};
+            end
+
             always @(posedge clk) begin
                 if (reset) begin
                     empty_r     <= 1;
@@ -149,11 +105,7 @@ module VX_pending_size #(
                 end else begin
                     `ASSERT((DELTAW'(incr) <= DELTAW'(decr)) || (size_n >= size_r), ("runtime error: counter overflow"));
                     `ASSERT((DELTAW'(incr) >= DELTAW'(decr)) || (size_n <= size_r), ("runtime error: counter underflow"));
-                    empty_r     <= (size_n == SIZEW'(0));
-                    full_r      <= (size_n == SIZEW'(SIZE));
-                    alm_empty_r <= (size_n <= SIZEW'(ALM_EMPTY));
-                    alm_full_r  <= (size_n >= SIZEW'(ALM_FULL));
-                    size_r      <= size_n;
+                    {empty_r, full_r, alm_empty_r, alm_full_r, size_r} <= next_sf;
                 end
             end
 
@@ -196,7 +148,10 @@ module VX_pending_size #(
                 wire is_empty_n = (used_r == ADDRW'(1));
                 wire is_full_n  = (used_r == ADDRW'(SIZE-1));
 
-                wire [1:0] delta = {~incr & decr, incr ^ decr};
+                // The count's next values come from the register alone, so the
+                // late incr and decr only select one: no carry chain after them.
+                wire [ADDRW-1:0] used_inc = used_r + ADDRW'(1);
+                wire [ADDRW-1:0] used_dec = used_r - ADDRW'(1);
 
                 always @(posedge clk) begin
                     if (reset) begin
@@ -204,18 +159,21 @@ module VX_pending_size #(
                         full_r  <= 0;
                         used_r  <= '0;
                     end else begin
+                        `ASSERT(~(incr && ~decr && full_r), ("runtime error: counter overflow"));
+                        `ASSERT(~(decr && ~incr && empty_r), ("runtime error: counter underflow"));
                         if (incr) begin
                             if (~decr) begin
                                 empty_r <= 0;
                                 if (is_full_n)
                                     full_r <= 1;
+                                used_r <= used_inc;
                             end
                         end else if (decr) begin
                             full_r <= 0;
                             if (is_empty_n)
                                 empty_r <= 1;
+                            used_r <= used_dec;
                         end
-                        used_r <= $signed(used_r) + ADDRW'($signed(delta));
                     end
                 end
 
@@ -227,6 +185,8 @@ module VX_pending_size #(
                         full_r  <= 0;
                         used_r  <= '0;
                     end else begin
+                        `ASSERT(~(incr && ~decr && full_r), ("runtime error: counter overflow"));
+                        `ASSERT(~(decr && ~incr && empty_r), ("runtime error: counter underflow"));
                         empty_r <= (empty_r & ~incr) | (~full_r & decr & ~incr);
                         full_r  <= (~empty_r & incr & ~decr) | (full_r & ~(decr ^ incr));
                         used_r  <= used_r ^ (incr ^ decr);

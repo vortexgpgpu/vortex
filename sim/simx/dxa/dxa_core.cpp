@@ -1099,6 +1099,13 @@ private:
 
     constexpr uint64_t kRowMask = ~uint64_t(DxaCore::LMEM_ROW_SIZE - 1);
     uint64_t beat_row = UINT64_MAX;
+    // Multicast replays each beat to every receiver before the next beat, as
+    // the RTL replays each drained word (VX_dxa_smem_wr replay_vec). Receivers
+    // are whole rows apart, so every receiver's beat covers the same elements:
+    // the element cursor rewinds to the beat start until the last receiver.
+    const uint32_t beat_e0 = w.km_elem_idx;
+    bool beat_sent = false;
+    bool line_done = false;
 
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
     // A swizzled row-major beat permutes the 16-byte chunks of its LMEM row,
@@ -1114,10 +1121,6 @@ private:
 #endif
 
     for (uint32_t emitted = 0; emitted < DxaCore::LMEM_PORTS_PER_CORE; ++emitted) {
-      slot = w.drain_slot;
-      if (slot == UINT32_MAX) {
-        break; // slot released mid-beat
-      }
       auto& s = w.inflight[slot];
 
       const LineWork& lw = s.work;
@@ -1126,8 +1129,7 @@ private:
       // One cache-line read fans out to its scattered writes, one element per
       // beat: the scatter destinations are not contiguous, so each element is
       // its own byte-masked write. Cursors: km_elem_idx advances one element
-      // per beat; mc_cta_idx replays the whole group to each multicast
-      // receiver.
+      // per beat; mc_cta_idx replays each beat to each multicast receiver.
       const uint32_t num_elems = lw.km_num_elems ? lw.km_num_elems : 1;
       const uint32_t e0        = w.km_elem_idx;
       const uint32_t wlen      = lw.valid_length;
@@ -1199,15 +1201,10 @@ private:
           swz_bar = x.req.bar_id + this->mc_bar_off(x, cta_warp_idx);
         }
         ++x.writes_emitted;
-        // the span is written: next multicast receiver, or release the slot
-        w.km_elem_idx = 0;
-        if (x.is_multicast && (w.mc_cta_idx + 1) < x.cta_indices.size()) {
-          ++w.mc_cta_idx;
-        } else {
-          w.mc_cta_idx = 0;
-          this->release_slot(w, slot);
-        }
-        continue;
+        // the span is the line's write; the replay or release follows the beat
+        beat_sent = true;
+        line_done = true;
+        break;
       }
 #endif
 
@@ -1267,6 +1264,7 @@ private:
       }
 
       lmem_ch.send(req);
+      beat_sent = true;
       if (req.flags.dxa_notify_done) {
         simobject_->bar_release_out.at(dst_cid).send(req.flags.dxa_notify_bar_id,
                                                      DxaCore::LMEM_WRITE_DELAY);
@@ -1279,18 +1277,13 @@ private:
         ++perf_stats_.lmem_writes;
       }
 
-      // Advance scatter cursor (to the next unwritten element); then multicast
-      // cursor; then release the slot.
+      // Advance the scatter cursor to the next unwritten element; the beat
+      // ends at the line's last element.
       if (!is_last_elem) {
         w.km_elem_idx = ee;
       } else {
-        w.km_elem_idx = 0;
-        if (x.is_multicast && (w.mc_cta_idx + 1) < x.cta_indices.size()) {
-          ++w.mc_cta_idx;
-        } else {
-          w.mc_cta_idx = 0;
-          this->release_slot(w, slot);
-        }
+        line_done = true;
+        break;
       }
       if (beat_scatter) {
         break; // a scatter beat writes one element
@@ -1329,6 +1322,22 @@ private:
       ++perf_stats_.lmem_writes;
     }
 #endif
+
+    if (!beat_sent)
+      return;
+
+    // Next multicast receiver: replay the same beat. After the last receiver
+    // (or for a unicast), move on; at the line's end release the slot.
+    if (x.is_multicast && (w.mc_cta_idx + 1) < x.cta_indices.size()) {
+      ++w.mc_cta_idx;
+      w.km_elem_idx = beat_e0;
+      return;
+    }
+    w.mc_cta_idx = 0;
+    if (line_done) {
+      w.km_elem_idx = 0;
+      this->release_slot(w, w.drain_slot);
+    }
   }
 
   // The socket core a multicast beat writes: the issuer's, or with XSM

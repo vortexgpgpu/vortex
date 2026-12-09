@@ -13,6 +13,11 @@ CXXFLAGS += -fPIC
 # inlines it with aligned 16-byte stores, faulting on a destination that is only
 # 8-byte aligned in the root class (NUM_THREADS=16 + RTU crashes in reset).
 CXXFLAGS += -fno-tree-loop-distribute-patterns
+# WORKAROUND: GCC 13.3 crashes (ICE in backward_pass, tree-vect-slp.cc:5201) in
+# the SLP vectorizer on the generated sequential blocks of a large model;
+# basic-block vectorization buys the generated code next to nothing.
+# Proper fix: limit this to the GCC releases that crash once a fixed one ships.
+CXXFLAGS += -fno-tree-slp-vectorize
 CXXFLAGS += -I$(SRC_DIR) -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(SIM_COMMON_DIR) -I$(SW_COMMON_DIR) -I$(DESTDIR)
 CXXFLAGS += -I/$(THIRD_PARTY_DIR)/softfloat/source/include
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/ext/spdlog/include
@@ -115,7 +120,7 @@ endif
 # Add RASTER extension sources
 ifneq (,$(filter -DVX_CFG_EXT_RASTER_ENABLE, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/raster/VX_raster_pkg.sv
-	RTL_INCLUDE += -I$(RTL_DIR)/raster
+	RTL_INCLUDE += -I$(RTL_DIR)/raster -I$(ROOT_DIR)/hw/raster
 endif
 
 # Add OM extension sources
@@ -214,9 +219,10 @@ ifdef VCD
 	CXXFLAGS += -DVCD_OUTPUT
 endif
 
-# Enable SAIF tracing
+# Enable SAIF tracing. SAIF_TRACE builds the synthesized datapaths in place of
+# their DPI models (VX_define.vh), so the activity is the synthesized core's.
 ifdef SAIF
-	VL_FLAGS += --trace-saif
+	VL_FLAGS += --trace-saif -DSAIF_TRACE
 	CXXFLAGS += -DSAIF_OUTPUT
 endif
 

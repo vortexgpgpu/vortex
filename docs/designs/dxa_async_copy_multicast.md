@@ -254,17 +254,11 @@ row-major `swizzle` mode,
    replace the flat `work_list` engine with Setup/AddrGen/GmemReq/RspBuf/
    SmemWr sub-objects for true RTL module-correspondence and on-demand
    address generation.
-4. **Dead-code cleanup**: remove the uninstantiated
-   [`VX_dxa_rsp_buf.sv`](../../hw/rtl/dxa/VX_dxa_rsp_buf.sv), the dead pkg
-   types (`dxa_issue_dec_t`, `dxa_worker_cmd_t`, `dxa_completion_info_t`,
-   `dxa_smem_done_t`), and correct the stale
-   [`VX_dxa_worker.sv:16`](../../hw/rtl/dxa/VX_dxa_worker.sv#L16) header
-   that still names 5 submodules including rsp_buf.
-5. **Reserved META extension fields** `INTERLEAVE`/`L2PROMO`
+4. **Reserved META extension fields** `INTERLEAVE`/`L2PROMO`
    ([`VX_types.toml:282-291`](../../VX_types.toml#L282)) — allocated but
    wired nowhere; placeholders for L2 prefetch promotion. `SWIZZLE` is wired
    for the 128-byte mode only (`VX_CFG_TCU_SWIZZLE_ENABLE`).
-6. **Cluster-scope cross-SM multicast** (receivers in other sockets),
+5. **Cluster-scope cross-SM multicast** (receivers in other sockets),
    through the L2 crossbar: an L2 response delivered to several sockets
    (fork) or a socket-to-socket push turned around in the crossbar. Both
    edit the L2 / cluster memory interconnect (a shared unit, V-ISO-6), and

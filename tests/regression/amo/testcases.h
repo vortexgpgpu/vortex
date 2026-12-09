@@ -506,6 +506,68 @@ public:
   }
 };
 
+// 20/21) LR/SC hart isolation (global / local memory; 16/17 without Zacas):
+//     in each warp thread 0 holds an LR reservation while every other thread issues an SC to the
+//     same word. A reservation belongs to one hart, so all those SCs must fail
+//     and leave the word unwritten; thread 0's own SC may succeed or fail, but
+//     the word must agree with what it reported.
+class Test_LRSC_HART_ISOLATION : public ITestCase {
+public:
+  Test_LRSC_HART_ISOLATION(TestSuite *s, const char *name, uint32_t num_threads, bool lmem)
+      : ITestCase(s, name)
+      , num_threads_(num_threads)
+      , lmem_(lmem) {}
+  void setup(uint32_t n, uint32_t * /*shared*/, uint32_t *per_hart) override {
+    for (uint32_t h = 0; h < n; ++h) {
+      per_hart[h] = SENTINEL;
+    }
+  }
+  int verify(uint32_t n, uint32_t /*iters*/,
+             const uint32_t *shared, const uint32_t *per_hart) override {
+    int errors = 0;
+    uint32_t warps = 0;
+    for (uint32_t w = 0; w + num_threads_ <= n; w += num_threads_) {
+      if (per_hart[w] == SENTINEL) {
+        continue; // warp not launched
+      }
+      ++warps;
+      const uint32_t word = shared[w * 16 + 1]; // as thread 0 read it
+      for (uint32_t t = 1; t < num_threads_; ++t) {
+        if (per_hart[w + t] == 0) {
+          if (errors < 8) {
+            std::cout << "  hart " << (w + t) << " (warp hart " << w << ", thread " << t
+                      << "): SC without a reservation succeeded" << std::endl;
+          }
+          ++errors;
+        } else if (per_hart[w + t] == SENTINEL) {
+          std::cout << "  hart " << (w + t) << " did not report" << std::endl;
+          ++errors;
+        }
+      }
+      const uint32_t expected = (per_hart[w] == 0) ? (LRSC_ISO_MARK + 0) : 0;
+      if (word != expected || (!lmem_ && shared[w * 16] != word)) {
+        if (errors < 8) {
+          std::cout << "  warp hart " << w << ": word=0x" << std::hex << word
+                    << " expected=0x" << expected << std::dec
+                    << " (thread 0 SC " << (per_hart[w] == 0 ? "succeeded" : "failed") << ")"
+                    << std::endl;
+        }
+        ++errors;
+      }
+    }
+    if (warps == 0) {
+      std::cout << "  no warp reported -- the kernel did not run" << std::endl;
+      return 1;
+    }
+    return errors;
+  }
+
+private:
+  static constexpr uint32_t SENTINEL = 0xdeadbeefu;
+  uint32_t num_threads_;
+  bool lmem_;
+};
+
 // 17) Compare-and-swap counter on global memory: each hart adds iters by
 //     read/compare-and-swap retries from a nonzero base, so the final word is
 //     base + n * iters only if every swap compared against the word it read.
@@ -1025,7 +1087,9 @@ public:
 
 #if VX_CFG_XLEN == 32 && VX_CFG_EXT_AMO64_ENABLED
 // Misaligned register-pair atomics trap and change nothing; the lanes ahead of
-// the misaligned packet or slice, and the aligned warps, perform.
+// the misaligned packet or slice, and the aligned warps, perform. An aligned
+// pair on the thread's stack faults where the stack window interleaves the
+// stacks (the kernel checks its rd pair and stack word).
 class Test_AMO64_MISALIGNED : public ITestCase {
 public:
   Test_AMO64_MISALIGNED(TestSuite* s, uint32_t num_threads_per_warp)
@@ -1048,7 +1112,8 @@ public:
       const uint32_t lane = h % num_threads_;
       const bool odd = ((h / num_threads_) & 1u) != 0;
       const uint32_t expected = st | ((packets ? st : 0u) << 4) | ((slices ? st : 0u) << 8)
-                              | ((odd ? 0u : st) << 12);
+                              | ((odd ? 0u : st) << 12)
+                              | ((AMO64_STACK_FAULTS ? AMO_ACC_CAUSE_AMO : 0u) << 16);
       if (per_hart[h] != expected && errors++ < 4) {
         std::cout << "  hart " << h << " causes=0x" << std::hex << per_hart[h]
                   << " expected=0x" << expected << std::dec << std::endl;
@@ -1059,7 +1124,7 @@ public:
         const bool add = (k == 6 && lane < VX_CFG_NUM_LSU_LANES)
                       || (k == 10 && lane < VX_CFG_SIMD_WIDTH)
                       || (k == 12 && odd);
-        const uint32_t want = (k == last) ? 0x1fu : amo_mis_word(h, k) + (add ? 1u : 0u);
+        const uint32_t want = (k == last) ? 0x3fu : amo_mis_word(h, k) + (add ? 1u : 0u);
         if (shared[h * (AMO_MIS_BYTES / 4) + k] != want && errors++ < 4) {
           std::cout << "  hart " << h << " word " << k << "=0x" << std::hex
                     << shared[h * (AMO_MIS_BYTES / 4) + k] << " expected=0x" << want
@@ -1184,6 +1249,8 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   add_test(new Test_CAS_COUNTER(this));
   add_test(new Test_CAS_COUNTER_LMEM(this));
 #endif
+  add_test(new Test_LRSC_HART_ISOLATION(this, "lrsc_hart_isolation", (uint32_t)num_threads, false));
+  add_test(new Test_LRSC_HART_ISOLATION(this, "lrsc_hart_isolation_lmem", (uint32_t)num_threads, true));
 #if AMO64_TESTS
   add_test(new Test_AMO64_ARITH(this));
   add_test(new Test_AMO64_ARITH_LMEM(this));

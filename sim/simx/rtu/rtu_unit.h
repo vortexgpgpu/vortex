@@ -16,10 +16,10 @@
 // Architecture (mirrors TEX shape):
 //   - RtuUnit is a per-core SFU PE driving the shared per-(warp,lane)
 //     hit window (RtuWindow, owned by SfuUnit).
-//   - The window ISA: vx_rt_wtrace streams the f0..f7 ray window into the
-//     warp's staging entry as a warp-packed RtuReq to RtuCore; vx_rt_wait is
-//     the sync point that observes the matching RtuRsp. The callback-side
-//     windowed reads/writes (GETWF/GETW/SETW) complete locally in 1 SFU cycle.
+//   - The window ISA: vx_rt_wtrace stages the f0..f7 ray window and sends the
+//     warp-packed RtuReq to RtuCore; vx_rt_wait is the sync point that observes
+//     the matching record. The windowed reads (GETWF/GETW) complete locally in
+//     1 SFU cycle.
 
 #pragma once
 
@@ -31,7 +31,6 @@
 #include "types.h"
 #include <array>
 #include <mempool.h>
-#include <optional>
 #include <vector>
 // RtuBusArbiter (namespace vortex::rtu, with
 // vortex:: aliases).
@@ -44,7 +43,7 @@ class Core;
 
 // Trace micro-op generator. Owned by each
 // per-warp Sequencer; expands the TRACE / WAIT macro-ops into the uops that
-// stream the f0..f7 ray window to the RTU and retire the hit window.
+// stream the f0..f7 ray window into the pool slot and retire the hit window.
 // Mirrors TcuUopGen — the architectural encoding names only rd/rs1; the
 // register windows ride HW convention materialized here.
 class RtuUopGen {
@@ -73,129 +72,136 @@ private:
 };
 
 // Per-core SFU PE for the window ISA (vx_rt_wtrace / vx_rt_wait /
-// vx_rt_get[w]f / vx_rt_set1 / vx_rt_cb_ret). Owns the per-(warp,lane) RTU
-// register file. Plain (non-SimObject) helper owned by SfuUnit.
+// vx_rt_get[w]f / vx_rt_continue). Plain (non-SimObject) helper owned by
+// SfuUnit; it drives the RtuCore only through its request channel.
+//
+// It owns the core's trace handles: each warp has D staging entries of its own,
+// and a TRACE claims a free one at issue. The hit
+// window holds one record per warp: a record lands there when the RtuCore
+// writes it, and a WAIT completes once the window holds the record it names.
 class RtuUnit {
 public:
   // bus_delay: extra cycles a request spends merging with other SFU blocks'
   // requests onto the core's RTU bus.
   RtuUnit(Core* core, SimPortOut<RtuReq>& req_out, RtuWindow& window, uint32_t bus_delay = 0);
 
-  // A warp holds one trace, so its WAIT is matched by the warp. process_wait
-  // either:
-  //   - returns the trace with the per-lane status word written into dst_data
-  //     — the fast path, when the warp's response already landed
-  //     (pending_rsp_) before the WAIT issued. Caller does output.send().
-  //   - returns nullptr — no response yet. The trace is parked in
-  //     wait_parked_, and the response drain in SfuUnit completes it.
-  // Caller MUST pre-check wait_would_short_circuit() and reserve an output slot
-  // before calling; otherwise the synchronous path has no place to deliver.
-  instr_trace_t* process_wait(instr_trace_t* trace, uint32_t block_id);
-
-  // Would process_wait take the fast (short-circuit) path?
-  bool wait_would_short_circuit(uint32_t wid) const;
-
-  // Called by SfuUnit when an RtuRsp lands. If the warp's WAIT is parked,
-  // returns it and its block_id; the caller then output.sends the trace.
-  // Otherwise latches the rsp into pending_rsp_ and returns nullptr.
-  struct PendingWriteback {
-    instr_trace_t* trace;
-    uint32_t       block_id;
-  };
-  PendingWriteback on_terminal_rsp(const RtuRsp& rsp);
-
-  // Candidate-return counterpart of on_terminal_rsp. A non-opaque candidate
-  // (AHS / procedural) completes the parked WAIT with a YIELD status; the
-  // traversal resumes on CONTINUE.
-  PendingWriteback on_candidate_rsp(const RtuRsp& rsp);
-
-  // Would on_*_rsp(rsp) complete a parked WAIT? If so, also fills *block_id
-  // with its output block, so SfuUnit can pre-check output.full() before the
-  // destructive call.
-  bool rsp_would_writeback(const RtuRsp &rsp, uint32_t *block_id) const;
-
-  // vx_rt_continue emits the per-lane action for the returned candidate. Reads
-  // the action code from rs1 and emits a CB_ACTION packet through the bus to
-  // RtuCore. Returns nullptr on backpressure (caller retries next cycle); else
-  // the trace, which the SFU forwards to writeback.
-  instr_trace_t* process_cb_ret(instr_trace_t* trace, uint32_t block_id);
+  // Once per cycle, before any op: handles released last cycle become free
+  // (the CFG uop sees them through a register). `starts` are the warps that
+  // started a program since the last cycle.
+  void tick(const WarpMask &starts);
 
   // One micro-op of a TRACE macro:
-  //   uop 0 — read lane-packed config (rs1), write handle 0 to dst, stage
-  //           flags/cull/payload/scene.
-  //   uop 1..2 — stream origin / direction from f0..f5 into the staged ray.
-  //   uop 3 — stream tmin/tmax (f6/f7), then ARM (build + send the RtuReq).
-  //           Returns nullptr when the bus is full; else the trace.
+  //   uop 0 — take a free staging entry of the warp (returns nullptr while it
+  //           has none: the uop holds the SFU until one frees), write its
+  //           handle to rd, stage the config
+  //           (rs1 lanes; with TRACE.PL, each lane's rs2/rs3).
+  //   uop 1..2 — stage origin / direction from the f0..f5 window.
+  //   uop 3 — stage tmin/tmax (f6/f7), then ARM the trace. Returns nullptr
+  //           on bus backpressure; else the trace.
   instr_trace_t* process_trace_uop(instr_trace_t* trace, uint32_t block_id, uint32_t uop);
 
-  // One micro-op of a WAIT macro:
-  //   uop 0 — identical to WAIT (park until terminal / short-circuit); the
-  //           terminal rsp stages the hit attrs into regfile_ via
-  //           apply_response. Returns nullptr when parked (same contract as
-  //           process_wait).
-  //   uop 1..6 — issue only after uop 0 retires (scoreboard-chained on the
-  //           status reg); copy one staged hit attr from regfile_ into the
-  //           uop's dst register (t/u/v -> FP, IDs -> GP). Always return the
-  //           trace.
+  // WAIT: names its handle to the RtuCore and parks, or completes at once when
+  // the window already holds the record. Returns false on bus backpressure
+  // (nothing was sent); otherwise *done is the completed trace or nullptr.
+  bool process_wait(instr_trace_t *trace, uint32_t block_id, instr_trace_t **done);
 
-  // Apply a TERMINAL RtuRsp into the RTU register file (hit_t, hit
-  // attrs, IDs). Called by SfuUnit at rsp drain.
-  void apply_response(const RtuRsp& rsp);
+  // Would process_wait complete the WAIT now (so the caller must reserve an
+  // output slot first)?
+  bool wait_would_complete(const instr_trace_t *trace) const;
 
-  // Apply a candidate (CB_YIELD) RtuRsp's candidate-hit attrs into the RTU
-  // register file for the yielded lanes, so the warp's any-hit / intersection
-  // code reads the right payload before issuing CONTINUE.
-  void apply_callback_payload(const RtuRsp& rsp);
+  // CONTINUE: answer the candidate of the trace rs1 names. Returns nullptr on
+  // bus backpressure; else the trace.
+  instr_trace_t *process_cb_ret(instr_trace_t *trace, uint32_t block_id);
 
-  // The payload pointer is XLEN wide; the window holds it as 32-bit words.
-  void stage_payload_ptr(RtuWindow::LaneRegs& lregs, uint32_t wid) const;
+  // A record landed in the window. If the warp's parked WAIT names it, that
+  // WAIT completes and is returned with its output block.
+  struct PendingWriteback {
+    instr_trace_t *trace;
+    uint32_t block_id;
+  };
+  PendingWriteback on_record(const RtuRsp &rsp);
 
-  // Per-lane status writeback for a completing WAIT/CONTINUE (see .cpp): a
-  // candidate leaves its non-yielding lanes PENDING (still traversing).
-  static void write_status(instr_trace_t* trace, const RtuRsp& rsp, bool is_candidate);
+  // Peek whether on_record(rsp) completes a parked WAIT, and on which output.
+  bool record_would_writeback(const RtuRsp &rsp, uint32_t *out_block_id) const;
 
 private:
-  // The hit window (see rtu/rtu_window.h): traversal RESULTS only. The RTU is its
-  // only writer, the shader its only reader, and the RTU never reads it back. The
-  // response paths address it as window_.warp(wid)[lane][slot].
-  RtuWindow&          window_;
+  // The warp's first free staging entry, claimed into its WarpState.resv.
+  bool reserve_trace(uint32_t wid);
+  static uint32_t first_lane_src(const instr_trace_t *trace, uint32_t src);
+  void apply_response(const RtuRsp &rsp);
+  void apply_callback_payload(const RtuRsp &rsp);
+  // The payload pointer is XLEN wide; the window holds it as 32-bit words.
+  static void stage_payload_ptr(RtuWindow::LaneRegs &lregs, uint64_t payload);
+  void write_window_status(const RtuRsp &rsp);
+  void complete_wait(instr_trace_t *trace);
+  void release(uint32_t handle);
+  bool req_busy() const;
+  void req_send(const RtuReq &req);
 
+  // The hit window (see rtu/rtu_window.h): traversal RESULTS only. The RTU is its
+  // only writer, the shader its only reader, and the RTU never reads it back.
+  RtuWindow &window_;
   Core*               core_;
   SimPortOut<RtuReq>& req_out_;
   uint32_t            bus_delay_;
 
-  // WAIT-park bookkeeping, per warp. wait_parked_ holds a WAIT whose response
-  // has not landed yet; pending_rsp_ holds a response that landed before its
-  // WAIT issued. At most one of the two is set for a warp at any time.
-  struct ParkedWait { instr_trace_t* trace; uint32_t block_id; };
-  std::array<std::optional<ParkedWait>, VX_CFG_NUM_WARPS> wait_parked_;
-  std::array<std::optional<RtuRsp>, VX_CFG_NUM_WARPS> pending_rsp_;
+  struct Handle {
+    bool open = false;      // a trace holds it, from its TRACE to its consumption
+    uint32_t gen = 0;       // toggles with each trace that takes it
+    bool rec_seen = false;  // a record of the current trace step reached the window
+    bool cand_open = false; // its last record was a candidate awaiting a CONTINUE
+    uint64_t cand_mask = 0; // lanes that candidate returned
+    uint64_t unread = 0;    // lanes yet to read their terminal status
+    bool freeing = false;   // released this cycle; free from the next
+    bool spilled = false;   // its trace was evicted from its slot
+    bool flushing = false;  // its warp started over with it open
+  };
+  std::array<Handle, rtu::kRtuHandles> handles_{};
+  // The one CONTINUE to a spilled trace held while the trace comes back.
+  bool cont_held_ = false;
+  RtuReq cont_buf_;
+  // its RESTORE, a side beat that goes out after the op that held it
+  bool rst_pend_ = false;
+  RtuReq rst_req_;
+  // The acknowledgement of a SPILLED notice, until the request channel takes it.
+  bool ack_pend_ = false;
+  RtuReq ack_req_;
+  bool req_sent_ = false; // a request went out this cycle
+  // Handles a warp left open when it started over, to flush.
+  std::vector<uint32_t> flush_q_;
+  bool any_freeing_ = false; // some handle has `freeing` set
 
-  // Lane mask of the candidate most recently returned to each warp. The warp's
-  // CONTINUE applies its actions to exactly these lanes: the SIMT mask at the
-  // CONTINUE also carries lanes that are merely PENDING (still traversing), and
-  // those may have a candidate queued for a later batch, so their garbage action
-  // must not be allowed to resolve it.
-  std::array<uint64_t, VX_CFG_NUM_WARPS>  last_cand_mask_{};
+  struct WarpState {
+    int32_t resv = -1;       // handle its CFG uop claimed
+    uint32_t burst_hnd = 0;  // handle of the TRACE burst in flight
+    bool resp_ready = false; // the window holds an unconsumed record
+    uint32_t resp_hnd = 0;   // ... of this handle
+    bool resp_cand = false;  // ... and it is a candidate
+    uint64_t resp_term = 0;  // ... lanes whose status in it is terminal
+    uint32_t pl_beat = 0;    // TRACE.PL config: beats already away
+    bool wait_pend = false;  // a WAIT is parked
+    uint32_t wait_hnd = 0;
+    instr_trace_t *wait_trace = nullptr;
+    uint32_t wait_block = 0;
+  };
+  std::array<WarpState, VX_CFG_NUM_WARPS> warps_{};
 
-  // Per-warp cross-uop TRACE state. The ray NEVER enters the window: the burst
-  // stages it here and hands it to RtuCore at the arm. The window is result
-  // storage — the RTU writes it, the shader reads it, nothing else touches it.
+  // Per-warp TRACE burst staging. The ray NEVER enters the window: the burst
+  // stages it here and hands it to RtuCore at the arm.
   struct TraceRay {
     std::array<uint32_t, 3> origin{};
     std::array<uint32_t, 3> dir{};
     uint32_t t_min = 0;
     uint32_t t_max = 0;
+    uint64_t scene = 0;
+    uint32_t flags = 0;
+    uint32_t cull = 0;
   };
   std::array<std::array<TraceRay, VX_CFG_NUM_THREADS>,
-             VX_CFG_NUM_WARPS>           trace_ray_;
-  // Warp-uniform half of the ray, staged by the config uop: it rides the arm
-  // doorbell in HW, so it is not a window write either.
-  std::array<std::array<uint64_t, VX_CFG_NUM_THREADS>,
-             VX_CFG_NUM_WARPS>           trace_scene_;
+             VX_CFG_NUM_WARPS>
+      trace_ray_;
   std::array<uint64_t, VX_CFG_NUM_WARPS> trace_payload_{};
-  std::array<uint32_t, VX_CFG_NUM_WARPS> trace_flags_{};
-  std::array<uint32_t, VX_CFG_NUM_WARPS> trace_cull_{};
+  std::array<bool, VX_CFG_NUM_WARPS> trace_pl_{};
 };
 
 } // namespace vortex

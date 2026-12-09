@@ -1,0 +1,33 @@
+#version 450
+/*
+ * Copyright © 2026  Vortex GPGPU
+ * SPDX-License-Identifier: MIT
+ *
+ * Stores only outside two 80x60 storage images: past the right edge, past the
+ * bottom edge (the grid is 96x64, as a 16x16 workgroup grid over 80x60 is) and
+ * left of the left edge. Every one of them must be discarded. `a` is typed,
+ * `c` is written without a format.
+ */
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(binding = 0, rgba16f) uniform writeonly image2D a;
+layout(binding = 1)          uniform writeonly image2D c;
+
+const ivec2 EXTENT = ivec2(80, 60);
+const vec4 MARK = vec4(-2.0);
+
+void main()
+{
+   ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+   if (any(greaterThanEqual(p, EXTENT))) {
+      imageStore(a, p, MARK);
+      imageStore(c, p, MARK);
+      return;
+   }
+   /* Left of the left edge, on rows that have one above them inside the image. */
+   if (p.x < 16 && p.y >= 1) {
+      imageStore(a, ivec2(p.x - 16, p.y), MARK);
+      imageStore(c, ivec2(p.x - 16, p.y), MARK);
+   }
+}

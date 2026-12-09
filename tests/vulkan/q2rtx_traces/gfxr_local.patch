@@ -1,0 +1,48 @@
+diff --git a/framework/decode/vulkan_address_replacer.cpp b/framework/decode/vulkan_address_replacer.cpp
+index 923dcde6..5767d69e 100644
+--- a/framework/decode/vulkan_address_replacer.cpp
++++ b/framework/decode/vulkan_address_replacer.cpp
+@@ -1046,8 +1046,15 @@ void VulkanAddressReplacer::ProcessCmdBuildAccelerationStructuresKHR(
+             if (acceleration_structure_info != nullptr)
+             {
+                 auto* buffer_info = address_tracker.GetBufferByHandle(acceleration_structure_info->buffer);
+-                as_buffer_usable =
+-                    buffer_info != nullptr && buffer_info->size >= build_size_info.accelerationStructureSize;
++                // q2rtx lane fix: the build writes the structure's own range [offset, offset + size) of its buffer,
++                // so the structure (as created at capture time), not just its backing buffer, must hold what the
++                // replay device needs. An application that places many structures in one large buffer otherwise
++                // passes the old buffer-size check while each structure is too small for the replay device, and
++                // the build overruns into the next structure / resource.
++                as_buffer_usable = buffer_info != nullptr &&
++                                   acceleration_structure_info->size >= build_size_info.accelerationStructureSize &&
++                                   acceleration_structure_info->offset + build_size_info.accelerationStructureSize <=
++                                       buffer_info->size;
+             }
+ 
+             // determine required size of scratch-buffer
+@@ -1057,6 +1064,12 @@ void VulkanAddressReplacer::ProcessCmdBuildAccelerationStructuresKHR(
+             bool scratch_buffer_usable = scratch_buffer_info != nullptr && scratch_buffer_info->size >= scratch_size &&
+                                          (scratch_buffer_info->usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+ 
++            // q2rtx lane debug knob: GFXR_LANE_FORCE_SHADOW_AS=1 takes the shadow-structure path on any device
++            if (getenv("GFXR_LANE_FORCE_SHADOW_AS") != nullptr)
++            {
++                as_buffer_usable      = false;
++                scratch_buffer_usable = false;
++            }
+             if (!as_buffer_usable || !scratch_buffer_usable)
+             {
+                 MarkInjectedCommandsHelper mark_injected_commands_helper;
+diff --git a/framework/decode/vulkan_resource_initializer.cpp b/framework/decode/vulkan_resource_initializer.cpp
+index 3708ffe8..c7020240 100644
+--- a/framework/decode/vulkan_resource_initializer.cpp
++++ b/framework/decode/vulkan_resource_initializer.cpp
+@@ -1187,7 +1187,7 @@ VkResult VulkanResourceInitializer::ExecuteCommandBuffer(VkQueue queue, VkComman
+ 
+     // Wait a sensible amount of time (10 seconds) to avoid hanging in case a prior
+     // operation caused the GPU to hang or crash.
+-    result = device_table_->WaitForFences(device_, 1, &fence, VK_TRUE, 10000000000);
++    result = device_table_->WaitForFences(device_, 1, &fence, VK_TRUE, std::numeric_limits<uint64_t>::max()); // q2rtx lane: was 10 s, too short for SimX uploads
+ 
+     device_table_->DestroyFence(device_, fence, nullptr);
+ 

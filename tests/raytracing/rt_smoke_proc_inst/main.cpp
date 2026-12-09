@@ -39,6 +39,7 @@
 
 #include <vortex2.h>
 #include <VX_types.h>
+#include <raytrace.h>
 #include "common.h"
 
 #define RT_CHECK(_expr)                                       \
@@ -95,13 +96,14 @@ int main(int /*argc*/, char* /*argv*/[]) {
   vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 };
   RT_CHECK(vx_queue_create(device, &qi, &queue));
 
-  const uint32_t blas_off = 32 + NUM_RAYS * VX_BVH_INSTANCE_STRIDE;   // 160
-  std::vector<uint8_t> scene(blas_off + VX_BVH_LEAF_HDR_BYTES + VX_BVH_PROC_AABB_BYTES, 0);
+  const uint32_t blas_off = 192;   // aligned, after the instance leaf
+  const uint32_t blas_root = blas_off + RTU_BVH_BLAS_ROOT_OFF;
+  std::vector<uint8_t> scene(blas_root + VX_BVH_LEAF_HDR_BYTES + VX_BVH_PROC_AABB_BYTES, 0);
 
   uint32_t* sh = reinterpret_cast<uint32_t*>(scene.data());
   sh[0] = VX_BVH_SCENE_HDR_BYTES;     // root_node_offset = 16
   sh[1] = VX_BVH_SCENE_KIND;          // = 2 (BVH4)
-  sh[2] = (uint32_t)scene.size();     // total scene bytes (pre-fetch)
+  sh[2] = blas_off;                   // TLAS bytes (pre-fetch)
   sh[3] = 2;                          // leaf_count (1 inst leaf + 1 proc leaf)
 
   uint32_t* rlh = reinterpret_cast<uint32_t*>(scene.data() + VX_BVH_SCENE_HDR_BYTES);
@@ -111,14 +113,23 @@ int main(int /*argc*/, char* /*argv*/[]) {
                   kInstTx[i], blas_off, kInstCust[i], kInstId[i]);
   }
 
-  uint32_t* blh = reinterpret_cast<uint32_t*>(scene.data() + blas_off);
+  uint32_t* bsh = reinterpret_cast<uint32_t*>(scene.data() + blas_off);
+  bsh[0] = RTU_BVH_BLAS_ROOT_OFF;
+  bsh[1] = VX_BVH_SCENE_KIND;
+  bsh[2] = (uint32_t)scene.size() - blas_off;
+  bsh[3] = 1;
+  uint32_t* blh = reinterpret_cast<uint32_t*>(scene.data() + blas_root);
   blh[0] = VX_BVH_KIND_LEAF_PROC | (1u << VX_BVH_COUNT_SHIFT);
-  float* aabb = reinterpret_cast<float*>(scene.data() + blas_off + VX_BVH_LEAF_HDR_BYTES);
+  float* aabb = reinterpret_cast<float*>(scene.data() + blas_root + VX_BVH_LEAF_HDR_BYTES);
   aabb[0] = -1.f; aabb[1] = -1.f; aabb[2] = 4.f;   // min
   aabb[3] =  1.f; aabb[4] =  1.f; aabb[5] = 6.f;   // max
 
   RT_CHECK(vx_buffer_create(device, (uint32_t)scene.size(), VX_MEM_READ, &scene_buffer));
   RT_CHECK(vx_buffer_address(scene_buffer, &kernel_arg.scene_addr));
+  for (int i = 0; i < NUM_RAYS; ++i) {
+    vortex::raytrace::set_instance_blas(scene.data() + 32 + i * VX_BVH_INSTANCE_STRIDE,
+                                        kernel_arg.scene_addr + blas_off);
+  }
 
   const uint32_t res_size = NUM_RAYS * sizeof(rtu_result_t);
   RT_CHECK(vx_buffer_create(device, res_size, VX_MEM_WRITE, &res_buffer));

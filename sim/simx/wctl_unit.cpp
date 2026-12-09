@@ -12,11 +12,12 @@
 // limitations under the License.
 
 #include "wctl_unit.h"
-#include <iostream>
-#include "core.h"
-#include "scheduler.h"
 #include "constants.h"
+#include "core.h"
 #include "debug.h"
+#include "scheduler.h"
+#include "sfu_unit.h"
+#include <iostream>
 
 using namespace vortex;
 
@@ -54,7 +55,7 @@ bool WctlUnit::is_shared(const instr_trace_t* trace) const {
     return false;
   }
   auto wctl_type = std::get<WctlType>(trace->op_type);
-  if (wctl_type == WctlType::BAR || wctl_type == WctlType::WSPAWN) {
+  if (wctl_type == WctlType::BAR || wctl_type == WctlType::WSPAWN || wctl_type == WctlType::FRAG_WAIT || wctl_type == WctlType::FRAG_RELEASE) {
     return true;
   }
   if (wctl_type != WctlType::TMC && wctl_type != WctlType::PRED) {
@@ -98,7 +99,7 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
     if (trace->eop) {
       // the scheduler releases the warp once the spawned warps launch
       ctl->op = WarpCtl::WSPAWN;
-      ctl->num_warps = std::min<uint32_t>(rs1_data.at(thread_last).u, VX_CFG_NUM_WARPS);
+      ctl->num_warps = uint32_t(std::min<Word>(rs1_data.at(thread_last).u, VX_CFG_NUM_WARPS));
       ctl->pc = rs2_data.at(thread_last).u;
       release_warp = false;
     }
@@ -174,6 +175,20 @@ bool WctlUnit::process(instr_trace_t *trace, WarpCtl *ctl) {
   case WctlType::WSYNC:
     release_warp = true;
     break;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  case WctlType::FRAG_WAIT:
+    // the primitive-order unit resumes the warp once it is admitted
+    if (trace->eop) {
+      frag_order_->wait(trace->wid);
+      release_warp = false;
+    }
+    break;
+  case WctlType::FRAG_RELEASE:
+    if (trace->eop) {
+      frag_order_->post_release(trace->wid);
+    }
+    break;
+#endif
   default:
     std::abort();
   }

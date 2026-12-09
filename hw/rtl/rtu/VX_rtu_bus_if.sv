@@ -24,36 +24,40 @@
 // Three channels, sized so that no channel can head-of-line block another:
 //
 //   arm  (unit -> RTU)  A warp armed a TRACE, and the ray is about to follow.
-//                       Carries the warp's identity plus the warp-uniform part
-//                       of the ray (scene_base, flags, cull_mask, payload_ptr),
-//                       which would otherwise cost a per-lane beat each.
-//                       NEVER BLOCKS: the RTU stages a ray per {src, wid}, and a
-//                       warp holds one trace, so an arm always has somewhere to
-//                       land. It used to block until the RTU was idle, and that is
-//                       what made a TRACE burst able to wedge the in-order SFU
-//                       while holding the issue lock — the deadlock the issue
-//                       stage carried an RTU trace gate to dodge.
+//                       Carries the trace's handle, its warp, and the warp-uniform
+//                       part of the ray (payload_ptr and, unless it is a TRACE.PL,
+//                       scene_base, flags and cull_mask), which would otherwise
+//                       cost a per-lane beat each.
+//                       NEVER BLOCKS: the RTU stages a ray per {src, handle}, and
+//                       the unit hands out a handle only when its entry is free,
+//                       so an arm always has somewhere to land. That keeps a TRACE
+//                       burst from wedging the in-order SFU while it holds the
+//                       issue lock.
 //
 //   req  (unit -> RTU)  Everything the RTU is waiting FOR, so the RTU is ALWAYS
 //                       ready here and this channel can never stall:
-//                         RAY   — one ray word per lane, in arrival order (see
-//                                 RTU_RAY_BEATS); the beats that follow an arm
-//                         CONT  — the warp's CONTINUE: per-lane action + the
-//                                 intersection shader's t and hitAttribute,
-//                                 resuming an open candidate
-//                       RAY and CONT can share one channel because they are
-//                       never outstanding at the same time — a trace's ray is
-//                       whole long before it can yield a candidate.
+//                         RAY   — one ray word per lane, tagged with its index
+//                                 (see RTU_RAY_BEATS)
+//                         CONT  — a CONTINUE: per-lane action + the intersection
+//                                 shader's t and hitAttribute, resuming the
+//                                 trace's open candidate
+//                         WAIT  — a WAIT names the trace it blocks on, so a
+//                                 record held for it can be written (or flushes
+//                                 a trace its warp left open)
+//                         RESTORE — acknowledges a SPILLED notice, or asks for a
+//                                 spilled trace back for its held CONTINUE
+//                       One unit's beats stay in order on this channel, so a WAIT
+//                       or CONTINUE never overtakes the beats before it.
 //
 //   win  (RTU -> unit)  One masked slot WRITE per beat, each carrying its own
-//                       {wid, slot} address. Writes of one response are
-//                       an ordered stream, so the status slot — written LAST —
-//                       completes the parked WAIT only once the record is whole.
+//                       {wid, slot} address and the trace's handle. Writes of one
+//                       record are an ordered stream, so the status slot —
+//                       written LAST — completes the parked WAIT only once the
+//                       record is whole. A beat may instead be a notice
+//                       (RTU_WIN_*): a trace spilled, restored or flushed.
 //
-// Splitting `arm` out is what makes this deadlock-free. If an arm shared the
-// `req` channel, a second warp's arm could sit at the arbiter head while the
-// RTU refused it (busy) and the active warp's CONT queued behind it — the RTU
-// waiting for a CONT that can never arrive.
+// The arm and the req beats of a trace travel separately, so either may arrive
+// first; the staging entry waits for both.
 
 interface VX_rtu_bus_if import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     parameter NUM_LANES = 1,
@@ -64,7 +68,9 @@ interface VX_rtu_bus_if import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // The warp-uniform half of the ray rides here: one copy, not NUM_LANES.
     typedef struct packed {
         logic [SRC_WIDTH-1:0]               src;         // see req_data_t.src
-        logic [NW_WIDTH-1:0]                wid;
+        logic [RTU_HND_BITS-1:0]            hnd;         // the trace's handle (names its warp too)
+        logic                               gen;         // the handle's generation
+        logic                               pl;          // TRACE.PL: config per lane
         logic [NUM_LANES-1:0]               mask;        // active lanes of the trace
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0]  scene_base;  // device address of the scene
         logic [15:0]                        flags;       // VX_RT_FLAG_*
@@ -73,34 +79,36 @@ interface VX_rtu_bus_if import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         logic [TAG_WIDTH-1:0]               tag;
     } arm_data_t;
 
-    // ── req: RAY beats | the warp's CONTINUE ──────────────────────────
-    // `data` is the one per-lane word field, reused by both kinds: a ray word for
+    // ── req: RAY beats | CONTINUE | WAIT ──────────────────────────────
+    // `data` is the one per-lane word field, reused by the kinds: a ray word for
     // RAY, and for CONT the shader's t (beat 0) then its hitAttribute (beat 1).
     // A two-beat CONT costs a cycle and no wires; a second per-lane field would
-    // cost 32*NUM_LANES of them.
-    // {src, wid} names the beat's OWNER, and that pair IS the trace handle: a warp
-    // holds one trace, so its staging entry needs no other name. It is what lets
-    // several warps have rays in flight at once — the RTU stages each beat into its
-    // owner's entry, so two warps' bursts may interleave on this channel, and two
-    // cores' bursts may interleave on it after the arbiter merges them, without any
-    // of them corrupting another. Before it existed, the only thing keeping a stray
-    // beat out of another warp's ray was that the arm blocked until the RTU was idle.
+    // cost 32*NUM_LANES of them. A CONT answers only for the lanes executing it:
+    // a candidate lane that is not answers in a later CONT.
+    // {src, hnd} names the beat's trace: the RTU stages each beat into that
+    // trace's entry, so two warps' bursts may interleave on this channel, and two
+    // cores' bursts may interleave on it after the arbiter merges them, without
+    // any of them corrupting another.
     //
     // `src` is the core index the arbiter picked, and it is meaningful only on the
     // RTU-core side of that arbiter (a unit drives '0 and is instanced SRC_WIDTH=1).
     // Without it, one RTU serving several cores would alias their identically
     // numbered warps onto one staging entry — silent ray corruption, not a hang.
     typedef struct packed {
-        logic                                         kind;      // RTU_REQ_*
+        logic [RTU_REQ_KIND_BITS-1:0]                 kind;      // RTU_REQ_*
         logic [SRC_WIDTH-1:0]                         src;       // the beat's core
-        logic [NW_WIDTH-1:0]                          wid;       // the beat's warp
+        logic [RTU_HND_BITS-1:0]                      hnd;       // the beat's trace
+        logic [RTU_REQ_AUX_BITS-1:0]                  aux;       // see RTU_REQ_AUX_BITS
+        logic [NUM_LANES-1:0]                         lanes;     // CONT: the lanes it answers for
         logic [NUM_LANES-1:0][31:0]                   data;
         logic [NUM_LANES-1:0][RTU_CB_ACTION_BITS-1:0] cb_action; // CONT beat 0
     } req_data_t;
 
     // ── win: one masked window slot WRITE ─────────────────────────────
     typedef struct packed {
+        logic [RTU_WIN_NOTICE_BITS-1:0] notice; // a write, or a spill / restore notice
         logic                        is_cand; // status write: candidate vs terminal
+        logic [RTU_HND_BITS-1:0]     hnd;     // the trace the record belongs to
         logic [NW_WIDTH-1:0]         wid;
         logic [RTU_SLOT_BITS-1:0]    slot;
         logic [NUM_LANES-1:0]        mask;    // write lane mask

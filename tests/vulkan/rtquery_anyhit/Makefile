@@ -1,13 +1,14 @@
 # Copyright © 2026  Vortex GPGPU
 # SPDX-License-Identifier: MIT
 #
-# VK_KHR_ray_query test that actually runs on the PRISM RTU. Same scene as
-# tests/vulkan/raytrace, but a 4x4=16-thread workgroup (fits one Vortex CTA
-# at the default 4 threads x 4 warps) so the ray-query compute shader is
-# dispatched on the Vortex cores instead of falling back to llvmpipe. The
-# rq_* intrinsics are lowered to RTU vx_rt_* ops (vp_nir_lower_ray_tracing_
-# to_rtu), and the host AS is transcoded to a CW-BVH4 scene (vp_launch.c);
-# the RTU walker resolves the hits.
+# VK_KHR_ray_query test that actually runs on the PRISM RTU: a non-opaque query
+# whose candidate decision opens a second, shadow query, so the warp holds two
+# traces at once. A 4x4=16-thread workgroup fits one Vortex CTA at the default
+# 4 threads x 4 warps, so the ray-query compute shader is dispatched on the
+# Vortex cores. The rq_* intrinsics are lowered to RTU vx_rt_* ops
+# (vp_nir_lower_ray_tracing_to_rtu), and the host AS is transcoded to a CW-BVH4
+# scene (vp_launch.c); the RTU walker resolves the hits, and every pixel is
+# checked against the host's own answer.
 #
 #   make            -- build the host binary + SPIR-V
 #   make run-simx   -- trace the rays on the RTU via vortexpipe
@@ -31,14 +32,15 @@ SRCS := $(SRC_DIR)/main.c
 
 SHADERS := $(SRC_DIR)/rtquery_anyhit.comp
 
+LDLIBS := -lm
+
 # rayQueryEXT needs SPIR-V 1.4 -- compile against the Vulkan 1.2 env.
 GLSLC := glslc --target-env=vulkan1.2
 
-# The ray-query compute shader runs on the RTU; lavapipe's internal
-# acceleration-structure build shaders (subgroup/atomic ops) still run on
-# llvmpipe, so STRICT must stay 0 (a global refuse-fallback would trip on
-# those builders). The device check in common.mk validates vortexpipe is
-# the active driver.
-STRICT := 0
+# The acceleration-structure build kernels need a 1024-wide workgroup to run on
+# the device, so the test runs on the 32x32 core and STRICT holds every launch
+# -- the builds, the encode and the query -- to the device.
+WIDE := 1
+STRICT := 1
 
 include ../common.mk

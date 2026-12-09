@@ -28,7 +28,9 @@ set LIB_ROOT [getenv LIB_ROOT]
 set SDC_FILE [getenv SDC_FILE]
 set RPT_DIR  [getenv RPT_DIR "."]
 set SAIF_FILE [getenv SAIF_FILE]
-set SAIF_INST [getenv SAIF_INST]
+# The SAIF scope defaults to the top module: gate-saif and normalize-saif root
+# their SAIF there, and read_saif without -scope matches no instance.
+set SAIF_INST [getenv SAIF_INST [getenv TOP]]
 
 if {$TOP eq ""}     { puts stderr "FATAL: env TOP is required"; exit 1 }
 if {$NETLIST eq ""} { puts stderr "FATAL: env NETLIST is required"; exit 1 }

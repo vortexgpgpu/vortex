@@ -543,7 +543,7 @@ settings (`AXI_BUS=1`; `demo`, `sgemm -n16`), and 5.1 % above the Foldsim
 image's on `sgemm -n64`, from the memory model's channel mechanics.
 
 Threaded images, and the same tinygpu on the Foldsim flow, are in
-[foldsim.md](foldsim.md) §7.
+[foldsim.md §4](foldsim.md#4-how-is-it-made-fast-and-efficient).
 
 ---
 

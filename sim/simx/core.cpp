@@ -58,10 +58,25 @@
 
 using namespace vortex;
 
+// The commit arbiter's inputs: the FPU, then the units it grants round-robin.
+static constexpr FUType kCommitInputs[] = {
+    FUType::FPU,
+    FUType::ALU,
+    FUType::LSU,
+    FUType::SFU,
+#ifdef VX_CFG_EXT_TCU_ENABLE
+    FUType::TCU,
+#endif
+};
+static constexpr uint32_t kNumCommitInputs = sizeof(kCommitInputs) / sizeof(kCommitInputs[0]);
+
 // Units whose output channel already holds every register ahead of the commit
-// arbiter except the lane gather's.
+// arbiter except the lane gather's. Ahead of a lane gather, the ALU's result
+// queue is the core's (alu_rsp_queues_).
 static bool commit_single_hop(uint32_t fu) {
   switch ((FUType)fu) {
+  case FUType::ALU:
+    return AluUnit::kGather;
   case FUType::LSU:
   case FUType::SFU:
   case FUType::FPU:
@@ -330,7 +345,7 @@ public:
     snprintf(sname, 100, "%s-dcache_mmu", name.c_str());
     dcache_mmu_ = Mmu::Create(sname, VX_CFG_DCACHE_NUM_REQS,
                               VX_CFG_DTLB_SIZE, local_core * 2 + 0, false,
-                              false, true, false, true);
+                              false, true, false);
 
     // Per-core icache MMU, one port per frontend slice. Fetch's ports are bound
     // to its upstream side; the downstream side is the Core's icache ports
@@ -338,7 +353,7 @@ public:
     snprintf(sname, 100, "%s-icache_mmu", name.c_str());
     icache_mmu_ = Mmu::Create(sname, ICACHE_NUM_REQS,
                               VX_CFG_ITLB_SIZE, local_core * 2 + 1, true,
-                              false, true, false, true);
+                              false, true, false);
 
     // LSU memory side -> dcache MMU -> core's dcache port
     for (uint32_t p = 0; p < VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS; ++p) {
@@ -500,14 +515,14 @@ public:
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       auto& queues = commit_queues_.emplace_back();
       for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
-        // A unit's lane gather holds two results. The LSU's, the SFU's, the
-        // FPU's and the TCU's cross one register into it; the ALU's crosses
-        // two and takes a third slot so that it still retires one result per
-        // cycle.
+        // A unit's lane gather holds two results, which the LSU's, the SFU's,
+        // the FPU's, the TCU's and the ALU's cross one register into. A
+        // full-bandwidth ALU's two registers have no lane gather behind them
+        // and take a third slot so that it still retires one result per cycle.
         uint32_t capacity = commit_single_hop(fu) ? 2 : 3;
         queues.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(simobject_, capacity));
-        if (fu == (uint32_t)FUType::LSU) {
-          // the LSU's gather buffer registers its ready, as its result path's
+        if (fu == (uint32_t)FUType::LSU || (fu == (uint32_t)FUType::ALU && AluUnit::kGather)) {
+          // the gather buffer registers its ready, as the LSU's result path's
           // buffers do
           queues.back()->set_registered_ready(true);
         }
@@ -521,6 +536,17 @@ public:
       tcu_stall_out_.back()->bind(&tcu_unit_->result_stall_in.at(b));
     }
   #endif
+    if (AluUnit::kGather) {
+      auto alu = std::static_pointer_cast<AluUnit>(func_units_.at((int)FUType::ALU));
+      for (uint32_t b = 0; b < VX_CFG_NUM_ALU_BLOCKS; ++b) {
+        // its full flag is a register: a result leaving frees its slot for
+        // the next cycle
+        alu_rsp_queues_.emplace_back(std::make_unique<SimPortIn<instr_trace_t *>>(simobject_, kAluRspQueueSize));
+        alu_rsp_queues_.back()->set_registered_ready(true);
+        alu_stall_out_.emplace_back(std::make_unique<SimPortOut<uint64_t>>(simobject_));
+        alu_stall_out_.back()->bind(&alu->result_stall_in.at(b));
+      }
+    }
     gather_holds_.resize(VX_CFG_ISSUE_WIDTH, std::vector<GatherHold>((uint32_t)FUType::Count));
 
     if (PcProf::enabled()) {
@@ -562,6 +588,7 @@ public:
     for (auto& holds : gather_holds_) {
       std::fill(holds.begin(), holds.end(), GatherHold());
     }
+    commit_rr_.assign(VX_CFG_ISSUE_WIDTH, kNumCommitInputs - 2);
 
     std::fill(ibuf_inflight_.begin(), ibuf_inflight_.end(), 0);
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
@@ -644,6 +671,33 @@ public:
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
       if (ibuf_inflight_[w] != 0) {
         return false;
+      }
+    }
+    // A result in a unit's output or a commit queue is a pending instruction:
+    // schedule() and micro-op issue count it, and only commit() uncounts it.
+    // So pending_total_ == 0 covers both.
+    assert(this->results_empty());
+    return true;
+  }
+
+  // No unit output and no commit queue holds a result.
+  bool results_empty() const {
+    for (auto &queue : alu_rsp_queues_) {
+      if (queue->size() != 0) {
+        return false;
+      }
+    }
+    for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
+      auto &func_unit = func_units_.at(fu);
+      for (uint32_t b = 0; b < func_unit->num_blocks(); ++b) {
+        if (func_unit->output(b).size() != 0) {
+          return false;
+        }
+      }
+      for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
+        if (commit_queues_.at(iw).at(fu)->size() != 0) {
+          return false;
+        }
       }
     }
     return true;
@@ -1160,6 +1214,9 @@ public:
         }
       }
 
+      // A greedy hold ends in any cycle its owner does not request.
+      ibuffer_arbs_.at(iw).observe(ready_set);
+
       // The arbiter advances only on an issue that fires.
       if (ready_set.any() && !operand_out_.at(iw)->full()) {
         // select one instruction from ready set
@@ -1343,20 +1400,41 @@ public:
         continue; // commit reads the FPU response ports directly
       auto& func_unit = func_units_.at(fu);
       uint32_t nb = func_unit->num_blocks();
+      bool alu_switch = (fu == (uint32_t)FUType::ALU) && AluUnit::kGather;
       for (uint32_t b = 0; b < nb; ++b) {
+        // The ALU's result queue serves every issue slot of its block, in
+        // order: its head leaves as the slot's lane gather takes it.
+        if (alu_switch) {
+          auto &queue = *alu_rsp_queues_.at(b);
+          if (!queue.empty()) {
+            auto head = queue.peek();
+            if (try_stage(*commit_queues_.at(head->wid % VX_CFG_ISSUE_WIDTH).at(fu), head, 1)) {
+              queue.pop();
+            }
+          }
+          if (queue.full()) {
+            continue;
+          }
+        }
         auto& fu_out = func_unit->output(b);
         if (fu_out.empty())
           continue;
         auto trace = fu_out.peek();
         uint32_t iw = trace->wid % VX_CFG_ISSUE_WIDTH;
-        auto& arb_in = *commit_queues_.at(iw).at(fu);
         // The unit's output registers ahead of the commit arbiter that its
         // output channel does not already carry: the LSU's response buffer and
         // result arbiter, the SFU's result buffer and response switch, the
         // FPU's output register and the TCU's result landing queue are in
-        // their channels, leaving each its lane gather.
+        // their channels, and the ALU's result queue is above, leaving each its
+        // lane gather.
         uint32_t commit_delay = commit_single_hop(fu) ? 1 : 2;
-        if (try_stage(arb_in, trace, commit_delay)) {
+        bool staged = true;
+        if (alu_switch) {
+          alu_rsp_queues_.at(b)->push(trace, 1);
+        } else {
+          staged = try_stage(*commit_queues_.at(iw).at(fu), trace, commit_delay);
+        }
+        if (staged) {
           // Release the warp as soon as its stalling instruction's result leaves
           // the functional unit — the branch target / fence / warp-control is
           // resolved at that point. The release lands in stalled_warps so the
@@ -1370,27 +1448,25 @@ public:
     }
 
     // process completed instructions: one beat per issue slice per cycle,
-    // granted fixed-priority: the FPU first, then ALU, LSU, SFU and TCU.
-    // Without a lane gather an FPU result keeps its tag until granted, and the
-    // FPU has few, so waiting behind ALU or LSU results would stall its issue.
-    // The same tags bound the beats the FPU can take.
+    // granted to the FPU first, then round-robin over the ALU, LSU, SFU and
+    // TCU. Without a lane gather an FPU result keeps its tag until granted,
+    // and the FPU has few, so waiting behind ALU or LSU results would stall
+    // its issue; the same tags bound the beats the FPU can take. The other
+    // units have no such bound, and a fixed order among them lets a saturated
+    // slice starve its lowest units for thousands of cycles.
     //
     // A narrow unit's lane gather holds the passes of one SIMD slice of an
     // instruction and commits them in the beat of the pass that completes the
     // slice. Taking a pass into the hold costs no beat; a hold that the next
     // result does not continue leaves in a beat of its own, ahead of that
     // result.
-    static constexpr FUType kCommitPrio[] = {
-      FUType::FPU, FUType::ALU, FUType::LSU, FUType::SFU,
-    #ifdef VX_CFG_EXT_TCU_ENABLE
-      FUType::TCU,
-    #endif
-    };
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
       auto& holds = gather_holds_.at(iw);
       SimPortIn<instr_trace_t*>* granted = nullptr;
       FUType granted_fu = FUType::ALU;
-      for (auto fu : kCommitPrio) {
+      SimPortIn<instr_trace_t *> *cands[kNumCommitInputs] = {};
+      for (uint32_t k = 0; k < kNumCommitInputs; ++k) {
+        auto fu = kCommitInputs[k];
         // Without a lane-gather stage the FPU response port, one block per
         // issue slot, feeds the arbiter: a result holds its FPU tag until
         // granted.
@@ -1413,9 +1489,21 @@ public:
             continue;
           }
         }
-        if (!granted) {
-          granted = &queue;
-          granted_fu = fu;
+        cands[k] = &queue;
+      }
+      if (cands[0]) {
+        granted = cands[0];
+        granted_fu = kCommitInputs[0];
+      } else {
+        constexpr uint32_t n = kNumCommitInputs - 1;
+        for (uint32_t d = 1; d <= n; ++d) {
+          uint32_t j = (commit_rr_.at(iw) + d) % n;
+          if (cands[1 + j]) {
+            granted = cands[1 + j];
+            granted_fu = kCommitInputs[1 + j];
+            commit_rr_.at(iw) = j;
+            break;
+          }
         }
       }
       if (!granted)
@@ -1459,6 +1547,14 @@ public:
       }
     }
   #endif
+    // An ALU result queue that ends the cycle full closes the result switch
+    // for the next one.
+    for (uint32_t b = 0; b < alu_rsp_queues_.size(); ++b) {
+      auto &queue = *alu_rsp_queues_.at(b);
+      if (queue.size() >= queue.capacity()) {
+        alu_stall_out_.at(b)->send(SimPlatform::instance().cycles() + 1, 1);
+      }
+    }
   }
 
   // A pass completes its commit beat when it is the last pass of its SIMD
@@ -1767,6 +1863,13 @@ private:
   std::vector<std::unique_ptr<SimPortOut<uint64_t>>> tcu_stall_out_;
 #endif
 
+  // Partial-bandwidth ALU, per block: the result queue behind the result
+  // switch, shared by the issue slots the block serves, and its ready, to the
+  // switch.
+  static constexpr uint32_t kAluRspQueueSize = 4;
+  std::vector<std::unique_ptr<SimPortIn<instr_trace_t *>>> alu_rsp_queues_;
+  std::vector<std::unique_ptr<SimPortOut<uint64_t>>> alu_stall_out_;
+
   // A lane gather's hold: the SIMD slice of an instruction whose passes wait
   // for the beat of the pass that completes it. Micro-ops of one instruction
   // share its PC and differ in destination.
@@ -1795,6 +1898,7 @@ private:
     }
   };
   std::vector<std::vector<GatherHold>> gather_holds_; // [iw][fu]
+  std::vector<uint32_t> commit_rr_;                   // [iw] last granted of the round-robin units
 
   std::vector<Arbiter> ibuffer_arbs_;
 

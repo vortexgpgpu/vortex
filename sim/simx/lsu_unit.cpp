@@ -54,6 +54,9 @@ uint32_t LsuUopGen::uop_count(const Instr& instr) {
   // macro-ops)
   // VX_LDM/VX_STM: one word per register of the fragment shape
   auto args = std::get<IntrLsuArgs>(instr.get_args());
+  if (args.export_mask) {
+    return (args.export_mask & 1) + ((args.export_mask >> 1) & 1);
+  }
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
   if (args.matrix) {
     return frag::ldm_count(args.offset & frag::kLdmMask);
@@ -169,6 +172,21 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   }
 
   auto args = std::get<IntrLsuArgs>(macro_instr.get_args());
+  if (args.export_mask) {
+    // vx_om_export: a one-word record's word at +0, a colour+depth pair's depth
+    // at +4; the pair holds the issue lock so no warp splits the record
+    bool has_colour = (args.export_mask & 1);
+    bool is_depth = !has_colour || (uop_index == 1);
+    auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::LSU);
+    uop_instr->set_parent_uuid(parent_uuid);
+    uop_instr->set_op_type(LsuType::STORE);
+    uop_instr->set_src_reg(0, macro_instr.get_src_reg(0).idx, RegType::Integer);
+    uop_instr->set_src_reg(1, macro_instr.get_src_reg(is_depth ? 2 : 1).idx, RegType::Integer);
+    uop_instr->set_args(IntrLsuArgs{/*SW*/ 2, 0, (is_depth && has_colour) ? 4 : 0});
+    uop_instr->set_fu_lock(uop_index == 0);
+    uop_instr->set_fu_unlock(uop_index + 1 == uop_count(macro_instr));
+    return uop_instr;
+  }
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
   if (args.matrix) {
     // a fragment uop reads its base from rs1 | grp, ORs its column into the
@@ -309,9 +327,13 @@ bool LsuUnit::drained() const {
 	#else
 		if (!states_.at(b).req_queue.empty()) return false;
 	#endif
-		if (!states_.at(b).pending_reqs.empty()) return false;
-	}
-	return true;
+    if (!states_.at(b).agu_stage[0].empty() || !states_.at(b).agu_stage[1].empty()) {
+      return false;
+    }
+    if (!states_.at(b).pending_reqs.empty())
+      return false;
+  }
+  return true;
 }
 
 void LsuUnit::on_reset() {
@@ -505,9 +527,9 @@ bool LsuUnit::process_pair_response(uint32_t b) {
 // awaiting a response, a fence engaged, or a load outstanding (a tick
 // accumulates their latency).
 bool LsuUnit::busy() const {
-	if (pending_loads_ != 0) {
-		return true;
-	}
+  if (pending_loads_ != 0) {
+    return true;
+  }
 #ifdef VX_CFG_EXT_CPA_ENABLE
   for (auto &e : cpa_engines_) {
     if (e.busy())
@@ -524,15 +546,12 @@ bool LsuUnit::busy() const {
   }
 #endif
   for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-		auto& state = states_.at(b);
-		if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0
-		 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token
-		 || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty()
-		 || !state.pairs.empty() || state.rsp_hi_phase) {
-			return true;
-		}
-	}
-	return false;
+    auto &state = states_.at(b);
+    if (!state.req_queue.empty() || !state.pending_reqs.empty() || state.staged_reads != 0 || !state.meta_reqs.empty() || state.fence.locked() || state.fence_token || state.head_staged || state.remain_addrs != 0 || !state.rsp_tracks.empty() || !state.agu_stage[0].empty() || !state.agu_stage[1].empty() || !state.pairs.empty() || state.rsp_hi_phase) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
@@ -652,10 +671,11 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 }
 
 // An atomic with an active lane whose address (rs1) is not aligned to the
-// access size performs no access from that lane's packet on: its warp traps
-// through the atomic's alignment check, and the instruction's later packets
-// fault too. Its earlier packets go to memory. The faulted lanes leave the
-// mask, so they write nothing.
+// access size, or a register-pair atomic with one in the stack window
+// (StackInterleave::splits), performs no access from that lane's packet on:
+// its warp traps through the atomic's check, and the instruction's later
+// packets fault too. Its earlier packets go to memory. The faulted lanes leave
+// the mask, so they write nothing.
 void LsuUnit::check_amo(uint32_t b, instr_trace_t* trace) {
 	auto& state = states_.at(b);
 	state.amo_checked = trace;
@@ -670,14 +690,14 @@ void LsuUnit::check_amo(uint32_t b, instr_trace_t* trace) {
 		from = 0;
 	} else {
 		for (uint32_t t = 0; t < num_threads; ++t) {
-			if (trace->tmask.test(t) && (rs1_data[t].u % size) != 0) {
-				from = t - (t % VX_CFG_NUM_LSU_LANES);
-				break;
-			}
-		}
-	}
-	bool faulted = (from < num_threads);
-	state.amo_fault_open = faulted && !trace->eop;
+      if (trace->tmask.test(t) && ((rs1_data[t].u % size) != 0 || StackInterleave::splits(rs1_data[t].u, size))) {
+        from = t - (t % VX_CFG_NUM_LSU_LANES);
+        break;
+      }
+    }
+  }
+  bool faulted = (from < num_threads);
+  state.amo_fault_open = faulted && !trace->eop;
 	if (!faulted)
 		return;
 	for (uint32_t t = from; t < num_threads; ++t) {
@@ -745,13 +765,12 @@ void LsuUnit::process_response_step(uint32_t b) {
 
 	auto trace = entry.trace;
 	auto& output = rsp_bufs_.at(b);
-	// Every response fragment retires through its own writeback slot, one
-	// per cycle, so a full response buffer backpressures the whole response
-	// stream, not just the final fragment.
-	if (output.full())
-		return; // stall
-	DT(3, this->name() << " mem-rsp: " << lsu_rsp);
-	assert(entry.count != 0);
+  // The response ready is the response buffer's room, so a full buffer
+  // holds every fragment, also one that completes nothing.
+  if (output.full())
+    return; // stall
+  DT(3, this->name() << " mem-rsp: " << lsu_rsp);
+  assert(entry.count != 0);
 
 #ifdef LSU_WIDE_ENABLE
   // a wide load's slots are placed raw; writeback NaN-boxes each word
@@ -828,7 +847,9 @@ void LsuUnit::process_response_step(uint32_t b) {
 		}
 	}
 	entry.count -= lsu_rsp.mask.count(); // track remaining
+	entry.returned += lsu_rsp.mask.count();
 	bool is_final = (entry.count == 0);
+	uint32_t returned = entry.returned;
 	uint32_t track_id = entry.track;
   bool final_eop = entry.eop;
 #ifdef LSU_WIDE_ENABLE
@@ -870,15 +891,13 @@ void LsuUnit::process_response_step(uint32_t b) {
     }
 #endif
 		output.push(trace, 1);
-	} else {
-		// A non-final fragment still spends a commit-port slot: it drains
-		// as a writeback-less beat that carries no retirement, so a
-		// multi-fragment load holds the commit port for one cycle per
-		// fragment instead of retiring in a single beat.
-		auto beat_alloc = core_->trace_pool().allocate(1);
-		auto beat = new (beat_alloc) instr_trace_t(*trace);
-		beat->wb = false;
-		beat->eop = false;
+  } else if (is_final) {
+    // A request that is not the instruction's last answers in a
+    // writeback-less beat that carries no retirement.
+    auto beat_alloc = core_->trace_pool().allocate(1);
+    auto beat = new (beat_alloc) instr_trace_t(*trace);
+    beat->wb = false;
+    beat->eop = false;
 		beat->rsp_tracked = true;
 		beat->rsp_last = rsp_last;
 #ifdef LSU_WIDE_ENABLE
@@ -888,88 +907,169 @@ void LsuUnit::process_response_step(uint32_t b) {
     }
 #endif
 		output.push(beat, 1);
-	}
-	pending_loads_ -= lsu_rsp.mask.count();
-	lsu_rsp_in.pop();
+  }
+  // A fragment that leaves lanes of its request outstanding takes no beat:
+  // the request answers once, with all its lanes, when its last one returns,
+  // and its lanes stay outstanding loads until then (VX_CSR_MPM_LOAD_LT
+  // counts a lane until the scheduler's whole response fires).
+  if (is_final) {
+    pending_loads_ -= returned;
+  }
+  lsu_rsp_in.pop();
 }
 
-// Move ONE trace from Inputs[b] into the dispatch-side req_queue per cycle.
-// At most one transaction/cycle: the trace is not dispatchable until the next
-// cycle, so req_queue adds a real cycle of latency. A while-loop here would
+// Move ONE trace from the address stages into the dispatch-side req_queue per
+// cycle, then advance the stages and refill them from Inputs[b]. At most one
+// transaction/cycle: the trace is not dispatchable until the next cycle, so
+// req_queue adds a real cycle of latency, and the address stages one more each
+// (the address sum, and past 32 bits its stack interleave, each registered
+// with the request). Each stage is a two-entry skid buffer: it passes one request per
+// cycle and, while the next stage refuses, holds a second, so a stalled LSU
+// keeps four requests in the stages, not two. A while-loop here would
 // fabricate write bandwidth and collapse that latency to zero.
 void LsuUnit::ingest_inputs(uint32_t b, bool queue_room, uint32_t reads_held) {
 	auto& state = states_.at(b);
 	auto& input = Inputs.at(b);
-	if (!queue_room)
-		return;
+  auto &stage0 = state.agu_stage[0];
+  auto &stage1 = state.agu_stage[1];
+  // a stage's ready is its skid slot being empty as the cycle begins
+  bool stage0_ready = (stage0.size() < 2);
+  bool stage1_ready = (stage1.size() < 2);
+  this->ingest_staged(b, queue_room, reads_held);
+  if (state.kAguStages > 1 && stage1_ready && !stage0.empty()) {
+    stage1.push(stage0.front());
+    stage0.pop();
+  }
+#ifdef LSU_WIDE_ENABLE
+  if (state.hold_passes != 0) {
+    // the packet's later passes: an active one waits for the stage, an empty
+    // one only takes the cycle; the input is free after the last
+    if ((state.hold_empty & 1) || stage0_ready) {
+      state.hold_empty >>= 1;
+      if (--state.hold_passes == 0) {
+        input.pop();
+      }
+    }
+    return;
+  }
+#endif
+  if (stage0_ready && !input.empty()) {
+    auto trace = input.peek();
+    stage0.push(trace);
+#ifdef LSU_WIDE_ENABLE
+    if (wide_input_hold(trace, &state.hold_passes, &state.hold_empty)) {
+      return;
+    }
+#endif
+    input.pop();
+  }
+}
+
+#ifdef LSU_WIDE_ENABLE
+// A wide load packet's passes after its first, up to its last active pass:
+// lane l of pass j reads slot j * L + l of the packet's thread-major slots
+// (S per thread), so thread t's slots fall in passes (t * S) / L through
+// (t * S + S - 1) / L.
+bool LsuUnit::wide_input_hold(const instr_trace_t *trace, uint32_t *passes, uint32_t *empty) {
+  auto lsu_tag = std::get_if<LsuType>(&trace->op_type);
+  if (!lsu_tag || *lsu_tag != LsuType::LOAD)
+    return false;
+  auto la = std::get<IntrLsuArgs>(trace->instr_ptr->get_args());
+  if (!la.wide)
+    return false;
+  const uint32_t L = VX_CFG_NUM_LSU_LANES;
+  const uint32_t S = (4 * la.wide) / (1u << (la.width & 0x3));
+  const uint32_t t0 = (trace->pid < 0) ? 0 : uint32_t(trace->pid) * L;
+  uint32_t active = 0;
+  for (uint32_t t = 0; t < L; ++t) {
+    if (trace->tmask.test(t0 + t)) {
+      for (uint32_t s = 0; s < S; ++s) {
+        active |= 1u << ((t * S + s) / L);
+      }
+    }
+  }
+  if (active <= 1)
+    return false;
+  uint32_t span = 32 - __builtin_clz(active);
+  *passes = span - 1;
+  *empty = ~(active >> 1) & ((1u << (span - 1)) - 1);
+  return true;
+}
+#endif
+
+void LsuUnit::ingest_staged(uint32_t b, bool queue_room, uint32_t reads_held) {
+  auto &state = states_.at(b);
+  if (!queue_room)
+    return;
 #ifdef TCU_META_ENABLE
 	// The TCU metadata client and the block's own requests share the request
 	// queue, one entry per cycle, granted round-robin.
 	bool meta_req = (b < TCU_AGU_PORTS)
 	             && !TcuReqIn.at(b).empty()
 	             && (reads_held < VX_CFG_LSU_PENDING_SIZE);
-	if (meta_req && (input.empty() || !state.meta_last)) {
-		state.meta_reqs.push_back(TcuReqIn.at(b).peek());
-		TcuReqIn.at(b).pop();
-		state.push_req(nullptr);
-		++state.staged_reads;
-		state.meta_last = true;
-		return;
-	}
+  if (meta_req && (state.agu_out().empty() || !state.meta_last)) {
+    state.meta_reqs.push_back(TcuReqIn.at(b).peek());
+    TcuReqIn.at(b).pop();
+    state.push_req(nullptr);
+    ++state.staged_reads;
+    state.meta_last = true;
+    return;
+  }
 #endif
-	if (input.empty())
-		return;
-	// While a fence is out, nothing else of the block enters the request
-	// queue: the block's input is held from the fence's request until its
-	// response, so a later store does not commit, and its warp does not move
-	// on, before the fence is answered.
-	if (state.fence.locked())
-		return;
-	auto trace = input.peek();
+  if (state.agu_out().empty()) {
+    return;
+  }
+  // While a fence is out, nothing else of the block enters the request
+  // queue: the block's input is held from the fence's request until its
+  // response, so a later store does not commit, and its warp does not move
+  // on, before the fence is answered.
+  if (state.fence.locked())
+    return;
+  auto trace = state.agu_out().front();
 #ifdef VX_CFG_EXT_CPA_ENABLE
-	if (auto cpa_type = std::get_if<CpaType>(&trace->op_type)) {
-		// A copy or a commit commits as the request queue accepts it, as a
-		// store does; a wait stays in the queue, behind the warp's copies.
-		if (*cpa_type != CpaType::WAIT) {
-			if (no_rsp_bufs_.at(b).full()) {
-				return;
-			}
-			auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
-			no_rsp_bufs_.at(b).push(trace, 1);
-			trace = copy;
-		}
-		state.push_req(trace);
-		++state.cpa_queued;
-		input.pop();
-		return;
-	}
+  if (auto cpa_type = std::get_if<CpaType>(&trace->op_type)) {
+    // A copy or a commit commits as the request queue accepts it, as a
+    // store does; a wait stays in the queue, behind the warp's copies.
+    if (*cpa_type != CpaType::WAIT) {
+      if (no_rsp_bufs_.at(b).full()) {
+        return;
+      }
+      auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
+      no_rsp_bufs_.at(b).push(trace, 1);
+      trace = copy;
+    }
+    state.push_req(trace);
+    ++state.cpa_queued;
+    state.agu_out().pop();
+    return;
+  }
 #endif
-	// Hold a fence at the input head until req_queue is empty so the
-	// fence becomes the next dispatched item — preserves total
-	// barrier semantics on a per-block basis.
-	auto lsu_type_tag = std::get_if<LsuType>(&trace->op_type);
-	if (lsu_type_tag && *lsu_type_tag == LsuType::FENCE && !state.req_queue.empty())
-		return;
-	const bool is_read = !lsu_type_tag || *lsu_type_tag == LsuType::LOAD;
-	if (is_read) {
-		if (reads_held >= VX_CFG_LSU_PENDING_SIZE) {
-			return;
-		}
-		++state.staged_reads;
-	}
-	if (lsu_type_tag && *lsu_type_tag == LsuType::STORE) {
-		// A store commits as the request queue accepts it, through the
-		// no-response path, and is sent to memory later. The commit stage
-		// retires the trace, so the queue keeps a copy of its own.
-		if (no_rsp_bufs_.at(b).full()) {
-			return;
-		}
-		auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
-		no_rsp_bufs_.at(b).push(trace, 1);
-		trace = copy;
-	}
-	state.push_req(trace);
-	input.pop();
+  // Hold a fence at the input head until req_queue is empty so the
+  // fence becomes the next dispatched item — preserves total
+  // barrier semantics on a per-block basis.
+  auto lsu_type_tag = std::get_if<LsuType>(&trace->op_type);
+  if (lsu_type_tag && *lsu_type_tag == LsuType::FENCE && !state.req_queue.empty())
+    return;
+  const bool is_read = !lsu_type_tag || *lsu_type_tag == LsuType::LOAD;
+  if (is_read) {
+    if (reads_held >= VX_CFG_LSU_PENDING_SIZE) {
+      return;
+    }
+    ++state.staged_reads;
+  }
+  if (lsu_type_tag && *lsu_type_tag == LsuType::STORE) {
+    // A store commits as the request queue accepts it, through the
+    // no-response path, and is sent to memory later. The commit stage
+    // retires the trace, so the queue keeps a copy of its own.
+    if (no_rsp_bufs_.at(b).full()) {
+      return;
+    }
+    auto copy = new (core_->trace_pool().allocate(1)) instr_trace_t(*trace);
+    no_rsp_bufs_.at(b).push(trace, 1);
+    trace = copy;
+  }
+  state.push_req(trace);
+  state.agu_out().pop();
 #ifdef TCU_META_ENABLE
 	state.meta_last = false;
 #endif

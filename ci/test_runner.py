@@ -11,6 +11,11 @@ catalog, which conftest turns into a tracked xfail: it still builds and runs, bu
 its failure is expected and does not fail CI (and an unexpected pass shows as
 XPASS). Use it only for triaged, documented breakage.
 
+An `expect_fail: true` case is a negative control: it passes only when its run
+fails, or outlives the case's `timeout:` (the control for a hang), and not by a
+build or setup error (a control whose expected failure is one names it with
+`fail_match:`).
+
 A `check: model_parity` case runs the same app/args/configs on its two `legs`
 (simx and rtlsim by default) and compares the runtime's final `PERF: instrs=…,
 cycles=…` summary: retired instructions must match exactly (both are
@@ -18,6 +23,10 @@ deterministic ISA-level executions, so any delta is functional divergence) and
 cycles must agree within the case's `tolerance` (SimX is the timing model of the
 RTL, not just a functional oracle; Foldsim is cycle-exact, so its tolerance is 0).
 A case with `parity_counters` also compares that MPM class's counters.
+A case with `parity_geom` also compares the geometry front end's passes:
+records and small-primitive culls exactly, busy cycles within the tolerance.
+An `expect_fail` parity case is a negative control: both legs must run, and at
+least one parity check must fail.
 
 A `check: perf_gate` case is one execution with two assertions: its rtlsim run
 is compared with the recorded baseline, and the same run is the reference of a
@@ -42,6 +51,17 @@ import gate_report as gr  # noqa: E402
 # have a `coreN:` prefix and don't match). cycles is max across cores.
 _PERF_RE = re.compile(r"^PERF: instrs=(\d+), cycles=(\d+), IPC=", re.M)
 
+# Output of a run that stopped before the program ran: the app or driver did not
+# build (compiler, linker, make or Verilator), the app is missing, or the Vulkan
+# driver could not build its device code and refused to fall back to the host.
+# A negative control that fails there proves nothing about the check it guards.
+_BUILD_FAIL_RE = re.compile(
+    r"Error building driver|Application folder not found|"
+    r"^\S+:\d+:(?:\d+:)? (?:fatal )?error: |collect2: error|undefined reference to|"
+    r"No rule to make target|%Error: Exiting due to|"
+    r"vortexpipe: (?:device clang/link|vxbin\.py) failed|"
+    r"STRICT mode refuses llvmpipe fallback", re.M)
+
 
 class LegFailed(Exception):
     """A leg that produced no numbers: it exited non-zero or printed no summary."""
@@ -50,6 +70,8 @@ class LegFailed(Exception):
 def _run_one(case, xlen, driver):
     """One leg: run under `driver`, return (instrs, cycles, output)."""
     argv, env = case.run_command(xlen, driver=driver)
+    if case.parity_geom:
+        env = dict(env, VX_SIMX_LAUNCH_LOG="1")
     rc, out = tc.execute_capture(argv, env)
     if rc != 0:
         raise LegFailed("exit {}: {}".format(rc, " ".join(argv)))
@@ -100,30 +122,68 @@ def rtu_invariants(c, cycles):
     return errs
 
 
-def _counter_failures(case, simx_out, rtl_out, simx_cycles, rtl_cycles):
-    """The parity_counters mismatches of a case (empty when they agree)."""
+# The geometry front end's per-pass totals: SimX's launch log line (one per
+# launch, zeros for a launch the unit did not run) and the RTL's pass line.
+_GEOM_SIMX_RE = re.compile(r"^\[VXLAUNCH\] .*? geom_busy=(\d+) geom_records=(\d+) geom_small_culled=(\d+)", re.M)
+_GEOM_RTL_RE = re.compile(r"^\[VXGEOM\] pass done: geom_busy=(\d+) geom_records=(\d+) geom_small_culled=(\d+)", re.M)
+
+
+def geom_totals(out, driver):
+    """(busy, records, small_culled, passes) summed over a run's GEOM passes, or
+    None when the run printed no pass line."""
+    rows = (_GEOM_RTL_RE if driver == "rtlsim" else _GEOM_SIMX_RE).findall(out)
+    rows = [tuple(int(v) for v in r) for r in rows if int(r[0]) != 0]
+    if not rows:
+        return None
+    return tuple(sum(r[i] for r in rows) for i in range(3)) + (len(rows),)
+
+
+def _geom_failures(case, model, ref, model_out, ref_out):
+    """The parity_geom mismatches of a case (empty when they agree)."""
+    m, r = geom_totals(model_out, model), geom_totals(ref_out, ref)
+    if not (m and r):
+        return ["no geometry front-end pass lines ({}={}, {}={})".format(
+            model, m is not None, ref, r is not None)]
+    gap = abs(r[0] - m[0]) / float(max(r[0], 1))
+    print("PARITY: {}: geom passes {m}={} {r}={}, records {m}={} {r}={}, small_culled "
+          "{m}={} {r}={}, busy {m}={} {r}={} gap={:.2%}".format(
+              case.id, m[3], r[3], m[1], r[1], m[2], r[2], m[0], r[0], gap, m=model, r=ref))
+    fails = []
+    if m[1:] != r[1:]:
+        fails.append("work differs (passes/records/small_culled {m}={} {r}={})".format(
+            m[3:] + m[1:3], r[3:] + r[1:3], m=model, r=ref))
+    if gap > case.tolerance:
+        fails.append("busy gap {:.2%} exceeds tolerance {:.0%} ({m}={}, {r}={})".format(
+            gap, case.tolerance, m[0], r[0], m=model, r=ref))
+    return fails
+
+
+def _counter_failures(case, model_leg, ref_leg):
+    """The parity_counters mismatches of a case (empty when they agree); each
+    leg is given as (driver, output, cycles)."""
     pc = case.parity_counters
     prefix = pc["prefix"]
-    sc = parse_counters(simx_out, prefix)
-    rc = parse_counters(rtl_out, prefix)
-    if not (sc and rc):
-        return ["no 'PERF: {}: ...' counter line (simx={}, rtlsim={})".format(
-            prefix, sc is not None, rc is not None)]
+    (m, m_out, m_cycles), (r, r_out, r_cycles) = model_leg, ref_leg
+    mc = parse_counters(m_out, prefix)
+    rc = parse_counters(r_out, prefix)
+    if not (mc and rc):
+        return ["no 'PERF: {}: ...' counter line ({}={}, {}={})".format(
+            prefix, m, mc is not None, r, rc is not None)]
     fails = []
     if prefix == "rtu":
-        for drv, c, cyc in (("simx", sc, simx_cycles), ("rtlsim", rc, rtl_cycles)):
+        for drv, c, cyc in ((m, mc, m_cycles), (r, rc, r_cycles)):
             fails += ["[{}] RTU counter invariant: {}".format(drv, e)
                       for e in rtu_invariants(c, cyc)]
     for name in pc.get("exact", []):
-        print("PARITY: {}: {} simx={} rtlsim={}".format(case.id, name, sc.get(name), rc.get(name)))
-        if name not in sc or sc[name] != rc.get(name):
-            fails.append("{} simx={} rtlsim={}".format(name, sc.get(name), rc.get(name)))
+        print("PARITY: {}: {} {}={} {}={}".format(case.id, name, m, mc.get(name), r, rc.get(name)))
+        if name not in mc or mc[name] != rc.get(name):
+            fails.append("{} {}={} {}={}".format(name, m, mc.get(name), r, rc.get(name)))
     for name in pc.get("tolerance", []):
-        s, r = sc.get(name), rc.get(name)
-        gap = abs(r - s) / float(max(r, 1)) if (s is not None and r is not None) else 1.0
-        print("PARITY: {}: {} simx={} rtlsim={} gap={:.2%}".format(case.id, name, s, r, gap))
+        s, t = mc.get(name), rc.get(name)
+        gap = abs(t - s) / float(max(t, 1)) if (s is not None and t is not None) else 1.0
+        print("PARITY: {}: {} {}={} {}={} gap={:.2%}".format(case.id, name, m, s, r, t, gap))
         if gap > case.tolerance:
-            fails.append("{} simx={} rtlsim={} gap={:.2%}".format(name, s, r, gap))
+            fails.append("{} {}={} {}={} gap={:.2%}".format(name, m, s, r, t, gap))
     return fails
 
 
@@ -139,7 +199,9 @@ def _release_parity(case, xlen):
     """Run the debug case, then (xlen 32) the same run built release; both
     must report identical instructions and cycles."""
     argv, env = case.run_command(xlen)
-    rc = tc.execute(argv, env)
+    rc = tc.execute(argv, env, timeout=(case.timeout or None))
+    assert rc is not None, "{} timed out after {} s: {}".format(
+        case.id, case.timeout, " ".join(argv))
     assert rc == 0, "{} failed (exit {}): {}".format(case.id, rc, " ".join(argv))
     if xlen != 32:
         return
@@ -185,10 +247,14 @@ def _parity_checks(case, legs, results, v):
                 model_cycles, ref_cycles, gap, case.tolerance, m=model, r=ref),
             known)
     if case.parity_counters:
-        fails = _counter_failures(case, model_out, ref_out, model_cycles, ref_cycles)
+        fails = _counter_failures(case, (model, model_out, model_cycles),
+                                  (ref, ref_out, ref_cycles))
         v.check("parity counters", not fails,
                 "; ".join(fails) or "{} agree".format(case.parity_counters["prefix"]),
                 known)
+    if case.parity_geom:
+        fails = _geom_failures(case, model, ref, model_out, ref_out)
+        v.check("parity geom", not fails, "; ".join(fails) or "passes agree", known)
 
 
 def _perf_checks(case, xlen, instrs, cycles, update, v):
@@ -229,9 +295,34 @@ def _perf_checks(case, xlen, instrs, cycles, update, v):
 
 
 def _model_parity(case, xlen):
+    if case.allfeat_note:
+        print("ALLFEAT: {}: {}".format(case.id, case.allfeat_note))
+    if case.expect_fail:
+        _negative_parity(case, xlen)
+        return
     with gr.Verdicts(case.id) as v:
         results = _run_legs(case, xlen, case.legs, v)
         _parity_checks(case, case.legs, results, v)
+
+
+def _negative_parity(case, xlen):
+    """A negative control: both legs must run (a leg that fails to run proves
+    nothing about the check), and at least one parity check must fail."""
+    probe = gr.Verdicts(case.id)
+    results = _run_legs(case, xlen, case.legs, probe)
+    with gr.Verdicts(case.id) as v:
+        for name, verdict, detail in probe.rows:
+            v.fail(name, detail)
+        if len(results) != len(case.legs):
+            return
+        _parity_checks(case, case.legs, results, probe)
+        failed = ["{}: {}".format(name, detail)
+                  for name, verdict, detail in probe.rows if verdict == "FAIL"]
+        for f in failed:
+            print("NEGATIVE-CONTROL: {}: {}".format(case.id, f))
+        v.check("negative control", bool(failed),
+                "the legs disagree" if failed
+                else "the legs agree: the check it guards no longer fails")
 
 
 def _perf_gate(case, xlen, update):
@@ -258,9 +349,33 @@ def test_case(case, sim_build, request):
         return
     argv, env = case.run_command(xlen)
     capture = request.config.pluginmanager.getplugin("capturemanager")
-    if case.stream and capture is not None:
-        with capture.global_and_fixture_disabled():
-            rc = tc.execute(argv, env)
-    else:
-        rc = tc.execute(argv, env)
+
+    def run():
+        if case.stream and capture is not None:
+            with capture.global_and_fixture_disabled():
+                return tc.execute(argv, env, timeout=(case.timeout or None))
+        return tc.execute(argv, env, timeout=(case.timeout or None))
+
+    if case.expect_fail:
+        if case.stream and capture is not None:
+            with capture.global_and_fixture_disabled():
+                rc, out = tc.execute_capture(argv, env, timeout=(case.timeout or None))
+        else:
+            rc, out = tc.execute_capture(argv, env, timeout=(case.timeout or None))
+        print("NEGATIVE-CONTROL: {}: {}".format(
+            case.id, "timed out" if rc is None else "exit {}".format(rc)))
+        assert rc != 0, "{}: negative control passed — the check it guards " \
+            "no longer fails: {}".format(case.id, " ".join(argv))
+        if case.fail_match:
+            assert re.search(case.fail_match, out, re.M), \
+                "{}: negative control failed without its expected error " \
+                "({!r})".format(case.id, case.fail_match)
+            return
+        m = _BUILD_FAIL_RE.search(out)
+        assert m is None, "{}: negative control failed before its check ran " \
+            "(build or setup error: {!r})".format(case.id, m.group(0).strip() if m else "")
+        return
+    rc = run()
+    assert rc is not None, "{} timed out after {} s: {}".format(
+        case.id, case.timeout, " ".join(argv))
     assert rc == 0, "{} failed (exit {}): {}".format(case.id, rc, " ".join(argv))

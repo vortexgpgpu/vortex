@@ -11,16 +11,33 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "vl_simulator.h"
+// CTA dispatcher test: random CTAs (1D/2D blocks, partial last warps, shared
+// memory footprints, context switches) against random warp lifetimes, with
+// every launch checked against a model of the dispatch rules:
+//  - a launched warp is free (not active) and belongs to its lane (wid % lanes);
+//  - a CTA launches ceil(block_size / NUM_THREADS) warps, ranks 0..n-1 once,
+//    rank r full unless it is the last of a partial block;
+//  - each lane's thread indices are the rank's, linearized over block_dim;
+//  - a CTA's rank r runs on issue slice (s0 + r) % ISSUE_WIDTH, s0 the slice
+//    of its rank 0, and its ranks launch in order: the ranks launched in a
+//    cycle are consecutive, and none launches before a lower rank;
+//  - a warp asks for the startup stub exactly when its mask holds a lane the
+//    slot has not run in this context;
+//  - with a lane payload (KMU_LANE_PAYLOAD_ENABLE), payload launches (a header
+//    beat, then its payload beat) interleave with the compute ones, and each
+//    lane of a payload launch's warp starts with its launch word instead;
+//  - every CTA completes.
+
 #include "VVX_cta_dispatch_top.h"
-#include <cstdio>
-#include <deque>
-#include <map>
-#include <random>
-#include <type_traits>
-#include <vector>
 #include "VX_config.h"
 #include "VX_types.h"
+#include "vl_simulator.h"
+#include <algorithm>
+#include <deque>
+#include <iostream>
+#include <map>
+#include <random>
+#include <vector>
 
 #ifndef TRACE_START_TIME
 #define TRACE_START_TIME 0ull
@@ -50,245 +67,388 @@ void sim_trace_enable(bool enable) {
   trace_enabled = enable;
 }
 
-static constexpr uint32_t clog2(uint32_t x) {
-  uint32_t n = 0;
-  while ((1u << n) < x) ++n;
-  return n;
+static constexpr int clog2(int n) {
+  int r = 0;
+  while ((1 << r) < n) {
+    ++r;
+  }
+  return r;
 }
 
-static constexpr uint32_t NT = VX_CFG_NUM_THREADS;
-static constexpr uint32_t NW = VX_CFG_NUM_WARPS;
-static constexpr uint32_t NL = VX_CFG_FETCH_WIDTH;
-static constexpr uint32_t NW_WIDTH = clog2(NW) ? clog2(NW) : 1;
-static constexpr uint32_t CTA_TID_WIDTH = (clog2(NW) + clog2(NT)) ? (clog2(NW) + clog2(NT)) : 1;
+static constexpr int NW = VX_CFG_NUM_WARPS;
+static constexpr int NT = VX_CFG_NUM_THREADS;
+static constexpr int NL = VX_CFG_FETCH_WIDTH;
+static constexpr int NS = VX_CFG_ISSUE_WIDTH;
+static constexpr int NW_WIDTH = clog2(NW) > 0 ? clog2(NW) : 1;
+static constexpr int TID_W = (clog2(NW) + clog2(NT)) > 0 ? (clog2(NW) + clog2(NT)) : 1;
 #ifdef KMU_LANE_PAYLOAD_ENABLE
-static constexpr uint32_t PAYLOAD_BITS = KMU_LANE_PAYLOAD_BITS;
+static constexpr int PAYLOAD_BITS = KMU_LANE_PAYLOAD_BITS;
 #else
-static constexpr uint32_t PAYLOAD_BITS = 0;
+static constexpr int PAYLOAD_BITS = 0;
 #endif
-static constexpr uint32_t LANE_BITS = (PAYLOAD_BITS > 3 * CTA_TID_WIDTH) ? PAYLOAD_BITS : 3 * CTA_TID_WIDTH;
+// a lane's launch word: its thread indices {z, y, x}, or a lane payload word
+static constexpr int LANE_BITS = (PAYLOAD_BITS > 3 * TID_W) ? PAYLOAD_BITS : 3 * TID_W;
 
-// A bit range of a port, whether Verilator holds it as an integer or as a
-// VlWide array of 32-bit words.
-template <typename W>
-static uint32_t word_of(const W& w, uint32_t k) {
-  if constexpr (std::is_integral_v<W>) {
-    return (k < sizeof(W) / 4 + (sizeof(W) < 4)) ? uint32_t(uint64_t(w) >> (32 * k)) : 0;
-  } else {
-    return w[k];
-  }
+// bit field of a Verilator signal, scalar or wide
+template <typename T>
+static uint64_t bits(const T &v, int lo, int w) {
+  return (uint64_t(v) >> lo) & ((w >= 64) ? ~0ull : ((1ull << w) - 1));
 }
-
-template <typename W>
-static uint32_t get_bits(const W& w, uint32_t off, uint32_t width) {
-  uint64_t v = 0;
-  for (uint32_t b = 0; b < width; ++b) {
-    uint32_t i = off + b;
-    v |= uint64_t((word_of(w, i / 32) >> (i % 32)) & 1) << b;
+template <std::size_t N>
+static uint64_t bits(const VlWide<N> &v, int lo, int w) {
+  uint64_t r = 0;
+  for (int i = 0; i < w; ++i) {
+    int b = lo + i;
+    r |= uint64_t((v[b / 32] >> (b % 32)) & 1) << i;
   }
-  return uint32_t(v);
+  return r;
 }
-
-template <typename W>
-static void set_bits(W& w, uint32_t off, uint32_t width, uint32_t value) {
-  for (uint32_t b = 0; b < width; ++b) {
-    uint32_t i = off + b;
-    uint32_t bit = (value >> b) & 1;
-    if constexpr (std::is_integral_v<W>) {
-      w = W((uint64_t(w) & ~(uint64_t(1) << i)) | (uint64_t(bit) << i));
+template <typename T>
+static void set_bits(T &v, int lo, int w, uint64_t x) {
+  for (int i = 0; i < w; ++i) {
+    int b = lo + i;
+    if ((x >> i) & 1) {
+      v |= T(1) << b;
     } else {
-      w[i / 32] = (w[i / 32] & ~(1u << (i % 32))) | (bit << (i % 32));
+      v &= ~(T(1) << b);
     }
   }
 }
+template <std::size_t N>
+static void set_bits(VlWide<N> &v, int lo, int w, uint64_t x) {
+  for (int i = 0; i < w; ++i) {
+    int b = lo + i;
+    uint32_t m = 1u << (b % 32);
+    v[b / 32] = ((x >> i) & 1) ? (v[b / 32] | m) : (v[b / 32] & ~m);
+  }
+}
 
-// A launch: a 1-D CTA of `lanes` threads, one warp or several, or, with a lane
-// payload, one warp whose lanes start with `words`.
-struct Launch {
-  bool payload;
-  uint32_t lanes;
+struct Cta {
+  int bs, bdx, bdy, nwarps, launched = 0, recorded = 0;
+  std::vector<int> rank_seen;
+  // the launch cycle of each rank
+  std::vector<int> rank_group;
+  bool payload = false; // one warp whose lanes start with `words`
   std::vector<uint32_t> words;
-  uint32_t warps() const { return (lanes + NT - 1) / NT; }
 };
+
+static int errors = 0;
+#define CHECK(cond, msg)                                            \
+  do {                                                              \
+    if (!(cond)) {                                                  \
+      if (errors < 20) {                                            \
+        std::cout << "cycle " << cycle << ": " << msg << std::endl; \
+      }                                                             \
+      ++errors;                                                     \
+    }                                                               \
+  } while (0)
 
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
+  unsigned seed = 1;
+  int num_ctas = 2000;
+  for (int i = 1; i < argc; ++i) {
+    std::string a(argv[i]);
+    if (a.rfind("--seed=", 0) == 0) {
+      seed = std::stoul(a.substr(7));
+    }
+    if (a.rfind("--ctas=", 0) == 0) {
+      num_ctas = std::stoi(a.substr(7));
+    }
+  }
+  std::mt19937 rng(seed);
 
   vl_simulator<VVX_cta_dispatch_top> sim;
-  std::mt19937 rng(7);
-
   uint64_t tick = 0;
-  tick = sim.reset(tick);
 
+  sim->task_in_valid = 0;
   sim->in_PC          = 0x12345678;
   sim->in_cta_id      = 0;
   sim->in_block_idx_x = 0;
   sim->in_block_idx_y = 0;
   sim->in_block_idx_z = 0;
-  sim->in_block_dim_y = 1;
   sim->in_block_dim_z = 1;
-  sim->in_grid_dim_x  = 1;
-  sim->in_grid_dim_y  = 1;
+  sim->in_grid_dim_x = 1;
+  sim->in_grid_dim_y = 1;
   sim->in_grid_dim_z  = 1;
-  sim->in_param       = 0x87654321;
-  sim->in_lmem_size   = 0;
-  sim->in_warp_step_x = NT;
-  sim->in_warp_step_y = 0;
+  sim->in_param = 0x87654321;
   sim->in_warp_step_z = 0;
-  sim->task_in_valid  = 0;
+  sim->in_ctx_id = 0;
   sim->active_warps   = 0;
   sim->warp_done      = 0;
   sim->warp_done_wid  = 0;
+  tick = sim.reset(tick);
 
-  // Launches back to back: with a lane payload, a header then its payload
-  // beat; payload and compute launches interleave, so a record is checked both
-  // against a later launch's words and against a computed thread index. A
-  // compute CTA of several warps fires them on several launch lanes.
-  constexpr int NUM_LAUNCHES = 400;
-  std::deque<Launch> to_send;
-  for (int i = 0; i < NUM_LAUNCHES; ++i) {
-    Launch l;
-  #ifdef KMU_LANE_PAYLOAD_ENABLE
-    l.payload = (rng() % 3) != 0;
-  #else
-    l.payload = false;
-  #endif
-    if (l.payload) {
-      l.lanes = 4 * (1 + rng() % (NT / 4));
-      for (uint32_t t = 0; t < NT; ++t) {
-        l.words.push_back(t < l.lanes ? (rng() & ((1u << PAYLOAD_BITS) - 1)) : 0);
-      }
-    } else {
-      l.lanes = 1 + rng() % (3 * NT);
-    }
-    to_send.push_back(l);
-  }
+  // warp state: 0 free, >0 cycles to live, -1 retired but not yet reported
+  std::vector<int> life(NW, 0);
+  std::deque<int> done_q;
+  std::vector<int> warp_cta(NW, -1);
+  std::vector<uint64_t> warp_tmask(NW, 0);
+  std::vector<int> fire_group(NW, -1);
+  std::vector<uint64_t> init_lanes(NW, 0);
+  std::vector<Cta> ctas;
+  // per launch cycle: its warps; checked once every rank of the group is
+  // recorded
+  std::map<int, std::vector<int>> groups;
+  std::map<int, int> group_left;
+  int next_group = 0;
+  int cur_ctx = 0, req_ctx = 0;
+  bool pending = false;
+  bool payload_beat = false; // the header of a payload launch was taken
+  int payload_ctas = 0;
+  int accepted = 0, completed_warps = 0, total_warps = 0;
+  const uint64_t all_t = (NT >= 64) ? ~0ull : ((1ull << NT) - 1);
 
-  std::deque<std::pair<Launch, uint32_t>> accepted;  // launches accepted, warps left to fire
-  std::map<uint32_t, std::deque<Launch>> expect;  // wid -> launches whose record is owed
-  std::vector<int> warp_timer(NW, 0);
-  bool payload_beat = false;
-  int total_warps = 0;
-  for (const auto& l : to_send) {
-    total_warps += int(l.warps());
-  }
-  int records = 0, payload_records = 0;
-
-  for (int cycle = 0; cycle < 200000 && (!to_send.empty() || !accepted.empty() || records < total_warps); ++cycle) {
-    // drive the bus
-    if (!to_send.empty()) {
-      const Launch& l = to_send.front();
-      sim->task_in_valid  = 1;
-      sim->in_block_dim_x = l.lanes;
-      sim->in_block_size  = l.lanes;
-    #ifdef KMU_LANE_PAYLOAD_ENABLE
-      sim->in_has_payload  = l.payload;
-      sim->in_payload_beat = payload_beat;
-      for (uint32_t t = 0; t < NT; ++t) {
-        set_bits(sim->in_payload, t * PAYLOAD_BITS, PAYLOAD_BITS, l.payload ? l.words[t] : 0);
+  int cycle = 0;
+  for (; cycle < 4000000; ++cycle) {
+    if (!pending && accepted < num_ctas && (rng() % 3 == 0)) {
+      Cta c;
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+      c.payload = (NT >= 4) && (rng() % 3 == 0);
+#endif
+      int bs;
+      switch (c.payload ? 4 : (rng() % 4)) {
+      case 4:
+        bs = 4 * (1 + rng() % (NT / 4));
+        break;
+      case 0:
+        bs = 1 + rng() % NT;
+        break;
+      case 1:
+        bs = 1 + rng() % (NL * NT * 2);
+        break;
+      case 2:
+        bs = 1 + rng() % (NW * NT);
+        break;
+      default:
+        bs = NT * (1 + rng() % NW);
+        break;
       }
-    #endif
-    } else {
-      sim->task_in_valid = 0;
-    }
-
-    // warp retirement: a fired warp runs 20-80 cycles, and at most one warp
-    // retires per cycle (the others that are due wait)
-    sim->warp_done = 0;
-    uint32_t active = 0;
-    for (uint32_t w = 0; w < NW; ++w) {
-      if (warp_timer[w] == 1 && !sim->warp_done) {
-        warp_timer[w] = 0;
-        sim->warp_done = 1;
-        sim->warp_done_wid = w;
-      } else if (warp_timer[w] > 1) {
-        --warp_timer[w];
+      if (bs > NW * NT) {
+        bs = NW * NT;
       }
-      if (warp_timer[w] > 0) {
-        active |= (1u << w);
-      }
-    }
-    sim->active_warps = active;
-
-    sim->eval();
-    bool fire = sim->task_in_valid && sim->task_in_ready;
-
-    for (uint32_t ln = 0; ln < NL; ++ln) {
-      if (!((uint32_t(sim->cta_fire) >> ln) & 1))
-        continue;
-      uint32_t wid = get_bits(sim->cta_wid, ln * NW_WIDTH, NW_WIDTH);
-      if (accepted.empty()) {
-        std::printf("FAILED: cycle %d: warp %u fired with no accepted launch\n", cycle, wid);
-        return 1;
-      }
-      expect[wid].push_back(accepted.front().first);
-      if (--accepted.front().second == 0) {
-        accepted.pop_front();
-      }
-      warp_timer[wid] = 20 + int(rng() % 60);
-    }
-
-    for (uint32_t ln = 0; ln < NL; ++ln) {
-      if (!((uint32_t(sim->rec_write) >> ln) & 1))
-        continue;
-      uint32_t wid  = get_bits(sim->rec_wid, ln * NW_WIDTH, NW_WIDTH);
-      uint32_t rank = get_bits(sim->rec_rank, ln * NW_WIDTH, NW_WIDTH);
-      auto& q = expect[wid];
-      if (q.empty()) {
-        std::printf("FAILED: cycle %d: record for warp %u with no launch\n", cycle, wid);
-        return 1;
-      }
-      Launch l = q.front();
-      q.pop_front();
-      uint32_t base = (ln * NT) * LANE_BITS;
-      uint32_t first = rank * NT;
-      for (uint32_t t = 0; t < NT && first + t < l.lanes; ++t) {
-        if (l.payload) {
-          uint32_t got = get_bits(sim->rec_lane, base + t * LANE_BITS, PAYLOAD_BITS);
-          if (got != l.words[t]) {
-            std::printf("FAILED: cycle %d: warp %u lane %u launch word 0x%x, expected 0x%x\n",
-                        cycle, wid, t, got, l.words[t]);
-            return 1;
-          }
-        } else {
-          uint32_t got = get_bits(sim->rec_lane, base + t * LANE_BITS, CTA_TID_WIDTH);
-          if (got != first + t) {
-            std::printf("FAILED: cycle %d: warp %u (rank %u) lane %u thread index %u, expected %u\n",
-                        cycle, wid, rank, t, got, first + t);
-            return 1;
+      int bdx = bs, bdy = 1;
+      if (!c.payload && rng() % 3 == 0) {
+        for (int d = 2; d <= 16; ++d) {
+          if (bs % d == 0 && (rng() % 2)) {
+            bdx = bs / d;
+            bdy = d;
+            break;
           }
         }
       }
-      ++records;
-      payload_records += l.payload;
+      sim->in_block_dim_x = bdx;
+      sim->in_block_dim_y = bdy;
+      sim->in_block_size = bs;
+      sim->in_warp_step_x = NT % bdx;
+      sim->in_warp_step_y = (NT / bdx) % bdy;
+      sim->in_lmem_size = (rng() % 3 == 0) ? (rng() % (1 << VX_CFG_LMEM_LOG_SIZE)) : 0;
+      if (rng() % 40 == 0) {
+        req_ctx = (req_ctx + 1) & 0xff;
+      }
+      sim->in_ctx_id = req_ctx;
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+      sim->in_has_payload = c.payload;
+      sim->in_payload_beat = 0;
+      for (int t = 0; t < NT; ++t) {
+        uint32_t word = (c.payload && t < bs) ? uint32_t(rng() & ((1u << PAYLOAD_BITS) - 1)) : 0;
+        c.words.push_back(word);
+        set_bits(sim->in_payload, t * PAYLOAD_BITS, PAYLOAD_BITS, word);
+      }
+#endif
+      sim->task_in_valid = 1;
+      pending = true;
+      c.bs = bs;
+      c.bdx = bdx;
+      c.bdy = bdy;
+      c.nwarps = (bs + NT - 1) / NT;
+      c.rank_seen.assign(c.nwarps, -1);
+      c.rank_group.assign(c.nwarps, -1);
+      ctas.push_back(c);
     }
 
-    if (fire) {
-      const Launch& l = to_send.front();
-      if (l.payload && !payload_beat) {
-        payload_beat = true;      // the header: its payload beat follows
-      } else {
-        accepted.push_back({l, l.warps()});
-        to_send.pop_front();
-        payload_beat = false;
+    // one retirement per cycle; a warp stays active until it is reported
+    sim->warp_done = 0;
+    if (!done_q.empty() && (rng() % 4 != 0)) {
+      int w = done_q.front();
+      done_q.pop_front();
+      sim->warp_done = 1;
+      sim->warp_done_wid = w;
+      life[w] = 0;
+      ++completed_warps;
+    }
+    for (int w = 0; w < NW; ++w) {
+      set_bits(sim->active_warps, w, 1, life[w] != 0);
+    }
+
+    sim->eval();
+    bool accept = sim->task_in_valid && sim->task_in_ready;
+    tick = sim.step(tick, 2);
+    ++timestamp;
+    if (accept && ctas.back().payload && !payload_beat) {
+      // the header was taken: its payload beat follows
+      payload_beat = true;
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+      sim->in_payload_beat = 1;
+#endif
+      accept = false;
+    }
+    if (accept) {
+      payload_beat = false;
+#ifdef KMU_LANE_PAYLOAD_ENABLE
+      sim->in_has_payload = 0;
+      sim->in_payload_beat = 0;
+#endif
+      sim->task_in_valid = 0;
+      pending = false;
+      ++accepted;
+      if (req_ctx != cur_ctx) {
+        cur_ctx = req_ctx;
+        std::fill(init_lanes.begin(), init_lanes.end(), 0);
       }
     }
 
-    tick = sim.step(tick, 2);
-    timestamp = tick;
+    for (int w = 0; w < NW; ++w) {
+      if (life[w] > 0 && --life[w] == 0) {
+        life[w] = -1;
+        done_q.push_back(w);
+      }
+    }
+
+    // launches (registered outputs, visible after the edge)
+    std::vector<int> fired;
+    for (int l = 0; l < NL; ++l) {
+      if (!bits(sim->cta_fire, l, 1)) {
+        continue;
+      }
+      int w = int(bits(sim->cta_wid, l * NW_WIDTH, NW_WIDTH));
+      uint64_t tm = bits(sim->cta_tmask, l * NT, NT);
+      int c = accepted - 1;
+      CHECK(c >= 0, "launch before any CTA");
+      CHECK(w % NL == l, "lane " << l << " launched warp " << w);
+      CHECK(life[w] == 0, "warp " << w << " launched while active");
+      CHECK(tm != 0 && ((tm & (tm + 1)) == 0), "tmask not a prefix mask");
+      bool need_init = (tm & ~init_lanes[w]) != 0;
+      CHECK(bool(bits(sim->cta_init, l, 1)) == need_init, "warp " << w << " init " << bits(sim->cta_init, l, 1) << " expected " << need_init);
+      init_lanes[w] |= tm;
+      // a warp outlives its record's write (TID_STAGES <= NUM_THREADS cycles)
+      life[w] = NT + 2 + rng() % ((rng() % 4 == 0) ? 300 : 40);
+      warp_cta[w] = c;
+      warp_tmask[w] = tm;
+      fire_group[w] = next_group;
+      fired.push_back(w);
+      if (c >= 0) {
+        ++ctas[c].launched;
+      }
+      ++total_warps;
+    }
+    if (!fired.empty()) {
+      groups[next_group] = fired;
+      group_left[next_group] = int(fired.size());
+      ++next_group;
+    }
+
+    // warp records
+    for (int l = 0; l < NL; ++l) {
+      if (!bits(sim->rec_write, l, 1)) {
+        continue;
+      }
+      int w = int(bits(sim->rec_wid, l * NW_WIDTH, NW_WIDTH));
+      int r = int(bits(sim->rec_rank, l * NW_WIDTH, NW_WIDTH));
+      int c = warp_cta[w];
+      CHECK(c >= 0 && fire_group[w] >= 0, "record of warp " << w << " never launched");
+      if (c < 0 || fire_group[w] < 0) {
+        continue;
+      }
+      Cta &cta = ctas[c];
+      CHECK(r < cta.nwarps, "rank " << r << " of " << cta.nwarps);
+      if (r < cta.nwarps) {
+        CHECK(cta.rank_seen[r] < 0, "rank " << r << " launched twice");
+        cta.rank_seen[r] = w;
+        cta.rank_group[r] = fire_group[w];
+      }
+      bool full = (r < cta.bs / NT);
+      uint64_t exp_tm = full ? all_t : ((1ull << (cta.bs % NT)) - 1);
+      CHECK(warp_tmask[w] == exp_tm, "rank " << r << " tmask " << std::hex << warp_tmask[w] << " expected " << exp_tm << std::dec);
+      for (int i = 0; i < NT; ++i) {
+        if (!((exp_tm >> i) & 1)) {
+          continue;
+        }
+        int lane_lo = (l * NT + i) * LANE_BITS;
+        if (cta.payload) {
+          uint64_t word = bits(sim->rec_lane, lane_lo, PAYLOAD_BITS);
+          CHECK(word == cta.words[i], "payload warp " << w << " lane " << i << " word 0x" << std::hex << word
+                                                      << " expected 0x" << cta.words[i] << std::dec);
+          continue;
+        }
+        int lin = r * NT + i;
+        int x = lin % cta.bdx, y = (lin / cta.bdx) % cta.bdy, z = lin / (cta.bdx * cta.bdy);
+        uint64_t tid = bits(sim->rec_lane, lane_lo, 3 * TID_W);
+        uint64_t m = (1ull << TID_W) - 1;
+        CHECK((tid & m) == uint64_t(x) && ((tid >> TID_W) & m) == uint64_t(y) && ((tid >> (2 * TID_W)) & m) == uint64_t(z),
+              "rank " << r << " thread " << i << " index");
+      }
+      ++cta.recorded;
+      bool ranked = std::find(cta.rank_seen.begin(), cta.rank_seen.end(), -1) == cta.rank_seen.end();
+      if (cta.recorded == cta.nwarps && ranked) {
+        // rank r on slice (s0 + r) % ISSUE_WIDTH, ranks launched in order
+        int s0 = cta.rank_seen[0] % NS;
+        for (int k = 0; k < cta.nwarps; ++k) {
+          CHECK(cta.rank_seen[k] % NS == (s0 + k) % NS,
+                "rank " << k << " on slice " << cta.rank_seen[k] % NS << " expected " << (s0 + k) % NS);
+          CHECK(k == 0 || cta.rank_group[k] >= cta.rank_group[k - 1], "rank " << k << " launched before rank " << k - 1);
+        }
+      }
+      payload_ctas += cta.payload;
+      int g = fire_group[w];
+      if (--group_left[g] == 0) {
+        // the ranks launched in one cycle are consecutive
+        std::vector<int> rk;
+        for (int gw : groups[g]) {
+          for (int k = 0; k < cta.nwarps; ++k) {
+            if (cta.rank_seen[k] == gw) {
+              rk.push_back(k);
+            }
+          }
+        }
+        CHECK(rk.size() == groups[g].size(), "launch group warp has no rank in its CTA");
+        std::sort(rk.begin(), rk.end());
+        for (size_t k = 1; k < rk.size(); ++k) {
+          CHECK(rk[k] == rk[k - 1] + 1, "launch group ranks not consecutive");
+        }
+        groups.erase(g);
+        group_left.erase(g);
+      }
+      fire_group[w] = -1;
+    }
+
+    if (accepted == num_ctas && !pending && !sim->busy && done_q.empty()) {
+      bool idle = true;
+      for (int w = 0; w < NW; ++w) {
+        idle &= (life[w] == 0);
+      }
+      if (idle && groups.empty()) {
+        break;
+      }
+    }
   }
 
+  CHECK(accepted == num_ctas, "only " << accepted << " of " << num_ctas << " CTAs accepted");
 #ifdef KMU_LANE_PAYLOAD_ENABLE
-  if (payload_records == 0) {
-    std::printf("FAILED: no launch with a lane payload was checked\n");
-    return 1;
-  }
+  CHECK(NT < 4 || payload_ctas > 0, "no launch with a lane payload was checked");
 #endif
-  if (records != total_warps) {
-    std::printf("FAILED: %d of %d warps wrote their record\n", records, total_warps);
+  for (size_t c = 0; c < ctas.size() && c < size_t(accepted); ++c) {
+    CHECK(ctas[c].launched == ctas[c].nwarps, "CTA " << c << " launched " << ctas[c].launched << " of " << ctas[c].nwarps);
+    CHECK(ctas[c].recorded == ctas[c].nwarps, "CTA " << c << " recorded " << ctas[c].recorded << " of " << ctas[c].nwarps);
+  }
+
+  std::cout << "lanes " << NL << ", warps " << NW << ", threads " << NT << ", seed " << seed
+            << ": " << accepted << " CTAs (" << payload_ctas << " with a lane payload), " << total_warps << " warps, " << cycle << " cycles, "
+            << errors << " errors" << std::endl;
+  if (errors) {
+    std::cout << "FAILED!" << std::endl;
     return 1;
   }
-  std::printf("PASSED: %d launches, %d warp records (%d with a lane payload) on %u launch lane(s), every lane checked\n",
-              NUM_LAUNCHES, records, payload_records, NL);
+  std::cout << "PASSED!" << std::endl;
   return 0;
 }

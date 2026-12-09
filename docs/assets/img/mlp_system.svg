@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 700" width="1400" height="700" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+<rect width="1400" height="700" fill="#ffffff"/>
+<text x="24" y="34" class="t" font-weight="bold" font-size="17">Memory-level parallelism — one load miss, and where each feature sits</text>
+<rect x="20" y="52" width="1360" height="296" rx="4" class="grp"/>
+<text x="32" y="70" class="tt">core (one per SM)</text>
+<rect x="40" y="82" width="300" height="110" rx="6" class="core"/>
+<text x="54" y="132" class="ts">per-slice fetch (FETCH_WIDTH slices)</text>
+<text x="54" y="151" class="ts">icache same-line merge</text>
+<rect x="40" y="222" width="300" height="110" rx="6" class="core"/>
+<text x="54" y="248" class="tb">issue and execute</text>
+<text x="54" y="272" class="ts">lane-gather writeback merge</text>
+<text x="54" y="291" class="ts">TCU loads in LSU-lane passes</text>
+<rect x="380" y="82" width="320" height="110" rx="6" class="unit"/>
+<text x="394" y="132" class="ts">per-block memory paths</text>
+<text x="394" y="151" class="ts">wide loads and stores (vx_flw/fsw .d/.q)</text>
+<text x="394" y="170" class="ts">matrix fragments (vx_ldm/vx_stm)</text>
+<text x="394" y="189" class="ts">stack interleave by whole lines</text>
+<rect x="380" y="222" width="320" height="110" rx="6" class="mem"/>
+<text x="394" y="248" class="tb">local memory</text>
+<text x="394" y="272" class="ts">warp-wide unit, same-word ride-along</text>
+<text x="394" y="291" class="ts">DMA round-robin: DXA writes,</text>
+<text x="394" y="310" class="ts">TCU reads on the banks' one port</text>
+<rect x="740" y="82" width="620" height="250" rx="6" class="mem"/>
+<text x="754" y="132" class="ts">banks follow the request count</text>
+<text x="754" y="151" class="ts">hashed bank select (≥ 4 banks)</text>
+<text x="754" y="170" class="ts">hashed set index</text>
+<text x="754" y="189" class="ts">dcache read merge</text>
+<text x="754" y="208" class="ts">fill forwarding</text>
+<text x="754" y="227" class="ts">back-to-back fills</text>
+<text x="1060" y="132" class="ts">write-through ordering</text>
+<text x="1060" y="151" class="ts">acquire and release fences</text>
+<text x="1060" y="170" class="ts">non-power-of-two way count</text>
+<text x="1060" y="189" class="ts">victim advance on a new line only</text>
+<text x="1060" y="208" class="ts">miss tracking sized by Little's law</text>
+<rect x="20" y="372" width="1360" height="236" rx="4" class="grp"/>
+<text x="32" y="390" class="tt">device</text>
+<rect x="40" y="402" width="300" height="190" rx="6" class="sw"/>
+<text x="54" y="428" class="tb">command processor</text>
+<text x="54" y="452" class="ts">broadcast flush, per-port tokens</text>
+<text x="54" y="471" class="ts">device-scope flush between launches</text>
+<text x="54" y="490" class="ts">launch argument slots</text>
+<text x="54" y="509" class="ts">CP DMA through the LLC</text>
+<text x="54" y="528" class="ts">targeted fences</text>
+<rect x="380" y="402" width="480" height="190" rx="6" class="mem"/>
+<text x="394" y="452" class="ts">sectored lines</text>
+<text x="394" y="471" class="ts">lazy fetch</text>
+<text x="394" y="490" class="ts">full-sector refetch skip</text>
+<text x="394" y="509" class="ts">miss tracking by Little's law</text>
+<text x="394" y="528" class="ts">victim advance on a new line</text>
+<text x="630" y="452" class="ts">request skids (L2, MMU inputs)</text>
+<text x="630" y="471" class="ts">hashed bank select (L2)</text>
+<text x="630" y="490" class="ts">atomics at the LLC</text>
+<text x="630" y="509" class="ts">answers device-scope tokens</text>
+<text x="630" y="528" class="ts">non-power-of-two way count</text>
+<rect x="900" y="402" width="270" height="190" rx="6" class="box"/>
+<text x="914" y="452" class="ts">many AXI transactions in flight</text>
+<text x="914" y="471" class="ts">memory ports follow the GPU</text>
+<text x="914" y="490" class="ts">write fall-through</text>
+<rect x="1210" y="402" width="150" height="190" rx="6" class="mem"/>
+<text x="1224" y="452" class="ts">channels</text>
+<text x="1224" y="471" class="ts">(HBM / GDDR6)</text>
+<rect x="40" y="628" width="1320" height="56" rx="6" class="box"/>
+<text x="54" y="652" class="tb">whole GPU</text>
+<text x="54" y="672" class="ts">device-wide global barrier (one VX_gbar_unit); non-power-of-two warp, core, socket and cluster counts</text>
+<path d="M190,192 L190,218" class="flow"/>
+<path d="M340,277 L360,277 L360,137 L376,137" class="flow"/>
+<path d="M540,192 L540,218" class="flow"/>
+<path d="M700,137 L736,137" class="flow"/>
+<path d="M800,332 L800,398" class="flow"/>
+<path d="M340,497 L376,497" class="flow"/>
+<path d="M860,497 L896,497" class="flow"/>
+<path d="M1170,497 L1206,497" class="flow"/>
+<text x="808" y="368" class="lbl">misses, write-through</text>
+<text x="344" y="488" class="lbl">DMA</text>
+  <text x="54" y="108" class="tb">front end</text>
+  <text x="394" y="108" class="tb">LSU</text>
+  <text x="754" y="108" class="tb">dcache</text>
+  <text x="394" y="428" class="tb">L2 / L3 — the LLC</text>
+  <text x="914" y="428" class="tb">FPGA shell — AFU</text>
+  <text x="1224" y="428" class="tb">DRAM</text>
+</svg>

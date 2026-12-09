@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 400" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1240" height="400" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Foldsim integration — Vortex side and toolchain side</text>
+
+  <rect x="24" y="60" width="370" height="310" class="grp"/>
+  <text x="36" y="82" class="tt">Vortex repository</text>
+  <rect x="40" y="96" width="338" height="56" rx="6" class="core"/>
+  <text x="52" y="138" class="ts">foldsim_target: AXI4, DCR, start, busy as ports</text>
+  <rect x="40" y="162" width="338" height="56" rx="6" class="unit"/>
+  <text x="52" y="204" class="ts">classes, lift, flags; V80 image (slashkit)</text>
+  <rect x="40" y="228" width="338" height="56" rx="6" class="unit"/>
+  <text x="52" y="250" class="tb">sim/foldsim</text>
+  <text x="52" y="270" class="ts">in-process kernel (Verilator) + FP models</text>
+  <rect x="40" y="294" width="338" height="62" rx="6" class="sw"/>
+  <text x="52" y="336" class="ts">--driver=foldsim: VRT/QDMA or in-process</text>
+
+  <rect x="440" y="60" width="380" height="310" class="grp"/>
+  <text x="452" y="82" class="tt">Foldsim toolchain ($(TOOLDIR)/foldsim, orcaslab/foldsim)</text>
+  <rect x="456" y="96" width="348" height="74" rx="6" class="box"/>
+  <text x="468" y="138" class="ts">foldsim-lift: plain-port boundaries</text>
+  <text x="468" y="154" class="ts">foldsim: threaded foldsim_sim (CIRCT)</text>
+  <rect x="456" y="184" width="348" height="74" rx="6" class="box"/>
+  <text x="468" y="226" class="ts">control and memory endpoints, DRAM bank</text>
+  <text x="468" y="242" class="ts">model, registers (foldsim_regs.h), host</text>
+  <rect x="456" y="272" width="348" height="84" rx="6" class="box"/>
+  <text x="468" y="314" class="ts">kernel top (foldsim_afu), kernel header,</text>
+  <text x="468" y="330" class="ts">source list shared by image and emulation</text>
+
+  <rect x="866" y="60" width="350" height="140" rx="6" class="mem"/>
+  <text x="878" y="106" class="ts">the kernel at FOLDSIM_FREQ (250 MHz);</text>
+  <text x="878" y="122" class="ts">one HBM master per memory port;</text>
+  <text x="878" y="138" class="ts">host over VRT and QDMA</text>
+
+  <rect x="866" y="230" width="350" height="140" rx="6" class="box"/>
+  <text x="878" y="254" class="tb">rtlsim reference</text>
+  <text x="878" y="276" class="ts">same Vortex RTL behind the AXI4 adapter</text>
+  <text x="878" y="292" class="ts">on the same bank model (AXI_BUS=1,</text>
+  <text x="878" y="308" class="ts">AXI_MEM_MODEL=bank): CI requires equal</text>
+  <text x="878" y="324" class="ts">instructions and cycles</text>
+
+  <line x1="378" y1="124" x2="452" y2="124" class="flow"/>
+  <line x1="378" y1="190" x2="452" y2="300" class="flow"/>
+  <line x1="452" y1="230" x2="382" y2="256" class="flowb"/>
+  <line x1="452" y1="220" x2="382" y2="320" class="flowb"/>
+  <line x1="804" y1="314" x2="862" y2="140" class="flow"/>
+  <text x="826" y="236" class="lbl">image</text>
+  <text x="52" y="118" class="tb">target — <tspan class="ts">hw/rtl/afu/foldsim/target</tspan></text>
+  <text x="52" y="184" class="tb">build — <tspan class="ts">hw/syn/foldsim</tspan></text>
+  <text x="468" y="118" class="tb">lift and compile</text>
+  <text x="468" y="294" class="tb">kernel — <tspan class="ts">foldsim_flow.py</tspan></text>
+  <text x="468" y="206" class="tb">shell — <tspan class="ts">share/foldsim/shell</tspan></text>
+  <text x="878" y="84" class="tb">Alveo V80</text>
+  <text x="52" y="316" class="tb">runtime — <tspan class="ts">sw/runtime/foldsim</tspan></text>
+</svg>

@@ -1,0 +1,49 @@
+/* Copyright © 2026  Vortex GPGPU
+ * SPDX-License-Identifier: MIT
+ *
+ * One ray per pixel down -Z; a hit writes the instance's custom index + 1, the
+ * primitive and the triangle's object-space vertices (position fetch). */
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_ray_tracing_position_fetch : require
+
+layout(local_size_x = 8, local_size_y = 4) in;
+
+layout(constant_id = 0) const uint WIDTH  = 32;
+layout(constant_id = 1) const uint HEIGHT = 8;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 1, std430) buffer Out { uint words[]; };
+
+const uint WORDS = 12;
+
+void main()
+{
+   uvec2 gid = gl_GlobalInvocationID.xy;
+   if (gid.x >= WIDTH || gid.y >= HEIGHT)
+      return;
+
+   /* x in [0, 12), y in [0, 3) */
+   /* sample points never on a tile diagonal: x at odd 1/16ths, y at odd 1/32nds */
+   vec3 origin = vec3((vec2(gid) + vec2(0.5, 0.25)) * vec2(12.0 / WIDTH, 3.0 / HEIGHT), 10.0);
+   rayQueryEXT rq;
+   rayQueryInitializeEXT(rq, tlas, gl_RayFlagsOpaqueEXT, 0xFFu,
+                         origin, 0.0, vec3(0.0, 0.0, -1.0), 100.0);
+   while (rayQueryProceedEXT(rq)) { }
+
+   uint base = (gid.y * WIDTH + gid.x) * WORDS;
+   for (uint i = 0; i < WORDS; i++)
+      words[base + i] = 0u;
+   if (rayQueryGetIntersectionTypeEXT(rq, true) ==
+       gl_RayQueryCommittedIntersectionTriangleEXT) {
+      words[base + 0] = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true)) + 1u;
+      words[base + 1] = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
+      vec3 pos[3];
+      rayQueryGetIntersectionTriangleVertexPositionsEXT(rq, true, pos);
+      for (uint v = 0; v < 3; v++) {
+         words[base + 2 + 3 * v + 0] = floatBitsToUint(pos[v].x);
+         words[base + 2 + 3 * v + 1] = floatBitsToUint(pos[v].y);
+         words[base + 2 + 3 * v + 2] = floatBitsToUint(pos[v].z);
+      }
+   }
+}

@@ -1,0 +1,21 @@
+#version 450
+#extension GL_EXT_shader_8bit_storage : require
+
+/* Uniform buffers smaller than a dword: A is a 2-byte block (one i8vec2), B a
+ * 3-byte block (three int8_t). The host binds buffers of exactly 2 and 3
+ * bytes; each member is widened to int and written out for an exact check. */
+
+layout(local_size_x = 1) in;
+
+layout(std140, binding = 0) uniform A { i8vec2 v; } a;
+layout(std140, binding = 1) uniform B { int8_t x; int8_t y; int8_t z; } b;
+layout(std430, binding = 2) buffer Out { int o[]; };
+
+void main()
+{
+   o[0] = int(a.v.x);
+   o[1] = int(a.v.y);
+   o[2] = int(b.x);
+   o[3] = int(b.y);
+   o[4] = int(b.z);
+}

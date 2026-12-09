@@ -1,0 +1,96 @@
+/* Copyright © 2026  Vortex GPGPU
+ * SPDX-License-Identifier: MIT
+ *
+ * rqmulti_lazyloop.comp with traces that really overlap. q0's lazy trace,
+ * proceeded last in every round of a loop the odd lanes go round twice,
+ * survives the back edge; in the next round four fresh queries each stop on
+ * their candidate before any is run to its end, so a warp whose lanes hit the
+ * triangle holds five traces at once. vortexpipe has to run the shader
+ * elsewhere; a count that starts the second round from the loop's entry alone
+ * sees four and runs it on the device, where the fifth TRACE waits for a
+ * handle none of the warp's open traces gives back (and the attribution
+ * differs). The pixels are rqmulti's. */
+#version 460
+#extension GL_EXT_ray_query : require
+
+layout(local_size_x = 4, local_size_y = 4) in;
+
+layout(constant_id = 0) const uint WIDTH  = 64;
+layout(constant_id = 1) const uint HEIGHT = 64;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 1, std430) buffer Pixels { uint pixels[]; };
+
+void main()
+{
+   uvec2 gid = gl_GlobalInvocationID.xy;
+   if (gid.x >= WIDTH || gid.y >= HEIGHT)
+      return;
+
+   vec2 ndc = (vec2(gid) + 0.5) / vec2(WIDTH, HEIGHT) * 2.0 - 1.0;
+   vec3 dir = vec3(0.0, 0.0, -1.0);
+   vec3 o0 = vec3(ndc, 1.0);
+
+   uint color = 0xff000000u;
+
+   /* q1 first, to completion: its trace is done with before the loop */
+   rayQueryEXT q1;
+   rayQueryInitializeEXT(q1, tlas, gl_RayFlagsNoneEXT, 0xFFu,
+                         vec3(ndc + vec2(-0.25, 0.1), 1.0), 0.0, dir, 2.0);
+   while (rayQueryProceedEXT(q1)) {
+      if (rayQueryGetIntersectionTypeEXT(q1, false) ==
+              gl_RayQueryCandidateIntersectionTriangleEXT &&
+          rayQueryGetIntersectionBarycentricsEXT(q1, false).y > 0.3)
+         rayQueryConfirmIntersectionEXT(q1);
+   }
+   if (rayQueryGetIntersectionTypeEXT(q1, true) ==
+       gl_RayQueryCommittedIntersectionTriangleEXT)
+      color |= (uint(rayQueryGetIntersectionBarycentricsEXT(q1, true).y * 1000.0) + 1u) << 12;
+
+   rayQueryEXT q0, r0, r1, r2, r3;
+   rayQueryInitializeEXT(q0, tlas, gl_RayFlagsNoneEXT, 0xFFu, o0, 0.0, dir, 2.0);
+
+   uint misses = 0u;
+   uint rounds = 1u + (gid.x & 1u);
+   for (uint it = 0u; it < rounds; it++) {
+      /* rays that hit: each stops on its candidate, and all four are open
+       * before any is run to its end (none confirms, so none commits) */
+      rayQueryInitializeEXT(r0, tlas, gl_RayFlagsNoneEXT, 0xFFu, o0, 0.0, dir, 2.0);
+      rayQueryInitializeEXT(r1, tlas, gl_RayFlagsNoneEXT, 0xFFu, o0, 0.0, dir, 2.0);
+      rayQueryInitializeEXT(r2, tlas, gl_RayFlagsNoneEXT, 0xFFu, o0, 0.0, dir, 2.0);
+      rayQueryInitializeEXT(r3, tlas, gl_RayFlagsNoneEXT, 0xFFu, o0, 0.0, dir, 2.0);
+      bool p0 = rayQueryProceedEXT(r0);
+      bool p1 = rayQueryProceedEXT(r1);
+      bool p2 = rayQueryProceedEXT(r2);
+      bool p3 = rayQueryProceedEXT(r3);
+      while (p0) p0 = rayQueryProceedEXT(r0);
+      while (p1) p1 = rayQueryProceedEXT(r1);
+      while (p2) p2 = rayQueryProceedEXT(r2);
+      while (p3) p3 = rayQueryProceedEXT(r3);
+      misses += uint(rayQueryGetIntersectionTypeEXT(r0, true))
+              + uint(rayQueryGetIntersectionTypeEXT(r1, true))
+              + uint(rayQueryGetIntersectionTypeEXT(r2, true))
+              + uint(rayQueryGetIntersectionTypeEXT(r3, true));
+      /* q0's first proceed traces it; the odd lanes go round holding it */
+      if (rayQueryProceedEXT(q0) &&
+          rayQueryGetIntersectionTypeEXT(q0, false) ==
+              gl_RayQueryCandidateIntersectionTriangleEXT &&
+          rayQueryGetIntersectionBarycentricsEXT(q0, false).x > 0.5)
+         rayQueryConfirmIntersectionEXT(q0);
+   }
+   while (rayQueryProceedEXT(q0)) {
+      if (rayQueryGetIntersectionTypeEXT(q0, false) ==
+              gl_RayQueryCandidateIntersectionTriangleEXT &&
+          rayQueryGetIntersectionBarycentricsEXT(q0, false).x > 0.5)
+         rayQueryConfirmIntersectionEXT(q0);
+   }
+   if (rayQueryGetIntersectionTypeEXT(q0, true) ==
+       gl_RayQueryCommittedIntersectionTriangleEXT)
+      color |= uint(rayQueryGetIntersectionBarycentricsEXT(q0, true).x * 1000.0) + 1u;
+
+   /* no r ray commits */
+   if (misses != 0u)
+      color = 0u;
+
+   pixels[gid.y * WIDTH + gid.x] = color;
+}

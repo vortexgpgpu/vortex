@@ -31,11 +31,13 @@
 //
 //   GETWF/GETW (count uops):
 //     i        : rd = window base + i (FP/GP); slot = start + i (window slot)
-//   TRACE (4 uops, RTU consumer). The burst hands the RTU a ray, and the RTU
-//   holds exactly one, so it carries fu_lock/fu_unlock: two warps' rays must not
-//   interleave on the way in. TRACE is not issued at all unless the RTU is free
-//   (VX_scoreboard's trace gate), so the locked burst can never stall on it:
-//     0 CFG    : rs1 = lane-packed config (GP); rd = handle (GP); arms the walk
+//   TRACE (4 uops, RTU consumer). The burst carries fu_lock/fu_unlock so one
+//   warp's beats stay together on the issue port. The TRACE head is issued only
+//   once the warp holds a staging entry in the RTU (VX_scoreboard's trace gate),
+//   so the locked burst never waits on the RTU:
+//     0 CFG    : rs1 = lane-packed config (GP); rd = handle (GP); arms the walk.
+//                TRACE.PL also reads rs2/rs3 = per-lane flags|cull and scene
+//                -> ray beats 8..9
 //     1 ORIGIN : rs1/rs2/rs3 = f0/f1/f2 -> ray beats 0..2
 //     2 DIR    : rs1/rs2/rs3 = f3/f4/f5 -> ray beats 3..5
 //     3 ARM    : rs1/rs2     = f6/f7    -> ray beats 6..7 (t_min, t_max)
@@ -46,16 +48,16 @@
 //     colour only (early-Z owns the depth test AND write -- the common case)
 //       uop 0 : sw rs2 (colour), [rs1 + 0]
 //     depth only (z-prepass / shadow map -- no colour target exists)
-//       uop 0 : sw rs3 (depth),  [rs1 + 4]
+//       uop 0 : sw rs3 (depth),  [rs1 + 0]
 //     both (gl_FragDepth)
 //       uop 0 : sw rs2 (colour), [rs1 + 0]
 //       uop 1 : sw rs3 (depth),  [rs1 + 4]
 //
 //   Every export uop is an ORDINARY store. The LSU learns nothing about OM: a
-//   depth uop simply renames its source register (rs2 := rs3) and bumps the
-//   immediate, so the address falls out of the existing AGU (addr = base +
-//   sext(offset) at pack == 0 -- which is why VX_lsu_agu's header can still claim
-//   it owns every address form).
+//   depth uop simply renames its source register (rs2 := rs3), and the second
+//   uop of a pair bumps the immediate, so the address falls out of the existing
+//   AGU (addr = base + sext(offset) at pack == 0 -- which is why VX_lsu_agu's
+//   header can still claim it owns every address form).
 //
 //   The two-word case is ATOMIC against other warps, and that is why it belongs
 //   here and not in the LSU. A uop burst carries fu_lock on its first uop and
@@ -134,8 +136,9 @@ module VX_gfx_uops import VX_gpu_pkg::*; (
         ibuf_r = ibuf_in;
 `ifdef VX_CFG_EXT_OM_ENABLE
         if (is_export) begin
-            // colour at record+0, depth at record+4
-            ibuf_r.op_args.lsu.offset = is_depth_uop ? 12'd4 : 12'd0;
+            // A one-word record's word is at record+0; a colour+depth pair has
+            // its depth at record+4.
+            ibuf_r.op_args.lsu.offset = (is_depth_uop && has_colour) ? 12'd4 : 12'd0;
             // a depth uop stores rs3 -- rename it into the store-data slot so the
             // LSU sees a plain `sw rs2`
             if (is_depth_uop) begin
@@ -154,10 +157,11 @@ module VX_gfx_uops import VX_gpu_pkg::*; (
             case (uop_idx[1:0])
             2'd0: begin // CFG: read rs1 config, arm the walk, write handle
                 ibuf_r.op_args.rtuw.uop = RTUW_UOP_CFG;
-                // rd = handle (GP), rs1 = lane-packed config (GP): keep as decoded.
+                // rd = handle (GP), rs1 = lane-packed config (GP), and for
+                // TRACE.PL rs2/rs3 = per-lane config: keep as decoded.
                 ibuf_r.used_rs[0] = 1'b1;
-                ibuf_r.used_rs[1] = 1'b0;
-                ibuf_r.used_rs[2] = 1'b0;
+                ibuf_r.used_rs[1] = ibuf_in.op_args.rtuw.pl;
+                ibuf_r.used_rs[2] = ibuf_in.op_args.rtuw.pl;
                 // wb/rd left as decoded (handle writeback).
             end
             2'd1: begin // ORIGIN: f0,f1,f2 -> ray beats 0..2
@@ -193,8 +197,7 @@ module VX_gfx_uops import VX_gpu_pkg::*; (
                 ibuf_r.rd = '0;
             end
             endcase
-            // Hold the issue lock across the burst: the RTU has room for one ray,
-            // and a second warp's beats interleaving into it would corrupt both.
+            // Hold the issue lock across the burst so its beats stay adjacent.
             ibuf_r.fu_lock   = (uop_idx == '0);
             ibuf_r.fu_unlock = (uop_idx == UOP_CTR_W'(3));
         end else begin // GETWF / GETW: one uop per window element

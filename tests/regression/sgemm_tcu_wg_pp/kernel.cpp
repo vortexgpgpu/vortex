@@ -22,8 +22,9 @@ constexpr uint32_t BK = KSUB * ctx::tileK; // K per stage
 constexpr uint32_t kWaitN = 1;
 
 // Barrier numbers: full[s] = stage s landed, empty[s] = every consumer warp is
-// done reading it, order[c] = consumer c may start its next tile's k loop. No
-// warp arrives on full[s]: its phase completes when the stage's expected
+// done reading it, order[c] = consumer c may start its next tile's k loop.
+// Only the producer arrives on full[s], right after it registers the stage's
+// transfers (PTX mbarrier.arrive.expect_tx), so its phase completes when the
 // transfers complete. The consumers arrive on empty[s] without blocking and
 // only the producer waits on it. The order barriers are CUTLASS's
 // OrderedSequenceBarrier: a consumer starts its next tile once the other has
@@ -148,6 +149,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
           for (uint32_t k = 0; k < K; k += BK) {
             vx_barrier_wait(empty0 + x, p ^ 1);
             vx_barrier_expect_tx(full0 + x, 2);
+            vx_barrier_arrive(full0 + x, 1); // the producer's arrival (arrive.expect_tx)
             const uint32_t off = x * kXs;
             vx_dxa_issue_2d_wg(kDescA, full0 + x, sa0 + off, k, trow);
             vx_dxa_issue_2d_wg(kDescB, full0 + x, sb0 + off, k, tcol);
@@ -299,6 +301,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         const uint32_t tcol = (t % tiles_x) * cta_N;
         const uint32_t k = (g % psteps) * BK;
         vx_barrier_expect_tx(full_id(s), 2);
+        vx_barrier_arrive(full_id(s), 1); // the producer's arrival (arrive.expect_tx)
         vx_dxa_issue_2d_wg(kDescA, full_id(s), L.A(s), k, trow);
 #if B_KMAJOR
         vx_dxa_issue_2d_wg(kDescB, full_id(s), L.B(s), k, tcol);

@@ -20,7 +20,14 @@
 module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     parameter NUM_LANES = 1,
     parameter TAG_WIDTH = 1,
-    parameter OUT_BUF   = 0
+    parameter OUT_BUF   = 0,
+    // Widest float format this datapath implements: an FP32-only datapath beside
+    // a narrow FP64 one is built at FLEN 32 inside a FLEN 64 core. The DPI model
+    // implements every format whatever FLEN is; FLEN only decides the FP64 pool.
+    parameter FLEN          = `VX_CFG_FLEN,
+    parameter FMA_LATENCY   = `VX_CFG_FMA_LATENCY,
+    parameter FDIV_LATENCY  = `VX_CFG_FDIV_LATENCY,
+    parameter FSQRT_LATENCY = `VX_CFG_FSQRT_LATENCY
 ) (
     input wire clk,
     input wire reset,
@@ -65,7 +72,7 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam BATCHES_NCP   = NUM_LANES / `UP(NUM_LANES / `VX_CFG_FNCP_PE_RATIO);
     localparam CVT_LATENCY   = (`VX_CFG_XLEN == 64) ? `VX_CFG_FCVT_LATENCY + 1 : `VX_CFG_FCVT_LATENCY;
 
-    localparam FMA64_SPLIT = (`VX_CFG_FLEN >= 64) && (NUM_PES_FMA64 != NUM_PES_FMA);
+    localparam FMA64_SPLIT = (FLEN >= 64) && (NUM_PES_FMA64 != NUM_PES_FMA);
 
     localparam FPU_FMA     = 0;
     localparam FPU_DIVSQRT = 1;
@@ -241,7 +248,7 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
             VX_shift_register #(
                 .DATAW  (1 + PIPE_DATAW),
-                .DEPTH  (`VX_CFG_FMA_LATENCY),
+                .DEPTH  (FMA_LATENCY),
                 .RESETW (1)
             ) shift_reg (
                 .clk      (clk),
@@ -310,7 +317,7 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         VX_shift_register #(
             .DATAW  (1 + PIPE_DATAW),
-            .DEPTH  (`VX_CFG_FDIV_LATENCY),
+            .DEPTH  (FDIV_LATENCY),
             .RESETW (1)
         ) shift_reg (
             .clk      (clk),
@@ -378,7 +385,7 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         VX_shift_register #(
             .DATAW  (1 + PIPE_DATAW),
-            .DEPTH  (`VX_CFG_FSQRT_LATENCY),
+            .DEPTH  (FSQRT_LATENCY),
             .RESETW (1)
         ) shift_reg (
             .clk      (clk),

@@ -21,6 +21,7 @@
 #include <cstring>
 
 #include <vortex2.h>
+#include <raytrace.h>   // wrap_flat_scene
 #include <VX_types.h>
 #include "common.h"
 
@@ -70,6 +71,7 @@ static void build_opaque_scene(std::vector<uint8_t>& bytes, float z) {
   uint32_t* tri_flags = reinterpret_cast<uint32_t*>(
       bytes.data() + RTU_SCENE_HDR_BYTES + RTU_TRI_FLAGS_OFFSET);
   *tri_flags = RTU_TRI_FLAG_OPAQUE;
+  vortex::raytrace::wrap_flat_scene(bytes);
 }
 
 int main(int /*argc*/, char* /*argv*/[]) {

@@ -344,6 +344,40 @@ static inline uint32_t check_stores(uintptr_t slot, uint32_t tid, uint32_t lid) 
   return errors;
 }
 
+// Wide loads from the thread's own stack. With the stack interleave a
+// stack word's address is not its memory address: the LSU maps each XLEN-bit
+// slot of a wide load on its own, so a pair or quad that is contiguous in the
+// thread's frame still reads the thread's words; a divergent branch leaves
+// half the passes empty.
+static inline uint32_t check_stack(uint32_t tid, uint32_t lid) {
+  uint32_t errors = 0;
+  volatile uint32_t sbuf[8] __attribute__((aligned(16)));
+  for (uint32_t k = 0; k < 8; ++k) {
+    sbuf[k] = tid * 8 + k + 1;
+  }
+  const uintptr_t sp = reinterpret_cast<uintptr_t>(sbuf);
+  uint32_t w[4];
+  VX_FLW_Q("f28", "f29", "f30", "f31", 0, sp, w);
+  for (uint32_t k = 0; k < 4; ++k) {
+    errors += (w[k] != tid * 8 + k + 1);
+  }
+  VX_FLW_Q("f24", "f25", "f26", "f27", 16, sp, w);
+  for (uint32_t k = 0; k < 4; ++k) {
+    errors += (w[k] != tid * 8 + k + 5);
+  }
+  VX_FLW_D("f20", "f21", 8, sp, w);
+  for (uint32_t k = 0; k < 2; ++k) {
+    errors += (w[k] != tid * 8 + k + 3);
+  }
+  if (lid & 1) {
+    VX_FLW_Q("f16", "f17", "f18", "f19", 16, sp, w);
+    for (uint32_t k = 0; k < 4; ++k) {
+      errors += (w[k] != tid * 8 + k + 5);
+    }
+  }
+  return errors;
+}
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto lmem = reinterpret_cast<volatile uint32_t*>(__local_mem());
   auto err  = reinterpret_cast<uint32_t*>(arg->err_addr);
@@ -375,6 +409,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   errors += check_loads(static_cast<uintptr_t>(arg->src_addr), GLOBAL_SALT, lid);
   errors += check_stores(lmem_slot, tid, lid);
   errors += check_stores(glob_slot, tid, lid);
+  errors += check_stack(tid, lid);
   err[tid] = errors;
 
   __syncthreads();

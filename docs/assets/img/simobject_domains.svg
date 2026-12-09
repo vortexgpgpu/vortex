@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 560" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:20px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1100" height="560" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Execution domains on worker threads (SIMX_MT = 3, uncore + 4 sockets)</text>
+  <rect x="24" y="54" width="500" height="250" class="grp"/>
+  <text x="36" y="74" class="tt">domains striped over threads: round-robin, last round from the top thread down</text>
+  <rect x="44" y="90" width="146" height="196" rx="6" class="box"/>
+  <text x="54" y="112" class="tb">thread 0</text>
+  <text x="54" y="130" class="ts">release steps</text>
+  <rect x="52" y="142" width="130" height="56" rx="6" class="mem"/>
+  <text x="60" y="164" class="t">domain 0</text>
+  <text x="60" y="182" class="ts">uncore</text>
+  <rect x="202" y="90" width="146" height="196" rx="6" class="box"/>
+  <text x="212" y="112" class="tb">thread 1</text>
+  <rect x="210" y="142" width="130" height="56" rx="6" class="unit"/>
+  <text x="218" y="164" class="t">domain 1</text>
+  <text x="218" y="182" class="ts">socket 0</text>
+  <rect x="210" y="210" width="130" height="56" rx="6" class="unit"/>
+  <text x="218" y="232" class="t">domain 4</text>
+  <text x="218" y="250" class="ts">socket 3</text>
+  <rect x="360" y="90" width="146" height="196" rx="6" class="box"/>
+  <text x="370" y="112" class="tb">thread 2</text>
+  <rect x="368" y="142" width="130" height="56" rx="6" class="unit"/>
+  <text x="376" y="164" class="t">domain 2</text>
+  <text x="376" y="182" class="ts">socket 1</text>
+  <rect x="368" y="210" width="130" height="56" rx="6" class="unit"/>
+  <text x="376" y="232" class="t">domain 3</text>
+  <text x="376" y="250" class="ts">socket 2</text>
+  <rect x="548" y="54" width="528" height="250" class="grp"/>
+  <text x="560" y="74" class="tt">one mailbox lane (target e, source d): three buffers by epoch</text>
+  <rect x="572" y="100" width="152" height="70" rx="6" class="unit"/>
+  <text x="582" y="124" class="t">buffer e mod 3</text>
+  <text x="582" y="146" class="ts">source d appends</text>
+  <rect x="738" y="100" width="152" height="70" rx="6" class="mem"/>
+  <text x="748" y="124" class="t">buffer (e−1) mod 3</text>
+  <text x="748" y="146" class="ts">target e drains</text>
+  <rect x="904" y="100" width="152" height="70" rx="6" class="box"/>
+  <text x="914" y="124" class="t">buffer (e+1) mod 3</text>
+  <text x="914" y="146" class="ts">empty, next epoch</text>
+  <text x="572" y="200" class="ts">One writer and one reader per lane, kept apart by the epoch (one quantum):</text>
+  <text x="572" y="218" class="ts">no lock and no shared counter on the path. Calls run at the target's</text>
+  <text x="572" y="236" class="ts">next cycle start in canonical order: due cycle, source, host last.</text>
+  <text x="572" y="262" class="ts">A cross-domain packet is re-issued with one cycle less latency;</text>
+  <text x="572" y="280" class="ts">a RegSlice credit returns the same way, one cycle after the pop.</text>
+  <rect x="24" y="324" width="1052" height="210" class="grp"/>
+  <text x="36" y="344" class="tt">how threads stay in step</text>
+  <rect x="44" y="358" width="500" height="160" rx="6" class="core"/>
+  <text x="56" y="382" class="tb">cycle-end barrier: tick(), run_until(stop)</text>
+  <text x="56" y="406" class="ts">each thread ticks its domains for cycle c, then arrives;</text>
+  <text x="56" y="424" class="ts">thread 0 waits for all, adds the quantum to the cycle count,</text>
+  <text x="56" y="442" class="ts">runs stop() in the release step, then releases them.</text>
+  <text x="56" y="460" class="ts">One barrier per cycle inside run_until(); tick() pays two,</text>
+  <text x="56" y="478" class="ts">because workers park between calls.</text>
+  <rect x="564" y="358" width="500" height="160" rx="6" class="core"/>
+  <text x="576" y="382" class="tb">neighbour sync: run_until(stop, voters, busy)</text>
+  <text x="576" y="406" class="ts">domain d starts cycle c once every neighbour finished c;</text>
+  <text x="576" y="424" class="ts">neighbours = domains joined by a port, plus the uncore.</text>
+  <text x="576" y="442" class="ts">Each domain publishes completed cycles and a busy vote;</text>
+  <text x="576" y="460" class="ts">thread 0 decides stop for c when it starts c + 1.</text>
+  <text x="576" y="478" class="ts">A call between non-neighbours aborts the run.</text>
+</svg>

@@ -4,6 +4,13 @@
 #include <math.h>
 #include "common.h"
 
+#ifdef VX_CFG_EXT_DXA_ENABLE
+#include <vx_dxa.h>
+
+// DXA descriptor slot (programmed by host).
+constexpr uint32_t kDescSrc = 0;
+#endif
+
 static inline uint32_t xor_0_to_n(uint32_t n) {
   switch (n & 3) {
   case 0: return n;
@@ -85,6 +92,38 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   if (local_u32[threads_per_block] != expected_fp) {
     sum += TYPE(1);
   }
+
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  // Barrier-3: an expect_tx transfer that completes before any warp arrives
+  // must not complete a generation on its own. Warp 0 copies this block's
+  // slice of A into local_A0 (free since the last bar2) and waits until it
+  // lands; only then do the warps arrive. Their arrival must still see the
+  // phase the previous generation left, and the tile must hold the slice.
+  {
+    vortex::barrier bar3(3);
+    uint32_t phase_prev = bar3.arrive();
+    bar3.wait(phase_prev);
+
+    uint32_t slice = (blockIdx.y * gridDim.x + blockIdx.x) * threads_per_block;
+    if (get_sub_group_id() == 0) {
+      bar3.expect_tx(1);
+      vx_dxa_issue_1d_wg(kDescSrc, bar3.id(), local_A0, slice);
+      volatile TYPE* tile = local_A0;
+      for (uint32_t i = 0; i < threads_per_block; ++i) {
+        while (tile[i] != A_ptr[slice + i]) {}
+      }
+      // let the completion event reach the barrier after the data
+      for (volatile uint32_t i = 0; i < 64; ++i) {}
+    }
+    bar2.arrive_and_wait();
+
+    uint32_t phase = bar3.arrive();
+    bar3.wait(phase);
+    if (phase != (phase_prev ^ 1) || local_A0[l_tid] != A_ptr[slice + l_tid]) {
+      sum += TYPE(1);
+    }
+  }
+#endif
 
   C_ptr[g_row * size + g_col] = sum + local_acc - local_acc;
 }

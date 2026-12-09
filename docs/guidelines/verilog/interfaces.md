@@ -15,7 +15,6 @@ endinterface
 ```
 
 Why: one protocol shape lets the library's buffers, arbiters and slices connect to any unit.
-Check: review.
 
 ### V-IF-2 · MUST · The owner registers its own interface; no other module does
 - **Who owns a signal.** A module owns the signals it drives on an interface (a master port's `valid`/`data`, a slave port's `ready`) if and only if it contains the combinational logic that produces them. Combinationally routing a sub-module's port onward (a `VX_mem_bus_connect`, a rename, a passthrough wire) does not transfer ownership.
@@ -43,7 +42,6 @@ Check: review; protocol assertions where the owner has them ([V-AS-1](#v-as-1--s
 - Its grant does not change while the winner is stalled, unless the protocol explicitly allows it.
 
 Why: starvation and mid-transfer grant changes are the usual source of hangs and of interleaved packets.
-Check: review.
 
 ### V-HS-4 · MUST · Tags cover every outstanding request
 A response tag or ID is wide enough for every request that can be outstanding (MSHR, bank, port index), on both read and write paths.
@@ -59,7 +57,6 @@ Check: review; a `STATIC_ASSERT` on the width where it is derived.
 - A run-time assertion qualifies on `valid`, so that X or idle data cannot fire it.
 
 Why: assertions turn silent corruption into a located failure.
-Check: review.
 
 ### V-AS-2 · SHOULD · What to assert
 Assert the invariants a failure would otherwise hide, at the module that owns them:
@@ -72,4 +69,3 @@ Assert the invariants a failure would otherwise hide, at the module that owns th
 Run-time assertions are simulation-only and cost no area; a `STATIC_ASSERT` only stops elaboration. Show that a new assertion fires on a known-bad tree before relying on it.
 
 Why: an invariant that is asserted fails where it breaks, not three units later.
-Check: review.

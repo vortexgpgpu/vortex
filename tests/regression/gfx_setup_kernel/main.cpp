@@ -34,12 +34,14 @@ namespace gs = gfx_setup;
   } while (0)
 
 static uint32_t g_num_prims = 200;
+static bool g_unsnapped = false;   // -u: the known-bad control (see snapcheck)
 static const char* g_kernel_file = "kernel.vxbin";
 
 static void parse_args(int argc, char** argv) {
   int c;
-  while ((c = getopt(argc, argv, "n:k:h")) != -1) {
+  while ((c = getopt(argc, argv, "n:k:uh")) != -1) {
     switch (c) {
+      case 'u': g_unsnapped = true; break;
       case 'n': g_num_prims = std::atoi(optarg); break;
       case 'k': g_kernel_file = optarg; break;
       default: break;
@@ -297,6 +299,114 @@ static int check_invariants(const setup_vertex_t orig[3], const clip_tri_t* subs
   return errors;
 }
 
+// Sub-pixel snapping (Vulkan rasterization rules, subPixelPrecisionBits = 8):
+// the coverage setup_triangle gives a primitive (coverage_only edges, as the
+// device front end sets them up) is checked pixel by pixel against an exact
+// rational reference on the vertices snapped to 1/256 pixel, with the RASTER
+// unit's top-left rule. The scene replays dEQP-VK.renderpasses.renderpass1.*.
+// late_fragment_tests.render_size_64_64: 128 triangles from de::Random(5),
+// where float edges on unsnapped vertices disagree with the snapped reference
+// at pixel centres within 1/256 pixel of an edge. With -u the coverage checked
+// is instead that of the unsnapped vertices, evaluated exactly -- the known-bad
+// control, which must fail, or the scene no longer exercises the snap.
+namespace snapcheck {
+struct DeRandom {
+  uint32_t x, y, z, w;
+  explicit DeRandom(uint32_t seed)
+      : x((uint32_t)(-(int)seed ^ 123456789)), y((uint32_t)(362436069 * seed)),
+        z((uint32_t)(521288629 ^ (seed >> 7))), w((uint32_t)(88675123 ^ (seed << 3))) {}
+  uint32_t u32() {
+    uint32_t t = x ^ (x << 11);
+    x = y; y = z; z = w;
+    w = (w ^ (w >> 19)) ^ (t ^ (t >> 8));
+    return w;
+  }
+  float f() { return (float)(u32() & 0xFFFFFFFu) / (float)(0xFFFFFFFu + 1); }
+};
+
+static int64_t snap256(float v) {
+  return (int64_t)(v * 256.0f + (v < 0.0f ? -0.5f : 0.5f));
+}
+
+static int run(bool unsnapped) {
+  const int W = 64, H = 64;
+  DeRandom rnd(5);
+  int errors = 0, tris = 0;
+  for (int t = 0; t < 128; ++t) {
+    const float depth = rnd.f();
+    setup_vertex_t v[3];
+    std::memset(v, 0, sizeof(v));
+    int64_t X[3], Y[3];
+    double ux[3], uy[3];
+    for (int k = 0; k < 3; ++k) {
+      const float cx = 2.0f * rnd.f() - 1.0f, cy = 2.0f * rnd.f() - 1.0f;
+      ux[k] = ((double)cx + 1.0) * (W / 2);
+      uy[k] = ((double)cy + 1.0) * (H / 2);
+      v[k].pos[0] = cx; v[k].pos[1] = cy; v[k].pos[2] = depth; v[k].pos[3] = 1.0f;
+      X[k] = snap256((cx + 1.0f) * (W / 2));
+      Y[k] = snap256((cy + 1.0f) * (H / 2));
+    }
+    rast_prim_t p{};
+    setup_bbox_t bb{};
+    const bool kept = gs::setup_triangle(v[0], v[1], v[2], W, H, 0.0f, 1.0f, p, bb,
+                                         SETUP_CULL_NONE, nullptr, SETUP_FRONT_POSITIVE,
+                                         /*coverage_only*/ true);
+    // Reference edges in 1/256 px, interior positive; a centre on an edge is
+    // inside when that edge is a top or left one (a > 0, or a == 0 and b > 0).
+    int64_t A[3], B[3], C[3];
+    for (int i = 0; i < 3; ++i) {
+      const int j = (i + 1) % 3, k = (i + 2) % 3;
+      A[i] = Y[j] - Y[k]; B[i] = X[k] - X[j]; C[i] = X[j] * Y[k] - X[k] * Y[j];
+    }
+    const int64_t D = A[0] * X[0] + B[0] * Y[0] + C[0];
+    const int64_t sg = D < 0 ? -1 : 1;
+    ++tris;
+    for (int py = 0; py < H; ++py) {
+      for (int px = 0; px < W; ++px) {
+        bool ref = D != 0;
+        for (int i = 0; ref && i < 3; ++i) {
+          // at (px + 0.5, py + 0.5): 2 * (A (256 px + 128) + B (256 py + 128)) + 2 C, in 1/(2*256^2)
+          const int64_t e = sg * (A[i] * (512 * px + 256) + B[i] * (512 * py + 256) + 2 * C[i]);
+          const bool tl = sg * A[i] > 0 || (A[i] == 0 && sg * B[i] > 0);
+          ref = tl ? e >= 0 : e > 0;
+        }
+        bool got = false;
+        if (unsnapped) {
+          const double qx = px + 0.5, qy = py + 0.5;
+          const double d = (ux[1] - ux[0]) * (uy[2] - uy[0]) - (ux[2] - ux[0]) * (uy[1] - uy[0]);
+          got = d != 0.0;
+          for (int i = 0; got && i < 3; ++i) {
+            const int j = (i + 1) % 3, k = (i + 2) % 3;
+            const double a = uy[j] - uy[k], b = ux[k] - ux[j];
+            double e = a * qx + b * qy + (ux[j] * uy[k] - ux[k] * uy[j]);
+            e = d < 0.0 ? -e : e;
+            const double sa = d < 0.0 ? -a : a, sb = d < 0.0 ? -b : b;
+            got = (sa > 0.0 || (sa == 0.0 && sb > 0.0)) ? e >= 0.0 : e > 0.0;
+          }
+        } else if (kept && px >= (int)bb.bbL && px < (int)bb.bbR && py >= (int)bb.bbT && py < (int)bb.bbB) {
+          got = true;
+          for (int i = 0; got && i < 3; ++i) {
+            const int64_t a = p.edges[i].x.bits, b = p.edges[i].y.bits, c = p.edges[i].z.bits;
+            const int64_t e = c + a * px + b * py;
+            const bool tl = a > 0 || (a == 0 && b > 0);
+            got = tl ? e >= 0 : e > 0;
+          }
+        }
+        if (got != ref) {
+          if (errors < 8)
+            std::printf("*** snap: tri %d pixel (%d,%d) covered=%d, snapped reference=%d\n",
+                        t, px, py, got, ref);
+          ++errors;
+        }
+      }
+    }
+  }
+  std::printf("snap: %d triangles, %d coverage mismatches against the snapped reference\n",
+              tris, errors);
+  return errors;
+}
+} // namespace snapcheck
+
 int main(int argc, char** argv) {
   parse_args(argc, argv);
   std::srand(50);
@@ -314,6 +424,11 @@ int main(int argc, char** argv) {
     return 1;
   }
   std::printf("anchor: shared setup math matches Binning() oracle (no-clip subset)\n");
+
+  if (snapcheck::run(g_unsnapped)) {
+    std::printf("RESULT: FAIL (coverage is not the sub-pixel-snapped coverage)\n");
+    return 1;
+  }
 
   vx_device_h dev = nullptr;
   CHECK(vx_device_open(0, &dev));

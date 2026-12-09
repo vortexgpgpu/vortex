@@ -11,6 +11,11 @@ CXXFLAGS += -fPIC
 # inlines it with aligned 16-byte stores, faulting on a destination that is only
 # 8-byte aligned in the root class (NUM_THREADS=16 + RTU crashes in reset).
 CXXFLAGS += -fno-tree-loop-distribute-patterns
+# WORKAROUND: GCC 13.3 crashes (ICE in backward_pass, tree-vect-slp.cc:5201) in
+# the SLP vectorizer on the generated sequential blocks of a large model;
+# basic-block vectorization buys the generated code next to nothing.
+# Proper fix: limit this to the GCC releases that crash once a fixed one ships.
+CXXFLAGS += -fno-tree-slp-vectorize
 CXXFLAGS += -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(SIM_COMMON_DIR) -I$(SW_COMMON_DIR)
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/softfloat/source/include
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/ext/spdlog/include
@@ -61,6 +66,12 @@ ifneq (,$(filter -DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_TCU_TYPE_FPNEW, $(XCONFIGS)))
 endif
 RTL_INCLUDE = -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(SRC_DIR) -I$(RTL_DIR) -I$(DPI_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache $(FPU_INCLUDE)
 
+# CONFIGS=-DASIC simulates the ASIC flow's RTL: its cell models (the clock gate,
+# the SRAM macros) come from the synthesis library.
+ifneq (,$(filter -DASIC, $(CONFIGS)))
+	RTL_INCLUDE += -I$(HW_DIR)/syn/libs/no_mem
+endif
+
 # Add TCU extension sources
 ifneq (,$(filter -DVX_CFG_EXT_TCU_ENABLE, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/tcu/VX_tcu_pkg.sv
@@ -107,7 +118,7 @@ endif
 # Add RASTER extension sources
 ifneq (,$(filter -DVX_CFG_EXT_RASTER_ENABLE, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/raster/VX_raster_pkg.sv
-	RTL_INCLUDE += -I$(RTL_DIR)/raster
+	RTL_INCLUDE += -I$(RTL_DIR)/raster -I$(ROOT_DIR)/hw/raster
 endif
 
 # Add OM extension sources
@@ -208,10 +219,20 @@ ifdef VCD
 	CXXFLAGS += -DVCD_OUTPUT
 endif
 
-# Enable SAIF tracing
+# Enable SAIF tracing. The run also records the ports of every instance of
+# SAIF_PORT_MODULES cycle by cycle (hw/scripts/saif_ports.py), next to the SAIF,
+# so the Xilinx DUT flow's `power` can replay the workload into that module's
+# post-route netlist. Vortex is the one Xilinx catalog DUT top (hw/syn/xilinx/dut)
+# that rtlsim instantiates; the others are hw/unittest wrappers or Vivado-only
+# FPU configurations. SAIF_TRACE builds the synthesized datapaths in place of
+# their DPI models (VX_define.vh), so the activity, and the recorded timing the
+# netlist replay compares against, are the synthesized core's.
+SAIF_PORT_MODULES := Vortex
+SAIF_PORTS_SV := $(DESTDIR)/saif_ports.sv
 ifdef SAIF
-	VL_FLAGS += --trace-saif
+	VL_FLAGS += --trace-saif -DSAIF_TRACE
 	CXXFLAGS += -DSAIF_OUTPUT
+	VL_FLAGS += $(SAIF_PORTS_SV)
 endif
 
 PROJECT := rtlsim
@@ -222,11 +243,20 @@ all: $(DESTDIR)/$(PROJECT)
 
 # verilator --build runs its own make (parallelized by -j in VL_FLAGS) that
 # cannot reach this make's jobserver, so it gets a clean MAKEFLAGS.
-$(DESTDIR)/$(PROJECT): $(SRCS) $(SRC_DIR)/main.cpp $(CONFIG_FILE) $(RTL_SRCS)
+$(DESTDIR)/$(PROJECT): $(SRCS) $(SRC_DIR)/main.cpp $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
 	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) $(SRC_DIR)/main.cpp -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
 
-$(DESTDIR)/lib$(PROJECT).so: $(SRCS) $(CONFIG_FILE) $(RTL_SRCS)
+$(DESTDIR)/lib$(PROJECT).so: $(SRCS) $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
 	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '-shared $(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+
+# The port recorders, generated from each module's preprocessed header.
+saif_port_src = $(firstword $(foreach d,$(RTL_DIRS),$(wildcard $(d)/$(1).sv)))
+$(SAIF_PORTS_SV): $(CONFIG_FILE) $(SCRIPT_DIR)/saif_ports.py $(RTL_SRCS)
+	@mkdir -p $(@D)
+	$(foreach m,$(SAIF_PORT_MODULES),$(VERILATOR_PATH)/bin/verilator -E -P $(filter -D% -I%,$(VL_FLAGS)) $(call saif_port_src,$(m)) > $@.$(m).e.sv && \
+	  python3 $(SCRIPT_DIR)/saif_ports.py recorder $(m) $@.$(m).e.sv -o $@.$(m) && rm $@.$(m).e.sv &&) true
+	cat $(foreach m,$(SAIF_PORT_MODULES),$@.$(m)) > $@
+	rm -f $(foreach m,$(SAIF_PORT_MODULES),$@.$(m))
 
 # updates the timestamp when flags changed.
 $(CONFIG_FILE): force
@@ -248,3 +278,4 @@ clean-exe:
 	rm -f $(DESTDIR)/$(PROJECT)
 
 clean: clean-lib clean-exe
+	rm -f $(SAIF_PORTS_SV)

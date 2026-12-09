@@ -48,6 +48,10 @@ module VX_graphics import VX_gpu_pkg::*
     VX_mem_bus_if.master    rcache_mem_bus_if,
     // Delegated draw launch (device KMU → raster engines)
     VX_raster_launch_if.slave raster_launch_if[1],
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    // The geometry front ends' line port to the L2 (merged over the raster engines)
+    VX_mem_bus_if.master    geom_mem_bus_if,
+`endif
 `endif
 
 `ifdef VX_CFG_EXT_OM_ENABLE
@@ -100,9 +104,10 @@ module VX_graphics import VX_gpu_pkg::*
     // Fan one DCR slave input out to one master per consumer unit. Each
     // unit's internal case-statement filters by DCR address range. The
     // VX_dcr_arb owns the rsp_valid/rsp_data signaling on dcr_bus_if so
-    // VX_graphics doesn't drive them itself.
+    // VX_graphics doesn't drive them itself. The OM takes one slot per core and
+    // one more for the cluster's occlusion count.
     localparam NUM_DCR_REQS = `VX_CFG_EXT_RASTER_ENABLED * `VX_CFG_NUM_RASTER_CORES
-                            + `VX_CFG_EXT_OM_ENABLED * `VX_CFG_NUM_OM_CORES;
+                            + `VX_CFG_EXT_OM_ENABLED * (`VX_CFG_NUM_OM_CORES + 1);
 
     VX_dcr_bus_if per_unit_dcr_bus_if [`UP(NUM_DCR_REQS)] ();
 
@@ -121,6 +126,7 @@ module VX_graphics import VX_gpu_pkg::*
 `endif
 `ifdef VX_CFG_EXT_OM_ENABLE
     localparam DCR_OM_BASE     = `VX_CFG_EXT_RASTER_ENABLED * `VX_CFG_NUM_RASTER_CORES;
+    localparam DCR_OM_OCC_IDX  = DCR_OM_BASE + `VX_CFG_NUM_OM_CORES;
 `endif
 
     /////////////////////////////////////////////////////////////////////////////
@@ -162,6 +168,38 @@ module VX_graphics import VX_gpu_pkg::*
 
     wire [`VX_CFG_NUM_RASTER_CORES-1:0] raster_busy_w;
 
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    localparam GEOM_TAG_WIDTH = UUID_WIDTH + 8;
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (GEOM_TAG_WIDTH)
+    ) geom_core_bus_if [`VX_CFG_NUM_RASTER_CORES] ();
+    localparam GEOM_ARB_TAG_WIDTH = GEOM_TAG_WIDTH + arb_sel_bits(`VX_CFG_NUM_RASTER_CORES, 1);
+    VX_mem_bus_if #(
+        .DATA_SIZE (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH (GEOM_ARB_TAG_WIDTH)
+    ) geom_arb_bus_if [1] ();
+    VX_mem_bus_arb #(
+        .NUM_INPUTS  (`VX_CFG_NUM_RASTER_CORES),
+        .NUM_OUTPUTS (1),
+        .DATA_SIZE   (`VX_CFG_L1_LINE_SIZE),
+        .TAG_WIDTH   (GEOM_TAG_WIDTH),
+        .TAG_SEL_IDX (0),
+        .ARBITER     ("R"),
+        .REQ_OUT_BUF (3),
+        .RSP_OUT_BUF (3)
+    ) geom_arb (
+        .clk        (clk),
+        .reset      (reset),
+        .bus_in_if  (geom_core_bus_if),
+        .bus_out_if (geom_arb_bus_if)
+    );
+    VX_mem_bus_connect geom_mem_bus_connect (
+        .bus_in_if  (geom_arb_bus_if[0]),
+        .bus_out_if (geom_mem_bus_if)
+    );
+`endif
+
     for (genvar i = 0; i < `VX_CFG_NUM_RASTER_CORES; ++i) begin : g_raster_core
         VX_raster_core #(
             .INSTANCE_ID     (`SFORMATF(("%s-raster%0d", INSTANCE_ID, i))),
@@ -190,6 +228,9 @@ module VX_graphics import VX_gpu_pkg::*
             .launch_if       (per_core_raster_launch_if[i]),
             .kmu_bus_if      (raster_core_kmu_if[i]),
             .cache_bus_if    (rcache_bus_if[i * RCACHE_NUM_REQS +: RCACHE_NUM_REQS]),
+        `ifdef VX_CFG_EXT_GEOM_ENABLE
+            .geom_bus_if     (geom_core_bus_if[i]),
+        `endif
         `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
             .earlyz_cache_bus_if (earlyz_ocache_bus_if[i * OCACHE_NUM_REQS +: OCACHE_NUM_REQS]),
         `endif
@@ -444,6 +485,7 @@ module VX_graphics import VX_gpu_pkg::*
 `endif
 
     wire [`VX_CFG_NUM_OM_CORES-1:0] om_busy_w;
+    wire [`VX_CFG_NUM_OM_CORES-1:0][31:0] om_occ_count;
 
     for (genvar i = 0; i < `VX_CFG_NUM_OM_CORES; ++i) begin : g_om_core
         VX_om_core #(
@@ -460,9 +502,51 @@ module VX_graphics import VX_gpu_pkg::*
             .om_bus_if    (om_bus_if[i]),
             .cache_bus_if (ocache_bus_if[i * OCACHE_NUM_REQS +: OCACHE_NUM_REQS]),
             .busy         (om_busy_w[i]),
-            .om_dcrs      (om_core_dcrs[i])
+            .om_dcrs      (om_core_dcrs[i]),
+            .occ_count    (om_occ_count[i])
         );
     end
+
+    // The cluster answers an occlusion-count read tagged with its index, with the
+    // sum of its cores' counters. The sum is registered, keeping the adder off
+    // the response path.
+    wire [31:0] occ_sum;
+
+    VX_reduce_tree #(
+        .IN_W (32),
+        .N    (`VX_CFG_NUM_OM_CORES),
+        .OP   ("+")
+    ) occ_reduce (
+        .data_in  (om_occ_count),
+        .data_out (occ_sum)
+    );
+
+    reg [31:0] occ_sum_r;
+    always @(posedge clk) begin
+        occ_sum_r <= occ_sum;
+    end
+
+    wire occ_read = per_unit_dcr_bus_if[DCR_OM_OCC_IDX].req_valid
+                 && ~per_unit_dcr_bus_if[DCR_OM_OCC_IDX].req_data.rw
+                 && (per_unit_dcr_bus_if[DCR_OM_OCC_IDX].req_data.addr == VX_DCR_ADDR_WIDTH'(`VX_DCR_OM_OCC_COUNT))
+                 && (per_unit_dcr_bus_if[DCR_OM_OCC_IDX].req_data.data == VX_DCR_DATA_WIDTH'(cluster_id));
+
+    reg       occ_rsp_valid_r;
+    dcr_rsp_t occ_rsp_data_r;
+
+    always @(posedge clk) begin
+        if (reset) begin
+            occ_rsp_valid_r <= 1'b0;
+        end else begin
+            occ_rsp_valid_r <= occ_read;
+        end
+        if (occ_read) begin
+            occ_rsp_data_r.data <= occ_sum_r;
+        end
+    end
+
+    assign per_unit_dcr_bus_if[DCR_OM_OCC_IDX].rsp_valid = occ_rsp_valid_r;
+    assign per_unit_dcr_bus_if[DCR_OM_OCC_IDX].rsp_data  = occ_rsp_data_r;
 
 `ifdef PERF_ENABLE
     wire [`VX_CFG_NUM_OM_CORES-1:0][PERF_CTR_BITS-1:0] om_mr_w, om_mw_w, om_ml_w, om_sc_w;

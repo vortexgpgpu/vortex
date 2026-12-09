@@ -1,0 +1,48 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+/* tests/vulkan/tex_desc: bindless textureLod in a compute shader, the work
+ * descriptor-mode TEX serves (main.c says what each mode checks). Every
+ * invocation reads its parameters -- texture index, u, v, LOD -- from p[] and
+ * writes its result to o[]; the host computes the reference along the same
+ * control flow. */
+layout(local_size_x = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D tex[32];
+layout(set = 0, binding = 1) uniform sampler2DArray texa[2];
+layout(std430, set = 0, binding = 2) writeonly buffer O { vec4 o[]; };
+layout(std430, set = 0, binding = 3) readonly buffer P { uvec4 p[]; };
+layout(push_constant) uniform PC { uint n; uint mode; uint base; };
+
+void main() {
+   uint i = gl_GlobalInvocationID.x;
+   if (i >= n) return;
+   uvec4 q = p[i];
+   vec2 uv = vec2(float(q.y), float(q.z)) / 1024.0;
+   float lod = float(q.w) / 4.0;
+   vec4 r = vec4(0.0);
+   if (mode == 0u) {
+      /* a per-lane (non-uniform) index */
+      r = textureLod(tex[nonuniformEXT(q.x)], uv, lod);
+   } else if (mode == 1u) {
+      /* nested divergence: the handle loop inside divergent branches, and in a
+       * loop whose trip count differs per lane */
+      uint lane = gl_LocalInvocationID.x;
+      if ((lane & 1u) != 0u) {
+         if ((lane & 2u) != 0u) {
+            r = textureLod(tex[nonuniformEXT(q.x)], uv, lod);
+         } else {
+            uint trips = (lane >> 2u) % 3u + 1u;
+            for (uint k = 0u; k < trips; k++)
+               r += textureLod(tex[nonuniformEXT((q.x + 5u * k) & 31u)], uv, lod);
+         }
+      } else {
+         r = 0.5 * textureLod(tex[nonuniformEXT(q.x)], uv, lod);
+      }
+   } else if (mode == 2u) {
+      /* 2D-array views: texture q.x & 1, layer q.x >> 1 */
+      r = textureLod(texa[nonuniformEXT(q.x & 1u)], vec3(uv, float(q.x >> 1u)), lod);
+   } else {
+      /* a dynamically uniform index (no nonuniformEXT) */
+      r = textureLod(tex[base], uv, lod);
+   }
+   o[i] = r;
+}

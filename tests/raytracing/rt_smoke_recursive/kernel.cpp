@@ -14,11 +14,9 @@
 // PRISM RTU recursive-trace smoke kernel — candidate-return CHS + nested trace.
 //
 // The parent ray enables CHS; its closest hit returns a candidate to this warp,
-// which reads the parent's ray back out of the window and fires a nested
-// vx_rt_wtrace/vx_rt_wait, writes the sub-ray's status to the payload, then
-// CONTINUEs the parent with DONE. NOTE: nested tracing shares the single per-
-// warp window context on RTL — recursion needs a per-warp context stack (a
-// future extension); the RTL path is the tracked Phase-F item.
+// which fires a nested vx_rt_wtrace/vx_rt_wait while it still holds the parent,
+// writes the sub-ray's status to the payload, then CONTINUEs the parent with
+// DONE.
 
 #include <vx_spawn2.h>
 #include <vx_raytrace.h>

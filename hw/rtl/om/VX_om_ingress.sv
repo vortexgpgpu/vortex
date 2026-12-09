@@ -30,6 +30,12 @@
 // and 3 for the two-word mode; the DCR tells us which, because it is a property
 // of the draw, not of the beat.
 //
+// MULTISAMPLING: a 4x export names one sample k, and the fragment it becomes
+// carries column x*4 + k, so the merger orders same-pixel fragments per sample;
+// its memory stage splits the column back into the pixel and the sample image it
+// addresses. A colour+depth pair carries k in its depth word next to the face;
+// every other record carries it in the address directly above y.
+//
 // PAIRING (two-word mode only): the colour beat is held until its depth beat
 // arrives, then one om_bus request fires. The hold table is sized so it CANNOT
 // fill -- see MAX_OPEN below. That is the deadlock argument: if an allocating
@@ -57,14 +63,16 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
 );
     `UNUSED_SPARAM (INSTANCE_ID)
     `UNUSED_PARAM (TAG_WIDTH)
-    // Only the aperture fields are read here; the rest of the OM state belongs to
-    // VX_om_core (buffer addresses, blend, stencil, depth func).
+    // Only the aperture fields and the depth format are read here; the rest of
+    // the OM state belongs to VX_om_core (buffer addresses, blend, stencil,
+    // depth func).
     `UNUSED_VAR (dcrs)
 
     localparam WORD_SIZE      = 4;
     localparam WORDS_PER_LINE = DATA_SIZE / WORD_SIZE;
     localparam WSEL_BITS      = `CLOG2(WORDS_PER_LINE);
     localparam LINE_ADDRW     = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DATA_SIZE);
+    localparam SAMPLE_BITS    = `CLOG2(OM_MSAA_SAMPLES);
 
     // A colour beat stays open until its depth beat lands. The open set must be
     // bounded, and the table sized to that bound, or the pairing is not
@@ -143,6 +151,8 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
 
     wire [31:0] xb = 32'(dcrs.aperture_xbits);
     wire [31:0] yb = 32'(dcrs.aperture_ybits);
+    // The sample index's width, above y in an address-meta record.
+    wire [31:0] sb = dcrs.msaa ? 32'(SAMPLE_BITS) : 32'd0;
 
     // The record index packs {face, y, x} in xbits/ybits-wide fields, so each
     // field must be masked to its own width on the way out. Slicing DIM_BITS off
@@ -153,10 +163,25 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
 
     wire [`VX_OM_DIM_BITS-1:0] px   = rec_ext[0 +: `VX_OM_DIM_BITS] & x_mask;
     wire [`VX_OM_DIM_BITS-1:0] py   = rec_ext[xb +: `VX_OM_DIM_BITS] & y_mask;
-    wire                       face = rec_ext[xb + yb];
-    // The attachment index sits above face, so a single-attachment export
-    // decodes to attachment zero without the producer knowing the field exists.
-    wire [OM_RT_IDX_BITS-1:0]  rt   = rec_ext[(xb + yb + 1) +: OM_RT_IDX_BITS];
+    // A one-word record carries face above y and has attachment zero. A
+    // colour+depth pair addresses the pixel only: face and the attachment ride
+    // the depth word (OM_DEPTH_WORD_*), which keeps the whole window for x and y.
+    // A float depth fills the depth word, so its pair carries both above y, the
+    // attachment above the face.
+    wire                       addr_meta = ~is_pair || dcrs.depth_float;
+    wire [SAMPLE_BITS-1:0]     sample_addr = dcrs.msaa ? rec_ext[xb + yb +: SAMPLE_BITS] : '0;
+    wire                       face_addr = addr_meta && rec_ext[xb + yb + sb];
+    wire [OM_RT_IDX_BITS-1:0]  rt_addr   = (is_pair && dcrs.depth_float)
+                                         ? rec_ext[xb + yb + sb + 1 +: OM_RT_IDX_BITS] : '0;
+
+    localparam OM_DEPTH_WORD_RT     = `VX_OM_DEPTH_WORD_RT_SHIFT;
+    localparam OM_DEPTH_WORD_FACE   = `VX_OM_DEPTH_WORD_FACE_SHIFT;
+    localparam OM_DEPTH_WORD_SAMPLE = `VX_OM_DEPTH_WORD_SAMPLE_SHIFT;
+
+    `STATIC_ASSERT((OM_DEPTH_WORD_RT >= `VX_OM_DEPTH_BITS)
+                && (OM_DEPTH_WORD_RT + OM_RT_IDX_BITS <= OM_DEPTH_WORD_FACE)
+                && (OM_DEPTH_WORD_FACE < OM_DEPTH_WORD_SAMPLE)
+                && (OM_DEPTH_WORD_SAMPLE + SAMPLE_BITS <= 32), ("depth word fields overlap"))
 
     wire [31:0] wsel_ext = 32'(wsel);
     wire [31:0] beat_word = mem_bus_if.req_data.data[wsel_ext * 32 +: 32];
@@ -177,14 +202,16 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     wire [`VX_CFG_XLEN-1:0]    s2_record_idx;
     wire [`VX_OM_DIM_BITS-1:0] s2_px;
     wire [`VX_OM_DIM_BITS-1:0] s2_py;
-    wire                       s2_face;
-    wire [OM_RT_IDX_BITS-1:0]  s2_rt;
+    wire                       s2_face_addr;
+    wire [SAMPLE_BITS-1:0]     s2_sample_addr;
+    wire [OM_RT_IDX_BITS-1:0]  s2_rt_addr;
+    wire                       s2_addr_meta;
     wire                       s2_is_depth;
     wire                       s2_is_pair;
     wire                       s2_ready;
 
     VX_elastic_buffer #(
-        .DATAW   (UUID_WIDTH + 32 + `VX_CFG_XLEN + 2 * `VX_OM_DIM_BITS + OM_RT_IDX_BITS + 3),
+        .DATAW   (UUID_WIDTH + 32 + `VX_CFG_XLEN + 2 * `VX_OM_DIM_BITS + SAMPLE_BITS + OM_RT_IDX_BITS + 4),
         .SIZE    (2),
         .OUT_REG (1)
     ) rec_buf (
@@ -193,9 +220,9 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
         .valid_in  (mem_bus_if.req_valid),
         .ready_in  (rec_ready),
         .data_in   ({mem_bus_if.req_data.tag.uuid, beat_word, record_idx,
-                     px, py, face, rt, beat_is_depth, is_pair}),
+                     px, py, face_addr, sample_addr, rt_addr, addr_meta, beat_is_depth, is_pair}),
         .data_out  ({s2_uuid, s2_word, s2_record_idx,
-                     s2_px, s2_py, s2_face, s2_rt, s2_is_depth, s2_is_pair}),
+                     s2_px, s2_py, s2_face_addr, s2_sample_addr, s2_rt_addr, s2_addr_meta, s2_is_depth, s2_is_pair}),
         .valid_out (rec_valid),
         .ready_out (s2_ready)
     );
@@ -203,7 +230,7 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // ── the hold table (two-word mode) ─────────────────────────────────────
     reg [MAX_OPEN-1:0]                       open_valid;
     reg [MAX_OPEN-1:0][`VX_CFG_XLEN-1:0]     open_rec;
-    wire [31:0]                              hit_colour;
+    reg [MAX_OPEN-1:0][31:0]                 open_colour;
 
     // match this word against an open colour record
     wire [MAX_OPEN-1:0] hit_vec;
@@ -222,6 +249,18 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
         `UNUSED_PIN (valid_out)
     );
 
+    // At most one open record matches (asserted below): two open records of one
+    // index would leave a depth word's colour ambiguous. So the colour is the
+    // AND-OR of the matching entries, with no index encoded on the way to
+    // req_buf; the index only clears the entry.
+    logic [31:0] hit_colour;
+    always_comb begin
+        hit_colour = '0;
+        for (integer i = 0; i < MAX_OPEN; ++i) begin
+            hit_colour = hit_colour | (hit_vec[i] ? open_colour[i] : 32'd0);
+        end
+    end
+
     wire [OPEN_IDXW-1:0] free_idx;
     wire                 has_free;
     VX_priority_encoder #(
@@ -235,8 +274,14 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
 
     // In two-word mode a colour word only ALLOCATES; a depth word COMPLETES the
     // record it matches and fires the fragment.
+    // A depth word always matches its open colour record (asserted below: the
+    // fu_lock keeps a pair together), so it fires on its own, and the record
+    // compare stays off the handshake and the table's write enables; it only
+    // picks the colour and the entry to clear.
     wire alloc = s2_is_pair && ~s2_is_depth;
-    wire fire  = ~s2_is_pair || (s2_is_depth && hit);
+    wire fire  = ~s2_is_pair || s2_is_depth;
+    // = s2_fire && alloc: an allocating word never fires, so it leaves as soon as it is valid
+    wire alloc_fire = rec_valid && alloc;
 
     // ── the om_bus request ─────────────────────────────────────────────────
     // One fragment per beat, which is why the OM core is beat-serial
@@ -244,15 +289,28 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // ocache at bank rate, so a wider transport buys no fill rate. The fill-rate
     // levers are NUM_OM_CORES and OCACHE_NUM_BANKS, not the request width.
     wire [31:0] frag_colour = s2_is_depth ? hit_colour : s2_word;
-    wire [31:0] frag_depth  = s2_is_depth ? s2_word : 32'd0;
-    `UNUSED_VAR (frag_depth)   // only the low VX_OM_DEPTH_BITS reach the om_bus
+    wire [31:0] frag_word   = s2_is_depth ? s2_word : 32'd0;
+    // A D24S8 pair fires on its depth word, which carries the face and
+    // attachment; a float word is all depth, and the address carries them.
+    wire                      s2_face = s2_addr_meta ? s2_face_addr
+                                                     : frag_word[OM_DEPTH_WORD_FACE];
+    wire [OM_RT_IDX_BITS-1:0] s2_rt   = s2_addr_meta ? s2_rt_addr
+                                                     : frag_word[OM_DEPTH_WORD_RT +: OM_RT_IDX_BITS];
+    // The fragment's column: under 4x its sample's, within the pixel's four.
+    wire [SAMPLE_BITS-1:0]    s2_sample = s2_addr_meta ? s2_sample_addr
+                                                     : (dcrs.msaa ? frag_word[OM_DEPTH_WORD_SAMPLE +: SAMPLE_BITS] : '0);
+    wire [`VX_OM_DIM_BITS-1:0] s2_col = dcrs.msaa ? {s2_px[`VX_OM_DIM_BITS-SAMPLE_BITS-1:0], s2_sample}
+                                                  : s2_px;
+    wire [`VX_OM_DEPTH_BUS_BITS-1:0] frag_depth = dcrs.depth_float
+        ? `VX_OM_DEPTH_BUS_BITS'(frag_word)
+        : `VX_OM_DEPTH_BUS_BITS'(frag_word[`VX_OM_DEPTH_BITS-1:0]);
 
     wire om_ready;
     wire [NUM_LANES-1:0] frag_mask;
     assign frag_mask = NUM_LANES'(1);
 
     VX_elastic_buffer #(
-        .DATAW   (UUID_WIDTH + OM_RT_IDX_BITS + NUM_LANES * (1 + 2 * `VX_OM_DIM_BITS + 32 + `VX_OM_DEPTH_BITS + 1)),
+        .DATAW   (UUID_WIDTH + OM_RT_IDX_BITS + NUM_LANES * (1 + 2 * `VX_OM_DIM_BITS + 32 + `VX_OM_DEPTH_BUS_BITS + 1)),
         .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF)),
         .OUT_REG (`TO_OUT_BUF_REG(OUT_BUF))
     ) req_buf (
@@ -262,10 +320,10 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
         .ready_in  (om_ready),
         .data_in   ({s2_uuid,
                      frag_mask,
-                     {NUM_LANES{s2_px}},
+                     {NUM_LANES{s2_col}},
                      {NUM_LANES{s2_py}},
                      {NUM_LANES{frag_colour}},
-                     {NUM_LANES{frag_depth[`VX_OM_DEPTH_BITS-1:0]}},
+                     {NUM_LANES{frag_depth}},
                      {NUM_LANES{s2_face}},
                      s2_rt}),
         .data_out  ({om_bus_if.req_data.uuid, om_bus_if.req_data.mask,
@@ -279,23 +337,6 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // An allocating word is never refused (the table cannot fill), so the only
     // back-pressure is the om_bus itself, through the record stage.
     wire s2_fire = rec_valid && (fire ? om_ready : 1'b1);
-
-    VX_dp_ram #(
-        .DATAW  (32),
-        .SIZE   (MAX_OPEN),
-        .LUTRAM (1)
-    ) open_colour_ram (
-        .clk   (clk),
-        .reset (reset),
-        .read  (1'b1),
-        .write (~reset && s2_fire && alloc),
-        .wren  (1'b1),
-        .waddr (free_idx),
-        .wdata (s2_word),
-        .raddr (hit_idx),
-        .rdata (hit_colour)
-    );
-
     assign s2_ready = fire ? om_ready : 1'b1;
 
     // The beat is held until its last word has entered the record stage.
@@ -312,9 +353,10 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
                 draining_r <= ~last_word;
                 word_rem_r <= word_next;
             end
-            if (s2_fire && alloc) begin
+            if (alloc_fire) begin
                 open_valid[free_idx]  <= 1'b1;
                 open_rec[free_idx]    <= s2_record_idx;
+                open_colour[free_idx] <= s2_word;
             end
             if (s2_fire && s2_is_pair && s2_is_depth && hit) begin
                 open_valid[hit_idx] <= 1'b0;
@@ -328,10 +370,17 @@ module VX_om_ingress import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // depth beat, which may be queued behind a flush token held at the steer.
     assign frag_pending = rec_valid || om_bus_if.req_valid;
 
+    `RUNTIME_ASSERT(alloc_fire == (s2_fire && alloc),
+        ("%t: *** %s: an allocating word's write enable differs from its fire", $time, INSTANCE_ID))
     `RUNTIME_ASSERT(~(s2_fire && alloc && ~has_free),
         ("%t: *** %s: OM ingress hold table overflow — MAX_OPEN bound is wrong", $time, INSTANCE_ID))
-    `RUNTIME_ASSERT(~(s2_fire && s2_is_pair && s2_is_depth && ~hit),
+    `RUNTIME_ASSERT(~(rec_valid && (hit_vec & (hit_vec - MAX_OPEN'(1))) != '0),
+        ("%t: *** %s: two open colour records share index %0d", $time, INSTANCE_ID, s2_record_idx))
+    `RUNTIME_ASSERT(~(rec_valid && s2_is_pair && s2_is_depth && ~hit),
         ("%t: *** %s: depth word with no open colour record — the fu_lock pair was split", $time, INSTANCE_ID))
+    // A 4x column holds the pixel's x in all but its sample bits.
+    `RUNTIME_ASSERT(~(rec_valid && fire && dcrs.msaa && (s2_px >> (`VX_OM_DIM_BITS - SAMPLE_BITS)) != '0),
+        ("%t: *** %s: 4x fragment x=%0d past the column field", $time, INSTANCE_ID, s2_px))
 
     `UNUSED_VAR (mem_bus_if.req_data.rw)
     `UNUSED_VAR (mem_bus_if.req_data.attr)

@@ -22,8 +22,25 @@ typedef struct {
   uint32_t sw_path;
   uint32_t num_prims;     // dense rast_prim_t count in prim_addr
   uint32_t tile_logsize;  // walk tile = 1 << tile_logsize
+  uint32_t scissor_x;     // the draw rectangle the scissor DCRs hold, packed alike
+  uint32_t scissor_y;
+
+  // When pid_color != 0 a covered pixel takes prim_id_color(pid_base + pid), the
+  // draw-wide index of the record the stamp's pass-local pid names.
+  uint32_t pid_color;
+  uint32_t pid_base;      // draw-wide index of the pass's first record
+
+  // Samples per pixel (1 or 4). At 4 the colour buffer is sample-interleaved --
+  // sample k of (x, y) at cbuf_addr + y*cbuf_pitch + x*cbuf_stride + k*4 -- and a
+  // covered pixel writes every sample its coverage mask names.
+  uint32_t samples;
 
   uint32_t draw_id;       // 1, 2, ... in launch order (0 is the TLS initial value)
 } kernel_arg_t;
+
+// A distinct colour per draw-wide primitive index, never the clear colour.
+static inline uint32_t prim_id_color(uint32_t id) {
+  return 0xff000000u | (id + 1);
+}
 
 #endif

@@ -42,7 +42,10 @@ module VX_dispatcher import VX_gpu_pkg::*; #(
     wire [NUM_EX_UNITS-1:0] operands_ready_in;
     assign operands_if.ready = operands_ready_in[operands_if.data.ex_type];
 
-    // Per-FU dispatch credit returned to the scoreboard on FU accept.
+    // Per-FU dispatch credit returned to the scoreboard on FU accept. The
+    // scoreboard spends one credit per issued instruction, which reaches the
+    // unit as one SIMD packet per active slice (sop..eop): the credit returns
+    // with the last packet.
     for (genvar i = 0; i < NUM_EX_UNITS; ++i) begin : g_fu_release
         // A unit narrower than a wide SIMD slice takes an instruction off its
         // queue as the last packet enters the lane dispatcher's output
@@ -55,7 +58,8 @@ module VX_dispatcher import VX_gpu_pkg::*; #(
                               : `VX_CFG_NUM_TCU_LANES;
         localparam CREDIT_REG = (UNIT_LANES != `VX_CFG_SIMD_WIDTH)
                              && (`VX_CFG_SIMD_WIDTH > (`MAX_FANOUT + `MAX_FANOUT / 2));
-        wire dispatch_fire = dispatch_if[i].valid && dispatch_if[i].ready;
+        wire last_pkt = (SIMD_COUNT == 1) || dispatch_if[i].data.eop;
+        wire dispatch_fire = dispatch_if[i].valid && dispatch_if[i].ready && last_pkt;
         if (CREDIT_REG) begin : g_reg
             reg release_r;
             always @(posedge clk) begin

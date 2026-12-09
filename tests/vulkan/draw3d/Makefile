@@ -27,10 +27,13 @@ THIRD_PARTY := $(VORTEX_HOME)/third_party
 CFLAGS  += -std=c++17 -I$(THIRD_PARTY) -I$(THIRD_PARTY)/cocogfx/include
 LDLIBS  += $(THIRD_PARTY)/cocogfx/libcocogfx.a -lpng -lz -lboost_serialization
 
-# The scene + reference images are shared with the native draw3d test;
-# the rendered PNG must be binary-equal to the draw3d reference.
+# The scene is shared with the native draw3d test; the rendered PNG must be
+# binary-equal to this test's own reference. The native reference truncates
+# float colour to 8 bits; Vulkan's float-to-unorm conversion should round to
+# nearest, and this reference is that: the exact colour of every pixel,
+# rounded, identical to CPU lavapipe's render of the trace.
 DRAW3D_ASSETS := $(VORTEX_HOME)/tests/graphics/gfx_draw3d
 OPTS ?= -t $(DRAW3D_ASSETS)/triangle.cgltrace \
-        -r $(DRAW3D_ASSETS)/triangle_ref_128.png -w 128 -h 128
+        -r $(SRC_DIR)/triangle_ref_128.png -w 128 -h 128
 
 include ../common.mk

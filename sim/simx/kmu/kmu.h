@@ -88,6 +88,11 @@ public:
     return !(grid_dim_[0] && grid_dim_[1] && grid_dim_[2]);
   }
 
+  // The armed launch's kernel entry and grid/block, for the per-launch log.
+  uint64_t entry() const { return entry_; }
+  uint32_t grid_dim(uint32_t i) const { return grid_dim_[i]; }
+  uint32_t block_dim(uint32_t i) const { return block_dim_[i]; }
+
 protected:
   void on_reset();
   void on_tick();

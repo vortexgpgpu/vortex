@@ -68,7 +68,7 @@ module VX_cache_data import VX_gpu_pkg::*; #(
     input wire                          merge_write,
     input wire                          flush,
     input wire                          read,
-    input wire                          write,
+    input wire                          write, // a core store, less a hit the bank demoted to a chained miss
     input wire [`CS_LINE_SEL_BITS-1:0]  line_idx,
     input wire [`CS_WAY_SEL_WIDTH-1:0]  evict_way,
     input wire [NUM_WAYS-1:0]           tag_matches,
@@ -105,16 +105,20 @@ module VX_cache_data import VX_gpu_pkg::*; #(
     wire fill_write = fill && ~((LAZY_FETCH != 0) && fill_nodata);
     wire is_evict = fill || flush;
     wire hit_any  = (| tag_matches);
-    wire [`CS_WAY_SEL_WIDTH-1:0] way_sel = is_evict ? evict_way : hit_way;
 
-    // {way, line} -> physical address
+    // {way, line} -> physical address. The registered selects (merge, evict)
+    // resolve the line and the non-hit way ahead of the tag compare, so the
+    // hit way enters only at the last way select.
     wire [DATA_ADDR_WIDTH-1:0] data_addr;
+    wire [`CS_LINE_SEL_BITS-1:0] base_line = merge_write ? mask_line : line_idx;
     if (NUM_WAYS > 1) begin : g_way_addr
-        assign data_addr = merge_write ? DATA_ADDR_WIDTH'({mask_way[WAY_SEL_BITS-1:0], mask_line})
-                                       : DATA_ADDR_WIDTH'({way_sel[WAY_SEL_BITS-1:0], line_idx});
+        wire addr_hit = ~merge_write && ~is_evict;
+        wire [`CS_WAY_SEL_WIDTH-1:0] base_way = merge_write ? mask_way : evict_way;
+        wire [`CS_WAY_SEL_WIDTH-1:0] way_sel = addr_hit ? hit_way : base_way;
+        assign data_addr = DATA_ADDR_WIDTH'({way_sel[WAY_SEL_BITS-1:0], base_line});
     end else begin : g_no_way_addr
-        `UNUSED_VAR ({way_sel, mask_way})
-        assign data_addr = merge_write ? mask_line : line_idx;
+        `UNUSED_VAR ({hit_way, evict_way, mask_way, is_evict})
+        assign data_addr = base_line;
     end
 
     // Per-byte dirty mask (writeback only), one mask word per {way, line}. It

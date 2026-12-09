@@ -18,7 +18,13 @@
 module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     parameter NUM_LANES = 4,
     parameter TAG_WIDTH = 4,
-    parameter OUT_BUF   = 0
+    parameter OUT_BUF   = 0,
+    // Widest float format this datapath implements: an FP32-only datapath beside
+    // a narrow FP64 one is built at FLEN 32 inside a FLEN 64 core.
+    parameter FLEN          = `VX_CFG_FLEN,
+    parameter FMA_LATENCY   = `VX_CFG_FMA_LATENCY,
+    parameter FDIV_LATENCY  = `VX_CFG_FDIV_LATENCY,
+    parameter FSQRT_LATENCY = `VX_CFG_FSQRT_LATENCY
 ) (
     input wire clk,
     input wire reset,
@@ -49,6 +55,9 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     input wire  ready_out,
     output wire valid_out
 );
+    // One merged divide/square-root unit runs both at FDIV_LATENCY.
+    `UNUSED_PARAM (FSQRT_LATENCY)
+
     localparam NUM_PES_FMA   = `UP(NUM_LANES / `VX_CFG_FMA_PE_RATIO);
     localparam NUM_PES_FMA64 = `UP(NUM_LANES / `VX_CFG_FMA64_PE_RATIO);
     localparam NUM_PES_DIV   = `UP(NUM_LANES / `VX_CFG_FDIV_PE_RATIO);
@@ -61,8 +70,8 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     // A narrower F64 FMA rate gets its own pool of F64-only PEs, and the F32
     // pool then drops its F64 units.
-    localparam FMA64_SPLIT = (`VX_CFG_FLEN >= 64) && (NUM_PES_FMA64 != NUM_PES_FMA);
-    localparam FMA_HAS_F64 = (`VX_CFG_FLEN >= 64) && !FMA64_SPLIT;
+    localparam FMA64_SPLIT = (FLEN >= 64) && (NUM_PES_FMA64 != NUM_PES_FMA);
+    localparam FMA_HAS_F64 = (FLEN >= 64) && !FMA64_SPLIT;
 
     localparam FPU_FMA     = 0;
     localparam FPU_DIVSQRT = 1;
@@ -159,7 +168,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         VX_pe_serializer #(
             .NUM_LANES      (NUM_LANES),
             .NUM_PES        (NUM_PES_FMA),
-            .LATENCY        (`VX_CFG_FMA_LATENCY),
+            .LATENCY        (FMA_LATENCY),
             .DATA_IN_WIDTH  (3*`VX_CFG_XLEN),
             .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
             .SHARED_WIDTH   (INST_FPU_BITS+1+INST_FMT_BITS+INST_FRM_BITS),
@@ -187,6 +196,20 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_FMA])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        // The units are clocked only while a request is in flight.
+        wire unit_clk;
+        VX_pipe_clockgate #(
+            .DEPTH (`VX_CFG_FMA_LATENCY)
+        ) unit_cg (
+            .clk_in   (clk),
+            .reset    (reset),
+            .enable   (pe_enable),
+            .valid_in (per_core_valid_in[FPU_FMA]),
+            .clk_out  (unit_clk)
+        );
+    `endif
+
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
         // PE writes the full XLEN-wide (format-boxed) result; pass through here.
@@ -209,7 +232,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             VX_shift_register #(
                 .DATAW  (1),
                 .RESETW (1),
-                .DEPTH  (`VX_CFG_FMA_LATENCY)
+                .DEPTH  (FMA_LATENCY)
             ) is_d_pipe (
                 .clk      (clk),
                 .reset    (reset),
@@ -226,12 +249,12 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             wire [31:0]              res32;
             wire [`FP_FLAGS_BITS-1:0] ff32;
             VX_fma_unit #(
-                .LATENCY  (`VX_CFG_FMA_LATENCY),
+                .LATENCY  (FMA_LATENCY),
                 .MAN_BITS (23),
                 .EXP_BITS (8),
                 .USE_DSP  (`VX_CFG_FPU_USE_DSP)
             ) fma32 (
-                .clk     (clk),
+                .clk     (`GATED_CLK(clk, unit_clk)),
                 .reset   (reset),
                 .enable  (pe_enable),
                 .mask    (pe_mask_out[i]),
@@ -248,12 +271,12 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 wire [63:0]              res64;
                 wire [`FP_FLAGS_BITS-1:0] ff64;
                 VX_fma_unit #(
-                    .LATENCY  (`VX_CFG_FMA_LATENCY),
+                    .LATENCY  (FMA_LATENCY),
                     .MAN_BITS (52),
                     .EXP_BITS (11),
                     .USE_DSP  (`VX_CFG_FPU_USE_DSP)
                 ) fma64 (
-                    .clk     (clk),
+                    .clk     (`GATED_CLK(clk, unit_clk)),
                     .reset   (reset),
                     .enable  (pe_enable),
                     .mask    (pe_mask_out[i]),
@@ -336,6 +359,20 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_FMA64])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        // The units are clocked only while a request is in flight.
+        wire unit_clk;
+        VX_pipe_clockgate #(
+            .DEPTH (`VX_CFG_FMA_LATENCY)
+        ) unit_cg (
+            .clk_in   (clk),
+            .reset    (reset),
+            .enable   (pe_enable),
+            .valid_in (per_core_valid_in[FPU_FMA64]),
+            .clk_out  (unit_clk)
+        );
+    `endif
+
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_result
@@ -350,7 +387,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .EXP_BITS (11),
                 .USE_DSP  (`VX_CFG_FPU_USE_DSP)
             ) fma64 (
-                .clk     (clk),
+                .clk     (`GATED_CLK(clk, unit_clk)),
                 .reset   (reset),
                 .enable  (pe_enable),
                 .mask    (pe_mask_out[i]),
@@ -398,7 +435,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         VX_pe_serializer #(
             .NUM_LANES      (NUM_LANES),
             .NUM_PES        (NUM_PES_DIV),
-            .LATENCY        (`VX_CFG_FDIV_LATENCY),
+            .LATENCY        (FDIV_LATENCY),
             .DATA_IN_WIDTH  (2*`VX_CFG_XLEN),
             .DATA_OUT_WIDTH (`FP_FLAGS_BITS+`VX_CFG_XLEN),
             .SHARED_WIDTH   (1+INST_FMT_BITS+INST_FRM_BITS),
@@ -426,6 +463,20 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_DIVSQRT])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        // The units are clocked only while a request is in flight.
+        wire unit_clk;
+        VX_pipe_clockgate #(
+            .DEPTH (`VX_CFG_FDIV_LATENCY)
+        ) unit_cg (
+            .clk_in   (clk),
+            .reset    (reset),
+            .enable   (pe_enable),
+            .valid_in (per_core_valid_in[FPU_DIVSQRT]),
+            .clk_out  (unit_clk)
+        );
+    `endif
+
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
         // The merged unit already packs/NaN-boxes the result at the active format.
@@ -437,23 +488,24 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire pe_is_s = (pe_shared[INST_FRM_BITS+:INST_FMT_BITS] == INST_FMT_S);
 
         for (genvar i = 0; i < NUM_PES_DIV; ++i) begin : g_units
-            if (`VX_CFG_XLEN > `VX_CFG_FLEN) begin : g_pad
-                assign pe_data_out[i][`VX_CFG_FLEN +: (`VX_CFG_XLEN-`VX_CFG_FLEN)] = '0;
+            if (`VX_CFG_XLEN > FLEN) begin : g_pad
+                // An FP32-only datapath in a FLEN 64 core NaN-boxes its results.
+                assign pe_data_out[i][FLEN +: (`VX_CFG_XLEN-FLEN)] = {(`VX_CFG_XLEN-FLEN){FLEN < `VX_CFG_FLEN}};
             end
             VX_fdivsqrt_unit #(
-                .LATENCY (`VX_CFG_FDIV_LATENCY),
-                .FLEN    (`VX_CFG_FLEN)
+                .LATENCY (FDIV_LATENCY),
+                .FLEN    (FLEN)
             ) fdiv_sqrt_unit (
-                .clk     (clk),
+                .clk     (`GATED_CLK(clk, unit_clk)),
                 .reset   (reset),
                 .enable  (pe_enable),
                 .mask    (pe_mask_out[i]),
                 .fmt     (pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
                 .frm     (pe_shared[0+:INST_FRM_BITS]),
-                .dataa   (fp_unbox_fmt(pe_data_in[i][0+:`VX_CFG_FLEN], pe_is_s)),
-                .datab   (fp_unbox_fmt(pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN], pe_is_s)),
+                .dataa   (FLEN'(fp_unbox_fmt(pe_data_in[i][0+:`VX_CFG_FLEN], pe_is_s))),
+                .datab   (FLEN'(fp_unbox_fmt(pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN], pe_is_s))),
                 .is_sqrt (pe_shared[INST_FRM_BITS+INST_FMT_BITS]),
-                .result  (pe_data_out[i][0+:`VX_CFG_FLEN]),
+                .result  (pe_data_out[i][0+:FLEN]),
                 .fflags  (pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
             );
         end
@@ -512,6 +564,20 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_CVT])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        // The units are clocked only while a request is in flight.
+        wire unit_clk;
+        VX_pipe_clockgate #(
+            .DEPTH (CVT_LATENCY)
+        ) unit_cg (
+            .clk_in   (clk),
+            .reset    (reset),
+            .enable   (pe_enable),
+            .valid_in (per_core_valid_in[FPU_CVT]),
+            .clk_out  (unit_clk)
+        );
+    `endif
+
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_result
@@ -532,13 +598,14 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
             VX_fcvt_unit #(
                 .LATENCY (CVT_LATENCY),
-                .FLEN    (`VX_CFG_FLEN),
+                .FLEN    (FLEN),
+                .REGW    (`VX_CFG_FLEN),
             `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
                 .HALF_ENABLE (1),
             `endif
                 .OUT_REG (1)
             ) fcvt_unit (
-                .clk        (clk),
+                .clk        (`GATED_CLK(clk, unit_clk)),
                 .reset      (reset),
                 .enable     (pe_enable),
                 .mask       (pe_mask_out[i]),
@@ -614,6 +681,20 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             .ready_out     (per_core_ready_out[FPU_NCP])
         );
 
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        // The units are clocked only while a request is in flight.
+        wire unit_clk;
+        VX_pipe_clockgate #(
+            .DEPTH (`VX_CFG_FNCP_LATENCY)
+        ) unit_cg (
+            .clk_in   (clk),
+            .reset    (reset),
+            .enable   (pe_enable),
+            .valid_in (per_core_valid_in[FPU_NCP]),
+            .clk_out  (unit_clk)
+        );
+    `endif
+
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_result
@@ -624,10 +705,11 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         for (genvar i = 0; i < NUM_PES_NCP; ++i) begin : g_units
             VX_fncp_unit #(
                 .LATENCY (`VX_CFG_FNCP_LATENCY),
-                .FLEN    (`VX_CFG_FLEN),
+                .FLEN    (FLEN),
+                .REGW    (`VX_CFG_FLEN),
                 .OUT_REG (1)
             ) fncp_unit (
-                .clk     (clk),
+                .clk     (`GATED_CLK(clk, unit_clk)),
                 .reset   (reset),
                 .enable  (pe_enable),
                 .mask    (pe_mask_out[i]),

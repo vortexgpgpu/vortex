@@ -77,13 +77,15 @@ $(KERNEL_INC_DST)/VX_types.h: sw/VX_types.h | $(KERNEL_INC_DST)
 #   rtu_cfg.h           CW-BVH scene format, via raytrace.h  (was a latent break)
 #   gfx_sw_abi.h        C ABI for the on-device SW fallback (libgfx_sw / vortexpipe)
 #   vx_tex_lod.h        quad-LOD SSOT for device kernels doing vx_tex4 quad
+#   gfx_sparse.h        sparse (tiled) image addressing, via gfx_sw_abi.h and
+#                       gfx_frontend_abi.h
 # All install to kernel/include so a downstream -I$VORTEX_PATH/kernel/include
 # (added by vortex-runtime.pc + vortex-kernel.pc) resolves them. List-driven via a
 # static pattern rule so adding a public sw/common header is a one-line edit (and
 # can't silently fail to ship). A static pattern rule binds ONLY these targets, so
 # it does not collide with the generic kernel/include %.h rule below.
 SW_COMMON_PUBLIC := tensor_cfg.h vx_gfx_abi.h gfx_frontend_abi.h gfx_dcr.h \
-                    rtu_cfg.h gfx_sw_abi.h vx_tex_lod.h
+                    rtu_cfg.h gfx_sw_abi.h vx_tex_lod.h gfx_sparse.h
 SW_COMMON_PUBLIC_DST := $(addprefix $(KERNEL_INC_DST)/,$(SW_COMMON_PUBLIC))
 
 $(SW_COMMON_PUBLIC_DST): $(KERNEL_INC_DST)/%.h: $(VORTEX_HOME)/sw/common/%.h | $(KERNEL_INC_DST)

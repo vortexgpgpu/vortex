@@ -31,15 +31,13 @@
 
 // The device address space buffers are allocated from. On RV64 it reaches past
 // the stack and local-memory window, whose top stays at 8 GB (the 512 KB-aligned
-// VX_MEM_STACK_BASE_ADDR plus one window): a scene's acceleration structures
-// and the resident copies of its buffers can exceed 8 GB together (LumiBench
-// CAR, ROBOT).
+// VX_MEM_STACK_BASE_ADDR plus one window; the device reserves the window at
+// open, vortex::plan_sys_layout): a scene's acceleration structures and the
+// resident copies of its buffers can exceed 8 GB together (LumiBench CAR, ROBOT).
 #if (VX_CFG_XLEN == 64)
-#define GLOBAL_MEM_SIZE    0x800000000  // 32 GB
-#define STACK_WINDOW_END   0x200000000  // 8 GB
+#define GLOBAL_MEM_SIZE 0x800000000 // 32 GB
 #else
-#define GLOBAL_MEM_SIZE    0x100000000  // 4 GB
-#define STACK_WINDOW_END   GLOBAL_MEM_SIZE
+#define GLOBAL_MEM_SIZE 0x100000000 // 4 GB
 #endif
 
 #ifndef NDEBUG

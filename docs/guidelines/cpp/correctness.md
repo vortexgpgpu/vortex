@@ -7,7 +7,6 @@
 - No `new` or `delete` outside a smart pointer or a pool.
 
 Why: a reader must see who frees an object, and who may outlive it, without tracing the program.
-Check: review.
 
 ### C-COR-2 · MUST · Nothing is used after it is handed off or retired
 - A packet or request is not referenced after it is sent on a port, after its owner retires it, or after the container holding it may have reallocated.
@@ -31,10 +30,8 @@ Check: review; the XLEN 64 build with `-Wall -Wextra`, warning-free.
 - A user error (a bad argument to the runtime API) returns an error code; it does not assert.
 
 Why: a silently tolerated impossible state turns into a wrong answer much later.
-Check: review.
 
 ### C-COR-5 · SHOULD · `const` by default
 Parameters passed by reference, member functions that do not modify state, and locals that are not reassigned are `const`.
 
 Why: `const` shows a reader what cannot change, and lets the compiler check it.
-Check: review.

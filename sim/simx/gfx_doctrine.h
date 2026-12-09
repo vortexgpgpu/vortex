@@ -67,18 +67,22 @@ inline Handoff classify(const OpType& op) {
     return Handoff::Scoreboarded;
   }
 #endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-  if (std::holds_alternative<OmType>(op)) {
-    // vx_om4 is fire-and-forget (rd=x0) AND reads the cross-unit shared graphics
-    // window mid-sequence. Still a KnownViolation: giving it a scoreboard handle
-    // needs a rd-carrying OM completion op wired through the OM unit, SimX, and
-    // mesa emission, and OM determinism is itself a sensitive path. The raster
-    // frag record is distinct from the RTU object-ray window, so the window is
-    // not cross-unit-shared between the fragment record and an in-flight ray
-    // query; the residual debt (TEX/OM/RTU time-sharing the remaining slots by
-    // convention) is a per-unit scoreboard-retired window that would give vx_om4 a
-    // scoreboard handle (parity with vx_tex4) and a per-unit window.
-    return Handoff::KnownViolation;
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  if (std::holds_alternative<WctlType>(op)) {
+    switch (std::get<WctlType>(op)) {
+    case WctlType::FRAG_WAIT: // warp parks until its turn
+    case WctlType::FRAG_RELEASE:
+      return Handoff::SideEffectFree; // retires after the merge it closes
+    case WctlType::TMC:
+    case WctlType::WSPAWN:
+    case WctlType::SPLIT:
+    case WctlType::JOIN:
+    case WctlType::BAR:
+    case WctlType::PRED:
+    case WctlType::WSYNC:
+      break; // not FF ops
+    }
+    return Handoff::Unclassified;
   }
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE

@@ -26,7 +26,8 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
 
     // Output
     output om_dcrs_t        om_dcrs,
-    output om_rt_dcrs_t     om_rt_dcrs [`VX_OM_MAX_RT]
+    output om_rt_dcrs_t     om_rt_dcrs [`VX_OM_MAX_RT],
+    output wire             occ_enable
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -62,15 +63,20 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // Attachment the colour registers below write. Reset to 0 so a pass with a
     // single attachment never has to name one.
     reg [OM_RT_IDX_BITS-1:0] rt_sel;
+    reg occ_enable_r;
 
     // DCRs write
 
     always @(posedge clk) begin
         if (reset) begin
-            rt_sel <= '0;
+            rt_sel       <= '0;
+            occ_enable_r <= 1'b0;
         end else if (write_valid) begin
             if (write_addr == `VX_DCR_OM_RT_SELECT) begin
                 rt_sel <= write_data[0 +: OM_RT_IDX_BITS];
+            end
+            if (write_addr == `VX_DCR_OM_OCC_CTRL) begin
+                occ_enable_r <= write_data[0];
             end
         end
     end
@@ -80,6 +86,35 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // so a register the driver never programs cannot enable a depth, stencil
     // or colour access to a buffer it never bound.
     always @(posedge clk) begin
+        // The depth format resets, since a driver that only binds D24S8 never
+        // writes it.
+        if (reset) begin
+            dcrs.depth_float        <= 1'b0;
+            dcrs.depth_stencil_word <= 1'b0;
+            dcrs.depth_d16          <= 1'b0;
+            dcrs.depth_s8           <= 1'b0;
+        end else if (write_valid && write_addr == `VX_DCR_OM_DEPTH_FORMAT) begin
+            dcrs.depth_float        <= (write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_D32F))
+                                    || (write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_D32FS8));
+            dcrs.depth_stencil_word <= (write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_D32FS8));
+            dcrs.depth_d16          <= (write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_D16));
+            dcrs.depth_s8           <= (write_data[2:0] == 3'(`VX_OM_DEPTH_FORMAT_S8));
+        end
+        // The sample count resets, so a single-sample driver never writes it.
+        if (reset) begin
+            dcrs.msaa <= 1'b0;
+        end else if (write_valid && write_addr == `VX_DCR_OM_SAMPLES) begin
+            dcrs.msaa <= (write_data == VX_DCR_DATA_WIDTH'(OM_MSAA_SAMPLES));
+        end
+        // The colour format resets, since a driver that only binds A8R8G8B8
+        // never writes it.
+        if (reset) begin
+            for (integer i = 0; i < `VX_OM_MAX_RT; ++i) begin
+                rt_dcrs[i].cbuf_format <= OM_CFMT_BITS'(`VX_OM_COLOR_FORMAT_A8R8G8B8);
+            end
+        end else if (write_valid && write_addr == `VX_DCR_OM_CBUF_FORMAT) begin
+            rt_dcrs[rt_sel].cbuf_format <= write_data[OM_CFMT_BITS-1:0];
+        end
         if (reset) begin
             dcrs.depth_func        <= '0;
             dcrs.depth_writemask   <= '0;
@@ -105,6 +140,9 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
                 `VX_DCR_OM_CBUF_PITCH: begin
                     rt_dcrs[rt_sel].cbuf_pitch <= write_data[OM_PITCH_BITS-1:0];
                 end
+                `VX_DCR_OM_CBUF_SAMPLE_STRIDE: begin
+                    rt_dcrs[rt_sel].cbuf_sample_stride <= write_data[2 +: OM_SAMPLE_STRIDE_BITS];
+                end
                 `VX_DCR_OM_CBUF_WRITEMASK: begin
                     rt_dcrs[rt_sel].cbuf_writemask <= write_data[3:0];
                 end
@@ -113,6 +151,9 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
                 end
                 `VX_DCR_OM_ZBUF_PITCH: begin
                     dcrs.zbuf_pitch <= write_data[OM_PITCH_BITS-1:0];
+                end
+                `VX_DCR_OM_ZBUF_SAMPLE_STRIDE: begin
+                    dcrs.zbuf_sample_stride <= write_data[2 +: OM_SAMPLE_STRIDE_BITS];
                 end
                 `VX_DCR_OM_DEPTH_FUNC: begin
                     dcrs.depth_func   <= write_data[0 +: OM_DEPTH_FUNC_BITS];
@@ -191,7 +232,8 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
     end
 
     // DCRs read
-    assign om_dcrs = dcrs;
+    assign om_dcrs    = dcrs;
+    assign occ_enable = occ_enable_r;
 
     for (genvar i = 0; i < `VX_OM_MAX_RT; ++i) begin : g_rt_dcrs
         assign om_rt_dcrs[i] = rt_dcrs[i];

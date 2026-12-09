@@ -14,15 +14,6 @@ for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lanes
 end
 ```
 
-```verilog
-case (op_type)
-    INST_ALU,
-    INST_BR:  ex = EX_ALU;
-    INST_LSU: ex = EX_LSU;
-    default:  ex = EX_NONE;
-endcase
-```
-
 Why: consistent layout keeps diffs about logic.
 Check: `ci/check_rtl_style.py` (tabs, generate labels); review.
 
@@ -50,30 +41,13 @@ Check: `ci/check_rtl_style.py`.
 - Align the `=` of parameter defaults, the port names, and the opening `(` of every connection into columns.
 
 ```verilog
-module VX_example #(
-    parameter N        = 4,
-    parameter LANES    = 1,
-    parameter USE_DSP  = 0
-) (
-    input  wire [LANES-1:0][N-1:0] a,
-    input  wire [LANES-1:0][N-1:0] b,
-    output wire [LANES-1:0][2*N-1:0] p
-);
-
 VX_example #(
     .N       (4),
-    .LANES   (2),
     .USE_DSP (USE_DSP)
 ) u_example (
     .a (a_in),
-    .b (b_in),
     .p (p_out)
 );
-
-VX_axi_if #(
-    .ADDR_W (ADDR_W),
-    .DATA_W (DATA_W)
-) axi_bus ();
 ```
 
 Several connections packed on one line, or parameters packed on an interface declaration line, are not accepted.
@@ -88,7 +62,6 @@ Check: `ci/check_rtl_style.py` (packed connections); review (alignment).
 ```
 
 Why: the trace tools split fields on commas.
-Check: review.
 
 ### V-STY-5 · MUST · Warnings are resolved in the code, per signal
 - Vortex RTL is warning-free.
@@ -100,7 +73,7 @@ Check: review.
 - Warnings inside third-party code go in `verilator.vlt`, never in pragmas in `.sv` files.
 - **The exceptions:**
   - the macro headers `VX_platform.vh` and `VX_define.vh`, whose macros implement the per-signal waivers;
-  - a library primitive whose function *is* the warned construct, today only the ICG latch in `hw/rtl/libs/VX_clockgate.sv`, which may wrap that single statement in a pragma pair.
+  - a library primitive whose function *is* the warned construct, today only the ICG latch in `hw/syn/libs/no_mem/VX_clockgate_asic.v`, the clock-gating cell's model, which may wrap that single statement in a pragma pair.
 
 ```verilog
 // BANNED: blanket scope silencer

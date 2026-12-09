@@ -1,0 +1,116 @@
+# Copyright © 2019-2026
+#
+# Licensed under the Apache License, Version 2.0 (the "License").
+#
+# long_tier — the catalog's opt-in tier `long` (ci/testcases/vulkan_long.yaml):
+# cases that each outlive a hosted runner's 6 h job limit, so ci.yml never plans
+# them (ci/testcase.py OPT_IN_TIERS). They run here, one job per case, on the
+# self-hosted machine the FPGA gate uses; each job's limit covers the build plus
+# the case's own `timeout:`, which is what bounds the run.
+#
+# The weekly schedule is a no-op until the repository variable LONG_TIER_RUNNER
+# is set to "true", which says a runner with these labels is registered: without
+# one a scheduled job would only sit queued. workflow_dispatch always runs.
+#
+# See docs/designs/continuous_integration.md §3.5.
+
+name: Long Tier
+
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "case ids of tier long, space separated (blank = all)"
+        default: ""
+  schedule:
+    - cron: "0 4 * * 6"     # Saturdays 04:00 UTC
+
+# One sweep at a time; a run in flight is hours of work, never cancelled.
+concurrency:
+  group: long-tier
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'schedule' || vars.LONG_TIER_RUNNER == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      cases: ${{ steps.plan.outputs.cases }}
+    steps:
+      - uses: actions/checkout@v4
+      # The case list comes from the catalog, so the workflow cannot drift from
+      # it. A dispatch's ids only narrow it, and reach the script through an env
+      # var: interpolating them would let a dispatch value run commands.
+      - name: Plan
+        id: plan
+        env:
+          IN_CASES: ${{ github.event.inputs.cases }}
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json, os, sys
+          sys.path.insert(0, "ci")
+          import testcase as tc
+          # c.id is <category>:<id>:<driver>, the pytest parameter id.
+          cases = sorted({(c.id.split(":")[1], c.id, x) for c in tc.load_all() if c.tier == "long" for x in c.xlens})
+          want = set(os.environ.get("IN_CASES", "").split())
+          unknown = want - {i for i, _, _ in cases}
+          if unknown:
+              sys.exit("unknown long-tier case(s): " + " ".join(sorted(unknown)))
+          sel = [{"id": i, "node": n, "xlen": x} for i, n, x in cases if not want or i in want]
+          print("cases=" + json.dumps(sel))
+          EOF
+
+  case:
+    needs: plan
+    name: ${{ matrix.id }} (x${{ matrix.xlen }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.cases) }}
+    runs-on: [self-hosted, linux, vivado]
+    # The longest case's timeout (57,600 s) plus the toolchain and build.
+    timeout-minutes: 1080
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Vortex
+        uses: ./.github/actions/setup-vortex
+        with:
+          prepare: true
+
+      # The loader, glslc and spirv-tools the Vulkan tests build with, as the
+      # hosted vulkan cells install them; the runner's user needs sudo for it.
+      - name: Vulkan deps
+        run: sudo bash ./ci/install_dependencies.sh --vulkan
+
+      - name: Configure + build software/tests
+        run: |
+          set -euo pipefail
+          TOOLDIR=$PWD/tools
+          mkdir -p build${{ matrix.xlen }} && cd build${{ matrix.xlen }}
+          ../configure --tooldir=$TOOLDIR --xlen=${{ matrix.xlen }}
+          make software -s
+          make tests -s
+
+      # -m long opts the tier in (conftest skips an opt-in case otherwise); the
+      # node id selects the one case.
+      - name: Run
+        env:
+          CASE_ID: ${{ matrix.id }}
+          CASE_NODE: ${{ matrix.node }}
+          XLEN: ${{ matrix.xlen }}
+        run: |
+          cd build$XLEN
+          chmod -R +x .
+          VX_XLEN=$XLEN python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
+            -m long --strict-markers -v --junitxml="$GITHUB_WORKSPACE/junit-long-${CASE_ID}-$XLEN.xml"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-long-${{ matrix.id }}-${{ matrix.xlen }}
+          path: junit-long-*.xml

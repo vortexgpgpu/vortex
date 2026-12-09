@@ -43,9 +43,9 @@
 module VX_amo_unit import VX_gpu_pkg::*; #(
     parameter NUM_RES_ENTRIES = 4,   // reservation stations per bank (NUM_RS)
     // Holder-refusal budget, in refused-LR events, before a held station may
-    // be displaced. Sized for the holder's LR->SC round trip: the LLC sees an
-    // L1-miss round trip (default 6 bits = 63 refusals); a local-memory bank's
-    // round trip is single-digit cycles and needs far less.
+    // be displaced. It must outlast the holder's LR->SC window under full
+    // contention, which is counted in harts, not cycles: each instance sizes
+    // it at two or more refusals per hart that can reach the bank.
     parameter HOLD_CREDIT_BITS = 6,
     parameter LINE_ADDR_BITS  = 32,
     parameter DATA_WIDTH      = 64,  // ALU operand width (cache word, capped at 64)

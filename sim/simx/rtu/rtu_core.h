@@ -14,18 +14,18 @@
 // RtuCore.
 //
 // Cluster-scope SimObject that consumes RtuReq packets from per-core RtuUnits
-// and produces RtuRsp packets on completion. The walker (flat triangle list
-// when VX_CFG_RTU_BVH_WIDTH == 0, BVH4 traversal otherwise) issues dcache
+// and produces RtuRsp packets on completion. The walker (a flat TLAS over
+// triangle-list BLASes when VX_CFG_RTU_BVH_WIDTH == 0, BVH4 traversal
+// otherwise) issues dcache
 // loads for the scene, runs ray intersection, picks the closest accepted
 // hit, and emits an RtuRsp with VX_RT_STS_DONE_HIT (with hit_t /
 // barycentrics / primitive_id) or VX_RT_STS_DONE_MISS.
 
 #pragma once
 
-#include <memory>
+#include "rtu_types.h" // vortex::rtu::PerfStats
 #include "types.h"
-#include "rtu_types.h"  // vortex::rtu::PerfStats
-#include "rtu_unit.h"
+#include <memory>
 
 namespace vortex {
 
@@ -51,6 +51,8 @@ public:
   virtual ~RtuCore();
 
   const PerfStats& perf_stats() const;
+
+  int dcr_write(uint32_t addr, uint32_t value);
 
 protected:
   void on_reset();

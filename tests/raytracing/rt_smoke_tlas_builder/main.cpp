@@ -110,14 +110,28 @@ int main(int /*argc*/, char* /*argv*/[]) {
             << " kind=" << rd_u32(4)
             << " leaf_count=" << rd_u32(12) << std::endl;
   if (rd_u32(4) != RTU_SCENE_KIND_BVH4)        { std::cout << "bad scene_kind\n"; ++errors; }
-  if (rd_u32(8) != scene.size())               { std::cout << "bad scene_bytes\n"; ++errors; }
+  const uint32_t tlas_bytes = RTU_BVH_SCENE_HDR_BYTES + RTU_BVH_LEAF_HDR_BYTES
+                            + 2 * RTU_BVH_INSTANCE_STRIDE;
+  if (rd_u32(8) != tlas_bytes)                 { std::cout << "bad scene_bytes\n"; ++errors; }
   if ((root_word & 0xffu) != RTU_BVH_KIND_LEAF_INST) { std::cout << "root not LEAF_INST\n"; ++errors; }
   if (((root_word >> RTU_BVH_COUNT_SHIFT) & 0xffu) != 2) { std::cout << "bad instance count\n"; ++errors; }
+  // Both records name the one BLAS: an aligned scene of its own, root at
+  // RTU_BVH_BLAS_ROOT_OFF.
+  const uint32_t rec0 = root + RTU_BVH_LEAF_HDR_BYTES;
+  const uint32_t blas_off = rd_u32(rec0 + RTU_BVH_INSTANCE_BLAS_OFF);
+  if (blas_off != rd_u32(rec0 + RTU_BVH_INSTANCE_STRIDE + RTU_BVH_INSTANCE_BLAS_OFF)
+      || blas_off % RTU_BVH_BLAS_ALIGN != 0 || blas_off < tlas_bytes
+      || blas_off >= scene.size()
+      || rd_u32(blas_off) != RTU_BVH_BLAS_ROOT_OFF
+      || rd_u32(blas_off + 4) != RTU_SCENE_KIND_BVH4) {
+    std::cout << "bad BLAS reference\n"; ++errors;
+  }
   if (errors) { std::cout << "STRUCTURAL CHECK FAILED\n"; cleanup(); return 1; }
   std::cout << "structural check OK" << std::endl;
 
   RT_CHECK(vx_buffer_create(device, (uint32_t)scene.size(), VX_MEM_READ, &scene_buffer));
   RT_CHECK(vx_buffer_address(scene_buffer, &kernel_arg.scene_addr));
+  vortex::raytrace::relocate_tlas_scene(scene, kernel_arg.scene_addr);
 
   uint32_t res_size = sizeof(rtu_result_t);
   RT_CHECK(vx_buffer_create(device, res_size, VX_MEM_WRITE, &res_buffer));

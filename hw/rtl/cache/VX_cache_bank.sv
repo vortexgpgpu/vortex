@@ -40,6 +40,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter MEM_OUT_BUF       = 0,
     parameter IS_LLC            = 0,        // last-level cache: AMOs commit locally here
     parameter AMO_ENABLE        = 0,        // synthesize atomic-op logic
+    parameter WRSP_ENABLE       = 0,        // some port's writes may ask for a response (mem_bus_attr_t::is_wrsp)
     parameter LATENCY           = 2,        // pipeline depth; >2 defers the data array to break the tag->data path
     // Words per core response. Above 1, response word k is the line's word
     // whose select rides in the request tag at RSP_WSEL_OFFS + k * RSP_WSEL_STRIDE.
@@ -102,6 +103,11 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     input wire                          flush_begin,
     input wire                          flush_skip,
     input wire [`UP(UUID_WIDTH)-1:0]    flush_uuid,
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // Work in progress that shows on no input: the cache's clock gate stays
+    // open while any bank is busy.
+    output wire                         busy,
+`endif
     output wire                         flush_end
 );
     localparam PIPELINE_STAGES = LATENCY;
@@ -206,7 +212,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire mshr_pending_ovl_raw;
 
     // MSHR replay (dequeue) sideband
-    wire                           replay_valid, replay_ready, replay_rw;
+    wire                           replay_valid, replay_ready, replay_rw, replay_ready_ns;
     wire [`CS_LINE_ADDR_WIDTH-1:0] replay_addr;
     wire [WORD_SEL_WIDTH-1:0]      replay_wsel;
     wire [WORD_SIZE-1:0]           replay_byteen;
@@ -314,6 +320,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     end
     // Queued AMO results are still writes to land in the array.
     wire no_pending_req = ~pipe_inflight && mreq_queue_empty && lazyq_empty && ~amo_commit_busy;
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    wire flush_busy;
+`endif
 
     VX_cache_flush #(
         .CACHE_SIZE (CACHE_SIZE),
@@ -341,6 +350,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         // accepted at the input is still in the pipeline, so pipe_inflight holds
         // bank_empty low until allocation completes at st0.
         .mshr_empty  (mshr_valid_empty),
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        .busy        (flush_busy),
+    `endif
         .bank_empty  (no_pending_req)
     );
 
@@ -453,6 +465,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire flush_grant_ns  = fill_grant_ns && ~fill_mux_ns;
     wire creq_grant_ns   = flush_grant_ns && ~flush_valid;
 
+    // the replay's dequeue as the MSHR's stage-0 lookups see it: the stall left
+    // out, since a stall also holds stage 0 and its lookups count for nothing
+    assign replay_ready_ns = replay_grant && ~fwd_head_ns && ~replay_link_hold_ns && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full);
     assign replay_ready   = replay_grant && ~fwd_head_g && ~replay_link_hold_g && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
     assign mem_rsp_ready  = fill_grant_ns && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full && ~refetch_inflight
                          && ~replay_block && ~pipe_stall;
@@ -797,12 +812,28 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // for the data array (victim way for fill/flush, hit way otherwise).
     // A tags-hit demoted to a chained miss must not touch the array: its store
     // would land ahead of the older chained requests it is ordered behind, and
-    // it writes on its in-order replay instead.
+    // it writes on its in-order replay instead. The demotion gates the array's
+    // write enable, not the tag matches: the matches also form the array
+    // address, and a demoted load's read is discarded at either way, so the
+    // MSHR pending cone stays off the tag-compare -> data-address path.
     always @(*) begin
         dat_in = st0;
         dat_in.req.way_idx = evict_way_st0;
-        dat_in.tag_matches = tag_matches_st0 & {NUM_WAYS{~creq_hit_order_hazard_st0}};
+        dat_in.tag_matches = tag_matches_st0;
     end
+
+    wire hit_hazard_std;
+    VX_pipe_register #(
+        .DATAW  (1),
+        .RESETW (0),
+        .DEPTH  (PIPE_EX)
+    ) reg_dat_hazard (
+        .clk      (clk),
+        .reset    (reset),
+        .enable   (~pipe_stall),
+        .data_in  (creq_hit_order_hazard_st0),
+        .data_out (hit_hazard_std)
+    );
 
     // commit path: the request (with the resolved hit/victim way and MSHR id)
     // plus the lookup delta. The word payload is dropped here.
@@ -1040,7 +1071,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .merge_write  (do_merge_stc && ~pipe_stall),
         .flush        (do_flush_std && ~pipe_stall),
         .read         (do_read_std && ~pipe_stall),
-        .write        (do_write_std && ~pipe_stall),
+        .write        (do_write_std && ~hit_hazard_std && ~pipe_stall),
         .evict_way    (stD.req.way_idx),
         .tag_matches  (stD.tag_matches),
         .line_idx     (stD.req.addr[`CS_LINE_SEL_BITS-1:0]),
@@ -1122,6 +1153,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `UNUSED_PIN (size)
     );
 
+    // The core response queue's ready (driven at the queue below): the MSHR's
+    // forwarding lookup reads it.
+    wire crsp_queue_ready;
+
     VX_cache_mshr #(
         .INSTANCE_ID (`SFORMATF(("%s-mshr", INSTANCE_ID))),
         .BANK_ID     (BANK_ID),
@@ -1164,7 +1199,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .dequeue_data        ({replay_wsel, replay_byteen, replay_data, replay_tag, replay_idx, replay_amo}),
         .dequeue_id          (replay_id),
         .dequeue_ready       (replay_ready || fwd_fire),
-        .dequeue_fwd         (fwd_fire),
+        .dequeue_lookup      (replay_ready_ns || (fwd_head_ns && crsp_queue_ready)),
+        .dequeue_fwd_lookup  (fwd_head_ns && crsp_queue_ready),
         .dequeue_park        (park_sel),
         .dequeue_park_retry  (chain_retry),
         .dequeue_block       (replay_block),
@@ -1188,6 +1224,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .allocate_previd     (mshr_previd),
         `UNUSED_PIN (allocate_ready),
         .finalize_valid      (mshr_finalize_st1 && ~pipe_stall),
+        .finalize_lookup     (mshr_finalize_st1),
         .finalize_is_release (mshr_release_st1),
         // Only link an entry into the pending chain if it is KEPT (a miss). A
         // released (hit) entry must never become a chain member: otherwise the
@@ -1346,8 +1383,34 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // not respond locally (its result returns via the passthru replay). Suppress
     // while a same-line AMO is chain-stalled so a held read enqueues once.
     // ========================================================================
-    wire crsp_queue_valid = do_read_stc && eff_hit_stc && ~is_amo_fwd_st1 && ~amo_chain_stall;
-    wire crsp_queue_ready;
+    // A write that asks for a response (mem_bus_attr_t::is_wrsp) gets one as it
+    // commits its first pass: from then on every access to its line at this bank
+    // is ordered after it (a hit has written the line; a miss holds its place in
+    // the line's MSHR chain and its memory write is queued ahead of any later
+    // fill). The response carries no data.
+    // Only a cache with a response-asking port builds it: elsewhere the bit is
+    // tied off at the wrapper, and a tie that crosses the pipeline registers
+    // would leave the logic in.
+    wire wrsp_req_stc;
+    if (MEM_ATTR_WRSP) begin : g_wrsp_req
+        assign wrsp_req_stc = (WRSP_ENABLE != 0) && do_write_stc && ~stC.req.is_replay
+                           && stC.req.attr[MEM_ATTR_WRSP_OFFS];
+    end else begin : g_no_wrsp_req
+        `UNUSED_PARAM (WRSP_ENABLE)
+        assign wrsp_req_stc = 1'b0;
+    end
+    wire rd_rsp_stc   = do_read_stc && eff_hit_stc && ~is_amo_fwd_st1;
+    // the request stC answers, before the stalls that hold it
+    wire crsp_req_stc;
+    wire crsp_queue_valid;
+    if (WRSP_ENABLE != 0) begin : g_wrsp
+        assign crsp_req_stc     = rd_rsp_stc || wrsp_req_stc;
+        assign crsp_queue_valid = (rd_rsp_stc || (wrsp_req_stc && ~wb_hold)) && ~amo_chain_stall;
+    end else begin : g_no_wrsp
+        `UNUSED_VAR (wrsp_req_stc)
+        assign crsp_queue_valid = rd_rsp_stc && ~amo_chain_stall;
+        assign crsp_req_stc     = crsp_queue_valid;
+    end
     // Plain-read responses byte-merge the AMO engine's in-flight writeback
     // bytes over the array word (stale until the writeback lands).
     if (AMO_ENABLE && IS_LLC) begin : g_read_word_fwd
@@ -1393,7 +1456,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // orphaned mid-link.
     assign fwd_head_ns = fwd_active_r && replay_valid
                       && ~replay_rw && ~replay_amo.amo_valid
-                      && ~crsp_queue_valid;
+                      && ~crsp_req_stc;
     assign fwd_head    = fwd_head_ns && ~pipe_stall;
     assign fwd_pending = fwd_active_r && replay_valid;
     assign fwd_fire    = fwd_head && crsp_queue_ready;
@@ -1449,8 +1512,10 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // The ports a response goes to, decoded as it enters the queue so that
     // the response arbiters start from registers: its own port and, under
     // read merging, the merged ports of its group the tag's low bits mark.
-    wire [TAG_WIDTH-1:0]     crsp_in_tag = crsp_queue_valid ? stC.req.tag : replay_tag;
-    wire [REQ_SEL_WIDTH-1:0] crsp_in_idx = crsp_queue_valid ? stC.req.req_idx : replay_idx;
+    // The selects take the request before its stalls: a stall also stalls the
+    // pipe, which holds fwd_head, so the queue then takes nothing.
+    wire [TAG_WIDTH-1:0]     crsp_in_tag = crsp_req_stc ? stC.req.tag : replay_tag;
+    wire [REQ_SEL_WIDTH-1:0] crsp_in_idx = crsp_req_stc ? stC.req.req_idx : replay_idx;
     wire [NUM_REQS-1:0]      crsp_in_targets;
     if (MERGE_GROUP > 1) begin : g_merge_targets
         localparam GROUP_BITS = `CLOG2(MERGE_GROUP);
@@ -1470,12 +1535,14 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .reset     (reset),
         .valid_in  (crsp_queue_valid || fwd_head),
         .ready_in  (crsp_queue_ready),
-        .data_in   ({crsp_in_targets, crsp_in_tag, (crsp_queue_valid ? crsp_words : fwd_words), crsp_in_idx}),
+        .data_in   ({crsp_in_targets, crsp_in_tag, (crsp_req_stc ? crsp_words : fwd_words), crsp_in_idx}),
         .data_out  ({core_rsp_targets, core_rsp_tag, core_rsp_data, core_rsp_idx}),
         .valid_out (core_rsp_valid),
         .ready_out (core_rsp_ready)
     );
-    assign crsp_queue_stall = crsp_queue_valid && ~crsp_queue_ready;
+    // amo_chain_stall and wb_hold stall the pipe themselves (pipe_stall), so the
+    // response stall leaves them out.
+    assign crsp_queue_stall = crsp_req_stc && ~crsp_queue_ready;
 
     // ========================================================================
     // Memory request (stC) — sector-granular
@@ -1495,6 +1562,16 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire mreq_queue_rw;
 
     wire is_fill_or_flush_stc = stC.req.is_fill || (stC.req.is_flush && WRITEBACK);
+    // a write this bank acknowledged goes on without asking again
+    logic [`UP(MEM_ATTR_WIDTH)-1:0] mreq_queue_attr;
+    if (MEM_ATTR_WRSP) begin : g_mreq_attr_wrsp
+        always_comb begin
+            mreq_queue_attr = stC.req.attr;
+            mreq_queue_attr[MEM_ATTR_WRSP_OFFS] = 1'b0;
+        end
+    end else begin : g_mreq_attr
+        assign mreq_queue_attr = stC.req.attr;
+    end
     // a no-allocate write miss with no fill pending on its line is sent to
     // memory as is: nothing is allocated or fetched.
     wire write_around_stc = (WRITE_AROUND != 0) && do_write_stc && stC.req.attr[MEM_ATTR_NOALLOC_OFFS]
@@ -1944,7 +2021,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .reset    (reset),
         .push     (mreq_queue_push),
         .pop      (mreq_queue_pop),
-        .data_in  ({mreq_queue_rw, mreq_queue_addr, mreq_queue_byteen, mreq_queue_data, mreq_queue_tag, stC.req.attr}),
+        .data_in  ({mreq_queue_rw, mreq_queue_addr, mreq_queue_byteen, mreq_queue_data, mreq_queue_tag, mreq_queue_attr}),
         .data_out ({mem_req_rw, mem_req_addr, mem_req_byteen, mem_req_data, mem_req_tag, mem_req_attr}),
         .empty    (mreq_queue_empty),
         .alm_full (mreq_queue_alm_full),
@@ -1962,10 +2039,15 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         // Room for twice the pipe, so a few queued entries leave the
         // reservation (and the refetch loopback, which needs it) open.
         localparam LAZYQ_SIZE = 1 << `CLOG2(2 * PIPELINE_STAGES);
+        // The head is registered (OUT_REG; same cycles as the asynchronous
+        // read): it indexes the MSHR's address table, whose line address
+        // selects the tag and dirty sets, so the queue's LUTRAM read must not
+        // sit in front of them.
         VX_fifo_queue #(
             .DATAW    (MSHR_ADDR_WIDTH),
             .DEPTH    (LAZYQ_SIZE),
-            .ALM_FULL (LAZYQ_SIZE - PIPELINE_STAGES)
+            .ALM_FULL (LAZYQ_SIZE - PIPELINE_STAGES),
+            .OUT_REG  (1)
         ) lazy_queue (
             .clk      (clk),
             .reset    (reset),
@@ -2153,6 +2235,12 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             end
         end
     end
+`endif
+
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    assign busy = ~no_pending_req || flush_busy || replay_valid || fwd_pending
+               || amo_wb_pending || refetch_inflight || wb_hold || amo_chain_stall
+               || core_rsp_valid || mem_req_valid;
 `endif
 
 endmodule

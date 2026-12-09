@@ -1,230 +1,287 @@
-# SimX — Cycle-Approximate Simulator — Design
+# SimX Cycle-Approximate Simulator
 
-**Scope:** the architecture of SimX, the Vortex cycle-approximate C++
-simulator ([`sim/simx/`](../../sim/simx/)), and its SST integration
-([`sim/simx/sst/`](../../sim/simx/sst/)).
+**Scope:** SimX, the C++ cycle-approximate model of the Vortex GPU
+([`sim/simx/`](../../sim/simx/)), and its SST and gem5 wrappers
+([`sim/simx/sst/`](../../sim/simx/sst/), [`sim/simx/gem5/`](../../sim/simx/gem5/)).
+Models are written on the SimObject framework: the usage guide is
+[simobject.md](../simobject.md) and its design is
+[simobject_framework_architecture.md](simobject_framework_architecture.md);
+running SimX is in
+[simulation.md](../simulation.md). Memory units have their own docs:
+[cache_subsystem.md](cache_subsystem.md),
+[atomic_memory_operations.md](atomic_memory_operations.md),
+[virtual_memory_subsystem.md](virtual_memory_subsystem.md). Hub:
+[docs/index.md](../index.md#design-documents).
 
-This document is architectural. The unit/port framework mechanics are in
-[`docs/simobject.md`](../simobject.md) and usage is in
-[`docs/simulation.md`](../simulation.md); this doc covers the v3 model —
-how functional and timing meet, the module decomposition, and the SST
-boundary — without repeating those.
+![SimX core pipeline and memory leg](../assets/img/simx_architecture.svg)
 
----
+## 1. What does it do
 
-## 1. The v3 model: functional + timing in one place
+SimX runs Vortex kernels and reports cycles and performance counters. It
+models each RTL block as one C++ unit that holds both the block's ISA
+semantics and its timing: there is no separate functional emulator. ALU and
+FPU execute in their own unit, the SFU routes to its sub-units, warp, CTA and
+barrier state live in `Scheduler`, register files live in `OpcUnit`, and
+caches and DRAM carry the real line data. CI uses SimX as the timing
+reference for the RTL (§6).
 
-The defining property of SimX v3: there is **no central `Emulator`**. ISA
-semantics live in the same module that models the timing of the
-corresponding hardware block. ALU and FPU own private `execute()`
-methods; the SFU routes to its sub-units; CSR/WCTL semantics live in their
-sub-unit classes; warp/CTA/barrier state lives in `Scheduler`; register
-files live in `OpcUnit`; decode lives in `Decoder`. Data flows through the
-memory hierarchy as real payload — caches and DRAM carry line data, and
-there is no `core->mem_read/mem_write` back door (those names survive only
-as perf-counter labels).
+## 2. How do you use it
 
-This makes SimX a faithful, module-by-module twin of the RTL, which is why
-it serves as the RTL oracle for cycle-parity debugging.
+| Entry point | Built by | Use |
+|---|---|---|
+| runtime backend `libvortex-simx.so` | `sw/runtime/simx` | `VORTEX_DRIVER=simx` (the default) under any host program; the host commands run through the functional command-processor model [`sim/common/cmd_processor`](../../sim/common/cmd_processor.h) |
+| standalone `simx` | `sim/simx` | `simx [-s] [-d [-p port]] <program>`: loads a `.vxbin`/ELF, programs the KMU by DCR writes, ticks until no core runs; `-s` prints stats, `-d` attaches a JTAG debug module (`dtm/`) over remote bitbang (port 9823) |
+| launch replay | `sim/simx` | `simx -C <dir> -L <index>` replays one saved launch (§6, Diagnostics) |
+| SST element | `make USE_SST=1` | SST clocks `Processor::cycle()` per tick |
+| gem5 device | `make USE_GEM5=1` | `libvortex-gem5.so` behind the gem5 `VortexGPGPU` SimObject |
 
----
+`USE_SST` and `USE_GEM5` are mutually exclusive. Build-time options and
+environment variables are in §6.
 
-## 2. Framework
+## 3. How does it work
 
-[`sim/common/simobject.h`](../../sim/common/simobject.h) provides:
+The figure at the top shows a launch entering the model and one instruction passing through a core's pipeline and its memory leg; the steps below walk it.
 
-- **`SimObject<U>`** — a hardware block. It reacts either through handler
-  ports (`bool handler(T&)` per input) or through `on_tick()`, every cycle
-  unless the unit defines `busy()`; then the kernel runs it only on cycles
-  where it has work: a visible packet, a freed output slot, `busy()`, or
-  `tick_wake()`.
-- **`SimPortIn<T>` / `SimPortOut<T>`** — typed, back-pressured ports, owned by
-  the unit that reads or writes them. `out.bind(&in, latency)` sets the
-  link latency; `full()`/`send()` follow RTL valid/ready, and a port's
-  capacity counts packets in flight. **The port is the pipeline**: latency
-  is on the link and occupancy is the reader's capacity, and a unit's
-  internal stage is its own port (`in.push(pkt, latency)`), so pipelined
-  units need no stage deque.
-- **`SimPlatform`** — the singleton cycle engine: each cycle it visits the
-  awake units and handler ports of every execution domain in creation
-  order. With `SIMX_MT > 1` (a build define set via `CONFIGS`) it runs the
-  execution domains (one per socket, uncore = domain 0) on parallel workers
-  in cycle lockstep, with results bit-identical to serial execution. The
-  functional kernel can instead synchronize every `SIMX_QUANTUM` cycles
-  (see [simobject.md](../simobject.md)).
-- **`SimEventLink<Msg>`** — a one-way, typed control-plane link (barrier
-  arrive/resume, draw kicks, doorbells): both ends are declared members,
-  the receiver binds a member-function handler, elaboration wires
-  sender→receiver with `bind()`. `send(msg, delay >= 1)` is non-refusable
-  and invokes the handler in the receiving unit's domain, in canonical
-  order.
-- **`RegSlice<T>`** ([`sim/common/simobject_lib.h`](../../sim/common/simobject_lib.h),
-  with the buffers, arbiters and crossbars) — a credit-gated registered
-  stage owned by the sending domain; every port that crosses an
-  execution-domain boundary must pass through one. `SimPlatform` validates
-  this at the first reset and caps execution at one thread (with a report)
-  if an edge is unregistered.
+`Processor` ([`processor.cpp`](../../sim/simx/processor.cpp)) owns the KMU,
+the clusters, the global barrier unit, the L3, the CP LLC port and `Memory`.
+`SimPlatform` ticks every awake unit once per cycle, one execution domain per
+socket plus one for the uncore (§4.1, §4.2). Within a core, `Core::Impl::tick`
+([`core.cpp`](../../sim/simx/core.cpp)) runs the stages in reverse order
+(commit, issue, decode, fetch, schedule), so each stage sees the state the
+next stage left in the previous cycle, as registers would.
 
-### Communication contract
+### 3.1 ① Schedule
 
-A unit mutates only its own state and talks to other units exclusively
-through its own ports and event links — never by calling a method on, or
-reading occupancy of, anything across a domain boundary. Quiescence is
-`SimPlatform::idle()`; host code (driver calls between ticks, when all
-workers are parked) may read any unit's state and mutate only through
-unit APIs (`reset`, `start`, `dcr_write`). Model code carries no threading vocabulary — no
-atomics, threads, locks, or deferred-call plumbing — enforced by
-`ci/check_simx_mt_boundary.sh`.
+`Scheduler` ([`scheduler.cpp`](../../sim/simx/scheduler.cpp)) holds per-warp
+PC, thread mask, IPDOM stack, trap CSRs and barrier state, and owns the
+`CtaDispatcher` that maps KMU CTAs to warps. Each fetch slice picks one ready
+warp among its own (warp `w` belongs to slice `w mod FETCH_WIDTH`) whose
+instruction buffer is not full.
 
----
+### 3.2 ② Fetch
 
-## 3. Component inventory
+The slice sends the PC to the icache. With the C extension, the per-slice
+`Decompressor` keeps the per-warp half-word buffer and refetch queue for
+instructions that straddle a fetch.
 
-**Orchestration**
-- [`main.cpp`](../../sim/simx/main.cpp) — the standalone `simx` CLI driver.
-- [`processor.{h,cpp}`](../../sim/simx/processor.cpp) — `Processor`: owns
-  clusters + the single `Memory` (DRAM), aggregates perf, exposes
-  `cycle()` (single-cycle step) and `any_running()`.
-- `cluster.{cpp,h}` → `socket.{cpp,h}` → `core.{cpp,h}` — the GPU
-  hierarchy; `Core` wires the per-core pipeline.
+### 3.3 ③ Decode
 
-**Per-core pipeline** (each a `SimObject`)
-- `scheduler.{cpp,h}` — per-warp lifecycle: PC/tmask/fcsr/IPDOM stack,
-  barriers, trap state; owns the `CtaDispatcher` and a `BarrierUnit`.
-- `cta_dispatcher.{cpp,h}` — CTA → warp (block/grid) mapping.
-- `barrier_unit.{cpp,h}` — barrier arrival/release tracking.
-- `sequencer.{cpp,h}` — per-warp micro-op expander (multi-uop TCU
-  WMMA/WGMMA; simple instructions pass through).
-- `decode.{cpp,h}` — `Decoder`: RISC-V decode into `Instr`.
-- `decompressor.{cpp,h}` — RVC fetch decompressor.
-- `scoreboard.{cpp,h}` — register hazard tracking / in-order completion.
-- `operands.{cpp,h}` + `opc_unit.{cpp,h}` — `Operands` routes to per-lane
-  `OpcUnit`s, which own the per-warp register files and do writeback
-  (mirrors RTL `VX_opc_unit.sv`).
-- `dispatcher.{cpp,h}` — aggregates `ISSUE_WIDTH` issue ports onto per-FU
-  execution lanes.
-- `func_unit.h` — `FuncUnit<U, NUM_BLOCKS>` base; each FU owns `inputs`/`outputs`
-  port arrays.
+`Decoder` ([`decode.cpp`](../../sim/simx/decode.cpp)) turns the word into an
+`Instr` (RVC expands here) and places it in the warp's instruction buffer.
 
-**Functional units**
-- `alu_unit`, `fpu_unit` — own private `execute()` (ISA semantics).
-- `lsu_unit` — loads/stores/AMO; `LsuUopGen` for packed loads, wide stores and
-  matrix fragment loads/stores (`vx_ldm`/`vx_stm`, whose geometry and register order
-  `frag::ldm_uop` in `fragment_layout.h` derives from the fragment register
-  permutations the TCU's WMMA expansion also reads with); serves a wide load
-  as one instruction of XLEN-bit slots in passes and result phases; pulls load
-  data from `MemRsp::data`.
-- `sfu_unit` — special-function dispatcher routing to sub-units: WCTL,
-  CSR, TEX, RASTER, DXA, OM.
-- `csr_unit`, `wctl_unit` — SFU sub-units (CSR/FCSR/MPM; warp control →
-  `Scheduler`).
-- optional `tcu_unit.*` plus graphics `tex/`, `raster/`, `om/`, `dxa/`.
+### 3.4 ④ Issue
 
-**Memory** ([`sim/simx/mem/`](../../sim/simx/mem/) + `amo/`)
-- `mem_coalescer` — per-LSU-block coalescer.
-- `cache.{cpp,h}` — `Cache`: tags + MSHRs + replacement **and line data**;
-  embeds the AMO unit.
-- `cache_cluster` — shared L2/L3 wrapper.
-- `memory.{cpp,h}` — `Memory`: bottom-of-hierarchy DRAM, one channel per
-  platform memory bank timed by `sim/common/dram_sim` (ramulator2, shared with
-  rtlsim/opaesim/xrtsim; see [Configuring the DRAM Model](../simulation.md#configuring-the-dram-model));
-  `attach_ram(RAM*)` owns the image; carries data in `MemRsp`; exposes
-  `set_pre_send_hook` for SST mirroring.
-- `amo/amo_unit.{cpp,h}` — AMO RMW in the cache hierarchy (see
-  [`atomic_memory_operations.md`](atomic_memory_operations.md)).
-- `local_mem*`, `lsu_mem_adapter`, `mmu*` (see [`virtual_memory_subsystem.md`](virtual_memory_subsystem.md)).
+The per-warp `Sequencer` ([`sequencer.cpp`](../../sim/simx/sequencer.cpp))
+expands macro-ops into uops: LSU packed, wide and matrix-fragment accesses
+(`LsuUopGen`; the fragment geometry is `frag::ldm_uop` in
+[`fragment_layout.h`](../../sim/simx/fragment_layout.h), shared with the TCU),
+TCU WMMA/WGMMA (`TcuUopGen`), and the multi-beat RTU and OM SFU operations.
+Other instructions pass through. `Scoreboard` blocks an
+instruction until its source and destination registers have no write in
+flight.
 
-`MemReq`/`MemRsp` ([`sim/simx/types.h`](../../sim/simx/types.h), ~L1185)
-carry `shared_ptr<mem_block_t> data` + `byteen`; a LOAD response must
-carry a line payload.
+### 3.5 ⑤ Operands
 
----
+`Operands` routes each issue slot to its `OpcUnit`, which owns the per-warp
+register files and reads the operands (the model of `VX_opc_unit.sv`).
 
-## 4. Pipeline flow
+### 3.6 ⑥ Dispatch
 
-Fetch (via `Scheduler` PC + I-cache) → Decompress (RVC) → Decode →
-Sequence (uop expand) → I-buffer → Scoreboard issue gate → Operands /
-`OpcUnit` register read → Dispatcher → FuncUnit lanes (ALU / FPU / LSU /
-SFU{WCTL,CSR,TEX,RASTER,DXA,OM} / TCU) → commit arbiters → `OpcUnit`
-writeback. Memory: LSU → coalescer → L1 `Cache` → L2/L3 `cache_cluster` →
-`Memory`. Standalone, `main.cpp` loads an image into `RAM`, programs the
-KMU via DCR writes, and ticks `SimPlatform` until `!any_running()`.
+`Dispatcher` maps the `ISSUE_WIDTH` issue slots onto each functional unit's
+blocks and lanes, with per-unit credits.
 
-### 4.1 Diagnostics: PC profile and launch checkpoints
+### 3.7 ⑦ Execute
 
-Two opt-in diagnostics observe a run without changing simulated behaviour:
+Each functional unit ([`func_unit.h`](../../sim/simx/func_unit.h)) computes
+the result and posts it on its output port after its latency: ALU, FPU, LSU,
+TCU (`tcu/`), and the SFU with its sub-units WCTL, CSR, TFU, DXA (`dxa/`), TEX
+(`tex/`), RASTER (`raster/`), OM (`om/`) and RTU (`rtu/`), each present when
+its extension is built.
 
-- **Per-launch PC profile** ([`pc_prof.h`](../../sim/simx/pc_prof.h),
-  `SIMX_PCPROF=<dir>`). Each core counts per PC the committed instructions, the
-  threads they ran for and the cycles its warp spent since its previous commit
-  (warp residence; a warp's first commit in a launch counts one cycle). Each
-  core owns its table and alone writes it, from its own execution domain; at
-  the end of each launch the processor merges the tables in host context, with
-  no lock, and appends them with each PC's instruction word, as the core
-  fetched it, to `<dir>/pcprof.<pid>.txt`. It only reads commit events.
-- **Launch checkpoints** ([`launch_ckpt.h`](../../sim/simx/launch_ckpt.h)). With
-  `SIMX_CKPT=<dir>` (and `SIMX_CKPT_FROM` / `SIMX_CKPT_TO`) the simx runtime
-  saves, at the start of each launch in range, the DCR writes the device took
-  since reset (`<dir>/dcr.log`) and every allocated device page (content
-  deduplicated across launches in `<dir>/pages.dat`, indexed by
-  `<dir>/L<index>.idx`), after a system-scope cache flush so memory holds what
-  the command processor's DMA left in the last-level cache. `simx -C <dir>
-  -L <index>` replays that launch on any SimX build: it allocates exactly
-  those pages, replays the DCR writes in order and runs. A checkpoint carries
-  no cache contents, so the replayed launch starts with empty caches. Launch
-  indices are the PC profile's.
+**⑦a LSU and the memory leg.** The LSU ([`lsu_unit.cpp`](../../sim/simx/lsu_unit.cpp))
+issues one request per uop. Requests pass the per-block `MemCoalescer`, the local-memory switch, the L1
+`Cache` (tags, MSHRs, replacement, line data, the AMO unit of `amo/`), the
+shared `CacheCluster` L2 and L3, and reach `Memory`
+([`mem/memory.cpp`](../../sim/simx/mem/memory.cpp)): one DRAM channel per
+platform memory bank, timed by [`sim/common/dram_sim`](../../sim/common/dram_sim.h)
+(Ramulator, or the bank model with `VORTEX_DRAM_MODEL=bank`), with data in the
+attached `RAM`. `MemReq`/`MemRsp` ([`types.h`](../../sim/simx/types.h)) carry
+a shared line buffer and byte enables; a load response must carry its line.
 
----
+### 3.8 ⑧ Commit
 
-## 5. SST integration
+Results enter per-issue-slot commit queues; an arbiter picks one per slot,
+`OpcUnit` writes the register file and the scoreboard releases the
+registers. Resolved branches and warp-control operations reach the
+scheduler through event links one cycle later.
 
-SST mode is a compile-time opt-in where SST is the clock driver.
-[`sst/vortex_gpgpu.{cpp,h}`](../../sim/simx/sst/vortex_gpgpu.cpp) is a
-`SST::Component` that owns a `VortexSimulator`
-([`sst/vortex_simulator.{cpp,h}`](../../sim/simx/sst/vortex_simulator.cpp),
-a v3 `Processor` + `RAM`) and calls `sim_->cycle()` per SST clock tick.
+## 4. How is it made fast and efficient
 
-The memory boundary is a **one-way timing mirror**, not a polymorphic
-peer: `Memory::set_pre_send_hook` mirrors every accepted `MemReq` to SST's
-`memHierarchy` as a block-aligned, byteen-masked `StandardMem::Read/Write`.
-SST responses are acknowledged and discarded; the local `RAM` remains the
-single source of truth for data. This keeps one boundary and a single
-source of truth via a hook, without a polymorphic `MemorySST` subclass.
+SimX's optimizations are host-speed ones: they make a simulated cycle cheaper
+without changing the cycle count. The framework mechanisms and their measured
+gains are in [simobject_framework_architecture.md §4](simobject_framework_architecture.md#4-how-is-it-made-fast-and-efficient);
+here is how SimX uses them.
 
----
+### 4.1 Idle units sleep
 
-## 6. Proposed but not yet implemented
+**Problem.** Ticking every unit of every core each cycle costs host time
+proportional to the GPU's size, even when most units are idle (a stalled
+warp's pipeline, an empty cache bank).
 
-1. **Documentation lock-in**: a promoted
-   `docs/simx_architecture.md` reference, a `simx_extension_guide.md` with
-   a worked "add a FuncUnit" example, and an optional CI lint rejecting
-   new cross-module method calls — none exist yet (this design doc is a
-   first step).
-2. **SST data-routed memory peer**: a full
-   `MemorySST` with an `outstanding_` tag→sink map that completes `MemRsp`
-   from SST's response is not built — today SST is a one-way mirror. If
-   SST-driven memory *timing* should feed back into SimX, this is the
-   unbuilt piece (with its leak/timeout, tag-routing, and clock-starvation
-   risks).
-3. **SST CI/apptainer breadth**: a host-CPU-driven SST integration
-   (`ci/sst_run_app.py`), the `sst` apptainer matrix entry, and DXA/KMU-
-   under-SST verification are deferred (per-test SST scripts were
-   consolidated into one hostless runner).
-4. **Memory-model headroom** the design deliberately left open: cache
-   coherency (MESI/MOESI) is now an additive change since lines carry
-   data + dirty state.
+**Mechanism.** SimX units define `busy()`, so the framework's
+activity-driven scan runs a unit only when a port holds a packet for it, an
+output it found full frees a slot, or another unit wakes it. This applies at
+every step, ① to ⑧.
 
-**Superseded directions** (recorded to avoid revival): the central
-`Emulator` god-object and `MemBackend`/`core->mem_read` data path (deleted
-— semantics now live on the units, data lives in the hierarchy); a public
-`execute()` on every FuncUnit (reverted to private); an `isa::` namespace
-and SystemC (never adopted); and the `MemorySST` polymorphic-subclass SST
-boundary (replaced by the `set_pre_send_hook` mirror).
+**Gain.** Host time follows active units, not built units; the framework
+snapshot (1 core, 14 apps, 1.53× geomean wall time, 2026-11-27) measures this
+together with the other kernel optimizations.
 
----
+**Cost.** Each unit must state when it is busy; a missed wake-up stalls the
+model, which the parity cases catch (§6).
 
-> **Upstream divergence note.** The upstream `vortexgpgpu/vortex` PR #298
-> SST integration is **intentionally absent** on this `simx_v3` line — the
-> SST boundary here is the `set_pre_send_hook` mirror described in §5, not
-> the upstream SST path. Future SST users should not expect the upstream
-> PR #298 wiring.
+### 4.2 Socket domains on parallel workers
+
+**Problem.** A many-core model ticked on one host thread uses one host core.
+
+**Mechanism.** With `SIMX_MT=<T>`, each socket's units form an execution
+domain and run on T workers in cycle lockstep; every port that crosses domains
+passes a `RegSlice`, so a domain only reads values its neighbours wrote in an
+earlier cycle ([simobject.md §7](../simobject.md#7-execution-domains-host-loops-and-launches);
+threads and barriers in the framework design §3.8).
+
+**Gain.** Up to one worker per socket, with results identical to a serial run
+(`simx_mt-1` in [`debug.yaml`](../../ci/testcases/debug.yaml)); the framework
+snapshot records 2.01× (sgemmx) and 2.93× (raycast) at 16 cores with
+`SIMX_MT=16`, 2026-11-27.
+
+**Cost.** A barrier per cycle; an unsliced cross-domain port makes the run
+fall back to one worker (§5).
+
+### 4.3 Functional kernel
+
+**Problem.** Architectural runs (conformance suites, ISA bring-up) do not
+need timing but pay for it.
+
+**Mechanism.** `-DSIMX_FUNCTIONAL` makes every latency 1 and ports never fill,
+and `SIMX_QUANTUM=<Q>` lets domains synchronize every Q cycles instead of
+every cycle ([simobject.md §8](../simobject.md#8-functional-builds)).
+
+**Gain.** Fewer host events per instruction and Q times fewer barriers. Not
+measured.
+
+**Cost.** No cycle counts; a separate build.
+
+### 4.4 Shared line buffers
+
+**Problem.** Copying a line's data at every hop of the memory leg (⑦a)
+costs one line copy per hop and per lane.
+
+**Mechanism.** `MemReq` and `MemRsp` carry `shared_ptr` line buffers
+([`types.h`](../../sim/simx/types.h)); a hop passes the pointer.
+
+**Gain.** One allocation per line access instead of one copy per hop. Not
+measured.
+
+**Cost.** Reference counting on every packet.
+
+### 4.5 Stages ticked in reverse
+
+**Problem.** Modelling pipeline registers by double-buffering every latch
+costs a copy per latch per cycle.
+
+**Mechanism.** `Core::Impl::tick` runs commit, issue, decode, fetch and
+schedule in that order (§3), so each stage reads what the next stage left
+in the previous cycle.
+
+**Gain.** No latch copies. Not measured.
+
+**Cost.** The order is a rule every stage must keep.
+
+### 4.6 Performance model
+
+- **Accuracy.** Each `model_parity` case in
+  [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) requires the same
+  retired-instruction count as rtlsim and cycles within the case tolerance
+  (default 5%). Each `perf_gate` case also checks SimX against the same
+  rtlsim run; the rtlsim baselines are in
+  [`ci/baselines/perf/`](../../ci/baselines/perf/).
+- **Host speed.** Scales with active units (§4.1) and up to one worker per
+  socket (§4.2). No gate tracks host speed.
+
+## 5. What are its limits
+
+- Cycle-approximate: parity tolerances above are the bound, not exact cycles.
+- SST is a one-way timing mirror; a data-routed SST memory peer does not
+  exist.
+- No cache coherence protocol; coherence is by explicit flushes (see
+  [cache_subsystem.md](cache_subsystem.md)).
+- A launch checkpoint carries no cache contents.
+- `SIMX_QUANTUM > 1` is accepted only by the functional kernel.
+- Every port that crosses an execution domain must pass a `RegSlice`;
+  otherwise `SimPlatform` falls back to one worker and reports the edge.
+
+## 6. How is it checked and configured
+
+| Knob | Where | Default | Effect |
+|---|---|---|---|
+| `SIMX_MT` | build `CONFIGS` | 0 (serial) | worker threads for the socket domains |
+| `SIMX_FUNCTIONAL` | build `CONFIGS` | off | functional kernel, no timing |
+| `SIMX_QUANTUM` | build `CONFIGS` | 1 | functional-kernel sync interval in cycles |
+| `DEBUG=<level>` | `make` | off | `-O0 -g` build with trace level |
+| `USE_SST`, `USE_GEM5` | `make` | 0 | build the SST or gem5 library |
+| `VORTEX_DRAM_MODEL` | env | Ramulator | `bank` selects the bank model |
+| `SIMX_PCPROF` | env | off | PC profile directory |
+| `SIMX_CKPT`, `SIMX_CKPT_FROM`, `SIMX_CKPT_TO` | env | off | launch checkpoint directory and range |
+
+All hardware knobs come from `VX_config.toml`, shared with the RTL (see
+[configuration_reference.md](../configuration_reference.md)).
+
+| Check | Where |
+|---|---|
+| SimX vs rtlsim instructions and cycles | `model_parity` and `perf_gate` cases in [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) |
+| serial vs `SIMX_MT`, functional kernel, quantum | `simx_mt-1`, `simx_functional-{1,2,3}` in [`ci/testcases/debug.yaml`](../../ci/testcases/debug.yaml) |
+| no threading code in model units | [`ci/check_simx_mt_boundary.sh`](../../ci/check_simx_mt_boundary.sh) (precheck and `ci.yml`) |
+| SST build and run | `sst` in [`ci/testcases/integration/sst.yaml`](../../ci/testcases/integration/sst.yaml) (nightly) |
+| gem5 | [`ci/testcases/integration/gem5.yaml`](../../ci/testcases/integration/gem5.yaml) |
+| framework | [`sim/common/tests/simobject/`](../../sim/common/tests/simobject/) |
+
+### Diagnostics
+
+Both observe a run without changing it.
+
+- **PC profile** ([`pc_prof.h`](../../sim/simx/pc_prof.h), `SIMX_PCPROF=<dir>`):
+  per core and launch, the committed instructions, active threads and warp
+  residence cycles per PC. Each core writes its own table; at the end of each
+  launch the processor merges them and appends them, with each PC's
+  instruction word, to `<dir>/pcprof.<pid>.txt`.
+- **Launch checkpoints** ([`launch_ckpt.h`](../../sim/simx/launch_ckpt.h),
+  `SIMX_CKPT=<dir>`, `SIMX_CKPT_FROM`, `SIMX_CKPT_TO`): at the start of each
+  launch in range, after a system-scope cache flush, the simx runtime saves
+  the DCR writes since reset (`dcr.log`) and every allocated page
+  (deduplicated in `pages.dat`, indexed by `L<index>.idx`). `simx -C -L`
+  allocates the same pages, replays the DCR writes and runs. Caches start
+  empty. Launch indices match the PC profile's.
+
+## Appendix: SST and gem5 wrappers
+
+[`sst/vortex_gpgpu.cpp`](../../sim/simx/sst/vortex_gpgpu.cpp) is an
+`SST::Component` that owns a `Processor` and a `RAM`
+([`sst/vortex_simulator.cpp`](../../sim/simx/sst/vortex_simulator.cpp)) and
+calls `cycle()` per SST clock. `Memory::set_pre_send_hook` mirrors each
+accepted `MemReq` to SST `memHierarchy` as a block-aligned, byte-masked
+`StandardMem` read or write. SST responses are discarded: SST timing does not
+feed back, and the local `RAM` holds the data. The gem5 wrapper exposes the
+same `Processor` through a C ABI to the gem5 SimObject in `gem5/`.
+
+## Appendix: source map
+
+| Area | Files |
+|---|---|
+| top | `main.cpp`, `processor.*`, `processor_impl.h`, `cluster.*`, `socket.*`, `core.*` |
+| front end | `scheduler.*`, `cta_dispatcher.*`, `barrier_unit.*`, `gbar_unit.*`, `decompressor.*`, `decode.*`, `sequencer.*`, `scoreboard.*` |
+| back end | `operands.*`, `opc_unit.*`, `dispatcher.*`, `func_unit.h`, `alu_unit.*`, `fpu_unit.*`, `lsu_unit.*`, `sfu_unit.*`, `csr_unit.*`, `wctl_unit.*`, `tfu_unit.*` |
+| extensions | `tcu/`, `dxa/`, `tex/`, `raster/`, `om/`, `rtu/` |
+| memory | `mem/` (cache, cache_cluster, local_mem, coalescer, memory, mmu, ptw, tlb), `amo/`, `cp_llc_port.h` |
+| launch | `kmu/` |
+| debug | `dtm/`, `pc_prof.h`, `launch_ckpt.h` |

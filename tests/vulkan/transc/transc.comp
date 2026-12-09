@@ -1,0 +1,19 @@
+#version 450
+/*
+ * Copyright © 2026  Vortex GPGPU
+ * SPDX-License-Identifier: MIT
+ *
+ * exp2, log2 and pow of 32-bit floats, one triple per invocation.
+ */
+
+layout(local_size_x = 16) in;
+
+layout(std430, binding = 0) readonly buffer In { vec4 v[]; } src;   /* x for exp2, x for log2, x and y for pow */
+layout(std430, binding = 1) writeonly buffer Out { vec4 v[]; } dst; /* exp2, log2, pow, 0 */
+
+void main()
+{
+   uint i = gl_GlobalInvocationID.x;
+   vec4 a = src.v[i];
+   dst.v[i] = vec4(exp2(a.x), log2(a.y), pow(a.z, a.w), 0.0);
+}

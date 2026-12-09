@@ -126,6 +126,8 @@ private:
     switch (addr) {
     case VX_DCR_OM_CBUF_ADDR:
     case VX_DCR_OM_CBUF_PITCH:
+    case VX_DCR_OM_CBUF_SAMPLE_STRIDE:
+    case VX_DCR_OM_CBUF_FORMAT:
     case VX_DCR_OM_CBUF_WRITEMASK:
     case VX_DCR_OM_BLEND_MODE:
     case VX_DCR_OM_BLEND_FUNC:
@@ -145,9 +147,19 @@ private:
 
 class TexDCRS {
 public:
+  // The DCR stages and, after them, the descriptor-mode TEX slots
+  // (VX_TEX_DESC_SLOTS, or more for a VX_DBG_TEX_DESC_SLOTS sensitivity run),
+  // which the unit loads from memory (load_slot).
+#if defined(VX_DBG_TEX_DESC_SLOTS) && (VX_DBG_TEX_DESC_SLOTS > VX_TEX_DESC_SLOTS)
+  static constexpr uint32_t kDescSlots = VX_DBG_TEX_DESC_SLOTS;
+#else
+  static constexpr uint32_t kDescSlots = VX_TEX_DESC_SLOTS;
+#endif
+  static constexpr uint32_t kStages = VX_TEX_STAGE_COUNT + kDescSlots;
+
   uint32_t read(uint32_t stage, uint32_t addr) const {
     uint32_t state = VX_DCR_TEX_STATE(addr-1);
-    assert(stage < VX_TEX_STAGE_COUNT);
+    assert(stage < kStages);
     assert(state < VX_DCR_TEX_STATE_COUNT);
     return states_[stage][state];
   }
@@ -168,12 +180,71 @@ public:
     }
     uint32_t state = VX_DCR_TEX_STATE(addr-1);
     assert(state < VX_DCR_TEX_STATE_COUNT);
+    // The unit keeps the formats it decodes -- the FF colour set and the depth
+    // formats its compare stage reads, plus the extended set when it has the
+    // format extension -- and takes any other as A8R8G8B8, as the device does.
+    if (addr == VX_DCR_TEX_FORMAT && value > VX_TEX_FORMAT_FF_MAX && value != VX_TEX_FORMAT_D16 && value != VX_TEX_FORMAT_D24 && value != VX_TEX_FORMAT_D32F && !(ext_formats_ && gfx_tex::TexFmtClass(value) != gfx_tex::TEX_FMT_CLASS_NONE && (bptc_ || !TexIsBptc(value)))) {
+      value = VX_TEX_FORMAT_A8R8G8B8;
+    }
+    // Without the extension there is no layout register: the chain is packed.
+    if (addr == VX_DCR_TEX_LAYOUT && !ext_formats_) {
+      value = 0;
+    }
     states_[stage_][state] = value;
   }
 
+  // The TEX format extension (VX_CFG_EXT_TEX_FMT_ENABLE): the unit's owner
+  // says whether it is built in; sw/common sees no build configuration.
+  void set_ext_formats(bool on) { ext_formats_ = on; }
+  bool ext_formats() const { return ext_formats_; }
+  // With the extension, whether it decodes BC6H and BC7 (VX_CFG_TEX_FMT_BPTC_ENABLE).
+  void set_bptc(bool on) { bptc_ = on; }
+  static bool TexIsBptc(uint32_t f) {
+    return f == VX_TEX_FORMAT_BC6UF || f == VX_TEX_FORMAT_BC6SF || f == VX_TEX_FORMAT_BC7 || f == VX_TEX_FORMAT_BC7_SRGB;
+  }
+
+  // Descriptor-mode TEX: load slot `stage` (>= VX_TEX_STAGE_COUNT) with a
+  // descriptor's register values, through write() as a DCR write would. In
+  // the LAYOUT form the slot's VX_DCR_TEX_LAYOUT derives every level's pitches,
+  // as for a DCR stage; the explicit form (`explicit_pitch`, a SimX comparison
+  // model) addresses level l at row_pitch[l] per row and slice_pitch[l] per
+  // layer instead.
+  void load_slot(uint32_t stage, const uint32_t (&dcr)[VX_DCR_TEX_STATE_COUNT - 1],
+                 bool explicit_pitch, const uint32_t *row_pitch, const uint32_t *slice_pitch) {
+    assert(stage >= VX_TEX_STAGE_COUNT && stage < kStages);
+    const uint32_t saved = stage_;
+    stage_ = stage;
+    for (uint32_t i = 0; i < VX_DCR_TEX_STATE_COUNT - 1; ++i) {
+      this->write(VX_DCR_TEX_STATE_BEGIN + 1 + i, dcr[i]);
+    }
+    stage_ = saved;
+    const uint32_t k = stage - VX_TEX_STAGE_COUNT;
+    explicit_[k] = explicit_pitch;
+    for (uint32_t l = 0; l <= (uint32_t)VX_TEX_LOD_MAX; ++l) {
+      row_pitch_[k][l] = row_pitch[l];
+      slice_pitch_[k][l] = slice_pitch[l];
+    }
+  }
+  bool explicit_pitch(uint32_t stage) const {
+    return stage >= VX_TEX_STAGE_COUNT && explicit_[stage - VX_TEX_STAGE_COUNT];
+  }
+  uint32_t row_pitch(uint32_t stage, uint32_t lod) const {
+    return row_pitch_[stage - VX_TEX_STAGE_COUNT][lod];
+  }
+  uint32_t slice_pitch(uint32_t stage, uint32_t lod) const {
+    return slice_pitch_[stage - VX_TEX_STAGE_COUNT][lod];
+  }
+
 private:
-  uint32_t states_[VX_TEX_STAGE_COUNT][VX_DCR_TEX_STATE_COUNT-1];
-  uint32_t stage_;
+  // Zeroed: a register the driver never writes (VX_DCR_TEX_LAYOUT on a driver
+  // that predates it) reads as its reset value.
+  uint32_t states_[kStages][VX_DCR_TEX_STATE_COUNT - 1] = {};
+  bool explicit_[kDescSlots] = {};
+  uint32_t row_pitch_[kDescSlots][VX_TEX_LOD_MAX + 1] = {};
+  uint32_t slice_pitch_[kDescSlots][VX_TEX_LOD_MAX + 1] = {};
+  uint32_t stage_ = 0;
+  bool ext_formats_ = false;
+  bool bptc_ = true;
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -206,7 +277,10 @@ public:
   // Pure: produce the TexelRequest for a (stage, u, v, lod) without touching
   // memory. Caller fetches the texels at req.addr[0..k-1] (k=4 for BILINEAR,
   // k=1 for POINT) and feeds them to apply_filter().
-  TexelRequest compute_request(uint32_t stage, int32_t u, int32_t v, uint32_t lod) const;
+  // `layer` selects the array slice (LAYER_STRIDE apart), and `tap_filter`, when
+  // not ~0u, replaces the stage's mag/min filter (the lane's own decision).
+  TexelRequest compute_request(uint32_t stage, int32_t u, int32_t v, uint32_t lod,
+                               uint32_t layer = 0, uint32_t tap_filter = ~0u) const;
 
   // Pure: apply the format-decode + bilinear/point filter to fetched texels.
   static uint32_t apply_filter(const TexelRequest& req, const uint32_t texels[4]);
@@ -214,6 +288,21 @@ public:
   // is the mip filter trilinear (blend two LODs) for this stage?
   bool mip_linear(uint32_t stage) const {
     return (dcrs_.read(stage, VX_DCR_TEX_FILTER) & VX_TEX_FILTER_MIP_LINEAR) != 0;
+  }
+
+  uint32_t reduction(uint32_t stage) const {
+    return (dcrs_.read(stage, VX_DCR_TEX_FILTER) >> VX_TEX_FILTER_REDUCTION_SHIFT) & 0x3u;
+  }
+
+  // The stage's VX_DCR_TEX_FORMAT as the unit holds it (the extended codes only
+  // with the TEX format extension; any other reads as A8R8G8B8).
+  uint32_t format(uint32_t stage) const {
+    return dcrs_.read(stage, VX_DCR_TEX_FORMAT);
+  }
+
+  // vx_tex_cmp's compare function for this stage (VX_OM_DEPTH_FUNC_*).
+  uint32_t compare_func(uint32_t stage) const {
+    return (dcrs_.read(stage, VX_DCR_TEX_FILTER) >> VX_TEX_FILTER_COMPARE_SHIFT) & ((1u << VX_TEX_FILTER_COMPARE_BITS) - 1u);
   }
 
 protected:
@@ -240,12 +329,40 @@ public:
             uint32_t depthstencil_val,
             uint32_t* depthstencil_result) const;
 
+  // The same test on a depth and a stencil stored apart (D32F_S8).
+  bool test_split(uint32_t is_backface,
+                  uint32_t depth_ref,
+                  uint32_t depth_val,
+                  uint32_t stencil_val,
+                  uint32_t *stencil_result) const;
+
   bool depth_enabled() const {
     return depth_enabled_;
   }
 
   bool stencil_enabled(bool is_backface) const {
     return is_backface ? stencil_back_enabled_ : stencil_front_enabled_;
+  }
+
+  // D32F: the word holds the float, compared as its ordered key, with no
+  // stencil. D32F_S8 keeps the stencil in the texel's next word.
+  bool depth_float() const {
+    return depth_float_;
+  }
+
+  bool depth_stencil_word() const {
+    return depth_stencil_word_;
+  }
+
+  // D16: a 2-byte texel holding the key's top 16 bits; it reads back widened
+  // by replicating its high byte.
+  bool depth_d16() const {
+    return depth_d16_;
+  }
+
+  // S8: a 1-byte texel holding the stencil alone.
+  bool depth_s8() const {
+    return depth_s8_;
   }
 
 protected:
@@ -267,6 +384,10 @@ protected:
   bool depth_enabled_;
   bool stencil_front_enabled_;
   bool stencil_back_enabled_;
+  bool depth_float_;
+  bool depth_stencil_word_;
+  bool depth_d16_;
+  bool depth_s8_;
 };
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -319,7 +440,7 @@ public:
   void renderPrimitive(uint32_t x,
                        uint32_t y,
                        uint32_t pid,
-                       vec3e_t edges[4]) const;
+                       const graphics::rast_prim_t &prim) const;
 
 protected:
 

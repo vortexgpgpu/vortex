@@ -18,8 +18,9 @@
 // publishes a per-ray payload buffer pointer through
 // VX_RT_PAYLOAD_PTR_LO/HI. RtuCore commits the hit, then queues a
 // CHS yield through the existing reformation/CB_YIELD path. The
-// dispatcher reads hit_t + payload pointer, writes MAGIC ^ hit_t_bits
-// to the payload, and exits via vx_rt_cb_ret(VX_RT_CB_DONE) + mret.
+// kernel's proceed loop reads hit_t + payload pointer, writes
+// MAGIC ^ hit_t_bits to the payload, and resumes with
+// vx_rt_continue(VX_RT_CB_DONE).
 // Oracle: status=HIT, payload[0] = MAGIC ^ bits(5.0f).
 // On a 64-bit device the scene and the payload sit above 4 GiB, so the trace
 // and the payload read-back must carry full-width pointers.
@@ -32,6 +33,7 @@
 #include <cstring>
 
 #include <vortex2.h>
+#include <raytrace.h>   // wrap_flat_scene
 #include <VX_types.h>
 #include "common.h"
 
@@ -101,6 +103,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
       scene_bytes.data() + RTU_SCENE_HDR_BYTES + RTU_TRI_FLAGS_OFFSET);
   *tri_flags = RTU_TRI_FLAG_OPAQUE;
 
+  vortex::raytrace::wrap_flat_scene(scene_bytes);
   uint32_t scene_bytes_sz = (uint32_t)scene_bytes.size();
   RT_CHECK(create_buffer(HIGH_SCENE_ADDR, scene_bytes_sz, VX_MEM_READ, &scene_buffer));
   RT_CHECK(vx_buffer_address(scene_buffer, &kernel_arg.scene_addr));

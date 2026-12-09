@@ -1,97 +1,156 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 720" font-family="Helvetica, Arial, sans-serif">
   <defs>
-    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
     </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
   </defs>
+
   <style>
-    .host { fill:#eef2f6; stroke:#5a7184; stroke-width:1.4; }
-    .simt { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.4; }
-    .ff   { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.4; }
-    .mem  { fill:#fdf6e3; stroke:#b58900; stroke-width:1.4; }
-    .t    { fill:#1b2733; font-size:15px; font-weight:bold; }
-    .th   { fill:#1b2733; font-size:12.5px; font-weight:bold; }
-    .ts   { fill:#44525f; font-size:11px; }
-    .tt   { fill:#5a6772; font-size:11.5px; font-style:italic; }
-    .flow { stroke:#444; stroke-width:1.9; fill:none; marker-end:url(#arr); }
-    .band { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
-    .lbl  { fill:#33404c; font-size:11.5px; }
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .bnd     { stroke:#7a3b8f; stroke-width:1.4; stroke-dasharray:3 4; fill:none; }
+    .bndt    { fill:#7a3b8f; font-size:12px; font-weight:bold; }
+    .repo    { stroke:#5a6772; stroke-width:1.4; fill:none; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1200" height="360" fill="#ffffff"/>
-  <text x="24" y="30" class="t" font-size="17">On-device render flow — everything between submit and present is device-resident</text>
+  <rect x="0" y="0" width="1400" height="720" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">One draw through the stack — vkCmdDraw to completion</text>
 
-  <!-- host -->
-  <rect x="24" y="120" width="96" height="70" rx="6" class="host"/>
-  <text x="72" y="150" class="th" text-anchor="middle">host</text>
-  <text x="72" y="168" class="ts" text-anchor="middle">submit</text>
-  <text x="72" y="182" class="ts" text-anchor="middle">→ CP</text>
-  <path d="M 120 155 L 150 155" class="flow"/>
+  <!-- layer and repository boundaries -->
+  <path d="M 265 80 L 265 630" class="bnd"/>
+  <path d="M 585 80 L 585 630" class="bnd"/>
+  <path d="M 838 80 L 838 630" class="bnd"/>
+  <text x="265" y="648" class="bndt" text-anchor="middle">Gallium interface</text>
+  <text x="585" y="648" class="bndt" text-anchor="middle">SDK boundary (one way)</text>
+  <text x="838" y="648" class="bndt" text-anchor="middle">backend boundary (VORTEX_DRIVER)</text>
+  <path d="M 20 668 L 20 676 L 575 676 L 575 668" class="repo"/>
+  <text x="297" y="696" class="tt" text-anchor="middle">Mesa fork: lavapipe + src/gallium/drivers/vortexpipe</text>
+  <path d="M 595 668 L 595 676 L 1390 676 L 1390 668" class="repo"/>
+  <text x="992" y="696" class="tt" text-anchor="middle">this tree: sw/runtime (libvortex), sw/gfx kernels, sim/ and hw/ backends</text>
 
-  <!-- front-end band -->
-  <rect x="150" y="96" width="360" height="118" rx="6" class="band"/>
-  <text x="164" y="114" class="th" fill="#8e4a7e">sw/gfx front end (SIMT compute)</text>
 
-  <rect x="162" y="122" width="108" height="70" rx="5" class="simt"/>
-  <text x="216" y="146" class="th" text-anchor="middle">expand_k</text>
-  <text x="216" y="166" class="ts" text-anchor="middle">VS assembly</text>
+  <!-- layer headers -->
+  <text x="30" y="70" class="tt">Mesa: app + lavapipe</text>
+  <text x="290" y="70" class="tt">Mesa: vortexpipe</text>
+  <text x="620" y="70" class="tt">sw/runtime</text>
+  <text x="880" y="70" class="tt">device (SimX, RTL or FPGA)</text>
+  <text x="1180" y="70" class="tt">device memory</text>
 
-  <rect x="278" y="122" width="108" height="70" rx="5" class="simt"/>
-  <text x="332" y="146" class="th" text-anchor="middle">setup_k</text>
-  <text x="332" y="162" class="ts" text-anchor="middle">clip +</text>
-  <text x="332" y="176" class="ts" text-anchor="middle">tri setup</text>
+  <!-- ① record -->
+  <rect x="20" y="84" width="220" height="104" rx="6" class="box"/>
+  <text x="30" y="108" class="num">①</text>
+  <text x="56" y="108" class="tb">Record</text>
+  <text x="32" y="130" class="ts">app records vkCmdDraw;</text>
+  <text x="32" y="148" class="ts">lavapipe replays it as</text>
+  <text x="32" y="166" class="ts">draw_vbo + NIR shaders</text>
 
-  <rect x="394" y="122" width="104" height="70" rx="5" class="simt"/>
-  <text x="446" y="146" class="th" text-anchor="middle">binning_k</text>
-  <text x="446" y="162" class="ts" text-anchor="middle">count→scan→</text>
-  <text x="446" y="176" class="ts" text-anchor="middle">emit→sort</text>
+  <!-- ② drive -->
+  <rect x="290" y="84" width="270" height="104" rx="6" class="sw"/>
+  <text x="300" y="108" class="num">②</text>
+  <text x="326" y="108" class="tb">Drive</text>
+  <text x="302" y="130" class="ts">eligibility (else llvmpipe)</text>
+  <text x="302" y="148" class="ts">shader variants (toolchain)</text>
+  <text x="302" y="166" class="ts">device addresses (residency)</text>
 
-  <path d="M 270 157 L 278 157" class="flow"/>
-  <path d="M 386 157 L 394 157" class="flow"/>
-  <path d="M 510 155 L 542 155" class="flow"/>
-  <text x="526" y="145" class="lbl" text-anchor="middle">kick</text>
+  <!-- ③ build -->
+  <rect x="290" y="236" width="270" height="104" rx="6" class="sw"/>
+  <text x="300" y="260" class="num">③</text>
+  <text x="326" y="260" class="tb">Build</text>
+  <text x="302" y="282" class="ts">one command list: vertex and</text>
+  <text x="302" y="300" class="ts">front-end launches, unit DCRs,</text>
+  <text x="302" y="318" class="ts">fragment launch descriptor</text>
 
-  <!-- RASTER -->
-  <rect x="542" y="120" width="120" height="70" rx="6" class="ff"/>
-  <text x="602" y="142" class="th" text-anchor="middle">RASTER</text>
-  <text x="602" y="160" class="ts" text-anchor="middle">cover · early-Z</text>
-  <text x="602" y="174" class="ts" text-anchor="middle">packer · launch</text>
-  <path d="M 662 155 L 694 155" class="flow"/>
-  <text x="678" y="147" class="lbl" text-anchor="middle">push</text>
 
-  <!-- FS -->
-  <rect x="694" y="120" width="128" height="70" rx="6" class="simt"/>
-  <text x="758" y="142" class="th" text-anchor="middle">fragment shader</text>
-  <text x="758" y="160" class="ts" text-anchor="middle">vx_frag_load,</text>
-  <text x="758" y="174" class="ts" text-anchor="middle">interp, shade</text>
-  <path d="M 822 155 L 854 155" class="flow"/>
+  <!-- ④ submit -->
+  <path d="M 560 300 L 720 300 L 720 370" class="flow"/>
+  <text x="592" y="292" class="lbl"><tspan class="num" font-size="17">④</tspan> Submit — vx_enqueue_draw</text>
+  <rect x="610" y="372" width="220" height="104" rx="6" class="unit"/>
+  <text x="622" y="396" class="tb">libvortex</text>
+  <text x="622" y="418" class="ts">vortex2.h (sw/runtime)</text>
+  <text x="622" y="436" class="ts">queues the command list,</text>
+  <text x="622" y="454" class="ts">rings one doorbell</text>
 
-  <!-- TEX -->
-  <rect x="854" y="120" width="104" height="70" rx="6" class="ff"/>
-  <text x="906" y="142" class="th" text-anchor="middle">TEX</text>
-  <text x="906" y="160" class="ts" text-anchor="middle">vx_tex</text>
-  <text x="906" y="174" class="ts" text-anchor="middle">2 mips / req</text>
-  <path d="M 958 155 L 990 155" class="flow"/>
+  <!-- device -->
+  <rect x="870" y="84" width="270" height="72" rx="6" class="unit"/>
+  <text x="882" y="108" class="tb">Command processor</text>
+  <text x="882" y="130" class="ts">runs the list in order,</text>
+  <text x="882" y="146" class="ts">drains each launch</text>
 
-  <!-- OM -->
-  <rect x="990" y="120" width="96" height="70" rx="6" class="ff"/>
-  <text x="1038" y="142" class="th" text-anchor="middle">OM</text>
-  <text x="1038" y="160" class="ts" text-anchor="middle">depth/blend</text>
-  <text x="1038" y="176" class="ts" text-anchor="middle">per-RT · ROP</text>
-  <path d="M 1086 155 L 1114 155" class="flow"/>
+  <rect x="870" y="196" width="270" height="86" rx="6" class="core"/>
+  <text x="880" y="220" class="num">⑤</text>
+  <text x="906" y="220" class="tb">Geometry</text>
+  <text x="882" y="242" class="ts">SIMT: vertex stages, setup</text>
+  <text x="882" y="260" class="ts">and binning kernels (or GEOM)</text>
 
-  <!-- framebuffer -->
-  <rect x="1090" y="216" width="96" height="60" rx="6" class="mem"/>
-  <text x="1138" y="240" class="th" text-anchor="middle">frame-</text>
-  <text x="1138" y="256" class="th" text-anchor="middle">buffer</text>
-  <text x="1138" y="270" class="ts" text-anchor="middle">present only</text>
-  <path d="M 1114 155 L 1138 155 L 1138 216" class="flow"/>
+  <rect x="870" y="322" width="270" height="140" rx="6" class="core"/>
+  <text x="880" y="346" class="num">⑥</text>
+  <text x="906" y="346" class="tb">Fragments</text>
+  <text x="882" y="368" class="ts">RASTER launches one-warp</text>
+  <text x="882" y="386" class="ts">fragment CTAs; the shader</text>
+  <text x="882" y="404" class="ts">calls vx_tex → TEX and</text>
+  <text x="882" y="422" class="ts">vx_om_export → OM</text>
+  <text x="882" y="444" class="tt">or libgfx_sw for a routed unit</text>
 
-  <!-- FF backend band -->
-  <rect x="542" y="96" width="544" height="118" rx="6" class="band"/>
-  <text x="556" y="114" class="th" fill="#2e5e82">FF units (sim/simx or hw/rtl) · FS is SIMT</text>
+  <!-- ⑦ complete -->
+  <rect x="290" y="500" width="270" height="104" rx="6" class="sw"/>
+  <text x="300" y="524" class="num">⑦</text>
+  <text x="326" y="524" class="tb">Complete</text>
+  <text x="302" y="546" class="ts">wait; mirrored attachments</text>
+  <text x="302" y="564" class="ts">copied back at pass end;</text>
+  <text x="302" y="582" class="ts">return to lavapipe</text>
 
-  <text x="150" y="292" class="tt">A draw submits as DCR writes + a grid-less KMU launch (the delegated draw kick); each fragment wave is a bare 1-warp CTA — one lane = one pixel, exported once per RT.</text>
-  <text x="150" y="312" class="tt">Any FF-unrepresentable state (exotic attachment formats, unrepresentable blend factors, MSAA coverage + resolve) → on-device SIMT software fallback (sw/gfx/libgfx_sw). Never a host round-trip.</text>
-  <text x="150" y="332" class="tt">The host graphics::Binning / reference renderer is retained only as an offline oracle, not the runtime path.</text>
+  <!-- memory -->
+  <rect x="1180" y="84" width="200" height="72" rx="6" class="mem"/>
+  <text x="1192" y="108" class="tb">Resources</text>
+  <text x="1192" y="130" class="ts">buffers · textures</text>
+  <text x="1192" y="146" class="ts">imported or mirrored</text>
+
+  <rect x="1180" y="196" width="200" height="86" rx="6" class="mem"/>
+  <text x="1192" y="220" class="tb">Draw buffers</text>
+  <text x="1192" y="242" class="ts">vertex records</text>
+  <text x="1192" y="260" class="ts">rast_prim_t · tile bins</text>
+
+  <rect x="1180" y="380" width="200" height="82" rx="6" class="mem"/>
+  <text x="1192" y="404" class="tb">Attachments</text>
+  <text x="1192" y="426" class="ts">colour · depth/stencil</text>
+
+  <!-- arrows -->
+  <path d="M 240 136 L 288 136" class="flow"/>
+  <text x="244" y="128" class="lbl">call</text>
+  <path d="M 425 188 L 425 234" class="flow"/>
+  <text x="433" y="216" class="lbl">variants, addresses</text>
+  <path d="M 830 424 L 846 424 L 846 110 L 868 110" class="flow"/>
+  <text x="830" y="362" class="lbl" text-anchor="end">doorbell</text>
+  <path d="M 1005 156 L 1005 194" class="flow"/>
+  <text x="1013" y="180" class="lbl">launches</text>
+  <path d="M 1140 239 L 1178 239" class="flow"/>
+  <text x="1144" y="231" class="lbl">write</text>
+  <path d="M 1005 282 L 1005 320" class="flow"/>
+  <text x="1013" y="306" class="lbl">frame kick</text>
+  <path d="M 1180 270 L 1160 270 L 1160 350 L 1142 350" class="flow"/>
+  <text x="1166" y="316" class="lbl">bins</text>
+  <path d="M 1140 421 L 1178 421" class="flow"/>
+  <text x="1144" y="413" class="lbl">merge</text>
+  <path d="M 1180 120 L 1142 120" class="flow"/>
+  <text x="1146" y="112" class="lbl">read</text>
+  <path d="M 870 146 L 862 146 L 862 552 L 562 552" class="flowb"/>
+  <text x="650" y="544" class="lbl">completion</text>
+  <path d="M 290 580 L 130 580 L 130 190" class="flow"/>
+  <text x="138" y="572" class="lbl">return</text>
+
 </svg>

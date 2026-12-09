@@ -131,13 +131,29 @@ void wspawn_kernel() {
 	vx_tmc(0 == wid);
 }
 
+int wspawn_all_buffer[8];
+
+void wspawn_all_kernel() {
+	unsigned wid = vx_warp_id();
+	if (wid < 8) {
+		wspawn_all_buffer[wid] = 65 + wid;
+	}
+	vx_tmc(0 == wid);
+}
+
 int test_wsapwn() {
 	PRINTF("Wspawn Test\n");
 	int num_warps = std::min(vx_num_warps(), 8);
 	vx_wspawn(num_warps, wspawn_kernel);
 	wspawn_kernel();
+	int errors = check_error(wspawn_buffer, 0, num_warps);
 
-	return check_error(wspawn_buffer, 0, num_warps);
+	// A count above the warp count spawns every warp.
+	vx_wspawn(1 << 16, wspawn_all_kernel);
+	wspawn_all_kernel();
+	errors += check_error(wspawn_all_buffer, 0, num_warps);
+
+	return errors;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

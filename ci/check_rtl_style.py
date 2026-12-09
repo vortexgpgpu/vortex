@@ -26,11 +26,11 @@ import re
 import subprocess
 import sys
 
-PATHS = ["hw/rtl/*.sv", "hw/rtl/*.vh", "hw/rtl/**/*.sv", "hw/rtl/**/*.vh"]
+PATHS = ["hw/rtl/*.sv", "hw/rtl/*.vh", "hw/rtl/**/*.sv", "hw/rtl/**/*.vh", "hw/syn/libs/no_mem/*.v"]
 
 # Where V-STY-5 sanctions a lint pragma: the macro headers whose macros implement
-# the per-signal waivers, and the ICG latch in the clock-gate primitive.
-LINT_PRAGMA_ALLOWED = {"hw/rtl/VX_platform.vh", "hw/rtl/VX_define.vh", "hw/rtl/libs/VX_clockgate.sv"}
+# the per-signal waivers, and the latch in the ICG cell model.
+LINT_PRAGMA_ALLOWED = {"hw/rtl/VX_platform.vh", "hw/rtl/VX_define.vh", "hw/syn/libs/no_mem/VX_clockgate_asic.v"}
 
 CHECKS = [
     ("V-STY-1", "tab character",

@@ -11,15 +11,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <VX_types.h>
 #include "memory.h"
-#include <vector>
+#include <VX_types.h>
+#include <deque>
+#include <dram_sim.h>
+#include <iostream>
 #include <queue>
 #include <sstream>
-#include <unordered_map>
-#include <iostream>
 #include <stdlib.h>
-#include <dram_sim.h>
+#include <unordered_map>
+#include <vector>
 
 #include "mem_block_pool.h"
 #include "constants.h"
@@ -36,6 +37,12 @@ private:
 	// registered valid/ready handshake at the device boundary, adding two
 	// cycles beyond the response register.
 	static constexpr uint64_t RSP_BOUNDARY_DELAY = 3;
+
+  // A write asking for a store response that no cache level answered is
+  // answered as memory takes it (an acknowledgement queue of 4): the ack is
+  // presented the next cycle and the write goes on without the request.
+  static constexpr uint32_t WRSP_QUEUE = 4;
+  std::deque<std::pair<uint32_t, MemRsp>> wr_acks_; // (bank, ack) not yet sent
 
 	Memory*   simobject_;
 	Config    config_;
@@ -93,6 +100,7 @@ public:
 	// flight.
 	void reset() {
 		dram_sim_.reset();
+    wr_acks_.clear();
 		if (!SimPlatform::instance().launch_resetting()) {
 			pending_reads_.add(-int64_t(pending_reads_.value()));
 		}
@@ -101,13 +109,27 @@ public:
 	void tick() {
 		dram_sim_.tick();
 
+    while (!wr_acks_.empty()) {
+      auto &ack = wr_acks_.front();
+      if (!bank_rsp_out_.at(ack.first).try_send(ack.second, 1)) {
+        break;
+      }
+      DT(3, simobject_->name() << " mem-wrsp" << ack.first << ": " << ack.second);
+      wr_acks_.pop_front();
+    }
+
 		uint32_t num_banks = config_.dram.num_channels;
 		uint32_t lg2_block_size = log2ceil(config_.dram.block_size);
 		for (uint32_t i = 0; i < num_banks; ++i) {
-			if (bank_req_in_.at(i).empty() || !dram_sim_.can_accept(i))
+      if (bank_req_in_.at(i).empty() || !dram_sim_.can_accept(i)) {
 				continue;
+      }
 
 			auto& mem_req = bank_req_in_.at(i).peek();
+      const bool wrsp = mem_req.is_write() && mem_req.flags.strsp;
+      if (wrsp && wr_acks_.size() >= WRSP_QUEUE) {
+        continue;
+      }
 
 			std::shared_ptr<mem_block_t> rsp_data;
 			if (ram_) {
@@ -144,6 +166,16 @@ public:
 
 			// enqueue the request to the memory system
 			auto req_args = new DramCallbackArgs{this, mem_req, i, rsp_data};
+      if (wrsp) {
+        req_args->request.flags.strsp = 0;
+        MemRsp ack{mem_req.tag, mem_req.hart_id, mem_req.uuid};
+        ack.write_ack = true;
+        if (wr_acks_.empty() && bank_rsp_out_.at(i).try_send(ack, 1)) {
+          DT(3, simobject_->name() << " mem-wrsp" << i << ": " << ack);
+        } else {
+          wr_acks_.emplace_back(i, ack);
+        }
+      }
 			uint64_t bank_addr = ((mem_req.addr >> lg2_block_size) / num_banks) << lg2_block_size;
 			dram_sim_.send_request(
 				i,
@@ -166,8 +198,7 @@ public:
 					}
 					return false; // stall
 				},
-				req_args
-			);
+          req_args);
 
 			DT(3, simobject_->name() << " mem-req" << i << ": " << mem_req);
 			if (mem_req.is_write()) {

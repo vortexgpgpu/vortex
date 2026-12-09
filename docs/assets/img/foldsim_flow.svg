@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 420" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
+  </defs>
+
+  <style>
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .numi    { fill:#c0392b; font-size:15px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1240" height="420" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Foldsim integration — build (hw/syn/foldsim) and run (sw/runtime/foldsim)</text>
+
+  <rect x="24" y="56" width="1192" height="160" class="grp"/>
+  <text x="36" y="76" class="tt">build: make -C hw/syn/foldsim CONFIGS=...</text>
+
+  <rect x="40" y="90" width="270" height="110" rx="6" class="unit"/>
+  <text x="42" y="114" class="tb"><tspan class="num">①</tspan> prepare sources</text>
+  <text x="52" y="136" class="ts">Vortex tree as native flows;</text>
+  <text x="52" y="152" class="ts">ram_fold.py; check_ip_contracts.py;</text>
+  <text x="52" y="168" class="ts">foldsim-lift (FOLDSIM_LIFT)</text>
+
+  <rect x="336" y="90" width="270" height="110" rx="6" class="unit"/>
+  <text x="338" y="114" class="tb"><tspan class="num">②</tspan> compile</text>
+  <text x="348" y="136" class="ts">foldsim driver on foldsim_target:</text>
+  <text x="348" y="152" class="ts">FOLDSIM_CLASSES, FOLDSIM_FLAGS</text>
+  <text x="348" y="168" class="ts">→ foldsim_sim.sv, .json, .vh</text>
+
+  <rect x="632" y="90" width="270" height="110" rx="6" class="unit"/>
+  <text x="634" y="114" class="tb"><tspan class="num">③</tspan> kernel</text>
+  <text x="644" y="136" class="ts">foldsim_flow.py: foldsim_afu,</text>
+  <text x="644" y="152" class="ts">kernel header, kernel_srcs.f;</text>
+  <text x="644" y="168" class="ts">one memory port per bank</text>
+
+  <rect x="928" y="90" width="272" height="110" rx="6" class="mem"/>
+  <text x="930" y="114" class="tb"><tspan class="num">④</tspan> image or emulation</text>
+  <text x="940" y="136" class="ts">hw: package-ip, slashkit link</text>
+  <text x="940" y="152" class="ts">→ .vbin; avedsim: sim/foldsim</text>
+  <text x="940" y="168" class="ts">→ libfoldsim_emul.so</text>
+
+  <rect x="24" y="240" width="1192" height="160" class="grp"/>
+  <text x="36" y="260" class="tt">run: --driver=foldsim under the runtime's command-processor model</text>
+
+  <rect x="40" y="274" width="370" height="110" rx="6" class="sw"/>
+  <text x="42" y="298" class="tb"><tspan class="num">⑤</tspan> open</text>
+  <text x="52" y="320" class="ts">ID and VERSION check; bank-model registers</text>
+  <text x="52" y="336" class="ts">from VX_CFG_PLATFORM_MEMORY_*; refuse</text>
+  <text x="52" y="352" class="ts">tFAW-uncovered memory; reset (64 cycles)</text>
+
+  <rect x="436" y="274" width="370" height="110" rx="6" class="sw"/>
+  <text x="438" y="298" class="tb"><tspan class="num">⑥</tspan> launch</text>
+  <text x="448" y="320" class="ts">DCR writes and start as commands; DMA</text>
+  <text x="448" y="336" class="ts">at kMemBase + address; poll busy;</text>
+  <text x="448" y="352" class="ts">device error latched on failure</text>
+
+  <rect x="832" y="274" width="368" height="110" rx="6" class="sw"/>
+  <text x="834" y="298" class="tb"><tspan class="num">⑦</tspan> close</text>
+  <text x="844" y="320" class="ts">print target and host cycles, per-class</text>
+  <text x="844" y="336" class="ts">finishes, memory waits, per-channel</text>
+  <text x="844" y="352" class="ts">bank counters</text>
+
+  <line x1="310" y1="145" x2="332" y2="145" class="flow"/>
+  <line x1="606" y1="145" x2="628" y2="145" class="flow"/>
+  <line x1="902" y1="145" x2="924" y2="145" class="flow"/>
+  <path d="M1064 200 L1064 226 L225 226 L225 270" class="flow"/>
+  <line x1="410" y1="329" x2="432" y2="329" class="flow"/>
+  <line x1="806" y1="329" x2="828" y2="329" class="flow"/>
+</svg>

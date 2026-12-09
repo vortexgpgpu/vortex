@@ -41,15 +41,15 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire [NUM_EX_UNITS-1:0] fu_goingfull;
     wire [NUM_EX_UNITS-1:0] fu_full;
 
-    // going-full (not full): a 1-slot guard band covers the registered suppress
-    // lag. An exact unit has none: it flags the count this cycle's issue and
-    // release bring it to, so issue stops at exactly its credits. With one
-    // credit per queue entry an issued op never stalls in the shared
-    // operand-collection path. The ALU and the FPU may hold more, to cover the
-    // operand read: their op then waits at the collector's output until its
-    // queue frees an entry. Neither unit's inputs wait on another
-    // unit, and at commit the ALU yields only to the FPU, whose results its
-    // tags bound, so the wait always ends.
+    // going-full (not full): a 1-slot guard band keeps outstanding instructions
+    // within the credits despite the registered suppress lag. An exact unit has
+    // none: it flags the count this cycle's issue and release bring it to, so
+    // issue stops at exactly its credits. A credit is one instruction; with
+    // SIMD_COUNT > 1 its packets can outnumber the queue's slots, and the ALU
+    // and the FPU may hold more credits than queue entries, to cover the
+    // operand read, so an issued op may wait in operand collection behind a
+    // full queue. The FU drains its queue without the issue side, so the wait
+    // ends.
     for (genvar e = 0; e < NUM_EX_UNITS; ++e) begin : g_fu_goingfull
         wire fu_alm_full;
         VX_pending_size #(
