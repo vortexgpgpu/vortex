@@ -50,7 +50,7 @@ module VX_tcu_tfr_mul_f4 import VX_tcu_pkg::*;
     output logic [TCK-1:0]            sig_zero
 );
     `UNUSED_SPARAM (INSTANCE_ID)
-    `UNUSED_SPARAM (W)
+    `UNUSED_PARAM (W)
     `UNUSED_PARAM (SF)
     `UNUSED_VAR ({clk, enable, req_id, valid_in, fmt_f})
 

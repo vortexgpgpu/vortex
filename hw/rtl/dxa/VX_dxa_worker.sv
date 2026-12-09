@@ -32,7 +32,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     VX_mem_bus_if.master smem_bus_if
 );
     `UNUSED_SPARAM (INSTANCE_ID)
-    `UNUSED_SPARAM (WORKER_ID)
+    `UNUSED_PARAM (WORKER_ID)
 
     localparam GMEM_BYTES      = `VX_CFG_L1_LINE_SIZE;
     localparam GMEM_DATAW      = GMEM_BYTES * 8;
