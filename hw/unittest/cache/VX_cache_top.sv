@@ -122,7 +122,9 @@ module VX_cache_top import VX_gpu_pkg::*; #(
     input  wire                     mem_rsp_valid [MEM_PORTS],
     input  wire [`CS_SECTOR_WIDTH-1:0] mem_rsp_data [MEM_PORTS],
     input  wire [MEM_TAG_WIDTH-1:0] mem_rsp_tag [MEM_PORTS],
-    output wire                     mem_rsp_ready [MEM_PORTS]
+    output wire                     mem_rsp_ready [MEM_PORTS],
+    // the tag stores' walk after reset is in progress
+    output wire                     reset_busy
 );
     VX_mem_bus_if #(
         .DATA_SIZE (WORD_SIZE),
@@ -208,7 +210,8 @@ module VX_cache_top import VX_gpu_pkg::*; #(
         .reset          (reset),
         .core_bus_if    (core_bus_if),
         .mem_bus_if     (mem_bus_if),
-        `UNUSED_PIN (req_empty)
+        `UNUSED_PIN (req_empty),
+        .reset_busy     (reset_busy)
     );
 
 endmodule

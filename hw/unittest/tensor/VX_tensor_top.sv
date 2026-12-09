@@ -422,7 +422,8 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
         .reset          (reset),
         .core_bus_if    (all_dc_core_if),
         .mem_bus_if     (dcache_mem_bus_if),
-        `UNUSED_PIN (req_empty)
+        `UNUSED_PIN (req_empty),
+        `UNUSED_PIN (reset_busy)
     );
 
     // ========================================================================
@@ -559,7 +560,8 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
         .reset          (reset),
         .core_bus_if    (l2_core_if),
         .mem_bus_if     (l2_mem_if),
-        `UNUSED_PIN (req_empty)
+        `UNUSED_PIN (req_empty),
+        `UNUSED_PIN (reset_busy)
     );
 
     assign empty = (& mem_unit_empty) && (& lsu_sched_empty) && !dxa_busy;

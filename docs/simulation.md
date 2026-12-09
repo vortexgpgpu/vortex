@@ -134,9 +134,8 @@ latencies, not rtlsim's DPI cores. To compare with rtlsim, give rtlsim the same
 configuration, and the AXI id width the flow derives (4 + log2 of the memory
 banks: 9 for `h100`), with `AXI_BUS=1 AXI_MEM_MODEL=bank`:
 `CONFIGS="-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FPU_USE_DSP=1 -DVX_CFG_TCU_USE_DSP=1 -DVX_CFG_RTU_USE_DSP=1 -DPLATFORM_MEMORY_ID_WIDTH=9"`.
-Retired instructions match; cycles do not yet, and they move with
-`FOLDSIM_CPU_MMIO_CYCLES`, the target cycles each register access runs (16),
-which the in-process target's cycles do not: the cause is open. `FOLDSIM_CPU_STATS=1`
+Retired instructions and cycles then match exactly (default configuration:
+vecadd 1,456, sgemm 787,527, raycast 17,285,344 cycles). `FOLDSIM_CPU_STATS=1`
 prints the simulator's speed at exit.
 
 The flow needs CIRCT (`circt-verilog`, `circt-opt`, `firtool`) and Foldsim

@@ -330,7 +330,8 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             .reset          (reset),
             .core_bus_if    (dmmu_phys_if),
             .mem_bus_if     (all_dc_mem_if[s * L1_MEM_PORTS +: L1_MEM_PORTS]),
-            `UNUSED_PIN (req_empty)
+            `UNUSED_PIN (req_empty),
+            `UNUSED_PIN (reset_busy)
         );
 
         if (INCLUDE_IMMU != 0) begin : g_immu
@@ -449,7 +450,8 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
                 .reset          (reset),
                 .core_bus_if    (immu_phys_if),
                 .mem_bus_if     (ic_mem_if),
-                `UNUSED_PIN (req_empty)
+                `UNUSED_PIN (req_empty),
+                `UNUSED_PIN (reset_busy)
             );
         end else begin : g_no_immu
             // Keep the socket arbiter at the package's width (so
@@ -674,7 +676,8 @@ module VX_vm_top import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .reset          (reset),
         .core_bus_if    (l2_core_if),
         .mem_bus_if     (l2_mem_if),
-        `UNUSED_PIN (req_empty)
+        `UNUSED_PIN (req_empty),
+        `UNUSED_PIN (reset_busy)
     );
 
     assign empty = (& dmmu_empty) && (& immu_empty) && l2tlb_empty && ptw_empty;

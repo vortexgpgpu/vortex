@@ -229,6 +229,7 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .TAG_WIDTH (L2_MEM_TAG_WIDTH)
     ) l2_mem_bus_if[L2_MEM_PORTS]();
     wire l2_req_empty;
+    wire l2_reset_busy; // the L2 still in its walk after reset
 
     VX_cache_wrap #(
         .INSTANCE_ID    (`SFORMATF(("%s-l2cache", INSTANCE_ID))),
@@ -271,7 +272,8 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     `endif
         .core_bus_if    (per_socket_mem_bus_if),
         .mem_bus_if     (l2_mem_bus_if),
-        .req_empty      (l2_req_empty)
+        .req_empty      (l2_req_empty),
+        .reset_busy     (l2_reset_busy)
     );
 
     // Cluster DCR distribution — declared before its consumers (sockets/gfx).
@@ -709,9 +711,9 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
     wire busy_r;
 `ifdef EXT_GFX_ANY_ENABLE
-    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy) | socket_issued_busy | gfx_busy | mmu_busy | l2_link_busy | ~l2_req_empty, 1'b1, 1, (NUM_SOCKETS > 1));
+    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy) | socket_issued_busy | gfx_busy | mmu_busy | l2_link_busy | ~l2_req_empty | l2_reset_busy, 1'b1, 1, (NUM_SOCKETS > 1));
 `else
-    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy) | socket_issued_busy | mmu_busy | l2_link_busy | ~l2_req_empty, 1'b1, 1, (NUM_SOCKETS > 1));
+    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy) | socket_issued_busy | mmu_busy | l2_link_busy | ~l2_req_empty | l2_reset_busy, 1'b1, 1, (NUM_SOCKETS > 1));
 `endif
     assign busy = busy_r | dcr_bus_if.req_valid | launch_link_busy;
 

@@ -78,7 +78,9 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
 
     // no uncached or outgoing request waiting in the arbiters or bypass paths
-    output wire             req_empty
+    output wire             req_empty,
+    // a cache is still in its walk after reset
+    output wire             reset_busy
 );
     localparam NUM_CACHES = `UP(NUM_UNITS);
     localparam PASSTHRU   = (NUM_UNITS == 0);
@@ -102,6 +104,8 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     ) arb_core_bus_if[NUM_CACHES * NUM_REQS]();
     wire [NUM_REQS-1:0]   core_arb_empty;
     wire [NUM_CACHES-1:0] cache_req_empty;
+    wire [NUM_CACHES-1:0] cache_reset_busy;
+    assign reset_busy = (| cache_reset_busy);
     wire [MEM_PORTS-1:0]  mem_arb_empty;
     assign req_empty = (& core_arb_empty) && (& cache_req_empty) && (& mem_arb_empty);
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_arb
@@ -208,7 +212,8 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .reset       (reset),
             .core_bus_if (arb_core_bus_if[i * NUM_REQS +: NUM_REQS]),
             .mem_bus_if  (cache_mem_bus_if[i * MEM_PORTS +: MEM_PORTS]),
-            .req_empty   (cache_req_empty[i])
+            .req_empty   (cache_req_empty[i]),
+            .reset_busy  (cache_reset_busy[i])
         );
     end
     for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_mem_bus_if

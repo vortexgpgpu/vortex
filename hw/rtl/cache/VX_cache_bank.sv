@@ -108,6 +108,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // open while any bank is busy.
     output wire                         busy,
 `endif
+    // The tag store's walk after reset is in progress: the bank takes no
+    // request yet, so the device is not idle.
+    output wire                         reset_busy,
     output wire                         flush_end
 );
     localparam PIPELINE_STAGES = LATENCY;
@@ -2236,6 +2239,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         end
     end
 `endif
+
+    assign reset_busy = init_valid;
 
 `ifdef VX_CFG_CLOCK_GATING_ENABLE
     assign busy = ~no_pending_req || flush_busy || replay_valid || fwd_pending

@@ -87,7 +87,9 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
 
     // no uncached or outgoing request waiting in the bypass path
-    output wire             req_empty
+    output wire             req_empty,
+    // the cache is still in its walk after reset
+    output wire             reset_busy
 );
     `STATIC_ASSERT(NUM_BANKS == (1 << `CLOG2(NUM_BANKS)), ("invalid parameter"))
     localparam CACHE_MEM_TAG_WIDTH = cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH);
@@ -279,9 +281,11 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
         `ifdef VX_CFG_CLOCK_GATING_ENABLE
             .cg_busy        (cache_cg_busy),
         `endif
+            .reset_busy     (reset_busy),
             .nc_req_empty   (req_empty)
         );
     end else begin : g_passthru
+        assign reset_busy = 1'b0;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_cache_if
             VX_mem_bus_idle_slave core_bus_cache_idle (
                 .bus_if (core_bus_cache_if[i])

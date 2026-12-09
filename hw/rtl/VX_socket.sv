@@ -165,6 +165,11 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     wire icache_req_empty;
     wire tcache_req_empty;
     wire rtcache_req_empty;
+    // the socket's caches still in their walk after reset
+    wire icache_reset_busy;
+    wire dcache_reset_busy;
+    wire tcache_reset_busy;
+    wire rtcache_reset_busy;
 
     VX_cache_cluster #(
         .INSTANCE_ID    (`SFORMATF(("%s-icache", INSTANCE_ID))),
@@ -204,7 +209,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .reset          (reset),
         .core_bus_if    (icache_phys_bus_if),
         .mem_bus_if     (icache_mem_bus_if),
-        .req_empty      (icache_req_empty)
+        .req_empty      (icache_req_empty),
+        .reset_busy     (icache_reset_busy)
     );
 
     ///////////////////////////////////////////////////////////////////////////
@@ -301,7 +307,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .reset          (reset),
         .core_bus_if    (dcache_link_bus_if),
         .mem_bus_if     (dcache_mem_bus_if),
-        .req_empty      (dcache_req_empty)
+        .req_empty      (dcache_req_empty),
+        .reset_busy     (dcache_reset_busy)
     );
 
     ///////////////////////////////////////////////////////////////////////////
@@ -689,7 +696,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     `endif
         .core_bus_if    (tcache_flushable_bus_if),
         .mem_bus_if     (tcache_mem_bus_tmp_if),
-        .req_empty      (tcache_req_empty)
+        .req_empty      (tcache_req_empty),
+        .reset_busy     (tcache_reset_busy)
     );
 `endif // VX_CFG_EXT_TEX_ENABLE
 
@@ -855,7 +863,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     `endif
         .core_bus_if    (rtcache_flushable_bus_if),
         .mem_bus_if     (rtcache_mem_bus_tmp_if),
-        .req_empty      (rtcache_req_empty)
+        .req_empty      (rtcache_req_empty),
+        .reset_busy     (rtcache_reset_busy)
     );
 `endif // VX_CFG_EXT_RTU_ENABLE
 
@@ -1368,16 +1377,21 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // the dcache or in its caches' uncached paths or arbiters.
 `ifndef VX_CFG_EXT_TEX_ENABLE
     assign tcache_req_empty = 1'b1;
+    assign tcache_reset_busy = 1'b0;
 `endif
 `ifndef VX_CFG_EXT_RTU_ENABLE
     assign rtcache_req_empty = 1'b1;
+    assign rtcache_reset_busy = 1'b0;
 `endif
     wire mem_req_empty = icache_req_empty && dcache_req_empty && tcache_req_empty
                       && rtcache_req_empty && mem_arb_empty;
+    // After reset the caches walk their tag stores before they take a request:
+    // the socket is not idle until they are done.
+    wire cache_reset_busy = icache_reset_busy | dcache_reset_busy | tcache_reset_busy | rtcache_reset_busy;
     wire issued_busy = BUSY_REG ? (dcr_bus_if.req_valid | (| per_core_kmu_fire)) : 1'b0;
     wire skid_busy   = BUSY_REG ? (| per_core_kmu_valid) : 1'b0;
     wire busy_r;
-    `BUFFER_EX(busy_r, (|per_core_busy) | (|per_core_lsu_busy) | dcache_link_busy | ~mem_req_empty | mmu_busy | issued_busy, 1'b1, 1, BUSY_REG);
+    `BUFFER_EX(busy_r, (|per_core_busy) | (|per_core_lsu_busy) | dcache_link_busy | ~mem_req_empty | cache_reset_busy | mmu_busy | issued_busy, 1'b1, 1, BUSY_REG);
     assign busy = busy_r | skid_busy;
 
 endmodule

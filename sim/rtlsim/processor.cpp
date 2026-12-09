@@ -421,13 +421,30 @@ private:
       this->eval();
     }
 
-  #ifdef AXI_BUS
+    // Then until the device is idle: the caches walk their tag stores after
+    // reset before they take a request, and a host that issues its first
+    // command earlier runs that command behind the walk.
+    constexpr uint32_t RESET_IDLE_TIMEOUT = 1u << 24;
+    uint32_t idle_wait = 0;
+    while (device_->busy) {
+      if (++idle_wait > RESET_IDLE_TIMEOUT) {
+        std::cerr << "Error: the device is still busy " << RESET_IDLE_TIMEOUT
+                  << " cycles after reset" << std::endl;
+        std::abort();
+      }
+      device_->clk = 0;
+      this->eval();
+      device_->clk = 1;
+      this->eval();
+    }
+
+#ifdef AXI_BUS
     this->axi_drive();
-  #else
+#else
     for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
       device_->mem_req_ready[b] = 1;
     }
-  #endif
+#endif
   }
 
 #ifdef AXI_BUS

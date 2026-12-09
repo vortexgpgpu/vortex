@@ -82,6 +82,8 @@ module VX_cache import VX_gpu_pkg::*; #(
     // the parent's clock gate stays open.
     output wire             cg_busy,
 `endif
+    // a bank's tag store is still in its walk after reset
+    output wire             reset_busy,
     // nothing held between this level's inputs and its memory side, on either path
     input wire              nc_req_empty
 );
@@ -184,6 +186,7 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire                 flush_skip;
     wire [`UP(UUID_WIDTH)-1:0] flush_uuid;
     wire [NUM_BANKS-1:0] per_bank_flush_end;
+    wire [NUM_BANKS-1:0] per_bank_reset_busy;
 `ifdef VX_CFG_CLOCK_GATING_ENABLE
     wire [NUM_BANKS-1:0] per_bank_busy;
     wire                 init_busy;
@@ -772,6 +775,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         `ifdef VX_CFG_CLOCK_GATING_ENABLE
             .busy               (per_bank_busy[bank_id]),
         `endif
+            .reset_busy         (per_bank_reset_busy[bank_id]),
             .flush_end          (per_bank_flush_end[bank_id])
         );
     end
@@ -1202,6 +1206,8 @@ module VX_cache import VX_gpu_pkg::*; #(
     assign cache_perf.mem_stalls   = perf_mem_stalls;
     assign cache_perf.crsp_stalls  = perf_crsp_stalls;
 `endif
+
+    assign reset_busy = (| per_bank_reset_busy);
 
 `ifdef VX_CFG_CLOCK_GATING_ENABLE
 `ifdef DBG_FLUSH_STALL

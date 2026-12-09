@@ -100,6 +100,9 @@ module VX_graphics import VX_gpu_pkg::*
 
     wire rcache_req_empty;
     wire ocache_req_empty;
+    // the caches still in their walk after reset
+    wire rcache_reset_busy;
+    wire ocache_reset_busy;
 
     // Fan one DCR slave input out to one master per consumer unit. Each
     // unit's internal case-statement filters by DCR address range. The
@@ -357,7 +360,8 @@ module VX_graphics import VX_gpu_pkg::*
     `endif
         .core_bus_if    (rcache_flushable_bus_if),
         .mem_bus_if     (rcache_mem_bus_tmp_if),
-        .req_empty      (rcache_req_empty)
+        .req_empty      (rcache_req_empty),
+        .reset_busy     (rcache_reset_busy)
     );
 
     VX_mem_bus_connect rcache_mem_bus_connect (
@@ -809,7 +813,8 @@ module VX_graphics import VX_gpu_pkg::*
     `endif
         .core_bus_if    (ocache_flushable_bus_if),
         .mem_bus_if     (ocache_mem_bus_tmp_if),
-        .req_empty      (ocache_req_empty)
+        .req_empty      (ocache_req_empty),
+        .reset_busy     (ocache_reset_busy)
     );
 
     VX_mem_bus_connect ocache_mem_bus_connect (
@@ -863,10 +868,13 @@ module VX_graphics import VX_gpu_pkg::*
     wire om_busy_any = 1'b0;
     wire om_req_busy = 1'b0;
     assign ocache_req_empty = 1'b1;
+    assign ocache_reset_busy = 1'b0;
 `endif
 `ifndef VX_CFG_EXT_RASTER_ENABLE
     assign rcache_req_empty = 1'b1;
+    assign rcache_reset_busy = 1'b0;
 `endif
-    assign busy = raster_busy_any || om_busy_any || om_req_busy || ~rcache_req_empty || ~ocache_req_empty;
+    assign busy = raster_busy_any || om_busy_any || om_req_busy || ~rcache_req_empty || ~ocache_req_empty
+               || rcache_reset_busy || ocache_reset_busy;
 
 endmodule

@@ -153,6 +153,7 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
     ) mem_bus_if[L3_MEM_PORTS]();
     // no request held in the L3 bypass path short of the memory ports
     wire l3_req_empty;
+    wire l3_reset_busy; // the L3 still in its walk after reset
 
     VX_cache_wrap #(
         .INSTANCE_ID    ("l3cache"),
@@ -196,7 +197,8 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
 
         .core_bus_if    (per_cluster_mem_bus_if),
         .mem_bus_if     (mem_bus_if),
-        .req_empty      (l3_req_empty)
+        .req_empty      (l3_req_empty),
+        .reset_busy     (l3_reset_busy)
     );
 
 `ifdef VX_CFG_EXT_GEOM_ENABLE
@@ -557,7 +559,7 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
         assign per_cluster_kmu_valid[c] = per_cluster_kmu_bus_if[c].valid;
     end
     wire busy_r;
-    `BUFFER_EX(busy_r, kmu_busy | dcr_bus_if.req_valid | (|per_cluster_busy) | dev_mmu_busy | ~l3_req_empty, 1'b1, 1, (`VX_CFG_NUM_CLUSTERS > 1));
+    `BUFFER_EX(busy_r, kmu_busy | dcr_bus_if.req_valid | (|per_cluster_busy) | dev_mmu_busy | ~l3_req_empty | l3_reset_busy, 1'b1, 1, (`VX_CFG_NUM_CLUSTERS > 1));
     assign busy = busy_r | kmu_busy | dcr_bus_if.req_valid | (|per_cluster_kmu_valid) | cp_mem_busy;
 
 `ifdef PERF_ENABLE
