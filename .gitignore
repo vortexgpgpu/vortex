@@ -32,3 +32,4 @@ third_party/ramulator_ext/*.o
 third_party/ramulator_ext/*.so
 third_party/softfloat.opts
 third_party/softfloat_cross/
+third_party/cocogfx_cross/

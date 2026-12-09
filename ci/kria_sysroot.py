@@ -47,6 +47,8 @@ PACKAGES = [
     "libgcc-s1", "libgcc-13-dev", "libstdc++6", "libstdc++-13-dev",
     "libdrm2", "libdrm-dev", "libpng16-16t64", "libpng-dev",
     "zlib1g", "zlib1g-dev",
+    # cocogfx's trace loader (the graphics tests' .cgltrace scenes)
+    "libboost-serialization1.83.0", "libboost-serialization1.83-dev", "libboost1.83-dev",
 ]
 
 GCC_CANDIDATES = [
