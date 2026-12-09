@@ -11,13 +11,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <stdio.h>
-#include <math.h>
-#include <iostream>
-#include <rvfloats.h>
-#include <util.h>
-#include <nan_box.h>
 #include "svdpi.h"
+#include <iostream>
+#include <math.h>
+#include <nan_box.h>
+#include <rvfloats.h>
+#include <stdio.h>
+#include <util.h>
 
 using namespace vortex;
 
