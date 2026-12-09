@@ -85,9 +85,13 @@ RT_HDRS := $(wildcard $(SW_COMMON_DIR)/*.h) \
            $(wildcard $(RT_COMMON_DIR)/*.h) \
            $(wildcard $(INC_DIR)/*.h)
 
+# Every test Makefile builds this library, concurrently and with its own
+# CONFIGS, so it is relinked while other tests link against it: it is written
+# to a PID-suffixed file and renamed into place, and a reader sees the old
+# library or the new one, never a partial file.
 $(OUT_DIR)/$(PROJECT): $(SRCS) $(RT_HDRS) $(CONFIG_FILE)
 	@mkdir -p $(OUT_DIR)
-	$(CXX) $(CXXFLAGS) $(filter-out $(RT_HDRS) $(CONFIG_FILE),$^) $(LDFLAGS) -o $@
+	$(CXX) $(CXXFLAGS) $(filter-out $(RT_HDRS) $(CONFIG_FILE),$^) $(LDFLAGS) -o $@.tmp.$$$$ && mv -f $@.tmp.$$$$ $@
 
 # updates the timestamp when flags changed.
 # PID-suffixed tmp file: every test Makefile enters here (FORCE), concurrently.
