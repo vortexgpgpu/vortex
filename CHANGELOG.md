@@ -122,6 +122,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The simulation RTL elaborates outside Verilator.** The tracing packages import `dpi_trace` in their own scope (IEEE 1800
+  26.3), integer parameters are no longer marked unused as strings, and the DPI models need only `svdpi.h`. Test:
+  `rtl-sim-elab` (circt-verilog).
 - **`vx_wspawn` with a count above the warp count spawns every warp in RTL.** The count's upper bits were dropped, so a count of
   `2 * NUM_WARPS` or more spawned fewer warps, or none; it now clamps to all warps, as SimX does (whose 64-bit clamp is fixed
   too).

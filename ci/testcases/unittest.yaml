@@ -24,6 +24,15 @@ tests:
     xlen: [32]
     needs: [pyslang]
     touches: [hw/rtl, ci/decl_before_use.py, VX_config.toml]
+  # rtlsim's design (its sources, defines and top) elaborated by slang through
+  # the toolchain's circt-verilog, default and TCU+DXA, with and without the
+  # debug trace: Verilator accepts constructs the standard forbids (a package
+  # calling a compilation-unit DPI import, an int assigned to a string
+  # localparam), which no other simulation flow then elaborates.
+  - id: rtl-sim-elab
+    via: script
+    run: python3 ci/sim_elab.py --circt-verilog "$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin/circt-verilog"
+    touches: [hw/rtl, hw/dpi, sim/rtlsim, ci/sim_elab.py, VX_config.toml]
 
   # hw/scripts/ram_fold.py on a design that crosses every construct the pass
   # handles, simulated in lockstep against the unfolded design (Verilator and
