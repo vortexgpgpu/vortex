@@ -52,7 +52,7 @@
 
 		// The AFU is the CRTC of the DisplayPort output: it drives the
 		// DisplayPort subsystem's live-video layer and links to it in the
-		// graph (the endpoint is in the boot device tree, below).
+		// graph (the other endpoint is in the boot device tree, below).
 		xlnx,disp-bridge = <&zynqmp_dpsub>;
 		port {
 			vortex_crtc_out: endpoint {
@@ -62,25 +62,34 @@
 	};
 };
 
-// The DisplayPort subsystem takes its video from the PL live input and lets
-// an external CRTC (this AFU) own the DRM device. The Kria kernel's Xilinx
+// The DisplayPort end of the link. The boot device tree cannot name this
+// overlay's endpoint, so it carries the DisplayPort subsystem's endpoint
+// without a remote, and the overlay completes the link. Both directions are
+// read only when vortex-kria.ko builds the DRM pipeline, after the overlay is
+// applied: the pipeline follows the AFU's endpoint to find the DisplayPort
+// subsystem, and the DisplayPort encoder follows this one back to find its
+// CRTC.
+&dpsub_live_in {
+	remote-endpoint = <&vortex_crtc_out>;
+};
+
+// The boot device tree's side (README.md, "Boot device tree"). The
+// DisplayPort subsystem takes its video from the PL live input and lets an
+// external CRTC (this AFU) own the DRM device. The Kria kernel's Xilinx
 // DisplayPort driver switches to that mode when its node has a child named
 // "port", and then joins the CRTC's DRM pipeline as encoder and connector.
-// It is a node the kernel binds at boot, so this goes into the boot device
-// tree (README.md); it is kept here so the two ends of the link stay
-// together. The live video clock is the PS DP video reference clock, which
-// the block design routes through the PL to vid_clk and dp_video_in_clk, so
-// the DisplayPort driver still sets the pixel rate. The node must not keep a
+// The node is bound at boot, which is why this cannot be in the overlay. The
+// live video clock is the PS DP video reference clock, which the block
+// design routes through the PL to vid_clk and dp_video_in_clk, so the
+// DisplayPort driver still sets the pixel rate. The node must not keep a
 // "ports" container: the graph code would look only there.
 //
 // &zynqmp_dpsub {
 // 	clocks = <&zynqmp_clk TOPSW_LSBUS>, <&zynqmp_clk DP_AUDIO_REF>,
 // 		 <&zynqmp_clk DP_VIDEO_REF>;
 // 	clock-names = "dp_apb_clk", "dp_aud_clk", "dp_live_video_in_clk";
-// 	port@0 {
-// 		reg = <0>;
+// 	port {
 // 		dpsub_live_in: endpoint {
-// 			remote-endpoint = <&vortex_crtc_out>;
 // 		};
 // 	};
 // };

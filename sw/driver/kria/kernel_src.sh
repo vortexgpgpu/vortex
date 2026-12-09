@@ -24,6 +24,10 @@ DIFF=linux-xilinx_${KVER}.diff.gz
 declare -A SHA256=(
     [linux-xilinx_6.8.0.orig.tar.gz]=26512115972bdf017a4ac826cc7d3e9b0ba397d4f85cd330e4e4ff54c78061c8
     [linux-xilinx_6.8.0-1036.37.diff.gz]=c4153e2477adcabcef15fdd2b0f8ae4107f778297d614ab83fe180e4b8fecf7f
+    # 6.8.0-1015.16, the Kria Ubuntu 24.04.2 image's kernel: superseded, so not in the
+    # pool; the .dsc and diff are on Launchpad (POOL=https://launchpad.net/ubuntu/
+    # +archive/primary/+sourcefiles/linux-xilinx/6.8.0-1015.16)
+    [linux-xilinx_6.8.0-1015.16.diff.gz]=2f73ef45d2ddbb70e540fc657bf3c74a7c45d3b0663c10e0a6e45f723c332954
 )
 
 mkdir -p "$WORK/dl"

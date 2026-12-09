@@ -67,14 +67,18 @@ tree, not into the PL overlay:
 	clocks = <&zynqmp_clk TOPSW_LSBUS>, <&zynqmp_clk DP_AUDIO_REF>,
 		 <&zynqmp_clk DP_VIDEO_REF>;
 	clock-names = "dp_apb_clk", "dp_aud_clk", "dp_live_video_in_clk";
-	port@0 {
-		reg = <0>;
+	port {
 		dpsub_live_in: endpoint {
-			remote-endpoint = <&vortex_crtc_out>;
+			/* remote-endpoint: added by the PL overlay */
 		};
 	};
 };
 ```
+
+The endpoint has no `remote-endpoint` here: the AFU's endpoint exists only in
+the PL overlay, which the boot device tree cannot name. The overlay adds the
+property to `dpsub_live_in` when it is applied, and both ends are read only
+when `vortex-kria.ko` builds the DRM pipeline.
 
 - `#iommu-cells = <2>` lets each port take one entry with mask 0x3f, which
   matches all 64 AXI IDs of the port in one stream-match register (the
