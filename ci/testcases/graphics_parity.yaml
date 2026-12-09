@@ -50,7 +50,8 @@ tests:
 # A warp issued as several SFU packets (NUM_SFU_LANES below the thread
 # count): the texture unit returns them in issue order whatever order its core
 # finishes them in, as the commit stage's gather expects. This is the K26
-# graphics image's TEX configuration.
+# graphics image's TEX lane configuration (the image also leaves out
+# EXT_TEX_FMT, with which box renders the same).
 - id: box-1core-tex1lane
   app: gfx_draw3d
   drivers: [simx, rtlsim]

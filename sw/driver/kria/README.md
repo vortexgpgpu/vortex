@@ -28,10 +28,14 @@ When the AFU node links to the DisplayPort subsystem, the same module also
 creates the DRM device of the DisplayPort output, with the AFU as its CRTC
 (`vortex_kria_kms.c`, see "DisplayPort output").
 
-**Status: compile-checked only.** No KV260 was attached when this was written:
-the module (with and without KMS) and `arm_smmu.ko` build for
-6.8.0-1036-xilinx (arm64, vermagic matches, every imported symbol is exported
-by that kernel), but neither has been loaded on a board.
+**Status: compute path run on a KV260; DisplayPort output untested.** On
+6.8.0-1015-xilinx (both modules built on the board), with the SMMU enabled by
+the run-time overlay [`smmu_on.dtso`](smmu_on.dtso) and each image's overlay
+stripped of its display link (docs/kria_setup.md §4, "Without a reboot"),
+`arm_smmu.ko` binds the MMU-500 (48 SMRs, 16 context banks), this module joins
+the AFU to an IOMMU domain, and vecadd, sgemm_tcu, the display test and
+`gfx_draw3d` pass with no SMMU fault. The KMS half has only been built (also
+for 6.8.0-1036-xilinx, vermagic and symbols checked).
 
 ## The SMMU driver the Kria kernel lacks
 
@@ -353,16 +357,19 @@ board or with Ubuntu's `gcc-13-aarch64-linux-gnu`.
 
 ## Unverified on hardware
 
-Nothing here has run on a KV260. In particular:
+Run on a KV260 (compute-only, see Status): `arm_smmu.ko` binding the SMMU,
+the driver's probe, domain attach, map and unmap paths, the stream IDs of the
+AFU's ports, the host-memory coherency scheme (see "Coherency") and the CP's
+32-cycle pulse caught as a rising edge on SPI 89 (its count in
+`/proc/interrupts` rises with every completion; the runtime polls and does not
+wait on it). Not yet run:
 
-- **Probe and the SMMU.** `arm_smmu.ko` binding the ZynqMP SMMU, the
-  boot-device-tree changes, the four stream IDs and their masks, and the
-  driver's probe, domain attach and map paths.
+- **The boot device tree.** Enabling the SMMU and the DisplayPort live input
+  in the boot `.dtb` instead of by run-time overlay.
 - **Port QoS.** That the direct writes to the AFIFM4 QoS registers take
   effect from Linux (no firmware protection on that space), and that
   FabricQoSEn is 0 on the port.
-- **The interrupts.** Whether the GIC catches the CP's 32-cycle pulse as a
-  rising edge on SPI 89, and the display's level on SPI 90.
+- **The display interrupt.** The display's level on SPI 90 (KMS only).
 - **The DisplayPort output:**
   - that the Kria boot device tree's `zynqmp_dpsub` node takes the
     `port@0`/clock change without a `ports` container getting in the way;

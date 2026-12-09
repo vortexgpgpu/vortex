@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-only OR Apache-2.0
+/dts-v1/;
+/plugin/;
+// Run-time overlay: enables the ZynqMP SMMU (MMU-500) node that the stock Kria
+// device tree leaves disabled, with two cells (stream ID, mask) per iommus entry.
+&smmu {
+	status = "okay";
+	#iommu-cells = <2>;
+};

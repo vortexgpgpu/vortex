@@ -669,22 +669,31 @@ clock, 148.5 MHz pixel clock:
 
 | Image | GPU (`CONFIGS` beyond the card's) | LUT | FF | BRAM36 | DSP | WNS kernel / pixel |
 |---|---|---|---|---|---|---|
-| `tcu` | `EXT_TCU_ENABLE NUM_THREADS=8 NUM_FPU_LANES=4 FDIV_PE_RATIO=4 FSQRT_PE_RATIO=4` | 85,906 (73.4 %) | 92,183 | 67 | 72 | +0.043 / +1.221 ns |
-| `gfx` | `EXT_RASTER_ENABLE EXT_OM_ENABLE` (TEX in software) | 84,221 (71.9 %) | 116,411 | 93 | 64 | +0.119 / +1.654 ns |
-| `gfxtex` | `EXT_RASTER_ENABLE EXT_OM_ENABLE EXT_TEX_ENABLE NUM_SFU_LANES=1` | 92,232 (78.8 %) | 123,893 | 102 | 112 | +0.015 / +1.406 ns |
+| `tcu` | `EXT_TCU_ENABLE NUM_THREADS=8 NUM_FPU_LANES=4 FDIV_PE_RATIO=4 FSQRT_PE_RATIO=4` | 89,838 (76.7 %) | 97,139 | 67 | 72 | +0.008 / +1.255 ns |
+| `gfx` | `EXT_RASTER_ENABLE EXT_OM_ENABLE` (TEX in software) | 94,340 (80.6 %) | 123,948 | 93 | 64 | +0.016 / +0.929 ns |
+| `gfxtex` | `EXT_RASTER_ENABLE EXT_OM_ENABLE EXT_TEX_ENABLE EXT_TEX_FMT_DISABLE NUM_SFU_LANES=1` | 101,517 (86.7 %) | 131,745 | 102 | 85 | +0.044 / +1.249 ns |
 
 The `tcu` image shares one FPU lane per four threads (the FP divide and square
 root at a quarter rate): on simx, sgemm_tcu fp16→fp32 at 256³ takes 1.905M cycles,
 2.1× faster than 4 threads and within 0.3 % of 8 threads with a full FPU, for
 about 12K LUTs less. All three margins are thin; the critical paths are the
-tensor core's FEDP accumulator (`tcu`), the data-cache flush arbiter (`gfx`) and
-the CP's command fetch into its engine's command register (`gfxtex`). The CP
-DMA's chunk buffer is block RAM (7.5 tiles) since #513; its read address is kept
-off the flush compare and the chunk sizing, without which it was the worst path
-of all three images (to -1.26 ns). `gfx` and `gfxtex` close with
+CP crossbar's write-address arbiter into the enable of the CP DMA's chunk buffer
+(`tcu`) and the data cache's tag read into a data bank's write enable (`gfx`,
+`gfxtex`). `gfx` and `gfxtex` close with
 `IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt` (with the default strategy
 they missed by about 0.1 ns); a later change may need it on `tcu` too, or a
 lower `KERNEL_FREQ`. `report_cdc` is the same on all three (§3.8).
+
+**`gfxtex` leaves out the texture format extension.** With TEX enabled,
+`EXT_TEX_FMT` is on by default (BC1–7, half and packed float, sRGB); it adds
+about 10.6K LUTs to the texture core (the format decoder 5.1K, of which BC6 1.7K
+and BC7 1.6K, and the wide-texel path 3.1K). With it the image placed at
+112,857 LUTs (96.4 %) and failed to route (370 nets unrouted, congestion);
+without BPTC alone it would still be about 93.5 %. `EXT_TEX_FMT_DISABLE` keeps
+the base formats in hardware; a program samples the others in software when
+`misa` bit 19 is clear, as on any configuration without the extension. It also
+leaves out descriptor-mode TEX (bit 22), which builds on the format encodings,
+so on `gfxtex` only the DCR-bound texture stages reach the unit.
 
 **Hardware texturing** fits with one SFU lane (`NUM_SFU_LANES=1`): the TEX
 unit then serves one lane per cycle and the texture core shrinks from 17.6K to
@@ -726,16 +735,21 @@ pipelines over shared FP units — not done for this port.
 | TEX order | `gfx_draw3d` with one TEX lane against the reference image on rtlsim | `ci/testcases/graphics_parity.yaml` |
 | Regression | the XRT AFU with the display off: `demo`, `sgemm` on xrtsim | unchanged results |
 | Images | `tcu`, `gfx`, `gfxtex` built, routed, timing met, `report_cdc` reviewed | §7.1 |
-| Drivers | `vortex-kria.ko` (with and without KMS) and `arm_smmu.ko` compiled for 6.8.0-1036-xilinx; AArch64 runtime and demo programs linked against the Ubuntu 24.04 sysroot | not loaded on a board |
+| Drivers | `vortex-kria.ko` (with and without KMS) and `arm_smmu.ko` compiled for 6.8.0-1036-xilinx, and on the board for its 6.8.0-1015-xilinx; AArch64 runtime and demo programs linked against the Ubuntu 24.04 sysroot | compute path loaded and run on a KV260 (below) |
+| Board | KV260, Ubuntu 24.04, 6.8.0-1015-xilinx, images loaded compute-only with the run-time SMMU overlay (`docs/kria_setup.md` §4): vecadd and sgemm_tcu up to 256³ (`tcu`); the display test at 640×480 and the 12 `gfx_draw3d` traces at 128×128 (`gfx`, `gfxtex`), every frame bit-exact against simx; no SMMU faults | `docs/kria_setup.md` |
 
 ---
 
 ## 9. Not implemented
 
-1. **Board runs.** Nothing has run on a KV260 yet: the bitstreams, the overlay,
-   the kernel modules and the AArch64 runtime are built, not executed. The live
-   input's component order, the SMMU stream IDs and simultaneous J5/J6 output are
-   board checks.
+1. **DisplayPort output on the board.** The three images have run compute-only
+   on a KV260 (§8); the display engine's scanout, the live input's component
+   order and simultaneous J5/J6 output are still board checks. Instruction
+   counts of graphics draws vary between board runs in steps of 1,120 (frames
+   identical): the count depends on memory timing in the RTL itself (most
+   likely early depth culling racing earlier fragments' depth writes), and
+   rtlsim with the board's DRAM data rate (`PLATFORM_MEMORY_DATA_RATE=200`)
+   gives the board's count.
 2. **Beacon on dual-clock RAMs** (§3.8): needs the CIRCT read-retiming pass to
    take each read port's clock from its own address registers (next toolchain
    release); until then the display DUT is screened with its RAMs as written.

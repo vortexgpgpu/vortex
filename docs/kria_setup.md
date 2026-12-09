@@ -14,9 +14,12 @@ workstation in simulation — kriasim (the whole Kria AFU in Verilator), simx,
 rtlsim or gem5 — and on the **board**. The design is in
 [designs/kria_port.md](designs/kria_port.md).
 
-> **Status.** Everything below has run in simulation. On the board, the
-> bitstreams, overlays, kernel modules and AArch64 programs are built but have
-> not run yet: no KV260 was attached when this was written.
+> **Status.** Everything below has run in simulation. On a KV260 (Ubuntu
+> 24.04, kernel 6.8.0-1015-xilinx) the three images have run compute-only
+> (§4, "Without a reboot"): vecadd, sgemm_tcu up to 256³, the display test at
+> 640×480, and every `gfx_draw3d` trace at 128×128, bit-exact against simx.
+> The DisplayPort output (the boot device tree change, KMS, a monitor) has not
+> been tried on the board.
 
 ---
 
@@ -81,7 +84,7 @@ The first run builds the Verilator model (a few minutes); it ends with
 make -C tests/graphics/gfx_draw3d clean
 mkdir -p frames
 VORTEX_DISPLAY_DUMP=$PWD/frames \
-CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_SFU_LANES=1" \
+CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_NUM_SFU_LANES=1" \
   ./ci/blackbox.sh --driver=kria --app=gfx_draw3d --args="-w 128 -h 128 -t box.cgltrace -d -n 3"
 ```
 
@@ -127,7 +130,7 @@ make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=tcu \
            -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4"
 make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=gfxtex \
   IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt \
-  CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_SFU_LANES=1"
+  CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_NUM_SFU_LANES=1"
 make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=gfx \
   IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt \
   CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE"
@@ -169,6 +172,23 @@ which explains each of them.
    #iommu-cells = <2>; }`) and connect the DisplayPort controller's live input
    (`&zynqmp_dpsub` port 0 and its live clock), then recompile the `.dtb` in
    `/boot/firmware` with `dtc -@`. Reboot.
+
+   **Without a reboot** (compute and the display engine, no DisplayPort
+   output): leave the boot device tree alone, enable the SMMU at run time with
+   the overlay [`smmu_on.dtso`](../sw/driver/kria/smmu_on.dtso), and load each
+   image with its `vortex_afu.dtsi` stripped of the display link (the
+   `xlnx,disp-bridge` and `port` properties of the AFU node and the
+   `&dpsub_live_in` fragment), so the AFU overlay applies to the stock tree and
+   `vortex-kria.ko` probes without KMS:
+   ```bash
+   dtc -@ -I dts -O dtb -o smmu_on.dtbo smmu_on.dtso
+   sudo mkdir /sys/kernel/config/device-tree/overlays/smmu_on
+   sudo cp smmu_on.dtbo /sys/kernel/config/device-tree/overlays/smmu_on/dtbo
+   sudo insmod arm_smmu.ko               # then §6.1 from the image copy on
+   ```
+   The overlay lasts until the next reboot. `arm_smmu.ko` warns "Failed to
+   disable prefetcher" (an MMU-500 erratum workaround the secure firmware
+   owns); that is harmless.
 2. **Kernel modules.** Build them on the workstation against the board kernel's
    headers, or on the board:
    ```bash
@@ -198,7 +218,7 @@ make -C sw/runtime/stub HOST_ARCH=aarch64 CXX="$CXX"
 make -C sw/runtime/kria HOST_ARCH=aarch64 TARGET=hw CXX="$CXX"
 CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE" \
   make -C tests/regression/sgemm_tcu HOST_ARCH=aarch64 CXX="$CXX"
-CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_SFU_LANES=1" \
+CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_NUM_SFU_LANES=1" \
   make -C tests/graphics/gfx_draw3d HOST_ARCH=aarch64 CXX="$CXX"
 ```
 
@@ -284,6 +304,10 @@ CONFIGS="-DVX_CFG_DISPLAY_ENABLE" make -C tests/regression/display HOST_ARCH=aar
 # on the board
 LD_LIBRARY_PATH=~/vortex/lib VORTEX_DRIVER=kria ./display-aarch64 -w 1280 -h 720
 ```
+
+Give it a real mode (`-w`/`-h`). At its simulation default of 64×32 a frame
+lasts 127 µs, shorter than a host present, and the MAILBOX check that
+presents never wait for a vblank fails on the board.
 
 ---
 
