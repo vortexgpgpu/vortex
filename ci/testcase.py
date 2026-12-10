@@ -142,8 +142,8 @@ class Spec:
         # check that stops catching what it guards turns CI red.
         self.expect_fail = bool(entry.get("expect_fail", False))
         # fail_match: a regex the failing run's output must contain, for a
-        # control whose expected failure is a build error (which otherwise
-        # counts as a run that never reached the check).
+        # control whose expected failure is a build or setup error (which
+        # otherwise counts as a run that never reached the check).
         self.fail_match = entry.get("fail_match", "")
         # A case without its own `timeout` takes VX_CI_CASE_TIMEOUT (seconds) when
         # set, so one hang cannot hold a whole run (a gate's per-case cap).

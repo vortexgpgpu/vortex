@@ -794,8 +794,14 @@ tests:
    env: {VORTEXPIPE_CAPS_FORCE: om}, expect_fail: true}
 - {id: stage-nortu, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rtquery_full, target: "run-{driver}", vars: {NO_RTU: 1},
    touches: [tests/vulkan/common.mk, tests/vulkan/rtquery_full]}
+# A device without the RTU reports no trace depth, so a claimed RTU holds one
+# open trace per warp; rtquery_full holds two at once, so vortexpipe refuses its
+# query dispatch for the device (nested-trace) and STRICT fails the run before
+# any RTU instruction is emitted. That refusal is how stage-nortu fails when the
+# RTU bit is wrongly taken, so the control names it.
 - {id: ctl-stage-nortu, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/rtquery_full, target: "run-{driver}", vars: {NO_RTU: 1},
-   env: {VORTEXPIPE_CAPS_FORCE: rtu}, expect_fail: true}
+   env: {VORTEXPIPE_CAPS_FORCE: rtu}, expect_fail: true,
+   fail_match: 'launch_grid: Vortex path unavailable \(nested-trace\), STRICT mode refuses'}
 # Without the RTU a ray-tracing pipeline has no device route (lavapipe's own is a
 # recursive call graph), so VK_KHR_ray_tracing_pipeline and
 # VK_EXT_pipeline_library_group_handles are not offered; ray queries stay. The
