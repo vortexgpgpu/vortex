@@ -373,7 +373,8 @@ The single-level datapath run twice per mip-linear sample is a decision of
 - **Gain:** a descriptor hit costs 1 cycle; a miss costs 7 tcache reads (25
   without TEX_FMT) and 1 convert cycle. One store instead of a DCR bank plus a
   descriptor cache: Beacon, tex DUT (NT = 16, U55C profile), 76,018 → 71,141
-  LUTs and 61,211 → 60,228 FFs, no deeper path.
+  LUTs and 61,211 → 60,228 FFs, no deeper path; Vivado OOC (3.333 ns), 67,902 →
+  67,044 LUTs and 5,209 → 5,689 LUTRAM, 3 BRAM and 190 DSP unchanged.
 - **Cost:** every request takes the compare cycle (at most one every 2
   cycles); the first stage request after a state write waits 5 more cycles for
   the refresh. On the rtlsim `gfx_tex` cases these change cycles by −0.2 % to
