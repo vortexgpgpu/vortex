@@ -37,7 +37,12 @@
 # usage: vivado -mode batch -source kria_platform.tcl -tclargs <validate|impl> <sources.txt> <ip_dir>
 # environment: TOOL_DIR, KRIA_PART, KRIA_BOARD, KRIA_BOARD_CONNECTIONS,
 #   KERNEL_FREQ (MHz), AFU_MODULE, AFU_CTRL, AFU_MASTERS, AFU_IRQS, AFU_VIDEO,
-#   APP_NAME, JOBS, [IMPL_STRATEGY], [IMPL_MAX_THREADS]
+#   APP_NAME, JOBS, [IMPL_STRATEGY], [IMPL_MAX_THREADS], [SYNTH_ARGS], [OPT_ARGS],
+#   [PLACE_DIRECTIVE]
+# For a design near the part's capacity: SYNTH_ARGS are added to synth_design
+# (e.g. "-control_set_opt_threshold 16"), OPT_ARGS to opt_design (e.g.
+# "-control_set_merge -merge_equivalent_drivers"), PLACE_DIRECTIVE is
+# place_design's -directive (e.g. AltSpreadLogic_high).
 # outputs (current directory): <APP_NAME>.xsa, <APP_NAME>.bit, reports/
 
 if { $::argc != 3 } {
@@ -324,6 +329,10 @@ if {$step eq "validate"} {
 set_property synth_checkpoint_mode None [get_files kria_vortex.bd]
 generate_target all [get_files kria_vortex.bd]
 
+if {[info exists ::env(SYNTH_ARGS)] && $::env(SYNTH_ARGS) ne ""} {
+  set_property {STEPS.SYNTH_DESIGN.ARGS.MORE OPTIONS} $::env(SYNTH_ARGS) [get_runs synth_1]
+  puts "INFO: \[KRIA\] synth_design $::env(SYNTH_ARGS)"
+}
 launch_runs synth_1 -jobs $jobs
 wait_on_run synth_1
 if {[get_property PROGRESS [get_runs synth_1]] ne "100%"} {
@@ -334,6 +343,14 @@ set impl [get_runs impl_1]
 if {[info exists ::env(IMPL_STRATEGY)] && $::env(IMPL_STRATEGY) ne ""} {
   set_property strategy $::env(IMPL_STRATEGY) $impl
   puts "INFO: \[KRIA\] implementation strategy $::env(IMPL_STRATEGY)"
+}
+if {[info exists ::env(OPT_ARGS)] && $::env(OPT_ARGS) ne ""} {
+  set_property {STEPS.OPT_DESIGN.ARGS.MORE OPTIONS} $::env(OPT_ARGS) $impl
+  puts "INFO: \[KRIA\] opt_design $::env(OPT_ARGS)"
+}
+if {[info exists ::env(PLACE_DIRECTIVE)] && $::env(PLACE_DIRECTIVE) ne ""} {
+  set_property STEPS.PLACE_DESIGN.ARGS.DIRECTIVE $::env(PLACE_DIRECTIVE) $impl
+  puts "INFO: \[KRIA\] place_design -directive $::env(PLACE_DIRECTIVE)"
 }
 set_property STEPS.OPT_DESIGN.TCL.PRE $src_dir/pre_opt_hook.tcl $impl
 set_property STEPS.PHYS_OPT_DESIGN.IS_ENABLED true $impl

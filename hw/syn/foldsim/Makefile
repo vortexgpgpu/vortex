@@ -484,6 +484,10 @@ KRIA_TOP := $(KRIA_WORK)/foldsim_afu_bd.v
 KRIA_SRCS := $(KRIA_WORK)/kria_srcs.f
 KRIA_DTSI ?= $(SRC_DIR)/foldsim_kria.dtsi
 KRIA_JOBS ?= 8
+# Flow settings for a design near the part's capacity (kria_platform.tcl):
+# SYNTH_ARGS (synth_design), OPT_ARGS (opt_design), PLACE_DIRECTIVE.
+KRIA_FLOW_ENV = $(if $(SYNTH_ARGS),SYNTH_ARGS="$(SYNTH_ARGS)") $(if $(OPT_ARGS),OPT_ARGS="$(OPT_ARGS)") \
+	$(if $(PLACE_DIRECTIVE),PLACE_DIRECTIVE=$(PLACE_DIRECTIVE))
 KRIA_BOARD_FACT = $(shell python3 -c "import sys; sys.path.insert(0, '$(VORTEX_HOME)/hw/scripts'); import gen_platform as g; \
 	print(g.resolve(g.load_all(g.PLATFORM_DIR), '', '', '', '', '$(PLATFORM)').$(1))")
 $(KRIA_WORK)/ip/.done: $(SCRIPT_DIR)/xilinx_ip_gen.tcl
@@ -504,6 +508,7 @@ $(KRIA_XSA): $(KRIA_SRCS) $(CFG) $(KRIA_WORK)/ip/.done $(KRIA_DIR)/kria_platform
 		KRIA_BOARD_CONNECTIONS="$(call KRIA_BOARD_FACT,board_connections)" KERNEL_FREQ=$(FOLDSIM_FREQ) \
 		AFU_MODULE=foldsim_afu_bd AFU_CTRL=s_axi_control AFU_MASTERS="$$M" AFU_IRQS= AFU_VIDEO=0 \
 		APP_NAME=foldsim_afu JOBS=$(KRIA_JOBS) $(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) \
+		$(if $(IMPL_STRATEGY),IMPL_STRATEGY="$(IMPL_STRATEGY)") $(KRIA_FLOW_ENV) \
 		$(VIVADO) -mode batch -nojournal -log vivado.log -source $(KRIA_DIR)/kria_platform.tcl \
 		-tclargs impl $(KRIA_SRCS) ip
 $(KRIA_APP): $(KRIA_XSA) $(KRIA_DTSI)
