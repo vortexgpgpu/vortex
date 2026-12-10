@@ -623,7 +623,9 @@ XLEN.
 time exceeds its budget into shards (`testcase.py shard_plan`), on the newest
 `runtimes-*` cache entry, or on the committed `ci/runtimes.json` until one
 exists. A sharded cell restores that same entry before `pytest --shard`, so
-the plan and the shards split identically.
+the plan and the shards split identically. A cell's pytest is interrupted at
+170 minutes, before the job's 180-minute timeout, so it still writes its junit
+report and a shard that ran too long records what it finished.
 
 **A new push supersedes the previous run** on the same pull request or
 branch, which is cancelled. A run on the default branch is keyed by its

@@ -124,7 +124,7 @@
   <rect x="270" y="596" width="1266" height="110" rx="6" class="box"/>
   <text x="282" y="618" class="t">the marker expression of a cell</text>
   <text x="282" y="644" class="th">category cell</text>
-  <text x="430" y="644" class="mono">"&lt;category&gt; and &lt;driver&gt; and not model_parity and not perf_gate"</text>
+  <text x="430" y="644" class="mono">"&lt;category&gt; and &lt;driver&gt; and not model_parity and not perf_gate and not &lt;opt-in tier&gt; ..."</text>
   <text x="282" y="668" class="th">check cell</text>
   <text x="430" y="668" class="mono">"&lt;check&gt; and &lt;suite&gt; and &lt;driver&gt;"</text>
   <text x="282" y="694" class="tt">every check case runs exactly once: the category cells exclude the checks, and the check cells own them. The check list comes from testcase.py checks.</text>

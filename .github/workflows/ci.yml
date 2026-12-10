@@ -456,7 +456,10 @@ jobs:
           EXPR=$(python3 ci/testcase.py expr --cell="${{ matrix.category }}" --driver="${{ matrix.driver }}")
           SHARD=()
           [ -n "${{ matrix.shards }}" ] && SHARD=(--shard="${{ matrix.shard }}/${{ matrix.shards }}")
-          VX_XLEN=${{ matrix.xlen }} python3 -m pytest ci -m "$EXPR" --strict-markers \
+          # Interrupted before the job's timeout, pytest still writes the junit
+          # report, so the runtimes job records the cases a too-long shard did
+          # finish and the next plan splits it; a cancelled job records nothing.
+          VX_XLEN=${{ matrix.xlen }} timeout -s INT -k 2m 170m python3 -m pytest ci -m "$EXPR" --strict-markers \
             "${SHARD[@]}" -v \
             --junitxml="$GITHUB_WORKSPACE/junit-$CELL.xml"
       - uses: actions/upload-artifact@v4
