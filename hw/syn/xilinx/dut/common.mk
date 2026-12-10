@@ -147,6 +147,10 @@ BEACON_PATH_LEVELS ?= 8
 BEACON_MEM_MODE ?= off
 # The Beacon target: the family of the device, as hw/syn/xilinx/platforms names it.
 BEACON_TARGET = $(shell python3 $(SCRIPT_DIR)/gen_platform.py --device=$(DEVICE) --emit=family)
+# Beacon's profile of DEVICE, where it has one (its calibrations/devices.json
+# names the part): the run then also writes beacon/timing.txt, every end point
+# estimated in ns with the device's routing terms against its clock period.
+BEACON_DEVICE = $(shell python3 $(BEACON_PATH)/bin/beacon_devices.py show $(DEVICE) >/dev/null 2>&1 && echo --device $(DEVICE))
 # Modules whose interfaces must be registered (space separated): their
 # instances keep their ports through mapping, and beacon/ports.csv counts, per
 # output port, the bits a combinational path from outside the instance
@@ -163,7 +167,7 @@ beacon:
 	$(SCRIPT_DIR)/gen_sources.sh $(CFLAGS) -T$(TOP_LEVEL_ENTITY) -P -F -Cbeacon/src -Obeacon/sources.f $(RTL_PKGS)
 	$(SCRIPT_DIR)/circt_elaborate.sh -t $(TOP_LEVEL_ENTITY) -l beacon/sources.f -m $(BEACON_MEM_MODE) \
 		-x $(SCRIPT_DIR)/xilinx_ip_stubs.sv -r beacon/memories.rpt -o beacon/netlist.mlir
-	$(BEACON) run $(BEACON_KEEP) beacon/netlist.mlir beacon top=$(TOP_LEVEL_ENTITY) \
+	$(BEACON) run $(BEACON_KEEP) $(BEACON_DEVICE) beacon/netlist.mlir beacon top=$(TOP_LEVEL_ENTITY) \
 		target=$(BEACON_TARGET) path-levels=$(BEACON_PATH_LEVELS) $(BEACON_PORTS)
 	$(BEACON) summary beacon --top $(TOP_LEVEL_ENTITY)
 
