@@ -362,6 +362,18 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
         CSR_READ_64(VX_CSR_MPM_DTCU_BUSY,        cluster_perf.dtcu.busy);
         CSR_READ_64(VX_CSR_MPM_DTCU_TMA_ACC_INIT, cluster_perf.dtcu.tma_acc_init);
         CSR_READ_64(VX_CSR_MPM_DTCU_INSTR_TCU, cluster_perf.dtcu.instr_tcu);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_WIN_FULL,     cluster_perf.dtcu.tma_win_full);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_DONE_BLOCK,   cluster_perf.dtcu.tma_done_block);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_PORT_BLOCK,   cluster_perf.dtcu.tma_port_block);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_TAIL_WAIT,    cluster_perf.dtcu.tma_tail_wait);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_FILL_BACKLOG, cluster_perf.dtcu.tma_fill_backlog);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_LAT_SUM,      cluster_perf.dtcu.tma_lat_sum);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_K0_LAT_SUM,   cluster_perf.dtcu.tma_k0_lat_sum);
+        CSR_READ_64(VX_CSR_MPM_DTCU_PF_REQS,          cluster_perf.dtcu.pf_reqs);
+        CSR_READ_64(VX_CSR_MPM_DTCU_PF_DROPPED,       cluster_perf.dtcu.pf_dropped);
+        CSR_READ_64(VX_CSR_MPM_DTCU_PF_LAT_SUM,       cluster_perf.dtcu.pf_lat_sum);
+        CSR_READ_64(VX_CSR_MPM_DTCU_DONE_PEND,        cluster_perf.dtcu.done_pend);
+        CSR_READ_64(VX_CSR_MPM_DTCU_ACC_OVERLAP,      cluster_perf.dtcu.acc_overlap);
         }
       } break;
     #endif
@@ -390,6 +402,18 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
         CSR_READ_64(VX_CSR_MPM_DTCU_BUSY,        socket_dtcu.busy);
         CSR_READ_64(VX_CSR_MPM_DTCU_TMA_ACC_INIT, socket_dtcu.tma_acc_init);
         CSR_READ_64(VX_CSR_MPM_DTCU_INSTR_TCU, socket_dtcu.instr_tcu);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_WIN_FULL,     socket_dtcu.tma_win_full);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_DONE_BLOCK,   socket_dtcu.tma_done_block);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_PORT_BLOCK,   socket_dtcu.tma_port_block);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_TAIL_WAIT,    socket_dtcu.tma_tail_wait);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_FILL_BACKLOG, socket_dtcu.tma_fill_backlog);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_LAT_SUM,      socket_dtcu.tma_lat_sum);
+        CSR_READ_64(VX_CSR_MPM_DTCU_TMA_K0_LAT_SUM,   socket_dtcu.tma_k0_lat_sum);
+        CSR_READ_64(VX_CSR_MPM_DTCU_PF_REQS,          socket_dtcu.pf_reqs);
+        CSR_READ_64(VX_CSR_MPM_DTCU_PF_DROPPED,       socket_dtcu.pf_dropped);
+        CSR_READ_64(VX_CSR_MPM_DTCU_PF_LAT_SUM,       socket_dtcu.pf_lat_sum);
+        CSR_READ_64(VX_CSR_MPM_DTCU_DONE_PEND,        socket_dtcu.done_pend);
+        CSR_READ_64(VX_CSR_MPM_DTCU_ACC_OVERLAP,      socket_dtcu.acc_overlap);
         }
       } break;
     #endif

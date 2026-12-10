@@ -121,6 +121,9 @@ public:
     }
 
     // create local memory.
+    // The window ends at the next alignment boundary above its base.
+    static_assert(0 == (uint64_t(VX_MEM_LMEM_BASE_ADDR) % (uint64_t(1) << VX_CFG_LMEM_LOG_SIZE)),
+                  "LMEM exceeds its address window");
     snprintf(sname, 100, "%s-lmem", name.c_str());
     uint32_t lmem_num_reqs = LSU_NUM_REQS + VX_CFG_EXT_TCU_ENABLED + VX_CFG_EXT_DXA_ENABLED;
     local_mem_ = LocalMem::Create(sname, LocalMem::Config{

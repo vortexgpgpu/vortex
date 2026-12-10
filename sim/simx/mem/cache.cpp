@@ -24,6 +24,17 @@
 #ifndef VX_CFG_L2_SET_HASH
 #define VX_CFG_L2_SET_HASH 0
 #endif
+// RFC 261203: the RTL bank's same-word ordering. A replay waits while a same-word Core request
+// with a write on either side rides the pipe (replay_link_hold), and the fill-forward drain does
+// not answer a read ahead of an older same-word store still in the pipe.
+#ifndef VX_CFG_CACHE_ORDER_FIX
+#define VX_CFG_CACHE_ORDER_FIX 0
+#endif
+// RFC 261203: an in-pipe replay keeps an MSHR slot reserved, as an admitted Core request does,
+// so a replay whose sector vanished can always re-track its miss.
+#ifndef VX_CFG_CACHE_REPLAY_RESV
+#define VX_CFG_CACHE_REPLAY_RESV 0
+#endif
 #include "debug.h"
 #include "types.h"
 #if VX_CFG_EXT_A_ENABLED
@@ -840,18 +851,23 @@ private:
   void processInputs(bool fwd_consumed) {
     // 1) replay: one chain entry leaves per tick — when the fill-forward
     // drain completed the head this tick, this slot goes to new core
-    // requests instead
-    if (mshr_.has_ready_reqs() && !fwd_consumed) {
+    // requests instead. A held replay still counts as pending: no fill may
+    // install or re-arm the window under its chain, so it holds both fill
+    // paths below; new core requests may still enter.
+    const bool replay_hold = VX_CFG_CACHE_ORDER_FIX && this->replayLinkHold();
+    if (mshr_.has_ready_reqs() && !fwd_consumed && !replay_hold) {
       if (rs_ && !this->core_req_in.empty()) ++rs_->pipe_slot;
       bank_req_t bank_req;
       mshr_.dequeue(&bank_req);
+      if (VX_CFG_CACHE_REPLAY_RESV)
+        ++pending_mshr_size_;
       pipe_req_->push(bank_req);
       DT(3, this->name() << " replay-deq: " << bank_req);
       return;
     }
 
     // 2a) synthetic no-fetch fills (RFC 260904 7.2): same gating as a real fill.
-    if (!nofetch_fills_.empty() && !fwd_active_) {
+    if (!nofetch_fills_.empty() && !fwd_active_ && !replay_hold) {
       if (rs_ && !this->core_req_in.empty()) ++rs_->pipe_slot;
       uint32_t mshr_id = nofetch_fills_.front();
       const auto &root_peek = mshr_.peek(mshr_id);
@@ -872,7 +888,7 @@ private:
 
     // 2) fill only when no replay is pending and no forward drain is in
     // progress (a new fill would re-arm the window mid-chain)
-    if (!this->mem_rsp_in.empty() && !fwd_active_) {
+    if (!this->mem_rsp_in.empty() && !fwd_active_ && !replay_hold) {
       if (rs_ && !this->core_req_in.empty()) ++rs_->pipe_slot;
       auto &mem_rsp = this->mem_rsp_in.peek();
 #if VX_CFG_EXT_A_ENABLED
@@ -957,7 +973,7 @@ private:
         // overtakes it and a younger same-address load can chain onto the
         // pre-AMO fill (and the fill installs a pre-AMO line).
         for (const auto &kv : pipe_core_lines_) {
-          if (kv.first == amo_set_id && kv.second == amo_addr_tag) {
+          if (kv.set_id == amo_set_id && kv.addr_tag == amo_addr_tag) {
             ++perf_stats_.mshr_stalls;
             return;
           }
@@ -1066,8 +1082,11 @@ private:
       // stays out of this counter.
       if (!is_amo_passthru) {
         ++pending_mshr_size_;
-        pipe_core_lines_.emplace_back(params_.addr_set_id(core_req.addr),
-                                      params_.addr_tag(core_req.addr));
+        pipe_core_lines_.push_back({params_.addr_set_id(core_req.addr),
+                                    params_.addr_tag(core_req.addr),
+                                    core_req.addr >> config_.W,
+                                    bank_req.write || memop_is_atomic(bank_req.op),
+                                    bank_req.adm_seq});
       }
 #if VX_CFG_EXT_A_ENABLED
       if (is_amo_passthru) ++pending_amo_probes_;
@@ -1081,6 +1100,38 @@ private:
       this->core_req_in.pop();
       return;
     }
+  }
+
+  // A replay leaves the MSHR when it enters the pipe, so a Core request
+  // already riding the pipe ahead of it finds no chain at pipe exit and
+  // completes as a fresh access, inverting arrival order: a store lands
+  // before an older chained load reads, or ahead of an older chained store.
+  // Hold the replay until that request has exited; it then sees the chain
+  // and links behind it in admission order (the RTL's replay_link_hold).
+  // Only a same-word pair with a write on either side counts: holding on
+  // read-after-read or on disjoint words would stall a streaming drain.
+  // Bounded: a conflicting request exits into the chain and takes its
+  // reserved MSHR slot, so admission closes once the MSHR has no unreserved
+  // slot and the pipe drains. A full MSHR never holds, because a
+  // vanished-sector replay at the pipe head may need a slot to re-track.
+  bool replayLinkHold() const {
+    if (pipe_core_lines_.empty() || mshr_.full()) {
+      return false;
+    }
+    const auto *head = mshr_.peek_next_replay();
+    if (head == nullptr) {
+      return false;
+    }
+    const auto &replay = head->bank_req;
+    const bool replay_rw = replay.write || memop_is_atomic(replay.op);
+    const uint64_t word_addr = replay.addr >> config_.W;
+    for (const auto &kv : pipe_core_lines_) {
+      if (kv.word_addr == word_addr && (replay_rw || kv.rw)) {
+        DT(3, this->name() << " replay-hold: " << replay);
+        return true;
+      }
+    }
+    return false;
   }
 
   // Fill-forward drain: complete the oldest ready replay directly when it is
@@ -1116,6 +1167,20 @@ private:
     if (present_id == -1 || !set.lines.at(present_id).sectors.at(sector_id).valid) {
       fwd_active_ = false;
       return false;
+    }
+    // A read that joined the chain at admission can be younger than a
+    // write-through store still riding the pipe (those do not join at
+    // admission): the store reaches neither the line nor the chain before
+    // pipe exit, so the read must not capture the line yet. The head takes
+    // the replay path, where replayLinkHold() keeps it until the store has
+    // linked ahead of it.
+    if (VX_CFG_CACHE_ORDER_FIX) {
+      const uint64_t word_addr = head->bank_req.addr >> config_.W;
+      for (const auto &kv : pipe_core_lines_) {
+        if (kv.rw && kv.word_addr == word_addr && kv.adm_seq < head->bank_req.adm_seq) {
+          return false;
+        }
+      }
     }
     if (crsp_sent_ || this->core_rsp_out.full()) {
       return false; // the head falls back to the replay path this tick
@@ -1468,6 +1533,8 @@ private:
         // A write-through merge already propagated its store downstream at
         // miss time, so a vanished line needs no replay — drop it.
         if (bank_req.write && bank_req.skip_core_rsp) {
+          if (VX_CFG_CACHE_REPLAY_RESV)
+            --pending_mshr_size_;
           pipe_req_->pop();
           return;
         }
@@ -1480,8 +1547,10 @@ private:
         bool fill_pending = mshr_.has_pending_fill(set_id, addr_tag, sector_id, -1);
         if (!fill_pending && this->mem_req_out.full())
           return; // stall
-        if (mshr_.full())
+        if (mshr_.full()) {
+          assert(!VX_CFG_CACHE_REPLAY_RESV && "an in-pipe replay owns an MSHR reservation");
           return; // stall: need a slot to re-track the miss
+        }
         bank_req_t refill = bank_req;
         refill.type = bank_req_t::Core;
         int mshr_id = mshr_.enqueue(refill, set_id, addr_tag, sector_id);
@@ -1494,6 +1563,8 @@ private:
           this->mem_req_out.send(fill);
           ++pending_fill_reqs_;
         }
+        if (VX_CFG_CACHE_REPLAY_RESV)
+          --pending_mshr_size_;
         pipe_req_->pop();
         return;
       }
@@ -1505,6 +1576,8 @@ private:
           return; // stall
         if (config_.repl_policy == Cache::PLRU)
           set.update_lru(hit_id);
+        if (VX_CFG_CACHE_REPLAY_RESV)
+          --pending_mshr_size_;
         pipe_req_->pop();
         return;
       }
@@ -1547,6 +1620,8 @@ private:
       if (config_.repl_policy == Cache::PLRU)
         set.update_lru(hit_id);
 
+      if (VX_CFG_CACHE_REPLAY_RESV)
+        --pending_mshr_size_;
       pipe_req_->pop();
     } break;
 
@@ -1787,14 +1862,23 @@ private:
   uint32_t pending_mshr_size_;
   std::deque<uint32_t> nofetch_fills_;   // MSHR ids awaiting a synthetic (no-fetch) fill
   uint32_t pending_amo_probes_; // AmoProbe requests in the pipe, each holding a table reservation
-  // (set, tag) of Core requests inside the pipe: their MSHR entries exist
-  // only from pipe exit, so ordering checks against in-flight lines (the
-  // AMO admission defer) must consult this mirror as well.
-  std::vector<std::pair<uint32_t, uint64_t>> pipe_core_lines_;
+  // Core requests inside the pipe, in admission order: their MSHR entries
+  // exist only from pipe exit, so ordering checks against in-flight lines
+  // (the AMO admission defer, the replay and forward holds) must consult
+  // this mirror as well.
+  struct pipe_core_line_t {
+    uint32_t set_id;
+    uint64_t addr_tag;
+    uint64_t word_addr; // addr >> W: the word the request touches
+    bool     rw;        // store or atomic
+    uint64_t adm_seq;   // bank_req_t::adm_seq
+  };
+  std::vector<pipe_core_line_t> pipe_core_lines_;
 
+  // The pipe is in order, so the first (set, tag) match is the exiting request's own entry.
   void pipeLineErase(uint32_t set_id, uint64_t addr_tag) {
     for (auto it = pipe_core_lines_.begin(); it != pipe_core_lines_.end(); ++it) {
-      if (it->first == set_id && it->second == addr_tag) {
+      if (it->set_id == set_id && it->addr_tag == addr_tag) {
         pipe_core_lines_.erase(it);
         return;
       }

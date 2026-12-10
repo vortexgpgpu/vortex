@@ -215,3 +215,63 @@
 #ifndef DTCU_SWIZZLE
 #define DTCU_SWIZZLE 0
 #endif
+
+// ---- Operand-supply knobs, 2026-10-22 (To-Do 4.11 (b)-(e); vortex_dse/docs/261022_dtcu_supply_RFC.md) ----
+// Every default below reproduces the simulator as it was before them, cycle for cycle and counter for
+// counter; the cgo27 harness turns one on (through MOTI_EXTRA_CONFIGS until it is adopted) only under
+// its own machine tag.
+
+// (b) Fill as lines arrive. 0 = every line of a K tile is fetched and stashed first, then a FILL
+// countdown of ceil(operand words / DTCU_SMEM_BANKS) + DTCU_BUF_LATENCY runs (plus, on K0, the
+// accumulator init, added serially). 1 = the RTL plan's fill (DTCU_RTL_Conversion_Plan.md §5.2 FILL
+// row, §5.3 retire): an arriving line is written into its SRAM as soon as a writer is free -- A/B lines
+// by the operand writer (the line's words on its busiest bank_of_ bank, so the swizzle applies), C lines
+// by the accumulator writer (16 words at the accumulator bank width), the two in parallel (separate
+// SRAMs). A window entry stays held until its line is written: an arrived, unwritten line waits in a
+// 64 B buffer of its entry (the DXA's per-slot structure). Zero fill of padding and of a ZERO_ACC tile
+// is charged as writer jobs, as the countdown charges it, one cycle at a time in cycles when the writer
+// has no arrived line (it needs no data and no entry). On K0 the issue interleaves operand and C lines:
+// an operand line only while fewer than DTCU_FILL_STREAM_OP_CAP operand lines are unwritten.
+#ifndef DTCU_FILL_STREAM
+#define DTCU_FILL_STREAM 0
+#endif
+#ifndef DTCU_FILL_STREAM_OP_CAP
+#define DTCU_FILL_STREAM_OP_CAP 6
+#endif
+
+// (c) L2 warm-up. 0 = off. 1 = while an output tile computes, the engine reads its successor tile's K0
+// lines (C first, then B, then A; A skipped when the successor keeps the row band, B when it keeps
+// the column band) with a data-less read whose response is dropped, so the demand K0 later hits.
+// Issued only on a port the load and store channels left idle, into an empty request channel, under
+// its own credit budget (not the demand window); a demand K0 kick cancels whatever is unissued. A
+// design extension: the RTL plan has no L2 prefetch (RFC 261022 §2.0, §2.2).
+#ifndef DTCU_L2_WARMUP
+#define DTCU_L2_WARMUP 0
+#endif
+#ifndef DTCU_CLUSTER_L2_WARMUP_ENTRIES
+#define DTCU_CLUSTER_L2_WARMUP_ENTRIES 8
+#endif
+#ifndef DTCU_SOCKET_L2_WARMUP_ENTRIES
+#define DTCU_SOCKET_L2_WARMUP_ENTRIES 4
+#endif
+
+// (d) Demand window per engine. Both default to DTCU_MAX_OUTSTANDING (the single value used so far).
+#ifndef DTCU_CLUSTER_MAX_OUTSTANDING
+#define DTCU_CLUSTER_MAX_OUTSTANDING DTCU_MAX_OUTSTANDING
+#endif
+#ifndef DTCU_SOCKET_MAX_OUTSTANDING
+#define DTCU_SOCKET_MAX_OUTSTANDING DTCU_MAX_OUTSTANDING
+#endif
+
+// (e) Descriptor-boundary arbitration. 1 = while a finished descriptor's done flag waits for its final
+// D store to drain, the load channel issues nothing (the gate added with DTCU_DESC_LOOKAHEAD). 0 = no
+// gate: loads keep their port priority (the RTL plan's §5.4 arbiter) and the store takes the cycles they
+// leave; no new tile store is handed off while a flag is pending. Queued descriptors are taken to be
+// independent: one that reads another's D must not be started before that one's flag is seen.
+#ifndef DTCU_DONE_LOAD_GATE
+#define DTCU_DONE_LOAD_GATE 1
+#endif
+static_assert(DTCU_DONE_LOAD_GATE == 0 || DTCU_DONE_LOAD_GATE == 1, "DTCU_DONE_LOAD_GATE is 0 or 1");
+static_assert(DTCU_FILL_STREAM == 0 || DTCU_FILL_STREAM == 1, "DTCU_FILL_STREAM is 0 or 1");
+static_assert(DTCU_L2_WARMUP == 0 || DTCU_L2_WARMUP == 1, "DTCU_L2_WARMUP is 0 or 1");
+static_assert(DTCU_CLUSTER_MAX_OUTSTANDING >= 1 && DTCU_SOCKET_MAX_OUTSTANDING >= 1, "a window needs an entry");

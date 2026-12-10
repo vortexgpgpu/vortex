@@ -40,6 +40,11 @@ static constexpr bool kFedp2K = true;
 #else
 static constexpr bool kFedp2K = false;
 #endif
+#ifdef VX_CFG_TCU_WGMMA_ENABLE
+static_assert(VX_CFG_LMEM_ENABLED, "TCU_WGMMA_ENABLE requires LMEM_ENABLE");
+static_assert(VX_CFG_LMEM_LOG_SIZE <= vt::smem_desc_offset_bits,
+              "LMEM exceeds the smem descriptor offset field");
+#endif
 
 // Pipeline depths now live in tcu/tcu_latency.h so the DTCU's MAC array can use the
 // same ones -- it is the same arithmetic in a different place. See that header.
@@ -605,10 +610,10 @@ public:
 
     lmem_desc_t sd_a{}, sd_b{};
     if (is_a_smem) {
-      sd_a = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + (a_desc & 0xFFFF), (a_desc >> 16) * 8 / e_bits, false};
+      sd_a = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(a_desc), vt::smem_desc_stride(a_desc) * 8 / e_bits, false};
       lmem_desc_[wid][0] = sd_a;
     }
-    sd_b = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + (b_desc & 0xFFFF), (b_desc >> 16) * 8 / e_bits, false};
+    sd_b = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false};
     lmem_desc_[wid][1] = sd_b;
 
     // tileK = xtileK × ratio (ratio = 32/e_bits); sparse compresses K on A only.
@@ -789,9 +794,9 @@ public:
       wgmma_desc_[wid][0] = a_desc;
       wgmma_desc_[wid][1] = b_desc;
       if (is_a_smem) {
-        lmem_desc_[wid][0] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + (a_desc & 0xFFFF), (a_desc >> 16) * 8 / e_bits, false};
+        lmem_desc_[wid][0] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(a_desc), vt::smem_desc_stride(a_desc) * 8 / e_bits, false};
       }
-      lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + (b_desc & 0xFFFF), (b_desc >> 16) * 8 / e_bits, false};
+      lmem_desc_[wid][1] = {uint64_t(VX_MEM_LMEM_BASE_ADDR) + vt::smem_desc_offset(b_desc), vt::smem_desc_stride(b_desc) * 8 / e_bits, false};
       uint32_t nrc = (cd_nregs == 0) ? 8 : (cd_nregs == 1) ? 16 : 32;
       cur_xtile_n_ = (nrc * VX_CFG_NUM_THREADS) / wg_cfg::xtileM;
       return;

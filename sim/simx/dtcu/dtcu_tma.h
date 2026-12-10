@@ -18,6 +18,7 @@
 #include "mem_block_pool.h"
 #include "dtcu.h"
 #include <vector>
+#include <deque>
 #include <unordered_set>
 #include <unordered_map>
 #include <memory>
@@ -99,11 +100,28 @@ public:
   bool issue_done_flag(uint64_t desc_addr);
   bool store_idle() const { return !tma_store_active_; }
 
+  // L2 warm-up (DTCU_L2_WARMUP, RFC 261022 §2.2): arm data-less reads of output tile (m_idx, n_idx)'s K0
+  // lines of `desc` (C first, then B, then A; skip_a / skip_b drop the classes the current tile shares).
+  // A new arm replaces an unfinished one, and every demand K0 kick cancels it (start_prefetch, k = 0).
+  void arm_warmup(const Dtcu::Desc& desc, uint32_t tile_n, uint32_t tile_k,
+                  uint32_t m_idx, uint32_t n_idx, bool skip_a, bool skip_b);
+  // Only at a platform reset: warm-up tags otherwise outlive every descriptor (their responses are
+  // matched and dropped in drain_port_ whenever they arrive).
+  void clear_warmup_tags() { pf_tags_.clear(); pf_issue_cyc_.clear(); }
+
 private:
   // Destination class for one memory transaction. Read = the engine's read target
   // (L2 for both variants); Out = wherever D must be resident. The two collapse to
   // one physical channel on the cluster engine.
   enum class Dest { Read = 0, Out = 1 };
+
+  // Per-line SRAM write cost and word kinds (RFC 261022 §2.1), filled only when requested.
+  enum : uint8_t { LK_A = 1, LK_B = 2, LK_C = 4, LK_D = 8 };
+  struct LineMeta {
+    uint16_t op_cost = 0;  // cycles to write its A/B words: the most of them on one bank_of_ bank
+    uint16_t acc_cost = 0; // cycles to write its C words at the accumulator bank width
+    uint8_t  kinds = 0;    // LK_* of the words it carries
+  };
 
   // TMA prefetch sub-engine state (loads one K tile's operands into a buffer).
   enum class TmaState {
@@ -190,10 +208,46 @@ private:
   uint32_t tma_fill_acc_left_ = 0; // leading portion of FILL attributed to acc init
   uint32_t tma_addrgen_left_ = 0;
 
+  // ---- RFC 261022 (2026-10-22) ----
+  uint32_t win_ = 0;                    // demand window of this engine (DTCU_{CLUSTER,SOCKET}_MAX_OUTSTANDING)
+  uint32_t pf_budget_ = 0;              // L2 warm-up credits (DTCU_{CLUSTER,SOCKET}_L2_WARMUP_ENTRIES)
+  std::unordered_map<uint64_t, uint64_t> tma_tag_cyc_; // demand tag -> issue cycle (round-trip counters)
+  // (b) fill stream (DTCU_FILL_STREAM): per-line write state of the armed fetch.
+  std::vector<LineMeta> tma_meta_;      // parallel to tma_req_lines_
+  std::vector<uint8_t>  tma_writers_;   // writers still to finish per line (0, 1 or 2)
+  std::vector<uint8_t>  tma_line_is_acc_; // line has C words (accumulator issue list)
+  std::vector<uint32_t> tma_op_list_, tma_acc_list_; // issue order of the two classes
+  uint32_t cur_op_ = 0, cur_acc_ = 0;  // next unissued position in each list
+  uint32_t op_unw_ = 0;                 // operand-list lines issued and not yet written
+  uint32_t unw_ = 0;                    // lines arrived and not yet written (hold window entries)
+  std::unordered_map<uint64_t, uint32_t> tma_tag_idx_; // demand tag -> line index
+  std::deque<uint32_t> wq_op_, wq_acc_; // arrived lines waiting for each writer
+  uint32_t w_op_left_ = 0, w_acc_left_ = 0; // cycles left of the write in progress
+  int32_t  w_op_line_ = -1, w_acc_line_ = -1; // its line (-1: a zero-fill job)
+  uint32_t w_op_job_ = 0, w_acc_job_ = 0;  // zero-fill (padding, ZERO_ACC) cycles still to write
+  // (c) L2 warm-up (DTCU_L2_WARMUP).
+  std::vector<uint64_t> pf_lines_;
+  std::vector<Dest>     pf_dests_;
+  uint32_t pf_idx_ = 0;
+  std::unordered_set<uint64_t> pf_tags_;            // in flight; never cleared by reset()/start_prefetch
+  std::unordered_map<uint64_t, uint64_t> pf_issue_cyc_;
+
+  uint32_t next_issue_index_() const;   // which line FETCH issues next
+  void note_issued_(uint32_t li, uint64_t tag);
+  void note_arrival_(uint64_t tag);      // round-trip counters; with (b) the line queues for its writers
+  void stream_setup_(uint32_t op_pad, uint32_t acc_pad);
+  void fill_stream_step_();              // one cycle of both writers
+  bool fill_stream_idle_() const;
+  void line_written_(uint32_t li);
+  bool acc_conflict_(uint32_t half) const;    // the other accumulator half is in RMW or a store read
+  bool store_reads_half_(uint32_t half) const; // a store still reads this half
+  void cancel_warmup_();
+  void fs_check_(bool ok, const char* what) const; // fill-stream invariant (on in release builds): print, abort
+
   // Issue helpers (TLM): loads carry no payload (data returns in the response);
   // stores carry the filled cache-line block + byteen. `dest` selects the port.
-  void issue_load_(uint64_t addr, Dest dest, std::unordered_set<uint64_t>& tagset,
-                   std::unordered_map<uint64_t, uint64_t>* tag_line);
+  uint32_t issue_load_(uint64_t addr, Dest dest, std::unordered_set<uint64_t>& tagset,
+                       std::unordered_map<uint64_t, uint64_t>* tag_line); // returns the tag
   void issue_store_(uint64_t addr, Dest dest,
                     const std::shared_ptr<mem_block_t>& data, uint64_t byteen);
 
@@ -224,7 +278,8 @@ private:
   // the D pre-write touch are Dest::Out, because their whole purpose is to allocate the
   // line in whichever cache D has to be resident in.
   void build_op_req_lines_(uint32_t k_idx, std::vector<uint64_t>& out_lines,
-                           std::vector<Dest>& out_dests);
+                           std::vector<Dest>& out_dests, std::vector<LineMeta>* meta = nullptr,
+                           uint32_t* op_pad = nullptr, uint32_t* acc_pad = nullptr);
   void build_out_req_lines_(std::vector<uint64_t>& out_lines);
   void build_store_payload_(); // fill out_req_data_/out_req_byteen_ from the accumulator
 

@@ -18,6 +18,7 @@
 #include <iostream>
 #include <cstring>
 #include <cassert>
+#include <cstdlib>
 #include <unordered_set>
 #include <unordered_map>
 #include <algorithm>
@@ -137,7 +138,12 @@ DtcuTma::DtcuTma(Dtcu& parent)
   , dtcu_(parent)
   , tag_alloc_(1)
   , pending_tag_(0)
-{}
+{
+  // RFC 261022 §2.2-2.3: per-engine demand window and warm-up budget (both default to today's values).
+  const bool cluster = parent.engine() == DTCU_ENGINE_CLUSTER;
+  win_ = cluster ? uint32_t(DTCU_CLUSTER_MAX_OUTSTANDING) : uint32_t(DTCU_SOCKET_MAX_OUTSTANDING);
+  pf_budget_ = cluster ? uint32_t(DTCU_CLUSTER_L2_WARMUP_ENTRIES) : uint32_t(DTCU_SOCKET_L2_WARMUP_ENTRIES);
+}
 
 // Tag 0 is reserved: main_done() is `pending_tag_ == 0`, so handing 0 to the descriptor
 // fetch would make the engine believe the descriptor had already arrived and parse a
@@ -186,6 +192,27 @@ void DtcuTma::reset() {
   tma_fill_left_ = 0;
   tma_fill_acc_left_ = 0;
   tma_addrgen_left_ = 0;
+  tma_tag_cyc_.clear();
+  // (b) fill-stream state of the abandoned fetch, if any (nothing is in flight here).
+  tma_meta_.clear();
+  tma_writers_.clear();
+  tma_line_is_acc_.clear();
+  tma_op_list_.clear();
+  tma_acc_list_.clear();
+  cur_op_ = cur_acc_ = 0;
+  op_unw_ = 0;
+  unw_ = 0;
+  tma_tag_idx_.clear();
+  wq_op_.clear();
+  wq_acc_.clear();
+  w_op_left_ = w_acc_left_ = 0;
+  w_op_line_ = w_acc_line_ = -1;
+  w_op_job_ = w_acc_job_ = 0;
+  // (c) an armed warm-up list ends with its descriptor; tags in flight stay (pf_tags_ is never cleared
+  // here, or a late response would be an unknown tag).
+  pf_lines_.clear();
+  pf_dests_.clear();
+  pf_idx_ = 0;
 }
 
 // Drain all responses that arrived this cycle (multiple may be outstanding). TLM:
@@ -205,19 +232,31 @@ void DtcuTma::drain_port_(SimChannel<MemRsp>& ch) {
       tma_line_data_[line] = rsp.data;
       tma_inflight_tags_.erase(rsp.tag);
       tma_tag_line_.erase(rsp.tag);
+      note_arrival_(rsp.tag); // RFC 261022: round-trip counters; with DTCU_FILL_STREAM it queues for a write
       ch.pop();
     } else if (tma_store_tags_.count(rsp.tag)) {
       // D-store acknowledgement: no payload, it only tells us the line has landed.
       tma_store_tags_.erase(rsp.tag);
       ++out_rsp_count_;
       ch.pop();
+    } else if (pf_tags_.count(rsp.tag)) {
+      // L2 warm-up read (DTCU_L2_WARMUP): it only had to bring the line into the cache.
+      pf_tags_.erase(rsp.tag);
+      auto it = pf_issue_cyc_.find(rsp.tag);
+      if (it != pf_issue_cyc_.end()) {
+        dtcu_.pf_lat_sum_ += SimPlatform::instance().cycles() - it->second;
+        pf_issue_cyc_.erase(it);
+      }
+      ch.pop();
     } else {
-      // Unknown tag: cannot happen while every engine owns its own responses (the
-      // socket fan-in is a real MemArbiter, which routes each response back to the
-      // engine that issued it). Break rather than spin -- but note a foreign packet
-      // would wedge this channel permanently, since SimChannel cannot skip a head-of-
-      // line entry. That is a wiring bug, not something to recover from here.
-      break;
+      // Unknown tag: cannot happen while every engine owns its own responses (the socket fan-in is a
+      // real MemArbiter, which routes each response back to the engine that issued it). A foreign or
+      // orphaned packet cannot be skipped -- SimChannel has no way past a head-of-line entry -- and
+      // leaving it would wedge the L2 response path of the whole cluster until the run times out. Stop
+      // loudly instead (RFC 261022 §2.5, 2026-10-22); a run that completes never reaches this branch.
+      std::cerr << "[DTCU] " << dtcu_.name() << ": response with unknown tag " << rsp.tag
+                << " at cycle " << SimPlatform::instance().cycles() << std::endl;
+      std::abort();
     }
   }
 }
@@ -229,8 +268,8 @@ void DtcuTma::drain_responses() {
 }
 
 // Issue a TLM load for one cache line (no payload; data returns in the response).
-void DtcuTma::issue_load_(uint64_t line_addr, Dest dest, std::unordered_set<uint64_t>& tagset,
-                          std::unordered_map<uint64_t, uint64_t>* tag_line) {
+uint32_t DtcuTma::issue_load_(uint64_t line_addr, Dest dest, std::unordered_set<uint64_t>& tagset,
+                              std::unordered_map<uint64_t, uint64_t>* tag_line) {
   uint32_t tag = next_tag_();
   MemReq req(MemOp::LD, line_addr);
   req.tag = tag;
@@ -238,6 +277,7 @@ void DtcuTma::issue_load_(uint64_t line_addr, Dest dest, std::unordered_set<uint
   tagset.insert(tag);
   if (tag_line) (*tag_line)[tag] = line_addr;
   req_ch_(dest).send(req);
+  return tag;
 }
 
 // Issue a TLM store for one cache line carrying its filled block + byte-enable.
@@ -492,9 +532,12 @@ void DtcuTma::load_operands_into(uint32_t buf_idx, uint32_t k_idx) {
 // unique cache line.
 
 void DtcuTma::build_op_req_lines_(uint32_t k_idx, std::vector<uint64_t>& out_lines,
-                                  std::vector<Dest>& out_dests) {
+                                  std::vector<Dest>& out_dests, std::vector<LineMeta>* meta,
+                                  uint32_t* op_pad, uint32_t* acc_pad) {
   out_lines.clear();
   out_dests.clear();
+  // Per address: (word kind << 28) | SRAM word index, only when the caller wants line metadata.
+  std::vector<uint32_t> w_info;
 
   const Dtcu::Desc& desc = fetch_desc_;
   const uint32_t tile_m = dtcu_.tile_m_;
@@ -518,6 +561,7 @@ void DtcuTma::build_op_req_lines_(uint32_t k_idx, std::vector<uint64_t>& out_lin
         continue;
       uint64_t addr = baseA + (uint64_t(m) * desc.ldmA + uint64_t(kw) * elems_per_word) * in_sz;
       op_addrs.emplace_back(addr, Dest::Read);
+      if (meta) w_info.push_back((uint32_t(LK_A) << 28) | (m * DTCU_TILE_K_WORDS + kw));
     }
   }
 
@@ -531,6 +575,7 @@ void DtcuTma::build_op_req_lines_(uint32_t k_idx, std::vector<uint64_t>& out_lin
         continue;
       uint64_t addr = baseB + (uint64_t(kw) * elems_per_word + uint64_t(n) * desc.ldmB) * in_sz;
       op_addrs.emplace_back(addr, Dest::Read);
+      if (meta) w_info.push_back((uint32_t(LK_B) << 28) | (dtcu_.smem_a_words_ + kw * dtcu_.smem_n_stride_ + n));
     }
   }
 
@@ -547,6 +592,7 @@ void DtcuTma::build_op_req_lines_(uint32_t k_idx, std::vector<uint64_t>& out_lin
           continue;
         uint64_t addr = baseC + (uint64_t(m) * desc.ldmC + n) * 4;
         op_addrs.emplace_back(addr, Dest::Out);
+        if (meta) w_info.push_back((uint32_t(LK_C) << 28) | (m * tile_n + n));
       }
     }
   }
@@ -571,11 +617,52 @@ void DtcuTma::build_op_req_lines_(uint32_t k_idx, std::vector<uint64_t>& out_lin
         if (!col_in_bounds_(fetch_desc_, fetch_tile_n_, tma_n_, n))
           continue;
         op_addrs.emplace_back(baseD + (uint64_t(m) * desc.ldmD + n) * 4, Dest::Out);
+        if (meta) w_info.push_back(uint32_t(LK_D) << 28);
       }
     }
   }
 
   coalesce_to_lines_d(op_addrs, WORD_BYTES, out_lines, out_dests, has_d_port_);
+  if (meta == nullptr)
+    return;
+
+  // RFC 261022 §2.1: per line, the SRAM write cost of the words it carries, classified by word kind --
+  // never by destination port, which D-touch lines share with C lines.
+  std::unordered_map<uint64_t, uint32_t> line_idx;
+  line_idx.reserve(out_lines.size() * 2);
+  for (uint32_t i = 0; i < out_lines.size(); ++i)
+    line_idx.emplace(out_lines[i], i);
+  const uint32_t acc_banks = (dtcu_.engine() == DTCU_ENGINE_CLUSTER)
+                           ? uint32_t(DTCU_CLUSTER_ACC_BANKS) : uint32_t(DTCU_SOCKET_ACC_BANKS);
+  std::vector<uint16_t> bank_cnt(size_t(out_lines.size()) * DTCU_SMEM_BANKS, 0);
+  std::vector<uint32_t> acc_cnt(out_lines.size(), 0);
+  meta->assign(out_lines.size(), LineMeta{});
+  uint32_t op_words = 0, acc_words = 0;
+  for (size_t w = 0; w < op_addrs.size(); ++w) {
+    const bool to_l1 = has_d_port_ && op_addrs[w].second == Dest::Out;
+    const uint32_t i = line_idx.at(line_base_out(op_addrs[w].first, to_l1)); // a word never straddles a line
+    const uint8_t kind = uint8_t(w_info[w] >> 28);
+    (*meta)[i].kinds |= kind;
+    if (kind == LK_A || kind == LK_B) {
+      ++bank_cnt[size_t(i) * DTCU_SMEM_BANKS + dtcu_.bank_of_(w_info[w] & 0x0FFFFFFFu)];
+      ++op_words;
+    } else if (kind == LK_C) {
+      ++acc_cnt[i];
+      ++acc_words;
+    } // LK_D: the pre-write touch writes nothing
+  }
+  for (uint32_t i = 0; i < out_lines.size(); ++i) {
+    uint16_t mx = 0;
+    for (uint32_t b = 0; b < DTCU_SMEM_BANKS; ++b)
+      mx = std::max(mx, bank_cnt[size_t(i) * DTCU_SMEM_BANKS + b]);
+    (*meta)[i].op_cost = mx;
+    (*meta)[i].acc_cost = uint16_t((acc_cnt[i] + acc_banks - 1) / acc_banks);
+  }
+  // Tile words no line supplies (padding past M/N/K, the accumulator under ZERO_ACC) are zero-filled.
+  if (op_pad)
+    *op_pad = tile_m * DTCU_TILE_K_WORDS + DTCU_TILE_K_WORDS * tile_n - op_words;
+  if (acc_pad)
+    *acc_pad = (k_idx == 0) ? tile_m * tile_n - acc_words : 0;
 }
 
 void DtcuTma::build_out_req_lines_(std::vector<uint64_t>& out_lines) {
@@ -663,12 +750,28 @@ void DtcuTma::start_prefetch(const Dtcu::Desc& desc, uint32_t tile_n, uint32_t t
   tma_k_ = k_idx;
   tma_accum_ = accum_idx;
   dtcu_.buf_ready_[buf_idx] = false;
+#if DTCU_FILL_STREAM
+  uint32_t op_pad = 0, acc_pad = 0;
+  build_op_req_lines_(k_idx, tma_req_lines_, tma_req_dests_, &tma_meta_, &op_pad, &acc_pad);
+#else
   build_op_req_lines_(k_idx, tma_req_lines_, tma_req_dests_);
+#endif
   tma_req_idx_ = 0;
   tma_line_data_.clear();
   tma_tag_line_.clear();
+#if DTCU_FILL_STREAM
+  fs_check_(tma_inflight_tags_.empty(), "K tile kicked with lines in flight");
+#endif
   tma_inflight_tags_.clear();
+  tma_tag_cyc_.clear();
   dtcu_.total_op_reqs_ += tma_req_lines_.size();
+#if DTCU_FILL_STREAM
+  stream_setup_(op_pad, acc_pad);
+#endif
+#if DTCU_L2_WARMUP
+  if (k_idx == 0)
+    cancel_warmup_(); // RFC 261022 §2.2: a demand K0 kick ends the warm-up of that tile
+#endif
   tma_addrgen_left_ = DTCU_ADDRGEN_CYCLES;
   tma_state_ = TmaState::ADDRGEN;
 }
@@ -715,6 +818,9 @@ void DtcuTma::tick() {
   case TmaState::IDLE:
     break;
   case TmaState::ADDRGEN:
+#if DTCU_FILL_STREAM
+    fill_stream_step_(); // zero-fill jobs may run while the addresses are generated
+#endif
     if (tma_addrgen_left_ > 0) {
       --tma_addrgen_left_;
       ++dtcu_.tma_addrgen_cycles_;
@@ -723,22 +829,52 @@ void DtcuTma::tick() {
     }
     break;
   case TmaState::FETCH: {
-    uint32_t inflight = tma_inflight_tags_.size();
-    const Dest d = (tma_req_idx_ < tma_req_dests_.size())
-                 ? tma_req_dests_[tma_req_idx_] : Dest::Read;
-    if (tma_req_idx_ < tma_req_lines_.size()
-        && inflight < DTCU_MAX_OUTSTANDING
-        && dtcu_.done_pending_addr_ == 0 // a finished descriptor's done flag goes first
-        && !req_ch_(d).full()) {
-      issue_load_(tma_req_lines_[tma_req_idx_], d, tma_inflight_tags_, &tma_tag_line_);
+#if DTCU_FILL_STREAM
+    fill_stream_step_(); // writers first: a line written this cycle frees its window entry
+#endif
+    // nar: demand lines outstanding in memory. occ adds the arrived lines still waiting for their write
+    // (DTCU_FILL_STREAM only; 0 otherwise), which keep their window entry (RFC 261022 §2.1, §2.6).
+    const uint32_t nar = tma_inflight_tags_.size();
+    const uint32_t occ = nar + unw_;
+    const bool lines_left = tma_req_idx_ < tma_req_lines_.size();
+    const uint32_t li = lines_left ? next_issue_index_() : 0;
+    const Dest d = lines_left ? tma_req_dests_[li] : Dest::Read;
+    // A finished descriptor's done flag goes first (DTCU_DONE_LOAD_GATE=1, the rule until 2026-10-22).
+    const bool gated = DTCU_DONE_LOAD_GATE && dtcu_.done_pending_addr_ != 0;
+    if (lines_left && occ < win_ && !gated && !req_ch_(d).full()) {
+      const uint32_t tag = issue_load_(tma_req_lines_[li], d, tma_inflight_tags_, &tma_tag_line_);
+      tma_tag_cyc_[tag] = SimPlatform::instance().cycles();
+#if DTCU_FILL_STREAM
+      note_issued_(li, tag);
+#endif
       ++tma_req_idx_;
       port_used[port_of_(d)] = true;
-    } else if (!tma_inflight_tags_.empty()) {
-      ++dtcu_.tma_mem_wait_cycles_;
+    } else {
+      if (nar != 0)
+        ++dtcu_.tma_mem_wait_cycles_;
+      // RFC 261022 §2.6: a FETCH tick that issues nothing falls in exactly one of these classes.
+      if (lines_left) {
+        if (gated)
+          ++dtcu_.tma_done_block_cycles_;
+        else if (occ >= win_)
+          ++(nar != 0 ? dtcu_.tma_win_full_cycles_ : dtcu_.tma_fill_backlog_cycles_);
+        else
+          ++dtcu_.tma_port_block_cycles_;
+      } else if (nar != 0) {
+        ++dtcu_.tma_tail_wait_cycles_;
+      } else if (!fill_stream_idle_()) {
+        ++dtcu_.tma_fill_backlog_cycles_;
+      }
     }
-    if (tma_req_idx_ >= tma_req_lines_.size() && tma_inflight_tags_.empty()) {
+    if (tma_req_idx_ >= tma_req_lines_.size() && tma_inflight_tags_.empty() && fill_stream_idle_()) {
+#if DTCU_FILL_STREAM
+      // Every line has been written as it arrived (RFC 261022 §2.1): one access latency, then ready.
+      tma_fill_left_ = DTCU_BUF_LATENCY;
+      tma_fill_acc_left_ = 0;
+#else
       tma_fill_left_ = buffer_fill_cycles_(tma_k_);
       tma_fill_acc_left_ = fill_acc_cycles_(tma_k_);
+#endif
       tma_state_ = TmaState::FILL;
     }
     break;
@@ -749,10 +885,15 @@ void DtcuTma::tick() {
       if (tma_fill_acc_left_ > 0) { // attribute the acc-init share first
         --tma_fill_acc_left_;
         ++dtcu_.tma_acc_init_cycles_;
+        if (acc_conflict_(tma_accum_))
+          ++dtcu_.acc_overlap_cycles_; // RFC 261022 §2.6: would contend if the halves shared banks
       } else {
         ++dtcu_.tma_op_fill_cycles_;
       }
     } else {
+#if DTCU_FILL_STREAM
+      fs_check_(fill_stream_idle_() && tma_inflight_tags_.empty(), "ready with writes pending");
+#endif
       // Assemble the buffers from the fetched line payloads, then mark ready.
       load_operands_into(tma_target_buf_, tma_k_);
       dtcu_.buf_ready_[tma_target_buf_] = true;
@@ -785,6 +926,23 @@ void DtcuTma::tick() {
       tma_store_active_ = false;
     }
   }
+
+#if DTCU_L2_WARMUP
+  // ---- L2 warm-up (RFC 261022 §2.2): lowest priority -- a port neither channel used this cycle, an empty
+  // request channel (it never sits ahead of a demand line), its own credit budget, and, under the done
+  // gate, no issue while a finished descriptor's flag is pending (like the demand).
+  if (pf_idx_ < pf_lines_.size() && pf_tags_.size() < pf_budget_
+      && (!DTCU_DONE_LOAD_GATE || dtcu_.done_pending_addr_ == 0)) {
+    const Dest d = pf_dests_[pf_idx_];
+    if (!port_used[port_of_(d)] && req_ch_(d).size() == 0) {
+      const uint32_t tag = issue_load_(pf_lines_[pf_idx_], d, pf_tags_, nullptr);
+      pf_issue_cyc_[tag] = SimPlatform::instance().cycles();
+      ++pf_idx_;
+      ++dtcu_.pf_reqs_;
+      port_used[port_of_(d)] = true;
+    }
+  }
+#endif
 }
 
 // Hand off output tile (m_idx, n_idx)'s D store to the store channel. Snapshots the
@@ -814,4 +972,229 @@ void DtcuTma::start_store(uint32_t accum_idx, uint32_t m_idx, uint32_t n_idx) {
     tma_store_accread_left_ = (dtcu_.tile_m_ * store_tile_n_ + acc_banks - 1) / acc_banks;
   }
   tma_store_active_ = true;
+}
+
+// ===================== RFC 261022 (2026-10-22): fill stream (b) and L2 warm-up (c) =====================
+
+// Which demand line FETCH issues next: the list order, as before -- except, with DTCU_FILL_STREAM on a K0,
+// operand lines and C lines interleave: an operand line only while fewer than DTCU_FILL_STREAM_OP_CAP of
+// them are unwritten, so the operand writer stays busy without its slow writes holding the window in
+// front of the DRAM-bound C stream. K>0 tiles carry no C lines and keep the list order.
+uint32_t DtcuTma::next_issue_index_() const {
+#if DTCU_FILL_STREAM
+  const bool op_left  = cur_op_ < tma_op_list_.size();
+  const bool acc_left = cur_acc_ < tma_acc_list_.size();
+  if (op_left && (!acc_left || op_unw_ < DTCU_FILL_STREAM_OP_CAP))
+    return tma_op_list_[cur_op_];
+  return acc_left ? tma_acc_list_[cur_acc_] : tma_op_list_[cur_op_];
+#else
+  return tma_req_idx_;
+#endif
+}
+
+void DtcuTma::note_issued_(uint32_t li, uint64_t tag) {
+  tma_tag_idx_[tag] = li;
+  if (tma_line_is_acc_[li]) {
+    ++cur_acc_;
+  } else {
+    ++cur_op_;
+    ++op_unw_;
+  }
+}
+
+// A demand line has arrived (its window entry was already released from tma_inflight_tags_).
+void DtcuTma::note_arrival_(uint64_t tag) {
+  auto it = tma_tag_cyc_.find(tag);
+  if (it != tma_tag_cyc_.end()) {
+    const uint64_t lat = SimPlatform::instance().cycles() - it->second;
+    dtcu_.tma_lat_sum_ += lat;
+    if (tma_k_ == 0)
+      dtcu_.tma_k0_lat_sum_ += lat;
+    tma_tag_cyc_.erase(it);
+  }
+#if DTCU_FILL_STREAM
+  auto ix = tma_tag_idx_.find(tag);
+  fs_check_(ix != tma_tag_idx_.end(), "arrival of a line that was not issued");
+  const uint32_t li = ix->second;
+  tma_tag_idx_.erase(ix);
+  if (tma_writers_[li] == 0) {
+    if (!tma_line_is_acc_[li])
+      --op_unw_; // nothing to write (a D-touch line): it retires on arrival
+  } else {
+    ++unw_;      // holds its window entry until its writers are done
+    if (tma_meta_[li].op_cost)
+      wq_op_.push_back(li);
+    if (tma_meta_[li].acc_cost)
+      wq_acc_.push_back(li);
+  }
+#endif
+}
+
+// Per-kick setup of the fill stream: writer counts and issue lists from the line metadata, and the
+// zero-fill jobs (padding past M/N/K; the whole accumulator under ZERO_ACC), charged as the countdown
+// charged them. A writer spends its job one cycle at a time, only in cycles with no arrived line
+// waiting for it: zero fill needs no data and no window entry, so it never holds a line back.
+void DtcuTma::stream_setup_(uint32_t op_pad, uint32_t acc_pad) {
+  fs_check_(fill_stream_idle_(), "K tile kicked with writes pending");
+  const uint32_t n = tma_req_lines_.size();
+  tma_writers_.assign(n, 0);
+  tma_line_is_acc_.assign(n, 0);
+  tma_op_list_.clear();
+  tma_acc_list_.clear();
+  for (uint32_t i = 0; i < n; ++i) {
+    const LineMeta& m = tma_meta_[i];
+    tma_writers_[i] = uint8_t((m.op_cost > 0) + (m.acc_cost > 0));
+    tma_line_is_acc_[i] = (m.acc_cost > 0);
+    (m.acc_cost > 0 ? tma_acc_list_ : tma_op_list_).push_back(i);
+  }
+  cur_op_ = cur_acc_ = 0;
+  op_unw_ = 0;
+  unw_ = 0;
+  tma_tag_idx_.clear();
+  const uint32_t acc_banks = (dtcu_.engine() == DTCU_ENGINE_CLUSTER)
+                           ? uint32_t(DTCU_CLUSTER_ACC_BANKS) : uint32_t(DTCU_SOCKET_ACC_BANKS);
+  w_op_job_  = (op_pad + DTCU_SMEM_BANKS - 1) / DTCU_SMEM_BANKS;
+  w_acc_job_ = (acc_pad + acc_banks - 1) / acc_banks;
+}
+
+// One cycle of the two writers (DTCU_FILL_STREAM).
+void DtcuTma::fill_stream_step_() {
+  // Operand writer: the target buffer's SRAM (a separate instance from the buffer being computed),
+  // DTCU_SMEM_BANKS words per cycle, one line at a time.
+  if (w_op_left_ == 0) {
+    if (!wq_op_.empty()) {
+      w_op_line_ = int32_t(wq_op_.front());
+      wq_op_.pop_front();
+      w_op_left_ = tma_meta_[uint32_t(w_op_line_)].op_cost;
+    } else if (w_op_job_ > 0) { // one zero-fill cycle: an arrived line always takes the writer first
+      w_op_line_ = -1;
+      w_op_left_ = 1;
+      --w_op_job_;
+    }
+  }
+  if (w_op_left_ > 0) {
+    ++dtcu_.tma_op_fill_cycles_;
+    if (--w_op_left_ == 0 && w_op_line_ >= 0) {
+      line_written_(uint32_t(w_op_line_));
+      w_op_line_ = -1;
+    }
+  }
+  // Accumulator writer: C lines and the zero fill into half tma_accum_, at the accumulator width, in
+  // parallel with the operand writer (a separate SRAM). It waits while a store still reads that half.
+  if (w_acc_left_ == 0) {
+    if (!wq_acc_.empty()) {
+      w_acc_line_ = int32_t(wq_acc_.front());
+      wq_acc_.pop_front();
+      w_acc_left_ = tma_meta_[uint32_t(w_acc_line_)].acc_cost;
+    } else if (w_acc_job_ > 0) { // likewise one cycle at a time
+      w_acc_line_ = -1;
+      w_acc_left_ = 1;
+      --w_acc_job_;
+    }
+  }
+  if (w_acc_left_ > 0) {
+    if (store_reads_half_(tma_accum_)) {
+      ++dtcu_.acc_overlap_cycles_; // write after read on the same half: wait for the store's read
+    } else {
+      if (acc_conflict_(tma_accum_))
+        ++dtcu_.acc_overlap_cycles_;
+      ++dtcu_.tma_acc_init_cycles_;
+      if (--w_acc_left_ == 0 && w_acc_line_ >= 0) {
+        line_written_(uint32_t(w_acc_line_));
+        w_acc_line_ = -1;
+      }
+    }
+  }
+}
+
+// Invariant check of the fill stream that stays on in release builds (the harness builds libsimx with
+// -DNDEBUG, which removes assert()): a bookkeeping slip would otherwise only skew timing. It stops
+// loudly instead, as an unknown response tag does (RFC 261022 §2.5); a run that completes never fails one.
+void DtcuTma::fs_check_(bool ok, const char* what) const {
+  if (ok)
+    return;
+  std::cerr << "[DTCU] " << dtcu_.name() << ": fill stream: " << what
+            << " at cycle " << SimPlatform::instance().cycles() << " (k " << tma_k_
+            << ", unwritten " << unw_ << ", operand unwritten " << op_unw_
+            << ", queues " << wq_op_.size() << "/" << wq_acc_.size()
+            << ", writes left " << w_op_left_ << "/" << w_acc_left_
+            << ", zero fill left " << w_op_job_ << "/" << w_acc_job_
+            << ", in flight " << tma_inflight_tags_.size() << ")" << std::endl;
+  std::abort();
+}
+
+bool DtcuTma::fill_stream_idle_() const {
+#if DTCU_FILL_STREAM
+  return unw_ == 0 && w_op_left_ == 0 && w_acc_left_ == 0 && wq_op_.empty() && wq_acc_.empty()
+      && w_op_job_ == 0 && w_acc_job_ == 0;
+#else
+  return true;
+#endif
+}
+
+void DtcuTma::line_written_(uint32_t li) {
+  fs_check_(tma_writers_[li] > 0, "line written more often than it has writers");
+  if (--tma_writers_[li] == 0) {
+    --unw_; // its window entry is free from the next cycle
+    if (!tma_line_is_acc_[li])
+      --op_unw_;
+  }
+}
+
+// The other accumulator half is busy this cycle: the current tile's read-modify-write (COMPUTE countdown)
+// or a store's accumulator read. A write now would contend if the two halves shared one bank set
+// (RFC 261022 §2.1, D13); counted, never charged.
+bool DtcuTma::acc_conflict_(uint32_t half) const {
+  const bool rmw = dtcu_.state_ == Dtcu::State::COMPUTE && dtcu_.exec_cycles_left_ > 0
+                && dtcu_.accum_compute_idx_ != half;
+  const bool read = tma_store_active_ && tma_store_accread_left_ > 0 && tma_store_accum_idx_ != half;
+  return rmw || read;
+}
+
+bool DtcuTma::store_reads_half_(uint32_t half) const {
+  return tma_store_active_ && tma_store_accread_left_ > 0 && tma_store_accum_idx_ == half;
+}
+
+void DtcuTma::cancel_warmup_() {
+  if (pf_idx_ < pf_lines_.size())
+    dtcu_.pf_dropped_ += pf_lines_.size() - pf_idx_;
+  pf_lines_.clear();
+  pf_dests_.clear();
+  pf_idx_ = 0;
+}
+
+void DtcuTma::arm_warmup(const Dtcu::Desc& desc, uint32_t tile_n, uint32_t tile_k,
+                         uint32_t m_idx, uint32_t n_idx, bool skip_a, bool skip_b) {
+  // The target's K0 line list comes from the demand builder, so both use one address map: swap the
+  // target in for the armed fetch's state, build, and restore that state exactly before returning
+  // (nothing else runs in between; the armed fetch's lists are not touched).
+  const Dtcu::Desc save_desc = fetch_desc_;
+  const uint32_t save_tn = fetch_tile_n_, save_tk = fetch_tile_k_, save_m = tma_m_, save_n = tma_n_;
+  fetch_desc_ = desc;
+  fetch_tile_n_ = tile_n;
+  fetch_tile_k_ = tile_k;
+  tma_m_ = m_idx;
+  tma_n_ = n_idx;
+  std::vector<uint64_t> lines;
+  std::vector<Dest> dests;
+  std::vector<LineMeta> meta;
+  build_op_req_lines_(0, lines, dests, &meta, nullptr, nullptr);
+  fetch_desc_ = save_desc;
+  fetch_tile_n_ = save_tn;
+  fetch_tile_k_ = save_tk;
+  tma_m_ = save_m;
+  tma_n_ = save_n;
+  cancel_warmup_();
+  // C (and D-touch) lines first: first touch, always DRAM. Then B, then A, minus the classes the
+  // successor shares with the current tile. Each line keeps its demand port (socket C: the dcache).
+  for (int pass = 0; pass < 3; ++pass) {
+    for (uint32_t i = 0; i < lines.size(); ++i) {
+      const uint8_t k = meta[i].kinds;
+      const int cls = (k & (LK_C | LK_D)) ? 0 : ((k & LK_B) ? 1 : 2);
+      if (cls != pass || (cls == 1 && skip_b) || (cls == 2 && skip_a))
+        continue;
+      pf_lines_.push_back(lines[i]);
+      pf_dests_.push_back(dests[i]);
+    }
+  }
 }

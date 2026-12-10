@@ -136,6 +136,40 @@ ifdef PERF
 	CXXFLAGS += -DPERF_ENABLE
 endif
 
+# To-Do 10.4 (2026-12-05): the vx-l1fix DRAM model behind VX_CFG_DRAM_V2
+# (RFC vortex_dse/docs/261205_dram_v2_RFC.md). Absent or 0: the sources above,
+# untouched. 1: memory_v2.cpp and dram_sim_v2.cpp replace memory.cpp and
+# dram_sim.cpp. Read from the raw CONFIGS, because XCONFIGS drops names that
+# VX_config.toml does not declare; the knob has no toml line (D27, D30).
+ifneq ($(filter -DVX_CFG_DRAM_V2,$(CONFIGS)),)
+$(error VX_CFG_DRAM_V2: pass -DVX_CFG_DRAM_V2=1; a bare -D would compile the old model)
+endif
+VX_DRAM_V2_SEL := $(patsubst -DVX_CFG_DRAM_V2=%,%,$(filter -DVX_CFG_DRAM_V2=%,$(CONFIGS)))
+ifneq ($(filter-out 0 1,$(VX_DRAM_V2_SEL)),)
+$(error VX_CFG_DRAM_V2 must be 0 or 1, got $(VX_DRAM_V2_SEL))
+endif
+ifeq ($(lastword $(VX_DRAM_V2_SEL)),1)
+SRCS := $(patsubst $(SIM_COMMON_DIR)/dram_sim.cpp,$(SIM_COMMON_DIR)/dram_sim_v2.cpp,$(SRCS))
+SRCS := $(patsubst $(SRC_DIR)/mem/memory.cpp,$(SRC_DIR)/mem/memory_v2.cpp,$(SRCS))
+endif
+# Settings read only by the new DRAM model (dram_sim_v2.cpp, memory_v2.cpp); without the knob the old model
+# would ignore them while the machine record names them (review finding 4, PROTOCOL addendum 2026-12-07 00:50).
+# VX_CFG_PLATFORM_MEMORY_INTERLEAVE is not listed: VX_config.toml defines it for every machine and other drivers use it.
+VX_DRAM_V2_ONLY := VX_CFG_DRAM_ADDR_TRACE VX_CFG_DRAM_V2_RSP_DELAY VX_CFG_L2_SLICE_BIND VX_CFG_L2_SLICE_GRANULE \
+	VX_CFG_PLATFORM_MEMORY_BANK_GROUPS VX_CFG_PLATFORM_MEMORY_DATA_RATE VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE \
+	VX_CFG_PLATFORM_MEMORY_LATENCY VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW \
+	VX_CFG_PLATFORM_MEMORY_TYPE VX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 VX_CFG_PLATFORM_MEMORY_TYPE_HBM2 \
+	VX_CFG_PLATFORM_MEMORY_TYPE_HBM3 VX_CFG_PLATFORM_MEMORY_TYPE_HBM3E
+ifneq ($(filter -DVX_CFG_DRAM_V2=,$(CONFIGS)),)
+$(error VX_CFG_DRAM_V2: empty value; pass -DVX_CFG_DRAM_V2=1)
+endif
+ifneq ($(lastword $(VX_DRAM_V2_SEL)),1)
+VX_DRAM_V2_STRAY := $(strip $(foreach m,$(VX_DRAM_V2_ONLY),$(filter -D$(m) -D$(m)=%,$(CONFIGS))))
+ifneq ($(VX_DRAM_V2_STRAY),)
+$(error $(VX_DRAM_V2_STRAY): only the new DRAM model reads these; add -DVX_CFG_DRAM_V2=1 or drop them)
+endif
+endif
+
 # Convert sources to object files (in build directory)
 COMMON_SRCS     := $(filter $(SW_COMMON_DIR)/%.cpp,$(SRCS))
 SIM_COMMON_SRCS := $(filter $(SIM_COMMON_DIR)/%.cpp,$(SRCS))

@@ -50,6 +50,15 @@ extern "C" {
 // Before submitting, zero the descriptor's `done` field: the engine sets it once the
 // output is visible, and a consumer distinguishes "finished" from "not started" by
 // that transition alone.
+//
+// Queued descriptors are independent of each other. The engine may fetch the operand
+// lines of a queued descriptor before the D of the one ahead of it has been stored (the
+// first tile's lines under the descriptor lookahead; every later line too when the
+// engine is built with DTCU_DONE_LOAD_GATE=0), and it computes with each line as it was
+// when fetched. So a descriptor whose A, B or C overlaps the D of another descriptor
+// must not be submitted until that one's `done` has been seen: submitted earlier it can
+// use the old contents, and nothing reports it. Descriptors that read no pending D may
+// be queued together freely.
 // The engine is chosen by WHICH of these you call, not by a descriptor field, so the
 // same descriptor can be replayed on either. They differ in where D lands (the socket's
 // L1 vs L2) and therefore in the native tile they accept -- ask

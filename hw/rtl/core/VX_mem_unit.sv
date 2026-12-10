@@ -52,6 +52,8 @@ module VX_mem_unit import VX_gpu_pkg::*; #(
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     `STATIC_ASSERT(`VX_CFG_LMEM_ENABLED, ("TCU_WGMMA_ENABLE requires LMEM_ENABLE"))
+    `STATIC_ASSERT(`VX_CFG_LMEM_LOG_SIZE <= VX_tcu_pkg::TCU_SMEM_DESC_OFF_BITS,
+                   ("LMEM exceeds the smem descriptor offset field"))
 `endif
 
 `ifdef VX_CFG_LMEM_ENABLE

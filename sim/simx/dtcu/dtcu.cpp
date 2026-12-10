@@ -99,7 +99,10 @@ void Dtcu::begin_descriptor_(uint64_t desc_addr) {
   next_desc_state_ = NextDesc::NONE;
   next_k0_issued_ = false;
   next_desc_addr_ = 0;
-  done_pending_addr_ = 0;
+  // done_pending_addr_ is NOT cleared here (RFC 261022 §2.5, 2026-10-22): it is cross-descriptor state
+  // like completed_. Clearing it dropped a pending done flag -- and hung its consumer -- whenever a
+  // descriptor queued after the lookahead window started while that flag was pending. on_reset clears it.
+  pf_want_next_desc_ = false;
   tile_m_ = 0;
   tile_n_ = 0;
   tile_k_ = 0;
@@ -119,6 +122,8 @@ void Dtcu::on_reset() {
   begin_descriptor_(0);
   state_ = State::IDLE;
   busy_  = false;
+  done_pending_addr_ = 0;
+  tma_->clear_warmup_tags(); // nothing is in flight at a platform reset
   // Counters live for the whole device lifetime, like every other MPM counter, so this
   // is the only place they are cleared.
   dtcu_compute_cycles_ = 0;
@@ -136,6 +141,18 @@ void Dtcu::on_reset() {
   dtcu_busy_cycles_ = 0;
   tma_acc_init_cycles_ = 0;
   dtcu_instr_tcu_ = 0;
+  tma_win_full_cycles_ = 0;
+  tma_done_block_cycles_ = 0;
+  tma_port_block_cycles_ = 0;
+  tma_tail_wait_cycles_ = 0;
+  tma_fill_backlog_cycles_ = 0;
+  tma_lat_sum_ = 0;
+  tma_k0_lat_sum_ = 0;
+  pf_reqs_ = 0;
+  pf_dropped_ = 0;
+  pf_lat_sum_ = 0;
+  dtcu_done_pend_cycles_ = 0;
+  acc_overlap_cycles_ = 0;
   total_op_reqs_ = 0;
   total_out_reqs_ = 0;
 }
@@ -267,6 +284,23 @@ void Dtcu::start_next_tile_or_drain_() {
     state_ = State::NEXT_TILE_LOAD;
   } else {
     state_ = State::FINAL_TILE_STORE;
+  }
+}
+
+// DTCU_L2_WARMUP (RFC 261022 §2.2): called when this output tile starts computing (its K0 is in). Arm the
+// L2 warm-up of its successor's K0 if a K-tile boundary is ahead -- otherwise the demand K0 is kicked at
+// once and a warm-up would only duplicate it. The successor in this descriptor is armed now; on the
+// descriptor's last tile it is the next descriptor's tile (0, 0), armed in COMPUTE once it is read.
+void Dtcu::arm_warmup_for_successor_() {
+  pf_want_next_desc_ = false;
+  if (!tma_enabled_() || tile_k_idx_ + 1 >= tiles_k_)
+    return;
+  uint32_t nm = tile_m_idx_, nn = tile_n_idx_;
+  if (next_tile_coord_(nm, nn, tiles_m_, tiles_n_)) {
+    // Same row band: its K0 A lines are this tile's (already in the L2); same column band likewise B.
+    tma_->arm_warmup(desc_, tile_n_, tile_k_, nm, nn, nm == tile_m_idx_, nn == tile_n_idx_);
+  } else if (DTCU_DESC_LOOKAHEAD) {
+    pf_want_next_desc_ = true;
   }
 }
 
@@ -564,6 +598,8 @@ void Dtcu::on_tick() {
 
   // The TMA engine owns the L2 port: let it retire all responses this cycle.
   tma_->drain_responses();
+  if (done_pending_addr_ != 0)
+    ++dtcu_done_pend_cycles_; // RFC 261022 §2.6: a finished descriptor's done flag is pending
   if (done_pending_addr_ != 0 && tma_->store_idle()) {
     // Lookahead: the previous descriptor's final store has drained in the background;
     // publish its done flag now (after every D line was acknowledged, as before).
@@ -623,6 +659,9 @@ void Dtcu::on_tick() {
       if (tma_enabled_() && tile_k_idx_ + 1 < tiles_k_) {
         tma_->start_prefetch(desc_, tile_n_, tile_k_, compute_buf_ ^ 1, tile_m_idx_, tile_n_idx_, tile_k_idx_ + 1, accum_compute_idx_);
       }
+#if DTCU_L2_WARMUP
+      arm_warmup_for_successor_(); // RFC 261022 §2.2
+#endif
       state_ = State::COMPUTE;
     } else {
       ++dtcu_next_tile_load_stall_cycles_; // exposed K0 wait (both modes)
@@ -644,8 +683,18 @@ void Dtcu::on_tick() {
     if (tma_enabled_()) {
       uint32_t nm = tile_m_idx_, nn = tile_n_idx_; // peek via the shared walk
       const bool have_next_tile = next_tile_coord_(nm, nn, tiles_m_, tiles_n_);
-      if (!have_next_tile)
+      if (!have_next_tile) {
         lookahead_step_(); // last tile of this descriptor: read the next one
+#if DTCU_L2_WARMUP
+        // RFC 261022 §2.2: the successor is the next descriptor's tile (0, 0); warm it once it is read,
+        // if a K-tile boundary is still ahead (otherwise its demand K0 is kicked right away).
+        if (pf_want_next_desc_ && next_desc_state_ == NextDesc::READY && !next_k0_issued_
+            && tile_k_idx_ + 1 < tiles_k_) {
+          tma_->arm_warmup(next_desc_, next_tile_n_, next_tile_k_, 0, 0, false, false);
+          pf_want_next_desc_ = false;
+        }
+#endif
+      }
       const bool next_is_desc = !have_next_tile && next_desc_state_ == NextDesc::READY;
       if ((have_next_tile || next_is_desc) && !next_tile_load_issued_ && !next_k0_issued_
           && tile_k_idx_ + 1 == tiles_k_ && tma_->load_idle()) {
@@ -716,7 +765,9 @@ void Dtcu::on_tick() {
     // Single store channel: wait for the previous tile's store to drain, then hand
     // off this tile's store and immediately start the next tile (overlap).
     tma_->tick(); // progress any in-flight (previous) store
-    if (tma_->store_active()) {
+    // DTCU_DONE_LOAD_GATE=0 (RFC 261022 §2.4): no new tile store while an older done flag is pending, so
+    // the flag waits only for its own descriptor's store. The added term is always false at the default 1.
+    if (tma_->store_active() || (!DTCU_DONE_LOAD_GATE && done_pending_addr_ != 0)) {
       ++dtcu_prev_tile_store_stall_cycles_; // handoff stalled on the prior store
       break;
     }

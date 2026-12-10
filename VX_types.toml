@@ -20,7 +20,12 @@ VX_ISA_IMPL_ID   = 0
 [memmap]
 VX_MEM_USER_BASE_ADDR       = "expr: 0x0000000000010000 if ($XLEN == 64) else 0x00010000"
 VX_MEM_STACK_LOG2_SIZE      = 13
-VX_MEM_STACK_BASE_ADDR      = "expr: 0x00000001FFFF0000 if ($XLEN == 64) else 0xFFFF0000"
+# The stack window's top is 256 KB-aligned (upstream Vortex 127178d63, where it is stack_window_top rounded down to a
+# whole group of NUM_THREADS stacks; the two are equal up to 32 threads per warp, and this tree's generator resolves
+# this file without the configuration). The local memory window starts at the same address and runs to the next such
+# boundary, which bounds its capacity at 256 KB; the RTL forms a CTA's local address as base | slot offset, so the
+# base has to be a multiple of the local memory size (it was 0x1FFFF0000, a multiple of 64 KB only).
+VX_MEM_STACK_BASE_ADDR      = "expr: 0x00000001FFFC0000 if ($XLEN == 64) else 0xFFFC0000"
 VX_MEM_LMEM_BASE_ADDR       = "expr: $VX_MEM_STACK_BASE_ADDR"
 VX_MEM_IO_BASE_ADDR         = "expr: 0x0000000000000040 if ($XLEN == 64) else 0x00000040"
 VX_MEM_PAGE_TABLE_BASE_ADDR = "expr: 0x00000000F0000000 if ($XLEN == 64) else 0xF0000000"
@@ -945,6 +950,32 @@ VX_CSR_MPM_DTCU_TMA_ACC_INIT = 0xB12  # engine: K0 fill's accumulator-init share
 VX_CSR_MPM_DTCU_TMA_ACC_INIT_H = 0xB92
 VX_CSR_MPM_DTCU_INSTR_TCU = 0xB13  # MMA ops issued (one per FEDP); same granularity as VX_CSR_MPM_INSTR_TCU
 VX_CSR_MPM_DTCU_INSTR_TCU_H = 0xB93
+# 2026-10-22, RFC 261022 §2.6 (vortex_dse/docs/261022_dtcu_supply_RFC.md): load-channel FETCH ticks by reason,
+# round-trip sums, the L2 warm-up, done-flag pending ticks and accumulator overlap. Observe only.
+VX_CSR_MPM_DTCU_TMA_WIN_FULL = 0xB14  # engine: FETCH tick, lines left, window full, a line outstanding in memory
+VX_CSR_MPM_DTCU_TMA_WIN_FULL_H = 0xB94
+VX_CSR_MPM_DTCU_TMA_DONE_BLOCK = 0xB15  # engine: FETCH tick, lines left, held by the done gate
+VX_CSR_MPM_DTCU_TMA_DONE_BLOCK_H = 0xB95
+VX_CSR_MPM_DTCU_TMA_PORT_BLOCK = 0xB16  # engine: FETCH tick, lines left, window free, request channel full
+VX_CSR_MPM_DTCU_TMA_PORT_BLOCK_H = 0xB96
+VX_CSR_MPM_DTCU_TMA_TAIL_WAIT = 0xB17  # engine: FETCH tick, all lines issued, one outstanding in memory
+VX_CSR_MPM_DTCU_TMA_TAIL_WAIT_H = 0xB97
+VX_CSR_MPM_DTCU_TMA_FILL_BACKLOG = 0xB18  # engine: FETCH tick, nothing outstanding, arrived lines being written
+VX_CSR_MPM_DTCU_TMA_FILL_BACKLOG_H = 0xB98
+VX_CSR_MPM_DTCU_TMA_LAT_SUM = 0xB19  # sum over demand lines of (arrival - issue) cycles
+VX_CSR_MPM_DTCU_TMA_LAT_SUM_H = 0xB99
+VX_CSR_MPM_DTCU_TMA_K0_LAT_SUM = 0xB1A  # the same over K0 lines
+VX_CSR_MPM_DTCU_TMA_K0_LAT_SUM_H = 0xB9A
+VX_CSR_MPM_DTCU_PF_REQS = 0xB1B  # L2 warm-up lines issued
+VX_CSR_MPM_DTCU_PF_REQS_H = 0xB9B
+VX_CSR_MPM_DTCU_PF_DROPPED = 0xB1C  # armed warm-up lines discarded unissued
+VX_CSR_MPM_DTCU_PF_DROPPED_H = 0xB9C
+VX_CSR_MPM_DTCU_PF_LAT_SUM = 0xB1D  # sum over warm-up lines of (arrival - issue) cycles
+VX_CSR_MPM_DTCU_PF_LAT_SUM_H = 0xB9D
+VX_CSR_MPM_DTCU_DONE_PEND = 0xB1E  # ticks with a finished descriptor's done flag pending
+VX_CSR_MPM_DTCU_DONE_PEND_H = 0xB9E
+VX_CSR_MPM_DTCU_ACC_OVERLAP = 0xB1F  # accumulator write ticks during the other half's RMW / store read, + same-half waits
+VX_CSR_MPM_DTCU_ACC_OVERLAP_H = 0xB9F
 
 [csr_mpm_tcu]
 # PERF: WGMMA tile-buffer (per-core; summed across blocks)

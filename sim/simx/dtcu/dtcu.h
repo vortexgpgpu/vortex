@@ -97,6 +97,20 @@ public:
     // in-core TCU's VX_CSR_MPM_INSTR_TCU: one per FEDP (the shared cfg::tcK-wide
     // dot-product primitive both units use), so the two are directly comparable.
     uint64_t instr_tcu;
+    // 2026-10-22, RFC 261022 §2.6 (CSRs 0xB14-0xB1F). Engine family (concurrent with COMPUTE): a FETCH
+    // tick that issues nothing falls in exactly one of the first five.
+    uint64_t tma_win_full;     // demand lines left, window full, a line outstanding in memory
+    uint64_t tma_done_block;   // demand lines left, held by the done gate (DTCU_DONE_LOAD_GATE=1)
+    uint64_t tma_port_block;   // demand lines left, window free, request channel full
+    uint64_t tma_tail_wait;    // every demand line issued, one still outstanding in memory
+    uint64_t tma_fill_backlog; // nothing outstanding in memory, arrived lines still being written (DTCU_FILL_STREAM)
+    uint64_t tma_lat_sum;      // sum over demand lines of (arrival - issue) cycles
+    uint64_t tma_k0_lat_sum;   // the same over K0 lines
+    uint64_t pf_reqs;          // L2 warm-up lines issued (DTCU_L2_WARMUP)
+    uint64_t pf_dropped;       // armed warm-up lines discarded unissued (a demand K0 kick or a new arm)
+    uint64_t pf_lat_sum;       // sum over warm-up lines of (arrival - issue) cycles
+    uint64_t done_pend;        // FSM-independent: ticks with a finished descriptor's done flag pending
+    uint64_t acc_overlap;      // accumulator write ticks during the other half's RMW or store read, + same-half waits
   };
   PerfStats perf_stats() const {
     return PerfStats{ total_op_reqs_, total_out_reqs_, dtcu_compute_cycles_,
@@ -105,7 +119,10 @@ public:
       dtcu_store_drain_cycles_, dtcu_smem_read_model_cycles_,
       dtcu_next_tile_load_stall_cycles_, dtcu_prev_tile_store_stall_cycles_,
       dtcu_desc_wait_cycles_, dtcu_busy_cycles_, tma_acc_init_cycles_,
-      dtcu_instr_tcu_ };
+      dtcu_instr_tcu_,
+      tma_win_full_cycles_, tma_done_block_cycles_, tma_port_block_cycles_, tma_tail_wait_cycles_,
+      tma_fill_backlog_cycles_, tma_lat_sum_, tma_k0_lat_sum_, pf_reqs_, pf_dropped_, pf_lat_sum_,
+      dtcu_done_pend_cycles_, acc_overlap_cycles_ };
   }
 
 protected:
@@ -218,6 +235,22 @@ private:
   uint64_t dtcu_busy_cycles_ = 0;                  // every tick busy_ is set (accounting anchor)
   uint64_t tma_acc_init_cycles_ = 0;               // K0 fill: accumulator init portion (separate SRAM)
   uint64_t dtcu_instr_tcu_ = 0;                    // MMA ops issued (one per FEDP), not a cycle count
+  // RFC 261022 §2.6 (2026-10-22): observe-only, zeroed only in on_reset (see PerfStats).
+  uint64_t tma_win_full_cycles_ = 0;
+  uint64_t tma_done_block_cycles_ = 0;
+  uint64_t tma_port_block_cycles_ = 0;
+  uint64_t tma_tail_wait_cycles_ = 0;
+  uint64_t tma_fill_backlog_cycles_ = 0;
+  uint64_t tma_lat_sum_ = 0;
+  uint64_t tma_k0_lat_sum_ = 0;
+  uint64_t pf_reqs_ = 0;
+  uint64_t pf_dropped_ = 0;
+  uint64_t pf_lat_sum_ = 0;
+  uint64_t dtcu_done_pend_cycles_ = 0;
+  uint64_t acc_overlap_cycles_ = 0;
+  // L2 warm-up (DTCU_L2_WARMUP): the successor of this descriptor's last tile is the next descriptor's
+  // tile (0, 0); armed in COMPUTE once the lookahead has read that descriptor.
+  bool pf_want_next_desc_ = false;
 
   // Native tile, resolved per descriptor in init_tile_state_() from dtcu_cfg.h.
   uint32_t tile_m_ = 0; // build-time fixed per engine (dtcu_tile_m_of(engine_))
@@ -246,6 +279,7 @@ private:
   void init_tile_state_();
   bool advance_output_tile_();
   void start_next_tile_or_drain_(); // advance + kick next tile's K0, or go drain
+  void arm_warmup_for_successor_(); // DTCU_L2_WARMUP: arm the L2 warm-up of the next tile's K0
 
   // Single source of truth for the output-tile walk order (n-major): used by
   // both advance_output_tile_ and the lookahead peek so they cannot desync.
