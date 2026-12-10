@@ -59,7 +59,9 @@ module VX_tex_desc_top import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     localparam WPW = TCACHE_WORD_SIZE / 4;
 
     tex_state_t d;
+`ifndef ASIC
     wire [NUM_LANES-1:0][1:0][`TEX_MIPOFF_BITS-1:0] mip_off_w;
+`endif
     wire [`LOG2UP(`TEX_DESC_SLOTS + `VX_TEX_STAGE_COUNT)-1:0] slot_w;
     wire [TCACHE_ADDR_WIDTH-1:0] fill_addr_w;
     wire [TEX_DESC_FILL_K_BITS-1:0] fill_req_k_w;
@@ -159,7 +161,6 @@ module VX_tex_desc_top import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         assign st_mipoff[l] = 32'(d.mipoff[l]);
     end
     assign mip_off = '0;
-    `UNUSED_VAR (mip_off_w)
 `else
     assign st_mipoff = '0;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lane

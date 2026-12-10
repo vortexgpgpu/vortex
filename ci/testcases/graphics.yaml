@@ -116,7 +116,8 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -r soccer_ref_g2.png -g 2
 # The TEX unit without its format extension (on with TEX by default), so its
-# pipeline without the decode and descriptor stages stays covered: trilinear.
+# pipeline without the decode stages and with 4-byte tcache words stays
+# covered: trilinear.
 - id: gfx_tex-fmt_off
   via: blackbox
   drivers:

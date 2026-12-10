@@ -679,7 +679,7 @@ tests:
 # (TEX_CUBE_BITE=1) must fail on a correct driver.
 - {id: ctl-tex-cube-lod-bite, via: make-run, drivers: [simx], dir: tests/vulkan/tex_cube, target: "run-{driver}",
    xlen: [32], expect_fail: true, env: {TEX_CUBE_BITE: 1}, touches: [tests/vulkan/tex_cube]}
-# Descriptor-mode TEX (part of TEX_FMT at XLEN 32): tests/vulkan/tex_desc's
+# Descriptor-mode TEX (with TEX; vortexpipe uses it with TEX_FMT at XLEN 32): tests/vulkan/tex_desc's
 # bindless compute samples on the unit -- 1/2/4 handles per warp on the suite
 # device, 32 on the wide device, a 1-slot cache (every handle change refills
 # it), descriptors rewritten between submissions -- each run must also report

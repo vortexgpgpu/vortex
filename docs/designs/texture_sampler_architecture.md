@@ -3,7 +3,7 @@
 **Scope:** the fixed-function texture sampler: the `vx_tex` and `vx_tex_cmp`
 instructions, the texture state (DCRs or in-memory descriptors), the sampler
 pipeline, its texture cache (tcache), the format extension (TEX_FMT, TEX_BPTC)
-and its descriptor mode (TEX_FMT at XLEN 32). Sources: RTL
+and its descriptor mode (every TEX build). Sources: RTL
 [`hw/rtl/tex/`](../../hw/rtl/tex/) and its hookup in [`VX_sfu_unit.sv`](../../hw/rtl/core/VX_sfu_unit.sv),
 [`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv) and
 [`VX_socket.sv`](../../hw/rtl/VX_socket.sv); SimX
@@ -40,8 +40,8 @@ Terms used below:
 
 - **Stage**: one of `VX_TEX_STAGE_COUNT` = 2 sets of texture state; a `vx_tex`
   names one in `funct2[0]`.
-- **Descriptor mode** (TEX_FMT at XLEN 32): the request names a texture by the address of
-  its in-memory descriptor instead of a stage.
+- **Descriptor mode** (every TEX build): the request names a texture by the
+  address of its in-memory descriptor instead of a stage.
 - **Tap**: one texel the filter reads; bilinear reads 4 per lane.
 - **Pass**: one trip of a request through the pipeline that reads one mip level.
   A mip-linear sample is 2 passes.
@@ -65,9 +65,10 @@ Both are `custom1` (opcode 0x2B), R4-type, decoded to the SFU
 | `vx_tex` | 5 | `u`, Q9.23 | `v`, Q9.23 | lod operand (§2.2) | A8R8G8B8 texel; or two IEEE halves (wide format); or four 8-bit gather taps |
 | `vx_tex_cmp` | 1 | `u` S.23 in `[25:0]`, layer `[31:26]` | `v` S.23 in `[25:0]`, level `[29:26]`, `BILINEAR` `[30]`, `LANE_FILTER` `[31]` | f32 depth reference | filtered compare result (percentage-closer), f32 |
 
-`funct2[0]` is the stage. With descriptor mode built, `funct2[1]`
-(`VX_TEX_FUNCT2_DESC`) on a `vx_tex` selects it: the texture is the one whose descriptor
-address the warp last wrote to `VX_CSR_TEX_DESC` (0x800). The core captures
+`funct2[0]` is the stage. `funct2[1]` (`VX_TEX_FUNCT2_DESC`) on a `vx_tex`
+selects descriptor mode: the texture is the one whose descriptor address the
+warp last wrote to `VX_CSR_TEX_DESC` (0x800, XLEN bits; the unit reads the low
+`VX_CFG_MEM_ADDR_WIDTH`). The core captures
 that address with the operands when the request issues, so a following `csrw`
 cannot change an issued sample. `vx_tex_cmp` ignores `funct2[1]`.
 
@@ -98,9 +99,11 @@ lanes for this).
 
 ### 2.3 Texture state (DCRs 0x040–0x058)
 
-Written by the command processor, latched per stage in
+Written by the command processor into a per-stage shadow,
 [`VX_tex_dcr.sv`](../../hw/rtl/tex/VX_tex_dcr.sv). `TEX_STAGE` picks the stage
-later writes go to; the request's `funct2[0]` picks the stage it reads.
+later writes go to; the request's `funct2[0]` picks the stage it reads, from
+that stage's row of the state store (§3.3), which is copied from the shadow
+on the first request after a write.
 
 | addr | name | contents |
 |---|---|---|
@@ -130,7 +133,9 @@ texture's `gfx_sw_texstate_t` descriptor (defined in
 [`gfx_sw_abi.h`](../../sw/common/gfx_sw_abi.h); the fields the unit reads and
 how they map to the DCR values are in
 [`gfx_tex_desc.h`](../../sw/common/gfx_tex_desc.h)). The driver marks a
-descriptor the unit may read with `GFX_SW_TEX_FILTER_HW_DESC`.
+descriptor the unit may read with `GFX_SW_TEX_FILTER_HW_DESC`. Its FORMAT and
+LAYOUT use TEX_FMT's encodings; without TEX_FMT a descriptor names a base
+format (§2.4) in a packed chain.
 
 ### 2.4 Formats
 
@@ -192,19 +197,26 @@ effect.
 
 At the input of [`VX_tex_core.sv`](../../hw/rtl/tex/VX_tex_core.sv):
 
-- **Descriptor lookup** (descriptor mode,
-  [`VX_tex_desc.sv`](../../hw/rtl/tex/VX_tex_desc.sv)): a descriptor request
-  compares its address against `VX_TEX_DESC_SLOTS` = 8 fully associative tags
-  (1 cycle). A hit enters the next cycle with the slot's state, so descriptor
-  requests enter at most every 2 cycles. A miss holds the head of the input while
-  the victim slot (an invalid one, else the least recently used) is filled: 7
-  reads of 16 bytes from the tcache, ahead of tap reads on the same port, then 1
-  cycle to convert them as a DCR write would. A request carries its state from
-  entry on, so a slot may be refilled while its samples are in flight. Only reset
-  and the tcache flush empty the slots.
-- **Stage select**: the stage's DCR bank, or the slot, supplies the texture
-  state. Each lane's lod operand gives its filter, its layer and the two levels a
-  sample can read (at `VX_TEX_LOD_MAX` both are that level).
+- **State store** ([`VX_tex_desc.sv`](../../hw/rtl/tex/VX_tex_desc.sv)): the
+  unit's one copy of texture state, `VX_TEX_DESC_SLOTS` = 8 descriptor rows and
+  one row per stage. Every request at the head of the input takes 1 compare
+  cycle and, on a hit, enters the next cycle with its row's state, so requests
+  enter at most every 2 cycles.
+  - A descriptor request compares its address against the 8 descriptor tags
+    (fully associative). A miss holds the head of the input while the victim
+    row (an invalid one, else the least recently used) is filled from the
+    tcache, ahead of tap reads on the same port: 7 reads of 16 bytes, or 25 of
+    4 bytes without TEX_FMT. One more cycle converts them as a DCR write would.
+    Only reset and the tcache flush empty the descriptor rows.
+  - A stage request hits unless a DCR write changed its stage since the row was
+    last copied. A miss refreshes the row from the shadow in 4 cycles, one group
+    of 4 level offsets per cycle; a write to that stage during the refresh
+    makes it refresh again.
+
+  A request carries its state from entry on, so a row may be rewritten while
+  its samples are in flight. Each lane's lod operand gives its filter, its
+  layer and the two levels a sample can read (at `VX_TEX_LOD_MAX` both are that
+  level); the store reads both levels' offsets in the compare cycle.
 - **Pass replay**: the request register replays the request once per level:
   level 0, then, under mip-linear, the next level for the lanes with a nonzero
   weight. The two passes share a **pair id** (`VX_CFG_TEX_TRI_PAIRS` in flight),
@@ -215,6 +227,11 @@ At the input of [`VX_tex_core.sv`](../../hw/rtl/tex/VX_tex_core.sv):
 *Decision:* one single-level datapath run twice per mip-linear sample, rather
 than a two-level datapath. A two-level datapath doubles the address, fetch and
 decode hardware for the minority of samples that blend levels.
+
+*Decision:* one state store for DCR stages and descriptors, rather than a DCR
+bank beside a descriptor cache. Two stores meant two copies of the level-offset
+tables and a multiplexer between them on every state bit; one store costs a
+stage request the compare cycle and a refresh after each state change (§4.3).
 
 ### 3.4 ④ Address
 
@@ -344,16 +361,23 @@ The single-level datapath run twice per mip-linear sample is a decision of
 - **Cost:** 8 KB per tcache; no coherence, so software flushes it after a
   texture changes (§5).
 
-### 4.3 Descriptor slots
+### 4.3 Texture-state store
 
-- **Problem:** descriptor mode reads 100 bytes of state per texture.
-- **Mechanism:** ③ keeps 8 decoded descriptors in fully associative slots
-  (`VX_TEX_DESC_SLOTS`); a request carries its slot's state from entry, so a
-  slot can be refilled under in-flight samples.
-- **Gain:** a hit costs 1 cycle; a miss costs 7 tcache reads and 1 convert
-  cycle.
-- **Cost:** 8 slots of state; a descriptor request enters at most every
-  2 cycles.
+- **Problem:** descriptor mode reads 100 bytes of state per texture, and the
+  DCR stages and the descriptors each need per-lane level-offset reads.
+- **Mechanism:** ③ keeps 8 decoded descriptors in fully associative rows
+  (`VX_TEX_DESC_SLOTS`) and the stages in pinned rows of the same store; the DCR
+  side keeps only a write-only shadow, copied into a stage's row on first use
+  after a write. A request carries its row's state from entry, so a row can be
+  rewritten under in-flight samples.
+- **Gain:** a descriptor hit costs 1 cycle; a miss costs 7 tcache reads (25
+  without TEX_FMT) and 1 convert cycle. One store instead of a DCR bank plus a
+  descriptor cache: Beacon, tex DUT (NT = 16, U55C profile), 76,018 → 71,141
+  LUTs and 61,211 → 60,228 FFs, no deeper path.
+- **Cost:** every request takes the compare cycle (at most one every 2
+  cycles); the first stage request after a state write waits 5 more cycles for
+  the refresh. On the rtlsim `gfx_tex` cases these change cycles by −0.2 % to
+  +0.3 %.
 
 ### 4.4 Narrow filter at quad width
 
@@ -388,8 +412,8 @@ The single-level datapath run twice per mip-linear sample is a decision of
 
 | structure | FPGA | why |
 |---|---|---|
-| ③ mip-offset table (16 levels) | LUTRAM, two copies per lane; the upper copy holds each entry's next level | both levels a lane reads come from one read each, with no 16:1 multiplexer per bit |
-| ③ descriptor slots' level offsets | per-lane LUTRAM banks (level mod 4) | one read port per lane |
+| ③ DCR shadow's level offsets | 4 LUTRAM banks (level mod 4) | the refresh reads one group of 4 levels per cycle |
+| ③ state store's level offsets | per-lane LUTRAM banks (level mod 4), read in the compare cycle | both levels a lane reads come from one read per bank, with no 16:1 multiplexer per bit |
 | ⑤ scheduler queue | LUTRAM, no write payload | the queue is control only |
 | ⑦a lerps | DSP48E2, one per lerp | §4.5 |
 | ⑦a hold RAM | BRAM, or LUTRAM with `TEX_XCUTS` bit 16 | 64 × 128 b at NT = 16 |
@@ -435,7 +459,8 @@ bilinear pass at 1 or 2 banks.
 
 **Latency** (design values, SimX timing model): decode `1 + TEX_DEC_STAGES`
 cycles (TEX_FMT), 8-bit filter 14 cycles, wide filter `3 + TEX_WIDE_STAGES`,
-plus the tcache. Descriptor mode adds 1 cycle per request and a fill per miss.
+plus the tcache. The state store adds 1 cycle per request, a fill per
+descriptor miss and a 4-cycle refresh per stage after a state write.
 
 | scaling axis | knob |
 |---|---|
@@ -472,11 +497,14 @@ pipelines.
 - **Capacity.** Dimensions ≤ 2^15 texels; 16 mip levels; 2 DCR stages;
   layers ≤ 4096 for `vx_tex` and ≤ 64 for `vx_tex_cmp`; `vx_tex_cmp` reads one
   level (the shader blends two).
-- **Descriptor mode.** XLEN 32 only; no depth compare; only the canonical
-  layouts (`HW_LAYOUT` index 1–3). `VX_CSR_TEX_DESC` is undefined until written.
+- **Descriptor mode.** No depth compare; with TEX_FMT only the canonical
+  layouts (`HW_LAYOUT` index 1–3), without it the packed chain.
+  `VX_CSR_TEX_DESC` is undefined until written.
+- **Banked tcache.** The RTL builds a TEX unit on a 1-bank tcache only: a
+  descriptor fill uses the one tcache port (SimX models any bank count).
 - **State.** In DCR mode texture state is per device, not per warp: draws with
   different textures do not overlap in the unit. Descriptor mode lifts this.
-- **Coherence.** The tcache and descriptor slots never see writes; software must
+- **Coherence.** The tcache and descriptor rows never see writes; software must
   flush the tcache (the DCR flush; a `satp` change also flushes it) after
   changing a texture or descriptor.
 
@@ -505,8 +533,8 @@ per register: a pass enters the filter when its taps are in, holds it
 
 | knob | default | meaning |
 |---|---|---|
-| `VX_CFG_EXT_TEX_ENABLE` | false | the unit (misa extension bit 6) |
-| `VX_CFG_EXT_TEX_FMT_ENABLE` | TEX | format extension, on with TEX (bit 19); at XLEN 32 also descriptor mode (bit 22) |
+| `VX_CFG_EXT_TEX_ENABLE` | false | the unit (misa extension bit 6), with descriptor mode (bit 22) |
+| `VX_CFG_EXT_TEX_FMT_ENABLE` | TEX | format extension, on with TEX (bit 19) |
 | `VX_CFG_TEX_FMT_BPTC_ENABLE` | true | BC6H/BC7 decoders under TEX_FMT (bit 20) |
 | `VX_CFG_NUM_TEX_CORES` | `max(1, ⌈NUM_CORES/8⌉)` | sampler pipelines per socket |
 | `VX_CFG_TEX_REQ_QUEUE_SIZE` | `max(8, 2·⌈NUM_THREADS/NUM_SFU_LANES⌉)` | ops in flight per core; compare reference slots |
@@ -518,7 +546,7 @@ per register: a pass enters the filter when its taps are in, holds it
 | `VX_CFG_TEX_XCUTS` | 43 on Vivado, else 0 | FPGA register cuts ([§4.8](#48-timing-closure)) |
 | `VX_CFG_TCACHE_SIZE`, `_NUM_BANKS`, `_NUM_WAYS`, `_MSHR_SIZE` | 8 KB, 1, 2, 16 | tcache geometry |
 | `VX_CFG_NUM_TCACHES` | `max(1, ⌈NUM_TEX_CORES/4⌉)` | tcaches per socket |
-| `VX_TEX_STAGE_COUNT`, `VX_TEX_DESC_SLOTS` | 2, 8 | stages; descriptor slots (`VX_types.toml`) |
+| `VX_TEX_STAGE_COUNT`, `VX_TEX_DESC_SLOTS` | 2, 8 | stages; descriptor rows (`VX_types.toml`) |
 
 The base address is 25 bits of 64-byte blocks on XLEN 32, 26 under Sv32 VM, 32
 on XLEN 64.
@@ -529,8 +557,11 @@ on XLEN 64.
 
 ### A.1 Implementation detail
 
-- A descriptor slot stores `base >> 6` as the base and adds `base & 63` through
+- A descriptor row stores `base >> 6` as the base and adds `base & 63` through
   the layer-offset path, so the level offsets stay raw.
+- A stage row is copied from the shadow in its refresh's first cycle, its level
+  offsets over the 4 cycles; the row is marked valid at the end unless a write
+  to the stage arrived meanwhile.
 - `VX_tex_fetch` tracks reads in a table sized by the reads the tcache can
   hold, with a registered free list.
 
@@ -541,7 +572,11 @@ on XLEN 64.
   which keeps the request per-lane, costs no LOD tree, and is bit-identical to
   the host model.
 - **Per-request texture state**: every request would carry ~100 bytes of state.
-  DCR stages plus a small descriptor cache keep the request to its operands.
+  The state store keeps the request to its operands.
+- **A DCR bank beside the descriptor cache** (removed with the
+  `EXT_TEX_DESC_ENABLE` knob): the stages kept their own registers and
+  level-offset tables, read by a multiplexer against the descriptor rows. It
+  cost a second store for state the descriptor rows already hold (§4.3).
 - **Pair buffer** (formerly `VX_CFG_TEX_PAIR_BUF`, removed): kept a
   four-channel wide sample's (B, A), filtered by an extra pass of its first
   op, for its `PAIR` op. The single-level datapath refetches every tap for that

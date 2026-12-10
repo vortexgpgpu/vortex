@@ -362,10 +362,11 @@ endef
 # Same native-TFR formats as run-tcu, but with the multipliers mapped onto DSP48
 # (USE_DSP=1). USE_DSP is bit-identical to the LUT path by contract, so the same
 # references apply — a mismatch here is a DSP-packing bug.
-# Descriptor-mode TEX's descriptor cache (VX_tex_desc) against SimX's model:
-# the FPGA and ASIC forms, 1 and 16 slots, then the known-bad controls each
-# must fail (BAD 1 4-bit tag, 2 no invalidation, 3 stale resolve, 4 the aligner
-# ignores handle[3], in both forms).
+# The TEX unit's texture-state store (VX_tex_desc with VX_tex_dcr's shadow)
+# against SimX's model: the FPGA and ASIC forms, 1 and 16 slots, 4-byte fill
+# words (FMT=0), then the known-bad controls each must fail (BAD 1 4-bit tag, 2
+# no invalidation, 3 stale resolve, 4 the aligner ignores handle[3], in both
+# forms).
 run-tex-desc:
 	$(MAKE) -C tex_desc clean
 	$(MAKE) -C tex_desc run
@@ -377,6 +378,10 @@ run-tex-desc:
 	$(MAKE) -C tex_desc run ASIC=1
 	$(MAKE) -C tex_desc clean
 	$(MAKE) -C tex_desc run ASIC=1 SLOTS=1
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run FMT=0
+	$(MAKE) -C tex_desc clean
+	$(MAKE) -C tex_desc run FMT=0 ASIC=1
 	$(MAKE) -C tex_desc clean
 	! $(MAKE) -C tex_desc run BAD=1
 	$(MAKE) -C tex_desc clean
