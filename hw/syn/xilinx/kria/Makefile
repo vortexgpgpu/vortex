@@ -12,6 +12,9 @@ help:
 	$(ECHO) "      package it as a Kria app in <PREFIX>_<PLATFORM>_<TARGET>/bin."
 	$(ECHO) "  make validate"
 	$(ECHO) "      Build and validate the block design only."
+	$(ECHO) "  make beacon PLATFORM=kv260 [PREFIX=..] [CONFIGS=..]"
+	$(ECHO) "      Screen the AFU's sources with Beacon and the card's device profile"
+	$(ECHO) "      before Vivado: logic levels, routing-term timing, capacity."
 	$(ECHO) "  make clean"
 	$(ECHO) "      Remove the build directory."
 endif
@@ -72,10 +75,36 @@ KRIA_ENV := TOOL_DIR=$(SCRIPT_DIR) KRIA_PART=$(PLATFORM_PART) KRIA_BOARD=$(PLATF
 	$(if $(IMPL_STRATEGY),IMPL_STRATEGY=$(IMPL_STRATEGY)) \
 	$(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS))
 
+# Beacon (orcaslab/beacon, $(BEACON)) on the sources Vivado reads, with the
+# device profile of the card's part (its target family, routing terms, clock
+# period and die capacity): the logic levels of every end point and the deep
+# paths by RTL unit (beacon_summary.csv, beacon_paths.txt), each end point
+# estimated in ns against the kernel clock (beacon/run/timing.txt), the
+# registers ranked by the device's learned calibration (beacon/risk.txt), and
+# the AFU's area scaled to placed resources plus the platform shell's against
+# the die (beacon/capacity.txt; the goal fails when it does not fit). In about
+# a minute, without Vivado. The display's line FIFO is a dual-clock RAM, so no
+# memory is converted to a synchronous read (circt_elaborate.sh -m none).
+# With BEACON_GATE=1 the bitstream build depends on it.
+BEACON_DIR := $(BUILD_DIR)/beacon
+BEACON_PATH_LEVELS ?= 8
+beacon: $(BEACON_DIR)/.passed
+$(BEACON_DIR)/.passed: $(BUILD_DIR)/sources.txt
+	mkdir -p $(BEACON_DIR)
+	$(SCRIPT_DIR)/circt_elaborate.sh -t vortex_afu -l $(BUILD_DIR)/sources.txt -m none \
+		-x $(SCRIPT_DIR)/xilinx_ip_stubs.sv -r $(BEACON_DIR)/memories.rpt -o $(BEACON_DIR)/netlist.mlir
+	$(BEACON) run --device $(PLATFORM_PART) --period-ns $$(python3 -c 'print(1000/$(KERNEL_FREQ))') \
+		$(BEACON_DIR)/netlist.mlir $(BEACON_DIR)/run top=vortex_afu path-levels=$(BEACON_PATH_LEVELS)
+	$(BEACON) summary $(BEACON_DIR)/run --top vortex_afu --output-dir $(BEACON_DIR)
+	$(BEACON) score $(BEACON_DIR)/run --device $(PLATFORM_PART) --top 40 > $(BEACON_DIR)/risk.txt
+	$(BEACON) capacity $(BEACON_DIR)/run --device $(PLATFORM_PART) --shell > $(BEACON_DIR)/capacity.txt; \
+		rc=$$?; cat $(BEACON_DIR)/capacity.txt; exit $$rc
+	touch $@
+
 XSA := $(BUILD_DIR)/vortex_afu.xsa
 APP_FILES := $(BIN_DIR)/vortex_afu.bit.bin $(BIN_DIR)/vortex_afu.dtbo $(BIN_DIR)/shell.json
 
-.PHONY: all clean ip validate gen-xsa package
+.PHONY: all clean ip validate gen-xsa package beacon
 
 all: $(BIN_DIR)/.packaged $(SCOPE_JSON)
 
@@ -90,7 +119,7 @@ validate: $(BUILD_DIR)/sources.txt $(IP_DIR)/.done
 	cd $(BUILD_DIR); $(KRIA_ENV) $(VIVADO) -mode batch -nojournal -log validate.log -source $(SRC_DIR)/kria_platform.tcl -tclargs validate sources.txt ip
 
 gen-xsa: $(XSA)
-$(XSA): $(BUILD_DIR)/sources.txt $(IP_DIR)/.done
+$(XSA): $(BUILD_DIR)/sources.txt $(IP_DIR)/.done $(if $(filter 1,$(BEACON_GATE)),$(BEACON_DIR)/.passed)
 	cd $(BUILD_DIR); $(KRIA_ENV) $(VIVADO) -mode batch -nojournal -log vivado.log -source $(SRC_DIR)/kria_platform.tcl -tclargs impl sources.txt ip
 
 # The Kria app: the bitstream in the FPGA manager's format, the device-tree
