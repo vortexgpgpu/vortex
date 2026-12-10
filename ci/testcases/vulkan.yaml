@@ -153,7 +153,7 @@ tests:
 - {id: ctl-rt-rqmulti-rtl-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/rqmulti,
    target: "run-{driver}", configs: "-DVX_CFG_NUM_WARPS=8 -DVX_DBG_RTU_PE_FAULT", xlen: [32],
    vars: {WIDE: 0, STRICT: 0, EXPECT_ATTRIB: launches=1/19_draws=0/0}, expect_fail: true,
-   touches: [hw/rtl/rtu/, tests/vulkan/rqmulti]}
+   touches: [hw/rtl/rtu/, tests/vulkan/rqmulti], est_s: 1250}
 # Two queries proceeded in turn, and a query held open across a workgroup
 # barrier of two warps, on the device (STRICT) with exact results.
 # rt-rtqinterleave: on simx in isa-1 (tests/vulkan/rtqinterleave run-simx, the same command)
@@ -332,7 +332,7 @@ tests:
    touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/rastorder]}
 - {id: ctl-gfx-rastorder-ooo, via: make-run, drivers: [simx, rtlsim], dir: tests/vulkan/rastorder, target: "run-{driver}",
    configs: "-DVX_DBG_RASTER_OOO", expect_fail: true, xlen: [32],
-   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/rastorder]}
+   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/rastorder], est_s: 650}
 # Quad derivatives take the near/far lane of a quad pair
 # from the SIMD lane: a fragment warp the RASTER unit pushes is not a CTA, and on
 # the RTL its CTA thread index reads fragment-stamp bits (SimX hides that), so
@@ -569,24 +569,24 @@ tests:
 - {id: gfx-logicop, via: make-run, drivers: [rtlsim], dir: tests/vulkan/logicop, target: "run-{driver}", xlen: [32],
    touches: [hw/rtl/om/, tests/vulkan/logicop]}
 - {id: ctl-gfx-blend-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/blend, target: "run-{driver}",
-   configs: "-DVX_DBG_OM_BLEND_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/om/, tests/vulkan/blend]}
+   configs: "-DVX_DBG_OM_BLEND_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/om/, tests/vulkan/blend], est_s: 750}
 - {id: gfx-depth, via: make-run, drivers: [rtlsim], dir: tests/vulkan/depth, target: "run-{driver}", xlen: [32],
    touches: [hw/rtl/om/, tests/vulkan/depth]}
 - {id: gfx-stencil, via: make-run, drivers: [rtlsim], dir: tests/vulkan/stencil, target: "run-{driver}", xlen: [32],
    touches: [hw/rtl/om/, tests/vulkan/stencil]}
 - {id: ctl-gfx-depth-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/depth, target: "run-{driver}",
-   configs: "-DVX_DBG_OM_DS_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/om/, tests/vulkan/depth]}
+   configs: "-DVX_DBG_OM_DS_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/om/, tests/vulkan/depth], est_s: 750}
 - {id: tex-cube, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_cube, target: "run-{driver}", xlen: [32],
    touches: [hw/rtl/tex/, tests/vulkan/tex_cube]}
 - {id: ctl-tex-cube-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_cube, target: "run-{driver}",
-   configs: "-DVX_DBG_TEX_LAYER_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/tex/, tests/vulkan/tex_cube]}
+   configs: "-DVX_DBG_TEX_LAYER_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/tex/, tests/vulkan/tex_cube], est_s: 1850}
 - {id: gfx-drawindirect, via: make-run, drivers: [rtlsim], dir: tests/vulkan/drawindirect, target: "run-{driver}", xlen: [32],
    touches: [sim/common/cmd_processor.cpp, hw/rtl/raster/, tests/vulkan/drawindirect]}
 - {id: gfx-condrender, via: make-run, drivers: [rtlsim], dir: tests/vulkan/condrender, target: "run-{driver}", xlen: [32],
    touches: [sim/common/cmd_processor.cpp, tests/vulkan/condrender]}
 - {id: ctl-gfx-drawindirect-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/drawindirect, target: "run-{driver}",
    configs: "-DVX_DBG_CP_ILD_FAULT", expect_fail: true, xlen: [32],
-   touches: [sim/common/cmd_processor.cpp, tests/vulkan/drawindirect]}
+   touches: [sim/common/cmd_processor.cpp, tests/vulkan/drawindirect], est_s: 600}
 - {id: shader-atomic, via: make-run, drivers: [rtlsim], dir: tests/vulkan/atomic, target: "run-{driver}", xlen: [32],
    touches: [hw/rtl/cache/VX_amo_alu.sv, hw/rtl/mem/VX_lmem_unit.sv, tests/vulkan/atomic]}
 - {id: shader-atomic-shared, via: make-run, drivers: [rtlsim], dir: tests/vulkan/atomic_shared, target: "run-{driver}", xlen: [32],
@@ -594,7 +594,7 @@ tests:
 - {id: shader-atomic-float-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/atomic_float, target: "run-{driver}", xlen: [32],
    touches: [hw/rtl/cache/VX_amo_alu.sv, hw/rtl/mem/VX_lmem_unit.sv, tests/vulkan/atomic_float]}
 - {id: ctl-shader-atomic-fault, via: make-run, drivers: [rtlsim], dir: tests/vulkan/atomic, target: "run-{driver}",
-   configs: "-DVX_DBG_AMO_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/cache/VX_amo_alu.sv, tests/vulkan/atomic]}
+   configs: "-DVX_DBG_AMO_FAULT", expect_fail: true, xlen: [32], touches: [hw/rtl/cache/VX_amo_alu.sv, tests/vulkan/atomic], est_s: 550}
 # gfx-geometry: on simx in isa-1 only (x32): geometry shaders run as SIMT code
 # (vortexpipe's GS front end), with no RTL unit of their own.
 - {id: ctl-gfx-geometry-bite, via: make-run, drivers: [simx], dir: tests/vulkan/geometry, target: "run-{driver}",
@@ -726,9 +726,9 @@ tests:
 - {id: tex_desc-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
    tier: full, vars: {TEX_FMT: 1}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
 - {id: tex_desc-x43-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   configs: "-DVX_CFG_TEX_XCUTS=43", vars: {TEX_FMT: 1, OPTS: lvl}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc]}
+   configs: "-DVX_CFG_TEX_XCUTS=43", vars: {TEX_FMT: 1, OPTS: lvl}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], est_s: 1050}
 - {id: tex_desc-w48-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
-   configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1, OPTS: h4}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc]}
+   configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1, OPTS: h4}, touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, tests/vulkan/tex_desc], est_s: 1050}
 - {id: ctl_tex_desc_tag4_alias-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
    vars: {TEX_FMT: 1, TEX_DESC_BAD: 1, OPTS: alias}, touches: [hw/rtl/tex/, tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_no_inval-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
@@ -888,7 +888,7 @@ tests:
 # 65,536-record passes on the unit itself: without the small-primitive cull every
 # record of manyprims reaches the pass split.
 - {id: gfx-manyprims-geom-nocull, via: make-run, drivers: [simx], dir: tests/vulkan/manyprims, target: "run-{driver}",
-   tier: full, xlen: [32], configs: "-DVX_CFG_GEOM_SMALL_CULL=0", vars: {GEOM: 1},
+   tier: full, xlen: [32], configs: "-DVX_CFG_GEOM_SMALL_CULL=0", vars: {GEOM: 1}, est_s: 2400,
    touches: [sim/simx/raster/, tests/vulkan/manyprims]}
 # Known-bad controls: each must fail its case.
 - {id: ctl-geom-smallcull-1x, via: make-run, drivers: [simx], dir: tests/vulkan/geomff, target: "run-{driver}",
@@ -914,20 +914,20 @@ tests:
    xlen: [32], vars: {GEOM: 1, OPTS: "-c geomorder"}, touches: [hw/rtl/raster/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff]}
 - {id: gfx-geomcoherent-l2-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2", vars: {GEOM: 1, OPTS: "-c geomcoherent"},
-   touches: [hw/rtl/raster/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff]}
+   touches: [hw/rtl/raster/, hw/rtl/cache/, hw/rtl/mem/, tests/vulkan/geomff], est_s: 1450}
 # RASTER without GEOM in RTL: the SIMT setup path on the same rasterizer.
 - {id: gfx-cullmatrix-nogeom-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/cullmatrix, target: "run-{driver}",
    xlen: [32], vars: {EXPECT_MATCH: "front end: SIMT setup \\(raster=1 geom_bit=0\\)"},
    touches: [hw/rtl/raster/, hw/rtl/VX_define.vh, tests/vulkan/cullmatrix]}
 - {id: ctl-geom-smallcull-1x-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SMALL_CULL_1X", vars: {GEOM: 1, OPTS: "-c smallcull"},
-   touches: [hw/rtl/raster/, tests/vulkan/geomff]}
+   touches: [hw/rtl/raster/, tests/vulkan/geomff], est_s: 800}
 - {id: ctl-geomorder-swap-pairs-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_DBG_GEOM_SWAP_PAIRS", vars: {GEOM: 1, OPTS: "-c geomorder"},
-   touches: [hw/rtl/raster/, tests/vulkan/geomff]}
+   touches: [hw/rtl/raster/, tests/vulkan/geomff], est_s: 1450}
 - {id: ctl-geomcoherent-release-ahead0-rtl, via: make-run, drivers: [rtlsim], dir: tests/vulkan/geomff, target: "run-{driver}",
    xlen: [32], expect_fail: true, configs: "-DVX_CFG_L2_ENABLE -DVX_CFG_NUM_CORES=2 -DVX_DBG_GEOM_RELEASE_AHEAD=0",
-   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [hw/rtl/raster/, hw/rtl/cache/, tests/vulkan/geomff]}
+   vars: {GEOM: 1, OPTS: "-c geomcoherent"}, touches: [hw/rtl/raster/, hw/rtl/cache/, tests/vulkan/geomff], est_s: 1450}
 # Model parity of the unit: SimX's GEOM timing (VX_CFG_GEOM_* in VX_config.toml)
 # models the RTL as written, so each run must retire the same instructions on
 # SimX and rtlsim and agree on cycles within the parity tolerance. The unit runs
@@ -949,7 +949,7 @@ tests:
 - {id: model_parity-geom-tess, via: make-run, dir: tests/vulkan/tess, target: "run-{driver}",
    check: model_parity, parity_geom: true, allfeat: true, needs: [vulkan],
    vars: {GEOM: 1, OPTS: "-c order", EXPECT_LINES: "", EXPECT_MATCH: "front end: geometry unit \\(raster=1 geom_bit=1\\)"},
-   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/tess]}
+   touches: [sim/simx/raster/, hw/rtl/raster/, tests/vulkan/tess], allfeat_est_s: 2400}
 # Known-bad control: the fragment export as a divergent `if (covered)`
 # (VORTEXPIPE_DBG_DIVERGENT_EXPORT). A warp that mixes covered and helper lanes
 # then retires the split's branch and join twice, and which warps mix is the

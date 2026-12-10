@@ -31,6 +31,7 @@ import math
 import os
 import re
 import signal
+import statistics
 import subprocess
 import sys
 import threading
@@ -92,9 +93,10 @@ _ALLFEAT_TIER = "full"
 # Per-case wall times (seconds, per xlen) measured by a CI run, recorded by
 # ci/record_runtimes.py from the run's junit reports. A cell whose recorded total
 # exceeds SHARD_BUDGET_S is split into shards balanced on them, so no cell runs
-# into the tests job's timeout.
+# into the 170-minute interrupt of its pytest (ci.yml). The same cases run up to
+# 1.8x slower on one runner than on another, so a shard is planned 1.8x under it.
 RUNTIMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtimes.json")
-SHARD_BUDGET_S = 150 * 60
+SHARD_BUDGET_S = 90 * 60
 # Cells of long rtlsim runs split finer: each shard of these stays near an hour.
 CELL_SHARD_BUDGET_S = {"model_parity": 60 * 60, "perf_gate": 60 * 60}
 # Weight of a case with no recorded time (new, or not yet run on that xlen).
@@ -150,7 +152,8 @@ class Spec:
         self.timeout = int(entry.get("timeout", 0)) or int(os.environ.get("VX_CI_CASE_TIMEOUT", "0") or 0)
         # est_s: the wall time (seconds; one figure or {xlen: seconds}) the planner
         # weighs the case with until ci/runtimes.json records it from a CI run, so
-        # a long case added under a new id still gets a cell of its own.
+        # a long case added under a new id still gets a cell of its own. An
+        # -allfeat variant takes its authored case's `allfeat_est_s`.
         est = entry.get("est_s", 0)
         if isinstance(est, dict):
             self.est_s = {int(k): int(v) for k, v in est.items()}
@@ -212,6 +215,9 @@ class Spec:
         self.stream = bool(entry.get("stream", defaults.get("stream", False)))
         # Stable, unique id: <category>:<authored-id>:<marker-driver>
         self.id = "{}:{}:{}".format(category, entry["id"], self.marker_driver)
+        # an `-allfeat` variant: the id of the case it derives from
+        base = entry.get("_allfeat_base")
+        self.allfeat_base = "{}:{}:{}".format(category, base, self.marker_driver) if base else ""
 
     @property
     def marker_driver(self):
@@ -400,6 +406,12 @@ def _allfeat_variant(entry, defaults):
     v["tier"] = _ALLFEAT_TIER
     v["known_issue"] = ""
     v["_allfeat_note"] = note
+    v["_allfeat_base"] = entry["id"]
+    # The authored case's est_s weighs a run on its own sim; the variant builds
+    # and runs the all-features one, so it takes `allfeat_est_s` instead.
+    v.pop("est_s", None)
+    if "allfeat_est_s" in v:
+        v["est_s"] = v.pop("allfeat_est_s")
     return v
 
 
@@ -736,28 +748,153 @@ def cell_name(case):
     return case.check or case.category
 
 
-def shard_plan(case_ids, xlen, shards=None, budget=SHARD_BUDGET_S):
-    """Split a cell's cases into shards balanced on their recorded runtimes
-    (a case's est_s until one is recorded).
+_INDEX = {}
 
-    Longest case first onto the least-loaded shard, with ties broken on case id
-    and shard index, so the planner and every shard derive the same split from
-    the same ids. Unless `shards` is given, the count is the fewest that keep
-    the cell's recorded total within `budget` per shard.
+
+def _case_index():
+    """{case id: Spec} of the catalog."""
+    if not _INDEX:
+        for c in load_all():
+            _INDEX.setdefault(c.id, c)
+    return _INDEX
+
+
+def shard_budget(case_ids):
+    """The per-shard budget of the cell `case_ids` make up."""
+    case = next((_case_index().get(i) for i in case_ids), None)
+    return CELL_SHARD_BUDGET_S.get(cell_name(case), SHARD_BUDGET_S) if case else SHARD_BUDGET_S
+
+
+def sim_group(case_id, xlen):
+    """The cases of one cell that compile one sim. A shard runs them back to
+    back (conftest), so it builds that sim once, in the first of them it runs."""
+    case = _case_index().get(case_id)
+    sig = case.sim_signature(xlen) if case else None
+    if sig is None:
+        return ("#", case_id)
+    return (cell_name(case), case.marker_driver, sig)
+
+
+def load_builds(xlen):
+    """{case id: seconds}: the sim build a case paid in its recorded run, which
+    ci/record_runtimes.py holds apart from the case's own time."""
+    try:
+        with open(RUNTIMES_FILE) as fh:
+            return json.load(fh).get("build", {}).get(str(xlen), {})
+    except OSError:
+        return {}
+
+
+_RECORDED = {}
+
+
+def _recorded_costs(xlen):
+    """What `xlen` records, by sim group: ({case id: group}, {group: build s},
+    {group: build s of a time that holds it}, {case id: run s}).
+
+    A group's build is the longest its cases paid. A case recorded with its
+    build left in its time (no record says which case paid it) holds the build
+    in its run: a group of such cases weighs right as one piece. A piece cut
+    from it is charged the group's top-decile time over its median, since the
+    cases that paid the build, one per shard the group ran in, are its longest."""
+    key = (RUNTIMES_FILE, int(xlen))
+    if key not in _RECORDED:
+        times, paid = load_runtimes(xlen), load_builds(xlen)
+        groups = {}
+        for i in times:
+            if i in _case_index():
+                groups.setdefault(sim_group(i, xlen), []).append(i)
+        group, build, held = {}, {}, {}
+        for g, ids in groups.items():
+            group.update(dict.fromkeys(ids, g))
+            if any(i in paid for i in ids):
+                build[g] = max(paid.get(i, 0) for i in ids)
+            elif len(ids) > 1:
+                t = [times[i] for i in ids]
+                held[g] = statistics.quantiles(t, n=10, method="inclusive")[-1] - statistics.median(t)
+        _RECORDED[key] = group, build, held, {i: times[i] for i in group}
+    return _RECORDED[key]
+
+
+def case_costs(case_ids, xlen):
+    """({case id: run s}, {case id: sim group}, {group: build s},
+    {group: build s of each piece cut from it}): what the planner weighs a
+    cell's cases with (_recorded_costs).
+
+    A case with no time on this xlen takes its est_s, else its time on the
+    other xlen, else the time of the case an -allfeat variant derives from,
+    else DEFAULT_CASE_S. A group this xlen records no build for takes the one
+    the other xlen records for its cases' group.
+    """
+    x = int(xlen)
+    other = {32: 64, 64: 32}.get(x)
+    _, build, held, run = _recorded_costs(x)
+    ogroup, obuild, _, orun = _recorded_costs(other) if other else ({}, {}, {}, {})
+    est = case_estimates(x)
+    index = _case_index()
+    runs, groups, builds, cuts = {}, {}, {}, {}
+    for i in case_ids:
+        base = index[i].allfeat_base if i in index else ""
+        runs[i] = next(v for v in (run.get(i), est.get(i), orun.get(i), run.get(base),
+                                   orun.get(base), DEFAULT_CASE_S) if v is not None)
+        g = groups[i] = sim_group(i, x)
+        builds[g] = build[g] if g in build else \
+            max(builds.get(g, 0), obuild.get(ogroup.get(i), 0))
+        cuts[g] = max(builds[g], held.get(g, 0))
+    return runs, groups, builds, cuts
+
+
+def _lpt(weight, bins):
+    """Longest first onto the least-loaded bin, ties broken on key and bin
+    index: ({key: 0-based bin}, [load of each bin])."""
+    load = [0.0] * bins
+    where = {}
+    for k in sorted(weight, key=lambda k: (-weight[k], k)):
+        b = min(range(bins), key=lambda s: (load[s], s))
+        where[k] = b
+        load[b] += weight[k]
+    return where, load
+
+
+def shard_plan(case_ids, xlen, shards=None):
+    """Split a cell's cases into shards balanced on their recorded runtimes
+    (case_costs).
+
+    A shard compiles each sim once, so the cases that share one are kept
+    together and the build is weighed once per shard they run in: a group over
+    the cell's budget (shard_budget) is cut into the fewest pieces that fit it,
+    each carrying the build. Pieces are placed longest first onto the
+    least-loaded shard (_lpt), so the planner and every shard derive the same
+    split from the same ids. Unless `shards` is given, the count is the fewest
+    whose heaviest shard fits the budget (or holds a single piece).
     Returns (shards, {case id: 0-based shard}).
     """
-    runtimes = load_runtimes(xlen)
-    est = case_estimates(xlen)
-    weight = {i: runtimes.get(i, est.get(i, DEFAULT_CASE_S)) for i in case_ids}
-    if shards is None:
-        shards = max(1, math.ceil(sum(weight.values()) / budget))
-    load = [0.0] * shards
-    plan = {}
-    for i in sorted(weight, key=lambda i: (-weight[i], i)):
-        k = min(range(shards), key=lambda s: (load[s], s))
-        plan[i] = k
-        load[k] += weight[i]
-    return shards, plan
+    if not case_ids:
+        return 1, {}
+    run, group, build, cut = case_costs(case_ids, xlen)
+    budget = shard_budget(case_ids)
+    members = {}
+    for i in sorted(case_ids):
+        members.setdefault(group[i], []).append(i)
+    pieces, cost = {}, {}
+    for g, ids in members.items():
+        n, b = 1, build[g]
+        while True:
+            where, load = _lpt({i: run[i] for i in ids}, n)
+            if n >= len(ids) or b + max(load) <= budget:
+                break
+            n, b = n + 1, cut[g]
+        for k in range(n):
+            piece = [i for i in ids if where[i] == k]
+            if piece:
+                pieces[piece[0]], cost[piece[0]] = piece, b + load[k]
+    n = shards or max(1, math.ceil(sum(cost.values()) / budget))
+    while True:
+        where, load = _lpt(cost, n)
+        if shards or n >= len(cost) or max(load) <= max(budget, max(cost.values())):
+            break
+        n += 1
+    return n, {i: where[k] for k, p in pieces.items() for i in p}
 
 
 def cell_expr(name, driver):
@@ -822,8 +959,7 @@ def cmd_matrix(args):
     out = []
     for key, cell in cells.items():
         cell["needs"] = sorted(needs.get(key, ()))
-        shards, _ = shard_plan(members.get(key, []), key[2],
-                               budget=CELL_SHARD_BUDGET_S.get(key[0], SHARD_BUDGET_S))
+        shards, _ = shard_plan(members.get(key, []), key[2])
         if shards == 1:
             out.append(cell)
             continue

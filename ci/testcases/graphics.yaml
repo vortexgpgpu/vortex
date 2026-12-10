@@ -2199,6 +2199,7 @@ tests:
     threads: 4
   args: -X 13 -T -g 3
   expect_fail: true
+  allfeat_est_s: {32: 1800}
 # Negative controls, each in SimX's model alone, must break parity: the tcache
 # port at half rate (BC1, at 32 and 64 threads). The slot-order
 # control (VX_DBG_TEX_FIXED_SLOT_ORDER) moves nothing since the tap issue follows
@@ -2213,6 +2214,7 @@ tests:
     threads: 32
   args: -X 61
   expect_fail: true
+  allfeat_est_s: {32: 2600}
 - id: ctl_model_parity-texfmt-bc1-x64_port_half
   check: model_parity
   xlen: [64]
