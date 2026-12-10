@@ -330,7 +330,7 @@ set_property synth_checkpoint_mode None [get_files kria_vortex.bd]
 generate_target all [get_files kria_vortex.bd]
 
 if {[info exists ::env(SYNTH_ARGS)] && $::env(SYNTH_ARGS) ne ""} {
-  set_property {STEPS.SYNTH_DESIGN.ARGS.MORE OPTIONS} $::env(SYNTH_ARGS) [get_runs synth_1]
+  set_property -name {STEPS.SYNTH_DESIGN.ARGS.MORE OPTIONS} -value $::env(SYNTH_ARGS) -objects [get_runs synth_1]
   puts "INFO: \[KRIA\] synth_design $::env(SYNTH_ARGS)"
 }
 launch_runs synth_1 -jobs $jobs
@@ -345,7 +345,7 @@ if {[info exists ::env(IMPL_STRATEGY)] && $::env(IMPL_STRATEGY) ne ""} {
   puts "INFO: \[KRIA\] implementation strategy $::env(IMPL_STRATEGY)"
 }
 if {[info exists ::env(OPT_ARGS)] && $::env(OPT_ARGS) ne ""} {
-  set_property {STEPS.OPT_DESIGN.ARGS.MORE OPTIONS} $::env(OPT_ARGS) $impl
+  set_property -name {STEPS.OPT_DESIGN.ARGS.MORE OPTIONS} -value $::env(OPT_ARGS) -objects $impl
   puts "INFO: \[KRIA\] opt_design $::env(OPT_ARGS)"
 }
 if {[info exists ::env(PLACE_DIRECTIVE)] && $::env(PLACE_DIRECTIVE) ne ""} {
