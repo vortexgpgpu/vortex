@@ -319,6 +319,10 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_DSM_ENABLE` | `false` | Tensor core: dynamic sparsity mask that disables dot-product terms whose A or B element is zero (TFR backend). |
 | `VX_CFG_TCU_WGMMA_ENABLE` | `false` | Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the warpgroup lockstep gate. |
 | `VX_CFG_TCU_FEDP2K` | `false` | Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op. |
+| `VX_CFG_TCU_ROUND_MODE` | `"RNE"` | Tensor core: TFR dot-product rounding, 'RNE'\|'RTZ'. RNE rounds the final FP32 result to nearest-even, with a sticky bit over every bit that alignment or truncation of the window drops. RTZ is the truncating datapath that NVIDIA tensor cores use: aligned products drop their shifted-out bits and the sum is truncated (no sticky bit, no round-up; overflow saturates to the largest finite). Values: `"RNE", "RTZ"`. |
+| `VX_CFG_TCU_ALIGN_BITS_TF32` | `24` | Tensor core: fraction bits the TFR aligned window keeps below the largest term's exponent (2 integer bits above them), per input format class. Each term, the C addend included, is truncated there. 24 is the multipliers' own width, so 24 adds no hardware; a wider value widens the align and accumulate stages (up to 48, the reference model's 64-bit limit), a narrower one (at least 1) masks off low bits. The accumulator width follows: align bits + 2 + clog2(terms + 1), plus a sign bit. |
+| `VX_CFG_TCU_ALIGN_BITS_FP16` | `24` | FP16 and BF16 inputs. |
+| `VX_CFG_TCU_ALIGN_BITS_FP8` | `24` | FP8 (E4M3) and BF8 (E5M2) inputs. Other formats (MX, FP4, integer) keep the full window. |
 
 ## `[dxa]`
 

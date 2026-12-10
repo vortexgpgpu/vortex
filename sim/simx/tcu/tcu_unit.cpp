@@ -149,16 +149,47 @@ template <> struct FMA<vt::tf32, vt::fp32> {
 };
 // Float source formats the native TFR datapath reduces (exponent, mantissa bits).
 template <typename It> struct TfrFormat { static constexpr bool valid = false; };
-template <> struct TfrFormat<vt::fp16> { static constexpr bool valid = true; static constexpr int eb = 5, sb = 10; };
-template <> struct TfrFormat<vt::bf16> { static constexpr bool valid = true; static constexpr int eb = 8, sb = 7; };
-template <> struct TfrFormat<vt::fp8>  { static constexpr bool valid = true; static constexpr int eb = 4, sb = 3; };
-template <> struct TfrFormat<vt::bf8>  { static constexpr bool valid = true; static constexpr int eb = 5, sb = 2; };
-template <> struct TfrFormat<vt::tf32> { static constexpr bool valid = true; static constexpr int eb = 8, sb = 10; };
+// align is the format class's aligned-window fraction bits.
+template <>
+struct TfrFormat<vt::fp16> {
+  static constexpr bool valid = true;
+  static constexpr int eb = 5, sb = 10, align = VX_CFG_TCU_ALIGN_BITS_FP16;
+};
+template <>
+struct TfrFormat<vt::bf16> {
+  static constexpr bool valid = true;
+  static constexpr int eb = 8, sb = 7, align = VX_CFG_TCU_ALIGN_BITS_FP16;
+};
+template <>
+struct TfrFormat<vt::fp8> {
+  static constexpr bool valid = true;
+  static constexpr int eb = 4, sb = 3, align = VX_CFG_TCU_ALIGN_BITS_FP8;
+};
+template <>
+struct TfrFormat<vt::bf8> {
+  static constexpr bool valid = true;
+  static constexpr int eb = 5, sb = 2, align = VX_CFG_TCU_ALIGN_BITS_FP8;
+};
+template <>
+struct TfrFormat<vt::tf32> {
+  static constexpr bool valid = true;
+  static constexpr int eb = 8, sb = 10, align = VX_CFG_TCU_ALIGN_BITS_TF32;
+};
+
+#ifdef VX_CFG_TCU_ROUND_MODE_RTZ
+static constexpr int kTfrFrm = 1; // RTZ
+#else
+static constexpr int kTfrFrm = 0; // RNE
+#endif
+// The datapath window: W - 1 fraction bits.
+static constexpr int kTfrW = VX_CFG_TCU_ALIGN_BITS_MAX + 1;
+static_assert(kTfrW >= 25 && kTfrW <= 49, "VX_CFG_TCU_ALIGN_BITS_MAX must be 24..48");
 
 // Generic FEDP, keyed on the output format.
 //   * fp32 Ot on the native TFR datapath: its fixed-point reduction —
-//     products aligned to the largest exponent in a 25-bit window, summed as
-//     integers, rounded once (the TfrFedp model the RTL is checked against).
+//     products aligned to the largest exponent in the configured window,
+//     summed as integers, rounded once in the configured mode (the TfrFedp
+//     model the RTL is checked against).
 //   * fp32 Ot otherwise: accumulate Σ(a_k*b_k) in fp32 per register,
 //     the register sums in order, c_val last (the DPI datapath's order).
 //   * int32 Ot (integer inputs): exact integer accumulation.
@@ -179,7 +210,7 @@ struct FEDP {
         a[z] = a_row[z].u32;
         b[z] = b_col[z].u32;
       }
-      TfrFedp fedp(TfrFormat<It>::eb, TfrFormat<It>::sb);
+      TfrFedp fedp(TfrFormat<It>::eb, TfrFormat<It>::sb, kTfrFrm, kTfrW, false, false, TfrFormat<It>::align);
       float c;
       std::memcpy(&c, &c_val, sizeof(c));
       float d = fedp(a.data(), b.data(), c, k_words);
@@ -1475,7 +1506,7 @@ private:
       #endif
         uint32_t slot_lanes = std::min<uint32_t>(4 / kSlotSparse, 2 * kFedpWords);
         uint32_t sf_slots = std::max<uint32_t>(1, (2 * fedp_words) / slot_lanes);
-        TfrFedp fedp(eb, sb);
+        TfrFedp fedp(eb, sb, kTfrFrm, kTfrW);
         float c;
         std::memcpy(&c, &c_val, sizeof(c));
         float d = fedp(a.data(), b.data(), c, fedp_words, sf_a.data(), sf_b.data(), scale, sf_slots);

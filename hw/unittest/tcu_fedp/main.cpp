@@ -41,6 +41,9 @@
 #error "VCD_OUTPUT and SAIF_OUTPUT cannot both be defined"
 #endif
 
+#include "softfloat_ext.h"
+#include <algorithm>
+#include <bitmanip.h>
 #include <bitset>
 #include <cmath>
 #include <cstdlib>
@@ -50,10 +53,8 @@
 #include <memory>
 #include <random>
 #include <sstream>
-#include <vector>
 #include <string>
-#include <bitmanip.h>
-#include "softfloat_ext.h"
+#include <vector>
 
 #ifdef USE_FEDP
 #include "fedp.h"
@@ -176,6 +177,29 @@ void init_default_fp_format(uint32_t fmt, int *exp_bits, int *sig_bits) {
   }
 }
 
+// The DUT's valid mask, N * TCU_MAX_ELT_RATIO bits, is driven from a 64-bit word.
+static_assert(NUM_REGS * 8 <= 64, "vld_mask wider than 64 bits");
+
+// The datapath's aligned-window fraction bits for a source format: the
+// format classes the build truncates, the full window (-1) otherwise.
+static int tfr_align_bits([[maybe_unused]] uint32_t fmt) {
+#ifdef VX_CFG_TCU_TYPE_TFR
+  switch (fmt) {
+  case 1:
+    return VX_CFG_TCU_ALIGN_BITS_TF32;
+  case 2:
+  case 3:
+    return VX_CFG_TCU_ALIGN_BITS_FP16;
+  case 4:
+  case 5:
+    return VX_CFG_TCU_ALIGN_BITS_FP8;
+  default:
+    break;
+  }
+#endif
+  return -1;
+}
+
 struct TestConfig {
   uint64_t max_cycles = 1000;
   bool enable_tracing = true;
@@ -190,11 +214,20 @@ struct TestConfig {
       "nans",
       "subnormals",
       "normals",
+      "underflow",
       "zeros"};
   int exp_bits = 0; // Exponent bits
   int sig_bits = 0; // Significand bits
+#if defined(VX_CFG_TCU_TYPE_TFR) && defined(VX_CFG_TCU_ROUND_MODE_RTZ)
+  RoundingMode frm = RoundingMode::RTZ; // Rounding mode
+#else
   RoundingMode frm = RoundingMode::RNE; // Rounding mode
+#endif
+#ifdef VX_CFG_TCU_TYPE_TFR
+  int W = VX_CFG_TCU_ALIGN_BITS_MAX + 1; // Accumulator window width
+#else
   int W = 53; // Accumulator window width
+#endif
   bool renorm = false; // renormalize product
   uint32_t num_tests = 100000; // Number of tests per feature
   int ulp = 1; // float precision error bits
@@ -576,6 +609,17 @@ private:
       }
       return pack_fp_bits(s, e, f, exp_bits, sig_bits);
 
+    } else if (feature == "underflow") {
+      // Normals at 2^-75..2^-60, so that products and their sums land near
+      // FP32's subnormal range (2^-149..2^-126). Formats whose exponent range
+      // cannot reach that far get their smallest normals.
+      const int bias = (1 << (exp_bits - 1)) - 1;
+      // The FP32 C addend sits in the result's range: 2^-140..2^-120.
+      std::uniform_int_distribution<int> exp_tiny_dist((sig_bits == 23) ? -140 : -75, (sig_bits == 23) ? -120 : -60);
+      int e = bias + exp_tiny_dist(rng_);
+      e = std::max(1, std::min(e, (int)all_exp - 1));
+      return pack_fp_bits(sign_dist(rng_), (uint32_t)e, frac_dist(rng_), exp_bits, sig_bits);
+
     } else if (feature == "subnormals") {
       // exp = 0, frac != 0
       if (sig_bits == 0) {
@@ -686,7 +730,7 @@ public:
 
     // Determine bits per element in vld_mask depending on element packing size
     int vld_bits_per_elem = 32 / elements_per_word / 4;
-    uint32_t elem_vld_mask = (1 << vld_bits_per_elem) - 1;
+    uint64_t elem_vld_mask = (1ull << vld_bits_per_elem) - 1;
 
     std::cout << "  elements_per_word=" << elements_per_word << ", total_elements=" << total_elements << std::endl;
 
@@ -698,7 +742,7 @@ public:
       bool a_enable = (test_id % 3) == 0;
       bool b_enable = (test_id % 3) == 1;
       bool c_enable = (test_id % 3) == 2;
-      uint32_t current_vld_mask = 0;
+      uint64_t current_vld_mask = 0;
 
       for (int i = 0; i < total_elements; i++) {
         bool is_sparse = (config_.sparsity > 0) && (sparsity_dist(rng_) < config_.sparsity);
@@ -769,15 +813,16 @@ public:
 
     // Determine bits per element in vld_mask depending on element packing size
     int vld_bits_per_elem = 32 / elements_per_word / 4;
-    uint32_t elem_vld_mask = (1 << vld_bits_per_elem) - 1;
+    uint64_t elem_vld_mask = (1ull << vld_bits_per_elem) - 1;
 
     const uint32_t NT = config_.num_tests;
     const uint32_t NF = features_to_test.size();
     const uint32_t tests_per_feature = (NT + NF - 1) / NF;
 
   #ifdef USE_FEDP
-    TfrFedp fedp(config_.exp_bits, config_.sig_bits, (int)config_.frm, config_.W, config_.renorm);
-  #endif
+    TfrFedp fedp(config_.exp_bits, config_.sig_bits, (int)config_.frm, config_.W, config_.renorm, false,
+                 tfr_align_bits(config_.fmt_s));
+#endif
 
     uint32_t skipped = 0;
     std::uniform_int_distribution<int> sparsity_dist(0, 99);
@@ -794,7 +839,11 @@ public:
       bool a_enable = (test_id % 3) == 0;
       bool b_enable = (test_id % 3) == 1;
       bool c_enable = (test_id % 3) == 2;
-      uint32_t current_vld_mask = 0;
+      if (feature == "underflow") {
+        // every term tiny, or the largest product hides the underflow
+        a_enable = b_enable = c_enable = true;
+      }
+      uint64_t current_vld_mask = 0;
 
       for (int i = 0; i < total_elements; i++) {
         bool is_sparse = (config_.sparsity > 0) && (sparsity_dist(rng_) < config_.sparsity);
@@ -803,19 +852,19 @@ public:
           a_value_hex[i] = pack_fp_bits(0u, 0u, 0u, config_.exp_bits, config_.sig_bits);
           a_values_float[i] = 0.0f;
         } else {
-          a_value_hex[i] = generate_fp_value((a_enable && (i & 0x1) == 0) ? feature : "normals", config_.exp_bits, config_.sig_bits, test_id);
+          a_value_hex[i] = generate_fp_value((a_enable && ((i & 0x1) == 0 || feature == "underflow")) ? feature : "normals", config_.exp_bits, config_.sig_bits, test_id);
           a_values_float[i] = cvt_custom_to_f32(a_value_hex[i], config_.exp_bits, config_.sig_bits, (int)config_.frm, nullptr);
           current_vld_mask |= (elem_vld_mask << (i * vld_bits_per_elem));
         }
 
-        b_value_hex[i] = generate_fp_value((b_enable && (i & 0x1) == 0) ? feature : "normals", config_.exp_bits, config_.sig_bits, test_id);
+        b_value_hex[i] = generate_fp_value((b_enable && ((i & 0x1) == 0 || feature == "underflow")) ? feature : "normals", config_.exp_bits, config_.sig_bits, test_id);
         b_values_float[i] = cvt_custom_to_f32(b_value_hex[i], config_.exp_bits, config_.sig_bits, (int)config_.frm, nullptr);
       }
 
-      float c_value_float = generate_fp_value(c_enable ? feature : "normals", 8, 23, test_id);
-
-      uint32_t c_value_hex;
-      std::memcpy(&c_value_hex, &c_value_float, sizeof(float));
+      // generate_fp_value returns the FP32 bit pattern, not a value
+      uint32_t c_value_hex = generate_fp_value(c_enable ? feature : "normals", 8, 23, test_id);
+      float c_value_float;
+      std::memcpy(&c_value_float, &c_value_hex, sizeof(float));
 
       // Block scales, one per scale slot; lane l (two per register) takes
       // slot l * SF / lanes, as the datapath maps them.
@@ -906,7 +955,7 @@ public:
   // One dot product through the datapath: drive the operands, wait LATENCY
   // cycles plus one idle cycle, and return d.
   float run_dut(const uint32_t *a_packed, const uint32_t *b_packed, uint32_t c_bits,
-                const uint8_t *sf_slot_a, const uint8_t *sf_slot_b, uint32_t vld_mask) {
+                const uint8_t *sf_slot_a, const uint8_t *sf_slot_b, uint64_t vld_mask) {
 #ifdef VX_CFG_TCU_MX_ENABLE
     std::memcpy(&dut_->sf_a, sf_slot_a, SF);
     std::memcpy(&dut_->sf_b, sf_slot_b, SF);
@@ -956,16 +1005,17 @@ public:
     const int total_elements = NUM_REGS * elements_per_word;
     const int lanes = 2 * NUM_REGS;
     const int vld_bits_per_elem = 32 / elements_per_word / 4;
-    uint32_t vld_mask = 0;
+    uint64_t vld_mask = 0;
     for (int i = 0; i < total_elements; i++)
-      vld_mask |= ((1u << vld_bits_per_elem) - 1) << (i * vld_bits_per_elem);
+      vld_mask |= ((1ull << vld_bits_per_elem) - 1) << (i * vld_bits_per_elem);
 
     std::vector<uint32_t> ones(total_elements, 0x2); // E2M1 1.0
     std::vector<uint32_t> a_packed(NUM_REGS), b_packed(NUM_REGS);
     pack_elements(ones, element_bits, NUM_REGS, a_packed.data());
     pack_elements(ones, element_bits, NUM_REGS, b_packed.data());
 #ifdef USE_FEDP
-    TfrFedp fedp(config_.exp_bits, config_.sig_bits, (int)config_.frm, config_.W, config_.renorm);
+    TfrFedp fedp(config_.exp_bits, config_.sig_bits, (int)config_.frm, config_.W, config_.renorm, false,
+                 tfr_align_bits(config_.fmt_s));
 #endif
     auto ue4m3 = [](int sf) {
       int e = (sf >> 3) & 0xf, m = sf & 0x7;
@@ -1093,7 +1143,7 @@ TestConfig parse_args(int argc, char **argv) {
       std::cout << "Options:" << std::endl;
       std::cout << "  --no-fused       Enable discrete Mul and Add pipeline" << std::endl;
       std::cout << "  --no-trace       Disable VCD tracing" << std::endl;
-      std::cout << "  --features=LIST  Semicolon-separated list of features to test (default: infinities;nans;subnormals;normals;zeros)" << std::endl;
+      std::cout << "  --features=LIST  Semicolon-separated list of features to test (default: infinities;nans;subnormals;normals;underflow;zeros)" << std::endl;
       std::cout << "  --fmt=<id>       Set source format code" << std::endl;
       std::cout << "  --ext=BITS       Exponent bits for custom format" << std::endl;
       std::cout << "  --sig=BITS       Significand bits for custom format" << std::endl;

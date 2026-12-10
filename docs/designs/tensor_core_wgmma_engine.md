@@ -82,7 +82,7 @@ NVFP4:
 - nvfp4: one UE4M3 scale per 16 elements (bit 7 is padding, 0x7F is NaN). A
   zero exponent field is read as a normal.
 - A NaN scale makes its block NaN. A product scaled below the datapath's
-  exponent range reaches only the sticky bit.
+  exponent range reaches only the sticky bit (and is dropped under RTZ).
 
 ### 2.3 Register and metadata operands
 
@@ -306,11 +306,20 @@ register each (`(R − 1) × TC_M × TC_N / R` words).
 | `FPNEW` | CVFPU | `14 + 7 × clog2(2·TC_K)` |
 
 Each backend asserts its configured latency. They agree up to rounding: `TFR`
-rounds once over a 25-bit window below the largest product's exponent (with a
-sticky bit), so a row of subnormals or a near-cancellation can land a few ULP
-from the exact sum; the others round every multiply and add. `TfrFedp` in
-[`fedp.h`](../../sw/common/fedp.h) models `TFR` bit for bit. On FPGA builds
-`TCU_USE_DSP` maps its multipliers onto DSP blocks.
+aligns every term, the C addend included, to the largest exponent in a window
+of 2 integer and `TCU_ALIGN_BITS_{TF32,FP16,FP8}` fraction bits (24 by
+default), adds them as integers and rounds once, so a near-cancellation can
+land a few ULP from the exact sum; the others round every multiply and add.
+`TCU_ROUND_MODE` picks the rounding: `RNE` (default) keeps a sticky bit over
+every bit the window drops and rounds to nearest even; `RTZ` is the NVIDIA
+tensor cores' truncation, dropping those bits and truncating the result (an
+overflow saturates to the largest finite). Results below the normal range
+come out subnormal in both modes: the accumulate stage decides their placement
+from the largest exponent alone, and it caps the norm stage's leading-zero
+count rather than adding a shifter after it. The `a100` and `h100` profiles set the
+parts' window and mode. `TfrFedp` in [`fedp.h`](../../sw/common/fedp.h) models
+`TFR` bit for bit. On FPGA builds `TCU_USE_DSP` maps its multipliers onto DSP
+blocks.
 
 ### 3.9 ⑨ Landing queue
 

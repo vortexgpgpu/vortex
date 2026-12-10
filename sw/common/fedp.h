@@ -39,13 +39,23 @@
 
 class TfrFedp {
 public:
-  explicit TfrFedp(int exp_bits = 5, int sig_bits = 10, int frm = 0, int W = 25, bool renorm = false, bool no_window = false)
-      : exp_bits_(exp_bits), sig_bits_(sig_bits), frm_(frm), W_(W), renorm_(renorm), no_window_(no_window) {
+  // W - 1 is the aligned window's fraction-bit count; align_bits (default:
+  // the full window) truncates this format's terms to fewer.
+  explicit TfrFedp(int exp_bits = 5, int sig_bits = 10, int frm = 0, int W = 25, bool renorm = false, bool no_window = false,
+                   int align_bits = -1)
+      : exp_bits_(exp_bits)
+      , sig_bits_(sig_bits)
+      , frm_(frm)
+      , W_(W)
+      , trunc_((align_bits < 0) ? 0 : (W - 1) - align_bits)
+      , renorm_(renorm)
+      , no_window_(no_window) {
     FEDP_LOG("[ctor] fmt=e%dm%d, frm=%d, W=%d, renorm_=%s, no_window_=%s\n",
         exp_bits_, sig_bits_, frm_, W_, (renorm_ ? "true" : "false"), (no_window_ ? "true" : "false"));
     assert(exp_bits_ > 0 && exp_bits_ <= 8);
     assert(sig_bits_ > 0 && sig_bits_ <= 10);
     assert(frm_ >= 0 && frm_ <= 4);
+    assert(W_ >= 25 && W_ <= 49 && trunc_ >= 0 && trunc_ < W_);
   }
 
   // Block-scale encodings: E8M0 (MXFP8/MXBF8/MXFP4) or UE4M3 (NVFP4).
@@ -142,15 +152,15 @@ private:
   };
 
   struct align_t {
-    std::vector<uint32_t> terms;
+    std::vector<uint64_t> terms;
     int sticky;
     int L;
     uint8_t flags;
-    std::vector<uint32_t> dbg_aln_sigs;
+    std::vector<uint64_t> dbg_aln_sigs;
     std::vector<int> dbg_sticky_bits;
   };
   struct acc_t {
-    uint32_t V;
+    uint64_t V;
     int sticky;
     int L;
     uint8_t flags;
@@ -163,7 +173,7 @@ private:
     int e;
     uint8_t flags;
     // Debug info
-    uint32_t abs_sum;
+    uint64_t abs_sum;
     int shift_amt;
     bool round_up;
   };
@@ -173,9 +183,9 @@ private:
   static inline float f32FromBits(uint32_t u) { float f; std::memcpy(&f, &u, 4); return f; }
   static inline int bias(int eb) { return (1 << (eb - 1)) - 1; }
   static inline int lzcN(uint32_t x, int w) { if (!x) return w; return __builtin_clz(x) - (32 - w); }
-  static inline uint32_t sign_ext(uint32_t x, uint32_t width) {
-    uint32_t mask = 1u << (width - 1);
-    x = x & ((1u << width) - 1);
+  static inline uint64_t sign_ext(uint64_t x, uint32_t width) {
+    uint64_t mask = 1ull << (width - 1);
+    x = x & ((1ull << width) - 1);
     return (x ^ mask) - mask;
   }
 
@@ -230,11 +240,11 @@ private:
     RTL_WATCH("[RTL_WATCH] FEDP-S2(%lu): max_exp=0x%x, aln_sig=", req_id_, res.L);
     RTL_WATCH("{");
     if (!aln.dbg_aln_sigs.empty()) {
-      uint32_t c_sig = aln.dbg_aln_sigs.back();
-      RTL_WATCH("0x%x", c_sig);
+      uint64_t c_sig = aln.dbg_aln_sigs.back();
+      RTL_WATCH("0x%lx", (unsigned long)c_sig);
       if (aln.dbg_aln_sigs.size() > 1) RTL_WATCH(", ");
       for (int i = (int)aln.dbg_aln_sigs.size() - 2; i >= 0; --i) {
-        RTL_WATCH("0x%x", aln.dbg_aln_sigs[i]);
+        RTL_WATCH("0x%lx", (unsigned long)aln.dbg_aln_sigs[i]);
         if (i > 0) RTL_WATCH(", ");
       }
     }
@@ -257,17 +267,16 @@ private:
     for (size_t i = 0; i < res.terms.size() - 1; ++i) {
       if (res.terms[i].sign) sigs_sign |= (1 << i);
     }
-    RTL_WATCH("[RTL_WATCH] FEDP-S3(%lu): acc_sig=0x%x, max_exp=0x%x, sigs_sign=0x%x, sticky=%d\n",
-        req_id_, acc.V, res.L, sigs_sign, acc.sticky ? 1 : 0);
+    RTL_WATCH("[RTL_WATCH] FEDP-S3(%lu): acc_sig=0x%lx, max_exp=0x%x, sigs_sign=0x%x, sticky=%d\n",
+              req_id_, (unsigned long)acc.V, res.L, sigs_sign, acc.sticky ? 1 : 0);
 #endif
   }
 
   inline void rtl_watch_norm([[maybe_unused]] const nrm_t& nrm, [[maybe_unused]] int flags, [[maybe_unused]] int max_exp) {
 #ifdef FEDP_RTL_WATCH
     int lsb = nrm.kept & 1;
-    RTL_WATCH("[RTL_WATCH] FEDP-NORM(%lu): abs_sum=0x%x, L=%d, G=%d, R=%d, S=%d, Rup=%d\n",
-        req_id_, nrm.abs_sum, lsb, nrm.g, 0, nrm.st, nrm.round_up
-    );
+    RTL_WATCH("[RTL_WATCH] FEDP-NORM(%lu): abs_sum=0x%lx, L=%d, G=%d, R=%d, S=%d, Rup=%d\n",
+              req_id_, (unsigned long)nrm.abs_sum, lsb, nrm.g, 0, nrm.st, nrm.round_up);
 #endif
   }
 
@@ -285,12 +294,12 @@ private:
   int acc_width(uint32_t lanes) const { return W_ + 2 + (32 - lzcN(lanes, 32)); }
 
   // -------- logic --------
-  static inline std::pair<uint32_t, uint32_t> csa(uint32_t a, uint32_t b, uint32_t c) {
-    uint32_t s = a ^ b ^ c;
-    uint32_t k = ((a & b) | (a & c) | (b & c)) << 1;
+  static inline std::pair<uint64_t, uint64_t> csa(uint64_t a, uint64_t b, uint64_t c) {
+    uint64_t s = a ^ b ^ c;
+    uint64_t k = ((a & b) | (a & c) | (b & c)) << 1;
     return {s, k};
   }
-  static inline uint32_t cpa(uint32_t s, uint32_t c) { return s + c; }
+  static inline uint64_t cpa(uint64_t s, uint64_t c) { return s + c; }
 
   static dec_t decode_input(uint32_t enc, int eb, int sb) {
     dec_t d{};
@@ -611,19 +620,22 @@ private:
     const auto& shifts = res.shifts;
 
     const int WA = W_ + 2;
-    const uint32_t mask = (1ULL << WA) - 1;
-    std::vector<uint32_t> dbg_aln_sigs;
+    const uint64_t mask = (1ULL << WA) - 1;
+    // the window keeps align_bits fraction bits: every term, C included,
+    // truncates its lower trunc_ bits
+    const uint64_t keep = ~((1ULL << trunc_) - 1);
+    std::vector<uint64_t> dbg_aln_sigs;
     std::vector<int> dbg_sticky_bits;
-    std::vector<uint32_t> Ts;
+    std::vector<uint64_t> Ts;
     int global_sticky = 0;
 
     for (size_t i = 0; i < t.size(); ++i) {
       const int MANT = (i + 1 == t.size()) ? (W_ - 24) : (W_ - 23);
 
-      uint32_t mag = t[i].Mp;
+      uint64_t mag = (uint32_t)t[i].Mp;
       int k = shifts[i];
 
-      uint32_t shifted_mag = 0;
+      uint64_t shifted_mag = 0;
       bool sticky_bit = false;
 
       if (mag != 0) {
@@ -642,7 +654,16 @@ private:
         }
       }
 
-      uint32_t final_val = shifted_mag & mask;
+      if (shifted_mag & ~keep & mask) {
+        sticky_bit = true;
+      }
+      shifted_mag &= keep;
+      // truncation keeps no sticky
+      if (frm_ == FRM_RTZ) {
+        sticky_bit = false;
+      }
+
+      uint64_t final_val = shifted_mag & mask;
       if (t[i].sign) final_val = (~final_val + 1) & mask;
 
       int s_bit = sticky_bit ? 1 : 0;
@@ -659,10 +680,10 @@ private:
   acc_t accumulate(const align_t &a) {
     const int Wa = W_ + 2;
     const int Ww = Wa + HR_;
-    const uint32_t mask = (1ULL << Ww) - 1;
-    uint32_t s_acc = 0, c_acc = 0;
+    const uint64_t mask = (1ULL << Ww) - 1;
+    uint64_t s_acc = 0, c_acc = 0;
     for (const auto &val : a.terms) {
-      uint32_t v = sign_ext(val, Wa) & mask;
+      uint64_t v = sign_ext(val, Wa) & mask;
       auto sc = csa(s_acc, c_acc, v);
       s_acc = sc.first & mask; c_acc = sc.second & mask;
     }
@@ -671,13 +692,13 @@ private:
 
   nrm_t normalize(const acc_t &x) {
     const int Ww = (W_ + 2) + HR_;
-    const uint32_t mask = (1ULL << Ww) - 1;
+    const uint64_t mask = (1ULL << Ww) - 1;
     if (x.V == 0) return {0, 0, 0, x.sticky, -1000000000, x.flags, 0, 0, 0};
 
     int s = ((x.V >> (Ww - 1)) & 1);
-    uint32_t Q = -x.V & mask;
-    uint32_t X = s ? Q : x.V;
-    int msb = 31 - __builtin_clz(X);
+    uint64_t Q = -x.V & mask;
+    uint64_t X = s ? Q : x.V;
+    int msb = 63 - __builtin_clzll(X);
     int e = x.L + msb - EXP_POS_BIAS;
     int sh = (msb + 1) - 24;
 
@@ -685,7 +706,7 @@ private:
     int g = 0, st = x.sticky;
     if (sh >= 0) {
       kept = (X >> sh) & ((1u << 24) - 1);
-      uint32_t rem = X & ((1 << sh) - 1);
+      uint64_t rem = X & ((1ULL << sh) - 1);
       g = (sh > 0) ? ((rem >> (sh - 1)) & 1ULL) : 0;
       st = ((rem & ((1ULL << (sh > 1 ? sh - 1 : 0)) - 1)) != 0 || st) ? 1 : 0;
     } else {
@@ -706,31 +727,60 @@ private:
     if (r.flags & FL_PINF) return 0x7f800000;
     if (r.flags & FL_NINF) return 0xff800000;
 
-    if (r.kept == 0 && r.st == 0) return 0u;
+    // a zero sum; whatever was shifted out stays below any result
+    if (r.kept == 0) {
+      return 0u;
+    }
 
     const uint32_t s_bit = r.sign << 31;
-    bool discarded = (r.g == 1 || r.st == 1);
+    // the datapath's result exponent is a signed 10-bit quantity
+    const int e = ((r.e & 1023) ^ 512) - 512;
+
+    // a sum below the normal range moves onto the subnormal grid first
+    uint32_t kept = r.kept;
+    int g = r.g, st = r.st;
+    if (e <= 0) {
+      const int d = std::min(1 - e, 26);
+      uint32_t full = (kept << 2) | (uint32_t(g) << 1) | uint32_t(st ? 1 : 0);
+      const bool lost = (full & ((1u << d) - 1)) != 0;
+      full >>= d;
+      kept = full >> 2;
+      g = (full >> 1) & 1;
+      st = ((full & 1) || lost) ? 1 : 0;
+    }
+
+    bool discarded = (g == 1 || st == 1);
     bool round_up = false;
     switch (frm_) {
-    case FRM_RNE: round_up = (r.g == 1 && (r.st == 1 || (r.kept & 1) == 1)); break;
+    case FRM_RNE:
+      round_up = (g == 1 && (st == 1 || (kept & 1) == 1));
+      break;
     case FRM_RTZ: round_up = false; break;
     case FRM_RDN: round_up = (r.sign == 1 && discarded); break;
     case FRM_RUP: round_up = (r.sign == 0 && discarded); break;
-    case FRM_RMM: round_up = (r.g == 1); break;
+    case FRM_RMM:
+      round_up = (g == 1);
+      break;
     }
 
-    uint32_t kept_rounded = r.kept + (round_up ? 1 : 0);
-    int be = r.e;
+    uint32_t kept_rounded = kept + (round_up ? 1 : 0);
+    if (e <= 0) {
+      // rounding up into bit 23 gives the smallest normal
+      return s_bit | (((kept_rounded >> 23) & 1) << 23) | (kept_rounded & 0x7FFFFFu);
+    }
+
+    int be = e;
     if (kept_rounded & (1u << 24)) { kept_rounded >>= 1; be += 1; }
-    // the datapath's result exponent is a signed 10-bit quantity
-    be = ((be & 1023) ^ 512) - 512;
-    if (be >= 255) return s_bit | 0x7f800000u;
-    if (be <= 0) return s_bit;
+    if (be >= 255) {
+      // overflow rounds to infinity only when the mode rounds away from zero
+      const bool to_inf = (frm_ == FRM_RNE || frm_ == FRM_RMM) || (frm_ == FRM_RUP && r.sign == 0) || (frm_ == FRM_RDN && r.sign == 1);
+      return s_bit | (to_inf ? 0x7f800000u : 0x7f7fffffu);
+    }
     return s_bit | ((be & 0xff) << 23) | (kept_rounded & 0x7FFFFFu);
   }
 
   // members --------
-  int exp_bits_, sig_bits_, frm_, W_, HR_;
+  int exp_bits_, sig_bits_, frm_, W_, trunc_, HR_;
   bool renorm_, no_window_;
   const uint8_t *sf_a_ = nullptr; // per-lane block scales, null when unscaled
   const uint8_t *sf_b_ = nullptr;
