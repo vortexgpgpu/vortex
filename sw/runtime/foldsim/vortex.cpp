@@ -1581,20 +1581,16 @@ private:
         command(FOLDSIM_CMD_DCR_WRITE, addr, value);
     };
     h.vortex_dcr_read = [this](uint32_t addr, uint32_t tag) -> uint32_t {
-      uint32_t value = 0;
-      if (failed_ || command(FOLDSIM_CMD_DCR_READ, addr, tag) != 0 ||
-          poll([](uint32_t s) { return (s & FOLDSIM_STATUS_RSP) != 0; }, true,
-               "answered a DCR read") != 0)
-        return 0;
-      if (transport_.reg_read(FOLDSIM_REG_DCR_RSP, &value) != 0) {
-        fail("cannot read a DCR response");
-        return 0;
-      }
-      return value;
+      return this->dcr_read(addr, tag);
     };
     h.vortex_start = [this]() {
-      if (!failed_ && command(FOLDSIM_CMD_START, 0, 0) == 0)
+      if (!failed_ && command(FOLDSIM_CMD_START, 0, 0) == 0) {
         launch_start_ = std::chrono::steady_clock::now();
+        if (cmd_trace_) {
+          trace_start_ = read64(FOLDSIM_REG_TCYCLES_LO);
+          trace_open_ = true;
+        }
+      }
     };
     // A failed device reads idle, so the launch ends (busy_from_start below);
     // the access after it reports the failure.
@@ -1603,6 +1599,8 @@ private:
       if (failed_ || status(&s) != 0 || mem_error(s))
         return false;
       const bool busy = (s & FOLDSIM_STATUS_BUSY) != 0;
+      if (!busy && trace_open_)
+        this->trace_launch();
       if (busy && launch_timeout_s_ > 0 && elapsed_s(launch_start_) > launch_timeout_s_) {
         char msg[128];
         snprintf(msg, sizeof(msg), "launch exceeded VORTEX_FOLDSIM_TIMEOUT_S=%.0f s; "
@@ -1625,6 +1623,52 @@ private:
 #endif
     return h;
   }
+
+  uint32_t dcr_read(uint32_t addr, uint32_t tag) {
+    uint32_t value = 0;
+    if (failed_ || command(FOLDSIM_CMD_DCR_READ, addr, tag) != 0 ||
+        poll([](uint32_t s) { return (s & FOLDSIM_STATUS_RSP) != 0; }, true,
+             "answered a DCR read") != 0)
+      return 0;
+    if (transport_.reg_read(FOLDSIM_REG_DCR_RSP, &value) != 0) {
+      fail("cannot read a DCR response");
+      return 0;
+    }
+    return value;
+  }
+
+  // VORTEX_CMD_TRACE=1: per launch, the target cycle read after its start
+  // command and when the host first sees it idle, the gap since the previous
+  // one, and core 0's MCYCLE and MINSTRET read after it (busy cycles and
+  // retired instructions so far): the rtlsim runtime's line, to find the first
+  // launch two simulators of one configuration disagree on. The reads run the
+  // target (the host's accesses take target cycles).
+  void trace_launch() {
+    trace_open_ = false;
+    const uint64_t end = read64(FOLDSIM_REG_TCYCLES_LO);
+    auto mpm = [this](uint32_t csr) -> uint64_t {
+      const uint32_t id = csr - VX_CSR_MPM_BASE;
+      const uint32_t lo = this->dcr_read(VX_DCR_BASE_MPM_VALUE, id << 16);
+      const uint32_t hi = this->dcr_read(VX_DCR_BASE_MPM_VALUE, (id + 32) << 16);
+      return (uint64_t(hi) << 32) | lo;
+    };
+    const uint64_t mcycle = mpm(VX_CSR_MCYCLE), minstret = mpm(VX_CSR_MINSTRET);
+    printf("[VXCMD] launch=%u start=%llu end=%llu dur=%llu gap=%llu mcycle=%llu minstret=%llu\n",
+           trace_n_, (unsigned long long)trace_start_, (unsigned long long)end,
+           (unsigned long long)(end - trace_start_), (unsigned long long)(trace_start_ - trace_prev_end_),
+           (unsigned long long)mcycle, (unsigned long long)minstret);
+    fflush(stdout);
+    trace_prev_end_ = end;
+    ++trace_n_;
+  }
+  static bool cmd_trace_env() {
+    const char* v = getenv("VORTEX_CMD_TRACE");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }
+  const bool cmd_trace_ = cmd_trace_env();
+  bool trace_open_ = false;
+  uint32_t trace_n_ = 0;
+  uint64_t trace_start_ = 0, trace_prev_end_ = 0;
 
   // Polls back to back before the first sleep: about a millisecond at a PCIe
   // round trip each.

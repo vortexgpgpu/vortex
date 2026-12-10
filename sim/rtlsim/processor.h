@@ -56,6 +56,13 @@ public:
   bool cp_llc_client() const;
   uint64_t cp_llc_size() const;
 
+  // Clock cycles since the model was created (tracing).
+  uint64_t cycles() const;
+
+  // Clock the idle device for `cycles` cycles (tracing: a launch started at a
+  // given cycle).
+  void idle(uint64_t cycles);
+
 private:
 
   class Impl;
