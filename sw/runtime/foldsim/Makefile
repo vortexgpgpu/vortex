@@ -1,11 +1,13 @@
 include ../common.mk
 
-# TARGET=hw runs a foldsim image (hw/syn/foldsim) on the V80 through VRT;
+# TARGET=hw runs a foldsim image (hw/syn/foldsim) on its card (card.mk): the
+# V80 through VRT, an XRT card (the U55C, ...) through XRT;
 # TARGET=avedsim simulates the same kernel in-process (sim/foldsim);
 # TARGET=cpu runs Vortex compiled by Foldsim-CPU, in-process (sim/foldsim_cpu).
 ifeq ($(strip $(TARGET)),)
 override TARGET := avedsim
 endif
+include $(VORTEX_HOME)/sw/runtime/foldsim/card.mk
 
 DESTDIR ?= $(CURDIR)/..
 
@@ -32,6 +34,9 @@ else ifeq ($(TARGET), cpu)
 CXXFLAGS += -DFOLDSIM_EMUL
 LDFLAGS += -L$(DESTDIR) -lfoldsim_cpu
 EMUL := $(DESTDIR)/libfoldsim_cpu.so
+else ifeq ($(TARGET)$(FOLDSIM_CARD_FLOW), hwxrt)
+CXXFLAGS += -DFOLDSIM_XRT -I$(XILINX_XRT)/include
+LDFLAGS += -L$(XILINX_XRT)/lib -lxrt_coreutil -luuid
 else ifeq ($(TARGET), hw)
 # VRT's public headers include <json/json.h> and <libxml/parser.h> from
 # versioned subdirectories.
@@ -75,7 +80,7 @@ $(DESTDIR)/$(PROJECT): $(SRCS) $(EMUL) $(CONFIG_FILE)
 $(CONFIG_FILE): force
 	@mkdir -p $(@D)
 	@TMP=$@.tmp.$$$$ ; \
-	 printf '%s\n' "$(CXXFLAGS)" "$(TARGET)" > $$TMP ; \
+	 printf '%s\n' "$(CXXFLAGS)" "$(TARGET)" "$(FOLDSIM_CARD)" > $$TMP ; \
 	 if ! cmp -s $$TMP $@ 2>/dev/null; then mv -f $$TMP $@ ; else rm -f $$TMP ; fi
 
 clean-driver:
