@@ -70,20 +70,20 @@ VX_CFG_EXT_DMA_ENABLE = false
 # Builds the DXA engine: asynchronous tiled global-to-shared memory copies with multicast, issued through the SFU; requires LMEM_ENABLE.
 VX_CFG_EXT_DXA_ENABLE = false
 # Builds the texture sampler units (vx_tex instructions) with their texture caches, attached to the cores through the SFU.
+# The unit always has descriptor-mode TEX (misa bit 32+22): a vx_tex may name a
+# texture by the address of its in-memory descriptor (VX_CSR_TEX_DESC) instead
+# of a DCR stage, so compute, ray-tracing and bindless shaders reach the unit;
+# descriptors come through the tcache into the unit's texture-state store,
+# which also holds the DCR stages.
 VX_CFG_EXT_TEX_ENABLE = false
 # TEX format extension (ff_tex): the TEX unit decodes the block-compressed
 # formats BC1-7, the half-float and packed-float formats (R16F, RG16F, RGBA16F,
 # R11G11B10F, RGB9E5), sRGB and snorm 8-bit, and the 8-bit and 16-bit packed
 # colour formats in the canonical (llvmpipe) layout, so they sample in place
 # instead of through the software sampler or an A8R8G8B8 pack. On with TEX
-# (-DVX_CFG_EXT_TEX_FMT_DISABLE builds the unit without it). At XLEN=32 it
-# also brings descriptor-mode TEX (misa bit 32+22): a vx_tex may name a texture
-# by the address of its in-memory descriptor (VX_CSR_TEX_DESC) instead of a DCR
-# stage, so compute, ray-tracing and bindless shaders reach the unit;
-# descriptors come through the tcache into a small descriptor cache. The
-# descriptor uses this extension's FORMAT and LAYOUT encodings, and the handle,
-# VX_CSR_TEX_DESC and the cache tags are 32-bit device addresses, so a 64-bit
-# build has no descriptor mode.
+# (-DVX_CFG_EXT_TEX_FMT_DISABLE builds the unit without it). A descriptor's
+# FORMAT and LAYOUT use this extension's encodings: without it a descriptor
+# samples the fixed-function formats from a packed mip chain.
 VX_CFG_EXT_TEX_FMT_ENABLE = "expr: $VX_CFG_EXT_TEX_ENABLE"
 # With TEX_FMT, the BC6H and BC7 (BPTC) decoders, the format extension's largest
 # blocks; off, those formats sample in software (misa bit 20 clear).
@@ -894,7 +894,7 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | ($VX_CFG_EXT_F_ENABLED << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
 # Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs.
-VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | (($VX_CFG_EXT_TEX_FMT_ENABLED & bool($VX_CFG_XLEN == 32)) << 22)"
+VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22)"
 
 [toolchain]
 ASIC = false

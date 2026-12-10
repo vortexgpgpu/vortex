@@ -50,11 +50,7 @@ constexpr uint32_t kInflight = VX_CFG_TEX_MEM_QUEUE_SIZE;
 
 // Descriptor-mode TEX: requests that name a descriptor resolve it through the
 // descriptor cache (tex_desc.h) before they enter the core.
-#ifdef VX_SIMX_TEX_DESC
 constexpr bool kDescMode = true;
-#else
-constexpr bool kDescMode = false;
-#endif
 // The bytes a fill reads: the LAYOUT form's, as the RTL's.
 constexpr uint32_t kDescFillBytes = GFX_TEX_DESC_LAYOUT_BYTES;
 // Mip-linear pairs in flight (the pair ids), the compare references
@@ -296,10 +292,12 @@ public:
       desc_.launch_reset();
     } else {
       desc_.reset();
+      stage_ok_ = {};
     }
     d_state_ = DState::IDLE;
     d_fin_at_ = 0;
-    d_slot_ = -1;
+    d_sel_ = 0;
+    d_ref_abort_ = false;
     d_refilled_ = false;
     fill_port_cycle_ = ~uint64_t(0);
     fill_wants_ = false;
@@ -309,6 +307,15 @@ public:
   int dcr_write(uint32_t addr, uint32_t value) {
     sampler_dcrs_.write(addr, value);
     sampler_.configure(sampler_dcrs_);
+    // a state write invalidates its stage's row in the state store; one to the
+    // stage a refresh is copying makes the head refresh again
+    if (addr != VX_DCR_TEX_STAGE) {
+      const uint32_t stage = sampler_dcrs_.read(VX_DCR_TEX_STAGE);
+      stage_ok_[stage] = false;
+      if (d_state_ == DState::REFRESH && d_ref_stage_ == stage) {
+        d_ref_abort_ = true;
+      }
+    }
     return 0;
   }
 
@@ -495,15 +502,17 @@ private:
     return true;
   }
 
-  // ── Stage: tex_desc — the descriptor cache's D stage (tex_desc.h) ─────
-  // In order, at the head of the TEX input: a DCR-stage request enters as
-  // before. A descriptor-mode head takes one cycle of tag compare; a hit
-  // registers its slot (and reads the slot RAM), and the head enters the front
-  // the cycle after, naming the slot as its stage; the next head compares once
-  // it has left. A miss holds the head, and everything behind it, while its
-  // fill runs; after the fill's finalize cycle the head compares again and
-  // hits. `can_enter`: the front is free this cycle (its pipe
-  // register).
+  // ── Stage: tex_desc — the state store's D stage (tex_desc.h) ───────────
+  // In order, at the head of the TEX input, every head takes one compare
+  // cycle. A descriptor head compares its handle against the descriptor rows;
+  // a stage head hits unless a DCR write changed its stage since its row was
+  // last copied. A hit registers the row (d_sel_: the stage, or
+  // VX_TEX_STAGE_COUNT + slot), and the head enters the front the cycle after;
+  // the next head compares once it has left: one request every two cycles at
+  // most. A descriptor miss holds the head, and everything behind it, while
+  // its fill runs; a stage miss while the refresh copies the stage's state
+  // (kRefreshCycles); either way the head then compares again. `can_enter`:
+  // the front is free this cycle (its pipe register).
   template <typename Ch>
   void desc_stage(Ch &ch, bool can_enter) {
     auto &st = desc_.stats();
@@ -513,16 +522,22 @@ private:
         return;
       }
       const TexReq &r = ch.peek();
-      if (!r.desc) { // a DCR-stage request
-        if (can_enter && this->accept(r)) {
-          ch.pop();
+      if (!r.desc) { // a DCR-stage head
+        if (stage_ok_[r.stage]) {
+          d_sel_ = r.stage;
+          d_state_ = DState::RESOLVED;
+        } else {
+          d_ref_stage_ = r.stage;
+          d_ref_abort_ = false;
+          d_ref_at_ = cycle_ + kRefreshCycles;
+          d_state_ = DState::REFRESH;
         }
         return;
       }
 #ifdef VX_DBG_TEX_DESC_LATE_LATCH
-      const uint32_t h = (uint32_t)*r.late_handle;
+      const uint64_t h = *r.late_handle;
 #else
-      const uint32_t h = (uint32_t)r.handle;
+      const uint64_t h = r.handle;
 #endif
       const int i = desc_.lookup(h);
       // a head's lookup counts once (its compare after a fill is not another)
@@ -549,7 +564,7 @@ private:
         if (can_enter) {
           ++st.cmp_free_cycles; // the front was free during the compare
         }
-        d_slot_ = i;
+        d_sel_ = VX_TEX_STAGE_COUNT + (uint32_t)i;
         d_state_ = DState::RESOLVED;
         return;
       }
@@ -564,18 +579,25 @@ private:
         return;
       }
       TexReq r = ch.peek();
-      r.stage = VX_TEX_STAGE_COUNT + (uint32_t)d_slot_;
+      r.stage = d_sel_;
       if (!this->accept(r)) {
         return;
       }
       ch.pop();
-      // known-bad control 3: the resolved slot outlives its request, so the
-      // next descriptor-mode head skips its compare and samples that slot
-      if (VX_DBG_TEX_DESC_BAD != 3 || ch.empty() || !ch.peek().desc) {
+      // known-bad control 3: the resolved row outlives its head, so the next
+      // head skips its compare and samples that row
+      if (VX_DBG_TEX_DESC_BAD != 3 || ch.empty()) {
         d_state_ = DState::IDLE;
       }
       return;
     }
+    case DState::REFRESH:
+      // the last copy cycle; the head compares again the cycle after
+      if (cycle_ >= d_ref_at_) {
+        stage_ok_[d_ref_stage_] = !d_ref_abort_;
+        d_state_ = DState::IDLE;
+      }
+      return;
     case DState::FILL:
     case DState::FIN:
       this->desc_fill_step();
@@ -1409,15 +1431,23 @@ public:
 private:
   TexDescCache desc_;
   uint64_t stats_printed_ = 0;
-  // The D stage (desc_stage): idle (comparing a descriptor-mode head), its
-  // head resolved to d_slot_, filling, finalizing.
+  // The D stage (desc_stage): idle (comparing the head), its head resolved
+  // to row d_sel_, filling, finalizing, refreshing a stage row.
   enum class DState : uint8_t { IDLE,
                                 RESOLVED,
                                 FILL,
-                                FIN };
+                                FIN,
+                                REFRESH };
+  // a stage row's refresh: one level group (4 mip offsets) a cycle
+  static constexpr uint32_t kRefreshCycles = 4;
   DState d_state_ = DState::IDLE;
   uint64_t d_fin_at_ = 0;
-  int32_t d_slot_ = -1;
+  uint32_t d_sel_ = 0;
+  uint32_t d_ref_stage_ = 0;
+  uint64_t d_ref_at_ = 0;
+  bool d_ref_abort_ = false;
+  // the stage rows that match the DCR state (cleared by its writes)
+  std::array<bool, VX_TEX_STAGE_COUNT> stage_ok_ = {};
   bool d_refilled_ = false;                 // the head's compare after its fill
   uint64_t fill_port_cycle_ = ~uint64_t(0); // a fill took a port
   bool fill_wants_ = false;                 // a fill word wanted the port this cycle

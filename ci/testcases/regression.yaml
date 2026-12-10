@@ -1014,14 +1014,22 @@ tests:
   via: blackbox
   drivers: [simx, rtlsim]
   app: tex_desc_csr
-  xlen: [32]
+  xlen: [32, 64]
   configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1"
   touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, hw/rtl/core/VX_csr_unit.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
-- id: tex_desc_csr-w48b4
+# Without the format extension the tcache word is 4 bytes: a fill reads 25.
+- id: tex_desc_csr-fmt_off
   via: blackbox
   drivers: [simx, rtlsim]
   app: tex_desc_csr
   xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1"
+  touches: [hw/rtl/tex/, sim/simx/tex/, tests/regression/tex_desc_csr]
+- id: tex_desc_csr-w48b4
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: tex_desc_csr
+  xlen: [32, 64]
   configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
   touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
 - id: ctl_tex_desc_csr-badwidx

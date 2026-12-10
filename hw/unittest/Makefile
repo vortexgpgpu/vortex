@@ -43,12 +43,7 @@ all:
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C tex_lerp
 	$(MAKE) -C tex_bc15
-# Descriptor-mode TEX exists at XLEN=32 only (VX_define.vh's EXT_TEX_DESC_ENABLE
-# guard, misa bit 32+22's XLEN term in VX_config.toml): a 64-bit tree has no
-# VX_tex_desc to build.
-ifeq ($(XLEN),32)
 	$(MAKE) -C tex_desc
-endif
 	$(MAKE) -C tex_decode
 	$(MAKE) -C tex_wide
 	$(MAKE) -C tex_bptc
@@ -111,9 +106,7 @@ run:
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C tex_lerp run
 	$(MAKE) -C tex_bc15 run
-ifeq ($(XLEN),32)
 	$(MAKE) -C tex_desc run
-endif
 	$(MAKE) -C tex_decode run
 	$(MAKE) -C tex_wide run
 	$(MAKE) -C tex_bptc run

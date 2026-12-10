@@ -1340,7 +1340,7 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, bool fs_off) {
       instr->set_src_reg(2, rs3, RegType::Integer); // lod
       IntrTexArgs texArgs{};
       texArgs.stage = funct2 & 0x1;
-#ifdef VX_SIMX_TEX_DESC
+#ifdef VX_CFG_EXT_TEX_ENABLE
       // Descriptor-mode TEX: funct2 bit 1 names the warp's VX_CSR_TEX_DESC
       // descriptor instead of DCR stage funct2[0]; vx_tex only, a depth
       // compare always samples its stage.

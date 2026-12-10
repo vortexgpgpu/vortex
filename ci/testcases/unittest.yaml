@@ -351,7 +351,7 @@ tests:
   - id: hw-tex-desc
     via: script
     run: "make -C hw/unittest run-tex-desc"
-    xlen: [32]
+    xlen: [32, 64]
     touches: [hw/rtl/tex, hw/unittest/tex_desc, sim/simx/tex/tex_desc.h, sw/common/gfx_tex_desc.h]
   # TFU datapath (VX_tfu_pe) against the golden model SimX and the tests share
   # (sw/common/tfu.cpp): specials, a strided sweep of all FP32 inputs, random.

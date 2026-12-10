@@ -156,7 +156,7 @@ private:
   std::deque<FragLaunch> frag_launches_;
   void on_frag_launch(const FragLaunch &launch);
 #endif
-#ifdef VX_SIMX_TEX_DESC
+#ifdef VX_CFG_EXT_TEX_ENABLE
   // VX_CSR_TEX_DESC, the warp's texture descriptor address, undefined until
   // written: no reset clears it.
   std::array<Word, VX_CFG_NUM_WARPS> tex_desc_{};

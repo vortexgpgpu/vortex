@@ -39,11 +39,11 @@ import VX_fpu_pkg::*;
 
     VX_sched_csr_if.slave               sched_csr_if,
 
-`ifdef EXT_TEX_DESC_ENABLE
+`ifdef VX_CFG_EXT_TEX_ENABLE
     // VX_CSR_TEX_DESC of the requesting warp: read at its wid, written at fire
-    input wire [31:0]                   tex_desc_rd_data,
+    input wire [`VX_CFG_XLEN-1:0]       tex_desc_rd_data,
     output wire                         tex_desc_wr_valid,
-    output wire [31:0]                  tex_desc_wr_data,
+    output wire [`VX_CFG_XLEN-1:0]      tex_desc_wr_data,
 `endif
 
     // context of the request's CTA, read by req_cta_id
@@ -98,7 +98,7 @@ import VX_fpu_pkg::*;
     localparam WR_FCSR          = 4;
     localparam WR_MTVEC         = 5;
     localparam WR_TRAP          = 6;
-`ifdef EXT_TEX_DESC_ENABLE
+`ifdef VX_CFG_EXT_TEX_ENABLE
     localparam WR_TEX_DESC      = WR_TRAP + NUM_TRAP_CSRS;
     localparam NUM_WR           = WR_TEX_DESC + 1;
 `else
@@ -176,9 +176,9 @@ import VX_fpu_pkg::*;
             // mtval is read-only zero: no exception the core raises carries a trap value.
             `VX_CSR_MTVAL   : begin stable_w = '0; end
 
-        `ifdef EXT_TEX_DESC_ENABLE
+        `ifdef VX_CFG_EXT_TEX_ENABLE
             // only this unit writes it, at an earlier request's fire: stable
-            `VX_CSR_TEX_DESC: begin stable_w = `VX_CFG_XLEN'(tex_desc_rd_data); wr_sel_w[WR_TEX_DESC] = 1; end
+            `VX_CSR_TEX_DESC: begin stable_w = tex_desc_rd_data; wr_sel_w[WR_TEX_DESC] = 1; end
         `endif
 
             // The MPM counters are only reachable from the host; everything
@@ -325,9 +325,9 @@ import VX_fpu_pkg::*;
     `UNUSED_VAR ({write_sel[WR_FCSR], write_sel[WR_FRM], write_sel[WR_FFLAGS]})
 `endif
 
-`ifdef EXT_TEX_DESC_ENABLE
+`ifdef VX_CFG_EXT_TEX_ENABLE
     assign tex_desc_wr_valid = write_sel[WR_TEX_DESC];
-    assign tex_desc_wr_data  = 32'(wr_data_r);
+    assign tex_desc_wr_data  = `VX_CFG_XLEN'(wr_data_r);
 `endif
 
 `ifdef VX_CFG_VM_ENABLE
@@ -363,7 +363,7 @@ import VX_fpu_pkg::*;
                 `VX_CSR_MTVAL,
                 `VX_CSR_PMPCFG0,
                 `VX_CSR_PMPADDR0,
-            `ifdef EXT_TEX_DESC_ENABLE
+            `ifdef VX_CFG_EXT_TEX_ENABLE
                 `VX_CSR_TEX_DESC,
             `endif
                 `VX_CSR_MSCRATCH:;
