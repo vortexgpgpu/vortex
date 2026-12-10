@@ -9,8 +9,11 @@
 # flow/xrt/package_xo.tcl) and links it with v++ into foldsim.xclbin, the
 # connectivity from Foldsim's gen_platform.py --emit xrt-link and the placement
 # and implementation options from foldsim_flow.py xrt-cfg (Foldsim's
-# docs/cards.md). The image lands in $(BUILD_DIR)/bin beside foldsim.card, the
-# card it is for, which the runtime reads.
+# docs/cards.md); a Kria SoM (kv260) takes the kernel as the AFU of the Kria
+# platform's block design (hw/syn/xilinx/kria) and packages a Kria app
+# (foldsim_afu.bit.bin, .dtbo, shell.json). The image lands in
+# $(BUILD_DIR)/bin beside foldsim.card, the card it is for, which the runtime
+# reads.
 #
 # foldsim compiles Vortex into a simulator, on CIRCT: each class threaded
 # through one physical copy (FAME-5), the rest of the target a model of its
@@ -76,8 +79,8 @@ ifneq ($(words $(CARD_FACTS)),3)
 $(error PLATFORM=$(PLATFORM): $(CARD_FACTS))
 endif
 CARD_FLOW := $(word 1,$(CARD_FACTS))
-ifeq ($(filter aved xrt,$(CARD_FLOW)),)
-$(error PLATFORM=$(PLATFORM) is a $(CARD_FLOW) card: the foldsim image flow builds for aved (v80) and xrt cards)
+ifeq ($(filter aved xrt kria,$(CARD_FLOW)),)
+$(error PLATFORM=$(PLATFORM) is a $(CARD_FLOW) card: the foldsim image flow builds for aved (v80), xrt and kria cards)
 endif
 DEVICE ?= $(word 2,$(CARD_FACTS))
 XSA ?= $(filter-out -,$(word 3,$(CARD_FACTS)))
@@ -121,6 +124,11 @@ LIFT_PYTHON ?= python3
 # response network's VX_popcount trees).
 FOLDSIM_MAX_GENERATE_STEPS ?=
 # The kernel clock (MHz): the image is timed at it and the shell programs it.
+# A Kria SoM's is its card's (the block design's MMCM makes it).
+ifeq ($(CARD_FLOW),kria)
+FOLDSIM_FREQ ?= $(shell python3 -c "import sys; sys.path.insert(0, '$(VORTEX_HOME)/hw/scripts'); import gen_platform as g; \
+	print(g.resolve(g.load_all(g.PLATFORM_DIR), '', '', '', '', '$(PLATFORM)').kernel_mhz)")
+endif
 FOLDSIM_FREQ ?= 250
 # Options of the foldsim driver: by default the set that times s2w4i2 at
 # 250 MHz (regions of 2048 loads with their own control, registered state
@@ -213,7 +221,8 @@ CFG := $(BUILD_DIR)/config.cfg
 VBIN := $(BIN_DIR)/foldsim.vbin
 XCLBIN := $(BIN_DIR)/foldsim.xclbin
 # The image of the card's flow, and beside it the card it is for (the runtime's card.mk reads it).
-IMAGE := $(if $(filter xrt,$(CARD_FLOW)),$(XCLBIN),$(VBIN))
+KRIA_APP := $(BIN_DIR)/.packaged
+IMAGE := $(if $(filter xrt,$(CARD_FLOW)),$(XCLBIN),$(if $(filter kria,$(CARD_FLOW)),$(KRIA_APP),$(VBIN)))
 CARD_FILE := $(BIN_DIR)/foldsim.card
 
 RTL_SRCS := $(shell find $(RTL_DIR) -name '*.sv' -o -name '*.v' -o -name '*.vh') \
@@ -335,7 +344,12 @@ AXI_SPEC := $(if $(findstring --axi-spec,$(FOLDSIM_FLAGS)),$(if $(findstring --a
 FOLDSIM_FLOW = python3 $(FOLDSIM_PATH)/bin/foldsim_flow.py --manifest $(KERNEL_MANIFEST) \
                --var FOLDSIM_WORK_DIR=$(BUILD_DIR) --rtl-dir $(FOLDSIM_RTL_DIR) \
                --set platform.mem_ports=$(MEM_PORTS) --set platform.mem_id_width=$(MEM_ID_W) \
-               --set platform.mem_channel_shift=$(MEM_CH_SHIFT) $(if $(AXI_SPEC),--set platform.axi_spec=$(AXI_SPEC))
+               --set platform.mem_channel_shift=$(MEM_CH_SHIFT) $(if $(AXI_SPEC),--set platform.axi_spec=$(AXI_SPEC)) \
+               $(KRIA_AXI_ATTRS)
+# A Kria SoM's PS ports take each master's AxCACHE and AxPROT: the kernel's
+# masters mark device memory normal non-cacheable (no AFU port snoops the CPU
+# caches) and non-secure, as the Vortex AFU does (hw/rtl/afu/kria/vortex_afu.v).
+KRIA_AXI_ATTRS := $(if $(filter kria,$(CARD_FLOW)),--set platform.axi_cache=3 --set platform.axi_prot=2)
 $(KERNEL_VH): $(GEN_SV) FORCE
 	@mkdir -p $(@D)
 	@$(FOLDSIM_FLOW) kernel-vh --gen $(GEN_DIR) $(if $(FOLDSIM_VMEM_CACHE_ROWS),--cache-rows $(FOLDSIM_VMEM_CACHE_ROWS)) \
@@ -450,6 +464,46 @@ $(XCLBIN): $(XO) $(LINK_CFG) $(PLACE_CFG)
 	$(XILINX_XRT)/bin/xclbinutil --info -i $@ > $(BIN_DIR)/foldsim.xclbin.info
 	@grep -iE 'frequency|clock' $(BIN_DIR)/foldsim.xclbin.info | head -4
 	@echo "image: $@"
+
+# A Kria SoM (CARD_FLOW kria): the kernel is the AFU of the Kria platform's
+# block design (hw/syn/xilinx/kria/kria_platform.tcl), at the card's part and
+# board: its control port on HPM0 at 0xA000_0000, its masters (every m_axi_mem
+# the kernel has, foldsim_flow.py cfg counts them) one per PS port in
+# KRIA_PORTS' order, no interrupt and no video. HP0/HP1 come first, the ports the
+# Vortex AFU's device memory uses; the masters' addresses are IOVAs the SMMU
+# translates (sw/driver/kria). The bitstream is packaged as a Kria app with the
+# overlay KRIA_DTSI, which binds vortex-kria.ko to the kernel.
+KRIA_DIR := $(VORTEX_HOME)/hw/syn/xilinx/kria
+KRIA_WORK := $(BUILD_DIR)/kria
+KRIA_XSA := $(KRIA_WORK)/foldsim_afu.xsa
+KRIA_PORTS := HP0 HP1 HP2 HP3 HPC1 HPC0
+KRIA_DTSI ?= $(SRC_DIR)/foldsim_kria.dtsi
+KRIA_JOBS ?= 8
+KRIA_BOARD_FACT = $(shell python3 -c "import sys; sys.path.insert(0, '$(VORTEX_HOME)/hw/scripts'); import gen_platform as g; \
+	print(g.resolve(g.load_all(g.PLATFORM_DIR), '', '', '', '', '$(PLATFORM)').$(1))")
+$(KRIA_WORK)/ip/.done: $(SCRIPT_DIR)/xilinx_ip_gen.tcl
+	rm -rf $(KRIA_WORK)/ip && mkdir -p $(KRIA_WORK)
+	cd $(KRIA_WORK) && TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -nojournal -log ip_gen.log \
+		-source $(SCRIPT_DIR)/xilinx_ip_gen.tcl -tclargs ip $(DEVICE)
+	touch $@
+$(KRIA_XSA): $(KERNEL_SRCS) $(KERNEL_VH) $(CFG) $(KRIA_WORK)/ip/.done $(KRIA_DIR)/kria_platform.tcl
+	N=$$(grep -c '\.m_axi_mem_' $(CFG)); set -- $(KRIA_PORTS); \
+	if [ $$N -gt $$# ]; then echo "the kernel has $$N masters, the Kria platform $$# ports ($(KRIA_PORTS))" >&2; exit 1; fi; \
+	M=""; i=0; while [ $$i -lt $$N ]; do M="$$M m_axi_mem_$$i:$$1"; shift; i=$$((i + 1)); done; \
+	cd $(KRIA_WORK) && TOOL_DIR=$(SCRIPT_DIR) KRIA_PART=$(DEVICE) KRIA_BOARD="$(call KRIA_BOARD_FACT,board)" \
+		KRIA_BOARD_CONNECTIONS="$(call KRIA_BOARD_FACT,board_connections)" KERNEL_FREQ=$(FOLDSIM_FREQ) \
+		AFU_MODULE=foldsim_afu AFU_CTRL=s_axi_control AFU_MASTERS="$$M" AFU_IRQS= AFU_VIDEO=0 \
+		APP_NAME=foldsim_afu JOBS=$(KRIA_JOBS) $(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) \
+		$(VIVADO) -mode batch -nojournal -log vivado.log -source $(KRIA_DIR)/kria_platform.tcl \
+		-tclargs impl $(KERNEL_SRCS) ip
+$(KRIA_APP): $(KRIA_XSA) $(KRIA_DTSI)
+	mkdir -p $(BIN_DIR)
+	$(KRIA_DIR)/package_app.sh --xsa $(KRIA_XSA) --app foldsim_afu --out $(BIN_DIR) \
+		--afu-dtsi $(KRIA_DTSI) --shell-type XRT_FLAT --work $(KRIA_WORK)/package \
+		--afu-module foldsim_afu --afu-irqs ""
+	cp $(KRIA_WORK)/reports/*.rpt $(KRIA_WORK)/reports/address_map.txt $(BIN_DIR)
+	touch $@
+	@echo "image: $(BIN_DIR)"
 
 clean:
 	rm -rf $(BUILD_DIR)

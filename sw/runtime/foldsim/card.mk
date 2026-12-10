@@ -7,7 +7,7 @@
 #   TARGET=avedsim|cpu  no card: the kernel in-process
 #
 # FOLDSIM_CARD overrides the card. Sets FOLDSIM_CARD and FOLDSIM_CARD_FLOW (the
-# card's flow, hw/syn/xilinx/platforms/<card>.toml: aved or xrt), and
+# card's flow, hw/syn/xilinx/platforms/<card>.toml: aved, xrt or kria), and
 # FOLDSIM_RUN_ENV, the environment a run of the card's image takes (its image
 # under FPGA_BIN_DIR, named the way the card's native runtime names it), and
 # FOLDSIM_RUN_LIBS, the libraries it adds to LD_LIBRARY_PATH.
@@ -22,6 +22,11 @@ FOLDSIM_RUN_LIBS :=
 else ifeq ($(FOLDSIM_CARD_FLOW),xrt)
 FOLDSIM_RUN_ENV := XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/foldsim.xclbin
 FOLDSIM_RUN_LIBS := $(XILINX_XRT)/lib:
+else ifeq ($(FOLDSIM_CARD_FLOW),kria)
+# The SoM runs the program itself (HOST_ARCH=aarch64) after its app is loaded
+# (docs/kria_setup.md); VORTEX_KRIA_DEV names its device, /dev/vortex-kria0 by default.
+FOLDSIM_RUN_ENV := $(if $(VORTEX_KRIA_DEV),VORTEX_KRIA_DEV=$(VORTEX_KRIA_DEV))
+FOLDSIM_RUN_LIBS :=
 else
 $(error FOLDSIM_CARD=$(FOLDSIM_CARD): not a card foldsim runs on (its flow: '$(FOLDSIM_CARD_FLOW)'))
 endif
