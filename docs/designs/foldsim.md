@@ -28,7 +28,8 @@ Other Vortex simulators: [simulation.md](../simulation.md),
 
 ## 1. What does it do
 
-Foldsim runs Vortex on an Alveo V80 as a cycle-exact, host-decoupled
+Foldsim runs Vortex on an FPGA (the Alveo V80; the Alveo U55C and the Kria
+KV260 in §3.4) as a cycle-exact, host-decoupled
 simulator in which every instance of a named module class (sockets, issue
 slices, functional units) is time-multiplexed through one physical copy, so a
 GPU larger than the card fits. Vortex supplies the target, the class list,
@@ -49,6 +50,15 @@ CONFIGS="$CONFIGS" ./ci/blackbox.sh --driver=foldsim --app=sgemm          # in-p
 make -C hw/syn/foldsim CONFIGS="$CONFIGS"                                  # the V80 image
 FPGA_BIN_DIR=$PWD/hw/syn/foldsim/build32_foldsim_hw/bin CONFIGS="$CONFIGS" \
   ./ci/blackbox.sh --driver=foldsim --target=hw --app=sgemm                # on the V80
+```
+
+`PLATFORM` picks the card (`v80` by default, `u55c`, `kv260`), as in the
+native flows; an image records its card beside it (`foldsim.card`) and the
+runtime and `blackbox.sh` follow it:
+
+```bash
+make -C hw/syn/foldsim PLATFORM=u55c CONFIGS="$CONFIGS"                    # foldsim.xclbin
+make -C hw/syn/foldsim PLATFORM=kv260 CONFIGS="$CONFIGS"                   # the Kria app (bit + dtbo)
 ```
 
 The default classes thread only the socket. To also thread the cores and
@@ -136,9 +146,21 @@ a line.
 
 ### 3.4 ④ Image or emulation
 
-`make -C hw/syn/foldsim` (`TARGET=hw` only) packages the kernel as IP and
-links it with `slashkit link` at `FOLDSIM_FREQ` (250 MHz) into
-`foldsim.vbin`; `make ooc` runs out-of-context synthesis. `sim/foldsim`
+`make -C hw/syn/foldsim` (`TARGET=hw` only) builds the image for
+`PLATFORM`'s card (`hw/syn/xilinx/platforms/<card>.toml`, whose flow picks
+the steps); `make ooc` runs out-of-context synthesis of the kernel on the
+card's part. Every card gets the same kernel (`foldsim_afu`) and the fit
+and region checks of the card's part (Foldsim's `--region u55c|kv260`):
+
+| Card | Steps | Image | Clock |
+|---|---|---|---|
+| V80 (`aved`) | package as IP, `slashkit link` | `foldsim.vbin` | `FOLDSIM_FREQ`, 250 MHz |
+| U55C (`xrt`) | Foldsim's `package_xo.tcl`, `v++ -l` with `gen_platform.py --emit xrt-link` and `foldsim_flow.py xrt-cfg` | `foldsim.xclbin` | the card's `kernel_mhz`; v++ lowers it when timing misses |
+| KV260 (`kria`) | `hw/syn/xilinx/kria/kria_platform.tcl` with `foldsim_afu` as the module (through `verilog_top.py`'s Verilog-2001 top, `foldsim_afu_bd`), one HP port a master, no interrupts or video; `package_app.sh` with `foldsim_kria.dtsi` | a Kria app (`foldsim_afu.bit.bin`, `foldsim_afu.dtbo`, `shell.json`) | the card's `kernel_mhz` (200 MHz) |
+
+On the KV260 the manifest also sets `axi_cache = 3`, `axi_prot = 2`: the PS's
+HP ports take the memory attributes from the master, and a master without
+AxPROT reads as secure, which the SMMU refuses. `sim/foldsim`
 calls the same `generate` target and builds `libfoldsim_emul.so` in
 Verilator, with `xilinx_fp_models.sv` standing in for the encrypted FP cores
 (their simulation needs a Vivado install).
@@ -147,8 +169,15 @@ Verilator, with `xilinx_fp_models.sv` standing in for the encrypted FP cores
 
 [`sw/runtime/foldsim/vortex.cpp`](../../sw/runtime/foldsim/vortex.cpp) is a
 transport under the runtime's software command-processor model:
-`TARGET=hw` reaches the kernel's registers through VRT (`vrt::Kernel`) and
-device memory through a QDMA queue; `TARGET=avedsim` (the default) loads the
+`TARGET=hw` reaches the card through its transport: on the V80 the kernel's
+registers through VRT (`vrt::Kernel`) and device memory through a QDMA queue;
+on an XRT card the registers through `xrt::ip` and device memory in an
+`xrt::bo` whose address is `MEM_BASE` (the kernel is parked before a load and
+at exit, and each region master's window `MWIN` points at its copy); on the
+KV260 the registers and device memory mapped into the process by
+`vortex-kria` (device ranges at `VXK_MMAP_DEV`, `MEM_BASE` 0, the SMMU
+mapping the target's addresses; the runtime is built with
+`HOST_ARCH=aarch64` and runs on the board); `TARGET=avedsim` (the default) loads the
 in-process kernel, with a sparse device memory and each register access
 costing the kernel cycles a PCIe access would. `TARGET=cpu` runs the target
 compiled by Foldsim's CPU backend (`sim/foldsim_cpu`,
@@ -171,7 +200,8 @@ installed shell's `include/foldsim_regs.h`. On open the runtime:
 ### 3.6 ⑥ Launch
 
 DCR writes and reads, start and busy become control commands; device memory
-is DMA at `kMemBase` (`0x40_0000_0000`) plus the target address. The hooks of
+is DMA at `kMemBase` (`0x40_0000_0000` on the V80; the bo's address on an
+XRT card; plain loads and stores on the KV260) plus the target address. The hooks of
 the command-processor model return no status, so the runtime latches a device
 error (memory error, failed access, or a timeout) and fails every later
 register access and the launch, DCR access or copy that hit it. A launch
@@ -270,18 +300,19 @@ write stream differently from Ramulator's per-clock scheduler.
 
 ## 5. What are its limits
 
-- **One FPGA: the Alveo V80.** The other Xilinx platforms Vortex builds for
-  ([`hw/syn/xilinx/platforms/`](../../hw/syn/xilinx/platforms/): U50, U55C,
-  U200, U250, U280, VCK5000, Versal, Zynq UltraScale+) have no Foldsim image.
-  Three things tie it to the V80:
-  - the Foldsim toolchain's placement data (SLR, RAM-site and routing tables,
-    `foldsim_v80*.json`), which its storage, site and cost passes read;
-  - the image flow ([`hw/syn/foldsim/`](../../hw/syn/foldsim/)), which links
-    with `slashkit` in the AVED flow for `DEVICE=xcv80-…`;
-  - the runtime ([`sw/runtime/foldsim/`](../../sw/runtime/foldsim/)), which
-    drives the card through VRT and QDMA.
+- **Three cards: the V80, the U55C and the KV260.** The other Xilinx
+  platforms Vortex builds for
+  ([`hw/syn/xilinx/platforms/`](../../hw/syn/xilinx/platforms/): U50, U200,
+  U250, U280, VCK5000, Versal) have no Foldsim image. The V80 is the
+  reference: Foldsim's placement and cost models
+  (`foldsim_v80*.json`) are fit on V80 builds; the U55C and KV260 regions
+  (`foldsim_u55c_slr.json`, `foldsim_kv260.json`) carry their parts'
+  capacities with the V80's model terms. The U55C flow is built and
+  checked to an xclbin and its transport against XRT, but has not run on a
+  card. The KV260 is small (117,120 LUTs, one die, no HBM): a fold's state
+  lives on chip or in the PS DDR.
 
-  Without a V80, the in-process Verilator kernel (`TARGET=avedsim`) runs the
+  Without a card, the in-process Verilator kernel (`TARGET=avedsim`) runs the
   same RTL cycle-exactly.
 - **Single-beat AXI only**, as Vortex issues: a burst sets the memory error
   and stops the endpoint until reset. No two reads of one id may be
@@ -314,7 +345,8 @@ write stream differently from Ramulator's per-clock scheduler.
 | `FOLDSIM_CLASSES` | `VX_socket__lift` | modules threaded as classes |
 | `FOLDSIM_LIFT` | `VX_socket:drop=INSTANCE_ID` | boundary lifting per module |
 | `FOLDSIM_FLAGS` | §3.2 | driver options |
-| `FOLDSIM_FREQ` | 250 | kernel clock target, MHz |
+| `PLATFORM` | `v80` | the card: `v80`, `u55c`, `kv260` (`hw/syn/xilinx/platforms/<card>.toml`) |
+| `FOLDSIM_FREQ` | 250 (V80), the card's `kernel_mhz` otherwise | kernel clock target, MHz |
 | `TARGET` | `hw` | the only accepted value |
 | `FOLDSIM`, `FOLDSIM_SHELL`, `CIRCT_BIN` | under `FOLDSIM_PATH`, `CIRCT_PATH` | tool locations |
 
@@ -323,7 +355,9 @@ write stream differently from Ramulator's per-clock scheduler.
 | `VORTEX_DRAM_REFRESH` | off | `bank` or `all` refresh in the bank model |
 | `VORTEX_FOLDSIM_CLOCK_HZ` | image rate | lower kernel clock on hardware |
 | `VORTEX_FOLDSIM_TIMEOUT_S` | none (60 s for commands) | launch timeout |
-| `VRT_VBIN_PATH`, `VRT_DEVICE_BDF` | — | image and card on hardware |
+| `VRT_VBIN_PATH`, `VRT_DEVICE_BDF` | — | image and card on the V80 |
+| `XCLBIN_PATH`, `XRT_DEVICE_INDEX` | —, 0 | image and card on an XRT card |
+| `VORTEX_KRIA_DEV` | `/dev/vortex-kria0` | the device on the KV260 |
 
 **CI** ([`ci/testcases/foldsim.yaml`](../../ci/testcases/foldsim.yaml),
 category `foldsim`, tier `full`, needs the Foldsim prebuilt and pyslang):

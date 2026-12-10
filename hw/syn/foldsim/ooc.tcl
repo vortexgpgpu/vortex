@@ -61,6 +61,9 @@ set t0 [clock seconds]
 synth_design -top foldsim_afu -part $part -mode out_of_context -include_dirs $incdirs -global_retiming on
 set t1 [clock seconds]
 report_utilization -file synth_util.rpt
+# By instance, before placement: a design over the part stops at place_design,
+# and this is then the only breakdown of the simulator against the kernel shell.
+report_utilization -hierarchical -hierarchical_depth 4 -file synth_util_hier.rpt
 report_timing_summary -max_paths 20 -file synth_timing_summary.rpt
 source [file join [file dirname [file normalize [info script]]] floorplan.tcl]
 opt_design

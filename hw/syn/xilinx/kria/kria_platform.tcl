@@ -114,6 +114,17 @@ set vlist [parse_vcs_list $vcs_file]
 add_files -norecurse [lindex $vlist 0]
 set_property include_dirs   [lindex $vlist 1] [current_fileset]
 set_property verilog_define [lindex $vlist 2] [current_fileset]
+# The headers in the include directories: a module reference elaborates only
+# from files in the project ([filemgmt 56-591] otherwise), and a list that is
+# not preprocessed (a Foldsim kernel's) still includes them.
+foreach d [lindex $vlist 1] {
+  foreach h [glob -nocomplain -directory $d *.vh *.svh] {
+    if {[llength [get_files -quiet $h]] == 0} {
+      add_files -norecurse $h
+      set_property file_type {Verilog Header} [get_files $h]
+    }
+  }
+}
 set used_ips {}
 foreach ip {xil_fma xil_fdiv xil_fsqrt xil_fmul xil_fadd} {
   foreach f [lindex $vlist 0] {

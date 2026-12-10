@@ -471,12 +471,17 @@ $(XCLBIN): $(XO) $(LINK_CFG) $(PLACE_CFG)
 # the kernel has, foldsim_flow.py cfg counts them) one per PS port in
 # KRIA_PORTS' order, no interrupt and no video. HP0/HP1 come first, the ports the
 # Vortex AFU's device memory uses; the masters' addresses are IOVAs the SMMU
-# translates (sw/driver/kria). The bitstream is packaged as a Kria app with the
-# overlay KRIA_DTSI, which binds vortex-kria.ko to the kernel.
+# translates (sw/driver/kria). The block design's module reference is
+# foldsim_afu_bd, a Verilog-2001 top verilog_top.py writes over the
+# SystemVerilog foldsim_afu (Vivado takes a reference's top file only as
+# Verilog). The bitstream is packaged as a Kria app with the overlay KRIA_DTSI,
+# which binds vortex-kria.ko to the kernel.
 KRIA_DIR := $(VORTEX_HOME)/hw/syn/xilinx/kria
 KRIA_WORK := $(BUILD_DIR)/kria
 KRIA_XSA := $(KRIA_WORK)/foldsim_afu.xsa
 KRIA_PORTS := HP0 HP1 HP2 HP3 HPC1 HPC0
+KRIA_TOP := $(KRIA_WORK)/foldsim_afu_bd.v
+KRIA_SRCS := $(KRIA_WORK)/kria_srcs.f
 KRIA_DTSI ?= $(SRC_DIR)/foldsim_kria.dtsi
 KRIA_JOBS ?= 8
 KRIA_BOARD_FACT = $(shell python3 -c "import sys; sys.path.insert(0, '$(VORTEX_HOME)/hw/scripts'); import gen_platform as g; \
@@ -486,21 +491,26 @@ $(KRIA_WORK)/ip/.done: $(SCRIPT_DIR)/xilinx_ip_gen.tcl
 	cd $(KRIA_WORK) && TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -nojournal -log ip_gen.log \
 		-source $(SCRIPT_DIR)/xilinx_ip_gen.tcl -tclargs ip $(DEVICE)
 	touch $@
-$(KRIA_XSA): $(KERNEL_SRCS) $(KERNEL_VH) $(CFG) $(KRIA_WORK)/ip/.done $(KRIA_DIR)/kria_platform.tcl
+$(KRIA_SRCS): $(KERNEL_SRCS) $(KERNEL_VH) $(KRIA_DIR)/verilog_top.py
+	mkdir -p $(KRIA_WORK)
+	python3 $(KRIA_DIR)/verilog_top.py --verilator $(VERILATOR_PATH)/bin/verilator --top foldsim_afu \
+		--name foldsim_afu_bd -f $(KERNEL_SRCS) -o $(KRIA_TOP)
+	{ cat $(KERNEL_SRCS); echo $(KRIA_TOP); } > $@
+$(KRIA_XSA): $(KRIA_SRCS) $(CFG) $(KRIA_WORK)/ip/.done $(KRIA_DIR)/kria_platform.tcl
 	N=$$(grep -c '\.m_axi_mem_' $(CFG)); set -- $(KRIA_PORTS); \
 	if [ $$N -gt $$# ]; then echo "the kernel has $$N masters, the Kria platform $$# ports ($(KRIA_PORTS))" >&2; exit 1; fi; \
 	M=""; i=0; while [ $$i -lt $$N ]; do M="$$M m_axi_mem_$$i:$$1"; shift; i=$$((i + 1)); done; \
 	cd $(KRIA_WORK) && TOOL_DIR=$(SCRIPT_DIR) KRIA_PART=$(DEVICE) KRIA_BOARD="$(call KRIA_BOARD_FACT,board)" \
 		KRIA_BOARD_CONNECTIONS="$(call KRIA_BOARD_FACT,board_connections)" KERNEL_FREQ=$(FOLDSIM_FREQ) \
-		AFU_MODULE=foldsim_afu AFU_CTRL=s_axi_control AFU_MASTERS="$$M" AFU_IRQS= AFU_VIDEO=0 \
+		AFU_MODULE=foldsim_afu_bd AFU_CTRL=s_axi_control AFU_MASTERS="$$M" AFU_IRQS= AFU_VIDEO=0 \
 		APP_NAME=foldsim_afu JOBS=$(KRIA_JOBS) $(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) \
 		$(VIVADO) -mode batch -nojournal -log vivado.log -source $(KRIA_DIR)/kria_platform.tcl \
-		-tclargs impl $(KERNEL_SRCS) ip
+		-tclargs impl $(KRIA_SRCS) ip
 $(KRIA_APP): $(KRIA_XSA) $(KRIA_DTSI)
 	mkdir -p $(BIN_DIR)
 	$(KRIA_DIR)/package_app.sh --xsa $(KRIA_XSA) --app foldsim_afu --out $(BIN_DIR) \
 		--afu-dtsi $(KRIA_DTSI) --shell-type XRT_FLAT --work $(KRIA_WORK)/package \
-		--afu-module foldsim_afu --afu-irqs ""
+		--afu-module foldsim_afu_bd --afu-irqs ""
 	cp $(KRIA_WORK)/reports/*.rpt $(KRIA_WORK)/reports/address_map.txt $(BIN_DIR)
 	touch $@
 	@echo "image: $(BIN_DIR)"
