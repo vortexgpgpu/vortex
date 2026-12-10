@@ -310,7 +310,12 @@ write stream differently from Ramulator's per-clock scheduler.
   capacities with the V80's model terms. The U55C flow is built and
   checked to an xclbin and its transport against XRT, but has not run on a
   card. The KV260 is small (117,120 LUTs, one die, no HBM): a fold's state
-  lives on chip or in the PS DDR.
+  lives on chip or in the PS DDR, and each memory port's endpoint (its DRAM
+  bank model) takes about 25,600 LUTs. The default four-thread core does not
+  fit with its two ports, folded or not; one thread pair less and one memory
+  port do (65k LUTs routed at 200 MHz), and that image runs demo, vecadd and
+  sgemm on the board with the emulator's instructions and cycles
+  ([kria_setup.md](../kria_setup.md#65-a-foldsim-image)).
 
   Without a card, the in-process Verilator kernel (`TARGET=avedsim`) runs the
   same RTL cycle-exactly.

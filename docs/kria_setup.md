@@ -309,6 +309,38 @@ Give it a real mode (`-w`/`-h`). At its simulation default of 64×32 a frame
 lasts 127 µs, shorter than a host present, and the MAILBOX check that
 presents never wait for a vblank fails on the board.
 
+### 6.5 A Foldsim image
+
+A Foldsim image ([designs/foldsim.md](designs/foldsim.md)) of a Vortex
+configuration runs on the board as a cycle-exact simulator of it: the same
+block design with `foldsim_afu` as the AFU, its own overlay
+(`hw/syn/foldsim/foldsim_kria.dtsi`, no interrupts, no display) and the same
+`vortex-kria.ko`. The default four-thread core with its two memory ports does
+not fit the K26 (169k LUTs synthesized); the configuration below does
+(65k LUTs routed, 200 MHz):
+
+```bash
+C="-DVX_CFG_NUM_THREADS=2 -DVX_CFG_FPU_TYPE_STD -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1"
+make -C hw/syn/foldsim PLATFORM=kv260 PREFIX=c2 CONFIGS="$C" FOLDSIM_FLAGS=--static
+make -C sw/runtime/stub HOST_ARCH=aarch64 CXX="$CXX" CONFIGS="$C"
+make -C sw/runtime/foldsim HOST_ARCH=aarch64 TARGET=hw FOLDSIM_CARD=kv260 CXX="$CXX" CONFIGS="$C"
+CONFIGS="$C" make -C tests/regression/sgemm HOST_ARCH=aarch64 CXX="$CXX"
+# on the board, the app under its own name (bin/: foldsim_afu.bit.bin, .dtbo, shell.json)
+sudo rmmod vortex_kria; sudo xmutil unloadapp
+sudo mkdir -p /lib/firmware/xilinx/foldsim_c2 && sudo cp c2_foldsim_kv260_hw/bin/{foldsim_afu.bit.bin,foldsim_afu.dtbo,shell.json} /lib/firmware/xilinx/foldsim_c2/
+sudo xmutil loadapp foldsim_c2
+sudo insmod vortex-kria.ko                    # with VXK_INFO_DEV_MMAP
+LD_LIBRARY_PATH=~/foldsim/lib VORTEX_DRIVER=foldsim ./sgemm-aarch64
+```
+
+`FPU_TYPE_STD` keeps the floating-point unit one rtlsim also simulates (the
+Xilinx cores of the synthesis default have no rtlsim model). The run prints
+the target's cycles and the host's (`host/target`, 6.00 for this fold).
+The runtime needs a driver that maps device ranges into the process
+(`VXK_INFO_DEV_MMAP`, `sw/driver/kria/README.md`); the device node is root's,
+so run as root or open its mode. Load the previous app and driver again
+afterwards.
+
 ---
 
 ## 7. Troubleshooting
