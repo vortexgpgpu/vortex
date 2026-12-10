@@ -17,7 +17,9 @@
 // driver owns. Device addresses [0, 4 GiB) are IOVAs the runtime chooses and
 // asks the driver to back (VXK_IOC_MAP); CP-visible host memory (the command
 // ring and DMA staging) is allocated by the driver above 4 GiB and mapped into
-// the process. mmap offset 0 is the AFU register window.
+// the process. mmap offset 0 is the AFU register window; a device range maps
+// into the process at VXK_MMAP_DEV + its device address, for a device that
+// reaches its memory only through its AXI masters (no DMA engine of its own).
 
 #ifndef VORTEX_KRIA_UAPI_H
 #define VORTEX_KRIA_UAPI_H
@@ -40,6 +42,10 @@ typedef uint64_t __u64;
 
 // mmap offset of the AFU register window.
 #define VXK_MMAP_REGS           0x0ull
+// mmap offset of the device range at dev_addr (VXK_INFO_DEV_MMAP): the
+// mapping starts at the range's first byte and spans at most its size.
+// Mapped non-cacheable, like host memory.
+#define VXK_MMAP_DEV            0x10000000000ull
 
 struct vxk_info {
     __u32 version;          // VXK_UAPI_VERSION
@@ -48,6 +54,7 @@ struct vxk_info {
 };
 
 #define VXK_INFO_IOMMU          0x1   // device addresses are translated
+#define VXK_INFO_DEV_MMAP       0x2   // device ranges map at VXK_MMAP_DEV
 
 // Back [dev_addr, dev_addr + size) with zeroed system memory; both page
 // aligned. Unmap takes the dev_addr a map returned for.

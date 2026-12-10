@@ -14,6 +14,7 @@ domain the driver owns, where the IOVA is the device address:
 | `mmap` offset 0 | the AFU register window, uncached (AFU control at 0x0000, CP regfile at 0x1000) |
 | `VXK_IOC_MAP` / `UNMAP` | backs a page-aligned device range in [0, 4 GiB) with zeroed pages (2 MiB chunks where possible, cleaned from the CPU caches), mapped read/write; unmap by the base a map used |
 | `VXK_IOC_HOST_ALLOC` / `FREE` | host memory at IOVAs in [4 GiB, 5 GiB), non-cacheable for the CPU and the device, mmap'able at the returned offset (the IOVA) |
+| `mmap` offset `VXK_MMAP_DEV` + device address | a device range `VXK_IOC_MAP` backed, from its first byte, non-cacheable like host memory (`VXK_INFO_DEV_MMAP`): for an AFU without a DMA engine of its own, e.g. a Foldsim kernel, whose host reaches device memory with loads and stores |
 | `VXK_IOC_WAIT_IRQ` | waits until the AFU interrupt count passes `seen` or the timeout ends |
 
 The domain's IOVA map: [0, 4 GiB) device addresses (the runtime's), [4 GiB,
