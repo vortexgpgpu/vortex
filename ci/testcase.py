@@ -766,7 +766,8 @@ def cell_expr(name, driver):
     A host cell holds a category's driverless cases only: its driver cases run in
     their own driver's cell, and without the exclusion a host cell re-ran all of
     them. A check's cases run once, in the check's cell, so every other cell
-    excludes them.
+    excludes them. An opt-in tier's cases are never planned into a cell, and
+    naming the category opts them in at collection, so the cell excludes them.
     """
     expr = name
     if driver == "host":
@@ -776,6 +777,9 @@ def cell_expr(name, driver):
     for check in sorted(VALID_CHECK):
         if check != name:
             expr += " and not " + check
+    # Only tiers some case uses are registered markers (--strict-markers).
+    for tier in sorted(OPT_IN_TIERS & {c.tier for c in load_all()}):
+        expr += " and not " + tier
     return expr
 
 
