@@ -1,23 +1,12 @@
 {
   "tcu": {
-    "accepted": {
-      "against": "e4f2f12c0d8c57d34a7b3a0867686ffbc6ba0f77",
-      "regressions": [
-        {
-          "after": 46970.0,
-          "before": 44537.0,
-          "kind": "area",
-          "name": "ff"
-        }
-      ]
-    },
     "clock_mhz": 300,
-    "config_hash": "24f20dcc7928c4bd",
+    "config_hash": "47e85af9d149b0cd",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE",
     "dut": "tcu",
     "result": {
       "bram": 0.0,
-      "build_time_s": 20,
+      "build_time_s": 30,
       "deep_endpoints": 1293,
       "deepest_paths": [
         "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
@@ -32,17 +21,17 @@
         "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[7]"
       ],
       "dsp": 513,
-      "endpoints": 42764,
+      "endpoints": 43356,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 46970,
+      "ff": 47626,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 113920,
+      "lut": 116072,
       "lutram": 2084,
       "max_levels": 16,
       "pred_fmax_mhz": 282.6,
@@ -54,6 +43,7 @@
         "tcu_shared/wgmma/tbuf/bbuf": 16,
         "tcu_shared/wgmma/tbuf/g_abufs_*_abuf": 11,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core": 10,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/norm_round/pipe_cut": 10,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 11,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_aln/g_merged_pipe_merged": 9,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_mul/g_merged_pipe_merged": 11,
@@ -68,18 +58,18 @@
         "tcu_unit/lane_dispatch/g_blocks_*_buf_out/g_eb2_stream_buffer": 10
       },
       "uram": 0,
-      "watch_endpoints": 14204,
+      "watch_endpoints": 14492,
       "watch_levels": 8
     }
   },
   "tensor": {
     "clock_mhz": 250,
-    "config_hash": "c6926a133eaf9763",
+    "config_hash": "0e49488cc7fd0636",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "tensor",
     "result": {
       "bram": 114.5,
-      "build_time_s": 105,
+      "build_time_s": 145,
       "deep_endpoints": 2051,
       "deepest_paths": [
         "16  g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_0.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
@@ -94,17 +84,17 @@
         "16  g_cores_1.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> g_cores_1.tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[12]"
       ],
       "dsp": 267,
-      "endpoints": 173790,
+      "endpoints": 174974,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 167273,
+      "ff": 168585,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 255202,
+      "lut": 259515,
       "lutram": 13279,
       "max_levels": 16,
       "pred_fmax_mhz": 261.3,
@@ -152,6 +142,7 @@
         "g_cores_*_tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 11,
         "g_cores_*_tcu_shared/wgmma/tbuf/g_abufs_*_abuf": 9,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core": 9,
+        "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/norm_round/pipe_cut": 10,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 11,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_aln/g_merged_pipe_merged": 9,
         "g_cores_*_tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_norm_round": 8,
@@ -188,7 +179,7 @@
         "l2cache/g_cache_cache/g_core_req_skid_*_req_skid": 8
       },
       "uram": 0,
-      "watch_endpoints": 24218,
+      "watch_endpoints": 24794,
       "watch_levels": 8
     }
   }

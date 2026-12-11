@@ -1,12 +1,12 @@
 {
   "display": {
     "clock_mhz": 300,
-    "config_hash": "de4ef753169c1701",
+    "config_hash": "ecbd7430e7a16767",
     "configs": "",
     "dut": "display",
     "result": {
       "bram": 7.5,
-      "build_time_s": 5,
+      "build_time_s": 10,
       "deep_endpoints": 0,
       "deepest_paths": [
         "10  cycle_r[0] -> cycle_r.d[56]",
@@ -23,8 +23,8 @@
       "dsp": 0,
       "endpoints": 3777,
       "env": {
-        "beacon": "beacon 4060e3af4",
-        "circt": "CIRCT ab733d13d",
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
@@ -34,7 +34,7 @@
       "lut": 2038,
       "lutram": 0,
       "max_levels": 10,
-      "pred_fmax_mhz": 312.7,
+      "pred_fmax_mhz": 324.3,
       "risk_endpoints": 0,
       "tied_bits": 0,
       "tied_ports": [],

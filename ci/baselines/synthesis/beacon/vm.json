@@ -1,12 +1,12 @@
 {
   "vm": {
     "clock_mhz": 250,
-    "config_hash": "40d52b07172283aa",
+    "config_hash": "704e9337c8e2347d",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2",
     "dut": "vm",
     "result": {
       "bram": 159.0,
-      "build_time_s": 125,
+      "build_time_s": 150,
       "deep_endpoints": 0,
       "deepest_paths": [
         "10  l2tlb/mshr/drain_rr_r[0] -> l2tlb/mshr/reqpool/g_no_asic.g_sync.g_auto.g_write_first.g_no_wren.ram.ra[0]",
@@ -21,32 +21,57 @@
         "10  l2tlb/lookup_pipe/g_register.g_pipe_regs_2.pipe_register/g_pipe.g_partial_reset.pipe_free[3] -> l2tlb/r_ppn.d[6]"
       ],
       "dsp": 0,
-      "endpoints": 159860,
+      "endpoints": 160424,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 153694,
+      "ff": 154402,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 194673,
-      "lutram": 14314,
+      "lut": 195228,
+      "lutram": 14553,
       "max_levels": 10,
       "pred_fmax_mhz": 260.7,
       "risk_endpoints": 232,
       "tied_bits": 118,
       "tied_ports": [
         {
-          "bits": 57,
-          "port": "g_sockets_0.g_immu.immu.core_bus_if_0_req_data",
-          "width": 93
+          "bits": 32,
+          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.data_in",
+          "width": 32
         },
         {
-          "bits": 57,
-          "port": "g_sockets_1.g_immu.immu.core_bus_if_0_req_data",
-          "width": 93
+          "bits": 32,
+          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.data_in",
+          "width": 32
+        },
+        {
+          "bits": 20,
+          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.attr_in",
+          "width": 20
+        },
+        {
+          "bits": 20,
+          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.attr_in",
+          "width": 20
+        },
+        {
+          "bits": 4,
+          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.byteen_in",
+          "width": 4
+        },
+        {
+          "bits": 4,
+          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.byteen_in",
+          "width": 4
+        },
+        {
+          "bits": 1,
+          "port": "g_sockets_0.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.rw_in",
+          "width": 1
         },
         {
           "bits": 1,
@@ -55,17 +80,12 @@
         },
         {
           "bits": 1,
+          "port": "g_sockets_1.g_immu.g_immu_bind_0.g_fetch_req.fetch_req.rw_in",
+          "width": 1
+        },
+        {
+          "bits": 1,
           "port": "g_sockets_1.mmu_snoop.dcr_bus_out_if_rsp_valid",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "l2cache.core_bus_if_2_req_valid",
-          "width": 1
-        },
-        {
-          "bits": 1,
-          "port": "l2cache.core_bus_if_2_rsp_ready",
           "width": 1
         }
       ],

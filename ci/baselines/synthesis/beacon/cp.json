@@ -1,7 +1,7 @@
 {
   "cp_dma": {
     "clock_mhz": 300,
-    "config_hash": "f3e8502a64c3b3fe",
+    "config_hash": "56a259aea8ada208",
     "configs": "",
     "dut": "cp_dma",
     "result": {
@@ -23,7 +23,7 @@
       "dsp": 0,
       "endpoints": 3540,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
@@ -49,12 +49,12 @@
   },
   "cp_dma_vm": {
     "clock_mhz": 300,
-    "config_hash": "eb4e8325d36fd432",
+    "config_hash": "18a2742ab14e0826",
     "configs": "-DVX_CFG_VM_ENABLE",
     "dut": "cp_dma",
     "result": {
       "bram": 7.5,
-      "build_time_s": 11,
+      "build_time_s": 10,
       "deep_endpoints": 61,
       "deepest_paths": [
         "17  u_dut/src_cl[0] -> u_dut/chunk_beats.d[0]",
@@ -71,7 +71,7 @@
       "dsp": 0,
       "endpoints": 3540,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32

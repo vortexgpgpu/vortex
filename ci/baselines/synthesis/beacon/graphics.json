@@ -1,40 +1,29 @@
 {
   "geom": {
-    "accepted": {
-      "against": "e4f2f12c0d8c57d34a7b3a0867686ffbc6ba0f77",
-      "regressions": [
-        {
-          "after": 8,
-          "before": 4,
-          "kind": "deeper",
-          "name": "core/setup/fcvt0/pipe_reg2/g_pipe.g_no_reset.pipe.d"
-        }
-      ]
-    },
     "clock_mhz": 300,
-    "config_hash": "f21066d54e77646b",
+    "config_hash": "33f9417394e7e6e9",
     "configs": "",
     "dut": "geom",
     "result": {
       "bram": 0.0,
-      "build_time_s": 235,
-      "deep_endpoints": 2576,
+      "build_time_s": 310,
+      "deep_endpoints": 1920,
       "deepest_paths": [
         "16  fetch/lb_age[56] -> fetch/victim_r.d[0]",
-        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[22] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[17]",
-        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[22] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[18]",
-        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[22] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[19]",
-        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[22] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
-        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[22] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[17]",
-        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[22] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[18]",
-        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[22] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[19]",
-        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[22] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
-        "16  core/prep/fma2/pipe_aln/g_pipe.g_no_reset.pipe[22] -> core/prep/fma2/pipe_acc/g_pipe.g_no_reset.pipe.d[17]"
+        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[73] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[17]",
+        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[73] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[18]",
+        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[73] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[19]",
+        "16  core/prep/fma0/pipe_aln/g_pipe.g_no_reset.pipe[73] -> core/prep/fma0/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
+        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[73] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[17]",
+        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[73] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[18]",
+        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[73] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[19]",
+        "16  core/prep/fma1/pipe_aln/g_pipe.g_no_reset.pipe[73] -> core/prep/fma1/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
+        "16  core/prep/fma2/pipe_aln/g_pipe.g_no_reset.pipe[73] -> core/prep/fma2/pipe_acc/g_pipe.g_no_reset.pipe.d[17]"
       ],
       "dsp": 50,
       "endpoints": 77193,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
@@ -42,7 +31,7 @@
       "ff": 74858,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 116846,
+      "lut": 116991,
       "lutram": 1948,
       "max_levels": 16,
       "pred_fmax_mhz": 283.7,
@@ -183,25 +172,14 @@
     }
   },
   "gfx": {
-    "accepted": {
-      "against": "e4f2f12c0d8c57d34a7b3a0867686ffbc6ba0f77",
-      "regressions": [
-        {
-          "after": 8,
-          "before": 4,
-          "kind": "deeper",
-          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fcvt0/pipe_reg2/g_pipe.g_no_reset.pipe.d"
-        }
-      ]
-    },
     "clock_mhz": 250,
-    "config_hash": "e8da5d9f7ab41d71",
+    "config_hash": "4e31f3e580d6987e",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "gfx",
     "result": {
       "bram": 161.5,
-      "build_time_s": 380,
-      "deep_endpoints": 4239,
+      "build_time_s": 480,
+      "deep_endpoints": 3583,
       "deepest_paths": [
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[47]",
@@ -215,18 +193,18 @@
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[43]"
       ],
       "dsp": 546,
-      "endpoints": 400883,
+      "endpoints": 399946,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 471412,
+      "ff": 470431,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 464003,
-      "lutram": 21708,
+      "lut": 459268,
+      "lutram": 22361,
       "max_levels": 16,
       "pred_fmax_mhz": 256.6,
       "risk_endpoints": 251,
@@ -512,36 +490,19 @@
         "tcache/g_cache_wrap_*_cache_wrap/g_cache_cache/g_banks_*_bank/cache_mshr": 8
       },
       "uram": 0,
-      "watch_endpoints": 26187,
+      "watch_endpoints": 26235,
       "watch_levels": 8
     }
   },
   "gfxvm": {
-    "accepted": {
-      "against": "e4f2f12c0d8c57d34a7b3a0867686ffbc6ba0f77",
-      "regressions": [
-        {
-          "after": 8,
-          "before": 4,
-          "kind": "deeper",
-          "name": "graphics/g_raster_core_0.raster_core/geom/core/setup/fcvt0/pipe_reg2/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 568685.0,
-          "before": 537546.0,
-          "kind": "area",
-          "name": "ff"
-        }
-      ]
-    },
     "clock_mhz": 250,
-    "config_hash": "097d3324dfb0155c",
+    "config_hash": "9a3a94df4344ea1b",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10",
     "dut": "gfxvm",
     "result": {
       "bram": 237.5,
-      "build_time_s": 395,
-      "deep_endpoints": 4243,
+      "build_time_s": 545,
+      "deep_endpoints": 3587,
       "deepest_paths": [
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[46]",
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg2/g_pipe.g_partial_reset.pipe_free[16] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg3a/g_pipe.g_partial_reset.pipe_free.d[47]",
@@ -555,18 +516,18 @@
         "16  g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4a/g_pipe.g_partial_reset.pipe_free[22] -> g_tex_core_0.tex_core/tex_sampler/tex_wide/reg4/g_pipe.g_partial_reset.pipe_free.d[43]"
       ],
       "dsp": 546,
-      "endpoints": 486433,
+      "endpoints": 485494,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
       },
-      "ff": 568685,
+      "ff": 567704,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 544314,
-      "lutram": 26235,
+      "lut": 539577,
+      "lutram": 26888,
       "max_levels": 16,
       "pred_fmax_mhz": 236.0,
       "risk_endpoints": 449,
@@ -860,18 +821,18 @@
         "ummu/tlb/mshr": 8
       },
       "uram": 0,
-      "watch_endpoints": 33305,
+      "watch_endpoints": 33353,
       "watch_levels": 8
     }
   },
   "om": {
     "clock_mhz": 300,
-    "config_hash": "073541dcea130ec5",
+    "config_hash": "20a4fa22e0aa0bce",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "om",
     "result": {
       "bram": 0.0,
-      "build_time_s": 10,
+      "build_time_s": 15,
       "deep_endpoints": 37,
       "deepest_paths": [
         "13  om_core/om_mem/mem_scheduler/rsp_buf/g_eb2.stream_buffer/g_buffer.data_out_r[138] -> om_core/om_ds/pipe_reg1/g_pipe.g_partial_reset.pipe_free.d[141]",
@@ -888,7 +849,7 @@
       "dsp": 10,
       "endpoints": 6464,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
@@ -926,12 +887,12 @@
   },
   "raster": {
     "clock_mhz": 300,
-    "config_hash": "9b6d4ae0204d9e42",
+    "config_hash": "ba3a634d09761711",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "raster",
     "result": {
       "bram": 8.0,
-      "build_time_s": 10,
+      "build_time_s": 20,
       "deep_endpoints": 45,
       "deepest_paths": [
         "14  raster_core/raster_dcr/dcrs[0] -> raster_core/raster_mem/mem_req_addr.d[24]",
@@ -948,7 +909,7 @@
       "dsp": 34,
       "endpoints": 19598,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
@@ -994,12 +955,12 @@
   },
   "rtu": {
     "clock_mhz": 300,
-    "config_hash": "7e119b09d8c28c04",
+    "config_hash": "9e3cddb3e0ad1d3c",
     "configs": "-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16",
     "dut": "rtu",
     "result": {
       "bram": 23.5,
-      "build_time_s": 40,
+      "build_time_s": 65,
       "deep_endpoints": 767,
       "deepest_paths": [
         "15  rtu_core/scheduler/ray_q[128] -> rtu_core/scheduler/tri_pe/q_a.d[32]",
@@ -1016,7 +977,7 @@
       "dsp": 156,
       "endpoints": 81445,
       "env": {
-        "beacon": "beacon f28fec7c9",
+        "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 90c5fd313",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 32
