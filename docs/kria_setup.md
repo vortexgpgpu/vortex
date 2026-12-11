@@ -107,7 +107,9 @@ These `CONFIGS` are the `gfxtex` board image's GPU; for the `gfx` image
 (texturing in software) build with `make -C tests/graphics/gfx_draw3d NO_TEX=1
 CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE"` and run
 `make -C tests/graphics/gfx_draw3d run-kria OPTS="…"`. A 128×128 box frame takes
-about 538K GPU cycles with hardware texturing and 2.7M in software.
+about 538K GPU cycles with hardware texturing and 2.7M in software (measured
+before TEX descriptor mode became permanent, which adds a compare cycle per
+texture-stage head).
 
 The same demo on the other simulators (they have no card, so add the display):
 

@@ -134,7 +134,7 @@ typedef struct vx_kernel* vx_kernel_h;
 // reserved for the TEX formats, 32+22 for the descriptor unit): primitive
 // assembly, clip, cull and setup in hardware, primitives walked in API order.
 #define VX_ISA_EXT_GEOM (1ull << (32 + 21))
-// Descriptor-mode TEX (requires VX_ISA_EXT_TEX_FMT; 32-bit devices only): a
+// Descriptor-mode TEX (every device with VX_ISA_EXT_TEX): a
 // vx_tex with funct2 bit VX_TEX_FUNCT2_DESC samples the texture whose resident
 // descriptor -- the software sampler's gfx_sw_texstate_t, read as
 // sw/common/gfx_tex_desc.h says -- sits at the warp's VX_CSR_TEX_DESC address,

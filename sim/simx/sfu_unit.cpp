@@ -87,11 +87,9 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
   wctl_unit_->set_frag_order(frag_order_.get());
   csr_unit_->set_frag_order(frag_order_.get());
 #endif
-#ifdef VX_SIMX_TEX_DESC
-  csr_unit_->set_tex_desc(&tex_desc_);
 #ifdef VX_CFG_EXT_TEX_ENABLE
+  csr_unit_->set_tex_desc(&tex_desc_);
   tex_unit_->set_tex_desc(&tex_desc_);
-#endif
 #endif
 }
 

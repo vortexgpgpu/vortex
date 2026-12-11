@@ -31,11 +31,9 @@ module VX_tex_core_top import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     input  wire [NUM_LANES-1:0][TEX_ARG_BITS-1:0] tex_req_lod,
     input  wire                             tex_req_cmp,
     input  wire [TEX_STAGE_BITS-1:0]    tex_req_stage,
-`ifdef EXT_TEX_DESC_ENABLE
     input  wire                             tex_req_desc,
-    input  wire [31:0]                      tex_req_handle,
+    input  wire [TEX_HANDLE_BITS-1:0]       tex_req_handle,
     input  wire                             desc_flush,
-`endif
     input  wire [TAG_WIDTH-1:0]             tex_req_tag,
     output wire                             tex_req_ready,
 
@@ -88,10 +86,8 @@ module VX_tex_core_top import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     assign tex_bus_if.req_data.lod = tex_req_lod;
     assign tex_bus_if.req_data.cmp = tex_req_cmp;
     assign tex_bus_if.req_data.stage = tex_req_stage;
-`ifdef EXT_TEX_DESC_ENABLE
     assign tex_bus_if.req_data.desc = tex_req_desc;
     assign tex_bus_if.req_data.handle = tex_req_handle;
-`endif
     assign tex_bus_if.req_data.tag = tex_req_tag;
     assign tex_req_ready = tex_bus_if.req_ready;
 
@@ -130,9 +126,7 @@ module VX_tex_core_top import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         .perf_tex_if  (perf_tex_if),
     `endif
         .dcr_bus_if   (dcr_bus_if),
-    `ifdef EXT_TEX_DESC_ENABLE
         .desc_flush   (desc_flush),
-    `endif
         .tex_bus_if   (tex_bus_if),
         .cache_bus_if (cache_bus_if)
     );
