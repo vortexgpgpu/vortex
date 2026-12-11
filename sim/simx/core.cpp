@@ -184,6 +184,21 @@ public:
     snprintf(sname, 100, "%s-lsu", name.c_str());
     func_units_.at((int)FUType::LSU) = SimPlatform::instance().create_object<LsuUnit>(sname, simobject_);
 
+#ifdef VX_CFG_VM_ENABLE
+    // Per-core L1 TLB stages: hits translate in place, misses park in
+    // the miss station and resolve through the shared cluster TLB/PTW
+    // over the TlbMissOut/TlbFillIn channels (bound at cluster level).
+    uint32_t cores_per_cluster = NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
+    uint32_t local_core = simobject_->id() % cores_per_cluster;
+    // The dcache MMU is created ahead of the coalescer and the lane adapters
+    // so it ticks first: a load response passes through it in the cycle it
+    // arrives, as through the RTL dMMU's combinational response path.
+    snprintf(sname, 100, "%s-dcache_mmu", name.c_str());
+    dcache_mmu_ = Mmu::Create(sname, VX_CFG_DCACHE_NUM_REQS,
+                              VX_CFG_DTLB_SIZE, local_core * 2 + 0, false,
+                              false, true, false);
+#endif
+
     // create the memory coalescer, or the lane adapter that replaces it.
     const bool dcache_coalescing = (VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE);
     auto& lsu_dcache_adapter = dcache_adapters_;
@@ -291,6 +306,17 @@ public:
       dc_req_out.at(p) = &dcache_flush_bufs_.at(p)->Out;
     }
 
+#ifdef VX_CFG_VM_ENABLE
+    // Per-core icache MMU, one port per frontend slice; bound below. Created
+    // ahead of the L0s and their arbiter so it ticks first: its responses pass
+    // through in the cycle they arrive, which the L0 takes in that cycle as
+    // in the RTL.
+    snprintf(sname, 100, "%s-icache_mmu", name.c_str());
+    icache_mmu_ = Mmu::Create(sname, ICACHE_NUM_REQS,
+                              VX_CFG_ITLB_SIZE, local_core * 2 + 1, true,
+                              false, true, false);
+#endif
+
     // The icache's ports: the frontend slices', or with the L0 the one port
     // their L0s share, round-robin.
     std::array<SimPortOut<MemReq> *, ICACHE_NUM_REQS> ic_req_out;
@@ -331,24 +357,6 @@ public:
     ic_req_out.at(0)->bind(&icache_flush_buf_->In);
 
 #ifdef VX_CFG_VM_ENABLE
-    // Per-core L1 TLB stages: hits translate in place, misses park in
-    // the miss station and resolve through the shared cluster TLB/PTW
-    // over the TlbMissOut/TlbFillIn channels (bound at cluster level).
-    uint32_t cores_per_cluster = NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
-    uint32_t local_core = simobject_->id() % cores_per_cluster;
-    snprintf(sname, 100, "%s-dcache_mmu", name.c_str());
-    dcache_mmu_ = Mmu::Create(sname, VX_CFG_DCACHE_NUM_REQS,
-                              VX_CFG_DTLB_SIZE, local_core * 2 + 0, false,
-                              false, true, false);
-
-    // Per-core icache MMU, one port per frontend slice. Fetch's ports are bound
-    // to its upstream side; the downstream side is the Core's icache ports
-    // below.
-    snprintf(sname, 100, "%s-icache_mmu", name.c_str());
-    icache_mmu_ = Mmu::Create(sname, ICACHE_NUM_REQS,
-                              VX_CFG_ITLB_SIZE, local_core * 2 + 1, true,
-                              false, true, false);
-
     // LSU memory side -> dcache MMU -> core's dcache port
     for (uint32_t p = 0; p < VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS; ++p) {
       dc_req_out.at(p)->bind(&dcache_mmu_->ReqIn.at(p));
