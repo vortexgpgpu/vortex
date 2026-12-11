@@ -873,7 +873,7 @@ public:
         }
         progressed = true;
       }
-    #endif
+#endif
       if (emit && !ibuf_room) {
         if (!trace->log_once(true)) {
           DT(4, simobject_->name() << " ibuffer-stall: " << *trace);
@@ -1114,14 +1114,25 @@ public:
         stalled = trace->fu_type;
       }
       switch (stalled) {
-      case FUType::ALU: ++perf_stats_.alu_stalls; break;
-      case FUType::FPU: ++perf_stats_.fpu_stalls; break;
-      case FUType::LSU: ++perf_stats_.lsu_stalls; break;
-      case FUType::SFU: ++perf_stats_.sfu_stalls; break;
-    #ifdef VX_CFG_EXT_TCU_ENABLE
-      case FUType::TCU: ++perf_stats_.tcu_stalls; break;
-    #endif
-      default: assert(false);
+      case FUType::ALU:
+        ++perf_stats_.alu_stalls;
+        break;
+      case FUType::FPU:
+        ++perf_stats_.fpu_stalls;
+        break;
+      case FUType::LSU:
+        ++perf_stats_.lsu_stalls;
+        break;
+      case FUType::SFU:
+        ++perf_stats_.sfu_stalls;
+        break;
+#ifdef VX_CFG_EXT_TCU_ENABLE
+      case FUType::TCU:
+        ++perf_stats_.tcu_stalls;
+        break;
+#endif
+      default:
+        assert(false);
       }
     }
 

@@ -118,8 +118,8 @@ public:
     bool      allocated = false;
     bool      rsp_arrived = false;
     bool      oob_pending = false;  // OOB line waiting for its turn into smem_wr
-    bool      deferred = false;     // in the deferred register (see capture_line)
-    uint64_t  capture_cycle = 0;  // cycle the line entered its line register
+    bool deferred = false;          // in the deferred register (see capture_line)
+    uint64_t capture_cycle = 0;     // cycle the line entered its line register
     uint64_t  ready_cycle = 0;  // first cycle the line can be written to SMEM
     uint64_t  free_cycle = 0;   // first cycle the slot can carry a new read
     LineWork  work;            // captured at allocation
@@ -132,24 +132,24 @@ public:
   // One transfer of a worker: its request, and the state its lines' writes
   // and its completion read.
   struct Xfer {
-    bool                    active = false;
+    bool active = false;
     DxaReq                  req;
     Descriptor              desc;
     bool                    is_multicast = false;
     std::vector<uint32_t>   cta_indices;
     uint32_t                smem_stride = 0;
     uint64_t                issue_cycle = 0;
-    bool                    plain = false;       // row-major and unicast
-    bool                    issue_done = false;  // every line issued
-    uint32_t                outstanding = 0;     // lines issued and not yet written
-    uint32_t                writes_emitted = 0;  // count for perf
+    bool plain = false;          // row-major and unicast
+    bool issue_done = false;     // every line issued
+    uint32_t outstanding = 0;    // lines issued and not yet written
+    uint32_t writes_emitted = 0; // count for perf
   };
 
   struct Worker {
-    WState                  state = WState::IDLE;  // RUNNING while a transfer is active
-    uint32_t                worker_id = 0;
+    WState state = WState::IDLE; // RUNNING while a transfer is active
+    uint32_t worker_id = 0;
     std::array<Xfer, kXferCtxs> xfer;
-    uint32_t                agu_ctx = 0;  // the transfer the address generator serves
+    uint32_t agu_ctx = 0; // the transfer the address generator serves
 
     // setup engine: the next transfer is set up while this one drains
     bool                    staged = false;
@@ -201,7 +201,9 @@ public:
     for (auto& w : workers_) {
       w.state = WState::IDLE;
       w.work_list.clear();
-      for (auto& x : w.xfer) { x = Xfer(); }
+      for (auto &x : w.xfer) {
+        x = Xfer();
+      }
       w.agu_ctx = 0;
       w.issued_order.clear();
       w.drain_slot = UINT32_MAX;
@@ -584,14 +586,13 @@ private:
 
   // A row-major, unicast transfer: its lines' writes read only state each
   // transfer context keeps, so two of them can be in flight.
-  bool req_plain(const DxaReq& req) const {
-    return desc_layout(descriptors_.at(req.desc_slot).meta) == DestLayout::RowMajor
-        && __builtin_popcount(req.cta_mask) <= 1;
+  bool req_plain(const DxaReq &req) const {
+    return desc_layout(descriptors_.at(req.desc_slot).meta) == DestLayout::RowMajor && __builtin_popcount(req.cta_mask) <= 1;
   }
 
   // The staged transfer starts on an idle worker; with two contexts also
   // beside a running transfer whose reads are all issued, when both are plain.
-  bool can_start(const Worker& w) const {
+  bool can_start(const Worker &w) const {
     if (w.state == WState::IDLE) {
       return true;
     }
@@ -604,7 +605,7 @@ private:
       return false;
     }
     bool free_ctx = false;
-    for (const auto& x : w.xfer) {
+    for (const auto &x : w.xfer) {
       if (!x.active) {
         free_ctx = true;
       } else if (!x.plain) {
@@ -616,17 +617,17 @@ private:
 
   // The line's write completes its transfer: the transfer's last line, or,
   // with two contexts, the one left outstanding once every line is issued.
-  bool line_last(const Worker& w, const LineWork& lw) const {
+  bool line_last(const Worker &w, const LineWork &lw) const {
     if (kXferCtxs == 1) {
       return lw.last;
     }
-    const auto& x = w.xfer.at(lw.ctx);
+    const auto &x = w.xfer.at(lw.ctx);
     return x.issue_done && (x.outstanding == 1);
   }
 
   // The drain is done with the slot's line: free the slot for a new read.
-  void release_slot(Worker& w, uint32_t slot) {
-    auto& s = w.inflight[slot];
+  void release_slot(Worker &w, uint32_t slot) {
+    auto &s = w.inflight[slot];
     --w.xfer.at(s.work.ctx).outstanding;
     s.allocated = false;
     s.rsp_arrived = false;
@@ -666,7 +667,11 @@ private:
     if (w.state == WState::IDLE) {
       w.issued_order.clear();
       w.drain_slot = UINT32_MAX;
-      for (auto& s : w.inflight) { s.allocated = false; s.rsp_arrived = false; s.rsp_data.reset(); }
+      for (auto &s : w.inflight) {
+        s.allocated = false;
+        s.rsp_arrived = false;
+        s.rsp_data.reset();
+      }
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
     }
@@ -674,7 +679,7 @@ private:
     w.work_list.clear();
     w.ag_idx = 0;
 
-    auto& x = w.xfer[c];
+    auto &x = w.xfer[c];
     x.active = true;
     x.req = req;
     x.issue_cycle = cycle_;
@@ -689,7 +694,8 @@ private:
     x.cta_indices.clear();
     if (x.is_multicast) {
       for (uint32_t i = 0; i < 32; ++i) {
-        if (req.cta_mask & (1u << i)) x.cta_indices.push_back(i);
+        if (req.cta_mask & (1u << i))
+          x.cta_indices.push_back(i);
       }
     }
 
@@ -800,7 +806,10 @@ private:
       // OOB check on outer dims.
       bool row_in_bounds = true;
       for (uint32_t d = 1; d < rank; ++d) {
-        if (req.coords[d] + outer[d - 1] >= desc.sizes[d]) { row_in_bounds = false; break; }
+        if (req.coords[d] + outer[d - 1] >= desc.sizes[d]) {
+          row_in_bounds = false;
+          break;
+        }
       }
 
       // First element GMEM addr in this row.
@@ -813,8 +822,8 @@ private:
       //   K-major:    base + outer[0] * elem_bytes              (lane stride applies per e0 below).
       //   Tiled:      computed per-element below (smem_wr recomputes the permuted dest).
       uint64_t row_smem_base = dest_kmajor
-          ? (req.smem_addr + uint64_t(outer[0]) * elem_bytes)
-          : (req.smem_addr + uint64_t(row * row_elems) * elem_bytes);
+                                   ? (req.smem_addr + uint64_t(outer[0]) * elem_bytes)
+                                   : (req.smem_addr + uint64_t(row * row_elems) * elem_bytes);
 
       // Walk dim-0 elements; each LineWork carries one MemReq write of at
       // most one LMEM word AND at most one GMEM CL (so byteen fits in the
@@ -875,7 +884,7 @@ private:
         lw.dest_layout      = uint8_t(layout);
         lw.tile_k_row       = outer[0];   // tiled scatter: K-row (dim1)
         lw.tile_n_base      = e0;          // tiled scatter: N (dim0) span start
-        lw.ctx              = w.agu_ctx;
+        lw.ctx = w.agu_ctx;
 #ifdef VX_CFG_EXT_DXA_S2G_ENABLE
         // a store writes only the elements inside the tensor
         lw.s2g_len = 0;
@@ -993,8 +1002,8 @@ private:
     MemReq mreq;
     mreq.addr  = lw.gmem_cl_addr;
     mreq.tag   = slot;
-    mreq.hart_id   = w.xfer[w.agu_ctx].req.core->id();
-    mreq.uuid  = w.xfer[w.agu_ctx].req.uuid;
+    mreq.hart_id = w.xfer[w.agu_ctx].req.core->id();
+    mreq.uuid = w.xfer[w.agu_ctx].req.uuid;
 
     auto& ch = simobject_->worker_req_out.at(w.worker_id);
     if (!ch.try_send(mreq)) return; // arb backpressure
@@ -1003,17 +1012,17 @@ private:
   }
 
   // The slot carries the line's read; the address generator steps on.
-  void alloc_slot(Worker& w, uint32_t slot, const LineWork& lw, bool oob) {
-    auto& s = w.inflight[slot];
-    s.allocated   = true;
+  void alloc_slot(Worker &w, uint32_t slot, const LineWork &lw, bool oob) {
+    auto &s = w.inflight[slot];
+    s.allocated = true;
     s.rsp_arrived = false;
     s.oob_pending = oob;
-    s.deferred    = false;
+    s.deferred = false;
     s.rsp_data.reset();
-    s.work        = lw;
+    s.work = lw;
     w.issued_order.push_back(slot);
     ++w.ag_idx;
-    auto& x = w.xfer[w.agu_ctx];
+    auto &x = w.xfer[w.agu_ctx];
     ++x.outstanding;
     x.issue_done = (w.ag_idx == w.work_list.size());
   }
@@ -1023,7 +1032,7 @@ private:
     if (kXferCtxs > 1) {
       // A context whose lines are all issued and written is complete.
       for (uint32_t c = 0; c < kXferCtxs; ++c) {
-        const auto& x = w.xfer[c];
+        const auto &x = w.xfer[c];
         if (x.active && x.issue_done && x.outstanding == 0) {
           this->finish_xfer(w, c);
         }
@@ -1033,7 +1042,8 @@ private:
       }
     } else if (w.issued_order.empty()) {
       // Nothing in flight — if all addr_gen done, transfer is finished.
-      if (w.ag_idx == w.work_list.size()) this->finish_xfer(w, 0);
+      if (w.ag_idx == w.work_list.size())
+        this->finish_xfer(w, 0);
       return;
     }
 
@@ -1073,7 +1083,7 @@ private:
       w.drain_slot = slot;
     }
 
-    auto& x = w.xfer.at(w.inflight[slot].work.ctx);
+    auto &x = w.xfer.at(w.inflight[slot].work.ctx);
 
     // Determine destination core's LMEM port group: the issuer's, or with
     // XSM the current multicast receiver's (one beat writes one core).
@@ -1153,11 +1163,11 @@ private:
       // Per-element SMEM byte destination. K-major: uniform lane stride from a
       // span base. Tiled (Flat/BlockMajor): permuted index from the WGMMA
       // B-buffer layout formula (idx = within-span dim-0 offset → N = base+idx).
-      const bool     tiled    = desc_dest_tiled(x.desc.meta);
-      const uint32_t t_eb     = desc_elem_bytes(x.desc.meta);
+      const bool tiled = desc_dest_tiled(x.desc.meta);
+      const uint32_t t_eb = desc_elem_bytes(x.desc.meta);
       const uint32_t t_ratio  = tiled ? std::max<uint32_t>(1u, 4u / t_eb) : 1u;
-      const uint32_t t_tcN    = tiled ? desc_geo_tcn(x.desc) : 1u;
-      const uint32_t t_bkK    = tiled ? desc_geo_bkk(x.desc) : 1u;
+      const uint32_t t_tcN = tiled ? desc_geo_tcn(x.desc) : 1u;
+      const uint32_t t_bkK = tiled ? desc_geo_bkk(x.desc) : 1u;
       const uint32_t t_nsteps = tiled ? std::max<uint32_t>(1u, uint32_t(x.desc.tile_sizes[0]) / t_tcN) : 1u;
       auto dest_byte_of = [&](uint32_t idx) -> uint64_t {
         if (tiled) {
@@ -1224,7 +1234,7 @@ private:
       req.op = MemOp::ST;
       req.tag = dst_core_id; // routing tag
       req.hart_id = dst_core_id;
-      req.uuid   = x.req.uuid;
+      req.uuid = x.req.uuid;
       uint64_t byteen = 0;
       auto blk = make_mem_block();
       const uint32_t pat = lw.cfill;
@@ -1371,18 +1381,18 @@ private:
   }
 
   // The context's transfer is complete: its last write is done.
-  void finish_xfer(Worker& w, uint32_t c) {
-    auto& x = w.xfer[c];
+  void finish_xfer(Worker &w, uint32_t c) {
+    auto &x = w.xfer[c];
     uint64_t latency = cycle_ - x.issue_cycle;
     ++perf_stats_.transfers;
     perf_stats_.total_latency += latency;
     DT(3, simobject_->name() << "[" << w.worker_id << "." << c << "] complete: core="
-       << x.req.core->id() << ", bar=" << x.req.bar_id
-       << ", writes=" << x.writes_emitted << ", latency=" << latency);
+                             << x.req.core->id() << ", bar=" << x.req.bar_id
+                             << ", writes=" << x.writes_emitted << ", latency=" << latency);
     x.active = false;
     x.cta_indices.clear();
     x.writes_emitted = 0;
-    for (const auto& o : w.xfer) {
+    for (const auto &o : w.xfer) {
       if (o.active) {
         return;
       }
