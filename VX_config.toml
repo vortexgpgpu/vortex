@@ -464,7 +464,7 @@ VX_CFG_ICACHE_MEM_PORTS = 1
 # again only after its instruction is decoded, so with few warps per slice the
 # icache's round trip bounds issue. The slices' L0s share one icache port.
 VX_CFG_ICACHE_L0_ENABLE = true
-# Fetch L0 lines per fetch slice, direct-mapped: a power of two, at least 2.
+# Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4.
 VX_CFG_ICACHE_L0_LINES = 32
 # banks behind the fetch-slice request ports; with the fetch L0 the slices share
 # one port, which a bank serves

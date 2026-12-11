@@ -14,15 +14,17 @@
 `include "VX_define.vh"
 
 // A fetch slice's L0 instruction cache, between the slice's icache port and the
-// core's icache: LINES direct-mapped lines, each filled in BEATS L1 reads.
+// core's icache: LINES lines in two-way sets, each filled in BEATS L1 reads.
 // It takes the fetch from VX_fetch's request register and answers a hit the
 // next cycle from the registered read of the line data. A miss asks the L1 for its line,
 // the fetch's beat first, which answers the fetch as it arrives; a word hits
-// once its beat is in. A set with beats in flight is not replaced, and a fetch
-// that needs one of them waits for it: the L1 answers every read and the L0
-// takes every response, so the wait ends. Nothing is fetched that a warp did
-// not ask for, so under virtual memory no access reaches a page the kernel does
-// not run on.
+// once its beat is in. A miss replaces its set's least recently used way, or
+// the other way while that one has beats in flight; with both in flight it
+// waits, as does a fetch that needs a beat in flight: the L1 answers every read
+// and the L0 takes every response, so the wait ends. Two ways keep code larger
+// than the L0 from evicting itself on every fetch. Nothing is fetched that a
+// warp did not ask for, so under virtual memory no access reaches a page the
+// kernel does not run on.
 // Modelled by: sim/simx/icache_l0.cpp
 module VX_icache_l0 import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
@@ -56,13 +58,15 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     localparam BW_W   = `UP(BW);
     localparam WSELW  = BW + WBW;
     localparam NW     = `CLOG2(LINES);
+    localparam NS     = NW - 1;
+    localparam SETS   = LINES / 2;
     localparam LADDRW = CORE_ADDR_WIDTH - WSELW;
-    localparam TW     = LADDRW - NW;
+    localparam TW     = LADDRW - NS;
     localparam INFO_W = 1 + NW + WSELW;
     localparam CTAG_W = TAG_WIDTH - 1;
     localparam REQ_W  = CORE_ADDR_WIDTH + TAG_WIDTH;
 
-    `STATIC_ASSERT ((LINES >= 2) && (LINES == (1 << NW)), ("invalid parameter: LINES=%0d", LINES))
+    `STATIC_ASSERT ((LINES >= 4) && (LINES == (1 << NW)), ("invalid parameter: LINES=%0d", LINES))
     `STATIC_ASSERT ((BEATS >= 1) && (BEATS == (1 << BW)), ("invalid parameter: BEATS=%0d", BEATS))
     `STATIC_ASSERT ((WPB >= 2) && (WPB == (1 << WBW)), ("invalid parameter: LINE_SIZE=%0d", LINE_SIZE))
     `STATIC_ASSERT (MEM_ADDR_WIDTH == (CORE_ADDR_WIDTH - WBW), ("invalid parameter"))
@@ -92,8 +96,8 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
 
     // the fetch's line, set, tag, beat and word
     wire [LADDRW-1:0] r_line = r_addr[WSELW +: LADDRW];
-    wire [NW-1:0]     r_set  = r_line[NW-1:0];
-    wire [TW-1:0]     r_ltag = r_line[NW +: TW];
+    wire [NS-1:0]     r_set  = r_line[NS-1:0];
+    wire [TW-1:0]     r_ltag = r_line[NS +: TW];
     wire [WSELW-1:0]  r_wsel = r_addr[WSELW-1:0];
     wire [BW_W-1:0]   r_beat;
     if (BEATS > 1) begin : g_r_beat
@@ -102,18 +106,38 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
         assign r_beat = '0;
     end
 
-    // a set is allocated to a line (valid, tag) and holds the beats that are
-    // in (bvalid); one not in is in flight
+    // a way, indexed {set, way}, is allocated to a line (valid, tag) and holds
+    // the beats that are in (bvalid); one not in is in flight. A set's lru is
+    // the way it replaces next.
     reg [LINES-1:0]            l0_valid;
     reg [LINES-1:0][TW-1:0]    l0_tag;
     reg [LINES-1:0][BEATS-1:0] l0_bvalid;
+    reg [SETS-1:0]             l0_lru;
     wire [LINES-1:0] l0_pend;
     for (genvar i = 0; i < LINES; ++i) begin : g_pend
         assign l0_pend[i] = ~(&l0_bvalid[i]);
     end
 
-    wire r_line_hit = l0_valid[r_set] && (l0_tag[r_set] == r_ltag);
-    wire r_hit      = r_line_hit && l0_bvalid[r_set][r_beat];
+    // both ways are looked up side by side, so a second way adds no level
+    // behind the set's read
+    wire [1:0] r_match, r_bhit, r_pend;
+    for (genvar w = 0; w < 2; ++w) begin : g_way
+        wire [NW-1:0] idx = {r_set, 1'(w)};
+        assign r_match[w] = l0_valid[idx] && (l0_tag[idx] == r_ltag);
+        assign r_bhit[w]  = l0_bvalid[idx][r_beat];
+        assign r_pend[w]  = l0_pend[idx];
+    end
+    wire          r_line_hit = (| r_match);
+    wire          r_hway     = r_match[1];
+    wire [NW-1:0] r_hidx     = {r_set, r_hway};
+    wire          r_hit      = (| (r_match & r_bhit));
+
+    // the way a miss refills: the lru one unless its beats are in flight; with
+    // both in flight there is none
+    wire          r_lru   = l0_lru[r_set];
+    wire          r_vway  = r_lru ? ~r_pend[1] : r_pend[0];
+    wire [NW-1:0] r_vidx  = {r_set, r_vway};
+    wire          r_vfree = ~(& r_pend);
 
     // the response: a beat, or the core's cache-flush response, which the L0
     // drops; the fetch's beat (fwd) answers it
@@ -121,7 +145,7 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     wire [INFO_W-1:0] rsp_info  = mem_bus_if.rsp_data.tag[1 +: INFO_W];
     wire [CTAG_W-1:0] rsp_ctag  = mem_bus_if.rsp_data.tag[1 + INFO_W +: CTAG_W];
     wire [WSELW-1:0]  i_wsel    = rsp_info[WSELW-1:0];
-    wire [NW-1:0]     i_set     = rsp_info[WSELW +: NW];
+    wire [NW-1:0]     i_idx     = rsp_info[WSELW +: NW];
     wire              i_fwd     = rsp_info[WSELW + NW];
     wire [BW_W-1:0]   i_beat;
     if (BEATS > 1) begin : g_i_beat
@@ -150,17 +174,17 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     `UNUSED_VAR (rsp_flush && mem_bus_if.rsp_ready)
 
     // a flush clears valid, so a beat that returns after it is not installed
-    wire install = beat_take && l0_valid[i_set];
+    wire install = beat_take && l0_valid[i_idx];
 
     // A beat is read only once it is in, and written only as it comes in, so no
     // row is read and written on the same edge.
     wire [NW+BW-1:0] ram_waddr, ram_raddr;
     if (BEATS > 1) begin : g_ram_addr
-        assign ram_waddr = {i_set, i_beat};
-        assign ram_raddr = {r_set, r_beat};
+        assign ram_waddr = {i_idx, i_beat};
+        assign ram_raddr = {r_hidx, r_beat};
     end else begin : g_ram_addr1
-        assign ram_waddr = i_set;
-        assign ram_raddr = r_set;
+        assign ram_waddr = i_idx;
+        assign ram_raddr = r_hidx;
     end
     wire [WPB-1:0][WORD_SIZE*8-1:0] rd_row;
     VX_dp_ram #(
@@ -198,12 +222,12 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     assign core_bus_if.rsp_data.tag  = out_tag_r;
     assign core_bus_if.rsp_data.data = out_ram_r ? rd_row[out_wofs_r] : out_word_r;
 
-    // A miss asks the L1 for its line, the fetch's beat first, unless its set
-    // has beats in flight; the line's other beats follow, one a cycle, and the
-    // next miss waits for them to leave.
+    // A miss asks the L1 for its line, the fetch's beat first, unless both of
+    // its set's ways have beats in flight; the line's other beats follow, one a
+    // cycle, and the next miss waits for them to leave.
     wire mreq_ready;
     wire seq_busy;
-    wire miss_req  = r_valid && ~r_hit && ~l0_pend[r_set];
+    wire miss_req  = r_valid && ~r_line_hit && r_vfree;
     wire miss_fire = miss_req && ~seq_busy && mreq_ready;
     assign r_take  = hit_take || miss_fire;
 
@@ -216,6 +240,7 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
         reg [BW-1:0]     seq_left;
         reg [BW-1:0]     seq_beat;
         reg [LADDRW-1:0] seq_line;
+        reg [NW-1:0]     seq_idx;
         wire seq_fire = seq_busy_r && mreq_ready;
         always @(posedge clk) begin
             if (reset) begin
@@ -229,6 +254,7 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
                 seq_left <= BW'(BEATS - 1);
                 seq_beat <= r_beat + BW'(1);
                 seq_line <= r_line;
+                seq_idx  <= r_vidx;
             end else if (seq_fire) begin
                 seq_left <= seq_left - BW'(1);
                 seq_beat <= seq_beat + BW'(1);
@@ -237,13 +263,13 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
         assign seq_busy   = seq_busy_r;
         assign breq_valid = seq_busy_r || miss_req;
         assign breq_addr  = seq_busy_r ? {seq_line, seq_beat} : r_addr[WBW +: MEM_ADDR_WIDTH];
-        assign breq_tag   = seq_busy_r ? {CTAG_W'(0), 1'b0, seq_line[NW-1:0], seq_beat, WBW'(0), 1'b0}
-                                       : {r_tag[TAG_WIDTH-1:1], 1'b1, r_set, r_wsel, 1'b0};
+        assign breq_tag   = seq_busy_r ? {CTAG_W'(0), 1'b0, seq_idx, seq_beat, WBW'(0), 1'b0}
+                                       : {r_tag[TAG_WIDTH-1:1], 1'b1, r_vidx, r_wsel, 1'b0};
     end else begin : g_no_seq
         assign seq_busy   = 1'b0;
         assign breq_valid = miss_req;
         assign breq_addr  = r_addr[WBW +: MEM_ADDR_WIDTH];
-        assign breq_tag   = {r_tag[TAG_WIDTH-1:1], 1'b1, r_set, r_wsel, 1'b0};
+        assign breq_tag   = {r_tag[TAG_WIDTH-1:1], 1'b1, r_vidx, r_wsel, 1'b0};
     end
 
     VX_elastic_buffer #(
@@ -271,24 +297,32 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
             l0_bvalid <= '1;
         end else begin
             if (beat_take) begin
-                l0_bvalid[i_set][i_beat] <= 1'b1;
+                l0_bvalid[i_idx][i_beat] <= 1'b1;
             end
             if (miss_fire) begin
-                l0_bvalid[r_set] <= '0;
+                l0_bvalid[r_vidx] <= '0;
             end
+        end
+        if (reset) begin
+            l0_lru <= '0;
+        end else if (miss_fire) begin
+            l0_lru[r_set] <= ~r_vway;
+        end else if (hit_take) begin
+            l0_lru[r_set] <= ~r_hway;
         end
         if (reset || flush) begin
             l0_valid <= '0;
         end else if (miss_fire) begin
-            l0_valid[r_set] <= 1'b1;
+            l0_valid[r_vidx] <= 1'b1;
         end
         if (miss_fire) begin
-            l0_tag[r_set] <= r_ltag;
+            l0_tag[r_vidx] <= r_ltag;
         end
     end
 
-    `RUNTIME_ASSERT(~beat_take || ~l0_bvalid[i_set][i_beat], ("%t: %s: a beat returned that was not requested", $time, INSTANCE_ID))
-    `RUNTIME_ASSERT(~(miss_fire && beat_take && (i_set == r_set)), ("%t: %s: a set was refilled as its beat returned", $time, INSTANCE_ID))
+    `RUNTIME_ASSERT(~beat_take || ~l0_bvalid[i_idx][i_beat], ("%t: %s: a beat returned that was not requested", $time, INSTANCE_ID))
+    `RUNTIME_ASSERT(~(miss_fire && beat_take && (i_idx == r_vidx)), ("%t: %s: a way was refilled as its beat returned", $time, INSTANCE_ID))
+    `RUNTIME_ASSERT(~(r_valid && (& r_match)), ("%t: %s: a line is in both ways of its set", $time, INSTANCE_ID))
     `RUNTIME_ASSERT(~core_bus_if.req_valid || ~core_bus_if.req_data.rw, ("%t: %s: a write reached the L0", $time, INSTANCE_ID))
 
 endmodule

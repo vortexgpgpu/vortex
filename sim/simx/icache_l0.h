@@ -18,7 +18,7 @@
 namespace vortex {
 
 // A fetch slice's L0 instruction cache, between the slice's icache port and the
-// core's icache: direct-mapped lines, each filled in beats of one L1 read, the
+// core's icache: lines in two-way sets, each filled in beats of one L1 read, the
 // fetch's beat first. It takes the fetch from fetch's request register and
 // answers a hit the next cycle.
 // Mirrors: hw/rtl/cache/VX_icache_l0.sv
@@ -56,21 +56,24 @@ private:
 
   bool pend(const Line &l) const { return l.bvalid != beat_mask_; }
   void latch_fill();
-  void send_beat(const MemReq &req, uint64_t line, uint32_t beat, uint32_t set, bool fwd);
+  void send_beat(const MemReq &req, uint64_t line, uint32_t beat, uint32_t idx, bool fwd);
 
-  uint32_t set_bits_;
+  uint32_t idx_bits_;
   uint32_t beat_bits_;
   uint32_t beat_mask_;
+  // the lines, indexed {set, way}, and each set's way to replace next
   std::vector<Line> lines_;
+  std::vector<uint32_t> lru_;
 
   // the fill the L0 handles
   bool fill_valid_ = false;
   MemRsp fill_;
 
-  // a miss's beats after the fetch's: left to send, the next, its line and set
+  // a miss's beats after the fetch's: left to send, the next, its line and way
   uint32_t seq_left_ = 0;
   uint32_t seq_beat_ = 0;
   uint64_t seq_line_ = 0;
+  uint32_t seq_idx_ = 0;
   MemReq seq_req_;
 
   friend class SimObject<IcacheL0>;
