@@ -144,17 +144,16 @@ VX_CFG_NUM_BARRIERS = 8
 # Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width.
 VX_CFG_MAX_BAR_EVENTS = 32
 
-# Instruction buffer entries per warp between decode and issue. They cover the
-# fetch round trip of a warp's next instruction: two cover an L0 hit, four the
-# icache's.
-VX_CFG_IBUF_SIZE = "expr: 2 if $VX_CFG_ICACHE_L0_ENABLE else 4"
+# Instruction buffer entries per warp between decode and issue.
+VX_CFG_IBUF_SIZE = 4
 # Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds a credit for this queue.
 VX_CFG_DISPATCH_QUEUE_SIZE = 4
 # A power of two: a warp's issue slice is the low bits of its id.
 VX_CFG_ISSUE_WIDTH = "expr: pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))"
-# Fetch slices, each scheduling and fetching its own warps on its own icache
-# port: a power of two that divides ISSUE_WIDTH. One per issue slice by
-# default (the largest power of two dividing ISSUE_WIDTH).
+# Fetch slices, each scheduling and fetching its own warps through its own
+# fetch L0, or its own icache port with the L0 off: a power of two that divides
+# ISSUE_WIDTH. One per issue slice by default (the largest power of two
+# dividing ISSUE_WIDTH).
 VX_CFG_FETCH_WIDTH = "expr: $VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH"
 # Lanes of an issue slice's datapath; a warp issues in NUM_THREADS / SIMD_WIDTH SIMD slices.
 VX_CFG_SIMD_WIDTH = "expr: $VX_CFG_NUM_THREADS"
@@ -452,27 +451,25 @@ VX_CFG_ICACHE_MREQ_SIZE = 0
 VX_CFG_ICACHE_CRSQ_SIZE = 0
 # Instruction cache: memory-side ports in the SimX model; the RTL icache always has one.
 VX_CFG_ICACHE_MEM_PORTS = 1
+# Fetch L0: each fetch slice keeps icache lines, filled in 8-byte beats, and
+# answers a fetch that hits there the cycle after fetch sends it. A warp fetches
+# again only after its instruction is decoded, so with few warps per slice the
+# icache's round trip bounds issue. The slices' L0s share one icache port.
+VX_CFG_ICACHE_L0_ENABLE = true
+# Fetch L0 lines per fetch slice, direct-mapped: a power of two, at least 2.
+VX_CFG_ICACHE_L0_LINES = 32
 # banks behind the fetch-slice request ports; with the fetch L0 the slices share
 # one port, which a bank serves
 VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))"
 # Merge same-line fetches from the core's slices in the same cycle into one
-# bank access; the response goes to every merged slice, each with its word.
+# bank access; the response goes to every merged slice, each with its word. It
+# acts only with the fetch L0 off and more than one fetch slice: with the L0 the
+# slices share one icache port.
 VX_CFG_ICACHE_READ_MERGE = 1
 # Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that,
 # plus one with more than eight banks, whose data-array enables and address spread too far to follow the tag
 # compare in one cycle, so a third stage defers the array (as the D-cache's).
 VX_CFG_ICACHE_LATENCY = "expr: 2 + int($VX_CFG_ICACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))"
-# Fetch L0: each fetch slice keeps icache lines, and a fetch that hits there
-# reaches decode without the icache's round trip. A warp fetches again only
-# after its instruction is decoded, so with few warps per slice that round trip
-# bounds issue. The slices then share one icache bank, and two ibuffer entries
-# per warp suffice. Fixed-length fetch only (no C).
-VX_CFG_ICACHE_L0_ENABLE = false
-# Fetch L0 lines per fetch slice, direct-mapped: a power of two, at least 4.
-VX_CFG_ICACHE_L0_LINES = 32
-# Fetch L0 line fill beats: a line fills one icache word at a time, so the
-# icache word is the line over the beats.
-VX_CFG_ICACHE_L0_FILL_BEATS = 4
 
 # Data cache: total capacity in bytes.
 VX_CFG_DCACHE_SIZE = 16384

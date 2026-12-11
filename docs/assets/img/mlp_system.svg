@@ -32,7 +32,8 @@
 <text x="32" y="70" class="tt">core (one per SM)</text>
 <rect x="40" y="82" width="300" height="110" rx="6" class="core"/>
 <text x="54" y="132" class="ts">per-slice fetch (FETCH_WIDTH slices)</text>
-<text x="54" y="151" class="ts">icache same-line merge</text>
+<text x="54" y="151" class="ts">fetch L0 per slice, one shared icache port</text>
+<text x="54" y="170" class="ts">icache same-line merge (L0 off)</text>
 <rect x="40" y="222" width="300" height="110" rx="6" class="core"/>
 <text x="54" y="248" class="tb">issue and execute</text>
 <text x="54" y="272" class="ts">lane-gather writeback merge</text>

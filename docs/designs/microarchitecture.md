@@ -49,6 +49,7 @@ Vortex has a 6-stage pipeline:
 - **Fetch**
   - Retrieve instructions from memory
   - Handle I-cache requests/responses
+  - Hit in a per-slice fetch L0 (`VX_CFG_ICACHE_L0_ENABLE`) before the I-cache
 - **Decode**
   - Decode fetched instructions
   - Notify warp scheduler on control instructions

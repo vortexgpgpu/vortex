@@ -56,10 +56,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
 `ifdef VX_CFG_EXT_C_ENABLE
     input wire              dec_is_rvc,
 `endif
-`ifdef VX_CFG_ICACHE_L0_ENABLE
-    // the decoded instruction continued an L0 run
-    input wire              dec_cont,
-`endif
 
     // the warp's ALU port
     input sched_branch_t    branch,
@@ -85,8 +81,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     input wire              sched_fire,
     input wire              sched_sel,
     input wire              ibuf_pop,
-    input wire              run_take,
-    input wire              run_refund,
     input wire              issued,
     input wire              committed,
 
@@ -96,7 +90,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     output wire [`VX_CFG_NUM_THREADS-1:0] tmask,
     output wire [PC_BITS-1:0] pc,
     output wire             ibuf_full,
-    output wire             ibuf_free,
     output wire             pending_empty,
     output wire             pending_alm_empty,
 
@@ -201,10 +194,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // Every redirect source stalls its warp from schedule until it resolves, so
     // no redirect writes a warp's PC on the cycle that warp decode-advances.
     wire pc_from_inc  = dec_hit;
-`elsif VX_CFG_ICACHE_L0_ENABLE
-    // an instruction continuing an L0 run was never scheduled: its PC advance
-    // happens at decode, while the run keeps the warp locked from schedule
-    wire pc_from_inc  = (sched_fire && sched_sel) || (dec_hit && dec_cont);
 `else
     wire pc_from_inc  = sched_fire && sched_sel;
 `endif
@@ -387,40 +376,17 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // ibuffer occupancy: registered full keeps arbitration off the critical path
     logic [IBUF_CW-1:0] ibuf_size_r, ibuf_size_n;
     logic ibuf_full_r;
-    wire ibuf_push = sched_fire && sched_sel;
+    wire ibuf_incr = sched_fire && sched_sel;
+    // The next size and full are chosen by the late push/pop: the size from
+    // the registered size and its two neighbours, the full from compares of
+    // the registered size (equal, one below, one above the capacity).
     wire [IBUF_CW-1:0] ibuf_size_p1 = ibuf_size_r + IBUF_CW'(1);
     wire [IBUF_CW-1:0] ibuf_size_m1 = ibuf_size_r - IBUF_CW'(1);
+    assign ibuf_size_n = (ibuf_incr == ibuf_pop) ? ibuf_size_r : (ibuf_incr ? ibuf_size_p1 : ibuf_size_m1);
     wire size_eq  = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE));
     wire size_eqm = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE - 1));
     wire size_eqp = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE + 1));
-    wire ibuf_full_n;
-    if (ICACHE_L0_LINES != 0) begin : g_l0_run
-        // A scheduled fetch or an L0 run takes its slot as it is made, so the
-        // instruction never waits at decode for one; a dropped run instruction
-        // gives it back. The next size and full are chosen by the late
-        // take/pop/refund from the registered size and its neighbours.
-        `RUNTIME_ASSERT(~(run_take && ibuf_full_r), ("%t: an L0 run took a slot of a full ibuffer", $time))
-        `RUNTIME_ASSERT(~run_refund || (ibuf_size_r != '0), ("%t: an L0 run refunded a slot of an empty ibuffer", $time))
-        wire ibuf_incr = ibuf_push || run_take;
-        wire [IBUF_CW-1:0] ibuf_size_m2 = ibuf_size_r - IBUF_CW'(2);
-        wire ibuf_decr2 = ibuf_pop && run_refund;
-        wire ibuf_decr1 = ibuf_pop ^ run_refund;
-        wire ibuf_keep  = ibuf_incr ? ibuf_decr1 : ~(ibuf_pop || run_refund);
-        wire ibuf_up    = ibuf_incr && ~(ibuf_pop || run_refund);
-        wire ibuf_down2 = ibuf_decr2 && ~ibuf_incr;
-        assign ibuf_size_n = ibuf_keep ? ibuf_size_r
-                           : (ibuf_up ? ibuf_size_p1 : (ibuf_down2 ? ibuf_size_m2 : ibuf_size_m1));
-        assign ibuf_full_n = ibuf_keep ? size_eq
-                           : (ibuf_up ? size_eqm : (~ibuf_down2 && size_eqp));
-    end else begin : g_no_l0_run
-        `UNUSED_VAR (run_take)
-        `UNUSED_VAR (run_refund)
-        // The next size and full are chosen by the late push/pop: the size from
-        // the registered size and its two neighbours, the full from compares of
-        // the registered size (equal, one below, one above the capacity).
-        assign ibuf_size_n = (ibuf_push == ibuf_pop) ? ibuf_size_r : (ibuf_push ? ibuf_size_p1 : ibuf_size_m1);
-        assign ibuf_full_n = (ibuf_push == ibuf_pop) ? size_eq : (ibuf_push ? size_eqm : size_eqp);
-    end
+    wire ibuf_full_n = (ibuf_incr == ibuf_pop) ? size_eq : (ibuf_incr ? size_eqm : size_eqp);
     always @(posedge clk) begin
         if (reset) begin
             ibuf_size_r <= '0;
@@ -431,7 +397,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         end
     end
     assign ibuf_full = ibuf_full_r;
-    assign ibuf_free = (ICACHE_L0_LINES != 0) && ~ibuf_full_r;
 
     VX_pending_size #(
         .SIZE      (256),

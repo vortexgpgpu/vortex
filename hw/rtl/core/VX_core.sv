@@ -106,46 +106,18 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0][PERF_CTR_BITS-1:0] lsu_coalescer_misses;
 `endif
 
-    // frontend-slice icache buses, tagged with the flush arbiter's select bit (the LSB)
-    VX_mem_bus_if #(
-        .DATA_SIZE (ICACHE_WORD_SIZE),
-        .TAG_WIDTH (ICACHE_SLICE_TAG_WIDTH)
-    ) slice_icache_if[`VX_CFG_FETCH_WIDTH]();
-
-    // icache ports; port 0 also carries the injected flush
+    // frontend-slice icache ports, tagged with the flush arbiter's select bit (the LSB)
     VX_mem_bus_if #(
         .DATA_SIZE (ICACHE_WORD_SIZE),
         .TAG_WIDTH (ICACHE_TAG_WIDTH)
+    ) slice_icache_if[`VX_CFG_FETCH_WIDTH]();
+
+    // the icache's ports; port 0 also carries the injected flush
+    VX_mem_bus_if #(
+        .DATA_SIZE (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_L1_TAG_WIDTH)
     ) fetch_icache_if[ICACHE_NUM_REQS]();
 
-    if (ICACHE_NUM_REQS == `VX_CFG_FETCH_WIDTH) begin : g_icache_slices
-        for (genvar i = 0; i < ICACHE_NUM_REQS; ++i) begin : g_ports
-            assign fetch_icache_if[i].req_valid = slice_icache_if[i].req_valid;
-            assign fetch_icache_if[i].req_data  = slice_icache_if[i].req_data;
-            assign slice_icache_if[i].req_ready = fetch_icache_if[i].req_ready;
-            assign slice_icache_if[i].rsp_valid = fetch_icache_if[i].rsp_valid;
-            assign slice_icache_if[i].rsp_data  = fetch_icache_if[i].rsp_data;
-            assign fetch_icache_if[i].rsp_ready = slice_icache_if[i].rsp_ready;
-        end
-    end else begin : g_icache_arb
-        // The slices' L0 fills share one port, round-robin; the slice's index
-        // goes in the tag above the flush select bit.
-        VX_mem_bus_arb #(
-            .NUM_INPUTS  (`VX_CFG_FETCH_WIDTH),
-            .NUM_OUTPUTS (ICACHE_NUM_REQS),
-            .DATA_SIZE   (ICACHE_WORD_SIZE),
-            .TAG_WIDTH   (ICACHE_SLICE_TAG_WIDTH),
-            .TAG_SEL_IDX (1),
-            .ARBITER     ("R"),
-            .REQ_OUT_BUF (0),
-            .RSP_OUT_BUF (0)
-        ) icache_arb (
-            .clk        (clk),
-            .reset      (reset),
-            .bus_in_if  (slice_icache_if),
-            .bus_out_if (fetch_icache_if)
-        );
-    end
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     localparam TCU_LMEM_BANK_ADDR_W = `VX_CFG_LMEM_LOG_SIZE - `CLOG2(LSU_WORD_SIZE) - `CLOG2(`VX_CFG_LMEM_NUM_BANKS);
@@ -285,14 +257,65 @@ import VX_tcu_pkg::*;
 
     `SCOPE_IO_SWITCH (3);
 
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    // Each frontend slice's L0, in front of the icache port the slices share,
+    // round-robin; the slice's index goes in the tag above the flush select bit.
+    VX_mem_bus_if #(
+        .DATA_SIZE (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_L0_TAG_WIDTH)
+    ) l0_icache_if[`VX_CFG_FETCH_WIDTH]();
+
+    for (genvar f = 0; f < `VX_CFG_FETCH_WIDTH; ++f) begin : g_icache_l0
+        VX_icache_l0 #(
+            .INSTANCE_ID (`SFORMATF(("%s-icache_l0%0d", INSTANCE_ID, f))),
+            .LINES       (ICACHE_L0_LINES),
+            .LINE_SIZE   (ICACHE_LINE_SIZE),
+            .BEATS       (ICACHE_L0_BEATS),
+            .WORD_SIZE   (ICACHE_WORD_SIZE),
+            .TAG_WIDTH   (ICACHE_TAG_WIDTH)
+        ) icache_l0 (
+            .clk         (clk),
+            .reset       (reset),
+            .flush       (dcr_flush_icache_if.req),
+            .core_bus_if (slice_icache_if[f]),
+            .mem_bus_if  (l0_icache_if[f])
+        );
+    end
+
+    VX_mem_bus_arb #(
+        .NUM_INPUTS  (`VX_CFG_FETCH_WIDTH),
+        .NUM_OUTPUTS (ICACHE_NUM_REQS),
+        .DATA_SIZE   (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH   (ICACHE_L0_TAG_WIDTH),
+        .TAG_SEL_IDX (1),
+        .ARBITER     ("R"),
+        .REQ_OUT_BUF (0),
+        .RSP_OUT_BUF (0)
+    ) icache_l0_arb (
+        .clk        (clk),
+        .reset      (reset),
+        .bus_in_if  (l0_icache_if),
+        .bus_out_if (fetch_icache_if)
+    );
+`else
+    for (genvar f = 0; f < `VX_CFG_FETCH_WIDTH; ++f) begin : g_icache_slices
+        assign fetch_icache_if[f].req_valid = slice_icache_if[f].req_valid;
+        assign fetch_icache_if[f].req_data  = slice_icache_if[f].req_data;
+        assign slice_icache_if[f].req_ready = fetch_icache_if[f].req_ready;
+        assign slice_icache_if[f].rsp_valid = fetch_icache_if[f].rsp_valid;
+        assign slice_icache_if[f].rsp_data  = fetch_icache_if[f].rsp_data;
+        assign fetch_icache_if[f].rsp_ready = slice_icache_if[f].rsp_ready;
+    end
+`endif
+
     // Port 0 injects the cache flush into its request stream; the cache flushes
     // every bank. The merged request leaves the core registered. The response
     // goes to the frontend slice as the cache returns it, and the slice drops the
     // flush's own (select bit set), so no logic lies between the cache's response
     // register and the slice. The injector observes the response for its done.
     VX_mem_bus_if #(
-        .DATA_SIZE (ICACHE_WORD_SIZE),
-        .TAG_WIDTH (ICACHE_TAG_WIDTH-1)
+        .DATA_SIZE (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_L1_TAG_WIDTH-1)
     ) flush_core_if();
 
     assign flush_core_if.req_valid       = fetch_icache_if[0].req_valid;
@@ -301,7 +324,7 @@ import VX_tcu_pkg::*;
     assign flush_core_if.req_data.data   = fetch_icache_if[0].req_data.data;
     assign flush_core_if.req_data.byteen = fetch_icache_if[0].req_data.byteen;
     assign flush_core_if.req_data.attr   = fetch_icache_if[0].req_data.attr;
-    assign flush_core_if.req_data.tag    = fetch_icache_if[0].req_data.tag[ICACHE_TAG_WIDTH-1:1];
+    assign flush_core_if.req_data.tag    = fetch_icache_if[0].req_data.tag[ICACHE_L1_TAG_WIDTH-1:1];
     assign fetch_icache_if[0].req_ready  = flush_core_if.req_ready;
     `UNUSED_VAR (fetch_icache_if[0].req_data.tag[0])
 
@@ -312,8 +335,8 @@ import VX_tcu_pkg::*;
     `UNUSED_VAR (flush_core_if.rsp_data)
 
     VX_dcr_flush #(
-        .WORD_SIZE   (ICACHE_WORD_SIZE),
-        .TAG_WIDTH   (ICACHE_TAG_WIDTH-1),
+        .WORD_SIZE   (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH   (ICACHE_L1_TAG_WIDTH-1),
         .REQ_OUT_BUF (3)
     ) icache_dcr_flush (
         .clk          (clk),
@@ -334,7 +357,7 @@ import VX_tcu_pkg::*;
 
         assign fetch_icache_if[i].rsp_valid     = icache_bus_if[i].rsp_valid;
         assign fetch_icache_if[i].rsp_data.data = icache_bus_if[i].rsp_data.data;
-        assign fetch_icache_if[i].rsp_data.tag  = {icache_bus_if[i].rsp_data.tag[ICACHE_TAG_WIDTH-1:1], 1'b0};
+        assign fetch_icache_if[i].rsp_data.tag  = {icache_bus_if[i].rsp_data.tag[ICACHE_L1_TAG_WIDTH-1:1], 1'b0};
         assign icache_bus_if[i].rsp_ready       = fetch_icache_if[i].rsp_ready;
         `UNUSED_VAR (icache_bus_if[i].rsp_data.tag[0])
     end
@@ -606,7 +629,6 @@ import VX_tcu_pkg::*;
             `endif
                 .slice_sched_if       (slice_sched_if[i]),
                 .icache_bus_if        (slice_icache_if[i]),
-                .icache_flush         (dcr_flush_icache_if.req),
                 .committed_wis        (committed_wis),
                 .cycles               (sched_cycles),
                 .instret              (sched_instret),
@@ -770,7 +792,6 @@ import VX_tcu_pkg::*;
             `endif
                 .slice_sched_if    (slice_sched_if[f]),
                 .icache_bus_if     (slice_icache_if[f]),
-                .icache_flush      (dcr_flush_icache_if.req),
                 .decode_if         (fs_decode_if[f]),
                 .branch            (fs_branch[f]),
                 .wctl              (fs_wctl[f]),
@@ -1041,9 +1062,9 @@ import VX_tcu_pkg::*;
     wire [`CLOG2(LSU_NUM_REQS+1)-1:0] perf_dcache_wr_req_per_cycle;
     wire [`CLOG2(LSU_NUM_REQS+1)-1:0] perf_dcache_rsp_per_cycle;
 
-    wire [`CLOG2(ICACHE_NUM_REQS+1)-1:0] perf_icache_req_per_cycle;
-    wire [`CLOG2(ICACHE_NUM_REQS+1)-1:0] perf_icache_rsp_per_cycle;
-    wire [`CLOG2(ICACHE_NUM_REQS+1)+1-1:0] perf_icache_pending_read_cycle;
+    wire [`CLOG2(`VX_CFG_FETCH_WIDTH+1)-1:0] perf_icache_req_per_cycle;
+    wire [`CLOG2(`VX_CFG_FETCH_WIDTH+1)-1:0] perf_icache_rsp_per_cycle;
+    wire [`CLOG2(`VX_CFG_FETCH_WIDTH+1)+1-1:0] perf_icache_pending_read_cycle;
     wire [`CLOG2(LSU_NUM_REQS+1)+1-1:0] perf_dcache_pending_read_cycle;
 
     reg [PERF_CTR_BITS-1:0] perf_icache_pending_reads;
@@ -1053,12 +1074,20 @@ import VX_tcu_pkg::*;
     reg [PERF_CTR_BITS-1:0] perf_loads;
     reg [PERF_CTR_BITS-1:0] perf_stores;
 
-    wire [ICACHE_NUM_REQS-1:0] perf_icache_req_fire;
-    wire [ICACHE_NUM_REQS-1:0] perf_icache_rsp_fire;
-    for (genvar i = 0; i < ICACHE_NUM_REQS; ++i) begin : g_perf_icache
+    wire [`VX_CFG_FETCH_WIDTH-1:0] perf_icache_req_fire;
+    wire [`VX_CFG_FETCH_WIDTH-1:0] perf_icache_rsp_fire;
+`ifdef VX_CFG_ICACHE_L0_ENABLE
+    // fetches, counted at the frontend slices' ports ahead of their L0s
+    for (genvar i = 0; i < `VX_CFG_FETCH_WIDTH; ++i) begin : g_perf_icache
+        assign perf_icache_req_fire[i] = slice_icache_if[i].req_valid && slice_icache_if[i].req_ready;
+        assign perf_icache_rsp_fire[i] = slice_icache_if[i].rsp_valid && slice_icache_if[i].rsp_ready;
+    end
+`else
+    for (genvar i = 0; i < `VX_CFG_FETCH_WIDTH; ++i) begin : g_perf_icache
         assign perf_icache_req_fire[i] = icache_bus_if[i].req_valid && icache_bus_if[i].req_ready;
         assign perf_icache_rsp_fire[i] = icache_bus_if[i].rsp_valid && icache_bus_if[i].rsp_ready;
     end
+`endif
     `POP_COUNT(perf_icache_req_per_cycle, perf_icache_req_fire);
     `POP_COUNT(perf_icache_rsp_per_cycle, perf_icache_rsp_fire);
 

@@ -161,6 +161,14 @@ inline constexpr uint32_t ICACHE_L0_LINES = VX_CFG_ICACHE_L0_LINES;
 inline constexpr uint32_t ICACHE_L0_LINES = 0;
 #endif
 inline constexpr uint32_t ICACHE_NUM_REQS = (ICACHE_L0_LINES != 0) ? 1 : VX_CFG_FETCH_WIDTH;
+// An L0 line is filled in beats of one L1 word each, 8 bytes.
+inline constexpr uint32_t ICACHE_L0_BEATS = VX_CFG_MEM_BLOCK_SIZE / 8;
+// The icache's word: the fetch's, or with the L0 a fill beat.
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+inline constexpr uint32_t ICACHE_L1_WORD_SIZE = VX_CFG_MEM_BLOCK_SIZE / ICACHE_L0_BEATS;
+#else
+inline constexpr uint32_t ICACHE_L1_WORD_SIZE = sizeof(uint32_t);
+#endif
 static_assert(VX_CFG_ISSUE_WIDTH != 0 && (VX_CFG_ISSUE_WIDTH & (VX_CFG_ISSUE_WIDTH - 1)) == 0,
               "ISSUE_WIDTH must be a power of two: the RTL takes a warp's issue slice from the low bits of its id");
 static_assert(VX_CFG_FETCH_WIDTH != 0 && (VX_CFG_FETCH_WIDTH & (VX_CFG_FETCH_WIDTH - 1)) == 0

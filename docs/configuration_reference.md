@@ -84,10 +84,10 @@ Conventions:
 | `VX_CFG_NUM_THREADS` | `4` | Threads per warp; a power of two. |
 | `VX_CFG_NUM_BARRIERS` | `8` | Barrier IDs per CTA in each core's barrier unit; also the number of device-wide global barriers. |
 | `VX_CFG_MAX_BAR_EVENTS` | `32` | Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width. |
-| `VX_CFG_IBUF_SIZE` | `2 if $VX_CFG_ICACHE_L0_ENABLE else 4` | Instruction buffer entries per warp between decode and issue. They cover the fetch round trip of a warp's next instruction: two cover an L0 hit, four the icache's. |
+| `VX_CFG_IBUF_SIZE` | `4` | Instruction buffer entries per warp between decode and issue. |
 | `VX_CFG_DISPATCH_QUEUE_SIZE` | `4` | Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds a credit for this queue. |
 | `VX_CFG_ISSUE_WIDTH` | `pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))` | A power of two: a warp's issue slice is the low bits of its id. |
-| `VX_CFG_FETCH_WIDTH` | `$VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH` | Fetch slices, each scheduling and fetching its own warps on its own icache port: a power of two that divides ISSUE_WIDTH. One per issue slice by default (the largest power of two dividing ISSUE_WIDTH). |
+| `VX_CFG_FETCH_WIDTH` | `$VX_CFG_ISSUE_WIDTH & -$VX_CFG_ISSUE_WIDTH` | Fetch slices, each scheduling and fetching its own warps through its own fetch L0, or its own icache port with the L0 off: a power of two that divides ISSUE_WIDTH. One per issue slice by default (the largest power of two dividing ISSUE_WIDTH). |
 | `VX_CFG_SIMD_WIDTH` | `$VX_CFG_NUM_THREADS` | Lanes of an issue slice's datapath; a warp issues in NUM_THREADS / SIMD_WIDTH SIMD slices. |
 | `VX_CFG_NUM_OPCS` | `1` | Operand collectors per issue slice (ISSUE_WIDTH x NUM_OPCS in the core). The scoreboard issues only when the target unit's dispatch queue has room, so a collector never waits on a busy unit; more collectors only hide register bank conflicts. |
 | `VX_CFG_NUM_GPR_BANKS` | `4` | Register-file banks per operand collector; operands in the same bank are read in different cycles. |
@@ -232,12 +232,11 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_ICACHE_MREQ_SIZE` | `0` | mem-request queue depth override; 0 = bank-derived minimum, raise to add slots |
 | `VX_CFG_ICACHE_CRSQ_SIZE` | `0` | Instruction cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two. |
 | `VX_CFG_ICACHE_MEM_PORTS` | `1` | Instruction cache: memory-side ports in the SimX model; the RTL icache always has one. |
+| `VX_CFG_ICACHE_L0_ENABLE` | `true` | Fetch L0: each fetch slice keeps icache lines, filled in 8-byte beats, and answers a fetch that hits there the cycle after fetch sends it. A warp fetches again only after its instruction is decoded, so with few warps per slice the icache's round trip bounds issue. The slices' L0s share one icache port. |
+| `VX_CFG_ICACHE_L0_LINES` | `32` | Fetch L0 lines per fetch slice, direct-mapped: a power of two, at least 2. |
 | `VX_CFG_ICACHE_NUM_BANKS` | `1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))` | banks behind the fetch-slice request ports; with the fetch L0 the slices share one port, which a bank serves |
-| `VX_CFG_ICACHE_READ_MERGE` | `1` | Merge same-line fetches from the core's slices in the same cycle into one bank access; the response goes to every merged slice, each with its word. |
+| `VX_CFG_ICACHE_READ_MERGE` | `1` | Merge same-line fetches from the core's slices in the same cycle into one bank access; the response goes to every merged slice, each with its word. It acts only with the fetch L0 off and more than one fetch slice: with the L0 the slices share one icache port. |
 | `VX_CFG_ICACHE_LATENCY` | `2 + int($VX_CFG_ICACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))` | Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that, plus one with more than eight banks, whose data-array enables and address spread too far to follow the tag compare in one cycle, so a third stage defers the array (as the D-cache's). |
-| `VX_CFG_ICACHE_L0_ENABLE` | `false` | Fetch L0: each fetch slice keeps icache lines, and a fetch that hits there reaches decode without the icache's round trip. A warp fetches again only after its instruction is decoded, so with few warps per slice that round trip bounds issue. The slices then share one icache bank, and two ibuffer entries per warp suffice. Fixed-length fetch only (no C). |
-| `VX_CFG_ICACHE_L0_LINES` | `32` | Fetch L0 lines per fetch slice, direct-mapped: a power of two, at least 4. |
-| `VX_CFG_ICACHE_L0_FILL_BEATS` | `4` | Fetch L0 line fill beats: a line fills one icache word at a time, so the icache word is the line over the beats. |
 | `VX_CFG_DCACHE_SIZE` | `16384` | Data cache: total capacity in bytes. |
 | `VX_CFG_DCACHE_NUM_WAYS` | `4` | Data cache: set associativity, in ways. |
 | `VX_CFG_DCACHE_WORD_SIZE` | `min($VX_CFG_L1_LINE_SIZE, min($VX_CFG_MEM_BLOCK_SIZE, ($VX_CFG_XLEN / 8) * pow(2, (clog2($VX_CFG_NUM_LSU_LANES) + 1) / 2)))` | Coalescer/bank granule (banks = footprint/word, NUM_BANKS = NUM_REQS). Word is reduced ~sqrt(lanes) below the block so banks scale for MLP while the word/bus stays moderate: NT 1/2/4/8/16/32/64 -> word 4/8/8/16/16/32/32, banks 1/1/2/2/4/4/8. |

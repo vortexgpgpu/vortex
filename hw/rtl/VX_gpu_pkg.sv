@@ -1840,10 +1840,6 @@ package VX_gpu_pkg;
     `ifdef VX_CFG_EXT_C_ENABLE
         logic                   is_rvc;
     `endif
-    `ifdef VX_CFG_ICACHE_L0_ENABLE
-        logic                   run_more; // the L0 delivers the next instruction of the run behind it
-        logic                   run_cont; // this instruction continues an L0 run
-    `endif
     } fetch_t;
 
     typedef struct packed {
@@ -2288,53 +2284,53 @@ package VX_gpu_pkg;
 
     ////////////////////////// Icache Parameters //////////////////////////////
 
+    // The fetch side: VX_fetch's word, in bytes, and its word address
+    localparam ICACHE_WORD_SIZE	    = 4;
+    localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
+
     // Block size in bytes
     localparam ICACHE_LINE_SIZE	    = `VX_CFG_L1_LINE_SIZE;
 
-    // Lines in each fetch slice's L0, and the beats it fills a line in, one
-    // icache word each
+    // Lines in each fetch slice's L0
 `ifdef VX_CFG_ICACHE_L0_ENABLE
     localparam ICACHE_L0_LINES      = `VX_CFG_ICACHE_L0_LINES;
-    localparam ICACHE_L0_BEATS      = `VX_CFG_ICACHE_L0_FILL_BEATS;
 `else
     localparam ICACHE_L0_LINES      = 0;
-    localparam ICACHE_L0_BEATS      = 1;
 `endif
 
-    // Word size in bytes
-    localparam ICACHE_WORD_SIZE     = (ICACHE_L0_LINES != 0) ? (ICACHE_LINE_SIZE / ICACHE_L0_BEATS) : 4;
-    localparam ICACHE_ADDR_WIDTH    = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
-
     // Request ports per core: one per frontend slice, each fetching its own
-    // warps; with the L0, one that the slices share for its fills
+    // warps; with the L0, one that the slices' L0s share
     localparam ICACHE_NUM_REQS  = (ICACHE_L0_LINES != 0) ? 1 : `VX_CFG_FETCH_WIDTH;
     localparam ICACHE_NUM_BANKS = `VX_CFG_ICACHE_NUM_BANKS;
 
     // Core request tag Id bits: the warp id local to the requesting frontend slice
     localparam ICACHE_TAG_ID_BITS	= FETCH_WFS_W;
 
-    // An L0 fill beat that no fetch waits for is marked in its request tag,
-    // with the set and the beat it fills.
-    localparam ICACHE_FETCH_PF_BITS = (ICACHE_L0_LINES != 0) ? (1 + `CLOG2(ICACHE_L0_LINES) + `CLOG2(ICACHE_L0_BEATS)) : 0;
+    // Core request tag bits as VX_fetch writes them (UUID + warp id).
+    localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_TAG_ID_BITS);
 
-    // Core request tag bits as VX_fetch writes them (UUID + [L0 prefetch] + warp id).
-    localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_FETCH_PF_BITS + ICACHE_TAG_ID_BITS);
+    // A frontend slice's request tag: VX_fetch's, and below it the select bit
+    // of the core's flush arbiter.
+    localparam ICACHE_TAG_WIDTH = (ICACHE_FETCH_TAG_WIDTH + 1);
 
-    // A slice's tag with the flush arbiter's select bit; the arbiter that shares
-    // the icache port among the slices adds their index above it.
-    localparam ICACHE_SLICE_TAG_WIDTH = (ICACHE_FETCH_TAG_WIDTH + 1);
-    localparam ICACHE_ARB_SEL_BITS    = (ICACHE_NUM_REQS < `VX_CFG_FETCH_WIDTH) ? `CLOG2(`VX_CFG_FETCH_WIDTH) : 0;
+    // An L0 line is filled in beats of one L1 word each, 8 bytes: the L1's
+    // response path stays two instructions wide, and the L0's data RAM a row
+    // of two per beat.
+    localparam ICACHE_L0_BEATS      = ICACHE_LINE_SIZE / 8;
 
-    // Core request tag bits on mmu_icache_if (post-flush, pre-MMU). When
-    // VM_ENABLE is on, the iMMU widens this by ICACHE_TLB_SOURCE_BITS for
-    // its internal bypass/TLB/PTW arbiter; the externally-visible
-    // icache_bus_if (ICACHE_TAG_WIDTH below) carries that wider tag.
-    // The +1 is the VX_dcr_flush arb-sel bit injected on the icache side.
-    localparam ICACHE_TAG_WIDTH_BASE = (ICACHE_SLICE_TAG_WIDTH + ICACHE_ARB_SEL_BITS);
-    // The iMMU forwards the translated tag unchanged: ITLB misses are walked
-    // by the shared per-core walker, whose PTE fetches ride the dcache port,
-    // so the icache stream carries no extra MMU arbitration bit.
-    localparam ICACHE_TAG_WIDTH       = ICACHE_TAG_WIDTH_BASE;
+    // The L1 side, where it differs from the fetch side: with the L0, the L1
+    // word is a fill beat, and the tag carries the L0's set, the fetch's word
+    // in the line and whether the beat answers the fetch, then the index of the
+    // slice whose L0 shares the port. The iMMU forwards the translated tag
+    // unchanged: ITLB misses are walked by the shared per-core walker, whose
+    // PTE fetches ride the dcache port, so the icache stream carries no MMU
+    // arbitration bit.
+    localparam ICACHE_L1_WORD_SIZE  = (ICACHE_L0_LINES != 0) ? (ICACHE_LINE_SIZE / ICACHE_L0_BEATS) : ICACHE_WORD_SIZE;
+    localparam ICACHE_L1_ADDR_WIDTH = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_L1_WORD_SIZE));
+    localparam ICACHE_L0_TAG_WIDTH  = (ICACHE_L0_LINES != 0) ? (ICACHE_TAG_WIDTH + `CLOG2(ICACHE_L0_LINES)
+                                                                + `CLOG2(ICACHE_LINE_SIZE / ICACHE_WORD_SIZE) + 1) : ICACHE_TAG_WIDTH;
+    localparam ICACHE_ARB_SEL_BITS  = (ICACHE_NUM_REQS < `VX_CFG_FETCH_WIDTH) ? `CLOG2(`VX_CFG_FETCH_WIDTH) : 0;
+    localparam ICACHE_L1_TAG_WIDTH  = (ICACHE_L0_TAG_WIDTH + ICACHE_ARB_SEL_BITS);
 
     // Memory request data bits
     localparam ICACHE_MEM_DATA_WIDTH = (ICACHE_LINE_SIZE * 8);
@@ -2343,7 +2339,7 @@ package VX_gpu_pkg;
 `ifdef VX_CFG_ICACHE_ENABLE
     localparam ICACHE_MEM_TAG_WIDTH = cache_cluster_mem_tag_width(`VX_CFG_ICACHE_MSHR_SIZE, ICACHE_NUM_BANKS, 1, `VX_CFG_NUM_ICACHES, UUID_WIDTH);
 `else
-    localparam ICACHE_MEM_TAG_WIDTH = cache_cluster_bypass_mem_tag_width(ICACHE_NUM_REQS, 1, ICACHE_LINE_SIZE, ICACHE_WORD_SIZE, ICACHE_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_ICACHES);
+    localparam ICACHE_MEM_TAG_WIDTH = cache_cluster_bypass_mem_tag_width(ICACHE_NUM_REQS, 1, ICACHE_LINE_SIZE, ICACHE_L1_WORD_SIZE, ICACHE_L1_TAG_WIDTH, `VX_CFG_SOCKET_SIZE, `VX_CFG_NUM_ICACHES);
 `endif
 
     ////////////////////////// Dcache Parameters //////////////////////////////
