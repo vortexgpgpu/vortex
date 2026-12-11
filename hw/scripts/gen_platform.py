@@ -87,7 +87,7 @@ class Card:
     kernel_mhz: int
     axil_block_bytes: int
     interleave: bool = True
-    display: bool = False
+    video_output: bool = False
     board: str = ""
     board_connections: str = ""
     firesim: dict = field(default_factory=dict)
@@ -138,7 +138,7 @@ def load_card(path: str) -> Card:
         kernel_mhz=int(clock.get("kernel_mhz", 300)),
         axil_block_bytes=int(control.get("axil_block_bytes", 0)),
         interleave=bool(mem.get("interleave", True)),
-        display=bool(t.get("display", {}).get("enable", False)),
+        video_output=bool(t.get("display", {}).get("output", False)),
         board=card.get("board", ""),
         board_connections=card.get("board_connections", ""),
         firesim=dict(t.get("firesim", {})),
@@ -220,8 +220,10 @@ def emit_mk(c: Card) -> str:
         lines.append(f"{ov}CONFIGS += -DPLATFORM_MEMORY_OFFSET={verilog_offset(c.base)}")
     if not c.interleave:
         lines.append(f"{ov}CONFIGS += -DVX_CFG_PLATFORM_MEMORY_INTERLEAVE=0")
-    if c.display:
-        lines.append(f"{ov}CONFIGS += -DVX_CFG_DISPLAY_ENABLE")
+    # Whether an image has the display engine is its configuration's choice
+    # (VX_CFG_DISPLAY_ENABLE); the card says only whether it has a video
+    # output for the engine to drive.
+    lines.append(f"PLATFORM_VIDEO_OUTPUT := {int(c.video_output)}")
 
     if c.flow == "kria":
         lines.append(f"DEVICE ?= {c.part}")

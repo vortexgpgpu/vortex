@@ -44,7 +44,7 @@ $(error TARGET must be hw (got '$(TARGET)'); simulate the Kria AFU with sim/kria
 endif
 
 # Card facts, ahead of the shared configuration so that it resolves the
-# card's CONFIGS (display, memory geometry) with everything else.
+# card's CONFIGS (memory geometry) with everything else.
 PLATFORM_GEN_ARGS := --flow=kria --card=$(PLATFORM)
 include $(VORTEX_HOME)/hw/syn/xilinx/platform.mk
 
@@ -75,10 +75,24 @@ ifeq ($(filter 1 2,$(AFU_MEM_PORTS)),)
 $(error the Kria platform binds 1 or 2 device-memory masters to HP0/HP1, not AFU_MEM_PORTS=$(AFU_MEM_PORTS))
 endif
 
+# The display engine is in the image when the configuration enables it
+# (VX_CFG_DISPLAY_ENABLE, off by default in VX_config.toml), and only on a
+# card with a video output; without it the AFU is compute-only.
+AFU_DISPLAY := $(if $(filter -DVX_CFG_DISPLAY_ENABLED=1,$(XCONFIGS)),1,0)
+ifeq ($(AFU_DISPLAY)$(PLATFORM_VIDEO_OUTPUT),10)
+$(error VX_CFG_DISPLAY_ENABLE: the $(PLATFORM_CARD) card has no video output)
+endif
+
 # The Vortex AFU in the platform's block design (kria_platform.tcl): host
-# memory on the coherent HPC0, scanout on HP2, device memory on HP0/HP1; the
-# CP's and the display's interrupts; the DisplayPort live video.
-AFU_MASTERS := m_axi_host:HPC0 m_axi_disp:HP2 m_axi_mem_0:HP0 $(if $(filter 2,$(AFU_MEM_PORTS)),m_axi_mem_1:HP1)
+# memory on the coherent HPC0, device memory on HP0/HP1, the CP's interrupt;
+# with the display, scanout on HP2, its interrupt and the DisplayPort live
+# video.
+AFU_MASTERS := m_axi_host:HPC0 $(if $(filter 1,$(AFU_DISPLAY)),m_axi_disp:HP2) m_axi_mem_0:HP0 $(if $(filter 2,$(AFU_MEM_PORTS)),m_axi_mem_1:HP1)
+AFU_IRQS := interrupt $(if $(filter 1,$(AFU_DISPLAY)),disp_interrupt)
+# package_app.sh takes them comma-separated
+empty :=
+space := $(empty) $(empty)
+comma := ,
 
 # Flow settings for a design near the part's capacity (kria_platform.tcl):
 # SYNTH_ARGS (synth_design), OPT_ARGS (opt_design), PLACE_DIRECTIVE.
@@ -88,7 +102,7 @@ KRIA_FLOW_ENV = $(if $(SYNTH_ARGS),SYNTH_ARGS="$(SYNTH_ARGS)") $(if $(OPT_ARGS),
 KRIA_ENV := TOOL_DIR=$(SCRIPT_DIR) KRIA_PART=$(PLATFORM_PART) KRIA_BOARD=$(PLATFORM_BOARD) \
 	KRIA_BOARD_CONNECTIONS="$(PLATFORM_BOARD_CONNECTIONS)" KERNEL_FREQ=$(KERNEL_FREQ) \
 	AFU_MODULE=vortex_afu AFU_CTRL=s_axi_ctrl AFU_MASTERS="$(AFU_MASTERS)" \
-	AFU_IRQS="interrupt disp_interrupt" AFU_VIDEO=1 APP_NAME=vortex_afu JOBS=$(JOBS) \
+	AFU_IRQS="$(strip $(AFU_IRQS))" AFU_VIDEO=$(AFU_DISPLAY) APP_NAME=vortex_afu JOBS=$(JOBS) \
 	$(if $(IMPL_STRATEGY),IMPL_STRATEGY=$(IMPL_STRATEGY)) \
 	$(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) \
 	$(KRIA_FLOW_ENV)
@@ -146,7 +160,9 @@ package: $(BIN_DIR)/.packaged
 $(BIN_DIR)/.packaged: $(XSA) $(AFU_DTSI)
 	mkdir -p $(BIN_DIR)
 	$(SRC_DIR)/package_app.sh --xsa $(XSA) --app vortex_afu --out $(BIN_DIR) \
-		--afu-dtsi $(AFU_DTSI) --shell-type $(SHELL_TYPE) --work $(BUILD_DIR)/package
+		--afu-dtsi $(AFU_DTSI) --afu-irqs "$(subst $(space),$(comma),$(strip $(AFU_IRQS)))" \
+		$(if $(filter 1,$(AFU_DISPLAY)),--define VORTEX_KRIA_DISPLAY) \
+		--shell-type $(SHELL_TYPE) --work $(BUILD_DIR)/package
 	cp $(XSA) $(BUILD_DIR)/vortex_afu.bit $(BIN_DIR)
 	cp $(BUILD_DIR)/reports/*.rpt $(BUILD_DIR)/reports/address_map.txt $(BIN_DIR)
 	touch $@

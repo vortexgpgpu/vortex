@@ -112,6 +112,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **The Kria display engine is optional (`VX_CFG_DISPLAY_ENABLE`, off by default).** A Kria image without it is compute-only:
+  no scanout port, video link or display interrupt, and an overlay that leaves the DisplayPort alone. The `kv260` card now
+  declares a video output (`[display] output`) instead of forcing the engine on; graphics images add `-DVX_CFG_DISPLAY_ENABLE`.
+  *Why:* the engine and its interconnect cost 2,766 LUTs and 7.5 block RAMs of a compute image (`tx8`, routed).
+  See [fpga_setup.md](docs/fpga_setup.md), "Synthesis for AMD Kria".
 - **`perf_gate` fingerprints the configuration in effect.** A feature added off, its knobs, a comment or a flag order no longer
   stale all 53 baselines; a changed fingerprint fails only if instructions or cycles move. See
   [continuous_integration.md](docs/designs/continuous_integration.md) §3.4.

@@ -23,4 +23,7 @@ interleave = false
 kernel_mhz = 200
 
 [display]
-enable = true
+# A video output the display engine can drive: the PS DisplayPort controller's
+# live input. An image has the engine only when its configuration enables it
+# (VX_CFG_DISPLAY_ENABLE, off by default).
+output = true

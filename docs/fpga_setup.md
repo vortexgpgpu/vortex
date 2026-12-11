@@ -182,10 +182,15 @@ block design:
 |---|---|---|
 | `s_axi_ctrl` | `M_AXI_HPM0_FPD` | AFU and CP registers at `0xA000_0000` (64 KB) |
 | `m_axi_mem_0`, `m_axi_mem_1` | `S_AXI_HP0_FPD`, `S_AXI_HP1_FPD` | device memory, translated by the PS SMMU |
-| `m_axi_disp` | `S_AXI_HP2_FPD` | display scanout (its AFI QoS is raised by the driver, see `hw/syn/xilinx/kria/README.md`) |
+| `m_axi_disp` | `S_AXI_HP2_FPD` | display scanout (its AFI QoS is raised by the driver, see `hw/syn/xilinx/kria/README.md`); with the display engine only |
 | `m_axi_host` | `S_AXI_HPC0_FPD` | host memory (CP ring, DMA), non-cacheable (see `sw/driver/kria/README.md`) |
-| `vid_*` | `dp_live_video_in_*` | video to the DisplayPort controller's live input |
-| `interrupt`, `disp_interrupt` | `pl_ps_irq0[0]`, `pl_ps_irq0[1]` | CP (GIC SPI 89, held pulse), display (SPI 90, level) |
+| `vid_*` | `dp_live_video_in_*` | video to the DisplayPort controller's live input; with the display engine only |
+| `interrupt`, `disp_interrupt` | `pl_ps_irq0[0]`, `pl_ps_irq0[1]` | CP (GIC SPI 89, held pulse), display (SPI 90, level; with the display engine only) |
+
+The display engine is in the image when `CONFIGS` has `-DVX_CFG_DISPLAY_ENABLE`
+(off by default, `VX_config.toml`); the `kv260` card has the video output it
+drives. Without it the image is compute-only: no scanout port, video link or
+display interrupt, and an overlay that leaves the DisplayPort alone.
 
 The kernel clock is an MMCM output at `KERNEL_FREQ` (the card's default,
 200 MHz, from `hw/syn/xilinx/platforms/kv260.toml`); the pixel clock is the
@@ -205,8 +210,7 @@ make PLATFORM=kv260 TARGET=hw PREFIX=tcu CONFIGS="-DVX_CFG_EXT_TCU_ENABLE" > bui
 It uses the same variables as the XRT and AVED flows (`PLATFORM`, `TARGET`,
 `PREFIX`, `CONFIGS`, `KERNEL_FREQ`, `JOBS`/`MAX_JOBS`, `PERF`, `DEBUG`,
 `SCOPE`, `IMPL_STRATEGY`, `IMPL_MAX_THREADS`); the card adds its own CONFIGS
-(two memory banks, 32-bit device addresses, no interleave, the display
-engine). The build stops with an error when the routed design misses timing
+(two memory banks, 32-bit device addresses, no interleave). The build stops with an error when the routed design misses timing
 in either clock domain or when the MMCM cannot produce `KERNEL_FREQ`.
 `make validate` builds and validates the block design only.
 

@@ -25,9 +25,13 @@ uses it unchanged. `kria_platform.tcl` takes, from the environment:
 |---|---|---|
 | `AFU_MODULE` | `vortex_afu` | the module reference |
 | `AFU_CTRL` | `s_axi_ctrl` | the AXI4-Lite control slave, at `0xA000_0000` (64 KB) |
-| `AFU_MASTERS` | `m_axi_host:HPC0 m_axi_disp:HP2 m_axi_mem_0:HP0 [m_axi_mem_1:HP1]` | each master and its PS port (`HPC0`, `HPC1`, `HP0`..`HP3`), one master a port |
-| `AFU_IRQS` | `interrupt disp_interrupt` | the interrupt outputs in `pl_ps_irq0` order; may be empty |
-| `AFU_VIDEO` | `1` | the pixel clock and the DisplayPort live input |
+| `AFU_MASTERS` | `m_axi_host:HPC0 [m_axi_disp:HP2] m_axi_mem_0:HP0 [m_axi_mem_1:HP1]` | each master and its PS port (`HPC0`, `HPC1`, `HP0`..`HP3`), one master a port |
+| `AFU_IRQS` | `interrupt [disp_interrupt]` | the interrupt outputs in `pl_ps_irq0` order; may be empty |
+| `AFU_VIDEO` | `1` with the display engine, else `0` | the pixel clock and the DisplayPort live input |
+
+The bracketed parts are the display engine's, present when the configuration
+enables it (`VX_CFG_DISPLAY_ENABLE`); `package_app.sh` then also passes
+`--define VORTEX_KRIA_DISPLAY` to the overlay fragment.
 | `APP_NAME` | `vortex_afu` | the outputs' name |
 
 The display port's QoS, the pixel clock and its constraints come only with

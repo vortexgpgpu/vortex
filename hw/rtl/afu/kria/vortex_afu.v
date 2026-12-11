@@ -31,8 +31,10 @@
 
 // Kria (Zynq UltraScale+ SoC) AFU top. Every master is a PS slave port:
 // m_axi_mem_<i> and m_axi_disp to HP ports, m_axi_host to the coherent HPC
-// port, s_axi_ctrl from HPM0. The video output feeds the PS DisplayPort
-// controller's live input on its pixel clock, vid_clk.
+// port, s_axi_ctrl from HPM0. With VX_CFG_DISPLAY_ENABLE, the display engine's
+// scanout master m_axi_disp and its video output, which feeds the PS
+// DisplayPort controller's live input on its pixel clock vid_clk; without it,
+// a compute-only AFU with neither.
 module vortex_afu #(
     // 16 bits: the AFU routes s_axi_ctrl by address bit 12 (legacy block
     // vs. Command Processor AXI-Lite window) — must match VX_afu_wrap.
@@ -54,9 +56,11 @@ module vortex_afu #(
     `GEN_AXI_HOST,
     `KRIA_AXI_ATTR(m_axi_host),
 
+`ifdef VX_CFG_DISPLAY_ENABLE
     // Display engine scanout master
     `GEN_AXI_DISP,
     `KRIA_AXI_ATTR(m_axi_disp),
+`endif
 
     // AXI4-Lite slave interface
     input  wire                                 s_axi_ctrl_awvalid,
@@ -81,6 +85,7 @@ module vortex_afu #(
     input  wire                                 s_axi_ctrl_bready,
     output wire [1:0]                           s_axi_ctrl_bresp,
 
+`ifdef VX_CFG_DISPLAY_ENABLE
     // Video to the DisplayPort live input: three 12-bit components, R in the
     // top bits, each carrying its 8-bit value in its upper bits.
     input  wire                                 vid_clk,
@@ -90,29 +95,37 @@ module vortex_afu #(
     output wire                                 vid_vsync,
     output wire                                 vid_de,
 
-    // CP completions (a held pulse) and the display's pending vblank (a level)
-    output wire                                 interrupt,
-    output wire                                 disp_interrupt
+    // The display's pending vblank (a level)
+    output wire                                 disp_interrupt,
+`endif
+
+    // CP completions (a held pulse)
+    output wire                                 interrupt
 );
-    `STATIC_ASSERT(`VX_CFG_DISPLAY_ENABLED != 0, ("the Kria AFU needs VX_CFG_DISPLAY_ENABLE"))
 
     // Each reset is registered once in its own domain, asserted from
     // configuration until the first edge.
     reg reset_r;
-    reg vid_reset_r;
 
     initial begin
-        reset_r     = 1'b1;
-        vid_reset_r = 1'b1;
+        reset_r = 1'b1;
     end
 
     always @(posedge ap_clk) begin
         reset_r <= ~ap_rst_n;
     end
 
+`ifdef VX_CFG_DISPLAY_ENABLE
+    reg vid_reset_r;
+
+    initial begin
+        vid_reset_r = 1'b1;
+    end
+
     always @(posedge vid_clk) begin
         vid_reset_r <= ~vid_rst_n;
     end
+`endif
 
     // Device memory and scanout are normal non-cacheable memory, on ports the
     // CPU caches do not snoop. Host memory (the CP ring, completion and DMA
@@ -128,12 +141,14 @@ module vortex_afu #(
     assign m_axi_host_arcache = AXCACHE_COHERENT;
     assign m_axi_host_awprot  = AXPROT_NONSECURE;
     assign m_axi_host_arprot  = AXPROT_NONSECURE;
+`ifdef VX_CFG_DISPLAY_ENABLE
     assign m_axi_disp_awcache = AXCACHE_DEVICE;
     assign m_axi_disp_arcache = AXCACHE_DEVICE;
     assign m_axi_disp_awprot  = AXPROT_NONSECURE;
     assign m_axi_disp_arprot  = AXPROT_NONSECURE;
 
     wire [23:0] vid_rgb;
+`endif
     wire        afu_interrupt;
 
     `AXI_MEM_BUSES (C_M_AXI_MEM_NUM_BANKS)
@@ -151,7 +166,9 @@ module vortex_afu #(
         .reset              (reset_r),
         `AXI_MEM_BUS_ARGS,
         `AXI_HOST_ARGS,
+    `ifdef VX_CFG_DISPLAY_ENABLE
         `AXI_DISP_ARGS,
+    `endif
         .s_axi_ctrl_awvalid (s_axi_ctrl_awvalid),
         .s_axi_ctrl_awready (s_axi_ctrl_awready),
         .s_axi_ctrl_awaddr  (s_axi_ctrl_awaddr),
@@ -174,6 +191,7 @@ module vortex_afu #(
         .s_axi_ctrl_bready  (s_axi_ctrl_bready),
         .s_axi_ctrl_bresp   (s_axi_ctrl_bresp),
 
+    `ifdef VX_CFG_DISPLAY_ENABLE
         .vid_clk            (vid_clk),
         .vid_reset          (vid_reset_r),
         .vid_rgb            (vid_rgb),
@@ -181,6 +199,7 @@ module vortex_afu #(
         .vid_hsync          (vid_hsync),
         .vid_vsync          (vid_vsync),
         .disp_interrupt     (disp_interrupt),
+    `endif
 
         .interrupt          (afu_interrupt)
     );
@@ -206,6 +225,8 @@ module vortex_afu #(
 
     assign interrupt = (irq_hold_r != IRQ_HOLD_IDLE);
 
+`ifdef VX_CFG_DISPLAY_ENABLE
     assign vid_pixel = {vid_rgb[23:16], 4'b0, vid_rgb[15:8], 4'b0, vid_rgb[7:0], 4'b0};
+`endif
 
 endmodule

@@ -37,6 +37,7 @@ module vortex_afu_shim #(
 
     `GEN_AXI_HOST,
 
+`ifdef VX_CFG_DISPLAY_ENABLE
     `GEN_AXI_DISP,
 
     // Video output
@@ -46,6 +47,7 @@ module vortex_afu_shim #(
     output wire                                 vid_hsync,
     output wire                                 vid_vsync,
     output wire                                 vid_de,
+`endif
 
     input  wire                                 s_axi_ctrl_awvalid,
     output wire                                 s_axi_ctrl_awready,
@@ -64,10 +66,12 @@ module vortex_afu_shim #(
     output wire                                 s_axi_ctrl_bvalid,
     input  wire                                 s_axi_ctrl_bready,
     output wire [1:0]                           s_axi_ctrl_bresp,
+`ifdef VX_CFG_DISPLAY_ENABLE
+    output wire                                 disp_interrupt,
+`endif
     // Named apart from the top's `interrupt`, a C++ word the model would see
     // renamed.
-    output wire                                 cp_interrupt,
-    output wire                                 disp_interrupt
+    output wire                                 cp_interrupt
 );
     vortex_afu #(
         .C_S_AXI_CTRL_ADDR_WIDTH (C_S_AXI_CTRL_ADDR_WIDTH),
@@ -84,10 +88,11 @@ module vortex_afu_shim #(
 
         `AXI_HOST_ARGS,
 
-        `AXI_DISP_ARGS,
-
         `MP_REPEAT (`AFU_MEM_PORTS, KRIASIM_MEM_ATTR_UNUSED, MP_COMMA),
         `KRIASIM_ATTR_UNUSED(m_axi_host),
+
+    `ifdef VX_CFG_DISPLAY_ENABLE
+        `AXI_DISP_ARGS,
         `KRIASIM_ATTR_UNUSED(m_axi_disp),
 
         .vid_clk   (vid_clk),
@@ -96,6 +101,8 @@ module vortex_afu_shim #(
         .vid_hsync (vid_hsync),
         .vid_vsync (vid_vsync),
         .vid_de    (vid_de),
+        .disp_interrupt (disp_interrupt),
+    `endif
 
         .s_axi_ctrl_awvalid (s_axi_ctrl_awvalid),
         .s_axi_ctrl_awready (s_axi_ctrl_awready),
@@ -115,8 +122,7 @@ module vortex_afu_shim #(
         .s_axi_ctrl_bready  (s_axi_ctrl_bready),
         .s_axi_ctrl_bresp   (s_axi_ctrl_bresp),
 
-        .interrupt      (cp_interrupt),
-        .disp_interrupt (disp_interrupt)
+        .interrupt      (cp_interrupt)
     );
 
 endmodule

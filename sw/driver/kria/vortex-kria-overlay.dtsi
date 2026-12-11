@@ -4,6 +4,11 @@
 // flow generates (included in its overlay body, beside the fpga region
 // fragment that loads the bitstream). Bound by sw/driver/kria (vortex-kria.ko).
 //
+// The flow runs it through the C preprocessor: VORTEX_KRIA_DISPLAY, defined
+// for an image with the display engine (VX_CFG_DISPLAY_ENABLE), adds the
+// display's interrupt, scanout port, QoS and DisplayPort link. Without it the
+// AFU is compute-only and the overlay leaves the DisplayPort alone.
+//
 // Requirements on the boot device tree, which an overlay cannot meet
 // (README.md, "Boot device tree"):
 //   &smmu { status = "okay"; #iommu-cells = <2>; };
@@ -35,16 +40,25 @@
 		// per retired command (held 32 cycles, nearby ones coalesced),
 		// rising edge. SPI 90: the display's vblank, a level, high.
 		interrupt-parent = <&gic>;
+#ifdef VORTEX_KRIA_DISPLAY
 		interrupts = <0 89 1>, <0 90 4>;
+#else
+		interrupts = <0 89 1>;
+#endif
 		// No dma-coherent: no AFU port snoops the CPU caches (HPC0 would
 		// only with CCI settings the Kria boot firmware does not make), so
 		// the driver keeps every page clean and maps host memory
 		// non-cacheable.
 		iommus = <&smmu 0x0200 0x3f>,
 			 <&smmu 0x0e80 0x3f>,
+#ifdef VORTEX_KRIA_DISPLAY
 			 <&smmu 0x12c0 0x3f>,
 			 <&smmu 0x1300 0x3f>;
+#else
+			 <&smmu 0x12c0 0x3f>;
+#endif
 
+#ifdef VORTEX_KRIA_DISPLAY
 		// Static QoS of the PS ports, <AFIFM base, read QoS, write QoS>:
 		// scanout (S_AXI_HP2_FPD, AFIFM4) reads at the highest priority so
 		// the display does not underflow behind the GPU's traffic. The boot
@@ -60,6 +74,7 @@
 				remote-endpoint = <&dpsub_live_in>;
 			};
 		};
+#endif
 	};
 };
 
@@ -70,9 +85,11 @@
 // applied: the pipeline follows the AFU's endpoint to find the DisplayPort
 // subsystem, and the DisplayPort encoder follows this one back to find its
 // CRTC.
+#ifdef VORTEX_KRIA_DISPLAY
 &dpsub_live_in {
 	remote-endpoint = <&vortex_crtc_out>;
 };
+#endif
 
 // The boot device tree's side (README.md, "Boot device tree"). The
 // DisplayPort subsystem takes its video from the PL live input and lets an

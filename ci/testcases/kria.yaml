@@ -1,6 +1,7 @@
 # Kria KV260 platform model (kriasim): the Kria AFU top in Verilator, with
-# every AXI master on one shared memory, the display master and video output,
-# and the kv260 card's platform CONFIGS. The runtime backs device ranges
+# every AXI master on one shared memory and the kv260 card's platform CONFIGS.
+# The compute cases build it without the display engine, as a compute image
+# is; the display cases enable it (the display master and video output). The runtime backs device ranges
 # through the IOMMU map/unmap HAL on this platform, so these cases also cover
 # that path. The display case checks the engine's frame CRCs against the host
 # reference, and every frame the model's video sink saw on the pins.
@@ -34,11 +35,13 @@ tests:
 # write-1-to-clear).
 - id: display_mmio
   via: script
+  configs: -DVX_CFG_DISPLAY_ENABLE
   run: "make -C sim/kriasim test"
 # Every frame on the video pins must be the border or a presented buffer, in
 # present order within each mode (ci/kria_display_check.py).
 - id: display
   via: script
+  configs: -DVX_CFG_DISPLAY_ENABLE
   run: "python3 ci/kria_display_check.py"
 - id: printf
   via: blackbox
@@ -79,12 +82,12 @@ tests:
   - kria
   dir: tests/graphics/gfx_draw3d
   target: run-kria
-  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  configs: -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   vars: {NO_TEX: 1, OPTS: "-w 128 -h 128 -t box.cgltrace -d -n 3"}
 - id: gfx_draw3d-display-tex
   via: blackbox
   drivers:
   - kria
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_SFU_LANES=1
+  configs: -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_SFU_LANES=1
   args: -w 128 -h 128 -t box.cgltrace -d -n 3

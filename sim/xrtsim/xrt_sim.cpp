@@ -85,6 +85,8 @@
 //     reaches process memory above the device address space.
 //   AFU_DISPLAY: the AFU has a display engine: a read/write master
 //     m_axi_disp_* and a video output clocked by vid_clk.
+//   AFU_CP_INTERRUPT: the top brings the CP's interrupt out as cp_interrupt,
+//     interrupt line 0 (the display's is line 1).
 #if defined(AFU_DISPLAY) && !defined(AFU_UNIFIED_MEMORY)
 #error "AFU_DISPLAY needs AFU_UNIFIED_MEMORY: the display scans out the memory the device ports write"
 #endif
@@ -501,19 +503,20 @@ public:
 
   int interrupt_level(uint32_t line, uint32_t* level) {
     HostLock guard(*this);
-  #ifdef AFU_DISPLAY
+  #ifdef AFU_CP_INTERRUPT
     if (line == 0) {
       *level = device_->cp_interrupt;
       return 0;
     }
+  #endif
+  #ifdef AFU_DISPLAY
     if (line == 1) {
       *level = device_->disp_interrupt;
       return 0;
     }
-  #else
+  #endif
     (void)line;
     (void)level;
-  #endif
     return -1;
   }
 

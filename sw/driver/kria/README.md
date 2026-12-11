@@ -27,7 +27,9 @@ the SMMU instead of writing memory that was handed back.
 
 When the AFU node links to the DisplayPort subsystem, the same module also
 creates the DRM device of the DisplayPort output, with the AFU as its CRTC
-(`vortex_kria_kms.c`, see "DisplayPort output").
+(`vortex_kria_kms.c`, see "DisplayPort output"). An image built without the
+display engine gets an overlay without that link (the fragment's
+`VORTEX_KRIA_DISPLAY` parts), and the module runs compute only.
 
 **Status: compute path run on a KV260; DisplayPort output untested.** On
 6.8.0-1015-xilinx (both modules built on the board), with the SMMU enabled by

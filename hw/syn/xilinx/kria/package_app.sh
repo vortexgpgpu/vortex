@@ -24,12 +24,16 @@
 # usage: package_app.sh --xsa <xsa> --app <name> --out <dir> --afu-dtsi <dtsi>
 #                       [--shell-type XRT_FLAT|PL_FLAT] [--work <dir>]
 #                       [--afu-module <module>] [--afu-irqs <irq,...>]
+#                       [--define <NAME>]...
 # --afu-module/--afu-irqs: the AFU's module and interrupt outputs, if not the
 # Vortex AFU's (vortex_afu; interrupt,disp_interrupt). An empty --afu-irqs: none.
+# --define: a macro for the C preprocessor, which the AFU fragment goes through
+# first (e.g. VORTEX_KRIA_DISPLAY for the Vortex AFU with its display engine).
 
 set -eo pipefail
 
 SHELL_TYPE=XRT_FLAT
+DEFINES=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --xsa)        XSA=$2; shift 2 ;;
@@ -40,6 +44,7 @@ while [ $# -gt 0 ]; do
         --work)       WORK=$2; shift 2 ;;
         --afu-module) AFU_MODULE=$2; shift 2 ;;
         --afu-irqs)   AFU_IRQS=$2; AFU_IRQS_SET=1; shift 2 ;;
+        --define)     DEFINES+=("-D$2"); shift 2 ;;
         *) echo "package_app.sh: unknown argument '$1'" >&2; exit 1 ;;
     esac
 done
@@ -49,7 +54,7 @@ OUT=$(realpath -m "$OUT")
 WORK=$(realpath -m "${WORK:-$OUT/../package}")
 SCRIPT_DIR=$(dirname "$(realpath "$0")")
 
-for tool in bootgen sdtgen lopper dtc; do
+for tool in bootgen sdtgen lopper dtc cpp; do
     command -v $tool > /dev/null || { echo "package_app.sh: $tool not found (source the Vivado settings)" >&2; exit 1; }
 done
 LOPS=$(dirname "$(realpath "$(command -v vivado)")")/unwrapped/lnx64.o/lopper/depends/lopper/lops
@@ -73,8 +78,13 @@ lopper -f --enhanced -O lop -i "$LOPS/lop-a53-imux.dts" sdt/system-top.dts linux
     xlnx_overlay_dt cortexa53-zynqmp full > lopper.log 2>&1
 [ -f lop/pl.dtsi ] || { echo "package_app.sh: lopper wrote no pl.dtsi (see $WORK/lopper.log)" >&2; exit 1; }
 
-# 3. the overlay: lopper's, with this app's firmware and the driver's AFU node
-python3 "$SCRIPT_DIR/merge_overlay.py" --pl lop/pl.dtsi --afu-dtsi "$AFU_DTSI" \
+# 3. the overlay: lopper's, with this app's firmware and the driver's AFU node,
+# preprocessed as the kernel's device trees are (assembler-with-cpp: a property
+# such as #address-cells is not taken for a directive)
+mkdir -p afu
+AFU_FRAG="afu/$(basename "$AFU_DTSI")"
+cpp -nostdinc -undef -P -x assembler-with-cpp "${DEFINES[@]}" "$AFU_DTSI" -o "$AFU_FRAG"
+python3 "$SCRIPT_DIR/merge_overlay.py" --pl lop/pl.dtsi --afu-dtsi "$AFU_FRAG" \
     --firmware "$APP.bit.bin" ${AFU_MODULE:+--afu "$AFU_MODULE"} ${AFU_IRQS_SET:+--irqs "$AFU_IRQS"} \
     -o "$OUT/$APP.dtsi"
 dtc -@ -I dts -O dtb -o "$OUT/$APP.dtbo" "$OUT/$APP.dtsi" 2> dtc.log

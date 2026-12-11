@@ -10,7 +10,7 @@ XRTSIM_DIR := $(VORTEX_HOME)/sim/xrtsim
 AFU_DIR := $(RTL_DIR)/afu/kria
 AFU_COMMON_DIR := $(RTL_DIR)/afu/common
 
-# The card's facts (memory banks and width, display) come from its
+# The card's facts (memory banks and width, video output) come from its
 # descriptor, as for the hardware flow.
 KRIA_CARD ?= kv260
 PLATFORM_MK := $(DESTDIR)/kria_platform.mk
@@ -234,12 +234,19 @@ ifdef SAIF
 	CXXFLAGS += -DSAIF_OUTPUT
 endif
 
-CXXFLAGS += -DAFU_UNIFIED_MEMORY -DAFU_DISPLAY
+CXXFLAGS += -DAFU_UNIFIED_MEMORY -DAFU_CP_INTERRUPT
+# The display master and video output exist when the configuration enables
+# the display engine (VX_CFG_DISPLAY_ENABLE), as in the hardware flow.
+AFU_DISPLAY := $(if $(filter -DVX_CFG_DISPLAY_ENABLED=1,$(XCONFIGS)),1,0)
+ifeq ($(AFU_DISPLAY),1)
+CXXFLAGS += -DAFU_DISPLAY
+endif
 
 PROJECT := libkriasim.so
 
-# Platform tests that drive the model through kria_c.h directly.
-TESTS := display_mmio
+# Platform tests that drive the model through kria_c.h directly; the display
+# test needs the engine.
+TESTS := $(if $(filter 1,$(AFU_DISPLAY)),display_mmio)
 
 .PHONY: all force clean test
 
@@ -273,6 +280,7 @@ $(DESTDIR)/tests/%: $(SRC_DIR)/tests/%.cpp $(SRC_DIR)/kria_c.h $(DESTDIR)/$(PROJ
 	  -L$(DESTDIR) -lkriasim -Wl,-rpath,$(DESTDIR) -o $@
 
 test: $(addprefix $(DESTDIR)/tests/,$(TESTS))
+	@if [ -z "$(TESTS)" ]; then echo "kriasim test: no platform test for this configuration (display_mmio needs CONFIGS=-DVX_CFG_DISPLAY_ENABLE)"; exit 1; fi
 	@for t in $(TESTS); do echo "== $$t"; $(DESTDIR)/tests/$$t || exit 1; done
 
 clean:

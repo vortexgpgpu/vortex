@@ -64,9 +64,11 @@ Four simulators run the display, from the closest to the board to the fastest:
 The C++ display model computes the same frame CRC as the RTL engine, so a demo
 must print the same CRC on all four. xrtsim and avedsim have no video output.
 
-kriasim takes its platform settings — two memory banks, 32-bit device addresses,
-the display engine — from the `kv260` card, exactly as the board build does, and
-the backend runs the same code it runs on the board.
+kriasim takes its platform settings — two memory banks, 32-bit device addresses —
+from the `kv260` card, exactly as the board build does, and the backend runs the
+same code it runs on the board. As on the board, the display engine is in the
+model only when `CONFIGS` has `-DVX_CFG_DISPLAY_ENABLE`; without it the AFU is
+compute-only.
 
 **Demo 1, sgemm on the tensor core:**
 
@@ -111,7 +113,7 @@ about 538K GPU cycles with hardware texturing and 2.7M in software (measured
 before TEX descriptor mode became permanent, which adds a compare cycle per
 texture-stage head).
 
-The same demo on the other simulators (they have no card, so add the display):
+The same demo on the other simulators:
 
 ```bash
 CONFIGS="-DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE" \
@@ -132,10 +134,10 @@ make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=tcu \
            -DVX_CFG_FDIV_PE_RATIO=4 -DVX_CFG_FSQRT_PE_RATIO=4"
 make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=gfxtex \
   IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt \
-  CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_NUM_SFU_LANES=1"
+  CONFIGS="-DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE -DVX_CFG_NUM_SFU_LANES=1"
 make -C hw/syn/xilinx/kria PLATFORM=kv260 TARGET=hw PREFIX=gfx \
   IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt \
-  CONFIGS="-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE"
+  CONFIGS="-DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE"
 ```
 
 Each takes 30 to 70 minutes and leaves a Kria app in
