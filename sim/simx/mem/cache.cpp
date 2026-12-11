@@ -1377,15 +1377,11 @@ private:
             const bool is_write = (core_req.op == MemOp::ST);
             const auto &adm_set = sets_.at(adm_set_id);
             int resident_id = adm_set.find_resident(adm_addr_tag);
-            const bool fill_in_pipe = this->pipeFillBusy(adm_set_id) && chain_set_ == adm_set_id
-                                   && chain_tag_ == adm_addr_tag && chain_sector_ == adm_sector;
-            const bool hit_now = fill_in_pipe
-                              || ((resident_id != -1)
-                               && sector_hit(adm_set.lines.at(resident_id).sectors.at(adm_sector), !is_write));
-            must_order = !hit_now
-                      || mshr_.has_order_hazard(adm_set_id, adm_addr_tag, adm_sector,
-                                                core_req.addr >> config_.W, config_.W,
-                                                is_write || memop_is_atomic(core_req.op));
+            const bool fill_in_pipe = this->pipeFillBusy(adm_set_id) && chain_set_ == adm_set_id && chain_tag_ == adm_addr_tag && chain_sector_ == adm_sector;
+            const bool hit_now = fill_in_pipe || ((resident_id != -1) && sector_hit(adm_set.lines.at(resident_id).sectors.at(adm_sector), !is_write));
+            must_order = !hit_now || mshr_.has_order_hazard(adm_set_id, adm_addr_tag, adm_sector,
+                                                            core_req.addr >> config_.W, config_.W,
+                                                            is_write || memop_is_atomic(core_req.op));
           }
           if (fill_pending || must_order) {
             bank_req_t coalesced;
@@ -2117,10 +2113,8 @@ private:
         // Write-through stores keep their immediate memory write +
         // response and defer only the line merge.
         uint32_t chain_root = 0;
-        if (mshr_.lookup(set_id, addr_tag, sector_id, &chain_root)
-         && (memop_is_atomic(bank_req.op)
-          || mshr_.has_order_hazard(set_id, addr_tag, sector_id,
-                                    bank_req.addr >> config_.W, config_.W, bank_req.write))) {
+        if (mshr_.lookup(set_id, addr_tag, sector_id, &chain_root) && (memop_is_atomic(bank_req.op) || mshr_.has_order_hazard(set_id, addr_tag, sector_id,
+                                                                                                                              bank_req.addr >> config_.W, config_.W, bank_req.write))) {
           if (bank_req.write && !config_.write_back) {
             if (!this->emitWritethrough(set_id, addr_tag, sector_id,
                                         bank_req.addr, bank_req.hart_id, bank_req.uuid,
