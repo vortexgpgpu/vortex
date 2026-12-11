@@ -34,10 +34,10 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 `endif
 
     VX_sched_csr_if.slave       sched_csr_if,
-`ifdef EXT_TEX_DESC_ENABLE
-    input wire [31:0]           tex_desc_rd_data,
+`ifdef VX_CFG_EXT_TEX_ENABLE
+    input wire [`VX_CFG_XLEN-1:0] tex_desc_rd_data,
     output wire                 tex_desc_wr_valid,
-    output wire [31:0]          tex_desc_wr_data,
+    output wire [`VX_CFG_XLEN-1:0] tex_desc_wr_data,
 `endif
     input cta_ctx_t             cta_ctx,
     VX_execute_if.slave         execute_if,
@@ -134,7 +134,7 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 
         .sched_csr_if   (sched_csr_if),
         .cta_ctx        (cta_ctx),
-    `ifdef EXT_TEX_DESC_ENABLE
+    `ifdef VX_CFG_EXT_TEX_ENABLE
         .tex_desc_rd_data  (tex_desc_rd_data),
         .tex_desc_wr_valid (tex_desc_wr_valid),
         .tex_desc_wr_data  (tex_desc_wr_data),

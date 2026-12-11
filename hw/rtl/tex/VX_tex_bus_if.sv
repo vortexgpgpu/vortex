@@ -26,12 +26,10 @@ interface VX_tex_bus_if import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         // the coordinates' top bits (VX_TEX_CMP_*).
         logic [NUM_LANES-1:0][TEX_ARG_BITS-1:0] lod;
         logic                            cmp;
-    `ifdef EXT_TEX_DESC_ENABLE
         // descriptor mode: the texture is the descriptor at `handle` (the
         // warp's VX_CSR_TEX_DESC when the request fired), not `stage`
         logic                            desc;
-        logic [31:0]                     handle;
-    `endif
+        logic [TEX_HANDLE_BITS-1:0]      handle;
         logic [TEX_STAGE_BITS-1:0]   stage;
         logic [TAG_WIDTH-1:0]            tag;  
     } req_data_t;

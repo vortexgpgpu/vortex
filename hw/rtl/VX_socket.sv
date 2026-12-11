@@ -571,11 +571,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     VX_tex_perf_if per_core_tex_perf_if [`VX_CFG_NUM_TEX_CORES] ();
 `endif
 
-`ifdef EXT_TEX_DESC_ENABLE
     // the tcache flush also empties the TEX cores' descriptor slots (assigned
     // with the flush below)
     wire tex_desc_flush;
-`endif
 
     for (genvar i = 0; i < `VX_CFG_NUM_TEX_CORES; ++i) begin : g_tex_core
         VX_tex_core #(
@@ -590,9 +588,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             .perf_tex_if  (per_core_tex_perf_if[i]),
         `endif
             .dcr_bus_if   (per_core_dcr_bus_if[SOCKET_DCR_TEX_BASE + i]),
-        `ifdef EXT_TEX_DESC_ENABLE
             .desc_flush   (tex_desc_flush),
-        `endif
             .tex_bus_if   (tex_bus_if[i]),
             .cache_bus_if (tcache_bus_if[i * TCACHE_NUM_REQS +: TCACHE_NUM_REQS])
         );
@@ -1186,9 +1182,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `ifdef VX_CFG_EXT_TEX_ENABLE
     assign tcache_flush_if.req = socket_flush_req || unit_cache_flush_req;
     assign tcache_flush_done_w = tcache_flush_if.done;
-`ifdef EXT_TEX_DESC_ENABLE
     assign tex_desc_flush = tcache_flush_if.req;
-`endif
 `else
     assign tcache_flush_done_w = 1'b1;
 `endif

@@ -72,6 +72,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Descriptor-mode TEX is part of every TEX build** (misa bit 32+22 follows TEX; XLEN 32 and 64, with or without TEX_FMT).
+  One texture-state store now holds the DCR stages and the descriptors. *Why:* tex DUT 76,018 -> 71,141 LUTs (Beacon), cycles
+  within 0.4 %. See [texture_sampler_architecture.md](docs/designs/texture_sampler_architecture.md).
 - **`VX_CFG_RTU_TLAS_ENABLE` removed.** The flat walker (`VX_CFG_RTU_BVH_WIDTH=0`) always walks a TLAS; drop the define from
   `CONFIGS`. The default walker (BVH4) is unchanged.
 - **Toolchain pinned to v3.0.4** (`TOOLCHAIN_REV`): LLVM f44a6bb2af4c (wide loads/stores and 64-bit atomics only behind

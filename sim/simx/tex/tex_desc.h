@@ -15,36 +15,37 @@
 
 #pragma once
 
-// Descriptor-mode TEX (VX_SIMX_TEX_DESC): the TEX core's descriptor cache, as
-// the device builds it (at the TEX core's request input, ahead of its
-// stage-state select):
+// The TEX core's descriptor cache, as the device builds it: the descriptor
+// rows of its texture-state store (VX_tex_desc), at the TEX core's request
+// input. TexCore::Impl::desc_stage models the D stage around it (the compare
+// cycle every head takes, the stage rows and their refresh):
 //
-//  - In order and blocking, at the head of the TEX input. A request that names
-//    a DCR stage enters as before. One that names a descriptor (TexReq::desc,
-//    its address in `handle`) takes one cycle of tag compare against the
-//    kSlots tags (fully associative, handle[31:3]), then
+//  - In order and blocking, at the head of the TEX input. A head that names a
+//    descriptor (TexReq::desc, its address in `handle`) takes one cycle of tag
+//    compare against the kSlots tags (fully associative, handle[HB-1:3], HB
+//    the memory address width), then
 //      hit:  its slot is registered (and the slot RAM read, registered); the
 //            head enters the core the cycle after, its stage the slot's
 //            (VX_TEX_STAGE_COUNT + slot), and its stage state the RAM's. The
-//            next head compares once it has left: one descriptor-mode request
-//            every two cycles at most.
+//            next head compares once it has left: one request every two
+//            cycles at most.
 //      miss: the D stage fills the victim -- an invalid slot, else the least
 //            recently used one; the head and every request behind it wait
 //            until the fill is done (no hit under miss), then the head
 //            compares again and hits.
 //    Only the head ever resolves, and never while a fill runs, so no slot is
 //    ever held while another is chosen: there are no references.
-//  - The fill reads the descriptor as tcache words (TCACHE_WORD_SIZE, 16 bytes
-//    under the format extension, which descriptor mode requires) -- 7 in the
-//    LAYOUT form (bytes [0,100) from an 8-byte aligned handle), 15 in the
-//    explicit form, from handle & ~15 -- through the TEX core's one tcache port,
-//    one word a cycle, ahead of the memory scheduler's word walk (and at the rate
-//    VX_DBG_TEX_PORT_HALF allows). Each response writes the descriptor words it
-//    holds into a staging register (four at most: handle[3] picks each one's
-//    position), in any arrival order. The cycle after the last word is written
-//    a finalize step decodes the staged words (DIM from logdim where a
-//    dimension is 0, LAYOUT from the layout index, FORMAT clamped as a DCR
-//    write clamps it) and writes the slot RAM and its tag.
+//  - The fill reads the descriptor as tcache words (TCACHE_WORD_SIZE: 16 bytes
+//    under the format extension, else 4) -- in the LAYOUT form bytes [0,100)
+//    from an 8-byte aligned handle, 7 words of 16 bytes or 25 of 4 --
+//    through the TEX core's one tcache port, one word a cycle, ahead of the
+//    memory scheduler's word walk (and at the rate VX_DBG_TEX_PORT_HALF
+//    allows). Each response writes the descriptor words it holds into a
+//    staging register (handle[3] picks each one's position in a 16-byte
+//    word), in any arrival order. The cycle after the last word is written a finalize
+//    step decodes the staged words (DIM from logdim where a dimension is 0,
+//    LAYOUT from the layout index, FORMAT clamped as a DCR write clamps it)
+//    and writes the slot RAM and its tag.
 //  - The stage state is read once, as the request enters the core: it rides
 //    with the request after that, so the slot may be refilled while the
 //    request is still in flight.
@@ -58,9 +59,9 @@
 // Model-level known-bad controls (VX_DBG_TEX_DESC_BAD=<n>): 1 the tag compares
 // only address bits [6:3] (a 4-bit tag: descriptors 16 table entries apart
 // alias); 2 no invalidation (the tcache flush leaves the slots valid, so they
-// survive launches and flushes); 3 a stale resolve (the slot a head resolved
-// to outlives it: the next descriptor-mode head skips its compare and samples
-// that slot; TexCore::Impl::desc_stage).
+// survive launches and flushes); 3 a stale resolve (the row a head resolved
+// to outlives it: the next head skips its compare and samples that row;
+// TexCore::Impl::desc_stage).
 
 #include "gfx_tex_desc.h"
 #include <VX_config.h>
@@ -84,9 +85,13 @@ public:
   static constexpr uint32_t kSlots = VX_TEX_DESC_SLOTS;
 #endif
   static constexpr uint32_t kLineBytes = VX_CFG_MEM_BLOCK_SIZE;
-  // A fill reads tcache words: the tcache port carries 16-byte words
-  // under the format extension (TCACHE_WORD_SIZE).
+  // A fill reads tcache words (TCACHE_WORD_SIZE): 16 bytes under the format
+  // extension, else 4.
+#ifdef VX_CFG_EXT_TEX_FMT_ENABLE
   static constexpr uint32_t kWordBytes = 16;
+#else
+  static constexpr uint32_t kWordBytes = 4;
+#endif
   static constexpr uint32_t kMaxWords = (GFX_TEX_DESC_EXPLICIT_BYTES + kWordBytes - 1) / kWordBytes + 1;
 
   struct Stats {
@@ -99,7 +104,7 @@ public:
 
   struct Entry {
     bool valid = false;
-    uint32_t handle = 0;
+    uint64_t handle = 0;
     uint64_t last_use = 0;
     bool layout_form = true;
   };
@@ -108,7 +113,7 @@ public:
   struct Fill {
     bool active = false;
     int slot = -1;
-    uint32_t handle = 0;
+    uint64_t handle = 0;
     uint32_t words = 0;
     uint32_t issued = 0;
     uint32_t arrived = 0;
@@ -144,12 +149,12 @@ public:
   // The LRU clock: one tick per slot use (hit or fill).
   uint64_t touch() { return ++use_clock_; }
 
-  static uint32_t tag_of(uint32_t handle) {
+  static uint64_t tag_of(uint64_t handle) {
     return (VX_DBG_TEX_DESC_BAD == 1) ? (handle & 0x78u) : (handle >> 3);
   }
 
   // Tag compare: the valid slot holding `handle`, or -1.
-  int lookup(uint32_t handle) const {
+  int lookup(uint64_t handle) const {
     for (uint32_t i = 0; i < kSlots; ++i) {
       if (entries_[i].valid && tag_of(entries_[i].handle) == tag_of(handle)) {
         return (int)i;
@@ -176,16 +181,16 @@ public:
   }
 
   // Start filling slot `v` with the descriptor at `handle`, `bytes` long.
-  void start_fill(int v, uint32_t handle, uint32_t bytes, uint64_t now) {
+  void start_fill(int v, uint64_t handle, uint32_t bytes, uint64_t now) {
     entries_[v].valid = false;
     fill_ = Fill{};
     fill_.active = true;
     fill_.start_cycle = now;
     fill_.slot = v;
     fill_.handle = handle;
-    const uint32_t first = handle & ~(kWordBytes - 1);
-    const uint32_t last = (handle + bytes - 1) & ~(kWordBytes - 1);
-    fill_.words = (last - first) / kWordBytes + 1;
+    const uint64_t first = handle & ~uint64_t(kWordBytes - 1);
+    const uint64_t last = (handle + bytes - 1) & ~uint64_t(kWordBytes - 1);
+    fill_.words = (uint32_t)((last - first) / kWordBytes + 1);
   }
 
   Fill &fill() { return fill_; }
@@ -194,7 +199,7 @@ public:
 
   // Fill word k's byte address (the tcache request names its line).
   uint64_t word_addr(uint32_t k) const {
-    return uint64_t(fill_.handle & ~(kWordBytes - 1)) + uint64_t(k) * kWordBytes;
+    return (fill_.handle & ~uint64_t(kWordBytes - 1)) + uint64_t(k) * kWordBytes;
   }
 
   void track(uint32_t tag, uint32_t k) { tags_[tag] = k; }
@@ -224,7 +229,7 @@ public:
   int finalize(gfx_tex_desc_state_t *st) {
     gfx_sw_texstate_t ts;
     std::memset(&ts, 0, sizeof ts);
-    const uint32_t off = fill_.handle & (kWordBytes - 1);
+    const uint32_t off = (uint32_t)(fill_.handle & (kWordBytes - 1));
     const uint32_t avail = fill_.words * kWordBytes - off;
     std::memcpy(&ts, fill_.bytes.data() + off,
                 std::min<uint32_t>(avail, (uint32_t)GFX_TEX_DESC_EXPLICIT_BYTES));
