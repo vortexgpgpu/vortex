@@ -448,7 +448,9 @@ Two details make it correct:
 - The head is claimed only when the response slot is free this cycle — the
   commit-stage response has priority. Otherwise the head stays visible to the
   arbiter and drains through the normal replay path, so a busy hit stream cannot
-  starve the chain.
+  starve the chain. A head that finds the response queue full instead holds
+  (`fwd_head` without `fwd_fire`): replays and fills wait behind it, but new
+  core requests still enter, and a same-line miss links to the open chain.
 - At `PIPE_EX > 0` a back-to-back fill is held off (`fill_inflight`) while one is
   in flight, because the sector lives only in the buffer until its stD write. At
   `PIPE_EX = 0` the array write samples the buffer on the same edge a new fill
