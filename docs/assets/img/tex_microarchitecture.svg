@@ -44,7 +44,7 @@
   <text x="46" y="258" class="ts">only {uuid, tag} travels</text>
   <text x="46" y="282" class="tt">full tag store = issue stall</text>
   <text x="46" y="300" class="tt">VX_CSR_TEX_DESC: per-warp</text>
-  <text x="46" y="316" class="tt">descriptor address (desc mode)</text>
+  <text x="46" y="316" class="tt">descriptor address (funct2[1])</text>
 
   <rect x="34" y="384" width="240" height="126" rx="6" class="core"/>
   <text x="46" y="409" class="tb">Retire at the core</text>
@@ -83,9 +83,9 @@
   <rect x="508" y="150" width="232" height="214" rx="6" class="box"/>
   <text x="520" y="176" class="num">③</text>
   <text x="544" y="175" class="tb">Select state · replay</text>
-  <text x="520" y="198" class="ts">stage → its DCR bank (2 stages),</text>
-  <text x="520" y="216" class="ts">or a descriptor slot (desc mode:</text>
-  <text x="520" y="234" class="ts">8 slots; a miss reads 7 × 16 B)</text>
+  <text x="520" y="198" class="ts">state store: a row per stage (2),</text>
+  <text x="520" y="216" class="ts">8 descriptor rows; a desc miss</text>
+  <text x="520" y="234" class="ts">reads 7 × 16 B, a stage refreshes</text>
   <text x="520" y="256" class="ts">per lane: filter, layer, 2 levels</text>
   <text x="520" y="278" class="ts">one pass per level read:</text>
   <text x="520" y="296" class="ts">mip-linear = 2 passes, 1 pair id</text>
@@ -180,12 +180,12 @@
 
   <!-- ══════════ DCR state ══════════ -->
   <rect x="330" y="680" width="420" height="140" rx="6" class="box"/>
-  <text x="342" y="704" class="tb">DCRs 0x040–0x058 (2 stage banks)</text>
+  <text x="342" y="704" class="tb">DCRs 0x040–0x058 (2 stage shadows)</text>
   <text x="342" y="726" class="ts">STAGE · ADDR · DIM · FORMAT · FILTER · WRAP</text>
   <text x="342" y="744" class="ts">MIPOFF[0..15] · BORDER · LAYER_STRIDE</text>
   <text x="342" y="762" class="ts">LAYOUT (TEX_FMT)</text>
   <text x="342" y="788" class="tt">written by the CP over the DCR bus, broadcast</text>
-  <text x="342" y="804" class="tt">to every sampler; the request picks the bank</text>
+  <text x="342" y="804" class="tt">to every sampler; copied into the stage's row</text>
 
   <text x="488" y="664" class="lbl">stage state</text>
 

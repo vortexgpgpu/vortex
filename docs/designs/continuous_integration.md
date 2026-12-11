@@ -612,7 +612,7 @@ number into a location. They are never gated.
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
-| `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`) into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
+| `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, into the newest recorded table and saves it as the cache entry `runtimes-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
 
@@ -626,6 +626,18 @@ exists. A sharded cell restores that same entry before `pytest --shard`, so
 the plan and the shards split identically. A cell's pytest is interrupted at
 170 minutes, before the job's 180-minute timeout, so it still writes its junit
 report and a shard that ran too long records what it finished.
+
+A shard compiles a sim once for the cases that share it, in the first of them
+it runs, so the planner weighs a sim build once per shard, not per case. The
+cases of one sim stay in one shard; a group over the budget is cut into pieces
+that each carry the build. The recorder finds the case that paid each build
+from the order its shard ran the cases in, and records the build apart from
+that case's time. The budget is 60 minutes for `model_parity` and `perf_gate`
+and 90 minutes for the other cells: the same cases run up to 1.8 times slower
+on one runner than on another. A case no run has recorded on its XLEN weighs
+its `est_s`, else its time on the other XLEN, else the time of the case an
+`-allfeat` variant derives from (the variant's own estimate is the case's
+`allfeat_est_s`), else 120 seconds.
 
 **A new push supersedes the previous run** on the same pull request or
 branch, which is cancelled. A run on the default branch is keyed by its

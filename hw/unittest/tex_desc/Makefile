@@ -11,8 +11,15 @@ CXXFLAGS += -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(VORTEX_HOME)/sim/simx/tex
 
 SRCS := $(SRC_DIR)/main.cpp
 
-RTL_INCLUDE := -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/tex -I$(SRC_DIR)
-VL_FLAGS += -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+RTL_INCLUDE := -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/tex -I$(SRC_DIR)
+# FMT=0: the unit without the format extension (4-byte tcache words: a fill
+# reads 25 of them).
+CONFIGS += -DVX_CFG_EXT_TEX_ENABLE
+ifeq ($(FMT),0)
+CONFIGS += -DVX_CFG_EXT_TEX_FMT_DISABLE
+else
+CONFIGS += -DVX_CFG_EXT_TEX_FMT_ENABLE
+endif
 # the packages' parameters the stage alone does not read (and VX_dp_ram's INIT_*
 # outside synthesis under ASIC)
 PARAMS += -Wno-UNUSEDPARAM

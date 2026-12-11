@@ -108,15 +108,11 @@ public:
   // rd. Returns the trace if accepted, or nullptr on full output channel.
   instr_trace_t* process(instr_trace_t* trace, uint32_t block_id);
 
-#ifdef VX_SIMX_TEX_DESC
   // The warps' VX_CSR_TEX_DESC words, owned by the SFU that owns this unit.
   void set_tex_desc(const std::array<Word, VX_CFG_NUM_WARPS> *tex_desc) { tex_desc_ = tex_desc; }
-#endif
 
 private:
-#ifdef VX_SIMX_TEX_DESC
   const std::array<Word, VX_CFG_NUM_WARPS> *tex_desc_ = nullptr;
-#endif
   Core*               core_;
   SimPortOut<TexReq>& req_out_;
   uint32_t            bus_delay_;

@@ -665,7 +665,9 @@ make PLATFORM=kv260 TARGET=hw PREFIX=tcu CONFIGS="-DVX_CFG_EXT_TCU_ENABLE ..."
 ### 7.1 Images
 
 Routed, whole platform (PS, SmartConnects, AFU, display engine), 200 MHz kernel
-clock, 148.5 MHz pixel clock:
+clock, 148.5 MHz pixel clock, measured before master 78e389efb made descriptor-mode
+TEX permanent; the `gfxtex` row has not been rebuilt since, and its TEX unit
+now carries descriptor mode:
 
 | Image | GPU (`CONFIGS` beyond the card's) | LUT | FF | BRAM36 | DSP | WNS kernel / pixel |
 |---|---|---|---|---|---|---|
@@ -691,9 +693,10 @@ and BC7 1.6K, and the wide-texel path 3.1K). With it the image placed at
 112,857 LUTs (96.4 %) and failed to route (370 nets unrouted, congestion);
 without BPTC alone it would still be about 93.5 %. `EXT_TEX_FMT_DISABLE` keeps
 the base formats in hardware; a program samples the others in software when
-`misa` bit 19 is clear, as on any configuration without the extension. It also
-leaves out descriptor-mode TEX (bit 22), which builds on the format encodings,
-so on `gfxtex` only the DCR-bound texture stages reach the unit.
+`misa` bit 19 is clear, as on any configuration without the extension.
+Descriptor-mode TEX (bit 22) is part of every TEX build, so `gfxtex` has it too:
+without the format extension a descriptor names a base format in a packed mip
+chain, and both the DCR-bound texture stages and descriptors reach the unit.
 
 **Hardware texturing** fits with one SFU lane (`NUM_SFU_LANES=1`): the TEX
 unit then serves one lane per cycle and the texture core shrinks from 17.6K to
@@ -707,7 +710,9 @@ miss), so a narrow TEX unit returned some threads' texels to the wrong lanes.
 `NUM_LANES < SIMD_WIDTH`; with full-width lanes it is unchanged
 (cycle-identical). SimX already modelled in-order delivery, so only the RTL
 changed. `gfx_draw3d` renders box at 128×128 in about 538K cycles per frame with
-hardware TEX against 2.7M with TEX in software.
+hardware TEX against 2.7M with TEX in software (measured before 78e389efb made
+descriptor mode permanent; a texture-stage head now takes one compare cycle,
+so the hardware-TEX count has moved and is not re-measured here).
 
 **The RTU is out of the Kria scope.** Synthesized AFU-only (no platform, no
 display), no configuration fits:
