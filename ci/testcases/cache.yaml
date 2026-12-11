@@ -49,31 +49,31 @@ tests:
   drivers:
   - rtlsim
   app: io_addr
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize}
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_ICACHE_L0_DISABLE
 - id: io_addr-2
   via: blackbox
   drivers:
   - rtlsim
   app: io_addr
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DICACHE_DISABLE -DDCACHE_DISABLE
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DICACHE_DISABLE -DDCACHE_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: io_addr-3
   via: blackbox
   drivers:
   - simx
   app: io_addr
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize}
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-5
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DLMEM_DISABLE
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DLMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-6
   via: blackbox
   drivers:
   - simx
   app: sgemm
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DLMEM_DISABLE
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DLMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-7
   via: blackbox
   drivers:
@@ -97,19 +97,19 @@ tests:
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_LMEM_NUM_BANKS=4 -DVX_CFG_DCACHE_NUM_BANKS=1
+  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_LMEM_NUM_BANKS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-11
   via: blackbox
   drivers:
   - simx
   app: sgemm
-  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_LMEM_NUM_BANKS=4 -DVX_CFG_DCACHE_NUM_BANKS=1
+  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_LMEM_NUM_BANKS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-12
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_LMEM_NUM_BANKS=2 -DVX_CFG_DCACHE_NUM_BANKS=4
+  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_LMEM_NUM_BANKS=2 -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_ICACHE_L0_DISABLE
   shape:
     threads: 8
 - id: sgemm-13
@@ -117,7 +117,7 @@ tests:
   drivers:
   - simx
   app: sgemm
-  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_LMEM_NUM_BANKS=2 -DVX_CFG_DCACHE_NUM_BANKS=4
+  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_LMEM_NUM_BANKS=2 -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_ICACHE_L0_DISABLE
   shape:
     threads: 8
 - id: sgemm-14

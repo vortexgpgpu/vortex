@@ -95,13 +95,13 @@ tests:
   drivers:
   - xrt
   app: mstress
-  configs: -DVX_CFG_MEM_BLOCK_SIZE={xsize}
+  configs: -DVX_CFG_MEM_BLOCK_SIZE={xsize} -DVX_CFG_ICACHE_L0_DISABLE
 - id: mstress-3
   via: blackbox
   drivers:
   - simx
   app: mstress
-  configs: -DVX_CFG_MEM_BLOCK_SIZE={xsize}
+  configs: -DVX_CFG_MEM_BLOCK_SIZE={xsize} -DVX_CFG_ICACHE_L0_DISABLE
 - id: mstress-4
   via: blackbox
   drivers:
@@ -159,13 +159,13 @@ tests:
   drivers:
   - simx
   app: mstress
-  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_ICACHE_L0_DISABLE
 - id: mstress-12
   via: blackbox
   drivers:
   - simx
   app: mstress
-  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_ICACHE_L0_DISABLE
   shape:
     threads: 8
 - id: mstress-13
@@ -173,13 +173,13 @@ tests:
   drivers:
   - rtlsim
   app: mstress
-  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_ICACHE_L0_DISABLE
 - id: mstress-14
   via: blackbox
   drivers:
   - rtlsim
   app: mstress
-  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_ICACHE_L0_DISABLE
   shape:
     threads: 8
 - id: mstress-15
@@ -187,6 +187,6 @@ tests:
   drivers:
   - xrt
   app: mstress
-  configs: -DVX_CFG_MEM_BLOCK_SIZE=8
+  configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_ICACHE_L0_DISABLE
   shape:
     threads: 8

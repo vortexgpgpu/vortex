@@ -2320,8 +2320,10 @@ package VX_gpu_pkg;
 
     // An L0 line is filled in beats of one L1 word each, 8 bytes: the L1's
     // response path stays two instructions wide, and the L0's data RAM a row
-    // of two per beat.
-    localparam ICACHE_L0_BEATS      = ICACHE_LINE_SIZE / 8;
+    // of two per beat. The L0 needs two or more beats: lines under 16 bytes
+    // build with VX_CFG_ICACHE_L0_DISABLE.
+    localparam ICACHE_L0_BEATS      = `MAX(ICACHE_LINE_SIZE / 8, 1);
+    `PACKAGE_ASSERT((ICACHE_L0_LINES == 0) || (ICACHE_LINE_SIZE >= 16))
 
     // The L1 side, where it differs from the fetch side: with the L0, the L1
     // word is a fill beat, and the tag carries the L0's set and way, the

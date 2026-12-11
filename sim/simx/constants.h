@@ -162,10 +162,11 @@ inline constexpr uint32_t ICACHE_L0_LINES = 0;
 #endif
 inline constexpr uint32_t ICACHE_NUM_REQS = (ICACHE_L0_LINES != 0) ? 1 : VX_CFG_FETCH_WIDTH;
 // An L0 line is filled in beats of one L1 word each, 8 bytes.
-inline constexpr uint32_t ICACHE_L0_BEATS = VX_CFG_MEM_BLOCK_SIZE / 8;
+inline constexpr uint32_t ICACHE_L0_BEATS = (VX_CFG_L1_LINE_SIZE >= 16) ? VX_CFG_L1_LINE_SIZE / 8 : 1;
+static_assert(ICACHE_L0_LINES == 0 || VX_CFG_L1_LINE_SIZE >= 16, "the fetch L0 needs an L1 line of two or more 8-byte beats: build lines under 16 bytes with VX_CFG_ICACHE_L0_DISABLE");
 // The icache's word: the fetch's, or with the L0 a fill beat.
 #ifdef VX_CFG_ICACHE_L0_ENABLE
-inline constexpr uint32_t ICACHE_L1_WORD_SIZE = VX_CFG_MEM_BLOCK_SIZE / ICACHE_L0_BEATS;
+inline constexpr uint32_t ICACHE_L1_WORD_SIZE = VX_CFG_L1_LINE_SIZE / ICACHE_L0_BEATS;
 #else
 inline constexpr uint32_t ICACHE_L1_WORD_SIZE = sizeof(uint32_t);
 #endif

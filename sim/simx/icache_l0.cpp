@@ -52,7 +52,7 @@ void IcacheL0::flush() {
 // answers it, the way and the beat
 void IcacheL0::send_beat(const MemReq &req, uint64_t line, uint32_t beat, uint32_t idx, bool fwd) {
   MemReq mreq;
-  mreq.addr = line * VX_CFG_MEM_BLOCK_SIZE + beat * (VX_CFG_MEM_BLOCK_SIZE >> beat_bits_);
+  mreq.addr = line * VX_CFG_L1_LINE_SIZE + beat * (VX_CFG_L1_LINE_SIZE >> beat_bits_);
   mreq.tag = (((((fwd ? req.tag : 0) << 1) | (fwd ? 1 : 0)) << idx_bits_ | idx) << beat_bits_) | beat;
   mreq.hart_id = req.hart_id;
   mreq.uuid = req.uuid;
@@ -89,9 +89,9 @@ void IcacheL0::on_tick() {
   uint64_t r_line = 0;
   if (!CoreReqIn.empty()) {
     auto &req = CoreReqIn.peek();
-    r_line = req.addr / VX_CFG_MEM_BLOCK_SIZE;
+    r_line = req.addr / VX_CFG_L1_LINE_SIZE;
     r_set = r_line & (nsets - 1);
-    r_beat = (req.addr % VX_CFG_MEM_BLOCK_SIZE) / (VX_CFG_MEM_BLOCK_SIZE >> beat_bits_);
+    r_beat = (req.addr % VX_CFG_L1_LINE_SIZE) / (VX_CFG_L1_LINE_SIZE >> beat_bits_);
     bool line_hit = false;
     uint32_t r_hway = 0;
     for (uint32_t w = 0; w < 2; ++w) {
