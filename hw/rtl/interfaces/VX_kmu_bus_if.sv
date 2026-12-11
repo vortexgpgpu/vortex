@@ -40,12 +40,19 @@
 // correct — so a fragment message cannot be load-balanced the way a compute CTA
 // can. Each fan-out level consumes its own digit of `dest` (KMU_DEST_DIV_*);
 // compute launches ignore it and go to any ready output.
+//
+// `tail` marks a COMPUTE message among the grid's last CTAs (VX_kmu): the
+// fan-out binds it only to a core that can start it now, where an earlier
+// message goes to any ready output (VX_kmu_bus_arb). A link that presents
+// nothing reads `tail` set, so the readiness it reports upward is that of the
+// late binding.
 
 interface VX_kmu_bus_if import VX_gpu_pkg::*; ();
     logic                   valid;
     logic                   kind;   // KMU_KIND_COMPUTE | KMU_KIND_FRAGMENT
     logic                   eop;    // last beat of the message
     logic [KMU_DEST_W-1:0]  dest;   // placement hint (fragment only)
+    logic                   tail;   // one of the grid's last CTAs (compute only)
     logic [KMU_DATAW-1:0]   data;   // a kmu_req_t header, or a payload beat
     logic                   ready;
 
@@ -54,6 +61,7 @@ interface VX_kmu_bus_if import VX_gpu_pkg::*; ();
         output kind,
         output eop,
         output dest,
+        output tail,
         output data,
         input  ready
     );
@@ -63,6 +71,7 @@ interface VX_kmu_bus_if import VX_gpu_pkg::*; ();
         input  kind,
         input  eop,
         input  dest,
+        input  tail,
         input  data,
         output ready
     );

@@ -60,7 +60,9 @@ instruction buffer is not full.
 
 ### 3.2 ② Fetch
 
-The slice sends the PC to the icache. With the C extension, the per-slice
+The slice sends the PC to the icache, through its `IcacheL0`
+([`icache_l0.cpp`](../../sim/simx/icache_l0.cpp)) when the
+[fetch L0](mlp_optimizations.md#fetch-l0) is on. With the C extension, the per-slice
 `Decompressor` keeps the per-warp half-word buffer and refetch queue for
 instructions that straddle a fetch.
 
@@ -88,7 +90,11 @@ register files and reads the operands (the model of `VX_opc_unit.sv`).
 ### 3.6 ⑥ Dispatch
 
 `Dispatcher` maps the `ISSUE_WIDTH` issue slots onto each functional unit's
-blocks and lanes, with per-unit credits.
+blocks and lanes, with per-unit credits. The ALU and FPU may hold more credits
+than queue entries (`VX_CFG_DISPATCH_ALU_CREDITS`, `VX_CFG_DISPATCH_FPU_CREDITS`):
+an op whose queue is full then waits in its slice's one collector output
+register, and the slice's later ops wait behind it, as in the RTL
+([mechanism](microarchitecture.md#vortex-pipelinedatapath)).
 
 ### 3.7 ⑦ Execute
 

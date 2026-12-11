@@ -68,6 +68,7 @@ module VX_kmu_top import VX_gpu_pkg::*;
     assign merge_in_if[0].kind  = kmu_bus_if.kind;
     assign merge_in_if[0].eop   = kmu_bus_if.eop;
     assign merge_in_if[0].dest  = kmu_bus_if.dest;
+    assign merge_in_if[0].tail  = kmu_bus_if.tail;
     assign merge_in_if[0].data  = kmu_bus_if.data;
     assign kmu_bus_if.ready     = merge_in_if[0].ready;
 
@@ -75,6 +76,7 @@ module VX_kmu_top import VX_gpu_pkg::*;
     assign merge_in_if[1].kind  = KMU_KIND_FRAGMENT;
     assign merge_in_if[1].eop   = pm_eop;
     assign merge_in_if[1].dest  = '0;
+    assign merge_in_if[1].tail  = 1'b1;
     assign merge_in_if[1].data  = KMU_DATAW'(pm_tag);
     assign pm_ready             = merge_in_if[1].ready;
 
@@ -96,6 +98,7 @@ module VX_kmu_top import VX_gpu_pkg::*;
     assign out_tag   = merge_out_if[0].data[15:0];
     assign merge_out_if[0].ready = out_ready;
     `UNUSED_VAR (merge_out_if[0].dest)
+    `UNUSED_VAR (merge_out_if[0].tail)
     `UNUSED_VAR (merge_out_if[0].data)
 
 

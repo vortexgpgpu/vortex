@@ -34,7 +34,7 @@ AluUnit::AluUnit(const SimContext &ctx, const char *name, Core *core)
     // holds only the queue's head.
     // A multi-packet vote's held packets add up to kVotePackets results.
     : FuncUnit<AluUnit, VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core, core, kInputSlots,
-                                               kMulLatency + (kGather ? 1 : 0) + 2 + ((kVotePackets > 1) ? kVotePackets : 0))
+                                               kMulLatency + 1 + 2 + ((kVotePackets > 1) ? kVotePackets : 0))
     , branch_ctl_out(this)
     , ReleaseOut(this)
     , result_stall_in(this, VX_CFG_NUM_ALU_BLOCKS, 2) {
@@ -46,9 +46,8 @@ AluUnit::AluUnit(const SimContext &ctx, const char *name, Core *core)
   }
 }
 
-// Cycles from this unit's execute to its output, beyond the commit-queue hop.
-// Execute stands for the integer ALU's registered result (the branch_ctl
-// stage), so a plain op leaves at once.
+// Cycles from this unit's execute to its result register, from which the
+// switch takes it a cycle later; a plain op's result is registered at once.
 uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 	if (std::get_if<AluType>(&trace->op_type)) {
 		auto alu_type = std::get<AluType>(trace->op_type);
@@ -708,18 +707,12 @@ void AluUnit::on_reset() {
 void AluUnit::on_tick() {
   for (uint32_t b = 0; b < VX_CFG_NUM_ALU_BLOCKS; ++b) {
     // The integer unit's result register frees as the switch takes its
-    // result, in time for the next op in the same cycle. Behind the lane
-    // gather every result is a cycle away from the switch, so the switch
-    // goes first; without it an op's result competes in its own cycle.
-    if (kGather) {
-      this->respond(b);
-    }
+    // result, in time for the next op in the same cycle: every result is a
+    // cycle away from the switch, so the switch goes first.
+    this->respond(b);
     auto &input = Inputs.at(b);
     if (!input.empty() && this->issue(b, input.peek())) {
       input.pop();
-    }
-    if (!kGather) {
-      this->respond(b);
     }
   }
 }
@@ -758,11 +751,10 @@ void AluUnit::respond(uint32_t b) {
     if (!Outputs.at(b).try_send(result.trace, 0)) {
       return;
     }
-    // A branch releases its warp as its result leaves the switch: the result
-    // register, then the branch register (behind the lane gather's register,
-    // the result is a cycle further on already).
+    // A branch releases its warp as its result leaves the switch, through
+    // the branch register.
     if (result.branch) {
-      branch_ctl_out.send(result.ctl, kGather ? 1 : 2);
+      branch_ctl_out.send(result.ctl, 1);
     }
     results.pop_front();
     rsp_grant_.at(b) = pe;
@@ -793,7 +785,7 @@ bool AluUnit::issue(uint32_t b, instr_trace_t *trace) {
         // The held packets leave the integer unit in order, one per cycle
         // from the next, each with the warp's result in every lane.
         Word result = vc.result;
-        uint32_t base = this->latency_of(trace) + (kGather ? 1 : 0);
+        uint32_t base = this->latency_of(trace) + 1;
         for (uint32_t i = 0; i < vc.held.size(); ++i) {
           auto held = vc.held[i];
           for (auto &d : held->dst_data) {
@@ -836,9 +828,9 @@ bool AluUnit::issue(uint32_t b, instr_trace_t *trace) {
   }
   mul_pass_.at(b) = 0;
   this->execute(b, trace);
-  // The result reaches the switch, which the commit side reads in the same
-  // cycle, `latency` cycles on.
-  uint32_t latency = this->latency_of(trace) + (kGather ? 1 : 0);
+  // The result reaches the switch from its unit's result register,
+  // `latency` cycles on.
+  uint32_t latency = this->latency_of(trace) + 1;
   Result result{now + latency, trace, false, {}, false};
   // A branch releases its warp as it resolves, not when its result retires,
   // and it resolves as its result leaves the switch, behind any multiply or

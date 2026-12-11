@@ -112,6 +112,11 @@ public:
 
   void resume(uint32_t wid);
 
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+  // The icache is being invalidated: so are the fetch slices' L0s.
+  void icache_l0_flush();
+#endif
+
   // Every request has left the LSU blocks' paths to the data cache and the
   // local memory's block inputs (a barrier's memory drain).
   bool mem_req_drained() const;

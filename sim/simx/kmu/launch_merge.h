@@ -23,15 +23,16 @@ namespace vortex {
 // beat per cycle through a registered output. A launch with lane words is a
 // header and a payload beat; after the header the merge takes only that
 // master's payload beat, however long it takes to arrive. The
-// dispatcher returns one credit per admitted launch, in admission order; the
-// merge passes it on only for the KMU's launches.
+// dispatcher reports each admitted launch, in admission order, and its idle
+// ready; the merge passes the ready on, and an admission only for the KMU's
+// launches.
 class LaunchMerge : public SimObject<LaunchMerge> {
 public:
   SimPortIn<kmu_req_t> kmu_in;
   SimPortIn<kmu_req_t> master_in;
   SimPortOut<kmu_req_t> launch_out;
-  SimPortIn<uint8_t> credit_in;
-  SimPortOut<uint8_t> credit_out;
+  SimPortIn<kmu_credit_t> credit_in;
+  SimPortOut<kmu_credit_t> credit_out;
   // A launch with lane words, to the core's SFU as its payload beat goes out,
   // for the primitive-order merge.
   SimEventLink<FragLaunch> frag_launch_out;
@@ -56,12 +57,14 @@ protected:
 
   void on_tick() {
     while (!credit_in.empty()) {
-      credit_in.pop();
-      assert(!from_kmu_.empty());
-      if (from_kmu_.front()) {
-        credit_out.send(1, 0);
+      auto credit = credit_in.pop();
+      bool kmu_admitted = false;
+      if (credit.admitted) {
+        assert(!from_kmu_.empty());
+        kmu_admitted = from_kmu_.front();
+        from_kmu_.pop();
       }
-      from_kmu_.pop();
+      credit_out.send(kmu_credit_t{kmu_admitted, credit.idle_ready}, 0);
     }
     if (launch_out.full()) {
       return;

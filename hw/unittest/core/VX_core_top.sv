@@ -44,15 +44,15 @@ module VX_core_top import VX_gpu_pkg::*;
 
     output wire [ICACHE_NUM_REQS-1:0]       icache_req_valid,
     output wire [ICACHE_NUM_REQS-1:0]       icache_req_rw,
-    output wire [ICACHE_NUM_REQS-1:0][ICACHE_WORD_SIZE-1:0] icache_req_byteen,
-    output wire [ICACHE_NUM_REQS-1:0][ICACHE_ADDR_WIDTH-1:0] icache_req_addr,
-    output wire [ICACHE_NUM_REQS-1:0][ICACHE_WORD_SIZE*8-1:0] icache_req_data,
-    output wire [ICACHE_NUM_REQS-1:0][ICACHE_TAG_WIDTH-1:0] icache_req_tag,
+    output wire [ICACHE_NUM_REQS-1:0][ICACHE_L1_WORD_SIZE-1:0] icache_req_byteen,
+    output wire [ICACHE_NUM_REQS-1:0][ICACHE_L1_ADDR_WIDTH-1:0] icache_req_addr,
+    output wire [ICACHE_NUM_REQS-1:0][ICACHE_L1_WORD_SIZE*8-1:0] icache_req_data,
+    output wire [ICACHE_NUM_REQS-1:0][ICACHE_L1_TAG_WIDTH-1:0] icache_req_tag,
     input  wire [ICACHE_NUM_REQS-1:0]       icache_req_ready,
 
     input wire  [ICACHE_NUM_REQS-1:0]       icache_rsp_valid,
-    input wire  [ICACHE_NUM_REQS-1:0][ICACHE_WORD_SIZE*8-1:0] icache_rsp_data,
-    input wire  [ICACHE_NUM_REQS-1:0][ICACHE_TAG_WIDTH-1:0] icache_rsp_tag,
+    input wire  [ICACHE_NUM_REQS-1:0][ICACHE_L1_WORD_SIZE*8-1:0] icache_rsp_data,
+    input wire  [ICACHE_NUM_REQS-1:0][ICACHE_L1_TAG_WIDTH-1:0] icache_rsp_tag,
     output wire [ICACHE_NUM_REQS-1:0]       icache_rsp_ready,
 
     output wire                             gbar_req_valid,
@@ -78,6 +78,7 @@ module VX_core_top import VX_gpu_pkg::*;
     input wire                              kmu_kind,
     input wire                              kmu_eop,
     input wire [KMU_DEST_W-1:0]             kmu_dest,
+    input wire                              kmu_tail,
     input wire [KMU_DATAW-1:0]              kmu_data,
     output wire                             kmu_ready,
 
@@ -149,6 +150,7 @@ module VX_core_top import VX_gpu_pkg::*;
     assign kmu_bus_if.kind  = kmu_kind;
     assign kmu_bus_if.eop   = kmu_eop;
     assign kmu_bus_if.dest  = kmu_dest;
+    assign kmu_bus_if.tail  = kmu_tail;
     assign kmu_bus_if.data  = kmu_data;
     assign kmu_ready        = kmu_bus_if.ready;
 
@@ -182,8 +184,8 @@ module VX_core_top import VX_gpu_pkg::*;
     end
 
     VX_mem_bus_if #(
-        .DATA_SIZE (ICACHE_WORD_SIZE),
-        .TAG_WIDTH (ICACHE_TAG_WIDTH)
+        .DATA_SIZE (ICACHE_L1_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_L1_TAG_WIDTH)
     ) icache_bus_if[ICACHE_NUM_REQS]();
 
     for (genvar i = 0; i < ICACHE_NUM_REQS; ++i) begin : g_icache_bus_if

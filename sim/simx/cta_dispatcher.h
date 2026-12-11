@@ -54,10 +54,10 @@ public:
   // admits it from within its own tick.
   SimPortIn<kmu_req_t> bus_in;
 
-  // Credit return to the launch source: one message per admitted launch, so
-  // the KMU's pacing rests on explicit slot accounting rather than transport
-  // back-pressure.
-  SimPortOut<uint8_t> credit_out;
+  // Return to the launch source, sent when either field changes: an admitted
+  // launch, so the KMU's pacing rests on explicit slot accounting rather than
+  // transport back-pressure, and the idle ready the KMU binds CTAs by.
+  SimPortOut<kmu_credit_t> credit_out;
 
   CtaDispatcher(const SimContext& ctx, const char* name, Core* core);
   ~CtaDispatcher();
@@ -85,6 +85,12 @@ protected:
   void on_reset();
 
 private:
+  // step()'s launch side: lands retirements, admits a launch, fires warps.
+  uint32_t launch(const WarpMask &active_warps, uint32_t *wids, cta_warp_record_t *recs);
+
+  // A free slot among the last admitted launch's usable ones.
+  bool idle_slot_free() const;
+
   bool next_warp(bool is_init, cta_warp_record_t* out);
 
   // A launch of context `ctx_id` is accepted: a context other than the last
@@ -118,6 +124,13 @@ private:
   std::vector<uint32_t> wid_to_slot_;
   uint32_t  tail_slot_;   // next cluster slot (round-robin over usable slots)
   uint32_t  win_k_;       // size of the last cluster window, 0 if it was clamped
+  // The last admitted launch's usable slot count, which the idle ready tests.
+  uint32_t idle_usable_;
+
+  // This cycle's return message, and the idle ready last sent.
+  bool admitted_;
+  bool idle_ready_;
+  bool idle_ready_sent_;
 
   // Currently-in-flight CTA (being dispatched warp-rank by warp-rank)
   bool      has_cta_;

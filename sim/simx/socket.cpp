@@ -61,7 +61,7 @@ public:
                                                                                      VX_CFG_ICACHE_SIZE,                                    // size
                                                                                      log2ceil(VX_CFG_L1_LINE_SIZE),                         // L
                                                                                      log2ceil(VX_CFG_L1_LINE_SIZE),                         // S (no sectoring)
-                                                                                     log2ceil(sizeof(uint32_t)),                            // W
+                                                                                     log2ceil(ICACHE_L1_WORD_SIZE),                         // W
                                                                                      VX_CFG_ICACHE_NUM_WAYS,                                // ways
                                                                                      log2ceil(VX_CFG_ICACHE_NUM_BANKS),                     // B
                                                                                      VX_CFG_XLEN,                                           // address bits
@@ -513,7 +513,14 @@ public:
 
   void dcache_flush_begin(uint32_t fence_op) { dcaches_->flush_begin(fence_op); }
   bool dcache_flush_done() const { return dcaches_->flush_done(); }
-  void icache_flush_begin() { icaches_->flush_begin(); }
+  void icache_flush_begin() {
+    icaches_->flush_begin();
+#ifdef VX_CFG_ICACHE_L0_ENABLE
+    for (auto &core : cores_) {
+      core->icache_l0_flush();
+    }
+#endif
+  }
   bool icache_flush_done() const { return icaches_->flush_done(); }
 #ifdef VX_CFG_EXT_TEX_ENABLE
   void tcache_flush_begin() {

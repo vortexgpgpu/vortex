@@ -65,6 +65,7 @@ static bool run_seed(int seed) {
   m->kmu_kind = 0;
   m->kmu_eop = 0;
   m->kmu_dest = 0;
+  m->kmu_tail = 1;
 
   m->reset = 1;
   for (int i = 0; i < RESET_DELAY; ++i) {

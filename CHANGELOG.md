@@ -85,6 +85,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Per-partition fetch (`VX_CFG_FETCH_WIDTH`, default 1).** The front end splits into slices with their own scheduler, fetch,
   decode and icache port, serving `wid % FETCH_WIDTH`; with FETCH_WIDTH = ISSUE_WIDTH each slice is an NVIDIA-style processing
   block. *Why:* sgemm at 16 warps x 16 threads, ISSUE_WIDTH 4: -31.6% cycles at FETCH_WIDTH 2.
+- **Fetch L0 instruction cache (`VX_CFG_ICACHE_L0_ENABLE`, on).** 32 lines per slice in two-way sets, 8-byte beats; one shared
+  icache port and bank. *Why:* SimX core kernels -17.6%, rtlsim perf_gate -15.8%, core LUT +0.6% (12-09); two ways: printf
+  196k cycles, not 212k-224k (12-11). See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-l0).
 - **Hashed cache bank select (`VX_CFG_{DCACHE,L2}_BANK_HASH`; on for the L2 and dcaches of 4+ banks).** The bank index XORs a
   hash of the line address, so power-of-two strides spread over the banks. *Why:* rtlsim sgemv 512x512 -32.8%, fp16 TCU SGEMM
   -13.8%, WGMMA with DXA -13.5%.
@@ -140,6 +143,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Machine-mode trap CSRs.** `mtvec` is one per core, held by the core scheduler and shared by every warp; `mcause` holds the
   4-bit exception codes the core raises; `mtval` reads as zero. `mstatus` (its `MIE`, `MPIE` and `FS` fields), `mepc` and `mcause`
   stay per warp. Per-warp trap state drops from 160 to at most 39 bits at XLEN 32.
+- **ALU and FPU dispatch credits past the queue (`VX_CFG_DISPATCH_ALU_CREDITS`, `VX_CFG_DISPATCH_FPU_CREDITS`):** 8 with 8
+  or more warps per issue slice. *Why:* at 16 warps, 6.7% fewer cycles on geomean over 18 kernels (madmax -41%, worst
+  sgemv +5.3%, rtlsim); ASIC `core` area +0.004%, same clock.
+- **The KMU binds a grid's last CTAs late.** The last CTAs, one per warp slot of the device, go only to a core that can start one
+  now, not to a busy core's launch queue. *Why:* one waited 1,322 cycles behind a busy core, and timing changes elsewhere swung
+  the case several percent (`fp16-mc-nt16` -0.4%). See [cta_dispatch_architecture.md](docs/designs/cta_dispatch_architecture.md).
 - **One operand collector per issue slice (`VX_CFG_NUM_OPCS`, default 1),** not one per 4 warps. *Why:* at 64 warps x 32
   threads, 2.1% faster on geomean (worst +0.8%); Beacon `core` LUTs -12.1%, flip-flops -13.3%, block RAM -70%, same depth.
 - **V80 image reuse across runs.** SLASH skips writing a design the card already holds (by UUID); `VRT_FORCE_PROGRAM=1`

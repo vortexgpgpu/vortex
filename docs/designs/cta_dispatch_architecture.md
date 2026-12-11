@@ -211,10 +211,10 @@ Two things are worth noticing about what is *not* here:
 
 The bus's `kind` sideband selects the fan-out rule ([`VX_kmu_bus_arb.sv:187-189`](../../hw/rtl/core/VX_kmu_bus_arb.sv#L187)):
 
-- **COMPUTE** → round-robin over the ready outputs. A cluster carries no
-  placement hint, so the fan-out drops its first member on any ready core and
-  the message lock keeps the rest with it. This is what spreads a grid across
-  the machine.
+- **COMPUTE** → round-robin over the ready outputs (a grid's tail: below). A
+  cluster carries no placement hint, so the fan-out drops its first member on
+  any ready core and the message lock keeps the rest with it. This is what
+  spreads a grid across the machine.
 - **FRAGMENT** → routed by this level's digit of `dest`. Fragment work is
   bin→core affine, and that affinity is what keeps same-pixel blend order
   correct; load-balancing it would break the blend order outright.
@@ -227,6 +227,25 @@ clusters, not CTAs, are the unit of load balancing.
 Both rules are the same idea: affinity that must not be load-balanced is
 expressed as message length, and the arb never has to unpack `data` to
 honour it.
+
+**Binding.** A COMPUTE header goes to any ready output, so a busy core's
+skid holds up to two CTAs bound to it ahead of admission. That is free while
+other CTAs remain for any core that frees a slot, but not at a grid's end:
+the last CTAs waited in a busy core's skid for a full CTA while another core
+idled (`perf_gate-fp16-mc-nt16`: one CTA waited 1,322 cycles on master). So
+the grid's last CTAs, as many as the device has warp slots, carry `tail`
+(VX_kmu, §3.3) and bind late: only to an output whose skid is empty and whose
+consumer's `ready`, sampled while nothing was presented to it
+(`idle_ready_r`), was high. With no launch presented, the dispatcher's `ready`
+says whether a CTA alone in its cluster would be admitted now (§4.4), and a
+router's own `ready` says whether any of its outputs could take a tail CTA (an
+idle link reads `tail` set), so the rule holds at every fan-out level. A
+router acts on `tail` as it registered it a cycle earlier, which keeps its
+`ready` a function of its own registers; `tail` only rises within a launch,
+so the lag moves the boundary by one CTA. Late binding for every CTA would pay
+the bind round trip on each refill for no gain (`rt_raycast-mc` +1.3–1.9 %).
+A cluster's followers, locked behind its first member, and FRAGMENT beats
+fill the skid by room.
 
 ---
 
@@ -292,6 +311,18 @@ A draw is a launch like any other: its `start` takes the next `ctx_id`, and
 the kick carries it to every engine, whose fragment launches stamp it into
 their envelopes (`VX_raster_launch`). Two draws of the same fragment shader
 are therefore two contexts at the dispatcher (§5.6).
+
+### 3.3 The launch tail
+
+The KMU marks the grid's last `TAIL_CTAS` CTAs (`NUM_CLUSTERS × NUM_CORES ×
+NUM_WARPS`, the device's warp slots) with the bus's `tail` bit, which the
+fan-out binds late (§2.4). It counts the CTAs left from the grid size, a
+product of the grid DCRs that it builds one shift-add per cycle after each
+grid-dimension write (`x·y`, then `·z`, each pass ending when the multiplier
+has no ones left): a few cycles for any real grid, settled long before
+`start`. A `start` that finds it still busy marks every CTA of that launch
+`tail`, which costs only the bind round trip on each refill. SimX takes the
+same count from its grid dimensions.
 
 ---
 
@@ -417,6 +448,12 @@ The occupancy bound is registered, the LMEM multiply is latched at accept,
 and the warp count is captured at accept into `cta_size_r` so retirement
 keeps the RAM read port to itself. What remains on the handshake is a mask
 compare against `slot_valid_r`.
+
+With `valid` low, `ready` is the idle ready the launch routers bind tail CTAs
+by (§2.4): `state == IDLE`, no retirement write, and a free slot in the slot map
+of the last admitted launch (`idle_usable_r`, all slots after reset). It reads
+registers only, as an idle beat's data is arbitrary. It is a placement hint: a
+launch that then needs a slot the map did not show waits as before.
 
 `payload_inflight` and the second term exist only with a lane-payload
 master. After a header with `has_lane_payload`, `payload_beat` is set and
@@ -784,18 +821,17 @@ CTA, the round-robin `tail_slot_` and `win_k_` for a cluster), and the
 
 The KMU→core transport is modelled as per-core **launch lanes**: each lane is
 a registered boundary stage feeding the dispatcher's endpoint, and the KMU
-additionally paces every core with explicit credits — `LAUNCH_CREDITS = 2`
-per core ([`kmu.h:58`](../../sim/simx/kmu/kmu.h#L58)) — spent when a CTA is
-sent and returned by the dispatcher one message per admission
-([`cta_dispatcher.cpp:175`](../../sim/simx/cta_dispatcher.cpp#L175)). The
-bound is the two-entry output skid in front of each core made explicit, so a
-busy core never holds more unadmitted CTAs than the RTL's skid would, and
-pacing rests on slot accounting rather than on peeking at the consumer's
-state. The depth matters for placement, not only for pacing: every CTA
-committed to a busy core is one a core that frees a slot sooner cannot take.
-RTL needs no counter: its registered output skids apply the same bound as
-wires. The lanes are flat, one per core, so the model is exact while a single
-level of the tree fans out; where two levels fan out (several clusters of
+paces every core with explicit accounting
+([`kmu.cpp`](../../sim/simx/kmu/kmu.cpp)). The dispatcher returns a
+`kmu_credit_t` when it admits a launch or its idle ready (§4.4) changes
+([`cta_dispatcher.cpp`](../../sim/simx/cta_dispatcher.cpp)). With several
+cores the KMU binds a tail message (§2.4) only to a core with none of its
+launches in flight that last reported idle ready, acting, as the routers do,
+on the tail of the CTA presented a cycle earlier. Every other launch is paced
+by `LAUNCH_CREDITS = 2`, the two-entry skid made explicit. Pacing rests
+on slot accounting rather than on peeking at the consumer's state. The lanes
+are flat, one per core, so the model is exact while a single level of the tree
+fans out; where two levels fan out (several clusters of
 several cores, or several sockets of several cores) the upper level's shared
 skids are not modelled.
 
@@ -809,7 +845,7 @@ The differences are deliberate, not drift:
 | Bus payload | `cluster_size` (scalar), `aligned_lmem_size`, `lmem_slots` | `cluster_dim[3]`, raw `lmem_size` |
 | `cta_id` on the bus | absent | present (model-only, unused as identity) |
 | Stride rounding | in the KMU | in the dispatcher |
-| Launch pacing | elastic-skid back-pressure | explicit credits (`LAUNCH_CREDITS = 2`) |
+| Launch pacing | skid room; tail CTAs late-bound on the sampled idle `ready` | `LAUNCH_CREDITS = 2`; tail CTAs on the idle-ready messages |
 
 A fragment wave is a launch on both sides: the cluster's raster engine packs
 covered quads into warps and sends each to its owner core, where a per-core
@@ -824,7 +860,7 @@ header the merge takes nothing but that master's payload beat, and the
 dispatcher takes no header until the last payload warp's record is written
 (`payload_inflight`), so a held header holds the merge and, through the
 lane's back-pressure, the raster launch builder. The merge returns the dispatcher's
-admission credits to the KMU only for the KMU's own CTAs.
+idle ready to the KMU, and an admission only for the KMU's own CTAs.
 
 The `cluster_dim[3]`-vs-`cluster_size` split is a real ABI divergence, though
 a benign one — SimX computes the product where RTL receives it

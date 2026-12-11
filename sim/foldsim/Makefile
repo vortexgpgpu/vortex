@@ -43,7 +43,7 @@ TOP := foldsim_afu
 # The simulation models of the Xilinx floating-point cores the simulator may
 # instantiate (its FPU of type DSP): Verilator cannot run their netlists.
 # The kernel is the image's: Foldsim's shell, the simulator and the top the
-# flow generates for the manifest (hw/syn/foldsim's kernel_srcs.f, folded
+# flow generates (hw/syn/foldsim's kernel_srcs.f, folded
 # memory ports' threaded endpoint included).
 KERNEL_SRCS := $(WORK_DIR)/kernel_srcs.f
 RTL_SRCS := $(SRC_DIR)/xilinx_fp_models.sv -f $(KERNEL_SRCS)
@@ -59,9 +59,9 @@ lib: $(DESTDIR)/$(PROJECT)
 
 # The simulator, generated for these CONFIGS by the image's own flow.
 $(GEN_SV): force
-	$(MAKE) -C $(ROOT_DIR)/hw/syn/foldsim generate kernel-srcs TARGET=hw $(if $(FOLDSIM_MANIFEST),FOLDSIM_MANIFEST=$(FOLDSIM_MANIFEST)) FOLDSIM_WORK_DIR=$(WORK_DIR) CONFIGS='$(CONFIGS)' \
-		$(if $(PERF),PERF=$(PERF)) $(if $(FOLDSIM_CLASSES),FOLDSIM_CLASSES='$(FOLDSIM_CLASSES)') \
-		$(if $(FOLDSIM_LIFT),FOLDSIM_LIFT='$(FOLDSIM_LIFT)') $(if $(CIRCT_BIN),CIRCT_BIN=$(CIRCT_BIN)) \
+	$(MAKE) -C $(ROOT_DIR)/hw/syn/foldsim generate kernel-srcs TARGET=hw FOLDSIM_WORK_DIR=$(WORK_DIR) CONFIGS='$(CONFIGS)' \
+		$(if $(PERF),PERF=$(PERF)) \
+		$(if $(CIRCT_BIN),CIRCT_BIN=$(CIRCT_BIN)) \
 		$(if $(FOLDSIM_FLAGS),FOLDSIM_FLAGS='$(FOLDSIM_FLAGS)') \
 		$(if $(LIFT_PYTHON),LIFT_PYTHON=$(LIFT_PYTHON)) $(if $(FOLDSIM),FOLDSIM=$(FOLDSIM)) \
 		$(if $(FOLDSIM_VMEM_CACHE_ROWS),FOLDSIM_VMEM_CACHE_ROWS=$(FOLDSIM_VMEM_CACHE_ROWS)) \

@@ -162,6 +162,7 @@ module VX_raster_launch import VX_gpu_pkg::*, VX_raster_pkg::*; #(
     assign kmu_bus_if.kind  = KMU_KIND_FRAGMENT;
     assign kmu_bus_if.eop   = payload_beat_r;
     assign kmu_bus_if.dest  = KMU_DEST_W'(owner_r);
+    assign kmu_bus_if.tail  = 1'b1;   // compute only; an idle link reads it set
     assign kmu_bus_if.data  = payload_beat_r ? KMU_DATAW'(lane_slice) : KMU_DATAW'(frag_req);
 
     wire out_fire = kmu_bus_if.valid && kmu_bus_if.ready;

@@ -105,12 +105,12 @@
   <rect x="538" y="112" width="200" height="72" rx="6" class="box"/>
   <text x="638" y="138" class="t" text-anchor="middle">frontend slice 0</text>
   <text x="638" y="158" class="ts" text-anchor="middle">wid mod 2 = 0</text>
-  <text x="638" y="174" class="ts" text-anchor="middle">own icache port</text>
+  <text x="638" y="174" class="ts" text-anchor="middle">own fetch L0 (or icache port)</text>
   <line x1="638" y1="184" x2="638" y2="210" class="flow"/>
   <rect x="752" y="112" width="200" height="72" rx="6" class="box"/>
   <text x="852" y="138" class="t" text-anchor="middle">frontend slice 1</text>
   <text x="852" y="158" class="ts" text-anchor="middle">wid mod 2 = 1</text>
-  <text x="852" y="174" class="ts" text-anchor="middle">own icache port</text>
+  <text x="852" y="174" class="ts" text-anchor="middle">own fetch L0 (or icache port)</text>
   <line x1="852" y1="184" x2="852" y2="210" class="flow"/>
   <rect x="538" y="212" width="414" height="40" rx="6" class="core"/>
   <text x="745" y="237" class="t" text-anchor="middle">VX_frontend_xbar: combinational routing</text>

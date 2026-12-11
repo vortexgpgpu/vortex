@@ -4,7 +4,7 @@ The complete reference for the Vortex cache: the bus contract it speaks, the
 operations it understands, the bank pipeline that executes them, how it scales,
 how it is flushed, and every knob that shapes it.
 
-**Files:** [hw/rtl/cache/](../../hw/rtl/cache/) — 15 modules, ~4.9k lines.
+**Files:** [hw/rtl/cache/](../../hw/rtl/cache/) — 17 files.
 
 | Module | Role |
 |---|---|
@@ -12,6 +12,7 @@ how it is flushed, and every knob that shapes it.
 | [VX_cache_wrap.sv](../../hw/rtl/cache/VX_cache_wrap.sv) | bypass + cache — the L2/L3 entry point |
 | [VX_cache_bypass.sv](../../hw/rtl/cache/VX_cache_bypass.sv) | non-cacheable routing and whole-cache passthrough |
 | [VX_cache.sv](../../hw/rtl/cache/VX_cache.sv) | four crossbars + N banks |
+| [VX_cache_req_port.sv](../../hw/rtl/cache/VX_cache_req_port.sv) | one cache input up to the bank arbiters: flush token, admission, bank select, request stage |
 | [VX_cache_bank.sv](../../hw/rtl/cache/VX_cache_bank.sv) | the pipeline (1294 lines — the heart of the design) |
 | [VX_cache_tags.sv](../../hw/rtl/cache/VX_cache_tags.sv) | single-array tag store + decoupled per-sector dirty LUTRAM |
 | [VX_cache_data.sv](../../hw/rtl/cache/VX_cache_data.sv) | word-sliced, way-folded data array |
@@ -21,12 +22,13 @@ how it is flushed, and every knob that shapes it.
 | [VX_cache_flush.sv](../../hw/rtl/cache/VX_cache_flush.sv) | per-bank init/flush walk FSM |
 | [VX_cache_amo.sv](../../hw/rtl/cache/VX_cache_amo.sv), [VX_amo_unit.sv](../../hw/rtl/cache/VX_amo_unit.sv), [VX_amo_alu.sv](../../hw/rtl/cache/VX_amo_alu.sv) | atomics at the LLC, probe/passthrough above it |
 | [VX_cache_define.vh](../../hw/rtl/cache/VX_cache_define.vh) | geometry macros |
+| [VX_icache_l0.sv](../../hw/rtl/cache/VX_icache_l0.sv) | a fetch slice's L0 instruction cache in front of the icache ([fetch L0](mlp_optimizations.md#fetch-l0)) |
 
 Main properties:
 
 - High-bandwidth transfer with multi-bank parallelism
 - Non-blocking pipelined architecture with a per-bank MSHR and fill forwarding
-- Configurable design: icache, dcache, L2, L3, and four graphics caches
+- Configurable design: icache, dcache, L2, L3, four graphics caches, and a fetch L0 per frontend slice
 - Write-through or write-back operation, derived per level from coherence role
 - Sectored lines (decoupled tag/fill granularity) at the last-level caches
 - Atomic memory operations executed at the last-level cache
@@ -46,7 +48,8 @@ The GPU stack instantiates only two entry points. `VX_cache` and
 
 | Level | Module | Instantiated at | Notes |
 |---|---|---|---|
-| icache | `VX_cache_cluster` | [VX_socket.sv:134](../../hw/rtl/VX_socket.sv#L134) | `NUM_BANKS=1`, `NUM_REQS=1`, `WRITE_ENABLE=0`, never LLC |
+| fetch L0 | `VX_icache_l0` | [VX_core.sv](../../hw/rtl/core/VX_core.sv) | one per frontend slice, `VX_CFG_ICACHE_L0_ENABLE`; read-only, `VX_CFG_ICACHE_L0_LINES` (32) lines in two-way sets with LRU replacement, not a `VX_cache` |
+| icache | `VX_cache_cluster` | [VX_socket.sv:169](../../hw/rtl/VX_socket.sv#L169) | `NUM_BANKS=ICACHE_NUM_BANKS`, `NUM_REQS=ICACHE_NUM_REQS` (both 1 with the fetch L0), `WRITE_ENABLE=0`, never LLC |
 | dcache | `VX_cache_cluster` | [VX_socket.sv:179](../../hw/rtl/VX_socket.sv#L179) | `NC_ENABLE=1`, `AMO_ENABLE=EXT_A`, LLC when no L2/L3 |
 | tcache | `VX_cache_cluster` | [VX_socket.sv:350](../../hw/rtl/VX_socket.sv#L350) | texture sampler, `EXT_TEX_ENABLE` |
 | rtcache | `VX_cache_cluster` | [VX_socket.sv:475](../../hw/rtl/VX_socket.sv#L475) | ray-tracing unit, `EXT_RTU_ENABLE` |
@@ -448,7 +451,9 @@ Two details make it correct:
 - The head is claimed only when the response slot is free this cycle — the
   commit-stage response has priority. Otherwise the head stays visible to the
   arbiter and drains through the normal replay path, so a busy hit stream cannot
-  starve the chain.
+  starve the chain. A head that finds the response queue full instead holds
+  (`fwd_head` without `fwd_fire`): replays and fills wait behind it, but new
+  core requests still enter, and a same-line miss links to the open chain.
 - At `PIPE_EX > 0` a back-to-back fill is held off (`fill_inflight`) while one is
   in flight, because the sector lives only in the buffer until its stD write. At
   `PIPE_EX = 0` the array write samples the buffer on the same edge a new fill
@@ -651,7 +656,8 @@ drop legs that finished early.
 **The icache flush stays local** (`FLUSH_FORWARD=0`): it holds no dirty data,
 and the dcache's flush already walks and invalidates every shared level the
 icache reads through. So the two L1s flush concurrently, and only the dcache's
-tokens reach the next level.
+tokens reach the next level. The icache flush request also invalidates the
+frontend slices' fetch L0s.
 
 The dcache flush waits for the core's stores to leave the LSU:
 
@@ -1206,10 +1212,12 @@ packets on the links. The LSU's pending pool sizes from
 dcache MSHRs, which a miss holds only below the dcache, do not count the L1
 link.
 
-**Icache exceptions.** The icache has no `NUM_BANKS`, `WRITEBACK`, `DIRTYBYTES`,
-`LINE_SIZE`, `WORD_SIZE`, or `SECTOR_SIZE` knob. Its geometry beyond size and ways
-is fixed in `VX_gpu_pkg.sv` and at its instantiation (`NUM_BANKS=1`, `NUM_REQS=1`,
-`WRITE_ENABLE=0`). Likewise L2/L3 have no `WORD_SIZE` knob — `L2_WORD_SIZE` is
+**Icache exceptions.** The icache has no `WRITEBACK`, `DIRTYBYTES`,
+`LINE_SIZE`, `WORD_SIZE`, or `SECTOR_SIZE` knob. Its geometry beyond size, ways
+and `VX_CFG_ICACHE_NUM_BANKS` is fixed in `VX_gpu_pkg.sv` and at its
+instantiation (`WRITE_ENABLE=0`): with the fetch L0 it has one request port and
+an 8-byte word (one L0 fill beat), and with the L0 off one port per frontend
+slice and a 4-byte word. Likewise L2/L3 have no `WORD_SIZE` knob — `L2_WORD_SIZE` is
 `L1_LINE_SIZE` and `L3_WORD_SIZE` is `L2_SECTOR_SIZE`.
 
 ### 8.5 Banking and memory ports
