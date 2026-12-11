@@ -377,3 +377,24 @@ builds:
     -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
     -DVX_CFG_EXT_RTU_ENABLE
     -DVX_CFG_EXT_DXA_ENABLE
+
+# One core of the a100 / h100 profiles: the profile's front end (fetch L0,
+# per-slice fetch, ibuffer) and core shape at the profile's XLEN.
+- id: fe_a100
+  group: gpu
+  opt_in: true
+  dut: vortex
+  clock_mhz: 300
+  interfaces: VX_core VX_socket VX_cluster
+  xlen: 64
+  profile: a100
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_CLUSTERS=1
+- id: fe_h100
+  group: gpu
+  opt_in: true
+  dut: vortex
+  clock_mhz: 300
+  interfaces: VX_core VX_socket VX_cluster
+  xlen: 64
+  profile: h100
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_CLUSTERS=1
