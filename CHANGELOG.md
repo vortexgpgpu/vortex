@@ -110,9 +110,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   `toolchain_install.sh --beacon`) checks every DUT's deepest path and area against baselines in minutes, beside `perf_gate`.
   *Why:* a Fmax regression is named on the change that causes it, not by the nightly FPGA gate.
 
-- **TFR rounding mode and alignment window (`VX_CFG_TCU_ROUND_MODE`, `VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}`).** `RNE`
-  (default) or NVIDIA's `RTZ`, and the product-alignment bits per format; the `a100`/`h100` profiles set those parts' numerics.
-  *Why:* Vortex can model a given tensor core's accuracy. See [tensor_core_fused_dot_product_unit.md](docs/designs/tensor_core_fused_dot_product_unit.md).
+- **TFR rounding (`VX_CFG_TCU_ROUND_MODE`: `RNE` default, or `RTZ`) and window bits (`VX_CFG_TCU_ALIGN_BITS_{TF32,FP16,FP8}`).**
+  *Why:* `a100`/`h100` model those parts' numerics; see [the FEDP doc](docs/designs/tensor_core_fused_dot_product_unit.md).
 
 ### Changed
 
