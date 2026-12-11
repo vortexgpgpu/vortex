@@ -73,9 +73,14 @@ import VX_tcu_pkg::*;
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     VX_execute_if.tap       tcu_exec_if [`VX_CFG_NUM_TCU_BLOCKS],
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data,
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data,
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_tbuf_ready,
+    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_bbuf_rs2_data,
+    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_bbuf_ready,
+    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_cta_conflict,
+    VX_mem_bus_if.master    tcu_abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS],
+`ifdef PERF_ENABLE
+    output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_stalls,
+    output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads,
+`endif
 `endif
 
     // scheduler interfaces
@@ -158,9 +163,14 @@ import VX_tcu_pkg::*;
         .reset            (reset),
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         .exec_if          (tcu_exec_if),
-        .tbuf_rs1_data    (tcu_tbuf_rs1_data),
-        .tbuf_rs2_data    (tcu_tbuf_rs2_data),
-        .tbuf_ready       (tcu_tbuf_ready),
+        .bbuf_rs2_data    (tcu_bbuf_rs2_data),
+        .bbuf_ready       (tcu_bbuf_ready),
+        .cta_conflict     (tcu_cta_conflict),
+        .abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef PERF_ENABLE
+        .abuf_stalls      (tcu_abuf_stalls),
+        .abuf_lmem_reads  (tcu_abuf_lmem_reads),
+    `endif
     `endif
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (lsu_tcu_mem_if),

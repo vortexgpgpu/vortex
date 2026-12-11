@@ -480,15 +480,12 @@ package VX_tcu_pkg;
     typedef struct packed {
         logic                       valid;
         logic [UUID_WIDTH-1:0]      uuid;   // originating WGMMA instruction uuid
-        logic [NW_WIDTH-1:0]        wid;
         logic [NCTA_WIDTH-1:0]      cta_id;
         logic [3:0]                 step_m;
         logic [3:0]                 step_n;
         logic [3:0]                 step_k;
         logic [1:0]                 cd_nregs;
-        logic [`VX_CFG_XLEN-1:0]    desc_a;
         logic [`VX_CFG_XLEN-1:0]    desc_b;
-        logic                       a_is_smem;
         // Precomputed per-uop expansion phase; avoids re-deriving from
         // step_m/step_n/step_k at every consumer.
         logic                       is_first_uop;

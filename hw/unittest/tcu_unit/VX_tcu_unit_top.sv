@@ -169,9 +169,19 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
     VX_execute_if #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) tcu_exec_if [`VX_CFG_NUM_TCU_BLOCKS] ();
-    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tcu_tbuf_rs1_data;
-    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_tbuf_rs2_data;
-    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_tbuf_ready;
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tcu_bbuf_rs2_data;
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_bbuf_ready;
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tcu_cta_conflict;
+    VX_mem_bus_if #(
+        .DATA_SIZE  (`VX_CFG_LMEM_NUM_BANKS * LSU_WORD_SIZE),
+        .TAG_WIDTH  (TCU_LMEM_BLK_TAG_W),
+        .ATTR_WIDTH (LMEM_DMA_ATTR_W),
+        .ADDR_WIDTH (TCU_LMEM_BANK_ADDR_W)
+    ) tcu_abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS] ();
+`ifdef PERF_ENABLE
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_stalls;
+    wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads;
+`endif
 `endif
 
     VX_tcu_unit #(
@@ -182,9 +192,14 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
         .reset            (reset),
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         .exec_if          (tcu_exec_if),
-        .tbuf_rs1_data    (tcu_tbuf_rs1_data),
-        .tbuf_rs2_data    (tcu_tbuf_rs2_data),
-        .tbuf_ready       (tcu_tbuf_ready),
+        .bbuf_rs2_data    (tcu_bbuf_rs2_data),
+        .bbuf_ready       (tcu_bbuf_ready),
+        .cta_conflict     (tcu_cta_conflict),
+        .abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef PERF_ENABLE
+        .abuf_stalls      (tcu_abuf_stalls),
+        .abuf_lmem_reads  (tcu_abuf_lmem_reads),
+    `endif
     `endif
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (tcu_mem_if),
@@ -193,16 +208,21 @@ module VX_tcu_unit_top import VX_gpu_pkg::*, VX_tcu_pkg::*; (
         .commit_if        (commit_if)
     );
 
-    // the core-wide WGMMA tile buffers the TCU blocks share
+    // the core-wide WGMMA state the TCU blocks share
     VX_tcu_shared #(
         .INSTANCE_ID ("tcu_unit_top"),
         .BLOCK_SIZE  (`VX_CFG_NUM_TCU_BLOCKS)
     ) tcu_shared (
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         .exec_if          (tcu_exec_if),
-        .tbuf_rs1_data    (tcu_tbuf_rs1_data),
-        .tbuf_rs2_data    (tcu_tbuf_rs2_data),
-        .tbuf_ready_eff   (tcu_tbuf_ready),
+        .bbuf_rs2_data    (tcu_bbuf_rs2_data),
+        .bbuf_ready       (tcu_bbuf_ready),
+        .cta_conflict     (tcu_cta_conflict),
+        .abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef PERF_ENABLE
+        .abuf_stalls      (tcu_abuf_stalls),
+        .abuf_lmem_reads  (tcu_abuf_lmem_reads),
+    `endif
         .tcu_lmem_if      (tcu_lmem_if),
     `endif
         .clk              (clk),

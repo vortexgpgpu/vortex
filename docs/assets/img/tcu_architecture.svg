@@ -103,7 +103,7 @@
   <text x="704" y="524" class="ts">micro-op of the resident one</text>
   <rect x="692" y="558" width="190" height="150" rx="4" class="mem"/>
   <text x="704" y="580" class="t"><tspan class="num">⑤a</tspan> VX_tcu_abuf × Q</text>
-  <text x="704" y="602" class="ts">per block</text>
+  <text x="704" y="602" class="ts">in each VX_tcu_block</text>
   <text x="704" y="626" class="ts">one k-stripe of A:</text>
   <text x="704" y="642" class="ts">M_STEPS blocks</text>
   <rect x="898" y="558" width="190" height="150" rx="4" class="mem"/>

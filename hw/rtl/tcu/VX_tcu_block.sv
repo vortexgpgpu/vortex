@@ -13,9 +13,9 @@
 
 `include "VX_define.vh"
 
-// One TCU block: the MMA datapath and the TCU_LD unit that fills its metadata
-// RAM, with WGMMA operands supplied by the core-wide tile buffers
-// (VX_tcu_shared).
+// One TCU block: the MMA datapath, the TCU_LD unit that fills its metadata
+// RAM, and the WGMMA A buffer, filled through the core's LMEM port. The WGMMA
+// B operand comes from the core-wide B buffer (VX_tcu_shared).
 module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter `STRING BLOCK_STR   = ""
@@ -26,11 +26,17 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire              reset,
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-    // MMA execute handshake observed by the WGMMA tile buffers
+    // MMA execute handshake observed by the core-wide WGMMA state
     VX_execute_if.tap       exec_if,
-    input wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
-    input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tbuf_rs2_data,
-    input wire              tbuf_ready,
+    input wire [TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   bbuf_rs2_data,
+    input wire              bbuf_ready,
+    input wire              cta_conflict,
+    // the A buffer's LMEM fill
+    VX_mem_bus_if.master    abuf_lmem_if,
+`ifdef PERF_ENABLE
+    output wire [PERF_CTR_BITS-1:0] abuf_stalls,
+    output wire [PERF_CTR_BITS-1:0] abuf_lmem_reads,
+`endif
 `endif
 
 `ifdef TCU_META_ENABLE
@@ -139,6 +145,80 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign exec_if.valid = core_execute_if.valid;
     assign exec_if.ready = core_execute_if.ready;
     assign exec_if.data  = core_execute_if.data;
+
+    // The A buffer holds the k-stripe of A that the block's WGMMA compute
+    // uops read from shared memory. A setup uop latches the descriptor; a
+    // first compute uop with no setup carries it live.
+    localparam ABUF_BANK_ADDR_WIDTH = `VX_CFG_LMEM_LOG_SIZE
+                                    - $clog2(`VX_CFG_XLEN / 8)
+                                    - $clog2(`VX_CFG_LMEM_NUM_BANKS);
+
+    wire is_wgmma = (core_execute_if.data.op_type == INST_TCU_WGMMA)
+                `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                 || (core_execute_if.data.op_type == INST_TCU_WGMMA_SP)
+                `endif
+                 ;
+    wire is_setup_uop = is_wgmma && !core_execute_if.data.header.wb;
+    wire needs_setup =
+        `ifdef VX_CFG_TCU_FEDP2K
+            is_wgmma && !core_execute_if.data.op_args.tcu.a_from_smem
+        `ifdef VX_CFG_TCU_SPARSE_ENABLE
+            && (core_execute_if.data.op_type != INST_TCU_WGMMA_SP)
+        `endif
+        `else
+            1'b0
+        `endif
+            ;
+    wire exec_fire     = core_execute_if.valid && core_execute_if.ready;
+    wire use_live_desc = is_wgmma && core_execute_if.data.op_args.tcu.is_first_uop && !needs_setup;
+
+    reg [`VX_CFG_XLEN-1:0] desc_a_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            desc_a_r <= '0;
+        end else if (exec_fire && (is_setup_uop || use_live_desc)
+                  && core_execute_if.data.op_args.tcu.a_from_smem) begin
+            desc_a_r <= core_execute_if.data.rs1_data[0];
+        end
+    end
+
+`ifdef VX_CFG_TCU_SPARSE_ENABLE
+    wire abuf_is_sparse = (core_execute_if.data.op_type == INST_TCU_WGMMA_SP);
+`else
+    wire abuf_is_sparse = 1'b0;
+`endif
+
+    wire abuf_ready;
+    wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] abuf_rs1_data;
+
+    VX_tcu_abuf #(
+        .INSTANCE_ID    (`SFORMATF(("%s-abuf%s", INSTANCE_ID, BLOCK_STR))),
+        .NUM_BANKS      (`VX_CFG_LMEM_NUM_BANKS),
+        .BANK_ADDR_WIDTH(ABUF_BANK_ADDR_WIDTH)
+    ) abuf (
+        .clk            (clk),
+        .reset          (reset),
+    `ifdef PERF_ENABLE
+        .abuf_stalls    (abuf_stalls),
+        .lmem_reads     (abuf_lmem_reads),
+    `endif
+        .req_wid        (core_execute_if.data.header.wid),
+        .req_valid      (core_execute_if.valid && is_wgmma && !is_setup_uop && !cta_conflict),
+        .req_setup      (exec_fire && is_setup_uop),
+        .req_step_m     (core_execute_if.data.op_args.tcu.step_m),
+        .req_step_n     (core_execute_if.data.op_args.tcu.step_n),
+        .req_step_k     (core_execute_if.data.op_args.tcu.step_k),
+        .req_desc_a     (use_live_desc ? core_execute_if.data.rs1_data[0] : desc_a_r),
+        .req_a_is_smem  (core_execute_if.data.op_args.tcu.a_from_smem),
+        .req_is_sparse  (abuf_is_sparse),
+        .req_uuid       (core_execute_if.data.header.uuid),
+        .tcu_lmem_if    (abuf_lmem_if),
+        .abuf_ready     (abuf_ready),
+        .abuf_rs1_data  (abuf_rs1_data)
+    );
+
+    // a setup uop reads no operand
+    wire tbuf_ready = is_setup_uop || (abuf_ready && bbuf_ready && !cta_conflict);
 `endif
 
     VX_tcu_core #(
@@ -152,8 +232,8 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .clk        (clk),
         .reset      (reset),
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
-        .tbuf_rs1_data (tbuf_rs1_data),
-        .tbuf_rs2_data (tbuf_rs2_data),
+        .tbuf_rs1_data (abuf_rs1_data),
+        .tbuf_rs2_data (bbuf_rs2_data),
         .tbuf_ready    (tbuf_ready),
     `endif
     `ifdef TCU_META_ENABLE

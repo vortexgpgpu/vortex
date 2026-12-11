@@ -134,7 +134,7 @@ one port per slice or per block, in every structure.
 | CTA launch | [`VX_cta_dispatch`](../../hw/rtl/core/VX_cta_dispatch.sv) in the core scheduler, one lane per frontend slice (`NUM_LANES = FW`) | a CTA's warps span slices |
 | barriers, wspawn, warp retirement | [`VX_warp_shared_unit`](../../hw/rtl/core/VX_warp_shared_unit.sv) | a barrier counts warps of every slice |
 | DXA, TEX and RTU buses | [`VX_sfu_shared`](../../hw/rtl/core/VX_sfu_shared.sv) | one accelerator of each kind per core; the SFU blocks are arbitrated onto it |
-| WGMMA tile buffers | [`VX_tcu_shared`](../../hw/rtl/tcu/VX_tcu_shared.sv) | a warpgroup's B operand is common to its TCU blocks |
+| WGMMA B buffer, lockstep gate, TCU LMEM port | [`VX_tcu_shared`](../../hw/rtl/tcu/VX_tcu_shared.sv) | a warpgroup's B operand is common to its TCU blocks; each block's A buffer stays in the block and only its refill reaches the port |
 | icache ports | [`VX_core`](../../hw/rtl/core/VX_core.sv): the fetch L0s' arbiter and the flush injector | the core's boundary to the socket's icache: one request port, which the frontend slices' fetch L0s share, or with the L0 off one per frontend slice (`ICACHE_NUM_REQS` = 1 or FW) |
 | dcache, local memory | [`VX_mem_unit`](../../hw/rtl/core/VX_mem_unit.sv) | one memory system per core |
 

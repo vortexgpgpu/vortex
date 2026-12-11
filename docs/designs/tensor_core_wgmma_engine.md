@@ -196,10 +196,11 @@ when the sequence starts with a setup micro-op (§3.5).
 blocks ([`VX_tcu_block.sv`](../../hw/rtl/tcu/VX_tcu_block.sv)), one per issue
 slot. `VX_lane_dispatch` feeds each block; inside it, `op_type` steers
 `TCU_LD` to the block's address generator and every MMA micro-op to its
-`VX_tcu_core`, and muxes `ready` accordingly. `VX_tcu_shared` (in `VX_core`)
-holds `VX_tcu_wgmma`, which **observes** every block's execute interface,
-builds the tile-buffer requests and returns operand data and a ready, but
-never drives the handshake. `VX_lane_gather` merges both consumers' results.
+`VX_tcu_core`, and muxes `ready` accordingly. Each block also holds its A
+buffer (§3.5). `VX_tcu_shared` (in `VX_core`) holds `VX_tcu_wgmma`, which
+**observes** every block's execute interface, builds the B-buffer requests and
+returns the B operand, a ready and the lockstep gate, but never drives the
+handshake. `VX_lane_gather` merges both consumers' results.
 
 ### 3.3 ③ Metadata load
 
@@ -235,14 +236,14 @@ downstream ready; a simulation assertion catches a missing mask.
 
 ![WGMMA operand sourcing](../assets/img/tcu_wgmma_operands.svg)
 
-[`VX_tcu_tbuf.sv`](../../hw/rtl/tcu/VX_tcu_tbuf.sv) holds:
-
-- **⑤a `VX_tcu_abuf`, one per block:** one k-stripe (the `M_STEPS` A blocks of
-  the current `k`), keyed `{descriptor, step_k}`, serving the block selected
-  by `step_m`. It refetches on the first compute micro-op of every WGMMA,
-  because a K-tile loop rewrites the slab in place and reissues the same
-  descriptor.
-- **⑤b `VX_tcu_bbuf`, one per unit:** the B row holding block `(k, n)`, keyed
+- **⑤a `VX_tcu_abuf`, one per block, in `VX_tcu_block`:** one k-stripe (the
+  `M_STEPS` A blocks of the current `k`), keyed `{descriptor, step_k}`,
+  serving the block selected by `step_m`. It refetches on the first compute
+  micro-op of every WGMMA, because a K-tile loop rewrites the slab in place
+  and reissues the same descriptor.
+- **⑤b `VX_tcu_bbuf`, one per unit, in
+  [`VX_tcu_tbuf.sv`](../../hw/rtl/tcu/VX_tcu_tbuf.sv):** the B row holding
+  block `(k, n)`, keyed
   `{descriptor, B-row index}`, driving all `Q` cores from the same storage. A
   B row is one TCU block (`TCU_BLOCK_CAP` words) of `B_SUB_BLOCKS`
   consecutive blocks; a bank row (`NUM_BANKS × XLEN` bits) carries
@@ -250,8 +251,9 @@ downstream ready; a simulation assertion catches a missing mask.
   row is resident is served without a refill, except on a WGMMA's first
   micro-ops, which always refetch.
 
-The `Q + 1` buffers share one bank-parallel local-memory read port through an
-arbiter. Sub-word extraction happens in the core.
+The `Q + 1` buffers share one bank-parallel local-memory read port through a
+fixed-priority arbiter in `VX_tcu_tbuf`, A buffers first. Only an A buffer's
+refill leaves its block. Sub-word extraction happens in the core.
 
 Descriptors are latched when the first compute micro-op fires, so the refill
 starts without a bubble. One case needs a **setup micro-op**, which has no

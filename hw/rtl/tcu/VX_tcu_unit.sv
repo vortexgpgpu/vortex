@@ -22,11 +22,16 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire              reset,
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-    // per-block ports of the core-wide WGMMA tile buffers (VX_tcu_shared)
+    // per-block ports of the core-wide WGMMA state (VX_tcu_shared)
     VX_execute_if.tap       exec_if [`VX_CFG_NUM_TCU_BLOCKS],
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tbuf_rs2_data,
-    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] tbuf_ready,
+    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   bbuf_rs2_data,
+    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] bbuf_ready,
+    input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] cta_conflict,
+    VX_mem_bus_if.master    abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS],
+`ifdef PERF_ENABLE
+    output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] abuf_stalls,
+    output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] abuf_lmem_reads,
+`endif
 `endif
 
 `ifdef TCU_META_ENABLE
@@ -158,9 +163,14 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .reset            (reset),
         `ifdef VX_CFG_TCU_WGMMA_ENABLE
             .exec_if          (exec_if[block_idx]),
-            .tbuf_rs1_data    (tbuf_rs1_data[block_idx]),
-            .tbuf_rs2_data    (tbuf_rs2_data[block_idx]),
-            .tbuf_ready       (tbuf_ready[block_idx]),
+            .bbuf_rs2_data    (bbuf_rs2_data[block_idx]),
+            .bbuf_ready       (bbuf_ready[block_idx]),
+            .cta_conflict     (cta_conflict[block_idx]),
+            .abuf_lmem_if     (abuf_lmem_if[block_idx]),
+        `ifdef PERF_ENABLE
+            .abuf_stalls      (abuf_stalls[block_idx]),
+            .abuf_lmem_reads  (abuf_lmem_reads[block_idx]),
+        `endif
         `endif
         `ifdef TCU_META_ENABLE
             .tcu_mem_if       (block_mem_if[block_idx]),

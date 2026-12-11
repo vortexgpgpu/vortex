@@ -13,8 +13,9 @@
 
 `include "VX_define.vh"
 
-// TCU state shared by every TCU block: the WGMMA tile buffers (a warpgroup's
-// B operand is common to its blocks).
+// TCU state shared by every TCU block: the WGMMA B buffer (a warpgroup's B
+// operand is common to its blocks), the CTA lockstep gate, and the LMEM port
+// the blocks' A buffers fill through.
 module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter BLOCK_SIZE = `VX_CFG_NUM_TCU_BLOCKS
@@ -25,9 +26,15 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     VX_execute_if.monitor   exec_if [BLOCK_SIZE],
-    output wire [BLOCK_SIZE-1:0][TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] tbuf_rs1_data,
-    output wire [BLOCK_SIZE-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   tbuf_rs2_data,
-    output wire [BLOCK_SIZE-1:0] tbuf_ready_eff,
+    output wire [BLOCK_SIZE-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0]   bbuf_rs2_data,
+    output wire [BLOCK_SIZE-1:0] bbuf_ready,
+    output wire [BLOCK_SIZE-1:0] cta_conflict,
+    // the blocks' A-buffer fills
+    VX_mem_bus_if.slave     abuf_lmem_if [BLOCK_SIZE],
+`ifdef PERF_ENABLE
+    input wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] abuf_stalls,
+    input wire [BLOCK_SIZE-1:0][PERF_CTR_BITS-1:0] abuf_lmem_reads,
+`endif
     // Bank-parallel LMEM read port
     VX_mem_bus_if.master    tcu_lmem_if,
 `endif
@@ -52,10 +59,15 @@ module VX_tcu_shared import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .tcu_perf       (tcu_perf),
     `endif
         .exec_if        (exec_if),
+        .abuf_lmem_if   (abuf_lmem_if),
+    `ifdef PERF_ENABLE
+        .abuf_stalls    (abuf_stalls),
+        .abuf_lmem_reads(abuf_lmem_reads),
+    `endif
         .tcu_lmem_if    (tcu_lmem_if),
-        .tbuf_rs1_data  (tbuf_rs1_data),
-        .tbuf_rs2_data  (tbuf_rs2_data),
-        .tbuf_ready_eff (tbuf_ready_eff)
+        .bbuf_rs2_data  (bbuf_rs2_data),
+        .bbuf_ready     (bbuf_ready),
+        .cta_conflict   (cta_conflict)
     );
 `else
 `ifdef PERF_ENABLE
