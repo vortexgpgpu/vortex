@@ -1,25 +1,25 @@
 {
   "vm": {
     "clock_mhz": 1000,
-    "config_hash": "6e11915f22bd258c",
+    "config_hash": "97b6c917411e84ed",
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8",
     "dut": "vm",
     "result": {
-      "build_time_s": 55,
-      "cells": 1130863,
-      "endpoints": 115505,
+      "build_time_s": 110,
+      "cells": 1105435,
+      "endpoints": 119340,
       "env": {
-        "beacon": "beacon 4060e3af4",
+        "beacon": "beacon f28fec7c9",
         "circt": "CIRCT 90c5fd313",
         "pdk": "asap7",
         "xlen": 32
       },
-      "ff": 297487,
-      "fmax_mhz": 807.1,
-      "macros": 66,
-      "max_stages": 42,
+      "ff": 270223,
+      "fmax_mhz": 1455.6,
+      "macros": 71,
+      "max_stages": 19,
       "overhead_ps": 231,
-      "period_ps": 1239,
+      "period_ps": 687,
       "stage_ps": 24,
       "tied_bits": 114,
       "tied_ports": [

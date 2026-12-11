@@ -135,21 +135,19 @@ public:
   };
 
   Instr(uint64_t uuid, FUType fu_type = FUType::ALU)
-    : uuid_(uuid)
-    , parent_uuid_(uuid)
-    , fu_type_(fu_type)
-    , dst_bytesel_(0xFF)
-    , fcsr_rd_(0)
-    , fcsr_wr_(0)
-    , is_uop_(false)
-    , is_macro_op_(false)
-    , is_wstall_(false)
-    , has_tmask_(false)
-    , fu_lock_(true)
-    , fu_unlock_(true)
-    , issue_yield_(false)
-    , fs_dirty_(false)
-  {}
+      : uuid_(uuid)
+      , parent_uuid_(uuid)
+      , fu_type_(fu_type)
+      , dst_bytesel_(0xFF)
+      , fcsr_rd_(0)
+      , fcsr_wr_(0)
+      , is_uop_(false)
+      , is_macro_op_(false)
+      , is_wstall_(false)
+      , has_tmask_(false)
+      , fu_lock_(true)
+      , fu_unlock_(true)
+      , fs_dirty_(false) {}
 
   void set_fu_type(FUType fu_type) {
     fu_type_ = fu_type;
@@ -229,20 +227,25 @@ public:
   void set_fu_unlock(bool value) { fu_unlock_ = value; }
   bool get_fu_unlock() const { return fu_unlock_; }
 
-  void set_issue_yield(bool value) { issue_yield_ = value; }
-  bool get_issue_yield() const { return issue_yield_; }
+  // A uop that neither takes nor releases the issue lock continues a sequence:
+  // while its warp holds the lock it keeps it, and while the lock is open it
+  // hands the next issue cycle to another warp that also continues one.
+  bool uop_hint_continue() const { return !fu_lock_ && !fu_unlock_; }
 
   void set_dst_bytesel(uint8_t value) { dst_bytesel_ = value; }
   uint8_t get_dst_bytesel() const { return dst_bytesel_; }
 
   // CSR fields the scoreboard orders like GPRs: an instruction naming one,
   // read or written, waits for an older writer to commit. Besides the FP
-  // control fields, TRAP_CSRS stands for mstatus/mtvec/mepc, which a trap
-  // and MRET read outside the CSR unit.
+  // control fields, TRAP_CSRS stands for mstatus/mtvec/mepc/mcause, which a
+  // trap and MRET read or write outside the CSR unit. FCSR_FFLAGS_ACC is
+  // counted instead: FP ops that OR into fflags write it without ordering
+  // among themselves, and a reader waits until none is in flight.
   enum : uint8_t {
-    FCSR_FFLAGS = 1u << 0,
-    FCSR_FRM    = 1u << 1,
-    TRAP_CSRS   = 1u << 2,
+    FCSR_FFLAGS     = 1u << 0,
+    FCSR_FRM        = 1u << 1,
+    TRAP_CSRS       = 1u << 2,
+    FCSR_FFLAGS_ACC = 1u << 3,
   };
   void set_fcsr_use(uint8_t rd_mask, uint8_t wr_mask) {
     fcsr_rd_ = rd_mask;
@@ -273,8 +276,7 @@ private:
   ThreadMask tmask_;
   bool     has_tmask_;
   bool     fu_lock_;
-  bool     fu_unlock_;
-  bool     issue_yield_;
+  bool fu_unlock_;
   bool     fs_dirty_;
 
   friend std::ostream &operator<<(std::ostream &, const Instr &);

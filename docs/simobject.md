@@ -1,11 +1,17 @@
-# SimX Simulation Framework
+# SimObject: writing SimX models
 
-SimX models are built on one kernel header,
+This guide is for anyone who writes or changes a SimX model. A model is
+built on one kernel header,
 [`sim/common/simobject.h`](../sim/common/simobject.h), and one library
-header, [`sim/common/simobject_lib.h`](../sim/common/simobject_lib.h). A
-model is a set of **units** joined by **ports**: a unit is a hardware block,
-a port is the wire between two of them, and the latency of a fixed pipeline
-is a property of the connection. Units in namespace `vortex`:
+header, [`sim/common/simobject_lib.h`](../sim/common/simobject_lib.h). It is a
+set of **units** joined by **ports**: a unit is a hardware block, a port is
+the wire between two units, and the latency of a fixed pipeline is a property
+of the connection. The rules a model change must follow are
+[C-SIM-1 to C-SIM-8](guidelines/cpp/simx_modelling.md). How the kernel
+schedules units, delivers packets and runs on threads is in
+[simobject_framework_architecture.md](designs/simobject_framework_architecture.md).
+
+Units in namespace `vortex`:
 
 | type | role |
 |---|---|
@@ -15,35 +21,30 @@ is a property of the connection. Units in namespace `vortex`:
 | `SimEventLink<Msg>` | a one-way control strobe (doorbell, barrier arrive/resume) |
 | `SimPlatform` | the singleton that owns the units and runs the cycles |
 
-The header comments are the reference for each call; this document gives
-the model and the rules. The framework's own tests are in
-[`sim/common/tests/simobject/`](../sim/common/tests/simobject/):
-`conformance.cpp` checks port timing against golden logs, `features.cpp`
-covers `busy()`, multi-cycle units and the functional kernel, and
-`library.cpp` checks the library units against golden logs.
+The header comments are the reference for each call; this guide shows how
+to use them, with examples from the models.
 
 | § | contents |
 |---|---|
-| [–](#the-cardinal-rule) | The cardinal rule |
+| [–](#the-cardinal-rule) | The cardinal rule in practice |
 | [1](#1-units) | Units: `on_tick()`, handler ports, `busy()`, `on_reset()`, `tick_wake()` |
 | [2](#2-ports) | Ports: `SimPortIn`, `SimPortOut`, bind, internal registers, wires, credits |
 | [3](#3-timing-rules) | Timing rules and how a unit is woken |
 | [4](#4-event-links) | Event links |
 | [5](#5-library-units) | Library units |
 | [6](#6-containers) | Containers and child ports |
-| [7](#7-execution-domains-and-multi-threading) | Execution domains, multi-threading, host loops |
-| [8](#8-functional-kernel) | The functional kernel |
+| [7](#7-execution-domains-host-loops-and-launches) | Execution domains, host loops, quiescence, kernel launch |
+| [8](#8-functional-builds) | Functional builds |
 
 ---
 
 ## The Cardinal Rule
 
-**Units communicate *only* through their ports and event links.**
-
-A unit observes or changes another unit's state *only* through its own
-`SimPortIn`/`SimPortOut` ports (`MemReq`/`MemRsp`, results, credits) or by sending on a
-bound `SimEventLink`. It **never reaches across the ownership hierarchy** to
-touch another unit directly:
+[C-SIM-1](guidelines/cpp/simx_modelling.md) is the rule: **units communicate
+only through their ports and event links.** A unit observes or changes
+another unit's state only through its own `SimPortIn`/`SimPortOut` ports or a
+bound `SimEventLink`. It never reaches across the ownership hierarchy. In
+code:
 
 ```cpp
 // WRONG: a leaf unit climbs Core -> Processor to the global Memory and
@@ -69,13 +70,12 @@ if (!mem_req_out.full()) {
 - **A side effect lives in the unit that owns it.** `Memory` counts its own
   DRAM reads and writes as it receives them; a strobe to another block is an
   event link (§4).
-- **Functional state is the one exception.** A unit may read architectural
-  state the RTL reads as a plain register at the same point (a warp's thread
-  mask, a CTA id) through the owner's `const` accessor, reached by a `const`
-  reference the common parent hands it at construction, within its own
-  execution domain, and never to decide timing
-  ([C-SIM-1](guidelines/cpp/simx_modelling.md)). Status levels such as
-  "drained" or "busy" are timing state: they travel on a port (§3).
+- **Functional state is the one exception**, with the conditions C-SIM-1
+  lists: for example a warp's thread mask or a CTA id, read through the
+  owner's `const` accessor that the common parent hands over at
+  construction, within the reader's own execution domain (§7), and never to
+  decide timing. Status levels such as "drained" or "busy" are timing state:
+  they travel on a port (§3).
 
 ---
 
@@ -216,17 +216,19 @@ packet sent by another unit.
 added, and the unit never reads `in`. `in.bypass_to(out, conv)` converts
 each packet on the way (`conv(T) -> V`, for `SimPortOut<V>`): an adapter that
 repacks or retags without ticking. Only a plain port (of an `on_tick()` unit)
-becomes a wire; §6 shows where. A `SimPortOut` follows the wires to
-its reader once, on first use, so a wire costs nothing per packet.
+becomes a wire; §6 shows where. A wire costs nothing per packet
+([how](designs/simobject_framework_architecture.md#4-how-is-it-made-fast-and-efficient)).
 
 **Credits.** `in.pop_callback(fn)` is the hook for a credit return: `fn` runs on
 every pop of `in`, in the reader's context, and typically gives the
 producer its credit back and wakes it. `RegSlice` (§5) returns its credits
-this way across a domain boundary.
+this way across a domain boundary (§7).
 
 ---
 
 ## 3. Timing rules
+
+![Port timing forms](assets/img/simobject_port_timing.svg)
 
 - **Order.** Within a cycle, units and handler ports run in creation order:
   a handler port as it is constructed, a unit with `on_tick()` when `Create()`
@@ -261,15 +263,24 @@ one with `busy()` stays awake while a plain port holds a visible packet or
 while its port holds a visible packet and its handler is not blocked on an
 output.
 
-**Level signals.** A status level the RTL routes as a wire (an LSU "drained",
-a busy flag, a pending count) is a port the owner drives: it sends the new
-value when the level changes, and the reader, a plain port read in `on_tick()`,
-pops every visible packet each cycle and keeps the newest.
-Bind it with latency 1 when the RTL registers the signal. Bind it with latency
-0 only for a genuinely combinational path inside one execution domain, and only
-when the reader is created after the owner: a latency-0 packet to a reader
-created earlier is seen a cycle late, with no error. The bind site says which
-creation order it relies on.
+**Signal forms.** C-SIM-1 gives the SimX form for each RTL signal: a
+register, a combinational path, or a level. A level the RTL routes as a wire
+(an LSU "drained", a busy flag, a pending count) is a port the owner drives.
+The owner sends the new value when the level changes. The reader, a plain
+port read in `on_tick()`, pops every visible packet each cycle and keeps the
+newest:
+
+```cpp
+// owner                                   // reader's on_tick()
+if (drained != drained_sent_) {            while (!drained_in.empty()) {
+  drained_out.send(drained);                 drained_ = drained_in.pop();
+  drained_sent_ = drained;                 }
+}
+```
+
+Bind it with latency 1 when the RTL registers the signal. With latency 0, a
+reader created before the owner sees the packet a cycle late, with no error,
+so the bind site says which creation order it relies on.
 
 ---
 
@@ -291,9 +302,9 @@ gbar_arrive_out.send({bar_id, count, core_id});                 // delay 1
 
 `send(msg, delay)` cannot fail or be refused, and `delay >= 1`. The handler
 runs in the receiver's execution domain at the start of cycle
-`now + delay`, before that domain's units tick, in a canonical order (due
-cycle, source domain with the host last, send order), so serial and
-parallel runs see the same sequence. A link has no queue and no
+`now + delay`, before that domain's units tick, in an order that is the same
+for serial and parallel runs
+([mailbox lanes](designs/simobject_framework_architecture.md#3-how-does-it-work)). A link has no queue and no
 back-pressure; a handler that changes state its unit's `on_tick()` reads calls
 `tick_wake()`. Messages are self-contained values, never pointers to mutable
 state.
@@ -355,18 +366,20 @@ lsu_req_out.bind(&buf->In);
 buf->Out.bind(&dcache_req_in);
 ```
 
-**Boundary stage.** A `RegSlice` crosses execution domains (§7). It is
+**Boundary stage.** A `RegSlice` crosses execution domains (§7): it sends
+only while it holds a credit for the downstream port, and the credit comes
+back one cycle after the pop. It is
 created in the sending domain; its output is the only port the receiving
-domain sees (`cluster.cpp`):
+domain sees (`processor.cpp`):
 
 ```cpp
-RegSlice<RasterReq>::Ptr req_slice;
+RegSlice<uint8_t>::Ptr cslice;
 {
   SimPlatform::DomainScope core_scope(core);           // the sender's domain
-  req_slice = RegSlice<RasterReq>::Create(sname, 1);   // delay >= 1
+  cslice = RegSlice<uint8_t>::Create(sname, 1);        // delay >= 1
 }
-sfu->raster_req_out.bind(&req_slice->In);
-req_slice->Out.bind(&raster_bus->ReqIn[cid]);
+dispatcher->credit_out.bind(&cslice->In);
+cslice->Out.bind(&kmu_->credit_in.at(i));
 ```
 
 **One-way arbiter.** `TxArbiter` and `TxCrossBar` emit `RspType{data, input}`,
@@ -492,106 +505,75 @@ whose request and response ports become converting wires
 
 ---
 
-## 7. Execution domains and multi-threading
+## 7. Execution domains, host loops and launches
 
-The platform partitions the design into **execution domains**. Topology
-containers (Socket, Cluster) open a `SimPlatform::DomainScope` per
-partition, and every unit created inside inherits it. Domain 0 is the
-uncore (memory system, KMU, host-facing blocks); each socket gets its own.
-Leaf units never manage domains.
+SimX can run its execution domains on several host threads with identical
+cycles ([simobject_framework_architecture.md](designs/simobject_framework_architecture.md)
+§3.8).
+A model gets that for free as long as it follows the cardinal rule and the
+points below.
 
-Defining `SIMX_MT=<T>` in the build's `CONFIGS` runs the domains on `T`
-worker threads (default serial). `sim/simx/types.h` resolves the macro into
-`SIMX_NUM_WORKERS`, which the application passes to
-`SimPlatform::set_num_workers()` before the first tick. **Cycles are
-bit-identical for every thread count:** a domain's ports, wake-ups and scan
-are touched only by its own thread, cross-domain deliveries run in canonical
-order, and cycles are fenced by barriers. A model that follows the cardinal
-rule gets deterministic parallelism for free.
+**Domains.** The topology containers open a `SimPlatform::DomainScope` per
+partition, and every unit created inside inherits it: domain 0 is the uncore
+(memory system, KMU, host-facing blocks), and each socket gets its own
+(`socket.cpp`). Leaf units never manage domains. A unit reads another unit's
+state, even through a `const` accessor, only within its own domain.
 
-**Crossing a domain.** A send into another domain needs a latency of at
-least one cycle, and every output whose reader is in another domain must be
-a `RegSlice` output (`SimPortOut::mark_boundary()`), owned by the sending domain:
-its stall decision reads only its own credit count, never the remote port.
-The topology is validated at the first reset; an unregistered crossing is
-reported (`SIMX-MT: unregistered cross-domain edge`) and caps execution at
-one thread. Cross-domain packets and calls travel through per-(target,
-source) mailbox lanes, triple-buffered by epoch, so no lock or shared
-counter sits on the path.
-
-**Host loops.** `SimPlatform::run_until(stop)` equals
-`do { tick(); } while (!stop());` cycle for cycle; with workers, the stop
-check runs in the release step of the cycle-end barrier, so a cycle costs
-one barrier instead of `tick()`'s two. `run_until(stop, voters, busy)` is for
-a loop that cannot end while any voter is busy: after each cycle the thread
-ticking a voter evaluates `busy(voter)`, and `stop(busy)` gets their OR;
-with `busy` set it must return `false` and touch only uncore state. With
-workers, this replaces the barrier with **neighbor synchronization**:
-
-- A domain publishes the cycles it has completed and its vote, and starts
-  cycle *c* once every neighbor has completed *c*. Neighbors are the domains
-  a port joins, plus the uncore with every domain, so no socket gets more
-  than two cycles ahead of the slowest.
-- Thread 0, which owns the uncore, decides the stop check for cycle *c* when
-  it starts the next. A thread with a busy domain may run ahead; a thread
-  whose domains all voted idle waits for the decision. When every vote is
-  idle every other thread is parked, so `stop(false)` sees exactly the state
-  `run_until(stop)` would, and the stop cycle and every counter match.
-- A cross-domain call (an event link included) between two domains no port
-  joins aborts the run: the synchronization could not order it.
-
-`Processor::run()` lets its cores vote "running" (`Core::running()`) when
-the processor has one cluster and no VM; other host loops (cache flushes,
-copy-engine transfers) keep the barrier. In the functional kernel the unit
-of synchronization is a quantum instead of a cycle (§8).
-
-**Quiescence.** `SimPlatform::idle()` is true when no packet is in flight
-or held in a port and no cross-domain call is pending. Host flush and drain
-loops use it rather than testing units' internals; resets happen only from
-quiescence.
-
-**Kernel launch.** `SimPlatform::reset_launch()` resets every unit except
-those built under a `SimPlatform::LaunchKeepScope` (the last-level cache and
-the memory below it when the command processor writes into that cache):
-the hardware does not reset between a transfer and the launch that follows,
-so the transfer's fills may still be in flight there. While it runs,
-`launch_resetting()` is true, so a unit resets its launch state and keeps
-what only a device reset clears.
-
-What makes a unit MT-safe is the absence of illegal code. The kernel's
-asserts and topology check catch illegal crossings, and
-[`ci/check_simx_mt_boundary.sh`](../ci/check_simx_mt_boundary.sh) rejects
-threading vocabulary in `sim/simx/`:
+**Crossing a domain.** Every output whose reader is in another domain is the
+output of a `RegSlice`, created in the sending domain, with a latency of at
+least one cycle (§5 shows the code). An event link is the other way to act on
+a unit in another domain (§4). The first reset reports a crossing without a
+`RegSlice` (`SIMX-MT: unregistered cross-domain edge`) and keeps the run on
+one thread.
 
 | a unit may | a unit may not |
 |---|---|
 | change its own state | touch another unit's fields or call its methods across a domain |
 | send on its own outputs (across domains: through a `RegSlice`, latency ≥ 1) | read `full()`/`size()` of a port in another domain |
-| declare event-link ends, bind handlers, send on its own ends | use `cross_call`, `run_in_domain`, `domain()`, `std::atomic`, threads or locks |
+| declare event-link ends, bind handlers, send on its own ends | use `cross_call`, `run_in_domain`, `domain()`, `std::atomic`, threads or locks ([C-SIM-4](guidelines/cpp/simx_modelling.md)) |
 | (host context, between cycles) read any unit's state | hand-roll quiescence tests: use `idle()` |
 
 Host code between cycles changes units only through their API (`reset`,
 `start`, `dcr_write`), the same rule testbenches follow.
 
+**Host loops.** A loop that ticks until a condition uses
+`SimPlatform::run_until(stop)`, which equals `do { tick(); } while (!stop());`
+cycle for cycle and is cheaper with threads. A loop that cannot end while
+some units are busy passes them as voters:
+`run_until(stop, voters, busy)` calls `stop(any_busy)`. When `any_busy` is
+true, `stop` must return `false` and touch only uncore state, since other
+domains may still be ticking. `Processor::run()` lets its cores vote when the
+processor has one cluster and no VM.
+
+**Quiescence.** `SimPlatform::idle()` is true when no packet is in flight
+or held in a port and no cross-domain call is pending. Host flush and drain
+loops use it rather than testing units' internals. Reset only from
+quiescence.
+
+**Kernel launch.** `SimPlatform::reset_launch()` resets every unit except
+those built under a `SimPlatform::LaunchKeepScope`: the last-level cache and
+the memory below it, when the command processor writes into that cache. The
+hardware does not reset between a transfer and the launch that follows, so
+the transfer's fills may still be in flight there. While it runs,
+`launch_resetting()` is true, so a unit resets its launch state and keeps
+what only a device reset clears.
+
 ---
 
-## 8. Functional kernel
+## 8. Functional builds
 
 Building with `CONFIGS="-DSIMX_FUNCTIONAL"`, in a build tree of its own such
 as `build32_functional/`, keeps the executor and drops the timing, for
 full-speed architectural runs (conformance suites, ISA bring-up). Model code
-is the same; the kernel's symbols live in their own inline namespace, so a
-timed and a functional object file fail to link together.
+is the same ([C-SIM-8](guidelines/cpp/simx_modelling.md)); what changes for
+a model:
 
-- Every latency above one cycle becomes one; latency 0 keeps its meaning.
-- Ports never fill: `full()` is always `false`, `capacity()` is nominal
-  (2³⁰), and a port's storage grows on demand up to a high-water assert.
-- Domains, canonical ordering, topology validation and `SIMX_MT` are kept;
-  results are bit-identical for every thread count.
-- `-DSIMX_QUANTUM=<Q>` (passed to `SimPlatform::set_quantum()`) lets domains
-  run `Q` cycles between synchronizations; a cross-domain call runs at the
-  first quantum boundary at or after its due cycle. `Q` changes the
-  (non-physical) cycle count but not its determinism; around 100 is a good
-  start. The timed kernel rejects `Q > 1`.
-- Cycle counts are monotonic but **non-physical**: a functional build never
+- every latency above one cycle becomes one; latency 0 keeps its meaning;
+- ports never fill: `full()` is always `false`, and `capacity()` is nominal
+  (2³⁰), so a credit counter sized from it never gates;
+- results are bit-identical for every `SIMX_MT` thread count;
+- `-DSIMX_QUANTUM=<Q>` lets domains run `Q` cycles between synchronizations,
+  which changes the cycle count but not its determinism; around 100 is a good
+  start, and the timed kernel rejects `Q > 1`;
+- cycle counts are monotonic but **non-physical**: a functional build never
   feeds `perf_gate`, `model_parity` or baseline regeneration.

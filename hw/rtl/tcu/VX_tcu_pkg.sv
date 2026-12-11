@@ -35,6 +35,7 @@ package VX_tcu_pkg;
     localparam TCU_MXBF8_ID = 9;
     localparam TCU_MXFP4_ID = 10;
     localparam TCU_NVFP4_ID = 11;
+    localparam TCU_LNSF4_ID = 12;
     // Supported integer-point types (prefer setting unsigned versions to even)
     localparam TCU_I32_ID   = 16;
     localparam TCU_I8_ID    = 17;
@@ -160,8 +161,6 @@ package VX_tcu_pkg;
 
     localparam TCU_UOPS = TCU_M_STEPS * TCU_N_STEPS * TCU_K_STEPS;
 
-    localparam TCU_MAX_INPUTS = TCU_WG_FEDP_K * TCU_MAX_ELT_RATIO;
-
     localparam TCU_LG_M    = MTX_LG_M;
     localparam TCU_LG_N    = MTX_LG_N;
     localparam TCU_LG_K    = MTX_LG_K;
@@ -207,9 +206,14 @@ package VX_tcu_pkg;
 `else
     localparam TCU_MX_SF_NVFP4 = 1;
 `endif
+`ifdef VX_CFG_TCU_LNSF4_ENABLE
+    localparam TCU_MX_SF_LNSF4 = mx_fedp_sf_count(4, 16);
+`else
+    localparam TCU_MX_SF_LNSF4 = 1;
+`endif
 
     localparam TCU_MX_MAX_SF = `MAX(`MAX(TCU_MX_SF_FP8, TCU_MX_SF_MXFP4),
-                                    TCU_MX_SF_NVFP4);
+                                    `MAX(TCU_MX_SF_NVFP4, TCU_MX_SF_LNSF4));
 
     // MX block scales span 2^-254 .. 2^256 on top of the elements' own range.
     `ifdef VX_CFG_TCU_TF32_ENABLE
@@ -277,6 +281,10 @@ package VX_tcu_pkg;
                 return 16;
             TCU_MXFP4_ID, TCU_NVFP4_ID, TCU_I4_ID, TCU_U4_ID:
                 return 4;
+        `ifdef VX_CFG_TCU_LNSF4_ENABLE
+            TCU_LNSF4_ID:
+                return 4;
+        `endif
             TCU_FP8_ID,
             TCU_BF8_ID,
             TCU_I8_ID,
@@ -309,6 +317,10 @@ package VX_tcu_pkg;
         case (fmt)
             TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID, TCU_NVFP4_ID:
                 return 1'b1;
+        `ifdef VX_CFG_TCU_LNSF4_ENABLE
+            TCU_LNSF4_ID:
+                return 1'b1;
+        `endif
             default:
                 return 1'b0;
         endcase
@@ -318,7 +330,22 @@ package VX_tcu_pkg;
         case (fmt)
             TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID: return 32;
             TCU_NVFP4_ID:                                          return 16;
+        `ifdef VX_CFG_TCU_LNSF4_ENABLE
+            TCU_LNSF4_ID:                                          return 16;
+        `endif
             default:                                               return 1;
+        endcase
+    endfunction
+
+    // Block sizes are powers of two, so scale-block indexing is a shift, not a divider.
+    function automatic logic [2:0] mx_scale_block_log2(input logic [TCU_FMT_WIDTH-1:0] fmt);
+        case (fmt)
+            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID: return 3'd5;
+            TCU_NVFP4_ID:                             return 3'd4;
+        `ifdef VX_CFG_TCU_LNSF4_ENABLE
+            TCU_LNSF4_ID:                             return 3'd4;
+        `endif
+            default:                                  return 3'd0;
         endcase
     endfunction
 
@@ -381,6 +408,7 @@ package VX_tcu_pkg;
             TCU_MXBF8_ID: `TRACE(level, ("mxbf8"))
             TCU_MXFP4_ID: `TRACE(level, ("mxfp4"))
             TCU_NVFP4_ID: `TRACE(level, ("nvfp4"))
+            TCU_LNSF4_ID: `TRACE(level, ("lnsf4"))
             TCU_I32_ID:   `TRACE(level, ("i32"))
             TCU_I8_ID:    `TRACE(level, ("i8"))
             TCU_U8_ID:    `TRACE(level, ("u8"))

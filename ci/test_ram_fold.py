@@ -7,7 +7,8 @@ address that comes from registers in other modules: a library pipe register
 with a partial reset, reached through an interface array, a function, a
 concatenated assign target and a declaration initializer, plus a hand-written
 always_ff register. The four RAMs live in instances of one module, so slang
-analyzes one body and the pass maps the other three onto it.
+analyzes one body and the pass maps the other three onto it. A fifth RAM
+shares a gated clock with its address register, which is gated off at random.
 
 Needs Verilator (VERILATOR or PATH), circt-verilog (CIRCT_VERILOG or PATH) and
 pyslang >= 11 in RAM_FOLD_PYTHON (default: this interpreter).
@@ -251,6 +252,71 @@ module rf_odd (
     );
 endmodule
 
+// a clock-gating cell: a latch on the low phase and an AND
+module rf_gate (
+    input wire  clk_in,
+    input wire  en,
+    output wire clk_out
+);
+    reg en_l;
+    always_latch begin
+        if (!clk_in) begin
+            en_l = en;
+        end
+    end
+    assign clk_out = clk_in & en_l;
+endmodule
+
+// a unit whose clock its parent gates: a RAM on the gated clock folds the
+// address register it shares that clock with, and keeps the address from a
+// register on the gated clock when the RAM itself runs on the free clock
+module rf_gated (
+    input wire        clk,
+    input wire        clk_free,
+    input wire        reset,
+    input wire [7:0]  din,
+    input wire        write,
+    input wire [7:0]  waddr,
+    input wire [15:0] wdata,
+    output wire [1:0][15:0] rdata
+);
+    reg [7:0] same_r, free_r;
+    always_ff @(posedge clk) begin
+        same_r <= din;
+        free_r <= ~din;
+    end
+    VX_dp_ram #(
+        .DATAW    (16),
+        .SIZE     (256),
+        .RDW_MODE ("R")
+    ) u_same (
+        .clk   (clk),
+        .reset (reset),
+        .read  (1'b0),
+        .write (write),
+        .wren  (1'b1),
+        .waddr (waddr),
+        .wdata (wdata),
+        .raddr (same_r),
+        .rdata (rdata[0])
+    );
+    VX_dp_ram #(
+        .DATAW    (16),
+        .SIZE     (256),
+        .RDW_MODE ("R")
+    ) u_free (
+        .clk   (clk_free),
+        .reset (reset),
+        .read  (1'b0),
+        .write (write),
+        .wren  (1'b1),
+        .waddr (waddr),
+        .wdata (wdata),
+        .raddr (free_r),
+        .rdata (rdata[1])
+    );
+endmodule
+
 module rf_top (
     input wire        clk,
     input wire        clk2,
@@ -264,8 +330,24 @@ module rf_top (
     input wire        write,
     input wire [7:0]  waddr,
     input wire [15:0] wdata,
-    output wire [9:0][15:0] rdata
+    output wire [11:0][15:0] rdata
 );
+    wire gated_clk;
+    rf_gate cg (
+        .clk_in  (clk),
+        .en      (en),
+        .clk_out (gated_clk)
+    );
+    rf_gated gated (
+        .clk      (gated_clk),
+        .clk_free (clk),
+        .reset    (reset),
+        .din      (din1),
+        .write    (write),
+        .waddr    (waddr),
+        .wdata    (wdata),
+        .rdata    (rdata[11:10])
+    );
     reg [7:0] bias_r;
     always_ff @(posedge clk) begin
         bias_r <= bias_in;
@@ -338,7 +420,7 @@ module tb;
     reg reset = 1, en = 1, write = 0;
     reg [7:0] din0 = 0, din1 = 0, din2 = 0, bias_in = 0, top_addr = 0, waddr = 0;
     reg [15:0] wdata = 0;
-    wire [9:0][15:0] rdata;
+    wire [11:0][15:0] rdata;
     rf_top dut (.*);
     always #5 clk = ~clk;
     always #7 clk2 = ~clk2;
@@ -374,6 +456,7 @@ def tool(env, name):
 
 VERILATOR = tool("VERILATOR", "verilator")
 CIRCT = tool("CIRCT_VERILOG", "circt-verilog")
+YOSYS = tool("YOSYS", "yosys")
 PYTHON = os.environ.get("RAM_FOLD_PYTHON", sys.executable)
 
 
@@ -432,10 +515,14 @@ class RamFoldTest(unittest.TestCase):
     def test_report(self):
         folded = [l for l in self.report.splitlines() if l.startswith("fold ")]
         kept = [l for l in self.report.splitlines() if l.startswith("keep ")]
-        self.assertEqual(len(folded), 4, self.report)
-        self.assertEqual(len(kept), 6, self.report)
-        self.assertTrue(all(".mid.leaf.ram" in l for l in folded), self.report)
+        self.assertEqual(len(folded), 5, self.report)
+        self.assertEqual(len(kept), 7, self.report)
+        self.assertEqual(sum(".mid.leaf.ram" in l for l in folded), 4, self.report)
+        # a register and a RAM behind the same gated clock fold
+        self.assertTrue(any(l.split()[1] == "rf_top.gated.u_same" for l in folded), self.report)
         why = {l.split()[1]: l for l in kept}
+        # a register on the gated clock keeps its address from a RAM on the free one
+        self.assertIn("not the RAM's clock", why["rf_top.gated.u_free"])
         self.assertIn("top-level input", why["rf_top.direct.ram"])
         self.assertIn("top-level input", why["rf_top.mixed_in.ram"])
         # the foldable instance shares its instantiation with one that is not
@@ -446,7 +533,7 @@ class RamFoldTest(unittest.TestCase):
 
     def test_flow_patch_is_the_pass_patch(self):
         # gen_sources.sh -F folds exactly as the pass does on its own
-        self.assertEqual(self.flow_out.count("fold "), 4, self.flow_out)
+        self.assertEqual(self.flow_out.count("fold "), 5, self.flow_out)
         plain = self.tmp / "plain"
         shutil.copytree(self.tmp / "orig", plain)
         r = subprocess.run([PYTHON, str(FOLD), "--top", "rf_top",
@@ -467,6 +554,25 @@ class RamFoldTest(unittest.TestCase):
         self.assertNotIn("ram_fold:", out_c, out_c[-2000:])
         self.assertEqual(trace_o.count("\n"), 20000)
         self.assertTrue(trace_o == trace_c, "folded design diverges from the original")
+
+    @unittest.skipUnless(YOSYS, "needs yosys")
+    def test_synthesis_patch_elaborates_in_yosys(self):
+        # read_slang, unlike circt-verilog, rejects $bits of an interface
+        # member (a hierarchical reference): rf_src's twin of its interface
+        # outputs must be sized without one
+        syn = self.tmp / "syn"
+        env = dict(os.environ, CIRCT_VERILOG=CIRCT, RAM_FOLD_PYTHON=PYTHON)
+        r = subprocess.run(["bash", str(GEN), "-DSYNTHESIS", "-DYOSYS", "-I" + str(self.tmp / "rtl"),
+                            "-P", "-F", "-Trf_top", "-C" + str(syn)],
+                           cwd=self.tmp, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("fold "), 5, r.stdout)
+        self.assertIn("pr_data_out__nx", (syn / "rf_design.sv").read_text())
+        files = " ".join(sorted(str(p) for p in syn.glob("*.sv")))
+        r = subprocess.run([YOSYS, "-p", "read_slang --top rf_top --ignore-assertions %s; "
+                            "hierarchy -check -top rf_top" % files],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-3000:])
 
     def test_known_bad_patch_is_caught(self):
         # read the counter's current value instead of its next one: a fold off by a cycle

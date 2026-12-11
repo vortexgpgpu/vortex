@@ -5,6 +5,7 @@
 #include <string.h>
 #include <vector>
 #include <vortex.h>
+#include <VX_types.h>
 #include "testcases.h"
 #include "common.h"
 
@@ -18,6 +19,7 @@ std::unordered_set<std::string> excluded;
 int testid_s = 0;
 int testid_e = 0;
 bool stop_on_error = true;
+bool query_mpm = false;
 
 vx_device_h device = nullptr;
 vx_buffer_h src0_buffer = nullptr;
@@ -31,12 +33,12 @@ kernel_arg_t kernel_arg = {};
 static void show_usage() {
    std::cout << "Vortex Test." << std::endl;
    std::cout << "Usage: [-t<name>: select test [-x<name>: exclude test]] [-s<testid>: start test] [-e<testid>: end test]" << std::endl;
-   std::cout << "       [-k<kernel>] [-n<words>] [-c] [-h: help]" << std::endl;
+   std::cout << "       [-k<kernel>] [-n<words>] [-c] [-q: read the retired-instruction counter after each test] [-h: help]" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "n:t:x:s:e:k:ch")) != -1) {
+  while ((c = getopt(argc, argv, "n:t:x:s:e:k:cqh")) != -1) {
     switch (c) {
     case 'n':
       count = atoi(optarg);
@@ -58,6 +60,9 @@ static void parse_args(int argc, char **argv) {
       break;
     case 'c':
       stop_on_error = false;
+      break;
+    case 'q':
+      query_mpm = true;
       break;
     case 'h':
       show_usage();
@@ -154,6 +159,7 @@ int main(int argc, char *argv[]) {
 
   // execute tests
   int errors = 0;
+  uint64_t last_instrs = 0;
   for (int t = testid_s; t <= testid_e; ++t) {
     auto test = testSuite->get_test(t);
     auto name = test->name();
@@ -230,6 +236,21 @@ int main(int argc, char *argv[]) {
         break;
     } else {
       std::cout << "Test" << t << "-" << name << " PASSED!" << std::endl << std::flush;
+    }
+
+    // The cores are idle between launches: every test retires instructions, so
+    // the device-wide count must have grown since the previous read.
+    if (query_mpm) {
+      uint64_t instrs = 0;
+      RT_CHECK(vx_device_mpm_query(device, 0, VX_CSR_MINSTRET, 0xffffffff, &instrs));
+      std::cout << "Test" << t << " instructions: " << instrs << std::endl;
+      if (instrs <= last_instrs) {
+        std::cout << "Test" << t << "-" << name << " FAILED: instruction count did not grow" << std::endl << std::flush;
+        ++errors;
+        if (stop_on_error)
+          break;
+      }
+      last_instrs = instrs;
     }
   }
 

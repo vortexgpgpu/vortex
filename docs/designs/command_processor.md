@@ -131,16 +131,15 @@ come from `cmd_size_bytes`
 | `CMD_EVENT_SIGNAL` | 0x08 | 20 | EVENT | yes | yes | Write a counter slot |
 | `CMD_EVENT_WAIT` | 0x09 | 28 | EVENT | yes | yes | Spin until a counter satisfies a compare |
 | `CMD_CACHE_FLUSH` | 0x0A | 12 | DCR | yes | yes | Cache flush: broadcast start, per-core completion |
-| `CMD_LAUNCH_QMD` | 0x0B | 12 | KMU | **no** | yes | Atomic launch: KMU descriptor read from memory (§2.3) |
+| `CMD_LAUNCH_QMD` | 0x0B | 12 | KMU | yes | yes | Atomic launch: KMU descriptor read from memory (§2.3) |
 | `CMD_DRAW` | 0x0C | 12 | KMU | **no** | yes | Device-orchestrated graphics draw (§8.1) |
+| `CMD_LAUNCH_INDIRECT` | 0x0D | 12 | KMU | yes | yes | Predicated launch with a device-sourced grid (§2.4) |
 
 `+8 B` to any size when `F_PROFILE` is set.
 
-> **The last two opcodes are Emulation-CP only.** `VX_cp_pkg`'s
-> `cp_opcode_e` enum stops at `CMD_CACHE_FLUSH`, so `cmd_opcode_valid()`
-> ([`VX_cp_pkg.sv:163-178`](../../hw/rtl/cp/VX_cp_pkg.sv#L163)) rejects
-> 0x0B and 0x0C and the RTL unpacker treats both as end-of-line. Each is
-> capability-gated (§6) so the runtime only emits it where it is decoded.
+> **`CMD_DRAW` is Emulation-CP only.** `cmd_opcode_valid()` in `VX_cp_pkg`
+> rejects 0x0C and the RTL unpacker treats it as end-of-line. The optional
+> opcodes are capability-gated (§6) so the runtime only emits what is decoded.
 
 ### 2.3 Per-opcode semantics
 
@@ -154,18 +153,17 @@ come from `cmd_size_bytes`
 - **`CMD_DCR_READ`** — `arg0` = DCR address, `arg1` = tag placed on the DCR
   data bus. The response lands in `Q_LAST_DCR_RSP` (`+0x30`), which the
   host reads after observing the seqnum advance.
-- **`CMD_LAUNCH`** — payload carries nothing the hardware reads.
-  `VX_cp_launch` only pulses `start`, and `VX_cp_core` explicitly discards
-  the granted command (`UNUSED_VAR (granted_kmu_cmd)`,
-  [`VX_cp_core.sv:309`](../../hw/rtl/cp/VX_cp_core.sv#L309)). Grid geometry
-  must already have been programmed by preceding `CMD_DCR_WRITE`s — which
-  is exactly why a launch costs 22 commands (§4.4).
-- **`CMD_LAUNCH_QMD`** — `arg0` points at an in-memory KMU descriptor,
-  `{u32 count, count × (u32 dcr_addr, u32 value)}`. The CP reads it and
-  replays the pairs through the DCR write path, then pulses start —
-  collapsing the 20-write launch dance into one command
-  ([`cmd_processor.cpp:308-322`](../../sim/common/cmd_processor.cpp#L308)).
-  This is the NVIDIA QMD model. A 64-pair backstop guards a corrupt count.
+- **`CMD_LAUNCH`** — payload carries nothing the hardware reads: the launch
+  sequencer only pulses `start` and waits for the drain. Grid geometry must
+  already have been programmed by preceding `CMD_DCR_WRITE`s — which is
+  exactly why a launch costs 22 commands (§4.4).
+- **`CMD_LAUNCH_QMD`** — `arg0` points at a 64-byte-aligned in-memory KMU
+  descriptor, `{u32 count, u32 reserved, count × (u32 dcr_addr, u32 value)}`
+  ([`cp_launch_abi.h`](../../sw/common/cp_launch_abi.h)); the reserved word
+  keeps every pair inside one 64-byte line. The CP reads it and replays the
+  pairs through the DCR write path, then pulses start — collapsing the
+  20-write launch dance into one command. This is the NVIDIA QMD model. A
+  64-pair backstop guards a corrupt count.
 - **`CMD_FENCE`** — scope masks in `arg0[1:0]` (`FENCE_DMA_BIT`,
   `FENCE_GPU_BIT`, [`VX_cp_pkg.sv:120-121`](../../hw/rtl/cp/VX_cp_pkg.sv#L120)).
 - **`CMD_EVENT_WAIT`** — compare op in `arg2[1:0]`
@@ -182,6 +180,44 @@ come from `cmd_size_bytes`
   flushes lazily: a device-scope flush ahead of the next launch, a
   system-scope flush ahead of the next device-memory transfer (see the launch
   encoding in §9).
+
+### 2.4 Indirect launch (`CMD_LAUNCH_INDIRECT`)
+
+`arg0` points at an indirect launch descriptor (ILD,
+[`cp_launch_abi.h`](../../sw/common/cp_launch_abi.h)): a 64-byte header line
+followed by an ordinary QMD body of pairs. The header carries a control word
+(per-dimension word select 0..14 or constant 1, per-dimension ceil-shift,
+`HAS_RECORD`, `HAS_PRED`, `PRED_INV`, `NO_LAUNCH`), a `skip_n`, the record
+and predicate addresses, the predicate reference, the pair count, and an
+x-only bias and divisor. Executing it:
+
+1. **Predicate** (`HAS_PRED`): `exec = (*pred_addr > pred_ref) ^ PRED_INV`,
+   unsigned 32-bit.
+2. **Grid** (`HAS_RECORD`): each dimension selects a 32-bit record word (or
+   1); x becomes `max(w - bias, 0) / div` (`div` 0 or 1 bypasses); then
+   `g = ceil(w / 2^shift)`. Any `g == 0` clears `exec`, so a device-computed
+   zero never reaches the KMU, where a zero grid means a raster kick.
+3. **Not executed**: the command retires and its queue retires the next
+   `skip_n` commands without executing them (inside an `OP_DRAW` bundle the
+   walk skips `skip_n` steps). No DCR is written.
+4. **`NO_LAUNCH`**: retire once the predicate and grid pass — a predicate
+   guarding the commands after it (AMD `COND_EXEC`).
+5. **Otherwise** the pairs replay with `GRID_DIM_X/Y/Z` replaced by `g`,
+   then the kernel starts and drains as for `CMD_LAUNCH_QMD`.
+
+This is the fixed-function core of AMD's `DISPATCH_INDIRECT` /
+`COND_EXEC` / `SET_PREDICATION` and of NVIDIA's indirect fetch: indirect
+dispatch, conditional rendering, indirect-count unrolls and byte-count
+derivation without a host read-back or a programmable CP sequencer.
+
+The CP reads the descriptor, record and predicate from DRAM below the
+caches. A record a kernel produced is visible because the runtime posts
+`CMD_CACHE_FLUSH` after every launch and the CP retires in order, so a
+producer earlier in the stream is always flushed first. The runtime counts
+`skip_count` in API commands and translates it to ring commands (a launch is
+its launch command plus the trailing flush). Commands inside a skip range are
+launches and DCR writes only, which is all `vx_command_t` can express — an
+event signal or a download skipped there would hang the host.
 
 ---
 
@@ -200,7 +236,7 @@ come from `cmd_size_bytes`
 | [`VX_cp_unpack.sv`](../../hw/rtl/cp/VX_cp_unpack.sv) | Per-offset single-command decoder (one command/cycle; refactored from a combinational whole-line walk that was a 35-level path). |
 | [`VX_cp_engine.sv`](../../hw/rtl/cp/VX_cp_engine.sv) | Per-queue FSM `IDLE→DECODE→BID→WAIT_DONE→RETIRE`; classifies opcode→resource and retires via valid/ready handshake. |
 | [`VX_cp_arbiter.sv`](../../hw/rtl/cp/VX_cp_arbiter.sv) | Thin wrapper over `VX_rr_arbiter`, instantiated 4× (one per resource). |
-| [`VX_cp_launch.sv`](../../hw/rtl/cp/VX_cp_launch.sv) | KMU start/busy wrapper: pulse start, hold grant until `busy` deasserts (drain). |
+| [`VX_cp_launch_seq.sv`](../../hw/rtl/cp/VX_cp_launch_seq.sv) | KMU launch sequencer: plain launch, QMD replay, indirect launch (predicate, grid select/divide/ceil-shift, skip); reads descriptors over the dev xbar; pulses start and holds the grant until `busy` deasserts (drain). |
 | [`VX_cp_dcr_proxy.sv`](../../hw/rtl/cp/VX_cp_dcr_proxy.sv) | DCR req/rsp gateway; also drives the per-core `CMD_CACHE_FLUSH` sweep; publishes last read in `Q_LAST_DCR_RSP`. |
 | [`VX_cp_dma.sv`](../../hw/rtl/cp/VX_cp_dma.sv) | Dual-port burst DMA (`axi_host` + `axi_dev`); opcode routes ports; ≤4 KB INCR chunks. |
 | [`VX_cp_event_unit.sv`](../../hw/rtl/cp/VX_cp_event_unit.sv) | `EVENT_SIGNAL` write + `EVENT_WAIT` poll-spin against counter slots. |
@@ -317,15 +353,17 @@ is a single-engine CP. Three things gate raising it:
    geometry lives in *global* KMU DCR state. Two queues launching
    concurrently would interleave each other's `CMD_DCR_WRITE`s.
    `CMD_LAUNCH_QMD` is the fix — it makes a launch self-describing — and
-   it exists in the Emulation CP but not the RTL CP.
+   the launch sequencer holds the DCR arbiter for the whole replay, so
+   another queue's DCR writes cannot interleave with it. The KMU DCRs are
+   still one global state, so concurrent launches remain serialized.
 2. **Resource re-entry.** The arbiters grant for one cycle with no
    in-flight tracking, and the resource units latch their command only in
    their own `S_IDLE`. A second grant issued while a unit is busy is
    ignored by the unit, but the newly-granted CPE still advances to
    `S_WAIT_DONE` and will retire on the *first* command's `done` pulse —
    its own command never executes. Multi-queue therefore needs the
-   arbiters to hold the grant for the resource's whole occupancy (as
-   `VX_cp_launch` already assumes for KMU), or the resource units to
+   arbiters to hold the grant for the resource's whole occupancy (as the
+   launch sequencer already assumes for KMU), or the resource units to
    backpressure the arbiter.
 3. **The host serializes anyway.** All host queues funnel into one ring
    behind one mutex (§9).
@@ -334,7 +372,7 @@ The **host-side** scaling limit is the launch path, not the ring: 21
 commands per launch, unbatched, each with its own doorbell and its own
 busy-poll loop (§9). `CMD_LAUNCH_QMD` collapses the 20 DCR writes to one
 command; batching collapses 21 doorbells to one. Both are implemented in
-the Emulation CP and the runtime; the RTL CP needs the QMD mirror.
+both CPs and the runtime.
 
 ### 4.5 The submit handshake end to end
 
@@ -355,7 +393,7 @@ subtracts it first.
 |---|---|---|---|
 | `0x000` | `CP_CTRL` | RW | bit0 = enable_global, bit1 = reset_all |
 | `0x004` | `CP_STATUS` | RO | bit0 = busy, bit1 = error |
-| `0x008` | `CP_DEV_CAPS` | RO | `[7:0]` NUM_QUEUES, `[15:8]` RING_SIZE_LOG2_MAX, `[23:16]` AXI_TID_WIDTH — plus feature bits 24-26 on the Emulation CP (§6) |
+| `0x008` | `CP_DEV_CAPS` | RO | `[7:0]` NUM_QUEUES, `[15:8]` RING_SIZE_LOG2_MAX, `[23:16]` AXI_TID_WIDTH — plus feature bits 24-29 (§6) |
 | `0x00C` | `GPU_DEV_CAPS_EXT` | RO | device-config caps extension (§6) |
 | `0x010` | `CP_CYCLE_LO` | RO | free-running cycle counter, low 32 |
 | `0x014` | `CP_CYCLE_HI` | RO | high 32 |
@@ -441,7 +479,8 @@ falls back to the log2 fields only when they read zero, as on devices built
 before they existed.
 
 **`GPU_DEV_CAPS_EXT`** (`0x00C`) carries the exact counts that no longer fit
-in `GPU_DEV_CAPS`: `[7:0]` socket_size (`VX_CAPS_SOCKET_SIZE`), the rest zero.
+in `GPU_DEV_CAPS`: `[7:0]` socket_size (`VX_CAPS_SOCKET_SIZE`), `[11:8]` the
+RTU trace depth (`VX_CAPS_RTU_TRACE_DEPTH`, 0 without an RTU), the rest zero.
 It reads zero on devices built before it existed, so the decoder falls back to
 the log2 socket_size field `[16:14]`.
 
@@ -466,10 +505,18 @@ upper byte of the CP's own caps word is free, and the Emulation CP uses it
 | 24 | `VM_ENABLED` | The CP DMA does a page-table walk (§8) |
 | 25 | `SUPPORTS_DRAW` | The CP decodes `CMD_DRAW` / `OP_DRAW` (§8.1) |
 | 26 | `SUPPORTS_QMD` | The CP decodes `CMD_LAUNCH_QMD` (§2.3) |
+| 27 | `MMU_FAULT_REPORT` | The device answers the MMU fault-report DCRs |
+| 28 | `SUPPORTS_INDIRECT` | The CP decodes `CMD_LAUNCH_INDIRECT` (§2.4) |
+| 29 | `DMA_LLC_CLIENT` | The CP DMA is a client of the last-level cache, the point of coherence for host transfers |
+| 30 | `DISPLAY` | A display engine answers the display DCRs (`VX_CAPS_DISPLAY`; [kria_port.md §3](kria_port.md#3-the-display-engine-vx_display)) |
 
-**The RTL CP sets `VM_ENABLED` from `VX_CFG_VM_ENABLE` and hardwires
-`SUPPORTS_DRAW` / `SUPPORTS_QMD` to zero**, so on FPGA every launch takes the
-20-DCR fallback and draws stream as a ring batch. The runtime consumes the
+**The RTL CP sets `VM_ENABLED` from `VX_CFG_VM_ENABLE`, sets `SUPPORTS_QMD`
+and `SUPPORTS_INDIRECT`, and takes `DMA_LLC_CLIENT` and `DISPLAY` from its
+`VX_cp_core` parameters of the same names (the AFU passes
+`VX_CFG_DISPLAY_ENABLED`)**
+([`VX_cp_axil_regfile.sv`](../../hw/rtl/cp/VX_cp_axil_regfile.sv)): on FPGA
+launches replay QMDs and indirect launches run in hardware, and draws stream
+as a ring batch. The runtime consumes the
 bits at open ([`device.cpp:274-282`](../../sw/runtime/common/device.cpp#L274))
 and branches accordingly, so the graphics driver calls `vx_enqueue_draw`
 unconditionally on every backend.
@@ -478,11 +525,20 @@ unconditionally on every backend.
 
 ## 7. Resource units
 
-- **KMU launch** ([`VX_cp_launch.sv`](../../hw/rtl/cp/VX_cp_launch.sv)) —
-  `IDLE→PULSE_START→WAIT_BUSY→WAIT_DRAIN`; holds the KMU grant until
-  `busy` falls, so a queue serializes its own launches. `done` fires on the
-  falling edge of `busy`, which makes **the kernel drain itself the
-  barrier** — the property §8.1 depends on.
+- **KMU launch sequencer** ([`VX_cp_launch_seq.sv`](../../hw/rtl/cp/VX_cp_launch_seq.sv)) —
+  reads the descriptor lines it needs over its own dev-xbar port (one
+  aligned 64-byte line per read, so no burst crosses a 4 KiB page; sub-line
+  words are selected by address), derives the grid with one shared word
+  select, a serial divider (`VX_serial_div`, x only, only when the divisor
+  exceeds 1) and a ceil-shift, then replays the pairs from the held read
+  beat (`rready` low) through a registered DCR request stage. While it
+  replays, `dcr_hold` masks the DCR arbiter's bids and the replay waits for
+  the DCR proxy to go idle, so no other DCR command interleaves with a
+  launch descriptor. It then pulses start, holds the KMU grant until `busy`
+  falls, and fires `done` on that falling edge, which makes **the kernel
+  drain itself the barrier** — the property §8.1 depends on. A
+  predicated-off launch finishes with `skip`/`skip_n` instead, which loads
+  the engine's skip counter.
 - **DCR proxy** ([`VX_cp_dcr_proxy.sv`](../../hw/rtl/cp/VX_cp_dcr_proxy.sv)) —
   `IDLE→REQ→(WAIT_RSP)→DONE`. Writes complete at `REQ`; reads wait for
   `dcr_rsp_valid`. `CMD_CACHE_FLUSH` first passes through `START`: one DCR
@@ -540,8 +596,11 @@ plain `VX_pipe_register`s on `start` (a pulse), `dcr_rsp` (valid-only), and
 `busy` (a level).
 
 Because that is the whole interface, everything the CP configures — KMU
-launch geometry, TEX/RASTER/OM/RTU state, cache maintenance — is just DCR
-traffic. The CP knows nothing about what any DCR means; the meanings live
+launch geometry, TEX/RASTER/OM/RTU state, cache maintenance, the display
+engine — is just DCR traffic. With `VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap`
+routes DCRs `0x300–0x319` to the display engine beside the CP instead of to
+Vortex, and ORs its read responses into `dcr_rsp`
+([kria_port.md §2.2](kria_port.md#22-dcr-routing)). The CP knows nothing about what any DCR means; the meanings live
 in `VX_types.toml` and are the GPU's business. A kernel launch is the
 composite shown below.
 
@@ -560,6 +619,14 @@ and ticked by the **simx, rtlsim, and gem5** backends inside their
 `host_mem_alloc` returns a process allocation whose pointer doubles as the
 CP-visible host address.
 
+The display engine has the same kind of twin,
+[`sim/common/display_engine.{h,cpp}`](../../sim/common/display_engine.cpp):
+with `VX_CFG_DISPLAY_ENABLE`, the simx and rtlsim backends route the display
+DCRs to it, set `Hooks::display` (so `CP_DEV_CAPS[30]` reads 1) and tick it
+once per CP tick ([kria_port.md §6.1](kria_port.md#61-the-functional-twin)).
+Its `Hooks::cp_cycle` reads the CP twin's `cycle()` (what `CP_CYCLE` reads), the
+timebase of the engine's `VBLANK_CYCLE` and `FLIP_CYCLE` stamps.
+
 It reaches the rest of the simulator through hooks
 ([`cmd_processor.h`](../../sim/common/cmd_processor.h)):
 `host_read`/`host_write` for host memory (the ring, the completion line, a
@@ -571,21 +638,28 @@ address equal to a device address is never confused with it. A backend whose
 CP-visible host memory is device memory (gem5) leaves the host hooks unset,
 and they fall back to the device ones. Its engine FSM mirrors the RTL's
 (`Idle/Decode/Bid/WaitDone/Retire`) plus two states for the draw walk, and
-its `LaunchState` mirrors `VX_cp_launch` exactly. Having no arbiters is not
+its `LaunchState` mirrors the RTL sequencer's start/busy/drain states. It is
+functional: descriptor reads and the replay take no simulated cycles, where
+the RTL sequencer spends a few DRAM round trips per launch (§10). Having no arbiters is not
 a divergence — with one queue the RTL's arbiters are degenerate too.
 
 The Emulation CP's MMIO map matches the RTL regfile **plus**:
 
-- the `CP_DEV_CAPS` feature bits 25-26 (§6),
+- the `CP_DEV_CAPS` feature bits 25 and 27 (§6),
+- a page-by-page translation `cp_translate_page` (Sv32/Sv39, megapage-aware,
+  a null translation reading 0 and dropping writes,
+  [`:157-201`](../../sim/common/cmd_processor.cpp#L157)), so a sparse
+  reservation need not be physically contiguous,
 - byte-exact `CMD_MEM_*` copies, staged through a 64 KiB bounce buffer
   ([`:531-541`](../../sim/common/cmd_processor.cpp#L531)),
-- the two extra opcodes, `CMD_LAUNCH_QMD` (§2.3) and `CMD_DRAW` (§8.1).
+- the extra opcode `CMD_DRAW` (§8.1).
 
 Both CPs are MMU-aware: with a root in `CP_SATP`, each `CMD_MEM_*` walks
-the Sv32/Sv39 table (megapage-aware) for its device operands, once per
-command, since an allocation is one contiguous physical range, and
-`F_MEM_PHYSICAL` skips the walk (`cp_translate` in the emulation CP; the
-`S_XLATE_*` states of `VX_cp_dma`, which read the PTEs on the device port).
+the Sv32/Sv39 table (megapage-aware) for its device operands, and
+`F_MEM_PHYSICAL` skips the walk. The RTL walks once per command, in the
+`S_XLATE_*` states of `VX_cp_dma`, which read the PTEs on the device port, so
+it takes the operand as one contiguous physical range; the emulation CP walks
+page by page (above).
 Two smaller divergences: `CP_STATUS` returns only the busy bit
 (no error bit), and unknown MMIO offsets are silently ignored on write
 rather than raising DECERR.
@@ -601,8 +675,9 @@ DCR writes. `CMD_DRAW`'s `arg0` points at a resident **draw descriptor**
 issuing each stage's DCR config + KMU launch and **draining each launch as the
 inter-stage barrier** — the same drain-ordering the sort-middle front end
 (expand→setup→bin→RASTER→FS→OM) needs, with no host round-trip mid-draw. The host
-records the descriptor once and rings the doorbell once. A corrupt `num_steps` is
-clamped to 256.
+records the descriptor once and rings the doorbell once. The CP walks every one
+of the `num_steps` steps, as it would stream the same commands through the ring:
+a draw's length is not bounded by the descriptor.
 
 ![CMD_DRAW device-orchestrated draw](../assets/img/cp_draw_sequence.svg)
 
@@ -635,7 +710,11 @@ HAL ([`sw/runtime/common/callbacks.h:39-68`](../../sw/runtime/common/callbacks.h
 above that — command encoding, queues, events, buffers, VM — is
 backend-agnostic common code. `host_mem_free` is keyed by the CP-visible
 address, not the host pointer, and there is no explicit sync callback:
-host memory must already be coherent with the CP's `axi_host` view.
+host memory must already be coherent with the CP's `axi_host` view. Two
+optional callbacks, `dev_mem_map` / `dev_mem_unmap`, let a backend whose device
+addresses are translated by an IOMMU back each device range on demand; the
+common core calls them on every allocation, reservation and free, and at open
+for the IO and stack windows ([kria_port.md §4](kria_port.md#4-device-memory-on-an-soc)).
 
 Layout:
 
@@ -773,13 +852,12 @@ The following gaps remain **open**.
 
 **Performance / feature gaps:**
 
-4. **QMD `CMD_LAUNCH_QMD` in the RTL CP.** The atomic-launch opcode, the
-   in-memory descriptor format, the runtime encoder, and the
-   `SUPPORTS_QMD` gate all exist and are validated on the Emulation CP
-   (§2.3); the RTL CP does not decode 0x0B and advertises 0. Until it does,
-   every FPGA launch pays the 20-`CMD_DCR_WRITE` dance, and per-queue
-   launch concurrency stays blocked on item 4.
-5. **`CMD_DRAW` in the RTL CP** (§8.1) — same shape: shipped in emulation,
+6. **Launch-descriptor latency is not modelled.** The RTL sequencer reads
+   the header, predicate, record and body lines one at a time, and the
+   Emulation CP takes no cycles for them, so the per-launch descriptor cost
+   is visible only on xrt/opae. Per-queue launch concurrency stays blocked
+   on item 5.
+7. **`CMD_DRAW` in the RTL CP** (§8.1) — same shape: shipped in emulation,
    cap bit cleared in RTL.
 6. **Multi-queue everywhere.** RTL is parameterized on `NUM_QUEUES` but
    defaults to 1; the Emulation CP models only `q0_`; the runtime programs

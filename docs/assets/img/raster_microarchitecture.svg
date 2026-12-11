@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 900" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 1000" font-family="Helvetica, Arial, sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
@@ -22,164 +22,202 @@
     .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
     .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
     .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1360" height="900" fill="#ffffff"/>
-  <text x="24" y="34" class="tb" font-size="20">Vortex RASTER — rasterizer microarchitecture</text>
+  <rect x="0" y="0" width="1360" height="1000" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Vortex RASTER — one bin through the rasterizer (steps = §3.1–§3.11)</text>
 
-  <!-- ══════════ Memory buffers (top left) ══════════ -->
+  <!-- ══════════ Memory (top left) ══════════ -->
   <rect x="24" y="56" width="380" height="252" class="grp"/>
-  <text x="36" y="78" class="tb">Device memory (host/front-end written)</text>
+  <text x="36" y="78" class="tb">Device memory</text>
 
   <rect x="40" y="92" width="160" height="130" rx="6" class="mem"/>
-  <text x="52" y="112" class="t">tilebuf (tbuf)</text>
+  <text x="52" y="112" class="t">tile buffer</text>
   <line x1="40" y1="122" x2="200" y2="122" stroke="#b58900"/>
-  <text x="52" y="140" class="ts">bin headers ×num_bins</text>
-  <text x="52" y="156" class="ts">{bin_x, bin_y}</text>
+  <text x="52" y="140" class="ts">bin headers × num_bins</text>
+  <text x="52" y="156" class="ts">{bin_x, bin_y},</text>
   <text x="52" y="171" class="ts">pids_offset, pids_count</text>
   <line x1="40" y1="181" x2="200" y2="181" stroke="#b58900"/>
-  <text x="52" y="199" class="ts">sorted_pids[] (u32,</text>
-  <text x="52" y="214" class="ts">absolute offsets)</text>
+  <text x="52" y="199" class="ts">sorted_pids[] (32-bit,</text>
+  <text x="52" y="214" class="ts">per-bin lists, pid order)</text>
 
   <rect x="222" y="92" width="166" height="130" rx="6" class="mem"/>
-  <text x="234" y="112" class="t">primbuf (pbuf)</text>
+  <text x="234" y="112" class="t">records</text>
   <line x1="222" y1="122" x2="388" y2="122" stroke="#b58900"/>
-  <text x="234" y="139" class="ts">rast_prim_t × P, 212 B</text>
-  <text x="234" y="154" class="ts">w0–8  edges (Q15.16)</text>
-  <text x="234" y="169" class="ts">w9–11 z-plane (Q7.24)</text>
-  <text x="234" y="184" class="ts">w12–50 attribs (FS only)</text>
-  <text x="234" y="199" class="ts">w51–52 facing, rhw_scale</text>
-  <text x="234" y="216" class="tt">HW reads w0–8 [+9–11]</text>
+  <text x="234" y="139" class="ts">rast_prim_t × P, 220 B</text>
+  <text x="234" y="154" class="ts">w0–1 rect · w2–10 edges</text>
+  <text x="234" y="169" class="ts">w11–13 depth plane</text>
+  <text x="234" y="184" class="ts">w14–54: FS only</text>
+  <text x="234" y="199" class="ts">rast_vary_t × P, 56 B</text>
+  <text x="234" y="216" class="tt">walk reads w0–10 [+11–13]</text>
 
   <rect x="40" y="236" width="348" height="58" rx="6" class="sw"/>
-  <text x="52" y="256" class="t">on-device front end (SIMT compute)</text>
-  <text x="52" y="274" class="ts">expand_k → setup_k → binning_k (count/scan/emit/hist/base/scatter)</text>
-  <line x1="214" y1="236" x2="214" y2="222" class="flow" transform="translate(0,0)"/>
+  <text x="52" y="256" class="t">SIMT front end (or host oracle)</text>
+  <text x="52" y="274" class="ts">setup_k (3 stages) → binning_k (6 stages)</text>
+  <path d="M 120 236 L 120 222" class="flow"/>
+  <path d="M 300 236 L 300 222" class="flow"/>
 
-  <!-- ══════════ DCR + kick (top right) ══════════ -->
+  <!-- ══════════ DCRs + KMU (top right) ══════════ -->
   <rect x="444" y="56" width="404" height="112" rx="6" class="box"/>
-  <text x="456" y="78" class="tb">DCRs (broadcast)</text>
+  <text x="456" y="78" class="tb">DCRs — written by the driver (CP)</text>
   <text x="456" y="98" class="ts">0x060 TBUF_ADDR · 0x061 TILE_COUNT · 0x062 PBUF_ADDR</text>
-  <text x="456" y="114" class="ts">0x063 PBUF_STRIDE · 0x064/65 SCISSOR_X/Y</text>
-  <text x="456" y="130" class="ts">0x066–69 FRAG_ENTRY/PARAM</text>
-  <text x="456" y="146" class="ts">snooped: KMU_STARTUP_ADDR · OM zbuf/func/earlyz_safe</text>
+  <text x="456" y="114" class="ts">0x063 PBUF_STRIDE · 0x064/65 SCISSOR_X/Y · 0x06A SAMPLES</text>
+  <text x="456" y="130" class="ts">0x066–69 FRAG_ENTRY/PARAM · 0x0B0/B1 GEOM_ARG</text>
+  <text x="456" y="146" class="ts">snooped: KMU_STARTUP_ADDR · OM depth state, EARLYZ_SAFE</text>
 
   <rect x="888" y="56" width="448" height="96" rx="6" class="core"/>
-  <text x="900" y="78" class="tb">KMU — delegated draw launch</text>
-  <text x="900" y="98" class="ts">grid-less launch (grid dim = 0) ⇒ no CTA walk;</text>
-  <text x="900" y="114" class="ts">frame kick → VX_raster_launch_fork → every raster engine</text>
-  <text x="900" y="134" class="tt">busy held until every engine drains (device busy tree)</text>
-  <path d="M 940 152 L 940 240 L 660 240 L 660 330" class="flowb"/>
-  <text x="672" y="262" class="lbl">frame kick (raster_launch_if, ×N engines)</text>
+  <text x="900" y="78" class="tb">KMU — the draw's frame kick</text>
+  <text x="900" y="98" class="ts">grid-less launch (grid dimension 0): no CTA walk;</text>
+  <text x="900" y="114" class="ts">frame kick, forked to every raster engine</text>
+  <text x="900" y="134" class="tt">busy until every engine drains (device busy tree)</text>
+
+  <path d="M 790 168 L 790 316" class="flowb"/>
+  <text x="782" y="250" class="lbl" text-anchor="end">DCR bus</text>
+  <path d="M 960 152 L 960 290 L 826 290 L 826 316" class="flowb"/>
+  <text x="836" y="282" class="lbl">frame kick (×N)</text>
 
   <!-- ══════════ Raster engine ══════════ -->
-  <rect x="24" y="330" width="824" height="546" class="grp"/>
-  <text x="36" y="354" class="tb">VX_raster_core — one engine (×NUM_CLUSTERS × NUM_RASTER_CORES, bin-striped)</text>
+  <rect x="24" y="316" width="824" height="668" class="grp"/>
+  <text x="440" y="338" class="tb">VX_raster_core — one engine of N</text>
 
-  <!-- fetch -->
-  <rect x="40" y="372" width="250" height="188" rx="6" class="unit"/>
-  <text x="52" y="394" class="tb">VX_raster_mem</text>
-  <text x="52" y="412" class="ts">FSM: IDLE → TILE → PRIM</text>
-  <text x="52" y="430" class="ts">① header fetch (3 w, stripe i, i+N, …)</text>
-  <text x="52" y="446" class="ts">    pids_count==0 ⇒ skip bin</text>
-  <text x="52" y="464" class="ts">② pid stream (1 w, pipelined,</text>
-  <text x="52" y="480" class="ts">    credit-bounded)</text>
-  <text x="52" y="498" class="ts">③ pid × stride → prim fetch 9/12 w</text>
-  <text x="52" y="522" class="tt">VX_mem_scheduler → rcache</text>
-  <text x="52" y="544" class="tt">out: {xloc, yloc, pid, edges[, zpl]}</text>
+  <!-- rcache reads -->
+  <path d="M 148 308 L 148 380" class="flow"/>
+  <path d="M 148 352 L 404 352 L 404 380" class="flow"/>
+  <path d="M 404 352 L 692 352 L 692 380" class="flow"/>
+  <text x="160" y="345" class="lbl">reads through the cluster rcache</text>
 
-  <path d="M 165 308 L 165 372" class="flow"/>
-  <text x="172" y="336" class="lbl" fill="#b58900">rcache reads</text>
-  <path d="M 480 168 L 480 292 L 420 292 L 420 330" class="flowb"/>
-  <text x="428" y="316" class="lbl">dcr bus</text>
+  <!-- ① ② ③ -->
+  <rect x="40" y="380" width="216" height="120" rx="6" class="unit"/>
+  <text x="52" y="404" class="num">①</text><text x="78" y="403" class="tb">Bin header fetch</text>
+  <text x="52" y="426" class="ts">header i, then every N-th:</text>
+  <text x="52" y="442" class="ts">3 words each</text>
+  <text x="52" y="460" class="ts">pids_count = 0 ⇒ next header</text>
+  <text x="52" y="486" class="tt">VX_raster_mem, state TILE</text>
 
-  <!-- edge/extents -->
-  <rect x="318" y="392" width="176" height="148" rx="6" class="unit"/>
-  <text x="330" y="414" class="tb">edge / extents</text>
-  <text x="330" y="434" class="ts">VX_raster_edge:</text>
-  <text x="330" y="450" class="ts">E(bin origin), IMUL pipe;</text>
-  <text x="330" y="466" class="ts">C ← eval (bin-local coords)</text>
-  <text x="330" y="486" class="ts">VX_raster_extents:</text>
-  <text x="330" y="502" class="ts">max edge swing / square</text>
-  <text x="330" y="526" class="tt">+ stream_arb → slices (RR)</text>
-  <path d="M 290 466 L 318 466" class="flow"/>
+  <rect x="296" y="380" width="216" height="120" rx="6" class="unit"/>
+  <text x="308" y="404" class="num">②</text><text x="334" y="403" class="tb">Pid stream</text>
+  <text x="308" y="426" class="ts">1 word per pid, pipelined</text>
+  <text x="308" y="442" class="ts">sequence number per pid</text>
+  <text x="308" y="460" class="ts">≤ 7 pids in flight (credits)</text>
+  <text x="308" y="486" class="tt">VX_raster_mem, state PRIM</text>
+
+  <rect x="552" y="380" width="280" height="120" rx="6" class="unit"/>
+  <text x="564" y="404" class="num">③</text><text x="590" y="403" class="tb">Record fetch and reorder</text>
+  <text x="564" y="426" class="ts">pid × stride → 11/14-word read</text>
+  <text x="564" y="442" class="ts">8-slot reorder buffer, slot = sequence</text>
+  <text x="564" y="460" class="ts">out in the bin's pid order</text>
+  <text x="564" y="486" class="tt">VX_mem_scheduler → rcache</text>
+
+  <path d="M 256 440 L 296 440" class="flow"/>
+  <text x="262" y="432" class="lbl">list</text>
+  <path d="M 512 440 L 552 440" class="flow"/>
+  <text x="516" y="432" class="lbl">pid</text>
+
+  <!-- ④ -->
+  <rect x="560" y="540" width="272" height="120" rx="6" class="unit"/>
+  <text x="572" y="564" class="num">④</text><text x="598" y="563" class="tb">Edge evaluation</text>
+  <text x="572" y="586" class="ts">edges moved to the bin origin</text>
+  <text x="572" y="602" class="ts">extent: an edge's rise over a bin</text>
+  <text x="572" y="620" class="ts">slice = (bx + by) mod S</text>
+  <text x="572" y="646" class="tt">VX_raster_edge, VX_raster_extents</text>
+  <path d="M 692 500 L 692 540" class="flow"/>
+  <text x="684" y="524" class="lbl" text-anchor="end">{bin origin, rect, edges, z, pid}</text>
+
+  <!-- GEOM-mode source (no step marker: it replaces the bin-list fetch) -->
+  <rect x="560" y="700" width="272" height="140" rx="6" class="sw"/>
+  <text x="572" y="722" class="tb">GEOM mode — VX_raster_geom</text>
+  <text x="572" y="744" class="ts">GEOM_ARG ≠ 0 at the kick: replaces</text>
+  <text x="572" y="760" class="ts">the bin-list fetch; records set up</text>
+  <text x="572" y="776" class="ts">on the fly, in primitive order;</text>
+  <text x="572" y="792" class="ts">bins b with b mod N = this engine</text>
+  <text x="572" y="822" class="tt">own L2 port · geometry doc</text>
+  <path d="M 692 700 L 692 660" class="flow"/>
+  <text x="700" y="684" class="lbl">record, per bin</text>
 
   <!-- slice -->
-  <rect x="522" y="372" width="310" height="330" rx="6" class="unit"/>
-  <text x="534" y="394" class="tb">VX_raster_slice ×NUM_SLICES</text>
+  <rect x="40" y="540" width="480" height="316" rx="6" class="box"/>
+  <text x="52" y="562" class="t">VX_raster_slice × NUM_SLICES</text>
+  <path d="M 560 600 L 520 600" class="flow"/>
+  <text x="524" y="592" class="lbl">record</text>
 
-  <rect x="538" y="408" width="278" height="104" rx="6" class="box"/>
-  <text x="550" y="428" class="t">TE — 4-ary descent (bin→block)</text>
-  <text x="550" y="446" class="ts">reject: E(origin)+(extent≫lvl) &lt; 0</text>
-  <text x="550" y="462" class="ts">children incremental (add/shift)</text>
-  <text x="550" y="478" class="ts">4 quadrant FIFOs, 4^(BIN−BLK) deep</text>
-  <text x="550" y="494" class="ts">emit at BLOCK_LOG_SIZE (4 px)</text>
+  <rect x="56" y="576" width="448" height="84" rx="6" class="unit"/>
+  <text x="68" y="600" class="num">⑤</text><text x="94" y="599" class="tb">Tile engine</text>
+  <text x="68" y="620" class="ts">4-ary descent, bin → 4-pixel blocks; reject a square</text>
+  <text x="68" y="636" class="ts">when E(origin) + (extent ≫ level) &lt; 0 for an edge</text>
+  <text x="68" y="652" class="tt">4 quadrant FIFOs × 1,024 entries (defaults) · VX_raster_te</text>
 
-  <rect x="538" y="526" width="278" height="88" rx="6" class="box"/>
-  <text x="550" y="546" class="t">BE + QE — block→quads (2×2)</text>
-  <text x="550" y="564" class="ts">3-edge test / pixel + scissor</text>
-  <text x="550" y="580" class="ts">top-left fill rule on E==0</text>
-  <text x="550" y="596" class="ts">→ raster_stamp_t {qx, qy, mask, pid}</text>
+  <rect x="56" y="684" width="448" height="76" rx="6" class="unit"/>
+  <text x="68" y="708" class="num">⑥</text><text x="94" y="707" class="tb">Block engine and quad evaluator</text>
+  <text x="68" y="728" class="ts">4 quads × 4 pixels × 1 or 4 samples in parallel; top-left rule</text>
+  <text x="68" y="746" class="ts">→ raster_stamp_t {qx, qy, mask[4][4], pid}, one wave per block</text>
 
-  <rect x="538" y="628" width="278" height="60" rx="6" class="box"/>
-  <text x="550" y="648" class="t">early-Z (optional)</text>
-  <text x="550" y="666" class="ts">plane depth vs committed z (ocache);</text>
-  <text x="550" y="681" class="ts">clears strictly-behind mask bits</text>
+  <rect x="56" y="784" width="448" height="60" rx="6" class="unit"/>
+  <text x="68" y="808" class="num">⑦</text><text x="94" y="807" class="tb">Early-Z</text>
+  <text x="68" y="830" class="ts">plane depth vs committed depth (ocache); drops strictly-behind pixels</text>
 
-  <path d="M 494 466 L 522 466" class="flow"/>
-  <path d="M 677 512 L 677 526" class="flow"/>
-  <path d="M 677 614 L 677 628" class="flow"/>
+  <path d="M 280 660 L 280 684" class="flow"/>
+  <text x="288" y="677" class="lbl">block</text>
+  <path d="M 280 760 L 280 784" class="flow"/>
+  <text x="288" y="777" class="lbl">quads</text>
 
-  <!-- packer / launch -->
-  <rect x="40" y="726" width="356" height="132" rx="6" class="unit"/>
-  <text x="52" y="748" class="tb">VX_raster_packer</text>
-  <text x="52" y="768" class="ts">compacts covered quads → full warp (NT/4 quads)</text>
-  <text x="52" y="784" class="ts">flush on: full · same-pixel collision ·</text>
-  <text x="52" y="800" class="ts">owner change · 32-cycle idle (frame tail)</text>
-  <text x="52" y="824" class="tt">owner = ((qx≫6)+(qy≫6)) mod cores</text>
-  <text x="52" y="840" class="tt">(bin→core affinity, never mixed in a warp)</text>
+  <!-- ⑧ ⑨ -->
+  <path d="M 220 856 L 220 880" class="flow"/>
+  <text x="228" y="873" class="lbl">stamp waves (slices merged round-robin)</text>
 
-  <rect x="428" y="726" width="404" height="132" rx="6" class="unit"/>
-  <text x="440" y="748" class="tb">VX_raster_launch</text>
-  <text x="440" y="768" class="ts">1 wave → 1 kmu_req_t beat, kind=FRAGMENT</text>
-  <text x="440" y="784" class="ts">PC=__vx_cta_entry · entry=FRAG_ENTRY · param=FRAG_PARAM</text>
-  <text x="440" y="800" class="ts">args.fragment = {stamps striped 4 lanes/quad, count}</text>
-  <text x="440" y="824" class="tt">dest = owner core → VX_kmu_bus_arb merge,</text>
-  <text x="440" y="840" class="tt">routed core-in-socket → socket → cluster</text>
+  <rect x="40" y="880" width="360" height="92" rx="6" class="unit"/>
+  <text x="52" y="904" class="num">⑧</text><text x="78" y="903" class="tb">Packing</text>
+  <text x="52" y="924" class="ts">covered quads → warps of NT/4 quads; flush on</text>
+  <text x="52" y="940" class="ts">full · same pixel · new owner · 32 idle cycles</text>
+  <text x="52" y="960" class="tt">owner = (bx + by) mod cores · VX_raster_packer</text>
 
-  <path d="M 677 702 L 677 714 L 218 714 L 218 726" class="flow"/>
-  <text x="330" y="710" class="lbl">stamp waves (VX_raster_bus_arb, slice merge)</text>
-  <path d="M 396 792 L 428 792" class="flow"/>
+  <rect x="440" y="880" width="392" height="92" rx="6" class="unit"/>
+  <text x="452" y="904" class="num">⑨</text><text x="478" y="903" class="tb">Launch</text>
+  <text x="452" y="924" class="ts">header: one-warp CTA, PC, FRAG_ENTRY/PARAM</text>
+  <text x="452" y="940" class="ts">payload: 60-bit stamp per quad, 15 bits per lane</text>
+  <text x="452" y="960" class="tt">≤ 1 per 3 cycles · dest = owner · VX_raster_launch</text>
 
-  <!-- ══════════ SIMT core ══════════ -->
-  <rect x="888" y="330" width="448" height="546" class="grp"/>
-  <text x="900" y="354" class="tb">Owner SIMT core</text>
+  <path d="M 400 926 L 440 926" class="flow"/>
+  <text x="404" y="918" class="lbl">warp</text>
 
-  <rect x="904" y="372" width="416 " height="150" rx="6" class="core"/>
-  <text x="916" y="394" class="tb">VX_cta_dispatch — fragment path</text>
-  <text x="916" y="414" class="ts">kind=FRAGMENT ⇒ degenerate CTA:</text>
-  <text x="916" y="430" class="ts">grid [1,1,1] · block_idx 0 · 1 warp · 1 slot</text>
-  <text x="916" y="446" class="ts">active lanes = count × 4</text>
-  <text x="916" y="470" class="ts">lane launch record (overlay): stamp slice</text>
-  <text x="916" y="486" class="ts">written to launch-register RAM</text>
-  <text x="916" y="502" class="ts">before warp activation</text>
+  <!-- ══════════ Owner core ══════════ -->
+  <rect x="888" y="316" width="448" height="668" class="grp"/>
+  <text x="900" y="338" class="tb">Owner SIMT core</text>
 
-  <rect x="904" y="546" width="416" height="160" rx="6" class="core"/>
-  <text x="916" y="568" class="tb">Fragment shader (SIMT warp)</text>
-  <text x="916" y="588" class="ts">vx_frag_load: CSR FRAG_POS (0xCE2) +</text>
-  <text x="916" y="604" class="ts">FRAG_PID (0xCE3) — {x, y, covered}, pid</text>
-  <text x="916" y="622" class="ts">1 lane = 1 pixel · quad = 4 lanes</text>
-  <text x="916" y="638" class="ts">helper lanes run, never export (covered gates)</text>
-  <text x="916" y="660" class="ts">reloads edges/attribs by pid from primbuf,</text>
-  <text x="916" y="676" class="ts">persp-correct interp → vx_tex4 / vx_om4</text>
+  <path d="M 832 926 L 862 926 L 862 436 L 904 436" class="flow"/>
+  <text x="852" y="680" class="lbl" transform="rotate(-90 852 680)">fragment launch (KMU bus)</text>
 
-  <rect x="904" y="730" width="416" height="76" rx="6" class="core"/>
-  <text x="916" y="752" class="tb">TEX / OM (SFU PEs)</text>
-  <text x="916" y="772" class="ts">OM same-pixel RMW interlock + packer flush rule</text>
-  <text x="916" y="788" class="ts">⇒ blend order = submission order, per pixel</text>
+  <rect x="904" y="372" width="416" height="128" rx="6" class="unit"/>
+  <text x="916" y="396" class="num">⑩</text><text x="948" y="395" class="tb">Dispatch</text>
+  <text x="916" y="418" class="ts">admits the header as a one-warp CTA</text>
+  <text x="916" y="434" class="ts">payload beat replaces the lanes' thread indices</text>
+  <text x="916" y="450" class="ts">stamp in the launch registers before the warp starts</text>
+  <text x="916" y="486" class="tt">≤ 1 launch per 3 cycles per core · VX_cta_dispatch</text>
 
-  <path d="M 832 792 L 862 792 L 862 447 L 904 447" class="flow"/>
-  <text x="842" y="620" class="lbl" transform="rotate(-90 852 620)">fragment launch (KMU bus)</text>
-  <path d="M 1112 522 L 1112 546" class="flow"/>
-  <path d="M 1112 706 L 1112 730" class="flow"/>
+  <rect x="904" y="530" width="416" height="150" rx="6" class="core"/>
+  <text x="916" y="554" class="tb">Fragment shader (one warp)</text>
+  <text x="916" y="576" class="ts">CSRs FRAG_POS, FRAG_PID, FRAG_MASK (0xCE2–0xCE4)</text>
+  <text x="916" y="592" class="ts">1 lane = 1 pixel · quad = 4 lanes</text>
+  <text x="916" y="608" class="ts">helper lanes run, never export</text>
+  <text x="916" y="630" class="ts">loads its records by pid (§2.3, §2.4)</text>
+  <text x="916" y="646" class="ts">interpolates, samples (TEX)</text>
+
+  <rect x="904" y="716" width="416" height="112" rx="6" class="unit"/>
+  <text x="916" y="740" class="num">⑪</text><text x="948" y="739" class="tb">Primitive-order merge</text>
+  <text x="916" y="762" class="ts">ticket per fragment warp at launch</text>
+  <text x="916" y="778" class="ts">wait granted once no older warp that may</text>
+  <text x="916" y="794" class="ts">cover one of its pixels still holds its ticket</text>
+  <text x="916" y="816" class="tt">VX_frag_order</text>
+
+  <rect x="904" y="868" width="416" height="96" rx="6" class="core"/>
+  <text x="916" y="892" class="tb">OM</text>
+  <text x="916" y="914" class="ts">depth, stencil, blend; same-pixel interlock</text>
+  <text x="916" y="930" class="ts">⇒ blend order = submission order, per pixel</text>
+
+  <path d="M 1112 500 L 1112 530" class="flow"/>
+  <text x="1120" y="520" class="lbl">warp</text>
+  <path d="M 1112 680 L 1112 716" class="flow"/>
+  <text x="1120" y="702" class="lbl">wait / release</text>
+  <path d="M 1112 828 L 1112 868" class="flow"/>
+  <text x="1120" y="852" class="lbl">export, in primitive order per pixel</text>
 </svg>

@@ -64,8 +64,10 @@ module VX_cache import VX_gpu_pkg::*; #(
 
     parameter READ_MERGE            = 0,      // merge same-word reads within groups of this many adjacent ports (0: off)
     parameter READ_MERGE_LINE       = 0,      // merge any reads of the same line instead, each port keeping its own tag and word
+    parameter PORT_STAGES           = 1,      // a request stage at the ports over more than four, and with read merging a response stage over more than two
 
-    parameter AMO_ENABLE            = 0       // synthesize atomic-op logic in the banks
+    parameter AMO_ENABLE            = 0,      // synthesize atomic-op logic in the banks
+    parameter WRSP_ENABLE           = 0       // some core port's writes may ask for a response
  ) (
 `ifdef PERF_ENABLE
     output cache_perf_t     cache_perf,
@@ -74,6 +76,12 @@ module VX_cache import VX_gpu_pkg::*; #(
     input wire reset,
     VX_mem_bus_if.slave     core_bus_if [NUM_REQS],
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // Registered: the cache has work that none of its ports shows (a bank, the
+    // flush unit, a queued memory response or a request between its stages);
+    // the parent's clock gate stays open.
+    output wire             cg_busy,
+`endif
     // nothing held between this level's inputs and its memory side, on either path
     input wire              nc_req_empty
 );
@@ -117,24 +125,39 @@ module VX_cache import VX_gpu_pkg::*; #(
     localparam MEM_PORTS_SEL_WIDTH = `UP(MEM_PORTS_SEL_BITS);
     localparam MEM_ARB_SEL_BITS = `CLOG2(`CDIV(NUM_BANKS, MEM_PORTS));
     localparam REQ_XBAR_BUF    = (NUM_REQS > 2) ? 2 : 0;
-    // A bank's request arbiter splits a fan-in wider than 1.5 x MAX_FANOUT
+    // With more than four ports, a request stage sits between the ports and the
+    // bank crossbar: the flush hold and read merging act on the port heads and
+    // the bank arbitration on the stage, two short handshake loops instead of
+    // one through both. A cache whose port loop is short without it (the
+    // I-cache) leaves it out (PORT_STAGES 0) and keeps that cycle.
+    localparam CORE_REQ_STAGE  = (PORT_STAGES != 0) && (NUM_REQS > 4);
+    // With read merging, a response is released only once every port it
+    // targets has taken it, so over more than two ports a stage with its own
+    // registered ready sits between the bank response queues and the merged
+    // response arbiters, keeping that release off the queues' registers.
+    localparam CORE_RSP_STAGE  = (PORT_STAGES != 0) && DO_READ_MERGE && (NUM_REQS > 2);
+    // The bank arbiters (VX_stream_arb per bank): over more than 12 ports they
+    // are a tree anyway; slices of four instead of eight keep its depth and
+    // shorten the round-robin each stage entry's pop waits on.
+    localparam REQ_ARB_FANOUT = (NUM_REQS > 12) ? 4 : `MAX_FANOUT;
+    // A bank's request arbiter splits a fan-in wider than 1.5 x its fanout
     // into registered two-entry slices, where requests from different inputs
     // wait apart: entries per bank over all slice levels (0 without slices).
-    function automatic integer req_xbar_slice_slots(integer n);
+    function automatic integer req_xbar_slice_slots(integer n, integer fanout);
         integer m, slots;
         m = n;
         slots = 0;
-        while (m > (`MAX_FANOUT + `MAX_FANOUT / 2)) begin
-            m = `CDIV(m, `MAX_FANOUT);
+        while (m > (fanout + fanout / 2)) begin
+            m = `CDIV(m, fanout);
             slots = slots + 2 * m;
         end
         return slots;
     endfunction
-    localparam REQ_XBAR_SLICE_SLOTS = req_xbar_slice_slots(NUM_REQS);
-    // requests the crossbar can hold when slices let them pass each other;
+    localparam REQ_XBAR_SLICE_SLOTS = req_xbar_slice_slots(NUM_REQS, REQ_ARB_FANOUT);
+    // requests the bank arbiters can hold when slices let them pass each other;
     // the flush sequencer drains them before it walks or answers a token
     localparam REQ_XBAR_SIZE   = (REQ_XBAR_SLICE_SLOTS != 0) ? (NUM_BANKS * (REQ_XBAR_SLICE_SLOTS + `TO_OUT_BUF_SIZE(REQ_XBAR_BUF))) : 0;
-    // a buffered crossbar already registers the banks' ready
+    // a buffered bank arbiter already registers the banks' ready
     localparam CORE_REQ_SKID_ON = (CORE_REQ_SKID != 0) && (REQ_XBAR_BUF == 0);
     localparam CORE_RSP_BUF_ENABLE = (NUM_BANKS != 1) || (NUM_REQS != 1);
     localparam MEM_REQ_BUF_ENABLE = (NUM_BANKS != 1);
@@ -145,14 +168,27 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [NUM_BANKS-1:0] perf_evictions_per_bank;
     wire [NUM_BANKS-1:0] perf_mshr_stall_per_bank;
 `endif
-    VX_mem_bus_if #(
-        .DATA_SIZE (WORD_SIZE),
-        .TAG_WIDTH (TAG_WIDTH)
-    ) core_bus2_if[NUM_REQS]();
+    // the inputs' flush tokens and gating (VX_cache_req_port, VX_cache_init)
+    wire [NUM_REQS-1:0]                flush_req_mask;
+    wire [NUM_REQS-1:0]                flush_walk_mask;
+    wire [NUM_REQS-1:0]                flush_work_mask;
+    fence_op_t [NUM_REQS-1:0]          flush_req_op;
+    wire [NUM_REQS-1:0][TAG_WIDTH-1:0] flush_req_tag;
+    wire [NUM_REQS-1:0]                flush_rsp_pending;
+    wire                               flush_hold;
+    wire [NUM_REQS-1:0]                flush_dbg_stall;
+    wire                               flush_pending_load;
+    wire                               flush_pending_owed;
+    wire [NUM_REQS-1:0]                flush_rsp_take;
     wire [NUM_BANKS-1:0] per_bank_flush_begin;
     wire                 flush_skip;
     wire [`UP(UUID_WIDTH)-1:0] flush_uuid;
     wire [NUM_BANKS-1:0] per_bank_flush_end;
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    wire [NUM_BANKS-1:0] per_bank_busy;
+    wire                 init_busy;
+`endif
+    wire                 core_req_stage_empty;
     wire [NUM_REQS-1:0]  core_req_xbar_fire;
     wire [NUM_BANKS-1:0] per_bank_core_req_fire;
     wire [NUM_BANKS-1:0] per_bank_core_req_held;
@@ -162,26 +198,36 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [MEM_PORTS-1:0]     mem_flush_ready;
     wire                     mem_flush_rsp_phase;
     wire [MEM_PORTS-1:0]     mem_flush_rsp_valid;
-    wire                     flush_rsp_valid;
-    wire [REQ_SEL_WIDTH-1:0] flush_rsp_idx;
-    wire [TAG_WIDTH-1:0]     flush_rsp_tag;
-    wire                     flush_rsp_ready;
+    wire                     flush_rsp_valid,   flush_rsp_valid_w;
+    wire [REQ_SEL_WIDTH-1:0] flush_rsp_idx,     flush_rsp_idx_w;
+    wire [NUM_REQS-1:0]      flush_rsp_onehot,  flush_rsp_onehot_w;
+    wire [TAG_WIDTH-1:0]     flush_rsp_tag,     flush_rsp_tag_w;
+    wire                     flush_rsp_ready,   flush_rsp_ready_w;
     VX_cache_init #(
         .NUM_REQS         (NUM_REQS),
         .NUM_BANKS        (NUM_BANKS),
         .MEM_PORTS        (MEM_PORTS),
         .FLUSH_FORWARD    (FLUSH_FORWARD),
-        .SHARED_LLC       (SHARED_LLC),
         .NEXT_IS_POC      (NEXT_IS_POC),
-        .WRITEBACK        (WRITEBACK),
         .TAG_WIDTH        (TAG_WIDTH),
+        .REQ_STAGE        (CORE_REQ_STAGE),
         .XBAR_SIZE        (REQ_XBAR_SIZE),
         .REQ_SEL_WIDTH    (REQ_SEL_WIDTH)
     ) cache_init (
         .clk                 (clk),
         .reset               (reset),
-        .core_bus_in_if      (core_bus_if),
-        .core_bus_out_if     (core_bus2_if),
+        .flush_req_mask      (flush_req_mask),
+        .flush_walk_mask     (flush_walk_mask),
+        .flush_work_mask     (flush_work_mask),
+        .flush_req_op        (flush_req_op),
+        .req_tag             (flush_req_tag),
+        .rsp_pending         (flush_rsp_pending),
+        .flush_hold          (flush_hold),
+        .dbg_stall           (flush_dbg_stall),
+        .pending_load        (flush_pending_load),
+        .pending_owed        (flush_pending_owed),
+        .rsp_take            (flush_rsp_take),
+        .req_stage_empty     (core_req_stage_empty),
         .xbar_req_fire       (core_req_xbar_fire),
         .bank_req_fire       (per_bank_core_req_fire),
         .bank_req_held       (per_bank_core_req_held),
@@ -196,10 +242,14 @@ module VX_cache import VX_gpu_pkg::*; #(
         .mem_flush_ready     (mem_flush_ready),
         .mem_flush_rsp_phase (mem_flush_rsp_phase),
         .mem_flush_rsp_valid (mem_flush_rsp_valid),
-        .flush_rsp_valid     (flush_rsp_valid),
-        .flush_rsp_idx       (flush_rsp_idx),
-        .flush_rsp_tag       (flush_rsp_tag),
-        .flush_rsp_ready     (flush_rsp_ready)
+        .flush_rsp_valid     (flush_rsp_valid_w),
+        .flush_rsp_idx       (flush_rsp_idx_w),
+        .flush_rsp_onehot    (flush_rsp_onehot_w),
+        .flush_rsp_tag       (flush_rsp_tag_w),
+    `ifdef VX_CFG_CLOCK_GATING_ENABLE
+        .busy                (init_busy),
+    `endif
+        .flush_rsp_ready     (flush_rsp_ready_w)
     );
     VX_mem_bus_if #(
         .DATA_SIZE (SECTOR_SIZE),
@@ -307,6 +357,13 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [NUM_BANKS-1:0][REQ_SEL_WIDTH-1:0]     per_bank_core_rsp_idx;
     wire [NUM_BANKS-1:0][NUM_REQS-1:0]          per_bank_core_rsp_targets;
     wire [NUM_BANKS-1:0]                        per_bank_core_rsp_ready;
+    // the banks' own response outputs, ahead of the response stage
+    wire [NUM_BANKS-1:0]                        bank_core_rsp_valid;
+    wire [NUM_BANKS-1:0][RSP_WORDS-1:0][`CS_WORD_WIDTH-1:0] bank_core_rsp_data;
+    wire [NUM_BANKS-1:0][BANK_TAG_WIDTH-1:0]    bank_core_rsp_tag;
+    wire [NUM_BANKS-1:0][REQ_SEL_WIDTH-1:0]     bank_core_rsp_idx;
+    wire [NUM_BANKS-1:0][NUM_REQS-1:0]          bank_core_rsp_targets;
+    wire [NUM_BANKS-1:0]                        bank_core_rsp_ready;
     wire [NUM_BANKS-1:0]                        per_bank_mem_req_valid;
     wire [NUM_BANKS-1:0][`CS_LINE_SECTOR_ADDR_WIDTH-1:0] per_bank_mem_req_addr;
     wire [NUM_BANKS-1:0]                        per_bank_mem_req_rw;
@@ -315,61 +372,88 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [NUM_BANKS-1:0][BANK_MEM_TAG_WIDTH-1:0] per_bank_mem_req_tag;
     wire [NUM_BANKS-1:0][`UP(MEM_ATTR_WIDTH)-1:0]  per_bank_mem_req_attr;
     wire [NUM_BANKS-1:0]                        per_bank_mem_req_ready;
+    // Each input up to the bank arbiters is one VX_cache_req_port: its flush
+    // token's kind and answer state, its admission, its bank select, the
+    // request stage and its one-hot request to the banks. What combines the
+    // inputs stays here: read merging and the bank arbiters.
     wire [NUM_REQS-1:0]                      core_req_valid;
-    wire [NUM_REQS-1:0][`CS_WORD_ADDR_WIDTH-1:0] core_req_addr;
     wire [NUM_REQS-1:0]                      core_req_rw;
-    wire [NUM_REQS-1:0][WORD_SIZE-1:0]       core_req_byteen;
-    wire [NUM_REQS-1:0][`CS_WORD_WIDTH-1:0]  core_req_data;
+    wire [NUM_REQS-1:0][`CS_WORD_ADDR_WIDTH-1:0] core_req_addr;
     wire [NUM_REQS-1:0][TAG_WIDTH-1:0]       core_req_tag;
     wire [NUM_REQS-1:0][`UP(MEM_ATTR_WIDTH)-1:0] core_req_attr;
-    wire [NUM_REQS-1:0]                      core_req_ready;
-    wire [NUM_REQS-1:0][LINE_ADDR_WIDTH-1:0] core_req_line_addr;
-    wire [NUM_REQS-1:0][BANK_SEL_WIDTH-1:0]  core_req_bid;
-    wire [NUM_REQS-1:0][WORD_SEL_WIDTH-1:0]  core_req_wsel;
-    wire [NUM_REQS-1:0][CORE_REQ_DATAW-1:0]  core_req_data_in;
-    wire [NUM_BANKS-1:0][CORE_REQ_DATAW-1:0] core_req_data_out;
+    wire [NUM_REQS-1:0]                      core_req_stage_ready;
+    wire [NUM_REQS-1:0]                      core_req_follower;
+    wire [NUM_REQS-1:0]                      core_req_realign;
+    // out of the bank arbiters this cycle: merged into a lower input's access,
+    // or waiting for its pair partner
+    wire [NUM_REQS-1:0]                      core_req_held = core_req_follower | core_req_realign;
+    wire [NUM_REQS-1:0]                      core_req_merge_ready;
+    wire [NUM_REQS-1:0][`UP(MERGE_GROUP > 1 ? MERGE_GROUP : 0)-1:0] core_req_merge_mask;
+    wire [NUM_REQS-1:0][`UP(SLOTS_WIDTH)-1:0] core_req_merge_slots;
+    wire [NUM_REQS-1:0]                      core_req_stage_valid;
+    wire [NUM_REQS-1:0][NUM_BANKS-1:0]       core_req_bank_valid;
+    wire [NUM_REQS-1:0][CORE_REQ_DATAW-1:0]  core_req_bank_data;
+    wire [NUM_REQS-1:0][NUM_BANKS-1:0]       core_req_bank_ready;
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_req
-        assign core_req_valid[i]  = core_bus2_if[i].req_valid;
-        assign core_req_rw[i]     = core_bus2_if[i].req_data.rw;
-        assign core_req_byteen[i] = core_bus2_if[i].req_data.byteen;
-        assign core_req_addr[i]   = core_bus2_if[i].req_data.addr;
-        assign core_req_data[i]   = core_bus2_if[i].req_data.data;
-        assign core_req_tag[i]    = core_bus2_if[i].req_data.tag;
-        assign core_req_attr[i]  = `UP(MEM_ATTR_WIDTH)'(core_bus2_if[i].req_data.attr);
-        assign core_bus2_if[i].req_ready = core_req_ready[i];
+        assign core_req_rw[i]   = core_bus_if[i].req_data.rw;
+        assign core_req_addr[i] = core_bus_if[i].req_data.addr;
+        assign core_req_tag[i]  = core_bus_if[i].req_data.tag;
+        assign core_req_attr[i] = `UP(MEM_ATTR_WIDTH)'(core_bus_if[i].req_data.attr);
+        assign flush_req_tag[i] = core_req_tag[i];
     end
-    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_req_wsel
-        if (WORDS_PER_LINE > 1) begin : g_wsel
-            assign core_req_wsel[i] = core_req_addr[i][0 +: WORD_SEL_BITS];
-        end else begin : g_no_wsel
-            assign core_req_wsel[i] = '0;
-        end
-    end
-    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_req_line_addr
-        assign core_req_line_addr[i] = core_req_addr[i][(BANK_SEL_BITS + WORD_SEL_BITS) +: LINE_ADDR_WIDTH];
-    end
-    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_req_bid
-        if (NUM_BANKS > 1) begin : g_multibanks
-            wire [BANK_SEL_BITS-1:0] raw_bid = core_req_addr[i][WORD_SEL_BITS +: BANK_SEL_BITS];
-            if (BANK_HASH != 0) begin : g_hash
-                assign core_req_bid[i] = raw_bid ^ BANK_SEL_BITS'(cache_bank_hash(32'(core_req_line_addr[i]), BANK_SEL_BITS));
-            end else begin : g_raw
-                assign core_req_bid[i] = raw_bid;
-            end
-        end else begin : g_singlebank
-            assign core_req_bid[i] = '0;
-        end
+    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_req_ports
+        VX_cache_req_port #(
+            .NUM_BANKS     (NUM_BANKS),
+            .WORD_SIZE     (WORD_SIZE),
+            .WORD_SEL_BITS (WORD_SEL_BITS),
+            .ADDR_WIDTH    (`CS_WORD_ADDR_WIDTH),
+            .TAG_WIDTH     (TAG_WIDTH),
+            .MERGE_GROUP   (MERGE_GROUP),
+            .BANK_HASH     (BANK_HASH),
+            .SET_HASH      (SET_HASH),
+            .LINE_SEL_BITS (`CS_LINE_SEL_BITS),
+            .SHARED_LLC    (SHARED_LLC),
+            .WRITEBACK     (WRITEBACK),
+            .SLOTS_WIDTH   (SLOTS_WIDTH),
+            .REQ_STAGE     (CORE_REQ_STAGE)
+        ) req_port (
+            .clk            (clk),
+            .reset          (reset),
+            .in_valid       (core_bus_if[i].req_valid),
+            .in_rw          (core_req_rw[i]),
+            .in_addr        (core_req_addr[i]),
+            .in_data        (core_bus_if[i].req_data.data),
+            .in_byteen      (core_bus_if[i].req_data.byteen),
+            .in_attr        (core_req_attr[i]),
+            .in_tag         (core_req_tag[i]),
+            .in_ready       (core_bus_if[i].req_ready),
+            .flush          (flush_req_mask[i]),
+            .flush_walk     (flush_walk_mask[i]),
+            .flush_work     (flush_work_mask[i]),
+            .flush_op       (flush_req_op[i]),
+            .flush_hold     (flush_hold),
+            .dbg_stall      (flush_dbg_stall[i]),
+            .pending_load   (flush_pending_load),
+            .pending_owed   (flush_pending_owed),
+            .rsp_take       (flush_rsp_take[i]),
+            .pending        (flush_rsp_pending[i]),
+            .req_valid      (core_req_valid[i]),
+            .req_ready      (core_req_stage_ready[i]),
+            .merge_follower (core_req_held[i]),
+            .merge_ready    (core_req_merge_ready[i]),
+            .merge_mask     (core_req_merge_mask[i]),
+            .merge_slots    (core_req_merge_slots[i]),
+            .stage_valid    (core_req_stage_valid[i]),
+            .bank_valid     (core_req_bank_valid[i]),
+            .bank_data      (core_req_bank_data[i]),
+            .bank_ready     (core_req_bank_ready[i])
+        );
     end
     // Read merging: plain reads of the same word with the same tag (or, under
     // line merging, of the same line) from ports of one group in the same cycle
     // are served by one bank access. The lowest such port leads; the others
     // stay out of the request crossbar and are accepted in the cycle their
     // leader is, so every port keeps its own request order into the bank.
-    wire [NUM_REQS-1:0]                     core_req_follower;
-    wire [NUM_REQS-1:0]                     core_req_xbar_ready;
-    wire [NUM_REQS-1:0][BANK_TAG_WIDTH-1:0] core_req_bank_tag;
-    wire [NUM_REQS-1:0]                     core_req_realign;
-    wire [NUM_REQS-1:0]                     core_req_live = core_req_valid & ~core_req_realign;
     if (DO_READ_MERGE) begin : g_read_merge
         // a plain read has no flush, I/O, local, OM or atomic attribute
         localparam [`UP(MEM_ATTR_WIDTH)-1:0] SPECIAL_ATTRS = `UP(MEM_ATTR_WIDTH)'((1 << MEM_ATTR_FLUSH_OFFS)
@@ -377,46 +461,50 @@ module VX_cache import VX_gpu_pkg::*; #(
                                                                                 | (1 << MEM_ATTR_LOCAL_OFFS)
                                                                                 | (1 << MEM_ATTR_OM_OFFS)
                                                                                 | (1 << MEM_ATTR_AMO_OFFS));
+        wire [NUM_REQS-1:0] core_req_live = core_req_valid & ~core_req_realign;
         wire [NUM_REQS-1:0] plain_read;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_plain_read
             assign plain_read[i] = core_req_live[i] && ~core_req_rw[i] && ((core_req_attr[i] & SPECIAL_ATTRS) == '0);
         end
-        // Pair realignment. A same-word pair of ports carries the two parts of one
-        // LSU request in order, and a bank serves two parts of one request in one
-        // line a cycle apart. A port that moved past such a part its partner still
-        // holds waits for the partner, so the pair's next same-word reads reach the
-        // merge in the same cycle. The wait is decided from registered copies of
-        // the heads, off the crossbar's grant path. Stores can share a tag, so the
-        // line tells a part from a later store, and a pair that waited on each
-        // other is released. A line-merge group's ports are independent clients.
-        // A wider group waits on more parts, and the wait costs the overlap of the
-        // next request's parts on other banks more than the merges it restores.
+        // Pair realignment. A same-word pair of inputs carries the two parts of
+        // one LSU request in order, and a bank serves two parts of one request
+        // in one line a cycle apart. An input that moved past such a part its
+        // partner still holds waits for the partner, so the pair's next
+        // same-word reads reach the merge in the same cycle. The wait is decided
+        // from registered copies of the heads, off the arbiters' grant path.
+        // Stores can share a tag, so the line tells a part from a later store,
+        // and a pair that waited on each other is released. A line-merge
+        // group's inputs are independent clients. A wider group waits on more
+        // parts, and the wait costs the overlap of the next request's parts on
+        // other banks more than the merges it restores.
         if (!MERGE_LINE && (MERGE_GROUP == 2)) begin : g_realign
+            // the word address above the word select: the line and its bank
+            localparam LB_WIDTH = `CS_WORD_ADDR_WIDTH - WORD_SEL_BITS;
             wire [NUM_REQS-1:0] regular_req;
             wire [NUM_REQS-1:0] waits;
+            wire [NUM_REQS-1:0][LB_WIDTH-1:0] req_lb;
             for (genvar i = 0; i < NUM_REQS; ++i) begin : g_regular
                 assign regular_req[i] = core_req_valid[i] && ((core_req_attr[i] & SPECIAL_ATTRS) == '0);
+                assign req_lb[i] = core_req_addr[i][`CS_WORD_ADDR_WIDTH-1:WORD_SEL_BITS];
             end
             for (genvar i = 0; i < NUM_REQS; ++i) begin : g_port
                 localparam PARTNER = i ^ 1;
-                reg                       head_valid_r;
-                reg [TAG_WIDTH-1:0]       head_tag_r;
-                reg [LINE_ADDR_WIDTH-1:0] head_line_r;
-                reg [BANK_SEL_WIDTH-1:0]  head_bid_r;
-                reg                       shared_r;
-                reg                       ahead_r;
-                reg [TAG_WIDTH-1:0]       ahead_tag_r;
-                reg [LINE_ADDR_WIDTH-1:0] ahead_line_r;
-                reg [BANK_SEL_WIDTH-1:0]  ahead_bid_r;
-                reg                       mutual_r;
-                // the port moved past its last cycle's head, whose line the partner's
-                // part of the same request shared
+                reg                 head_valid_r;
+                reg [TAG_WIDTH-1:0] head_tag_r;
+                reg [LB_WIDTH-1:0]  head_lb_r;
+                reg                 shared_r;
+                reg                 ahead_r;
+                reg [TAG_WIDTH-1:0] ahead_tag_r;
+                reg [LB_WIDTH-1:0]  ahead_lb_r;
+                reg                 mutual_r;
+                // the input moved past its last cycle's head, whose line the
+                // partner's part of the same request shared
                 wire start = shared_r && head_valid_r && ~(core_req_valid[i] && (core_req_tag[i] == head_tag_r)
-                                                            && (core_req_line_addr[i] == head_line_r) && (core_req_bid[i] == head_bid_r));
+                                                            && (req_lb[i] == head_lb_r));
                 wire owes_head  = regular_req[PARTNER] && (core_req_tag[PARTNER] == head_tag_r)
-                               && (core_req_line_addr[PARTNER] == head_line_r) && (core_req_bid[PARTNER] == head_bid_r);
+                               && (req_lb[PARTNER] == head_lb_r);
                 wire owes_ahead = regular_req[PARTNER] && (core_req_tag[PARTNER] == ahead_tag_r)
-                               && (core_req_line_addr[PARTNER] == ahead_line_r) && (core_req_bid[PARTNER] == ahead_bid_r);
+                               && (req_lb[PARTNER] == ahead_lb_r);
                 assign waits[i] = (start && owes_head) || (ahead_r && owes_ahead);
                 assign core_req_realign[i] = waits[i] && ~mutual_r;
                 always @(posedge clk) begin
@@ -431,121 +519,154 @@ module VX_cache import VX_gpu_pkg::*; #(
                     end
                 end
                 always @(posedge clk) begin
-                    head_tag_r  <= core_req_tag[i];
-                    head_line_r <= core_req_line_addr[i];
-                    head_bid_r  <= core_req_bid[i];
-                    shared_r    <= regular_req[i] && regular_req[PARTNER]
-                                && (core_req_tag[PARTNER] == core_req_tag[i])
-                                && (core_req_line_addr[PARTNER] == core_req_line_addr[i])
-                                && (core_req_bid[PARTNER] == core_req_bid[i]);
+                    head_tag_r <= core_req_tag[i];
+                    head_lb_r  <= req_lb[i];
+                    shared_r   <= regular_req[i] && regular_req[PARTNER]
+                               && (core_req_tag[PARTNER] == core_req_tag[i])
+                               && (req_lb[PARTNER] == req_lb[i]);
                     if (start && owes_head) begin
-                        ahead_tag_r  <= head_tag_r;
-                        ahead_line_r <= head_line_r;
-                        ahead_bid_r  <= head_bid_r;
+                        ahead_tag_r <= head_tag_r;
+                        ahead_lb_r  <= head_lb_r;
                     end
                 end
             end
         end else begin : g_no_realign
             assign core_req_realign = '0;
         end
-        // same_word[i][j]: port i reads what a lower port j of its group reads
-        wire [NUM_REQS-1:0][NUM_REQS-1:0] same_word;
+        // same_word[i][k]: port i reads what a lower port k of its group (port
+        // GROUP_BASE + k) reads; the ports of other groups never merge, so
+        // only a group's ports are compared (NUM_REQS x MERGE_GROUP, not
+        // NUM_REQS x NUM_REQS, blocks).
+        wire [NUM_REQS-1:0][MERGE_GROUP-1:0] same_word;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_same_i
-            for (genvar j = 0; j < NUM_REQS; ++j) begin : g_same_j
-                if (j < i && (j / MERGE_GROUP) == (i / MERGE_GROUP)) begin : g_cmp
+            localparam GROUP_BASE = (i / MERGE_GROUP) * MERGE_GROUP;
+            for (genvar k = 0; k < MERGE_GROUP; ++k) begin : g_same_k
+                localparam j = GROUP_BASE + k;
+                if (j < i) begin : g_cmp
                     if (MERGE_LINE) begin : g_line
-                        assign same_word[i][j] = plain_read[i] && plain_read[j]
-                                              && (core_req_line_addr[i] == core_req_line_addr[j])
-                                              && (core_req_bid[i] == core_req_bid[j]);
+                        // the same line (and so the same bank): the word address above the word select
+                        assign same_word[i][k] = plain_read[i] && plain_read[j]
+                                              && (core_req_addr[i][`CS_WORD_ADDR_WIDTH-1:WORD_SEL_BITS] == core_req_addr[j][`CS_WORD_ADDR_WIDTH-1:WORD_SEL_BITS]);
                     end else begin : g_word
-                        assign same_word[i][j] = plain_read[i] && plain_read[j]
+                        assign same_word[i][k] = plain_read[i] && plain_read[j]
                                               && (core_req_addr[i] == core_req_addr[j])
                                               && (core_req_tag[i] == core_req_tag[j]);
                     end
                 end else begin : g_none
-                    assign same_word[i][j] = 1'b0;
+                    assign same_word[i][k] = 1'b0;
                 end
             end
         end
+        // a port's own access is accepted when its request stage takes it
+        wire [NUM_REQS-1:0] leader_ready = ~core_req_held & core_req_stage_ready;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_merge
             localparam GROUP_BASE = (i / MERGE_GROUP) * MERGE_GROUP;
             wire [MERGE_GROUP-1:0] merged_mask;
-            wire [NUM_REQS-1:0] leader_fire;
+            wire [MERGE_GROUP-1:0] leader_fire;
             for (genvar k = 0; k < MERGE_GROUP; ++k) begin : g_merged_mask
-                assign merged_mask[k] = same_word[GROUP_BASE + k][i];
+                assign merged_mask[k] = same_word[GROUP_BASE + k][i - GROUP_BASE];
             end
-            for (genvar j = 0; j < NUM_REQS; ++j) begin : g_leader_fire
-                assign leader_fire[j] = same_word[i][j] && ~core_req_follower[j] && core_req_xbar_ready[j];
+            for (genvar k = 0; k < MERGE_GROUP; ++k) begin : g_leader_fire
+                assign leader_fire[k] = same_word[i][k] && leader_ready[GROUP_BASE + k];
             end
-            wire [`UP(SLOTS_WIDTH)-1:0] slots;
             if (MERGE_LINE) begin : g_slots
+                // every group port's {tag, word select}, one slot per port above the mask
                 for (genvar k = 0; k < MERGE_GROUP; ++k) begin : g_slot
-                    assign slots[k * SLOT_WIDTH +: SLOT_WIDTH] = {core_req_tag[GROUP_BASE + k], core_req_wsel[GROUP_BASE + k]};
+                    wire [WORD_SEL_WIDTH-1:0] slot_wsel;
+                    if (WORD_SEL_BITS != 0) begin : g_wsel
+                        assign slot_wsel = core_req_addr[GROUP_BASE + k][WORD_SEL_BITS-1:0];
+                    end else begin : g_no_wsel
+                        assign slot_wsel = '0;
+                    end
+                    assign core_req_merge_slots[i][k * SLOT_WIDTH +: SLOT_WIDTH] = {core_req_tag[GROUP_BASE + k], slot_wsel};
                 end
-                assign core_req_bank_tag[i] = {core_req_tag[i], slots, merged_mask};
             end else begin : g_no_slots
-                assign slots = '0;
-                `UNUSED_VAR (slots)
-                assign core_req_bank_tag[i] = {core_req_tag[i], merged_mask};
+                assign core_req_merge_slots[i] = '0;
             end
-            assign core_req_follower[i] = (| same_word[i]);
-            assign core_req_ready[i]    = ~core_req_realign[i] && (core_req_follower[i] ? (| leader_fire) : core_req_xbar_ready[i]);
+            assign core_req_follower[i]    = (| same_word[i]);
+            assign core_req_merge_mask[i]  = merged_mask;
+            assign core_req_merge_ready[i] = (| leader_fire);
         end
     end else begin : g_no_read_merge
-        assign core_req_realign  = '0;
-        assign core_req_follower = '0;
-        assign core_req_bank_tag = core_req_tag;
-        assign core_req_ready    = core_req_xbar_ready;
+        `UNUSED_VAR (core_req_valid)
+        `UNUSED_VAR (core_req_rw)
+        `UNUSED_VAR (core_req_stage_ready)
+        assign core_req_follower    = '0;
+        assign core_req_realign     = '0;
+        assign core_req_merge_ready = '0;
+        assign core_req_merge_mask  = '0;
+        assign core_req_merge_slots = '0;
     end
-    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_req_data_in
-        assign core_req_data_in[i] = {
-            `CS_LINE_SET_HASH(core_req_line_addr[i]),
-            core_req_rw[i],
-            core_req_wsel[i],
-            core_req_byteen[i],
-            core_req_data[i],
-            core_req_bank_tag[i],
-            core_req_attr[i]
-        };
-    end
-    // a merged read enters the crossbar once, as its leader
-    assign core_req_xbar_fire     = core_req_live & ~core_req_follower & core_req_xbar_ready;
+    // a stream buffer holds an entry exactly when its output is valid
+    assign core_req_stage_empty = ~(| core_req_stage_valid);
+    // The bank arbiters (a crossbar whose inputs, the ports, demultiplex their
+    // own requests), of fan-in slices REQ_ARB_FANOUT (above).
+    wire [NUM_BANKS-1:0][CORE_REQ_DATAW-1:0] core_req_data_out;
     wire [NUM_BANKS-1:0]                     xbar_bank_valid;
     wire [NUM_BANKS-1:0][CORE_REQ_DATAW-1:0] xbar_bank_data;
     wire [NUM_BANKS-1:0][REQ_SEL_WIDTH-1:0]  xbar_bank_idx;
     wire [NUM_BANKS-1:0]                     xbar_bank_ready;
+    for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_core_req_xbar
+        wire [NUM_REQS-1:0] arb_valid_in, arb_ready_in;
+        for (genvar i = 0; i < NUM_REQS; ++i) begin : g_in
+            assign arb_valid_in[i] = core_req_bank_valid[i][b];
+            assign core_req_bank_ready[i][b] = arb_ready_in[i];
+        end
+        VX_stream_arb #(
+            .NUM_INPUTS  (NUM_REQS),
+            .NUM_OUTPUTS (1),
+            .DATAW       (CORE_REQ_DATAW),
+            .ARBITER     ("R"),
+            .MAX_FANOUT  (REQ_ARB_FANOUT),
+            .OUT_BUF     (REQ_XBAR_BUF)
+        ) xbar_arb (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (arb_valid_in),
+            .data_in   (core_req_bank_data),
+            .ready_in  (arb_ready_in),
+            .valid_out (xbar_bank_valid[b]),
+            .data_out  (xbar_bank_data[b]),
+            .sel_out   (xbar_bank_idx[b]),
+            .ready_out (xbar_bank_ready[b])
+        );
+    end
+    // a port's request enters the bank arbiters (a merged read once, as its leader)
+    for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_req_xbar_fire
+        assign core_req_xbar_fire[i] = (| (core_req_bank_valid[i] & core_req_bank_ready[i]));
+    end
     assign per_bank_core_req_fire = per_bank_core_req_valid & per_bank_core_req_ready;
 `ifdef PERF_ENABLE
+    // bank conflicts: a port and a higher one requesting the same bank in a
+    // cycle one of them is accepted
     wire [PERF_CTR_BITS-1:0] perf_collisions;
+    reg [NUM_REQS-1:0] perf_collision_per_req, perf_collision_per_req_r;
+    always @(*) begin
+        perf_collision_per_req = '0;
+        for (integer i = 0; i < NUM_REQS; ++i) begin
+            for (integer j = i + 1; j < NUM_REQS; ++j) begin
+                perf_collision_per_req[i] |= (| (core_req_bank_valid[i] & core_req_bank_valid[j]))
+                                          && (core_req_xbar_fire[i] | core_req_xbar_fire[j]);
+            end
+        end
+    end
+    `BUFFER(perf_collision_per_req_r, perf_collision_per_req);
+    wire [`CLOG2(NUM_REQS+1)-1:0] perf_collision_count;
+    `POP_COUNT(perf_collision_count, perf_collision_per_req_r);
+    reg [PERF_CTR_BITS-1:0] perf_collisions_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            perf_collisions_r <= '0;
+        end else begin
+            perf_collisions_r <= perf_collisions_r + PERF_CTR_BITS'(perf_collision_count);
+        end
+    end
+    assign perf_collisions = perf_collisions_r;
 `endif
-    VX_stream_xbar #(
-        .NUM_INPUTS  (NUM_REQS),
-        .NUM_OUTPUTS (NUM_BANKS),
-        .DATAW       (CORE_REQ_DATAW),
-        .PERF_CTR_BITS (PERF_CTR_BITS),
-        .ARBITER     ("R"),
-        .OUT_BUF     (REQ_XBAR_BUF)
-    ) core_req_xbar (
-        .clk       (clk),
-        .reset     (reset),
-    `ifdef PERF_ENABLE
-        .collisions(perf_collisions),
-    `else
-        `UNUSED_PIN(collisions),
-    `endif
-        .valid_in  (core_req_live & ~core_req_follower),
-        .data_in   (core_req_data_in),
-        .sel_in    (core_req_bid),
-        .ready_in  (core_req_xbar_ready),
-        .valid_out (xbar_bank_valid),
-        .data_out  (xbar_bank_data),
-        .sel_out   (xbar_bank_idx),
-        .ready_out (xbar_bank_ready)
-    );
     // A bank's ready follows its lookup of the request it is offered. Without
-    // a crossbar output buffer it reaches the requesters' output registers in
+    // an arbiter output buffer it reaches the requesters' output registers in
     // the same cycle; a skid register per bank cuts it there, with no added
-    // latency and a registered ready toward the crossbar.
+    // latency and a registered ready toward the arbiter.
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_core_req_skid
         VX_bypass_buffer #(
             .DATAW    (REQ_SEL_WIDTH + CORE_REQ_DATAW),
@@ -560,7 +681,7 @@ module VX_cache import VX_gpu_pkg::*; #(
             .valid_out (per_bank_core_req_valid[i]),
             .ready_out (per_bank_core_req_ready[i])
         );
-        // the skid holds a request exactly while it refuses the crossbar
+        // the skid holds a request exactly while it refuses the arbiter
         assign per_bank_core_req_held[i] = CORE_REQ_SKID_ON && ~xbar_bank_ready[i];
     end
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_core_req_data_out
@@ -606,7 +727,8 @@ module VX_cache import VX_gpu_pkg::*; #(
             .CORE_OUT_BUF (CORE_RSP_BUF_ENABLE ? 3 : 0),
             .MEM_OUT_BUF  (MEM_REQ_BUF_ENABLE ? 3 : 0),
             .IS_LLC       (IS_LLC),
-            .AMO_ENABLE   (AMO_ENABLE)
+            .AMO_ENABLE   (AMO_ENABLE),
+            .WRSP_ENABLE  (WRSP_ENABLE)
         ) bank (
             .clk                (clk),
             .reset              (reset),
@@ -626,12 +748,12 @@ module VX_cache import VX_gpu_pkg::*; #(
             .core_req_idx       (per_bank_core_req_idx[bank_id]),
             .core_req_attr      (per_bank_core_req_attr[bank_id]),
             .core_req_ready     (per_bank_core_req_ready[bank_id]),
-            .core_rsp_valid     (per_bank_core_rsp_valid[bank_id]),
-            .core_rsp_data      (per_bank_core_rsp_data[bank_id]),
-            .core_rsp_tag       (per_bank_core_rsp_tag[bank_id]),
-            .core_rsp_idx       (per_bank_core_rsp_idx[bank_id]),
-            .core_rsp_targets   (per_bank_core_rsp_targets[bank_id]),
-            .core_rsp_ready     (per_bank_core_rsp_ready[bank_id]),
+            .core_rsp_valid     (bank_core_rsp_valid[bank_id]),
+            .core_rsp_data      (bank_core_rsp_data[bank_id]),
+            .core_rsp_tag       (bank_core_rsp_tag[bank_id]),
+            .core_rsp_idx       (bank_core_rsp_idx[bank_id]),
+            .core_rsp_targets   (bank_core_rsp_targets[bank_id]),
+            .core_rsp_ready     (bank_core_rsp_ready[bank_id]),
             .mem_req_valid      (per_bank_mem_req_valid[bank_id]),
             .mem_req_addr       (per_bank_mem_req_addr[bank_id]),
             .mem_req_rw         (per_bank_mem_req_rw[bank_id]),
@@ -647,9 +769,38 @@ module VX_cache import VX_gpu_pkg::*; #(
             .flush_begin        (per_bank_flush_begin[bank_id]),
             .flush_skip         (flush_skip),
             .flush_uuid         (flush_uuid),
+        `ifdef VX_CFG_CLOCK_GATING_ENABLE
+            .busy               (per_bank_busy[bank_id]),
+        `endif
             .flush_end          (per_bank_flush_end[bank_id])
         );
     end
+    for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_core_rsp_stage
+        if (CORE_RSP_STAGE) begin : g_stage
+            VX_elastic_buffer #(
+                .DATAW   (RSP_WORDS * `CS_WORD_WIDTH + BANK_TAG_WIDTH + REQ_SEL_WIDTH + NUM_REQS),
+                .SIZE    (2),
+                .OUT_REG (0)
+            ) rsp_stage (
+                .clk       (clk),
+                .reset     (reset),
+                .valid_in  (bank_core_rsp_valid[i]),
+                .ready_in  (bank_core_rsp_ready[i]),
+                .data_in   ({bank_core_rsp_data[i], bank_core_rsp_tag[i], bank_core_rsp_idx[i], bank_core_rsp_targets[i]}),
+                .data_out  ({per_bank_core_rsp_data[i], per_bank_core_rsp_tag[i], per_bank_core_rsp_idx[i], per_bank_core_rsp_targets[i]}),
+                .valid_out (per_bank_core_rsp_valid[i]),
+                .ready_out (per_bank_core_rsp_ready[i])
+            );
+        end else begin : g_direct
+            assign per_bank_core_rsp_valid[i]   = bank_core_rsp_valid[i];
+            assign per_bank_core_rsp_data[i]    = bank_core_rsp_data[i];
+            assign per_bank_core_rsp_tag[i]     = bank_core_rsp_tag[i];
+            assign per_bank_core_rsp_idx[i]     = bank_core_rsp_idx[i];
+            assign per_bank_core_rsp_targets[i] = bank_core_rsp_targets[i];
+            assign bank_core_rsp_ready[i]       = per_bank_core_rsp_ready[i];
+        end
+    end
+
     wire [NUM_REQS-1:0]                  core_rsp_valid;
     wire [NUM_REQS-1:0][CORE_RSP_DATAW-1:0] core_rsp_pdata;
     wire [NUM_REQS-1:0]                  core_rsp_ready;
@@ -657,6 +808,25 @@ module VX_cache import VX_gpu_pkg::*; #(
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_per_bank_core_rsp_pdata
         assign per_bank_core_rsp_pdata[i] = {per_bank_core_rsp_data[i][0], per_bank_core_rsp_tag[i][BANK_TAG_WIDTH-1 -: TAG_WIDTH]};
     end
+    // A flush token's answer is buffered on its way to the response crossbar:
+    // the token is consumed against the buffer's registered ready, not against
+    // the crossbar's, and the answer enters the crossbar from registers. The
+    // answer of a flush, a rare event, takes a cycle longer.
+    VX_elastic_buffer #(
+        .DATAW   (NUM_REQS + REQ_SEL_WIDTH + TAG_WIDTH),
+        .SIZE    (2),
+        .OUT_REG (1)
+    ) flush_rsp_buf (
+        .clk       (clk),
+        .reset     (reset),
+        .valid_in  (flush_rsp_valid_w),
+        .ready_in  (flush_rsp_ready_w),
+        .data_in   ({flush_rsp_onehot_w, flush_rsp_idx_w, flush_rsp_tag_w}),
+        .data_out  ({flush_rsp_onehot,   flush_rsp_idx,   flush_rsp_tag}),
+        .valid_out (flush_rsp_valid),
+        .ready_out (flush_rsp_ready)
+    );
+
     // A flush token's answer takes bank 0's lane into the response crossbar
     // when the bank has no response of its own, so it leaves through the same
     // registered outputs as every other response.
@@ -709,7 +879,7 @@ module VX_cache import VX_gpu_pkg::*; #(
             wire [NUM_REQS-1:0] targets;
             if (i == 0) begin : g_flush_targets
                 assign targets = per_bank_core_rsp_valid[0] ? per_bank_core_rsp_targets[0]
-                                                           : (NUM_REQS'(1) << flush_rsp_idx);
+                                                           : flush_rsp_onehot;
             end else begin : g_bank_targets
                 assign targets = per_bank_core_rsp_targets[i];
             end
@@ -734,6 +904,7 @@ module VX_cache import VX_gpu_pkg::*; #(
                 .NUM_OUTPUTS (1),
                 .DATAW       (CORE_RSP_DATAW),
                 .ARBITER     ("R"),
+                .MAX_FANOUT  ((NUM_BANKS > 12) ? 4 : `MAX_FANOUT),
                 .OUT_BUF     (CORE_OUT_BUF)
             ) core_rsp_arb (
                 .clk       (clk),
@@ -749,6 +920,7 @@ module VX_cache import VX_gpu_pkg::*; #(
         end
     end else begin : g_core_rsp_xbar
         `UNUSED_VAR (per_bank_core_rsp_targets)
+        `UNUSED_VAR (flush_rsp_onehot)
         VX_stream_omega #(
             .NUM_INPUTS  (NUM_BANKS),
             .NUM_OUTPUTS (NUM_REQS),
@@ -771,9 +943,9 @@ module VX_cache import VX_gpu_pkg::*; #(
         );
     end
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_rsp
-        assign core_bus2_if[i].rsp_valid = core_rsp_valid[i];
-        assign {core_bus2_if[i].rsp_data.data, core_bus2_if[i].rsp_data.tag} = core_rsp_pdata[i];
-        assign core_rsp_ready[i] = core_bus2_if[i].rsp_ready;
+        assign core_bus_if[i].rsp_valid = core_rsp_valid[i];
+        assign {core_bus_if[i].rsp_data.data, core_bus_if[i].rsp_data.tag} = core_rsp_pdata[i];
+        assign core_rsp_ready[i] = core_bus_if[i].rsp_ready;
     end
     wire [NUM_BANKS-1:0][MEM_REQ_DATAW-1:0] per_bank_mem_req_pdata;
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_per_bank_mem_req_pdata
@@ -963,9 +1135,12 @@ module VX_cache import VX_gpu_pkg::*; #(
     wire [NUM_REQS-1:0]  perf_core_writes_per_req;
     wire [NUM_REQS-1:0]  perf_crsp_stall_per_req;
     wire [MEM_PORTS-1:0] perf_mem_stall_per_port;
+    // an admitted request is accepted with its stage's or its leader's access
+    wire [NUM_REQS-1:0]  core_req_ready = (core_req_held & core_req_merge_ready)
+                                        | (~core_req_held & core_req_stage_ready);
     // a merged read counts once, as the bank access that serves it
-    `BUFFER(perf_core_reads_per_req, core_req_live & core_req_ready & ~core_req_rw & ~core_req_follower);
-    `BUFFER(perf_core_writes_per_req, core_req_live & core_req_ready & core_req_rw);
+    `BUFFER(perf_core_reads_per_req, core_req_valid & core_req_ready & ~core_req_rw & ~core_req_follower);
+    `BUFFER(perf_core_writes_per_req, core_req_valid & core_req_ready & core_req_rw);
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_perf_crsp_stall_per_req
         assign perf_crsp_stall_per_req[i] = core_bus_if[i].rsp_valid && ~core_bus_if[i].rsp_ready;
     end
@@ -1027,4 +1202,28 @@ module VX_cache import VX_gpu_pkg::*; #(
     assign cache_perf.mem_stalls   = perf_mem_stalls;
     assign cache_perf.crsp_stalls  = perf_crsp_stalls;
 `endif
+
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+`ifdef DBG_FLUSH_STALL
+    // the flush stress mode's backpressure pattern runs free
+    wire cg_busy_n = 1'b1;
+    `UNUSED_VAR ({per_bank_busy, init_busy})
+`else
+    wire cg_busy_n = (| mem_rsp_queue_valid)
+                  || (| per_bank_core_req_valid) || (| per_bank_core_rsp_valid)
+                  || (| per_bank_mem_req_valid) || (| per_bank_mem_rsp_valid)
+                  || ~core_req_stage_empty || (| per_bank_core_req_held)
+                  || (| per_bank_busy) || init_busy;
+`endif
+    reg cg_busy_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            cg_busy_r <= 1'b0;
+        end else begin
+            cg_busy_r <= cg_busy_n;
+        end
+    end
+    assign cg_busy = cg_busy_r;
+`endif
+
 endmodule

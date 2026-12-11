@@ -56,7 +56,9 @@ enum class ArbiterType : uint8_t {
 /// that grant, so a grant the receiver refuses leaves the order as it was.
 /// Matrix is least-recently-granted, as VX_matrix_arbiter: a grant drops its
 /// requester to the lowest priority; from reset the highest index ranks
-/// first. A greedy arbiter keeps granting its owner while it requests.
+/// first. A greedy arbiter keeps granting its owner while it requests
+/// without a break; the hold ends in the first cycle the owner does not
+/// request (observe(), called every cycle), as the RTL sticky arbiters do.
 class Arbiter {
 public:
   static constexpr uint32_t kNone = ~uint32_t(0);
@@ -70,6 +72,7 @@ public:
 
   void reset() {
     last_ = (type_ == ArbiterType::RoundRobin) ? 0 : kNone;
+    held_ = false;
     for (uint32_t k = 0; k < size_; ++k) {
       order_[k] = uint8_t(size_ - 1 - k);
     }
@@ -83,13 +86,13 @@ public:
     case ArbiterType::RoundRobin:
       return rotate_first(requests, (last_ + 1) % size_);
     case ArbiterType::GreedyRR:
-      if (last_ < size_ && ((requests >> last_) & 1)) {
+      if (held_ && ((requests >> last_) & 1)) {
         return last_;
       }
       return rotate_first(requests, (last_ < size_) ? (last_ + 1) % size_ : 0);
     case ArbiterType::Matrix:
     case ArbiterType::GreedyMatrix:
-      if (type_ == ArbiterType::GreedyMatrix && last_ < size_ && ((requests >> last_) & 1)) {
+      if (held_ && ((requests >> last_) & 1)) {
         return last_;
       }
       for (uint32_t k = 0; k < size_; ++k) {
@@ -120,12 +123,15 @@ public:
     case ArbiterType::Priority:
       break;
     case ArbiterType::RoundRobin:
+      last_ = idx;
+      break;
     case ArbiterType::GreedyRR:
       last_ = idx;
+      held_ = true;
       break;
     case ArbiterType::Matrix:
     case ArbiterType::GreedyMatrix: {
-      if (type_ == ArbiterType::GreedyMatrix && idx == last_) {
+      if (held_ && idx == last_) {
         break;
       }
       uint32_t k = 0;
@@ -137,8 +143,25 @@ public:
       }
       order_[size_ - 1] = uint8_t(idx);
       last_ = idx;
+      held_ = (type_ == ArbiterType::GreedyMatrix);
       break;
     }
+    }
+  }
+
+  /// This cycle's requests, granted or not: a greedy hold ends when its
+  /// owner stops requesting.
+  void observe(uint64_t requests) {
+    if (held_ && !((requests >> last_) & 1)) {
+      held_ = false;
+    }
+  }
+
+  template <typename Bits, typename = decltype(std::declval<const Bits &>().test(0))>
+  void observe(const Bits &requests) {
+    assert(requests.size() == size_);
+    if (held_ && !requests.test(last_)) {
+      held_ = false;
     }
   }
 
@@ -152,6 +175,7 @@ private:
   ArbiterType type_;
   uint32_t size_;
   uint32_t last_ = 0;
+  bool held_ = false;
   uint8_t order_[64] = {};
 };
 

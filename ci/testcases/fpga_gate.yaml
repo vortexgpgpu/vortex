@@ -76,7 +76,7 @@ builds:
   group: core
   dut: cache
   clock_mhz: 300
-  lut_budget: 28369
+  lut_budget: 30198
   configs: -DVX_CFG_EXT_A_ENABLE
 
 # Wide-SIMD core: issue/operand-collect/LSU/FPU at NT=NW=16, plus the RVC
@@ -88,8 +88,8 @@ builds:
   lut_budget: 171712
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_A_ENABLE
 
-# Warp-wide local memory with two LSU blocks: both pass engines, the
-# dual-port banks the read engine reads through, and the atomic logic.
+# Warp-wide local memory with two LSU blocks: the one pass engine's block
+# arbitration, the single-ported banks, and the atomic logic.
 - id: lmem
   group: core
   dut: lmem
@@ -111,6 +111,18 @@ builds:
     -DVX_CFG_EXT_A_ENABLE -DVX_CFG_VM_ENABLE
     -DVX_CFG_DCACHE_LATENCY=3
 
+# --- command processor ---------------------------------------------------------
+
+# Command processor: ring fetch/unpack, per-queue engine, resource arbiters,
+# DMA, event unit, DCR proxy and KMU launch sequencer behind the host and
+# device AXI crossbars.
+- id: cp
+  group: core
+  dut: cp
+  clock_mhz: 300
+  lut_budget: 12766
+  configs: ""
+
 # --- dxa ---------------------------------------------------------------------
 
 # DXA engine: descriptor queue, address generation, multicast distribution.
@@ -124,7 +136,7 @@ builds:
 # --- tfu --------------------------------------------------------------------
 
 # Special-function datapath at its default single lane, serialized from a
-# 16-lane SFU: the 7-stage table+polynomial pipeline and the 512x72 table ROM.
+# 16-lane SFU: the 9-stage table+polynomial pipeline and the 512x72 table ROM.
 - id: tfu
   group: tfu
   dut: tfu
@@ -158,7 +170,7 @@ builds:
   group: graphics
   dut: rtu
   clock_mhz: 300
-  lut_budget: 67881
+  lut_budget: 79272
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # Rasterizer: bin/block/quad walker, edge evaluators, rcache port.
@@ -166,7 +178,7 @@ builds:
   group: graphics
   dut: raster
   clock_mhz: 300
-  lut_budget: 8346
+  lut_budget: 16234
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # Output merger: depth/stencil test, blend, ocache port.
@@ -174,7 +186,7 @@ builds:
   group: graphics
   dut: om
   clock_mhz: 300
-  lut_budget: 2618
+  lut_budget: 4102
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 
 # Texture unit: address generation, LOD, bilinear filter, tcache port.
@@ -183,7 +195,18 @@ builds:
   dut: tex
   clock_mhz: 300
   lut_budget: 78155
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+
+# Geometry front end: vertex fetch, transform engines, cull, primitive writer
+# (VX_raster_geom), the RASTER front end GEOM adds.
+- id: geom
+  group: graphics
+  dut: geom
+  clock_mhz: 300
+  # measured 115,956 LUT; 300 MHz is met under the default strategy
+  # (300.9 MHz on the U55C)
+  lut_budget: 116000
+  configs: ""
 
 # --- vm ----------------------------------------------------------------------
 
@@ -197,18 +220,45 @@ builds:
   lut_budget: 125964
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2
 
+# --- display -----------------------------------------------------------------
+
+# Scanout engine: register window, burst planner and AXI reader on the kernel
+# clock, the CRTC on the pixel clock (the catalog's display_CLOCKS: 148.5 MHz,
+# 1080p60, asynchronous to clk), the line buffer between them. Fmax is the
+# kernel clock's; the pixel clock must meet its fixed period (aux_wns_ns >= 0).
+- id: display
+  group: display
+  dut: display
+  clock_mhz: 300
+  lut_budget: 1596
+  configs: ""
+
 # --- graphics (combined subsystem) -------------------------------------------
 
 # Full graphics subsystem in one wrapper: raster + om + tex + rtu + dxa behind a
 # shared L2, 2 cores / socket. Closes the graphics cross-unit boundaries that the
-# per-unit DUTs above do not. Subsystem enables come from
-# hw/syn/xilinx/dut/gfx/Makefile.
+# per-unit DUTs above do not. Subsystem enables come from gfx_CFG in
+# hw/syn/xilinx/dut/catalog.mk (every graphics feature); the TEX stage counts
+# are the tex entry's U55C ones, and the FPGA registers (TEX_XCUTS, the RTU's DSP
+# reciprocal seed) come from the toml on this Vivado flow, so the slice is the
+# units the U55C build ships.
 - id: gfx
   group: graphics
   dut: gfx
   clock_mhz: 250
-  lut_budget: 229638
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
+  lut_budget: 357693
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
+
+# The same slice under VM: the unit MMUs in front of the graphics caches and the
+# DXA, which neither gfx (VM off) nor vm (no units) builds.
+- id: gfxvm
+  group: graphics
+  dut: gfxvm
+  clock_mhz: 250
+  # measured: gfx plus the unit MMUs (TLBs, the page-table walker, an MMU on
+  # every unit port), about +50K LUT over gfx
+  lut_budget: 408068
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_TEX_DEC_STAGES=7 -DVX_CFG_TEX_WIDE_STAGES=10
 
 # --- tensor (combined subsystem) ---------------------------------------------
 

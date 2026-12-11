@@ -22,15 +22,14 @@
 //   - World hit_t = closer instance's object_t (== 5) after transform
 //   - hit_instance_id reflects the HW-assigned instance ID
 //
-// Scene layout (192 B):
+// Scene layout:
 //   +  0  VxBvhSceneHeader  { root_offset=16, scene_kind=2 }
 //   + 16  VxBvhLeafHeader   { kind=LeafInst|(2<<8) }     ← root = inst leaf
-//   + 32  VxBvhInstance     instance 0 (identity)        ← 64 B, blas_off=160
-//   + 96  VxBvhInstance     instance 1 (translate z+10)  ← 64 B, blas_off=160
-//   +160  VxBvhLeafHeader   { kind=LeafTri|(1<<8) }      ← shared BLAS
-//   +176  VxBvhTri          { v0/v1/v2 at z=5, OPAQUE }  ← 40 B → ends at 216
-//
-// Total = 216 B (4 cache lines, fits in kRtuMaxLinesPerLane = 12).
+//   + 32  VxBvhInstance     instance 0 (identity)        ← 64 B, BLAS at +192
+//   + 96  VxBvhInstance     instance 1 (translate z+10)  ← 64 B, BLAS at +192
+//   +192  VxBvhSceneHeader  { root_offset=64, scene_kind=2 } ← shared BLAS
+//   +256  VxBvhLeafHeader   { kind=LeafTri|(1<<8) }      ← its root
+//   +272  VxBvhTri          { v0/v1/v2 at z=5, OPAQUE }  ← 40 B → ends at 312
 //
 // Ray from (0.25,0.25,0) +z:
 //   - instance 0 (identity): object ray = world ray → hits tri at object t=5 → world t=5
@@ -48,6 +47,7 @@
 
 #include <vortex2.h>
 #include <VX_types.h>
+#include <raytrace.h>
 #include "common.h"
 
 #define RT_CHECK(_expr)                                       \
@@ -82,7 +82,7 @@ void cleanup() {
 }
 
 // Fill a VxBvhInstance: identity rotation + translation (tx,ty,tz),
-// BLAS root offset, hw instance id.
+// BLAS offset in the scene (bound to an address once it has one), hw instance id.
 static void emit_instance(uint8_t* out, float tx, float ty, float tz,
                           uint32_t blas_off, uint32_t custom_id,
                           uint32_t instance_id) {
@@ -102,7 +102,8 @@ int main(int /*argc*/, char* /*argv*/[]) {
   vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 };
   RT_CHECK(vx_queue_create(device, &qi, &queue));
 
-  std::vector<uint8_t> scene(216, 0);
+  const uint32_t blas_off = 192;
+  std::vector<uint8_t> scene(blas_off + RTU_BVH_BLAS_ROOT_OFF + 56, 0);
 
   // Scene header.
   uint32_t* sh = reinterpret_cast<uint32_t*>(scene.data());
@@ -119,19 +120,24 @@ int main(int /*argc*/, char* /*argv*/[]) {
   rlh[2] = 0;  // flags
   rlh[3] = 0;  // reserved
 
-  // Instance 0 at offset 32: identity transform, BLAS at offset 160.
+  // Instance 0 at offset 32: identity transform.
   emit_instance(scene.data() + 32,
                 /*tx=*/0.f, /*ty=*/0.f, /*tz=*/0.f,
-                /*blas_off=*/160, /*custom_id=*/0xa0,
+                blas_off, /*custom_id=*/0xa0,
                 /*instance_id=*/0);
   // Instance 1 at offset 96: translate +10 along z.
   emit_instance(scene.data() + 96,
                 /*tx=*/0.f, /*ty=*/0.f, /*tz=*/10.f,
-                /*blas_off=*/160, /*custom_id=*/0xa1,
+                blas_off, /*custom_id=*/0xa1,
                 /*instance_id=*/1);
 
-  // Shared BLAS: LeafTri at offset 160 with 1 opaque tri at z=5.
-  uint8_t* blas = scene.data() + 160;
+  // Shared BLAS: a scene of its own, its root a LeafTri with 1 opaque tri at z=5.
+  uint32_t* bsh = reinterpret_cast<uint32_t*>(scene.data() + blas_off);
+  bsh[0] = RTU_BVH_BLAS_ROOT_OFF;
+  bsh[1] = VX_BVH_SCENE_KIND;
+  bsh[2] = RTU_BVH_BLAS_ROOT_OFF + 56;
+  bsh[3] = 1;
+  uint8_t* blas = scene.data() + blas_off + RTU_BVH_BLAS_ROOT_OFF;
   uint32_t* blh = reinterpret_cast<uint32_t*>(blas);
   blh[0] = VX_BVH_KIND_LEAF_TRI | (1u << VX_BVH_COUNT_SHIFT);
   blh[1] = 0;
@@ -148,6 +154,10 @@ int main(int /*argc*/, char* /*argv*/[]) {
   RT_CHECK(vx_buffer_create(device, (uint32_t)scene.size(),
                             VX_MEM_READ, &scene_buffer));
   RT_CHECK(vx_buffer_address(scene_buffer, &kernel_arg.scene_addr));
+  for (uint32_t i = 0; i < 2; ++i) {
+    vortex::raytrace::set_instance_blas(scene.data() + 32 + i * 64,
+                                        kernel_arg.scene_addr + blas_off);
+  }
 
   uint32_t res_size = sizeof(rtu_result_t);
   RT_CHECK(vx_buffer_create(device, res_size, VX_MEM_WRITE, &res_buffer));

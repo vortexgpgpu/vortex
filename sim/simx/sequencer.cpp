@@ -31,10 +31,8 @@ Sequencer::Sequencer(const SimContext& ctx, const char* name, Core* core, PoolAl
 #ifdef VX_CFG_EXT_RTU_ENABLE
   , rtu_uop_gen_(instr_pool)
 #endif
-#ifdef VX_CFG_EXT_OM_ENABLE
-  , om_uop_gen_(instr_pool)
-#endif
-{}
+{
+}
 
 void Sequencer::on_reset() {
   state_.reset();
@@ -66,32 +64,13 @@ instr_trace_t* Sequencer::get(instr_trace_t* trace) {
       };
       break;
   #endif
-  #if defined(VX_CFG_EXT_RTU_ENABLE) || defined(VX_CFG_EXT_OM_ENABLE)
-    case FUType::SFU: {
-      // Two SFU producers set is_macro_op(): the RTU ISA-v2 TRACE/WAIT ops, and
-      // vx_om_export when its aperture record spans more than one beat. They are
-      // told apart by op type.
-      auto op_type = trace->instr_ptr->get_op_type();
-      __unused(op_type);
-    #ifdef VX_CFG_EXT_OM_ENABLE
-      if (std::get_if<OmType>(&op_type)) {
-        state_.uop_count = OmUopGen::uop_count(*trace->instr_ptr);
-        state_.gen_fn = [this](const Instr& m, uint32_t i) {
-          return om_uop_gen_.get(m, i);
-        };
-        break;
-      }
-    #endif
     #ifdef VX_CFG_EXT_RTU_ENABLE
+    case FUType::SFU:
       state_.uop_count = RtuUopGen::uop_count(*trace->instr_ptr);
       state_.gen_fn = [this](const Instr& m, uint32_t i) {
         return rtu_uop_gen_.get(m, i);
       };
       break;
-    #else
-      std::abort();
-    #endif
-    }
   #endif
     // Future generators:
     // case FUType::VEC: ...
@@ -119,7 +98,18 @@ instr_trace_t* Sequencer::get(instr_trace_t* trace) {
     for (uint32_t i = 0; i < NUM_SRC_REGS; ++i) {
       uop_trace->src_regs[i] = uop_instr->get_src_reg(i);
     }
-    uop_trace->wb = (uop_instr->get_dest_reg().type != RegType::None);
+    // As for whole instructions (Core::issue): writes to x0 are silent, so a
+    // uop naming x0 (a pair atomic's discarded old value) reserves nothing.
+    auto uop_dst = uop_instr->get_dest_reg();
+    uop_trace->wb = (uop_dst.type != RegType::None)
+                 && !(uop_dst.type == RegType::Integer && uop_dst.idx == 0);
+    // A uop that stalls fetch takes over its macro's fetch stall: the warp
+    // fetches on as that uop resolves, not once the macro's last uop issues.
+    if (uop_instr->is_wstall()) {
+      uop_trace->fetch_stall = true;
+      uop_trace->resume_warp = true;
+      trace->instr_ptr->set_wstall(false);
+    }
 
     state_.current_uop = uop_trace;
     return uop_trace;

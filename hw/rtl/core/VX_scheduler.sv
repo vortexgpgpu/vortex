@@ -49,7 +49,8 @@ module VX_scheduler import VX_gpu_pkg::*; #(
 `ifdef VX_CFG_VM_ENABLE
     output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp,
     input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid,
-    input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_data,
+    input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][INST_SFU_BITS-1:0] satp_wr_op,
+    input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_src,
 `endif
     output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec,
     input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] mtvec_wr_valid,
@@ -159,19 +160,25 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         assign committed_slices[i] = (| slice_warps);
     end
 
+    // The commit count is registered before it is accumulated: the population
+    // count and the wide add are not in series, and instret counts a commit one
+    // cycle after it.
     reg [PERF_CTR_BITS-1:0] cycles_r;
     reg [PERF_CTR_BITS-1:0] instret_r;
     wire [`CLOG2(`VX_CFG_ISSUE_WIDTH+1)-1:0] committed_cnt;
+    reg  [`CLOG2(`VX_CFG_ISSUE_WIDTH+1)-1:0] committed_cnt_r;
     `POP_COUNT(committed_cnt, committed_slices);
     always @(posedge clk) begin
         if (reset) begin
             cycles_r  <= '0;
             instret_r <= '0;
+            committed_cnt_r <= '0;
         end else begin
             if (busy || kmu_fire) begin
                 cycles_r <= cycles_r + 1;
             end
-            instret_r <= instret_r + PERF_CTR_BITS'(committed_cnt);
+            committed_cnt_r <= committed_cnt;
+            instret_r <= instret_r + PERF_CTR_BITS'(committed_cnt_r);
         end
     end
     assign cycles  = cycles_r;
@@ -180,13 +187,16 @@ module VX_scheduler import VX_gpu_pkg::*; #(
 `ifdef VX_CFG_VM_ENABLE
     // Per-core SATP CSR, written by any SFU block's CSR unit. Accesses in one
     // cycle take effect in block order: each block reads the value the lower
-    // blocks leave.
+    // blocks leave. The blocks send their CSR operation and source, and the
+    // read-modify-write is applied here, so no block's write depends on the
+    // SATP it reads and the chain stays inside the scheduler.
     reg [`VX_CFG_XLEN-1:0] satp_r;
     wire [`VX_CFG_NUM_SFU_BLOCKS:0][`VX_CFG_XLEN-1:0] satp_chain;
     assign satp_chain[0] = satp_r;
     for (genvar b = 0; b < `VX_CFG_NUM_SFU_BLOCKS; ++b) begin : g_satp
         assign satp[b] = satp_chain[b];
-        assign satp_chain[b+1] = satp_wr_valid[b] ? satp_wr_data[b] : satp_chain[b];
+        assign satp_chain[b+1] = satp_wr_valid[b] ? csr_rmw(satp_wr_op[b], satp_chain[b], satp_wr_src[b])
+                                                  : satp_chain[b];
     end
     always @(posedge clk) begin
         if (reset) begin

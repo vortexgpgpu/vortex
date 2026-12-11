@@ -90,13 +90,24 @@ endif
 # Add OM extension sources
 ifneq ($(filter -DVX_CFG_EXT_OM_ENABLE, $(XCONFIGS)),)
 	SRCS += $(SRC_DIR)/om/om_core.cpp
-	SRCS += $(SRC_DIR)/om/om_unit.cpp
+	SRCS += $(SRC_DIR)/om/om_steer.cpp
 endif
 
 # Add RASTER extension sources
 ifneq ($(filter -DVX_CFG_EXT_RASTER_ENABLE, $(XCONFIGS)),)
 	SRCS += $(SRC_DIR)/raster/raster_core.cpp
+	SRCS += $(SRC_DIR)/raster/frag_order.cpp
 endif
+
+# Add the geometry front end (in the RASTER engine). Its setup math must round
+# as the device's does: IEEE binary32, no contraction.
+ifneq ($(filter -DVX_CFG_EXT_GEOM_ENABLE, $(XCONFIGS)),)
+	SRCS += $(SRC_DIR)/raster/raster_geom.cpp
+endif
+$(OBJ_DIR)/raster/raster_geom.o: CXXFLAGS += -ffp-contract=off
+# the generated geometry engines' timing: setup's beside its checked-in RTL,
+# prep's beside the RTL configure generates
+$(OBJ_DIR)/raster/raster_geom.o: CXXFLAGS += -I$(VORTEX_HOME)/hw/rtl/raster -I$(ROOT_DIR)/hw/raster
 
 # Add RTU extension sources
 ifneq ($(filter -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS)),)
@@ -174,7 +185,8 @@ DEPS += $(VORTEX_SST_OBJS:.o=.d)
 endif
 
 ifeq ($(USE_GEM5), 1)
-VORTEX_GEM5_OBJS := $(patsubst $(SRC_DIR)/%.cpp,$(OBJ_DIR)/%.o,$(VORTEX_GEM5_SRCS))
+VORTEX_GEM5_OBJS := $(patsubst $(SRC_DIR)/%.cpp,$(OBJ_DIR)/%.o,$(VORTEX_GEM5_SRCS)) \
+                    $(OBJ_DIR)/sim_common/display_engine.o
 DEPS             += $(VORTEX_GEM5_OBJS:.o=.d)
 endif
 

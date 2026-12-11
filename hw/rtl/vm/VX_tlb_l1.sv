@@ -27,7 +27,6 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     parameter MSHR_SIZE    = `VX_CFG_L1_TLB_MSHR_SIZE,
     parameter REPLAY_DEPTH = 2,
     parameter PAYLOAD_W    = 1,
-    parameter ALLOC_PROBE  = 0,
     parameter ID_WIDTH     = `CLOG2(MSHR_SIZE)
 ) (
     input wire clk,
@@ -37,7 +36,17 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     output mmu_perf_t    mmu_perf,
 `endif
 
-    // Per-lane combinational lookup (VPN in, raw translation out).
+    // Tag compare a cycle ahead of the lookup (see VX_tlb_cam PRE_MATCH): the
+    // caller holds each probe's match vector, applies the installs reported
+    // here to it, and looks it up through lookup_match.
+    input  wire [NUM_REQS-1:0][TLB_VPN_WIDTH-1:0]   probe_vpn,
+    output wire [NUM_REQS-1:0][TLB_SIZE-1:0]        probe_match,
+    input  wire [NUM_REQS-1:0][TLB_SIZE-1:0]        lookup_match,
+    output wire                                     install_fire,
+    output wire [`UP(`CLOG2(TLB_SIZE))-1:0]         install_victim,
+    output tlb_entry_t                              install_data,
+
+    // Per-lane lookup (VPN in, raw translation out).
     input  wire [NUM_REQS-1:0][TLB_VPN_WIDTH-1:0]   lookup_vpn,
     output wire [NUM_REQS-1:0]                       lookup_hit,
     output wire [NUM_REQS-1:0][TLB_PPN_WIDTH-1:0]    lookup_ppn,
@@ -53,7 +62,7 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     input  wire [TLB_VPN_WIDTH-1:0]  park_vpn,
     input  tlb_access_e              park_access,
     input  wire                      park_amo,
-    input  wire [`UP(`CLOG2(NUM_REQS))-1:0] park_lane,
+    input  wire [NUM_REQS-1:0]              park_sel,    // one-hot: the parking lane
     input  wire [PAYLOAD_W-1:0]      park_payload,
     output wire                      park_ready,
 
@@ -86,13 +95,21 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     wire               install_valid;
     tlb_entry_t        install_entry;
     wire               install_evict;
+    // A null translation (an unbound sparse page) is never installed here:
+    // the miss station replays it, and the MMU tears the access down. The
+    // held match vectors take the same installs as the array.
+    wire               cam_install = install_valid && !install_entry.flags[TLB_FLAG_N];
 
     VX_tlb_cam #(
-        .NUM_REQS (NUM_REQS),
-        .TLB_SIZE  (TLB_SIZE)
+        .NUM_REQS  (NUM_REQS),
+        .TLB_SIZE  (TLB_SIZE),
+        .PRE_MATCH (1)
     ) cam (
         .clk           (clk),
         .reset         (reset),
+        .probe_vpn     (probe_vpn),
+        .probe_match   (probe_match),
+        .lookup_match  (lookup_match),
         .lookup_vpn    (lookup_vpn),
         .lookup_hit    (lookup_hit),
         .lookup_ppn    (lookup_ppn),
@@ -103,11 +120,14 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         `UNUSED_PIN (lookup_ppn_raw),
         `UNUSED_PIN (lookup_level),
         .access_hit    (access_hit),
-        .install_valid (install_valid),
+        .install_valid (cam_install),
         .install_entry (install_entry),
         .install_evict (install_evict),
+        .install_victim(install_victim),
         .flush         (flush)
     );
+    assign install_fire = cam_install;
+    assign install_data = install_entry;
 `ifndef PERF_ENABLE
     `UNUSED_VAR (install_evict)
 `endif
@@ -142,7 +162,6 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .QDATA_W   (PAYLOAD_W),
         .QDEPTH    (REPLAY_DEPTH),
         .DEDUP_LIVE_EXCLUDES_FAULT (1),
-        .ALLOC_PROBE (ALLOC_PROBE),
         .ID_WIDTH  (ID_WIDTH)
     ) mshr (
         .clk           (clk),
@@ -154,7 +173,7 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
         .alloc_vpn     (park_vpn),
         .alloc_access  (park_access),
         .alloc_amo     (park_amo),
-        .alloc_lane    (park_lane),
+        .alloc_sel     (park_sel),
         .alloc_qdata   (park_payload),
         .alloc_ready   (park_ready),
         .issue_valid   (tlb_bus_if.req_valid),
@@ -213,7 +232,7 @@ module VX_tlb_l1 import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
             perf_reads  <= perf_reads  + PERF_CTR_BITS'(n_hits) + PERF_CTR_BITS'(miss_ev);
             perf_hits   <= perf_hits   + PERF_CTR_BITS'(n_hits);
             perf_misses <= perf_misses + PERF_CTR_BITS'(miss_ev);
-            if (install_valid && install_evict) begin
+            if (cam_install && install_evict) begin
                 perf_evicts <= perf_evicts + PERF_CTR_BITS'(1);
             end
             if (tlb_bus_if.req_valid && tlb_bus_if.req_ready) begin

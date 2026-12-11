@@ -8,9 +8,11 @@
 # evaluate at use, not at parse.
 #
 # Add a DUT: append its name to DUTS and define the five variables. No new
-# directory, no dispatcher edit.
+# directory, no dispatcher edit. Optional: <dut>_CLOCKS, its clock ports besides
+# clk as <port>=<MHz>, each constrained asynchronous to clk; <dut>_BEACON_MEM,
+# circt_elaborate.sh's -m for Beacon (default off).
 
-DUTS := cache core cp cp_dma dxa fpu gfx gfxvm issue lmem mem_unit tfu om raster rtu \
+DUTS := cache core cp cp_dma display dxa fpu geom gfx gfxvm issue lmem mem_unit tfu om om_unit raster raster_ez raster_geom rtu \
         scope tcu tensor tex top vm vortex
 
 # ---------------------------------------------------------------------------
@@ -18,6 +20,12 @@ DUTS := cache core cp cp_dma dxa fpu gfx gfxvm issue lmem mem_unit tfu om raster
 # ---------------------------------------------------------------------------
 
 BASE_INC = -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(RTL_DIR)/libs -I$(RTL_DIR)/interfaces
+
+# The RTL configure generates into the build tree (the geometry front end's
+# prep engine). A build configured by a tree without that generator, such as an
+# --against-rev reference that predates it, has no such directory, and
+# circt-verilog fails on a missing include directory.
+GEN_RASTER_INC = $(addprefix -I,$(wildcard $(ROOT_DIR)/hw/raster))
 
 # cvfpu's headers are -J (library) paths, added only for the FPNEW backend.
 FPU_INC = -I$(RTL_DIR)/fpu $(if $(filter -DVX_CFG_FPU_TYPE_FPNEW,$(XCONFIGS)),\
@@ -76,13 +84,17 @@ tfu_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
 
 gfx_PRJ := VX_gfx_top
 gfx_IP  := 1
+# Every graphics feature: TEX with the format extension (BC6H/BC7 decoders),
+# RTU, RASTER with early-Z and the geometry front end, OM with sRGB, DXA.
 gfx_CFG := -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_RASTER_ENABLE \
            -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE \
+           -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE \
+           -DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_GEOM_ENABLE \
            -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_CORES=2 \
            -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 \
            -DVX_CFG_L2_ENABLE -DVX_CFG_L2_SIZE=262144
 gfx_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/cache -I$(RTL_DIR)/vm -I$(RTL_DIR)/fpu \
-           -I$(RTL_DIR)/tex -I$(RTL_DIR)/rtu -I$(RTL_DIR)/raster -I$(RTL_DIR)/om -I$(RTL_DIR)/dxa \
+           -I$(RTL_DIR)/tex -I$(RTL_DIR)/rtu -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/dxa \
            -I$(UNITTEST_DIR)/gfx
 gfx_PKG  = $(RTL_DIR)/fpu/VX_fpu_pkg.sv $(RTL_DIR)/dxa/VX_dxa_pkg.sv $(RTL_DIR)/tex/VX_tex_pkg.sv \
            $(RTL_DIR)/rtu/VX_rtu_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/om/VX_om_pkg.sv
@@ -106,15 +118,52 @@ lmem_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache -I$(
 mem_unit_PRJ := VX_mem_unit_top
 mem_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/core -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/mem_unit
 
+display_PRJ := VX_display_top
+display_CFG := -DVX_CFG_DISPLAY_ENABLE
+display_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/display -I$(UNITTEST_DIR)/display
+# BASE_INC pulls in hw/rtl/VX_socket.sv, which imports VX_tlb_pkg.
+display_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
+# The pixel clock, at the fastest mode the Kria platform drives (1080p60).
+display_CLOCKS := vid_clk=148.5
+# The line buffer is a dual-clock block RAM, whose read CIRCT's read-retiming
+# pass rejects (it takes a RAM's clock from its write port): Beacon screens the
+# RAMs as written. Beacon's area still places it in block RAM; its read path
+# is counted as a distributed-RAM read.
+display_BEACON_MEM := none
+
 om_PRJ := VX_om_core_top
-om_CFG := -DVX_CFG_EXT_OM_ENABLE
+om_CFG := -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
 om_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/om -I$(UNITTEST_DIR)/om_core
 om_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv
 
+# The OM with its export-aperture ingress in front, as a cluster attaches it.
+om_unit_PRJ := VX_om_unit_top
+om_unit_CFG := -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE
+om_unit_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/om -I$(UNITTEST_DIR)/om_core
+om_unit_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv
+
 raster_PRJ := VX_raster_core_top
-raster_CFG := -DVX_CFG_EXT_RASTER_ENABLE
-raster_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster -I$(UNITTEST_DIR)/raster_core
-raster_PKG  = $(RTL_DIR)/raster/VX_raster_pkg.sv
+raster_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
+raster_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
+raster_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+
+# The geometry front end alone (VX_raster_geom: fetch, engines, cull, writer).
+geom_PRJ := VX_raster_geom
+geom_CFG := -DVX_CFG_EXT_RASTER_ENABLE
+geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/fpu
+geom_PKG  = $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+
+# The raster engine with its geometry front end (VX_CFG_EXT_GEOM_ENABLE).
+raster_geom_PRJ := VX_raster_core_top
+raster_geom_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_GEOM_ENABLE
+raster_geom_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
+raster_geom_PKG  = $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
+
+# The raster engine with OM present, so its early-Z stage is built.
+raster_ez_PRJ := VX_raster_core_top
+raster_ez_CFG := -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_ENABLE
+raster_ez_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/raster $(GEN_RASTER_INC) -I$(RTL_DIR)/om -I$(RTL_DIR)/fpu -I$(UNITTEST_DIR)/raster_core
+raster_ez_PKG  = $(RTL_DIR)/om/VX_om_pkg.sv $(RTL_DIR)/raster/VX_raster_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 
 rtu_PRJ := VX_rtu_core_top
 rtu_IP  := 1
@@ -144,7 +193,7 @@ tensor_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/cache 
 tensor_PKG  = $(TCU_PKG) $(RTL_DIR)/tcu/VX_tcu_pkg.sv $(RTL_DIR)/dxa/VX_dxa_pkg.sv
 
 tex_PRJ := VX_tex_core_top
-tex_CFG := -DVX_CFG_EXT_TEX_ENABLE
+tex_CFG := -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 tex_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/tex -I$(UNITTEST_DIR)/tex_core
 tex_PKG  = $(RTL_DIR)/tex/VX_tex_pkg.sv
 
@@ -154,6 +203,9 @@ top_EXT := 1
 top_AFU := 1
 top_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache \
            -I$(RTL_DIR)/cp -I$(AFU_DIR) -I$(AFU_COMMON_DIR) $(FPU_INC)
+# The extension packages extensions.mk appends import VX_gpu_pkg types, so the
+# AFU port probe must read VX_gpu_pkg first.
+top_PKG  = $(RTL_DIR)/VX_gpu_pkg.sv
 
 vm_PRJ := VX_vm_top
 vm_CFG := -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_NUM_CORES=2 \

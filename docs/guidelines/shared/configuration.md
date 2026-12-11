@@ -3,14 +3,15 @@
 ### X-CFG-1 · MUST · `VX_CFG_*` knobs are defined in `VX_config.toml` only
 Never `define` or default a `VX_CFG_*` macro in an RTL header or source, or in a C++ header, and never inject `-DVX_CFG_*` in a Makefile to work around a stale generated header (re-`configure` instead). The one exception is a test Makefile that passes `-DVX_CFG_*` to configure that test's own default settings.
 
+Every knob carries a comment line directly above it that says what it controls and in what unit. A key that is computed from other knobs and must not be overridden (an encoding, an alias, or a value an RTL assert pins) starts that comment with `Derived:`; the reference lists only the knobs a user can set. A new helper value that no RTL, SimX or software source reads is a lowercase private local instead. A new, renamed or removed knob, or a changed default or comment, regenerates [`docs/configuration_reference.md`](../../configuration_reference.md) with `python3 ci/gen_config_doc.py` in the same commit.
+
 Why: the generated `VX_config.vh` / `VX_config.h` is the single source of truth; a stray fallback silently forks the configuration between RTL, SimX and the runtime.
-Check: review; the `config-knobs` detector of the change-impact classifier.
+Check: review; the `config-knobs` detector of the change-impact classifier; `ci/gen_config_doc.py --check` in CI.
 
 ### X-CFG-2 · SHOULD · Derived flags for internal gating
 A condition several units test (for example "any wide or matrix load/store extension is built") is derived once in `VX_define.vh` (RTL) or the matching C++ header from the user-facing knobs, with a feature-neutral name when the users are not one feature, and every unit tests the derived flag.
 
 Why: one derivation keeps the units consistent and the knob list small.
-Check: review.
 
 ### X-CFG-3 · SHOULD · `ifdef` layout
 Preserve the indentation of the nested code and shift the preprocessor directive left by one level. In the `` `else `` branch, mark the inputs it leaves unused (`` `UNUSED_VAR `` in RTL, `__unused` in C++).
@@ -44,7 +45,6 @@ if (has_type) {
 ```
 
 Why: the nesting stays readable with the directives in place.
-Check: review.
 
 ### X-CFG-4 · MUST · Knob-off identity
 An extension behind a `VX_CFG_*` knob, or a parameter that defaults off, leaves the design identical when it is off: the same Beacon logic depth, LUTs and flip-flops for every gate entry that builds the affected units, and the same instructions and cycles in `perf_gate` and `model_parity`.

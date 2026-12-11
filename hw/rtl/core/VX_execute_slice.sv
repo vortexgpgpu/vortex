@@ -68,6 +68,8 @@ import VX_tcu_pkg::*;
 `endif
 `ifdef VX_CFG_EXT_RTU_ENABLE
     VX_rtu_bus_if.master    rtu_bus_if,
+`endif
+`ifdef VX_SCHED_UNLOCK_ENABLE
     VX_sched_unlock_if.master sched_unlock_if,
 `endif
 
@@ -105,7 +107,6 @@ import VX_tcu_pkg::*;
         .BLOCK_SIZE (1),
         .NUM_LANES  (`VX_CFG_NUM_ALU_LANES),
         .OUT_BUF    (ALU_PARTIAL_BW ? 3 : 0),
-        .WGATHER_FILL (`VX_CFG_NUM_ALU_LANES != `VX_CFG_SIMD_WIDTH),
         .NUM_PORTS  (1)
     ) alu_dispatch (
         .clk        (clk),
@@ -176,7 +177,7 @@ import VX_tcu_pkg::*;
         .clk              (clk),
         .reset            (reset),
         .core_id          (core_id),
-        .execute_if       (lsu_execute_if[0]),
+        .execute_in_if    (lsu_execute_if[0]),
         .result_if        (lsu_result_if[0]),
     `ifdef PERF_ENABLE
         .perf_rd_req_fire (lsu_perf_rd_req_fire),
@@ -261,6 +262,8 @@ import VX_tcu_pkg::*;
     `endif
     `ifdef VX_CFG_EXT_RTU_ENABLE
         .rtu_bus_if     (rtu_bus_if),
+    `endif
+    `ifdef VX_SCHED_UNLOCK_ENABLE
         .sched_unlock_if(sched_unlock_if),
     `endif
         .sched_csr_if   (sched_csr_if),

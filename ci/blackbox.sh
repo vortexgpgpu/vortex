@@ -26,12 +26,16 @@ show_help()
 {
     show_usage
     echo "  where"
-    echo "--driver: gpu, simx, rtlsim, opae, xrt, aved, firesim, foldsim"
+    echo "--driver: gpu, simx, rtlsim, opae, xrt, aved, kria, firesim, foldsim"
     echo "--target: xrt: xrtsim (default), hw_emu, hw -- aved: avedsim (default), sim, hw"
+    echo "          kria: kriasim (default) simulates the Kria AFU in-process; hw runs on"
+    echo "          the board through /dev/vortex-kria0 (VORTEX_KRIA_DEV)"
     echo "          firesim: the targets of the card's native driver; xrtsim (default) or"
     echo "          avedsim need no image, the others run FPGA_BIN_DIR's (hw/syn/firesim)"
     echo "          foldsim: avedsim (default) simulates the kernel in Verilator, built"
-    echo "          by the run; hw runs FPGA_BIN_DIR's foldsim.vbin (hw/syn/foldsim)"
+    echo "          by the run; hw runs FPGA_BIN_DIR's foldsim.vbin (hw/syn/foldsim);"
+    echo "          cpu runs Vortex compiled by Foldsim-CPU, built by the run (the classes"
+    echo "          of hw/syn/foldsim/manifests/vortex_cpu.toml: the h100 core organization)"
     echo "--app: any subfolder test under regression, graphics, mpi, opencl, or hip"
     echo "--perf: 0=disable, 1=core, 3=icache, 4=dcache, 5=l2cache, 6=l3cache, 7=mem,"
     echo "        11=tcu, 12=raster, 13=tex, 14=om, 15=rtu, 16=dxa"
@@ -100,7 +104,7 @@ parse_args() {
 set_driver_path() {
     case $DRIVER in
         gpu) DRIVER_PATH="" ;;
-        simx|rtlsim|opae|xrt|aved|firesim|foldsim) DRIVER_PATH="$ROOT_DIR/sw/runtime/$DRIVER" ;;
+        simx|rtlsim|opae|xrt|aved|kria|firesim|foldsim) DRIVER_PATH="$ROOT_DIR/sw/runtime/$DRIVER" ;;
         *) echo "Invalid driver: $DRIVER"; exit 1 ;;
     esac
 }

@@ -28,6 +28,10 @@ puts "INFO: Using clock port: $clk_port_name"
 create_clock -name clk -period $target_period $clk_port
 set_clock_uncertainty $target_uncertainty [get_clocks clk]
 
+# Clock gating (VX_CFG_CLOCK_GATING_ENABLE): a gate's enable settles before the
+# clock edge it passes and holds past the falling edge that closes it.
+set_clock_gating_check -setup 0 -hold 0
+
 # Virtual Clock (for I/O)
 create_clock -name ext_clk -period $target_period
 

@@ -94,8 +94,12 @@ runs:
           sudo bash ./ci/install_dependencies.sh --vulkan
         fi
 
+    # The self-hosted runner's Python is externally managed (PEP 668), so pip
+    # needs leave to install; it falls back to the user site there.
     - name: Install test-harness Python deps
       shell: bash
+      env:
+        PIP_BREAK_SYSTEM_PACKAGES: "1"
       run: pip install --quiet pytest pyyaml "pyslang>=11,<13"
 
     # Re-export the SST / gem5 / openmpi tool env. ci/{sst,toolchain}_install.sh

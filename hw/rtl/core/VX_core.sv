@@ -42,11 +42,6 @@ import VX_tcu_pkg::*;
 
     VX_mem_bus_if.master    icache_bus_if [ICACHE_NUM_REQS],
 
-`ifdef VX_CFG_VM_ENABLE
-    // Translation happens at the socket (one MMU per L1 cache): the core emits
-    // virtual addresses, and busy/barrier logic waits on the socket MMU draining.
-    input wire              mmu_drained,
-`endif
     // None of this core's requests is held on its way to the dcache, in its
     // dMMU lanes or on the link.
     input wire              dcache_path_drained,
@@ -73,6 +68,12 @@ import VX_tcu_pkg::*;
 
     // Global barrier
     VX_gbar_bus_if.master   gbar_bus_if,
+
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // Registered: the core has work that none of its ports shows (busy, an
+    // LSU block's memory path, a DCR flush); the parent's clock gate stays open.
+    output wire             cg_busy,
+`endif
 
     // Status: the core's own busy, and each LSU block's memory path busy
     output wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_busy,
@@ -152,14 +153,36 @@ import VX_tcu_pkg::*;
     wire mem_unit_busy;
 
 `ifdef VX_CFG_VM_ENABLE
-`ifdef PERF_ENABLE
-    // the MMU perf counters are kept at the socket
-    assign pipeline_perf.mmu = '0;
-`endif
-    // Translation drains at the socket MMU; the socket returns its empty status.
-    wire mmu_empty = mmu_drained;
+    // A barrier fences this core's data requests on their way to the dcache:
+    // none waits at the dMMU input, none is in this core's dMMU lanes or on the
+    // link. Fetches order no data and other cores' requests belong to their own
+    // barriers. Release: the path drains; the dMMU and the link drain without
+    // this core, and the barrier's warp issues nothing while it waits; a lane
+    // counts only its own requests in the shared miss station. Other warps of
+    // this core, and other cores' walks through the shared walker and miss
+    // station, can delay the release but never hold it.
+    // Stress: vm:* with 2 cores per socket (barrier kernels beside traffic).
+    // The path status is registered, set only for a cycle in which the path
+    // was idle and accepted none of this core's requests, so it never reports
+    // a request-holding path as drained. The two bits go to the slices
+    // uncombined, as the LSU blocks' do.
+    wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
+    wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
+    for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting
+        assign dcache_req_waiting[i] = dcache_bus_if[i].req_valid;
+        assign dcache_req_fire[i]    = dcache_bus_if[i].req_valid && dcache_bus_if[i].req_ready;
+    end
+    reg dcache_path_fenced;
+    always @(posedge clk) begin
+        if (reset) begin
+            dcache_path_fenced <= 1'b1;
+        end else begin
+            dcache_path_fenced <= dcache_path_drained && ~(| dcache_req_fire);
+        end
+    end
+    wire [MMU_EMPTY_W-1:0] mmu_empty = {~(| dcache_req_waiting), dcache_path_fenced};
 `else
-    wire mmu_empty = 1'b1;
+    wire [MMU_EMPTY_W-1:0] mmu_empty = '1;
 `endif
 
 
@@ -287,13 +310,18 @@ import VX_tcu_pkg::*;
     localparam FW = `VX_CFG_FETCH_WIDTH;
 
     VX_slice_sched_if   slice_sched_if[FW]();
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    // the scheduler's side; the primitive-order merge joins its barrier unlock
+    VX_slice_sched_if   sched_slice_if[FW]();
+`endif
 
     wire [`VX_CFG_NUM_WARPS-1:0] committed_warps;
     wire [`VX_CFG_NUM_WARPS-1:0] sched_active_warps;
 `ifdef VX_CFG_VM_ENABLE
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_satp;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid;
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_data;
+    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][INST_SFU_BITS-1:0] satp_wr_op;
+    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_src;
 `endif
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_mtvec;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] mtvec_wr_valid;
@@ -310,7 +338,11 @@ import VX_tcu_pkg::*;
     `ifdef PERF_ENABLE
         .sched_perf     (pipeline_perf.sched),
     `endif
+    `ifdef VX_CFG_EXT_RASTER_ENABLE
+        .slice_if       (sched_slice_if),
+    `else
         .slice_if       (slice_sched_if),
+    `endif
         .warp_shared_if (warp_shared_if),
     `ifdef VX_CFG_EXT_DXA_ENABLE
         .txbar_bus_if   (dxa_txbar_bus_if),
@@ -325,13 +357,97 @@ import VX_tcu_pkg::*;
     `ifdef VX_CFG_VM_ENABLE
         .satp           (sched_satp),
         .satp_wr_valid  (satp_wr_valid),
-        .satp_wr_data   (satp_wr_data),
+        .satp_wr_op     (satp_wr_op),
+        .satp_wr_src    (satp_wr_src),
     `endif
         .mtvec          (sched_mtvec),
         .mtvec_wr_valid (mtvec_wr_valid),
         .mtvec_wr_data  (mtvec_wr_data),
         .busy           (sched_busy)
     );
+
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    // primitive-order merge: it watches the scheduler's launch, CTA-id and
+    // warp-control ports, and admits warps through the barrier unlock
+    wire [FW-1:0] forder_id_write;
+    wire [FW-1:0][FETCH_WFS_W-1:0] forder_id_waddr;
+    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] forder_wsh_fire;
+    warp_shared_req_t [`VX_CFG_NUM_SFU_BLOCKS-1:0] forder_wsh_req;
+    for (genvar b = 0; b < `VX_CFG_NUM_SFU_BLOCKS; ++b) begin : g_forder_wsh
+        assign forder_wsh_fire[b] = warp_shared_if[b].req_valid && warp_shared_if[b].req_ready;
+        assign forder_wsh_req[b]  = warp_shared_if[b].req_data;
+    end
+    wire forder_unlock_valid;
+    wire [`VX_CFG_NUM_WARPS-1:0] forder_unlock_mask;
+
+    VX_frag_order_unit #(
+        .INSTANCE_ID (`SFORMATF(("%s-frag-order", INSTANCE_ID)))
+    ) frag_order_unit (
+        .clk          (clk),
+        .reset        (reset),
+        .kmu_fire     (kmu_bus_if.valid && kmu_bus_if.ready),
+        .kmu_data     (kmu_bus_if.data),
+        .id_write     (forder_id_write),
+        .id_waddr     (forder_id_waddr),
+        .wsh_fire     (forder_wsh_fire),
+        .wsh_req      (forder_wsh_req),
+    `ifdef PERF_ENABLE
+        .perf         (pipeline_perf.frag),
+    `endif
+        .unlock_valid (forder_unlock_valid),
+        .unlock_mask  (forder_unlock_mask)
+    );
+
+    for (genvar p = 0; p < FW; ++p) begin : g_forder_join
+        assign forder_id_write[p] = sched_slice_if[p].id_write;
+        assign forder_id_waddr[p] = sched_slice_if[p].id_waddr;
+
+        assign slice_sched_if[p].cta_fire         = sched_slice_if[p].cta_fire;
+        assign slice_sched_if[p].cta_lid          = sched_slice_if[p].cta_lid;
+        assign slice_sched_if[p].cta_PC           = sched_slice_if[p].cta_PC;
+        assign slice_sched_if[p].cta_tmask        = sched_slice_if[p].cta_tmask;
+        assign slice_sched_if[p].cta_param        = sched_slice_if[p].cta_param;
+        assign slice_sched_if[p].cta_init         = sched_slice_if[p].cta_init;
+        assign slice_sched_if[p].warp_write       = sched_slice_if[p].warp_write;
+        assign slice_sched_if[p].warp_waddr       = sched_slice_if[p].warp_waddr;
+        assign slice_sched_if[p].warp_wdata       = sched_slice_if[p].warp_wdata;
+        assign slice_sched_if[p].id_write         = sched_slice_if[p].id_write;
+        assign slice_sched_if[p].id_waddr         = sched_slice_if[p].id_waddr;
+        assign slice_sched_if[p].id_wdata         = sched_slice_if[p].id_wdata;
+        assign slice_sched_if[p].wspawn_apply     = sched_slice_if[p].wspawn_apply;
+        assign slice_sched_if[p].wspawn_wmask     = sched_slice_if[p].wspawn_wmask;
+        assign slice_sched_if[p].wspawn_pc        = sched_slice_if[p].wspawn_pc;
+        assign slice_sched_if[p].wspawn_src       = sched_slice_if[p].wspawn_src;
+        assign slice_sched_if[p].wspawn_src_lid   = sched_slice_if[p].wspawn_src_lid;
+        assign slice_sched_if[p].wspawn_mscratch  = sched_slice_if[p].wspawn_mscratch;
+        assign slice_sched_if[p].retire_valid     = sched_slice_if[p].retire_valid;
+        assign slice_sched_if[p].retire_lid       = sched_slice_if[p].retire_lid;
+        assign slice_sched_if[p].slice_ibuf_full  = sched_slice_if[p].slice_ibuf_full;
+        assign slice_sched_if[p].mtvec            = sched_slice_if[p].mtvec;
+    `ifdef EXT_SCHED_TIMEOUT_DUMP
+        assign slice_sched_if[p].timeout_dump     = sched_slice_if[p].timeout_dump;
+    `endif
+        // a merge grant releases its warps the way a barrier release does
+        wire [PER_FETCH_WARPS-1:0] forder_slice_mask;
+        for (genvar l = 0; l < PER_FETCH_WARPS; ++l) begin : g_lw
+            assign forder_slice_mask[l] = forder_unlock_mask[l * FW + p];
+        end
+        assign slice_sched_if[p].bar_unlock_valid = sched_slice_if[p].bar_unlock_valid || forder_unlock_valid;
+        assign slice_sched_if[p].bar_unlock_mask  = (sched_slice_if[p].bar_unlock_valid ? sched_slice_if[p].bar_unlock_mask : '0)
+                                                  | (forder_unlock_valid ? forder_slice_mask : '0);
+
+        assign sched_slice_if[p].active           = slice_sched_if[p].active;
+        assign sched_slice_if[p].stalled          = slice_sched_if[p].stalled;
+        assign sched_slice_if[p].ibuf_full        = slice_sched_if[p].ibuf_full;
+        assign sched_slice_if[p].pending_empty    = slice_sched_if[p].pending_empty;
+        assign sched_slice_if[p].branch_valid     = slice_sched_if[p].branch_valid;
+        assign sched_slice_if[p].divergence       = slice_sched_if[p].divergence;
+        assign sched_slice_if[p].sched_valid_room = slice_sched_if[p].sched_valid_room;
+        assign sched_slice_if[p].sched_valid_full = slice_sched_if[p].sched_valid_full;
+        assign sched_slice_if[p].sched_fire       = slice_sched_if[p].sched_fire;
+        assign sched_slice_if[p].sched_tmask      = slice_sched_if[p].sched_tmask;
+    end
+`endif
 
 `ifdef PERF_ENABLE
     fetch_perf_t per_slice_fetch_perf [FW];
@@ -461,12 +577,14 @@ import VX_tcu_pkg::*;
                 .instret              (sched_instret),
                 .active_warps         (sched_active_warps),
                 .all_lsu_sched_empty  (lsu_sched_empty),
+                .all_lsu_store_empty  (lsu_store_empty),
                 .mmu_empty            (mmu_empty),
                 .cta_bcast            (cta_bcast),
             `ifdef VX_CFG_VM_ENABLE
                 .satp                 (sched_satp[i]),
                 .satp_wr_valid        (satp_wr_valid[i]),
-                .satp_wr_data         (satp_wr_data[i]),
+                .satp_wr_op           (satp_wr_op[i]),
+                .satp_wr_src          (satp_wr_src[i]),
             `endif
                 .mtvec                (sched_mtvec[i]),
                 .mtvec_wr_valid       (mtvec_wr_valid[i]),
@@ -515,7 +633,7 @@ import VX_tcu_pkg::*;
         VX_branch_ctl_if    branch_ctl_if[`VX_CFG_NUM_ALU_BLOCKS]();
         VX_warp_ctl_if      warp_ctl_if[`VX_CFG_NUM_SFU_BLOCKS]();
         VX_sched_csr_if     sched_csr_if[`VX_CFG_NUM_SFU_BLOCKS]();
-    `ifdef VX_CFG_EXT_RTU_ENABLE
+    `ifdef VX_SCHED_UNLOCK_ENABLE
         VX_sched_unlock_if  sched_unlock_if[`VX_CFG_NUM_SFU_BLOCKS]();
     `endif
         wire [`VX_CFG_ISSUE_WIDTH-1:0] issue_valid;
@@ -532,9 +650,9 @@ import VX_tcu_pkg::*;
         wire [FW-1:0][NPS-1:0][NW_WIDTH-1:0] fs_csr_rd_wid;
         sched_csr_rd_t [FW-1:0][NPS-1:0] fs_csr_rd;
         sched_csr_wr_t [FW-1:0][NPS-1:0] fs_csr_wr;
-    `ifdef VX_CFG_EXT_RTU_ENABLE
-        wire [FW-1:0][NPS-1:0] fs_rtu_unlock_valid;
-        wire [FW-1:0][NPS-1:0][NW_WIDTH-1:0] fs_rtu_unlock_wid;
+    `ifdef VX_SCHED_UNLOCK_ENABLE
+        wire [FW-1:0][NPS-1:0] fs_sched_unlock_valid;
+        wire [FW-1:0][NPS-1:0][NW_WIDTH-1:0] fs_sched_unlock_wid;
     `endif
         wire [FW-1:0][PER_FETCH_WARPS-1:0] fs_issued;
         wire [FW-1:0][PER_FETCH_WARPS-1:0] fs_committed;
@@ -552,18 +670,20 @@ import VX_tcu_pkg::*;
             .branch_ctl_if        (branch_ctl_if),
             .warp_ctl_if          (warp_ctl_if),
             .sched_csr_if         (sched_csr_if),
-        `ifdef VX_CFG_EXT_RTU_ENABLE
+        `ifdef VX_SCHED_UNLOCK_ENABLE
             .sched_unlock_if      (sched_unlock_if),
         `endif
             .cycles               (sched_cycles),
             .instret              (sched_instret),
             .active_warps         (sched_active_warps),
             .lsu_sched_empty      (lsu_sched_empty),
+            .lsu_store_empty      (lsu_store_empty),
             .mmu_empty            (mmu_empty),
         `ifdef VX_CFG_VM_ENABLE
             .satp                 (sched_satp),
             .satp_wr_valid        (satp_wr_valid),
-            .satp_wr_data         (satp_wr_data),
+            .satp_wr_op           (satp_wr_op),
+            .satp_wr_src          (satp_wr_src),
         `endif
             .mtvec                (sched_mtvec),
             .mtvec_wr_valid       (mtvec_wr_valid),
@@ -575,9 +695,9 @@ import VX_tcu_pkg::*;
             .fs_dvstack_mscratch  (fs_dvstack_mscratch),
             .fs_csr_rd_wid        (fs_csr_rd_wid),
             .fs_csr_rd            (fs_csr_rd),
-        `ifdef VX_CFG_EXT_RTU_ENABLE
-            .fs_rtu_unlock_valid  (fs_rtu_unlock_valid),
-            .fs_rtu_unlock_wid    (fs_rtu_unlock_wid),
+        `ifdef VX_SCHED_UNLOCK_ENABLE
+            .fs_sched_unlock_valid (fs_sched_unlock_valid),
+            .fs_sched_unlock_wid   (fs_sched_unlock_wid),
         `endif
             .fs_csr_wr            (fs_csr_wr)
         );
@@ -624,9 +744,9 @@ import VX_tcu_pkg::*;
                 .csr_rd_wid        (fs_csr_rd_wid[f]),
                 .csr_rd            (fs_csr_rd[f]),
                 .csr_wr            (fs_csr_wr[f]),
-            `ifdef VX_CFG_EXT_RTU_ENABLE
-                .rtu_unlock_valid  (fs_rtu_unlock_valid[f]),
-                .rtu_unlock_wid    (fs_rtu_unlock_wid[f]),
+            `ifdef VX_SCHED_UNLOCK_ENABLE
+                .sched_unlock_valid (fs_sched_unlock_valid[f]),
+                .sched_unlock_wid   (fs_sched_unlock_wid[f]),
             `endif
                 .issued            (fs_issued[f]),
                 .committed         (fs_committed[f]),
@@ -688,7 +808,7 @@ import VX_tcu_pkg::*;
                     .branch_ctl_if        (branch_ctl_if[i]),
                     .warp_ctl_if          (warp_ctl_if[i]),
                     .sched_csr_if         (sched_csr_if[i]),
-                `ifdef VX_CFG_EXT_RTU_ENABLE
+                `ifdef VX_SCHED_UNLOCK_ENABLE
                     .sched_unlock_if      (sched_unlock_if[i]),
                 `endif
                 `ifdef PERF_ENABLE
@@ -803,6 +923,8 @@ import VX_tcu_pkg::*;
             `endif
             `ifdef VX_CFG_EXT_RTU_ENABLE
                 .rtu_bus_if           (block_rtu_bus_if),
+            `endif
+            `ifdef VX_SCHED_UNLOCK_ENABLE
                 .sched_unlock_if      (sched_unlock_if),
             `endif
 
@@ -864,6 +986,18 @@ import VX_tcu_pkg::*;
     // busy depends on no input: the socket covers the launches it sends and its
     // MMU's translations.
     assign busy = sched_busy || mem_unit_busy;
+
+`ifdef VX_CFG_CLOCK_GATING_ENABLE
+    reg cg_busy_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            cg_busy_r <= 1'b0;
+        end else begin
+            cg_busy_r <= busy || (| lsu_busy) || dcr_flush_if.req;
+        end
+    end
+    assign cg_busy = cg_busy_r;
+`endif
 
 `ifdef PERF_ENABLE
 

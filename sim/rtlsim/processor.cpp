@@ -162,7 +162,27 @@ public:
 
     // force random values for uninitialized signals
     context_->randReset(VERILATOR_RESET_VALUE);
+#ifdef VX_DBG_RTLSIM_SEED
+    // another random-init draw (CI: random power-up values of every register)
+    context_->randSeed(VX_DBG_RTLSIM_SEED);
+#else
     context_->randSeed(50);
+#endif
+
+  #ifdef SAIF_OUTPUT
+    // The port recorders (hw/scripts/saif_ports.py) write <SAIF file without
+    // .saif>.<instance>.ports next to the SAIF.
+    {
+      const char* saif_file = std::getenv("SAIF_FILE");
+      std::string prefix(saif_file ? saif_file : "trace.saif");
+      if (prefix.size() > 5 && prefix.compare(prefix.size() - 5, 5, ".saif") == 0) {
+        prefix.resize(prefix.size() - 5);
+      }
+      std::string arg = "+SAIF_PORTS=" + prefix;
+      const char* argv[] = {arg.c_str()};
+      context_->commandArgsAdd(1, argv);
+    }
+  #endif
 
     // turn off assertion before reset
     context_->assertOn(false);
@@ -205,6 +225,8 @@ public:
   #ifdef SAIF_OUTPUT
     sfp_->close();
     delete sfp_;
+    // Runs the port recorders' final blocks, which close their files.
+    device_->final();
   #endif
 
     // Model before context: the model holds a reference to the context it was
@@ -292,6 +314,12 @@ public:
     }
     *value = device_->dcr_rsp_data;
     return 0;
+  }
+
+  void idle(uint64_t cycles) {
+    for (uint64_t i = 0; i < cycles; ++i) {
+      this->tick();
+    }
   }
 
   void drain() {
@@ -507,6 +535,11 @@ private:
   }
 
   void mem_bus_reset() {
+    if (axi_trace_ == nullptr) {
+      if (const char* path = getenv("VORTEX_AXI_TRACE"))
+        axi_trace_ = fopen(path, "w");
+      axi_trace_stalls_ = getenv("VORTEX_AXI_TRACE_STALLS") != nullptr;
+    }
     for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
       axi_mem_[b] = std::make_unique<DramBankAxi>(axi_bank_config());
       axi_wr_addr_[b].clear();
@@ -536,6 +569,28 @@ private:
       in.r_ready  = device_->m_axi_rready[b];
       in.b_ready  = device_->m_axi_bready[b];
       assert(!(in.ar_valid && in.ar_len != 0) && !(in.aw_valid && in.aw_len != 0));
+      if (axi_trace_ != nullptr) {
+        // VORTEX_AXI_TRACE: the port's handshakes, a line each, by clock cycle.
+        uint64_t c = timestamp / 2;
+        if (in.ar_valid && mem.ar_ready())
+          fprintf(axi_trace_, "%lu %dAR %x %lx\n", (unsigned long)c, b, in.ar_id, (unsigned long)uint64_t(device_->m_axi_araddr[b]));
+        if (in.aw_valid && mem.aw_ready())
+          fprintf(axi_trace_, "%lu %dAW %x %lx\n", (unsigned long)c, b, in.aw_id, (unsigned long)uint64_t(device_->m_axi_awaddr[b]));
+        if (in.w_valid && mem.w_ready())
+          fprintf(axi_trace_, "%lu %dW\n", (unsigned long)c, b);
+        if (mem.r_valid() && in.r_ready)
+          fprintf(axi_trace_, "%lu %dR %x\n", (unsigned long)c, b, mem.r_id());
+        if (mem.b_valid() && in.b_ready)
+          fprintf(axi_trace_, "%lu %dB %x\n", (unsigned long)c, b, mem.b_id());
+        if (axi_trace_stalls_) {
+          // A request the memory is not ready for, a response the device does not take.
+          if (in.ar_valid && !mem.ar_ready()) fprintf(axi_trace_, "%lu %dAR-wait\n", (unsigned long)c, b);
+          if (in.aw_valid && !mem.aw_ready()) fprintf(axi_trace_, "%lu %dAW-wait\n", (unsigned long)c, b);
+          if (in.w_valid && !mem.w_ready())   fprintf(axi_trace_, "%lu %dW-wait\n", (unsigned long)c, b);
+          if (mem.r_valid() && !in.r_ready)   fprintf(axi_trace_, "%lu %dR-wait\n", (unsigned long)c, b);
+          if (mem.b_valid() && !in.b_ready)   fprintf(axi_trace_, "%lu %dB-wait\n", (unsigned long)c, b);
+        }
+      }
 
       if (in.aw_valid && mem.aw_ready()) {
         axi_wr_addr_[b].push_back(uint64_t(device_->m_axi_awaddr[b]));
@@ -845,7 +900,33 @@ private:
 
   std::unordered_map<int, std::stringstream> print_bufs_;
 
+#ifndef AXI_BUS
+  typedef struct {
+    std::array<uint8_t, CP_MEM_DATA_SIZE> data;
+    uint64_t addr;
+    uint64_t byteen;
+    uint32_t tag;
+    bool rw;
+    bool noalloc;
+  } cp_req_t;
+
+  typedef struct {
+    uint8_t *dst;
+    uint32_t offset;
+    uint32_t size;
+  } cp_rd_t;
+
+  std::deque<cp_req_t> cp_reqs_;
+  std::array<cp_rd_t, CP_MEM_RD_SLOTS> cp_rd_slots_;
+  std::vector<uint32_t> cp_free_slots_;
+  uint32_t cp_rd_completed_;
+  bool cp_req_fire_;
+
+#endif
+
 #if defined(AXI_BUS) && defined(AXI_MEM_BANK)
+  FILE* axi_trace_ = nullptr;
+  bool axi_trace_stalls_ = false;
   std::array<std::unique_ptr<DramBankAxi>, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_mem_;
   std::array<DramBankAxi::Inputs, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_in_;
   std::array<std::deque<uint64_t>, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_wr_addr_;
@@ -867,27 +948,6 @@ private:
     bool ready;
     uint64_t done_seq;
   } mem_req_t;
-
-  typedef struct {
-    std::array<uint8_t, CP_MEM_DATA_SIZE> data;
-    uint64_t addr;
-    uint64_t byteen;
-    uint32_t tag;
-    bool rw;
-    bool noalloc;
-  } cp_req_t;
-
-  typedef struct {
-    uint8_t* dst;
-    uint32_t offset;
-    uint32_t size;
-  } cp_rd_t;
-
-  std::deque<cp_req_t> cp_reqs_;
-  std::array<cp_rd_t, CP_MEM_RD_SLOTS> cp_rd_slots_;
-  std::vector<uint32_t> cp_free_slots_;
-  uint32_t cp_rd_completed_;
-  bool cp_req_fire_;
 
   std::list<mem_req_t*> pending_mem_reqs_[VX_CFG_PLATFORM_MEMORY_NUM_BANKS];
 
@@ -966,6 +1026,14 @@ bool Processor::cp_llc_client() const {
 
 uint64_t Processor::cp_llc_size() const {
   return VX_CFG_L3_ENABLED ? VX_CFG_L3_SIZE : VX_CFG_L2_SIZE;
+}
+
+uint64_t Processor::cycles() const {
+  return timestamp / 2;
+}
+
+void Processor::idle(uint64_t cycles) {
+  impl_->idle(cycles);
 }
 
 void Processor::drain() {

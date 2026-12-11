@@ -41,10 +41,14 @@ __kernel void kernel_main(kernel_arg_t* arg) {
 
   // Issue RTU_ASYNC_NUM_BATCH traces back-to-back. No WAIT in
   // between — each ray runs async in the cluster's RtuCore.
-  uint32_t h0 = vx_rt_wtrace(arg->scene_addr[0], 0u, VX_RT_FLAG_OPAQUE, 0xffu, &ray);
-  uint32_t h1 = vx_rt_wtrace(arg->scene_addr[1], 0u, VX_RT_FLAG_OPAQUE, 0xffu, &ray);
-  uint32_t h2 = vx_rt_wtrace(arg->scene_addr[2], 0u, VX_RT_FLAG_OPAQUE, 0xffu, &ray);
-  uint32_t h3 = vx_rt_wtrace(arg->scene_addr[3], 0u, VX_RT_FLAG_OPAQUE, 0xffu, &ray);
+  // (-p: the per-lane form, the last of which takes the warp's last handle)
+  uint32_t h[RTU_ASYNC_NUM_BATCH];
+  for (int i = 0; i < RTU_ASYNC_NUM_BATCH; ++i) {
+    h[i] = arg->per_lane
+         ? vx_rt_wtrace_pl(arg->scene_addr[i], 0u, VX_RT_FLAG_OPAQUE, 0xffu, &ray)
+         : vx_rt_wtrace(arg->scene_addr[i], 0u, VX_RT_FLAG_OPAQUE, 0xffu, &ray);
+  }
+  uint32_t h0 = h[0], h1 = h[1], h2 = h[2], h3 = h[3];
 
   // Drain in declared order. Each WAIT blocks until its TERMINAL
   // delivers and applies the matching hit attrs.

@@ -119,15 +119,17 @@ result. `vx_wgather_from` names a source lane other than 0.
 | capacity | `SIMD_WIDTH` scalars per register |
 | requirement | the scalars must be warp-uniform — the lane dimension now means argument index |
 | requirement | they must be valid in the source lane whatever the active mask, so compute them **before** any divergence |
-| masked lanes | written too (all but the source lane of each group), so the accelerator reads fixed lanes under any mask; an ALU narrower than the warp spends one cycle on each all-masked packet of a WGATHER; a SIMD slice (`SIMD_WIDTH` < `NUM_THREADS`) with no active lane is neither read nor written |
+| masked lanes | written too (all but the source lane of each group) in every ALU packet that holds an active lane; the lanes of an all-masked packet are unspecified, so a consumer reads its arguments from the first ALU packet with an active lane |
 
 A value that genuinely differs per thread belongs in §2.3 or §2.4.
 
 An accelerator that reads WGATHER'd lanes (the DXA, the RTU) takes a whole warp
 in one SFU beat, `NUM_SFU_LANES == NUM_THREADS` (so `SIMD_WIDTH == NUM_THREADS`),
-which both units assert: under narrower SIMD slices a WGATHER neither reads nor
-writes a slice with no active lane, and each active slice would issue a request
-of its own.
+which both units assert: each SIMD slice would otherwise issue a request of its
+own. It reads its argument lanes from the first ALU packet with an active lane
+(lanes `p * NUM_ALU_LANES + {0..3}`), a select it builds only when
+`NUM_ALU_LANES < NUM_THREADS`; with a full-width ALU it reads lanes 0..3. This is
+the CUDA rule that an inactive lane's value is undefined, applied per packet.
 
 ### 2.3 Register window — per-thread operands
 
@@ -249,16 +251,30 @@ the table in the same change.
 | | | `1`, `7` | reserved | |
 
 The wide loads and stores have the layout of `fld`/`flq` and `fsd`/`fsq`, with a
-signed 12-bit byte offset. Each is a macro-op of 2 or 4 plain `flw`/`fsw`: uop
-*k* moves word *k* at `rs1 + imm + 4k` to or from register `fd + k` (`fs2 + k`),
-so the result is exactly that of the scalar sequence, with the same address
-windows, exceptions and lane mask, and no atomicity across the words. Each word
-needs only 4-byte alignment. The register must be a multiple of 2 (`.d`) or 4
-(`.q`) and `imm` a multiple of 8 or 16, which lets the expander place *k* in the
-low bits of both without an adder. An encoding that breaks either rule is
-reserved and its result undefined; the assembler rejects it. They exist when
-the core is built with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires F with
-FLEN 32 (no D); the device reports them in `VX_ISA_EXT_LDST_WIDE`.
+signed 12-bit byte offset. Word *k* at `rs1 + imm + 4k` moves to or from
+register `fd + k` (`fs2 + k`), with the same address windows, exceptions and
+lane mask as the scalar `flw`/`fsw` sequence, and no atomicity across the
+words. The register must be a multiple of 2 (`.d`) or 4 (`.q`) and `imm` a
+multiple of 8 or 16. An encoding that breaks either rule is reserved and its
+result undefined; the assembler rejects it. They exist when the core is built
+with `VX_CFG_EXT_LDST_WIDE_ENABLE`, which requires F; the device reports them in
+`VX_ISA_EXT_LDST_WIDE`.
+
+- **Loads.** A wide load is one LSU instruction, as NVIDIA's `LDS.64`/`LDS.128`
+  and AMD's `DS_READ_B64`/`DS_READ_B128` are, on the 32-bit and the 64-bit
+  core alike. The LSU reads it as XLEN-bit slots of the warp's threads, in as
+  many passes of its lanes as the slots need, without a wider datapath, and
+  each pass writes back registers `fd`..`fd+N-1` of the threads it completes,
+  each word NaN-boxed in its own register (as `flw` leaves it), one register
+  per GPR bank. Each slot is an XLEN-bit access, so the address needs 4-byte
+  alignment on the 32-bit core and 8-byte alignment on the 64-bit core; a
+  misaligned one is an error, as any misaligned access is (the RTL asserts,
+  SimX stops). See [mlp_optimizations.md](mlp_optimizations.md#wide-loads-and-stores).
+- **Stores.** A wide store is a macro-op of 2 or 4 plain `fsw`, uop *k* placing
+  *k* in the low bits of the register and the offset without an adder, each
+  storing the low 32 bits of its register with the 4-byte alignment of `fsw`:
+  the operand collector reads three registers, and a quad store would need
+  five.
 
 The matrix fragment load and store move one matrix fragment (the registers
 `vx_tensor.h`'s `load_matrix_sync`/`store_matrix_sync` fill, in the register
@@ -277,8 +293,9 @@ fragment register: uop *e* moves fragment element *e* to or from the word at
 the uops walk the fragment column by column, the order the MMA's K-outer steps
 read it), π the fragment's bank-conflict-free register order (the one the
 WMMA/WGMMA expansion reads), and CS the byte stride between a lane's words in a
-row. Every uop but the last may yield the next issue cycle to another warp
-holding one, as a wide access's do. So neither the LSU
+row. Every uop but the last continues the sequence unlocked (neither
+`fu_lock` nor `fu_unlock`), so it yields the next issue cycle to another warp
+holding one, as a wide store's do. So neither the LSU
 nor the address path does anything new: the
 row step and the lane's own offset live in the base group, computed by
 software once per tile, and the column offsets are bit selects. `off` must be
@@ -352,7 +369,7 @@ a priority encoder in the sequencer:
 
 | slot | expander | macro-ops |
 |---|---|---|
-| `UOP_PACKLD` | [`VX_uop_packld.sv`](../../hw/rtl/core/VX_uop_packld.sv) | packed loads, wide loads and stores, matrix fragment loads and stores |
+| `UOP_PACKLD` | [`VX_uop_packld.sv`](../../hw/rtl/core/VX_uop_packld.sv) | packed loads, wide stores, matrix fragment loads and stores |
 | `UOP_TCU` | [`VX_tcu_uops.sv`](../../hw/rtl/tcu/VX_tcu_uops.sv) | WMMA, WGMMA |
 | `UOP_GFX` | [`VX_gfx_uops.sv`](../../hw/rtl/core/VX_gfx_uops.sv) | ray-trace windows, fragment export |
 
@@ -469,8 +486,9 @@ Each of these was built or drafted, and each is wrong.
 | a bounded in-flight pool with real back-pressure | an unbounded queue hides exactly the stalls the design must survive |
 | deterministic ordering: insertion-order containers, stable arbitration | runs reproduce bit for bit |
 
-A unit may touch another only through its ports and event links — see
-[`simobject.md`](../simobject.md).
+A unit may touch another only through its ports and event links: see
+[the cardinal rule](../simobject.md#the-cardinal-rule) and C-SIM-1 in
+[simx_modelling.md](../guidelines/cpp/simx_modelling.md).
 
 ---
 

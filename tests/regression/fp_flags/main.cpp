@@ -1,6 +1,7 @@
 // Bit-exact results and fflags of sign-injection, min/max and compare on NaN
-// operands, checked against values taken from the RISC-V F/D specification
-// (not softfloat, which the simulators share).
+// operands, and of conversions at their saturation bounds, checked against
+// values taken from the RISC-V F/D specification (not softfloat, which the
+// simulators share).
 #include <vortex2.h>
 #include "common.h"
 #include <cstdint>
@@ -29,7 +30,9 @@ constexpr uint64_t S_ONE = 0x3f800000, S_NONE = 0xbf800000, S_TWO = 0x40000000;
 constexpr uint64_t D_QNAN = 0x7ff8000000000000, D_SNAN = 0x7ff4000000000000, D_NSNAN = 0xfff4000000000000;
 constexpr uint64_t D_ONE = 0x3ff0000000000000, D_NONE = 0xbff0000000000000, D_TWO = 0x4000000000000000;
 
-const char* op_names[] = {"fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax", "feq", "flt", "fle"};
+const char* op_names[] = {"fsgnj", "fsgnjn", "fsgnjx", "fmin", "fmax", "feq", "flt", "fle", "overlap_fma", "frm_war",
+                          "fcvt_wu", "fcvt_w", "fcvt_l", "fmadd", "fmsub", "fnmsub", "fnmadd",
+                          "fmul", "fdiv"};
 
 struct Case {
   uint32_t op;
@@ -37,6 +40,8 @@ struct Case {
   uint64_t result;
   uint32_t fflags;
   uint32_t raw = 0;
+  uint32_t rm = 0;
+  uint64_t c = 0;
 };
 
 // One table per precision: sign injection never raises flags; fmin/fmax
@@ -88,6 +93,95 @@ std::vector<Case> raw_cases() {
   };
 }
 
+constexpr uint32_t RNE = 0, RTZ = 1, RDN = 2, RUP = 3, RMM = 4;
+constexpr uint32_t NX = 0x01, UF = 0x02;
+
+// FCVT.WU: a positive input at or above 2^32 saturates to 2^32-1 and raises NV.
+// The result is a W value, so RV64 sign-extends it, the saturated one included,
+// as it does an in-range result with bit 31 set.
+std::vector<Case> fcvt_wu_cases(uint32_t xlen, uint32_t d) {
+  const uint64_t ones  = (xlen == 64) ? 0xffffffffffffffffull : 0xffffffffull;
+  const uint64_t two31 = (xlen == 64) ? 0xffffffff80000000ull : 0x80000000ull;
+  const uint64_t a_two32 = d ? 0x41f0000000000000ull : 0x4f800000ull;
+  const uint64_t a_two31 = d ? 0x41e0000000000000ull : 0x4f000000ull;
+  return {
+    {FF_OP_FCVT_WU + d, a_two32, 0, ones,  NV, 0, RNE},
+    {FF_OP_FCVT_WU + d, a_two31, 0, two31, 0,  0, RNE},
+  };
+}
+
+// The overflow bounds a conversion only reaches through rounding or through a
+// magnitude wider than the datapath: 2^32 - 0.5 rounds to 2^32 under RNE
+// (out of range, NV) and to 2^32 - 1 under RTZ (in range, NX); -2^32 and
+// -2^64 are one power of two past the signed minimum (NV), which itself is
+// exact.
+std::vector<Case> fcvt_bound_cases(uint32_t xlen) {
+  const uint64_t ones = (xlen == 64) ? 0xffffffffffffffffull : 0xffffffffull;
+  const uint64_t wmin = (xlen == 64) ? 0xffffffff80000000ull : 0x80000000ull;
+  std::vector<Case> t = {
+    {FF_OP_FCVT_W, 0xcf800000, 0, wmin, NV, 0, RNE},  // -2^32
+    {FF_OP_FCVT_W, 0xcf000000, 0, wmin, 0,  0, RNE},  // -2^31
+  };
+  if (xlen == 64) {
+    const uint32_t d = FF_NUM_OPS;
+    const uint64_t lmin = 0x8000000000000000ull;
+    std::vector<Case> t64 = {
+      {FF_OP_FCVT_WU + d, 0x41effffffff00000, 0, ones, NV, 0, RNE},  // 2^32 - 0.5
+      {FF_OP_FCVT_WU + d, 0x41effffffff00000, 0, ones, NX, 0, RTZ},
+      {FF_OP_FCVT_W  + d, 0xc1f0000000000000, 0, wmin, NV, 0, RNE},  // -2^32
+      {FF_OP_FCVT_L,      0xdf800000,         0, lmin, NV, 0, RNE},  // -2^64
+      {FF_OP_FCVT_L,      0xdf000000,         0, lmin, 0,  0, RNE},  // -2^63
+      {FF_OP_FCVT_L  + d, 0xc3f0000000000000, 0, lmin, NV, 0, RNE},  // -2^64
+      {FF_OP_FCVT_L  + d, 0xc3e0000000000000, 0, lmin, 0,  0, RNE},  // -2^63
+    };
+    t.insert(t.end(), t64.begin(), t64.end());
+  }
+  return t;
+}
+
+// FMA results that are tiny and inexact: RISC-V detects tininess after
+// rounding, so each raises UF with NX, and the value is the rounding of the
+// exact result. The exact results lie far below the smallest subnormal
+// (2^-149): the product of two of them is 2^-298; a subnormal addend that
+// shares the product's kept bits leaves 2^-185; or they lie just above a
+// multiple, or half of one, of the smallest subnormal.
+std::vector<Case> fma_tiny_cases() {
+  return {
+    // 2^-149 * 2^-149 + 0: +-2^-298
+    {FF_OP_FMADD,  0x00000001, 0x00000001, 0x00000000, UF | NX, 0, RNE, 0x00000000},
+    {FF_OP_FMADD,  0x00000001, 0x00000001, 0x00000001, UF | NX, 0, RUP, 0x00000000},
+    {FF_OP_FMSUB,  0x00000001, 0x00000001, 0x00000000, UF | NX, 0, RNE, 0x00000000},
+    {FF_OP_FNMSUB, 0x00000001, 0x00000001, 0x80000000, UF | NX, 0, RNE, 0x00000000},
+    {FF_OP_FNMADD, 0x00000001, 0x00000001, 0x80000000, UF | NX, 0, RNE, 0x00000000},
+    // -2^-181: below every kept bit of the sum; RDN rounds it to -2^-149
+    {FF_OP_FNMSUB, 0x39000002, 0x817ffffc, 0x80000001, UF | NX, 0, RDN, 0x80001000},
+    // a subnormal addend with the larger exponent and the smaller magnitude
+    {FF_OP_FMADD,  0x1a800800, 0x19fff001, 0x00000000, UF | NX, 0, RNE, 0x80000001},
+    {FF_OP_FMADD,  0x8092963e, 0xb704ba0c, 0x00000002, UF | NX, 0, RTZ, 0x8000004a},
+    {FF_OP_FMADD,  0x1af6e9d4, 0x9c7ae7e2, 0x80000002, UF | NX, 0, RNE, 0x0000003b},
+  };
+}
+
+// Results at the subnormal/normal boundary, where RISC-V's tininess after
+// rounding decides UF:
+// - (2^-124 - 2^-148) / 4 = 2^-126 - 2^-150 is exact at full precision and
+//   below 2^-126, so tiny (UF); as a subnormal it lies half a unit of 2^-149
+//   off the grid (NX), and RNE, RUP and RMM round it up into the hidden bit:
+//   the smallest normal, 0x00800000.
+// - (1 + 2^-23) * -(2^-126 - 2^-149) = -(2^-126 - 2^-172): rounded at full
+//   precision it is -2^-126 in RNE, RDN and RMM, a normal number, so not
+//   tiny: NX only.
+std::vector<Case> fp_boundary_cases() {
+  std::vector<Case> t;
+  for (uint32_t rm : {RNE, RUP, RMM}) {
+    t.push_back({FF_OP_FDIV, 0x017fffff, 0x40800000, 0x00800000, UF | NX, 0, rm});
+  }
+  for (uint32_t rm : {RNE, RDN, RMM}) {
+    t.push_back({FF_OP_FMUL, 0x3f800001, 0x807fffff, 0x80800000, NX, 0, rm});
+  }
+  return t;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -109,7 +203,20 @@ int main(int argc, char** argv) {
   uint32_t xlen = VX_ISA_ARCH(isa);
 
   auto tests = cases(S_QNAN, S_SNAN, S_NSNAN, S_ONE, S_NONE, S_TWO, 0);
+  tests.push_back({FF_OP_OVERLAP_FMA, 0, 0, 0x150109, 0x09});
+  // RNE rounds 1.0 + 1.5*2^-24 up to 1.0+ulp; the younger csrw frm (RTZ) would round it down.
+  tests.push_back({FF_OP_FRM_WAR, 0, 0, 0x3f800001, 0x01});
+  auto ct = fcvt_wu_cases(xlen, 0);
+  tests.insert(tests.end(), ct.begin(), ct.end());
+  auto bt = fcvt_bound_cases(xlen);
+  tests.insert(tests.end(), bt.begin(), bt.end());
+  auto ft = fma_tiny_cases();
+  tests.insert(tests.end(), ft.begin(), ft.end());
+  auto pt = fp_boundary_cases();
+  tests.insert(tests.end(), pt.begin(), pt.end());
   if (xlen == 64) {
+    auto cd = fcvt_wu_cases(xlen, FF_NUM_OPS);
+    tests.insert(tests.end(), cd.begin(), cd.end());
     auto dt = cases(D_QNAN, D_SNAN, D_NSNAN, D_ONE, D_NONE, D_TWO, FF_NUM_OPS);
     tests.insert(tests.end(), dt.begin(), dt.end());
     auto rt = raw_cases();
@@ -119,7 +226,7 @@ int main(int argc, char** argv) {
 
   std::vector<ff_case_t> in(count);
   for (uint32_t i = 0; i < count; ++i) {
-    in[i] = {tests[i].op, tests[i].raw, tests[i].a, tests[i].b};
+    in[i] = {tests[i].op, tests[i].raw, tests[i].a, tests[i].b, tests[i].rm, 0, tests[i].c};
   }
   std::vector<ff_out_t> out(count);
 

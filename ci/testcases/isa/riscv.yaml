@@ -15,6 +15,9 @@ tests:
   via: make-run
   drivers:
   - simx
+  # run-simx covers rv32ud/rv64ud: build the hart with D at both XLENs
+  # (a 32-bit hart has no D by default).
+  configs+: "-DVX_CFG_EXT_D_ENABLE"
   dir: tests/riscv
   target: run-{driver}
 - id: riscv-2
@@ -23,35 +26,23 @@ tests:
   - rtlsim
   dir: tests/riscv
   target: run-{driver}
-- id: isa-32f-1
+# rv64ud on rtlsim, as riscv-1 runs it on simx. A 32-bit RTL hart has no D: its
+# stack interleave needs FLEN <= XLEN (VX_lsu_agu).
+- id: riscv-2d
   via: make-run
   drivers:
   - rtlsim
+  xlen:
+  - 64
+  configs+: "-DVX_CFG_EXT_D_ENABLE"
   dir: tests/riscv/isa
-  target: run-{driver}-32f
-- id: isa-32f-2
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-32f
-- id: isa-32f-3
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-32f
-- id: isa-32f-4
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-32f
+  target: run-{driver}-64d
+# isa-32f-1: rv32uf-p, run by riscv-2 (32imf) at both xlens
 # RTL FPU coverage: rebuild rtlsim with the pure-RTL FPU (VX_fpu_dsp -> VX_fma/
 # fdiv/fsqrt/fcvt with USE_DSP=1) instead of the default DPI/softfloat model, and
-# run the F32 ISA suite (rv32uf) against it. This is the only ISA lane that
-# exercises the actual FPU hardware end-to-end — every other lane bypasses it via
-# the DPI model. Scoped to xlen=32 (F32 datapath; the FLEN=64 RTL path is separate).
+# run the F32 ISA suite (rv32uf) against it. With isa-64d-dsp, the only ISA lanes that
+# exercise the actual FPU hardware end-to-end — every other lane bypasses it via
+# the DPI model. Scoped to xlen=32 (F32 datapath); isa-64d-dsp covers FLEN=64.
 - id: isa-32f-dsp
   via: make-run
   drivers:
@@ -61,6 +52,17 @@ tests:
   configs+: "-DVX_CFG_FPU_TYPE_DSP"
   xlen:
   - 32
+# The same for the FLEN=64 datapath: the F32 and F64 units of VX_fpu_dsp under
+# the D suite (rv64ud).
+- id: isa-64d-dsp
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-64d
+  configs+: "-DVX_CFG_FPU_TYPE_DSP"
+  xlen:
+  - 64
 # The F64 ISA suite on the pure-RTL FPU with a separate F64 FMA core: F64 FMAs
 # on their own pool of fma64-only PEs, two lanes each.
 - id: isa-64d-dsp-fma64
@@ -70,6 +72,27 @@ tests:
   dir: tests/riscv/isa
   target: run-{driver}-64d
   configs+: "-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FMA64_PE_RATIO=2"
+  xlen:
+  - 64
+# The F32 and F64 ISA suites on the pure-RTL FPU with its FMA, divide and
+# square root split by precision, as the vendor flows build them: F32
+# operations on FLEN 32 units at the F32 latencies, F64 ones on F64-only units.
+- id: isa-64f-dsp-split
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-64f
+  configs+: "-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FPU_FMA64_SPLIT=1 -DVX_CFG_FPU_FDIVSQRT64_SPLIT=1"
+  xlen:
+  - 64
+- id: isa-64d-dsp-split
+  via: make-run
+  drivers:
+  - rtlsim
+  dir: tests/riscv/isa
+  target: run-{driver}-64d
+  configs+: "-DVX_CFG_FPU_TYPE_DSP -DVX_CFG_FPU_FMA64_SPLIT=1 -DVX_CFG_FPU_FDIVSQRT64_SPLIT=1"
   xlen:
   - 64
 # The F32 and F64 ISA suites on VX_fpu_std, the FPU the ASIC flow builds: its
@@ -101,36 +124,8 @@ tests:
   configs+: "-DVX_CFG_FPU_TYPE_STD"
   xlen:
   - 64
-- id: isa-64d-1
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64d
-- id: isa-64d-2
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64d
-- id: isa-64f-1
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64f
-- id: isa-64f-2
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64f
-- id: isa-64f-3
-  via: make-run
-  drivers:
-  - rtlsim
-  dir: tests/riscv/isa
-  target: run-{driver}-64f
+# isa-64d-1: rv64ud-p, empty without EXT_D: ran nothing
+# isa-64f-1: rv64uf-p, run by riscv-2 (64imf) at x64; no rv64 binary in an x32 tree
 # The machine-mode suites on the default config, with C off: only then can a
 # branch target be misaligned, so this is the case that reaches the
 # misaligned-fetch trap (ma_fetch); riscv-1/riscv-2 build with C on.
@@ -151,3 +146,11 @@ tests:
   - simx
   - rtlsim
   app: trap_illegal
+# ECALL and EBREAK traps with C on: EBREAK assembles to the 2-byte C.EBREAK,
+# whose mepc the handler must step past by 2.
+- id: trap-rvc
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap

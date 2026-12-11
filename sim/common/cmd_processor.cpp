@@ -3,11 +3,15 @@
 
 #include "cmd_processor.h"
 
+#include <cp_launch_abi.h>
+
 #include <VX_config.h>     // VX_CFG_* device configuration
 #include <VX_types.h>      // VX_ISA_IMPL_ID
 
+#include <cstdio>
 #include <cstring>
 #include <cassert>
+#include <algorithm>
 #include <vector>
 
 namespace vortex {
@@ -50,7 +54,13 @@ uint64_t gpu_dev_caps() {
 }
 uint32_t gpu_dev_caps_ext() {
     static_assert(VX_CFG_SOCKET_SIZE < 256, "GPU_DEV_CAPS_EXT socket size overflows");
-    return uint32_t(VX_CFG_SOCKET_SIZE);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    const unsigned rtu_trace_depth = VX_CFG_RTU_TRACE_DEPTH;
+#else
+    const unsigned rtu_trace_depth = 0;
+#endif
+    static_assert(VX_CFG_RTU_TRACE_DEPTH < 16, "GPU_DEV_CAPS_EXT holds the trace depth in 4 bits");
+    return uint32_t(VX_CFG_SOCKET_SIZE) | (uint32_t(rtu_trace_depth) << 8);
 }
 uint64_t gpu_isa_caps() {
     return  (uint64_t(VX_CFG_MISA_EXT) << 32)
@@ -117,7 +127,8 @@ uint32_t CommandProcessor::mmio_read(uint32_t off) const {
         case 0x000: return cp_ctrl_;
         case 0x004: return uint32_t(busy() ? 1 : 0);    // CP_STATUS bit0
         case 0x008: {
-            // CP_DEV_CAPS: {DMA_LLC_CLIENT:1 @bit28 | MMU_FAULT_REPORT:1 @bit27 |
+            // CP_DEV_CAPS: {DISPLAY:1 @bit30 | DMA_LLC_CLIENT:1 @bit29 |
+            // SUPPORTS_INDIRECT:1 @bit28 | MMU_FAULT_REPORT:1 @bit27 |
             // SUPPORTS_QMD:1 @bit26 | SUPPORTS_DRAW:1 @bit25 |
             // VM_ENABLED:1 @bit24 | AXI_TID_W:8 | RING_LOG2:8 | NUM_QUEUES:8}.
             // Defaults: TID=6, RING_LOG2=16, NUM_QUEUES=1. VM_ENABLED reflects
@@ -133,8 +144,10 @@ uint32_t CommandProcessor::mmio_read(uint32_t off) const {
             const uint32_t supports_draw = 1u << 25;
             const uint32_t supports_qmd  = 1u << 26;
             const uint32_t fault_report  = hooks_.mmu_fault_report ? (1u << 27) : 0;
-            const uint32_t llc_client    = hooks_.dma_llc_client ? (1u << 28) : 0;
-            return llc_client | supports_qmd | supports_draw | vm_enabled | fault_report
+            const uint32_t supports_indirect = 1u << 28;
+            const uint32_t llc_client    = hooks_.dma_llc_client ? (1u << 29) : 0;
+            const uint32_t display       = hooks_.display ? (1u << 30) : 0;
+            return display | llc_client | supports_indirect | supports_qmd | supports_draw | vm_enabled | fault_report
                  | (uint32_t(6) << 16) | (uint32_t(16) << 8) | uint32_t(1);
         }
         case 0x00C: return gpu_dev_caps_ext();
@@ -171,13 +184,22 @@ uint32_t CommandProcessor::mmio_read(uint32_t off) const {
 // VM — page-table walk (the CP DMA is an MMU-aware copy engine)
 // ============================================================================
 
-uint64_t CommandProcessor::cp_translate(uint64_t vaddr, bool physical) const {
+bool CommandProcessor::cp_paged(bool physical) const {
 #ifdef VX_CFG_VM_ENABLE
-    if (physical || satp_ == 0)
-        return vaddr;
+    return !physical && satp_ != 0 && SATP_t(satp_).get_mode() != BARE;
+#else
+    (void)physical;
+    return false;
+#endif
+}
+
+bool CommandProcessor::cp_translate_page(uint64_t vaddr, bool physical, uint64_t* paddr) const {
+    *paddr = vaddr;
+#ifdef VX_CFG_VM_ENABLE
+    if (!cp_paged(physical)) {
+        return true;
+    }
     SATP_t satp(satp_);
-    if (satp.get_mode() == BARE)
-        return vaddr;
     // Sv32/Sv39 walk — mirrors VMManager::page_table_walk so the CP DMA and
     // the host driver resolve addresses identically.
     int i = VX_VM_PT_LEVEL - 1;
@@ -187,16 +209,22 @@ uint64_t CommandProcessor::cp_translate(uint64_t vaddr, bool physical) const {
         uint64_t pte_addr  = cur_base_ppn * VX_VM_PT_SIZE
                            + va.vpn[i] * VX_VM_PTE_SIZE;
         uint64_t pte_bytes = 0;
-        if (hooks_.dram_read)
+        if (hooks_.dram_read) {
             hooks_.dram_read(pte_addr, &pte_bytes, VX_VM_PTE_SIZE);
+        }
         PTE_t pte(pte_bytes);
-        if (pte.v == 0)
-            return vaddr;            // unmapped — pass through (defensive)
+        if (pte.v == 0) {
+            return true;             // unmapped — pass through (defensive)
+        }
         if (pte.r == 0 && pte.w == 0 && pte.x == 0) {
-            if (--i < 0)
-                return vaddr;        // no leaf — pass through
+            if (--i < 0) {
+                return true;         // no leaf — pass through
+            }
             cur_base_ppn = pte.ppn;
             continue;
+        }
+        if ((pte.tlb_flags() >> VX_VM_PTE_SPARSE_BIT) & 1) {
+            return false;            // null translation
         }
         cur_base_ppn = pte.ppn;      // leaf found at level i
         break;
@@ -209,12 +237,78 @@ uint64_t CommandProcessor::cp_translate(uint64_t vaddr, bool physical) const {
     constexpr unsigned VPN_BITS = cp_clog2(VX_VM_PT_SIZE / VX_VM_PTE_SIZE);
     const uint64_t off_mask =
         (uint64_t(1) << (VX_VM_PAGE_LOG2_SIZE + i * VPN_BITS)) - 1;
-    return ((cur_base_ppn << VX_VM_PAGE_LOG2_SIZE) & ~off_mask)
-         | (vaddr & off_mask);
+    *paddr = ((cur_base_ppn << VX_VM_PAGE_LOG2_SIZE) & ~off_mask)
+           | (vaddr & off_mask);
+    return true;
 #else
     (void)physical;
-    return vaddr;
+    return true;
 #endif
+}
+
+void CommandProcessor::cp_dev_read(uint64_t vaddr, void* dst, uint64_t size) const {
+    constexpr uint64_t PAGE = uint64_t(1) << VX_VM_PAGE_LOG2_SIZE;
+    auto out = static_cast<uint8_t*>(dst);
+    const bool paged = cp_paged(false);
+    for (uint64_t done = 0; done < size; ) {
+        uint64_t n = size - done;
+        if (paged) {
+            n = std::min(n, PAGE - ((vaddr + done) & (PAGE - 1)));
+        }
+        uint64_t pa = 0;
+        if (cp_translate_page(vaddr + done, false, &pa)) {
+            hooks_.dram_read(pa, out + done, n);
+        } else {
+            std::fill(out + done, out + done + n, 0);
+        }
+        done += n;
+    }
+}
+
+void CommandProcessor::cp_mem_copy(uint64_t dst, bool dst_dev, uint64_t src, bool src_dev,
+                                   uint64_t size, bool physical) {
+    constexpr uint64_t CHUNK = 64 * 1024;
+    constexpr uint64_t PAGE = uint64_t(1) << VX_VM_PAGE_LOG2_SIZE;
+    std::vector<uint8_t> buf(std::size_t(size < CHUNK ? size : CHUNK));
+    const bool paged = cp_paged(physical);
+    const bool no_alloc = hooks_.dma_no_alloc_min != 0 && size >= hooks_.dma_no_alloc_min;
+    for (uint64_t done = 0; done < size; ) {
+        uint64_t n = std::min(size - done, CHUNK);
+        uint64_t dpa = dst + done;
+        uint64_t spa = src + done;
+        bool dst_bound = true;
+        bool src_bound = true;
+        // A translated operand is contiguous only to the end of its page.
+        if (dst_dev) {
+            dst_bound = cp_translate_page(dst + done, physical, &dpa);
+            if (paged) {
+                n = std::min(n, PAGE - ((dst + done) & (PAGE - 1)));
+            }
+        }
+        if (src_dev) {
+            src_bound = cp_translate_page(src + done, physical, &spa);
+            if (paged) {
+                n = std::min(n, PAGE - ((src + done) & (PAGE - 1)));
+            }
+        }
+        if (!src_dev) {
+            this->host_read_(spa, buf.data(), n);
+        } else if (src_bound) {
+            hooks_.dram_read(spa, buf.data(), n);
+        } else {
+            std::fill(buf.begin(), buf.begin() + n, 0);
+        }
+        if (!dst_dev) {
+            this->host_write_(dpa, buf.data(), n);
+        } else if (dst_bound) {
+            if (hooks_.dma_write) {
+                hooks_.dma_write(dpa, buf.data(), n, no_alloc);
+            } else {
+                hooks_.dram_write(dpa, buf.data(), n);
+            }
+        }
+        done += n;
+    }
 }
 
 // ============================================================================
@@ -276,6 +370,7 @@ int CommandProcessor::decode_cmd_bytes(const uint8_t* buf, int len,
         case OP_LAUNCH:     return 12;
         case OP_LAUNCH_QMD: return 12;   // arg0 = QMD descriptor address
         case OP_DRAW:       return 12;   // arg0 = draw descriptor address
+        case OP_LAUNCH_INDIRECT: return 12;  // arg0 = indirect launch descriptor address
         case OP_FENCE:      return 8;
         case OP_CACHE_FLUSH: return 12;
         case OP_DCR_WRITE:  return 20;
@@ -334,24 +429,120 @@ bool CommandProcessor::event_wait_satisfied_() {
 }
 
 // CMD_LAUNCH_QMD: read the KMU descriptor from device memory and replay it
-// through the DCR-write hook. The descriptor is a {uint32 count, then count ×
-// (uint32 dcr_addr, uint32 value)} list the host staged before submit (like a
-// kernel-args blob). cp_translate matches the address the host's CMD_MEM_WRITE
+// through the DCR-write hook. The descriptor is a {uint32 count, uint32
+// reserved, then count × (uint32 dcr_addr, uint32 value)} list the host staged
+// before submit (like a kernel-args blob). cp_translate matches the address the host's CMD_MEM_WRITE
 // staged it at (VM walk when active, passthrough otherwise).
-void CommandProcessor::apply_qmd_(uint64_t qmd_addr) {
-    if (!hooks_.dram_read || !hooks_.vortex_dcr_write) return;
-    uint64_t addr = cp_translate(qmd_addr, /*physical=*/false);
+bool CommandProcessor::apply_qmd_(uint64_t qmd_addr) {
+    if (qmd_addr % CP_LAUNCH_DESC_ALIGN != 0) {
+        q0_.error |= CP_Q_ERROR_DESC_ALIGN;
+        return false;
+    }
+    if (!hooks_.dram_read || !hooks_.vortex_dcr_write) {
+        return true;
+    }
+    uint64_t addr = qmd_addr;
     uint32_t count = 0;
-    hooks_.dram_read(addr, &count, sizeof(count));
-    addr += sizeof(count);
-    constexpr uint32_t MAX_QMD_DCRS = 64;   // backstop against a corrupt count
-    if (count > MAX_QMD_DCRS) count = MAX_QMD_DCRS;
+    cp_dev_read(addr, &count, sizeof(count));
+    addr += CP_QMD_PAIRS_OFFSET;
+    if (count > CP_LAUNCH_MAX_PAIRS) {
+        count = CP_LAUNCH_MAX_PAIRS;   // backstop against a corrupt count
+    }
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t pair[2] = {0, 0};          // {dcr_addr, value}
-        hooks_.dram_read(addr, pair, sizeof(pair));
+        cp_dev_read(addr, pair, sizeof(pair));
         addr += sizeof(pair);
         hooks_.vortex_dcr_write(pair[0] & 0xFFF, pair[1]);  // VX_DCR_ADDR_BITS=12
     }
+    return true;
+}
+
+uint32_t CommandProcessor::read_dev32_(uint64_t vaddr) const {
+    uint32_t v = 0;
+    cp_dev_read(vaddr, &v, sizeof(v));
+    return v;
+}
+
+CommandProcessor::IldAction CommandProcessor::apply_ild_(uint64_t ild_addr,
+                                                         uint32_t* skip_n) {
+    *skip_n = 0;
+    if (ild_addr % CP_LAUNCH_DESC_ALIGN != 0) {
+        q0_.error |= CP_Q_ERROR_DESC_ALIGN;
+        return IldAction::Retire;
+    }
+    if (!hooks_.dram_read || !hooks_.vortex_dcr_write) {
+        return IldAction::Retire;
+    }
+#ifndef NDEBUG
+    if (unflushed_launch_) {
+        std::fprintf(stderr, "[VXCP] Warning: indirect launch reads memory with "
+                             "no cache flush since the previous launch\n");
+    }
+#endif
+    cp_ild_header_t hdr;
+    const uint64_t base = ild_addr;
+    cp_dev_read(base, &hdr, sizeof(hdr));
+
+    bool exec = true;
+    if (hdr.ctl & CP_ILD_HAS_PRED) {
+        const uint32_t p = read_dev32_(hdr.pred_addr);
+        exec = (p > hdr.pred_ref) != ((hdr.ctl & CP_ILD_PRED_INV) != 0);
+#ifdef VX_DBG_CP_ILD_FAULT
+        exec = !exec;   // known-bad control (see below): the predicate inverted
+#endif
+    }
+    uint32_t grid[3] = {1, 1, 1};
+    const bool has_record = (hdr.ctl & CP_ILD_HAS_RECORD) != 0;
+    if (exec && has_record) {
+        for (int d = 0; d < 3; ++d) {
+            const uint32_t sel = cp_ild_sel(hdr.ctl, d);
+            uint64_t v = (sel == CP_ILD_SEL_ONE)
+                       ? 1 : read_dev32_(hdr.record_addr + 4 * uint64_t(sel));
+            if (d == 0) {
+                v = (v > hdr.x_bias) ? (v - hdr.x_bias) : 0;
+                if (hdr.x_div > 1) {
+                    v /= hdr.x_div;
+                }
+            }
+            const uint32_t sh = cp_ild_shift(hdr.ctl, d);
+            grid[d] = uint32_t((v + (uint64_t(1) << sh) - 1) >> sh);
+#ifdef VX_DBG_CP_ILD_FAULT
+            // Known-bad control for CI negative cases: the record's x is
+            // ignored -- every record-sized launch runs one workgroup wide, a
+            // zero-sized one included -- and the predicate above is inverted.
+            if (d == 0) {
+                grid[d] = 1;
+            }
+#endif
+            if (grid[d] == 0) {
+                exec = false;
+            }
+        }
+    }
+    if (!exec) {
+        *skip_n = hdr.skip_n;
+        return IldAction::Skip;
+    }
+    if (hdr.ctl & CP_ILD_NO_LAUNCH) {
+        return IldAction::Retire;
+    }
+    uint32_t count = hdr.qmd_count;
+    if (count > CP_LAUNCH_MAX_PAIRS) {
+        count = CP_LAUNCH_MAX_PAIRS;
+    }
+    uint64_t addr = base + CP_ILD_HEADER_BYTES;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t pair[2] = {0, 0};   // {dcr_addr, value}
+        cp_dev_read(addr, pair, sizeof(pair));
+        addr += sizeof(pair);
+        const uint32_t dcr = pair[0] & 0xFFF;
+        uint32_t value = pair[1];
+        if (has_record && dcr >= VX_DCR_KMU_GRID_DIM_X && dcr <= VX_DCR_KMU_GRID_DIM_Z) {
+            value = grid[dcr - VX_DCR_KMU_GRID_DIM_X];
+        }
+        hooks_.vortex_dcr_write(dcr, value);
+    }
+    return IldAction::Launch;
 }
 
 // One DCR write to VX_DCR_BASE_CACHE_FLUSH reaches every core and starts its
@@ -387,8 +578,9 @@ bool CommandProcessor::exec_inline_cmd_(const Cmd& c) {
     switch (c.opcode) {
         case OP_LAUNCH:
         case OP_LAUNCH_QMD:
-            if (c.opcode == OP_LAUNCH_QMD)
-                apply_qmd_(c.arg0);
+            if (c.opcode == OP_LAUNCH_QMD && !apply_qmd_(c.arg0)) {
+                return false;
+            }
             launch_state_ = LaunchState::PulseStart;
             return true;
         case OP_DCR_WRITE:
@@ -403,6 +595,7 @@ bool CommandProcessor::exec_inline_cmd_(const Cmd& c) {
             return false;
         case OP_CACHE_FLUSH:
             this->flush_cores_(uint32_t(c.arg0 & 0xFFFFFFFF), c.flags);
+            unflushed_launch_ = false;
             return false;
         default:
             // NOP / FENCE / unknown step — no-op (draws don't use MEM_*/EVENT_*).
@@ -415,9 +608,9 @@ void CommandProcessor::draw_load_step_() {
     draw_cmd_ = Cmd{};
     if (!hooks_.dram_read) return;
     uint8_t buf[DRAW_STEP_BYTES] = {0};
-    const uint64_t at = draw_phys_ + 4
+    const uint64_t at = draw_addr_ + 4
                       + uint64_t(draw_step_) * DRAW_STEP_BYTES;
-    hooks_.dram_read(at, buf, DRAW_STEP_BYTES);
+    cp_dev_read(at, buf, DRAW_STEP_BYTES);
     decode_cmd_bytes(buf, DRAW_STEP_BYTES, 0, draw_cmd_);
 }
 
@@ -436,8 +629,10 @@ void CommandProcessor::tick_launch() {
                 launch_state_ = LaunchState::WaitDrain;
             return;
         case LaunchState::WaitDrain:
-            if (!hooks_.vortex_busy || !hooks_.vortex_busy())
+            if (!hooks_.vortex_busy || !hooks_.vortex_busy()) {
                 launch_state_ = LaunchState::Idle;
+                unflushed_launch_ = true;
+            }
             return;
     }
 }
@@ -460,7 +655,8 @@ void CommandProcessor::tick_engine() {
         }
         decode_cmd(off, cur_cmd_);
         cur_is_launch_ = (cur_cmd_.opcode == OP_LAUNCH ||
-                          cur_cmd_.opcode == OP_LAUNCH_QMD);
+                          cur_cmd_.opcode == OP_LAUNCH_QMD ||
+                          cur_cmd_.opcode == OP_LAUNCH_INDIRECT);
         switch (cur_cmd_.opcode) {
             case OP_NOP: case OP_FENCE:
                 // No resource bid for these opcodes; retire as NOP.
@@ -483,7 +679,10 @@ void CommandProcessor::tick_engine() {
             return;
 
         case EngState::Decode:
-            if (cur_is_no_resource_) {
+            if (skip_cnt_ != 0) {
+                --skip_cnt_;
+                eng_state_ = EngState::Retire;
+            } else if (cur_is_no_resource_) {
                 eng_state_ = EngState::Retire;
             } else {
                 eng_state_ = EngState::Bid;
@@ -493,26 +692,42 @@ void CommandProcessor::tick_engine() {
         case EngState::Bid:
             // Dispatch to the resource. Single-queue means we always win
             // the arbiter, so transition immediately to WaitDone.
-            if (cur_is_launch_) {
+            if (cur_cmd_.opcode == OP_LAUNCH_INDIRECT) {
+                uint32_t skip_n = 0;
+                switch (apply_ild_(cur_cmd_.arg0, &skip_n)) {
+                case IldAction::Launch:
+                    launch_state_ = LaunchState::PulseStart;
+                    eng_state_    = EngState::WaitDone;
+                    break;
+                case IldAction::Skip:
+                    skip_cnt_  = skip_n;
+                    eng_state_ = EngState::Retire;
+                    break;
+                case IldAction::Retire:
+                    eng_state_ = EngState::Retire;
+                    break;
+                }
+            } else if (cur_is_launch_) {
                 // QMD launch: the KMU descriptor lives in memory as a
                 // {count, (dcr_addr,value)...} list (NVIDIA QMD model). Apply
                 // it through the DCR-write hook, then pulse start exactly like
                 // a plain CMD_LAUNCH — collapsing ~18 ring DCR writes to one.
-                if (cur_cmd_.opcode == OP_LAUNCH_QMD)
-                    apply_qmd_(cur_cmd_.arg0);
-                launch_state_ = LaunchState::PulseStart;
-                eng_state_    = EngState::WaitDone;
+                if (cur_cmd_.opcode == OP_LAUNCH_QMD && !apply_qmd_(cur_cmd_.arg0)) {
+                    eng_state_ = EngState::Retire;
+                } else {
+                    launch_state_ = LaunchState::PulseStart;
+                    eng_state_    = EngState::WaitDone;
+                }
             } else if (cur_cmd_.opcode == OP_DRAW) {
                 // Device-orchestrated draw: arg0 → resident draw descriptor
                 // {uint32 num_steps, steps[28 B]...}. Walk the embedded command
                 // bundle (DrawStep), retiring the one OP_DRAW when drained.
-                draw_phys_ = cp_translate(cur_cmd_.arg0, /*physical=*/false);
+                draw_addr_ = cur_cmd_.arg0;
                 draw_num_steps_ = 0;
-                if (hooks_.dram_read)
-                    hooks_.dram_read(draw_phys_, &draw_num_steps_,
-                                     sizeof(draw_num_steps_));
-                if (draw_num_steps_ > MAX_DRAW_STEPS)
-                    draw_num_steps_ = MAX_DRAW_STEPS;
+                if (hooks_.dram_read) {
+                    cp_dev_read(draw_addr_, &draw_num_steps_,
+                                sizeof(draw_num_steps_));
+                }
                 draw_step_ = 0;
                 eng_state_ = EngState::DrawStep;
             } else if (cur_cmd_.opcode == OP_DCR_WRITE) {
@@ -535,6 +750,7 @@ void CommandProcessor::tick_engine() {
             } else if (cur_cmd_.opcode == OP_CACHE_FLUSH) {
                 // arg0 carries num_cores.
                 this->flush_cores_(uint32_t(cur_cmd_.arg0 & 0xFFFFFFFF), cur_cmd_.flags);
+                unflushed_launch_ = false;
                 eng_state_ = EngState::Retire;
             } else if (cur_cmd_.opcode == OP_EVENT_SIG) {
                 // CMD_EVENT_SIGNAL: write arg1 (8-byte value) to arg0
@@ -560,49 +776,16 @@ void CommandProcessor::tick_engine() {
                 // host memory and writes device memory, MEM_READ the
                 // reverse, MEM_COPY is device to device. The CP DMA is an
                 // MMU-aware copy engine: a device-side operand is a virtual
-                // address, translated here by a page-table walk; host-side
-                // operands and physical-flagged commands pass through
-                // untranslated. A buffer is one contiguous PA allocation, so
-                // translating the base covers the transfer.
+                // address, translated here by a page-table walk, page by
+                // page; host-side operands and physical-flagged commands
+                // pass through untranslated.
                 if (hooks_.dram_read && hooks_.dram_write
                  && cur_cmd_.arg2 != 0) {
                     const bool physical =
                         (cur_cmd_.flags & MEM_FLAG_PHYSICAL) != 0;
-                    uint64_t dst = cur_cmd_.arg0;
-                    uint64_t src = cur_cmd_.arg1;
-                    if (cur_cmd_.opcode == OP_MEM_WRITE) {
-                        dst = cp_translate(dst, physical);
-                    } else if (cur_cmd_.opcode == OP_MEM_READ) {
-                        src = cp_translate(src, physical);
-                    } else { // OP_MEM_COPY — both operands are device
-                        dst = cp_translate(dst, physical);
-                        src = cp_translate(src, physical);
-                    }
-                    const bool src_host = (cur_cmd_.opcode == OP_MEM_WRITE);
-                    const bool dst_host = (cur_cmd_.opcode == OP_MEM_READ);
-                    const uint64_t total = cur_cmd_.arg2;
-                    const bool no_alloc = hooks_.dma_no_alloc_min != 0
-                                       && total >= hooks_.dma_no_alloc_min;
-                    constexpr uint64_t CHUNK = 64 * 1024;
-                    std::vector<uint8_t> buf(
-                        std::size_t(total < CHUNK ? total : CHUNK));
-                    for (uint64_t done = 0; done < total; ) {
-                        uint64_t n = total - done;
-                        if (n > CHUNK) n = CHUNK;
-                        if (src_host) {
-                            this->host_read_(src + done, buf.data(), n);
-                        } else {
-                            hooks_.dram_read(src + done, buf.data(), n);
-                        }
-                        if (dst_host) {
-                            this->host_write_(dst + done, buf.data(), n);
-                        } else if (hooks_.dma_write) {
-                            hooks_.dma_write(dst + done, buf.data(), n, no_alloc);
-                        } else {
-                            hooks_.dram_write(dst + done, buf.data(), n);
-                        }
-                        done += n;
-                    }
+                    cp_mem_copy(cur_cmd_.arg0, cur_cmd_.opcode != OP_MEM_READ,
+                                cur_cmd_.arg1, cur_cmd_.opcode != OP_MEM_WRITE,
+                                cur_cmd_.arg2, physical);
                 }
                 eng_state_ = EngState::Retire;
             } else {
@@ -627,7 +810,21 @@ void CommandProcessor::tick_engine() {
                 return;
             }
             draw_load_step_();
-            if (exec_inline_cmd_(draw_cmd_)) {
+            if (draw_cmd_.opcode == OP_LAUNCH_INDIRECT) {
+                uint32_t skip_n = 0;
+                switch (apply_ild_(draw_cmd_.arg0, &skip_n)) {
+                case IldAction::Launch:
+                    launch_state_ = LaunchState::PulseStart;
+                    eng_state_    = EngState::DrawLaunchWait;
+                    break;
+                case IldAction::Skip:
+                    draw_step_ += 1 + skip_n;
+                    break;
+                case IldAction::Retire:
+                    ++draw_step_;
+                    break;
+                }
+            } else if (exec_inline_cmd_(draw_cmd_)) {
                 eng_state_ = EngState::DrawLaunchWait;
             } else {
                 ++draw_step_;

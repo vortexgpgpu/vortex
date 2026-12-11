@@ -96,7 +96,7 @@ Load-bearing properties:
   (`NUM_THREADS` stacks), so groups start on absolute group boundaries and
   the map needs no subtract or add of the window base: it rewires the
   thread and word fields and XORs the word field with the low bits of the
-  group index shifted left by log2(`S`). The base is aligned to the larger of 256 KB and a group, so
+  group index shifted left by log2(`S`). The base is aligned to the larger of 512 KB and a group, so
   any thread count keeps it a group multiple; above 32 threads it moves down,
   and the local memory window, which starts there, moves with it.
 - **Window membership is a narrow compare.** Both window bounds are asserted
@@ -146,7 +146,11 @@ level needs to know the aperture exists.
 | request direction | store, unless the instruction is an atomic — atomics always travel as `rw = 0` |
 
 **Misaligned access is not supported.** An address that is not a multiple of
-the access size is a runtime assertion, not a handled fault.
+the access size is a runtime assertion, not a handled fault -- except for an
+atomic: its warp traps through the atomic's alignment check, and the block
+drops it from the packet holding its first misaligned lane on, retiring those
+packets through the no-response path with an empty mask
+(atomic_memory_operations.md).
 
 ### 3.3 Fence ordering
 
@@ -182,6 +186,12 @@ instruction can span packets:
 This separates the **memory-level** start and end of a response, which the
 scheduler reports per request, from the **instruction-level** start and end
 the writeback sees.
+
+The slot is taken per block, not per warp, so the slice relies on the dispatch
+path's packet-contiguity contract (see
+[microarchitecture.md](microarchitecture.md#vortex-pipelinedatapath)): an
+instruction's packets reach the block back to back, and a first packet arriving
+while another instruction is open is a protocol error the slice asserts on.
 
 ### 3.5 The tag
 
@@ -287,17 +297,23 @@ block can also slice a request whose lanes outnumber its channels into
 sequential batches, tagging each with a batch index; the LSU does not use
 that mode.
 
-### 4.5 Partial responses
+### 4.5 Whole responses
 
-The scheduler runs with `RSP_PARTIAL = 1`. Each memory response beat is
-forwarded upstream at once, carrying the lanes it answers, with
+The scheduler runs with `RSP_PARTIAL = 0`. A request whose lanes hit
+different cache banks, or partly miss, returns in several fragments; the
+scheduler keeps each fragment's lanes in its response store and answers once,
+with `sop` and `eop` set, when the slot's remaining-lane mask empties. A
+fragment that completes nothing waits for room in the response buffer like the
+last one.
 
-- `sop` on the first beat of a slot, and
-- `eop` on the beat that leaves the slot's remaining-lane mask empty.
-
-So a request whose lanes hit different cache banks, or partly miss, commits
-its lanes as they arrive. The alternative mode, used by clients that need the
-whole vector at once, buffers the lanes and answers once.
+One answer per request is one commit beat. The commit port writes a whole
+SIMD slice per beat, and the instruction's dependents wait for its last lane,
+so forwarding each fragment (`RSP_PARTIAL = 1`) bought no latency and spent a
+beat per fragment. On a commit-bound kernel those beats were the cycles:
+`sgemm_tcu` fp16, 2 cores x 8 warps x 16 threads, 128^3, spent 44k of its 77k
+commit beats on 14k LSU instructions, and its cycle count followed the fragment count,
+which moved with the issue order by 20 %. The store costs `LSU_PENDING_SIZE`
+words per lane in LUT RAM.
 
 The one hazard is a slot acquired in the same cycle a response for it is
 consumed. Both events write the slot's mask and the retiring update lands
@@ -331,13 +347,9 @@ banks in program order. A request without bank conflicts takes the banks for a
 single cycle, so one such request issues every cycle; the response
 carries every lane the pass served.
 
-With several LSU blocks, a second engine for plain reads only works the banks'
-second port, so two warps' reads go through in a cycle. Stores and atomics use
-the first engine alone and wait for the read engine to drain; the read engine
-takes no read while a store or atomic sits in the first engine, while one
-waited at an input the cycle before, or in a cycle the first engine may be
-taking one. Each engine's block is chosen a cycle ahead, so the ready a block
-sees comes from registers.
+The banks are single-ported, for area and power, and one engine serves every
+LSU block. With several blocks, the engine's block is chosen a cycle ahead, so
+the ready a block sees comes from a register.
 
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows on the first port: a DMA request seen in one cycle stops the
@@ -396,7 +408,7 @@ What each mechanism contributes, in rough order:
 | mechanism | effect |
 |---|---|
 | outstanding pool | up to `LSU_PENDING_SIZE` loads in flight per block, answered in any order |
-| partial responses | a request's lanes commit as they return, not all-or-nothing |
+| whole responses | a request commits once, in one beat, when its last lane returns |
 | store decoupling | stores take no pool slot and do not wait behind loads |
 | coalescing | lanes to one cache word cost one request, freeing channels |
 | per-block independence | `ISSUE_WIDTH` slices issue independently; one stalled on a miss does not block the others |
@@ -452,7 +464,7 @@ into a failure at the slot that lost it.
 ## 10. Not implemented
 
 - **Misaligned access.** No splitting; the software contract requires
-  aligned addresses.
+  aligned addresses (a misaligned atomic traps instead).
 - **Prefetching.** Every request is demand-driven.
 - **Address-ranged fences.** A fence is a total barrier on its slice; there
   is no ordering between specific address ranges.

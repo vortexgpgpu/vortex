@@ -5,7 +5,7 @@ description: Review checklist for Vortex RTL changes under hw/rtl, hw/dpi, hw/un
 
 # Reviewing Vortex RTL
 
-Load [docs/guidelines/](../../../docs/guidelines/README.md): the principles, the hard rules, the `verilog/` modules and `shared/`, plus `docs/hardware_library.md`. Each item below points at the rule it checks; cite that ID in the finding. The rule text lives in its module, not here.
+Load [docs/guidelines/](../../../docs/guidelines/README.md): the principles, the hard rules, and the `verilog/` and `shared/` modules the diff touches. Open `docs/hardware_library.md` only for the library modules the diff uses. Each item below points at the rule it checks; cite that ID in the finding. The rule text lives in its module, not here.
 
 ## Contracts
 
@@ -19,12 +19,7 @@ Load [docs/guidelines/](../../../docs/guidelines/README.md): the principles, the
 The classifier flags a logic change to a shared stage as `pipeline-stage` (R3).
 
 - **Find the hunks.** List every hunk in a shared stage and every hunk in a shared unit made for an extension. For each, decide: a fix of that stage's own bug, or a feature or foreign fix?
-- **Check the justification.** A feature or foreign fix needs the V-ISO-6 justification in the PR. Check each item exists and holds:
-  - the isolated alternative was built and measured, not argued;
-  - the gain is numeric for both designs;
-  - Beacon depth and area are given for the default configuration and with the knob on;
-  - knob-off identity is shown;
-  - the maintainer approved.
+- **Check the justification.** A feature or foreign fix needs every item of V-ISO-6 in the PR; check each holds, measured, not argued.
 - **Look for the disguised forms:**
   - a new port or side channel into the scheduler or scoreboard;
   - an extra register or stall condition in issue or dispatch;
@@ -52,9 +47,8 @@ The classifier flags a logic change to a shared stage as `pipeline-stage` (R3).
 
 The classifier's `clocking` detector flags a new clock, gated clock, latch, `negedge` or asynchronous reset.
 
-- V-CRP-1, V-CRP-5, V-CRP-9: synchronous reset only, no logic on a clock, one clock below the AFU unless through a library CDC primitive.
-- V-CRP-7, V-CRP-8: clock gating is behind an off-by-default knob, with a parent-owned enable, nothing lost while gated, a stated wake latency modelled in SimX, a test under traffic, and every flow converting or refusing it.
-- V-CRP-10: a candidate unit for power gating keeps registered outputs, a quiesce handshake, its own reset and reloadable configuration.
+- V-CRP-1, V-CRP-5, V-CRP-9: synchronous reset, no logic on a clock, one clock.
+- V-CRP-7, V-CRP-8: clock gating; V-CRP-10: power-gating readiness.
 
 ## Library and memories
 
@@ -68,8 +62,8 @@ The classifier's `clocking` detector flags a new clock, gated clock, latch, `neg
 
 ## Timing and area
 
-- X-EV-4: a change to a pipeline, arbiter, queue, interface or datapath shows Beacon clean, or the reason a unit got deeper. X-EV-1: baselines are re-recorded only by the update command, by a human or a delegated agent, and the commit names who ran it.
-- FPU latency changes move `C_Latency`, `VX_CFG_*_LATENCY` and SimX together (AGENTS.md §5).
+- X-EV-4: Beacon clean, or the reason a unit got deeper. X-EV-1 for any re-record.
+- V-TA-2: FPU latency moves `C_Latency`, `VX_CFG_*_LATENCY` and SimX together.
 - X-EV-5: a new DUT, or a renamed one, is updated in both `hw/syn/{xilinx,yosys}/dut/catalog.mk`.
 
 ## Lockstep with SimX

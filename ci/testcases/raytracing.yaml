@@ -2,6 +2,9 @@
 #
 # xlen defaults to 32 (the RTU SimX-parity reference build); rt_suite-x64 runs
 # the suite on RV64.
+# The model_parity cases name xlen [32, 64] themselves: the SimX RTU timing
+# model is held to rtlsim on RV64 too, where the D extension deepens the FMA
+# pipes of the RTU's box, triangle and transform PEs (VX_CFG_FMA_LATENCY 12).
 category: raytracing
 defaults:
   xlen:
@@ -15,19 +18,29 @@ defaults:
   - hw/rtl/rtu/
   - tests/raytracing/
   - sw/runtime/common
+  # Sign-off S2: every model_parity case here also runs as <id>-allfeat, with
+  # every graphics feature of the gfx DUT built in, at XLEN 32 and 64, tier
+  # full (ci/testcase.py ALLFEAT_CONFIGS). Same app, args, legs, tolerance.
+  allfeat: true
 tests:
-# Full RTU smoke/conformance suite (drives every tests/raytracing app). The
-# subdir Makefile's run-rtlsim target auto-excludes RTLSIM_DEFERRED (the
-# multi-trace-in-flight tests the RTL core does not implement yet), so rtlsim
-# runs the single-trace set and simx runs everything.
+# Full RTU smoke/conformance suite (drives every tests/raytracing app) on both
+# models. On rtlsim it runs as one case per SHARD_<k> list of
+# tests/raytracing/Makefile, plus the rest: as one case it outgrew the case
+# timeout. The rtlsim shards leave out the apps (PARITY_RUN) whose
+# model_parity case below already runs them on rtlsim.
 - id: rt_suite
   via: make-run
   drivers:
   - simx
-  - rtlsim
   dir: tests/raytracing
   target: run-{driver}
   configs: -DVX_CFG_EXT_RTU_ENABLE
+- {id: rt_suite-s1, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 1}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 4436}
+- {id: rt_suite-s2, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 2}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 3295}
+- {id: rt_suite-s3, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 3}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 3339}
+- {id: rt_suite-s4, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 4}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 2019}
+- {id: rt_suite-s5, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 5}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 1879}
+- {id: rt_suite-rest, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: rest}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 699}
 
 # The same suite on RV64. There rt_smoke_chs puts its scene and payload above
 # 4 GiB, so a trace that narrows either pointer misses or loses its payload, and
@@ -45,7 +58,8 @@ tests:
 
 # A 16-lane ALU under a 32-thread warp (the h100 and rtx2060 profiles): the last
 # lane traces alone, so the WGATHER of the trace's config has an all-masked first
-# packet, which the ALU must still write for the RTU to read lanes 1..3.
+# packet, and the RTU must read the config from the second, the first packet with
+# an active lane.
 - id: rt_smoke_partial_mask-alu16
   via: blackbox
   drivers:
@@ -54,29 +68,275 @@ tests:
   app: rt_smoke_partial_mask
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
 
-# The suite on an RTU built with RTU_TLAS on, as the rtx5080 profile and every
-# all-features gate entry build it. TLAS is inert on the CW-BVH walker; on a flat
-# walker (BVH_WIDTH=0) it makes the scene an instance table, so each flat-scene
-# test pins TLAS to its scene's format (a triangle list: TLAS_DISABLE) and must
-# still pass here.
-- id: rt_suite-tlas
-  via: make-run
-  tier: full
+# The reciprocal's BRAM-seed + DSP Newton-Raphson backend, which every Vivado
+# build has: its rtlsim build lints clean under -Wall, rays trace, and SimX
+# times its 9 cycles as the RTL does. The reciprocal serves the CW-BVH walker
+# (a flat-scene test does not build it).
+- id: rt_smoke_bvh_basic-recip-dsp
+  check: model_parity
+  via: blackbox
+  app: rt_smoke_bvh_basic
+  allfeat: false
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_RECIP_DSP_SEED=1
+
+# Nested traces: the outer trace's record is written again after the nested
+# one's took the window (-c checks it on the RTU counters: a refetch counts
+# also when the trace was spilled in between).
+- id: rt_nested_counters
+  via: blackbox
   drivers:
   - simx
-  dir: tests/raytracing
-  target: run-{driver}
-  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_TLAS_ENABLE
+  - rtlsim
+  app: rt_nested
+  args: -c
+  flags: --perf=1
 
-# The reciprocal's BRAM-seed + DSP Newton-Raphson backend, which the rtu and gfx
-# synthesis DUTs build: its rtlsim build lints clean under -Wall, and rays trace.
-# The reciprocal serves the CW-BVH walker (a flat-scene test does not build it).
-- id: rt_smoke_bvh_basic-recip-dsp
+# Per-lane traces evicted and brought back (-c requires both on the RTU
+# counters): a restored TRACE.PL refills each lane's flags, cull mask and scene
+# from staging -- on RV64 the scene's high word too, where scene 0 sits above
+# 4 GiB -- and the oracle checks what each lane then walked.
+- id: rt_perlane_restore
+  via: blackbox
+  xlen:
+  - 32
+  - 64
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_perlane
+  args: -c
+  flags: --perf=1
+
+# Lazy eviction with two cores sharing one RTU (SOCKET_SIZE 2), one workgroup
+# per core (-g0): both cores' traces park on their own slots, are evicted to
+# their own spill records and brought back while the other core's walk.
+# Workgroup g hits at t = 5 + g, so a trace restored from the other core's
+# record is caught.
+- id: rt_evict_shared_rtu
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_evict
+  args: -m1 -c -g0
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_SOCKET_SIZE=2
+  shape:
+    cores: 2
+    l2cache: true
+
+# rt_nested with two slots per core: the reservation rule over a partition of
+# more than one slot (the default single slot admits nested traces by eviction).
+# One warp (-w1): its nested trace and its second open trace take the second
+# slot, and -n fails the run on any eviction. With every warp of the core the
+# second slot goes unused -- a warp holding no slot is admitted only onto both,
+# so each parked trace is evicted for another warp's first -- and the run is
+# cycle for cycle the one-slot run.
+- id: rt_nested_two_slots
+  via: blackbox
+  drivers:
+  - simx
+  app: rt_nested
+  args: -w1 -n
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
+  timeout: 900
+
+# Four traces in the per-lane form back to back: the last TRACE.PL's config
+# beats follow the arm that took the warp's last handle.
+- id: rt_async_batch_perlane
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_smoke_async_batch
+  args: -p
+
+# Lazy eviction at 32 threads, where a spill row (a word per lane) is two
+# lines and goes out and comes back in parts.
+- id: rt_evict_wide
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_evict
+  args: -m1 -c
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_THREADS=32
+
+# Eager eviction (every parked trace not just brought back is evicted at
+# once) with the req channel refusing beats at random: a SPILLED notice lands
+# between a CONTINUE's two beats, which must still go out together; a
+# CONTINUE held for a trace still being evicted brings it back once it is
+# spilled; a called-off eviction's RESTORED goes out before a later SPILLED of
+# the same trace (RTL only; SimX sends requests whole).
+- id: rt_evict_req_stall
   via: blackbox
   drivers:
   - rtlsim
-  app: rt_smoke_bvh_basic
-  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_RECIP_DSP_SEED=1
+  app: rt_evict
+  args: -m1 -c
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_DBG_RTU_REQ_STALL -DVX_DBG_RTU_EAGER_EVICT
+
+# Eager eviction on a held terminal and on nested traces.
+- id: rt_evict_eager
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: rt_evict
+  args: -m0 -c
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_DBG_RTU_EAGER_EVICT
+
+- id: rt_nested_eager
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: rt_nested
+  args: -c
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_DBG_RTU_EAGER_EVICT
+
+# Lazy-eviction races, directed. Two slots per core, two traces per warp in
+# candidate loops and more open traces than slots: parked candidates are
+# evicted for the other warps' traces and brought back for their CONTINUEs.
+- id: rt_evict_race_two_slots
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_evict_race
+  args: -c -t2 -i4
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
+
+# One trace per warp answering each candidate at once, an opaque trace asked
+# for late before it (its delivered terminal is evicted and consumed where it
+# was spilled), eager eviction 0..511 cycles into a parking and the req channel
+# refusing beats at random. The CONTINUE then lands at every point of an
+# eviction: the RESTORE it asks for arrives while the rows still go out (the
+# eviction must bring the trace back once spilled), and a SPILLED notice
+# reaches the unit between a CONTINUE's two beats (the CONTINUE must go out
+# whole and call the eviction off). Without either fix the run asserts
+# (CONTINUE for an entry with no parked candidate; an op retired with its
+# burst half sent).
+- id: rt_evict_race_eager
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_evict_race
+  args: -c -t1 -s0 -i64
+  flags: --perf=1
+  timeout: 1800
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_DBG_RTU_REQ_STALL -DVX_DBG_RTU_EAGER_EVICT -DVX_DBG_RTU_EAGER_EVICT_BITS=9
+
+# The same with the opaque trace's WAIT late (-l2000): its delivered terminal
+# is evicted and consumed where it was spilled, so its handle keeps the unit's
+# spill mark until the next trace on it arms; that trace's candidate CONTINUE
+# must go straight out. Without the mark cleared at the arm the unit asks the
+# core to bring back a trace that was never spilled ("a RESTORE ahead of its
+# spill acknowledgement": RTL RUNTIME_ASSERT, SimX RTU_CHECK). At -l200 the
+# terminal is consumed before its eviction and the window is not reached.
+- id: rt_evict_race_eager_late
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_evict_race
+  args: -c -t1 -s0 -i64 -l2000
+  flags: --perf=1
+  timeout: 5400
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_DBG_RTU_REQ_STALL -DVX_DBG_RTU_EAGER_EVICT -DVX_DBG_RTU_EAGER_EVICT_BITS=9
+
+# Traversal pruning: a walk holding a candidate tests a node's child boxes
+# against that candidate's t (plus a rounding slack) instead of the committed
+# hit, so on the dEQP-VK.ray_query.stress stack the work per ray stays flat
+# instead of growing with the stack -- and a box pruned for a candidate the
+# shader then turns down is visited by the walk after it. Box tests per ray
+# need the RTU counters (--perf=15).
+- id: rt_prune_box_bound
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -b64
+  flags: --perf=15
+# the own triangle ignored: every ray goes on to the next one up the stack
+- id: rt_prune_ignore_own
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -i -b128
+  flags: --perf=15
+# ... onto an opaque one, which its first walk pruned while holding the candidate
+- id: rt_prune_opaque_behind
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -i -p
+# coplanar twins, every candidate ignored: both of each pair offered (equal t,
+# the key breaks the tie), the boxes entered at the held candidate's own t kept
+- id: rt_prune_twins
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t24 -r8 -d
+# the twins far from the origin, where the box tests round origin - ro at 4096
+- id: rt_prune_twins_offset
+  via: blackbox
+  drivers:
+  - simx
+  app: rt_prune
+  args: -t48 -r16 -d -o 4096.7
+
+# Negative controls: each must fail (or hang past its timeout), or the check it
+# guards no longer catches what it was written for.
+# rt_prune's box bound without the pruning: every box up to tmax, ~141 a ray.
+- id: ctl_rt_prune_no_prune
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -b64
+  flags: --perf=15
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_DBG_RTU_NO_PRUNE
+  expect_fail: true
+# rt_prune -i when a resumed walk keeps the ignored candidate as its bound: the
+# next triangle up the stack is never visited and every ray misses.
+- id: ctl_rt_prune_naive
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -i
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_DBG_RTU_NAIVE_PRUNE
+  expect_fail: true
+# rt_perlane traced warp-uniformly (-u) gets per-lane rays wrong.
+- id: ctl_rt_perlane_uniform
+  via: blackbox
+  drivers:
+  - simx
+  app: rt_perlane
+  args: -u
+  expect_fail: true
+# rt_nested -n on the default single slot: the nested trace evicts its outer one.
+- id: ctl_rt_nested_one_slot
+  via: blackbox
+  drivers:
+  - simx
+  app: rt_nested
+  args: -w1 -n
+  expect_fail: true
 
 # Multi-core RTU coverage: same canary kernel (rt_smoke) under two 4-core
 # topologies so a topology-only break is a single failure. -n64 = full device
@@ -114,9 +374,10 @@ tests:
 # on both drivers, cycles must agree within tolerance (see core.yaml).
 - id: model_parity-rt_raycast
   check: model_parity
+  xlen: [32, 64]
   # Retired instructions match exactly, the image is bit-exact, and the cycle gap
-  # is now within tolerance (~3.5%): the SimX RTU traversal-memory + beat-serial
-  # bus timing closed the former ~2.8x gap.
+  # is ~0.2%: the SimX RTU traversal-memory, beat-serial bus and record
+  # write-back timing closed the former ~2.8x gap.
   via: blackbox
   app: rt_raycast
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -127,14 +388,34 @@ tests:
     prefix: rtu
     exact: [rays, hits, box_tests, tri_tests, callbacks]
 
-# Perf-regression twin of the model_parity-rt_raycast benchmark (same run, cycles-vs-baseline).
+# The same parity with two cores in one socket, so one RTU serves both and its
+# two slots are a shared pool: the fill engine hands a free slot to whichever
+# core has a staged trace, lowest core first.
+- id: model_parity-rt_raycast-mc
+  check: model_parity
+  via: blackbox
+  app: rt_raycast
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_SOCKET_SIZE=2
+  shape: {cores: 2, l2cache: true, threads: 4}
+  flags: --perf=15
+  parity_counters:
+    prefix: rtu
+    exact: [rays, hits, box_tests, tri_tests, callbacks]
+
 - id: perf_gate-rt_raycast
   check: perf_gate
   via: blackbox
   app: rt_raycast
   configs: -DVX_CFG_EXT_RTU_ENABLE
   shape:
-    threads: [4, 16]
+    threads: [4]
+- id: perf_gate-rt_raycast
+  check: perf_gate
+  via: blackbox
+  app: rt_raycast
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+  shape:
+    threads: [16]
 
 # Core scaling. The same NT=4 workload across 2 cores over a shared L2 (a
 # multi-core config needs one). One RTU serves both cores, so this is the gate's
@@ -147,3 +428,158 @@ tests:
   app: rt_raycast
   configs: -DVX_CFG_EXT_RTU_ENABLE
   shape: {cores: 2, l2cache: true, threads: 4}
+
+# Verdicts and record provenance on both models: ABORT ends a trace without
+# committing the candidate in hand, the terminal geometry word marks a
+# shader-accepted (and procedural) hit, a finished lane reads its terminal
+# record with the first candidate batch, and a procedural box resolves its
+# opacity against the ray's opacity and cull flags and SKIP_AABBS.
+- id: model_parity-rt_smoke_abort
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_smoke_abort
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+- id: model_parity-rt_smoke_proc_flags
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_smoke_proc_flags
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+# A lane that leaves its proceed loop holding a candidate keeps it unanswered in
+# both models (a CONTINUE answers only for its executing lanes), and instance
+# opacity flags and a box entered at the committed distance on procedural
+# geometry.
+- id: model_parity-rt_smoke_leave
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_smoke_leave
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+- id: model_parity-rt_smoke_proc_inst_flags
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_smoke_proc_inst_flags
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+# An instance names its BLAS by device address: TLASes and BLASes in buffers of
+# their own, one BLAS shared by both TLASes. One ray per CTA (-b1): eight
+# one-thread CTAs, so every trace walks a single lane and the traversal front
+# end runs one context at a time -- the per-context state turnaround (SELECT /
+# ALIGN / EXEC and the registered self-wake), which a multi-lane trace hides
+# behind its other lanes.
+- id: model_parity-rt_smoke_blas_addr
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_smoke_blas_addr
+  args: -b1
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+
+# Per-lane ray configuration (TRACE.PL): every lane of a warp with its own scene,
+# flags and cull mask, through the walk, the record's closest-hit/miss callbacks
+# and the resume, with lane 0 and the config-gather lanes masked in some warps.
+- id: model_parity-rt_perlane
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_perlane
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+
+# Several traces per warp. rt_nested opens a trace inside every warp's any-hit
+# decision at once (a parked trace evicted for each) and then
+# waits on two traces out of order (a record written again after another
+# overwrote it in the hit window); rt_smoke_async_batch keeps four open.
+- id: model_parity-rt_nested
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_nested
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+# Two slots per core: one warp whose nested and second traces take the second
+# slot instead of evicting (-n checks it; see rt_nested_two_slots).
+# rt_smoke_async_batch covers four slots.
+- id: model_parity-rt_nested_two_slots
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_nested
+  args: -w1 -n
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
+- id: model_parity-rt_smoke_async_batch
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_smoke_async_batch
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+
+# Short-stack overflow: a stack of 4 (deep_stack) or 3 (deep_tlas, the stack
+# shared by the TLAS and its BLASes) drops children, and each restart descends
+# from the root again along the recorded rank path, fetching every node on it
+# anew.
+- id: model_parity-rt_smoke_deep_stack
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_smoke_deep_stack
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+- id: model_parity-rt_smoke_deep_tlas
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_smoke_deep_tlas
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+
+# Lazy eviction: traces held across a workgroup barrier leave their slots for
+# device memory and come back for their CONTINUE (spill rows through the
+# RTCache, the acknowledged SPILLED notice, the restore and its re-walk).
+- id: model_parity-rt_evict
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_evict
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+
+# Lazy-eviction races in lockstep: two slots per core, two traces per warp in
+# candidate loops (rt_evict_race_two_slots), each candidate answered at once
+# (-s0) so the RTU's eviction work is most of the run. Parked candidates are
+# evicted for other warps' traces and brought back for their CONTINUEs, so the
+# SPILLED notice, its acknowledgement, the spill and restore row walks and the
+# re-walk are all on the cycle count (a SimX charging the spill walk twice is
+# ~10% off at xlen 64).
+- id: model_parity-rt_evict_race_two_slots
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_evict_race
+  args: -c -t2 -i4 -s0
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
+
+# Traversal pruning on both models: the walks hold candidates (rt_prune -i), so
+# box and triangle tests depend on the pruning bound and must match exactly.
+- id: model_parity-rt_prune
+  check: model_parity
+  xlen: [32, 64]
+  via: blackbox
+  app: rt_prune
+  args: -t96 -r32 -i
+  configs: -DVX_CFG_EXT_RTU_ENABLE
+  flags: --perf=15
+  parity_counters:
+    prefix: rtu
+    exact: [rays, hits, box_tests, tri_tests, callbacks]
+# ... and its negative control: the RTL alone stops pruning
+# (VX_DBG_RTU_NO_PRUNE_RTL), so the box-test counts must disagree.
+- id: ctl_model_parity-rt_prune_rtl_unpruned
+  check: model_parity
+  via: blackbox
+  app: rt_prune
+  args: -t96 -r32 -i
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_DBG_RTU_NO_PRUNE_RTL
+  flags: --perf=15
+  parity_counters:
+    prefix: rtu
+    exact: [rays, hits, box_tests, tri_tests, callbacks]
+  expect_fail: true

@@ -1,0 +1,21 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+/* Two inline uniform blocks in one set: A (12 bytes, three uints) and B (two
+ * uint64_t). lavapipe packs inline blocks back to back in the set's storage,
+ * so B starts 12 bytes after A: 4 modulo 8 there. Every member is copied out
+ * whole for an exact check. */
+
+layout(local_size_x = 1) in;
+
+layout(std140, binding = 0) uniform A { uint x; uint y; uint z; } a;
+layout(std140, binding = 1) uniform B { uint64_t u0; uint64_t u1; } b;
+layout(std430, binding = 2) buffer Out { uint64_t o[]; };
+
+void main()
+{
+   o[0] = uint64_t(a.x) | (uint64_t(a.y) << 32);
+   o[1] = uint64_t(a.z);
+   o[2] = b.u0;
+   o[3] = b.u1;
+}

@@ -23,7 +23,7 @@ endif
 
 # config.mk folded the profile in before this app appended its own flags; fold
 # again so an app flag replaces the profile's or the caller's setting of the
-# same knob (an app's TLAS_DISABLE over a caller's TLAS_ENABLE).
+# same knob (an app's X_DISABLE over a caller's X_ENABLE).
 CONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --profile=$(PROFILE) --xlen=$(XLEN) --merge-configs --cflags='$(CONFIGS)')
 
 XCONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(CONFIGS) -DVX_CFG_XLEN=$(XLEN)')
@@ -68,6 +68,8 @@ LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+# No errno from libm on the device: fmaf, sqrtf and the like compile inline
+LLVM_CFLAGS += -fno-math-errno
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond
 LLVM_CFLAGS += -mllvm -disable-loop-idiom-all # disable memset/memcpy loop idiom
 LLVM_CFLAGS += -Wno-unused-command-line-argument
@@ -132,14 +134,17 @@ HOST_ARCH ?= x86_64
 ifeq ($(HOST_ARCH),x86_64)
     PROJECT_SUFFIX :=
     RT_LIB_DIR := $(VORTEX_RT_LIB)
+    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat/build/Linux-x86_64-GCC/softfloat.a
 else ifeq ($(HOST_ARCH),aarch64)
     CXX := aarch64-linux-gnu-g++
     PROJECT_SUFFIX := -aarch64
     RT_LIB_DIR := $(VORTEX_RT_LIB)/aarch64
+    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat_cross/aarch64/softfloat.a
 else ifeq ($(HOST_ARCH),armhf)
     CXX := arm-linux-gnueabihf-g++
     PROJECT_SUFFIX := -armhf
     RT_LIB_DIR := $(VORTEX_RT_LIB)/armhf
+    SOFTFLOAT_LIB := $(THIRD_PARTY_DIR)/softfloat_cross/armhf/softfloat.a
 else
     $(error HOST_ARCH must be one of: x86_64, aarch64, armhf (got $(HOST_ARCH)))
 endif
@@ -192,7 +197,9 @@ kernel.dump: kernel.elf
 kernel.vxbin: kernel.elf
 	OBJCOPY=$(VX_CP) $(VORTEX_HOME)/sw/kernel/scripts/vxbin.py $< $@
 
-$(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a:
+# FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
+# config stamp); a bare rule would link the first build's library forever.
+$(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a: FORCE
 	$(MAKE) -C $(VORTEX_KN_PATH)
 
 RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE)) $(if $(SAIF),SAIF=$(SAIF))
@@ -235,6 +242,17 @@ $(RT_LIB_DIR)/libvortex.so:
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/stub HOST_ARCH=$(HOST_ARCH) DESTDIR=$(VORTEX_RT_LIB)
 endif
 
+# A host program that links softfloat (a test's reference arithmetic) links the
+# archive for its own HOST_ARCH; a cross one is built on first use, with CC and
+# AR naming the cross tools (the native one comes with third_party).
+ifneq ($(HOST_ARCH),x86_64)
+ifneq ($(filter $(SOFTFLOAT_LIB),$(LDFLAGS)),)
+$(APP): $(SOFTFLOAT_LIB)
+$(SOFTFLOAT_LIB):
+	$(MAKE) -C $(THIRD_PARTY_DIR) softfloat-$(HOST_ARCH)
+endif
+endif
+
 # The runtime for one driver, built with the CONFIGS this app resolved, so a
 # caller that builds ahead of the run builds the model the run will use.
 runtime-%:
@@ -275,13 +293,22 @@ else
 	XCL_EMULATION_MODE=$(TARGET) XRT_INI_PATH=$(VORTEX_RT_SRC)/firesim/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XCLBIN_PATH=$(FPGA_BIN_DIR)/firesim.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=firesim ./$(PROJECT) $(OPTS)
 endif
 
-# foldsim: TARGET=hw runs FPGA_BIN_DIR's foldsim.vbin (hw/syn/foldsim) on the V80;
-# TARGET=avedsim, the default, simulates the same kernel in-process.
+# foldsim: TARGET=hw runs FPGA_BIN_DIR's image (hw/syn/foldsim) on its card: foldsim.vbin
+# on the V80, foldsim.xclbin on an XRT card (sw/runtime/foldsim/card.mk);
+# TARGET=cpu runs it compiled by Foldsim-CPU (sim/foldsim_cpu), in-process;
+# TARGET=avedsim, the default, simulates the same kernel in-process. The card
+# of TARGET=hw (FOLDSIM_CARD, FOLDSIM_RUN_ENV) is decided as the runtime decides it.
+ifneq ($(filter run-foldsim,$(MAKECMDGOALS)),)
+include $(VORTEX_HOME)/sw/runtime/foldsim/card.mk
+endif
+
 run-foldsim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,avedsim)
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
 ifeq ($(TARGET), hw)
+ifeq ($(FOLDSIM_CARD_FLOW), aved)
 	$(VORTEX_HOME)/ci/v80_preflight.sh
-	VRT_DEVICE_BDF=$(VRT_DEVICE_BDF) VRT_VBIN_PATH=$(FPGA_BIN_DIR)/foldsim.vbin LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)
+endif
+	$(FOLDSIM_RUN_ENV) LD_LIBRARY_PATH=$(FOLDSIM_RUN_LIBS)$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)
 else
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)
 endif
@@ -306,6 +333,17 @@ ifeq ($(filter hw sim, $(TARGET)),)
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=aved ./$(PROJECT) $(OPTS)
 else
 	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json VRT_DEVICE_BDF=$(VRT_DEVICE_BDF) VRT_VBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.vbin LD_LIBRARY_PATH=$(VRT_HOME)/lib:$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=aved ./$(PROJECT) $(OPTS)
+endif
+
+# kria: TARGET=hw runs on the Kria board through its kernel driver
+# (/dev/vortex-kria0, or VORTEX_KRIA_DEV); any other TARGET, kriasim, simulates
+# the Kria AFU in-process.
+run-kria: $(PROJECT) kernel.vxbin
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/kria DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,kriasim)
+ifeq ($(TARGET), hw)
+	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
+else
+	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
 endif
 
 .depend: $(SRCS)

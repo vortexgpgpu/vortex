@@ -34,6 +34,11 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 `endif
 
     VX_sched_csr_if.slave       sched_csr_if,
+`ifdef VX_CFG_EXT_TEX_ENABLE
+    input wire [`VX_CFG_XLEN-1:0] tex_desc_rd_data,
+    output wire                 tex_desc_wr_valid,
+    output wire [`VX_CFG_XLEN-1:0] tex_desc_wr_data,
+`endif
     input cta_ctx_t             cta_ctx,
     VX_execute_if.slave         execute_if,
     VX_result_if.master         result_if
@@ -98,6 +103,27 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     wire [`VX_CFG_XLEN-1:0] csr_req_src = execute_if.data.op_args.csr.use_imm ? `VX_CFG_XLEN'(csr_imm) : rs1_first;
 
     wire [`VX_CFG_XLEN-1:0] csr_scalar_data;
+    wire [`VX_CFG_XLEN-1:0] csr_eff_src;
+    wire [`VX_CFG_XLEN-1:0] csr_eff_rdata;
+    wire                    csr_data_fire;
+
+    if (PID_BITS != 0) begin : g_csr_multi_pkt
+        reg [`VX_CFG_XLEN-1:0] csr_sop_src_r;
+        reg [`VX_CFG_XLEN-1:0] csr_sop_rdata_r;
+        always @(posedge clk) begin
+            if (csr_req_fire && execute_if.data.header.sop && ~execute_if.data.header.eop) begin
+                csr_sop_src_r   <= csr_req_src;
+                csr_sop_rdata_r <= csr_scalar_data;
+            end
+        end
+        assign csr_eff_src   = execute_if.data.header.sop ? csr_req_src : csr_sop_src_r;
+        assign csr_eff_rdata = execute_if.data.header.sop ? csr_scalar_data : csr_sop_rdata_r;
+        assign csr_data_fire = csr_req_fire && execute_if.data.header.eop;
+    end else begin : g_csr_single_pkt
+        assign csr_eff_src   = csr_req_src;
+        assign csr_eff_rdata = csr_scalar_data;
+        assign csr_data_fire = csr_req_fire;
+    end
 
     VX_csr_data #(
         .INSTANCE_ID (INSTANCE_ID)
@@ -108,6 +134,11 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 
         .sched_csr_if   (sched_csr_if),
         .cta_ctx        (cta_ctx),
+    `ifdef VX_CFG_EXT_TEX_ENABLE
+        .tex_desc_rd_data  (tex_desc_rd_data),
+        .tex_desc_wr_valid (tex_desc_wr_valid),
+        .tex_desc_wr_data  (tex_desc_wr_data),
+    `endif
 
     `ifdef VX_CFG_EXT_F_ENABLE
         .fcsr_rd_data   (fcsr_rd_data),
@@ -115,13 +146,13 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
         .fcsr_wr_data   (fcsr_wr_data),
     `endif
 
-        .req_fire       (csr_req_fire),
+        .req_fire       (csr_data_fire),
         .req_uuid       (execute_if.data.header.uuid),
         .req_wid        (execute_if.data.header.wid),
         .req_cta_id     (execute_if.data.header.cta_id),
         .req_addr       (csr_addr),
         .req_op         (execute_if.data.op_type),
-        .req_src        (csr_req_src),
+        .req_src        (csr_eff_src),
         .read_data      (csr_scalar_data)
     );
 
@@ -149,9 +180,11 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     wire is_frag_pos_w = (csr_addr == `VX_CSR_FRAG_POS);
     wire is_frag_pid_w = (csr_addr == `VX_CSR_FRAG_PID);
+    wire is_frag_mask_w = (csr_addr == `VX_CSR_FRAG_MASK);
 `else
     wire is_frag_pos_w = 1'b0;
     wire is_frag_pid_w = 1'b0;
+    wire is_frag_mask_w = 1'b0;
 `endif
     wire [`VX_CFG_XLEN-1:0] tid_base_w = is_gtid_w ? gtid_base : wtid_base;
 
@@ -167,12 +200,21 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
         is_frag_pid_r <= is_frag_pid_w;
         tid_base_r    <= tid_base_w;
     end
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    reg is_frag_mask_r;
+    always @(posedge clk) begin
+        is_frag_mask_r <= is_frag_mask_w;
+    end
+`else
+    wire is_frag_mask_r = 1'b0;
+`endif
 
 `ifdef SIMULATION
     always @(posedge clk) begin
         if (~reset && csr_req_fire) begin
             `ASSERT(is_tid_r == (is_wtid_w || is_gtid_w) && is_cta_x_r == is_cta_x_w && is_cta_y_r == is_cta_y_w
                  && is_cta_z_r == is_cta_z_w && is_frag_pos_r == is_frag_pos_w && is_frag_pid_r == is_frag_pid_w
+                 && is_frag_mask_r == is_frag_mask_w
                  && (~is_tid_r || tid_base_r == tid_base_w),
                 ("%t: *** %s lane CSR 0x%0h changed between decode and fire (#%0d)", $time, INSTANCE_ID, csr_addr, execute_if.data.header.uuid));
         end
@@ -227,7 +269,7 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     // x occupies pos[15:0] and y pos[30:16], so a pixel coordinate has 15 bits + 1.
     `STATIC_ASSERT(FRAG_PIX_BITS <= 15, ("VX_RASTER_DIM_BITS=%0d overflows the FRAG_POS packing", `VX_RASTER_DIM_BITS))
 
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] frag_pos, frag_pid;
+    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] frag_pos, frag_pid, frag_mask;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_frag
         wire [NT_WIDTH-1:0] lane_idx = (PID_BITS != 0)
             ? NT_WIDTH'(execute_if.data.header.pid * NUM_LANES + i)
@@ -241,11 +283,12 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
                 sched_csr_if.cta_lane[quad_base + NT_WIDTH'(s)][0 +: FRAG_LANE_BITS];
         end
 
-        // raster_stamp_t layout: {pos_x, pos_y, mask[4], pid} (pid in the low bits)
+        // raster_stamp_t layout: {pos_x, pos_y, mask[4][4], pid} (pid in the low
+        // bits), mask[p] being pixel p's sample coverage
         wire [`VX_RASTER_PID_BITS-1:0] s_pid  = st[0 +: `VX_RASTER_PID_BITS];
-        wire [3:0]                     s_mask = st[`VX_RASTER_PID_BITS +: 4];
-        wire [FRAG_POS_BITS-1:0]       s_y    = st[`VX_RASTER_PID_BITS + 4 +: FRAG_POS_BITS];
-        wire [FRAG_POS_BITS-1:0]       s_x    = st[`VX_RASTER_PID_BITS + 4 + FRAG_POS_BITS +: FRAG_POS_BITS];
+        wire [3:0][3:0]                s_mask = st[`VX_RASTER_PID_BITS +: 16];
+        wire [FRAG_POS_BITS-1:0]       s_y    = st[`VX_RASTER_PID_BITS + 16 +: FRAG_POS_BITS];
+        wire [FRAG_POS_BITS-1:0]       s_x    = st[`VX_RASTER_PID_BITS + 16 + FRAG_POS_BITS +: FRAG_POS_BITS];
 
         // this lane's pixel within the quad: x = 2*qx + (sub & 1), y = 2*qy + (sub >> 1)
         wire [1:0]                sub = lane_idx[1:0];
@@ -254,10 +297,11 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
         // A lane whose pixel the primitive misses is a HELPER: it runs so its
         // covered neighbours have a value to shuffle for derivatives, and the
         // coverage bit is what tells the shader not to export it.
-        wire covered = s_mask[sub];
+        wire covered = (| s_mask[sub]);
 
         assign frag_pos[i] = `VX_CFG_XLEN'({covered, 15'(py), 16'(px)});
         assign frag_pid[i] = `VX_CFG_XLEN'(s_pid);
+        assign frag_mask[i] = `VX_CFG_XLEN'(s_mask[sub]);
     end
 `endif
 
@@ -265,16 +309,17 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lane_frag
         assign lane_frag[i] = (is_frag_pos_r ? frag_pos[i] : '0)
-                            | (is_frag_pid_r ? frag_pid[i] : '0);
+                            | (is_frag_pid_r  ? frag_pid[i]  : '0)
+                            | (is_frag_mask_r ? frag_mask[i] : '0);
     end
 `else
     assign lane_frag = '0;
-    `UNUSED_VAR ({is_frag_pos_r, is_frag_pid_r})
+    `UNUSED_VAR ({is_frag_pos_r, is_frag_pid_r, is_frag_mask_r})
 `endif
 
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] csr_read_data;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_read_data
-        assign csr_read_data[i] = csr_scalar_data
+        assign csr_read_data[i] = csr_eff_rdata
                                 | (is_tid_r   ? lane_tid[i]  : '0)
                                 | (is_cta_x_r ? cta_tid_x[i] : '0)
                                 | (is_cta_y_r ? cta_tid_y[i] : '0)

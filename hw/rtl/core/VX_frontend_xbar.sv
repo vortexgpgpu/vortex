@@ -35,7 +35,7 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
     VX_branch_ctl_if.slave  branch_ctl_if [`VX_CFG_NUM_ALU_BLOCKS],
     VX_warp_ctl_if.slave    warp_ctl_if [`VX_CFG_NUM_SFU_BLOCKS],
     VX_sched_csr_if.master  sched_csr_if [`VX_CFG_NUM_SFU_BLOCKS],
-`ifdef VX_CFG_EXT_RTU_ENABLE
+`ifdef VX_SCHED_UNLOCK_ENABLE
     VX_sched_unlock_if.slave sched_unlock_if [`VX_CFG_NUM_SFU_BLOCKS],
 `endif
 
@@ -44,11 +44,13 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
     input wire [PERF_CTR_BITS-1:0] instret,
     input wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty,
-    input wire              mmu_empty,
+    input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty,
+    input wire [MMU_EMPTY_W-1:0] mmu_empty,
 `ifdef VX_CFG_VM_ENABLE
     input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp,
     output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid,
-    output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_data,
+    output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][INST_SFU_BITS-1:0] satp_wr_op,
+    output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_src,
 `endif
     input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec,
     output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] mtvec_wr_valid,
@@ -62,9 +64,9 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
     input wire [`VX_CFG_FETCH_WIDTH-1:0][FETCH_SFU_PORTS-1:0][`VX_CFG_MEM_ADDR_WIDTH-1:0] fs_dvstack_mscratch,
     output wire [`VX_CFG_FETCH_WIDTH-1:0][FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] fs_csr_rd_wid,
     input sched_csr_rd_t [`VX_CFG_FETCH_WIDTH-1:0][FETCH_SFU_PORTS-1:0] fs_csr_rd,
-`ifdef VX_CFG_EXT_RTU_ENABLE
-    output wire [`VX_CFG_FETCH_WIDTH-1:0][FETCH_SFU_PORTS-1:0] fs_rtu_unlock_valid,
-    output wire [`VX_CFG_FETCH_WIDTH-1:0][FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] fs_rtu_unlock_wid,
+`ifdef VX_SCHED_UNLOCK_ENABLE
+    output wire [`VX_CFG_FETCH_WIDTH-1:0][FETCH_SFU_PORTS-1:0] fs_sched_unlock_valid,
+    output wire [`VX_CFG_FETCH_WIDTH-1:0][FETCH_SFU_PORTS-1:0][NW_WIDTH-1:0] fs_sched_unlock_wid,
 `endif
     output sched_csr_wr_t [`VX_CFG_FETCH_WIDTH-1:0][FETCH_SFU_PORTS-1:0] fs_csr_wr
 );
@@ -142,19 +144,19 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
         for (genvar q = 0; q < NPS; ++q) begin : g_ports
             localparam B = (BS >= FW) ? (q * FW + f) : (f % BS);
             wire own_ctl, own_wr;
-        `ifdef VX_CFG_EXT_RTU_ENABLE
+        `ifdef VX_SCHED_UNLOCK_ENABLE
             wire own_unlock;
         `endif
             if (BS >= FW) begin : g_own
                 assign own_ctl = 1'b1;
                 assign own_wr  = 1'b1;
-            `ifdef VX_CFG_EXT_RTU_ENABLE
+            `ifdef VX_SCHED_UNLOCK_ENABLE
                 assign own_unlock = 1'b1;
             `endif
             end else begin : g_shared
                 assign own_ctl = (wid_to_fsw(warp_ctl_if[B].wid) == FETCH_FSW_W'(f));
                 assign own_wr  = (wid_to_fsw(sched_csr_if[B].csr_wr_wid) == FETCH_FSW_W'(f));
-            `ifdef VX_CFG_EXT_RTU_ENABLE
+            `ifdef VX_SCHED_UNLOCK_ENABLE
                 assign own_unlock = (wid_to_fsw(sched_unlock_if[B].wid) == FETCH_FSW_W'(f));
             `endif
             end
@@ -177,9 +179,9 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
             assign fs_csr_wr[f][q].trap_data  = sched_csr_if[B].trap_csr_wr_data;
             assign fs_csr_wr[f][q].unlock     = sched_csr_if[B].csr_unlock && own_wr;
 
-        `ifdef VX_CFG_EXT_RTU_ENABLE
-            assign fs_rtu_unlock_valid[f][q] = sched_unlock_if[B].valid && own_unlock;
-            assign fs_rtu_unlock_wid[f][q]   = sched_unlock_if[B].wid;
+        `ifdef VX_SCHED_UNLOCK_ENABLE
+            assign fs_sched_unlock_valid[f][q] = sched_unlock_if[B].valid && own_unlock;
+            assign fs_sched_unlock_wid[f][q]   = sched_unlock_if[B].wid;
         `endif
         end
     end
@@ -202,6 +204,7 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
             assign warp_ctl_if[b].warp_pending_alm_empty[k] = pending_alm_empty[k * BS + b];
         end
         assign warp_ctl_if[b].lsu_sched_empty = lsu_sched_empty;
+        assign warp_ctl_if[b].lsu_store_empty = lsu_store_empty;
         assign warp_ctl_if[b].mmu_empty       = mmu_empty;
 
         assign sched_csr_if[b].cycles       = cycles;
@@ -217,7 +220,8 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
     `ifdef VX_CFG_VM_ENABLE
         assign sched_csr_if[b].csr_satp     = satp[b];
         assign satp_wr_valid[b]             = sched_csr_if[b].satp_wr_valid;
-        assign satp_wr_data[b]              = sched_csr_if[b].satp_wr_data;
+        assign satp_wr_op[b]                = sched_csr_if[b].satp_wr_op;
+        assign satp_wr_src[b]               = sched_csr_if[b].satp_wr_src;
     `endif
         assign sched_csr_if[b].csr_mtvec    = mtvec[b];
         assign mtvec_wr_valid[b]            = sched_csr_if[b].mtvec_wr_valid;

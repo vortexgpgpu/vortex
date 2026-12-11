@@ -84,6 +84,31 @@ typedef struct {
   // at each doorbell, the head/completion lines it manages).
   int (*host_mem_push) (void* dev_ctx, uint64_t cp_addr);
 
+  // ----- Device-address backing (optional) -----
+  // On a platform whose device addresses are translated by an IOMMU (an SoC
+  // sharing system memory with the host), back [addr, addr+size) with memory
+  // before the device touches it, and release it again; unmap is keyed by
+  // addr. NULL on platforms with dedicated, always-backed device memory.
+  int (*dev_mem_map)   (void* dev_ctx, uint64_t addr, uint64_t size);
+  int (*dev_mem_unmap) (void* dev_ctx, uint64_t addr);
+
+  // ----- Imported host memory -----
+  // Back the device physical range [dev_addr, dev_addr + size) with the
+  // caller's page-aligned host memory, so kernels and CP DMA reach those bytes
+  // in place; mem_unimport detaches it. Left NULL by a backend whose device
+  // cannot address host memory directly. mem_import returns 0, or
+  // VX_ERR_NOT_SUPPORTED when the range does not fit the granularity its
+  // memory aliases at, or -1 on another failure.
+  int (*mem_import)(void *dev_ctx, uint64_t dev_addr, void *host_ptr,
+                    uint64_t size);
+  int (*mem_unimport)(void *dev_ctx, uint64_t dev_addr, uint64_t size);
+
+  // ----- Device clock (optional) -----
+  // The clock the device runs at, in MHz, when the device can tell (an FPGA
+  // image built for its own kernel clock). NULL, or a nonzero return, leaves
+  // VX_CAPS_CLOCK_RATE at the configured VX_CFG_PLATFORM_CLOCK_RATE.
+  int (*clock_rate)(void* dev_ctx, uint32_t* out_mhz);
+
 } callbacks_t;
 
 // Each backend's vortex.cpp implements this function (typically via the

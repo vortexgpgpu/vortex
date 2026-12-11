@@ -16,8 +16,10 @@
 //     0x004 CP_STATUS   RO   bit0=busy, bit1=error
 //     0x008 CP_DEV_CAPS RO   [7:0]NUM_QUEUES | [15:8]RING_SIZE_LOG2_MAX
 //                            [23:16]AXI_TID_WIDTH | [24]VM_ENABLED
-//                            [28]DMA_LLC_CLIENT
+//                            [26]SUPPORTS_QMD | [28]SUPPORTS_INDIRECT
+//                            [29]DMA_LLC_CLIENT | [30]DISPLAY
 //     0x00C GPU_DEV_CAPS_EXT RO  device-config caps extension: [7:0]SOCKET_SIZE
+//                            [11:8]RTU_TRACE_DEPTH (0 without an RTU)
 //     0x010 CP_CYCLE_LO RO   free-running cycle counter low 32 bits
 //     0x014 CP_CYCLE_HI RO   high 32 bits
 //     0x018 GPU_DEV_CAPS_LO RO  device-config caps, low 32 bits
@@ -55,7 +57,9 @@ module VX_cp_axil_regfile
   parameter int RING_SIZE_LOG2_MAX = VX_CP_RING_SIZE_LOG2_C,
   parameter int AXI_TID_W          = VX_CP_AXI_TID_WIDTH_C,
   // The device-side DMA reaches memory through the last-level cache.
-  parameter int DMA_LLC_CLIENT     = 0
+  parameter int DMA_LLC_CLIENT     = 0,
+  // A display engine answers the display DCRs.
+  parameter int DISPLAY            = 0
 )(
   input  wire                       clk,
   input  wire                       reset,
@@ -81,6 +85,8 @@ module VX_cp_axil_regfile
 
   // CP_SATP: page-table root of the DMA's device operands.
   output wire [63:0]                satp,
+  // The free-running CP_CYCLE counter, the device's timebase.
+  output wire [63:0]                cycle,
 
   // One-cycle reset pulse per queue when the host writes Q_CONTROL.reset.
   output logic                      q_reset_pulse [NUM_QUEUES],
@@ -124,6 +130,7 @@ module VX_cp_axil_regfile
   logic [63:0] r_satp;
   assign satp = r_satp;
   logic [63:0] r_cycle_count;
+  assign cycle = r_cycle_count;
 
   always_ff @(posedge clk) begin
     if (reset) r_cycle_count <= '0;
@@ -143,6 +150,13 @@ module VX_cp_axil_regfile
   `STATIC_ASSERT((`VX_CFG_LMEM_SIZE % 4096) == 0 && (`VX_CFG_LMEM_SIZE / 4096) < 256,
                  ("GPU_DEV_CAPS carries LMEM_SIZE in 4 KB units: %0d does not fit", `VX_CFG_LMEM_SIZE))
 
+`ifdef VX_CFG_EXT_RTU_ENABLE
+  localparam int GPU_RTU_TRACE_DEPTH = `VX_CFG_RTU_TRACE_DEPTH;
+`else
+  localparam int GPU_RTU_TRACE_DEPTH = 0;
+`endif
+  `STATIC_ASSERT((GPU_RTU_TRACE_DEPTH < 16), ("GPU_DEV_CAPS_EXT holds the trace depth in 4 bits"))
+
   wire [63:0] gpu_dev_caps = {
     7'(`VX_CFG_NUM_CLUSTERS),
     8'(GPU_CLUSTER_SIZE),
@@ -160,7 +174,8 @@ module VX_cp_axil_regfile
   };
 
   wire [31:0] gpu_dev_caps_ext = {
-    24'd0,
+    20'd0,
+    4'(GPU_RTU_TRACE_DEPTH),
     8'(`VX_CFG_SOCKET_SIZE)
   };
 
@@ -221,9 +236,13 @@ module VX_cp_axil_regfile
       case (addr[5:0])
         6'h00: return r_cp_ctrl;
         6'h04: return {30'd0, cp_error, cp_busy};
-        6'h08: return {3'd0,
+        6'h08: return {1'd0,
+                       1'(DISPLAY),
                        1'(DMA_LLC_CLIENT),
-                       3'd0,
+                       1'b1,                    // SUPPORTS_INDIRECT
+                       1'b0,
+                       1'b1,                    // SUPPORTS_QMD
+                       1'b0,
                        1'(`VX_CFG_VM_ENABLED),
                        8'(AXI_TID_W),
                        8'(RING_SIZE_LOG2_MAX),

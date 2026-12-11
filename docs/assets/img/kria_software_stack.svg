@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 820" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#44525f"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2e5e82"/>
+    </marker>
+  </defs>
+  <style>
+    .grp  { fill:#fbfcfd; stroke:#5a7184; stroke-width:1.6; }
+    .app  { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.4; }
+    .unit { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.4; }
+    .sim  { fill:#f4faf4; stroke:#3a7d44; stroke-width:1.4; }
+    .hw   { fill:#fdf6e3; stroke:#b58900; stroke-width:1.4; }
+    .new  { fill:#fff4e8; stroke:#c0662b; stroke-width:1.8; }
+    .t    { fill:#1b2733; font-size:19px; font-weight:bold; }
+    .gt   { fill:#33404c; font-size:14px; font-weight:bold; }
+    .th   { fill:#1b2733; font-size:12.5px; font-weight:bold; }
+    .ts   { fill:#44525f; font-size:11px; }
+    .tt   { fill:#5a6772; font-size:10.5px; font-style:italic; }
+    .lbl  { fill:#44525f; font-size:10.5px; }
+    .w    { stroke:#44525f; stroke-width:1.5; fill:none; marker-end:url(#arr); }
+    .wb   { stroke:#2e5e82; stroke-width:1.6; fill:none; marker-end:url(#arrb); }
+  </style>
+
+  <rect x="0" y="0" width="1600" height="820" fill="#ffffff"/>
+  <text x="24" y="34" class="t">Software stack — one application, four targets selected at run time</text>
+  <text x="24" y="56" class="tt">The application and libvortex.so do not change between targets: VORTEX_DRIVER picks the backend library, and the backend is a transport HAL.</text>
+
+  <!-- applications -->
+  <rect x="24" y="80" width="1552" height="120" rx="7" class="grp"/>
+  <text x="38" y="104" class="gt">Applications</text>
+  <rect x="44" y="118" width="360" height="66" rx="5" class="app"/>
+  <text x="56" y="140" class="th">compute: sgemm_tcu, demo, vecadd</text>
+  <text x="56" y="160" class="ts">vx_enqueue_write / launch / read</text>
+  <rect x="424" y="118" width="360" height="66" rx="5" class="app"/>
+  <text x="436" y="140" class="th">graphics: gfx_draw3d -d, display</text>
+  <text x="436" y="160" class="ts">acquire a swap-chain image, render, present</text>
+  <rect x="804" y="118" width="360" height="66" rx="5" class="new"/>
+  <text x="816" y="140" class="th">display: vx_swapchain_* (FIFO / MAILBOX),</text>
+  <text x="816" y="160" class="ts">vx_display_set_mode, vx_enqueue_present, _get_status, _crc</text>
+  <rect x="1184" y="118" width="372" height="66" rx="5" class="app"/>
+  <text x="1196" y="140" class="th">native C++ API only</text>
+  <text x="1196" y="160" class="ts">vortex2.h; no Mesa on the Kria port</text>
+
+  <!-- libvortex -->
+  <rect x="24" y="220" width="1552" height="150" rx="7" class="grp"/>
+  <text x="38" y="244" class="gt">libvortex.so — sw/runtime/common (backend-independent)</text>
+  <rect x="44" y="258" width="480" height="96" rx="5" class="unit"/>
+  <text x="56" y="280" class="th">Device / Queue / Buffer / Event</text>
+  <text x="56" y="300" class="ts">CP ring encode, doorbell, seqnum poll; lazy cache flushes</text>
+  <text x="56" y="318" class="ts">global_mem_: the device address map</text>
+  <text x="56" y="336" class="ts">caps from the CP regfile: VX_CAPS_DISPLAY = CP_DEV_CAPS[29]</text>
+  <rect x="544" y="258" width="480" height="96" rx="5" class="new"/>
+  <text x="556" y="280" class="th">display.cpp</text>
+  <text x="556" y="300" class="ts">modeset: one CP batch — CTRL = 0, timing, CTRL = enable</text>
+  <text x="556" y="318" class="ts">present: one CP batch — system flush, FB_PITCH, FB_ADDR1, FB_ADDR0</text>
+  <text x="556" y="336" class="ts">swapchain.cpp: CMD_EVENT_WAIT on the vblank record</text>
+  <rect x="1044" y="258" width="512" height="96" rx="5" class="new"/>
+  <text x="1056" y="280" class="th">device-address backing</text>
+  <text x="1056" y="300" class="ts">every alloc / reserve → platform dev_mem_map</text>
+  <text x="1056" y="318" class="ts">every free → dev_mem_unmap</text>
+  <text x="1056" y="336" class="ts">at open: the IO window and the stack window</text>
+
+  <path d="M800,200 L800,218" class="wb"/>
+  <path d="M800,370 L800,388" class="wb"/>
+  <text x="808" y="384" class="lbl">callbacks_t, loaded by VORTEX_DRIVER (blackbox --driver=...)</text>
+
+  <!-- backends -->
+  <rect x="24" y="392" width="1552" height="404" rx="7" class="grp"/>
+  <text x="38" y="416" class="gt">Backends and what they drive</text>
+
+  <!-- simx -->
+  <rect x="44" y="432" width="360" height="110" rx="5" class="unit"/>
+  <text x="56" y="454" class="th">libvortex-simx.so (--driver=simx)</text>
+  <text x="56" y="474" class="ts">CommandProcessor + DisplayEngine twins</text>
+  <text x="56" y="490" class="ts">(sim/common), ticked around MMIO</text>
+  <text x="56" y="508" class="ts">display DCRs → the display twin</text>
+  <text x="56" y="526" class="tt">built with VX_CFG_DISPLAY_ENABLE</text>
+  <rect x="44" y="560" width="360" height="110" rx="5" class="sim"/>
+  <text x="56" y="582" class="th">SimX</text>
+  <text x="56" y="602" class="ts">C++ cycle model of Vortex</text>
+  <text x="56" y="620" class="ts">display: one tick per CP tick; frames to</text>
+  <text x="56" y="636" class="ts">VORTEX_DISPLAY_DUMP=&lt;dir&gt;/frame_N.ppm</text>
+  <path d="M224,542 L224,558" class="wb"/>
+
+  <!-- rtlsim -->
+  <rect x="424" y="432" width="360" height="110" rx="5" class="unit"/>
+  <text x="436" y="454" class="th">libvortex-rtlsim.so (--driver=rtlsim)</text>
+  <text x="436" y="474" class="ts">the same two twins</text>
+  <text x="436" y="492" class="ts">Vortex.sv in Verilator under them</text>
+  <text x="436" y="526" class="tt">core RTL iteration; gem5 runs simx the same way</text>
+  <rect x="424" y="560" width="360" height="110" rx="5" class="sim"/>
+  <text x="436" y="582" class="th">rtlsim</text>
+  <text x="436" y="602" class="ts">Vortex.sv — no AFU, no display RTL</text>
+  <path d="M604,542 L604,558" class="wb"/>
+
+  <!-- kriasim -->
+  <rect x="804" y="432" width="360" height="110" rx="5" class="new"/>
+  <text x="816" y="454" class="th">libvortex-kria.so, TARGET=kriasim</text>
+  <text x="816" y="474" class="ts">(--driver=kria, the default target)</text>
+  <text x="816" y="492" class="ts">kria_c.h: open, registers, host memory,</text>
+  <text x="816" y="508" class="ts">map / unmap — the driver's operations</text>
+  <text x="816" y="526" class="tt">identical code path to the board</text>
+  <rect x="804" y="560" width="360" height="110" rx="5" class="sim"/>
+  <text x="816" y="582" class="th">libkriasim.so</text>
+  <text x="816" y="602" class="ts">hw/rtl/afu/kria/vortex_afu.v in Verilator:</text>
+  <text x="816" y="618" class="ts">CP, Vortex, VX_display, real CDC FIFO</text>
+  <text x="816" y="634" class="ts">one shared memory for every AXI master</text>
+  <text x="816" y="650" class="ts">vid_clk = ap_clk / KRIASIM_PIXEL_DIV; video sink</text>
+  <path d="M984,542 L984,558" class="wb"/>
+
+  <!-- hw -->
+  <rect x="1184" y="432" width="372" height="110" rx="5" class="new"/>
+  <text x="1196" y="454" class="th">libvortex-kria.so, TARGET=hw</text>
+  <text x="1196" y="474" class="ts">cross-built for AArch64 (HOST_ARCH=aarch64)</text>
+  <text x="1196" y="492" class="ts">open("/dev/vortex-kria0"), ioctl, mmap</text>
+  <text x="1196" y="508" class="ts">registers: mmap offset 0 + 0x1000</text>
+  <text x="1196" y="526" class="tt">runs on the A53s under Kria Ubuntu 24.04</text>
+  <rect x="1184" y="560" width="372" height="110" rx="5" class="hw"/>
+  <text x="1196" y="582" class="th">vortex-kria.ko → SMMU → the bitstream</text>
+  <text x="1196" y="602" class="ts">IOMMU domain, MAP / UNMAP / HOST_ALLOC</text>
+  <text x="1196" y="618" class="ts">CP IRQ → WAIT_IRQ; display IRQ → KMS vblank</text>
+  <text x="1196" y="634" class="ts">video to the DP live input → HDMI / DP</text>
+  <path d="M1370,542 L1370,558" class="wb"/>
+
+  <text x="44" y="700" class="th">What each target proves</text>
+  <text x="44" y="722" class="ts">simx / rtlsim / gem5: applications and the display API without the AFU — frames are functional (twin), cycles are SimX's or the core RTL's.</text>
+  <text x="44" y="742" class="ts">kriasim: the whole Kria AFU — CP, DMA, display engine, clock crossing — against the same host code that runs on the board; CRCs equal the twin's.</text>
+  <text x="44" y="762" class="ts">KV260: silicon timing, the PS ports, the SMMU and the DisplayPort live path.</text>
+  <text x="44" y="782" class="tt">The CRC the engine reports is defined on the pixels it outputs, so every target is checked against the same host value, vx_display_crc().</text>
+</svg>

@@ -40,6 +40,23 @@ vx_result_t Buffer::create(Device* dev, uint64_t size, uint32_t flags,
     return VX_SUCCESS;
 }
 
+vx_result_t Buffer::create(Device *dev, uint64_t size, uint32_t flags,
+                           void *host_ptr, Buffer **out) {
+  if (!(flags & VX_MEM_IMPORT_HOST)) {
+    return create(dev, size, flags, out);
+  }
+  if (!dev || !out || size == 0) {
+    return VX_ERR_INVALID_VALUE;
+  }
+  uint64_t dev_addr = 0;
+  auto r = dev->mem_import(host_ptr, size, flags, &dev_addr);
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  *out = new Buffer(dev, dev_addr, size, flags);
+  return VX_SUCCESS;
+}
+
 vx_result_t Buffer::reserve(Device* dev, uint64_t address, uint64_t size,
                             uint32_t flags, Buffer** out) {
     if (!dev || !out || size == 0) return VX_ERR_INVALID_VALUE;
@@ -47,6 +64,21 @@ vx_result_t Buffer::reserve(Device* dev, uint64_t address, uint64_t size,
     if (r != VX_SUCCESS) return r;
     *out = new Buffer(dev, address, size, flags);
     return VX_SUCCESS;
+}
+
+vx_result_t Buffer::bind(uint64_t off, Buffer* mem, uint64_t mem_off, uint64_t size) {
+    if (!(flags_ & VX_MEM_SPARSE) || off + size > size_ || off + size < off) {
+        return VX_ERR_INVALID_VALUE;
+    }
+    // Only memory the page table maps by a minted VA can be bound: its
+    // frees unbind the pages bound to it.
+    const uint32_t unbindable = VX_MEM_SPARSE | VX_MEM_PHYS | VX_MEM_HOST;
+    if (mem && (mem->device_ != device_ || (mem->flags_ & unbindable) ||
+                mem_off + size > mem->size_ || mem_off + size < mem_off)) {
+        return VX_ERR_INVALID_VALUE;
+    }
+    return device_->mem_bind(dev_addr_ + off, mem != nullptr,
+                             mem ? mem->dev_addr_ + mem_off : 0, size);
 }
 
 vx_result_t Buffer::place(Device* dev, uint64_t hint, uint64_t size,
@@ -148,12 +180,29 @@ extern "C" vx_result_t vx_buffer_create(vx_device_h dev, uint64_t size,
                                         uint32_t flags, vx_buffer_h* out) {
     VX_C_ENTRY_TRY
     if (!dev || !out) return VX_ERR_INVALID_VALUE;
+    void *host_ptr = (flags & VX_MEM_IMPORT_HOST) ? *out : nullptr;
     Buffer* b = nullptr;
-    auto r = Buffer::create(to_device(dev), size, flags, &b);
+    auto r = Buffer::create(to_device(dev), size, flags, host_ptr, &b);
     if (r != VX_SUCCESS) return r;
     *out = to_handle(b);
     return VX_SUCCESS;
     VX_C_ENTRY_CATCH
+}
+
+extern "C" vx_result_t vx_buffer_import(vx_device_h dev, void *host_ptr,
+                                        uint64_t size, uint32_t flags,
+                                        vx_buffer_h *out) {
+  VX_C_ENTRY_TRY
+  if (!dev || !out || !host_ptr)
+    return VX_ERR_INVALID_VALUE;
+  Buffer *b = nullptr;
+  auto r = Buffer::create(to_device(dev), size, flags | VX_MEM_IMPORT_HOST,
+                          host_ptr, &b);
+  if (r != VX_SUCCESS)
+    return r;
+  *out = to_handle(b);
+  return VX_SUCCESS;
+  VX_C_ENTRY_CATCH
 }
 
 extern "C" vx_result_t vx_buffer_reserve(vx_device_h dev, uint64_t address,
@@ -166,6 +215,18 @@ extern "C" vx_result_t vx_buffer_reserve(vx_device_h dev, uint64_t address,
     if (r != VX_SUCCESS) return r;
     *out = to_handle(b);
     return VX_SUCCESS;
+    VX_C_ENTRY_CATCH
+}
+
+extern "C" vx_result_t vx_buffer_bind(vx_buffer_h sparse, uint64_t offset,
+                                      vx_buffer_h mem, uint64_t mem_offset,
+                                      uint64_t size) {
+    VX_C_ENTRY_TRY
+    if (!sparse) {
+        return VX_ERR_INVALID_HANDLE;
+    }
+    return to_buffer(sparse)->bind(offset, mem ? to_buffer(mem) : nullptr,
+                                   mem_offset, size);
     VX_C_ENTRY_CATCH
 }
 

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 690" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 724" font-family="Helvetica, Arial, sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
@@ -21,7 +21,7 @@
     .lbl  { fill:#1c6ca8; font-size:12px; }
   </style>
 
-  <rect x="0" y="0" width="980" height="690" fill="#ffffff"/>
+  <rect x="0" y="0" width="980" height="724" fill="#ffffff"/>
   <text x="20" y="30" class="tb" font-size="17">Tile buffer (tbuf) memory layout</text>
 
   <!-- base pointer -->
@@ -68,7 +68,7 @@
 
   <!-- pids_offset -> pid run -->
   <path d="M 614 128 L 560 128 L 560 272 L 288 272" class="flowb"/>
-  <text x="570" y="252" class="lbl">pid_addr = pids_base + pids_offset × 4</text>
+  <text x="570" y="262" class="lbl">pid_addr = pids_base + pids_offset × 4</text>
 
   <!-- bin origin note -->
   <text x="600" y="210" class="ts">bin_x/bin_y are bin indices —</text>
@@ -84,33 +84,37 @@
   <text x="20" y="500" class="mono">pbuf_addr</text>
   <path d="M 96 496 L 148 496" class="flow"/>
 
-  <rect x="150" y="446" width="560" height="190" class="mem"/>
-  <text x="164" y="468" class="t">one record (53 words, indexed by pid)</text>
+  <rect x="150" y="446" width="560" height="218" class="mem"/>
+  <text x="164" y="468" class="t">one record (55 words, indexed by pid)</text>
   <rect x="164" y="478" width="532" height="24" class="hdr"/>
-  <text x="172" y="495" class="mono">w0–w8:  edges[3] — 3 × {A, B, C}  (Q15.16)</text>
-  <text x="588" y="495" class="ts">bytes 0–35</text>
+  <text x="172" y="495" class="mono">w0–w1:  scissor_x, scissor_y — {max, min}  (u16×2)</text>
+  <text x="588" y="495" class="ts">bytes 0–7</text>
   <rect x="164" y="506" width="532" height="24" class="hdr"/>
-  <text x="172" y="523" class="mono">w9–w11: attribs.z — depth plane  (Q7.24)</text>
-  <text x="588" y="523" class="ts">bytes 36–47</text>
-  <rect x="164" y="534" width="532" height="24" class="word"/>
-  <text x="172" y="551" class="mono">w12–w50: attribs.{r,g,b,a,u,v,rhw,w0–w5}  (Q7.24)</text>
-  <text x="588" y="551" class="ts">bytes 48–203</text>
+  <text x="172" y="523" class="mono">w2–w10: edges[3] — 3 × {A, B, C}  (Q15.16)</text>
+  <text x="588" y="523" class="ts">bytes 8–43</text>
+  <rect x="164" y="534" width="532" height="24" class="hdr"/>
+  <text x="172" y="551" class="mono">w11–w13: attribs.z — depth plane  (Q7.24)</text>
+  <text x="588" y="551" class="ts">bytes 44–55</text>
   <rect x="164" y="562" width="532" height="24" class="word"/>
-  <text x="172" y="579" class="mono">w51: facing  (u32)</text>
-  <text x="588" y="579" class="ts">bytes 204–207</text>
+  <text x="172" y="579" class="mono">w14–w52: attribs.{r,g,b,a,u,v,rhw,w0–w5}  (Q7.24)</text>
+  <text x="588" y="579" class="ts">bytes 56–211</text>
   <rect x="164" y="590" width="532" height="24" class="word"/>
-  <text x="172" y="607" class="mono">w52: rhw_scale  (f32)</text>
-  <text x="588" y="607" class="ts">bytes 208–211</text>
+  <text x="172" y="607" class="mono">w53: facing  (u32)</text>
+  <text x="588" y="607" class="ts">bytes 212–215</text>
+  <rect x="164" y="618" width="532" height="24" class="word"/>
+  <text x="172" y="635" class="mono">w54: rhw_scale  (f32)</text>
+  <text x="588" y="635" class="ts">bytes 216–219</text>
 
   <!-- hardware-read slice bracket -->
-  <path d="M 724 478 L 732 478 L 732 530 L 724 530" class="flowb" style="marker-end:none"/>
-  <text x="740" y="496" class="lbl">RASTER fetch: one 9-word burst</text>
-  <text x="740" y="512" class="lbl">(12 words with early-Z)</text>
+  <path d="M 724 478 L 732 478 L 732 558 L 724 558" class="flowb" style="marker-end:none"/>
+  <text x="740" y="500" class="lbl">RASTER fetch: one 11-word burst</text>
+  <text x="740" y="516" class="lbl">(14 words with early-Z)</text>
 
-  <text x="740" y="560" class="ts">shaded rows = hardware-visible;</text>
-  <text x="740" y="576" class="ts">white rows = FS-only, read by pid</text>
-  <text x="740" y="592" class="ts">(trailing fields cost stride only)</text>
+  <text x="740" y="588" class="ts">shaded rows = hardware-visible;</text>
+  <text x="740" y="604" class="ts">white rows = FS-only, read by pid</text>
+  <text x="740" y="620" class="ts">(trailing fields cost stride only)</text>
 
   <!-- stride -->
-  <text x="150" y="662" class="mono">pbuf_stride = sizeof(rast_prim_t) = 212 B   (any 4-byte multiple is legal; prim addr = pbuf_addr + pid × pbuf_stride)</text>
+  <text x="150" y="690" class="mono">pbuf_stride = sizeof(rast_prim_t) = 220 B  (any 4-byte multiple is legal)</text>
+  <text x="150" y="708" class="mono">prim addr = pbuf_addr + pid × pbuf_stride</text>
 </svg>

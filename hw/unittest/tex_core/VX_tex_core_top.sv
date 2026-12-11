@@ -28,8 +28,12 @@ module VX_tex_core_top import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     input  wire                             tex_req_valid,
     input  wire [NUM_LANES-1:0]             tex_req_mask,
     input  wire [1:0][NUM_LANES-1:0][31:0]  tex_req_coords,
-    input  wire [NUM_LANES-1:0][TEX_LODF_BITS-1:0] tex_req_lod,
+    input  wire [NUM_LANES-1:0][TEX_ARG_BITS-1:0] tex_req_lod,
+    input  wire                             tex_req_cmp,
     input  wire [TEX_STAGE_BITS-1:0]    tex_req_stage,
+    input  wire                             tex_req_desc,
+    input  wire [TEX_HANDLE_BITS-1:0]       tex_req_handle,
+    input  wire                             desc_flush,
     input  wire [TAG_WIDTH-1:0]             tex_req_tag,
     output wire                             tex_req_ready,
 
@@ -80,7 +84,10 @@ module VX_tex_core_top import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
     assign tex_bus_if.req_data.mask = tex_req_mask;
     assign tex_bus_if.req_data.coords = tex_req_coords;
     assign tex_bus_if.req_data.lod = tex_req_lod;
+    assign tex_bus_if.req_data.cmp = tex_req_cmp;
     assign tex_bus_if.req_data.stage = tex_req_stage;
+    assign tex_bus_if.req_data.desc = tex_req_desc;
+    assign tex_bus_if.req_data.handle = tex_req_handle;
     assign tex_bus_if.req_data.tag = tex_req_tag;
     assign tex_req_ready = tex_bus_if.req_ready;
 
@@ -119,6 +126,7 @@ module VX_tex_core_top import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         .perf_tex_if  (perf_tex_if),
     `endif
         .dcr_bus_if   (dcr_bus_if),
+        .desc_flush   (desc_flush),
         .tex_bus_if   (tex_bus_if),
         .cache_bus_if (cache_bus_if)
     );

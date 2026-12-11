@@ -30,6 +30,8 @@
 #include <util.h>
 #include <processor.h>
 #include <cmd_processor.h>
+#include <vector>
+#include <display_engine.h>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -39,6 +41,7 @@
 #include <cstdio>
 #include <future>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <utility>
 #include <chrono>
@@ -49,6 +52,7 @@ class vx_device {
 public:
   vx_device()
     : ram_(0, RAM_PAGE_SIZE)
+    , display_(make_display())
     , cp_(make_cp_hooks())
   {
     ram_.enable_acl(false);   // the common-core allocator owns the address map
@@ -77,11 +81,11 @@ public:
   // simulation thread.
   int cp_reg_write(uint32_t off, uint32_t value) {
     cp_.mmio_write(off, value);
-    for (int i = 0; i < 256 && cp_.busy(); ++i) cp_.tick();
+    this->tick_burst();
     return 0;
   }
   int cp_reg_read(uint32_t off, uint32_t* value) {
-    for (int i = 0; i < 256 && cp_.busy(); ++i) cp_.tick();
+    this->tick_burst();
     *value = cp_.mmio_read(off);
     return 0;
   }
@@ -122,6 +126,35 @@ public:
     return 0;
   }
 
+  // ----- Imported host memory -----
+  // Unified memory: the device pages of the range become the host's own. A
+  // kernel still running reads the page directory, so the remap waits for it;
+  // the caller holds the CP still, so no other one starts meanwhile.
+  int mem_import(uint64_t dev_addr, void *host_ptr, uint64_t size) {
+    if (future_.valid()) {
+      future_.wait();
+    }
+    // RAM aliases whole pages of its own size; a range the core placed on
+    // another granularity cannot be imported, and the caller mirrors it.
+    const uint64_t mask = ram_.page_size() - 1;
+    if ((dev_addr | size | reinterpret_cast<uintptr_t>(host_ptr)) & mask) {
+      return VX_ERR_NOT_SUPPORTED;
+    }
+    try {
+      ram_.alias(dev_addr, size, static_cast<uint8_t *>(host_ptr));
+    } catch (const std::exception &) {
+      return -1;
+    }
+    return 0;
+  }
+
+  int mem_unimport(uint64_t dev_addr, uint64_t size) {
+    if (future_.valid()) {
+      future_.wait();
+    }
+    ram_.unalias(dev_addr, size);
+    return 0;
+  }
 
 private:
   // The host pointer behind a cp_addr this backend handed out (cp_addr is the
@@ -140,6 +173,65 @@ private:
     std::abort();
   }
 
+  // Device memory, through the last-level cache when the CP is its client.
+  // Host memory has its own path (host_read/host_write).
+  void dram_read(uint64_t addr, void* dst, std::size_t bytes) {
+    if (processor_.cp_llc_client()) {
+      if (future_.valid()) {
+        future_.wait();
+      }
+      processor_.cp_mem_read(addr, dst, bytes);
+      return;
+    }
+    ram_.read(static_cast<uint8_t*>(dst), addr, bytes);
+  }
+
+  void dram_write(uint64_t addr, const void* src, std::size_t bytes) {
+    if (processor_.cp_llc_client()) {
+      if (future_.valid()) {
+        future_.wait();
+      }
+      processor_.cp_mem_write(addr, src, bytes, false);
+      return;
+    }
+    ram_.write(static_cast<const uint8_t*>(src), addr, bytes);
+  }
+
+  // One pixel clock per CP cycle: the scanout advances only in the tick
+  // bursts run around each MMIO access.
+  void tick_burst() {
+    for (int i = 0; i < 256 && cp_.busy(); ++i) {
+      cp_.tick();
+      if (display_) {
+        display_->tick();
+      }
+    }
+  }
+
+  // Device memory is not safe to touch while a kernel runs on the sim
+  // thread. The CP never does; the scanout can, so it waits for the kernel.
+  std::unique_ptr<DisplayEngine> make_display() {
+  #if VX_CFG_DISPLAY_ENABLED
+    DisplayEngine::Hooks h;
+    h.dram_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
+      if (future_.valid()) {
+        future_.wait();
+      }
+      this->dram_read(addr, dst, bytes);
+    };
+    h.dram_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
+      if (future_.valid()) {
+        future_.wait();
+      }
+      this->dram_write(addr, src, bytes);
+    };
+    h.cp_cycle = [this]() { return cp_.cycle(); };
+    return std::make_unique<DisplayEngine>(h);
+  #else
+    return nullptr;
+  #endif
+  }
+
   vortex::CommandProcessor::Hooks make_cp_hooks() {
     vortex::CommandProcessor::Hooks h;
     h.host_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
@@ -149,24 +241,10 @@ private:
       std::memcpy(this->host_ptr(addr, bytes), src, bytes);
     };
     h.dram_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
-      if (processor_.cp_llc_client()) {
-        if (future_.valid()) {
-          future_.wait();
-        }
-        processor_.cp_mem_read(addr, dst, bytes);
-        return;
-      }
-      ram_.read(static_cast<uint8_t*>(dst), addr, bytes);
+      this->dram_read(addr, dst, bytes);
     };
     h.dram_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
-      if (processor_.cp_llc_client()) {
-        if (future_.valid()) {
-          future_.wait();
-        }
-        processor_.cp_mem_write(addr, src, bytes, false);
-        return;
-      }
-      ram_.write(static_cast<const uint8_t*>(src), addr, bytes);
+      this->dram_write(addr, src, bytes);
     };
     if (processor_.cp_llc_client()) {
       // The CP DMA is a client of the last-level cache: transfers stay
@@ -184,6 +262,10 @@ private:
       }
     }
     h.vortex_dcr_write = [this](uint32_t addr, uint32_t value) {
+      if (display_ && DisplayEngine::owns(addr)) {
+        display_->dcr_write(addr, value);
+        return;
+      }
       // Wait for any background processor_.run() to finish so dcr_write
       // does not race the Verilator state.
       if (future_.valid()) {
@@ -192,6 +274,9 @@ private:
       processor_.dcr_write(addr, value);
     };
     h.vortex_dcr_read = [this](uint32_t addr, uint32_t tag) -> uint32_t {
+      if (display_ && DisplayEngine::owns(addr)) {
+        return display_->dcr_read(addr);
+      }
       // Wait for any background processor_.run() to finish so dcr_read
       // does not race the Verilator state.
       if (future_.valid()) future_.wait();
@@ -200,17 +285,34 @@ private:
       return v;
     };
     h.vortex_start = [this]() {
-      future_ = std::async(std::launch::async, [&] { processor_.run(); });
+      // VORTEX_CMD_ALIGN=<c0>,<c1>,...: launch k starts no earlier than
+      // device cycle ck, the idle device clocked up to it (to replay another
+      // simulator's launch schedule).
+      if (launch_k_ < cmd_align_.size() && processor_.cycles() < cmd_align_[launch_k_])
+        processor_.idle(cmd_align_[launch_k_] - processor_.cycles());
+      ++launch_k_;
+      if (cmd_trace_)
+        trace_start_ = processor_.cycles();
+      future_ = std::async(std::launch::async, [&] {
+        processor_.run();
+        if (cmd_trace_)
+          trace_end_ = processor_.cycles();
+      });
+      trace_open_ = cmd_trace_;
     };
     h.vortex_busy = [this]() -> bool {
       if (!future_.valid()) {
         return false;
       }
-      return future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+      const bool busy = future_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+      if (!busy && trace_open_)
+        this->trace_launch();
+      return busy;
     };
     // The future is pending from vortex_start until processor_.run()
     // returns, which can be before the CP's next tick.
     h.busy_from_start = true;
+    h.display = (display_ != nullptr);
     h.vortex_drain = [this]() {
       if (future_.valid()) future_.wait();
       processor_.drain();
@@ -222,9 +324,55 @@ private:
     return h;
   }
 
+  // VORTEX_CMD_TRACE=1: per launch, the device cycle it started and ended at
+  // (Processor::cycles), the gap since the previous one, and core 0's MCYCLE
+  // and MINSTRET read after it (busy cycles and retired instructions so far):
+  // the same line the foldsim runtime prints, to find the first launch two
+  // simulators of one configuration disagree on. The reads tick the device.
+  void trace_launch() {
+    trace_open_ = false;
+    auto mpm = [this](uint32_t csr) -> uint64_t {
+      uint32_t lo = 0, hi = 0;
+      const uint32_t id = csr - VX_CSR_MPM_BASE;
+      processor_.dcr_read(VX_DCR_BASE_MPM_VALUE, id << 16, &lo);
+      processor_.dcr_read(VX_DCR_BASE_MPM_VALUE, (id + 32) << 16, &hi);
+      return (uint64_t(hi) << 32) | lo;
+    };
+    const uint64_t mcycle = mpm(VX_CSR_MCYCLE), minstret = mpm(VX_CSR_MINSTRET);
+    printf("[VXCMD] launch=%u start=%llu end=%llu dur=%llu gap=%llu mcycle=%llu minstret=%llu\n",
+           trace_n_, (unsigned long long)trace_start_, (unsigned long long)trace_end_,
+           (unsigned long long)(trace_end_ - trace_start_),
+           (unsigned long long)(trace_start_ - trace_prev_end_),
+           (unsigned long long)mcycle, (unsigned long long)minstret);
+    fflush(stdout);
+    trace_prev_end_ = trace_end_;
+    ++trace_n_;
+  }
+  static bool cmd_trace_env() {
+    const char* v = std::getenv("VORTEX_CMD_TRACE");
+    return v != nullptr && v[0] != '\0' && v[0] != '0';
+  }
+  const bool cmd_trace_ = cmd_trace_env();
+  static std::vector<uint64_t> cmd_align_env() {
+    std::vector<uint64_t> v;
+    const char* s = std::getenv("VORTEX_CMD_ALIGN");
+    while (s != nullptr && *s != '\0') {
+      char* e = nullptr;
+      v.push_back(std::strtoull(s, &e, 0));
+      s = (e != nullptr && *e == ',') ? e + 1 : nullptr;
+    }
+    return v;
+  }
+  const std::vector<uint64_t> cmd_align_ = cmd_align_env();
+  uint32_t launch_k_ = 0;
+  bool trace_open_ = false;
+  uint32_t trace_n_ = 0;
+  uint64_t trace_start_ = 0, trace_end_ = 0, trace_prev_end_ = 0;
+
   RAM                 ram_;
   Processor           processor_;
   std::future<void>   future_;
+  std::unique_ptr<DisplayEngine> display_;
   vortex::CommandProcessor cp_;
   std::mutex          host_mu_;
   std::map<uint64_t, uint64_t> host_regions_;   // base -> size

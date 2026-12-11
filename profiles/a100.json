@@ -32,7 +32,8 @@
     "VX_CFG_TCU_SPARSE_ENABLE": true,
     "VX_CFG_NUM_BARRIERS": 16,
     "VX_CFG_EXT_TEX_ENABLE": true,
-    "VX_CFG_DCACHE_NUM_WAYS": 6
+    "VX_CFG_DCACHE_NUM_WAYS": 6,
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -82,6 +83,7 @@
     "NUM_ALU_LANES, NUM_FPU_LANES, NUM_LSU_LANES": "GA100 SM (A100 whitepaper, Figure 7): 4 processing blocks, each with 16 FP32, 16 INT32, 8 FP64 cores, 8 LD/ST units, 1 SFU and 1 tensor core. One Vortex ALU/FPU/LSU block per processing block (ISSUE_WIDTH=4) with the part's INT32, FP32 and LD/ST lanes; a 32-thread warp instruction issues over NUM_THREADS/lanes cycles, as on the part. The TCU stays full-warp (NUM_TCU_LANES == NUM_THREADS). FP64 FMAs run on their own F64 FMA PEs (FMA64_PE_RATIO)",
     "FMA64_PE_RATIO": "FP64 FMA at half the FP32 rate: 8 FP64 against 16 FP32 cores per processing block (CUDA C++ Programming Guide, arithmetic instruction throughput, compute capability 8.0); 16 FPU lanes / 2 = 8 F64 FMA PEs. FP64 division, square root and conversions take the FDIV/FSQRT/FCVT rates",
     "LMEM_SIZE, LMEM_LOG_SIZE, DCACHE_SIZE": "164 KB maximum shared memory per SM (CUDA Programming Guide, compute capability 8.0) in a 256 KB window. DCACHE_SIZE is the whole 192 KB L1/shared pool: the driver gives a kernel the L1 its shared-memory use leaves",
+    "EXT_LDST_WIDE_ENABLE": "128-bit vector loads and stores: SASS LDS.128, LDG.128 and STS.128, present since Fermi; PTX ld/st with a .v4 vector of .f32/.b32 elements, up to 128 bits per access (PTX ISA, ld and st instructions; CUDA C++ Programming Guide, device memory accesses: a naturally aligned 16-byte float4 load or store compiles to one 128-bit instruction). vx_flw.q and vx_fsw.q move four FP32 words per lane; a wide load is one instruction, whose words the LSU reads as XLEN-bit slots in phases of the warp's threads, so on the 64-bit core it needs 8-byte alignment",
     "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies: Abdelkhalik et al., Demystifying the Nvidia Ampere Architecture through Microbenchmarking and Instruction-level Analysis (HPEC 2022), Table IV: L1 33, L2 200, global memory 290 cycles",
     "PLATFORM_MEMORY_QUEUE_SIZE": "Per-channel request queue of GPGPU-Sim's SM80_A100 configuration (accel-sim gpu-simulator/configs/tested-cfgs/SM80_A100/gpgpusim.config)",
     "L2_LINK_LATENCY": "61 core cycles each way between an SM and the L2, the SM-to-L2 network, which the L2 bank pipeline (L2_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 200-cycle L2 hit latency in 'reference'",

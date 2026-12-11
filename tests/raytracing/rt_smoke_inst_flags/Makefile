@@ -2,8 +2,8 @@ ROOT_DIR := $(realpath ../../..)
 include $(ROOT_DIR)/config.mk
 
 CONFIGS := $(if $(findstring -DVX_CFG_EXT_RTU_ENABLE,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DVX_CFG_EXT_RTU_ENABLE)
-# Flat TLAS over flat BLAS -> flat walker + compile-time instancing.
-CONFIGS += -DVX_CFG_RTU_BVH_WIDTH=0 -DVX_CFG_RTU_TLAS_ENABLE
+# Flat TLAS over flat BLAS -> flat walker.
+CONFIGS += -DVX_CFG_RTU_BVH_WIDTH=0
 
 PROJECT := rt_smoke_inst_flags
 

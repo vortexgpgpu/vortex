@@ -1,0 +1,10 @@
+obj-m := vortex-kria.o
+vortex-kria-y := vortex_kria.o
+ccflags-y := -I$(src)
+
+# The KMS CRTC needs the Xilinx DRM framework's headers, which the kernel
+# headers package does not ship (kernel_src.sh fetches them).
+ifneq ($(XLNX_DRM_INC),)
+vortex-kria-y += vortex_kria_kms.o
+ccflags-y += -DVXK_KMS -I$(XLNX_DRM_INC)
+endif

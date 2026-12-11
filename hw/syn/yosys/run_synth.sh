@@ -20,6 +20,7 @@
 #   [LIB_TGT=<tech.lib>]
 #   [LIB_ROOT=<dir_with_libs>]
 #   [SDC_FILE=<constraints.sdc>]
+#   [EXTRA_CLOCKS="<port>=<MHz> ..."]   # clocks besides clk, for the SDC
 #   [OUT_DIR=out]
 #   [RPT_DIR=reports]
 #   [RUN_SYNTH=1]
@@ -35,6 +36,8 @@
 #   [SAIF_FILE=<activity.saif>]
 #   [SAIF_INST=<tb.dut>]
 #   [BB_MODULES="modA,modB"]
+#   [ICG_MAP=<techmap: VX_clockgate_asic -> PDK ICG cell>]
+#   [CLOCK_GATING=0]                     # 1: also infer ICGs from flip-flop enables
 #   [PDK=asap7]
 #   [SRAM_BIT_AREA=0.1]
 #   [SRAM_OVERHEAD=100.0]
@@ -85,6 +88,8 @@ YOSYS_SHARE="${YOSYS_SHARE:-1}"
 SAIF_FILE="${SAIF_FILE:-}"
 SAIF_INST="${SAIF_INST:-}"
 BB_MODULES="${BB_MODULES:-}"
+ICG_MAP="${ICG_MAP:-}"
+CLOCK_GATING="${CLOCK_GATING:-0}"
 
 # Area Estimation Defaults
 SRAM_BIT_AREA="${SRAM_BIT_AREA:-0.1}"
@@ -93,6 +98,19 @@ SRAM_W_PORTS="wdata,rdata"
 SRAM_A_PORTS="addr,waddr,raddr"
 
 mkdir -p "$OUT_DIR" "$RPT_DIR"
+
+# Clock-gate inference uses the ICG cell the RTL's VX_clockgate maps to: its
+# name and its enable, clock, gated-clock and tied-low pins, read from ICG_MAP.
+ICG_INFER=""
+if [[ "$CLOCK_GATING" == "1" ]]; then
+  [[ -f "$ICG_MAP" ]] || die "CLOCK_GATING=1 needs ICG_MAP (the PDK's VX_clockgate_asic techmap)"
+  icg_cell=$(sed -n -E 's/^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]+_TECHMAP_REPLACE_.*/\1/p' "$ICG_MAP")
+  icg_pin() { sed -n -E "s/^[[:space:]]*\.([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*\($1\).*/\1/p" "$ICG_MAP"; }
+  icg_ce=$(icg_pin en); icg_clk=$(icg_pin clk_in); icg_gclk=$(icg_pin clk_out); icg_lo=$(icg_pin "1'b0")
+  [[ -n "$icg_cell" && -n "$icg_ce" && -n "$icg_clk" && -n "$icg_gclk" ]] || die "cannot read the ICG cell and pins from $ICG_MAP"
+  ICG_INFER="clockgate -pos $icg_cell $icg_ce:$icg_clk:$icg_gclk"
+  if [[ -n "$icg_lo" ]]; then ICG_INFER+=" -tie_lo $icg_lo"; fi
+fi
 
 YS="$OUT_DIR/synth.ys"
 YLOG="$RPT_DIR/yosys.log"
@@ -185,6 +203,17 @@ if [[ -n "$SDC_FILE" && -f "$SDC_FILE" ]]; then
     echo "set target_period      $PERIOD_NS"
     echo "set target_uncertainty $TARGET_UNC"
     echo "set target_io_delay    $TARGET_IO"
+    # The design's other clocks as {port period_ns ...}: project.sdc makes
+    # each one asynchronous to the target clock.
+    printf "set extra_clocks       {"
+    for c in ${EXTRA_CLOCKS:-}; do
+      port="${c%%=*}"; mhz="${c#*=}"
+      [[ -n "$port" && "$port" != "$c" ]] || die "EXTRA_CLOCKS: '$c' is not <port>=<MHz>"
+      python3 -c "import sys; sys.exit(not float('$mhz') > 0)" 2>/dev/null \
+        || die "EXTRA_CLOCKS: '$c' is not <port>=<MHz>"
+      printf " %s %s" "$port" "$(python3 -c "print(1000.0/float('$mhz'))")"
+    done
+    echo " }"
     echo ""
     cat "$SDC_FILE"
   } > "$RESOLVED_SDC"
@@ -236,6 +265,7 @@ log "Writing $YS"
     IFS=',' read -r -a bbmods <<< "$BB_MODULES"
     for m in "${bbmods[@]}"; do printf " --blackboxed-module %q" "$m"; done
   fi
+  if [[ -n "$ICG_MAP" ]]; then printf " --blackboxed-module VX_clockgate_asic"; fi
   for s in "${SRC_FILES[@]}"; do printf " %q" "$s"; done
   echo
   # read_slang gives every instance of a black box the ports of the first one
@@ -256,6 +286,7 @@ log "Writing $YS"
   fi
 
   printf "hierarchy -check -top %q\n" "$TOP"
+  if [[ -n "$ICG_MAP" ]]; then printf "techmap -map %q\n" "$ICG_MAP"; fi
   if [[ "$RUN_SYNTH" == "1" ]]; then
     echo "proc; opt"
     echo "fsm; opt"
@@ -290,6 +321,9 @@ log "Writing $YS"
     for c in $DFF_DONT_USE; do
       dff_dont_use+=" -dont_use $c"
     done
+    # Every remaining flip-flop enable becomes a clock-gating cell before the
+    # flops map to the library, which has no enable flops.
+    if [[ -n "$ICG_INFER" ]]; then echo "$ICG_INFER"; fi
     printf "dfflibmap%s -liberty %q\n" "$dff_dont_use" "$LIB_TGT"
     # Bounded ABC script: yosys's default -liberty script minus its sequential
     # passes (&fraig; scorr; dc2; dretime; retime; &dch). Two reasons, both

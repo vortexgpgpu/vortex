@@ -123,6 +123,7 @@ int main(int /*argc*/, char* /*argv*/[]) {
 
   RT_CHECK(vx_buffer_create(device, (uint32_t)scene.size(), VX_MEM_READ, &scene_buffer));
   RT_CHECK(vx_buffer_address(scene_buffer, &kernel_arg.scene_addr));
+  vortex::raytrace::relocate_tlas_scene(scene, kernel_arg.scene_addr);
 
   uint32_t res_size = sizeof(rtu_result_t);
   RT_CHECK(vx_buffer_create(device, res_size, VX_MEM_WRITE, &res_buffer));

@@ -289,7 +289,6 @@ tests:
   app: sgemm_tcu_sp
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
 
-# Perf-regression twin of the model_parity-sparse-fp16 benchmark (same run, cycles-vs-baseline).
 - id: perf_gate-sparse-fp16
   check: perf_gate
   via: blackbox

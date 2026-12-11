@@ -52,9 +52,9 @@ Vortex repo owns only the device-side contract plus the test/CI glue.
 
 | Component | Where |
 |---|---|
-| PoCL ICD, the Vortex device driver (`lib/CL/devices/vortex/`), the OpenCL-C/SPIR-V→LLVM pipeline, the kernel builtin library (`lib/kernel/vortex/`) | **External:** `vortexgpgpu/pocl` @ `vortex_3.x`, built against `$TOOLDIR/llvm-vortex`, installed to `$TOOLDIR/pocl` |
+| PoCL ICD, the Vortex device driver (`lib/CL/devices/vortex/`), the OpenCL-C/SPIR-V→LLVM pipeline, the kernel builtin library (`lib/kernel/vortex/`) | **External:** `vortexgpgpu/pocl` @ `vortex_3.1`, built against `$TOOLDIR/llvm-vortex`, installed to `$TOOLDIR/pocl` |
 | [`tests/opencl/`](../../tests/opencl/) — 48 applications + [`common.mk`](../../tests/opencl/common.mk) | In-tree |
-| [`ci/testcases/opencl.yaml`](../../ci/testcases/opencl.yaml) — the `opencl` catalog category (`pytest ci -m opencl`) | In-tree |
+| [`ci/testcases/sw/opencl.yaml`](../../ci/testcases/sw/opencl.yaml) — the `opencl` catalog category (`pytest ci -m opencl`) | In-tree |
 | [`sw/kernel/`](../../sw/kernel/) → `libvortex2.a` — the **device runtime** every kernel ELF links against (`vx_vprintf`, KMU entry/startup), and [`sw/kernel/include/`](../../sw/kernel/include/) the builtin library compiles against | In-tree |
 | [`ci/toolchain_install.sh.in`](../../ci/toolchain_install.sh.in) / [`ci/toolchain_prebuilt.sh.in`](../../ci/toolchain_prebuilt.sh.in) — `pocl()` fetches / packages the prebuilt `$TOOLDIR/pocl` tarball | In-tree |
 
@@ -161,7 +161,11 @@ Each live program's `.vxbin` is linked at a distinct 16MB code base so
 that multiple programs in one context never overlap. The driver hands out
 slots from a fixed pool (`VORTEX_NUM_MODULE_SLOTS`, 112 regions between
 `STARTUP_ADDR` and the reserved `0xF0000000`) and **returns a slot when its
-program is freed**. A long-lived process — a full conformance run building
+program is freed**. The top of that range is not all code space: at XLEN 32
+the stacks and the local-memory window sit just below the OM aperture
+(`VX_MEM_STACK_BASE_ADDR`, growing down with the machine's hardware threads)
+and the OM aperture spans `[0xE0000000, 0xF0000000)`; the runtime reserves
+both, so a slot that reaches either cannot be placed. A long-lived process — a full conformance run building
 thousands of programs — would otherwise exhaust the code address space.
 
 ---

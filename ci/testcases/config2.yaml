@@ -32,6 +32,45 @@ tests:
   drivers:
   - rtlsim
   app: dogfood
+# Clock gating on the ASIC flow's RTL: each core, L1 and the L2 gate off between
+# launches, while the host uploads and reads the instruction counter through the
+# DCR bus, and wake for the next launch. The FP tests run every STD FPU sub-core
+# and clock-gating-2 the global barrier ports (one block per core, the only grid
+# the gbar kernel supports). The socket and the cache wrapper assert that no
+# valid reaches a gated port.
+- id: clock-gating-1
+  via: blackbox
+  drivers:
+  - rtlsim
+  xlen:
+  - 32
+  app: dogfood
+  configs: -DASIC -DVX_CFG_CLOCK_GATING_ENABLE -DVX_CFG_FPU_TYPE_STD
+  shape:
+    cores: 2
+    l2cache: true
+  args: -tfmadd -tfdiv -tfsqrt -tftoi -tfclamp -q
+- id: clock-gating-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  xlen:
+  - 32
+  app: dogfood
+  configs: -DASIC -DVX_CFG_CLOCK_GATING_ENABLE -DVX_CFG_FPU_TYPE_STD
+  shape:
+    cores: 2
+    l2cache: true
+  args: -n1 -tiadd -tgbar -q
+# The multiply and divide DPI models are opt-in (VX_config.toml): dogfood's
+# integer cases with both models in, on the simulator and on the RTL.
+- id: dogfood-muldiv-dpi
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dogfood
+  configs: -DVX_CFG_IMUL_DPI_ENABLE -DVX_CFG_IDIV_DPI_ENABLE
 - id: isa-32i-1
   via: make-run
   drivers:
@@ -94,7 +133,8 @@ tests:
 # Larger platform memory address. The width must cover the core's
 # MEM_ADDR_WIDTH (XLEN-derived), or the platform memory adapter asserts on rv64
 # (48-bit MEM_ADDR_WIDTH won't fit in a 33-bit platform space): 33 for
-# rv32, 49 for rv64 — same split as the legacy config2().
+# rv32, 49 for rv64 — same split as the legacy config2(). The rv64 width is
+# mstress-7's 64-bit run.
 - id: mstress-8
   via: blackbox
   drivers:
@@ -102,13 +142,6 @@ tests:
   app: mstress
   xlen: [32]
   configs: -DVX_CFG_PLATFORM_MEMORY_ADDR_WIDTH=33
-- id: mstress-8b
-  via: blackbox
-  drivers:
-  - xrt
-  app: mstress
-  xlen: [64]
-  configs: -DVX_CFG_PLATFORM_MEMORY_ADDR_WIDTH=49
 - id: mstress-9
   via: blackbox
   drivers:

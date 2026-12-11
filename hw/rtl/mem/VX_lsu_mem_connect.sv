@@ -21,8 +21,12 @@ module VX_lsu_mem_connect (
     VX_lsu_mem_if.slave  bus_in_if,
     VX_lsu_mem_if.master bus_out_if
 );
-    `STATIC_ASSERT ($bits(bus_in_if.req_data) == $bits(bus_out_if.req_data), ("request shape mismatch"))
-    `STATIC_ASSERT ($bits(bus_in_if.rsp_data) == $bits(bus_out_if.rsp_data), ("response shape mismatch"))
+    typedef bus_in_if.req_data_t  in_req_data_t;
+    typedef bus_out_if.req_data_t out_req_data_t;
+    typedef bus_in_if.rsp_data_t  in_rsp_data_t;
+    typedef bus_out_if.rsp_data_t out_rsp_data_t;
+    `STATIC_ASSERT ($bits(in_req_data_t) == $bits(out_req_data_t), ("request shape mismatch"))
+    `STATIC_ASSERT ($bits(in_rsp_data_t) == $bits(out_rsp_data_t), ("response shape mismatch"))
 
     assign bus_out_if.req_valid = bus_in_if.req_valid;
     assign bus_out_if.req_data  = bus_in_if.req_data;

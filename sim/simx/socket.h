@@ -48,6 +48,15 @@ public:
     RtuCore::PerfStats rtu;
     Cache::PerfStats   rtcache;
 #endif
+#ifdef VX_CFG_VM_ENABLE
+    // TLB counters of the socket: the sum of its cores' MMUs.
+    struct {
+      uint64_t tlb_reads = 0;
+      uint64_t tlb_hits = 0;
+      uint64_t tlb_misses = 0;
+      uint64_t tlb_evictions = 0;
+    } mmu;
+#endif
   };
 
   // The registered stages of the socket's memory ports.

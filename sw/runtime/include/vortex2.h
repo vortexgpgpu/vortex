@@ -74,6 +74,9 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_VM_SUPPORT          0xF   // 1 if the device has an MMU (VM), else 0
 #define VX_CAPS_VM_PINNED_SIZE      0x10  // pinned-region total size (bytes); 0 if disabled
 #define VX_CAPS_VM_PINNED_FREE      0x11  // pinned-region free  size (bytes); 0 if disabled
+#define VX_CAPS_CP_INDIRECT         0x12  // 1 if launches accept vx_launch_indirect_t, else 0
+#define VX_CAPS_RTU_TRACE_DEPTH 0x13      // ray traces a warp may hold open at once; 0 without an RTU
+#define VX_CAPS_DISPLAY             0x14  // 1 if the device has a display engine, else 0
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
@@ -113,6 +116,30 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_ISA_EXT_ZFHMIN           (1ull << (32 + 13))
 #define VX_ISA_EXT_LDST_WIDE        (1ull << (32 + 14))
 #define VX_ISA_EXT_LDST_MATRIX      (1ull << (32 + 15))
+#define VX_ISA_EXT_ZACAS (1ull << (32 + 16))
+// 64-bit atomics on a 32-bit hart (register pairs, VX_CFG_EXT_AMO64_ENABLE).
+#define VX_ISA_EXT_AMO64            (1ull << (32 + 17))
+// The OM blends an SRGB8A8 attachment in linear space (decode, blend, encode),
+// at 8 bits of linear: below the blend precision Vulkan requires of an sRGB8
+// destination, so vortexpipe merges blended sRGB attachments in software.
+#define VX_ISA_EXT_OM_SRGB (1ull << (32 + 18))
+// The TEX unit decodes the extended formats (block-compressed, half and packed
+// float, sRGB, snorm, packed 16-bit) and addresses the canonical texture layout
+// (VX_DCR_TEX_LAYOUT); a half-float result returns as two channels per vx_tex.
+#define VX_ISA_EXT_TEX_FMT (1ull << (32 + 19))
+// With VX_ISA_EXT_TEX_FMT: the unit decodes BC6H and BC7 too
+// (VX_CFG_TEX_FMT_BPTC_ENABLE); without it those formats sample in software.
+#define VX_ISA_EXT_TEX_BPTC (1ull << (32 + 20))
+// Fixed-function geometry front end in RASTER (VX_DCR_GEOM_ARG; 32+19/20 are
+// reserved for the TEX formats, 32+22 for the descriptor unit): primitive
+// assembly, clip, cull and setup in hardware, primitives walked in API order.
+#define VX_ISA_EXT_GEOM (1ull << (32 + 21))
+// Descriptor-mode TEX (every device with VX_ISA_EXT_TEX): a
+// vx_tex with funct2 bit VX_TEX_FUNCT2_DESC samples the texture whose resident
+// descriptor -- the software sampler's gfx_sw_texstate_t, read as
+// sw/common/gfx_tex_desc.h says -- sits at the warp's VX_CSR_TEX_DESC address,
+// instead of a DCR stage, from any shader stage.
+#define VX_ISA_EXT_TEX_DESC (1ull << (32 + 22))
 
 // ============================================================================
 // Device memory access flags  (vx_buffer_create / vx_buffer_access)
@@ -128,6 +155,21 @@ typedef struct vx_kernel* vx_kernel_h;
 // which the runtime allocates itself for the command ring and DMA staging.
 // Neither kernels nor device copies reach it, so buffer creation rejects it.
 #define VX_MEM_HOST                 0x10
+// Use caller-owned host memory as the buffer's storage instead of allocating
+// device memory, so the device reads and writes those bytes in place. On entry
+// *out holds the host address, aligned to a 4 KiB page; size is rounded up to
+// whole pages, which must stay mapped until the buffer is released. Backends
+// whose device cannot reach host memory return VX_ERR_NOT_SUPPORTED.
+// Deprecated as a vx_buffer_create flag, use vx_buffer_import(), which takes
+// the host address as an input parameter. The flag path keeps working.
+#define VX_MEM_IMPORT_HOST 0x20
+// A sparse reservation: device virtual addresses with no memory behind them.
+// Every page reads 0 and discards writes until vx_buffer_bind maps memory
+// there. Needs a device with virtual memory; others return
+// VX_ERR_NOT_SUPPORTED. With VX_MEM_PHYS, or at a fixed address
+// (vx_buffer_reserve), it returns VX_ERR_INVALID_VALUE; without both
+// VX_MEM_READ and VX_MEM_WRITE, VX_ERR_NOT_SUPPORTED.
+#define VX_MEM_SPARSE               0x40
 
 // ============================================================================
 // Result type
@@ -203,6 +245,54 @@ typedef struct {
     uint32_t     lmem_size;
     uint32_t     cluster_dim[3];
 } vx_launch_info_t;
+
+// ----- Extension structs chained on an info struct's `next` -----
+//
+// Each starts with {struct_size, next, type}; `type` names the struct.
+typedef enum {
+    VX_STRUCT_TYPE_LAUNCH_INDIRECT = 1
+} vx_struct_type_e;
+
+// Indirect launch (chained on vx_launch_info_t.next; requires
+// VX_CAPS_CP_INDIRECT). The command processor evaluates it on the device when
+// the launch reaches the head of the queue, with no host read-back:
+//
+//   1. pred_addr != 0: execute iff (*(uint32_t*)pred_addr > pred_ref), unsigned,
+//      inverted by VX_INDIRECT_PRED_INVERT.
+//   2. record_addr != 0: grid_dim[d] = ceil(w / 2^grid_shift[d]), with w the
+//      32-bit record word grid_word[d] (VX_INDIRECT_ONE: w = 1). For x, w is
+//      first replaced by max(w - x_bias, 0) / x_div (x_div 0 or 1: no divide).
+//      For a launch, dimensions at or above info->ndim are 1; the
+//      predicate-only form applies grid_word to all three. Any zero dimension
+//      skips the launch; a device-computed zero grid never starts a kernel.
+//   3. Not executed: the launch and the next `skip_count` commands of the same
+//      vx_enqueue_commands / vx_enqueue_draw call are skipped (0 for
+//      vx_enqueue_launch).
+//   4. VX_INDIRECT_NO_LAUNCH: steps 1-3 only (kernel NULL, ndim 0); a predicate
+//      that guards the commands after it, e.g. conditional rendering.
+//
+// The record and predicate are read from device memory below the caches.
+// Device-produced indirect data must be written by a launch that precedes this
+// one in queue order (each launch's results are flushed before the next
+// command), or by a host/DMA write.
+#define VX_INDIRECT_ONE             0xFu
+#define VX_INDIRECT_PRED_INVERT     (1u << 0)
+#define VX_INDIRECT_NO_LAUNCH       (1u << 1)
+
+typedef struct {
+    size_t           struct_size;
+    const void*      next;
+    vx_struct_type_e type;          // VX_STRUCT_TYPE_LAUNCH_INDIRECT
+    uint64_t         record_addr;   // device address of the grid record, 4-byte aligned; 0 = grid from info
+    uint8_t          grid_word [3]; // record word index 0..14, or VX_INDIRECT_ONE
+    uint8_t          grid_shift[3]; // 0..15
+    uint32_t         x_bias;
+    uint32_t         x_div;
+    uint64_t         pred_addr;     // device address, 4-byte aligned; 0 = unconditional
+    uint32_t         pred_ref;
+    uint32_t         flags;         // VX_INDIRECT_*
+    uint32_t         skip_count;
+} vx_launch_indirect_t;
 
 // 3D-strided DMA descriptor for the rect enqueue ops. Mirrors OpenCL 1.2's
 // clEnqueue{Read,Write,Copy}BufferRect parameter block.
@@ -280,6 +370,35 @@ vx_result_t vx_buffer_create  (vx_device_h dev, uint64_t size, uint32_t flags,
 vx_result_t vx_buffer_reserve (vx_device_h dev, uint64_t address,
                                uint64_t size, uint32_t flags,
                                vx_buffer_h* out);
+
+// Create a buffer whose storage is the caller's host memory at host_ptr, so
+// the device reads and writes those bytes in place (VX_MEM_IMPORT_HOST is
+// implied). host_ptr is aligned to a 4 KiB page; size is rounded up to whole
+// pages, which must stay mapped until the buffer is released. flags are the
+// vx_buffer_create access flags. Returns VX_ERR_INVALID_VALUE for a null or
+// unaligned host_ptr or a zero size, and VX_ERR_NOT_SUPPORTED on backends whose
+// device cannot reach host memory.
+vx_result_t vx_buffer_import(vx_device_h dev, void *host_ptr, uint64_t size,
+                             uint32_t flags, vx_buffer_h *out);
+
+// Map the pages [offset, offset + size) of a VX_MEM_SPARSE buffer onto the
+// pages of `mem` from mem_offset, or back to unbound when mem is NULL. Offsets
+// and size are 4 KiB-aligned; several reservations may map the same memory,
+// which must be a buffer mapped at a device-chosen address (not VX_MEM_PHYS or
+// VX_MEM_HOST). Releasing `mem` unbinds every page bound to it. A bind applies
+// whole or not at all. A range outside a sparse reservation returns
+// VX_ERR_INVALID_VALUE.
+//
+// A bind is not a queue command: it rewrites the page table through the
+// command processor before it returns. Commands the command processor has
+// already executed used the old mapping; every command it executes afterwards
+// uses the new one -- including copies and launches enqueued earlier that a
+// queue has not handed to it yet, since copies are translated when they
+// execute and the bind flushes the TLBs ahead of any later launch. To order a bind
+// after work already enqueued, finish those queues (vx_queue_finish) first.
+vx_result_t vx_buffer_bind    (vx_buffer_h sparse, uint64_t offset,
+                               vx_buffer_h mem, uint64_t mem_offset,
+                               uint64_t size);
 
 vx_result_t vx_buffer_retain  (vx_buffer_h buf);
 vx_result_t vx_buffer_release (vx_buffer_h buf);
@@ -556,6 +675,146 @@ vx_result_t vx_enqueue_wait_value  (vx_queue_h q, vx_event_h ev,
                                     uint32_t n_wait_events,
                                     const vx_event_h* wait_events,
                                     vx_event_h* out_event);
+
+// ============================================================================
+// Display (VX_CAPS_DISPLAY)
+//
+// The display engine scans a framebuffer in device memory out to the video
+// output (a KMS CRTC + primary plane). A mode follows DRM's drm_display_mode;
+// a present is queue-ordered: it takes effect at the first vblank after the
+// queue's prior work (or, flagged immediate, at the next line the engine
+// fetches), so a frame is never shown before it is rendered.
+// ============================================================================
+
+typedef enum {
+    VX_DISPLAY_FORMAT_XRGB8888 = 0,  // 32 bpp, B in the low byte
+    VX_DISPLAY_FORMAT_RGB565   = 1,  // 16 bpp, B in the low bits
+} vx_display_format_e;
+
+#define VX_DISPLAY_FLAG_HSYNC_HIGH  0x1  // hsync is active high
+#define VX_DISPLAY_FLAG_VSYNC_HIGH  0x2  // vsync is active high
+
+typedef struct {
+    uint32_t hdisplay, hsync_start, hsync_end, htotal;
+    uint32_t vdisplay, vsync_start, vsync_end, vtotal;
+    uint32_t flags;   // VX_DISPLAY_FLAG_*
+} vx_display_mode_t;
+
+typedef struct {
+    uint32_t frame_count;   // vblanks since the mode was set
+    uint64_t active_addr;   // device address of the frame being scanned out
+    uint32_t crc;           // CRC-32 of the last complete frame (see vx_display_crc)
+    uint32_t underflow;     // pixels shown as border for lack of data
+    // Timestamps in device cycles (the command processor's cycle counter,
+    // VX_CAPS_CLOCK_RATE MHz), taken when the engine sees the event.
+    uint64_t vblank_cycle;  // the last vblank
+    uint64_t flip_cycle;    // when the frame at active_addr took effect: its
+                            // vblank, or the tear line of an immediate flip;
+                            // 0 before the first flip since the mode was set
+} vx_display_status_t;
+
+// Set the mode and pixel format (mode == NULL turns the output off). The
+// output starts in vblank showing the border colour until the first present.
+vx_result_t vx_display_set_mode   (vx_queue_h q,
+                                   const vx_display_mode_t* mode,
+                                   vx_display_format_e format,
+                                   uint32_t          n_wait_events,
+                                   const vx_event_h* wait_events,
+                                   vx_event_h*       out_event);
+
+// Flip at once, at the next line the engine fetches: the frame on screen
+// tears at a line boundary. The pitch does not change (it changes only with a
+// vblank flip). With no frame being fetched (none shown yet, or the frame's
+// last line already fetched), the flip waits for the next vblank.
+#define VX_PRESENT_FLAG_IMMEDIATE   0x1
+
+// Flip to the framebuffer at `buf` + `offset` (64-byte aligned) with `pitch`
+// bytes per line (a multiple of 64), at the next vblank (see the flags
+// VX_PRESENT_FLAG_*). Device caches are flushed first, so the engine reads what
+// the queue's prior work wrote. A later present replaces one not yet taken.
+vx_result_t vx_enqueue_present    (vx_queue_h q,
+                                   vx_buffer_h buf, uint64_t offset,
+                                   uint32_t    pitch,
+                                   uint32_t    flags,
+                                   uint32_t          n_wait_events,
+                                   const vx_event_h* wait_events,
+                                   vx_event_h*       out_event);
+
+// Read the engine's status, after the queue's prior work.
+vx_result_t vx_display_get_status (vx_queue_h q, vx_display_status_t* out);
+
+// The CRC the engine reports for a frame of `width` x `height` pixels of
+// `format` at `pixels` with `pitch` bytes per line: CRC-32 (polynomial
+// 0x04C11DB7, MSB first, initial value 0xFFFFFFFF, no final XOR) over the R, G
+// and B bytes of each pixel in scan order, RGB565 widened by bit replication.
+uint32_t    vx_display_crc        (const void* pixels, uint32_t width,
+                                   uint32_t height, uint32_t pitch,
+                                   vx_display_format_e format);
+
+// The CEA/VESA 60 Hz timing of a monitor resolution: 640x480, 1280x720 or
+// 1920x1080. VX_ERR_NOT_SUPPORTED for any other size.
+vx_result_t vx_display_standard_mode(uint32_t width, uint32_t height,
+                                     vx_display_mode_t* out);
+
+// ============================================================================
+// Swap chain (VX_CAPS_DISPLAY)
+//
+// A ring of framebuffers the display engine shows in turn, as in a Vulkan
+// swapchain. acquire hands out the next image once it is off screen and
+// present queues it for display; both are queue-ordered and wait on the device
+// (the display engine reports each vblank to memory), never on the host.
+// ============================================================================
+
+typedef struct vx_swapchain* vx_swapchain_h;
+
+typedef enum {
+    // Every presented image is shown for at least one frame, in order.
+    VX_PRESENT_MODE_FIFO    = 0,
+    // A present replaces one not yet shown; the newest image is shown next.
+    VX_PRESENT_MODE_MAILBOX = 1,
+    // A present flips at once (VX_PRESENT_FLAG_IMMEDIATE), possibly tearing:
+    // the frame on screen shows the previous image above the tear line and
+    // the new one below. An image stays held, off limits to acquire, until a
+    // vblank shows another one in full.
+    VX_PRESENT_MODE_IMMEDIATE = 2,
+} vx_present_mode_e;
+
+typedef struct {
+    uint32_t                 image_count;    // 2 or more
+    vx_display_format_e      format;
+    vx_present_mode_e        present_mode;
+    const vx_display_mode_t* mode;           // images are hdisplay x vdisplay
+} vx_swapchain_info_t;
+
+// Allocate the images, set the mode and show the border until the first
+// present. The swap chain owns the display engine until it is released.
+vx_result_t vx_swapchain_create    (vx_queue_h q, const vx_swapchain_info_t* info,
+                                    vx_swapchain_h* out);
+
+// Wait for the swap chain's presents, turn the output off, free the images.
+vx_result_t vx_swapchain_release   (vx_swapchain_h sc);
+
+// The images, owned by the swap chain, and their pitch in bytes. With
+// `images` NULL, *count receives the image count; otherwise up to *count
+// images are written and *count receives the number written.
+vx_result_t vx_swapchain_get_images(vx_swapchain_h sc, uint32_t* count,
+                                    vx_buffer_h* images, uint32_t* pitch);
+
+// Take the next image (round robin) into *index. Work enqueued on the queue
+// after this call runs once the image is no longer on screen; out_event
+// signals then. VX_ERR_TIMEOUT if that image is still held by the caller or
+// was the last one presented, since it could then never leave the screen.
+vx_result_t vx_swapchain_acquire   (vx_swapchain_h sc, uint32_t* index,
+                                    uint32_t          n_wait_events,
+                                    const vx_event_h* wait_events,
+                                    vx_event_h*       out_event);
+
+// Queue an acquired image for display after the queue's prior work (see
+// vx_present_mode_e).
+vx_result_t vx_swapchain_present   (vx_swapchain_h sc, uint32_t index,
+                                    uint32_t          n_wait_events,
+                                    const vx_event_h* wait_events,
+                                    vx_event_h*       out_event);
 
 #ifdef __cplusplus
 } // extern "C"

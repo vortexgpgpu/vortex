@@ -13,19 +13,23 @@
 
 #pragma once
 
-#include <memory>
-#include "types.h"
+#include "kmu.h"
 #include "raster_unit.h"
+#include "types.h"
+#include <memory>
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+#include "raster_geom.h"
+#endif
 
 namespace vortex {
 
 class Cluster;
 
-// Cluster-shared RASTER engine. On the first wave request, walks the host-built
-// tile/primitive buffers via the rcache (MemReq/MemRsp), runs
-// graphics::Rasterizer to enumerate every covered quad's pos_mask, then
-// serves per-core pop requests from the internal queue. Returns done=0
-// (encoded as 0) when drained.
+// Cluster-shared RASTER engine. On the draw's kick, streams the host-built
+// bin/primitive buffers through the rcache (MemReq/MemRsp) into a cycle-stepped
+// tile walker and block evaluator, packs the covered quads into fragment warps,
+// and launches each on its owner core as a CTA whose lanes start with their
+// stamp slices.
 class RasterCore : public SimObject<RasterCore> {
 public:
   using Ptr = std::shared_ptr<RasterCore>;
@@ -34,7 +38,7 @@ public:
     uint64_t mem_reads    = 0;
     uint64_t mem_latency  = 0;
     uint64_t stall_cycles = 0;
-    uint64_t raster_cycles = 0;   // TE/BE walker pipeline cycles (quad-emission rate)
+    uint64_t raster_cycles = 0;   // cycles the tile walker is busy
     uint64_t earlyz_tested = 0;   // P3: covered pixels tested by early-Z
     uint64_t earlyz_culled = 0;   // P3: covered pixels culled before shading
 
@@ -49,32 +53,39 @@ public:
     }
   };
 
-  // Cluster-level inbound request / outbound response (one lane per cluster).
-  // RasterBusArbiter fans per-core inputs into this lane and routes
-  // responses back per-core.
-  SimPortInArray<RasterReq>  raster_req_in;
-  SimPortOutArray<RasterRsp>  raster_rsp_out;
+  // Fragment launches, one lane per core of the cluster: a launch goes to the
+  // core that owns its quads' screen bin.
+  SimPortOutArray<kmu_req_t> launch_out;
 
   // Memory ports to the rcache. Size = RCACHE_NUM_REQS.
   SimPortOutArray<MemReq>     rcache_req_out;
   SimPortInArray<MemRsp>     rcache_rsp_in;
 
-  // Fragment-work-distributor control links: one arm strobe per owned core;
-  // every core reports its drain back on the shared done link.
-  std::vector<SimEventLink<FwdArm>>   fwd_arm_out;
-  SimEventLink<FwdDone>               fwd_done_in;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+  // The geometry front end's own line-wide memory port into the cluster L2
+  // arbiter: vertex-line reads and record writes, each write acknowledged by
+  // the L2 (the point of coherence for the cores' L1s). Size = GEOM_MEM_PORTS.
+  SimPortOutArray<MemReq> geom_req_out;
+  SimPortInArray<MemRsp> geom_rsp_in;
+#endif
+
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+  // Early-Z committed-depth reads, through the ocache it shares with the OM.
+  // Size = OCACHE_NUM_REQS.
+  SimPortOutArray<MemReq> earlyz_req_out;
+  SimPortInArray<MemRsp> earlyz_rsp_in;
+#endif
 
   // The KMU's draw kick (a grid-less launch), carrying the draw's launch
   // context. It arrives after the draw's DCR sequence and after the per-launch
-  // reset, and arms the owned cores' fragment work distributors.
+  // reset, and starts the draw.
   SimEventLink<FrameKick>             kick_in;
 
   RasterCore(const SimContext& ctx, const char* name, Cluster* cluster);
   virtual ~RasterCore();
 
-  // Writing the RASTER config re-arms the producer for the new frame (no
-  // separate begin op); the FSM kicks off the tile/prim load on the first
-  // pulled wave.
+  // Writing the RASTER config resets the producer; the next frame kick starts
+  // the walk over the new configuration (no separate begin op).
   int dcr_write(uint32_t addr, uint32_t value);
 
   // Snoop OM depth DCRs (shared depth-buffer config) for the early-Z stage.
@@ -89,12 +100,21 @@ public:
 
   const PerfStats& perf_stats() const;
 
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+  // Geometry front end (VX_DCR_GEOM_ARG_LO/HI) and its counters.
+  void geom_dcr_write(uint32_t addr, uint32_t value);
+  const GeomFrontEnd::PerfStats &geom_perf_stats() const;
+#endif
+
+  // True while the draw's fragment launches are still being produced, packed
+  // or sent: state outside any port that the device's completion must see.
+  bool running() const;
+
 protected:
   void on_reset();
   void on_tick();
 
 private:
-  void on_fwd_done(const FwdDone& msg);
   void on_frame_kick(const FrameKick& msg);
 
   class Impl;

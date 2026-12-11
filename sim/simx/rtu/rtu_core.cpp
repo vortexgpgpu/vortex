@@ -14,6 +14,14 @@
 // PRISM RtuCore implementation.
 
 #include "rtu_core.h"
+#include "constants.h"
+#include "debug.h"
+#include "rtu_isect.h"  // BoxPe / TriPe pipeline depths
+#include "rtu_memory.h" // MemoryEngine
+#include "rtu_raylog.h"
+#include "rtu_types.h"
+#include "rtu_walker.h" // FlatWalker / Bvh4Walker
+#include "socket.h"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -21,191 +29,30 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
-#include "rtu_types.h"
-#include "rtu_isect.h"       // BoxPe / TriPe pipeline depths
-#include "rtu_walker.h"      // FlatWalker / Bvh4Walker
-#include "rtu_memory.h"      // MemoryEngine
-#include "rtu_raylog.h"
-#include "socket.h"
-#include "constants.h"
-#include "debug.h"
+#include <util.h>
 
 using namespace vortex;
 using namespace vortex::rtu;
 
 namespace {
 
-// ────────────────────────────────────────────────────────────────────
-// SlotPool — the resident-trace array. A slot stages one vx_rt_wtrace: its
-// rays, its control state, its result record. Slots partition statically across
-// the cores this RTU serves, so one core cannot spend another's share — the
-// same guarantee the hardware's per-core credit counter gives, without a
-// cross-core protocol.
-// ────────────────────────────────────────────────────────────────────
-class SlotPool {
+// The hit-window write port: records leave the RTU one at a time, each taking
+// as many cycles as its write-back walk. Returns the delivery delay of a record
+// that starts walking at tick `now`.
+class RecordPort {
 public:
-  explicit SlotPool(uint32_t size) : slots_(size) {}
-
-  void reset() {
-    for (auto& s : slots_) s = Slot{};
-    used_by_core_.clear();
-    next_age_ = 0;
-  }
-
-  // First-fit within the calling core's quota. Returns the slot index, or -1 if
-  // the core already holds its share. The slot is left RESERVED: the FSM skips
-  // it until drain_requests populates it with the ray, so a slot with no active
-  // lanes can never fall through to a spurious terminal record.
-  int32_t allocate(uint32_t core_id) {
-    uint32_t& used = used_by_core_[core_id];
-    if (used >= kRtuSlotsPerCore) return -1;
-    for (size_t i = 0; i < slots_.size(); ++i) {
-      if (slots_[i].in_use) continue;
-      Slot& s = slots_[i];
-      s = Slot{};
-      s.in_use  = true;
-      s.state   = SlotState::RESERVED;
-      s.core_id = core_id;
-      s.age     = next_age_++;
-      ++used;
-      return int32_t(i);
-    }
-    return -1;
-  }
-
-  void free(uint32_t idx) {
-    Slot& s = slots_.at(idx);
-    if (!s.in_use) return;
-    uint32_t& used = used_by_core_[s.core_id];
-    if (used > 0) --used;
-    s = Slot{};
-  }
-
-  Slot&       at(uint32_t idx)       { return slots_.at(idx); }
-  std::vector<Slot>&       slots()       { return slots_; }
-  size_t size() const { return slots_.size(); }
-
-private:
-  std::vector<Slot> slots_;
-  std::unordered_map<uint32_t, uint32_t> used_by_core_;
-  uint64_t next_age_ = 0;
-};
-
-// ────────────────────────────────────────────────────────────────────
-// ReformationEngine — same-warp callback reformation. The walk pushes per-lane
-// yield candidates into the queue; tick() drains them into batched CB_YIELD
-// responses grouped by (warp_id, sbt_idx), respecting the per-warp
-// "callback in flight" gate so two CB_YIELDs for the same warp never overlap.
-// ────────────────────────────────────────────────────────────────────
-class ReformationEngine {
-public:
-  ReformationEngine(SimPortOutArray<RtuRsp>& rsp_out,
-                    PerfStats& perf)
-    : rsp_out_(rsp_out), perf_(perf) {}
-
-  void reset() {
-    queue_.clear();
-    warp_cb_inflight_.fill(false);
-  }
-
-  std::deque<QueueEntry>& queue() { return queue_; }
-
-  // SfuUnit signals callback completion via CB_ACTION on the request port;
-  // drain_requests forwards that here to clear the per-warp gate so the next
-  // CB_YIELD on the same warp can fire.
-  void warp_cb_clear(uint32_t warp_id) {
-    warp_cb_inflight_[warp_id] = false;
-  }
-
-  void tick() {
-    if (rsp_out_.empty()) return;
-    auto& port = rsp_out_.at(0);
-    while (!queue_.empty()) {
-      if (port.full()) break;
-      // Same-warp serialization gate: a candidate is returned to the issuing
-      // warp, which reads its payload before issuing CONTINUE. Firing a second
-      // candidate on the same warp before its CONTINUE drains would overwrite
-      // that payload underneath the warp. So pick the first queue entry whose
-      // warp is not already mid-candidate.
-      auto anchor_it = queue_.end();
-      for (auto it = queue_.begin(); it != queue_.end(); ++it) {
-        if (!warp_cb_inflight_[it->warp_id]) { anchor_it = it; break; }
-      }
-      if (anchor_it == queue_.end()) break;  // every warp busy
-      uint32_t anchor_warp = anchor_it->warp_id;
-      uint32_t anchor_sbt  = anchor_it->sbt_idx;
-      RtuRsp rsp;
-      rsp.kind     = RtuRspKind::CB_YIELD;
-      rsp.warp_id  = anchor_warp;
-      rsp.block_id = 0;        // CB_YIELD doesn't carry a parked trace;
-      rsp.trace    = nullptr;  // SfuUnit drain only reads warp_id.
-      uint64_t cb_mask = 0;
-      auto it = queue_.begin();
-      while (it != queue_.end()) {
-        if (it->warp_id != anchor_warp || it->sbt_idx != anchor_sbt) {
-          ++it; continue;
-        }
-        uint8_t t = it->lane;
-        if (cb_mask & (uint64_t(1) << t)) {
-          // Lane already grouped for this CB_YIELD — defer the second candidate
-          // to a future reformation pass so the kernel doesn't see two
-          // conflicting payloads in one trap.
-          ++it; continue;
-        }
-        cb_mask |= (uint64_t(1) << t);
-        rsp.cb_type[t]            = it->cb_type;
-        // Per-lane yield status returned to the warp's WAIT: ANYHIT candidate
-        // -> YIELD_ANYHIT, procedural -> YIELD_PROC.
-        rsp.status[t]             = (it->cb_type == VX_RT_CB_TYPE_PROC)
-                                       ? VX_RT_STS_YIELD_PROC
-                                       : VX_RT_STS_YIELD_ANYHIT;
-        rsp.cb_handle[t]          = it->slot_idx;
-        rsp.cb_sbt_idx[t]         = it->sbt_idx;
-        rsp.hit_t[t]              = it->cand_t;
-        rsp.hit_attr[t]           = it->hit_attr;
-        rsp.hit_bary_u[t]         = it->cand_u;
-        rsp.hit_bary_v[t]         = it->cand_v;
-        rsp.hit_primitive_id[t]   = it->cand_prim;
-        rsp.hit_geometry_index[t] = it->cand_geometry;
-        rsp.hit_instance_id[t]     = it->cand_instance;
-        rsp.hit_instance_custom[t] = it->cand_custom;
-        // Object-space ray of the candidate, staged so the AHS/IS dispatcher
-        // can read gl_ObjectRay{Origin,Direction}EXT.
-        rsp.obj_o_x[t]            = it->cand_obj_o[0];
-        rsp.obj_o_y[t]            = it->cand_obj_o[1];
-        rsp.obj_o_z[t]            = it->cand_obj_o[2];
-        rsp.obj_d_x[t]            = it->cand_obj_d[0];
-        rsp.obj_d_y[t]            = it->cand_obj_d[1];
-        rsp.obj_d_z[t]            = it->cand_obj_d[2];
-        it = queue_.erase(it);
-      }
-      rsp.cb_active_mask = cb_mask;
-      port.send(rsp);
-      warp_cb_inflight_[anchor_warp] = true;
-      ++perf_.reformation_yields;
-      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-        if (!(cb_mask & (uint64_t(1) << t))) continue;
-        switch (rsp.cb_type[t]) {
-          case VX_RT_CB_TYPE_ANYHIT: ++perf_.ahs_callbacks;  break;
-          case VX_RT_CB_TYPE_PROC:   ++perf_.is_callbacks;   break;
-          case VX_RT_CB_TYPE_CHS:    ++perf_.chs_callbacks;  break;
-          case VX_RT_CB_TYPE_MISS:   ++perf_.miss_callbacks; break;
-          default:                                            break;
-        }
-      }
-      DT(3, "rtu-core reform cb_yield: warp=" << anchor_warp
-            << ", sbt=" << anchor_sbt
-            << ", cb_mask=0x" << std::hex << cb_mask << std::dec);
-    }
+  void reset() { busy_until_ = 0; }
+  uint64_t delay(uint64_t now, uint32_t cycles) {
+    uint64_t start = std::max(now, busy_until_);
+    busy_until_ = start + cycles;
+    return busy_until_ - now;
   }
 
 private:
-  SimPortOutArray<RtuRsp>& rsp_out_;
-  PerfStats&                        perf_;
-  std::deque<QueueEntry>            queue_;
-  std::array<bool, VX_CFG_NUM_WARPS> warp_cb_inflight_{};
+  uint64_t busy_until_ = 0;
 };
+
+constexpr uint32_t kRtuSrcBits = log2ceil(kRtuCoresPerRtu);
 
 }  // namespace
 
@@ -213,36 +60,46 @@ private:
 // RtuCore::Impl
 // ════════════════════════════════════════════════════════════════════
 //
-// Two arrays, two jobs.
+// Three arrays, the same three the hardware has.
 //
-// The SLOT POOL holds resident traces. A slot is claimed at trace issue, filled
-// with its rays, queued, promoted when the contexts it needs are free, and
-// released when its record has been consumed.
+// STAGING holds traces: one entry per trace handle of every core this RTU
+// serves ({src, handle}). An entry fills at the arm and is released when its
+// terminal record has been consumed.
 //
-// The CONTEXT ARRAY holds live ray walks. A context is bound to one lane of one
-// slot at promote — all-or-nothing, so a trace never holds half its contexts
-// and waits for the rest — and released the moment its ray retires, which is
-// what keeps the slowest ray of a trace from parking the rest.
+// SLOTS walk traces. A slot owns NUM_THREADS contexts and is bound to one
+// staged trace from launch to release. A trace holding no slot launches only
+// when the free slots cover its warp's remaining claim (free >= min(D, P) - k
+// for a warp already holding k of its core's P slots), so with P > 1 traces
+// without nesting keep one traversal per core; a nested trace that finds no
+// slot free has a parked one evicted (lazy eviction).
 //
-// A context walks by demand fetch: the walker replays the ray, stalls on the
-// first node line it does not hold, and the context requests exactly that line.
-// The memory front end merges the requests (rtu_memory), the box and tri PEs
-// are shared and issue one test per cycle, and the whole thing runs as a barrel
-// scheduler over the context array.
+// CONTEXTS are live ray walks: context slot * NUM_THREADS + lane walks that
+// lane of the slot's trace. A context walks by demand fetch: the walker replays
+// the ray, stalls on the first node line it does not hold, and the context
+// requests exactly that line. The box and tri PEs are shared and issue one test
+// per cycle, and the whole thing runs as a barrel scheduler over the contexts.
+//
+// A record leaves for the warp's hit window, which holds one record per warp:
+// at once when the warp holds a single open trace, otherwise when a WAIT names
+// it.
 
 class RtuCore::Impl {
 public:
-  explicit Impl(RtuCore* simobject)
-    : simobject_(simobject)
-    , pool_(VX_CFG_RTU_NUM_SLOTS)
-    , contexts_(VX_CFG_RTU_NUM_CTX)
-    , perf_stats_()
-    , reform_(simobject->rtu_rsp_out, perf_stats_)
-    , mem_engine_(contexts_,
-                  simobject->dcache_req_out,
-                  simobject->dcache_rsp_in,
-                  perf_stats_)
-  {}
+  Impl(RtuCore *simobject, uint32_t socket_id)
+      : simobject_(simobject)
+      , socket_id_(socket_id)
+      , traces_(kRtuCoresPerRtu * kRtuHandles)
+      , win_last_(kRtuCoresPerRtu * VX_CFG_NUM_WARPS)
+      , tslots_(VX_CFG_RTU_NUM_SLOTS, -1)
+      , slot_free_at_(VX_CFG_RTU_NUM_SLOTS, 0)
+      , contexts_(VX_CFG_RTU_NUM_CTX)
+      , perf_stats_()
+      , mem_engine_(contexts_,
+                    simobject->dcache_req_out,
+                    simobject->dcache_rsp_in,
+                    perf_stats_) {
+    this->reset();
+  }
 
   // Stats dump. Opt-in via VX_RTU_STATS (any non-empty value). This is the
   // instrumentation the slot/context/merge sweep reads.
@@ -251,61 +108,125 @@ public:
     if (env == nullptr || env[0] == '\0') return;
     const auto& p = perf_stats_;
     std::fprintf(stderr,
-        "[rtu-stats] slots=%u ctx=%u merge=%u\n"
-        "[rtu-stats] traces=%llu rays=%llu rays_hit=%llu rays_miss=%llu\n"
-        "[rtu-stats] mem_reads=%llu fetches_merged=%llu mshr_full=%llu\n"
-        "[rtu-stats] bvh_nodes=%llu bvh_leaves=%llu box_tests=%llu tri_tests=%llu\n"
-        "[rtu-stats] busy_ticks=%llu front_end_ticks=%llu mem_issue_ticks=%llu\n"
-        "[rtu-stats] slot_busy_ticks=%llu ctx_bound_ticks=%llu ctx_active_ticks=%llu\n"
-        "[rtu-stats] cb_ahs=%llu cb_chs=%llu cb_miss=%llu cb_is=%llu reform=%llu\n",
-        uint32_t(VX_CFG_RTU_NUM_SLOTS), uint32_t(VX_CFG_RTU_NUM_CTX),
-        uint32_t(VX_CFG_RTU_MERGE_DEPTH),
-        (unsigned long long)p.traces,
-        (unsigned long long)p.rays,
-        (unsigned long long)p.rays_hit,
-        (unsigned long long)p.rays_miss,
-        (unsigned long long)p.mem_reads,
-        (unsigned long long)p.fetches_merged,
-        (unsigned long long)p.mshr_full_stalls,
-        (unsigned long long)p.bvh_nodes_fetched,
-        (unsigned long long)p.bvh_leaves_fetched,
-        (unsigned long long)p.bvh_box_tests,
-        (unsigned long long)p.bvh_tri_tests,
-        (unsigned long long)p.rtu_busy_ticks,
-        (unsigned long long)p.front_end_busy_ticks,
-        (unsigned long long)p.mem_issue_ticks,
-        (unsigned long long)p.slot_busy_ticks,
-        (unsigned long long)p.ctx_bound_ticks,
-        (unsigned long long)p.ctx_active_ticks,
-        (unsigned long long)p.ahs_callbacks,
-        (unsigned long long)p.chs_callbacks,
-        (unsigned long long)p.miss_callbacks,
-        (unsigned long long)p.is_callbacks,
-        (unsigned long long)p.reformation_yields);
+                 "[rtu-stats] slots=%u ctx=%u merge=%u\n"
+                 "[rtu-stats] traces=%llu rays=%llu rays_hit=%llu rays_miss=%llu\n"
+                 "[rtu-stats] mem_reads=%llu fetches_merged=%llu mshr_full=%llu\n"
+                 "[rtu-stats] bvh_nodes=%llu bvh_leaves=%llu box_tests=%llu tri_tests=%llu\n"
+                 "[rtu-stats] busy_ticks=%llu front_end_ticks=%llu mem_issue_ticks=%llu\n"
+                 "[rtu-stats] slot_busy_ticks=%llu ctx_bound_ticks=%llu ctx_active_ticks=%llu\n"
+                 "[rtu-stats] cb_ahs=%llu cb_chs=%llu cb_miss=%llu cb_is=%llu reform=%llu\n"
+                 "[rtu-stats] evictions=%llu restores=%llu refetches=%llu leaks=%llu\n",
+                 uint32_t(VX_CFG_RTU_NUM_SLOTS), uint32_t(VX_CFG_RTU_NUM_CTX),
+                 uint32_t(VX_CFG_RTU_MERGE_DEPTH),
+                 (unsigned long long)p.traces,
+                 (unsigned long long)p.rays,
+                 (unsigned long long)p.rays_hit,
+                 (unsigned long long)p.rays_miss,
+                 (unsigned long long)p.mem_reads,
+                 (unsigned long long)p.fetches_merged,
+                 (unsigned long long)p.mshr_full_stalls,
+                 (unsigned long long)p.bvh_nodes_fetched,
+                 (unsigned long long)p.bvh_leaves_fetched,
+                 (unsigned long long)p.bvh_box_tests,
+                 (unsigned long long)p.bvh_tri_tests,
+                 (unsigned long long)p.rtu_busy_ticks,
+                 (unsigned long long)p.front_end_busy_ticks,
+                 (unsigned long long)p.mem_issue_ticks,
+                 (unsigned long long)p.slot_busy_ticks,
+                 (unsigned long long)p.ctx_bound_ticks,
+                 (unsigned long long)p.ctx_active_ticks,
+                 (unsigned long long)p.ahs_callbacks,
+                 (unsigned long long)p.chs_callbacks,
+                 (unsigned long long)p.miss_callbacks,
+                 (unsigned long long)p.is_callbacks,
+                 (unsigned long long)p.reformation_yields,
+                 (unsigned long long)p.evictions,
+                 (unsigned long long)p.restores,
+                 (unsigned long long)p.refetches,
+                 (unsigned long long)p.leaks);
   }
 
   void reset() {
-    pool_.reset();
+    for (auto &te : traces_) {
+      te = TraceEntry{};
+    }
+    // a warp's first trace takes its first entry
+    for (uint32_t i = 0; i < win_last_.size(); ++i) {
+      win_last_.at(i) = i % VX_CFG_NUM_WARPS;
+    }
+    std::fill(tslots_.begin(), tslots_.end(), -1);
+    std::fill(slot_free_at_.begin(), slot_free_at_.end(), 0);
+    evicting_ = -1;
+    ev_acked_ = false;
+    ev_rwant_ = false;
+    ev_rows_done_at_ = 0;
+    notices_.clear();
+    notice_at_.clear();
     for (auto& cx : contexts_) cx = Context{};
+    live_traces_ = 0;
+    bound_contexts_ = 0;
     mem_engine_.reset();
-    reform_.reset();
+    record_port_.reset();
+    now_ = 0;
     // perf_stats_ survives: the MPM counters run from device reset, and every
     // kernel launch re-enters reset().
     last_signature_ = 0;
-    rr_exec_ = 0;
-    step_cycles_left_   = 0;
+    fe_rr_ = 0;
+    fe_slot_ = 0;
+    commit_last_ = 0;
+    fill_busy_until_ = 0;
+    fill_pick_ = -1;
+    flush_seen_ = false;
   }
 
   void tick() {
+    ++now_;
+    flush_seen_ = false;
+    if (this->idle()) {
+      // Host-speed shortcut, no timing effect: with no trace staged, no
+      // context bound, nothing queued and nothing arriving, every stage below
+      // is a no-op. The front end holds no state in flight then either: what
+      // it has in its pipeline is a bound context's (Context::fe_ready_at).
+      return;
+    }
     mem_engine_.drain_mem_rsp();
     drain_requests();
-    promote_slots();
+    finish_writes();
+    progress_spills();
+    sweep_orphans();
+    promote_traces();
+#ifdef VX_DBG_RTU_EAGER_EVICT
+    evict_eager();
+#endif
     run_contexts();
     mem_engine_.issue_memory();
-    complete_slots();
-    reform_.tick();
-    emit_completions();
+    complete_traces();
+    emit_records();
     sample_occupancy();
+  }
+
+  // The whole RTU is quiet: the staging array, the slots and the contexts are
+  // empty (a slot or a context is only ever held by a staged trace), no notice
+  // or spill row waits to leave, and no request or memory response is waiting.
+  // The staging array is several MB at 32x32, so this is checked from counts.
+  bool idle() const {
+    if (live_traces_ != 0 || bound_contexts_ != 0 || evicting_ >= 0) {
+      return false;
+    }
+    if (!notices_.empty() || !mem_engine_.spill_queue_empty()) {
+      return false;
+    }
+    for (const auto &ch : simobject_->rtu_req_in) {
+      if (!ch.empty()) {
+        return false;
+      }
+    }
+    for (const auto &ch : simobject_->dcache_rsp_in) {
+      if (!ch.empty()) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // Accept stage: drain at most one RtuReq per tick, round-robin across the
@@ -315,67 +236,169 @@ public:
     for (uint32_t i = 0; i < chs.size(); ++i) {
       uint32_t cid = (rr_req_ + i) % chs.size();
       auto& ch = chs.at(cid);
-      if (ch.empty()) continue;
-
-      const RtuReq& req = ch.peek();
-      if (req.kind == RtuReqKind::CB_ACTION) {
-        apply_cb_action(req);
-        ch.pop();
-        rr_req_ = (cid + 1) % chs.size();
-        return;
+      if (ch.empty()) {
+        continue;
       }
-
-      // TRACE_NEW arrives with its slot already claimed by the per-core RtuUnit
-      // at issue (req.slot_idx) — that claim is the credit gate, and it is why
-      // a full pool can never jam the SFU's in-order input head.
-      uint32_t idx = req.slot_idx;
-      if (idx >= pool_.size()) {
-        // Defensive: malformed packet. Drop and rotate so it cannot starve the
-        // other channels.
-        ch.pop();
-        rr_req_ = (cid + 1) % chs.size();
-        return;
+      const RtuReq &req = ch.peek();
+      // The bus arbiter folds the requesting core into the tag's low bits.
+      uint32_t src = kRtuSrcBits ? (req.tag & ((1u << kRtuSrcBits) - 1)) : 0;
+      uint32_t idx = src * kRtuHandles + req.slot_idx;
+      RTU_CHECK(req.slot_idx < kRtuHandles);
+      switch (req.kind) {
+      case RtuReqKind::TRACE_NEW:
+        accept_trace(idx, src, req);
+        break;
+      case RtuReqKind::CB_ACTION:
+        apply_cb_action(idx, req);
+        break;
+      case RtuReqKind::WAIT:
+        apply_wait(idx, req);
+        break;
+      case RtuReqKind::RESTORE:
+        apply_restore(idx, req);
+        break;
       }
-      Slot& s = pool_.at(idx);
-      s.req   = req;
-      s.state = SlotState::READY;
-      uint32_t first_active = uint32_t(-1);
-      s.lanes = {};
-      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-        if (s.req.tmask_bits & (uint64_t(1) << t)) {
-          s.lanes[t].active = true;
-          s.lanes[t].walk_needed = true;
-          if (first_active == uint32_t(-1)) first_active = t;
-        }
-      }
-      // Octant signature from the first active lane's ray direction.
-      if (first_active != uint32_t(-1)) {
-        uint8_t sig = 0;
-        if (s.req.dir_x[first_active] < 0.f) sig |= 0x1;
-        if (s.req.dir_y[first_active] < 0.f) sig |= 0x2;
-        if (s.req.dir_z[first_active] < 0.f) sig |= 0x4;
-        s.coh_signature = sig;
-      }
-      if (raylog::enabled()) raylog::on_accept(this, idx, s.req);
       ch.pop();
-      ++perf_stats_.traces;
-      perf_stats_.rays += __builtin_popcount(s.req.tmask_bits);
-      DT(3, "rtu-core accept: tag=" << s.req.tag << ", slot=" << idx);
       rr_req_ = (cid + 1) % chs.size();
       return;
     }
   }
 
-  // A CONTINUE resolves the candidates a slot yielded. The batch may have
-  // routed lanes from several slots into one virtual warp, so each lane carries
-  // its own slot handle and is applied to its own slot.
-  void apply_cb_action(const RtuReq& req) {
+  void accept_trace(uint32_t idx, uint32_t src, const RtuReq &req) {
+    TraceEntry &te = traces_.at(idx);
+    // The unit reuses a handle once the WAIT consuming its terminal has run,
+    // and the arm can overtake the request that says so: an arm onto a
+    // delivered trace is that consumption.
+    if (te.in_use && te.state == TraceState::DELIVERED) {
+      release(idx);
+    }
+    RTU_CHECK(!te.in_use && "RTU: arm onto a live trace entry");
+    te = TraceEntry{};
+    te.in_use = true;
+    ++live_traces_;
+    te.state = TraceState::READY;
+    te.req = req;
+    te.src = src;
+    te.gen = req.gen;
+    uint32_t first_active = uint32_t(-1);
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-      if (((req.tmask_bits >> t) & 1u) == 0) continue;
-      uint32_t handle = req.cb_handle[t];
-      if (handle >= pool_.size()) continue;
-      Slot& s = pool_.at(handle);
-      if (!s.in_use || s.state != SlotState::IN_QUEUE) continue;
+      if (te.req.tmask_bits & (uint64_t(1) << t)) {
+        te.lanes[t].active = true;
+        te.lanes[t].walk_needed = true;
+        if (first_active == uint32_t(-1)) {
+          first_active = t;
+        }
+      }
+    }
+    // Octant signature from the first active lane's ray direction.
+    if (first_active != uint32_t(-1)) {
+      uint8_t sig = 0;
+      if (te.req.dir_x[first_active] < 0.f) {
+        sig |= 0x1;
+      }
+      if (te.req.dir_y[first_active] < 0.f) {
+        sig |= 0x2;
+      }
+      if (te.req.dir_z[first_active] < 0.f) {
+        sig |= 0x4;
+      }
+      te.coh_signature = sig;
+    }
+    if (raylog::enabled()) {
+      raylog::on_accept(this, idx, te.req);
+    }
+    ++perf_stats_.traces;
+    perf_stats_.rays += __builtin_popcountll(te.req.tmask_bits);
+    DT(3, "rtu-core accept: tag=" << te.req.tag << ", trace=" << idx);
+  }
+
+  // A WAIT names the record it wants (see RtuWaitKind). One arriving before
+  // the record is ready marks it to be written when it is; one for a record
+  // already in the window either consumes it or, when a later record has
+  // overwritten it there, asks for it again. Lanes of one trace may read its
+  // terminal in different WAITs: the trace is let go only by the WAIT whose
+  // lanes were the last to read it.
+  void apply_wait(uint32_t idx, const RtuReq &req) {
+    TraceEntry &te = traces_.at(idx);
+    if (req.wait_kind == RtuWaitKind::FLUSH) {
+      apply_flush(idx);
+      return;
+    }
+    if (!te.in_use || te.gen != req.gen) {
+      return; // crossed the entry's reuse
+    }
+    const bool asks = (req.wait_kind != RtuWaitKind::CONSUME);
+    // a record written again, from its slot or after its spill
+    if (req.wait_kind == RtuWaitKind::REFETCH && (te.state == TraceState::CBWAIT || te.state == TraceState::DELIVERED)) {
+      ++perf_stats_.refetches;
+    }
+    if (te.spilled) {
+      // A spilled terminal its last readers consume needs nothing back; any
+      // record a WAIT asks for has to be written from a slot again.
+      if (te.state == TraceState::DELIVERED && !asks) {
+        if (req.last) {
+          release(idx);
+        }
+        return;
+      }
+      if (asks || te.state == TraceState::HELD) {
+        request_restore(idx, &req);
+      }
+      return;
+    }
+    switch (te.state) {
+    case TraceState::READY:
+    case TraceState::WALKING:
+      if (asks) {
+        te.waited = true;
+        te.wait_last = req.last;
+      }
+      break;
+    case TraceState::HELD:
+      if (asks) {
+        request_write(idx, true, true, req.last);
+      }
+      break;
+    case TraceState::WRITING:
+      if (asks) {
+        te.wb_waited = true;
+        te.wb_last = req.last;
+      }
+      break;
+    case TraceState::CBWAIT:
+      if (req.wait_kind == RtuWaitKind::REFETCH) {
+        request_write(idx, false, true, req.last);
+      }
+      break;
+    case TraceState::DELIVERED:
+      if (req.wait_kind == RtuWaitKind::REFETCH) {
+        request_write(idx, false, true, req.last);
+      } else if (req.last) {
+        release(idx);
+      }
+      break;
+    }
+  }
+
+  // A CONTINUE resolves the candidates of the lanes that execute it. Lanes of
+  // one trace may answer in different CONTINUEs -- a ray query is per
+  // invocation, and the compiler may run a warp's lanes through different
+  // copies of the loop -- so a lane's verdict never waits for another's: an
+  // answered lane re-walks at once, and an unanswered candidate is returned
+  // again with the trace's next record.
+  void apply_cb_action(uint32_t idx, const RtuReq &req) {
+    TraceEntry &s = traces_.at(idx);
+    if (!s.in_use || s.gen != req.gen || s.state != TraceState::CBWAIT) {
+      return;
+    }
+    // the unit holds a spilled trace's CONTINUE until it is back
+    RTU_CHECK(!s.spilled && "RTU: a CONTINUE for a spilled trace");
+    // A trace brought back for this CONTINUE is served by it (the RTL unpins
+    // at its first beat), even if it ends every lane and its record is held.
+    s.pinned = false;
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      if (((req.tmask_bits >> t) & 1u) == 0)
+        continue;
       LaneState& l = s.lanes[t];
       if (!l.cb_pending) continue;
       uint32_t action = req.cb_action[t];
@@ -383,12 +406,14 @@ public:
                          || l.cb_type == VX_RT_CB_TYPE_PROC);
       const bool accept  = (action == VX_RT_CB_ACCEPT || action == VX_RT_CB_TERMINATE);
       // An intersection shader reports its own t, which need not be nearer than
-      // what the walk already committed: only a nearer hit inside the ray's
-      // interval replaces it.
+      // what the walk already committed: only a hit no farther than it replaces
+      // it. The shader has already held its t to the ray interval it knows of
+      // (closed, as reportIntersectionEXT's is), which cannot include the opaque
+      // hits the walk committed on its own.
       const float new_t  = (l.cb_type == VX_RT_CB_TYPE_PROC) ? req.cb_hit_t[t] : l.cand_t;
-      const bool commits = accept && (!decides
-          || (new_t >= s.req.tmin[t] && new_t < (l.hit ? l.hit_t : s.req.tmax[t])));
+      const bool commits = accept && (!decides || !l.hit || new_t <= l.hit_t);
       if (commits) {
+        s.batch_accepted = true;
         l.hit = true;
         // A procedural (IS) accept commits the shader's own hit_t; a triangle
         // AHS keeps the geometric candidate t. Either way the hitAttribute the
@@ -400,7 +425,9 @@ public:
         l.hit_u    = l.cand_u;
         l.hit_v    = l.cand_v;
         l.hit_prim = l.cand_prim;
-        l.hit_geometry = l.cand_geometry;
+        // The terminal record says the hit came from a shader verdict, and a
+        // procedural one at the distance its shader reported.
+        l.hit_geometry = (l.cand_geometry & ~VX_RT_HIT_OPAQUE) | (decides ? VX_RT_HIT_COMMITTED_CB : 0u) | (l.cb_type == VX_RT_CB_TYPE_PROC ? VX_RT_HIT_COMMITTED_PROC : 0u);
         l.hit_instance_id     = l.cand_instance;
         l.hit_instance_custom = l.cand_custom;
         // The accepted candidate becomes the committed hit, so its object-space
@@ -414,95 +441,735 @@ public:
       // finished shading an already-committed hit. An any-hit / intersection
       // verdict that does not end the ray resumes its walk above the decided
       // candidate, so every candidate along the ray is offered in (t, key)
-      // order; TERMINATE, or an accept under TERMINATE_ON_FIRST_HIT, ends it.
+      // order; TERMINATE, or an accept under TERMINATE_ON_FIRST_HIT, ends it,
+      // and ABORT ends it with the candidate dropped.
       l.cb_pending = false;
-      const bool ends = action == VX_RT_CB_TERMINATE
-          || (commits && (s.req.flags[t] & VX_RT_FLAG_TERMINATE_ON_FIRST_HIT));
+      const bool ends = action == VX_RT_CB_TERMINATE || (decides && action == VX_RT_CB_ABORT) || (commits && (s.req.flags[t] & VX_RT_FLAG_TERMINATE_ON_FIRST_HIT));
       if (decides && !ends) {
         l.has_floor   = true;
         l.floor_t     = l.cand_t;
         l.floor_key   = l.cand_key;
         l.walk_needed = true;
       }
-      bool any_pending = false, any_walk = false;
-      for (auto const& ll : s.lanes) {
-        any_pending |= ll.cb_pending;
-        any_walk    |= ll.walk_needed;
-      }
-      if (!any_pending) s.state = any_walk ? SlotState::READY : SlotState::RESP;
     }
-    // Clear this warp's callback-in-flight gate so the next queued CB_YIELD for
-    // the same warp (e.g. the second SBT group) can be emitted.
-    reform_.warp_cb_clear(req.warp_id);
-    DT(3, "rtu-core cb_action applied: tmask=0x"
-          << std::hex << req.tmask_bits << std::dec);
+    s.state = TraceState::READY;
+    s.ready_at = now_ + (s.batch_accepted ? kRtuResumeAcceptCycles
+                                          : kRtuResumeIgnoreCycles);
+    s.batch_accepted = false;
+    DT(3, "rtu-core cb_action applied: trace=" << idx << ", tmask=0x"
+                                               << std::hex << req.tmask_bits << std::dec);
   }
 
-  // The scheduler. The oldest READY slot goes first and NO younger slot may
-  // bypass it: a 16-ray trace waiting for 16 free contexts would otherwise be
-  // starved indefinitely by a stream of 4-ray traces that keep finding four.
-  // It cannot deadlock — every context currently held belongs to a walk that
-  // completes without needing anything the blocked slot holds.
-  void promote_slots() {
-    uint32_t best = uint32_t(-1);
-    uint64_t best_age = 0;
-    for (uint32_t i = 0; i < pool_.size(); ++i) {
-      const Slot& s = pool_.at(i);
-      if (!s.in_use || s.state != SlotState::READY) continue;
-      if (best == uint32_t(-1) || s.age < best_age) {
-        best = i;
-        best_age = s.age;
+  // A warp started over with this trace still open (a lane left without
+  // reading its terminal): a trace with nothing in flight is let go now, any
+  // other once it parks; the unit hands the handle out again on FLUSHED.
+  void apply_flush(uint32_t idx) {
+    TraceEntry &te = traces_.at(idx);
+    flush_seen_ = true;
+    if (!te.in_use) {
+      notify_flushed(idx);
+      return;
+    }
+    ++perf_stats_.leaks;
+    if (te.tslot < 0) {
+      release(idx);
+      notify_flushed(idx);
+    } else {
+      te.orphan = true;
+    }
+  }
+
+  void notify_flushed(uint32_t idx) {
+    RtuRsp rsp;
+    rsp.kind = RtuRspKind::FLUSHED;
+    rsp.slot_idx = idx % kRtuHandles;
+    rsp.warp_id = rsp.slot_idx % VX_CFG_NUM_WARPS;
+    rsp.tag = idx / kRtuHandles; // the arbiter routes a notice by its core
+    notices_.push_back(rsp);
+    notice_at_.push_back(0);
+  }
+
+  void sweep_orphans() {
+    for (uint32_t i = 0; i < traces_.size(); ++i) {
+      TraceEntry &te = traces_.at(i);
+      if (!te.in_use || !te.orphan || te.restoring || !is_parked(te)) {
+        continue;
+      }
+      release(i);
+      notify_flushed(i);
+    }
+  }
+
+  void release(uint32_t idx) {
+    TraceEntry &te = traces_.at(idx);
+    if (te.tslot >= 0) {
+      tslots_.at(te.tslot) = -1;
+      // the launch rule reads the slots through a register: a freed slot is
+      // seen the cycle after, and the launch is taken the cycle after that
+      slot_free_at_.at(te.tslot) = now_ + kRtuSlotReuseCycles;
+    }
+    if (te.in_use) {
+      --live_traces_;
+    }
+    te = TraceEntry{};
+  }
+
+  // The warp that owns trace `idx` holds no other open trace on this RTU.
+  bool single_trace(uint32_t idx) const {
+    const TraceEntry &te = traces_.at(idx);
+    for (uint32_t i = 0; i < traces_.size(); ++i) {
+      const TraceEntry &o = traces_.at(i);
+      if (i != idx && o.in_use && o.src == te.src && o.req.warp_id == te.req.warp_id) {
+        return false;
       }
     }
-    if (best == uint32_t(-1)) return;
+    return true;
+  }
 
-    Slot& s = pool_.at(best);
+  // A record is ready: write it now if its warp holds no other trace or a WAIT
+  // already asked for it, else hold it until one does.
+  void decide_record(uint32_t idx) {
+    TraceEntry &te = traces_.at(idx);
+    // Unasked, a record goes only over one of its own trace's: the warp may
+    // still be reading another trace's record after the WAIT that took it.
+    const bool own = win_last_.at(te.src * VX_CFG_NUM_WARPS + te.req.warp_id) == (idx % kRtuHandles);
+    if (!te.orphan && (te.waited || (single_trace(idx) && own))) {
+      bool asked = te.waited;
+      te.waited = false;
+      request_write(idx, true, asked, te.wait_last);
+    } else {
+      te.state = TraceState::HELD;
+      te.parked_at = now_;
+    }
+  }
+
+  void request_write(uint32_t idx, bool fresh, bool asked, bool last) {
+    TraceEntry &te = traces_.at(idx);
+    if (fresh) {
+      build_record(idx);
+    }
+    te.state = TraceState::WRITING;
+    te.wb_waited = asked;
+    te.wb_last = last;
+    te.write_done_at = 0; // not started; emit_records starts it
+  }
+
+  // The record of the trace's current step: the next candidate batch if any
+  // lane holds a candidate, else the terminal.
+  void build_record(uint32_t idx) {
+    TraceEntry &s = traces_.at(idx);
+    RtuRsp rsp(s.req);
+    int32_t anchor = -1;
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      if (s.lanes[t].active && s.lanes[t].cb_pending) {
+        anchor = int32_t(t);
+        break;
+      }
+    }
+    if (anchor >= 0) {
+      // Every lane holding a candidate is returned at once, with its own SBT
+      // index; the others have finished and report their terminal.
+      rsp.kind = RtuRspKind::CB_YIELD;
+      uint64_t cb_mask = 0;
+      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+        const LaneState &l = s.lanes[t];
+        if (!l.active || !l.cb_pending) {
+          continue;
+        }
+        cb_mask |= (uint64_t(1) << t);
+        rsp.cb_type[t] = l.cb_type;
+        rsp.status[t] = (l.cb_type == VX_RT_CB_TYPE_PROC)
+                            ? VX_RT_STS_YIELD_PROC
+                            : VX_RT_STS_YIELD_ANYHIT;
+        rsp.cb_sbt_idx[t] = l.sbt_idx;
+        rsp.hit_t[t] = l.cand_t;
+        rsp.hit_attr[t] = l.hit_attr;
+        rsp.hit_bary_u[t] = l.cand_u;
+        rsp.hit_bary_v[t] = l.cand_v;
+        rsp.hit_primitive_id[t] = l.cand_prim;
+        rsp.hit_geometry_index[t] = l.cand_geometry;
+        rsp.hit_instance_id[t] = l.cand_instance;
+        rsp.hit_instance_custom[t] = l.cand_custom;
+        rsp.obj_o_x[t] = l.cand_obj_o[0];
+        rsp.obj_o_y[t] = l.cand_obj_o[1];
+        rsp.obj_o_z[t] = l.cand_obj_o[2];
+        rsp.obj_d_x[t] = l.cand_obj_d[0];
+        rsp.obj_d_y[t] = l.cand_obj_d[1];
+        rsp.obj_d_z[t] = l.cand_obj_d[2];
+        if (raylog::enabled()) {
+          raylog::on_callback(this, idx, t, l.cb_type);
+        }
+      }
+      rsp.cb_active_mask = cb_mask;
+      report_done_lanes(s, cb_mask, rsp);
+      ++perf_stats_.reformation_yields;
+      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+        if (!(cb_mask & (uint64_t(1) << t))) {
+          continue;
+        }
+        switch (s.lanes[t].cb_type) {
+        case VX_RT_CB_TYPE_ANYHIT:
+          ++perf_stats_.ahs_callbacks;
+          break;
+        case VX_RT_CB_TYPE_PROC:
+          ++perf_stats_.is_callbacks;
+          break;
+        case VX_RT_CB_TYPE_CHS:
+          ++perf_stats_.chs_callbacks;
+          break;
+        case VX_RT_CB_TYPE_MISS:
+          ++perf_stats_.miss_callbacks;
+          break;
+        default:
+          break;
+        }
+      }
+    } else {
+      rsp.kind = RtuRspKind::TERMINAL;
+      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+        const LaneState &l = s.lanes[t];
+        if (!l.active) {
+          rsp.status[t] = VX_RT_STS_DONE_MISS;
+          continue;
+        }
+        if (l.hit) {
+          rsp.status[t] = VX_RT_STS_DONE_HIT;
+          rsp.hit_t[t] = l.hit_t;
+          rsp.hit_attr[t] = l.hit_attr;
+          rsp.hit_bary_u[t] = l.hit_u;
+          rsp.hit_bary_v[t] = l.hit_v;
+          rsp.hit_primitive_id[t] = l.hit_prim;
+          rsp.hit_instance_id[t] = l.hit_instance_id;
+          rsp.hit_instance_custom[t] = l.hit_instance_custom;
+          rsp.hit_geometry_index[t] = l.hit_geometry;
+          rsp.obj_o_x[t] = l.hit_obj_o[0];
+          rsp.obj_o_y[t] = l.hit_obj_o[1];
+          rsp.obj_o_z[t] = l.hit_obj_o[2];
+          rsp.obj_d_x[t] = l.hit_obj_d[0];
+          rsp.obj_d_y[t] = l.hit_obj_d[1];
+          rsp.obj_d_z[t] = l.hit_obj_d[2];
+          ++perf_stats_.rays_hit;
+        } else {
+          rsp.status[t] = VX_RT_STS_DONE_MISS;
+          ++perf_stats_.rays_miss;
+        }
+      }
+      if (raylog::enabled()) {
+        raylog::on_terminal(this, idx, s.req, s.lanes);
+      }
+    }
+    s.record = rsp;
+  }
+
+  // The trace's lanes without a candidate have finished: they read their
+  // terminal with the candidate record.
+  static void report_done_lanes(const TraceEntry &s, uint64_t cb_mask, RtuRsp &rsp) {
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      const LaneState &l = s.lanes[t];
+      if ((cb_mask >> t) & 1u) {
+        continue;
+      }
+      if (!l.active || l.cb_pending || l.walk_needed) {
+        continue;
+      }
+      rsp.done_mask |= (uint64_t(1) << t);
+      rsp.status[t] = l.hit ? VX_RT_STS_DONE_HIT : VX_RT_STS_DONE_MISS;
+      rsp.hit_t[t] = l.hit ? l.hit_t : s.req.tmax[t];
+      if (!l.hit) {
+        continue;
+      }
+      rsp.hit_attr[t] = l.hit_attr;
+      rsp.hit_bary_u[t] = l.hit_u;
+      rsp.hit_bary_v[t] = l.hit_v;
+      rsp.hit_primitive_id[t] = l.hit_prim;
+      rsp.hit_instance_id[t] = l.hit_instance_id;
+      rsp.hit_instance_custom[t] = l.hit_instance_custom;
+      rsp.hit_geometry_index[t] = l.hit_geometry;
+    }
+  }
+
+  // Start the record writes asked for, one port at a time.
+  void emit_records() {
+    if (simobject_->rtu_rsp_out.empty()) {
+      return;
+    }
+    auto &port = simobject_->rtu_rsp_out.at(0);
+    while (!notices_.empty() && !port.full()) {
+      // A SPILLED notice is the first cycle of its eviction's walk, which
+      // booked the port already (evict()); any other notice books a cycle.
+      const uint64_t at = notice_at_.front();
+      port.send(notices_.front(), at ? std::max<uint64_t>(at, now_ + 1) - now_
+                                     : record_port_.delay(now_, 1));
+      notices_.erase(notices_.begin());
+      notice_at_.erase(notice_at_.begin());
+    }
+    for (uint32_t i = 0; i < traces_.size(); ++i) {
+      TraceEntry &te = traces_.at(i);
+      if (!te.in_use || te.state != TraceState::WRITING || te.write_done_at != 0) {
+        continue;
+      }
+      if (port.full()) {
+        break;
+      }
+      uint32_t cycles = (te.record.kind == RtuRspKind::CB_YIELD)
+                            ? kRtuWbCandidateCycles
+                            : kRtuWbTerminalCycles;
+      uint64_t delay = record_port_.delay(now_, cycles);
+      port.send(te.record, delay);
+      te.write_done_at = now_ + delay;
+      // The record walk reads t_max (and a candidate's object ray) back from
+      // the staging RAM, ahead of a fill reading its next ray word.
+      const uint32_t stg_reads = (te.record.kind == RtuRspKind::CB_YIELD)
+                                     ? kRtuWbCandidateStgReads
+                                     : kRtuWbTerminalStgReads;
+      if (fill_busy_until_ > now_) {
+        fill_busy_until_ += stg_reads;
+        for (auto &cx : contexts_) {
+          if (cx.valid && cx.start_at > now_) {
+            cx.start_at += stg_reads;
+          }
+        }
+      }
+      win_last_.at(te.src * VX_CFG_NUM_WARPS + te.req.warp_id) = i % kRtuHandles;
+      DT(3, "rtu-core record: trace=" << i << ", cand="
+                                      << (te.record.kind == RtuRspKind::CB_YIELD));
+    }
+  }
+
+  // A record has landed in the window. A candidate awaits its CONTINUE; a
+  // terminal awaits the WAIT that consumes it, unless one already did.
+  void finish_writes() {
+    for (uint32_t i = 0; i < traces_.size(); ++i) {
+      TraceEntry &te = traces_.at(i);
+      if (!te.in_use || te.state != TraceState::WRITING) {
+        continue;
+      }
+      if (te.write_done_at == 0 || te.write_done_at > now_) {
+        continue;
+      }
+      // the request a restore brought the trace back for is served
+      te.pinned = false;
+      if (te.record.kind == RtuRspKind::CB_YIELD) {
+        te.state = TraceState::CBWAIT;
+        te.parked_at = now_;
+      } else if (te.wb_waited && te.wb_last) {
+        release(i);
+      } else {
+        te.state = TraceState::DELIVERED;
+        te.parked_at = now_;
+      }
+    }
+  }
+
+  // The launch stage. A trace resuming after a CONTINUE re-walks inside the
+  // slot it already holds. A fresh trace takes the lowest free slot of its
+  // core's once the reservation rule admits it: the core's free slots must
+  // cover the min(D, P) - k its warp could still claim, k being the slots that
+  // warp already holds. Fresh traces launch lowest staging entry first, one at
+  // a time.
+  void promote_traces() {
+    for (uint32_t i = 0; i < traces_.size(); ++i) {
+      TraceEntry &te = traces_.at(i);
+      if (!te.in_use || te.state != TraceState::READY || te.tslot < 0) {
+        continue;
+      }
+      if (te.ready_at > now_) {
+        continue;
+      }
+      if (!bind_lanes(i, true)) {
+        decide_record(i);
+      }
+    }
+
+    // One restore at a time: a spilled trace asked back
+    // takes a slot only once the last restore has its rows and walk state in.
+    bool rst_busy = false;
+    for (const TraceEntry &te : traces_) {
+      rst_busy |= te.in_use && te.restoring && te.tslot >= 0;
+    }
+    // The entry pick is registered: a launch takes the entry
+    // its encoder chose the cycle before, the lowest ready one then, if that
+    // entry is still ready now. The pick is made whether or not the fill
+    // engine is free.
+    const int32_t pick = fill_pick_;
+    bool pick_ready = false, pick_back = false;
+    fill_pick_ = -1;
+    int32_t blocked = -1;
+    for (uint32_t i = 0; i < traces_.size(); ++i) {
+      TraceEntry &te = traces_.at(i);
+      if (!te.in_use || te.tslot >= 0) {
+        continue;
+      }
+      const bool fresh = (te.state == TraceState::READY) && !te.spilled;
+      const bool back = te.restoring && (evicting_ != int32_t(i)) && !rst_busy;
+      if (!fresh && !back) {
+        continue;
+      }
+      uint32_t first = te.src * kRtuSlotsPerCore;
+      uint32_t free_slots = 0, held = 0;
+      for (uint32_t k = first; k < first + kRtuSlotsPerCore; ++k) {
+        int32_t o = tslots_.at(k);
+        if (o < 0) {
+          if (slot_free_at_.at(k) > now_) {
+            continue;
+          }
+          ++free_slots;
+        } else {
+          held += (traces_.at(o).req.warp_id == te.req.warp_id);
+        }
+      }
+      if (free_slots == 0 || free_slots + held < kRtuSlotKeep) {
+        if (blocked < 0) {
+          blocked = int32_t(i);
+        }
+        continue;
+      }
+      if (fill_pick_ < 0) {
+        fill_pick_ = int32_t(i);
+      }
+      if (int32_t(i) == pick) {
+        pick_ready = true;
+        pick_back = back;
+      }
+    }
+    // no launch in the cycle a FLUSH is seen
+    if (fill_busy_until_ > now_ || flush_seen_) {
+      return;
+    }
+    if (pick_ready) {
+      TraceEntry &te = traces_.at(uint32_t(pick));
+      uint32_t slot = te.src * kRtuSlotsPerCore;
+      while (tslots_.at(slot) >= 0 || slot_free_at_.at(slot) > now_) {
+        ++slot;
+      }
+      tslots_.at(slot) = pick;
+      te.tslot = int32_t(slot);
+      if (pick_back) {
+        start_restore(uint32_t(pick));
+        return;
+      }
+      if (te.coh_signature == last_signature_) {
+        ++perf_stats_.coherency_hits;
+      } else {
+        ++perf_stats_.coherency_misses;
+      }
+      last_signature_ = te.coh_signature;
+      bind_lanes(uint32_t(pick), false);
+      // the fill streams the lanes in one at a time
+      uint64_t at = now_;
+      uint32_t lane_cycles = te.req.per_lane ? kRtuFillPlLaneCycles : kRtuFillLaneCycles;
+      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+        if (!te.lanes[t].active) {
+          at += kRtuFillSkipCycles;
+          continue;
+        }
+        at += lane_cycles;
+        contexts_.at(uint32_t(slot) * VX_CFG_NUM_THREADS + t).start_at = at;
+      }
+      // the engine returns to idle the cycle after its last lane
+      fill_busy_until_ = at + 1;
+      DT(3, "rtu-core launch: trace=" << pick << ", slot=" << slot);
+      return;
+    }
+    // a blocked entry evicts only while no entry is ready to launch
+    if (fill_pick_ >= 0) {
+      return;
+    }
+#ifndef VX_DBG_RTU_EAGER_EVICT
+    if (blocked >= 0) {
+      evict_for(uint32_t(blocked));
+    }
+#else
+    (void)blocked;
+#endif
+  }
+
+  // ── Lazy eviction ───────────────────────────────────────────────────────
+  // A parked trace keeps its slot. Only when a trace of a core cannot be
+  // admitted while every slot of that core's partition holds a parked trace is
+  // the lowest such slot's trace (one not just brought back) spilled to device
+  // memory. Its slot frees once the rows are out and the unit has
+  // acknowledged the SPILLED notice: a CONTINUE the unit sent before seeing it
+  // reaches the trace in its slot, which calls the eviction off.
+
+  uint64_t spill_addr(uint32_t idx, uint32_t row) const {
+    const TraceEntry &te = traces_.at(idx);
+    const uint64_t core = uint64_t(socket_id_) * VX_CFG_SOCKET_SIZE + te.src;
+    const uint64_t rec = core * kRtuHandles + (idx % kRtuHandles);
+    return spill_base_ + (rec * VX_RT_SPILL_ROWS + row) * kRtuSpillRowBytes;
+  }
+
+  // Notices share the window port with the records; they go out in order.
+  // `at` (SPILLED only): the tick the notice lands, on a port cycle its
+  // eviction already booked; 0 books one when it goes out.
+  void notify_unit(uint32_t idx, RtuRspKind kind, uint64_t at = 0) {
+    const TraceEntry &te = traces_.at(idx);
+    RtuRsp rsp;
+    if (te.in_use) {
+      rsp = RtuRsp(te.req);
+    } else {
+      // Released while its eviction was under way (a WAIT consumed the
+      // delivered terminal): the called-off eviction's RESTORED still names
+      // its handle, as the RTL keeps the owed notice by staging index
+      // (stg_ntc[ev_stg]). Built from the reset entry it named handle 0 and
+      // cleared that handle's spill mark in the unit instead.
+      rsp.slot_idx = idx % kRtuHandles;
+      rsp.warp_id = rsp.slot_idx % VX_CFG_NUM_WARPS;
+      rsp.tag = idx / kRtuHandles; // the arbiter routes a notice by its core
+    }
+    rsp.kind = kind;
+    notices_.push_back(rsp);
+    notice_at_.push_back(at);
+  }
+
+  static bool is_parked(const TraceEntry &te) {
+    return te.state == TraceState::HELD || te.state == TraceState::CBWAIT || te.state == TraceState::DELIVERED;
+  }
+
+  void evict_for(uint32_t waiting) {
+    if (evicting_ >= 0) {
+      return; // one spill at a time
+    }
+    // Nor while a notice is owed: a called-off eviction's
+    // RESTORED then always leaves before a later SPILLED of the same trace.
+    if (!notices_.empty()) {
+      return;
+    }
+    // Only a partition that has gone quiet evicts: every trace in its slots
+    // parked, so none of them frees one by itself.
+    const uint32_t first = traces_.at(waiting).src * kRtuSlotsPerCore;
+    int32_t victim = -1;
+    for (uint32_t k = first; k < first + kRtuSlotsPerCore; ++k) {
+      int32_t o = tslots_.at(k);
+      if (o < 0) {
+        continue;
+      }
+      const TraceEntry &v = traces_.at(o);
+      if (!is_parked(v) || v.restoring) {
+        return;
+      }
+      if (victim < 0 && !v.pinned) {
+        victim = o;
+      }
+    }
+    if (victim < 0) {
+      return;
+    }
+    evict(uint32_t(victim), waiting);
+  }
+
+#ifdef VX_DBG_RTU_EAGER_EVICT
+  // A debug control, shared with the hardware: any parked trace not just brought back is
+  // evicted a pseudo-random 0 to 2^VX_DBG_RTU_EAGER_EVICT_BITS - 1 cycles into
+  // its parking, so evictions start across every op that can meet one.
+#ifndef VX_DBG_RTU_EAGER_EVICT_BITS
+#define VX_DBG_RTU_EAGER_EVICT_BITS 8
+#endif
+  void evict_eager() {
+    if (evicting_ >= 0 || !notices_.empty()) {
+      return;
+    }
+    for (uint32_t k = 0; k < tslots_.size(); ++k) {
+      int32_t o = tslots_.at(k);
+      if (o < 0) {
+        continue;
+      }
+      const TraceEntry &v = traces_.at(o);
+      if (!is_parked(v) || v.restoring || v.pinned) {
+        continue;
+      }
+      uint64_t h = (v.parked_at + 1) * 0x9E3779B97F4A7C15ull ^ (uint64_t(o) * 0xC2B2AE3D27D4EB4Full);
+      uint64_t wait = (h >> 32) & ((1ull << VX_DBG_RTU_EAGER_EVICT_BITS) - 1);
+      if (now_ < v.parked_at + wait) {
+        continue;
+      }
+      evict(uint32_t(o), uint32_t(o));
+      return;
+    }
+  }
+#endif
+
+  void evict(uint32_t victim, uint32_t waiting) {
+    (void)waiting;
+    TraceEntry &v = traces_.at(victim);
+    evicting_ = victim;
+    ev_acked_ = false;
+    ev_rwant_ = false;
+    ev_state_ = v.state;
+    ev_parked_ = v.parked_at;
+    ev_gen_ = v.gen;
+    for (uint32_t r = 0; r < VX_RT_SPILL_ROWS; ++r) {
+      for (uint32_t p = 0; p < kRtuSpillParts; ++p) {
+        mem_engine_.queue_spill(spill_addr(uint32_t(victim), r) + p * kRtuSpillPartBytes,
+                                kRtuSpillPartBytes, true, uint32_t(victim));
+      }
+    }
+    // The walk (as the RTL's write-back walk): the SPILLED notice in its first
+    // cycle, so the unit's acknowledgement is on its way while the rows go
+    // out, then the rows. kRtuSpillWalkCycles counts the notice's cycle.
+    const uint64_t walk = record_port_.delay(now_, kRtuSpillWalkCycles);
+    notify_unit(uint32_t(victim), RtuRspKind::SPILLED, now_ + walk - kRtuSpillWalkCycles + 1);
+    ev_rows_done_at_ = now_ + walk;
+    DT(3, "rtu-core evict: trace=" << victim << ", for=" << waiting);
+  }
+
+  // A RESTORE either acknowledges the SPILLED notice of the trace being
+  // evicted, or asks for a spilled trace back for the CONTINUE the unit holds.
+  // One for a trace that is not spilled (its eviction was called off) is
+  // answered at once.
+  void apply_restore(uint32_t idx, const RtuReq &req) {
+    if (req.ack) {
+      RTU_CHECK(evicting_ == int32_t(idx) && "RTU: a spill acknowledgement with no eviction");
+      ev_acked_ = true;
+      return;
+    }
+    if (evicting_ == int32_t(idx)) {
+      // the unit holds a CONTINUE for the trace being evicted: it comes back
+      // once the eviction commits; a call-off answers with its RESTORED
+      RTU_CHECK(ev_acked_ && "RTU: a RESTORE ahead of its spill acknowledgement");
+      ev_rwant_ = true;
+      return;
+    }
+    if (traces_.at(idx).spilled) {
+      request_restore(idx, nullptr);
+    } else {
+      notify_unit(idx, RtuRspKind::RESTORED);
+    }
+  }
+
+  // A WAIT (kept in `wait`) or a RESTORE asks for a spilled trace back.
+  void request_restore(uint32_t idx, const RtuReq *wait) {
+    TraceEntry &te = traces_.at(idx);
+    if (!te.spilled) {
+      return;
+    }
+    if (wait) {
+      te.restore_has_wait = true;
+      te.restore_wait = *wait;
+    }
+    te.restoring = true;
+  }
+
+  void start_restore(uint32_t idx) {
+    TraceEntry &te = traces_.at(idx);
+    for (uint32_t r = 0; r < VX_RT_SPILL_ROWS; ++r) {
+      for (uint32_t p = 0; p < kRtuSpillParts; ++p) {
+        mem_engine_.queue_spill(spill_addr(idx, r) + p * kRtuSpillPartBytes,
+                                kRtuSpillPartBytes, false, idx);
+      }
+    }
+    // the fill engine reloads the lanes' rays from staging without starting them
+    uint64_t at = now_;
+    uint32_t lane_cycles = te.req.per_lane ? kRtuFillPlLaneCycles : kRtuFillLaneCycles;
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      at += te.lanes[t].active ? lane_cycles : kRtuFillSkipCycles;
+    }
+    fill_busy_until_ = at + 1;
+    te.restore_fill_done = at + 1;
+    DT(3, "rtu-core restore: trace=" << idx << ", slot=" << te.tslot);
+  }
+
+  void progress_spills() {
+    if (evicting_ >= 0 && ev_acked_ && now_ >= ev_rows_done_at_ && mem_engine_.spill_pending(uint32_t(evicting_)) == 0) {
+      TraceEntry &v = traces_.at(evicting_);
+      const bool same = v.in_use && v.gen == ev_gen_ && v.state == ev_state_ && v.parked_at == ev_parked_ && v.tslot >= 0;
+      if (same) {
+        v.spilled = true;
+        slot_free_at_.at(v.tslot) = now_ + kRtuSlotReuseCycles;
+        tslots_.at(v.tslot) = -1;
+        v.tslot = -1;
+        ++perf_stats_.evictions;
+        if (ev_rwant_) {
+          request_restore(uint32_t(evicting_), nullptr);
+        }
+      } else {
+        // it moved on while its rows went out: the unit's mark is stale
+        notify_unit(uint32_t(evicting_), RtuRspKind::RESTORED);
+      }
+      evicting_ = -1;
+    }
+    for (uint32_t i = 0; i < traces_.size(); ++i) {
+      TraceEntry &te = traces_.at(i);
+      if (!te.in_use || !te.restoring || te.tslot < 0 || te.restore_fill_done == 0) {
+        continue;
+      }
+      if (te.restore_fill_done > now_ || mem_engine_.spill_pending(i) != 0) {
+        continue;
+      }
+      if (te.restore_cx_done == 0) {
+        bool cand = false;
+        for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+          const LaneState &l = te.lanes[t];
+          cand |= l.active && l.cb_pending && (l.cb_type == VX_RT_CB_TYPE_ANYHIT || l.cb_type == VX_RT_CB_TYPE_PROC);
+        }
+        te.restore_cx_done = cand ? now_ + kRtuRestoreCxCycles : now_;
+      }
+      if (te.restore_cx_done > now_) {
+        continue;
+      }
+      te.restoring = false;
+      te.spilled = false;
+      te.pinned = true;
+      te.reloaded = true;
+      te.parked_at = now_; // it parks again from here
+      te.restore_fill_done = 0;
+      te.restore_cx_done = 0;
+      ++perf_stats_.restores;
+      notify_unit(i, RtuRspKind::RESTORED);
+      if (te.restore_has_wait) {
+        te.restore_has_wait = false;
+        apply_wait(i, te.restore_wait);
+      }
+    }
+  }
+
+  // Bind a context to every lane of the trace that has a walk to do; false if
+  // none has.
+  bool bind_lanes(uint32_t idx, bool rewalk) {
+    TraceEntry &te = traces_.at(idx);
+    // Only a CW-BVH ray sets reciprocals up: when fresh, or reloaded from its spill
+    // record. The flat RTL has no reciprocal PE; its rays open on the header fetch.
+    const bool setup = (VX_CFG_RTU_BVH_WIDTH != 0) && (!rewalk || te.reloaded);
+    te.reloaded = false;
     uint32_t need = 0;
+    te.round_lanes = 0;
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-      if (s.lanes[t].active && s.lanes[t].walk_needed) ++need;
+      LaneState &l = te.lanes[t];
+      if (!l.active || !l.walk_needed) {
+        continue;
+      }
+      l.walk_needed = false;
+      bind_context(uint32_t(te.tslot) * VX_CFG_NUM_THREADS + t, idx, t, te.req.scene_root[t],
+                   setup);
+      te.round_lanes |= uint64_t(1) << t;
+      ++need;
     }
-    uint32_t avail = 0;
-    for (const auto& cx : contexts_) {
-      if (!cx.valid) ++avail;
+    if (need == 0) {
+      return false;
     }
-    // All-or-nothing: a slot that took some contexts and waited for the rest
-    // would reintroduce hold-and-wait at the context level.
-    if (avail < need) return;
-
-    if (s.coh_signature == last_signature_) ++perf_stats_.coherency_hits;
-    else                                    ++perf_stats_.coherency_misses;
-    last_signature_ = s.coh_signature;
-
-    uint32_t next_free = 0;
-    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-      if (!s.lanes[t].active || !s.lanes[t].walk_needed) continue;
-      s.lanes[t].walk_needed = false;
-      while (contexts_[next_free].valid) ++next_free;
-      bind_context(next_free, best, t, s.req.scene_root[t]);
-      ++next_free;
-    }
-    s.ctx_pending = need;
-    s.state = SlotState::WALKING;
-    DT(3, "rtu-core promote: slot=" << best << ", contexts=" << need);
+    te.ctx_pending = need;
+    te.state = TraceState::WALKING;
+    te.pinned = false;
+    return true;
   }
 
-  void bind_context(uint32_t ci, uint32_t slot, uint32_t lane,
-                    uint64_t scene_root) {
-    Context& cx = contexts_[ci];
+  void bind_context(uint32_t ci, uint32_t trace, uint32_t lane,
+                    uint64_t scene_root, bool setup) {
+    Context &cx = contexts_.at(ci);
+    RTU_CHECK(!cx.valid && "RTU: a slot's context is still walking");
     cx = Context{};
     cx.valid = true;
-    cx.slot  = slot;
+    ++bound_contexts_;
+    cx.trace = trace;
     cx.lane  = lane;
     cx.base_line = scene_root & kRtuLineMask;
     cx.byte_off  = uint32_t(scene_root - cx.base_line);
-    // The ray opens on the reciprocal (1/dir) setup and the scene-header fetch,
-    // which cost front-end states like any other step, then drain the reciprocal
-    // pipeline before the first node can be tested.
-    cx.state      = CtxState::PE;
-    cx.next_state = CtxState::PROBE;
-    cx.fsm_states = kRtuStatesPerRay;
-    cx.img_states = kRtuImageStatesPerRay;
-    cx.pe_lat     = kRtuSetupLatency;
+    // The ray opens on the reciprocal (1/dir) setup, then requests the scene
+    // header. A re-walk that kept its reciprocals, and every flat ray, opens on
+    // the header request.
+    cx.state = CtxState::PROBE;
+    cx.launch = true;
+    cx.setup = setup;
   }
 
   // One tick of the traversal engine: step every context whose line has landed,
@@ -521,9 +1188,10 @@ public:
   // could execute; the difference against what has already been charged is the
   // work the last-arrived node unlocked. Where it stops is the next fetch.
   void probe_context(Context& cx) {
-    Slot& s = pool_.at(cx.slot);
+    TraceEntry &s = traces_.at(cx.trace);
     SceneView sv;
     sv.lines     = &cx.lines;
+    sv.records = &cx.records;
     sv.base_line = cx.base_line;
     sv.byte_off  = cx.byte_off;
 
@@ -535,6 +1203,9 @@ public:
     WalkResult r = bvh4_walker_.walk_lane(s.req, cx.lane, sv, result, walk);
 #endif
 
+    uint32_t passes = uint32_t(walk.walk_passes - cx.chg_passes);
+    uint32_t parks = uint32_t(walk.walk_box_parks - cx.chg_box_parks);
+    uint32_t rows = uint32_t(walk.walk_commit_rows - cx.chg_commit_rows);
     uint32_t box     = uint32_t(walk.bvh_box_tests         - cx.chg_box);
     uint32_t tri     = uint32_t(walk.bvh_tri_tests         - cx.chg_tri);
     uint32_t inst    = uint32_t(walk.bvh_instance_descents - cx.chg_inst);
@@ -547,6 +1218,11 @@ public:
     perf_stats_.bvh_stack_restarts    += restart;
     perf_stats_.bvh_nodes_fetched     += nodes;
     perf_stats_.bvh_leaves_fetched    += leaves;
+    perf_stats_.walk_passes += passes;
+    perf_stats_.walk_box_parks += parks;
+    cx.chg_passes = walk.walk_passes;
+    cx.chg_box_parks = walk.walk_box_parks;
+    cx.chg_commit_rows = walk.walk_commit_rows;
     cx.chg_box     = walk.bvh_box_tests;
     cx.chg_tri     = walk.bvh_tri_tests;
     cx.chg_inst    = walk.bvh_instance_descents;
@@ -554,33 +1230,47 @@ public:
     cx.chg_nodes   = walk.bvh_nodes_fetched;
     cx.chg_leaves  = walk.bvh_leaves_fetched;
 
-    // What this step costs the shared front end: one FSM state per node, leaf,
-    // triangle, child box and instance descent that the newly-arrived line
-    // unlocked — and the front end retires those one at a time, for the whole RTU.
-    cx.fsm_states = nodes  * kRtuStatesPerNode
-                  + box    * kRtuStatesPerBox
-                  + leaves * kRtuStatesPerLeaf
-                  + tri    * kRtuStatesPerTri
-                  + inst   * kRtuStatesPerInst;
-    cx.img_states = nodes  * kRtuImageStatesPerNode
-                  + box    * kRtuImageStatesPerBox
-                  + leaves * kRtuImageStatesPerLeaf
-                  + tri    * kRtuImageStatesPerTri
-                  + inst   * kRtuImageStatesPerInst;
-    // Behind the last test fed, the PE pipeline drains while the context is
-    // PARKED — box and tri results both carry their context id, so waiting for
-    // one costs the shared front end nothing. A trail restart's re-descent is
-    // already in the node and box counts above.
-    uint32_t lat = 0;
-    if (box) lat = std::max(lat, BoxPe::pipe_depth());
-    if (tri) lat = std::max(lat, TriPe::pipe_depth());
-    lat += kRtuXformLatency * inst;
-    cx.pe_lat = lat;
-    perf_stats_.walker_cycles_total += cx.fsm_states * kRtuPhasesPerStep
-                                     + cx.img_states * kRtuPhasesImageAdd + lat;
+    // What this step costs the shared front end: the pass that takes the line,
+    // the walk's own passes, and the pass that requests the next line. A ray's
+    // first step takes no line: it is the reciprocal setup, if any, and the
+    // header request.
+    uint32_t recips = inst;
+    if (cx.launch) {
+      cx.launch = false;
+      passes = cx.setup ? kRtuSetupPasses : 0;
+      recips = cx.setup ? 1 : 0;
+    } else {
+      ++passes;
+    }
+    if (r.stalled) {
+      ++passes;
+    }
+    cx.fsm_states = passes;
+    cx.commit_rows = rows;
+    cx.commit_after = rows ? uint32_t(walk.walk_passes - walk.walk_commit_at) + (r.stalled ? 1 : 0) : 0;
+    // While it waits on a PE the context is parked: its result carries the
+    // context id, so the wait costs the shared front end nothing. A park
+    // stretches the turn from the pass that feeds the PE to the pass its result
+    // wakes by the PE's depth less one cycle; a box collection wakes its
+    // context a cycle later, off a register. The parks add up behind the
+    // step's passes.
+    uint32_t lat = parks * BoxPe::pipe_depth() + tri * (TriPe::pipe_depth() - 1) + inst * (kRtuXformLatency - 1);
+#if VX_CFG_RTU_BVH_WIDTH == 0
+    recips = 0; // the flat walk tests no boxes: no object reciprocal
+#endif
+    lat += recips * (kRtuSetupLatency - 1);
+    // a drain of n moves the context on n - 1 cycles after its last pass's turn
+    cx.pe_lat = lat ? lat + 1 : 0;
+    DT(3, "rtu-probe: trace=" << cx.trace << ", lane=" << cx.lane << ", nodes=" << nodes
+                              << ", box=" << box << ", leaves=" << leaves << ", tri=" << tri << ", inst=" << inst
+                              << ", states=" << cx.fsm_states << ", lat=" << lat
+                              << ", stalled=" << r.stalled);
+    perf_stats_.walker_cycles_total += cx.fsm_states * kRtuStateTurnCycles + cx.pe_lat;
 
     if (r.stalled) {
       cx.req_addr   = sv.miss_line;
+      cx.req_record = sv.miss_record;
+      cx.req_key = sv.miss_key;
       cx.next_state = CtxState::REQ;
     } else {
       s.lanes[cx.lane] = result;   // carries cb_pending if the ray yielded
@@ -588,152 +1278,153 @@ public:
       cx.next_state = CtxState::DONE;
     }
     cx.state = (cx.fsm_states || lat) ? CtxState::PE : cx.next_state;
+    if (cx.state != CtxState::PE)
+      end_step(cx);
+  }
+
+  // A step is over: the rows it decided went to the commit engine at the pass
+  // that decided them, the step's last passes before its end.
+  void end_step(Context &cx) {
+    if (cx.commit_rows != 0) {
+      const uint64_t queued = now_ - std::min<uint64_t>(now_, uint64_t(cx.commit_after) * kRtuStateTurnCycles);
+      commit_last_ = std::max(commit_last_, queued) + cx.commit_rows;
+      cx.commit_rows = 0;
+    }
     if (cx.state == CtxState::DONE) retire_context(cx);
   }
 
-  // The traversal front end. One select-execute machine serves the whole context
-  // array, so exactly one context advances one FSM state at a time — however many
-  // contexts are resident. A state costs two cycles, or three when it has to stage
-  // the fetched image before decoding it. A context that has run out of states
-  // drains its PE pipeline, which is not front-end work and does overlap.
+  // The traversal front end: SELECT / ALIGN / EXEC pipelined across contexts,
+  // one context selected per cycle. A selected context comes
+  // back to the select kRtuStateTurnCycles later, so one context alone advances a
+  // state every kRtuStateTurnCycles cycles while several interleave. A context
+  // that has run out of states drains its PE pipeline once its last state is out
+  // of the front end; that drain is not front-end work and does overlap.
+  //
+  // Selection is slot-major: it picks among one slot's contexts, round-robin
+  // by lane, and the slot it picks from was chosen the cycle before among the
+  // slots that would still have a ready context once that cycle's pick is taken.
+  // A slot that runs dry costs one idle selection before the other slot is
+  // picked; with a single busy slot it never switches.
   void run_front_end() {
-    const uint32_t n = uint32_t(contexts_.size());
+    constexpr uint32_t NT = VX_CFG_NUM_THREADS;
+    const uint32_t ns = uint32_t(tslots_.size());
     bool busy = false;
 
-    if (step_cycles_left_ > 0) {
-      --step_cycles_left_;   // the selected context is still executing its state
-    } else {
-      for (uint32_t i = 0; i < n; ++i) {
-        uint32_t idx = (rr_exec_ + i) % n;
-        Context& cx = contexts_[idx];
-        if (!cx.valid || cx.state != CtxState::PE || cx.fsm_states == 0) continue;
-        uint32_t cost = kRtuPhasesPerStep;
-        if (cx.img_states != 0) {
-          --cx.img_states;
-          cost += kRtuPhasesImageAdd;
+    auto ready_at = [&](const Context &cx, uint64_t t) {
+      return cx.valid && cx.state == CtxState::PE && cx.fsm_states != 0 && cx.start_at <= t && cx.fe_ready_at <= t;
+    };
+
+    uint32_t base = fe_slot_ * NT;
+    int32_t picked = -1;
+    for (uint32_t i = 0; i < NT; ++i) {
+      uint32_t lane = (fe_rr_ + i) % NT;
+      Context &cx = contexts_[base + lane];
+      if (!ready_at(cx, now_)) {
+        continue;
+      }
+      --cx.fsm_states;
+      cx.fe_ready_at = now_ + kRtuStateTurnCycles;
+      fe_rr_ = (lane + 1) % NT;
+      picked = int32_t(base + lane);
+      ++perf_stats_.front_end_busy_ticks;
+      break;
+    }
+    // the next selection's slot, from the work ready then other than the
+    // context just selected
+    for (uint32_t k = 1; k <= ns; ++k) {
+      uint32_t s = (fe_slot_ + k) % ns;
+      bool pending = false;
+      for (uint32_t lane = 0; lane < NT && !pending; ++lane) {
+        if (int32_t(s * NT + lane) == picked) {
+          continue;
         }
-        --cx.fsm_states;
-        step_cycles_left_ = cost - 1;   // this cycle is the first of the state's cost
-        rr_exec_ = (idx + 1) % n;
-        ++perf_stats_.front_end_busy_ticks;
+        pending = ready_at(contexts_[s * NT + lane], now_ + 1);
+      }
+      if (pending) {
+        fe_slot_ = s;
         break;
       }
     }
 
-    for (uint32_t i = 0; i < n; ++i) {
+    for (uint32_t i = 0; i < contexts_.size(); ++i) {
       Context& cx = contexts_[i];
       if (!cx.valid || cx.state != CtxState::PE) continue;
       busy = true;
-      if (cx.fsm_states != 0) continue;   // still owes the front end
+      if (cx.start_at > now_) {
+        continue;
+      }
+      if (cx.fsm_states != 0) {
+        continue; // still owes the front end
+      }
+      if (cx.fe_ready_at > now_) {
+        continue; // its last state is still in the pipeline
+      }
       if (cx.pe_lat > 0) --cx.pe_lat;
       if (cx.pe_lat == 0) {
         cx.state = cx.next_state;
-        if (cx.state == CtxState::DONE) retire_context(cx);
+        end_step(cx);
       }
     }
     if (busy) ++perf_stats_.walker_busy_ticks;
   }
 
-  // A ray that has finished releases its context immediately — it does not sit
-  // bound while its trace's slowest sibling walks on. That tail is exactly what
-  // a per-slot static context partition would pay.
+  // A ray that has finished releases its context immediately.
   void retire_context(Context& cx) {
-    Slot& s = pool_.at(cx.slot);
-    assert(s.ctx_pending > 0 && "RTU: context retiring against an idle slot");
+    TraceEntry &s = traces_.at(cx.trace);
+    RTU_CHECK(s.ctx_pending > 0 && "RTU: context retiring against an idle trace");
     --s.ctx_pending;
     cx = Context{};
+    --bound_contexts_;
   }
 
-  // A slot whose every ray has retired writes its record — or queues the
-  // callbacks its rays raised.
-  void complete_slots() {
-    for (uint32_t i = 0; i < pool_.size(); ++i) {
-      Slot& s = pool_.at(i);
-      if (!s.in_use || s.state != SlotState::WALKING) continue;
-      if (s.ctx_pending != 0) continue;
-
-      bool any_cb = false;
-      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-        const LaneState& l = s.lanes[t];
-        if (!l.active || !l.cb_pending) continue;
-        any_cb = true;
-        if (raylog::enabled()) raylog::on_callback(this, i, t, l.cb_type);
-        QueueEntry e{i, s.req.warp_id, uint8_t(t),
-                     l.sbt_idx, l.cb_type,
-                     l.cand_t, l.cand_u, l.cand_v, l.cand_prim,
-                     l.cand_geometry,
-                     l.cand_instance, l.cand_custom,
-                     l.hit_attr,
-                     {l.cand_obj_o[0], l.cand_obj_o[1], l.cand_obj_o[2]},
-                     {l.cand_obj_d[0], l.cand_obj_d[1], l.cand_obj_d[2]}};
-        reform_.queue().push_back(e);
+  // The finalise walk of a round: the lanes that walked it to a closest-hit or
+  // miss shader stage its rows.
+  static uint32_t finalise_cycles(const TraceEntry &s) {
+    bool chs = false, miss = false;
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      const LaneState &l = s.lanes[t];
+      if (((s.round_lanes >> t) & 1) == 0 || !l.active || !l.cb_pending) {
+        continue;
       }
-      s.state = any_cb ? SlotState::IN_QUEUE : SlotState::RESP;
+      chs |= (l.cb_type == VX_RT_CB_TYPE_CHS);
+      miss |= (l.cb_type == VX_RT_CB_TYPE_MISS);
     }
+    if (!chs && !miss) {
+      return 0;
+    }
+    return kRtuFinRuns * ((chs ? kRtuFinChsCycles : 0) + (miss ? kRtuFinMissCycles : 0) + 1);
   }
 
-  void emit_completions() {
-    if (simobject_->rtu_rsp_out.empty()) return;
-    auto& port = simobject_->rtu_rsp_out.at(0);
-    for (uint32_t i = 0; i < pool_.size(); ++i) {
-      Slot& s = pool_.at(i);
-      if (!s.in_use || s.state != SlotState::RESP) continue;
-      if (port.full()) break;
-      RtuRsp rsp(s.req);
-      rsp.kind = RtuRspKind::TERMINAL;
-      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-        const LaneState& l = s.lanes[t];
-        if (!l.active) {
-          rsp.status[t] = VX_RT_STS_DONE_MISS;
-          continue;
-        }
-        if (l.hit) {
-          rsp.status[t]            = VX_RT_STS_DONE_HIT;
-          rsp.hit_t[t]             = l.hit_t;
-          rsp.hit_attr[t]          = l.hit_attr;
-          rsp.hit_bary_u[t]        = l.hit_u;
-          rsp.hit_bary_v[t]        = l.hit_v;
-          rsp.hit_primitive_id[t]  = l.hit_prim;
-          rsp.hit_instance_id[t]   = l.hit_instance_id;
-          rsp.hit_instance_custom[t] = l.hit_instance_custom;
-          rsp.hit_geometry_index[t] = l.hit_geometry;
-          rsp.obj_o_x[t]           = l.hit_obj_o[0];
-          rsp.obj_o_y[t]           = l.hit_obj_o[1];
-          rsp.obj_o_z[t]           = l.hit_obj_o[2];
-          rsp.obj_d_x[t]           = l.hit_obj_d[0];
-          rsp.obj_d_y[t]           = l.hit_obj_d[1];
-          rsp.obj_d_z[t]           = l.hit_obj_d[2];
-          ++perf_stats_.rays_hit;
-        } else {
-          rsp.status[t] = VX_RT_STS_DONE_MISS;
-          ++perf_stats_.rays_miss;
-        }
+  // A trace whose every ray has retired has its next record ready once the
+  // commit engine has staged every row and the round is finalised.
+  void complete_traces() {
+    for (uint32_t i = 0; i < traces_.size(); ++i) {
+      TraceEntry &s = traces_.at(i);
+      if (!s.in_use || s.state != TraceState::WALKING) {
+        continue;
       }
-      // The slot is NOT freed here: it still names the handle the kernel holds,
-      // so it stays live until the WAIT that consumes the record calls
-      // free_slot(). Until then it sits in EMITTED and is not re-sent.
-      rsp.slot_idx = i;
-      if (raylog::enabled()) raylog::on_terminal(this, i, s.req, s.lanes);
-      port.send(rsp);
-      DT(3, "rtu-core complete: tag=" << s.req.tag << ", slot=" << i);
-      s.state = SlotState::EMITTED;
+      if (s.ctx_pending != 0) {
+        continue;
+      }
+      if (commit_last_ > now_) {
+        continue; // the commit engine still stages its rows
+      }
+      if (!s.fin_started) {
+        s.fin_started = true;
+        s.fin_done_at = now_ + finalise_cycles(s);
+      }
+      if (s.fin_done_at > now_) {
+        continue;
+      }
+      s.fin_started = false;
+      decide_record(i);
     }
   }
 
   void sample_occupancy() {
     uint32_t slots_used = 0;
-    bool busy = false;
-    for (uint32_t i = 0; i < pool_.size(); ++i) {
-      const Slot& s = pool_.at(i);
-      if (s.in_use) ++slots_used;
-      // A slot is reserved before its rays arrive and stays emitted until the
-      // warp consumes its record; it holds no trace in either state.
-      if (s.in_use && s.state != SlotState::RESERVED && s.state != SlotState::EMITTED) {
-        busy = true;
-      }
-    }
-    if (busy) {
-      ++perf_stats_.rtu_busy_ticks;
+    for (auto o : tslots_) {
+      slots_used += (o >= 0);
     }
     uint32_t bound = 0, active = 0;
     for (const auto& cx : contexts_) {
@@ -747,47 +1438,80 @@ public:
     perf_stats_.slot_busy_ticks  += slots_used;
     perf_stats_.ctx_bound_ticks  += bound;
     perf_stats_.ctx_active_ticks += active;
+    if (slots_used != 0) {
+      ++perf_stats_.rtu_busy_ticks;
+    }
   }
 
   const RtuCore::PerfStats& perf_stats() const { return perf_stats_; }
 
-  int32_t allocate_slot(uint32_t core_id) {
-    return pool_.allocate(core_id);
-  }
-  void free_slot(uint32_t slot_idx) {
-    if (slot_idx >= pool_.size()) return;
-    pool_.free(slot_idx);
+  int dcr_write(uint32_t addr, uint32_t value) {
+    switch (addr) {
+    case VX_DCR_RTU_SPILL_BASE_LO:
+      spill_base_ = (spill_base_ & ~0xffffffffull) | value;
+      return 0;
+    case VX_DCR_RTU_SPILL_BASE_HI:
+      spill_base_ = (spill_base_ & 0xffffffffull) | (uint64_t(value) << 32);
+      return 0;
+    default:
+      return 0;
+    }
   }
 
 private:
-  RtuCore*             simobject_;
-  SlotPool             pool_;
+  RtuCore *simobject_;
+  uint32_t socket_id_;
+  uint64_t spill_base_ = 0;                 // device address of the spill region
+  int32_t evicting_ = -1;                   // trace whose rows are being spilled
+  bool ev_acked_ = false;                   // ... and the unit has seen its notice
+  bool ev_rwant_ = false;                   // ... and holds a CONTINUE for it
+  uint64_t ev_rows_done_at_ = 0;            // ... and its rows are out
+  TraceState ev_state_ = TraceState::READY; // what it was parked as
+  uint64_t ev_parked_ = 0;
+  uint32_t ev_gen_ = 0;
+  std::vector<RtuRsp> notices_;     // spill / restore notices to send
+  std::vector<uint64_t> notice_at_; // ... and each one's landing tick (0: book a cycle)
+  std::vector<TraceEntry> traces_;  // staging, {src, handle}
+  // The handle of the last record each {src, warp} window received.
+  std::vector<uint32_t> win_last_;
+  std::vector<int32_t> tslots_;        // slot -> trace entry, -1 free
+  std::vector<uint64_t> slot_free_at_; // a freed slot is admissible from then
   std::vector<Context> contexts_;
-  RtuCore::PerfStats   perf_stats_;
-  ReformationEngine    reform_;
+  uint32_t live_traces_ = 0;    // staging entries in use
+  uint32_t bound_contexts_ = 0; // contexts walking a ray
+  RtuCore::PerfStats perf_stats_;
+  RecordPort record_port_;
+  uint64_t now_ = 0; // RTU ticks since reset
 #if VX_CFG_RTU_BVH_WIDTH == 0
-  FlatWalker           flat_walker_;
+  FlatWalker flat_walker_;
 #else
-  Bvh4Walker           bvh4_walker_;
+  Bvh4Walker bvh4_walker_;
 #endif
-  MemoryEngine         mem_engine_;
-  // Coherency gather: octant signature of the most recently promoted slot.
-  uint8_t              last_signature_ = 0;
-  uint32_t             rr_req_ = 0;   // request-channel rotation
-  uint32_t             rr_exec_ = 0;  // front-end select rotation
-  uint32_t             step_cycles_left_   = 0;  // cycles owed by the state in flight
+  MemoryEngine mem_engine_;
+  // Coherency gather: octant signature of the most recently launched trace.
+  uint8_t last_signature_ = 0;
+  uint32_t rr_req_ = 0;          // request-channel rotation
+  uint32_t fe_slot_ = 0;         // slot the front end selects from
+  uint32_t fe_rr_ = 0;           // front-end lane rotation
+  uint64_t commit_last_ = 0;     // the commit engine's last queued row
+  uint64_t fill_busy_until_ = 0; // the fill engine streams one trace at a time
+  int32_t fill_pick_ = -1;       // the registered entry pick
+  bool flush_seen_ = false;
 };
 
 // ════════════════════════════════════════════════════════════════════
 
-RtuCore::RtuCore(const SimContext& ctx, const char* name, Socket* /*socket*/)
-  : SimObject<RtuCore>(ctx, name)
-  , rtu_req_in(this, VX_CFG_NUM_RTU_CORES, 2)
-  , rtu_rsp_out(this, VX_CFG_NUM_RTU_CORES)
-  , dcache_req_out(this, 1)
-  , dcache_rsp_in(this, 1, 2)
-  , impl_(new Impl(this))
-{}
+RtuCore::RtuCore(const SimContext &ctx, const char *name, Socket *socket)
+    : SimObject<RtuCore>(ctx, name)
+    , rtu_req_in(this, VX_CFG_NUM_RTU_CORES, 2)
+    , rtu_rsp_out(this, VX_CFG_NUM_RTU_CORES)
+    , dcache_req_out(this, 1)
+    , dcache_rsp_in(this, 1, 2)
+    , impl_(new Impl(this, socket->id())) {}
+
+int RtuCore::dcr_write(uint32_t addr, uint32_t value) {
+  return impl_->dcr_write(addr, value);
+}
 
 RtuCore::~RtuCore() {
   delete impl_;
@@ -798,11 +1522,4 @@ void RtuCore::on_tick()  { impl_->tick();  }
 
 const RtuCore::PerfStats& RtuCore::perf_stats() const {
   return impl_->perf_stats();
-}
-
-int32_t RtuCore::allocate_slot(uint32_t core_id) {
-  return impl_->allocate_slot(core_id);
-}
-void RtuCore::free_slot(uint32_t i) {
-  impl_->free_slot(i);
 }

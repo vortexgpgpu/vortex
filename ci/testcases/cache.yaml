@@ -350,6 +350,10 @@ tests:
   args: -f -n1
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_DCACHE_LAZY_FETCH=1
   flags: --perf=7
+# The host's pre-pattern must sit in memory, not in the L2: with the command
+# processor's DMA on the LLC (the default), the upload leaves every sector
+# fully written and resident, and the partially stored control lines then
+# loop back instead of reading memory. The DMA goes straight to memory here.
 - id: lazy_fetch-4
   via: blackbox
   drivers:
@@ -357,7 +361,7 @@ tests:
   - rtlsim
   app: lazy_fetch
   args: -f -n1
-  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1 -DVX_CFG_CP_LLC_CLIENT=0
   flags: --perf=7
   shape:
     cores: 4
@@ -386,6 +390,22 @@ tests:
   shape:
     warps: 32
     threads: 32
+# The same stream from four cores into a 16 KB write-back L2 with two sectors
+# per line: most fills evict a dirty victim, and a fill that starts a lazy
+# chain writes its victim back while the chain holds its reservation. The
+# bank's queue room must cover every writeback it has committed to.
+- id: wb_drain-l2-1
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: wb_drain
+  configs: -DVX_CFG_L2_SIZE=16384
+  args: -n32
+  shape:
+    cores: 4
+    warps: 4
+    threads: 4
+    l2cache: true
 # Both sectors of one sectored L2 line miss together from different warps and
 # cores: each must get its own fill, never chain behind the other sector's.
 - id: sector_merge-1
@@ -467,3 +487,23 @@ tests:
   args: -n16384 -s64 -d2
   shape:
     l2cache: true
+# PowerVR SDK GaussianBlur, 64x64, frame 0, on the timed 4-core 32x32 device
+# with an L2. Its third launch drove a lazy-fetch refetch past an older fill's
+# eviction of its line in the pipe; the refetch's replays re-tracked their miss
+# outside the admission reservation, and an admitted request's miss then found
+# the L2 MSHR full (aborted before the refetch waited for that fill). Serial timed SimX: about 20 minutes on a host at load 370, where the
+# SIMX_MT=5 lockstep build ran past 2 hours. Opt-in tier `apps`: needs
+# PVR_SDK_BIN and an X11 Mesa in PVR_MESA_PATH (see ci/pvr_app.sh).
+- id: pvr-gaussianblur-4c
+  via: script
+  drivers:
+  - simx
+  tier: apps
+  needs:
+  - pvr_sdk
+  xlen:
+  - 32
+  configs: -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_CORES=4 -DVX_CFG_L2_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_BVH_WIDTH=4 -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_AMO64_ENABLE
+  run: ci/pvr_app.sh GaussianBlur 64 0
+  touches:
+  - sim/simx/mem/

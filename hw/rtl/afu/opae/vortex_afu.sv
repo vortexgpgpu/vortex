@@ -348,7 +348,9 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
     // The CCI-P AFU has no dedicated platform interrupt pin — the CP
     // interrupt stays unconsumed here.
     wire cp_interrupt;
+    wire [63:0] cp_cycle;
     `UNUSED_VAR (cp_interrupt)
+    `UNUSED_VAR (cp_cycle)
 
     VX_cp_core cp_core (
         .clk        (clk),
@@ -360,7 +362,8 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
         .dbg_host_w_counts ('0),
         .dbg_host_r_counts ('0),
         .gpu_if     (cp_gpu_if),
-        .irq        (cp_interrupt)
+        .irq        (cp_interrupt),
+        .cycle      (cp_cycle)
     );
 
     // The CP is the sole launch + DCR source.

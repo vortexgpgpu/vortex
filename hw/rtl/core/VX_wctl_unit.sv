@@ -51,6 +51,12 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     wire is_join   = (execute_if.data.op_type == INST_SFU_JOIN);
     wire is_bar    = (execute_if.data.op_type == INST_SFU_BAR);
     wire is_wsync  = (execute_if.data.op_type == INST_SFU_WSYNC);
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    wire is_forder = (execute_if.data.op_type == INST_SFU_RASTER);
+`else
+    wire is_forder = 1'b0;
+`endif
+    wire forder_release = is_forder && execute_if.data.op_args.wctl.is_cond_neg;
 
     wire wctl_valid;
     wire tmc_valid, split_valid, sjoin_valid, wsync_valid;
@@ -167,9 +173,10 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
 
     // wspawn
 
+    wire wspawn_clamp = (| rs1_data[`VX_CFG_XLEN-1:NW_BITS+1]);
     wire [`VX_CFG_NUM_WARPS-1:0] wspawn_wmask;
     for (genvar i = 0; i < `VX_CFG_NUM_WARPS; ++i) begin : g_wspawn_wmask
-        assign wspawn_wmask[i] = (i < rs1_data[NW_BITS:0]) && (i != execute_if.data.header.wid);
+        assign wspawn_wmask[i] = (wspawn_clamp || ((NW_BITS+1)'(i) < rs1_data[NW_BITS:0])) && (i != execute_if.data.header.wid);
     end
     assign wspawn.wmask = wspawn_wmask;
     assign wspawn.pc    = from_fullPC(rs2_data);
@@ -180,26 +187,38 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
 
     // WSYNC: hold execute until this warp's pipeline is drained (alm_empty=1
     // means only WSYNC itself is pending — all prior instructions committed).
-    wire wsync_drain = execute_if.valid && is_wsync
-                    && !warp_ctl_if.warp_pending_alm_empty[wid_to_sfu_local(execute_if.data.header.wid)];
+    wire pending_alm_empty = warp_ctl_if.warp_pending_alm_empty[wid_to_sfu_local(execute_if.data.header.wid)];
+    wire wsync_drain = execute_if.valid && is_wsync && !pending_alm_empty;
 
-    // BAR (vx_barrier or vx_barrier_arrive) drains LSU before continuing.
-    wire lsu_sched_drained = (& warp_ctl_if.lsu_sched_empty) && warp_ctl_if.mmu_empty;
-    wire bar_drain = execute_if.valid && is_bar && !lsu_sched_drained;
+    // BAR (vx_barrier or vx_barrier_arrive) is a workgroup-scope memory barrier
+    // too: the warp's earlier instructions must have reached the LSU, and every
+    // request ahead of the barrier must have left the LSU blocks for the L1,
+    // and been taken by the local memory's engines, which keep a line's
+    // requests in order (lsu_store_empty covers both). Otherwise a store still
+    // in one LSU block's path, or waiting at its local-memory input, can lose
+    // arbitration to a load another block issues after the barrier.
+    // FRAG_RELEASE hands the pixel to the next fragment, so the merge it closes
+    // must have drained the same way.
+    wire mem_drained = pending_alm_empty
+                    && (& warp_ctl_if.lsu_sched_empty)
+                    && (& warp_ctl_if.lsu_store_empty)
+                    && (& warp_ctl_if.mmu_empty);
+    wire bar_drain = execute_if.valid && (is_bar || forder_release) && !mem_drained;
 
-    // Barriers, wspawn and warp retirement are core-wide requests to the shared
-    // unit. Only a barrier arrive writes a result, the barrier phase, so it alone
-    // completes once the unit has served it; every other request is posted,
-    // completing as it is accepted, and the warp resumes through its unlock path.
+    // Barriers, wspawn, warp retirement and the merge-order ops are core-wide
+    // requests to the shared unit. Only a barrier arrive writes a result, the
+    // barrier phase, so it alone completes once the unit has served it; every
+    // other request is posted, completing as it is accepted, and the warp
+    // resumes through its unlock path.
     wire bar_rsp_valid = is_bar && execute_if.data.op_args.wctl.is_bar_arrive;
     // tmc.tmask == 0; a predicate mask with active then-lanes is never empty
     wire is_exit   = (is_tmc && ~rs1_tmask_nz) || (is_pred && ~has_then && ~rs2_tmask_nz);
-    wire is_shared = execute_if.data.header.eop && (is_bar || is_wspawn || is_exit);
+    wire is_shared = execute_if.data.header.eop && (is_bar || is_wspawn || is_exit || is_forder);
     wire sh_posted = is_shared && ~bar_rsp_valid;
 
     // Ready is decided from the opcode: whether a tmc/pred exits depends on its
     // operand mask, so every tmc/pred waits for room for a posted request.
-    wire may_share = execute_if.data.header.eop && (is_bar || is_wspawn || is_tmc || is_pred);
+    wire may_share = execute_if.data.header.eop && (is_bar || is_wspawn || is_tmc || is_pred || is_forder);
     wire may_post  = may_share && ~bar_rsp_valid;
 
     // an exit is retired by the shared unit, which deactivates the warp itself
@@ -210,7 +229,16 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     reg       sh_phase;
 
     warp_shared_req_t sh_req;
-    assign sh_req.kind     = is_bar ? WSH_BAR : (is_wspawn ? WSH_WSPAWN : WSH_EXIT);
+`ifdef VX_CFG_EXT_RASTER_ENABLE
+    assign sh_req.kind     = is_bar    ? WSH_BAR :
+                             is_wspawn ? WSH_WSPAWN :
+                             is_forder ? (forder_release ? WSH_FRELEASE : WSH_FWAIT) :
+                                         WSH_EXIT;
+`else
+    assign sh_req.kind     = is_bar    ? WSH_BAR :
+                             is_wspawn ? WSH_WSPAWN :
+                                         WSH_EXIT;
+`endif
     assign sh_req.has_rsp  = ~sh_posted;
     assign sh_req.wid      = execute_if.data.header.wid;
     assign sh_req.bar      = bar;
@@ -289,7 +317,12 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
         end
     end
 
-    assign wsync_valid = wctl_valid && is_wsync;
+    // A barrier arrival waits only for its own drain, not for the barrier; a
+    // release resumes once the merge it closes has drained. A FRAG_WAIT resumes
+    // when the scheduler admits it to the merge.
+    assign wsync_valid = wctl_valid && (is_wsync
+                                     || (is_bar && execute_if.data.op_args.wctl.is_bar_arrive)
+                                     || forder_release);
 
     VX_pipe_register #(
         .DATAW (4 + NW_WIDTH + WCTL_WIDTH),

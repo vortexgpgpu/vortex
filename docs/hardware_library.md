@@ -958,24 +958,22 @@ Parameterized arithmetic units supporting various area/performance trade-offs.
 
 ---
 
-### VX_serial_mul
+### VX_mul_multipass
 
-**File:** `VX_serial_mul.sv`  
-**Purpose:** Iterative shift-and-add multiplier (ZipCPU algorithm).
+**File:** `VX_mul_multipass.sv`  
+**Purpose:** 64-bit integer multiply in passes through a pipelined 33 x 33 signed multiplier (the XLEN 64 ALU's multiplier).
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `A_WIDTH` | - | Operand A width |
-| `B_WIDTH` | - | Operand B width |
-| `R_WIDTH` | - | Result width |
-| `SIGNED` | 0 | Signed multiplication |
 | `LANES` | 1 | Number of parallel lanes |
+| `TAG_WIDTH` | 1 | Width of the tag carried with each operation |
+| `LATENCY` | 3 | The multiplier's pipeline depth |
 
 **Features:**
-- Iterative implementation -- minimal area, multi-cycle latency
-- Multi-lane support for throughput scaling
-- Signed and unsigned modes
-- Useful when DSP blocks are unavailable or area-constrained
+- 1 pass (MULW), 3 passes (MUL, low 64 bits) or 4 passes (MULH, MULHSU, MULHU)
+- Operands' high halves enter with their sign, so the high products need no correction step
+- An operation holds the input until its last pass issues; the result leaves `LATENCY + 1` cycles after it
+- Same DSP mapping as the 32-bit multiplier
 
 ---
 
@@ -1249,7 +1247,7 @@ Parameterized memory primitives with support for FPGA (LUTRAM/BRAM) and ASIC syn
 - Bit-level write enable (`WRENW` granularity)
 - Three read forms: registered address, registered data, combinational (see [Block RAM and asynchronous reads](#block-ram-and-asynchronous-reads))
 - FPGA: infers LUTRAM or BRAM based on `LUTRAM` parameter
-- ASIC: a registered read of block-RAM size maps to the SRAM macro (`VX_dp_ram_asic`); the registered-address form forwards the lanes written at the captured address around it. Other RAMs are flops
+- ASIC: a registered read of at least 32 words and 2 Kb (`ASIC_SRAM`, whatever `LUTRAM` says) maps to the SRAM macro (`VX_dp_ram_asic`); the registered-address form forwards the lanes written at the captured address around it. Other RAMs are flops
 - Optional output register for timing improvement
 - File-based initialization for preloaded content
 
@@ -1336,13 +1334,18 @@ Block RAMs and SRAM macros read only synchronously. `VX_dp_ram` and
 
 The form fixes the behaviour, identically in simulation and synthesis; size
 and `LUTRAM` only pick the implementation (`FORCE_BRAM`), locally, inside the
-RAM.
+RAM. On ASIC the placement hint does not count: an array of at least 32 words and
+2 Kb (`ASIC_SRAM`) is an SRAM macro in any form that reads synchronously, because
+the macro generator's smallest bank (256 words) holding it is about the size of
+its flip-flops or smaller. `VX_fifo_queue` reads such an array through the
+registered-address form, and the RAM fold folds a combinational read of one.
 
 **The RAM fold.** Write a read in whatever form the design needs; a
 combinational read of a `VX_dp_ram` is fine at any size. Every synthesis flow
 but Altera OPAE (which does not preprocess) runs `hw/scripts/ram_fold.py` on its preprocessed sources (`gen_sources.sh -P
 -F`) before any tool reads them. For each block-RAM-sized `VX_dp_ram` that reads
-combinationally and does not ask for `LUTRAM`, it computes the read address one
+combinationally and does not ask for `LUTRAM` (on ASIC: each of `ASIC_SRAM`
+size, `LUTRAM` or not), it computes the read address one
 cycle early and gives the RAM the registered-address form, reading on every
 cycle (`read` tied high), which reads exactly what the combinational read did:
 
@@ -1387,6 +1390,32 @@ them themselves. Only the CIRCT models, Beacon and Foldsim, elaborate them
 with CIRCT; `circt_elaborate.sh` writes a `<netlist>.memories.rpt` listing the
 RAMs that still read combinationally.
 
+### VX_async_ram
+
+**File:** `VX_async_ram.sv`  
+**Purpose:** Simple dual-port RAM whose write and read ports run on independent clocks — the storage of a clock-crossing FIFO.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `DATAW` | 1 | Data width in bits |
+| `SIZE` | 1 | Number of entries |
+| `LUTRAM` | 0 | Force distributed RAM |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `wclk` | input | 1 | Write clock |
+| `write` / `waddr` / `wdata` | input | 1 / ADDRW / DATAW | Write port, on `wclk` |
+| `rclk` | input | 1 | Read clock |
+| `read` / `raddr` | input | 1 / ADDRW | Read port, on `rclk` |
+| `rdata` | output | DATAW | `ram[raddr]` as of the last `rclk` edge with `read` high |
+
+**Features:**
+- Registered-data read: block RAM by its size (`FORCE_BRAM`), or distributed RAM with `LUTRAM`
+- No reset and no read-during-write rule: the two ports never share a clock, so a caller must not read an entry it is writing
+- The v3.0.3 CIRCT read-retiming pass used by Beacon expects a memory's reads on its write clock and rejects the block-RAM hint here; Vivado infers a true dual-clock block RAM
+
+---
+
 ### VX_fifo_queue
 
 **File:** `VX_fifo_queue.sv`  
@@ -1420,6 +1449,36 @@ RAMs that still read combinationally.
 - Configurable almost-full and almost-empty thresholds for flow control
 - Backed by `VX_dp_ram` for efficient storage
 - Optional output register for timing
+
+---
+
+### VX_async_fifo
+
+**File:** `VX_async_fifo.sv`  
+**Purpose:** FIFO between two unrelated clock domains.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `DATAW` | 1 | Data width |
+| `DEPTH` | 16 | Entries; a power of two, at least 4 |
+| `STAGES` | 2 | Synchronizer flip-flops per pointer bit |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `wclk`, `wreset` | input | 1 | Write clock and its synchronous reset |
+| `push`, `data_in` | input | 1, DATAW | Enqueue (ignored when full) |
+| `full` | output | 1 | No free entry, as the write side sees it |
+| `wr_space` | output | CLOG2(DEPTH)+1 | Free entries, as the write side sees it |
+| `rclk`, `rreset` | input | 1 | Read clock and its synchronous reset |
+| `pop` | input | 1 | Consume `data_out` |
+| `data_out` | output | DATAW | Head entry, valid while `empty` is low |
+| `empty` | output | 1 | No entry at the head |
+
+**Features:**
+- Gray-coded pointers cross through `VX_cdc_sync`; each side converts the other's pointer back to binary in a register, so `full` and `wr_space` are conservative by a few cycles and a write-side credit counter can trust them
+- First-word fall-through: the read port of `VX_async_ram` is the output register
+- Both resets must be asserted together, as at power-on; there is no flush port, so a client that abandons entries tags them and drops them on the read side (see `VX_display`)
+- Constraint: the two clocks are declared asynchronous; the synchronizer flops carry `ASYNC_REG`
 
 ---
 
@@ -1535,19 +1594,23 @@ Complex adapter modules for interfacing between different memory bus protocols a
 
 ---
 
-### VX_axi_adapter
+### VX_mem_to_axi
 
-**File:** `VX_axi_adapter.sv`  
-**Purpose:** Full AXI4 bus protocol adapter.
+**File:** `VX_mem_to_axi.sv`  
+**Purpose:** Vortex memory bus to AXI4 adapter.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `DATA_WIDTH` | - | AXI data width |
-| `ADDR_WIDTH_IN` | - | Internal address width (word) |
-| `ADDR_WIDTH_OUT` | - | AXI address width (byte) |
-| `TAG_WIDTH_IN` | - | Internal tag width |
-| `TAG_WIDTH_OUT` | - | AXI tag width |
-| `NUM_CHANNELS` | - | Number of AXI channels |
+| `DATA_WIDTH` | 512 | AXI data width |
+| `ADDR_WIDTH_IN` | 26 | Internal address width (word) |
+| `ADDR_WIDTH_OUT` | 32 | AXI address width (byte) |
+| `TAG_WIDTH_IN` | 8 | Internal tag width |
+| `TAG_WIDTH_OUT` | 8 | AXI ID width |
+| `NUM_PORTS_IN` | 1 | Input memory ports |
+| `NUM_BANKS_OUT` | 1 | AXI ports |
+| `INTERLEAVE` | 0 | Interleave lines across ports |
+| `TAG_BUFFER_SIZE` | 16 | Outstanding transactions per port |
+| `WRITE_TRACK_DEPTH` | 8 | Outstanding writes tracked per port |
 
 **Features:**
 - Full AXI4 protocol support:
@@ -1587,22 +1650,25 @@ Complex adapter modules for interfacing between different memory bus protocols a
 
 ---
 
-### VX_avs_adapter
+### VX_mem_to_avs
 
-**File:** `VX_avs_adapter.sv`  
-**Purpose:** Avalon-ST (Intel/Altera) bus adapter.
+**File:** `VX_mem_to_avs.sv`  
+**Purpose:** Vortex memory bus to Avalon-MM (Intel/Altera) adapter.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `DATA_WIDTH` | - | Avalon data width |
-| `ADDR_WIDTH_IN` | - | Internal address width |
-| `ADDR_WIDTH_OUT` | - | Avalon address width |
-| `BURST_WIDTH` | - | Burst count width |
-| `NUM_BANKS` | - | Number of memory banks |
-| `TAG_WIDTH` | - | Tag width |
+| `DATA_WIDTH` | 1 | Avalon data width |
+| `ADDR_WIDTH_IN` | 1 | Internal address width |
+| `ADDR_WIDTH_OUT` | 32 | Avalon address width |
+| `BURST_WIDTH` | 1 | Burst count width |
+| `NUM_PORTS_IN` | 1 | Input memory ports |
+| `NUM_BANKS_OUT` | 1 | Avalon banks |
+| `TAG_WIDTH` | 1 | Tag width |
+| `RD_QUEUE_SIZE` | 1 | Outstanding reads per bank |
+| `INTERLEAVE` | 0 | Interleave lines across banks |
 
 **Features:**
-- Avalon-ST address and burst count translation
+- Avalon-MM address and burst count translation
 - Single-cycle transaction support
 - Multi-bank routing
 - Tag buffer for response routing
@@ -1691,6 +1757,29 @@ Simple combinational modules for bit-level data manipulation.
 
 Modules for clock management, reset distribution, and edge detection.
 
+### VX_cdc_sync
+
+**File:** `VX_cdc_sync.sv`  
+**Purpose:** Multi-flop synchronizer bringing a signal into `clk`'s domain.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `DATAW` | 1 | Bits, each synchronized independently |
+| `STAGES` | 2 | Flip-flops in the chain (at least 2) |
+| `INIT` | 0 | Value held in reset |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `clk`, `reset` | input | 1 | Destination clock and its reset |
+| `data_in` | input | DATAW | Signal from another clock domain |
+| `data_out` | output | DATAW | Synchronized signal |
+
+**Features:**
+- `ASYNC_REG` on the chain so Vivado places the flops together and reports MTBF
+- Safe for levels, toggles and Gray codes only: a multi-bit value whose bits change together can be captured half-old, half-new
+
+---
+
 ### VX_clockgate
 
 **File:** `VX_clockgate.sv`  
@@ -1703,10 +1792,57 @@ Modules for clock management, reset distribution, and edge detection.
 | `clk_out` | output | 1 | Gated clock |
 
 **Features:**
-- Glitch-free output using a transparent latch
-- Latch is transparent while clock is low, capturing enable
-- Gated clock output is AND of latched enable and input clock
-- Use only under the clock-gating rules ([clocks_resets_power.md](guidelines/verilog/clocks_resets_power.md), V-CRP-7 and V-CRP-8): on FPGA it needs the flow's gated-clock conversion
+- Instantiates `VX_clockgate_asic`, the PDK's integrated clock-gating cell: a latch transparent while the clock is low captures `en`, so the gated clock is glitch-free
+- The cell's behavioural model is `hw/syn/libs/no_mem/VX_clockgate_asic.v`; the Yosys flow maps it to the PDK cell with `hw/syn/libs/icg/<pdk>.v`
+- Built only with `VX_CFG_CLOCK_GATING_ENABLE` on an ASIC flow: elaboration fails without the knob and on any other flow, which is how the FPGA flows refuse the knob; the Synopsys flow refuses it in its Makefile
+- Use only under the clock-gating rules ([clocks_resets_power.md](guidelines/verilog/clocks_resets_power.md), V-CRP-7 and V-CRP-8), through the wrappers below
+
+---
+
+### VX_idle_clockgate
+
+**File:** `VX_idle_clockgate.sv`  
+**Purpose:** Clock gate of a whole unit, instantiated by the unit's parent (V-CRP-7.2).
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `LINGER` | 16 | Cycles the gate stays open after `active` falls |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `clk_in` | input | 1 | Free-running source clock |
+| `reset` | input | 1 | Reset; the gate is open while it is high |
+| `active` | input | 1 | The unit's registered busy OR the valid of every port, in either direction |
+| `clk_en` | output | 1 | The gate's enable, for the parent's assertions |
+| `clk_out` | output | 1 | Gated clock for the unit's `clk` port |
+
+**Features:**
+- Wake latency 0: a valid opens the gate in the cycle it arrives
+- The parent asserts every port on its own (`clk_en || ~valid`), so a port missing from `active` fails in simulation
+- Used by `VX_socket` (each core) and `VX_cache_wrap` (each cache)
+
+---
+
+### VX_pipe_clockgate
+
+**File:** `VX_pipe_clockgate.sv`  
+**Purpose:** Clock gate of a fixed-latency pipeline whose stages have no load enable.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `DEPTH` | 1 | Pipeline latency in enabled cycles |
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `clk_in` | input | 1 | Free-running source clock |
+| `reset` | input | 1 | Reset; the gate is open while it is high |
+| `enable` | input | 1 | The pipeline's advance (stall when low) |
+| `valid_in` | input | 1 | A request enters the pipeline |
+| `clk_out` | output | 1 | Gated clock for the pipeline |
+
+**Features:**
+- Open while a request enters and for the DEPTH enabled cycles it is in flight
+- Used by the STD FPU sub-cores and the TCU FEDP array
 
 ---
 
@@ -1885,8 +2021,8 @@ Infrastructure for runtime debug observation and serial trace extraction.
 |---|--------|----------|------|---------|
 | 1 | VX_1rw1r_ram | Memory | Varies | 1 cycle |
 | 2 | VX_allocator | Allocator | Small | 0 cycles |
-| 3 | VX_avs_adapter | Memory Adapter | Large | Multi-cycle |
-| 4 | VX_axi_adapter | Memory Adapter | Large | Multi-cycle |
+| 3 | VX_mem_to_avs | Memory Adapter | Large | Multi-cycle |
+| 4 | VX_mem_to_axi | Memory Adapter | Large | Multi-cycle |
 | 5 | VX_axi_write_ack | Memory Adapter | Small | 0-1 cycles |
 | 6 | VX_bits_concat | Bit Manip | Zero | 0 cycles |
 | 7 | VX_bits_insert | Bit Manip | Zero | 0 cycles |
@@ -1910,52 +2046,53 @@ Infrastructure for runtime debug observation and serial trace extraction.
 | 25 | VX_fold_mul | Arithmetic | Medium | Configurable |
 | 26 | VX_generic_arbiter | Arbiter | Varies | 0 cycles |
 | 27 | VX_gto_arbiter | Arbiter | Medium | 0 cycles |
-| 28 | VX_index_buffer | Memory | Medium | 0-1 cycles |
-| 29 | VX_index_queue | Memory | Medium | 0-1 cycles |
-| 30 | VX_ks_adder | Arithmetic | Medium | O(log N) |
-| 31 | VX_lzc | Encoder | Small | O(log N) |
-| 32 | VX_matrix_arbiter | Arbiter | Medium | 0 cycles |
-| 33 | VX_mem_bank_adapter | Memory Adapter | Large | Multi-cycle |
-| 34 | VX_mem_coalescer | Memory Adapter | Large | Multi-cycle |
-| 35 | VX_mem_data_adapter | Memory Adapter | Medium | Multi-cycle |
-| 36 | VX_mem_scheduler | Scheduler | Large | Multi-cycle |
-| 37 | VX_multiplier | Arithmetic | Varies | Configurable |
-| 38 | VX_mux | Mux/Demux | Small | 0 cycles |
-| 39 | VX_nz_iterator | Stream Util | Small | 0-1 cycles |
-| 40 | VX_onehot_encoder | Encoder | Small | O(log N) |
-| 41 | VX_onehot_mux | Mux/Demux | Small | 0 cycles |
-| 42 | VX_onehot_shift | Bit Manip | Small | 0 cycles |
-| 43 | VX_pe_serializer | Stream Util | Medium | Multi-cycle |
-| 44 | VX_pending_size | Counter | Small | 0-1 cycles |
-| 45 | VX_pipe_buffer | Buffer | Varies | N cycles |
-| 46 | VX_pipe_register | Buffer | Varies | N cycles |
-| 47 | VX_popcount | Arithmetic | Small | O(log N) |
-| 48 | VX_priority_arbiter | Arbiter | Small | 0 cycles |
-| 49 | VX_priority_encoder | Encoder | Small | O(log N) |
-| 50 | VX_reduce_tree | Arithmetic | Small | O(log N) |
-| 51 | VX_reset_relay | Sync | Small | 1 cycle |
-| 52 | VX_rom | Memory | Varies | 0-1 cycles |
-| 53 | VX_rr_arbiter | Arbiter | Medium | 0 cycles |
-| 54 | VX_scan | Encoder | Medium | O(log N) |
-| 55 | VX_scope_switch | Debug | Small | 0 cycles |
-| 56 | VX_scope_tap | Debug | Large | Multi-cycle |
-| 57 | VX_serial_div | Arithmetic | Small | Multi-cycle |
-| 58 | VX_serial_mul | Arithmetic | Small | Multi-cycle |
-| 59 | VX_shift_register | Buffer | Varies | N cycles |
-| 60 | VX_skid_buffer | Buffer | Small | 0-1 cycles |
-| 61 | VX_sp_ram | Memory | Varies | 0-1 cycles |
-| 62 | VX_stream_arb | Interconnect | Medium | 0-1 cycles |
-| 63 | VX_stream_buffer | Buffer | Small | 0-1 cycles |
-| 64 | VX_stream_dispatch | Stream Util | Medium | 0-1 cycles |
-| 65 | VX_stream_fork | Stream Util | Small | 0 cycles |
-| 66 | VX_stream_join | Stream Util | Small | 0 cycles |
-| 67 | VX_stream_omega | Interconnect | Large | O(log N) |
-| 68 | VX_stream_pack | Stream Util | Medium | 0-1 cycles |
-| 69 | VX_stream_switch | Interconnect | Medium | 0-1 cycles |
-| 70 | VX_stream_unpack | Stream Util | Medium | Multi-cycle |
-| 71 | VX_stream_xbar | Interconnect | Large | 0-1 cycles |
-| 72 | VX_stream_xpoint | Interconnect | Medium | 0-1 cycles |
-| 73 | VX_ticket_lock | Allocator | Small | 0-1 cycles |
-| 74 | VX_toggle_buffer | Buffer | Small | 1 cycle |
-| 75 | VX_transpose | Bit Manip | Zero | 0 cycles |
-| 76 | VX_wallace_mul | Arithmetic | Large | O(log N) |
+| 28 | VX_idle_clockgate | Sync | Small | 0 cycles |
+| 29 | VX_index_buffer | Memory | Medium | 0-1 cycles |
+| 30 | VX_index_queue | Memory | Medium | 0-1 cycles |
+| 31 | VX_ks_adder | Arithmetic | Medium | O(log N) |
+| 32 | VX_lzc | Encoder | Small | O(log N) |
+| 33 | VX_matrix_arbiter | Arbiter | Medium | 0 cycles |
+| 34 | VX_mem_bank_adapter | Memory Adapter | Large | Multi-cycle |
+| 35 | VX_mem_coalescer | Memory Adapter | Large | Multi-cycle |
+| 36 | VX_mem_data_adapter | Memory Adapter | Medium | Multi-cycle |
+| 37 | VX_mem_scheduler | Scheduler | Large | Multi-cycle |
+| 38 | VX_multiplier | Arithmetic | Varies | Configurable |
+| 39 | VX_mux | Mux/Demux | Small | 0 cycles |
+| 40 | VX_nz_iterator | Stream Util | Small | 0-1 cycles |
+| 41 | VX_onehot_encoder | Encoder | Small | O(log N) |
+| 42 | VX_onehot_mux | Mux/Demux | Small | 0 cycles |
+| 43 | VX_onehot_shift | Bit Manip | Small | 0 cycles |
+| 44 | VX_pe_serializer | Stream Util | Medium | Multi-cycle |
+| 45 | VX_pending_size | Counter | Small | 0-1 cycles |
+| 46 | VX_pipe_buffer | Buffer | Varies | N cycles |
+| 47 | VX_pipe_clockgate | Sync | Small | 0 cycles |
+| 48 | VX_pipe_register | Buffer | Varies | N cycles |
+| 49 | VX_popcount | Arithmetic | Small | O(log N) |
+| 50 | VX_priority_arbiter | Arbiter | Small | 0 cycles |
+| 51 | VX_priority_encoder | Encoder | Small | O(log N) |
+| 52 | VX_reduce_tree | Arithmetic | Small | O(log N) |
+| 53 | VX_reset_relay | Sync | Small | 1 cycle |
+| 54 | VX_rom | Memory | Varies | 0-1 cycles |
+| 55 | VX_rr_arbiter | Arbiter | Medium | 0 cycles |
+| 56 | VX_scan | Encoder | Medium | O(log N) |
+| 57 | VX_scope_switch | Debug | Small | 0 cycles |
+| 58 | VX_scope_tap | Debug | Large | Multi-cycle |
+| 59 | VX_serial_div | Arithmetic | Small | Multi-cycle |
+| 60 | VX_shift_register | Buffer | Varies | N cycles |
+| 61 | VX_skid_buffer | Buffer | Small | 0-1 cycles |
+| 62 | VX_sp_ram | Memory | Varies | 0-1 cycles |
+| 63 | VX_stream_arb | Interconnect | Medium | 0-1 cycles |
+| 64 | VX_stream_buffer | Buffer | Small | 0-1 cycles |
+| 65 | VX_stream_dispatch | Stream Util | Medium | 0-1 cycles |
+| 66 | VX_stream_fork | Stream Util | Small | 0 cycles |
+| 67 | VX_stream_join | Stream Util | Small | 0 cycles |
+| 68 | VX_stream_omega | Interconnect | Large | O(log N) |
+| 69 | VX_stream_pack | Stream Util | Medium | 0-1 cycles |
+| 70 | VX_stream_switch | Interconnect | Medium | 0-1 cycles |
+| 71 | VX_stream_unpack | Stream Util | Medium | Multi-cycle |
+| 72 | VX_stream_xbar | Interconnect | Large | 0-1 cycles |
+| 73 | VX_stream_xpoint | Interconnect | Medium | 0-1 cycles |
+| 74 | VX_ticket_lock | Allocator | Small | 0-1 cycles |
+| 75 | VX_toggle_buffer | Buffer | Small | 1 cycle |
+| 76 | VX_transpose | Bit Manip | Zero | 0 cycles |
+| 77 | VX_wallace_mul | Arithmetic | Large | O(log N) |

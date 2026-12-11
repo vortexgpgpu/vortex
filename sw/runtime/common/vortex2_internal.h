@@ -142,6 +142,21 @@ public:
     // Make one region's host writes visible to the CP (see callbacks.h).
     // Called after filling a staging buffer, before submitting its command.
     virtual vx_result_t host_mem_push (uint64_t cp_addr) = 0;
+
+    // Back a device-address range with memory / release it (see callbacks.h).
+    // has_dev_mem_map() is false on platforms whose device memory is always
+    // backed, where both calls do nothing.
+    virtual bool        has_dev_mem_map() const { return false; }
+    virtual vx_result_t dev_mem_map  (uint64_t /*addr*/, uint64_t /*size*/) { return VX_SUCCESS; }
+    virtual vx_result_t dev_mem_unmap(uint64_t /*addr*/) { return VX_SUCCESS; }
+
+    // ----- Imported host memory (see callbacks.h) -----
+    virtual vx_result_t mem_import(uint64_t dev_addr, void *host_ptr,
+                                   uint64_t size) = 0;
+    virtual vx_result_t mem_unimport(uint64_t dev_addr, uint64_t size) = 0;
+
+    // The device's clock in MHz, when it can tell (see callbacks.h).
+    virtual vx_result_t clock_rate(uint32_t* /*out_mhz*/) { return VX_ERR_NOT_SUPPORTED; }
 };
 
 // ============================================================================
@@ -191,6 +206,37 @@ public:
         if (!cb_.host_mem_push) return VX_SUCCESS;  // older backend: coherent
         return r(cb_.host_mem_push(dev_ctx_, cp_addr));
     }
+    bool has_dev_mem_map() const override {
+        return cb_.dev_mem_map != nullptr;
+    }
+    vx_result_t dev_mem_map(uint64_t addr, uint64_t size) override {
+        if (!cb_.dev_mem_map) return VX_SUCCESS;
+        return r(cb_.dev_mem_map(dev_ctx_, addr, size));
+    }
+    vx_result_t dev_mem_unmap(uint64_t addr) override {
+        if (!cb_.dev_mem_unmap) return VX_SUCCESS;
+        return r(cb_.dev_mem_unmap(dev_ctx_, addr));
+    }
+    vx_result_t mem_import(uint64_t dev_addr, void *host_ptr,
+                           uint64_t size) override {
+      if (!cb_.mem_import) {
+        return VX_ERR_NOT_SUPPORTED;
+      }
+      const int rc = cb_.mem_import(dev_ctx_, dev_addr, host_ptr, size);
+      return (rc == VX_ERR_NOT_SUPPORTED) ? VX_ERR_NOT_SUPPORTED : r(rc);
+    }
+    vx_result_t mem_unimport(uint64_t dev_addr, uint64_t size) override {
+      if (!cb_.mem_unimport) {
+        return VX_ERR_NOT_SUPPORTED;
+      }
+      return r(cb_.mem_unimport(dev_ctx_, dev_addr, size));
+    }
+    vx_result_t clock_rate(uint32_t* out_mhz) override {
+      if (!cb_.clock_rate) {
+        return VX_ERR_NOT_SUPPORTED;
+      }
+      return r(cb_.clock_rate(dev_ctx_, out_mhz));
+    }
 
 private:
     callbacks_t cb_;
@@ -239,7 +285,7 @@ public:
     vx_result_t cp_submit_launch();
 
     // Post one CMD_LAUNCH_QMD: the CP reads the KMU descriptor (a
-    // {count,(dcr_addr,value)...} list the caller staged to device memory at
+    // {count,reserved,(dcr_addr,value)...} list the caller staged to device memory at
     // `qmd_addr`) and replays it, then pulses start — one ring command in
     // place of a launch's ~18 CMD_DCR_WRITEs (NVIDIA QMD model). Flushed like
     // cp_submit_launch. Batch-aware.
@@ -251,10 +297,18 @@ public:
     // trailing COUT-drain discipline as cp_submit_launch_qmd.
     vx_result_t cp_submit_draw(uint64_t desc_addr);
 
+    // Post one CMD_LAUNCH_INDIRECT: arg0 = device address of a staged indirect
+    // launch descriptor (header + QMD body). cp_ring_append_ flushes ahead of
+    // it as for a transfer that reads device memory, and treats it as a
+    // launch whether or not it runs. Batch-aware.
+    vx_result_t cp_submit_launch_indirect(uint64_t ild_addr, bool launches);
+
     // True iff the CP decodes CMD_DRAW (OP_DRAW). When false, vx_enqueue_draw
     // streams the draw as a ring batch instead (functionally identical).
     bool cp_supports_draw() const { return cp_supports_draw_; }
     bool cp_supports_qmd()  const { return cp_supports_qmd_; }
+    bool cp_supports_indirect() const { return cp_supports_indirect_; }
+    bool cp_dma_llc_client() const { return cp_dma_llc_client_; }
 
     // Program the device MMU's SATP once, ahead of the first launch that
     // could translate. Called from every launch path.
@@ -296,6 +350,26 @@ public:
     vx_result_t cp_submit_dcr_read(uint32_t addr, uint32_t tag,
                                    uint32_t* out_value);
 
+    // A CMD_EVENT_WAIT: the ring holds until the 64-bit word at `addr`
+    // compares `op` against `value`. Used only on words the device advances
+    // by itself (the display engine's vblank record), so a wait never needs
+    // a later command of the ring to be satisfied.
+    enum class WaitOp : uint8_t { EQ = 0, GE = 1, GT = 2, NE = 3 };
+    struct CpWait {
+        uint64_t addr;
+        uint64_t value;
+        WaitOp   op;
+    };
+    vx_result_t cp_submit_event_wait(const CpWait& wait);
+
+    // Flip the display to the frame at `addr` (see vx_enqueue_present):
+    // after `wait` when given, flushes the device caches, then writes the
+    // scanout DCRs (FLIP_CTRL from `flags`, then the pitch and base), as one
+    // batch.
+    vx_result_t cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t flags,
+                                  const CpWait* wait);
+    bool        display_supported() const { return cp_display_; }
+
     // ----- CP-driven host<->device DMA (CMD_MEM_*) -----
     // The CP's VX_cp_dma engine performs the transfer; the host only
     // appends the descriptor to the ring. cp_submit_mem_copy moves
@@ -324,6 +398,20 @@ public:
     vx_result_t dev_read (void* dst, uint64_t dev_addr, uint64_t size);
     vx_result_t dev_copy (uint64_t dst, uint64_t src, uint64_t size);
 
+    // The rows of a rect transfer as one ring batch: one doorbell, one
+    // completion poll, and -- where the transfers land in imported memory the
+    // host reads in place -- one release flush after the last row instead of
+    // one after each. A row of dev_write_rows takes `size` bytes at `src`
+    // (an offset into `host_src`) to device address `dst`; one of
+    // dev_copy_rows copies device address `src` to `dst`.
+    struct DevRow {
+      uint64_t dst;
+      uint64_t src;
+      uint64_t size;
+    };
+    vx_result_t dev_write_rows(const DevRow *rows, size_t n, const void *host_src);
+    vx_result_t dev_copy_rows(const DevRow *rows, size_t n);
+
     // Drain COUT stream rings: copy out each hart's [rd,wr) bytes, print
     // "#slot: <line>", advance rd[]. Called every CP launch-wait poll
     // iteration — concurrent with the producing kernel, so back-pressure
@@ -348,12 +436,20 @@ public:
     // The CP is the sole DMA engine, so a device buffer is pure host-side
     // address bookkeeping in a MemoryAllocator the Device owns.
     vx_result_t mem_alloc  (uint64_t size, uint32_t flags, uint64_t* out_addr);
+    // Map the host pages at host_ptr into the device address space in place
+    // (VX_MEM_IMPORT_HOST). mem_free undoes it.
+    vx_result_t mem_import(void *host_ptr, uint64_t size, uint32_t flags,
+                           uint64_t *out_addr);
     vx_result_t mem_reserve(uint64_t addr, uint64_t size, uint32_t flags);
     // Allocates at `hint` when that range is free (reserved as mem_reserve
     // does), else anywhere mem_alloc would.
     vx_result_t mem_place  (uint64_t hint, uint64_t size, uint32_t flags,
                             uint64_t* out_addr);
     vx_result_t mem_free   (uint64_t addr);
+    // Point the pages of a VX_MEM_SPARSE range at the pages behind mem_addr,
+    // or back to unbound.
+    vx_result_t mem_bind   (uint64_t addr, bool bound, uint64_t mem_addr,
+                            uint64_t size);
     vx_result_t memory_info(uint64_t* out_free, uint64_t* out_used);
 
     // Decode a VX_CAPS_* id: the CP caps window (read via cp_reg_read +
@@ -368,6 +464,7 @@ private:
     // Allocate ring/head/cmpl buffers and program the CP regfile.
     // Called from Device::open() after the platform is ready.
     vx_result_t cp_init();
+    vx_result_t rtu_spill_init();
 
     // Clear Q_CONTROL.enable + CP_CTRL.enable and wait out the drain, so no
     // master is left running against memory the caller is about to release.
@@ -405,6 +502,10 @@ private:
     // either flag is set -- system-scope while llc_dirty_.
     vx_result_t cp_ring_append_(const void* cl, bool llc_clean = false);
     vx_result_t cp_ring_write_(const void* cl);
+    // Write back and drop every last-level cache line, and wait for it, unless
+    // no command since the last full flush can have left one (llc_lines_).
+    // Run before device pages change backing (mem_import).
+    vx_result_t cp_llc_drop_();
 
     // Build + submit a CMD_MEM_* descriptor (opcode, dst, src, size).
     // `physical` sets the CMD_MEM header flag so the CP DMA skips VM
@@ -445,6 +546,19 @@ private:
     std::unique_ptr<vortex::MemoryAllocator> pinned_mem_;
     uint64_t                       pinned_size_ = 0;
     uint64_t                       pinned_base_ = 0;
+    // Imported host ranges, keyed by device address: their physical base and
+    // page-rounded size.
+    std::map<uint64_t, std::pair<uint64_t, uint64_t>> imports_;
+    // Size of imports_, read under cp_mu_ without taking mu_.
+    std::atomic<uint32_t> num_imports_{0};
+    // The per-thread stacks' reservation in global_mem_ (0: none), released
+    // at teardown like any allocation.
+    uint64_t stack_resv_ = 0;
+    // Whether the OM aperture is reserved in global_mem_.
+    bool om_resv_ = false;
+    // Sparse reservations (VX_MEM_SPARSE), keyed by device address: their
+    // page-rounded size.
+    std::map<uint64_t, uint64_t> sparse_;
 
     // Lazily-loaded device/ISA caps words (read once from the CP regfile).
     uint64_t                       dev_caps_     = 0;
@@ -476,6 +590,11 @@ private:
     // may hold lines the CP DMA (when it reaches device memory beneath it)
     // would miss or later overwrite. Both flags are guarded by cp_mu_.
     bool                           llc_dirty_          = false;
+    // The last-level cache may hold a line, clean or dirty: a launch ran, or a
+    // CP transfer went through that cache, since the last full flush (which
+    // writes back and invalidates every line). Set at open, for whatever an
+    // earlier user of the device left there. Guarded by cp_mu_.
+    bool llc_lines_ = true;
     // Full cache flushes appended to the ring so far.
     std::atomic<uint64_t>          llc_epoch_{0};
     std::mutex                     cp_mu_;             // serialize ring writes
@@ -485,6 +604,15 @@ private:
     // open is per-thread state in device.cpp, not a member: a shared flag
     // would tell a non-owning submitter to append with no lock held.
     uint64_t                       cp_batch_target_    = 0;
+    // Inside dev_*_rows' batch: a transfer into imported memory leaves its
+    // release flush pending (cp_release_pending_) for the batch to append once
+    // after its last row. Touched only under cp_mu_.
+    bool cp_defer_release_ = false;
+    bool cp_release_pending_ = false;
+    vx_result_t dev_rows_(uint8_t opcode, const DevRow *rows, size_t n, uint64_t src_base);
+    // Whether a CMD_MEM_WRITE/COPY destination overlaps imported host memory.
+    // Takes mu_, which is never held while cp_mu_ is taken.
+    bool dma_writes_import_(const uint8_t *cl);
 
     // Bound on the teardown drain poll (cp_quiesce_). Generous, because the
     // in-flight command it waits out may be a whole kernel launch, and cheap,
@@ -507,9 +635,13 @@ private:
     // the OP_DRAW mirror). Discovered at open.
     bool                                cp_supports_draw_ = false;
     bool                                cp_supports_qmd_ = false;
+    // CP decodes CMD_LAUNCH_INDIRECT (CP DEV_CAPS bit 28).
+    bool                                cp_supports_indirect_ = false;
     // The CP DMA reaches device memory through the last-level cache (CP
-    // DEV_CAPS bit 28), so transfers never need that cache flushed.
+    // DEV_CAPS bit 29), so transfers never need that cache flushed.
     bool                                cp_dma_llc_client_ = false;
+    // A display engine answers the display DCRs (CP DEV_CAPS bit 29).
+    bool                                cp_display_        = false;
     class CpMemIO;
     std::unique_ptr<CpMemIO>            vm_io_;
     std::unique_ptr<vortex::VMManager>  vm_mgr_;
@@ -543,6 +675,10 @@ private:
     };
     std::mutex                     args_pool_mu_;
     std::vector<ArgsSlot>          args_pool_free_;
+
+    // Device memory a ray-tracing unit spills a trace it evicts to (0 without
+    // an RTU). Freed in ~Device.
+    uint64_t rtu_spill_addr_ = 0;
 };
 
 // ============================================================================
@@ -553,8 +689,12 @@ class Buffer : public RefCounted<Buffer> {
 public:
     static vx_result_t create (Device* dev, uint64_t size, uint32_t flags,
                                Buffer** out);
+    // VX_MEM_IMPORT_HOST: the buffer is the host range at host_ptr.
+    static vx_result_t create(Device *dev, uint64_t size, uint32_t flags,
+                              void *host_ptr, Buffer **out);
     static vx_result_t reserve(Device* dev, uint64_t address, uint64_t size,
                                uint32_t flags, Buffer** out);
+    vx_result_t bind(uint64_t off, Buffer* mem, uint64_t mem_off, uint64_t size);
     // At `hint` when that range is free, else anywhere (Device::mem_place).
     static vx_result_t place  (Device* dev, uint64_t hint, uint64_t size,
                                uint32_t flags, Buffer** out);
@@ -749,6 +889,17 @@ public:
     vx_result_t enqueue_dcr_read (uint32_t addr, uint32_t* host_dst,
                                   uint32_t nw, const vx_event_h* w,
                                   vx_event_h* out);
+    vx_result_t enqueue_display_mode(const vx_display_mode_t* mode,
+                                     vx_display_format_e format,
+                                     uint32_t nw, const vx_event_h* w,
+                                     vx_event_h* out);
+    vx_result_t enqueue_present  (Buffer* buf, uint64_t offset, uint32_t pitch,
+                                  uint32_t flags, const Device::CpWait* wait,
+                                  uint32_t nw, const vx_event_h* w,
+                                  vx_event_h* out);
+    vx_result_t enqueue_event_wait(const Device::CpWait& wait,
+                                   uint32_t nw, const vx_event_h* w,
+                                   vx_event_h* out);
 
     // Queue-ordered timeline ops. enqueue_signal advances `ev` to `value`
     // when the queue's prior work completes. enqueue_wait_value blocks the

@@ -1,97 +1,134 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 720" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 700" font-family="Helvetica, Arial, sans-serif">
   <defs>
-    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
     </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
+    </marker>
   </defs>
+
   <style>
-    .app  { fill:#eef2f6; stroke:#5a7184; stroke-width:1.5; }
-    .mesa { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
-    .plat { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
-    .sw   { fill:#f4faf4; stroke:#3a7d44; stroke-width:1.4; }
-    .mem  { fill:#fdf6e3; stroke:#b58900; stroke-width:1.4; }
-    .grp  { fill:none; stroke:#8899aa; stroke-width:1.3; stroke-dasharray:6 4; }
-    .t    { fill:#1b2733; font-size:15px; font-weight:bold; }
-    .th   { fill:#1b2733; font-size:13.5px; font-weight:bold; }
-    .ts   { fill:#44525f; font-size:12px; }
-    .tt   { fill:#5a6772; font-size:11.5px; font-style:italic; }
-    .flow { stroke:#444; stroke-width:1.9; fill:none; marker-end:url(#arr); }
-    .bnd  { stroke:#b58900; stroke-width:2; stroke-dasharray:9 5; fill:none; }
-    .lbl  { fill:#33404c; font-size:12px; }
-    .lblg { fill:#8a6d00; font-size:12px; font-weight:bold; }
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
+    .bnd     { stroke:#c0392b; stroke-width:1.4; stroke-dasharray:10 5; }
+    .bl      { fill:#c0392b; font-size:12.5px; font-style:italic; }
   </style>
 
-  <rect x="0" y="0" width="1080" height="720" fill="#ffffff"/>
-  <text x="24" y="32" class="t" font-size="18">Graphics software stack — Vulkan app to hardware, one-directional mesa → Vortex</text>
+  <rect x="0" y="0" width="1300" height="700" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Graphics software stack — layers, repositories and boundaries</text>
 
-  <!-- application -->
-  <rect x="300" y="52" width="480" height="44" rx="6" class="app"/>
-  <text x="540" y="80" class="th" text-anchor="middle">Vulkan application — vkCmdDraw / vkCmdDispatch / vkCmdTraceRays</text>
-  <path d="M 540 96 L 540 122" class="flow"/>
+  <!-- app -->
+  <rect x="40" y="56" width="560" height="46" rx="6" class="box"/>
+  <text x="52" y="86" class="tb">Vulkan application</text>
+  <text x="330" y="86" class="ts">records vkCmdDraw, submits</text>
 
-  <!-- mesa_vortex -->
-  <rect x="60" y="122" width="960" height="180" rx="6" class="grp"/>
-  <text x="76" y="145" class="t" fill="#8e4a7e">mesa_vortex (branch vortex_3.x) — the Vulkan / Gallium driver</text>
+  <!-- mesa -->
+  <rect x="20" y="124" width="1260" height="170" class="grp"/>
+  <text x="32" y="144" class="tt">Mesa fork (vortexgpgpu/mesa, branch vortex_3.1)</text>
 
-  <rect x="76" y="156" width="270" height="128" rx="6" class="mesa"/>
-  <text x="88" y="178" class="th">lavapipe</text>
-  <text x="88" y="197" class="ts">Mesa Vulkan frontend</text>
-  <text x="88" y="215" class="ts">→ Gallium pipe_context,</text>
-  <text x="88" y="233" class="ts">NIR shaders</text>
+  <rect x="40" y="156" width="250" height="118" rx="6" class="box"/>
+  <text x="52" y="180" class="tb">lavapipe</text>
+  <text x="52" y="202" class="ts">Vulkan → Gallium calls</text>
+  <text x="52" y="220" class="ts">and NIR shaders;</text>
+  <text x="52" y="238" class="ts">trims features for the</text>
+  <text x="52" y="256" class="ts">device</text>
 
-  <rect x="366" y="156" width="638" height="128" rx="6" class="mesa"/>
-  <text x="378" y="178" class="th">vortexpipe — Gallium driver (src/gallium/drivers/vortexpipe)</text>
-  <text x="378" y="200" class="ts">vp_screen · vp_context — caps + state + draw orchestration</text>
-  <text x="378" y="218" class="ts">vp_nir_to_llvm → vp_compile — VS/FS/compute NIR → .vxbin (FS per variant)</text>
-  <text x="378" y="236" class="ts">vp_nir_lower_ray_tracing_to_rtu — RT intrinsics → RTU ops</text>
-  <text x="378" y="254" class="ts">vp_raster — draw batch → front end + FF DCRs + delegated RASTER kick</text>
-  <text x="378" y="272" class="ts">kernels/gfx_frontend/ — build recipe (sources from the SDK; blob embedded)</text>
+  <rect x="350" y="156" width="420" height="118" rx="6" class="sw"/>
+  <text x="362" y="180" class="tb">vortexpipe</text>
+  <text x="362" y="202" class="ts">decorator on llvmpipe · NIR → .vxbin compiler</text>
+  <text x="362" y="220" class="ts">residency · draw batch · dispatch · fallback</text>
+  <text x="362" y="244" class="tt">embeds the front-end blob</text>
+  <text x="362" y="262" class="tt">vortexpipe_architecture.md</text>
 
-  <path d="M 346 220 L 366 220" class="flow"/>
+  <rect x="830" y="156" width="200" height="118" rx="6" class="box"/>
+  <text x="842" y="180" class="tb">llvmpipe</text>
+  <text x="842" y="202" class="ts">CPU fallback and</text>
+  <text x="842" y="220" class="ts">reference</text>
+
+  <rect x="1080" y="156" width="180" height="118" rx="6" class="box"/>
+  <text x="1092" y="180" class="tb">Vortex toolchain</text>
+  <text x="1092" y="202" class="ts">llvm-vortex clang</text>
+  <text x="1092" y="220" class="ts">vxbin.py</text>
+
+  <path d="M 165 102 L 165 154" class="flow"/>
+  <text x="173" y="116" class="lbl">vkCmd*</text>
+  <path d="M 290 215 L 348 215" class="flow"/>
+  <text x="296" y="207" class="lbl">draw_vbo</text>
+  <path d="M 770 200 L 828 200" class="flowb"/>
+  <text x="776" y="192" class="lbl">fallback</text>
+  <path d="M 770 250 L 900 250 L 900 300 L 1170 300 L 1170 276" class="flow"/>
+  <text x="1040" y="290" class="lbl">LLVM IR</text>
 
   <!-- SDK boundary -->
-  <line x1="60" y1="322" x2="1020" y2="322" class="bnd"/>
-  <text x="540" y="316" class="lblg" text-anchor="middle">SDK boundary — $VORTEX_PATH (install) / $VORTEX_HOME (source); vortex2 API + on-wire ABI (vx_gfx_abi.h)</text>
-  <path d="M 540 302 L 540 344" class="flow"/>
+  <line x1="20" y1="320" x2="1280" y2="320" class="bnd"/>
+  <text x="32" y="314" class="bl">SDK boundary — one way: Mesa reads $VORTEX_PATH (install) and $VORTEX_HOME (sources)</text>
 
-  <!-- prism_v3 -->
-  <rect x="60" y="344" width="960" height="320" rx="6" class="grp"/>
-  <text x="76" y="367" class="t" fill="#2e5e82">this tree — the Vortex platform (SDK + SimX + RTL), single source of truth</text>
+  <!-- this tree sw -->
+  <rect x="20" y="334" width="1260" height="152" class="grp"/>
+  <text x="32" y="354" class="tt">this tree — software</text>
 
-  <!-- sw layer -->
-  <rect x="76" y="380" width="928" height="120" rx="6" class="sw"/>
-  <text x="88" y="402" class="th" fill="#3a7d44">sw/ — VORTEX SDK (software)</text>
-  <text x="88" y="422" class="ts">sw/runtime — libvortex.so: vortex2 API · FrontEndPool · program_raster/om/tex emitters</text>
-  <text x="88" y="440" class="ts">sw/gfx — device kernels: expand_k + setup_k + binning_k + msaa_resolve_k, and libgfx_sw (SIMT software fallback)</text>
-  <text x="88" y="458" class="ts">sw/common — ABI contracts (vx_gfx_abi, gfx_frontend_abi, gfx_fs_desc_abi, gfx_sw_abi) + gfx_ff_model reference oracle</text>
-  <text x="88" y="476" class="ts">sw/kernel/include — vx_graphics.h (FF intrinsics: vx_om_export, vx_tex, vx_frag_*)</text>
-  <text x="88" y="494" class="tt">the SimX tests and vortexpipe compile the same sw/gfx sources — no copies, no drift</text>
+  <rect x="40" y="366" width="290" height="110" rx="6" class="unit"/>
+  <text x="52" y="390" class="tb">libvortex</text>
+  <text x="52" y="412" class="ts">sw/runtime · vortex2.h: devices,</text>
+  <text x="52" y="430" class="ts">memory, queues, vx_enqueue_draw</text>
+  <text x="52" y="448" class="ts">graphics.h · raytrace.h</text>
 
-  <path d="M 260 500 L 260 528" class="flow"/>
-  <path d="M 540 500 L 540 528" class="flow"/>
-  <path d="M 820 500 L 820 528" class="flow"/>
-  <text x="540" y="520" class="lbl" text-anchor="middle">backend — pick one at runtime (VORTEX_DRIVER)</text>
+  <rect x="350" y="366" width="290" height="110" rx="6" class="core"/>
+  <text x="362" y="390" class="tb">sw/gfx — device kernels</text>
+  <text x="362" y="412" class="ts">setup · binning · IA · scans · tess</text>
+  <text x="362" y="430" class="ts">mesh · transfers · AS encode</text>
+  <text x="362" y="448" class="ts">libgfx_sw (software units)</text>
 
-  <!-- backends -->
-  <rect x="76" y="528" width="280" height="118" rx="6" class="plat"/>
-  <text x="88" y="550" class="th">sim/simx — C++ model</text>
-  <text x="88" y="570" class="ts">raster_core · om_core · tex_core</text>
-  <text x="88" y="588" class="ts">(+ *_unit SFU-PE glue)</text>
-  <text x="88" y="606" class="ts">drives real cache traffic</text>
-  <text x="88" y="626" class="tt">SimX-first dev + eval; the oracle</text>
+  <rect x="660" y="366" width="300" height="110" rx="6" class="mem"/>
+  <text x="672" y="390" class="tb">sw/common — ABIs</text>
+  <text x="672" y="412" class="ts">vx_gfx_abi · gfx_frontend_abi</text>
+  <text x="672" y="430" class="ts">gfx_fs_desc_abi · gfx_sw_abi · ...</text>
+  <text x="672" y="448" class="ts">gfx_ff_model (reference model)</text>
 
-  <rect x="400" y="528" width="280" height="118" rx="6" class="plat"/>
-  <text x="412" y="550" class="th">hw/rtl — Verilog</text>
-  <text x="412" y="570" class="ts">VX_raster_* · VX_om_* · VX_tex_*</text>
-  <text x="412" y="588" class="ts">VX_graphics.sv cluster wrapper</text>
-  <text x="412" y="606" class="ts">rcache / ocache / tcache</text>
-  <text x="412" y="626" class="tt">300 MHz U55C signoff</text>
+  <rect x="980" y="366" width="280" height="110" rx="6" class="box"/>
+  <text x="992" y="390" class="tb">sw/kernel/include</text>
+  <text x="992" y="412" class="ts">vx_graphics.h · vx_raytrace.h</text>
+  <text x="992" y="430" class="ts">VX_types.h (CSR, DCR numbers)</text>
 
-  <rect x="724" y="528" width="280" height="118" rx="6" class="mem"/>
-  <text x="736" y="550" class="th">XRT / FPGA — Alveo U55C</text>
-  <text x="736" y="570" class="ts">synthesized bitstream</text>
-  <text x="736" y="588" class="ts">on-card execution</text>
-  <text x="736" y="626" class="tt">same SDK + kernels as above</text>
+  <path d="M 450 274 L 450 330 L 185 330 L 185 364" class="flow"/>
+  <text x="193" y="352" class="lbl">vx_* calls</text>
+  <path d="M 560 364 L 560 276" class="flowb"/>
+  <text x="568" y="350" class="lbl">kernel sources</text>
 
-  <text x="76" y="690" class="tt">All three backends run the identical SDK + kernels and are validated against the gfx_ff_model oracle and the tests/graphics PNGs.</text>
+  <!-- backend boundary -->
+  <line x1="20" y1="520" x2="1280" y2="520" class="bnd"/>
+  <text x="760" y="514" class="bl">backend boundary — same kernels and command lists</text>
+
+  <rect x="20" y="534" width="1260" height="146" rx="6" class="box"/>
+  <text x="32" y="556" class="tb">Backends — one of three, by VORTEX_DRIVER</text>
+
+  <rect x="40" y="566" width="380" height="96" rx="6" class="unit"/>
+  <text x="52" y="590" class="tb">SimX (sim/simx)</text>
+  <text x="52" y="612" class="ts">C++ model: raster · tex · om · rtu</text>
+  <text x="52" y="630" class="ts">cycle-level, same memory traffic</text>
+
+  <rect x="450" y="566" width="380" height="96" rx="6" class="unit"/>
+  <text x="462" y="590" class="tb">RTL simulation (hw/rtl)</text>
+  <text x="462" y="612" class="ts">VX_raster_* (with GEOM) · VX_tex_* ·</text>
+  <text x="462" y="630" class="ts">VX_om_* · VX_rtu_* · VX_graphics.sv</text>
+
+  <rect x="860" y="566" width="400" height="96" rx="6" class="unit"/>
+  <text x="872" y="590" class="tb">FPGA</text>
+  <text x="872" y="612" class="ts">the same RTL as a bitstream</text>
+
+  <path d="M 300 476 L 300 532" class="flow"/>
+  <text x="308" y="512" class="lbl">command lists, memory</text>
 </svg>

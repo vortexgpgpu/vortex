@@ -31,6 +31,8 @@
 #include <processor.h>
 #include <util.h>
 #include <cmd_processor.h>
+#include <display_engine.h>
+#include <launch_ckpt.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -38,6 +40,7 @@
 #include <cstdio>
 #include <future>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <utility>
 #include <stdint.h>
@@ -50,6 +53,7 @@ public:
   vx_device()
       : ram_(0, VX_VM_PAGE_SIZE),
         processor_(),
+        display_(make_display()),
         cp_(make_cp_hooks()) {
     ram_.enable_acl(false);   // the common-core allocator owns the address map
     processor_.attach_ram(&ram_);
@@ -76,11 +80,11 @@ public:
   // without a dedicated simulation thread.
   int cp_reg_write(uint32_t off, uint32_t value) {
     cp_.mmio_write(off, value);
-    for (int i = 0; i < 256 && cp_.busy(); ++i) cp_.tick();
+    this->tick_burst();
     return 0;
   }
   int cp_reg_read(uint32_t off, uint32_t* value) {
-    for (int i = 0; i < 256 && cp_.busy(); ++i) cp_.tick();
+    this->tick_burst();
     // Still busy after a full burst only when the CP is blocked on a kernel
     // running on the async sim thread; park the host's MMIO poll on the
     // future (bounded) instead of spinning a full core. Completion unblocks
@@ -129,6 +133,35 @@ public:
     return 0;
   }
 
+  // ----- Imported host memory -----
+  // Unified memory: the device pages of the range become the host's own. A
+  // kernel still running reads the page directory, so the remap waits for it;
+  // the caller holds the CP still, so no other one starts meanwhile.
+  int mem_import(uint64_t dev_addr, void *host_ptr, uint64_t size) {
+    if (future_.valid()) {
+      future_.wait();
+    }
+    // RAM aliases whole pages of its own size; a range the core placed on
+    // another granularity cannot be imported, and the caller mirrors it.
+    const uint64_t mask = ram_.page_size() - 1;
+    if ((dev_addr | size | reinterpret_cast<uintptr_t>(host_ptr)) & mask) {
+      return VX_ERR_NOT_SUPPORTED;
+    }
+    try {
+      ram_.alias(dev_addr, size, static_cast<uint8_t *>(host_ptr));
+    } catch (const std::exception &) {
+      return -1;
+    }
+    return 0;
+  }
+
+  int mem_unimport(uint64_t dev_addr, uint64_t size) {
+    if (future_.valid()) {
+      future_.wait();
+    }
+    ram_.unalias(dev_addr, size);
+    return 0;
+  }
 
 private:
   // The host pointer behind a cp_addr this backend handed out (cp_addr is the
@@ -147,6 +180,65 @@ private:
     std::abort();
   }
 
+  // Device memory, through the last-level cache when the CP is its client.
+  // Host memory has its own path (host_read/host_write).
+  void dram_read(uint64_t addr, void* dst, std::size_t bytes) {
+    if (processor_.cp_llc_client()) {
+      if (future_.valid()) {
+        future_.wait();
+      }
+      processor_.cp_mem_read(addr, dst, bytes);
+      return;
+    }
+    ram_.read(static_cast<uint8_t*>(dst), addr, bytes);
+  }
+
+  void dram_write(uint64_t addr, const void* src, std::size_t bytes) {
+    if (processor_.cp_llc_client()) {
+      if (future_.valid()) {
+        future_.wait();
+      }
+      processor_.cp_mem_write(addr, src, bytes, false);
+      return;
+    }
+    ram_.write(static_cast<const uint8_t*>(src), addr, bytes);
+  }
+
+  // One pixel clock per CP cycle: the scanout advances only in the tick
+  // bursts run around each MMIO access.
+  void tick_burst() {
+    for (int i = 0; i < 256 && cp_.busy(); ++i) {
+      cp_.tick();
+      if (display_) {
+        display_->tick();
+      }
+    }
+  }
+
+  // Device memory is not safe to touch while a kernel runs on the sim
+  // thread. The CP never does; the scanout can, so it waits for the kernel.
+  std::unique_ptr<DisplayEngine> make_display() {
+  #if VX_CFG_DISPLAY_ENABLED
+    DisplayEngine::Hooks h;
+    h.dram_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
+      if (future_.valid()) {
+        future_.wait();
+      }
+      this->dram_read(addr, dst, bytes);
+    };
+    h.dram_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
+      if (future_.valid()) {
+        future_.wait();
+      }
+      this->dram_write(addr, src, bytes);
+    };
+    h.cp_cycle = [this]() { return cp_.cycle(); };
+    return std::make_unique<DisplayEngine>(h);
+  #else
+    return nullptr;
+  #endif
+  }
+
   vortex::CommandProcessor::Hooks make_cp_hooks() {
     vortex::CommandProcessor::Hooks h;
     h.host_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
@@ -156,24 +248,10 @@ private:
       std::memcpy(this->host_ptr(addr, bytes), src, bytes);
     };
     h.dram_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
-      if (processor_.cp_llc_client()) {
-        if (future_.valid()) {
-          future_.wait();
-        }
-        processor_.cp_mem_read(addr, dst, bytes);
-        return;
-      }
-      ram_.read(static_cast<uint8_t*>(dst), addr, bytes);
+      this->dram_read(addr, dst, bytes);
     };
     h.dram_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
-      if (processor_.cp_llc_client()) {
-        if (future_.valid()) {
-          future_.wait();
-        }
-        processor_.cp_mem_write(addr, src, bytes, false);
-        return;
-      }
-      ram_.write(static_cast<const uint8_t*>(src), addr, bytes);
+      this->dram_write(addr, src, bytes);
     };
     if (processor_.cp_llc_client()) {
       // The CP DMA is a client of the last-level cache: transfers stay
@@ -191,13 +269,21 @@ private:
       }
     }
     h.vortex_dcr_write = [this](uint32_t addr, uint32_t value) {
+      if (display_ && DisplayEngine::owns(addr)) {
+        display_->dcr_write(addr, value);
+        return;
+      }
       // Wait for any background processor_.run() to finish before writing DCR.
       if (future_.valid()) {
         future_.wait();
       }
+      if (auto* ck = LaunchCkpt::saver()) ck->on_dcr_write(addr, value);   // SIMX_CKPT
       processor_.dcr_write(addr, value);
     };
     h.vortex_dcr_read = [this](uint32_t addr, uint32_t tag) -> uint32_t {
+      if (display_ && DisplayEngine::owns(addr)) {
+        return display_->dcr_read(addr);
+      }
       // Wait for any background processor_.run() to finish before reading DCR.
       if (future_.valid()) future_.wait();
       uint32_t v = 0;
@@ -205,6 +291,17 @@ private:
       return v;
     };
     h.vortex_start = [this]() {
+      if (auto* ck = LaunchCkpt::saver()) {   // SIMX_CKPT
+        if (ck->next_saved()) {
+          // write every cache level back to RAM (a system-scope flush), so the
+          // saved pages hold what the launch will read
+          if (future_.valid()) future_.wait();
+          uint32_t v = 0;
+          processor_.dcr_write(VX_DCR_BASE_CACHE_FLUSH, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+          processor_.dcr_read(VX_DCR_BASE_CACHE_FLUSH, 0, &v);
+        }
+        ck->on_launch(ram_);
+      }
       future_ = std::async(std::launch::async, [&] { processor_.run(); });
     };
     h.vortex_busy = [this]() -> bool {
@@ -216,6 +313,7 @@ private:
     // The future is pending from vortex_start until processor_.run()
     // returns, which can be before the CP's next tick.
     h.busy_from_start = true;
+    h.display = (display_ != nullptr);
     // ProcessorImpl decodes the MMU fault-report DCRs.
     h.mmu_fault_report = true;
     return h;
@@ -224,6 +322,7 @@ private:
   RAM ram_;
   Processor processor_;
   std::future<void> future_;
+  std::unique_ptr<DisplayEngine> display_;
   vortex::CommandProcessor cp_;
   std::mutex host_mu_;
   std::map<uint64_t, uint64_t> host_regions_;   // base -> size

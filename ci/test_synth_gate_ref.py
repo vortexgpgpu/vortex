@@ -132,11 +132,14 @@ def test_every_generator_configure_runs_is_a_ref_path():
     generator dependency, is taken from REV."""
     text = (ROOT / "configure").read_text()
     scripts = set(re.findall(r"\$SOURCE_DIR/([\w./-]+\.py)", text))
+    # A dependency loop names its scripts from the source root, as configure
+    # tests them ("$SOURCE_DIR/$dep").
     for loop in re.findall(r"for \w+ in ([^;]+); do", text):
         for name in loop.split():
             if name.endswith(".py"):
-                scripts.add("hw/scripts/" + name)
+                scripts.add(name)
     assert "ci/gen_config.py" in scripts
+    assert "hw/scripts/geom_setup_gen.py" in scripts
     for rel in sorted(scripts):
         assert (ROOT / rel).is_file(), rel
         assert under_ref_paths(rel), \

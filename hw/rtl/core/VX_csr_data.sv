@@ -39,6 +39,13 @@ import VX_fpu_pkg::*;
 
     VX_sched_csr_if.slave               sched_csr_if,
 
+`ifdef VX_CFG_EXT_TEX_ENABLE
+    // VX_CSR_TEX_DESC of the requesting warp: read at its wid, written at fire
+    input wire [`VX_CFG_XLEN-1:0]       tex_desc_rd_data,
+    output wire                         tex_desc_wr_valid,
+    output wire [`VX_CFG_XLEN-1:0]      tex_desc_wr_data,
+`endif
+
     // context of the request's CTA, read by req_cta_id
     input cta_ctx_t                     cta_ctx,
 
@@ -91,19 +98,12 @@ import VX_fpu_pkg::*;
     localparam WR_FCSR          = 4;
     localparam WR_MTVEC         = 5;
     localparam WR_TRAP          = 6;
+`ifdef VX_CFG_EXT_TEX_ENABLE
+    localparam WR_TEX_DESC      = WR_TRAP + NUM_TRAP_CSRS;
+    localparam NUM_WR           = WR_TEX_DESC + 1;
+`else
     localparam NUM_WR           = WR_TRAP + NUM_TRAP_CSRS;
-
-    function automatic logic [`VX_CFG_XLEN-1:0] csr_rmw(
-        input logic [INST_SFU_BITS-1:0] op,
-        input logic [`VX_CFG_XLEN-1:0]  value,
-        input logic [`VX_CFG_XLEN-1:0]  src
-    );
-        case (op)
-            INST_SFU_CSRRW: csr_rmw = src;
-            INST_SFU_CSRRS: csr_rmw = value | src;
-            default:        csr_rmw = value & ~src; // INST_SFU_CSRRC
-        endcase
-    endfunction
+`endif
 
     // Decode ////////////////////////////////////////////////////////////////
 
@@ -176,6 +176,11 @@ import VX_fpu_pkg::*;
             // mtval is read-only zero: no exception the core raises carries a trap value.
             `VX_CSR_MTVAL   : begin stable_w = '0; end
 
+        `ifdef VX_CFG_EXT_TEX_ENABLE
+            // only this unit writes it, at an earlier request's fire: stable
+            `VX_CSR_TEX_DESC: begin stable_w = tex_desc_rd_data; wr_sel_w[WR_TEX_DESC] = 1; end
+        `endif
+
             // The MPM counters are only reachable from the host; everything
             // else reads as zero.
             default:;
@@ -203,12 +208,27 @@ import VX_fpu_pkg::*;
         wr_data_r   <= wr_data_w;
     end
 
+`ifdef VX_CFG_VM_ENABLE
+    // The SATP write's operation and source, registered with the decode: the
+    // scheduler applies the read-modify-write to the shared CSR.
+    reg [INST_SFU_BITS-1:0]  satp_op_r;
+    reg [`VX_CFG_XLEN-1:0]   satp_src_r;
+    always @(posedge clk) begin
+        satp_op_r  <= req_op;
+        satp_src_r <= req_src;
+    end
+`endif
+
 `ifdef SIMULATION
     always @(posedge clk) begin
         if (~reset && req_fire) begin
             `ASSERT(stable_r == stable_w && live_sel_r == live_sel_w && wr_sel_r == wr_sel_w
                  && wr_enable_r == wr_enable_w && wr_data_r == wr_data_w,
                 ("%t: *** %s CSR 0x%0h changed between decode and fire (#%0d)", $time, INSTANCE_ID, req_addr, req_uuid));
+        `ifdef VX_CFG_VM_ENABLE
+            `ASSERT(~wr_sel_r[WR_SATP] || (satp_op_r == req_op && satp_src_r == req_src),
+                ("%t: *** %s SATP write changed between decode and fire (#%0d)", $time, INSTANCE_ID, req_uuid));
+        `endif
         end
     end
 `endif
@@ -289,9 +309,8 @@ import VX_fpu_pkg::*;
     assign sched_csr_if.trap_csr_wr_valid = write_sel[WR_TRAP +: NUM_TRAP_CSRS];
     assign sched_csr_if.trap_csr_wr_data  = wr_data_r;
 
-    // The per-core CSRs (mtvec, SATP) live in the core scheduler,
-    // shared by every SFU block, so their read-modify-write stays in the fire
-    // cycle.
+    // The per-core mtvec lives in the core scheduler, shared by every SFU
+    // block, so its read-modify-write stays in the fire cycle.
     wire [`VX_CFG_XLEN-1:0] live_wr_data = csr_rmw(req_op, live_data, req_src);
 
     assign sched_csr_if.mtvec_wr_valid = write_sel[WR_MTVEC];
@@ -306,9 +325,19 @@ import VX_fpu_pkg::*;
     `UNUSED_VAR ({write_sel[WR_FCSR], write_sel[WR_FRM], write_sel[WR_FFLAGS]})
 `endif
 
+`ifdef VX_CFG_EXT_TEX_ENABLE
+    assign tex_desc_wr_valid = write_sel[WR_TEX_DESC];
+    assign tex_desc_wr_data  = `VX_CFG_XLEN'(wr_data_r);
+`endif
+
 `ifdef VX_CFG_VM_ENABLE
+    // The per-core SATP CSR lives in the scheduler, shared by every SFU block.
+    // The scheduler applies the read-modify-write in block order, so a block
+    // hands it the operation and source, not a value computed from the SATP
+    // it reads: the write never depends on another block's write in the cycle.
     assign sched_csr_if.satp_wr_valid = write_sel[WR_SATP];
-    assign sched_csr_if.satp_wr_data  = live_wr_data;
+    assign sched_csr_if.satp_wr_op    = satp_op_r;
+    assign sched_csr_if.satp_wr_src   = satp_src_r;
 `else
     `UNUSED_VAR (write_sel[WR_SATP])
 `endif
@@ -334,6 +363,9 @@ import VX_fpu_pkg::*;
                 `VX_CSR_MTVAL,
                 `VX_CSR_PMPCFG0,
                 `VX_CSR_PMPADDR0,
+            `ifdef VX_CFG_EXT_TEX_ENABLE
+                `VX_CSR_TEX_DESC,
+            `endif
                 `VX_CSR_MSCRATCH:;
                 default: begin
                     `ASSERT(0, ("invalid CSR write address: %0h (#%0d)", req_addr, req_uuid));

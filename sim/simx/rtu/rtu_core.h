@@ -14,18 +14,18 @@
 // RtuCore.
 //
 // Cluster-scope SimObject that consumes RtuReq packets from per-core RtuUnits
-// and produces RtuRsp packets on completion. The walker (flat triangle list
-// when VX_CFG_RTU_BVH_WIDTH == 0, BVH4 traversal otherwise) issues dcache
+// and produces RtuRsp packets on completion. The walker (a flat TLAS over
+// triangle-list BLASes when VX_CFG_RTU_BVH_WIDTH == 0, BVH4 traversal
+// otherwise) issues dcache
 // loads for the scene, runs ray intersection, picks the closest accepted
 // hit, and emits an RtuRsp with VX_RT_STS_DONE_HIT (with hit_t /
 // barycentrics / primitive_id) or VX_RT_STS_DONE_MISS.
 
 #pragma once
 
-#include <memory>
+#include "rtu_types.h" // vortex::rtu::PerfStats
 #include "types.h"
-#include "rtu_types.h"  // vortex::rtu::PerfStats
-#include "rtu_unit.h"
+#include <memory>
 
 namespace vortex {
 
@@ -52,18 +52,7 @@ public:
 
   const PerfStats& perf_stats() const;
 
-  // The slot pool's credit gate. The per-core RtuUnit claims a slot at
-  // TRACE-issue time — before the macro-op enters the SFU — so a full pool
-  // stalls the warp at issue instead of jamming the in-order SFU head behind a
-  // TRACE that only a WAIT queued behind it could ever release. The claim also
-  // gives vx_rt_wtrace a real handle to write back. free_slot() returns the slot
-  // once the WAIT has consumed the record.
-  //
-  // Slots partition per core (RTU_SLOTS_PER_CORE), so one core cannot spend
-  // another's share. Returns the slot index, or -1 if this core is already at
-  // its quota — the caller retries next cycle.
-  int32_t allocate_slot(uint32_t core_id);
-  void    free_slot(uint32_t slot_idx);
+  int dcr_write(uint32_t addr, uint32_t value);
 
 protected:
   void on_reset();

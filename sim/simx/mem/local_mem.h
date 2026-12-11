@@ -17,8 +17,8 @@
 
 namespace vortex {
 
-// Warp-wide local memory. It takes whole warp requests from the LSU blocks,
-// one per cycle per engine (two engines with several LSU blocks), and serves
+// Warp-wide local memory, single-ported banks. It takes whole warp requests
+// from the LSU blocks, one per cycle, and serves
 // each in passes: each pass gives every bank to the lowest pending lane that
 // maps to it, and every pending read lane of the same word rides along. Lanes
 // left over replay in later passes, one every other cycle, and a request
@@ -38,7 +38,7 @@ public:
     uint32_t num_blocks;  // LSU blocks, one warp request port each
     uint32_t num_lanes;   // lanes of a warp request
     uint32_t B;           // log2 number of banks
-    uint32_t dma_clients; // row-wide DMA masters, served round-robin
+    uint32_t dma_clients; // row-wide DMA agents, each only writing or only reading
   };
 
   struct PerfStats {

@@ -14,21 +14,18 @@
 `include "VX_define.vh"
 
 // One bank of the warp-wide local memory (VX_lmem_unit): its SRAM, the port A
-// mux between the DMA port, an owed atomic write-back and the first engine's
-// pass, and, with atomics, the bank's read-modify-write and reservation logic.
-// Port B, present with two engines, serves the read engine.
+// mux between the DMA port, an owed atomic write-back and the engine's pass,
+// and, with atomics, the bank's read-modify-write and reservation logic.
 module VX_lmem_bank import VX_gpu_pkg::*; #(
     // Words in the bank
     parameter SIZE            = 1024,
     // Size of a word in bytes
     parameter WORD_SIZE       = `VX_CFG_XLEN/8,
-    // A second, read-only port for the read engine
-    parameter DUAL            = 0,
     // DMA port present
     parameter DMA_ENABLE      = 0,
     // Synthesize atomic-op + LR/SC logic
     parameter AMO_ENABLE      = 0,
-    // the first engine's per-lane payload and common attributes
+    // the engine's per-lane payload and common attributes
     parameter PAYLOAD_WIDTH   = 1,
     parameter ATTR_WIDTH      = 1,
 
@@ -46,25 +43,26 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
     input wire [WORD_WIDTH-1:0]      dma_wdata,
     input wire [WORD_SIZE-1:0]       dma_byteen,
 
-    // the first engine's pass
+    // the engine's pass
     input wire                       a_valid,
     input wire                       a_rw,
     input wire                       a_amo,
     input wire [ATTR_WIDTH-1:0]      a_attr,
     input wire [BANK_ADDR_WIDTH-1:0] a_addr,
     input wire [PAYLOAD_WIDTH-1:0]   a_payload,
-    // port A's SRAM output, and the first engine's response word
+    // the SRAM output, and the engine's response word
     output wire [WORD_WIDTH-1:0]     sram_rdata_a,
     output wire [WORD_WIDTH-1:0]     a_rdata,
 
-    // the read engine's pass
-    input wire                       b_valid,
-    input wire [BANK_ADDR_WIDTH-1:0] b_addr,
-    output wire [WORD_WIDTH-1:0]     b_rdata
+    // a wide atomic's pass, and its write-back to this bank
+    input wire                       wide_pass,
+    input wire                       wide_wr,
+    input wire [BANK_ADDR_WIDTH-1:0] wide_row,
+    input wire [WORD_WIDTH-1:0]      wide_wdata
 );
     localparam AMO_OP_WIDTH  = $bits(amo_op_e);
 `ifdef VX_CFG_EXT_ZACAS_ENABLE
-    localparam AMO_CMP_WIDTH = `VX_CFG_XLEN;
+    localparam AMO_CMP_WIDTH = AMO_CMP_BITS;
 `endif
 
     // Without the DMA port no DMA access ever reaches the bank.
@@ -130,8 +128,11 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
 
         wire [AMO_OP_WIDTH-1:0] req_amo_op = a_attr[1 +: AMO_OP_WIDTH];
         wire req_amo_unsigned = a_attr[0];
+        // the wide-atomic bit above the op is VX_lmem_unit's (wide_pass)
+        `UNUSED_VAR (a_attr)
 
-        wire amo_accept = lsu_active && a_amo;
+        // a wide atomic's lane leaves the read-modify-write to the unit
+        wire amo_accept = lsu_active && a_amo && ~wide_pass;
 
         // Reservation commit stage. Every accepted request that can touch a
         // reservation -- an atomic, or a plain store -- reaches it one cycle
@@ -209,7 +210,7 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
         // A load-reserved leaves the word alone, and a failed
         // store-conditional must not store; every other atomic writes its
         // computed value back.
-        assign amo_wb_store = amo_wb_valid_r && ~amo_wb_is_lr_r && ~amo_wb_sc_fail_r;
+        assign amo_wb_store = (amo_wb_valid_r && ~amo_wb_is_lr_r && ~amo_wb_sc_fail_r) || wide_wr;
 
         always @(posedge clk) begin
             if (reset) begin
@@ -246,21 +247,23 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
         // shift. The addressed lane is recovered from the byteen: an atomic
         // is naturally aligned, so a .W to the upper lane never covers byte
         // 0 and a .D covers the full word.
-        wire [63:0] amo_old_lane;
-        wire [63:0] amo_rhs_lane;
-        wire [1:0]  amo_width;
+        wire [63:0]           amo_old_lane;
+        wire [63:0]           amo_rhs_lane;
+        wire [1:0]            amo_width;
+        wire [WORD_WIDTH-1:0] amo_lane_data;
         if (WORD_WIDTH == 64) begin : g_amo_lane
             wire lane_hi = ~amo_wb_byteen_r[0];
             assign amo_width    = (&amo_wb_byteen_r) ? 2'd3 : 2'd2;
             assign amo_old_lane = lane_hi ? {32'h0, amo_old_r[63:32]} : amo_old_r;
             assign amo_rhs_lane = lane_hi ? {32'h0, amo_wb_rhs_r[63:32]} : amo_wb_rhs_r;
-            assign amo_wb_data  = lane_hi ? {amo_new_word[31:0], 32'h0} : amo_new_word;
+            assign amo_lane_data = lane_hi ? {amo_new_word[31:0], 32'h0} : amo_new_word;
         end else begin : g_amo_word
             assign amo_width    = 2'd2;
             assign amo_old_lane = 64'(amo_old_r);
             assign amo_rhs_lane = 64'(amo_wb_rhs_r);
-            assign amo_wb_data  = amo_new_word[WORD_WIDTH-1:0];
+            assign amo_lane_data = amo_new_word[WORD_WIDTH-1:0];
         end
+        assign amo_wb_data = wide_wr ? wide_wdata : amo_lane_data;
         // VX_CFG_AMO_RS_SIZE sizes ONE shared LLC bank's contention; deployed
         // per lmem bank it multiplies by NUM_LMEM_BANKS x NUM_CORES. After
         // the holder-credit protocol a hot word maps to exactly one station,
@@ -310,8 +313,8 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
             `UNUSED_VAR (amo_new_word[63:WORD_WIDTH])
         end
 
-        assign amo_wb_addr   = amo_wb_addr_r;
-        assign amo_wb_byteen = amo_wb_byteen_r;
+        assign amo_wb_addr   = wide_wr ? wide_row : amo_wb_addr_r;
+        assign amo_wb_byteen = wide_wr ? {WORD_SIZE{1'b1}} : amo_wb_byteen_r;
 
     end else begin : g_no_amo
         assign amo_wb_store  = 1'b0;
@@ -323,13 +326,14 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
         assign sc_lane_hi    = 1'b0;
         `UNUSED_VAR ({a_amo, a_attr})
         `UNUSED_VAR (req_hart_id)
+        `UNUSED_VAR ({wide_pass, wide_wr, wide_row, wide_wdata})
     `ifdef VX_CFG_EXT_ZACAS_ENABLE
         `UNUSED_VAR (req_amo_cmp)
     `endif
     end
 
-    // Port A address / write-data / write-enable mux: DMA, an owed atomic
-    // write-back, or the first engine's pass. They never coincide.
+    // Address / write-data / write-enable mux: DMA, an owed atomic
+    // write-back, or the engine's pass. They never coincide.
     wire [BANK_ADDR_WIDTH-1:0] bank_sram_addr;
     wire [WORD_WIDTH-1:0]      bank_sram_wdata;
     wire [WORD_SIZE-1:0]       bank_sram_wren;
@@ -347,45 +351,22 @@ module VX_lmem_bank import VX_gpu_pkg::*; #(
     wire sram_read  = dma_read || (lsu_active && ~a_rw);
     wire sram_write = dma_wr_b || amo_wb_store || (lsu_active && a_rw);
 
-    if (DUAL) begin : g_dual_port
-        VX_1rw1r_ram #(
-            .DATAW (WORD_WIDTH),
-            .SIZE  (SIZE),
-            .WRENW (WORD_SIZE)
-        ) lmem_store (
-            .clk     (clk),
-            .reset   (reset),
-            .read_a  (sram_read),
-            .write_a (sram_write),
-            .wren_a  (bank_sram_wren),
-            .addr_a  (bank_sram_addr),
-            .wdata_a (bank_sram_wdata),
-            .rdata_a (sram_rdata_a),
-            .read_b  (b_valid),
-            .addr_b  (b_addr),
-            .rdata_b (b_rdata)
-        );
-    end else begin : g_single_port
-        VX_sp_ram #(
-            .DATAW    (WORD_WIDTH),
-            .SIZE     (SIZE),
-            .WRENW    (WORD_SIZE),
-            .OUT_REG  (1),
-            .RDW_MODE ("R")
-        ) lmem_store (
-            .clk   (clk),
-            .reset (reset),
-            .read  (sram_read),
-            .write (sram_write),
-            .wren  (bank_sram_wren),
-            .addr  (bank_sram_addr),
-            .wdata (bank_sram_wdata),
-            .rdata (sram_rdata_a)
-        );
-        assign b_rdata = '0;
-        `UNUSED_VAR (b_valid)
-        `UNUSED_VAR (b_addr)
-    end
+    VX_sp_ram #(
+        .DATAW    (WORD_WIDTH),
+        .SIZE     (SIZE),
+        .WRENW    (WORD_SIZE),
+        .OUT_REG  (1),
+        .RDW_MODE ("R")
+    ) lmem_store (
+        .clk   (clk),
+        .reset (reset),
+        .read  (sram_read),
+        .write (sram_write),
+        .wren  (bank_sram_wren),
+        .addr  (bank_sram_addr),
+        .wdata (bank_sram_wdata),
+        .rdata (sram_rdata_a)
+    );
 
     // A store-conditional returns its outcome, not the word it read: zero
     // for success, one for failure, positioned in the addressed lane for

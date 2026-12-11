@@ -27,7 +27,8 @@
     "VX_CFG_FSQRT_PE_RATIO": 4,
     "VX_CFG_FCVT_PE_RATIO": 4,
     "VX_CFG_FMA64_PE_RATIO": 2,
-    "VX_CFG_L1_LINK_LATENCY": 27
+    "VX_CFG_L1_LINK_LATENCY": 27,
+    "VX_CFG_EXT_LDST_WIDE_ENABLE": true
   },
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
@@ -69,6 +70,7 @@
     "VM_ENABLE, EXT_A_ENABLE, EXT_ZACAS_ENABLE, EXT_ZFHMIN_ENABLE, EXT_TFU_ENABLE, NUM_BARRIERS, EXT_TEX_ENABLE": "As in the other NVIDIA profiles: demand-paged MMU (introduced with Pascal), atomics with CAS, FP16, special-function units, 16 named barriers, texture units in every SM",
     "CP_LLC_CLIENT": "Host copies reach device memory through the L2 like every other client, so uploaded data is L2-resident at launch",
     "xlen": "64-bit machine: 64-bit pointers and FP64",
+    "EXT_LDST_WIDE_ENABLE": "128-bit vector loads and stores: SASS LDS.128, LDG.128 and STS.128, present since Fermi; PTX ld/st with a .v4 vector of .f32/.b32 elements, up to 128 bits per access (PTX ISA, ld and st instructions; CUDA C++ Programming Guide, device memory accesses: a naturally aligned 16-byte float4 load or store compiles to one 128-bit instruction). vx_flw.q and vx_fsw.q move four FP32 words per lane; a wide load is one instruction, whose words the LSU reads as XLEN-bit slots in phases of the warp's threads, so on the 64-bit core it needs 8-byte alignment",
     "reference": "fp32_lanes is the vendor FP32 core count (FP32 FMA lanes per chip, clock-free); dram_bandwidth_gbs the vendor peak. Checked by ci/profile_check.py. Latencies: Jia et al., Dissecting the NVIDIA Turing T4 GPU via Microbenchmarking (arXiv 1903.07486), Table 3.1: L1 hit 82 and L2 hit ~234 cycles on the P100. No DRAM latency is published, so dram_cycles is unchecked. Accel-Sim correlates this card (posted hardware runs: pascal-p100)",
     "L1_LINK_LATENCY": "27 core cycles each way between a core and its dcache, the L1/texture load pipeline, which the dcache bank pipeline (DCACHE_LATENCY) does not model: calibrated with ci/profile_check.py so the SimX pointer chase gives the 82-cycle L1 hit latency in 'reference'",
     "L2_LINK_LATENCY": "61 core cycles each way between an SM and the L2, the SM-to-L2 network: calibrated with ci/profile_check.py (after the L1 link) so the SimX pointer chase gives the 234-cycle L2 hit latency in 'reference'",

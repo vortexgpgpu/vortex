@@ -494,6 +494,21 @@ def test_simx_stage_model_change_is_r3(scratch):
     assert "pipeline-stage" in detectors(r)
 
 
+def test_simx_stage_assert_rename_is_not_r3(scratch):
+    repo, _ = scratch
+    before = SIMX.replace("  delay_ = 2;\n", "  __assert(delay_ < 8, \"delay\");\n  delay_ = 2;\n")
+    after = SIMX.replace("  delay_ = 2;\n", "  VX_ASSERT(delay_ < 8, \"delay\");\n  delay_ = 2;\n")
+    base = repo.commit({"sim/simx/scheduler.cpp": before}, "assert with the old macro")
+    head = repo.commit({"sim/simx/scheduler.cpp": after}, "rename the assert macro")
+    r = ci.Repo(repo.path)
+    try:
+        result = ci.classify(r, POLICY, base, head, "pull_request")
+    finally:
+        r.close()
+    assert "pipeline-stage" not in detectors(result)
+    assert "simx-rtl-lockstep" not in checks(result)
+
+
 def test_new_shared_stage_file_is_r3(scratch):
     r = run(scratch, {"hw/rtl/core/VX_ibuffer.sv": UNIT.replace("VX_unit", "VX_ibuffer")})
     assert "shared pipeline stage added" in contract(r, "pipeline-stage")
@@ -615,6 +630,28 @@ def test_rtl_gated_clock_is_r3(scratch):
     assert "clocking" in detectors(r)
     detail = [c for c in r["contracts"] if c["detector"] == "clocking"][0]["detail"]
     assert "adds: VX_clockgate, posedge core_clk" in detail
+
+
+def test_rtl_gated_clk_macro_and_wrappers_are_clocking(scratch):
+    r = run(scratch, {"hw/rtl/fpu/VX_gated_fpu.sv":
+                      "module VX_gated_fpu (input wire clk, input wire reset, input wire v);\n"
+                      "    wire unit_clk;\n"
+                      "    VX_pipe_clockgate #(.DEPTH (4)) cg (.clk_in (clk), .reset (reset), .enable (1'b1),\n"
+                      "                                        .valid_in (v), .clk_out (unit_clk));\n"
+                      "    always @(posedge `GATED_CLK(clk, unit_clk)) begin\n"
+                      "    end\n"
+                      "endmodule\n"})
+    assert "clocking" in detectors(r)
+    detail = [c for c in r["contracts"] if c["detector"] == "clocking"][0]["detail"]
+    assert "VX_pipe_clockgate" in detail and "`GATED_CLK" in detail
+    r = run(scratch, {"hw/rtl/VX_parent.sv":
+                      "module VX_parent (input wire clk, input wire reset, input wire a);\n"
+                      "    wire core_clk, en;\n"
+                      "    VX_idle_clockgate cg (.clk_in (clk), .reset (reset), .active (a),\n"
+                      "                          .clk_en (en), .clk_out (core_clk));\n"
+                      "    VX_unit unit (.clk (`GATED_CLK(clk, core_clk)));\n"
+                      "endmodule\n"})
+    assert "clocking" in detectors(r)
 
 
 def test_rtl_clk_only_is_not_clocking(scratch):

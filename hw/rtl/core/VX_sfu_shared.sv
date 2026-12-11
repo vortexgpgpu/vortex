@@ -124,14 +124,17 @@ module VX_sfu_shared import VX_gpu_pkg::*; #(
         .bus_out_if (rtu_arb_out_if)
     );
 
-    // A warp lives in exactly one SFU block, so {wid} alone names a beat's owner
-    // on the core's bus; the socket re-derives the core index.
+    // A warp lives in exactly one SFU block and a trace handle names its warp,
+    // so {hnd} alone names a beat's owner on the core's bus; the socket
+    // re-derives the core index.
     `UNUSED_VAR (rtu_arb_out_if[0].arm_data.src)
     `UNUSED_VAR (rtu_arb_out_if[0].req_data.src)
 
     assign rtu_bus_if.arm_valid             = rtu_arb_out_if[0].arm_valid;
     assign rtu_bus_if.arm_data.src          = 1'b0;
-    assign rtu_bus_if.arm_data.wid          = rtu_arb_out_if[0].arm_data.wid;
+    assign rtu_bus_if.arm_data.hnd          = rtu_arb_out_if[0].arm_data.hnd;
+    assign rtu_bus_if.arm_data.gen          = rtu_arb_out_if[0].arm_data.gen;
+    assign rtu_bus_if.arm_data.pl           = rtu_arb_out_if[0].arm_data.pl;
     assign rtu_bus_if.arm_data.mask         = rtu_arb_out_if[0].arm_data.mask;
     assign rtu_bus_if.arm_data.scene_base   = rtu_arb_out_if[0].arm_data.scene_base;
     assign rtu_bus_if.arm_data.flags        = rtu_arb_out_if[0].arm_data.flags;
@@ -143,13 +146,32 @@ module VX_sfu_shared import VX_gpu_pkg::*; #(
     assign rtu_bus_if.req_valid             = rtu_arb_out_if[0].req_valid;
     assign rtu_bus_if.req_data.kind         = rtu_arb_out_if[0].req_data.kind;
     assign rtu_bus_if.req_data.src          = 1'b0;
-    assign rtu_bus_if.req_data.wid          = rtu_arb_out_if[0].req_data.wid;
+    assign rtu_bus_if.req_data.hnd          = rtu_arb_out_if[0].req_data.hnd;
+    assign rtu_bus_if.req_data.aux          = rtu_arb_out_if[0].req_data.aux;
+    assign rtu_bus_if.req_data.lanes        = rtu_arb_out_if[0].req_data.lanes;
     assign rtu_bus_if.req_data.data         = rtu_arb_out_if[0].req_data.data;
     assign rtu_bus_if.req_data.cb_action    = rtu_arb_out_if[0].req_data.cb_action;
     assign rtu_arb_out_if[0].req_ready      = rtu_bus_if.req_ready;
 
+    // A record's tag carries back the block its arm came from, but a spill
+    // notice's names only the core: route every beat by its warp's block.
+    localparam RTU_BLK_SEL_BITS = arb_sel_bits(NB, 1);
     assign rtu_arb_out_if[0].win_valid      = rtu_bus_if.win_valid;
-    assign rtu_arb_out_if[0].win_data       = rtu_bus_if.win_data;
+    assign rtu_arb_out_if[0].win_data.notice  = rtu_bus_if.win_data.notice;
+    assign rtu_arb_out_if[0].win_data.is_cand = rtu_bus_if.win_data.is_cand;
+    assign rtu_arb_out_if[0].win_data.hnd     = rtu_bus_if.win_data.hnd;
+    assign rtu_arb_out_if[0].win_data.wid     = rtu_bus_if.win_data.wid;
+    assign rtu_arb_out_if[0].win_data.slot    = rtu_bus_if.win_data.slot;
+    assign rtu_arb_out_if[0].win_data.mask    = rtu_bus_if.win_data.mask;
+    assign rtu_arb_out_if[0].win_data.data    = rtu_bus_if.win_data.data;
+    if (RTU_BLK_SEL_BITS != 0) begin : g_win_blk
+        wire [SFU_BLOCK_W-1:0] win_blk = wid_to_sfu_block(rtu_bus_if.win_data.wid);
+        assign rtu_arb_out_if[0].win_data.tag = {rtu_bus_if.win_data.tag[RTU_CORE_TAG_WIDTH-1:RTU_BLK_SEL_BITS],
+                                                 RTU_BLK_SEL_BITS'(win_blk)};
+        `UNUSED_VAR (rtu_bus_if.win_data.tag[RTU_BLK_SEL_BITS-1:0])
+    end else begin : g_win_blk_0
+        assign rtu_arb_out_if[0].win_data.tag = rtu_bus_if.win_data.tag;
+    end
     assign rtu_bus_if.win_ready             = rtu_arb_out_if[0].win_ready;
 `endif
 

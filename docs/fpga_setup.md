@@ -1,5 +1,9 @@
 # FPGA Startup and Configuration Guide
 
+For the AMD Kria KV260 (a Zynq UltraScale+ SoC with HDMI/DisplayPort output),
+see [kria_setup.md](kria_setup.md): it has its own flow, runtime backend and
+kernel driver.
+
 ## Gaining Access to FPGA's with CRNCH
 If you are associated with Georgia Tech (or related workshops) you can use CRNCH's server to gain remote access to FPGA's. Otherwise, you can skip to the Xilinx or Intel (Altera) synthesis steps below.
 
@@ -165,6 +169,82 @@ FPGA_BIN_DIR=$(realpath hw/syn/xilinx/xrt/<build dir>/bin) \
 
 The same command with `--target=hw_emu` against a `hw_emu` build runs it in emulation
 (use a small `-n`, e.g. `-n16`, since emulation is slow).
+
+Synthesis for AMD Kria (KV260)
+----------------------
+
+On a Kria SoM the Vortex AFU sits in the programmable logic next to the
+Zynq UltraScale+ processing system (PS), and Linux on the board's Arm cores
+loads it as a *Kria app*. `hw/syn/xilinx/kria` builds the platform as a Vivado
+block design:
+
+| AFU port | PS port | use |
+|---|---|---|
+| `s_axi_ctrl` | `M_AXI_HPM0_FPD` | AFU and CP registers at `0xA000_0000` (64 KB) |
+| `m_axi_mem_0`, `m_axi_mem_1` | `S_AXI_HP0_FPD`, `S_AXI_HP1_FPD` | device memory, translated by the PS SMMU |
+| `m_axi_disp` | `S_AXI_HP2_FPD` | display scanout (its AFI QoS is raised by the driver, see `hw/syn/xilinx/kria/README.md`); with the display engine only |
+| `m_axi_host` | `S_AXI_HPC0_FPD` | host memory (CP ring, DMA), non-cacheable (see `sw/driver/kria/README.md`) |
+| `vid_*` | `dp_live_video_in_*` | video to the DisplayPort controller's live input; with the display engine only |
+| `interrupt`, `disp_interrupt` | `pl_ps_irq0[0]`, `pl_ps_irq0[1]` | CP (GIC SPI 89, held pulse), display (SPI 90, level; with the display engine only) |
+
+The display engine is in the image when `CONFIGS` has `-DVX_CFG_DISPLAY_ENABLE`
+(off by default, `VX_config.toml`); the `kv260` card has the video output it
+drives. Without it the image is compute-only: no scanout port, video link or
+display interrupt, and an overlay that leaves the DisplayPort alone.
+
+The kernel clock is an MMCM output at `KERNEL_FREQ` (the card's default,
+200 MHz, from `hw/syn/xilinx/platforms/kv260.toml`); the pixel clock is the
+PS video PLL (`dp_video_ref_clk`), constrained at 148.5 MHz (1080p60) and
+asynchronous to the kernel clock.
+
+### Build
+
+Source the Vivado settings first; the flow also needs `bootgen`, `sdtgen`,
+`lopper` and `dtc`, which come with them.
+
+```bash
+cd build/hw/syn/xilinx/kria
+make PLATFORM=kv260 TARGET=hw PREFIX=tcu CONFIGS="-DVX_CFG_EXT_TCU_ENABLE" > build.log 2>&1 &
+```
+
+It uses the same variables as the XRT and AVED flows (`PLATFORM`, `TARGET`,
+`PREFIX`, `CONFIGS`, `KERNEL_FREQ`, `JOBS`/`MAX_JOBS`, `PERF`, `DEBUG`,
+`SCOPE`, `IMPL_STRATEGY`, `IMPL_MAX_THREADS`); the card adds its own CONFIGS
+(two memory banks, 32-bit device addresses, no interleave). The build stops with an error when the routed design misses timing
+in either clock domain or when the MMCM cannot produce `KERNEL_FREQ`.
+`make validate` builds and validates the block design only.
+
+`<PREFIX>_<PLATFORM>_hw/bin` then holds:
+
+| file | |
+|---|---|
+| `vortex_afu.bit.bin`, `vortex_afu.dtbo`, `shell.json` | the Kria app |
+| `vortex_afu.dtsi` | the overlay's source |
+| `vortex_afu.bit`, `vortex_afu.xsa` | bitstream and fixed hardware platform |
+| `*.rpt`, `address_map.txt` | utilization, timing, CDC and clock reports, the block design's address map |
+
+The overlay is the PS part `lopper` derives from the XSA (bitstream loading,
+PL clocks, AFI port widths) plus the AFU node from the driver's fragment,
+`AFU_DTSI` (default `sw/driver/kria/vortex-kria-overlay.dtsi`). The flow
+checks that the fragment's registers and interrupt lines are the ones the block
+design assigned.
+
+### Load on the board
+
+On Kria Ubuntu, apps live under `/lib/firmware/xilinx/<app>/` and `xmutil`
+(the `dfx-mgr` front end) swaps them:
+
+```bash
+scp <PREFIX>_kv260_hw/bin/{vortex_afu.bit.bin,vortex_afu.dtbo,shell.json} kria:
+# on the board
+sudo mkdir -p /lib/firmware/xilinx/vortex
+sudo cp vortex_afu.bit.bin vortex_afu.dtbo shell.json /lib/firmware/xilinx/vortex/
+sudo xmutil listapps            # vortex is listed
+sudo xmutil unloadapp           # unloads the app currently loaded (the boot default)
+sudo xmutil loadapp vortex      # programs the PL and applies the overlay
+```
+
+`xmutil unloadapp` before every `loadapp`: only one app is loaded at a time.
 
 Synthesis for Intel (Altera) Boards
 ----------------------

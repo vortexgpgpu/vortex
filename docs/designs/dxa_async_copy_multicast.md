@@ -135,14 +135,14 @@ queue out to `NUM_DXA_UNITS` workers.
    walk replays each receiver's writes at `+r·smem_stride` — **serial**,
    `popcount(mask)` beats/word — and the last write per receiver sets
    `attr = {notify, bar_addr + (idx<<NB_BITS)}`.
-9. **LMEM + completion.** Writes go through the `VX_mem_unit` LMEM-DMA
-   priority arbiter (DXA = idx 0, TCU = idx 1). `VX_dxa_completion` snoops
+9. **LMEM + completion.** Writes go to the LMEM's DMA row-write port; the
+   TCU reads on the row-read port. `VX_dxa_completion` snoops
    the bank fire, reads the attr, and releases barriers via `txbar_bus_if`;
    software `arrive_and_wait` unblocks the consumer.
 
 **K-major / TCU tie-in.** `dest_kmajor` produces the transposed SMEM
 layout `smem[i0·tile1 + i1]` that the WGMMA B-tile path consumes directly
-from LMEM (the DXA and TCU share the LMEM-DMA port). K-major drains ~8×
+from LMEM (on the LMEM's DMA row-read port). K-major drains ~8×
 slower (1 element/beat) but is amortized over many WGMMA micro-ops.
 
 ---
@@ -200,16 +200,10 @@ descriptor programming `vortex::dxa::program_{1..5}d`,
    replace the flat `work_list` engine with Setup/AddrGen/GmemReq/RspBuf/
    SmemWr sub-objects for true RTL module-correspondence and on-demand
    address generation.
-4. **Dead-code cleanup**: remove the uninstantiated
-   [`VX_dxa_rsp_buf.sv`](../../hw/rtl/dxa/VX_dxa_rsp_buf.sv), the dead pkg
-   types (`dxa_issue_dec_t`, `dxa_worker_cmd_t`, `dxa_completion_info_t`,
-   `dxa_smem_done_t`), and correct the stale
-   [`VX_dxa_worker.sv:16`](../../hw/rtl/dxa/VX_dxa_worker.sv#L16) header
-   that still names 5 submodules including rsp_buf.
-5. **Reserved META extension fields** `SWIZZLE`/`INTERLEAVE`/`L2PROMO`
+4. **Reserved META extension fields** `SWIZZLE`/`INTERLEAVE`/`L2PROMO`
    ([`VX_types.toml:282-291`](../../VX_types.toml#L282)) — allocated but
    wired nowhere; placeholders for SMEM swizzling / L2 prefetch promotion.
-6. **Cross-issuer multicast** (`dxa_multicast_from(rank)`) and the
+5. **Cross-issuer multicast** (`dxa_multicast_from(rank)`) and the
    Hopper-style cross-core DSMEM path, plus a
    zero-arg `dxa_multicast` overload now feasible against the
    `get_cluster_size()` CSR.

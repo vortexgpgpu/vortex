@@ -1,159 +1,236 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 800" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 1016" font-family="Helvetica, Arial, sans-serif">
   <defs>
     <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
-    </marker>
-    <marker id="arrg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 z" fill="#b58900"/>
     </marker>
     <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#1c6ca8"/>
     </marker>
   </defs>
+
   <style>
-    .core { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
-    .unit { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
-    .mem  { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
-    .box  { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
-    .grp  { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
-    .t    { fill:#1b2733; font-size:15px; font-weight:bold; }
-    .ts   { fill:#44525f; font-size:12.5px; }
-    .tt   { fill:#5a6772; font-size:12px; font-style:italic; }
-    .flow { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
-    .flowg{ stroke:#b58900; stroke-width:1.8; fill:none; marker-end:url(#arrg); marker-start:url(#arrg); }
-    .flowb{ stroke:#1c6ca8; stroke-width:1.6; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
-    .lbl  { fill:#1c6ca8; font-size:12px; }
-    .lblg { fill:#8a6d00; font-size:12px; }
+    .box     { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; rx:6; }
+    .unit    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem     { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .sw      { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .core    { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .grp     { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .t       { fill:#1b2733; font-size:15px; }
+    .tb      { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .ts      { fill:#44525f; font-size:12.5px; }
+    .tt      { fill:#5a6772; font-size:12px; font-style:italic; }
+    .flow    { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#arr); }
+    .flowb   { stroke:#1c6ca8; stroke-width:1.8; fill:none; marker-end:url(#arrb); stroke-dasharray:7 4; }
+    .lbl     { fill:#1c6ca8; font-size:12px; }
+    .num     { fill:#c0392b; font-size:19px; font-weight:bold; }
   </style>
 
-  <rect x="0" y="0" width="1400" height="800" fill="#ffffff"/>
-  <text x="24" y="34" class="t" font-size="20">Vortex TEX — texture sampler microarchitecture</text>
+  <rect x="0" y="0" width="1400" height="1016" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Vortex TEX in its socket — one vx_tex request, issue to write-back</text>
 
-  <!-- ══════ SIMT core ══════ -->
-  <rect x="24" y="56" width="330" height="420" rx="6" class="grp"/>
-  <text x="36" y="80" class="t">SIMT core (×SOCKET_SIZE)</text>
+  <!-- ══════════ SIMT core ══════════ -->
+  <rect x="20" y="56" width="262" height="470" class="grp"/>
+  <text x="32" y="80" class="tb">SIMT core (× SOCKET_SIZE)</text>
 
-  <rect x="40" y="96" width="298" height="104" rx="6" class="core"/>
-  <text x="52" y="118" class="t">vx_tex (custom1 f3=5, R4)</text>
-  <text x="52" y="138" class="ts">rs1=u, rs2=v (Q9.23) · rs3=lod (level[.frac])</text>
-  <text x="52" y="154" class="ts">funct2 = stage · texel → rd (scoreboarded)</text>
-  <text x="52" y="174" class="tt">LOD in SW: vx_tex_auto_lod() from</text>
-  <text x="52" y="190" class="tt">quad ddx/ddy shuffles (helper lanes run)</text>
+  <rect x="34" y="96" width="240" height="232" rx="6" class="core"/>
+  <text x="46" y="122" class="num">①</text>
+  <text x="70" y="121" class="tb">Issue — VX_tex_unit</text>
+  <text x="46" y="144" class="ts">SFU processing element</text>
+  <text x="46" y="164" class="ts">vx_tex: u, v (Q9.23), lod operand</text>
+  <text x="46" y="182" class="ts">vx_tex_cmp: u, v (S.23), f32 ref</text>
+  <text x="46" y="200" class="ts">funct2: [0] stage, [1] descriptor</text>
+  <text x="46" y="222" class="ts">tag store, TEX_REQ_QUEUE_SIZE</text>
+  <text x="46" y="240" class="ts">entries (≥ 8): the header stays,</text>
+  <text x="46" y="258" class="ts">only {uuid, tag} travels</text>
+  <text x="46" y="282" class="tt">full tag store = issue stall</text>
+  <text x="46" y="300" class="tt">VX_CSR_TEX_DESC: per-warp</text>
+  <text x="46" y="316" class="tt">descriptor address (funct2[1])</text>
 
-  <rect x="40" y="216" width="298" height="130" rx="6" class="core"/>
-  <text x="52" y="238" class="t">VX_tex_unit — SFU PE (PE_IDX_TEX)</text>
-  <text x="52" y="258" class="ts">tag store (VX_index_buffer,</text>
-  <text x="52" y="274" class="ts">TEX_REQ_QUEUE_SIZE ≥ 8 entries):</text>
-  <text x="52" y="290" class="ts">header parked locally, {uuid, idx} on bus</text>
-  <text x="52" y="310" class="ts">= per-core outstanding-op MLP;</text>
-  <text x="52" y="326" class="ts">tag-matched ⇒ OOO completion safe</text>
+  <rect x="34" y="384" width="240" height="126" rx="6" class="core"/>
+  <text x="46" y="409" class="tb">Retire at the core</text>
+  <text x="46" y="432" class="ts">tag → parked header + texel</text>
+  <text x="46" y="450" class="ts">→ result_if → scoreboard → rd</text>
+  <text x="46" y="474" class="tt">responses may return out of</text>
+  <text x="46" y="490" class="tt">order; the tag matches them</text>
 
-  <rect x="40" y="362" width="298" height="96" rx="6" class="core"/>
-  <text x="52" y="384" class="t">writeback</text>
-  <text x="52" y="404" class="ts">response + parked header →</text>
-  <text x="52" y="420" class="ts">result_if → scoreboard → rd</text>
-  <text x="52" y="438" class="tt">no window op, no memory side effect</text>
+  <text x="307" y="228" class="lbl" text-anchor="middle" style="font-size:11px">request</text>
+  <text x="307" y="438" class="lbl" text-anchor="middle" style="font-size:11px">response</text>
 
-  <path d="M 189 200 L 189 216" class="flow"/>
-  <path d="M 338 281 L 416 281" class="flow"/>
-  <path d="M 416 410 L 338 410" class="flow"/>
-  <text x="362" y="273" class="lbl">req</text>
-  <text x="362" y="402" class="lbl">rsp</text>
+  <!-- ══════════ Socket ══════════ -->
+  <rect x="332" y="56" width="1054" height="864" class="grp"/>
+  <text x="344" y="80" class="tb">Socket</text>
 
-  <!-- ══════ Socket ══════ -->
-  <rect x="400" y="56" width="976" height="720" rx="6" class="grp"/>
-  <text x="412" y="80" class="t">Socket — TEX is socket-resident</text>
+  <rect x="344" y="150" width="128" height="380" rx="6" class="unit"/>
+  <text x="356" y="176" class="num">②</text>
+  <text x="380" y="175" class="tb">Arbitrate</text>
+  <text x="356" y="198" class="ts">VX_tex_bus_arb</text>
+  <text x="356" y="222" class="ts">SOCKET_SIZE</text>
+  <text x="356" y="240" class="ts">cores →</text>
+  <text x="356" y="258" class="ts">NUM_TEX_CORES</text>
+  <text x="356" y="276" class="ts">samplers,</text>
+  <text x="356" y="294" class="ts">round-robin</text>
+  <text x="356" y="320" class="tt">no ordering</text>
+  <text x="356" y="336" class="tt">contract:</text>
+  <text x="356" y="352" class="tt">a sample has</text>
+  <text x="356" y="368" class="tt">no side effect</text>
 
-  <rect x="416" y="216" width="180" height="210" rx="6" class="unit"/>
-  <text x="428" y="238" class="t">VX_tex_bus_arb</text>
-  <text x="428" y="258" class="ts">SOCKET_SIZE cores →</text>
-  <text x="428" y="274" class="ts">NUM_TEX_CORES</text>
-  <text x="428" y="290" class="ts">samplers, round-robin;</text>
-  <text x="428" y="306" class="ts">registered req + rsp</text>
-  <text x="428" y="322" class="ts">on fan-in</text>
-  <text x="428" y="346" class="tt">no ordering contract</text>
-  <text x="428" y="362" class="tt">needed — sampling is</text>
-  <text x="428" y="378" class="tt">side-effect-free</text>
+  <!-- ══════════ VX_tex_core ══════════ -->
+  <rect x="492" y="96" width="870" height="548" rx="6" class="unit"/>
+  <text x="508" y="122" class="tb">VX_tex_core × NUM_TEX_CORES (NUM_SFU_LANES lanes)</text>
 
-  <path d="M 596 230 L 648 230" class="flow"/>
-  <path d="M 648 380 L 596 380" class="flow"/>
-  <text x="608" y="222" class="lbl">req</text>
-  <text x="608" y="372" class="lbl">rsp</text>
 
-  <!-- ══════ tex core ══════ -->
-  <rect x="632" y="96" width="692" height="390" rx="6" class="unit"/>
-  <text x="644" y="120" class="t">VX_tex_core ×NUM_TEX_CORES (NUM_SFU_LANES wide, 1 request/cycle)</text>
+  <!-- ③ -->
+  <rect x="508" y="150" width="232" height="214" rx="6" class="box"/>
+  <text x="520" y="176" class="num">③</text>
+  <text x="544" y="175" class="tb">Select state · replay</text>
+  <text x="520" y="198" class="ts">state store: a row per stage (2),</text>
+  <text x="520" y="216" class="ts">8 descriptor rows; a desc miss</text>
+  <text x="520" y="234" class="ts">reads 7 × 16 B, a stage refreshes</text>
+  <text x="520" y="256" class="ts">per lane: filter, layer, 2 levels</text>
+  <text x="520" y="278" class="ts">one pass per level read:</text>
+  <text x="520" y="296" class="ts">mip-linear = 2 passes, 1 pair id</text>
+  <text x="520" y="320" class="tt">vx_tex_cmp refs wait in a slot</text>
+  <text x="520" y="338" class="tt">(TEX_REQ_QUEUE_SIZE slots)</text>
 
-  <rect x="648" y="136" width="200" height="110" rx="6" class="box"/>
-  <text x="660" y="158" class="t">stage select</text>
-  <text x="660" y="178" class="ts">funct2 muxes the DCR</text>
-  <text x="660" y="194" class="ts">bank (×2 stages);</text>
-  <text x="660" y="210" class="ts">mipoff per lane, per level</text>
-  <text x="660" y="230" class="tt">mip-linear: pair = {level,</text>
-  <text x="660" y="244" class="tt">level+1} + weight (lod.frac)</text>
+  <text x="712" y="396" class="lbl">pass 2 (mip-linear)</text>
 
-  <rect x="872" y="136" width="212" height="110" rx="6" class="box"/>
-  <text x="884" y="158" class="t">VX_tex_addr (2 stages)</text>
-  <text x="884" y="178" class="ts">±half-texel per level · wrap</text>
-  <text x="884" y="194" class="ts">(clamp/repeat/mirror/border);</text>
-  <text x="884" y="210" class="ts">scale ≫ (frac−blend−logdim+lod)</text>
-  <text x="884" y="226" class="ts">→ 4 tap offsets + blends / level;</text>
-  <text x="884" y="242" class="tt">border taps flagged · shift/add only</text>
+  <!-- ④ -->
+  <text x="774" y="228" class="lbl" text-anchor="middle">request</text>
+  <text x="774" y="242" class="lbl" text-anchor="middle">+ state</text>
 
-  <rect x="1108" y="136" width="200" height="110" rx="6" class="box"/>
-  <text x="1120" y="158" class="t">VX_tex_mem</text>
-  <text x="1120" y="178" class="ts">4 taps × 2 levels × lanes</text>
-  <text x="1120" y="194" class="ts">(level-major; level 1 only on</text>
-  <text x="1120" y="210" class="ts">mip blend); point-mask · dup-</text>
-  <text x="1120" y="226" class="ts">elim; LUTRAM staging queue</text>
-  <text x="1120" y="242" class="tt">rsp: align-rotate + stride cut</text>
+  <rect x="808" y="150" width="232" height="214" rx="6" class="box"/>
+  <text x="820" y="176" class="num">④</text>
+  <text x="844" y="175" class="tb">Address — VX_tex_addr</text>
+  <text x="820" y="198" class="ts">6 registers:</text>
+  <text x="820" y="218" class="ts">F: fold coord by wrap; level dim</text>
+  <text x="820" y="236" class="ts">0: coord × level dim</text>
+  <text x="820" y="254" class="ts">1: − ½ texel; 2 taps per axis,</text>
+  <text x="820" y="272" class="ts">    wrap or border flag; weights</text>
+  <text x="820" y="290" class="ts">2: row · pitch + column (3 regs)</text>
+  <text x="820" y="308" class="ts">    → 4 tap byte offsets per lane</text>
+  <text x="820" y="334" class="tt">a zero-weight tap is masked off</text>
 
-  <rect x="872" y="296" width="436" height="130" rx="6" class="box"/>
-  <text x="884" y="318" class="t">VX_tex_sampler (~10 cycles, pipelined)</text>
-  <text x="884" y="338" class="ts">format expand: 7 formats → A8R8G8B8; border taps take TEX_BORDER;</text>
-  <text x="884" y="354" class="ts">8 U-lerps (3 cyc) → 4 V-lerps (3 cyc) per lane and level, then</text>
-  <text x="884" y="370" class="ts">4 level-lerps (3 cyc, ÷256) blend the two mips (weight 0 ⇒ level 0)</text>
-  <text x="884" y="386" class="ts">lerp = (s + (s ≫ 8)) ≫ 8, s = a·(255−f) + b·f + 0x80 (exact ÷255)</text>
-  <text x="884" y="408" class="tt">point sampling: zero blend weights, same path</text>
+  <!-- ⑤ -->
+  <text x="1074" y="228" class="lbl" text-anchor="middle">tap</text>
+  <text x="1074" y="242" class="lbl" text-anchor="middle">offsets</text>
 
-  <rect x="648" y="296" width="200" height="130" rx="6" class="box"/>
-  <text x="660" y="318" class="t">response</text>
-  <text x="660" y="338" class="ts">texels + tag →</text>
-  <text x="660" y="354" class="ts">registered rsp buffer →</text>
-  <text x="660" y="370" class="ts">socket bus; tag-matched</text>
-  <text x="660" y="386" class="ts">at the issuing unit</text>
+  <rect x="1108" y="150" width="236" height="214" rx="6" class="box"/>
+  <text x="1120" y="176" class="num">⑤</text>
+  <text x="1144" y="175" class="tb">Fetch — VX_tex_mem</text>
+  <text x="1120" y="198" class="ts">≤ 4 taps × lanes per pass</text>
+  <text x="1120" y="216" class="ts">VX_mem_scheduler: one entry</text>
+  <text x="1120" y="234" class="ts">per pass (TEX_MEM_QUEUE_SIZE)</text>
+  <text x="1120" y="258" class="ts">dropped: point-sample, zero-</text>
+  <text x="1120" y="276" class="ts">weight and no-fraction upper-</text>
+  <text x="1120" y="294" class="ts">level taps; lanes reading the</text>
+  <text x="1120" y="312" class="ts">same texel fetch it once</text>
+  <text x="1120" y="338" class="tt">gathers 4 tap words per lane</text>
 
-  <path d="M 848 190 L 872 190" class="flow"/>
-  <path d="M 1084 190 L 1108 190" class="flow"/>
-  <path d="M 1240 246 L 1240 296" class="flow"/>
-  <text x="1250" y="276" class="ts">texels</text>
-  <path d="M 872 380 L 848 380" class="flow"/>
-  <text x="888" y="456" class="tt">tags carry everything — the pipeline holds no per-texture state</text>
+  <!-- tap reads to tcache (right corridor) -->
+  <text x="1366" y="668" class="lbl" text-anchor="end">tap reads</text>
 
-  <!-- gold tap bus: mem stage ↔ tcache, right-side corridor -->
-  <path d="M 1308 190 L 1340 190 L 1340 600" class="flowg"/>
-  <text x="1176" y="580" class="lblg">tap reads ↓ / texel data ↑</text>
+  <!-- ⑥ -->
+  <rect x="1108" y="430" width="236" height="150" rx="6" class="box"/>
+  <text x="1120" y="456" class="num">⑥</text>
+  <text x="1144" y="455" class="tb">Decode</text>
+  <text x="1120" y="478" class="ts">TEX_FMT: VX_tex_fetch +</text>
+  <text x="1120" y="496" class="ts">VX_tex_decode, 1 tap / cycle,</text>
+  <text x="1120" y="514" class="ts">TEX_DEC_STAGES + 1 registers</text>
+  <text x="1120" y="534" class="ts">base unit: byte select of a</text>
+  <text x="1120" y="552" class="ts">4 B word</text>
+  <text x="1120" y="572" class="tt">→ 32-bit tap word</text>
 
-  <!-- ══════ tcache ══════ -->
-  <rect x="900" y="600" width="460" height="156" rx="6" class="mem"/>
-  <text x="912" y="624" class="t">tcache — socket-private, READ-ONLY</text>
-  <text x="912" y="644" class="ts">8 KB · 1 bank · 2 ways · 16 MSHRs · no writes (immutable in-draw)</text>
-  <text x="912" y="660" class="ts">NUM_TCACHES = max(1, ceil(NUM_TEX_CORES / 4))</text>
-  <text x="912" y="676" class="ts">DCR flush on port 0 (texture uploads)</text>
-  <text x="912" y="696" class="ts">4 word taps per bilinear sample (8 mip-linear) ⇒ 0.25/cyc per bank;</text>
-  <text x="912" y="712" class="ts">banks are the tap-rate lever</text>
-  <text x="912" y="736" class="tt">misses merge into socket mem port 0 (icache/dcache/rtcache) → L2</text>
+  <text x="1218" y="606" class="lbl" text-anchor="end">tcache words (4 B,</text>
+  <text x="1218" y="620" class="lbl" text-anchor="end">or 16 B with TEX_FMT)</text>
 
-  <!-- ══════ DCR state ══════ -->
-  <rect x="416" y="600" width="460" height="156" rx="6" class="box"/>
-  <text x="428" y="624" class="t">DCRs 0x040–0x05F (×2 stage banks)</text>
-  <text x="428" y="644" class="ts">0x040 STAGE (programming bank select)</text>
-  <text x="428" y="660" class="ts">0x041 ADDR (64 B-block base) · 0x042 LOGDIM</text>
-  <text x="428" y="676" class="ts">0x043 FORMAT · 0x044 FILTER · 0x045 WRAP</text>
-  <text x="428" y="692" class="ts">0x046+lod MIPOFF (≤15) · 0x056 BORDER</text>
-  <text x="428" y="716" class="tt">all texture state is DCR-resident;</text>
-  <text x="428" y="732" class="tt">the request carries only {u, v, lod, stage}</text>
+  <!-- ⑦ -->
+  <text x="1074" y="448" class="lbl" text-anchor="middle">narrow</text>
+  <text x="1074" y="462" class="lbl" text-anchor="middle">taps</text>
+  <text x="1074" y="548" class="lbl" text-anchor="middle">wide</text>
+  <text x="1074" y="562" class="lbl" text-anchor="middle">taps</text>
 
-  <path d="M 860 600 L 860 270 L 750 270 L 750 246" class="flowb"/>
-  <text x="636" y="560" class="lbl">per-stage bank read (DCR broadcast)</text>
+  <rect x="808" y="414" width="232" height="108" rx="6" class="box"/>
+  <text x="820" y="440" class="num">⑦a</text>
+  <text x="856" y="439" class="tb">Filter — 8-bit</text>
+  <text x="820" y="460" class="ts">VX_tex_sampler, FILTER_LANES</text>
+  <text x="820" y="478" class="ts">lanes / cycle: border, compare,</text>
+  <text x="820" y="496" class="ts">gather, U → V lerps, level lerp</text>
+  <text x="820" y="514" class="tt">pass 1 of a pair → hold RAM</text>
+
+  <rect x="808" y="532" width="232" height="96" rx="6" class="box"/>
+  <text x="820" y="558" class="num">⑦b</text>
+  <text x="856" y="557" class="tb">Filter — wide</text>
+  <text x="820" y="578" class="ts">VX_tex_wide (TEX_FMT): half-</text>
+  <text x="820" y="596" class="ts">float taps, TEX_WIDE_STAGES</text>
+  <text x="820" y="614" class="ts">registers, 2 output slots</text>
+
+  <!-- ⑧ response -->
+  <text x="774" y="462" class="lbl" text-anchor="middle">texels</text>
+  <text x="774" y="572" class="lbl" text-anchor="middle">halves</text>
+
+  <rect x="508" y="430" width="232" height="190" rx="6" class="box"/>
+  <text x="520" y="456" class="num">⑧</text>
+  <text x="544" y="455" class="tb">Write back — response</text>
+  <text x="520" y="478" class="ts">lane groups assemble into</text>
+  <text x="520" y="496" class="ts">one response; registered</text>
+  <text x="520" y="514" class="ts">onto the socket bus</text>
+  <text x="520" y="540" class="tt">a pair's first pass sends</text>
+  <text x="520" y="556" class="tt">no response</text>
+
+
+  <!-- ══════════ DCR state ══════════ -->
+  <rect x="330" y="680" width="420" height="140" rx="6" class="box"/>
+  <text x="342" y="704" class="tb">DCRs 0x040–0x058 (2 stage shadows)</text>
+  <text x="342" y="726" class="ts">STAGE · ADDR · DIM · FORMAT · FILTER · WRAP</text>
+  <text x="342" y="744" class="ts">MIPOFF[0..15] · BORDER · LAYER_STRIDE</text>
+  <text x="342" y="762" class="ts">LAYOUT (TEX_FMT)</text>
+  <text x="342" y="788" class="tt">written by the CP over the DCR bus, broadcast</text>
+  <text x="342" y="804" class="tt">to every sampler; copied into the stage's row</text>
+
+  <text x="488" y="664" class="lbl">stage state</text>
+
+  <!-- ══════════ tcache ══════════ -->
+  <rect x="900" y="680" width="442" height="140" rx="6" class="mem"/>
+  <text x="912" y="704" class="tb">tcache — socket-private, read-only</text>
+  <text x="912" y="726" class="ts">8 KB · 1 bank · 2 ways · 16 MSHRs (defaults)</text>
+  <text x="912" y="744" class="ts">NUM_TCACHES = max(1, ⌈NUM_TEX_CORES / 4⌉)</text>
+  <text x="912" y="762" class="ts">emptied by the DCR flush (texture upload)</text>
+  <text x="912" y="788" class="tt">icache, dcache and rtcache share its</text>
+  <text x="912" y="804" class="tt">memory arbiter</text>
+
+  <!-- arrows, drawn over the boxes -->
+  <!-- ══════════ system neighbours ══════════ -->
+  <rect x="20" y="680" width="262" height="110" rx="6" class="sw"/>
+  <text x="32" y="704" class="tb">Command processor</text>
+  <text x="32" y="726" class="ts">writes texture state per draw</text>
+  <text x="32" y="744" class="ts">and flushes the tcache on a</text>
+  <text x="32" y="762" class="ts">texture upload (DCR bus)</text>
+
+  <rect x="900" y="852" width="442" height="52" rx="6" class="box"/>
+  <text x="912" y="875" class="tb">Socket memory arbiter</text>
+  <text x="912" y="894" class="ts">socket MMU translates under VM</text>
+
+  <rect x="900" y="944" width="442" height="52" rx="6" class="mem"/>
+  <text x="912" y="967" class="tb">L2 → device memory</text>
+  <text x="912" y="986" class="ts">textures and descriptors</text>
+
+  <path d="M 274 236 L 344 236" class="flow"/>
+  <path d="M 344 446 L 274 446" class="flow"/>
+  <path d="M 472 250 L 508 250" class="flow"/>
+  <path d="M 700 364 C 700 402 640 402 640 368" class="flow"/>
+  <path d="M 740 250 L 808 250" class="flow"/>
+  <path d="M 1040 250 L 1108 250" class="flow"/>
+  <path d="M 1344 250 L 1374 250 L 1374 754 L 1342 754" class="flow"/>
+  <path d="M 1226 680 L 1226 580" class="flow"/>
+  <path d="M 1108 470 L 1040 470" class="flow"/>
+  <path d="M 1108 570 L 1040 570" class="flow"/>
+  <path d="M 808 470 L 740 470" class="flow"/>
+  <path d="M 808 580 L 740 580" class="flow"/>
+  <path d="M 508 505 L 472 505" class="flow"/>
+  <path d="M 482 680 L 482 396 L 560 396 L 560 368" class="flowb"/>
+  <path d="M 282 735 L 330 735" class="flowb"/>
+  <path d="M 1120 822 L 1120 852" class="flow" marker-start="url(#arr)"/>
+  <text x="1130" y="842" class="lbl">misses ⇄ fills</text>
+  <path d="M 1120 904 L 1120 944" class="flow" marker-start="url(#arr)"/>
+  <text x="1130" y="937" class="lbl">line reads ⇄ lines</text>
 </svg>

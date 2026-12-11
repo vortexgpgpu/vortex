@@ -52,17 +52,15 @@ endif
 # coherence), ma_data (no misaligned-access trap), rv64uc-p-rvc (misaligned
 # C.FLD the upstream test expects to trap on).
 ISA_SKIP := *-fence_i|*-ma_data|rv64uc-p-rvc
-# The machine-mode suites run mcsr, scall, sbreak, illegal, shamt and
+# The machine-mode suites run mcsr, scall, sbreak, illegal, shamt, csr, and
 # ma_fetch. The tests that need a trap source or a CSR Vortex does not model
 # are skipped:
-#   csr                  - tests 14-15 need misa.U cleared or an
-#                          unimplemented-CSR trap
 #   ma_addr, *-misaligned - misaligned load/store traps
 #   breakpoint           - Sdtrig trigger CSRs (tselect, tdata1/2, tcontrol)
 #   zicntr               - user counters cycle/instret (Zicntr)
 #   instret_overflow     - writable minstret and mcountinhibit
 #   pmpaddr              - PMP
-ISA_SKIP := $(ISA_SKIP)|rv*mi-p-csr|rv*mi-p-ma_addr|rv*mi-p-*-misaligned
+ISA_SKIP := $(ISA_SKIP)|rv*mi-p-ma_addr|rv*mi-p-*-misaligned
 ISA_SKIP := $(ISA_SKIP)|rv*mi-p-breakpoint|rv*mi-p-zicntr|rv*mi-p-instret_overflow
 ISA_SKIP := $(ISA_SKIP)|rv*mi-p-pmpaddr
 
@@ -70,12 +68,12 @@ ISA_SKIP := $(ISA_SKIP)|rv*mi-p-pmpaddr
 #   $(1) = simulator (simx | rtlsim)
 #   $(2) = space-separated test prefixes (e.g. "rv32ui-p rv32um-p")
 define run_isa
-@set -e; for pfx in $(2); do for t in $(ISA_DIR)/$$pfx-*; do \
+@fail=; for pfx in $(2); do for t in $(ISA_DIR)/$$pfx-*; do \
   case "$$t" in *.dump) continue;; esac; [ -f "$$t" ] || continue; \
   b=`basename $$t`; \
   case "$$b" in $(ISA_SKIP)) echo "[skip] $$b"; continue;; esac; \
-  echo "[run]  $$b"; $(SIM_DIR)/$(1)/$(1) "$$t" || { echo "[FAIL] $$b"; exit 1; }; \
-done; done; echo "[$(1)] passed: $(2)"
+  echo "[run]  $$b"; $(SIM_DIR)/$(1)/$(1) "$$t" || { echo "[FAIL] $$b"; fail="$$fail $$b"; }; \
+done; done; [ -z "$$fail" ] || { echo "[$(1)] FAILED:$$fail"; exit 1; }; echo "[$(1)] passed: $(2)"
 endef
 
 all:
@@ -178,6 +176,9 @@ run-rtlsim-64c: $(RISCV_TESTS_STAMP)
 
 run-rtlsim-64mi: $(RISCV_TESTS_STAMP)
 	$(call run_isa,rtlsim,$(P_64MI))
+
+run-rtlsim-64d: $(RISCV_TESTS_STAMP)
+	$(call run_isa,rtlsim,$(P_64D))
 
 run-rtlsim-32: run-rtlsim-32imf run-rtlsim-32mi
 

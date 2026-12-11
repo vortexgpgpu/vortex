@@ -97,14 +97,8 @@ constexpr uint8_t  CP_OPCODE_EVT_WAIT   = 0x09;
 constexpr uint8_t  CP_OPCODE_CACHE_FLUSH= 0x0A;
 constexpr uint8_t  CP_OPCODE_LAUNCH_QMD = 0x0B;
 constexpr uint8_t  CP_OPCODE_DRAW       = 0x0C;
+constexpr uint8_t  CP_OPCODE_LAUNCH_IND = 0x0D;
 constexpr std::size_t CP_CL_BYTES    = 64;
-
-// CMD_EVENT_WAIT comparison operations (encoded in arg2[1:0]).
-// Mirrors hw/rtl/cp/VX_cp_pkg.sv:wait_op_e.
-constexpr uint8_t  CP_WAIT_OP_EQ = 0;
-constexpr uint8_t  CP_WAIT_OP_GE = 1;
-constexpr uint8_t  CP_WAIT_OP_GT = 2;
-constexpr uint8_t  CP_WAIT_OP_NE = 3;
 
 // The Device on which this thread has an open CP batch, if any.
 //
@@ -148,6 +142,10 @@ Device::Device(std::unique_ptr<Platform> plat)
 }
 
 Device::~Device() {
+  if (rtu_spill_addr_) {
+    this->mem_free(rtu_spill_addr_);
+    rtu_spill_addr_ = 0;
+  }
     // Release whatever default-queue / last-event the legacy wrapper holds.
     if (legacy_last_)   { legacy_last_->release();   legacy_last_   = nullptr; }
     if (legacy_q_)      { legacy_q_->release();      legacy_q_      = nullptr; }
@@ -172,6 +170,14 @@ Device::~Device() {
     std::lock_guard<std::mutex> g(mu_);
     queues_.clear();
     buffers_.clear();
+    if (stack_resv_ != 0) {
+      global_mem_.release(stack_resv_);
+      stack_resv_ = 0;
+    }
+    if (om_resv_) {
+      global_mem_.release(VX_MEM_OM_BASE_ADDR);
+      om_resv_ = false;
+    }
 }
 
 // ============================================================================
@@ -236,6 +242,9 @@ vx_result_t Device::open(uint32_t index, Device** out) {
     std::unique_ptr<Platform> plat(new CallbacksAdapter(*cb, dev_ctx));
     Device* d = new Device(std::move(plat));
     auto cr = d->cp_init();
+    if (cr == VX_SUCCESS) {
+      cr = d->rtu_spill_init();
+    }
     if (cr != VX_SUCCESS) {
         d->release();
         return cr;
@@ -267,6 +276,46 @@ public:
 private:
     Device* dev_;
 };
+
+// A ray-tracing unit evicts a trace parked on its warp to device memory when
+// another trace needs its slot: one record of VX_RT_SPILL_ROWS rows of
+// a word per lane for every {core, warp, handle}.
+vx_result_t Device::rtu_spill_init() {
+  uint64_t isa = 0, depth = 0, cores = 0, warps = 0, threads = 0;
+  auto r = this->query_caps(VX_CAPS_ISA_FLAGS, &isa);
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  if (!(isa & VX_ISA_EXT_RTU)) {
+    return VX_SUCCESS;
+  }
+  r = this->query_caps(VX_CAPS_RTU_TRACE_DEPTH, &depth);
+  if (r == VX_SUCCESS) {
+    r = this->query_caps(VX_CAPS_NUM_CORES, &cores);
+  }
+  if (r == VX_SUCCESS) {
+    r = this->query_caps(VX_CAPS_NUM_WARPS, &warps);
+  }
+  if (r == VX_SUCCESS) {
+    r = this->query_caps(VX_CAPS_NUM_THREADS, &threads);
+  }
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  const uint64_t bytes = cores * warps * depth * VX_RT_SPILL_ROWS * threads * 4;
+  if (bytes == 0) {
+    return VX_SUCCESS;
+  }
+  r = this->mem_alloc(bytes, VX_MEM_READ_WRITE, &rtu_spill_addr_);
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  r = cp_submit_dcr_write(VX_DCR_RTU_SPILL_BASE_LO, uint32_t(rtu_spill_addr_ & 0xffffffffu));
+  if (r == VX_SUCCESS) {
+    r = cp_submit_dcr_write(VX_DCR_RTU_SPILL_BASE_HI, uint32_t(rtu_spill_addr_ >> 32));
+  }
+  return r;
+}
 
 vx_result_t Device::cp_init() {
     // Ring + head + completion live in CP-visible host memory: the runtime
@@ -344,8 +393,8 @@ vx_result_t Device::cp_init() {
         uint32_t dev_caps = 0;
         if (p->cp_reg_read(CP_DEV_CAPS, &dev_caps) != VX_SUCCESS)
             return VX_ERR_DEVICE_LOST;
-        // An all-ones read is never a valid capability word: bits [31:29] are
-        // hardwired zero by VX_cp_axil_regfile, so 0xFFFFFFFF means the read
+        // An all-ones read is never a valid capability word: bit 31 is
+        // reserved zero, so 0xFFFFFFFF means the read
         // did not reach the register (AXI DECERR / no response substitutes
         // all-ones on the way back). Decoding it would set every capability
         // bit -- and a spurious VM_ENABLED sends VMManager off to identity-map
@@ -371,9 +420,16 @@ vx_result_t Device::cp_init() {
         // Reading them on a target that does not decode them stalls the DCR
         // bus waiting for a response that never arrives.
         mmu_fault_report_ = (dev_caps & (1u << 27)) != 0;
-        // DMA_LLC_CLIENT (bit 28): the CP DMA is a client of the last-level
+        // SUPPORTS_INDIRECT (bit 28): the CP decodes CMD_LAUNCH_INDIRECT. There
+        // is no fallback: reading the record or predicate on the host would
+        // stall it on device progress, so launches that chain
+        // vx_launch_indirect_t are refused without it.
+        cp_supports_indirect_ = (dev_caps & (1u << 28)) != 0;
+        // DMA_LLC_CLIENT (bit 29): the CP DMA is a client of the last-level
         // cache, which is then the point of coherence for host transfers.
-        cp_dma_llc_client_ = (dev_caps & (1u << 28)) != 0;
+        cp_dma_llc_client_ = (dev_caps & (1u << 29)) != 0;
+        // DISPLAY (bit 30): a display engine answers the display DCRs.
+        cp_display_ = (dev_caps & (1u << 30)) != 0;
     }
 
     // Resolve the core count now, while nothing holds cp_mu_. Deferring it to
@@ -382,6 +438,42 @@ vx_result_t Device::cp_init() {
     {
         auto rc = this->query_caps(VX_CAPS_NUM_CORES, &cp_num_cores_);
         if (rc != VX_SUCCESS) return rc;
+    }
+
+    // The stack and local-memory windows, sized from the configuration the
+    // device reports (vortex::plan_sys_layout). A configuration whose stacks
+    // reach a fixed aperture is refused here with the limit it hit, instead
+    // of faulting or corrupting the aperture at run time.
+    vortex::SysLayout sys;
+    {
+      uint64_t nw = 0, nt = 0, lmem = 0;
+      auto rc = this->query_caps(VX_CAPS_NUM_WARPS, &nw);
+      if (rc == VX_SUCCESS) {
+        rc = this->query_caps(VX_CAPS_NUM_THREADS, &nt);
+      }
+      if (rc == VX_SUCCESS) {
+        rc = this->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem);
+      }
+      if (rc != VX_SUCCESS) {
+        return rc;
+      }
+      std::string why;
+      if (vortex::plan_sys_layout(cp_num_cores_ * nw * nt, lmem, vm_enabled_, &sys, &why) != 0) {
+        fprintf(stderr, "[VXDRV] Error: %llu cores x %llu warps x %llu threads: %s\n",
+                (unsigned long long)cp_num_cores_, (unsigned long long)nw,
+                (unsigned long long)nt, why.c_str());
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
+      }
+    }
+
+    // On a platform that backs device addresses on demand, back the two
+    // windows the device uses without allocating them: the IO window (console
+    // rings, exit code) and the stacks with the local-memory window above them.
+    if (p->has_dev_mem_map()) {
+      if (p->dev_mem_map(0, VX_MEM_IO_END_ADDR) != VX_SUCCESS
+       || p->dev_mem_map(sys.stack_lo, sys.lmem_hi - sys.stack_lo) != VX_SUCCESS) {
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
+      }
     }
 
     if (vm_enabled_) {
@@ -403,11 +495,47 @@ vx_result_t Device::cp_init() {
                       new vortex::VMManager(vm_io_.get()));
         if (vm_mgr_->init() != 0)
             return VX_ERR_DEVICE_LOST;
+        if (vm_mgr_->install_identity_map(sys.stack_lo, sys.lmem_hi - sys.stack_lo) != 0) {
+          return VX_ERR_DEVICE_LOST;
+        }
+        // The pinned slab's PAs are VX_MEM_PHYS buffers' VAs too (identity
+        // mapped), so no minted VA may fall in it.
+        if (pinned_size_ > 0 && vm_mgr_->reserve_identity_window(pinned_base_, pinned_size_) != 0) {
+          return VX_ERR_DEVICE_LOST;
+        }
+        // A kernel reaches the aperture by virtual address, so it may not be
+        // minted as a buffer VA either. The stacks need nothing more: VMManager
+        // keeps the high region it identity-maps out of the VA space.
+        if (vm_mgr_->virtual_mem_reserve(VX_MEM_OM_BASE_ADDR,
+                                         VX_MEM_OM_END_ADDR - VX_MEM_OM_BASE_ADDR, 0) != 0) {
+          return VX_ERR_DEVICE_LOST;
+        }
         const uint64_t satp = vm_mgr_->satp();
         CP_WR(CP_SATP_LO, uint32_t(satp & 0xFFFFFFFFu));
         CP_WR(CP_SATP_HI, uint32_t(satp >> 32));
     }
     #undef CP_WR
+
+    // The stacks and the local-memory window are device memory too: keep
+    // every buffer out of them.
+    {
+      std::lock_guard<std::mutex> g(mu_);
+      if (global_mem_.reserve(sys.stack_lo, sys.lmem_hi - sys.stack_lo) != 0) {
+        return VX_ERR_DEVICE_LOST;
+      }
+      stack_resv_ = sys.stack_lo;
+    }
+
+    // The fragment-export aperture is not memory a buffer may occupy: with an
+    // OM unit its stores are taken as fragments, and the address map is the
+    // same in every configuration.
+    {
+      std::lock_guard<std::mutex> g(mu_);
+      if (global_mem_.reserve(VX_MEM_OM_BASE_ADDR, VX_MEM_OM_END_ADDR - VX_MEM_OM_BASE_ADDR) != 0) {
+        return VX_ERR_DEVICE_LOST;
+      }
+      om_resv_ = true;
+    }
 
     // Zero the COUT stream-ring metadata (wr[]/rd[]/lost[]) so the first
     // drain sees empty rings and a zero overflow baseline. data[] is
@@ -533,6 +661,7 @@ const char* cp_opcode_name(uint8_t op) {
     case CP_OPCODE_CACHE_FLUSH: return "CACHE_FLUSH";
     case CP_OPCODE_LAUNCH_QMD:  return "LAUNCH_QMD";
     case CP_OPCODE_DRAW:        return "DRAW";
+    case CP_OPCODE_LAUNCH_IND:  return "LAUNCH_IND";
     default:                    return "?";
     }
 }
@@ -552,7 +681,8 @@ void build_cache_flush(uint8_t cl[CP_CL_BYTES], uint64_t num_cores, uint8_t fenc
 }
 
 // True when a CMD_MEM_* transfer reaches device memory outside the IO
-// aperture. IO accesses bypass the caches, so they need no flush.
+// aperture, or the CP reads an indirect launch's descriptor, predicate and
+// grid record. IO accesses bypass the caches, so they need no flush.
 bool cp_dma_touches_device_mem(const uint8_t* cl) {
     uint64_t dst = 0, src = 0, size = 0;
     std::memcpy(&dst,  cl + 4,  sizeof(dst));
@@ -565,10 +695,42 @@ bool cp_dma_touches_device_mem(const uint8_t* cl) {
     case CP_OPCODE_MEM_WRITE: return outside_io(dst);
     case CP_OPCODE_MEM_READ:  return outside_io(src);
     case CP_OPCODE_MEM_COPY:  return outside_io(dst) || outside_io(src);
+    case CP_OPCODE_LAUNCH_IND: return true;
     default:                  return false;
     }
 }
+
+// True when a CMD_MEM_* transfer writes device memory outside the IO aperture.
+bool cp_dma_writes_device_mem(const uint8_t *cl) {
+  uint64_t dst = 0, size = 0;
+  std::memcpy(&dst, cl + 4, sizeof(dst));
+  std::memcpy(&size, cl + 20, sizeof(size));
+  if (cl[0] != CP_OPCODE_MEM_WRITE && cl[0] != CP_OPCODE_MEM_COPY) {
+    return false;
+  }
+  return dst < VX_MEM_IO_BASE_ADDR || dst + size > VX_MEM_IO_END_ADDR;
+}
 } // namespace
+
+// Whether a CMD_MEM_WRITE/COPY may land in imported host memory: only there
+// does the host read the destination in place, without a transfer that would
+// itself bring it through the last-level cache. A physical-address write (the
+// page tables) is taken to be one, as imports are recorded by device address.
+bool Device::dma_writes_import_(const uint8_t *cl) {
+  if (cl[1] & CP_MEM_FLAG_PHYSICAL) {
+    return true;
+  }
+  uint64_t dst = 0, size = 0;
+  std::memcpy(&dst, cl + 4, sizeof(dst));
+  std::memcpy(&size, cl + 20, sizeof(size));
+  std::lock_guard<std::mutex> g(mu_);
+  auto it = imports_.lower_bound(dst + size);
+  if (it == imports_.begin()) {
+    return false;
+  }
+  --it;
+  return it->first + it->second.second > dst;
+}
 
 vx_result_t Device::cp_ring_append_(const void* cl, bool llc_clean) {
     // Caller holds cp_mu_. A kernel's results are flushed lazily, by the
@@ -583,37 +745,110 @@ vx_result_t Device::cp_ring_append_(const void* cl, bool llc_clean) {
     // to wait for: the cache cannot serve stale data from it or write a
     // dirty line back over it.
     const bool dma = cp_dma_touches_device_mem(b) && !(llc_clean && b[0] == CP_OPCODE_MEM_WRITE);
+    // An indirect launch counts as a launch whether or not its predicate
+    // lets it run: the commands it may skip are counted at staging from that
+    // fixed state (see cmd_ring_count).
     const bool launch = (b[0] == CP_OPCODE_LAUNCH)
                      || (b[0] == CP_OPCODE_LAUNCH_QMD)
+                     || (b[0] == CP_OPCODE_LAUNCH_IND)
                      || (b[0] == CP_OPCODE_DRAW);
+    // Every full flush writes back and invalidates each line of every level.
+    auto full_flushed = [this]() {
+      l1_dirty_ = false;
+      llc_dirty_ = false;
+      llc_lines_ = false;
+      ++llc_epoch_;
+    };
     if ((dma && (l1_dirty_ || llc_dirty_)) || (launch && l1_dirty_)) {
         uint8_t flush[CP_CL_BYTES];
         const bool full = dma && llc_dirty_;
         build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | (full ? VX_FENCE_SYS : 0));
         auto r = cp_ring_write_(flush);
-        if (r != VX_SUCCESS) return r;
-        l1_dirty_ = false;
-        llc_dirty_ = llc_dirty_ && !full;
+        if (r != VX_SUCCESS) {
+          return r;
+        }
         if (full) {
-            ++llc_epoch_;
+          full_flushed();
+        } else {
+        l1_dirty_ = false;
         }
     }
     assert(!(dma && (l1_dirty_ || llc_dirty_)));
+    // Descriptor-mode TEX (VX_CSR_TEX_DESC) depends on this flush. The TEX
+    // unit's descriptor cache is emptied only by the tcache flush (and a
+    // device reset), not at a launch, so between any two launches, and
+    // between a launch and a DMA that may rewrite a texstate, there must be an
+    // L1 flush, tcache included. Skipping it (e.g. for read-only launches)
+    // would let a launch sample a descriptor that has since been rewritten.
+    assert(!(launch && l1_dirty_));
     auto r = cp_ring_write_(cl);
     if (r != VX_SUCCESS) return r;
+    // A kernel leaves lines in the last-level cache, and so does a transfer
+    // through it, a read included: the line it fetches stays valid.
+    if (launch || (cp_dma_llc_client_ && cp_dma_touches_device_mem(b))) {
+      llc_lines_ = true;
+    }
     if (launch) {
         // a draw descriptor ends on its own device-scope flush step
         l1_dirty_ = (b[0] != CP_OPCODE_DRAW);
         llc_dirty_ = !cp_dma_llc_client_;
+        // The host reads imported pages in place, with no transfer to flush
+        // ahead of: while any exist, a launch releases its writes to memory
+        // before the completion the host waits on.
+        if (num_imports_ != 0) {
+          uint8_t flush[CP_CL_BYTES];
+          build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+          r = cp_ring_write_(flush);
+          if (r != VX_SUCCESS) {
+            return r;
+          }
+          full_flushed();
+        }
+    } else if (cp_dma_llc_client_ && num_imports_ != 0 && cp_dma_writes_device_mem(b) && dma_writes_import_(b) && cp_defer_release_) {
+      // dev_*_rows releases its whole batch once, after the last row.
+      cp_release_pending_ = true;
+    } else if (cp_dma_llc_client_ && num_imports_ != 0 && cp_dma_writes_device_mem(b) && dma_writes_import_(b)) {
+      // A transfer from a last-level-cache client lands in that cache, and
+      // the host reads an imported destination in place: release the
+      // transfer to memory before the completion the host waits on, as a
+      // launch does.
+      uint8_t flush[CP_CL_BYTES];
+      build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+      r = cp_ring_write_(flush);
+      if (r != VX_SUCCESS) {
+        return r;
+      }
+      full_flushed();
     } else if (b[0] == CP_OPCODE_CACHE_FLUSH) {
         const bool sys = ((b[1] >> VX_CP_FLUSH_OP_SHIFT) & VX_FENCE_SYS) != 0;
+      if (sys) {
+        full_flushed();
+      } else {
         l1_dirty_ = false;
-        llc_dirty_ = llc_dirty_ && !sys;
-        if (sys) {
-            ++llc_epoch_;
         }
     }
     return VX_SUCCESS;
+}
+
+vx_result_t Device::cp_llc_drop_() {
+  uint64_t target = 0;
+  bool lines = false;
+  {
+    std::lock_guard<std::mutex> g(cp_mu_);
+    target = cp_expected_seqnum_;
+    lines = llc_lines_;
+  }
+  if (!lines) {
+    // The last full flush may still be in the ring behind another
+    // queue's commands: wait for it, so its write-backs are done before
+    // the caller remaps the pages. Returns at once on an idle ring.
+    return cp_poll_seqnum_(target);
+  }
+  // cp_ring_append_ records the full flush; cp_submit_cl_ waits for it and
+  // for everything ahead of it.
+  uint8_t flush[CP_CL_BYTES];
+  build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+  return cp_submit_cl_(flush);
 }
 
 vx_result_t Device::cp_ring_write_(const void* cl) {
@@ -673,6 +908,20 @@ vx_result_t Device::cp_batch_end() {
     // Poll Q_SEQNUM once for the last command in the batch.
     r = cp_poll_seqnum_(target);
     if (r != VX_SUCCESS) return r;
+    // A descriptor the CP refused (it sets Q_ERROR and retires it unexecuted)
+    // means the batch did not run as submitted.
+    uint32_t qerr = 0;
+    {
+        std::lock_guard<std::mutex> g(cp_mu_);
+        r = p->cp_reg_read(CP_Q_ERROR, &qerr);
+    }
+    if (r != VX_SUCCESS) {
+        return r;
+    }
+    if (qerr != 0) {
+        fprintf(stderr, "vortex: command processor refused a command (Q_ERROR=0x%x)\n", qerr);
+        return VX_ERR_DEVICE_LOST;
+    }
     // Report a page fault raised by any launch in the batch before treating
     // its results as valid (deferred from each in-batch cp_submit_launch).
     r = check_mmu_fault();
@@ -841,6 +1090,56 @@ vx_result_t Device::cp_submit_dcr_write(uint32_t addr, uint32_t value) {
     return cp_submit_cl_(cl);
 }
 
+vx_result_t Device::cp_submit_event_wait(const CpWait& wait) {
+    // CMD_EVENT_WAIT on-wire layout (cmd_size=28): header { opcode, flags,
+    // reserved }, arg0 the word's address, arg1 the value, arg2[1:0] the op.
+    uint8_t cl[CP_CL_BYTES] = {0};
+    const uint64_t op = uint64_t(wait.op);
+    cl[0] = CP_OPCODE_EVT_WAIT;
+    std::memcpy(cl + 4,  &wait.addr, sizeof(wait.addr));
+    std::memcpy(cl + 12, &wait.value, sizeof(wait.value));
+    std::memcpy(cl + 20, &op, sizeof(op));
+    return cp_submit_cl_(cl);
+}
+
+vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t flags,
+                                      const CpWait* wait) {
+    // The display engine reads device memory beneath every cache, like a
+    // device-memory transfer, so the frame's writes are flushed to memory
+    // first. A CP DMA that is a client of the last-level cache leaves that
+    // cache untracked, so then every present flushes it.
+    if (!cp_display_) {
+        return VX_ERR_NOT_SUPPORTED;
+    }
+    cp_batch_begin();
+    vx_result_t r = VX_SUCCESS;
+    if (wait != nullptr) {
+        r = cp_submit_event_wait(*wait);
+    }
+    if (r == VX_SUCCESS && (l1_dirty_ || llc_dirty_ || cp_dma_llc_client_)) {
+        uint8_t flush[CP_CL_BYTES];
+        build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+        r = cp_submit_cl_(flush);
+    }
+    // FLIP_CTRL is written on every present: the engine samples it when
+    // FB_ADDR0 arms the flip, so each present states its own kind.
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FLIP_CTRL,
+                                (flags & VX_PRESENT_FLAG_IMMEDIATE) ? 1u : 0u);
+    }
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FB_PITCH, pitch);
+    }
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FB_ADDR1, uint32_t(addr >> 32));
+    }
+    if (r == VX_SUCCESS) {
+        r = cp_submit_dcr_write(VX_DCR_DISP_FB_ADDR0, uint32_t(addr & 0xFFFFFFFFu));
+    }
+    auto r2 = cp_batch_end();
+    return (r != VX_SUCCESS) ? r : r2;
+}
+
 vx_result_t Device::ensure_mmu_satp() {
     // Device MMU SATP (shared walker complex) — same value the kernel's
     // own csrw satp derives at CTA entry. It cannot be written at open
@@ -879,7 +1178,7 @@ vx_result_t Device::cp_submit_launch() {
     }
     // CMD_LAUNCH on-wire layout (cmd_size=12):
     //   bytes 0..3   header  { opcode=0x06, flags=0, reserved=0 }
-    //   bytes 4..11  arg0    unused by VX_cp_launch
+    //   bytes 4..11  arg0    unused
     uint8_t cl[CP_CL_BYTES] = {0};
     cl[0] = CP_OPCODE_LAUNCH;
     auto r = cp_submit_cl_(cl);
@@ -980,6 +1279,33 @@ vx_result_t Device::cp_submit_draw(uint64_t desc_addr) {
     return drain_cout();
 }
 
+vx_result_t Device::cp_submit_launch_indirect(uint64_t ild_addr, bool launches) {
+    // CMD_LAUNCH_INDIRECT on-wire layout (cmd_size=12):
+    //   bytes 0..3   header  { opcode=0x0D, flags=0, reserved=0 }
+    //   bytes 4..11  arg0    indirect launch descriptor device address
+    // The kernel-boundary flush ahead of it, and after it, is posted by
+    // cp_ring_append_ as for any launch.
+    auto r = ensure_mmu_satp();
+    if (r != VX_SUCCESS) {
+        return r;
+    }
+    uint8_t cl[CP_CL_BYTES] = {0};
+    cl[0] = CP_OPCODE_LAUNCH_IND;
+    std::memcpy(cl + 4, &ild_addr, sizeof(ild_addr));
+    r = cp_submit_cl_(cl);
+    if (r != VX_SUCCESS || !launches) {
+        return r;
+    }
+    r = check_mmu_fault();
+    if (r != VX_SUCCESS) {
+        return r;
+    }
+    if (tls_batch_owner == this) {
+        return VX_SUCCESS;
+    }
+    return drain_cout();
+}
+
 vx_result_t Device::cp_submit_dcr_read(uint32_t addr, uint32_t tag,
                                        uint32_t* out_value) {
     if (!out_value) return VX_ERR_INVALID_VALUE;
@@ -1000,14 +1326,15 @@ vx_result_t Device::cp_submit_dcr_read(uint32_t addr, uint32_t tag,
     return platform()->cp_reg_read(CP_Q_LAST_DCR_RSP, out_value);
 }
 
-// CMD_EVENT_SIGNAL / CMD_EVENT_WAIT (opcodes 0x08 / 0x09) are implemented by
-// the RTL CP's VX_cp_event_unit but are intentionally not driven by the host
-// runtime: on a single in-order CP ring shared by every queue, a blocking
-// device-side wait at the ring head stalls all commands behind it — including
-// a producer's signal posted from another queue — so cross-queue
+// CMD_EVENT_SIGNAL / CMD_EVENT_WAIT (opcodes 0x08 / 0x09) are not used for
+// timeline events: on a single in-order CP ring shared by every queue, a
+// blocking device-side wait at the ring head stalls all commands behind it —
+// including a producer's signal posted from another queue — so cross-queue
 // wait-before-signal deadlocks. Timeline events are resolved host-side instead
 // (see Event / Queue::enqueue_wait_value). Device-side semaphores can return
-// once the CP exposes independent rings per queue.
+// once the CP exposes independent rings per queue. The one device-side wait is
+// on the display engine's vblank record (cp_submit_event_wait), which the
+// engine advances on its own.
 
 // ============================================================================
 // CP-driven host<->device DMA (CMD_MEM_*)
@@ -1116,6 +1443,29 @@ vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
     // Neither the cores nor the CP's device-side DMA reach host memory, so a
     // host-memory buffer could serve no kernel or copy.
     if (flags & VX_MEM_HOST) return VX_ERR_INVALID_VALUE;
+    if (flags & VX_MEM_SPARSE) {
+        if (!vm_mgr_) {
+            return VX_ERR_NOT_SUPPORTED;
+        }
+        // A sparse buffer's pages are minted VAs, bound read-write: a fixed
+        // physical address is a contradiction, other access is not supported.
+        if (flags & VX_MEM_PHYS) {
+          return VX_ERR_INVALID_VALUE;
+        }
+        if ((flags & VX_MEM_READ_WRITE) != VX_MEM_READ_WRITE) {
+          return VX_ERR_NOT_SUPPORTED;
+        }
+        const uint64_t asize = (size + VX_VM_PAGE_SIZE - 1) & ~uint64_t(VX_VM_PAGE_SIZE - 1);
+        {
+            std::lock_guard<std::mutex> g(vm_mu_);
+            if (vm_mgr_->reserve_sparse(asize, out_addr) != 0) {
+                return VX_ERR_OUT_OF_DEVICE_MEMORY;
+            }
+        }
+        std::lock_guard<std::mutex> g(mu_);
+        sparse_[*out_addr] = asize;
+        return VX_SUCCESS;
+    }
     // Under VM the page table is the protection structure, so a page must
     // belong to one buffer: two sub-page allocations sharing a page can
     // only carry one set of PTE permissions, and the second buffer would
@@ -1134,6 +1484,40 @@ vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
         auto& alloc = from_pinned ? *pinned_mem_ : global_mem_;
         if (alloc.allocate(asize, out_addr) != 0)
             return VX_ERR_OUT_OF_DEVICE_MEMORY;
+    }
+    // Without the slab (size 0, or a runtime built without VM), a PHYS
+    // buffer's PA comes from global_mem_, whose addresses minted VAs take too:
+    // a PA whose identity VAs a minted buffer holds is kept aside and the next
+    // one tried; the ones kept aside go back once one fits.
+    if ((flags & VX_MEM_PHYS) && !from_pinned && vm_mgr_) {
+      std::vector<uint64_t> taken;
+      vx_result_t rc = VX_SUCCESS;
+      for (;;) {
+        {
+          std::lock_guard<std::mutex> g(vm_mu_);
+          if (vm_mgr_->identity_map_available(*out_addr, asize)) {
+            break;
+          }
+        }
+        taken.push_back(*out_addr);
+        std::lock_guard<std::mutex> g(mu_);
+        if (global_mem_.allocate(asize, out_addr) != 0) {
+          rc = VX_ERR_OUT_OF_DEVICE_MEMORY;
+          break;
+        }
+      }
+      std::lock_guard<std::mutex> g(mu_);
+      for (auto pa : taken) {
+        global_mem_.release(pa);
+      }
+      if (rc != VX_SUCCESS) {
+        return rc;
+      }
+    }
+    if (platform_->dev_mem_map(*out_addr, asize) != VX_SUCCESS) {
+        std::lock_guard<std::mutex> g(mu_);
+        (from_pinned ? *pinned_mem_ : global_mem_).release(*out_addr);
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
     }
     // VM: *out_addr is a PA. VX_MEM_PHYS keeps it (identity-mapped so the
     // kernel reaches it at VA==PA); otherwise mint a fresh VA + install
@@ -1161,10 +1545,87 @@ vx_result_t Device::mem_alloc(uint64_t size, uint32_t flags,
     return VX_SUCCESS;
 }
 
+vx_result_t Device::mem_import(void *host_ptr, uint64_t size, uint32_t flags,
+                               uint64_t *out_addr) {
+  if (!host_ptr || !out_addr || size == 0) {
+    return VX_ERR_INVALID_VALUE;
+  }
+  const uint64_t page = RAM_PAGE_SIZE;
+  if (reinterpret_cast<uintptr_t>(host_ptr) & (page - 1)) {
+    return VX_ERR_INVALID_VALUE;
+  }
+  // The device reaches an imported page through the host page itself, so
+  // the range gets pages of its own: no other buffer may share one.
+  const uint64_t asize = (size + page - 1) & ~(page - 1);
+  const bool from_pinned = (flags & VX_MEM_PHYS) && pinned_mem_;
+  uint64_t pa = 0;
+  {
+    std::lock_guard<std::mutex> g(mu_);
+    auto &alloc = from_pinned ? *pinned_mem_ : global_mem_;
+    if (alloc.allocate_pages(asize, &pa) != 0) {
+      return VX_ERR_OUT_OF_DEVICE_MEMORY;
+    }
+  }
+  auto release = [&]() {
+    std::lock_guard<std::mutex> g(mu_);
+    auto &alloc = from_pinned ? *pinned_mem_ : global_mem_;
+    alloc.release(pa);
+  };
+  // The pages may have backed an earlier buffer, and the last-level cache
+  // may still hold its lines: a clean one would serve the device that
+  // buffer's bytes in place of the host's, and a dirty one would later be
+  // written back over them. Drop them while the pages are still the
+  // device's own, so a write-back lands there and not in the host's memory.
+  vx_result_t r = cp_llc_drop_();
+  if (r != VX_SUCCESS) {
+    release();
+    return r;
+  }
+  {
+    // The backend remaps device memory, which the CP's DMA and the running
+    // device read; cp_mu_ keeps the CP from ticking meanwhile.
+    std::lock_guard<std::mutex> g(cp_mu_);
+    r = platform_->mem_import(pa, host_ptr, asize);
+  }
+  if (r != VX_SUCCESS) {
+    release();
+    return r;
+  }
+  uint64_t addr = pa;
+  if (vm_mgr_) {
+    std::lock_guard<std::mutex> g(vm_mu_);
+    bool mapped = false;
+    int rc = (flags & VX_MEM_PHYS)
+                 ? vm_mgr_->install_identity_map(pa, asize)
+                 : vm_mgr_->phy_to_virt_map(asize, &addr, flags, &mapped);
+    if (rc != 0) {
+      std::lock_guard<std::mutex> gc(cp_mu_);
+      platform_->mem_unimport(pa, asize);
+      release();
+      return VX_ERR_INVALID_VALUE;
+    }
+    if (mapped) {
+      vm_maps_[addr] = asize;
+    }
+  }
+  {
+    std::lock_guard<std::mutex> g(mu_);
+    imports_[addr] = {pa, asize};
+    ++num_imports_;
+  }
+  *out_addr = addr;
+  return VX_SUCCESS;
+}
+
 vx_result_t Device::mem_reserve(uint64_t addr, uint64_t size, uint32_t flags) {
     (void)flags;
     if (size == 0) {
         return VX_ERR_INVALID_VALUE;
+    }
+    // A sparse buffer has no memory at a caller-chosen address: only mem_alloc
+    // makes one.
+    if (flags & VX_MEM_SPARSE) {
+      return VX_ERR_INVALID_VALUE;
     }
     // Page-granular under VM for the same reason as mem_alloc: a reservation
     // that ends mid-page would put a later allocation in the same page and
@@ -1189,6 +1650,11 @@ vx_result_t Device::mem_reserve(uint64_t addr, uint64_t size, uint32_t flags) {
         if (alloc.reserve(addr, asize) != 0)
             return VX_ERR_INVALID_VALUE;
     }
+    if (platform_->dev_mem_map(addr, asize) != VX_SUCCESS) {
+        std::lock_guard<std::mutex> g(mu_);
+        (in_pinned ? *pinned_mem_ : global_mem_).release(addr);
+        return VX_ERR_OUT_OF_DEVICE_MEMORY;
+    }
     // VM: a reserved region sits at a caller-chosen PA — identity-map it
     // (VA == PA) so the kernel reaches it at the same address.
     if (vm_mgr_) {
@@ -1204,6 +1670,56 @@ vx_result_t Device::mem_reserve(uint64_t addr, uint64_t size, uint32_t flags) {
         }
     }
     return VX_SUCCESS;
+}
+
+vx_result_t Device::mem_bind(uint64_t addr, bool bound, uint64_t mem_addr,
+                             uint64_t size) {
+    const uint64_t page = VX_VM_PAGE_SIZE;
+    if (!vm_mgr_) {
+        return VX_ERR_NOT_SUPPORTED;
+    }
+    if ((addr | mem_addr | size) & (page - 1)) {
+        return VX_ERR_INVALID_VALUE;
+    }
+    // Only a sparse reservation's pages are rebound: any other mapped page
+    // belongs to memory of its own (a buffer the flag alone made sparse,
+    // vx_buffer_reserve's identity pages).
+    {
+      std::lock_guard<std::mutex> g(mu_);
+      auto it = sparse_.upper_bound(addr);
+      if (it == sparse_.begin()) {
+        return VX_ERR_INVALID_VALUE;
+      }
+      --it;
+      if (addr + size < addr || addr + size > it->first + it->second) {
+        return VX_ERR_INVALID_VALUE;
+      }
+    }
+    std::lock_guard<std::mutex> g(vm_mu_);
+    // Every page is checked before any is rewritten, so a bind either applies
+    // whole or leaves the page table as it was.
+    std::vector<uint64_t> pas(size / page, 0);
+    for (uint64_t i = 0; i < pas.size(); ++i) {
+        if (!vm_mgr_->bindable(addr + i * page)) {
+            return VX_ERR_INVALID_VALUE;
+        }
+        if (bound) {
+            try {
+                pas[i] = vm_mgr_->page_table_walk(mem_addr + i * page);
+            } catch (...) {
+                return VX_ERR_INVALID_VALUE;
+            }
+        }
+    }
+    for (uint64_t i = 0; i < pas.size(); ++i) {
+        vm_mgr_->bind_page(addr + i * page, bound, pas[i]);
+    }
+    if (vm_mgr_->flush() != 0) {
+        return VX_ERR_INVALID_VALUE;
+    }
+    // The TLBs may hold the old translations: commit satp behind the PTE
+    // writes, which flushes every level before any later launch.
+    return vm_enabled_ ? commit_mmu_satp() : VX_SUCCESS;
 }
 
 vx_result_t Device::mem_place(uint64_t hint, uint64_t size, uint32_t flags,
@@ -1235,6 +1751,38 @@ vx_result_t Device::mem_place(uint64_t hint, uint64_t size, uint32_t flags,
 }
 
 vx_result_t Device::mem_free(uint64_t addr) {
+  bool is_import = false;
+  std::pair<uint64_t, uint64_t> import;
+    uint64_t sparse_size = 0;
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        auto it = sparse_.find(addr);
+        if (it != sparse_.end()) {
+            sparse_size = it->second;
+            sparse_.erase(it);
+        }
+    }
+    if (sparse_size != 0) {
+        std::lock_guard<std::mutex> g(vm_mu_);
+        if (vm_mgr_->release_sparse(addr, sparse_size) != 0) {
+            return VX_ERR_INVALID_VALUE;
+        }
+        return vm_enabled_ ? commit_mmu_satp() : VX_SUCCESS;
+    }
+    {
+      std::lock_guard<std::mutex> g(mu_);
+      auto it = imports_.find(addr);
+      if (it != imports_.end()) {
+        is_import = true;
+        import = it->second;
+        imports_.erase(it);
+        --num_imports_;
+      }
+    }
+    if (is_import) {
+      std::lock_guard<std::mutex> g(cp_mu_);
+      platform_->mem_unimport(import.first, import.second);
+    }
     // VM: `addr` is a VA — resolve to the PA the allocator handed out.
     vx_result_t committed = VX_SUCCESS;
     if (vm_mgr_) {
@@ -1255,6 +1803,7 @@ vx_result_t Device::mem_free(uint64_t addr) {
             }
         }
     }
+    platform_->dev_mem_unmap(addr);
     // Dispatch by resolved PA to whichever pool owns the range. PHYS
     // buffers are identity-mapped so their PA falls inside the slab;
     // non-PHYS buffers live in global_mem_.
@@ -1302,9 +1851,20 @@ vx_result_t Device::query_caps(uint32_t caps_id, uint64_t* out_value) {
     switch (caps_id) {
     case VX_CAPS_CACHE_LINE_SIZE: *out_value = CACHE_BLOCK_SIZE;             break;
     case VX_CAPS_GLOBAL_MEM_SIZE: *out_value = GLOBAL_MEM_SIZE;              break;
-    case VX_CAPS_CLOCK_RATE:      *out_value = VX_CFG_PLATFORM_CLOCK_RATE;   break;
+    case VX_CAPS_CLOCK_RATE: {
+        // The device's own clock when it reports one (an FPGA image), else
+        // the configured platform clock (the simulators' model).
+        uint32_t mhz = 0;
+        *out_value = (platform_->clock_rate(&mhz) == VX_SUCCESS && mhz != 0)
+                   ? mhz : VX_CFG_PLATFORM_CLOCK_RATE;
+        break;
+    }
     case VX_CAPS_PEAK_MEM_BW:     *out_value = VX_CFG_PLATFORM_MEMORY_PEAK_BW; break;
     case VX_CAPS_VM_SUPPORT:      *out_value = vm_enabled_ ? 1 : 0;          break;
+    case VX_CAPS_CP_INDIRECT:
+        *out_value = (cp_supports_indirect_ && cp_supports_qmd_) ? 1 : 0;
+        break;
+    case VX_CAPS_DISPLAY:         *out_value = cp_display_ ? 1 : 0;          break;
     case VX_CAPS_VM_PINNED_SIZE:  *out_value = pinned_size_;                 break;
     case VX_CAPS_VM_PINNED_FREE: {
         std::lock_guard<std::mutex> g(mu_);
@@ -1323,6 +1883,122 @@ vx_result_t Device::query_caps(uint32_t caps_id, uint64_t* out_value) {
 vx_result_t Device::dev_write(uint64_t dev_addr, const void* src,
                               uint64_t size, bool llc_clean) {
     return cp_submit_mem_write(dev_addr, src, size, /*physical=*/false, llc_clean);
+}
+
+vx_result_t Device::dev_rows_(uint8_t opcode, const DevRow *rows, size_t n,
+                              uint64_t src_base) {
+  // The ring has no back-pressure for a batch (it is written ahead of the
+  // doorbell), so a long rect goes as several batches of a bounded size.
+  constexpr size_t MAX_ROWS = 256;
+  if (n > MAX_ROWS) {
+    for (size_t i = 0; i < n; i += MAX_ROWS) {
+      auto r = dev_rows_(opcode, rows + i, std::min(MAX_ROWS, n - i), src_base);
+      if (r != VX_SUCCESS) {
+        return r;
+      }
+    }
+    return VX_SUCCESS;
+  }
+  uint64_t target;
+  vx_result_t r = VX_SUCCESS;
+  {
+    std::lock_guard<std::mutex> g(cp_mu_);
+    // Append-only, as in a cp_batch_begin batch, with the release of a
+    // transfer into imported memory held back to the end.
+    tls_batch_owner = this;
+    cp_batch_target_ = cp_expected_seqnum_;
+    cp_defer_release_ = true;
+    cp_release_pending_ = false;
+    for (size_t i = 0; i < n && r == VX_SUCCESS; ++i) {
+      if (rows[i].size == 0 ||
+          (opcode == CP_OPCODE_MEM_COPY && rows[i].dst == rows[i].src)) {
+        continue;
+      }
+      r = cp_submit_mem_(opcode, rows[i].dst, src_base + rows[i].src, rows[i].size);
+    }
+    cp_defer_release_ = false;
+    tls_batch_owner = nullptr;
+    // The rows that did reach the ring are released even after an error,
+    // so the host never reads an imported destination a row left behind.
+    if (cp_release_pending_) {
+      cp_release_pending_ = false;
+      uint8_t flush[CP_CL_BYTES];
+      build_cache_flush(flush, cp_num_cores_, VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+      auto rf = cp_ring_write_(flush);
+      if (rf == VX_SUCCESS) {
+        l1_dirty_ = false;
+        llc_dirty_ = false;
+        llc_lines_ = false;
+        ++llc_epoch_;
+        cp_batch_target_ = cp_expected_seqnum_;
+      } else if (r == VX_SUCCESS) {
+        r = rf;
+      }
+    }
+    target = cp_batch_target_;
+    // One doorbell for the batch (see cp_submit_cl_ for the fence).
+    std::atomic_thread_fence(std::memory_order_release);
+    auto rt = platform()->cp_reg_write(CP_Q_TAIL_LO, uint32_t(cp_tail_ & 0xFFFFFFFFu));
+    if (rt == VX_SUCCESS) {
+      rt = platform()->cp_reg_write(CP_Q_TAIL_HI, uint32_t(cp_tail_ >> 32));
+    }
+    if (r == VX_SUCCESS) {
+      r = rt;
+    }
+  }
+  // Poll once for the last command appended, the rows that did reach the
+  // ring included.
+  auto rp = cp_poll_seqnum_(target);
+  return r != VX_SUCCESS ? r : rp;
+}
+
+vx_result_t Device::dev_copy_rows(const DevRow *rows, size_t n) {
+  return dev_rows_(CP_OPCODE_MEM_COPY, rows, n, 0);
+}
+
+vx_result_t Device::dev_write_rows(const DevRow *rows, size_t n, const void *host_src) {
+  if (!host_src) {
+    return VX_ERR_INVALID_VALUE;
+  }
+  // The rows are staged packed in one CP-visible host buffer that outlives
+  // the batch; a rect too large for one staging chunk goes row by row.
+  uint64_t total = 0;
+  for (size_t i = 0; i < n; ++i) {
+    total += rows[i].size;
+  }
+  if (total == 0) {
+    return VX_SUCCESS;
+  }
+  auto src = static_cast<const uint8_t *>(host_src);
+  if (total > CP_STAGING_CHUNK) {
+    for (size_t i = 0; i < n; ++i) {
+      auto r = dev_write(rows[i].dst, src + rows[i].src, rows[i].size);
+      if (r != VX_SUCCESS) {
+        return r;
+      }
+    }
+    return VX_SUCCESS;
+  }
+  HostMem staging;
+  auto r = host_alloc(total, &staging);
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  std::vector<DevRow> packed(rows, rows + n);
+  uint64_t off = 0;
+  for (auto &row : packed) {
+    std::memcpy(static_cast<uint8_t *>(staging.host_ptr) + off, src + row.src, row.size);
+    row.src = off;
+    off += row.size;
+  }
+  // Make the fill visible to the CP before its commands can be fetched
+  // (see cp_submit_mem_write).
+  r = platform()->host_mem_push(staging.cp_addr);
+  if (r == VX_SUCCESS) {
+    r = dev_rows_(CP_OPCODE_MEM_WRITE, packed.data(), packed.size(), staging.cp_addr);
+  }
+  host_free(staging.cp_addr);
+  return r;
 }
 
 vx_result_t Device::dev_read(void* dst, uint64_t dev_addr, uint64_t size) {

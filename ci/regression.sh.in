@@ -58,6 +58,9 @@ echo "Vortex Regression Test: XLEN=$XLEN"
 # vocabulary; components communicate only through framework primitives.
 "@VORTEX_HOME@/ci/check_simx_mt_boundary.sh"
 
+# Enforce pipeline isolation: no extension knob in a shared stage that has none.
+"@VORTEX_HOME@/ci/check_pipeline_isolation.sh"
+
 
 dtm()
 {
@@ -212,6 +215,31 @@ gem5()
                 ci/gem5_run_app.py
         done
     fi
+
+    # Display engine: the display test (swap chains included) and the
+    # gfx_draw3d swap-chain demo, on a device library built with the engine,
+    # RASTER and OM; the demo textures in software, as the Kria gfx image does.
+    # gem5_run_app.py does not return the app's status, so the log must hold
+    # its PASSED line.
+    DISPLAY_CONFIGS="-DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE"
+    CONFIGS="$DISPLAY_CONFIGS" make -C sim/simx USE_GEM5=1
+    CONFIGS="$DISPLAY_CONFIGS" make -C tests/regression/display
+    CONFIGS="$DISPLAY_CONFIGS" NO_TEX=1 make -C tests/graphics/gfx_draw3d
+    for spec in "regression/display::" \
+                "graphics/gfx_draw3d::-w 64 -h 64 -t box.cgltrace -d -n 2"; do
+        dir="${spec%%::*}"
+        args="${spec#*::}"
+        app="${dir##*/}"
+        echo "=== gem5 e2e: $app $args ==="
+        VORTEX_GEM5_DEV_LIB=$LIB_GEM5_DEV \
+        VORTEX_GEM5_HOST_RT_DIR=$HOST_RT_DIR \
+        VORTEX_TEST_DIR=$BUILD_DIR/tests/$dir \
+        VORTEX_TEST_BIN=$app \
+        VORTEX_TEST_ARGS="$args" \
+            timeout 120 $GEM5_HOME/build/X86/gem5.opt -d gem5_out_$app \
+            ci/gem5_run_app.py | tee gem5_$app.log
+        grep -q "^PASSED!" gem5_$app.log
+    done
 
     echo "gem5 tests done!"
 }

@@ -5,6 +5,8 @@
 # not apply to tracked files), so a NEW workflow or action would be silently
 # dropped from a commit with nothing to notice.
 !/.github/
+# The author map git log, shortlog and blame read.
+!/.mailmap
 # The shared agent skills, and the .claude/skills link to them; the rest of
 # .agents/ and .claude/ is per-user settings and credentials.
 !/.agents/
@@ -31,3 +33,5 @@ hw/syn/libs/asap7/install.sh
 third_party/ramulator_ext/*.o
 third_party/ramulator_ext/*.so
 third_party/softfloat.opts
+third_party/softfloat_cross/
+third_party/cocogfx_cross/

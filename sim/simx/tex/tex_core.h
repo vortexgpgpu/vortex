@@ -54,6 +54,9 @@ public:
 
   int dcr_write(uint32_t addr, uint32_t value);
 
+  // Descriptor-mode TEX: the tcache flush empties the descriptor cache.
+  void desc_flush();
+
   const PerfStats& perf_stats() const;
 
 protected:

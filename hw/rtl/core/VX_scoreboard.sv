@@ -40,9 +40,11 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire [NUM_EX_UNITS-1:0] fu_issue;
     wire [NUM_EX_UNITS-1:0] fu_goingfull;
 
-    // going-full (not full): a 1-slot guard band keeps outstanding <= queue
-    // depth despite the registered suppress lag, so an issued op never stalls
-    // in the shared operand-collection path and HoL-blocks another FU.
+    // going-full (not full): a 1-slot guard band keeps outstanding instructions
+    // <= queue depth despite the registered suppress lag. A credit is one
+    // instruction; with SIMD_COUNT > 1 its packets can outnumber the queue's
+    // slots, so an issued op may wait in operand collection behind a full
+    // queue. The FU drains its queue without the issue side, so the wait ends.
     for (genvar e = 0; e < NUM_EX_UNITS; ++e) begin : g_fu_goingfull
         VX_pending_size #(
             .SIZE (DISPATCH_QSIZE)
@@ -94,7 +96,14 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
         );
     end
 
+`ifdef LSU_WIDE_ENABLE
+    // a wide load releases its whole register group
+    wire [WB_CNT_BITS-1:0] wb_cnt = writeback_if.data.grp[WB_CNT_BITS-1:0];
+    wire [3:0] wb_rd_grp = (wb_cnt == 2) ? 4'hf : ((wb_cnt == 1) ? 4'h3 : 4'h1);
+    wire [NUM_REGS-1:0] wb_rd_onehot = NUM_REGS'(wb_rd_grp) << writeback_if.data.rd;
+`else
     wire [NUM_REGS-1:0] wb_rd_onehot = NUM_REGS'(1) << writeback_if.data.rd;
+`endif
 
     for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_scoreboard
         VX_scoreboard_table #(
@@ -114,6 +123,9 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
             .wb_eop         (writeback_if.data.eop_wis[w]),
             .wb_wb          (writeback_if.data.wb),
             .wb_rd          (writeback_if.data.rd),
+        `ifdef LSU_WIDE_ENABLE
+            .wb_grp         (wb_cnt),
+        `endif
             .wb_rd_onehot   (wb_rd_onehot),
             .wb_wr_xregs    (writeback_if.data.wr_xregs),
             .wb_PC          (writeback_if.data.PC),
@@ -132,14 +144,15 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     // holder is requested while it holds the lock.
     reg [PER_ISSUE_WARPS-1:0] fu_locked;
 
-`ifdef EXT_LDST_ANY_ENABLE
-    // A warp that issues a yielding uop while another warp also requests with
-    // one sits out the next cycle, so the greedy arbiter moves on as it does
-    // between scalar instructions that arrive one per fetch.
+`ifdef UOP_ISSUE_YIELD_ENABLE
+    // A warp that issues an unlocked continuing uop while another warp also
+    // requests with one sits out the next cycle, so the greedy arbiter moves on
+    // as it does between scalar instructions that arrive one per fetch. Under
+    // the FU lock only its holder requests, so a locked sequence never yields.
     reg [PER_ISSUE_WARPS-1:0] yield_r;
     wire [PER_ISSUE_WARPS-1:0] staging_yield_vec;
     for (genvar w = 0; w < PER_ISSUE_WARPS; ++w) begin : g_staging_yield
-        assign staging_yield_vec[w] = staging_if[w].data.issue_yield;
+        assign staging_yield_vec[w] = uop_hint_continue(staging_if[w].data.fu_lock, staging_if[w].data.fu_unlock);
     end
     wire [PER_ISSUE_WARPS-1:0] yield_reqs = arb_valid_in & staging_yield_vec;
     wire [PER_ISSUE_WARPS-1:0] req_below;
@@ -240,6 +253,10 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire issue_fu_lock   = staging_fu_lock_vec[arb_index];
     wire issue_fu_unlock = staging_fu_unlock_vec[arb_index];
 
+    `RUNTIME_ASSERT(~(issue_fire && uop_hint_continue(issue_fu_lock, issue_fu_unlock))
+                 || (fu_locked == '1) || (fu_locked == arb_onehot),
+        ("%t: *** %s continuing uop of a warp that does not hold the FU lock: wis=%0d", $time, INSTANCE_ID, arb_index))
+
     always @(posedge clk) begin
         if (reset) begin
             fu_locked <= '1;
@@ -252,7 +269,7 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
         end
     end
 
-`ifdef EXT_LDST_ANY_ENABLE
+`ifdef UOP_ISSUE_YIELD_ENABLE
     always @(posedge clk) begin
         if (reset) begin
             yield_r <= '0;

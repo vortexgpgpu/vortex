@@ -3,18 +3,10 @@
 What a change must show, and how the measurements are kept honest. Recipes live in [testing.md](../../testing.md) and [continuous_integration.md](../../designs/continuous_integration.md).
 
 ### X-EV-1 · MUST · Golden data is regenerated only by its update command
-- Perf baselines (`ci/baselines/perf/*.json`), synthesis and Beacon baselines (`ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/*.json`) and reference images are golden data.
-- They are never hand-edited, and a red gate is never "fixed" by bumping a number.
-- They are regenerated only by the gate's update command, run by a human or by an agent the maintainer has delegated that re-record to:
-  - `pytest ci -m perf_gate --update-baselines`;
-  - `ci/fpga_gate.py`, `ci/asic_gate.py` or `ci/logic_gate.py --update-baseline`.
-
-  CI never passes those flags.
-- A delegation is given per pull request and dated; it is never standing. Without one, an agent measures and reports the delta and does not re-record.
-- The re-record runs with the CI toolchain pinned in `VERSION` (`TOOLCHAIN_REV`), never a local build of a component.
-- The commit message names the command and who ran it: `Re-recorded by: <name>`, or `Re-recorded by: agent, delegated by the maintainer YYYY-MM-DD`.
-- A re-record on a pull request runs with `--against-rev $(git merge-base HEAD origin/master)`, so the baseline diff shows the accepted regressions. The PR gives the per-entry delta table, and the maintainer's approval of the PR covers the re-record.
-- Every value that moved toward a looser bar (more cycles, lower Fmax, more area) is attributed to a commit and fixed or justified ([B-3](../../bug_fixes.md#6-performance-and-area-regressions)).
+- Golden data: perf baselines (`ci/baselines/perf/`), synthesis and Beacon baselines (`ci/baselines/synthesis/`), reference images. It is never hand-edited, and a red gate is never "fixed" by bumping a number.
+- Only the update command writes it (`pytest ci -m perf_gate --update-baselines`; `ci/{fpga,asic,logic}_gate.py --update-baseline`), with the CI toolchain pinned in `VERSION`, run by a human or by an agent under a dated, per-PR maintainer delegation. CI never passes those flags.
+- The commit names the command and who ran it (`Re-recorded by: <name>` or `Re-recorded by: agent, delegated by the maintainer YYYY-MM-DD`).
+- On a PR the re-record runs with `--against-rev $(git merge-base HEAD origin/master)`; the PR gives the per-entry delta, which the maintainer's approval of the PR covers, and every value that moved toward a looser bar is attributed to a commit and fixed or justified ([B-3](../../bug_fixes.md#6-performance-and-area-regressions)).
 
 Why: a re-record absorbs whatever regression the recorded tree carries; review of the baseline diff is the only guard.
 Check: the `golden-values` detector and the `golden-provenance` evidence check.
@@ -46,6 +38,7 @@ Check: the `logic_gate` CI cell, which runs whenever `perf_gate`'s rtlsim cells 
 
 ### X-EV-5 · MUST · A red `logic_gate` is fixed or justified
 - A unit that got deeper, or a design whose area grew past 5 %, is a regression: it is fixed or proven inherent per [B-3](../../bug_fixes.md#6-performance-and-area-regressions), and only then re-recorded per X-EV-1.
+- A new entry does not escape this. A rewritten or renamed unit is compared with the parent revision's build of the DUT that held its predecessor (`--against-rev`). A new unit's first baseline and gate budget (`lut_budget`, `area_budget_um2`) come with the X-EV-8 table of every mechanism it adds; a budget taken from the change's own build alone is not evidence that the design fits it.
 - `fpga_gate` and `logic_gate` measure the same `hw/unittest/*/VX_*_top.sv` wrappers through different flows, so a divergence between them is a finding, not noise.
 - Keep `hw/syn/{xilinx,yosys}/dut/catalog.mk` in step when adding or renaming a DUT.
 
@@ -58,6 +51,17 @@ Check: the `logic_gate` CI cell.
 
 Why: silent gaps in evidence are how regressions land.
 Check: review against the PR template.
+
+### X-EV-8 · MUST · An added mechanism shows its own gain and cost
+- A change that adds hardware structure for cycles, bandwidth or Fmax — a port, an engine, a replica, a buffer, a queue, a bank or a lane — measures that structure alone, built and not built: cycles on the `perf_gate` or `model_parity` cases it targets (or Fmax and depth, for a timing structure), and Beacon area and depth (`beacon` and `beacon_asic`).
+- Both sides run on a configuration that builds the structure. A gain measured where its generate branch is not built does not count.
+- A change that adds several mechanisms gives one row per mechanism. A shared delta is not split by argument.
+- The not-built side may be a temporary local edit; it need not stay in the tree.
+- A structure that does not pay for its cost in the configurations that build it (principle 1) is removed. Turning it off by default does not justify it.
+- Structure added for correctness (a bug fix, a forward-progress reservation) is exempt; B-2 and V-FP-1 cover it.
+
+Why: the gates see only a change's net delta, and a new unit has no baseline at all, so a mechanism bundled with a real gain, or measured where it is not built, lands on argument (principles 1 and 5).
+Check: review of the PR's evidence table; the `rtl-review` skill.
 
 ## What to run
 

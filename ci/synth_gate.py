@@ -242,13 +242,32 @@ def dut_names(dut_root):
 
 # --- Beacon, both targets ----------------------------------------------------
 
+def toolchain_dir():
+    """The prebuilt toolchain, resolved the way make resolves it: $TOOLDIR,
+    else the TOOLDIR the build tree in the working directory was configured
+    with (config.mk's `TOOLDIR ?=`), else configure's default. A merge-base
+    reference build configured from anything else could use another toolchain
+    than the build it is compared with."""
+    if os.environ.get("TOOLDIR"):
+        return os.environ["TOOLDIR"]
+    try:
+        with open("config.mk") as fh:
+            for line in fh:
+                m = re.match(r"\s*TOOLDIR\s*[?:]?=\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return os.path.expanduser("~/tools")
+
+
 def beacon_tool():
     """The Beacon driver (orcaslab/beacon's `beacon`), resolved the way
     hw/syn/common.mk resolves it: $BEACON, else $BEACON_PATH/bin/beacon, else
     the toolchain's $TOOLDIR/beacon/bin/beacon, else `beacon` on the PATH."""
     if os.environ.get("BEACON"):
         return os.environ["BEACON"]
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     root = os.environ.get("BEACON_PATH") or os.path.join(tooldir, "beacon")
     binary = os.path.join(root, "bin", "beacon")
     if os.path.exists(binary):
@@ -320,9 +339,12 @@ class Xilinx(Tool):
     gate = "fpga_gate"
     flow = "hw/syn/xilinx/dut"
 
+    # aux_wns_ns: the worst slack of the DUT's other clocks (catalog
+    # <dut>_CLOCKS), absent without them.
     metrics = ("fmax_mhz", "wns_ns", "lut", "lutram", "ff", "bram", "uram",
-               "dsp", "build_time_s")
-    # Fmax is held to the build's clock target (gate()'s BELOW TARGET check).
+               "dsp", "aux_wns_ns", "build_time_s")
+    # Fmax is held to the build's clock target (gate()'s BELOW TARGET check),
+    # and the other clocks to their fixed periods (AUX CLOCK).
     gated = ("lut",)
     area = "lut"
     budget_key = "lut_budget"
@@ -438,7 +460,8 @@ class Yosys(Tool):
     top_var = "_TOP"
 
     metrics = ("fmax_mhz", "wns_ns", "tns_ns", "cell_area_um2", "seq_area_um2",
-               "sram_area_um2", "cell_count", "power_mw", "build_time_s")
+               "sram_area_um2", "cell_count", "power_mw", "aux_wns_ns",
+               "build_time_s")
     # Fmax is held to the build's clock target (gate()'s BELOW TARGET check),
     # not to its baseline. ABC maps against that target (-D) and spends any
     # slack beyond it recovering area, so above the target Fmax moves with
@@ -965,7 +988,7 @@ def tool_version(name, flag, package=None, line_prefix=None):
     the prebuilt toolchain is not on PATH, and a version recorded from some other
     copy of yosys would make the baseline's tool env a lie.
     """
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     package = package or name
     # <PACKAGE>_PATH overrides the toolchain copy, as in hw/syn/common.mk.
     root = os.environ.get(package.upper() + "_PATH") or \
@@ -1061,12 +1084,15 @@ def load_catalog(root, tool, xlen=32, baselines_from=None):
         if bid in builds:
             sys.exit("ERROR: duplicate build id '%s' in %s"
                      % (bid, spec_path(root, tool.spec or tool.gate)))
-        required = {"dut", "clock_mhz", "configs"} | ({tool.budget_key} if tool.budget_key else set())
-        missing = required - set(entry)
+        missing = {"dut", "clock_mhz", "configs"} - set(entry)
         if missing:
             sys.exit("ERROR: %s: missing %s" % (bid, ", ".join(sorted(missing))))
         group = entry.get("group", "default")
         build = dict(entry)
+        # The budget is checked only for the builds a run selects (see
+        # check_budgets()): an entry another group has not budgeted yet must
+        # not stop `-b graphics`, and a selected build never runs without one.
+        build["no_budget"] = bool(tool.budget_key) and tool.budget_key not in entry
         build["group"] = group
         build["configs"] = entry["configs"] or ""
         # A build may pin its own ISA width and hardware profile
@@ -1111,6 +1137,13 @@ def select(builds, selectors):
         for b in hits:
             picked[b["id"]] = b
     return [picked[b] for b in sorted(picked)]
+
+
+def check_budgets(selected, tool):
+    """Every build a run gates needs its catalog budget (area is held to it)."""
+    unbudgeted = [b["id"] for b in selected if b.get("no_budget")]
+    if unbudgeted:
+        sys.exit("ERROR: %s: missing %s" % (", ".join(unbudgeted), tool.budget_key))
 
 
 def config_hash(build, env, tool):
@@ -1182,10 +1215,18 @@ def save_baselines(root, tool, results, env, override=None):
 # ---------------------------------------------------------------------------
 
 def prepare_build_tree(root, build_dir, xlen):
-    """Configure the gate's own out-of-tree build if it is not there yet."""
+    """Configure the gate's own out-of-tree build, or refresh an existing one.
+
+    An existing tree is re-configured with its own config.mk settings, so a
+    VX_config.toml edit regenerates the headers instead of leaving them stale.
+    """
     if os.path.exists(os.path.join(build_dir, "config.mk")):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("TOOLDIR", "XLEN", "OSVERSION", "PREFIX", "PROFILE")}
+        subprocess.run([os.path.join(root, "configure")], cwd=build_dir,
+                       env=env, check=True, stdout=subprocess.DEVNULL)
         return
-    tooldir = os.environ.get("TOOLDIR") or os.path.expanduser("~/tools")
+    tooldir = toolchain_dir()
     os.makedirs(build_dir, exist_ok=True)
     print("configuring build tree %s (xlen=%d, tooldir=%s)"
           % (build_dir, xlen, tooldir))
@@ -1633,6 +1674,10 @@ def gate(result, env, args, gated, tool):
                                % (tool.area, cur, budget, 100 * excess, 100 * tol))
 
     base = build.get("baseline") or {}
+    if vs_base and build.get("ungated"):
+        # --configs: the catalog baseline was recorded without these flags, so
+        # there is nothing to compare with (the --against diff gates instead).
+        vs_base = []
     if vs_base and not any(base.get(m) is not None for m in vs_base):
         return verdict("NO-BASELINE",
                        ["no recorded baseline (run --update-baseline)"])
@@ -1649,7 +1694,12 @@ def gate(result, env, args, gated, tool):
             reasons.append("%s: not measured by this run" % m)
             continue
         tol = threshold(build, m, args)
-        delta = (cur - ref) / ref if ref else 0.0
+        if ref:
+            delta = (cur - ref) / ref
+        else:
+            # A zero baseline has no relative tolerance: any amount is a change
+            # (20 block RAMs where there were none must not read as 0 %).
+            delta = 0.0 if cur == ref else (float("inf") if cur > ref else float("-inf"))
         if abs(delta) <= tol:
             continue
         better = (delta > 0) == (m in HIGHER_IS_BETTER)
@@ -1672,6 +1722,13 @@ def gate(result, env, args, gated, tool):
             reasons.append("fmax_mhz: %.1f MHz vs %g MHz target (%.1f%% below, "
                            "tolerance %.0f%%) -- BELOW TARGET"
                            % (fmax, target, 100 * shortfall, 100 * tol))
+
+    # A DUT's other clocks run at the fixed frequency of the interface they
+    # drive (a pixel clock), not at a target Fmax: any negative slack fails.
+    aux = result["metrics"].get("aux_wns_ns")
+    if aux is not None and aux < 0:
+        reasons.append("aux_wns_ns: %.3f ns -- a clock of the DUT's <dut>_CLOCKS "
+                       "misses its fixed period, AUX CLOCK" % aux)
 
     if not reasons:
         return ("XPASS", ["known issue no longer reproduces -- clear "
@@ -2423,10 +2480,12 @@ def main(argv=None, default_tool="xilinx"):
     env = tool.env(args)
 
     selected = select(builds, args.build)
+    check_budgets(selected, tool)
     if args.configs:
         for b in selected:
             b["configs"] = (b["configs"] + " " + args.configs).strip()
             b["baseline"] = {}
+            b["ungated"] = True
     for b in selected:
         warning = tool.env_warning(b, env)
         if warning:

@@ -2,14 +2,26 @@
 #include <vx_intrinsics.h>
 #include "common.h"
 
-// Steps mepc past the trapping instruction and returns. Uses only t6, which
-// the trap sites below declare clobbered.
+// Steps mepc past the trapping instruction and returns. The instruction's low
+// two bits give its length: 11 is a 4-byte instruction, anything else a 2-byte
+// compressed one (EBREAK assembles to C.EBREAK when C is on). Uses only t6,
+// which the trap sites below declare clobbered.
 asm(".section .text\n"
     ".align 4\n"
     ".global trap_handler\n"
     "trap_handler:\n"
     "  csrr t6, mepc\n"
+    "  lhu  t6, 0(t6)\n"
+    "  andi t6, t6, 3\n"
+    "  addi t6, t6, -3\n"
+    "  bnez t6, 1f\n"
+    "  csrr t6, mepc\n"
     "  addi t6, t6, 4\n"
+    "  csrw mepc, t6\n"
+    "  mret\n"
+    "1:\n"
+    "  csrr t6, mepc\n"
+    "  addi t6, t6, 2\n"
     "  csrw mepc, t6\n"
     "  mret\n");
 extern "C" void trap_handler();
@@ -29,6 +41,17 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
   __syncthreads();
   uint32_t bad = (csr_read(VX_CSR_MTVEC) != handler) ? TRAP_BAD_TVEC : 0;
+
+#ifdef __riscv_flen
+  // A CSR read-modify-write is one access for the whole warp: every lane reads
+  // the value from before it, however many SFU packets the warp takes.
+  {
+    unsigned long frm_old, frm_set;
+    __asm__ volatile("csrwi frm, 0\n\tcsrrwi %0, frm, 3\n\tcsrrci %1, frm, 1\n\tcsrwi frm, 0"
+                     : "=&r"(frm_old), "=&r"(frm_set));
+    bad |= (frm_old != 0 || frm_set != 3) ? TRAP_BAD_RMW : 0;
+  }
+#endif
 
   bool odd = (vx_warp_id() & 1) != 0;
   for (uint32_t i = 0; bad == 0 && i < arg->iters; ++i) {

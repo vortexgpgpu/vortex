@@ -31,6 +31,8 @@ LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+# No errno from libm on the device: fmaf, sqrtf and the like compile inline
+LLVM_CFLAGS += -fno-math-errno
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond
 LLVM_CFLAGS += -mllvm -disable-loop-idiom-all # disable memset/memcpy loop idiom
 LLVM_CFLAGS += -Wno-unused-command-line-argument
@@ -100,14 +102,17 @@ HOST_ARCH ?= x86_64
 ifeq ($(HOST_ARCH),x86_64)
     PROJECT_SUFFIX :=
     RT_LIB_DIR := $(VORTEX_RT_LIB)
+    COCOGFX_LIB := $(THIRD_PARTY_DIR)/cocogfx/libcocogfx.a
 else ifeq ($(HOST_ARCH),aarch64)
     CXX := aarch64-linux-gnu-g++
     PROJECT_SUFFIX := -aarch64
     RT_LIB_DIR := $(VORTEX_RT_LIB)/aarch64
+    COCOGFX_LIB := $(THIRD_PARTY_DIR)/cocogfx_cross/aarch64/libcocogfx.a
 else ifeq ($(HOST_ARCH),armhf)
     CXX := arm-linux-gnueabihf-g++
     PROJECT_SUFFIX := -armhf
     RT_LIB_DIR := $(VORTEX_RT_LIB)/armhf
+    COCOGFX_LIB := $(THIRD_PARTY_DIR)/cocogfx_cross/armhf/libcocogfx.a
 else
     $(error HOST_ARCH must be one of: x86_64, aarch64, armhf (got $(HOST_ARCH)))
 endif
@@ -160,7 +165,9 @@ kernel.dump: kernel.elf
 kernel.vxbin: kernel.elf
 	OBJCOPY=$(VX_CP) $(VORTEX_HOME)/sw/kernel/scripts/vxbin.py $< $@
 
-$(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a:
+# FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
+# config stamp); a bare rule would link the first build's library forever.
+$(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a: FORCE
 	$(MAKE) -C $(VORTEX_KN_PATH)
 
 RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE))
@@ -173,7 +180,7 @@ $(VORTEX_RT_LIB)/libvortex.so: FORCE
 
 ifneq ($(filter %.S,$(VX_SRCS)),)
 kernel.elf: $(VX_SRCS) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(CONFIG_STAMP)
-	$(VX_CXX) $(VX_CFLAGS) $(filter-out $(CONFIG_STAMP),$^) $(VX_LDFLAGS) -o $@
+	$(VX_CXX) $(VX_CFLAGS) $(filter-out $(CONFIG_STAMP) %.h %.hpp,$^) $(VX_LDFLAGS) -o $@
 else
 vx_start.o: $(VX_SRCS) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(CONFIG_STAMP)
 	$(VX_CXX) $(VX_CFLAGS) -c $(VX_SRCS)
@@ -186,12 +193,23 @@ kernel.elf: vx_start.o $(VX_SRCS) $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a $(CONFIG_
 endif
 
 $(APP): $(SRCS) $(RT_LIB_DIR)/libvortex.so $(CONFIG_STAMP)
-	$(CXX) $(CXXFLAGS) $(filter-out $(CONFIG_STAMP),$^) $(LDFLAGS) -o $@
+	$(CXX) $(CXXFLAGS) $(filter-out $(CONFIG_STAMP) %.h %.hpp,$^) $(LDFLAGS) -o $@
 
 # Cross-compiled stub for non-native HOST_ARCH.
 ifneq ($(HOST_ARCH),x86_64)
 $(RT_LIB_DIR)/libvortex.so:
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/stub HOST_ARCH=$(HOST_ARCH) DESTDIR=$(VORTEX_RT_LIB)
+endif
+
+# A host program that links cocogfx links the archive for its own HOST_ARCH; a
+# cross one is built on first use, with CXX and AR naming the cross tools (the
+# native one comes with third_party).
+ifneq ($(HOST_ARCH),x86_64)
+ifneq ($(filter $(COCOGFX_LIB),$(LDFLAGS)),)
+$(APP): $(COCOGFX_LIB)
+$(COCOGFX_LIB):
+	$(MAKE) -C $(THIRD_PARTY_DIR) cocogfx-$(HOST_ARCH)
+endif
 endif
 
 # The runtime for one driver, built with the CONFIGS this app resolved, so a
@@ -207,6 +225,25 @@ run-rtlsim: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=rtlsim ./$(PROJECT) $(OPTS)
 
+# foldsim: TARGET=hw runs FPGA_BIN_DIR's image (hw/syn/foldsim) on its card
+# (sw/runtime/foldsim/card.mk), TARGET=cpu the Foldsim-CPU build, any other
+# TARGET (avedsim, the default) the same kernel simulated in-process; as in
+# tests/regression/common.mk.
+ifneq ($(filter run-foldsim,$(MAKECMDGOALS)),)
+include $(VORTEX_HOME)/sw/runtime/foldsim/card.mk
+endif
+
+run-foldsim: $(PROJECT) kernel.vxbin
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
+ifeq ($(TARGET), hw)
+ifeq ($(FOLDSIM_CARD_FLOW), aved)
+	$(VORTEX_HOME)/ci/v80_preflight.sh
+endif
+	$(FOLDSIM_RUN_ENV) LD_LIBRARY_PATH=$(FOLDSIM_RUN_LIBS)$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)
+else
+	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=foldsim ./$(PROJECT) $(OPTS)
+endif
+
 run-opae: $(PROJECT) kernel.vxbin
 	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/opae DESTDIR=$(VORTEX_RT_LIB)
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json OPAE_DRV_PATHS=$(OPAE_DRV_PATHS) LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=opae ./$(PROJECT) $(OPTS)
@@ -221,8 +258,24 @@ else
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
 endif
 
-.depend: $(SRCS)
-	$(CXX) $(CXXFLAGS) -MM $^ > .depend;
+# kria: TARGET=hw runs on the Kria board through its kernel driver
+# (/dev/vortex-kria0, or VORTEX_KRIA_DEV); any other TARGET, kriasim, simulates
+# the Kria AFU in-process.
+run-kria: $(PROJECT) kernel.vxbin
+	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/kria DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,kriasim)
+ifeq ($(TARGET), hw)
+	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
+else
+	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
+endif
+
+# The host binary and the kernel are built straight from their sources, so their
+# header dependencies have to name those targets: an edit to a header the two
+# share (an argument-block ABI) must rebuild both, or a fresh host runs against a
+# kernel built for the old layout.
+.depend: $(SRCS) $(VX_SRCS) $(lastword $(MAKEFILE_LIST))
+	$(CXX) $(CXXFLAGS) -MM -MP -MT $(APP) $(filter %.c %.cpp,$(SRCS)) > $@
+	$(VX_CXX) $(VX_CFLAGS) -MM -MP -MT vx_start.o -MT kernel.elf $(filter %.c %.cpp,$(VX_SRCS)) >> $@
 
 clean-kernel:
 	rm -rf *.elf *.vxbin *.dump

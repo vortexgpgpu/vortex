@@ -1,6 +1,6 @@
 # SimX modelling
 
-SimX is the RTL's timing model and the functional reference. The framework is described in [simobject.md](../../simobject.md); these are the rules a model change follows.
+SimX is the RTL's timing model and the functional reference. How to write a model is in [simobject.md](../../simobject.md), and how the framework works is in [simobject_framework_architecture.md](../../designs/simobject_framework_architecture.md); these are the rules a model change follows.
 
 ### C-SIM-1 · MUST · Units communicate only through their ports and event links (the Cardinal Rule)
 - A `SimObject` may observe or mutate another unit's state only through its own bound `SimPortIn`/`SimPortOut` ports (`MemReq`/`MemRsp`, results, credits, …) or a `SimEventLink`. This covers all *timing state*: anything whose value depends on what is in flight, such as queue occupancy, drained, busy or ready levels, pending counts and arbitration.
@@ -14,7 +14,7 @@ SimX is the RTL's timing model and the functional reference. The framework is de
   | combinational path across execution domains | not expressible: latency 1, with the `model_parity` delta in the PR |
   | level signal (drained, busy, a count) | the owner sends the value when it changes; the reader pops every visible packet each cycle and keeps the newest |
 
-- Exception, functional state: a unit may read architectural state that the RTL reads as a plain register at the same point, such as a warp's thread mask or CTA id, through a `const` accessor of the owner, reached by a `const` reference its common parent hands it at construction, never by walking `parent()` or into a sibling. The accessor is named for what it returns, never mutates, is never used to decide timing, and reads only within the reader's own execution domain ([simobject.md §7](../../simobject.md#7-execution-domains-and-multi-threading)). State owned in another domain, such as a cluster's or the processor's perf counters read from a core, travels on a port or a domain-safe snapshot.
+- Exception, functional state: a unit may read architectural state that the RTL reads as a plain register at the same point, such as a warp's thread mask or CTA id, through a `const` accessor of the owner, reached by a `const` reference its common parent hands it at construction, never by walking `parent()` or into a sibling. The accessor is named for what it returns, never mutates, is never used to decide timing, and reads only within the reader's own execution domain ([simobject.md §7](../../simobject.md#7-execution-domains-host-loops-and-launches)). State owned in another domain, such as a cluster's or the processor's perf counters read from a core, travels on a port or a domain-safe snapshot.
 
 Why: ports carry the timing; a direct read is a zero-latency path the hardware may not have, its result depends on tick order, and across execution domains it is a data race (C-SIM-4).
 Check: review (simx-review skill). See [simobject.md, The Cardinal Rule](../../simobject.md#the-cardinal-rule).
@@ -63,10 +63,8 @@ Check: review; `model_parity`.
 A counter SimX reports counts the same event as the RTL counter of the same name.
 
 Why: `model_parity` counter checks would otherwise compare different things.
-Check: review.
 
 ### C-SIM-8 · SHOULD · One datapath for the timed and the functional modes
 The timed and the functional (emulation) modes share one implementation of what an instruction or a unit computes. Specialise only the framework or library layer per mode, never the model's datapath.
 
 Why: two datapaths drift, and the functional mode stops being the reference the timed mode is checked against.
-Check: review.

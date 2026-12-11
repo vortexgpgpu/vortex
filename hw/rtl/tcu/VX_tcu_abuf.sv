@@ -434,25 +434,31 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // then expanded into FEDP_K row stride with the unavailable tail lanes zero.
     // -----------------------------------------------------------------------
 
+    // The stripe holds A_M_BLOCKS M blocks; a lane's word of block m is at a
+    // fixed index, so the read is an A_M_BLOCKS-way select on step_m (a step
+    // past the stripe reads zero).
+    localparam A_M_BLOCKS    = (A_STRIPE_WORDS + BLOCK_WORDS_PADDED - 1) / BLOCK_WORDS_PADDED;
+    localparam A_M_BLOCKS_SP = (A_STRIPE_WORDS + BLOCK_WORDS_PADDED_SP - 1) / BLOCK_WORDS_PADDED_SP;
     logic [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] rs1_mux;
     always_comb begin
         rs1_mux = '0;
         for (int lane = 0; lane < TCU_WG_A_DATA_SIZE; ++lane) begin
-            int src_idx;
             if (req_is_sparse) begin
                 automatic int row = lane / int'(TCU_WG_FEDP_K);
                 automatic int k   = lane % int'(TCU_WG_FEDP_K);
                 if (row < int'(TCU_TC_M) && k < int'(TCU_TC_K)) begin
-                    src_idx = int'(req_step_m) * int'(BLOCK_WORDS_PADDED_SP)
-                            + row * int'(TCU_TC_K)
-                            + k;
-                    if (src_idx < int'(A_STRIPE_WORDS))
-                        rs1_mux[lane] = `VX_CFG_XLEN'(storage_rdata[src_idx]);
+                    for (int m = 0; m < A_M_BLOCKS_SP; ++m) begin
+                        automatic int src = m * int'(BLOCK_WORDS_PADDED_SP) + row * int'(TCU_TC_K) + k;
+                        if (src < int'(A_STRIPE_WORDS) && int'(req_step_m) == m)
+                            rs1_mux[lane] = `VX_CFG_XLEN'(storage_rdata[src]);
+                    end
                 end
             end else if (lane < int'(A_BLOCK_WORDS)) begin
-                src_idx = int'(req_step_m) * int'(BLOCK_WORDS_PADDED) + lane;
-                if (src_idx < int'(A_STRIPE_WORDS))
-                    rs1_mux[lane] = `VX_CFG_XLEN'(storage_rdata[src_idx]);
+                for (int m = 0; m < A_M_BLOCKS; ++m) begin
+                    automatic int src = m * int'(BLOCK_WORDS_PADDED) + lane;
+                    if (src < int'(A_STRIPE_WORDS) && int'(req_step_m) == m)
+                        rs1_mux[lane] = `VX_CFG_XLEN'(storage_rdata[src]);
+                end
             end
         end
     end

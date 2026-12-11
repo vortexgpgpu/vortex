@@ -15,7 +15,7 @@ VX_CFLAGS += -I$(VORTEX_HOME)/sw/common -I$(THIRD_PARTY_DIR)
 
 CXXFLAGS += -I$(VORTEX_HOME)/sw/common -I$(THIRD_PARTY_DIR) -DASSETS_PATHS='"$(SRC_DIR)"'
 
-LDFLAGS += $(THIRD_PARTY_DIR)/cocogfx/libcocogfx.a -lpng -lz
+LDFLAGS += $(COCOGFX_LIB) -lpng -lz
 
 KERNEL_LIB := vortex2
 

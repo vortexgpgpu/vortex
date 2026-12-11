@@ -28,7 +28,9 @@ set LIB_ROOT [getenv LIB_ROOT]
 set SDC_FILE [getenv SDC_FILE]
 set RPT_DIR  [getenv RPT_DIR "."]
 set SAIF_FILE [getenv SAIF_FILE]
-set SAIF_INST [getenv SAIF_INST]
+# The SAIF scope defaults to the top module: gate-saif and normalize-saif root
+# their SAIF there, and read_saif without -scope matches no instance.
+set SAIF_INST [getenv SAIF_INST [getenv TOP]]
 
 if {$TOP eq ""}     { puts stderr "FATAL: env TOP is required"; exit 1 }
 if {$NETLIST eq ""} { puts stderr "FATAL: env NETLIST is required"; exit 1 }
@@ -86,7 +88,38 @@ report_tns -digits 4 > [file join $RPT_DIR "tns.rpt"]
 # just the target clock read back. report_worst_slack is signed, so it is what
 # says how fast the netlist can actually go.
 report_worst_slack -digits 4
-report_worst_slack -digits 4 > [file join $RPT_DIR "worst_slack.rpt"]
+# With other clocks (EXTRA_CLOCKS, <port>=<MHz>), worst_slack.rpt is the
+# target clock's -- every path group but theirs -- and aux_slack.rpt theirs:
+# they run at the fixed period of the interface they drive, so their margin is
+# not the design's Fmax.
+set aux_clocks {}
+foreach c [getenv EXTRA_CLOCKS] { lappend aux_clocks [lindex [split $c "="] 0] }
+proc worst_of {groups} {
+  set worst ""
+  foreach g $groups {
+    foreach pe [find_timing_paths -path_delay max -group_path_count 1 -path_group $g] {
+      set s [get_property $pe slack]
+      if {$s ne "" && ($worst eq "" || $s < $worst)} { set worst $s }
+    }
+  }
+  return $worst
+}
+if {[llength $aux_clocks] > 0} {
+  set main_groups {}
+  foreach clk [get_clocks *] {
+    set n [get_name $clk]
+    if {[lsearch -exact $aux_clocks $n] < 0} { lappend main_groups $n }
+  }
+  foreach {file groups} [list worst_slack.rpt $main_groups aux_slack.rpt $aux_clocks] {
+    set s [worst_of $groups]
+    set fh [open [file join $RPT_DIR $file] w]
+    if {$s ne ""} { puts $fh [format "worst slack max %.4f" $s] }
+    close $fh
+    puts "$file: [join $groups { }]: $s"
+  }
+} else {
+  report_worst_slack -digits 4 > [file join $RPT_DIR "worst_slack.rpt"]
+}
 
 # Keep report_checks options conservative for 2.7.0 compatibility
 report_checks -path_delay max -digits 3 -format full_clock_expanded

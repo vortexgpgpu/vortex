@@ -1,6 +1,14 @@
 // 3D rendering regression test: full TEX + RASTER + OM pipeline
 // against a CGLTrace replay.
 //
+// With -d the frames go to the display engine through a swap chain (FIFO, or
+// the present mode -m names): the trace is rendered -n times, rolled about the
+// view axis in clip space, each frame into the next swap chain image. The
+// display scans from the top line, so those frames are rendered y-flipped,
+// as into a window-system framebuffer. The engine's CRC of the last frame must
+// match the host's CRC of that image. The flip moves rasterization ties, so
+// -r does not apply.
+//
 // Buffers read or written by fixed-function HW:
 //   tile_buffer   → RASTER HW (VX_DCR_RASTER_TBUF_ADDR)
 //   prim_buffer   → RASTER HW (VX_DCR_RASTER_PBUF_ADDR)
@@ -10,6 +18,7 @@
 // Under VM their caches translate through the socket / cluster unit MMUs,
 // so all five are ordinary buffers at minted virtual addresses.
 
+#include <algorithm>
 #include <iostream>
 #include <vector>
 #include <unistd.h>
@@ -167,6 +176,7 @@ const char* kernel_file = "kernel.vxbin";
 const char* trace_file  = "triangle.cgltrace";
 const char* output_file = "output.png";
 const char* reference_file = nullptr;
+bool ordered_merge = false;
 
 // FF/SW routing is a build property (NO_TEX / NO_OM / NO_RASTER), not a runtime
 // flag: a stage cannot take the FF path on a device whose FF unit was not built.
@@ -187,6 +197,10 @@ uint32_t clear_depth = 0xffffffff;
 
 uint32_t dst_width  = 128;
 uint32_t dst_height = 128;
+
+bool     display_frames = false;
+vx_present_mode_e present_mode = VX_PRESENT_MODE_FIFO;
+uint32_t num_frames     = 3;
 
 uint32_t zbuf_stride;
 uint32_t zbuf_pitch;
@@ -212,6 +226,7 @@ vx_buffer_h tex_buffer  = nullptr;
 vx_buffer_h tile_buffer = nullptr;
 vx_buffer_h prim_buffer = nullptr;
 vx_buffer_h frag_arg_buffer = nullptr;   // FS args (RASTER frag-dispatch descriptor)
+vx_swapchain_h swapchain = nullptr;
 uint64_t    frag_arg_addr = 0;
 
 kernel_arg_t kernel_arg = {};
@@ -220,13 +235,16 @@ uint32_t tileLogSize = VX_CFG_RASTER_BIN_LOG_SIZE;   // host Binning() emits coa
 
 static void show_usage() {
    std::cout << "Vortex 3D Rendering Test." << std::endl;
-   std::cout << "Usage: [-t trace] [-s startdraw] [-e enddraw] [-o output] [-r reference] [-w width] [-h height] [-k tilelogsize]" << std::endl;
+   std::cout << "Usage: [-t trace] [-s startdraw] [-e enddraw] [-o output] [-r reference] [-w width] [-h height] [-k tilelogsize] [-p] [-d] [-n frames] [-m fifo|mailbox|immediate]" << std::endl;
+   std::cout << "  -p: merge in primitive order (vx_frag_order_*); needs the RASTER unit" << std::endl;
+   std::cout << "  -d: show -n frames on the display engine through a swap chain" << std::endl;
+   std::cout << "  -m: the swap chain's present mode (default fifo)" << std::endl;
    std::cout << "  FF/SW routing is a build knob: make NO_TEX=1 / NO_OM=1 / NO_RASTER=1" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "t:s:e:i:o:r:w:h:t:k:?")) != -1) {
+  while ((c = getopt(argc, argv, "t:s:e:i:o:r:w:h:t:k:pdn:m:?")) != -1) {
     switch (c) {
     case 't':
       trace_file = optarg;
@@ -252,6 +270,27 @@ static void parse_args(int argc, char **argv) {
     case 'k':
       tileLogSize = std::atoi(optarg);
       break;
+    case 'd':
+      display_frames = true;
+      break;
+    case 'n':
+      num_frames = std::atoi(optarg);
+      break;
+    case 'm':
+      if (strcmp(optarg, "fifo") == 0) {
+        present_mode = VX_PRESENT_MODE_FIFO;
+      } else if (strcmp(optarg, "mailbox") == 0) {
+        present_mode = VX_PRESENT_MODE_MAILBOX;
+      } else if (strcmp(optarg, "immediate") == 0) {
+        present_mode = VX_PRESENT_MODE_IMMEDIATE;
+      } else {
+        show_usage();
+        exit(-1);
+      }
+      break;
+    case 'p':
+      ordered_merge = true;
+      break;
     case '?': {
       show_usage();
       exit(0);
@@ -261,6 +300,18 @@ static void parse_args(int argc, char **argv) {
       exit(-1);
     }
   }
+  if (display_frames && num_frames == 0) {
+    std::cout << "Error: -n needs at least one frame!" << std::endl;
+    exit(1);
+  }
+  if (display_frames && reference_file) {
+    std::cout << "Error: -r does not apply with -d!" << std::endl;
+    exit(1);
+  }
+  if (ordered_merge && !ff_raster) {
+    std::cout << "Error: -p orders the merge of rasterizer-launched fragments; this build has no RASTER unit!" << std::endl;
+    exit(1);
+  }
   if (strcmp (output_file, "null") == 0 && reference_file) {
     std::cout << "Error: the output file is missing for reference validation!" << std::endl;
     exit(1);
@@ -268,6 +319,10 @@ static void parse_args(int argc, char **argv) {
 }
 
 void cleanup() {
+  if (swapchain) {
+    vx_swapchain_release(swapchain);
+    swapchain = nullptr;
+  }
   if (depth_buffer) vx_buffer_release(depth_buffer);
   if (color_buffer) vx_buffer_release(color_buffer);
   if (tex_buffer)   vx_buffer_release(tex_buffer);
@@ -295,7 +350,27 @@ void cleanup() {
 #define TEX_DCR_WRITE(addr, value)  \
   do { if (ff_tex) vx_enqueue_dcr_write(queue, addr, value, 0, nullptr, nullptr); } while (0)
 
-int render(const CGLTrace& trace) {
+// A linear map of clip-space (x, y); being linear, it holds for any w.
+struct ClipXform {
+  float xx = 1.0f, xy = 0.0f;
+  float yx = 0.0f, yy = 1.0f;
+  bool identity() const {
+    return xx == 1.0f && xy == 0.0f && yx == 0.0f && yy == 1.0f;
+  }
+};
+
+static void transform_clip(std::unordered_map<uint32_t, graphics::vertex_t>& verts,
+                           const ClipXform& m) {
+  for (auto& kv : verts) {
+    auto& pos = kv.second.pos;
+    const float x = pos[0];
+    const float y = pos[1];
+    pos[0] = m.xx * x + m.xy * y;
+    pos[1] = m.yx * x + m.yy * y;
+  }
+}
+
+int render(const CGLTrace& trace, const ClipXform& xform) {
   std::cout << "render" << std::endl;
   auto time_begin = std::chrono::high_resolution_clock::now();
 
@@ -315,6 +390,9 @@ int render(const CGLTrace& trace) {
 
     // Perform tile binning
     auto verts = cgl_to_gfx_vertices(drawcall.vertices);
+    if (!xform.identity()) {
+      transform_clip(verts, xform);
+    }
     auto prims = cgl_to_gfx_primitives(drawcall.primitives);
     auto num_tiles = graphics::Binning(tilebuf, primbuf, verts, prims, dst_width, dst_height, drawcall.viewport.near, drawcall.viewport.far, tileLogSize);
     std::cout << "Binning allocated " << std::dec << num_tiles << " tiles with " << (primbuf.size() / sizeof(graphics::rast_prim_t)) << " total primitives." << std::endl;
@@ -487,7 +565,7 @@ int render(const CGLTrace& trace) {
 
       // configure texture units
       TEX_DCR_WRITE(VX_DCR_TEX_STAGE,  0);
-      TEX_DCR_WRITE(VX_DCR_TEX_LOGDIM, (tex_logheight << 16) | tex_logwidth);
+      TEX_DCR_WRITE(VX_DCR_TEX_DIM, (texture.height << 16) | texture.width);
       TEX_DCR_WRITE(VX_DCR_TEX_FORMAT, tex_format);
       TEX_DCR_WRITE(VX_DCR_TEX_WRAP,   (tex_wrapV << 16) | tex_wrapU);
       TEX_DCR_WRITE(VX_DCR_TEX_FILTER, tex_filter ? VX_TEX_FILTER_BILINEAR : VX_TEX_FILTER_POINT);
@@ -507,6 +585,7 @@ int render(const CGLTrace& trace) {
         ts.wrap   = (tex_wrapV << 16) | tex_wrapU;
         for (uint32_t i = 0; i < mip_offsets.size() && i <= (uint32_t)VX_TEX_LOD_MAX; ++i)
           ts.mip_off[i] = mip_offsets.at(i);
+        gfx_sw::tex_packed_pitches(ts, 0);
       }
     }
 
@@ -656,19 +735,130 @@ int render(const CGLTrace& trace) {
   double elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(time_end - time_begin).count();
   printf("Total elapsed time: %lg ms\n", elapsed);
 
+  return 0;
+}
+
+static std::vector<uint8_t> read_color(vx_buffer_h buffer) {
+  std::vector<uint8_t> pixels(cbuf_size);
+  vx_event_h read_ev = nullptr;
+  RT_CHECK(vx_enqueue_read(queue, pixels.data(), buffer, 0, cbuf_size, 0, nullptr, &read_ev));
+  RT_CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
+  vx_event_release(read_ev);
+  return pixels;
+}
+
+// `top_down`: the first line in memory is the top of the image.
+static void save_output(const std::vector<uint8_t>& pixels, bool top_down) {
   if (strcmp(output_file, "null") != 0) {
     std::cout << "save output image" << std::endl;
-    std::vector<uint8_t> dst_pixels(cbuf_size);
-    {
-      vx_event_h read_ev = nullptr;
-      RT_CHECK(vx_enqueue_read(queue, dst_pixels.data(), color_buffer, 0, cbuf_size, 0, nullptr, &read_ev));
-      RT_CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
-      vx_event_release(read_ev);
+    if (top_down) {
+      RT_CHECK(SaveImage(output_file, FORMAT_A8R8G8B8, pixels.data(), dst_width, dst_height, cbuf_pitch));
+    } else {
+      auto bits = pixels.data() + (dst_height-1) * cbuf_pitch;
+      RT_CHECK(SaveImage(output_file, FORMAT_A8R8G8B8, bits, dst_width, dst_height, -cbuf_pitch));
     }
-    auto bits = dst_pixels.data() + (dst_height-1) * cbuf_pitch;
-    RT_CHECK(SaveImage(output_file, FORMAT_A8R8G8B8, bits, dst_width, dst_height, -cbuf_pitch));
+  }
+}
+
+static uint64_t device_cycles() {
+  uint64_t cycles = 0;
+  for (uint32_t core_id = 0; core_id < num_cores; ++core_id) {
+    uint64_t value = 0;
+    RT_CHECK(vx_device_mpm_query(device, VX_DCR_MPM_CLASS_BASE, VX_CSR_MCYCLE, core_id, &value));
+    cycles = std::max(cycles, value);
+  }
+  return cycles;
+}
+
+// The CEA/VESA timing for a monitor size, else a short-blanking mode that
+// keeps simulation quick.
+static vx_display_mode_t display_mode_for(uint32_t w, uint32_t h) {
+  vx_display_mode_t mode = {};
+  if (vx_display_standard_mode(w, h, &mode) == VX_SUCCESS) {
+    return mode;
+  }
+  return {w, w + 4, w + 8, w + 16, h, h + 1, h + 2, h + 4,
+          VX_DISPLAY_FLAG_HSYNC_HIGH | VX_DISPLAY_FLAG_VSYNC_HIGH};
+}
+
+// Render num_frames frames into the swap chain and present each; check the
+// engine's CRC of the last one, which stays on screen (a whole frame after
+// its flip, so an immediate flip's torn frame is never the one checked).
+static int render_display(const CGLTrace& trace, std::vector<uint8_t>* last_pixels) {
+  uint64_t has_display = 0;
+  RT_CHECK(vx_device_query(device, VX_CAPS_DISPLAY, &has_display));
+  if (!has_display) {
+    std::cout << "Error: the device has no display engine!" << std::endl;
+    return 1;
+  }
+  const vx_display_mode_t mode = display_mode_for(dst_width, dst_height);
+  vx_swapchain_info_t info = {};
+  info.image_count  = 3;
+  info.format       = VX_DISPLAY_FORMAT_XRGB8888;
+  info.present_mode = present_mode;
+  info.mode         = &mode;
+  RT_CHECK(vx_swapchain_create(queue, &info, &swapchain));
+  uint32_t count = info.image_count;
+  std::vector<vx_buffer_h> images(count);
+  RT_CHECK(vx_swapchain_get_images(swapchain, &count, images.data(), &cbuf_pitch));
+  cbuf_size = cbuf_pitch * dst_height;
+
+  uint32_t index = 0;
+  for (uint32_t f = 0; f < num_frames; ++f) {
+    RT_CHECK(vx_swapchain_acquire(swapchain, &index, 0, nullptr, nullptr));
+    RT_CHECK(vx_buffer_address(images[index], &cbuf_addr));
+    RT_CHECK(vx_enqueue_fill_buffer(queue, images[index], 0, cbuf_size, &clear_color,
+                                    sizeof(clear_color), 0, nullptr, nullptr));
+    RT_CHECK(vx_enqueue_fill_buffer(queue, depth_buffer, 0, zbuf_size, &clear_depth,
+                                    sizeof(clear_depth), 0, nullptr, nullptr));
+    const uint64_t cycles = device_cycles();
+    // Roll, then flip y.
+    const float angle = 6.2831853f * float((f + 1) % num_frames) / float(num_frames);
+    const float c = (angle != 0.0f) ? std::cos(angle) : 1.0f;
+    const float s = (angle != 0.0f) ? std::sin(angle) : 0.0f;
+    ClipXform xform;
+    xform.xx = c;
+    xform.xy = -s;
+    xform.yx = -s;
+    xform.yy = -c;
+    RT_CHECK(render(trace, xform));
+    printf("frame %u: image %u, %lu cycles\n", f, index,
+           (unsigned long)(device_cycles() - cycles));
+    RT_CHECK(vx_swapchain_present(swapchain, index, 0, nullptr, nullptr));
   }
 
+  // Status polls allowed for the last flip and for two frames after it: a
+  // display that stops flipping or counting frames fails instead of hanging.
+  const int max_polls = 200000;
+  uint64_t last_addr = 0;
+  RT_CHECK(vx_buffer_address(images[index], &last_addr));
+  vx_display_status_t st = {};
+  int polls = 0;
+  do {
+    RT_CHECK(vx_display_get_status(queue, &st));
+  } while (st.active_addr != last_addr && ++polls < max_polls);
+  const uint32_t shown = st.frame_count;
+  if (polls < max_polls) {
+    polls = 0;
+    do {
+      RT_CHECK(vx_display_get_status(queue, &st));
+    } while (st.frame_count < shown + 2 && ++polls < max_polls);
+  }
+  if (polls == max_polls) {
+    printf("Error: the display stopped at 0x%lx, frame count %u (last image at 0x%lx)\n",
+           (unsigned long)st.active_addr, st.frame_count, (unsigned long)last_addr);
+    return 1;
+  }
+
+  *last_pixels = read_color(images[index]);
+  const uint32_t crc = vx_display_crc(last_pixels->data(), dst_width, dst_height, cbuf_pitch,
+                                      VX_DISPLAY_FORMAT_XRGB8888);
+  printf("display: %u frames, frame count %u, underflow %u, crc 0x%08x (expected 0x%08x)\n",
+         num_frames, st.frame_count, st.underflow, st.crc, crc);
+  if (st.crc != crc || st.underflow != 0) {
+    std::cout << "Error: the frame on screen does not match the last image!" << std::endl;
+    return 1;
+  }
   return 0;
 }
 
@@ -742,7 +932,7 @@ int main(int argc, char *argv[]) {
   // load kernel module
   std::cout << "load kernel module" << std::endl;
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
-  RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
+  RT_CHECK(vx_module_get_kernel(module_, ordered_merge ? "kernel_main_ordered" : "main", &kernel));
 
   zbuf_stride = 4;
   zbuf_pitch  = dst_width * zbuf_stride;
@@ -790,7 +980,20 @@ int main(int argc, char *argv[]) {
             << " OM="             << (ff_om     ? "FF" : "SW") << std::endl;
 
   // run tests
-  RT_CHECK(render(trace));
+  std::vector<uint8_t> pixels;
+  if (display_frames) {
+    if (render_display(trace, &pixels) != 0) {
+      cleanup();
+      std::cout << "FAILED!" << std::endl;
+      return 1;
+    }
+  } else {
+    RT_CHECK(render(trace, ClipXform()));
+    if (strcmp(output_file, "null") != 0) {
+      pixels = read_color(color_buffer);
+    }
+  }
+  save_output(pixels, display_frames);
 
   // cleanup
   std::cout << "cleanup" << std::endl;

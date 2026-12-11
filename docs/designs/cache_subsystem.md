@@ -141,7 +141,9 @@ that the MSHR, the trace output, and every `RUNTIME_ASSERT` key on.
 
 There is no `flags` field and no `MEM_REQ_FLAG_*` constant anywhere in the RTL or
 SimX. Operations that are not plain read/write are selected by `attr`, typed
-`mem_bus_attr_t` ([VX_gpu_pkg.sv:204](../../hw/rtl/VX_gpu_pkg.sv#L204)):
+`mem_bus_attr_t` in [VX_gpu_pkg.sv](../../hw/rtl/VX_gpu_pkg.sv), one type for
+every memory bus (`MEM_ATTR_WIDTH` bits; per lane as `user` on
+`VX_lsu_mem_if`, scalar as `attr` on `VX_mem_bus_if`):
 
 | Field | Offset | Meaning |
 |---|---|---|
@@ -150,13 +152,23 @@ SimX. Operations that are not plain read/write are selected by `attr`, typed
 | `is_addr_local` | `MEM_ATTR_LOCAL_OFFS = 2` | local (scratchpad) aperture |
 | `is_addr_om` | `MEM_ATTR_OM_OFFS = 3` | OM aperture |
 | `amo` | `MEM_ATTR_AMO_OFFS = 4` | AMO sideband, `amo_req_t` |
+| `is_noalloc` | `MEM_ATTR_NOALLOC_OFFS = 4 + AMO_REQ_BITS` | a write that misses goes to memory without allocating a line; set by the command processor's LLC writes (`VX_cp_llc_port`) and by a release fence (`VX_lsu_block`) |
 
 Two placement decisions are load-bearing and documented as such in the source:
 
 - `is_flush` sits at the LSB so `VX_dcr_flush` can drive it deterministically.
-- `is_addr_om` was appended **above** `amo`, not below. `VX_cache_bank` casts the
+- `is_addr_om` and `is_noalloc` sit **above** `amo`. `VX_cache_bank` casts the
   AMO sideband **by offset**, so a bit inserted below it would silently shift
   `MEM_ATTR_AMO_OFFS` and reinterpret the atomic. Do not reorder these fields.
+
+**The library IP never sees a feature.** `VX_mem_scheduler` and
+`VX_mem_coalescer` in [`hw/rtl/libs/`](../../hw/rtl/libs/) carry `attr` as
+opaque `USER_WIDTH` bits through their queues and include only
+`VX_platform.vh`; graphics caches (TEX, RASTER, OM) instantiate them with
+`USER_WIDTH = 0`. The cache tree has no `EXT_A` ifdef: `AMO_ENABLE` is a
+parameter that gates generate blocks, the bank casts the sideband by offset,
+and `VX_CFG_EXT_AMO64_ENABLE` only widens the ALU in `VX_cache_amo`. So atomics, flushes, I/O and local routing, and write-around share
+one set of memory IP without per-feature edits.
 
 ### 2.3 The AMO operation set
 
@@ -459,6 +471,20 @@ The `WRITEBACK` term is the interesting one. A write-back bank emits an eviction
 when a fill displaces a dirty line, so the queue must have room for it whenever a
 fill arrives. A write-back bank therefore reserves that room in the queue
 (`g_mreq_resv`, section 4.8) rather than counting on free slots.
+
+**Write responses.** Under `VX_MEM_WRSP_ENABLE` a write may ask for a
+response (`mem_bus_attr_t::is_wrsp`). VX_define.vh defines the macro when a
+client needs it; today that is the geometry front end
+(`VX_CFG_EXT_GEOM_ENABLE`) and its record writes. Without it the attribute has
+no such bit (`MEM_ATTR_WRSP` is 0) and the caches build no response logic.
+The bank answers it, with no data, as the write commits its first pass: from
+then on every access to its line at that bank is ordered after it. Only a cache
+built with a response-asking port (`WRSP_PORTS`, so `WRSP_ENABLE`: the L2 or
+L3 on the geometry front end's path) builds that response; every other cache
+leaves it out rather than tying the bit off, because a tie that crosses the
+pipeline registers would leave the logic in. Without an L2 or L3,
+`VX_mem_wrsp` at each device memory port answers such writes; with either, the
+ports pass straight through.
 
 A dirty eviction writes back each dirty sector as its own sector-sized beat: the
 sequencer drains one per cycle, lowest first, holding stC via `wb_hold` until the
@@ -941,7 +967,7 @@ closely enough to be a parity oracle:
 
 | Feature | RTL | SimX |
 |---|---|---|
-| Bank pipeline | `PIPELINE_STAGES = LATENCY` register stages | `TFifo` of depth `config.latency`; one request processed per tick |
+| Bank pipeline | `PIPELINE_STAGES = LATENCY` register stages | the bank's own `SimPortIn` pipeline port (`pipe_req_`), each request pushed with latency `config.latency`; one request processed per tick |
 | Input priority | `init > replay > fill > flush > creq` | `replay > fill > flush > core_req` |
 | MSHR | linked chain, keyed `{line, sector}` | `class MSHR`, linear scan, keyed `(set_id, addr_tag, sector_id)` |
 | Sectors | per-sector valid/dirty | `sector_t` with per-byte `dirty_mask` |
@@ -959,7 +985,7 @@ of coherence walks, and the shared last-level cache, the point of coherence of
 a device-scope flush, no-ops and keeps its lines. The real work is
 `processFlush()`, called every tick, which:
 
-1. refuses to start while `pending_fill_reqs_ != 0 || !pipe_req_->empty() ||
+1. refuses to start while `pending_fill_reqs_ != 0 || !pipe_req_.empty() ||
    !mshr_.empty()` — the same drain barrier as the RTL's `STATE_WAIT1`, and for the
    same reason;
 2. emits one writeback per dirty **sector** with `byteen = sec.dirty_mask`,
@@ -1117,8 +1143,8 @@ meaningful where `WRITEBACK=1` (static assert).
 **`*_LATENCY`** — **an RTL parameter, not just a simulator knob.**
 
 ```
-ICACHE_LATENCY = 2 + max(0, clog2(ICACHE_SIZE) - clog2(16384))
-DCACHE_LATENCY = 2 + max(0, clog2(DCACHE_SIZE) - clog2(16384))
+ICACHE_LATENCY = 2 + (ICACHE_NUM_BANKS > 8) + max(0, clog2(ICACHE_SIZE) - clog2(16384))
+DCACHE_LATENCY = 2 + (DCACHE_NUM_BANKS > 8) + max(0, clog2(DCACHE_SIZE) - clog2(16384))
 L2_LATENCY     = 4 + max(0, clog2(L2_SIZE)     - clog2(1048576))
 L3_LATENCY     = 4 + max(0, clog2(L3_SIZE)     - clog2(2097152))
 ```

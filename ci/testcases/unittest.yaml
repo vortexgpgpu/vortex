@@ -11,6 +11,20 @@ tests:
   - id: hw
     via: script
     run: "make -C hw/unittest"
+  # Every identifier in hw/rtl declared before its first use (IEEE 1800 6.10).
+  # Vivado makes an undeclared assignment or connection target a new implicit
+  # net in the using scope and leaves the real one undriven, while Verilator,
+  # Yosys, sv2v and slang bind the later declaration, so no simulation or lint
+  # sees it: a valid assigned in generate blocks before its wire froze an
+  # FPGA image. ci/decl_before_use.py scans every .sv syntactically (all
+  # generate branches) under three define sets, in a few seconds.
+  - id: rtl-decl-before-use
+    via: script
+    run: "python3 ci/decl_before_use.py --selftest"
+    xlen: [32]
+    needs: [pyslang]
+    touches: [hw/rtl, ci/decl_before_use.py, VX_config.toml]
+
   # hw/scripts/ram_fold.py on a design that crosses every construct the pass
   # handles, simulated in lockstep against the unfolded design (Verilator and
   # circt-verilog from the toolchain, pyslang).
@@ -24,18 +38,55 @@ tests:
     via: script
     run: "make -C hw/unittest/mmu_park run"
     touches: [hw/rtl/vm, hw/rtl/libs/VX_rr_arbiter.sv, hw/unittest/mmu_park]
+  # The write acknowledgement at the memory port (no L2, no L3) under random
+  # traffic and response stalls: one response per read and acknowledged write,
+  # and a stalled response holds while a read response waits behind it.
+  - id: hw-mem-wrsp
+    via: script
+    run: "make -C hw/unittest/mem_wrsp run"
+    touches: [hw/rtl/mem/VX_mem_wrsp.sv, hw/unittest/mem_wrsp]
+  # The scheduler's whole response (RSP_PARTIAL=0) over a request split into
+  # batches answered out of order: one response per request with each lane's
+  # word, held unchanged while the caller stalls it.
+  - id: hw-mem-scheduler
+    via: script
+    run: "make -C hw/unittest/mem_scheduler run"
+    touches: [hw/rtl/libs/VX_mem_scheduler.sv, hw/unittest/mem_scheduler]
   # The request-pending counter against its definition (empty exactly when no
   # request is held), over the input/output counts the system builds and wider.
   - id: hw-mem-req-pending
     via: script
     run: "make -C hw/unittest run-mem-req-pending"
     touches: [hw/rtl/mem/VX_mem_req_pending.sv, hw/rtl/libs/VX_popcount.sv, hw/rtl/libs/VX_pending_size.sv, hw/unittest/mem_req_pending]
+  # The divergence stack's occupancy: the first pop of an entry only switches
+  # it to its else-path, so a full stack stays full until the entry is popped.
+  - id: hw-ipdom-stack
+    via: script
+    run: "make -C hw/unittest/ipdom_stack run"
+    touches: [hw/rtl/core/VX_ipdom_stack.sv, hw/unittest/ipdom_stack]
+  # The integer divider the FPGA and ASIC builds use against RISC-V DIV/REM,
+  # at both operand widths.
+  - id: hw-serial-div
+    via: script
+    xlen: [32]
+    run: >-
+      make -C hw/unittest/serial_div clean && make -C hw/unittest/serial_div run WIDTH=32 &&
+      make -C hw/unittest/serial_div clean && make -C hw/unittest/serial_div run WIDTH=64
+    touches: [hw/rtl/libs/VX_serial_div.sv, hw/rtl/libs/VX_serial_div_lane.sv, hw/unittest/serial_div]
   # The flush sequencer against its reference (the answers' end and tag
   # behind the priority encoder), every output every cycle, up to 54 inputs.
   - id: hw-cache-init
     via: script
     run: "make -C hw/unittest run-cache-init"
     touches: [hw/rtl/cache/VX_cache_init.sv, hw/rtl/libs/VX_find_first.sv, hw/rtl/libs/VX_priority_encoder.sv, hw/unittest/cache_init_eq]
+  # What a flush token owes each cache role, against the design rule, for every
+  # fence operation: among them the system-scope release without an acquire that
+  # a write-through level forwards when it skipped its walk, which must walk a
+  # write-back shared LLC and which no system case tells apart.
+  - id: hw-cache-req-flush
+    via: script
+    run: "make -C hw/unittest/cache_req_flush run"
+    touches: [hw/rtl/cache/VX_cache_req_port.sv, hw/rtl/VX_gpu_pkg.sv, hw/unittest/cache_req_flush]
   # synth_gate --against-rev builds its reference from REV's design generators
   # (configure, gen_config.py, profiles) under this checkout's flow scripts. The
   # self-test runs from the source tree this build was configured from.
@@ -44,6 +95,15 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_synth_gate_ref.py"
     touches: [ci/synth_gate.py, ci/test_synth_gate_ref.py]
+  # The perf baselines' configuration fingerprint: an edit with no effect on the
+  # build (a feature added off, a disabled feature's knob, a comment) keeps it,
+  # an edit in effect moves it; and the perf config check fails only when the
+  # run moved too.
+  - id: ci-perf-fingerprint
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_perf_fingerprint.py"
+    touches: [ci/perf_baseline.py, ci/gen_config.py, ci/test_runner.py, ci/test_perf_fingerprint.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
@@ -92,6 +152,20 @@ tests:
   - id: hw-fpu
     via: script
     run: "make -C hw/unittest run-fpu"
+  # Geometry front end (VX_raster_geom: setup, fetch, core, cull, writer, the
+  # whole unit) against its models, with the known-bad controls each must fail
+  # (hw/unittest/Makefile run-geom).
+  - id: hw-raster-geom
+    via: script
+    run: "make -C hw/unittest run-geom"
+    touches: [hw/rtl/raster, hw/rtl/fpu, hw/scripts/geom_setup_gen.py, hw/unittest/raster_]
+  # Command processor (fetch/unpack/engine/arbiters/DMA/DCR proxy/launch
+  # sequencer/full core): the `hw` lane only builds these; this lane executes
+  # them so a CP RTL change is gated against its cycle-level unit models.
+  - id: hw-cp
+    via: script
+    run: "make -C hw/unittest run-cp"
+    touches: [hw/rtl/cp, hw/unittest/cp_]
   # TCU FEDP datapath: the `hw` lane only builds it; this lane executes tcu_fedp
   # per format (native TFR + DPI). touches gates it on tcu changes.
   - id: hw-tcu
@@ -105,6 +179,16 @@ tests:
     xlen: [32]
     run: TOOLDIR="$(sed -n 's/^TOOLDIR ?= //p' config.mk)" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_blackbox.py"
     touches: [hw/syn/yosys, ci/test_yosys_blackbox.py]
+  # The gate-level SAIF scripts: saif_filter.py (instance slice, re-root, the
+  # Vivado read_saif rewrite of a netlist SAIF), saif_netlist.py (netlist
+  # preparation, refusal of encrypted IP and of DSP48E2 pins the Verilator
+  # models do not implement) and saif_ports.py (rtlsim port recorder, netlist
+  # replay testbench).
+  - id: ci-saif-tools
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_filter.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_netlist.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_ports.py"
+    touches: [hw/scripts/saif_filter.py, hw/scripts/saif_netlist.py, hw/scripts/saif_ports.py, ci/test_saif_filter.py, ci/test_saif_netlist.py, ci/test_saif_ports.py]
   # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
   # against each datapath's reference: native TFR against the TfrFedp reference
   # model, DPI against its discrete mul/add. Then the native FEDP's
@@ -121,6 +205,75 @@ tests:
     via: script
     run: "make -C hw/unittest run-tcu-dsp"
     touches: [hw/rtl/tcu, hw/unittest/tcu_fedp, sw/common/fedp.h]
+  # TCU_LD's metadata load: every lane written once with its own word before
+  # the result releases, through responses in order, split and reversed.
+  - id: hw-tcu-agu
+    via: script
+    run: "make -C hw/unittest run-tcu-agu"
+    touches: [hw/rtl/tcu/VX_tcu_agu.sv, hw/unittest/tcu_agu]
+  # VX_alu_muldiv as synthesized (no DPI models): every M opcode against the
+  # RISC-V definitions under random input bubbles and output stalls, and the
+  # multiplier's passes and latency (multi-pass 64-bit multiply at XLEN 64).
+  - id: hw-alu-muldiv
+    via: script
+    run: "make -C hw/unittest/alu_muldiv run"
+    touches: [hw/rtl/core/VX_alu_muldiv.sv, hw/rtl/libs/VX_mul_multipass.sv, hw/rtl/libs/VX_multiplier.sv, hw/rtl/libs/VX_serial_div.sv, hw/unittest/alu_muldiv]
+  # Equivalence and stress benches of units the system tests reach only
+  # indirectly: the LSU's two address stages against a single-cycle oracle,
+  # the serial multiplier and divider against the RISC-V definitions, a
+  # write-back cache against a memory that holds back requests until its
+  # responses are taken (the fill-room deadlock), the AXI adapter against an
+  # adversarial slave, and the allocator, AMO ALU and cache MSHR each against
+  # its reference.
+  - id: hw-lsu-agu
+    via: script
+    run: "make -C hw/unittest/lsu_agu run"
+    touches: [hw/rtl/core/VX_lsu_agu.sv, hw/unittest/lsu_agu]
+  - id: hw-serial-div-lanes
+    via: script
+    run: "make -C hw/unittest/serial_div_lanes run"
+    touches: [hw/rtl/libs/VX_serial_div.sv, hw/rtl/libs/VX_serial_div_lane.sv, hw/unittest/serial_div_lanes]
+  - id: hw-cache-mem-bp
+    via: script
+    run: "make -C hw/unittest/cache_mem_bp run"
+    touches: [hw/rtl/cache, hw/unittest/cache_mem_bp]
+  - id: hw-mem-to-axi
+    via: script
+    run: "make -C hw/unittest/mem_to_axi run"
+    touches: [hw/rtl/libs/VX_mem_to_axi.sv, hw/unittest/mem_to_axi]
+  - id: hw-allocator
+    via: script
+    run: "make -C hw/unittest/allocator run"
+    touches: [hw/rtl/libs/VX_allocator.sv, hw/unittest/allocator]
+  - id: hw-amo-alu
+    via: script
+    run: "make -C hw/unittest/amo_alu run"
+    touches: [hw/rtl/cache/VX_amo_alu.sv, hw/unittest/amo_alu]
+  - id: hw-cache-mshr
+    via: script
+    run: "make -C hw/unittest/cache_mshr run"
+    touches: [hw/rtl/cache/VX_cache_mshr.sv, hw/unittest/cache_mshr]
+  # TLB miss stations under a saturated walker: the L2 TLB's (and the dMMU's)
+  # VX_tlb_mshr must issue every pending miss within a bounded number of walks.
+  # A lowest-entry-first issue let the low entries recycle ahead of a waiting
+  # high entry forever; --fair fails on that. The bench's page table is
+  # Sv39's.
+  - id: hw-tlb-l2-fair
+    via: script
+    run: "make -C hw/unittest/tlb_l2 run OPTS=--fair"
+    xlen: [64]
+    touches: [hw/rtl/vm, hw/unittest/tlb_l2]
+  # The dMMU under one hot page: once the page's walk lands and the requests
+  # parked on it drain, every lane's access must take the hit path. A hit that
+  # joined the page's live miss-station entry whether or not its lane had
+  # requests parked funnelled every lane through the one-per-cycle drain and
+  # kept the entry live for good; --hot fails on that. The bench's page table
+  # is Sv39's.
+  - id: hw-mmu-hot
+    via: script
+    run: "make -C hw/unittest/mmu run OPTS=--hot"
+    xlen: [64]
+    touches: [hw/rtl/vm, hw/unittest/mmu]
   # The command processor's DMA port into the last-level cache: a launch behind
   # DMA writes must wait for them to reach the cache. No runtime path launches
   # right behind a DMA write, so no system test observes this ordering.
@@ -128,6 +281,15 @@ tests:
     via: script
     run: "make -C hw/unittest/cp_llc_port run"
     touches: [hw/rtl/mem/VX_cp_llc_port.sv, hw/unittest/cp_llc_port]
+  # The command processor's DCR reads through its GPU register slice with the
+  # device MMU's responder on the bus: after the post-launch MMU fault read,
+  # every perf-counter read and every core's flush answer must be its own. A
+  # response outliving its one-cycle pulse answers the next read; whether a
+  # system run sees it depends on host timing.
+  - id: hw-cp-dcr-mmu
+    via: script
+    run: "make -C hw/unittest/cp_dcr_mmu run"
+    touches: [hw/rtl/vm/VX_mmu_dcr.sv, hw/rtl/cp/VX_cp_dcr_proxy.sv, hw/rtl/cp/VX_cp_gpu_slice.sv, hw/rtl/core/VX_dcr_data.sv, hw/unittest/cp_dcr_mmu]
   # Stream arbiters over more than 1.5x MAX_FANOUT requests become trees of
   # slices; a last slice narrower than the arbiter's other side must keep every
   # request on its own output and select. The system shapes reach only a few of
@@ -136,6 +298,14 @@ tests:
     via: script
     run: "make -C hw/unittest/stream_arb run"
     touches: [hw/rtl/libs/VX_stream_arb.sv, hw/unittest/stream_arb]
+  # Sticky (greedy) arbitration of every VX_generic_arbiter policy: the hold
+  # ends when the grantee's request drops, and requests that appear together
+  # only in short windows (the scoreboard's LSU-credit pattern) are all served
+  # within NUM_REQS windows.
+  - id: hw-sticky-arb
+    via: script
+    run: "make -C hw/unittest/sticky_arb run"
+    touches: [hw/rtl/libs/VX_generic_arbiter.sv, hw/rtl/libs/VX_priority_arbiter.sv, hw/rtl/libs/VX_rr_arbiter.sv, hw/rtl/libs/VX_matrix_arbiter.sv, hw/rtl/libs/VX_cyclic_arbiter.sv, hw/rtl/libs/VX_gto_arbiter.sv, hw/unittest/sticky_arb]
   # The ID-routed AXI arbiter shared by the AFU and the command processor:
   # write data must reach the slave in address order whichever channel a
   # master offers first, and a slave that takes data before the address must
@@ -151,16 +321,120 @@ tests:
     via: script
     run: "make -C hw/unittest/tex_lerp run"
     touches: [hw/rtl/tex, hw/unittest/tex_lerp, sw/common/vx_gfx_abi.h, sw/common/gfx_frag_tex.h]
+  # BC1-BC5 texel decoder (VX_tex_bc15_dec, TEX format extension) against the
+  # golden decode bit for bit: random blocks of every BC1-5 format, every texel,
+  # every BC4 endpoint pair at each ramp index, the BC1 colour-mode boundary.
+  - id: hw-tex-bc15
+    via: script
+    run: "make -C hw/unittest/tex_bc15 run"
+    touches: [hw/rtl/tex, hw/unittest/tex_bc15, sw/common/gfx_tex_bc.h, sw/common/gfx_frag_tex.h]
+  # The decoder at the tcache response (VX_tex_decode, TEX format extension)
+  # against the golden decode bit for bit: every FF, depth, narrow and wide
+  # format, both channel pairs, every texel offset, block texel and half, every
+  # byte value and the half/packed-float specials, one-pair and both-pairs forms.
+  - id: hw-tex-decode
+    via: script
+    run: "make -C hw/unittest/tex_decode run"
+    touches: [hw/rtl/tex, hw/unittest/tex_decode, sw/common/gfx_tex_bc.h, sw/common/gfx_frag_tex.h]
+  # The wide filter (VX_tex_wide, TEX format extension) against the golden
+  # model's tex_wide_apply bit for bit: one and two levels, point and bilinear,
+  # zero U/V weights, subnormals, both zeros, infinities and NaNs (on zero-weight
+  # taps too), mixed signs; two- and four-channel forms.
+  - id: hw-tex-wide
+    via: script
+    run: "make -C hw/unittest/tex_wide run"
+    touches: [hw/rtl/tex, hw/unittest/tex_wide, sw/common/gfx_frag_tex.h]
+  # The BPTC decoders (VX_tex_bc7_dec, VX_tex_bc6_dec) against the golden model
+  # bit for bit: every BC7 mode and the reserved one, every BC6H mode and the
+  # reserved codes, signed and unsigned, every texel; combinational and fully
+  # pipelined.
+  - id: hw-tex-bptc
+    via: script
+    run: "make -C hw/unittest/tex_bptc run"
+    touches: [hw/rtl/tex, hw/unittest/tex_bptc, sw/common/gfx_tex_bc.h]
+  # Descriptor-mode TEX's descriptor cache (VX_tex_desc) against SimX's
+  # TexDescCache and the shared decode, with out-of-order random-latency fill
+  # responses: slots, victims, the base and level-offset sums, the miss timeline,
+  # flush; FPGA and ASIC forms, 1/8/16 slots, and the RTL known-bad controls,
+  # each of which must fail (hw/unittest/Makefile run-tex-desc).
+  - id: hw-tex-desc
+    via: script
+    run: "make -C hw/unittest run-tex-desc"
+    xlen: [32, 64]
+    touches: [hw/rtl/tex, hw/unittest/tex_desc, sim/simx/tex/tex_desc.h, sw/common/gfx_tex_desc.h]
   # TFU datapath (VX_tfu_pe) against the golden model SimX and the tests share
   # (sw/common/tfu.cpp): specials, a strided sweep of all FP32 inputs, random.
   - id: hw-tfu
     via: script
     run: "make -C hw/unittest/tfu_unit run"
     touches: [hw/rtl/tfu, hw/unittest/tfu_unit, sw/common/tfu.cpp, sw/common/tfu_tables.h]
+  # The scanout engine (VX_display) across its two unrelated clocks: border,
+  # flips at vblank, CRC/FRAME_COUNT/vblank record, RGB565, modeset, underflow
+  # and recovery, the register window and interrupt, immediate flips. simx and
+  # rtlsim host a C++ twin instead, so only kriasim and this test run the RTL.
+  - id: hw-display
+    via: script
+    run: "make -C hw/unittest/display run"
+    touches: [hw/rtl/display, hw/rtl/libs/VX_async_fifo.sv, hw/rtl/libs/VX_async_ram.sv,
+              hw/rtl/libs/VX_cdc_sync.sv, hw/unittest/display, VX_types.toml]
+  # CMD_EVENT_WAIT/SIGNAL (VX_cp_event_unit) on a word anywhere in a 64-byte
+  # line: the waits present pacing spins on (the vblank record) and the
+  # signals that end them.
+  - id: hw-cp-event
+    via: script
+    run: "make -C hw/unittest/cp_event run"
+    touches: [hw/rtl/cp/VX_cp_event_unit.sv, hw/rtl/cp/VX_cp_pkg.sv, hw/unittest/cp_event]
   # Consecutive launches, compute or draw, take consecutive 8-bit contexts
   # through the wrap, and a draw's kick carries its launch's context even while
   # an engine holds it off: no system test starts the 256 launches of a wrap.
   - id: hw-kmu
     via: script
     run: "make -C hw/unittest/kmu run"
-    touches: [hw/rtl/VX_kmu.sv, hw/rtl/raster/VX_raster_launch_if.sv, hw/unittest/kmu]
+    touches: [hw/rtl/VX_kmu.sv, hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/rtl/raster/VX_raster_launch_if.sv, hw/unittest/kmu]
+  # The launch bus's distribute side against its reference, cycle by cycle:
+  # messages held to their end, compute round-robin over the ready outputs,
+  # fragments to their own digit of dest, at eight outputs and at six.
+  - id: hw-kmu-bus-arb
+    via: script
+    run: "make -C hw/unittest run-kmu-bus-arb"
+    touches: [hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/unittest/kmu_bus_arb]
+  # The Foldsim shell's host endpoints (the toolchain's FOLDSIM_SHELL RTL, so
+  # one XLEN), each against its reference: the AXI memory endpoint, its folded
+  # ports at 4 ports (one endpoint threaded by the Foldsim flow) and the control
+  # plane (~7 min), the folded ports at the image's 32 ports (~15 min, nightly),
+  # the virtual-memory controller over its row widths, cache sizes and instance
+  # counts (~28 min), and its grouped instances (~5 min).
+  # CTA dispatch, every warp's lane record checked: compute launches, then
+  # compute and lane-payload launches (header and payload beat) interleaved back
+  # to back at 16 threads, so a record written 15 cycles after its warp fires
+  # must still hold its own launch's words.
+  - id: hw-cta-dispatcher
+    via: script
+    run: "make -C hw/unittest run-cta-dispatcher"
+    touches: [hw/rtl/core/VX_cta_dispatch.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_define.vh, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/unittest/cta_dispatcher]
+  # RTU datapaths against the SimX model they mirror (sim/simx/rtu/rtu_isect.cpp),
+  # bit for bit over random and directed operands: the triangle PE (hit, t, u, v,
+  # back-facing), the box PE (hit, t_near, child order) and the instance
+  # transform (object-space origin and direction). The system tests only see
+  # the hits a scene happens to produce.
+  - id: hw-rtu-tri-pe
+    via: script
+    run: "make -C hw/unittest/rtu_tri_pe run"
+    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/unittest/rtu_tri_pe, sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h]
+  - id: hw-rtu-box-pe
+    via: script
+    run: "make -C hw/unittest/rtu_box_pe run"
+    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/unittest/rtu_box_pe, sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h]
+  - id: hw-rtu-xform
+    via: script
+    run: "make -C hw/unittest/rtu_xform run"
+    touches: [hw/rtl/rtu, hw/rtl/fpu, hw/unittest/rtu_xform, sim/simx/rtu/rtu_isect.cpp, sim/simx/rtu/rtu_isect.h]
+  # Negative control for the three: VX_DBG_RTU_PE_FAULT (RTL only) swaps a hit's
+  # barycentrics, and puts t_near and the object-space origin one ulp off, so
+  # each comparison must fail. Built in its own tree state: cleaned before and
+  # after, so neither the faulty nor the clean model is reused by the other.
+  - id: ctl-hw-rtu-pe-fault
+    via: script
+    run: "rc=0; for t in rtu_tri_pe rtu_box_pe rtu_xform; do make -C hw/unittest/$t clean; if CONFIGS=-DVX_DBG_RTU_PE_FAULT make -C hw/unittest/$t run; then echo \"CONTROL: $t passed with the fault\"; rc=1; fi; make -C hw/unittest/$t clean; done; [ $rc -eq 0 ] && exit 1 || exit 0"
+    expect_fail: true
+    touches: [hw/rtl/rtu, hw/unittest/rtu_tri_pe, hw/unittest/rtu_box_pe, hw/unittest/rtu_xform]

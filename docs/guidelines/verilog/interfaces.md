@@ -15,7 +15,6 @@ endinterface
 ```
 
 Why: one protocol shape lets the library's buffers, arbiters and slices connect to any unit.
-Check: review.
 
 ### V-IF-2 · MUST · The owner registers its own interface; no other module does
 - **Who owns a signal.** A module owns the signals it drives on an interface (a master port's `valid`/`data`, a slave port's `ready`) if and only if it contains the combinational logic that produces them. Combinationally routing a sub-module's port onward (a `VX_mem_bus_connect`, a rename, a passthrough wire) does not transfer ownership.
@@ -43,7 +42,6 @@ Check: review; protocol assertions where the owner has them ([V-AS-1](#v-as-1--s
 - Its grant does not change while the winner is stalled, unless the protocol explicitly allows it.
 
 Why: starvation and mid-transfer grant changes are the usual source of hangs and of interleaved packets.
-Check: review.
 
 ### V-HS-4 · MUST · Tags cover every outstanding request
 A response tag or ID is wide enough for every request that can be outstanding (MSHR, bank, port index), on both read and write paths.
@@ -54,10 +52,11 @@ Check: review; a `STATIC_ASSERT` on the width where it is derived.
 ### V-AS-1 · SHOULD · Assertion macros
 - `` `RUNTIME_ASSERT(cond, ("%t: invalid a; a=0x%0h", $time, a)) `` checks a run-time invariant. It expands to its own `always` block.
 - `` `STATIC_ASSERT(cond, ("invalid parameter: N=%0d", N)) `` checks a parameter or localparam.
+- A `STATIC_ASSERT` holds in synthesis too: there it is an elaboration-time `$error`, so a configuration the RTL does not support fails the Vivado, Yosys and Beacon builds (Design Compiler reports `ELAB-2051`). Its condition and message arguments are elaboration-time constants, and it appears only where a generate block may.
+- Size interface data by the interface's type (`typedef bus_if.req_data_t req_t;` then `$bits(req_t)`) or parameter (`bus_if.SRC_WIDTH`), never by `$bits(bus_if.req_data)`: that is a hierarchical reference, which Yosys's slang front end rejects.
 - A run-time assertion qualifies on `valid`, so that X or idle data cannot fire it.
 
 Why: assertions turn silent corruption into a located failure.
-Check: review.
 
 ### V-AS-2 · SHOULD · What to assert
 Assert the invariants a failure would otherwise hide, at the module that owns them:
@@ -67,7 +66,6 @@ Assert the invariants a failure would otherwise hide, at the module that owns th
 - **Holds:** the contract of a lock, hold or reservation ([V-FP-1](forward_progress.md)), for example "packets between `sop` and `eop` share their `uuid`".
 - **Parameters:** every parameter combination the module does not support fails a `STATIC_ASSERT`, so an unsupported configuration cannot elaborate.
 
-Assertions are simulation-only and cost no area. Show that a new assertion fires on a known-bad tree before relying on it.
+Run-time assertions are simulation-only and cost no area; a `STATIC_ASSERT` only stops elaboration. Show that a new assertion fires on a known-bad tree before relying on it.
 
 Why: an invariant that is asserted fails where it breaks, not three units later.
-Check: review.
