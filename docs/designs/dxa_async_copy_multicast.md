@@ -143,7 +143,13 @@ queue out to `NUM_DXA_UNITS` workers.
 **K-major / TCU tie-in.** `dest_kmajor` produces the transposed SMEM
 layout `smem[i0·tile1 + i1]` that the WGMMA B-tile path consumes directly
 from LMEM (on the LMEM's DMA row-read port). K-major drains ~8×
-slower (1 element/beat) but is amortized over many WGMMA micro-ops.
+slower (1 element/beat) but is amortized over many WGMMA micro-ops. The
+tiled Flat/BlockMajor destinations drain the run of elements that share an
+LMEM word in one beat: the step between consecutive elements is fixed by the
+WGMMA B layout (Flat one 32-bit word, BlockMajor 4·fedpK bytes), so the RTL
+spreads them with one of a few fixed patterns (`VX_dxa_smem_wr`, `co_pat_q`)
+and falls back to 1 element/beat for any other step, or a Flat n-block wider
+than one LMEM word.
 
 ---
 

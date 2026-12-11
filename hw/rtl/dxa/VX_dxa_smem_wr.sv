@@ -90,8 +90,9 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // Tiled (Flat/BlockMajor) scatter geometry (stable per transfer). When
     // dest_mode is Flat/BlockMajor the per-element SMEM byte address is the
-    // bbuf-native index dxa_tiled_dest_byte(k_row, n), drained 1 element/beat
-    // like K-major but with a permuted (non-uniform) destination.
+    // bbuf-native index dxa_tiled_dest_byte(k_row, n): a permuted
+    // (non-uniform) destination, drained one LMEM word of elements per beat
+    // (see the coalesced drain below).
     input  wire [1:0]                  dest_mode,
     input  wire [3:0]                  lg_ratio,
     input  wire [3:0]                  lg_tcN,
@@ -144,7 +145,9 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // ════════════════════════════════════════════════════════════════════
     // Scatter mode: K-major (uniform stride) OR tiled Flat/BlockMajor
-    // (permuted dest). Both drain 1 element/beat (vs row-major streaming).
+    // (permuted dest). K-major drains 1 element/beat; tiled drains the run of
+    // elements sharing an LMEM word (co_en), or 1 element/beat when the
+    // transfer has no spread pattern (co_ok_q = 0).
     // ════════════════════════════════════════════════════════════════════
     wire dest_tiled = (dest_mode_q == DXA_DEST_FLAT) || (dest_mode_q == DXA_DEST_BLOCKMAJOR);
     wire scatter    = dest_kmajor_q || dest_tiled;
@@ -196,6 +199,55 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         intra_n_sh_q     <= step_sh_w;
         intra_klo_mask_q <= (16'd1 << (is_flat_w ? lg_ratio_q : lg_bkK_q)) - 16'd1;
         esize_q          <= esize;
+    end
+    // ════════════════════════════════════════════════════════════════════
+    // Coalesced tiled scatter: per-transfer constants
+    // ════════════════════════════════════════════════════════════════════
+    // A tiled (Flat/BlockMajor) beat writes the run of elements that share an
+    // LMEM word, element i of the run at byte step*i of it. The step is fixed
+    // by the WGMMA B layout: Flat steps one 32-bit word (ratio elements of
+    // 4/ratio bytes), BlockMajor one dense block K extent, b_blk_k = fedpK *
+    // ratio elements, i.e. 4*fedpK bytes for every element size. So a build
+    // sees at most these (element size, step) spreads, each a fixed wiring
+    // pattern selected per transfer (co_pat_q):
+    //   0: step = element (identity)     1, 2: 1- and 2-byte elements, step 4
+    //   3, 4, 5: 1-, 2- and 4-byte elements, step 4*fedpK (BlockMajor)
+    // Any other descriptor, and a Flat n-block wider than one LMEM word, keeps
+    // the one-element-per-beat drain (co_ok_q = 0). That drain, and K-major's,
+    // use the same datapath with pattern 0 and a one-element run.
+`ifdef VX_CFG_TCU_FEDP2K
+    localparam CO_LG_BM_STEP = 2 + $clog2(MTX_TC_K) + 1;
+`else
+    localparam CO_LG_BM_STEP = 2 + $clog2(MTX_TC_K);
+`endif
+    localparam CO_NPAT = 6;
+    wire [CO_NPAT-1:0] co_pat_w;
+    assign co_pat_w[0] = (step_sh_w == 5'(esize));
+    assign co_pat_w[1] = !co_pat_w[0] && (step_sh_w == 5'd2) && (esize == 4'd0);
+    assign co_pat_w[2] = !co_pat_w[0] && (step_sh_w == 5'd2) && (esize == 4'd1);
+    assign co_pat_w[3] = !co_pat_w[0] && (step_sh_w == 5'(CO_LG_BM_STEP)) && (esize == 4'd0);
+    assign co_pat_w[4] = !co_pat_w[0] && (step_sh_w == 5'(CO_LG_BM_STEP)) && (esize == 4'd1);
+    assign co_pat_w[5] = !co_pat_w[0] && (step_sh_w == 5'(CO_LG_BM_STEP)) && (esize == 4'd2);
+    // Flat: the n-block (tcN steps) must fit in one LMEM word.
+    wire co_fits_w = !is_flat_w || ((5'(lg_tcN_q) + step_sh_w) <= 5'(SMEM_OFF_W));
+
+    reg [CO_NPAT-1:0]         co_pat_q;
+    reg                       co_ok_q;
+    reg [3:0]                 co_lg_k_q;      // log2(step / elem_bytes)
+    reg [DXA_SMEM_ADDR_W-1:0] co_inc_const_q; // Flat: wrap - step; BlockMajor: 0
+    reg [FILL_W-1:0]          co_cap_full_q;  // bytes in a beat after a CL's first
+    wire co_ok_w = (dest_mode_q == DXA_DEST_FLAT || dest_mode_q == DXA_DEST_BLOCKMAJOR)
+                && (|co_pat_w) && co_fits_w;
+    always @(posedge clk) begin
+        co_pat_q       <= co_ok_w ? co_pat_w : CO_NPAT'(1);
+        co_ok_q        <= co_ok_w;
+        co_lg_k_q      <= is_flat_w ? lg_ratio_q : lg_bkK_q;
+        co_inc_const_q <= is_flat_w ? (DXA_SMEM_ADDR_W'(wrap_elems_w << step_sh_w) - (DXA_SMEM_ADDR_W'(1) << step_sh_w)) : '0;
+        // A whole word: BlockMajor word/bkK bytes (one element per step group,
+        // at least one element); Flat one n-block, tcN elements.
+        co_cap_full_q  <= is_flat_w ? (FILL_W'(tcn_mask_w + 16'd1) << esize)
+                        : ((step_sh_w >= 5'(SMEM_OFF_W)) ? FILL_W'(elem_bytes_q)
+                                                         : FILL_W'(SMEM_WORD_SIZE >> lg_bkK_q));
     end
 
     // ════════════════════════════════════════════════════════════════════
@@ -271,8 +323,9 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [15:0]                fb_n_in_r;
     reg                       fb_n_wrap_r;
 
-    // K-major/tiled drain quantum (in bytes) = 1 element per beat in scatter
-    // mode, SMEM_WORD_SIZE bytes per beat in row-major streaming mode.
+    // Drain quantum (in bytes) = 1 element per beat in scatter mode (a
+    // coalesced tiled beat drains co_bytes instead), SMEM_WORD_SIZE bytes per
+    // beat in row-major streaming mode.
     wire [FILL_W-1:0] drain_q_bytes = scatter ? FILL_W'(elem_bytes_q) : FILL_W'(SMEM_WORD_SIZE);
     // Effective per-element SMEM byte address: both scatter sub-modes read
     // the fb_byte_addr_r accumulator.
@@ -289,7 +342,14 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire has_full_word    = (fb_level_r >= drain_q_bytes);
     wire has_last_partial = !scatter && !has_full_word && (fb_level_r > 0);
     wire drain_valid      = fb_active_r && (has_full_word || has_last_partial);
-    wire drain_will_empty = (fb_level_r <= drain_q_bytes);
+    // A beat drains at most drain_cap_r bytes: the drain quantum, or for a
+    // coalesced beat its run (the first beat of a CL vs a full word). It is
+    // a register, set at fb-load and after a CL's first beat, so the size
+    // test is one compare, as deep as with a fixed quantum.
+    reg  [FILL_W-1:0] drain_cap_r;
+    wire [FILL_W-1:0] co_cap = drain_cap_r;
+    wire co_en = scatter && dest_tiled && co_ok_q;
+    wire drain_will_empty = (fb_level_r <= drain_cap_r);
 
     wire smem_wr_ready_internal;
     wire drain_fire = drain_valid && smem_wr_ready_internal;
@@ -308,21 +368,80 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     //   and a byteen of `elem_bytes` contiguous ones at that offset.
     wire is_first_word = (fb_word_addr_r == fb_start_word_r);
 
-    // Per-beat element bytes: the 64-bit window at km_rd_off_r (a moving read
-    // pointer, not a shifted register), then scattered to km_in_word_off below.
-    // elem_bytes ≤ 8, so a 64-bit window covers the live element.
-    wire [$clog2(FILL_CAP*8)-1:0] km_rd_bit = ($clog2(FILL_CAP*8))'({km_rd_off_r, 3'b000});
-    wire [63:0] km_elem_bytes_slice = fb_data_r[km_rd_bit +: 64];
-    wire [SMEM_DATAW-1:0] km_elem_data_shifted =
-        SMEM_DATAW'(km_elem_bytes_slice) << ({3'b000, km_in_word_off} << 3);
+    // Scatter beats read the fill buffer at km_rd_off_r (a moving read
+    // pointer, not a shifted register); see the scatter drain below.
 
-    wire [SMEM_DATAW-1:0] fb_word_data = scatter ? km_elem_data_shifted
-                                                 : fb_data_r[SMEM_DATAW-1:0];
+    // Scatter drain. A coalesced tiled beat carries the run of consecutive
+    // elements that land in the current LMEM word: the window at the read
+    // pointer, spread by the transfer's fixed pattern and shifted to the
+    // in-word offset of its first element. A K-major or uncoalesced beat is a
+    // one-element run under pattern 0 (identity) on the same datapath. An element never straddles a step group (its
+    // in-group offset is r_in*elem_bytes), so the run never straddles the word.
+    localparam CO_WIN_BYTES = (CL_SIZE < SMEM_WORD_SIZE) ? CL_SIZE : SMEM_WORD_SIZE;
+    `STATIC_ASSERT(CO_WIN_BYTES >= 8, ("the scatter window must hold an 8-byte element"))
 
-    // K-major byteen: `elem_bytes` contiguous bytes at km_in_word_off.
-    wire [SMEM_WORD_SIZE-1:0] km_elem_mask_raw =
-        SMEM_WORD_SIZE'((SMEM_WORD_SIZE'(1) << elem_bytes_q) - SMEM_WORD_SIZE'(1));
-    wire [SMEM_WORD_SIZE-1:0] km_byteen = km_elem_mask_raw << km_in_word_off;
+    // Runs are regular: BlockMajor puts one element per step group, so after a
+    // CL's first beat every beat fills a whole word (word/step elements);
+    // Flat runs are n-blocks of tcN elements, step-aligned within a word.
+    wire [FILL_W-1:0] co_bytes = (fb_level_r < co_cap) ? fb_level_r : co_cap;
+    // Next element's destination: a BlockMajor beat ends at a word boundary
+    // (+bytes*bkK lands on the next word at the same step offset); a Flat beat
+    // ends an n-block (+bytes*ratio, less one step, plus the wrap step). Only
+    // a beat that leaves bytes in the CL advances, and it drains exactly
+    // drain_cap_r bytes, so the advance uses the register, not the min.
+    wire [DXA_SMEM_ADDR_W-1:0] co_addr_inc =
+        (DXA_SMEM_ADDR_W'(drain_cap_r) << co_lg_k_q) + co_inc_const_q;
+
+    // Spread: under pattern p (log2 element size ES, log2 step LS), word byte
+    // j holds byte (j mod 2^LS) of element j >> LS when that byte is inside
+    // the element, i.e. window byte ((j >> LS) << ES) + (j mod 2^LS). Each
+    // pattern is wiring; per byte, an AND-OR over the patterns that reach it.
+    function automatic integer co_pat_es(input integer p);
+        co_pat_es = (p == 2 || p == 4) ? 1 : ((p == 5) ? 2 : 0);
+    endfunction
+    function automatic integer co_pat_ls(input integer p);
+        co_pat_ls = (p == 0) ? 0 : ((p <= 2) ? 2 : CO_LG_BM_STEP);
+    endfunction
+
+    // A scatter CL's bytes sit at the start of the fill buffer (its fill level
+    // is at most one CL), so the window reads only the first CL.
+    wire [CL_SIZE*8-1:0]      co_cl     = fb_data_r[CL_SIZE*8-1:0] >> {km_rd_off_r, 3'b000};
+    wire [CO_WIN_BYTES*8-1:0] co_win    = co_cl[CO_WIN_BYTES*8-1:0];
+    if (CO_WIN_BYTES < CL_SIZE) begin : g_co_cl_unused
+        `UNUSED_VAR (co_cl[CL_SIZE*8-1:CO_WIN_BYTES*8])
+    end
+    wire [FILL_W-1:0]         co_run_bytes = co_en ? co_bytes : FILL_W'(elem_bytes_q);
+    wire [CO_WIN_BYTES-1:0]   co_win_mask;
+    for (genvar b = 0; b < CO_WIN_BYTES; ++b) begin : g_co_wmask
+        assign co_win_mask[b] = (FILL_W'(b) < co_run_bytes);
+    end
+    wire [SMEM_DATAW-1:0]     co_sp_data;
+    wire [SMEM_WORD_SIZE-1:0] co_sp_mask;
+    for (genvar j = 0; j < SMEM_WORD_SIZE; ++j) begin : g_co_byte
+        wire [CO_NPAT:0][7:0] acc_d;
+        wire [CO_NPAT:0]      acc_m;
+        assign acc_d[0] = '0;
+        assign acc_m[0] = 1'b0;
+        for (genvar p = 0; p < CO_NPAT; ++p) begin : g_pat
+            localparam integer ES  = co_pat_es(p);
+            localparam integer LS  = co_pat_ls(p);
+            localparam integer BI  = j % (1 << LS);
+            localparam integer SRC = ((j >> LS) << ES) + BI;
+            if (BI < (1 << ES) && SRC < CO_WIN_BYTES) begin : g_src
+                assign acc_d[p+1] = acc_d[p] | ({8{co_pat_q[p]}} & co_win[SRC*8 +: 8]);
+                assign acc_m[p+1] = acc_m[p] | (co_pat_q[p] & co_win_mask[SRC]);
+            end else begin : g_none
+                assign acc_d[p+1] = acc_d[p];
+                assign acc_m[p+1] = acc_m[p];
+            end
+        end
+        assign co_sp_data[j*8 +: 8] = acc_d[CO_NPAT];
+        assign co_sp_mask[j]        = acc_m[CO_NPAT];
+    end
+    wire [SMEM_DATAW-1:0]     co_word_data   = co_sp_data << {km_in_word_off, 3'b000};
+    wire [SMEM_WORD_SIZE-1:0] co_word_byteen = co_sp_mask << km_in_word_off;
+
+    wire [SMEM_DATAW-1:0] fb_word_data = scatter ? co_word_data : fb_data_r[SMEM_DATAW-1:0];
 
     wire [SMEM_WORD_SIZE-1:0] rm_byteen;
     for (genvar i = 0; i < SMEM_WORD_SIZE; ++i) begin : g_byteen
@@ -334,7 +453,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             assign rm_byteen[i] = byte_has_data;
         end
     end
-    wire [SMEM_WORD_SIZE-1:0] fb_word_byteen = scatter ? km_byteen : rm_byteen;
+    wire [SMEM_WORD_SIZE-1:0] fb_word_byteen = scatter ? co_word_byteen : rm_byteen;
 
     // ════════════════════════════════════════════════════════════════════
     // sw-channel accept + load scheduling
@@ -402,6 +521,15 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [15:0]                fb_load_n_in            = use_pend_for_fb ? pend_n_in_r : defer_n_in_r;
 
     wire [SMEM_OFF_W-1:0]      new_smem_byte_off = fb_load_smem_byte_addr[SMEM_OFF_W-1:0];
+    // First beat of a CL: BlockMajor runs from the first element's step group
+    // to the end of its word; Flat from its n-block phase to the n-block end.
+    wire [SMEM_OFF_W-1:0] co_load_off   = fb_load_dest_addr[SMEM_OFF_W-1:0];
+    wire [SMEM_OFF_W:0]   co_load_grp   = (SMEM_OFF_W+1)'(co_load_off) & ~((SMEM_OFF_W+1)'(tiled_step_q) - (SMEM_OFF_W+1)'(1));
+    wire [FILL_W-1:0]     co_load_room  = FILL_W'(SMEM_WORD_SIZE) - FILL_W'(co_load_grp);
+    wire [FILL_W-1:0]     co_load_cap_first = is_flat_w
+        ? (FILL_W'((tcn_mask_q - fb_load_n_in) + 16'd1) << esize_q)
+        : ((intra_n_sh_q >= 5'(SMEM_OFF_W)) ? FILL_W'(elem_bytes_q)
+                                            : (co_load_room >> co_lg_k_q));
     wire [SMEM_ADDR_WIDTH-1:0] new_start_word    = SMEM_ADDR_WIDTH'(fb_load_smem_byte_addr >> SMEM_OFF_W);
     //   Row-major fill level = leading-offset padding + valid bytes.
     //   K-major fill level   = exactly valid_length (each elem drained alone).
@@ -489,9 +617,16 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             fb_n_wrap_r      <= 1'b0;
             fb_tag_r         <= '0;
             fb_last_r        <= 1'b0;
+            drain_cap_r      <= '0;
         end else begin
             // ── Drain advance (mid-CL beat) ──
             if (drain_fire && ~drain_will_empty) begin
+                drain_cap_r <= co_en ? co_cap_full_q : drain_q_bytes;
+                if (co_en) begin
+                    km_rd_off_r    <= km_rd_off_r + CL_OFF_BITS'(drain_cap_r);
+                    fb_level_r     <= fb_level_r - drain_cap_r;
+                    fb_byte_addr_r <= fb_byte_addr_r + co_addr_inc;
+                end else
                 if (scatter) begin
                     // Read pointer advances; fb_data_r is NOT shifted. K-major
                     // strides the dest uniformly; tiled advances it by the
@@ -528,6 +663,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 fb_tag_r         <= fb_load_tag;
                 fb_last_r        <= fb_load_last;
                 fb_active_r      <= 1'b1;
+                drain_cap_r      <= co_en ? co_load_cap_first : drain_q_bytes;
             end else if (drain_emptying_now) begin
                 fb_data_r   <= '0;
                 fb_level_r  <= '0;
@@ -635,12 +771,14 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire                   replay_has_remaining = replay_has_rem_r;
     wire                   replay_is_last       = replay_is_last_r;
 
+    // Beats enter the output register (obuf, below) when it can take one.
+    wire obuf_ready_in;
     wire mc_write_valid = transfer_active && drain_valid
                        && (!is_multicast || replay_has_remaining);
-    wire mc_write_fire = mc_write_valid && smem_bus_if.req_ready;
+    wire mc_write_fire = mc_write_valid && obuf_ready_in;
     assign smem_wr_ready_internal = is_multicast
-        ? (smem_bus_if.req_ready && (!replay_has_remaining || replay_is_last))
-        : smem_bus_if.req_ready;
+        ? (obuf_ready_in && (!replay_has_remaining || replay_is_last))
+        : obuf_ready_in;
 
     // Next-cycle replay mask: clear the bit that fires this beat, reload
     // cta_mask at word boundaries (after the last receiver) and whenever the
@@ -716,17 +854,13 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     assign smem_wr_valid   = mc_write_valid;
     assign smem_wr_addr    = is_multicast ? replay_addr : base_word_addr;
-    assign smem_req_fire   = mc_write_fire;
 
     wire is_last_drain = fb_last_r && drain_will_empty;
     assign smem_wr_last_pkt = is_last_drain && (!is_multicast || replay_is_last);
 
-    // Completion attr: bar_stride hardcoded to 1.
-    // Use mc_write_valid (not mc_write_fire) to break a UNOPTFLAT loop:
-    // mc_write_fire = mc_write_valid && smem_bus_if.req_ready, and using
-    // it on the request side closes a comb cycle through the downstream
-    // LMEM arbiter. Attr is sampled by the receiver only when req_valid
-    // && req_ready, so qualifying with req_ready here is redundant.
+    // Completion attr: bar_stride hardcoded to 1. Qualified with
+    // mc_write_valid, not mc_write_fire: the output register samples it only
+    // on an accepted beat, so qualifying with its ready here is redundant.
     wire smem_wr_attr_last = active_notify_smem_done && (
         is_multicast ? (mc_write_valid && is_last_drain) : smem_wr_last_pkt);
     wire [BAR_ADDR_W-1:0] smem_wr_attr_bar = is_multicast
@@ -734,16 +868,51 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         : active_bar_addr;
 
     // ════════════════════════════════════════════════════════════════════
-    // SMEM bus wiring
+    // Output register + SMEM bus wiring
     // ════════════════════════════════════════════════════════════════════
-    assign smem_bus_if.req_valid       = smem_wr_valid;
+    // A beat is formed in one cycle (window, spread, shift) and written to
+    // LMEM from this register in the next, so the beat-forming logic does not
+    // share a cycle with the LMEM write path. One entry with a pass-through
+    // ready keeps one beat per cycle; it adds one cycle of latency per
+    // transfer. Completion counts the bus-side write, as before: a transfer is
+    // done when its last beat leaves this register.
+    reg                        obuf_valid_r;
+    reg  [SMEM_ADDR_WIDTH-1:0] obuf_addr_r;
+    reg  [SMEM_DATAW-1:0]      obuf_data_r;
+    reg  [SMEM_WORD_SIZE-1:0]  obuf_byteen_r;
+    reg                        obuf_attr_last_r;
+    reg  [BAR_ADDR_W-1:0]      obuf_attr_bar_r;
+    reg  [UUID_WIDTH-1:0]      obuf_uuid_r;
+    reg  [NC_WIDTH-1:0]        obuf_core_id_r;
+    reg                        obuf_last_pkt_r;
+    assign obuf_ready_in = ~obuf_valid_r || smem_bus_if.req_ready;
+    always @(posedge clk) begin
+        if (reset) begin
+            obuf_valid_r <= 1'b0;
+        end else if (obuf_ready_in) begin
+            obuf_valid_r <= smem_wr_valid;
+        end
+        if (mc_write_fire) begin
+            obuf_addr_r      <= smem_wr_addr;
+            obuf_data_r      <= fb_word_data;
+            obuf_byteen_r    <= fb_word_byteen;
+            obuf_attr_last_r <= smem_wr_attr_last;
+            obuf_attr_bar_r  <= smem_wr_attr_bar;
+            obuf_uuid_r      <= active_uuid;
+            obuf_core_id_r   <= active_core_id;
+            obuf_last_pkt_r  <= smem_wr_last_pkt;
+        end
+    end
+    assign smem_req_fire = obuf_valid_r && smem_bus_if.req_ready;
+
+    assign smem_bus_if.req_valid       = obuf_valid_r;
     assign smem_bus_if.req_data.rw     = 1'b1;
-    assign smem_bus_if.req_data.addr   = smem_wr_addr;
-    assign smem_bus_if.req_data.data   = fb_word_data;
-    assign smem_bus_if.req_data.byteen = fb_word_byteen;
-    assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_bar};
-    assign smem_bus_if.req_data.tag.uuid  = active_uuid;   // tag DXA write with its issuing uuid
-    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(active_core_id) << ENGINE_VALUE_W;
+    assign smem_bus_if.req_data.addr   = obuf_addr_r;
+    assign smem_bus_if.req_data.data   = obuf_data_r;
+    assign smem_bus_if.req_data.byteen = obuf_byteen_r;
+    assign smem_bus_if.req_data.attr   = {obuf_attr_last_r, obuf_attr_bar_r};
+    assign smem_bus_if.req_data.tag.uuid  = obuf_uuid_r;   // tag DXA write with its issuing uuid
+    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(obuf_core_id_r) << ENGINE_VALUE_W;
     assign smem_bus_if.rsp_ready       = 1'b0;
 
     `UNUSED_VAR (smem_bus_if.rsp_valid)
@@ -763,7 +932,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
 
     assign wr_done_count = wr_count_r;
-    assign transfer_done = transfer_active && smem_req_fire && smem_wr_last_pkt;
+    assign transfer_done = transfer_active && smem_req_fire && obuf_last_pkt_r;
 
 `ifdef PERF_ENABLE
     reg [31:0] wrp_total_lmem_writes_r;
@@ -787,7 +956,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             end
             if (smem_req_fire) begin
                 $write("DXA_PIPE,%0d,SMEM_WR,addr=0x%0h,byteen=0x%0h,last=%0d\n",
-                    $time, smem_wr_addr, fb_word_byteen, smem_wr_last_pkt);
+                    $time, obuf_addr_r, obuf_byteen_r, obuf_last_pkt_r);
             end
         end
     end

@@ -34,6 +34,10 @@ static_assert(VX_CFG_DXA_MAX_INFLIGHT >= 2 && (VX_CFG_DXA_MAX_INFLIGHT & (VX_CFG
 
 namespace {
 
+constexpr uint32_t floor_lg2_c(uint32_t v) {
+  return (v > 1) ? 1 + floor_lg2_c(v >> 1) : 0;
+}
+
 // One GMEM port: the DXA joins its socket's L2-facing arb as a single peer.
 constexpr uint32_t kDxaMemPorts = 1;
 
@@ -302,6 +306,35 @@ private:
   }
   static uint32_t desc_geo_bkk(const Descriptor& d) {
     return std::max<uint32_t>(1u, d.element_strides[2] >> 16);
+  }
+
+  // Whether the RTL drains this tiled destination coalesced
+  // (VX_dxa_smem_wr co_ok_q): the step (Flat: ratio elements, BlockMajor:
+  // bkK elements) must be the element itself, 4 bytes for 1- and 2-byte
+  // elements, or the BlockMajor step 4*fedpK bytes for 1-, 2- and 4-byte
+  // elements; and a Flat n-block (tcN steps) must fit in one LMEM row.
+  static uint32_t floor_lg2(uint32_t v) {
+    uint32_t l = 0;
+    while (v > 1) { v >>= 1; ++l; }
+    return l;
+  }
+  static bool dxa_coalesce_ok(DestLayout lay, uint32_t eb, uint32_t ratio,
+                              uint32_t bkK, uint32_t tcN) {
+    constexpr uint32_t kLgTcK = floor_lg2_c(VX_CFG_NUM_THREADS) / 2;
+  #ifdef VX_CFG_TCU_FEDP2K
+    constexpr uint32_t kLgBmStep = 2 + kLgTcK + 1;
+  #else
+    constexpr uint32_t kLgBmStep = 2 + kLgTcK;
+  #endif
+    const bool     flat   = (lay == DestLayout::Flat);
+    const uint32_t lg_e   = floor_lg2(eb);
+    const uint32_t lg_s   = floor_lg2(flat ? ratio : bkK) + lg_e;
+    const bool pattern = (lg_s == lg_e)
+                      || (lg_s == 2 && lg_e <= 1)
+                      || (lg_s == kLgBmStep && lg_e <= 2);
+    const bool fits = !flat
+                   || (uint64_t(tcN) << lg_s) <= DxaCore::LMEM_ROW_SIZE;
+    return pattern && fits;
   }
 
   // SMEM element-index for B element (k = K-row, n = N-col) under the bbuf's
@@ -721,6 +754,10 @@ private:
     const uint32_t beat_e0 = w.km_elem_idx;
     bool beat_sent = false;
     bool line_done = false;
+    // Each LMEM DMA channel takes one block write per beat; a tiled scatter
+    // beat ends at beat_e_end, the first element past its run.
+    uint32_t used_halves = 0;
+    uint32_t beat_e_end  = UINT32_MAX;
 
     for (uint32_t emitted = 0; emitted < DxaCore::LMEM_PORTS_PER_CORE; ++emitted) {
       auto& s = w.inflight[slot];
@@ -782,6 +819,10 @@ private:
       if (lmem_ch.full()) {
         break; // backpressure
       }
+      if ((used_halves >> half) & 1u) {
+        break; // this row half's channel already carries a write this beat
+      }
+      used_halves |= (1u << half);
 
       // Build LMEM MemReq with TLM payload.
       MemReq req;
@@ -796,7 +837,26 @@ private:
 
       // A contiguous span is one write; a scatter span writes element e0.
       const bool     beat_scatter = lw.scatter;
-      const uint32_t e_end = beat_scatter ? (e0 + 1) : num_elems;
+      // Tiled (Flat/BlockMajor) destinations advance by a power-of-two step
+      // (Flat only within an n-block), so a beat carries the run of
+      // consecutive elements that land in this LMEM row, as the RTL drains
+      // it; K-major, and a tiled step the RTL has no spread pattern for, keep
+      // one element per beat. The loop below also stops at the end of this
+      // block.
+      const bool coalesce = beat_scatter && tiled
+          && dxa_coalesce_ok(DestLayout(lw.dest_layout), t_eb, t_ratio, t_bkK, t_tcN);
+      if (beat_e_end == UINT32_MAX) {
+        beat_e_end = num_elems;
+        if (beat_scatter && !coalesce) {
+          beat_e_end = e0 + 1;
+        } else if (coalesce && DestLayout(lw.dest_layout) == DestLayout::Flat) {
+          uint32_t n_in = (lw.tile_n_base + e0) % t_tcN;
+          beat_e_end = std::min(num_elems, e0 + (t_tcN - n_in));
+        }
+      } else if (e0 >= beat_e_end) {
+        break; // the run ended at an n-block boundary
+      }
+      const uint32_t e_end = beat_scatter ? std::min(num_elems, beat_e_end) : num_elems;
       uint32_t ee = e0;
       for (; ee < e_end; ++ee) {
         uint64_t dest_byte = dest_byte_of(ee);
@@ -851,8 +911,11 @@ private:
         line_done = true;
         break;
       }
-      if (beat_scatter) {
-        break; // a scatter beat writes one element
+      // A coalesced run goes on to its next block if that lies in the same
+      // LMEM row and on a free channel (checked above); it never spans two
+      // lines, and multicast replays the whole beat per receiver.
+      if (beat_scatter && !coalesce) {
+        break;
       }
     } // per-tick row-beat emission loop
 
